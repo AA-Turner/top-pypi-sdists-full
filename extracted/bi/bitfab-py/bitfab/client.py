@@ -3179,6 +3179,7 @@ class Bitfab:
         args: Sequence[Any] | None = None,
         kwargs: Mapping[str, Any] | None = None,
         sandboxes: Mapping[str, Any] | None = None,
+        sandbox_modes: Mapping[str, str | bool | None] | None = None,
         trigger: Any = None,
         data: Any = None,
         category_ids: Sequence[str] | None = None,
@@ -3212,6 +3213,16 @@ class Bitfab:
                 is run again, by sandbox name, in the shape that sandbox's
                 ``start`` returns. It must be JSON. Omitted means sandboxes
                 start as they would for any input.
+            sandbox_modes: The sandboxes the scenario runs with, by sandbox
+                name: a mode name, or ``True`` for the sandbox's default mode,
+                such as ``{"Gmail": "recorded", "Slack": True}``. Every run
+                of the scenario turns them on, with nothing passed by whoever
+                starts it. A service named in the run's own ``sandboxes``
+                uses that setting instead. A sandbox of your own takes only
+                ``True``, and the run must still pass it. Omitted, a run
+                uses the client's mode, then each sandbox's default. With an
+                ``external_id`` already seeded, a sandbox left out keeps its
+                saved mode and ``None`` takes one off.
             trigger: What sets the case off, stored on the scenario.
             data: Any further facts the case depends on, stored on the
                 scenario.
@@ -3239,24 +3250,50 @@ class Bitfab:
             args=args,
             kwargs=kwargs,
             sandboxes=sandboxes,
+            sandbox_modes=sandbox_modes,
             trigger=trigger,
             data=data,
             category_ids=category_ids,
             external_id=external_id,
         )["id"]
 
-    def update_scenario(self, scenario_id: str, *, archived: bool) -> dict[str, Any]:
-        """Archive or unarchive a scenario by id, and return its ``id``,
-        ``name``, and ``archivedAt``.
+    def update_scenario(
+        self,
+        scenario_id: str,
+        *,
+        archived: bool | None = None,
+        sandbox_modes: Mapping[str, str | bool | None] | None = None,
+    ) -> dict[str, Any]:
+        """Change a scenario by id, and return its ``id``, ``name``,
+        ``archivedAt``, and ``sandboxModes``.
 
-        ``archived=True`` keeps the scenario's traces and results but leaves it
-        out of scenario lists and the review queue. ``archived=False``
-        unarchives it. A scenario outside this organization raises
-        ``requests.HTTPError`` with a 404.
+        A scenario outside this organization raises ``requests.HTTPError``
+        with a 404.
+
+        Args:
+            scenario_id: The scenario to change.
+            archived: ``True`` keeps the scenario's traces and results but
+                leaves it out of scenario lists and the review queue, and
+                ``False`` unarchives it. Omitted leaves it as it is.
+            sandbox_modes: The sandboxes the scenario runs with, by sandbox
+                name, as :meth:`seed_scenario` takes them. A sandbox left out
+                keeps its saved mode, and ``None`` takes one off, so the run
+                goes back to the mode its trace recorded. Omitted changes
+                none.
+
+        Raises:
+            ValueError: When there is nothing to change, before any request.
         """
+        if archived is None and sandbox_modes is None:
+            raise ValueError("update_scenario needs archived, sandbox_modes, or both.")
+        body: dict[str, Any] = {}
+        if archived is not None:
+            body["archived"] = archived
+        if sandbox_modes is not None:
+            body["sandboxModes"] = dict(sandbox_modes)
         return self.http_client.request(
             f"/api/sdk/scenarios/{urllib.parse.quote(scenario_id, safe='')}",
-            {"archived": archived},
+            body,
             method="PATCH",
         )["scenario"]
 
@@ -3269,6 +3306,7 @@ class Bitfab:
         args: Sequence[Any] | None = None,
         kwargs: Mapping[str, Any] | None = None,
         sandboxes: Mapping[str, Any] | None = None,
+        sandbox_modes: Mapping[str, str | bool | None] | None = None,
         trigger: Any = None,
         data: Any = None,
         category_ids: Sequence[str] | None = None,
@@ -3294,6 +3332,8 @@ class Bitfab:
             body.update(self._scenario_input(trace_function_key, args, kwargs))
         if sandboxes:
             body["sandboxes"] = dict(sandboxes)
+        if sandbox_modes:
+            body["sandboxModes"] = dict(sandbox_modes)
         if trigger is not None:
             body["trigger"] = trigger
         if data is not None:

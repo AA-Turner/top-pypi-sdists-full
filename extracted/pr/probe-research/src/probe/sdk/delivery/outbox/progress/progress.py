@@ -65,7 +65,7 @@ class RunProgress:
     held: int = 0
     failed: int = 0
     discarded: int = 0
-    #: Best-effort writes (lineage, captured outputs, the exit span) still in line: waited for,
+    #: Best-effort writes (lineage, captured outputs, the exit event) still in line: waited for,
     #: never a reason to raise (one that fails is set aside and no longer counted).
     best_effort: int = 0
     #: Since when its head write keeps failing with no progress (the stall clock, R12).
@@ -100,6 +100,8 @@ class ProgressRecord:
     updated_at: float = 0.0
     #: The whole queue could not reach the server since then (None: it could).
     unreachable_since: float | None = None
+    #: This computer's own switch stopped the last pass, not the network: the line that says so and what turns it on.
+    retired_here: str | None = None
     paused: bool = False
     #: Runs a `finish()` waits on, served first (R2).
     priority: list[str] = field(default_factory=list)
@@ -130,6 +132,7 @@ class ProgressRecord:
                 version=str(raw.get("version") or ""),
                 updated_at=float(raw.get("updated_at") or 0.0),
                 unreachable_since=_number(raw.get("unreachable_since")),
+                retired_here=str(raw["retired_here"]) if raw.get("retired_here") else None,
                 paused=bool(raw.get("paused")),
                 priority=[str(r) for r in raw.get("priority") or () if isinstance(r, str)],
                 runs={str(ref): RunProgress.from_dict(value) for ref, value in runs.items()},

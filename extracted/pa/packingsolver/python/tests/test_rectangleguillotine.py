@@ -1,5 +1,6 @@
 import gc
 import io
+import json
 import math
 import os
 import re
@@ -595,6 +596,27 @@ def test_to_json():
     assert json["Solution"]["Feasible"]["Feasible"]
 
 
+def test_json_output(tmp_path):
+    """Full JSON output, as written by the CLI with '--output'."""
+    parameters = quiet_parameters(write_json_output=True)
+    output = psg.optimize(bin_packing_instance(5), parameters)
+    assert output.json["Output"] == output.to_json()
+    assert output.json["Parameters"]["TimeLimit"] == math.inf
+    assert output.json["IntermediaryOutputs"]
+    assert output.json["IntermediaryOutputs"][-1]["Solution"] == output.solution.to_json()
+    path = tmp_path / "output.json"
+    output.write_json_output(path)
+    with open(path) as f:
+        assert json.load(f)["Output"]["SolutionLabel"] == output.solution_label
+
+    # Not recorded by default.
+    output = psg.optimize(bin_packing_instance(5), quiet_parameters())
+    assert output.json is None
+    assert output.maximum_memory_megabytes == 0
+    with pytest.raises(ValueError, match="write_json_output"):
+        output.write_json_output(path)
+
+
 def test_parameters():
     parameters = psg.OptimizeParameters()
     assert parameters.time_limit == math.inf
@@ -619,6 +641,9 @@ def test_parameters():
     assert parameters.reduction_parameters.lift_item_dimensions
     parameters.reduction_parameters.lift_item_dimensions = False
     assert not parameters.reduction_parameters.lift_item_dimensions
+    assert parameters.reduction_parameters.absorb_companions
+    parameters.reduction_parameters.absorb_companions = False
+    assert not parameters.reduction_parameters.absorb_companions
     parameters.verbosity_level = 0
     output = psg.optimize(bin_packing_instance(5), parameters)
     assert output.solution.number_of_bins() == 2
@@ -654,6 +679,34 @@ def test_reduction_linear_programming_solver(item_types, optimization_mode):
         assert output.solution.feasible()
         numbers_of_bins.append(output.solution.number_of_bins())
     assert numbers_of_bins[0] == numbers_of_bins[1]
+
+
+@pytest.mark.parametrize("algorithm, label", [
+    ("use_milp_three_spaces", "MILP3S"),
+    ("use_milp_two_staged", "MILP2S"),
+])
+def test_milp_algorithms(algorithm, label):
+    instance_builder = psg.InstanceBuilder()
+    instance_builder.set_objective(psg.Objective.Knapsack)
+    instance_builder.set_first_stage_orientation(psg.CutOrientation.Any)
+    instance_builder.add_bin_type(100, 100)
+    for width, height in [(60, 50), (40, 50), (70, 45), (30, 45), (55, 60)]:
+        instance_builder.add_item_type(width, height, copies=1, oriented=True)
+    parameters = quiet_parameters()
+    setattr(parameters, algorithm, True)
+    output = psg.optimize(instance_builder.build(), parameters)
+    assert label in output.solution_label
+    # All the items but the 55x60 one.
+    assert output.solution.profit() == 9500
+
+
+def test_single_bin_feasibility():
+    parameters = quiet_parameters(use_single_bin_feasibility=True)
+    parameters.reduction_parameters.reduce = False
+    output = psg.optimize(bin_packing_instance(4), parameters)
+    assert output.solution_label.startswith("SB")
+    assert output.solution.full()
+    assert output.solution.number_of_bins() == 1
 
 
 def test_lifetimes():

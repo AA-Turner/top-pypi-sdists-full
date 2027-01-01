@@ -1,0 +1,243 @@
+name: Release to PyPI and npm
+
+# Top-level (non-reusable) on purpose: PyPI trusted publishing cannot run inside
+# a reusable workflow. Keep this file in sync across the suite via `copier update`;
+# publish-npm is this repo's own.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv build
+      - name: Check the wheel's version is the tag's
+        # hatch-vcs reads the version from the tag, but a tag that is not on this commit, or that PEP 440
+        # normalises (v1.0.0-rc.1 builds 1.0.0rc1), builds another version. Fail here, before anything is
+        # published, not in dispatch-stages after PyPI took an upload it can never take back.
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          expected="$(uv run --no-project --with packaging python -c \
+            'import sys; from packaging.version import Version; print(Version(sys.argv[1]))' "$tag_version")"
+          if [ "$expected" != "$tag_version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} is not a normalised PEP 440 version (it builds ${expected}); tag v${expected}"
+            exit 1
+          fi
+          if [ ! -f "dist/argus_cortex-${expected}-py3-none-any.whl" ]; then
+            echo "::error::built $(ls dist/*.whl), not argus_cortex-${expected}-py3-none-any.whl for tag ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  test-install:
+    runs-on: ubuntu-latest
+    needs: build
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install wheel and smoke-test import
+        run: |
+          uv venv --python ${{ matrix.python-version }}
+          uv pip install dist/*.whl
+          uv run --no-sync python -c "import argus_cortex; print(f'argus-cortex {argus_cortex.__version__} OK')"
+
+  publish-testpypi:
+    runs-on: ubuntu-latest
+    needs: test-install
+    environment: testpypi
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  publish-pypi:
+    runs-on: ubuntu-latest
+    # Ordered *after* the TestPyPI rehearsal so its outcome is visible first, but
+    # deliberately not gated on it. A TestPyPI-only fault — a missing trusted
+    # publisher, an index outage — must not silently withhold the real release:
+    # that failure mode shipped argus-proof images for two tags with no wheel on
+    # PyPI, and nothing surfaced it because publish-image is independent.
+    # Only the build + install gate is required; a TestPyPI failure still marks
+    # the whole run failed, so the problem stays loud.
+    needs: [test-install, publish-testpypi]
+    if: "!cancelled() && needs.test-install.result == 'success'"
+    environment: pypi
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # A re-run of the whole workflow (github-release or dispatch-stages failed) meets files PyPI already
+          # took. Without this the upload fails, and the two jobs gated on this one's success never run again.
+          skip-existing: true
+
+  publish-npm:
+    # web/ as @dragonhound/argus-cortex, at the tag's version (ADR-0021). Beside the PyPI upload, never ahead of or gating it:
+    # either registry can fail without withholding the other, and a failure here still marks the run failed.
+    # npm trusted publishing: no token, but the package's settings on npmjs.com must name this repo, release.yml and the
+    # npm environment. It needs a package that exists, so the first version is published by hand (web/README.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: test-install
+    environment: npm
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Is this version one npm should get?
+        # PEP 440 spells a pre-release 1.0.0rc1, which npm refuses, and no UI pins one: skip it. A version npm already
+        # took is skipped too, so a re-run of the workflow passes.
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          publish=true
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$version is not a plain release: not publishing to npm."
+            publish=false
+          elif [ "$(npm view "@dragonhound/argus-cortex@$version" version 2>/dev/null || true)" = "$version" ]; then
+            echo "npm already has $version."
+            publish=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.publish == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.version.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm version "$VERSION" --no-git-tag-version
+      - if: steps.version.outputs.publish == 'true'
+        run: npm test
+      - if: steps.version.outputs.publish == 'true'
+        run: npm publish
+
+  github-release:
+    # The GitHub Release is the last step, so it only appears once the version is
+    # actually on PyPI. Its notes are this version's CHANGELOG.md section.
+    # Gated on publish-pypi's own result, not the default success(): publish-pypi
+    # runs even when the TestPyPI rehearsal failed, and that must not skip this.
+    runs-on: ubuntu-latest
+    needs: publish-pypi
+    if: "!cancelled() && needs.publish-pypi.result == 'success'"
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## [${version}]" 'index($0, head) == 1 {found = 1; next} found && /^## \[/ {exit} found' \
+            CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for ${version}"
+            exit 1
+          fi
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          prerelease=""
+          case "$tag" in *-*|*rc*|*a[0-9]*|*b[0-9]*) prerelease="--prerelease" ;; esac
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # Re-run of the workflow: refresh notes and assets rather than failing.
+            gh release edit "$tag" --notes-file notes.md
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --verify-tag --title "$tag" --notes-file notes.md $prerelease
+          fi
+
+  dispatch-stages:
+    # Each stage image installs argus-cortex at build time from its pyproject
+    # range, so a new cortex only reaches running services once the images are
+    # rebuilt. Tell the stages: their release.yml rebuilds the image of their
+    # newest release on `cortex-released`. atlas and survey are left out on
+    # purpose: they `uv sync --locked`, so a rebuild reinstalls the cortex their
+    # lockfile pins — they need a lock bump, not a rebuild. quarry has no cortex.
+    runs-on: ubuntu-latest
+    needs: publish-pypi
+    if: "!cancelled() && needs.publish-pypi.result == 'success'"
+    # Holds SUITE_DISPATCH_TOKEN, and admits only v* tags.
+    environment: suite-dispatch
+    steps:
+      - name: Wait until pip can resolve the new version
+        # The upload is accepted before the simple index serves it; a stage
+        # build that starts in that window would resolve the previous cortex.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          wheel="argus_cortex-${version}-py3-none-any.whl"
+          for _ in $(seq 60); do
+            if curl -fsS https://pypi.org/simple/argus-cortex/ | grep -qF "$wheel"; then  # -F: a dot is a dot
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$wheel is not on the PyPI simple index after 10 minutes; no stage was told."
+          exit 1
+      - name: Dispatch cortex-released to the stages
+        # A pre-release is skipped: no stage range admits one, so the rebuild
+        # would reinstall the cortex already there.
+        # SUITE_DISPATCH_TOKEN: a fine-grained PAT with Contents: read & write
+        # on the repos below (GITHUB_TOKEN cannot reach another repo),
+        # kept in the suite-dispatch environment.
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_DISPATCH_TOKEN }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in *-*|*rc*|*a[0-9]*|*b[0-9]*) echo "Pre-release $tag: not dispatching."; exit 0 ;; esac
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::SUITE_DISPATCH_TOKEN is not set; no stage image was rebuilt for $tag."
+            exit 1
+          fi
+          failed=0
+          for repo in argus-curator argus-lens argus-proof argus-forge argus-darkroom argus-mint argus-puppet; do
+            if gh api "repos/${GITHUB_REPOSITORY_OWNER}/${repo}/dispatches" \
+                -f event_type=cortex-released -f "client_payload[version]=${tag#v}"; then
+              echo "Dispatched cortex-released to $repo"
+            else
+              echo "::error::Could not dispatch to $repo"
+              failed=1
+            fi
+          done
+          exit "$failed"

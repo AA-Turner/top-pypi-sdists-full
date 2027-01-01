@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2024-2025 ModelCloud.ai
+# SPDX-FileCopyrightText: 2024-2025 qubitium@modelcloud.ai
+# SPDX-License-Identifier: Apache-2.0
+# Contact: qubitium@modelcloud.ai, x.com/qubitium
+
+from gptqmodel.models.ports.runtime import ProcessorMixin
+
+from ...utils.model import MODALITY, move_to, nested_move_to
+from ...utils.offload import offload_to_disk
+from .._const import CPU
+from ..base import BaseQModel
+from ..fusable import FusableConfig
+from ..local import LocalModelLoader
+from .qwen3_5 import Qwen3_5QModel
+
+
+class MiniCPMV4_6QModel(BaseQModel):
+    fusable = FusableConfig("minicpmv4_6").merge(Qwen3_5QModel.fusable)
+
+    loader = LocalModelLoader(
+        config_class="gptqmodel.models.ports.native.auto.NativeConfig",
+        model_class="gptqmodel.models.ports.native.auto.NativeForImageTextToText",
+        processor_class="gptqmodel.models.ports.native.auto.NativeProcessor",
+        tokenizer_class="gptqmodel.models.ports.native.auto.NativeTokenizer",
+    )
+
+    pre_lm_head_norm_module = "model.language_model.norm"
+    rotary_embedding = "model.language_model.rotary_emb"
+
+    module_tree = [
+        "model",
+        "language_model",
+        "layers",
+        "#",
+        {
+            "input_layernorm": ("input_layernorm:!",),
+            # Parallel Q/K/V read the same input norm. The DeltaNet
+            # `in_proj_qkv`/`in_proj_z` branches read that same norm output
+            # through the layer input, so all four must fold into one source
+            # (Qwen3.5's tree). Without the tags the second branch folds into
+            # `in_proj_qkv` and the norm scale is never compensated.
+            "self_attn": (
+                "q_norm:!",
+                "q:0:in=x",
+                "k_norm:!",
+                "k:0:in=x",
+                "v:0:in=x",
+                "out:1",
+            ),
+            "linear_attn": (
+                "norm:!",
+                "conv1d:!",
+                "in_proj_qkv:0:in=x",
+                "in_proj_z:1:in=x",
+                "in_proj_b:!:1",
+                "in_proj_a:!:1",
+                "out_proj:2",
+            ),
+            "post_attention_layernorm": ("post_attention_layernorm:!",),
+            "mlp": ("gate:0:in=x", "up:0:in=x", "down:1"),
+        }
+    ]
+
+    modality = [MODALITY.TEXT, MODALITY.IMAGE_TO_TEXT]
+    require_load_processor = True
+    conversation_calibration = True
+    require_trust_remote_code = False
+    layer_modules_strict = False
+
+    def awq_get_modules_for_scaling(self, module, input_feat, module_kwargs):
+        # Every layer plans from the fold declarations. On DeltaNet layers the
+        # `:in=x` tags fold input_layernorm into in_proj_qkv and in_proj_z with
+        # in_proj_b/a compensated, and nothing folds inside the DeltaNet
+        # (convolution, recurrence and the gated per-head norm separate its
+        # inputs from out_proj). The input group searches on in_proj_qkv's
+        # capture: without one (a `dynamic` exclusion) it is not planned.
+        nodes = self._awq_nodes_from_declarations(module, input_feat, module_kwargs, self.awq_fold_declarations(module))
+        return [node for node in nodes if node["_input_feature_name"] != "linear_attn.in_proj_z"]
+
+    def awq_module_replay_inputs(self, module, x, module_kwargs):
+        x, kwargs = super().awq_module_replay_inputs(module, x, module_kwargs)
+        # Calibration is an uncached prefill. A mutable recurrent/KV cache
+        # would advance on the reference and again on each candidate replay.
+        if any(kwargs.get(key) is not None for key in ("cache", "cache_params", "past_key_values")):
+            raise NotImplementedError("MiniCPM-V 4.6 AWQ requires uncached calibration context")
+        if getattr(module, "layer_type", None) == "linear_attention":
+            if x.ndim != 3:
+                raise NotImplementedError("MiniCPM-V 4.6 DeltaNet replay requires batch/sequence/hidden inputs")
+            mask = kwargs.get("attention_mask")
+            if mask is not None and (mask.ndim != 2 or tuple(mask.shape) != tuple(x.shape[:2])):
+                raise NotImplementedError("MiniCPM-V 4.6 DeltaNet replay requires its captured batch/sequence mask")
+        return x, kwargs
+
+    def pre_quantize_generate_hook_start(self):
+        language_model = self.model.model.language_model
+        self.shell_module_materialize(language_model.token_embedding, self.quantize_config.device)
+        self.shell_module_materialize(language_model.rotary_emb, self.quantize_config.device)
+        self.shell_module_materialize(self.model.model.vision_tower, self.quantize_config.device)
+        self.shell_module_materialize(self.model.model.merger, self.quantize_config.device)
+
+    def pre_quantize_generate_hook_end(self):
+        language_model = self.model.model.language_model
+        if self.quantize_config.offload_to_disk:
+            offload_to_disk(
+                model=language_model,
+                module=language_model.token_embedding,
+                disk_path=self.quantize_config.offload_to_disk_path,
+            )
+            offload_to_disk(
+                model=language_model,
+                module=language_model.rotary_emb,
+                disk_path=self.quantize_config.offload_to_disk_path,
+            )
+            offload_to_disk(
+                model=self.model,
+                module=self.model.model.vision_tower,
+                disk_path=self.quantize_config.offload_to_disk_path,
+            )
+            offload_to_disk(
+                model=self.model,
+                module=self.model.model.merger,
+                disk_path=self.quantize_config.offload_to_disk_path,
+            )
+            return
+
+        language_model.token_embedding = move_to(language_model.token_embedding, device=CPU)
+        language_model.rotary_emb = move_to(language_model.rotary_emb, device=CPU)
+        self.model.model.vision_tower = move_to(self.model.model.vision_tower, device=CPU)
+        self.model.model.merger = move_to(self.model.model.merger, device=CPU)
+
+    @classmethod
+    def prepare_inputs_for_conversations(
+        cls,
+        processor: ProcessorMixin,
+        conversations: list[dict] | list[list[dict]],
+    ):
+        if conversations and isinstance(conversations[0], dict):
+            conversations = [conversations]
+
+        downsample_mode = "16x"  # Using `downsample_mode="4x"` for Finer Detail
+
+        inputs = processor.apply_chat_template(
+            conversations, tokenize=True, add_generation_prompt=True,
+            return_dict=True, return_tensors="pt",
+            downsample_mode=downsample_mode,
+            max_slice_nums=36,
+        )
+        return inputs
+
+    def move_input_capture_example(self, example, data_device):
+        for key, value in example.items():
+            example[key] = nested_move_to(value, device=data_device)
+
+        return self.finalize_input_capture_example(example)
+
+    def run_input_capture(self, example, use_cache: bool, data_device):
+        return self.model.generate(
+            **example,
+            use_cache=use_cache,
+        )

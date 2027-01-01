@@ -75,6 +75,7 @@ COVERAGE: dict[str, str] = {
     "STAGE_RS": "test_stage_kinds.py",
     "STAGE_RANDOMISE": "test_stage_kinds.py",
     "STAGE_CONV": "test_stage_kinds.py",
+    "STAGE_BCH": "test_stage_kinds.py",
     "STAGE_INTERLEAVE": "test_stage_kinds.py",
     "STAGE_USER": "test_stage_kinds.py",
     # stimulus engine (component cache) — dedicated suite in test_plan.py
@@ -85,8 +86,12 @@ COVERAGE: dict[str, str] = {
     # the frame descriptor — dedicated suite in test_frame.py
     "Frame": "test_frame.py",
     "FrameDesc": "test_frame.py",
+    "Ccsds415Frame": "test_continuous_frame.py",
     # single=true records, module attributes since jm 0.75.3 (jm#1264)
     "FrameCheck": "test_frame.py",
+    # frames out of a stream, and the interval its fer() answers with
+    "FrameReader": "test_frame_reader.py",
+    "RateInterval": "test_frame_reader.py",
     # transport / IO handles
     "Writer": "TestReaderWriter",
     "Reader": "TestReaderWriter",

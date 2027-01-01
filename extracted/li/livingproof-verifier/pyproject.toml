@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling>=1.27.0", "hatch-vcs>=0.5.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livingproof-verifier"
+dynamic = ["version"]
+description = "Run configured robot trials, invoke declared evaluators, and write versioned run results."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "click>=8.1",
+    # 4.10.0 adds named ROLE_LIVE_RECORD ("live-record") for live.json.
+    # 4.9.0 adds UNSUPPORTED verdict and optional top-level preconditions for pre-trial exits.
+    # 4.8.0 adds optional participation, automated_verdict and predecessor_sha256, and lets an
+    # instructional evaluator entry omit verdict; grade-revision writes and validates these.
+    # 4.7.0 adds ROLE_REVIEW_INSTRUCTIONS (building on 4.6.0's optional provenance.packages and
+    # provenance.robot.version/entry_point, and 4.5.0's provenance.installed_packages).
+    "livingproof-results>=4.10.0",
+    # 4.1.1 is the verified baseline for packaged scenario configs (livingproof.robot_scenarios
+    # and load_scenario_config, introduced in 4.1.0).
+    "livingproof-robot>=4.1.1",
+    "livingproof-scenario-parameters>=3.4.0",
+    # EndRequest and EndTrial (livingproof-sim#38), which the closed-loop boundary check
+    # raises, first ship in 5.0.0. The setup config's start place (livingproof-sim#40), which
+    # validate_setup accepts and a scenario run passes, first ships in 5.1.0.
+    "livingproof-sim>=5.1.0",
+    # The installable world catalog (livingproof-worlds#89) ships on PyPI from 2.2.0.
+    "livingproof-worlds>=2.2.0",
+    # The record schemas (stop.json, boundary-check.json) are checked with jsonschema; the
+    # floor is livingproof-results' own (Draft 2020-12 with referencing).
+    "jsonschema>=4.18.0",
+    "mcap>=0.0.15",
+]
+
+[project.scripts]
+livingproof-verifier = "livingproof_verifier.cli:verify"
+
+[project.entry-points."livingproof.commands"]
+verifier = "livingproof_verifier.cli:verify"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "ruff>=0.14.2",
+    "build>=1.6.1",
+    "hatchling>=1.27.0",
+    "hatch-vcs>=0.5.0",
+]
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+local_scheme = "no-local-version"
+fallback_version = "0.1.dev0"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/livingproof_verifier"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]

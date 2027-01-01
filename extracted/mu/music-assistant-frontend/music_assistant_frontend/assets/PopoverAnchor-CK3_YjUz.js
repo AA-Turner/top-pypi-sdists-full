@@ -1,0 +1,1 @@
+import{Ai as e,Ci as t,Ma as n,Qi as r,Yi as i,fa as a,zi as o}from"./lucide-AFeJndpB.js";import{ct as s}from"./reka-ui-D9xt0RlG.js";var c=e({__name:`PopoverAnchor`,props:{reference:{},asChild:{type:Boolean},as:{}},setup(e){let c=e;return(e,l)=>(i(),t(n(s),o({"data-slot":`popover-anchor`},c),{default:a(()=>[r(e.$slots,`default`)]),_:3},16))}});export{c as t};

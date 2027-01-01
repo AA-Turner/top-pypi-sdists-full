@@ -7,6 +7,7 @@ Langfuse instances for observability and evaluation of agent workflows.
 import os
 import json
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -42,6 +43,24 @@ def _publish_ui_on(compose_file: Path, host: str, port: int) -> bool:
     if found:
         compose_file.write_text(content)
     return bool(found)
+
+
+_ENV_HEADING = "# Langfuse Initial User Configuration"
+
+
+def _env_entries(text: str) -> list:
+    """The entries of a ``.env`` file; a quoted value may go over several lines."""
+    entries, quote = [], None
+    for line in text.splitlines():
+        if quote:
+            entries[-1] += "\n" + line
+        else:
+            entries.append(line)
+            value = "" if line.lstrip().startswith("#") else line.partition("=")[2].lstrip()
+            quote, line = (value[0], value[1:]) if value[:1] in ("'", '"') else (None, "")
+        if quote and quote in line:
+            quote = None
+    return entries
 
 
 def _write_private(path: Path, content: str) -> None:
@@ -84,7 +103,7 @@ def langfuse_start(
         None, "--email", "-e", help="Initial admin email (default: admin@langfuse.com)"
     ),
     password: str = typer.Option(
-        None, "--password", "-pw", help="Initial admin password (default: admin12345)"
+        None, "--password", "-pw", help="Initial admin password (default: a random one, shown once)"
     ),
 ):
     """Start local Langfuse server (Docker).
@@ -100,7 +119,33 @@ def langfuse_start(
     """
     if ctx.invoked_subcommand is not None:
         return
-    
+    _start_server(port, host, detach, data_dir, email, password)
+
+
+@app.command("start")
+def langfuse_start_command(
+    ctx: typer.Context,
+    port: int = typer.Option(3000, "--port", "-p", help="Port to listen on"),
+    host: str = typer.Option("127.0.0.1", "--host", "-H", help="Host to bind to"),
+    detach: bool = typer.Option(True, "--detach/--no-detach", help="Run in background"),
+    data_dir: str = typer.Option(None, "--data-dir", help="Data directory (default: ~/.praisonai/langfuse)"),
+    email: str = typer.Option(None, "--email", "-e", help="Initial admin email (default: admin@langfuse.com)"),
+    password: str = typer.Option(None, "--password", "-pw", help="Initial admin password (default: a random one, shown once)"),
+):
+    """Start local Langfuse server (same as `praisonai langfuse`)."""
+    before = ctx.parent.params if ctx.parent else {}  # `praisonai langfuse --port 8080 start`
+    values = {"port": port, "host": host, "detach": detach, "data_dir": data_dir,
+              "email": email, "password": password}
+    for name in values:
+        if name in before and ctx.get_parameter_source(name).name == "DEFAULT":
+            values[name] = before[name]
+    port, host, detach, data_dir, email, password = values.values()
+    _start_server(port, host, detach, data_dir, email, password)
+
+
+def _start_server(port: int, host: str, detach: bool, data_dir: Optional[str],
+                  email: Optional[str], password: Optional[str]) -> None:
+    """Clone Langfuse if needed, write its login into .env and start Docker Compose."""
     console = Console()
     
     # Check Docker availability
@@ -173,34 +218,57 @@ def langfuse_start(
     
     # Read existing .env if present
     if env_file.exists():
-        for line in env_file.read_text().strip().split('\n'):
+        for line in _env_entries(env_file.read_text()):
             if '=' in line and not line.startswith('#'):
                 key, value = line.split('=', 1)
                 env_vars[key.strip()] = value.strip()
     
     # Set default or custom credentials
-    default_email = email or "admin@langfuse.com"
-    default_password = password or "admin12345"
+    saved_email = env_vars.get("LANGFUSE_INIT_USER_EMAIL")
+    default_email = email or saved_email or "admin@langfuse.com"
+    # The first start creates the login, so a later one keeps what the file holds.
+    saved_password = env_vars.get("LANGFUSE_INIT_USER_PASSWORD")
+    never_used = bool(saved_password) and not env_vars.get("LANGFUSE_INIT_ORG_ID")
+    if never_used and (password or saved_password == "admin12345"):
+        saved_password = None  # Langfuse creates no login without an organisation id
+    elif saved_email and default_email != saved_email:
+        saved_password = None  # another login, so not with the password of the first
+    if password and saved_password and password != saved_password:
+        # Langfuse reads it only when it creates the login, so the file would name a wrong one.
+        console.print(f"[yellow]⚠️  --password is not used: the login was made with the password in "
+                      f"{env_file}. Change it in the web UI.[/yellow]")
+    default_password = saved_password or password or secrets.token_urlsafe(18)
+    new_password = not password and not saved_password
     default_name = "Admin User"
     
-    # Update with Langfuse init user environment variables
-    env_vars["LANGFUSE_INIT_USER_EMAIL"] = default_email
-    env_vars["LANGFUSE_INIT_USER_PASSWORD"] = default_password
-    env_vars["LANGFUSE_INIT_USER_NAME"] = default_name
-    env_vars["LANGFUSE_INIT_ORG_NAME"] = "Default Org"
-    env_vars["LANGFUSE_INIT_PROJECT_NAME"] = "Default Project"
+    # Our settings; every other line of the file stays (ENCRYPTION_KEY, SALT, ...).
+    # Langfuse creates the login only with an organisation id.
+    values = {
+        key: env_vars.get(key) or default
+        for key, default in (("LANGFUSE_INIT_USER_NAME", "Admin User"), ("LANGFUSE_INIT_ORG_ID", "default-org"),
+                             ("LANGFUSE_INIT_ORG_NAME", "Default Org"),
+                             ("LANGFUSE_INIT_PROJECT_NAME", "Default Project"),
+                             ("LANGFUSE_INIT_PROJECT_ID", "default-project"))
+    }
+    values["LANGFUSE_INIT_USER_EMAIL"] = default_email
+    values["LANGFUSE_INIT_USER_PASSWORD"] = default_password
     
     # Write .env file
-    env_content = "# Langfuse Initial User Configuration\n"
-    env_content += f"LANGFUSE_INIT_USER_EMAIL={default_email}\n"
-    env_content += f"LANGFUSE_INIT_USER_PASSWORD={default_password}\n"
-    env_content += f"LANGFUSE_INIT_USER_NAME={default_name}\n"
-    env_content += f"LANGFUSE_INIT_ORG_NAME=Default Org\n"
-    env_content += f"LANGFUSE_INIT_PROJECT_NAME=Default Project\n"
-    env_content += "LANGFUSE_INIT_PROJECT_ID=default-project\n"
+    old_lines = _env_entries(env_file.read_text()) if env_file.exists() else []
+    lines = [line for line in old_lines
+             if line.split("=", 1)[0].strip() not in values and line != _ENV_HEADING]
+    lines += [_ENV_HEADING] + [f"{key}={value}" for key, value in values.items()]
+    env_content = "\n".join(lines) + "\n"
     _write_private(env_file, env_content)
     
     console.print(f"[dim]📄 Initial user: {default_email}[/dim]")
+    if new_password:
+        console.print(f"[bold]🔑 Initial password: {default_password}[/bold] (shown once, saved in {env_file})")
+        if never_used:
+            console.print(f"[dim]If you already signed up as {default_email}, your own password still applies.[/dim]")
+    elif default_password == "admin12345":
+        console.print("[yellow]⚠️  This login was made with the old default password. "
+                      "Change it in the web UI if you still use it.[/yellow]")
     
     # Start Docker Compose
     console.print(f"[blue]🚀 Starting Langfuse on {host}:{port}[/blue]")
@@ -240,7 +308,7 @@ def langfuse_start(
             console.print()
             console.print("[bold green]🎉 Langfuse is ready![/bold green]")
             console.print(f"[blue]🌐 Web UI: http://{host}:{port}[/blue]")
-            console.print(f"[dim]Login: {default_email} / {default_password[:3]}***[/dim]")
+            console.print(f"[dim]Login: {default_email}, password in {env_file}[/dim]")
             console.print()
             console.print("[bold]Next steps:[/bold]")
             console.print("1. Open the web UI and login")
@@ -310,7 +378,7 @@ def langfuse_init(
         "admin@langfuse.com", "--email", "-e", help="Admin email address"
     ),
     password: str = typer.Option(
-        None, "--password", "-p", help="Admin password (will prompt if not provided)"
+        None, "--password", "-pw", help="Admin password (will prompt if not provided)"
     ),
     port: int = typer.Option(3000, "--port", "-p", help="Port to listen on"),
     data_dir: str = typer.Option(
@@ -348,16 +416,7 @@ def langfuse_init(
     console.print()
     
     # Reuse the start logic with explicit credentials
-    ctx = typer.Context(langfuse_start)
-    langfuse_start(
-        ctx=ctx,
-        port=port,
-        host="127.0.0.1",
-        detach=True,
-        data_dir=data_dir,
-        email=email,
-        password=password
-    )
+    _start_server(port, "127.0.0.1", True, data_dir, email, password)
 
 
 @app.command("status")

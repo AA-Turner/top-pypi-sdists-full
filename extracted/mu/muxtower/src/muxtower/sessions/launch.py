@@ -9,7 +9,7 @@ it (`launch.agents_may_escalate`): otherwise an agent kept to asking could start
 
 from collections.abc import Callable, Sequence
 
-from muxtower.errors import Conflict, Forbidden, Invalid
+from muxtower.errors import Conflict, ConflictCode, Forbidden, Invalid
 from muxtower.runtimes.spec import PermissionMode, RuntimeConfig
 from muxtower.runtimes.version import at_least
 
@@ -162,7 +162,8 @@ def check_mode(
     )
     raise Conflict(
         f"{config.display_label} {installed} removed the permission mode {mode.id!r} ({mode.label}); it is gone since "
-        f"{mode.gone_in}. {then}"
+        f"{mode.gone_in}. {then}",
+        code=ConflictCode.MODE_GONE,
     )
 
 
@@ -172,6 +173,11 @@ def _rank(config: RuntimeConfig, mode: str | None) -> int:
         return ids.index(mode)
     usual = next((i for i, m in enumerate(config.permission_modes) if m.usual), 0)
     return usual
+
+
+def above(config: RuntimeConfig, mode: str | None, default: str | None) -> bool:
+    """Whether a session in `mode` may do more than one in `default` (None or the agent's own: its usual one)."""
+    return _rank(config, mode) > _rank(config, default)
 
 
 def agent_may_ask(

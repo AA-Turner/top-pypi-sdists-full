@@ -15,6 +15,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from trackers.cli.track import DEFAULT_REID_MODEL, ReIDModelConfig, _load_reid_model, _reid_requested
+
+# jsonargparse resolves ``tune_command``'s annotations when it builds the parser, as in ``trackers.cli.eval``.
+from trackers.eval.mot_classes import MOTClassConfig, MOTClassPreset
+from trackers.io.paths import _is_image_in_folder, _is_same_file
 from trackers.reid.config import ReIDConfig
 
 
@@ -54,6 +58,7 @@ def tune_command(
     reid: ReIDModelConfig | None = None,
     search_space: dict | None = None,
     fixed_defaults: list[str] | None = None,
+    class_config: MOTClassPreset | MOTClassConfig = "mot17",
 ) -> int:
     """Tune tracker hyperparameters using Optuna.
 
@@ -88,6 +93,8 @@ def tune_command(
         search_space: Entries that replace or add to the tracker's search
             space for this run, e.g. a narrower ``reid_config.appearance_threshold``
             range for an encoder whose useful distances are small.
+        class_config: MOT class preset ("mot17", "mot20") or custom config.
+            Defaults to "mot17".
 
     Returns:
         Exit code: ``0`` on success, ``1`` on error.
@@ -123,10 +130,18 @@ def tune_command(
             enqueue_defaults=enqueue_defaults,
             seed=seed,
             search_space=search_space,
+            class_config=class_config,
         )
     except (ValueError, ImportError, FileNotFoundError) as e:
         print(str(e), file=sys.stderr)
         return 1
+
+    if output:
+        try:
+            _reject_output_that_is_input(output, detections_dir, tuner._ground_truth, seqmap, images_dir)
+        except (OSError, ValueError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
 
     try:
         best_params = tuner.run()
@@ -155,3 +170,37 @@ def tune_command(
         print(f"\nResults saved to: {output}")
 
     return 0
+
+
+def _reject_output_that_is_input(
+    output: Path,
+    detections_dir: Path,
+    ground_truth: list[tuple[str, Path]],
+    seqmap: Path | None,
+    images_dir: Path | None,
+) -> None:
+    """Check that the output file would not replace a file that the same run reads.
+
+    Args:
+        output: Output JSON file.
+        detections_dir: Directory of the detection files.
+        ground_truth: Name and ground-truth file of every tuned sequence.
+        seqmap: Sequence map file, if any.
+        images_dir: Image root with the frames of every sequence, if any.
+
+    Raises:
+        ValueError: If the output leads to a detection, ground-truth, sequence map or frame file, also through links.
+        OSError: If the paths cannot be inspected.
+    """
+    inputs = [("seqmap", seqmap)] if seqmap is not None else []
+    for name, ground_truth_path in ground_truth:
+        inputs += [("detection", detections_dir / f"{name}.txt"), ("ground-truth", ground_truth_path)]
+    for kind, path in inputs:
+        if _is_same_file(output, path):
+            raise ValueError(f"--output is a {kind} file of this run: '{path}'. Use another output path.")
+    if images_dir is None:
+        return
+    for name, _ in ground_truth:
+        frames = images_dir / name / "img1"
+        if frames.is_dir() and _is_image_in_folder(output, frames, by_mot_name=True):
+            raise ValueError(f"--output is a frame file of this run: '{output}'. Use another output path.")

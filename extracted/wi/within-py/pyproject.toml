@@ -1,0 +1,53 @@
+[project]
+name = "within-py"
+# The version is the Cargo workspace's, read by maturin.
+dynamic = ["version"]
+description = "High-performance fixed-effects solver for econometric panel data"
+readme = "README.md"
+authors = [
+    {name = "Alexander Fischer", email = "alexander-fischer1801@t-online.de"},
+    {name = "Kristof Schröder", email = "k.schroeder@appliedai-institute.de"},
+]
+requires-python = ">= 3.10"
+license = "MIT"
+license-files = [
+    "LICENSE",
+]
+keywords = ["fixed-effects", "econometrics", "panel-data", "least-squares", "solver"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+    "numpy>=1.24",
+]
+
+[project.urls]
+Homepage = "https://github.com/py-econometrics/within"
+Repository = "https://github.com/py-econometrics/within"
+Changelog = "https://github.com/py-econometrics/within/blob/main/CHANGELOG.md"
+
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+python-source = "python"
+module-name = "within._within"
+manifest-path = "crates/within-py/Cargo.toml"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+# `benchmarks` is imported by tests and not installed.
+pythonpath = ["."]

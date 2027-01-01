@@ -5,13 +5,13 @@ from __future__ import annotations
 import dataclasses
 import logging
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from ical.parsing.property import ParsedProperty
 
 from .const import CaseInsensitiveEnum
-from .data_types import DATA_TYPE, encode_model_property_params
-from .parsing import parse_parameter_values
+from .data_types import DATA_TYPE, PropertyModel, encode_model_property_params
+from .parsing import OrderParam, parse_parameter_values
 from .uri import Uri
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ class Role(CaseInsensitiveEnum):
 
 
 @DATA_TYPE.register("CAL-ADDRESS")
-class CalAddress(BaseModel):
+class CalAddress(PropertyModel):
     """A value type for a property that contains a calendar user address."""
 
     uri: Uri = Field(alias="value")
@@ -92,6 +92,21 @@ class CalAddress(BaseModel):
     """Specifies the calendar user is acting on behalf of another user."""
 
     language: str | None = Field(alias="LANGUAGE", default=None)
+
+    email: str | None = Field(alias="EMAIL", default=None)
+    """An email address to identify or contact the calendar user, which may differ from `uri` (RFC 7986 Section 6.2)."""
+
+    schedule_agent: str | None = Field(alias="SCHEDULE-AGENT", default=None)
+    """Who delivers scheduling messages to the calendar user: `SERVER` (the default when absent), `CLIENT`, or `NONE` (RFC 6638 Section 7.1)."""
+
+    schedule_force_send: str | None = Field(alias="SCHEDULE-FORCE-SEND", default=None)
+    """Asks the server to send a `REQUEST` or `REPLY` it would otherwise skip (RFC 6638 Section 7.2)."""
+
+    schedule_status: str | None = Field(alias="SCHEDULE-STATUS", default=None)
+    """Comma-separated status codes of the last scheduling message (RFC 6638 Section 7.3)."""
+
+    order: OrderParam | None = Field(alias="ORDER", default=None)
+    """Optional relative display order (`>= 1`, RFC 9073 Section 5.1)."""
 
     _parse_parameter_values = model_validator(mode="before")(parse_parameter_values)
 

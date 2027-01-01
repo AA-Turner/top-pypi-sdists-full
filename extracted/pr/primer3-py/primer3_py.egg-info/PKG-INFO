@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: primer3-py
-Version: 2.4.0
+Version: 2.4.1
 Summary: Simple primer design and analysis
 Author-email: Ben Pruitt <bpruittvt@gmail.com>, Nick Conway <a.grinner@gmail.com>
 License: GPL-2.0-or-later

@@ -21,7 +21,14 @@ from policyengine_uk.variables.gov.dwp.state_pension_age_addition import (
 )
 
 SEPTEMBER_STATUS = "is_before_first_september_following_16th_birthday"
-SEPTEMBER_INPUTS = (SEPTEMBER_STATUS, "months_since_last_birthday")
+# UC needs to distinguish a school leaver from another family's omitted
+# education, which the household model otherwise infers from age.
+SEPTEMBER_INPUTS = (
+    SEPTEMBER_STATUS,
+    "months_since_last_birthday",
+    "current_education",
+    "is_in_non_advanced_education",
+)
 FLAT_SHARE = "state_pension_flat_share"
 ADDON_WEEKLY_BASE = "state_pension_addon_weekly_base"
 SPLIT_TYPE = "state_pension_split_type"
@@ -126,7 +133,14 @@ def record_split_omissions(person, situation, builder, *, extra_names=()):
     from policyengine_uk.utils.statutory_parental_pay import WEEKS
 
     week_inputs = [name for names in WEEKS.values() for name in names]
-    family_inputs = ("benunit_rent", "is_couple", "relation_type")
+    # An omitted UC choice defaults to True even beside an entered claim.
+    family_inputs = (
+        "benunit_rent",
+        "share_of_household_rent",
+        "is_couple",
+        "relation_type",
+        "would_claim_uc",
+    )
     for name in (
         FLAT_SHARE,
         ADDON_WEEKLY_BASE,

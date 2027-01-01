@@ -1,9 +1,11 @@
-import functools
+import contextlib
+import os
 from collections.abc import Iterable, Iterator
-from typing import Any, Final, Literal
-from urllib.parse import urljoin
+from typing import Any, Final
+from urllib.request import pathname2url, url2pathname
 from xml.etree import ElementInclude as xinclude
 from xml.etree import ElementTree as etree
+from xml.parsers import expat
 
 from xsdata.exceptions import ParserError, XmlHandlerError
 from xsdata.formats.dataclass.parsers.mixins import XmlHandler
@@ -14,7 +16,13 @@ EVENTS: Final = (EventType.START, EventType.END, EventType.START_NS)
 
 
 class XmlEventHandler(XmlHandler):
-    """A native xml event handler."""
+    """A native xml event handler.
+
+    Attributes:
+        started: The number of elements that started so far
+    """
+
+    started: int = 0
 
     def parse(self, source: Any, ns_map: dict[str | None, str]) -> Any:
         """Parse the source XML document.
@@ -33,16 +41,64 @@ class XmlEventHandler(XmlHandler):
         if isinstance(source, etree.Element):
             ctx = iterwalk(source, {})
         elif self.parser.config.process_xinclude:
-            root = etree.parse(source).getroot()  # nosec
-            base_url = get_base_url(self.parser.config.base_url, source)
-            loader = functools.partial(xinclude_loader, base_url=base_url)
+            # Only text streams have it, their declared encoding doesn't apply
+            is_text = hasattr(source, "encoding")
+            parser = etree.XMLParser(encoding="utf-8") if is_text else None  # nosec
+            try:
+                root = etree.parse(source, parser).getroot()  # nosec
+            except (LookupError, ValueError) as e:
+                raise ParserError(e)
 
-            xinclude.include(root, loader=loader)
+            base_url = get_base_url(self.parser.config.base_url, source)
+            try:
+                xinclude.include(root, xinclude_loader, base_url)
+            except (OSError, LookupError, ValueError) as e:
+                raise ParserError(e)
             ctx = iterwalk(root, {})
+        elif not hasattr(source, "read"):
+            with open(source, "rb") as stream:
+                return self.parse_stream(stream, ns_map)
         else:
-            ctx = etree.iterparse(source, EVENTS)  # nosec
+            return self.parse_stream(source, ns_map)
 
         return self.process_context(ctx, ns_map)
+
+    def parse_stream(self, stream: Any, ns_map: dict[str | None, str]) -> Any:
+        """Parse the stream and add the line number to any error.
+
+        Args:
+            stream: The xml input stream
+            ns_map: A namespace prefix-URI recorder map
+
+        Returns:
+            An instance of the class type representing the parsed content.
+        """
+        seekable = hasattr(stream, "seekable") and stream.seekable()
+        position = stream.tell() if seekable else 0
+        try:
+            return self.process_context(self.stream(stream), ns_map)
+        except SyntaxError:
+            raise
+        except Exception as e:
+            if seekable and self.started:
+                stream.seek(position)
+                line = find_line(stream, self.started, len(self.queue))
+                e.add_note(f"line {line}")
+            raise
+
+    def stream(self, source: Any) -> Iterable[tuple[str, Any]]:
+        """Read the events of a file or stream, without loading all of it.
+
+        Args:
+            source: The xml source, can be a file resource or an input stream
+
+        Returns:
+            The iterable xml context
+        """
+        try:
+            yield from etree.iterparse(source, EVENTS)  # nosec
+        except (LookupError, ValueError) as e:
+            raise ParserError(e)
 
     def process_context(
         self, context: Iterable[tuple[str, Any]], ns_map: dict[str | None, str]
@@ -56,11 +112,25 @@ class XmlEventHandler(XmlHandler):
         Returns:
             An instance of the class type representing the parsed content.
         """
-        element_ns_map: dict = {}
+        ns_maps: list[dict[str | None, str]] = [{}]
+        element_ns_map: dict[str | None, str] = {}
+        ended = None
         for event, element in context:
+            # The tail is complete only after the next event
+            if ended is not None:
+                self.end(ended)
+                ended = None
+
             if event == EventType.START:
+                self.started += 1
                 if len(self.queue) >= 256:
                     raise ParserError("Maximum element depth of 256 exceeded")
+
+                if element_ns_map:
+                    ns_maps.append(ns_maps[-1] | element_ns_map)
+                    element_ns_map = {}
+                else:
+                    ns_maps.append(ns_maps[-1])
 
                 self.parser.start(
                     self.clazz,
@@ -68,18 +138,11 @@ class XmlEventHandler(XmlHandler):
                     self.objects,
                     element.tag,
                     element.attrib,
-                    self.merge_parent_namespaces(element_ns_map),
+                    ns_maps[-1],
                 )
-                element_ns_map = {}
             elif event == EventType.END:
-                self.parser.end(
-                    self.queue,
-                    self.objects,
-                    element.tag,
-                    element.text,
-                    element.tail,
-                )
-                element.clear()
+                ended = element
+                ns_maps.pop()
             elif event == EventType.START_NS:
                 prefix, uri = element
                 prefix = prefix or None
@@ -89,33 +152,41 @@ class XmlEventHandler(XmlHandler):
             else:
                 raise XmlHandlerError(f"Unhandled event: `{event}`.")
 
+        if ended is not None:
+            self.end(ended)
+
         return self.objects[-1][1] if self.objects else None
 
-    def merge_parent_namespaces(self, ns_map: dict[str | None, str]) -> dict:
-        """Merge the given prefix-URI map with the parent node map.
 
-        This method also registers new prefixes with the parser.
+def find_line(stream: Any, started: int, depth: int) -> int:
+    """Find the line of an element, the native elements don't have it.
 
-        Args:
-            ns_map: The current element namespace prefix-URI map
+    Args:
+        stream: The xml input stream
+        started: The number of elements to read
+        depth: The depth of the element, still open after reading them
 
-        Returns:
-            The new merged namespace prefix-URI map.
-        """
-        if self.queue:
-            parent_ns_map = self.queue[-1].ns_map
+    Returns:
+        The line where the element starts.
+    """
+    parser = expat.ParserCreate()
+    lines: list[int] = []
 
-            if not ns_map:
-                return parent_ns_map
+    def start(*_: Any) -> None:
+        nonlocal started
+        lines.append(parser.CurrentLineNumber)
+        started -= 1
+        if not started:
+            raise StopIteration
 
-            result = parent_ns_map.copy() if parent_ns_map else {}
-        else:
-            result = {}
+    parser.StartElementHandler = start
+    parser.EndElementHandler = lambda _: lines.pop()
+    with contextlib.suppress(StopIteration):
+        while True:
+            data = stream.read(65536)
+            parser.Parse(data, not data)
 
-        for prefix, uri in ns_map.items():
-            result[prefix] = uri
-
-        return result
+    return lines[: depth + 1][-1]
 
 
 def iterwalk(element: etree.Element, ns_map: dict) -> Iterator[tuple[str, Any]]:
@@ -144,31 +215,28 @@ def iterwalk(element: etree.Element, ns_map: dict) -> Iterator[tuple[str, Any]]:
     yield EventType.END, element
 
 
-def get_base_url(base_url: str | None, source: Any) -> str | None:
-    """Return the base url of the source.
+def get_base_url(base_url: str | None, source: Any) -> str:
+    """Return the base url of the source, as a URI.
 
     Args:
         base_url: The base url from the parser config
         source: The xml source input
 
     Returns:
-        A base url str or None, if no base url is provided
-        and the source is not a string path.
+        The base url from the config, or the location of the source,
+        or the current directory if the source has no file name.
     """
-    if base_url:
-        return base_url
+    is_path = isinstance(source, (str, bytes, os.PathLike))
+    name = base_url or (source if is_path else getattr(source, "name", "."))
+    if isinstance(name, str) and "://" in name:
+        return name
 
-    return source if isinstance(source, str) else None
+    # The name of a stream can also be a file descriptor
+    path = os.fsdecode(name) if isinstance(name, (str, bytes, os.PathLike)) else "."
+    return "file:" + pathname2url(os.path.join(os.getcwd(), path))
 
 
-def xinclude_loader(
-    href: str,
-    parse: Literal["xml"],
-    encoding: str | None = None,
-    base_url: str | None = None,
-) -> Any:
-    """Custom loader for xinclude parsing.
-
-    The base_url argument was added in python >= 3.9.
-    """
-    return xinclude.default_loader(urljoin(base_url or "", href), parse, encoding)
+def xinclude_loader(href: Any, parse: Any, encoding: str | None = None) -> Any:
+    """Load an inclusion, the default loader can't open file URIs."""
+    path = url2pathname(href.removeprefix("file:"))
+    return xinclude.default_loader(path, parse, encoding)

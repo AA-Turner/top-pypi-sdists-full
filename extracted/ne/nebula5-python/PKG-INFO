@@ -1,0 +1,21 @@
+Metadata-Version: 2.1
+Name: nebula5-python
+Version: 5.3.0
+License: Apache-2.0
+Project-URL: Repository, https://github.com/vesoft-inc/nebula-python
+Requires-Python: >=3.10
+Requires-Dist: grpcio>=1.59.0
+Requires-Dist: protobuf>=4.25.1
+Requires-Dist: rich>=13.9.3
+Requires-Dist: anyio>=4.9.0
+Requires-Dist: minijinja>=2.12.0
+Requires-Dist: pytest>=9.0.2
+Requires-Dist: pool>=0.1.2.dev0
+Provides-Extra: full
+Requires-Dist: pydantic>=2.11.5; extra == "full"
+Provides-Extra: console
+Requires-Dist: click>=8.1.7; extra == "console"
+Requires-Dist: prompt-toolkit>=3.0.48; extra == "console"
+Provides-Extra: all
+Requires-Dist: nebula5-python[console,full]; extra == "all"
+

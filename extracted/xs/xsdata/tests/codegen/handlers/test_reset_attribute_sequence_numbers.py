@@ -10,7 +10,7 @@ from xsdata.utils.testing import (
 )
 
 
-class ResetAttributeSequencesTests(FactoryTestCase):
+class ResetAttributeSequenceNumbersTests(FactoryTestCase):
     def setUp(self) -> None:
         super().setUp()
 
@@ -18,10 +18,6 @@ class ResetAttributeSequencesTests(FactoryTestCase):
         self.container = ClassContainer(config=self.config)
         self.container.step = Steps.FINALIZE
         self.processor = ResetAttributeSequenceNumbers(container=self.container)
-
-    def test_process_without_sequence_fields(self) -> None:
-        target = ClassFactory.elements(2)
-        self.processor.process(target)
 
     def test_process_without_parent_class(self) -> None:
         target = ClassFactory.create(

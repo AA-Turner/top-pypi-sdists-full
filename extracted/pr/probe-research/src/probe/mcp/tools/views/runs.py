@@ -3,9 +3,10 @@
 from __future__ import annotations
 from typing import Any
 from ....generated.code_state import make_agent_record
-from ....generated.pins import PinMetricKind
+from ....generated.metric_vocabulary import MetricKind, is_hardware_kind
 from ....generated.trainer_metrics import find_matched_trainers, is_other_reward
 from ....sdk import errors
+from ....sdk.client import RunTimeline
 from ....sdk.values.run_command_words import CommandListPart
 from ....shared.reads.search_contract import (
     EntityType,
@@ -52,8 +53,6 @@ _COMMAND_WRITER_FIELDS = ("accepts", "writer", "writer_seen_at", "writer_role")
 _BUNDLE_METRICS = "metrics"
 
 
-#: Machine telemetry rails: never a trainer's curve, whatever its key (R15).
-_TELEMETRY_KINDS = frozenset({PinMetricKind.HARDWARE, PinMetricKind.SYSTEM})
 #: What an `is_other_reward` key is called, and all that is said: its writer is unknown (event anchors and trial
 #: links come from any `run.log(timeline_event_id=...)`, not only Harbor).
 _OTHER_REWARD_NOTE = "not this trainer's score"
@@ -70,15 +69,15 @@ def _keep_found_other_rewards(block: dict, found: list[dict]) -> dict:
 
 def _get_reward_curves(series: list[dict]) -> list[dict]:
     """Each matched trainer's reward curve and the look-alikes the run logged, with the list's title and doc,
-    in the run's own key spelling and kind. Matched over non-telemetry rows only; bare `reward` is in no entry,
+    in the run's own key spelling and kind. Matched over every row but hardware (never a trainer's curve, whatever its key); bare `reward` is in no entry,
     so it (and any other `.../reward` key) is named under `other_rewards` (`is_other_reward`)."""
     recorded: dict[str, dict[str, str]] = {}
     for row in series:
         kind, key = str(row.get("kind")), str(row.get("key"))
         held = recorded.get(key.lower())
         # One row per key, as the page's resolver picks it: the first, unless a later one is the person's code.
-        if kind not in _TELEMETRY_KINDS and (
-            held is None or (kind == PinMetricKind.MODEL and held["kind"] != PinMetricKind.MODEL)
+        if not is_hardware_kind(kind) and (
+            held is None or (kind == MetricKind.MODEL and held["kind"] != MetricKind.MODEL)
         ):
             recorded[key.lower()] = {"kind": kind, "key": key}
     blocks = []
@@ -124,20 +123,29 @@ class RunViewsMixin:
         return _ViewData(payload={"record": value, "field": path})
 
     def _view_trajectory(self, entity: dict, request: _Req) -> _ViewData:
-        """The events on the run timeline. The run bundle carries event_type COUNTS, so before
+        """The events on the run timeline: what the run sent, then what the server adds (`is_built`: `event_type` `run`,
+        `machine` and `checkpoint`). The run bundle carries event_type COUNTS, so before
         this an agent could see that 500 rollouts happened and not one of what they
         did — the sharpest gap for an RL-pitched product."""
         run_id = str(entity["id"])
-        timeline_events, more, capped = self._bounded(
-            lambda limit: self.source.run_timeline_events(run_id, limit=limit, **request.filters),
-            request.offset,
-            _EVENT_BACKEND_MAX,
-        )
+        timeline: RunTimeline | None = None
+
+        def fetch(limit: int) -> list[dict]:
+            nonlocal timeline
+            timeline = self.source.read_run_timeline(run_id, limit=limit, **request.filters)
+            return timeline.events
+
+        timeline_events, more, capped = self._bounded(fetch, request.offset, _EVENT_BACKEND_MAX)
+        missing = []
+        if capped and timeline.is_cut:
+            missing.append(MissingMarker.EVENTS_BEYOND_BACKEND_LIMIT)
+        if timeline.is_built_cut:
+            missing.append(MissingMarker.BUILT_EVENTS_BEYOND_SERVER_LIMIT)
         return _ViewData(
             payload={"filters": request.filters or None},
             rows=timeline_events,
             rows_key="timeline_events",
-            missing=[MissingMarker.EVENTS_BEYOND_BACKEND_LIMIT] if capped else [],
+            missing=missing,
             more_beyond=more,
         )
 

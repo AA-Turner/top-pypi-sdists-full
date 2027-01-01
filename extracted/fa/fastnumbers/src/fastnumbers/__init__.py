@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 try:
-    # The redundant "as" tells mypy to treat as explict import
     from fastnumbers._version import __version__, __version_tuple__
 except ImportError:
     __version__ = "unknown version"
@@ -17,6 +16,7 @@ from .fastnumbers import (
     NUMBER_ONLY,
     RAISE,
     STRING_ONLY,
+    array as _array,  # type: ignore[reportAttributeAccessIssue]
     check_float,
     check_int,
     check_intlike,
@@ -38,9 +38,6 @@ from .fastnumbers import (
     try_int,
     try_real,
 )
-from .fastnumbers import (
-    array as _array,
-)
 
 try:
     import numpy as np
@@ -61,122 +58,24 @@ else:
         np.float64,
     }
 
-# Hide all type checking code at runtime behind this gate
 if TYPE_CHECKING:
     import array
+    import builtins
     from collections.abc import Iterable
-    from typing import Any, Callable, NewType, TypeVar, overload
+    from typing import Any
 
-    IntT = TypeVar("IntT", np.int_)
-    FloatT = TypeVar("FloatT", np.float64)
-    CallToInt = Callable[[Any], int]
-    CallToFloat = Callable[[Any], float]
-    ALLOWED_T = NewType("ALLOWED_T", object)
-    RAISE_T = NewType("RAISE_T", object)
-
-    ALLOWED_T = NewType("ALLOWED_T", object)
-    DISALLOWED_T = NewType("DISALLOWED_T", object)
-    INPUT_T = NewType("INPUT_T", object)
-    RAISE_T = NewType("RAISE_T", object)
-    STRING_ONLY_T = NewType("STRING_ONLY_T", object)
-    NUMBER_ONLY_T = NewType("NUMBER_ONLY_T", object)
-
-    # Selectors
-    ALLOWED: ALLOWED_T
-    DISALLOWED: DISALLOWED_T
-    INPUT: INPUT_T
-    RAISE: RAISE_T
-    STRING_ONLY: STRING_ONLY_T
-    NUMBER_ONLY: NUMBER_ONLY_T
-
-    @overload
-    def try_array(
-        input: Iterable[Any],
-        output: None = None,
-        *,
-        dtype: IntT,
-        inf: ALLOWED_T | int | CallToInt = ALLOWED,
-        nan: ALLOWED_T | int | CallToInt = ALLOWED,
-        on_fail: RAISE_T | int | CallToInt = RAISE,
-        on_overflow: RAISE_T | int | CallToInt = RAISE,
-        on_type_error: RAISE_T | int | CallToInt = RAISE,
-        base: int = 10,
-        allow_underscores: bool = False,
-    ) -> np.ndarray[IntT]: ...
-
-    @overload
-    def try_array(
-        input: Iterable[Any],
-        output: None = None,
-        *,
-        dtype: FloatT = np.float64,
-        inf: ALLOWED_T | int | float | CallToInt | CallToFloat = ALLOWED,
-        nan: ALLOWED_T | int | float | CallToInt | CallToFloat = ALLOWED,
-        on_fail: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        on_overflow: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        on_type_error: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        base: int = 10,
-        allow_underscores: bool = False,
-    ) -> np.ndarray[FloatT]: ...
-
-    @overload
-    def try_array(
-        input: Iterable[Any],
-        output: np.ndarray[IntT],
-        *,
-        inf: ALLOWED_T | int | CallToInt = ALLOWED,
-        nan: ALLOWED_T | int | CallToInt = ALLOWED,
-        on_fail: RAISE_T | int | CallToInt = RAISE,
-        on_overflow: RAISE_T | int | CallToInt = RAISE,
-        on_type_error: RAISE_T | int | CallToInt = RAISE,
-        base: int = 10,
-        allow_underscores: bool = False,
-    ) -> None: ...
-
-    @overload
-    def try_array(
-        input: Iterable[Any],
-        output: np.ndarray[FloatT],
-        *,
-        inf: ALLOWED_T | int | float | CallToInt | CallToFloat = ALLOWED,
-        nan: ALLOWED_T | int | float | CallToInt | CallToFloat = ALLOWED,
-        on_fail: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        on_overflow: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        on_type_error: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        base: int = 10,
-        allow_underscores: bool = False,
-    ) -> None: ...
-
-    @overload
-    def try_array(
-        input: Iterable[Any],
-        output: array.array[int],
-        *,
-        inf: ALLOWED_T | int | CallToInt = ALLOWED,
-        nan: ALLOWED_T | int | CallToInt = ALLOWED,
-        on_fail: RAISE_T | int | CallToInt = RAISE,
-        on_overflow: RAISE_T | int | CallToInt = RAISE,
-        on_type_error: RAISE_T | int | CallToInt = RAISE,
-        base: int = 10,
-        allow_underscores: bool = False,
-    ) -> None: ...
-
-    @overload
-    def try_array(
-        input: Iterable[Any],
-        output: array.array[float],
-        *,
-        inf: ALLOWED_T | int | float | CallToInt | CallToFloat = ALLOWED,
-        nan: ALLOWED_T | int | float | CallToInt | CallToFloat = ALLOWED,
-        on_fail: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        on_overflow: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        on_type_error: RAISE_T | int | float | CallToInt | CallToFloat = RAISE,
-        base: int = 10,
-        allow_underscores: bool = False,
-    ) -> None: ...
+    import numpy.typing as npt
 
 
-def try_array(input, output=None, *, dtype=None, **kwargs):  # noqa: A002, D417
+def try_array(  # noqa: D417
+    input: Iterable[Any],  # noqa: A002
+    output: npt.NDArray[np.integer | np.floating]
+    | array.array[builtins.int | builtins.float]
+    | None = None,
+    *,
+    dtype: npt.DTypeLike | None = None,
+    **kwargs,  # noqa: ANN003
+) -> npt.NDArray[np.integer | np.floating] | None:
     r"""
     Quickly convert an iterable's contents into an array.
 
@@ -210,6 +109,12 @@ def try_array(input, output=None, *, dtype=None, **kwargs):  # noqa: A002, D417
         Control how NaN is interpreted/handled. Behavior matches that of
         `inf` except it is for the string \"nan\" and the value NaN.
         Ignored if the *dtype* is integral.
+    overflow : optional
+        Control how finite values that overflow to infinity are handled.
+        Behavior matches that of ``inf``. Ignored if the *dtype* is integral.
+    underflow : optional
+        Control how nonzero values that underflow to zero are handled.
+        Behavior matches that of ``inf``. Ignored if the *dtype* is integral.
     on_fail : optional
         Control what happens when an input string cannot be converted to a *float*.
         The default is *RAISE* to indicate a *ValueError* should be raised, a
@@ -217,22 +122,31 @@ def try_array(input, output=None, *, dtype=None, **kwargs):  # noqa: A002, D417
         return an alternate value, or a default value to be returned instead of the
         input.
     on_overflow : optional
-        Control what happens when the input does not fit in the desired output data
-        type. Behavior matches that of ``on_fail`` except that a *OverflowError* is
-        raised instead of *ValueError*.
+        Control what happens when the input does not fit in the desired integral
+        output data type. This is a non-recoverable error (unlike float overflow).
+        Behavior matches that of ``on_fail`` except that a *OverflowError* is raised
+        instead of *ValueError*.
     on_type_error : optional
         Control what happens when the input is neither numeric nor string. Behavior
         matches that of ``on_fail`` except that a *TypeError* is raised instead of
         *ValueError*.
     base : int, optional
-        Follows the rules of Python's built-in :func:*int*; see it's
+        Follows the rules of Python's built-in :func:`int`; see it's
         documentation for your Python version. If given, the input
         **must** be of type *str*. Ignored if the *dtype* is not integral.
+    apply_sign_on_replace : bool, optional
+        Apply the input sign to replacement values for *inf*, *nan*, *overflow*,
+        and *underflow*. Does not apply to callables. The default is *False*.
     allow_underscores : bool, optional
         Underscores are allowed in numeric literals and in strings passed to *int*
         or *float* (see PEP 515 for details on what is and is not allowed). You can
         enable that behavior by setting this option to *True* - the default is
         *False*.
+    allow_unicode_chars : bool, optional
+        As a convenience, by default single unicode characters that are valid
+        digits or numerals (depending on the *dtype*) will be converted
+        to numeric types. To disable this behavior set this option to *False* -
+        the default is *True*.
 
     Returns
     -------
@@ -257,16 +171,17 @@ def try_array(input, output=None, *, dtype=None, **kwargs):  # noqa: A002, D417
     RuntimeError
         If ``output`` is not *None* but *numpy* is not installed.
     TypeError
-        If the value (or return value of the callable) given to `inf,` `nan`,
-        ``on_fail``, ``on_overflow``, or ``on_type_error`` is not a float or int.
+        If the value (or return value of the callable) given to `inf`, `nan`,
+        `overflow`, `underflow`, ``on_fail``, ``on_overflow``, or
+        ``on_type_error`` is not a float or int.
     OverflowError
         If the *dtype* is integral and the value (or return value of the
-        callable) given to ``on_fail``, ``on_overflow``, or ``on_type_error`` cannot
-        fit into the data type specified.
+        callable) given to ``on_fail``, ``on_overflow``, or
+        ``on_type_error`` cannot fit into the data type specified.
     ValueError
         If the *dtype* is integral and the value (or return value of the
-        callable) given to ``on_fail``, ``on_overflow``, or ``on_type_error`` is a
-        float.
+        callable) given to ``on_fail``, ``on_overflow``, or
+        ``on_type_error`` is a float.
 
     Examples
     --------
@@ -274,6 +189,15 @@ def try_array(input, output=None, *, dtype=None, **kwargs):  # noqa: A002, D417
         >>> import numpy as np
         >>> try_array(["5", "3", "8"])
         array([5., 3., 8.])
+        >>> try_array(["1e1000", "-1e-1000"], overflow=12.0, underflow=13.0)
+        array([12., 13.])
+        >>> try_array(
+        ...     ["1e1000", "-1e-1000"],
+        ...     overflow=12.0,
+        ...     underflow=13.0,
+        ...     apply_sign_on_replace=True,
+        ... )
+        array([ 12., -13.])
         >>> output = np.empty(3, dtype=np.int32)
         >>> try_array(["5", "3", "8"], output=output)
         >>> np.array_equal(output, np.array([5, 3, 8], dtype=np.int32))
@@ -302,21 +226,21 @@ def try_array(input, output=None, *, dtype=None, **kwargs):  # noqa: A002, D417
     else:
         return_output = False
 
-        # Let's be conservative about what we feed to the C++ code.
-        try:
-            if output.dtype.type not in _allowed_dtypes:
-                raise TypeError(
-                    "The only supported numpy dtypes for output are: "
-                    + ", ".join(sorted([x.__name__ for x in _allowed_dtypes]))
-                    + f" not {output.dtype.name}"
-                )
-        except AttributeError:
-            if not hasattr(output, "typecode"):
-                msg = (
-                    "Only numpy ndarray and array.array types for output are "
-                    f"supported, not {type(output)}"
-                )
-                raise TypeError(msg) from None
+    # Let's be conservative about what we feed to the C++ code.
+    try:
+        if output.dtype.type not in _allowed_dtypes:
+            raise TypeError(
+                "The only supported numpy dtypes for output are: "
+                + ", ".join(sorted([x.__name__ for x in _allowed_dtypes]))
+                + f" not {output.dtype.name}"
+            )
+    except AttributeError:
+        if not hasattr(output, "typecode"):
+            msg = (
+                "Only numpy ndarray and array.array types for output are "
+                f"supported, not {type(output)}"
+            )
+            raise TypeError(msg) from None
 
     # Call the C++ extension
     _array(input, output, **kwargs)

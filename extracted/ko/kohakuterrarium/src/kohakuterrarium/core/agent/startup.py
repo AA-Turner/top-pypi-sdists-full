@@ -1,0 +1,254 @@
+"""Agent start-up: module start order, wiring, MCP, compaction and plugins."""
+
+import asyncio
+from pathlib import Path
+
+from kohakuterrarium.bootstrap.plugins import init_plugins
+from kohakuterrarium.core.agent.history.compact import (
+    restore_compact_state_from_session,
+    restore_resume_compact_state,
+)
+from kohakuterrarium.core.agent.history.selection import track_plugin_selection
+from kohakuterrarium.core.agent.mcp import (
+    inject_mcp_tools_into_prompt,
+    make_mcp_manager,
+    register_tools_for_servers,
+)
+from kohakuterrarium.core.agent.mcp_start import McpStart
+from kohakuterrarium.core.agent.observability import wire_plugin_failures
+from kohakuterrarium.core.agent.turn.course import NOT_STARTED, PAUSED
+from kohakuterrarium.core.channel import quoted
+from kohakuterrarium.core.compact.config import CompactConfig, compact_config
+from kohakuterrarium.core.compact.manager import CompactManager
+from kohakuterrarium.core.controller.plugins import register_plugin_and_package_commands
+from kohakuterrarium.core.events import EventNotice
+from kohakuterrarium.core.recovery.budget import tell_note
+from kohakuterrarium.core.shown_name import created_name
+from kohakuterrarium.core.token_ledger import ledger_for
+from kohakuterrarium.llm.client_slot import prepare_in_background
+from kohakuterrarium.llm.message import content_display_text
+from kohakuterrarium.modules.plugin.base import PluginContext
+from kohakuterrarium.plugins_context import build_agent, spawn_child_agent
+from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.platform.mobile_sandbox import default_workdir
+from kohakuterrarium.utils.wording.config_values import told_with
+
+logger = get_logger(__name__)
+
+# Whoever started the creature gets a prompt drawn first.
+PREPARE_MODEL_AFTER_S = 0.5
+
+
+class AgentStartupMixin:
+    """Bring a built agent's modules up: ``start`` and the steps it runs."""
+
+    _mcp_start: McpStart | None = None
+    _idle_compacting: asyncio.Task[None] | None = None
+    spawn_for_plugin = staticmethod(spawn_child_agent)
+    build_for_plugin = staticmethod(build_agent)
+
+    async def start(self) -> None:
+        """Start all agent modules."""
+        logger.info("Starting agent", agent_name=self.config.name)
+        self._prepare_restart()
+
+        # Stash the running loop so cross-thread schedulers (TUI promote)
+        # can ``call_soon_threadsafe`` on it without ``get_event_loop()``
+        # (which raises in sync contexts on Python 3.14+).
+        self._event_loop = asyncio.get_running_loop()
+
+        await self.input.start()
+        await self.output_router.start()
+
+        # Wire TUI callbacks (Escape → interrupt, click → cancel/promote)
+        tui_input = getattr(self.input, "_tui", None)
+        if tui_input and tui_input._app:
+            tui_input._app.on_interrupt = self.interrupt
+        if tui_input:
+            tui_input.on_cancel_job = self._cancel_job
+            tui_input.on_promote_job = self._promote_handle
+
+        self._wire_trigger_notifications()
+        self._wire_subagent_activity()
+
+        self._running = True
+        self.ended_itself = False
+        self._paused = False
+        self.loop.let_go(PAUSED)
+        self._stopped = False
+        self._shutdown_event.clear()
+        session_output = getattr(self, "_session_output", None)
+        if session_output is not None:
+            session_output.mark_running()
+        # Fresh run: the startup trigger has not settled yet.
+        self._startup_settled.clear()
+        # A running agent keeps what its triggers bring until turns open.
+        await self.trigger_manager.start_all()
+
+        self.missing_keys.tell(self)
+        make_mcp_manager(self)
+        self._mcp_start = McpStart(self)
+
+        self.reach_place()
+        self._init_compact_manager()
+        if self.plugins and self.compact_manager is not None:
+            self.compact_manager._plugins = self.plugins
+        await self._load_plugins()
+        await self.refresh_kept_notes()
+        self._publish_session_info()
+
+        # Turns open last: events queued while the modules above were loading are
+        # processed with every module ready.
+        self.has_started = True
+        self.loop.open()
+        self.loop.let_go(NOT_STARTED)
+        self.reads_later.look()
+
+        if self._termination_checker:
+            self._termination_checker.attach_waits(self._turn_waits, self.outage.waits)
+            self._termination_checker.start()
+            self._watch_idle()
+        self._idle_compacting = asyncio.create_task(
+            self.idle_compaction.run(), name=f"idle_compaction_{self.config.name}"
+        )
+
+        self._event_loop.call_later(PREPARE_MODEL_AFTER_S, self._prepare_model)
+
+    def _prepare_model(self) -> None:
+        """Get the model's client ready while nobody has asked anything yet."""
+        if self._running:
+            prepare_in_background(self.llm)
+
+    def _wire_trigger_notifications(self) -> None:
+        """Give each fired event the notice that is shown when a turn takes it."""
+
+        def _on_trigger_fired(trigger_id, event):
+            ctx = event.context or {}
+            channel = ctx.get("channel", "")
+            sender = ctx.get("sender", "")
+            trigger = self.trigger_manager.get_trigger(trigger_id)
+            # What came, else what the trigger tells by itself.
+            said = ctx.get("raw_content") or getattr(trigger, "prompt", None) or ""
+            content = content_display_text(said)
+            detail = f"[{trigger_id}] channel={channel} sender={sender}"
+            event.notice = EventNotice(
+                "trigger_fired",
+                detail,
+                {
+                    "trigger_id": trigger_id,
+                    "ui_name": getattr(trigger, "ui_name", ""),
+                    "event_type": event.type,
+                    "channel": channel,
+                    "sender": sender,
+                    "message_id": ctx.get("message_id", ""),
+                    "content": content[:2000],
+                    **quoted(ctx),
+                },
+            )
+
+        self.trigger_manager.on_trigger_fired = _on_trigger_fired
+
+    def _wire_subagent_activity(self) -> None:
+        """Hear what sub-agents do, and show it."""
+
+        # Wire sub-agent tool activity -> parent output
+        def _on_sa_tool_activity(
+            sa_name, activity_type, tool_name, detail, sa_job_id="", extra=None
+        ):
+            meta = {
+                "subagent": sa_name,
+                "tool": tool_name,
+                "detail": detail,
+                "job_id": sa_job_id,
+            }
+            if extra:
+                meta.update(extra)
+            if activity_type == "token_update":
+                ledger_for(self).children.report(sa_job_id, meta)
+                if self._termination_checker:
+                    self._termination_checker.count_job_tokens(sa_job_id, meta)
+            self.output_router.notify_activity(
+                f"subagent_{activity_type}",
+                f"[{sa_name}] [{tool_name}] {detail}",
+                metadata=meta,
+            )
+
+        self.subagent_manager._on_tool_activity = _on_sa_tool_activity
+        self.subagent_manager.on_note = lambda note: tell_note(self.output_router, note)
+
+    def _inject_mcp_tools_into_prompt(self) -> None:
+        """Offer the connected servers: their meta-tools and the prompt section."""
+        register_tools_for_servers(self)
+        inject_mcp_tools_into_prompt(self)
+
+    def _init_compact_manager(self) -> None:
+        """Initialize the auto-compact manager.
+
+        If compact.max_tokens not set, derives from LLM profile's max_context.
+        Restores compact_count from session store if available.
+        """
+        window = getattr(self.llm, "_profile_max_context", CompactConfig.max_tokens)
+        with told_with(self.config.config_place):
+            compact_cfg = compact_config(self.config.compact, window)
+        self.compact_manager = CompactManager(compact_cfg)
+        self.compact_manager._controller = self.controller
+        self.compact_manager._agent = self
+        self.compact_manager._llm = self._build_own_llm()
+        self.compact_manager._output_router = self.output_router
+        self.compact_manager._agent_name = self.config.name
+        self._follow_length()
+        self._wire_overflow_rescue()
+        self.controller.fit_context = self.compact_manager.ensure_fits
+        self.controller.asks = self.silence.asks
+        self.controller.elapsed = lambda: self.outage.clock.elapsed()
+        if self.session_store:
+            self.compact_manager._session_store = self.session_store
+            restore_compact_state_from_session(
+                self.compact_manager, self.session_store, self.config.name
+            )
+        else:
+            restore_resume_compact_state(self.compact_manager, None, self.config.name)
+
+    def _init_plugins(self) -> None:
+        """Make the plugins of the config and the packages, unless a program gave some,
+        and hand them to everything that asks them."""
+        if not self.plugins:
+            self.plugins = init_plugins(
+                getattr(self.config, "plugins", []) or [],
+                self._loader,
+                default_plugins=getattr(self.config, "default_plugins", []) or [],
+                strict=self._strict,
+                tells_limits=False,
+            )
+        if not self.plugins:
+            return
+        track_plugin_selection(self)
+        if hasattr(self, "controller"):
+            self.controller.plugins = self.plugins
+        if self.compact_manager is not None:
+            self.compact_manager._plugins = self.plugins
+        if self._termination_checker is not None:
+            self._termination_checker.attach_plugins(self.plugins)
+            self._termination_checker.attach_scratchpad(
+                getattr(self, "scratchpad", None)
+            )
+        if hasattr(self, "subagent_manager") and self.subagent_manager is not None:
+            self.subagent_manager._parent_plugins = self.plugins
+
+    async def _load_plugins(self) -> None:
+        """Load plugins, register pluggable commands, fire on_agent_start."""
+        if not self.plugins:
+            return
+        wd = Path(self.executor._working_dir) if self.executor else default_workdir()
+        ctx = PluginContext(
+            agent_name=created_name(self),
+            working_dir=wd,
+            model=getattr(self.llm, "model", ""),
+            _host_agent=self,
+        )
+        wire_plugin_failures(self)
+        await self.plugins.load_all(ctx)
+        # Pluggable ##xxx## commands (cluster C.1) — after on_load so
+        # plugins can lazy-build their command handlers.
+        register_plugin_and_package_commands(self)
+        await self.plugins.notify("on_agent_start")

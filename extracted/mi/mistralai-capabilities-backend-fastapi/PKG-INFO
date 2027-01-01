@@ -1,0 +1,10 @@
+Metadata-Version: 2.4
+Name: mistralai-capabilities-backend-fastapi
+Version: 0.1.102
+Summary: The HTTP delivery machinery apps/api is built on: the file-based router loader, the hook runtime other capabilities extend it through, SSE encoding, and the gen-openapi command.
+License-Expression: Apache-2.0
+License-File: LICENSE
+Requires-Dist: pydantic>=2.14.1
+Requires-Dist: fastapi>=0.143.0 ; extra == 'fastapi'
+Requires-Python: >=3.12, <3.15
+Provides-Extra: fastapi

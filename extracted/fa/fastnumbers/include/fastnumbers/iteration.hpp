@@ -51,8 +51,8 @@ public:
     ListBuilder(ListBuilder&&) = delete;
     ListBuilder& operator=(const ListBuilder&) = delete;
 
-    // Default
-    ~ListBuilder() = default;
+    // Release the list if it was never handed to the caller
+    ~ListBuilder() noexcept { Py_XDECREF(m_list); }
 
     /**
      * \brief Add an item to the end of the list
@@ -71,8 +71,9 @@ public:
         // at the end of the list and we can just use append. Otherwise,
         // we insert the object directly into the list, replacing NULL.
         if (PyList_GET_SIZE(m_list) == m_index) {
-            if (PyList_Append(m_list, item)) {
-                Py_DECREF(m_list);
+            const int rc = PyList_Append(m_list, item);
+            Py_DECREF(item);
+            if (rc < 0) {
                 throw exception_is_set();
             }
         } else {
@@ -84,7 +85,18 @@ public:
     }
 
     /// Return the stored list to the user
-    PyObject* get() noexcept { return m_list; }
+    PyObject* get() noexcept(false)
+    {
+        // Drop unused slots if the length hint was too large
+        if (m_index < PyList_GET_SIZE(m_list)) {
+            if (PyList_SetSlice(m_list, m_index, PyList_GET_SIZE(m_list), nullptr) < 0) {
+                throw exception_is_set();
+            }
+        }
+        PyObject* list = m_list;
+        m_list = nullptr;
+        return list;
+    }
 
 private:
     /// The list itself
@@ -172,9 +184,15 @@ public:
         , m_seq_size(0)
         , m_convert(convert)
     {
-        if (PyList_Check(m_object) || PyTuple_Check(m_object)) {
+        if (PyList_Check(m_object)) {
             m_fast_sequence = m_object;
-            m_seq_size = PySequence_Fast_GET_SIZE(m_fast_sequence);
+            m_seq_size = PyList_Size(m_fast_sequence);
+            if (m_seq_size < 0) {
+                throw exception_is_set();
+            }
+        } else if (PyTuple_Check(m_object)) {
+            m_fast_sequence = m_object;
+            m_seq_size = PyTuple_GET_SIZE(m_fast_sequence);
         } else {
             if ((m_iterator = PyObject_GetIter(m_object)) == nullptr) {
                 throw exception_is_set();
@@ -226,8 +244,7 @@ public:
 
             // Now that we are here, we can free the iterator if it had been created,
             // and store the new sequence length.
-            Py_XDECREF(m_iterator);
-            m_iterator = nullptr;
+            Py_CLEAR(m_iterator);
             return (m_seq_size = PyList_GET_SIZE(m_fast_sequence));
         }
     }
@@ -345,6 +362,18 @@ private:
     std::function<PayloadType(PyObject*)> m_convert;
 
 private:
+    PyObject* get_sequence_item(const Py_ssize_t index) const noexcept
+    {
+#if PY_MAJOR_VERSION == 3 && PY_MINOR_VERSION >= 13
+        if (PyList_Check(m_fast_sequence)) {
+            return PyList_GetItemRef(m_fast_sequence, index);
+        }
+        return Py_NewRef(PyTuple_GET_ITEM(m_fast_sequence, index));
+#else
+        return Py_NewRef(PySequence_Fast_GET_ITEM(m_fast_sequence, index));
+#endif
+    }
+
     std::optional<PayloadType> next() noexcept(false)
     {
         PyObject* item = nullptr;
@@ -357,16 +386,23 @@ private:
                 return std::nullopt;
             }
 
-            // Access the data in the input sequence directly.
-            // The returned object is a borrowed reference, so we do not
-            // need to manage the reference counts.
-            item = PySequence_Fast_GET_ITEM(m_fast_sequence, m_index);
+            item = get_sequence_item(m_index);
+            if (item == nullptr) {
+                throw exception_is_set();
+            }
 
             // Before moving on, increment our internal counter.
             m_index += 1;
 
             // Convert the item to the correct value and return.
-            return m_convert(item);
+            try {
+                PayloadType retval = m_convert(item);
+                Py_DECREF(item);
+                return retval;
+            } catch (...) {
+                Py_DECREF(item);
+                throw;
+            }
         }
 
         // Otherwise, the object was an iterator and we use the iteration

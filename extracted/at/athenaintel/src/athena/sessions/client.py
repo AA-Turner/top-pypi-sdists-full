@@ -164,7 +164,7 @@ class SessionsClient:
 
     def get(self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> SessionOut:
         """
-        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, and cost.
+        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, cost, and what its runs go by: its autonomy level and the environment picked for its computer.
 
         Parameters
         ----------
@@ -460,7 +460,7 @@ class AsyncSessionsClient:
 
     async def get(self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> SessionOut:
         """
-        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, and cost.
+        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, cost, and what its runs go by: its autonomy level and the environment picked for its computer.
 
         Parameters
         ----------

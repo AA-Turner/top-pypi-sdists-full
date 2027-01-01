@@ -1,15 +1,19 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
+import re
 import sqlite3
 
+from lib.core.common import Backend
 from lib.core.common import cleanReplaceUnicode
 from lib.core.common import getSafeExString
 from lib.core.common import unsafeSQLIdentificatorNaming
+from lib.core.convert import getUnicode
+from lib.core.enums import DBMS
 from lib.core.exception import SqlmapConnectionException
 from lib.core.exception import SqlmapGenericException
 from lib.core.exception import SqlmapValueException
@@ -68,7 +72,7 @@ class Replication(object):
                     else:
                         self.execute('CREATE TABLE "%s" (%s)' % (self.name, ','.join('"%s"' % unsafeSQLIdentificatorNaming(colname).replace('"', '""') for colname in self.columns)))
                 except Exception as ex:
-                    errMsg = "problem occurred ('%s') while initializing the sqlite database " % getSafeExString(ex, UNICODE_ENCODING)
+                    errMsg = "problem occurred ('%s') while initializing the SQLite database " % getSafeExString(ex, UNICODE_ENCODING)
                     errMsg += "located at '%s'" % self.parent.dbpath
                     raise SqlmapGenericException(errMsg)
 
@@ -78,7 +82,9 @@ class Replication(object):
             """
 
             if len(values) == len(self.columns):
-                self.execute('INSERT INTO "%s" VALUES (%s)' % (self.name, ','.join(['?'] * len(values))), safechardecode(values))
+                # Note: PostgreSQL's (textual) form of BYTEA (e.g. \x89504e47) must not be mistaken for a safe encoded character
+                values = [_ if Backend.isDbms(DBMS.PGSQL) and re.search(r"\A\\x(?:[0-9a-f]{2}){2,}\Z", getUnicode(_)) else safechardecode(_) for _ in values]
+                self.execute('INSERT INTO "%s" VALUES (%s)' % (self.name, ','.join(['?'] * len(values))), values)
             else:
                 errMsg = "wrong number of columns used in replicating insert"
                 raise SqlmapValueException(errMsg)
@@ -90,7 +96,7 @@ class Replication(object):
                 except UnicodeError:
                     self.parent.cursor.execute(sql, cleanReplaceUnicode(parameters or []))
             except sqlite3.OperationalError as ex:
-                errMsg = "problem occurred ('%s') while accessing sqlite database " % getSafeExString(ex, UNICODE_ENCODING)
+                errMsg = "problem occurred ('%s') while accessing SQLite database " % getSafeExString(ex, UNICODE_ENCODING)
                 errMsg += "located at '%s'. Please make sure that " % self.parent.dbpath
                 errMsg += "it's not used by some other program"
                 raise SqlmapGenericException(errMsg)
@@ -98,7 +104,7 @@ class Replication(object):
         def beginTransaction(self):
             """
             Great speed improvement can be gained by using explicit transactions around multiple inserts.
-            Reference: http://stackoverflow.com/questions/4719836/python-and-sqlite3-adding-thousands-of-rows
+            Reference: https://stackoverflow.com/questions/4719836/python-and-sqlite3-adding-thousands-of-rows
             """
             self.execute('BEGIN TRANSACTION')
 

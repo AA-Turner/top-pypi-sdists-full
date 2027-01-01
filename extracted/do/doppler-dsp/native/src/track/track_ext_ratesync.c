@@ -161,6 +161,8 @@ RateSyncObj_init (RateSyncObject *self, PyObject *args, PyObject *kwds)
                                      zeta, ted);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "RateSync: invalid parameter (need sps >= m, 0 <= "
                        "beta <= 1, span >= 1, m even in [2, 8], num_phases a "
@@ -197,7 +199,7 @@ RateSyncObj_steps_max_out (RateSyncObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_ratesync_steps_max_out (self->handle));
@@ -208,7 +210,7 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -253,7 +255,7 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
           return NULL;
         }
       size_t _omax    = dp_ratesync_steps_max_out (self->handle);
@@ -272,7 +274,7 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -286,6 +288,12 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_ratesync_steps (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -316,7 +324,7 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -344,7 +352,7 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -357,6 +365,12 @@ RateSyncObj_steps (RateSyncObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_ratesync_steps (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -388,7 +402,7 @@ RateSyncObj_set_telemetry (RateSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "tlm", "prefix", "decim", NULL };
@@ -436,7 +450,7 @@ RateSyncObj_set_telemetry (RateSyncObject *self, PyObject *args,
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   int _rc = dp_ratesync_set_telemetry (self->handle, tlm, prefix, decim);
@@ -460,7 +474,7 @@ RateSyncObj_configure (RateSyncObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "bn", "zeta", NULL };
@@ -470,7 +484,7 @@ RateSyncObj_configure (RateSyncObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   int _rc = dp_ratesync_configure (self->handle, bn, zeta);
@@ -492,7 +506,7 @@ RateSyncObj_configure_lock_raw (RateSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -546,7 +560,7 @@ RateSyncObj_configure_lock_raw (RateSyncObject *self, PyObject *args,
   uint32_t n_down = (uint32_t)n_down_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   dp_ratesync_configure_lock_raw (self->handle, avgs, up_thresh, down_thresh,
@@ -560,7 +574,7 @@ RateSyncObj_configure_acquisition (RateSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   static char       *_kwlist[]   = { "symbols", "quality", NULL };
@@ -592,7 +606,7 @@ RateSyncObj_configure_acquisition (RateSyncObject *self, PyObject *args,
   size_t symbols = (size_t)symbols_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   int _rc = dp_ratesync_configure_acquisition (self->handle, symbols, quality);
@@ -612,7 +626,7 @@ RateSyncObj_seed (RateSyncObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "eye", "rate", NULL };
@@ -622,7 +636,7 @@ RateSyncObj_seed (RateSyncObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   int _rc = dp_ratesync_seed (self->handle, eye, rate);
@@ -641,12 +655,12 @@ RateSyncObj_reset (RateSyncObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   dp_ratesync_reset (self->handle);
@@ -658,7 +672,7 @@ RateSyncObj_state_bytes (RateSyncObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_ratesync_state_bytes (self->handle));
@@ -669,7 +683,7 @@ RateSyncObj_get_state (RateSyncObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   size_t    _n = dp_ratesync_state_bytes (self->handle);
@@ -685,7 +699,7 @@ RateSyncObj_set_state (RateSyncObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -693,9 +707,14 @@ RateSyncObj_set_state (RateSyncObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_ratesync_state_bytes (self->handle))
+  size_t _need = dp_ratesync_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_ratesync_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -710,7 +729,7 @@ RateSync_getprop_settle_time (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_settle_time (self->handle));
@@ -720,7 +739,7 @@ RateSync_getprop_bn (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_bn (self->handle));
@@ -731,7 +750,7 @@ RateSync_setprop_bn (RateSyncObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -739,7 +758,7 @@ RateSync_setprop_bn (RateSyncObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return -1;
     }
   int _rc = dp_ratesync_set_bn (self->handle, v);
@@ -758,7 +777,7 @@ RateSync_getprop_timing_error (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_timing_error (self->handle));
@@ -768,7 +787,7 @@ RateSync_getprop_rate (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_rate (self->handle));
@@ -778,7 +797,7 @@ RateSync_getprop_ctrl (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_ctrl (self->handle));
@@ -788,7 +807,7 @@ RateSync_getprop_lock_stat (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_lock_stat (self->handle));
@@ -799,7 +818,7 @@ RateSync_getprop_lock_interval (RateSyncObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ratesync_get_lock_interval (self->handle));
@@ -809,7 +828,7 @@ RateSync_getprop_locked (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_ratesync_get_locked (self->handle)));
@@ -819,7 +838,7 @@ RateSync_getprop_presence (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_ratesync_get_presence (self->handle));
@@ -830,7 +849,7 @@ RateSync_setprop_presence (RateSyncObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return -1;
     }
   int v = 0;
@@ -838,7 +857,7 @@ RateSync_setprop_presence (RateSyncObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return -1;
     }
   dp_ratesync_set_presence (self->handle, v);
@@ -849,7 +868,7 @@ RateSync_getprop_valid (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_ratesync_get_valid (self->handle)));
@@ -859,7 +878,7 @@ RateSync_getprop_lifecycle (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   long        _v = (long)(self->handle->loop.state);
@@ -880,7 +899,7 @@ RateSync_getprop_clipped (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_ratesync_get_clipped (self->handle)));
@@ -890,7 +909,7 @@ RateSync_getprop__capsule (RateSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "RateSync is destroyed");
       return NULL;
     }
   /* Lent, not owned: the capsule never frees the pointer, and

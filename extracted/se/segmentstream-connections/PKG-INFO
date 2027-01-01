@@ -1,0 +1,79 @@
+Metadata-Version: 2.5
+Name: segmentstream-connections
+Version: 0.36.0
+Summary: Connection declarations for SegmentStream workspaces
+Project-URL: Homepage, https://segmentstream.com
+Author: SegmentStream
+License-Expression: Apache-2.0
+License-File: LICENSE
+License-File: NOTICE
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Typing :: Typed
+Requires-Python: <3.14,>=3.12
+Requires-Dist: pydantic<3,>=2.10
+Description-Content-Type: text/markdown
+
+# SegmentStream connections SDK
+
+`segmentstream-connections` holds the classes a workspace declares its connections with in
+`connections/connections.py`, and the inspection that turns them into the connections manifest
+The platform reads at deploy. It depends only on pydantic: declaring a connection installs no pipeline
+runtime.
+
+```python
+from segmentstream_connections import GoogleAdsConnection, TelegramBotConnection, secret_ref
+
+connections = (
+    GoogleAdsConnection(key="google_ads"),
+    TelegramBotConnection(key="telegram", token=secret_ref("agent-telegram-token")),
+)
+```
+
+Pipelines, the ontology and the agent refer to a connection by its key. Pipeline code reaches a
+connection through `segmentstream.get_connection(key).get_http_client()` from the pipeline SDK;
+credentials stay in the platform and are added to each request by its connection proxy.
+
+An API-key, OAuth2 or client-credentials connection may declare an API as a remote MCP server,
+with the tools the workspace allows; the platform refuses calls of any other tool and of a tool whose
+fixed arguments differ, and a read-only connection calls only its read tools:
+
+```python
+from segmentstream_connections import ApiKeyConnection, Bearer, McpApi, McpTool, Secret
+
+ApiKeyConnection(
+    key="github",
+    name="GitHub",
+    provider="github",
+    headers={"Authorization": Bearer(Secret(label="Token"))},
+    apis={
+        "api": "https://api.github.com/repos/o/r/",
+        "mcp": McpApi(
+            "https://api.githubcopilot.com/mcp/",
+            tools={
+                "search_code": McpTool.read(),
+                "issue_write": McpTool.write(method="create", owner="o", repo="r"),
+            },
+        ),
+    },
+    default_api="api",
+)
+```
+
+`connection.apis` keeps every API's URL; `connection.mcp` holds the MCP declarations.
+
+`python -I -m segmentstream_connections inspect OUTPUT` writes the manifest of the
+`connections.py` in the current directory. The platform runs it in an isolated build of the
+`connections/` project; it never runs against credentials.
+
+See `docs/connections.md` in a workspace project for every preset, custom OAuth2, API-key and
+client-credentials connections, and authorization.
+
+## Compatibility
+
+The pipeline SDK depends on this package and still re-exports its classes from
+`segmentstream.connections` and `segmentstream`, so workspaces that import them from there keep
+deploying. Import them from `segmentstream_connections` instead; the re-export will be removed.

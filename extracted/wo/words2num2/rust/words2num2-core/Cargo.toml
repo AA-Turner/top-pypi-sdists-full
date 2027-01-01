@@ -1,0 +1,33 @@
+[package]
+name = "words2num2-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust core for words2num2 — parse spoken-form numbers back to numeric values across 100+ locales (the inverse of num2words2). No Python."
+license.workspace = true
+repository.workspace = true
+keywords = ["number", "words", "parse", "i18n", "nlp"]
+categories = ["parser-implementations", "internationalization", "text-processing"]
+
+[dependencies]
+# Published on crates.io; supplies the num2words2 rendering used to build the
+# reverse lookup tables. The floor is explicit: the tables are derived from
+# this renderer, so a words2num2 release must be reproducible from crates.io
+# alone. 0.2.0 is num2words2 1.0.21's renderer; the spellings of 0.1.x that it
+# changed are still read (ord_forms, legacy_compounds, w2n_decimal).
+num2words2-core = "0.2.0"
+# 0.4.2: 0.4.0/0.4.1 do not build on rustc >= 1.73 (div_ceil).
+num-bigint = "0.4.2"
+# 0.4.7: BigDecimal::to_plain_string (#921).
+bigdecimal = "0.4.7"
+# NFKD normalisation + combining-mark detection, matching Python's unicodedata.
+# 0.1.2: char::is_combining_mark (#921).
+unicode-normalization = "0.1.2"
+# Phone numbers (`phone=True`): Google libphonenumber's numbering plans, compiled
+# in (Apache-2.0), so the package keeps no runtime dependency.
+# It pulls postcard 1.x with default features, so the lock keeps heapless 0.7.17
+# (RUSTSEC-2026-0574 to -0582, fixed in 0.9.4; #12913): phonenumber 0.3.10 is its
+# newest release. Unreachable: phonenumber only calls postcard::to_io and
+# from_bytes, which use no heapless type. Never add heapless or postcard here
+# while it lasts; bump once phonenumber moves to postcard 2 (no heapless).
+phonenumber = "0.3.10"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -53,7 +53,7 @@ def scan(url=None, requestFile=None, timeout=None, outputDir=None, raw=None, **o
     Runs a sqlmap scan in a dedicated subprocess and returns its structured result (library usage).
 
     Keyword options are plain sqlmap option names - exactly the names used in a sqlmap configuration
-    file (data/sqlmap.conf) and by the REST API, i.e. the 'conf' names, NOT command line switches. So
+    file (sqlmap.conf) and by the REST API, i.e. the 'conf' names, NOT command line switches. So
     scan(url, technique="BEU", getBanner=True, dumpTable=True, tbl="users", level=3) is equivalent to
     the config file lines 'technique = BEU', 'getBanner = True', 'dumpTable = True', 'tbl = users',
     'level = 3'. Unknown names are rejected. The scan is driven through a generated config file passed
@@ -135,7 +135,7 @@ def scan(url=None, requestFile=None, timeout=None, outputDir=None, raw=None, **o
     logHandle, logFile = tempfile.mkstemp(prefix="sqlmap-", suffix=".log")
     devnull = open(os.devnull, "rb")
 
-    kwargs = {"shell": False, "close_fds": os.name != "nt", "cwd": os.path.dirname(SQLMAP_FILE) or '.', "stdin": devnull, "stdout": logHandle, "stderr": subprocess.STDOUT}
+    kwargs = {"shell": False, "close_fds": os.name != "nt", "stdin": devnull, "stdout": logHandle, "stderr": subprocess.STDOUT}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     elif sys.version_info >= (3, 2):

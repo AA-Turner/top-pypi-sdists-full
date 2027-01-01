@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 DBMS version/fork fingerprinting (plugins/dbms/<dbms>/fingerprint.py). Each
@@ -18,11 +18,12 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _testutils import bootstrap, set_dbms, reset_dbms
+from _testutils import bootstrap, set_dbms, reset_dbms, restore_attrs, save_attrs
 bootstrap()
 
 from lib.core.data import conf, kb
 from lib.core.common import Backend
+from lib.core.settings import UNKNOWN_DBMS_VERSION
 
 # (display name, fingerprint module, handler package)
 TARGETS = [
@@ -106,6 +107,18 @@ class TestFingerprint(unittest.TestCase):
             kb[k] = v
         self._inject.getValue, self._inject.checkBooleanExpression = self._inject_saved
 
+    def test_maxdb_minor_version(self):
+        mod = importlib.import_module("plugins.dbms.maxdb.fingerprint")
+        saved = save_attrs(mod.Request, "queryPage") + save_attrs(mod.agent, "payload")
+        set_dbms("SAP MaxDB")
+        try:
+            mod.Request.queryPage = staticmethod(lambda *args, **kwargs: True)
+            mod.agent.payload = lambda *args, **kwargs: ""
+            mod.inject.checkBooleanExpression = lambda expression, *args, **kwargs: expression.startswith("7=") and "MAJOR" in expression or expression.startswith("0=") and "MINOR" in expression
+            self.assertEqual(_handler_cls("plugins.dbms.maxdb")()._versionCheck(), "7.0")
+        finally:
+            restore_attrs(saved)
+
     def _drive(self, name, modpath, pkg, oracle):
         set_dbms(name)
         Backend.setVersionList(["1.0"])
@@ -149,6 +162,17 @@ class TestFingerprint(unittest.TestCase):
                       "%s checkDbms() returned a non-bool: %r" % (name, verdict))
         return fp
 
+    def test_h2_version_of_recognized_dbms(self):
+        # version decides on the used columns of the system tables (e.g. --users), hence, it's needed even if DBMS has been already recognized (e.g. from an error message)
+        from plugins.dbms.h2 import H2Map
+        mod = importlib.import_module("plugins.dbms.h2.fingerprint")
+        for result, version in ((True, "2"), (False, "1")):
+            set_dbms("H2")
+            kb.dbms, kb.dbmsVersion = "H2", [UNKNOWN_DBMS_VERSION]
+            mod.inject.checkBooleanExpression = lambda e, *a, **k: result
+            self.assertTrue(H2Map().checkDbms())
+            self.assertEqual(Backend.getVersion(), version)
+
     def test_fingerprint_oracle_true(self):
         for name, modpath, pkg in TARGETS:
             self._drive(name, modpath, pkg, True)
@@ -190,6 +214,75 @@ class TestFingerprint(unittest.TestCase):
         finally:
             conf.extensiveFp = False
 
+    def test_hana_version(self):
+        set_dbms("SAP HANA")
+        conf.extensiveFp = True
+        kb.dbmsVersion = None
+        self._inject.checkBooleanExpression = lambda expression, *args, **kwargs: "LIKE" not in expression or "LIKE '2.%'" in expression
+        self._inject.getValue = lambda *args, **kwargs: None
+        self.assertTrue(_handler_cls("plugins.dbms.hana")().checkDbms())
+        self.assertEqual(kb.dbmsVersion, ["2"])
+
+    def test_firebird_recent_versions(self):
+        for version, unsupported in (("3.0", ("HEX_ENCODE", "QUARTER")), ("4.0", ("QUARTER",)), ("5.0", ())):
+            set_dbms("Firebird")
+            conf.extensiveFp = True
+            kb.dbmsVersion = None
+            self._inject.checkBooleanExpression = lambda expression, *args, **kwargs: not any(_ in expression for _ in unsupported)
+            self._inject.getValue = lambda *args, **kwargs: None
+            self.assertTrue(_handler_cls("plugins.dbms.firebird")().checkDbms())
+            self.assertEqual(kb.dbmsVersion, [version])
+    def test_sybase_16(self):
+        import re
+
+        banner = "Adaptive Server Enterprise/16.0 SP03 PL02/EBF 27413 SMP/P/x86_64/SLES 11.1/ase160sp03pl02x/3034/64-bit/FBO/Fri Oct 6 05:21:53 2017"
+
+        def oracle(expression, *args, **kwargs):
+            patterns = re.findall(r"LIKE '([^']+)'", expression)
+            return not patterns or any(re.search(re.escape(_.strip('%')).replace(r"\%", '%').replace('%', ".*"), banner) for _ in patterns)
+
+        set_dbms("Sybase")
+        conf.extensiveFp = True
+        kb.dbmsVersion = None
+        self._inject.checkBooleanExpression = oracle
+        self._inject.getValue = lambda query, *args, **kwargs: banner[:1] if "SUBSTRING" in query else None
+        self.assertTrue(_handler_cls("plugins.dbms.sybase")().checkDbms())
+        self.assertEqual(kb.dbmsVersion, ["16"])
+    def test_postgresql_10(self):
+        unsupported = ("[1,2,3][2]", "JSON_QUERY(", "RANDOM_NORMAL(", "REGEXP_COUNT(", "TRIM_ARRAY(", "anycompatible", "SINH(", "SHA256(", "XMLTABLE(NULL)")  # Note: XMLTABLE() without PASSING/COLUMNS is a syntax error
+        set_dbms("PostgreSQL")
+        conf.extensiveFp = True
+        kb.dbmsVersion = None
+        self._inject.checkBooleanExpression = lambda expression, *args, **kwargs: not any(_ in expression for _ in unsupported)
+        self._inject.getValue = lambda *args, **kwargs: None
+        self.assertTrue(_handler_cls("plugins.dbms.postgresql")().checkDbms())
+        self.assertEqual(kb.dbmsVersion, [">= 10.0", "< 11.0"])
+
+    def test_mysql_comment_version(self):
+        import re
+
+        set_dbms("MySQL")
+        for version, expected in ((80045, "8.0.45"), (80413, "8.4.13"), (90704, "9.7.4"), (50744, "5.7.44")):
+            self._inject.checkBooleanExpression = lambda expression, *args, **kwargs: "/*!" not in expression or int(re.search(r"/\*!(\d+)", expression).group(1)) > version
+            self.assertEqual(_handler_cls("plugins.dbms.mysql")()._commentCheck(), expected)
+
+    def test_cratedb_is_not_duckdb(self):
+        from lib.core.enums import FORK
+
+        # CrateDB answers to the PostgreSQL payloads and has the bare list literal too, but not TO_HEX()
+        for oracle, expected in ((lambda _: "[1,2,3][2]" in _ and "TO_HEX(" not in _, False), (lambda _: "[1,2,3][2]" in _, True)):
+            set_dbms("PostgreSQL")
+            self._inject.checkBooleanExpression = lambda expression, *args, **kwargs: oracle(expression)
+            self.assertEqual("%s fork" % FORK.DUCKDB in _handler_cls("plugins.dbms.postgresql")().getFingerprint(), expected)
+
+    def test_presto_oldest(self):
+        set_dbms("Presto")
+        conf.extensiveFp = True
+        kb.dbmsVersion = None
+        self._inject.checkBooleanExpression = lambda expression, *args, **kwargs: any(_ in expression for _ in ("TO_BASE64URL", "TO_HEX"))
+        self._inject.getValue = lambda *args, **kwargs: None
+        self.assertTrue(_handler_cls("plugins.dbms.presto")().checkDbms())
+        self.assertEqual(kb.dbmsVersion, ["< 0.70"])
 
 def _make(name, modpath, pkg):
     def _t(self):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -47,7 +47,7 @@ class Connector(GenericConnector):
     def execute(self, query):
         try:
             self.cursor.execute(query)
-        except (pymonetdb.OperationalError, pymonetdb.ProgrammingError) as ex:
+        except (pymonetdb.OperationalError, pymonetdb.ProgrammingError, pymonetdb.DataError, pymonetdb.IntegrityError) as ex:
             logger.log(logging.WARN if conf.dbmsHandler else logging.DEBUG, "(remote) %s" % getSafeExString(ex))
         except pymonetdb.InternalError as ex:
             raise SqlmapConnectionException(getSafeExString(ex))

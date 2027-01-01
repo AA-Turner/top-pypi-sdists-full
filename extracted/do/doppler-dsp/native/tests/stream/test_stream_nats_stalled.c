@@ -10,7 +10,9 @@
  * Every destroy runs on a thread of its own, against a limit, so one that
  * never returns fails a check. The relay then reads again, and the test waits
  * for the connection to go: so a close that was given up on is seen to finish
- * later, after its context was freed. Run it under `make test-asan` and `make
+ * later, after its context was freed. The last cases send frames while the
+ * server freezes, reads again and hangs up, and compare what arrives. Run it
+ * under `make test-asan` and `make
  * test-tsan`, which report anything of the context's it still touches.
  */
 #define DP_TEST_VERBOSE 1
@@ -67,6 +69,7 @@ typedef struct
   atomic_int  stalled; /* read nothing more from the client */
   atomic_int  parked;  /* ... and it has begun not to */
   atomic_int  gone;    /* the client's connection has ended */
+  atomic_int  drop;    /* close both connections, once */
   atomic_int  stop;
   dp_thread_t thread;
 } relay_t;
@@ -121,6 +124,8 @@ DP_THREAD_FN (relay_main, arg)
           if (open && p[1].revents)
             open = relay_pass (client, broker);
         }
+      if (open && atomic_exchange (&r->drop, 0))
+        open = 0;
       if (!open)
         {
           if (client >= 0)
@@ -144,6 +149,7 @@ relay_start (relay_t *r)
   atomic_init (&r->stalled, 0);
   atomic_init (&r->parked, 0);
   atomic_init (&r->gone, 0);
+  atomic_init (&r->drop, 0);
   atomic_init (&r->stop, 0);
   r->listener           = socket (AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in at = { 0 };
@@ -151,8 +157,9 @@ relay_start (relay_t *r)
   at.sin_addr.s_addr    = htonl (INADDR_LOOPBACK);
   socklen_t len         = sizeof at;
   /* Small segments and a small window: the kernel sizes the client's send
-     buffer from the first, and over loopback it would hold megabytes. */
-  const int window = 4096, segment = 536;
+     buffer from the first, and over loopback it would hold megabytes. macOS
+     refuses a segment above 512. */
+  const int window = 4096, segment = 512;
   if (r->listener < 0
       || setsockopt (r->listener, SOL_SOCKET, SO_RCVBUF, &window,
                      sizeof window)
@@ -321,10 +328,15 @@ destroy_when_full (relay_t *r, work_t *w, dp_pub_t *ctx, int want_blocked)
   return done;
 }
 
-/* A Pull whose acks fill the socket. */
+/* A Pull whose acks fill the socket. Not on macOS: it takes 490 KB there, and
+   the acks a server waits for, 1000 at most, are about 100 KB. */
 static int
 pull_case (void)
 {
+#ifdef __APPLE__
+  printf ("   NOT RUN on macOS: 900 acks do not fill a socket there\n");
+  return 0;
+#endif
   relay_t r;
   DP_REQUIRE (relay_start (&r) == 0);
   const char *ep   = dp_nats_endpoint ("stalledpull");
@@ -424,7 +436,377 @@ exit_case (const char *self, int n)
   return 0;
 }
 
-#ifdef DP_TEST_REFUSE_THREAD
+/* ------------------------------------------------------------------
+ * A Pub's frames while the server freezes, reads again and hangs up.
+ *
+ * A send writes nats.c's own buffer out itself when it is full
+ * (stream_nats.c, nats_put()), beside nats.c's flusher, its reconnect
+ * and, here, a second thread that flushes. Every sample of a frame says which
+ * frame it is, so one that is torn, there twice or out of place is seen.
+ * ------------------------------------------------------------------ */
+#define FRAME_MAX 10000
+
+/* Under nats.c's 32 KiB buffer, about it, and over it. */
+static size_t
+frame_size (int id)
+{
+  static const size_t sizes[] = { 64, 1024, 2048, 4095, FRAME_MAX };
+  return sizes[id % 5];
+}
+
+typedef struct
+{
+  dp_pub_t  *pub;
+  int        n;           /* frames to send                     */
+  int        stopped;     /* the one a stop left out, or -1     */
+  int        refused;     /* sends that answered anything else  */
+  char      *was_refused; /* and which they were */
+  uint32_t   gap_us;      /* between two sends                  */
+  atomic_int ended;
+} sender_t;
+
+DP_THREAD_FN (sender_main, arg)
+{
+  sender_t *f = (sender_t *)arg;
+  static float _Complex x[FRAME_MAX];
+  for (int id = 0; id < f->n; id++)
+    {
+      const size_t len = frame_size (id);
+      for (size_t i = 0; i < len; i++)
+        x[i] = (float)id;
+      const int rc = dp_pub_send_cf32 (f->pub, x, len, 1.0, 0.0);
+      if (rc == DP_ERR_INTERRUPTED && f->stopped < 0)
+        {
+          f->stopped = id;
+          dp_resume ();
+        }
+      else if (rc != DP_OK)
+        {
+          f->refused++;
+          f->was_refused[id] = 1;
+        }
+      if (f->gap_us)
+        dp_thread_sleep_us (f->gap_us);
+    }
+  atomic_store (&f->ended, 1);
+  DP_THREAD_RETURN;
+}
+
+DP_THREAD_FN (flush_main, arg)
+{
+  sender_t *f = (sender_t *)arg;
+  while (!atomic_load (&f->ended))
+    {
+      const int rc = dp_pub_flush (f->pub, 5);
+      if (rc != DP_OK)
+        dp_thread_sleep_us (1000);
+      dp_thread_sleep_us (3000);
+    }
+  DP_THREAD_RETURN;
+}
+
+typedef enum
+{
+  FREEZE, /* and read again, over and over            */
+  STOP,   /* freeze, end the blocked send, read again */
+  HANG_UP /* close the connection, over and over      */
+} trouble_t;
+
+/* Send a frame of `id` until one arrives, for as long as a slow machine may
+   take to connect again. */
+static int
+arrives (dp_pub_t *pub, dp_sub_t *sub, int id)
+{
+  const float _Complex x[1] = { (float)id };
+  const uint64_t until      = dp_mono_ns () + 60000000000ull;
+  while (dp_mono_ns () < until)
+    {
+      dp_msg_t   *m = NULL;
+      dp_header_t h;
+      const int   rc = dp_pub_send_cf32 (pub, x, 1, 1.0, 0.0);
+      while (dp_sub_recv (sub, &m, &h) == DP_OK)
+        {
+          const float _Complex *y = dp_msg_data (m);
+          const int it = dp_msg_num_samples (m) == 1 && y[0] == x[0];
+          dp_msg_free (m);
+          if (it)
+            return 1;
+        }
+      if (rc != DP_OK)
+        dp_thread_sleep_us (1000);
+    }
+  return 0;
+}
+
+/* Send `n` frames through the relay while it makes `trouble`, and compare
+   what arrives. */
+static int
+frames_case (trouble_t trouble, int n)
+{
+  relay_t r;
+  DP_REQUIRE (relay_start (&r) == 0);
+  const char *ep  = dp_nats_endpoint ("frames");
+  dp_sub_t   *sub = dp_sub_create (ep);
+  sender_t    f   = { 0 };
+  f.n             = n;
+  f.stopped       = -1;
+  /* While it reconnects nats.c holds 8 MiB and refuses the rest: a frame a
+     millisecond is 28 MB/s, and it is back in 0.1 to 0.2 s. */
+  f.gap_us      = trouble == HANG_UP ? 1000 : 0;
+  f.pub         = dp_pub_create (relay_endpoint (&r, ep), DP_CF32);
+  char *seen    = calloc ((size_t)n, 1);
+  f.was_refused = calloc ((size_t)n, 1);
+  DP_REQUIRE (sub && f.pub && seen && f.was_refused);
+  dp_nats_settle ();
+  dp_sub_set_timeout (sub, 20);
+
+  dp_thread_t sender, flusher;
+  if (trouble == STOP)
+    relay_stall (&r);
+  DP_REQUIRE (dp_thread_create (&sender, sender_main, &f) == 0);
+  DP_REQUIRE (dp_thread_create (&flusher, flush_main, &f) == 0);
+  if (trouble == STOP)
+    {
+      dp_thread_sleep_us (BLOCKED_MS * 1000);
+      dp_interrupt ();
+      dp_thread_sleep_us (BLOCKED_MS * 1000);
+      atomic_store (&r.stalled, 0);
+    }
+
+  int      last = -1, torn = 0, misplaced = 0, troubles = 0;
+  uint64_t since = dp_mono_ns (), next = since;
+  /* Until all are sent and nothing has come for BLOCKED_MS. */
+  while (!atomic_load (&f.ended)
+         || dp_mono_ns () - since < BLOCKED_MS * 1000000ull)
+    {
+      if (atomic_load (&f.ended))
+        atomic_store (&r.stalled, 0);
+      else if (trouble != STOP && dp_mono_ns () > next)
+        {
+          troubles++;
+          if (trouble == FREEZE)
+            atomic_store (&r.stalled, !atomic_load (&r.stalled));
+          else
+            atomic_store (&r.drop, 1);
+          next = dp_mono_ns () + (trouble == FREEZE ? 20 : 500) * 1000000ull;
+        }
+      dp_msg_t   *m = NULL;
+      dp_header_t h;
+      if (dp_sub_recv (sub, &m, &h) != DP_OK)
+        continue;
+      since                       = dp_mono_ns ();
+      const float _Complex *x     = dp_msg_data (m);
+      const size_t          k     = dp_msg_num_samples (m);
+      const int             id    = k ? (int)crealf (x[0]) : -1;
+      int                   whole = id >= 0 && id < n && k == frame_size (id);
+      for (size_t i = 0; whole && i < k; i++)
+        whole = x[i] == x[0];
+      if (whole)
+        {
+          misplaced += id <= last;
+          last     = id;
+          seen[id] = 1;
+        }
+      torn += !whole;
+      dp_msg_free (m);
+    }
+  dp_thread_join (sender);
+  dp_thread_join (flusher);
+  int missing = 0, came = 0;
+  for (int i = 0; i < n; i++)
+    {
+      missing += !seen[i] && i != f.stopped;
+      came += seen[i] && f.was_refused[i];
+    }
+  printf ("   %d frames, trouble %d times: %d torn, %d out of place, %d "
+          "missing, %d refused (%d of them arrived), stopped: %d\n",
+          n, troubles, torn, misplaced, missing, f.refused, came, f.stopped);
+  DP_CHECK_MSG (torn == 0, "every frame is whole");
+  DP_CHECK_MSG (misplaced == 0, "in order, and none twice");
+  /* A send that meets the closed socket first is refused, and so is one that
+     a slow reconnect leaves no room for: how many is up to the machine. */
+  if (trouble != HANG_UP)
+    DP_CHECK (f.refused == 0);
+  if (trouble != STOP)
+    DP_CHECK (troubles > 3 && f.stopped < 0);
+  else
+    DP_CHECK_MSG (f.stopped > 0 && !seen[f.stopped],
+                  "the send that was stopped left its whole frame out");
+  if (trouble != HANG_UP)
+    DP_CHECK_MSG (missing == 0, "and all of them");
+  else /* what the socket held when it closed is gone: no copy is kept */
+    DP_CHECK_MSG (arrives (f.pub, sub, n), "sending works again after it");
+  dp_pub_destroy (f.pub);
+  dp_sub_destroy (sub);
+  relay_stop (&r);
+  free (seen);
+  free (f.was_refused);
+  return 0;
+}
+
+/* With a stop pending, a program delivers its last frames to a server that
+   does not read. The first call to wait gives up after a close's second, and
+   what follows adds no second of its own.
+
+   Sabotage: nats_grace() without `gave_up`, or with no end. */
+static int
+stop_pending_case (void)
+{
+  static float _Complex x[SAMPLES];
+  relay_t r;
+  DP_REQUIRE (relay_start (&r) == 0);
+  dp_pub_t *pub = dp_pub_create (
+      relay_endpoint (&r, dp_nats_endpoint ("stoppending")), DP_CF32);
+  DP_REQUIRE (pub != NULL);
+  relay_stall (&r);
+  dp_interrupt ();
+  const uint64_t t0 = dp_mono_ns ();
+  int            rc = DP_OK;
+  while (rc == DP_OK && dp_mono_ns () - t0 < 5000000000ull)
+    rc = dp_pub_send_cf32 (pub, x, SAMPLES, 1.0, 0.0);
+  const uint64_t t1 = dp_mono_ns ();
+  DP_CHECK (rc == DP_ERR_INTERRUPTED);
+  DP_CHECK (dp_pub_send_eos (pub) == DP_ERR_INTERRUPTED);
+  DP_CHECK (dp_pub_flush (pub, 5000) == DP_ERR_INTERRUPTED);
+  DP_CHECK (dp_stream_drain (pub, 5000) == DP_ERR_INTERRUPTED);
+  (void)dp_pub_destroy (pub);
+  const int first = (int)((t1 - t0) / 1000000u);
+  const int rest  = (int)((dp_mono_ns () - t1) / 1000000u);
+  printf ("   the first call gave up after %d ms, the other four took %d ms\n",
+          first, rest);
+  DP_CHECK_MSG (first >= 1000, "the last frames get a second");
+  DP_CHECK_MSG (first + rest < 2500, "and the program ends");
+  dp_resume ();
+  relay_stop (&r);
+  return 0;
+}
+
+/* The server is gone, and the sends go on until the buffer is full: the
+   answer says so in words a user can act on. */
+static int
+gone_case (void)
+{
+  static float _Complex x[SAMPLES];
+  relay_t r;
+  DP_REQUIRE (relay_start (&r) == 0);
+  dp_pub_t *pub = dp_pub_create (
+      relay_endpoint (&r, dp_nats_endpoint ("gone")), DP_CF32);
+  DP_REQUIRE (pub != NULL);
+  relay_stop (&r);
+  int rc = DP_OK;
+  for (int i = 0; i < 100000 && rc == DP_OK; i++)
+    rc = dp_pub_send_cf32 (pub, x, SAMPLES, 1.0, 0.0);
+  printf ("   %s: %s\n", dp_strerror (rc), dp_ctx_last_error (pub));
+  DP_CHECK (rc == DP_ERR_SEND);
+  DP_CHECK (strstr (dp_ctx_last_error (pub), "is gone") != NULL);
+  DP_CHECK (strstr (dp_ctx_last_error (pub), "start it again") != NULL);
+  (void)dp_pub_destroy (pub);
+  return 0;
+}
+
+typedef enum
+{
+  PUB,
+  PUSH,
+  REQ,
+  REP
+} sends_t;
+
+DP_THREAD_FN (kill_main, arg)
+{
+  dp_thread_sleep_us (20000);
+  relay_stop ((relay_t *)arg);
+  DP_THREAD_RETURN;
+}
+
+/* The server dies under each kind of sender, and the send that fails says so,
+   also when what ran out is the wait for the server's answer. Frozen, but with
+   the connection up, it is still a timeout.
+
+   Sabotage: nats_is_gone() without NATS_TIMEOUT -> PUSH red; answering 1 to it
+   without asking the connection -> the frozen one red. */
+static int
+dies_case (sends_t who, int frozen)
+{
+  static const char *const names[] = { "PUB", "PUSH", "REQ", "REP" };
+  static float _Complex x[SAMPLES];
+  char        b[64] = { 0 };
+  relay_t     r;
+  dp_thread_t killer;
+  dp_msg_t   *m = NULL;
+  size_t      n = 0;
+  DP_REQUIRE (relay_start (&r) == 0);
+  /* The other end, and what deletes the PUSH's stream: past the relay. */
+  const char *ep   = dp_nats_endpoint ("dies");
+  dp_pub_t   *peer = who == PUB    ? dp_pub_create (ep, DP_CF32)
+                     : who == PUSH ? dp_push_create (ep, DP_CF32)
+                     : who == REQ  ? dp_rep_create (ep)
+                                   : dp_req_create (ep);
+  const char *via  = relay_endpoint (&r, ep);
+  dp_pub_t   *ctx  = who == PUB    ? dp_pub_create (via, DP_CF32)
+                     : who == PUSH ? dp_push_create (via, DP_CF32)
+                     : who == REQ  ? dp_req_create (via)
+                                   : dp_rep_create (via);
+  DP_REQUIRE (peer != NULL && ctx != NULL);
+  if (who == REQ)
+    {
+      dp_rep_set_timeout (peer, 200);
+      dp_req_set_timeout (ctx, 200);
+    }
+  if (who == REP) /* it can only answer, so it has the request already */
+    {
+      dp_rep_set_timeout (ctx, 5000);
+      DP_REQUIRE (dp_req_send (peer, b, sizeof b) == DP_OK);
+      DP_REQUIRE (dp_rep_recv (ctx, &m, &n) == DP_OK);
+      dp_msg_free (m);
+    }
+  if (frozen)
+    relay_stall (&r);
+  else
+    DP_REQUIRE (dp_thread_create (&killer, kill_main, &r) == 0);
+  if (who == REP)
+    dp_thread_join (killer);
+
+  int            rc = DP_OK;
+  const uint64_t t0 = dp_mono_ns ();
+  while (rc == DP_OK && dp_mono_ns () - t0 < 30000000000ull)
+    {
+      if (who == PUB)
+        rc = dp_pub_send_cf32 (ctx, x, SAMPLES, 1.0, 0.0);
+      else if (who == PUSH)
+        rc = dp_push_send_cf32 (ctx, x, 64, 1.0, 0.0);
+      else if (who == REP)
+        rc = dp_rep_send (ctx, b, sizeof b);
+      else if ((rc = dp_req_send (ctx, b, sizeof b)) == DP_OK
+               && dp_rep_recv (peer, &m, &n) == DP_OK)
+        {
+          dp_msg_free (m);
+          if (dp_rep_send (peer, b, sizeof b) == DP_OK
+              && dp_req_recv (ctx, &m, &n) == DP_OK)
+            dp_msg_free (m);
+        }
+    }
+  const char *text = dp_ctx_last_error (ctx);
+  printf ("   %s, %d ms: %s: %s\n", names[who],
+          (int)((dp_mono_ns () - t0) / 1000000u), dp_strerror (rc), text);
+  DP_CHECK (rc != DP_OK);
+  DP_CHECK ((strstr (text, "is gone") != NULL) == !frozen);
+  DP_CHECK ((strstr (text, "Timeout") != NULL) == frozen);
+  if (frozen)
+    {
+      atomic_store (&r.stalled, 0);
+      relay_stop (&r);
+    }
+  else if (who != REP)
+    dp_thread_join (killer);
+  (void)dp_pub_destroy (ctx);
+  if (who == PUSH)
+    DP_CHECK (dp_ctx_delete_stream (peer) == DP_OK);
+  (void)dp_pub_destroy (peer);
+  return 0;
+}
+
+#ifdef DP_TEST_WRAPS
 /* The close's thread cannot be started: it is closed in the caller. */
 static atomic_int refuse_thread;
 
@@ -454,6 +836,85 @@ no_thread_case (void)
   DP_CHECK_MSG (!atomic_load (&refuse_thread), "a thread was refused");
   DP_CHECK_MSG (relay_client_leaves (&r), "the connection closed");
   relay_stop (&r);
+  return 0;
+}
+
+/* How often the calling thread has written to a socket. */
+static _Thread_local int writes;
+
+/* The calling thread's writes fail, as those to a server that has died. */
+static _Thread_local int broken;
+
+ssize_t __real_send (int fd, const void *buf, size_t n, int flags);
+ssize_t __wrap_send (int fd, const void *buf, size_t n, int flags);
+ssize_t
+__wrap_send (int fd, const void *buf, size_t n, int flags)
+{
+  writes++;
+  if (broken)
+    {
+      errno = EPIPE;
+      return -1;
+    }
+  return __real_send (fd, buf, n, flags);
+}
+
+/* The server has just died, and a send is the first to find out: nats.c does
+   not know it yet, and reports the socket's error. */
+static int
+first_to_know_case (void)
+{
+  static float _Complex x[SAMPLES];
+  dp_pub_t *pub = dp_pub_create (dp_nats_endpoint ("firsttoknow"), DP_CF32);
+  DP_REQUIRE (pub != NULL);
+  int rc = DP_OK;
+  broken = 1;
+  /* The first ones fit nats.c's buffer, and write nothing. */
+  for (int i = 0; i < 100000 && rc == DP_OK; i++)
+    rc = dp_pub_send_cf32 (pub, x, SAMPLES, 1.0, 0.0);
+  broken = 0;
+  printf ("   %s: %s\n", dp_strerror (rc), dp_ctx_last_error (pub));
+  DP_CHECK (rc == DP_ERR_SEND);
+  DP_CHECK (strstr (dp_ctx_last_error (pub), "is gone") != NULL);
+  DP_CHECK (strstr (dp_ctx_last_error (pub), "start it again") != NULL);
+  (void)dp_pub_destroy (pub);
+  return 0;
+}
+
+/* A small request, and a small reply, leave with the PING that asks whether
+   they have arrived. A second write wakes the server a second time, which made
+   a round trip a fifth longer. */
+static int
+one_write_case (void)
+{
+  const char *ep    = dp_nats_endpoint ("onewrite");
+  dp_rep_t   *rep   = dp_rep_create (ep);
+  dp_req_t   *req   = dp_req_create (ep);
+  char        b[64] = { 0 };
+  int         most  = 0;
+  DP_REQUIRE (rep != NULL && req != NULL);
+  dp_rep_set_timeout (rep, 5000);
+  dp_req_set_timeout (req, 5000);
+  for (int i = 0; i < 100; i++)
+    {
+      dp_msg_t *m = NULL;
+      size_t    n = 0;
+      writes      = 0;
+      DP_REQUIRE (dp_req_send (req, b, sizeof b) == DP_OK);
+      most = writes > most ? writes : most;
+      DP_REQUIRE (dp_rep_recv (rep, &m, &n) == DP_OK);
+      dp_msg_free (m);
+      writes = 0;
+      DP_REQUIRE (dp_rep_send (rep, b, sizeof b) == DP_OK);
+      most = writes > most ? writes : most;
+      DP_REQUIRE (dp_req_recv (req, &m, &n) == DP_OK);
+      dp_msg_free (m);
+    }
+  printf ("   at most %d write(s) for a message of %zu bytes\n", most,
+          sizeof b);
+  DP_CHECK (most == 1);
+  dp_req_destroy (req);
+  dp_rep_destroy (rep);
   return 0;
 }
 #endif
@@ -488,9 +949,27 @@ main (int argc, char **argv)
       printf ("\n-- PUB: the program ends with that close still blocked --\n");
       (void)exit_case (argv[0], sends);
     }
-#ifdef DP_TEST_REFUSE_THREAD
+  printf ("\n-- PUB: frames while the server freezes and reads again --\n");
+  (void)frames_case (FREEZE, 1500);
+  printf ("\n-- PUB: a stop ends a send that is blocked --\n");
+  (void)frames_case (STOP, 1500);
+  printf ("\n-- PUB: frames while the server hangs up --\n");
+  (void)frames_case (HANG_UP, 3000);
+  printf ("-- a stop is pending, and the server does not read\n");
+  (void)stop_pending_case ();
+  printf ("-- the server is gone\n");
+  (void)gone_case ();
+  printf ("-- the server dies under a sender, and freezes under one\n");
+  for (int who = PUB; who <= REP; who++)
+    (void)dies_case ((sends_t)who, 0);
+  (void)dies_case (PUSH, 1);
+#ifdef DP_TEST_WRAPS
   printf ("\n-- PUB: destroyed when no thread can be started --\n");
   (void)no_thread_case ();
+  printf ("\n-- PUB: a send is the first to meet the dead server --\n");
+  (void)first_to_know_case ();
+  printf ("\n-- REQ, REP: a small message and its PING in one write --\n");
+  (void)one_write_case ();
 #endif
   printf ("\n");
   DP_TEST_END ("test_stream_nats_stalled");

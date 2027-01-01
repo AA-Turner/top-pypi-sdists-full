@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vncdotool"
-version = "2.0.0"
-description = "CLI and Python library to automate and test anything that runs a VNC server"
+version = "2.1.0"
+description = "VNC client and CLI for automation, testing and AI computer-use agents"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE.txt"]
 authors = [{ name = "Marc Sibson", email = "sibson+vncdotool@gmail.com" }]
-keywords = ["VNC", "RFB"]
+keywords = ["VNC", "RFB", "automation", "testing", "computer-use", "agent", "mcp"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
@@ -28,17 +28,24 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Graphics :: Viewers",
     "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
 ]
 dependencies = [
     # Twisted[tls] is what optionsForClientTLS needs to verify a wss://
     # certificate.
     "Twisted[tls]",
     "Pillow",
-    "cryptography>=43",
+    "cryptography>=51.0.1",
     "autobahn",
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp>=2.3,<3",
+]
+keyring = [
+    "keyring",
+]
 docs = [
     "mkdocs",
     "mkdocs-material",
@@ -54,14 +61,17 @@ vncdo = "vncdotool.command:vncdo"
 vncdotool = "vncdotool.command:vncdo"
 vnclog = "vncdotool.command:vnclog"
 vncdo-replay = "vncdotool.command:vncdo_replay"
+vncdo-mcp = "vncdotool.mcp:main"
 
 [dependency-groups]
 dev = [
-    "coverage>=7.10",
-    "flake8",
+    "anthropic>=2.17.0",
+    "coverage>=7.18.0",
     "mypy",
     "mypy-zope",  # understands zope.interface, which Twisted is built on
-    "vncdotool[docs]",
+    "ruff>=0.17.8",
+    "testtools>=2.9.2",
+    "vncdotool[docs,keyring,mcp]",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -80,8 +90,30 @@ include = [
     "/pyproject.toml",
 ]
 
+[tool.ruff]
+line-length = 100
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 127
+
 [tool.mypy]
-plugins = ["mypy_zope:plugin"]
+plugins = ["scripts/mypy_struct.py", "mypy_zope:plugin"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+strict_optional = false
+
+[[tool.mypy.overrides]]
+module = ["tests.unit.*"]
+disable_error_code = ["method-assign", "attr-defined"]
+
+[[tool.mypy.overrides]]
+module = ["Xlib", "Xlib.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 branch = true

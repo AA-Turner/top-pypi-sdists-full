@@ -2,6 +2,9 @@
  * This file contains the high-level implementations for the Python-exposed functions
  */
 #include <limits>
+#include <mutex>
+#include <new>
+#include <sstream>
 #include <string_view>
 #include <variant>
 
@@ -67,8 +70,7 @@ PyObject* Implementation::query_type(PyObject* input) const noexcept(false)
     }
 
     // Return the type of the input
-    Py_IncRef(found_type);
-    return found_type;
+    return Py_NewRef(found_type);
 }
 
 void Implementation::set_consider(const PyObject* val) noexcept(false)
@@ -106,7 +108,7 @@ Payload Implementation::collect_payload(PyObject* obj) const noexcept(false)
     Buffer buffer;
 
     // extract_parser() is responsible for taking a python object
-    // and returning the Parser object best suited to parser the object's data.
+    // and returning the Parser object best suited to parse the object's data.
     // std:visit is used to obtain the payload data no matter which parser was
     // returned.
     return std::visit(
@@ -162,46 +164,46 @@ Implementation::resolve_types(const NumberFlags& flags) const noexcept
 }
 
 void Implementation::validate_allow_disallow_str_only_num_only(
-    const PyObject* selector
+    const PyObject* selector, std::string_view param
 ) const noexcept(false)
 {
     const bool ok = selector == Selectors::ALLOWED || selector == Selectors::DISALLOWED
         || selector == Selectors::NUMBER_ONLY || selector == Selectors::STRING_ONLY;
     if (!ok) {
-        throw fastnumbers_exception(
-            "allowed values for 'inf' and 'nan' are fastnumbers.ALLOWED, "
-            "fastnumbers.DISALLOWED, fastnumbers.NUMBER_ONLY, or "
-            "fastnumbers.STRING_ONLY"
-        );
+        std::stringstream ss;
+        ss << "allowed values for '" << param << "' are fastnumbers.ALLOWED, "
+           << "fastnumbers.DISALLOWED, fastnumbers.NUMBER_ONLY, or "
+           << "fastnumbers.STRING_ONLY";
+        throw fastnumbers_exception(ss.str().c_str());
     }
 }
 
 void Implementation::validate_not_allow_disallow_str_only_num_only(
-    const PyObject* selector
+    const PyObject* selector, std::string_view param
 ) const noexcept(false)
 {
     const bool bad = selector == Selectors::ALLOWED || selector == Selectors::DISALLOWED
         || selector == Selectors::NUMBER_ONLY || selector == Selectors::STRING_ONLY;
     if (bad) {
-        throw fastnumbers_exception(
-            "values for 'on_fail' and 'on_type_error' cannot be fastnumbers.ALLOWED, "
-            "fastnumbers.DISALLOWED, fastnumbers.NUMBER_ONLY, or "
-            "fastnumbers.STRING_ONLY"
-        );
+        std::stringstream ss;
+        ss << "values for '" << param << "' cannot be fastnumbers.ALLOWED, "
+           << "fastnumbers.DISALLOWED, fastnumbers.NUMBER_ONLY, or "
+           << "fastnumbers.STRING_ONLY";
+        throw fastnumbers_exception(ss.str().c_str());
     }
 }
 
-void Implementation::validate_not_disallow(const PyObject* selector) const noexcept(
-    false
-)
+void Implementation::validate_not_disallow(
+    const PyObject* selector, std::string_view param
+) const noexcept(false)
 {
     const bool bad = selector == Selectors::DISALLOWED
         || selector == Selectors::STRING_ONLY || selector == Selectors::NUMBER_ONLY;
     if (bad) {
-        throw fastnumbers_exception(
-            "'inf' and 'nan' cannot be fastnumbers.DISALLOWED, "
-            "fastnumbers.STRING_ONLY, or fastnumbers.NUMBER_ONLY"
-        );
+        std::stringstream ss;
+        ss << "'" << param << "' cannot be fastnumbers.DISALLOWED, "
+           << "fastnumbers.STRING_ONLY, or fastnumbers.NUMBER_ONLY";
+        throw fastnumbers_exception(ss.str().c_str());
     }
 }
 
@@ -245,6 +247,9 @@ struct FastnumbersIterator {
     /// Pointer to the active IterableManager
     IterableManager<PyObject*>* it_man;
 
+    /// Synchronizes simultaneous or reentrant calls to next()
+    std::mutex* it_mutex;
+
     /// The C++ iterator
     IterableManager<PyObject*>::ItemIterator it_iter;
 
@@ -254,8 +259,9 @@ struct FastnumbersIterator {
     /// Deallocate the itertor object
     static void dealloc(FastnumbersIterator* it) noexcept
     {
-        Py_DECREF(it->it_input);
+        Py_XDECREF(it->it_input);
         delete it->it_man;
+        delete it->it_mutex;
     }
 
     /// Get a guess of the length of the iterator
@@ -270,6 +276,13 @@ struct FastnumbersIterator {
     {
         assert(it != nullptr);
         assert(it->it_man != nullptr);
+        std::unique_lock<std::mutex> lock(*it->it_mutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            PyErr_SetString(
+                PyExc_ValueError, "fastnumbers iterator is already executing"
+            );
+            return nullptr;
+        }
 
         // Run inside an exception handler to ensure anything we throw gets converted
         // into a Python exception.
@@ -301,40 +314,22 @@ static PyMethodDef fastnumbers_iterator_methods[] = {
       (PyCFunction)FastnumbersIterator::len_guess,
       METH_NOARGS,
       "Get a length guess for the fastnumbers iterator" },
-    { NULL, NULL } /* sentinel */
+    { nullptr, nullptr } /* sentinel */
 };
 
 /// The fastnumbers iterator type object definition
 PyTypeObject FastnumbersIteratorType = {
-    PyVarObject_HEAD_INIT(&PyType_Type, 0) "fastnumbers_iterator", /* tp_name */
-    sizeof(FastnumbersIterator), /* tp_basicsize */
-    0, /* tp_itemsize */
-    /* methods */
-    (destructor)FastnumbersIterator::dealloc, /* tp_dealloc */
-    0, /* tp_vectorcall_offset */
-    0, /* tp_getattr */
-    0, /* tp_setattr */
-    0, /* tp_as_async */
-    0, /* tp_repr */
-    0, /* tp_as_number */
-    0, /* tp_as_sequence */
-    0, /* tp_as_mapping */
-    0, /* tp_hash */
-    0, /* tp_call */
-    0, /* tp_str */
-    PyObject_GenericGetAttr, /* tp_getattro */
-    0, /* tp_setattro */
-    0, /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT, /* tp_flags */
-    0, /* tp_doc */
-    0, /* tp_traverse */
-    0, /* tp_clear */
-    0, /* tp_richcompare */
-    0, /* tp_weaklistoffset */
-    PyObject_SelfIter, /* tp_iter */
-    (iternextfunc)FastnumbersIterator::next, /* tp_iternext */
-    fastnumbers_iterator_methods, /* tp_methods */
-    0,
+    // clang-format off
+    .ob_base = PyVarObject_HEAD_INIT(&PyType_Type, 0)
+    .tp_name = "fastnumbers_iterator",
+    // clang-format on
+    .tp_basicsize = sizeof(FastnumbersIterator),
+    .tp_dealloc = (destructor)FastnumbersIterator::dealloc,
+    .tp_getattro = PyObject_GenericGetAttr,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_iter = PyObject_SelfIter,
+    .tp_iternext = (iternextfunc)FastnumbersIterator::next,
+    .tp_methods = fastnumbers_iterator_methods,
 };
 
 // Implementation for iterating over a collection to populate an iterator
@@ -349,15 +344,29 @@ PyObject* iter_iteration_impl(
         return nullptr;
     }
 
+    it->it_input = nullptr;
+    it->it_man = nullptr;
+    it->it_mutex = nullptr;
+    it->it_mutex = new (std::nothrow) std::mutex;
+    if (it->it_mutex == nullptr) {
+        PyErr_NoMemory();
+        Py_DECREF(it);
+        return nullptr;
+    }
+
     // Add to it the helper for iterating over the Python iterable
-    it->it_man = new IterableManager<PyObject*>(input, convert);
+    try {
+        it->it_man = new IterableManager<PyObject*>(input, convert);
+    } catch (...) {
+        Py_DECREF(it);
+        throw;
+    }
 
     // Initialize with the end
     it->it_iter = it->it_man->end();
 
     // Store the input object over which we are iterating
-    it->it_input = input;
-    Py_INCREF(it->it_input);
+    it->it_input = Py_NewRef(input);
 
     // Indicate this is the first iteration
     it->it_first = true;
@@ -383,17 +392,29 @@ struct ArrayImpl {
     /// The action to take if NaN is found
     PyObject* m_nan;
 
+    /// The action to take if a float overflows to infinity
+    PyObject* m_overflow;
+
+    /// The action to take if a float underflows to zero
+    PyObject* m_underflow;
+
     /// The action to take if input is invalid
     PyObject* m_on_fail;
 
-    /// The action to take if input overflows
+    /// The action to take if input has integer overflow
     PyObject* m_on_overflow;
 
     /// The action to take if input is of incorrect type
     PyObject* m_on_type_error;
 
+    /// Whether the input's sign is applied to replacement values
+    bool m_apply_sign_on_replace;
+
     /// Whether or not to allow underscores in strings
     bool m_allow_underscores;
+
+    /// Whether or not to convert individual unicode characters
+    bool m_allow_unicode_chars;
 
     /// The base to use when parsing integers
     int m_base;
@@ -408,13 +429,17 @@ struct ArrayImpl {
         UserOptions options;
         options.set_base(m_base);
         options.set_underscores_allowed(m_allow_underscores);
+        options.set_unicode_allowed(m_allow_unicode_chars);
+        options.set_apply_sign_on_replace(m_apply_sign_on_replace);
 
         // Define how a Python object can be converted into a C number type
         CTypeExtractor<T> extractor(options);
         extractor.set_inf_replacement(m_inf);
         extractor.set_nan_replacement(m_nan);
+        extractor.set_overflow_replacement(m_overflow);
+        extractor.set_underflow_replacement(m_underflow);
         extractor.set_fail_replacement(m_on_fail);
-        extractor.set_overflow_replacement(m_on_overflow);
+        extractor.set_on_overflow_replacement(m_on_overflow);
         extractor.set_type_error_replacement(m_on_type_error);
 
         // Define how we convert each element of the iterable
@@ -466,7 +491,8 @@ validate_not_disallow_str_only_num_only_input(const PyObject* selector) noexcept
         || selector == Selectors::INPUT || selector == Selectors::RAISE;
     if (bad) {
         throw fastnumbers_exception(
-            "values for 'inf' and 'nan' cannot be fastnumbers.DISALLOWED, "
+            "values for 'inf', 'nan', 'overflow', and 'underflow' cannot be "
+            "fastnumbers.DISALLOWED, "
             "fastnumbers.NUMBER_ONLY, fastnumbers.STRING_ONLY, fastnumbers.INPUT "
             "or fastnumbers.RAISE"
         );
@@ -479,16 +505,22 @@ void array_impl(
     PyObject* output,
     PyObject* inf,
     PyObject* nan,
+    PyObject* overflow,
+    PyObject* underflow,
     PyObject* on_fail,
     PyObject* on_overflow,
     PyObject* on_type_error,
+    bool apply_sign_on_replace,
     bool allow_underscores,
+    bool allow_unicode_chars,
     int base
 ) noexcept(false)
 {
     // Ensure the given parameters are valid.
     validate_not_disallow_str_only_num_only_input(inf);
     validate_not_disallow_str_only_num_only_input(nan);
+    validate_not_disallow_str_only_num_only_input(overflow);
+    validate_not_disallow_str_only_num_only_input(underflow);
     validate_not_allow_disallow_str_only_num_only_input(on_fail);
     validate_not_allow_disallow_str_only_num_only_input(on_overflow);
     validate_not_allow_disallow_str_only_num_only_input(on_type_error);
@@ -504,7 +536,18 @@ void array_impl(
     // Pass on all arguments to the actual implementation
     // NOTE: This will manage the buffer object for us
     ArrayImpl impl {
-        input, buf, inf, nan, on_fail, on_overflow, on_type_error, allow_underscores,
+        input,
+        buf,
+        inf,
+        nan,
+        overflow,
+        underflow,
+        on_fail,
+        on_overflow,
+        on_type_error,
+        apply_sign_on_replace,
+        allow_underscores,
+        allow_unicode_chars,
         base,
     };
 

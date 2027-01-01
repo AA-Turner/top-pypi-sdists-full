@@ -1,0 +1,12 @@
+from enum import StrEnum
+
+
+class ReviewRunReasonCode(StrEnum):
+    ENVIRONMENT_CHECKS_DISABLED = "ENVIRONMENT_CHECKS_DISABLED"
+    MODEL_OUTPUT_LIMIT_REACHED = "MODEL_OUTPUT_LIMIT_REACHED"
+    OUT_OF_CREDITS = "OUT_OF_CREDITS"
+    SPEND_LIMIT_REACHED = "SPEND_LIMIT_REACHED"
+    WORLD_UNAVAILABLE = "WORLD_UNAVAILABLE"
+
+    def __str__(self) -> str:
+        return str(self.value)

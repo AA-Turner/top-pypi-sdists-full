@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import logging
+from abc import ABCMeta
+from typing import Any
+
+from pyobs.images import ImageProcessor
+from pyobs.interfaces import ICamera, ITelescope
+from pyobs.mixins.pipeline import PipelineMixin
+from pyobs.modules import Module
+from pyobs.object import get_object
+from pyobs.utils import exceptions as exc
+from pyobs.utils.offsets import ApplyOffsets
+
+log = logging.getLogger(__name__)
+
+
+class BasePointing(Module, PipelineMixin, metaclass=ABCMeta):
+    """Base class for guiding and acquisition modules."""
+
+    __module__ = "pyobs.modules.pointing"
+
+    def __init__(
+        self,
+        camera: str | ICamera,
+        telescope: str | ITelescope,
+        pipeline: list[dict[str, Any] | ImageProcessor],
+        apply: dict[str, Any] | ApplyOffsets,
+        **kwargs: Any,
+    ):
+        """Initializes a new base pointing.
+
+        Args:
+            telescope: Telescope to use.
+            pipeline: Pipeline steps to run on new image. MUST include a step calculating offsets!
+            apply: Object that handles applying offsets to telescope.
+        """
+        super().__init__(steps=pipeline, **kwargs)
+
+        # store
+        self._camera = camera
+        self._telescope = telescope
+
+        # apply offsets
+        self._apply = get_object(apply, ApplyOffsets)
+
+        # register exceptions
+        if isinstance(camera, str):
+            self._register_exception(
+                exc.RemoteError, 3, timespan=600, module=camera, callback=self._default_remote_error_callback
+            )
+        if isinstance(telescope, str):
+            self._register_exception(
+                exc.RemoteError, 3, timespan=600, module=telescope, callback=self._default_remote_error_callback
+            )
+
+
+__all__ = ["BasePointing"]

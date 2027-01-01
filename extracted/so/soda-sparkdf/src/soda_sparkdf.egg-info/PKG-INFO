@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: soda-sparkdf
+Version: 4.35.0
+Summary: Soda SparkDF V4
+Author-email: "Soda Data N.V." <info@soda.io>
+License: Proprietary
+Requires-Python: >=3.10
+Requires-Dist: soda-core==4.35.0
+Requires-Dist: freezegun
+Requires-Dist: pyspark[connect]>=3.5.0
+Requires-Dist: soda-databricks==4.35.0

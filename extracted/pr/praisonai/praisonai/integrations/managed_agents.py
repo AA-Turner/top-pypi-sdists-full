@@ -133,14 +133,18 @@ class PackagesConfig:
 
 
 class VaultManager:
-    """Manager for Anthropic vault operations (OAuth credentials storage).
+    """Manager for Anthropic vaults: credentials for the MCP servers of a session.
     
     Wraps the client.beta.vaults API with convenient methods.
     
     Example::
     
         vault_mgr = VaultManager(client)
-        vault_id = vault_mgr.create("github", {"access_token": "ghp_..."})
+        vault_id = vault_mgr.create("github", {
+            "type": "static_bearer",
+            "mcp_server_url": "https://mcp.example.com/github",
+            "token": "...",
+        })
         vaults = vault_mgr.list()
         vault_mgr.delete(vault_id)
     """
@@ -148,46 +152,61 @@ class VaultManager:
     def __init__(self, client: Any):
         self.client = client
     
-    def create(self, provider: str, credentials: Dict[str, str], name: Optional[str] = None) -> str:
-        """Create a new vault with OAuth credentials.
+    @staticmethod
+    def _info(vault: Any) -> Dict[str, Any]:
+        """Metadata of a vault. The provider is what create() stored."""
+        metadata = getattr(vault, "metadata", None) or {}
+        return {
+            "id": getattr(vault, "id", None),
+            "provider": metadata.get("provider"),
+            "name": getattr(vault, "display_name", None),
+            "created_at": getattr(vault, "created_at", None),
+        }
+    
+    def create(self, provider: str, credentials: Dict[str, Any], name: Optional[str] = None) -> str:
+        """Create a new vault that holds one credential.
         
         Args:
-            provider: OAuth provider (e.g. "github", "slack")
-            credentials: Credential dict (e.g. {"access_token": "..."})
-            name: Optional vault name
+            provider: Your word for the service (e.g. "github", "slack")
+            credentials: The credential in the form of the Anthropic API, e.g.
+                {"type": "static_bearer", "mcp_server_url": "...", "token": "..."} or
+                {"type": "mcp_oauth", "mcp_server_url": "...", "access_token": "..."}
+            name: Optional vault name (default: the provider)
             
         Returns:
             Vault ID
         """
-        kwargs = {"provider": provider, "credentials": credentials}
-        if name:
-            kwargs["name"] = name
-        vault = self.client.beta.vaults.create(**kwargs)
+        if "type" not in credentials:
+            raise ValueError(
+                "credentials needs a 'type', for example "
+                "{'type': 'static_bearer', 'mcp_server_url': 'https://...', 'token': '...'}"
+            )
+        display_name = name or provider
+        vault = self.client.beta.vaults.create(
+            display_name=display_name, metadata={"provider": provider}
+        )
+        try:
+            self.client.beta.vaults.credentials.create(
+                vault.id, auth=credentials, display_name=display_name
+            )
+        except Exception:
+            # Do not leave an empty vault behind.
+            try:
+                self.client.beta.vaults.delete(vault.id)
+            except Exception as exc:
+                logger.warning("[managed] could not delete the empty vault %s: %s", vault.id, exc)
+            raise
         return vault.id
     
     def list(self, **kwargs) -> List[Dict[str, Any]]:
         """List all vaults."""
         vaults = self.client.beta.vaults.list(**kwargs)
-        result = []
-        for v in getattr(vaults, "data", vaults):
-            result.append({
-                "id": getattr(v, "id", None),
-                "provider": getattr(v, "provider", None),
-                "name": getattr(v, "name", None),
-                "created_at": getattr(v, "created_at", None),
-            })
-        return result
+        return [self._info(v) for v in getattr(vaults, "data", vaults)]
     
     def retrieve(self, vault_id: str) -> Dict[str, Any]:
         """Retrieve vault metadata (credentials not exposed)."""
         vault = self.client.beta.vaults.retrieve(vault_id)
-        return {
-            "id": getattr(vault, "id", None),
-            "provider": getattr(vault, "provider", None),
-            "name": getattr(vault, "name", None),
-            "created_at": getattr(vault, "created_at", None),
-            "updated_at": getattr(vault, "updated_at", None),
-        }
+        return {**self._info(vault), "updated_at": getattr(vault, "updated_at", None)}
     
     def delete(self, vault_id: str) -> None:
         """Delete a vault permanently."""
@@ -835,13 +854,32 @@ class AnthropicManagedAgent(ManagedBackendBase):
             or getattr(event, "needs_confirmation", None) is True
         ):
             confirm = self.on_tool_confirmation
-            answer = confirm and confirm({"name": name, "input": tool_input, "tool_use_id": tool_use_id})
-            if inspect.isawaitable(answer):
-                logger.warning("[managed] on_tool_confirmation must be a plain function, not async; denied %r", name)
-                if inspect.iscoroutine(answer):
-                    answer.close()
-                answer = False
-            approved = bool(answer)
+            approved = False
+            if confirm:
+                try:
+                    answer = confirm({"name": name, "input": tool_input, "tool_use_id": tool_use_id})
+                except Exception as exc:
+                    logger.warning(
+                        "[managed] Denied the tool %r: on_tool_confirmation failed: %s",
+                        name, exc,
+                    )
+                    answer = False
+                else:
+                    if inspect.isawaitable(answer):
+                        logger.warning(
+                            "[managed] on_tool_confirmation must be a plain function, not async; denied %r",
+                            name,
+                        )
+                        if inspect.iscoroutine(answer):
+                            answer.close()
+                        answer = False
+                    elif not isinstance(answer, bool):
+                        logger.warning(
+                            "[managed] Denied the tool %r: on_tool_confirmation must return "
+                            "True or False, not %s",
+                            name, type(answer).__name__,
+                        )
+                approved = answer is True
             reply = {
                 "type": "user.tool_confirmation",
                 "tool_use_id": tool_use_id,
@@ -860,6 +898,9 @@ class AnthropicManagedAgent(ManagedBackendBase):
             if self.on_custom_tool:
                 try:
                     result = self.on_custom_tool(name, tool_input)
+                    if inspect.iscoroutine(result):
+                        from praisonaiagents.utils.async_bridge import run_coroutine_from_any_context
+                        result = run_coroutine_from_any_context(result, timeout=None)
                 except Exception as exc:
                     result = f"Error: {exc}"
                     logger.warning("[managed] custom tool error: %s", exc)
@@ -872,7 +913,7 @@ class AnthropicManagedAgent(ManagedBackendBase):
         if not replies:
             return set()
         client.beta.sessions.events.send(session_id, events=replies)
-        return {tool_use_id}
+        return {tool_use_id} if tool_use_id else set()
 
     @staticmethod
     def _turn_is_over(event, answered: Set[str]) -> bool:
@@ -949,7 +990,8 @@ class AnthropicManagedAgent(ManagedBackendBase):
                     emitter.tool_call_start(agent_name, name, tool_input)
                     tool_start_times[tool_id] = time.time()
 
-                answered |= self._answer_tool_event(client, session_id, event)
+                if not tool_id or tool_id not in answered:
+                    answered |= self._answer_tool_event(client, session_id, event)
 
                 # Emit synthetic tool_call_end since Anthropic doesn't provide a direct end event
                 # We emit this immediately after the tool_use event for now
@@ -960,8 +1002,10 @@ class AnthropicManagedAgent(ManagedBackendBase):
                     del tool_start_times[tool_id]
 
             elif etype == "agent.custom_tool_use":
+                tool_id = getattr(event, "id", "")
                 logger.debug("[managed] custom_tool_use: %s", getattr(event, "name", "custom_tool"))
-                answered |= self._answer_tool_event(client, session_id, event)
+                if not tool_id or tool_id not in answered:
+                    answered |= self._answer_tool_event(client, session_id, event)
 
             elif self._turn_is_over(event, answered):
                 break
@@ -1081,7 +1125,9 @@ class AnthropicManagedAgent(ManagedBackendBase):
                         if text:
                             yield text
                 elif etype in ("agent.tool_use", "agent.mcp_tool_use", "agent.custom_tool_use"):
-                    answered |= self._answer_tool_event(client, session_id, event)
+                    tool_id = getattr(event, "id", "")
+                    if not tool_id or tool_id not in answered:
+                        answered |= self._answer_tool_event(client, session_id, event)
                 elif self._turn_is_over(event, answered):
                     return
 

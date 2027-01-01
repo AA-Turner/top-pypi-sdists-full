@@ -86,6 +86,8 @@ CostasObj_init (CostasObject *self, PyObject *args, PyObject *kwds)
   self->handle  = dp_costas_create (bn, zeta, init_norm_freq, tsamps, bn_fll);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "Costas: invalid parameter (need bn >= 0 and zeta > "
                        "0, both finite, whose loop gains come out finite, "
@@ -100,7 +102,7 @@ CostasObj_steps_max_out (CostasObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_costas_steps_max_out (self->handle));
@@ -111,7 +113,7 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -156,7 +158,7 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
           return NULL;
         }
       size_t _omax    = dp_costas_steps_max_out (self->handle);
@@ -175,7 +177,7 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -189,6 +191,12 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_costas_steps (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -219,7 +227,7 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -247,7 +255,7 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -260,6 +268,12 @@ CostasObj_steps (CostasObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_costas_steps (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -290,7 +304,7 @@ CostasObj_set_telemetry (CostasObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "tlm", "prefix", "decim", NULL };
@@ -338,7 +352,7 @@ CostasObj_set_telemetry (CostasObject *self, PyObject *args, PyObject *kwds)
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   int _rc = dp_costas_set_telemetry (self->handle, tlm, prefix, decim);
@@ -362,7 +376,7 @@ CostasObj_configure (CostasObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "bn", "zeta", NULL };
@@ -372,7 +386,7 @@ CostasObj_configure (CostasObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   int _rc = dp_costas_configure (self->handle, bn, zeta);
@@ -390,7 +404,7 @@ CostasObj_configure_lock (CostasObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -421,7 +435,7 @@ CostasObj_configure_lock (CostasObject *self, PyObject *args, PyObject *kwds)
   uint32_t n_down = (uint32_t)n_down_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   dp_costas_configure_lock (self->handle, up_thresh, down_thresh, n_up,
@@ -434,7 +448,7 @@ CostasObj_set_order (CostasObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "order", "bn", NULL };
@@ -444,7 +458,7 @@ CostasObj_set_order (CostasObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   int _rc = dp_costas_set_order (self->handle, order, bn);
@@ -465,12 +479,12 @@ CostasObj_reset (CostasObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   dp_costas_reset (self->handle);
@@ -482,7 +496,7 @@ CostasObj_state_bytes (CostasObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_costas_state_bytes (self->handle));
@@ -493,7 +507,7 @@ CostasObj_get_state (CostasObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   size_t    _n = dp_costas_state_bytes (self->handle);
@@ -509,7 +523,7 @@ CostasObj_set_state (CostasObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -517,9 +531,14 @@ CostasObj_set_state (CostasObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_costas_state_bytes (self->handle))
+  size_t _need = dp_costas_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_costas_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -534,7 +553,7 @@ Costas_getprop_bn (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_costas_get_bn (self->handle));
@@ -545,7 +564,7 @@ Costas_setprop_bn (CostasObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -553,7 +572,7 @@ Costas_setprop_bn (CostasObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   int _rc = dp_costas_set_bn (self->handle, v);
@@ -572,7 +591,7 @@ Costas_getprop_norm_freq (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_costas_get_norm_freq (self->handle));
@@ -583,7 +602,7 @@ Costas_setprop_norm_freq (CostasObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -591,7 +610,7 @@ Costas_setprop_norm_freq (CostasObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   dp_costas_set_norm_freq (self->handle, v);
@@ -602,7 +621,7 @@ Costas_getprop_lock_metric (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_costas_get_lock_metric (self->handle));
@@ -612,7 +631,7 @@ Costas_getprop_locked (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_costas_get_locked (self->handle)));
@@ -622,7 +641,7 @@ Costas_getprop_last_error (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_costas_get_last_error (self->handle));
@@ -632,7 +651,7 @@ Costas_getprop_bn_fll (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_costas_get_bn_fll (self->handle));
@@ -643,7 +662,7 @@ Costas_setprop_bn_fll (CostasObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -651,7 +670,7 @@ Costas_setprop_bn_fll (CostasObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   int _rc = dp_costas_set_bn_fll (self->handle, v);
@@ -670,7 +689,7 @@ Costas_getprop_order (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_costas_get_order (self->handle));
@@ -680,7 +699,7 @@ Costas_getprop_norm_rate (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_costas_get_norm_rate (self->handle));
@@ -691,7 +710,7 @@ Costas_setprop_norm_rate (CostasObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -699,7 +718,7 @@ Costas_setprop_norm_rate (CostasObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return -1;
     }
   int _rc = dp_costas_set_norm_rate (self->handle, v);
@@ -718,7 +737,7 @@ Costas_getprop__capsule (CostasObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Costas is destroyed");
       return NULL;
     }
   /* Lent, not owned: the capsule never frees the pointer, and

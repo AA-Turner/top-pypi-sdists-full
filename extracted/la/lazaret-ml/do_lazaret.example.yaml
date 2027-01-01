@@ -1,0 +1,80 @@
+# Lazaret on DigitalOcean: Spaces for storage, a Droplet for the sandbox, a GPU Droplet
+# for the GPU test and serverless inference for the code review.
+#
+# Copy to lazaret.yaml and change the lines marked CHANGE. Every other setting has a
+# default, listed in lazaret.example.yaml.
+#
+# Install:  pip install "lazaret-ml[promote,digitalocean]"
+#
+# Secrets never go in this file. Put them in .env beside it:
+#   DIGITALOCEAN_TOKEN         API token that can create, read and delete Droplets, SSH keys
+#                              and tags
+#   SPACES_ACCESS_KEY_ID       Spaces access key for the trusted bucket
+#   SPACES_SECRET_ACCESS_KEY
+#   REVIEW_MODEL_API_KEY       model access key for serverless inference
+#   LAZARET_STATE_KEY          32 or more random characters, for example: openssl rand -hex 32
+#   HF_TOKEN                   optional, for gated or private models
+#
+# Droplets cost money. Lazaret creates them for a run and deletes them when it ends. If it
+# is interrupted, check for leftovers: the shutdown timers below power a Droplet off, but
+# DigitalOcean bills it until it is deleted.
+
+storage:
+  provider: digitalocean
+  # CHANGE: your Spaces bucket. Promoted models go under this prefix. Turn versioning on
+  # for the bucket first; Lazaret refuses it otherwise.
+  trusted_bucket: s3://your-bucket/models/
+  # CHANGE if needed: the bucket's region.
+  region: nyc3
+  # Spaces has no object lock, so this must be false.
+  require_object_lock: false
+
+policy:
+  allowed_formats: [safetensors, gguf, pytorch-pickle]
+  # A model with any other license is refused. Add one once you have read it.
+  allowed_licenses: [apache-2.0, mit, llama3, gemma]
+  # Publishers whose base models a fine-tune may be compared with.
+  trusted_base_orgs: [meta-llama, mistralai, Qwen, google, microsoft, HuggingFaceTB]
+
+# CPU Droplet that downloads and checks the model. It gets no secrets.
+sandbox:
+  provider: digitalocean
+  max_minutes: 240      # it shuts itself down after this
+  digitalocean:
+    region: nyc3
+    size: s-4vcpu-8gb   # 160 GB disk; take a larger size for models over about 50 GB
+
+# GPU Droplet that loads the finished model and asks it a few prompts.
+gpu_test:
+  provider: digitalocean      # none: the step waits, and nothing is rented
+  # Must be true for a rented GPU, or the test fails. It is your statement that the provider
+  # gives you whole GPUs that nobody else is using, and cleans them before reuse.
+  dedicated_gpu: true
+  # Block outgoing traffic from the GPU Droplet once the serving image is there.
+  restrict_node_egress: true
+  max_minutes: 90             # it shuts itself down after this
+  # Never rent a GPU Droplet that would cost more than this for max_minutes, in US dollars.
+  max_cost_usd: 10
+  digitalocean:
+    # The cheapest NVIDIA size the model fits on, in any region that has one free. Add
+    # region: to stay in one region. `lazaret plan <model>` shows the choice and its price.
+    size: auto
+
+# Model that reviews any Python files in a repository, as digitalocean/<model id>. The code
+# is sent to DigitalOcean. Models without Python files are not sent.
+review_model: digitalocean/openai-gpt-oss-120b
+
+# Signs promoted models. CHANGE: the full path of your key (~ is not expanded). To make one:
+#   mkdir -m 700 ~/.lazaret
+#   (umask 077; openssl ecparam -name prime256v1 -genkey -noout -out ~/.lazaret/signing.pem)
+signing:
+  method: key
+  key_file: /home/you/.lazaret/signing.pem
+
+approvals:
+  required: 1
+  # CHANGE: who may sign off warnings, as given to `lazaret approve --by`.
+  approvers: [you@example.com]
+
+# Each run's state and files are kept here on this machine.
+runs_dir: runs

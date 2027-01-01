@@ -325,9 +325,9 @@ def _is_retired_by_takeover(last_error: str) -> bool:
 
 
 def _is_superseded_by_its_close(op: dict) -> bool:
-    """Whether ``op`` opens what a later write of its own closes: a span pushed before its end,
+    """Whether ``op`` opens what a later write of its own closes: an event pushed before its end,
     or a run status that is not a verdict. The server keeps the last write, so sent again after
-    that close landed it would undo it (the span running again). Its close, if refused too, is
+    that close landed it would undo it (the event running again). Its close, if refused too, is
     a letter of its own and is retried."""
     from probe.sdk import routes
     from probe.sdk.delivery.ops.ops import _is_run_close

@@ -28,7 +28,7 @@ with open("README.md") as fh:
 
 setup(
     name="pyxtal",
-    version="1.1.5",
+    version="1.1.6",
     author="Scott Fredericks, Kevin Parrish, Qiang Zhu",
     author_email="alecfans@gmail.com",
     description="Python code for generation of crystal structures based on symmetry constraints.",
@@ -85,7 +85,7 @@ setup(
     cmdclass={
         'install': CustomInstallCommand,
     },
-    python_requires=">=3.9",
+    python_requires=">=3.11",
     license="MIT",
 )
 

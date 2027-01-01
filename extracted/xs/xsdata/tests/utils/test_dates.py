@@ -10,7 +10,7 @@ from xsdata.utils.dates import (
 )
 
 
-class DatesUtilsTests(TestCase):
+class DatesTests(TestCase):
     def test_parse_date_args(self) -> None:
         args = parse_date_args("2002-01-02T12:14:30-01:22", "%Y-%m-%dT%H:%M:%S%z")
 
@@ -82,7 +82,7 @@ class DatesUtilsTests(TestCase):
         args = parse_date_args("2020", "%Y%z")
 
         self.assertEqual(2020, next(args))
-        self.assertIsNone(None, next(args))
+        self.assertIsNone(next(args))
         self.assertIsNone(next(args, None))
 
     def test_parse_date_args_trim_input(self) -> None:
@@ -100,6 +100,9 @@ class DatesUtilsTests(TestCase):
             "$": "%z",  # Unknown timezone
             "2002-+1-01": "%Y-%m-%d",  # Sign is not a digit
             "2002-12-0 1": "%Y-%m-%d",  # Whitespace is not a digit
+            "\u00a02002-12-01": "%Y-%m-%d",  # Not XML whitespace
+            "2002-12-01\x0b": "%Y-%m-%d",  # Not XML whitespace
+            "\x852002-12-01": "%Y-%m-%d",  # Not XML whitespace
             "12:3 :00": "%H:%M:%S",  # Whitespace is not a digit
             "2002-12-01+5:+3": "%Y-%m-%d%z",  # Sign in offset
             "2002-12-0\u0661": "%Y-%m-%d",  # Non ascii digit

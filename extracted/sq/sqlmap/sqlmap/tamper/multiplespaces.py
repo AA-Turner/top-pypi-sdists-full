@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -31,9 +31,9 @@ def tamper(payload, **kwargs):
 
     Notes:
         * Useful to bypass very weak and bespoke web application firewalls
-          that has poorly written permissive regular expressions
+          that have poorly written permissive regular expressions
 
-    Reference: https://www.owasp.org/images/7/74/Advanced_SQL_Injection.ppt
+    Reference: https://web.archive.org/web/20170227124217/https://www.owasp.org/images/7/74/Advanced_SQL_Injection.ppt
 
     >>> random.seed(0)
     >>> tamper('1 UNION SELECT foobar')
@@ -52,7 +52,7 @@ def tamper(payload, **kwargs):
                 words.add(word)
 
         for word in words:
-            retVal = re.sub(r"(?<=\W)%s(?=[^A-Za-z_(]|\Z)" % word, "%s%s%s" % (' ' * random.randint(1, 4), word, ' ' * random.randint(1, 4)), retVal)
+            retVal = re.sub(r"(?<=[^\w@$])%s(?=[^A-Za-z_(]|\Z)(?!(?:[\w $@.-]*\w)?%%?[`\"'\]])" % word, "%s%s%s" % (' ' * random.randint(1, 4), word, ' ' * random.randint(1, 4)), retVal)
             retVal = re.sub(r"(?<=\W)%s(?=[(])" % word, "%s%s" % (' ' * random.randint(1, 4), word), retVal)
 
     return retVal

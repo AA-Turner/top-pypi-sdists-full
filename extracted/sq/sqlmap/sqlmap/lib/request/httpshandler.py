@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -10,6 +10,7 @@ import socket
 
 from lib.core.common import filterNone
 from lib.core.common import getSafeExString
+from lib.core.common import setSocketOption
 from lib.core.compat import LooseVersion
 from lib.core.compat import xrange
 from lib.core.data import conf
@@ -37,7 +38,7 @@ class HTTPSConnection(_http_client.HTTPSConnection):
     """
     Connection class that enables usage of newer SSL protocols.
 
-    Reference: http://bugs.python.org/msg128686
+    Reference: https://bugs.python.org/msg128686
 
     NOTE: use https://check-tls.akamaized.net/ to check if (e.g.) TLS/SNI is working properly
     """
@@ -56,12 +57,14 @@ class HTTPSConnection(_http_client.HTTPSConnection):
     def connect(self):
         def create_sock():
             sock = socket.create_connection((self.host, self.port), self.timeout)
+            setSocketOption(sock, "TCP_NODELAY")        # Note: otherwise, body of a POST request (sent after the headers) waits for the (delayed) ACK
             if getattr(self, "_tunnel_host", None):
                 self.sock = sock
                 self._tunnel()
             return sock
 
         success = False
+        serverName = getattr(self, "_tunnel_host", None) or self.host  # Note: in case of (HTTP) proxy 'self.host' is the proxy itself
 
         # Reference(s): https://docs.python.org/2/library/ssl.html#ssl.SSLContext
         #               https://www.mnot.net/blog/2014/12/27/python_2_and_tls_sni
@@ -82,20 +85,17 @@ class HTTPSConnection(_http_client.HTTPSConnection):
                         try:
                             # Reference(s): https://askubuntu.com/a/1263098
                             #               https://askubuntu.com/a/1250807
-                            #               https://git.zknt.org/mirror/bazarr/commit/7f05f932ffb84ba8b9e5630b2adc34dbd77e2b4a?style=split&whitespace=show-all&show-outdated=
+                            #               https://github.com/morpheus65535/bazarr/commit/7f05f932ffb84ba8b9e5630b2adc34dbd77e2b4a
                             _contexts[protocol].set_ciphers("ALL@SECLEVEL=0")
                         except (ssl.SSLError, AttributeError):
                             pass
 
-                    hostname = self.host
-                    if conf.host:
-                        hostname = conf.host
-                    else:
-                        for header, value in conf.httpHeaders:
-                            if header.lower() == "host":
-                                match = re.search(r"\A\[(?P<hostname>.+)\](:\d+)?\Z", value.strip())
-                                hostname = match.group("hostname") if match else value.rsplit(":", 1)[0] if ":" in value else value
-                                break
+                    hostname = serverName
+                    for header, value in ([("host", conf.host)] if conf.host else conf.httpHeaders):
+                        if header.lower() == "host":
+                            match = re.search(r"\A\[(?P<hostname>.+)\](:\d+)?\Z", value.strip())
+                            hostname = match.group("hostname") if match else value.rsplit(":", 1)[0] if ":" in value else value
+                            break
                     hostname = hostname if re.search(r"\A[\d.]+\Z", hostname or "") is None else None
                     result = _contexts[protocol].wrap_socket(sock, do_handshake_on_connect=True, server_hostname=hostname)
 

@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -166,10 +167,31 @@ def _broker_reachable(host: str = "127.0.0.1", port: int = 4222) -> bool:
 #: UserWarning: pyparsing's is both, and on the 3.9 floor matplotlib 3.9.4
 #: raises one at import, before any example line runs. A deprecation is a
 #: library's notice to its caller, not a configuration the example chose.
+#: The legend warning is a time limit: matplotlib gives it when placing the
+#: legend took more than 1 s of wall time, so a machine that stands still for
+#: a moment made an example fail that takes 0.05 s for it.
 EXAMPLE_ENV = {
     "MPLBACKEND": "Agg",
-    "PYTHONWARNINGS": "error::UserWarning,ignore::DeprecationWarning",
+    "PYTHONWARNINGS": "error::UserWarning,ignore::DeprecationWarning,"
+    "ignore:Creating legend with loc",
 }
+
+
+@pytest.mark.parametrize(
+    ("message", "fails"),
+    [
+        ('Creating legend with loc="best" can be slow with large', False),
+        ("the search cannot meet the requested pd", True),
+    ],
+)
+def test_only_the_legend_warning_passes(message: str, fails: bool) -> None:
+    proc = subprocess.run(
+        [sys.executable, "-c", f"import warnings; warnings.warn({message!r})"],
+        env=dict(os.environ, **EXAMPLE_ENV),
+        capture_output=True,
+        text=True,
+    )
+    assert (proc.returncode != 0) == fails, proc.stderr
 
 
 @pytest.mark.parametrize(
@@ -294,17 +316,17 @@ def _start(script: str, cwd: Path) -> tuple[subprocess.Popen, list[str]]:
 
 
 def _stop(proc: subprocess.Popen) -> int:
-    """Let the half finish if it is going to, else SIGTERM, then wait.
+    """Let the half finish if it is going to, else press Ctrl+C, then wait.
 
     The grace is not politeness, it is correctness: a half with its own
     stopping condition (requester.py sends `--count` requests and
     returns) is mid-teardown the instant its evidence appears, and a
-    SIGTERM landing during interpreter shutdown kills it outright -- the
-    gate then reports rc -15 for a demo that was exiting 0 on its own.
+    signal landing during interpreter shutdown kills it outright -- the
+    gate then reports a failure for a demo that was exiting 0 on its own.
     Measured, not guessed: that is exactly how this gate first went red.
 
     Everything past the grace is a server half that runs until stopped.
-    Those install a SIGTERM handler that leaves the loop and returns
+    Ctrl+C raises KeyboardInterrupt there, which leaves the loop and returns
     through main(), so a clean shutdown is part of what this checks: a
     half needing SIGKILL reports the signal as its returncode and fails.
     """
@@ -313,7 +335,7 @@ def _stop(proc: subprocess.Popen) -> int:
     except subprocess.TimeoutExpired:
         pass
     if proc.poll() is None:
-        proc.terminate()
+        proc.send_signal(signal.SIGINT)
     try:
         proc.wait(timeout=15)
     except subprocess.TimeoutExpired:

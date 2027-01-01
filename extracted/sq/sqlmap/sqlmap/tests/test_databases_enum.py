@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit tests for the enumeration methods of plugins/generic/databases.py.
@@ -17,6 +17,7 @@ the suite.
 """
 
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -29,6 +30,7 @@ bootstrap()
 
 from lib.core.data import conf, kb, queries
 from lib.core.enums import EXPECTED, PAYLOAD
+from lib.core.exception import SqlmapConnectionException
 import plugins.generic.databases as dbmod
 from plugins.generic.databases import Databases
 
@@ -198,7 +200,7 @@ class TestGetDbs(_BaseEnumTest):
         self._enable_inference()
         d = self._fresh()
 
-        names = ["alpha", "beta", "gamma"]
+        names = ["alpha", "beta", "default"]     # Note: same as with inband techniques, reserved word has to stay unquoted
         state = {"i": 0}
 
         def gv(query, *a, **k):
@@ -229,6 +231,14 @@ class TestGetDbs(_BaseEnumTest):
         result = d.getDbs()
         self.assertEqual(result, ["fallbackdb"])
 
+    def test_get_dbs_failed_entry(self):
+        # e.g. error-based technique returns None for an entry which it could not retrieve
+        set_dbms("MySQL")
+        conf.direct = True
+        d = self._fresh()
+        dbmod.inject.getValue = lambda query, *a, **k: ["testdb", None, "mysql"]
+        self.assertEqual(d.getDbs(), ["mysql", "testdb"])
+
 
 class TestGetTables(_BaseEnumTest):
     def test_get_tables_direct_mysql(self):
@@ -241,6 +251,50 @@ class TestGetTables(_BaseEnumTest):
         result = d.getTables()
         self.assertIn("testdb", result)
         self.assertEqual(sorted(result["testdb"]), ["posts", "users"])
+
+    def test_get_tables_exclude_quoted(self):
+        set_dbms("MySQL")
+        conf.direct = True
+        conf.db, conf.exclude = "testdb", r"\A(?:order|my table)\Z"
+        dbmod.inject.getValue = lambda *a, **k: ["order", "my table", "users"]
+        self.assertEqual(self._fresh().getTables(), {"testdb": ["users"]})
+
+    def test_get_tables_direct_hsqldb_condition(self):
+        # condition is appended to the query (i.e. there must be no trailing ORDER BY clause)
+        set_dbms("HSQLDB")
+        conf.direct = True
+        d = self._fresh()
+        conf.db, conf.tbl = "PUBLIC", None
+        seen = []
+        dbmod.inject.getValue = lambda query, *a, **k: seen.append(query) or ["USERS"]
+        self.assertEqual(d.getTables(), {"PUBLIC": ["USERS"]})
+        self.assertTrue(re.search(r" FROM [\w.]+ WHERE table_schem IN \('PUBLIC'\)\Z", seen[0]), seen[0])
+
+    def test_get_tables_direct_monetdb_chosen_schema(self):
+        set_dbms("MonetDB")
+        conf.direct = True
+        d = self._fresh()
+        conf.db = "s2"
+        conf.tbl = None
+        dbmod.inject.getValue = lambda query, *a, **k: ["orders"] if "schemas.name IN ('s2')" in query else [["sys", "t1"], ["s2", "orders"]]
+        self.assertEqual(d.getTables(), {"s2": ["orders"]})
+
+    def test_get_tables_many_databases(self):
+        # names of all databases inside of a single request can be too much for the web server (e.g. 414 or 431)
+        set_dbms("MySQL")
+        conf.direct = True
+        d = self._fresh()
+        names = ["db%02d" % _ for _ in range(23)]
+        conf.db, conf.tbl = ",".join(names), None
+        seen = []
+
+        def _getValue(query, *a, **k):
+            seen.append(re.findall(r"'(db\d+)'", query))
+            return [[_, "t"] for _ in seen[-1]] if "db10" not in seen[-1] else None
+
+        dbmod.inject.getValue = _getValue
+        self.assertEqual(d.getTables(), dict((_, ["t"]) for _ in names[:10] + names[20:]))
+        self.assertEqual([len(_) for _ in seen], [10, 10, 3])
 
     def test_get_tables_cached_short_circuit(self):
         set_dbms("MySQL")
@@ -308,6 +362,36 @@ class TestGetTables(_BaseEnumTest):
         self.assertEqual(sorted(result["testdb"]), sorted(tables))
         self.assertEqual([_.endswith("OFFSET %d" % i) for i, _ in enumerate(queries_)], [True, True])
 
+    def test_get_tables_inference_exclude_sysdbs_tidb(self):
+        from lib.core.settings import MYSQL_SYSTEM_DBS
+        set_dbms("MySQL")
+        self._enable_inference()
+        d = self._fresh()
+        d.excludeDbsList = MYSQL_SYSTEM_DBS
+        kb.data.cachedDbs = ["INFORMATION_SCHEMA", "METRICS_SCHEMA", "PERFORMANCE_SCHEMA", "mysql", "sys", "test"]
+        conf.db = conf.tbl = None
+        conf.excludeSysDbs = True
+        dbmod.inject.getValue = lambda query, *a, **k: "1" if k.get("expected") == EXPECTED.INT else ["users"]
+        self.assertEqual(d.getTables(), {"test": ["users"]})
+
+    def test_get_tables_inference_exclude_sysdbs_cockroachdb(self):
+        from lib.core.settings import PGSQL_SYSTEM_DBS
+        set_dbms("PostgreSQL")
+        self._enable_inference()
+        d = self._fresh()
+        d.excludeDbsList = PGSQL_SYSTEM_DBS
+        kb.data.cachedDbs = ["crdb_internal", "information_schema", "pg_catalog", "pg_extension", "public"]
+        conf.db = conf.tbl = None
+        conf.excludeSysDbs = True
+        dbmod.inject.getValue = lambda query, *a, **k: "1" if k.get("expected") == EXPECTED.INT else ["users"]
+        self.assertEqual(d.getTables(), {"public": ["users"]})
+
+    def test_hana_system_dbs(self):
+        # Note: as found on SAP HANA 2.00.089
+        from lib.core.settings import HANA_SYSTEM_DBS
+        for schema in ("SYS", "SYSTEM", "_SYS_AFL", "_SYS_AUDIT", "_SYS_BI", "_SYS_BIC", "_SYS_EPM", "_SYS_PLAN_STABILITY", "_SYS_REPO", "_SYS_SECURITY", "_SYS_SQL_ANALYZER", "_SYS_STATISTICS", "_SYS_TASK", "_SYS_WORKLOAD_REPLAY"):
+            self.assertIn(schema, HANA_SYSTEM_DBS)
+
 
 class TestGetColumns(_BaseEnumTest):
     def _run_direct(self, dbms, db, tbl, rows):
@@ -316,7 +400,10 @@ class TestGetColumns(_BaseEnumTest):
         d = self._fresh()
         conf.db = db
         conf.tbl = tbl
-        dbmod.inject.getValue = lambda query, *a, **k: rows
+        def getValue(query, *a, **k):
+            self.query = query
+            return rows
+        dbmod.inject.getValue = getValue
         return d.getColumns()
 
     def test_columns_direct_mysql(self):
@@ -331,14 +418,55 @@ class TestGetColumns(_BaseEnumTest):
         self.assertEqual(result["public"]["users"].get("id"), "integer")
 
     def test_columns_direct_oracle_uppercase(self):
-        # Oracle is an UPPER_CASE dbms: conf.db/tbl get upcased internally.
-        result = self._run_direct("Oracle", "system", "users", [["ID", "NUMBER"]])
+        result = self._run_direct("Oracle", "SYSTEM", "USERS", [["ID", "NUMBER"]])
         # Oracle quotes the identifier ("SYSTEM"); assert the column landed regardless.
         flat = {}
         for tables in result.values():
             for cols in tables.values():
                 flat.update(cols)
         self.assertEqual(flat.get("ID"), "NUMBER")
+
+    def test_columns_hana(self):
+        # Note: SYS.COLUMNS is not accessible to regular users, while SYS.TABLE_COLUMNS doesn't contain columns of views
+        root = queries["SAP HANA"]
+        for query in (root.columns.inband.query, root.columns.blind.query, root.columns.blind.query2, root.columns.blind.count, root.search_column.inband.query, root.search_column.blind.query, root.column_comment.query):
+            self.assertNotIn("SYS.COLUMNS", query)
+            self.assertIn("SYS.TABLE_COLUMNS", query)
+            self.assertIn("SYS.VIEW_COLUMNS", query)
+
+    def test_hana_blind_union(self):
+        # Note: subquery having UNION can't be used with neither IN nor BETWEEN (e.g. "subqueries with TOP/LIMIT clauses")
+        root = queries["SAP HANA"]
+        for query in (root.columns.blind.query, root.columns.blind.query2, root.columns.blind.count, root.table_comment.query, root.column_comment.query):
+            self.assertNotIn("UNION", query)
+            self.assertNotIn("FULL OUTER JOIN", query)    # Note: heavy query (i.e. time-based) is being run for false conditions too
+
+    def test_blank_comments(self):
+        # Note: missing comments are being retrieved as ' ' (i.e. value used for NULLs)
+        saved, savedInfo = conf.getComments, dbmod.logger.info
+        messages = []
+        dbmod.logger.info = lambda message, *args: messages.append(message)
+        try:
+            conf.getComments = True
+            for dbms in ("SAP HANA", "Oracle"):
+                for comment in (" ", "foobar"):
+                    del messages[:]
+                    set_dbms(dbms)
+                    conf.direct, conf.db, conf.tbl = True, "APP", "USERS"
+                    d = self._fresh()
+                    dbmod.inject.getValue = lambda query, *a, **k: comment if "COMMENT" in query.upper() else [["ID", "INTEGER"]]
+                    d.getColumns()
+                    self.assertEqual([_ for _ in messages if "retrieved comment" in _], ["retrieved comment 'foobar' for column 'ID'"] if comment.strip() else [])
+        finally:
+            conf.getComments, dbmod.logger.info = saved, savedInfo
+
+    def test_comment_queries_mssql(self):
+        # Note: schema is not the same thing as the database there (i.e. comments were never found)
+        set_dbms("Microsoft SQL Server")
+        root, forge = queries["Microsoft SQL Server"], self._fresh()._forgeCommentQuery
+        for table, schema, name in (("users", "dbo", "users"), ("sales.[it's]", "sales", "it''s")):
+            self.assertEqual(forge(root.table_comment.query, "shopdb", table), "SELECT value FROM shopdb.sys.fn_listextendedproperty('MS_Description','schema','%s','table','%s',NULL,NULL)" % (schema, name))
+        self.assertIn("'dbo','table','users','column','id')", forge(root.column_comment.query, "shopdb", "dbo.users", "id"))
 
     def test_columns_direct_mssql(self):
         result = self._run_direct("Microsoft SQL Server", "master", "users", [["id", "int"]])
@@ -419,8 +547,291 @@ class TestGetColumns(_BaseEnumTest):
         self.assertEqual(len(cols), len(colnames))
         self.assertEqual(cols.get("id"), "int")
 
+    def test_columns_inference_types(self):
+        for dbms, typeColumn in (("Cubrid", "data_type"), ("SAP HANA", "DATA_TYPE_NAME"), ("Snowflake", "DATA_TYPE"), ("HSQLDB", "type_name")):
+            set_dbms(dbms)
+            self._enable_inference()
+            d = self._fresh()
+            conf.db, conf.tbl = "TESTDB", "USERS"
+
+            def gv(query, *a, **k):
+                if k.get("expected") == EXPECTED.INT:
+                    return "1"
+                elif query.startswith("SELECT %s FROM " % typeColumn) and "'FOO'" in query:
+                    return ["varchar"]
+                return ["FOO"]
+
+            dbmod.inject.getValue = gv
+            self.assertEqual([_ for tables in d.getColumns().values() for _ in tables.values()], [{"FOO": "varchar"}], msg=dbms)
+
+    def test_columns_inference_condition_in_name_query(self):
+        # with '-C' the count is filtered, thus the names have to be too (otherwise first column(s) of the table are returned)
+        for dbms in ("MonetDB", "ClickHouse", "Snowflake", "Spanner", "MySQL"):
+            set_dbms(dbms)
+            self._enable_inference()
+            d = self._fresh()
+            conf.db, conf.tbl, conf.col = "testdb", "users", "SURNAME"
+            seen = []
+
+            def gv(query, *a, **k):
+                seen.append(query)
+                return "1" if k.get("expected") == EXPECTED.INT else ["SURNAME"]
+
+            dbmod.inject.getValue = gv
+            d.getColumns(onlyColNames=True)
+            self.assertEqual(len(seen), 2, msg="%s: %s" % (dbms, seen))
+            for query in seen:
+                self.assertIn("%s='SURNAME'" % queries[dbms].columns.blind.condition, query, msg=dbms)
+
+    def test_columns_direct_oracle_mixed_case(self):
+        # names being used exactly as they are stored
+        self._run_direct("Oracle", "APP", "OrderItem", [["ID", "NUMBER"], ["userName", "VARCHAR2"]])
+        self.assertEqual(kb.data.cachedColumns, {"APP": {'"OrderItem"': {"ID": "NUMBER", '"userName"': "VARCHAR2"}}})
+        self.assertIn("TABLE_NAME='OrderItem' AND OWNER='APP'", self.query)
+
+    def test_columns_apostrophe_in_table_name(self):
+        for dbms in ("MySQL", "PostgreSQL", "Oracle", "Firebird"):
+            self._run_direct(dbms, "T1", "o'brien", [["ID", "INT"]])
+            self.assertIn("'o''brien'", self.query, msg=dbms)
+
+    def test_columns_apostrophe_in_database_name(self):
+        for dbms in ("MySQL", "PostgreSQL", "Oracle"):
+            self._run_direct(dbms, "o'neil", "T1", [["ID", "INT"]])
+            self.assertIn("'o''neil'", self.query, msg=dbms)
+
+
+class TestFirebirdTypes(_BaseEnumTest):
+    def test_recent_types(self):
+        set_dbms("Firebird")
+        conf.direct = True
+        d = self._fresh()
+        conf.db, conf.tbl = "Firebird_masterdb", "T1"
+        dbmod.inject.getValue = lambda query, *a, **k: [["BO", "23"], ["I128", "26"], ["TZ", "29"]]
+        columns = list(list(d.getColumns().values())[0].values())[0]
+        self.assertEqual(columns, {"BO": "BOOLEAN", "I128": "INT128", "TZ": "TIMESTAMP WITH TIME ZONE"})
+class TestPreprocessField(_BaseEnumTest):
+    def test_table_name_containing_database_name(self):
+        from lib.core.agent import agent
+
+        set_dbms("Microsoft SQL Server")
+        saved, savedColumns = kb.dbms, kb.data.get("cachedColumns")
+        try:
+            kb.dbms = "Microsoft SQL Server"
+            conf.db = "app"
+            kb.data.cachedColumns = {"app": {"dbo.app_users": {"img": "image"}, "dbo.users": {"img": "image"}}}
+            for table in ("app.dbo.users", "app..users", "dbo.users", "app.dbo.app_users", "dbo.app_users", "app_users"):
+                self.assertEqual(agent.preprocessField(table, "img"), "CONVERT(VARBINARY(MAX),img)", table)
+        finally:
+            kb.dbms, kb.data.cachedColumns = saved, savedColumns
+
+    def test_mssql_timestamp_column(self):
+        # "Explicit conversion from data type timestamp to nvarchar(max) is not allowed"
+        from lib.core.agent import agent
+
+        set_dbms("Microsoft SQL Server")
+        saved, savedColumns = kb.dbms, kb.data.get("cachedColumns")
+        try:
+            kb.dbms = "Microsoft SQL Server"
+            conf.db = "app"
+            kb.data.cachedColumns = {"app": {"dbo.users": {"ts": "timestamp"}}}
+            self.assertEqual(agent.preprocessField("dbo.users", "ts"), "master.dbo.fn_varbintohexstr(ts)")
+        finally:
+            kb.dbms, kb.data.cachedColumns = saved, savedColumns
+
+    def test_derby_numeric_columns(self):
+        # Derby refuses CAST(<numeric> AS VARCHAR)
+        from lib.core.agent import agent
+
+        set_dbms("Apache Derby")
+        saved, savedColumns = kb.dbms, kb.data.get("cachedColumns")
+        try:
+            kb.dbms = "Apache Derby"
+            conf.db = "APP"
+            kb.data.cachedColumns = {"APP": {"T": {"A": "INTEGER NOT NULL", "B": "DECIMAL(5,2) NOT NULL", "C": "DOUBLE", "D": "VARCHAR(5) NOT NULL"}}}
+            self.assertEqual([agent.preprocessField("APP.T", _) for _ in "ABCD"], ["CHAR(A)", "CHAR(B)", "CHAR(C)", "D"])
+            self.assertEqual(agent.nullAndCastField("LENGTH(D)"), "COALESCE(RTRIM(CAST(CAST(LENGTH(D) AS CHAR(254)) AS VARCHAR(32672))),' ')")
+        finally:
+            kb.dbms, kb.data.cachedColumns = saved, savedColumns
+
+    def test_derby_blind_column_type(self):
+        set_dbms("Apache Derby")
+        d = self._fresh()
+        conf.db, conf.tbl = "APP", "T"
+        seen = []
+
+        def getValue(query, *args, **kwargs):
+            seen.append(query)
+            return "1" if "COUNT(" in query else "ID" if "CASE" not in query else 'B'
+        dbmod.inject.getValue = getValue
+        self._enable_inference()
+        columns = d.getColumns(onlyColNames=True, dumpMode=True)
+        self.assertIn("WHEN UPPER(RTRIM(CAST(COLUMNDATATYPE AS CHAR(254)))) LIKE 'INTEGER%' THEN", seen[-1])
+        self.assertEqual(list(columns.values()), [{"T": {"ID": "DECIMAL"}}])
+
+    def test_mssql_float_column(self):
+        # default conversion rounds to 6 digits (e.g. 1234567.89 -> 1.23457e+006)
+        from lib.core.agent import agent
+        import lib.techniques.union.use as uu
+
+        set_dbms("Microsoft SQL Server")
+        saved, savedColumns, savedDirect = kb.dbms, kb.data.get("cachedColumns"), conf.direct
+        savedUse = uu.initTechnique, uu._oneShotUnionUse
+        seen = []
+        try:
+            kb.dbms = "Microsoft SQL Server"
+            conf.db = "app"
+            conf.direct = False
+            kb.data.cachedColumns = {"app": {"dbo.users": {"f": "float", "[a b]": "real"}}}
+            f, r = (agent.preprocessField("dbo.users", _) for _ in ("f", "[a b]"))
+            self.assertEqual(f, "CONVERT(NVARCHAR(50),f,(CASE WHEN CAST(CAST(f AS NVARCHAR(50)) AS FLOAT)=f THEN 0 ELSE 2 END))")
+            self.assertIn("AS REAL)=[a b]", r)
+
+            # FOR JSON returns them in their full precision
+            uu.initTechnique = lambda *args: None
+            kb.counters[PAYLOAD.TECHNIQUE.UNION] = 0
+            uu._oneShotUnionUse = lambda expression, *args, **kwargs: seen.append(expression) or "%s1%s" % (kb.chars.start, kb.chars.stop)
+            uu.unionUse("SELECT %s,id,%s FROM users" % (f, r))
+            self.assertIn("(SELECT f,id,[a b] FROM users FOR JSON", seen[0])
+        finally:
+            uu.initTechnique, uu._oneShotUnionUse = savedUse
+            kb.dbms, kb.data.cachedColumns, conf.direct = saved, savedColumns, savedDirect
+
+    def test_hana_lob_and_array_columns(self):
+        # Note: NVARCHAR is limited to 5000 characters, while arrays can't be converted to text
+        from lib.core.agent import agent
+        from lib.core.dicts import DUMP_DATA_PREPROCESS
+
+        self.assertIn("STRING_AGG(", DUMP_DATA_PREPROCESS["SAP HANA"]["ARRAY"])
+
+        set_dbms("SAP HANA")
+        saved, savedColumns = kb.dbms, kb.data.get("cachedColumns")
+        try:
+            kb.dbms = "SAP HANA"
+            conf.db = "APP"
+            kb.data.cachedColumns = {"APP": {"USERS": {"BIO": "NCLOB", "TAGS": "ARRAY", "NAME": "NVARCHAR"}}}
+            for column, expected in (("BIO", "IFNULL(TO_NCLOB(BIO),' ')"), ("TAGS", "IFNULL(%s,' ')" % DUMP_DATA_PREPROCESS["SAP HANA"]["ARRAY"].replace("%s", "TAGS")), ("NAME", "IFNULL(CAST(NAME AS NVARCHAR(5000)),' ')")):
+                self.assertEqual(agent.nullAndCastField(agent.preprocessField("USERS", column)), expected)
+        finally:
+            kb.dbms, kb.data.cachedColumns = saved, savedColumns
+class TestDirectBinaryFields(_BaseEnumTest):
+    def test_table_named_as_binary_column(self):
+        from lib.request.direct import direct
+        saved, conf.binaryFields = conf.get("binaryFields"), ["photo"]
+        try:
+            set_dbms("MySQL")
+            queries_ = []
+
+            class _Connector(object):
+                def select(self, query):
+                    queries_.append(query)
+                    return []
+
+            savedConnector, conf.dbmsConnector = conf.get("dbmsConnector"), _Connector()
+            conf.direct = True
+            try:
+                direct("SELECT id,photo FROM app.photo ORDER BY id")
+                direct("SELECT id,photo FROM photo ORDER BY id")
+            finally:
+                conf.dbmsConnector = savedConnector
+            self.assertEqual(queries_, ["SELECT id,HEX(photo) FROM app.photo ORDER BY id", "SELECT id,HEX(photo) FROM photo ORDER BY id"])
+        finally:
+            conf.binaryFields = saved
+class TestDirectStatements(_BaseEnumTest):
+    def test_not_wrapped_into_select(self):
+        from lib.request.direct import direct
+
+        executed = []
+
+        class _Connector(object):
+            def execute(self, query):
+                executed.append(query)
+
+        set_dbms("MySQL")
+        saved, conf.dbmsConnector = conf.get("dbmsConnector"), _Connector()
+        conf.direct = True
+        try:
+            statements = ["COMMIT", "START TRANSACTION; DELETE FROM a; COMMIT", "BEGIN; DELETE FROM a", "INSERT\nINTO a VALUES(1)"]
+            for statement in statements:
+                direct(statement)
+            self.assertEqual(executed, statements)
+        finally:
+            conf.dbmsConnector = saved
+
+    def test_missing_dummy_table(self):
+        from lib.request.direct import direct
+
+        executed = []
+
+        class _Connector(object):
+            def select(self, query):
+                executed.append(query)
+                return [(1,)]
+
+        saved, conf.dbmsConnector = conf.get("dbmsConnector"), _Connector()
+        conf.direct = True
+        try:
+            for dbms, expected in (("Oracle", " FROM DUAL"), ("SAP HANA", " FROM DUMMY"), ("MySQL", "")):
+                set_dbms(dbms)
+                direct("SELECT 1+1")
+                self.assertEqual("".join(re.findall(r" FROM \w+$", executed.pop())), expected)
+        finally:
+            conf.dbmsConnector = saved
+
+    def test_hana_connector_rows(self):
+        # Note: rows are being returned as objects which are neither tuples nor lists
+        import importlib
+
+        class _Row(object):
+            def __getitem__(self, index):
+                return ("APP", "USERS")[index]
+
+        saved = dict((_, sys.modules.pop(_, None)) for _ in ("hdbcli", "plugins.dbms.hana.connector"))
+        try:
+            sys.modules["hdbcli"] = type(sys)("hdbcli")
+            sys.modules["hdbcli"].dbapi = type(sys)("dbapi")
+            sys.modules["hdbcli"].dbapi.Error = ValueError
+            connector = importlib.import_module("plugins.dbms.hana.connector").Connector()
+            connector.cursor = type("_Cursor", (object,), {"fetchall": lambda self: [_Row()]})()
+            self.assertEqual(connector.fetchall(), [("APP", "USERS")])
+        finally:
+            for name in saved:
+                sys.modules.pop(name, None)
+                if saved[name] is not None:
+                    sys.modules[name] = saved[name]
+class TestDirectStructuredValues(_BaseEnumTest):
+    def test_array_and_json(self):
+        from lib.request.direct import direct
+
+        class _Connector(object):
+            def select(self, query):
+                return [(1, [1, None, u"a,b"], {u"a": [1]}), (2, [], None)]
+
+        set_dbms("PostgreSQL")
+        saved, conf.dbmsConnector = conf.get("dbmsConnector"), _Connector()
+        conf.direct = True
+        try:
+            self.assertEqual([list(row) for row in direct("SELECT id,arr,j FROM t")], [[u"1", u'[1, null, "a,b"]', u'{"a": [1]}'], [u"2", u"[]", u"NULL"]])
+        finally:
+            conf.dbmsConnector = saved
+
 
 class TestGetCount(_BaseEnumTest):
+    def test_count_current_db(self):
+        queries = []
+
+        def getValue(query, *args, **kwargs):
+            queries.append(query)
+            return "3" if "COUNT(" in query.upper() else "testdb"
+
+        conf.direct = True
+        for dbms, db, tbl, expected in (("MySQL", "CD", "users", "testdb.users"), ("MySQL", None, "foo.users", "foo.users"), ("Microsoft SQL Server", None, "dbo.users", "testdb.dbo.users"), ("Microsoft SQL Server", None, "foo.dbo.users", "foo.dbo.users")):
+            set_dbms(dbms)
+            d = self._fresh()
+            conf.db, conf.tbl = db, tbl
+            dbmod.inject.getValue = getValue
+            d.getCount()
+            self.assertTrue(queries[-1].endswith(" FROM %s" % expected), queries[-1])
+
     def test_count_single_table_mysql(self):
         set_dbms("MySQL")
         conf.direct = True
@@ -462,6 +873,30 @@ class TestGetCount(_BaseEnumTest):
         self.assertIn("users", result["testdb"][3])
         self.assertIn("posts", result["testdb"][5])
 
+    def test_count_with_too_slow_tables(self):
+        # table which can't be counted (e.g. because of a timeout) used to lose the results of all others
+        queries = []
+
+        def getValue(query, *args, **kwargs):
+            queries.append(query)
+            if "slow" in query:
+                raise SqlmapConnectionException("connection timed out to the target URL")
+            return "3"
+
+        set_dbms("MySQL")
+        conf.direct, retries, conf.retries = True, conf.retries, 2
+        dbmod.inject.getValue = getValue
+
+        try:
+            for tbl, expected, count in (("a,slow1,slow2,b", ["a", "b"], 4), ("a,slow1,slow2,slow3,b", ["a"], 4)):
+                del queries[:]
+                d = self._fresh()
+                conf.db, conf.tbl = "testdb", tbl
+                self.assertEqual(d.getCount(), {"testdb": {3: expected}})
+                self.assertEqual(len(queries), count)
+        finally:
+            conf.retries = retries
+
 
 class TestGetStatements(_BaseEnumTest):
     def test_statements_direct_mysql(self):
@@ -497,6 +932,58 @@ class TestGetStatements(_BaseEnumTest):
         dbmod.inject.getValue = gv
         result = d.getStatements()
         self.assertEqual(sorted(result), sorted(stmts))
+
+    def test_statements_mysql_blind_processlist_text_not_parsed_as_int(self):
+        set_dbms("MySQL")
+        self._enable_inference()
+        d = self._fresh()
+        root = queries["MySQL"].statements
+        stmts = ["SELECT 1 FROM dual", "SHOW PROCESSLIST -- non-numeric SQL text"]
+        ids = [101, 102]
+        calls = []
+
+        def gv(query, *a, **k):
+            calls.append((query, k.get("expected")))
+            if k.get("expected") == EXPECTED.INT:
+                if query == root.blind.count:
+                    return str(len(stmts))
+                if query == root.blind.query3 % 0:
+                    return ids[0]
+                if query == root.blind.query3 % 1:
+                    return ids[1]
+                return None
+            if query == root.blind.query2 % ids[0]:
+                return [stmts[0]]
+            if query == root.blind.query2 % ids[1]:
+                return [stmts[1]]
+            if query == root.blind.query % 0:
+                return ["fallback"]
+            if query == root.blind.query % 1:
+                return ["fallback"]
+            return None
+
+        dbmod.inject.getValue = gv
+        self.assertEqual(d.getStatements(), stmts)
+        self.assertNotIn((root.blind.query2 % ids[0], EXPECTED.INT), calls)
+        self.assertIn((root.blind.query2 % ids[0], None), calls)
+
+    def test_statements_hana(self):
+        # Note: own requests are being cached too, hence positions are changing during the retrieval
+        set_dbms("SAP HANA")
+        self._enable_inference()
+        d = self._fresh()
+        root = queries["SAP HANA"].statements
+        self.assertIn("NOT LIKE '%[DELIMITER_START]%'", root.inband.query)
+        retrieved = {root.blind.count: "1", root.blind.query3 % 0: 101, root.blind.query2 % 101: ["SELECT 1 FROM DUMMY"]}
+        dbmod.inject.getValue = lambda query, *a, **k: retrieved.get(query)
+        self.assertEqual(d.getStatements(), ["SELECT 1 FROM DUMMY"])
+        self.assertTrue(all("NOT LIKE '%M_SQL_PLAN_CACHE%'" in _ for _ in (root.blind.count, root.blind.query % 0, root.blind.query3 % 0)))
+
+    def test_statements_inference_all_dbms(self):
+        for dbms in queries:
+            blind = getattr(queries[dbms].statements, "blind", None)
+            if blind and "query" in blind:
+                self.assertNotEqual(blind.query % 0, blind.query % 1, dbms)
 
 
 class TestGetSchema(_BaseEnumTest):
@@ -671,6 +1158,9 @@ class _DbBase(unittest.TestCase):
         self._saved_injection_data = kb.injection.data
         self._saved_has_is = kb.data.get("has_information_schema")
         self._saved_hintValue = kb.get("hintValue")
+        self._saved_brute = kb.brute
+        self._saved_cached_tables = kb.data.get("cachedTables")
+        self._saved_cached_columns = kb.data.get("cachedColumns")
         self._saved_choices = dict(kb.choices)
         self._saved_readInput = dbmod.readInput
         self._saved_forceDbmsEnum = getattr(Databases, "forceDbmsEnum", None)
@@ -693,6 +1183,12 @@ class _DbBase(unittest.TestCase):
         kb.injection.data = self._saved_injection_data
         kb.data.has_information_schema = self._saved_has_is
         kb.hintValue = self._saved_hintValue
+        kb.brute = self._saved_brute
+        for key, value in (("cachedTables", self._saved_cached_tables), ("cachedColumns", self._saved_cached_columns)):
+            if value is None:
+                kb.data.pop(key, None)
+            else:
+                kb.data[key] = value
         kb.choices.clear()
         kb.choices.update(self._saved_choices)
         if self._saved_forceDbmsEnum is not None:
@@ -751,11 +1247,69 @@ class TestDatabasesInference(_DbBase):
         self.assertEqual(len(cols), 2)
         self.assertEqual(cols.get("id"), "integer")
 
+    def test_get_columns_inference_condition(self):
+        # '-C' has to be used in retrieval of column names (not just their number), otherwise the first N columns are being returned
+        for dbms in ("PostgreSQL", "MonetDB", "ClickHouse", "Snowflake", "Spanner", "Oracle", "H2"):
+            set_dbms(dbms)
+            self._inference()
+            d = self._fresh()
+            conf.db, conf.tbl, conf.col = "public", "users", "email"
+            seen = []
+
+            def gv(query, *a, **k):
+                seen.append(query)
+                return "1" if k.get("expected") == EXPECTED.INT else ["email"]
+
+            dbmod.inject.getValue = gv
+            d.getColumns(onlyColNames=True)
+            self.assertEqual(len(seen), 2)
+            for query in seen:
+                self.assertTrue(re.search(r"(?i)\bAND \((columns\.)?\w*name='email'\)", query), "%s: %s" % (dbms, query))
+                self.assertFalse(re.search(r"(?i)\)x WHERE .*email", query), "%s: %s" % (dbms, query))
+            if dbms == "MonetDB":
+                self.assertTrue(seen[-1].endswith(")x WHERE x.y-1=0"), seen[-1])  # query is already limited to a single row
+
+    def test_get_columns_inference_types(self):
+        for dbms, retrieved, expected in (("Cubrid", "VARCHAR", "VARCHAR"), ("Snowflake", "TEXT", "TEXT"), ("SAP HANA", "NVARCHAR", "NVARCHAR"), ("Altibase", "12", "VARCHAR"), ("Altibase", "-5", "BIGINT")):
+            set_dbms(dbms)
+            self._inference()
+            d = self._fresh()
+            conf.db, conf.tbl = "public", "users"
+
+            def gv(query, *a, **k):
+                if k.get("expected") == EXPECTED.INT:
+                    return "1"
+                return [retrieved] if "'email'" in query else ["email"]
+
+            dbmod.inject.getValue = gv
+            self.assertEqual([list(_.values()) for db in d.getColumns().values() for _ in db.values()], [[expected]], dbms)
+
+    def test_get_columns_inference_mssql_condition(self):
+        # -C condition has to be placed before the ORDER BY clause(s)
+        set_dbms("Microsoft SQL Server")
+        self._inference()
+        d = self._fresh()
+        conf.db = "app"
+        conf.tbl = "dbo.users"
+        conf.col = "id"
+        queries_ = []
+
+        def gv(query, *a, **k):
+            queries_.append(query)
+            return "1" if k.get("expected") == EXPECTED.INT else ["id"]
+
+        dbmod.inject.getValue = gv
+        d.getColumns()
+        names = [_ for _ in queries_ if "ORDER BY" in _]
+        self.assertTrue(names)
+        for query in names:
+            self.assertEqual(query.count("='id') ORDER BY"), 2, query)
+
     def test_get_columns_inference_dump_mode_collist(self):
         # dumpMode with an explicit conf.col list: in the inference branch the
-        # columns are taken straight from colList (no count/type queries at all)
-        # and stored with value None. Asserting no getValue ran proves the
-        # dump-mode shortcut, not a network round-trip.
+        # columns are taken straight from colList (no count/name queries at all),
+        # with only a single-bit binary probe per column (otherwise, binary
+        # values would be dumped as NULL in case of '-C')
         set_dbms("MySQL")
         self._inference()
         d = self._fresh()
@@ -764,16 +1318,103 @@ class TestDatabasesInference(_DbBase):
         conf.col = "id,name"
 
         def boom(*a, **k):
-            raise AssertionError("dumpMode+colList must not query in inference branch")
+            if "THEN '1' ELSE '0' END" not in a[0]:
+                raise AssertionError("only the binary probe is allowed for dumpMode+colList in inference branch")
+            return "1" if "'name'" in a[0] else "0"
 
         dbmod.inject.getValue = boom
-        result = d.getColumns(dumpMode=True)
+        result = d.getColumns(onlyColNames=True, dumpMode=True)
         cols = result["testdb"]["users"]
         # "name" is a reserved word -> safeSQLIdentificatorNaming backtick-quotes it;
         # both columns must be present (count, since exact key varies by quoting).
         self.assertEqual(len(cols), 2)
         self.assertIn("id", cols)
         self.assertIsNone(cols.get("id"))
+        self.assertEqual([_ for _ in cols.values() if _], ["binary"])
+
+    def test_get_columns_inband_dump_mode_collist_types(self):
+        # types are needed for a proper dumping of (e.g.) binary columns
+        for dbms, retrieved in (("MySQL", [["ID", "int"], ["photo", "blob"]]), ("SQLite", "CREATE TABLE users(ID int, photo blob, other TEXT)")):
+            for value, expected in ((retrieved, ["int", "blob"]), (None, [None, None])):
+                set_dbms(dbms)
+                conf.direct = True
+                d = self._fresh()
+                conf.db, conf.tbl, conf.col = "testdb", "users", "id,photo"
+                dbmod.inject.getValue = lambda *a, **k: value
+                cols = d.getColumns(onlyColNames=True, dumpMode=True)["testdb"]["users"]
+                self.assertEqual([cols["id"], cols["photo"]], expected, msg=dbms)
+                self.assertEqual(len(cols), 2)
+
+    def test_get_columns_dump_mode_misspelled(self):
+        # table full of NULL values used to be the only sign of a misspelled column name
+        set_dbms("MySQL")
+        conf.direct = True
+        messages = []
+        saved = dbmod.logger.warning
+        dbmod.logger.warning = lambda message, *a, **k: messages.append(message)
+        try:
+            for retrieved, expected in (([["ID", "int"]], ["phto"]), ([["ID", "int"], ["phto", "blob"]], [])):
+                del messages[:]
+                d = self._fresh()
+                conf.db, conf.tbl, conf.col = "testdb", "users", "id,phto"
+                dbmod.inject.getValue = lambda *a, **k: retrieved
+                d.getColumns(onlyColNames=True, dumpMode=True)
+                self.assertEqual([re.search(r"column\(s\) '(.+?)'", _).group(1) for _ in messages], expected)
+
+            # definition of a view can't be retrieved, hence nothing is known about its columns
+            set_dbms("SQLite")
+            del messages[:]
+            d = self._fresh()
+            conf.tbl, conf.col = "v_users", "id"
+            dbmod.inject.getValue = lambda *a, **k: None
+            d.getColumns(onlyColNames=True, dumpMode=True)
+            self.assertEqual(messages, [])
+        finally:
+            dbmod.logger.warning = saved
+
+    def test_get_columns_inference_mysql_binary_probe(self):
+        # BIT and spatial values are being lost (i.e. NULL) if not recognized as binary, same as in case of BLOB
+        set_dbms("MySQL")
+        self._inference()
+        d = self._fresh()
+        conf.db = "testdb"
+        conf.tbl = "users"
+
+        def gv(query, *a, **k):
+            if k.get("expected") == EXPECTED.INT:
+                return "1"
+            elif "CASE WHEN" not in query:
+                return ["geo"]
+            return "1" if all("LIKE '%s%%'" % _ in query for _ in ("GEOM", "POINT", "BIT")) and "LIKE '%BLOB%'" in query else "0"
+
+        dbmod.inject.getValue = gv
+        result = d.getColumns(onlyColNames=True, dumpMode=True)
+        self.assertEqual(result["testdb"]["users"]["geo"], "binary")
+
+    def test_get_columns_inference_mssql_binary_probe(self):
+        # MSSQL can't measure/extract an integer CASE result, hence the probe has to yield strings
+        set_dbms("Microsoft SQL Server")
+        self._inference()
+        d = self._fresh()
+        conf.db = "app"
+        conf.tbl = "dbo.users"
+        queries_ = []
+
+        def gv(query, *a, **k):
+            queries_.append(query)
+            if k.get("expected") == EXPECTED.INT:
+                return "1"
+            return "1" if "CASE WHEN" in query else ["img"]
+
+        dbmod.inject.getValue = gv
+        result = d.getColumns(onlyColNames=True, dumpMode=True)
+        self.assertTrue(any("THEN '1' ELSE '0' END" in _ for _ in queries_), queries_)
+        self.assertNotIn(list(result["app"].values())[0]["img"], (None, ""))
+
+        # types requiring a special handling are being recognized by the very same probe
+        dbmod.inject.getValue = lambda query, *a, **k: "1" if k.get("expected") == EXPECTED.INT else (re.search(r"='IMAGE' THEN '(\w)'", query).group(1) if "CASE WHEN" in query else ["img"])
+        result = self._fresh().getColumns(onlyColNames=True, dumpMode=True)
+        self.assertEqual(list(result["app"].values())[0]["img"], "IMAGE")
 
     def test_get_count_over_cached_tables_inference(self):
         # getCount with no conf.tbl: it calls getTables() then per-table _tableGetCount.
@@ -852,8 +1493,125 @@ class TestDatabasesInference(_DbBase):
         self.assertIn("shop", result)
         self.assertEqual(sorted(result["shop"]), ["items", "orders"])
 
+    def test_get_columns_inference_spanner_quoted_schema(self):
+        set_dbms("Spanner")
+        self._inference()
+        d = self._fresh()
+        conf.db, conf.tbl = "order", "users"
+        seen = []
+
+        def gv(query, *a, **k):
+            seen.append(query)
+            return "1" if k.get("expected") == EXPECTED.INT else ["email"]
+
+        dbmod.inject.getValue = gv
+        d.getColumns(onlyColNames=True)
+        self.assertEqual(len(seen), 2)
+        for query in seen:
+            self.assertTrue("CASE 'order' WHEN" in query, query)
+
 
 class TestDatabasesBruteForce(_DbBase):
+    def test_get_columns_bruteforce_resume_does_not_mix_tables(self):
+        # Cached columns belong to one table each; a multi-table -T call must not reuse table 1's
+        # dict for table 2 (which leaked every earlier table's columns into later ones).
+        set_dbms("MySQL")
+        conf.direct = True
+        d = self._fresh()
+        conf.db = "testdb"
+        conf.tbl = "t1,t2"
+        kb.data.has_information_schema = False
+        kb.brute.columns = [
+            ("testdb", "t1", "id", "int"),
+            ("testdb", "t2", "email", "text"),
+        ]
+
+        def boom(*a, **k):
+            raise AssertionError("fully cached tables must resume without querying")
+
+        dbmod.inject.getValue = boom
+        result = d.getColumns()
+        self.assertEqual(result["testdb"]["t1"], {"id": "int"})
+        self.assertEqual(result["testdb"]["t2"], {"email": "text"})
+
+    def test_get_columns_bruteforce_partial_cache_is_not_treated_as_complete(self):
+        # Only 't1' is in kb.brute.columns; 't2' was never brute-forced. Resuming would present
+        # 't2' with no columns instead of probing it.
+        set_dbms("MySQL")
+        conf.direct = True
+        d = self._fresh()
+        conf.db = "testdb"
+        conf.tbl = "t1,t2"
+        kb.data.has_information_schema = False
+        kb.brute.columns = [("testdb", "t1", "id", "int")]
+        kb.choices.columnExists = "Y"
+        called = []
+        saved = dbmod.columnExists
+
+        def fakeColumnExists(*a, **k):
+            called.append(True)
+            return {"testdb": {"t1": {"id": "int"}, "t2": {"email": "text"}}}
+
+        dbmod.columnExists = fakeColumnExists
+        try:
+            d.getColumns()
+        finally:
+            dbmod.columnExists = saved
+        self.assertTrue(called, "partial cache must fall through to columnExists()")
+
+    def test_get_columns_bruteforce_resume_honors_fresh_queries_and_collist(self):
+        set_dbms("MySQL")
+        conf.direct = True
+        d = self._fresh()
+        conf.db = "testdb"
+        conf.tbl = "t1"
+        conf.col = "id"
+        kb.data.has_information_schema = False
+        kb.brute.columns = [
+            ("testdb", "t1", "id", "int"),
+            ("testdb", "t1", "email", "text"),
+        ]
+
+        # -C id must filter cached columns, not add all cached columns
+        dbmod.inject.getValue = lambda *a, **k: None
+        result = d.getColumns()
+        self.assertEqual(result["testdb"]["t1"], {"id": "int"})
+
+        # --fresh-queries must bypass even a cached result (with colList set)
+        conf.freshQueries = True
+        kb.choices.columnExists = "Y"
+        called = []
+        saved = dbmod.columnExists
+
+        def fakeColumnExists(*a, **k):
+            called.append(True)
+            return {"testdb": {"t1": {"id": "int"}}}
+
+        dbmod.columnExists = fakeColumnExists
+        try:
+            d.getColumns()
+        finally:
+            dbmod.columnExists = saved
+        self.assertTrue(called, "--fresh-queries with -C must not resume cached columns")
+
+    def test_get_tables_bruteforce_resume_multiple_databases(self):
+        # -D a,b caches one kb.brute.tables entry per database; resume must match those entries (and
+        # not compare each single-db key against the joined "a,b" string).
+        set_dbms("MySQL")
+        conf.direct = True
+        d = self._fresh()
+        conf.db = "db1,db2"
+        kb.data.has_information_schema = False
+        kb.brute.tables = [("db1", "t1"), ("db2", "t2")]
+
+        def boom(*a, **k):
+            raise AssertionError("fully cached databases must resume without probing")
+
+        self.addCleanup(setattr, dbmod, "tableExists", dbmod.tableExists)
+        dbmod.tableExists = boom
+        result = d.getTables()
+        self.assertEqual(result, {"db1": ["t1"], "db2": ["t2"]})
+
     def test_get_columns_mysql_lt5_bruteforce_decline(self):
         # MySQL < 5 (no information_schema) forces bruteForce in getColumns; with
         # the common-column-existence prompt answered 'N' it returns None without
@@ -891,6 +1649,19 @@ class TestDatabasesBruteForce(_DbBase):
         cols = result["testdb"]["users"]
         self.assertEqual(sorted(cols.keys()), ["a", "b"])
         self.assertIsNone(cols.get("a"))
+
+
+class TestApostropheInDatabaseName(_BaseEnumTest):
+    def test_tables(self):
+        seen = []
+        for dbms in ("MySQL", "PostgreSQL"):
+            set_dbms(dbms)
+            conf.direct = True
+            conf.db = "o'neil"
+            d = self._fresh()
+            dbmod.inject.getValue = lambda query, *a, **k: seen.append(query) or [["o'neil", "t1"]]
+            d.getTables()
+            self.assertIn("'o''neil'", seen[-1], msg=dbms)
 
 
 if __name__ == "__main__":

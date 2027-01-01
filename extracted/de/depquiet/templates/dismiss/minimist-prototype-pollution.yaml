@@ -1,0 +1,8 @@
+id: minimist-prototype-pollution
+reason: "No import of minimist, or of a direct dependency that brings it in, was found in the project source. That is all depquiet checked: it does not verify how minimist is used. Read the advisory before relying on this."
+author: "@depquiet"
+cves:
+  - CVE-2021-44906
+  - CVE-2020-7598
+package: minimist
+not-imported: ["minimist"]

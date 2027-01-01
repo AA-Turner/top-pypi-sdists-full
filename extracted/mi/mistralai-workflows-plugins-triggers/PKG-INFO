@@ -1,0 +1,305 @@
+Metadata-Version: 2.5
+Name: mistralai-workflows-plugins-triggers
+Version: 0.7.0
+Summary: Triggers plugin for Mistral Workflows
+Project-URL: Homepage, https://mistral.ai
+Project-URL: Documentation, https://docs.mistral.ai/workflows/getting-started/introduction
+Author-email: Mistral AI <support@mistral.ai>
+License: Apache-2.0
+Keywords: ai,mistral,plugin,triggers,webhook,workflows
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Requires-Python: <3.15,>=3.12
+Requires-Dist: mistralai-webhook-events<0.2,>=0.1.0
+Requires-Dist: mistralai-workflows<5.0.0,>=4.1.0
+Description-Content-Type: text/markdown
+
+# Mistral Workflows - Triggers Plugin
+
+Typed models for workflows started by triggers.
+
+A trigger links an event source (for example a GitHub or Slack webhook) to a workflow. When the source receives an
+event that matches the trigger's filter, the Workflows API starts the workflow asynchronously, passing the webhook
+request as input. Signature verification happens before the workflow starts, and the workflow's return value is not
+sent back to the webhook caller.
+
+## Install
+
+```bash
+pip install mistralai-workflows-plugins-triggers
+```
+
+It requires `mistralai-workflows>=4.1.0,<5.0.0` and Python `>=3.12,<3.15`.
+
+## Maturity and limits
+
+- Alpha: models and module layout can change between releases without a deprecation period. Pin an exact version.
+- The models describe the payload sent by the trigger system only. Workflows behind the legacy
+  `/v1/workflows/webhooks/{name}` route keep using the webhook plugin.
+- Provider models cover the events listed in [Provider events](#provider-events); other events validate as the
+  provider's `EventReceived` with an untyped body.
+- The workflow's return value is not sent back to the webhook caller: the plugin cannot answer a webhook
+  synchronously (e.g. a Slack interaction response).
+
+## Quick Start
+
+```python
+from pydantic import BaseModel
+
+import mistralai.workflows as workflows
+from mistralai.workflows.plugins.triggers import TriggerEvent
+
+
+class PushBody(BaseModel):
+    ref: str
+
+
+@workflows.workflow.define(name="on-github-push")
+class OnGithubPush:
+    @workflows.workflow.entrypoint
+    async def run(self, event: TriggerEvent) -> None:
+        if event.header("x-github-event") != "push":
+            return
+        push = event.parse_body(PushBody)
+        ...
+```
+
+Then create a trigger targeting the `on-github-push` workflow.
+
+## `TriggerEvent`
+
+| Field | Description |
+|-------|-------------|
+| `method` | HTTP method of the webhook request |
+| `headers` | Request headers, with lowercase names and credential headers stripped |
+| `query_params` | Query string parameters |
+| `body` | Body parsed as JSON, or `None` if empty or not valid JSON |
+| `raw_body` | Body decoded as UTF-8, or `None` if empty |
+| `trigger` | `TriggerContext` of the trigger that started the run (`id`, `creator_id`, `webhook_id`, `provider`, `event_id`, `event_type`), or `None` if the payload doesn't carry it |
+
+Unknown fields are ignored, so workers keep accepting payloads when the API adds new ones.
+
+For custom webhooks, parse the body inside the workflow with `parse_body` rather than typing the entrypoint with a
+strict model: the API validates the input against the workflow's input schema before starting it, so a payload that
+does not match is rejected without any execution to inspect.
+
+## Provider events
+
+The `github`, `slack`, `linear`, `notion` and `lucca` modules each expose an `Event` class to use as the entrypoint type. It validates
+into the subclass matching the payload, a `TriggerEvent` whose `body` is a provider model, so the request fields stay
+available.
+
+```python
+from mistralai.workflows.plugins.triggers import github
+
+
+@workflows.workflow.define(name="on-github-event")
+class OnGithubEvent:
+    @workflows.workflow.entrypoint
+    async def run(self, event: github.Event) -> None:
+        match event:
+            case github.PullRequestOpened(body=body):
+                ...
+            case github.IssueCommentCreated(body=body):
+                ...
+            case _:
+                return
+```
+
+- Every event class registers the permissive `TriggerEvent` input schema, so the API starts the workflow for every
+  event and the dispatch happens on the worker.
+- Events without a dedicated model validate as the provider's `EventReceived`. A known event with a malformed body
+  raises a pydantic `ValidationError`: like any workflow-level error, it fails the workflow task, which Temporal
+  retries, and the execution shows the error.
+- Events keep their class when serialized and validated again as `Event`, e.g. when passed to an activity.
+- A workflow taking a generic `TriggerEvent` can still get the typed event with `github.Event.model_validate(event)`.
+- The entrypoint can take a single event class (e.g. `event: github.PullRequestOpened`) or a family class (e.g.
+  `event: github.PullRequestEvent`, any pull request action). It is parsed like through `Event`, and a payload of
+  another event raises a `ValidationError` (`Expected PullRequestOpened, got PullRequestClosed`): filter the trigger
+  so that it only fires for that event.
+
+| Module | Event type taken from | Events |
+|--------|-----------------------|--------|
+| `github` | `X-GitHub-Event` header and body `action` | `<Event><Action>` for every action of `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `issues` and `check_run` (e.g. `PullRequestOpened`, `PullRequestReviewRequested`, `IssuesOpened`, `CheckRunCompleted`), each a subclass of its family's `<Event>Event` (e.g. `PullRequestEvent`); `Push` |
+| `slack` | Events API `event.type` / `subtype`, the interaction `type`, or the slash command `command` | `MessagePosted`, `MessageEdited`, `MessageDeleted`, `MessageOther`, `ReactionAdded`, `ReactionRemoved`, `AppMentioned`, `MemberJoined`, `AgentSessionStopped`, `BlockActions`, `ViewSubmission`, `ViewClosed`, `SlashCommand`, `AppRateLimited` |
+| `linear` | Body `type` and `action` | `IssueCreated`, `IssueUpdated`, `IssueDeleted`, `IssueCommentCreated`, `IssueCommentUpdated`, `IssueCommentDeleted`, `ProjectUpdated`, `AgentSessionCreated`, `AgentSessionPrompted` |
+| `notion` | Body `type` | `Page{Created,PropertiesUpdated,ContentUpdated,Moved,Deleted,Undeleted,Locked,Unlocked}`, `PageTranscriptionBlockTranscriptDeleted`, `Database{Created,ContentUpdated,Moved,Deleted,Undeleted,SchemaUpdated}`, `DataSource{Created,ContentUpdated,Moved,Deleted,Undeleted,SchemaUpdated}`, `Comment{Created,Updated,Deleted}`, `FileUpload{Created,Completed,Expired,Failed}`, `View{Created,Updated,Deleted}` |
+| `lucca` | Body `topic` | `<Resource>{Created,Updated,Deleted}` for `LegalEntity`, `BusinessEstablishment`, `Department`, `Employee`, `EmployeePersonalRecord`, `Employment`, `JobPosition`, `JobQualification`, `OccupationCategory`, `EmployeeAttribute` |
+
+The models come from [`mistralai-webhook-events`](https://pypi.org/project/mistralai-webhook-events/), which the
+plugin re-exports: its classes are the plugin's. In workflow code, import them from the plugin. The `github` module is
+generated from GitHub's OpenAPI description. GitHub spells out every nested object at each place it is used: the
+generator merges those copies into one class per object (`User`, `Repository`, `PullRequest`, ...), with a field
+required only when GitHub always sends it.
+
+Notion and Lucca send a thin envelope (the changed resource's id and URL): fetch the full resource from their API.
+
+Slack interactions and slash commands are delivered form-encoded: for `BlockActions`, `ViewSubmission`, `ViewClosed`
+and `SlashCommand`, `body` is the decoded payload and `raw_body` keeps the original form body.
+
+### GitHub summaries
+
+`github_summaries` reads the fields most workflows need out of a pull request, comment, review or issue body, so you
+don't map GitHub's nested payload by hand. Each summary is a frozen model built with one call, `from_body`:
+
+```python
+import mistralai.workflows as workflows
+from mistralai.workflows.plugins.triggers import github, github_summaries
+
+
+@workflows.workflow.define(name="on-review-comment")
+class OnReviewComment:
+    @workflows.workflow.entrypoint
+    async def run(self, event: github.PullRequestReviewCommentEvent) -> None:
+        comment = github_summaries.PullRequestCommentSummary.from_body(event.body)
+        # comment.kind == "review_comment", comment.path == "README.md", comment.line == 265, comment.author, ...
+```
+
+| Summary | Built from the body of | Fields besides `action`, `repository`, `sender` and `sender_is_bot` |
+|---------|------------------------|---------------------------------------------------------------------|
+| `PullRequestSummary` | `pull_request` | `number`, `url`, `title`, `body`, `author`, `author_association`, `draft`, `merged` |
+| `PullRequestCommentSummary` | `issue_comment`, `pull_request_review_comment` and `pull_request_review`, told apart by `kind` (`comment`, `review_comment`, `review`) | `is_pull_request`, `number`, `pull_request_url`, `url`, `body`, `author`, `author_association`, `pull_request_author`, and `path` and `line` for a `review_comment`, `review_state` for a `review` |
+| `IssueSummary` | `issues` | `number`, `url`, `title`, `body`, `author`, `author_association`, `state` |
+
+GitHub sends `issue_comment` for comments on issues too: for a comment on an issue that is not a pull request,
+`is_pull_request` is `False` and `number`, `pull_request_url` and `pull_request_author` are the issue's. An empty `body`
+is `None`. `author_association`, `review_state` and `state` are typed as the values GitHub documents
+(`AuthorAssociation`, `ReviewState`, `IssueState`), and are `None` for a value GitHub adds later. `from_body` raises a
+`ValueError` when the body names no sender.
+
+A summary passed to an activity may be read by a worker running another version of the plugin, 0.3.0 or later: it ignores fields it
+doesn't know, and reads an association or a state it doesn't know as `None`. A new `kind` of comment would be a new
+summary.
+
+### Linear summaries
+
+`linear_summaries` does the same for Linear issue and comment bodies:
+
+```python
+import mistralai.workflows as workflows
+from mistralai.workflows.plugins.triggers import linear, linear_summaries
+
+
+@workflows.workflow.define(name="on-linear-comment")
+class OnLinearComment:
+    @workflows.workflow.entrypoint
+    async def run(self, event: linear.IssueCommentCreated) -> None:
+        comment = linear_summaries.IssueCommentSummary.from_body(event.body)
+        if comment is None:
+            return  # a comment on a project update or a document, not on an issue
+        # comment.issue_id == "539068e2-...", comment.issue_identifier == "ENG-123", comment.author_id, ...
+```
+
+| Summary | Built from the body of | Fields besides `action`, `actor_id`, `actor_type` and `organization_id` |
+|---------|------------------------|-------------------------------------------------------------------------|
+| `IssueSummary` | `Issue` | `issue_id`, `issue_identifier`, `title`, `description`, `url`, `team_id`, `team_key`, `creator_id`, `assignee_id`, `delegate_id` |
+| `IssueCommentSummary` | `Comment` on an issue | `comment_id`, `issue_id`, `issue_identifier`, `issue_url`, `team_id`, `team_key`, `parent_id`, `body`, `author_id`, `external_author_id`, `url` |
+
+Both name the issue the same way. `issue_id` is the issue's UUID, which stays the same when the issue moves to another
+team; `issue_identifier` (`ENG-123`) changes. `actor_type` is Linear's kind of actor, such as `user` for a person in the
+workspace, and `actor_id` an id of that kind: to know who wrote a comment, read `author_id`. An empty description or
+comment is `None`. Linear's issue and comment URLs contain a slug of the issue's title, so they change when the title
+changes. `IssueCommentSummary.from_body` returns `None` for a comment that is not on an issue
+(`linear.IssueCommentCreated` fires for comments on project updates and documents too). `from_body` raises a
+`ValueError` for a body without the issue's title or the comment's id, which Linear always sends.
+
+## Routing keys
+
+To deliver follow-up events to a running workflow (a reply in a Slack thread, a review on a PR), the workflow tags
+itself with a search key and a router workflow looks it up with an exact `key==:value` search. Both sides must build
+the same key, or the event is silently lost: build it with the provider's key builder on both sides.
+
+```python
+from mistralai.workflows.plugins.triggers import route, slack
+
+# Handler started by a top-level message: follow its thread.
+await workflows.workflow.add_search_keys(slack.thread_key(event))
+
+# Router started by a reply in that thread: the same key, see Routing events.
+await route("slack-thread-agent", slack.thread_key(event), event)
+
+# A workflow that posts a message learns its key mid-run: build it from plain values.
+await workflows.workflow.add_search_keys(slack.message_key(channel=posted.channel, ts=posted.ts))
+```
+
+| Builder | Follows | From events | From values |
+|---------|---------|-------------|-------------|
+| `slack.thread_key` | A thread | Messages (posted, edited, deleted, mentions) and block actions of the thread, `AgentSessionStopped` | `channel`, `thread_ts` |
+| `slack.message_key` | A message | The message's events, its reactions and block actions | `channel`, `ts` |
+| `slack.view_key` | A modal or App Home view | `ViewSubmission`, `ViewClosed`, block actions in the view | `view_id` |
+| `slack.channel_key` | A channel, every event of it | Every event with a channel, `MemberJoined`, `SlashCommand` | `channel` |
+| `github.pr_key` | A pull request | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment` on a pull request | `repo`, `number` |
+| `github.pr_keys` | The pull requests of an event, as a list | The events of `pr_key`, and `check_run` | |
+| `github.issue_key` | An issue | `issues`, `issue_comment` on an issue | `repo`, `number` |
+| `github.commit_key` | A commit | `check_run` (head SHA), `Push`, `pull_request` (head SHA) | `repo`, `sha` |
+| `github.branch_key` | A branch | `Push` to a branch, `pull_request` (head branch, in the fork if any) | `repo`, `branch` |
+| `linear.session_key` | An agent session | `AgentSessionCreated`, `AgentSessionPrompted` | `session_id` |
+| `linear.issue_key` | An issue | Issue and comment events, agent session events of the issue | `issue_id` |
+| `linear.project_key` | A project | `ProjectUpdated` | `project_id` |
+| `notion.page_key` | A page | `page.*` events, and `comment.*` events of the page | `page_id` |
+| `notion.database_key` | A database | `database.*` events | `database_id` |
+| `notion.data_source_key` | A data source | `data_source.*` events, which don't carry their database | `data_source_id` |
+| `notion.file_upload_key` | A file upload | `file_upload.*` events | `file_upload_id` |
+| `lucca.resource_key` | A resource | Every event | `resource_type`, `resource_id` |
+
+- A builder takes an event or values, not both. An event the builder doesn't accept raises a `TypeError`; an event
+  without the entity raises `MissingRoutingKey` (a `ValueError`), which a router can catch to skip the event.
+- Keys are compared byte for byte, so plain values with surrounding whitespace raise a `ValueError`.
+- `slack.thread_key` needs the message of a block action, and the previous message of a deletion, to tell a reply
+  from the thread root: without them it raises `MissingRoutingKey`.
+- GitHub repos and SHAs are lowercased, and numbers must be `int`s. A push to a tag raises `MissingRoutingKey` in
+  `branch_key`, and a push deleting a branch in `commit_key`.
+- A check run belongs to zero or more pull requests, so `pr_key` rejects it: use `pr_keys` and route once per key.
+  GitHub doesn't list the pull requests of a check run whose branch is in a fork: to wait for the CI of a pull request
+  from a fork, follow its head commit with `commit_key`.
+- Linear ids must be UUIDs: use the issue id, not its identifier (`ENG-123`). A comment without its issue raises
+  `MissingRoutingKey`.
+- Notion ids must be UUIDs, with or without dashes. The events of a linked database carry the block that shows it,
+  not the database: `database_key` raises `MissingRoutingKey` for them.
+- `lucca.resource_key` lowercases the resource type.
+
+## Waiting for events
+
+`Subscriber` is a base class for a workflow that waits for the events of a conversation: declare the event types,
+subscribe with a routing key, then wait with `next_event`.
+
+```python
+@workflows.workflow.define(name="slack-thread-agent")
+class SlackThreadAgent(Subscriber, events=[slack.MessagePosted]):
+    @workflows.workflow.entrypoint
+    async def run(self, event: slack.MessagePosted) -> str:
+        await self.subscribe(slack.thread_key(event))
+        reply = await self.next_event(slack.MessagePosted)
+        return reply.body.event.text or ""
+```
+
+See the `Subscriber` docstring for queueing, deduplication and continue-as-new.
+
+## Routing events
+
+`route` delivers an event to the running executions of a workflow subscribed to a key, from a router workflow
+started by a trigger. It returns how many executions it signalled, and never starts a workflow.
+
+See [Signalling workflows with triggers](https://docs.mistral.ai/studio/workflows/building-workflows/signalling-with-triggers)
+for end-to-end Slack, GitHub and Linear examples and the pitfalls to avoid.
+
+```python
+@workflows.workflow.define(name="slack-thread-router")
+class SlackThreadRouter:
+    @workflows.workflow.entrypoint
+    async def run(self, event: slack.MessagePosted) -> int:
+        return await route("slack-thread-agent", slack.thread_key(event), event)
+```
+
+- Executions match exactly on every key (`key==:value`), with at most 3 keys.
+- When nothing matches, the lookup is retried for `retry_for` (5 seconds by default, 0 disables it), in case the
+  subscriber is still saving its key, then a warning is logged.
+- The event must carry its `trigger`: subscribers drop redeliveries by its event id.
+- The event is sent as `Subscriber` expects it. A JSON `raw_body` is dropped, since `body` already holds it.
+- Executions of an on-behalf-of workflow are skipped with a warning: only their executor can signal them, which
+  triggers don't support yet. Executions that reject the event (403, or not a `Subscriber`) are skipped with a warning.

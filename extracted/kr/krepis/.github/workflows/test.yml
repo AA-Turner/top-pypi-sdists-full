@@ -1,0 +1,243 @@
+name: Tests
+
+# The tests run on the one Python that the fleet runs, 3.12. basedpyright reads the source as 3.11, the oldest
+# version pyproject.toml accepts, so syntax or a library call that 3.11 lacks fails there.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+  # The merge queue tests each PR on top of current main before it merges.
+  merge_group:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    name: pytest (py3.12)
+    runs-on: ubuntu-latest
+    services:
+      # tests/test_llm_usage.py runs the packaged SQL here; with CI set it fails rather than skips.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0  # the tags: the package reads its version from them
+          filter: blob:none
+
+      # Shrink-only guard against hard-coded account / bucket literals (plan
+      # S-04, alpha-engine-config-I12492; clause ENV-NO-LITERALS). The shared
+      # check lives in nousergon-lib and is fetched unpinned, as
+      # provider-linkage-guard.yml fetches its script. OBSERVE mode: it reports
+      # NEW hits and STALE entries against .hardcoded-env-refs-baseline.json and
+      # never blocks; continue-on-error also covers a fetch outage. S-16
+      # (alpha-engine-config-I12504) makes it enforcing. Stdlib only, ~1-2 s.
+      # Removed a literal? Lower the ceiling: python3 hardcoded_env_refs.py --update
+      - name: Hard-coded environment references (observe, S-04)
+        continue-on-error: true
+        run: |
+          curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/hardcoded_env_refs.py" \
+            https://raw.githubusercontent.com/nousergon/nousergon-lib/main/scripts/hardcoded_env_refs.py
+          python3 "$RUNNER_TEMP/hardcoded_env_refs.py" --repo .
+
+      - name: Agent slot publication check
+        run: python3 scripts/check_publication.py
+
+      # tests/test_spot_bootstrap.py parity-checks the rendered bootstrap
+      # script against the two live Bash copies it replaces. Both sibling
+      # repos are public; sparse-checkout just the one file each into
+      # FLEET_DIR so the guard runs for real on CI instead of skipping
+      # forever (alpha-engine-config-I7619 — a bare `pytest.skip` on an
+      # absent sibling was a silent green on every CI run).
+      - name: Checkout sibling repos for spot_bootstrap parity (I7619)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: nousergon/nousergon-data
+          sparse-checkout: |
+            infrastructure/_spot_common.sh
+          sparse-checkout-cone-mode: false
+          path: .fleet/nousergon-data
+
+      - name: Checkout sibling repos for spot_bootstrap parity (I7619, predictor)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: nousergon/alpha-engine-predictor
+          sparse-checkout: |
+            infrastructure/_spot_common.sh
+          sparse-checkout-cone-mode: false
+          path: .fleet/alpha-engine-predictor
+
+      # Every def test_*/class Test* under tests/ is actually collectible by
+      # pytest (alpha-engine-config-I10005): tests/test_router.py carried four
+      # def test_* for route_is_degraded, nested inside a helper AFTER its
+      # `return` — never collected, indistinguishable from passing on every
+      # surface this job reports. Fixed here by PR203; this step is the guard
+      # for the class. The checker is stdlib-only (ast/pathlib), so it needs
+      # no dependency install. Script lives in nousergon-lib (policy-shared-code
+      # second-adoption: needed immediately by krepis and crucible CI), fetched
+      # unpinned into a subdirectory — same pattern nousergon-lib's own
+      # action-pin-guard.yml documents: the consumer pins the skeleton, not the
+      # script, so a fix to the checker does not wait on a pin bump here.
+      - name: Checkout the test-shape guard (nousergon-lib, I10005)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: nousergon/nousergon-lib
+          sparse-checkout: |
+            scripts/lint_test_shape.py
+          sparse-checkout-cone-mode: false
+          path: .fleet/nousergon-lib
+
+      - name: Every test_*/Test* is collectible by pytest (I10005)
+        run: python3 .fleet/nousergon-lib/scripts/lint_test_shape.py .
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package + dev deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Install gitleaks (for session_dlp tests)
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION="8.30.1"
+          GITLEAKS_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          chmod +x gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+          # alpha-engine-config-I8058: no /opt ruleset stub here. The fleet's
+          # real chain ships as package data (src/krepis/dlp_config/, PR211),
+          # and a stub in an operator dir outranks it, so the suite scanned
+          # with stock rules only. Assert the runner resolves the packaged
+          # ruleset, so a reintroduced stub fails this step.
+          dlp_preflight="$(python -m krepis.session_dlp preflight)"
+          echo "$dlp_preflight"
+          grep -qx 'ruleset_matches_packaged: True' <<<"$dlp_preflight"
+
+      # A pull request runs the tests that its change can reach. The merge queue runs everything before it reaches main.
+      # The three smoke steps below are slow, so a pull request that cannot reach their test file leaves them to the queue.
+      - name: Which tests does the change reach
+        id: reach
+        if: github.event_name == 'pull_request'
+        run: |
+          impacted-tests --base-branch=HEAD^1 > "$RUNNER_TEMP/impacted"
+          grep '^/' "$RUNNER_TEMP/impacted" || true
+          for smoke in router_scan_smoke router_probes_smoke; do
+            grep -q "^/.*/$smoke.py$" "$RUNNER_TEMP/impacted" || echo "skip_$smoke=true" >> "$GITHUB_OUTPUT"
+          done
+
+      # publish.yml attaches these locks to every release. A requirement that cannot resolve, or
+      # install by hash, fails here instead of after the version is out.
+      - name: Build the wheel that the locks install
+        id: wheel
+        if: steps.reach.outputs.skip_router_scan_smoke != 'true'
+        run: |
+          set -euo pipefail
+          pip wheel --quiet --no-deps --wheel-dir "$RUNNER_TEMP/wheel" .
+          echo "path=$(echo "$RUNNER_TEMP"/wheel/*.whl)" >> "$GITHUB_OUTPUT"
+      - uses: nousergon/nousergon-lib/.github/actions/host-locks@6440177d6292554e044552c01d6bdd06c0567075
+        if: steps.reach.outputs.skip_router_scan_smoke != 'true'
+        with:
+          package: krepis
+          wheel: ${{ steps.wheel.outputs.path }}
+          verify: router/bin/litellm --version
+
+      # The suite's own litellm is older and has no proxy, so only this sees a new one lose the scan or a budget.
+      - name: The locked router lets no planted secret through and no call past a budget
+        if: steps.reach.outputs.skip_router_scan_smoke != 'true'
+        run: |
+          "$RUNNER_TEMP/host-environments/router/bin/python" -I tests/router_tools/router_scan_smoke.py
+
+      # Strict typing, BLOCKING (alpha-engine-config-I12607). Errors recorded in
+      # `.basedpyright/baseline.json` are tolerated; any new one fails. On a PR the
+      # baseline may only shrink: a count that grew for any (file, rule) pair means the baseline was
+      # regenerated to absorb new errors, which is refused.
+      # The lint rules, which add missing annotations, are in pyproject.toml.
+      - name: Type check (basedpyright strict, baseline may only shrink)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          pip install --quiet basedpyright==1.40.2 ruff==0.17.1
+          ruff check
+          basedpyright
+          if ! git diff --quiet -- .basedpyright/baseline.json; then
+            echo "::warning::type errors were fixed but .basedpyright/baseline.json was not shrunk; run basedpyright locally and commit the smaller baseline."
+            git checkout -- .basedpyright/baseline.json
+          fi
+          if [ -n "${BASE_REF}" ]; then
+            fetched=0
+            for attempt in 1 2 3; do
+              if git fetch --quiet origin "${BASE_REF}"; then fetched=1; break; fi
+              sleep 5
+            done
+            if [ "${fetched}" -ne 1 ]; then
+              echo "::error::could not fetch the PR base ${BASE_REF} after 3 tries; the shrink-only baseline check cannot run, so this step fails."
+              exit 1
+            fi
+            if git cat-file -e "FETCH_HEAD:.basedpyright/baseline.json" 2>/dev/null; then
+              git show "FETCH_HEAD:.basedpyright/baseline.json" > /tmp/baseline-base.json
+              git show "HEAD:.basedpyright/baseline.json" > /tmp/baseline-head.json 2>/dev/null \
+                || echo '{"files": {}}' > /tmp/baseline-head.json
+              python3 - <<'PY'
+          import collections, json, sys
+          def counts(path):
+              files = json.load(open(path))["files"]
+              return collections.Counter((f, e["code"]) for f, es in files.items() for e in es)
+          base, head = counts("/tmp/baseline-base.json"), counts("/tmp/baseline-head.json")
+          grown = {k: (base[k], n) for k, n in head.items() if n > base[k]}
+          for (path, code), (b, n) in sorted(grown.items()):
+              print(f"::error::type baseline grew for {code} in {path}: {b} -> {n}. Fix the new errors instead of re-baselining.")
+          sys.exit(1 if grown else 0)
+          PY
+            fi
+          fi
+
+      - name: Smoke-test the installed router tools
+        if: steps.reach.outputs.skip_router_probes_smoke != 'true'
+        env:
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/router-tools"
+          smoke_python="$RUNNER_TEMP/router-tools/bin/python"
+          "$smoke_python" -m pip install --quiet '.[router-tools]'
+          cd "$RUNNER_TEMP"
+          fixtures="$GITHUB_WORKSPACE/tests/router_tools/fixtures"
+          "$smoke_python" -I -m krepis.publish_llm_model_registry \
+            --settings "$fixtures/publisher-settings.json" --registry "$fixtures/publishable-registry.yaml" \
+            --event-name push --dry-run
+          # The extras the router probes' host installs, and nothing the test environment adds.
+          "$smoke_python" -m pip install --quiet "$GITHUB_WORKSPACE[router-tools,agent-slot-host,openai,anthropic]"
+          "$smoke_python" -I "$GITHUB_WORKSPACE/tests/router_tools/router_probes_smoke.py"
+
+      - name: Run pytest
+        env:
+          FLEET_DIR: ${{ github.workspace }}/.fleet
+          KREPIS_TEST_DSN: postgresql://postgres:test@localhost:5432/postgres
+          COVERAGE_CORE: sysmon  # Python 3.12's own line events: the same lines for a third less time
+        run: python -m pytest -q -n auto ${{ github.event_name == 'pull_request' && '--impacted --impacted-base-branch=HEAD^1' || '--cov=krepis --cov-report=term-missing --cov-fail-under=90' }}
+
+  # Alert (Telegram) ONLY on genuine post-merge breakage of the default
+  # branch. PR-branch reds stay silent. Reusable workflow + transport
+  # live in nousergon-lib. See alpha-engine-config#1128.
+  notify-main-failure:
+    needs: [test]
+    if: ${{ failure() && github.ref == 'refs/heads/main' }}
+    uses: nousergon/nousergon-lib/.github/workflows/notify-ci-failure.yml@242fc621cb28b1f310ea67ae8c3db78f1b6479a8
+    secrets: inherit

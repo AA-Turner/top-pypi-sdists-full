@@ -150,14 +150,6 @@ pub fn bzz_decode_parallel(data: &[u8]) -> Result<Vec<u8>, BzzError> {
     Ok(output)
 }
 
-/// Compatibility alias for [`bzz_decode`].
-///
-/// This provides the same `decode(data)` API that the legacy modules used,
-/// so that `document.rs` and other callers can use `crate::bzz::decode` without change.
-pub fn decode(data: &[u8]) -> Result<Vec<u8>, BzzError> {
-    bzz_decode(data)
-}
-
 /// Decode `bit_count` raw bits from the ZP stream (passthrough, no context).
 ///
 /// The bits are decoded MSB-first using the arithmetic tree technique: start
@@ -218,13 +210,16 @@ fn decode_mtf_phase(
     use djvu_zp::tables::{LPS_NEXT, MPS_NEXT, PROB, THRESHOLD};
 
     // ── Extract ZP state into locals ─────────────────────────────────────────
-    let mut a = zp.a;
-    let mut c = zp.c;
+    let djvu_zp::ZpState {
+        mut a,
+        mut c,
+        fence: _,
+        mut bit_buf,
+        mut bit_count,
+        mut pos,
+    } = zp.state();
     let mut fence = c.min(0x7fff); // same invariant as zp.fence
-    let mut bit_buf = zp.bit_buf;
-    let mut bit_count = zp.bit_count;
-    let data = zp.data;
-    let mut pos = zp.pos;
+    let data = zp.input();
 
     // ── ZP helper macros ──────────────────────────────────────────────────────
     macro_rules! read_byte {
@@ -466,12 +461,14 @@ fn decode_mtf_phase(
     }
 
     // ── Write ZP state back ───────────────────────────────────────────────────
-    zp.a = a;
-    zp.c = c;
-    zp.fence = fence;
-    zp.bit_buf = bit_buf;
-    zp.bit_count = bit_count;
-    zp.pos = pos;
+    zp.set_state(djvu_zp::ZpState {
+        a,
+        c,
+        fence,
+        bit_buf,
+        bit_count,
+        pos,
+    });
 
     let marker_pos = marker_at.ok_or(BzzError::MissingMarker)?;
     Ok((bwt_data, marker_pos))
@@ -545,7 +542,7 @@ mod tests {
     #[test]
     fn decode_alias_delegates_to_bzz_decode() {
         // `decode` is a compatibility alias — verify it forwards correctly.
-        let result = super::decode(&[]);
+        let result = super::bzz_decode(&[]);
         assert!(
             result.is_err(),
             "decode alias must return error for empty input"

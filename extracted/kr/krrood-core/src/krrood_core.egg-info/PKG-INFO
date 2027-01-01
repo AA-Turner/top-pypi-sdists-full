@@ -1,0 +1,60 @@
+Metadata-Version: 2.4
+Name: krrood-core
+Version: 26.12.1
+Summary: The light core of krrood: patterns, class diagrams, the symbol graph and exceptions.
+Author-email: Abdelrhman Bassiouny <abassiou@uni-bremen.de>, Tom Schierenbeck <tom_sch@uni-bremen.de>
+License-Expression: BSD-3-Clause
+Project-URL: Homepage, https://cram2.github.io/cognitive_robot_abstract_machine/krrood/intro.html
+Project-URL: Source, https://github.com/cram2/cognitive_robot_abstract_machine
+Project-URL: Bug Tracker, https://github.com/cram2/cognitive_robot_abstract_machine/issues
+Project-URL: Changelog, https://github.com/cram2/cognitive_robot_abstract_machine/blob/main/CHANGELOG.md
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Intended Audience :: Science/Research
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Classifier: Topic :: Scientific/Engineering
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: typing-extensions>=4.12.2
+Requires-Dist: rustworkx>=0.14.0
+Requires-Dist: sortedcontainers
+Provides-Extra: ontomatic
+Requires-Dist: krrood-ontomatic==26.12.1; extra == "ontomatic"
+Dynamic: license-file
+
+# krrood-core
+
+The light core of krrood: patterns, class diagrams, the symbol graph and exceptions.
+
+krrood-core is one of the distributions of [krrood](https://pypi.org/project/krrood/), Knowledge Representation & Reasoning Through Object Oriented Design. All krrood distributions share the `krrood` namespace package, so their import paths do not depend on which distributions are installed. `pip install krrood` installs all of them.
+
+## Installation
+
+```bash
+pip install krrood-core
+```
+
+Optional features:
+
+- `pip install "krrood-core[ontomatic]"`
+
+## Modules
+
+- `krrood.bounds`
+- `krrood.class_diagrams`
+- `krrood.exceptions`
+- `krrood.patterns`
+- `krrood.singleton`
+- `krrood.source_analysis`
+- `krrood.symbol_graph`
+- `krrood.utils`
+
+## Documentation
+
+See the [krrood documentation](https://cram2.github.io/cognitive_robot_abstract_machine/krrood/intro.html).

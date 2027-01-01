@@ -1,0 +1,42 @@
+name: Test
+on: [push]
+jobs:
+  tests:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        minor_version: [11, 12, 13, 14, 15]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.${{ matrix.minor_version }}
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv tool install tox --with tox-uv
+      - run: tox -e py3${{ matrix.minor_version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage.${{ matrix.os }}.py3${{ matrix.minor_version }}
+          include-hidden-files: true
+          path: ./.coverage.py3${{ matrix.minor_version }}
+  coverage:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: .
+      - run: pip install coverage
+      - run: |
+          coverage combine coverage*/
+          coverage report --fail-under=95
+          coverage lcov
+      - name: publish coverage to Coveralls
+        uses: coverallsapp/github-action@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: ./coverage.lcov

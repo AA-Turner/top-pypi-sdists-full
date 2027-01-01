@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -53,6 +53,6 @@ class Filesystem(GenericFilesystem):
         return localFilePaths
 
     def writeFile(self, localFile, remoteFile, fileType=None, forceCheck=False):
-        errMsg = "File system write access not yet implemented for "
+        errMsg = "file system write access not yet implemented for "
         errMsg += "Oracle"
         raise SqlmapUnsupportedFeatureException(errMsg)

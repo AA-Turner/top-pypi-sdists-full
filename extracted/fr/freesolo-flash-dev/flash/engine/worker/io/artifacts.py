@@ -1,0 +1,599 @@
+"""Azure artifact channel for code delivery, adapters, metrics, and checkpoints."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import flash.engine.worker.io.heartbeat as _worker_heartbeat
+from flash._internal.diagnostics import sanitize_diagnostic
+from flash.adapters.artifacts import attempt_scoped_artifact_name, has_loadable_adapter_weights
+from flash.engine.profiling.tokenizer import (  # noqa: F401
+    load_tokenizer,
+    model_revision_kwargs,
+)
+from flash.engine.worker.perf import RetriableInfraError
+from flash.engine.worker.runtime.phases import timed_phase
+from flash.engine.worker.runtime.state import WorkerContext
+
+
+@dataclass(frozen=True)
+class ArtifactCommit:
+    path: str
+    revision: str | None
+
+
+@dataclass(frozen=True)
+class PublicationResult:
+    """storage proof survives independent cleanup and notification failures."""
+
+    resume: ArtifactCommit | None = None
+    resume_staged: bool = False
+    deployable: ArtifactCommit | None = None
+    skipped_reason: str | None = None
+    upload_error: str | None = None
+    prune_errors: tuple[str, ...] = ()
+    reporting_error: str | None = None
+
+    def __bool__(self):
+        raise TypeError("inspect publication commit facts explicitly")
+
+
+def _report_publication(stage: str, step: int, *, context: WorkerContext, **fields) -> str | None:
+    try:
+        _worker_heartbeat.heartbeat(stage, step=step, **fields, context=context)
+    except Exception as error:
+        return sanitize_diagnostic(error, limit=300)
+    return None
+
+
+class RequiredSaveError(RuntimeError):
+    """permanent exact-save contract failure."""
+
+
+def error_artifact_name(mode: str, attempt: int = 0) -> str:
+    """Per-mode, per-attempt error filename (e.g. error_sft_attempt0.txt). Attempt-scoped so a prior
+    attempt's stale traceback can't be mistaken for the current attempt's crash on a retry host-loss."""
+    return attempt_scoped_artifact_name("error", mode, attempt)
+
+
+def ray_log_artifact_name(mode: str, attempt: int = 0) -> str:
+    """Per-mode, per-attempt name for ray's own failure logs (e.g. raylogs_rl_attempt0.txt).
+
+    Attempt-scoped for the same reason the traceback beside it is: ``hf_prefix()`` is per-RUN, not
+    per-attempt, so an unscoped name would let a retry's ray logs overwrite the attempt that actually
+    reproduced the raylet failure -- the one case this artifact exists to explain."""
+    return attempt_scoped_artifact_name("raylogs", mode, attempt)
+
+
+def artifact_api():
+    from flash.engine.worker.io.transfer import upload_api
+
+    return upload_api(token=None)
+
+
+def hf_prefix(*, context: WorkerContext) -> str:
+    return f"{context.config.phase}/{context.config.run_id}"
+
+
+def _require_artifact_deadline_allowance(*, context: WorkerContext) -> float | None:
+    remaining = context.remaining_wall_seconds()
+    if remaining is not None and remaining <= 0:
+        raise TimeoutError("run wall deadline exceeded")
+    return remaining
+
+
+def _sleep_with_artifact_deadline(delay: float, *, context: WorkerContext) -> bool:
+    remaining = _require_artifact_deadline_allowance(context=context)
+    sleep_for = delay if remaining is None else min(delay, remaining)
+    if sleep_for > 0:
+        time.sleep(sleep_for)
+    remaining = context.remaining_wall_seconds()
+    return remaining is None or remaining > 0
+
+
+# Required artifacts (final adapters, DONE markers) end hours of paid training; a transient
+# storage stall must not discard them. Back off exponentially between attempts; every sleep and
+# retry stays bounded by the run's wall-clock deadline (_sleep_with_artifact_deadline).
+REQUIRED_UPLOAD_ATTEMPTS = 5
+
+
+def _required_retry_delay(attempt: int) -> float:
+    """Seconds to wait after failed attempt ``attempt`` (0-based): 10, 20, 40, 80 s."""
+    return min(160.0, 10.0 * 2**attempt)
+
+
+def _artifact_upload(
+    do_upload, repo_subpath: str, required: bool, label: str, *, context: WorkerContext
+) -> bool:
+    """Artifact upload loop: retries + raises on required artifacts; warn-only on optional.
+
+    Returns True when a commit landed (or the artifact namespace is unset), False on best-effort failure.
+    """
+    if not context.config.hf_repo:
+        return True
+    attempts = REQUIRED_UPLOAD_ATTEMPTS if required else 1
+    last_err: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            _require_artifact_deadline_allowance(context=context)
+            do_upload()
+            return True
+        except Exception as e:
+            last_err = e
+            detail = sanitize_diagnostic(e, limit=500)
+            if required and attempt + 1 < attempts:
+                print(f"{label} retry {attempt + 1}/{attempts}: {detail}")
+                try:
+                    if not _sleep_with_artifact_deadline(
+                        _required_retry_delay(attempt), context=context
+                    ):
+                        break
+                except Exception:
+                    break
+                continue
+            if not required:
+                print(f"{label} warn: {detail}")
+                return False
+            break
+    if required:
+        detail = sanitize_diagnostic(last_err, limit=500)
+        raise RetriableInfraError(
+            f"required upload of {repo_subpath!r} failed: {detail}"
+        ) from last_err
+    return False
+
+
+def upload_artifact_file(
+    local_path: str, repo_subpath: str, required: bool = False, *, context: WorkerContext
+) -> bool:
+    """Upload one file to the run's artifact prefix. Returns True on success (see ``_artifact_upload``)."""
+    return _artifact_upload(
+        lambda: artifact_api().upload_file(
+            path_or_fileobj=local_path,
+            path_in_repo=f"{hf_prefix(context=context)}/{repo_subpath}",
+            repo_id=context.config.hf_repo,
+            repo_type="dataset",
+        ),
+        repo_subpath,
+        required,
+        "upload_artifact_file",
+        context=context,
+    )
+
+
+@contextlib.contextmanager
+def _resume_checkpoint_upload_slot(timeout_s: float | None = None, *, context: WorkerContext):
+    if timeout_s is None:
+        acquired = context.resume_upload_lock.acquire()
+    else:
+        acquired = context.resume_upload_lock.acquire(timeout=max(0.0, timeout_s))
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            context.resume_upload_lock.release()
+
+
+@timed_phase("publication")
+def upload_artifact_folder(
+    local_dir: str, repo_subpath: str, required: bool = False, *, context: WorkerContext
+) -> bool:
+    """Upload a folder to the run's artifact prefix. Returns True on success (see ``_artifact_upload``)."""
+    return _artifact_upload(
+        lambda: artifact_api().upload_folder(
+            folder_path=local_dir,
+            path_in_repo=f"{hf_prefix(context=context)}/{repo_subpath}",
+            repo_id=context.config.hf_repo,
+            repo_type="dataset",
+        ),
+        repo_subpath,
+        required,
+        "upload_artifact_folder",
+        context=context,
+    )
+
+
+def _highest_resume_candidate(
+    base: str, candidates: list[tuple[int, str]], prefer: Callable[[str], bool] | None
+) -> str:
+    """the candidate name resume_checkpoint stages, given the caller's optional ``prefer``.
+
+    every candidate is already staged on local disk by the download_snapshot above, so evaluating
+    ``prefer`` per candidate costs no extra fetch. picks the highest step ``prefer`` accepts and
+    falls back to the highest step overall when none do -- the same answer this returned before
+    ``prefer`` existed, so a caller with nothing to prefer sees no behaviour change, and the caller's
+    own discard log (not this function) is left to explain a restart from zero.
+    """
+    if prefer is not None:
+        for _step, name in sorted(candidates, reverse=True):
+            if prefer(os.path.join(base, name)):
+                return name
+    return max(candidates)[1]
+
+
+def resume_checkpoint(
+    fail_closed: bool = False,
+    revision: str | None = None,
+    *,
+    prefer: Callable[[str], bool] | None = None,
+    context: WorkerContext,
+) -> str | None:
+    """Download the latest streamed verl checkpoint for this run, or return none.
+
+    ``prefer`` selects the highest downloaded candidate it accepts instead of the highest overall;
+    see ``_highest_resume_candidate``. Left unset, behaviour is unchanged from before it existed.
+    """
+    required = bool(revision)
+    strict = bool(fail_closed or required)
+    if not context.config.hf_repo:
+        if required:
+            raise RetriableInfraError("required resume checkpoint has no artifact repository")
+        return None
+    base = os.path.join("/tmp/resume", hf_prefix(context=context), "checkpoint")
+    try:
+        from flash.artifacts.api import download_snapshot
+        from flash.engine.worker.io.heartbeat import liveness_heartbeat
+
+        # remove prior local materialization so pinned absence cannot reuse a stale checkpoint.
+        shutil.rmtree(base, ignore_errors=True)
+        # resume checkpoints carry the full optimizer state (multi-gb); keep the heartbeat fresh.
+        with liveness_heartbeat("checkpoint_prefetching", context=context):
+            _require_artifact_deadline_allowance(context=context)
+            download_snapshot(
+                repo_id=context.config.hf_repo,
+                repo_type="dataset",
+                allow_patterns=[f"{hf_prefix(context=context)}/checkpoint/**"],
+                local_dir="/tmp/resume",
+                token=None,
+                revision=revision,
+            )
+        if not os.path.isdir(base):
+            if required:
+                detail = f" at revision {revision}" if revision else ""
+                raise RetriableInfraError(f"required resume checkpoint is missing{detail}")
+            return None
+        candidates: list[tuple[int, str]] = []
+        for name in os.listdir(base):
+            if not name.startswith("checkpoint-"):
+                continue
+            suffix = name[len("checkpoint-") :]
+            if not suffix.isdigit():
+                continue
+            step = int(suffix)
+            if step > 0 and suffix == str(step):
+                candidates.append((step, name))
+        if not candidates:
+            if required:
+                detail = f" at revision {revision}" if revision else ""
+                raise RetriableInfraError(f"required resume checkpoint is missing{detail}")
+            return None
+        from flash.engine.support.checkpoint_transport import restore_directory
+
+        with liveness_heartbeat("checkpoint_prefetching", context=context):
+            for _step, name in candidates:
+                _require_artifact_deadline_allowance(context=context)
+                restore_directory(os.path.join(base, name))
+        latest = _highest_resume_candidate(base, candidates, prefer)
+        path = os.path.join(base, latest)
+        print(f"[resume] found streamed checkpoint: {path}")
+        return path
+    except Exception as e:
+        print("resume_checkpoint warn:", e)
+        if strict:
+            if isinstance(e, RetriableInfraError):
+                raise
+            raise RetriableInfraError(f"required resume checkpoint fetch failed: {e}") from e
+        return None
+
+
+# Trainer-state files the serving engine never needs; excluded to keep per-step adapter snapshots small.
+_CHECKPOINT_TRAINER_STATE = (
+    "optimizer.pt",
+    "optimizer.bin",
+    "scheduler.pt",
+    "scaler.pt",
+    "rng_state*.pth",
+    "trainer_state.json",
+    "training_args.bin",
+    "*.distcp",
+    "global_step*/**",
+    "latest",
+    "zero_to_fp32.py",
+)
+
+
+def _has_deployable_adapter(ckpt_dir: str) -> bool:
+    """Return True if ckpt_dir has a loadable LoRA adapter (config + weights).
+
+    Weights via the shared rule rather than the two single-file names, because a save past peft's
+    shard size writes ``adapter_model-0000N-of-0000M.<ext>`` plus an index instead. Spelling only the
+    single-file names here made this the strict side of a disagreement: serving and export accept the
+    sharded save, so a sharded per-step adapter was silently skipped -- or failed a required save --
+    for an artifact the rest of the pipeline would have deployed.
+    """
+    if not os.path.isfile(os.path.join(ckpt_dir, "adapter_config.json")):
+        return False
+    try:
+        return has_loadable_adapter_weights(os.listdir(ckpt_dir))
+    except OSError:
+        return False
+
+
+def _write_deployable_provenance(ckpt_dir: str, *, context: WorkerContext) -> None:
+    spec = context.config.spec
+    if spec is not None and spec.model:
+        write_base_model_provenance(ckpt_dir, spec.model, getattr(spec, "model_revision", "") or "")
+
+
+# required checkpoint uploads share a bounded retry budget and deadline-aware backoff.
+_CKPT_UPLOAD_RETRIES = 3
+_CKPT_UPLOAD_BACKOFF_S = 5.0
+
+
+def publish_deployable_checkpoint(
+    ckpt_dir: str,
+    step: int,
+    *,
+    retries: int | None = None,
+    backoff_s: float = _CKPT_UPLOAD_BACKOFF_S,
+    required: bool = False,
+    _provenance_ready: bool = False,
+    _emit_heartbeat: bool = True,
+    checkpoint_dir: str | None = None,
+    context: WorkerContext,
+) -> PublicationResult:
+    """Commit an adapter, optionally atomically with its trainer state, then report it."""
+    from flash.engine.support.checkpoint_transport import upload_directory
+
+    if checkpoint_dir is not None and os.path.realpath(ckpt_dir) != os.path.realpath(
+        os.path.join(checkpoint_dir, "adapter")
+    ):
+        raise ValueError("checkpoint_dir must contain the published adapter directory")
+    if not context.config.hf_repo or not _has_deployable_adapter(ckpt_dir):
+        reason = "no_repository" if not context.config.hf_repo else "no_adapter"
+        if required:
+            raise RequiredSaveError(f"required save step {step}: {reason}")
+        return PublicationResult(skipped_reason=reason)
+    if not _provenance_ready:
+        _write_deployable_provenance(ckpt_dir, context=context)
+    subfolder = f"{hf_prefix(context=context)}/checkpoints/step-{step}/adapter"
+    if retries is None:
+        retries = _CKPT_UPLOAD_RETRIES if required else 1
+    attempts = max(1, int(retries))
+    heartbeat_context = (
+        _worker_heartbeat.liveness_heartbeat(
+            "checkpoint_uploading",
+            progress=lambda: step,
+            progress_step=True,
+            keepalive=True,
+            context=context,
+        )
+        if _emit_heartbeat
+        else contextlib.nullcontext()
+    )
+    upload_context = (
+        upload_directory(checkpoint_dir) if checkpoint_dir else contextlib.nullcontext(ckpt_dir)
+    )
+    upload_path = subfolder.removesuffix("/adapter") if checkpoint_dir else subfolder
+    with heartbeat_context, upload_context as source:
+        for attempt in range(attempts):
+            try:
+                _require_artifact_deadline_allowance(context=context)
+                receipt = artifact_api().upload_folder(
+                    folder_path=source,
+                    immutable=True,
+                    path_in_repo=upload_path,
+                    repo_id=context.config.hf_repo,
+                    repo_type="dataset",
+                    ignore_patterns=[] if checkpoint_dir else list(_CHECKPOINT_TRAINER_STATE),
+                )
+                break
+            except Exception as error:
+                print(f"[ckpt] deployable publish warn (step {step}):", error)
+                if attempt + 1 < attempts:
+                    try:
+                        if _sleep_with_artifact_deadline(
+                            backoff_s * (attempt + 1), context=context
+                        ):
+                            continue
+                    except Exception:
+                        pass
+                if required:
+                    raise RetriableInfraError(
+                        f"required save step {step} deployable upload failed"
+                    ) from error
+                return PublicationResult(upload_error=sanitize_diagnostic(error, limit=300))
+    commit = ArtifactCommit(subfolder, getattr(receipt, "oid", None))
+    reporting_error = (
+        _report_publication("checkpoint_deployable", step, subfolder=subfolder, context=context)
+        if _emit_heartbeat
+        else None
+    )
+    return PublicationResult(
+        deployable=commit,
+        resume=ArtifactCommit(upload_path, commit.revision) if checkpoint_dir else None,
+        reporting_error=reporting_error,
+    )
+
+
+def _deployable_adapter_in_storage(step: int, *, context: WorkerContext) -> bool:
+    """True when a required step's deployable adapter is durably present in Azure.
+
+    Resume credits a required save only after confirming its published adapter exists, so the
+    final completeness check verifies the durability guarantee against storage instead of assuming it from the
+    restored step counter (a pre-resume worker could have advanced past the step without ever
+    landing its deployable). publish_deployable_checkpoint uploads the adapter folder in a single
+    atomic upload_folder commit, so the config marker's presence implies the whole folder landed.
+
+    Raises RetriableInfraError when storage cannot be reached: a transient lookup outage must retry the
+    resume, not be misread as a permanently-missing required save. file_exists returns False cleanly
+    for a genuinely absent file (that stays uncredited and fails the final completeness check).
+    """
+    if not context.config.hf_repo:
+        return False
+    marker = f"{hf_prefix(context=context)}/checkpoints/step-{step}/adapter/adapter_config.json"
+    try:
+        return bool(
+            artifact_api().file_exists(
+                repo_id=context.config.hf_repo, filename=marker, repo_type="dataset"
+            )
+        )
+    except Exception as e:
+        raise RetriableInfraError(f"could not verify required save step {step} in Azure") from e
+
+
+def _prune_stale_resume_checkpoints(keep_step: int, *, context: WorkerContext) -> tuple[str, ...]:
+    """Delete older ``{prefix}/checkpoint/checkpoint-N`` directories.
+
+    The streamed resume checkpoint is meant to be latest-only, but ``upload_folder``'s delete_patterns
+    are matched relative to path_in_repo (the per-step dir), so they can never reach sibling step dirs.
+    Only lower steps are stale: an older upload can finish after a newer one, and must never delete the
+    newer checkpoint. A later upload removes any lower directory left by that race. The deployable tree
+    (``{prefix}/checkpoints/...``, plural) has a different prefix and is untouched.
+    """
+    if not context.config.hf_repo:
+        return ()
+    api = artifact_api()
+    base = f"{hf_prefix(context=context)}/checkpoint/"
+    try:
+        _require_artifact_deadline_allowance(context=context)
+        files = api.list_repo_files(repo_id=context.config.hf_repo, repo_type="dataset")
+    except Exception as e:
+        return (sanitize_diagnostic(e, limit=300),)
+    stale: set[str] = set()
+    for f in files:
+        if not f.startswith(base):
+            continue
+        seg = f[len(base) :].split("/", 1)[0]
+        n = seg[len("checkpoint-") :]
+        if seg.startswith("checkpoint-") and n.isdigit() and int(n) < keep_step:
+            stale.add(f"{base}{seg}")
+    for folder in sorted(stale):
+        try:
+            _require_artifact_deadline_allowance(context=context)
+            api.delete_folder(
+                path_in_repo=folder, repo_id=context.config.hf_repo, repo_type="dataset"
+            )
+        except Exception as e:
+            return (sanitize_diagnostic(e, limit=300),)
+    return ()
+
+
+def upload_resume_checkpoint(
+    step: int,
+    ckpt_dir: str,
+    *,
+    emit_heartbeat: bool = True,
+    lock_timeout_s: float | None = None,
+    final_step: int | None = None,
+    context: WorkerContext,
+) -> PublicationResult:
+    """publish native state; callers explicitly order companion publications."""
+    if not context.config.hf_repo:
+        return PublicationResult(skipped_reason="no_repository")
+    from flash.engine.support.checkpoint_transport import upload_directory
+    from flash.engine.worker.io.cpu_handoff import stage_final_checkpoint
+    from flash.engine.worker.io.heartbeat import liveness_heartbeat
+
+    path = f"{hf_prefix(context=context)}/checkpoint/checkpoint-{step}"
+    with _resume_checkpoint_upload_slot(lock_timeout_s, context=context) as acquired:
+        if not acquired:
+            return PublicationResult(skipped_reason="upload_busy")
+        heartbeat_context = (
+            liveness_heartbeat(
+                "checkpoint_uploading",
+                progress=lambda: step,
+                progress_step=True,
+                keepalive=True,
+                context=context,
+            )
+            if emit_heartbeat
+            else contextlib.nullcontext()
+        )
+        with heartbeat_context:
+            commit = None
+            last_error = None
+            prune_errors = ()
+            for attempt in range(_CKPT_UPLOAD_RETRIES):
+                try:
+                    _require_artifact_deadline_allowance(context=context)
+                    if stage_final_checkpoint(
+                        step, ckpt_dir, final_step=final_step, context=context
+                    ):
+                        report_error = (
+                            _report_publication("checkpoint_staged", step, context=context)
+                            if emit_heartbeat
+                            else None
+                        )
+                        return PublicationResult(resume_staged=True, reporting_error=report_error)
+                    with upload_directory(ckpt_dir) as folder:
+                        _require_artifact_deadline_allowance(context=context)
+                        receipt = artifact_api().upload_folder(
+                            folder_path=folder,
+                            immutable=True,
+                            path_in_repo=path,
+                            repo_id=context.config.hf_repo,
+                            repo_type="dataset",
+                            delete_patterns="*",
+                        )
+                        commit = ArtifactCommit(path, getattr(receipt, "oid", None))
+                    break
+                except Exception as error:
+                    last_error = sanitize_diagnostic(error, limit=300)
+                    if commit is not None:
+                        # local transport cleanup failed after the remote commit.
+                        prune_errors = (last_error,)
+                        break
+                    if attempt + 1 < _CKPT_UPLOAD_RETRIES:
+                        try:
+                            if _sleep_with_artifact_deadline(
+                                _CKPT_UPLOAD_BACKOFF_S * (attempt + 1), context=context
+                            ):
+                                continue
+                        except Exception:
+                            pass
+                    break
+            if commit is None:
+                report_error = (
+                    _report_publication(
+                        "checkpoint_upload_failed",
+                        step,
+                        checkpoint_failure={
+                            "step": step,
+                            "operation": "resume",
+                            "error": last_error,
+                        },
+                        context=context,
+                    )
+                    if emit_heartbeat
+                    else None
+                )
+                return PublicationResult(upload_error=last_error, reporting_error=report_error)
+            try:
+                prune_errors += _prune_stale_resume_checkpoints(step, context=context)
+            except Exception as error:
+                prune_errors += (sanitize_diagnostic(error, limit=300),)
+            report_error = (
+                _report_publication("checkpoint_uploaded", step, context=context)
+                if emit_heartbeat
+                else None
+            )
+            return PublicationResult(
+                resume=commit, prune_errors=prune_errors, reporting_error=report_error
+            )
+
+
+# re-exported so the prefetch surface stays reachable as `hf.<name>`: the prefetcher reads
+# `_shared_weight_cache_dir` and `resolve_cached_model_commit` back through this module (the tests
+# patch them here), and the worker entry points import `prefetch_model` from here.
+from flash.engine.worker.io.prefetch import (  # noqa: E402,F401
+    _shared_weight_cache_dir,
+    prefetch_model,
+    resolve_cached_model_commit,
+    write_base_model_provenance,
+)

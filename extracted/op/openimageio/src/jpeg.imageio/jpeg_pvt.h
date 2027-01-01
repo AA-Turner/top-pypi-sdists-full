@@ -90,6 +90,10 @@ public:
     };
     typedef struct my_error_mgr* my_error_ptr;
 
+    // libjpeg error callbacks, which call jpegerror()
+    static void my_error_exit(j_common_ptr cinfo);
+    static void my_output_message(j_common_ptr cinfo);
+
     // Called by my_error_exit
     void jpegerror(my_error_ptr myerr, bool fatal = false);
 
@@ -130,15 +134,6 @@ private:
 #endif
         m_thumbnail_data = cspan<uint8_t>();
     }
-
-    // Rummage through the JPEG "APP1" marker pointed to by buf, decoding
-    // IPTC (International Press Telecommunications Council) metadata
-    // information and adding attributes to spec.  This assumes it's in
-    // the form of an IIM (Information Interchange Model), which is actually
-    // considered obsolete and is replaced by an XML scheme called XMP.
-    // Return true if ok, false if there were corruptions or errors while
-    // decoding the iptc.
-    bool jpeg_decode_iptc(string_view buf);
 
     // Read and decode the ICC profile, if any. A bad profile is skipped
     // (nothing added to spec), or fails the read in imageinput:strict mode.

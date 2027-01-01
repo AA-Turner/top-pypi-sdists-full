@@ -46,8 +46,9 @@ abxbus behavior:
 """
 
 import asyncio
+from collections.abc import Awaitable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from abxbus import BaseEvent, EventConcurrencyMode, EventHandlerConcurrencyMode
 from pydantic import ConfigDict, Field, PrivateAttr
@@ -55,6 +56,8 @@ from pydantic import ConfigDict, Field, PrivateAttr
 from .models import Process, Snapshot
 from .output_files import OutputFile
 
+
+T = TypeVar("T")
 
 PROCESS_EXIT_SKIPPED = 10
 
@@ -112,7 +115,7 @@ class CrawlStartEvent(BaseEvent):
     """Phase: crawl setup finished, start the actual crawl (snapshot extraction).
 
     Emitted by CrawlLifecycleService after CrawlSetupEvent completes.
-    CrawlLifecycleService emits SnapshotEvent for standalone execution.
+    SnapshotService emits SnapshotEvent for standalone execution.
     """
 
     url: str
@@ -151,6 +154,16 @@ class CrawlPauseEvent(BaseEvent):
     event_timeout: float | None = 60.0
 
 
+class CrawlPromptEvent(BaseEvent[Literal["abort", "retry", "skip"]]):
+    """Ask the terminal owner how to resume after stopping a hook."""
+
+    hook_name: str
+    # A human may take longer than the interrupted hook's deadline. A
+    # second signal must still be able to dispatch an abort during input.
+    event_concurrency: EventConcurrencyMode | None = EventConcurrencyMode.PARALLEL
+    event_timeout: float | None = 0
+
+
 class CrawlAbortEvent(BaseEvent):
     """Abort the whole crawl and release all paused schedulers into cleanup."""
 
@@ -161,6 +174,12 @@ class CrawlAbortEvent(BaseEvent):
     event_concurrency: EventConcurrencyMode | None = EventConcurrencyMode.PARALLEL
     event_handler_concurrency: EventHandlerConcurrencyMode | None = EventHandlerConcurrencyMode.PARALLEL
     event_timeout: float | None = 60.0
+
+    @property
+    def interrupted(self) -> bool:
+        # User abort and a failed resource both produce terminal records.
+        # A displaced worker leaves publication to its successor.
+        return not self.user_initiated and not self.error
 
 
 class CrawlResumeAndRetryEvent(BaseEvent):
@@ -181,8 +200,7 @@ class CrawlResumeAndSkipEvent(BaseEvent):
 class SnapshotEvent(BaseEvent):
     """Phase: run all on_Snapshot hooks (extraction + discovery).
 
-    Emitted by CrawlLifecycleService as a child of
-    CrawlStartEvent. Per-hook handlers are registered on this event.
+    The scheduler emits one request per admitted URL. Per-hook handlers run on this event.
 
     Hook-emitted ``{"type": "Snapshot", ...}`` JSONL records become
     SnapshotDiscoveredEvent facts instead. Discovery cannot accidentally
@@ -202,6 +220,25 @@ class SnapshotEvent(BaseEvent):
     # A flush belongs to this attempt. A later background launch invalidates it.
     _background_cleaned: bool = PrivateAttr(default=False)
     _cleanup_errors: list[Exception] = PrivateAttr(default_factory=list)
+
+    @property
+    def force_stop_requested(self) -> bool:
+        return self._force_stop_signal.is_set()
+
+    async def wait_for(self, pending: Awaitable[T], *stop: asyncio.Event) -> T | None:
+        # Parked URLs and hooks waiting for startup have no process to kill.
+        # Join the pending work even when the stop wins so normal cleanup sees
+        # every slot acquired concurrently with cancellation.
+        task = asyncio.ensure_future(pending)
+        waiters = [task, asyncio.create_task(self._force_stop_signal.wait()), *(asyncio.create_task(signal.wait()) for signal in stop)]
+        try:
+            await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+            return task.result() if task.done() else None
+        finally:
+            for waiter in waiters:
+                if not waiter.done():
+                    waiter.cancel()
+            await asyncio.gather(*waiters, return_exceptions=True)
 
 
 class SnapshotDiscoveredEvent(BaseEvent):

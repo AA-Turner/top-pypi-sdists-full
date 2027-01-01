@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Consolidated unit coverage for lib/core/agent.py.
@@ -30,11 +30,12 @@ stdlib unittest only (no pytest / no pip); works on Python 2.7 and 3.x.
 
 import os
 import re
+import sqlite3
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _testutils import bootstrap, set_dbms, reset_dbms
+from _testutils import bootstrap, cpuTime, reset_dbms, set_dbms
 bootstrap()
 
 from lib.core.agent import agent
@@ -60,7 +61,6 @@ DIALECTS = sorted(queries.keys())
 # concatQuery / simpleConcatenate join operator per dialect.
 CONCAT_OPERATOR = {
     "ClickHouse": "CONCAT(",
-    "Informix": "CONCAT(",
     "MySQL": "CONCAT(",
     "SAP MaxDB": "CONCAT(",
     "Microsoft SQL Server": "+",
@@ -133,7 +133,7 @@ HEX_NOOP = set(DIALECTS) - set(HEX_FUNCTION)
 LIMIT_RAISES = {"Mckoi", "Raima Database Manager"}
 # dialects with no special limitQuery branch: the query is returned unchanged
 # (no limit token is emitted).
-LIMIT_PASSTHROUGH = {"Informix", "Microsoft Access", "SAP MaxDB"}
+LIMIT_PASSTHROUGH = {"SAP MaxDB"}
 # broad set of dialect limit tokens; every running, non-passthrough dialect
 # emits at least one of these.
 LIMIT_TOKENS = ("LIMIT", "TOP", "ROWNUM", "FETCH", "ROWS", "OFFSET", "ROW_NUMBER")
@@ -180,6 +180,17 @@ class TestPrefixSuffix(unittest.TestCase):
     def test_prefix_default_pads_space(self):
         # with no configured prefix, a single leading space is prepended
         self.assertEqual(agent.prefixQuery("1=1"), " 1=1")
+
+    def test_prefix_randstr_stays_quoted(self):
+        # e.g. unknown DBMS (i.e. detection phase) and those without the escaping
+        try:
+            for dbms in (None, DBMS.MAXDB, DBMS.MYSQL):
+                if dbms:
+                    set_dbms(dbms)
+                out = agent.prefixQuery("1=1", prefix="'||(SELECT '[RANDSTR]' FROM DUAL WHERE [RANDNUM]=[RANDNUM]")
+                self.assertTrue(re.search(r"SELECT ('\w+'|0x\w+) FROM", out), msg="%s: %s" % (dbms, out))
+        finally:
+            reset_dbms()
 
     def test_suffix_default_identity(self):
         self.assertEqual(agent.suffixQuery("1=1"), "1=1")
@@ -245,6 +256,25 @@ class TestNullCastConcatFields(unittest.TestCase):
             # a bare quoted literal is returned untouched
             self.assertEqual(agent.nullCastConcatFields("'abc'"), "'abc'", msg=dbms)
 
+    def test_complete_expressions(self):
+        # Note: already being NULL safe and casted
+        set_dbms(DBMS.MSSQL)
+        for field in ("(CASE WHEN (1=1) THEN 1 ELSE 0 END)", "(IIF(1=1,1,0))", "SUBSTRING((a),1,10)", "MID((a),1,10)"):
+            self.assertEqual(agent.nullCastConcatFields(field), field)
+            if field.startswith('('):
+                self.assertEqual(agent.nullAndCastField(field), field)
+
+    def test_no_cast(self):
+        # Note: number can't be concatenated with a string on Microsoft SQL Server
+        saved = conf.noCast
+        try:
+            conf.noCast = True
+            for dbms, field, casted in ((DBMS.MSSQL, "COUNT(*)", True), (DBMS.MSSQL, "name", False), (DBMS.MYSQL, "COUNT(*)", False)):
+                set_dbms(dbms)
+                self.assertEqual(agent.nullAndCastField(field) != field, casted)
+        finally:
+            conf.noCast = saved
+
 
 class TestNullAndCastField(unittest.TestCase):
     def test_all_dialects(self):
@@ -255,6 +285,26 @@ class TestNullAndCastField(unittest.TestCase):
             self.assertIn("colname", out, msg=dbms)
             # dialect-specific NULL wrapper (IFNULL/COALESCE/NVL/ISNULL/IIF/...)
             self.assertIn(NULL_WRAPPER[dbms], out, msg="%s: %s" % (dbms, out))
+
+
+class TestNullAndCastFieldSuffix(unittest.TestCase):
+    def test_as_alias_suffix_preserved(self):
+        # a trailing ' AS <alias>' is split off, processed field re-appended with the alias
+        set_dbms(DBMS.MYSQL)
+        out = agent.nullAndCastField("colname AS foo")
+        self.assertTrue(out.endswith(" AS foo"), msg=out)
+        self.assertIn("colname", out)
+
+    def test_large_field_without_alias_is_fast(self):
+        # Regression: the ' AS <alias>' detection must not catastrophically backtrack
+        # on a long field with no suffix (e.g. a hex-encoded binary file written via
+        # UNION DUMPFILE), which used to take tens of seconds per field.
+        set_dbms(DBMS.MYSQL)
+        field = "0x" + ("41" * 60000)
+        start = cpuTime()
+        out = agent.nullAndCastField(field)
+        self.assertLess(cpuTime() - start, 2.0)
+        self.assertIn(field, out)
 
 
 class TestHexConvertField(unittest.TestCase):
@@ -279,7 +329,7 @@ class TestConcatQueryDialects(unittest.TestCase):
             set_dbms(dbms)
             out = agent.concatQuery("SELECT user FROM users")
             self.assertIsInstance(out, str, msg=dbms)
-            # concatQuery output is dialect-specific: MySQL/ClickHouse/Informix/
+            # concatQuery output is dialect-specific: MySQL/ClickHouse/
             # SAP MaxDB use CONCAT(...), MSSQL/Sybase use +, Access uses &, and
             # the rest use the SQL-standard ||. Assert the right operator so the
             # test fails if the dialect collapses to the wrong concatenation.
@@ -334,10 +384,39 @@ class TestLimitQueryDialects(unittest.TestCase):
                 # these dialects have no dedicated limitQuery branch and return
                 # the query unchanged (documented no-op).
                 self.assertEqual(out, "SELECT user FROM users", msg=dbms)
+            elif dbms == DBMS.SYBASE:
+                # rows are being numbered by counting of the preceding ones
+                self.assertIn("SELECT COUNT(*)", out)
             else:
                 # every other running dialect emits a real limit construct
                 self.assertTrue(any(tok in out.upper() for tok in LIMIT_TOKENS),
                                 msg="%s missing limit token: %s" % (dbms, out))
+
+
+class TestLimitQuerySybase(unittest.TestCase):
+    def test_order(self):
+        # Note: run by SQLite to check that all of the rows are being returned in the requested order
+        set_dbms(DBMS.SYBASE)
+        connection = sqlite3.connect(":memory:")
+        connection.executescript("CREATE TABLE users(id INT,name TEXT);INSERT INTO users VALUES(3,'c'),(1,'a'),(2,'b'),(4,'a'),(5,NULL)")
+        for query in ("SELECT id,name FROM users ORDER BY id", "SELECT name,id FROM users ORDER BY name DESC,id", "SELECT id,name FROM users ORDER BY 2,1 DESC", "SELECT id AS n FROM users ORDER BY n DESC", "SELECT id,name AS x FROM users ORDER BY x,id", "SELECT MAX(id) AS m,name FROM users GROUP BY name ORDER BY m", "SELECT id FROM users ORDER BY LOWER(name),id"):
+            expected = [tuple(None if _ is None else str(_) for _ in row) for row in connection.execute(query).fetchall()]
+            result = []
+            for num in range(len(expected)):
+                limited = agent.limitQuery(num, query).replace("+CHAR(1)+", "||CHAR(1)||").replace("ISNULL(", "IFNULL(")
+                result.extend(connection.execute(re.sub(r"CONVERT\(VARCHAR\(\d+\),([\w.]+)\)", r"CAST(\1 AS TEXT)", limited)).fetchall())
+            self.assertEqual(result, expected, msg=query)
+        connection.close()
+
+    def test_field(self):
+        set_dbms(DBMS.SYBASE)
+        for query in ("SELECT id,name FROM users", "SELECT id,name FROM users ORDER BY 2 desc"):
+            self.assertEqual(agent.limitQuery(1, query.replace("SELECT ", "SELECT TOP 5 ")), agent.limitQuery(1, query))
+            self.assertTrue(agent.limitQuery(1, query, "name", "name").startswith("SELECT name FROM (SELECT MAX("))
+            for field, uniqueField in (("name", None), ("other", "other")):
+                self.assertTrue(agent.limitQuery(1, query, field, uniqueField).startswith("SELECT id,name FROM (SELECT MAX("))
+        self.assertEqual(agent.limitQuery(1, "SELECT id FROM users ORDER BY id desc"), agent.limitQuery(1, "SELECT id FROM users ORDER BY id DESC"))
+        self.assertIn("3 AS sqlmap_k0", agent.limitQuery(1, "SELECT id,name FROM users ORDER BY 3"))
 
 
 class TestForgeCaseStatement(unittest.TestCase):
@@ -376,6 +455,19 @@ class TestRunAsDBMSUserAndWhere(unittest.TestCase):
             # without conf.dbmsCred the query is returned unchanged
             self.assertEqual(agent.runAsDBMSUser("SELECT 1"), "SELECT 1", msg=dbms)
 
+    def test_run_as_user_quotes(self):
+        saved = [conf.get(_) for _ in ("dbmsCred", "dbmsUsername", "dbmsPassword")]
+        try:
+            conf.dbmsCred, conf.dbmsUsername, conf.dbmsPassword = "sa:a'b", "sa", "a'b"
+            query = agent.runAsDBMSUser("SELECT 'x'")
+            self.assertIn("'';'sa';'a''b'", query)
+            self.assertIn("SELECT ''x''", query)
+            self.assertEqual(agent.runAsDBMSUser(query.replace("OPENROWSET", "Ad Hoc Distributed Queries")).count("a''b"), 1)
+            conf.dbmsPassword = None
+            self.assertIn("'';'sa';''", agent.runAsDBMSUser("SELECT 1"))
+        finally:
+            conf.dbmsCred, conf.dbmsUsername, conf.dbmsPassword = saved
+
 
 # --------------------------------------------------------------------------- #
 # Argument-combination / shape coverage (formerly test_core_more.py)
@@ -403,6 +495,14 @@ class TestForgeUnionQuery(DbmsStateMixin, unittest.TestCase):
         self.assertEqual(out.upper().count("UNION ALL SELECT"), 2, msg=out)
         self.assertIn("b", out)
 
+    def test_distinct_comes_first(self):
+        set_dbms(DBMS.CACHE)
+        for position in range(3):
+            out = agent.forgeUnionQuery("SELECT DISTINCT(name) FROM users", position, 3, None, None, None, "NULL", None)
+            columns = ["NULL"] * 3
+            columns[position] = "(name)"
+            self.assertTrue(out.startswith(" UNION ALL SELECT DISTINCT %s FROM users" % ','.join(columns)), msg=out)
+
     def test_from_table_override(self):
         set_dbms(DBMS.MYSQL)
         out = agent.forgeUnionQuery("SELECT 1", 0, 1, None, None, None, "NULL",
@@ -423,6 +523,55 @@ class TestForgeUnionQuery(DbmsStateMixin, unittest.TestCase):
         out = agent.forgeUnionQuery("SELECT user FROM mysql.user", 0, 1, None,
                                     None, None, "NULL", None, collate=True)
         self.assertIn("CONVERT", out.upper(), msg=out)
+
+    def test_tidb_no_collation(self):
+        # TiDB: 'Invalid use of group function' for COLLATE over aggregates, wrong rows for binary JSON_ARRAYAGG() values
+        from lib.core.common import Backend
+        from lib.core.enums import FORK
+        from lib.techniques.union.use import _jsonRow
+        set_dbms(DBMS.MYSQL)
+        original = Backend.isFork
+        try:
+            for fork in (FORK.TIDB, FORK.MARIADB):
+                Backend.isFork = staticmethod(lambda _, fork=fork: _ == fork)
+                out = agent.forgeUnionQuery("SELECT COUNT(*) FROM users", 0, 2, None, None, None, "NULL", None, collate=True)
+                self.assertEqual("COLLATE" in out, fork != FORK.TIDB, msg=out)
+                self.assertEqual(_jsonRow("x", ["a", "b"]), "CONVERT(CONCAT_WS('x',a,b) USING utf8mb4)" if fork == FORK.TIDB else "CONCAT_WS('x',a,b)")
+        finally:
+            Backend.isFork = staticmethod(original)
+
+    def test_tidb_multibyte_characters(self):
+        # hexadecimal literal makes the value a binary one on TiDB, where ASCII() returns only the first byte
+        import lib.core.agent as amod
+        from lib.core.enums import FORK
+        payload = "ORD(MID((SELECT IFNULL(CAST(a AS NCHAR),0x20) FROM t),1,1))>64"
+        original = amod.hashDBRetrieve
+        try:
+            for fork, expected in ((FORK.TIDB, "ORD(SUBSTR((SELECT IFNULL(CAST(a AS CHAR),SPACE(1)) FROM t),1,1))>64"), (FORK.MEMSQL, "ASCII(SUBSTR((SELECT IFNULL(CAST(a AS CHAR),0x20) FROM t),1,1))>64")):
+                amod.hashDBRetrieve = lambda *args, **kwargs: fork
+                self.assertEqual(agent.adjustLateValues(payload), expected)
+        finally:
+            amod.hashDBRetrieve = original
+
+    def test_ordered_top(self):
+        # Note: otherwise, (outer) ORDER BY is being applied after the TOP
+        for dbms, query, expected in (
+            (DBMS.ACCESS, "TOP 1 a FROM t ORDER BY b", "NULL,qq,NULL FROM (SELECT TOP 1 a AS qq FROM t ORDER BY b)"),
+            (DBMS.ACCESS, "a FROM t ORDER BY b", "NULL,a,NULL FROM t ORDER BY b"),
+            (DBMS.ACCESS, "TOP 1 a FROM t", "TOP 1 NULL,a,NULL FROM t"),
+            (DBMS.MSSQL, "TOP 1 a FROM t ORDER BY b", "TOP 1 NULL,a,NULL FROM t ORDER BY b"),
+        ):
+            set_dbms(dbms)
+            self.assertEqual(agent.forgeUnionQuery(query, 1, 3, None, None, None, "NULL", None), " UNION ALL SELECT %s" % expected)
+
+    def test_template(self):
+        saved = kb.unionTemplate
+        set_dbms(DBMS.DERBY)
+        try:
+            for kb.unionTemplate, expected in ((["1", "%s", "'x'"], "1,a,'x'"), (["1", "%s"], "NULL,a,NULL"), (None, "NULL,a,NULL")):    # Note: one with a different number of columns is not usable
+                self.assertEqual(agent.forgeUnionQuery("a FROM t", 1, 3, None, None, None, "NULL", None), " UNION ALL SELECT %s FROM t" % expected)
+        finally:
+            kb.unionTemplate = saved
 
 
 class TestLimitQuery(DbmsStateMixin, unittest.TestCase):
@@ -465,12 +614,67 @@ class TestLimitQuery(DbmsStateMixin, unittest.TestCase):
         self.assertIn("TOP", out.upper(), msg=out)
         self.assertIn("NOT IN", out.upper(), msg=out)
 
+    def test_hsqldb_nested_order(self):
+        set_dbms(DBMS.HSQLDB)
+        for query, expected in (
+            ("SELECT a FROM t ORDER BY b", "SELECT LIMIT 2 1 a FROM t ORDER BY b"),
+            ("SELECT a FROM (SELECT a FROM t ORDER BY b) x", "SELECT LIMIT 2 1 a FROM (SELECT a FROM t ORDER BY b) x"),
+            ("SELECT a FROM (SELECT a FROM t ORDER BY b) x ORDER BY a DESC", "SELECT LIMIT 2 1 a FROM (SELECT a FROM t ORDER BY b) x ORDER BY a DESC"),
+            ("SELECT a FROM (SELECT a FROM t ORDER BY a) x ORDER BY a", "SELECT LIMIT 2 1 a FROM (SELECT a FROM t ORDER BY a) x ORDER BY a"),
+        ):
+            self.assertEqual(agent.limitQuery(2, query), expected)
+
+    def test_mssql_aliased_unique_field(self):
+        # alias of the (unique) field is allowed only inside of the SELECT list
+        set_dbms(DBMS.MSSQL)
+        field = "s.name+'.'+o.name AS table_name"
+        saved = kb.dbmsVersion
+        try:
+            for version in ("2008", "2019"):
+                kb.dbmsVersion = [version]
+                for uniqueField in (field, None):
+                    out = agent.limitQuery(2, "SELECT %s FROM o INNER JOIN s ON o.uid=s.id WHERE o.xtype='U'" % field, field, uniqueField)
+                    self.assertEqual(out.count("AS table_name"), 1, msg=out)
+                    self.assertTrue(out.index("AS table_name") < out.index(" FROM "), msg=out)
+        finally:
+            kb.dbmsVersion = saved
+
+    def test_rows(self):
+        first = "SELECT TOP 1 a FROM t WHERE ISNULL(CAST(a AS NVARCHAR(MAX)),' ') NOT IN (SELECT TOP 2 ISNULL(CAST(a AS NVARCHAR(MAX)),' ') FROM t ORDER BY 1) ORDER BY 1"
+        saved = kb.dbmsVersion
+        try:
+            for dbms, versions, query, field, expected in (
+                (DBMS.MSSQL, ("2012", "Azure"), "SELECT a FROM t ORDER BY b", "a", "SELECT a FROM t ORDER BY b OFFSET 2 ROWS FETCH NEXT 1 ROWS ONLY"),
+                (DBMS.MSSQL, ("2012", "Azure"), "SELECT a FROM (SELECT TOP 5 a FROM t ORDER BY b) x", "a", "SELECT a FROM (SELECT TOP 5 a FROM t ORDER BY b) x ORDER BY 1 OFFSET 2 ROWS FETCH NEXT 1 ROWS ONLY"),
+                (DBMS.MSSQL, ("2008",), "SELECT a FROM t", "a", first),
+                (DBMS.MSSQL, ("2008", "2012"), "SELECT TOP 5 a FROM t", "a", first),     # Note: TOP and OFFSET can't be used together
+                (DBMS.MSSQL, ("2008", "2012"), "SELECT DISTINCT(a) FROM t ORDER BY a", "a", "SELECT TOP 1 a FROM t WHERE a NOT IN (SELECT TOP 2 a FROM t ORDER BY a) ORDER BY a"),
+                (DBMS.MONETDB, (None,), "SELECT a,b FROM t ORDER BY b", "a", "SELECT x.z FROM (SELECT a AS z,row_number() over(ORDER BY b) AS y FROM t)x WHERE x.y-1=2"),
+                (DBMS.MONETDB, (None,), "SELECT UPPER(a) FROM (SELECT a FROM t ORDER BY b) q", "UPPER(a)", "SELECT x.z FROM (SELECT UPPER(a) AS z,row_number() over() AS y FROM (SELECT a FROM t ORDER BY b) q)x WHERE x.y-1=2"),
+                (DBMS.MONETDB, (None,), "SELECT a FROM t", "c", "SELECT a FROM t"),
+                (DBMS.CACHE, (None,), "SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY b) x", "a", "SELECT TOP 1 a FROM (SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY b) x) WHERE %VID>2"),
+                (DBMS.CACHE, (None,), "SELECT UPPER(a) FROM t", "UPPER(a)", "SELECT TOP 1 sqlmap_c0 FROM (SELECT UPPER(a) AS sqlmap_c0 FROM t) WHERE %VID>2"),
+                (DBMS.ORACLE, (None,), "SELECT a||b FROM t", None, "SELECT sqlmap_c0 FROM (SELECT a||b AS sqlmap_c0,ROWNUM AS CAP FROM t) WHERE CAP=3"),
+            ):
+                set_dbms(dbms)
+                for version in versions:
+                    kb.dbmsVersion = [version] if version else saved
+                    self.assertEqual(agent.limitQuery(2, query, field), expected)
+        finally:
+            kb.dbmsVersion = saved
+
+    def test_access_field(self):
+        set_dbms(DBMS.ACCESS)
+        for field, uniqueField, expected in (("a", "a", "a"), ("c", "c", "a,b"), ("a", None, "a,b")):
+            self.assertTrue(agent.limitQuery(2, "SELECT a,b FROM t", field, uniqueField).startswith("SELECT TOP 1 %s FROM (SELECT a,b," % expected))
+        self.assertIn("5 AS qo0", agent.limitQuery(2, "SELECT a FROM t ORDER BY 5"))
+
 
 class TestLimitConditionUserLimit(DbmsStateMixin, unittest.TestCase):
     """A user LIMIT in --sql-query must be parsed AND stripped for the 'append LIMIT/OFFSET'
     DBMSes, else limitQuery appends a 2nd LIMIT and blind/error read bogus offsets."""
 
-    APPEND_DBMSES = (DBMS.MYSQL, DBMS.PGSQL, DBMS.SQLITE, DBMS.H2, DBMS.CLICKHOUSE, DBMS.CRATEDB, DBMS.SPANNER, DBMS.HANA)
+    APPEND_DBMSES = (DBMS.MYSQL, DBMS.PGSQL, DBMS.SQLITE, DBMS.H2, DBMS.CLICKHOUSE, DBMS.CRATEDB, DBMS.SPANNER, DBMS.HANA, DBMS.CACHE)
 
     def test_user_limit_stripped_and_parsed(self):
         for dbms in self.APPEND_DBMSES:
@@ -479,6 +683,29 @@ class TestLimitConditionUserLimit(DbmsStateMixin, unittest.TestCase):
             self.assertTrue(limitCond, msg=dbms)
             self.assertEqual((startLimit, stopLimit), (0, 3), msg=dbms)
             self.assertIsNone(re.search(r"(?i)\bLIMIT\b", expression), msg="%s not stripped: %s" % (dbms, expression))
+
+    def test_cache_ordering(self):
+        # InterSystems IRIS allows ORDER BY inside of a subquery only along with TOP (i.e. not along with LIMIT)
+        set_dbms(DBMS.CACHE)
+        self.assertEqual(agent.limitCondition("SELECT a FROM t ORDER BY b LIMIT 1 OFFSET 2"), ("SELECT a FROM t ORDER BY b", True, None, 2, 3))
+        for query, field, expected in (
+            ("SELECT id,name FROM t ORDER BY id", "name", "SELECT TOP 1 name FROM (SELECT TOP ALL id,name FROM t ORDER BY id) WHERE %VID>4"),
+            ("SELECT id,name FROM t ORDER BY id DESC", None, "SELECT TOP 1 id,name FROM (SELECT TOP ALL id,name FROM t ORDER BY id DESC) WHERE %VID>4"),
+            ("SELECT id,UPPER(name) FROM t", None, "SELECT TOP 1 id,sqlmap_c1 FROM (SELECT id,UPPER(name) AS sqlmap_c1 FROM t) WHERE %VID>4"),
+            ("SELECT DISTINCT(name) FROM t ORDER BY name", "name", "SELECT TOP 1 name FROM (SELECT DISTINCT TOP ALL(name) FROM t ORDER BY name) WHERE %VID>4"),
+            ("SELECT TOP 9 name FROM t ORDER BY id", "name", "SELECT TOP 1 name FROM (SELECT TOP 9 name FROM t ORDER BY id) WHERE %VID>4"),
+        ):
+            self.assertEqual(agent.limitQuery(4, query, field), expected)
+
+    def test_dump_range(self):
+        set_dbms(DBMS.MYSQL)
+        saved = conf.limitStart, conf.limitStop
+        try:
+            for start, stop, expected in ((3, 5, (2, 5)), (5, 3, (2, 5)), (4, 4, (3, 4)), (3, None, (2, None)), (None, 3, (0, 3))):
+                conf.limitStart, conf.limitStop = start, stop
+                self.assertEqual(agent.limitCondition("SELECT name FROM t", dump=True)[3:], expected)
+        finally:
+            conf.limitStart, conf.limitStop = saved
 
 
 class TestWhereQuery(DbmsStateMixin, unittest.TestCase):
@@ -506,6 +733,15 @@ class TestWhereQuery(DbmsStateMixin, unittest.TestCase):
         out = agent.whereQuery("SELECT a FROM t")
         self.assertIn("WHERE id>10", out, msg=out)
 
+    def test_leading_keyword_is_dropped(self):
+        from lib.core.option import _cleanupOptions
+
+        set_dbms(DBMS.MYSQL)
+        conf.dumpWhere = " where id>10"
+        conf.tbl = None
+        _cleanupOptions()
+        self.assertEqual(agent.whereQuery("SELECT a FROM t"), "SELECT a FROM t WHERE id>10")
+
     def test_existing_where_gets_anded(self):
         set_dbms(DBMS.MYSQL)
         conf.dumpWhere = "id>10"
@@ -513,10 +749,39 @@ class TestWhereQuery(DbmsStateMixin, unittest.TestCase):
         out = agent.whereQuery("SELECT a FROM t WHERE b=1")
         self.assertIn("AND id>10", out, msg=out)
 
+    def test_backslashes(self):
+        conf.dumpWhere = "path LIKE 'C:\\Users\\1%'"
+        conf.tbl = "t"
+        set_dbms(DBMS.MSSQL)
+        self.assertEqual(agent.whereQuery("SELECT MIN(a) FROM (SELECT a FROM t)"), "SELECT MIN(a) FROM (SELECT a FROM t WHERE %s)" % conf.dumpWhere)
+        set_dbms(DBMS.ORACLE)
+        self.assertIn("FROM t qq WHERE %s ORDER BY ROWNUM)" % conf.dumpWhere, agent.whereQuery("SELECT a FROM (SELECT qq.*,ROWNUM AS CAP FROM t qq ORDER BY ROWNUM) WHERE CAP=1"))
+        set_dbms(DBMS.MONETDB)
+        self.assertIn("SELECT a||'\\d' AS z", agent.limitQuery(0, "SELECT a||'\\d' FROM t", "a"))
+
+    def test_column_named_as_table(self):
+        conf.dumpWhere = "id>1"
+        for tbl, query, expected in (
+            ("email", "SELECT MIN(email) FROM email WHERE email>' '", "SELECT MIN(email) FROM email WHERE email>' ' AND id>1"),
+            ("name", "SELECT COUNT(DISTINCT(username)) FROM db.name", "SELECT COUNT(DISTINCT(username)) FROM db.name WHERE id>1"),
+            ("\"a\"", "SELECT \"a\" FROM (SELECT ROW_NUMBER() OVER (ORDER BY \"a\") AS CAP,\"x y\".\"a\".* FROM \"x y\".\"a\") AS qq WHERE CAP=1", "SELECT \"a\" FROM (SELECT ROW_NUMBER() OVER (ORDER BY \"a\") AS CAP,\"x y\".\"a\".* FROM \"x y\".\"a\" WHERE id>1) AS qq WHERE CAP=1"),
+        ):
+            conf.tbl = tbl
+            self.assertEqual(agent.whereQuery(query), expected)
+
     def test_order_by_suffix_preserved(self):
         set_dbms(DBMS.MYSQL)
         conf.dumpWhere = "id>10"
         conf.tbl = None
+        conf.dumpWhere = "id>1 ORDER BY id"
+        for paging in ("", " LIMIT 1,1", " OFFSET 1 LIMIT 1", " LIMIT 1 OFFSET 1", " OFFSET 1 ROWS FETCH FIRST 1 ROWS ONLY", " ROWS 2 TO 2"):
+            self.assertEqual(agent.whereQuery("SELECT a FROM t ORDER BY a%s" % paging), "SELECT a FROM t WHERE id>1 ORDER BY id%s" % paging)
+        conf.dumpWhere = "id=1 OR name=' LIMIT ' LIMIT 5"
+        self.assertEqual(agent.whereQuery("SELECT a FROM t"), "SELECT a FROM t WHERE (id=1 OR name=' LIMIT ') LIMIT 5")
+        conf.dumpWhere = "id>1"
+        self.assertEqual(agent.whereQuery("SELECT SKIP 1 LIMIT 1 a FROM t ORDER BY a"), "SELECT SKIP 1 LIMIT 1 a FROM t WHERE id>1 ORDER BY a")
+        conf.dumpWhere = "id>10"
+
         out = agent.whereQuery("SELECT a FROM t ORDER BY a")
         # the genuine trailing ORDER BY is kept after the spliced WHERE
         self.assertIn("WHERE id>10", out, msg=out)
@@ -565,6 +830,20 @@ class TestCleanupPayloadOrigValue(DbmsStateMixin, unittest.TestCase):
     def test_origvalue_identifier_raw_for_group_order_by(self):
         self.assertEqual(agent.cleanupPayload("[ORIGVALUE]", origValue="p.name", clause=[2, 3]), "p.name")
         self.assertIn("'p.name'", agent.cleanupPayload("[ORIGVALUE]", origValue="p.name", clause=[1, 2, 3]))
+
+    def test_random_numbers_are_different(self):
+        # Note: otherwise, each condition could be TRUE (e.g. [RANDNUM]=(... ELSE (SELECT [RANDNUM1] UNION SELECT [RANDNUM2]) END) on SQLite)
+        from lib.core import agent as module
+
+        numbers = iter((2458, 2458, 2459, 2458, 2460))
+        saved, module.randomInt = (module.randomInt, conf.string), lambda *args: next(numbers)
+        conf.string = "9"
+        try:
+            values = agent.cleanupPayload("[RANDNUM] [RANDNUM1] [RANDNUM]").split()
+            self.assertEqual(values[0], values[2])
+            self.assertEqual(set(values), set(("2458", "2460")))
+        finally:
+            module.randomInt, conf.string = saved
 
     def test_random_values_avoid_string_marker(self):
         # a reflected [RANDNUM] (e.g. quoted back in a DBMS error message) containing the --string
@@ -619,6 +898,13 @@ class TestGetFieldsShapes(DbmsStateMixin, unittest.TestCase):
         res = agent.getFields("SELECT DISTINCT(name) FROM t")
         self.assertEqual(res[6], "name")
 
+    def test_distinct_hsqldb(self):
+        # HSQLDB blind queries use SELECT [LIMIT n m] DISTINCT(col); the field must be the
+        # column (not the whole query), otherwise casting wraps an invalid CAST(SELECT ...).
+        set_dbms(DBMS.HSQLDB)
+        res = agent.getFields("SELECT LIMIT 0 1 DISTINCT(user) FROM INFORMATION_SCHEMA.SYSTEM_USERS ORDER BY user")
+        self.assertEqual(res[6], "user")
+
     def test_function_is_single_element(self):
         set_dbms(DBMS.MYSQL)
         res = agent.getFields("SELECT COUNT(*) FROM t")
@@ -638,11 +924,27 @@ class TestPrefixSuffixArgs(DbmsStateMixin, unittest.TestCase):
         self.assertIn("')", out, msg=out)
         self.assertTrue(out.endswith("1=1"), msg=out)
 
+    def test_pre_where_prefix(self):
+        # random string has to stay a string (Note: DBMS is either not known during the detection or its strings are not being escaped)
+        prefix = "'||(SELECT '[RANDSTR]' WHERE 1=1"
+        try:
+            for dbms in (None, "SAP HANA"):
+                reset_dbms()
+                if dbms:
+                    set_dbms(dbms)
+                self.assertTrue(re.search(r"\A'\|\|\(SELECT '\w+' WHERE 1=1 AND 2=2\Z", agent.prefixQuery("AND 2=2", prefix=prefix)), dbms)
+        finally:
+            reset_dbms()
+
     def test_prefix_group_by_clause_uses_prefix_verbatim(self):
         set_dbms(DBMS.MYSQL)
         # clause == [2] (GROUP BY / ORDER BY) => no trailing space added
         out = agent.prefixQuery("1=1", prefix="X", clause=[2])
         self.assertEqual(out, "X1=1")
+
+        # used technique can be of a different kind (e.g. id=surname UNION ALL SELECT...) than the one setting the clause
+        out = agent.prefixQuery("UNION ALL SELECT 1", prefix="", clause=[2])
+        self.assertEqual(out, " UNION ALL SELECT 1")
 
     def test_suffix_appends_comment(self):
         set_dbms(DBMS.MYSQL)
@@ -654,6 +956,14 @@ class TestPrefixSuffixArgs(DbmsStateMixin, unittest.TestCase):
         set_dbms(DBMS.MYSQL)
         out = agent.suffixQuery("1=1", suffix="')")
         self.assertIn("')", out, msg=out)
+
+    def test_suffix_maxdb_balanced_quotes(self):
+        # "Invalid end of SQL statement" because of the (application's) trailing quote being left inside of the comment
+        set_dbms(DBMS.MAXDB)
+        self.assertTrue(agent.suffixQuery("' UNION ALL SELECT NULL FROM DUAL", comment="-- abcd").endswith("-- abcd'"))
+        self.assertTrue(agent.suffixQuery(" UNION ALL SELECT 'a' FROM DUAL", comment="-- abcd").endswith("-- abcd"))
+        set_dbms(DBMS.ORACLE)
+        self.assertTrue(agent.suffixQuery("' UNION ALL SELECT NULL FROM DUAL", comment="-- abcd").endswith("-- abcd"))
 
 
 class TestNullAndCastFieldNoCast(DbmsStateMixin, unittest.TestCase):
@@ -669,6 +979,47 @@ class TestNullAndCastFieldNoCast(DbmsStateMixin, unittest.TestCase):
         set_dbms(DBMS.MYSQL)
         conf.noCast = True
         self.assertEqual(agent.nullAndCastField("colname"), "colname")
+
+    def test_mssql_hex_not_trimmed(self):
+        saved = kb.dbmsVersion
+        set_dbms(DBMS.MSSQL)
+        try:
+            for version, expected in ((["2005"], "fn_varbintohexstr(CAST(img AS VARBINARY(8000)))"), (["2022"], "CONVERT(NVARCHAR(MAX),CAST(img AS VARBINARY(MAX)),1)"), (["Unknown"], "VARBINARY(8000)")):
+                kb.dbmsVersion = version
+                self.assertIn(expected, agent.hexConvertField("img"))
+        finally:
+            kb.dbmsVersion = saved
+
+    def test_sqlite_binary_field_null(self):
+        # HEX(NULL) is an empty string in SQLite, hence NULL would be shown as a blank value
+        saved = conf.get("binaryFields"), conf.get("direct")
+        set_dbms(DBMS.SQLITE)
+        try:
+            conf.binaryFields, conf.direct, conf.noCast = ["photo"], None, False
+            connection = sqlite3.connect(":memory:")
+            for value, expected in (("NULL", " "), ("X''", ""), ("X'00FF'", "00FF")):
+                query = "SELECT %s FROM (SELECT %s AS photo)" % (agent.nullAndCastField("photo"), value)
+                self.assertEqual(connection.execute(query).fetchone()[0], expected)
+            connection.close()
+            self.assertEqual(agent.hexConvertField("name"), "HEX(name)")
+            conf.noCast = True      # Note: NULL would result with a loss of the whole row
+            self.assertEqual(agent.hexConvertField("photo"), "HEX(photo)")
+        finally:
+            conf.binaryFields, conf.direct = saved
+
+    def test_binary_field_with_hex_switch(self):
+        # value is being decoded once in case of --hex, thus raw bytes have to be sent as hexadecimal text
+        hexConvert, binaryFields, binaryField = conf.get("hexConvert"), conf.get("binaryFields"), kb.get("binaryField")
+        set_dbms(DBMS.MYSQL)
+        conf.noCast = False
+        try:
+            conf.hexConvert, conf.binaryFields = False, ["img"]
+            self.assertEqual(agent.nullAndCastField("img"), "IFNULL(HEX(img),' ')")
+            conf.hexConvert = True
+            self.assertEqual(agent.nullAndCastField("img"), "HEX(IFNULL(HEX(img),' '))")
+            self.assertEqual(agent.nullAndCastField("id").count("HEX("), 1)
+        finally:
+            conf.hexConvert, conf.binaryFields, kb.binaryField = hexConvert, binaryFields, binaryField
 
     def test_cast_present_when_nocast_off(self):
         set_dbms(DBMS.MYSQL)
@@ -756,6 +1107,16 @@ class TestAgentPure(unittest.TestCase):
         self.assertIsNone(fieldsSelectFrom)
         self.assertEqual(result[6], "1")
 
+    def test_query_output_length(self):
+        for dbms, query, expected in (
+            (DBMS.MYSQL, "SELECT TOP 1 a FROM t", "CHAR_LENGTH((SELECT TOP 1 a FROM t))"),
+            (DBMS.MYSQL, "SELECT MAX(a) FROM t", "CHAR_LENGTH((SELECT MAX(a) FROM t))"),
+            (DBMS.MYSQL, "SELECT a FROM t", "SELECT CHAR_LENGTH(a) FROM t"),
+            (DBMS.ACCESS, "SELECT TOP 1 a FROM t", "SELECT TOP 1 LEN(RTRIM(CVAR(a))) FROM t"),
+        ):
+            set_dbms(dbms)
+            self.assertEqual(agent.forgeQueryOutputLength(query), expected)
+
 
 class TestAgentWhereQuery(unittest.TestCase):
     @classmethod
@@ -801,6 +1162,99 @@ class TestAgentWhereQuery(unittest.TestCase):
             self.agent.whereQuery("SELECT a FROM t ORDER BY a"),
             "SELECT a FROM t WHERE id>0 ORDER BY a",
         )
+
+    def test_or_condition_not_mixed_with_and(self):
+        set_dbms(DBMS.MYSQL)
+        conf.dumpWhere = "id=1 OR id=2"
+        self.assertEqual(self.agent.whereQuery("SELECT MIN(id) FROM t WHERE id>'3'"), "SELECT MIN(id) FROM t WHERE id>'3' AND (id=1 OR id=2)")
+        conf.dumpWhere = "name='a OR ORDER BY b' OR id=2 ORDER BY id"
+        self.assertEqual(self.agent.whereQuery("SELECT a FROM t"), "SELECT a FROM t WHERE (name='a OR ORDER BY b' OR id=2) ORDER BY id")
+
+    def test_backslash_kept_verbatim(self):
+        conf.dumpWhere = "path='C:\\temp\\dir'"
+        set_dbms(DBMS.MYSQL)
+        conf.tbl = "users"
+        self.assertEqual(self.agent.whereQuery("SELECT COUNT(*) FROM (SELECT * FROM users)x"), "SELECT COUNT(*) FROM (SELECT * FROM users WHERE path='C:\\temp\\dir')x")
+        set_dbms(DBMS.ORACLE)
+        self.assertIn("FROM t qq WHERE path='C:\\temp\\dir' ORDER BY ROWNUM) WHERE CAP=1", self.agent.whereQuery("SELECT a FROM (SELECT qq.*,ROWNUM CAP FROM t qq ORDER BY ROWNUM) WHERE CAP=1"))
+
+
+class TestMixedCollations(unittest.TestCase):
+    def test_mssql_dump(self):
+        # "Cannot resolve collation conflict between ... in add operator"
+        saved = kb.dumpTable, kb.nchar
+        try:
+            set_dbms("Microsoft SQL Server")
+            kb.nchar = True
+            for table, count in (("app.dbo.users", 2), (None, 0)):
+                kb.dumpTable = table
+                self.assertEqual(agent.nullCastConcatFields("name,[a b]").count("AS NVARCHAR(MAX)) COLLATE DATABASE_DEFAULT,"), count)
+        finally:
+            kb.dumpTable, kb.nchar = saved
+
+
+class TestFieldInsideOfKeyword(unittest.TestCase):
+    def test_short_names(self):
+        # (e.g.) column A used to turn the "SELECT MAX(A)" into "SELECT MCHR(A)X(A)"
+        self.assertEqual(agent.replaceField("SELECT MAX(A) FROM t WHERE A=1", "A", "CHR(A)"), "SELECT MAX(CHR(A)) FROM t WHERE A=1")
+        self.assertEqual(agent.replaceField('SELECT "C",E FROM t', '"C",E', "x"), "SELECT x FROM t")
+        self.assertEqual(agent.replaceField("SELECT a\\1 FROM t", "a", r"\1"), r"SELECT \1\1 FROM t")
+        set_dbms("Oracle")
+        self.assertTrue(agent.concatQuery("SELECT E FROM t").startswith("'%s'||NVL(CAST(E AS " % kb.chars.start))
+
+
+class TestMaxDBQueries(unittest.TestCase):
+    def test_generic_concatenation(self):
+        # CONCAT() accepts only two arguments
+        set_dbms("SAP MaxDB")
+        for query in ("a,b", "SELECT a,b"):
+            self.assertIn("CONCAT(CONCAT(CONCAT(CONCAT('%s',VALUE(CHR(a),' ')),'%s'),VALUE(CHR(b),' ')),'%s')" % (kb.chars.start, kb.chars.delimiter, kb.chars.stop), agent.concatQuery(query))
+
+    def test_dummy_table(self):
+        # table VERSIONS was used by queries, while the DUAL is being used for forging (i.e. "... FROM VERSIONS)")
+        set_dbms("SAP MaxDB")
+        self.assertEqual(agent.forgeCaseStatement("1=1").count(" FROM "), 1)
+        self.assertTrue(agent.forgeCaseStatement("1=1").endswith(" FROM DUAL"))
+
+    def test_output_length(self):
+        # LENGTH(id) of a number is a length of its internal representation, while (e.g.) CHR((SELECT ...)) is not allowed
+        set_dbms("SAP MaxDB")
+        self.assertIn("LENGTH(CHR(id))", agent.forgeQueryOutputLength("SELECT id FROM users"))
+        self.assertIn("LENGTH((SELECT MAX(id) FROM users))", agent.forgeQueryOutputLength("SELECT MAX(id) FROM users"))
+
+    def test_no_cast(self):
+        # there is no implicit casting (e.g. "SUBSTR((SELECT COUNT(*) FROM t),1,1)>'1'")
+        set_dbms("SAP MaxDB")
+        saved = conf.noCast
+        try:
+            conf.noCast = True
+            self.assertEqual(agent.nullAndCastField("COUNT(*)"), "VALUE(CHR(COUNT(*)),' ')")
+            set_dbms("MySQL")
+            self.assertEqual(agent.nullAndCastField("COUNT(*)"), "COUNT(*)")
+        finally:
+            conf.noCast = saved
+
+    def test_current_schema(self):
+        # value inside of the concatenation is padded with spaces up to the width of the type
+        for query in (queries["SAP MaxDB"].current_db.query, queries["SAP MaxDB"].current_user.query):
+            self.assertIn("RTRIM(", query)
+
+    def test_hex(self):
+        # leading dot is used for recognizing the encoding, while NULL is different than an empty string
+        set_dbms("SAP MaxDB")
+        saved = conf.hexConvert
+        try:
+            conf.hexConvert = True
+            self.assertEqual(agent.nullAndCastField("name"), "VALUE(HEX(CONCAT('.',CHR(name))),'20')")
+        finally:
+            conf.hexConvert = saved
+
+
+class TestMssqlOutputLength(unittest.TestCase):
+    def test_non_character_types(self):
+        # "Conversion failed when converting the varchar value '.' to data type int"
+        set_dbms("Microsoft SQL Server")
+        self.assertIn("LEN(ISNULL(CAST(id AS NVARCHAR(MAX)),", agent.forgeQueryOutputLength("SELECT id FROM users"))
 
 
 if __name__ == "__main__":

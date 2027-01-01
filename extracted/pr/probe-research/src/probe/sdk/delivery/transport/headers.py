@@ -218,9 +218,8 @@ class RequestHeadersMixin:
                     )
                 self._refuse_other_machine_key()
                 refusal = errors.AuthError(
-                    "no API token configured: no Probe login here and no PROBE_TOKEN or PROBE_SERVICE_TOKEN "
-                    f"in the environment. On your machine, {session_marker.SIGN_IN_HINT}. A job on another "
-                    "machine (a cluster, a pod, a queue) needs PROBE_TOKEN passed into its environment: the "
+                    f"Probe is not signed in on this computer: {session_marker.SIGN_IN_HINT}.\n"
+                    "Only for a job on another machine (a cluster, a pod, a queue), pass PROBE_TOKEN instead: the "
                     "run's own token from `probe exec --job-token` or `probe run token <run>` (it joins that "
                     "run), or, for a job that opens runs of its own, an SDK key from `probe token create "
                     "--name <job> --project <slug> --ttl <job length + margin>`. PROBE_SERVICE_TOKEN (a team "
@@ -247,8 +246,8 @@ class RequestHeadersMixin:
             _told_other_machine.add(other.key_fingerprint)
             safe_warn.warn(other.describe_sign_in_here())
         error = errors.AuthError(
-            "this computer is not signed in: the Probe key saved here belongs to another computer. Sign in on this "
-            "computer: run `probe login` (on a computer with no browser it prints a link to open anywhere)."
+            "this computer is not signed in: the Probe key saved here belongs to another computer. "
+            f"To sign in here, {session_marker.SIGN_IN_HINT}."
         )
         error.other_machine_key = other
         raise error

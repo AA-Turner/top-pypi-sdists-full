@@ -1,10 +1,12 @@
 from collections.abc import Callable
+from typing import Any
 
-from xsdata.codegen.mixins import ContainerInterface, RelativeHandlerInterface
+from xsdata.codegen.mixins import RelativeHandlerInterface
 from xsdata.codegen.models import Attr, AttrType, Class
 from xsdata.codegen.utils import ClassUtils
 from xsdata.logger import logger
 from xsdata.models.enums import DataType, Tag
+from xsdata.models.mixins import FACETS
 from xsdata.utils import collections
 
 
@@ -13,17 +15,9 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
 
     Args:
         container: The container instance
-
-    Attributes:
-        dependencies: Class qname dependencies mapping
     """
 
-    __slots__ = "dependencies"
-
-    def __init__(self, container: ContainerInterface):
-        """Initialize the class."""
-        super().__init__(container)
-        self.dependencies: dict = {}
+    __slots__ = ()
 
     def process(self, target: Class) -> None:
         """Process the given class attrs and their types.
@@ -33,6 +27,7 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
         Args:
             target: The target class instance
         """
+        self.add_default_text(target)
         for attr in target.attrs.copy():
             self.process_types(target, attr)
             self.cascade_properties(target, attr)
@@ -44,13 +39,111 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             target: The target class instance
             attr: The attr instance
         """
-        if self.container.config.output.ignore_patterns:
-            attr.restrictions.pattern = None
+        if self.container.config.output.ignore_restrictions:
+            self.set_facets(attr, {})
+            for tp in attr.types:
+                tp.facets = ()
 
-        for attr_type in attr.types.copy():
-            self.process_type(target, attr, attr_type)
+        if len(attr.types) > 1 or any(tp.facets for tp in attr.types):
+            self.process_union_types(target, attr)
+        else:
+            for attr_type in attr.types.copy():
+                # Booleans are always written as true or false, keep their type
+                words = (attr.restrictions.pattern or "").strip("()").split("|")
+                is_boolean = attr_type.datatype is DataType.BOOLEAN
+                if is_boolean and set(words) == {"true", "false"}:
+                    attr.restrictions.pattern = None
+
+                self.process_type(target, attr, attr_type)
 
         attr.types = ClassUtils.filter_types(attr.types)
+
+    def process_union_types(self, target: Class, attr: Attr) -> None:
+        """Process every member of a union on its own and merge their facets.
+
+        Args:
+            target: The target class instance
+            attr: The attr instance
+        """
+        own = self.get_facets(attr)
+        has_pattern = "pattern" in own or any(
+            "pattern" in dict(tp.facets) for tp in attr.types
+        )
+        members = []
+        for attr_type in attr.types.copy():
+            self.set_facets(attr, {**dict(attr_type.facets), **own})
+            self.process_type(target, attr, attr_type)
+            facets = self.get_facets(attr)
+            attr_type.facets = ()
+
+            # The value can change when it's written again, 005 becomes 5, and
+            # not match the pattern
+            has_pattern = has_pattern or "pattern" in facets
+            if attr_type.native and has_pattern:
+                self.reset_attribute_type(attr_type)
+
+            # Classes and enumerations validate their own values
+            if not attr_type.reference:
+                members.append(facets)
+
+        if members:
+            self.set_facets(attr, self.merge_facets(members))
+
+    @classmethod
+    def merge_facets(cls, members: list[dict[str, Any]]) -> dict[str, Any]:
+        """Merge the facets of the members of a union.
+
+        A value only has to be valid for one member, so a facet is dropped
+        if a member doesn't have it. The patterns are joined, the lengths get
+        the widest range and the other facets are kept if they are all the same.
+
+        Args:
+            members: The facets of every member
+
+        Returns:
+            The facets that apply to all the members.
+        """
+        result = {}
+        for key in set(members[0]).intersection(*members):
+            values = collections.unique_sequence(facets[key] for facets in members)
+            if len(values) == 1:
+                result[key] = values[0]
+            elif key == "pattern":
+                result[key] = "|".join(values)
+            elif key == "min_length":
+                result[key] = min(values)
+            elif key == "max_length":
+                result[key] = max(values)
+
+        return result
+
+    @classmethod
+    def get_facets(cls, attr: Attr) -> dict[str, Any]:
+        """Return the facets of the attr that have a value."""
+        facets = {key: getattr(attr.restrictions, key) for key in (*FACETS, "pattern")}
+        return {key: value for key, value in facets.items() if value is not None}
+
+    @classmethod
+    def set_facets(cls, attr: Attr, facets: dict[str, Any]) -> None:
+        """Replace all the facets of the attr."""
+        for key in (*FACETS, "pattern"):
+            setattr(attr.restrictions, key, facets.get(key))
+
+    def add_default_text(self, target: Class) -> None:
+        """Override the inherited text attr, if the class has a default value.
+
+        Args:
+            target: The target class instance
+        """
+        if target.default is None or any(x.xml_type is None for x in target.attrs):
+            return
+
+        for attr in self.base_attrs(target):
+            if attr.xml_type is None:
+                clone = attr.clone()
+                clone.default = None
+                target.attrs.insert(0, clone)
+                return
 
     @classmethod
     def cascade_properties(cls, target: Class, attr: Attr):
@@ -121,10 +214,11 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
 
         Avoid conflicts by selecting any matching type by qname and preferably:
             1. Match the attr type reference, if it's already set
-            2. Match element again complexType with no self reference
-            3. Match the candidate object tag
-            4. Match non element and complexType
-            5. Anything
+            2. Match the candidate object tag, if it's a declaration reference
+            3. Match element against complex or simple type with no self reference
+            4. Match the candidate object tag
+            5. Match non element and complexType
+            6. Anything
 
         Args:
             target: The target class instance
@@ -142,13 +236,15 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             conditions = (
                 lambda obj: (
                     tag == Tag.ELEMENT
-                    and obj.tag == Tag.COMPLEX_TYPE
+                    and obj.tag in (Tag.COMPLEX_TYPE, Tag.SIMPLE_TYPE)
                     and obj is not target
                 ),
                 lambda obj: obj.tag == tag,
                 lambda obj: not obj.is_complex_type,
                 lambda x: True,
             )
+            if attr_type.declaration:
+                conditions = (lambda obj: obj.tag == tag, *conditions)
 
         for condition in conditions:
             result = self.container.find(attr_type.qname, condition=condition)
@@ -173,7 +269,7 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             attr_type.reference = target.ref
             return
 
-        inner = self.container.find_inner(target, attr_type.qname)
+        inner = self.container.find_inner(target, attr_type)
 
         # If the inner class behaves as a simple type flatten it.
         if (
@@ -203,6 +299,7 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             attr_type: The attr type instance
         """
         source = self.find_dependency(target, attr_type, attr.tag)
+        self.detect_lazy_namespace(source, target, attr)
         if not source:
             logger.warning("Reset absent type: %s", attr_type.name)
             self.reset_attribute_type(attr_type)
@@ -212,7 +309,9 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             attr.restrictions.format = collections.first(
                 x.restrictions.format for x in source.attrs if x.restrictions.format
             )
-            attr_type.reference = id(source)
+            if source.tokens:
+                attr.restrictions.tokens = True
+            attr_type.reference = source.ref
         elif not source.is_complex_type:
             self.copy_attribute_properties(source, target, attr, attr_type)
         elif source.is_element and source.abstract:
@@ -223,8 +322,7 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             if source.nillable:
                 attr.restrictions.nillable = True
 
-            attr_type.reference = id(source)
-            self.detect_lazy_namespace(source, target, attr)
+            attr_type.reference = source.ref
 
     @classmethod
     def copy_attribute_properties(
@@ -271,7 +369,7 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
         restrictions.min_occurs = attr.restrictions.min_occurs
         restrictions.max_occurs = attr.restrictions.max_occurs
 
-        if source.nillable:
+        if attr.is_nillable or source.nillable:
             restrictions.nillable = True
 
         attr.restrictions = restrictions
@@ -301,6 +399,8 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
         Sets:
             - The format restriction, e.g. hexBinary, base64Binary
             - The tokens flag for xs:NMTOKENS and xs:IDREFS
+            - The id flag for xs:ID
+            - The idref flag for xs:IDREF and xs:IDREFS
 
         Args:
             attr: The attr to update
@@ -311,8 +411,13 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
         if datatype in (DataType.NMTOKENS, DataType.IDREFS):
             attr.restrictions.tokens = True
 
+        if datatype is DataType.ID:
+            attr.restrictions.id = True
+        elif datatype in (DataType.IDREF, DataType.IDREFS):
+            attr.restrictions.idref = True
+
     @classmethod
-    def detect_lazy_namespace(cls, source: Class, target: Class, attr: Attr):
+    def detect_lazy_namespace(cls, source: Class | None, target: Class, attr: Attr):
         """Set the attr namespace if the current is marked as lazy.
 
         Cases:
@@ -321,19 +426,20 @@ class ProcessAttributeTypes(RelativeHandlerInterface):
             mapping to class objects.
 
         Args:
-            source: The source class instance
+            source: The source class instance or None if it's absent
             target: The target class instance
             attr: The target class attr instance
         """
-        if attr.namespace == "##lazy":
+        if attr.namespace != "##lazy":
+            return
+
+        if source and source.namespace:
             logger.warning(
                 "Overriding field type namespace %s:%s (%s)",
                 target.name,
                 attr.name,
                 source.namespace,
             )
-
-            if not source.namespace:
-                attr.namespace = "" if target.namespace else None
-            else:
-                attr.namespace = source.namespace
+            attr.namespace = source.namespace
+        else:
+            attr.namespace = "" if target.namespace else None

@@ -34,5 +34,5 @@ class ActionKind(StrEnum):
     MESSAGE_AGENT = "message_agent"
     WRITE_NOTE = "write_note"
     SUBMIT_JOB = "submit_job"
-    RELEASE_NODE = "release_node"
+    RELEASE_MACHINE = "release_machine"
     RESUME_SESSION = "resume_session"

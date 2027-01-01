@@ -1,9 +1,12 @@
 import sys
 import os
+import inspect
+import linecache
 
 from ursina import application
 from ursina.scene import instance as scene
 from ursina.sequence import Sequence, Func, Wait
+from ursina.shaders.text_with_shadows_shader import text_with_shadows_shader
 
 
 class Empty():
@@ -136,18 +139,14 @@ def import_all_classes(path=application.asset_folder, debug=False):
     return imported_successfully
 
 
-def print_on_screen(text, position=(0,0), origin=(-.5,.5), scale=1, duration=1, color=(1,1,1,1)):
+def print_on_screen(text, position=(0,0), origin=(-.5,.5), scale=1, duration=1, color=(1,1,1,1), shader=text_with_shadows_shader):
     from ursina.text import Text
     from ursina import destroy
-    text_entity = Text(text=text, position=position, origin=origin, scale=scale, color=color)
-    destroy(text_entity, delay=duration)
+    text_entity = Text(text=text, position=position, origin=origin, scale=scale, color=color, shader=shader)
+    text_entity.animations.append(destroy(text_entity, delay=duration, ignore_paused=True))
+    return text_entity
 
 
-import traceback
-from inspect import getframeinfo, stack
-import ast
-import textwrap
-import inspect
 
 def _test(result):
     if callable(result):
@@ -216,7 +215,41 @@ def _test(result):
         return False
 
 
+def find_entity_creation(self):
+    entity_init_codes = set()
 
+    for cls in type(self).__mro__:
+        init = cls.__dict__.get('__init__')
+        code = getattr(init, '__code__', None)
+
+        if code:
+            entity_init_codes.add(code)
+
+    # Skip PostInitCaller.__call__
+    entity_init_codes.add(PostInitCaller.__call__.__code__)
+
+    frame = inspect.currentframe().f_back
+
+    try:
+        while frame:
+            if frame.f_code in entity_init_codes:
+                frame = frame.f_back
+                continue
+
+            filename = frame.f_code.co_filename
+            lineno = frame.f_lineno
+
+            return {
+                'filename': filename,
+                'lineno': lineno,
+                'code': linecache.getline(filename, lineno).strip(),
+                'function': frame.f_code.co_name,
+            }
+
+        return None
+
+    finally:
+        del frame
 
 # define a new metaclass which overrides the "__call__" function
 class PostInitCaller(type):

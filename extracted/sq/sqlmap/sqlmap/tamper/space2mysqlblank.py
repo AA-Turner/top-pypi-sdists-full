@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -9,6 +9,7 @@ import os
 import random
 
 from lib.core.common import singleTimeWarnMessage
+from lib.core.common import splitOriginalValue
 from lib.core.compat import xrange
 from lib.core.enums import DBMS
 from lib.core.enums import PRIORITY
@@ -30,11 +31,17 @@ def tamper(payload, **kwargs):
 
     Notes:
         * Useful to bypass several web application firewalls
+        * Non-breaking space (%A0) is not used because MySQL treats it as a blank only in
+          case of single-byte connection character sets (e.g. latin1)
 
     >>> random.seed(0)
     >>> tamper('SELECT id FROM users')
-    'SELECT%A0id%0CFROM%0Dusers'
+    'SELECT%0Aid%0AFROM%0Dusers'
     """
+
+    prefix, payload = splitOriginalValue(payload)
+    if prefix:
+        return prefix + tamper(payload, **kwargs)
 
     # ASCII table:
     #   TAB     09      horizontal TAB
@@ -42,26 +49,28 @@ def tamper(payload, **kwargs):
     #   FF      0C      new page
     #   CR      0D      carriage return
     #   VT      0B      vertical TAB        (MySQL and Microsoft SQL Server only)
-    #           A0      non-breaking space
-    blanks = ('%09', '%0A', '%0C', '%0D', '%0B', '%A0')
+    blanks = ('%09', '%0A', '%0C', '%0D', '%0B')
     retVal = payload
 
     if payload:
         retVal = ""
-        quote, doublequote, firstspace = False, False, False
+        quote, doublequote, firstspace = False, None, False
 
         for i in xrange(len(payload)):
+            if not (quote or doublequote) and (payload[i] == '#' or payload[i:i + 3] == '-- '):
+                blanks = [_ for _ in blanks if _ not in ("%0A", "%0D")]      # Note: new line would prematurely end the comment
+
             if not firstspace:
                 if payload[i].isspace():
                     firstspace = True
                     retVal += random.choice(blanks)
                     continue
 
-            elif payload[i] == '\'' and (i == 0 or payload[i - 1] != '\\'):
+            elif payload[i] == '\'' and not doublequote and (i == 0 or payload[i - 1] != '\\'):
                 quote = not quote
 
-            elif payload[i] == '"' and (i == 0 or payload[i - 1] != '\\'):
-                doublequote = not doublequote
+            elif payload[i] in (doublequote or "\"`[") and not quote and (i == 0 or payload[i - 1] != '\\'):
+                doublequote = None if doublequote else payload[i].replace('[', ']')
 
             elif payload[i] == " " and not doublequote and not quote:
                 retVal += random.choice(blanks)

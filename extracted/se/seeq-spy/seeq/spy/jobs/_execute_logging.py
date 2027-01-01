@@ -163,6 +163,34 @@ class _NotebookExecutionLogger:
         return f'cell {cell_number} of {self.total_code_cells}'
 
 
+class _KernelReplyWaker:
+    """
+    Makes sure that a cell's execution ends when the kernel says so, even if the cell draws into an Output widget.
+
+    nbclient sends the widget's updates on the socket it is waiting for the kernel's reply on. If the reply has already
+    arrived, the send can clear the socket's ready signal, and nbclient waits forever. Reading EVENTS after each send
+    makes pyzmq check the socket again.
+
+    TODO CRAB-70611: Remove once https://github.com/jupyter/jupyter_client/pull/1145 is released
+
+    Like _NotebookExecutionLogger, this is a mixin for nbconvert's ExecutePreprocessor.
+    """
+
+    def start_new_kernel_client(self, **kwargs: Any) -> Any:
+        import zmq
+
+        client = super().start_new_kernel_client(**kwargs)
+        channel = client.shell_channel
+        send = channel.send
+
+        def send_and_wake(msg: dict) -> None:
+            send(msg)
+            channel.socket.get(zmq.EVENTS)
+
+        channel.send = send_and_wake
+        return client
+
+
 def build_logging_execute_preprocessor(logger: logging.Logger, job_result_path: str, login_cell_count: int,
                                        **kwargs: Any) -> ExecutePreprocessor:
     """
@@ -173,7 +201,8 @@ def build_logging_execute_preprocessor(logger: logging.Logger, job_result_path: 
     import nbconvert
 
     preprocessor_class = type('LoggingExecutePreprocessor',
-                              (_NotebookExecutionLogger, nbconvert.preprocessors.ExecutePreprocessor), {})
+                              (_NotebookExecutionLogger, _KernelReplyWaker,
+                               nbconvert.preprocessors.ExecutePreprocessor), {})
     preprocessor = preprocessor_class(**kwargs)
     preprocessor.initialize_logging(logger, job_result_path, login_cell_count)
     return preprocessor

@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from meridian.lib.state.native_identity import (
+    NativeKey,
+    NativeObservation,
+    NativeObservationBatch,
+    Operation,
+)
+from meridian.lib.state.paths import LaunchPaths
+
+_READ_LIMIT = 64 * 1024
+_RECORD_LIMIT = 8 * 1024
+_JOURNAL_LIMIT = 1024 * 1024
+_JOURNAL_READ_LIMIT = _JOURNAL_LIMIT + _RECORD_LIMIT
+_ENTRY_OPERATIONS: dict[str, Operation] = {"startup": "create", "resume": "resume", "fork": "fork"}
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    v: Literal[2]
+    launch_nonce: str = Field(min_length=1, max_length=256)
+    pid: int = Field(gt=0)
+    source: Literal["startup", "resume", "fork", "clear", "compact"]
+    session_id: str = Field(min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_-]+$")
+    transcript_path: str = Field(min_length=1, max_length=4096, pattern=r"^[^\x00-\x1f]+$")
+    messaging_socket: str | None = None
+    # Older journals carry it and the model forbids extras; nothing reads it.
+    recorded_at: object = None
+
+    @model_validator(mode="after")
+    def _exact_native_transcript(self) -> _Record:
+        path = Path(self.transcript_path)
+        if not path.is_absolute() or path.name != f"{self.session_id}.jsonl":
+            raise ValueError("not an exact native transcript path")
+        return self
+
+    def observation(self, next_cursor: int) -> NativeObservation:
+        path = Path(self.transcript_path)
+        return NativeObservation(
+            key=NativeKey("claude", str(path.parent.resolve()), self.session_id),
+            entry_operation=_ENTRY_OPERATIONS.get(self.source),
+            next_cursor=next_cursor,
+        )
+
+
+def claude_boundary_journal_path(launch: LaunchPaths) -> Path:
+
+    return launch.claude_boundary.resolve()
+
+
+def _parse_record(line: bytes) -> _Record | None:
+    try:
+        return _Record.model_validate(json.loads(line))
+    except (ValueError, ValidationError):
+        return None
+
+
+def _iter_complete_records(
+    raw: bytes,
+    *,
+    cursor: int = 0,
+) -> Iterator[tuple[int, _Record | None]]:
+
+    final_newline = raw.rfind(b"\n")
+    if final_newline < 0:
+        return
+
+    next_cursor = cursor
+    for line in raw[: final_newline + 1].splitlines(keepends=True):
+        next_cursor += len(line)
+        yield next_cursor, _parse_record(line)
+
+
+def read_observations(
+    path: Path,
+    *,
+    nonce: str,
+    pid: int,
+    cursor: int,
+) -> NativeObservationBatch:
+    """Read complete journal lines from *cursor*, filtering foreign ownership facts."""
+
+    try:
+        with path.open("rb") as handle:
+            handle.seek(cursor)
+            raw = handle.read(_READ_LIMIT + 1)
+    except (OSError, ValueError):
+        return NativeObservationBatch(next_cursor=cursor)
+    if not raw:
+        return NativeObservationBatch(next_cursor=cursor)
+
+    observations: list[NativeObservation] = []
+    next_cursor = cursor
+    for next_cursor, record in _iter_complete_records(raw[:_READ_LIMIT], cursor=cursor):
+        if record is None:
+            continue
+        if record.launch_nonce == nonce and record.pid == pid:
+            observations.append(record.observation(next_cursor))
+    return NativeObservationBatch(tuple(observations), next_cursor)
+
+
+def latest_messaging_socket(path: Path, *, pid: int) -> Path | None:
+
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_JOURNAL_READ_LIMIT)
+    except OSError:
+        return None
+
+    latest: Path | None = None
+    for _, record in _iter_complete_records(raw):
+        if record is None or record.pid != pid:
+            continue
+        if record.messaging_socket:
+            latest = Path(record.messaging_socket)
+    return latest

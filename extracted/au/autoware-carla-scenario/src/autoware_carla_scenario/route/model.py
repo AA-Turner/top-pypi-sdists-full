@@ -35,6 +35,7 @@ from functools import cached_property
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
+from ..number_settings import is_finite
 from ..value_text import shown
 from .sight import SIGHT_MAX_M, SIGHT_SIDES
 
@@ -49,6 +50,7 @@ __all__ = [
     "JunctionPathSpec",
     "JunctionSegmentSpec",
     "KERB_OFFSET_KEY",
+    "SEGMENT_ENDS_KEY",
     "KERB_PASS",
     "KERB_SIDE",
     "PASS_SIDES",
@@ -361,7 +363,8 @@ class Range:
 
     def __post_init__(self) -> None:
         for bound in (self.min, self.max):
-            if bound is not None and not math.isfinite(bound):
+            # is_finite: an int too big for a float (10**400) too (#4576).
+            if bound is not None and not is_finite(bound):
                 raise ValueError("a range bound must be finite")
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"range min {self.min:g} is above its max {self.max:g}")
@@ -432,7 +435,9 @@ class Range:
 
 @dataclass(frozen=True)
 class LaneSegmentSpec:
-    """A stretch of road between junctions (no ``turn_direction`` lanelet).
+    """A stretch of road between junctions (no junction lanelet: a turn
+    pocket tagged ``turn_direction`` beside an untagged lane, and the flare
+    leading only into it, are road, #3083).
 
     Attributes:
         length: Its length along the route (m).  Unset ``max`` grows it to
@@ -561,7 +566,9 @@ class JunctionPathSpec:
 
 @dataclass(frozen=True)
 class JunctionSegmentSpec:
-    """The ego's way through a junction (consecutive ``turn_direction`` lanelets).
+    """The ego's way through a junction (consecutive junction lanelets:
+    ``turn_direction`` tagged, no approach lane,
+    :func:`~..lanelet_junction.is_junction_lanelet`).
 
     Attributes:
         turn: ``left``, ``right``, ``straight`` -- the lanelets'
@@ -1036,7 +1043,13 @@ class RouteTimeoutSpec:
         dwell_s: float = 0.0,
     ) -> float:
         """The timeout of a match of *segments* driven from route s *start*
-        to *end*, with *dwell_s* seconds of stops on the way."""
+        to *end*, with *dwell_s* seconds of stops on the way.
+
+        Raises:
+            ValueError: If the timeout is not finite: each setting is, but a
+                huge ``margin_s`` or a tiny speed can still make the sum (or a
+                segment's length over its speed) overflow to infinity (#4608).
+        """
         seconds = self.margin_s + dwell_s
         for segment in segments:
             length = max(0.0, min(segment.end, end) - max(segment.start, start))
@@ -1046,6 +1059,12 @@ class RouteTimeoutSpec:
                 else self.lane_speed_mps
             )
             seconds += length / speed
+        if not math.isfinite(seconds):
+            raise ValueError(
+                "sweep.route.timeout gives a match a timeout that is not "
+                f"finite ({shown(seconds)} s); lower timeout.margin_s or raise "
+                "timeout.lane_speed_mps and timeout.junction_speed_mps"
+            )
         return seconds
 
 
@@ -1084,6 +1103,11 @@ KERB_PASS = "kerb_pass"
 #: match the kerb's largest distance from the route's centreline under
 #: (:attr:`RouteSearchSpec.kerb_offset`).
 KERB_OFFSET_KEY = "scenario.route.kerb_offset_m"
+
+#: The case key a route match gives each case where each of its segments
+#: ends, metres from the route's start (:meth:`RouteMatch.to_config`): a
+#: relation reads one element, ``scenario.route.segment_ends[i]`` (#4551).
+SEGMENT_ENDS_KEY = "scenario.route.segment_ends"
 
 
 @dataclass(frozen=True)

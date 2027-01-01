@@ -23,7 +23,7 @@ ENROLL_TOKEN_ENV = "PROBE_SKYPILOT_ENROLL_TOKEN"
 SERVER_TAG_ENV = "PROBE_SKYPILOT_SERVER"
 #: `0` when the probe-node the policy adds to a VM task reports no machine activity (`probe compute connect
 #: --no-activity`); the line then runs it with `PROBE_NODE_ACTIVITY=0`. Unset or anything else: activity on.
-NODE_ACTIVITY_ENV = "PROBE_SKYPILOT_NODE_ACTIVITY"
+MACHINE_ACTIVITY_ENV = "PROBE_SKYPILOT_MACHINE_ACTIVITY"
 _FALSE = frozenset({"0", "false", "no", "off"})
 
 DEFAULT_BASE_URL = "https://api.prbe.ai"
@@ -42,7 +42,7 @@ class Settings:
     is_sso: bool
     enroll_token: str | None
     server_tag: str | None = None
-    should_report_node_activity: bool = True
+    should_report_machine_activity: bool = True
     #: The CA of Probe's API as this server's environment carries it; jobs and the VM reporter get the same.
     ca_value: str | None = None
 
@@ -57,7 +57,7 @@ class Settings:
             is_sso=(env.get(SSO_ENV) or "").strip().lower() in _TRUE,
             enroll_token=(env.get(ENROLL_TOKEN_ENV) or "").strip() or None,
             server_tag=read_server_tag(env.get(SERVER_TAG_ENV)),
-            should_report_node_activity=(env.get(NODE_ACTIVITY_ENV) or "").strip().lower()
+            should_report_machine_activity=(env.get(MACHINE_ACTIVITY_ENV) or "").strip().lower()
             not in _FALSE,
             ca_value=(env.get(CA_BUNDLE_ENV) or "").strip() or None,
         )

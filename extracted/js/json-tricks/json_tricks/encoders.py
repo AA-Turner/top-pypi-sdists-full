@@ -137,8 +137,9 @@ def enum_instance_encode(obj, primitives=False, with_enum_value=False):
 	imported in the same way.
 	:param primitives: If true, encode the enum values as primitive (more readable, but cannot be restored automatically).
 	:param with_enum_value: If true, the value of the enum is also exported (it is not used during import, as it should be constant).
+		Combined flags without a name of their own always include the value, because it is needed to restore them.
 	"""
-	from enum import Enum
+	from enum import Enum, Flag
 	if not isinstance(obj, Enum):
 		return obj
 	if primitives:
@@ -152,7 +153,7 @@ def enum_instance_encode(obj, primitives=False, with_enum_value=False):
 			name=obj.name,
 		),
 	)
-	if with_enum_value:
+	if with_enum_value or (isinstance(obj, Flag) and obj.name not in type(obj).__members__):
 		representation['__enum__']['value'] = obj.value
 	return representation
 
@@ -407,6 +408,13 @@ def _pandas_categories(dtype):
 	))
 
 
+def _pandas_index_metadata(index):
+	from pandas import MultiIndex
+	if isinstance(index, MultiIndex):
+		return {'multiindex': tuple(index.names)}
+	return {}
+
+
 def pandas_encode(obj, primitives=False):
 	from pandas import DataFrame, Series
 	if isinstance(obj, (DataFrame, Series)) and not primitives:
@@ -420,6 +428,7 @@ def pandas_encode(obj, primitives=False):
 				('column_order', columns),
 				('types', tuple(str(dt) for dt in obj.dtypes)),
 			))
+			repr['__pandas_dataframe__'].update(_pandas_index_metadata(obj.index))
 			categories = tuple(_pandas_categories(dt) for dt in obj.dtypes)
 			if any(categories):
 				repr['__pandas_dataframe__']['categories'] = categories
@@ -442,6 +451,7 @@ def pandas_encode(obj, primitives=False):
 				('name', _pandas_series_name(obj.name)),
 				('type', str(obj.dtype)),
 			))
+			repr['__pandas_series__'].update(_pandas_index_metadata(obj.index))
 			categories = _pandas_categories(obj.dtype)
 			if categories:
 				repr['__pandas_series__']['categories'] = categories
@@ -469,7 +479,7 @@ def numpy_encode(obj, primitives=False, properties=None):
 
 	:param primitives: If True, arrays are serialized as (nested) lists without meta info.
 	"""
-	from numpy import ndarray, generic
+	from numpy import ndarray, generic, longdouble, clongdouble
 
 	if isinstance(obj, ndarray):
 		if primitives:
@@ -515,6 +525,11 @@ def numpy_encode(obj, primitives=False, properties=None):
 		if NumpyEncoder.SHOW_SCALAR_WARNING:
 			NumpyEncoder.SHOW_SCALAR_WARNING = False
 			warnings.warn('json-tricks: numpy scalar serialization is experimental and may work differently in future versions')
+		# `item()` returns longdouble and clongdouble unchanged, as Python has no type that holds them.
+		if isinstance(obj, clongdouble):
+			return complex(obj)
+		if isinstance(obj, longdouble):
+			return float(obj)
 		return obj.item()
 	return obj
 

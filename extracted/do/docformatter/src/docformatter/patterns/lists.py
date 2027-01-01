@@ -29,18 +29,22 @@
 # Standard Library Imports
 import re
 from re import Match
-from typing import Union
+from typing import Optional, Union
 
 # docformatter Package Imports
 from docformatter.constants import (
     BULLET_REGEX,
     ENUM_REGEX,
+    GOOGLE_WRAPPABLE_SECTIONS,
     HEURISTIC_MIN_LIST_ASPECT_RATIO,
+    LINE_BLOCK_REGEX,
     OPTION_REGEX,
+    URL_REGEX,
 )
 
 # docformatter Local Imports
 from .fields import (
+    do_find_google_section_headers,
     is_epytext_field_list,
     is_field_list,
     is_google_field_list,
@@ -49,7 +53,7 @@ from .fields import (
     is_user_defined_field_list,
 )
 from .headers import is_alembic_header, is_numpy_section_header, is_rest_section_header
-from .misc import is_inline_math, is_literal_block
+from .misc import is_grid_table, is_inline_math, is_literal_block
 
 
 def _create_multiline_windows(lines: list[str], window_size: int = 3) -> list[str]:
@@ -92,6 +96,7 @@ def is_type_of_list(
     text: str,
     strict: bool,
     style: str,
+    rest_sections: Optional[str] = None,
 ) -> bool:
     """Determine if docstring line is a list.
 
@@ -104,6 +109,8 @@ def is_type_of_list(
         even heuristic lists will be wrapped.
     style : str
         The docstring style in use.  One of 'epytext', 'sphinx', numpy', or 'googlw'.
+    rest_sections : str, optional
+        A regular expression used to find reST section header adornments.
 
     Returns
     -------
@@ -112,17 +119,45 @@ def is_type_of_list(
     """
     split_lines = text.rstrip().splitlines()
 
-    if is_heuristic_list(text, strict):
+    # Google Args/Returns entries look like NumPy "name : description" fields.
+    # That would skip wrapping of the entire description.
+    # When a Google section is present, leave wrapping to do_wrap_google_description.
+    # NumPy style keeps the historical skip behaviour.
+    _google_headers = do_find_google_section_headers(text)
+    _has_wrappable_google = style != "numpy" and any(
+        _name.lower() in GOOGLE_WRAPPABLE_SECTIONS for _, _, _name in _google_headers
+    )
+
+    if not _has_wrappable_google and is_heuristic_list(text, strict):
         return True
 
     if is_field_list(text, style):
         return False
 
+    if is_line_block(text) or is_block_quote(text):
+        return True
+
+    if _has_wrappable_google:
+        return any(
+            (
+                is_bullet_list(line)
+                or is_enumerated_list(line)
+                or is_option_list(line)
+                or is_grid_table(line)
+                or is_literal_block(line)
+                or is_inline_math(line)
+                or is_alembic_header(line)
+            )
+            for line in split_lines
+        )
+
     # Check for multi-line patterns (section headers) first.
     # These require looking at consecutive lines together.
     multiline_windows = _create_multiline_windows(split_lines, window_size=2)
     for window in multiline_windows:
-        if is_rest_section_header(window) or is_numpy_section_header(window):
+        if is_rest_section_header(window, rest_sections) or is_numpy_section_header(
+            window
+        ):
             return True
 
     # Check single-line patterns.
@@ -136,12 +171,66 @@ def is_type_of_list(
             or is_numpy_field_list(line)
             or is_google_field_list(line)
             or is_user_defined_field_list(line)
+            or is_grid_table(line)
             or is_literal_block(line)
             or is_inline_math(line)
             or is_alembic_header(line)
         )
         for line in split_lines
     )
+
+
+def is_block_quote(text: str) -> bool:
+    """Check if the text contains a block quote.
+
+    Parameters
+    ----------
+    text : str
+        The text to check for block quotes.
+
+    Returns
+    -------
+    bool
+        True if the text contains a block quote, False otherwise.
+
+    Notes
+    -----
+    Block quotes are paragraphs that are indented relative to the rest of the text:
+        Run both scripts.
+
+            python first.py
+            python second.py
+
+    They are often used for commands, code, and simple tables.  Paragraphs in a field or
+    a Google section are indented too, so only the text before the first one is checked.
+    Links are wrapped on their own.
+
+    See https://docutils.sourceforge.io/docs/user/rst/quickref.html#block-quotes
+    """
+    lines = text.expandtabs().splitlines()
+    base_indent = min(
+        (len(line) - len(line.lstrip()) for line in lines if line.strip()), default=0
+    )
+
+    previous = ""
+    for line in lines:
+        stripped = line.strip()
+        if (
+            is_sphinx_field_list(stripped)
+            or is_epytext_field_list(stripped)
+            or do_find_google_section_headers(stripped)
+        ):
+            return False
+        if (
+            stripped
+            and not previous
+            and len(line) - len(line.lstrip()) > base_indent
+            and not re.match(URL_REGEX, stripped)
+        ):
+            return True
+        previous = stripped
+
+    return False
 
 
 def is_bullet_list(line: str) -> Union[Match[str], None]:
@@ -163,6 +252,7 @@ def is_bullet_list(line: str) -> Union[Match[str], None]:
         - item
         * item
         + item
+        • item
 
     See <https://docutils.sourceforge.io/docs/user/rst/quickref.html#bullet-lists>`_
     """
@@ -209,7 +299,9 @@ def is_enumerated_list(line: str) -> Union[Match[str], None]:
     -----
     Enumerated list items have the following pattern:
         1. item
-        2. item
+        2) item
+        (3) item
+        #. item
 
     See <https://docutils.sourceforge.io/docs/user/rst/quickref.html#enumerated-lists>`_
     """
@@ -248,6 +340,33 @@ def is_heuristic_list(text: str, strict: bool) -> bool:
         return True
 
     return False
+
+
+def is_line_block(text: str) -> Union[Match[str], None]:
+    """Check if the text contains a line block.
+
+    Parameters
+    ----------
+    text : str
+        The text to check for line block patterns.
+
+    Returns
+    -------
+    Match[str] | None
+        A match object if the text contains a line block, None otherwise.
+
+    Notes
+    -----
+    Line blocks have the following pattern:
+        | first line
+        | second line
+
+    A line block starts a new paragraph.  A line that starts with a vertical bar
+    in the middle of a paragraph is ordinary text.
+
+    See <https://docutils.sourceforge.io/docs/user/rst/quickref.html#line-blocks>`_
+    """
+    return re.search(LINE_BLOCK_REGEX, text)
 
 
 def is_option_list(line: str) -> Union[Match[str], None]:

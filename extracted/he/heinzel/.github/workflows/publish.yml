@@ -1,0 +1,665 @@
+name: Publish
+
+# Build a tagged version, attest its provenance and create the GitHub release with notes from git-cliff.
+# Runs when a version tag is pushed, and is called by the Release workflow (whose pushes don't trigger workflows).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      CONFIDENTIAL_TERMS:
+        required: false
+      # Core forwards these named environment secrets. Plugin callers omit them.
+      HEINZEL_MAC_CERTIFICATE_B64:
+        required: false
+      HEINZEL_MAC_CERTIFICATE_PASSWORD:
+        required: false
+      HEINZEL_MAC_NOTARY_KEY_B64:
+        required: false
+      # Optional Developer ID provisioning profiles; both turn on iCloud sign-in in the Swift app.
+      HEINZEL_MAC_APP_PROFILE_B64:
+        required: false
+      HEINZEL_MAC_WIDGET_PROFILE_B64:
+        required: false
+
+permissions: {}
+
+jobs:
+  # Reuse the candidate's notifier and Electron archives by sha256 and tree. Candidate Swift bundles are
+  # build evidence. Only the protected Developer ID job supplies the Swift archive for publication.
+  promote:
+    name: Promote the candidate's macOS apps for ${{ inputs.tag || github.ref_name }}
+    if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
+      reviewed: ${{ steps.signing-source.outputs.commit }}
+      # Empty unless the candidate passed on a rerun of its failed jobs (scripts/release_latest.py provenance).
+      candidate_provenance: ${{ steps.signing-source.outputs.candidate_provenance }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+      - id: signing-source
+        name: Admit the protected release event and reviewed Core source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEINZEL_MAC_CANDIDATE_RUN: ${{ vars.HEINZEL_MAC_CANDIDATE_RUN }}
+        run: make desktop-swift-admit-release
+      - id: promote
+        name: Find, verify and rebind the candidate's apps (falls back to building them)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_RUN: ${{ steps.signing-source.outputs.candidate_run }}
+          APPROVED_CHECKOUT: ${{ steps.signing-source.outputs.candidate_checkout }}
+          APPROVED_HEAD: ${{ steps.signing-source.outputs.candidate_head }}
+          APPROVED_ARTIFACTS: ${{ steps.signing-source.outputs.candidate_artifacts }}
+        run: >-
+          uv run --no-project --frozen --no-build --python 3.15 python -I scripts/release_apps.py
+          promote "$TAG" "$RUNNER_TEMP/promoted" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.promote.outputs.promoted == 'true'
+        with:
+          name: promoted-notifier
+          path: ${{ runner.temp }}/promoted/notifier/notifier.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.promote.outputs.promoted == 'true'
+        with:
+          name: promoted-desktop-macos-arm64
+          path: ${{ runner.temp }}/promoted/desktop/
+          if-no-files-found: error
+          compression-level: 0
+
+  # Heinzel Notifier, the core's macOS notifier app (ADR 0043), ships in the core's wheel only; plugins share this
+  # workflow and skip it.
+  notifier:
+    name: Build Heinzel Notifier (macOS app) for ${{ inputs.tag || github.ref_name }}
+    needs: promote
+    if: ${{ !cancelled() && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && needs.promote.outputs.promoted != 'true' }}
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted","heinzel-mac"]') || 'macos-latest' }} # heinzel-mac: main or a release tag only, never a pull request
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - uses: ./.github/actions/setup-uv
+      - run: make notifier
+      - name: Pack the app, keeping its executable bit and signature
+        run: tar -czf notifier.tar.gz -C src/heinzel/modules/system/notify/macos HeinzelNotifier.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notifier
+          path: notifier.tar.gz
+
+  desktop:
+    name: Build Heinzel desktop (macOS ARM64) for ${{ inputs.tag || github.ref_name }}
+    needs: promote
+    if: ${{ !cancelled() && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && needs.promote.outputs.promoted != 'true' }}
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted","heinzel-mac"]') || 'macos-latest' }} # heinzel-mac: main or a release tag only, never a pull request
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - name: Require Apple silicon
+        run: make ci-macos-arm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Build and verify the locked Electron bundle
+        run: make desktop-electron-package
+      - name: Archive the verified app and bind its release manifest
+        run: node desktop/ci/release-macos.mjs "$TAG" "$GITHUB_SHA" desktop-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-macos-arm64
+          path: desktop-release/
+          if-no-files-found: error
+          compression-level: 0
+
+  # The Apple jobs below name the protected environment `macos-developer-id`. It has no required reviewer: GitHub
+  # admits only protected main, and each job checks scripts/release_signing_policy.py before a step reads a secret
+  # (ADR 0172). Notarization is resumable: a wait past its budget keeps the signed bytes and the submission id as an
+  # artifact (`*-notary-pending`, output pending=true) and the matching resume job waits for that same submission.
+  swift-developer-id:
+    name: Sign and notarize the managed Swift desktop archive
+    needs: [promote, notifier, desktop]
+    if: >-
+      ${{ !cancelled() && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' &&
+          needs.promote.result == 'success' && needs.promote.outputs.reviewed == github.sha &&
+          (needs.promote.outputs.promoted == 'true' ||
+           (needs.promote.outputs.promoted == 'false' &&
+            needs.notifier.result == 'success' && needs.desktop.result == 'success')) }}
+    environment: macos-developer-id
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted","heinzel-mac"]') || 'macos-latest' }} # heinzel-mac: main or a release tag only, never a pull request
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read # the signing policy reads main's runs and receipts for the base rule of a tag run
+      pull-requests: read
+      statuses: write # the release/<stage> ledger
+    outputs:
+      pending: ${{ steps.sign.outputs.pending }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - name: Admit the signing environment by policy
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only: the base rule of a tag run (ADR 0114)
+          REVIEWED: ${{ needs.promote.outputs.reviewed }}
+        run: python3 -I scripts/release_signing_policy.py publish --reviewed "$REVIEWED"
+      - name: Hold gate
+        env:
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        run: python3 -I scripts/release_control.py gate sign-swift
+      - name: Require Apple silicon
+        run: make ci-macos-arm
+      - id: sign
+        name: Build, notarize and verify the extracted app and widget
+        env:
+          HEINZEL_MAC_SIGNING_TEAM: ${{ vars.HEINZEL_MAC_SIGNING_TEAM }}
+          HEINZEL_MAC_CERTIFICATE_B64: ${{ secrets.HEINZEL_MAC_CERTIFICATE_B64 }}
+          HEINZEL_MAC_CERTIFICATE_PASSWORD: ${{ secrets.HEINZEL_MAC_CERTIFICATE_PASSWORD }}
+          HEINZEL_MAC_NOTARY_KEY_B64: ${{ secrets.HEINZEL_MAC_NOTARY_KEY_B64 }}
+          HEINZEL_MAC_NOTARY_KEY_ID: ${{ vars.HEINZEL_MAC_NOTARY_KEY_ID }}
+          HEINZEL_MAC_NOTARY_ISSUER: ${{ vars.HEINZEL_MAC_NOTARY_ISSUER }}
+          HEINZEL_MAC_NOTARY_PENDING: ${{ runner.temp }}/notary-pending
+          HEINZEL_MAC_NOTARY_BUDGET: '2700'
+          HEINZEL_HTTPS_LINKS: 'NO'
+          # Both Developer ID provisioning profiles turn iCloud sign-in on; without them it stays off, with a warning.
+          HEINZEL_MAC_APP_PROFILE_B64: ${{ secrets.HEINZEL_MAC_APP_PROFILE_B64 }}
+          HEINZEL_MAC_WIDGET_PROFILE_B64: ${{ secrets.HEINZEL_MAC_WIDGET_PROFILE_B64 }}
+          HEINZEL_MAC_WIDGET_REFRESH: 'NO'
+        run: |
+          code=0
+          make desktop-swift-sign-release || code=$?
+          if [ "$code" = 75 ] && [ -f "$HEINZEL_MAC_NOTARY_PENDING/notary.json" ]; then
+            echo 'Notarization still in progress: the resume job waits for the recorded submission.'
+            echo 'pending=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$code"
+      - name: Record the stage on the release commit
+        if: ${{ !cancelled() && steps.sign.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.sign.outputs.pending == 'true' && 'pending' || (steps.sign.outcome == 'success' && 'success' || 'failure') }}
+          RECORD: ${{ runner.temp }}/notary-pending/notary.json
+        run: python3 -I scripts/release_control.py status sign-swift "$STATE" --commit "$GITHUB_SHA" --description "$TAG" --record "$RECORD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sign.outputs.pending == 'true'
+        with:
+          name: swift-notary-pending
+          path: ${{ runner.temp }}/notary-pending/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sign.outputs.pending != 'true'
+        with:
+          name: swift-developer-id-macos-arm64
+          path: |
+            desktop-release/heinzel-desktop-swift-*-darwin-arm64.tar.gz
+            desktop-release/desktop-swift-artifact-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+
+  swift-notary-resume:
+    name: Resume notarization of the Swift desktop archive
+    needs: [promote, swift-developer-id]
+    if: >-
+      ${{ !cancelled() && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' &&
+          needs.swift-developer-id.result == 'success' && needs.swift-developer-id.outputs.pending == 'true' &&
+          needs.promote.outputs.reviewed == github.sha }}
+    environment: macos-developer-id
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted","heinzel-mac"]') || 'macos-latest' }} # heinzel-mac: main or a release tag only, never a pull request
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read # the signing policy reads main's runs and receipts for the base rule of a tag run
+      pull-requests: read
+      statuses: write # the release/<stage> ledger
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - name: Admit the signing environment by policy
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only: the base rule of a tag run (ADR 0114)
+          REVIEWED: ${{ needs.promote.outputs.reviewed }}
+        run: python3 -I scripts/release_signing_policy.py publish --reviewed "$REVIEWED"
+      - name: Hold gate
+        env:
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        run: python3 -I scripts/release_control.py gate sign-swift
+      - name: Require Apple silicon
+        run: make ci-macos-arm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: swift-notary-pending
+          path: ${{ runner.temp }}/notary-resume
+      - id: wait
+        name: Wait for the recorded submission, staple and verify the extracted app and widget
+        env:
+          HEINZEL_MAC_SIGNING_TEAM: ${{ vars.HEINZEL_MAC_SIGNING_TEAM }}
+          HEINZEL_MAC_CERTIFICATE_B64: ${{ secrets.HEINZEL_MAC_CERTIFICATE_B64 }}
+          HEINZEL_MAC_CERTIFICATE_PASSWORD: ${{ secrets.HEINZEL_MAC_CERTIFICATE_PASSWORD }}
+          HEINZEL_MAC_NOTARY_KEY_B64: ${{ secrets.HEINZEL_MAC_NOTARY_KEY_B64 }}
+          HEINZEL_MAC_NOTARY_KEY_ID: ${{ vars.HEINZEL_MAC_NOTARY_KEY_ID }}
+          HEINZEL_MAC_NOTARY_ISSUER: ${{ vars.HEINZEL_MAC_NOTARY_ISSUER }}
+          HEINZEL_MAC_NOTARY_RESUME: ${{ runner.temp }}/notary-resume
+          HEINZEL_MAC_NOTARY_BUDGET: '5400'
+          HEINZEL_MAC_APP_PROFILE_B64: ${{ secrets.HEINZEL_MAC_APP_PROFILE_B64 }}
+          HEINZEL_MAC_WIDGET_PROFILE_B64: ${{ secrets.HEINZEL_MAC_WIDGET_PROFILE_B64 }}
+          HEINZEL_HTTPS_LINKS: 'NO'
+          HEINZEL_MAC_WIDGET_REFRESH: 'NO'
+        run: make desktop-swift-sign-release
+      - name: Record the stage on the release commit
+        if: ${{ !cancelled() && steps.wait.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.wait.outputs.pending == 'true' && 'pending' || (steps.wait.outcome == 'success' && 'success' || 'failure') }}
+          RECORD: ${{ runner.temp }}/notary-resume/notary.json
+        run: python3 -I scripts/release_control.py status sign-swift "$STATE" --commit "$GITHUB_SHA" --description "$TAG" --record "$RECORD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swift-developer-id-macos-arm64
+          path: |
+            desktop-release/heinzel-desktop-swift-*-darwin-arm64.tar.gz
+            desktop-release/desktop-swift-artifact-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+
+  # The Electron app, signed with the same Developer ID identity, hardened runtime and only the JIT entitlement,
+  # notarized with the same key (apple/scripts/sign-electron.py), from the candidate's promoted or the tag's
+  # built bytes.
+  electron-developer-id:
+    name: Sign and notarize the Electron desktop archive
+    needs: [promote, desktop]
+    if: >-
+      ${{ !cancelled() && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' &&
+          needs.promote.result == 'success' && needs.promote.outputs.reviewed == github.sha &&
+          (needs.promote.outputs.promoted == 'true' ||
+           (needs.promote.outputs.promoted == 'false' && needs.desktop.result == 'success')) }}
+    environment: macos-developer-id
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted","heinzel-mac"]') || 'macos-latest' }} # heinzel-mac: main or a release tag only, never a pull request
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read # the signing policy reads main's runs and receipts for the base rule of a tag run
+      pull-requests: read
+      statuses: write # the release/<stage> ledger
+    outputs:
+      pending: ${{ steps.sign.outputs.pending }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - name: Admit the signing environment by policy
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only: the base rule of a tag run (ADR 0114)
+          REVIEWED: ${{ needs.promote.outputs.reviewed }}
+        run: python3 -I scripts/release_signing_policy.py publish --reviewed "$REVIEWED"
+      - name: Hold gate
+        env:
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        run: python3 -I scripts/release_control.py gate sign-electron
+      - name: Require Apple silicon
+        run: make ci-macos-arm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.promote.outputs.promoted == 'true' && 'promoted-desktop-macos-arm64' || 'desktop-macos-arm64' }}
+          path: electron-source
+      - id: sign
+        name: Sign, notarize, staple and verify the extracted Electron app
+        env:
+          HEINZEL_MAC_SIGNING_TEAM: ${{ vars.HEINZEL_MAC_SIGNING_TEAM }}
+          HEINZEL_MAC_CERTIFICATE_B64: ${{ secrets.HEINZEL_MAC_CERTIFICATE_B64 }}
+          HEINZEL_MAC_CERTIFICATE_PASSWORD: ${{ secrets.HEINZEL_MAC_CERTIFICATE_PASSWORD }}
+          HEINZEL_MAC_NOTARY_KEY_B64: ${{ secrets.HEINZEL_MAC_NOTARY_KEY_B64 }}
+          HEINZEL_MAC_NOTARY_KEY_ID: ${{ vars.HEINZEL_MAC_NOTARY_KEY_ID }}
+          HEINZEL_MAC_NOTARY_ISSUER: ${{ vars.HEINZEL_MAC_NOTARY_ISSUER }}
+          HEINZEL_MAC_NOTARY_PENDING: ${{ runner.temp }}/notary-pending
+          HEINZEL_MAC_NOTARY_BUDGET: '2700'
+        run: |
+          code=0
+          make desktop-electron-sign-release || code=$?
+          if [ "$code" = 75 ] && [ -f "$HEINZEL_MAC_NOTARY_PENDING/notary.json" ]; then
+            echo 'Notarization still in progress: the resume job waits for the recorded submission.'
+            echo 'pending=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$code"
+      - name: Record the stage on the release commit
+        if: ${{ !cancelled() && steps.sign.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.sign.outputs.pending == 'true' && 'pending' || (steps.sign.outcome == 'success' && 'success' || 'failure') }}
+          RECORD: ${{ runner.temp }}/notary-pending/notary.json
+        run: python3 -I scripts/release_control.py status sign-electron "$STATE" --commit "$GITHUB_SHA" --description "$TAG" --record "$RECORD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sign.outputs.pending == 'true'
+        with:
+          name: electron-notary-pending
+          path: ${{ runner.temp }}/notary-pending/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sign.outputs.pending != 'true'
+        with:
+          name: electron-developer-id-macos-arm64
+          path: desktop-release/
+          if-no-files-found: error
+          compression-level: 0
+
+  electron-notary-resume:
+    name: Resume notarization of the Electron desktop archive
+    needs: [promote, electron-developer-id]
+    if: >-
+      ${{ !cancelled() && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' &&
+          needs.electron-developer-id.result == 'success' && needs.electron-developer-id.outputs.pending == 'true' &&
+          needs.promote.outputs.reviewed == github.sha }}
+    environment: macos-developer-id
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted","heinzel-mac"]') || 'macos-latest' }} # heinzel-mac: main or a release tag only, never a pull request
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read # the signing policy reads main's runs and receipts for the base rule of a tag run
+      pull-requests: read
+      statuses: write # the release/<stage> ledger
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - name: Admit the signing environment by policy
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only: the base rule of a tag run (ADR 0114)
+          REVIEWED: ${{ needs.promote.outputs.reviewed }}
+        run: python3 -I scripts/release_signing_policy.py publish --reviewed "$REVIEWED"
+      - name: Hold gate
+        env:
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        run: python3 -I scripts/release_control.py gate sign-electron
+      - name: Require Apple silicon
+        run: make ci-macos-arm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.promote.outputs.promoted == 'true' && 'promoted-desktop-macos-arm64' || 'desktop-macos-arm64' }}
+          path: electron-source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: electron-notary-pending
+          path: ${{ runner.temp }}/notary-resume
+      - id: wait
+        name: Wait for the recorded submission, staple and verify the extracted Electron app
+        env:
+          HEINZEL_MAC_SIGNING_TEAM: ${{ vars.HEINZEL_MAC_SIGNING_TEAM }}
+          HEINZEL_MAC_CERTIFICATE_B64: ${{ secrets.HEINZEL_MAC_CERTIFICATE_B64 }}
+          HEINZEL_MAC_CERTIFICATE_PASSWORD: ${{ secrets.HEINZEL_MAC_CERTIFICATE_PASSWORD }}
+          HEINZEL_MAC_NOTARY_KEY_B64: ${{ secrets.HEINZEL_MAC_NOTARY_KEY_B64 }}
+          HEINZEL_MAC_NOTARY_KEY_ID: ${{ vars.HEINZEL_MAC_NOTARY_KEY_ID }}
+          HEINZEL_MAC_NOTARY_ISSUER: ${{ vars.HEINZEL_MAC_NOTARY_ISSUER }}
+          HEINZEL_MAC_NOTARY_RESUME: ${{ runner.temp }}/notary-resume
+          HEINZEL_MAC_NOTARY_BUDGET: '5400'
+        run: make desktop-electron-sign-release
+      - name: Record the stage on the release commit
+        if: ${{ !cancelled() && steps.wait.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.wait.outputs.pending == 'true' && 'pending' || (steps.wait.outcome == 'success' && 'success' || 'failure') }}
+          RECORD: ${{ runner.temp }}/notary-resume/notary.json
+        run: python3 -I scripts/release_control.py status sign-electron "$STATE" --commit "$GITHUB_SHA" --description "$TAG" --record "$RECORD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: electron-developer-id-macos-arm64
+          path: desktop-release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Build and publish ${{ inputs.tag || github.ref_name }}
+    needs: [promote, notifier, desktop, swift-developer-id, swift-notary-resume, electron-developer-id, electron-notary-resume]
+    if: >-
+      ${{ !cancelled() &&
+          (github.repository != 'helmut-hoffer-von-ankershoffen/heinzel' ||
+           (needs.swift-developer-id.result == 'success' &&
+            (needs.swift-developer-id.outputs.pending != 'true' || needs.swift-notary-resume.result == 'success') &&
+            needs.electron-developer-id.result == 'success' &&
+            (needs.electron-developer-id.outputs.pending != 'true' || needs.electron-notary-resume.result == 'success') &&
+            (needs.promote.outputs.promoted == 'true' ||
+             (needs.notifier.result == 'success' && needs.desktop.result == 'success')))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75 # the GitHub gate may wait an hour for a hold to clear
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      actions: read # bind the optional chain deferral to its first-attempt pre-merge receipt
+      pull-requests: read
+      statuses: write # the release/<stage> ledger
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind the exact official core source before tooling
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" # the tooling below is this run's own commit
+          python3 -I scripts/pypi_release.py checkout "$TAG" > /dev/null # the one release source check (ADR 0114)
+      - uses: ./.github/actions/setup-uv
+      - name: Hold gate
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        # Waits up to an hour for a hold to clear: after two notarizations nobody wants to sign again.
+        run: python3 -I scripts/release_control.py gate github --commit "$GITHUB_SHA" --wait 3600
+      - name: Verify the reviewed core release source
+        id: source
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        run: uv run --no-project --frozen --no-build --python 3.15 python scripts/pypi_release.py checkout "$TAG" >> "$GITHUB_OUTPUT"
+      - name: Bind the optional release-chain acceptance requirement
+        id: latest
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: uv run --no-project --frozen --no-build --python 3.15 python -I scripts/release_latest.py "$TAG" "$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+      - name: Check that the tag matches the project version
+        run: test "v$(uv version --short)" = "$TAG"
+      - name: Check the Core foreground UI release contract
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        timeout-minutes: 1
+        run: uv run --no-project --frozen --no-build --python 3.15 python -I scripts/acceptance/run_acceptance.py --check-foreground-ui "${TAG#v}"
+      - name: Check the release for confidential terms
+        env:
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
+        run: |
+          if [ "$GITHUB_REPOSITORY" = helmut-hoffer-von-ankershoffen/heinzel ]; then
+            uv run --no-project --frozen --no-build --python 3.15 python scripts/check_confidentiality.py --require
+          else
+            uv run --no-project --frozen --no-build --python 3.15 python scripts/check_confidentiality.py
+          fi
+      - name: Check that runtime dependencies keep the release MIT-compatible
+        run: make licenses
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.notifier.result == 'success' || needs.promote.outputs.promoted == 'true'
+        with:
+          name: ${{ needs.promote.outputs.promoted == 'true' && 'promoted-notifier' || 'notifier' }}
+      - name: Unpack Heinzel Notifier into the package
+        if: needs.notifier.result == 'success' || needs.promote.outputs.promoted == 'true'
+        run: tar -xzf notifier.tar.gz -C src/heinzel/modules/system/notify/macos && rm notifier.tar.gz
+      - run: make build # Heinzelmännchen builds the core and every first-party plugin, released together
+      - name: Check the wheel ships Heinzel Notifier
+        if: needs.notifier.result == 'success' || needs.promote.outputs.promoted == 'true'
+        run: unzip -l dist/heinzel-[0-9]*.whl | grep -q 'HeinzelNotifier.app/Contents/MacOS/notifier'
+      - name: Software bill of materials (CycloneDX) of the runtime dependencies
+        #: workspace members, such as Heinzelmännchen's first-party plugins, are listed too.
+        run: |
+          name="$(uv version --color never | cut -d' ' -f1)"
+          uv export --quiet --frozen --no-dev --format cyclonedx1.5 \
+            --output-file "dist/${name}-${TAG#v}.cdx.json"
+      - name: Verify and bind the exact core distributions before attestation
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        env:
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          make pypi-clean-build-marker
+          mkdir core-dist
+          cp "dist/heinzel-${TAG#v}-py3-none-any.whl" "dist/heinzel-${TAG#v}.tar.gz" core-dist/
+          uv run --no-project --frozen --no-build --python 3.15 python scripts/pypi_release.py producer "$TAG" "$SOURCE_COMMIT" core-dist dist/artifact-manifest.json
+          rm -r core-dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        with:
+          name: electron-developer-id-macos-arm64 # the notarized Electron archive and its manifest
+          path: desktop-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        with:
+          name: swift-developer-id-macos-arm64
+          path: signed-desktop
+      - name: Bind the desktop assets before the official attestation
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        env:
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: make desktop-bind-signed-release-assets
+      # Sigstore's public transparency log answers a server error now and then (0.9.83: "error creating tlog entry -
+      # (500) unexpected result from transparency log", 20 minutes until a manual rerun). One more attempt; the
+      # release still needs an attestation: the second attempt fails the job, and the release step reads the
+      # bundle of whichever attempt made it.
+      - id: attest-first
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - id: attest
+        if: steps.attest-first.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Write release notes
+        env:
+          CANDIDATE_PROVENANCE: ${{ needs.promote.outputs.candidate_provenance }}
+        run: |
+          uv run --no-project --frozen --no-build --python 3.15 python scripts/release_notes.py "$TAG" > release-notes.md
+          if [ -n "$CANDIDATE_PROVENANCE" ]; then printf '\n%s\n' "$CANDIDATE_PROVENANCE" >> release-notes.md; fi
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest-first.outputs.bundle-path || steps.attest.outputs.bundle-path }}
+          DEFER_LATEST: ${{ steps.latest.outputs.defer_latest }}
+        run: |
+          cp "$BUNDLE" "dist/provenance.sigstore.json"
+          # The bundles' DSSE envelopes are the signed in-toto SLSA provenance on its own, the format OpenSSF
+          # Scorecard (Signed-Releases) and SLSA verifiers look for as *.intoto.jsonl.
+          jq -c .dsseEnvelope "$BUNDLE" > "dist/provenance.intoto.jsonl"
+          latest=()
+          if [ "$GITHUB_REPOSITORY" = helmut-hoffer-von-ankershoffen/heinzel ]; then
+            case "$DEFER_LATEST" in
+              true) latest=(--latest=false) ;;
+              false) ;;
+              *) echo 'error: Core release lacks a verified Latest policy' >&2; exit 1 ;;
+            esac
+          fi
+          gh release create "$TAG" dist/* --title "$TAG" --notes-file release-notes.md --verify-tag --draft "${latest[@]}"
+          # The commit point (ADR 0172): the draft holds every asset with its exact size, then it becomes public. A
+          # failed upload leaves only a draft, which Release tag deletes before it publishes the same tag again.
+          for file in dist/*; do printf '%s %s\n' "${file##*/}" "$(wc -c < "$file" | tr -d ' ')"; done | sort > "$RUNNER_TEMP/expected-assets"
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | "\(.name) \(.size)"' \
+            | sort > "$RUNNER_TEMP/uploaded-assets"
+          cmp "$RUNNER_TEMP/expected-assets" "$RUNNER_TEMP/uploaded-assets" \
+            || { echo "error: the draft release of $TAG lacks or differs in an asset; not published" >&2; exit 1; }
+          gh release edit "$TAG" --draft=false "${latest[@]}"
+
+      - name: Request the independent release docs refresh
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=core-release-published

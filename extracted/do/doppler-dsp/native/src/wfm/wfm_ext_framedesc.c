@@ -162,6 +162,8 @@ FrameDescObj_init (FrameDescObject *self, PyObject *args, PyObject *kwds)
   Py_XDECREF (payload_arr);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "frame geometry is empty, or a field holds an element "
                        "that is not a bit (0 or 1)");
@@ -171,186 +173,11 @@ FrameDescObj_init (FrameDescObject *self, PyObject *args, PyObject *kwds)
 }
 
 static PyObject *
-FrameDescObj_bits_max_out (FrameDescObject *self, PyObject *args)
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  Py_ssize_t n = 0;
-  if (!PyArg_ParseTuple (args, "n", &n))
-    return NULL;
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  return PyLong_FromSize_t (dp_frame_bits_max_out (self->handle, (size_t)n));
-}
-
-static PyObject *
-FrameDescObj_bits (FrameDescObject *self, PyObject *args, PyObject *kwds)
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  static char *_kwlist[] = { "count", "out", NULL };
-  Py_ssize_t   n         = 1;
-  PyObject    *out_obj   = NULL;
-  if (!PyArg_ParseTupleAndKeywords (args, kwds, "|nO", _kwlist, &n, &out_obj))
-    return NULL;
-  if (out_obj && out_obj != Py_None)
-    {
-      /* Require the exact dtype AND C-contiguity — either mismatch makes
-       * the marshal write into a temp copy, not the caller's buffer. */
-      if (!PyArray_Check (out_obj)
-          || PyArray_TYPE ((PyArrayObject *)out_obj) != NPY_UINT8
-          || !PyArray_IS_C_CONTIGUOUS ((PyArrayObject *)out_obj)
-          || !PyArray_ISWRITEABLE ((PyArrayObject *)out_obj))
-        {
-          PyErr_SetString (PyExc_TypeError,
-                           "out must be a writable, C-contiguous"
-                           " ndarray of the output dtype");
-          return NULL;
-        }
-      PyArrayObject *out_arr
-          = jm_array_arg (out_obj, NPY_UINT8,
-                          NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_WRITEABLE, "out");
-      if (!out_arr)
-        {
-          return NULL;
-        }
-      size_t _cap = (size_t)PyArray_SIZE (out_arr);
-      if (!self->handle)
-        {
-          Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
-          return NULL;
-        }
-      size_t _omax    = dp_frame_bits_max_out (self->handle, (size_t)n);
-      size_t _min_cap = _omax;
-      if (_cap < _min_cap)
-        {
-          PyErr_Format (PyExc_ValueError, "out has %zu elements, need >= %zu",
-                        _cap, _min_cap);
-          Py_DECREF (out_arr);
-          return NULL;
-        }
-      if (!self->handle)
-        {
-          Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
-          return NULL;
-        }
-      /* nogil: GIL released across the pure-C kernel. Two calls on
-       * one object may run at once only if its kernel allows it; a
-       * teardown waits for a running call (gh-2272). */
-      uint8_t *_ng0 = (uint8_t *)PyArray_DATA (out_arr);
-      size_t   n_out;
-      void    *_jm_h = self->handle;
-      jm_inflight_enter (&self->_jm_inflight);
-      Py_BEGIN_ALLOW_THREADS
-        n_out = dp_frame_bits (_jm_h, (size_t)n, _ng0, _cap);
-      Py_END_ALLOW_THREADS
-      jm_inflight_leave (&self->_jm_inflight);
-      if ((size_t)(n_out) > (size_t)(_cap))
-        {
-          Py_DECREF (out_arr);
-          PyErr_Format (
-              PyExc_RuntimeError,
-              "FrameDesc.bits: wrote %zu elements into a buffer of %zu",
-              (size_t)(n_out), (size_t)(_cap));
-          return NULL;
-        }
-      npy_intp  _odim  = (npy_intp)n_out;
-      PyObject *_oview = PyArray_SimpleNewFromData (1, &_odim, NPY_UINT8,
-                                                    PyArray_DATA (out_arr));
-      if (!_oview)
-        {
-          Py_DECREF (out_arr);
-          return NULL;
-        }
-      if (PyArray_SetBaseObject ((PyArrayObject *)_oview, (PyObject *)out_arr)
-          < 0)
-        {
-          Py_DECREF (out_arr);
-          Py_DECREF (_oview);
-          return NULL;
-        }
-      return _oview;
-    }
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  size_t _need = (size_t)n;
-  size_t _cap  = dp_frame_bits_max_out (self->handle, (size_t)n);
-  (void)_need;
-  size_t _adim_need = (size_t)(_cap);
-  if (_adim_need > (size_t)NPY_MAX_INTP)
-    {
-      PyErr_Format (PyExc_OverflowError,
-                    "FrameDesc.bits: output of %zu elements is too large",
-                    _adim_need);
-      return NULL;
-    }
-  npy_intp  _adim = (npy_intp)_adim_need;
-  PyObject *arr0  = PyArray_SimpleNew (1, &_adim, NPY_UINT8);
-  if (!arr0)
-    {
-      return NULL;
-    }
-  uint8_t *_d0 = (uint8_t *)PyArray_DATA ((PyArrayObject *)arr0);
-  if (!self->handle)
-    {
-      Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  /* nogil: GIL released across the pure-C kernel. Two calls on
-   * one object may run at once only if its kernel allows it; a
-   * teardown waits for a running call (gh-2272). */
-  size_t n_out;
-  void  *_jm_h = self->handle;
-  jm_inflight_enter (&self->_jm_inflight);
-  Py_BEGIN_ALLOW_THREADS
-    n_out = dp_frame_bits (_jm_h, (size_t)n, _d0, _cap);
-  Py_END_ALLOW_THREADS
-  jm_inflight_leave (&self->_jm_inflight);
-  if ((size_t)(n_out) > (size_t)(_cap))
-    {
-      Py_DECREF (arr0);
-      PyErr_Format (PyExc_RuntimeError,
-                    "FrameDesc.bits: wrote %zu elements into a buffer of %zu",
-                    (size_t)(n_out), (size_t)(_cap));
-      return NULL;
-    }
-  if ((size_t)n_out == _cap)
-    {
-      return arr0;
-    }
-  npy_intp     _odim = (npy_intp)n_out;
-  PyArray_Dims _rs0  = { &_odim, 1 };
-  PyObject *v0 = PyArray_Resize ((PyArrayObject *)arr0, &_rs0, 0, NPY_CORDER);
-  if (!v0)
-    {
-      Py_DECREF (arr0);
-      return NULL;
-    }
-  Py_DECREF (v0);
-  return arr0;
-}
-
-static PyObject *
 FrameDescObj_crc_ok (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "rx_bits", NULL };
@@ -370,7 +197,7 @@ FrameDescObj_crc_ok (FrameDescObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -383,6 +210,11 @@ FrameDescObj_crc_ok (FrameDescObject *self, PyObject *args, PyObject *kwds)
     y = dp_frame_crc_ok (_jm_h, rx_bits, rx_bits_len);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (rx_bits_arr);
+      return NULL;
+    }
   Py_DECREF (rx_bits_arr);
   return PyLong_FromLong ((long)y);
 }
@@ -392,7 +224,7 @@ FrameDescObj_add_field (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", "bits", NULL };
@@ -414,7 +246,7 @@ FrameDescObj_add_field (FrameDescObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_add_field (self->handle, name, bits, bits_len);
@@ -436,7 +268,7 @@ FrameDescObj_add_stage (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "kind",     "first_field", "n_fields",  "depth",
@@ -508,7 +340,7 @@ FrameDescObj_add_stage (FrameDescObject *self, PyObject *args, PyObject *kwds)
   uint32_t unit_bits = (uint32_t)unit_bits_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_add_stage (self->handle, kind, first_field, n_fields,
@@ -530,7 +362,7 @@ FrameDescObj_field_index (FrameDescObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", NULL };
@@ -539,7 +371,7 @@ FrameDescObj_field_index (FrameDescObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int y = dp_frame_field_index (self->handle, name);
@@ -551,7 +383,7 @@ FrameDescObj_name_field (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "index", "name", NULL };
@@ -570,7 +402,7 @@ FrameDescObj_name_field (FrameDescObject *self, PyObject *args, PyObject *kwds)
   uint32_t index = (uint32_t)index_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_name_field (self->handle, index, name);
@@ -592,7 +424,7 @@ FrameDescObj_add_derived (FrameDescObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "name", "bits", NULL };
@@ -624,7 +456,7 @@ FrameDescObj_add_derived (FrameDescObject *self, PyObject *args,
   size_t bits = (size_t)bits_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_add_derived (self->handle, name, bits);
@@ -640,11 +472,118 @@ FrameDescObj_add_derived (FrameDescObject *self, PyObject *args,
 }
 
 static PyObject *
+FrameDescObj_set_count (FrameDescObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  static char *_kwlist[]
+      = { "name", "first", "last", "unit_bits", "offset", NULL };
+  const char *name          = NULL;
+  const char *first         = NULL;
+  const char *last          = NULL;
+  long long   unit_bits_raw = 1;
+  int         offset        = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "sss|Li", _kwlist, &name,
+                                    &first, &last, &unit_bits_raw, &offset))
+    return NULL;
+  if (unit_bits_raw < 0 || unit_bits_raw > (long long)UINT32_MAX)
+    {
+      PyErr_Format (
+          PyExc_OverflowError,
+          "unit_bits: %lld is out of range for uint32_t [%lld, %lld]",
+          (long long)unit_bits_raw, (long long)0, (long long)UINT32_MAX);
+      return NULL;
+    }
+  uint32_t unit_bits = (uint32_t)unit_bits_raw;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  int _rc = dp_frame_set_count (self->handle, name, first, last, unit_bits,
+                                offset);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "cannot make the field a count: a name is not in the "
+                    "description, last comes before first, the field has "
+                    "bits of its own or a stage fills it, or the frame is "
+                    "already built",
+                    (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+FrameDescObj_set_marker (FrameDescObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "name", NULL };
+  const char  *name      = NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "s", _kwlist, &name))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  int _rc = dp_frame_set_marker (self->handle, name);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "cannot be the marker: no field has the name, its bits "
+                    "are not given (data, a count, a field a stage fills), "
+                    "it is an alternating run, or the frame is already built",
+                    (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+FrameDescObj_set_fixed (FrameDescObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "name", NULL };
+  const char  *name      = NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "s", _kwlist, &name))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  int _rc = dp_frame_set_fixed (self->handle, name);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "cannot mark the field as fixed: no field has the name, "
+                    "its bits are not given (data, a count, a field a stage "
+                    "fills), or the frame is already built",
+                    (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
+
+static PyObject *
 FrameDescObj_add_data (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "name", "len", NULL };
@@ -676,7 +615,7 @@ FrameDescObj_add_data (FrameDescObject *self, PyObject *args, PyObject *kwds)
   size_t len = (size_t)len_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_add_data (self->handle, name, len);
@@ -699,18 +638,21 @@ FrameDescObj_add_stage_over (FrameDescObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
-  static char *_kwlist[]
-      = { "kind", "first", "last", "depth", "unit_bits", NULL };
-  int         kind          = 0;
-  const char *first         = NULL;
-  const char *last          = NULL;
-  long long   depth_raw     = 0;
-  long long   unit_bits_raw = 0;
-  if (!PyArg_ParseTupleAndKeywords (args, kwds, "iss|LL", _kwlist, &kind,
-                                    &first, &last, &depth_raw, &unit_bits_raw))
+  static char *_kwlist[]     = { "kind",      "first",    "last",     "depth",
+                                 "unit_bits", "emit_num", "emit_den", NULL };
+  int          kind          = 0;
+  const char  *first         = NULL;
+  const char  *last          = NULL;
+  long long    depth_raw     = 0;
+  long long    unit_bits_raw = 0;
+  long long    emit_num_raw  = 0;
+  long long    emit_den_raw  = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "iss|LLLL", _kwlist, &kind,
+                                    &first, &last, &depth_raw, &unit_bits_raw,
+                                    &emit_num_raw, &emit_den_raw))
     return NULL;
   if (depth_raw < 0 || depth_raw > (long long)UINT32_MAX)
     {
@@ -729,13 +671,31 @@ FrameDescObj_add_stage_over (FrameDescObject *self, PyObject *args,
       return NULL;
     }
   uint32_t unit_bits = (uint32_t)unit_bits_raw;
+  if (emit_num_raw < 0 || emit_num_raw > (long long)UINT32_MAX)
+    {
+      PyErr_Format (PyExc_OverflowError,
+                    "emit_num: %lld is out of range for uint32_t [%lld, %lld]",
+                    (long long)emit_num_raw, (long long)0,
+                    (long long)UINT32_MAX);
+      return NULL;
+    }
+  uint32_t emit_num = (uint32_t)emit_num_raw;
+  if (emit_den_raw < 0 || emit_den_raw > (long long)UINT32_MAX)
+    {
+      PyErr_Format (PyExc_OverflowError,
+                    "emit_den: %lld is out of range for uint32_t [%lld, %lld]",
+                    (long long)emit_den_raw, (long long)0,
+                    (long long)UINT32_MAX);
+      return NULL;
+    }
+  uint32_t emit_den = (uint32_t)emit_den_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_add_stage_over (self->handle, kind, first, last, depth,
-                                     unit_bits);
+                                     unit_bits, emit_num, emit_den);
   if (_rc < 0)
     {
       PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
@@ -753,12 +713,12 @@ FrameDescObj_build (FrameDescObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   int _rc = dp_frame_build (self->handle);
@@ -779,7 +739,7 @@ FrameDescObj_deframe_max_out (FrameDescObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   Py_ssize_t rx_bits_len = 0;
@@ -787,7 +747,7 @@ FrameDescObj_deframe_max_out (FrameDescObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -799,7 +759,7 @@ FrameDescObj_deframe (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "rx_bits", "out", NULL };
@@ -846,7 +806,7 @@ FrameDescObj_deframe (FrameDescObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (rx_bits_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
           return NULL;
         }
       size_t _omax = dp_frame_deframe_max_out (
@@ -864,7 +824,7 @@ FrameDescObj_deframe (FrameDescObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (rx_bits_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
           return NULL;
         }
       size_t n_out
@@ -900,7 +860,7 @@ FrameDescObj_deframe (FrameDescObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (rx_bits_arr);
@@ -928,7 +888,7 @@ FrameDescObj_deframe (FrameDescObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t n_out
@@ -964,7 +924,7 @@ FrameDescObj_read_field (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "rx_bits", "name", NULL };
@@ -986,7 +946,7 @@ FrameDescObj_read_field (FrameDescObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   const char *_why = NULL;
@@ -1010,7 +970,7 @@ FrameDescObj_read_field_bits_max_out (FrameDescObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   Py_ssize_t rx_bits_len = 0;
@@ -1018,7 +978,7 @@ FrameDescObj_read_field_bits_max_out (FrameDescObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -1031,7 +991,7 @@ FrameDescObj_read_field_bits (FrameDescObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "rx_bits", "name", "out", NULL };
@@ -1079,7 +1039,7 @@ FrameDescObj_read_field_bits (FrameDescObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (rx_bits_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
           return NULL;
         }
       size_t _omax = dp_frame_read_field_bits_max_out (
@@ -1097,7 +1057,7 @@ FrameDescObj_read_field_bits (FrameDescObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (rx_bits_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
           return NULL;
         }
       const char *_why  = NULL;
@@ -1143,7 +1103,7 @@ FrameDescObj_read_field_bits (FrameDescObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (rx_bits_arr);
@@ -1172,7 +1132,7 @@ FrameDescObj_read_field_bits (FrameDescObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   const char *_why = NULL;
@@ -1215,15 +1175,18 @@ FrameDescObj_read_field_bits (FrameDescObject *self, PyObject *args,
 
 static PyStructSequence_Field FrameDescObj_check_fields[] = {
   { "passed",
-    "Every check good: 1 yes, 0 no. Also 0 when nothing was checked -- see "
-    "`checked`. Named `passed` rather than `pass` because the obvious name is "
-    "a Python keyword and `r.pass` will not parse." },
+    "Every check good: 1 yes, 0 no. Also 0 when nothing verified the frame -- "
+    "see `units`. Named `passed` rather than `pass` because the obvious name "
+    "is a Python keyword and `r.pass` will not parse." },
   { "stages", "Stages in the description." },
-  { "checked", "How many were reversed here. 0 means the description carries "
-               "no reversible stage, which is why `pass` is 0: carrying no "
-               "check is not the same answer as passing one." },
-  { "units", "Checks performed: one for a CRC, one per codeword for an "
-             "interleaved outer code." },
+  { "checked",
+    "How many were reversed here. A randomizer or an interleaver counts and "
+    "verifies nothing: `units` says whether the frame was checked." },
+  { "units",
+    "Checks performed: one for a CRC, one per codeword for an interleaved "
+    "outer code, none for a randomizer or an interleaver. 0 means nothing "
+    "verified the frame, and `passed` is then 0: carrying no check is not the "
+    "same answer as passing one." },
   { "ok", "How many came out good -- clean or repaired." },
   { "corrected", "How many needed and received repair." },
   { "symbols", "Symbol errors repaired across the frame." },
@@ -1231,9 +1194,9 @@ static PyStructSequence_Field FrameDescObj_check_fields[] = {
 };
 static PyStructSequence_Desc FrameDescObj_check_desc
     = { "doppler.wfm.FrameCheck",
-        "What checking one received frame found. `ok == units` is the "
-        "verdict; `symbols` is what it cost, which is margin being spent and "
-        "is visible before it is lost.",
+        "What checking one received frame found. `passed` is the verdict and "
+        "`units == 0` says nothing verified the frame; `symbols` is what it "
+        "cost, which is margin being spent and is visible before it is lost.",
         FrameDescObj_check_fields, 7 };
 static PyTypeObject *FrameDescObj_check_type = NULL;
 
@@ -1242,7 +1205,7 @@ FrameDescObj_check (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "rx_bits", NULL };
@@ -1272,7 +1235,7 @@ FrameDescObj_check (FrameDescObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -1285,6 +1248,11 @@ FrameDescObj_check (FrameDescObject *self, PyObject *args, PyObject *kwds)
     _r = dp_frame_check (_jm_h, rx_bits, rx_bits_len);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (rx_bits_arr);
+      return NULL;
+    }
   Py_DECREF (rx_bits_arr);
   PyObject *_o = PyStructSequence_New (FrameDescObj_check_type);
   if (!_o)
@@ -1310,12 +1278,12 @@ FrameDescObj_n_fields (FrameDescObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t y = dp_frame_n_fields (self->handle);
@@ -1327,12 +1295,12 @@ FrameDescObj_n_stages (FrameDescObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t y = dp_frame_n_stages (self->handle);
@@ -1344,7 +1312,7 @@ FrameDescObj_field_off (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "i", NULL };
@@ -1374,7 +1342,7 @@ FrameDescObj_field_off (FrameDescObject *self, PyObject *args, PyObject *kwds)
   size_t i = (size_t)i_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t y = dp_frame_field_off (self->handle, i);
@@ -1386,7 +1354,7 @@ FrameDescObj_field_bits (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "i", NULL };
@@ -1416,7 +1384,7 @@ FrameDescObj_field_bits (FrameDescObject *self, PyObject *args, PyObject *kwds)
   size_t i = (size_t)i_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t y = dp_frame_field_bits (self->handle, i);
@@ -1429,7 +1397,7 @@ FrameDescObj_stage_first (FrameDescObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "i", NULL };
@@ -1459,7 +1427,7 @@ FrameDescObj_stage_first (FrameDescObject *self, PyObject *args,
   size_t i = (size_t)i_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t y = dp_frame_stage_first (self->handle, i);
@@ -1471,7 +1439,7 @@ FrameDescObj_stage_bits (FrameDescObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "i", NULL };
@@ -1501,18 +1469,223 @@ FrameDescObj_stage_bits (FrameDescObject *self, PyObject *args, PyObject *kwds)
   size_t i = (size_t)i_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   size_t y = dp_frame_stage_bits (self->handle, i);
   return PyLong_FromUnsignedLongLong ((unsigned long long)y);
+}
+
+static PyObject *
+FrameDescObj_bits_max_out (FrameDescObject *self, PyObject *args)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  Py_ssize_t n = 0;
+  if (!PyArg_ParseTuple (args, "n", &n))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  return PyLong_FromSize_t (dp_frame_bits_max_out (self->handle, (size_t)n));
+}
+
+static PyObject *
+FrameDescObj_bits (FrameDescObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "count", "out", NULL };
+  Py_ssize_t   n         = 1;
+  PyObject    *out_obj   = NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "|nO", _kwlist, &n, &out_obj))
+    return NULL;
+  if (out_obj && out_obj != Py_None)
+    {
+      /* Require the exact dtype AND C-contiguity — either mismatch makes
+       * the marshal write into a temp copy, not the caller's buffer. */
+      if (!PyArray_Check (out_obj)
+          || PyArray_TYPE ((PyArrayObject *)out_obj) != NPY_UINT8
+          || !PyArray_IS_C_CONTIGUOUS ((PyArrayObject *)out_obj)
+          || !PyArray_ISWRITEABLE ((PyArrayObject *)out_obj))
+        {
+          PyErr_SetString (PyExc_TypeError,
+                           "out must be a writable, C-contiguous"
+                           " ndarray of the output dtype");
+          return NULL;
+        }
+      PyArrayObject *out_arr
+          = jm_array_arg (out_obj, NPY_UINT8,
+                          NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_WRITEABLE, "out");
+      if (!out_arr)
+        {
+          return NULL;
+        }
+      size_t _cap = (size_t)PyArray_SIZE (out_arr);
+      if (!self->handle)
+        {
+          Py_DECREF (out_arr);
+          PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+          return NULL;
+        }
+      size_t _omax    = dp_frame_bits_max_out (self->handle, (size_t)n);
+      size_t _min_cap = _omax;
+      if (_cap < _min_cap)
+        {
+          PyErr_Format (PyExc_ValueError, "out has %zu elements, need >= %zu",
+                        _cap, _min_cap);
+          Py_DECREF (out_arr);
+          return NULL;
+        }
+      if (!self->handle)
+        {
+          Py_DECREF (out_arr);
+          PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+          return NULL;
+        }
+      const char *_why = NULL;
+      /* nogil: GIL released across the pure-C kernel. Two calls on
+       * one object may run at once only if its kernel allows it; a
+       * teardown waits for a running call (gh-2272). */
+      uint8_t *_ng0 = (uint8_t *)PyArray_DATA (out_arr);
+      size_t   n_out;
+      void    *_jm_h = self->handle;
+      jm_inflight_enter (&self->_jm_inflight);
+      Py_BEGIN_ALLOW_THREADS
+        n_out = dp_frame_desc_bits (_jm_h, (size_t)n, _ng0, _cap, &_why);
+      Py_END_ALLOW_THREADS
+      jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          return NULL;
+        }
+      if (n_out == (SIZE_MAX))
+        {
+          Py_DECREF (out_arr);
+          if (_why)
+            PyErr_SetString (PyExc_ValueError, _why);
+          else
+            PyErr_SetString (PyExc_ValueError, "bits failed");
+          return NULL;
+        }
+      if ((size_t)(n_out) > (size_t)(_cap))
+        {
+          Py_DECREF (out_arr);
+          PyErr_Format (
+              PyExc_RuntimeError,
+              "FrameDesc.bits: wrote %zu elements into a buffer of %zu",
+              (size_t)(n_out), (size_t)(_cap));
+          return NULL;
+        }
+      npy_intp  _odim  = (npy_intp)n_out;
+      PyObject *_oview = PyArray_SimpleNewFromData (1, &_odim, NPY_UINT8,
+                                                    PyArray_DATA (out_arr));
+      if (!_oview)
+        {
+          Py_DECREF (out_arr);
+          return NULL;
+        }
+      if (PyArray_SetBaseObject ((PyArrayObject *)_oview, (PyObject *)out_arr)
+          < 0)
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (_oview);
+          return NULL;
+        }
+      return _oview;
+    }
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  size_t _need = (size_t)n;
+  size_t _cap  = dp_frame_bits_max_out (self->handle, (size_t)n);
+  (void)_need;
+  size_t _adim_need = (size_t)(_cap);
+  if (_adim_need > (size_t)NPY_MAX_INTP)
+    {
+      PyErr_Format (PyExc_OverflowError,
+                    "FrameDesc.bits: output of %zu elements is too large",
+                    _adim_need);
+      return NULL;
+    }
+  npy_intp  _adim = (npy_intp)_adim_need;
+  PyObject *arr0  = PyArray_SimpleNew (1, &_adim, NPY_UINT8);
+  if (!arr0)
+    {
+      return NULL;
+    }
+  uint8_t *_d0 = (uint8_t *)PyArray_DATA ((PyArrayObject *)arr0);
+  if (!self->handle)
+    {
+      Py_DECREF (arr0);
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
+      return NULL;
+    }
+  const char *_why = NULL;
+  /* nogil: GIL released across the pure-C kernel. Two calls on
+   * one object may run at once only if its kernel allows it; a
+   * teardown waits for a running call (gh-2272). */
+  size_t n_out;
+  void  *_jm_h = self->handle;
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    n_out = dp_frame_desc_bits (_jm_h, (size_t)n, _d0, _cap, &_why);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      return NULL;
+    }
+  if (n_out == (SIZE_MAX))
+    {
+      Py_DECREF (arr0);
+      if (_why)
+        PyErr_SetString (PyExc_ValueError, _why);
+      else
+        PyErr_SetString (PyExc_ValueError, "bits failed");
+      return NULL;
+    }
+  if ((size_t)(n_out) > (size_t)(_cap))
+    {
+      Py_DECREF (arr0);
+      PyErr_Format (PyExc_RuntimeError,
+                    "FrameDesc.bits: wrote %zu elements into a buffer of %zu",
+                    (size_t)(n_out), (size_t)(_cap));
+      return NULL;
+    }
+  if ((size_t)n_out == _cap)
+    {
+      return arr0;
+    }
+  npy_intp     _odim = (npy_intp)n_out;
+  PyArray_Dims _rs0  = { &_odim, 1 };
+  PyObject *v0 = PyArray_Resize ((PyArrayObject *)arr0, &_rs0, 0, NPY_CORDER);
+  if (!v0)
+    {
+      Py_DECREF (arr0);
+      return NULL;
+    }
+  Py_DECREF (v0);
+  return arr0;
 }
 static PyObject *
 FrameDesc_getprop_rx_ok (FrameDescObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->rx_ok);
@@ -1522,7 +1695,7 @@ FrameDesc_getprop_rx_units (FrameDescObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->rx_units);
@@ -1532,7 +1705,7 @@ FrameDesc_getprop_rx_checked (FrameDescObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->rx_checked);
@@ -1542,7 +1715,7 @@ FrameDesc_getprop_rx_symbols (FrameDescObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->rx_symbols);
@@ -1552,7 +1725,7 @@ FrameDesc_getprop_nbits (FrameDescObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nbits);
@@ -1562,7 +1735,7 @@ FrameDesc_getprop__capsule (FrameDescObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameDesc is destroyed");
       return NULL;
     }
   /* Lent, not owned: the capsule never frees the pointer, and
@@ -1574,16 +1747,19 @@ FrameDesc_getprop__capsule (FrameDescObject *self, void *Py_UNUSED (closure))
 static PyGetSetDef FrameDesc_getset[] = {
   { "rx_ok", (getter)FrameDesc_getprop_rx_ok, NULL,
     "Checks that came out good in the last deframe() -- one per CRC, one per "
-    "outer-code codeword. `rx_ok == rx_units` is the verdict.\n",
+    "outer-code codeword. The frame is good when `rx_units` is not 0 and "
+    "`rx_ok == rx_units`.\n",
     NULL },
   { "rx_units", (getter)FrameDesc_getprop_rx_units, NULL,
-    "Checks the last deframe() performed across every stage it reversed.\n",
+    "Checks the last deframe() performed across every stage it reversed: one "
+    "per CRC, one per outer-code codeword, none for a randomizer or an "
+    "interleaver. 0 means nothing verified the frame, which is a different "
+    "fact from a check that failed.\n",
     NULL },
   { "rx_checked", (getter)FrameDesc_getprop_rx_checked, NULL,
-    "Stages the last deframe() actually reversed. 0 means the description "
-    "carries no reversible stage at all -- which is why `rx_ok` is 0 too, and "
-    "is a different fact from a check that failed. An FER conflating them "
-    "scores every unprotected frame as an error.\n",
+    "Stages the last deframe() actually reversed. A randomizer counts here "
+    "and verifies nothing, so read `rx_units` to know whether the frame was "
+    "checked.\n",
     NULL },
   { "rx_symbols", (getter)FrameDesc_getprop_rx_symbols, NULL,
     "Symbol errors the last deframe() repaired. Margin being spent, visible "
@@ -1641,60 +1817,6 @@ FrameDescObj_exit (FrameDescObject *self, PyObject *args)
 
 static PyMethodDef FrameDescObj_methods[] = {
 
-  { "bits", (PyCFunction)(void *)FrameDescObj_bits,
-    METH_VARARGS | METH_KEYWORDS,
-    "bits(count=1, out=None) -> ndarray\n"
-    "\n"
-    "Materialise n consecutive frames, one bit per byte.\n"
-    "\n"
-    "n counts FRAMES, not bits: a descriptor describes one frame, and a\n"
-    "capture holds many. It is the truth for a transmitter that sends the\n"
-    "same frame n times -- a data source of n copies of the payload, one\n"
-    "chunk a frame -- so a stream compared against this lines up with the\n"
-    "one that was transmitted.\n"
-    "\n"
-    "Parameters\n"
-    "----------\n"
-    "count : int\n"
-    "    How many output samples to ask for. The call may return fewer; size\n"
-    "    an `out=` buffer with the matching `_max_out()` when you need the\n"
-    "    worst case.\n"
-    "out : npt.NDArray[np.uint8] | None\n"
-    "    Output, one bit per byte.\n"
-    "\n"
-    "Returns\n"
-    "-------\n"
-    "NDArray[np.uint8]\n"
-    "    Bits written.\n"
-    "\n"
-    "Examples\n"
-    "--------\n"
-    ">>> import numpy as np\n"
-    ">>> from doppler.wfm import FrameDesc\n"
-    ">>> sync = np.array([1,1,1,1,1,0,0,1,1,0,1,0,1], np.uint8)\n"
-    ">>> payload = np.array([0,1,1,0,1,0,0,1,1,1,0,0,0,1,0,1], np.uint8)\n"
-    ">>> d = FrameDesc(sync=sync, payload=payload, crc=\"crc16\")\n"
-    ">>> d.build()\n"
-    ">>> len(d.bits())        # one frame: 13 + 16 + 16\n"
-    "45\n"
-    ">>> len(d.bits(2))       # n counts FRAMES, tiled the way a capture is\n"
-    "90\n" },
-  { "bits_max_out", (PyCFunction)FrameDescObj_bits_max_out, METH_VARARGS,
-    "bits_max_out(n) -> int\n"
-    "\n"
-    "Bits dp_frame_bits will write for n frames — `n * nbits`.\n"
-    "\n"
-    "Parameters\n"
-    "----------\n"
-    "n : int\n"
-    "    Frame repetitions.\n"
-    "\n"
-    "Returns\n"
-    "-------\n"
-    "int\n"
-    "    `n * nbits`, the output capacity in bits (one per byte) that\n"
-    "    dp_frame_bits() needs; 0 for a NULL state or an unbuilt\n"
-    "    description.\n" },
   { "crc_ok", (PyCFunction)(void *)FrameDescObj_crc_ok,
     METH_VARARGS | METH_KEYWORDS,
     "crc_ok(rx_bits) -> int\n"
@@ -1791,17 +1913,17 @@ static PyMethodDef FrameDescObj_methods[] = {
     "\n"
     "Append one transform and -- the load-bearing part -- the span of fields "
     "it covers. `kind` is a stage kind: `STAGE_CRC16`, `STAGE_RS`, "
-    "`STAGE_RANDOMISE`, `STAGE_CONV`, `STAGE_INTERLEAVE` from `doppler.wfm`, "
-    "or a caller's own from `STAGE_USER` up. It stays an INT rather than a "
-    "name because the kind is an open `uint32_t` a caller extends -- the "
-    "constants are generated from the C enum, so there is nothing to "
-    "transcribe. `n_fields = 0` means the stage does not run. A stage that "
-    "inherited whatever ran before it is the representation that cannot "
-    "express a CCSDS CADU, where the marker is covered by the inner code and "
-    "by neither the outer code nor the randomiser. `unit_bits` applies to "
-    "`interleave` alone and is the bits per permuted unit (0 reads as 1); its "
-    "ROW count is `depth` and its column count is derived from the span the "
-    "stage covers.\n"
+    "`STAGE_RANDOMISE`, `STAGE_CONV`, `STAGE_INTERLEAVE`, `STAGE_BCH` from "
+    "`doppler.wfm`, or a caller's own from `STAGE_USER` up. It stays an INT "
+    "rather than a name because the kind is an open `uint32_t` a caller "
+    "extends -- the constants are generated from the C enum, so there is "
+    "nothing to transcribe. `n_fields = 0` means the stage does not run. A "
+    "stage that inherited whatever ran before it is the representation that "
+    "cannot express a CCSDS CADU, where the marker is covered by the inner "
+    "code and by neither the outer code nor the randomiser. `unit_bits` "
+    "applies to `interleave` alone and is the bits per permuted unit (0 reads "
+    "as 1); its ROW count is `depth` and its column count is derived from the "
+    "span the stage covers.\n"
     "\n"
     "n_fields is the load-bearing part and 0 means the stage does not run. A\n"
     "stage that inherited \"everything before me\" instead of declaring its\n"
@@ -1811,8 +1933,8 @@ static PyMethodDef FrameDescObj_methods[] = {
     "Parameters\n"
     "----------\n"
     "kind : int, default 0\n"
-    "    stage kind: a dp_wfm_stage_kind_t value (0=crc16…4=interleave), or\n"
-    "    a caller's own from `DP_WFM_STAGE_USER` (0x1000) up, whose kernel\n"
+    "    stage kind: a dp_wfm_stage_kind_t value (0=crc16…5=bch), or a\n"
+    "    caller's own from `DP_WFM_STAGE_USER` (0x1000) up, whose kernel\n"
     "    then has to reach the assembler through its ops table.\n"
     "first_field : int, default 0\n"
     "    First field covered.\n"
@@ -1987,6 +2109,129 @@ static PyMethodDef FrameDescObj_methods[] = {
     "0\n"
     ">>> d.add_derived(\"crc\", 16)          # a stage will fill it\n"
     "1\n" },
+  { "set_count", (PyCFunction)(void *)FrameDescObj_set_count,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_count(name, first, last, unit_bits, offset) -> None\n"
+    "\n"
+    "Make a field the count of others: a length in the frame itself.\n"
+    "\n"
+    "The field is appended first, with dp_frame_add_derived, which gives its\n"
+    "width. This says what it counts, once the counted fields are there. The\n"
+    "value is the bits from first to last over unit_bits, plus offset, and\n"
+    "is filled in before a CRC covers it.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "name : str\n"
+    "    the field that holds the count.\n"
+    "first : str\n"
+    "    name of the first field counted.\n"
+    "last : str\n"
+    "    name of the last field counted; may equal first.\n"
+    "unit_bits : int, default 1\n"
+    "    bits in one unit: 8 counts octets.\n"
+    "offset : int, default 0\n"
+    "    added to the units: -1 for a length sent minus one.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``cannot make the field a count: a name is not in the description,\n"
+    "    last comes before first, the field has bits of its own or a stage\n"
+    "    fills it, or the frame is already built``, with the return code\n"
+    "    appended (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.wfm import FrameDesc\n"
+    ">>> d = FrameDesc()\n"
+    ">>> d.add_derived(\"length\", 8)\n"
+    "0\n"
+    ">>> d.add_field(\"payload\", np.ones(24, np.uint8))\n"
+    "1\n"
+    ">>> d.set_count(\"length\", \"length\", \"payload\", unit_bits=8, "
+    "offset=-1)\n"
+    ">>> d.build()\n"
+    ">>> d.read_field(d.bits(), \"length\")     # four octets, minus one\n"
+    "3\n" },
+  { "set_marker", (PyCFunction)(void *)FrameDescObj_set_marker,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_marker(name) -> None\n"
+    "\n"
+    "Name the field a receiver finds the frame by.\n"
+    "\n"
+    "Needed only where no stage tells it. With a stage, the marker is the\n"
+    "last given field ahead of what the stages cover. Without one, a\n"
+    "header's given bits look like a marker too, and a reader refuses the\n"
+    "description until the marker is named. Naming a second field moves the\n"
+    "mark. Nothing that is sent changes.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "name : str\n"
+    "    a field whose bits are given, and not an alternating run, which\n"
+    "    looks the same two bits later.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``cannot be the marker: no field has the name, its bits are not\n"
+    "    given (data, a count, a field a stage fills), it is an alternating\n"
+    "    run, or the frame is already built``, with the return code appended\n"
+    "    (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.wfm import FrameDesc, field_bits\n"
+    ">>> d = FrameDesc()\n"
+    ">>> d.add_field(\"sync\", field_bits(\"0x1ACFFC1D\"))\n"
+    "0\n"
+    ">>> d.add_field(\"id\", np.array([0, 1, 1, 0], np.uint8))\n"
+    "1\n"
+    ">>> d.add_data(\"payload\", 64)\n"
+    "2\n"
+    ">>> d.set_marker(\"sync\")        # not the id behind it\n"
+    ">>> d.build()\n" },
+  { "set_fixed", (PyCFunction)(void *)FrameDescObj_set_fixed,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_fixed(name) -> None\n"
+    "\n"
+    "Say that a field holds the described bits in every frame.\n"
+    "\n"
+    "For a receiver: a start with other bits there is no frame. Mark a\n"
+    "version or a spare field so. Do not mark an identifier or a sequence\n"
+    "number, although the description gives bits for them as well: the next\n"
+    "frame has others, and would be thrown away. Nothing is checked unless\n"
+    "it is said here, and nothing that is sent changes.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "name : str\n"
+    "    a field whose bits are given.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``cannot mark the field as fixed: no field has the name, its bits\n"
+    "    are not given (data, a count, a field a stage fills), or the frame\n"
+    "    is already built``, with the return code appended (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.wfm import FrameDesc\n"
+    ">>> d = FrameDesc()\n"
+    ">>> d.add_field(\"version\", np.zeros(2, np.uint8))\n"
+    "0\n"
+    ">>> d.add_data(\"payload\", 64)\n"
+    "1\n"
+    ">>> d.set_fixed(\"version\")\n"
+    ">>> d.build()\n" },
   { "add_data", (PyCFunction)(void *)FrameDescObj_add_data,
     METH_VARARGS | METH_KEYWORDS,
     "add_data(name, len) -> int\n"
@@ -2002,7 +2247,7 @@ static PyMethodDef FrameDescObj_methods[] = {
     "`data=`), and a CRC or outer code covering the field covers that\n"
     "frame's chunk. It is a method rather than Field text in\n"
     "dp_frame_add_field because an object takes bits, and a data field has\n"
-    "none (rx-frame-description.md, D5).\n"
+    "none (docs/design/frames.md, \"Fields\").\n"
     "\n"
     "A frame draws from one data source, so a description carries at most\n"
     "one data field; a second is refused where geometry is judged, by the\n"
@@ -2053,7 +2298,8 @@ static PyMethodDef FrameDescObj_methods[] = {
     "62\n" },
   { "add_stage_over", (PyCFunction)(void *)FrameDescObj_add_stage_over,
     METH_VARARGS | METH_KEYWORDS,
-    "add_stage_over(kind, first, last, depth, unit_bits) -> int\n"
+    "add_stage_over(kind, first, last, depth, unit_bits, emit_num, emit_den) "
+    "-> int\n"
     "\n"
     "Append a stage covering `[first .. last]` BY NAME -- "
     "`add_stage_over(STAGE_CRC16, \"payload\", \"crc\")` says what three "
@@ -2068,6 +2314,9 @@ static PyMethodDef FrameDescObj_methods[] = {
     "applies the invariant the layout already enforces rather than adding\n"
     "one.\n"
     "\n"
+    "A convolutional code covers the whole frame, and sends more than it\n"
+    "takes:\n"
+    "\n"
     "Parameters\n"
     "----------\n"
     "kind : int\n"
@@ -2081,6 +2330,11 @@ static PyMethodDef FrameDescObj_methods[] = {
     "    RS / interleave depth; 0 when unused.\n"
     "unit_bits : int, default 0\n"
     "    interleave unit; 0 reads as 1.\n"
+    "emit_num : int, default 0\n"
+    "    with emit_den, the bits a convolutional stage sends for each bit it\n"
+    "    takes: 2 and 1 for rate 1/2. 0 and 0 when unused.\n"
+    "emit_den : int, default 0\n"
+    "    see emit_num.\n"
     "\n"
     "Returns\n"
     "-------\n"
@@ -2111,7 +2365,22 @@ static PyMethodDef FrameDescObj_methods[] = {
     "0\n"
     ">>> d.build()\n"
     ">>> d.crc_ok(d.bits())                # its own bits are its own truth\n"
-    "1\n" },
+    "1\n"
+    "\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.wfm import FrameDesc, STAGE_CONV\n"
+    ">>> d = FrameDesc()\n"
+    ">>> d.add_field(\"sync\", np.array([1, 1, 1, 0, 0, 1, 0, 1], np.uint8))\n"
+    "0\n"
+    ">>> d.add_field(\"payload\", np.array([0, 1, 1, 0, 1, 0, 0, 1], "
+    "np.uint8))\n"
+    "1\n"
+    ">>> d.add_stage_over(STAGE_CONV, \"sync\", \"payload\", emit_num=2, "
+    "emit_den=1)\n"
+    "0\n"
+    ">>> d.build()\n"
+    ">>> d.nbits                           # 16 bits in, 32 symbols out\n"
+    "32\n" },
   { "build", (PyCFunction)FrameDescObj_build, METH_NOARGS,
     "build() -> None\n"
     "\n"
@@ -2121,7 +2390,7 @@ static PyMethodDef FrameDescObj_methods[] = {
     "there is no earlier moment at which it is complete. A description with a "
     "data field builds too, laid out from its lengths with its stages proved "
     "runnable over a discarded chunk: it has no single frame, so bits() "
-    "returns none, while deframe() and check() work. Raises if it is empty, "
+    "refuses, while deframe() and check() work. Raises if it is empty, "
     "unbuildable, names a stage no kernel here covers, or was already built.\n"
     "\n"
     "The point at which a description is checked, which for dp_frame_create\n"
@@ -2141,12 +2410,14 @@ static PyMethodDef FrameDescObj_methods[] = {
     "field has no bits until a source draws them, so the description is laid\n"
     "out from its lengths and its stages are proved runnable over a chunk\n"
     "that is thrown away. It then has no single frame, so dp_frame_bits\n"
-    "writes none, while dp_frame_deframe and dp_frame_check work as for any\n"
-    "other -- a receiver needs the data field's length and nothing else.\n"
+    "writes none and dp_frame_desc_bits refuses, while dp_frame_deframe and\n"
+    "dp_frame_check work as for any other -- a receiver needs the data\n"
+    "field's length and nothing else.\n"
     "\n"
     "The inner encoder starts from the all-zero register on every build: a\n"
     "description describes ONE frame. A stream of CADUs sharing one register\n"
-    "is a transmitter's job and lives in `dp_ccsds_tm_frame_encode`.\n"
+    "is a transmitter's job, and in C it hands its encoder to\n"
+    "`dp_ccsds_tm_frame_ops`.\n"
     "\n"
     "Raises\n"
     "------\n"
@@ -2195,8 +2466,8 @@ static PyMethodDef FrameDescObj_methods[] = {
     "The verdict comes back as read-backs (`ok`, `units`, `checked`,\n"
     "`symbols`), not as a return value, since the return is the bits. Read\n"
     "them exactly as dp_frame_check_t's, including the distinction that\n"
-    "matters most: `checked == 0` says the description carries no reversible\n"
-    "stage at all, which is a different fact from a check that failed.\n"
+    "matters most: `units == 0` says nothing in the description verifies the\n"
+    "frame, which is a different fact from a check that failed.\n"
     "\n"
     "A stage with no `undo` kernel — a convolutional inner code, which a\n"
     "receiver cannot even frame-sync through — is reported as not checked\n"
@@ -2344,8 +2615,9 @@ static PyMethodDef FrameDescObj_methods[] = {
     ">>> d = FrameDesc()\n"
     ">>> d.add_field(\"vcid\", np.array([0, 0, 0, 0, 0, 1], np.uint8))\n"
     "0\n"
-    ">>> d.build()\n"
-    ">>> d.read_field_bits(d.bits(), \"vcid\").tolist()\n"
+    ">>> rx = np.array([0, 0, 0, 0, 0, 1], np.uint8)\n"
+    ">>> d.read_field_bits(rx, \"vcid\").tolist()       # before build() or "
+    "after\n"
     "[0, 0, 0, 0, 0, 1]\n" },
   { "read_field_bits_max_out",
     (PyCFunction)FrameDescObj_read_field_bits_max_out, METH_VARARGS,
@@ -2357,12 +2629,13 @@ static PyMethodDef FrameDescObj_methods[] = {
     "Parameters\n"
     "----------\n"
     "rx_bits_len : int\n"
-    "    unused; the length is the description's.\n"
+    "    how many bits will be read from; at least the frame's.\n"
     "\n"
     "Returns\n"
     "-------\n"
     "int\n"
-    "    the frame's length in bits.\n" },
+    "    the frame's length in bits; before dp_frame_build(), "
+    "rx_bits_len.\n" },
   { "check", (PyCFunction)(void *)FrameDescObj_check,
     METH_VARARGS | METH_KEYWORDS,
     "check(rx_bits) -> FrameCheck record (passed, stages, checked, units, ok, "
@@ -2403,11 +2676,11 @@ static PyMethodDef FrameDescObj_methods[] = {
     "Returns\n"
     "-------\n"
     "FrameCheck\n"
-    "    The outcome. passed is 0 and checked is 0 when the description\n"
-    "    carries no reversible stage at all — \"carries no check\" is not "
-    "\"the\n"
+    "    The outcome. passed is 0 and units is 0 when nothing in the\n"
+    "    description verifies the frame — \"carries no check\" is not \"the\n"
     "    check passed\", and an FER conflating them would score every\n"
-    "    unprotected frame as perfect.\n"
+    "    unprotected frame as perfect. A randomizer or an interleaver is\n"
+    "    undone and counted in checked, and verifies nothing.\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -2433,7 +2706,7 @@ static PyMethodDef FrameDescObj_methods[] = {
     ">>> n = FrameDesc(sync=sync, payload=payload, crc=\"none\")\n"
     ">>> n.build()\n"
     ">>> c = n.check(n.bits(1))\n"
-    ">>> c.passed, c.checked\n"
+    ">>> c.passed, c.units\n"
     "(0, 0)\n" },
   { "n_fields", (PyCFunction)FrameDescObj_n_fields, METH_NOARGS,
     "n_fields() -> int\n"
@@ -2589,6 +2862,73 @@ static PyMethodDef FrameDescObj_methods[] = {
     ">>> d.build()\n"
     ">>> d.stage_bits(0)      # payload+CRC: what crc16 covered\n"
     "32\n" },
+  { "bits", (PyCFunction)(void *)FrameDescObj_bits,
+    METH_VARARGS | METH_KEYWORDS,
+    "bits(count=1, out=None) -> ndarray\n"
+    "\n"
+    "Materialise n consecutive frames, or say why there are none.\n"
+    "\n"
+    "dp_frame_bits for a description being built: it writes the same bits,\n"
+    "and where that returns 0 because there is no frame to repeat, this\n"
+    "refuses with a reason. A frame with an open data field has no bits of\n"
+    "its own; the source that sends it gives each frame its data.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "count : int\n"
+    "    How many output samples to ask for. The call may return fewer; size\n"
+    "    an `out=` buffer with the matching `_max_out()` when you need the\n"
+    "    worst case.\n"
+    "out : npt.NDArray[np.uint8] | None\n"
+    "    Output, one bit per byte.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "NDArray[np.uint8]\n"
+    "    Bits written, or SIZE_MAX with why set for a description not built\n"
+    "    or with an open data field.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns ``SIZE_MAX``, its refusal value, in place of\n"
+    "    a count. The exception message is the reason the C call gives, or\n"
+    "    ``bits failed`` when it gives none.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.wfm import FrameDesc\n"
+    ">>> d = FrameDesc(sync=np.array([1, 0, 1, 1], np.uint8))\n"
+    ">>> d.build()\n"
+    ">>> d.bits(2).tolist()       # counts FRAMES, tiled the way a capture "
+    "is\n"
+    "[1, 0, 1, 1, 1, 0, 1, 1]\n"
+    ">>> d = FrameDesc(sync=np.array([1, 0, 1, 1], np.uint8))\n"
+    ">>> d.add_data(\"data\", 8)\n"
+    "2\n"
+    ">>> d.build()\n"
+    ">>> d.bits()\n"
+    "Traceback (most recent call last):\n"
+    "...\n"
+    "ValueError: the frame has a data field: give its data to the source, "
+    "data=\n" },
+  { "bits_max_out", (PyCFunction)FrameDescObj_bits_max_out, METH_VARARGS,
+    "bits_max_out(n) -> int\n"
+    "\n"
+    "Bits dp_frame_bits will write for n frames — `n * nbits`.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "n : int\n"
+    "    Frame repetitions.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "int\n"
+    "    `n * nbits`, the output capacity in bits (one per byte) that\n"
+    "    dp_frame_bits() needs; 0 for a NULL state or an unbuilt\n"
+    "    description.\n" },
   { "destroy", (PyCFunction)FrameDescObj_destroy, METH_NOARGS,
     "Close the object; the memory goes with its last user.\n"
     "\n"

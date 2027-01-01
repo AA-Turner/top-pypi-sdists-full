@@ -42,6 +42,15 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+      # A version with a prerelease part (v1.0.0-rc.1) is a test release:
+      # mark it as such, so the newest stable release stays "Latest".
+      - name: Mark a prerelease on GitHub
+        if: ${{ steps.release.outputs.release_created && contains(steps.release.outputs.tag_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false
+
       # Pass 2 (GitHub App token) opens and updates the release PR. A PR pushed by
       # GITHUB_TOKEN gets its `pull_request` runs held for manual approval, so the
       # required checks never start without a click. A PR pushed by an App starts
@@ -52,11 +61,15 @@ jobs:
       # its client ID is the RELEASE_APP_CLIENT_ID variable and its private key the
       # RELEASE_APP_PRIVATE_KEY secret. A short-lived token is minted per run, so
       # nothing expires (a personal access token broke the 0.25.0 release).
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Only what release-please uses, not every permission of the App.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
@@ -70,17 +83,30 @@ jobs:
     if: ${{ needs.release-please.outputs.release_created }}
     runs-on: ubuntu-latest
     environment: crates-io
+    permissions:
+      contents: read
+      id-token: write  # trusted publishing to crates.io
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
         with:
           toolchain: stable
 
+      # Trusted publishing: crates.io trusts this workflow, in the crates-io
+      # environment, for each of the eight crates. The action trades the job's
+      # OIDC token for a short-lived crates.io token and revokes it when the
+      # job ends. No long-lived CARGO_REGISTRY_TOKEN secret is used.
+      - name: Get a crates.io token
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
       - name: Publish crates to crates.io
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
         run: |
           set -euo pipefail
 

@@ -226,6 +226,9 @@ features = [
 cov = "pytest --cov-report=term-missing --cov-config=pyproject.toml --cov=edgar --cov=tests --ignore=tests/legacy {args}"
 no-cov = "cov --no-cov {args}"
 lint = "ruff check edgar"
+# Look a value up in a real filing, straight from SEC and without importing edgar,
+# so it can be asserted in a test: `hatch run ground-truth <accession> <value>`.
+ground-truth = "python scripts/ground_truth.py {args}"
 smoke-filings = "python scripts/batch/batch_filings.py {args}"
 # Run before testing a branch you didn't write: vcrpy loads cassettes with
 # PyYAML's unsafe loader, so a contributed cassette executes code on your
@@ -233,6 +236,10 @@ smoke-filings = "python scripts/batch/batch_filings.py {args}"
 check-cassettes = "python scripts/check_cassettes.py {args}"
 check-regression-skips = "python scripts/check_regression_skips.py {args}"
 check-regression-provenance = "python scripts/check_regression_provenance.py {args}"
+# Before opening a pull request. pre-pr checks the branch against the rules in
+# AGENTS.md; verify-fix shows its tests fail on main and pass on the branch.
+pre-pr = "python scripts/pre_pr.py {args}"
+verify-fix = "python scripts/verify_fix.py {args}"
 # Test categorization commands (sequential execution)
 test-fast = "pytest -m 'fast' {args}"
 test-slow = "pytest -m 'slow' {args}"

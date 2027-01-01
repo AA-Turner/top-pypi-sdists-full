@@ -1,4 +1,4 @@
-"""ExperimentAdminMixin, Client's methods: list, update, move and delete experiments, their edges,
+"""ExperimentAdminMixin, Client's methods: list, update, move and delete experiments, their relations,
 and the run groups inside them (twins: app/projects/experiments, app/runs/groups)."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from probe.generated.api_paths import (
     GROUP,
     PROJECT_EXPERIMENT,
     PROJECT_EXPERIMENTS,
-    PROJECT_EXPERIMENT_EDGES,
+    PROJECT_EXPERIMENT_RELATIONS,
     PROJECT_EXPERIMENT_GROUPS,
 )
 from .....models import (
@@ -264,19 +264,19 @@ class ExperimentAdminMixin:
         )
         return resp.json() if resp.content else None
 
-    def experiment_edges(
+    def experiment_relations(
         self, experiment_id: str, *, limit: int | None = None, project_id: str | None = None
     ) -> list[dict]:
-        """Every lineage edge under an experiment (the run-level view is
-        :meth:`run_edges`); at most ``limit`` (1-1000) when given, stored edges
+        """Every lineage relation under an experiment (the run-level view is
+        :meth:`run_relations`); at most ``limit`` (1-1000) when given, stored relations
         first. The experiment's OWN links are :meth:`experiment_lineage`.
 
-        ``GET /v1/projects/{P}/experiments/{E}/edges``; ``project_id`` saves the
+        ``GET /v1/projects/{P}/experiments/{E}/relations``; ``project_id`` saves the
         lookup of where the experiment is filed."""
         params = {"limit": limit} if limit is not None else None
         return self._on_experiment(
             lambda p, e: self.transport.get(
-                PROJECT_EXPERIMENT_EDGES.format(project_ref=p, experiment_ref=e), params=params
+                PROJECT_EXPERIMENT_RELATIONS.format(project_ref=p, experiment_ref=e), params=params
             ),
             experiment_id,
             project_id,

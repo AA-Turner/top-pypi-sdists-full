@@ -1,0 +1,50 @@
+schemaVersion: 1
+
+site:
+  title: "shadcn Dependencies Installation"
+  description: "Demonstrates auto-download of shadcn UI components at build time"
+  ui: "shadcn"
+  theme:
+    preset: "zinc"        # All 22 Tailwind colors available
+    radius: "lg"
+    darkMode: true
+
+# Auto-install all required components at build time
+dependencies:
+  shadcn:
+    - card
+    - button
+    - input
+    - label
+    - calendar
+    - avatar
+    - badge
+    - progress
+    - separator
+    - switch
+    - checkbox
+    - radio-group
+    - select
+    - slider
+    - tabs
+    - accordion
+    - dialog
+    - dropdown-menu
+    - popover
+    - tooltip
+    - table
+    - chart
+
+content:
+  docs:
+    dir: "./docs"
+
+templates:
+  blocks:
+    layout: "FullWidthLayout"
+    slots:
+      main: { type: "DocContent" }
+
+routes:
+  - match: "/docs/**"
+    template: "blocks"

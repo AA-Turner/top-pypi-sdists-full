@@ -31,6 +31,7 @@ Examples
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -47,6 +48,7 @@ from doppler.agc import AGC
 from doppler.analyzer import Specan
 from doppler.arith import AccQ8, AccQ15
 from doppler.ber import BerMeter
+from doppler.ccsds import ccsds415_chip_rate
 from doppler.cellular import Gold3gpp
 from doppler.coding import ConvEncoder, Viterbi
 from doppler.correlation import Correlator
@@ -103,7 +105,18 @@ from doppler.track import (
     StateFilter,
     SymbolSync,
 )
-from doppler.wfm import PN, Gold, _SynthEngine, zadoff_chu
+from doppler.wfm import (
+    PN,
+    STAGE_CRC16,
+    Ccsds415Frame,
+    FrameDesc,
+    FrameReader,
+    Gold,
+    Synth,
+    _SynthEngine,
+    field_bits,
+    zadoff_chu,
+)
 
 # A short 0/1 spreading code for the code-tracking compositions.
 _CODE = (np.arange(31, dtype=np.uint8) & 1).astype(np.uint8)
@@ -382,7 +395,135 @@ def _ber_feed(o: BerMeter, seg: NDArray[np.complex64]) -> None:
     o.measure(rx, 7.4)
 
 
+def _framed(sent: bool = False) -> FrameDesc:
+    """56 bits: a marker, 24 of data (zeros when it is sent), a check."""
+    d = FrameDesc()
+    d.add_field("sync", field_bits("0xEB90"))
+    if sent:
+        d.add_field("data", np.zeros(24, np.uint8))
+    else:
+        d.add_data("data", 24)
+    d.add_derived("crc", 16)
+    d.add_stage_over(STAGE_CRC16, "data", "crc")
+    d.build()
+    return d
+
+
+def _frame_reader_feed(o: Any, seg: Any) -> None:
+    """Noise, in which starts are counted as bad frames, then good frames,
+    so that the reader has some to give out."""
+    o.push((seg.real > 0).astype(np.uint8))
+    o.push(np.tile(_framed(sent=True).bits(), 9))
+
+
+def _frame_reader() -> Any:
+    """It takes four errors in the marker, so that random bits hold a start
+    every 26 bits and bad frames are counted."""
+    return FrameReader(_framed(), max_errors=4)
+
+
+def _any_frame() -> FrameDesc:
+    """40 bits with no check: a stream of zeros is full of them, for a reader
+    that allows its marker one wrong bit."""
+    d = FrameDesc()
+    d.add_field("sync", field_bits("0x0001"))
+    d.add_data("data", 24)
+    d.set_marker("sync")
+    d.build()
+    return d
+
+
+def _code_alone(code: Any) -> Callable[[], NDArray[np.complex64]]:
+    """`code`, two samples a chip, whose symbols are all zeros."""
+
+    def signal() -> NDArray[np.complex64]:
+        x = np.tile(np.repeat(1 - 2.0 * code, 2), 131072 // (2 * code.size))
+        return x.astype(np.complex64)
+
+    return signal
+
+
+#: The 415.1-B-1 link at 2.2 GHz, two samples a chip and one code period a
+#: symbol, so that a frame lasts whole code periods and can be sent again.
+_CODE_415 = np.asarray(Gold().generate(1023), np.uint8)
+_LINK_415 = {
+    "sample_rate": 2 * ccsds415_chip_rate(2.2e9),
+    "symbol_rate": float(np.nextafter(ccsds415_chip_rate(2.2e9) / 1023, 0)),
+}
+
+
+def _two_415_frames() -> NDArray[np.complex64]:
+    """Two whole frames of two octets on that link, one after the other: the
+    probe of test_mutator_state.py asks a pool's receiver 0 for frame 1."""
+    frame = Ccsds415Frame(2)
+    tx = Synth(
+        type="dsss",
+        fs=_LINK_415["sample_rate"],
+        sps=2,
+        symbol_rate=_LINK_415["symbol_rate"],
+        snr=100.0,  # no noise of its own
+        data_code=_CODE_415,
+        frame=frame,
+        data=np.unpackbits(np.frombuffer(b"AB", np.uint8)),
+    )
+    return np.tile(tx.steps(frame.nbits * 2 * _CODE_415.size), 2)
+
+
+def _holding(
+    new: Callable[[], Any], signal: Callable[[], NDArray[np.complex64]]
+) -> tuple[Any, _Feed]:
+    """A row for a receiver, or a pool of one, that holds a signal and gives
+    out frames in every call: `new()` with the state of one that has locked
+    on `signal()`, sent again and again. The noise rows never hold anything, so
+    there is no frame in them to read. The segments are not used: a signal has
+    to go on where it stopped, at a whole code period."""
+    again = functools.lru_cache(maxsize=1)(signal)
+
+    def push(o: Any) -> bool:
+        x = again()
+        pool = hasattr(o, "n_receivers")
+        (o.push if pool else o.steps)(x)
+        return bool((o.frames(0) if pool else o.frames()).size)
+
+    @functools.lru_cache(maxsize=1)
+    def locked() -> bytes:
+        o = new()
+        assert any(push(o) for _ in range(50)), "it never read a frame"
+        held = bytes(o.get_state())
+        # Here, not in feed(): end() lets the signal go, and is probed too.
+        assert push(o) and push(o), "it does not go on reading frames"
+        return held
+
+    def make() -> Any:
+        o = new()
+        o.set_state(locked())
+        return o
+
+    def feed(o: Any, seg: Any) -> NDArray[Any]:
+        push(o)
+        return np.frombuffer(o.get_state(), dtype=np.uint8)
+
+    return make, feed
+
+
+#: Two samples a chip of a 31-chip m-sequence at 1 Mchip/s, in baseband.
+_CODE_M31 = np.asarray(PN(seed=1, length=5).generate(31), np.uint8)
+_HELD = {
+    "chip_rate": 1e6,
+    "symbol_rate": 1000.0,
+    "cn0_dbhz": 60.0,
+    "carrier_freq_hz": 0.0,
+    "fade_hold_s": 0.0,
+    "reacquire": False,
+    "doppler_rate": 0.0,
+    "max_errors": 1,
+}
+
 CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
+    "FrameReader": (
+        _frame_reader,
+        _blob_after(_frame_reader_feed),
+    ),
     "BerMeter": (_ber_meter, _blob_after(_ber_feed)),
     "LO": (lambda: LO(0.05), lambda o, seg: np.array(o.steps(len(seg)))),
     "CIC": (lambda: CIC(4), lambda o, seg: np.array(o.decimate(seg))),
@@ -600,7 +741,16 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
     # search has three Doppler tiles and set_threads() a pool to size.
     "AsyncDsssReceiver": (
         lambda: AsyncDsssReceiver(
-            _CODE, cn0_dbhz=50.0, doppler_uncertainty=40000.0
+            _CODE,
+            chip_rate=1e6,
+            symbol_rate=1000.0,
+            cn0_dbhz=50.0,
+            doppler_uncertainty=40000.0,
+            carrier_freq_hz=0.0,
+            fade_hold_s=0.0,
+            reacquire=False,
+            doppler_rate=0.0,
+            frame=None,
         ),
         _track_feed,
     ),
@@ -613,7 +763,14 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
         lambda: AsyncDsssPool(
             _CODE,
             n_receivers=2,
+            chip_rate=1e6,
+            symbol_rate=1000.0,
             cn0_dbhz=50.0,
+            carrier_freq_hz=0.0,
+            fade_hold_s=0.0,
+            reacquire=False,
+            doppler_rate=0.0,
+            frame=None,
             doppler_uncertainty=40000.0,
             threads=1,
         ),
@@ -626,12 +783,12 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
     # the two above, so their rows put the same setters under #2022's gate
     # on the receiver the point builds, with the point's 1,023-chip code.
     "Ccsds415Receiver": (
-        lambda: Ccsds415Receiver(np.asarray(Gold().generate(1023), np.uint8)),
+        lambda: Ccsds415Receiver(_CODE_415),
         _track_feed,
     ),
     "Ccsds415Pool": (
         lambda: Ccsds415Pool(
-            np.asarray(Gold().generate(1023), np.uint8),
+            _CODE_415,
             n_receivers=2,
             threads=1,
         ),
@@ -639,6 +796,24 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
             o.push(seg),
             np.frombuffer(o.get_state(), dtype=np.uint8),
         )[1],
+    ),
+    # The four again, holding a signal with frames in it.
+    "AsyncDsssReceiver (frames)": _holding(
+        lambda: AsyncDsssReceiver(_CODE_M31, frame=_any_frame(), **_HELD),
+        _code_alone(_CODE_M31),
+    ),
+    "AsyncDsssPool (frames)": _holding(
+        lambda: AsyncDsssPool(
+            _CODE_M31, n_receivers=1, threads=1, frame=_any_frame(), **_HELD
+        ),
+        _code_alone(_CODE_M31),
+    ),
+    "Ccsds415Receiver (frames)": _holding(
+        lambda: Ccsds415Receiver(_CODE_415, **_LINK_415), _two_415_frames
+    ),
+    "Ccsds415Pool (frames)": _holding(
+        lambda: Ccsds415Pool(_CODE_415, n_receivers=1, threads=1, **_LINK_415),
+        _two_415_frames,
     ),
     "MpskReceiver": (lambda: MpskReceiver(m=4, sps=8, m_out=4), _track_feed),
     # sps > 2*m_out for the real twin: the cascade behind its R2C halfband

@@ -28,7 +28,7 @@
  * reaches it through a helper that returns bits -- `field_bits()` for the
  * Field text form (`pn:1023:10`, `0x1ACFFC1D`, `*4`), `cvt`'s `hex_to_bin`
  * and `bytes_to_bin` for hex and packed octets -- so this object has one
- * constructor shape and no dispatch (docs/design/frame-description.md §F.3).
+ * constructor shape and no dispatch (docs/design/frames.md, "Fields").
  * An element that is not 0 or 1 is REFUSED rather than masked: a byte of 101
  * is what a digit string becomes when it is passed where bits belong, and
  * masking would make that mistake a valid-looking field.
@@ -61,6 +61,7 @@
 #ifndef DP_FRAME_CORE_H
 #define DP_FRAME_CORE_H
 
+#include "doppler/ccsds/ccsds_415_frame.h"
 #include "doppler/clib_common.h"
 #include "doppler/jm_perf.h"
 #include "doppler/pn/pn_core.h"
@@ -90,17 +91,18 @@ typedef struct {
     dp_wfm_frame_desc_layout_t dl;
     /** What the last dp_frame_deframe() found, summed across the stages it
         reversed. Read-backs rather than a returned record: the call hands
-        back BITS, and jm binds one return value. `rx_checked == 0` means
-        the description carries no reversible stage — which is not the same
-        fact as a failed check, and an FER conflating them would score every
-        unprotected frame as an error. */
+        back BITS, and jm binds one return value. This one counts the stages
+        undone, a randomizer included, and says nothing about whether any of
+        them verified the frame: `rx_units` does. */
     int rx_checked;
     /** Checks the last dp_frame_deframe() performed, summed over every
-        stage it reversed: one per CRC, one per outer-code codeword. 0
-        after a refused call. */
+        stage it reversed: one per CRC, one per outer-code codeword, none
+        for a randomizer or an interleaver. 0 means nothing verified the
+        frame, which is not a failed check. 0 after a refused call. */
     int rx_units;
-    /** Of those checks, how many came out good; `rx_ok == rx_units` is
-        the verdict. 0 after a refused call. */
+    /** Of those checks, how many came out good. The frame is good when
+        `rx_units` is not 0 and `rx_ok == rx_units`. 0 after a refused
+        call. */
     int rx_ok;
     /** Symbol errors the last dp_frame_deframe() repaired, summed over
         its stages: margin being spent, which a CRC alone cannot show. */
@@ -166,6 +168,48 @@ typedef struct {
 dp_frame_state_t *dp_frame_create(const uint8_t *preamble, size_t preamble_len, const uint8_t *sync, size_t sync_len, const uint8_t *payload, size_t payload_len, int crc);
 
 /**
+ * @brief Create the frame of one CCSDS 415.1-B-1 period: the gap, the
+ *        acquisition and start sequences and one TC transfer frame.
+ *
+ * dp_ccsds_415_frame_desc()'s description, copied into a frame and built,
+ * so every method reads the period the C callers send. The data field is
+ * drawn from the caller at @ref dp_frame_bits_data; @ref dp_frame_bits has
+ * no single frame to repeat and writes none.
+ *
+ * Give it to a continuous spread source as its frame and the source sends
+ * period after period, each with the next `data_octets` octets of its data.
+ *
+ * @param data_octets  The data field's octets, #DP_CCSDS_415_DATA_MIN to
+ *                     #DP_CCSDS_415_DATA_MAX.
+ * @param scid         Spacecraft identifier, 0 to 1,023.
+ * @param vcid         Virtual channel identifier, 0 to 63.
+ * @param seq          Frame sequence number, 0 to 255.
+ * @param gap_sym      Symbols of the code alone ahead of the acquisition
+ *                     sequence, 1 to #DP_WFM_FIELD_MAX_BITS.
+ * @param why          Set to the refusal's sentence; may be NULL.
+ * @return Heap-allocated state, or NULL with @p why set:
+ *         dp_ccsds_415_frame_desc()'s refusals.
+ * @note Caller must call dp_frame_destroy() when done.
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import Ccsds415Frame
+ * >>> f = Ccsds415Frame(17)
+ * >>> f.nbits                      # 275 + 128 + 16 + 40 + 17 * 8 + 16
+ * 611
+ * >>> period = f.bits(np.zeros(17 * 8, np.uint8))
+ * >>> f.read_field(period, "scid"), f.crc_ok(period)
+ * (42, 1)
+ * >>> Ccsds415Frame(1018)
+ * Traceback (most recent call last):
+ * ...
+ * ValueError: the data field holds 1 to 1,017 octets ...
+ *
+ * @endcode
+ */
+dp_frame_state_t *dp_frame_create_ccsds415(size_t data_octets, int scid, int vcid, int seq, size_t gap_sym, const char **why);
+
+/**
  * @brief Destroy a frame instance and release all memory.
  * @param state  May be NULL.
  */
@@ -213,6 +257,88 @@ size_t dp_frame_bits_max_out(dp_frame_state_t *state, size_t n);
  * @endcode
  */
 size_t dp_frame_bits(dp_frame_state_t *state, size_t n, uint8_t *out, size_t max_out);
+
+/**
+ * @brief Materialise @p n consecutive frames, or say why there are none.
+ *
+ * @ref dp_frame_bits for a description being built: it writes the same bits,
+ * and where that returns 0 because there is no frame to repeat, this refuses
+ * with a reason. A frame with an open data field has no bits of its own; the
+ * source that sends it gives each frame its data.
+ *
+ * @param state    The frame.
+ * @param n        Frame repetitions; 0 writes nothing and is never refused.
+ * @param out      Output, one bit per byte.
+ * @param max_out  Capacity of @p out; the write is truncated to whole frames
+ *                 that fit rather than overrunning.
+ * @param why      On refusal, receives a static sentence; may be NULL.
+ * @return Bits written, or SIZE_MAX with @p why set for a description not
+ *         built or with an open data field.
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import FrameDesc
+ * >>> d = FrameDesc(sync=np.array([1, 0, 1, 1], np.uint8))
+ * >>> d.build()
+ * >>> d.bits(2).tolist()       # counts FRAMES, tiled the way a capture is
+ * [1, 0, 1, 1, 1, 0, 1, 1]
+ * >>> d = FrameDesc(sync=np.array([1, 0, 1, 1], np.uint8))
+ * >>> d.add_data("data", 8)
+ * 2
+ * >>> d.build()
+ * >>> d.bits()
+ * Traceback (most recent call last):
+ * ...
+ * ValueError: the frame has a data field: give its data to the source, data=
+ *
+ * @endcode
+ */
+size_t dp_frame_desc_bits(dp_frame_state_t *state, size_t n, uint8_t *out, size_t max_out, const char **why);
+
+/**
+ * @brief Bits @ref dp_frame_bits_data will write for @p data_len data bits.
+ *
+ * @param state     The frame.
+ * @param data_len  Data bits.
+ * @return One frame's bits for each whole data field in @p data_len; 0 for a
+ *         description with no data field, or not built.
+ */
+size_t dp_frame_bits_data_max_out(dp_frame_state_t *state, size_t data_len);
+
+/**
+ * @brief Assemble one frame for each data field's worth of @p data, in order,
+ *        one bit per byte.
+ *
+ * The transmit side of a description with a data field: the frames a source
+ * with this description and this data sends, each with its own checks
+ * computed over its own data.
+ *
+ * @param state     The built frame.
+ * @param data      Data bits, one per element, each 0 or 1.
+ * @param data_len  How many: a whole number of data fields, at least one.
+ * @param out       Output, one bit per byte.
+ * @param max_out   Capacity of @p out; @ref dp_frame_bits_data_max_out sizes
+ *                  it.
+ * @param why       Set to the refusal's sentence; may be NULL.
+ * @return Bits written, or 0 with @p why set.
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import Ccsds415Frame
+ * >>> f = Ccsds415Frame(2)
+ * >>> two = f.bits(np.array([0] * 16 + [1] * 16, np.uint8))
+ * >>> len(two) == 2 * f.nbits
+ * True
+ * >>> int(two[f.nbits + f.field_off(f.field_index("data"))])
+ * 1
+ * >>> f.bits(np.zeros(17, np.uint8))
+ * Traceback (most recent call last):
+ * ...
+ * ValueError: the data is not a whole number of the frame's data fields...
+ *
+ * @endcode
+ */
+size_t dp_frame_bits_data(dp_frame_state_t *state, const uint8_t *data, size_t data_len, uint8_t *out, size_t max_out, const char **why);
 
 /**
  * @brief Check one received frame's CRC.
@@ -355,7 +481,7 @@ int dp_frame_add_field(dp_frame_state_t *state, const char *name, const uint8_t 
  *
  * @param state        A frame from @ref dp_frame_create_desc.
  * @param kind         stage kind: a @ref dp_wfm_stage_kind_t value
- *                     (0=crc16…4=interleave), or a caller's own from
+ *                     (0=crc16…5=bch), or a caller's own from
  *                     `DP_WFM_STAGE_USER` (0x1000) up, whose kernel then
  *                     has to reach the assembler through its ops table.
  * @param first_field  First field covered.
@@ -420,12 +546,13 @@ int dp_frame_add_stage(dp_frame_state_t *state, int kind, uint32_t first_field,
  * field has no bits until a source draws them, so the description is laid out
  * from its lengths and its stages are proved runnable over a chunk that is
  * thrown away. It then has no single frame, so @ref dp_frame_bits writes
- * none, while @ref dp_frame_deframe and @ref dp_frame_check work as for any
+ * none and @ref dp_frame_desc_bits refuses, while @ref dp_frame_deframe and @ref dp_frame_check work as for any
  * other -- a receiver needs the data field's length and nothing else.
  *
  * The inner encoder starts from the all-zero register on every build: a
  * description describes ONE frame. A stream of CADUs sharing one register is
- * a transmitter's job and lives in `dp_ccsds_tm_frame_encode`.
+ * a transmitter's job, and in C it hands its encoder to
+ * `dp_ccsds_tm_frame_ops`.
  *
  * @param state  A frame from @ref dp_frame_create_desc.
  * @return 0 on success, -1 if the description is empty, unbuildable, names a
@@ -539,6 +666,106 @@ int dp_frame_name_field(dp_frame_state_t *state, uint32_t index, const char *nam
 int dp_frame_add_derived(dp_frame_state_t *state, const char *name, size_t bits);
 
 /**
+ * @brief Make a field the count of others: a length in the frame itself.
+ *
+ * The field is appended first, with @ref dp_frame_add_derived, which gives
+ * its width. This says what it counts, once the counted fields are there.
+ * The value is the bits from @p first to @p last over @p unit_bits, plus
+ * @p offset, and is filled in before a CRC covers it.
+ *
+ * @param state      the frame.
+ * @param name       the field that holds the count.
+ * @param first      name of the first field counted.
+ * @param last       name of the last field counted; may equal @p first.
+ * @param unit_bits  bits in one unit: 8 counts octets.
+ * @param offset     added to the units: -1 for a length sent minus one.
+ * @return 0, or -1 on NULL, a name no field carries, @p last before
+ *         @p first, a field that has bits of its own or that a stage fills,
+ *         or once built. A count that does not fit is refused by
+ *         @ref dp_frame_build.
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import FrameDesc
+ * >>> d = FrameDesc()
+ * >>> d.add_derived("length", 8)
+ * 0
+ * >>> d.add_field("payload", np.ones(24, np.uint8))
+ * 1
+ * >>> d.set_count("length", "length", "payload", unit_bits=8, offset=-1)
+ * >>> d.build()
+ * >>> d.read_field(d.bits(), "length")     # four octets, minus one
+ * 3
+ *
+ * @endcode
+ */
+int dp_frame_set_count(dp_frame_state_t *state, const char *name,
+                       const char *first, const char *last,
+                       uint32_t unit_bits, int offset);
+
+/**
+ * @brief Name the field a receiver finds the frame by.
+ *
+ * Needed only where no stage tells it. With a stage, the marker is the last
+ * given field ahead of what the stages cover. Without one, a header's given
+ * bits look like a marker too, and a reader refuses the description until
+ * the marker is named. Naming a second field moves the mark. Nothing that is
+ * sent changes.
+ *
+ * @param state  the frame.
+ * @param name   a field whose bits are given, and not an alternating run,
+ *               which looks the same two bits later.
+ * @return 0, or -1 on NULL, a name no field carries, a field whose bits are
+ *         not given (data, a count, a field a stage fills), an alternating
+ *         run, or once built.
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import FrameDesc, field_bits
+ * >>> d = FrameDesc()
+ * >>> d.add_field("sync", field_bits("0x1ACFFC1D"))
+ * 0
+ * >>> d.add_field("id", np.array([0, 1, 1, 0], np.uint8))
+ * 1
+ * >>> d.add_data("payload", 64)
+ * 2
+ * >>> d.set_marker("sync")        # not the id behind it
+ * >>> d.build()
+ *
+ * @endcode
+ */
+int dp_frame_set_marker(dp_frame_state_t *state, const char *name);
+
+/**
+ * @brief Say that a field holds the described bits in every frame.
+ *
+ * For a receiver: a start with other bits there is no frame. Mark a version
+ * or a spare field so. Do not mark an identifier or a sequence number,
+ * although the description gives bits for them as well: the next frame has
+ * others, and would be thrown away. Nothing is checked unless it is said
+ * here, and nothing that is sent changes.
+ *
+ * @param state  the frame.
+ * @param name   a field whose bits are given.
+ * @return 0, or -1 on NULL, a name no field carries, a field whose bits are
+ *         not given (data, a count, a field a stage fills), or once built.
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import FrameDesc
+ * >>> d = FrameDesc()
+ * >>> d.add_field("version", np.zeros(2, np.uint8))
+ * 0
+ * >>> d.add_data("payload", 64)
+ * 1
+ * >>> d.set_fixed("version")
+ * >>> d.build()
+ *
+ * @endcode
+ */
+int dp_frame_set_fixed(dp_frame_state_t *state, const char *name);
+
+/**
  * @brief Append a named DATA field: @p len bits a data source fills, one
  * chunk per frame. Returns its index; -1 in C, `ValueError` from Python.
  *
@@ -550,7 +777,7 @@ int dp_frame_add_derived(dp_frame_state_t *state, const char *name, size_t bits)
  * `data=`), and a CRC or outer code covering the field covers that frame's
  * chunk. It is a method rather than Field text in @ref dp_frame_add_field
  * because an object takes bits, and a data field has none
- * (rx-frame-description.md, D5).
+ * (docs/design/frames.md, "Fields").
  *
  * A frame draws from one data source, so a description carries at most
  * one data field; a second is refused where geometry is judged, by the
@@ -600,6 +827,10 @@ int dp_frame_add_data(dp_frame_state_t *state, const char *name, size_t len);
  * @param last       name of the last field covered; may equal @p first.
  * @param depth      RS / interleave depth; 0 when unused.
  * @param unit_bits  interleave unit; 0 reads as 1.
+ * @param emit_num   with @p emit_den, the bits a convolutional stage sends
+ *                   for each bit it takes: 2 and 1 for rate 1/2. 0 and 0 when
+ *                   unused.
+ * @param emit_den   see @p emit_num.
  * @return the new stage's index, or -1 on NULL, a full description, a name
  *         neither field carries, @p last before @p first, or once built.
  *         The Python binding raises `ValueError` rather than handing back
@@ -620,10 +851,29 @@ int dp_frame_add_data(dp_frame_state_t *state, const char *name, size_t len);
  * 1
  *
  * @endcode
+ *
+ * A convolutional code covers the whole frame, and sends more than it takes:
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.wfm import FrameDesc, STAGE_CONV
+ * >>> d = FrameDesc()
+ * >>> d.add_field("sync", np.array([1, 1, 1, 0, 0, 1, 0, 1], np.uint8))
+ * 0
+ * >>> d.add_field("payload", np.array([0, 1, 1, 0, 1, 0, 0, 1], np.uint8))
+ * 1
+ * >>> d.add_stage_over(STAGE_CONV, "sync", "payload", emit_num=2, emit_den=1)
+ * 0
+ * >>> d.build()
+ * >>> d.nbits                           # 16 bits in, 32 symbols out
+ * 32
+ *
+ * @endcode
  */
 int dp_frame_add_stage_over(dp_frame_state_t *state, int kind, const char *first,
                          const char *last, uint32_t depth,
-                         uint32_t unit_bits);
+                         uint32_t unit_bits, uint32_t emit_num,
+                         uint32_t emit_den);
 
 
 /**
@@ -631,8 +881,9 @@ int dp_frame_add_stage_over(dp_frame_state_t *state, int kind, const char *first
  *
  * One record rather than one per stage, because a caller doing frame
  * accounting wants a verdict and a cost. @p units and @p ok count CHECKS —
- * one for a CRC, one per codeword for an interleaved outer code — so
- * `ok == units` is the verdict and @p symbols is what it cost to get there.
+ * one for a CRC, one per codeword for an interleaved outer code, none for a
+ * randomizer or an interleaver — so @p units is 0 when nothing verified the
+ * frame, @p passed is the verdict and @p symbols is what it cost to get there.
  *
  * @p corrected and @p symbols are the honest measure of how hard a link is
  * running: `ok == units` with a rising @p symbols is margin being spent, and
@@ -645,7 +896,7 @@ typedef struct {
                              `pass`: the obvious name is a Python keyword  */
     uint32_t stages;    /**< stages in the description                     */
     uint32_t checked;   /**< how many were reversed HERE (see below)       */
-    uint32_t units;     /**< checks performed across them                  */
+    uint32_t units;     /**< checks performed; 0: nothing verified it      */
     uint32_t ok;        /**< how many came out good                        */
     uint32_t corrected; /**< how many needed and received repair           */
     uint32_t symbols;   /**< symbol errors repaired                        */
@@ -671,10 +922,11 @@ typedef struct {
  * @param state        The frame the bits are laid out by.
  * @param rx_bits      Received bits, one per byte. Copied, not modified.
  * @param rx_bits_len  How many; must be at least one frame.
- * @return The outcome. @p passed is 0 and @p checked is 0 when the description
- *         carries no reversible stage at all — "carries no check" is not "the
+ * @return The outcome. @p passed is 0 and @p units is 0 when nothing in the
+ *         description verifies the frame — "carries no check" is not "the
  *         check passed", and an FER conflating them would score every
- *         unprotected frame as perfect.
+ *         unprotected frame as perfect. A randomizer or an interleaver is
+ *         undone and counted in @p checked, and verifies nothing.
  *
  * @code
  * >>> import numpy as np
@@ -699,7 +951,7 @@ typedef struct {
  * >>> n = FrameDesc(sync=sync, payload=payload, crc="none")
  * >>> n.build()
  * >>> c = n.check(n.bits(1))
- * >>> c.passed, c.checked
+ * >>> c.passed, c.units
  * (0, 0)
  *
  * @endcode
@@ -723,8 +975,8 @@ dp_frame_check_t dp_frame_check(dp_frame_state_t *state, const uint8_t *rx_bits,
  * The verdict comes back as read-backs (`ok`, `units`, `checked`,
  * `symbols`), not as a return value, since the return is the bits. Read
  * them exactly as @ref dp_frame_check_t's, including the distinction that
- * matters most: `checked == 0` says the description carries no reversible
- * stage at all, which is a different fact from a check that failed.
+ * matters most: `units == 0` says nothing in the description verifies the
+ * frame, which is a different fact from a check that failed.
  *
  * A stage with no `undo` kernel — a convolutional inner code, which a
  * receiver cannot even frame-sync through — is reported as not checked
@@ -935,8 +1187,9 @@ int64_t dp_frame_read_field(dp_frame_state_t *state, const uint8_t *rx_bits, siz
  * @brief Capacity dp_frame_read_field_bits() needs: the frame's bits, since
  *        a field is at most the whole frame.
  * @param state        the frame.
- * @param rx_bits_len  unused; the length is the description's.
- * @return the frame's length in bits.
+ * @param rx_bits_len  how many bits will be read from; at least the frame's.
+ * @return the frame's length in bits; before dp_frame_build(),
+ *         @p rx_bits_len.
  */
 size_t dp_frame_read_field_bits_max_out(dp_frame_state_t *state, size_t rx_bits_len);
 /**
@@ -959,8 +1212,8 @@ size_t dp_frame_read_field_bits_max_out(dp_frame_state_t *state, size_t rx_bits_
  * >>> d = FrameDesc()
  * >>> d.add_field("vcid", np.array([0, 0, 0, 0, 0, 1], np.uint8))
  * 0
- * >>> d.build()
- * >>> d.read_field_bits(d.bits(), "vcid").tolist()
+ * >>> rx = np.array([0, 0, 0, 0, 0, 1], np.uint8)
+ * >>> d.read_field_bits(rx, "vcid").tolist()       # before build() or after
  * [0, 0, 0, 0, 0, 1]
  * @endcode
  */

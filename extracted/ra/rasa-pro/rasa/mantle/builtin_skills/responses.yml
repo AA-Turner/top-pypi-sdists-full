@@ -1,0 +1,12 @@
+# Engine messages. A same-named response in the project responses.yml overrides one.
+responses:
+  utter_incoming_message_rejected:
+    - text: "I'm sorry, but I can't process that message. Please try again."
+  utter_outgoing_message_rejected:
+    - text: "I'm sorry, but I can't provide that response. Please try again."
+  utter_conversation_restarted:
+    - text: "Sorry, I lost track of our earlier conversation, so we're starting over."
+  utter_precondition_unmet:
+    - text: "I'm sorry, I wasn't able to continue with that request."
+  utter_outside_turn_error:
+    - text: "I'm sorry, I'm having trouble processing that. Please try again."

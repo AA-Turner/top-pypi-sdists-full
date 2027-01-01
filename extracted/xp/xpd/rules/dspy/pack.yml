@@ -1,8 +1,0 @@
-defaultCategory: models
-workflows: [dspy]
-categoryPrefixes: {}
-
-aliases:
-  dspy: dspy
-members: {}
-packages: []

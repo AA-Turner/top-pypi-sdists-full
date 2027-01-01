@@ -25,7 +25,7 @@ class FieldSource(StrEnum):
     A client never sends `lane`; what it sends as `composed` is stored as `lane`.
     """
 
-    # The STORED vocabulary; Mirrors `entity_overviews.source`, deliberately.
+    # The STORED vocabulary; Mirrors `overviews.source`, deliberately.
 
     #: Probe composed it: the petname, or a library default (`Authorship.COMPOSED`).
     LANE = "lane"

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import re
 from enum import IntEnum
 
 
 class Key(IntEnum):
     """keycodes for KeyEvent()."""
+
     BackSpace = 0xFF08
     Tab = 0xFF09
     Return = 0xFF0D
@@ -152,5 +154,125 @@ KEYMAP = {
     "kp8": Key.KP_8,
     "kp9": Key.KP_9,
     "kpenter": Key.KP_Enter,
-    "minus": ord('-'),  # Literal `-` will get split while decoding
+    "minus": ord("-"),
 }
+
+UNICODE_KEYSYM_OFFSET = 0x01000000
+
+X_KEY_NAMES = {
+    "page_up": Key.PageUp,
+    "page_down": Key.PageDown,
+    "prior": Key.PageUp,
+    "next": Key.PageDown,
+    "control": Key.ControlLeft,
+    "control_l": Key.ControlLeft,
+    "control_r": Key.ControlRight,
+    "shift_l": Key.ShiftLeft,
+    "shift_r": Key.ShiftRight,
+    "alt_l": Key.AltLeft,
+    "alt_r": Key.AltRight,
+    "meta_l": Key.MetaLeft,
+    "meta_r": Key.MetaRight,
+}
+
+MAC_KEY_NAMES = {
+    "cmd": Key.Super_L,
+    "command": Key.Super_L,
+    "option": Key.MetaLeft,
+}
+
+KEY_NAMES: dict[str, int] = {
+    **{key.name.lower(): key for key in Key},
+    **X_KEY_NAMES,
+    **MAC_KEY_NAMES,
+    **KEYMAP,
+    "plus": ord("+"),
+}
+
+COMBO_SEPARATOR = re.compile(r"(?<=.)[-+](?=.)")
+
+TYPED_KEY_NAMES = {"\n": "enter", "\t": "tab", "-": "minus"}
+
+
+class UnknownKeyError(ValueError):
+    pass
+
+
+class UnsupportedKeyError(ValueError):
+    pass
+
+
+def char_keysym(char: str) -> int:
+    codepoint = ord(char)
+    if codepoint <= 0xFF:
+        return codepoint
+    return UNICODE_KEYSYM_OFFSET + codepoint
+
+
+def keysym_char(keysym: int) -> str:
+    if keysym > UNICODE_KEYSYM_OFFSET:
+        return chr(keysym - UNICODE_KEYSYM_OFFSET)
+    return chr(keysym)
+
+
+MAC_COMMAND_KEYS = {Key.Super_L, Key.Super_R, Key.AltLeft, Key.AltRight, Key.Hyper_L, Key.Hyper_R}
+MAC_OPTION_KEYS = {Key.MetaLeft, Key.MetaRight}
+SHIFT_KEYS = {Key.ShiftLeft, Key.ShiftRight}
+
+MAC_US_OPTION_CHARACTERS = {
+    ord(key): char_keysym(char)
+    for key, char in zip(
+        "abcdfghjklmopqrstvwxyz123457890-=[]\\;',./",
+        "å∫ç∂ƒ©˙∆˚¬µøπœ®ß†√∑≈¥Ω¡™£¢∞¶•ªº–≠“‘«…æ≤≥÷",
+        strict=True,
+    )
+}
+
+
+class Keyboard:
+    def decode(self, combo: str) -> list[int]:
+        keysyms = []
+        for part in COMBO_SEPARATOR.split(combo):
+            if len(part) == 1:
+                keysyms.append(char_keysym(part))
+            elif part.lower() in KEY_NAMES:
+                keysyms.append(KEY_NAMES[part.lower()])
+            else:
+                raise UnknownKeyError(
+                    f'unknown key "{part}": give a single character or a name such as '
+                    "return, tab, esc, backspace, delete, page_down, f1, ctrl, shift, alt, super, "
+                    "joined with - or + as in ctrl-c or ctrl+shift+t"
+                )
+        return keysyms
+
+    def hold(self, combo: str) -> list[int]:
+        return self.decode(combo)
+
+    def release(self, combo: str) -> list[int]:
+        return self.decode(combo)
+
+
+class MacKeyboard(Keyboard):
+    def __init__(self) -> None:
+        self.held: dict[int, int] = {}
+
+    def decode(self, combo: str) -> list[int]:
+        keysyms = super().decode(combo)
+        *modifiers, key = keysyms
+        option = not MAC_OPTION_KEYS.isdisjoint(modifiers)
+        command = not MAC_COMMAND_KEYS.isdisjoint([*self.held, *modifiers])
+        if not option or command or not ord("!") <= key <= ord("~"):
+            return keysyms
+        if key not in MAC_US_OPTION_CHARACTERS or not SHIFT_KEYS.isdisjoint(modifiers):
+            raise UnsupportedKeyError(
+                f"macOS Screen Sharing cannot receive {combo}: it drops Option from that key"
+            )
+        return [*modifiers, MAC_US_OPTION_CHARACTERS[key]]
+
+    def hold(self, combo: str) -> list[int]:
+        keysyms = self.decode(combo)
+        self.held.update(zip(super().decode(combo), keysyms))
+        return keysyms
+
+    def release(self, combo: str) -> list[int]:
+        return [self.held.pop(key, key) for key in super().decode(combo)]

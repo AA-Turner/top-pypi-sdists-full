@@ -1,5 +1,7 @@
 #include "doppler/Resampler/Resampler_core.h"
 #include "doppler/dp_complex.h"
+#include "dp_chunk_inv.h"
+#include "dp_rng_test.h"
 #include "dp_round_test.h"
 #include "dp_test.h"
 #include <float.h>
@@ -136,6 +138,161 @@ test_create_banks_and_pair (void)
   return 0;
 }
 
+/* How the input is cut into calls does not matter (dp_chunk_inv.h), below, at
+   and above rate 1. Every call gets exactly the room
+   dp_Resampler_execute_max_out() asks for, and rate 1.711 owes more than
+   65,536 samples in the one long call. */
+static void *
+ci_create (void *arg)
+{
+  return dp_Resampler_create (*(const double *)arg);
+}
+
+static void
+ci_destroy (void *o)
+{
+  dp_Resampler_destroy (o);
+}
+
+static size_t
+ci_execute (void *o, const void *in, size_t n, void *out, size_t out_cap)
+{
+  const size_t room = dp_Resampler_execute_max_out (o, n);
+  return dp_Resampler_execute (o, in, n, out, room < out_cap ? room : out_cap);
+}
+
+static int
+test_chunk_invariance (void)
+{
+  static const double rates[] = { 0.1, 0.37, 0.5, 0.9, 1.0, 1.711, 4.0 };
+  enum
+  {
+    L = 40000
+  };
+  float _Complex *in = malloc (L * sizeof *in);
+  DP_REQUIRE (in != NULL);
+  uint32_t rng = 0x2660u;
+  for (size_t i = 0; i < L; i++)
+    {
+      const float re = (float)(dp_uni (&rng) - 0.5);
+      const float im = (float)(dp_uni (&rng) - 0.5);
+      in[i]          = CMPLXF (re, im);
+    }
+  for (size_t k = 0; k < sizeof rates / sizeof *rates; k++)
+    {
+      dp_Resampler_state_t *r = dp_Resampler_create (rates[k]);
+      DP_REQUIRE (r != NULL);
+      char name[32];
+      snprintf (name, sizeof name, "Resampler(%g)", rates[k]);
+      dp_ci_spec_t spec = {
+        .name     = name,
+        .create   = ci_create,
+        .destroy  = ci_destroy,
+        .process  = ci_execute,
+        .arg      = (void *)&rates[k],
+        .in_size  = sizeof (float _Complex),
+        .out_size = sizeof (float _Complex),
+        .out_cap  = dp_Resampler_execute_max_out (r, L) + 64,
+      };
+      dp_Resampler_destroy (r);
+      DP_CHECK (dp_chunk_invariance (&spec, in, L) == 0);
+    }
+  free (in);
+  return 0;
+}
+
+/* The room for a block whose control moves inside it. With what the size call
+ * answers, the block is taken whole and gives what it gives with room to
+ * spare. Five kinds of block: a control at random in every sample, the first
+ * one low; one peak, anywhere; high controls, then NaNs, then none; NaN
+ * alone; and one control for all. A NaN runs at the lowest rate, which puts
+ * the next output a million samples away, so both are reset after one: a block
+ * that owes nothing shows nothing. Every third block follows a push that found
+ * its output full, whose sample is still to be served.
+ *
+ * Sabotage: the first control in place of the largest -> kinds 0 and 1 red;
+ * the comparison turned round, which lets a NaN replace the largest so far ->
+ * kind 2 red; ctrl_ahead left out of the count -> red. */
+static int
+the_room_for_a_moving_control (void)
+{
+  enum
+  {
+    B     = 257,
+    CAP   = 8 * B,
+    KINDS = 5,
+    RUNS  = 300
+  };
+  const double    rates[] = { 0.3, 1.0, 1.711, 4.0 };
+  float _Complex *in      = malloc (B * sizeof *in);
+  float _Complex *few     = malloc (CAP * sizeof *few);
+  float _Complex *all     = malloc (2 * CAP * sizeof *all);
+  double         *ctrl    = malloc (B * sizeof *ctrl);
+  DP_REQUIRE (in && few && all && ctrl);
+  uint32_t rng = 2660u;
+  for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++)
+    {
+      dp_Resampler_state_t *s          = dp_Resampler_create (rates[r]);
+      dp_Resampler_state_t *t          = dp_Resampler_create (rates[r]);
+      size_t                bad[KINDS] = { 0 };
+      DP_REQUIRE (s && t);
+      DP_CHECK (dp_Resampler_execute_ctrl_max_out (s, 0, ctrl, 0) == 0);
+      DP_CHECK (dp_Resampler_execute_ctrl_max_out (s, B, ctrl, B - 1) == 0);
+      for (int k = 0; k < RUNS; k++)
+        {
+          const int    kind = k % KINDS;
+          const size_t n    = 2u + dp_xs32 (&rng) % (B - 1);
+          const size_t at   = 1u + dp_xs32 (&rng) % (n - 1u);
+          for (size_t i = 0; i < n; i++)
+            {
+              in[i]   = (float)dp_uni (&rng);
+              ctrl[i] = kind == 0   ? 3.0 * dp_uni (&rng) - 0.2
+                        : kind == 2 ? (i < at ? 3.0 : 0.0)
+                        : kind == 3 ? (double)NAN
+                        : kind == 4 ? 0.7
+                                    : 0.0;
+            }
+          if (kind == 0)
+            ctrl[0] = -0.2;
+          if (kind == 1)
+            ctrl[at] = 3.0;
+          /* as many as the search has running maxima */
+          for (size_t i = at; kind == 2 && i < n && i < at + 16; i++)
+            ctrl[i] = (double)NAN;
+          if (k % 3 == 0)
+            {
+              dp_resamp_execute_ctrl_push (s, 1.0f, 0.0, few, 0);
+              dp_resamp_execute_ctrl_push (t, 1.0f, 0.0, all, 0);
+            }
+          const size_t room
+              = dp_Resampler_execute_ctrl_max_out (s, n, ctrl, n);
+          DP_REQUIRE (room <= CAP);
+          DP_CHECK (dp_Resampler_execute_ctrl_pair_max_out (s, n, ctrl, n)
+                    == room);
+          const int64_t a
+              = dp_Resampler_execute_ctrl (s, in, n, ctrl, n, few, room);
+          const int64_t b
+              = dp_Resampler_execute_ctrl (t, in, n, ctrl, n, all, 2 * CAP);
+          bad[kind] += a != b || dp_Resampler_get_consumed (s) != n
+                       || memcmp (few, all, (size_t)a * sizeof *few) != 0;
+          if (kind == 2 || kind == 3)
+            {
+              dp_Resampler_reset (s);
+              dp_Resampler_reset (t);
+            }
+        }
+      for (int kind = 0; kind < KINDS; kind++)
+        DP_CHECK_MSG (bad[kind] == 0, "a block of each kind is taken whole");
+      dp_Resampler_destroy (s);
+      dp_Resampler_destroy (t);
+    }
+  free (in);
+  free (few);
+  free (all);
+  free (ctrl);
+  return 0;
+}
+
 int
 main (void)
 {
@@ -154,6 +311,8 @@ main (void)
   DP_CHECK (dp_Resampler_get_rate (obj) == 0.5);
 
   /* no step() generated (--no-step) */
+
+  DP_CHECK (test_chunk_invariance () == 0);
 
   /* reset */
   dp_Resampler_reset (obj);
@@ -201,7 +360,7 @@ main (void)
   }
   /* ── pass_capacity: emission stops at max_out (jm gh-138) ────────── */
   {
-    /* The wrapper used to hand the leaf a fixed DP_RESAMPLER_MAX_OUT no
+    /* The wrapper used to hand the leaf a fixed capacity no
      * matter what the caller had allocated; it now forwards the real
      * capacity, so an under-sized buffer truncates instead of overruns. */
     dp_Resampler_state_t *r = dp_Resampler_create (1.0);
@@ -234,6 +393,7 @@ main (void)
   }
 
   DP_CHECK (test_create_banks_and_pair () == 0);
+  DP_CHECK (the_room_for_a_moving_control () == 0);
 
   DP_TEST_END ("test_Resampler_core");
 }

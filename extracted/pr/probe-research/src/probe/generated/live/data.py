@@ -20,6 +20,7 @@ from probe.generated.units import BYTES_PER_KIB
 #: An `entity.*` notice's summary: a few scalar facts of the audit row, never another entity's id or free text.
 MAX_SUMMARY_BYTES = BYTES_PER_KIB
 MAX_EVENT_TYPE_CHARS = 64
+MAX_SESSION_ID_CHARS = 256
 
 Scalar = str | int | float | bool | None
 
@@ -66,6 +67,12 @@ class EntityData(BaseModel):
     subject_type: str | None = Field(default=None, max_length=MAX_EVENT_TYPE_CHARS)
     subject_id: UUID | None = None
     summary: Summary = Field(default_factory=dict)
+
+
+class SessionInboxData(BaseModel):
+    """`session.inbox`: something waits for this chat. It says which chat and nothing of the message: fetch it."""
+
+    session_id: str = Field(min_length=1, max_length=MAX_SESSION_ID_CHARS)
 
 
 class AccessTarget(StrEnum):

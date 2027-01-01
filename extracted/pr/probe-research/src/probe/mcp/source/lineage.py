@@ -1,4 +1,4 @@
-"""lineage and provenance reads: graphs, edges, upstream walks, and whether the server records reads."""
+"""lineage and provenance reads: graphs, relations, upstream walks, and whether the server records reads."""
 
 from __future__ import annotations
 
@@ -22,15 +22,15 @@ class LineageReadsMixin:
     def lineage(self, run_id: str) -> dict:
         return self.client.run_lineage(run_id)
 
-    def run_edges(self, run_id: str) -> list[dict]:
-        """Lineage EDGES touching this run (artifact / asset-version provenance).
+    def run_relations(self, run_id: str) -> list[dict]:
+        """Lineage RELATIONS touching this run (artifact / asset-version provenance).
 
         A different relation from `lineage()`, which walks `parent_run_id` and
         answers "which run was this forked from". Both are needed to answer
         "where did this run's data come from", and only one of them was ever
         surfaced -- which is why the lineage view reported empty on runs that
         demonstrably consumed a dataset and produced artifacts."""
-        return self.client.run_edges(run_id)
+        return self.client.run_relations(run_id)
 
     def run_upstream(self, run_id: str, depth: int) -> dict:
         """What the run built on, `depth` hops back, across parents, runs it
@@ -50,12 +50,12 @@ class LineageReadsMixin:
         project lineage's shape, through the experiment API (server X21)."""
         return self.client.experiment_lineage(experiment_id, project_id=project_id)
 
-    def experiment_edges(
+    def experiment_relations(
         self, experiment_id: str, limit: int, *, project_id: str | None = None
     ) -> list[dict]:
-        """The graph AMONG an experiment's runs and files, stored edges first,
+        """The graph AMONG an experiment's runs and files, stored relations first,
         at most ``limit``."""
-        return self.client.experiment_edges(experiment_id, limit=limit, project_id=project_id)
+        return self.client.experiment_relations(experiment_id, limit=limit, project_id=project_id)
 
     def server_records_reads(self) -> bool:
         """Whether the server has the read lineage routes (0255). An older or

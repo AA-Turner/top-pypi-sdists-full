@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -191,14 +191,14 @@ class HASH(object):
     MSSQL_NEW = r'(?i)\A0x0200[0-9a-f]{8}[0-9a-f]{128}\Z'
     ORACLE = r'(?i)\As:[0-9a-f]{60}\Z'
     ORACLE_12C = r'(?i)\At:[0-9a-f]{160}\Z'
-    ORACLE_OLD = r'(?i)\A[0-9a-f]{16}\Z'
+    ORACLE_OLD = r'(?i)\A(?!\d+\Z)[0-9a-f]{16}\Z'      # Note: has to be different than the one used for MYSQL_OLD
     MD5_GENERIC = r'(?i)\A(0x)?[0-9a-f]{32}\Z'
     SHA1_GENERIC = r'(?i)\A(0x)?[0-9a-f]{40}\Z'
     SHA224_GENERIC = r'(?i)\A[0-9a-f]{56}\Z'
     SHA256_GENERIC = r'(?i)\A(0x)?[0-9a-f]{64}\Z'
     SHA384_GENERIC = r'(?i)\A[0-9a-f]{96}\Z'
     SHA512_GENERIC = r'(?i)\A(0x)?[0-9a-f]{128}\Z'
-    CRYPT_GENERIC = r'\A(?!\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\Z)(?![0-9]+\Z)[./0-9A-Za-z]{13}\Z'
+    CRYPT_GENERIC = r'\A(?!\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\Z)(?![0-9]+\Z)[./0-9A-Za-z]{12}[.26AEIMQUYcgkosw]\Z'  # Note: last character holds only 4 bits (i.e. excludes values like 'Administrator')
     SHA256_UNIX_CRYPT = r'\A\$5\$(?:rounds=\d+\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{43}\Z'
     SHA512_UNIX_CRYPT = r'\A\$6\$(?:rounds=\d+\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}\Z'
     JOOMLA = r'\A[0-9a-f]{32}:\w{32}\Z'
@@ -226,7 +226,7 @@ class HASH(object):
     SHA256_BASE64 = r'\A[a-zA-Z0-9+/]{43}=\Z'
     SHA512_BASE64 = r'\A[a-zA-Z0-9+/]{86}==\Z'
 
-# Reference: https://whatmyuseragent.com/brand/
+# Reference: https://web.archive.org/web/20241217190839/https://whatmyuseragent.com/brand
 class MOBILES(object):
     BLACKBERRY = ("BlackBerry Z10", "Mozilla/5.0 (BB10; Kbd) AppleWebKit/537.35+ (KHTML, like Gecko) Version/10.3.3.2205 Mobile Safari/537.35+")
     GALAXY = ("Samsung Galaxy A54",  "Mozilla/5.0 (Linux; Android 15; SM-A546B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.155 Mobile Safari/537.36 AirWatchBrowser/25.08.0.2131")
@@ -281,7 +281,7 @@ class HTTP_HEADER(object):
     PROXY_CONNECTION = "Proxy-Connection"
     RANGE = "Range"
     REFERER = "Referer"
-    REFRESH = "Refresh"  # Reference: http://stackoverflow.com/a/283794
+    REFRESH = "Refresh"  # Reference: https://stackoverflow.com/a/283794
     RETRY_AFTER = "Retry-After"
     SERVER = "Server"
     SET_COOKIE = "Set-Cookie"
@@ -308,6 +308,7 @@ class HASHDB_KEYS(object):
     MYSQL_UTF8MB4 = "MYSQL_UTF8MB4"
     CHECK_WAF_RESULT = "CHECK_WAF_RESULT"
     CHECK_WAF_BYPASS = "CHECK_WAF_BYPASS"
+    KB_TAMPER_FUNCTIONS = "KB_TAMPER_FUNCTIONS"
     CHECK_NULL_CONNECTION_RESULT = "CHECK_NULL_CONNECTION_RESULT"
     CONF_TMP_PATH = "CONF_TMP_PATH"
     KB_ABS_FILE_PATHS = "KB_ABS_FILE_PATHS"
@@ -315,9 +316,11 @@ class HASHDB_KEYS(object):
     KB_BRUTE_TABLES = "KB_BRUTE_TABLES"
     KB_CHARS = "KB_CHARS"
     KB_DYNAMIC_MARKINGS = "KB_DYNAMIC_MARKINGS"
+    KB_DYNAMIC_STRUCTURE = "KB_DYNAMIC_STRUCTURE"
     KB_INJECTIONS = "KB_INJECTIONS"
     KB_ERROR_CHUNK_LENGTH = "KB_ERROR_CHUNK_LENGTH"
     KB_XP_CMDSHELL_AVAILABLE = "KB_XP_CMDSHELL_AVAILABLE"
+    MILESTONE = "MILESTONE"
     OS = "OS"
 
 class REDIRECTION(object):
@@ -431,6 +434,10 @@ class CONTENT_TYPE(object):
     PROCEDURES = 27
     LINKS = 28
     AUDIT = 29
+    FINDINGS = 30
+    RECORDS = 31
+    PAGE = 32
+    SQL_ROWS = 33
 
 class CONTENT_STATUS(object):
     IN_PROGRESS = 0
@@ -458,6 +465,7 @@ class MKSTEMP_PREFIX(object):
     CRAWLER = "sqlmapcrawler-"
     IPC = "sqlmapipc-"
     CONFIG = "sqlmapconfig-"
+    REQUEST = "sqlmaprequest-"
     TESTING = "sqlmaptesting-"
     RESULTS = "sqlmapresults-"
     COOKIE_JAR = "sqlmapcookiejar-"
@@ -474,63 +482,9 @@ class TIMEOUT_STATE(object):
 class HINT(object):
     PREPEND = 0
     APPEND = 1
+    PADDING = 2
 
 class FUZZ_UNION_COLUMN:
     STRING = "<string>"
     INTEGER = "<integer>"
     NULL = "NULL"
-
-class COLOR:
-    BLUE = "\033[34m"
-    BOLD_MAGENTA = "\033[35;1m"
-    BOLD_GREEN = "\033[32;1m"
-    BOLD_LIGHT_MAGENTA = "\033[95;1m"
-    LIGHT_GRAY = "\033[37m"
-    BOLD_RED = "\033[31;1m"
-    BOLD_LIGHT_GRAY = "\033[37;1m"
-    YELLOW = "\033[33m"
-    DARK_GRAY = "\033[90m"
-    BOLD_CYAN = "\033[36;1m"
-    LIGHT_RED = "\033[91m"
-    CYAN = "\033[36m"
-    MAGENTA = "\033[35m"
-    LIGHT_MAGENTA = "\033[95m"
-    LIGHT_GREEN = "\033[92m"
-    RESET = "\033[0m"
-    BOLD_DARK_GRAY = "\033[90;1m"
-    BOLD_LIGHT_YELLOW = "\033[93;1m"
-    BOLD_LIGHT_RED = "\033[91;1m"
-    BOLD_LIGHT_GREEN = "\033[92;1m"
-    LIGHT_YELLOW = "\033[93m"
-    BOLD_LIGHT_BLUE = "\033[94;1m"
-    BOLD_LIGHT_CYAN = "\033[96;1m"
-    LIGHT_BLUE = "\033[94m"
-    BOLD_WHITE = "\033[97;1m"
-    LIGHT_CYAN = "\033[96m"
-    BLACK = "\033[30m"
-    BOLD_YELLOW = "\033[33;1m"
-    BOLD_BLUE = "\033[34;1m"
-    GREEN = "\033[32m"
-    WHITE = "\033[97m"
-    BOLD_BLACK = "\033[30;1m"
-    RED = "\033[31m"
-    UNDERLINE = "\033[4m"
-
-class BACKGROUND:
-    BLUE = "\033[44m"
-    LIGHT_GRAY = "\033[47m"
-    YELLOW = "\033[43m"
-    DARK_GRAY = "\033[100m"
-    LIGHT_RED = "\033[101m"
-    CYAN = "\033[46m"
-    MAGENTA = "\033[45m"
-    LIGHT_MAGENTA = "\033[105m"
-    LIGHT_GREEN = "\033[102m"
-    RESET = "\033[0m"
-    LIGHT_YELLOW = "\033[103m"
-    LIGHT_BLUE = "\033[104m"
-    LIGHT_CYAN = "\033[106m"
-    BLACK = "\033[40m"
-    GREEN = "\033[42m"
-    WHITE = "\033[107m"
-    RED = "\033[41m"

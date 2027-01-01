@@ -1808,16 +1808,22 @@ FEATURES: dict[str, Feature] = {
         # as (4a/gap)^2 past four radii and the pair dropped at sixteen
         # (`region_weight`: a hard edge at rho = a would be a 9 to 24 % jump
         # in the pair's kernel). It acts where the coaxial exact-kernel
-        # correction acts, and steps aside, named, elsewhere (buried decks,
-        # the sector route, exact_kernel off, which "auto" is on a deck with
-        # no segment under 3a). Python-kind, its pair moments in C++
+        # correction acts, each buried medium's own fill included on
+        # razor2p (the below one at Re(k_m) under eps_m), and steps aside,
+        # named, elsewhere (a pair spanning the air/soil interface, bs2's
+        # buried decks, the sector route, exact_kernel off, which "auto" is
+        # on a deck with no segment under 3a). Python-kind, its pair moments
+        # in C++
         # (`_accel_bend_exact_kernel.cpp`, the point TU's inline text; the
         # numpy reference where unbuilt): the module's C++ front and
         # prototype routes decline it to the Python route. The executables
         # carry both halves, bs2's solve on the two bs2 executables
         # (`_bend_bs2_core.h`) and razor2p's front fill on nec5-razor2p
         # (`_razor_bend_core.h`, the same pair loop, Python's bytes on the
-        # seam gate). Its EXE_FEATURES row (reach 9, on by default) has
+        # seam gate), its buried fill included, medium by medium
+        # (`_razor_buried_core.cpp`, held to the launcher on the buried
+        # decks of tests/test_razor_bend_exact_kernel_exe_2494.py). Its
+        # EXE_FEATURES row (reach 9, on by default) has
         # nec5-bs2, nec42-bs2 and nec5-razor2p run it as their launchers do,
         # unless MOMWIRE_X_BEND_EXACT_KERNEL is set off; line 2 names it in
         # neither case (`default_requested` seeds the C++ routes). Both
@@ -1930,6 +1936,8 @@ FEATURES: dict[str, Feature] = {
                 "src/momwire/_razor_bend_core.*",
                 "tests/test_razor_bend_exact_kernel_exe_2494.py",
                 "tests/data/razor_bend_exact_kernel_exe_2494/*",
+                "tests/test_razor_bend_exact_kernel_buried_2494.py",
+                "tests/data/razor_bend_exact_kernel_buried_2494/*",
                 "src/momwire/_bend_exact_kernel_bs2.py",
                 "src/momwire/_accel_bend_bs2.cpp",
                 "tests/test_bs2_bend_exact_kernel_2497.py",

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyxtal
-Version: 1.1.5
+Version: 1.1.6
 Summary: Python code for generation of crystal structures based on symmetry constraints.
 Home-page: https://github.com/MaterSim/PyXtal
 Author: Scott Fredericks, Kevin Parrish, Qiang Zhu
@@ -9,7 +9,7 @@ License: MIT
 Classifier: Programming Language :: Python :: 3
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 Requires-Dist: spglib>=2.5.0

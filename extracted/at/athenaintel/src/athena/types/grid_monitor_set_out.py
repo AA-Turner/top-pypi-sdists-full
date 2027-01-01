@@ -13,6 +13,11 @@ class GridMonitorSetOut(UniversalBaseModel):
     The Grid's monitor. Null when nobody has set one.
     """
 
+    not_settable_because: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Why you can't set one here, in a sentence for the person. Null when you can, if you may also edit the Grid (its `can_edit`).
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

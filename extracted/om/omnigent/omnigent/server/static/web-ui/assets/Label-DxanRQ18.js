@@ -1,0 +1,1 @@
+import{J as e}from"./streamdown-DRnEDi2q.js";import{t}from"./utils-BHI9Fr1z.js";var n=e();function r({className:e,...r}){return(0,n.jsx)(`label`,{className:t(`text-ui font-medium leading-none`,e),...r})}export{r as t};

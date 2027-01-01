@@ -1,6 +1,6 @@
 from xsdata.codegen.handlers import MergeAttributes
 from xsdata.codegen.models import Restrictions
-from xsdata.models.enums import DataType
+from xsdata.models.enums import DataType, Tag
 from xsdata.utils.testing import (
     AttrFactory,
     AttrTypeFactory,
@@ -29,14 +29,14 @@ class MergeAttributesTests(FactoryTestCase):
     def test_process_with_non_enumeration(self) -> None:
         one = AttrFactory.attribute(fixed=True)
         one_clone = one.clone()
-        restrictions = Restrictions(min_occurs=10, max_occurs=15)
-        two = AttrFactory.element(restrictions=restrictions, fixed=True)
+        places = [(("e", index, 1, 1),) for index in range(3)]
+        two = AttrFactory.element(
+            restrictions=Restrictions(places=places[:1]), fixed=True
+        )
         two_clone = two.clone()
-        two_clone.restrictions.min_occurs = 5
-        two_clone.restrictions.max_occurs = 5
+        two_clone.restrictions.places = places[1:2]
         two_clone_two = two.clone()
-        two_clone_two.restrictions.min_occurs = 4
-        two_clone_two.restrictions.max_occurs = 4
+        two_clone_two.restrictions.places = places[2:]
         three = AttrFactory.element()
         four = AttrFactory.enumeration()
         four_clone = four.clone()
@@ -44,7 +44,6 @@ class MergeAttributesTests(FactoryTestCase):
         five.types = [AttrTypeFactory.native(DataType.INT)]
         five_clone = five.clone()
         five_clone_two = five.clone()
-        five_clone_two.restrictions.sequence = 1
         five_clone_two.types.append(AttrTypeFactory.native(DataType.FLOAT))
 
         target = ClassFactory.create(
@@ -69,73 +68,87 @@ class MergeAttributesTests(FactoryTestCase):
         self.assertEqual(winners, target.attrs)
 
         self.assertTrue(one.fixed)
-        self.assertIsNone(one.restrictions.min_occurs)
-        self.assertIsNone(one.restrictions.max_occurs)
         self.assertFalse(two.fixed)
-        self.assertEqual(4, two.restrictions.min_occurs)
-        self.assertEqual(24, two.restrictions.max_occurs)
-        self.assertIsNone(three.restrictions.min_occurs)
-        self.assertIsNone(three.restrictions.max_occurs)
-        self.assertIsNone(four.restrictions.min_occurs)
-        self.assertIsNone(four.restrictions.max_occurs)
-        self.assertEqual(1, five.restrictions.sequence)
-        self.assertEqual(0, five.restrictions.min_occurs)
-        self.assertEqual(3, five.restrictions.max_occurs)
+        self.assertEqual(places, two.restrictions.places)
         self.assertEqual(["int", "float"], [x.name for x in five.types])
 
-    def test_process_elements_in_different_choice_groups(self) -> None:
-        """Test that elements in different choice groups use max, not sum."""
-        choice1_id = 12345
-        choice2_id = 67890
+    def test_process_with_attributes(self) -> None:
+        for default, expected in (("a", ("a", True)), ("b", (None, False))):
+            with self.subTest(default=default):
+                first = AttrFactory.native(
+                    DataType.INT, tag=Tag.ATTRIBUTE, default="a", fixed=True
+                )
+                second = first.clone()
+                second.default = default
+                second.types = [AttrTypeFactory.native(DataType.DATE)]
+                target = ClassFactory.create(attrs=[first, second])
 
-        attr1 = AttrFactory.element(
-            name="configOption",
-            index=5,
-            restrictions=Restrictions(min_occurs=0, max_occurs=1, choice=choice1_id),
-        )
-        attr2 = AttrFactory.element(
-            name="configOption",
-            index=8,
-            restrictions=Restrictions(min_occurs=0, max_occurs=1, choice=choice2_id),
-        )
+                self.processor.process(target)
 
-        target = ClassFactory.create(attrs=[attr1, attr2])
+                self.assertEqual([first], target.attrs)
+                self.assertEqual(["int", "date"], [x.name for x in first.types])
+                self.assertEqual(expected, (first.default, first.fixed))
+
+    def test_process_keeps_the_first_sequence_outside_a_choice(self) -> None:
+        choice, repeated, own = ("c", 1, 1, 1), ("s", 2, 1, 3), ("e", 3, 1, 1)
+        cases = {
+            "(a,b)+,a": [(2, (repeated, own)), (1, (own,))],
+            "a|(b,a)+": [(None, (choice, own)), (2, (choice, repeated, own))],
+            "(a,b)+|a": [(2, (choice, repeated, own)), (None, (choice, own))],
+        }
+        for shape, elements in cases.items():
+            with self.subTest(shape=shape):
+                attrs = [
+                    AttrFactory.element(
+                        name="a",
+                        restrictions=Restrictions(sequence=sequence, places=[place]),
+                    )
+                    for sequence, place in elements
+                ]
+
+                self.processor.process(ClassFactory.create(attrs=attrs))
+
+                self.assertEqual(2, attrs[0].restrictions.sequence)
+
+    def test_process_sorts_the_merged_attrs(self) -> None:
+        """Every two names are a branch of a choice, only the first has a fix."""
+        choice = ("c", 1, 1, 1)
+        for names, expected in (
+            ("abcb", "acb"),
+            ("abbac", "abc"),
+            ("abbcca", "abc"),
+        ):
+            with self.subTest(names=names):
+                target = ClassFactory.create(
+                    attrs=[
+                        AttrFactory.element(
+                            name=name,
+                            restrictions=Restrictions(
+                                places=[
+                                    (choice, ("s", 2 + i // 2, 1, 1), ("e", i, 1, 1))
+                                ]
+                            ),
+                        )
+                        for i, name in enumerate(names)
+                    ]
+                )
+
+                self.processor.process(target)
+                self.assertEqual(list(expected), [x.name for x in target.attrs])
+
+    def test_process_sorts_the_attrs_with_many_places(self) -> None:
+        """Test ((b|c),b), where b is already merged."""
+        seq, choice = ("s", 1, 1, 1), ("c", 2, 1, 1)
+        places = {
+            "b": [(seq, choice, ("e", 0, 1, 1)), (seq, ("e", 2, 1, 1))],
+            "c": [(seq, choice, ("e", 1, 1, 1))],
+        }
+        target = ClassFactory.create(
+            attrs=[
+                AttrFactory.element(name=name, restrictions=Restrictions(places=value))
+                for name, value in places.items()
+            ]
+        )
 
         self.processor.process(target)
-
-        # Should merge into one attr with max_occurs=1 (not 2)
-        self.assertEqual(1, len(target.attrs))
-        self.assertEqual("configOption", target.attrs[0].name)
-        self.assertEqual(0, target.attrs[0].restrictions.min_occurs)
-        self.assertEqual(1, target.attrs[0].restrictions.max_occurs)
-
-    def test_process_elements_in_same_choice_different_branches(self) -> None:
-        """Test that elements in the same choice but different branches use max.
-
-        This tests the case where an element appears in multiple branches of the
-        same choice. Since only one branch is selected at runtime, they are
-        mutually exclusive and max_occurs should use max(), not sum().
-        """
-        choice_id = 12345
-
-        attr1 = AttrFactory.element(
-            name="b",
-            index=10,
-            restrictions=Restrictions(min_occurs=0, max_occurs=1, choice=choice_id),
-        )
-        attr2 = AttrFactory.element(
-            name="b",
-            index=11,
-            restrictions=Restrictions(min_occurs=1, max_occurs=1, choice=choice_id),
-        )
-
-        target = ClassFactory.create(attrs=[attr1, attr2])
-
-        self.processor.process(target)
-
-        # Should merge into one attr with max_occurs=1 (not 2)
-        # because both are in different branches of the same choice
-        self.assertEqual(1, len(target.attrs))
-        self.assertEqual("b", target.attrs[0].name)
-        self.assertEqual(0, target.attrs[0].restrictions.min_occurs)
-        self.assertEqual(1, target.attrs[0].restrictions.max_occurs)
+        self.assertEqual(["c", "b"], [x.name for x in target.attrs])

@@ -252,6 +252,7 @@ class McByteTracker(BaseTracker):
             frame receive confirmed tracker IDs immediately.
         state_estimator_class: State estimator class used by newly created
             ``McByteTracklet`` instances.
+            A non-class factory is first called when a track is created.
         iou: IoU implementation used to compute association similarities. When
             omitted, the default ``IoU`` implementation is used.
         enable_mask_manager: Whether to construct McByte's default SAM and
@@ -287,9 +288,23 @@ class McByteTracker(BaseTracker):
             entirely, including Cutie's initial mask set: when every confirmed
             tracklet is still inside its defer window the first masks are
             produced only once at least one tracklet reaches the threshold.
+
+    Raises:
+        TypeError: If ``state_estimator_class`` cannot be called with a box or
+            an estimator class returns an invalid sample estimator, or if ``iou`` is not an IoU metric instance.
+        ValueError: If ``high_conf_det_threshold`` is not above 0.1, the confidence at or
+            below which detections are discarded.
+
+    Warns:
+        FutureWarning: If an estimator class accepts a box but raises when given the constructor sample.
+        UserWarning: If a confidence threshold is outside 0 to 1, an IoU threshold is
+            above 1, or ``minimum_consecutive_frames`` is below 1. The value is still used,
+            but ``update()`` raises ``ValueError`` when an association step runs with a
+            threshold outside 0 to 1.
     """
 
     tracker_id = "mcbyte"
+    _iou_methods = ("compute", "normalize_for_fusion")
 
     def __init__(
         self,
@@ -351,6 +366,7 @@ class McByteTracker(BaseTracker):
         self.tracks: list[McByteTracklet] = []
         self.state_estimator_class = state_estimator_class
         self.iou = iou if iou is not None else IoU()
+        self._validate_settings()
         self.frame_id: int = 0
         self._reset_id_allocator()
 
@@ -405,9 +421,11 @@ class McByteTracker(BaseTracker):
 
         This is the main per-frame entry point. If a mask manager is configured and a
         frame is provided, masks are updated before association using tracker lifecycle
-        events stored from the previous call. After association, the method stores the
-        current frame's visible tracklets, newly created tracklets, and explicitly
-        terminated tracklet IDs for the next frame's mask update.
+        events stored from the previous call. A repeated ``timestamp`` skips the mask
+        update, and association uses the masks from the previous call. After
+        association, the method stores the current frame's visible tracklets, newly
+        created tracklets, and explicitly terminated tracklet IDs for the next frame's
+        mask update.
 
         Args:
             detections: Supervision detections for the current frame. Must include
@@ -433,16 +451,34 @@ class McByteTracker(BaseTracker):
         Raises:
             ValueError: If ``detections.xyxy`` contains NaN or inf. The check runs
                 before any tracker state is advanced, so a failed call leaves the
-                tracker unchanged.
+                tracker unchanged. Also if an association step runs with a threshold
+                outside 0 to 1.
+
+        Note:
+            When ``update()`` passes on an error of the mask manager, the tracks, the frame
+            count and the timestamp are unchanged, so the same call can be repeated.
+            ``MaskManager`` then makes its masks again if the propagator had failed. A custom
+            manager with its own ``get_updated_masks`` has to accept the same arguments again.
+
+            An ``OutOfMemoryError``, or an error whose message says "out of memory", is not
+            passed on. It is logged, the frame is tracked with IoU only and ``update()``
+            returns as usual, so do not repeat that call. After three such errors in a row,
+            masks stay off until ``reset()``. Other allocation errors, such as that of the
+            PyTorch CPU allocator, are passed on.
 
         Warns:
             UserWarning: If ``timestamp`` is earlier than the previous call
                 (backwards order); the whole update is skipped and all output
                 IDs are ``-1``. If ``timestamp`` equals the previous call
                 (duplicate); predict is skipped but association still runs on
-                the last state.
+                the last state. Also emitted, once per tracker instance, the first
+                time camera motion compensation is enabled but ``frame=None``
+                makes it skip a step.
         """
         self._validate_detections(detections)
+        if self.enable_cmc and self.cmc is not None:
+            self._warn_if_cmc_without_frame(frame)
+        previous_timestamp = self._last_timestamp
         timing = self._predict_timing(timestamp)
         if timing.skip_update:
             return self._detections_for_skipped_update(detections)
@@ -475,7 +511,13 @@ class McByteTracker(BaseTracker):
                     stacklevel=2,
                 )
                 self._warned_mask_manager_dynamic_rate = True
-            self._last_mask_output = self._run_mask_manager(self.mask_manager, current_frame)
+            try:
+                self._last_mask_output = self._run_mask_manager(self.mask_manager, current_frame)
+            except BaseException:
+                # No track has changed yet. Give the frame count and timestamp back, so the call can be retried.
+                self.frame_id -= 1
+                self._last_timestamp = previous_timestamp
+                raise
         else:
             self._last_mask_output = None
 
@@ -592,7 +634,9 @@ class McByteTracker(BaseTracker):
         # Step 2: associate low-confidence detections to remaining *tracked* tracks
         # only (excluding lost tracks, following the original ByteTrack).
         # No score fusing in second association.
-        remaining_tracked = [strack_pool[i] for i in unmatched_pool if strack_pool[i].time_since_update == 1]
+        # A duplicate timestamp skips predict(), so active tracks have not aged.
+        active_age = 0 if timing.skip_predict else 1
+        remaining_tracked = [strack_pool[i] for i in unmatched_pool if strack_pool[i].time_since_update == active_age]
         raw_iou_similarity = self._get_iou_matrix(
             remaining_tracked,
             low_boxes,

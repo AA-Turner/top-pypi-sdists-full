@@ -4,7 +4,6 @@
 #include <exception>
 #include <functional>
 #include <limits>
-#include <string>
 #include <utility>
 
 #include <Python.h>
@@ -112,15 +111,16 @@ create_consider(const bool str_only, const bool num_only) noexcept
  * \param mapval The value of map given on input
  * \return Either PyList_Type, Py_True, or Py_False
  */
-static inline PyObject* normalize_map(PyObject* mapval) noexcept
+static inline PyObject* normalize_map(PyObject* mapval) noexcept(false)
 {
     if (mapval == (PyObject*)&PyList_Type) {
         return mapval;
-    } else if (PyObject_IsTrue(mapval)) {
-        return Py_True;
-    } else {
-        return Py_False;
     }
+    const int truthy = PyObject_IsTrue(mapval);
+    if (truthy < 0) {
+        throw exception_is_set();
+    }
+    return truthy ? Py_True : Py_False;
 }
 
 /**
@@ -153,11 +153,15 @@ static PyObject* fastnumbers_try_real(
     PyObject* input = nullptr;
     PyObject* inf = Selectors::ALLOWED;
     PyObject* nan = Selectors::ALLOWED;
+    PyObject* overflow = Selectors::ALLOWED;
+    PyObject* underflow = Selectors::ALLOWED;
     PyObject* on_fail = Selectors::INPUT;
     PyObject* on_type_error = Selectors::RAISE;
     bool coerce = true;
     bool denoise = false;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
+    bool apply_sign_on_replace = false;
     PyObject* map = Py_False;
 
     // Read the function argument
@@ -167,12 +171,16 @@ static PyObject* fastnumbers_try_real(
                            "x", false,  &input,
                            "$inf", false, &inf,
                            "$nan", false, &nan,
+                           "$overflow", false, &overflow,
+                           "$underflow", false, &underflow,
                            "$on_fail", false, &on_fail,
                            "$on_type_error", false, &on_type_error,
                            "$coerce", true, &coerce,
-                           "$allow_underscores", true, &allow_underscores,
-                           "$map", false, &map,
                            "$denoise", true, &denoise,
+                           "$apply_sign_on_replace", true, &apply_sign_on_replace,
+                           "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
+                           "$map", false, &map,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -186,9 +194,13 @@ static PyObject* fastnumbers_try_real(
         impl.set_type_error_action(on_type_error);
         impl.set_inf_action(inf);
         impl.set_nan_action(nan);
+        impl.set_overflow_action(overflow);
+        impl.set_underflow_action(underflow);
         impl.set_coerce(coerce);
         impl.set_denoise(denoise);
+        impl.set_apply_sign_on_replace(apply_sign_on_replace);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         auto convert = [impl = std::move(impl)](PyObject* x) -> PyObject* {
             return impl.convert(x);
         };
@@ -206,9 +218,13 @@ static PyObject* fastnumbers_try_float(
     PyObject* input = nullptr;
     PyObject* inf = Selectors::ALLOWED;
     PyObject* nan = Selectors::ALLOWED;
+    PyObject* overflow = Selectors::ALLOWED;
+    PyObject* underflow = Selectors::ALLOWED;
     PyObject* on_fail = Selectors::INPUT;
     PyObject* on_type_error = Selectors::RAISE;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
+    bool apply_sign_on_replace = false;
     PyObject* map = Py_False;
 
     // Read the function arguments
@@ -218,9 +234,13 @@ static PyObject* fastnumbers_try_float(
                            "x", false,  &input,
                            "$inf", false, &inf,
                            "$nan", false, &nan,
+                           "$overflow", false, &overflow,
+                           "$underflow", false, &underflow,
                            "$on_fail", false, &on_fail,
                            "$on_type_error", false, &on_type_error,
+                           "$apply_sign_on_replace", true, &apply_sign_on_replace,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            "$map", false, &map,
                            nullptr, false, nullptr
         )) return nullptr;
@@ -235,7 +255,11 @@ static PyObject* fastnumbers_try_float(
         impl.set_type_error_action(on_type_error);
         impl.set_inf_action(inf);
         impl.set_nan_action(nan);
+        impl.set_overflow_action(overflow);
+        impl.set_underflow_action(underflow);
+        impl.set_apply_sign_on_replace(apply_sign_on_replace);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         auto convert = [impl = std::move(impl)](PyObject* x) -> PyObject* {
             return impl.convert(x);
         };
@@ -255,6 +279,7 @@ static PyObject* fastnumbers_try_int(
     PyObject* on_type_error = Selectors::RAISE;
     PyObject* pybase = nullptr;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
     PyObject* map = Py_False;
 
     // Read the function arguments
@@ -266,6 +291,7 @@ static PyObject* fastnumbers_try_int(
                            "$on_type_error", false, &on_type_error,
                            "$base", false, &pybase,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            "$map", false, &map,
                            nullptr, false, nullptr
         )) return nullptr;
@@ -278,7 +304,11 @@ static PyObject* fastnumbers_try_int(
         Implementation impl(UserType::INT, assess_integer_base_input(pybase));
         impl.set_fail_action(on_fail);
         impl.set_type_error_action(on_type_error);
-        impl.set_unicode_allowed(); // determine from base
+        if (!allow_unicode_chars) {
+            impl.set_unicode_allowed(false);
+        } else {
+            impl.set_unicode_allowed(); // determine from base
+        }
         impl.set_underscores_allowed(allow_underscores);
         auto convert = [impl = std::move(impl)](PyObject* x) -> PyObject* {
             return impl.convert(x);
@@ -298,6 +328,7 @@ static PyObject* fastnumbers_try_forceint(
     PyObject* on_fail = Selectors::INPUT;
     PyObject* on_type_error = Selectors::RAISE;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
     bool denoise = false;
     PyObject* map = Py_False;
 
@@ -309,6 +340,7 @@ static PyObject* fastnumbers_try_forceint(
                            "$on_fail", false, &on_fail,
                            "$on_type_error", false, &on_type_error,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            "$map", false, &map,
                            "$denoise", true, &denoise,
                            nullptr, false, nullptr
@@ -324,6 +356,7 @@ static PyObject* fastnumbers_try_forceint(
         impl.set_type_error_action(on_type_error);
         impl.set_denoise(denoise);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         auto convert = [impl = std::move(impl)](PyObject* x) -> PyObject* {
             return impl.convert(x);
         };
@@ -342,11 +375,15 @@ static PyObject* fastnumbers_array(
     PyObject* output = nullptr;
     PyObject* inf = Selectors::ALLOWED;
     PyObject* nan = Selectors::ALLOWED;
+    PyObject* overflow = Selectors::ALLOWED;
+    PyObject* underflow = Selectors::ALLOWED;
     PyObject* on_fail = Selectors::RAISE;
     PyObject* on_overflow = Selectors::RAISE;
     PyObject* on_type_error = Selectors::RAISE;
     PyObject* pybase = nullptr;
+    bool apply_sign_on_replace = false;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
 
     // Read the function arguments
     FN_PREPARE_ARGPARSER;
@@ -356,11 +393,15 @@ static PyObject* fastnumbers_array(
                            "output", false, &output,
                            "$inf", false, &inf,
                            "$nan", false, &nan,
+                           "$overflow", false, &overflow,
+                           "$underflow", false, &underflow,
                            "$on_fail", false, &on_fail,
                            "$on_overflow", false, &on_overflow,
                            "$on_type_error", false, &on_type_error,
                            "$base", false, &pybase,
+                           "$apply_sign_on_replace", true, &apply_sign_on_replace,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -372,10 +413,14 @@ static PyObject* fastnumbers_array(
             output,
             inf,
             nan,
+            overflow,
+            underflow,
             on_fail,
             on_overflow,
             on_type_error,
+            apply_sign_on_replace,
             allow_underscores,
+            allow_unicode_chars,
             assess_integer_base_input(pybase)
         );
 
@@ -396,6 +441,7 @@ static PyObject* fastnumbers_check_real(
     PyObject* inf = Selectors::NUMBER_ONLY;
     PyObject* nan = Selectors::NUMBER_ONLY;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
 
     // Read the function arguments
     FN_PREPARE_ARGPARSER;
@@ -406,6 +452,7 @@ static PyObject* fastnumbers_check_real(
                            "$nan", false, &nan,
                            "$consider", false, &consider,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -417,6 +464,7 @@ static PyObject* fastnumbers_check_real(
         impl.set_nan_allowed(nan);
         impl.set_consider(consider);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         return impl.check(input);
     });
 }
@@ -434,6 +482,7 @@ static PyObject* fastnumbers_check_float(
     PyObject* nan = Selectors::NUMBER_ONLY;
     int strict = false;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
 
     // Read the function arguments
     FN_PREPARE_ARGPARSER;
@@ -445,6 +494,7 @@ static PyObject* fastnumbers_check_float(
                            "$consider", false, &consider,
                            "$strict", true, &strict,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -457,6 +507,7 @@ static PyObject* fastnumbers_check_float(
         impl.set_consider(consider);
         impl.set_strict(strict);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         return impl.check(input);
     });
 }
@@ -472,6 +523,7 @@ static PyObject* fastnumbers_check_int(
     PyObject* consider = Py_None;
     PyObject* pybase = nullptr;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
 
     // Read the function arguments
     FN_PREPARE_ARGPARSER;
@@ -481,6 +533,7 @@ static PyObject* fastnumbers_check_int(
                            "$consider", false, &consider,
                            "$base", false, &pybase,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -490,6 +543,7 @@ static PyObject* fastnumbers_check_int(
         Implementation impl(UserType::INT, assess_integer_base_input(pybase));
         impl.set_consider(consider);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         return impl.check(input);
     });
 }
@@ -504,6 +558,7 @@ static PyObject* fastnumbers_check_intlike(
     PyObject* input = nullptr;
     PyObject* consider = Py_None;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
 
     // Read the function arguments
     FN_PREPARE_ARGPARSER;
@@ -512,6 +567,7 @@ static PyObject* fastnumbers_check_intlike(
                            "x", false,  &input,
                            "$consider", false, &consider,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -522,6 +578,7 @@ static PyObject* fastnumbers_check_intlike(
         impl.set_consider(consider);
         impl.set_coerce(true);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         return impl.check(input);
     });
 }
@@ -539,6 +596,7 @@ static PyObject* fastnumbers_query_type(
     int allow_inf = false;
     int allow_nan = false;
     bool allow_underscores = false;
+    bool allow_unicode_chars = true;
 
     // Read the function arguments
     FN_PREPARE_ARGPARSER;
@@ -550,6 +608,7 @@ static PyObject* fastnumbers_query_type(
                            "$coerce", true, &coerce,
                            "$allowed_types", false, &allowed_types,
                            "$allow_underscores", true, &allow_underscores,
+                           "$allow_unicode_chars", true, &allow_unicode_chars,
                            nullptr, false, nullptr
         )) return nullptr;
     // clang-format on
@@ -566,6 +625,7 @@ static PyObject* fastnumbers_query_type(
         impl.set_coerce(coerce);
         impl.set_allowed_types(allowed_types);
         impl.set_underscores_allowed(allow_underscores);
+        impl.set_unicode_allowed(allow_unicode_chars);
         return impl.query_type(input);
     });
 }
@@ -597,6 +657,7 @@ fastnumbers_float(PyObject* self, PyObject* const* args, Py_ssize_t len_args) no
         Implementation impl(UserType::FLOAT);
         impl.set_unicode_allowed(false);
         impl.set_underscores_allowed(true);
+        impl.set_replicate_builtin_behavior(true);
         return impl.convert(input);
     });
 }
@@ -635,6 +696,7 @@ static PyObject* fastnumbers_int(
         Implementation impl(UserType::INT, assess_integer_base_input(pybase));
         impl.set_unicode_allowed(false);
         impl.set_underscores_allowed(true);
+        impl.set_replicate_builtin_behavior(true);
         return impl.convert(input);
     });
 }
@@ -673,6 +735,7 @@ static PyObject* fastnumbers_real(
         impl.set_denoise(denoise);
         impl.set_unicode_allowed(false);
         impl.set_underscores_allowed(true);
+        impl.set_replicate_builtin_behavior(true);
         return impl.convert(input);
     });
 }
@@ -1008,7 +1071,7 @@ static PyObject* fastnumbers_isintlike(
 }
 
 // Define the methods contained in this module
-static PyMethodDef FastnumbersMethods[] = {
+static PyMethodDef fastnumbers_methods[] = {
     { "try_real",
       (PyCFunction)fastnumbers_try_real,
       METH_FASTCALL | METH_KEYWORDS,
@@ -1093,64 +1156,50 @@ static PyMethodDef FastnumbersMethods[] = {
     { nullptr, nullptr, 0, nullptr } /* Sentinel */
 };
 
-// Define the module interface
-static struct PyModuleDef moduledef = { PyModuleDef_HEAD_INIT,
-                                        "fastnumbers",
-                                        fastnumbers__doc__,
-                                        -1,
-                                        FastnumbersMethods,
-                                        nullptr,
-                                        nullptr,
-                                        nullptr,
-                                        nullptr };
+#if PY_MAJOR_VERSION == 3 && PY_MINOR_VERSION >= 13
+static int fastnumbers_exec(PyObject* module)
+{
+    return Selectors::initialize(module) ? 0 : -1;
+}
 
-// Initiallize static objects
-PyObject* Selectors::POS_INFINITY = nullptr;
-PyObject* Selectors::NEG_INFINITY = nullptr;
-PyObject* Selectors::POS_NAN = nullptr;
-PyObject* Selectors::NEG_NAN = nullptr;
-PyObject* Selectors::ALLOWED = nullptr;
-PyObject* Selectors::DISALLOWED = nullptr;
-PyObject* Selectors::INPUT = nullptr;
-PyObject* Selectors::RAISE = nullptr;
-PyObject* Selectors::STRING_ONLY = nullptr;
-PyObject* Selectors::NUMBER_ONLY = nullptr;
+static PyModuleDef_Slot module_slots[] = {
+    { Py_mod_gil, Py_MOD_GIL_NOT_USED },
+    { Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_NOT_SUPPORTED },
+    { Py_mod_exec, (void*)fastnumbers_exec },
+    { 0, nullptr },
+};
 
-// Actually create the module object itself
+static struct PyModuleDef moduledef = {
+    .m_base = PyModuleDef_HEAD_INIT,
+    .m_name = "fastnumbers",
+    .m_doc = fastnumbers__doc__,
+    .m_size = 0,
+    .m_methods = fastnumbers_methods,
+    .m_slots = module_slots,
+};
+#else
+static struct PyModuleDef moduledef = {
+    .m_base = PyModuleDef_HEAD_INIT,
+    .m_name = "fastnumbers",
+    .m_doc = fastnumbers__doc__,
+    .m_size = -1,
+    .m_methods = fastnumbers_methods,
+};
+#endif
+
 PyMODINIT_FUNC PyInit_fastnumbers()
 {
-    PyObject* m = PyModule_Create(&moduledef);
-    if (m == nullptr) {
+#if PY_MAJOR_VERSION == 3 && PY_MINOR_VERSION >= 13
+    return PyModuleDef_Init(&moduledef);
+#else
+    PyObject* module = PyModule_Create(&moduledef);
+    if (module == nullptr) {
         return nullptr;
     }
-
-    // Selectors
-    Selectors::ALLOWED = PyObject_New(PyObject, &PyBaseObject_Type);
-    Selectors::DISALLOWED = PyObject_New(PyObject, &PyBaseObject_Type);
-    Selectors::INPUT = PyObject_New(PyObject, &PyBaseObject_Type);
-    Selectors::RAISE = PyObject_New(PyObject, &PyBaseObject_Type);
-    Selectors::STRING_ONLY = PyObject_New(PyObject, &PyBaseObject_Type);
-    Selectors::NUMBER_ONLY = PyObject_New(PyObject, &PyBaseObject_Type);
-    PyModule_AddObject(m, "ALLOWED", Selectors::ALLOWED);
-    PyModule_AddObject(m, "DISALLOWED", Selectors::DISALLOWED);
-    PyModule_AddObject(m, "INPUT", Selectors::INPUT);
-    PyModule_AddObject(m, "RAISE", Selectors::RAISE);
-    PyModule_AddObject(m, "STRING_ONLY", Selectors::STRING_ONLY);
-    PyModule_AddObject(m, "NUMBER_ONLY", Selectors::NUMBER_ONLY);
-
-    // Constants cached for internal use
-    PyObject* pos_inf_str = PyBytes_FromString("+infinity");
-    PyObject* neg_inf_str = PyBytes_FromString("-infinity");
-    PyObject* pos_nan_str = PyBytes_FromString("+nan");
-    PyObject* neg_nan_str = PyBytes_FromString("-nan");
-    Selectors::POS_INFINITY = PyFloat_FromString(pos_inf_str);
-    Selectors::NEG_INFINITY = PyFloat_FromString(neg_inf_str);
-    Selectors::POS_NAN = PyFloat_FromString(pos_nan_str);
-    Selectors::NEG_NAN = PyFloat_FromString(neg_nan_str);
-    Py_DecRef(pos_inf_str);
-    Py_DecRef(neg_inf_str);
-    Py_DecRef(pos_nan_str);
-    Py_DecRef(neg_nan_str);
-
-    return m;
+    if (!Selectors::initialize(module)) {
+        Py_DECREF(module);
+        return nullptr;
+    }
+    return module;
+#endif
 }

@@ -75,6 +75,8 @@ class LaneStall:
     #: about the server (#2041 round 5: the takeover barrier read a held run as "unreachable"
     #: and stopped).
     held: bool = False
+    #: Held since Probe refused the key itself, or this run's own write, earlier (`DeliveryErrorKind.LOGIN_REFUSED`).
+    is_key_refused: bool = False
     #: Seconds after which the run must be looked at again whatever its
     #: backoff says (a close hold that expires then), or None.
     wake_by: float | None = None
@@ -169,6 +171,8 @@ class DrainReport:
     #: after sending in one pass): trying each run's head op in turn would only
     #: wait out one timeout per run.
     unreachable: bool = False
+    #: Why this computer's own switch stopped the pass (`TransportError.retired_here`), not the network.
+    retired_here: str | None = None
     #: Every run with an op in this pass's scan (None: not known, e.g. the pass
     #: never scanned), so a caller's backoff can forget the ones that left.
     queued_runs: set | None = None
@@ -218,7 +222,7 @@ class DrainReport:
     #: Their lanes, each with the chat (session id) it waits for: a waiting run's, and a lane whose op waits for one
     #: (a child's create, the run's upload in a lane of its own).
     chat_lanes: dict = field(default_factory=dict)
-    #: Each of those chats with its project record as the pass read it (`waiting_creates.get_session_home_mark`: None while
+    #: Each of those chats with its project record as the pass read it (`session_marker.get_session_home_mark`: None while
     #: unset, else one set for another Probe server or team): the worker passes again only once it changed.
     chat_homes: dict = field(default_factory=dict)
     #: Ops left queued because their run's lane is held (`outbox/held`): nothing of that run passes
@@ -525,12 +529,15 @@ def _get_op_id(name: str) -> str:
 class CredentialNotHere(OpHeldHere):
     """This drainer holds no credential it may send the op with (#2035): the op stays queued,
     untouched, for a process that does. ``permanent``: none on this machine will match it as things
-    stand (#2041 round 4); only those go with `probe outbox discard --held`."""
+    stand (#2041 round 4); only those go with `probe outbox discard --held`. ``is_key_refused``: Probe refused that
+    key itself earlier (not for a permission it lacks: ``is_scope_refused``)."""
 
-    def __init__(self, message: str = "", *, permanent: bool = False, is_scope_refused: bool = False):
+    def __init__(self, message: str = "", *, permanent: bool = False, is_scope_refused: bool = False,
+                 is_key_refused: bool = False):
         super().__init__(message)
         self.permanent = permanent
         self.is_scope_refused = is_scope_refused
+        self.is_key_refused = is_key_refused
 
 
 class CredentialUnconfirmed(CredentialNotHere):

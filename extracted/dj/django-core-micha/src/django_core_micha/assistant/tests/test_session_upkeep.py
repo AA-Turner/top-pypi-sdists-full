@@ -1,0 +1,119 @@
+import json
+
+import pytest
+from asgiref.sync import async_to_sync
+from django.contrib.auth import get_user_model
+from django.test import override_settings
+
+from django_core_micha.ai_policy.models import AIGuardReservation
+from django_core_micha.assistant.models import AssistantChat, AssistantTurn
+
+from .release_support import CLAUDE_MODEL, model_row, release, superuser  # noqa: F401
+
+pytestmark = pytest.mark.django_db
+
+@pytest.fixture(autouse=True)
+def _release(release):
+    release(models=[CLAUDE_MODEL, "model"], operator_subscription=True)
+
+@pytest.fixture
+def user(): return superuser("session-user")  # the Claude subscription route is open to the operator group
+
+@pytest.fixture
+def chat(user):
+    return AssistantChat.objects.create(owner=user,selected_driver="claude_cli",selected_model=CLAUDE_MODEL,
+                                        session_source_id="subscription")
+
+def _run(monkeypatch,chat,user,driver,frames):
+    from django_core_micha.assistant import turns
+    monkeypatch.setattr(turns,"build_system_prompt",lambda _:"system")
+    monkeypatch.setattr(turns, "tools_for_chat", lambda chat: [])
+    monkeypatch.setattr(turns,"_make_driver",lambda *_:driver)
+    async def emit(frame): frames.append(frame)
+    async def run(): return await turns.run_turn(chat,user,"question",emit)
+    return async_to_sync(run)
+
+def _session_file(chat,tmp_path,reference="stored"):
+    chat.session_driver="claude_cli"; chat.session_reference=reference; chat.session_source_id="subscription"; chat.save()
+    project=tmp_path/str(chat.pk)/"config"/"projects"/"project-a"; project.mkdir(parents=True)
+    (project/f"{reference}.jsonl").write_text("{}\n",encoding="utf-8")
+
+@pytest.mark.parametrize("reason",["tokens","version"])
+def test_session_threshold_and_prompt_version_force_fresh_session(monkeypatch,chat,user,tmp_path,reason):
+    _session_file(chat,tmp_path)
+    chat.session_tokens=100; chat.session_prompt_version="old"; chat.save()
+    seen=[]
+    class Driver:
+        async def stream(self,**kwargs):
+            seen.append(kwargs); yield {"type":"delta","text":"answer"}; yield {"type":"usage","usage":{"input_tokens":7}}; yield {"type":"session","session_id":"fresh"}
+    frames=[]
+    limits={"session_rebuild_tokens":10} if reason=="tokens" else {}
+    version=None if reason=="tokens" else "new"
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path,DCM_ASSISTANT_PROMPT_VERSION=version,DCM_ASSISTANT_LIMITS=limits):
+        _run(monkeypatch,chat,user,Driver(),frames)()
+    assert seen[0]["session_id"] is None
+    assert any(f.get("code")=="history_rebuilt" for f in frames)
+    chat.refresh_from_db()
+    assert chat.session_tokens == 7
+    if reason=="version": assert chat.session_prompt_version == "new"
+
+def test_resumed_session_accumulates_input_tokens(monkeypatch,chat,user,tmp_path):
+    _session_file(chat,tmp_path); chat.session_tokens=4; chat.save()
+    seen=[]
+    class Driver:
+        async def stream(self,**kwargs): seen.append(kwargs); yield {"type":"usage","usage":{"input_tokens":3}}; yield {"type":"session","session_id":"stored"}
+    with override_settings(DCM_ASSISTANT_CLI_ROOT=tmp_path):
+        _run(monkeypatch,chat,user,Driver(),[])()
+    assert seen[0]["session_id"] == "stored"
+    chat.refresh_from_db(); assert chat.session_tokens == 7
+
+def test_history_budget_trims_oldest_turns_and_emits_notice(monkeypatch,user):
+    chat=AssistantChat.objects.create(owner=user,selected_driver="openai_api",selected_model="model")
+    for seq in range(1,4):
+        AssistantTurn.objects.create(chat=chat,sequence=seq,user_text=("old-question-"+str(seq))*3,assistant_text=("old-answer-"+str(seq))*3,state="completed")
+    seen={}
+    class Driver:
+        async def stream(self,**kwargs): seen.update(kwargs); yield {"type":"delta","text":"ok"}
+    frames=[]
+    with override_settings(DCM_ASSISTANT_LIMITS={"max_prompt_bytes":250}): _run(monkeypatch,chat,user,Driver(),frames)()
+    notice=next(frame for frame in frames if frame.get("code")=="history_trimmed")
+    assert notice["left_out"] == 2
+    assert seen["messages"][-1]["content"] == "question"
+    assert len(seen["messages"]) < 7
+
+
+@pytest.mark.parametrize("kind", ["anthropic", "openai"])
+def test_lookup_continues_across_rounds_until_access_is_lost(monkeypatch, release, kind):
+    from django_core_micha.assistant import turns
+    from django_core_micha.assistant.drivers import anthropic_api, openai_api
+    from django_core_micha.assistant.drivers.base import DriverError
+    from django_core_micha.assistant.hooks import ToolSpec
+    from django_core_micha.assistant.tests.test_lookup_authorization import Provider
+
+    # An ordinary user: the model runs on its provider's API route, whatever the subscription switch says.
+    user = get_user_model().objects.create_user(username="session-api-user", password="secret")
+    release(models=[model_row("model", family="claude" if kind == "anthropic" else "openai")])
+    client = Provider()
+    driver = anthropic_api.AnthropicDriver(client) if kind == "anthropic" else openai_api.OpenAIDriver(client)
+    route = "anthropic_api" if kind == "anthropic" else "openai_api"
+    chat = AssistantChat.objects.create(owner=user, selected_driver=route, selected_model="model")
+    calls = []
+    def lookup(*_):
+        calls.append(True)
+        if len(calls) == 3:
+            raise DriverError("access_lost")
+        return f"authorized result {len(calls)}", []
+    monkeypatch.setattr(turns, "tools_for_chat", lambda _: [ToolSpec("lookup", "Lookup", "Lookup", {}, lookup)])
+    monkeypatch.setattr(turns, "build_system_prompt", lambda _: "system")
+    monkeypatch.setattr(turns, "_make_driver", lambda *_: driver)
+    async def emit(_): pass
+    async def run():
+        return await turns.run_turn(chat, user, "question", emit)
+    with pytest.raises(DriverError, match="access_lost"):
+        async_to_sync(run)()
+    assert len(calls) == 3
+    assert len(client.requests) == 3
+    assert "authorized result 1" in str(client.requests[1])
+    assert "authorized result 1" in str(client.requests[2])
+    assert "authorized result 2" in str(client.requests[2])
+    assert list(AIGuardReservation.objects.values_list("user_id", "status")) == [(user.pk, "settled")] * 3

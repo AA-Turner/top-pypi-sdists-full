@@ -21,6 +21,17 @@ class NamedKind(StrEnum):
     EXPERIMENT = "experiment"
 
 
+class TextStands(StrEnum):
+    """The server's 409 codes for text somebody gave since the row was read (`app/runs/api/patch.py`,
+    `app/projects/writes/patch.py`)."""
+
+    NAME_CHANGED = "NAME_CHANGED"
+    NAME_KEPT = "NAME_IS_KEPT"
+    DESCRIPTION_KEPT = "DESCRIPTION_IS_KEPT"
+    PROJECT_DESCRIPTION_CHANGED = "DESCRIPTION_CHANGED"
+    PROJECT_GROUP_CHANGED = "GROUP_CHANGED"
+
+
 class TextField(StrEnum):
     NAME = "name"
     DESCRIPTION = "description"

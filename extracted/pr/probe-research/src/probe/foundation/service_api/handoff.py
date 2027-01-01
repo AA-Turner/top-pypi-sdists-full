@@ -14,8 +14,8 @@ import threading
 import time
 import uuid
 
-# The outbox roots a machine service drains besides its own live in `outbox_root.job_roots` (stdlib only): the
-# service reads them without loading this door (~0.14 MB of RSS). Re-exported for the SDK's callers.
+from probe.foundation import retired_mark
+# Re-exported for the SDK's callers; the service reads them there, without loading this door (~0.14 MB of RSS).
 from probe.foundation.outbox_root.job_roots import (  # noqa: F401
     OWN_FALLBACK_ROOT_NAME, OWN_ROOT_NAME, RECORDED_ROOTS_DIRNAME, get_job_outbox_roots, get_recorded_outbox_roots,
     record_outbox_root,
@@ -108,7 +108,7 @@ def _explain_unavailable() -> str:
 
     try:
         if start.is_retired():
-            return "Probe refused this machine's login for good, so none is started (`probe login` again)"
+            return retired_mark.explain_no_service()
         if os.environ.get(start.SERVICE_START_ENV) == "never":
             return f"{start.SERVICE_START_ENV}=never is set, so none is started"
         if not find_sdk_python():
@@ -319,7 +319,7 @@ def check_own_service_first() -> None:
             return
         try:
             if os.environ.get("PROBE_TOKEN") and start.is_retired():
-                use_own_service("Probe refused this machine's login for good, and this job has its own PROBE_TOKEN")
+                use_own_service(f"{retired_mark.describe_retired()}, and this job has its own PROBE_TOKEN")
             elif start._has_no_new_privs() and (served := _is_served_here()) is not True:  # noqa: SLF001
                 _is_first_checked = served is False  # None, no answer yet: undecided, asked again in a while
                 _check_again_at = time.monotonic() + SILENT_BACKOFF_S

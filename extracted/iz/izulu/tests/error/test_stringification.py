@@ -1,11 +1,11 @@
-import datetime
+import datetime as dtm
 from unittest import mock
 
 import pytest
 
 from tests import errors
 
-TS = datetime.datetime.now(datetime.timezone.utc)
+TS = dtm.datetime.now(dtm.UTC)
 
 
 @pytest.mark.parametrize(

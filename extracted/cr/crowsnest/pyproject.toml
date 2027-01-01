@@ -1,0 +1,86 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "crowsnest"
+version = "0.0.530"
+description = "One session that watches your other Claude Code sessions: who is busy, who is waiting on you, what each one just said, and how to ask one directly"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["claude-code", "agents", "sessions", "monitor", "transcripts"]
+authors = [{ name = "Thor Whalen" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Utilities",
+]
+# `openloops` owns the reading of a transcript's *content* -- which user line is a human
+# speaking, what the assistant's last words were -- and crowsnest adds the live half it
+# deliberately leaves out: which sessions are running, and what each is doing this
+# minute. `cw` builds the CLI from the same functions the library exposes. `dol` is the
+# attention store's file mapping; it already arrives with openloops, and is named here
+# because crowsnest imports it directly.
+dependencies = ["openloops>=0.1.332,<0.2", "cw>=0.1.1,<0.2", "dol>=0.3.117", "skill>=0.1.32", "notices>=0.0.21", "xa>=0.1.60"]
+
+[project.scripts]
+crowsnest = "crowsnest.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/addaix/crowsnest"
+Repository = "https://github.com/addaix/crowsnest"
+Issues = "https://github.com/addaix/crowsnest/issues"
+
+[project.optional-dependencies]
+fast = ["orjson>=3.9.15"]
+# The early conflict warning (#305) runs mergeset's collision oracle.
+integrate = ["mergeset>=0.0.46"]
+# Standing watches (#245) are kept by whenthen, the fleet's durable scheduler.
+schedule = ["whenthen>=0.0.58"]
+# The memory-pressure proposal (#216) reads macOS memory through ps; Linux needs no extra.
+memory = ["ps>=0.1.25"]
+# The page server (crowsnest.page_server.mk_app), run behind enlace on thorwhalen.com.
+server = ["fastapi>=0.110"]
+# The local app (`crowsnest serve`, #582): the fleet's pages live on localhost.
+local = ["fastapi>=0.110", "uvicorn>=0.23"]
+# The owner's mark (#486): checking and making Ed25519 signatures.
+marks = ["cryptography>=42"]
+# The resource guard's beacon ([guard] beacon): its figures as beaconry notices.
+beacon = ["beaconry>=0.0.11"]
+# The page tests in a real browser (tests/browsers.py), run by the browser-tests workflow.
+browser = ["playwright>=1.49", "pytest-xdist>=3.6"]
+dev = ["pytest>=7.0", "ruff>=0.1.0", "orjson>=3.9.15", "fastapi>=0.110", "httpx>=0.27", "uvicorn>=0.23", "whenthen>=0.0.58", "ps>=0.1.25", "cryptography>=42", "beaconry>=0.0.11"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["crowsnest"]
+
+# `.claude/skills/<name>` is a directory symlink into `crowsnest/data/skills/`; hatchling's
+# walker dedupes directories by inode while following links, and would prune the real
+# skill directories after reaching them through the bridge first. `only-include` never
+# enters `.claude` at all. (Measured on openloops, 2026-08-27.)
+[tool.hatch.build.targets.sdist]
+only-include = ["crowsnest", "tests", ".github", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "crowsnest"]
+addopts = "--doctest-modules"
+markers = ["browser: opens a page in headless Chromium (tests/browsers.py)"]
+
+[tool.ruff]
+line-length = 90
+target-version = "py310"
+
+[tool.wads.ci]
+project_name = "crowsnest"
+
+[tool.wads.ci.install]
+extras = "dev"
+
+[tool.wads.ci.testing]
+python_versions = ["3.10", "3.12"]

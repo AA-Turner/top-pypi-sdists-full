@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
-See the file 'doc/COPYING' for copying permission
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
+See the file 'LICENSE' for copying permission
 """
 
 from lib.core.compat import xrange
@@ -27,7 +27,7 @@ def tamper(payload, **kwargs):
 
     Notes:
         * Useful to bypass very weak and bespoke web application firewalls
-          that filter the IFNULL() functions
+          that filter the IFNULL() function
         * NOT usable against SQLite, despite it having IFNULL(): the replacement
           needs ISNULL(), which SQLite does not provide
 

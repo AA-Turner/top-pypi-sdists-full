@@ -30,7 +30,11 @@ class OpenclawClient(SovereignBaseClient):
     # ============================================================================
 
     async def execute(self, payload: Dict[str, Any]) -> bool:
-        """Execute write query using shared resource logic."""
+        """Call a tool on the shared OpenClaw. Refused for a tenant that has its own (openclaw_gateways)."""
+        from guardianhub.clients.openclaw_gateways import GatewayUnknown, gateway_for
+        gateway = await gateway_for()
+        if gateway.tenant:
+            raise GatewayUnknown(f"tenant '{gateway.tenant}' has its own OpenClaw: use GatewayInterrogatorSpark")
         # _request handles Tenant-ID, Authorization, and OTel Tracing automatically
         response = await self._request(
             method="POST",

@@ -1,0 +1,181 @@
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from meridian.lib.config.project_root import resolve_project_root_resolution
+from meridian.lib.context.runtime import RuntimeContext
+from meridian.lib.core.refs import RefNotFound
+from meridian.lib.core.util import FormatContext
+from meridian.lib.ops.locate import RunTarget, resolve_spawn_target
+from meridian.lib.ops.runtime import (
+    resolve_runtime_root_for_read,
+    runtime_context,
+)
+from meridian.lib.ops.spawn.owed import consume_result_if_shown
+from meridian.lib.ops.spawn.roots import resolve_caller_spawn_id
+from meridian.lib.state.history_index import indexed_spawn_scan
+from meridian.lib.state.paths import LaunchPaths, spawn_report_files
+from meridian.lib.state.spawn_status import read_derived
+
+
+def _resolve_spawn(
+    *,
+    project_root: Path,
+    spawn_id: str | None,
+    ctx: RuntimeContext | None = None,
+) -> tuple[str, str, LaunchPaths]:
+    target = resolve_spawn_target(project_root, resolve_caller_spawn_id(spawn_id, ctx))
+    row = read_derived(target.runtime_root, target.spawn_id)
+    if row is None:
+        raise RefNotFound(target.spawn_id, "spawn")
+    return str(target.spawn_id), row.status, LaunchPaths.for_row(target.runtime_root, row)
+
+
+def _report_snippet(text: str, *, query: str) -> str:
+    normalized = text.strip()
+    if not normalized:
+        return ""
+    if not query:
+        return normalized[:200]
+    lower_text = normalized.lower()
+    lower_query = query.lower()
+    idx = lower_text.find(lower_query)
+    if idx < 0:
+        return normalized[:200]
+    start = max(idx - 80, 0)
+    end = min(idx + len(query) + 80, len(normalized))
+    return normalized[start:end]
+
+
+class ReportShowInput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    spawn_id: str | None = None
+    observe: bool = False
+    project_root: str | None = None
+
+
+class ReportShowOutput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    spawn_id: str
+    status: str
+    report: str
+
+    def format_text(self, ctx: FormatContext | None = None) -> str:
+        _ = ctx
+        return self.report
+
+
+class ReportSearchInput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    query: str = ""
+    spawn_id: str | None = None
+    limit: int = 20
+    project_root: str | None = None
+
+
+class ReportSearchResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    spawn_id: str
+    snippet: str
+
+
+class ReportSearchOutput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    results: tuple[ReportSearchResult, ...]
+
+    def format_text(self, ctx: FormatContext | None = None) -> str:
+        _ = ctx
+        if not self.results:
+            return "(no matching reports)"
+        from meridian.lib.core.formatting import tabular
+
+        return tabular([[item.spawn_id, item.snippet] for item in self.results], free_text=(1,))
+
+
+def report_show_sync(
+    payload: ReportShowInput,
+    ctx: RuntimeContext | None = None,
+) -> ReportShowOutput:
+    explicit_project_root = (
+        Path(payload.project_root).expanduser().resolve() if payload.project_root else None
+    )
+    project_root = resolve_project_root_resolution(explicit_project_root).project_root
+    resolved_ctx = runtime_context(ctx)
+    spawn_id, status, launch = _resolve_spawn(
+        project_root=project_root,
+        spawn_id=payload.spawn_id,
+        ctx=resolved_ctx,
+    )
+    report_path = launch.report
+    if not report_path.is_file():
+        raise ValueError(f"Report for spawn '{spawn_id}' not found")
+    report = report_path.read_text(encoding="utf-8", errors="ignore").strip()
+    result = ReportShowOutput(
+        spawn_id=spawn_id,
+        status=status,
+        report=report,
+    )
+    consume_result_if_shown(
+        observe=payload.observe,
+        runtime_root=launch.runtime_root,
+        caller=resolved_ctx,
+        spawn_id=spawn_id,
+        launch_number=launch.n or 1,
+        status=status,
+        body=report,
+    )
+    return result
+
+
+def report_search_sync(
+    payload: ReportSearchInput,
+    ctx: RuntimeContext | None = None,
+) -> ReportSearchOutput:
+    resolved_ctx = runtime_context(ctx)
+    explicit_project_root = (
+        Path(payload.project_root).expanduser().resolve() if payload.project_root else None
+    )
+    project_root = resolve_project_root_resolution(explicit_project_root).project_root
+    limit = payload.limit if payload.limit > 0 else 20
+    query = payload.query.strip()
+
+    runtime_root = resolve_runtime_root_for_read(project_root)
+    target: RunTarget | None = None
+    if payload.spawn_id is not None and payload.spawn_id.strip():
+        target = resolve_spawn_target(project_root, payload.spawn_id.strip())
+    elif resolved_ctx.spawn_id is not None:
+        target = resolve_spawn_target(project_root, str(resolved_ctx.spawn_id))
+
+    if target is not None:
+        runtime_root = target.runtime_root
+    if runtime_root is None:
+        return ReportSearchOutput(results=())
+    if target is None:
+        rows = tuple(reversed(indexed_spawn_scan(runtime_root).records))
+    else:
+        explicit_row = read_derived(runtime_root, target.spawn_id)
+        rows = () if explicit_row is None else (explicit_row,)
+
+    matches: list[ReportSearchResult] = []
+    for row in rows:
+        # Every run's report is searchable; a spawn matches once, by its newest matching run.
+        for report_path in spawn_report_files(runtime_root, row.id):
+            report = report_path.read_text(encoding="utf-8", errors="ignore")
+            if query and query.lower() not in report.lower():
+                continue
+            matches.append(
+                ReportSearchResult(
+                    spawn_id=row.id,
+                    snippet=_report_snippet(report, query=query),
+                )
+            )
+            break
+        if len(matches) >= limit:
+            break
+
+    return ReportSearchOutput(results=tuple(matches))

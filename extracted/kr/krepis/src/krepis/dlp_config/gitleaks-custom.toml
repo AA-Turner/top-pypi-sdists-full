@@ -1,0 +1,146 @@
+# Extra secret patterns for the outbound scan. gitleaks-egress.toml extends this file, and
+# this file extends gitleaks' own rules.
+#
+# This is the canonical copy. A repository that keeps a copy must have the same rules
+# (comments may differ), so change a rule here first.
+#
+# TRAP: with `useDefault = true`, gitleaks 8.30.1 silently fails to match a long bounded
+# quantifier such as `{93}`. A rule for a long key therefore matches its fixed prefix with a
+# short open quantifier. Do not tighten one without a test that the rule still fires.
+title = "Fleet-specific secret-shape rules (config-I3011)"
+
+# A group in a rule must be (?:...). gitleaks takes the first (...) as the secret, and only that
+# part is then redacted.
+#
+# Each rule needs a test that it fires and one that it stays quiet, with values that are
+# obviously fake.
+[extend]
+useDefault = true
+
+# ------------------------------------------------------------------
+# Telegram bot tokens
+# ------------------------------------------------------------------
+# Format: <8-10 digit bot id>:<35-character token>.
+[[rules]]
+id = "nousergon-telegram-bot-token"
+description = "Telegram bot token (BotFather format: <numeric id>:<35-char secret>)"
+# No trailing \b: a token can end in '-', and there is no word boundary after that. RE2 has
+# no lookahead to replace it.
+regex = '''\b\d{8,10}:[A-Za-z0-9_-]{35}'''
+tags = ["telegram", "fleet-custom"]
+
+# ------------------------------------------------------------------
+# OpenRouter API key
+# ------------------------------------------------------------------
+# Format: "sk-or-v1-" and 64 lowercase hex characters.
+[[rules]]
+id = "nousergon-openrouter-api-key"
+description = "OpenRouter API key (sk-or-v1-<64 hex>)"
+regex = '''\bsk-or-v1-[a-f0-9]{64}\b'''
+tags = ["openrouter", "fleet-custom"]
+
+# ------------------------------------------------------------------
+# Anthropic API key
+# ------------------------------------------------------------------
+# gitleaks' own rule for this key does not fire; see TRAP above.
+[[rules]]
+id = "nousergon-anthropic-api-key"
+description = "Anthropic API key (sk-ant-api03- + key body); short open-ended quantifier avoids the useDefault long-quantifier defect"
+# At least 8 characters after the prefix, so that a mention of the prefix in a text does not
+# match.
+regex = '''\bsk-ant-api03-[A-Za-z0-9_-]{8,}'''
+tags = ["anthropic", "fleet-custom", "gitleaks-defect-workaround"]
+
+# ------------------------------------------------------------------
+# Claude plan (Pro/Max) OAuth access token
+# ------------------------------------------------------------------
+# Same form as the rule above, for the same reason.
+[[rules]]
+id = "nousergon-anthropic-oauth-token"
+description = "Claude plan (Pro/Max) OAuth access token (sk-ant-oat01- + token body); short open-ended quantifier avoids the useDefault long-quantifier defect"
+regex = '''\bsk-ant-oat01-[A-Za-z0-9_-]{8,}'''
+tags = ["anthropic", "fleet-custom", "gitleaks-defect-workaround"]
+
+# ------------------------------------------------------------------
+# DeepSeek API key
+# ------------------------------------------------------------------
+# From the provider's public description of the format; not checked against a real key. It
+# cannot match the keys above, because their "-ant-" and "-or-" interrupt the hex characters.
+[[rules]]
+id = "nousergon-deepseek-api-key"
+description = "DeepSeek API key (sk-<32 hex chars>) -- format assumed from public docs, see comment"
+regex = '''\bsk-[a-f0-9]{32}\b'''
+tags = ["deepseek", "fleet-custom", "unverified-format"]
+
+# ------------------------------------------------------------------
+# AWS temporary session-token shape (STS AssumeRole / GetSessionToken)
+# ------------------------------------------------------------------
+# A session token is a long base64 text that starts with one of a few fixed prefixes, which
+# come from its binary encoding.
+[[rules]]
+id = "nousergon-aws-session-token"
+description = "AWS STS temporary session token (magic-byte-prefixed base64 blob)"
+regex = '''\b(?:FQoGZXIvYXdzE|FQoDYXdz|FwoGZXIvYXdz|IQoJb3JpZ2luX2Vj)[A-Za-z0-9/+=]{100,900}\b'''
+tags = ["aws", "sts", "fleet-custom"]
+
+# ------------------------------------------------------------------
+# IBKR IBC config.ini credential lines
+# ------------------------------------------------------------------
+# For a credential line that was copied out of config.ini. The field names are public; only
+# the value is secret.
+[[rules]]
+id = "nousergon-ibkr-config-credential-line"
+description = "IBC config.ini credential line (one of IbLoginId/IbPassword/FIXLoginId/FIXPassword, then an equals sign and a real value)"
+# The value must not start with '<', so that a placeholder in documentation does not match.
+# The description must not contain a field name followed by '=', or the rule matches this file.
+regex = '''(?i)\b(?:IbLoginId|IbPassword|FIXLoginId|FIXPassword)\s*=\s*[^<\s]\S*'''
+tags = ["ibkr", "fleet-custom"]
+
+# ------------------------------------------------------------------
+# SSM GetParameter --with-decryption JSON response shape
+# ------------------------------------------------------------------
+# Needs the type, a name that is a path and a value together, so that other JSON with a
+# "Value" key does not match.
+[[rules]]
+id = "nousergon-ssm-secure-string-response"
+description = "AWS SSM GetParameter --with-decryption JSON response body (SecureString value)"
+regex = '''"Name"\s*:\s*"/[^"]+"\s*,\s*"Type"\s*:\s*"SecureString"\s*,\s*"Value"\s*:\s*"[^"]{8,}"'''
+tags = ["aws", "ssm", "fleet-custom"]
+
+# ------------------------------------------------------------------
+# AWS access key id (long-lived and STS), explicit
+# ------------------------------------------------------------------
+# gitleaks' own rule has an entropy limit and misses most keys. The shape alone is specific
+# enough, so this rule has no such limit.
+#
+# A key id is not a secret by itself, but it shows that credentials are in the text.
+[[rules]]
+id = "nousergon-aws-access-key-id"
+description = "AWS access key id (AKIA/ASIA/ABIA/ACCA/A3T prefix + 16 uppercase alnum) -- explicit because the stock rule fires ~5-25% of the time"
+regex = '''\b(?:AKIA|ASIA|ABIA|ACCA|A3T[A-Z0-9])[A-Z0-9]{16}\b'''
+tags = ["aws", "fleet-custom"]
+  # regexTarget = "match" is required. With the default target, gitleaks 8.30.1 ignores
+  # this allowlist, and it ignores `stopwords` and [rules.allowlist] as well.
+  [[rules.allowlists]]
+  description = "AWS published documentation example key ids"
+  regexTarget = "match"
+  regexes = ['''(AKIA|ASIA)IOSFODNN7EXAMPLE''']
+
+# ------------------------------------------------------------------
+# Two of gitleaks' own rules, without their groups
+# ------------------------------------------------------------------
+# In gitleaks 8.30.1 the first group of these two is not the secret, but a few characters in it.
+# A rule here with the same id replaces what it names in gitleaks' own rule, and keeps the rest.
+[[rules]]
+id = "jwt-base64"
+description = "Base64-encoded JSON Web Token"
+regex = '''\bZXlK(?:aGJHY2lPaU|aGNIVWlPaU|aGNIWWlPaU|aGRXUWlPaU|aU5qUWlP|amNtbDBJanBi|amRIa2lPaU|bGNHc2lPbn|bGJtTWlPaU|cWEzVWlPaU|cWQyc2lPb|cGMzTWlPaU|cGRpSTZJ|cmFXUWlP|clpYbGZiM0J6SWpwY|cmRIa2lPaUp|dWIyNWpaU0k2|d01tTWlP|d01uTWlPaU|d2NIUWlPaU|emRXSWlPaU|emRuUWlP|MFlXY2lPaU|MGVYQWlPaUp|MWNtd2l|MWMyVWlPaUp|MlpYSWlPaU|MlpYSnphVzl1SWpv|NElqb2|NE5XTWlP|NE5YUWlPaU|NE5YUWpVekkxTmlJNkl|NE5YVWlPaU|NmFYQWlPaU)[a-zA-Z0-9\/\\_+\-\r\n]{40,}={0,2}'''
+# gitleaks' own 2 was measured on that group, which always has more. A whole secret can have less. Left out, or 0, it stays 2.
+entropy = 0.01
+keywords = ["zxlk"]
+
+[[rules]]
+id = "microsoft-teams-webhook"
+description = "Microsoft Teams webhook"
+regex = '''https://[a-z0-9]+\.webhook\.office\.com/webhookb2/[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}@[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}/IncomingWebhook/[a-z0-9]{32}/[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}'''
+keywords = ["webhook.office.com", "webhookb2", "incomingwebhook"]

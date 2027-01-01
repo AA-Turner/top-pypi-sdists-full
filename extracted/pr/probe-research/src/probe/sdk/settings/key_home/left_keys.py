@@ -79,7 +79,8 @@ def refuse_shared_home(context: Mapping, device_id: str | None, base_url: str | 
     if (has_other_machine_key(context, device_id) and (place or is_move)
             or place is SignInPlace.SLOT and context.get(TOKEN_KEY) and is_move):
         raise errors.RosError(f"another computer on this home is signed in to {home} in context {name!r}: sign in to "
-                              f"{base_url} in a context of its own (`probe login --context <name>`)")
+                              f"{base_url} in a context of its own: the person types `probe login --context <name>` in a "
+                              "terminal (it waits while its link is open, and an agent can't show its link)")
 
 
 def is_key_move(context: Mapping, base_url: str | None) -> bool:

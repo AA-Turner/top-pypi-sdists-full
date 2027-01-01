@@ -4,31 +4,39 @@ from panda3d.core import WindowProperties, loadPrcFileData
 from screeninfo import get_monitors
 
 from ursina import application, color, input_handler
+from ursina.scripts.property_generator import generate_properties_for_class
 from ursina.scene import instance as scene  # for toggling collider visibility
 from ursina.string_utilities import print_info, print_warning
 from ursina.vec2 import Vec2
+from ursina.shaders.text_with_shadows_shader import text_with_shadows_shader
 
+import ctypes
+import ctypes.util
 
+@generate_properties_for_class()
 class Window(WindowProperties):
 
     def _ready(self, title, icon, borderless, fullscreen, size, forced_aspect_ratio, position, vsync, editor_ui_enabled, window_type, render_mode):
-        loadPrcFileData('', 'window-title ursina')
-        loadPrcFileData('', 'notify-level-util error')
+        loadPrcFileData('', f'window-title {title}')
+        loadPrcFileData('', f'undecorated {borderless}')
+        loadPrcFileData('', 'coordinate-system y-up-left')
         loadPrcFileData('', 'textures-auto-power-2 #t')
+        # loadPrcFileData('', 'framebuffer-alpha #t')
+
+        loadPrcFileData('', 'notify-level-util error')
         loadPrcFileData('', 'load-file-type p3assimp')
+
         # loadPrcFileData('', 'allow-portal-cull #t')
         # loadPrcFileData("", "framebuffer-multisample 1")
         # loadPrcFileData('', 'multisamples 2')
         # loadPrcFileData('', 'textures-power-2 none')
         # loadPrcFileData('', 'threading-model Cull/Draw')
-        loadPrcFileData('', 'coordinate-system y-up-left')
         # fallback to one of these if opengl is not supported
         loadPrcFileData('', 'aux-display pandadx9')
         loadPrcFileData('', 'aux-display pandadx8')
         loadPrcFileData('', 'aux-display tinydisplay')
         loadPrcFileData('', 'allow-incomplete-render 1')
 
-        loadPrcFileData('', f'undecorated {borderless}')
         self.title = title
         self.icon = icon
 
@@ -73,13 +81,15 @@ class Window(WindowProperties):
         self.top = Vec2(0, .5)
         self.bottom = Vec2(0, -.5)
         self.center = Vec2(0, 0)
+        self._fullscreen = fullscreen
+        self.vsync = vsync
+        print('.......... start window vsync:', vsync)
 
 
     def apply_settings(self):
         self.forced_aspect_ratio = None # example: window.forced_aspect_ratio = 16/9
         self.always_on_top = False
 
-        self.vsync = True   # can't be set during play
         # self.borderless = borderless
 
         # if size:
@@ -157,7 +167,7 @@ class Window(WindowProperties):
             elif combined_key == 'control+f10':
                 self.toggle_editor_camera()
 
-        self.input_entity = Entity(name='window.input_entity', input=window_input, ignore_paused=True)
+        self.input_entity = Entity(name='window.input_entity', input=window_input, ignore_paused=True, eternal=True)
 
         self.exit_button = Button(parent=self.editor_ui, text='x', eternal=True, ignore_paused=True, origin=(.5, .5), enabled=self.borderless and application.development_mode, position=self.top_right, z=-999, scale=(.05, .025), color=color.red.tint(-.2), shortcuts=('control+shift+alt+q', 'alt+f4'), on_click=application.quit, name='exit_button')
 
@@ -166,8 +176,9 @@ class Window(WindowProperties):
                 self.exit_button.on_click()
         self.exit_button.input = _exit_button_input
 
-        self.fps_counter = Text(parent=self.editor_ui, eternal=True, text='60', ignore=False, i=0, ignore_paused=True,
-            position=((.5*self.aspect_ratio)-self.exit_button.scale_x, .47+(.02*(not self.exit_button.enabled)), -999))
+        text_with_shadows_shader.default_input['shadow_offset'] = Vec2(.01,-.01)
+        self.fps_counter = Text(parent=self.editor_ui, eternal=True, origin=(.5,.5), text='60', ignore=False, i=0, ignore_paused=True,
+            position=((.5*self.aspect_ratio)-.01, .47+(.02*(not self.exit_button.enabled)), -999), shader=text_with_shadows_shader)
 
         def _fps_counter_update():
             if self.fps_counter.i > 60:
@@ -176,20 +187,20 @@ class Window(WindowProperties):
             self.fps_counter.i += 1
         self.fps_counter.update = _fps_counter_update
 
-        self.entity_counter = Text(parent=self.editor_ui, enabled=application.development_mode, eternal=True, origin=(-.5,.5), text='00', ignore=False, t=0,
-            position=((.5*self.aspect_ratio)-self.exit_button.scale_x, .425+(.02*(not self.exit_button.enabled)), -999))
-        self.entity_counter.text_entity = Text(parent=self.entity_counter, text='entities:', origin=(-.5,-.75), scale=.4, add_to_scene_entities=False, eternal=True)
+        self.entity_counter = Text(parent=self.editor_ui, enabled=application.development_mode, eternal=True, shader=text_with_shadows_shader, origin=(.5,.5), text='00', ignore=False, t=0,
+            position=((.5*self.aspect_ratio)-.01, .425+(.02*(not self.exit_button.enabled)), -999))
+        self.entity_counter.text_entity = Text(parent=self.entity_counter, text='entities:', origin=(.5,-.75), scale=.4, add_to_scene_entities=False, eternal=True, shader=text_with_shadows_shader)
 
         def _entity_counter_update():
             if self.entity_counter.t > 1:
-                self.entity_counter.text = str(max(0, len([e for e in scene.entities if e.model and e.enabled])-5))
+                self.entity_counter.text = str(len([e for e in scene.entities if e and not e.eternal]))
                 self.entity_counter.i = 0
             self.entity_counter.t += time.dt
         self.entity_counter.update = _entity_counter_update
 
-        self.collider_counter = Text(parent=self.editor_ui, enabled=application.development_mode, eternal=True, origin=(-.5,.5), text='00', ignore=False, t=.1,
-            position=((.5*self.aspect_ratio)-self.exit_button.scale_x, .38+(.02*(not self.exit_button.enabled)), -999))
-        self.collider_counter.text_entity = Text(parent=self.collider_counter, text='colliders:', origin=(-.5,-.75), scale=.4, add_to_scene_entities=False, eternal=True)
+        self.collider_counter = Text(parent=self.editor_ui, enabled=application.development_mode, eternal=True, origin=(.5,.5), text='00', ignore=False, t=.1,
+            position=((.5*self.aspect_ratio)-.01, .38+(.02*(not self.exit_button.enabled)), -999), shader=text_with_shadows_shader)
+        self.collider_counter.text_entity = Text(parent=self.collider_counter, text='colliders:', origin=(.5,-.75), scale=.4, add_to_scene_entities=False, eternal=True, shader=text_with_shadows_shader)
 
         def _collider_counter_update():
             if self.collider_counter.t > 1:
@@ -225,8 +236,8 @@ class Window(WindowProperties):
         self.cog_button = Button(parent=self.editor_ui, eternal=True, model='quad', texture='cog', scale=.015, origin=(1,-1), position=self.bottom_right, ignore_paused=True, name='cog_button', enabled=application.development_mode)
         self.cog_menu.y = self.cog_button.y + (self.cog_menu.bg.scale_y * self.cog_menu.scale_y) + Text.size
         info_text ='''This menu is not enabled in builds. To see how the app will look like in builds, do Ursina(development_mode=False), which will disable all editor ui and start the app in fullscreen. To disable only this menu, do window.cog_menu.enabled = False'''
-        self.cog_menu.info = Button(parent=self.cog_menu, model='circle', text='<gray>?', scale=.025, origin=(.5,-.5), tooltip=Tooltip(info_text, scale=.75, origin=(-.5,-.5), eternal=True), eternal=True, name='cog_menu_info')
-        self.cog_menu.info.text_entity.scale *= .75
+        self.cog_menu.info = Button(parent=self.cog_menu, model='circle', text_size=.75, text='<gray>?', scale=.025, origin=(.5,-.5), eternal=True, name='cog_menu_info')
+        self.cog_menu.info.tooltip = Tooltip(info_text, scale=.75, origin=(-.5,-.5), eternal=True)
         def _toggle_cog_menu():
             self.cog_menu.enabled = not self.cog_menu.enabled
         self.cog_button.on_click = _toggle_cog_menu
@@ -338,7 +349,7 @@ class Window(WindowProperties):
         for e in [e for e in scene.entities if e.model or e.collider]:
             e.show_collider = False
 
-        for e in [e for e in scene.entities if e.model and e.alpha]:
+        for e in [e for e in scene.entities if e.model and e.color and e.alpha]:
             e.show_normals = False
 
         if value == 'wireframe':
@@ -380,22 +391,12 @@ class Window(WindowProperties):
         application.paused = self.editor_camera.enabled
 
 
-    @property
-    def title(self):
-        return self._title
-
-    @title.setter
-    def title(self, value):
+    def title_setter(self, value):
         self._title = value
         loadPrcFileData('', f'window-title {value}')
 
 
-    @property
-    def icon(self):
-        return self._icon
-
-    @icon.setter
-    def icon(self, value):
+    def icon_setter(self, value):
         self._icon = value
         self.setIconFilename(value)
 
@@ -450,12 +451,7 @@ class Window(WindowProperties):
         #     print_warning('failed to set fullscreen', value)
         #     pass'
 
-    @property
-    def always_on_top(self):
-        return self._always_on_top
-
-    @always_on_top.setter
-    def always_on_top(self, value):
+    def always_on_top_setter(self, value):
         if value:
             self.setZOrder(WindowProperties.Z_top)
             if sys.platform == "linux":
@@ -474,12 +470,8 @@ class Window(WindowProperties):
         else:
             self.clearZOrder()
 
-    @property
-    def color(self):
-        return self._color
 
-    @color.setter
-    def color(self, value):
+    def color_setter(self, value):
         self._color = value
         if application.window_type == 'none':
             return
@@ -487,29 +479,71 @@ class Window(WindowProperties):
         base.camNode.get_display_region(0).get_window().set_clear_color(value)
 
 
-    @property
-    def vsync(self):
-        return self._vsync
+    def vsync_setter(self, interval):
+        self._vsync = interval
+        if sys.platform.startswith("win"):
+            opengl32 = ctypes.windll.opengl32
+            wglGetProcAddress = opengl32.wglGetProcAddress
+            wglGetProcAddress.restype = ctypes.c_void_p
+            wglGetProcAddress.argtypes = [ctypes.c_char_p]
 
-    @vsync.setter
-    def vsync(self, value):
-        self._vsync = value
-        if not 'base' in sys.modules:     # set vsync/framerate before window opened
-            if value is True or value is False:
-                loadPrcFileData('', f'sync-video {value}')
-            elif isinstance(value, int):
-                loadPrcFileData('', 'clock-mode limited')
-                loadPrcFileData('', f'clock-frame-rate {value}')
-        else:
-            from panda3d.core import ClockObject  # set vsync/framerate in runtime
-            if value is True:
-                globalClock.setMode(ClockObject.MNormal)
-            elif value is False:
-                print_warning('error: disabling vsync during runtime is not yet implemented')
+            addr = wglGetProcAddress(b"wglSwapIntervalEXT")
+            if not addr:
+                return False
 
-            elif isinstance(value, int | float | complex):
-                globalClock.setMode(ClockObject.MLimited)
-                globalClock.setFrameRate(int(value))
+            wglSwapIntervalEXT = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_int)(addr)
+            return bool(wglSwapIntervalEXT(interval))
+
+        elif sys.platform.startswith("linux"):
+            # 1. Try Wayland / EGL first if an EGL context is active
+            egl_path = ctypes.util.find_library("EGL")
+            if egl_path:
+                try:
+                    libegl = ctypes.CDLL(egl_path)
+                    eglGetCurrentDisplay = libegl.eglGetCurrentDisplay
+                    eglGetCurrentDisplay.restype = ctypes.c_void_p
+                    display = eglGetCurrentDisplay()
+
+                    # EGL_NO_DISPLAY is 0 (NULL)
+                    if display:
+                        eglSwapInterval = libegl.eglSwapInterval
+                        eglSwapInterval.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                        eglSwapInterval.restype = ctypes.c_uint
+                        if eglSwapInterval(display, interval):
+                            return True
+                except Exception:
+                    pass
+
+            # 2. Fall back to X11 / GLX
+            gl_path = ctypes.util.find_library("GL") or "libGL.so.1"
+            libgl = ctypes.CDLL(gl_path)
+
+            glXGetProcAddress = libgl.glXGetProcAddressARB
+            glXGetProcAddress.restype = ctypes.c_void_p
+            glXGetProcAddress.argtypes = [ctypes.c_char_p]
+
+            # GLX_EXT_swap_control (NVIDIA / modern Mesa)
+            addr = glXGetProcAddress(b"glXSwapIntervalEXT")
+            if addr:
+                glXGetCurrentDisplay = libgl.glXGetCurrentDisplay
+                glXGetCurrentDisplay.restype = ctypes.c_void_p
+                glXGetCurrentDrawable = libgl.glXGetCurrentDrawable
+                glXGetCurrentDrawable.restype = ctypes.c_ulong
+
+                display = glXGetCurrentDisplay()
+                drawable = glXGetCurrentDrawable()
+                if display and drawable:
+                    func = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int)(addr)
+                    func(display, drawable, interval)
+                    return True
+
+            # GLX_MESA_swap_control (older Intel / AMD Mesa fallback)
+            addr_mesa = glXGetProcAddress(b"glXSwapIntervalMESA")
+            if addr_mesa:
+                func_mesa = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_uint)(addr_mesa)
+                return func_mesa(interval) == 0
+
+            return False
 
 
 instance = Window()
@@ -517,49 +551,53 @@ instance = Window()
 
 if __name__ == '__main__':
     from ursina import *
+    application.trace_entity_definition = True
     # application.development_mode = False
     # app = Ursina(borderless=True, forced_aspect_ratio=16/9)
     app = Ursina(
         title='Ursina',
         # borderless=False,
         # borderless=True,
-        # fullscreen=True,
+        fullscreen=True,
         # show_ursina_splash=True,
         # development_mode=False,
-        # vsync = True
+        # vsync = False,
         )
-    button_list = ButtonList(
-        {
-        'widow.position = Vec2(0,0)': Func(setattr, window, 'position', Vec2(0,0)),
-        'widow.size = Vec2(512,512)': Func(setattr, window, 'size', Vec2(512,512)),
-        'widow.center_on_screen()': window.center_on_screen,
+    # button_list = ButtonList(
+    #     {
+    #     'widow.position = Vec2(0,0)': Func(setattr, window, 'position', Vec2(0,0)),
+    #     'widow.size = Vec2(512,512)': Func(setattr, window, 'size', Vec2(512,512)),
+    #     'widow.center_on_screen()': window.center_on_screen,
 
-        'widow.borderless = True': Func(setattr, window, 'borderless', True),
-        'widow.borderless = False': Func(setattr, window, 'borderless', False),
+    #     'widow.borderless = True': Func(setattr, window, 'borderless', True),
+    #     'widow.borderless = False': Func(setattr, window, 'borderless', False),
 
-        'widow.fullscreen = True': Func(setattr, window, 'fullscreen', True),
-        'widow.fullscreen = False': Func(setattr, window, 'fullscreen', False),
+    #     'widow.fullscreen = True': Func(setattr, window, 'fullscreen', True),
+    #     'widow.fullscreen = False': Func(setattr, window, 'fullscreen', False),
 
-        'widow.vsync = True': Func(setattr, window, 'vsync', True),
-        'widow.vsync = False': Func(setattr, window, 'vsync', False),
+    #     'widow.vsync = True': Func(setattr, window, 'vsync', True),
+    #     'widow.vsync = False': Func(setattr, window, 'vsync', False),
 
 
-        'application.base.win.request_properties(self)': Func(application.base.win.request_properties, window),
+    #     'application.base.win.request_properties(self)': Func(application.base.win.request_properties, window),
 
-        }, y=0
-    )
-    startup_value = Text(y=.5,x=-.5)
-    startup_value.text = f'''
-        position: {window.position}
-        size: {window.size}
-        aspect_ratio: {window.aspect_ratio}
-        window.main_monitor.width: {window.main_monitor.width}
-        window.main_monitor.height: {window.main_monitor.height}
+    #     }, y=0
+    # )
+    # startup_value = Text(y=.5,x=-.5)
+    # startup_value.text = f'''
+    #     position: {window.position}
+    #     size: {window.size}
+    #     aspect_ratio: {window.aspect_ratio}
+    #     window.main_monitor.width: {window.main_monitor.width}
+    #     window.main_monitor.height: {window.main_monitor.height}
 
-    '''
+    # '''
 
-    position_text = Text(y=.5,)
+    # position_text = Text(y=.5)
 
+# if __name__ == '__main__':
+#     from hyposolus import preprocessor
+#     _________________AUTOMATIC_NAME_TEST__________ = Entity()
     # def update():
     #     position_text.text = f'''
     #         position: {window.position}
@@ -576,7 +614,13 @@ if __name__ == '__main__':
             # y = window.main_monitor.y + ((window.main_monitor.height - window.size[1]) / 2)
             # window.position = Vec2(x,y)
             window.center_on_screen()
+        if key == 'p':
+            for e in scene.entities:
+                if not e.eternal:
+                    print(e.name)
 
+        if key == 'v':
+            window.vsync = not window.vsync
     # window.borderless = False
     # window.fullscreen = True
 
@@ -593,6 +637,7 @@ if __name__ == '__main__':
     # window.fps_counter.enabled = False
     # window.cog_button.enabled = False
     # window.position =(0,837)
+    # window.color = color.white
 
     # camera.orthographic = True
     # camera.fov = 2
@@ -601,5 +646,5 @@ if __name__ == '__main__':
     #     if key == 'space':
     #         window.center_on_screen()
 
-    Entity(model='cube', color=color.green, collider='box', texture='shore')
+    # Entity(model='cube', color=color.green, collider='box', texture='shore')
     app.run()

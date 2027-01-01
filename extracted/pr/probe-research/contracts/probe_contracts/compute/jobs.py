@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from ..compat import StrEnum
+from ..records.job.vocabulary import JobEndSource, JobScope
 from .text import NoNul
 
 MAX_JOBS_PER_REPORT = 128
@@ -24,25 +24,6 @@ OCCUPANTS_INCOMPLETE_BREAKER = "occupants_incomplete"
 Bytes = Annotated[int, Field(ge=0, le=2**63 - 1)]
 
 
-class JobScope(StrEnum):
-    """What one job is on this machine."""
-
-    CONTAINER = "container"
-    POD = "pod"
-    SLURM = "slurm"
-    PROCESS_TREE = "process_tree"
-
-
-class JobEndSource(StrEnum):
-    """Who saw the job end (D28)."""
-
-    KUBERNETES = "kubernetes"
-    SLURM = "slurm"
-    KERNEL = "kernel"
-    #: Pod mode: probe-node is the job's parent.
-    WRAPPER = "wrapper"
-
-
 class JobEnd(BaseModel):
     """How a job ended. No code and no signal means nobody saw it: unknown, never success."""
 
@@ -52,7 +33,9 @@ class JobEnd(BaseModel):
     exit_code: int | None = Field(default=None, ge=0, le=255)
     exit_signal: Annotated[str, Field(min_length=1, max_length=16), NoNul] | None = None
     #: The scheduler's own word (`OOMKilled`, `TIMEOUT`).
-    reason: Annotated[str, Field(min_length=1, max_length=MAX_JOB_END_REASON_CHARS), NoNul] | None = None
+    reason: (
+        Annotated[str, Field(min_length=1, max_length=MAX_JOB_END_REASON_CHARS), NoNul] | None
+    ) = None
     source: JobEndSource
 
 

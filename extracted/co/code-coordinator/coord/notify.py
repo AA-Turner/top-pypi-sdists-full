@@ -103,6 +103,7 @@ from coord.smoke import (
 )
 from coord.state import (
     claim_review_post,
+    is_baseline_red_confirmed_skip,
     load_dispatched,
     load_done_reviews_needing_post,
     load_liveness_audit_state,
@@ -685,7 +686,9 @@ def detect_stalled_pipeline(
        through every check and parked the drive forever (#1582's own
        observed case, #1563).
     3. ``done_no_review`` — the head carries a terminal Test verdict
-       (``passed``/``skipped``), the "review" gate is required, the
+       (``passed``/``skipped``) that is not a #2170 baseline-red bypass
+       (:func:`coord.state.is_baseline_red_confirmed_skip` — #4532: that
+       shape is not "Test cleared"), the "review" gate is required, the
        completion is not an interactive (``provider_name="claude-pty"``)
        session (interactive completions are deliberately excluded from
        automatic review dispatch — #555), and yet no review assignment was
@@ -898,6 +901,12 @@ def detect_stalled_pipeline(
             and "review" in required_gates
             and work.provider_name != "claude-pty"
             and work.test_state in ("passed", "skipped")
+            # #4532: a baseline-red (#2170) "skipped" verdict is a statement
+            # about the TEST MACHINE's own merge-base, not the branch — this
+            # recovery calls `dispatch_review` directly with no Test gate of
+            # its own, so it must not treat that shape as "Test cleared"
+            # either (claude-coordinator#4511/#4523).
+            and not is_baseline_red_confirmed_skip(work.test_state, work.test_confirmation)
             # A scoped re-review covering this leg carries it only in
             # `review_scoped_work_id` until its verdict is propagated; it is
             # a review of this leg, and dispatching another would repeat it.
@@ -1417,6 +1426,13 @@ class StalledDispatchAction:
     - ``"conflict_fix_dispatched"`` — a conflict-fix worker was dispatched
       for ``merge_conflict_unresolved``, or (#3349) a stale-rebase-only
       conflict-fix worker was dispatched for ``merge_gate_checks_stale``.
+    - ``"mechanical_rebase_updated"`` (#4511) — ``merge_gate_checks_stale``:
+      :func:`coord.merge_queue.attempt_mechanical_checks_stale_rebase`
+      asked GitHub itself to rebase/merge the branch onto its current base
+      and it succeeded (content-identical or not — either way no worker was
+      needed); see *detail* for which. No board mutation of its own, but
+      listed here (not ``no_action``) so the GitHub comment reports what
+      actually happened instead of "nothing was dispatched".
     - ``"no_action"``               — the reused dispatcher declined (no
       capable machine, already in flight, gate not actually satisfied,
       entry vanished from the board/queue between detection and dispatch).
@@ -1479,6 +1495,8 @@ _STALLED_DISPATCH_KINDS = frozenset({
     "enqueued", "conflict_fix_dispatched",
     # #1582
     "review_verdict_recovered", "review_reset_redispatched",
+    # #4511
+    "mechanical_rebase_updated",
 })
 
 # process_review_completion (and the _dispatch_fix_for_review it may call)
@@ -1652,6 +1670,9 @@ def _recent_stale_rebase_dispatch_at(
     has to see every PRIOR attempt `has_prior_conflict_fix` would let a new
     one past, not only the ones that would block it outright.
 
+    Also counts a recorded mechanical branch update for the entry
+    (:func:`coord.merge_queue.last_mechanical_rebase_attempt_at`).
+
     ``None`` when *merge_entry_id* is ``None`` or no such attempt exists.
     """
     from coord.conflict_fix import STALE_REBASE_FIX_TITLE_PREFIX  # noqa: PLC0415
@@ -1670,6 +1691,13 @@ def _recent_stale_rebase_dispatch_at(
             continue
         if latest is None or a.dispatched_at > latest:
             latest = a.dispatched_at
+    # A mechanical branch update leaves no board row; its own attempt
+    # ledger supplies the timestamp instead, so it starts the same window.
+    from coord.merge_queue import last_mechanical_rebase_attempt_at  # noqa: PLC0415
+
+    mechanical = last_mechanical_rebase_attempt_at(merge_entry_id)
+    if mechanical is not None and (latest is None or mechanical > latest):
+        latest = mechanical
     return latest
 
 
@@ -2299,11 +2327,21 @@ def dispatch_stalled_pipeline_action(
 
     if detection.reason == "merge_gate_checks_stale":
         from coord.conflict_fix import (  # noqa: PLC0415
+            MAX_STALE_REBASE_RACE_ATTEMPTS,
+            count_stale_rebase_attempts,
             describe_conflict_fix_decline,
             dispatch_conflict_fix,
             has_prior_conflict_fix,
         )
-        from coord.merge_queue import load_queue  # noqa: PLC0415
+        from coord.merge_queue import (  # noqa: PLC0415
+            MECHANICAL_REBASE_DIVERGED,
+            MECHANICAL_REBASE_ERROR,
+            MECHANICAL_REBASE_RACE,
+            MECHANICAL_REBASE_UPDATED,
+            attempt_mechanical_checks_stale_rebase,
+            load_queue,
+            mechanical_rebase_attempts,
+        )
         from coord.network import fetch_status  # noqa: PLC0415
 
         entry = next(
@@ -2345,6 +2383,73 @@ def dispatch_stalled_pipeline_action(
             return StalledDispatchAction(
                 kind="skipped_debounced", detail=debounce_reason,
             )
+        # #4511: same cap `coord.commands.drive_queue._run_auto_revalidate_
+        # checks_stale` enforces for this identical shape — a mechanical
+        # update creates no board assignment, so it is added to
+        # `count_stale_rebase_attempts`'s own count via the durable audit
+        # trail `mechanical_rebase_attempts` reads instead. Checked here,
+        # ahead of BOTH the mechanical attempt below and the worker-dispatch
+        # fallback, so this sweep's own cadence cannot keep retrying a row
+        # already parked by the dedicated drive-queue tick above.
+        total_attempts = count_stale_rebase_attempts(
+            board, entry.assignment_id
+        ) + mechanical_rebase_attempts(entry.assignment_id)
+        if total_attempts >= MAX_STALE_REBASE_RACE_ATTEMPTS:
+            return StalledDispatchAction(
+                kind="skipped_human_required",
+                detail=(
+                    f"lost {total_attempts} stale-rebase races (mechanical "
+                    "or worker-dispatched) against sibling merges in this "
+                    "repo in a row — needs a human to break the cycle"
+                ),
+            )
+        # #4511: try GitHub's own mechanical branch update before falling
+        # back to the worker below — see `coord.merge_queue.
+        # attempt_mechanical_checks_stale_rebase`'s docstring for why a
+        # content-preserving result needs no special handling here to carry
+        # the review/Test verdicts forward.
+        # #3859: a sibling holding this repo's merge-gate reservation is
+        # about to merge and move the base; rebasing under it would only
+        # stale this row's fresh CI again. Defer, as the drive-queue tick
+        # does.
+        from coord.drive_queue import entry_key  # noqa: PLC0415
+        from coord.state import get_merge_reservation  # noqa: PLC0415
+
+        try:
+            reservation = get_merge_reservation(entry.repo_name)
+        except Exception:  # noqa: BLE001 — no local reservation table here
+            reservation = None
+        if reservation is not None and reservation.get("holder") != entry_key(
+            entry.repo_name, entry.issue_number,
+        ):
+            return StalledDispatchAction(
+                kind="no_action",
+                detail=(
+                    f"deferring to {entry.repo_name}'s merge-gate reservation "
+                    f"held by {reservation.get('holder')} (#3859)"
+                ),
+            )
+        mech = attempt_mechanical_checks_stale_rebase(
+            entry, github_ops, actor="notify-stalled-pipeline",
+        )
+        if mech.outcome in (MECHANICAL_REBASE_UPDATED, MECHANICAL_REBASE_DIVERGED):
+            return StalledDispatchAction(
+                kind="mechanical_rebase_updated",
+                detail=(
+                    f"GitHub updated the branch mechanically "
+                    f"({mech.old_branch_head_sha} -> {mech.new_branch_head_sha}, "
+                    f"{mech.outcome}, #4511) — no worker dispatched"
+                ),
+            )
+        if mech.outcome in (MECHANICAL_REBASE_RACE, MECHANICAL_REBASE_ERROR):
+            return StalledDispatchAction(
+                kind="no_action",
+                detail=f"mechanical branch update {mech.outcome} (#4511): {mech.detail}",
+            )
+        # mech.outcome is MECHANICAL_REBASE_CONFLICT (a real conflict) or
+        # MECHANICAL_REBASE_UNAVAILABLE (this `gh_ops`/entry can't attempt
+        # it) — fall through to the worker dispatch below, unchanged from
+        # before #4511.
         # #3349: `stale_rebase=True` — no content conflict is expected here
         # (unlike `merge_conflict_unresolved`), so the worker gets the
         # narrower briefing that refuses to push anything but a byte-

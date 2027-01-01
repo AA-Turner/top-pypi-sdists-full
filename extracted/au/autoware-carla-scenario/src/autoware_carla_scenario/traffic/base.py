@@ -305,8 +305,9 @@ class LaneChanging(Protocol):
         direction: "LaneChangeDirection",
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
-        """Move one lane in *direction*."""
+    ) -> bool:
+        """Move one lane in *direction*; whether the request was taken up
+        (:meth:`TrafficBackend.change_lane`)."""
         ...
 
     def lane_change_finished(self, world: "carla.World") -> bool:
@@ -389,6 +390,11 @@ class DrivenEntity:
     _lane_change_origin: Optional["carla.Waypoint"] = None
     _lane_change_origin_ahead: Optional[set[Tuple[int, int]]] = None
     _lane_change_crossed: bool = False
+    #: Whether the backend dropped the lane change it took up: one asked for
+    #: after some driving that found no lane that way when it was to start
+    #: (:meth:`TrafficBackend.lane_change_dropped`).  Cleared by the next
+    #: request.
+    _lane_change_dropped: bool = False
 
     #: How the backend driving this vehicle simulates it now
     #: (:class:`SimulationFidelity`).  Written by that backend alone, through
@@ -409,6 +415,7 @@ class DrivenEntity:
         self._lane_change_origin = None
         self._lane_change_origin_ahead = None
         self._lane_change_crossed = False
+        self._lane_change_dropped = False
 
     def _replace_actor(self, actor: Optional["carla.Actor"]) -> bool:
         """Let a backend take this vehicle's actor out of the world, or give it
@@ -493,6 +500,8 @@ class TrafficBackend:
     name: ClassVar[str] = "unnamed"
     #: Whether :meth:`close_lane` has said this backend cannot close a lane.
     _warned_lane_closure: bool = False
+    #: Whether :meth:`set_lane_offset` has said this backend cannot keep one.
+    _warned_lane_offset: bool = False
     #: What :meth:`set_vehicle_parameters` was given; ``None``: every default.
     _vehicle_parameters: Optional[VehicleParameters] = None
     #: What :meth:`set_pedestrian_parameters` was given; ``None``: every default.
@@ -868,8 +877,19 @@ class TrafficBackend:
         direction: LaneChangeDirection,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
+    ) -> bool:
         """Move *entity* one lane in *direction*.
+
+        Returns ``False`` when the request is refused: nothing was asked of
+        the vehicle, or what was asked will not happen (it has no lane that
+        way), so no lane change will ever settle and
+        :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+        ends its run rather than hold the vehicle's lateral domain for the
+        rest of the run (#2898).  ``True`` means the request was taken up,
+        not that the lane change will be carried out: a backend may still
+        not carry it out, and one asked for after some driving
+        (*start_after_m*) is taken up before it is known whether there is a
+        lane to change into then.
 
         Args:
             entity: The entity asking for the manoeuvre.
@@ -881,6 +901,7 @@ class TrafficBackend:
                 as far as the backend takes.
         """
         self._unavailable("change_lane", entity)
+        return False
 
     def lane_change_finished(self, entity: DrivenEntity, world: "carla.World") -> bool:
         """Whether *entity*'s lane change has settled.
@@ -889,6 +910,21 @@ class TrafficBackend:
         it is also OpenSCENARIO's behaviour: a manoeuvre that never completes
         never fires its reaction, and ending the run on a timer is the scenario
         timeout's job.
+        """
+        return False
+
+    def lane_change_dropped(self, entity: DrivenEntity, world: "carla.World") -> bool:
+        """Whether the backend dropped *entity*'s lane change after taking it
+        up (:meth:`change_lane` answered ``True``): it will not be carried
+        out, so it never settles, and
+        :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+        ends its run rather than hold the vehicle's lateral domain for the
+        rest of the run, as it does for a refused one (#2898).  One asked
+        for after some driving whose lane is not there when it is to start,
+        for instance.
+
+        ``False`` until the next :meth:`change_lane` for *entity* once it
+        is ``True``.  The base drops nothing it took up.
         """
         return False
 
@@ -958,6 +994,36 @@ class TrafficBackend:
         waypoints, its goal, on the Lanelet2 map -- through every junction as
         planned; see ``docs/traffic_backends.md``."""
         self._unavailable("follow_route", entity)
+
+    def set_lane_offset(
+        self,
+        entity: DrivenEntity,
+        world: "carla.World",
+        offset_m: float,
+        *,
+        ending_lane_change: bool = False,
+    ) -> None:
+        """Keep *entity* *offset_m* metres left of its lane's centre (acs's
+        ``t``: positive left) from now on, along whatever route it drives,
+        as a scenario_simulator_v2 NPC spawned with a lane offset does.
+        *ending_lane_change*: the offset a lane change just asked for ends on
+        (its ``target_lane_offset_m``), which a backend may hold until the
+        crossing rather than move the vehicle there in its old lane first.
+
+        Kept after a route ends, until the actor is gone or another offset is
+        given.  The base cannot: it says so once, in a warning, and the
+        vehicle drives on its lane's centre.
+        """
+        del ending_lane_change
+        if not self._warned_lane_offset:
+            self._warned_lane_offset = True
+            logger.warning(
+                "%s: %r cannot keep a vehicle off its lane's centre; %s drives "
+                "on the centre",
+                type(self).__name__,
+                self.name,
+                _entity_name(entity),
+            )
 
     def end_route(self, entity: DrivenEntity, world: "carla.World") -> None:
         """*entity*'s route (:meth:`follow_route`) is over: it arrived, or the

@@ -1,0 +1,149 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scitex-session"
+version = "0.12.0"
+description = "@session decorator + lifecycle (auto-CLI, output dir tree, RandomStateManager) — standalone module from the SciTeX ecosystem"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.9"
+authors = [{name = "Yusuke Watanabe", email = "ywatanabe@scitex.ai"}]
+keywords = ["scitex", "session", "experiment-tracking", "reproducibility"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "matplotlib",
+    # The session injects ``plt`` as the scitex/figrecipe wrapper so that
+    # decorated scripts can use the documented convenience API (e.g.
+    # ``ax.set_xyt(...)``). Without scitex-plt installed, setup_matplotlib
+    # silently fell back to plain pyplot whose Axes lacks ``set_xyt``,
+    # breaking every figure-saving session (clew P4_figure regression).
+    "scitex-plt>=0.24.0",
+    "scitex-dict>=0.1.0",
+    "scitex-logging>=0.2.5",
+    # Lifecycle modules import the shared optional-import helper at runtime.
+    # >=0.65.0: linter handover (spi.add_issue / spi.is_script; the engine
+    # yields STX-S001/S003/S004/S006 to this package's plugin).
+    "scitex-dev>=0.65.0",
+    "scitex-repro>=0.1.0",
+    "scitex-str>=0.1.14",  # import without pandas/xarray (start-up cost)
+    # >=0.5.0: ``scitex_io.provenance_scope`` (the session opens one per run)
+    "scitex-io>=0.5.0",
+    # load_run_provenance reads CONFIGS/CONFIG.yaml (safe_load)
+    "PyYAML>=5.1",
+    # _lifecycle/_start.py resolves the notebook path via
+    # ``from scitex_context import get_notebook_path``.
+    "scitex-context>=0.1.4",
+]
+
+[project.optional-dependencies]
+mcp = ["fastmcp>=2.0"]
+# notify=True: the notice at the end of a session (_lifecycle/_notice.py)
+notify = ["scitex-notification>=0.9.0; python_version >= '3.10'"]
+dev = [
+    "joblib",
+    "flask",
+    "figrecipe",
+    "pytest",
+    "coverage[toml]>=7.13.0",
+    "pytest-cov>=7.0.0",
+    "ruff",
+    # tests/scitex_session/test__{manager,decorator,template}.py +
+    # tests/scitex_session/_lifecycle/test__utils.py importorskip these
+    "h5py",
+    "zarr",
+    "natsort",
+    # tests/scitex_session/test_mcp_server.py uses importorskip so it
+    # also stays green without this, but listing it here means
+    # `pip install -e .[dev]` exercises the MCP surface in CI.
+    "fastmcp>=2.0",
+    # tests of notify=True send to a listener on 127.0.0.1
+    "scitex-notification>=0.9.0; python_version >= '3.10'",
+    # tests/integration/test_notebook_session.py executes real notebooks
+    # in real kernels (headless nbconvert / nbclient)
+    "ipykernel",
+    "nbclient",
+    "nbconvert",
+    "nbformat",
+]
+docs = [
+    "sphinx>=7.0",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=2.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-autodoc-typehints>=1.25",
+]
+all = [
+    "scitex-session[dev,docs,mcp,notify]",
+]
+
+[project.scripts]
+# Argparse CLI for the archive helpers — see scitex_session/archive.py.
+scitex-session-archive = "scitex_session.archive:main"
+# Stdio MCP server — requires the `mcp` extra (fastmcp).
+scitex-session-mcp = "scitex_session._mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/ywatanabe1989/scitex-session"
+Repository = "https://github.com/ywatanabe1989/scitex-session"
+Documentation = "https://scitex-session.readthedocs.io"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+scitex_session = [
+    "_skills/**/*.md",
+    "_sphinx_html/*",
+    "_sphinx_html/**/*",
+    "_sphinx_html/.nojekyll",
+]
+
+[project.entry-points."scitex_dev.skills"]
+scitex-session = "scitex_session"
+
+# STX-S001/S003/S004/S006 — the @stx.session structure rules (moved from the
+# scitex-dev engine; it yields them to this provider).
+[project.entry-points."scitex_dev.linter.plugins"]
+session = "scitex_session._linter_plugin:get_plugin"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--disable-warnings"]
+# Test the in-tree source so a worktree/checkout always exercises its own
+# code, taking precedence over any stale editable-install `.pth` that may
+# point at a different checkout sharing this venv.
+pythonpath = ["src"]
+
+[tool.coverage.run]
+parallel = true
+patch = ["subprocess"]
+source = ["scitex_session"]
+concurrency = ["multiprocessing", "thread"]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I"]
+ignore = ["E501"]
+
+[tool.scitex-linter]
+library_dirs = ["src", "tests", "examples", "apps", "config", "docs"]
+
+[tool.scitex_dev]
+# scitex-session's public API is mostly decorators / context managers
+# (`session`, `module`, `run`, `close`) and the `SessionManager` class —
+# Python-only constructs with no sensible MCP-tool counterpart. The MCP
+# server exposes only the agent-callable operations (finalize_session,
+# archive_*/restore_*, skills_*). That legitimate API↔tool asymmetry is the
+# documented §6 mcp-parity exemption case.
+mcp_parity_exempt = true

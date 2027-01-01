@@ -1,0 +1,60 @@
+[package]
+name = "eryx-vfs"
+# Versioned independently of the workspace: eryx re-exports this crate only
+# behind `unstable-vfs`, so eryx-vfs can break without bumping eryx, and
+# eryx releases don't bump eryx-vfs unless it changed (#706).
+version = "0.15.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Virtual filesystem implementation for eryx sandbox"
+readme = "README.md"
+
+[dependencies]
+ambient-authority = "0.0.2"
+anyhow.workspace = true
+async-trait.workspace = true
+# Vendored DirPerms/FilePerms; see src/perms.rs.
+bitflags = "2"
+bytes.workspace = true
+cap-primitives = "4"
+futures.workspace = true
+# /dev/urandom.
+rand.workspace = true
+serde = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+wasmtime-wasi-io.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "process"] } #unified
+
+[features]
+## Derive serde `Serialize`/`Deserialize` on the snapshot types, enabling
+## persistence of an `InMemoryStorage` snapshot to bytes.
+serde = ["dep:serde"]
+
+# The repo's feature-combinations CI runs `cargo check-all-features -- -p eryx`,
+# which pins `-p eryx` while enumerating every workspace crate's features —
+# so a non-eryx feature like this one is checked as `-p eryx --features serde`
+# and errors ("package 'eryx' does not contain this feature"). Exclude it from
+# the powerset; it's exercised directly by eryx-vfs's own tests + downstream.
+[package.metadata.cargo-all-features]
+denylist = ["serde"]
+
+[dev-dependencies]
+# tests/disk.rs mounts disks: eryx-disk implements `eryx_vfs::disk::Device`.
+eryx-disk.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+# tests/disk.rs makes a component of the filesystem guest it builds.
+wit-component.workspace = true
+
+[lints]
+workspace = true

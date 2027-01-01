@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -31,7 +31,7 @@ class Connector(GenericConnector):
 
         try:
             self.connector = self._driver.connect(host=self.hostname, port=self.port, user=self.user, password=self.password, database=self.db, connect_timeout=conf.timeout)
-        except extra.dbwire.Error as ex:
+        except Exception as ex:  # Note: anything, as the peer can be broken, hostile or not that DBMS at all
             raise SqlmapConnectionException(getSafeExString(ex))
 
         self.initCursor()
@@ -47,6 +47,10 @@ class Connector(GenericConnector):
     def execute(self, query):
         try:
             self.cursor.execute(query)
+        except (extra.dbwire.InterfaceError, extra.dbwire.ConnectionLostError) as ex:
+            # dead socket, or a response that could not be read to its end: unread bytes of it would be taken
+            # as the next query's result, so this connection is done for (direct() reconnects on this)
+            raise SqlmapConnectionException(getSafeExString(ex))
         except extra.dbwire.Error as ex:
             logger.log(logging.WARN if conf.dbmsHandler else logging.DEBUG, "(remote) %s" % getSafeExString(ex))
 

@@ -179,11 +179,12 @@ def _format_session_summary(
     with_hr = cost.get("with_headroom_usd", 0)
     saved = cost.get("total_saved_usd", 0)
     pct = cost.get("savings_pct", 0)
+    pct_text = f"{pct}%" if cost.get("savings_pct_available", True) else "rate unavailable"
     if without > 0:
         lines.append("Cost Impact:")
         lines.append(f"  Without Headroom:  ${without:.2f}")
         lines.append(f"  With Headroom:     ${with_hr:.2f}")
-        lines.append(f"  You saved:         ${saved:.2f} ({pct}%)")
+        lines.append(f"  You saved:         ${saved:.2f} ({pct_text})")
         breakdown = cost.get("breakdown", {})
         cache_s = breakdown.get("cache_savings_usd", 0)
         comp_s = breakdown.get("compression_savings_usd", 0)
@@ -1363,6 +1364,7 @@ class HeadroomMCPServer:
         port: int,
         path: str,
         debug: bool = False,
+        token: str | None = None,
     ) -> None:
         """Run the server with Streamable HTTP transport."""
         from .mcp_http import serve_streamable_http
@@ -1373,6 +1375,7 @@ class HeadroomMCPServer:
             port=port,
             path=path,
             debug=debug,
+            token=token,
         )
 
     async def cleanup(self) -> None:

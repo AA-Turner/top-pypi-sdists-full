@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline tests for the SSTI detection and fingerprinting engine. Mock _send() stands
@@ -10,12 +10,19 @@ detection, boolean oracle, distinguishing probes, and fingerprinting can be
 exercised without a live target.
 """
 
+import re
 import unittest
 
 from _testutils import bootstrap
 bootstrap()
 
 import lib.techniques.ssti.inject as ssti
+
+
+def _compared(value, words=("True", "False")):
+    """Replaces comparisons (e.g. '(3==3)') with the boolean value they evaluate to (Note: Handlebars has only plain values)"""
+    value = re.sub(r"\{\{#if (\d+)\}\}", lambda match: "{{#if %s}}" % (words[1] if match.group(1) == "0" else words[0]), value)
+    return re.sub(r"(?<!#if )\((\d+)==(\d+)\)", lambda match: words[0] if match.group(1) == match.group(2) else words[1], value)
 
 
 class TestHelpers(unittest.TestCase):
@@ -76,7 +83,7 @@ class TestArithmeticDetection(unittest.TestCase):
     def test_jinja2_arithmetic_control_pair(self):
         engine = ssti._ENGINE_TABLE[0]  # Jinja2
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             import re
             m = re.search(r"\{\{ (\d+)\*(\d+)", value)
             if m:
@@ -91,7 +98,7 @@ class TestArithmeticDetection(unittest.TestCase):
         # Struts2 evaluates '%{expr}' (OGNL) and reflects it in the redisplayed field value
         engine = [e for e in ssti._ENGINE_TABLE if e.name == "Struts2 (OGNL)"][0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             import re
             m = re.search(r"%\{(\d+)\*(\d+)\}", value)
             if m:
@@ -101,10 +108,38 @@ class TestArithmeticDetection(unittest.TestCase):
         ssti._send = mock
         self.assertTrue(ssti._probeArithmetic("GET", "q", engine))
 
+    def test_arithmetic_with_reflected_payload(self):
+        # value is both repeated (e.g. inside of a search box) and evaluated
+        def mock(place, parameter, value, errorBody=False):
+            return '<input value="%s"><p>Hello %s</p>' % (value, re.sub(r"\{\{ (\d+)\*(\d+) \}\}", lambda match: str(int(match.group(1)) * int(match.group(2))), value))
+
+        ssti._send = mock
+        self.assertTrue(ssti._probeArithmetic("GET", "q", ssti._ENGINE_TABLE[0]))
+
+        # value is only repeated
+        ssti._send = lambda place, parameter, value, errorBody=False: '<input value="%s">' % value
+        self.assertFalse(ssti._probeArithmetic("GET", "q", ssti._ENGINE_TABLE[0]))
+
+    def test_calculator_is_not_a_template(self):
+        # page evaluates the multiplication itself, no matter what surrounds it
+        def mock(place, parameter, value, errorBody=False):
+            match = re.search(r"(\d+)\s*\*\s*(\d+)", value)
+            return "Result: %s" % (int(match.group(1)) * int(match.group(2)) if match else "n/a")
+
+        ssti._send = mock
+        original = ssti._originalValue
+        try:
+            for value in ("", "foobar", "1"):
+                ssti._originalValue = lambda place, parameter: value
+                for engine in ssti._ENGINE_TABLE:
+                    self.assertFalse(ssti._probeArithmetic("GET", "q", engine), "%s (%s)" % (engine.name, value))
+        finally:
+            ssti._originalValue = original
+
     def test_arithmetic_requires_both_results_correct(self):
         engine = ssti._ENGINE_TABLE[0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             return "Hello 42"  # always returns 42 regardless of payload
 
         ssti._send = mock
@@ -126,7 +161,7 @@ class TestErrorDetection(unittest.TestCase):
     def test_jinja2_error_detected(self):
         engine = ssti._ENGINE_TABLE[0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             if "{{" in value and "unknown" in value:
                 return "jinja2.exceptions.TemplateSyntaxError: unexpected '}'"
             return "Hello " + value
@@ -138,7 +173,7 @@ class TestErrorDetection(unittest.TestCase):
     def test_no_error_on_normal_response(self):
         engine = ssti._ENGINE_TABLE[0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             return "Hello " + value
 
         ssti._send = mock
@@ -148,7 +183,7 @@ class TestErrorDetection(unittest.TestCase):
     def test_ssti_static_engine_error_is_not_confirmation(self):
         # a static template-parser error (present for every value, no arithmetic/boolean evaluation
         # proof) must NOT confirm SSTI - only reflect the payload and always leak an engine name
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             return "debug: jinja2.exceptions.TemplateSyntaxError (cached). you sent: " + value
         ssti._send = mock
         engine, evidence = ssti._fingerprint("GET", "q")
@@ -160,6 +195,46 @@ class TestErrorDetection(unittest.TestCase):
         self.assertIsNotNone(backend)
 
 
+class TestHttpErrorBodies(unittest.TestCase):
+    """Template exceptions commonly arrive with HTTP 500; error/family probes must inspect those
+    bodies while boolean/normal probes still reject 5xx as an oracle sample."""
+
+    def setUp(self):
+        self._saved = (ssti.conf.get("parameters"), ssti.conf.get("paramDict"), ssti.conf.get("delay"), ssti.conf.get("verbose"), ssti.Request.__dict__["getPage"])
+        ssti.conf.parameters = {"GET": "q=x"}
+        ssti.conf.paramDict = {"GET": {"q": "x"}}
+        ssti.conf.delay = 0
+        ssti.conf.verbose = 0
+
+    def tearDown(self):
+        ssti.conf.parameters, ssti.conf.paramDict, ssti.conf.delay, ssti.conf.verbose, ssti.Request.getPage = self._saved
+
+    def _installServer(self, error):
+        def getPage(**kwargs):
+            raw = ssti.conf.parameters.get("GET", "")
+            value = raw.split("=", 1)[1] if "=" in raw else raw
+            if re.match(r"\Ax(%20|\w)*\Z", value):
+                return ("<html>Hello</html>", {}, 200)
+            return (error, {}, 500)
+        ssti.Request.getPage = staticmethod(getPage)
+
+    def test_default_send_rejects_5xx_error_body(self):
+        self._installServer("jinja2.exceptions.TemplateSyntaxError: boom")
+        self.assertIsNone(ssti._send("GET", "q", "x'"))
+
+    def test_probe_error_inspects_5xx_template_exception(self):
+        self._installServer("jinja2.exceptions.TemplateSyntaxError: unexpected '}'")
+        engine = ssti._ENGINE_TABLE[0]
+        page = ssti._probeError("GET", "q", engine)
+        self.assertIsNotNone(page)
+        self.assertIn("TemplateSyntaxError", page)
+
+    def test_probe_family_inspects_5xx_division_error(self):
+        self._installServer("ZeroDivisionError: division by zero")
+        engine = ssti._ENGINE_TABLE[0]
+        self.assertEqual(ssti._probeFamily("GET", "q", engine, {}), "python")
+
+
 class TestDistinguishingProbes(unittest.TestCase):
     def setUp(self):
         self.original_send = ssti._send
@@ -167,10 +242,13 @@ class TestDistinguishingProbes(unittest.TestCase):
     def tearDown(self):
         ssti._send = self.original_send
 
-    def test_jinja2_no_distinguishing_probe(self):
-        engine = ssti._ENGINE_TABLE[0]  # Jinja2
-        self.assertFalse(engine.distinguishingProbe,
-            "Jinja2 uses trueRendered/falseRendered for disambiguation, not a separate probe")
+    def test_same_signature_has_own_probe(self):
+        """Engines that can't be told apart by the rendered booleans need a probe of their own"""
+        for engine in ssti._ENGINE_TABLE:
+            if not ssti._booleanUniquelyIdentifies(engine):
+                probes = [_.distinguishingProbe for _ in ssti._ENGINE_TABLE if _.delimiter == engine.delimiter]
+                self.assertTrue(engine.distinguishingProbe, engine.name)
+                self.assertEqual(probes.count(engine.distinguishingProbe), 1, engine.name)
 
     def test_no_distinguishing_without_probe(self):
         engine = [e for e in ssti._ENGINE_TABLE if e.name == "Pug/Jade"][0]
@@ -180,13 +258,29 @@ class TestDistinguishingProbes(unittest.TestCase):
         """Comment-style probe reflected verbatim must not pass."""
         engine = [e for e in ssti._ENGINE_TABLE if e.name == "Freemarker"][0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             if "<#--" in value:
                 return "Hello <#-- freemarker -->"  # raw reflection
             return "Hello " + value
 
         ssti._send = mock
         self.assertFalse(ssti._probeDistinguishing("GET", "q", engine))
+
+    def test_comment_probe_on_changing_page(self):
+        """Page that changes on its own passes a single comment-style check by chance."""
+        engine = [e for e in ssti._ENGINE_TABLE if e.name == "Velocity"][0]
+        for offset in range(4):
+            state = {"count": offset}
+
+            def mock(place, parameter, value, errorBody=False):
+                state["count"] += 1
+                return "Banner A is here for you" if state["count"] % 2 else "Promo offer number two"
+
+            ssti._send = mock
+            self.assertFalse(ssti._probeDistinguishing("GET", "q", engine))
+
+        ssti._send = lambda place, parameter, value, errorBody=False: "Hello " + re.sub(r"#\*.*?\*#", "", value)
+        self.assertTrue(ssti._probeDistinguishing("GET", "q", engine))
 
 
 class TestBooleanDetection(unittest.TestCase):
@@ -199,7 +293,8 @@ class TestBooleanDetection(unittest.TestCase):
     def test_jinja2_boolean(self):
         engine = ssti._ENGINE_TABLE[0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
+            value = _compared(value)
             if "True" in value:
                 return "Hello True"
             elif "False" in value:
@@ -210,10 +305,61 @@ class TestBooleanDetection(unittest.TestCase):
         template = ssti._detectBoolean("GET", "q", engine)
         self.assertIsNotNone(template)
 
+    def test_empty_false_page_is_valid_boolean(self):
+        # e.g. Twig renders {{ false }} as an empty string, hence a page that only carries the
+        # rendered boolean has an empty FALSE page (which is a valid sample, not a transport failure)
+        engine = [_ for _ in ssti._ENGINE_TABLE if _.name == "Twig"][0]
+
+        def mock(place, parameter, value, errorBody=False):
+            if engine.booleanTrue in value:
+                return engine.trueRendered
+            if engine.booleanFalse in value:
+                return ""
+            return "baseline"
+
+        ssti._send = mock
+        self.assertEqual(ssti._detectBoolean("GET", "q", engine), engine.trueRendered)
+
+    def test_failed_boolean_reproduction_rejected(self):
+        # an empty false page is valid, but a failed re-send (None) must not pass as its reproduction
+        engine = [_ for _ in ssti._ENGINE_TABLE if _.name == "Twig"][0]
+        counts = {"false": 0}
+
+        def mock(place, parameter, value, errorBody=False):
+            if engine.booleanTrue in value:
+                return engine.trueRendered
+            if engine.booleanFalse in value:
+                counts["false"] += 1
+                return "" if counts["false"] == 1 else None
+            return "baseline"
+
+        ssti._send = mock
+        self.assertIsNone(ssti._detectBoolean("GET", "q", engine))
+
+    def test_handlebars_without_operators(self):
+        engine = [_ for _ in ssti._ENGINE_TABLE if _.name == "Handlebars"][0]
+
+        def mock(place, parameter, value, errorBody=False):
+            def block(match):
+                if not re.search(r"\A\w+\Z", match.group(1)):
+                    raise ValueError
+                return match.group(2) if match.group(1) not in ("false", "0") else ""
+            try:
+                return "Hello " + re.sub(r"\{\{#if ([^}]+)\}\}(.*?)\{\{/if\}\}", block, value)
+            except ValueError:
+                return "<b>Error: Parse error on line 1</b>"
+
+        ssti._send = mock
+        self.assertIsNotNone(ssti._detectBoolean("GET", "q", engine))
+
+        # page that only strips the special characters
+        ssti._send = lambda place, parameter, value, errorBody=False: "Hello " + re.sub(r"[^\w ]", "", value)
+        self.assertIsNone(ssti._detectBoolean("GET", "q", engine))
+
     def test_no_boolean_when_true_false_same(self):
         engine = ssti._ENGINE_TABLE[0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             return "same response"
 
         ssti._send = mock
@@ -224,7 +370,7 @@ class TestBooleanDetection(unittest.TestCase):
         """Raw payload reflection must not pass boolean detection."""
         engine = ssti._ENGINE_TABLE[0]
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             return "Hello " + value  # reflects payload verbatim
 
         ssti._send = mock
@@ -236,7 +382,8 @@ class TestBooleanDetection(unittest.TestCase):
         furniture, not our evaluated output, so its appearance cannot confirm a boolean oracle."""
         engine = ssti._ENGINE_TABLE[0]  # Jinja2, trueRendered='True'
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
+            value = _compared(value)
             if "{{ True }}" in value:
                 return "flag=True ok"
             if "{{ False }}" in value:
@@ -251,7 +398,8 @@ class TestBooleanDetection(unittest.TestCase):
         messages diverge, but an error page is not a rendered boolean -> no oracle."""
         engine = ssti._ENGINE_TABLE[0]  # Jinja2
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
+            value = _compared(value)
             if "{{ True }}" in value:
                 return "jinja2.exceptions.UndefinedError: x"
             if "{{ False }}" in value:
@@ -272,7 +420,8 @@ class TestFingerprint(unittest.TestCase):
     def test_jinja2_fingerprinted_with_arith_and_boolean(self):
         import re
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
+            value = _compared(value)
             m = re.search(r"\{\{ (\d+)\*(\d+)", value)
             if m:
                 return "Hello %d" % (int(m.group(1)) * int(m.group(2)))
@@ -305,7 +454,7 @@ class TestCrossEngineDisambiguation(unittest.TestCase):
         Our detection uses trueRendered for intrinsic discrimination."""
         import re
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             m = re.search(r"\{\{ (\d+)\*(\d+)", value)
             if m:
                 return "Hello %d" % (int(m.group(1)) * int(m.group(2)))
@@ -314,6 +463,7 @@ class TestCrossEngineDisambiguation(unittest.TestCase):
                 return "Hello 1"
             if "{{ false }}" in value:
                 return "Hello "
+            value = _compared(value)
             if "{{ True }}" in value:
                 return "Hello 1"  # Jinja2 True payload would not match this
             return "Hello " + value
@@ -326,9 +476,15 @@ class TestCrossEngineDisambiguation(unittest.TestCase):
 
 
 class TestBooleanUniqueness(unittest.TestCase):
-    def test_jinja2_boolean_unique_among_curlies(self):
-        jinja2 = ssti._ENGINE_TABLE[0]
-        self.assertTrue(ssti._booleanUniquelyIdentifies(jinja2))
+    def setUp(self):
+        self.original_send = ssti._send
+
+    def tearDown(self):
+        ssti._send = self.original_send
+
+    def test_twig_boolean_unique_among_curlies(self):
+        twig = [e for e in ssti._ENGINE_TABLE if e.name == "Twig"][0]
+        self.assertTrue(ssti._booleanUniquelyIdentifies(twig))
 
     def test_freemarker_boolean_unique_with_computer_format(self):
         freemarker = [e for e in ssti._ENGINE_TABLE if e.name == "Freemarker"][0]
@@ -338,15 +494,18 @@ class TestBooleanUniqueness(unittest.TestCase):
         spring = [e for e in ssti._ENGINE_TABLE if "Spring" in e.name][0]
         self.assertTrue(ssti._booleanUniquelyIdentifies(spring))
 
-    def test_jinja2_with_arithmetic_and_boolean_is_exact(self):
-        """Arithmetic + boolean (unique) should produce exact engine name,
+    def test_jinja2_with_filter_is_exact(self):
+        """Arithmetic + (unique) filter should produce exact engine name,
         not a family/probable guess."""
         import re
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
+            value = _compared(value)
             m = re.search(r"\{\{ (\d+)\*(\d+)", value)
             if m:
                 return "Hello %d" % (int(m.group(1)) * int(m.group(2)))
+            if "|float" in value:
+                return "Hello 98765.0"
             if "True" in value:
                 return "Hello True"
             if "False" in value:
@@ -356,7 +515,7 @@ class TestBooleanUniqueness(unittest.TestCase):
         ssti._send = mock
         engine, evidence = ssti._fingerprint("GET", "q")
         self.assertIsNotNone(engine)
-        # Boolean is unique -> should NOT be marked "(probable"
+        # Filter is unique -> should NOT be marked "(probable"
         self.assertNotIn("(probable", engine.name)
         self.assertIn("Jinja2", engine.name)
 
@@ -452,7 +611,7 @@ class TestRceProof(unittest.TestCase):
         # an app that echoes the whole request body verbatim: the product ($((A*B)) result) is NEVER in
         # the request, so it cannot appear in a reflected response -> not RCE-capable
         engine = ssti._ENGINE_TABLE[0]  # Jinja2 (no _FILE_RCE spec -> file path is a no-op)
-        ssti._send = lambda place, parameter, value: "Hello, %s!" % value   # pure reflection
+        ssti._send = lambda place, parameter, value, errorBody=False: "Hello, %s!" % value   # pure reflection
         self.assertFalse(ssti._probeRce("GET", "q", engine))
 
     def test_probe_rce_rejects_url_encoded_reflection(self):
@@ -460,7 +619,7 @@ class TestRceProof(unittest.TestCase):
         # the derived product is still absent from any reflected form -> correctly NOT RCE-capable
         from thirdparty.six.moves.urllib.parse import quote
         engine = ssti._ENGINE_TABLE[0]
-        ssti._send = lambda place, parameter, value: "reflected: %s" % quote(value, safe="")
+        ssti._send = lambda place, parameter, value, errorBody=False: "reflected: %s" % quote(value, safe="")
         self.assertFalse(ssti._probeRce("GET", "q", engine))
 
     def test_probe_rce_all_collisions_do_not_confirm(self):
@@ -471,7 +630,7 @@ class TestRceProof(unittest.TestCase):
         orig = _m.randomInt
         try:
             _m.randomInt = lambda n: 2                       # product is always 4
-            ssti._send = lambda place, parameter, value: "result is 4 everywhere"   # baseline contains "4"
+            ssti._send = lambda place, parameter, value, errorBody=False: "result is 4 everywhere"   # baseline contains "4"
             self.assertFalse(ssti._probeRce("GET", "q", engine))
         finally:
             _m.randomInt = orig
@@ -481,7 +640,7 @@ class TestRceProof(unittest.TestCase):
         engine = ssti._ENGINE_TABLE[0]
         import re as _re
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             m = _re.search(r"echo \$\(\((\d+)\*(\d+)\)\)", value)
             if m:
                 return "<html>%d</html>" % (int(m.group(1)) * int(m.group(2)))   # shell-evaluated product
@@ -505,7 +664,7 @@ class TestRceProof(unittest.TestCase):
         engine = ssti._ENGINE_TABLE[0]
         import re as _re
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             m = _re.search(r"set /a (\d+)\*(\d+)", value)        # cmd.exe set /a arithmetic
             if m and "$((" not in value:
                 return "<html>%d</html>" % (int(m.group(1)) * int(m.group(2)))
@@ -544,7 +703,7 @@ class TestExecuteCommand(unittest.TestCase):
         engine = ssti._ENGINE_TABLE[0]  # Jinja2
         calls = []
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             calls.append(value)
             if "cycler" in value:
                 return "jinja2.exceptions.UndefinedError: 'cycler' is undefined"
@@ -558,6 +717,20 @@ class TestExecuteCommand(unittest.TestCase):
         self.assertTrue(any("config" in c for c in calls),
             "Should have tried the second payload after error skip")
 
+    def test_unproven_execution_is_not_claimed(self):
+        """In EJS `id` is just a text, hence its appearance on the page doesn't prove the execution"""
+        engine = [e for e in ssti._ENGINE_TABLE if e.name == "ERB"][0]
+        ssti._send = lambda place, parameter, value, errorBody=False: "Hello id" if "`id`" in value else "Hello"
+        messages, warning = [], ssti.logger.warning
+        ssti.logger.warning = messages.append
+        try:
+            ssti._executeCommand("GET", "q", engine, "id")
+            ssti._executeCommand("GET", "q", engine, "id", True)
+        finally:
+            ssti.logger.warning = warning
+        self.assertIn("could not be confirmed", messages[0])
+        self.assertIn("execution confirmed", messages[1])
+
     def test_all_error_pages_produce_warning(self):
         """When all RCE payloads produce template errors, no success is reported. _executeCommand sends
         a baseline, then TWO passes over the payloads: a reflection-proof boundary-marker capture pass
@@ -567,7 +740,7 @@ class TestExecuteCommand(unittest.TestCase):
         self.assertNotIn(engine.name, ssti._FILE_RCE)   # guard the arithmetic below
         calls = []
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             calls.append(value)
             return "jinja2.exceptions.TemplateSyntaxError: unexpected token"
 
@@ -610,6 +783,13 @@ class TestEngineMatrix(unittest.TestCase):
         "Velocity": "org.apache.velocity.runtime.parser.ParseErrorException: encountered eof",
         "Spring EL / Thymeleaf": "org.springframework.expression.spel.SpelParseException: bad node",
         "ERB": "(erb): syntax error, unexpected end-of-input",
+        "Tornado": "tornado.template.ParseError: Missing end expression",
+        "Smarty": "SmartyCompilerException: unexpected token",
+        "EJS": "Could not find matching close tag for",
+        "Eta": "EtaParseError: unclosed tag",
+        "Lodash/Underscore": "at node_modules/lodash/lodash.js",
+        "doT": "at node_modules/dot/doT.js",
+        "Nunjucks": "Template render error: unexpected token",
         "Pug/Jade": "pug: unexpected token in template",
         "Handlebars": "Handlebars: Parse error on line one",
     }
@@ -633,7 +813,8 @@ class TestEngineMatrix(unittest.TestCase):
         divZero = TestEngineMatrix._DIVZERO
         err = errors.get(engine.name)
 
-        def server(place, parameter, value):
+        def server(place, parameter, value, errorBody=False):
+            value = _compared(value, ("True", "False") if "True" in engine.booleanTrue else ("true", "false"))
             # 1) engine-specific distinguishing probe
             if engine.distinguishingProbe and engine.distinguishingProbe in value:
                 if engine.distinguishingResult:
@@ -667,6 +848,27 @@ class TestEngineMatrix(unittest.TestCase):
             self.assertIsNotNone(result, "engine '%s' was not detected at all" % engine.name)
             self.assertIn(engine.name, result.name,
                 "server running '%s' was identified as '%s'" % (engine.name, result.name))
+
+    def test_value_inside_of_expression(self):
+        """Value being a part of an expression, i.e. {{ "Hello " + "VALUE" }}, has to close it first"""
+        inner = self._make_server(ssti._ENGINE_TABLE[0], self._ERRORS)
+
+        def server(place, parameter, value, errorBody=False):
+            head, close, tail = value.partition('"}}')
+            return inner(place, parameter, tail) if close else "Hello"
+
+        ssti._send = server
+        try:
+            self.assertIsNone(ssti._fingerprint("GET", "q")[0])
+            self.assertEqual(ssti._breakOut("GET", "q")[0].name, "Jinja2")
+            self.assertTrue(ssti._originalValue("GET", "q").endswith('"}}'))
+
+            ssti._breakouts.clear()
+            ssti._send = lambda place, parameter, value, errorBody=False: "Hello " + value
+            self.assertIsNone(ssti._breakOut("GET", "q")[0])
+            self.assertFalse(ssti._breakouts)
+        finally:
+            ssti._breakouts.clear()
 
     def test_family_probe_confirms_language(self):
         # S2: the divide-by-zero probe must confirm the backend family for every
@@ -751,7 +953,7 @@ class TestFileBasedRce(unittest.TestCase):
         engine = next(e for e in ssti._ENGINE_TABLE if e.name == "Spring EL / Thymeleaf")
         self.assertIn(engine.name, ssti._FILE_RCE)   # engine wired for the two-step fallback
 
-        def mock(place, parameter, value):
+        def mock(place, parameter, value, errorBody=False):
             if "ProcessBuilder" in value:                          # exec step: launches (render error, ignored)
                 return "org.springframework.expression.spel.SpelEvaluationException: EL1001E"
             if "readAllBytes" in value:                            # read step: the temp file's content
@@ -827,6 +1029,32 @@ class TestStruts2Header(unittest.TestCase):
         # so no start/end marker is found -> no fabricated 'output'
         ssti._s2045Send = lambda url, action: "reflected: %s" % action
         self.assertIsNone(ssti._executeStruts2Header("http://target", "id"))
+
+
+class TestNotATemplate(unittest.TestCase):
+    """Pages that do not use any template engine on the parameter"""
+
+    def setUp(self):
+        self._saved = (ssti._send, ssti._originalValue, ssti.logger.info)
+        self.messages = []
+        ssti._originalValue = lambda place, parameter: "abc"
+        ssti.logger.info = self.messages.append
+
+    def tearDown(self):
+        ssti._send, ssti._originalValue, ssti.logger.info = self._saved
+
+    def test_no_claims(self):
+        for name, page in (
+            ("static", lambda value: "<p>Welcome</p>"),
+            ("static (docs)", lambda value: "<p>Differences of Jinja2 TemplateSyntaxError and Twig_Error on division by zero inside of template</p>"),
+            ("stripped to words", lambda value: "<p>Term: %s</p>" % re.sub(r"\W+", " ", value)),
+            ("stripped special characters", lambda value: "<p>Term: %s</p>" % re.sub(r"[<>{}$%#\"']", "", value)),
+            ("shortened", lambda value: "<p>Term: %s</p>" % value[:12]),
+            ("uppercase", lambda value: "<p>Term: %s</p>" % value.upper()),
+        ):
+            ssti._send = lambda place, parameter, value, errorBody=False: page(value)
+            self.assertEqual(ssti._fingerprint("GET", "q"), (None, None), name)
+            self.assertEqual(self.messages, [], name)
 
 
 if __name__ == "__main__":

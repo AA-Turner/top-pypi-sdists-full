@@ -21,6 +21,7 @@ from ..pdu import Address
 from ..errors import (
     DecodingError,
     ExecutionError,
+    MissingRequiredParameter,
     ServicesError,
 )
 from ..primitivedata import Unsigned, ObjectIdentifier
@@ -111,16 +112,7 @@ class SubscriptionContextManager:
             SubscriptionContextManager._debug("__aexit__ %r", exc_details)
 
         # cancel the refresh
-        if self.refresh_subscription_handle:
-            if _debug:
-                SubscriptionContextManager._debug("    - cancel refresh")
-            self.refresh_subscription_handle.cancel()
-
-        # a refresh that has started but not finished is abandoned
-        if self.refresh_subscription_task and not self.refresh_subscription_task.done():
-            if _debug:
-                SubscriptionContextManager._debug("    - cancel refresh task")
-            self.refresh_subscription_task.cancel()
+        self.stop_refresh()
 
         # delete the reference to this context
         del self.app._cov_contexts[(self.address, self.subscriber_process_identifier)]
@@ -128,6 +120,12 @@ class SubscriptionContextManager:
         if exc_details != (None, None, None):
             if _debug:
                 SubscriptionContextManager._debug("    - abandon context")
+            return
+
+        # a closed application sends nothing, the subscription runs out
+        if getattr(self.app, "_closed", False):
+            if _debug:
+                SubscriptionContextManager._debug("    - application closed")
             return
 
         # create a request to cancel the subscription
@@ -146,6 +144,24 @@ class SubscriptionContextManager:
                 SubscriptionContextManager._debug(
                     "    - error/reject/abort: %r", response
                 )
+
+    def stop_refresh(self) -> None:
+        """
+        Stop refreshing the subscription, Application.close() calls this too.
+        """
+        if _debug:
+            SubscriptionContextManager._debug("stop_refresh")
+
+        if self.refresh_subscription_handle:
+            if _debug:
+                SubscriptionContextManager._debug("    - cancel refresh")
+            self.refresh_subscription_handle.cancel()
+
+        # a refresh that has started but not finished is abandoned
+        if self.refresh_subscription_task and not self.refresh_subscription_task.done():
+            if _debug:
+                SubscriptionContextManager._debug("    - cancel refresh task")
+            self.refresh_subscription_task.cancel()
 
     async def refresh_subscription(self):
         """
@@ -602,8 +618,24 @@ class ChangeOfValueServices:
         confirmed = apdu.issueConfirmedNotifications
         lifetime = apdu.lifetime
 
+        # a Lifetime requires Issue Confirmed Notifications, Clause 13.14.1.1,
+        # a new subscription without it is rejected and a renewal keeps the
+        # notification mode it has.
+        #
+        # NOTE: accepting the renewal differs from Clause 13.14.1.1 of
+        # 135-2024, which says that Issue Confirmed Notifications "if present,
+        # shall indicate a subscription or re-subscription is to occur", so a
+        # request with only a Lifetime is not a re-subscription either.  It is
+        # accepted on purpose to stay compatible with clients that renew this
+        # way (see PR #209); 135.1-2011 has no test for it either way.
+        missing_confirmed = (lifetime is not None) and (confirmed is None)
+
         # request is to cancel the subscription
         cancel_subscription = (confirmed is None) and (lifetime is None)
+
+        # a subscription without a lifetime is indefinite
+        if lifetime is None:
+            lifetime = 0
 
         # find the object
         obj = self.get_object_id(obj_id)
@@ -624,6 +656,10 @@ class ChangeOfValueServices:
 
         # if there isn't one, make one and associate it with the object
         if not cov_detection:
+            # without one there are no subscriptions to renew
+            if missing_confirmed:
+                raise MissingRequiredParameter("issueConfirmedNotifications")
+
             # look for an associated class and if it's not there it's not supported
             criteria_class = getattr(obj, "_cov_criteria", None)
             if _debug:
@@ -677,6 +713,8 @@ class ChangeOfValueServices:
                     ChangeOfValueServices._debug(
                         "    - cancel a subscription that doesn't exist"
                     )
+            elif missing_confirmed:
+                raise MissingRequiredParameter("issueConfirmedNotifications")
             else:
                 if _debug:
                     ChangeOfValueServices._debug("    - create a subscription")

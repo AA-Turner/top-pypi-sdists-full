@@ -89,6 +89,8 @@ BpskReceiverObj_init (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
       rrc_span, bn_carrier, bn_timing, differential, agc);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "BpskReceiver: sample_rate_hz and symbol_rate_hz must "
                        "both be > 0, |carrier_freq_hz| must be under "
@@ -106,7 +108,7 @@ BpskReceiverObj_set_telemetry (BpskReceiverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "tlm", "prefix", "decim", NULL };
@@ -154,7 +156,7 @@ BpskReceiverObj_set_telemetry (BpskReceiverObject *self, PyObject *args,
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   int _rc = dp_mpsk_receiver_set_telemetry (self->handle, tlm, prefix, decim);
@@ -179,7 +181,7 @@ BpskReceiverObj_steps_max_out (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_mpsk_receiver_steps_max_out (self->handle));
@@ -191,7 +193,7 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -236,7 +238,7 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
           return NULL;
         }
       size_t _omax    = dp_mpsk_receiver_steps_max_out (self->handle);
@@ -255,7 +257,7 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -269,6 +271,12 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
         n_out = dp_mpsk_receiver_steps (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -299,7 +307,7 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -327,7 +335,7 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -340,6 +348,12 @@ BpskReceiverObj_steps (BpskReceiverObject *self, PyObject *args,
     n_out = dp_mpsk_receiver_steps (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -371,7 +385,7 @@ BpskReceiverObj_bits_max_out (BpskReceiverObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   Py_ssize_t x_len = 0;
@@ -379,7 +393,7 @@ BpskReceiverObj_bits_max_out (BpskReceiverObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -391,7 +405,7 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -436,7 +450,7 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
           return NULL;
         }
       size_t _omax = dp_mpsk_receiver_bits_max_out (
@@ -454,7 +468,7 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -468,6 +482,12 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_mpsk_receiver_bits (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -498,7 +518,7 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -526,7 +546,7 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -539,6 +559,12 @@ BpskReceiverObj_bits (BpskReceiverObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_mpsk_receiver_bits (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -570,12 +596,12 @@ BpskReceiverObj_reset (BpskReceiverObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   dp_mpsk_receiver_reset (self->handle);
@@ -588,7 +614,7 @@ BpskReceiverObj_state_bytes (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_mpsk_receiver_state_bytes (self->handle));
@@ -600,7 +626,7 @@ BpskReceiverObj_get_state (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   size_t    _n = dp_mpsk_receiver_state_bytes (self->handle);
@@ -616,7 +642,7 @@ BpskReceiverObj_set_state (BpskReceiverObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -624,10 +650,14 @@ BpskReceiverObj_set_state (BpskReceiverObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_mpsk_receiver_state_bytes (self->handle))
+  size_t _need = dp_mpsk_receiver_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_mpsk_receiver_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -643,7 +673,7 @@ BpskReceiver_getprop_agc_gain_db (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_agc_gain_db (self->handle));
@@ -654,7 +684,7 @@ BpskReceiver_getprop_norm_freq (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_norm_freq (self->handle));
@@ -665,7 +695,7 @@ BpskReceiver_setprop_norm_freq (BpskReceiverObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -673,7 +703,7 @@ BpskReceiver_setprop_norm_freq (BpskReceiverObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return -1;
     }
   dp_mpsk_receiver_set_norm_freq (self->handle, v);
@@ -684,7 +714,7 @@ BpskReceiver_getprop_lock (BpskReceiverObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_lock (self->handle));
@@ -694,7 +724,7 @@ BpskReceiver_getprop_zeta (BpskReceiverObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_zeta (self->handle));
@@ -705,7 +735,7 @@ BpskReceiver_getprop_num_phases (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -717,7 +747,7 @@ BpskReceiver_getprop_lock_thresh (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_lock_thresh (self->handle));
@@ -728,7 +758,7 @@ BpskReceiver_getprop_lock_drop_thresh (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -740,7 +770,7 @@ BpskReceiver_getprop_sync_lock_thresh (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -752,7 +782,7 @@ BpskReceiver_getprop_sync_lock_drop_thresh (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -764,7 +794,7 @@ BpskReceiver_getprop_bn_agc_ratio (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_bn_agc_ratio (self->handle));
@@ -775,7 +805,7 @@ BpskReceiver_getprop_locked (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_mpsk_receiver_get_locked (self->handle));
@@ -786,7 +816,7 @@ BpskReceiver_getprop_sync_locked (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromLong (
@@ -798,7 +828,7 @@ BpskReceiver_getprop_lock_time (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromLongLong (
@@ -810,7 +840,7 @@ BpskReceiver_getprop_settle_time (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_settle_time (self->handle));
@@ -821,7 +851,7 @@ BpskReceiver_getprop_timing_rate (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_timing_rate (self->handle));
@@ -831,7 +861,7 @@ BpskReceiver_getprop_m (BpskReceiverObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_mpsk_receiver_get_m (self->handle));
@@ -841,7 +871,7 @@ BpskReceiver_getprop_sps (BpskReceiverObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_mpsk_receiver_get_sps (self->handle));
@@ -852,7 +882,7 @@ BpskReceiver_getprop_m_out (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -864,7 +894,7 @@ BpskReceiver_getprop_clipped (BpskReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BpskReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_mpsk_receiver_get_clipped (self->handle));

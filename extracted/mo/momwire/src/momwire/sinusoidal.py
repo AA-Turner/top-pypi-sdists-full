@@ -46,6 +46,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import _point_gap
 from . import (
     _below_geometry,
     _below_interface,
@@ -9044,7 +9045,9 @@ class SinusoidalSolver(
         """
         refuse_undriven([v for _, _, v in self.feeds])  # momwire#1164
         if self._rotational_map is not None:
-            return self._compute_impedance_rotational()
+            return _point_gap.advised(
+                self, self._compute_impedance_rotational(), ("feeds",)
+            )
         geom = self._build_geometry()
         self._checkpoint()  # after geometry, before the field-tensor fill
         # The whole solve inside the medium (momwire#1222): a wholly-buried
@@ -9073,7 +9076,7 @@ class SinusoidalSolver(
 
         Z_drive = self._feed_impedances(alpha, geom, seg_view, voltages)
         self.Z_factors = lu_piv  # LU of Gᵀ; adjoint solve = lu_solve(·, trans=0)
-        return Z_drive, alpha
+        return _point_gap.advised(self, (Z_drive, alpha), ("feeds",))
 
     def compute_y_matrix(self) -> np.ndarray:
         """Short-circuit admittance matrix [Y_sc] at the configured feeds.
@@ -9194,7 +9197,7 @@ class SinusoidalSolver(
                     self._checkpoint()  # top of each frequency iteration
                     self._set_k(kk)
                     z_out[i], _alpha = self._compute_impedance_rotational()
-            return z_out
+            return _point_gap.advised_swept(self, z_out, k_array, ("feeds",))
         geom = self._build_geometry()
         v, voltages = self._feed_drive_vector(geom)
         with self._k_restored():
@@ -9210,7 +9213,7 @@ class SinusoidalSolver(
                     alpha = _lapack.solve_transposed(G, v)
                 del G
                 z_out[i] = self._feed_impedances(alpha, geom, seg_view, voltages)
-        return z_out
+        return _point_gap.advised_swept(self, z_out, k_array, ("feeds",))
 
     def _readout_view(self, geom):
         """The view a solution is READ through, built the way the solve built

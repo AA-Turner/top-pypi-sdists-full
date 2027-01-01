@@ -1,0 +1,1 @@
+import{Jt as e,Q as t}from"./vue-vendor-CMsFuqYWbA.js";import{B as n}from"./views-BQYr5cSjGl.js";var r={__name:`SessionViewerTab`,props:{tab:{type:Object,required:!0}},setup(r){return(i,a)=>(e(),t(n,{"session-name-prop":r.tab.name},null,8,[`session-name-prop`]))}};export{r as default};

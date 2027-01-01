@@ -1,13 +1,17 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 try:
-    import _mssql
     import pymssql
+
+    try:
+        import _mssql
+    except ImportError:
+        from pymssql import _mssql  # Note: moved in pymssql >= 2.2
 except:
     pass
 
@@ -22,16 +26,16 @@ from plugins.generic.connector import Connector as GenericConnector
 
 class Connector(GenericConnector):
     """
-    Homepage: http://www.pymssql.org/en/stable/
-    User guide: http://www.pymssql.org/en/stable/pymssql_examples.html
-    API: http://www.pymssql.org/en/stable/ref/pymssql.html
+    Homepage: https://pymssql.readthedocs.io/en/stable/
+    User guide: https://pymssql.readthedocs.io/en/stable/pymssql_examples.html
+    API: https://pymssql.readthedocs.io/en/stable/ref/pymssql.html
     Debian package: python-pymssql
     License: LGPL
 
-    Possible connectors: http://wiki.python.org/moin/SQL%20Server
+    Possible connectors: https://wiki.python.org/moin/SQL%20Server
 
     Important note: pymssql library on your system MUST be version 1.0.2
-    to work, get it from http://sourceforge.net/projects/pymssql/files/pymssql/1.0.2/
+    to work, get it from https://sourceforge.net/projects/pymssql/files/pymssql/1.0.2/
     """
 
     def connect(self):
@@ -69,7 +73,7 @@ class Connector(GenericConnector):
                 except pymssql.OperationalError:
                     pass
             retVal = True
-        except (pymssql.OperationalError, pymssql.ProgrammingError) as ex:
+        except (pymssql.OperationalError, pymssql.ProgrammingError, pymssql.DataError, pymssql.IntegrityError) as ex:
             logger.log(logging.WARN if conf.dbmsHandler else logging.DEBUG, "(remote) '%s'" % getSafeExString(ex).replace("\n", " "))
         except pymssql.InternalError as ex:
             raise SqlmapConnectionException(getSafeExString(ex))

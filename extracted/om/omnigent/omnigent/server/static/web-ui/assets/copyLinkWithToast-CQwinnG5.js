@@ -1,0 +1,1 @@
+import{ui as e}from"./sessionsApi-B-m9t5KN.js";import{r as t}from"./clipboard-CyDiT_N0.js";function n(n){t(n).then(()=>e.success(`Link copied`),()=>e.error(`Couldn’t copy the link`,{description:n}))}export{n as t};

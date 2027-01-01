@@ -1,3 +1,0 @@
-"""
-PyAML Magnet module
-"""

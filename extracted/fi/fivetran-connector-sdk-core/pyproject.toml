@@ -1,0 +1,33 @@
+[project]
+name = "fivetran-connector-sdk-core"
+dynamic = ["version"]
+authors = [
+  { name="Fivetran", email="developers@fivetran.com" },
+]
+description = "The core that runs a Fivetran Connector SDK connector on your machine and writes what it emits to DuckDB"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Fivetran Connector SDK Core License Agreement"}
+classifiers = [
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+  "duckdb==2.0.0",
+  "requests==2.34.2",
+]
+
+[project.urls]
+Homepage = "https://fivetran.com/docs/connectors/connector-sdk"
+
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+# `fivetran_connector_sdk_core` imports nothing from the Connector SDK: the SDK depends on it, never the other way round.
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "fivetran_connector_sdk_core.__version__"}

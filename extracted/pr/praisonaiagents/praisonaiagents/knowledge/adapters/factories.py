@@ -17,6 +17,7 @@ out of the core Knowledge class while preserving backward compatibility.
 import os
 from praisonaiagents._logging import get_logger
 from typing import Any, Dict, List, Optional
+from uuid import uuid4
 from ..protocols import KnowledgeStoreProtocol
 
 logger = get_logger(__name__)
@@ -143,6 +144,8 @@ class ChromaKnowledgeAdapter:
     
     This adapter replaces the hardcoded chromadb import in knowledge.py (lines 77-78).
     """
+
+    reranks = False  # search() ignores a configured reranker
     
     def __init__(self, chromadb, markitdown, **kwargs):
         """Initialize ChromaDB knowledge adapter."""
@@ -159,6 +162,8 @@ class ChromaKnowledgeAdapter:
         self._embedder = config.get("embedder") or {}
 
         collection_name = vector_config.get("collection_name", "praisonai_knowledge")
+        if len(collection_name) < 3:  # Chroma takes no shorter name
+            collection_name = f"{collection_name}_kb"
         persist_dir = vector_config.get("path") or _default_chroma_path()
         os.makedirs(persist_dir, exist_ok=True)
         
@@ -347,8 +352,7 @@ class ChromaKnowledgeAdapter:
             )
         
         # Generate ID and store
-        import time
-        doc_id = str(time.time_ns())
+        doc_id = uuid4().hex
         
         # Prepare metadata
         doc_metadata = metadata or {}
@@ -516,6 +520,8 @@ class SQLiteKnowledgeAdapter:
     
     This provides a core adapter that doesn't require heavy dependencies.
     """
+
+    reranks = False  # search() ignores a configured reranker
     
     def __init__(self, **kwargs):
         """Initialize SQLite knowledge adapter."""
@@ -645,7 +651,7 @@ class SQLiteKnowledgeAdapter:
         require_scope(user_id, agent_id, run_id, "add", backend="sqlite")
         
         content_str = str(content)
-        doc_id = str(time.time_ns())
+        doc_id = uuid4().hex
         metadata_json = json.dumps(metadata or {})
         
         try:

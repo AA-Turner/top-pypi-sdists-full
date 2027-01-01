@@ -10,7 +10,7 @@ from .....generated.sdk_models import (
     ExperimentInheritedOut,
     ExperimentReproduce,
     HeadlineMetricOut,
-    LineageEdgeOut,
+    LineageRelationOut,
     LinkedSessionsOut,
     OverviewOut,
     OverviewStatusOut,
@@ -606,13 +606,13 @@ class ExperimentsResource(Resource):
         """`Client.get_group` as a `RunGroupOut`."""
         return self._to_model(RunGroupOut, self._client.get_group(group_id))
 
-    def list_edges(
+    def list_relations(
         self, experiment_id: str, *, limit: int | None = None, project_id: str | None = None,
-    ) -> builtins.list[LineageEdgeOut]:
-        """`Client.experiment_edges` as `LineageEdgeOut`s."""
+    ) -> builtins.list[LineageRelationOut]:
+        """`Client.experiment_relations` as `LineageRelationOut`s."""
         return self._to_models(
-            LineageEdgeOut,
-            self._client.experiment_edges(experiment_id, limit=limit, project_id=project_id),
+            LineageRelationOut,
+            self._client.experiment_relations(experiment_id, limit=limit, project_id=project_id),
         )
 
     def get_metric(self, experiment_id: str, *, project_id: str | None = None) -> HeadlineMetricOut:

@@ -3,12 +3,11 @@
 
 """Sessions: `agent sessions …`.
 
-With nothing else, `agent sessions` is the picker of `agents`
-(`agent_runtimes.commands.agents.pick_or_start`): your sessions in two
-groups, **On this machine** and **On Datalayer**, one to choose and resume
-where it lives, export, delete, fork or start over
-(`agent_runtimes.agent.picker`), or a new session to start; without a
-terminal, or with `--json`, the same two groups printed.
+With nothing else, `agent sessions` is `agent sessions ls`. `agent --resume`
+alone is the picker (`pick_or_start`): your sessions in two groups, **On
+this machine** and **On Datalayer**, one to choose and resume where it
+lives, export, delete, fork or start over (`agent_runtimes.agent.picker`),
+or a new session to start; without a terminal, the same two groups printed.
 
 A session is addressed ``<AGENT_ULID>:<SESSION_ULID>``. One on this machine
 is in the files of its agent (`LocalPlace`), acted on here with no runtime;
@@ -42,7 +41,17 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 import typer
 from rich.console import Console
@@ -157,7 +166,12 @@ def runtime_place(server: str, agent_uid: str, token: str) -> Any:
         )
     where = "local" if "127.0.0.1" in base or "localhost" in base else "cloud"
     return RuntimePlace(
-        base=base, agent_uid=agent_uid, headers=_headers(token), where=where
+        base=base,
+        agent_uid=agent_uid,
+        headers=_headers(token),
+        where=where,
+        # Known for an agent shared with the caller, whom the runtime does not tell it.
+        deployment_uid=_SHARED_DEPLOYMENTS.get(base, ""),
     )
 
 
@@ -297,6 +311,18 @@ def deployed_not_running(token: str, agent_uid: str) -> str:
             f"`agent specs deploy {uid} --always-on` keeps it on a runtime of its "
             "own, within its spend limit; then open a session on it."
         )
+    return ""
+
+
+def deployed_slug(token: str, agent_uid: str) -> str:
+    """The slug of a deployed agent of yours that a runtime runs now, which its
+    address names; ``""`` for an agent that is not deployed, or not running
+    (`deployed_not_running` says why). One read.
+    """
+    for deployment in _deployments_of(token, agent_uid):
+        record = deployment.get("always_on_record") or {}
+        if deployment.get("state") == "live" and record.get("state") == "running":
+            return str(deployment.get("slug") or "")
     return ""
 
 
@@ -669,6 +695,82 @@ def _run(coro: Any) -> Any:
         return asyncio.run(coro)
     except Refused as refused:
         raise SessionsRefused(refused.reason) from None
+
+
+#: Whether a line to the approvals that could not be opened is said (a test says nothing of it).
+HOLDS_UNHEARD_SAID = True
+
+
+def hold_line(entry: Any) -> str:
+    """What `agent sessions join --say` says of a call that came to wait in the session, with what decides it."""
+    tool = entry.tool or "A call"
+    if entry.settles:
+        return f"{tool} waits on your approval: agent approvals approve {entry.uid}"
+    return f"{tool} waits on {entry.waits_on}: agent approvals show {entry.uid}"
+
+
+async def say_hearing_holds(
+    place: Any, text: str, session_uid: str, token: Optional[str]
+) -> Dict[str, Any]:
+    """Post one line (`Place.say`) and, on a cloud runtime, say each call
+    that comes to wait in the session while the turn runs.
+
+    The calls are heard on the person's live line to ai-agents, pushed (the
+    one `agent approvals watch` follows), opened beside the post and closed
+    with it: a turn that holds a call says so at once on standard error,
+    where the person otherwise reads nothing until the turn ends. A local
+    session has no such line. A line that cannot be opened is said once and
+    the post goes on.
+    """
+    from agent_runtimes.sessions.places import RuntimePlace
+
+    posted = asyncio.create_task(place.say(text, session_uid=session_uid))
+    if not isinstance(place, RuntimePlace):
+        return dict(await posted)
+    from agent_runtimes.commands import tool_approvals
+
+    said: set[str] = set()
+
+    def emit(event: str, what: Any, became: Any) -> None:
+        if event != "waiting" or what.uid in said:
+            return
+        if what.session not in (session_uid, place.address_of(session_uid)):
+            return
+        said.add(what.uid)
+        errors.print(hold_line(what), markup=False, highlight=False)
+        errors.file.flush()
+
+    stop = asyncio.Event()
+    feed = None
+    heard: Optional["asyncio.Task[None]"] = None
+    try:
+        client, feed = holds_line(token)
+        heard = asyncio.create_task(tool_approvals.watch(client, feed, emit, stop=stop))
+    except tool_approvals.ApprovalsError as unheard:
+        if HOLDS_UNHEARD_SAID:
+            errors.print(
+                f"Calls that come to wait are not said here ({unheard}): `agent approvals ls` lists them.",
+                markup=False,
+                highlight=False,
+            )
+    try:
+        return dict(await posted)
+    finally:
+        stop.set()
+        if heard is not None:
+            heard.cancel()
+            await asyncio.gather(heard, return_exceptions=True)
+        if feed is not None:
+            await feed.close()
+
+
+def holds_line(token: Optional[str]) -> Tuple[Any, Any]:
+    """The person's approvals at ai-agents and their live line to them, not yet opened."""
+    from agent_runtimes.commands import tool_approvals
+    from agent_runtimes.commands.approvals_feed import ApprovalsFeed
+
+    client = tool_approvals._client(token, None)
+    return client, ApprovalsFeed(client.base_url, client.token)
 
 
 def _cloud(coro: Any) -> Any:
@@ -1204,8 +1306,10 @@ def author_said(author: Any) -> str:
     name = str(author.get("name") or author.get("handle") or "")
     uid = str(author["uid"])
     who = f"{name} ({uid})" if name and name != uid else uid
+    from agent_runtimes.sessions.said import through_said
+
     emoji = str(author.get("emoji") or "").strip()
-    return f"{emoji} {who}" if emoji else who
+    return f"{emoji} {who}{through_said(author)}".strip()
 
 
 def follow_said(
@@ -1214,6 +1318,7 @@ def follow_said(
     session_uid: str,
     seen: Optional[Dict[str, Any]] = None,
     roster: Optional[Any] = None,
+    agent_uid: str = "",
 ) -> threading.Thread:
     """Print what the others in a session say, as they say it, until the
     command ends: a thread of its own reading the session's ui socket
@@ -1236,6 +1341,10 @@ def follow_said(
         Who is in the session, people and agents (`chat.welcome`): printed
         once, as the socket first says who is connected; an agent at work
         on a mention is said in a quiet line.
+    agent_uid : str, optional
+        The session's own agent: with it, what the members of its agent
+        team post in a session of the platform's is printed as it is posted
+        (`sessions.said.posts_of`).
 
     Returns
     -------
@@ -1248,6 +1357,7 @@ def follow_said(
     from agent_runtimes.sessions.said import (
         SaidRefused,
         listen,
+        posts_of,
         said_line,
         uid_of_token,
         working_line,
@@ -1258,7 +1368,13 @@ def follow_said(
 
     async def follow() -> None:
         headed = roster is None
-        async for body in listen(base, token, session_uid, channel="cli"):
+        async for body in listen(
+            base,
+            token,
+            session_uid,
+            channel="cli",
+            posts=posts_of(base, token, agent_uid, session_uid),
+        ):
             if roster is not None:
                 roster.heard(body)
             if WORKING_OP in body:
@@ -1301,10 +1417,14 @@ def follow_said(
 MENTION_QUIET_S = 20.0
 
 
-def hear_said(base: str, token: str, session_uid: str) -> Tuple[Any, threading.Event]:
+def hear_said(
+    base: str, token: str, session_uid: str, agent_uid: str = ""
+) -> Tuple[Any, threading.Event]:
     """Read a session's ui socket in a thread of its own (`sessions.said.listen`),
     each body put on a queue as it comes; a refusal of the socket is put on
-    it too (`SaidRefused`), and ends the reading.
+    it too (`SaidRefused`), and ends the reading. With the session's own
+    agent (``agent_uid``), what the members of its agent team post in a
+    session of the platform's comes on the same queue (`sessions.said.posts_of`).
 
     Returns
     -------
@@ -1314,7 +1434,7 @@ def hear_said(base: str, token: str, session_uid: str) -> Tuple[Any, threading.E
     """
     import queue
 
-    from agent_runtimes.sessions.said import SaidRefused, listen
+    from agent_runtimes.sessions.said import SaidRefused, listen, posts_of
 
     heard: Any = queue.Queue()
     ready = threading.Event()
@@ -1324,7 +1444,12 @@ def hear_said(base: str, token: str, session_uid: str) -> Tuple[Any, threading.E
 
     async def follow() -> None:
         async for body in listen(
-            base, token, session_uid, channel="cli", opened=opened
+            base,
+            token,
+            session_uid,
+            channel="cli",
+            opened=opened,
+            posts=posts_of(base, token, agent_uid, session_uid),
         ):
             ready.set()
             heard.put(body)
@@ -1455,23 +1580,48 @@ def await_mentions(
 #: why a name on no list was not run: the runtime tells it at once.
 UNLISTED_QUIET_S = 1.5
 
-#: Said before a --say is posted, of an ``@word`` on no list of who may be
-#: named: the session's own agent, an agent that is away, or nobody.
+#: Said once a --say is posted, of an ``@word`` on no list of who may be
+#: named that the session refused nothing of: the session's own agent, or nobody.
 NAMES_NO_OTHER = (
     "@{name} names no other agent you may message in this session now: "
-    "the message is sent as written."
+    "the message was sent as written."
 )
 
 
 def unlisted_names(text: str, agents: Sequence[Mapping[str, Any]]) -> List[str]:
     """The names a text says with an ``@`` that are on no list of who may be
     mentioned: an attached agent that is away is one, and its poster is told
-    at once, on the session's socket, that it was not run.
+    at once, on the session's socket, that it was not run. The session's
+    own agent is none: named, it answers the message as it does any
+    (``agents.own``, `chat.mentions.Mentionables`).
     """
     from agent_teams.mentions.names import mention_key, named_in
 
     listed = {mention_key(str(agent.get("mention") or "")) for agent in agents}
+    listed |= set(getattr(agents, "own", ()))
     return [name for name in named_in(text) if name not in listed]
+
+
+#: Said of a ``--say`` that names a native agent invited that has not
+#: joined: nothing is posted, and why no message reaches it is the server's.
+INVITED_NOT_SENT = "@{name} was invited and has not joined: {why} Nothing was posted."
+INVITED_NO_REASON = "no message reaches it yet."
+
+
+def invited_names(text: str, agents: Sequence[Mapping[str, Any]]) -> List[str]:
+    """Why a text is not posted: one sentence per name it says with an ``@``
+    that is a native agent invited and not joined (``agents.invited``,
+    `chat.mentions.Mentionables`), with the server's reason. Empty when it
+    names none: read from what was already read, nothing asked.
+    """
+    from agent_teams.mentions.names import named_in
+
+    invited: Mapping[str, str] = getattr(agents, "invited", None) or {}
+    return [
+        INVITED_NOT_SENT.format(name=name, why=invited[name] or INVITED_NO_REASON)
+        for name in named_in(text)
+        if name in invited
+    ]
 
 
 def told_refusals(heard: Any, me: str, *, quiet_s: float = UNLISTED_QUIET_S) -> int:
@@ -1839,6 +1989,40 @@ def _go_on(state: str, address: str) -> str:
     return go_on_command(state, address)
 
 
+def paused_said(refused: SessionsRefused, address: str, token: str) -> SessionsRefused:
+    """What to say of a session its runtime does not hold: when Datalayer
+    lists it paused (its agent's runtime was stopped and started again, and
+    holds it no more), that it is paused and what resumes it; the refusal
+    itself otherwise. One read, made only once the runtime refused.
+    """
+    if "is kept here" not in str(refused) or not token:
+        return refused
+    try:
+        rows = sessions_named(token, address)
+    except SessionsRefused:
+        return refused
+    if any(row.state == "paused" for row in rows):
+        return SessionsRefused(
+            f"Session {address} is paused: `agent sessions resume {address}` "
+            "holds it again on its agent's runtime, then join it."
+        )
+    return refused
+
+
+def _next_command(session: Mapping[str, Any]) -> str:
+    """What goes on with a session just opened or imported: on Datalayer, a
+    person posts in it as themselves (`agent sessions join`), which is how a
+    deployed agent's session is gone on with (`agent --connect <address>
+    --prompt` goes on with a session `agent` started itself only); on this
+    machine, `agent --connect` or `agent --resume` (`_go_on`).
+    """
+    address = str(session.get("address") or "")
+    state = str(session.get("state") or "open")
+    if str(session.get("locality") or "") == "cloud" and state == "open":
+        return f'agent sessions join {address} --say "…" (alone, in a terminal, it asks for each message)'
+    return _go_on(state, address)
+
+
 def resume_command(row: Any) -> List[str]:
     """What goes on with a session where it lives: ``--connect`` for an open
     one, ``--resume`` for a paused one, read from the row (`go_on_flag`).
@@ -1861,7 +2045,7 @@ def start_over_command(row: Any) -> List[str]:
 
 
 def agent_program() -> str:
-    """The `agent` program: beside the one running (`agents`, `agent`,
+    """The `agent` program: beside the one running (`agent`, `a`,
     `agent-runtimes` are installed together), else the one on the PATH.
     """
     import shutil
@@ -1900,18 +2084,127 @@ def export_to_file(row: Any, token: str, folder: Optional[Path] = None) -> str:
     return f"Exported {row.session_address}: {len(exported.get('messages') or [])} messages → {out}."
 
 
-def delete_session(address: str, token: str, export_to: Optional[Path] = None) -> str:
-    """A session deleted for good where it is kept; its conversation written
-    to ``export_to`` first when a file is named.
+def delete_session(
+    address: str,
+    token: str,
+    export_to: Optional[Path] = None,
+    server: Optional[str] = None,
+) -> str:
+    """A session deleted for good where it is kept: at the runtime named with
+    ``--server``, in this machine's files, else on Datalayer, whether or not a
+    runtime holds it there (`cloud_sessions.delete_session`, one request).
+    With a file named, its conversation is written there first: one that
+    cannot be read, or written, deletes nothing.
+
+    Raises
+    ------
+    SessionsRefused
+        For an address that is none, no such session of yours, a conversation
+        to export that is kept nowhere, or a refusal in its sentence.
     """
-    exported = _run(
-        place_of_address(address, token=token).delete(address.rpartition(":")[2])
+    from agent_runtimes.agent import cloud_sessions
+    from agent_runtimes.sessions.addresses import NotAnAddress, parse_address
+    from agent_runtimes.sessions.agents import local_agent_uids
+
+    try:
+        parsed = parse_address(address)
+    except NotAnAddress as wrong:
+        raise SessionsRefused(str(wrong)) from None
+    at_a_place = _on_a_runtime(server) or parsed.agent_uid in set(
+        local_agent_uids().values()
     )
+    if at_a_place or not token:
+        # Signed out, an address of no agent of this machine is refused here.
+        place = place_of_address(address, server=server, token=token)
+        exported = _run(place.export(parsed.session_uid)) if export_to else {}
+    else:
+        place = None
+        exported = _cloud_conversation(str(parsed), token) if export_to else {}
     said = f"Deleted {address}: nothing of it is kept."
     if export_to is not None:
-        export_to.write_text(json.dumps(exported, indent=1), encoding="utf-8")
+        try:
+            export_to.write_text(json.dumps(exported, indent=1), encoding="utf-8")
+        except OSError as unwritten:
+            raise SessionsRefused(
+                f"Session {address} was not deleted: its conversation could not be written to {export_to} ({unwritten})."
+            ) from None
         said += f" Its conversation ({len(exported.get('messages') or [])} messages) is in {export_to}."
+    if place is not None:
+        _run(place.delete(parsed.session_uid))
+    else:
+        _cloud(cloud_sessions.delete_session(token, str(parsed)))
     return said
+
+
+def _cloud_conversation(address: str, token: str) -> Dict[str, Any]:
+    """The conversation of a session of yours on Datalayer: from the runtime
+    that holds it, else as the platform keeps it.
+
+    Raises
+    ------
+    SessionsRefused
+        When neither has one.
+    """
+    from agent_runtimes.agent.cloud_sessions import kept_conversation
+
+    try:
+        place = place_of_address(address, token=token, cloud=True)
+        return dict(_run(place.export(address.rpartition(":")[2])))
+    except SessionNotLive:
+        why = ""
+    except SessionsRefused as refused:
+        why = f" ({refused})"
+    kept = _cloud(kept_conversation(token, address))
+    # The agent's owner reads another person's conversation, and deletes none.
+    if kept is None or kept.get("joinable"):
+        raise SessionsRefused(
+            f"Session {address} was not deleted: no conversation of yours is kept there to export{why}. "
+            "Without `--export`, `agent sessions rm` deletes the session."
+        )
+    return {key: value for key, value in kept.items() if key != "success"}
+
+
+async def _held_at(
+    place: Any, session_uid: str, server: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """A session as ``place`` answers it, or ``None`` when that is the runtime
+    Datalayer says runs it (none was named) and it does not hold it (404).
+    """
+    from agent_runtimes.sessions.refused import SessionsRefused as Refused
+
+    try:
+        return dict(await place.get(session_uid))
+    except Refused as refused:
+        if (
+            refused.status == 404
+            and place.where == "cloud"
+            and not _on_a_runtime(server)
+        ):
+            return None
+        raise
+
+
+def _listed_not_held(address: str, token: str) -> Dict[str, Any]:
+    """A session Datalayer lists and its agent's runtime does not hold (it was
+    started again since), as the Operator keeps it: one read.
+
+    Raises
+    ------
+    SessionsRefused
+        When the Operator has none of yours by that address.
+    """
+    _, found = _runtime_of_cloud_session(token, address.rpartition(":")[2])
+    if str(found.get("address") or "").upper() != address.upper():
+        raise SessionNotLive(f"No session {address} is kept here.")
+    return {
+        **found,
+        "opened_at": found.get("started_at"),
+        "why": "its agent's runtime was started again since and does not hold it",
+        # With no turn there is nothing to give back.
+        **(
+            {"resume": f"agent sessions resume {address}"} if found.get("turns") else {}
+        ),
+    }
 
 
 #: The answers `delete_across` takes for each session.
@@ -2052,6 +2345,40 @@ def run_picker(
             said = str(refused)
 
 
+def pick_or_start(
+    as_json: bool = False,
+    everything: bool = False,
+    run: Optional[Callable[[List[str]], Any]] = None,
+) -> None:
+    """The picker of `agent --resume` alone: a session to join, or a new one to start.
+
+    In a terminal, the launch rows come first (`start_choices`): on
+    Datalayer with the default agentspec, highlighted, then on this machine;
+    signed out, this machine's only. What is chosen goes on as `agent`
+    (``run``, by default this process becoming it): ``--connect <address>``
+    for an open session, ``--resume <address>`` for a paused one, nothing
+    for a new one on Datalayer, ``--local`` for one here. With no session
+    listed, the highlighted launch row starts at once.
+    Without a terminal, or ``as_json``, the sessions are printed, nothing
+    started.
+    """
+    from agent_runtimes.agent.launch import LOCAL, interactive, start_choices
+
+    go_on = run or _run_loop
+    if as_json or not interactive():
+        run_picker(as_json, everything)
+        return
+    launch, highlighted = start_choices(cloud_offered=bool(_token()))
+    chosen = run_picker(as_json, everything, launch=launch, highlighted=highlighted)
+    if chosen is None:
+        return
+    picked, session = chosen
+    if session is not None:
+        go_on(resume_command(session))
+        return
+    go_on(["--local"] if picked == LOCAL else [])
+
+
 @app.callback()
 def sessions(
     ctx: typer.Context,
@@ -2061,7 +2388,7 @@ def sessions(
 ) -> None:
     """Your sessions. With nothing else: `agent sessions ls` (the user, 5 December 2026).
 
-    The picker is `agent --resume` alone, or `agents`. The verbs below act
+    The picker is `agent --resume` alone. The verbs below act
     on a session by its address.
     """
     if ctx.invoked_subcommand is None:
@@ -2212,6 +2539,17 @@ def ls(
         )
         return
     print_sessions_table(listed)
+    if any("local" in str(row.get("locality") or "") for row in listed):
+        # Kept in this machine's files under no account: said, so that nobody
+        # signed in here takes them for sessions of their account.
+        console.print(LOCAL_ARE_THE_MACHINES, markup=False, highlight=False)
+
+
+#: Said under a listing that holds sessions of this machine.
+LOCAL_ARE_THE_MACHINES = (
+    "The local ones are this machine's, whoever is signed in: they are kept in its "
+    "files, under no account. --cloud lists your account's alone."
+)
 
 
 @app.command(name="info")
@@ -2293,7 +2631,8 @@ def show(
             session = (
                 session_of_kept(kept)
                 if kept is not None
-                else _run(place.get(address.rpartition(":")[2]))
+                else _run(_held_at(place, address.rpartition(":")[2], server))
+                or _listed_not_held(address, token)
             )
     except SessionsRefused as refused:
         _exit(refused)
@@ -2369,7 +2708,7 @@ def new(
         return
     console.print(
         f"Opened {opened.get('address')} ({opened.get('locality')}, {opened['mode']} mode). "
-        f"Go on with it: {_go_on(str(opened.get('state') or 'open'), str(opened.get('address')))}",
+        f"Go on with it: {_next_command(opened)}",
         markup=False,
     )
 
@@ -2427,10 +2766,90 @@ def _cloud_runtime_of(agent: str) -> str:
     deployed = deployed_not_running(token, uid)
     if deployed:
         raise SessionsRefused(deployed)
+    # Not yours: one shared with you is reached where its owner runs it.
+    shared, _ = shared_agent_base(token, uid)
+    if shared:
+        return shared
     raise SessionsRefused(
-        f"Agent {uid} is neither on this machine nor run by a running runtime of yours: "
-        "`agent runtimes ls` lists them, `agent runtimes resume <uid> --wait` runs a paused one."
+        f"Agent {uid} is neither on this machine, nor run by a running runtime of yours, "
+        "nor shared with you: `agent ls` lists your agents and those shared with you, "
+        "`agent runtimes resume <uid> --wait` runs a paused one of yours."
     )
+
+
+#: The deployment served at each runtime address learned for an agent shared
+#: with the caller (`shared_agent_base`): what a session opened there names.
+_SHARED_DEPLOYMENTS: Dict[str, str] = {}
+
+
+def shared_agent_base(token: str, agent_uid: str) -> Tuple[str, str]:
+    """Where an agent shared with you is reached for a session of yours: the
+    runtime its owner runs it on, as ai-agents names it to whoever may talk
+    to it now (the *Shared with you* list for its address, then ``GET
+    …/deployments/at/{slug}``, what the agent's page asks), and its slug;
+    both ``""`` when no agent of that ULID is shared with you. Two reads, made only once the
+    agent was found neither on this machine nor among your runtimes.
+
+    Raises
+    ------
+    SessionsRefused
+        It is shared with you and cannot be talked to now (paused, not
+        running, its limit spent), in ai-agents' sentence.
+    """
+    import httpx
+
+    from agent_runtimes.agent.cloud_sessions import (
+        _TRANSPORT,
+        CloudSessionsRefused,
+        _ai_agents_url,
+    )
+
+    wanted = agent_uid.upper()
+    try:
+        at = f"{_ai_agents_url()}/api/ai-agents/v1/agents/deployments"
+        with httpx.Client(
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20.0,
+            transport=_TRANSPORT,
+        ) as http:
+            listed = http.get(f"{at}/shared")
+            shared = (
+                (listed.json() or {}).get("shared") or []
+                if listed.status_code < 300
+                else []
+            )
+            found = next(
+                (
+                    one
+                    for one in shared
+                    if isinstance(one, dict)
+                    and str(one.get("agent_uid") or "").upper() == wanted
+                    and one.get("slug")
+                ),
+                None,
+            )
+            if found is None:
+                return "", ""
+            answered = http.get(f"{at}/at/{found['slug']}")
+    except (CloudSessionsRefused, httpx.HTTPError) as unread:
+        raise SessionsRefused(
+            f"The agents shared with you could not be read ({str(unread) or type(unread).__name__})."
+        ) from None
+    try:
+        body = answered.json() if answered.content else {}
+    except ValueError:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    name = str(found.get("agentspec_name") or wanted)
+    opens = body.get("session") or {}
+    url = str((body.get("runtime") or {}).get("url") or "").rstrip("/")
+    if answered.status_code >= 300 or not opens.get("opens") or not url:
+        raise SessionsRefused(
+            str(body.get("detail") or opens.get("reason") or "")
+            or f"{name} is shared with you and is not running now: its owner starts it."
+        )
+    _SHARED_DEPLOYMENTS[url] = str(found.get("uid") or "")
+    return url, str(found["slug"])
 
 
 @app.command(name="rename")
@@ -2462,8 +2881,10 @@ def rename(
     except SessionsRefused as refused:
         _exit(refused)
         return
+    from agent_runtimes.agent.paused import NO_NAME
+
     console.print(
-        f"Renamed {renamed.get('address')}: {renamed.get('name') or '(unnamed)'}",
+        f"Renamed {renamed.get('address')}: {renamed.get('name') or NO_NAME}",
         markup=False,
     )
 
@@ -2621,8 +3042,9 @@ def rm(
     ),
     server: Optional[str] = _server_option(),
 ) -> None:
-    """Remove a session for good, where it is kept.
+    """Remove a session for good, where it is kept: on this machine, or on Datalayer.
 
+    A session on Datalayer is removed whether or not a runtime holds it; none is started.
     Nothing of it stays: `--export <file>` keeps its conversation in a file first.
     """
     _quiet()
@@ -2642,19 +3064,9 @@ def rm(
         ):
             console.print("Not deleted.")
             return
-        if server:
-            exported = _run(
-                place_of_address(address, server=server, token=_token()).delete(
-                    address.rpartition(":")[2]
-                )
-            )
-            said = f"Deleted {address}: nothing of it is kept."
-            if export_to is not None:
-                export_to.write_text(json.dumps(exported, indent=1), encoding="utf-8")
-                said += f" Its conversation is in {export_to}."
-            console.print(said, markup=False)
-            return
-        console.print(delete_session(address, _token(), export_to), markup=False)
+        console.print(
+            delete_session(address, _token(), export_to, server), markup=False
+        )
     except SessionsRefused as refused:
         _exit(refused)
 
@@ -3025,7 +3437,7 @@ def join(
         )
         thread = thread_of(address, place, kept)
     except SessionsRefused as refused:
-        _exit(refused)
+        _exit(paused_said(refused, address, token))
         return
     print_thread(thread)
     if kept is not None or not isinstance(place, RuntimePlace):
@@ -3076,22 +3488,22 @@ def join(
         read = _mentionable_read(mentionable)
         listed = read is not None
         agents = read or []
+        # A native agent invited that has not joined: refused here, with the
+        # server's reason, before anything is posted.
+        not_joined = [line for text in say for line in invited_names(text, agents)]
+        if not_joined:
+            _exit(SessionsRefused("\n".join(not_joined)))
         named = [mentions_of(text, agents, own=own) for text in say]
         unlisted = [unlisted_names(text, agents) for text in say]
     heard = None
     if any(named) or any(unlisted):
-        heard, ready = hear_said(place.base, token, session_uid)
+        heard, ready = hear_said(place.base, token, session_uid, own)
         ready.wait(5)
 
     def post(text: str, mentioned: Sequence[Any] = (), away: Sequence[str] = ()) -> int:
         # How many times the poster was told an agent they named was not run.
         refused = 0
-        for name in away if listed else ():
-            if name != own.lower():
-                errors.print(
-                    NAMES_NO_OTHER.format(name=name), markup=False, highlight=False
-                )
-        answered = _run(place.say(text, session_uid=session_uid))
+        answered = _run(say_hearing_holds(place, text, session_uid, token))
         if answered["status"] == "failed":
             raise SessionsRefused(
                 f"The turn failed: {answered['failure_cause'] or 'unsaid'}."
@@ -3110,6 +3522,15 @@ def join(
             from agent_runtimes.sessions.said import uid_of_token
 
             refused = told_refusals(heard, uid_of_token(token))
+        if not refused:
+            # A name on no list that the session said nothing of: one line.
+            # One it refused was said why above, in the session's own
+            # sentence, and is not said a second time in other words.
+            for name in away if listed else ():
+                if name != own.lower():
+                    errors.print(
+                        NAMES_NO_OTHER.format(name=name), markup=False, highlight=False
+                    )
         if answered.get("goes_without"):
             # The turn's stream said it: the runtime left them out of this turn.
             from agent_runtimes.commands.ask import _without
@@ -3150,7 +3571,14 @@ def join(
             roster.mentionable = agents
             ask = mention_prompt(MentionCompleter(agents))
             # What the others say, printed as they say it.
-            follow_said(place.base, token, address.rpartition(":")[2], seen, roster)
+            follow_said(
+                place.base,
+                token,
+                address.rpartition(":")[2],
+                seen,
+                roster,
+                address.partition(":")[0],
+            )
         while ask is not None:
             text = ask("you: ")
             if not text.strip():
@@ -3203,7 +3631,8 @@ def _mentionable_read(future: Any) -> Optional[List["Mentionable"]]:
     if future is None:
         return None
     try:
-        return list(future.result())
+        read: List["Mentionable"] = future.result()
+        return read
     except MentionsRefused as refused:
         errors.print(str(refused), markup=False, highlight=False)
         return None
@@ -3462,7 +3891,9 @@ def import_(
 ) -> None:
     """Import a session's conversation onto an agent, under its own session uid.
 
-    Into this machine's files, or onto the runtime ``--server`` names.
+    Into this machine's files, onto the runtime ``--server`` names, or,
+    signed in, onto the running runtime that runs the agent of that ULID on
+    Datalayer.
     """
     _quiet()
     if not file.is_file():
@@ -3482,6 +3913,9 @@ def import_(
         return
     session_uid = str(exported["session_uid"])
     try:
+        if not _on_a_runtime(server):
+            # An agent's ULID that is not this machine's: the runtime that runs it on Datalayer.
+            server = _cloud_runtime_of(agent) or None
         if _on_a_runtime(server):
             place = runtime_place(
                 server or "", runtime_agent_uid(server, agent, _token()), _token()
@@ -3495,7 +3929,7 @@ def import_(
     console.print(
         f"Imported as {imported.get('address')} ({imported.get('turns')} turn{'s' if imported.get('turns') != 1 else ''}, "
         f"{imported.get('locality')}). "
-        f"Go on with it: {_go_on(str(imported.get('state') or 'open'), str(imported.get('address')))}",
+        f"Go on with it: {_next_command(imported)}",
         markup=False,
     )
 

@@ -269,6 +269,8 @@ def _announce_patience(status: int | None) -> None:
 def wait_out_retry_after(exc: BaseException, *, minimum: float = 0.0) -> bool:
     """Wait the ``Retry-After`` a failure carried, at least ``minimum``, before the caller re-sends;
     False, without waiting, when it does not fit the transport's own rule (`_retry_pause`)."""
+    if errors.get_retired_line(exc):
+        return False  # this computer's own switch: every try gets the same answer
     asked = getattr(exc, "retry_after", None)
     wait = max(float(minimum), float(asked or 0.0))
     deadline = _request_deadline.get()

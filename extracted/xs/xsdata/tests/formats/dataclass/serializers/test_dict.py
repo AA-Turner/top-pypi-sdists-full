@@ -1,9 +1,10 @@
-from enum import StrEnum
+from datetime import date
+from enum import Enum, StrEnum
 from unittest.case import TestCase
 
-from tests.fixtures.books import BookForm, Books
-from tests.fixtures.datatypes import Telephone
-from tests.fixtures.wrapper import Wrapper
+from tests import make
+from tests.fixtures.python.datatypes import Telephone
+from tests.fixtures.xsd.books import BookForm, Books
 from xsdata.formats.dataclass.models.generics import AnyElement, DerivedElement
 from xsdata.formats.dataclass.serializers import DictEncoder, DictFactory
 from xsdata.models.datatype import XmlDate
@@ -66,6 +67,7 @@ class DictEncoderTests(TestCase):
     def test_encode(self) -> None:
         actual = self.encoder.encode(self.books)
         self.assertEqual(self.expected, actual)
+        self.assertIsNone(self.encoder.encode(None))
 
     def test_encode_list_of_objects(self) -> None:
         actual = self.encoder.encode(self.books.book)
@@ -85,13 +87,32 @@ class DictEncoderTests(TestCase):
         self.assertIs(str, type(actual))
         self.assertEqual("red", actual)
 
+    def test_encode_with_str_subclass(self) -> None:
+        code = type("Code", (str,), {})("a")
+        var = XmlVarFactory.create(types=(str,))
+
+        self.assertIs(code, self.encoder.encode(code, var))
+
     def test_convert_namedtuple(self) -> None:
         var = XmlVarFactory.create(types=(Telephone,))
         actual = self.encoder.encode(Telephone(30, 234, 56783), var)
         self.assertEqual("30-234-56783", actual)
 
     def test_convert_wrapper(self) -> None:
-        obj = Wrapper(alpha="value")
+        Charlie = make.model(
+            "Charlie", value=str, lang=make.attribute(object | None, default=None)
+        )
+        Wrapper = make.model(
+            "Wrapper",
+            alphas=make.element(str, wrapper="alphas", name="alpha"),
+            bravos=make.element(
+                list[int], default_factory=list, wrapper="bravos", name="bravo"
+            ),
+            charlies=make.element(
+                list[Charlie], default_factory=list, wrapper="charlies", name="charlie"
+            ),
+        )
+        obj = Wrapper(alphas="value")
         value = self.encoder.encode(obj)
         expected = {
             "alphas": {"alpha": "value"},
@@ -100,6 +121,32 @@ class DictEncoderTests(TestCase):
         }
 
         self.assertEqual(expected, value)
+
+    def test_encode_compound_field_with_format(self) -> None:
+        class Magic(Enum):
+            PNG = b"\x89P"
+
+        choices = [
+            {"name": "raw", "type": bytes, "format": "base64"},
+            {"name": "day", "type": date, "format": "%d/%m/%Y"},
+            {"name": "magic", "type": Magic, "format": "base16"},
+            {"name": "x", "type": int},
+        ]
+        compound = make.model(
+            "Compound", choice=make.elements(list[object], choices=choices)
+        )
+        obj = compound(
+            [b"a", date(2020, 1, 2), Magic.PNG, 1, DerivedElement("raw", b"a")]
+        )
+
+        expected = [
+            "YQ==",
+            "02/01/2020",
+            "8950",
+            1,
+            {"qname": "raw", "value": "YQ=="},
+        ]
+        self.assertEqual({"choice": expected}, self.encoder.encode(obj))
 
     def test_next_value(self) -> None:
         book = self.books.book[0]

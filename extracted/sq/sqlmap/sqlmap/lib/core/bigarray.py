@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -291,7 +291,7 @@ class BigArray(list):
                 if chunk in file_mapping:
                     self.chunks.append(file_mapping[chunk])
                 else:
-                    errMsg = "exception occurred while restoring BigArray chunk "
+                    errMsg = "exception occurred while restoring data "
                     errMsg += "from file '%s'" % chunk
                     raise SqlmapSystemException(errMsg)
             else:

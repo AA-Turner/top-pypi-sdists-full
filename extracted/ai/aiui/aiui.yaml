@@ -1,0 +1,564 @@
+# yaml-language-server: $schema=https://ui.praison.ai/aiui.schema.json
+schemaVersion: 1
+
+site:
+  title: "PraisonAIUI"
+  description: "A web UI for AI agents in Python: streaming chat, an artifacts canvas, selectable layouts, a dashboard and docs sites."
+  ui: "shadcn"
+  theme:
+    # The Paper look of the app's Chat + Canvas screen; light or dark follows the OS.
+    preset: "paper"
+    radius: "md"
+    mode: "system"
+
+seo:
+  siteUrl: "https://ui.praison.ai"
+  siteType: "content"
+  titleTemplate: "%s | %s"
+  ogImages: true
+  twitter:
+    handle: "@MervinPraison"
+  contentSignals:
+    search: true
+    aiInput: true
+    aiTrain: true
+  organization:
+    name: "PraisonAI"
+    url: "https://praison.ai"
+    description: "Open-source Python AI agent framework and web UI ecosystem for streaming chat, artifacts canvases, dashboards, and documentation sites."
+    logo: "/og/docs/index.png"
+    email: "contact@praison.com"
+    contactUrl: "https://github.com/MervinPraison/PraisonAIUI/issues"
+    address:
+      addressCountry: "GB"
+    sameAs:
+      - "https://github.com/MervinPraison/PraisonAIUI"
+      - "https://pypi.org/project/aiui/"
+      - "https://x.com/MervinPraison"
+      - "https://youtube.com/@MervinPraison"
+  robots:
+    index: true
+    follow: true
+
+# The sidebar is built from these groups, in this order
+# (content.docs.nav.mode: manual). A page is named by its route
+# ("features/layouts") or its file path without .md ("adr/0001-...").
+navigation:
+  tabs:
+    - tab: "Get Started"
+      groups:
+        - group: "Start Here"
+          icon: rocket
+          pages:
+            - index
+            - getting-started/installation
+            - getting-started/quickstart
+            - features/styles
+            - getting-started/cli
+        - group: "Step-by-Step: Agent UI"
+          icon: graduation-cap
+          pages:
+            - tutorials/01-first-chat
+            - tutorials/02-connect-ai
+            - tutorials/03-welcome-and-starters
+            - tutorials/04-steps-and-tools
+            - tutorials/05-rich-ui-and-pages
+            - tutorials/06-theme-auth-deploy
+        - group: "Step-by-Step: Dashboards, A2UI & Plugins"
+          icon: sparkles
+          pages:
+            - guides/server-pages
+            - guides/focused-app
+            - a2ui/quickstart
+            - features/plugins
+        - group: "Migrating to PraisonAIUI"
+          icon: arrow-right-left
+          pages:
+            - guides/from-streamlit
+            - guides/from-gradio
+            - guides/from-chat-apps
+        - group: "Step-by-Step: Docs UI"
+          icon: book-open
+          pages:
+            - docs-ui/overview
+            - features/writing-docs
+            - getting-started/github-pages
+    - tab: "Agent UI"
+      groups:
+        - group: "Core Concepts"
+          icon: message-square
+          pages:
+            - chat-ui/overview
+            - chat-ui/lifecycle
+            - chat-ui/messages-and-streaming
+            - chat-ui/starters-and-profiles
+            - features/steps
+            - features/sessions
+            - features/handler-context
+        - group: "Canvas & Rich Media"
+          icon: sparkles
+          pages:
+            - features/a2ui-canvas
+            - features/message-elements
+            - features/attachments
+            - features/image-preview-chat
+            - features/media-analysis
+        - group: "Agents, Tools & Voice"
+          icon: bot
+          pages:
+            - features/gateway-chat
+            - features/approvals
+            - features/hooks
+            - features/subagent-tree
+            - features/code-execution
+            - features/model-fallback
+            - features/mcp
+            - features/tts
+            - features/realtime-voice-input
+            - group: "Realtime Voice"
+              pages:
+                - features/realtime-voice/index
+                - features/realtime-voice/openai
+                - features/realtime-voice/gemini
+                - features/realtime-voice/xai
+                - features/realtime-voice/azure
+                - features/realtime-voice/elevenlabs
+                - features/realtime-voice/deepgram
+                - features/realtime-voice/groq
+                - features/realtime-voice/assemblyai
+                - features/realtime-voice/cartesia
+                - features/realtime-voice/custom-pipeline
+        - group: "Integrations"
+          icon: zap
+          pages:
+            - concepts/providers
+            - features/praisonai-package-integration
+            - features/standalone-vs-integrated
+            - features/backend-integration
+            - features/workflows-and-openai-api
+            - features/agui
+    - tab: "App & Dashboard"
+      groups:
+        - group: "App Shell & Pages"
+          icon: panels-top-left
+          pages:
+            - app-ui/overview
+            - features/react-shell
+            - guides/focused-app
+            - guides/server-pages
+            - features/notifications
+            - group: "Layouts"
+              pages:
+                - features/layouts
+                - features/layouts/chat-canvas
+                - features/layouts/workbench
+                - features/layouts/command
+                - features/layouts/guided
+                - features/layouts/mission
+                - features/layout-data
+        - group: "Built-in Dashboard"
+          icon: layout-dashboard
+          pages:
+            - features/dashboard
+            - features/agents-memory-skills
+            - features/schedules-and-jobs
+            - features/work-hub-and-kanban
+            - features/observability-and-guardrails
+            - features/training
+            - features/nodes
+            - features/agent-ui-host
+            - features/replay
+            - features/browser-automation
+            - features/channel-chat-bridge
+            - features/device-pairing
+            - features/knowledge-embeddings
+            - features/config-hot-reload
+            - features/pwa
+        - group: "Theming & Plugins"
+          icon: palette
+          pages:
+            - features/theming
+            - features/theme-system
+            - features/dark-mode
+            - features/css-architecture
+            - group: "Plugin SDK"
+              pages:
+                - features/plugins
+                - features/plugins/scaffolding-and-types
+                - features/plugins/browser-sdk
+                - features/plugins/shell-hosting-and-csp
+                - features/plugins/site-hosting-and-inventory
+                - features/plugins/testing
+            - features/marketplace
+            - features/how-to-add-a-feature
+        - group: "Deploy & Security"
+          icon: shield-check
+          pages:
+            - features/deployment
+            - features/connect
+            - health-endpoints
+    - tab: "UI Components"
+      groups:
+        - group: "Overview"
+          icon: component
+          pages:
+            - components/overview
+            - components/layout
+            - components/data-display
+            - components/inputs-and-forms
+            - components/feedback-and-notifications
+            - components/media-and-content
+        - group: "Layout & Navigation"
+          icon: panels-top-left
+          pages:
+            - components/card
+            - components/columns
+            - components/chat-panel
+            - components/tabs
+            - components/accordion
+            - components/stepper
+            - components/header-and-divider
+            - components/breadcrumb
+            - components/pagination
+            - components/links
+        - group: "Data Display"
+          icon: bar-chart-2
+          pages:
+            - components/metric
+            - components/table
+            - components/sheet
+            - components/whiteboard
+            - components/chart
+            - components/board
+            - components/timeline
+            - components/diff-viewer
+            - components/tree-view
+            - components/list-detail
+            - components/definition-list
+            - components/badge
+            - components/avatar
+            - components/gallery
+        - group: "Inputs & Forms"
+          icon: sliders-horizontal
+          pages:
+            - components/form
+            - components/filter-bar
+            - components/text-input
+            - components/rich-text-input
+            - components/number-input
+            - components/select-input
+            - components/multiselect-and-tags
+            - components/slider-input
+            - components/checkbox-and-switch
+            - components/radio-and-segmented
+            - components/date-and-time
+            - components/color-and-rating
+            - components/file-upload
+            - components/button-group
+        - group: "Feedback & Overlays"
+          icon: bell
+          pages:
+            - components/alert-and-callout
+            - components/progress-bar
+            - components/spinner-and-skeleton
+            - components/empty-state
+            - components/dialog
+            - components/popover-and-tooltip
+        - group: "Media & Content"
+          icon: image
+          pages:
+            - components/text-and-markdown
+            - components/doc-viewer
+            - components/code-and-json
+            - components/copy-field
+            - components/media-players
+            - components/preview-frame
+    - tab: "A2UI"
+      groups:
+        - group: "Start with A2UI"
+          icon: sparkles
+          pages:
+            - a2ui/overview
+            - a2ui/quickstart
+        - group: "Building Surfaces"
+          icon: layout-grid
+          pages:
+            - a2ui/components
+            - a2ui/data-binding-and-actions
+            - a2ui/settings-and-pages
+        - group: "Try Everything"
+          icon: play
+          pages:
+            - a2ui/response-examples
+            - a2ui/all-in-one-playground
+            - features/a2ui-canvas
+    - tab: "Docs UI"
+      groups:
+        - group: "Start Building Docs"
+          icon: book-open
+          pages:
+            - docs-ui/overview
+            - features/writing-docs
+            - features/content-sources
+            - features/navigation
+            - getting-started/github-pages
+        - group: "Layout & Customization"
+          icon: layers
+          pages:
+            - concepts/templates
+            - concepts/slots
+            - features/widget-zones
+            - features/hot-reload
+            - features/i18n
+        - group: "API Docs, SEO & Auth"
+          icon: globe
+          pages:
+            - features/openapi
+            - features/api-reference-python
+            - features/seo
+            - features/redirects
+            - features/ai-ready-docs
+            - features/analytics
+            - features/docs-auth
+            - features/content-security-policy
+    - tab: "Examples"
+      groups:
+        - group: "Python & Agent Apps"
+          icon: code
+          pages:
+            - examples/basic
+            - examples/app-and-components
+        - group: "YAML, Plugins & Docs Sites"
+          icon: file-code
+          pages:
+            - examples/yaml-and-plugins
+            - examples/advanced
+    - tab: "Reference"
+      groups:
+        - group: "API & CLI"
+          icon: terminal
+          pages:
+            - api/index
+            - api/cli
+            - api/python
+            - concepts/configuration
+            - api/components
+            - api/features-api
+            - features/api-reference
+            - api/sessions
+            - api/health
+            - api/testing
+        - group: "TypeScript"
+          icon: code
+          pages:
+            - typescript/index
+            - typescript/runtime
+            - typescript/nextjs
+            - typescript/components
+            - api/typescript
+        - group: "Protocols"
+          icon: bot
+          pages:
+            - features/protocols
+            - features/protocol-architecture
+            - features/protocol-versioning
+            - group: "Application Design Protocol"
+              pages:
+                - protocols/adp/README
+                - protocols/adp/spec
+                - protocols/adp/validation-rules
+                - protocols/adp/aiui-mapping
+                - protocols/adp/implementation-status
+                - protocols/application-design-protocol-report
+        - group: "Architecture & Internals"
+          icon: cpu
+          pages:
+            - concepts/architecture
+            - concepts/bootstrap
+            - testing
+        - group: "Project"
+          icon: info
+          pages:
+            - about
+            - contact
+            - privacy
+
+
+# Navbar actions
+navbar:
+  primary:
+    type: "button"
+    label: "Quick start"
+    href: "/docs/getting-started/quickstart"
+  links:
+    - label: "Changelog"
+      href: "https://github.com/MervinPraison/PraisonAIUI/blob/main/CHANGELOG.md"
+    - label: "GitHub"
+      href: "https://github.com/MervinPraison/PraisonAIUI"
+
+# Footer
+footer:
+  socials:
+    github: "https://github.com/MervinPraison/PraisonAIUI"
+    x: "https://x.com/MervinPraison"
+    youtube: "https://youtube.com/@MervinPraison"
+  links:
+    - header: "PraisonAIUI"
+      items:
+        - label: "About"
+          href: "/docs/about"
+        - label: "Contact"
+          href: "/docs/contact"
+        - label: "Privacy Policy"
+          href: "/docs/privacy"
+        - label: "GitHub"
+          href: "https://github.com/MervinPraison/PraisonAIUI"
+        - label: "PyPI"
+          href: "https://pypi.org/project/aiui/"
+        - label: "Changelog"
+          href: "https://github.com/MervinPraison/PraisonAIUI/blob/main/CHANGELOG.md"
+    - header: "PraisonAI"
+      items:
+        - label: "PraisonAI docs"
+          href: "https://docs.praison.ai"
+        - label: "PraisonAI on GitHub"
+          href: "https://github.com/MervinPraison/PraisonAI"
+    - header: "Community"
+      items:
+        - label: "Twitter"
+          href: "https://x.com/MervinPraison"
+        - label: "YouTube"
+          href: "https://youtube.com/@MervinPraison"
+
+# Search
+search:
+  enabled: true
+  provider: "fusejs"
+
+content:
+  docs:
+    dir: "./docs"
+    # The page footer: "Edit this page", the last commit's date and
+    # "Was this page helpful?" (a "No" opens an issue; nothing is stored).
+    editLink:
+      pattern: "https://github.com/MervinPraison/PraisonAIUI/edit/main/docs/:path"
+    lastUpdated: true
+    feedback:
+      issues: "https://github.com/MervinPraison/PraisonAIUI/issues/new"
+    include:
+      - "**/*.md"
+      - "**/*.mdx"
+    # Internal analysis and working notes stay in the repository, off the site.
+    exclude:
+      - "features/video-studio.md"
+      - "features/gap-analysis.md"
+      - "features/comparison-openclaw.md"
+      - "features/standardization-verification.md"
+      - "features/integration-analysis.md"
+      - "features/feature-inventory.md"
+      - "features/differentiation.md"
+      - "features/beautifului-integration.md"
+      - "frontend/*"
+      - "reports/*"
+      - "adr/*"
+    nav:
+      mode: manual
+
+redirects:
+  - source: /about
+    destination: /docs/about
+  - source: /contact
+    destination: /docs/contact
+  - source: /privacy
+    destination: /docs/privacy
+  - source: /docs/getting-started
+    destination: /docs/getting-started/quickstart
+  - source: /docs/examples
+    destination: /docs/examples/basic
+  - source: /docs/tutorials
+    destination: /docs/tutorials/first-chat
+  - source: /docs/components
+    destination: /docs/components/overview
+  - source: /docs/a2ui
+    destination: /docs/a2ui/overview
+  - source: /docs/guides
+    destination: /docs/guides/server-pages
+  - source: /docs/concepts
+    destination: /docs/concepts/architecture
+  - source: /docs/features
+    destination: /docs/docs-ui/overview
+  - source: /docs/adr
+    destination: /docs/concepts/architecture
+  - source: /docs/adr/react-app-shell-and-plugin-sdk
+    destination: /docs/concepts/architecture
+  - source: /docs/adr/replay-view-clean-room
+    destination: /docs/features/replay
+  - source: /docs/adr/selectable-layouts
+    destination: /docs/features/layouts
+  - source: /docs/adr/0001-replay-view-clean-room
+    destination: /docs/features/replay
+  - source: /docs/adr/0002-react-app-shell-and-plugin-sdk
+    destination: /docs/concepts/architecture
+  - source: /docs/adr/0003-selectable-layouts
+    destination: /docs/features/layouts
+  - source: /docs/adr/:slug*
+    destination: /docs/concepts/architecture
+  - source: /docs/frontend
+    destination: /docs/features/react-shell
+  - source: /docs/frontend/beautifului
+    destination: /docs/features/react-shell
+  - source: /docs/frontend/BEAUTIFULUI_UPSTREAM
+    destination: /docs/features/react-shell
+  - source: /docs/frontend/beautifului-adapter-architecture
+    destination: /docs/features/react-shell
+  - source: /docs/frontend/:slug*
+    destination: /docs/features/react-shell
+  - source: /docs/features/beautifului-integration
+    destination: /docs/features/react-shell
+  - source: /docs/features/comparison-openclaw
+    destination: /docs/docs-ui/overview
+  - source: /docs/features/differentiation
+    destination: /docs/docs-ui/overview
+  - source: /docs/features/integration-analysis
+    destination: /docs/features/backend-integration
+  - source: /docs/features/standardization-verification
+    destination: /docs/concepts/architecture
+  - source: /docs/features/video-studio
+    destination: /docs/features/media-analysis
+  - source: /docs/features/feature-inventory
+    destination: /docs/features/dashboard
+  - source: /docs/features/gap-analysis
+    destination: /docs/concepts/architecture
+  - source: /docs/reports
+    destination: /docs/concepts/architecture
+  - source: /docs/reports/ui-reset-2026-11
+    destination: /docs/concepts/architecture
+
+templates:
+  docs:
+    layout: "ThreeColumnLayout"
+    slots:
+      header: { ref: "header_main" }
+      left: { ref: "sidebar_docs" }
+      main: { type: "DocContent" }
+      footer: { ref: "footer_main" }
+
+components:
+  header_main:
+    type: "Header"
+    props:
+      logoText: "PraisonAIUI"
+
+  footer_main:
+    type: "Footer"
+    props:
+      text: "© 2026 PraisonAI"
+
+  sidebar_docs:
+    type: "DocsSidebar"
+    props:
+      source: "docs-nav"
+
+routes:
+  - match: "/docs/**"
+    template: "docs"

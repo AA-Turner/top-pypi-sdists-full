@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Callable
 import numpy as np
 
 import ada
+from ada.cad.lines_on_face import surface_map
 from ada.cadit.sat.utils import make_ints_if_possible
 from ada.cadit.sat.write import sat_entities as se
 from ada.cadit.sat.write.nearest_key import NearestKeyIndex, nearest_key_in
@@ -14,6 +15,7 @@ from ada.config import logger
 from ada.geom import curves as geo_cu
 from ada.geom import surfaces as geo_su
 from ada.geom.curve_box import edge_box_points
+from ada.geom.inner_edges import SurfaceMap, curve_of
 from ada.geom.trimmed_curve import TrimmedCurve
 
 if TYPE_CHECKING:
@@ -124,6 +126,10 @@ class TopologyWeld:
             self.entities.extend([sat_point, vertex])
         return vertex
 
+    def corners(self) -> list:
+        """Where the vertices built so far are."""
+        return [v.point.point for v in self._vertices.values()]
+
     def edge_key(self, p_lo, p_hi, curve_geom) -> tuple:
         ka, kb = _vkey(p_lo, self.nd), _vkey(p_hi, self.nd)
         return (min(ka, kb), max(ka, kb), _curve_key(curve_geom, self.nd))
@@ -144,7 +150,13 @@ class TopologyWeld:
                 continue
             ranges = (own.t0, own.t1, trimmed.t0, trimmed.t1)
             if edge_key == key and _same_numbers(ranges[:2], ranges[2:]):
-                return edge, (1.0, 0.0)
+                # the two halves of a circle may each run from 0 to pi, from their own start
+                if np.linalg.norm(own.points([0.5]) - trimmed.points([0.5])) <= _SAME_CURVE_TOL:
+                    return edge, (1.0, 0.0)
+                continue
+            if ranges[2:] == (None, None) and isinstance(trimmed.curve, geo_cu.Line):
+                # written without a range, which a straight edge has from 0 to its length
+                ranges = (*ranges[:2], 0.0, float(np.linalg.norm(trimmed.end - trimmed.start)))
             along, gap = trimmed.locate(own.points(_COMPARE_AT))
             if gap.max() > _SAME_CURVE_TOL or along.min() < 0.0 or along.max() > 1.0:
                 continue
@@ -600,7 +612,7 @@ def name_curved_beam_edges(sw: SatWriter, weld: TopologyWeld) -> None:
     frame it crosses, so its axis is a *chain* of curved edges (commonly two, at a
     mid-span vertex). Try the single shared edge first, then walk the curved
     adjacency for the whole chain. A beam whose arc is on no plate edge gets no
-    name and falls back to a straight chord in the gxml writer.
+    name here; :func:`~ada.cadit.sat.write.free_arcs.add_free_arcs` gives it an edge of its own.
     """
     from ada.api.beams import BeamCurved, BeamRevolve
 
@@ -761,9 +773,12 @@ def advanced_face_to_sat_entities(geom, face_name: str, sw: SatWriter, weld: Top
     if not geom.bounds:
         raise UnsupportedCurvedFace("no bounds")
     for fb in geom.bounds:
-        if not isinstance(fb.bound, geo_cu.EdgeLoop):
+        if not isinstance(fb.bound, (geo_cu.EdgeLoop, geo_cu.VertexLoop)):
             raise UnsupportedCurvedFace(f"{type(fb.bound).__name__} is not an EdgeLoop")
     outer = geom.bounds[0].bound.edge_list
+    points = [fb.bound.loop_vertex for fb in geom.bounds if isinstance(fb.bound, geo_cu.VertexLoop)]
+    if points:
+        geom = replace(geom, bounds=[fb for fb in geom.bounds if isinstance(fb.bound, geo_cu.EdgeLoop)])
     if len(outer) < 2 and not _is_closed_curve_loop(outer):
         raise UnsupportedCurvedFace(f"{len(outer)} edges in the loop")
 
@@ -779,18 +794,42 @@ def advanced_face_to_sat_entities(geom, face_name: str, sw: SatWriter, weld: Top
     name.entity = face
     entities += [face, name]
 
+    normal_at = None
+    if isinstance(geom.face_surface, (geo_su.Plane, geo_su.CylindricalSurface)):
+        normal_at = SurfaceMap(geom.face_surface, geom.same_sense).normal
+    elif any(_runs_an_edge_twice(fb.bound.edge_list) for fb in geom.bounds):
+        normal_at = surface_map(geom.face_surface, geom.same_sense).normal
+
     previous: se.Loop | None = None
     for fb in geom.bounds:
         loop = se.Loop(id_gen.next_id(), None, [0.0] * 6, face=face)
         entities.append(loop)
-        entities += _author_loop(loop, fb.bound.edge_list, face_name, surface, sw, weld)
+        entities += _author_loop(loop, fb.bound.edge_list, face_name, surface, sw, weld, normal_at)
         if previous is None:
             face.loop = loop
         else:
             previous.next_loop = loop
         previous = loop
+    for p in points:
+        previous.next_loop, *others = _point_loop(p, face, sw, weld)
+        previous = previous.next_loop
+        entities += [previous, *others]
 
     return sorted(entities, key=lambda x: x.id)
+
+
+def _point_loop(p, face: se.Face, sw: SatWriter, weld: TopologyWeld) -> list[se.SATEntity]:
+    """A loop of a vertex alone, on an edge without a curve: how GeniE has a face hold the point a beam
+    meets it at."""
+    ids = sw.id_generator
+    vertex, at = weld.vertex_at(p), [float(c) for c in p]
+    loop = se.Loop(ids.next_id(), None, make_ints_if_possible([*at, *at]), face=face)
+    edge = se.Edge(ids.next_id(), vertex, vertex, None, None, ada.Point(*p), ada.Point(*p), t_start=1.0, t_end=0.0)
+    coedge = se.CoEdge(ids.next_id(), None, None, edge, loop, "forward")
+    coedge.next_coedge = coedge.prev_coedge = loop.coedge = edge.coedge = coedge
+    if vertex.edge is None:
+        vertex.edge = edge
+    return [loop, edge, coedge]
 
 
 def _is_closed_curve_loop(edge_list) -> bool:
@@ -809,9 +848,12 @@ def _is_closed_curve_loop(edge_list) -> bool:
 
 
 def _author_loop(
-    loop: se.Loop, edge_list, face_name: str, surface, sw: SatWriter, weld: TopologyWeld
+    loop: se.Loop, edge_list, face_name: str, surface, sw: SatWriter, weld: TopologyWeld, normal_at=None
 ) -> list[se.SATEntity]:
-    """The coedges of one loop of a face, with whatever edges, curves and pcurves it adds."""
+    """The coedges of one loop of a face, with whatever edges, curves and pcurves it adds.
+
+    `normal_at` gives the face's normal at a point, on a surface that has it at hand.
+    """
     id_gen = sw.id_generator
     entities: list[se.SATEntity] = []
     loop_points = [np.asarray(oe.start, dtype=float) for oe in edge_list]
@@ -931,7 +973,8 @@ def _author_loop(
         # partner ring, so the first face to claim it wins.
         if edge.coedge is None:
             edge.coedge = coedge
-        weld.coedges_on_edge[id(edge)].append((coedge, _into_face(p_lo, p_hi, loop_points)))
+        into = _left_of(oriented_edge, normal_at) if normal_at and own else _into_face(p_lo, p_hi, loop_points)
+        weld.coedges_on_edge[id(edge)].append((coedge, into))
         entities.append(coedge)
         coedges.append(coedge)
 
@@ -969,6 +1012,22 @@ def _into_face(p_lo, p_hi, loop_points: list[np.ndarray]) -> np.ndarray:
     into = into - axis * float(into @ axis)
     norm = float(np.linalg.norm(into))
     return into / norm if norm > 1e-12 else np.zeros(3)
+
+
+def _runs_an_edge_twice(edge_list) -> bool:
+    return len({id(oe.edge_element) for oe in edge_list}) < len(edge_list)
+
+
+def _left_of(oriented_edge, normal_at) -> np.ndarray:
+    """A vector from the edge into the face, which lies to the left of its loop about its normal.
+
+    Exact where :func:`_into_face` is a guess, and the only way to tell the two sides of an edge the
+    face lies on both sides of.
+    """
+    curve = curve_of(oriented_edge)
+    a, middle, b = curve.points([0.499, 0.5, 0.501])
+    into = np.cross(normal_at(middle), b - a)
+    return into / np.linalg.norm(into)
 
 
 def link_partner_rings(weld: TopologyWeld) -> None:

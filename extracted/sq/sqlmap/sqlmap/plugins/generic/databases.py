@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -11,14 +11,17 @@ from lib.core.agent import agent
 from lib.core.common import arrayizeValue
 from lib.core.common import Backend
 from lib.core.common import filterNone
+from lib.core.common import foldIdentificatorCase
 from lib.core.common import filterPairValues
 from lib.core.common import flattenValue
 from lib.core.common import getLimitRange
+from lib.core.common import getSafeExString
 from lib.core.common import isInferenceAvailable
 from lib.core.common import isListLike
 from lib.core.common import isNoneValue
 from lib.core.common import isNumPosStrValue
 from lib.core.common import isTechniqueAvailable
+from lib.core.common import maskNested
 from lib.core.common import parseSqliteTableSchema
 from lib.core.common import popValue
 from lib.core.common import pushValue
@@ -29,6 +32,8 @@ from lib.core.common import singleTimeLogMessage
 from lib.core.common import singleTimeWarnMessage
 from lib.core.common import unArrayizeValue
 from lib.core.common import unsafeSQLIdentificatorNaming
+from lib.core.compat import xrange
+from lib.core.convert import getUnicode
 from lib.core.data import conf
 from lib.core.data import kb
 from lib.core.data import logger
@@ -36,6 +41,7 @@ from lib.core.data import paths
 from lib.core.data import queries
 from lib.core.decorators import stackedmethod
 from lib.core.dicts import ALTIBASE_TYPES
+from lib.core.dicts import DUMP_DATA_PREPROCESS
 from lib.core.dicts import FIREBIRD_TYPES
 from lib.core.dicts import INFORMIX_TYPES
 from lib.core.enums import CHARSET_TYPE
@@ -43,15 +49,17 @@ from lib.core.enums import DBMS
 from lib.core.enums import EXPECTED
 from lib.core.enums import FORK
 from lib.core.enums import PAYLOAD
+from lib.core.exception import SqlmapConnectionException
 from lib.core.exception import SqlmapMissingMandatoryOptionException
 from lib.core.exception import SqlmapNoneDataException
 from lib.core.exception import SqlmapUserQuitException
 from lib.core.settings import BINARY_FIELDS_TYPE_KEYWORDS
 from lib.core.settings import CURRENT_DB
+from lib.core.settings import MAX_DBS_PER_QUERY
 from lib.core.settings import METADB_SUFFIX
+from lib.core.settings import MYSQL_BINARY_CAST_TYPE_PREFIXES
 from lib.core.settings import PLUS_ONE_DBMSES
 from lib.core.settings import REFLECTED_VALUE_MARKER
-from lib.core.settings import UPPER_CASE_DBMSES
 from lib.core.settings import VERTICA_DEFAULT_SCHEMA
 from lib.request import inject
 from lib.utils.brute import columnExists
@@ -74,6 +82,29 @@ class Databases(object):
         kb.data.cachedProcedures = []
         kb.data.cachedLinks = []
         kb.data.cachedAudit = []
+
+    @staticmethod
+    def _forgeCommentQuery(query, db, table, column=None):
+        names = [unsafeSQLIdentificatorNaming(_).replace("'", "''") for _ in (db, table, column) if _ is not None]
+
+        if Backend.isDbms(DBMS.MSSQL):  # Note: table comes with a schema (e.g. dbo.users)
+            names[0:2] = [safeSQLIdentificatorNaming(db)] + (names[1] if '.' in names[1] else "dbo.%s" % names[1]).split('.', 1)
+
+        return query % tuple(names)
+
+    def _showTableComment(self, db, table, **kwargs):
+        _ = queries[Backend.getIdentifiedDbms()].table_comment
+        if hasattr(_, "query"):
+            comment = unArrayizeValue(inject.getValue(self._forgeCommentQuery(_.query, db, table), **kwargs))
+            if not isNoneValue(comment) and comment.strip():
+                infoMsg = "retrieved comment '%s' for table '%s'" % (comment, unsafeSQLIdentificatorNaming(table))
+                if METADB_SUFFIX not in db:
+                    infoMsg += " in database '%s'" % unsafeSQLIdentificatorNaming(db)
+                logger.info(infoMsg)
+        else:
+            warnMsg = "on %s it is not " % Backend.getIdentifiedDbms()
+            warnMsg += "possible to get table comments"
+            singleTimeWarnMessage(warnMsg)
 
     def getCurrentDb(self):
         infoMsg = "fetching current database"
@@ -108,8 +139,8 @@ class Databases(object):
 
         if Backend.isDbms(DBMS.MYSQL) and not kb.data.has_information_schema:
             warnMsg = "information_schema not available, "
-            warnMsg += "back-end DBMS is MySQL < 5. database "
-            warnMsg += "names will be fetched from 'mysql' database"
+            warnMsg += "back-end DBMS is MySQL < 5.0. Database "
+            warnMsg += "names will be fetched from the 'mysql' database"
             logger.warning(warnMsg)
 
         elif Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.PGSQL, DBMS.MONETDB, DBMS.DERBY, DBMS.VERTICA, DBMS.PRESTO, DBMS.MIMERSQL, DBMS.CRATEDB, DBMS.CACHE, DBMS.FRONTBASE, DBMS.SNOWFLAKE, DBMS.SPANNER):
@@ -174,7 +205,7 @@ class Databases(object):
                     db = unArrayizeValue(inject.getValue(query, union=False, error=False))
 
                     if not isNoneValue(db):
-                        kb.data.cachedDbs.append(safeSQLIdentificatorNaming(db))
+                        kb.data.cachedDbs.append(db)
 
         if not kb.data.cachedDbs and Backend.isDbms(DBMS.MSSQL):
             if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
@@ -206,11 +237,9 @@ class Databases(object):
             else:
                 errMsg = "unable to retrieve the database names"
                 raise SqlmapNoneDataException(errMsg)
-        else:
-            kb.data.cachedDbs.sort()
 
         if kb.data.cachedDbs:
-            kb.data.cachedDbs = [_ for _ in set(flattenValue(kb.data.cachedDbs)) if _]
+            kb.data.cachedDbs = sorted(_ for _ in set(flattenValue(kb.data.cachedDbs)) if _)     # Note: skipping (None) entries whose retrieval failed
 
         return kb.data.cachedDbs
 
@@ -247,9 +276,6 @@ class Databases(object):
         if conf.db == CURRENT_DB:
             conf.db = self.getCurrentDb()
 
-        if conf.db and Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-            conf.db = conf.db.upper()
-
         if conf.db:
             dbs = conf.db.split(',')
         else:
@@ -257,24 +283,34 @@ class Databases(object):
 
         dbs = [_ for _ in dbs if _ and _.strip()]
 
+        if conf.exclude:
+            for db in [_ for _ in dbs if re.search(conf.exclude, _, re.I) is not None]:
+                infoMsg = "skipping database '%s'" % unsafeSQLIdentificatorNaming(db)
+                singleTimeLogMessage(infoMsg)
+                dbs.remove(db)
+
         for db in dbs:
             dbs[dbs.index(db)] = safeSQLIdentificatorNaming(db)
 
         if bruteForce:
-            resumeAvailable = False
+            cachedTables = {}
 
-            for db, table in kb.brute.tables:
-                if db == conf.db:
-                    resumeAvailable = True
-                    break
+            for cachedDb, table in kb.brute.tables:
+                cachedDb = safeSQLIdentificatorNaming(cachedDb)
+                if cachedDb in dbs:
+                    cachedTables.setdefault(cachedDb, []).append(foldIdentificatorCase(table))  # Note: older sessions hold names as found inside the wordlist
+
+            # A partial cache (only some requested databases were brute-forced) is not resumable:
+            # returning it would silently present the missing database(s) as empty.
+            resumeAvailable = bool(dbs) and all(db in cachedTables for db in dbs)
 
             if resumeAvailable and not conf.freshQueries:
-                for db, table in kb.brute.tables:
-                    if db == conf.db:
-                        if conf.db not in kb.data.cachedTables:
-                            kb.data.cachedTables[conf.db] = [table]
-                        else:
-                            kb.data.cachedTables[conf.db].append(table)
+                for db in dbs:
+                    for table in cachedTables.get(db, []):
+                        if db not in kb.data.cachedTables:
+                            kb.data.cachedTables[db] = [table]
+                        elif table not in kb.data.cachedTables[db]:
+                            kb.data.cachedTables[db].append(table)
 
                 return kb.data.cachedTables
 
@@ -301,25 +337,43 @@ class Databases(object):
                 if not isNoneValue(values) or not query:
                     break
 
+                chunks = [None]
+
                 if condition:
                     if not Backend.isDbms(DBMS.SQLITE):
-                        query += " %s %s" % ("AND" if re.search(r"(?i)\bWHERE\b", query) else "WHERE", condition)
+                        query += " %s %s" % ("AND" if re.search(r"(?i)\bWHERE\b", maskNested(query)) else "WHERE", condition)
+                        names = [unsafeSQLIdentificatorNaming(db) for db in sorted(dbs)]
 
                         if conf.excludeSysDbs:
                             infoMsg = "skipping system database%s '%s'" % ("s" if len(self.excludeDbsList) > 1 else "", ", ".join(unsafeSQLIdentificatorNaming(db) for db in self.excludeDbsList))
                             logger.info(infoMsg)
-                            query += " IN (%s)" % ','.join("'%s'" % unsafeSQLIdentificatorNaming(db) for db in sorted(dbs) if unsafeSQLIdentificatorNaming(db) not in self.excludeDbsList)
-                        else:
-                            query += " IN (%s)" % ','.join("'%s'" % unsafeSQLIdentificatorNaming(db) for db in sorted(dbs))
+                            names = [_ for _ in names if _ not in self.excludeDbsList]
+
+                        # Note: too long requests are being refused (e.g. 414 or 431)
+                        chunks = [names[i:i + MAX_DBS_PER_QUERY] for i in xrange(0, len(names), MAX_DBS_PER_QUERY)]
 
                     if len(dbs) < 2 and ("%s," % condition) in query:
                         query = query.replace("%s," % condition, "", 1)
 
-                    if Backend.isDbms(DBMS.SPANNER):
-                        query = query.replace("IN ('default')", "IN ('')")
+                elif Backend.isDbms(DBMS.INFORMIX):
+                    chunks = [unsafeSQLIdentificatorNaming(db) for db in dbs if not (conf.excludeSysDbs and unsafeSQLIdentificatorNaming(db) in self.excludeDbsList)]
 
-                if query:
-                    values = inject.getValue(query, blind=False, time=False)
+                values = []
+
+                for chunk in chunks:
+                    if Backend.isDbms(DBMS.INFORMIX):
+                        values.extend((chunk, unArrayizeValue(_)) for _ in arrayizeValue(inject.getValue(query % chunk, blind=False, time=False) or []))
+                        continue
+
+                    chunkQuery = query if chunk is None else "%s IN (%s)" % (query, ','.join("'%s'" % _.replace("'", "''") for _ in chunk))
+
+                    if Backend.isDbms(DBMS.SPANNER):
+                        chunkQuery = chunkQuery.replace("IN ('default')", "IN ('')")
+
+                    output = inject.getValue(chunkQuery, blind=False, time=False)
+
+                    if not isNoneValue(output):
+                        values.extend(arrayizeValue(output))
 
             if not isNoneValue(values):
                 values = [_ for _ in arrayizeValue(values) if _]
@@ -335,23 +389,7 @@ class Databases(object):
                         table = safeSQLIdentificatorNaming(table, True).strip()
 
                         if conf.getComments:
-                            _ = queries[Backend.getIdentifiedDbms()].table_comment
-                            if hasattr(_, "query"):
-                                if Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE, DBMS.HANA):
-                                    query = _.query % (unsafeSQLIdentificatorNaming(db.upper()), unsafeSQLIdentificatorNaming(table.upper()))
-                                else:
-                                    query = _.query % (unsafeSQLIdentificatorNaming(db), unsafeSQLIdentificatorNaming(table))
-
-                                comment = unArrayizeValue(inject.getValue(query, blind=False, time=False))
-                                if not isNoneValue(comment):
-                                    infoMsg = "retrieved comment '%s' for table '%s'" % (comment, unsafeSQLIdentificatorNaming(table))
-                                    if METADB_SUFFIX not in db:
-                                        infoMsg += " in database '%s'" % unsafeSQLIdentificatorNaming(db)
-                                    logger.info(infoMsg)
-                            else:
-                                warnMsg = "on %s it is not " % Backend.getIdentifiedDbms()
-                                warnMsg += "possible to get table comments"
-                                singleTimeWarnMessage(warnMsg)
+                            self._showTableComment(db, table, blind=False, time=False)
 
                         if db not in kb.data.cachedTables:
                             kb.data.cachedTables[db] = [table]
@@ -365,11 +403,6 @@ class Databases(object):
                     logger.info(infoMsg)
                     continue
 
-                if conf.exclude and re.search(conf.exclude, db, re.I) is not None:
-                    infoMsg = "skipping database '%s'" % unsafeSQLIdentificatorNaming(db)
-                    singleTimeLogMessage(infoMsg)
-                    continue
-
                 for _query, _count in ((rootQuery.blind.query, rootQuery.blind.count), (getattr(rootQuery.blind, "query2", None), getattr(rootQuery.blind, "count2", None))):
                     if _query is None:
                         break
@@ -379,9 +412,9 @@ class Databases(object):
                     logger.info(infoMsg)
 
                     if Backend.getIdentifiedDbms() in (DBMS.SPANNER,):
-                        query = _count % (unsafeSQLIdentificatorNaming(db), unsafeSQLIdentificatorNaming(db))
+                        query = _count % (unsafeSQLIdentificatorNaming(db).replace("'", "''"), unsafeSQLIdentificatorNaming(db).replace("'", "''"))
                     elif Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.FIREBIRD, DBMS.MAXDB, DBMS.ACCESS, DBMS.MCKOI, DBMS.EXTREMEDB):
-                        query = _count % unsafeSQLIdentificatorNaming(db)
+                        query = _count % unsafeSQLIdentificatorNaming(db).replace("'", "''")
                     else:
                         query = _count
 
@@ -413,24 +446,26 @@ class Databases(object):
                     genericTemplate = Backend.getIdentifiedDbms() not in (DBMS.SYBASE, DBMS.MAXDB, DBMS.ACCESS, DBMS.MCKOI, DBMS.EXTREMEDB, DBMS.SQLITE, DBMS.FIREBIRD, DBMS.HSQLDB, DBMS.INFORMIX, DBMS.FRONTBASE, DBMS.VIRTUOSO, DBMS.SPANNER)
 
                     if genericTemplate and inject.valueParallelEligible():
-                        for table in (inject._threadedInferenceValues(lambda index: _query % (unsafeSQLIdentificatorNaming(db), index), indexRange, context="Tables") or []):
+                        for table in (inject._threadedInferenceValues(lambda index: _query % (unsafeSQLIdentificatorNaming(db).replace("'", "''"), index), indexRange, context="Tables") or []):
                             if not isNoneValue(table):
                                 kb.hintValue = table
                                 tables.append(safeSQLIdentificatorNaming(table, True))
                     else:
                         for index in indexRange:
+                            pivotValue = unsafeSQLIdentificatorNaming(tables[-1]).replace("'", "''") if tables else " "
+
                             if Backend.isDbms(DBMS.SYBASE):
-                                query = _query % (db, (tables[-1] if tables else " "))
+                                query = _query % (db, pivotValue)
                             elif Backend.getIdentifiedDbms() in (DBMS.MAXDB, DBMS.ACCESS, DBMS.MCKOI, DBMS.EXTREMEDB):
-                                query = _query % (tables[-1] if tables else " ")
+                                query = _query % pivotValue
                             elif Backend.getIdentifiedDbms() in (DBMS.SQLITE, DBMS.FIREBIRD):
                                 query = _query % index
                             elif Backend.getIdentifiedDbms() in (DBMS.HSQLDB, DBMS.INFORMIX, DBMS.FRONTBASE, DBMS.VIRTUOSO):
-                                query = _query % (index, unsafeSQLIdentificatorNaming(db))
+                                query = _query % (index, unsafeSQLIdentificatorNaming(db).replace("'", "''"))
                             elif Backend.getIdentifiedDbms() in (DBMS.SPANNER,):
-                                query = _query % (unsafeSQLIdentificatorNaming(db), unsafeSQLIdentificatorNaming(db), index)
+                                query = _query % (unsafeSQLIdentificatorNaming(db).replace("'", "''"), unsafeSQLIdentificatorNaming(db).replace("'", "''"), index)
                             else:
-                                query = _query % (unsafeSQLIdentificatorNaming(db), index)
+                                query = _query % (unsafeSQLIdentificatorNaming(db).replace("'", "''"), index)
 
                             table = unArrayizeValue(inject.getValue(query, union=False, error=False))
 
@@ -444,23 +479,7 @@ class Databases(object):
 
                         if conf.getComments:
                             for table in tables:
-                                _ = queries[Backend.getIdentifiedDbms()].table_comment
-                                if hasattr(_, "query"):
-                                    if Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE, DBMS.HANA):
-                                        query = _.query % (unsafeSQLIdentificatorNaming(db.upper()), unsafeSQLIdentificatorNaming(table.upper()))
-                                    else:
-                                        query = _.query % (unsafeSQLIdentificatorNaming(db), unsafeSQLIdentificatorNaming(table))
-
-                                    comment = unArrayizeValue(inject.getValue(query, union=False, error=False))
-                                    if not isNoneValue(comment):
-                                        infoMsg = "retrieved comment '%s' for table '%s'" % (comment, unsafeSQLIdentificatorNaming(table))
-                                        if METADB_SUFFIX not in db:
-                                            infoMsg += " in database '%s'" % unsafeSQLIdentificatorNaming(db)
-                                        logger.info(infoMsg)
-                                else:
-                                    warnMsg = "on %s it is not " % Backend.getIdentifiedDbms()
-                                    warnMsg += "possible to get table comments"
-                                    singleTimeWarnMessage(warnMsg)
+                                self._showTableComment(db, table, union=False, error=False)
 
                         break
                     else:
@@ -486,6 +505,9 @@ class Databases(object):
             for db in kb.data.cachedTables:
                 kb.data.cachedTables[db] = list(set(kb.data.cachedTables[db]))
 
+                if conf.exclude and kb.data.cachedTables[db]:
+                    kb.data.cachedTables[db] = [_ for _ in kb.data.cachedTables[db] if re.search(conf.exclude, unsafeSQLIdentificatorNaming(_), re.I) is None]
+
         return kb.data.cachedTables
 
     def getColumns(self, onlyColNames=False, colTuple=None, bruteForce=None, dumpMode=False):
@@ -506,9 +528,6 @@ class Databases(object):
                 raise SqlmapNoneDataException(errMsg)
 
         elif conf.db is not None:
-            if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                conf.db = conf.db.upper()
-
             if ',' in conf.db:
                 errMsg = "only one database name is allowed when enumerating "
                 errMsg += "the tables' columns"
@@ -517,9 +536,6 @@ class Databases(object):
         conf.db = safeSQLIdentificatorNaming(conf.db)
 
         if conf.col:
-            if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                conf.col = conf.col.upper()
-
             colList = conf.col.split(',')
         else:
             colList = []
@@ -533,9 +549,6 @@ class Databases(object):
         colList = [_ for _ in colList if _]
 
         if conf.tbl:
-            if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                conf.tbl = conf.tbl.upper()
-
             tblList = conf.tbl.split(',')
         else:
             self.getTables()
@@ -577,29 +590,29 @@ class Databases(object):
                 bruteForce = True
 
         if bruteForce:
-            resumeAvailable = False
+            cachedColumns = {}
 
             for tbl in tblList:
                 for db, table, colName, colType in kb.brute.columns:
-                    if db == conf.db and table == tbl:
-                        resumeAvailable = True
-                        break
+                    if db == conf.db and table == tbl and (not colList or colName in colList):
+                        cachedColumns.setdefault(tbl, {})[colName] = colType
 
-            if resumeAvailable and not (conf.freshQueries and not colList):
-                columns = {}
+            # Resume only when EVERY requested table has cached columns, and never under
+            # --fresh-queries. A partial cache must fall through to the brute-force probe rather than
+            # presenting the unprobed table(s) as empty, and each table needs its OWN columns dict (the
+            # old code reused one dict across the whole tblList, leaking earlier tables' columns into
+            # every later table). Requested -C names filter the resumed columns like the normal paths.
+            resumeAvailable = bool(tblList) and all(tbl in cachedColumns and all(_ in cachedColumns[tbl] for _ in colList) for tbl in tblList)
 
-                for column in colList:
-                    columns[column] = None
-
+            if resumeAvailable and not conf.freshQueries:
                 for tbl in tblList:
-                    for db, table, colName, colType in kb.brute.columns:
-                        if db == conf.db and table == tbl:
-                            columns[colName] = colType
+                    columns = cachedColumns[tbl]
+                    key = safeSQLIdentificatorNaming(tbl, True)
 
-                    if conf.db in kb.data.cachedColumns:
-                        kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)][safeSQLIdentificatorNaming(tbl, True)] = columns
+                    if safeSQLIdentificatorNaming(conf.db) in kb.data.cachedColumns:
+                        kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)][key] = columns
                     else:
-                        kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)] = {safeSQLIdentificatorNaming(tbl, True): columns}
+                        kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)] = {key: columns}
 
                 return kb.data.cachedColumns
 
@@ -644,36 +657,53 @@ class Databases(object):
                         infoMsg += "'%s' " % ", ".join(unsafeSQLIdentificatorNaming(col) for col in sorted(colList))
 
                     condQueryStr = "%%s%s" % colCondParam
-                    condQuery = " AND (%s)" % " OR ".join(condQueryStr % (condition, unsafeSQLIdentificatorNaming(col)) for col in sorted(colList))
+                    condQuery = " AND (%s)" % " OR ".join(condQueryStr % (condition, unsafeSQLIdentificatorNaming(col).replace("'", "''")) for col in sorted(colList))
 
                 if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.HSQLDB, DBMS.H2, DBMS.MONETDB, DBMS.VERTICA, DBMS.PRESTO, DBMS.CRATEDB, DBMS.CUBRID, DBMS.CACHE, DBMS.FRONTBASE, DBMS.VIRTUOSO, DBMS.CLICKHOUSE, DBMS.SNOWFLAKE):
-                    query = rootQuery.inband.query % (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db))
-                    query += condQuery
+                    query = rootQuery.inband.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
+                    query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery) if " ORDER BY " in query else query + condQuery  # e.g. PostgreSQL
 
                     if Backend.isDbms(DBMS.MYSQL) and Backend.isFork(FORK.DRIZZLE):
                         query = re.sub("column_type", "data_type", query, flags=re.I)
 
                 elif Backend.isDbms(DBMS.SPANNER):
-                    query = rootQuery.inband.query % (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db), unsafeSQLIdentificatorNaming(conf.db))
+                    query = rootQuery.inband.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                     query += condQuery
 
                 elif Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE, DBMS.MIMERSQL, DBMS.SNOWFLAKE, DBMS.HANA):
-                    query = rootQuery.inband.query % (unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(conf.db.upper()))
-                    query += condQuery
+                    query = rootQuery.inband.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
+                    query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery) if " ORDER BY " in query else query + condQuery  # e.g. SAP HANA
 
                 elif Backend.isDbms(DBMS.MSSQL):
                     query = rootQuery.inband.query % (conf.db, conf.db, conf.db, conf.db, conf.db, safeSQLIdentificatorNaming(tbl, True))
                     query += condQuery.replace("[DB]", conf.db)
 
                 elif Backend.getIdentifiedDbms() in (DBMS.SQLITE, DBMS.FIREBIRD):
-                    query = rootQuery.inband.query % unsafeSQLIdentificatorNaming(tbl)
+                    query = rootQuery.inband.query % unsafeSQLIdentificatorNaming(tbl).replace("'", "''")
 
                 elif Backend.isDbms(DBMS.INFORMIX):
-                    query = rootQuery.inband.query % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl))
+                    query = rootQuery.inband.query % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl).replace("'", "''"))
                     query += condQuery
 
                 if dumpMode and colList:
-                    values = [(_,) for _ in colList]
+                    # Note: types are needed for a proper dumping (e.g. of the binary columns)
+                    types = {}
+                    values = inject.getValue(query, blind=False, time=False)
+                    if Backend.isDbms(DBMS.SQLITE):
+                        if parseSqliteTableSchema(unArrayizeValue(values), tbl):    # Note: not the case for views
+                            types = dict((unsafeSQLIdentificatorNaming(_).lower(), type_) for _, type_ in kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(tbl, True)].items())
+                    else:
+                        for columnData in ([values] if isListLike(values) and values and not isListLike(values[0]) else arrayizeValue(values)):
+                            if isListLike(columnData) and len(columnData) > 1 and not isNoneValue(columnData):
+                                types[getUnicode(unArrayizeValue(columnData[0])).lower()] = unArrayizeValue(columnData[1])
+
+                    missing = [unsafeSQLIdentificatorNaming(_) for _ in colList if unsafeSQLIdentificatorNaming(_).lower() not in types]
+                    if missing and (types or isNoneValue(values) and Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.FIREBIRD)):  # Note: query without a column condition returns nothing only if there is no such table (e.g. SQLite view)
+                        warnMsg = "unable to find column(s) '%s' in the definition " % ", ".join(missing)
+                        warnMsg += "of table '%s' (please check the spelling)" % unsafeSQLIdentificatorNaming(tbl)
+                        logger.warning(warnMsg)
+
+                    values = [filterNone((_, types.get(unsafeSQLIdentificatorNaming(_).lower()))) for _ in colList]
                 else:
                     infoMsg += "for table '%s' " % unsafeSQLIdentificatorNaming(tbl)
                     if METADB_SUFFIX not in conf.db:
@@ -704,8 +734,11 @@ class Databases(object):
                     if dumpMode and colList:
                         if conf.db not in kb.data.cachedColumns:
                             kb.data.cachedColumns[conf.db] = {}
-                        kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(tbl, True)] = dict((_, None) for _ in colList)
+                        kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(tbl, True)] = dict((_, types.get(unsafeSQLIdentificatorNaming(_).lower())) for _ in colList)
                     else:
+                        if not unArrayizeValue(values):     # Note: view (definition doesn't contain column types, nor necessarily names)
+                            values = inject.getValue(rootQuery.inband.query2 % unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), blind=False, time=False)
+
                         parseSqliteTableSchema(unArrayizeValue(values), tbl)
 
                 elif not isNoneValue(values):
@@ -721,14 +754,11 @@ class Databases(object):
                                 if conf.getComments:
                                     _ = queries[Backend.getIdentifiedDbms()].column_comment
                                     if hasattr(_, "query"):
-                                        if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                                            query = _.query % (unsafeSQLIdentificatorNaming(conf.db.upper()), unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(name.upper()))
-                                        else:
-                                            query = _.query % (unsafeSQLIdentificatorNaming(conf.db), unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(name))
+                                        query = self._forgeCommentQuery(_.query, conf.db, tbl, name)
 
                                         comment = unArrayizeValue(inject.getValue(query, blind=False, time=False))
-                                        if not isNoneValue(comment):
-                                            infoMsg = "retrieved comment '%s' for column '%s'" % (comment, name)
+                                        if not isNoneValue(comment) and comment.strip():
+                                            infoMsg = "retrieved comment '%s' for column '%s'" % (comment, unsafeSQLIdentificatorNaming(name))
                                             logger.info(infoMsg)
                                     else:
                                         warnMsg = "on %s it is not " % Backend.getIdentifiedDbms()
@@ -738,7 +768,7 @@ class Databases(object):
                                 if len(columnData) == 1:
                                     columns[name] = None
                                 else:
-                                    key = int(columnData[1]) if isinstance(columnData[1], six.string_types) and columnData[1].isdigit() else columnData[1]
+                                    key = int(columnData[1]) if isinstance(columnData[1], six.string_types) and columnData[1].lstrip('-').isdigit() else columnData[1]
                                     if Backend.isDbms(DBMS.FIREBIRD):
                                         columnData[1] = FIREBIRD_TYPES.get(key, columnData[1])
                                     elif Backend.isDbms(DBMS.ALTIBASE):
@@ -783,14 +813,14 @@ class Databases(object):
                         infoMsg += "'%s' " % ", ".join(unsafeSQLIdentificatorNaming(col) for col in sorted(colList))
 
                     condQueryStr = "%%s%s" % colCondParam
-                    condQuery = " AND (%s)" % " OR ".join(condQueryStr % (condition, unsafeSQLIdentificatorNaming(col)) for col in sorted(colList))
+                    condQuery = " AND (%s)" % " OR ".join(condQueryStr % (condition, unsafeSQLIdentificatorNaming(col).replace("'", "''")) for col in sorted(colList))
 
                 if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.HSQLDB, DBMS.H2, DBMS.MONETDB, DBMS.VERTICA, DBMS.PRESTO, DBMS.CRATEDB, DBMS.CUBRID, DBMS.CACHE, DBMS.FRONTBASE, DBMS.VIRTUOSO, DBMS.CLICKHOUSE, DBMS.SNOWFLAKE):
-                    query = rootQuery.blind.count % (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db))
+                    query = rootQuery.blind.count % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                     query += condQuery
 
                 elif Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE, DBMS.MIMERSQL, DBMS.HANA):
-                    query = rootQuery.blind.count % (unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(conf.db.upper()))
+                    query = rootQuery.blind.count % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                     query += condQuery
 
                 elif Backend.isDbms(DBMS.MSSQL):
@@ -798,15 +828,15 @@ class Databases(object):
                     query += condQuery.replace("[DB]", conf.db)
 
                 elif Backend.isDbms(DBMS.FIREBIRD):
-                    query = rootQuery.blind.count % unsafeSQLIdentificatorNaming(tbl)
+                    query = rootQuery.blind.count % unsafeSQLIdentificatorNaming(tbl).replace("'", "''")
                     query += condQuery
 
                 elif Backend.isDbms(DBMS.SPANNER):
-                    query = rootQuery.blind.count % (unsafeSQLIdentificatorNaming(tbl), conf.db, conf.db)
+                    query = rootQuery.blind.count % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                     query += condQuery
 
                 elif Backend.isDbms(DBMS.INFORMIX):
-                    query = rootQuery.blind.count % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl))
+                    query = rootQuery.blind.count % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl).replace("'", "''"))
                     query += condQuery
 
                 elif Backend.isDbms(DBMS.SQLITE):
@@ -815,9 +845,13 @@ class Databases(object):
                             kb.data.cachedColumns[conf.db] = {}
                         kb.data.cachedColumns[conf.db][safeSQLIdentificatorNaming(tbl, True)] = dict((_, None) for _ in colList)
                     else:
-                        query = rootQuery.blind.query % unsafeSQLIdentificatorNaming(tbl)
+                        query = rootQuery.blind.query % unsafeSQLIdentificatorNaming(tbl).replace("'", "''")
                         value = unArrayizeValue(inject.getValue(query, union=False, error=False))
-                        parseSqliteTableSchema(unArrayizeValue(value), tbl)
+
+                        if not value:   # Note: view
+                            value = unArrayizeValue(inject.getValue(rootQuery.blind.query2 % unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), union=False, error=False))
+
+                        parseSqliteTableSchema(value, tbl)
 
                     continue
 
@@ -826,8 +860,6 @@ class Databases(object):
 
                 if dumpMode and colList:
                     count = 0
-                    for value in colList:
-                        columns[safeSQLIdentificatorNaming(value)] = None
                 else:
                     infoMsg += "for table '%s' " % unsafeSQLIdentificatorNaming(tbl)
                     if METADB_SUFFIX not in conf.db:
@@ -859,54 +891,55 @@ class Databases(object):
 
                 def columnNameQuery(index):
                     if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.HSQLDB, DBMS.VERTICA, DBMS.PRESTO, DBMS.CRATEDB, DBMS.CUBRID, DBMS.CACHE, DBMS.FRONTBASE, DBMS.VIRTUOSO):
-                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db))
-                        query += condQuery
+                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
+                        query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery) if " ORDER BY " in query else query + condQuery  # e.g. PostgreSQL
                         field = None
                     elif Backend.isDbms(DBMS.H2):
-                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db))
+                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                         query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery)
                         field = None
-                    elif Backend.getIdentifiedDbms() in (DBMS.MIMERSQL, DBMS.HANA):
-                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(conf.db.upper()))
+                    elif Backend.getIdentifiedDbms() in (DBMS.MIMERSQL, DBMS.HANA, DBMS.SNOWFLAKE):
+                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                         query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery)
-                        field = None
-                    elif Backend.isDbms(DBMS.SNOWFLAKE):
-                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(conf.db.upper()))
                         field = None
                     elif Backend.isDbms(DBMS.SPANNER):
-                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db), unsafeSQLIdentificatorNaming(conf.db))
+                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
+                        query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery)
                         field = None
                     elif Backend.getIdentifiedDbms() in (DBMS.MONETDB, DBMS.CLICKHOUSE):
-                        query = safeStringFormat(rootQuery.blind.query, (unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db), index))
+                        query = safeStringFormat(rootQuery.blind.query, (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"), index))
+                        query = query.replace(")x WHERE ", "%s)x WHERE " % condQuery) if ")x WHERE " in query else query + condQuery  # e.g. MonetDB
                         field = None
+                        if Backend.isDbms(DBMS.MONETDB):
+                            return query  # Note: already limited to a single row
                     elif Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE):
-                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(conf.db.upper()))
+                        query = rootQuery.blind.query % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                         query += condQuery
                         field = None
                     elif Backend.isDbms(DBMS.MSSQL):
                         query = rootQuery.blind.query % (conf.db, conf.db, conf.db, conf.db, safeSQLIdentificatorNaming(tbl, True), conf.db, index, conf.db, conf.db, conf.db, conf.db, safeSQLIdentificatorNaming(tbl, True), conf.db, conf.db)
-                        query += condQuery.replace("[DB]", conf.db)
+                        query = query.replace(" ORDER BY ", "%s ORDER BY " % condQuery.replace("[DB]", conf.db))
                         field = condition.replace("[DB]", conf.db)
                     elif Backend.isDbms(DBMS.FIREBIRD):
-                        query = rootQuery.blind.query % unsafeSQLIdentificatorNaming(tbl)
+                        query = rootQuery.blind.query % unsafeSQLIdentificatorNaming(tbl).replace("'", "''")
                         query += condQuery
                         field = None
                     elif Backend.isDbms(DBMS.INFORMIX):
-                        query = rootQuery.blind.query % (index, conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl))
+                        query = rootQuery.blind.query % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl).replace("'", "''"))
                         query += condQuery
                         field = condition
 
                     return agent.limitQuery(index, query, field, field)
 
-                indexList = list(getLimitRange(count))
+                indexList = list(getLimitRange(count)) if not (dumpMode and colList) else colList
 
                 # Value-parallel column-NAME enumeration: the same axis/mechanism as getTables (one name per
                 # worker, decoded sequentially - no length probe, predictive inference applies, names stream
                 # live, and under '--eta' a single whole-job bar/ETA is drawn). Eligibility is shared via
                 # valueParallelEligible(); serial fallback only when also fetching per-column comments (those
                 # need an extra per-column query).
-                columnNames = None
-                if not conf.getComments and inject.valueParallelEligible():
+                columnNames = [unsafeSQLIdentificatorNaming(_) for _ in colList] if dumpMode and colList else None
+                if columnNames is None and not conf.getComments and inject.valueParallelEligible():
                     columnNames = inject._threadedInferenceValues(columnNameQuery, indexList, context="Columns")
 
                 for position, index in enumerate(indexList):
@@ -919,14 +952,11 @@ class Databases(object):
                         if conf.getComments:
                             _ = queries[Backend.getIdentifiedDbms()].column_comment
                             if hasattr(_, "query"):
-                                if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                                    query = _.query % (unsafeSQLIdentificatorNaming(conf.db.upper()), unsafeSQLIdentificatorNaming(tbl.upper()), unsafeSQLIdentificatorNaming(column.upper()))
-                                else:
-                                    query = _.query % (unsafeSQLIdentificatorNaming(conf.db), unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(column))
+                                query = self._forgeCommentQuery(_.query, conf.db, tbl, column)
 
                                 comment = unArrayizeValue(inject.getValue(query, union=False, error=False))
-                                if not isNoneValue(comment):
-                                    infoMsg = "retrieved comment '%s' for column '%s'" % (comment, column)
+                                if not isNoneValue(comment) and comment.strip():
+                                    infoMsg = "retrieved comment '%s' for column '%s'" % (comment, unsafeSQLIdentificatorNaming(column))
                                     logger.info(infoMsg)
                             else:
                                 warnMsg = "on %s it is not " % Backend.getIdentifiedDbms()
@@ -937,32 +967,36 @@ class Databases(object):
                         # bytes get hex-extracted instead of mangled/truncated - issues #8/#582/#2827). Rather than
                         # extract the whole type string char-by-char, wrap the type query into a single-bit check and
                         # extract just that (~10x fewer requests). Skipped where query2 doesn't yield a type name:
-                        # MSSQL (returns the column name), Firebird/Informix (numeric type codes), and PostgreSQL
+                        # Firebird/Informix (numeric type codes, needed as such for the latter), and PostgreSQL
                         # (its bytea already renders fine, so it's excluded from auto-hexing anyway).
-                        binaryProbe = onlyColNames and dumpMode and not Backend.getIdentifiedDbms() in (DBMS.MSSQL, DBMS.PGSQL, DBMS.FIREBIRD, DBMS.INFORMIX)
+                        binaryProbe = onlyColNames and dumpMode and not Backend.getIdentifiedDbms() in (DBMS.PGSQL, DBMS.FIREBIRD, DBMS.INFORMIX, DBMS.ALTIBASE)
 
-                        if not onlyColNames or binaryProbe:
+                        if not onlyColNames or binaryProbe or (dumpMode and Backend.isDbms(DBMS.INFORMIX)):
                             query = None
-                            if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.HSQLDB, DBMS.H2, DBMS.VERTICA, DBMS.PRESTO, DBMS.CRATEDB, DBMS.CACHE, DBMS.FRONTBASE, DBMS.VIRTUOSO, DBMS.CLICKHOUSE):
-                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl), column, unsafeSQLIdentificatorNaming(conf.db))
-                            elif Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE, DBMS.MIMERSQL):
-                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl.upper()), column, unsafeSQLIdentificatorNaming(conf.db.upper()))
+                            if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.HSQLDB, DBMS.H2, DBMS.VERTICA, DBMS.PRESTO, DBMS.CRATEDB, DBMS.CUBRID, DBMS.CACHE, DBMS.FRONTBASE, DBMS.VIRTUOSO, DBMS.CLICKHOUSE):
+                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), column.replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
+                            elif Backend.getIdentifiedDbms() in (DBMS.ORACLE, DBMS.DB2, DBMS.DERBY, DBMS.ALTIBASE, DBMS.MIMERSQL, DBMS.SNOWFLAKE, DBMS.HANA):
+                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), column.replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                             elif Backend.isDbms(DBMS.MSSQL):
-                                query = rootQuery.blind.query2 % (conf.db, conf.db, conf.db, column, conf.db, conf.db, safeSQLIdentificatorNaming(tbl, True))
+                                query = rootQuery.blind.query2 % (conf.db, conf.db, conf.db, column.replace("'", "''"), conf.db, conf.db, safeSQLIdentificatorNaming(tbl, True))
                             elif Backend.isDbms(DBMS.FIREBIRD):
-                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl), column)
+                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), column.replace("'", "''"))
                             elif Backend.isDbms(DBMS.INFORMIX):
-                                query = rootQuery.blind.query2 % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl), column)
+                                query = rootQuery.blind.query2 % (conf.db, conf.db, conf.db, conf.db, conf.db, unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), column.replace("'", "''"))
                             elif Backend.isDbms(DBMS.MONETDB):
-                                query = rootQuery.blind.query2 % (column, unsafeSQLIdentificatorNaming(tbl), unsafeSQLIdentificatorNaming(conf.db))
+                                query = rootQuery.blind.query2 % (column.replace("'", "''"), unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
                             elif Backend.isDbms(DBMS.SPANNER):
-                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl), column, unsafeSQLIdentificatorNaming(conf.db), unsafeSQLIdentificatorNaming(conf.db))
+                                query = rootQuery.blind.query2 % (unsafeSQLIdentificatorNaming(tbl).replace("'", "''"), column.replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"), unsafeSQLIdentificatorNaming(conf.db).replace("'", "''"))
 
+                            preprocessed = sorted(DUMP_DATA_PREPROCESS.get(Backend.getIdentifiedDbms(), {}))
                             if binaryProbe and query:
                                 typeMatch = re.match(r"(?is)\s*SELECT\s+(.+?)\s+FROM\s+(.+)", query)
                                 if typeMatch:
-                                    binaryCondition = " OR ".join("UPPER(%s) LIKE '%%%s%%'" % (typeMatch.group(1), _) for _ in BINARY_FIELDS_TYPE_KEYWORDS)
-                                    query = "SELECT (CASE WHEN %s THEN 1 ELSE 0 END) FROM %s" % (binaryCondition, typeMatch.group(2))
+                                    patterns = ["%%%s%%" % _ for _ in BINARY_FIELDS_TYPE_KEYWORDS if not (Backend.isDbms(DBMS.ORACLE) and _ == "BINARY")]  # Note: BINARY_DOUBLE and BINARY_FLOAT are numeric
+                                    if Backend.isDbms(DBMS.MYSQL):
+                                        patterns.extend("%s%%" % _ for _ in MYSQL_BINARY_CAST_TYPE_PREFIXES)
+                                    binaryCondition = " OR ".join("UPPER(%s) LIKE '%s'" % (typeMatch.group(1), _) for _ in patterns)
+                                    query = "SELECT (CASE %sWHEN %s THEN '1' ELSE '0' END) FROM %s" % ("".join(("WHEN UPPER(%s) LIKE '%s%%' THEN '%s' " if Backend.getIdentifiedDbms() in (DBMS.PRESTO, DBMS.DERBY, DBMS.DB2) else "WHEN UPPER(%s)='%s' THEN '%s' ") % (typeMatch.group(1), type_, chr(ord('A') + i)) for i, type_ in enumerate(preprocessed)), binaryCondition, typeMatch.group(2))
                                 else:
                                     query = None  # unexpected shape - fall back to leaving the type unknown
 
@@ -971,11 +1005,15 @@ class Databases(object):
                             if binaryProbe:
                                 column = safeSQLIdentificatorNaming(column)
                                 columns[column] = "binary" if colType in ('1', 1) else None  # sentinel matched by BINARY_FIELDS_TYPE_REGEX
+                                if isinstance(colType, six.string_types) and len(colType) == 1 and 0 <= ord(colType) - ord('A') < len(preprocessed):
+                                    columns[column] = preprocessed[ord(colType) - ord('A')]
                             else:
-                                key = int(colType) if hasattr(colType, "isdigit") and colType.isdigit() else colType
+                                key = int(colType) if hasattr(colType, "isdigit") and colType.lstrip('-').isdigit() else colType
 
                                 if Backend.isDbms(DBMS.FIREBIRD):
                                     colType = FIREBIRD_TYPES.get(key, colType)
+                                elif Backend.isDbms(DBMS.ALTIBASE):
+                                    colType = ALTIBASE_TYPES.get(key, colType)
                                 elif Backend.isDbms(DBMS.INFORMIX):
                                     notNull = False
                                     if isinstance(key, int) and key > 255:
@@ -1046,12 +1084,10 @@ class Databases(object):
         if not db or not table:
             return None
 
-        if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-            db = db.upper()
-            table = table.upper()
-
         if Backend.getIdentifiedDbms() in (DBMS.SQLITE, DBMS.ACCESS, DBMS.FIREBIRD, DBMS.MCKOI, DBMS.EXTREMEDB):
             query = "SELECT %s FROM %s" % (queries[Backend.getIdentifiedDbms()].count.query % '*', safeSQLIdentificatorNaming(table, True))
+        elif Backend.isDbms(DBMS.INFORMIX):
+            query = "SELECT %s FROM %s:%s" % (queries[Backend.getIdentifiedDbms()].count.query % '*', db, safeSQLIdentificatorNaming(table, True))
         else:
             query = "SELECT %s FROM %s.%s" % (queries[Backend.getIdentifiedDbms()].count.query % '*', safeSQLIdentificatorNaming(db), safeSQLIdentificatorNaming(table, True))
 
@@ -1075,8 +1111,11 @@ class Databases(object):
             logger.warning(warnMsg)
 
         elif "." in conf.tbl:
-            if not conf.db:
+            if not conf.db and not (Backend.getIdentifiedDbms() in (DBMS.MSSQL, DBMS.SYBASE) and conf.tbl.count('.') == 1):     # Note: owner/schema (e.g. dbo.users)
                 conf.db, conf.tbl = conf.tbl.split('.', 1)
+
+        if conf.db == CURRENT_DB:
+            conf.db = self.getCurrentDb()
 
         if conf.tbl is not None and conf.db is None and Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.ACCESS, DBMS.FIREBIRD, DBMS.MCKOI, DBMS.EXTREMEDB):
             warnMsg = "missing database parameter. sqlmap is going to "
@@ -1089,14 +1128,23 @@ class Databases(object):
         self.forceDbmsEnum()
 
         if conf.tbl:
-            for table in conf.tbl.split(','):
-                self._tableGetCount(conf.db, table)
+            targets = [(conf.db, table) for table in conf.tbl.split(',')]
         else:
             self.getTables()
+            targets = [(db, table) for db, tables in kb.data.cachedTables.items() for table in tables]
 
-            for db, tables in kb.data.cachedTables.items():
-                for table in tables:
-                    self._tableGetCount(db, table)
+        failed = 0
+        for db, table in targets:
+            try:
+                self._tableGetCount(db, table)
+                failed = 0
+            except SqlmapConnectionException as ex:     # Note: counting of a huge (or remote) table can take longer than the timeout
+                errMsg = "unable to retrieve the number of entries for table '%s' ('%s')" % (unsafeSQLIdentificatorNaming(table), getSafeExString(ex))
+                logger.critical(errMsg)
+
+                failed += 1
+                if failed > conf.retries:
+                    break
 
         return kb.data.cachedCounts
 
@@ -1156,13 +1204,13 @@ class Databases(object):
             for index in indexRange:
                 value = None
 
-                if Backend.getIdentifiedDbms() in (DBMS.MYSQL,):  # case with multiple processes
+                if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.HANA):  # case with multiple processes
                     query = rootQuery.blind.query3 % index
                     identifier = unArrayizeValue(inject.getValue(query, union=False, error=False, expected=EXPECTED.INT))
 
                     if not isNoneValue(identifier):
                         query = rootQuery.blind.query2 % identifier
-                        value = unArrayizeValue(inject.getValue(query, union=False, error=False, expected=EXPECTED.INT))
+                        value = unArrayizeValue(inject.getValue(query, union=False, error=False))
 
                 if isNoneValue(value):
                     query = rootQuery.blind.query % index

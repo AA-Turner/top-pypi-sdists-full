@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.2"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -7,12 +7,12 @@ include = ["xsdata_pydantic*"]
 
 [project]
 name = "xsdata_pydantic"
-description = "xsdata pydantic plugin"
+description = "Generate pydantic models from XML schemas, and read and write XML and JSON with them"
 authors = [{name = "Christodoulos Tsoulloftas", email = "chris@komposta.net"}]
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
@@ -30,7 +30,7 @@ classifiers = [
 keywords = ["xsd", "wsdl", "schema", "dtd", "binding", "xml", "json", "dataclasses", "generator", "cli", "pydantic"]
 requires-python = ">=3.11"
 dependencies = [
-    "pydantic>=2.6",
+    "pydantic>=2.11.0",
     "xsdata>=26.11",
 ]
 dynamic = ["version"]
@@ -43,7 +43,7 @@ content-type = "text/markdown"
 Homepage = "https://github.com/tefra/xsdata-pydantic"
 Source = "https://github.com/tefra/xsdata-pydantic"
 Documentation = "https://xsdata-pydantic.readthedocs.io/"
-Changelog = "https://xsdata-pydantic.readthedocs.io/en/latest/changelog.html"
+Changelog = "https://xsdata-pydantic.readthedocs.io/en/latest/changelog/"
 
 [project.entry-points]
 "xsdata.plugins.cli" = {xsdata_pydantic = "xsdata_pydantic.hooks.cli"}
@@ -54,19 +54,14 @@ xsdata_pydantic = "xsdata_pydantic.hooks.class_type"
 [project.optional-dependencies]
 cli = ["xsdata[cli]>=26.11"]
 docs = [
-    "mkdocs",
-    "mkdocs-gen-files",
-    "mkdocs-literate-nav",
+    "mkdocs<2",
     "mkdocs-material",
     "mkdocs-minify-plugin",
     "mkdocstrings[python]",
-    "markdown-exec[ansi]",
-    "pymdownx-superfence-filter-lines",
 ]
-lxml = ["lxml>=4.4.1"]
-soap = ["requests"]
+lxml = ["xsdata[lxml]>=26.11"]
+soap = ["xsdata[soap]>=26.11"]
 test = [
-    "codecov",
     "lxml",
     "pre-commit",
     "pytest",
@@ -75,7 +70,6 @@ test = [
 
 [tool.setuptools]
 include-package-data = true
-license-files = ["LICENSE"]
 
 [tool.setuptools.dynamic]
 version = {attr = "xsdata_pydantic.__version__"}
@@ -89,9 +83,6 @@ select = ["E", "F", "UP", "B", "I", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E501"]
-
-[tool.doc8]
-max-line-length = 88
 
 [tool.pytest.ini_options]
 addopts = "--color=yes"

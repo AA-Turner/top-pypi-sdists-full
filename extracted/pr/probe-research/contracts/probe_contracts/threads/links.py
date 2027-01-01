@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from ..compat import StrEnum
-from ..compute.queue import SchedulerKind
+from ..records.cluster.vocabulary import SchedulerKind
 
 #: What `metricComparison`'s page takes.
 MAX_COMPARED_RUNS = 50

@@ -49,6 +49,8 @@ I16ToF32Obj_init (I16ToF32Object *self, PyObject *args, PyObject *kwds)
   self->handle = dp_i16_to_f32_create (scale);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "I16ToF32: scale must be positive and finite");
       return -1;
@@ -61,7 +63,7 @@ I16ToF32Obj_reset (I16ToF32Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16ToF32 is destroyed");
       return NULL;
     }
   dp_i16_to_f32_reset (self->handle);
@@ -73,7 +75,7 @@ I16ToF32_step (I16ToF32Object *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16ToF32 is destroyed");
       return NULL;
     }
   int x_raw = 0;
@@ -90,7 +92,7 @@ I16ToF32_step (I16ToF32Object *self, PyObject *args)
   int16_t x = (int16_t)x_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16ToF32 is destroyed");
       return NULL;
     }
   float y = dp_i16_to_f32_step (self->handle, x);
@@ -102,7 +104,7 @@ I16ToF32_steps (I16ToF32Object *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16ToF32 is destroyed");
       return NULL;
     }
   static char *kwlist[] = { "x", "out", NULL };
@@ -154,7 +156,7 @@ I16ToF32_steps (I16ToF32Object *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (in_arr);
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "I16ToF32 is destroyed");
           return NULL;
         }
       dp_i16_to_f32_steps (self->handle,
@@ -176,7 +178,7 @@ I16ToF32_steps (I16ToF32Object *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (in_arr);
       Py_DECREF (out_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16ToF32 is destroyed");
       return NULL;
     }
   dp_i16_to_f32_steps (self->handle, (const int16_t *)PyArray_DATA (in_arr),

@@ -1,0 +1,16 @@
+mod accounting;
+mod coalesce;
+mod copy_source;
+mod cover;
+mod harness;
+mod kind_columns;
+mod legacy_dupes;
+mod load_range;
+mod manifest;
+mod no_manifest;
+mod ontology;
+mod paths;
+mod plan;
+mod recovery;
+mod theater;
+mod writer;

@@ -8,6 +8,7 @@
 #include "fastnumbers/helpers.hpp"
 #include "fastnumbers/parser/base.hpp"
 #include "fastnumbers/payload.hpp"
+#include "fastnumbers/selectors.hpp"
 #include "fastnumbers/user_options.hpp"
 
 /**
@@ -31,17 +32,19 @@ public:
         // the sign is used for numbers. Otherwise, we would have to spend
         // more effort getting the sign for all cases.
         if (flags & NumberType::Float && !(flags & NumberType::User)) {
-            set_negative(get_double() < 0);
+            set_negative(std::signbit(get_double()));
         }
     }
+    NumericParser(PyObject*, const UserOptions&&) = delete;
 
     // No default constructor
     NumericParser() = delete;
 
-    // Default copy/assignment/destruction
-    NumericParser(const NumericParser&) = default;
+    // Move construction is supported, but copying and assignment are not
+    NumericParser(const NumericParser&) = delete;
     NumericParser(NumericParser&&) = default;
-    NumericParser& operator=(const NumericParser&) = default;
+    NumericParser& operator=(const NumericParser&) = delete;
+    NumericParser& operator=(NumericParser&&) = delete;
     ~NumericParser() = default;
 
     /// Convert the stored object to a python int
@@ -69,18 +72,18 @@ public:
             if (options().do_denoise() && (get_number_type() & NumberType::IntLike)) {
                 return Parser::float_as_int_without_noise(m_obj);
             } else {
-                return PyNumber_Long(m_obj);
+                return python_as_int(m_obj);
             }
         } else if (coerce) {
             if (options().do_denoise() && (get_number_type() & NumberType::IntLike)) {
                 return Parser::float_as_int_without_noise(m_obj);
             } else if (get_number_type() & (NumberType::IntLike | NumberType::Integer)) {
-                return PyNumber_Long(m_obj);
+                return python_as_int(m_obj);
             } else {
-                return PyNumber_Float(m_obj);
+                return catch_int_to_float_overflow(python_as_float(m_obj), m_obj);
             }
         } else {
-            return PyNumber_Float(m_obj);
+            return catch_int_to_float_overflow(python_as_float(m_obj), m_obj);
         }
     }
 
@@ -213,6 +216,67 @@ private:
     /// Return the object as a double. No error checking is performed.
     double get_double() const noexcept { return PyFloat_AS_DOUBLE(m_obj); }
 
+    /// Convert the numeric object to a Python int.
+    PyObject* python_as_int(PyObject* obj) const noexcept
+    {
+        // PyNumber_Long does not consider __float__ so in that case
+        // we have to extract the float explicitly and then convert to an int.
+        const bool is_float = bool(get_number_type() & NumberType::Float);
+        const bool is_user = bool(get_number_type() & NumberType::User);
+        if (is_float && is_user && !options().replicate_builtin_behavior()) {
+            const double val = PyFloat_AsDouble(obj);
+            if (val == -1.0 && PyErr_Occurred()) {
+                return nullptr;
+            }
+            return PyLong_FromDouble(val);
+        }
+        return PyNumber_Long(obj);
+    }
+
+    /// Convert the numeric object to a Python float.
+    PyObject* python_as_float(PyObject* obj) const noexcept
+    {
+        // PyNumber_Float does not consider __int__ so in that case
+        // we have to extract the int explicitly and then convert to a float.
+        const bool has_nmeth = Py_TYPE(m_obj)->tp_as_number != nullptr;
+        const bool is_int = bool(get_number_type() & NumberType::Integer);
+        const bool is_user = bool(get_number_type() & NumberType::User);
+        const bool has_index
+            = has_nmeth && Py_TYPE(m_obj)->tp_as_number->nb_index != nullptr;
+        const bool has_int
+            = has_nmeth && Py_TYPE(m_obj)->tp_as_number->nb_int != nullptr;
+        const bool allow = !options().replicate_builtin_behavior();
+        if (is_int && is_user && !has_index && has_int && allow) {
+            PyObject* int_obj = PyNumber_Long(obj);
+            if (int_obj != nullptr) {
+                PyObject* float_obj = PyNumber_Float(int_obj);
+                Py_DECREF(int_obj);
+                return float_obj;
+            }
+            return int_obj; // raise the exception
+        }
+        return PyNumber_Float(obj);
+    }
+
+    /// Catch an OverflowError from converting a huge integer to a float
+    /// and translate it to an internal error type (clearing the python error).
+    /// All other values (including other errors) are propagated as-is.
+    RawPayload<PyObject*>
+    catch_int_to_float_overflow(PyObject* obj, PyObject* orig) const noexcept
+    {
+        if (obj == nullptr && !options().replicate_builtin_behavior() && PyErr_Occurred()
+            && PyErr_ExceptionMatches(PyExc_OverflowError)) {
+            PyErr_Clear();
+            const int is_negative
+                = PyObject_RichCompareBool(orig, Selectors::POS_ZERO, Py_LT);
+            if (is_negative < 0) {
+                PyErr_Clear();
+            }
+            return is_negative > 0 ? ErrorType::NEG_OVERFLOW : ErrorType::POS_OVERFLOW;
+        }
+        return obj;
+    }
+
     /// Use the value of the float to add qualifiers
     /// if the float is infinite, NaN, or intlike.
     NumberFlags float_properties(const double val, NumberFlags props) const noexcept
@@ -239,7 +303,7 @@ private:
     {
         if (value == static_cast<T>(-1) && PyErr_Occurred()) {
             const ErrorType err = PyErr_ExceptionMatches(PyExc_OverflowError)
-                ? ErrorType::OVERFLOW_
+                ? ErrorType::INT_OVERFLOW
                 : ErrorType::BAD_VALUE;
             PyErr_Clear();
             return err;
@@ -254,7 +318,7 @@ private:
         int overflow = false;
         const T value = func(m_obj, &overflow);
         if (overflow) {
-            return ErrorType::OVERFLOW_;
+            return ErrorType::INT_OVERFLOW;
         }
         if (value == static_cast<T>(-1) && PyErr_Occurred()) {
             PyErr_Clear();

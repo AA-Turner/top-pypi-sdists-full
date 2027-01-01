@@ -60,7 +60,13 @@ from typing import (
     Union,
 )
 
+import yaml
+
 from ..action_state import ActionState
+from ..authoring.road_user_bounds import (
+    EGO_DECEL_PARAMETER,
+    EGO_PACE_DECEL_PARAMETER,
+)
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
@@ -136,7 +142,139 @@ _DISTANCE_TYPES = {
     "cartesianDistance": "EUCLIDEAN",
 }
 
+#: Autoware's ``limit.min_acc`` (autoware_launch, ``common.param.yaml``), as a
+#: braking magnitude: the hardest it plans to brake.
+AUTOWARE_LIMIT_DECEL_MPS2 = 2.5
+#: Autoware's ``normal.min_acc`` (the same file), as a braking magnitude: how
+#: hard it brakes for an ordinary slow-down.
+AUTOWARE_NORMAL_DECEL_MPS2 = 1.0
 _ELEMENT_STATES = {state.value for state in ActionState}
+#: Autoware's turn indicator reports (``TurnIndicatorsReport``), as the
+#: framework's turn_indicator condition names what a vehicle shows.
+_TURN_INDICATORS = {
+    "DISABLE": "OFF",
+    "ENABLE_LEFT": "LEFT",
+    "ENABLE_RIGHT": "RIGHT",
+}
+#: Autoware control_evaluator's metric topics a UserDefinedValueCondition may
+#: read (``/control/control_evaluator/metrics/<name>``) that the document
+#: measures itself: the distance from the ego's body to the nearest
+#: uncrossable boundary on its left or right, as an area_distance condition
+#: to the linestrings of :data:`UNCROSSABLE_BOUNDARY_ATTRIBUTES` on that side.
+#: Every other metric topic is left out.
+_CONTROL_EVALUATOR_METRICS = "/control/control_evaluator/metrics/"
+_UNCROSSABLE_BOUNDARY_SIDES = {
+    "left_uncrossable_boundary_distance": "left",
+    "right_uncrossable_boundary_distance": "right",
+}
+#: The linestrings that are Autoware's uncrossable boundaries, as an area's
+#: ``attributes``: boundary_departure_checker's default uncrossable types
+#: (``get_uncrossable_linestrings_near_pose``), ``road_border`` alone, matched
+#: on the linestring's ``type``, which control_evaluator leaves as they are.
+UNCROSSABLE_BOUNDARY_ATTRIBUTES = "type=road_border"
+#: The rules that hold at a large distance, where Autoware reads its search
+#: distance for no boundary in reach and the area_distance condition reads
+#: nothing, and so does not hold.
+_HOLDS_FAR_RULES = ("greaterThan", "greaterOrEqual")
+#: The rules that hold below their value: where it is at least Autoware's
+#: least search distance (5 m, with a footprint of no offset), Autoware may
+#: hold for a boundary out of its reach, or none, that the document measures
+#: as far as it is.
+_HOLDS_NEAR_RULES = ("lessThan", "lessOrEqual")
+_LEAST_SEARCH_DISTANCE_M = 5.0
+#: A phase ssv2 holds (``duration: INF``) as a document's phase: long enough
+#: that no run sees it end (:meth:`_Translation._phase_duration`).
+_HELD_PHASE_S = 1.0e7
+#: The states a check that runs no command is in once done, and stays in
+#: (:meth:`_Translation._no_op_event`).
+_DONE_STATES = ("completeState", "endTransition")
+#: The shell commands that do nothing: a check's only action.
+_NO_OP_COMMANDS = re.compile(r"\s*(?::|true|echo(?:\s.*)?)\s*", re.S)
+
+
+#: The entity kinds a driver drives along the lanes, keeping a lane offset.
+_ROAD_USER_KINDS = ("ego", "vehicle", "motorcycle", "bicycle")
+
+
+def _lane_offset_given(position: Optional[Node], values: Any) -> bool:
+    """Whether *position* is a LanePosition or RelativeLanePosition with a
+    non-zero ``offset``: a place off its lane's centre that ssv2 drives a
+    road user on from at that offset."""
+    kind, body = choice(position)
+    if kind not in ("LanePosition", "RelativeLanePosition"):
+        return False
+    return bool(values.number(attr(body, "offset", "0")) != 0)
+
+
+def _vehicle_info_axles(info: Union[str, Path, Mapping[str, Any]]) -> dict[str, float]:
+    """The wheelbase, track and turning radius an Autoware ``vehicle_info``
+    (a ``vehicle_info.param.yaml``, or its parameters) gives, as
+    :class:`~..authoring.models.SpecifiedVehicle` fields.
+
+    Raises:
+        ValueError: It lacks ``wheel_base``, ``wheel_tread`` or
+            ``max_steer_angle``, or one is out of range.
+    """
+    if not isinstance(info, Mapping):
+        loaded = yaml.safe_load(Path(info).read_text(encoding="utf-8"))
+        info = loaded if isinstance(loaded, Mapping) else {}
+    params: Mapping[str, Any] = info
+    # A ROS 2 parameter file nests them under a node pattern.
+    for node in info.values() if "wheel_base" not in info else ():
+        if isinstance(node, Mapping) and isinstance(
+            node.get("ros__parameters"), Mapping
+        ):
+            params = node["ros__parameters"]
+            break
+    try:
+        wheelbase = float(params["wheel_base"])
+        tread = float(params["wheel_tread"])
+        steering = float(params["max_steer_angle"])
+    except (KeyError, TypeError, ValueError) as why:
+        raise ValueError(
+            f"the vehicle_info has no usable wheel_base, wheel_tread and max_steer_angle: {why}"
+        ) from None
+    if not (wheelbase > 0 and tread > 0 and 0 < steering < math.pi / 2):
+        raise ValueError(
+            "the vehicle_info's wheel_base, wheel_tread or max_steer_angle is out of range"
+        )
+    return {
+        "wheelbase_m": wheelbase,
+        "wheel_tread_m": tread,
+        # The outer front wheel's centre, at full lock, as from the axles.
+        "minimum_turning_radius_m": round(wheelbase / math.sin(steering), 3),
+    }
+
+
+def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "ConditionNode":
+    """*node* with each ``sticky`` in it latching only once *started* holds.
+
+    ssv2 evaluates an event's start trigger only while its act runs, so a
+    ``conditionEdge: sticky`` there latches on what happens after the act
+    started -- not on a standstill at the scenario's start, say, before the
+    act it guards began."""
+    children = [_latched_after(c, started) for c in node.children]
+    if node.type == "sticky":
+        children = [_node("all", [started.model_copy(deep=True), *children])]
+    return node.model_copy(update={"children": children})
+
+
+def _walk_straight_command(action: Node) -> bool:
+    """Whether *action* is ssv2's ``WalkStraightAction`` custom command."""
+    command = child(child(action, "UserDefinedAction"), "CustomCommandAction")
+    command_type = attr(command, "type") if command is not None else None
+    return (
+        isinstance(command_type, str) and command_type.strip() == "WalkStraightAction"
+    )
+
+
+def _no_op_command(action: Node) -> bool:
+    """Whether *action* is a custom command that does nothing
+    (:data:`_NO_OP_COMMANDS`)."""
+    command = child(child(action, "UserDefinedAction"), "CustomCommandAction")
+    command_type = attr(command, "type") if command is not None else None
+    return command_type is not None and bool(_NO_OP_COMMANDS.fullmatch(command_type))
+
 
 #: set_speed's band for a speed reached (``ARRIVAL_TOLERANCE_KMH`` and
 #: ``ARRIVAL_TOLERANCE_FRACTION`` of actions/set_speed.py, which the
@@ -248,7 +386,10 @@ class _Geometry:
         if self._map is None:
             from ..sweeper.map_loader import load_lanelet2_map  # noqa: PLC0415
 
-            self._map = load_lanelet2_map(self.files.lanelet2, self.files.xodr)
+            # Shared with the other scenarios converted on this map.
+            self._map = load_lanelet2_map(
+                self.files.lanelet2, self.files.xodr, cached=True
+            )
         return self._map
 
     def lanelet(self, lanelet_id: int, needed_for: str) -> Any:
@@ -269,11 +410,11 @@ class _Geometry:
         return self._rules
 
     def graph(self, needed_for: str) -> Any:
-        import lanelet2  # noqa: PLC0415
+        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
         lanelet_map = self.lanelet_map(needed_for)
         if self._graph is None:
-            self._graph = lanelet2.routing.RoutingGraph(lanelet_map, self.rules())
+            self._graph = create_routing_graph(lanelet_map)
         return self._graph
 
     def signal_elements(self, signal_id: int) -> list[int]:
@@ -557,6 +698,11 @@ class _Translation:
         #: Storyboard element type -> name -> the document action ids it became.
         self.element_ids: dict[str, dict[str, list[str]]] = {}
         self._open_scopes: list[list[str]] = []
+        #: Storyboard element type -> name -> when its no-op commands are done
+        #: (:meth:`_no_op_event`); each open scope's list, by the scope's id.
+        self.element_done: dict[str, dict[str, list["ConditionNode"]]] = {}
+        self._done_of: dict[int, list["ConditionNode"]] = {}
+        self._learned_done: dict[str, dict[str, list["ConditionNode"]]] = {}
         self._learned: tuple[dict[str, list[str]], dict[str, list[str]]] = ({}, {})
         self._learned_elements: dict[str, dict[str, list[str]]] = {}
         self.parameter_sets: dict[str, list[tuple[str, Any]]] = {}
@@ -792,6 +938,37 @@ class _Translation:
                         max=value,
                     )
                 )
+        if self._autoware_driven and EGO_DECEL_PARAMETER not in taken:
+            # Autoware plans no harder a stop than its limit: a driver standing
+            # in for it keeps to the same (the preview's limits.max_decel_mps2).
+            out.append(
+                DocumentParameter(
+                    name=EGO_DECEL_PARAMETER,
+                    default=AUTOWARE_LIMIT_DECEL_MPS2,
+                    unit="m/s^2",
+                    description=(
+                        "The hardest the ego plans to brake: Autoware's "
+                        "limit.min_acc (autoware_launch's common.param.yaml)"
+                    ),
+                    min=0.0,
+                    max=AUTOWARE_LIMIT_DECEL_MPS2,
+                )
+            )
+        if self._autoware_driven and EGO_PACE_DECEL_PARAMETER not in taken:
+            out.append(
+                DocumentParameter(
+                    name=EGO_PACE_DECEL_PARAMETER,
+                    default=AUTOWARE_NORMAL_DECEL_MPS2,
+                    unit="m/s^2",
+                    description=(
+                        "How hard the ego brakes for an ordinary slow-down: "
+                        "Autoware's normal.min_acc (autoware_launch's "
+                        "common.param.yaml)"
+                    ),
+                    min=0.0,
+                    max=AUTOWARE_LIMIT_DECEL_MPS2,
+                )
+            )
         return out
 
     def _declared(self) -> set[str]:
@@ -841,6 +1018,21 @@ class _Translation:
         out["traffic_signal_controllers"] = self._signal_controllers()
         return out
 
+    def _phase_duration(self, phase: Node, path: str) -> float:
+        """A phase's duration, seconds.  ssv2 holds a phase of ``INF`` until
+        an action moves the controller on; the document's phases are finite,
+        and the framework holds one by its being long enough
+        (:class:`~..actions.traffic_signal_controller.TrafficSignalControllerAction`):
+        :data:`_HELD_PHASE_S`, longer than any run."""
+        duration = self.values.number(attr(phase, "duration"))
+        if math.isinf(duration) and duration > 0:
+            self.info(
+                path,
+                f"phase {attr(phase, 'name')!r} is held (INF): {_HELD_PHASE_S:g} s, longer than any run",
+            )
+            return _HELD_PHASE_S
+        return duration
+
     def _signal_controllers(self) -> list[Any]:
         from ..authoring.models import (  # noqa: PLC0415
             SignalControllerRef,
@@ -862,7 +1054,7 @@ class _Translation:
                 phases = [
                     SignalPhaseRef(
                         name=self.values.text(attr(p, "name")),
-                        duration_seconds=self.values.number(attr(p, "duration")),
+                        duration_seconds=self._phase_duration(p, path),
                         states=[
                             SignalStateRef(
                                 lanelet2_regulatory_element_id=element,
@@ -1029,7 +1221,9 @@ class _Translation:
             box = child(body, "BoundingBox")
             dimensions = child(box, "Dimensions")
             if is_ego and kind == "Vehicle":
-                specified = self._specified_vehicle(body, values, path)
+                specified = self._specified_vehicle(
+                    body, values, path, autoware=fields.get("driven_by") == "autoware"
+                )
                 if specified is not None:
                     fields["specified_vehicle"] = specified
             if (
@@ -1062,9 +1256,18 @@ class _Translation:
             )
             self.models[entity_id] = model
 
-    def _specified_vehicle(self, vehicle: Node, values: Values, path: str) -> Any:
+    def _specified_vehicle(
+        self, vehicle: Node, values: Values, path: str, *, autoware: bool = False
+    ) -> Any:
         """The ego's vehicle as the scenario specifies it: its box, its axles
-        and how tight it turns (the front axle's ``maxSteering``)."""
+        and how tight it turns (the front axle's ``maxSteering``).
+
+        An ego Autoware drives turns as Autoware's ``vehicle_info`` says, not
+        as the scenario's axles do: ssv2 drives Autoware's vehicle model, and
+        a scenario's axles are often its defaults. Given one (the
+        ``vehicle_info`` option), its wheelbase, track and steering stand in
+        for the axles'; the box stays the scenario's, which ssv2 sizes from
+        the same ``vehicle_info``."""
         from ..authoring.models import SpecifiedVehicle  # noqa: PLC0415
 
         try:
@@ -1090,6 +1293,15 @@ class _Translation:
                         fields["minimum_turning_radius_m"] = round(
                             wheelbase / math.sin(steering), 3
                         )
+            info = self.options.get("vehicle_info")
+            if autoware and info is not None:
+                axles = _vehicle_info_axles(info)
+                fields.update(axles)
+                self.info(
+                    path,
+                    "the ego turns as the vehicle_info given: "
+                    + ", ".join(f"{k} {v}" for k, v in axles.items()),
+                )
             return SpecifiedVehicle(**fields)
         except (Unsupported, ValueError) as why:
             self.warn(path, f"the ego's specification is not carried over: {why}")
@@ -1192,6 +1404,38 @@ class _Translation:
             model.spawn.t,
             model.spawn.heading,
         )
+
+    def _box_centred(self, place: _Place, name: str, path: str) -> _Place:
+        """*place*, where ssv2 puts entity *name*'s reference point, moved to
+        where the entity's box centre then is.
+
+        ssv2 places an entity by its reference point (a vehicle's rear axle),
+        and its ``BoundingBox`` ``Center`` is the box's offset from that point
+        in the entity's frame. The framework places an entity by its box
+        centre, so a vehicle spawned at ssv2's place sat that far behind."""
+        entity = self.entities.get(name)
+        if entity is None:
+            return place
+        centre = child(child(entity.node, "BoundingBox"), "Center")
+        if centre is None:
+            return place
+        try:
+            x = entity.values.number(attr(centre, "x", "0"))
+            y = entity.values.number(attr(centre, "y", "0"))
+        except Unsupported as why:
+            self.warn(path, f"placed by its reference point: {why}")
+            return place
+        if not (x or y):
+            return place
+        cos, sin = math.cos(place.heading), math.sin(place.heading)
+        along = round(x * cos - y * sin, 4)
+        across = round(x * sin + y * cos, 4)
+        s = place.s
+        if isinstance(s, str):
+            s = "${(" + s[2:-1] + ") + " + f"{along:g}" + "}" if along else s
+        else:
+            s = s + along
+        return _Place(place.lanelet_id, s, place.t + across, place.heading)
 
     def _relative(self, kind: str, body: Node, path: str) -> _Place:
         """A position relative to an entity, from where that entity spawns
@@ -1380,11 +1624,14 @@ class _Translation:
                 for k, v in self.element_ids.items()
             }
             sets = dict(self.parameter_sets)
+            done = {k: set(v) for k, v in self.element_done.items()}
             settled = (
                 learned == self._learned
                 and elements == self._learned_elements
                 and set(sets) == set(self._learned_sets)
+                and done == {k: set(v) for k, v in self._learned_done.items()}
             )
+            self._learned_done = self.element_done
             self._learned, self._learned_elements, self._learned_sets = (
                 learned,
                 elements,
@@ -1409,6 +1656,7 @@ class _Translation:
         self._init()
         self._stories()
         self._added_speeds()
+        self._kept_lane_offsets()
         self._follow_gaps()
         self._following()
 
@@ -1418,8 +1666,12 @@ class _Translation:
         self._used_action_ids = set()
         self.action_ids, self.event_ids = {}, {}
         self.element_ids = {}
+        self.element_done, self._done_of = {}, {}
         self._open_scopes = []
         self.parameter_sets = {}
+        #: Entity id -> the lane offset (m, positive left) a road user spawns
+        #: at by a LanePosition, which ssv2 keeps along its route.
+        self._spawn_offsets: dict[str, float] = {}
 
     def _unlit_signals(self) -> None:
         """ssv2's traffic signals show nothing until the scenario sets them,
@@ -1508,13 +1760,16 @@ class _Translation:
         kind, body = choice(action)
         inner_kind, inner = choice(body)
         if kind == "TeleportAction":
-            place = self.place(child(body, "Position"), path, expr=True)
+            place = self._box_centred(
+                self.place(child(body, "Position"), path, expr=True), name, path
+            )
             model.spawn = SpawnSpec(
                 lanelet_id=place.lanelet_id,
                 s=SValue(value=place.s),
                 t=place.t,
                 heading=place.heading,
             )
+            self._note_spawn_offset(entity, child(body, "Position"), place)
             return
         if entity.kind == "prop":
             raise Unsupported(f"a {kind} of a prop")
@@ -1522,14 +1777,21 @@ class _Translation:
             target_kind, target = choice(child(inner, "SpeedActionTarget"))
             if target_kind != "AbsoluteTargetSpeed":
                 raise Unsupported("an initial speed relative to another entity")
-            if entity.kind == "pedestrian":
+            dynamics = child(inner, "SpeedActionDynamics")
+            shape = self._safe_text(attr(dynamics, "dynamicsShape")) or "step"
+            driven = entity.kind == "ego" and entity.autoware
+            if entity.kind == "pedestrian" or (shape != "step" and not driven):
+                # A change over time starts from rest: ssv2 runs it from the
+                # entity's speed as the run begins, as it does any speed
+                # action's dynamics; spawned at the target, the vehicle would
+                # be at it at once and the change would have nothing to do.
                 model.initial_speed_kmh = 0.0
             else:
                 model.initial_speed_kmh = self.values.quantity(
                     attr(target, "value"), scale=3.6
                 )
             self._speeded.add(name)
-            if not (entity.kind == "ego" and entity.autoware):
+            if not driven:
                 # ssv2 holds the speed after the init phase too; spawned at it,
                 # a vehicle would be driven at its driver's own speed after.
                 self._add(action, name, None, path, "initial speed", phase="init")
@@ -1544,6 +1806,103 @@ class _Translation:
             model.goal = GoalSpec(lanelet_id=place.lanelet_id, s=float(place.s))
             return
         self._add(action, name, None, path, "init", phase="init")
+
+    def _note_spawn_offset(
+        self, entity: Any, position: Optional[Node], place: _Place
+    ) -> None:
+        """Remember the lane offset road user *entity* spawns at, *place*'s
+        ``t``, when a LanePosition or RelativeLanePosition with an offset
+        puts it there: ssv2 keeps a
+        road user's lane offset as it drives its route
+        (:meth:`_kept_lane_offsets`).  None for a pedestrian, nor for a world
+        position, whose offset from the lane is where it happens to stand;
+        the ego's is dropped there if Autoware drives it."""
+        if entity.kind not in _ROAD_USER_KINDS:
+            return
+        if not _lane_offset_given(position, self.values):
+            self._spawn_offsets.pop(entity.id, None)
+            return
+        self._spawn_offsets[entity.id] = round(float(place.t), 3)
+
+    def _kept_lane_offsets(self) -> None:
+        """Every road user spawned off its lane's centre (a LanePosition's or
+        RelativeLanePosition's ``offset``) keeps that offset as it drives on,
+        as ssv2 keeps it: a bicycle spawned near the road's edge rides there.
+        Along the routes its driver drives (``lane_offset_m`` of a ``driver``
+        mode routing), or, with none, from the start (an init ``lane_offset``).
+        The offset is the spawn's; a route goal's own offset is not honoured
+        separately.  ssv2 ends a lane change at its ``targetLaneOffset`` (0
+        unless given) and a teleport at the place's offset: not at the
+        spawn's.  An ego Autoware drives keeps its own place in the lane, and
+        one no Autoware drives keeps a lane offset only along a route."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        kept: set[str] = set()
+        spawns = {a.actor: a.id for a in self.actions if a.type == "spawn"}
+        offsets = {
+            actor: offset
+            for actor, offset in self._spawn_offsets.items()
+            if (model := self.models.get(actor)) is not None
+            and not (model.kind == "ego" and model.driven_by == "autoware")
+        }
+        for node in self.actions:
+            actor = node.actor or ""
+            offset = offsets.get(actor)
+            if offset is None or node.type != "routing":
+                continue
+            if node.params.get("mode", "driver") != "driver":
+                continue
+            node.params["lane_offset_m"] = offset
+            kept.add(actor)
+            self.info(
+                f"Storyboard/{node.id}",
+                f"keeps the {offset:+.2f} m lane offset it spawns at along its "
+                "route, as ssv2 does",
+            )
+        for actor, offset in offsets.items():
+            if actor in kept:
+                continue
+            path = f"Storyboard/Init/{actor}"
+            if self.models[actor].kind == "ego":
+                self.warn(
+                    path,
+                    f"spawns {offset:+.2f} m off its lane's centre, which ssv2 "
+                    "keeps as it drives on, but it is given no route to keep it "
+                    "along: its driver drives it on the lane's centre",
+                )
+                continue
+            # One added during the run keeps it from when it is spawned.
+            spawned_by = spawns.get(actor)
+            self.actions.append(
+                ActionNode(
+                    id=self._action_id(f"{actor}_lane_offset"),
+                    type="lane_offset",
+                    title=f"ssv2's lane offset ({actor})",
+                    actor=actor,
+                    params={"offset_m": offset},
+                    trigger=(
+                        None
+                        if spawned_by is None
+                        else _node(
+                            "action_state", action=spawned_by, state="completeState"
+                        )
+                    ),
+                    phase="init" if spawned_by is None else "pre_tick",
+                )
+            )
+            kept.add(actor)
+            self.info(
+                path,
+                f"keeps the {offset:+.2f} m lane offset it spawns at as it drives "
+                "on, as ssv2 does",
+            )
+        for node in self.actions:
+            if (node.actor or "") not in kept:
+                continue
+            if node.type == "lane_change" and node.params.get("direction") != "keep":
+                node.params.setdefault("target_lane_offset_m", 0.0)
+            elif node.type == "teleport":
+                node.params.setdefault("lane_offset_m", 0.0)
 
     def _default_speeds(self) -> None:
         """What ssv2 does with a road user no init SpeedAction gives a speed:
@@ -1952,21 +2311,24 @@ class _Translation:
                     self._close(act_scope)
             finally:
                 self.values = saved
-                self._open_scopes = [
-                    x for x in self._open_scopes if x is not story_scope
-                ]
+                self._close(story_scope)
 
     def _close(self, scope: list[str]) -> None:
         self._open_scopes = [x for x in self._open_scopes if x is not scope]
+        self._done_of.pop(id(scope), None)
 
     def _scope(self, element_type: str, *names: str) -> list[str]:
         """Open a storyboard element that the action ids made inside it
         belong to, under each of its *names* (its own, its path)."""
         ids: list[str] = []
+        done: list["ConditionNode"] = []
         table = self.element_ids.setdefault(element_type, {})
+        done_table = self.element_done.setdefault(element_type, {})
         for name in names:
             table.setdefault(name, ids)
+            done_table.setdefault(name, done)
         self._open_scopes.append(ids)
+        self._done_of[id(ids)] = done
         return ids
 
     def _group(
@@ -2044,12 +2406,15 @@ class _Translation:
             self.error(path, "the event cannot start in the document; left out")
             return
         if act_trigger is not None and own is not None:
+            started = _node("sticky", [act_trigger.model_copy(deep=True)])
             trigger: Optional["ConditionNode"] = _node(
-                "all", [_node("sticky", [act_trigger.model_copy(deep=True)]), own]
+                "all", [started, _latched_after(own, started)]
             )
         else:
             trigger = own if own is not None else act_trigger
         event_name = attr(event, "name") or ""
+        if self._no_op_event(event, trigger, path, event_name, full_name):
+            return
         ids: list[str] = []
         for named in self._fold_walking_speed(children(event, "Action"), actors, path):
             label = attr(named, "name") or event_name or "event"
@@ -2068,6 +2433,39 @@ class _Translation:
             self.event_ids.setdefault(full_name, []).extend(ids)
         for scope in self._open_scopes:
             scope.extend(ids)
+
+    def _no_op_event(
+        self,
+        event: Node,
+        trigger: Optional["ConditionNode"],
+        path: str,
+        event_name: str,
+        full_name: str,
+    ) -> bool:
+        """An event whose every action is a shell command that does nothing
+        (``:``, ``true``, ``echo ...``) -- a check, which a scenario waits
+        for by the state of its event, maneuver or act -- has no action in
+        the document.  It is done once its trigger holds after its act
+        started, and stays done: that is kept for the storyboard element
+        state conditions that name it or what holds it
+        (:meth:`_value_condition`)."""
+        actions = children(event, "Action")
+        if not actions or not all(_no_op_command(a) for a in actions):
+            return False
+        done = _node(
+            "sticky", [(trigger or _node("always_true")).model_copy(deep=True)]
+        )
+        table = self.element_done.setdefault("event", {})
+        for name in {event_name, full_name} - {""}:
+            table.setdefault(name, []).append(done)
+        for scope in self._open_scopes:
+            self._done_of[id(scope)].append(done)
+        self.info(
+            path,
+            "a check that runs no command: done once its trigger holds, for the "
+            "conditions that wait on it",
+        )
+        return True
 
     def _fold_walking_speed(
         self, actions: list[Node], actors: list[str], path: str
@@ -2203,6 +2601,16 @@ class _Translation:
                 ):
                     raise Unsupported(f"{actor} is not an entity the document drives")
                 actor_id = entity.id
+                if entity.kind == "pedestrian" and _walk_straight_command(action):
+                    # ssv2's WalkStraightAction has a pedestrian walk ahead,
+                    # off its lane: the way the document walks every one
+                    # (walk_straight, from its SpeedActions).
+                    self.info(
+                        path,
+                        f"WalkStraightAction: {actor} walks straight ahead, as"
+                        " the document walks a pedestrian",
+                    )
+                    return None
             simplified = _simplify(trigger)
             type_, params, gates = self._action(action, actor, path, simplified)
         except Unsupported as why:
@@ -2320,17 +2728,23 @@ class _Translation:
                 raise Unsupported("a teleport of no entity")
             if entity.kind == "ego":
                 raise Unsupported("a teleport of the ego during the run")
-            place = self.place(child(body, "Position"), path, expr=True)
-            return (
-                "teleport",
-                {
-                    "lanelet_id": place.lanelet_id,
-                    "s": place.s,
-                    "t": place.t,
-                    "heading": place.heading,
-                },
-                [],
+            place = self._box_centred(
+                self.place(child(body, "Position"), path, expr=True),
+                entity.name,
+                path,
             )
+            params = {
+                "lanelet_id": place.lanelet_id,
+                "s": place.s,
+                "t": place.t,
+                "heading": place.heading,
+            }
+            if entity.kind in _ROAD_USER_KINDS and _lane_offset_given(
+                child(body, "Position"), v
+            ):
+                # ssv2 drives it on at the lane offset it was put at.
+                params["lane_offset_m"] = round(float(place.t), 3)
+            return "teleport", params, []
         if kind == "GlobalAction":
             return self._global(body, actor, path)
         if kind == "UserDefinedAction":
@@ -2339,10 +2753,42 @@ class _Translation:
                 f"the custom command {self._safe_text(attr(command, 'type'))!r}"
             )
         if kind == "ControllerAction":
+            return self._assigned_controller(body, entity, path)
+        raise Unsupported(f"a {kind or 'missing'} action")
+
+    def _assigned_controller(
+        self, body: Node, entity: Optional[_Entity], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        """A controller assigned to the ego with a ``maxSpeed`` property: the
+        velocity limit ssv2 hands Autoware, which is what ``set_speed`` gives
+        a driven ego -- a limit its driver keeps under, not a speed it is put
+        at.  Its other properties tune the stack ssv2 runs, and have no
+        equivalent; the drivers of the document's vehicles are its own."""
+        controller = child(child(body, "AssignControllerAction"), "Controller")
+        properties = {
+            self._safe_text(attr(p, "name")) or "": attr(p, "value")
+            for p in children(child(controller, "Properties"), "Property")
+        }
+        if entity is None or entity.kind != "ego" or "maxSpeed" not in properties:
             raise Unsupported(
                 "a controller action (the document's drivers are not assigned)"
             )
-        raise Unsupported(f"a {kind or 'missing'} action")
+        others = sorted(set(properties) - {"maxSpeed"})
+        if others:
+            self.info(path, f"the controller's {', '.join(others)}: no equivalent")
+        self.info(
+            path,
+            "the ego's maxSpeed is the velocity limit its driver keeps under (set_speed)",
+        )
+        return (
+            "set_speed",
+            {
+                "target_speed_kmh": self.values.quantity(
+                    properties["maxSpeed"], scale=3.6
+                )
+            },
+            [],
+        )
 
     def _speed(
         self, inner: Node, entity: Optional[_Entity], path: str
@@ -2354,9 +2800,14 @@ class _Translation:
         dimension = self._safe_text(attr(dynamics, "dynamicsDimension")) or "time"
         rate: Optional[Any] = None
         if shape != "step" and dimension == "rate":
+            # ssv2 takes a rate's size, whatever its sign (EntityBase's
+            # setLinearAcceleration: std::abs): a deceleration is often
+            # written negative, and from a parameter as often as not.
             rate = v.quantity(attr(dynamics, "value"), scale=3.6)
             if isinstance(rate, float):
                 rate = abs(rate)
+            elif isinstance(rate, str) and rate.startswith("${") and rate.endswith("}"):
+                rate = f"${{abs({rate[2:-1]})}}"
         elif shape != "step" and v.number(attr(dynamics, "value", "0")) != 0:
             self.warn(
                 path,
@@ -2430,7 +2881,8 @@ class _Translation:
             raise Unsupported(f"a {target_kind or 'missing'} lane change target")
         offset = attr(inner, "targetLaneOffset")
         if offset is not None and v.number(offset) != 0:
-            self.warn(path, "the target lane offset is not carried over")
+            # Across to the new lane, it drives on that far off its centre.
+            params["target_lane_offset_m"] = round(v.number(offset), 3)
         dynamics = child(inner, "LaneChangeActionDynamics")
         dimension = self._safe_text(attr(dynamics, "dynamicsDimension")) or "distance"
         if dimension == "distance" and attr(dynamics, "value") is not None:
@@ -2562,7 +3014,9 @@ class _Translation:
             if entity is None:
                 raise Unsupported(f"{name} is not an entity of the document")
             if action_kind == "AddEntityAction":
-                place = self.place(child(action, "Position"), path)
+                place = self._box_centred(
+                    self.place(child(action, "Position"), path), name, path
+                )
                 model = self.models[entity.id]
                 if model.kind == "ego":
                     raise Unsupported("adding the ego during the run")
@@ -2573,6 +3027,7 @@ class _Translation:
                     heading=place.heading,
                     hidden=True,
                 )
+                self._note_spawn_offset(entity, child(action, "Position"), place)
                 return (
                     "spawn",
                     {
@@ -2668,7 +3123,10 @@ class _Translation:
                 v.text(attr(e, "entityRef")) for e in children(triggering, "EntityRef")
             ]
             kind, body = choice(child(by_entity, "EntityCondition"))
-            nodes = [self._entity_condition(kind, body, e, path) for e in entities]
+            nodes = [
+                self._entity_condition(kind, body, e, path, triggering=entities)
+                for e in entities
+            ]
             if not nodes:
                 raise Unsupported("an entity condition with no entity")
             rule = self._safe_text(attr(triggering, "triggeringEntitiesRule")) or "any"
@@ -2722,6 +3180,18 @@ class _Translation:
         if name not in _RULES:
             raise Unsupported(f"the rule {name!r}")
         return build(_RULES[name])
+
+    def _done(self, element_type: str, element: str) -> list["ConditionNode"]:
+        """When the no-op checks in storyboard element *element* are done
+        (:meth:`_no_op_event`): this pass's, else what the pass before
+        learned (a condition may name an element the storyboard comes to
+        later)."""
+        for tables in (self.element_done, self._learned_done):
+            table = tables.get(element_type, {})
+            found = table.get(element) or table.get(element.rsplit("::", 1)[-1])
+            if found:
+                return found
+        return []
 
     def _element_state(self, action_id: str, state: str) -> "ConditionNode":
         """Action *action_id* in *state*, as ssv2 holds it: a SpeedAction
@@ -2805,11 +3275,17 @@ class _Translation:
             if table is None:
                 raise Unsupported(f"the state of a {element_type}")
             ids = table.get(element) or table.get(element.rsplit("::", 1)[-1])
-            if not ids:
+            done = self._done(element_type, element)
+            if not ids and not done:
                 raise Unsupported(
                     f"the state of {element_type} {element!r}, which the document has no action for"
                 )
-            nodes = [self._element_state(i, state) for i in ids]
+            if done and state not in _DONE_STATES:
+                raise Unsupported(
+                    f"the {state} of {element_type} {element!r}, a check that runs no command"
+                )
+            nodes = [self._element_state(i, state) for i in ids or []]
+            nodes += [d.model_copy(deep=True) for d in done]
             return nodes[0] if len(nodes) == 1 else _node("all", nodes)
         if kind == "TrafficSignalCondition":
             colour = _signal_colour(v.text(attr(body, "state"))).capitalize()
@@ -2921,7 +3397,86 @@ class _Translation:
                     " which alone starts a minimum risk maneuver",
                 )
                 return _always(holds)
+        if name.startswith(_CONTROL_EVALUATOR_METRICS):
+            return self._control_evaluator_metric(
+                name[len(_CONTROL_EVALUATOR_METRICS) :], body, path
+            )
+        indicators = re.fullmatch(r"(.+)\.currentTurnIndicatorsState", name)
+        if indicators:
+            # Autoware's TurnIndicatorsReport: what the vehicle shows, as the
+            # framework's turn_indicator condition reads it, a driver
+            # policy's command included.
+            shows = _TURN_INDICATORS.get((v.text(attr(body, "value")) or "").strip())
+            rule = v.text(attr(body, "rule"))
+            if shows is None or rule not in ("equalTo", "notEqualTo"):
+                raise Unsupported(f"the user-defined value {name!r}")
+            shown = _node(
+                "turn_indicator",
+                entity=self._entity_id(indicators.group(1)),
+                state=shows,
+            )
+            return shown if rule == "equalTo" else _node("not", [shown])
         raise Unsupported(f"the user-defined value {name!r}")
+
+    def _control_evaluator_metric(
+        self, metric: str, body: Node, path: str
+    ) -> "ConditionNode":
+        """A metric of Autoware's control_evaluator the document measures
+        itself: the distance from the ego's body to the nearest uncrossable
+        boundary on its left or right, as an area_distance condition to the
+        road borders on that side, in plan, by the same rule and value.
+        Autoware reads it from the footprint its vehicle_info gives; the
+        condition from the ego's bounding box.
+
+        Raises:
+            Unsupported: Any other metric, or no ego to measure.
+        """
+        v = self.values
+        side = _UNCROSSABLE_BOUNDARY_SIDES.get(metric)
+        if side is None:
+            raise Unsupported(f"the control_evaluator metric {metric!r}")
+        ego = self._ego_id()
+        if ego is None:
+            raise Unsupported(f"the control_evaluator metric {metric!r} with no ego")
+        rule = v.text(attr(body, "rule"))
+        if rule in _HOLDS_NEAR_RULES:
+            # Read, not pinned: a sweep over it is still one.
+            try:
+                value = float(v.read(attr(body, "value")).value)
+            except (Unsupported, TypeError, ValueError):
+                value = math.inf
+            if not value < _LEAST_SEARCH_DISTANCE_M:
+                self.warn(
+                    path,
+                    f"{metric} {rule} {attr(body, 'value')}: Autoware reads at "
+                    "most its search distance (its largest footprint offset "
+                    "plus 5 m), so this may hold there for a boundary beyond "
+                    "it, or none, that the document measures as far as it is",
+                )
+        if rule in _HOLDS_FAR_RULES:
+            self.warn(
+                path,
+                f"{metric} {rule}: Autoware reads its search distance (its "
+                "largest footprint offset plus 5 m) where no uncrossable "
+                "boundary is in reach, which this rule holds at; "
+                "the document measures to the nearest road border on that "
+                "side however far, and with none there it does not hold",
+            )
+        return self._rule(
+            attr(body, "rule"),
+            lambda r: _node(
+                "area_distance",
+                entity=ego,
+                ground="LINESTRING",
+                attributes=UNCROSSABLE_BOUNDARY_ATTRIBUTES,
+                side=side,
+                # control_evaluator measures in plan, without heights: a
+                # border on a road above or below is as near as in plan.
+                levels="plan",
+                rule=r,
+                distance=v.quantity(attr(body, "value")),
+            ),
+        )
 
     def _entity_at(self, position: Optional[Node]) -> Optional[str]:
         """The document id of the entity *position* is exactly at, if it is
@@ -2937,7 +3492,7 @@ class _Translation:
         try:
             if any(self.values.number(attr(body, k, "0")) != 0 for k in offsets):
                 return None
-            return self._entity_id(attr(body, "entityRef"))
+            return self._entity_id(attr(body, "entityRef"), props=True)
         except Unsupported:
             return None
 
@@ -2946,7 +3501,13 @@ class _Translation:
         return "lane" if system in ("lane", "road", "trajectory") else "entity"
 
     def _entity_condition(
-        self, kind: str, body: Node, entity: str, path: str
+        self,
+        kind: str,
+        body: Node,
+        entity: str,
+        path: str,
+        *,
+        triggering: Sequence[str] = (),
     ) -> "ConditionNode":
         v = self.values
         subject = self._entity_id(entity)
@@ -2968,25 +3529,52 @@ class _Translation:
             return self._relative_distance(body, subject, other, path)
         if kind == "ReachPositionCondition":
             place = self.place(child(body, "Position"), path, expr=True)
+            # Off the centreline too: a straight-line distance to the point,
+            # as ssv2 measures it, whatever lanelet the entity is matched to
+            # there (beside a shoulder, say).
+            reach: dict[str, Any] = {
+                "entity": subject,
+                "lanelet_id": place.lanelet_id,
+                "s": place.s,
+            }
             if place.t:
-                if isinstance(place.s, str):
-                    place = self.place(child(body, "Position"), path)
-                tolerance = v.number(attr(body, "tolerance"))
-                return self._reached_off_centre(subject, place, tolerance, path)
-            return _node(
-                "distance",
-                entity=subject,
-                lanelet_id=place.lanelet_id,
-                s=place.s,
-                rule="less_than",
-                distance=v.quantity(attr(body, "tolerance")),
-            )
+                reach["t"] = place.t
+            reach["rule"] = "less_than"
+            reach["distance"] = v.quantity(attr(body, "tolerance"))
+            return _node("distance", **reach)
         if kind == "DistanceCondition":
             place = self.place(child(body, "Position"), path, expr=True)
+            component: dict[str, Any] = {}
+            along = self._safe_text(attr(body, "relativeDistanceType"))
+            if place.t:
+                # To that point, off its lane's centre.
+                component["t"] = place.t
             if (self._safe_text(attr(body, "freespace")) or "false") == "true":
-                self.warn(
-                    path,
-                    "a free-space distance to a position is measured from the entity's centre",
+                # From the entity's bounding box, as ssv2 measures free space.
+                component["edge_to_edge"] = True
+                if self._measure(
+                    attr(body, "coordinateSystem")
+                ) != "lane" and along in (
+                    "longitudinal",
+                    "lateral",
+                ):
+                    self.warn(
+                        path,
+                        f"a free-space {along} distance to a position in the "
+                        "entity's frame is measured as the straight line from "
+                        "its bounding box",
+                    )
+            if self._measure(attr(body, "coordinateSystem")) == "lane" and along in (
+                "longitudinal",
+                "lateral",
+            ):
+                # ssv2 reads the lane position of the place relative to the
+                # entity's: along the lane it is signed, ahead positive and
+                # negative once past (a "> 0" is "not there yet").
+                component.update(
+                    {"distance_type": "LONGITUDINAL", "signed": True}
+                    if along == "longitudinal"
+                    else {"distance_type": "LATERAL"}
                 )
             return self._rule(
                 attr(body, "rule"),
@@ -2997,11 +3585,15 @@ class _Translation:
                     s=place.s,
                     rule=r,
                     distance=v.quantity(attr(body, "value")),
+                    **component,
                 ),
             )
         if kind == "RelativeDistanceCondition":
             return self._relative_distance(
-                body, subject, self._entity_id(attr(body, "entityRef")), path
+                body,
+                subject,
+                self._entity_id(attr(body, "entityRef"), props=True),
+                path,
             )
         if kind == "SpeedCondition":
             direction = self._safe_text(attr(body, "direction"))
@@ -3042,6 +3634,10 @@ class _Translation:
                     value=v.quantity(attr(body, "value")),
                     direction=direction.upper(),
                 ),
+            )
+        if kind == "RelativeClearanceCondition":
+            return self._relative_clearance(
+                body, subject, {self._entity_id(e) for e in triggering} | {subject}
             )
         if kind == "StandStillCondition":
             return _node(
@@ -3108,6 +3704,44 @@ class _Translation:
             )
         raise Unsupported(f"a {kind or 'missing'} condition")
 
+    def _relative_clearance(
+        self, body: Node, subject: str, triggering: set[str]
+    ) -> "ConditionNode":
+        # ssv2 measures along the lanes, each entity from its reference point
+        # or (freeSpace) between the boxes, signed the way the subject faces;
+        # an entity no route reaches is clear.  Its oppositeLanes is read and
+        # not used.  Without EntityRefs every entity but the triggering ones
+        # (all of them, not only this one) must keep clear.
+        if children(body, "RelativeLaneRange"):
+            raise Unsupported("a RelativeClearanceCondition with a RelativeLaneRange")
+        refs = [attr(r, "entityRef") for r in children(body, "EntityRef")]
+        if refs:
+            targets = [self._entity_id(r, props=True) for r in refs]
+        else:
+            targets = [e.id for e in self.entities.values() if e.id not in triggering]
+        targets = [t for t in targets if t != subject]
+        if not targets:
+            # Nothing to keep clear of: it holds, as ssv2's check of every one
+            # of none does.
+            return _node("always_true")
+
+        def bound(name: str) -> Any:
+            # INF, written or a parameter's value, is all the way: no bound,
+            # and no parameter of an infinite value.
+            text = attr(body, name) or "0"
+            if math.isinf(self.values.number(text)):
+                return None
+            return self.values.quantity(text)
+
+        return _node(
+            "relative_clearance",
+            entity=subject,
+            targets=targets,
+            forward=bound("distanceForward"),
+            backward=bound("distanceBackward"),
+            free_space=(self._safe_text(attr(body, "freeSpace")) or "false") == "true",
+        )
+
     def _relative_distance(
         self, body: Node, subject: str, target: str, path: str
     ) -> "ConditionNode":
@@ -3133,26 +3767,6 @@ class _Translation:
             raise Unsupported("a lateral distance along the lane")
         return self._rule(
             attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
-        )
-
-    def _reached_off_centre(
-        self, subject: str, place: _Place, tolerance: float, path: str
-    ) -> "ConditionNode":
-        """An entity within *tolerance* of a place off its lane's centre: the
-        framework's ``distance`` measures to the centreline, so the place is
-        located on the map, and the entity must be on the lanelet it lies on
-        within a square inside the tolerance's circle."""
-        x, y, yaw = self.geometry.pose(place)
-        placed = self.geometry.locate(x, y, yaw)
-        half = tolerance / math.sqrt(2.0)
-        return _node(
-            "entity_lane_position",
-            entity=subject,
-            lanelet_id=placed.lanelet_id,
-            s_min=float(placed.s) - half,
-            s_max=float(placed.s) + half,
-            t_min=placed.t - half,
-            t_max=placed.t + half,
         )
 
     def _parameter_condition(self, body: Node, path: str) -> "ConditionNode":
@@ -3466,7 +4080,9 @@ def convert_source(
     where the scenario's ego is Autoware's), ``vehicle_type`` /
     ``pedestrian_type`` / ``prop_type`` (every non-ego vehicle's /
     pedestrian's / prop's blueprint; a vehicle with a size is ``auto`` by
-    default).
+    default), ``vehicle_info`` (an Autoware ``vehicle_info.param.yaml``, or
+    its parameters: how an Autoware-driven ego turns, in place of the
+    scenario's axles).
     """
     packages = packages or Packages()
     said: list[Diagnostic] = []

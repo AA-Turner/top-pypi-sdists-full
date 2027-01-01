@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 D1 - structure-aware (JSON) detection oracle. Two layers:
@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _testutils import bootstrap
 bootstrap()
 
+from lib.core.common import findDynamicContent
 from lib.core.common import jsonMinimize
 from lib.core.data import conf, kb
 from lib.core.enums import HTTP_HEADER
@@ -92,6 +93,48 @@ class _OracleCase(unittest.TestCase):
         td = getCurrentThreadData()
         td.lastPageTemplate = None
         return comparison(page, _Headers(contentType), getRatioValue=True)
+
+
+class TestDynamicMarkings(_OracleCase):
+    def test_markings_found_after_first_usage_of_template(self):
+        # same page template is already used (e.g. by WAF/IPS check) prior to the search for dynamic content
+        page = "<html><body><p>Product is available: widget</p><p>%s</p><div>Copyright (c) 2026 Example</div></body></html>"
+        headers = _Headers("text/html")
+        self.assertNotEqual(self.ratio(page % "abcdef", page % "uvwxyz", "text/html"), 1.0)
+        kb.dynamicMarkings.append(("widget</p><p>", "</p><div>Copyright"))
+        self.assertEqual(comparison(page % "uvwxyz", headers, code=200, getRatioValue=True), 1.0)
+
+    def test_time_marking(self):
+        # part of the time common for both pages is going to be changed too
+        page = "<html><body><p>Product is available: widget</p><p>%s</p><div>Copyright (c) 2026 Example</div></body></html>"
+        findDynamicContent(page % "19:10:41", page % "19:10:42")
+        self.assertEqual(self.ratio(page % "19:10:41", page % "20:59:03", "text/html"), 1.0)
+
+    def test_border_marking(self):
+        # start of the changing value can (by a chance) be the same in both pages
+        page = "<html><body><p>Product is available: widget</p><p>%s</p></body></html>"
+        findDynamicContent(page % "r1abcdef", page % "r1uvwxyz")
+        self.assertEqual(self.ratio(page % "r1abcdef", page % "r2ghijkl", "text/html"), 1.0)
+
+    def test_volatile_json_values(self):
+        # response identifiers, timestamps and such are not to be compared
+        page = '{"requestId": "%s", "time": %d, "total": %d}'
+        first, second, third, other = (page % _ for _ in (("abcdef", 12345678, 1), ("ghijkl", 87654321, 1), ("mnopqr", 11223344, 1), ("stuvwx", 99887766, 0)))
+        findDynamicContent(first, second)
+        self.assertEqual(self.ratio(first, third, "application/json"), 1.0)
+        self.assertLess(self.ratio(first, other, "application/json"), 1.0)
+
+    def test_empty_volatile_json_value(self):
+        # empty value must not take the following line along
+        page = '{"next": "%s", "rows": ["%s"], "z": 1}'
+        findDynamicContent(page % ("abc123", "luther"), page % ("", "luther"))
+        self.assertEqual(self.ratio(page % ("abc123", "luther"), page % ("", "luther"), "application/json"), 1.0)
+        self.assertEqual(self.ratio(page % ("", "luther"), page % ("def456", "luther"), "application/json"), 1.0)
+        self.assertLess(self.ratio(page % ("", "luther"), page % ("", ""), "application/json"), 1.0)
+
+        # number of rows is the very thing being compared
+        findDynamicContent('{"rows": [1, 2], "time": 1}', '{"rows": [1], "time": 2}')
+        self.assertEqual(kb.dynamicMarkings, [("\n.time=", "\n")])
 
 
 class TestStructuredOracle(_OracleCase):

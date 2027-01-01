@@ -31,6 +31,12 @@ def test_public_history_and_quotes():
         assert any(row["close"] is not None for row in rows)
 
 
+def test_public_financial_templates():
+    with Client() as client:
+        result = client.financial_templates(["AAPL", "JPM", "MET"])
+    assert [row["template"] for row in result.to_records()] == ["N", "B", "I"]
+
+
 def test_public_screen_and_research():
     with Client() as client:
         matches = client.screeners("sp_500_etfs", limit=2, offset=1)
@@ -195,3 +201,50 @@ def test_public_daily_end_is_exclusive():
     with Client() as client:
         result = client.history("BTC-USD", start="2025-05-05", end="2025-05-06")
     assert [r["date"] for r in result.to_records()] == [date(2025, 5, 5)]
+
+
+@pytest.mark.parametrize("asset", ["equity", "etf", "mutualfund"])
+def test_screen_metadata(asset):
+    """Review new, removed or changed fields before exposing them to callers."""
+    from yahooquery.endpoints import PUBLIC
+    from yahooquery.screening import _catalog
+
+    with Client() as client:
+        groups = client._http.query(
+            f"/ws/screeners/v1/finance/screener/instrument/{asset}/columns", host=PUBLIC
+        )
+    live = {
+        f["fieldId"]: (f["responseField"], f["isPremium"], f["sortable"])
+        for group in groups
+        for f in group["fields"]
+    }
+    expected = {
+        s.id: (
+            "fullTimeEmployeesAnnual" if s.id == "fulltimeemployees.annual" else s.key,
+            s.availability == "premium",
+            s.provider_sortable == "1",
+        )
+        for s in _catalog()[asset].values()
+    }
+    assert live == expected
+
+
+@pytest.mark.live_smoke
+def test_public_record_screen():
+    from yahooquery import Equity
+
+    with Client() as client:
+        result = client.screen(
+            Equity.region == "us",
+            Equity.market_cap > 10_000_000_000,
+            Equity.trailing_pe.between(1, 100),
+            sort_by=Equity.market_cap,
+            limit=5,
+        )
+    assert result.verified_symbols
+    caps = [
+        row["market_cap"]
+        for row in result.data
+        if row["symbol"] in result.verified_symbols
+    ]
+    assert caps == sorted(caps, reverse=True)

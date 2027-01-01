@@ -9,6 +9,9 @@ from ursina.hit_info import HitInfo
 from ursina.vec3 import Vec3
 from ursina.ursinamath import distance
 
+from pathlib import Path
+from panda3d.core import WindowProperties
+
 
 class Mouse:
     def __init__(self):
@@ -130,6 +133,15 @@ class Mouse:
             # window.position = window.position
             application.base.win.requestProperties(window)
 
+    @property
+    def texture(self):
+        return self._texture
+    @texture.setter
+    def texture(self, value:Path):      # give full path to .cur file
+        self._texture = value
+        window.setCursorFilename(value)
+        base.win.requestProperties(window)
+
 
     def input(self, key):
         if not self.enabled:
@@ -148,9 +160,10 @@ class Mouse:
                 if self.hovered_entity.on_click:
                     self.hovered_entity.on_click()
 
-                for s in self.hovered_entity.scripts:
-                    if hasattr(s, 'on_click') and s.on_click:
-                        s.on_click()
+                if self.hovered_entity: # check again since on_click can destroy it
+                    for s in self.hovered_entity.scripts or []:
+                        if hasattr(s, 'on_click') and s.on_click:
+                            s.on_click()
 
             # double click
             if time.time() - self.prev_click_time <= self.double_click_distance:
@@ -343,7 +356,7 @@ if __name__ == '__main__':
             mouse.locked = not mouse.locked
             print(mouse.velocity)
 
-    Cursor()
+    # Cursor()
     # mouse.visible = False
 
 

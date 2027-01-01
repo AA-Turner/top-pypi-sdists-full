@@ -28,6 +28,7 @@ class LiveFamily(StrEnum):
     SUMMARY = "summary"
     ACCESS = "access"
     SECTION = "section"
+    SESSION = "session"
 
 
 class LiveEventKind(StrEnum):
@@ -52,6 +53,8 @@ class LiveEventKind(StrEnum):
     SUMMARY_CHANGED = "summary.changed"  # `DocumentChangedData`: entity, entity_id, version
     ACCESS_CHANGED = "access.changed"  # target (`AccessChangedData`)
     SECTION_CHANGED = "section.changed"  # section (`SectionChangedData`): a part of a page no other kind speaks for
+    #: To the chat's owner alone (`audience`), and only to a stream that names it: fetch the chat's messages.
+    SESSION_INBOX = "session.inbox"  # `SessionInboxData`: session_id
     # Control events: about the stream, not the data. Every subscription gets them whatever its filter.
     RESYNC = "resync"  # reason (`ResyncData`): events may be missed; re-read state, then follow from `seq`
     LAGGED = "lagged"  # behind (`LaggedData`): the stream fell behind and catches up from the table
@@ -115,6 +118,10 @@ class KindFilter:
         if not self.patterns or kind in CONTROL_KINDS:
             return True
         return any(_match_pattern(pattern, kind) for pattern in self.patterns)
+
+    def has_named(self, kind: str) -> bool:
+        """Was this kind, or its family, asked for? "Every kind" does not ask for one meant for a single person."""
+        return any(pattern != "*" and _match_pattern(pattern, kind) for pattern in self.patterns)
 
     def find_unknown(self, known: Iterable[str]) -> list[str]:
         """The patterns that match none of `known`: the server answers 422 naming them (a typo never waits forever)."""

@@ -8,12 +8,21 @@ import zoneinfo
 
 import pytest
 
-from ical.alarm import Alarm, Related
+from ical.alarm import Alarm, Proximity, Related, dismiss_alarm, snooze_alarm
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
 from ical.compat import enable_compat_mode
 from ical.event import Event
 from ical.exceptions import CalendarParseError
+from ical.location import Location
+from ical.types import (
+    Attachment,
+    CalAddress,
+    ExtraComponent,
+    ExtraProperty,
+    RelatedTo,
+    RelationshipType,
+)
 
 
 def test_todo() -> None:
@@ -21,8 +30,283 @@ def test_todo() -> None:
     alarm = Alarm(action="AUDIO", trigger=datetime.timedelta(minutes=-5))
     assert alarm.action == "AUDIO"
     assert alarm.trigger == datetime.timedelta(minutes=-5)
+    assert alarm.uid is None
     assert not alarm.duration
     assert not alarm.repeat
+
+
+def test_alarm_uid_roundtrip() -> None:
+    """Test optional VALARM UID serialization and parsing (RFC 9074 §4)."""
+    cal = Calendar(
+        events=[
+            Event(
+                uid="evt-alarm-uid",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        uid="8297C37D-BA2D-4476-91AE-C1EAA364F8E1",
+                        action="DISPLAY",
+                        description="Reminder",
+                        trigger=datetime.timedelta(minutes=-15),
+                    )
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "UID:8297C37D-BA2D-4476-91AE-C1EAA364F8E1" in ics
+    parsed = IcsCalendarStream.calendar_from_ics(ics)
+    alarm = parsed.events[0].alarm[0]
+    assert alarm.uid == "8297C37D-BA2D-4476-91AE-C1EAA364F8E1"
+    assert not alarm.extras
+
+
+def test_alarm_duplicate_uid_rejected() -> None:
+    """Test that a VALARM with more than one UID is rejected (RFC 9074 §4)."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//example//example//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-dup-alarm-uid\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "DTEND:20250501T100000Z\r\n"
+        "BEGIN:VALARM\r\n"
+        "UID:8297C37D-BA2D-4476-91AE-C1EAA364F8E1\r\n"
+        "UID:DE7B5C34-83FF-47FE-BE9E-FF41AE6DD097\r\n"
+        "ACTION:DISPLAY\r\n"
+        "TRIGGER:-PT15M\r\n"
+        "DESCRIPTION:Reminder\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_alarm_related_to_roundtrip() -> None:
+    """Test multi-valued VALARM RELATED-TO serialization and parsing (RFC 9074 §5)."""
+    cal = Calendar(
+        events=[
+            Event(
+                uid="evt-alarm-related",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        uid="DE7B5C34-83FF-47FE-BE9E-FF41AE6DD097",
+                        action="DISPLAY",
+                        description="Snoozed reminder",
+                        trigger=datetime.datetime(
+                            2025, 5, 1, 8, 50, tzinfo=datetime.UTC
+                        ),
+                        related_to=[
+                            RelatedTo(
+                                uid="8297C37D-BA2D-4476-91AE-C1EAA364F8E1",
+                                reltype=RelationshipType("SNOOZE"),
+                            ),
+                            RelatedTo(
+                                uid="11111111-2222-4333-8444-555555555555",
+                                reltype=RelationshipType.PARENT,
+                            ),
+                        ],
+                    )
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "RELATED-TO;RELTYPE=SNOOZE:8297C37D-BA2D-4476-91AE-C1EAA364F8E1" in ics
+    parsed = IcsCalendarStream.calendar_from_ics(ics)
+    alarm = parsed.events[0].alarm[0]
+    assert len(alarm.related_to) == 2
+    assert alarm.related_to[0] == RelatedTo(
+        uid="8297C37D-BA2D-4476-91AE-C1EAA364F8E1",
+        reltype=RelationshipType("SNOOZE"),
+    )
+    assert alarm.related_to[1] == RelatedTo(
+        uid="11111111-2222-4333-8444-555555555555",
+        reltype=RelationshipType.PARENT,
+    )
+    assert not alarm.extras
+
+
+def test_alarm_related_to_duplicate_reltype_rejected() -> None:
+    """Test that duplicate RELTYPE parameters on VALARM RELATED-TO are rejected."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//example//example//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-dup-reltype\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "DTEND:20250501T100000Z\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:DISPLAY\r\n"
+        "TRIGGER:-PT15M\r\n"
+        "DESCRIPTION:Reminder\r\n"
+        "RELATED-TO;RELTYPE=SNOOZE;RELTYPE=PARENT:8297C37D-BA2D-4476-91AE-C1EAA364F8E1\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_alarm_acknowledged_roundtrip() -> None:
+    """Test UTC ACKNOWLEDGED serialization and parsing on VALARM (RFC 9074 §6.1)."""
+    ack = datetime.datetime(2021, 3, 2, 15, 15, 14, tzinfo=datetime.UTC)
+    cal = Calendar(
+        events=[
+            Event(
+                uid="evt-alarm-ack",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        action="DISPLAY",
+                        description="Reminder",
+                        trigger=datetime.timedelta(minutes=-15),
+                        acknowledged=ack,
+                    )
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "ACKNOWLEDGED:20210302T151514Z" in ics
+    parsed = IcsCalendarStream.calendar_from_ics(ics)
+    alarm = parsed.events[0].alarm[0]
+    assert alarm.acknowledged == ack
+    assert not alarm.extras
+
+
+@pytest.mark.parametrize(
+    "bad_dt",
+    [
+        pytest.param(datetime.datetime(2021, 3, 2, 15, 15, 14), id="naive"),
+        pytest.param(
+            datetime.datetime(
+                2021, 3, 2, 10, 15, 14, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            id="non-utc-zoneinfo",
+        ),
+    ],
+)
+def test_alarm_acknowledged_requires_utc(bad_dt: datetime.datetime) -> None:
+    """Test that non-UTC acknowledged datetimes are rejected (RFC 9074 §6.1)."""
+    with pytest.raises(CalendarParseError, match="ACKNOWLEDGED must be a UTC"):
+        Alarm(
+            action="DISPLAY",
+            description="Reminder",
+            trigger=datetime.timedelta(minutes=-15),
+            acknowledged=bad_dt,
+        )
+
+
+def test_alarm_proximity_with_vlocation_roundtrip() -> None:
+    """Test PROXIMITY and nested VLOCATION serialization and parsing (RFC 9074 §8)."""
+    cal = Calendar(
+        events=[
+            Event(
+                uid="evt-alarm-prox",
+                summary="Errand",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        action="DISPLAY",
+                        description="Buy milk",
+                        trigger=datetime.datetime(
+                            1976, 4, 1, 0, 55, 45, tzinfo=datetime.UTC
+                        ),
+                        proximity=Proximity.DEPART,
+                        locations=[Location(uid="loc-office", name="Office")],
+                    )
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "PROXIMITY:DEPART" in ics
+    assert "BEGIN:VLOCATION" in ics
+    parsed = IcsCalendarStream.calendar_from_ics(ics)
+    alarm = parsed.events[0].alarm[0]
+    assert alarm.proximity == Proximity.DEPART
+    assert len(alarm.locations) == 1
+    assert alarm.locations[0].uid == "loc-office"
+    assert alarm.locations[0].name == "Office"
+
+
+@pytest.mark.parametrize(
+    "prox",
+    [
+        pytest.param(Proximity.CONNECT, id="connect"),
+        pytest.param(Proximity.DISCONNECT, id="disconnect"),
+        pytest.param(Proximity("X-BEACON"), id="x-name"),
+    ],
+)
+def test_alarm_proximity_without_vlocation(prox: Proximity) -> None:
+    """Test CONNECT, DISCONNECT, and x-name PROXIMITY without VLOCATION."""
+    alarm = Alarm(
+        action="DISPLAY",
+        description="Car reminder",
+        trigger=datetime.datetime(1976, 4, 1, 0, 55, 45, tzinfo=datetime.UTC),
+        proximity=prox,
+    )
+    assert alarm.proximity == prox
+    assert alarm.locations == []
+
+
+def test_alarm_proximity_invalid_token_rejected() -> None:
+    """Test that invalid PROXIMITY tokens are rejected (RFC 9074 §8.1)."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//example//example//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-bad-prox\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "DTEND:20250501T100000Z\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:DISPLAY\r\n"
+        "TRIGGER:-PT15M\r\n"
+        "DESCRIPTION:Reminder\r\n"
+        "PROXIMITY:ARRIVE HOME\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_alarm_proximity_vlocation_pairing_errors() -> None:
+    """Test VLOCATION without PROXIMITY and ARRIVE/DEPART without VLOCATION."""
+    with pytest.raises(CalendarParseError, match="only allowed when PROXIMITY"):
+        Alarm(
+            action="DISPLAY",
+            description="Reminder",
+            trigger=datetime.timedelta(minutes=-15),
+            locations=[Location(uid="loc-1", name="Office")],
+        )
+
+    with pytest.raises(CalendarParseError, match="requires at least one VLOCATION"):
+        Alarm(
+            action="DISPLAY",
+            description="Reminder",
+            trigger=datetime.timedelta(minutes=-15),
+            proximity=Proximity.ARRIVE,
+        )
 
 
 def test_duration_and_repeat() -> None:
@@ -113,15 +397,217 @@ def test_email_required_fields() -> None:
             summary="Email summary",
         )
 
+    # Missing attendees
+    with pytest.raises(
+        CalendarParseError, match="Attendee value is required for action EMAIL"
+    ):
+        Alarm(
+            action="EMAIL",
+            trigger=datetime.timedelta(minutes=-5),
+            description="Email description",
+            summary="Email summary",
+        )
+
     alarm = Alarm(
-        action="DISPLAY",
+        action="EMAIL",
         trigger=datetime.timedelta(minutes=-5),
         description="Email description",
         summary="Email summary",
+        attendees=[CalAddress(uri="mailto:user@example.com")],
     )
-    assert alarm.action == "DISPLAY"
+    assert alarm.action == "EMAIL"
     assert alarm.summary == "Email summary"
     assert alarm.description == "Email description"
+    assert len(alarm.attendees) == 1
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        pytest.param(
+            {"action": "AUDIO", "description": "Not allowed"},
+            "Description is not allowed",
+            id="audio-description",
+        ),
+        pytest.param(
+            {"action": "AUDIO", "summary": "Not allowed"},
+            "Summary is not allowed",
+            id="audio-summary",
+        ),
+        pytest.param(
+            {"action": "AUDIO", "attendees": [CalAddress(uri="mailto:a@b.com")]},
+            "Attendee is not allowed",
+            id="audio-attendee",
+        ),
+        pytest.param(
+            {
+                "action": "AUDIO",
+                "attach": [
+                    Attachment(uri="https://example.com/a.wav"),
+                    Attachment(uri="https://example.com/b.wav"),
+                ],
+            },
+            "At most one attach",
+            id="audio-multiple-attach",
+        ),
+        pytest.param(
+            {"action": "DISPLAY", "description": "Hi", "summary": "Not allowed"},
+            "Summary is not allowed",
+            id="display-summary",
+        ),
+        pytest.param(
+            {
+                "action": "DISPLAY",
+                "description": "Hi",
+                "attendees": [CalAddress(uri="mailto:a@b.com")],
+            },
+            "Attendee is not allowed",
+            id="display-attendee",
+        ),
+        pytest.param(
+            {
+                "action": "DISPLAY",
+                "description": "Hi",
+                "attach": [Attachment(uri="https://example.com/a.wav")],
+            },
+            "Attach is not allowed",
+            id="display-attach",
+        ),
+    ],
+)
+def test_alarm_mismatched_action_properties_rejected(
+    kwargs: dict[str, Any],
+    match: str,
+) -> None:
+    """Test RFC 9074 §3 rejects mismatched action-specific properties."""
+    with pytest.raises(CalendarParseError, match=match):
+        Alarm(trigger=datetime.timedelta(minutes=-5), **kwargs)
+
+
+def test_alarm_extra_components_roundtrip() -> None:
+    """Test nested extension subcomponents (*alarm-subcomp) round-trip cleanly."""
+    cal = Calendar(
+        events=[
+            Event(
+                uid="evt-alarm-subcomp",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        action="DISPLAY",
+                        description="Reminder",
+                        trigger=datetime.timedelta(minutes=-15),
+                        extra_components=[
+                            ExtraComponent(
+                                name="x-alarm-meta",
+                                properties=[
+                                    ExtraProperty(name="x-source", value="mobile")
+                                ],
+                            )
+                        ],
+                    )
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "BEGIN:X-ALARM-META" in ics
+    parsed = IcsCalendarStream.calendar_from_ics(ics)
+    alarm = parsed.events[0].alarm[0]
+    assert len(alarm.extra_components) == 1
+    assert alarm.extra_components[0].name == "x-alarm-meta"
+    assert alarm.extra_components[0].properties == [
+        ExtraProperty(name="x-source", value="mobile")
+    ]
+
+
+def test_snooze_and_dismiss_alarm_helpers() -> None:
+    """Test pure snooze_alarm and dismiss_alarm helpers (RFC 9074 §7)."""
+    orig = Alarm(
+        action="DISPLAY",
+        description="Meeting soon",
+        trigger=datetime.timedelta(minutes=-15),
+    )
+    other = Alarm(
+        uid="other-alarm",
+        action="AUDIO",
+        trigger=datetime.timedelta(minutes=-5),
+    )
+    t1 = datetime.datetime(2021, 3, 2, 15, 15, 14, tzinfo=datetime.UTC)
+    s1 = datetime.datetime(2021, 3, 2, 15, 20, 0, tzinfo=datetime.UTC)
+
+    # Initial snooze assigns UID if missing, does not mutate inputs
+    snoozed = snooze_alarm([orig, other], orig, trigger=s1, acknowledged_at=t1)
+    assert orig.uid is None
+    assert orig.acknowledged is None
+    assert len(snoozed) == 3
+    assert snoozed[0].uid is not None
+    assert snoozed[0].acknowledged == t1
+    assert snoozed[1] is other
+    assert snoozed[2].related_to == [
+        RelatedTo(uid=snoozed[0].uid, reltype=RelationshipType.SNOOZE)
+    ]
+
+    # Re-snooze via equal copy (not identical object)
+    t2 = datetime.datetime(2021, 3, 2, 15, 20, 24, tzinfo=datetime.UTC)
+    s2 = datetime.datetime(2021, 3, 2, 15, 25, 0, tzinfo=datetime.UTC)
+    resnoozed = snooze_alarm(
+        snoozed, snoozed[2].model_copy(), trigger=s2, acknowledged_at=t2
+    )
+    assert len(resnoozed) == 3
+    assert resnoozed[0].acknowledged == t2
+    assert resnoozed[2].uid != snoozed[2].uid
+    assert resnoozed[2].trigger == s2
+
+    # Dismiss original directly
+    t3 = datetime.datetime(2021, 3, 2, 15, 25, 7, tzinfo=datetime.UTC)
+    dismissed_orig = dismiss_alarm([orig, other], orig, acknowledged_at=t3)
+    assert dismissed_orig[0].acknowledged == t3
+    assert dismissed_orig[1] is other
+
+    # Dismiss snooze (keep acknowledged vs remove)
+    dismissed_keep = dismiss_alarm(resnoozed, resnoozed[2], acknowledged_at=t3)
+    assert dismissed_keep[0].acknowledged == t3
+    assert dismissed_keep[2].acknowledged == t3
+
+    dismissed_remove = dismiss_alarm(
+        resnoozed, resnoozed[2], acknowledged_at=t3, remove_snooze=True
+    )
+    assert len(dismissed_remove) == 2
+    assert dismissed_remove[0].acknowledged == t3
+
+
+def test_snooze_and_dismiss_alarm_errors() -> None:
+    """Test error cases for snooze_alarm and dismiss_alarm."""
+    alarm = Alarm(
+        action="DISPLAY",
+        description="Reminder",
+        trigger=datetime.timedelta(minutes=-15),
+    )
+    utc_dt = datetime.datetime(2021, 3, 2, 15, 15, 0, tzinfo=datetime.UTC)
+    naive_dt = datetime.datetime(2021, 3, 2, 15, 15, 0)
+
+    with pytest.raises(ValueError, match="trigger must be a UTC"):
+        snooze_alarm([alarm], alarm, trigger=naive_dt, acknowledged_at=utc_dt)
+
+    with pytest.raises(ValueError, match="acknowledged_at must be a UTC"):
+        dismiss_alarm([alarm], alarm, acknowledged_at=naive_dt)
+
+    with pytest.raises(ValueError, match="Alarm not found"):
+        snooze_alarm([], alarm, trigger=utc_dt, acknowledged_at=utc_dt)
+
+    orphan_snooze = Alarm(
+        uid="snooze-1",
+        action="DISPLAY",
+        description="Reminder",
+        trigger=utc_dt,
+        related_to=[RelatedTo(uid="missing-uid", reltype=RelationshipType.SNOOZE)],
+    )
+    with pytest.raises(ValueError, match="Original alarm with UID 'missing-uid'"):
+        snooze_alarm(
+            [orphan_snooze], orphan_snooze, trigger=utc_dt, acknowledged_at=utc_dt
+        )
 
 
 def test_absolute_trigger_emits_value_datetime() -> None:

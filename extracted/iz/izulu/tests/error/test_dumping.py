@@ -1,5 +1,5 @@
 import copy
-import datetime
+import datetime as dtm
 import pickle
 
 import pytest
@@ -7,7 +7,7 @@ import pytest
 from izulu import root
 from tests import errors
 
-TS = datetime.datetime.now(datetime.timezone.utc)
+TS = dtm.datetime.now(dtm.UTC)
 
 
 @pytest.mark.parametrize(

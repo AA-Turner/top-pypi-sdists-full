@@ -1,13 +1,12 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import codecs
 import difflib
-import inspect
 import logging
 import os
 import random
@@ -44,7 +43,10 @@ from lib.core.settings import IS_WIN
 from lib.request.templates import getPageTemplate
 from thirdparty import six
 from thirdparty.six import unichr as _unichr
+from thirdparty.six.moves import BaseHTTPServer as _BaseHTTPServer
 from thirdparty.six.moves import http_client as _http_client
+from thirdparty.six.moves import http_cookiejar as _http_cookiejar
+from thirdparty.six.moves import socketserver as _socketserver
 
 _rand = 0
 
@@ -68,6 +70,13 @@ def dirtyPatches():
 
         _http_client.HTTPConnection._send_output = _send_output
 
+    # prevent (slow) reverse DNS lookup at the start of local HTTP servers (e.g. more than 30 seconds for REST API on macOS)
+    def _server_bind(self):
+        _socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    _BaseHTTPServer.HTTPServer.server_bind = _server_bind
+
     # add support for inet_pton() on Windows OS
     if IS_WIN:
         from thirdparty.wininetpton.win_inet_pton import inject_into_socket
@@ -76,13 +85,24 @@ def dirtyPatches():
     # Reference: https://github.com/nodejs/node/issues/12786#issuecomment-298652440
     codecs.register(lambda name: codecs.lookup("utf-8") if name == "cp65001" else None)
 
-    # Reference: http://bugs.python.org/issue17849
+    # Reference: https://bugs.python.org/issue17849
     if hasattr(_http_client, "LineAndFileWrapper"):
         def _(self, *args):
             return self._readline()
 
         _http_client.LineAndFileWrapper._readline = _http_client.LineAndFileWrapper.readline
         _http_client.LineAndFileWrapper.readline = _
+
+    # to prevent loss of all received cookies (and printing of a traceback) in case of an invalid expiration date (e.g. localized 'Fri, 01 Dez 2028 10:00:00 GMT')
+    http2time = _http_cookiejar.http2time
+
+    def _http2time(text):
+        try:
+            return http2time(text)
+        except (ValueError, OverflowError):
+            return None
+
+    _http_cookiejar.http2time = _http2time
 
     # to prevent too much "guessing" in case of binary data retrieval
     thirdparty.chardet.universaldetector.UniversalDetector.MINIMUM_THRESHOLD = 0.90
@@ -108,34 +128,6 @@ def dirtyPatches():
             collections.MutableSet = collections.abc.MutableSet
     except ImportError:
         pass
-
-    # Reference: https://github.com/sqlmapproject/sqlmap/issues/5727
-    # Reference: https://stackoverflow.com/a/14076841
-    try:
-        import pymysql
-        pymysql.install_as_MySQLdb()
-    except (ImportError, AttributeError):
-        pass
-
-    # Reference: https://github.com/bottlepy/bottle/blob/df67999584a0e51ec5b691146c7fa4f3c87f5aac/bottle.py
-    # Reference: https://python.readthedocs.io/en/v2.7.2/library/inspect.html#inspect.getargspec
-    if not hasattr(inspect, "getargspec") and hasattr(inspect, "getfullargspec"):
-        ArgSpec = collections.namedtuple("ArgSpec", ("args", "varargs", "keywords", "defaults"))
-
-        def makelist(data):
-            if isinstance(data, (tuple, list, set, dict)):
-                return list(data)
-            elif data:
-                return [data]
-            else:
-                return []
-
-        def getargspec(func):
-            spec = inspect.getfullargspec(func)
-            kwargs = makelist(spec[0]) + makelist(spec.kwonlyargs)
-            return ArgSpec(kwargs, spec[1], spec[2], spec[3])
-
-        inspect.getargspec = getargspec
 
     # Installing "reversible" unicode (decoding) error handler
     def _reversible(ex):

@@ -1,0 +1,54 @@
+[build-system]
+# setuptools-rust builds the native/ Rust crate; the Rust toolchain itself
+# is not pip-installable and must be on PATH (see setup.py's version check).
+# Cython compiles ext/_msgpack.pyx and the profiling _ddup.pyx; ext/ and
+# src/_ddtrace_native/profiling also need a C/C++20 compiler. cmake builds the profiler.
+requires = [
+  "setuptools>=61",
+  "setuptools-rust<2",
+  "cython>=3,<4",
+  "cmake>=3.24.2,<3.28",
+  "patchelf>=0.17.0.0; sys_platform == 'linux'",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ddtrace-native"
+version = "0.5.0"
+description = "Internal Datadog Python package: the native extensions shared by dd-trace-py."
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Datadog, Inc.", email = "package@datadoghq.com" }]
+license = "BSD-3-Clause OR Apache-2.0"
+
+[project.urls]
+Repository = "https://github.com/DataDog/datadog-apm-python"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools]
+# The profiler sources are in the sdist (MANIFEST.in) but must not ship in the wheel.
+include-package-data = false
+
+[tool.setuptools.package-data]
+_ddtrace_native = ["py.typed", "*.pyi"]
+"_ddtrace_native.profiling" = ["memalloc.pyi"]
+"_ddtrace_native.profiling.ddup" = ["*.pyi"]
+"_ddtrace_native.profiling.stack" = ["*.pyi"]
+"_ddtrace_native.profiling.gc_pause" = ["*.pyi"]
+"_ddtrace_native.profiling.gc_monitor" = ["*.pyi"]
+"_ddtrace_native.profiling.collector" = ["*.pyi"]
+
+[tool.pytest.ini_options]
+# Tests live at tests/<module_path>/test.py, mirroring the source layout so
+# sibling fixtures/data for a module's tests have a natural home -- pytest's
+# default `test_*.py`/`*_test.py` globs don't match a bare `test.py`.
+python_files = ["test.py", "test_*.py"]
+
+[tool.deptry]
+# `setup.py`/`scripts/`/`tests/` aren't part of the installable
+# package and pull in their own build/dev-only imports; deptry's `exclude`
+# is `re.match`-anchored, hence the leading `.*` to match regardless of
+# invocation path.
+exclude = [".*/scripts(/|$)", ".*/setup\\.py$", ".*/tests(/|$)"]

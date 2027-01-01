@@ -1,0 +1,18 @@
+name: Update Usage Stats
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stats:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: TurtleTech-ehf/meerkat/.github/workflows/stats.yml@35ad3c2105af23c9180aa40904c38bb6c639c4ac # v0.10.1
+    with:
+      pull-request: true

@@ -172,6 +172,11 @@ impl SharedDict {
     }
 }
 
+/// One page of a [`DjVuDocument`](super::DjVuDocument).
+///
+/// Get a page from [`DjVuDocument::page`](super::DjVuDocument::page). The page
+/// holds its INFO data and raw chunks; the layers (background, foreground,
+/// mask, text) decode when first needed, and the render methods use them.
 pub struct DjVuPage {
     /// Page info parsed from the INFO chunk.
     pub(super) info: PageInfo,
@@ -345,6 +350,7 @@ impl DjVuPage {
     /// Takes `&self` since 0.33, for the same reason as
     /// [`evict_render_cache`](Self::evict_render_cache).
     #[cfg(feature = "std")]
+    #[doc(hidden)]
     pub fn downgrade_render_cache(&self) {
         if let Some(layers) = self.render_layers.get() {
             layers.downgrade();
@@ -372,6 +378,10 @@ impl DjVuPage {
         &self.chunks
     }
 
+    /// The payload of the first chunk of this page with the given four-byte id
+    /// (for example `b"INFO"` or `b"TXTz"`), or `None` if the page has none.
+    ///
+    /// The bytes are the stored chunk data, not decoded.
     pub fn raw_chunk(&self, id: &[u8; 4]) -> Option<&[u8]> {
         self.chunk_slice()
             .iter()
@@ -643,6 +653,10 @@ impl DjVuPage {
     /// Parse the annotation layer from ANTz (BZZ-compressed) or ANTa (plain) chunks.
     ///
     /// Returns `Ok(None)` if the page has no annotation chunk.
+    ///
+    /// The pair holds the page-level [`Annotation`] (background, zoom, mode,
+    /// other forms) and the page's [`MapArea`]s (links and highlights), in
+    /// source order.
     pub fn annotations(&self) -> Result<Option<(Annotation, Vec<MapArea>)>, DocError> {
         Ok(self.annotations_shared()?.map(|arc| (*arc).clone()))
     }
@@ -711,7 +725,7 @@ impl DjVuPage {
             return Ok(Some(bm));
         }
         if let Some(smmr) = self.find_chunk(b"Smmr") {
-            let bm = crate::smmr::decode_smmr(smmr).map_err(|e| DocError::Smmr(e.to_string()))?;
+            let bm = crate::smmr::decode_smmr(smmr)?;
             return Ok(Some(bm));
         }
         Ok(None)
@@ -722,6 +736,7 @@ impl DjVuPage {
     /// Falls back to a plain `Smmr` mask (without blit indices) when only an
     /// `Smmr` chunk is present; in that case all blit indices are set to `0`.
     /// Returns `Ok(None)` if the page has neither chunk.
+    #[doc(hidden)]
     pub fn extract_mask_indexed(
         &self,
     ) -> Result<Option<(crate::bitmap::Bitmap, Vec<i32>)>, DocError> {
@@ -737,7 +752,7 @@ impl DjVuPage {
             return Ok(Some((bm, blit_map)));
         }
         if let Some(smmr) = self.find_chunk(b"Smmr") {
-            let bm = crate::smmr::decode_smmr(smmr).map_err(|e| DocError::Smmr(e.to_string()))?;
+            let bm = crate::smmr::decode_smmr(smmr)?;
             let len = (bm.width * bm.height) as usize;
             return Ok(Some((bm, vec![0i32; len])));
         }
@@ -778,7 +793,7 @@ impl DjVuPage {
             // No reduced-scale G4/MMR decoder exists; fall back to a full
             // decode + the same max-pool reduction `mask_sub4` would apply.
             // Smmr masks are rare in practice (Sjbz is the common case).
-            let bm = crate::smmr::decode_smmr(smmr).map_err(|e| DocError::Smmr(e.to_string()))?;
+            let bm = crate::smmr::decode_smmr(smmr)?;
             return Ok(Some(crate::djvu_render::downsample_mask_4x(&bm)));
         }
         Ok(None)

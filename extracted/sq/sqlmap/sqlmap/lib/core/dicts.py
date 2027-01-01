@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -58,6 +58,12 @@ FIREBIRD_TYPES = {
     13: "TIME",
     35: "TIMESTAMP",
     37: "VARCHAR",
+    23: "BOOLEAN",
+    24: "DECFLOAT(16)",
+    25: "DECFLOAT(34)",
+    26: "INT128",
+    28: "TIME WITH TIME ZONE",
+    29: "TIMESTAMP WITH TIME ZONE",
 }
 
 INFORMIX_TYPES = {
@@ -91,6 +97,8 @@ INFORMIX_TYPES = {
     45: "BOOLEAN",
     52: "BIGINT",
     53: "BIGSERIAL",
+    101: "CLOB",
+    102: "BLOB",
     2061: "IDSSECURITYLABEL",
     4118: "ROW (named)",
 }
@@ -205,8 +213,8 @@ PGSQL_PRIVS = {
     3: "replication",
 }
 
-# Reference(s): http://stackoverflow.com/a/17672504
-#               http://docwiki.embarcadero.com/InterBase/XE7/en/RDB$USER_PRIVILEGES
+# Reference(s): https://stackoverflow.com/a/17672504
+#               https://docwiki.embarcadero.com/InterBase/XE7/en/RDB$USER_PRIVILEGES
 
 FIREBIRD_PRIVS = {
     "S": "SELECT",
@@ -257,7 +265,7 @@ DBMS_DICT = {
     DBMS.MAXDB: (MAXDB_ALIASES, None, None, None),  # 'maxdb'/'sapdb' SQLAlchemy dialect was removed long ago; a dead dialect only produces a misleading warning
     DBMS.SYBASE: (SYBASE_ALIASES, "python-pymssql", "https://github.com/pymssql/pymssql", None),  # 'sybase' SQLAlchemy dialect was removed in 1.4 (external replacement abandoned); pymssql/dbwire cover '-d', so a dead dialect only wastes an attempt and shows a misleading warning
     DBMS.DB2: (DB2_ALIASES, "python ibm-db", "https://github.com/ibmdb/python-ibmdb", "ibm_db_sa"),
-    DBMS.HSQLDB: (HSQLDB_ALIASES, "python jaydebeapi & python-jpype", "https://pypi.python.org/pypi/JayDeBeApi/ & https://github.com/jpype-project/jpype", None),
+    DBMS.HSQLDB: (HSQLDB_ALIASES, "python jaydebeapi & python-jpype", "https://pypi.org/project/JayDeBeApi/ & https://github.com/jpype-project/jpype", None),
     DBMS.H2: (H2_ALIASES, None, None, None),
     DBMS.INFORMIX: (INFORMIX_ALIASES, "python ibm-db", "https://github.com/ibmdb/python-ibmdb", "ibm_db_sa"),
     DBMS.MONETDB: (MONETDB_ALIASES, "pymonetdb", "https://github.com/gijzelaerr/pymonetdb", "monetdb"),
@@ -270,7 +278,7 @@ DBMS_DICT = {
     DBMS.CLICKHOUSE: (CLICKHOUSE_ALIASES, "clickhouse_connect", "https://github.com/ClickHouse/clickhouse-connect", None),
     DBMS.CRATEDB: (CRATEDB_ALIASES, "python-psycopg2", "https://github.com/psycopg/psycopg2", "postgresql"),
     DBMS.CUBRID: (CUBRID_ALIASES, "CUBRID-Python", "https://github.com/CUBRID/cubrid-python", None),
-    DBMS.CACHE: (CACHE_ALIASES, "python jaydebeapi & python-jpype", "https://pypi.python.org/pypi/JayDeBeApi/ & https://github.com/jpype-project/jpype", None),
+    DBMS.CACHE: (CACHE_ALIASES, "python jaydebeapi & python-jpype", "https://pypi.org/project/JayDeBeApi/ & https://github.com/jpype-project/jpype", None),
     DBMS.EXTREMEDB: (EXTREMEDB_ALIASES, None, None, None),
     DBMS.FRONTBASE: (FRONTBASE_ALIASES, None, None, None),
     DBMS.RAIMA: (RAIMA_ALIASES, None, None, None),
@@ -283,6 +291,9 @@ DBMS_DICT = {
 # DBMS -> pure-python 'extra/dbwire' wire-protocol module, used as a dependency-free '-d' fallback when
 # neither a native driver nor SQLAlchemy is installed (a single module serves the whole compatible family,
 # e.g. 'postgres' also covers CockroachDB/CrateDB/Redshift/Greenplum)
+# Extra arguments for MySQL drivers (CLIENT.MULTI_STATEMENTS along with keeping of what was done before a failed statement)
+MYSQL_CONNECT_ARGS = {"client_flag": 0x00010000, "autocommit": True}
+
 DBWIRE_MODULES = {
     DBMS.PGSQL: "postgres",
     DBMS.CRATEDB: "postgres",  # CrateDB speaks the PostgreSQL wire protocol
@@ -300,7 +311,7 @@ DBWIRE_MODULES = {
 # Reference: https://blog.jooq.org/tag/sysibm-sysdummy1/
 FROM_DUMMY_TABLE = {
     DBMS.ORACLE: " FROM DUAL",
-    DBMS.ACCESS: " FROM MSysAccessObjects",
+    DBMS.ACCESS: " FROM MSYSACCESSOBJECTS",
     DBMS.FIREBIRD: " FROM RDB$DATABASE",
     DBMS.MAXDB: " FROM DUAL",
     DBMS.DB2: " FROM SYSIBM.SYSDUMMY1",
@@ -346,6 +357,7 @@ SQL_STATEMENTS = {
     "SQL SELECT statement": (
         "select ",
         "show ",
+        "with ",
         " top ",
         " distinct ",
         " from ",
@@ -367,6 +379,8 @@ SQL_STATEMENTS = {
         "drop ",
         "truncate ",
         "alter ",
+        "attach database ",
+        "detach database ",
     ),
 
     "SQL data manipulation": (
@@ -393,8 +407,7 @@ SQL_STATEMENTS = {
 
     "SQL transaction": (
         "start transaction ",
-        "begin work ",
-        "begin transaction ",
+        "begin ",
         "commit ",
         "rollback ",
     ),
@@ -427,17 +440,62 @@ OBSOLETE_OPTIONS = {
     "--check-waf": None,
     "--pickled-options": "use '--api -c ...' instead",
     "--identify-waf": "functionality being done automatically",
+    "--keep-alive": "functionality being done by default",
+    "--predict-output": "functionality being done automatically",
 }
 
 DEPRECATED_OPTIONS = {
 }
 
 DUMP_DATA_PREPROCESS = {
-    DBMS.ORACLE: {"XMLTYPE": "(%s).getStringVal()"},
+    DBMS.ORACLE: {
+        "XMLTYPE": "(%s).getStringVal()",
+        "BLOB": "DBMS_LOB.SUBSTR(%s,1900,1)",   # Note: longer values result with an error (i.e. loss of the whole row), where 4000 bytes is the limit for the (hexed) value together with delimiters and other columns
+        "CLOB": "DBMS_LOB.SUBSTR(%s,FLOOR(3800*LENGTH(DBMS_LOB.SUBSTR(%s,1266,1))/LENGTHB(DBMS_LOB.SUBSTR(%s,1266,1))),1)",    # Note: limit is in bytes, while the amount is in characters (i.e. up to 3 bytes each)
+        "NCLOB": "DBMS_LOB.SUBSTR(%s,LEAST(1900,FLOOR(3800*LENGTH(DBMS_LOB.SUBSTR(%s,1266,1))/LENGTHB(TO_CHAR(DBMS_LOB.SUBSTR(%s,1266,1))))),1)",
+        "DATE": "TO_CHAR(%s,'YYYY-MM-DD HH24:MI:SS')"   # Note: default format usually comes without time
+    },
+    DBMS.MAXDB: {
+        "LONG": "RTRIM(SUBSTR(%s,1,3800))",             # Note: can't be used with other functions, while SUBSTR() pads the result with spaces
+        "LONG BYTE": "HEX(SUBSTR(%s,1,1900))",
+        "CHAR BYTE": "HEX(%s)",                         # Note: can't be concatenated with (ordinary) strings
+        "VARCHAR BYTE": "HEX(%s)"
+    },
     DBMS.MSSQL: {
+        "DATETIME": "CONVERT(NVARCHAR(50),%s,121)",     # Note: default style comes without seconds
+        "MONEY": "CONVERT(NVARCHAR(50),%s,2)",          # Note: default style rounds to 2 decimal places
+        "SMALLMONEY": "CONVERT(NVARCHAR(50),%s,2)",
+        "FLOAT": "CONVERT(NVARCHAR(50),%s,(CASE WHEN CAST(CAST(%s AS NVARCHAR(50)) AS FLOAT)=%s THEN 0 ELSE 2 END))",   # Note: default style rounds to 6 digits (e.g. 1234567.89 -> 1.23457e+006)
+        "REAL": "CONVERT(NVARCHAR(50),%s,(CASE WHEN CAST(CAST(%s AS NVARCHAR(50)) AS REAL)=%s THEN 0 ELSE 2 END))",
         "IMAGE": "CONVERT(VARBINARY(MAX),%s)",
+        "TIMESTAMP": "master.dbo.fn_varbintohexstr(%s)",    # Note: (binary) row version, not convertible to NVARCHAR
         "GEOMETRY": "(%s).STAsText()",
         "GEOGRAPHY": "(%s).STAsText()"
+    },
+    DBMS.SYBASE: {
+        "DATETIME": "CONVERT(VARCHAR(50),%s,109)",      # Note: default style comes without seconds
+        "TIME": "CONVERT(VARCHAR(50),%s,108)",
+        "BIGDATETIME": "CONVERT(VARCHAR(50),%s,140)",
+        "BIGTIME": "CONVERT(VARCHAR(50),%s,137)",
+        "MONEY": "CONVERT(DECIMAL(19,4),%s)",           # Note: default style rounds to 2 decimal places
+        "SMALLMONEY": "CONVERT(DECIMAL(19,4),%s)"
+    },
+    DBMS.DB2: {
+        "BLOB": "CAST(%s AS VARCHAR(16000) FOR BIT DATA)",    # Note: 16336 bytes is the limit for HEX()
+        "XML": "XMLSERIALIZE(%s AS CLOB(1M))"
+    },
+    DBMS.INFORMIX: {    # Note: can't be used inside of expressions
+        "TEXT": "'<'||LENGTH(%s)||' bytes>'",
+        "BYTE": "'<'||LENGTH(%s)||' bytes>'",
+        "CLOB": "NVL2(%s,'<CLOB>',NULL)",
+        "BLOB": "NVL2(%s,'<BLOB>',NULL)"
+    },
+    DBMS.HANA: {
+        "NCLOB": "TO_NCLOB(%s)",    # Note: otherwise, values are being cut to 5000 characters by the usual cast
+        "CLOB": "TO_NCLOB(%s)",
+        "TEXT": "TO_NCLOB(%s)",
+        "BINTEXT": "TO_NCLOB(%s)",
+        "ARRAY": "TO_NCLOB(CASE WHEN CARDINALITY(%s) IS NOT NULL THEN '{'||IFNULL((SELECT STRING_AGG(V,',' ORDER BY N) FROM (SELECT IFNULL(TO_NVARCHAR(MEMBER_AT(%s,ELEMENT_NUMBER)),'NULL') AS V,ELEMENT_NUMBER AS N FROM SERIES_GENERATE_INTEGER(1,0,65535) WHERE ELEMENT_NUMBER<=CARDINALITY(%s)) x),'')||'}' END)"   # Note: not convertible to text (i.e. loss of the whole row), while function UNNEST can't be used for a single row
     },
     DBMS.PGSQL: {
         "GEOMETRY": "ST_AsText(%s)",
@@ -445,6 +503,21 @@ DUMP_DATA_PREPROCESS = {
     },
     DBMS.MYSQL: {
         "GEOMETRY": "ST_AsText(%s)"
+    },
+    DBMS.DERBY: {       # Note: can't be casted to VARCHAR
+        "SMALLINT": "CHAR(%s)",
+        "INTEGER": "CHAR(%s)",
+        "BIGINT": "CHAR(%s)",
+        "DECIMAL": "CHAR(%s)",
+        "NUMERIC": "CHAR(%s)",
+        "REAL": "CHAR(%s)",
+        "DOUBLE": "CHAR(%s)"
+    },
+    DBMS.PRESTO: {      # Note: can't be casted to VARCHAR
+        "ARRAY": "JSON_FORMAT(CAST(%s AS JSON))",
+        "JSON": "JSON_FORMAT(CAST(%s AS JSON))",
+        "MAP": "JSON_FORMAT(CAST(%s AS JSON))",
+        "ROW": "JSON_FORMAT(CAST(%s AS JSON))"
     }
 }
 
@@ -483,7 +556,7 @@ PART_RUN_CONTENT_TYPES = {
     "regRead": CONTENT_TYPE.REG_READ
 }
 
-# Reference: http://www.w3.org/TR/1999/REC-html401-19991224/sgml/entities.html
+# Reference: https://www.w3.org/TR/1999/REC-html401-19991224/sgml/entities.html
 
 HTML_ENTITIES = {
     "quot": 34,

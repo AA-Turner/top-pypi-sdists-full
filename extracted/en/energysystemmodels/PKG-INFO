@@ -1,0 +1,128 @@
+Metadata-Version: 2.4
+Name: energysystemmodels
+Version: 202612282130
+Summary: Energy systems models are the mathematical models that are developed in order to represent as reliably as possible various energy-related problems.
+Author: Zoheir HADID
+Author-email: zoheir.hadid@gmail.com
+License: PolyForm-Noncommercial-1.0.0
+Project-URL: Homepage, https://www.energysystemmodels.eu
+Project-URL: Documentation, https://www.energysystemmodels.eu/aide/
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.6
+Classifier: Programming Language :: Python :: 3.7
+Classifier: Programming Language :: Python :: 3.8
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: License :: Free for non-commercial use
+Classifier: Operating System :: OS Independent
+Requires-Python: >=3.7
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: pandas<4,>=2
+Requires-Dist: CoolProp<8.1
+Requires-Dist: scipy>=1.9
+Requires-Dist: thermo
+Requires-Dist: chemicals
+Requires-Dist: fluids
+Requires-Dist: ht
+Requires-Dist: pylab-sdk~=1.3.2
+Requires-Dist: matplotlib
+Requires-Dist: numpy
+Requires-Dist: pyqtgraph
+Requires-Dist: PyQt5!=5.15.12
+Requires-Dist: scikit-learn
+Requires-Dist: beautifulsoup4
+Requires-Dist: tqdm
+Requires-Dist: statsmodels
+Requires-Dist: python-docx
+Requires-Dist: pvlib
+Requires-Dist: gekko
+Requires-Dist: pymoo>=0.6
+Requires-Dist: networkx
+Requires-Dist: openpyxl
+Requires-Dist: requests
+Requires-Dist: opencv-python; platform_system != "Linux"
+Requires-Dist: pypdfium2; platform_system != "Linux"
+Requires-Dist: rapidocr-onnxruntime; platform_system != "Linux"
+Requires-Dist: pillow
+Provides-Extra: dev
+Requires-Dist: pytest>=3.7; extra == "dev"
+Provides-Extra: combustion
+Requires-Dist: cantera; extra == "combustion"
+Provides-Extra: hen
+Requires-Dist: pymoo>=0.6; extra == "hen"
+Provides-Extra: gekko
+Requires-Dist: gekko; extra == "gekko"
+Provides-Extra: ga
+Requires-Dist: pymoo>=0.6; extra == "ga"
+Provides-Extra: schema
+Requires-Dist: opencv-python; extra == "schema"
+Requires-Dist: pypdfium2; extra == "schema"
+Requires-Dist: rapidocr-onnxruntime; extra == "schema"
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: license
+Dynamic: license-file
+Dynamic: project-url
+Dynamic: provides-extra
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
+
+# EnergySystemModels
+
+[![PyPI version](https://badge.fury.io/py/energysystemmodels.svg)](https://badge.fury.io/py/energysystemmodels)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](https://polyformproject.org/licenses/noncommercial/1.0.0)
+
+**Tout est sur le site / Everything is on the website : <https://www.energysystemmodels.eu>**
+
+## Français
+
+EnergySystemModels est une librairie Python de simulation des systèmes énergétiques des sites industriels et
+tertiaires : cycles thermodynamiques, froid, vapeur, air comprimé, hydraulique, aéraulique, traitement d'air,
+thermique du bâtiment, intégration énergétique (pinch), photovoltaïque, mesure et vérification des économies.
+
+- **Simulateur en ligne et exemples** : <https://www.energysystemmodels.eu>
+- **Guide d'utilisation** (français et anglais) : <https://www.energysystemmodels.eu/aide/>
+
+Le site présente le simulateur, les scènes d'exemple et le guide. Cette page ne contient plus d'exemples : ils sont
+tenus à jour à un seul endroit, sur le site.
+
+## English
+
+EnergySystemModels is a Python library for simulating the energy systems of industrial and commercial sites:
+thermodynamic cycles, refrigeration, steam, compressed air, hydraulics, air distribution, air handling, building
+thermal behaviour, heat integration (pinch), photovoltaics, measurement and verification of savings.
+
+- **Online simulator and examples**: <https://www.energysystemmodels.eu>
+- **User guide** (French and English): <https://www.energysystemmodels.eu/aide/>
+
+The website hosts the simulator, the example scenes and the guide. This page no longer carries examples: they are
+kept up to date in one place, on the website.
+
+## Installation
+
+```bash
+pip install energysystemmodels
+```
+
+## Licence / License
+
+PolyForm Noncommercial License 1.0.0 - Zoheir HADID (texte complet : `LICENSE`).
+
+Usage personnel, recherche, enseignement et organismes non commerciaux : libres. Usage commercial : licence commerciale
+accordée sur demande à Zoheir HADID.
+
+*Personal use, research, teaching and noncommercial organisations: free. Commercial use requires a separate commercial
+licence, available on request.*
+
+Données tierces : les années météo TMYx de `src/Building/donnees_epw_france` appartiennent à Climate.OneBuilding.Org
+et ne relèvent pas de cette licence (voir `SOURCE.txt` dans ce dossier). *Third-party data: the TMYx weather files belong to
+Climate.OneBuilding.Org and are not covered by this licence.*
+
+## Contact
+
+Zoheir HADID - zoheir.hadid@gmail.com

@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import random
 
+from lib.core.common import splitOriginalValue
 from lib.core.compat import xrange
 from lib.core.enums import PRIORITY
 
@@ -33,6 +34,10 @@ def tamper(payload, **kwargs):
     'SELECT%0Did%0CFROM%0Ausers'
     """
 
+    prefix, payload = splitOriginalValue(payload)
+    if prefix:
+        return prefix + tamper(payload, **kwargs)
+
     # ASCII table:
     #   TAB     09      horizontal TAB
     #   LF      0A      new line
@@ -43,20 +48,23 @@ def tamper(payload, **kwargs):
 
     if payload:
         retVal = ""
-        quote, doublequote, firstspace = False, False, False
+        quote, doublequote, firstspace = False, None, False
 
         for i in xrange(len(payload)):
+            if not (quote or doublequote) and (payload[i] == '#' or payload[i:i + 3] == '-- '):
+                blanks = [_ for _ in blanks if _ not in ("%0A", "%0D")]      # Note: new line would prematurely end the comment
+
             if not firstspace:
                 if payload[i].isspace():
                     firstspace = True
                     retVal += random.choice(blanks)
                     continue
 
-            elif payload[i] == '\'' and (i == 0 or payload[i - 1] != '\\'):
+            elif payload[i] == '\'' and not doublequote and (i == 0 or payload[i - 1] != '\\'):
                 quote = not quote
 
-            elif payload[i] == '"' and (i == 0 or payload[i - 1] != '\\'):
-                doublequote = not doublequote
+            elif payload[i] in (doublequote or "\"`[") and not quote and (i == 0 or payload[i - 1] != '\\'):
+                doublequote = None if doublequote else payload[i].replace('[', ']')
 
             elif payload[i] == ' ' and not doublequote and not quote:
                 retVal += random.choice(blanks)

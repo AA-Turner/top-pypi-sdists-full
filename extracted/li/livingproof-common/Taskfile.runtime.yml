@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Adapted from collaboration-guidelines v5.0.0 templates/python/Taskfile.yml.
+version: '3'
+tasks:
+  setup:
+    desc: Sync pinned dependencies without installing host Python tools
+    cmds:
+      - uv sync --locked --no-python-downloads
+  check:
+    desc: Run locked Ruff
+    cmds:
+      - uv run --locked --no-sync ruff check .
+  test:
+    desc: Run real Git and artifact tests with JUnit and software coverage
+    cmds:
+      - uv run --locked --no-sync python tools/test.py
+  docs:
+    desc: Render Markdown, installed API, Task and observed scenario reference
+    cmds:
+      - uv run --locked --no-sync python tools/docs.py
+  verify:
+    desc: Check code, test behavior and build documentation
+    cmds:
+      - task: check
+      - task: test
+      - task: reports
+      - task: docs
+  package:
+    desc: Build Python distributions and the optional Debian candidate
+    cmds:
+      - task: package:python
+      - task: package:debian
+  package:python:
+    desc: Build the required wheel, source archive and Python checksums
+    cmds:
+      - uv run --locked --no-sync python tools/package.py python
+  package:debian:
+    desc: Build the optional Debian package from the wheel
+    cmds:
+      - uv run --locked --no-sync python tools/package.py debian
+  package:include-debian:
+    desc: Include the smoke-tested Debian package in the release checksums
+    cmds:
+      - uv run --locked --no-sync python tools/package.py include-debian
+  docs:setup:
+    desc: Install locked browser test tools without installing the library or downloading Chromium
+    cmds:
+      - uv sync --locked --no-install-project --group docs-test --no-python-downloads
+  docs:test:
+    desc: Exercise manual navigation, search, themes and links under the Pages path
+    cmds:
+      - uv run --locked --no-sync pytest tests/browser --junitxml=artifacts/docs-tests.xml
+  reports:
+    desc: Validate JUnit agreement and render individual scenario outcomes
+    cmds:
+      - uv run --locked --no-sync python tools/scenario_summary.py

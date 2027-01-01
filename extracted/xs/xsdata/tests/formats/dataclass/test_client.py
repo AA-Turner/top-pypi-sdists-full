@@ -1,21 +1,21 @@
 from dataclasses import asdict, replace
 from unittest import TestCase, mock
 
-from tests.fixtures.calculator import (
+from tests.fixtures.wsdl.calculator import (
     Add,
+    CalculatorSoap12AddInput,
     CalculatorSoapAdd,
     CalculatorSoapAddInput,
     CalculatorSoapAddOutput,
 )
-from tests.fixtures.hello import HelloGetHelloAsString
+from tests.fixtures.wsdl.hello import HelloGetHelloAsString
 from xsdata.exceptions import ClientValueError
 from xsdata.formats.dataclass.client import Client, Config, TransportTypes
 from xsdata.formats.dataclass.parsers import XmlParser
 from xsdata.formats.dataclass.serializers import XmlSerializer
 from xsdata.formats.dataclass.transports import DefaultTransport
 
-response = """
-<?xml version="1.0" encoding="utf-8"?>
+response = """<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope
     xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -40,6 +40,11 @@ class ClientTests(TestCase):
 
         client = Client(config, serializer=XmlSerializer())
         self.assertIs(client.parser.context, client.serializer.context)
+
+        parser, serializer = XmlParser(), XmlSerializer()
+        client = Client(config, parser=parser, serializer=serializer)
+        self.assertIs(parser, client.parser)
+        self.assertIs(serializer, client.serializer)
 
     def test_from_service(self) -> None:
         client = Client.from_service(CalculatorSoapAdd, location="http://testurl.com")
@@ -135,7 +140,7 @@ class ClientTests(TestCase):
             location="",
             transport=TransportTypes.SOAP,
             soap_action="",
-            input=None,
+            input=CalculatorSoapAddInput,
             output=None,
         )
         client = Client(config=config)
@@ -155,6 +160,16 @@ class ClientTests(TestCase):
         result = client.prepare_headers({})
         self.assertEqual(
             {"SOAPAction": "add", "content-type": "text/xml; charset=utf-8"}, result
+        )
+
+        config = replace(
+            config, input=CalculatorSoap12AddInput, transport=TransportTypes.SOAP12
+        )
+        client = Client(config=config)
+        result = client.prepare_headers({})
+        self.assertEqual(
+            {"content-type": 'application/soap+xml; charset=utf-8; action="add"'},
+            result,
         )
 
     def test_prepare_headers_raises_error_with_unsupported_binding_transport(

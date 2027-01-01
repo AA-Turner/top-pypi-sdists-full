@@ -1,0 +1,95 @@
+[project]
+name = "koza"
+dynamic = ["version"]
+description = "Data transformation framework for LinkML data models"
+requires-python = ">=3.10,<4"
+authors = [
+    { name="The Monarch Initiative", email="info@monarchinitiative.org" },
+    { name="Kevin Schaper", email="kevinschaper@gmail.com" },
+    { name="Glass Elsarboukh", email="g.elsarboukh@gmail.com" },
+    { name="Kent Shefchek", email="kent@tislab.org" },
+    { name="Daniel Korn", email="daniel_korn@med.unc.edu"}
+]
+readme = "README.md"
+license = "BSD-3-Clause"
+
+dependencies = [
+    "coverage>=7.13.0",
+    "duckdb",
+    "loguru",
+    "biolink-model>=4.3.6",
+    "mergedeep==1.3.4",
+    "ordered-set>=4.1.0",
+    "orjson>=3.10",
+    "pydantic>=2.12.5",
+    "pyyaml>=6.0.3",
+    "requests>=2.32.5",
+    "prefixmaps>=0.2",
+    "sssom>=0.4",
+    "tqdm>=4.67.1",
+    "typer>=0.20.0",
+    "LinkML>=1.9.0"
+]
+
+[project.optional-dependencies]
+grape = [
+    "ensmallen==0.8.99",
+    "pandas",
+    "pyarrow",
+]
+ml = [
+    "ensmallen==0.8.99",
+    "embiggen>=0.11",
+    "pandas",
+    "pyarrow",
+]
+dev = [
+    "ruff",
+    "pytest",
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.7.0",
+    "mkdocstrings[python]>=1.0.0",
+]
+
+[project.scripts]
+koza = "koza.main:typer_app"
+
+[build-system]
+#TODO: explore if we need hatchling or could use uv_build
+requires = ["hatchling", "uv-dynamic-versioning"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+[tool.uv-dynamic-versioning]
+vcs = "git"
+style = "pep440"
+fallback-version = "0.0.0"
+
+[tool.ruff]
+line-length = 120
+
+lint.fixable = ["ALL"]
+
+lint.ignore = [
+    "F541", # f-strings with no placeholders
+    "S101", # allow asserts
+]
+
+# Select or ignore from https://beta.ruff.rs/docs/rules/
+lint.select = [
+    "B",  # bugbear
+    # "D",  # pydocstyle
+    "E",  # pycodestyle errors
+    "F",  # Pyflakes
+    "I",  # isort
+    "Q",  # flake8-quotes
+    "S",  # flake8-bandit
+    "UP", # pyupgrade
+    "W",  # Warning
+]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"

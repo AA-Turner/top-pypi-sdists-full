@@ -1,0 +1,1 @@
+var e=new Map;function t(t){let n=e.get(null)?.draft;return n?.spaceId===t&&n.message.trim()!==``}export{t as n,e as t};

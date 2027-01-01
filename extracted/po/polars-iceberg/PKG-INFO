@@ -1,0 +1,27 @@
+Metadata-Version: 2.4
+Name: polars-iceberg
+Version: 0.1.1
+License-File: LICENSE
+Summary: Native Iceberg scan planning plugin for Polars (dependency of the polars package)
+Home-Page: https://www.pola.rs/
+License: MIT
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Homepage, https://www.pola.rs/
+Project-URL: Polars, https://pypi.org/project/polars/
+Project-URL: Repository, https://github.com/pola-rs/polars
+
+# polars-iceberg
+
+This package is a dependency of [Polars](https://pypi.org/project/polars/) and is not meant to be
+used directly. It contains the native Iceberg scan planning plugin that `polars.scan_iceberg` uses.
+
+To install it, install Polars with the `iceberg` extra:
+
+```bash
+pip install 'polars[iceberg]'
+```
+
+See the [Polars documentation](https://docs.pola.rs/) and the
+[Polars repository](https://github.com/pola-rs/polars) for usage and issues.
+

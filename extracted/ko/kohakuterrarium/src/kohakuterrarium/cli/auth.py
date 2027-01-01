@@ -1,0 +1,32 @@
+"""Choose a provider's sign-in method for the terminal."""
+
+from kohakuterrarium.cli.identity.codex import login_cli as _codex_login
+from kohakuterrarium.cli.identity.keys import login_with_api_key
+from kohakuterrarium.cli.words import reason, say
+from kohakuterrarium.llm.profiles.backends import load_backends
+from kohakuterrarium.studio.identity.llm.backends import get_backend
+from kohakuterrarium.studio.identity.own_sign_in import own_sign_in
+
+
+def login_cli(provider: str, device_auth: bool = False) -> int:
+    """Authenticate with a built-in or custom provider profile.
+
+    ``device_auth`` signs in to Codex with a code instead of this computer's browser.
+    """
+    known = ", ".join(sorted(load_backends()))
+    if not provider:
+        print(say("Name a provider: {names}", names=known))
+        return 2
+    backend = get_backend(provider)
+    if backend is None:
+        unknown = "There is no provider '{name}'. There are: {names}"
+        print(say(unknown, name=provider, names=known))
+        return 1
+    # Codex uses OAuth only for the default endpoint; a custom base URL selects
+    # API-key authentication consistently across bootstrap and UI availability.
+    if backend.backend_type == "codex" and not backend.base_url:
+        return _codex_login("code" if device_auth else "")
+    if way := own_sign_in(backend):
+        print(reason(way))
+        return 1
+    return login_with_api_key(provider, backend.api_key_env)

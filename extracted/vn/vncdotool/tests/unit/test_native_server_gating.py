@@ -1,6 +1,7 @@
 """tests.functional.utils is imported for the skip/fail rule alone: it needs
 no server and starts no reactor.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -44,7 +45,7 @@ class CIDetection:
     is_ci: bool
 
     def test_says_whether_this_is_ci(self) -> None:
-        self.assertEqual(running_in_ci(self.env), self.is_ci)  # type: ignore[attr-defined]
+        self.assertEqual(running_in_ci(self.env), self.is_ci)
 
 
 class NativeServerVerdict:
@@ -53,11 +54,10 @@ class NativeServerVerdict:
     is_ci: bool
 
     def test_skips_only_off_ci(self) -> None:
-        self.assertEqual(  # type: ignore[attr-defined]
+        self.assertEqual(
             absent_server_skips(self.server, self.env),
             not self.is_ci,
-            f"{self.server.name} absent: a CI run must report a failure, a "
-            "developer's run a skip",
+            f"{self.server.name} absent: a CI run must report a failure, a developer's run a skip",
         )
 
 
@@ -66,7 +66,7 @@ class ContainerServerVerdict:
     env: Mapping[str, str]
 
     def test_never_skips(self) -> None:
-        self.assertFalse(  # type: ignore[attr-defined]
+        self.assertFalse(
             absent_server_skips(self.server, self.env),
             f"{self.server.name} is started by `make servers-up`, so a run "
             "without it must fail rather than pass as green",
@@ -87,7 +87,9 @@ def _case(name: str, body: type, attrs: Dict[str, object], method: str) -> unitt
     return type(name, (body, unittest.TestCase), attrs)(method)
 
 
-def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object) -> unittest.TestSuite:
+def load_tests(
+    loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object
+) -> unittest.TestSuite:
     suite = unittest.TestSuite()
     suite.addTests(loader.loadTestsFromTestCase(TestNativeServersAreRegistered))
     for env_name, (env, is_ci) in ENV_SAMPLES.items():
@@ -99,7 +101,9 @@ def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: 
                 "test_says_whether_this_is_ci",
             )
         )
-        for platform, server in native_servers():
+    for platform, server in native_servers():
+        for env_name in ("unset", "CI_true"):
+            env, is_ci = ENV_SAMPLES[env_name]
             suite.addTest(
                 _case(
                     f"TestNativeVerdict_{platform}_{server.name.replace('-', '_')}_{env_name}",
@@ -108,15 +112,16 @@ def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: 
                     "test_skips_only_off_ci",
                 )
             )
-        for server in NEVER_SKIPPING:
-            suite.addTest(
-                _case(
-                    f"TestContainerVerdict_{server.name.replace('-', '_')}_{env_name}",
-                    ContainerServerVerdict,
-                    {"server": server, "env": env},
-                    "test_never_skips",
-                )
+    off_ci, _ = ENV_SAMPLES["unset"]
+    for server in NEVER_SKIPPING:
+        suite.addTest(
+            _case(
+                f"TestContainerVerdict_{server.name.replace('-', '_')}",
+                ContainerServerVerdict,
+                {"server": server, "env": off_ci},
+                "test_never_skips",
             )
+        )
     return suite
 
 

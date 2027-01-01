@@ -1,0 +1,1274 @@
+//! Molecule format parsers/writers exposed as free `#[pyfunction]`s (SMILES/SDF/MOL/CML/CJSON/MolJSON/CDXML/MOL2/PDBQT/GJF/CIF/InChI/PDB/XYZ/RXN) plus small serialization helpers.
+
+use crate::Mol;
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+use std::sync::Arc;
+
+mod helpers;
+pub(crate) use helpers::*;
+mod cx_smiles;
+use cx_smiles::*;
+
+mod gaussian;
+use gaussian::*;
+
+mod cml;
+use cml::*;
+mod fps;
+use fps::*;
+
+mod serialized_input;
+use serialized_input::serialized_text;
+mod reaction_cx;
+mod rxn_and_tables;
+use rxn_and_tables::*;
+mod smiles_rdkit;
+use smiles_rdkit::*;
+mod registration;
+use reaction_cx::normalize_reaction_cxsmiles;
+
+mod dlpoly_history;
+use dlpoly_history::{parse_dlpoly_history, write_dlpoly_history};
+mod qchem_input;
+use qchem_input::{
+    parse_adf_input, parse_qchem_input, write_adf_input, write_molpro_geometry,
+    write_openbabel_adf, write_qchem_input,
+};
+mod nwchem;
+use nwchem::{parse_nwchem_geometry, write_nwchem_geometry};
+mod bgf;
+use bgf::{parse_bgf, write_bgf};
+
+mod hin;
+use hin::*;
+
+mod lpmd;
+use lpmd::*;
+
+mod ccd;
+use ccd::*;
+
+mod cjson;
+use cjson::*;
+mod cif;
+use cif::*;
+mod cdjson;
+use cdjson::*;
+mod fhiaims;
+use fhiaims::*;
+mod fract;
+use fract::*;
+mod fchk;
+use fchk::*;
+mod cssr;
+use cssr::*;
+mod alchemy;
+use alchemy::*;
+mod chem3d;
+use chem3d::*;
+mod biosym_car;
+use biosym_car::*;
+mod dalton_input;
+use dalton_input::*;
+mod feat;
+use feat::*;
+mod pcmodel;
+use pcmodel::*;
+mod macromodel;
+use macromodel::*;
+mod cacao;
+use cacao::*;
+mod ball_stick;
+use ball_stick::*;
+mod crk;
+use crk::*;
+mod pqs;
+use pqs::*;
+mod jaguar_input;
+use jaguar_input::*;
+
+mod mdff;
+use mdff::*;
+mod pos;
+use pos::*;
+
+mod pubchem_xml;
+use pubchem_xml::*;
+mod pubchem_json;
+use pubchem_json::*;
+mod castep;
+use castep::*;
+mod gamess;
+use gamess::*;
+mod jaguar;
+use jaguar::*;
+mod hub;
+use hub::*;
+mod molpro;
+use molpro::*;
+mod adf;
+use adf::*;
+mod nwchem_output;
+use nwchem_output::*;
+mod pwscf;
+use pwscf::*;
+mod qchem_output;
+use qchem_output::*;
+mod shelx;
+use shelx::*;
+mod xsf;
+use xsf::*;
+mod gpr;
+use gpr::*;
+mod gromos96;
+use gromos96::*;
+mod unixyz;
+use unixyz::*;
+mod viewmol;
+use viewmol::*;
+mod dmol3;
+use dmol3::*;
+mod dlpoly;
+mod exyz;
+mod tinker;
+use dlpoly::{parse_dlpoly_config, write_dlpoly_config};
+use tinker::{parse_tinker_xyz, write_tinker_xyz};
+mod molden;
+use molden::{parse_molden, write_molden};
+mod mopac;
+use exyz::*;
+mod gro;
+mod gzmat;
+mod rdfile;
+use rdfile::*;
+mod turbomole;
+use turbomole::*;
+mod chemdraw;
+mod reaction_cdxml;
+use reaction_cdxml::write_reaction_cdxml_checked;
+mod interchange;
+use chemdraw::*;
+mod mol2_ensemble;
+use mol2_ensemble::*;
+mod materials;
+mod orca_cartesian;
+use orca_cartesian::parse_orca_cartesian;
+mod orca_checked;
+use orca_checked::write_orca_input_checked;
+mod pqr_checked;
+use pqr_checked::write_pqr_checked;
+mod mmcif_pdb;
+mod pdb_conect;
+use pdb_conect::*;
+mod pdb_selection;
+use pdb_selection::*;
+mod mmcif_connections;
+mod mmcif_environment;
+mod mmcif_export;
+mod mmcif_geometry;
+mod mmcif_residues;
+mod mmcif_sasa;
+mod mmcif_secondary;
+mod mmcif_selection;
+mod mmcif_structure;
+#[cfg(feature = "trajectory")]
+mod mmcif_trajectory;
+use mmcif_connections::*;
+use mmcif_geometry::*;
+use mmcif_pdb::*;
+use mmcif_residues::*;
+use mmcif_secondary::*;
+use mmcif_structure::*;
+mod pdbqt;
+use pdbqt::*;
+mod pqr_pdbqt;
+use pqr_pdbqt::*;
+mod gro_lammps;
+mod xyz;
+mod xyz_output;
+use interchange::*;
+use materials::*;
+pub(crate) use materials::{dict_get, dict_get_opt, dict_get_required};
+pub(crate) use xyz::extxyz_frame_to_pydict;
+use xyz::*;
+
+type SdfWithCoords = Vec<(Mol, String, Vec<Vec<f64>>)>;
+
+mod v3000_coordinates;
+use v3000_coordinates::*;
+mod v2000_coordinates;
+use v2000_coordinates::*;
+mod v3000_source;
+use v3000_source::*;
+mod sdf_source;
+use sdf_source::*;
+
+// ---------------------------------------------------------------------------
+// Helper: convert MoleculeReport to Python dict
+// ---------------------------------------------------------------------------
+
+/// Parse a SMILES string and return a Mol.
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+///
+/// Raises :class:`ChematicInputError` (a ``ValueError``; ``category``
+/// ``"malformed"``, ``code`` ``"smiles_parse"``) on invalid SMILES, and
+/// with ``code`` ``"smiles_valence"`` when the graph gives a neutral oxygen
+/// or fluorine more bonds than it permits (``CO(C)C``).
+#[pyfunction]
+fn from_smiles(#[pyo3(from_py_with = serialized_text)] smiles: &str) -> PyResult<Mol> {
+    parsed_smiles(chematic_smiles::parse(smiles))
+}
+
+fn parsed_smiles(
+    parsed: Result<chematic_core::Molecule, chematic_smiles::SmilesError>,
+) -> PyResult<Mol> {
+    parsed.map(Mol::from_smiles_parsed).map_err(|e| match e {
+        chematic_smiles::SmilesError::InvalidValence { .. } => {
+            crate::errors::input_error("malformed", "smiles_valence", "smiles", e.to_string())
+        }
+        e => crate::errors::malformed("smiles", e.to_string()),
+    })
+}
+
+/// Canonicalize a list of SMILES without aborting on an invalid record.
+///
+/// Returns a complete JSON manifest containing one terminal record per input,
+/// its original index, and explicit accepted/rejected/refused/skipped
+/// accounting. The Rust batch API remains the source of truth for ordering
+/// and parser limits.
+#[pyfunction]
+fn canonicalize_smiles_batch_json(smiles: Vec<String>) -> PyResult<String> {
+    let canonicalizer = chematic_smiles::SmilesBatchCanonicalizer::default();
+    let result = canonicalizer.canonicalize_with_result(smiles.iter());
+    serde_json::to_string(&chematic_smiles::batch_json::batch(&result))
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+/// Stateful Python adapter for an unknown-length SMILES source.
+///
+/// `observe` records rows received from a producer, while `process_next_json`
+/// gives each observed row a terminal parse result.  `finish_json` is the
+/// normal EOF path.  A cancelled or failed producer calls `stop_json`, which
+/// retains the observed-but-unprocessed prefix and reports the unread suffix
+/// as unknown rather than silently calling it skipped or successful.
+#[pyclass(name = "SmilesBatchStream")]
+struct PySmilesBatchStream {
+    stream: Option<chematic_smiles::SmilesBatchStream>,
+}
+
+fn stream_manifest_json(result: chematic_smiles::BatchCanonicalStreamResult) -> PyResult<String> {
+    serde_json::to_string(&chematic_smiles::batch_json::stream(&result))
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+#[pymethods]
+impl PySmilesBatchStream {
+    #[new]
+    fn new() -> Self {
+        Self {
+            stream: Some(chematic_smiles::SmilesBatchCanonicalizer::default().stream()),
+        }
+    }
+
+    fn observe(&mut self, smiles: String) -> PyResult<usize> {
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| PyValueError::new_err("stream is already terminal"))?;
+        Ok(stream.observe(smiles))
+    }
+
+    fn process_next_json(&mut self) -> PyResult<String> {
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| PyValueError::new_err("stream is already terminal"))?;
+        serde_json::to_string(
+            &stream
+                .process_next()
+                .map(chematic_smiles::batch_json::record),
+        )
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    fn finish_json(&mut self) -> PyResult<String> {
+        let stream = self
+            .stream
+            .take()
+            .ok_or_else(|| PyValueError::new_err("stream is already terminal"))?;
+        stream_manifest_json(stream.finish())
+    }
+
+    fn stop_json(&mut self, terminal_reason: String) -> PyResult<String> {
+        let terminal_reason = terminal_reason
+            .parse::<chematic_smiles::StreamTerminalReason>()
+            .map_err(PyValueError::new_err)?;
+        let stream = self
+            .stream
+            .take()
+            .ok_or_else(|| PyValueError::new_err("stream is already terminal"))?;
+        stream_manifest_json(stream.stop(terminal_reason))
+    }
+}
+
+/// Parse a MOL/SDF block and return a Mol.
+///
+/// Parse a condensed molecular formula (e.g., ``"CH3OH"``, ``"C6H12O6"``) into a :class:`Mol`.
+///
+/// Returns ``None`` if the formula is unknown or ambiguous.
+/// Unlike SMILES parsing, condensed formulas may not encode connectivity uniquely;
+/// this function uses a built-in formula→structure dictionary.
+///
+/// Equivalent to chempy's condensed formula support.
+///
+///     mol = chematic.from_condensed("CH3OH")  # methanol
+///     if mol:
+///         print(mol.smiles)  # CO
+///
+///     mol = chematic.from_condensed("C6H12O6")  # glucose
+#[pyfunction]
+fn from_condensed(formula: &str) -> Option<Mol> {
+    chematic_chem::parse_condensed(formula).ok().map(|mol| Mol {
+        num_rings_cache: Default::default(),
+        inner: Arc::new(mol),
+        props: Default::default(),
+    })
+}
+
+/// Raises :class:`ChematicInputError` (a ``ValueError``; ``code``
+/// ``"mol_block_parse"``) on parse failure.
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn from_mol_block(#[pyo3(from_py_with = serialized_text)] block: &str) -> PyResult<Mol> {
+    chematic_mol::parse_mol(block)
+        .map(|(mol, _meta)| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| crate::errors::malformed("mol_block", e.to_string()))
+}
+
+/// Parse a MDL MOL V2000 block and return the molecule with its 2D layout coordinates.
+///
+/// Returns a 3-tuple ``(mol, name, coords_2d)`` where:
+///
+/// - ``mol``: :class:`Mol` object
+/// - ``name``: molecule name from the MOL header (may be empty)
+/// - ``coords_2d``: list of ``[x, y]`` pairs (one per heavy atom, Å)
+///
+/// Raises ``ValueError`` on parse failure.
+///
+/// Use :func:`from_mol_block` if you only need the molecule graph.
+/// Use this function when you want to preserve the 2D layout for display or
+/// round-trip back to MOL format via :meth:`Mol.to_mol_block_2d`.
+///
+///     mol, name, coords_2d = chematic.from_mol_block_with_coords(block)
+///     new_block = mol.to_mol_block_2d(coords_2d, name=name)
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn from_mol_block_with_coords(
+    #[pyo3(from_py_with = serialized_text)] block: &str,
+) -> PyResult<(Mol, String, Vec<Vec<f64>>)> {
+    chematic_mol::parse_mol_with_coords(block)
+        .map(|(mol, meta, coords)| {
+            let py_coords: Vec<Vec<f64>> = coords.iter().map(|(x, y)| vec![*x, *y]).collect();
+            (
+                Mol {
+                    num_rings_cache: Default::default(),
+                    inner: Arc::new(mol),
+                    props: Default::default(),
+                },
+                meta.name,
+                py_coords,
+            )
+        })
+        .map_err(|e| crate::errors::malformed("mol_block", e.to_string()))
+}
+
+/// Parse a MDL MOL V2000 block, returning stereo-perception diagnostics
+/// alongside the molecule.
+///
+/// Returns a 4-tuple ``(mol, name, coords_2d, stereo_diagnostics)``.
+/// ``stereo_diagnostics`` is a list of ``{"atom_idx": int, "reason": str}``
+/// dicts, one per wedge/hash center that could not be resolved -- reason is
+/// one of ``"contradictory_wedges"``, ``"missing_coordinate"``,
+/// ``"degenerate_geometry"``, or ``"unsupported_coordination"``. Empty
+/// unless a wedge/hash bond was present at some center and got rejected; an
+/// atom with no wedge/hash bond at all never produces an entry.
+///
+/// Local tetrahedral parity (``Atom.chirality``) is always perceived
+/// automatically -- this function differs from
+/// :func:`from_mol_block_with_coords` only in also surfacing *why* any
+/// center was rejected.
+///
+/// Raises ``ValueError`` on parse failure.
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn from_mol_block_with_diagnostics<'py>(
+    py: Python<'py>,
+    #[pyo3(from_py_with = serialized_text)] block: &str,
+) -> PyResult<(Mol, String, Vec<Vec<f64>>, Vec<Bound<'py, PyDict>>)> {
+    let report = chematic_mol::read_mol_with_diagnostics(block)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let py_coords: Vec<Vec<f64>> = report.coords.iter().map(|(x, y)| vec![*x, *y]).collect();
+    let diagnostics = stereo_diagnostics_to_py(py, &report.stereo_diagnostics)?;
+    Ok((
+        Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(report.mol),
+            props: Default::default(),
+        },
+        report.metadata.name,
+        py_coords,
+        diagnostics,
+    ))
+}
+
+/// Parse a multi-record SDF string and return all molecules with their 2D layout coordinates.
+///
+/// Returns a list of 3-tuples ``(mol, name, coords_2d)`` — one per SDF record.
+/// Invalid records are silently skipped (same behaviour as :func:`iter_sdf`).
+/// Resource-limit failures are raised as ``ValueError`` rather than skipped.
+///
+/// This is the batch equivalent of :func:`from_mol_block_with_coords`.
+///
+/// Note: this function has no diagnostics-returning variant. It inherits 2D
+/// wedge/hash stereo *perception* automatically (same core as every other
+/// MOL/SDF reader), but rejected-stereo diagnostics aren't surfaced here —
+/// use :func:`iter_sdf`/:func:`iter_sdf_batched`/:func:`iter_sdf_str` and
+/// ``SdfRecord.stereo_diagnostics()`` if you need them.
+///
+///     with open("library.sdf") as f:
+///         records = chematic.parse_sdf_with_coords(f.read())
+///     for mol, name, coords_2d in records:
+///         new_block = mol.to_mol_block_2d(coords_2d, name=name)
+#[pyfunction]
+fn parse_sdf_with_coords(text: &str) -> PyResult<SdfWithCoords> {
+    // Delegates to SdfRecordReader (line-anchored $$$$ scanning, and no
+    // longer eats a legitimately blank MOL name line -- issue #171) instead
+    // of a hand-rolled splitter, so this stays in sync with the one fixed
+    // core implementation rather than drifting from it.
+    let mut records = Vec::new();
+    for result in chematic_mol::SdfRecordReader::new(text) {
+        let rec = match result {
+            Ok(rec) => rec,
+            Err(chematic_mol::MolParseError::ResourceLimit {
+                resource,
+                actual,
+                limit,
+            }) => {
+                return Err(PyValueError::new_err(format!(
+                    "SDF {resource} exceeds limit {limit} (got {actual})"
+                )));
+            }
+            Err(_) => continue,
+        };
+        records.push({
+            let py_coords: Vec<Vec<f64>> = rec.coords.iter().map(|(x, y)| vec![*x, *y]).collect();
+            (
+                Mol {
+                    num_rings_cache: Default::default(),
+                    inner: Arc::new(rec.mol),
+                    props: Default::default(),
+                },
+                rec.meta.name,
+                py_coords,
+            )
+        });
+    }
+    Ok(records)
+}
+
+/// Parse an MRV block and return the molecule with its 2D/3D layout coordinates.
+///
+/// Returns a 3-tuple ``(mol, coords_2d, coords_3d)`` -- either list is
+/// empty if the source file didn't carry that dimensionality.
+///
+/// Use :func:`from_mrv_block` if you only need the molecule graph.
+/// Use this function to preserve the layout for round-trip via
+/// :meth:`Mol.to_mrv_block_with_coords`.
+///
+///     mol, coords_2d, coords_3d = chematic.from_mrv_block_with_coords(block)
+///     new_block = mol.to_mrv_block_with_coords(coords_2d, coords_3d)
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn from_mrv_block_with_coords(mrv_str: &str) -> PyResult<(Mol, Vec<Vec<f64>>, Vec<Vec<f64>>)> {
+    chematic_mol::parse_mrv(mrv_str)
+        .map(|rec| {
+            let coords_2d: Vec<Vec<f64>> = rec
+                .coordinates_2d
+                .unwrap_or_default()
+                .iter()
+                .map(|c| vec![c[0], c[1]])
+                .collect();
+            let coords_3d: Vec<Vec<f64>> = rec
+                .coordinates_3d
+                .unwrap_or_default()
+                .iter()
+                .map(|c| vec![c[0], c[1], c[2]])
+                .collect();
+            (
+                Mol {
+                    num_rings_cache: Default::default(),
+                    inner: Arc::new(rec.mol),
+                    props: Default::default(),
+                },
+                coords_2d,
+                coords_3d,
+            )
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse a ChemAxon Marvin (.mrv) string into a ``Mol`` object.
+///
+/// S-groups, polymers, reactions, multicenter bonds, query atoms/bonds,
+/// R-groups, enhanced stereo groups, and embedded/compressed data are
+/// deliberately unsupported and raise ``ValueError`` (see
+/// ``chematic_mol::mrv`` for the full scope boundary), same as any other
+/// parse failure.
+///
+///     with open("molecule.mrv") as f:
+///         mol = chematic.from_mrv_block(f.read())
+#[pyfunction]
+fn from_mrv_block(mrv_str: &str) -> PyResult<Mol> {
+    chematic_mol::parse_mrv(mrv_str)
+        .map(|rec| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(rec.mol),
+            props: Default::default(),
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse chematic's atom-record MolJSON dialect into a ``Mol`` object.
+///
+/// Known graph fields are range/type checked; order 4 denotes a quadruple bond.
+/// Duplicate keys/IDs, conflicting aromatic flags and invalid bonds raise
+/// ``ValueError``. This is not the upstream oxpig schema or source/stereo retention.
+///
+///     mol = chematic.from_moljson(open("mol.json").read())
+///     # Round-trip:
+///     json_str = mol.to_moljson()
+///     mol2 = chematic.from_moljson(json_str)
+#[pyfunction]
+fn from_moljson(json_str: &str) -> PyResult<Mol> {
+    chematic_mol::parse_moljson(json_str)
+        .map(|mol| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse a ChemDraw XML (CDXML) string into a ``Mol`` object.
+///
+/// Set ``infer_nondirectional_stereo=True`` to infer Bold/Hash stereo.
+/// The default leaves these displays unassigned. Raises ``ValueError`` on failure.
+#[pyfunction]
+#[pyo3(signature = (cdxml_str, *, infer_nondirectional_stereo=false))]
+fn from_cdxml(cdxml_str: &str, infer_nondirectional_stereo: bool) -> PyResult<Mol> {
+    chematic_mol::parse_cdxml_with_options(
+        cdxml_str,
+        &chematic_mol::CdxmlParseOptions {
+            infer_nondirectional_stereo,
+        },
+    )
+    .map(|(mol, _coords)| Mol {
+        num_rings_cache: Default::default(),
+        inner: Arc::new(mol),
+        props: Default::default(),
+    })
+    .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse CDXML page/presentation structure without dropping unknown objects.
+#[pyfunction]
+fn parse_cdxml_document_json(cdxml_str: &str) -> PyResult<String> {
+    let document = chematic_mol::CdxmlDocument::parse(cdxml_str)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    serde_json::to_string(&document.to_json()).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Apply a loss-preserving page/presentation edit to a CDXML document.
+///
+/// ``edit_json`` is a ``CdxmlEdit`` command object, for example
+/// ``{"kind":"set_page_attribute", "page_id":"p1", "key":"title", "value":"Page 1"}``.
+/// Unknown presentation XML remains intact.
+#[pyfunction]
+fn edit_cdxml_document_json(cdxml_str: &str, edit_json: &str) -> PyResult<String> {
+    let document = chematic_mol::CdxmlDocument::parse(cdxml_str)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let edited = document
+        .apply_json_edit(edit_json)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(edited.write())
+}
+
+/// Validate and normalize a typed Markush/polymer semantic model JSON.
+#[pyfunction]
+fn semantic_model_json(model_json: &str) -> PyResult<String> {
+    let value: serde_json::Value = serde_json::from_str(model_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid semantic JSON: {e}")))?;
+    let model = chematic_mol::SemanticModel::from_json(&value)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    serde_json::to_string(&model.to_json()).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Apply an explicit Markush selection command to a semantic model JSON.
+#[pyfunction]
+fn semantic_apply_json_command(model_json: &str, command_json: &str) -> PyResult<String> {
+    let model_value: serde_json::Value = serde_json::from_str(model_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid semantic JSON: {e}")))?;
+    let command: serde_json::Value = serde_json::from_str(command_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid semantic command JSON: {e}")))?;
+    let model = chematic_mol::SemanticModel::from_json(&model_value)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let next = model
+        .apply_json_command(&command)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    serde_json::to_string(&next.to_json()).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Expand a validated semantic model against a base SMILES.
+#[pyfunction]
+fn semantic_expand_json(base_smiles: &str, model_json: &str) -> PyResult<String> {
+    semantic_expand_json_with_limits(
+        base_smiles,
+        model_json,
+        chematic_mol::SemanticExpansionLimits::default().max_atoms,
+        chematic_mol::SemanticExpansionLimits::default().max_repeat_count,
+    )
+}
+
+/// Expand a validated semantic model with explicit finite atom/repeat budgets.
+#[pyfunction]
+fn semantic_expand_json_with_limits(
+    base_smiles: &str,
+    model_json: &str,
+    max_atoms: usize,
+    max_repeat_count: u32,
+) -> PyResult<String> {
+    let value: serde_json::Value = serde_json::from_str(model_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid semantic JSON: {e}")))?;
+    let model = chematic_mol::SemanticModel::from_json(&value)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let base =
+        chematic_smiles::parse(base_smiles).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let expanded = model
+        .expand_with_limits(
+            &base,
+            &chematic_mol::SemanticExpansionLimits {
+                max_atoms,
+                max_repeat_count,
+            },
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    serde_json::to_string(&expanded.to_json()).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse an MDL MOL V3000 (``V3000``) block into a ``Mol`` object.
+///
+/// Raises ``ValueError`` on parse failure.
+///
+///     with open("ligand_v3000.mol") as f:
+///         mol = chematic.from_mol_v3000(f.read())
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn from_mol_v3000(#[pyo3(from_py_with = serialized_text)] block: &str) -> PyResult<Mol> {
+    chematic_mol::parse_mol_v3000(block)
+        .map(|(mol, _meta)| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse a MDL MOL V3000 block and return the molecule with its 2D layout coordinates.
+///
+/// Returns a 3-tuple ``(mol, name, coords_2d)`` identical to
+/// :func:`from_mol_block_with_coords` but for V3000 input.
+///
+/// Raises ``ValueError`` on parse failure.
+///
+///     mol, name, coords_2d = chematic.from_mol_v3000_with_coords(block)
+///     new_block = mol.to_mol_v3000(coords_2d, name=name)
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn from_mol_v3000_with_coords(
+    #[pyo3(from_py_with = serialized_text)] block: &str,
+) -> PyResult<(Mol, String, Vec<Vec<f64>>)> {
+    chematic_mol::parse_mol_v3000_with_coords(block)
+        .map(|(mol, meta, coords)| {
+            let py_coords: Vec<Vec<f64>> = coords.iter().map(|(x, y)| vec![*x, *y]).collect();
+            (
+                Mol {
+                    num_rings_cache: Default::default(),
+                    inner: Arc::new(mol),
+                    props: Default::default(),
+                },
+                meta.name,
+                py_coords,
+            )
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse a MDL MOL V3000 block, returning stereo-perception diagnostics
+/// alongside the molecule.
+///
+/// Same shape as :func:`from_mol_block_with_diagnostics` but for V3000
+/// input -- see that function for the diagnostics dict shape.
+///
+/// Raises ``ValueError`` on parse failure.
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn from_mol_v3000_with_diagnostics<'py>(
+    py: Python<'py>,
+    #[pyo3(from_py_with = serialized_text)] block: &str,
+) -> PyResult<(Mol, String, Vec<Vec<f64>>, Vec<Bound<'py, PyDict>>)> {
+    let report = chematic_mol::read_mol_v3000_with_diagnostics(block)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let py_coords: Vec<Vec<f64>> = report.coords.iter().map(|(x, y)| vec![*x, *y]).collect();
+    let diagnostics = stereo_diagnostics_to_py(py, &report.stereo_diagnostics)?;
+    Ok((
+        Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(report.mol),
+            props: Default::default(),
+        },
+        report.metadata.name,
+        py_coords,
+        diagnostics,
+    ))
+}
+
+/// Parse a Tripos MOL2 string into a ``Mol`` object.
+///
+/// Example::
+///
+///     with open("ligand.mol2") as f:
+///         mol = chematic.from_mol2(f.read())
+///     print(mol.mw)
+///
+/// Raises ``ValueError`` on parse failure.
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn from_mol2(#[pyo3(from_py_with = serialized_text)] mol2_str: &str) -> PyResult<Mol> {
+    chematic_mol::parse_mol2(mol2_str)
+        .map(|(mol, _coords)| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse a Gaussian input file (`.gjf` / `.com`) and return a :class:`Mol`.
+///
+/// Raises:
+///     ValueError: on parse failure.
+///
+/// Example::
+///
+///     mol = chematic.from_gjf(open("mol.gjf").read())
+#[pyfunction]
+fn from_gjf(gjf_str: &str) -> PyResult<Mol> {
+    chematic_mol::parse_gjf(gjf_str)
+        .map(|(mol, _coords, _charge, _mult)| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+/// Parse a Gaussian output file (`.log` / `.out`) and return a dict with
+/// ``mol``, ``coords`` and ``scf_energy`` fields.
+///
+/// Returns:
+///     dict: ``{"mol": Mol, "coords": list[list[float]], "scf_energy": float | None}``
+///
+/// Raises:
+///     ValueError: when no `Standard orientation:` block is found.
+#[pyfunction]
+fn parse_gaussian_log<'py>(
+    py: Python<'py>,
+    log_str: &str,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let result = chematic_mol::parse_gaussian_log(log_str)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let mol = Mol {
+        num_rings_cache: Default::default(),
+        inner: Arc::new(result.mol),
+        props: Default::default(),
+    };
+    let coords: Vec<Vec<f64>> = result
+        .coords
+        .iter()
+        .map(|&(x, y, z)| vec![x, y, z])
+        .collect();
+    let d = pyo3::types::PyDict::new(py);
+    d.set_item("mol", mol)?;
+    d.set_item("coords", coords)?;
+    d.set_item("scf_energy", result.scf_energy)?;
+    Ok(d)
+}
+
+/// Generate a Gaussian input file (`.gjf`) string from a molecule.
+///
+/// Args:
+///     mol: The molecule to write.
+///     coords: Atomic coordinates as ``[[x, y, z], ...]`` in Ångströms.
+///     charge: Formal charge (default 0).
+///     multiplicity: Spin multiplicity (default 1).
+///     method: Route section keywords (default ``"B3LYP/6-31G* opt"``).
+///     title: Job title comment (default ``"chematic"``).
+///
+/// Returns:
+///     str: GJF file contents.
+#[pyfunction]
+#[pyo3(signature = (mol, coords, charge=0, multiplicity=1, method="B3LYP/6-31G* opt", title="chematic"))]
+fn write_gjf(
+    mol: &Mol,
+    coords: Vec<[f64; 3]>,
+    charge: i32,
+    multiplicity: u32,
+    method: &str,
+    title: &str,
+) -> String {
+    let c: Vec<(f64, f64, f64)> = coords.into_iter().map(|[x, y, z]| (x, y, z)).collect();
+    chematic_mol::write_gjf(&mol.inner, &c, charge, multiplicity, method, title)
+}
+
+/// Return True if the SMILES can be parsed without error.
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn is_valid_smiles(#[pyo3(from_py_with = serialized_text)] smiles: &str) -> bool {
+    chematic_smiles::parse(smiles).is_ok()
+}
+
+/// Return ``True`` if ``smarts`` is a valid SMARTS pattern, ``False`` otherwise.
+///
+/// Mirrors :func:`is_valid_smiles` for SMARTS pattern validation.
+/// Useful for validating user-supplied SMARTS before calling
+/// :func:`smarts_match` or :func:`smarts_find`.
+///
+///     chematic.is_valid_smarts("c1ccccc1")  # True
+///     chematic.is_valid_smarts("[invalid")  # False
+///     chematic.is_valid_smarts("[#6]-[#7]") # True
+///
+/// Accepts ``str`` or UTF-8 ``bytes``; malformed UTF-8 raises ``UnicodeDecodeError``.
+#[pyfunction]
+fn is_valid_smarts(#[pyo3(from_py_with = serialized_text)] smarts: &str) -> bool {
+    chematic_smarts::parse_smarts(smarts).is_ok()
+}
+
+/// Parse an InChI string and return a Mol.
+///
+/// With the IUPAC InChI library built in (the default wheel), the structure
+/// is reconstructed like RDKit's ``Chem.MolFromInchi``; otherwise (or if the
+/// library rejects the string) the pure-Rust parser is used.
+///
+/// Raises :class:`ChematicInputError` (a ``ValueError``; ``code``
+/// ``"inchi_parse"``) on parse failure.
+///
+///     mol = chematic.from_inchi("InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3")
+#[pyfunction]
+fn from_inchi(inchi: &str) -> PyResult<Mol> {
+    #[cfg(feature = "native-inchi")]
+    if let Ok(mol) = chematic_inchi::rdkit_mol_from_inchi(inchi) {
+        return Ok(Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        });
+    }
+    chematic_inchi::parse_inchi(inchi)
+        .map(|mol| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| crate::errors::malformed("inchi", e.to_string()))
+}
+
+/// Read an English chemical name (IUPAC and many common names) into a
+/// :class:`Mol`, offline.
+///
+/// Raises :class:`ChematicInputError` (a ``ValueError``; ``code``
+/// ``"iupac_name_parse"``) for a name that is unsupported or ambiguous; no
+/// structure is guessed. Trivial names that are not systematic, such as
+/// ``aspirin``, are in ``chematic.resolve(name, provider="local")``.
+///
+///     mol = chematic.from_iupac_name("(2R)-butan-2-ol")
+#[pyfunction]
+fn from_iupac_name(name: &str) -> PyResult<Mol> {
+    chematic_chem::name_to_mol(name)
+        .map(|mol| Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        })
+        .map_err(|e| {
+            let mut message = e.to_string();
+            if !chematic_resolver::Dictionary::english()
+                .lookup(name)
+                .is_empty()
+            {
+                message.push_str("; try chematic.resolve(name, provider=\"local\")");
+            }
+            crate::errors::malformed("iupac_name", message)
+        })
+}
+
+/// Estimate the ``"13C"`` or ``"1H"`` NMR shifts of a molecule.
+///
+/// Returns a dict with ``nucleus``, ``method``, ``predictions`` (one per set of
+/// equivalent atoms: ``atoms``, ``nuclei``, ``shift``, ``uncertainty``) and
+/// ``unsupported`` (``atom``, ``reason``). Model terms were fitted to NMRexp
+/// (CC BY 4.0).
+#[pyfunction]
+#[pyo3(signature = (mol, nucleus = "13C"))]
+fn predict_nmr_shifts<'py>(
+    py: Python<'py>,
+    mol: &Mol,
+    nucleus: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let nucleus = match nucleus {
+        "13C" => chematic_chem::NmrNucleus::Carbon13,
+        "1H" => chematic_chem::NmrNucleus::Hydrogen1,
+        _ => {
+            return Err(PyValueError::new_err("nucleus must be \"13C\" or \"1H\""));
+        }
+    };
+    let report = chematic_chem::predict_nmr_shifts(&mol.inner, nucleus)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let predictions = PyList::empty(py);
+    for p in &report.predictions {
+        let item = PyDict::new(py);
+        item.set_item("atoms", p.atoms.iter().map(|a| a.0).collect::<Vec<_>>())?;
+        item.set_item("nuclei", p.nuclei)?;
+        item.set_item("shift", p.shift)?;
+        item.set_item("uncertainty", p.uncertainty)?;
+        predictions.append(item)?;
+    }
+    let unsupported = PyList::empty(py);
+    for u in &report.unsupported {
+        let item = PyDict::new(py);
+        item.set_item("atom", u.atom.0)?;
+        item.set_item("reason", u.reason.code())?;
+        unsupported.append(item)?;
+    }
+    let out = PyDict::new(py);
+    out.set_item("nucleus", report.nucleus.label())?;
+    out.set_item("method", report.method)?;
+    out.set_item("predictions", predictions)?;
+    out.set_item("unsupported", unsupported)?;
+    Ok(out)
+}
+
+/// First-order 1H splitting for each signal of ``predict_nmr_shifts(mol, "1H")``.
+///
+/// Returns a dict with ``method``, ``signals`` (``atoms``, ``hydrogens``,
+/// ``shift``, ``multiplicity``, ``diastereotopic``, ``exchangeable_neighbor``
+/// and ``couplings`` with ``atoms``, ``hydrogens``, ``kind``, ``j_min``,
+/// ``j_max``) and ``unsupported`` (``atom``, ``reason``). J ranges are typical
+/// rule-based values, not fitted ones.
+#[pyfunction]
+fn predict_h1_splitting<'py>(py: Python<'py>, mol: &Mol) -> PyResult<Bound<'py, PyDict>> {
+    let report = chematic_chem::predict_h1_splitting(&mol.inner)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let signals = PyList::empty(py);
+    for signal in &report.signals {
+        let couplings = PyList::empty(py);
+        for c in &signal.couplings {
+            let item = PyDict::new(py);
+            item.set_item("atoms", c.atoms.iter().map(|a| a.0).collect::<Vec<_>>())?;
+            item.set_item("hydrogens", c.hydrogens)?;
+            item.set_item("kind", c.kind.code())?;
+            item.set_item("j_min", c.j_min)?;
+            item.set_item("j_max", c.j_max)?;
+            couplings.append(item)?;
+        }
+        let item = PyDict::new(py);
+        item.set_item(
+            "atoms",
+            signal.atoms.iter().map(|a| a.0).collect::<Vec<_>>(),
+        )?;
+        item.set_item("hydrogens", signal.hydrogens)?;
+        item.set_item("shift", signal.shift)?;
+        item.set_item("multiplicity", &signal.multiplicity)?;
+        item.set_item("diastereotopic", signal.diastereotopic)?;
+        item.set_item("exchangeable_neighbor", signal.exchangeable_neighbor)?;
+        item.set_item("couplings", couplings)?;
+        signals.append(item)?;
+    }
+    let unsupported = PyList::empty(py);
+    for u in &report.unsupported {
+        let item = PyDict::new(py);
+        item.set_item("atom", u.atom.0)?;
+        item.set_item("reason", u.reason.code())?;
+        unsupported.append(item)?;
+    }
+    let out = PyDict::new(py);
+    out.set_item("method", report.method)?;
+    out.set_item("signals", signals)?;
+    out.set_item("unsupported", unsupported)?;
+    Ok(out)
+}
+
+/// Parse a PDB string and return ``(Mol, coords)`` where coords is a list of ``[x,y,z]``.
+///
+/// Bond information is inferred from inter-atom distances; only ATOM/HETATM records
+/// are used.  Returns ``ValueError`` when no atoms are found.
+///
+///     mol, coords = chematic.from_pdb(open("ligand.pdb").read())
+#[pyfunction]
+fn from_pdb(pdb_str: &str) -> PyResult<(Mol, Vec<Vec<f64>>)> {
+    if let Some(error) = chematic_3d::pdb_numeric_field_error(pdb_str) {
+        return Err(PyValueError::new_err(error.to_string()));
+    }
+    let atoms = chematic_3d::parse_pdb_atoms(pdb_str);
+    if atoms.is_empty() {
+        return Err(PyValueError::new_err(
+            "no ATOM/HETATM records found in PDB input",
+        ));
+    }
+    let (mol, c3d) = chematic_3d::pdb_to_molecule(&atoms);
+    let coords = c3d.points.iter().map(|p| vec![p.x, p.y, p.z]).collect();
+    Ok((
+        Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        },
+        coords,
+    ))
+}
+
+/// RDKit-compatible ``Chem.MolFromPDBBlock(text, sanitize, removeHs, flavor,
+/// proximityBonding)`` (RDKit 2026.03.1): ``(mol, coords)`` in RDKit's atom
+/// order, or ``None`` where RDKit returns no molecule (including parse and
+/// sanitization failures). Bonds come from
+/// CONECT records and RDKit's proximity bonding, chirality from the 3D
+/// coordinates (tetrahedral, square-planar, trigonal-bipyramidal and
+/// octahedral); ``mol.rdkit_smiles`` is ``Chem.MolToSmiles`` of RDKit's
+/// molecule. Raises ``ValueError`` for features the port does not model
+/// (zero-order bonds).
+#[pyfunction]
+#[pyo3(signature = (text, sanitize = true, remove_hs = true, proximity_bonding = true, flavor = 0))]
+fn rdkit_from_pdb_block(
+    text: &str,
+    sanitize: bool,
+    remove_hs: bool,
+    proximity_bonding: bool,
+    flavor: u32,
+) -> PyResult<Option<(Mol, Vec<[f64; 3]>)>> {
+    let res = match chematic_smiles::rdkit_mol_from_pdb_block(
+        text,
+        sanitize,
+        remove_hs,
+        flavor,
+        proximity_bonding,
+    ) {
+        Ok(res) => res,
+        // RDKit logs the failure and returns None.
+        Err(chematic_smiles::RdkitSmilesError::Sanitization(_)) => None,
+        Err(e) => return Err(PyValueError::new_err(e.to_string())),
+    };
+    Ok(res.map(|r| {
+        (
+            Mol {
+                num_rings_cache: Default::default(),
+                inner: Arc::new(r.molecule),
+                props: Default::default(),
+            },
+            r.coords,
+        )
+    }))
+}
+
+/// RDKit-compatible ``Chem.MolFromXYZBlock(text)`` (RDKit 2026.03.1):
+/// ``(mol, coords)`` with the atoms in file order and no bonds, or ``None``
+/// where RDKit's parser fails.
+#[pyfunction]
+fn rdkit_from_xyz_block(text: &str) -> PyResult<Option<(Mol, Vec<[f64; 3]>)>> {
+    match chematic_smiles::rdkit_mol_from_xyz_block(text) {
+        Ok((m, coords)) => Ok(Some((
+            Mol {
+                num_rings_cache: Default::default(),
+                inner: Arc::new(m),
+                props: Default::default(),
+            },
+            coords,
+        ))),
+        Err(chematic_smiles::RdkitSmilesError::Sanitization(_)) => Ok(None),
+        Err(e) => Err(PyValueError::new_err(e.to_string())),
+    }
+}
+
+/// RDKit-compatible ``Chem.MolFromMol2Block(text, sanitize, removeHs,
+/// cleanupSubstructures)`` (RDKit 2026.03.1): ``(mol, coords)`` in RDKit's
+/// atom order, or ``None`` where RDKit returns no molecule (parse errors,
+/// failed Corina substructure cleanup, sanitization failures). Formal
+/// charges come from the Tripos atom types (``N.4``, ``O.co2``, ``C.cat``
+/// and RDKit's valence-based guess) or ``UNITY_ATOM_ATTR`` records;
+/// tetrahedral and double-bond stereo from the 3D coordinates. Raises
+/// ``ValueError`` for features the port does not model (Tripos query atoms
+/// ``Du``/``ANY``/``HEV``/``HET``/``HAL``, ``du``/``un`` bonds).
+#[pyfunction]
+#[pyo3(signature = (text, sanitize = true, remove_hs = true, cleanup_substructures = true))]
+fn rdkit_from_mol2_block(
+    text: &str,
+    sanitize: bool,
+    remove_hs: bool,
+    cleanup_substructures: bool,
+) -> PyResult<Option<(Mol, Vec<[f64; 3]>)>> {
+    match chematic_smiles::rdkit_mol_from_mol2_block(
+        text,
+        sanitize,
+        remove_hs,
+        cleanup_substructures,
+    ) {
+        Ok(r) => Ok(Some((
+            Mol {
+                num_rings_cache: Default::default(),
+                inner: Arc::new(r.molecule),
+                props: Default::default(),
+            },
+            r.coords,
+        ))),
+        Err(chematic_smiles::RdkitSmilesError::Sanitization(_)) => Ok(None),
+        Err(e) => Err(PyValueError::new_err(e.to_string())),
+    }
+}
+
+/// ``Chem.MolToSmiles(Chem.MolFromMol2Block(text, ...))`` (RDKit
+/// 2026.03.1), or ``None`` where RDKit returns no molecule.
+#[pyfunction]
+#[pyo3(signature = (text, remove_hs = true, cleanup_substructures = true))]
+fn rdkit_mol2_block_to_smiles(
+    text: &str,
+    remove_hs: bool,
+    cleanup_substructures: bool,
+) -> PyResult<Option<String>> {
+    match chematic_smiles::rdkit_mol_from_mol2_block(text, true, remove_hs, cleanup_substructures) {
+        Ok(r) => Ok(Some(r.smiles)),
+        Err(chematic_smiles::RdkitSmilesError::Sanitization(_)) => Ok(None),
+        Err(e) => Err(PyValueError::new_err(e.to_string())),
+    }
+}
+
+/// ``Chem.MolToSmiles(Chem.MolFromPDBBlock(text, ...))`` (RDKit 2026.03.1),
+/// or ``None`` where RDKit returns no molecule.
+#[pyfunction]
+#[pyo3(signature = (text, remove_hs = true, proximity_bonding = true, flavor = 0))]
+fn rdkit_pdb_block_to_smiles(
+    text: &str,
+    remove_hs: bool,
+    proximity_bonding: bool,
+    flavor: u32,
+) -> PyResult<Option<String>> {
+    match chematic_smiles::rdkit_mol_from_pdb_block(
+        text,
+        true,
+        remove_hs,
+        flavor,
+        proximity_bonding,
+    ) {
+        Ok(r) => Ok(r.map(|r| r.smiles)),
+        Err(chematic_smiles::RdkitSmilesError::Sanitization(_)) => Ok(None),
+        Err(e) => Err(PyValueError::new_err(e.to_string())),
+    }
+}
+
+/// Parse a PDB string with fixed-column validation and return ``(Mol, coords)``.
+///
+/// Unlike :func:`from_pdb`, this opt-in API rejects ATOM/HETATM records with
+/// missing, non-numeric, or non-finite serial, residue sequence, or XYZ fields.
+/// Non-atom records remain ignored and the same finite resource limits as the
+/// Rust core are applied.
+#[pyfunction]
+fn from_pdb_strict(pdb_str: &str) -> PyResult<(Mol, Vec<Vec<f64>>)> {
+    let atoms =
+        chematic_3d::parse_pdb_atoms_strict(pdb_str, &chematic_3d::PdbParseLimits::default())
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    if atoms.is_empty() {
+        return Err(PyValueError::new_err(
+            "no ATOM/HETATM records found in PDB input",
+        ));
+    }
+    let (mol, c3d) = chematic_3d::pdb_to_molecule(&atoms);
+    let coords = c3d.points.iter().map(|p| vec![p.x, p.y, p.z]).collect();
+    Ok((
+        Mol {
+            num_rings_cache: Default::default(),
+            inner: Arc::new(mol),
+            props: Default::default(),
+        },
+        coords,
+    ))
+}
+
+/// Fast 64-bit structural hash for deduplication: FNV-1a of chematic's own
+/// canonical SMILES (:attr:`Mol.smiles`).
+///
+/// Molecules with the same chematic canonical SMILES get the same integer.
+/// It is a screening hash, not an identity key: collisions are possible,
+/// and two spellings of one molecule (aromatic and Kekulé, for example) have
+/// different canonical SMILES and so different hashes. It only removes
+/// repeated representations; to deduplicate compounds, use
+/// ``Mol.standard_inchikey`` or ``Mol.rdkit_smiles``. It is not RDKit's
+/// ``rdMolHash.MolHash`` (which returns strings such as scaffolds or
+/// tautomer hashes); for that, use :meth:`Mol.rdkit_mol_hash`.
+///
+///     by_key = {m.standard_inchikey: m for m in mols}
+///     unique = list(by_key.values())
+#[pyfunction]
+fn mol_hash(mol: &Mol) -> u64 {
+    chematic_chem::mol_hash(&mol.inner)
+}
+
+/// Check whether two molecules have the same current canonical representation.
+///
+/// This compares :attr:`Mol.smiles`, which keeps the aromatic or Kekulé form
+/// that was read, so it is not a structure-identity test across spellings.
+/// To deduplicate compounds, compare ``Mol.standard_inchikey`` or
+/// ``Mol.rdkit_smiles``.
+///
+///     benzene = chematic.from_smiles("c1ccccc1")
+///     kekule = chematic.from_smiles("C1=CC=CC=C1")
+///     assert not chematic.are_identical(benzene, kekule)
+///     assert benzene.rdkit_smiles == kekule.rdkit_smiles
+#[pyfunction]
+fn are_identical(mol1: &Mol, mol2: &Mol) -> bool {
+    chematic_chem::are_identical(&mol1.inner, &mol2.inner)
+}
+
+/// Compare molecules using chematic's fail-closed canonical identity key.
+///
+/// Returns ``True`` or ``False`` for converged keys and ``None`` when either
+/// molecule belongs to a known canonical residual class.
+#[pyfunction]
+fn stable_are_identical(mol1: &Mol, mol2: &Mol) -> Option<bool> {
+    chematic_chem::stable_are_identical(&mol1.inner, &mol2.inner)
+}
+
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    registration::register_all(m)
+}

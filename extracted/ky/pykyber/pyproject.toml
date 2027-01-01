@@ -1,0 +1,62 @@
+[build-system]
+requires = ["maturin>=1.12,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "pykyber"
+version = "3.5.5"
+description = "ML-KEM (FIPS 203, the standardized Kyber) and hybrid post-quantum key encapsulation in Rust, with legacy round-3 Kyber"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+authors = [
+    {name = "Yoav Haimov", email = "haimovyoav.work@gmail.com"}
+]
+keywords = [
+    "kyber",
+    "ml-kem",
+    "mlkem",
+    "fips-203",
+    "x-wing",
+    "hybrid-kem",
+    "post-quantum",
+    "post-quantum-cryptography",
+    "cryptography",
+    "pqc",
+    "key-encapsulation",
+]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Rust",
+    "Operating System :: OS Independent",
+    "Topic :: Security :: Cryptography",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/Zikithezikit/pykyber"
+Documentation = "https://github.com/Zikithezikit/pykyber/wiki"
+Repository = "https://github.com/Zikithezikit/pykyber"
+Issues = "https://github.com/Zikithezikit/pykyber/issues"
+
+# `python -m mypy` checks the package's own annotations (part of scripts/check.sh).
+[tool.mypy]
+files = ["python/pykyber"]
+mypy_path = "python"
+strict = true
+
+# A warning fails the test run, except the deprecation warning that the legacy
+# Kyber tests trigger on purpose.
+[tool.pytest.ini_options]
+filterwarnings = ["error", "ignore::pykyber.KyberDeprecationWarning"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "pykyber._pykyber"
+# Repository housekeeping that nobody building from the sdist needs.
+exclude = [".github/**/*", "AGENTS.md", "CLAUDE.md"]

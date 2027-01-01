@@ -22,6 +22,7 @@ from ...capture.logs import early as _early
 from ...capture.logs import stream as _logstream
 from ...capture import outputs as _outputs
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....generated.timeline_event_kinds import TimelineEventRole, TimelineEventType
 
 
 #: The id of the run whose launcher will close it, set in a child that
@@ -37,11 +38,6 @@ EXEC_FINALIZES_ENV = "PROBE_EXEC_FINALIZES"
 #: The job that could not join the run PROBE_RUN_ID named (`<pid>:<digest>`, `fluent.attach.mark_unjoined_run`): for its
 #: own `multiprocessing` workers, never for a job started with a run of its own.
 UNJOINED_RUN_ENV = "PROBE_UNJOINED_RUN"
-#: `attributes.role` on the launcher's `process` event (D1): `submitter` when it SUBMITTED its job
-#: (`finalize=False`), so the server reads its exit as the launch command's, never the run's; `job` when it
-#: ran the job, whose exit is the run's. Twin of `app/runs/findings/detectors/process.py` `SUBMITTER_ROLE`.
-SUBMITTER_ROLE = "submitter"
-JOB_ROLE = "job"
 #: How long a launch waits on its code snapshot before it says so on stderr (one line).
 SNAPSHOT_NOTICE_AFTER_S = 2.0
 #: `_settle_captured` gives up after this long with no answer from Probe, and after twice this long with nothing sent.
@@ -119,9 +115,9 @@ class ExecuteMixin:
         # D1: the event says whether this launcher ran the job or only SUBMITTED it (finalize=False), so the
         # server never reads a submit command's exit code as the run's. Every write carries it: a re-push
         # replaces attributes.
-        role = {"role": JOB_ROLE if finalize else SUBMITTER_ROLE}
+        role = {"role": TimelineEventRole.JOB if finalize else TimelineEventRole.SUBMITTER}
         timeline_event_id = self.timeline_event(
-            "process",
+            TimelineEventType.PROCESS,
             name=os.path.basename(argv[0]),
             status="running",
             started_at=started_at,
@@ -309,7 +305,7 @@ class ExecuteMixin:
             if _program.is_refused_start(exc):
                 failed_attributes["error"] = str(exc)  # X3: why the program never started
             self.timeline_event(
-                "process",
+                TimelineEventType.PROCESS,
                 id=timeline_event_id,
                 name=os.path.basename(argv[0]),
                 status="failed",
@@ -352,7 +348,7 @@ class ExecuteMixin:
         if stopped:
             attributes["reason"] = _preempt.STOPPED_REASON
         self.timeline_event(
-            "process",
+            TimelineEventType.PROCESS,
             id=timeline_event_id,
             name=os.path.basename(argv[0]),
             status="completed" if result.returncode == 0 else "failed",

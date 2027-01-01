@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from ..compat import StrEnum
+from ..records.cluster.vocabulary import QueueAuthMode, SchedulerKind
 from .compute import ENV_ALLOWLIST
 from .enrollment import ClusterEvidence, check_ip_address
 from .text import NoNul
@@ -65,14 +65,6 @@ _ScopeName = Annotated[str, StringConstraints(min_length=1, max_length=253), NoN
 
 
 # Each has one variant in app/compute/queues/schedulers/.
-class SchedulerKind(StrEnum):
-    """The scheduler whose queue a report reads."""
-
-    SLURM = "slurm"
-    KUBERNETES = "kubernetes"
-    SKYPILOT = "skypilot"
-    #: A Ray cluster's job list, read from its head node's dashboard API (Jobs API and state API).
-    RAY = "ray"
 
 
 class QueuedJob(BaseModel):
@@ -119,13 +111,16 @@ class QueuedJob(BaseModel):
     exit_reason: _WordText | None = None
     #: The pod, for a job sent without a run id (D10): the server finds its run by the pod its writer beat named
     #: (`run_writers` pod_uid = `job_id`, else namespace and name). None: not a Kubernetes pod.
-    k8s_namespace: Annotated[str, StringConstraints(max_length=MAX_NAMESPACE_CHARS), NoNul] | None = None
+    k8s_namespace: (
+        Annotated[str, StringConstraints(max_length=MAX_NAMESPACE_CHARS), NoNul] | None
+    ) = None
     pod_name: Annotated[str, StringConstraints(max_length=MAX_POD_NAME_CHARS), NoNul] | None = None
     #: The id the job's own processes carry when `job_id` is another one (Ray: the hex job id its workers see as
     #: `RAY_JOB_ID`, beside `job_id` = its submission id). The occupancy join ties a GPU process to the job by it
     #: (`MatchRule.RAY`). None: the scheduler names none, or the job has not started a process yet.
     process_job_id: (
-        Annotated[str, StringConstraints(min_length=1, max_length=MAX_PROCESS_JOB_ID_CHARS), NoNul] | None
+        Annotated[str, StringConstraints(min_length=1, max_length=MAX_PROCESS_JOB_ID_CHARS), NoNul]
+        | None
     ) = None
 
     @field_validator("env")
@@ -171,7 +166,7 @@ class ListedMachine(BaseModel):
     #: what each listing says, so None clears an earlier hold).
     held: MachineHold | None = None
     #: The address the scheduler knows it by, when that is how it names machines (Ray's `node_ip`): the node whose
-    #: `NodeInventory.ip_addresses` alone holds it is the machine's.
+    #: `MachineInventory.ip_addresses` alone holds it is the machine's.
     ip_address: str | None = None
 
     @field_validator("ip_address")
@@ -182,7 +177,7 @@ class ListedMachine(BaseModel):
 
 class EndedMachine(BaseModel):
     """A machine the scheduler lists as ended (Ray: a node `DEAD` in its state API), with the scheduler's own word
-    for why (Ray's `NodeDeathInfo.Reason`). The server's scheduler variant reads which words are a release on purpose
+    for why (Ray's `MachineDeathInfo.Reason`). The server's scheduler variant reads which words are a release on purpose
     (an autoscaler scale-down, a drain): such a machine's node reads `released` when it goes quiet, not `silent`."""
 
     model_config = ConfigDict(extra="forbid")
@@ -254,7 +249,7 @@ class PolicyHealth(BaseModel):
 
 
 class QueueReportIn(BaseModel):
-    """`POST /v1/nodes/{node_id}/queue`, by the node credential: every job of one scheduler that names a
+    """`POST /v1/machines/{machine_id}/queue`, by the node credential: every job of one scheduler that names a
     run, waiting or just ended. A job absent from a report is not evidence of anything. A daemon that can
     list its scheduler's machines sends them as `machine_list` pages (with no jobs) every
     MACHINE_LIST_INTERVAL_SECONDS."""
@@ -314,18 +309,6 @@ class QueueReportAck(BaseModel):
     machines_gone: int = 0
 
 
-class QueueAuthMode(StrEnum):
-    """How people sign in to a cluster's scheduler server (T7, D5)."""
-
-    #: Through the team's OIDC provider (SkyPilot's `auth.oauth`).
-    OIDC = "oidc"
-    #: With a SkyPilot service-account token each person makes in its dashboard.
-    SERVICE_ACCOUNT = "service_account"
-    #: No address for people: only a port-forward or ssh tunnel reaches it, which arrives as the server itself and
-    #: skips its sign-in, so whoever can open one is an admin.
-    TUNNEL = "tunnel"
-
-
 class QueueAccessIn(BaseModel):
     """`PUT /v1/compute/clusters/queue-access`, by `probe compute connect` once it installed or updated a
     scheduler's server: where people reach it and how they sign in. Never a credential: `endpoint` is an https URL
@@ -349,15 +332,27 @@ class QueueAccessIn(BaseModel):
         parts = urlsplit(value)
         if parts.scheme != "https" or not parts.hostname:
             raise ValueError("endpoint must be an https URL")
-        if parts.username or parts.password or parts.query or parts.fragment or parts.path.strip("/"):
-            raise ValueError("endpoint must be a bare https origin: no user, password, path, query or fragment")
+        if (
+            parts.username
+            or parts.password
+            or parts.query
+            or parts.fragment
+            or parts.path.strip("/")
+        ):
+            raise ValueError(
+                "endpoint must be a bare https origin: no user, password, path, query or fragment"
+            )
         return value.rstrip("/")
 
     @model_validator(mode="after")
     def check_endpoint_matches_mode(self) -> QueueAccessIn:
         if self.scheduler is None or self.auth_mode is None:
             if (self.scheduler, self.auth_mode, self.endpoint) != (None, None, None):
-                raise ValueError("clearing the record (no scheduler) carries no endpoint or auth_mode")
+                raise ValueError(
+                    "clearing the record (no scheduler) carries no endpoint or auth_mode"
+                )
         elif (self.endpoint is None) != (self.auth_mode is QueueAuthMode.TUNNEL):
-            raise ValueError("an endpoint goes with oidc or service_account sign-in, none with tunnel")
+            raise ValueError(
+                "an endpoint goes with oidc or service_account sign-in, none with tunnel"
+            )
         return self

@@ -1346,6 +1346,84 @@ def sandboxes_named_by_replay(
     return frozenset([*listed, *(_sandbox_name_of(service) for service in services)])
 
 
+@dataclass(frozen=True)
+class ScenarioSandboxes:
+    sandboxes: list[Sandbox]
+    names: frozenset[str]
+
+
+def sandboxes_for_scenario(
+    sandboxes: Sequence[Sandbox] | None,
+    scenario_modes: Mapping[str, Any] | None,
+    named_by_replay: frozenset[str],
+    scenario_id: str | None,
+) -> ScenarioSandboxes:
+    chosen = {
+        name: mode
+        for name, mode in (scenario_modes or {}).items()
+        if name not in named_by_replay
+    }
+    by_name = {sandbox.name: sandbox for sandbox in sandboxes or []}
+    for name, mode in chosen.items():
+        if name == POSTGRES_SANDBOX_NAME:
+            postgres_sandbox_setting({name: mode}, "sandbox_modes")
+            continue
+        by_name[name] = _scenario_sandbox(name, mode, by_name.get(name), scenario_id)
+    return ScenarioSandboxes(list(by_name.values()), frozenset(chosen))
+
+
+def _scenario_sandbox(
+    name: str, setting: Any, current: Sandbox | None, scenario_id: str | None
+) -> Sandbox:
+    found = next(
+        (found for found in SERVICE_MODES.values() if found.sandbox_name == name), None
+    )
+    if found is None:
+        raise ValueError(
+            f"Scenario {scenario_id} runs with the {name} sandbox, which this "
+            "run does not have. Pass that sandbox in sandboxes, on the run "
+            "or its scenario registry entry, or take it off the scenario with "
+            f"update_scenario({scenario_id!r}, sandbox_modes={{{name!r}: None}})."
+        )
+    mode = found.default_mode if setting is True else setting
+    build = found.modes.get(mode)
+    if build is None:
+        raise ValueError(
+            f"Scenario {scenario_id} runs the {name} sandbox in {mode!r} mode, "
+            "which this version of the SDK does not have. Its modes are "
+            f"{', '.join(repr(m) for m in found.modes)}."
+        )
+    if current is None:
+        return build()
+    if current.mode == mode and not is_sandbox_off(current):
+        return current
+    return _with_trace_limit(build(), current.inside_trace_only)
+
+
+def sandbox_chooser(
+    sandbox: Sandbox,
+    *,
+    named_by_replay: frozenset[str],
+    named_by_scenario: frozenset[str],
+    sandbox_recording: Mapping[str, Any] | None,
+    client_sandboxes: Mapping[str, Any] | None,
+) -> str:
+    if sandbox.name in named_by_replay:
+        return "run"
+    if sandbox.name in named_by_scenario:
+        return "scenario"
+    if recorded_modes_of(sandbox_recording, sandbox):
+        return "trace"
+    named_by_client = {
+        _sandbox_name_of(service)
+        for service, setting in (client_sandboxes or {}).items()
+        if setting is not False
+    }
+    if sandbox.name in named_by_client:
+        return "client"
+    return "run" if sandbox.name == POSTGRES_SANDBOX_NAME else "default"
+
+
 def sandboxes_for_trace(
     sandboxes: Sequence[Sandbox] | None,
     sandbox_recording: Mapping[str, Any] | None,

@@ -117,13 +117,13 @@ class SessionsMixin:
 
     def send_session_message(self, session_id: str, body: str) -> dict | None:
         """``POST /v1/sessions/{id}/messages`` — a message for a running session
-        of your own: its Probe daemon hands it to the agent at the agent's next
+        of your own: Probe on its computer hands it to the agent at the agent's next
         prompt or tool call (and wakes an idle Claude Code or pi). Sent with a
         token, it reaches the agent as from one of your agent sessions (this
         one, when the request names it), never as from you. 403 for another
         person's session, 429 past 20 a minute. Returns the message with its
-        ``state`` (``queued``, ``unreachable``: no Probe daemon polled in 2 min,
-        ...) and ``reachable``. Probe not answering: queued under its own key,
+        ``state`` (``queued``, ``unreachable``: Probe on its computer did not
+        check in for 2.5 min, ...) and ``reachable``. Probe not answering: queued under its own key,
         sent once Probe is back and said once however often it is resent
         (None; outbox T9.20). A refusal raises."""
         return self.send("POST", SESSION_MESSAGES.format(session_id=session_id), {"body": body}, raise_permanent=True)

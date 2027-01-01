@@ -1,0 +1,7 @@
+id: requests-proxy-auth-leak
+reason: "No import of requests, or of a direct dependency that brings it in, was found in the project source. That is all depquiet checked: it does not verify how requests is used. Read the advisory before relying on this."
+author: "@depquiet"
+cves:
+  - CVE-2023-32681
+package: requests
+not-imported: ["requests"]

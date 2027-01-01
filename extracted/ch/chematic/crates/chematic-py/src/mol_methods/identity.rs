@@ -1,0 +1,1247 @@
+use super::identity_helpers::*;
+use super::*;
+
+/// Options of the corrected-gradient ETKDG methods.
+fn corrected_embed_options(
+    random_seed: i32,
+    max_iterations: u32,
+    et_version: u32,
+) -> chematic_3d::rdkit_embed::RdkitEmbedOptions {
+    chematic_3d::rdkit_embed::RdkitEmbedOptions {
+        random_seed,
+        max_iterations,
+        et_version,
+        ..Default::default()
+    }
+}
+
+#[pymethods]
+impl Mol {
+    // -----------------------------------------------------------------------
+    // Identity / structure
+    // -----------------------------------------------------------------------
+
+    /// Canonical SMILES string.
+    #[getter]
+    fn smiles(&self) -> String {
+        chematic_smiles::canonical_smiles(&self.inner)
+    }
+
+    /// Canonical SMILES exactly as RDKit 2026.03.1 writes it.
+    ///
+    /// For a molecule read with :func:`from_smiles` this is the string
+    /// ``Chem.MolToSmiles(Chem.MolFromSmiles(s))`` returns (isomeric,
+    /// canonical, default parameters) — a port of RDKit's parse,
+    /// sanitization, legacy stereo perception and canonical SMILES writer.
+    /// It is separate from :attr:`smiles` (chematic's own canonical SMILES),
+    /// which it does not change.
+    ///
+    /// Raises ``ValueError`` instead of returning a string when the molecule
+    /// uses a feature the port does not model (message starting
+    /// ``"RDKit-compatible SMILES: unsupported input"``, e.g. a molecule not
+    /// read from SMILES) or when RDKit's
+    /// sanitization would reject it (``"RDKit-compatible SMILES:
+    /// sanitization failed"``; ``Chem.MolFromSmiles`` returns ``None``).
+    ///
+    ///     chematic.from_smiles("OC(=O)[C@@H]1CCCN1").rdkit_smiles
+    ///     # 'O=C(O)[C@@H]1CCCN1'
+    ///
+    /// A Cleanup result retains RDKit's in-memory non-tetrahedral tag on a
+    /// fully disconnected metal. Re-parsing its SMILES would lose that tag.
+    /// The Cleanup writer may retain brackets that RDKit omits when they are
+    /// needed to preserve the atom's hydrogen count on re-parsing.
+    #[getter]
+    fn rdkit_smiles(&self) -> PyResult<String> {
+        let write = if self.props.rdkit_cleanup_output {
+            chematic_smiles::rdkit_cleanup_canonical_smiles
+        } else {
+            chematic_smiles::rdkit_canonical_smiles
+        };
+        write(&self.inner).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// SMILES exactly as RDKit 2026.03.1's ``Chem.MolToSmiles`` writes it
+    /// with the given options (``doRandom`` is always false):
+    /// ``isomeric`` = ``isomericSmiles``, ``kekule`` = ``kekuleSmiles``,
+    /// ``canonical``, ``all_bonds_explicit`` = ``allBondsExplicit``,
+    /// ``all_hs_explicit`` = ``allHsExplicit`` and ``rooted_at_atom`` =
+    /// ``rootedAtAtom`` (``None``: -1). With the defaults it equals
+    /// :attr:`rdkit_smiles`. Raises ``ValueError`` like :attr:`rdkit_smiles`.
+    ///
+    ///     chematic.from_smiles("c1ccccc1O").rdkit_smiles_with(kekule=True)
+    ///     # 'OC1=CC=CC=C1'
+    #[pyo3(signature = (*, isomeric = true, kekule = false, canonical = true,
+                        all_bonds_explicit = false, all_hs_explicit = false,
+                        rooted_at_atom = None))]
+    fn rdkit_smiles_with(
+        &self,
+        isomeric: bool,
+        kekule: bool,
+        canonical: bool,
+        all_bonds_explicit: bool,
+        all_hs_explicit: bool,
+        rooted_at_atom: Option<usize>,
+    ) -> PyResult<String> {
+        let params = chematic_smiles::RdkitSmilesParams {
+            isomeric,
+            kekule,
+            canonical,
+            all_bonds_explicit,
+            all_hs_explicit,
+            rooted_at_atom,
+        };
+        if self.props.rdkit_cleanup_output {
+            return chematic_smiles::rdkit_cleanup_smiles(&self.inner, &params)
+                .map_err(|e| PyValueError::new_err(e.to_string()));
+        }
+        chematic_smiles::rdkit_smiles(&self.inner, &params)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// RDKit 2026.09.3's ``AllChem.EmbedMolecule(mol, randomSeed=...)``
+    /// (ETKDGv3 defaults): the 3D coordinates of every atom,
+    /// one ``[x, y, z]`` per atom in this molecule's atom order. Seeded
+    /// coordinates may differ across implementations and platforms.
+    ///
+    /// Call it on the explicit-hydrogen molecule, as RDKit is called on
+    /// ``Chem.AddHs(m)``::
+    ///
+    ///     mh = chematic.from_smiles("CCO").add_hydrogens()
+    ///     xyz = mh.rdkit_embed(random_seed=42)
+    ///     # RDKit comparison: AllChem.EmbedMolecule(Chem.AddHs(
+    ///     #     Chem.MolFromSmiles("CCO")), randomSeed=42)
+    ///     # Plain ETDG uses experimental torsions without basic knowledge:
+    ///     etdg_xyz = mh.rdkit_embed(use_exp_torsion_angle_prefs=True,
+    ///                               use_basic_knowledge=False)
+    ///     # Sequential Gaussian torsions (not the all-in-one ETKDGv4 preset):
+    ///     gaussian_xyz = mh.rdkit_embed(et_version=4)
+    ///
+    /// The keyword arguments are ``EmbedMolecule``'s (``maxAttempts`` =
+    /// ``max_iterations``, 0: RDKit's default of 10 x atoms). Raises
+    /// ``RuntimeError`` when embedding fails and ``ValueError`` for inputs
+    /// the port does not model
+    /// (e.g. ``random_seed=-1``) or that make RDKit raise. Molecules with
+    /// several fragments are embedded fragment by fragment, as RDKit does.
+    /// Floating-point differences can lead to different coordinates across
+    /// builds or platforms even when the seed and options match.
+    /// ETversion 4 uses the sequential minimizer, and currently rejects
+    /// nonempty coordinate maps and internal constraints.
+    /// ``use_random_coords``, ``box_size_mult``, ``rand_neg_eig``,
+    /// ``optimizer_force_tol`` and ``basin_thresh`` are the
+    /// ``EmbedParameters`` fields of the same names: with
+    /// ``use_random_coords=True`` each attempt starts from uniform random
+    /// coordinates in a ``5 * box_size_mult`` Å box (``-box_size_mult`` Å
+    /// when negative) instead of metric-matrix embedding, and
+    /// ``basin_thresh`` is replaced by 1e8 as in RDKit. ``timeout`` (seconds,
+    /// 0 for none) and ``enable_sequential_random_seeds`` are RDKit's too.
+    /// ``track_failures=True`` returns ``(coords or None, failures)`` instead,
+    /// where ``failures`` maps each ``EmbedFailureCauses`` name to the number
+    /// of rejected attempts (RDKit's ``GetFailureCounts()``); a failed
+    /// embedding then gives ``None`` rather than ``RuntimeError``.
+    /// ``bounds_matrix`` is RDKit's ``SetBoundsMat``: an N x N matrix (upper
+    /// bounds above the diagonal, lower below, as
+    /// :meth:`rdkit_bounds_matrix` returns; hydrogens included) used as given
+    /// without smoothing, and ignored for multi-fragment molecules as in
+    /// RDKit. ``bounds_mat_force_scaling`` is ``boundsMatForceScaling``, and
+    /// ``cpci`` is ``SetCPCI``: a ``{(i, j): charge_product}`` dict of extra
+    /// Coulomb-like terms in the ETKDG minimization (single fragment, not
+    /// with ``et_version=4``).
+    /// chematic's own 3D methods are unchanged.
+    #[pyo3(signature = (*, random_seed = 42, max_iterations = 0,
+                        use_exp_torsion_angle_prefs = true, use_basic_knowledge = true,
+                        et_version = 2, use_small_ring_torsions = false,
+                        use_macrocycle_torsions = true, use_macrocycle_14_config = true,
+                        enforce_chirality = true, ignore_smoothing_failures = false,
+                        use_random_coords = false, box_size_mult = 2.0, rand_neg_eig = true,
+                        optimizer_force_tol = 1e-3, basin_thresh = 5.0, timeout = 0,
+                        enable_sequential_random_seeds = false, track_failures = false,
+                        bounds_matrix = None, bounds_mat_force_scaling = 1.0, cpci = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn rdkit_embed(
+        &self,
+        py: Python<'_>,
+        random_seed: i32,
+        max_iterations: u32,
+        use_exp_torsion_angle_prefs: bool,
+        use_basic_knowledge: bool,
+        et_version: u32,
+        use_small_ring_torsions: bool,
+        use_macrocycle_torsions: bool,
+        use_macrocycle_14_config: bool,
+        enforce_chirality: bool,
+        ignore_smoothing_failures: bool,
+        use_random_coords: bool,
+        box_size_mult: f64,
+        rand_neg_eig: bool,
+        optimizer_force_tol: f64,
+        basin_thresh: f64,
+        timeout: u32,
+        enable_sequential_random_seeds: bool,
+        track_failures: bool,
+        bounds_matrix: Option<Vec<Vec<f64>>>,
+        bounds_mat_force_scaling: f64,
+        cpci: Option<std::collections::HashMap<(usize, usize), f64>>,
+    ) -> PyResult<Py<PyAny>> {
+        use chematic_3d::rdkit_embed::rdkit_embed_molecule_tracked;
+        let extra = rdkit_embed_extra_options(
+            use_random_coords,
+            box_size_mult,
+            rand_neg_eig,
+            optimizer_force_tol,
+            basin_thresh,
+            timeout,
+            enable_sequential_random_seeds,
+        )
+        .with_bounds_matrix(bounds_matrix)
+        .with_bounds_mat_force_scaling(bounds_mat_force_scaling)
+        .with_cpci(cpci_pairs(cpci));
+        let opts = rdkit_embed_options(
+            random_seed,
+            max_iterations,
+            use_exp_torsion_angle_prefs,
+            use_basic_knowledge,
+            et_version,
+            use_small_ring_torsions,
+            use_macrocycle_torsions,
+            use_macrocycle_14_config,
+            enforce_chirality,
+            ignore_smoothing_failures,
+        )?;
+        let mol = self.inner.clone();
+        let (coords, failures) = py
+            .detach(move || rdkit_embed_molecule_tracked(&mol, &opts, &extra))
+            .map_err(map_rdkit_embed_error)?;
+        if track_failures {
+            return Ok((coords, failure_counts_dict(py, &failures)?)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind());
+        }
+        let coords = coords.ok_or_else(|| {
+            map_rdkit_embed_error(chematic_3d::rdkit_embed::RdkitEmbedError::Failed)
+        })?;
+        Ok(coords.into_pyobject(py)?.into_any().unbind())
+    }
+
+    /// Seeded ETKDGv3 coordinates with the corrected sixth-order torsion
+    /// gradient from RDKit issue #8715.
+    ///
+    /// This uses the same bounds, torsion preferences, and initial coordinates
+    /// as :meth:`rdkit_embed`, but differentiates ``cos(6*phi)`` exactly.
+    /// RDKit 2026.09.2 and later include the same mathematical fix. Different
+    /// evaluation orders can round differently, even without a sixth-order
+    /// term, and the final coordinates can differ.
+    /// Near-collinear inversion gradients use a numerically stable expression.
+    /// Version 4 uses sequential Gaussian torsions, not the all-in-one preset.
+    #[pyo3(signature = (random_seed = 42, max_iterations = 0, et_version = 2))]
+    fn etkdg_embed_corrected(
+        &self,
+        py: Python<'_>,
+        random_seed: i32,
+        max_iterations: u32,
+        et_version: u32,
+    ) -> PyResult<Vec<[f64; 3]>> {
+        use chematic_3d::rdkit_embed::etkdg_embed_molecule_corrected;
+        let opts = corrected_embed_options(random_seed, max_iterations, et_version);
+        let mol = self.inner.clone();
+        py.detach(move || etkdg_embed_molecule_corrected(&mol, &opts))
+            .map_err(map_rdkit_embed_error)
+    }
+
+    /// Experimental corrected embedding with widened bounds for neutral,
+    /// fused beta-lactam nitrogen. One connected component is required.
+    #[pyo3(signature = (random_seed = 42, max_iterations = 0, et_version = 2))]
+    fn etkdg_embed_corrected_relaxed_ring_nitrogen(
+        &self,
+        py: Python<'_>,
+        random_seed: i32,
+        max_iterations: u32,
+        et_version: u32,
+    ) -> PyResult<Vec<[f64; 3]>> {
+        use chematic_3d::rdkit_embed::etkdg_embed_corrected_relaxed_ring_nitrogen;
+        let opts = corrected_embed_options(random_seed, max_iterations, et_version);
+        let mol = self.inner.clone();
+        py.detach(move || etkdg_embed_corrected_relaxed_ring_nitrogen(&mol, &opts))
+            .map_err(map_rdkit_embed_error)
+    }
+
+    /// Generate a corrected-gradient conformer using at most ``max_seeds``
+    /// deterministic seeds. Returns ``None`` when all attempts fail, or a
+    /// dictionary with ``coords``, the actual ``seed``, and ``attempts``.
+    /// Retries can change the conformer and multiply the embedding work.
+    #[pyo3(signature = (random_seed = 42, max_iterations = 0, et_version = 2, max_seeds = 2))]
+    fn etkdg_embed_corrected_retry<'py>(
+        &self,
+        py: Python<'py>,
+        random_seed: i32,
+        max_iterations: u32,
+        et_version: u32,
+        max_seeds: usize,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        use chematic_3d::rdkit_embed::etkdg_embed_corrected_with_retries;
+        let opts = corrected_embed_options(random_seed, max_iterations, et_version);
+        let mol = self.inner.clone();
+        let result = py
+            .detach(move || etkdg_embed_corrected_with_retries(&mol, &opts, max_seeds))
+            .map_err(map_rdkit_embed_error)?;
+        let Some(result) = result else {
+            return Ok(None);
+        };
+        let dict = PyDict::new(py);
+        dict.set_item("coords", result.coordinates)?;
+        dict.set_item("seed", result.seed)?;
+        dict.set_item("attempts", result.attempts)?;
+        Ok(Some(dict))
+    }
+
+    /// Retry corrected-gradient embedding until a conformer passes the bounded
+    /// bond-length, heavy-contact and declared-stereo screens, or the seed
+    /// budget is exhausted. Returns coordinates/seed (both ``None`` on
+    /// exhaustion) and separate rejection counts. The screen is heuristic;
+    /// unsupported elements and stereo classes raise ``ValueError``.
+    #[pyo3(signature = (random_seed = 42, max_iterations = 0, et_version = 2, max_seeds = 2))]
+    fn etkdg_embed_corrected_checked<'py>(
+        &self,
+        py: Python<'py>,
+        random_seed: i32,
+        max_iterations: u32,
+        et_version: u32,
+        max_seeds: usize,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        use chematic_3d::rdkit_embed::etkdg_embed_corrected_checked;
+        let opts = corrected_embed_options(random_seed, max_iterations, et_version);
+        let mol = self.inner.clone();
+        let result = py
+            .detach(move || etkdg_embed_corrected_checked(&mol, &opts, max_seeds))
+            .map_err(map_rdkit_embed_error)?;
+        let dict = PyDict::new(py);
+        dict.set_item("coords", result.coordinates)?;
+        dict.set_item("seed", result.seed)?;
+        dict.set_item("attempts", result.attempts)?;
+        dict.set_item("embedding_failures", result.embedding_failures)?;
+        dict.set_item("geometry_rejections", result.geometry_rejections)?;
+        dict.set_item("stereo_rejections", result.stereo_rejections)?;
+        dict.set_item("unevaluable_stereo", result.unevaluable_stereo)?;
+        Ok(dict)
+    }
+
+    /// Seeded metric-matrix coordinates before DG/ETKDG minimization,
+    /// matching RDKit 2026.09.3's ``onlyInitialEmbedding=True`` boundary.
+    #[pyo3(signature = (random_seed = 42, max_iterations = 0))]
+    fn rdkit_embed_initial(
+        &self,
+        py: Python<'_>,
+        random_seed: i32,
+        max_iterations: u32,
+    ) -> PyResult<Vec<[f64; 3]>> {
+        use chematic_3d::rdkit_embed::rdkit_embed_initial_molecule;
+        let opts = rdkit_embed_options(
+            random_seed,
+            max_iterations,
+            true,
+            true,
+            2,
+            false,
+            true,
+            true,
+            true,
+            false,
+        )?;
+        let mol = self.inner.clone();
+        py.detach(move || rdkit_embed_initial_molecule(&mol, &opts))
+            .map_err(map_rdkit_embed_error)
+    }
+
+    /// RDKit 2026.09.3's ``AllChem.EmbedMultipleConfs`` with ETKDGv3
+    /// defaults. Bounds and torsion preferences are shared across attempts.
+    /// Failed attempts are omitted, as in RDKit's returned conformer-id list.
+    /// Seed zero uses attempts 0, 2, 3, ... (RDKit #9738); the first matches
+    /// single embedding. Positive seeds keep their multiplicative schedule.
+    ///
+    /// ``prune_rms_thresh > 0`` applies RDKit's ``pruneRmsThresh``: a
+    /// conformer is dropped when its aligned heavy-atom RMS to an earlier
+    /// kept one is below the threshold (symmetry-aware unless
+    /// ``use_symmetry_for_pruning=False``). Pruned attempts are not replaced,
+    /// so fewer than ``num_confs`` conformers can be returned.
+    /// ``use_random_coords``, ``box_size_mult``, ``rand_neg_eig``,
+    /// ``optimizer_force_tol``, ``basin_thresh``, ``timeout`` and
+    /// ``enable_sequential_random_seeds`` are as in :meth:`rdkit_embed`;
+    /// ``track_failures=True`` returns ``(conformers, failures)`` with the
+    /// counts summed over all attempts. ``bounds_matrix``,
+    /// ``bounds_mat_force_scaling`` and ``cpci`` are as in :meth:`rdkit_embed`.
+    #[pyo3(signature = (num_confs, *, random_seed = 42, max_iterations = 0,
+                        use_exp_torsion_angle_prefs = true, use_basic_knowledge = true,
+                        et_version = 2, use_small_ring_torsions = false,
+                        use_macrocycle_torsions = true, use_macrocycle_14_config = true,
+                        enforce_chirality = true, ignore_smoothing_failures = false,
+                        prune_rms_thresh = -1.0, use_symmetry_for_pruning = true,
+                        use_random_coords = false, box_size_mult = 2.0, rand_neg_eig = true,
+                        optimizer_force_tol = 1e-3, basin_thresh = 5.0, timeout = 0,
+                        enable_sequential_random_seeds = false, track_failures = false,
+                        bounds_matrix = None, bounds_mat_force_scaling = 1.0, cpci = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn rdkit_embed_multiple_confs(
+        &self,
+        py: Python<'_>,
+        num_confs: usize,
+        random_seed: i32,
+        max_iterations: u32,
+        use_exp_torsion_angle_prefs: bool,
+        use_basic_knowledge: bool,
+        et_version: u32,
+        use_small_ring_torsions: bool,
+        use_macrocycle_torsions: bool,
+        use_macrocycle_14_config: bool,
+        enforce_chirality: bool,
+        ignore_smoothing_failures: bool,
+        prune_rms_thresh: f64,
+        use_symmetry_for_pruning: bool,
+        use_random_coords: bool,
+        box_size_mult: f64,
+        rand_neg_eig: bool,
+        optimizer_force_tol: f64,
+        basin_thresh: f64,
+        timeout: u32,
+        enable_sequential_random_seeds: bool,
+        track_failures: bool,
+        bounds_matrix: Option<Vec<Vec<f64>>>,
+        bounds_mat_force_scaling: f64,
+        cpci: Option<std::collections::HashMap<(usize, usize), f64>>,
+    ) -> PyResult<Py<PyAny>> {
+        use chematic_3d::rdkit_embed::rdkit_embed_multiple_confs_tracked;
+        let extra = rdkit_embed_extra_options(
+            use_random_coords,
+            box_size_mult,
+            rand_neg_eig,
+            optimizer_force_tol,
+            basin_thresh,
+            timeout,
+            enable_sequential_random_seeds,
+        )
+        .with_bounds_matrix(bounds_matrix)
+        .with_bounds_mat_force_scaling(bounds_mat_force_scaling)
+        .with_cpci(cpci_pairs(cpci));
+        let opts = rdkit_embed_options(
+            random_seed,
+            max_iterations,
+            use_exp_torsion_angle_prefs,
+            use_basic_knowledge,
+            et_version,
+            use_small_ring_torsions,
+            use_macrocycle_torsions,
+            use_macrocycle_14_config,
+            enforce_chirality,
+            ignore_smoothing_failures,
+        )?;
+        if prune_rms_thresh.is_nan() {
+            return Err(PyValueError::new_err("prune_rms_thresh must not be NaN"));
+        }
+        let mol = self.inner.clone();
+        let (confs, failures) = py
+            .detach(move || {
+                let (confs, failures) =
+                    rdkit_embed_multiple_confs_tracked(&mol, num_confs, &opts, &extra)?;
+                if prune_rms_thresh <= 0.0 {
+                    return Ok((confs, failures));
+                }
+                let kept = chematic_3d::rdkit_prune_conformers_by_rms(
+                    &mol,
+                    &confs,
+                    prune_rms_thresh,
+                    use_symmetry_for_pruning,
+                );
+                let mut confs: Vec<Option<Vec<[f64; 3]>>> = confs.into_iter().map(Some).collect();
+                let kept = kept.into_iter().filter_map(|i| confs[i].take()).collect();
+                Ok((kept, failures))
+            })
+            .map_err(map_rdkit_embed_error)?;
+        if track_failures {
+            return Ok((confs, failure_counts_dict(py, &failures)?)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind());
+        }
+        Ok(confs.into_pyobject(py)?.into_any().unbind())
+    }
+
+    /// Generate a deterministic ETKDG ensemble and optimize all conformers
+    /// with RDKit-compatible MMFF94. Returns ``(status, energy, coords)`` per
+    /// retained conformer in candidate order.
+    /// With both retry options nonzero, enhanced stereo groups raise ValueError;
+    /// the initial pass is not certified by the retry's stereo check.
+    #[pyo3(signature = (num_confs, *, random_seed = 42, max_iterations = 0,
+                        max_mmff_iters = 200, retry_mmff_iters = 0,
+                        retry_candidates = 0, retry_only_if_none_converged = false,
+                        use_exp_torsion_angle_prefs = true,
+                        use_basic_knowledge = true, et_version = 2,
+                        use_small_ring_torsions = false, use_macrocycle_torsions = true,
+                        use_macrocycle_14_config = true, enforce_chirality = true,
+                        ignore_smoothing_failures = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn rdkit_embed_multiple_confs_mmff(
+        &self,
+        py: Python<'_>,
+        num_confs: usize,
+        random_seed: i32,
+        max_iterations: u32,
+        max_mmff_iters: u32,
+        retry_mmff_iters: u32,
+        retry_candidates: usize,
+        retry_only_if_none_converged: bool,
+        use_exp_torsion_angle_prefs: bool,
+        use_basic_knowledge: bool,
+        et_version: u32,
+        use_small_ring_torsions: bool,
+        use_macrocycle_torsions: bool,
+        use_macrocycle_14_config: bool,
+        enforce_chirality: bool,
+        ignore_smoothing_failures: bool,
+    ) -> PyResult<Vec<PyRdkitMmffConformer>> {
+        use chematic_3d::rdkit_embed::{
+            rdkit_embed_multiple_confs_mmff, rdkit_embed_multiple_confs_mmff_adaptive,
+            rdkit_embed_multiple_confs_mmff_rescue,
+        };
+        let opts = rdkit_embed_options(
+            random_seed,
+            max_iterations,
+            use_exp_torsion_angle_prefs,
+            use_basic_knowledge,
+            et_version,
+            use_small_ring_torsions,
+            use_macrocycle_torsions,
+            use_macrocycle_14_config,
+            enforce_chirality,
+            ignore_smoothing_failures,
+        )?;
+        let mol = self.inner.clone();
+        py.detach(move || {
+            if retry_mmff_iters == 0 || retry_candidates == 0 {
+                rdkit_embed_multiple_confs_mmff(&mol, num_confs, &opts, max_mmff_iters)
+            } else if retry_only_if_none_converged {
+                rdkit_embed_multiple_confs_mmff_rescue(
+                    &mol,
+                    num_confs,
+                    &opts,
+                    max_mmff_iters,
+                    retry_mmff_iters,
+                    retry_candidates,
+                )
+            } else {
+                rdkit_embed_multiple_confs_mmff_adaptive(
+                    &mol,
+                    num_confs,
+                    &opts,
+                    max_mmff_iters,
+                    retry_mmff_iters,
+                    retry_candidates,
+                )
+            }
+        })
+        .map(|conformers| {
+            conformers
+                .into_iter()
+                .map(|conformer| (conformer.status, conformer.energy, conformer.coords))
+                .collect()
+        })
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// Generate a stereo-checked corrected ensemble, falling back to the
+    /// compatibility gradient only when no corrected candidates survive.
+    /// The fallback can double the requested embedding and MMFF work.
+    /// Enhanced stereo groups raise ValueError because group semantics are not checked.
+    #[pyo3(signature = (num_confs, *, random_seed = 42, max_iterations = 0,
+                        max_mmff_iters = 200, repair_mmff_iters = 0))]
+    fn etkdg_embed_multiple_confs_mmff_corrected_fallback(
+        &self,
+        py: Python<'_>,
+        num_confs: usize,
+        random_seed: i32,
+        max_iterations: u32,
+        max_mmff_iters: u32,
+        repair_mmff_iters: u32,
+    ) -> PyResult<Vec<PyRdkitMmffConformer>> {
+        run_checked_ensemble(
+            py,
+            self.inner.clone(),
+            chematic_3d::rdkit_embed::etkdg_embed_multiple_confs_mmff_corrected_fallback,
+            num_confs,
+            random_seed,
+            max_iterations,
+            max_mmff_iters,
+            repair_mmff_iters,
+        )
+    }
+
+    /// Generate and optimize an ETKDG ensemble while returning BFGS
+    /// diagnostics as ``(status, energy, iterations, gradient_test, coords)``.
+    #[pyo3(signature = (num_confs, *, random_seed = 42, max_iterations = 0,
+                        max_mmff_iters = 200,
+                        use_exp_torsion_angle_prefs = true,
+                        use_basic_knowledge = true, et_version = 2,
+                        use_small_ring_torsions = false, use_macrocycle_torsions = true,
+                        use_macrocycle_14_config = true, enforce_chirality = true,
+                        ignore_smoothing_failures = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn rdkit_embed_multiple_confs_mmff_diagnostics(
+        &self,
+        py: Python<'_>,
+        num_confs: usize,
+        random_seed: i32,
+        max_iterations: u32,
+        max_mmff_iters: u32,
+        use_exp_torsion_angle_prefs: bool,
+        use_basic_knowledge: bool,
+        et_version: u32,
+        use_small_ring_torsions: bool,
+        use_macrocycle_torsions: bool,
+        use_macrocycle_14_config: bool,
+        enforce_chirality: bool,
+        ignore_smoothing_failures: bool,
+    ) -> PyResult<Vec<PyRdkitMmffConformerDiagnostics>> {
+        use chematic_3d::rdkit_embed::rdkit_embed_multiple_confs_mmff_diagnostics;
+        let opts = rdkit_embed_options(
+            random_seed,
+            max_iterations,
+            use_exp_torsion_angle_prefs,
+            use_basic_knowledge,
+            et_version,
+            use_small_ring_torsions,
+            use_macrocycle_torsions,
+            use_macrocycle_14_config,
+            enforce_chirality,
+            ignore_smoothing_failures,
+        )?;
+        let mol = self.inner.clone();
+        py.detach(move || {
+            rdkit_embed_multiple_confs_mmff_diagnostics(&mol, num_confs, &opts, max_mmff_iters)
+        })
+        .map(|conformers| {
+            conformers
+                .into_iter()
+                .map(|result| {
+                    let conformer = result.conformer;
+                    (
+                        conformer.status,
+                        conformer.energy,
+                        result.iterations,
+                        result.final_gradient_test,
+                        conformer.coords,
+                    )
+                })
+                .collect()
+        })
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// Generate and MMFF94-optimize an ETKDG ensemble, retrying only
+    /// high-gradient candidates when no initial conformer converged.
+    /// Enhanced stereo groups raise ValueError; the initial pass is not
+    /// certified by the retry's stereo check.
+    #[pyo3(signature = (num_confs, *, random_seed = 42, max_iterations = 0,
+                        max_mmff_iters = 200, retry_mmff_iters = 100,
+                        retry_candidates = 1, minimum_gradient_test = 0.05,
+                        use_exp_torsion_angle_prefs = true,
+                        use_basic_knowledge = true, et_version = 2,
+                        use_small_ring_torsions = false, use_macrocycle_torsions = true,
+                        use_macrocycle_14_config = true, enforce_chirality = true,
+                        ignore_smoothing_failures = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn rdkit_embed_multiple_confs_mmff_gradient_rescue(
+        &self,
+        py: Python<'_>,
+        num_confs: usize,
+        random_seed: i32,
+        max_iterations: u32,
+        max_mmff_iters: u32,
+        retry_mmff_iters: u32,
+        retry_candidates: usize,
+        minimum_gradient_test: f64,
+        use_exp_torsion_angle_prefs: bool,
+        use_basic_knowledge: bool,
+        et_version: u32,
+        use_small_ring_torsions: bool,
+        use_macrocycle_torsions: bool,
+        use_macrocycle_14_config: bool,
+        enforce_chirality: bool,
+        ignore_smoothing_failures: bool,
+    ) -> PyResult<Vec<PyRdkitMmffConformer>> {
+        use chematic_3d::rdkit_embed::rdkit_embed_multiple_confs_mmff_gradient_rescue;
+        if !minimum_gradient_test.is_finite() || minimum_gradient_test < 0.0 {
+            return Err(PyValueError::new_err(
+                "minimum_gradient_test must be finite and non-negative",
+            ));
+        }
+        let opts = rdkit_embed_options(
+            random_seed,
+            max_iterations,
+            use_exp_torsion_angle_prefs,
+            use_basic_knowledge,
+            et_version,
+            use_small_ring_torsions,
+            use_macrocycle_torsions,
+            use_macrocycle_14_config,
+            enforce_chirality,
+            ignore_smoothing_failures,
+        )?;
+        let mol = self.inner.clone();
+        py.detach(move || {
+            rdkit_embed_multiple_confs_mmff_gradient_rescue(
+                &mol,
+                num_confs,
+                &opts,
+                max_mmff_iters,
+                retry_mmff_iters,
+                retry_candidates,
+                minimum_gradient_test,
+            )
+        })
+        .map(|conformers| {
+            conformers
+                .into_iter()
+                .map(|conformer| (conformer.status, conformer.energy, conformer.coords))
+                .collect()
+        })
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// Return 'cis', 'trans' or None for a four-atom path around a double bond.
+    /// Reversing the complete path preserves the relation (RDKit #9719).
+    /// Uses declared stereo and atom indices; infers no stereo from geometry.
+    /// Repeated/disconnected/out-of-range/non-double paths raise ValueError.
+    fn rdkit_alkene_path_stereo(&self, path: [i64; 4]) -> PyResult<Option<&'static str>> {
+        use chematic_3d::rdkit_embed::AlkenePathStereo;
+        let mut indices = [0usize; 4];
+        for (index, value) in indices.iter_mut().zip(path) {
+            *index = usize::try_from(value).map_err(|_| {
+                PyValueError::new_err("alkene path: atom index must be nonnegative")
+            })?;
+        }
+        chematic_3d::rdkit_embed::rdkit_alkene_path_stereo(&self.inner, indices)
+            .map(|relation| {
+                relation.map(|r| match r {
+                    AlkenePathStereo::Cis => "cis",
+                    AlkenePathStereo::Trans => "trans",
+                })
+            })
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// RDKit 2026.09.3's ``rdDistGeom.GetMoleculeBoundsMatrix(mol, ...)``
+    /// (``scaleVDW=False``): the distance-geometry bounds
+    /// matrix as a list of rows, upper bounds above the diagonal and lower
+    /// bounds below it. Floating-point results can differ by platform.
+    /// Call it on the explicit-hydrogen molecule, as RDKit
+    /// is called on ``Chem.AddHs(m)``::
+    ///
+    ///     bm = chematic.from_smiles("CCO").add_hydrogens().rdkit_bounds_matrix()
+    ///
+    /// Raises ``ValueError`` for inputs the port does not model.
+    #[pyo3(signature = (*, set15bounds = true, do_triangle_smoothing = true,
+                        use_macrocycle_14_config = false))]
+    fn rdkit_bounds_matrix(
+        &self,
+        set15bounds: bool,
+        do_triangle_smoothing: bool,
+        use_macrocycle_14_config: bool,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        chematic_3d::rdkit_embed::rdkit_bounds_matrix(
+            &self.inner,
+            set15bounds,
+            do_triangle_smoothing,
+            use_macrocycle_14_config,
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// 2D coordinates exactly as RDKit 2026.03.1's default depiction gives
+    /// them: for a molecule read with :func:`from_smiles` this is
+    /// ``[[p.x, p.y] for p in m.GetConformer().GetPositions()]`` after
+    /// ``m = Chem.MolFromSmiles(s); rdDepictor.Compute2DCoords(m)`` (RDKit's
+    /// own depictor with its defaults, not CoordGen), bit for bit.
+    ///
+    /// One ``[x, y]`` per atom of RDKit's molecule, in RDKit's atom order —
+    /// this molecule's atom order unless ``MolFromSmiles`` removes hydrogen
+    /// atoms written in brackets. chematic's own 2D layout (used by
+    /// :meth:`depict_data`, the SVG and MOL writers) is separate and
+    /// unchanged. Raises ``ValueError`` like :attr:`rdkit_smiles`.
+    ///
+    ///     chematic.from_smiles("CCO").rdkit_2d_coords()[1]
+    ///     # [0.0, 0.5000000000000001]
+    fn rdkit_2d_coords(&self) -> PyResult<Vec<[f64; 2]>> {
+        chematic_smiles::rdkit_2d_coords(&self.inner)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// The MOL block RDKit 2026.03.1 writes for this molecule with its
+    /// default 2D depiction: ``Chem.MolToMolBlock(m)`` after
+    /// ``m = Chem.MolFromSmiles(s); rdDepictor.Compute2DCoords(m)`` for the
+    /// SMILES ``s`` the molecule was read from (V2000, or V3000 where RDKit
+    /// switches to it: dative bonds, more than 999 atoms or bonds;
+    /// coordinates of :meth:`rdkit_2d_coords`, RDKit's kekulization and
+    /// wedge bonds).
+    ///
+    /// Raises ``ValueError`` like :attr:`rdkit_smiles`.
+    ///
+    /// Non-tetrahedral centres (no MOL field) warn with
+    /// :class:`StereoLossWarning`; ``strict=True`` raises ``ValueError``.
+    ///
+    ///     print(chematic.from_smiles("C[C@H](O)F").rdkit_mol_block_2d())
+    #[pyo3(signature = (strict = false))]
+    fn rdkit_mol_block_2d(&self, py: Python<'_>, strict: bool) -> PyResult<String> {
+        let block = chematic_smiles::rdkit_mol_block_2d(&self.inner)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let non_tetrahedral = |a: &chematic_core::Atom| {
+            a.chirality != chematic_core::Chirality::None && !a.chirality.is_tetrahedral()
+        };
+        let centres = self.inner.atoms().filter(|(_, a)| non_tetrahedral(a));
+        let loss = chematic_mol::MolStereoLoss {
+            non_tetrahedral_centres: centres.map(|(idx, _)| idx).collect(),
+            ..Default::default()
+        };
+        strict_mol_block(py, block, &loss, strict)
+    }
+
+    /// Canonical SMILES together with the atom output order.
+    ///
+    /// Returns ``(smiles, order)`` where ``smiles`` equals :attr:`smiles` and
+    /// ``order[k]`` is the index in this molecule of the ``k``-th atom written
+    /// in the string — also that atom's index after
+    /// ``chematic.from_smiles(smiles)``. This is the SMILES DFS visit order
+    /// (RDKit's ``_smilesAtomOutputOrder``), not a canonical rank.
+    ///
+    ///     smi, order = chematic.from_smiles("OCC").smiles_with_atom_order()
+    ///     # ("C(C)O", [1, 2, 0])
+    fn smiles_with_atom_order(&self) -> (String, Vec<usize>) {
+        let (smiles, order) = chematic_smiles::canonical_smiles_with_atom_order(&self.inner);
+        (smiles, order.into_iter().map(|a| a.0 as usize).collect())
+    }
+
+    /// Molecular formula in Hill notation (C first, H second, then alphabetical).
+    #[getter]
+    fn formula(&self) -> String {
+        chematic_chem::calc_mol_formula(&self.inner)
+    }
+
+    /// Total formula with explicit isotope labels, hydrogens and net charge.
+    /// Example: ``C[13C]H3O2-``. D/T use ``[2H]``/``[3H]``; maps/stereo and
+    /// isotope positions are omitted. Uses the existing formula hydrogen model.
+    #[getter]
+    fn formula_with_isotopes(&self) -> String {
+        chematic_chem::calc_mol_formula_with_isotopes(&self.inner)
+    }
+
+    /// Number of heavy atoms (non-hydrogen atoms, including isotopic H like [3H]).
+    #[getter]
+    fn heavy_atoms(&self) -> usize {
+        chematic_chem::heavy_atom_count(&self.inner)
+    }
+
+    /// Non-standard InChI-like string (pure-Rust, ``InChI=1/``), not IUPAC InChI.
+    ///
+    /// Its value can depend on the SMILES spelling of the molecule. For database
+    /// lookup use :attr:`standard_inchi`.
+    #[getter]
+    fn approximate_inchi(&self) -> String {
+        chematic_inchi::approximate_inchi(&self.inner)
+    }
+
+    /// Non-standard InChIKey-shaped identifier of :attr:`approximate_inchi`.
+    ///
+    /// It does not match database InChIKeys; use :attr:`standard_inchikey`.
+    #[getter]
+    fn approximate_inchikey(&self) -> String {
+        chematic_inchi::approximate_inchi_key(&self.approximate_inchi())
+    }
+
+    /// Deprecated name of :attr:`approximate_inchi`.
+    #[getter]
+    fn inchi(&self, py: Python<'_>) -> PyResult<String> {
+        crate::warn_inchi_deprecated(py, "Mol.inchi", "standard_inchi", "approximate_inchi")?;
+        Ok(self.approximate_inchi())
+    }
+
+    /// Deprecated name of :attr:`approximate_inchikey`.
+    #[getter]
+    fn inchikey(&self, py: Python<'_>) -> PyResult<String> {
+        crate::warn_inchi_deprecated(
+            py,
+            "Mol.inchikey",
+            "standard_inchikey",
+            "approximate_inchikey",
+        )?;
+        Ok(self.approximate_inchikey())
+    }
+
+    /// Standard IUPAC InChI string via the vendored InChI C library (v1.07.5).
+    ///
+    /// Returns a :exc:`RuntimeError` if generation fails or if the ``native-inchi``
+    /// Cargo feature was not enabled at build time.
+    #[cfg(feature = "native-inchi")]
+    #[getter]
+    fn standard_inchi(&self) -> pyo3::PyResult<String> {
+        chematic_inchi::standard_inchi(&self.inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    /// Standard InChI after RDKit-compatible SMILES hydrogen suppression.
+    ///
+    /// Intended for molecules parsed from SMILES. This profile does not alter
+    /// the molecule and does not promise general RDKit sanitization parity.
+    #[cfg(feature = "native-inchi")]
+    #[getter]
+    fn standard_inchi_rdkit_hydrogen_model(&self) -> pyo3::PyResult<String> {
+        chematic_inchi::standard_inchi_rdkit_hydrogen_model(&self.inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    /// Standard InChI from the sanitized RDKit-compatible SMILES model.
+    /// This opt-in profile may change hydrogen and aromatic-bond treatment.
+    /// Enhanced stereo groups, atropisomers, and allene stereo are not preserved.
+    #[cfg(feature = "native-inchi")]
+    #[getter]
+    fn standard_inchi_rdkit_smiles_model(&self) -> pyo3::PyResult<String> {
+        chematic_inchi::standard_inchi_rdkit_smiles_model(&self.inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    #[cfg(not(feature = "native-inchi"))]
+    #[getter]
+    fn standard_inchi_rdkit_smiles_model(&self) -> pyo3::PyResult<String> {
+        Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "standard_inchi_rdkit_smiles_model requires the native-inchi feature",
+        ))
+    }
+
+    /// Standard InChIKey of the sanitized RDKit-compatible SMILES model.
+    #[cfg(feature = "native-inchi")]
+    #[getter]
+    fn standard_inchikey_rdkit_smiles_model(&self) -> pyo3::PyResult<String> {
+        let inchi = chematic_inchi::standard_inchi_rdkit_smiles_model(&self.inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        chematic_inchi::standard_inchi_key(&inchi)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    #[cfg(not(feature = "native-inchi"))]
+    #[getter]
+    fn standard_inchikey_rdkit_smiles_model(&self) -> pyo3::PyResult<String> {
+        Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "standard_inchikey_rdkit_smiles_model requires the native-inchi feature",
+        ))
+    }
+
+    #[cfg(not(feature = "native-inchi"))]
+    #[getter]
+    fn standard_inchi_rdkit_hydrogen_model(&self) -> pyo3::PyResult<String> {
+        Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "standard_inchi_rdkit_hydrogen_model requires the native-inchi feature",
+        ))
+    }
+
+    /// Standard InChIKey of the RDKit-compatible SMILES hydrogen model.
+    #[cfg(feature = "native-inchi")]
+    #[getter]
+    fn standard_inchikey_rdkit_hydrogen_model(&self) -> pyo3::PyResult<String> {
+        let inchi = chematic_inchi::standard_inchi_rdkit_hydrogen_model(&self.inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        chematic_inchi::standard_inchi_key(&inchi)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    #[cfg(not(feature = "native-inchi"))]
+    #[getter]
+    fn standard_inchikey_rdkit_hydrogen_model(&self) -> pyo3::PyResult<String> {
+        Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "standard_inchikey_rdkit_hydrogen_model requires the native-inchi feature",
+        ))
+    }
+
+    #[cfg(not(feature = "native-inchi"))]
+    #[getter]
+    fn standard_inchi(&self) -> pyo3::PyResult<String> {
+        Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "standard_inchi requires the native-inchi feature \
+             (rebuild chematic from source with --features native-inchi)",
+        ))
+    }
+
+    /// Standard IUPAC InChIKey (27 characters) via the vendored InChI C library.
+    ///
+    /// Returns a :exc:`RuntimeError` if generation fails or if the ``native-inchi``
+    /// Cargo feature was not enabled at build time.
+    #[cfg(feature = "native-inchi")]
+    #[getter]
+    fn standard_inchikey(&self) -> pyo3::PyResult<String> {
+        let inchi = chematic_inchi::standard_inchi(&self.inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        chematic_inchi::standard_inchi_key(&inchi)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    #[cfg(not(feature = "native-inchi"))]
+    #[getter]
+    fn standard_inchikey(&self) -> pyo3::PyResult<String> {
+        Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "standard_inchikey requires the native-inchi feature \
+             (rebuild chematic from source with --features native-inchi)",
+        ))
+    }
+
+    /// IUPAC systematic name. Returns an empty string for unsupported structures.
+    #[getter]
+    fn iupac_name(&self) -> String {
+        chematic_iupac::name(&self.inner).unwrap_or_default()
+    }
+
+    /// Generate a random (non-canonical) SMILES string for this molecule.
+    ///
+    /// ``seed`` controls the atom traversal order deterministically.
+    /// Different seeds produce syntactically different but chemically identical SMILES.
+    /// Useful for ML data augmentation (SMILES enumeration).
+    ///
+    ///     smi = mol.random_smiles(42)   # e.g. "OCC" for ethanol
+    fn random_smiles(&self, seed: u64) -> String {
+        chematic_smiles::random_smiles(&self.inner, seed)
+    }
+
+    /// Generate ``n`` unique random SMILES strings from this molecule.
+    ///
+    /// Uses sequential seeds starting from ``seed``. Returns up to ``n`` distinct
+    /// SMILES (may be fewer if the molecule has limited symmetry variation).
+    ///
+    ///     variants = mol.random_smiles_n(n=5, seed=42)
+    #[pyo3(signature = (n, seed=0))]
+    fn random_smiles_n(&self, n: usize, seed: u64) -> Vec<String> {
+        chematic_smiles::random_smiles_vect(&self.inner, n, seed)
+    }
+
+    /// Return ``True`` if atoms ``a`` and ``b`` are symmetry-equivalent.
+    ///
+    /// Two atoms are equivalent when they have the same Morgan canonical rank
+    /// (i.e., they are interchangeable by a molecular symmetry operation).
+    ///
+    ///     assert mol.are_atoms_equivalent(0, 1)  # in benzene, all C are equivalent
+    fn are_atoms_equivalent(&self, a: usize, b: usize) -> bool {
+        chematic_smiles::are_atoms_equivalent(
+            &self.inner,
+            chematic_core::AtomIdx(a as u32),
+            chematic_core::AtomIdx(b as u32),
+        )
+    }
+
+    /// Total MMFF94 force field energy for the given 3D coordinates.
+    ///
+    /// Returns energy in kcal/mol. Returns ``0.0`` if MMFF94 typing fails
+    /// (e.g., for molecules with unsupported elements).
+    ///
+    /// Complements :meth:`mmff94_energy_breakdown` (which returns per-component energies).
+    ///
+    ///     coords = mol.generate_3d()
+    ///     e = mol.mmff94_total_energy(coords)  # kcal/mol
+    ///
+    /// ``ignore_interfrag_interactions`` as in :meth:`mmff94_energy_breakdown`.
+    #[pyo3(signature = (coords, ignore_interfrag_interactions = false))]
+    fn mmff94_total_energy(
+        &self,
+        coords: Vec<[f64; 3]>,
+        ignore_interfrag_interactions: bool,
+    ) -> f64 {
+        chematic_ff::mmff94_energy_breakdown_with_options(
+            &self.inner,
+            &coords,
+            chematic_ff::Mmff94Options {
+                ignore_interfragment_interactions: ignore_interfrag_interactions,
+            },
+        )
+        .map(|b| b.total)
+        .unwrap_or(0.0)
+    }
+
+    /// RDKit-compatible MMFF94 energy: ``MMFFGetMoleculeForceField(m,
+    /// MMFFGetMoleculeProperties(m), nonBondedThresh,
+    /// ignoreInterfragInteractions).CalcEnergy()`` for ``coords`` (all atoms,
+    /// in the order of :meth:`add_hydrogens`, which is RDKit's ``AddHs``
+    /// order). ``variant`` is ``"MMFF94"`` or ``"MMFF94s"``. Raises
+    /// ``ValueError`` when MMFF94 typing fails.
+    #[pyo3(signature = (coords, variant = "MMFF94", non_bonded_thresh = 100.0, ignore_interfrag_interactions = true))]
+    fn rdkit_mmff_energy(
+        &self,
+        coords: Vec<[f64; 3]>,
+        variant: &str,
+        non_bonded_thresh: f64,
+        ignore_interfrag_interactions: bool,
+    ) -> PyResult<f64> {
+        let ff = rdkit_mmff_field(
+            &self.inner,
+            &coords,
+            mmff_variant(variant)?,
+            non_bonded_thresh,
+            ignore_interfrag_interactions,
+            [true; 7],
+        )?;
+        Ok(ff.energy(coords.as_flattened()))
+    }
+
+    /// RDKit-compatible ``MMFFOptimizeMolecule(m, maxIters, nonBondedThresh,
+    /// ignoreInterfragInteractions)`` from ``coords``: returns
+    /// ``(status, energy, coords)`` with RDKit's status (0 converged, 1 more
+    /// iterations needed) and final energy. ``variant`` is ``"MMFF94"`` or
+    /// ``"MMFF94s"`` (``"MMFF94S"`` is accepted as ``"MMFF94s"``; note RDKit
+    /// itself silently treats any spelling other than ``"MMFF94s"`` as
+    /// MMFF94).
+    #[pyo3(signature = (coords, max_iters = 200, variant = "MMFF94", non_bonded_thresh = 100.0, ignore_interfrag_interactions = true))]
+    fn rdkit_mmff_optimize(
+        &self,
+        coords: Vec<[f64; 3]>,
+        max_iters: u32,
+        variant: &str,
+        non_bonded_thresh: f64,
+        ignore_interfrag_interactions: bool,
+    ) -> PyResult<(i32, f64, Vec<[f64; 3]>)> {
+        let ff = rdkit_mmff_field(
+            &self.inner,
+            &coords,
+            mmff_variant(variant)?,
+            non_bonded_thresh,
+            ignore_interfrag_interactions,
+            [true; 7],
+        )?;
+        let mut pos = coords.as_flattened().to_vec();
+        let (status, energy) = ff.optimize(&mut pos, max_iters);
+        if status < 0 {
+            return Err(PyValueError::new_err("bad direction in linearSearch"));
+        }
+        Ok((
+            status,
+            energy,
+            pos.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(),
+        ))
+    }
+
+    /// Add implicit hydrogens at RDKit-compatible 3D positions, refine the
+    /// complete molecule with MMFF94, and return the refined coordinates for
+    /// the original atoms. This avoids the cost of embedding every hydrogen
+    /// while still ranking conformers with all X-H and non-bonded terms.
+    ///
+    /// Returns ``(heavy_coords, all_atom_coords, energy, converged,
+    /// iterations, max_residual_force)``. Pair ``all_atom_coords`` with
+    /// ``self.add_hydrogens()``. ``hydrogen_variant=0`` uses RDKit's default
+    /// placement; positive values deterministically sample terminal
+    /// heteroatom-H rotamers. Raises ``ValueError`` when hydrogen placement or
+    /// MMFF94 typing fails.
+    #[pyo3(signature = (coords, max_iters = 200, hydrogen_variant = 0))]
+    fn refine_mmff94_with_explicit_hydrogens(
+        &self,
+        py: Python<'_>,
+        coords: Vec<[f64; 3]>,
+        max_iters: usize,
+        hydrogen_variant: u64,
+    ) -> PyResult<PyExplicitHydrogenMmffResult> {
+        let mol = self.inner.clone();
+        // The refinement API performs its own typed validation and keeps a
+        // more specific compatibility error ("atom coordinates").
+        let coords = flat_to_coords3d(&coords);
+        let result = py.detach(move || {
+            chematic_3d::refine_mmff94_with_explicit_hydrogens_variant(
+                &mol,
+                &coords,
+                max_iters,
+                hydrogen_variant,
+            )
+        });
+        result
+            .map(|result| {
+                (
+                    result
+                        .heavy_coords
+                        .points
+                        .into_iter()
+                        .map(|point| [point.x, point.y, point.z])
+                        .collect(),
+                    result
+                        .all_atom_coords
+                        .points
+                        .into_iter()
+                        .map(|point| [point.x, point.y, point.z])
+                        .collect(),
+                    result.energy,
+                    result.converged,
+                    result.iterations,
+                    result.max_residual_force,
+                )
+            })
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// Diagnostic: RDKit-compatible MMFF94 energy and unscaled gradient with
+    /// only the term classes in ``terms`` (``bond``, ``angle``,
+    /// ``stretch_bend``, ``oop``, ``torsion``, ``vdw``, ``ele``).
+    #[pyo3(signature = (coords, terms = None, non_bonded_thresh = 100.0, variant = "MMFF94"))]
+    fn _rdkit_mmff_terms(
+        &self,
+        coords: Vec<[f64; 3]>,
+        terms: Option<Vec<String>>,
+        non_bonded_thresh: f64,
+        variant: &str,
+    ) -> PyResult<(f64, Vec<f64>)> {
+        let mut mask = [true; 7];
+        if let Some(t) = terms {
+            for (k, name) in chematic_ff::rdkit_mmff::RDKIT_MMFF_TERMS.iter().enumerate() {
+                mask[k] = t.iter().any(|x| x == name);
+            }
+        }
+        let ff = rdkit_mmff_field(
+            &self.inner,
+            &coords,
+            mmff_variant(variant)?,
+            non_bonded_thresh,
+            true,
+            mask,
+        )?;
+        let pos = coords.as_flattened();
+        // Match RDKit's public call order used by the comparison surface:
+        // CalcEnergy() followed by CalcGrad(). Keeping the energy walk first
+        // also leaves the term and coordinate data warm for the gradient.
+        let energy = ff.energy(pos);
+        let mut grad = vec![0.0; pos.len()];
+        ff.gradient(pos, &mut grad);
+        Ok((energy, grad))
+    }
+
+    /// Per-atom MMFF94 force field type names.
+    ///
+    /// Returns one string per heavy atom describing the MMFF94 atom type
+    /// (e.g. ``"C_sp3"``, ``"C=O"``, ``"N_amide"``).
+    /// Returns an empty list if MMFF94 typing is not supported for this molecule.
+    ///
+    /// Equivalent to inspecting RDKit's ``AllChem.MMFFGetMoleculeProperties(mol).GetMMFFAtomType(i)``.
+    ///
+    ///     types = mol.mmff94_atom_types()
+    fn mmff94_atom_types(&self) -> Vec<String> {
+        chematic_ff::assign_mmff94_types(&self.inner)
+            .map(|types| types.iter().map(|t| format!("{t}")).collect())
+            .unwrap_or_default()
+    }
+
+    /// IUPAC systematic name with CIP stereochemistry prefix.
+    ///
+    /// Like :attr:`iupac_name` but prepends ``(R)-``/``(S)-``/``(E)-``/``(Z)-``
+    /// (or multi-centre descriptors like ``(1R,2S)-``) when stereocentres or
+    /// stereogenic double bonds are present.
+    /// Returns an empty string for structures outside the IUPAC naming scope.
+    ///
+    ///     name = mol.iupac_name_stereo()   # "(R)-butan-2-ol"
+    fn iupac_name_stereo(&self) -> String {
+        chematic_chem::iupac_name_stereo(&self.inner).unwrap_or_default()
+    }
+
+    /// Number of RECAP-breakable bonds (C–N, C–O, C–S single bonds).
+    ///
+    /// RECAP (Retrosynthetic Combinatorial Analysis Procedure) breaks bonds
+    /// representing common synthetic transformations. Useful for SAR analysis.
+    #[getter]
+    fn recap_breakable_bond_count(&self) -> usize {
+        chematic_chem::recap_breakable_bond_count(&self.inner)
+    }
+}

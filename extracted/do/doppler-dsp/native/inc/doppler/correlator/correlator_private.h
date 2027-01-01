@@ -42,6 +42,35 @@ dp_det_ring_create (size_t cap_min)
   return ring;
 }
 
+/**
+ * @brief A value dp_correlator_sidelobe_ratio() of the same two hits never
+ *        exceeds, for the cost of a table read.
+ *
+ * The ratio builds a row of transforms for a hit it has not read against
+ * before, and a pick mostly needs only to know that a sidelobe is too small,
+ * or the peak too strong, for it to matter. The first call builds the table,
+ * lag_bins columns of 65 floats and two a tile; make it where a stall does no
+ * harm.
+ *
+ * It is a bound by derivation (correlator_core.c), so it holds at every
+ * Doppler and wherever the emitter's code wraps inside the epoch. The wrap
+ * matters: off a whole epoch rate the mix does not close over a period, and
+ * the part of the code past the wrap turns by the rest. dp_correlator_dsl_db()
+ * reads one wrap, at the period's start, so it is no such bound: on Gold-1023
+ * the largest sidelobe is 0.120 of the peak there and 0.135 over every wrap,
+ * 0.477 of an epoch rate off the tile. The ratio places the wrap where the
+ * hit's lag has it.
+ *
+ * @param st   A search flavor (non-NULL).
+ * @param from The hit whose emitter's sidelobes are bounded.
+ * @param to   The hit whose cell they are bounded at.
+ * @return The ceiling, from 0 to 1; 1 where the engine has none (a code too
+ *         short, or a replica whose samples differ in magnitude).
+ */
+double dp__search_sidelobe_ceiling (dp_correlator_state_t     *st,
+                                    const dp_correlator_hit_t *from,
+                                    const dp_correlator_hit_t *to);
+
 static int
 dp_det_cmp_f32_asc (const void *a, const void *b)
 {
@@ -524,6 +553,32 @@ size_t dp__search_push (dp_correlator_state_t *st, const float _Complex *x,
  */
 void dp__search_plan_threads (dp_correlator_state_t *st, int n);
 /**
+ * @brief dp_correlator_create_continuous() saying why it refuses, for an
+ *        object that passes the reason on. Every argument but the last is
+ *        that function's.
+ * @param code Its code chips, 0 or 1.
+ * @param code_len Its chips in @p code.
+ * @param sample_rate Its input sample rate, Hz.
+ * @param chip_rate Its chip rate, Hz.
+ * @param symbol_rate Its symbol rate, Hz.
+ * @param cn0_dbhz Its design C/N0, dB-Hz.
+ * @param doppler_uncertainty Its Doppler search half-width, Hz.
+ * @param pfa Its false-alarm probability.
+ * @param pd Its detection probability.
+ * @param noise_mode Its noise reference.
+ * @param code_only_epochs Its unmodulated code periods.
+ * @param doppler_rate Its Doppler rate, Hz/s.
+ * @param why On refusal, a sentence that opens with "Correlator: " and names
+ *        the argument, good until this thread's next refusal; untouched
+ *        otherwise, and when memory runs out. May be NULL.
+ * @return The search, or NULL when refused or out of memory.
+ */
+dp_correlator_state_t *dp__search_create_continuous (
+    const uint8_t *code, size_t code_len, double sample_rate, double chip_rate,
+    double symbol_rate, double cn0_dbhz, double doppler_uncertainty,
+    double pfa, double pd, int noise_mode, size_t code_only_epochs,
+    double doppler_rate, const char **why);
+/**
  * @brief Use a new search's memory once, so that its first dwell costs what
  *        the later ones do.
  *
@@ -536,6 +591,39 @@ void dp__search_plan_threads (dp_correlator_state_t *st, int n);
  *           telemetry or surface sink attached.
  */
 void dp__search_warm (dp_correlator_state_t *st);
+/**
+ * @brief Would a push of @p n more samples end a dwell?
+ *
+ * For a caller that plans its work: the dwell's end is where a search does
+ * most of it at once. A push with room for every hit ends a dwell exactly
+ * when this says so.
+ *
+ * @param st A search flavor (non-NULL).
+ * @param n  Samples the push would be given.
+ * @return 1 or 0.
+ */
+int dp__search_dwell_ends_in (const dp_correlator_state_t *st, size_t n);
+/**
+ * @brief Take a search's workers away, so that it runs on the calling thread.
+ *
+ * For a search that is itself a task of a caller's worker pool: it must wake
+ * no workers of its own. The count asked for (dp_correlator_set_threads())
+ * stands, and the state blob with it. Every stage gives the same bytes on any
+ * count, so taking them between two pushes changes no result.
+ *
+ * @param st   A search flavor (non-NULL).
+ * @param[out] planned The planned count, for dp__search_give_workers().
+ * @return Its workers, or NULL when it has none yet.
+ */
+dp_pool_t *dp__search_take_workers (dp_correlator_state_t *st, int *planned);
+/**
+ * @brief Give back what dp__search_take_workers() took.
+ * @param st      The same search.
+ * @param workers What the call returned.
+ * @param planned What it wrote.
+ */
+void dp__search_give_workers (dp_correlator_state_t *st, dp_pool_t *workers,
+                              int planned);
 /**
  * @brief dp_correlator_reset() on a search flavor.
  * @param st A search flavor (non-NULL).

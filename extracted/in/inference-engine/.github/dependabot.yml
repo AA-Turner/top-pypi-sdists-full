@@ -1,0 +1,80 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "42 13 * * *"
+      timezone: Etc/UTC
+    # Our own crates do not wait the three days that others do. They come out so often that
+    # Dependabot otherwise never sees a version that is new enough.
+    cooldown:
+      default-days: 3
+      exclude:
+        - datalog-structural-model
+        - iri-rfc3987
+        - owl2-conformance
+        - rdf-line-codec
+        - rdf-reasoning
+        - rdf-structural-model
+        - rdf-turtle-codec
+        - rdfs-conformance
+        - rhusky
+        - shacl-conformance
+        - shacl-structural-model
+        - sort-governor
+        - sparql-conformance
+        - xsd-datatypes
+    commit-message:
+      prefix: build(deps)
+    groups:
+      own-crates:
+        applies-to: version-updates
+        patterns:
+          - datalog-structural-model
+          - iri-rfc3987
+          - owl2-conformance
+          - rdf-line-codec
+          - rdf-reasoning
+          - rdf-structural-model
+          - rdf-turtle-codec
+          - rdfs-conformance
+          - rhusky
+          - shacl-conformance
+          - shacl-structural-model
+          - sort-governor
+          - sparql-conformance
+          - xsd-datatypes
+      rust-updates:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "42 13 * * *"
+      timezone: Etc/UTC
+    commit-message:
+      prefix: build(deps)
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "42 13 * * *"
+      timezone: Etc/UTC
+    commit-message:
+      prefix: build(deps)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "42 13 * * *"
+      timezone: Etc/UTC
+    commit-message:
+      prefix: ci(deps)
+    groups:
+      shared-policy:
+        applies-to: version-updates
+        patterns: ["legra-ai/github-actions*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]

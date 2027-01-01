@@ -34,10 +34,14 @@ class SqliteTokenRepository:
         with self.db.connect() as conn:
             conn.execute("UPDATE device_tokens SET last_used_at = ? WHERE id = ?", (at.isoformat(), token_id))
 
-    def remove(self, name: str) -> bool:
+    def remove(self, name: str) -> DeviceToken | None:
         with self.db.connect() as conn:
-            if not conn.execute("DELETE FROM device_tokens WHERE name = ?", (name,)).rowcount:
-                return False  # none in the table (the command's, the shared one): its codes stay
-            # The one place every way to revoke ends, so the codes go in the same transaction as the token.
+            row = conn.execute("SELECT * FROM device_tokens WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                return None  # none in the table (the command's, the shared one): its codes stay
+            conn.execute("DELETE FROM device_tokens WHERE id = ?", (row["id"],))
+            # The one place every way to revoke ends, so its codes and its push subscriptions go in the same
+            # transaction as the token: a stop in between leaves all of them, or none.
             conn.execute("DELETE FROM pair_codes WHERE created_by = ? AND used_at IS NULL", (name,))
-            return True
+            conn.execute("DELETE FROM push_subscriptions WHERE device = ?", (name,))
+            return _row(row)

@@ -1,0 +1,3275 @@
+openapi: 3.0.0
+info:
+  contact: {}
+  description: API for manipulating filesystem, processes and network.
+  title: Sandbox API
+  version: 0.0.1
+paths:
+  /archive/export:
+    post:
+      description: >-
+        Archives everything the sandbox changed on top of its base image and streams it, uncompressed, to a presigned S3 PUT URL. The memory of the sandbox is not archived.
+
+        The sandbox is quiesced first: the process list is saved (unless saveProcesses is false), every process is stopped, and the API then refuses the calls that would write to the filesystem. The freeze is not lifted afterwards, since an exported sandbox is meant to be restored elsewhere; call POST /archive/resume to lift it.
+
+        A sandbox still frozen by an earlier export is exported as it is, with the process list that export saved.
+
+        Use dryRun to get the archive's content and exact size without stopping anything and without uploading.
+
+        Set async to start the export and answer immediately, which is what archiving a large filesystem needs: the export then reports itself through GET /archive/status.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportOptions"
+        description: Export options
+        required: true
+      responses:
+        "200":
+          description: Export result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportResult"
+        "202":
+          description: The export was started and runs in the background
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportProgress"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: An export is already in progress, or the sandbox is frozen for a restore
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Export failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Export the filesystem changes to a presigned URL
+      tags:
+        - archive
+  /archive/resume:
+    post:
+      description: "Makes the API serve every route again after an export. The processes stopped for the export are not relaunched: this exists so a failed or aborted export does not leave the sandbox unusable."
+      responses:
+        "200":
+          description: Archive status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuiesceStatus"
+        "409":
+          description: An export or a restore is in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: The root filesystem could not be made writable again
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Lift the archive freeze
+      tags:
+        - archive
+  /archive/status:
+    get:
+      description: Reports whether the sandbox is frozen for an archive export, and which processes were stopped for it.
+      responses:
+        "200":
+          description: Archive status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuiesceStatus"
+      summary: Get the archive status
+      tags:
+        - archive
+  "/codegen/fastapply/{path}":
+    put:
+      description: >-
+        Uses the configured LLM provider (Relace or Morph) to apply a code edit to the original content.
+
+
+        To use this endpoint as an agent tool, follow these guidelines:
+
+
+        Use this tool to make an edit to an existing file. This will be read by a less intelligent model, which will quickly apply the edit. You should make it clear what the edit is, while also minimizing the unchanged code you write.
+
+
+        When writing the edit, you should specify each edit in sequence, with the special comment "// ... existing code ..." to represent unchanged code in between edited lines.
+
+
+        Example format:
+
+        // ... existing code ...
+
+        FIRST_EDIT
+
+        // ... existing code ...
+
+        SECOND_EDIT
+
+        // ... existing code ...
+
+        THIRD_EDIT
+
+        // ... existing code ...
+
+
+        You should still bias towards repeating as few lines of the original file as possible to convey the change. But, each edit should contain minimally sufficient context of unchanged lines around the code you're editing to resolve ambiguity.
+
+
+        DO NOT omit spans of pre-existing code (or comments) without using the "// ... existing code ..." comment to indicate its absence. If you omit the existing code comment, the model may inadvertently delete these lines.
+
+
+        If you plan on deleting a section, you must provide context before and after to delete it. If the initial code is "Block 1\nBlock 2\nBlock 3", and you want to remove Block 2, you would output "// ... existing code ...\nBlock 1\nBlock 3\n// ... existing code ...".
+
+
+        Make sure it is clear what the edit should be, and where it should be applied. Make edits to a file in a single edit_file call instead of multiple edit_file calls to the same file. The apply model can handle many distinct edits at once.
+      parameters:
+        - description: Path to the file to edit (relative to workspace)
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyEditRequest"
+        description: Code edit request
+        required: true
+      responses:
+        "200":
+          description: Code edit applied successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplyEditResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity - failed to process the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Service unavailable - no provider configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Apply code edit
+      tags:
+        - fastapply
+  "/codegen/reranking/{path}":
+    get:
+      deprecated: true
+      description: "Deprecated: Relace and Morph discontinued their reranking APIs, so this endpoint no longer returns results (503 when a codegen provider is configured)."
+      parameters:
+        - description: Path to search in (relative to workspace)
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Natural language query to search for
+          in: query
+          name: query
+          required: true
+          schema:
+            type: string
+        - description: "Minimum relevance score (default: 0.5)"
+          in: query
+          name: scoreThreshold
+          schema:
+            type: number
+        - description: "Maximum tokens to return (default: 30000)"
+          in: query
+          name: tokenLimit
+          schema:
+            type: integer
+        - description: Regex pattern to filter files (e.g., .*\\.ts$ for TypeScript files)
+          in: query
+          name: filePattern
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Relevant files found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RerankingResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity - failed to process the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Service unavailable - code reranking is no longer offered by any provider
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Code reranking/semantic search
+      tags:
+        - codegen
+  /drives/mount:
+    get:
+      description: Returns a list of all currently mounted drives managed by blfs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DriveListResponse"
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+        - BearerAuth: []
+      summary: List currently mounted drives
+      tags:
+        - drive
+    post:
+      description: Mounts an agent drive using the blfs binary to a local path, optionally mounting a subpath within the drive. Supports optional UID/GID mapping to remap file ownership between the local sandbox and the filer (always mapped to filer UID/GID 0). Mapping values can be set per-request via uidMap/gidMap fields, or globally via BLFS_UID_MAP/BLFS_GID_MAP environment variables (request values take precedence).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DriveMountRequest"
+        description: Drive attachment parameters
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DriveMountResponse"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "507":
+          description: Insufficient Storage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+        - BearerAuth: []
+      summary: Attach a drive to a local path
+      tags:
+        - drive
+  "/drives/mount/{mountPath}":
+    delete:
+      description: Unmounts a previously mounted drive from the specified local path
+      parameters:
+        - description: Mount path to detach (must start with /, e.g. /mnt/test)
+          in: path
+          name: mountPath
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DriveUnmountResponse"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+        - BearerAuth: []
+      summary: Detach a drive from a local path
+      tags:
+        - drive
+  /environment/reload:
+    post:
+      description: Re-reads /bl/metadata and applies its environment to the sandbox-api process, so this process and every process started afterwards see the current values. Called by the guest init after an environment update; safe to call manually.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/handler.ReloadResponse"
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Reload environment from guest metadata
+      tags:
+        - system
+  "/filesystem-content-search/{path}":
+    get:
+      description: Searches for text content inside files. Returns each matching line, with the lines around it when contextLines is set.
+      parameters:
+        - description: Directory path to search in
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Text to search for
+          in: query
+          name: query
+          required: true
+          schema:
+            type: string
+        - description: "Case sensitive search (default: false)"
+          in: query
+          name: caseSensitive
+          schema:
+            type: boolean
+        - description: "Maximum number of results to return (default: 100)"
+          in: query
+          name: maxResults
+          schema:
+            type: integer
+        - description: File pattern to include (e.g., *.go)
+          in: query
+          name: filePattern
+          schema:
+            type: string
+        - description: "Comma-separated directory names to skip (default: node_modules,vendor,.git,dist,build,target,__pycache__,.venv,.next,coverage)"
+          in: query
+          name: excludeDirs
+          schema:
+            type: string
+        - description: "Lines to include before and after each match in its context field (default: 0, max: 20; invalid values count as 0)"
+          in: query
+          name: contextLines
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Content search results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContentSearchResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Search for text content in files
+      tags:
+        - filesystem
+  /filesystem-copy:
+    post:
+      description: >-
+        Recursively copy a file or directory in one request, placed like `cp -r`: when destination is an existing directory (or a symlink to one), the copy goes inside it, named after source; otherwise destination is the copy's path. Relative paths use the filesystem working directory. Source symlinks are copied as symlinks; special files are refused. By default existing files are overwritten and existing directories merged.
+
+
+        With noOverwrite=true, every entry is created exclusively (O_EXCL, mkdir, symlink), with no check-then-write race: an existing final target, including an empty directory or a dangling symlink, returns 409 with code FILE_ALREADY_EXISTS and is left unchanged. A copy is not a transaction: on a later failure, entries it already created remain.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CopyRequest"
+        description: Source, destination, and optional noOverwrite flag
+        required: true
+      responses:
+        "200":
+          description: Files copied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CopyResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Destination exists (FILE_ALREADY_EXISTS)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Copy failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Copy a file or directory
+      tags:
+        - filesystem
+  "/filesystem-find/{path}":
+    get:
+      description: Finds files and directories using the find command.
+      parameters:
+        - description: Path to search in (e.g., /home/user/projects)
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Type of search (file or directory)
+          in: query
+          name: type
+          schema:
+            type: string
+        - description: Comma-separated file patterns to include (e.g., *.go,*.js)
+          in: query
+          name: patterns
+          schema:
+            type: string
+        - description: "Maximum number of results to return (default: 20). If set to 0, all results will be returned."
+          in: query
+          name: maxResults
+          schema:
+            type: integer
+        - description: "Comma-separated directory names to skip (default: node_modules,vendor,.git,dist,build,target,__pycache__,.venv,.next,coverage). Use empty string to skip no directories."
+          in: query
+          name: excludeDirs
+          schema:
+            type: string
+        - description: "Exclude hidden files and directories (default: true)"
+          in: query
+          name: excludeHidden
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Find results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Find files and directories
+      tags:
+        - filesystem
+  /filesystem-multipart:
+    get:
+      description: List all active multipart uploads
+      responses:
+        "200":
+          description: List of active uploads
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MultipartListUploadsResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: List multipart uploads
+      tags:
+        - filesystem
+  "/filesystem-multipart/{uploadId}/abort":
+    delete:
+      description: Abort a multipart upload and clean up all parts
+      parameters:
+        - description: Upload ID
+          in: path
+          name: uploadId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Upload aborted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Upload not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Abort multipart upload
+      tags:
+        - filesystem
+  "/filesystem-multipart/{uploadId}/complete":
+    post:
+      description: Complete a multipart upload by assembling all parts
+      parameters:
+        - description: Upload ID
+          in: path
+          name: uploadId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MultipartCompleteRequest"
+        description: List of parts
+        required: true
+      responses:
+        "200":
+          description: Upload completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Upload not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Complete multipart upload
+      tags:
+        - filesystem
+  "/filesystem-multipart/{uploadId}/part":
+    put:
+      description: Upload a single part of a multipart upload. Re-uploading a part number replaces that part. Wait for the previous request for that part to finish before retrying.
+      parameters:
+        - description: Upload ID
+          in: path
+          name: uploadId
+          required: true
+          schema:
+            type: string
+        - description: Part number (1-10000)
+          in: query
+          name: partNumber
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  description: Part data
+                  type: string
+                  format: binary
+              required:
+                - file
+        required: true
+      responses:
+        "200":
+          description: Part uploaded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MultipartUploadPartResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Upload not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Upload part
+      tags:
+        - filesystem
+  "/filesystem-multipart/{uploadId}/parts":
+    get:
+      description: List all uploaded parts for a multipart upload
+      parameters:
+        - description: Upload ID
+          in: path
+          name: uploadId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of parts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MultipartListPartsResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Upload not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: List parts
+      tags:
+        - filesystem
+  "/filesystem-multipart/initiate/{path}":
+    post:
+      description: Initiate a multipart upload session for a file
+      parameters:
+        - description: File path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MultipartInitiateRequest"
+        description: Optional permissions
+      responses:
+        "200":
+          description: Upload session created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MultipartInitiateResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Initiate multipart upload
+      tags:
+        - filesystem
+  "/filesystem-search/{path}":
+    get:
+      description: >-
+        Ranks the files and directories under a path by how well their relative path fuzzy-matches `query` (fzf algorithm: the query's characters must appear in order, not necessarily next to each other), best match first.
+
+        Fuzzy search is for "jump to file" lookups from a partial name. The `patterns` parameter is currently ignored by this endpoint; use find for exact glob filtering.
+      parameters:
+        - description: Path to search in (e.g., /home/user/projects)
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Fuzzy pattern matched against each relative path (e.g., mngo for src/main.go). When omitted, the search path itself is used as the pattern.
+          in: query
+          name: query
+          schema:
+            type: string
+        - description: "Maximum number of results to return (default: 20)"
+          in: query
+          name: maxResults
+          schema:
+            type: integer
+        - description: Accepted for compatibility but currently ignored; use filesystem-find for glob filtering
+          in: query
+          name: patterns
+          schema:
+            type: string
+        - description: "Comma-separated directory names to skip (default: node_modules,vendor,.git,dist,build,target,__pycache__,.venv,.next,coverage). Use empty string to skip no directories."
+          in: query
+          name: excludeDirs
+          schema:
+            type: string
+        - description: "Exclude hidden files and directories (default: true)"
+          in: query
+          name: excludeHidden
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Fuzzy search results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FuzzySearchResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Fuzzy search for files and directories
+      tags:
+        - filesystem
+  "/filesystem/{path}":
+    delete:
+      description: Delete a file or directory
+      parameters:
+        - description: File or directory path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Delete directory recursively
+          in: query
+          name: recursive
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Success message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: File or directory not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Delete file or directory
+      tags:
+        - filesystem
+    get:
+      description: Get content of a file or listing of a directory. Use Accept header to control response format for files.
+      parameters:
+        - description: "File or directory path. Relative paths are resolved against the filesystem working directory. For example, with a working directory of /app, GET /filesystem/workspace resolves to /app/workspace. To access the absolute path /workspace over HTTP, encode its leading slash as %2F: GET /filesystem/%2Fworkspace. The double-slash form GET /filesystem//workspace also addresses /workspace."
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Force download mode for files
+          in: query
+          name: download
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Directory listing
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Directory'
+                  - $ref: '#/components/schemas/FileWithContent'
+                  - type: string
+                    format: binary
+            application/octet-stream:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Directory'
+                  - $ref: '#/components/schemas/FileWithContent'
+                  - type: string
+                    format: binary
+        "404":
+          description: File or directory not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+            application/octet-stream:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+            application/octet-stream:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+            application/octet-stream:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Get file or directory information
+      tags:
+        - filesystem
+    head:
+      description: Returns the metadata of a file or directory as headers, with no body. This checks stat availability, not permission to read file contents or list a directory. When the path does not exist or its metadata cannot be accessed, the response is an empty 200 without the X-File-Type header.
+      parameters:
+        - description: File or directory path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Path metadata (X-File-Type is set only when stat succeeds)
+          headers:
+            Content-Length:
+              description: File size in bytes (files only)
+              schema:
+                type: integer
+            Last-Modified:
+              description: Modification time (HTTP date)
+              schema:
+                type: string
+            X-File-Mode:
+              description: Permission bits including sticky, setgid and setuid in octal (e.g., 644 or 1777)
+              schema:
+                type: string
+            X-File-Type:
+              description: file or directory
+              schema:
+                type: string
+      summary: Stat a file or directory
+      tags:
+        - filesystem
+    put:
+      description: >-
+        Create or update a file or directory.
+
+
+        Idempotent: an existing file is overwritten (truncated, not appended to) and an existing directory is kept, so retrying the same request is safe.
+
+
+        Send either a JSON body (FileRequest) or `multipart/form-data` for binary files. Multipart fields, in any order: `file` (required, the file content), `permissions` (optional octal mode such as `0755`, applied when the file is created, default `0644`; an existing file keeps its mode), `path` (optional, ignored: the target is always the URL path).
+      parameters:
+        - description: File or directory path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileRequest"
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File content
+                permissions:
+                  type: string
+                  example: "0755"
+                  description: Octal mode applied when the file is created (default 0644); an existing file keeps its mode
+                path:
+                  type: string
+                  description: 'Ignored: the target is always the URL path'
+        description: File or directory details
+        required: true
+      responses:
+        "200":
+          description: Success message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Create or update a file or directory
+      tags:
+        - filesystem
+  "/filesystem/tree/{path}":
+    delete:
+      description: Delete a directory tree recursively
+      parameters:
+        - description: Root directory path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Delete directory recursively
+          in: query
+          name: recursive
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Directory deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Delete directory tree
+      tags:
+        - filesystem
+    get:
+      description: >-
+        List a directory. Without query parameters, `files` and `subdirectories` hold its direct children.
+
+
+        With `recursive=true`, they hold every file and directory below the path (flat, with full paths). With `content=true`, each regular file (or symlink to one) also carries its `content` as UTF-8 text, like a JSON file read; other entries have no `content`. `patterns`, `excludeDirs` and `excludeHidden` select entries the same way as find, but nothing is excluded by default.
+
+
+        The response is all or nothing: when more than `maxFiles` files match, or `content=true` and they hold more than `maxBytes` bytes, the request fails with 422 before any content is read.
+      parameters:
+        - description: Root directory path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: "List every file and directory below the path, not only its direct children (default: false)"
+          in: query
+          name: recursive
+          schema:
+            type: boolean
+        - description: "Include the content of each regular file, as UTF-8 text (default: false)"
+          in: query
+          name: content
+          schema:
+            type: boolean
+        - description: Comma-separated glob patterns matched against file names (e.g., *.json,*.md). Directories are not filtered.
+          in: query
+          name: patterns
+          schema:
+            type: string
+        - description: "Comma-separated directory names to skip with everything below them (default: none)"
+          in: query
+          name: excludeDirs
+          schema:
+            type: string
+        - description: "Skip files and directories whose name starts with a dot (default: false)"
+          in: query
+          name: excludeHidden
+          schema:
+            type: boolean
+        - description: "Fail with 422 when more files match (default: 10000 with recursive or content, otherwise unlimited; at most 100000)"
+          in: query
+          name: maxFiles
+          schema:
+            type: integer
+        - description: "With content=true, fail with 422 when the matching files hold more bytes (default: 33554432, 32 MiB; at most 268435456, 256 MiB)"
+          in: query
+          name: maxBytes
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Directory tree
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Directory"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity, including a maxFiles or maxBytes limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Get directory tree
+      tags:
+        - filesystem
+    put:
+      description: "Create or update multiple files within a directory tree structure. Idempotent: existing files are overwritten, so retrying the same request is safe."
+      parameters:
+        - description: Root directory path
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TreeRequest"
+        description: Map of file paths to content
+        required: true
+      responses:
+        "200":
+          description: Updated directory tree
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Directory"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Create or update directory tree
+      tags:
+        - filesystem
+  /health:
+    get:
+      description: >-
+        Returns health status and system information including upgrade count and binary details
+
+        Also includes last upgrade attempt status with detailed error information if available
+      responses:
+        "200":
+          description: Health status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+      summary: Health check
+      tags:
+        - system
+  "/network/process/{pid}/monitor":
+    delete:
+      description: Stop monitoring for new ports opened by a process
+      parameters:
+        - description: Process ID
+          in: path
+          name: pid
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Object containing PID and success message
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+        "400":
+          description: Invalid process ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Stop monitoring ports for a process
+      tags:
+        - network
+    post:
+      description: Start monitoring for new ports opened by a process
+      parameters:
+        - description: Process ID
+          in: path
+          name: pid
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PortMonitorRequest"
+        description: Port monitor configuration
+        required: true
+      responses:
+        "200":
+          description: Object containing PID and success message
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Start monitoring ports for a process
+      tags:
+        - network
+  "/network/process/{pid}/ports":
+    get:
+      description: Get a list of all open ports for a process
+      parameters:
+        - description: Process ID
+          in: path
+          name: pid
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Object containing PID and array of network.PortInfo
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+        "400":
+          description: Invalid process ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Get open ports for a process
+      tags:
+        - network
+  /network/tunnel:
+    delete:
+      description: "Stop the network tunnel and restore the original network configuration. WARNING: After disconnecting, the sandbox will lose all outbound internet connectivity (no egress). Inbound connections to the sandbox will still work. Use PUT /network/tunnel/config to re-establish the tunnel."
+      responses:
+        "200":
+          description: Tunnel disconnected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: No tunnel is running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Failed to stop tunnel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Disconnect tunnel
+      tags:
+        - network
+  /network/tunnel/config:
+    put:
+      description: Apply a new tunnel configuration on the fly. The existing tunnel is torn down and a new one is established. This endpoint is write-only; there is no corresponding GET to read the config back.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TunnelConfigRequest"
+        description: Base64-encoded tunnel configuration
+        required: true
+      responses:
+        "200":
+          description: Configuration applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Invalid tunnel configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Failed to apply configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Update tunnel configuration
+      tags:
+        - network
+  /process:
+    get:
+      description: Get a list of all running and completed processes
+      responses:
+        "200":
+          description: Process list
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ProcessResponse"
+                type: array
+      summary: List all processes
+      tags:
+        - process
+    post:
+      description: >-
+        Execute a command and return process information.
+
+
+        Streaming: with `Accept: application/x-ndjson` (or `Accept: text/event-stream`, kept for compatibility) the response is NDJSON (`Content-Type: application/x-ndjson`), not SSE: one JSON object per line, `{"type": "...", "data": "..."}`.
+
+        `type` is `stdout` or `stderr` (`data` is a raw output chunk, sent as soon as the process writes it, newlines included; if the process finished before any chunk was streamed, its output is sent instead as one event per line, without the newline), `keepalive` (every 5 seconds, no data), `error` (`data` is the message, ends the stream) or `result` (last event, `data` is the ProcessResponse as a JSON string).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProcessRequest"
+        description: Process execution request
+        required: true
+      responses:
+        "200":
+          description: Process information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessResponse"
+            application/x-ndjson:
+              schema:
+                type: string
+                description: Newline-delimited JSON event objects. Each record has type (stdout, stderr, result, error, or keepalive) and optional string data. Result data is a JSON-encoded ProcessResponse; output data preserves raw chunks.
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+            application/x-ndjson:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+            application/x-ndjson:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+            application/x-ndjson:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Execute a command
+      tags:
+        - process
+  "/process/{identifier}":
+    delete:
+      description: Request graceful termination. Poll GET /process/{identifier} until terminal status confirms the managed process has exited.
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Process stop requested
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Stop a process
+      tags:
+        - process
+    get:
+      description: Get information about a process by its PID or name
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Process information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessResponse"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Get process by identifier
+      tags:
+        - process
+  "/process/{identifier}/kill":
+    delete:
+      description: Request forceful termination. Poll GET /process/{identifier} until terminal status confirms the managed process has exited.
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Process kill requested
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Kill a process
+      tags:
+        - process
+  "/process/{identifier}/logs":
+    get:
+      description: Get the stdout and stderr output of a process
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Process logs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessLogs"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Unprocessable entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Get process logs
+      tags:
+        - process
+  "/process/{identifier}/logs/raw":
+    get:
+      description: >-
+        Returns the raw bytes of one output stream of a process, read from its log file, with no size cap other than what the sandbox retains. GET /process/{identifier} and /wait inline only the last 64 KB of each stream and GET /process/{identifier}/logs the last 4 MB; this endpoint returns everything retained, or the range asked for.
+
+        Offsets are absolute: offset N is the Nth byte the stream ever produced. Read a long output in pieces, or follow a running process, by asking for the next range at X-Log-Offset plus the length of the body. Once X-Process-Status is no longer `running` and the offset reaches X-Log-Size, the output is complete.
+
+        The sandbox keeps the last 32 MB of each stream at most, and less when many processes share the guest's memory: output before X-Log-Retained-Offset is gone. A request for an offset before it starts at X-Log-Retained-Offset instead and sets X-Log-Truncated.
+
+        A process started with restartOnFailure has a supervisor notice line written to stdout before each automatic restart, as in GET /process/{identifier}/logs, and the raw stdout carries it at the same offsets. The NDJSON stream reports the same notice as a `restart` record, apart from the output.
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+        - description: "Output stream: stdout (default) or stderr"
+          in: query
+          name: stream
+          schema:
+            type: string
+            enum:
+              - stdout
+              - stderr
+        - description: Absolute offset of the first byte to return. Defaults to the first retained byte.
+          in: query
+          name: offset
+          schema:
+            type: integer
+        - description: "Most bytes to return. Absent or 0: everything up to the current end of the output."
+          in: query
+          name: limit
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: "Raw output bytes. Headers: X-Log-Offset (offset of the first byte returned), X-Log-Size (bytes the stream has produced), X-Log-Retained-Offset (first byte still held), X-Log-Truncated (true when the requested offset was no longer held), X-Process-Status (status when the range was read)"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid stream, offset or limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Process or its output not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "416":
+          description: Offset past the end of the output; X-Log-Size holds its size
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      summary: Read a range of process output
+      tags:
+        - process
+  "/process/{identifier}/logs/stream":
+    get:
+      description: >-
+        Streams the stdout and stderr output of a process in real time: the output so far, then live output as the process writes it. Closes when the process exits or the client disconnects.
+
+        By default, output is plain text with `stdout:` or `stderr:` prefixes at the start of each source stream's lines. Partial lines (e.g. prompts) are sent without waiting for a newline; their continuations have no new prefix. The other stream is not held back while a line is incomplete, and chronological order across stdout and stderr is not guaranteed.
+
+        This format does not provide unambiguous framing: output from the other stream, or a `[keepalive]` marker sent every 30 seconds, can appear inside an unfinished line. A later continuation can therefore lack a prefix identifying its source. Do not rely on this text stream to reconstruct stdout and stderr separately; request NDJSON for source-preserving streaming, or use GET /process/{identifier}/logs for separate output snapshots.
+
+        With `Accept: application/x-ndjson`, each line is a JSON object with `type` (`stdout`, `stderr`, `keepalive`, `restart`, `truncated`, or `error`) and optional `data`. Output records retain source identity and original bytes, including partial lines and newlines, for both retained history and live output. For `encoding: "base64"`, decode `data` before concatenating bytes per source; this occurs for binary data or a UTF-8 character split across chunks. Chunk boundaries are arbitrary and ordering is collection order, not a strict chronology across streams.
+
+        `keepalive` has no output data. A quiet active stream sends an initial keepalive after attachment so clients can receive the response before sending stdin; subsequent keepalives are sent every 30 seconds. `restart` carries a supervisor restart notice, not process output. `truncated` reports a retention or slow-reader gap and must not be appended to stdout/stderr. `error` reports a streaming failure. The connection ends after the final process exit, including automatic restarts; there is no `result` record. Older processes without structured history return HTTP 409 for NDJSON; their text stream remains available.
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+        - description: Explicit application/x-ndjson opts into structured records; absent or wildcard Accept retains text/plain. Supported explicit media types honor q weights, preferring NDJSON on a tie.
+          in: header
+          name: Accept
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Process output as prefixed text or NDJSON records
+          content:
+            text/plain:
+              schema:
+                type: string
+            application/x-ndjson:
+              schema:
+                type: string
+                description: Newline-delimited JSON records with type (stdout, stderr, keepalive, restart, truncated, error), optional data, and optional encoding=base64 for non-UTF-8 chunks. Decode each output record before concatenating bytes by source. No result record.
+        "400":
+          description: Invalid process identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Structured history unavailable for this older process
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      summary: Stream process logs in real time
+      tags:
+        - process
+  "/process/{identifier}/stdin":
+    delete:
+      description: Send EOF to the process by closing its stdin pipe. Idempotent. For stdio protocols such as MCP this is the clean shutdown path.
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Stdin closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Process has no stdin
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Close a process's stdin
+      tags:
+        - process
+    post:
+      description: 'Write the raw request body to the stdin of a process started with "stdin": true. Bytes are forwarded verbatim, so include the trailing newline your protocol expects. Sequential requests keep their order; each body is written atomically with respect to other writers. The pipe does not survive a sandbox-api restart: once it is gone this returns 409 and the process must be restarted.'
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+        description: Raw bytes to write
+        required: true
+      responses:
+        "200":
+          description: Bytes written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Process has no stdin, or stdin is closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Body over 8 MiB
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Write failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Process stopped reading its stdin
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Write to a process's stdin
+      tags:
+        - process
+  "/process/{identifier}/wait":
+    get:
+      description: "Hold the request until the process is over for good (no restart to come) or the timeout expires, then return the process like GET /process/{identifier}. A process still running after the timeout comes back with status running: call again. Replaces polling GET /process/{identifier}."
+      parameters:
+        - description: Process identifier (PID or name)
+          in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+        - description: Seconds to wait (default and max 119; larger values are capped)
+          in: query
+          name: timeout
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Process information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessResponse"
+        "400":
+          description: Invalid timeout
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Process not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Wait for a process to finish
+      tags:
+        - process
+  /resume:
+    post:
+      description: >-
+        Wakes a sandbox in standby: like any request, it resumes the sandbox before it is answered.
+
+        Answers right away when the sandbox is already running.
+      responses:
+        "200":
+          description: Sandbox is running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+      summary: Resume the sandbox
+      tags:
+        - system
+  /standby:
+    post:
+      description: >-
+        Asks the host to put the sandbox in standby right away instead of waiting for it to be idle.
+
+        Returns 202 before the standby happens; the connection is closed and the sandbox pauses shortly after.
+
+        Refused while a keepAlive process or an archive operation holds the sandbox awake, unless force is true.
+
+        A 202 means the request was accepted, not that the standby happened: the host ignores it, without an error, when the sandbox started less than about 10 seconds ago, within 5 seconds of the sandbox's previous accepted request, past 10 requests per second (bursts of 20) per team on the host, while another standby, stop or delete is in progress, or during the backoff after failed standbys (10 seconds, doubling up to 5 minutes).
+
+        An ignored sandbox still goes on standby once idle. Check that the sandbox status is STANDBY to confirm.
+      parameters:
+        - description: "Put the sandbox in standby even while keepAlive processes hold it awake: their holds are released for the standby and taken back once it resumes"
+          in: query
+          name: force
+          schema:
+            type: boolean
+      responses:
+        "202":
+          description: Standby requested
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "409":
+          description: The sandbox is held awake
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "501":
+          description: Standby is not supported in this environment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The keep-awake state could not be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Put the sandbox in standby
+      tags:
+        - system
+  /upgrade:
+    post:
+      description: >-
+        Triggers an upgrade of the sandbox-api process. Returns 200 immediately before upgrading.
+
+        The upgrade will: download the specified binary from GitHub releases, validate it, and restart.
+
+        All running processes will be preserved across the upgrade.
+
+        Available versions: "latest" (default, most recent release) or a release tag like "v0.2.70"
+
+        Binaries are downloaded from https://github.com/basetenlabs/sandbox/releases; requests with a baseUrl are rejected.
+
+        Releases that still accepted a baseUrl are refused, and the refusal is reported in the health endpoint's lastUpgrade.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpgradeRequest"
+        description: Upgrade options
+      responses:
+        "200":
+          description: Upgrade initiated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid version or baseUrl
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Upgrade the sandbox-api
+      tags:
+        - system
+  "/watch/filesystem/{path}":
+    get:
+      description: >-
+        Streams change events for a directory until the client disconnects.
+
+
+        The body is JSON lines (sent with `Content-Type: text/plain`): one event object per line, e.g. `{"op":"WRITE","name":"main.go","path":"/app/src","error":null}`. `op` is the fsnotify operation (CREATE, WRITE, REMOVE, RENAME or CHMOD, several can be joined with `|`), `name` the base name of the changed entry, `path` the directory containing it, and `error` is always null. A `[keepalive]` line (not JSON) is sent every 30 seconds. The response starts once the watch is registered, and the stream ends when the watched directory is removed or renamed, or when events were dropped because the kernel queue overflowed (reopen and resync).
+
+        Only the directory's direct entries are watched. To also watch every subdirectory, including ones created later, end the path with `/**`. The stream reports subsequent changes without an initial snapshot. When a new directory is detected, synthetic CREATE events are emitted for entries already present inside it to cover changes before its watch was registered.
+      parameters:
+        - description: Comma-separated substrings; events whose full path contains one are skipped, and matching directories are not watched at all
+          in: query
+          name: ignore
+          schema:
+            type: string
+        - description: Directory path to watch (append /** to watch subdirectories)
+          in: path
+          name: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: JSON lines stream of change events
+          content:
+            text/plain:
+              schema:
+                type: string
+        "400":
+          description: Invalid path
+          content:
+            text/plain:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            text/plain:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      summary: Stream file modification events in a directory
+      tags:
+        - filesystem
+servers:
+  - url: https://sbx-{sandbox_id}-{workspace_id}.{region}.b10.co
+    variables:
+      sandbox_id:
+        default: unknown
+      workspace_id:
+        default: unknown
+      region:
+        default: unknown
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ApplyEditRequest:
+      properties:
+        codeEdit:
+          example: |-
+            // Add world parameter
+            function hello(world) {
+              console.log('Hello', world);
+            }
+          type: string
+        model:
+          example: relace-apply-3
+          type: string
+      required:
+        - codeEdit
+      type: object
+    ApplyEditResponse:
+      properties:
+        message:
+          example: Code edit applied successfully
+          type: string
+        originalContent:
+          example: |-
+            function hello() {
+              console.log('Hello');
+            }
+          type: string
+        path:
+          example: src/main.js
+          type: string
+        provider:
+          example: Relace
+          type: string
+        success:
+          example: true
+          type: boolean
+        updatedContent:
+          example: |-
+            function hello(world) {
+              console.log('Hello', world);
+            }
+          type: string
+      type: object
+    ArchiveManifest:
+      properties:
+        added:
+          description: Added and Modified count the archive's payload members.
+          example: 11
+          type: integer
+        apiVersion:
+          description: APIVersion is the sandbox-api build that produced the archive.
+          example: v0.1.0
+          type: string
+        createdAt:
+          type: string
+        deleted:
+          description: >-
+            Deleted are paths the image has and the sandbox deleted. Tar cannot carry
+
+            a deletion, so import applies these from the manifest.
+          items:
+            type: string
+          type: array
+        excludes:
+          description: Excludes are the paths left out of the comparison.
+          items:
+            type: string
+          type: array
+        imageDevice:
+          description: >-
+            ImageDevice is the device the pristine image was read from, for the record:
+
+            it says where the sandbox that exported the archive found its image.
+          example: /dev/vda
+          type: string
+        modified:
+          example: 3
+          type: integer
+        payloadBytes:
+          description: PayloadBytes is the total content size of the payload members.
+          example: 3073449
+          type: integer
+        processes:
+          description: Processes tells whether ProcessesName is present.
+          example: true
+          type: boolean
+        root:
+          description: Root is the directory the paths are relative to.
+          example: /
+          type: string
+        version:
+          example: 1
+          type: integer
+      required:
+        - createdAt
+        - root
+        - version
+      type: object
+    ContentSearchMatch:
+      properties:
+        column:
+          example: 10
+          type: integer
+        context:
+          description: The matching line with up to contextLines lines before and after it, newline-separated; omitted when contextLines is 0
+          example: |-
+            previous line
+            current line
+            next line
+          type: string
+        line:
+          example: 42
+          type: integer
+        path:
+          example: src/main.go
+          type: string
+        text:
+          example: const searchText = 'example'
+          type: string
+      required:
+        - column
+        - line
+        - path
+        - text
+      type: object
+    ContentSearchResponse:
+      properties:
+        matches:
+          items:
+            $ref: "#/components/schemas/ContentSearchMatch"
+          type: array
+        query:
+          example: searchText
+          type: string
+        total:
+          example: 5
+          type: integer
+      required:
+        - matches
+        - query
+        - total
+      type: object
+    CopyRequest:
+      properties:
+        destination:
+          example: /app/destination
+          type: string
+        noOverwrite:
+          default: false
+          example: false
+          type: boolean
+        source:
+          example: /app/source
+          type: string
+      required:
+        - destination
+        - source
+      type: object
+    CopyResponse:
+      properties:
+        destination:
+          type: string
+        message:
+          type: string
+        source:
+          type: string
+      required:
+        - destination
+        - message
+        - source
+      type: object
+    Directory:
+      properties:
+        files:
+          items:
+            $ref: "#/components/schemas/File"
+          type: array
+        name:
+          type: string
+        path:
+          type: string
+        recursive:
+          description: >-
+            Recursive is true when files and subdirectories hold every level below
+
+            path (tree read with recursive=true). Older APIs ignore that parameter
+
+            and omit this field, so clients can tell a one-level listing apart.
+          type: boolean
+        subdirectories:
+          description: "@name Subdirectories"
+          items:
+            $ref: "#/components/schemas/Subdirectory"
+          type: array
+      required:
+        - files
+        - name
+        - path
+        - subdirectories
+      type: object
+    DriveListResponse:
+      properties:
+        mounts:
+          items:
+            $ref: "#/components/schemas/DriveMountInfo"
+          type: array
+      type: object
+    DriveMountInfo:
+      properties:
+        driveName:
+          type: string
+        drivePath:
+          type: string
+        gidMap:
+          description: The local GID used for this mount
+          type: string
+        mountPath:
+          type: string
+        readOnly:
+          type: boolean
+        uidMap:
+          description: The local UID used for this mount
+          type: string
+      type: object
+    DriveMountRequest:
+      properties:
+        driveName:
+          type: string
+        drivePath:
+          description: Optional, defaults to "/"
+          type: string
+        gidMap:
+          description: Optional, local GID to map (filer GID is always 0)
+          type: string
+        mountPath:
+          type: string
+        readOnly:
+          description: Optional, defaults to false
+          type: boolean
+        uidMap:
+          description: Optional, local UID to map (filer UID is always 0)
+          type: string
+      required:
+        - driveName
+        - mountPath
+      type: object
+    DriveMountResponse:
+      properties:
+        driveName:
+          type: string
+        drivePath:
+          type: string
+        gidMap:
+          description: The local GID used for this mount
+          type: string
+        message:
+          type: string
+        mountPath:
+          type: string
+        readOnly:
+          type: boolean
+        success:
+          type: boolean
+        uidMap:
+          description: The local UID used for this mount
+          type: string
+      type: object
+    DriveUnmountResponse:
+      properties:
+        message:
+          type: string
+        mountPath:
+          type: string
+        success:
+          type: boolean
+      type: object
+    ErrorResponse:
+      properties:
+        code:
+          example: FILE_ALREADY_EXISTS
+          type: string
+        error:
+          example: Error message
+          type: string
+      required:
+        - error
+      type: object
+    ExportOptions:
+      properties:
+        async:
+          description: >-
+            Async starts the export and answers immediately, leaving it to run: an
+
+            archive of a large filesystem takes longer than a request may be held
+
+            open. Its progress is reported by /archive/status.
+          example: false
+          type: boolean
+        dryRun:
+          description: |-
+            DryRun reports what would be archived, and its exact size, without
+            stopping anything and without uploading.
+          example: false
+          type: boolean
+        excludes:
+          description: Excludes are added to the paths excluded by default.
+          items:
+            type: string
+          type: array
+        headers:
+          additionalProperties:
+            type: string
+          description: >-
+            Headers are sent with the upload request as given. A presigned URL only
+
+            accepts the headers it was signed for, so these have to match what the
+
+            caller signed: sending one that was not signed, or signing one that is not
+
+            sent, is rejected as a signature mismatch. Typical use is a storage class,
+
+            x-amz-storage-class: GLACIER_IR.
+          type: object
+        imageDevice:
+          description: >-
+            ImageDevice is the device holding the pristine image. It is found on its
+
+            own, wherever the sandbox booted from attached it, and naming one here
+
+            only overrides that.
+          example: /dev/vda
+          type: string
+        imageMountPoint:
+          description: >-
+            ImageMountPoint is a directory where the pristine image is already mounted.
+
+            When set the image device is neither mounted nor unmounted.
+          example: /mnt/lower
+          type: string
+        multipart:
+          allOf:
+            - $ref: "#/components/schemas/MultipartUpload"
+          description: >-
+            Multipart uploads the archive part by part instead, which is how an
+
+            archive larger than the 5 GB a single PUT accepts is stored. It takes
+
+            precedence over URL.
+        saveProcesses:
+          description: |-
+            SaveProcesses stores the process list in the archive so restore can
+            relaunch the workload. Defaults to true; set it to false to archive
+            storage only.
+          example: true
+          type: boolean
+        stopTimeoutSeconds:
+          description: StopTimeoutSeconds bounds the graceful stop of each process.
+          example: 30
+          type: integer
+        url:
+          description: >-
+            URL is a presigned S3 PUT URL the archive is streamed to. Empty is only
+
+            valid with DryRun, or with Multipart.
+          example: https://bucket.s3.amazonaws.com/key?...
+          type: string
+      type: object
+    ExportProgress:
+      properties:
+        error:
+          description: Error is why the export failed, without the presigned URL it used.
+          type: string
+        finishedAt:
+          type: string
+        size:
+          description: Size is the archive's exact size, known once the filesystem is scanned.
+          example: 3074211
+          type: integer
+        startedAt:
+          type: string
+        state:
+          allOf:
+            - $ref: "#/components/schemas/archive.ExportState"
+          example: running
+        uploaded:
+          description: Uploaded reports whether the storage holds the archive.
+          example: false
+          type: boolean
+      type: object
+    ExportResult:
+      properties:
+        changes:
+          description: |-
+            Changes lists every path in the archive. Only filled for a dry run,
+            where it is the point of the call.
+          items:
+            $ref: "#/components/schemas/archive.Change"
+          type: array
+        duration:
+          example: 4.2s
+          type: string
+        manifest:
+          $ref: "#/components/schemas/ArchiveManifest"
+        size:
+          description: |-
+            Size is the exact number of bytes uploaded, known before the upload
+            starts since the archive is not compressed.
+          example: 3074211
+          type: integer
+        stoppedProcesses:
+          description: StoppedProcesses are the processes stopped to freeze the filesystem.
+          items:
+            type: string
+          type: array
+        uploaded:
+          description: Uploaded is false for a dry run.
+          example: true
+          type: boolean
+      required:
+        - manifest
+      type: object
+    File:
+      properties:
+        content:
+          description: Content is set only by a tree read with content=true, for regular files.
+          type: string
+        group:
+          type: string
+        lastModified:
+          type: string
+        name:
+          type: string
+        owner:
+          type: string
+        path:
+          type: string
+        permissions:
+          type: string
+        size:
+          type: integer
+      required:
+        - group
+        - lastModified
+        - name
+        - owner
+        - path
+        - permissions
+        - size
+      type: object
+    FileRequest:
+      properties:
+        content:
+          example: file contents here
+          type: string
+        isDirectory:
+          example: false
+          type: boolean
+        permissions:
+          example: "0644"
+          type: string
+      type: object
+    FileWithContent:
+      properties:
+        content:
+          type: string
+        group:
+          type: string
+        lastModified:
+          type: string
+        name:
+          type: string
+        owner:
+          type: string
+        path:
+          type: string
+        permissions:
+          type: string
+        size:
+          type: integer
+      required:
+        - content
+        - group
+        - lastModified
+        - name
+        - owner
+        - path
+        - permissions
+        - size
+      type: object
+    FindMatch:
+      properties:
+        path:
+          example: src/main.go
+          type: string
+        type:
+          description: '"file" or "directory"'
+          example: file
+          type: string
+      required:
+        - path
+        - type
+      type: object
+    FindResponse:
+      properties:
+        matches:
+          items:
+            $ref: "#/components/schemas/FindMatch"
+          type: array
+        total:
+          example: 5
+          type: integer
+      required:
+        - matches
+        - total
+      type: object
+    FuzzySearchMatch:
+      properties:
+        path:
+          example: src/main.go
+          type: string
+        score:
+          example: 100
+          type: integer
+        type:
+          description: '"file" or "directory"'
+          example: file
+          type: string
+      required:
+        - path
+        - score
+        - type
+      type: object
+    FuzzySearchResponse:
+      properties:
+        matches:
+          items:
+            $ref: "#/components/schemas/FuzzySearchMatch"
+          type: array
+        total:
+          example: 5
+          type: integer
+      required:
+        - matches
+        - total
+      type: object
+    HealthResponse:
+      properties:
+        arch:
+          example: amd64
+          type: string
+        buildTime:
+          description: Build time in RFC 3339 (UTC), or "unknown" for builds without it
+          example: 2026-01-29T17:36:52Z
+          type: string
+        gitCommit:
+          example: abc123
+          type: string
+        goVersion:
+          example: go1.25.0
+          type: string
+        lastUpgrade:
+          $ref: "#/components/schemas/UpgradeStatus"
+        os:
+          example: linux
+          type: string
+        startedAt:
+          description: API start time in RFC 3339
+          example: 2026-01-29T18:45:49Z
+          type: string
+        status:
+          example: ok
+          type: string
+        upgradeCount:
+          example: 0
+          type: integer
+        uptime:
+          example: 1h30m
+          type: string
+        uptimeSeconds:
+          example: 5400.5
+          type: number
+        version:
+          example: v0.1.0
+          type: string
+      required:
+        - arch
+        - buildTime
+        - gitCommit
+        - goVersion
+        - lastUpgrade
+        - os
+        - startedAt
+        - status
+        - upgradeCount
+        - uptime
+        - uptimeSeconds
+        - version
+      type: object
+    MultipartCompleteRequest:
+      properties:
+        parts:
+          items:
+            $ref: "#/components/schemas/MultipartPartInfo"
+          type: array
+      type: object
+    MultipartInitiateRequest:
+      properties:
+        permissions:
+          example: "0644"
+          type: string
+      type: object
+    MultipartInitiateResponse:
+      properties:
+        path:
+          example: /tmp/largefile.dat
+          type: string
+        uploadId:
+          example: 550e8400-e29b-41d4-a716-446655440000
+          type: string
+      type: object
+    MultipartListPartsResponse:
+      properties:
+        parts:
+          items:
+            $ref: "#/components/schemas/filesystem.UploadedPart"
+          type: array
+        uploadId:
+          example: 550e8400-e29b-41d4-a716-446655440000
+          type: string
+      type: object
+    MultipartListUploadsResponse:
+      properties:
+        uploads:
+          items:
+            $ref: "#/components/schemas/filesystem.MultipartUpload"
+          type: array
+      type: object
+    MultipartPartInfo:
+      properties:
+        etag:
+          example: 5d41402abc4b2a76b9719d911017c592
+          type: string
+        partNumber:
+          example: 1
+          type: integer
+      type: object
+    MultipartUpload:
+      properties:
+        abortUrl:
+          description: >-
+            AbortURL is a presigned DELETE URL that discards the parts already
+
+            uploaded. Without it a failed export leaves them on the storage until a
+
+            lifecycle rule removes them.
+          type: string
+        completeUrl:
+          description: CompleteURL is a presigned POST URL that assembles the parts.
+          type: string
+        partSize:
+          description: PartSize is the number of bytes sent to every part but the last.
+          example: 536870912
+          type: integer
+        partUrls:
+          description: >-
+            PartURLs are presigned PUT URLs, one per part, in order. Extra ones are
+
+            left unused.
+          items:
+            type: string
+          type: array
+      type: object
+    MultipartUploadPartResponse:
+      properties:
+        etag:
+          example: 5d41402abc4b2a76b9719d911017c592
+          type: string
+        partNumber:
+          example: 1
+          type: integer
+        size:
+          example: 5242880
+          type: integer
+      type: object
+    PortMonitorRequest:
+      properties:
+        callback:
+          description: URL to call when a new port is detected
+          example: http://localhost:3000/callback
+          type: string
+      type: object
+    ProcessLogs:
+      properties:
+        logs:
+          description: Concatenation of the returned stdout followed by the returned stderr. Output from the two streams is not interleaved.
+          example: logs output
+          type: string
+        stderr:
+          example: stderr output
+          type: string
+        stdout:
+          example: stdout output
+          type: string
+      required:
+        - logs
+        - stderr
+        - stdout
+      type: object
+    ProcessRequest:
+      properties:
+        command:
+          example: ls -la
+          type: string
+        env:
+          additionalProperties:
+            type: string
+          example:
+            "{\"PORT\"": ' "3000"}'
+          type: object
+        keepAlive:
+          description: Disable scale-to-zero while process runs. Default timeout is 600s (10 minutes). Set timeout to 0 for infinite.
+          example: false
+          type: boolean
+        maxRestarts:
+          description: Maximum number of restarts on failure. Set to a negative value (e.g. -1) for unlimited restarts.
+          example: 3
+          type: integer
+        name:
+          example: my-process
+          type: string
+        restartOnFailure:
+          example: true
+          type: boolean
+        stdin:
+          description: "Open a writable stdin pipe, fed via POST /process/{identifier}/stdin and closed via DELETE. The pipe does not survive a sandbox-api restart: the process then sees EOF."
+          example: false
+          type: boolean
+        timeout:
+          description: Timeout in seconds. When keepAlive is true, defaults to 600s (10 minutes). Set to 0 for infinite (no auto-kill).
+          example: 30
+          type: integer
+        waitForCompletion:
+          example: false
+          type: boolean
+        waitForPorts:
+          example:
+            - 3000
+            - 8080
+          items:
+            type: integer
+          type: array
+        workingDir:
+          description: Working directory of the command. Created with its missing parents when it does not exist, like `docker run -w`, as the user the command runs as. A path that exists but is not a directory, or that this user may not create, fails with 422.
+          example: /home/user
+          type: string
+        callbackSecret:
+          description: 'Key the webhook is signed with (HMAC-SHA256 of the raw body, sent as "X-BASETEN-SIGNATURE: v1=<hex>"). At least 32 characters; required with callbackUrl. Never returned by the API.'
+          example: a-random-secret-of-at-least-32-chars
+          type: string
+          x-secret: true
+        callbackUrl:
+          description: URL that receives a signed process.exited webhook when the process ends for good (not on auto-restart). Requires callbackSecret.
+          example: https://example.com/hooks/process
+          type: string
+      required:
+        - command
+      type: object
+    ProcessResponse:
+      properties:
+        command:
+          example: ls -la
+          type: string
+        completedAt:
+          description: Completion time, same format as startedAt. Empty string while the process runs
+          example: Wed, 01 Jan 2023 12:01:00 GMT
+          type: string
+        exitCode:
+          example: 0
+          type: integer
+        keepAlive:
+          description: Whether scale-to-zero is disabled for this process
+          example: false
+          type: boolean
+        logs:
+          example: logs output
+          type: string
+        maxRestarts:
+          example: 3
+          type: integer
+        name:
+          example: my-process
+          type: string
+        pid:
+          example: "1234"
+          type: string
+        restartCount:
+          example: 2
+          type: integer
+        restartOnFailure:
+          example: true
+          type: boolean
+        startedAt:
+          description: Start time as an HTTP date (RFC 1123, e.g. Wed, 01 Jan 2023 12:00:00 GMT)
+          example: Wed, 01 Jan 2023 12:00:00 GMT
+          type: string
+        status:
+          enum:
+            - failed
+            - killed
+            - stopped
+            - running
+            - completed
+          example: running
+          type: string
+        stderr:
+          example: stderr output
+          type: string
+        stdin:
+          description: Whether the process was started with a writable stdin pipe
+          example: false
+          type: boolean
+        stdout:
+          example: stdout output
+          type: string
+        workingDir:
+          example: /home/user
+          type: string
+      required:
+        - command
+        - completedAt
+        - exitCode
+        - logs
+        - name
+        - pid
+        - startedAt
+        - status
+        - stderr
+        - stdout
+        - workingDir
+      type: object
+    QuiesceStatus:
+      properties:
+        export:
+          allOf:
+            - $ref: "#/components/schemas/ExportProgress"
+          description: >-
+            Export reports the export started asynchronously, if there was one. It is
+
+            how a caller that did not wait for the export learns that the archive is
+
+            on the storage, or why it is not.
+        readOnlyRoot:
+          description: >-
+            ReadOnlyRoot reports whether the root mount was remounted read-only, which
+
+            is what actually stops writes; false means the freeze relies only on the
+
+            API refusing calls, and the reason says why.
+          example: true
+          type: boolean
+        reason:
+          description: Reason is a human readable explanation of why the sandbox is frozen.
+          example: archive export
+          type: string
+        restore:
+          allOf:
+            - $ref: "#/components/schemas/RestoreProgress"
+          description: |-
+            Restore reports the archive this sandbox was started from, if it was
+            started from one: how far its restore has got, and how it ended.
+        since:
+          description: Since is when the sandbox left StateActive.
+          type: string
+        state:
+          allOf:
+            - $ref: "#/components/schemas/archive.QuiesceState"
+          example: quiesced
+        stoppedProcesses:
+          description: StoppedProcesses are the process identifiers stopped while quiescing.
+          items:
+            type: string
+          type: array
+      required:
+        - state
+      type: object
+    RankedFile:
+      properties:
+        content:
+          type: string
+        path:
+          type: string
+        score:
+          type: number
+      type: object
+    RerankingResponse:
+      properties:
+        files:
+          items:
+            $ref: "#/components/schemas/RankedFile"
+          type: array
+        message:
+          example: Found 5 relevant files
+          type: string
+        success:
+          example: true
+          type: boolean
+      type: object
+    RestoreProgress:
+      properties:
+        deleted:
+          example: 3
+          type: integer
+        downloaded:
+          description: Downloaded is how much of the archive has been read so far.
+          example: 1048576
+          type: integer
+        error:
+          description: Error is why the restore failed, without the presigned URL it used.
+          type: string
+        finishedAt:
+          type: string
+        restored:
+          description: Restored and Deleted count what the archive changed on the filesystem.
+          example: 1204
+          type: integer
+        size:
+          description: >-
+            Size is the archive's size as the storage announced it, and zero when it
+
+            announced none - a client showing a percentage has to allow for that.
+          example: 3074211
+          type: integer
+        startedAt:
+          type: string
+        state:
+          allOf:
+            - $ref: "#/components/schemas/archive.RestoreState"
+          example: extracting
+      type: object
+    Subdirectory:
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+      required:
+        - name
+        - path
+      type: object
+    SuccessResponse:
+      properties:
+        message:
+          example: File created successfully
+          type: string
+        path:
+          example: /path/to/file
+          type: string
+      required:
+        - message
+      type: object
+    TreeRequest:
+      properties:
+        files:
+          additionalProperties:
+            type: string
+          example:
+            '"dir/file2.txt"': '"content2"}'
+            "{\"file1.txt\"": '"content1"'
+          type: object
+      type: object
+    TunnelConfigRequest:
+      properties:
+        config:
+          description: Base64-encoded tunnel config JSON
+          example: eyJsb2NhbF9pcCI6ICIxMC4wLjAuMS8zMiIsIC4uLn0=
+          type: string
+      required:
+        - config
+      type: object
+    UpgradeRequest:
+      properties:
+        baseUrl:
+          description: "Deprecated: custom binary sources are not accepted"
+          type: string
+        version:
+          description: 'Version to upgrade to: "latest" (default) or a release tag like "v0.2.70"'
+          example: latest
+          type: string
+      type: object
+    UpgradeStatus:
+      properties:
+        binaryPath:
+          description: Path to downloaded binary
+          example: /tmp/sandbox-api-new
+          type: string
+        bytesDownloaded:
+          description: Bytes downloaded
+          example: 25034936
+          type: integer
+        downloadUrl:
+          description: URL used for download
+          example: https://github.com/...
+          type: string
+        error:
+          description: Error message if failed
+          example: Failed to download binary
+          type: string
+        lastAttempt:
+          description: When the upgrade was attempted
+          type: string
+        status:
+          allOf:
+            - $ref: "#/components/schemas/process.UpgradeState"
+          description: Current state (idle, running, completed, failed)
+          example: running
+        step:
+          description: Current/last step (none, starting, download, validate, replace, completed, skipped)
+          example: download
+          type: string
+        version:
+          description: Version being upgraded to
+          example: latest
+          type: string
+      required:
+        - status
+        - step
+        - version
+      type: object
+    archive.Change:
+      properties:
+        kind:
+          allOf:
+            - $ref: "#/components/schemas/archive.ChangeKind"
+          example: added
+        path:
+          description: Path is relative to the root, without a leading slash.
+          example: usr/bin/curl
+          type: string
+        size:
+          description: Size is the file content size in bytes, 0 for anything but a regular file.
+          example: 256216
+          type: integer
+      required:
+        - kind
+        - path
+      type: object
+    archive.ChangeKind:
+      enum:
+        - added
+        - modified
+        - deleted
+      type: string
+      x-enum-varnames:
+        - ChangeAdded
+        - ChangeModified
+        - ChangeDeleted
+    archive.ExportState:
+      enum:
+        - running
+        - succeeded
+        - failed
+      type: string
+      x-enum-varnames:
+        - ExportRunning
+        - ExportSucceeded
+        - ExportFailed
+    archive.QuiesceState:
+      enum:
+        - active
+        - quiescing
+        - quiesced
+        - restoring
+      type: string
+      x-enum-varnames:
+        - StateActive
+        - StateQuiescing
+        - StateQuiesced
+        - StateRestoring
+    archive.RestoreState:
+      enum:
+        - downloading
+        - extracting
+        - relaunching
+        - succeeded
+        - failed
+      type: string
+      x-enum-varnames:
+        - RestoreDownloading
+        - RestoreExtracting
+        - RestoreRelaunching
+        - RestoreSucceeded
+        - RestoreFailed
+    filesystem.MultipartUpload:
+      properties:
+        initiatedAt:
+          type: string
+        parts:
+          additionalProperties:
+            $ref: "#/components/schemas/filesystem.UploadedPart"
+          type: object
+        path:
+          example: /tmp/largefile.dat
+          type: string
+        permissions:
+          example: 420
+          type: integer
+        uploadId:
+          example: 550e8400-e29b-41d4-a716-446655440000
+          type: string
+      type: object
+    filesystem.UploadedPart:
+      properties:
+        etag:
+          example: 5d41402abc4b2a76b9719d911017c592
+          type: string
+        partNumber:
+          example: 1
+          type: integer
+        size:
+          example: 5242880
+          type: integer
+        uploadedAt:
+          type: string
+      type: object
+    handler.ReloadResponse:
+      properties:
+        applied:
+          type: integer
+        generation:
+          type: integer
+        removed:
+          type: integer
+      type: object
+    process.UpgradeState:
+      enum:
+        - idle
+        - running
+        - completed
+        - failed
+      type: string
+      x-enum-comments:
+        UpgradeStateCompleted: Upgrade completed successfully
+        UpgradeStateFailed: Upgrade failed
+        UpgradeStateIdle: No upgrade in progress
+        UpgradeStateRunning: Upgrade is currently running
+      x-enum-descriptions:
+        - No upgrade in progress
+        - Upgrade is currently running
+        - Upgrade completed successfully
+        - Upgrade failed
+      x-enum-varnames:
+        - UpgradeStateIdle
+        - UpgradeStateRunning
+        - UpgradeStateCompleted
+        - UpgradeStateFailed
+    ProcessExitedEvent:
+      type: object
+      x-webhook: process.exited
+      description: 'Body of the process.exited webhook, POSTed to the callbackUrl of POST /process when the process ends for good (not on auto-restart). Signed with the header X-BASETEN-SIGNATURE: v1=<hex HMAC-SHA256 of the raw body, keyed with callbackSecret>. Verify the signature on the raw body before parsing it, then reject an old timestamp to stop replays.'
+      required:
+        - type
+        - pid
+        - name
+        - command
+        - exitCode
+        - status
+        - startedAt
+        - completedAt
+        - timestamp
+      properties:
+        type:
+          type: string
+          enum:
+            - process.exited
+          example: process.exited
+        sandbox:
+          type: string
+          description: Name of the sandbox the process ran in, when known
+          example: my-sandbox
+        pid:
+          type: string
+          example: "1234"
+        name:
+          type: string
+          example: my-process
+        command:
+          type: string
+          example: npm run build
+        exitCode:
+          type: integer
+          example: 0
+        status:
+          type: string
+          enum:
+            - completed
+            - failed
+            - killed
+            - stopped
+          description: Final status of the process
+          example: completed
+        startedAt:
+          type: string
+          description: Start time (RFC 3339)
+          example: "2026-01-01T12:00:00Z"
+        completedAt:
+          type: string
+          nullable: true
+          description: End time (RFC 3339)
+          example: "2026-01-01T12:00:05Z"
+        timestamp:
+          type: integer
+          format: int64
+          description: Send time in Unix seconds. Signed with the body, so use it to reject replayed webhooks
+          example: 1767268805
+    ProcessWebhookEvent:
+      description: Body of any webhook sent to the callbackUrl of POST /process, discriminated on type.
+      x-intentional-orphan: true
+      oneOf:
+        - $ref: '#/components/schemas/ProcessExitedEvent'
+      discriminator:
+        propertyName: type
+        mapping:
+          process.exited: '#/components/schemas/ProcessExitedEvent'
+security:
+  - BearerAuth: []

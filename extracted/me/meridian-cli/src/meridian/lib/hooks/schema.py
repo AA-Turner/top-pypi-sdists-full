@@ -1,0 +1,339 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, ClassVar, get_args
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
+
+from meridian.lib.config.errors import (
+    config_validation_error,
+    warn_config,
+    warn_unknown_model_keys,
+)
+from meridian.lib.config.model_base import ConfigModel
+from meridian.lib.hooks.builtin import BUILTIN_HOOKS, BuiltinHook
+from meridian.lib.hooks.types import (
+    EVENTS,
+    USER_HOOK_SOURCE,
+    Hook,
+    HookEventName,
+    HookWhen,
+    HookWhenField,
+    SpawnKind,
+    SpawnStatus,
+)
+from meridian.lib.utils.json_shapes import json_list, json_object
+
+_INTERVAL_PATTERN = re.compile(r"^\d+[smhd]$")
+_KNOWN_HOOK_EVENTS = frozenset(get_args(HookEventName))
+_KNOWN_SPAWN_KINDS = frozenset(get_args(SpawnKind))
+_KNOWN_SPAWN_STATUSES = frozenset(get_args(SpawnStatus))
+_WHEN_FIELDS: tuple[HookWhenField, ...] = ("status", "agent", "kind")
+NonEmptyString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+# Removed builtins an old config may still name: the row is skipped with a warning that
+# says what to do.
+_SKIPPED_BUILTINS: dict[str, str] = {
+    "git-autosync": (
+        "the sync daemon syncs git contexts now (see `meridian sync status`); delete this row"
+    ),
+}
+
+
+def _normalized_string(value: object) -> str | object:
+    return value.strip() if isinstance(value, str) else value
+
+
+def _hook_event(value: object) -> str | object:
+    normalized = _normalized_string(value)
+    if not isinstance(normalized, str):
+        return normalized
+    if not normalized:
+        raise ValueError("expected non-empty string")
+    if normalized not in _KNOWN_HOOK_EVENTS:
+        valid = ", ".join(sorted(_KNOWN_HOOK_EVENTS))
+        raise ValueError(f"expected one of [{valid}], got {normalized!r}")
+    return normalized
+
+
+def _hook_interval(value: object) -> str | object:
+    normalized = _normalized_string(value)
+    if not isinstance(normalized, str):
+        return normalized
+    if not normalized:
+        raise ValueError("expected non-empty string")
+    if not _INTERVAL_PATTERN.fullmatch(normalized):
+        raise ValueError(f"expected interval format '\\d+[smhd]', got {normalized!r}")
+    return normalized
+
+
+def _spawn_status(value: object) -> str | object:
+    normalized = _normalized_string(value)
+    if not isinstance(normalized, str):
+        return normalized
+    if not normalized:
+        raise ValueError("expected non-empty string")
+    return normalized
+
+
+def _spawn_kind(value: object) -> str | object:
+    return _normalized_string(value)
+
+
+def _positive_timeout(value: object) -> object:
+    if isinstance(value, int) and not isinstance(value, bool) and value <= 0:
+        raise ValueError(f"expected int > 0, got {value!r}")
+    return value
+
+
+type HookEventSpec = Annotated[HookEventName, BeforeValidator(_hook_event)]
+type HookIntervalSpec = Annotated[
+    str,
+    BeforeValidator(_hook_interval),
+    StringConstraints(pattern=r"^\d+[smhd]$"),
+]
+type SpawnKindSpec = Annotated[SpawnKind, BeforeValidator(_spawn_kind)]
+type SpawnStatusSpec = Annotated[SpawnStatus, BeforeValidator(_spawn_status)]
+type PositiveTimeoutSecs = Annotated[int, BeforeValidator(_positive_timeout), Field(gt=0)]
+
+
+def _closed_tuple(allowed: frozenset[str]) -> Callable[[object], object]:
+    def validate(value: object) -> object:
+        values = json_list(value)
+        if values is not None:
+            for item in values:
+                normalized = _normalized_string(item)
+                if isinstance(normalized, str) and normalized and normalized not in allowed:
+                    valid = ", ".join(sorted(allowed))
+                    raise ValueError(f"expected values in [{valid}], got {normalized!r}")
+        return tuple(values) if values is not None else value
+
+    return validate
+
+
+type SpawnKindTupleSpec = Annotated[
+    tuple[SpawnKindSpec, ...], BeforeValidator(_closed_tuple(_KNOWN_SPAWN_KINDS))
+]
+type SpawnStatusTupleSpec = Annotated[
+    tuple[SpawnStatusSpec, ...], BeforeValidator(_closed_tuple(_KNOWN_SPAWN_STATUSES))
+]
+
+
+class HookWhenSpec(BaseModel):
+    """Validated conditional fields from one hook row."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="ignore")
+
+    status: SpawnStatusTupleSpec | None = None
+    agent: NonEmptyString | None = None
+    kind: SpawnKindTupleSpec | None = None
+
+
+class HookSpec(ConfigModel):
+    """Validated file representation of one configured hook."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="ignore")
+    config_ignored_keys: ClassVar[dict[str, str]] = {
+        "remote": "it belonged to the removed `git-autosync` hook; delete it",
+        "exclude": "it belonged to the removed `git-autosync` hook; delete it",
+    }
+
+    name: NonEmptyString | None = None
+    builtin: NonEmptyString | None = None
+    command: NonEmptyString | None = None
+    event: HookEventSpec | None = None
+    timeout_secs: PositiveTimeoutSecs | None = None
+    interval: HookIntervalSpec | None = None
+    enabled: bool = True
+    priority: int = 0
+    require_serial: bool = False
+    when: HookWhenSpec | None = None
+    options: dict[str, object] = Field(default_factory=dict)
+
+
+def hook_row_values(raw_value: object, *, source: str) -> tuple[object, ...]:
+
+    values = json_list(raw_value)
+    if values is None:
+        raise ValueError(
+            f"Invalid value for '{source}': expected array[table], "
+            f"got {type(raw_value).__name__} ({raw_value!r})."
+        )
+    return tuple(values)
+
+
+def normalize_hook_row(raw_value: object, *, source: str, file: Path) -> HookSpec | None:
+    """Validate one row; ``None`` for a row that is skipped with a warning."""
+
+    row = json_object(raw_value)
+    if row is not None:
+        builtin = _normalized_string(row.get("builtin"))
+        if isinstance(builtin, str) and builtin in _SKIPPED_BUILTINS:
+            warn_config(
+                f"Skipping '{source}' in '{file}': builtin `{builtin}` was removed; "
+                f"{_SKIPPED_BUILTINS[builtin]}."
+            )
+            return None
+    warn_unknown_model_keys(raw_value, model=HookSpec, source=source, file=file)
+    try:
+        return HookSpec.model_validate(raw_value)
+    except ValidationError as error:
+        raise config_validation_error(error, source=source) from None
+
+
+def _parse_when(spec: HookWhenSpec | None) -> HookWhen | None:
+    if spec is None:
+        return None
+
+    status = spec.status or None
+    kind = spec.kind or None
+    if status is None and spec.agent is None and kind is None:
+        return None
+    return HookWhen(
+        status=status,
+        agent=spec.agent,
+        kind=kind,
+    )
+
+
+def _unsupported_when_field(
+    when: HookWhen | None,
+    event: HookEventName,
+) -> HookWhenField | None:
+    if when is None:
+        return None
+    for field in _WHEN_FIELDS:
+        if getattr(when, field) is not None and field not in EVENTS[event].when_fields:
+            return field
+    return None
+
+
+def _reject_impossible_when(
+    when: HookWhen | None,
+    event: HookEventName,
+    *,
+    row_source: str,
+) -> None:
+    field = _unsupported_when_field(when, event)
+    if field is None:
+        return
+    if field == "status":
+        error = f"condition is only available for 'spawn.finished', got {event!r}"
+    else:
+        error = f"condition is unavailable for {event!r}"
+    raise ValueError(f"Invalid value for '{row_source}.when.{field}': {error}.")
+
+
+def hooks_from_spec(
+    spec: HookSpec,
+    *,
+    source: str,
+    row_source: str,
+    canonical_user: bool,
+) -> tuple[Hook, ...]:
+
+    command = spec.command
+    options = dict(spec.options)
+
+    if command is not None and spec.builtin is not None:
+        raise ValueError(
+            f"Invalid hook config '{row_source}': 'command' and 'builtin' are mutually exclusive."
+        )
+    if command is None and spec.builtin is None:
+        raise ValueError(
+            f"Invalid hook config '{row_source}': expected either 'command' or 'builtin'."
+        )
+
+    builtin: BuiltinHook | None = None
+    if spec.builtin is not None:
+        builtin = BUILTIN_HOOKS.get(spec.builtin)
+        if builtin is None:
+            valid = ", ".join(sorted(BUILTIN_HOOKS))
+            raise ValueError(
+                f"Invalid value for '{row_source}.builtin': expected one of [{valid}], "
+                f"got {spec.builtin!r}."
+            )
+        try:
+            validated_options = builtin.options_model.model_validate(options)
+        except ValidationError as error:
+            raise config_validation_error(error, source=f"{row_source}.options") from None
+        options = validated_options.model_dump(exclude_none=True)
+
+    name = spec.name
+    if name is None:
+        if builtin is None:
+            raise ValueError(f"Invalid hook config '{row_source}': 'name' is required.")
+        name = builtin.name
+
+    when = _parse_when(spec.when)
+    events: tuple[HookEventName, ...]
+    enabled_events: frozenset[HookEventName]
+    if spec.event is not None:
+        events = (spec.event,)
+        _reject_impossible_when(when, spec.event, row_source=row_source)
+        enabled_events = frozenset(events)
+    elif builtin is not None:
+        events = builtin.default_events
+        enabled_events = frozenset(
+            event for event in events if _unsupported_when_field(when, event) is None
+        )
+        if not enabled_events:
+            raise ValueError(
+                f"Invalid hook config '{row_source}': row had no 'event', and its 'when' "
+                "conditions cannot match any builtin default event; set 'event' explicitly "
+                "to an event that supplies those fields."
+            )
+    else:
+        raise ValueError(f"Invalid hook config '{row_source}': 'event' is required.")
+
+    if builtin is not None and builtin.supported_events is not None:
+        unsupported = tuple(event for event in events if event not in builtin.supported_events)
+        if unsupported:
+            supported = ", ".join(builtin.supported_events)
+            raise ValueError(
+                f"Invalid value for '{row_source}.event': builtin {builtin.name!r} supports only "
+                f"[{supported}], got {unsupported[0]!r}."
+            )
+
+    interval = spec.interval or (builtin.default_interval if builtin is not None else None)
+    for event in events:
+        if not EVENTS[event].machine:
+            continue
+        if not canonical_user:
+            raise ValueError(
+                f"Invalid value for '{row_source}.event': {event!r} is a machine event, read "
+                f"only from the {USER_HOOK_SOURCE} config; this row never runs."
+            )
+        if interval is not None:
+            raise ValueError(
+                f"Invalid value for '{row_source}.interval': {event!r} is a machine event and "
+                "has no project state to keep an interval in."
+            )
+
+    return tuple(
+        Hook(
+            name=name,
+            event=event,
+            source=source,
+            command=command,
+            builtin=spec.builtin,
+            timeout_secs=spec.timeout_secs,
+            interval=interval,
+            enabled=spec.enabled and event in enabled_events,
+            priority=spec.priority,
+            require_serial=spec.require_serial,
+            when=when,
+            options=options,
+        )
+        for event in events
+    )

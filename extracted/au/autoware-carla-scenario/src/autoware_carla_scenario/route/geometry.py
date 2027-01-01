@@ -7,7 +7,10 @@ asks the same lanelet the same question once per candidate route through it.
 
 The definitions are the ones ``docs/logical_scenarios.md`` states:
 
-* a **junction lanelet** carries a ``turn_direction`` tag;
+* a **junction lanelet** carries a ``turn_direction`` tag and is no approach
+  lane: a tagged turn pocket beside an untagged lane, and a tagged flare
+  leading only into approach lanes, are before the junction
+  (:func:`~..lanelet_junction.is_junction_lanelet`, #3083);
 * the **lanes beside** a lanelet are its same-direction neighbours, counted
   outwards: its routing-graph neighbour (``left()`` / ``adjacentLeft()``,
   lane-changeable or not), else -- on a map whose lanes have bounds of their
@@ -45,16 +48,25 @@ from __future__ import annotations
 import cmath
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Iterator, Optional, Sequence
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Generic,
+    Iterator,
+    Optional,
+    Sequence,
+    TypeVar,
+)
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
 import lanelet2.core
 import lanelet2.geometry
 
+from ..coordinate.map_cache import loaded_maps
 from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
-from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet, lanelet_key
 from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_by_traffic, side_sign
 from ..trajectory.relative_lane import (
     _arc,
@@ -87,6 +99,7 @@ if TYPE_CHECKING:
 __all__ = [
     "APPROACH_OPPOSITE_MIN_DEG",
     "APPROACH_SAME_MAX_DEG",
+    "BARRIER_HEIGHT_M",
     "BESIDE_MAX_TURN_DEG",
     "CROSSWALK_WINDOW_M",
     "Crosswalk",
@@ -155,6 +168,9 @@ _PROBE_M = 1.0
 #: The linestring types that part a road from what is beyond: a lane found
 #: beside another by where it is is not one across one of these.
 _BARRIER_TYPES = {"road_border", "curbstone", "fence", "guard_rail", "wall"}
+#: How far (m) above or below a height a barrier may be and still part a
+#: road there (:meth:`MapFeatures.barrier_across`).
+BARRIER_HEIGHT_M = 2.0
 #: How many more of a map's two-way lanelets must have their opposite lane on
 #: one side than on the other for that side to be the map's
 #: (:meth:`MapFeatures.traffic_side`), before every lanelet is asked.
@@ -577,6 +593,55 @@ def _line_s(
     return s
 
 
+_R = TypeVar("_R")
+
+
+class _ByTheMap(Generic[_R]):
+    """A judgment of a lanelet by a map: read on :class:`MapFeatures`, by
+    their routing graph; read on the class itself, as the static method it
+    was, by the loaded map's (``MapManager``), or by the tag alone while no
+    map is loaded."""
+
+    def __init__(
+        self, judge: Callable[[Optional[MapFeatures], ConstLanelet], _R]
+    ) -> None:
+        self._judge = judge
+        self.__doc__ = judge.__doc__
+
+    def __get__(
+        self, features: Optional[MapFeatures], owner: Optional[type] = None
+    ) -> Callable[[ConstLanelet], _R]:
+        judge = self._judge
+
+        def judged(lanelet: ConstLanelet) -> _R:
+            return judge(features, lanelet)
+
+        judged.__doc__ = judge.__doc__
+        return judged
+
+
+def _in_junction(features: Optional[MapFeatures], lanelet: ConstLanelet) -> bool:
+    """Whether *lanelet* is a junction lanelet (``turn_direction`` tagged, and
+    no approach lane: :func:`~..lanelet_junction.is_junction_lanelet`), by the
+    routing graph of *features*, else of the loaded map."""
+    if features is None:
+        return is_junction_lanelet(lanelet)
+    key = lanelet_key(lanelet)
+    found = features._junction.get(key)
+    if found is None:
+        found = is_junction_lanelet(lanelet, features.graph)
+        features._junction[key] = found
+    return found
+
+
+def _turn_of(features: Optional[MapFeatures], lanelet: ConstLanelet) -> str:
+    """A junction lanelet's ``turn_direction``, or ``""`` (an approach lane's
+    tag too: it turns nowhere)."""
+    if not _in_junction(features, lanelet):
+        return ""
+    return str(lanelet.attributes[TURN_DIRECTION_TAG])
+
+
 class MapFeatures:
     """The questions a route search asks of a map, answered once per lanelet."""
 
@@ -603,11 +668,14 @@ class MapFeatures:
     _merges: dict[tuple[int, str], bool]
     _routable: set[int]
     _routable_known: bool
-    _barriers: list[tuple[float, float, float, float, list[tuple[float, float]]]]
+    _barriers: list[tuple[float, float, float, float, list[tuple[float, float, float]]]]
     _barriers_known: bool
     background: Optional[Background]
     _traffic_side: Optional[str]
     _traffic_side_known: bool
+    #: By :func:`~..lanelet_junction.lanelet_key`: a lanelet passable both
+    #: ways is judged each way round.
+    _junction: dict[tuple[int, bool], bool]
 
     def __init__(
         self,
@@ -618,6 +686,7 @@ class MapFeatures:
         self.map = lanelet_map
         self.graph = routing_graph
         self._lengths = {}
+        self._junction = {}
         self._lanes = {}
         self._opposite = {}
         self._opposite_gaps = {}
@@ -651,18 +720,15 @@ class MapFeatures:
             self._lengths[int(lanelet.id)] = found
         return found
 
-    @staticmethod
-    def is_junction(lanelet: ConstLanelet) -> bool:
-        """Whether it is a junction lanelet (``turn_direction`` tagged,
-        :func:`~..lanelet_junction.is_junction_lanelet`)."""
-        return is_junction_lanelet(lanelet)
-
-    @staticmethod
-    def turn(lanelet: ConstLanelet) -> str:
-        """Its ``turn_direction``, or ``""``."""
-        if not is_junction_lanelet(lanelet):
-            return ""
-        return str(lanelet.attributes[TURN_DIRECTION_TAG])
+    #: Whether a lanelet is a junction lanelet (``turn_direction`` tagged,
+    #: and no approach lane: :func:`~..lanelet_junction.is_junction_lanelet`),
+    #: by these features' routing graph; read on the class, by the loaded
+    #: map's, or the tag alone while none is.
+    is_junction = _ByTheMap(_in_junction)
+    #: A junction lanelet's ``turn_direction``, or ``""`` (an approach lane's
+    #: tag too: it turns nowhere); read on the class, by the loaded map, or
+    #: the tag alone while none is.
+    turn = _ByTheMap(_turn_of)
 
     @staticmethod
     def is_crosswalk(lanelet: ConstLanelet) -> bool:
@@ -716,7 +782,7 @@ class MapFeatures:
         it, then the lowest id (:func:`_lane_behind`).  At a junction's exit
         the turns end as aligned with it as the straight lanelet does, so
         the turn tag decides there (#3400)."""
-        return _lane_behind(self.graph.previous(lanelet), lanelet)
+        return _lane_behind(self.graph.previous(lanelet), lanelet, self.graph)
 
     def path_reach(self, entry: ConstLanelet) -> tuple[float, float]:
         """``(before, after)`` of the path entering a junction on *entry* (its
@@ -976,15 +1042,31 @@ class MapFeatures:
     def _parted(self, a: tuple[float, float], b: tuple[float, float]) -> bool:
         """Whether a linestring of :data:`_BARRIER_TYPES` crosses the
         segment from *a* to *b* (never, when they are one point)."""
+        return self.barrier_across(a, b) is not None
+
+    def barrier_across(
+        self,
+        a: tuple[float, float],
+        b: tuple[float, float],
+        *,
+        z: Optional[float] = None,
+        within: float = BARRIER_HEIGHT_M,
+    ) -> Optional[tuple[float, float]]:
+        """Where a linestring of :data:`_BARRIER_TYPES` crosses the segment
+        from *a* to *b*, or ``None`` (always, when they are one point).
+
+        With *z* (m, the map frame), only a barrier segment with an end
+        within *within* of it counts: one on a road above or below, at a
+        grade separation, does not part this one."""
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6:
-            return False
+            return None
         if not self._barriers_known:
             for line in self.map.lineStringLayer:
                 if "type" not in line.attributes:
                     continue
                 if str(line.attributes["type"]) not in _BARRIER_TYPES:
                     continue
-                points = [(float(p.x), float(p.y)) for p in line]
+                points = [(float(p.x), float(p.y), float(p.z)) for p in line]
                 if len(points) < 2:
                     continue
                 xs = [p[0] for p in points]
@@ -997,9 +1079,16 @@ class MapFeatures:
             if x1 < lo_x or x0 > hi_x or y1 < lo_y or y0 > hi_y:
                 continue
             for q0, q1 in zip(points, points[1:]):
-                if _segment_intersection(a, b, q0, q1) is not None:
-                    return True
-        return False
+                if z is not None and min(abs(q0[2] - z), abs(q1[2] - z)) > within:
+                    continue
+                crossing = _segment_intersection(a, b, q0[:2], q1[:2])
+                if crossing is not None:
+                    fraction = crossing[0]
+                    return (
+                        a[0] + fraction * (b[0] - a[0]),
+                        a[1] + fraction * (b[1] - a[1]),
+                    )
+        return None
 
     def lanes_beside(self, lanelet: ConstLanelet, side: str) -> int:
         """How many same-direction lanes lie on its *side*, abreast of its
@@ -1139,22 +1228,46 @@ class MapFeatures:
             found = self.opposite(lanelet)
             gap: Optional[float] = None
             if found is not None:
-                other, side = found
                 x, y = _point_at(_centreline(lanelet), self.length(lanelet) / 2.0)
-                edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
-                along, _t = _arc(edge, x, y)
-                mx, my = _point_at(_centreline(edge), along)
-                bound = edge.leftBound if side == "left" else edge.rightBound
-                bx, by = self.nearest_on(bound, mx, my)
-                gap = float(
-                    lanelet2.geometry.distance(
-                        other, lanelet2.core.BasicPoint2d(bx, by)
-                    )
-                )
-                if gap > 0.0 and self._barred(bound, other, (bx, by)):
-                    gap = None
+                gap = self.gap_to_opposite(lanelet, found, x, y)
             self._opposite_gaps[key] = gap
         return self._opposite_gaps[key]
+
+    def gap_to_opposite(
+        self,
+        lanelet: ConstLanelet,
+        opposite: tuple[ConstLanelet, str],
+        x: float,
+        y: float,
+        *,
+        shared_barrier: bool = False,
+    ) -> Optional[float]:
+        """How wide the unmapped area between *lanelet* and its *opposite*
+        lane -- ``(lanelet, side)``, as :meth:`opposite_abreast` finds it --
+        is (m), abreast of ``(x, y)``, a point on *lanelet*; ``None`` when a
+        barrier parts them there.
+
+        Measured, and a barrier looked for, as :meth:`opposite_gap` says,
+        which asks this at *lanelet*'s middle.  With *shared_barrier*, two
+        lanes that touch (no gap) are parted too when either bound where
+        they touch is a barrier (:data:`_BARRIER_TYPES`: a kerb down the
+        middle of the road): what a vehicle crossing into the opposite lane
+        asks.
+        """
+        other, side = opposite
+        edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
+        along, _t = _arc(edge, x, y)
+        mx, my = _point_at(_centreline(edge), along)
+        bound = edge.leftBound if side == "left" else edge.rightBound
+        bx, by = self.nearest_on(bound, mx, my)
+        gap = float(
+            lanelet2.geometry.distance(other, lanelet2.core.BasicPoint2d(bx, by))
+        )
+        if gap > 0.0 and self._barred(bound, other, (bx, by)):
+            return None
+        if shared_barrier and gap <= 0.0 and self._barred(bound, other, (bx, by)):
+            return None
+        return gap
 
     def opposite_abreast(
         self, lanelet: ConstLanelet, x: float, y: float
@@ -1668,7 +1781,7 @@ class MapFeatures:
             before = [p for p in self.previous(path[0]) if self.is_junction(p)]
             if not before:
                 break
-            entering = _lane_behind(before, path[0])
+            entering = _lane_behind(before, path[0], self.graph)
             if entering is None or any(int(entering.id) == int(p.id) for p in path):
                 break
             enters: ConstLanelet = entering
@@ -1836,8 +1949,8 @@ class MapFeatures:
         return sorted(found.values(), key=lambda c: (c[1], int(c[0].id)))
 
 
-#: The last map's :class:`MapFeatures` (one slot, keyed by the map):
-#: :func:`map_features`.
+#: The :class:`MapFeatures` of the last map that is not a shared one (one
+#: slot, keyed by the map): :func:`map_features`.
 _FEATURES: list[MapFeatures] = []
 
 
@@ -1850,17 +1963,29 @@ def map_features(
     constraints, the loaded map's ``MapManager.features`` -- so its stop
     lines, traffic side and per-lanelet caches are read once.
 
-    One map at a time: asking for another lets the last one's go.  Its
+    Kept with a map this process shares
+    (:mod:`~..coordinate.map_cache`), for as long as it does.  Of other
+    maps, one at a time: asking for another lets the last one's go.  Its
     routing graph is *routing_graph*, or one made only when the features
     are (:func:`~..coordinate.map_manager.create_routing_graph`).
     """
+
+    def build() -> MapFeatures:
+        graph = routing_graph
+        if graph is None:
+            from ..coordinate.map_manager import (  # noqa: PLC0415
+                create_routing_graph,
+            )
+
+            graph = create_routing_graph(lanelet_map)
+        return MapFeatures(lanelet_map, graph)
+
+    shared = loaded_maps.derived(lanelet_map, "features", build)
+    if shared is not None:
+        return shared
     if _FEATURES and _FEATURES[0].map is lanelet_map:
         return _FEATURES[0]
-    if routing_graph is None:
-        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
-
-        routing_graph = create_routing_graph(lanelet_map)
-    held = MapFeatures(lanelet_map, routing_graph)
+    held = build()
     _FEATURES[:] = [held]
     return held
 

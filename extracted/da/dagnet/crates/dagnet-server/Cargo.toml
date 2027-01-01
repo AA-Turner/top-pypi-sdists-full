@@ -1,0 +1,60 @@
+[package]
+name = "dagnet-server"
+version.workspace = true
+description = "HTTP serving and browser access for a DagNet host."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+axum.workspace = true
+object_store.workspace = true
+zstd.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true
+sqlx-core.workspace = true
+sqlx-postgres.workspace = true
+futures-util.workspace = true
+utoipa.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+dagnet-api.workspace = true
+dagnet-core.workspace = true
+dagnet-cursor.workspace = true
+dagnet-auth.workspace = true
+dagnet-control.workspace = true
+dagnet-engine.workspace = true
+dagnet-planner.workspace = true
+openidconnect.workspace = true
+serde.workspace = true
+serde_ignored.workspace = true
+serde_path_to_error.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+dagnet-store.workspace = true
+dagnet-run-process.workspace = true
+reqwest.workspace = true
+
+dagnet-cli.workspace = true
+dagnet-process.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+axum-server.workspace = true
+rcgen.workspace = true
+rusqlite.workspace = true
+dagnet-control = { workspace = true, features = ["test-support"] }
+dagnet-store = { workspace = true, features = ["test-support"] }
+dagnet-server = { workspace = true, features = ["test-support"] }
+stacker.workspace = true
+
+[lints]
+workspace = true

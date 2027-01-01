@@ -100,7 +100,7 @@ class OfflineClient(Client):
     #: `samples_token_count`: the samples gate at delivery;
     #: `run_execution_record`, `record_route.FEATURE`: the drain takes the old way on a server without it). Asking now
     #: would be a request; every other feature reads as unsupported offline.
-    DEFERRED_FEATURES = frozenset({"run_config_merge", "samples_turn_capture", "samples_reread_task",
+    DEFERRED_FEATURES = frozenset({"run_config_merge", "run_text_if_absent", "samples_turn_capture", "samples_reread_task",
                                    "samples_reread_content", "samples_task_family", "samples_data_epoch",
                                    "samples_dataset_name", "samples_token_count", "run_execution_record", *LINEAGE_ROUTES})
 

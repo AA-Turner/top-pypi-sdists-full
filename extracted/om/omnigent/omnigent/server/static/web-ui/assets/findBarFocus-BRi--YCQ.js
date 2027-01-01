@@ -1,0 +1,1 @@
+var e=`data-find-bar`,t=`[${e}], .monaco-editor .find-widget`;function n(e=document){let n=e.activeElement;return n instanceof Element&&n.closest(t)!==null}export{n,e as t};

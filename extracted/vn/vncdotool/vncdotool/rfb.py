@@ -17,27 +17,29 @@ from __future__ import annotations
 import functools
 import getpass
 import logging
-import sys
 import warnings
 import zlib
 from struct import error as StructError, pack, unpack
 from typing import (
+    TYPE_CHECKING,
     Any,
     Callable,
     Collection,
+    Concatenate,
     Generator,
     Iterable,
+    ParamSpec,
     Sequence,
     Tuple,
+    TypeVar,
 )
 
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
-from twisted.application import internet, service
 from twisted.internet import protocol
-from twisted.internet.interfaces import IConnector, ITransport
+from twisted.internet.interfaces import ITransport
 from twisted.internet.protocol import Protocol, connectionDone
-from twisted.python import log, usage
+from twisted.python import log
 from twisted.python.failure import Failure
 
 from . import decoders, messages, security, vencrypt
@@ -56,6 +58,8 @@ from .keys import Key
 from .pixelformat import PixelFormat
 
 Ver = Tuple[int, int]
+P = ParamSpec("P")
+T = TypeVar("T")
 
 _DECODE_ERRORS = (decoders.DecodeError, StructError, MemoryError, zlib.error)
 _SECURITY_ERRORS = (security.SecurityError, StructError)
@@ -83,7 +87,6 @@ class RFBClient(Protocol):
     MAX_CLIENT_VERSION = (3, 8)
     SUPPORTED_AUTHS = set(security.HANDLERS)
     _UNMIGRATED_ENCODINGS = {
-        Encoding.ZRLE,
         Encoding.PSEUDO_LAST_RECT,
     }
     SUPPORTED_ENCODINGS = set(decoders.DECODERS) | _UNMIGRATED_ENCODINGS
@@ -99,9 +102,11 @@ class RFBClient(Protocol):
 
     _CHANGING_HOOKS = ("fillRectangle", "updateRectangle")
 
+    factory: RFBFactory
     transport: ITransport
 
     _challenge: bytes
+    rectangles: int
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -154,9 +159,7 @@ class RFBClient(Protocol):
             if version_server not in self.SUPPORTED_SERVER_VERSIONS:
                 log.msg("Protocol version %d.%d not supported" % version_server)
 
-            version = max(
-                v for v in self.SUPPORTED_SERVER_VERSIONS if v <= version_server
-            )
+            version = max(v for v in self.SUPPORTED_SERVER_VERSIONS if v <= version_server)
             if version > self.MAX_CLIENT_VERSION:
                 version = self.MAX_CLIENT_VERSION
 
@@ -254,8 +257,8 @@ class RFBClient(Protocol):
         reason = block.decode("utf-8", "replace")
         self.abortConnection(f"the server refused the connection: {reason}")
 
-    def ardRequestCredentials(self) -> None:
-        if self.factory.username is None:
+    def requestCredentials(self, *, username: bool) -> None:
+        if username and self.factory.username is None:
             self.factory.username = input("username: ")
         if self.factory.password is None:
             self.factory.password = getpass.getpass("password:")
@@ -332,8 +335,7 @@ class RFBClient(Protocol):
             self.rectangles -= 1
             if _LOG.isEnabledFor(logging.DEBUG):
                 log.msg(
-                    f"Received {Encoding.lookup(encoding)} rectangle "
-                    f"{width}x{height}+{x}+{y}",
+                    f"Received {Encoding.lookup(encoding)} rectangle {width}x{height}+{x}+{y}",
                     logLevel=logging.DEBUG,
                 )
             decoder = self._decoders.get(encoding)
@@ -359,9 +361,7 @@ class RFBClient(Protocol):
             "this rectangle",
         )
 
-    def _finishRectangle(
-        self, rect: tuple[int, int, int, int], outcome: decoders.Outcome
-    ) -> None:
+    def _finishRectangle(self, rect: tuple[int, int, int, int], outcome: decoders.Outcome) -> None:
         paste = outcome.paste
         if paste is not None:
             pixels, output_format = paste
@@ -405,15 +405,14 @@ class RFBClient(Protocol):
         """Raise unless a server-declared message payload fits the bound."""
         if length > self.MAX_MESSAGE_PAYLOAD:
             raise decoders.DecodeError(
-                f"payload of {length} bytes exceeds the {self.MAX_MESSAGE_PAYLOAD} "
-                "byte limit"
+                f"payload of {length} bytes exceeds the {self.MAX_MESSAGE_PAYLOAD} byte limit"
             )
 
     def _pump(
         self,
         block: bytes | None,
-        generator: Generator[int, Any, Any],
-        on_done: Callable[[Any], None],
+        generator: Generator[int, Any, T],
+        on_done: Callable[[T], None],
         describe: str,
         errors: tuple[type[BaseException], ...] = _DECODE_ERRORS,
         verb: str = "decode",
@@ -474,9 +473,7 @@ class RFBClient(Protocol):
                 block = bytes(self._packet[: self._expected_len])
                 del self._packet[: self._expected_len]
                 # ~ log.msg(f"handle {block!r} with {self._expected_handler.__name__!r}")
-                self._expected_handler(
-                    block, *self._expected_args, **self._expected_kwargs
-                )
+                self._expected_handler(block, *self._expected_args, **self._expected_kwargs)
             self._already_expecting = False
 
     def abortConnection(self, reason: str) -> None:
@@ -491,7 +488,11 @@ class RFBClient(Protocol):
         self.transport.loseConnection()
 
     def expect(
-        self, handler: Callable[..., None], size: int, *args: Any, **kwargs: Any
+        self,
+        handler: Callable[Concatenate[bytes, P], None],
+        size: int,
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> None:
         # ~ log.msg(f"expect({handler.__name__!r}, {size!r}, {args!r}, {kwargs!r})")
         self._expected_handler = handler
@@ -534,7 +535,9 @@ class RFBClient(Protocol):
             width = self.width - x
         if height is None:
             height = self.height - y
-        self.transport.write(pack("!BBHHHH", MsgC2S.FRAMEBUFFER_UPDATE_REQUEST, incremental, x, y, width, height))
+        self.transport.write(
+            pack("!BBHHHH", MsgC2S.FRAMEBUFFER_UPDATE_REQUEST, incremental, x, y, width, height)
+        )
 
     def keyEvent(self, key: Key | int, down: bool = True) -> None:
         """For most ordinary keys, the "keysym" is the same as the corresponding ASCII value.
@@ -627,24 +630,18 @@ class RFBClient(Protocol):
             for every encoding in use today but need not be.
         """
 
-    def copyRectangle(
-        self, srcx: int, srcy: int, x: int, y: int, width: int, height: int
-    ) -> None:
+    def copyRectangle(self, srcx: int, srcy: int, x: int, y: int, width: int, height: int) -> None:
         """used for copyrect encoding. copy the given rectangle
         (src, srxy, width, height) to the target coords (x,y)"""
 
-    def fillRectangle(
-        self, x: int, y: int, width: int, height: int, color: bytes
-    ) -> None:
+    def fillRectangle(self, x: int, y: int, width: int, height: int, color: bytes) -> None:
         """fill the area with the color.
 
         :param color: bytes in the pixel format set up earlier.
         """
         # fallback variant, use update recatngle
         # override with specialized function for better performance
-        self.updateRectangle(
-            x, y, width, height, color * width * height, self.pixel_format
-        )
+        self.updateRectangle(x, y, width, height, color * width * height, self.pixel_format)
 
     def updateCursor(
         self, x: int, y: int, width: int, height: int, image: bytes, mask: bytes
@@ -692,7 +689,7 @@ class RFBFactory(protocol.ClientFactory):
 
     # the class of the protocol to build
     # should be overriden by application to use a derrived class
-    protocol = RFBClient
+    protocol = RFBClient  # type: ignore[assignment]
 
     username: str | None = None
 
@@ -723,9 +720,7 @@ def reverse_bits(data: bytes) -> bytes:
     """The bit-reversal the VNC family applies to a DES key before using it,
     both for the authentication challenge response here and for the
     password obfuscation in ~/.vnc/passwd files."""
-    return bytes(
-        sum((128 >> i) if (k & (1 << i)) else 0 for i in range(8)) for k in data
-    )
+    return bytes(sum((128 >> i) if (k & (1 << i)) else 0 for i in range(8)) for k in data)
 
 
 def _vnc_des(password: str) -> bytes:
@@ -736,99 +731,19 @@ def _vnc_des(password: str) -> bytes:
     bits in each byte of the password are put in reverse order before
     using it as encryption key."""
     pw = f"{password:\0<8.8}"  # make sure its 8 chars long, zero padded
-    key = pw.encode(
-        "ASCII"
-    )  # unspecified https://www.rfc-editor.org/rfc/rfc6143#section-7.2.2
+    key = pw.encode("ASCII")  # unspecified https://www.rfc-editor.org/rfc/rfc6143#section-7.2.2
     return reverse_bits(key)
 
 
-# --- test code only, see vncviewer.py
+if not TYPE_CHECKING:
 
-if __name__ == "__main__":
-
-    class RFBTest(RFBClient):
-        """dummy client"""
-
-        def vncConnectionMade(self) -> None:
-            print(f"Screen format: {self.pixel_format}")
-            print(f"Desktop name: {self.name!r}")
-            self.setEncodings([Encoding.RAW])
-            self.framebufferUpdateRequest()
-
-        def updateRectangle(
-            self,
-            x: int,
-            y: int,
-            width: int,
-            height: int,
-            data: bytes,
-            pixel_format: PixelFormat,
-        ) -> None:
-            print("%s " * 5 % (x, y, width, height, repr(data[:20])))
-
-    class RFBTestFactory(protocol.ClientFactory):
-        """test factory"""
-
-        protocol = RFBTest
-
-        def clientConnectionLost(self, connector: IConnector, reason: Failure) -> None:
-            print(reason)
-            from twisted.internet import reactor
-
-            reactor.stop()
-            # ~ connector.connect()
-
-        def clientConnectionFailed(
-            self, connector: IConnector, reason: Failure
-        ) -> None:
-            print("connection failed:", reason)
-            from twisted.internet import reactor
-
-            reactor.stop()
-
-    class Options(usage.Options):
-        """command line options"""
-
-        optParameters = [
-            ["display", "d", "0", "VNC display"],
-            ["host", "h", "localhost", "remote hostname"],
-            ["outfile", "o", None, "Logfile [default: sys.stdout]"],
-        ]
-
-    o = Options()
-    try:
-        o.parseOptions()
-    except usage.UsageError as errortext:
-        print(f"{sys.argv[0]}: {errortext}")
-        print(f"{sys.argv[0]}: Try --help for usage details.")
-        raise SystemExit(1)
-
-    logFile = sys.stdout
-    if o.opts["outfile"]:
-        logFile = o.opts["outfile"]
-    log.startLogging(logFile)
-
-    host = o.opts["host"]
-    port = int(o.opts["display"]) + 5900
-
-    application = service.Application("rfb test")  # create Application
-
-    # connect to this host and port, and reconnect if we get disconnected
-    vncClient = internet.TCPClient(host, port, RFBFactory())  # create the service
-    vncClient.setServiceParent(application)
-
-    # this file should be run as 'twistd -y rfb.py' but it didn't work -
-    # could't import crippled_des.py, so using this hack.
-    # now with crippled_des.py replaced with pyDes this can be no more actual
-    from twisted.internet import reactor
-
-    vncClient.startService()
-    reactor.run()
-
-
-def __getattr__(name: str) -> Any:
-    _, sep, key = name.partition("KEY_")
-    if sep:
-        warnings.warn(f"Deprecated use of {name}; use Keys.key.{key}", DeprecationWarning, stacklevel=2)
-        return getattr(Key, key)
-    raise AttributeError(f"module {__name__} has no attribute {name}")
+    def __getattr__(name: str) -> Any:
+        _, sep, key = name.partition("KEY_")
+        if sep:
+            warnings.warn(
+                f"Deprecated use of {name}; use vncdotool.keys.Key.{key}",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            return getattr(Key, key)
+        raise AttributeError(f"module {__name__} has no attribute {name}")

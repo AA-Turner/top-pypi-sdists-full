@@ -13,13 +13,20 @@ import dataclasses
 from typing import (
     Annotated,
     Any,
+    Self,
     TypeVar,
     Union,
     get_args,
     get_origin,
 )
 
-from pydantic import BaseModel, SerializationInfo
+from pydantic import (
+    BaseModel,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    SerializationInfo,
+    model_validator,
+)
 from pydantic.fields import FieldInfo
 
 from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
@@ -49,7 +56,10 @@ class PropertySpec:
     """Declarative wire-level parse and encode rules for a component field."""
 
     explicit_value_type: str | None = None
-    """`VALUE` parameter type to emit on serialization (e.g. `DURATION`)."""
+    """Required single-occurrence `VALUE` parameter type enforced on parse and emitted on serialization (e.g. `DURATION`)."""
+
+    allowed_value_type: str | None = None
+    """Optional `VALUE` parameter type that, when present on parse, must match case-insensitively without being required or emitted."""
 
     distinct_param: str | None = None
     """Parameter name whose values must be distinct across repeated properties."""
@@ -61,6 +71,38 @@ def get_property_spec(field: FieldInfo) -> PropertySpec | None:
         if isinstance(meta, PropertySpec):
             return meta
     return None
+
+
+def _validate_explicit_value_type(
+    name: str, items: list[ParsedProperty], expected_value_type: str
+) -> None:
+    """Require an explicit single-occurrence VALUE=<type> parameter on each property."""
+    expected = expected_value_type.upper()
+    for prop in items:
+        value_params = [
+            param for param in (prop.params or ()) if param.name.upper() == "VALUE"
+        ]
+        if len(value_params) != 1:
+            raise ValueError(
+                f"{name.upper()} must specify VALUE={expected} exactly once"
+            )
+        values = value_params[0].values
+        if len(values) != 1 or values[0].upper() != expected:
+            raise ValueError(f"{name.upper()} must specify VALUE={expected}")
+
+
+def _validate_allowed_value_type(
+    name: str, items: list[ParsedProperty], expected_value_type: str
+) -> None:
+    """Reject explicit VALUE parameters that do not match the expected value type."""
+    expected = expected_value_type.upper()
+    for prop in items:
+        if (
+            raw_value := prop.get_parameter_value("VALUE")
+        ) is not None and raw_value.upper() != expected:
+            raise ValueError(
+                f"{name.upper()} must have VALUE={expected}, got {raw_value!r}"
+            )
 
 
 def _validate_distinct_param(
@@ -230,16 +272,22 @@ class Registry:
         if len(items) > 1 and not type_info.is_repeated:
             raise ValueError(f"Expected one value for field: {name}")
 
-        if (
-            (spec := get_property_spec(field)) is not None
-            and spec.distinct_param is not None
-            and len(items) > 1
-        ):
-            _validate_distinct_param(name, items, spec.distinct_param)
+        if (spec := get_property_spec(field)) is not None:
+            if spec.explicit_value_type is not None:
+                _validate_explicit_value_type(name, items, spec.explicit_value_type)
+            if spec.allowed_value_type is not None:
+                _validate_allowed_value_type(name, items, spec.allowed_value_type)
+            if spec.distinct_param is not None and len(items) > 1:
+                _validate_distinct_param(name, items, spec.distinct_param)
 
         items = expand_property_items(name, items)
 
-        validated = [self.parse_property(type_info.annotation, prop) for prop in items]
+        validated = [
+            parsed
+            for prop in items
+            if (parsed := self.parse_property(type_info.annotation, prop))
+            is not IGNORED_PROPERTY
+        ]
         return (
             validated
             if type_info.is_repeated
@@ -285,6 +333,63 @@ class Registry:
 
 
 DATA_TYPE: Registry = Registry()
+# Sentinel returned by a type's __parse_property_value__ to ignore an
+# unrecognized future VALUE type (e.g. RFC 9073 Section 6.5 STYLED-DESCRIPTION).
+IGNORED_PROPERTY: Any = object()
+
+CROSS_PROPERTY_PARAMS = frozenset({"LABEL", "ORDER", "DERIVED"})
+
+
+class PropertyModel(BaseModel):
+    """Base class for structured iCalendar property models.
+
+    Preserves unmodeled cross-property parameters (`LABEL`, `ORDER`, `DERIVED`)
+    and `X-*` extension parameters on each property instance across round-trips
+    and list mutations.
+    """
+
+    _extra_params: list[ParsedPropertyParameter] = PrivateAttr(default_factory=list)
+
+    def __eq__(self, other: Any) -> bool:
+        """Compare modeled fields, ignoring preserved unmodeled parameters."""
+        if not isinstance(other, PropertyModel):
+            return super().__eq__(other)
+        return (
+            self.__class__ is other.__class__
+            and (self.__pydantic_extra__ or {}) == (other.__pydantic_extra__ or {})
+            and self.__dict__ == other.__dict__
+        )
+
+    @classmethod
+    @cache
+    def _modeled_param_names(cls) -> frozenset[str]:
+        """Return uppercase RFC parameter names modeled directly on `cls`."""
+        return frozenset(
+            (field.alias or name).upper() for name, field in cls.model_fields.items()
+        )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _capture_extra_params(
+        cls, values: Any, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        """Capture unmodeled X-* and cross-property parameters on this instance."""
+        extra: list[ParsedPropertyParameter] = []
+        if isinstance(values, dict) and (raw_params := values.get("params")):
+            modeled = cls._modeled_param_names()
+            for param in raw_params:
+                name = param["name"]
+                upper = name.upper()
+                if upper in modeled:
+                    continue
+                if name.startswith(("X-", "x-")) or upper in CROSS_PROPERTY_PARAMS:
+                    extra.append(
+                        ParsedPropertyParameter(name=name, values=list(param["values"]))
+                    )
+        instance = handler(values)
+        if extra:
+            instance._extra_params = extra
+        return instance
 
 
 def encode_model_property_params(
@@ -317,6 +422,11 @@ def encode_model_property_params(
                 for item in raw_values
             ]
         params.append(ParsedPropertyParameter(name=key, values=encoded_values))
+    if isinstance(model, PropertyModel) and model._extra_params:
+        params.extend(
+            ParsedPropertyParameter(name=p.name, values=list(p.values))
+            for p in model._extra_params
+        )
     return params or None
 
 

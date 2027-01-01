@@ -7,9 +7,11 @@ Constructed Data
 from __future__ import annotations
 
 # import traceback
+import asyncio
 import copy
 import inspect
 import sys
+import threading
 from functools import partial
 from typing import Any as _Any
 from typing import Callable, Dict, FrozenSet
@@ -260,6 +262,30 @@ class SequenceMetaclass(ElementMetaclass):
         return cast(Sequence, type.__call__(new_type, *args, **kwargs))
 
 
+def _run_in_own_loop(coroutine) -> _Any:
+    """
+    Run a coroutine to completion and return its result, or raise its
+    exception.  It runs in a thread with its own event loop, so it works
+    whether or not an event loop is running in this thread, like the property
+    functions of local objects (see local/object.py).
+    """
+    outcome: Dict[str, _Any] = {}
+
+    def run() -> None:
+        try:
+            outcome["result"] = asyncio.run(coroutine)
+        except BaseException as err:
+            outcome["error"] = err
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join()
+
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("result")
+
+
 @bacpypes_debugging
 class Sequence(Element, DebugContents, metaclass=SequenceMetaclass):
     """
@@ -335,6 +361,16 @@ class Sequence(Element, DebugContents, metaclass=SequenceMetaclass):
                         f"    - {attr} casting call: %r, element: %r", value, element
                     )
                 value = element(element.cast(value))
+
+            # a property whose setter is a coroutine function returns a
+            # coroutine that setting the attribute would drop, run it
+            if attr in self._property_elements:
+                attr_property = inspect.getattr_static(self, attr)
+                if inspect.iscoroutinefunction(attr_property.fset):
+                    if _debug:
+                        Sequence._debug(f"    - {attr} has a coroutine setter")
+                    _run_in_own_loop(attr_property.fset(self, value))
+                    continue
 
             super().__setattr__(attr, value)
 
@@ -1213,10 +1249,17 @@ class ExtendedList(list, ElementInterface, metaclass=ExtendedListMetaclass):  # 
                 if _debug:
                     ExtendedList._debug("    - value: %r", value)
 
+                # an element that consumed no tags isn't in the encoding, like
+                # a sequence of optional elements that are all absent, and
+                # trying again from the same tag would never end
+                consumed = len(tag_list.tagList) - len(tag_list_copy.tagList)
+                if consumed == 0:
+                    if _debug:
+                        ExtendedList._debug("    - no tags consumed")
+                    break
+
                 # delete from this list the tags that were consumed
-                del tag_list.tagList[
-                    : len(tag_list.tagList) - len(tag_list_copy.tagList)
-                ]
+                del tag_list.tagList[:consumed]
             except (AttributeError, InvalidTag):
                 break
 
@@ -1250,6 +1293,11 @@ def SequenceOf(cls: type, **kwargs: _Any) -> type:
     # no SequenceOf(SequenceOf(...)) allowed
     if cls in _sequence_of_classes:
         raise TypeError("nested sequences disallowed")
+    # no SequenceOf(ListOf(...)) allowed, like ListOf(ListOf(...)) there is no
+    # encoding that keeps the boundaries between the lists, only a
+    # BACnetARRAY of BACnetLIST has one (Clause 20.2.20)
+    if cls in _list_of_classes:
+        raise TypeError("sequences of lists disallowed")
     # no SequenceOf(ArrayOf(...)) allowed
     if cls in _array_of_classes:
         raise TypeError("sequences of arrays disallowed")
@@ -1317,7 +1365,7 @@ def ListOf(cls: type, **kwargs: _Any) -> type:
         raise TypeError("nested sequences disallowed")
     # no ListOf(ListOf(...)) allowed
     if cls in _list_of_classes:
-        raise TypeError("sequences of arrays disallowed")
+        raise TypeError("nested lists disallowed")
     # no ListOf(ArrayOf(...)) allowed
     if cls in _array_of_classes:
         raise TypeError("sequences of arrays disallowed")
@@ -1356,6 +1404,22 @@ def ListOf(cls: type, **kwargs: _Any) -> type:
 
     # return this new type
     return new_class
+
+
+def _cast_array_item(cls: type, item: _Any, index: Optional[int] = None) -> _Any:
+    if isinstance(item, cls):
+        return item
+    if issubclass(cls, Atomic):
+        return cls(cls.cast(item))
+    if (
+        issubclass(cls, List)
+        and isinstance(item, (list, tuple))
+        and not isinstance(item, ExtendedList)
+    ):
+        return cls(item)
+    if index is not None:
+        raise TypeError(f"item {index}: {cls} expected")
+    raise TypeError(f"{cls} expected")
 
 
 @bacpypes_debugging
@@ -1406,22 +1470,12 @@ class ArrayMetaclass(ExtendedListMetaclass):
             if (new_type._length is not None) and (len(args[0]) != new_type._length):
                 raise ValueError("invalid list length")
 
-            if issubclass(new_type._subtype, Atomic):
-                ding = False
-                new_list = []
-                for i, item in enumerate(args[0]):
-                    if not isinstance(item, new_type._subtype):
-                        if _debug:
-                            ArrayMetaclass._debug(f"    - [{i}] casting call: {item!r}")
-                        item = new_type._subtype(new_type._subtype.cast(item))
-                        ding = True
-                    new_list.append(item)
-                if ding:
-                    args = (new_list,)
-            else:
-                for i, item in enumerate(args[0]):
-                    if not isinstance(item, new_type._subtype):
-                        raise TypeError(f"item {i}: {new_type._subtype} expected")
+            args = (
+                [
+                    _cast_array_item(new_type._subtype, item, i)
+                    for i, item in enumerate(args[0])
+                ],
+            )
         elif new_type._length is not None:
             if new_type._init is None:
                 new_list = list(new_type._subtype() for i in range(new_type._length))
@@ -1456,15 +1510,7 @@ class Array(ExtendedList, metaclass=ArrayMetaclass):
         if self._length is not None:
             raise RuntimeError("fixed length array")
 
-        cls = self._subtype
-
-        if issubclass(cls, Atomic) and (not isinstance(item, cls)):
-            if _debug:
-                Array._debug(f"    - casting call: {item!r}")
-            item = cls(cls.cast(item))
-        elif not isinstance(item, cls):
-            raise TypeError(f"{cls} expected")
-
+        item = _cast_array_item(self._subtype, item)
         super().append(item)
 
     def __getitem__(self, item: Union[int, slice]) -> _Any:
@@ -1483,26 +1529,9 @@ class Array(ExtendedList, metaclass=ArrayMetaclass):
         cls = self._subtype
 
         if isinstance(item, slice):
-            if issubclass(cls, Atomic):
-                ding = False
-                new_list = []
-                for i, list_item in enumerate(value):
-                    if not isinstance(list_item, cls):
-                        list_item = cls(cls.cast(list_item))
-                        ding = True
-                    new_list.append(list_item)
-                if ding:
-                    value = new_list
-            else:
-                for i, list_item in enumerate(value):
-                    if not isinstance(list_item, cls):
-                        raise TypeError(f"item {i}: {cls} expected")
-        elif issubclass(cls, Atomic) and (not isinstance(value, cls)):
-            if _debug:
-                Array._debug(f"    - casting call: {value!r}")
-            value = cls(cls.cast(value))
-        elif not isinstance(value, cls):
-            raise TypeError(f"{cls} expected")
+            value = [_cast_array_item(cls, v, i) for i, v in enumerate(value)]
+        else:
+            value = _cast_array_item(cls, value)
 
         # pass along as usual
         super().__setitem__(item, value)
@@ -1518,6 +1547,75 @@ class Array(ExtendedList, metaclass=ArrayMetaclass):
             raise RuntimeError("fixed length array")
 
         return super().__delitem__(item)
+
+    def encode(self) -> TagList:
+        """Encode an array as a tag list."""
+        if not (issubclass(self._subtype, List) and self._subtype._context is None):
+            return super().encode()
+
+        if _debug:
+            Array._debug("(%s).encode", self.__class__.__name__)
+
+        tag_list = TagList()
+
+        # maybe context tagged
+        if self._context is not None:
+            tag_list.append(OpeningTag(self._context))
+
+        # Clause 20.2.20: each BACnetLIST element is framed by context tag [0]
+        for item in self:
+            tag_list.append(OpeningTag(0))
+            tag_list.extend(item.encode())
+            tag_list.append(ClosingTag(0))
+
+        # maybe context tagged
+        if self._context is not None:
+            tag_list.append(ClosingTag(self._context))
+
+        return tag_list
+
+    @classmethod
+    def decode(cls, tag_list: TagList) -> Array:
+        """Decode an array from a tag list."""
+        if not (issubclass(cls._subtype, List) and cls._subtype._context is None):
+            return cast(Array, super().decode(tag_list))
+
+        if _debug:
+            Array._debug(
+                "(%s).decode %r _context=%r", cls.__name__, tag_list, cls._context
+            )
+
+        # look ahead for elements
+        tag: Optional[Tag] = tag_list.peek()
+        if _debug:
+            Array._debug("    - first tag: %r", tag)
+
+        # if this is context encoded, check and consume the opening tag
+        if cls._context is not None:
+            if (not tag) or (tag.tag_class != TagClass.opening):
+                raise InvalidTag(f"opening tag {cls._context} expected")
+            if tag.tag_number != cls._context:
+                raise InvalidTag("mismatched context")
+            tag_list.pop()
+            tag = tag_list.peek()
+
+        # Clause 20.2.20: each BACnetLIST element is framed by context tag [0]
+        framed = ListOf(cls._subtype._subtype, _context=0)
+        list_elements = []
+        while tag and tag.tag_class != TagClass.closing:
+            list_elements.append(cls._subtype(framed.decode(tag_list)))
+            tag = tag_list.peek()
+
+        # if this is context encoded, check and consume the closing tag
+        if cls._context is not None:
+            if (not tag) or (tag.tag_class != TagClass.closing):
+                raise InvalidTag(f"closing tag {cls._context} expected")
+            if tag.tag_number != cls._context:
+                raise InvalidTag("mismatched context")
+            tag_list.pop()
+
+        # return the array, initialized with the list elements
+        return cls(list_elements)
 
     @classmethod
     async def read_property(

@@ -112,6 +112,8 @@ SymbolSyncObj_init (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_symsync_create (sps, bn, zeta, order, ted);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "SymbolSync: invalid parameter (need bn >= 0 and zeta "
                        "> 0, both finite, whose loop gains come out finite)");
@@ -126,7 +128,7 @@ SymbolSyncObj_steps_max_out (SymbolSyncObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_symsync_steps_max_out (self->handle));
@@ -137,7 +139,7 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -182,7 +184,7 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
           return NULL;
         }
       size_t _omax    = dp_symsync_steps_max_out (self->handle);
@@ -201,7 +203,7 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -215,6 +217,12 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_symsync_steps (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -245,7 +253,7 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -273,7 +281,7 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -286,6 +294,12 @@ SymbolSyncObj_steps (SymbolSyncObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_symsync_steps (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -318,7 +332,7 @@ SymbolSyncObj_set_telemetry (SymbolSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "tlm", "prefix", "decim", NULL };
@@ -366,7 +380,7 @@ SymbolSyncObj_set_telemetry (SymbolSyncObject *self, PyObject *args,
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   int _rc = dp_symsync_set_telemetry (self->handle, tlm, prefix, decim);
@@ -391,7 +405,7 @@ SymbolSyncObj_configure (SymbolSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "bn", "zeta", NULL };
@@ -401,7 +415,7 @@ SymbolSyncObj_configure (SymbolSyncObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   int _rc = dp_symsync_configure (self->handle, bn, zeta);
@@ -420,7 +434,7 @@ SymbolSyncObj_configure_lock (SymbolSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "rolloff", "esno_min_db", "pfa", "pd", NULL };
@@ -433,7 +447,7 @@ SymbolSyncObj_configure_lock (SymbolSyncObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   int _rc = dp_symsync_configure_lock (self->handle, rolloff, esno_min_db, pfa,
@@ -453,7 +467,7 @@ SymbolSyncObj_configure_lock_raw (SymbolSyncObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -507,7 +521,7 @@ SymbolSyncObj_configure_lock_raw (SymbolSyncObject *self, PyObject *args,
   uint32_t n_down = (uint32_t)n_down_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   dp_symsync_configure_lock_raw (self->handle, avgs, up_thresh, down_thresh,
@@ -520,12 +534,12 @@ SymbolSyncObj_reset (SymbolSyncObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   dp_symsync_reset (self->handle);
@@ -538,7 +552,7 @@ SymbolSyncObj_state_bytes (SymbolSyncObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_symsync_state_bytes (self->handle));
@@ -549,7 +563,7 @@ SymbolSyncObj_get_state (SymbolSyncObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   size_t    _n = dp_symsync_state_bytes (self->handle);
@@ -565,7 +579,7 @@ SymbolSyncObj_set_state (SymbolSyncObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -573,9 +587,14 @@ SymbolSyncObj_set_state (SymbolSyncObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_symsync_state_bytes (self->handle))
+  size_t _need = dp_symsync_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_symsync_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -590,7 +609,7 @@ SymbolSync_getprop_bn (SymbolSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_symsync_get_bn (self->handle));
@@ -601,7 +620,7 @@ SymbolSync_setprop_bn (SymbolSyncObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -609,7 +628,7 @@ SymbolSync_setprop_bn (SymbolSyncObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return -1;
     }
   int _rc = dp_symsync_set_bn (self->handle, v);
@@ -630,7 +649,7 @@ SymbolSync_getprop_timing_error (SymbolSyncObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_symsync_get_timing_error (self->handle));
@@ -640,7 +659,7 @@ SymbolSync_getprop_rate (SymbolSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_symsync_get_rate (self->handle));
@@ -651,7 +670,7 @@ SymbolSync_getprop_lock_stat (SymbolSyncObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_symsync_get_lock_stat (self->handle));
@@ -661,7 +680,7 @@ SymbolSync_getprop_locked (SymbolSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_symsync_get_locked (self->handle)));
@@ -671,7 +690,7 @@ SymbolSync_getprop__capsule (SymbolSyncObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SymbolSync is destroyed");
       return NULL;
     }
   /* Lent, not owned: the capsule never frees the pointer, and

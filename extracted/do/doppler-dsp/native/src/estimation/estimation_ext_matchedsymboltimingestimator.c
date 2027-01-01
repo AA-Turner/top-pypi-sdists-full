@@ -94,6 +94,8 @@ MatchedSymbolTimingEstimatorObj_init (MatchedSymbolTimingEstimatorObject *self,
   self->handle = dp_timing_est_create_matched (sps, pulse, beta, span);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "MatchedSymbolTimingEstimator: invalid parameter "
                        "(need a finite sps of 4 or more, pulse iandd or rrc, "
@@ -153,7 +155,8 @@ MatchedSymbolTimingEstimatorObj_estimate (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   PyObject *in_obj = NULL;
@@ -180,7 +183,8 @@ MatchedSymbolTimingEstimatorObj_estimate (
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -194,6 +198,11 @@ MatchedSymbolTimingEstimatorObj_estimate (
     _r = dp_timing_est_estimate (_jm_h, _ng0, n_in);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   PyObject *_o
       = PyStructSequence_New (MatchedSymbolTimingEstimatorObj_estimate_type);
@@ -215,12 +224,14 @@ MatchedSymbolTimingEstimatorObj_reset (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   dp_timing_est_reset (self->handle);
@@ -233,7 +244,8 @@ MatchedSymbolTimingEstimatorObj_state_bytes (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_timing_est_state_bytes (self->handle));
@@ -245,7 +257,8 @@ MatchedSymbolTimingEstimatorObj_get_state (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   size_t    _n = dp_timing_est_state_bytes (self->handle);
@@ -262,7 +275,8 @@ MatchedSymbolTimingEstimatorObj_set_state (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -270,10 +284,14 @@ MatchedSymbolTimingEstimatorObj_set_state (
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_timing_est_state_bytes (self->handle))
+  size_t _need = dp_timing_est_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_timing_est_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -289,7 +307,8 @@ MatchedSymbolTimingEstimator_getprop_sps (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "MatchedSymbolTimingEstimator is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->sps);

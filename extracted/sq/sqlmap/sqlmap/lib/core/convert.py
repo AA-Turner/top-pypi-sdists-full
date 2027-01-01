@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -305,7 +305,10 @@ def htmlUnescape(value):
             import html
             return html.unescape(value)
         else:
-            return html_parser.HTMLParser().unescape(value)
+            try:
+                return html_parser.HTMLParser().unescape(value)
+            except OverflowError:   # Note: numeric reference(s) not fitting into C integer (e.g. '&#99999999999;') are left as is
+                return html_parser.HTMLParser().unescape(re.sub(r"(?i)&(#(?:x0*[1-9a-f][0-9a-f]{6}|0*[1-9]\d{7}))", r"&amp;\g<1>", value))
     return value
 
 def singleTimeWarnMessage(message):  # Cross-referenced function
@@ -416,6 +419,10 @@ def decodeBase64(value, binary=True, encoding=None):
     True
     >>> decodeBase64("MTIzNA==") == b"1234"
     True
+    >>> decodeBase64("MTIzNA=") == b"1234"
+    True
+    >>> decodeBase64("MTIz\\nNA==") == b"1234"
+    True
     """
 
     if value is None:
@@ -424,8 +431,7 @@ def decodeBase64(value, binary=True, encoding=None):
     padding = b'=' if isinstance(value, bytes) else '='
 
     # Reference: https://stackoverflow.com/a/49459036
-    if not value.endswith(padding):
-        value += 3 * padding
+    value += 3 * padding    # Note: excess is ignored (e.g. already padded value)
 
     # Reference: https://en.wikipedia.org/wiki/Base64#URL_applications
     # Reference: https://perldoc.perl.org/MIME/Base64.html
@@ -554,7 +560,8 @@ def getUnicode(value, encoding=None, noneToNull=False):
     """
 
     # Best position for --time-limit mechanism
-    if conf.get("timeLimit") and kb.get("startTime") and (time.time() - kb.startTime > conf.timeLimit):
+    if (conf.get("timeLimit") or 0) > 0 and kb.get("startTime") and (time.time() - kb.startTime > conf.timeLimit):
+        kb.timeLimitReached = True
         raise SystemExit
 
     if noneToNull and value is None:
@@ -567,20 +574,24 @@ def getUnicode(value, encoding=None, noneToNull=False):
         candidates = filterNone((encoding, kb.get("pageEncoding") if kb.get("originalPage") else None, conf.get("encoding"), UNICODE_ENCODING, sys.getfilesystemencoding()))
         if all(_ in value for _ in (b'<', b'>')):
             pass
-        elif b'\n' not in value and re.search(r"(?i)\w+\.\w{2,3}\Z|\A(\w:\\|/\w+)", six.text_type(value, UNICODE_ENCODING, errors="ignore")):
+        elif b'\n' not in value and re.search(r"(?i)\w\.\w{2,3}\Z|\A(\w:\\|/\w+)", six.text_type(value, UNICODE_ENCODING, errors="ignore")):
             candidates = filterNone((encoding, sys.getfilesystemencoding(), kb.get("pageEncoding") if kb.get("originalPage") else None, UNICODE_ENCODING, conf.get("encoding")))
         elif conf.get("encoding") and b'\n' not in value:
             candidates = filterNone((encoding, conf.get("encoding"), kb.get("pageEncoding") if kb.get("originalPage") else None, sys.getfilesystemencoding(), UNICODE_ENCODING))
 
         for candidate in candidates:
+            # Note: ASCII only value (e.g. everything internal on Python 2) can't be a valid UTF-16/UTF-32 one, while it would be "successfully" decoded to garbage
+            if re.search(r"(?i)\Autf[-_ ]?(16|32)", candidate) and not re.search(b"[^\x01-\x7f]", value):
+                continue
+
             try:
                 return six.text_type(value, candidate)
-            except (UnicodeDecodeError, LookupError):
+            except (UnicodeError, LookupError):
                 pass
 
         try:
             return six.text_type(value, encoding or (kb.get("pageEncoding") if kb.get("originalPage") else None) or UNICODE_ENCODING)
-        except (UnicodeDecodeError, LookupError):  # LookupError: an unknown/invalid encoding name must fall back, not crash
+        except (UnicodeError, LookupError):  # LookupError: an unknown/invalid encoding name must fall back, not crash
             return six.text_type(value, UNICODE_ENCODING, errors="reversible")
     elif isListLike(value):
         value = list(getUnicode(_, encoding, noneToNull) for _ in value)

@@ -3,11 +3,9 @@ import io
 import json
 import os
 import pickle
-import tempfile
 from collections import defaultdict
-from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
+from xml.etree import ElementTree  # nosec
 
 from toposort import CircularDependencyError
 
@@ -29,12 +27,14 @@ from xsdata.codegen.parsers.schema import SchemaParser
 from xsdata.codegen.stopwatch import stopwatch, stopwatches
 from xsdata.codegen.utils import ClassUtils
 from xsdata.codegen.writer import CodeWriter
+from xsdata.formats.dataclass.context import XmlContext
 from xsdata.formats.dataclass.models.generics import AnyElement
 from xsdata.formats.dataclass.parsers import TreeParser
 from xsdata.logger import logger
 from xsdata.models.config import GeneratorConfig
+from xsdata.models.enums import Namespace
 from xsdata.models.wsdl import Definitions
-from xsdata.models.xsd import Schema
+from xsdata.models.xsd import Import, Override, Schema
 from xsdata.utils import collections
 
 TYPE_UNKNOWN = 0
@@ -45,54 +45,13 @@ TYPE_XML = 4
 TYPE_JSON = 5
 
 
-class SupportedType(NamedTuple):
-    """A supported resource model representation.
-
-    Attributes:
-        id: The integer identifier
-        name: The name of the resource type
-        match_uri: A callable to match against URI strings
-        match_content: A callable to match against the raw file content
-    """
-
-    id: int
-    name: str
-    match_uri: Callable
-    match_content: Callable
-
-
-supported_types = [
-    SupportedType(
-        id=TYPE_DEFINITION,
-        name="wsdl",
-        match_uri=lambda x: x.endswith("wsdl"),
-        match_content=lambda x: x.endswith("definitions>"),
-    ),
-    SupportedType(
-        id=TYPE_SCHEMA,
-        name="xsd",
-        match_uri=lambda x: x.endswith("xsd"),
-        match_content=lambda x: x.endswith("schema>"),
-    ),
-    SupportedType(
-        id=TYPE_DTD,
-        name="dtd",
-        match_uri=lambda x: x.endswith("dtd"),
-        match_content=lambda x: "<!ELEMENT" in x,
-    ),
-    SupportedType(
-        id=TYPE_XML,
-        name="xml",
-        match_uri=lambda x: x.endswith("xml"),
-        match_content=lambda x: x.endswith(">"),
-    ),
-    SupportedType(
-        id=TYPE_JSON,
-        name="json",
-        match_uri=lambda x: x.endswith("json"),
-        match_content=lambda x: x.endswith("}"),
-    ),
-]
+EXTENSIONS = {
+    "wsdl": TYPE_DEFINITION,
+    "xsd": TYPE_SCHEMA,
+    "dtd": TYPE_DTD,
+    "xml": TYPE_XML,
+    "json": TYPE_JSON,
+}
 
 
 class ResourceTransformer:
@@ -105,18 +64,35 @@ class ResourceTransformer:
 
     Attributes:
         classes: A list of class instances
-        processed: A list of processed uris
+        processed: A uri/content hash map of the processed resources
         preloaded: A uri/content map used as cache
+        sources: A uri/content map of the loaded schemas
+        parsed: The parsed schema uri/namespace pairs
+        compiled: The parsed schema uri/target namespace pairs
+        context: The binding context, shared by all the schema parsers
     """
 
-    __slots__ = ("classes", "config", "preloaded", "processed")
+    __slots__ = (
+        "classes",
+        "compiled",
+        "config",
+        "context",
+        "parsed",
+        "preloaded",
+        "processed",
+        "sources",
+    )
 
     def __init__(self, config: GeneratorConfig):
         """Initialize the transformer."""
         self.config = config
         self.classes: list[Class] = []
-        self.processed: list[str] = []
+        self.processed: dict[str, str] = {}
         self.preloaded: dict = {}
+        self.sources: dict[str, bytes] = {}
+        self.parsed: set[tuple[str, str | None]] = set()
+        self.compiled: set[tuple[str, str | None]] = set()
+        self.context = XmlContext()
 
     def process(self, uris: list[str], cache: bool = False) -> None:
         """Process a list of resolved URI strings.
@@ -126,15 +102,10 @@ class ResourceTransformer:
             cache: Specifies whether to catch the initial parsed classes
         """
         cache_file = self.get_cache_file(uris) if cache else None
-        if cache_file and cache_file.exists():
-            logger.info(f"Loading from cache {cache_file}")
-
-            self.classes = pickle.loads(cache_file.read_bytes())
-        else:
+        if not cache_file or not self.load_cache(cache_file):
             self.process_sources(uris)
-
-        if cache_file and not cache_file.exists():
-            cache_file.write_bytes(pickle.dumps(self.classes))
+            if cache_file:
+                cache_file.write_bytes(pickle.dumps((self.classes, self.processed)))
 
         try:
             self.process_classes()
@@ -143,12 +114,43 @@ class ResourceTransformer:
         except (CircularDependencyError, ImportError):
             raise CodegenError(
                 "Circular Dependencies Found",
-                help="Try a different structure style and/or enable unnest classes. "
-                "Cleanup previously generated packages and modules.",
+                help="Try --structure-style clusters. If it still fails, "
+                "add --unnest-classes.",
+                docs="https://xsdata.readthedocs.io/en/latest/codegen/config/#circular-dependencies-found",
             )
 
         for name, times in stopwatches.items():
             logger.debug(f"{name} - {sum(times) / 1e9}s")
+
+    def load_cache(self, cache_file: Path) -> bool:
+        """Load the classes from the cache, unless a local source changed.
+
+        Args:
+            cache_file: The cache file path
+
+        Returns:
+            Whether the classes were loaded.
+        """
+        if not cache_file.exists():
+            return False
+
+        classes, processed = pickle.loads(cache_file.read_bytes())  # NOSONAR
+        for uri, digest in processed.items():
+            if uri.startswith("file:") and self.hash_resource(uri) != digest:
+                logger.info("Ignoring the cache, source changed %s", uri)
+                return False
+
+        logger.info(f"Loading from cache {cache_file}")
+        self.classes = classes
+        return True
+
+    @classmethod
+    def hash_resource(cls, uri: str) -> str:
+        """Return the content hash, or an empty string if the resource is missing."""
+        try:
+            return hashlib.md5(opener.open(uri).read()).hexdigest()  # nosec
+        except OSError:
+            return ""
 
     def process_sources(self, uris: list[str]) -> None:
         """Process a list of resolved URI strings.
@@ -191,11 +193,32 @@ class ResourceTransformer:
     def process_schemas(self, uris: list[str]) -> None:
         """Process a list of xsd resources.
 
+        Schemas without a target namespace are compiled last, and
+        only if no other schema included them, so that they inherit
+        the namespace of the including schemas.
+
         Args:
             uris: A list of xsd URI strings to process
         """
+        chameleons = {}
         for uri in uris:
-            self.process_schema(uri)
+            schema = self.parse_schema(uri, None)
+            if schema is None:
+                continue
+
+            if schema.target_namespace:
+                self.convert_schema(schema)
+            else:
+                chameleons[self.resource_key(uri)] = schema
+
+        # An empty namespace marks an explicit import, unlike a standalone
+        # schema (None) that may still be included under another namespace.
+        included = {
+            location for location, namespace in self.compiled if namespace is not None
+        }
+        for location, schema in chameleons.items():
+            if location not in included:
+                self.convert_schema(schema)
 
     def process_dtds(self, uris: list[str]) -> None:
         """Process a list of dtd resources.
@@ -243,6 +266,8 @@ class ResourceTransformer:
                 any_element: AnyElement = parser.from_bytes(input_stream)
                 classes.extend(ElementMapper.map(any_element, location))
 
+        classes.extend(ElementMapper.build_simple_classes(classes))
+        ElementMapper.build_nil_values(classes)
         self.classes.extend(ClassUtils.reduce_classes(classes))
 
     def process_json_documents(self, uris: list[str]) -> None:
@@ -299,9 +324,56 @@ class ResourceTransformer:
         """
         for sub in schema.included():
             if sub.location:
-                self.process_schema(sub.location, schema.target_namespace)
+                namespace = (
+                    (sub.namespace or "")
+                    if isinstance(sub, Import)
+                    else schema.target_namespace
+                )
+                self.process_schema(sub.location, namespace)
+
+        for override in schema.overrides:
+            self.apply_overridden_defaults(override, schema)
 
         self.classes.extend(self.generate_classes(schema))
+
+    def apply_overridden_defaults(self, override: Override, schema: Schema) -> None:
+        """Apply the defaults of the schemas that define the overridden components.
+
+        An override can also replace the components of the schemas its target
+        includes. The ones that replace nothing use the defaults of their schema.
+
+        Args:
+            override: The xsd override instance
+            schema: The schema of the override
+        """
+        owners: dict[tuple[str, str | None], Schema] = {}
+        pending = [override.location]
+        seen = set()
+        for uri in pending:
+            resource = self.resource_key(uri or "")
+            if resource in seen or resource not in self.sources:
+                continue
+
+            seen.add(resource)
+            parser = SchemaParser(
+                context=self.context,
+                target_namespace=schema.target_namespace,
+                location=uri,
+            )
+            source = parser.from_bytes(self.sources[resource], Schema)
+            for container in (source, *source.redefines):
+                for child in container.children():
+                    name = getattr(child, "name", None)
+                    owners.setdefault((child.class_name, name), source)
+
+            pending.extend(
+                sub.location for sub in source.included() if not isinstance(sub, Import)
+            )
+
+        for child in override.children():
+            name = getattr(child, "name", None)
+            owner = owners.get((child.class_name, name), schema)
+            SchemaParser.from_schema(owner).apply_defaults(child)
 
     def convert_definitions(self, definitions: Definitions) -> None:
         """Convert a definitions instance to codegen classes."""
@@ -322,17 +394,43 @@ class ResourceTransformer:
     def parse_schema(self, uri: str, namespace: str | None) -> Schema | None:
         """Parse the given URI and return the schema instance.
 
+        A schema is returned once per target namespace, chameleon
+        schemas inherit the namespace of the including schema.
+
         Args:
             uri: The resource URI
             namespace: The target namespace
         """
-        input_stream = self.load_resource(uri)
-        if input_stream is None:
+        key = (uri, namespace)
+        if key in self.parsed:
             return None
 
+        self.parsed.add(key)
+        resource = self.resource_key(uri)
+        input_stream = self.sources.get(resource)
+        if input_stream is None:
+            input_stream = self.load_resource(uri)
+            if input_stream is None:
+                return None
+
+            self.sources[resource] = input_stream
+
         logger.info("Parsing schema %s", uri)
-        parser = SchemaParser(target_namespace=namespace, location=uri)
-        return parser.from_bytes(input_stream, Schema)
+        parser = SchemaParser(
+            context=self.context, target_namespace=namespace, location=uri
+        )
+        schema = parser.from_bytes(input_stream, Schema)
+        compiled = (resource, schema.target_namespace)
+        if compiled in self.compiled:
+            return None
+
+        self.compiled.add(compiled)
+        return schema
+
+    @classmethod
+    def resource_key(cls, uri: str) -> str:
+        """Return the same key for the http and the https address of a schema."""
+        return uri.replace("https:", "http:", 1)
 
     def parse_definitions(
         self,
@@ -357,7 +455,7 @@ class ResourceTransformer:
             if not imp.location:
                 continue
 
-            if imp.location.endswith("wsdl"):
+            if self.classify_resource(imp.location) == TYPE_DEFINITION:
                 sub_definition = self.parse_definitions(imp.location, namespace)
                 if sub_definition:
                     definitions.merge(sub_definition)
@@ -376,9 +474,11 @@ class ResourceTransformer:
             The raw bytes content or None if the resource could not be read
         """
         if uri not in self.processed:
+            self.processed[uri] = ""
             try:
-                self.processed.append(uri)
-                return self.preloaded.pop(uri, None) or opener.open(uri).read()  # nosec
+                content = self.preloaded.pop(uri, None) or opener.open(uri).read()  # nosec
+                self.processed[uri] = hashlib.md5(content).hexdigest()  # nosec
+                return content
             except OSError:
                 logger.warning("Resource not found %s", uri)
         else:
@@ -395,21 +495,46 @@ class ResourceTransformer:
         Returns:
             The resource integer identifier.
         """
-        for supported_type in supported_types:
-            if supported_type.match_uri(uri):
-                return supported_type.id
+        for extension, resource_type in EXTENSIONS.items():
+            if uri.endswith(extension):
+                return resource_type
 
         src = self.load_resource(uri)
         if src is not None:
             self.preloaded[uri] = src
-            self.processed.clear()
-            text = src.decode("utf-8").strip()
-
-            for supported_type in supported_types:
-                if supported_type.match_content(text):
-                    return supported_type.id
+            del self.processed[uri]
+            text = src.decode(json.detect_encoding(src), "replace").strip()
+            return self.classify_content(text)
 
         return TYPE_UNKNOWN
+
+    @classmethod
+    def classify_content(cls, text: str) -> int:
+        """Detect the resource type by the root element or the syntax.
+
+        Args:
+            text: The resource content
+
+        Returns:
+            The resource integer identifier.
+        """
+        try:
+            events = ElementTree.iterparse(io.StringIO(text), ("start",))  # nosec
+            _, root = next(events)
+        except ElementTree.ParseError:
+            if "<!ELEMENT" in text:
+                return TYPE_DTD
+            if text.endswith(">"):
+                return TYPE_XML
+            if text.endswith(("}", "]")):
+                return TYPE_JSON
+            return TYPE_UNKNOWN
+
+        if root.tag == f"{{{Namespace.XS.uri}}}schema":
+            return TYPE_SCHEMA
+        if root.tag == "{http://schemas.xmlsoap.org/wsdl/}definitions":
+            return TYPE_DEFINITION
+        return TYPE_XML
 
     def analyze_classes(self, classes: list[Class]) -> list[Class]:
         """Analyzer the given class list and return the final list of classes."""
@@ -434,16 +559,19 @@ class ResourceTransformer:
 
         return main, inner
 
-    @classmethod
-    def get_cache_file(cls, uris: list[str]) -> Path:
+    def get_cache_file(self, uris: list[str]) -> Path:
         """Return the cache path for the raw mapped classes.
+
+        The package is part of the key, json classes are named after it.
 
         Args:
             uris: A list of URI strings
 
         Returns:
-            A temporary file path instance
+            A file path in the user's private cache directory
         """
-        key = hashlib.md5("".join(uris).encode()).hexdigest()
-        tempdir = tempfile.gettempdir()
-        return Path(tempdir).joinpath(f"xsdata.{__version__}.{key}.cache")
+        package = self.config.output.package
+        key = hashlib.md5("".join([*uris, package]).encode()).hexdigest()  # nosec
+        cache_dir = Path.home().joinpath(".cache", "xsdata")
+        cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return cache_dir.joinpath(f"{__version__}.{key}.cache")

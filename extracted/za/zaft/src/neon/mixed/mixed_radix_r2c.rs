@@ -1,0 +1,1018 @@
+/*
+ * // Copyright (c) Radzivon Bartoshyk 9/2025. All rights reserved.
+ * //
+ * // Redistribution and use in source and binary forms, with or without modification,
+ * // are permitted provided that the following conditions are met:
+ * //
+ * // 1.  Redistributions of source code must retain the above copyright notice, this
+ * // list of conditions and the following disclaimer.
+ * //
+ * // 2.  Redistributions in binary form must reproduce the above copyright notice,
+ * // this list of conditions and the following disclaimer in the documentation
+ * // and/or other materials provided with the distribution.
+ * //
+ * // 3.  Neither the name of the copyright holder nor the names of its
+ * // contributors may be used to endorse or promote products derived from
+ * // this software without specific prior written permission.
+ * //
+ * // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * // AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * // IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * // DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * // FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * // DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * // SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * // CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+#![allow(clippy::modulo_one)]
+use crate::err::try_vec;
+#[cfg(feature = "fcma")]
+use crate::neon::mixed::neon_store::FcmaTwiddleF;
+use crate::neon::mixed::neon_store::{NeonStoreF, SplitTwiddleF};
+use crate::neon::util::v_transpose_complex_f32;
+use crate::util::compute_twiddle;
+use crate::{FftExecutor, R2CFftExecutor, ZaftError};
+use num_complex::Complex;
+use num_traits::{Float, Zero};
+use std::sync::Arc;
+
+#[inline(always)]
+fn transpose_spectrum_tail<T: Float, const RADIX: usize, const RETAINED: usize>(
+    src: &[Complex<T>],
+    dst: &mut [Complex<T>],
+    width: usize,
+    first_column: usize,
+) {
+    let (columns, center) = dst.as_chunks_mut::<RADIX>();
+    debug_assert_eq!(src.len(), RETAINED * width);
+    debug_assert_eq!(first_column + columns.len(), width / 2);
+    debug_assert_eq!(
+        center.len(),
+        if width.is_multiple_of(2) { 1 } else { RETAINED }
+    );
+
+    for (x, column) in (first_column..).zip(columns) {
+        let mirrored_x = width - 1 - x;
+        // The first RETAINED bins come from column x. Hermitian symmetry
+        // supplies the others from column width - 1 - x in reverse row order.
+        let (retained, mirrored) = column.split_at_mut(RETAINED);
+        for (y, value) in retained.iter_mut().enumerate() {
+            *value = unsafe { *src.get_unchecked(y * width + x) };
+        }
+        for (y, value) in (1..RETAINED).rev().zip(mirrored) {
+            *value = unsafe { src.get_unchecked(y * width + mirrored_x).conj() };
+        }
+    }
+
+    // At even widths only the Nyquist bin remains. At odd widths the
+    // center column ends at the last retained bin.
+    for (y, value) in center.iter_mut().enumerate() {
+        unsafe {
+            *value = *src.get_unchecked(y * width + width / 2);
+        }
+    }
+}
+
+macro_rules! define_mixed_radix_neon_d_rdft {
+    ($radix_name: ident, $features: literal, $bf_name: ident, $row_count: expr, $complex_row_count: expr, $mul: ident) => {
+
+        pub(crate) struct $radix_name {
+            execution_length: usize,
+            twiddles: Vec<NeonStoreD>,
+            width_executor: Arc<dyn FftExecutor<f64> + Send + Sync>,
+            width: usize,
+            inner_bf: $bf_name,
+            width_scratch_length: usize,
+            second_stage_len: usize,
+        }
+
+        impl $radix_name {
+            pub(crate) fn new(
+                width_executor: Arc<dyn FftExecutor<f64> + Send + Sync>,
+            ) -> Result<Self, ZaftError> {
+                let direction = width_executor.direction();
+
+                let width = width_executor.length();
+
+                const ROW_COUNT: usize = $row_count;
+                const TWIDDLES_PER_COLUMN: usize = $complex_row_count - 1;
+
+                // derive some info from our inner FFT
+                let len_per_row = width_executor.length();
+
+                let len = len_per_row * ROW_COUNT;
+                const COMPLEX_PER_VECTOR: usize = 1;
+
+                let quotient = len_per_row / COMPLEX_PER_VECTOR;
+                let remainder = len_per_row % COMPLEX_PER_VECTOR;
+
+                let num_twiddle_columns = quotient + remainder.div_ceil(COMPLEX_PER_VECTOR);
+                let mut twiddles = Vec::new();
+                twiddles
+                    .try_reserve_exact(num_twiddle_columns * TWIDDLES_PER_COLUMN)
+                    .map_err(|_| {
+                        ZaftError::OutOfMemory(num_twiddle_columns * TWIDDLES_PER_COLUMN)
+                    })?;
+                for x in 0..num_twiddle_columns {
+                    for y in 1..$complex_row_count {
+                        let mut data: [Complex<f64>; COMPLEX_PER_VECTOR] =
+                            [Complex::zero(); COMPLEX_PER_VECTOR];
+                        for i in 0..COMPLEX_PER_VECTOR {
+                            data[i] =
+                                compute_twiddle(y * (x * COMPLEX_PER_VECTOR + i), len, direction);
+                        }
+                        twiddles.push(NeonStoreD::from_complex_ref(data.as_ref()));
+                    }
+                }
+
+                let second_stage_len = $complex_row_count * width;
+                let execution_length = width * ROW_COUNT;
+                let width_scratch_length = if execution_length / 2 + 1 >= width_executor.scratch_length() {
+                    0
+                } else {
+                    width_executor.scratch_length()
+                };
+
+                Ok($radix_name {
+                    execution_length,
+                    width_executor,
+                    width,
+                    twiddles,
+                    inner_bf: $bf_name::new(),
+                    width_scratch_length,
+                    second_stage_len,
+                })
+            }
+        }
+
+        impl R2CFftExecutor<f64> for $radix_name {
+            fn execute(&self, input: &[f64], output: &mut [Complex<f64>]) -> Result<(), ZaftError> {
+                crate::util::validate_oof_block_sizes(
+                    input.len(),
+                    self.real_length(),
+                    output.len(),
+                    self.complex_length(),
+                )?;
+                let mut scratch = try_vec![Complex::zero(); self.complex_scratch_length()];
+                self.execute_with_scratch(input, output, scratch.as_mut_slice())
+            }
+
+            fn execute_with_scratch(
+                &self,
+                input: &[f64],
+                output: &mut [Complex<f64>],
+                scratch: &mut [Complex<f64>],
+            ) -> Result<(), ZaftError> {
+                crate::util::validate_oof_block_sizes(
+                    input.len(),
+                    self.real_length(),
+                    output.len(),
+                    self.complex_length(),
+                )?;
+                unsafe { self.execute_oof_impl(input, output, scratch) }
+            }
+
+            fn complex_length(&self) -> usize {
+                self.execution_length / 2 + 1
+            }
+
+            fn complex_scratch_length(&self) -> usize {
+                self.second_stage_len + self.width_scratch_length
+            }
+
+            fn real_length(&self) -> usize {
+                self.execution_length
+            }
+        }
+
+        impl $radix_name {
+            #[target_feature(enable = $features)]
+            fn process_columns(&self, src: &[f64], complex: &mut [Complex<f64>]) {
+                const ROW_COUNT: usize = $row_count;
+                const COMPLEX_ROW_COUNT: usize = $complex_row_count;
+                const TWIDDLES_PER_COLUMN: usize = $complex_row_count - 1;
+                const COMPLEX_PER_VECTOR: usize = 1;
+
+                let len_per_row = self.real_length() / ROW_COUNT;
+                let chunk_count = len_per_row / COMPLEX_PER_VECTOR;
+
+                const UNROLL: usize = 2;
+                const UNROLLED_COMPLEX: usize = 2;
+
+                for (c, twiddle_chunk) in self
+                    .twiddles
+                    .as_chunks::<{($complex_row_count - 1) * 2}>().0.iter()
+                    .take(chunk_count / UNROLL)
+                    .enumerate()
+                {
+                    let index_base_0 = c * UNROLLED_COMPLEX;
+                    let index_base_1 = index_base_0 + COMPLEX_PER_VECTOR;
+
+                    let twiddle_chunk_0 = &twiddle_chunk[..TWIDDLES_PER_COLUMN];
+                    let twiddle_chunk_1 = &twiddle_chunk[TWIDDLES_PER_COLUMN..];
+
+                    let mut source_cols = [NeonStoreD::default(); ROW_COUNT];
+                    for i in 0..ROW_COUNT {
+                        unsafe {
+                            source_cols[i] = NeonStoreD::load(
+                                src.get_unchecked(index_base_0 + len_per_row * i..),
+                            );
+                        }
+                    }
+
+                    let [output_0, output_1] = self.inner_bf.exec(source_cols);
+
+                    unsafe {
+                        output_0[0].write(complex.get_unchecked_mut(index_base_0..));
+                        output_1[0].write(complex.get_unchecked_mut(index_base_1..));
+                    }
+
+                    let mut twiddles_0 = [NeonStoreD::default(); COMPLEX_ROW_COUNT - 1];
+                    let mut twiddles_1 = [NeonStoreD::default(); COMPLEX_ROW_COUNT - 1];
+                    for i in 0..COMPLEX_ROW_COUNT - 1 {
+                        twiddles_0[i] = twiddle_chunk_0[i];
+                        twiddles_1[i] = twiddle_chunk_1[i];
+                    }
+
+                    for i in 1..COMPLEX_ROW_COUNT {
+                        let output_0 = NeonStoreD::$mul(output_0[i], twiddles_0[i - 1]);
+                        let output_1 = NeonStoreD::$mul(output_1[i], twiddles_1[i - 1]);
+                        unsafe {
+                            output_0
+                                .write(complex.get_unchecked_mut(index_base_0 + len_per_row * i..));
+                            output_1
+                                .write(complex.get_unchecked_mut(index_base_1 + len_per_row * i..));
+                        }
+                    }
+                }
+
+                for (c, twiddle_chunk) in self
+                    .twiddles
+                    .as_chunks::<TWIDDLES_PER_COLUMN>().0.iter()
+                    .take(chunk_count)
+                    .skip((chunk_count / UNROLL) * UNROLL)
+                    .enumerate()
+                {
+                    let index_base =
+                        (chunk_count / UNROLL) * UNROLLED_COMPLEX + c * COMPLEX_PER_VECTOR;
+
+                    // Load columns from the input into registers
+                    let mut columns = [NeonStoreD::default(); ROW_COUNT];
+                    for i in 0..ROW_COUNT {
+                        unsafe {
+                            let q = NeonStoreD::load1(
+                                src.get_unchecked(index_base + len_per_row * i..),
+                            );
+                            columns[i] = q;
+                        }
+                    }
+
+                    let [output, _] = self.inner_bf.exec(columns);
+
+                    unsafe {
+                        output[0].write(complex.get_unchecked_mut(index_base..));
+                    }
+
+                    // here LLVM doesn't "see" NeonStoreD as the same type returned by output
+                    // so we need to force cast it onwards to the same type
+                    let mut twiddles = [NeonStoreD::default(); COMPLEX_ROW_COUNT - 1];
+                    for i in 0..COMPLEX_ROW_COUNT - 1 {
+                        twiddles[i] = twiddle_chunk[i];
+                    }
+
+                    for i in 1..COMPLEX_ROW_COUNT {
+                        let twiddle = twiddles[i - 1];
+                        let output = NeonStoreD::$mul(output[i], twiddle);
+                        unsafe {
+                            output.write(complex.get_unchecked_mut(index_base + len_per_row * i..))
+                        }
+                    }
+                }
+            }
+
+            #[target_feature(enable = $features)]
+            fn execute_oof_impl(
+                &self,
+                src: &[f64],
+                dst: &mut [Complex<f64>],
+                scratch: &mut [Complex<f64>],
+            ) -> Result<(), ZaftError> {
+                if !src.len().is_multiple_of(self.execution_length) {
+                    return Err(ZaftError::InvalidSizeMultiplier(
+                        src.len(),
+                        self.execution_length,
+                    ));
+                }
+                if !dst.len().is_multiple_of(self.complex_length()) {
+                    return Err(ZaftError::InvalidSizeMultiplier(
+                        dst.len(),
+                        self.complex_length(),
+                    ));
+                }
+                if src.len() / self.execution_length != dst.len() / self.complex_length() {
+                    return Err(ZaftError::InvalidSamplesCount(
+                        src.len() / self.execution_length,
+                        dst.len() / self.complex_length(),
+                    ));
+                }
+
+                use crate::util::validate_scratch;
+                let scratch = validate_scratch!(scratch, self.complex_scratch_length());
+                let (scratch_complex1, rem_scratch) = scratch.split_at_mut(self.second_stage_len);
+                let use_dst_as_scratch = self.complex_length() >= self.width_scratch_length;
+
+                for (dst_chunk, chunk) in dst
+                    .chunks_exact_mut(self.complex_length())
+                    .zip(src.chunks_exact(self.execution_length))
+                {
+                    self.process_columns(chunk, scratch_complex1);
+
+                    let (width_scratch, _) = rem_scratch.split_at_mut(self.width_scratch_length);
+                    self.width_executor
+                        .execute_with_scratch(scratch_complex1, if use_dst_as_scratch {
+                        dst_chunk
+                    } else {
+                        width_scratch
+                    })?;
+
+                    self.transpose_spectrum(scratch_complex1, dst_chunk);
+                }
+                Ok(())
+            }
+
+            #[inline]
+            #[target_feature(enable = $features)]
+            fn transpose_spectrum(&self, src: &[Complex<f64>], dst: &mut [Complex<f64>]) {
+                transpose_spectrum_tail::<_, $row_count, $complex_row_count>(
+                    src, dst, self.width, 0,
+                );
+            }
+        }
+    };
+}
+
+macro_rules! define_mixed_radix_neon_f_rdft {
+    ($radix_name: ident, $features: literal, $bf_name: ident, $row_count: expr, $complex_row_count: expr, $twiddle: ident) => {
+        pub(crate) struct $radix_name {
+            execution_length: usize,
+            twiddles: Vec<NeonStoreF>,
+            width_executor: Arc<dyn FftExecutor<f32> + Send + Sync>,
+            width: usize,
+            inner_bf: $bf_name,
+            width_scratch_length: usize,
+            second_stage_len: usize,
+        }
+
+        impl $radix_name {
+            pub(crate) fn new(
+                width_executor: Arc<dyn FftExecutor<f32> + Send + Sync>,
+            ) -> Result<Self, ZaftError> {
+                let direction = width_executor.direction();
+
+                let width = width_executor.length();
+
+                const ROW_COUNT: usize = $row_count;
+                const TWIDDLES_PER_COLUMN: usize = $twiddle::PER_ROW * ($complex_row_count - 1);
+
+                // derive some info from our inner FFT
+                let len_per_row = width_executor.length();
+
+                let len = len_per_row * ROW_COUNT;
+                const COMPLEX_PER_VECTOR: usize = 2;
+
+                let quotient = len_per_row / COMPLEX_PER_VECTOR;
+                let remainder = len_per_row % COMPLEX_PER_VECTOR;
+
+                let num_twiddle_columns = quotient + remainder.div_ceil(COMPLEX_PER_VECTOR);
+                let mut twiddles = Vec::new();
+                twiddles
+                    .try_reserve_exact(num_twiddle_columns * TWIDDLES_PER_COLUMN)
+                    .map_err(|_| {
+                        ZaftError::OutOfMemory(num_twiddle_columns * TWIDDLES_PER_COLUMN)
+                    })?;
+                for x in 0..num_twiddle_columns {
+                    for y in 1..$complex_row_count {
+                        let mut data: [Complex<f32>; COMPLEX_PER_VECTOR] =
+                            [Complex::zero(); COMPLEX_PER_VECTOR];
+                        for i in 0..COMPLEX_PER_VECTOR {
+                            data[i] =
+                                compute_twiddle(y * (x * COMPLEX_PER_VECTOR + i), len, direction);
+                        }
+                        $twiddle::push(data, &mut twiddles);
+                    }
+                }
+
+                let second_stage_len = $complex_row_count * width;
+                let execution_length = width * ROW_COUNT;
+                let width_scratch_length = if execution_length / 2 + 1 >= width_executor.scratch_length() {
+                    0
+                } else {
+                    width_executor.scratch_length()
+                };
+
+                Ok($radix_name {
+                    execution_length,
+                    width_executor,
+                    width,
+                    twiddles,
+                    inner_bf: $bf_name::new(),
+                    width_scratch_length,
+                    second_stage_len,
+                })
+            }
+        }
+
+        impl R2CFftExecutor<f32> for $radix_name {
+            fn execute(&self, input: &[f32], output: &mut [Complex<f32>]) -> Result<(), ZaftError> {
+                crate::util::validate_oof_block_sizes(
+                    input.len(),
+                    self.real_length(),
+                    output.len(),
+                    self.complex_length(),
+                )?;
+                let mut scratch = try_vec![Complex::zero(); self.complex_scratch_length()];
+                self.execute_with_scratch(input, output, scratch.as_mut_slice())
+            }
+
+            fn execute_with_scratch(
+                &self,
+                input: &[f32],
+                output: &mut [Complex<f32>],
+                scratch: &mut [Complex<f32>],
+            ) -> Result<(), ZaftError> {
+                crate::util::validate_oof_block_sizes(
+                    input.len(),
+                    self.real_length(),
+                    output.len(),
+                    self.complex_length(),
+                )?;
+                unsafe { self.execute_oof_impl(input, output, scratch) }
+            }
+
+            fn complex_length(&self) -> usize {
+                self.execution_length / 2 + 1
+            }
+
+            fn complex_scratch_length(&self) -> usize {
+                self.second_stage_len + self.width_scratch_length
+            }
+
+            fn real_length(&self) -> usize {
+                self.execution_length
+            }
+        }
+
+        impl $radix_name {
+            #[target_feature(enable = $features)]
+            fn process_columns(&self, src: &[f32], complex: &mut [Complex<f32>]) {
+                const ROW_COUNT: usize = $row_count;
+                const COMPLEX_ROW_COUNT: usize = $complex_row_count;
+                const TWIDDLES_PER_COLUMN: usize = $twiddle::PER_ROW * ($complex_row_count - 1);
+                const COMPLEX_PER_VECTOR: usize = 2;
+
+                let len_per_row = self.real_length() / ROW_COUNT;
+                let chunk_count = len_per_row / COMPLEX_PER_VECTOR;
+                const UNROLL: usize = 2;
+                const UNROLLED_COMPLEX: usize = 4;
+
+                for (c, twiddle_chunk) in self
+                    .twiddles
+                    .as_chunks::<{ TWIDDLES_PER_COLUMN * 2 }>().0.iter()
+                    .take(chunk_count / UNROLL)
+                    .enumerate()
+                {
+                    let index_base_0 = c * UNROLLED_COMPLEX;
+                    let index_base_1 = index_base_0 + COMPLEX_PER_VECTOR;
+
+                    let twiddle_chunk_0 = &twiddle_chunk[..TWIDDLES_PER_COLUMN];
+                    let twiddle_chunk_1 = &twiddle_chunk[TWIDDLES_PER_COLUMN..];
+
+                    let mut source_cols = [NeonStoreF::default(); ROW_COUNT];
+                    for i in 0..ROW_COUNT {
+                        unsafe {
+                            source_cols[i] = NeonStoreF::load(
+                                src.get_unchecked(index_base_0 + len_per_row * i..),
+                            );
+                        }
+                    }
+
+                    let [output_0, output_1] = self.inner_bf.exec(source_cols);
+
+                    unsafe {
+                        output_0[0].write(complex.get_unchecked_mut(index_base_0..));
+                        output_1[0].write(complex.get_unchecked_mut(index_base_1..));
+                    }
+
+                    let mut twiddles_0 = [NeonStoreF::default(); TWIDDLES_PER_COLUMN];
+                    let mut twiddles_1 = [NeonStoreF::default(); TWIDDLES_PER_COLUMN];
+                    for i in 0..TWIDDLES_PER_COLUMN {
+                        twiddles_0[i] = twiddle_chunk_0[i];
+                        twiddles_1[i] = twiddle_chunk_1[i];
+                    }
+
+                    for i in 1..COMPLEX_ROW_COUNT {
+                        let output_0 = unsafe { $twiddle::mul(output_0[i], &twiddles_0, i - 1) };
+                        let output_1 = unsafe { $twiddle::mul(output_1[i], &twiddles_1, i - 1) };
+                        unsafe {
+                            output_0
+                                .write(complex.get_unchecked_mut(index_base_0 + len_per_row * i..));
+                            output_1
+                                .write(complex.get_unchecked_mut(index_base_1 + len_per_row * i..));
+                        }
+                    }
+                }
+
+                for (c, twiddle_chunk) in self
+                    .twiddles
+                    .as_chunks::<TWIDDLES_PER_COLUMN>().0.iter()
+                    .take(chunk_count)
+                    .skip((chunk_count / UNROLL) * UNROLL)
+                    .enumerate()
+                {
+                    let index_base =
+                        (chunk_count / UNROLL) * UNROLLED_COMPLEX + c * COMPLEX_PER_VECTOR;
+
+                    // Load columns from the input into registers
+                    let mut source_cols = [NeonStoreF::default(); ROW_COUNT];
+                    for i in 0..ROW_COUNT {
+                        unsafe {
+                            source_cols[i] = NeonStoreF::load2(
+                                src.get_unchecked(index_base + len_per_row * i..),
+                            );
+                        }
+                    }
+
+                    let [output, _] = self.inner_bf.exec(source_cols);
+
+                    unsafe {
+                        output[0].write(complex.get_unchecked_mut(index_base..));
+                    }
+
+                    // here LLVM doesn't "see" NeonStoreF as the same type returned by output
+                    // so we need to force cast it onwards to the same type
+                    let mut twiddles = [NeonStoreF::default(); TWIDDLES_PER_COLUMN];
+                    for i in 0..TWIDDLES_PER_COLUMN {
+                        twiddles[i] = twiddle_chunk[i];
+                    }
+
+                    for i in 1..COMPLEX_ROW_COUNT {
+                        let output = unsafe { $twiddle::mul(output[i], &twiddles, i - 1) };
+                        unsafe {
+                            output.write(complex.get_unchecked_mut(index_base + len_per_row * i..))
+                        }
+                    }
+                }
+
+                let partial_remainder = len_per_row % COMPLEX_PER_VECTOR;
+                if partial_remainder > 0 {
+                    let partial_remainder_base = chunk_count * COMPLEX_PER_VECTOR;
+                    let partial_remainder_twiddle_base = self.twiddles.len() - TWIDDLES_PER_COLUMN;
+                    let final_twiddle_chunk = &self.twiddles[partial_remainder_twiddle_base..];
+
+                    let mut source_cols = [NeonStoreF::default(); ROW_COUNT];
+                    for i in 0..ROW_COUNT {
+                        unsafe {
+                            source_cols[i] = NeonStoreF::load1(
+                                src.get_unchecked(partial_remainder_base + len_per_row * i..),
+                            );
+                        }
+                    }
+
+                    // apply our butterfly function down the columns
+                    let [output, _] = self.inner_bf.exec(source_cols);
+
+                    // always write the first row without twiddles
+                    unsafe {
+                        output[0].write_lo(complex.get_unchecked_mut(partial_remainder_base..));
+                    }
+
+                    // here LLVM doesn't "see" NeonStoreF as the same type returned by output
+                    // so we need to force cast it onwards to the same type
+                    let mut twiddles = [NeonStoreF::default(); TWIDDLES_PER_COLUMN];
+                    for i in 0..TWIDDLES_PER_COLUMN {
+                        twiddles[i] = final_twiddle_chunk[i];
+                    }
+
+                    // for the remaining rows, apply twiddle factors and then write back to memory
+                    for i in 1..COMPLEX_ROW_COUNT {
+                        let output = unsafe { $twiddle::mul(output[i], &twiddles, i - 1) };
+                        unsafe {
+                            output.write_lo(
+                                complex
+                                    .get_unchecked_mut(partial_remainder_base + len_per_row * i..),
+                            );
+                        }
+                    }
+                }
+            }
+
+            #[target_feature(enable = $features)]
+            fn execute_oof_impl(
+                &self,
+                src: &[f32],
+                dst: &mut [Complex<f32>],
+                scratch: &mut [Complex<f32>],
+            ) -> Result<(), ZaftError> {
+                if !src.len().is_multiple_of(self.execution_length) {
+                    return Err(ZaftError::InvalidSizeMultiplier(
+                        src.len(),
+                        self.execution_length,
+                    ));
+                }
+                if !dst.len().is_multiple_of(self.complex_length()) {
+                    return Err(ZaftError::InvalidSizeMultiplier(
+                        dst.len(),
+                        self.complex_length(),
+                    ));
+                }
+                if src.len() / self.execution_length != dst.len() / self.complex_length() {
+                    return Err(ZaftError::InvalidSamplesCount(
+                        src.len() / self.execution_length,
+                        dst.len() / self.complex_length(),
+                    ));
+                }
+
+                use crate::util::validate_scratch;
+                let scratch = validate_scratch!(scratch, self.complex_scratch_length());
+                let (scratch_complex1, rem_scratch) = scratch.split_at_mut(self.second_stage_len);
+                let use_dst_as_scratch = self.complex_length() >= self.width_scratch_length;
+
+                for (dst_chunk, chunk) in dst
+                    .chunks_exact_mut(self.complex_length())
+                    .zip(src.chunks_exact(self.execution_length))
+                {
+                    self.process_columns(chunk, scratch_complex1);
+
+                    let (width_scratch, _) = rem_scratch.split_at_mut(self.width_scratch_length);
+                    self.width_executor
+                        .execute_with_scratch(scratch_complex1, if use_dst_as_scratch {
+                        dst_chunk
+                    } else {
+                        width_scratch
+                    })?;
+
+                    self.transpose_spectrum(scratch_complex1, dst_chunk);
+                }
+                Ok(())
+            }
+
+            #[inline]
+            #[target_feature(enable = $features)]
+            fn transpose_spectrum(&self, src: &[Complex<f32>], dst: &mut [Complex<f32>]) {
+                const RADIX: usize = $row_count;
+                const RETAINED: usize = $complex_row_count;
+                let width = self.width;
+                let paired_columns = (width / 4) * 2;
+                let (paired, tail) = dst.split_at_mut(paired_columns * RADIX);
+                let columns = paired.as_chunks_mut::<RADIX>().0;
+                let conj = NeonStoreF::conj_flag();
+
+                debug_assert_eq!(src.len(), RETAINED * width);
+                for (pair, [left, right]) in columns.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    let x = pair * 2;
+                    let mirrored_x = width - x - 2;
+                    let mut bins = [NeonStoreF::default(); RADIX];
+                    let (retained, mirrored) = bins.split_at_mut(RETAINED);
+
+                    // Both input pairs are inside their respective rows.
+                    for (y, bin) in retained.iter_mut().enumerate() {
+                        *bin = NeonStoreF::from_complex_ref(unsafe { src.get_unchecked(y * width + x..) });
+                    }
+                    for (y, bin) in (1..RETAINED).rev().zip(mirrored) {
+                        *bin = NeonStoreF::from_complex_ref(unsafe { src.get_unchecked(y * width + mirrored_x..) })
+                            .reverse_complex()
+                            .xor(conj);
+                    }
+
+                    // Each vector contains the same bin for two output columns.
+                    // Transpose adjacent bins to store each column contiguously.
+                    for (y, &[a, b]) in bins.as_chunks::<2>().0.iter().enumerate() {
+                        let (lo, hi) = unsafe { v_transpose_complex_f32(a.v, b.v) };
+                        NeonStoreF::raw(lo).write(&mut left[y * 2..]);
+                        NeonStoreF::raw(hi).write(&mut right[y * 2..]);
+                    }
+                    bins[RADIX - 1].write_lo(&mut left[RADIX - 1..]);
+                    bins[RADIX - 1].write_hi(&mut right[RADIX - 1..]);
+                }
+
+                transpose_spectrum_tail::<_, RADIX, RETAINED>(src, tail, width, paired_columns);
+            }
+        }
+    };
+}
+
+use crate::neon::mixed::{
+    ColumnRdftButterfly3d, ColumnRdftButterfly3f, ColumnRdftButterfly5d, ColumnRdftButterfly5f,
+    ColumnRdftButterfly7d, ColumnRdftButterfly7f, ColumnRdftButterfly9d, ColumnRdftButterfly11d,
+    ColumnRdftButterfly11f, ColumnRdftButterfly13d, ColumnRdftButterfly13f,
+};
+use crate::neon::mixed::{ColumnRdftButterfly9f, NeonStoreD};
+
+define_mixed_radix_neon_f_rdft!(
+    NeonR2CMixedRadix3f,
+    "neon",
+    ColumnRdftButterfly3f,
+    3,
+    2,
+    SplitTwiddleF
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_f_rdft!(
+    NeonFcmaR2CMixedRadix3f,
+    "fcma",
+    ColumnRdftButterfly3f,
+    3,
+    2,
+    FcmaTwiddleF
+);
+define_mixed_radix_neon_d_rdft!(
+    NeonR2CMixedRadix3d,
+    "neon",
+    ColumnRdftButterfly3d,
+    3,
+    2,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_d_rdft!(
+    NeonFcmaR2CMixedRadix3d,
+    "fcma",
+    ColumnRdftButterfly3d,
+    3,
+    2,
+    fcmul_fcma
+);
+
+define_mixed_radix_neon_f_rdft!(
+    NeonR2CMixedRadix5f,
+    "neon",
+    ColumnRdftButterfly5f,
+    5,
+    3,
+    SplitTwiddleF
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_f_rdft!(
+    NeonFcmaR2CMixedRadix5f,
+    "fcma",
+    ColumnRdftButterfly5f,
+    5,
+    3,
+    FcmaTwiddleF
+);
+define_mixed_radix_neon_d_rdft!(
+    NeonR2CMixedRadix5d,
+    "neon",
+    ColumnRdftButterfly5d,
+    5,
+    3,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_d_rdft!(
+    NeonFcmaR2CMixedRadix5d,
+    "fcma",
+    ColumnRdftButterfly5d,
+    5,
+    3,
+    fcmul_fcma
+);
+
+define_mixed_radix_neon_f_rdft!(
+    NeonR2CMixedRadix7f,
+    "neon",
+    ColumnRdftButterfly7f,
+    7,
+    4,
+    SplitTwiddleF
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_f_rdft!(
+    NeonFcmaR2CMixedRadix7f,
+    "fcma",
+    ColumnRdftButterfly7f,
+    7,
+    4,
+    FcmaTwiddleF
+);
+define_mixed_radix_neon_d_rdft!(
+    NeonR2CMixedRadix7d,
+    "neon",
+    ColumnRdftButterfly7d,
+    7,
+    4,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_d_rdft!(
+    NeonFcmaR2CMixedRadix7d,
+    "fcma",
+    ColumnRdftButterfly7d,
+    7,
+    4,
+    fcmul_fcma
+);
+
+define_mixed_radix_neon_f_rdft!(
+    NeonR2CMixedRadix9f,
+    "neon",
+    ColumnRdftButterfly9f,
+    9,
+    5,
+    SplitTwiddleF
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_f_rdft!(
+    NeonFcmaR2CMixedRadix9f,
+    "fcma",
+    ColumnRdftButterfly9f,
+    9,
+    5,
+    FcmaTwiddleF
+);
+define_mixed_radix_neon_d_rdft!(
+    NeonR2CMixedRadix9d,
+    "neon",
+    ColumnRdftButterfly9d,
+    9,
+    5,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_d_rdft!(
+    NeonFcmaR2CMixedRadix9d,
+    "fcma",
+    ColumnRdftButterfly9d,
+    9,
+    5,
+    fcmul_fcma
+);
+
+define_mixed_radix_neon_f_rdft!(
+    NeonR2CMixedRadix11f,
+    "neon",
+    ColumnRdftButterfly11f,
+    11,
+    6,
+    SplitTwiddleF
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_f_rdft!(
+    NeonFcmaR2CMixedRadix11f,
+    "fcma",
+    ColumnRdftButterfly11f,
+    11,
+    6,
+    FcmaTwiddleF
+);
+define_mixed_radix_neon_d_rdft!(
+    NeonR2CMixedRadix11d,
+    "neon",
+    ColumnRdftButterfly11d,
+    11,
+    6,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_d_rdft!(
+    NeonFcmaR2CMixedRadix11d,
+    "fcma",
+    ColumnRdftButterfly11d,
+    11,
+    6,
+    fcmul_fcma
+);
+
+define_mixed_radix_neon_f_rdft!(
+    NeonR2CMixedRadix13f,
+    "neon",
+    ColumnRdftButterfly13f,
+    13,
+    7,
+    SplitTwiddleF
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_f_rdft!(
+    NeonFcmaR2CMixedRadix13f,
+    "fcma",
+    ColumnRdftButterfly13f,
+    13,
+    7,
+    FcmaTwiddleF
+);
+define_mixed_radix_neon_d_rdft!(
+    NeonR2CMixedRadix13d,
+    "neon",
+    ColumnRdftButterfly13d,
+    13,
+    7,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+define_mixed_radix_neon_d_rdft!(
+    NeonFcmaR2CMixedRadix13d,
+    "fcma",
+    ColumnRdftButterfly13d,
+    13,
+    7,
+    fcmul_fcma
+);
+
+#[cfg(test)]
+mod tests {
+    use crate::dft::Dft;
+    use crate::neon::mixed::mixed_radix_r2c::{NeonR2CMixedRadix5d, NeonR2CMixedRadix5f};
+    use crate::{FftDirection, FftExecutor, R2CFftExecutor, Zaft};
+    use num_complex::Complex;
+    use num_traits::Zero;
+
+    #[test]
+    fn test_mixed_radixf() {
+        let src: [f32; 15] = [
+            7.2, 6.2, 6.4, 7.9, 1.3, 5.6, 2.6, 6.4, 7.4, 3.4, 2.1, 3.2, 3.3, 9.8, 5.1,
+        ];
+
+        let mut reference_value = src
+            .iter()
+            .map(|x| Complex::new(*x, 0.0))
+            .collect::<Vec<_>>();
+        let dft = Dft::new(15, FftDirection::Forward).unwrap();
+        dft.execute(&mut reference_value).unwrap();
+
+        println!("DFT -----");
+
+        for chunk in reference_value[..10].as_chunks::<5>().0.iter() {
+            println!("{:?}", chunk);
+        }
+
+        let local_r2c =
+            NeonR2CMixedRadix5f::new(Zaft::strategy(3, FftDirection::Forward).unwrap()).unwrap();
+        let mut complex_output = vec![Complex::zero(); 15 / 2 + 1];
+        local_r2c.execute(&src, &mut complex_output).unwrap();
+
+        reference_value
+            .iter()
+            .zip(complex_output.iter())
+            .enumerate()
+            .for_each(|(idx, (a, b))| {
+                assert!(
+                    (a.re - b.re).abs() < 1e-3,
+                    "a_re {} != b_re {} for at {idx}",
+                    a.re,
+                    b.re,
+                );
+                assert!(
+                    (a.im - b.im).abs() < 1e-3,
+                    "a_im {} != b_im {} for at {idx}",
+                    a.im,
+                    b.im,
+                );
+            });
+    }
+
+    #[test]
+    fn test_mixed_radixd() {
+        let src: [f64; 15] = [
+            7.2, 6.2, 6.4, 7.9, 1.3, 5.6, 2.6, 6.4, 7.4, 3.4, 2.1, 3.2, 3.3, 9.8, 5.1,
+        ];
+
+        let mut reference_value = src
+            .iter()
+            .map(|x| Complex::new(*x, 0.0))
+            .collect::<Vec<_>>();
+        let dft = Dft::new(15, FftDirection::Forward).unwrap();
+        dft.execute(&mut reference_value).unwrap();
+
+        println!("DFT -----");
+
+        for chunk in reference_value[..10].as_chunks::<5>().0.iter() {
+            println!("{:?}", chunk);
+        }
+
+        let local_r2c =
+            NeonR2CMixedRadix5d::new(Zaft::strategy(3, FftDirection::Forward).unwrap()).unwrap();
+        let mut complex_output = vec![Complex::zero(); 15 / 2 + 1];
+        local_r2c.execute(&src, &mut complex_output).unwrap();
+
+        reference_value
+            .iter()
+            .zip(complex_output.iter())
+            .enumerate()
+            .for_each(|(idx, (a, b))| {
+                assert!(
+                    (a.re - b.re).abs() < 1e-3,
+                    "a_re {} != b_re {} for at {idx}",
+                    a.re,
+                    b.re,
+                );
+                assert!(
+                    (a.im - b.im).abs() < 1e-3,
+                    "a_im {} != b_im {} for at {idx}",
+                    a.im,
+                    b.im,
+                );
+            });
+    }
+}

@@ -2,12 +2,15 @@
 
 mod blank_nodes;
 mod jsonld;
+#[cfg(test)]
+mod kept_buffers_tests;
 mod line;
 mod n3;
 mod ready;
 mod statements;
 mod turtle;
 mod views;
+mod warnings;
 mod xml;
 mod xml_literal;
 mod xml_start;

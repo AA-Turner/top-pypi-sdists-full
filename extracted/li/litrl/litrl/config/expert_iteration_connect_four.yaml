@@ -1,0 +1,54 @@
+# uv run python -m litrl --config=expert_iteration_connect_four
+
+load_path: null
+tags: {} # MLflow tags of the run, next to its model and env
+
+env:
+  id: ConnectFour-v3
+  opponent: null # trains on an MCTS dataset, without stepping an env
+  val_opponent: null # validation plays model.cfg.val_opponents
+
+model:
+  id: expert_iteration
+  cfg:
+    seed: 123
+    network: mlp # dense layers on the flattened observation
+    lr: 1.0e-4
+    warm_start_steps: 10000 # steps of the generated MCTS dataset
+    dataset_simulations: 50 # MCTS simulations per step of the generated dataset
+    dataset_exploration: 1.0 # weight of the visit counts against the mean outcomes in that search
+    self_play_games: 50 # games per epoch of an MCTS on the critic against itself, added to the dataset; 0 for none
+    self_play_simulations: 50 # MCTS simulations per move of those games
+    self_play_selection: puct # the search follows the actor's probabilities; ucb searches without the actor
+    self_play_exploration: 1.0 # weight of the actor's probabilities in the search; of the visit counts under ucb
+    self_play_prior_temperature: 4.0 # divides the actor's logits: above 1 the search also tries moves the actor rates low
+    hidden_size: 64
+    n_hidden_layers: 1 # hidden-to-hidden layers, as in SAC
+    dataset: null # path of an MCTS dataset in the HF_DATASET_REPO repository; null generates one
+    val_episodes: 25 # games per validation for each (actor or critic, opponent) pair, half of them in each seat
+    val_self_play_games: 10 # self-play games per validation that are never trained on, to log the losses on them; 0 for none
+    val_opponents: # val_reward, which picks the best checkpoint, is only logged in epochs that play all of them
+    - agent: mcts
+      every_n_epochs: 1
+      simulations: 10
+      exploration: 1.0 # weight of the visit counts against the mean outcomes in the search
+    - agent: mcts
+      every_n_epochs: 10 # the slow, detailed validation
+      simulations: 250
+      exploration: 1.0
+    - agent: random
+      every_n_epochs: 1
+    buffer:
+      batch_size: 256
+      max_size: 100000 # once full, the newest self-play positions replace the oldest entries
+
+trainer:
+  log_every_n_steps: 500
+  num_sanity_val_steps: 2
+  max_epochs: 500
+  limit_train_batches: 5000
+  logger:
+    save_dir: ~/mlflow # MLflow store of the runs, shared by every checkout
+  callbacks:
+  - mode: max # each entry is a HuggingfaceCallback
+    monitor: val_reward

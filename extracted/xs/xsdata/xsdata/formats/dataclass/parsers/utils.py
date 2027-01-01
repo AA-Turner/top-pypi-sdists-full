@@ -1,16 +1,16 @@
 import math
 import warnings
-from collections import UserList
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from xsdata.exceptions import ConverterError, ConverterWarning, ParserError
 from xsdata.formats.converter import QNameConverter, converter
+from xsdata.formats.dataclass.compat import ClassType
 from xsdata.formats.dataclass.models.elements import XmlMeta, XmlVar
 from xsdata.formats.dataclass.parsers.config import ParserConfig
 from xsdata.models.enums import QNames
-from xsdata.utils import collections, constants, text
-from xsdata.utils.namespaces import build_qname
+from xsdata.utils import collections, text
+from xsdata.utils.namespaces import build_qname, is_ncname
 
 
 class _MissingType: ...
@@ -19,7 +19,7 @@ class _MissingType: ...
 MISSING = _MissingType()
 
 
-class PendingCollection(UserList):
+class PendingCollection(list):
     """An iterable implementation of parsed values.
 
     The values are parsed individually in the end we
@@ -35,7 +35,7 @@ class PendingCollection(UserList):
 
     def __init__(self, initlist: Iterable | None, factory: Callable | None):
         """Initialize the pending collection."""
-        super().__init__(initlist)
+        super().__init__(initlist or ())
         self.factory = factory or list
 
     def evaluate(self) -> Iterable[Any]:
@@ -44,7 +44,7 @@ class PendingCollection(UserList):
         Returns:
             A list or tuple or set of values
         """
-        return self.factory(self.data)
+        return self.factory(self)
 
 
 class ParserUtils:
@@ -79,7 +79,7 @@ class ParserUtils:
             The bool value or None if it doesn't exist.
         """
         xsi_nil = attrs.get(QNames.XSI_NIL)
-        return xsi_nil == constants.XML_TRUE if xsi_nil else None
+        return xsi_nil.strip() in ("true", "1") if xsi_nil else None
 
     @classmethod
     def parse_var(
@@ -106,10 +106,22 @@ class ParserUtils:
         Returns:
             The converted value or values.
         """
+        types = types or var.types
         try:
+            # Most values have a single type, skip the calls in between
+            if value is not None and not var.tokens_factory and len(types) == 1:
+                tp = types[0]
+                try:
+                    return converter.type_converter(tp).deserialize(
+                        value, data_type=tp, ns_map=ns_map, format=format or var.format
+                    )
+                except ConverterError:
+                    # The message of the converter factory, without a second try
+                    raise ConverterError(f"`{value}` is not a valid `{tp.__name__}`")
+
             value = cls.parse_value(
                 value=value,
-                types=types or var.types,
+                types=types,
                 default=var.default,
                 ns_map=ns_map,
                 tokens_factory=var.tokens_factory,
@@ -167,19 +179,22 @@ class ParserUtils:
         return converter.deserialize(value, types, ns_map=ns_map, format=format)
 
     @classmethod
-    def normalize_content(cls, value: str | None) -> str | None:
+    def normalize_content(cls, value: str | None, mixed: bool = False) -> str | None:
         """Normalize element text or tail content.
 
         If content is just whitespace return None, otherwise preserve
-        the original content.
+        the original content. In mixed content the whitespace is part of
+        the text, unless it includes a newline, which is most likely
+        the indentation of the document.
 
         Args:
             value: The element content
+            mixed: Specifies whether the content is mixed
 
         Returns:
             The normalized content
         """
-        if value and value.strip():
+        if value and (value.strip() or (mixed and "\n" not in value)):
             return value
 
         return None
@@ -202,14 +217,19 @@ class ParserUtils:
             The parsed attributes with expanded namespace prefixes
         """
         return {
-            key: cls.parse_any_attribute(value, ns_map) for key, value in attrs.items()
+            key: cls.parse_any_attribute(key, value, ns_map)
+            for key, value in attrs.items()
         }
 
     @classmethod
-    def parse_any_attribute(cls, value: str, ns_map: dict) -> str:
-        """Expand the value with the full namespace if it has a prefix.
+    def parse_any_attribute(cls, qname: str, value: str, ns_map: dict) -> str:
+        """Expand the value with the full namespace if it's a prefixed name.
+
+        The xsi:type value is always a qualified name, without a prefix
+        it belongs to the default namespace.
 
         Args:
+            qname: The attr qualified name
             value: The attr value
             ns_map: The element namespace prefix-URI map
 
@@ -217,7 +237,8 @@ class ParserUtils:
             The expanded value.
         """
         prefix, suffix = text.split(value)
-        if prefix and prefix in ns_map and not suffix.startswith("//"):
+        is_qname = prefix or qname == QNames.XSI_TYPE
+        if is_qname and prefix in ns_map and is_ncname(suffix):
             value = build_qname(ns_map[prefix], suffix)
 
         return value
@@ -226,8 +247,9 @@ class ParserUtils:
     def accepts_empty_text(cls, var: XmlVar) -> bool:
         """Return whether missing text content should bind as empty.
 
-        Only required str/bytes fields without a default qualify,
-        every other field keeps its default or stays unset.
+        Only required or nillable fields without a default qualify, if their types
+        accept an empty value, e.g. str, bytes or an enum with an empty
+        member, every other field keeps its default or stays unset.
 
         Args:
             var: The xml var instance
@@ -235,10 +257,32 @@ class ParserUtils:
         Returns:
             The boolean result.
         """
-        if not var.required or var.default is not None:
+        if not (var.required or var.nillable):
             return False
 
-        return str in var.types or bytes in var.types
+        if var.default is not None and not var.list_element:
+            return False
+
+        return bytes in var.types or converter.test("", var.types)
+
+    @classmethod
+    def empty_value(cls, var: XmlVar) -> Any:
+        """Return the value of an element without content.
+
+        Args:
+            var: The xml var instance
+
+        Returns:
+            The converted empty string or the empty string itself,
+            if the var types don't accept it.
+        """
+        if bytes in var.types:
+            return b""
+
+        try:
+            return converter.deserialize("", var.types)
+        except ConverterError:
+            return ""
 
     @classmethod
     def validate_fixed_value(cls, meta: XmlMeta, var: XmlVar, value: Any):
@@ -270,3 +314,61 @@ class ParserUtils:
                 f"Fixed value mismatch {meta.qname}:{var.qname}, "
                 f"`{default_value} != {value}`"
             )
+
+    @classmethod
+    def reject_child(
+        cls, config: ParserConfig, clazz: type, parent: str, qname: str
+    ) -> None:
+        """Report an unknown element in a simple one, or fail if the config is strict.
+
+        Args:
+            config: The parser config instance
+            clazz: The class with the field of the simple element
+            parent: The qualified name of the simple element
+            qname: The qualified name of the unknown element
+
+        Raises:
+            ParserError: If the config is strict
+        """
+        if config.fail_on_unknown_properties:
+            raise ParserError(f"Unknown property {parent}:{qname}")
+
+        if config.on_skip:
+            config.on_skip(clazz, f"{parent}/{qname}")
+
+    @classmethod
+    def reject_missing(cls, meta: XmlMeta, params: dict, class_type: ClassType) -> None:
+        """Explain a failure to create an object, if required fields are missing.
+
+        Args:
+            meta: The class metadata
+            params: The parsed values of the fields
+            class_type: The class type
+
+        Raises:
+            ParserError: With the names of the missing fields in the document
+        """
+        missing = {
+            field.name
+            for field in class_type.get_fields(meta.clazz)
+            if field.init
+            and field.name not in params
+            and class_type.default_value(field, MISSING) is MISSING
+        }
+        names = []
+        for var in meta.get_all_vars():
+            if var.name not in missing:
+                continue
+
+            if var.is_text:
+                names.append("text")
+            elif var.is_attribute:
+                names.append(f"attribute {var.local_name}")
+            else:
+                options = var.elements.values() or [var]
+                name = " or ".join(x.wrapper or x.local_name for x in options)
+                names.append(f"element {name}")
+
+        if names:
+            clazz = meta.clazz.__qualname__
+            raise ParserError(f"Missing {', '.join(names)} in {clazz}")

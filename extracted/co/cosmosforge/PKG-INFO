@@ -1,0 +1,95 @@
+Metadata-Version: 2.5
+Name: cosmosforge
+Version: 0.9.37
+Summary: CLI and evaluation service for Harbor-format terminal tasks.
+Requires-Python: >=3.10
+Requires-Dist: anyio>=4
+Requires-Dist: fastapi>=0.110
+Requires-Dist: httpx>=0.27
+Requires-Dist: python-multipart>=0.0.9
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: rich>=13.0
+Requires-Dist: toml>=0.10
+Requires-Dist: tomli-w>=1.2
+Requires-Dist: typer>=0.12
+Requires-Dist: uvicorn>=0.29
+Provides-Extra: server
+Requires-Dist: litellm>=1.0; extra == 'server'
+Requires-Dist: psycopg[binary,pool]<4,>=3.2; extra == 'server'
+Description-Content-Type: text/markdown
+
+# CosmosForge
+
+Evaluation and rollout service for Harbor-format terminal tasks.
+
+A resident service runs on the eval server (FastAPI + harbor); the `cf` CLI
+submits tasks and fetches results over HTTP with token auth. All traffic is
+tunneled through SSH, so only port 22 needs to be reachable — the HTTP port
+never has to be exposed to the internet. `cf init` also uses SSH once, to
+provision your token.
+
+## Install
+
+```bash
+pip install cosmosforge
+cf --version
+```
+
+## Quick start
+
+```bash
+# set up SSH key authentication first for password-free commands
+cf init --host <server-host> --user <your-ssh-user>
+
+# upload a Harbor task directory
+cf submit path/to/task          # -> default/<task-name>
+cf submit-folder path/to/tasks --name batch1
+cf submit path/to/new-task --folder batch1
+cf submit path/to/replacement --folder batch1 --name old-task --replace
+
+# run oracle/nop validation; oracle must score 1.0, nop must score 0.0
+cf review default/<task-name>   # default: oracle-nop -> RUN_ID + report
+cf tbs-analyze batch1 --detach
+cf review batch1 --check "format,ngrams" --detach
+cf rollout default/<task-name> -n 2
+
+# list tasks / runs / fetch a past report
+cf tasks
+cf folders
+cf folder batch1
+cf runs
+cf results <RUN_ID>
+```
+
+`cf eval` remains available as an alias for `cf review`.
+
+Use [trace audit](docs/guides/trace-audit.md) to explain failed rollout trials with `cf trace-audit RUN_ID`.
+
+See [scientific task analysis](docs/guides/tbs-analysis.md) for full rollout evidence and scoring.
+
+Use [`cf collect`](docs/guides/collect.md) to publish qualified tasks with their review and rollout evidence to training storage.
+
+`cf submit-folder` reuses existing folders and [handles task name conflicts](docs/guides/folder-submission.md).
+
+See the [documentation index](docs/README.md) for CLI guides, service
+operations, and design notes.
+
+## Development
+
+```bash
+conda activate harbor
+python -m pip install -r requirements.txt
+python -m pip install -e '.[server]'
+pytest
+```
+
+See [Development Quick Start](docs/development/development-quick-start.md) for environment
+details, linting, and running the local service.
+
+### Local Docker reviews
+
+Run reviews on your own Linux machine with `cf local init`, `cf local up`, and
+`cf local review ./task`. Query the same service with `cf local runs`,
+`cf local status RUN_ID`, and `cf local results RUN_ID`.
+See [local review setup](docs/guides/local-review.md) for credentials, corpus setup,
+Docker requirements, and first-version limitations.

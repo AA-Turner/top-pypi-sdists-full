@@ -1,0 +1,111 @@
+Metadata-Version: 2.4
+Name: sxm
+Version: 0.2.9
+Summary: Top-level package for sxm.
+Home-page: https://github.com/AngellusMortis/sxm-client
+Keywords: sxm,SiriusXM,XM Radio
+Author: AngellusMortis
+Author-email: cbailey@mort.is
+Requires-Python: >=3.7
+Description-Content-Type: text/markdown
+License: MIT license
+Classifier: Development Status :: 4 - Beta
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Natural Language :: English
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.7
+Classifier: Programming Language :: Python :: 3.8
+Classifier: Programming Language :: Python :: 3.9
+License-File: LICENSE
+Requires-Dist: aiohttp
+Requires-Dist: fake-useragent
+Requires-Dist: httpx
+Requires-Dist: make-it-sync
+Requires-Dist: pydantic
+Requires-Dist: python-dotenv
+Requires-Dist: tenacity
+Requires-Dist: typer
+Requires-Dist: ua-parser
+Requires-Dist: bandit ; extra == "dev"
+Requires-Dist: black ; extra == "dev"
+Requires-Dist: flake8-bugbear ; extra == "dev"
+Requires-Dist: flake8-builtins ; extra == "dev"
+Requires-Dist: flake8-commas ; extra == "dev"
+Requires-Dist: flake8-comprehensions ; extra == "dev"
+Requires-Dist: flake8 ; extra == "dev"
+Requires-Dist: flit ; extra == "dev"
+Requires-Dist: isort ; extra == "dev"
+Requires-Dist: mypy ; extra == "dev"
+Requires-Dist: pip-tools ; extra == "dev"
+Requires-Dist: pylint ; extra == "dev"
+Requires-Dist: pyproject-flake8 ; extra == "dev"
+Requires-Dist: rstcheck ; extra == "dev"
+Requires-Dist: typing-extensions~=3.7.4.1 ; extra == "dev"
+Requires-Dist: furo ; extra == "doc"
+Requires-Dist: snooty-lextudio ; extra == "doc"
+Requires-Dist: sphinx ; extra == "doc"
+Requires-Dist: pytest ; extra == "test"
+Requires-Dist: pytest-cov ; extra == "test"
+Requires-Dist: pytest-socket ; extra == "test"
+Requires-Dist: pytest-sugar ; extra == "test"
+Requires-Dist: pytest-clarity ; extra == "test"
+Requires-Dist: tox ; extra == "test"
+Requires-Dist: coverage ; extra == "test"
+Project-URL: Documentation, https://sxm-client.readthedocs.io/en/latest/
+Provides-Extra: dev
+Provides-Extra: doc
+Provides-Extra: test
+
+# sxm-client
+
+## Merged into [sxm-player](https://github.com/AngellusMortis/sxm-player)
+
+This project has been merged into sxm-player. They are no longer standalone projects.
+
+[![CI Status][ci-badge]][ci-url]
+
+[ci-badge]: https://github.com/AngellusMortis/sxm-client/actions/workflows/ci.yml/badge.svg
+[ci-url]: https://github.com/AngellusMortis/sxm-client/actions/workflows/ci.yml
+
+> [!WARNING]
+> `sxm` is designed for **personal use only**. It is a 100% unofficial project
+> and you use it at your own risk. It is meant to be used with a small number
+> of users listening to it at once — similar to playing music over speakers from
+> the radio directly. Using `sxm-client` in any corporate setting, to attempt to
+> pirate music, or to try to make a profit off your subscription may result in
+> you getting in legal trouble.
+
+A Python library designed to help write applications for the popular XM Radio
+service.
+
+- Free software: MIT license
+- Available on [PyPI](https://pypi.org/project/sxm/)
+- Documentation: <https://angellusmortis.github.io/sxm-client/>
+- Supported platforms: Linux, macOS, and containers (e.g. Docker) — Windows is
+  not supported
+
+## Features
+
+- A simple HTTP Proxy server that can serve HLS streams for sxm-client channels
+- A continuous decrypted AAC stream per channel, for players without HLS support
+- A now-playing lookup for the song currently airing, via CLI or JSON endpoint
+- Python sxm Client
+- Python classes for interfacing with sxm channel data
+
+`sxm-client` is designed to be a bare bones library to setup an anonymous HLS
+stream. For a more in-depth application — a supervised proxy, archiving,
+pluggable players — check out [sxm-player](https://github.com/AngellusMortis/sxm-player)
+and its [documentation](https://angellusmortis.github.io/sxm-player/).
+
+## Credits
+
+Huge props to [andrew0](https://github.com/andrew0) for reverse engineering the
+original SXM APIs used.
+
+This package was created with [Cookiecutter] and the
+[audreyr/cookiecutter-pypackage] project template.
+
+[Cookiecutter]: https://github.com/audreyr/cookiecutter
+[audreyr/cookiecutter-pypackage]: https://github.com/audreyr/cookiecutter-pypackage
+

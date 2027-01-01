@@ -1,0 +1,111 @@
+from pathlib import Path
+from typing import Final, Literal, cast
+
+from pydantic import BaseModel, ConfigDict
+
+AgentMode = Literal["primary", "subagent"]
+DEFAULT_BUILTIN_SUBAGENTS: Final[tuple[str, ...]] = ("session-miner",)
+
+
+class MeridianCapabilities(BaseModel):
+    """Typed meridian-specific capability overrides from profile frontmatter."""
+
+    model_config = ConfigDict(frozen=True)
+
+    spawn: bool | None = None
+
+
+class AgentProfile(BaseModel):
+    """Parsed agent profile with frontmatter defaults + markdown body."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    description: str
+    mode: AgentMode | None = None
+    # The agents this one is offered, as Mars computed them: the file's list with
+    # every config layer's `[agents.<name>]` applied. Never read it from the file.
+    subagents: tuple[str, ...] = ()
+    meridian_capabilities: MeridianCapabilities | None = None
+    model_invocable: bool = True
+    standing_context: bool = True
+    resident_rearm_budget: int | None = None
+    body: str
+    path: Path
+    raw_content: str
+
+
+def _split_markdown_frontmatter(markdown: str) -> tuple[dict[str, object], str]:
+    import frontmatter  # pyright: ignore[reportMissingTypeStubs]  # python-frontmatter ships no type information.
+    import yaml
+
+    try:
+        post = frontmatter.loads(markdown)
+    except yaml.YAMLError:
+        return {}, markdown
+    return dict(post.metadata), post.content
+
+
+def _meridian_overrides(frontmatter: dict[str, object]) -> dict[object, object]:
+    """Return the `harness-overrides.meridian-cli` block; Meridian owns it, Mars only keeps it."""
+
+    overrides = frontmatter.get("harness-overrides")
+    if not isinstance(overrides, dict):
+        return {}
+    meridian = cast("dict[object, object]", overrides).get("meridian-cli")
+    if not isinstance(meridian, dict):
+        return {}
+    return cast("dict[object, object]", meridian)
+
+
+def _parse_meridian_capabilities(value: object) -> MeridianCapabilities | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return None
+    spawn_value: bool | None = None
+    for raw_key, raw_value in cast("dict[object, object]", value).items():
+        if str(raw_key).strip() != "spawn" or not isinstance(raw_value, bool):
+            continue
+        spawn_value = raw_value
+    if spawn_value is None:
+        return None
+    return MeridianCapabilities(spawn=spawn_value)
+
+
+def parse_agent_profile(path: Path, *, subagents: tuple[str, ...]) -> AgentProfile:
+    """The profile file Mars chose, with the *subagents* Mars reported beside it."""
+
+    markdown = path.read_text(encoding="utf-8")
+    frontmatter, body = _split_markdown_frontmatter(markdown)
+
+    description_value = frontmatter.get("description")
+    mode_value = frontmatter.get("mode")
+    model_invocable_value = frontmatter.get("model-invocable")
+    standing_context_value = frontmatter.get("standing-context")
+    meridian_overrides = _meridian_overrides(frontmatter)
+    resident_rearm_budget_value = meridian_overrides.get("resident-rearm-budget")
+
+    model_invocable = model_invocable_value if isinstance(model_invocable_value, bool) else True
+    mode = str(mode_value).strip() if mode_value is not None else None
+
+    return AgentProfile(
+        # Mars names an agent, and every native file it writes for it, by filename. A `name:`
+        # that differs would launch a name no harness has.
+        name=path.stem,
+        description=str(description_value).strip() if description_value is not None else "",
+        mode=mode if mode == "primary" or mode == "subagent" else None,
+        subagents=subagents,
+        meridian_capabilities=_parse_meridian_capabilities(meridian_overrides.get("capabilities")),
+        model_invocable=model_invocable,
+        standing_context=standing_context_value is not False,
+        resident_rearm_budget=(
+            resident_rearm_budget_value
+            if isinstance(resident_rearm_budget_value, int)
+            and not isinstance(resident_rearm_budget_value, bool)
+            else None
+        ),
+        body=body,
+        path=path.resolve(),
+        raw_content=markdown,
+    )

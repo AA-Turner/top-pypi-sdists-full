@@ -19,6 +19,7 @@ Studio, whose Canvas links to its lines.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Optional
 from urllib.parse import quote
@@ -35,6 +36,10 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+#: Who changes an agent's draft: its owner, and whoever its sharing lets update it.
+UPDATERS = ("owner", "update")
+
+
 @dataclass(frozen=True)
 class AgentItem:
     uid: str
@@ -47,19 +52,35 @@ class AgentItem:
     cut: int = 0
     #: The hash the platform answers its draft with: what a save names as the one it read.
     said: str = ""
+    #: What its sharing lets the caller do: ``owner``, ``update``, ``execute`` or ``view``.
+    access: str = ""
+
+    @property
+    def owned(self) -> bool:
+        """Whether the caller owns it."""
+        return self.access == "owner"
+
+    @property
+    def updates(self) -> bool:
+        """Whether the caller changes its draft, as the Operator accepts it."""
+        return self.access in UPDATERS
 
 
 class AgentStore(Deployments):
     """The caller's agents and their definitions, the Operator's."""
 
     def item(self, uid: str) -> AgentItem:
-        """Read one agent with its draft definition."""
-        app = self.app(uid)
-        body = self._answer(
-            self.http.get(f"{self.objects}/{quote(uid, safe='')}/definition"),
-            "The agent's definition could not be read",
-        )
+        """Read one agent with its draft definition, the two at once."""
+        at = f"{self.objects}/{quote(uid, safe='')}"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            agent = pool.submit(self.http.get, at)
+            definition = pool.submit(self.http.get, f"{at}/definition")
+            app = self._app_of(agent.result())
+            body = self._answer(
+                definition.result(), "The agent's definition could not be read"
+            )
         model = body.get("definition")
+        app = self._as_cut(app, model if isinstance(model, dict) else {})
         return AgentItem(
             uid=uid,
             name=app.name,
@@ -67,6 +88,7 @@ class AgentStore(Deployments):
             model=model if isinstance(model, dict) else {},
             cut=app.cut,
             said=str(body.get("hash") or ""),
+            access=str(app.view.get("access") or ""),
         )
 
     def save(self, uid: str, model: dict[str, Any], expected: str = "") -> None:

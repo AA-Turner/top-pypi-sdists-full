@@ -223,6 +223,30 @@ fn lossless_falls_back_to_direct_over_record_limit() {
     assert_eq!(decoded.data, page.data);
 }
 
+/// Dense scans carry one record per speck. DjVuLibre decodes such pages, so
+/// the page record limit must grow with the page area.
+#[test]
+fn dense_page_over_the_fixed_record_limit_decodes() {
+    let (w, h) = (600u32, 480u32);
+    let page = make_bitmap(w, h, |x, y| x % 2 == 0 && y % 2 == 0);
+    assert!((w / 2 * h / 2) as usize > crate::MAX_RECORDS);
+    let dense = encode_jb2_dict(&page);
+    let decoded = jb2::decode(&dense, None).expect("decode failed");
+    assert_eq!(decoded.data, page.data);
+    let (indexed, _) = jb2::decode_indexed(&dense, None).expect("indexed decode failed");
+    assert_eq!(indexed.data, page.data);
+}
+
+/// The budget stops growing, so a tiny stream that declares a huge page
+/// cannot ask for tens of millions of records.
+#[test]
+fn page_record_budget_is_capped() {
+    use crate::direct::{MAX_PAGE_RECORDS, page_record_budget};
+    assert_eq!(page_record_budget(0), crate::MAX_RECORDS);
+    assert!(page_record_budget(14_000_000) > 114_000);
+    assert_eq!(page_record_budget(64 * 1024 * 1024), MAX_PAGE_RECORDS);
+}
+
 /// A page above 16 MP with more components than the record limit falls
 /// back to direct tiles, and those tiles must decode: the decoder's page
 /// budget used to stop at 16 MP of symbol pixels.
@@ -514,7 +538,7 @@ fn tiled_100x100_roundtrip() {
 }
 
 /// Direct tiles above 16 MP decode: every page pixel costs one unit of the
-/// decoder's 64 M per-page work budget, so pages up to the 64 MP limit fit.
+/// decoder's per-page work budget, which is never below the page size.
 #[test]
 fn tiled_above_16mp_roundtrip() {
     let (w, h) = (5000u32, 4000u32);
@@ -523,6 +547,47 @@ fn tiled_above_16mp_roundtrip() {
     let decoded = roundtrip(&src);
     assert_eq!((decoded.width, decoded.height), (w, h));
     assert_eq!(decoded.data, src.data);
+}
+
+/// A page of direct tiles above 64 MP decodes, whole and with blit indices:
+/// the work budget grows with the page.
+#[test]
+fn tiled_above_64mp_roundtrip() {
+    let mut src = Bitmap::new(9000, 7600);
+    assert!((src.width * src.height) as usize > crate::MAX_PAGE_SYMBOL_WORK);
+    for k in 0..7600 {
+        src.set(k, k, true);
+        src.set(8999 - k, k, true);
+    }
+    let encoded = encode_jb2(&src);
+    let decoded = jb2::decode(&encoded, None).expect("decode failed");
+    assert_eq!((decoded.width, decoded.height), (9000, 7600));
+    assert!(decoded.data == src.data);
+    let (indexed, _) = jb2::decode_indexed(&encoded, None).expect("indexed decode failed");
+    assert!(indexed.data == src.data);
+}
+
+/// A page may declare up to `MAX_PAGE_PIXELS`; `decode_indexed`, which keeps
+/// five bytes a pixel, stops at `MAX_INDEXED_PAGE_PIXELS`.
+#[test]
+fn page_size_limits() {
+    let empty_page = |w, h| encode_jb2_dict(&Bitmap::new(w, h));
+    assert_eq!(16384 * 16384, crate::direct::MAX_PAGE_PIXELS);
+    assert_eq!(12288 * 12288, crate::direct::MAX_INDEXED_PAGE_PIXELS);
+    let fits = empty_page(16384, 16384);
+    let page = jb2::decode(&fits, None).expect("256 MP is within the limit");
+    assert_eq!((page.width, page.height), (16384, 16384));
+    let over = empty_page(16384, 16385);
+    assert_eq!(
+        jb2::decode(&over, None).unwrap_err(),
+        jb2::Jb2Error::ImageTooLarge
+    );
+    assert!(jb2::decode_indexed(&empty_page(12288, 12288), None).is_ok());
+    let over = empty_page(12288, 12289);
+    assert_eq!(
+        jb2::decode_indexed(&over, None).unwrap_err(),
+        jb2::Jb2Error::ImageTooLarge
+    );
 }
 
 /// 4096×4096 = 16 MP forces a 4×4 tile grid (#198 DoD).
@@ -865,7 +930,9 @@ fn lossy_text_preset_is_lossy_and_smaller() {
     // near-twins as rec-7 copies).
     assert_eq!(Jb2EncodeOptions::lossy_text().lossy_threshold, 0.02);
     assert_eq!(
-        Jb2EncodeOptions::with_lossy_threshold(0.07).lossy_threshold,
+        Jb2EncodeOptions::default()
+            .with_lossy_threshold(0.07)
+            .lossy_threshold,
         0.07
     );
 
@@ -946,7 +1013,11 @@ fn despeckle_removes_isolated_1px_specks_and_shrinks_output() {
     }
 
     let lossless = encode_jb2_dict_with_options(&src, &[], &Jb2EncodeOptions::default());
-    let despeckled = encode_jb2_dict_with_options(&src, &[], &Jb2EncodeOptions::with_despeckle(2));
+    let despeckled = encode_jb2_dict_with_options(
+        &src,
+        &[],
+        &Jb2EncodeOptions::default().with_despeckle(Some(2)),
+    );
     assert!(
         despeckled.len() < lossless.len(),
         "despeckling 1px dust should shrink the stream: despeckled={} lossless={}",
@@ -1008,7 +1079,7 @@ fn despeckle_preserves_punctuation_and_diacritic_dots() {
     src.set(speck.0, speck.1, true);
 
     for max_px in [2u32, 4, 8] {
-        let opts = Jb2EncodeOptions::with_despeckle(max_px);
+        let opts = Jb2EncodeOptions::default().with_despeckle(Some(max_px));
         let enc = encode_jb2_dict_with_options(&src, &[], &opts);
         let decoded = jb2::decode(&enc, None)
             .unwrap_or_else(|e| panic!("despeckle={max_px} decode failed: {e:?}"));
@@ -1706,5 +1777,204 @@ fn extract_ccs_matches_per_pixel_scan() {
                 .count();
             assert_eq!(ink, pixels.len(), "{w}x{h}");
         }
+    }
+}
+
+/// `AlignedRefine::default()` is the `LOSSLESS` setting, and each `with_*`
+/// method sets its own knob and leaves the others alone.
+#[test]
+fn aligned_refine_default_and_with_methods() {
+    assert_eq!(AlignedRefine::default(), AlignedRefine::LOSSLESS);
+    let tuned = AlignedRefine::default()
+        .with_max_dim_delta(3)
+        .with_max_hamming_fraction(0.1)
+        .with_add_to_dict(false);
+    assert_eq!(tuned.max_dim_delta, 3);
+    assert_eq!(tuned.max_hamming_fraction, 0.1);
+    assert!(!tuned.add_to_dict);
+}
+
+/// Every numeric context that a JB2 stream uses after its preamble.
+struct TestNums {
+    record: NumContext,
+    width: NumContext,
+    height: NumContext,
+    index: NumContext,
+    wdiff: NumContext,
+    hdiff: NumContext,
+    hoff: NumContext,
+    voff: NumContext,
+    shoff: NumContext,
+    svoff: NumContext,
+    left: NumContext,
+    top: NumContext,
+    comment_length: NumContext,
+    comment_octet: NumContext,
+}
+
+impl TestNums {
+    fn new() -> Self {
+        Self {
+            record: NumContext::new(),
+            width: NumContext::new(),
+            height: NumContext::new(),
+            index: NumContext::new(),
+            wdiff: NumContext::new(),
+            hdiff: NumContext::new(),
+            hoff: NumContext::new(),
+            voff: NumContext::new(),
+            shoff: NumContext::new(),
+            svoff: NumContext::new(),
+            left: NumContext::new(),
+            top: NumContext::new(),
+            comment_length: NumContext::new(),
+            comment_octet: NumContext::new(),
+        }
+    }
+}
+
+const SIZE_MAX: i32 = 262_142;
+const DIFF_MIN: i32 = -262_143;
+
+/// Writes a stream that uses every numeric context on both sides of a
+/// mid-stream record 9. With `reset` off, record 9 is left out and the
+/// contexts live on, so both variants describe the same picture.
+fn stream_with_mid_reset(page: Option<(i32, i32)>, reset: bool) -> Vec<u8> {
+    const ROUNDS: i32 = 40;
+    let mut zp = ZpEncoder::new();
+    let mut nums = TestNums::new();
+    let mut size = NumContext::new();
+    let mut direct = vec![0u8; 1024];
+    let mut refine = vec![0u8; 2048];
+    let mut offset_type = 0u8;
+    let mut dict: Vec<Bitmap> = Vec::new();
+
+    let (w, h) = page.unwrap_or((0, 0));
+    encode_num(&mut zp, &mut nums.record, 0, 11, 0);
+    encode_num(&mut zp, &mut size, 0, SIZE_MAX, w);
+    encode_num(&mut zp, &mut size, 0, SIZE_MAX, h);
+    zp.encode_bit(&mut 0u8, false);
+
+    // A solid frame keeps the decoder from cropping the stored symbol.
+    let glyph = |w: i32, h: i32, seed: i32| {
+        let (w, h) = (w as u32, h as u32);
+        make_bitmap(w, h, |x, y| {
+            x == 0 || y == 0 || x == w - 1 || y == h - 1 || (x * 3 + y * 5 + seed as u32) % 4 == 0
+        })
+    };
+
+    for i in 0..ROUNDS {
+        if reset && i % 15 == 14 {
+            encode_num(&mut zp, &mut nums.record, 0, 11, 9);
+            nums = TestNums::new();
+        }
+
+        // Records 1 / 2: a new symbol, on the page at the start of a line.
+        let symbol = glyph(5 + i % 7, 4 + i % 5, i);
+        encode_num(
+            &mut zp,
+            &mut nums.record,
+            0,
+            11,
+            if page.is_some() { 1 } else { 2 },
+        );
+        encode_num(&mut zp, &mut nums.width, 0, SIZE_MAX, symbol.width as i32);
+        encode_num(&mut zp, &mut nums.height, 0, SIZE_MAX, symbol.height as i32);
+        encode_bitmap_direct(&mut zp, &mut direct, &symbol);
+        if page.is_some() {
+            let hoff = if i % 2 == 0 { 14 + i % 5 } else { -9 };
+            zp.encode_bit(&mut offset_type, true);
+            encode_num(&mut zp, &mut nums.hoff, DIFF_MIN, SIZE_MAX, hoff);
+            encode_num(&mut zp, &mut nums.voff, DIFF_MIN, SIZE_MAX, -4 - i % 3);
+        }
+        dict.push(symbol);
+
+        // Records 4 / 5: a refined symbol, on the page in the same line.
+        let index = (i * 7) % dict.len() as i32;
+        let (wdiff, hdiff) = (i % 3 - 1, 1 - i % 4);
+        let reference = &dict[index as usize];
+        let refined = glyph(
+            reference.width as i32 + wdiff,
+            reference.height as i32 + hdiff,
+            i + 1,
+        );
+        let last = dict.len() as i32 - 1;
+        encode_num(
+            &mut zp,
+            &mut nums.record,
+            0,
+            11,
+            if page.is_some() { 4 } else { 5 },
+        );
+        encode_num(&mut zp, &mut nums.index, 0, last, index);
+        encode_num(&mut zp, &mut nums.wdiff, DIFF_MIN, SIZE_MAX, wdiff);
+        encode_num(&mut zp, &mut nums.hdiff, DIFF_MIN, SIZE_MAX, hdiff);
+        encode_bitmap_ref(&mut zp, &mut refine, &refined, reference);
+        if page.is_some() {
+            zp.encode_bit(&mut offset_type, false);
+            encode_num(&mut zp, &mut nums.shoff, DIFF_MIN, SIZE_MAX, 2 + i % 6);
+            encode_num(&mut zp, &mut nums.svoff, DIFF_MIN, SIZE_MAX, i % 5 - 2);
+        }
+        dict.push(refined);
+
+        // Record 8: a picture at an absolute position.
+        if page.is_some() {
+            let picture = glyph(9 + i % 4, 6 + i % 3, i + 2);
+            encode_num(&mut zp, &mut nums.record, 0, 11, 8);
+            encode_num(&mut zp, &mut nums.width, 0, SIZE_MAX, picture.width as i32);
+            encode_num(
+                &mut zp,
+                &mut nums.height,
+                0,
+                SIZE_MAX,
+                picture.height as i32,
+            );
+            encode_bitmap_direct(&mut zp, &mut direct, &picture);
+            encode_num(&mut zp, &mut nums.left, 1, w, 300 + i * 5);
+            encode_num(&mut zp, &mut nums.top, 1, h, 20 + i * 11);
+        }
+
+        // Record 10: a comment.
+        encode_num(&mut zp, &mut nums.record, 0, 11, 10);
+        encode_num(&mut zp, &mut nums.comment_length, 0, SIZE_MAX, 3 + i % 4);
+        for k in 0..3 + i % 4 {
+            encode_num(&mut zp, &mut nums.comment_octet, 0, 255, 97 + (i + k) % 20);
+        }
+    }
+    encode_num(&mut zp, &mut nums.record, 0, 11, 11);
+    zp.finish()
+}
+
+/// Record 9 after the start of the image resets the numeric contexts
+/// (DjVuLibre writes it once its coder holds too many of them). A decoder
+/// that ignores it loses the rest of the page (#1077).
+#[test]
+fn mid_stream_record_9_resets_numeric_contexts_of_a_page() {
+    let page = Some((640, 900));
+    let plain = stream_with_mid_reset(page, false);
+    let reset = stream_with_mid_reset(page, true);
+    assert_ne!(plain, reset);
+
+    let expected = jb2::decode(&plain, None).expect("plain stream");
+    assert!(expected.data.iter().any(|&b| b != 0));
+    let decoded = jb2::decode(&reset, None).expect("stream with a reset");
+    assert_eq!(decoded.data, expected.data);
+
+    let (_, expected_map) = jb2::decode_indexed(&plain, None).expect("plain stream, indexed");
+    let (indexed, map) = jb2::decode_indexed(&reset, None).expect("reset stream, indexed");
+    assert_eq!(indexed.data, expected.data);
+    assert_eq!(map, expected_map);
+}
+
+/// The same reset inside a shared dictionary (`Djbz`).
+#[test]
+fn mid_stream_record_9_resets_numeric_contexts_of_a_dictionary() {
+    let plain = jb2::decode_dict(&stream_with_mid_reset(None, false), None).expect("plain");
+    let reset = jb2::decode_dict(&stream_with_mid_reset(None, true), None).expect("reset");
+    assert_eq!(plain.symbols.len(), 80);
+    assert_eq!(reset.symbols.len(), plain.symbols.len());
+    for (a, b) in reset.symbols.iter().zip(&plain.symbols) {
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        assert_eq!(a.data, b.data);
     }
 }

@@ -1,0 +1,154 @@
+# .provider-linkage-allowlist.yaml -- baseline for scripts/provider_linkage_guard.py
+#
+# Brian's 2026-08-29 ruling: "the entire nous ergon system should now be
+# running through the krepis router... we should have no other parallel
+# setups, it should all funnel through the krepis router."
+#
+# Every entry pre-clears a KNOWN match that is not a call site. A new match
+# with no entry fails the build. An entry whose `expires` has passed fails
+# LOUDLY -- re-justify or remove, never silently re-grandfather. An entry
+# that no longer matches anything ALSO fails, so the allowance cannot quietly
+# widen after the thing it covered is gone.
+#
+# `pattern` is the namespaced `<provider>:<class>` identifier the guard
+# reports. The key is (path, pattern) -- one entry covers every line in that
+# file matching that class.
+#
+# Nothing here is exempted by PATH: a path rule would hide exactly the call
+# sites this guard exists to catch.
+
+entries:
+
+  # -- the published route list of the old model proxy: data that names upstream hosts, not a call site --
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: anthropic:base_url
+    reason: >-
+      The proxy's published multi-tenant ROUTE CONTRACT -- `upstream_host` per
+      keyed route. This file is the declared adapter boundary principle 8
+      permits: one place naming vendors, downstream of routing.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: openai:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I11792
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: deepseek:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: google:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: openrouter:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: xai:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+  # -- a secret-scanner's name list --
+
+  - path: tests/test_secret_scan.py
+    pattern: anthropic:env_key
+    reason: >-
+      A list of credential VARIABLE NAMES the secret scanner must recognise.
+      Naming a credential in order to detect it is the opposite of holding one.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: deepinfra:base_url
+    reason: Generated public proxy route contract. The field identifies a provider endpoint.
+    expires: "2027-02-28"
+    tracking: alpha-engine-config-I11792
+
+  - path: tests/test_egress_routes_contract.py
+    pattern: anthropic:base_url
+    reason: Contract assertion for a provider endpoint. The test reads the packaged artifact.
+    expires: "2027-02-28"
+    tracking: alpha-engine-config-I11792
+
+  - path: tests/test_egress_routes_contract.py
+    pattern: openai:base_url
+    reason: Contract assertion for a provider endpoint. The test reads the packaged artifact.
+    expires: "2027-02-28"
+    tracking: alpha-engine-config-I11792
+
+  - path: tests/test_egress_routes_contract.py
+    pattern: deepinfra:base_url
+    reason: Contract assertion for a provider endpoint. The test reads the packaged artifact.
+    expires: "2027-02-28"
+    tracking: alpha-engine-config-I11792
+
+  - path: tests/test_secret_scan.py
+    pattern: voyage:env_key
+    reason: >-
+      The list of credential names the secret scanner must recognise.
+    expires: 2027-02-28
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: moonshot:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+
+  - path: src/nousergon_lib/egress/routes.v1.json
+    pattern: zai:base_url
+    reason: >-
+      Route contract `upstream_host` -- see the anthropic entry above.
+    expires: 2027-02-28
+
+  # -- the spend monitor: reads bills, never calls a model --
+
+  - path: src/nousergon_lib/spend/meters.py
+    pattern: deepinfra:base_url
+    reason: >-
+      DeepInfra's billing endpoint (/payment/usage). It returns the account's
+      month-to-date cost; no model is called or selected, and the router does
+      not serve this path.
+    expires: 2027-02-28
+    tracking: alpha-engine-config-I9263
+
+  - path: src/nousergon_lib/spend/meters.py
+    pattern: deepseek:base_url
+    reason: >-
+      DeepSeek's balance endpoint (/user/balance). It returns what is left of
+      the prepaid credit; no model is called or selected, and the router does
+      not serve this path.
+    expires: 2027-02-28
+
+  - path: src/nousergon_lib/spend/claude_oauth.py
+    pattern: anthropic:base_url
+    reason: >-
+      The Claude plan meter's sign-in refresh and plan-usage endpoints. They
+      return the subscription's usage windows; no model is called or selected,
+      and the router does not serve these paths.
+    expires: 2027-02-28
+
+  - path: tests/test_spend_plan_claude_oauth.py
+    pattern: anthropic:base_url
+    reason: >-
+      Tests of the endpoint allow-list in spend/claude_oauth.py: the same two
+      URLs, and look-alikes that must be refused. Nothing here sends a request
+      to a provider.
+    expires: 2027-02-28

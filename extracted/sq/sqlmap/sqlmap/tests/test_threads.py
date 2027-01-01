@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Threading helpers in lib/core/threads.py: the thread-local data model,
@@ -10,7 +10,9 @@ current-thread accessors, the exception-isolating wrapper, and runThreads()
 fast, network-free workers.
 """
 
+import difflib
 import os
+import random
 import sys
 import threading
 import unittest
@@ -166,6 +168,51 @@ class TestRunThreads(unittest.TestCase):
                      cleanupFunction=lambda: flags.append(1),
                      startThreadMsg=False)
         self.assertTrue(flags)
+
+class TestSequenceMatcher(unittest.TestCase):
+    def test_same_results_as_difflib(self):
+        rnd = random.Random(0)
+        ours = T.getCurrentThreadData().seqMatcher
+        for _ in range(200):
+            first, second = ("".join(rnd.choice(u"abc \n\u0161") for _ in range(rnd.randint(0, 40))) for _ in range(2))
+            for convert in (lambda value: value, lambda value: value.encode("utf8"), lambda value: value.split("\n")):
+                reference = difflib.SequenceMatcher(None, convert(first), convert(second))
+                ours.set_seq1(convert(first))
+                ours.set_seq2(convert(second))
+                self.assertEqual(ours.quick_ratio(), reference.quick_ratio())
+                self.assertEqual(ours.ratio(), reference.ratio())
+
+    def test_no_indexing_for_quick_ratio(self):
+        ours = T.getCurrentThreadData().seqMatcher
+        ours.set_seq1("a" * 100)
+        ours.set_seq2("b" * 100)
+        self.assertEqual(ours.quick_ratio(), 0.0)
+        self.assertFalse("b" in getattr(ours, "b2j", {}))
+
+    def test_other_users(self):
+        from lib.techniques.blind.inference import _resemblesNeitherModel
+        from lib.utils.nonsql import ratio
+        from lib.utils.paraminer import _ratio
+
+        self.addCleanup(setattr, kb, "trueTemplate", kb.trueTemplate)
+        self.addCleanup(setattr, kb, "falseTemplate", kb.falseTemplate)
+        self.addCleanup(setattr, kb, "dynamicMarkings", kb.dynamicMarkings)
+        self.addCleanup(setattr, difflib.SequenceMatcher, "set_seq2", difflib.SequenceMatcher.__dict__["set_seq2"])
+
+        kb.dynamicMarkings = []
+        kb.trueTemplate, kb.falseTemplate = "foobar" * 10, "1234567890" * 5
+        pages = ("foobar" * 10, "foobar" * 9 + "x", "1234567890", "1234567890" * 5, "test")
+        expected = []
+
+        for page in pages:
+            ratios = [difflib.SequenceMatcher(None, _, page).quick_ratio() for _ in (kb.trueTemplate, kb.falseTemplate)]
+            expected.append((ratios[0], ratios[0], all(_ < 0.9 for _ in ratios)))
+
+        def _fail(*args):
+            raise AssertionError("(slow) indexing of page")
+
+        difflib.SequenceMatcher.set_seq2 = _fail
+        self.assertEqual([(ratio(kb.trueTemplate, _), _ratio(kb.trueTemplate, _), _resemblesNeitherModel(_)) for _ in pages], expected)
 
 
 if __name__ == "__main__":

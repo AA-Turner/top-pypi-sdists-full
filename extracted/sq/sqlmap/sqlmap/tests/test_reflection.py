@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Adversarial coverage for reflection removal.
@@ -23,6 +23,7 @@ stdlib unittest only (no pytest / no pip); works on Python 2.7 and 3.x.
 """
 
 import os
+import re
 import sys
 import unittest
 
@@ -86,6 +87,12 @@ class RemoveReflectiveValuesTest(unittest.TestCase):
 class RemoveReflectiveValuesBlindSpotTest(unittest.TestCase):
     """These document where the scan-wide heuristic does NOTHING. They are the reason a second,
     deterministic guard exists - not bugs to be 'fixed' here."""
+
+    def test_payload_without_alphanumerics(self):
+        # nothing to anchor on, while everything else has to stay
+        content = u"<html>\n<b>first * line</b>\n<i>LDAP error (filter)</i>\n</html>"
+        for payload in (u"*", u"%2A", u"*)(", u"')"):
+            self.assertEqual(removeReflectiveValues(content, payload, suppressWarning=True), content)
 
     def setUp(self):
         _reset()
@@ -186,6 +193,65 @@ class EnginesUseBothGuardsTest(unittest.TestCase):
         source = self._source("lib", "techniques", "xslt", "inject.py")
         self.assertIn("def _captured", source)
         self.assertIn("reflected verbatim", source)
+
+
+class TestTextIsNotEvaluation(unittest.TestCase):
+    """Applications reacting to the TEXT of the payload (and not evaluating anything) are not injectable"""
+
+    @staticmethod
+    def _page(content):
+        return "<html><body><h1>Shop</h1><p>%s</p></body></html>" % content
+
+    def _applications(self):
+        import hashlib
+        documents = ("order 1 of the list", "chapter 2 on tea", "true stories", "false flags", "and all that jazz")
+        words = lambda value: set(re.findall(r"\w+", value.lower()))
+        return {
+            "any-word search": lambda _: self._page("<br>".join(document for document in documents if words(_) & set(document.split()))),
+            "slug": lambda _: self._page("You have searched for: %s" % " ".join(re.findall(r"\w+", _))),
+            "WAF rule": lambda _: self._page("Request blocked by the security policy of this site" if re.search(r"(?i)1'?\s*(=+|eq)\s*'?1|\btrue\b|\*", _) else "nothing found"),
+            "hash": lambda _: self._page(hashlib.sha512(_.encode("utf8")).hexdigest()),
+        }
+
+    def test_not_injectable(self):
+        import lib.techniques.hql.inject as hql
+        import lib.techniques.ldap.inject as ldap
+        import lib.techniques.nosql.inject as nosql
+        import lib.techniques.odata.inject as odata
+        import lib.techniques.sparql.inject as sparql
+        import lib.techniques.xpath.inject as xpath
+        from lib.core.data import conf
+        from lib.core.enums import PLACE
+
+        oldParameters, oldParamDict = conf.parameters, conf.paramDict
+        conf.parameters, conf.paramDict = {PLACE.GET: "q=1"}, {PLACE.GET: {"q": "1"}}
+        oldFetchValue = nosql._fetchValue
+
+        try:
+            for name, app in self._applications().items():
+                for engine in (hql, ldap, odata, sparql, xpath):
+                    oldSend = engine._send
+                    engine._send = lambda place, parameter, value, *args, **kwargs: app(value)
+                    try:
+                        self.assertIsNone(engine._detectBoolean(PLACE.GET, "q")[0], "%s (%s)" % (engine.__name__, name))
+                    finally:
+                        engine._send = oldSend
+
+                nosql._fetchValue = lambda place, parameter, value: app(value)
+                for detect in (nosql._detectES, nosql._detectCypher, nosql._detectAQL, nosql._detectNumeric):
+                    self.assertIsNone(detect(PLACE.GET, "q"), "%s (%s)" % (detect.__name__, name))
+        finally:
+            nosql._fetchValue = oldFetchValue
+            conf.parameters, conf.paramDict = oldParameters, oldParamDict
+
+
+class TestReflectedDelimiters(unittest.TestCase):
+    def test_result_after_the_reflected_payload(self):
+        payload = "1' UNION ALL SELECT CONCAT(CONCAT('%s',(CASE WHEN (19=19) THEN '1' ELSE '0' END)),'%s'),NULL-- iemH" % (kb.chars.start, kb.chars.stop)
+        result = "%s1%s" % (kb.chars.start, kb.chars.stop)
+        _reset()
+        out = removeReflectiveValues(u"<pre>ID: %s<br />First name: %s</pre>" % (payload, result), payload, suppressWarning=True)
+        self.assertEqual(out, "<pre>ID: %s<br />First name: %s</pre>" % (REFLECTED_VALUE_MARKER, result))
 
 
 if __name__ == "__main__":

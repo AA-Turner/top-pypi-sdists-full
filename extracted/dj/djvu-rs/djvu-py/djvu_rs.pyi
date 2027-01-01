@@ -8,9 +8,7 @@ left out take their defaults.
 
 from __future__ import annotations
 
-from typing import Any, List, Literal, Optional, Sequence, Tuple, TypedDict, Union, final
-
-from typing_extensions import deprecated
+from typing import Any, Iterable, List, Literal, Optional, Sequence, Tuple, TypedDict, Union, final
 
 __all__ = [
     "__version__",
@@ -20,10 +18,16 @@ __all__ = [
     "ExportError",
     "PageIndexError",
     "EditError",
+    "EncodeError",
     "Document",
     "Page",
     "Editor",
     "Pixmap",
+    "merge",
+    "split",
+    "remove_pages",
+    "encode_document",
+    "encode_page",
     "Annotation",
     "AnnotationInput",
     "Bookmark",
@@ -65,11 +69,14 @@ class IoError(Error):
 class ExportError(Error):
     """Conversion to PDF, EPUB, CBZ or TIFF failed."""
 
-class PageIndexError(IndexError):
+class PageIndexError(Error, IndexError):
     """Page index is out of range for this document."""
 
 class EditError(Error):
     """An edit was rejected, or the edited document could not be saved."""
+
+class EncodeError(Error):
+    """An image could not be encoded to DjVu."""
 
 # ---- Document model as dicts ----------------------------------------------------
 
@@ -118,7 +125,8 @@ class Color(TypedDict):
 
 class Rect(TypedDict):
     """A rectangle: DjVu coordinates (bottom-left origin) in annotations,
-    top-left origin in text layers."""
+    top-left origin in text layers. In annotations `x` and `y` can be
+    negative; `width` and `height` cannot."""
 
     x: int
     y: int
@@ -271,32 +279,24 @@ class Page:
         size: Optional[Tuple[int, int]] = None,
         region: Optional[Tuple[int, int, int, int]] = None,
         quality: Union[Literal["full", "coarse"], int, None] = None,
+        permissive: bool = False,
     ) -> Pixmap:
         """Render the page; native DPI when both `dpi` and `size` are None.
+
+        `dpi=0` is the native DPI too; a negative or NaN `dpi` raises ValueError.
 
         `size` is the full render size, in place of `dpi`. `region` is an
         `(x, y, w, h)` crop of that render, in the displayed (INFO-rotated)
         orientation, served from the tile cache. `quality` is "full" (the
         default), "coarse" (a fast preview; DecodeError on a page without a
         background), or a chunk index n (background chunks 0..=n).
+
+        `permissive` is False by default: a damaged chunk raises DecodeError.
+        With True the render returns a best-effort image: the background
+        keeps what decoded before the first error (possibly blurry or
+        blank) and a mask that fails to decode is left out. Nothing
+        reports what was skipped.
         """
-    @deprecated("use Page.render(size=..., region=(x, y, w, h))")
-    def render_region(
-        self,
-        x: int,
-        y: int,
-        w: int,
-        h: int,
-        full_width: Optional[int] = None,
-        full_height: Optional[int] = None,
-    ) -> Pixmap:
-        """Deprecated: use `render(size=(full_width, full_height), region=(x, y, w, h))`."""
-    @deprecated('use Page.render(dpi, quality="coarse")')
-    def render_coarse(self, dpi: Optional[float] = None) -> Optional[Pixmap]:
-        """Deprecated: use `render(dpi, quality="coarse")`. None for bilevel-only pages."""
-    @deprecated("use Page.render(dpi, quality=chunk_n)")
-    def render_progressive(self, chunk_n: int, dpi: Optional[float] = None) -> Pixmap:
-        """Deprecated: use `render(dpi, quality=chunk_n)`."""
     def text(self) -> Optional[str]:
         """The page text, or None when there is no text layer."""
     def annotations(self) -> Optional[Tuple[Annotation, List[MapArea]]]:
@@ -324,6 +324,7 @@ class Document:
         adaptive: bool = False,
         ccitt_g4: bool = False,
         mrc: bool = False,
+        pages: Optional[Sequence[int]] = None,
     ) -> bytes: ...
     def write_pdf(
         self,
@@ -333,6 +334,7 @@ class Document:
         adaptive: bool = False,
         ccitt_g4: bool = False,
         mrc: bool = False,
+        pages: Optional[Sequence[int]] = None,
     ) -> None: ...
     def to_epub(
         self,
@@ -344,6 +346,7 @@ class Document:
         reflowable_text: bool = False,
         jpeg_quality: Optional[int] = None,
         adaptive: bool = False,
+        pages: Optional[Sequence[int]] = None,
     ) -> bytes: ...
     def write_epub(
         self,
@@ -356,6 +359,7 @@ class Document:
         reflowable_text: bool = False,
         jpeg_quality: Optional[int] = None,
         adaptive: bool = False,
+        pages: Optional[Sequence[int]] = None,
     ) -> None: ...
     def to_cbz(
         self, dpi: int = 150, rotation: int = 0, pages: Optional[Sequence[int]] = None
@@ -370,15 +374,17 @@ class Document:
     def to_tiff(
         self,
         mode: Literal["color", "bilevel"] = "color",
-        scale: float = 1.0,
+        dpi: int = 0,
         bilevel_compression: Literal["deflate", "g4"] = "deflate",
+        pages: Optional[Sequence[int]] = None,
     ) -> bytes: ...
     def write_tiff(
         self,
         path: str,
         mode: Literal["color", "bilevel"] = "color",
-        scale: float = 1.0,
+        dpi: int = 0,
         bilevel_compression: Literal["deflate", "g4"] = "deflate",
+        pages: Optional[Sequence[int]] = None,
     ) -> None: ...
 
 @final
@@ -414,3 +420,65 @@ class Editor:
     def remove_page_text_layer(self, index: int) -> None: ...
     def to_bytes(self) -> bytes: ...
     def save(self, path: str) -> None: ...
+
+# ---- Structural edits ---------------------------------------------------------------
+
+def merge(documents: Sequence[Union[bytes, bytearray]]) -> bytes:
+    """Join documents into one bundled multi-page document, in the given
+    order. Bookmarks and thumbnails are not carried over. Raises `EditError`
+    for an empty list and `DecodeError` for an input that is not DjVu."""
+
+def split(document: Union[bytes, bytearray], start: int, end: int) -> bytes:
+    """Copy pages `start..end` (0-based, `end` excluded) into a new document.
+    Raises `PageIndexError` when the range is empty or out of range."""
+
+def remove_pages(document: Union[bytes, bytearray], indices: Sequence[int]) -> bytes:
+    """Remove the pages at the given 0-based indices from a bundled
+    multi-page document. Shared data that only the removed pages used is
+    dropped too. Raises `PageIndexError` for an out-of-range index and
+    `EditError` for a repeated index, for removing every page, or for a
+    single-page file."""
+
+# ---- Encoding -----------------------------------------------------------------------
+
+def encode_page(
+    image: Any,
+    *,
+    size: Optional[Tuple[int, int]] = None,
+    dpi: int = 300,
+    quality: Literal["auto", "lossless", "quality", "archival", "photo"] = "auto",
+    text_layer: Optional[TextLayerInput] = None,
+    metadata: Optional[MetadataInput] = None,
+) -> bytes:
+    """Encode one image as a single-page DjVu file.
+
+    `image` is a `Pixmap`, a PIL image, a numpy `uint8` array of the shape
+    (H, W), (H, W, 3) or (H, W, 4), or raw RGBA bytes together with
+    `size=(width, height)`. `quality='auto'` picks a profile from the image
+    content. `'lossless'` writes a black-and-white page and is pixel-exact
+    for a pure black-and-white image. Raises `EncodeError` when the image
+    cannot be encoded, `TypeError` for an unsupported image object and
+    `ValueError` for a wrong size, shape, `quality` or dict."""
+
+def encode_document(
+    pages: Iterable[Any],
+    *,
+    dpi: int = 300,
+    quality: Literal["auto", "lossless", "quality", "archival"] = "auto",
+    shared_dict_pages: int = 2,
+    thumbnails: bool = False,
+) -> bytes:
+    """Encode a sequence of images as one multi-page DjVu file.
+
+    Each page is a `Pixmap`, a PIL image or a numpy `uint8` array, as in
+    `encode_page`. A sequence is read one page at a time by index, so a
+    sequence that loads each image on access keeps the memory use low. A
+    generator is read into a list first. The whole file has one profile:
+    `quality='auto'` picks `'lossless'` when every page is black and white
+    and `'quality'` otherwise, and reads every page twice. A letter shape
+    that repeats on `shared_dict_pages` or more pages is stored once for the
+    file. `thumbnails=True` adds a small preview to each page. Raises
+    `EncodeError` when a page cannot be encoded, `TypeError` for an
+    unsupported image object and `ValueError` for no pages or a wrong
+    `quality`, `dpi` or `shared_dict_pages`. An exception raised while a
+    page loads passes through unchanged."""

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -139,10 +139,3 @@ class Fingerprint(GenericFingerprint):
             logger.warning(warnMsg)
 
             return False
-
-    def forceDbmsEnum(self):
-        if conf.db:
-            conf.db = conf.db.upper()
-
-        if conf.tbl:
-            conf.tbl = conf.tbl.upper()

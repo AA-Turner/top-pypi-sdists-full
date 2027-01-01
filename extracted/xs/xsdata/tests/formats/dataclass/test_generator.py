@@ -1,13 +1,18 @@
 import random
+import sys
+import sysconfig
 import tempfile
+from contextlib import chdir
 from pathlib import Path
 from unittest import mock
 
 from xsdata.codegen.exceptions import CodegenError
 from xsdata.codegen.resolver import DependenciesResolver
+from xsdata.codegen.writer import CodeWriter
 from xsdata.formats.dataclass.generator import DataclassGenerator, bytecode_cache
 from xsdata.models.config import GeneratorConfig
-from xsdata.utils.testing import ClassFactory, FactoryTestCase
+from xsdata.models.enums import DataType
+from xsdata.utils.testing import AttrFactory, ClassFactory, FactoryTestCase
 
 
 class DataclassGeneratorTests(FactoryTestCase):
@@ -67,7 +72,62 @@ class DataclassGeneratorTests(FactoryTestCase):
             ]
         )
         mock_render_module.assert_has_calls([mock.call(mock.ANY, [x]) for x in classes])
-        mock_validate_imports.assert_called_once()
+        mock_validate_imports.assert_called_once_with(classes)
+
+    @mock.patch.object(DataclassGenerator, "ruff_code")
+    @mock.patch.object(DataclassGenerator, "validate_imports")
+    def test_render_from_different_folders(self, *args) -> None:
+        classes = [ClassFactory.create(package="foo", module="tests")]
+
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as folder, chdir(folder):
+                cwd = Path.cwd()
+                actual = [out.path for out in self.generator.render(classes)]
+
+            expected = [cwd.joinpath("foo/__init__.py"), cwd.joinpath("foo/tests.py")]
+            self.assertEqual(expected, actual)
+
+    def test_render_leaves_other_files_alone(self) -> None:
+        classes = [ClassFactory.create(package="with_other_files", module="tests")]
+        source = "from os import missing\nimport sys\nmissing( )\n"
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            chdir(folder),
+            mock.patch.object(sys, "path", sys.path.copy()),
+            mock.patch.dict(sys.modules),
+        ):
+            other = Path("with_other_files/other.py")
+            other.parent.mkdir()
+            other.write_text(source)
+            CodeWriter(self.generator).write(classes)
+
+            self.assertEqual(source, other.read_text())
+            self.assertIn("with_other_files.tests", sys.modules)
+            for name in ("__init__.py", "tests.py"):
+                formatted = other.with_name(name).read_text()
+                self.assertTrue(formatted.endswith("\n"), name)
+
+    def test_render_with_duplicate_class_names(self) -> None:
+        classes = [
+            ClassFactory.create(qname="{a}foo_bar", package="foo", module="a"),
+            ClassFactory.create(qname="{b}fooBar", package="foo", module="a"),
+            ClassFactory.create(qname="{a}bar", package="foo", module="a"),
+            ClassFactory.create(qname="{b}bar", package="foo", module="b"),
+            ClassFactory.create(qname="Meta", package="foo", module="a"),
+            ClassFactory.create(qname="MetaType", package="foo", module="b"),
+        ]
+
+        with self.assertRaises(CodegenError) as cm:
+            next(self.generator.render(classes))
+
+        self.assertEqual(["foo.a.FooBar"], cm.exception.meta["classes"])
+        self.assertIn("class substitution", cm.exception.meta["help"])
+
+        with self.assertRaises(CodegenError) as cm:
+            next(self.generator.render(classes[1:]))
+
+        self.assertEqual(["foo.MetaType"], cm.exception.meta["classes"])
 
     def test_render_package(self) -> None:
         classes = [
@@ -96,6 +156,29 @@ class DataclassGeneratorTests(FactoryTestCase):
             "]"
         )
         self.assertEqual(expected, actual)
+
+    def test_render_module_with_imported_class_named_like_an_import(self) -> None:
+        attrs = [
+            AttrFactory.reference("Decimal"),
+            AttrFactory.native(DataType.DECIMAL),
+        ]
+        resolver = DependenciesResolver({"Decimal": "foo.other"})
+
+        actual = self.generator.render_module(
+            resolver, [ClassFactory.create(attrs=attrs)]
+        )
+
+        self.assertIn("from decimal import Decimal as Decimal_\n", actual)
+        self.assertIn("from foo.other import Decimal\n", actual)
+        self.assertIn("attr_b: Decimal = ", actual)
+        self.assertIn("attr_c: Decimal_ = ", actual)
+
+        actual = self.generator.render_module(
+            resolver, [ClassFactory.create(attrs=attrs[1:])]
+        )
+
+        self.assertIn("from decimal import Decimal\n", actual)
+        self.assertIn("attr_c: Decimal = ", actual)
 
     def test_render_module(self) -> None:
         classes = [
@@ -274,3 +357,23 @@ class DataclassGeneratorTests(FactoryTestCase):
 
             with self.assertRaises(CodegenError):
                 self.generator.ruff_code([temp_file.name])
+
+    @mock.patch("subprocess.run")
+    @mock.patch("shutil.which")
+    def test_ruff_code_finds_ruff(
+        self, mock_which: mock.Mock, mock_run: mock.Mock
+    ) -> None:
+        for found in (["env/ruff"], [None, "path/ruff"]):
+            with self.subTest(found=found):
+                mock_run.reset_mock()
+                mock_which.side_effect = found
+                self.generator.ruff_code(["a.py"])
+
+                used = [call.args[0][:2] for call in mock_run.call_args_list]
+                self.assertEqual([[found[-1], "check"], [found[-1], "format"]], used)
+                mock_which.assert_any_call("ruff", path=sysconfig.get_path("scripts"))
+
+    @mock.patch("shutil.which", return_value=None)
+    def test_ruff_code_without_ruff(self, _: mock.Mock) -> None:
+        with self.assertRaisesRegex(CodegenError, "Ruff is not installed"):
+            self.generator.ruff_code(["a.py"])

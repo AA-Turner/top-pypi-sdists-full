@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -29,7 +29,7 @@ def tamper(payload, **kwargs):
 
     Notes:
         * Useful to bypass very weak and bespoke web application firewalls
-          that has poorly written permissive regular expressions
+          that have poorly written permissive regular expressions
         * Keyword case is insignificant on every engine listed above
 
     >>> tamper('insert')
@@ -39,10 +39,10 @@ def tamper(payload, **kwargs):
     retVal = payload
 
     if payload:
-        for match in re.finditer(r"[A-Za-z_]+", retVal):
+        for match in re.finditer(r"\b[A-Za-z_]+\b", retVal):
             word = match.group()
 
             if word.upper() in kb.keywords:
-                retVal = retVal.replace(word, word.upper())
+                retVal = re.sub(r"(?<!mysql\.)\b%s\b(?!(?:[\w $@.-]*\w)?%%?[`\"'\]])" % word, word.upper(), retVal)
 
     return retVal

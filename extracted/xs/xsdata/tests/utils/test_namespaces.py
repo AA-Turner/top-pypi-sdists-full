@@ -21,7 +21,6 @@ class NamespacesTests(TestCase):
         ns_map: dict = {}
         self.assertEqual("ns0", load_prefix("a", ns_map))
         self.assertEqual("ns0", load_prefix("a", ns_map))
-        self.assertEqual("ns0", load_prefix("a", ns_map))
         self.assertEqual("xs", load_prefix(Namespace.XS.uri, ns_map))
         self.assertEqual("soapenv", load_prefix(Namespace.SOAP_ENV.uri, ns_map))
 
@@ -46,6 +45,15 @@ class NamespacesTests(TestCase):
             "xs": "http://www.w3.org/2001/XMLSchema",
         }
         self.assertEqual(expected, ns_map)
+
+    def test_generate_prefix_preserves_existing_bindings(self) -> None:
+        ns_map = {"ns3": "a", "ns4": "b", "xs": "c"}
+        self.assertEqual("ns5", generate_prefix("d", ns_map))
+        self.assertEqual("ns6", generate_prefix(Namespace.XS.uri, ns_map))
+        self.assertEqual(
+            {"ns3": "a", "ns4": "b", "xs": "c", "ns5": "d", "ns6": Namespace.XS.uri},
+            ns_map,
+        )
 
     def test_prefix_exists(self) -> None:
         self.assertFalse(prefix_exists("a", {}))
@@ -107,6 +115,12 @@ class NamespacesTests(TestCase):
         self.assertTrue(is_uri("a"))
         self.assertTrue(is_uri("urn:books"))
         self.assertTrue(is_uri(Namespace.XS.uri))
+        self.assertTrue(is_uri(Namespace.XSI.uri))
+        self.assertTrue(is_uri("urn:hl7-org:v3"))
+        self.assertTrue(is_uri("view-source:a"))
+        self.assertTrue(is_uri("http://www.w3.org/2000/09/xmldsig#"))
+        self.assertTrue(is_uri("http://a.b/c#d-e"))
+        self.assertFalse(is_uri("http://a.b/c^d"))
 
     def test_is_default(self) -> None:
         self.assertFalse(is_default("foo", {}))
@@ -119,6 +133,10 @@ class NamespacesTests(TestCase):
         cases = {
             "http://www.w3.org/XML/1998/namespace": "org.w3.XML.1998.namespace",
             "http://www.w3.org/XML/2008/06/xlink.xsd": "org.w3.XML.2008.06.xlink",
+            "https://www.w3.org/2008/06/xlink.xsd": "org.w3.2008.06.xlink",
+            "http://www.crossref.org/schema/4.4.2": "org.crossref.schema.4_4_2",
+            "http://www.vraweb.org/vracore4.htm": "org.vraweb.vracore4",
+            "http://foo.com/v1.0/Foo.Bar": "com.foo.v1_0.Foo_Bar",
             "http://xsdtesting": "xsdtesting",
             "http://xsdtesting:8080": "xsdtesting",
             "http://xsdtesting:8080#target": "xsdtesting",

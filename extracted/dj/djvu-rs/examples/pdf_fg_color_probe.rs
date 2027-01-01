@@ -19,7 +19,7 @@ use std::process::Command;
 use djvu_rs::Pixmap;
 use djvu_rs::djvu_document::DjVuDocument;
 use djvu_rs::djvu_render::{RenderOptions, render_pixmap};
-use djvu_rs::pdf::{PdfOptions, djvu_to_pdf_with_options};
+use djvu_rs::pdf::{PdfOptions, djvu_to_pdf};
 use djvu_rs::quality::compare_color;
 
 const DPI: u32 = 300;
@@ -67,12 +67,9 @@ fn probe(path: &str, tmp_dir: &std::path::Path) {
     let data = std::fs::read(path).unwrap_or_else(|_| panic!("read {path}"));
     let doc = DjVuDocument::parse(&data).expect("parse");
 
-    let opts = PdfOptions {
-        jpeg_quality: None, // lossless background: stencil is the only variable
-        output_dpi: DPI,
-        ..PdfOptions::default()
-    };
-    let pdf = djvu_to_pdf_with_options(&doc, &opts).expect("pdf export");
+    // Lossless background: the stencil is the only variable.
+    let opts = PdfOptions::default().with_jpeg_quality(None).with_dpi(DPI);
+    let pdf = djvu_to_pdf(&doc, &opts).expect("pdf export");
     let stem = std::path::Path::new(path)
         .file_stem()
         .unwrap()
@@ -132,14 +129,7 @@ fn probe(path: &str, tmp_dir: &std::path::Path) {
                 continue;
             }
         };
-        let ours = match render_pixmap(
-            page,
-            &RenderOptions {
-                width: theirs.width,
-                height: theirs.height,
-                ..RenderOptions::default()
-            },
-        ) {
+        let ours = match render_pixmap(page, &RenderOptions::new(theirs.width, theirs.height)) {
             Ok(p) => p,
             Err(e) => {
                 println!("  page {i}: render failed ({e:?})");

@@ -46,6 +46,7 @@ import numpy as np
 from .bspline import BSplineSolver, _SplineBasis, _EK_SAME_EDGE, _ek_slice
 from ._port_solution import PortSolution, refuse_undriven
 
+from . import _point_gap
 from . import _bspline_close_pairs, _fill_report, _rotational_symmetry
 from . import _ground_mirror, _ground_refl, _potential_ground, _schedule, _sommerfeld
 from ._bspline_kernels import (
@@ -2608,6 +2609,35 @@ class HMatrixSolver(BSplineSolver):
         only needs `.n`, `.matvec`, and `.near`/`.precond_extra`)."""
         return self.build_hmatrix()
 
+    def _accelerated_operator(self):
+        """`_build_operator`, marking the running fill as this class's own.
+
+        The fill report names a fill's route from the class
+        (`_fill_report_route_name`), and every fallback here runs the dense
+        base's fill on this same solver. Before momwire#2486 a dense fallback
+        therefore reported itself as "hmatrix" or "array-block", and nothing
+        in the result said the dense route had run. Only the fill that built
+        the accelerated operator sets this mark; `_fill_report_end` reads
+        every other fill as "dense".
+        """
+        self._accel_fill = True
+        return self._build_operator()
+
+    def _fill_report_begin(self):
+        self._accel_fill = False
+        return super()._fill_report_begin()
+
+    def _fill_report_end(self, ledger):
+        """Name the route the fill actually took (momwire#2486): this class's
+        own when it built the accelerated operator, "dense" when a fallback
+        (fragmentation, enrichment, the swept size rule, the R-resolution
+        fallback) ran the dense base's fill instead."""
+        super()._fill_report_end(ledger)
+        if ledger.route == self._fill_report_route_name and not self.__dict__.get(
+            "_accel_fill", False
+        ):
+            ledger.route = "dense"
+
     def compute_y_matrix(self):
         """Short-circuit admittance matrix — the `y` field of
         `compute_port_solution()` and nothing else (#232)."""
@@ -2755,7 +2785,7 @@ class HMatrixSolver(BSplineSolver):
         geom = ctx["geom"]
         n = ctx["n_basis"]
         with _fill_report.fill_clock(self):
-            H = self._build_operator()
+            H = self._accelerated_operator()
         # Junction-port columns (#172 dense contract, lifted onto the
         # iterative paths by #234): the ported junction's KCL row leaves the
         # constraint set and becomes a port column, drive vector == readout
@@ -2794,13 +2824,17 @@ class HMatrixSolver(BSplineSolver):
         """
         self._r_floor_solve = None  # momwire#1101: judge only this solve
         if self._hmatrix_unsupported() or self._prefers_dense_for_fragmentation():
-            return super().compute_impedance(same_edge_prep=same_edge_prep)
+            return _point_gap.advised(
+                self,
+                super().compute_impedance(same_edge_prep=same_edge_prep),
+                ("feeds", "junction_ports", "node_gaps"),
+            )
         refuse_undriven(self._configured_port_voltages())  # momwire#1164
         ctx = self._context()
         geom = ctx["geom"]
         n = ctx["n_basis"]
         with _fill_report.fill_clock(self):
-            H = self._build_operator()
+            H = self._accelerated_operator()
 
         # The dense family's drive/readout algebra, called rather than
         # re-spelled (#252): gap feeds, junction ports (#234) and node gaps
@@ -2821,8 +2855,14 @@ class HMatrixSolver(BSplineSolver):
             self.advise_r_resolution([1.0], u @ coeffs[: u.shape[0]], z)
             if self.r_dense_fallback_due:
                 self._r_floor_solve = None
-                return super().compute_impedance(same_edge_prep=same_edge_prep)
-        return z, coeffs
+                return _point_gap.advised(
+                    self,
+                    super().compute_impedance(same_edge_prep=same_edge_prep),
+                    ("feeds", "junction_ports", "node_gaps"),
+                )
+        return _point_gap.advised(
+            self, (z, coeffs), ("feeds", "junction_ports", "node_gaps")
+        )
 
     # ------------------------------------------------------------------
     # Size-based swept dispatch (issue #262)
@@ -2942,11 +2982,21 @@ class HMatrixSolver(BSplineSolver):
             or self._swept_prefers_dense()
             or self._prefers_dense_for_fragmentation()
         ):
-            return super().compute_impedance_swept(k_array)
+            return _point_gap.advised_swept(
+                self,
+                super().compute_impedance_swept(k_array),
+                k_array,
+                ("feeds", "junction_ports", "node_gaps"),
+            )
         _refuse_complex_k(k_array, "HMatrixSolver.compute_impedance_swept")
         k_array = np.asarray(k_array, dtype=float)
-        return self._impedances_per_k(
-            k_array, self._swept_z_out(k_array, self._port_count())
+        return _point_gap.advised_swept(
+            self,
+            self._impedances_per_k(
+                k_array, self._swept_z_out(k_array, self._port_count())
+            ),
+            k_array,
+            ("feeds", "junction_ports", "node_gaps"),
         )
 
     def _port_solutions_swept(self, k_array):

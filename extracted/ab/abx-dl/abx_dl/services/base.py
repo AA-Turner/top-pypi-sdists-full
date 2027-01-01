@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 from typing import Any, ClassVar
 from weakref import WeakKeyDictionary
-from collections.abc import Awaitable, Callable
 
 from abxbus import BaseEvent, EventBus
+from abxbus.retry import retry
 
 from ..events import (
     PROCESS_EXIT_SKIPPED,
@@ -17,6 +17,7 @@ from ..events import (
     CrawlResumeAndSkipEvent,
     ProcessCompletedEvent,
     ProcessEvent,
+    ProcessKillEvent,
     ProcessStartedEvent,
 )
 
@@ -45,15 +46,6 @@ class BaseService:
 
 
 _last_running_event: WeakKeyDictionary[EventBus, str] = WeakKeyDictionary()
-
-
-async def run_event_now(event: BaseEvent, timeout: float | None = None) -> BaseEvent:
-    # A phase can already be running on the bus. Join it before reading
-    # results because abxbus stores handler failures on the event.
-    await event.now(timeout=timeout)
-    await event.wait(timeout=timeout)
-    await event.event_results_list()
-    return event
 
 
 async def wait_for_crawl_resume(bus: EventBus) -> bool:
@@ -154,10 +146,20 @@ def _read_stdout(path: Path, offset: int) -> bytes:
     return b""
 
 
+# A nonblocking log read can fail before returning any bytes. Reuse the
+# same offset and the hook's remaining readiness budget on every attempt.
+@retry(max_attempts=2, retry_on_errors=(BlockingIOError, InterruptedError))
+async def _read_ready_output(path: Path, offset: int) -> bytes:
+    return await asyncio.to_thread(_read_stdout, path, offset)
+
+
 async def wait_for_process_ready(
     started_event: ProcessStartedEvent,
     timeout: float,
-    abort_requested: Callable[[], Awaitable[bool]] | None = None,
+    command: ProcessEvent | None = None,
+    *,
+    bus: EventBus | None = None,
+    stop: asyncio.Event | None = None,
 ) -> None:
     """Wait for the hook to install listeners or hand off finite work.
 
@@ -170,7 +172,11 @@ async def wait_for_process_ready(
     hook_kind = "Background hook" if started_event.is_background else "Foreground hook"
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
-        if abort_requested is not None and await abort_requested():
+        if (stop and stop.is_set()) or (command and command.force_stop_requested):
+            return
+        # A background retry is owned by the process reader after its event
+        # handler returned. Only the service still has access to the bus.
+        if bus is not None and await wait_for_crawl_resume(bus):
             return
         if started_event.interruption_done is not None:
             # A deliberately stopped startup is a user decision, not a readiness
@@ -182,7 +188,13 @@ async def wait_for_process_ready(
             return
         if started_event._reported_ready:
             return
-        chunk = await asyncio.to_thread(_read_stdout, started_event.stdout_file, offset)
+        try:
+            async with asyncio.timeout_at(deadline):
+                chunk = await _read_ready_output(started_event.stdout_file, offset)
+        except TimeoutError:
+            failure = RuntimeError
+            reason = "did not become ready"
+            break
         if chunk:
             offset += len(chunk)
             lines = (pending + chunk).split(b"\n")
@@ -229,6 +241,31 @@ async def wait_for_process_completed(event: ProcessCompletedEvent | None, timeou
     await event.wait(timeout=timeout)
     await event.event_results_list()
     return event
+
+
+async def stop_process(cleanup: BaseEvent, started: ProcessStartedEvent, grace: float) -> list[Exception]:
+    """Stop one hook and let its completion listeners finish even if a kill listener fails."""
+    errors = []
+    timeout = grace + 10.0
+    try:
+        kill = cleanup.emit(
+            ProcessKillEvent(
+                plugin_name=started.plugin_name,
+                hook_name=started.hook_name,
+                pid=started.pid,
+                grace_period=grace,
+                event_timeout=timeout,
+            ),
+        )
+        await kill.now()
+        await kill.event_results_list()
+    except Exception as error:
+        errors.append(error)
+    try:
+        await wait_for_stopped_process(cleanup.bus, started, timeout)
+    except Exception as error:
+        errors.append(error)
+    return errors
 
 
 async def wait_for_stopped_process(bus: EventBus, started: ProcessStartedEvent, timeout: float) -> None:

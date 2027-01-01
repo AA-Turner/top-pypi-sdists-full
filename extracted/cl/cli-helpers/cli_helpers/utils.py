@@ -6,19 +6,19 @@ import os
 import re
 from collections.abc import Iterator
 from functools import lru_cache
-from typing import Dict, Tuple, Union
+from typing import TYPE_CHECKING, Dict, Tuple, Union
 
-from typing import TYPE_CHECKING
+from wcwidth import clip, strip_sequences
 
 if TYPE_CHECKING:
     from pygments.style import StyleMeta
 
 from cli_helpers.compat import (
-    binary_type,
-    text_type,
+    StringIO,
     Terminal256Formatter,
     TerminalTrueColorFormatter,
-    StringIO,
+    coercible_to_binary_types,
+    text_type,
 )
 
 
@@ -28,12 +28,14 @@ def materialize_rows(data):
 
 
 def bytes_to_string(b):
-    """Convert bytes *b* to a string.
+    """Convert bytes, a bytearray or a memoryview to a string.
 
     Hexlify bytes that can't be decoded.
 
     """
-    if isinstance(b, binary_type):
+    if isinstance(b, coercible_to_binary_types):
+        if isinstance(b, memoryview):
+            b = b.tobytes()
         needs_hex = False
         try:
             result = b.decode("utf8")
@@ -48,19 +50,15 @@ def bytes_to_string(b):
 
 
 def to_hex_if_bin(b):
-    """Convert bytes *b* to a string.
-
-    Pass b through if not bytes.
-
-    """
-    if isinstance(b, binary_type):
-        return "0x" + binascii.hexlify(b).decode("ascii")
+    """Convert binary values to hex and pass other values through."""
+    if isinstance(b, coercible_to_binary_types):
+        return "0x" + binascii.hexlify(bytes(b)).decode("ascii")
     return b
 
 
 def to_string(value):
     """Convert *value* to a string."""
-    if isinstance(value, binary_type):
+    if isinstance(value, coercible_to_binary_types):
         return bytes_to_string(value)
     else:
         return text_type(value)
@@ -73,7 +71,7 @@ def to_undecoded_string(value):
     # * Nones are preserved in formats such as CSV
     if value is None:
         return None
-    elif isinstance(value, binary_type):
+    elif isinstance(value, coercible_to_binary_types):
         return to_hex_if_bin(value)
     else:
         return text_type(value)
@@ -83,13 +81,18 @@ def truncate_string(value, max_width=None, skip_multiline_string=True):
     """Truncate string values."""
     if skip_multiline_string and isinstance(value, text_type) and "\n" in value:
         return value
-    elif (
-        isinstance(value, text_type)
-        and max_width is not None
-        and len(value) > max_width
-    ):
-        return value[: max_width - 3] + "..."
-    return value
+    if not isinstance(value, text_type) or max_width is None or len(value) <= max_width:
+        return value
+
+    plain = strip_ansi(value)
+    if len(plain) <= max_width:
+        return value
+
+    suffix = "..." if max_width > 3 else ""
+    limit = max(0, max_width - len(suffix))
+    # A raw slice can split an escape sequence or leave a hyperlink open.
+    prefix = clip(value, 0, limit) if plain != value else value[:limit]
+    return prefix + suffix
 
 
 def intlen(n):
@@ -109,12 +112,9 @@ def unique_items(seq):
     return [x for x in seq if not (x in seen or seen.add(x))]
 
 
-_ansi_re = re.compile("\033\\[((?:\\d|;)*)([a-zA-Z])")
-
-
 def strip_ansi(value):
-    """Strip the ANSI escape sequences from a string."""
-    return _ansi_re.sub("", value)
+    """Strip the terminal escape sequences from a string."""
+    return strip_sequences(value)
 
 
 def replace(s, replace):
@@ -132,12 +132,26 @@ def _get_formatter(style) -> Union[Terminal256Formatter, TerminalTrueColorFormat
         return Terminal256Formatter(style=style)
 
 
+def _format_field(token, field, style):
+    s = StringIO()
+    _get_formatter(style).format(((token, field),), s)
+    return s.getvalue()
+
+
+@lru_cache()
+def _get_escape_codes(token, style) -> Tuple[str, str]:
+    """Get the escape codes that *style* puts around a *token*."""
+    before, _, after = _format_field(token, "x", style).partition("x")
+    return before, after
+
+
 def style_field(token, field, style):
     """Get the styled text for a *field* using *token* type."""
-    formatter = _get_formatter(style)
-    s = StringIO()
-    formatter.format(((token, field),), s)
-    return s.getvalue()
+    # Pygments writes nothing for empty lines, and resets the style on newlines.
+    if not field or "\n" in field:
+        return _format_field(token, field, style)
+    before, after = _get_escape_codes(token, style)
+    return before + field + after
 
 
 def filter_style_table(style: "StyleMeta", *relevant_styles: str) -> Dict:

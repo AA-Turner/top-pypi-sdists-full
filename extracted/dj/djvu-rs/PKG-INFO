@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: djvu-rs
-Version: 0.46.0
+Version: 1.0.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: 3
@@ -42,9 +42,11 @@ the GIL.
 | Render a page to PIL / numpy | `page.render(dpi=150).to_pil()` / `.to_numpy()` — [rendering](https://github.com/matyushkin/djvu-rs/blob/main/djvu-py/GUIDE.md#rendering) |
 | Extract text | `page.text()`, or `page.text_layer()` for words with coordinates |
 | Convert DjVu → PDF, EPUB, CBZ, TIFF | `doc.write_pdf(path)` and friends — [export](https://github.com/matyushkin/djvu-rs/blob/main/djvu-py/GUIDE.md#export) |
+| Render a damaged page as well as it decodes | `page.render(permissive=True)` — strict by default, see [damaged pages](https://github.com/matyushkin/djvu-rs/blob/main/djvu-py/GUIDE.md#damaged-pages-strict-or-permissive) |
 | Build a viewer (previews, viewport crops) | `page.render(quality='coarse')`, `page.render(region=(x, y, w, h))` |
 | Edit metadata, bookmarks, links, text layer | `djvu.Editor` — [editing](https://github.com/matyushkin/djvu-rs/blob/main/djvu-py/GUIDE.md#editing) |
-| Create DjVu from images | Not in Python — use the [`djvu encode` CLI](https://github.com/matyushkin/djvu-rs/blob/main/docs/cli.md) or the Rust crate |
+| Create a DjVu page from an image | `djvu.encode_page(image)` — [encoding](https://github.com/matyushkin/djvu-rs/blob/main/djvu-py/GUIDE.md#create-a-page-from-an-image) |
+| Create a multi-page DjVu book from images | `djvu.encode_document(images)` — [encoding a book](https://github.com/matyushkin/djvu-rs/blob/main/djvu-py/GUIDE.md#create-a-book-from-images) |
 
 ## Install
 
@@ -82,8 +84,6 @@ package ships a type stub and `TypedDict` shapes for every edit value.
 
 ## Status & limitations
 
-- **No encoding.** Creating DjVu from images, merge, split, and page
-  insertion stay on the Rust crate / `djvu` CLI.
 - **Bookmarks need a bundled multi-page file;** on a single-page file
   `set_bookmarks` raises `EditError`.
 - **Legacy `BM44` / `PM44` pages are read-only:** they render, but editing

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -25,7 +25,7 @@ def createTemplate():
     os.close(handle)
 
     with openFile(filename, "w+") as f:
-        f.write("#!/usr/bin/env\n\ndef refresh():\n    # Obtain a fresh token here (use a timeout for login requests).\n    # Custom headers also work, e.g. {'X-Auth-Token': token}.\n    return {'Authorization': 'Bearer <fresh token>'}\n")
+        f.write("#!/usr/bin/env python\n\ndef refresh():\n    # Obtain a fresh token here (use a timeout for login requests).\n    # Custom headers also work, e.g. {'X-Auth-Token': token}.\n    return {'Authorization': 'Bearer <fresh token>'}\n")
     with openFile(os.path.join(os.path.dirname(filename), "__init__.py"), "w+") as f:
         f.write("pass")
 
@@ -49,7 +49,7 @@ def apply(req):
 
     with kb.locks.authRefresh:
         if kb.authRefreshFailed:
-            raise SqlmapGenericException("authentication refresh failed; cannot continue with expired credentials")
+            raise SqlmapGenericException("authentication refresh failed. Unable to continue with expired credentials")
         for name, value in kb.authRefreshHeaders.items():
             # Hooks/raw request files can leave differently-cased copies of the same header.
             for headers in (req.headers, req.unredirected_hdrs):
@@ -65,7 +65,7 @@ def refresh(version):
 
     with kb.locks.authRefresh:
         if kb.authRefreshFailed:
-            raise SqlmapConnectionException("authentication refresh failed; cannot continue with expired credentials")
+            raise SqlmapConnectionException("authentication refresh failed. Unable to continue with expired credentials")
         if version != kb.authRefreshVersion:
             return
 
@@ -87,7 +87,7 @@ def refresh(version):
         except Exception:
             kb.authRefreshFailed = True
             # Hook exceptions can contain tokens/passwords; do not include their text.
-            raise SqlmapConnectionException("auth refresh hook failed or returned invalid headers. Expected a non-empty dictionary of authentication headers. You can find a template script at '%s'" % createTemplate())
+            raise SqlmapConnectionException("auth refresh script failed or returned invalid headers. Expected a non-empty dictionary of authentication headers. You can find a template script at '%s'" % createTemplate())
 
         kb.authRefreshHeaders = dict(headers)
         kb.authRefreshVersion += 1

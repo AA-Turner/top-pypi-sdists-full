@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -15,6 +15,7 @@ from lib.core.agent import agent
 from lib.core.bigarray import BigArray
 from lib.core.common import applyFunctionRecursively
 from lib.core.common import dataToStdout
+from lib.core.common import stripOrderBy
 from lib.core.common import unArrayizeValue
 from lib.core.datatype import AttribDict
 from lib.utils.progress import ProgressBar
@@ -33,6 +34,7 @@ from lib.core.common import hashDBRetrieve
 from lib.core.common import hashDBWrite
 from lib.core.common import initTechnique
 from lib.core.common import isDigit
+from lib.core.common import isListLike
 from lib.core.common import isNoneValue
 from lib.core.common import isNumPosStrValue
 from lib.core.common import isTechniqueAvailable
@@ -62,10 +64,13 @@ from lib.core.exception import SqlmapConnectionException
 from lib.core.exception import SqlmapDataException
 from lib.core.exception import SqlmapNotVulnerableException
 from lib.core.exception import SqlmapUserQuitException
+from lib.core.settings import BLANK_ROWS_CHECK
+from lib.core.settings import DERIVABLE_TABLE_REGEX
 from lib.core.settings import GET_VALUE_UPPERCASE_KEYWORDS
 from lib.core.settings import IS_TTY
 from lib.core.settings import INFERENCE_MARKER
 from lib.core.settings import INVALID_UNICODE_PRIVATE_AREA
+from lib.core.settings import MAX_REVALIDATION_STEPS
 from lib.core.settings import MAX_TECHNIQUES_PER_VALUE
 from lib.core.settings import SQL_SCALAR_REGEX
 from lib.core.settings import UNICODE_ENCODING
@@ -75,6 +80,7 @@ from lib.core.threads import setDaemon
 from lib.core.unescaper import unescaper
 from lib.request.connect import Connect as Request
 from lib.request.direct import direct
+from lib.techniques.blind.inference import _resemblesNeitherModel
 from lib.techniques.blind.inference import bisection
 from lib.techniques.blind.inference import queryOutputLength
 from lib.techniques.blind.inference import valueMatchCondition
@@ -82,6 +88,7 @@ from lib.techniques.dns.test import dnsTest
 from lib.techniques.dns.use import dnsUse
 from lib.techniques.error.use import errorUse
 from lib.techniques.union.use import unionUse
+from lib.utils.hashdb import HashDB
 from thirdparty import six
 
 def _goDns(payload, expression):
@@ -117,7 +124,7 @@ def _goInference(payload, expression, charsetType=None, firstChar=None, lastChar
         else:
             msg = "multi-threading is considered unsafe in "
             msg += "time-based data retrieval. Are you sure "
-            msg += "of your choice (breaking warranty) [y/N] "
+            msg += "of your choice (breaking warranty)? [y/N] "
 
             kb.forceThreads = readInput(msg, default='N', boolean=True)
 
@@ -125,16 +132,23 @@ def _goInference(payload, expression, charsetType=None, firstChar=None, lastChar
         if (conf.eta or conf.threads > 1) and Backend.getIdentifiedDbms() and not re.search(r"(COUNT|LTRIM)\(", expression, re.I) and not (timeBasedCompare and not kb.forceThreads):
 
             if field and re.search(r"\ASELECT\s+DISTINCT\((.+?)\)\s+FROM", expression, re.I):
-                if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.MONETDB, DBMS.VERTICA, DBMS.CRATEDB, DBMS.CUBRID):
-                    alias = randomStr(lowercase=True, seed=hash(expression))
+                # Note: a derived table names an expression's column after its text, so the outer SELECT could not re-evaluate it (e.g. MySQL's password hash IF(...))
+                if not re.search(r"\A[\w.$`\"\[\]]+\Z", field) and "DISTINCT(%s)" % field in expression:
+                    column = randomStr(lowercase=True, seed=HashDB.hashKey(field))  # Note: hash() of a string differs between the (Python 3) runs (i.e. nothing would be resumed)
+                    expression = expression.replace("DISTINCT(%s)" % field, "DISTINCT(%s) AS %s" % (field, column), 1)
+                    field = column
+
+                if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.MONETDB, DBMS.VERTICA, DBMS.CRATEDB, DBMS.CUBRID, DBMS.DERBY):
+                    alias = randomStr(lowercase=True, seed=HashDB.hashKey(expression))
                     expression = "SELECT %s FROM (%s)" % (field if '.' not in field else re.sub(r".+\.", "%s." % alias, field), expression)  # Note: MonetDB as a prime example
                     expression += " AS %s" % alias
                 else:
+                    field = re.sub(r"\A\w+\.", "", field)  # e.g. r.RDB$RELATION_NAME (Note: table alias is not visible outside of the derived table)
                     expression = "SELECT %s FROM (%s)" % (field, expression)
 
             if field and conf.hexConvert or conf.binaryFields and field in conf.binaryFields or Backend.getIdentifiedDbms() in (DBMS.RAIMA,):
                 nulledCastedField = agent.nullAndCastField(field)
-                injExpression = expression.replace(field, nulledCastedField, 1)
+                injExpression = agent.replaceField(expression, field, nulledCastedField)
             else:
                 injExpression = expression
             length = queryOutputLength(injExpression, payload)
@@ -168,7 +182,7 @@ def _goInferenceFields(expression, expressionFields, expressionFieldsList, paylo
         if "ROWNUM" in expressionFieldsList:
             expressionReplaced = expression
         else:
-            expressionReplaced = expression.replace(expressionFields, field, 1)
+            expressionReplaced = agent.replaceFields(expression, expressionFields, field)
 
         output = _goInference(payload, expressionReplaced, charsetType, firstChar, lastChar, dump, field)
 
@@ -198,6 +212,11 @@ def _goInferenceProxy(expression, fromUser=False, batch=False, unpack=True, char
 
     if not unpack:
         return _goInference(payload, expression, charsetType, firstChar, lastChar, dump)
+
+    match = re.search(r"\ASELECT DISTINCT\(([^()]+)\),", expression)
+    if match:  # Note: fields are being retrieved one by one, while DISTINCT would apply (and reorder) only the first one
+        singleTimeWarnMessage("DISTINCT is not supported in provided SQL queries (results can contain duplicates)")
+        expression = expression.replace("DISTINCT(%s)" % match.group(1), match.group(1), 1)
 
     _, _, _, _, _, expressionFieldsList, expressionFields, _ = agent.getFields(expression)
 
@@ -232,11 +251,7 @@ def _goInferenceProxy(expression, fromUser=False, batch=False, unpack=True, char
                 # COUNT(<first field>) - the latter excludes NULLs and would drop NULL-valued rows from
                 # the dump (e.g. dumping a single column whose value is NULL on some rows).
                 countField = queries[Backend.getIdentifiedDbms()].count.query % '*'
-                countedExpression = expression.replace(expressionFields, countField, 1)
-
-                if " ORDER BY " in countedExpression.upper():
-                    _ = countedExpression.upper().rindex(" ORDER BY ")
-                    countedExpression = countedExpression[:_]
+                countedExpression = stripOrderBy(agent.replaceField(expression, expressionFields, countField))
 
                 if not stopLimit:
                     count = _goInference(payload, countedExpression, charsetType=CHARSET_TYPE.DIGITS, firstChar=firstChar, lastChar=lastChar)
@@ -311,6 +326,16 @@ def _goInferenceProxy(expression, fromUser=False, batch=False, unpack=True, char
                         for num in xrange(startLimit or 0, stopLimit or 0):
                             output = _goInferenceFields(expression, expressionFields, expressionFieldsList, payload, num=num, charsetType=charsetType, firstChar=firstChar, lastChar=lastChar, dump=dump)
                             outputs.append(output)
+
+                            # Note: otherwise requests would be wasted for each of the rows
+                            if fromUser and len(outputs) == BLANK_ROWS_CHECK:
+                                for field in (expressionFieldsList[i] for i in xrange(len(expressionFieldsList)) if not any(_[i] if isListLike(_) and i < len(_) else _ for _ in outputs)):
+                                    countField = queries[Backend.getIdentifiedDbms()].count.query % agent.nullAndCastField(field)
+                                    if not isDigit(_goInference(payload, stripOrderBy(agent.replaceField(expression, expressionFields, countField)), charsetType=CHARSET_TYPE.DIGITS)):
+                                        warnMsg = "it was not possible to retrieve '%s'. Please check " % field
+                                        warnMsg += "if the SQL query provided is valid (e.g. names of columns)"
+                                        logger.warning(warnMsg)
+                                        return None
                     except OverflowError:
                         errMsg = "boundary limits (%d,%d) are too large. Please rerun " % (startLimit, stopLimit)
                         errMsg += "with switch '--fresh-queries'"
@@ -323,12 +348,12 @@ def _goInferenceProxy(expression, fromUser=False, batch=False, unpack=True, char
 
                 return outputs
 
-    elif Backend.getIdentifiedDbms() in FROM_DUMMY_TABLE and expression.upper().startswith("SELECT ") and " FROM " not in expression.upper():
+    elif Backend.getIdentifiedDbms() in FROM_DUMMY_TABLE and not Backend.isDbms(DBMS.ACCESS) and expression.upper().startswith("SELECT ") and " FROM " not in expression.upper():     # Note: dummy table is not always available on Microsoft Access (cf. bisection())
         expression += FROM_DUMMY_TABLE[Backend.getIdentifiedDbms()]
 
     outputs = _goInferenceFields(expression, expressionFields, expressionFieldsList, payload, charsetType=charsetType, firstChar=firstChar, lastChar=lastChar, dump=dump)
 
-    return ", ".join(output or "" for output in outputs) if not isNoneValue(outputs) else None
+    return ", ".join(output or "" for output in outputs) if any(outputs) else None  # Note: 'None' is a perfectly valid value
 
 def _goBooleanProxy(expression):
     """
@@ -357,7 +382,12 @@ def _goBooleanProxy(expression):
     output = hashDBRetrieve(expression, checkConf=True)
 
     if output is None:
-        output = Request.queryPage(payload, timeBasedCompare=timeBasedCompare, raise404=False)
+        # Note: transient response resembling neither of (boolean) models (e.g. login page) must not be stored as an answer
+        for _ in xrange(MAX_REVALIDATION_STEPS if kb.fingerprinted else 1):
+            output = Request.queryPage(payload, timeBasedCompare=timeBasedCompare, raise404=False)
+
+            if output or timeBasedCompare or kb.nullConnection or not _resemblesNeitherModel(getCurrentThreadData().lastPage):
+                break
 
         if output is not None:
             hashDBWrite(expression, output)
@@ -396,7 +426,7 @@ def _verifyInferredValue(expression, value):
     if Backend.getDbms():
         _, _, _, _, _, _, fieldToCastStr, _ = agent.getFields(expression)
         nulledCastedField = agent.nullAndCastField(fieldToCastStr)
-        expressionUnescaped = unescaper.escape(expression.replace(fieldToCastStr, nulledCastedField, 1))
+        expressionUnescaped = unescaper.escape(agent.replaceField(expression, fieldToCastStr, nulledCastedField))
     else:
         expressionUnescaped = unescaper.escape(expression)
 
@@ -412,6 +442,12 @@ def _verifyInferredValue(expression, value):
     try:
         result = bool(Request.queryPage(agent.payload(newValue=query), timeBasedCompare=timeBasedCompare, raise404=False))
         incrementCounter(getTechnique())
+
+        # rejected (e.g. 414 or 403 because of a long literal), so it says nothing about the value
+        code = getCurrentThreadData().lastCode
+        if not result and (code or 0) >= 400 and code not in (getTechniqueData().falseCode, getTechniqueData().trueCode):
+            return True
+
         return result
     except Exception:
         return True
@@ -473,6 +509,8 @@ def _threadedInferenceValues(exprBuilder, indices, context=None, charsetType=Non
         setTechnique(savedTechnique)   # these run before the runThreads try/finally below, so restore here too
         raise
 
+    kb.safeCharEncode = False       # needed raw for the verification, encoded when stored
+
     results = [None] * len(indices)
     cursor = iter(xrange(len(indices)))
 
@@ -482,6 +520,7 @@ def _threadedInferenceValues(exprBuilder, indices, context=None, charsetType=Non
     # below), so '--eta' is honoured under '--threads' too. Skipped for trivial single-value sets.
     etaProgress = ProgressBar(maxValue=len(indices)) if (conf.eta and len(indices) > 1) else None
     completed = [0]
+    failures = []
 
     def inferenceThread():
         threadData = getCurrentThreadData()
@@ -500,31 +539,37 @@ def _threadedInferenceValues(exprBuilder, indices, context=None, charsetType=Non
                 except StopIteration:
                     break
 
-            expression = exprBuilder(indices[slot])
+            expression = agent.deriveTables(exprBuilder(indices[slot]))
             try:
-                _, value = bisection(payload, expression, length=None, charsetType=charsetType, dump=dump)
+                count, value = bisection(payload, expression, length=None, charsetType=charsetType, dump=dump)
                 # Self-verify each value: sustained concurrent boolean load on a flaky/WAF'd target can flip
                 # a bisection bit (raw retrieval has no per-char validation), so confirm the whole value and
                 # re-extract on mismatch. ASCII values use ONE fast equality probe; a value carrying non-ASCII
                 # (which a quoted literal may not round-trip, AND which is itself a common corruption symptom)
                 # is instead confirmed by an INDEPENDENT re-extraction having to agree - a random flip will not
                 # reproduce the same bytes twice. Bounded to a few tries; correctness over a marginal request.
+                # Note: a value resumed from the session (i.e. no requests used) is not verified again, while the
+                # re-extraction has to skip the session as the value in question has just been stored there
                 tries = 0
-                while not isNoneValue(value) and not threadData.lowCardHit and tries < 3:
-                    verdict = _verifyInferredValue(expression, value)
+                while count and not isNoneValue(value) and not threadData.lowCardHit and tries < 3:
+                    verdict = _verifyInferredValue(expression, threadData.rawValue)
                     if verdict is True:
                         break
                     tries += 1
-                    _, other = bisection(payload, expression, length=None, charsetType=charsetType, dump=dump)
-                    if verdict is None and other == value:   # two independent extractions agree -> trust it
+                    _, other = bisection(payload, expression, length=None, charsetType=charsetType, dump=dump, resume=False)
+                    if other == value:                       # two independent extractions agree -> trust it
                         break
                     value = other                            # equality said wrong, or the two disagree -> adopt fresh, recheck
             except Exception as ex:
                 logger.debug("parallel retrieval worker failed at slot %d ('%s')" % (slot, ex))
                 value = None
 
+                if kb.targetLost:   # Note: everything else would be (silently) missing too
+                    failures.append(ex)
+                    break
+
             with kb.locks.value:
-                results[slot] = value
+                results[slot] = safecharencode(value)   # Note: as done by getValue() (cf. kb.safeCharEncode)
 
             if etaProgress is not None:
                 with kb.locks.io:
@@ -564,6 +609,15 @@ def _threadedInferenceValues(exprBuilder, indices, context=None, charsetType=Non
     kb.partRun = context
     try:
         runThreads(min(conf.threads or 1, len(indices)) or 1, inferenceThread)
+    except KeyboardInterrupt:
+        if not dump:
+            raise
+
+        kb.dumpKeyboardInterrupt = True
+
+        warnMsg = "user aborted during enumeration. sqlmap "
+        warnMsg += "will display partial output"
+        logger.warning(warnMsg)
     finally:
         etaTickerStop.set()
         if etaTicker is not None:
@@ -573,28 +627,31 @@ def _threadedInferenceValues(exprBuilder, indices, context=None, charsetType=Non
         mainThreadData.shared = savedShared
         setTechnique(savedTechnique)
 
+    if failures:
+        raise failures[0]
+
     # Robustness: any slot a worker could not retrieve (None, i.e. a transient per-cell failure) is
     # re-extracted serially via the classic getValue() path - full error handling, and a persistent error
     # surfaces there - rather than being silently returned as an empty value.
     for slot in xrange(len(results)):
-        if results[slot] is None and kb.threadContinue:
+        if results[slot] is None and kb.threadContinue and not (dump and kb.dumpKeyboardInterrupt):
             results[slot] = getValue(exprBuilder(indices[slot]), union=False, error=False, dump=dump, charsetType=charsetType)
 
     return results
 
 def _pageCharsetCorrupted(value):
     """
-    True if a retrieved value carries reversibly-decoded (undecodable) bytes - a sign that the
+    Number of (sub)values carrying reversibly-decoded (undecodable) bytes - a sign that the
     web page charset could not represent the DBMS data (cf. the 'reversible' codec). Such a
     UNION/error value is silently corrupt and should be re-fetched via DBMS-side hexadecimal.
     """
 
-    retVal = [False]
+    retVal = [0]
 
     def _(item):
-        if not retVal[0] and isinstance(item, six.string_types):
+        if isinstance(item, six.string_types):
             if re.search(r"\\x[89a-f][0-9a-f]", item) or (INVALID_UNICODE_PRIVATE_AREA and any(0xF0000 <= ord(_) <= 0xF00FF for _ in item)):
-                retVal[0] = True
+                retVal[0] += 1
         return item
 
     applyFunctionRecursively(value, _)
@@ -602,7 +659,7 @@ def _pageCharsetCorrupted(value):
 
 def _looksLikeMisdecodedUtf8(value):
     """
-    True if a retrieved value looks like UTF-8 data shown through a single-byte (ISO-8859-1) charset -
+    Number of (sub)values looking like UTF-8 data shown through a single-byte (ISO-8859-1) charset -
     the '<page charset too WIDE>' mismatch that leaves NO undecodable bytes (latin-1 accepts every byte),
     so _pageCharsetCorrupted() cannot see it, yet the data is silently mojibake (a UTF-8 accent shows as
     two spurious latin-1 chars).
@@ -613,16 +670,16 @@ def _looksLikeMisdecodedUtf8(value):
     the corruption, not on clean data. Complements _pageCharsetCorrupted() (the too-NARROW direction).
     """
 
-    retVal = [False]
+    retVal = [0]
 
     def _(item):
-        if not retVal[0] and isinstance(item, six.string_types) and any(0x80 <= ord(_) <= 0xFF for _ in item):
+        if isinstance(item, six.string_types) and any(0x80 <= ord(_) <= 0xFF for _ in item):
             try:
                 decoded = item.encode("latin-1").decode("utf-8")
             except (UnicodeEncodeError, UnicodeDecodeError):
                 return item
             if decoded != item and any(ord(_) > 0x7F for _ in decoded):
-                retVal[0] = True
+                retVal[0] += 1
         return item
 
     applyFunctionRecursively(value, _)
@@ -638,7 +695,7 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
 
     if conf.hexConvert and expected != EXPECTED.BOOL and Backend.getIdentifiedDbms():
         if not hasattr(queries[Backend.getIdentifiedDbms()], "hex"):
-            warnMsg = "switch '--hex' is currently not supported on DBMS %s" % Backend.getIdentifiedDbms()
+            warnMsg = "switch '--hex' is currently not supported on DBMS '%s'" % Backend.getIdentifiedDbms()
             singleTimeWarnMessage(warnMsg)
             conf.hexConvert = False
         else:
@@ -648,7 +705,7 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
     kb.resumeValues = resumeValue
 
     for keyword in GET_VALUE_UPPERCASE_KEYWORDS:
-        expression = re.sub(r"(?i)(\A|\(|\)|\s)%s(\Z|\(|\)|\s)" % keyword, r"\g<1>%s\g<2>" % keyword, expression)
+        expression = re.sub(r"(?i)('[^']*')|(\A|\(|\)|\s)%s(?=\Z|\(|\)|\s)" % keyword, lambda match: match.group(1) or "%s%s" % (match.group(2), keyword), expression)
 
     if suppressOutput is not None:
         pushValue(getCurrentThreadData().disableStdOut)
@@ -667,19 +724,28 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
                 forgeCaseExpression = agent.forgeCaseStatement(expression)
 
         if conf.direct:
-            value = direct(forgeCaseExpression if expected == EXPECTED.BOOL else expression)
+            value = direct(forgeCaseExpression if expected == EXPECTED.BOOL else expression, dump=dump)
 
         elif any(isTechniqueAvailable(_) for _ in getPublicTypeMembers(PAYLOAD.TECHNIQUE, onlyValues=True)):
             query = cleanQuery(expression)
-            query = expandAsteriskForColumns(query)
+            query = agent.deriveTables(expandAsteriskForColumns(query))
+
+            if expected == EXPECTED.BOOL:
+                booleanExpression, forgeCaseExpression = agent.deriveTables(booleanExpression), agent.deriveTables(forgeCaseExpression)
+
             value = None
             found = False
             count = 0
 
             if query and not re.search(r"COUNT.*FROM.*\(.*DISTINCT", query, re.I):
-                if fromUser and re.search(r"(?i)\bDISTINCT\b", query):
+                if not fromUser:
+                    query = query.replace("DISTINCT ", "")
+                elif query.startswith("SELECT DISTINCT "):  # Note: nested ones (e.g. from agent.forgeUserQuery()) are perfectly fine
                     singleTimeWarnMessage("DISTINCT is not supported in provided SQL queries (results can contain duplicates)")
-                query = query.replace("DISTINCT ", "")
+                    query = query.replace("DISTINCT ", "", 1)
+                elif Backend.isDbms(DBMS.ACCESS) and query.startswith("SELECT DISTINCT("):
+                    singleTimeWarnMessage("DISTINCT is not supported in provided SQL queries (results can contain duplicates)")
+                    query = re.sub(r"\ASELECT DISTINCT\(([^()]+)\)", r"SELECT \g<1>", query)
 
             if not conf.forceDns:
                 if union and isTechniqueAvailable(PAYLOAD.TECHNIQUE.UNION):
@@ -731,8 +797,9 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
                 # undecodable bytes (the page charset couldn't represent the DBMS data) is silently
                 # corrupt. Re-fetch it via DBMS-side hex, which travels as ASCII regardless of the
                 # page charset - no user '--hex'/'--encoding' knowledge required. Gated, so clean
-                # or ASCII data pays nothing.
-                if (found and not conf.hexConvert and not conf.binaryFields and expected not in (EXPECTED.BOOL, EXPECTED.INT)
+                # or ASCII data pays nothing. Note: without casting (i.e. '--no-cast') numbers would be mangled
+                # (e.g. MySQL's HEX(37) is '25'), hence everything would be lost because of an invalid count.
+                if (found and not conf.hexConvert and not conf.noCast and expected not in (EXPECTED.BOOL, EXPECTED.INT)
                         and getTechnique() in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)
                         and Backend.getIdentifiedDbms() and hasattr(queries[Backend.getIdentifiedDbms()], "hex")
                         and (_pageCharsetCorrupted(value) or _looksLikeMisdecodedUtf8(value))):
@@ -746,17 +813,18 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
                     finally:
                         conf.hexConvert = False
 
-                    # only adopt the hex re-fetch if it is actually cleaner: a rare mis-trigger (or a
+                    # only adopt the hex re-fetch if it is actually cleaner (Note: some of the values can legitimately
+                    # look like corrupted ones - e.g. U+0085): a rare mis-trigger (or a
                     # column whose real charset the hex decode still cannot resolve) must never replace
                     # the original with equal-or-worse data
-                    if _value is not None and not _pageCharsetCorrupted(_value) and not _looksLikeMisdecodedUtf8(_value):
+                    if _value is not None and _pageCharsetCorrupted(_value) + _looksLikeMisdecodedUtf8(_value) < _pageCharsetCorrupted(value) + _looksLikeMisdecodedUtf8(value):
                         value = _value
 
                 if found and conf.dnsDomain:
                     _ = "".join(filterNone(key if isTechniqueAvailable(value) else None for key, value in {'E': PAYLOAD.TECHNIQUE.ERROR, 'Q': PAYLOAD.TECHNIQUE.QUERY, 'U': PAYLOAD.TECHNIQUE.UNION}.items()))
                     warnMsg = "option '--dns-domain' will be ignored "
                     warnMsg += "as faster techniques are usable "
-                    warnMsg += "(%s) " % _
+                    warnMsg += "(%s)" % _
                     singleTimeWarnMessage(warnMsg)
 
             if blind and isTechniqueAvailable(PAYLOAD.TECHNIQUE.BOOLEAN) and not found:
@@ -769,6 +837,7 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
 
                 count += 1
                 found = (value is not None) or (value is None and expectingNone) or count >= MAX_TECHNIQUES_PER_VALUE
+                found |= kb.knownAnswers.get(PAYLOAD.TECHNIQUE.BOOLEAN) is True     # Note: already verified (i.e. empty value), while time-based would just waste at least a delay on it
 
             if time and (isTechniqueAvailable(PAYLOAD.TECHNIQUE.TIME) or isTechniqueAvailable(PAYLOAD.TECHNIQUE.STACKED)) and not found:
                 match = re.search(r"\bFROM\b ([^ ]+).+ORDER BY ([^ ]+)", expression)
@@ -785,7 +854,7 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
                     value = _goInferenceProxy(query, fromUser, batch, unpack, charsetType, firstChar, lastChar, dump)
         else:
             errMsg = "none of the injection types identified can be "
-            errMsg += "leveraged to retrieve queries output"
+            errMsg += "leveraged to retrieve query output"
             raise SqlmapNotVulnerableException(errMsg)
 
     finally:
@@ -800,6 +869,16 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
 
     kb.safeCharEncode = False
 
+    if value is None and Backend.isDbms(DBMS.MYSQL) and not any((conf.direct, conf.offline, kb.testMode, expectingNone, expected == EXPECTED.BOOL)):
+        # Note: table could be the one that is being changed by the vulnerable statement (i.e. "You can't specify target table ... for update in FROM clause")
+        tables = [_.group("table") for _ in re.finditer(DERIVABLE_TABLE_REGEX, cleanQuery(expression)) if _.group("table") not in kb.derivedTables]
+        if tables:
+            kb.derivedTables.update((_, True) for _ in tables)
+            value = getValue(expression, blind, union, error, time, fromUser, expected, batch, unpack, resumeValue, charsetType, firstChar, lastChar, dump, suppressOutput, expectingNone, safeCharEncode)
+            if value is None:
+                kb.derivedTables.update((_, False) for _ in tables)
+            return value
+
     if not any((kb.testMode, conf.dummy, conf.offline, conf.noCast, conf.hexConvert)) and value is None and Backend.getDbms() and conf.dbmsHandler and kb.fingerprinted:
         if conf.abortOnEmpty:
             errMsg = "aborting due to empty data retrieval"
@@ -807,29 +886,13 @@ def getValue(expression, blind=True, union=True, error=True, time=True, fromUser
             raise SystemExit
         else:
             warnMsg = "in case of continuous data retrieval problems you are advised to try "
-            warnMsg += "a switch '--no-cast' "
-            warnMsg += "or switch '--hex'" if hasattr(queries[Backend.getIdentifiedDbms()], "hex") else ""
+            warnMsg += "switch '--no-cast'"
+            warnMsg += " or switch '--hex'" if hasattr(queries[Backend.getIdentifiedDbms()], "hex") else ""
             singleTimeWarnMessage(warnMsg)
 
-    # Dirty patch (MSSQL --binary-fields with 0x31003200...)
+    # Note: value itself has to be left intact (e.g. 0x4100)
     if Backend.isDbms(DBMS.MSSQL) and conf.binaryFields:
-        def _(value):
-            if isinstance(value, six.text_type):
-                if value.startswith(u"0x"):
-                    value = value[2:]
-                    if value and len(value) % 4 == 0:
-                        candidate = ""
-                        for i in xrange(len(value)):
-                            if i % 4 < 2:
-                                candidate += value[i]
-                            elif value[i] != '0':
-                                candidate = None
-                                break
-                        if candidate:
-                            value = candidate
-            return value
-
-        value = applyFunctionRecursively(value, _)
+        value = applyFunctionRecursively(value, lambda _: _[2:] if isinstance(_, six.text_type) and _.startswith(u"0x") else _)
 
     # Dirty patch (safe-encoded unicode characters)
     if isinstance(value, six.text_type) and "\\x" in value:
@@ -863,7 +926,7 @@ def getGadget():
                     available = False
 
                 if available:
-                    infoMsg = "using '%s' gadget to run statement(s) as " % name
+                    infoMsg = "using '%s' gadget to run statement(s) because " % name
                     infoMsg += "stacked queries are not available"
                     logger.info(infoMsg)
 
@@ -885,18 +948,18 @@ def goStacked(expression, silent=False):
     expression = cleanQuery(expression)
 
     if conf.direct:
-        return direct(expression)
+        return direct(expression, resume=False)
 
     if PAYLOAD.TECHNIQUE.STACKED not in kb.injection.data:
         gadget = getGadget()
 
         if gadget:
             warnMsg = "statement execution through a gadget is best-effort "
-            warnMsg += "and its result (if any) can not be retrieved"
+            warnMsg += "and its result (if any) cannot be retrieved"
             singleTimeWarnMessage(warnMsg)
 
             payload = getUnicode(gadget.command) % getUnicode(encodeHex(getBytes(expression), binary=False))
-            checkBooleanExpression("(%s) IS NOT NULL" % payload)
+            getValue("(%s) IS NOT NULL" % payload, expected=EXPECTED.BOOL, charsetType=CHARSET_TYPE.BINARY, suppressOutput=True, expectingNone=True, resumeValue=False)  # Note: repeated statement has to be executed again
             return
 
     query = agent.prefixQuery(";%s" % expression)

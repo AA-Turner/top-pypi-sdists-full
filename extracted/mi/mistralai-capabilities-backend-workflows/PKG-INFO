@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: mistralai-capabilities-backend-workflows
+Version: 0.1.102
+Summary: The workflows capability's toolkit: the SDK execution boundary the app imports (`client`) and the worker's dev loop (`dev`).
+License-Expression: Apache-2.0
+License-File: LICENSE
+Requires-Dist: mistralai[workflow-payload-encryption]>=3.6.0
+Requires-Dist: mistralai-workflows>=4.0.2,<5.0.0
+Requires-Dist: pydantic>=2.14.1
+Requires-Dist: structlog>=25.5.0
+Requires-Dist: watchfiles>=1.3
+Requires-Python: >=3.12, <3.15

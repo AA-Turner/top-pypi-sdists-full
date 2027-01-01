@@ -109,9 +109,12 @@ class LiveChanges(BaseModel):
     #: The project's runs and experiments that moved. None: over `MAX_NAMED_CHANGES`, read the whole list again.
     runs: list[MovedItem] | None = Field(default_factory=list)
     experiments: list[MovedItem] | None = Field(default_factory=list)
-    #: When the asked run last received data (metrics, logs, spans, samples), which sends no notice of its own. Another
+    #: When the asked run last received data (metrics, logs, timeline events, samples), which sends no notice of its own. Another
     #: value than last time: its data sections moved.
     run_data_at: AwareDatetime | None = None
+    #: Another value than last time: an event the server adds to the asked run's timeline is new, gone or changed (what its
+    #: machines told, its checkpoints, why it ended), which sends no notice of its own.
+    timeline_revision: str | None = None
     #: With `project` and no `run`: the same, for any run of the project the page belongs to.
     project_data_at: AwareDatetime | None = None
     #: `set_revision` of this caller's `GET /v1/client/messages` now. None: no notice applies.

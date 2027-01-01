@@ -1,0 +1,6 @@
+_.raw  # unused property (src/forge_dashboard/client.py:94)
+_.status  # unused method (src/forge_dashboard/client.py:99)
+_.astatus  # unused method (src/forge_dashboard/client.py:117)
+_.aget_version  # unused method (src/forge_dashboard/client.py:143)
+exc_info  # unused variable (src/forge_dashboard/client.py:165)
+exc_info  # unused variable (src/forge_dashboard/client.py:174)

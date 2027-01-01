@@ -46,13 +46,15 @@ def _has_answered(base_url: str) -> bool:
 
     from probe.foundation.request_identity.surface import Surface
     from probe.foundation.tls.tls import ssl_context
-    from probe.sdk.delivery.transport.relay import pick_http_transport
+    from probe.sdk.delivery.transport.relay import RetiredHereError, pick_http_transport
 
     try:
         relay = pick_http_transport(Surface.SDK.value)
         with httpx.Client(transport=relay, trust_env=relay is None, verify=ssl_context(), timeout=_REQUEST_SECONDS) as client:
             client.get(f"{base_url.rstrip('/')}/v1/server/features")
         return True
+    except RetiredHereError:
+        return True  # this computer's own switch: says nothing about the server
     except httpx.TransportError:
         return False
     except Exception:  # noqa: BLE001 -- a bad address: not the network's fault

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit coverage for the OpenAPI/Swagger target extractor (lib/parse/openapi.py): schema example
@@ -92,6 +92,33 @@ class TestOpenApi(unittest.TestCase):
         self.assertEqual(json.loads(m["POST http://h/all"][2]), {"x": "1", "y": 1})       # allOf merged
         self.assertEqual(json.loads(m["POST http://h/one"][2]), {"only": "1"})            # oneOf -> first
 
+    def test_properties_next_to_combinators(self):
+        # fields declared next to "allOf"/"oneOf"/"anyOf" used to be dropped from the body (thus, never tested)
+        ref = lambda name: {"$ref": "#/components/schemas/%s" % name}
+        obj = lambda **properties: {"type": "object", "properties": properties}
+        string, integer = {"type": "string"}, {"type": "integer"}
+        schemas = {"Base": obj(id=integer, kind=string), "Card": obj(card=string), "Bank": obj(iban=string)}
+        schemas["Pet"] = dict(obj(name=string, kind={"enum": ["pet"]}), allOf=[ref("Base")])
+        schemas["Node"] = dict(obj(name=string, parent=ref("Node")), allOf=[ref("Base"), ref("Node")])
+
+        cases = (
+            (dict(obj(own=string), allOf=[ref("Base"), ref("Card")]), {"id": 1, "kind": "1", "card": "1", "own": "1"}),
+            (dict(obj(own=string), oneOf=[ref("Card"), ref("Bank")]), {"card": "1", "own": "1"}),
+            (dict(obj(own=string), anyOf=[ref("Bank"), ref("Card")]), {"iban": "1", "own": "1"}),
+            (dict(obj(a=string, b=integer), required=["a"], anyOf=[{"required": ["a"]}, {"required": ["b"]}]), {"a": "1", "b": 1}),
+            ({"allOf": [ref("Base")], "oneOf": [ref("Card"), ref("Bank")]}, {"id": 1, "kind": "1", "card": "1"}),
+            (ref("Pet"), {"id": 1, "kind": "pet", "name": "1"}),                                      # own field wins over the inherited one
+            (dict(obj(state={"enum": ["new", "done"]}), oneOf=[obj(state={"enum": ["done"]}, result=string)]), {"state": "done", "result": "1"}),   # alternative narrows the own field
+            (obj(pet=ref("Pet"), pets={"type": "array", "items": ref("Pet")}), {"pet": {"id": 1, "kind": "pet", "name": "1"}, "pets": [{"id": 1, "kind": "pet", "name": "1"}]}),
+            (ref("Node"), {"id": 1, "kind": "1", "name": "1", "parent": "1"}),                        # cycle, both as a field and as a base
+            (dict(obj(own=string), allOf=[ref("Base")], example={"x": 5}), {"x": 5}),                 # explicit example still goes first
+            ({"oneOf": [string, integer]}, "1"),
+            (dict(obj(own=string), allOf={"a": 1}, oneOf=None, anyOf=[]), {"own": "1"}))              # malformed / empty combinators
+
+        for schema, expected in cases:
+            spec = {"openapi": "3.0.0", "components": {"schemas": schemas}, "paths": {"/x": {"post": {"requestBody": {"content": {"application/json": {"schema": schema}}}}}}}
+            self.assertEqual(json.loads(_targets(spec)[0][2]), expected)
+
     def test_ref_cycle_terminates(self):
         spec = {"openapi": "3.0.0",
                 "components": {"schemas": {"Node": {"type": "object", "properties": {
@@ -161,6 +188,10 @@ class TestOpenApi(unittest.TestCase):
         both = openApiTargets(content, tags=["users", "admin"])                    # union of tags
         self.assertEqual(sorted(_[1] for _ in both), ["GET", "POST"])
 
+        spec["paths"]["/ping"]["get"]["tags"] = 1                                 # malformed value used to end with an unhandled TypeError
+        spec["paths"]["/admin"]["post"]["tags"] = "admin"
+        self.assertEqual([_[1] for _ in openApiTargets(json.dumps(spec), tags=["admin"])], ["POST"])
+
     # --- graceful degradation: a broken/poorly-defined spec must never crash the parser ---
 
     def test_malformed_raises_valueerror(self):
@@ -214,6 +245,33 @@ class TestOpenApi(unittest.TestCase):
         targets = _targets({"openapi": "3.0.0", "components": {"schemas": schemas}, "paths": paths})
         self.assertEqual(len(targets), 60)
         self.assertEqual(json.loads(targets[0][2]).get("name"), "1")
+
+    def test_recursive_schema_does_not_truncate_other_bodies(self):
+        # User <-> Team is a cycle; the examples cut short while expanding it must not end up in the body of
+        # another operation (here "city" used to be "1" instead of an object once /users came first)
+        ref = lambda name: {"$ref": "#/components/schemas/%s" % name}
+        schemas = {
+            "User": {"type": "object", "properties": {"team": ref("Team")}},
+            "Team": {"type": "object", "properties": {"owner": ref("User"), "address": ref("Address")}},
+            "Address": {"type": "object", "properties": {"city": ref("City")}},
+            "City": {"type": "object", "properties": {"name": {"type": "string"}}}}
+        body = lambda name: {"post": {"requestBody": {"content": {"application/json": {"schema": ref(name)}}}}}
+        address = {"city": {"name": "1"}}
+        for names in (("User", "Address", "Team"), ("Team", "Address", "User")):
+            paths = ", ".join('"/%s": %s' % (_, json.dumps(body(_))) for _ in names)   # Note: as text, to keep the order
+            spec = '{"openapi": "3.0.0", "components": %s, "paths": {%s}}' % (json.dumps({"schemas": schemas}), paths)
+            m = _byMethodPath(_targets(spec))
+            self.assertEqual(json.loads(m["POST http://h/Address"][2]), address)
+            self.assertEqual(json.loads(m["POST http://h/User"][2]), {"team": {"owner": "1", "address": address}})
+            self.assertEqual(json.loads(m["POST http://h/Team"][2]), {"owner": {"team": "1"}, "address": address})
+
+    def test_self_referential_schema_body_stays_small(self):
+        # four references to itself used to give a 4 MB body
+        properties = dict(("child%d" % i, {"$ref": "#/components/schemas/Node"}) for i in range(4))
+        spec = {"openapi": "3.0.0", "components": {"schemas": {"Node": {"type": "object", "properties": properties}}},
+                "paths": {"/n": {"post": {"requestBody": {"content": {"application/json":
+                    {"schema": {"$ref": "#/components/schemas/Node"}}}}}}}}
+        self.assertEqual(json.loads(_targets(spec)[0][2]), dict((_, "1") for _ in properties))
 
     def test_swagger_v2_formdata_body(self):
         # in:"formData" params must become a urlencoded body (previously dropped -> empty POST)
@@ -477,6 +535,51 @@ class TestOpenApi(unittest.TestCase):
                    "schema": {"$ref": "https://other/x.json#/Y"}}]}}}}             # external $ref
         targets = _targets(spec)
         self.assertEqual(len(targets), 3)                                          # all three still produced
+
+
+class TestOpenApiCookieMerge(unittest.TestCase):
+    def test_user_cookie_is_merged_with_spec_cookie_parameter(self):
+        import tempfile
+        from lib.core import option
+        from lib.core.data import conf, kb
+        from lib.core.datatype import OrderedSet
+
+        spec = {"openapi": "3.0.0", "servers": [{"url": "http://api.test"}], "paths": {
+            "/users/{id}": {"get": {"parameters": [
+                {"name": "id", "in": "path", "schema": {"type": "integer"}},
+                {"name": "sess", "in": "cookie", "schema": {"type": "string"}}]}}}}
+        handle, filename = tempfile.mkstemp(suffix=".json")
+        try:
+            with os.fdopen(handle, "w") as f:
+                json.dump(spec, f)
+
+            keys = ("openApiFile", "openApiBase", "openApiTags", "cookie", "cookieDel", "scope", "method",
+                    "authType", "authCred", "authFile", "httpHeaders", "multipleTargets")
+            existed = set(_ for _ in keys if _ in conf)
+            savedConf = dict((_, conf.get(_)) for _ in keys)
+            savedTargets = kb.targets
+            try:
+                conf.openApiFile, conf.openApiBase, conf.openApiTags = filename, None, None
+                conf.cookie, conf.cookieDel = "user=u", None
+                conf.scope, conf.method = None, None
+                conf.authType = conf.authCred = conf.authFile = None
+                conf.httpHeaders, conf.multipleTargets = [], False
+                kb.targets = OrderedSet()
+                option._setOpenApiTargets()
+                self.assertEqual(len(kb.targets), 1)
+                _, _, _, targetCookie, targetHeaders = list(kb.targets)[0]
+                self.assertEqual(targetCookie, "user=u; sess=1*")
+                cookieHeaders = [value for name, value in targetHeaders if name.upper() == "COOKIE"]
+                self.assertEqual(cookieHeaders, ["user=u; sess=1*"])
+            finally:
+                for key in keys:
+                    if key in existed:
+                        conf[key] = savedConf[key]
+                    else:
+                        conf.pop(key, None)
+                kb.targets = savedTargets
+        finally:
+            os.unlink(filename)
 
 
 if __name__ == "__main__":

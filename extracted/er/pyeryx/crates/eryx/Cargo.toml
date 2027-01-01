@@ -1,0 +1,270 @@
+[package]
+name = "eryx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "A Python sandbox with async callbacks powered by WebAssembly"
+readme = "README.md"
+keywords = ["python", "sandbox", "wasm", "webassembly", "async"]
+categories = ["development-tools", "wasm"]
+# Only the JS package uses the .gz copy; leaving it out keeps the crate under the 10 MB crates.io limit.
+exclude = ["python-stdlib.tar.gz", "tests/fixtures/js-environment"]
+
+[[bench]]
+name = "execution"
+harness = false
+required-features = ["embedded"]
+
+[[example]]
+name = "simple"
+required-features = ["embedded"]
+
+[[example]]
+name = "custom_library"
+required-features = ["embedded"]
+
+[[example]]
+name = "embedded_runtime"
+required-features = ["embedded"]
+
+[[example]]
+name = "error_handling"
+required-features = ["embedded"]
+
+[[example]]
+name = "memory_bench"
+required-features = ["embedded"]
+
+[[example]]
+name = "parallel_callbacks"
+required-features = ["embedded"]
+
+[[example]]
+name = "precompile"
+# No required-features - precompile must work without embedded to bootstrap
+
+[[example]]
+name = "profile_execution"
+required-features = ["embedded"]
+
+[[example]]
+name = "profile_stateless"
+required-features = ["embedded"]
+
+[[example]]
+name = "resource_limits"
+required-features = ["embedded"]
+
+[[example]]
+name = "runtime_callbacks"
+required-features = ["embedded"]
+
+[[example]]
+name = "session_reuse"
+required-features = ["embedded"]
+
+[[example]]
+name = "trace_events"
+required-features = ["embedded"]
+
+[[example]]
+name = "with_tracing"
+required-features = ["embedded"]
+
+[[example]]
+name = "result_capture"
+required-features = ["embedded"]
+
+[[example]]
+name = "numpy_native"
+required-features = ["native-extensions", "embedded"]
+
+[[example]]
+name = "numpy_preinit"
+required-features = ["native-extensions", "embedded", "preinit"]
+
+[[example]]
+name = "session_bench"
+required-features = ["native-extensions", "embedded"]
+
+[[example]]
+name = "package_loading"
+required-features = ["native-extensions", "embedded"]
+
+[[example]]
+name = "jinja2_sandbox"
+required-features = ["native-extensions", "embedded"]
+
+[dependencies]
+async-trait.workspace = true
+# Secrets in `Authorization: Basic` headers
+base64.workspace = true
+bytes.workspace = true
+blake3 = { workspace = true, optional = true }
+eryx-macros = { workspace = true, optional = true } #unified
+eryx-runtime = { workspace = true, optional = true } #unified
+eryx-vfs = { workspace = true, optional = true } #unified
+flate2.workspace = true
+futures.workspace = true
+hex.workspace = true
+# Request targets checked against HTTP rules
+http.workspace = true
+# CIDR matching for the network policy
+ipnet.workspace = true
+# Child command counters (process/count.rs); no-ops without a recorder
+metrics.workspace = true
+# Secrets support
+rand.workspace = true
+# HTTP rule query patterns
+regex.workspace = true
+# TLS networking
+# Child proxy (net/proxy.rs): its CA and leaf certificates
+rcgen.workspace = true
+rustls.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+# Host triple, used to pin Cranelift's compilation target (see wasm.rs).
+target-lexicon = "0.13"
+tempfile.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["sync", "net", "io-util", "time", "rt"] }
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+# Where redirects on credentialed requests point (net/response.rs)
+url.workspace = true
+walkdir.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+wasmtime-wasi-io.workspace = true
+wasmtime-environ.workspace = true
+wasmparser.workspace = true
+webpki-roots.workspace = true
+wit-component-wasmtime.workspace = true
+# Package support (always enabled)
+zip.workspace = true
+# Embedded runtime/stdlib (optional)
+zstd = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] } #unified
+
+# malloc_trim, to hand back what compiling a command freed
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc.workspace = true
+
+# build.rs hashes what it embeds and checks a cached runtime against its
+# checksum file (build/cached_runtime.rs), only for the features that embed
+# something: embedded-stdlib, embedded and env-pack.
+[build-dependencies]
+hex = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.build-dependencies]
+rustix = { workspace = true, features = ["process"], optional = true } #unified
+
+[features]
+default = ["python"]
+# Guest languages. With `embedded`, each enabled language's precompiled
+# runtime is embedded in the binary; without it a language still runs from a
+# runtime supplied with `with_wasm_file()` and friends. `embedded` always
+# includes Python.
+python = []
+javascript = []
+# The shell runs on the hybrid VFS (a private /tmp, /dev and a read-only
+# root; #832), so it pulls in eryx-vfs internally. Its public API stays
+# behind `unstable-vfs`.
+shell = ["coreutils", "dep:eryx-vfs"]
+# The shell's default external commands: uutils coreutils (MIT), embedded
+# precompiled and registered by `Sandbox::embedded().shell()` under each tool's
+# name. Adds ~16 MB to the binary. Needs `embedded` to have any effect.
+coreutils = []
+# Proc macro for simplified callback definitions.
+# Provides #[callback] attribute macro.
+macros = ["dep:eryx-macros"]
+# Embed just the Python stdlib (python-stdlib.tar.zst) in the binary.
+# Enables `with_embedded_stdlib()` on SandboxBuilder for use with custom runtimes.
+# Much smaller than `embedded` (~6MB vs ~36MB added to binary).
+embedded-stdlib = ["python", "dep:zstd", "dep:hex", "dep:sha2"]
+# Zero-config sandboxes: pre-compiled runtimes (Python, plus JavaScript and
+# the shell when their features are on) and the Python stdlib embedded in the binary.
+# Enables unsafe code paths for wasmtime's pre-compiled component loading.
+# Without this feature, the crate uses `forbid(unsafe_code)`.
+embedded = ["python", "embedded-stdlib", "dep:blake3", "dep:rustix"]
+# Pre-initialization support for capturing Python memory state.
+# Provides ~25x speedup for sandbox creation by snapshotting initialized Python.
+# Works with or without native extensions - can pre-import stdlib modules only.
+preinit = ["python", "dep:eryx-runtime", "eryx-runtime/preinit", "dep:zstd", "dep:blake3"]
+# Native Python extension support via late-linking.
+# Allows adding extensions like numpy at sandbox creation time.
+# Implies preinit since the linker infrastructure is shared.
+native-extensions = ["preinit", "eryx-runtime/native-extensions"]
+# Virtual filesystem and host volume support.
+# Provides a sandboxed in-memory filesystem that can be persisted.
+# Outside semver: the API exposes eryx-vfs/wasmtime-wasi types, and the
+# `unstable-` prefix keeps cargo-semver-checks from checking it.
+unstable-vfs = ["dep:eryx-vfs"]
+# The low-level execution plumbing: the request/response channels between the
+# guest and the host (`CallbackRequest`, `NetRequest`, `OutputRequest`,
+# `TraceRequest`, `CallbackHostResult`), the `callback_handler` module that
+# serves them, and the `SessionExecuteBuilder`/`Executor` builder methods
+# that take them. `Sandbox` and `InProcessSession` are the stable way to run
+# code; this is for hosts that drive the executor themselves, like eryx-server.
+# Outside semver, like `unstable-vfs`.
+unstable-internals = []
+# Environments (`eryx::environment`): package sets installed and packed
+# ahead of time, which sandboxes mount with `with_environment`. eryx doesn't
+# resolve or fetch packages (the eryx-run service does, or `npm ci`).
+# `environment` loads and mounts them; `env-pack` also packs an installed
+# node_modules tree into one, which embeds the JavaScript bundler
+# (eryx-bundler.cwasm: from `eryx-precompile setup --bundler`, or `mise run
+# precompile-bundler` in the workspace; ERYX_BUNDLER_CWASM names another).
+environment = []
+env-pack = ["environment", "dep:hex", "dep:sha2", "dep:rustix"]
+
+
+[dev-dependencies]
+# Enables `unstable-internals` for this crate's own tests and examples, which
+# exercise the executor plumbing directly.
+eryx = { path = ".", features = ["unstable-internals"] }
+anyhow.workspace = true
+async-trait.workspace = true
+criterion.workspace = true
+crossterm.workspace = true
+# tests/disk_storage.rs: a volume whose filesystem runs in the sandbox, on
+# chunks the host only stores.
+eryx-disk.workspace = true
+# Renders the command counters in the tests
+metrics-exporter-prometheus.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+# `all-arch` pulls in Cranelift's non-host backends so the CPU-feature tests
+# can check aarch64 configuration from an x86 runner (eryx has no ARM test job).
+wasmtime = { workspace = true, features = ["all-arch"] }
+wat.workspace = true
+wit-component-wasmtime = { workspace = true, features = ["dummy-module"] }
+wit-parser-wasmtime.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata."docs.rs"]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[package.metadata.cargo-all-features]
+# Skip feature combinations that require the WASM runtime to be built first.
+# preinit and native-extensions require liberyx_runtime.so.zst which is only
+# available after running `mise run build-runtime-python`.
+skip_feature_sets = [
+    ["preinit"],
+    ["native-extensions"],
+]
+# With 3 features, test all combinations
+max_combination_size = 3

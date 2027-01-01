@@ -58,7 +58,7 @@ use crate::chunk_encode::{ChunkEncoder, NavmChunk};
 use crate::dirm::is_page_form;
 use crate::dirm::{BUNDLED_FLAG, DirmComponent, DirmComponentKind, DirmPayload};
 use crate::djvu_document::DjVuBookmark;
-use crate::error::{IffError, LegacyError};
+use crate::error::IffError;
 use crate::iff::{self, Chunk, DjvuFile, parse_form_body};
 use crate::info::PageInfo;
 use crate::metadata::{DjVuMetadata, encode_metadata};
@@ -69,9 +69,11 @@ use crate::text_encode::encode_text_layer;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum MutError {
-    /// IFF parse error during [`DjVuDocumentMut::from_bytes`].
-    #[error("IFF parse error: {0}")]
-    Parse(#[from] LegacyError),
+    /// The IFF container did not parse: the input of
+    /// [`DjVuDocumentMut::from_bytes`], an index file, or a page's `INFO`
+    /// chunk.
+    #[error("IFF error: {0}")]
+    Iff(#[from] IffError),
 
     /// The path indexed past the end of a FORM's children.
     #[error("chunk path out of range: index {index} at depth {depth} (form has {len} children)")]
@@ -111,10 +113,6 @@ pub enum MutError {
     /// payload depends on page height (currently `set_text_layer`).
     #[error("page has no INFO chunk; cannot encode height-dependent chunk")]
     MissingPageInfo,
-
-    /// The page's INFO chunk failed to parse.
-    #[error("INFO chunk parse error: {0}")]
-    InfoParse(#[from] IffError),
 
     /// The operation requires DIRM offset recomputation, which is not
     /// implemented for indirect (non-bundled) `FORM:DJVM` documents — those
@@ -165,7 +163,7 @@ pub enum MutError {
     /// A chunk encoder rejected its input because a count exceeds the wire
     /// format's fixed-width field (e.g. a bookmark node with > 255 children).
     #[error("chunk encode error: {0}")]
-    Encode(#[from] crate::chunk_encode::EncodeError),
+    Encode(#[from] crate::chunk_encode::ChunkEncodeError),
 
     /// [`DjVuDocumentMut::from_indirect_resolved`] was called on a document
     /// that is not an indirect `FORM:DJVM` (it is single-page `FORM:DJVU` or an
@@ -174,22 +172,32 @@ pub enum MutError {
     #[error("from_indirect_resolved requires an indirect FORM:DJVM document")]
     NotIndirectDjvm,
 
-    /// A DIRM component could not be obtained from the caller-provided resolver
-    /// (the resolver returned an error or no bytes for this component name).
-    #[error("resolver did not supply DIRM component {name:?}")]
+    /// A DIRM component could not be obtained from the caller-provided
+    /// resolver: the resolver returned an error for this component name.
+    ///
+    /// `source` is the resolver's own error, boxed. The resolver's error type
+    /// must convert into it (`Into<Box<dyn Error + Send + Sync>>`).
+    #[error("resolver did not supply DIRM component {name:?}: {source}")]
+    #[non_exhaustive]
     ComponentResolve {
         /// The DIRM component id passed to the resolver.
         name: String,
+        /// The error the resolver returned.
+        source: Box<dyn core::error::Error + Send + Sync>,
     },
 
     /// A resolved DIRM component did not parse as a `FORM:DJVU`/`FORM:DJVI`/
     /// `FORM:THUM` chunk, so it cannot be embedded in a bundled output.
     #[error("DIRM component {name:?} is malformed: {reason}")]
+    #[non_exhaustive]
     ComponentMalformed {
         /// The DIRM component id that failed to parse.
         name: String,
         /// Why the component bytes were rejected.
         reason: &'static str,
+        /// The IFF parse error, when the bytes did not parse. `None` when the
+        /// bytes parsed but the root FORM has the wrong type.
+        source: Option<IffError>,
     },
 
     /// A DIRM component name (or the root index name) is not a safe relative
@@ -214,19 +222,19 @@ pub enum MutError {
     },
 
     /// A filesystem error occurred while committing an external-file rewrite.
-    #[error("rewrite I/O error for {name:?}: {message}")]
+    #[error("rewrite I/O error for {name:?}: {source}")]
     RewriteIo {
         /// The file the error is associated with.
         name: String,
-        /// The underlying error message.
-        message: String,
+        /// The underlying I/O error.
+        source: std::io::Error,
     },
 
     /// I/O failure while writing an incremental save
     /// ([`DjVuDocumentMut::save_patched`]) to the target file.
     #[cfg(feature = "std")]
-    #[error("save I/O error: {0}")]
-    SaveIo(#[from] std::io::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 
     /// [`DjVuDocumentMut::save_patched`] found that the target file does not
     /// hold this document's original bytes (length or boundary spot-check
@@ -239,6 +247,7 @@ pub enum MutError {
 /// Result of an incremental [`DjVuDocumentMut::save_patched`] write.
 #[cfg(feature = "std")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SavePatchStats {
     /// Final length of the target file.
     pub file_len: u64,
@@ -307,13 +316,18 @@ impl DjVuDocumentMut {
     /// - [`MutError::NotIndirectDjvm`] if `root_bytes` is not an indirect
     ///   `FORM:DJVM` (single-page `FORM:DJVU` or an already-bundled bundle).
     /// - [`MutError::ComponentResolve`] if the resolver fails for a component.
+    ///   The resolver's error is its `source`. Any error type that converts
+    ///   into `Box<dyn Error + Send + Sync>` works, as does a message
+    ///   (`String` or `&str`).
     /// - [`MutError::ComponentMalformed`] if a resolved component does not parse
     ///   as a `FORM:DJVU`/`DJVI`/`THUM`.
+    ///   Its `source` holds the IFF parse error when the bytes did not parse.
     /// - [`MutError::DirmMalformed`] if the `DIRM` chunk cannot be read.
-    /// - [`MutError::InfoParse`] if `root_bytes` is not a parseable IFF FORM.
+    /// - [`MutError::Iff`] if `root_bytes` is not a parseable IFF FORM.
     pub fn from_indirect_resolved<R, E>(root_bytes: &[u8], resolver: R) -> Result<Self, MutError>
     where
         R: Fn(&str) -> Result<Vec<u8>, E>,
+        E: Into<Box<dyn core::error::Error + Send + Sync>>,
     {
         let (dirm_data, components) = resolve_indirect_components(root_bytes)?;
         if !components.iter().any(|c| c.kind == DirmComponentKind::Page) {
@@ -326,12 +340,14 @@ impl DjVuDocumentMut {
         // parse each into its owned FORM subtree.
         let mut component_forms: Vec<Chunk> = Vec::with_capacity(components.len());
         for comp in &components {
-            let bytes = resolver(&comp.id).map_err(|_| MutError::ComponentResolve {
+            let bytes = resolver(&comp.id).map_err(|e| MutError::ComponentResolve {
                 name: comp.id.clone(),
+                source: e.into(),
             })?;
-            let parsed = iff::parse(&bytes).map_err(|_| MutError::ComponentMalformed {
+            let parsed = iff::parse(&bytes).map_err(|e| MutError::ComponentMalformed {
                 name: comp.id.clone(),
                 reason: "not a parseable IFF document",
+                source: Some(e),
             })?;
             match &parsed.root {
                 Chunk::Form { secondary_id, .. } if is_component_form(secondary_id) => {}
@@ -339,6 +355,7 @@ impl DjVuDocumentMut {
                     return Err(MutError::ComponentMalformed {
                         name: comp.id.clone(),
                         reason: "root is not a page, FORM:DJVI or FORM:THUM",
+                        source: None,
                     });
                 }
             }
@@ -621,7 +638,7 @@ impl DjVuDocumentMut {
     ///
     /// - [`MutError::PatchTargetMismatch`] — `file` does not hold the original
     ///   bytes (nothing has been written when this is returned)
-    /// - [`MutError::SaveIo`] — an underlying read/write/truncate failed
+    /// - [`MutError::Io`] — an underlying read/write/truncate failed
     /// - any error [`Self::try_into_bytes`] can return
     #[cfg(feature = "std")]
     pub fn save_patched(mut self, file: &mut std::fs::File) -> Result<SavePatchStats, MutError> {
@@ -1513,6 +1530,7 @@ impl PageMut<'_> {
 /// will touch on commit.
 #[cfg(feature = "std")]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RewriteItem {
     /// The file name (relative to the destination directory). For the root
     /// index this is the name passed to [`IndirectRewritePlan::commit_to_dir`].
@@ -1619,13 +1637,18 @@ impl IndirectRewritePlan {
     /// - [`MutError::UnsafeComponentName`] / [`MutError::DuplicateComponentName`]
     ///   if a DIRM component id is not a safe, unique flat file name.
     /// - [`MutError::ComponentResolve`] if the resolver fails for a component.
+    ///   The resolver's error is its `source`. Any error type that converts
+    ///   into `Box<dyn Error + Send + Sync>` works, as does a message
+    ///   (`String` or `&str`).
     /// - [`MutError::ComponentMalformed`] if a resolved component does not parse
     ///   as a `FORM:DJVU`/`DJVI`/`THUM`.
-    /// - [`MutError::DirmMalformed`] / [`MutError::InfoParse`] if the index or its
+    ///   Its `source` holds the IFF parse error when the bytes did not parse.
+    /// - [`MutError::DirmMalformed`] / [`MutError::Iff`] if the index or its
     ///   `DIRM` chunk cannot be read.
     pub fn from_indirect_resolved<R, E>(root_bytes: &[u8], resolver: R) -> Result<Self, MutError>
     where
         R: Fn(&str) -> Result<Vec<u8>, E>,
+        E: Into<Box<dyn core::error::Error + Send + Sync>>,
     {
         // The rewrite plan keeps the original index bytes verbatim, so the DIRM
         // bytes returned by the shared prologue are not needed here.
@@ -1646,14 +1669,16 @@ impl IndirectRewritePlan {
 
         let mut components = Vec::with_capacity(infos.len());
         for info in &infos {
-            let bytes = resolver(&info.id).map_err(|_| MutError::ComponentResolve {
+            let bytes = resolver(&info.id).map_err(|e| MutError::ComponentResolve {
                 name: info.id.clone(),
+                source: e.into(),
             })?;
             // Validate the bytes parse as a component FORM so later commits never
             // write a file we already know is malformed.
-            let parsed = iff::parse(&bytes).map_err(|_| MutError::ComponentMalformed {
+            let parsed = iff::parse(&bytes).map_err(|e| MutError::ComponentMalformed {
                 name: info.id.clone(),
                 reason: "not a parseable IFF document",
+                source: Some(e),
             })?;
             match &parsed.root {
                 Chunk::Form { secondary_id, .. } if is_component_form(secondary_id) => {}
@@ -1661,6 +1686,7 @@ impl IndirectRewritePlan {
                     return Err(MutError::ComponentMalformed {
                         name: info.id.clone(),
                         reason: "root is not a page, FORM:DJVI or FORM:THUM",
+                        source: None,
                     });
                 }
             }
@@ -1789,7 +1815,7 @@ impl IndirectRewritePlan {
 
         std::fs::create_dir_all(dir).map_err(|e| MutError::RewriteIo {
             name: dir.display().to_string(),
-            message: e.to_string(),
+            source: e,
         })?;
 
         // ---- Write component files, then the root index ---------------------
@@ -1851,7 +1877,7 @@ fn stage_and_rename(
 
     let io_err = |path: &std::path::Path, e: std::io::Error| MutError::RewriteIo {
         name: path.display().to_string(),
-        message: e.to_string(),
+        source: e,
     };
 
     {

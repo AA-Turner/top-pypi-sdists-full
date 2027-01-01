@@ -1,0 +1,91 @@
+"""Feature flags: big work merges dark and stays off until someone switches it on by name (ADR 0115).
+
+A flag hides behaviour, not data: a state schema change follows the rule that schemas are only ever fixed forward.
+Register a flag here when the work starts, and delete it with its checks when the work ships.
+
+The declarations of `heinzel.kernel.ai._features`, which stays the published path: the functions keep it as their
+`__module__` and read `FEATURES` and `RETIRED_FEATURES` there at call time when it is loaded, so setting one there (a
+test's `monkeypatch`) still applies.
+"""
+
+import sys
+from collections.abc import Set as AbstractSet
+from typing import Protocol, cast
+
+_PUBLISHED_MODULE = "heinzel.kernel.ai._features"
+
+FEATURES: dict[str, str] = {
+    "push_notices": "Notices also pushed to the iPhone, iPad and Mac apps, end-to-end encrypted through the Heinzel "
+    "push relay (ADR 0176); a project's hz.toml can't switch it.",
+    "live_activities": "Live Activities on the iPhone and iPad for the next meeting and a Heinzel at work (ADR 0182); "
+    "nothing starts one yet.",
+    "attention_countdown": "A meeting countdown the Mac and iPhone apps read and answer; it replaces the 5-minute "
+    "calendar notices; a project's hz.toml can't switch it.",
+    "working_location_edit": "Doctor also checks that your calendar connector may write, which setting a day's "
+    "working location needs. Off, the edit is still offered whenever the connector can write; a read-only calendar is "
+    "then no finding.",
+    "share_to_heinzel": "Send to Heinzel: the share extension writes a shared link or text into a Heinzel's inbox, "
+    "signed by the device's action key (ADR 0183); a project's hz.toml can't switch it.",
+}
+"""Every flag and what it switches on; everything is off unless named in the setting `features`."""
+
+
+RETIRED_FEATURES = frozenset(
+    {
+        "persistent_web",
+        "sidebar_browser",
+        "durable_agents",
+        "one_chat",
+        "connected_frontdoor",
+        "connected_channels",
+        "captured_writes",
+        "managed_mcp",
+        "native_audio",
+    }
+)
+"""Flags that shipped or were removed (one_chat: the one kind of chat, ADR 0157; connected_channels: deleted, notices
+and questions go to the owner's own chat, ADR 0160; captured_writes: deleted, ADR 0121 was not built;
+managed_mcp: shipped, Start is always on, ADR 0175; native_audio: shipped, ADR 0166); a setting still naming one is
+ignored, not reported."""
+
+
+class _Flagged(Protocol):
+    """What the flags read of settings (`heinzel.kernel.Settings`)."""
+
+    @property
+    def features(self) -> AbstractSet[str]: ...
+
+
+def _published[T](name: str, default: T) -> T:
+    """`name` on the published path when that module is loaded, else `default`: read on every call."""
+    published = sys.modules.get(_PUBLISHED_MODULE)
+    return default if published is None else cast("T", vars(published).get(name, default))
+
+
+def feature_catalog() -> dict[str, str]:
+    """Return the registered preview flags and their user-facing descriptions."""
+    return _published("FEATURES", FEATURES).copy()
+
+
+def feature_enabled(settings: _Flagged, name: str) -> bool:
+    """Whether the flag `name` is on.
+
+    Raises:
+        KeyError: If `name` is not registered, so a typo in code can't silently leave work dark forever.
+    """
+    if name not in _published("FEATURES", FEATURES):
+        raise KeyError(name)
+    return name in settings.features
+
+
+def unknown_features(settings: _Flagged) -> list[str]:
+    """Names in the setting that no flag has, to report; they switch nothing on."""
+    # Shipped work no longer has a gate; older selected profiles may still name these retired flags.
+    known = _published("FEATURES", FEATURES).keys()
+    return sorted(set(settings.features) - known - _published("RETIRED_FEATURES", RETIRED_FEATURES))
+
+
+for _function in (feature_catalog, feature_enabled, unknown_features):
+    _function.__module__ = _PUBLISHED_MODULE
+
+__all__ = ["FEATURES", "RETIRED_FEATURES", "feature_catalog", "feature_enabled", "unknown_features"]

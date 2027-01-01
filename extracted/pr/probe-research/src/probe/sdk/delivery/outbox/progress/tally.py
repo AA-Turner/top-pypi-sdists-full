@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from probe.sdk.answer_records.patch_outcomes import is_script_offer
+
 #: Dead-letter folders: `probe outbox retry` keeps a letter's name, so one retried and refused
 #: again may be the same name with another error (and finality): re-read when its mtime moved.
 _LETTER_FOLDERS = frozenset({"failed", "multipart/failed"})
@@ -83,6 +85,8 @@ class _OpFacts:
     is_resent_when_run_lands: bool = False
     is_after_finish: bool = False
     is_sent_after_close: bool = False
+    #: A joining script's words for its run (`patch_outcomes.is_script_offer`): set aside, the run has its own.
+    is_script_offer: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,7 +139,7 @@ class QueueTally:
                             if writes is not None and facts.is_resent_when_run_lands:
                                 writes.append(UnsentWrite("failed", facts, str(base)))
                             continue
-                    if _is_superseded(facts, min_epochs):
+                    if _is_superseded(facts, min_epochs) or (field_name == "discarded" and facts.is_script_offer):
                         continue
                     if facts.is_after_finish:
                         if field_name in ("pending", "held"):
@@ -249,7 +253,7 @@ class QueueTally:
             _write_epoch_of(op), is_final_letter(op, error), is_stale_epoch_letter(error), bool(op.get(KEY_EXPIRED_KEY)),
             name, anchor, bool(upload) and _is_checkpoint_upload(upload), _get_petname_service(op, ref, anchor),
             _is_resent_when_run_lands(op), is_after_finish(op),
-            is_sent_after_close(op),
+            is_sent_after_close(op), is_script_offer(op),
         )
 
     def _count_waiting(self, queue: Any, counts: dict, writes: list[UnsentWrite] | None = None) -> int:

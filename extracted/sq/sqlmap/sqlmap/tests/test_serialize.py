@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Exhaustive lock on the safe (JSON-based, no code execution) serializer that backs the
@@ -61,7 +61,7 @@ def _import_all_modules():
             if any(skip in dirpath for skip in ("thirdparty", "extra", "tests", "__pycache__")):
                 continue
             for filename in filenames:
-                if filename.endswith(".py") and filename not in ("__init__.py", "gui.py"):
+                if filename.endswith(".py") and filename != "__init__.py":
                     dotted = os.path.join(dirpath, filename[:-3]).replace(root + os.sep, "").replace(os.sep, ".")
                     try:
                         __import__(dotted)

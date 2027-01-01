@@ -76,13 +76,13 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from collections.abc import Awaitable, Callable, Sequence
-from contextlib import AbstractAsyncContextManager, nullcontext
+from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal, Any
+from typing import Any
 
-from abxbus import EventBus, EventBusMiddleware, EventConcurrencyMode, EventHandlerCompletionMode, EventHandlerConcurrencyMode
+from abxbus import BaseEvent, EventBus, EventBusMiddleware, EventConcurrencyMode, EventHandlerCompletionMode, EventHandlerConcurrencyMode
 from abxpkg.binary_service import BinaryRequestEvent, BinaryService
 
 from .config import GlobalConfig, RuntimeConfig, ensure_default_persona_dir
@@ -107,7 +107,6 @@ from .services import (
     SnapshotService,
     TagService,
 )
-from .services.base import run_event_now
 from .services.binary_service import run_install_event
 
 
@@ -174,19 +173,18 @@ async def publish_config_events(
     user: dict,
     derived: dict | None = None,
     *,
-    parent: CrawlStartEvent | None = None,
+    parent: BaseEvent | None = None,
 ) -> list[MachineEvent]:
     events = [MachineEvent(config=user, config_type="user")]
     if derived:
         events.append(MachineEvent(config=derived, config_type="derived"))
     for event in events:
-        if parent is not None:
-            event.event_parent_id = parent.event_id
-        await bus.emit(event).now()
+        await (parent or bus).emit(event).now()
+        await event.event_results_list()
     return events
 
 
-async def run_crawl(
+async def prepare_crawl(
     bus: EventBus,
     *,
     snapshot: Snapshot,
@@ -197,20 +195,15 @@ async def run_crawl(
     snapshot_timeout: float,
     snapshot_count: int,
     crawl_service: Callable[..., CrawlService] = CrawlService,
-    run_snapshots: Callable[[CrawlStartEvent], Awaitable[None]] | None = None,
-    abort_requested: Callable[[], Awaitable[bool]] | None = None,
-    services: Callable[[CrawlEvent], AbstractAsyncContextManager] | None = None,
-    prepare: Callable[[], Awaitable[None]] | None = None,
     auto_install: bool = True,
-) -> None:
-    """Run a batch on an existing bus. The caller supplies admission and shared setup policy."""
+) -> CrawlEvent:
+    """Attach the crawl services and return the event with the full phase budget."""
     plugins = get_install_plugins(catalog)
     install_timeout = compute_install_phase_timeout(plugins, config)
     setup_timeout = compute_phase_timeout(get_phase_hooks(catalog, "CrawlSetup"), config)
     batch_timeout = snapshot_timeout * max(1, snapshot_count)
     timeout = install_timeout + setup_timeout + batch_timeout + setup_timeout
-    if run_snapshots is not None:
-        timeout += CrawlCompletedEvent.model_fields["event_timeout"].default + 30.0
+    timeout += CrawlCompletedEvent.model_fields["event_timeout"].default + 30.0
     await publish_config_events(bus, config, derived)
     PluginBinaryEnvService(bus, catalog=catalog)
     binaries = PluginBinariesService(
@@ -220,7 +213,6 @@ async def run_crawl(
         install_plugins=plugins,
         output_dir=output_dir,
         snapshot=snapshot,
-        abort_requested=abort_requested,
         continue_on_binary_error=True,
     )
     crawl_service(
@@ -229,11 +221,9 @@ async def run_crawl(
         snapshot=snapshot,
         output_dir=output_dir,
         catalog=catalog,
-        abort_requested=abort_requested,
         binaries=binaries,
         install_timeout=install_timeout,
         setup_timeout=setup_timeout,
-        prepare=prepare,
     )
     CrawlLifecycleService(
         bus,
@@ -243,18 +233,14 @@ async def run_crawl(
         crawl_setup_phase_timeout=install_timeout + setup_timeout,
         snapshot_phase_timeout=batch_timeout,
         crawl_cleanup_phase_timeout=setup_timeout,
-        abort_requested=abort_requested,
-        run_snapshots=run_snapshots,
     )
-    event = CrawlEvent(
+    return CrawlEvent(
         url=snapshot.url,
         snapshot_id=snapshot.id,
         output_dir=str(output_dir),
         event_timeout=timeout,
         event_handler_slow_timeout=slow_warning_timeout(timeout),
     )
-    async with services(event) if services else nullcontext():
-        await run_event_now(bus.emit(event))
 
 
 async def install_plugins(
@@ -325,7 +311,7 @@ async def parse_input(
 ) -> list[Snapshot]:
     """Parse imported text through opted-in snapshot hooks and return URL facts.
 
-    The source is durably written to ``staticfile/stdin.txt``. Parser hooks run
+    The source is saved at the declared ``stdin`` output path. Parser hooks run
     against that real file URL using an in-memory Snapshot context; no database,
     pseudo URL, crawl lifecycle, or persistent ingestion state is involved.
     Returned facts retain hook metadata and are normalized to depth zero so a
@@ -333,7 +319,14 @@ async def parse_input(
     """
 
     output_dir = output_dir.expanduser().resolve()
-    input_path = output_dir / "staticfile" / "stdin.txt"
+    # Callers can also construct a parser-only catalog without discovery.
+    # Resolve the installed declaration in that case, keeping hooks selected.
+    stdin_path = catalog.stdin_path or PluginCatalog.discover(runtime=runtime).stdin_path
+    if stdin_path is None:
+        raise ValueError("No plugin declares a stdin output")
+    if stdin_path.is_absolute() or ".." in stdin_path.parts:
+        raise ValueError(f"Invalid relative stdin output path: {stdin_path}")
+    input_path = output_dir / stdin_path
     input_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_input_path = input_path.with_name(f".{input_path.name}.{os.getpid()}.tmp")
     temporary_input_path.write_text(source_text, encoding="utf-8")
@@ -398,7 +391,8 @@ async def parse_input(
                 event_handler_slow_timeout=slow_warning_timeout(snapshot_timeout),
             ),
         )
-        await run_event_now(snapshot_event, snapshot_timeout)
+        await snapshot_event.now()
+        await snapshot_event.event_results_list()
         await bus.wait_until_idle()
         discoveries = await bus.filter(
             SnapshotDiscoveredEvent,
@@ -409,7 +403,7 @@ async def parse_input(
         return [event.snapshot.model_copy(update={"depth": 0}) for event in reversed(discoveries)]
     finally:
         if owns_bus:
-            await bus.wait_until_idle()
+            await bus.destroy()
 
 
 def get_plugin_timeout(plugin: Plugin, config: dict[str, Any] | None = None) -> int:
@@ -513,8 +507,7 @@ async def download(
     bus: EventBus | None = None,
     emit_jsonl: bool | None = None,
     interactive_tty: bool | None = None,
-    interrupted_hook_prompt: Callable[[str], Awaitable[Literal["abort", "retry", "skip"]]] | None = None,
-    on_process_service_created: Callable[[ProcessService], None] | None = None,
+    process_service: ProcessService | None = None,
     snapshot: Snapshot | None = None,
 ):
     """Download a URL using plugins, coordinated through a abxbus EventBus.
@@ -577,6 +570,10 @@ async def download(
         + crawl_cleanup_phase_timeout
     )
 
+    if process_service is not None:
+        if bus is not None and bus is not process_service.bus:
+            raise ValueError("The process service must own the download bus")
+        bus = process_service.bus
     owns_bus = bus is None
     if bus is None:
         bus = create_bus(total_timeout=total_timeout)
@@ -587,20 +584,11 @@ async def download(
     write_jsonl(index_path, snapshot, also_print=emit_jsonl)
 
     BinaryService(bus, auto_install=False)
-    process_service = ProcessService(
-        bus,
-        emit_jsonl=emit_jsonl,
-        interactive_tty=interactive_tty,
-        interrupted_hook_prompt=interrupted_hook_prompt,
-    )
-    if on_process_service_created is not None:
-        # Terminal owners need the exact service instance that owns hook PIDs
-        # for a confirmed-abort force exit. Publishing it here avoids walking
-        # unrelated processes or trying to inspect a busy event bus in SIGINT.
-        on_process_service_created(process_service)
+    if process_service is None:
+        process_service = ProcessService(bus, emit_jsonl=emit_jsonl, interactive_tty=interactive_tty)
     ArchiveResultService(bus, emit_jsonl=emit_jsonl, catalog=catalog)
     TagService(bus)
-    SnapshotService(
+    snapshots = SnapshotService(
         bus,
         url=url,
         snapshot=snapshot,
@@ -611,8 +599,9 @@ async def download(
         snapshot_cleanup_phase_timeout=snapshot_cleanup_phase_timeout,
         emit_jsonl=emit_jsonl,
     )
+    bus.on(CrawlStartEvent, snapshots.on_CrawlStartEvent)
     try:
-        await run_crawl(
+        event = await prepare_crawl(
             bus,
             snapshot=snapshot,
             output_dir=output_dir,
@@ -623,6 +612,12 @@ async def download(
             snapshot_count=1,
             auto_install=auto_install,
         )
+        await bus.emit(event).now()
+        await event.event_results_list()
     finally:
         if owns_bus:
-            await bus.wait_until_idle()
+            try:
+                await process_service.stop()
+                await bus.wait_until_idle()
+            finally:
+                await bus.destroy()

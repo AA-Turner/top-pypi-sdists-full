@@ -1,0 +1,189 @@
+# -- Build System ---
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# -- Project Metadata ---
+[project]
+name = "PHX"
+version = "2.1.117"
+description = "Input / Output Passive House building energy model data."
+readme = "README.md"
+license = {text = "GPL-3.0-or-later"}
+requires-python = ">=3.10"
+authors = [{name = "PH-Tools", email = "phtools@bldgtyp.com"}]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+
+dependencies = [
+    "honeybee-core>=1.64.9",
+    "honeybee-energy>=1.116.103",
+    # -- 2.0.24: a Face stores its opaque shading factor.
+    "honeybee-ph>=2.0.24,<3",
+    "pydantic>=2.0",
+    "PH-units>=1.5.26",
+]
+
+[project.optional-dependencies]
+phpp = ["xlwings", "openpyxl"]
+wufi = ["lxml"]
+all = ["xlwings", "openpyxl", "lxml"]
+dev = [
+    "black==26.5.1",
+    "coverage",
+    "isort==8.0.1",
+    "pytest",
+    "pytest-cov",
+    "xlwings",
+    "openpyxl",
+    "lxml",
+]
+
+[project.urls]
+Homepage = "https://github.com/PH-Tools/PHX"
+
+# -- Setuptools Configuration ---
+[tool.setuptools.packages.find]
+include = ["PHX*"]
+exclude = ["tests*"]
+
+[tool.setuptools.package-data]
+"PHX" = ["**/*.json", "**/*.sh"]
+
+# -- Version Bumping ---
+[tool.bumpversion]
+current_version = "2.1.117"
+commit = true
+tag = true
+tag_name = "v{new_version}"
+message = "bump: version {current_version} → {new_version} [skip ci]"
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+search = "version = \"{current_version}\""
+replace = "version = \"{new_version}\""
+
+[[tool.bumpversion.files]]
+filename = "uv.lock"
+search = '''
+name = "phx"
+version = "{current_version}"
+source = {{ editable = "." }}
+'''
+replace = '''
+name = "phx"
+version = "{new_version}"
+source = {{ editable = "." }}
+'''
+
+# -- Testing ---
+[tool.pytest.ini_options]
+# -- 'live_excel' tests drive a real Excel application: manual-invocation only.
+# -- They are deselected by default so CI and casual 'pytest' runs never touch Excel.
+addopts = '-m "not live_excel"'
+markers = [
+    "live_excel: requires a live Microsoft Excel application (manual runs only: pytest -m live_excel)",
+]
+filterwarnings = [
+    "ignore",                                                   #error
+    "ignore::UserWarning",
+    'ignore:function ham\(\) is deprecated:DeprecationWarning',
+]
+
+# -- Coverage ---
+[tool.coverage.run]
+# --- For testing...
+command_line = "-m pytest tests/"
+source = ["PHX"]
+# ---
+branch = true
+cover_pylib = false
+omit = ["*/__init__.py", "*.venv/*", "*.venv_mbair/*"]
+
+[tool.coverage.report]
+show_missing = true
+# -- A backstop, not a target: CI fails if a large part of the package loses its tests. It leaves room below what the
+# -- public tests reach. Do not add a test only to raise the total.
+fail_under = 85
+
+[tool.coverage.html]
+directory = "_coverage_html"
+
+# -- Code Formatting ---
+[tool.black]
+line-length = 120
+# Pin the grammar target to `requires-python`. Without this Black infers a newer
+# target from each release (26.3.1 -> py314, 26.5.1 -> py315), which both trips the
+# AST safety check on a 3.10 interpreter and lets formatting drift between versions.
+target-version = ["py310"]
+# Exclude Python 2.7 compatibility file
+extend-exclude = "PHX/run.py"
+
+[tool.isort]
+profile = "black"
+line_length = 120
+multi_line_output = 3
+include_trailing_comma = true
+force_grid_wrap = 0
+use_parentheses = true
+ensure_newline_before_comments = true
+skip_gitignore = true
+# Exclude Python 2.7 compatibility file
+extend_skip = ["PHX/run.py"]
+
+# -- Linting ---
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+# Exclude Python 2.7 compatibility files from all ruff checks
+exclude = ["PHX/run.py", "PHX/_phpp_messages.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "A", "C4", "T20", "SIM"]
+extend-ignore = [
+    "F403",   # Unable to detect undefined names (from ... import *)
+    "F405",   # Name may be undefined, or defined from star imports
+    "N802",   # Function name should be lowercase
+    "N803",   # Argument name should be lowercase
+    "N806",   # Variable in function should be lowercase
+    "N815",   # Variable in class scope should not be mixedCase
+    "N816",   # Variable in global scope should not be mixedCase
+    "N999",   # Invalid module name (many test files use PascalCase)
+    "N801",   # Class name should use CapWords (intentional for some XML/typing classes)
+    "E501",   # Line too long (handled by black)
+    "E711",   # Comparison to None (acceptable in tests)
+    "E712",   # Comparison to True/False (acceptable in tests)
+    "E722",   # Bare except (sometimes necessary)
+    "T201",   # print statements (used for debugging/logging)
+    "B017",   # pytest.raises(Exception) is intentional in tests
+    "B904",   # raise without from (not always needed)
+    "UP007",  # Use X | Y (keeping Union for clarity/compatibility)
+    "UP035",  # typing.Dict deprecated (keeping for compatibility)
+    "UP045",  # Use X | None (keeping Optional for clarity)
+    "SIM102", # Collapsible if (sometimes clearer separate)
+    "SIM105", # Use contextlib.suppress (not always clearer)
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Allow PascalCase functions in XML schema files (they match XML/C# structure)
+"**/xml_schemas.py" = ["N802", "B018", "SIM108", "A001"]
+# Allow PascalCase in XML writable classes
+"**/xml_writables.py" = ["N802", "N815"]
+# Test files can have more relaxed rules
+"tests/**/*.py" = ["F403", "F405", "F841"]
+# Python 2.7 compatibility file - ignore all modernization checks
+"**/run.py" = ["F401", "SIM105", "SIM210", "UP009", "UP010", "UP032"]
+# Exception naming in PHPP is intentional
+"**/io_exceptions.py" = ["N818"]
+"**/xl_app.py" = ["N818", "SIM105"]
+# Type variable shadowing in WUFI parser (from XML data)
+"**/wufi_file_types.py" = ["A001"]
+# Pydantic v1 validators use 'cls' not 'self' (N805), and other intentional patterns
+"**/wufi_file_schema.py" = ["B018", "N805"]
+# Module imports after logging setup
+"**/create_variant.py" = ["E402"]

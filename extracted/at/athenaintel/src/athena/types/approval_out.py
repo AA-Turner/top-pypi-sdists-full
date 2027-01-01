@@ -57,6 +57,11 @@ class ApprovalOut(UniversalBaseModel):
     """
 
     requester_ref: str
+    requires_passkey: bool = pydantic.Field()
+    """
+    Whether approving always needs the approver's passkey (Face ID on a phone), on every surface and whatever the deployment's own setting for passkey checks. True for an automation's step that said `requires_passkey` and for an agent's queued send. Each decision's `passkey_confirmed` says whether it was given
+    """
+
     run_id: typing.Optional[str] = None
     scope_id: typing.Optional[str] = None
     self_refs: typing.List[str]

@@ -1,12 +1,40 @@
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field, fields
-from typing import Any
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, NamedTuple
 
 from xsdata.codegen.exceptions import CodegenError
 from xsdata.formats.dataclass.models.elements import XmlType
 from xsdata.models.enums import DataType, FormType, Namespace, NamespaceType
 from xsdata.utils import text
 from xsdata.utils.constants import return_true
+from xsdata.utils.ids import unique_id
+
+FACETS = (
+    "min_exclusive",
+    "min_inclusive",
+    "min_length",
+    "max_exclusive",
+    "max_inclusive",
+    "max_length",
+    "total_digits",
+    "fraction_digits",
+    "length",
+    "white_space",
+    "explicit_timezone",
+)
+
+
+class TypeRef(NamedTuple):
+    """A reference to a type by name.
+
+    Attributes:
+        name: The prefixed name of the type
+        facets: The facets of the type, if it's an anonymous member of a union
+    """
+
+    name: str
+    facets: Mapping[str, Any] = MappingProxyType({})
 
 
 @dataclass
@@ -16,6 +44,7 @@ class ElementBase:
     Attributes:
         index: The element position in the schema
         ns_map: The element namespace prefix-URI map
+        uid: A number that identifies this element across all schemas
     """
 
     index: int = field(
@@ -23,9 +52,16 @@ class ElementBase:
         init=False,
         metadata={"type": "Ignore"},
     )
-    ns_map: dict[str, str] = field(
+    ns_map: dict[str | None, str] = field(
         default_factory=dict,
         init=False,
+        metadata={"type": "Ignore"},
+    )
+    uid: int = field(
+        default_factory=unique_id,
+        init=False,
+        repr=False,
+        compare=False,
         metadata={"type": "Ignore"},
     )
 
@@ -57,11 +93,6 @@ class ElementBase:
     def bases(self) -> Iterator[str]:
         """Return an iterator of all the base types."""
         yield from ()
-
-    @property
-    def has_children(self) -> bool:
-        """Return whether this element has any children."""
-        return next(self.children(), None) is not None
 
     @property
     def has_form(self) -> bool:
@@ -111,11 +142,6 @@ class ElementBase:
         return getattr(self, "ref", None) is not None
 
     @property
-    def is_wildcard(self) -> bool:
-        """Return whether this element is a wildcard element/attribute."""
-        return False
-
-    @property
     def prefix(self) -> str | None:
         """Return the namespace prefix for this element's type."""
         ref = getattr(self, "ref", None)
@@ -138,7 +164,7 @@ class ElementBase:
         )
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         yield from ()
 
@@ -162,8 +188,7 @@ class ElementBase:
 
     def children(self, condition: Callable = return_true) -> Iterator["ElementBase"]:
         """Yield the children recursively that match the given condition."""
-        for f in fields(self):
-            value = getattr(self, f.name)
+        for value in vars(self).values():
             if isinstance(value, list) and value and isinstance(value[0], ElementBase):
                 yield from (val for val in value if condition(val))
             elif isinstance(value, ElementBase) and condition(value):

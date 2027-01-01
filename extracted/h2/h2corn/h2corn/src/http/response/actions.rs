@@ -1,0 +1,474 @@
+use std::fs::File;
+
+use smallvec::SmallVec;
+
+use crate::bridge::PayloadBytes;
+use crate::config::ResponseHeaderConfig;
+use crate::http::header::{
+    ResponseConnectionDirective, ResponseHeaderScan, apply_default_response_headers_with_scan,
+    inspect_response_headers, prepare_fixed_length_response_headers_with_scan,
+    prepare_response_headers_without_content_length, prepare_streaming_response_headers_with_scan,
+};
+use crate::http::response::ResponseBytePermit;
+use crate::http::types::{
+    EarlyHintLinks, FinalResponseStatus, HttpStatusCode, ResponseHeaders, ResponseTrailers,
+};
+
+/// Response body bytes plus their optional H2 connection credit. HTTP/1 and
+/// internal response construction use the same type with no credit.
+#[derive(Debug)]
+pub(crate) struct ResponseBody {
+    data: PayloadBytes,
+    credit: Option<ResponseBytePermit>,
+}
+
+impl ResponseBody {
+    pub(crate) const fn new(data: PayloadBytes) -> Self {
+        Self { data, credit: None }
+    }
+
+    pub(crate) const fn with_credit(
+        data: PayloadBytes,
+        credit: Option<ResponseBytePermit>,
+    ) -> Self {
+        Self { data, credit }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    pub(crate) fn into_parts(self) -> (PayloadBytes, Option<ResponseBytePermit>) {
+        (self.data, self.credit)
+    }
+}
+
+impl AsRef<[u8]> for ResponseBody {
+    fn as_ref(&self) -> &[u8] {
+        self.data.as_ref()
+    }
+}
+
+impl From<PayloadBytes> for ResponseBody {
+    fn from(data: PayloadBytes) -> Self {
+        Self::new(data)
+    }
+}
+
+/// A byte range of an open file, ready to be written out.
+///
+/// `start` and `len` travel together because they are only meaningful as a
+/// pair: every read is positional from `start`, so the handle's own position is
+/// never consulted and never moved. That is what makes it safe to stream a
+/// descriptor an application still owns and may keep using —
+/// `http.response.zerocopysend` duplicates such a descriptor, and the duplicate
+/// shares its position with the original.
+///
+/// A pathsend file this server opened itself simply starts at zero.
+#[derive(Debug)]
+pub(crate) struct FileSegment {
+    pub(crate) file: File,
+    pub(crate) start: u64,
+    pub(crate) len: usize,
+    /// Admission credit, held until the segment is written or dropped.
+    ///
+    /// A queued segment costs a descriptor, not just memory, and the HTTP/2
+    /// writer's body queue is unbounded. Without this a flow-controlled client
+    /// could have an application queue segments until the process runs out of
+    /// descriptors, since the event channel's permits are released as soon as
+    /// the writer takes the command.
+    pub(crate) credit: Option<ResponseBytePermit>,
+}
+
+impl FileSegment {
+    pub(crate) const fn new(
+        file: File,
+        start: u64,
+        len: usize,
+        credit: Option<ResponseBytePermit>,
+    ) -> Self {
+        Self {
+            file,
+            start,
+            len,
+            credit,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum FinalResponseBody {
+    Empty,
+    Bytes(ResponseBody),
+    File(FileSegment),
+    /// No bytes on the wire. The representation length may be unknown.
+    Suppressed {
+        content_length: Option<usize>,
+    },
+}
+
+impl FinalResponseBody {
+    pub(crate) fn transmitted_len(&self) -> usize {
+        match self {
+            Self::Empty | Self::Suppressed { .. } => 0,
+            Self::Bytes(body) => body.len(),
+            Self::File(segment) => segment.len,
+        }
+    }
+
+    pub(crate) fn content_length(&self) -> Option<usize> {
+        match self {
+            Self::Suppressed { content_length } => *content_length,
+            Self::Empty | Self::Bytes(_) | Self::File(_) => Some(self.transmitted_len()),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ResponseStart {
+    status: FinalResponseStatus,
+    headers: ResponseHeaders,
+    scan: ResponseHeaderScan,
+    directive: ResponseConnectionDirective,
+}
+
+impl ResponseStart {
+    #[cfg(test)]
+    pub(crate) fn new(status: HttpStatusCode, headers: ResponseHeaders) -> Self {
+        Self::from_final(
+            FinalResponseStatus::new(status)
+                .expect("response actions cannot be constructed from informational statuses"),
+            headers,
+            ResponseConnectionDirective::default(),
+        )
+    }
+
+    pub(crate) fn from_final(
+        status: FinalResponseStatus,
+        headers: ResponseHeaders,
+        directive: ResponseConnectionDirective,
+    ) -> Self {
+        let scan = inspect_response_headers(&headers);
+        Self {
+            status,
+            headers,
+            scan,
+            directive,
+        }
+    }
+
+    pub(crate) const fn status(&self) -> HttpStatusCode {
+        self.status.get()
+    }
+
+    pub(crate) const fn directive(&self) -> ResponseConnectionDirective {
+        self.directive
+    }
+
+    pub(crate) const fn declared_content_length(&self) -> Option<usize> {
+        self.scan.content_length()
+    }
+
+    pub(crate) fn apply_default_headers(&mut self, defaults: &ResponseHeaderConfig) {
+        if self.status().forbids_content_length() {
+            prepare_response_headers_without_content_length(
+                &mut self.headers,
+                &mut self.scan,
+                defaults,
+            );
+        } else {
+            apply_default_response_headers_with_scan(&mut self.headers, &mut self.scan, defaults);
+        }
+    }
+
+    pub(crate) fn prepare_final(&mut self, config: &ResponseHeaderConfig, len: Option<usize>) {
+        if let Some(len) = len
+            && !self.status().forbids_content_length()
+        {
+            prepare_fixed_length_response_headers_with_scan(
+                &mut self.headers,
+                &mut self.scan,
+                config,
+                len,
+            );
+        } else {
+            prepare_response_headers_without_content_length(
+                &mut self.headers,
+                &mut self.scan,
+                config,
+            );
+        }
+    }
+
+    /// Settle the framing of an HTTP/1 streaming response.
+    ///
+    /// `expects_trailers` carries an HTTP/1.1-only rule: RFC 9110 6.5.1 allows
+    /// a trailer section only under a framing that supports one, and in
+    /// HTTP/1.1 that is chunked. Honouring a declared length here would frame
+    /// the body by length and leave the chunked terminator to be read as the
+    /// start-line of the next response on a keep-alive connection.
+    pub(crate) fn prepare_streaming(
+        &mut self,
+        config: &ResponseHeaderConfig,
+        expects_trailers: bool,
+    ) -> Option<usize> {
+        if self.status().forbids_content_length() || expects_trailers {
+            prepare_response_headers_without_content_length(
+                &mut self.headers,
+                &mut self.scan,
+                config,
+            );
+            None
+        } else {
+            prepare_streaming_response_headers_with_scan(&mut self.headers, &mut self.scan, config)
+        }
+    }
+
+    pub(crate) fn strip_http2_only_fields(&mut self) {
+        if self.directive == ResponseConnectionDirective::Upgrade {
+            self.directive = ResponseConnectionDirective::None;
+            self.headers
+                .retain(|(name, _)| name.as_bytes() != b"upgrade");
+        }
+    }
+
+    pub(crate) fn into_status_headers(self) -> (HttpStatusCode, ResponseHeaders) {
+        (self.status(), self.headers)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ResponseAction {
+    Final {
+        start: ResponseStart,
+        body: FinalResponseBody,
+    },
+    Start {
+        start: ResponseStart,
+        /// The response will end with a trailer section, which HTTP/1.1 can
+        /// only frame as chunked.
+        expects_trailers: bool,
+        /// A whole pathsend file is measured before the headers are committed,
+        /// even when the response stays open for trailers.
+        measured_length: Option<usize>,
+    },
+    Body(ResponseBody),
+    File(FileSegment),
+    Finish,
+    FinishWithTrailers(ResponseTrailers),
+    /// An interim 103 block. Deliberately carries no status and no
+    /// `end_stream`: it cannot terminate a stream or become a final response.
+    EarlyHint(EarlyHintLinks),
+    InternalError,
+    AbortIncomplete,
+}
+
+pub(crate) type ResponseActions = SmallVec<[ResponseAction; 2]>;
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+
+    use super::{ResponseAction, ResponseBody, ResponseStart};
+    use crate::bridge::PayloadBytes;
+    use crate::config::ResponseHeaderConfig;
+    use crate::http;
+    use crate::http::response::ResponseByteBudget;
+
+    #[test]
+    fn response_start_canonicalizes_duplicate_content_length_once() {
+        let mut start = ResponseStart::new(http::types::status_code::OK, vec![
+            (
+                Bytes::from_static(b"content-length").into(),
+                Bytes::from_static(b"1").into(),
+            ),
+            (
+                Bytes::from_static(b"content-length").into(),
+                Bytes::from_static(b"1").into(),
+            ),
+        ]);
+
+        start.prepare_final(&ResponseHeaderConfig::default(), Some(7));
+        let (_, headers) = start.into_status_headers();
+
+        assert_eq!(
+            http::header::inspect_response_headers(&headers).content_length(),
+            Some(7)
+        );
+        assert_eq!(
+            headers
+                .iter()
+                .filter(|(name, _)| name.as_bytes() == b"content-length")
+                .count(),
+            1,
+        );
+    }
+
+    #[tokio::test]
+    async fn discarding_an_unapplied_response_action_releases_body_credit() {
+        let budget = ResponseByteBudget::new(64);
+        let credit = budget
+            .acquire(64)
+            .await
+            .expect("budget is open")
+            .expect("non-empty body consumes credit");
+        let action = ResponseAction::Body(ResponseBody::with_credit(
+            PayloadBytes::from(Bytes::from_static(b"body")),
+            Some(credit),
+        ));
+        let next = tokio::spawn({
+            let budget = budget.clone();
+            async move { budget.acquire(64).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !next.is_finished(),
+            "an unapplied action must retain its body credit"
+        );
+        drop(action);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), next)
+                .await
+                .expect("application failure releases a blocked producer")
+                .expect("producer task joins")
+                .expect("budget remains open")
+                .is_some(),
+            "application failure before transport lowering must not leak credit"
+        );
+    }
+
+    #[test]
+    fn response_start_adds_missing_content_length() {
+        let mut start = ResponseStart::new(http::types::status_code::OK, vec![(
+            Bytes::from_static(b"content-type").into(),
+            Bytes::from_static(b"text/plain").into(),
+        )]);
+
+        start.prepare_final(&ResponseHeaderConfig::default(), Some(5));
+        let (_, headers) = start.into_status_headers();
+
+        assert_eq!(
+            http::header::inspect_response_headers(&headers).content_length(),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn response_start_removes_content_length_when_the_status_forbids_it() {
+        let mut start = ResponseStart::new(http::types::status_code::NO_CONTENT, vec![(
+            Bytes::from_static(b"content-length").into(),
+            Bytes::from_static(b"7").into(),
+        )]);
+
+        start.prepare_final(&ResponseHeaderConfig::default(), Some(0));
+        let (_, headers) = start.into_status_headers();
+
+        assert!(
+            headers
+                .iter()
+                .all(|(name, _)| name.kind() != http::types::ResponseHeaderKind::ContentLength)
+        );
+    }
+
+    #[test]
+    fn response_header_preparation_keeps_headers_and_scan_in_lockstep() {
+        type ContentLengthCase = (&'static str, &'static [&'static [u8]], Option<usize>);
+
+        fn headers(values: &[&[u8]]) -> http::types::ResponseHeaders {
+            values
+                .iter()
+                .map(|value| {
+                    (
+                        Bytes::from_static(b"content-length").into(),
+                        Bytes::copy_from_slice(value).into(),
+                    )
+                })
+                .collect()
+        }
+
+        let cases: [ContentLengthCase; 4] = [
+            ("missing", &[], None),
+            ("valid", &[b"5"], Some(5)),
+            ("invalid", &[b"bad"], None),
+            ("conflicting", &[b"5", b"6"], None),
+        ];
+        for (name, values, declared) in cases {
+            let mut known = ResponseStart::new(http::types::status_code::OK, headers(values));
+            known.prepare_final(&ResponseHeaderConfig::default(), Some(7));
+            assert_eq!(known.declared_content_length(), Some(7), "{name}");
+            let (_, known_headers) = known.into_status_headers();
+            assert_eq!(
+                http::header::inspect_response_headers(&known_headers).content_length(),
+                Some(7),
+                "{name}",
+            );
+
+            let mut streaming = ResponseStart::new(http::types::status_code::OK, headers(values));
+            assert_eq!(
+                streaming.prepare_streaming(&ResponseHeaderConfig::default(), false),
+                declared,
+                "{name}",
+            );
+            assert_eq!(streaming.declared_content_length(), declared, "{name}");
+            let (_, streaming_headers) = streaming.into_status_headers();
+            assert_eq!(
+                http::header::inspect_response_headers(&streaming_headers).content_length(),
+                declared,
+                "{name}",
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::disabled(false)]
+    #[case::enabled(true)]
+    fn no_content_clears_content_length_but_not_modified_preserves_representation_metadata(
+        #[case] streaming: bool,
+    ) {
+        let headers = vec![(
+            Bytes::from_static(b"content-length").into(),
+            Bytes::from_static(b"7").into(),
+        )];
+        let mut no_content = ResponseStart::new(http::types::status_code::NO_CONTENT, headers);
+        if streaming {
+            assert_eq!(
+                no_content.prepare_streaming(&ResponseHeaderConfig::default(), false),
+                None
+            );
+        } else {
+            no_content.prepare_final(&ResponseHeaderConfig::default(), Some(7));
+        }
+        assert_eq!(no_content.declared_content_length(), None);
+        let (_, headers) = no_content.into_status_headers();
+        assert!(
+            headers
+                .iter()
+                .all(|(name, _)| { name.kind() != http::types::ResponseHeaderKind::ContentLength })
+        );
+
+        let headers = vec![(
+            Bytes::from_static(b"content-length").into(),
+            Bytes::from_static(b"7").into(),
+        )];
+        let mut not_modified = ResponseStart::new(http::types::status_code::NOT_MODIFIED, headers);
+        if streaming {
+            assert_eq!(
+                not_modified.prepare_streaming(&ResponseHeaderConfig::default(), false),
+                Some(7)
+            );
+        } else {
+            not_modified.prepare_final(&ResponseHeaderConfig::default(), Some(7));
+        }
+        assert_eq!(not_modified.declared_content_length(), Some(7));
+    }
+
+    #[test]
+    fn informational_status_cannot_construct_a_response_action_start() {
+        let informational = http::types::HttpStatusCode::new(103).expect("valid HTTP status");
+        assert!(http::types::FinalResponseStatus::new(informational).is_none());
+    }
+}

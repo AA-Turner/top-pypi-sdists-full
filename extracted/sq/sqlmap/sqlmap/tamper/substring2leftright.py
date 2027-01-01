@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -21,19 +21,21 @@ def tamper(payload, **kwargs):
     Tested against:
         * PostgreSQL 9.6.12
 
-    Note:
+    Notes:
         * Useful to bypass weak web application firewalls that filter SUBSTRING (but not LEFT and RIGHT)
 
     >>> tamper('SUBSTRING((SELECT usename FROM pg_user)::text FROM 1 FOR 1)')
     'LEFT((SELECT usename FROM pg_user)::text,1)'
     >>> tamper('SUBSTRING((SELECT usename FROM pg_user)::text FROM 3 FOR 1)')
     'LEFT(RIGHT((SELECT usename FROM pg_user)::text,-2),1)'
+    >>> tamper('SUBSTRING((SELECT usename FROM pg_user)::text FROM 12 FOR 1)')
+    'LEFT(RIGHT((SELECT usename FROM pg_user)::text,-11),1)'
     """
 
     retVal = payload
 
     if payload:
-        match = re.search(r"SUBSTRING\((.+?)\s+FROM[^)]+(\d+)[^)]+FOR[^)]+1\)", payload)
+        match = re.search(r"SUBSTRING\((.+?)\s+FROM[^)\d]+(\d+)[^)]+FOR[^)]+1\)", payload)
 
         if match:
             pos = int(match.group(2))

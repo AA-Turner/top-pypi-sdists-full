@@ -1,0 +1,185 @@
+# PYTHON_ARGCOMPLETE_OK
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Implementation of the ``varcode effects`` CLI subcommand."""
+
+import csv
+from operator import attrgetter
+from pathlib import Path
+import sys
+
+import argcomplete
+
+from .annotation_args import add_annotation_args, annotation_kwargs_from_args
+from .variant_args import (
+    add_variant_args,
+    configure_cli_logging,
+    exit_on_user_error,
+    make_variants_parser,
+    variant_collection_from_args,
+    write_cli_dataframe,
+)
+
+
+def add_effects_args(parser):
+    """Attach ``varcode effects`` options onto ``parser``."""
+    selection = parser.add_argument_group("Annotation and effect selection")
+    starts = parser.add_argument_group("Translation start report")
+    output = parser.add_argument_group("Output")
+    add_annotation_args(parser, annotation_group=selection, output_group=output)
+    selection.add_argument(
+        "--ranking-policy", choices=("canonical", "protein"), default="canonical",
+        help="Choose representatives by canonical severity or protein change with --one-per-variant.",
+    )
+    selection.add_argument(
+        "--one-per-variant",
+        default=False,
+        action="store_true",
+        help=(
+            "Only return highest priority effect overlapping a variant, "
+            "otherwise all overlapping transcripts are returned."
+        ),
+    )
+    selection.add_argument(
+        "--only-coding",
+        default=False,
+        action="store_true",
+        help="Filter silent and non-coding effects",
+    )
+    starts.add_argument(
+        "--translation-start-sites-csv", "--initiation-csv", metavar="PATH",
+        help="Write an additional CSV of competing translation start sites for each retained effect and "
+             "transcript path. Includes mapped start and stop bases, phase and unresolved comparisons.",
+    )
+    starts.add_argument(
+        "--titer", action="store_true",
+        help="Add TITER context scores to --translation-start-sites-csv using ORFDATA_TITER_WEIGHTS_DIR "
+             "or the local ORFdata cache. Requires varcode[titer].",
+    )
+    starts.add_argument(
+        "--titer-weights-dir", metavar="DIR", type=Path,
+        help="Look for verified TITER weights in DIR before the cache. Implies --titer.",
+    )
+    starts.add_argument(
+        "--titer-download", action="store_true",
+        help="Allow ORFdata to download missing pinned TITER weights. Implies --titer.",
+    )
+    output.add_argument(
+        "--output", "-o", "--output-csv", dest="output_csv", metavar="PATH",
+        help="CSV output: variant coordinates, gene/transcript IDs, effect type and description, plus SV fields",
+    )
+    return parser
+
+
+def attach_effects_parser(parser):
+    """Attach both shared variant options and ``effects`` options onto a subparser."""
+    add_variant_args(parser, include_germline=True, standalone=True)
+    return add_effects_args(parser)
+
+
+arg_parser = make_variants_parser(
+    prog="varcode effects",
+    description="Annotate variants with overlapping gene names and predicted coding effects",
+    epilog="Run varcode --help for other commands.",
+    add_version=True, standalone=True,
+    include_germline=True,
+)
+add_effects_args(arg_parser)
+
+
+def write_translation_start_sites_csv(stream, effects, titer_scorer):
+    """Keep the original site columns and append paired model scores on request."""
+    from ..translation_starts import TranslationStartSite, translation_start_sites
+
+    fields = tuple(f for f in TranslationStartSite._fields if f not in ("score_deltas", "model_conflicts"))
+    values = attrgetter(*fields)
+    scorers = (titer_scorer,) if titer_scorer is not None else ()
+    extra = (
+        "ref_noderer", "alt_noderer", "ref_titer_context", "alt_titer_context",
+        "titer_context_delta", "titer_unavailable_reason", "model_conflicts",
+    ) if scorers else ()
+    writer = csv.writer(stream)
+    writer.writerow(("effect_index", *fields, *extra))
+    for index, effect in enumerate(effects):
+        for site in translation_start_sites(effect, extra_scorers=scorers):
+            row = (index, *values(site))
+            if scorers:
+                noderer = site.score_delta("noderer2014")
+                titer = site.score_delta("titer_context")
+                row += (
+                    noderer.ref_value if noderer else None, noderer.alt_value if noderer else None,
+                    titer.ref_value if titer else None, titer.alt_value if titer else None,
+                    titer.delta if titer else None, titer.unavailable_reason if titer else None,
+                    "|".join(site.model_conflicts),
+                )
+            writer.writerow(row)
+
+
+def main(args_list=None):
+    """
+    Script which loads variants and annotates them with overlapping genes
+    and predicted coding effects.
+
+    Example usage:
+        varcode
+            --vcf mutect.vcf \
+            --vcf strelka.vcf \
+            --maf tcga_brca.maf \
+            --variant chr1 498584 C G \
+            --json-variants more_variants.json
+    """
+    if args_list is None:
+        argcomplete.autocomplete(arg_parser)
+        args_list = sys.argv[1:]
+
+    args = arg_parser.parse_args(args_list)
+    configure_cli_logging()
+
+    from ..effects import Failure
+    from ..errors import ReferenceMismatchError
+
+    with exit_on_user_error(arg_parser, errors=(ValueError, OSError, ImportError)):
+        titer_scorer = None
+        if args.titer or args.titer_weights_dir is not None or args.titer_download:
+            if not args.translation_start_sites_csv:
+                raise ValueError("TITER scoring requires --translation-start-sites-csv")
+            from orfdata.models import titer_site_scorer
+
+            directory = args.titer_weights_dir
+            if directory is not None and not directory.expanduser().is_dir():
+                raise ValueError(f"TITER weights directory not found: {directory}")
+            titer_scorer = titer_site_scorer(weights_dir=directory, download=args.titer_download)
+        variants = variant_collection_from_args(args)
+        kwargs = annotation_kwargs_from_args(args, variants)
+    from ..annotation import annotate_variants
+
+    try:
+        with exit_on_user_error(arg_parser, errors=(OSError,)):
+            annotation = annotate_variants(variants, **kwargs)
+    except ReferenceMismatchError as error:
+        arg_parser.exit(1, "%s: error: %s Use --skip-errors to retain failed annotations.\n" % (
+            arg_parser.prog, error))
+    effects = annotation.select(only_coding=args.only_coding, one_per_variant=args.one_per_variant,
+                                policy=args.ranking_policy)
+    if args.translation_start_sites_csv:
+        with exit_on_user_error(arg_parser), open(args.translation_start_sites_csv, "w", newline="") as stream:
+            write_translation_start_sites_csv(stream, effects, titer_scorer)
+
+    effects_dataframe = effects.to_dataframe(include_archive=None)
+    if args.skip_errors or any(isinstance(e, Failure) for e in effects):
+        effects_dataframe["annotation_error"] = [getattr(e, "error", None) for e in effects]
+    if args.output_csv:
+        with exit_on_user_error(arg_parser, errors=(OSError,)):
+            effects_dataframe.to_csv(args.output_csv, index=False)
+    else:
+        write_cli_dataframe(effects_dataframe, drop_display_columns=("effect_json",))

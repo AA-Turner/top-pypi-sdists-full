@@ -12,6 +12,7 @@ from typing import Any
 from ....foundation.durable.run_lock import is_run_held
 from ....foundation.os_backend import os_backend as oscompat
 from ....generated.held_outputs import NO_LIST, SHARED_FOLDER
+from ....generated.run_status import WriterObserver
 from ...keep_secrets import set_run_keep_reason
 from ...recording_rules import recording_rules as _ignore
 from ...settings.hosted import is_same_service
@@ -502,7 +503,7 @@ def writer_gone(entry_path: str) -> dict | None:
         body = {
             "session_id": str(writer["session_id"]),
             "write_epoch": int(writer["write_epoch"]),
-            "observed_by": "output_helper",
+            "observed_by": WriterObserver.OUTPUT_HELPER,
             "host": record.get("host"),
             "pid": record.get("pid"),
             "sole_writer": bool(writer.get("sole_writer")),

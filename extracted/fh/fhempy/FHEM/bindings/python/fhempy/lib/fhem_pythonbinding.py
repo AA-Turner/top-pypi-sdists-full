@@ -29,6 +29,7 @@ from . import (
 from .autodiscovery import first_start
 from .getting_started import first_start as start_checklist
 from .core import (
+    low_priority,
     loop_watchdog,
     memory,
     startup_gate,
@@ -1049,8 +1050,9 @@ class fhempy:
         try:
             # e.g. update_guard remembers which devices report values
             await update_hooks.before_update(package)
+            note = await asyncio.to_thread(low_priority.low_memory_note)
             await fhem.readingsSingleUpdate(
-                hash, "update_status", f"installing {package}", 1
+                hash, "update_status", f"installing {package}{note}", 1
             )
             logger.info("Start update: %s", package)
             try:
@@ -1059,11 +1061,11 @@ class fhempy:
                 logger.exception("Failed to install %s", package)
                 installed = False
             if not installed:
+                reason = "installation failed; see fhempy log"
+                if package in pkg_installer.OUT_OF_MEMORY:
+                    reason = low_priority.OUT_OF_MEMORY_HINT
                 await fhem.readingsSingleUpdate(
-                    hash,
-                    "update_status",
-                    "failed: installation failed; see fhempy log",
-                    1,
+                    hash, "update_status", f"failed: {reason}", 1
                 )
                 return
             await fhem.readingsSingleUpdate(
@@ -1355,9 +1357,12 @@ def run_worker(socket_path, group):
     """Entry point of a worker process, see core/workers.py"""
     global worker_group
     worker_group = group
+    memory.limit_malloc()
     logging.getLogger("asyncio").setLevel(logging.WARNING)
     logging.getLogger("websockets.server").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # asyncssh logs every command on INFO, openwrt runs a long script each poll
+    logging.getLogger("asyncssh").setLevel(logging.WARNING)
     # like the main process: reconnect loops of libraries don't flood the log
     utils.install_repeated_log_filter()
     loop = asyncio.new_event_loop()
@@ -1486,9 +1491,12 @@ def _cancel_all_tasks_with_timeout(
 
 def run():
     global exit_code
+    memory.limit_malloc()
     logging.getLogger("asyncio").setLevel(logging.WARNING)
     # httpx logs every request on INFO, polling modules (e.g. prusalink) flood the log
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # asyncssh logs every command on INFO, openwrt runs a long script each poll
+    logging.getLogger("asyncssh").setLevel(logging.WARNING)
     # the same message over and over (e.g. reconnect loops) is logged rarely
     utils.install_repeated_log_filter()
     # Python 3.14+ doesn't create an event loop in get_event_loop() anymore

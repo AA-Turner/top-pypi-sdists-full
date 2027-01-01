@@ -313,6 +313,7 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
     (`BackgroundState`), or None when no service took it (none could start, a refusal): the
     journal waits for the next ask. Its environment: this process's settings and credentials
     (`_drain_env`, plus `credential_env`), into that drain's environment only (D11). Never raises."""
+    from probe.foundation import retired_mark
     from probe.foundation.service_api import handoff
     from probe.foundation.service_api.wire import Method
 
@@ -321,10 +322,13 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
     folder = os.path.abspath(str(journal.dir))
     parameters = {"dir": folder, "env": {**_drain_env(), **(credential_env or {})}}
     _PROMISED_AT.pop(folder, None)
+    _RETIRED_HERE.pop(folder, None)
     try:
         answer = handoff.request(Method.OUTBOX_DRAIN, parameters, timeout=DRAIN_ASK_S)
     except Exception as exc:  # noqa: BLE001 -- no service (or a broken one): the journal waits on disk
         _NOT_TAKEN_WHY[folder] = handoff.explain_not_served(exc)
+        if line := retired_mark.get_retired_refusal(exc):
+            _RETIRED_HERE[folder] = line
         return None
     is_accepted = isinstance(answer, dict) and answer.get("accepted") is True
     reason = answer.get("reason") if isinstance(answer, dict) else None
@@ -346,6 +350,8 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
 
 #: Folder -> why its last drain ask found no taker, for "no sender" (T2b); cleared by a taker.
 _NOT_TAKEN_WHY: dict[str, str] = {}
+#: Folder -> the line to show when this computer's own switch refused its last drain ask (`get_retired_refusal`).
+_RETIRED_HERE: dict[str, str] = {}
 #: Folder -> the service's word that its drain there has not begun sending (`stuck`: cause, since), and when, G1b.
 _STUCK: dict[str, tuple[dict, float]] = {}
 #: A word older than this is not used: a later `finish()` in this process never reads an old freeze as its own.
@@ -380,6 +386,11 @@ def _get_refusal_why(reason: object) -> str:
 def get_why_not_taken(directory) -> str | None:
     """Why the last drain ask for ``directory`` found no Probe service to take it, or None (T2b)."""
     return _NOT_TAKEN_WHY.get(os.path.abspath(str(directory)))
+
+
+def get_why_retired(directory) -> str | None:
+    """This computer's own switch refused the last drain ask for ``directory``: the line that says what turns Probe on."""
+    return _RETIRED_HERE.get(os.path.abspath(str(directory)))
 
 
 #: How long a service's last answer for a folder stands (each ask renews it).

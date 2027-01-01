@@ -30,6 +30,7 @@ from uipath_langchain._utils import (
 from uipath_langchain._utils.durable_interrupt import (
     SUSPENDS_RUN,
     durable_interrupt,
+    is_replaying,
 )
 from uipath_langchain.agent.react.jsonschema_pydantic_converter import (
     create_model,
@@ -135,12 +136,55 @@ def _resolve_escalation_action(
     )
 
 
+def _get_locked_form_fields(channel: EscalationChannel) -> set[str]:
+    """Return the ids of quick form fields the reviewer can never edit.
+
+    These are ``input`` fields and fields with an unconditional ``disabled`` rule
+    that no later rule can undo.
+    """
+    if not isinstance(channel, AgentQuickFormEscalationChannel):
+        return set()
+    return {
+        field["id"]
+        for field in channel.properties.form_schema.get("fields") or []
+        if isinstance(field, dict)
+        and isinstance(field.get("id"), str)
+        and _is_locked_form_field(field)
+    }
+
+
+def _is_locked_form_field(field: dict[str, Any]) -> bool:
+    if field.get("direction") == "input":
+        return True
+    # The form applies the rules in order, and the last one that matches wins.
+    locked = False
+    for rule in field.get("rules") or []:
+        effects = rule.get("effects") if isinstance(rule, dict) else None
+        disabled = effects.get("disabled") if isinstance(effects, dict) else None
+        if disabled is False:
+            locked = False
+        elif disabled is True and not rule.get("conditions"):
+            locked = True
+    return locked
+
+
 def _build_escalation_memory_payload(
     serialized_input: dict[str, Any],
     escalation_output: dict[str, Any],
     outcome: str | None,
+    locked_fields: set[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    answer = {"output": escalation_output, "outcome": outcome}
+    """Build the saved answer and the arguments it is matched on.
+
+    A locked field only echoes what the agent sent, and can contradict the outcome
+    the reviewer picked, so it is kept with the arguments and left out of the answer.
+    """
+    reviewer_output = {
+        name: value
+        for name, value in escalation_output.items()
+        if name not in (locked_fields or set())
+    }
+    answer = {"output": reviewer_output, "outcome": outcome}
     attributes = {"arguments": serialized_input}
     return answer, attributes
 
@@ -337,7 +381,9 @@ def create_escalation_tool(
             task_title = tool.metadata.get("task_title") or task_title
 
         # --- Escalation memory: check cache before creating HITL task ---
-        if _memory_space_id:
+        # Once the task exists, the reviewer decides. Searching again would repeat
+        # the lookup and could replace their answer with a remembered one.
+        if _memory_space_id and not await is_replaying():
             cached_result = await _check_escalation_memory_cache(
                 _memory_space_id,
                 serialized_data,
@@ -353,6 +399,7 @@ def create_escalation_tool(
                     ),
                     "output": cached_result.output,
                     "outcome": cached_result.outcome,
+                    "resolved_from_memory": True,
                 }
 
         @mockable(
@@ -463,6 +510,7 @@ def create_escalation_tool(
                 serialized_data,
                 escalation_output,
                 outcome,
+                _get_locked_form_fields(channel),
             )
             await _ingest_escalation_memory(
                 _memory_space_id,
@@ -524,12 +572,15 @@ def create_escalation_tool(
                 category=UiPathErrorCategory.USER,
             )
 
-        return {
+        tool_result = {
             "output": result["output"],
             "outcome": result["outcome"],
             "task_id": result.get("task_id"),
             "assigned_to": result.get("assigned_to"),
         }
+        if result.get("resolved_from_memory"):
+            tool_result["resolved_from_memory"] = True
+        return tool_result
 
     description = resource.description
 

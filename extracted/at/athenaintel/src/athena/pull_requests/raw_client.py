@@ -23,13 +23,20 @@ from ..types.pull_request_comment_out import PullRequestCommentOut
 from ..types.pull_request_comments_out import PullRequestCommentsOut
 from ..types.pull_request_commits_out import PullRequestCommitsOut
 from ..types.pull_request_details_out import PullRequestDetailsOut
+from ..types.pull_request_events_out import PullRequestEventsOut
+from ..types.pull_request_file_text_out import PullRequestFileTextOut
 from ..types.pull_request_files_out import PullRequestFilesOut
 from ..types.pull_request_readiness_out import PullRequestReadinessOut
 from ..types.pull_request_repositories_out import PullRequestRepositoriesOut
 from ..types.pull_request_review_out import PullRequestReviewOut
 from ..types.pull_request_review_threads_out import PullRequestReviewThreadsOut
+from ..types.pull_request_search_out import PullRequestSearchOut
+from ..types.pull_request_stack_out import PullRequestStackOut
+from ..types.pull_request_suggestions_out import PullRequestSuggestionsOut
 from ..types.pull_request_thread_state_out import PullRequestThreadStateOut
 from .types.pull_request_review_in_verdict import PullRequestReviewInVerdict
+from .types.search_pull_requests_request_include_item import SearchPullRequestsRequestIncludeItem
+from .types.suggest_pull_requests_request_kind import SuggestPullRequestsRequestKind
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -38,6 +45,300 @@ OMIT = typing.cast(typing.Any, ...)
 class RawPullRequestsClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
+
+    def search(
+        self,
+        *,
+        workspace_id: str,
+        q: typing.Optional[str] = None,
+        pull_requests: typing.Optional[typing.Sequence[str]] = None,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        include: typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[PullRequestSearchOut]:
+        """
+        One page of pull requests across the repositories a person connected in a workspace, in the words GitHub's own search takes: is:open review-requested:@me, author:octo-member, label:billing, sort:updated-desc, or words of the title. The words only narrow those repositories: one that isn't connected finds nothing, even by name. Without q, every pull request of theirs. To read pull requests you already know, as a list of ones opened lately, name them in pull_requests instead: they come in that order, on one page. A repository that can't be read is left out and named in left_out; when none can, the request is refused with the first one's reason. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        q : typing.Optional[str]
+            GitHub's search words and qualifiers. Brackets, AND, OR and a leading - work; brackets go four deep at most.
+
+        pull_requests : typing.Optional[typing.Sequence[str]]
+            These pull requests instead of a search, each as owner/name#number; repeat it for several.
+
+        limit : typing.Optional[int]
+            How many pull requests a page of the search holds.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        include : typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]]
+            What each row says beside the rest. merge_state: how near its merge it is, which takes GitHub longer, and a page holds 50 rows at most then.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PullRequestSearchOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "api/v0/connectors/github-pull-requests",
+            method="GET",
+            params={
+                "q": q,
+                "pull_requests": pull_requests,
+                "limit": limit,
+                "page_token": page_token,
+                "include": include,
+                "workspace_id": workspace_id,
+                "catalog_asset_id": catalog_asset_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestSearchOut,
+                    parse_obj_as(
+                        type_=PullRequestSearchOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def suggest(
+        self,
+        *,
+        kind: SuggestPullRequestsRequestKind,
+        workspace_id: str,
+        text: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[PullRequestSuggestionsOut]:
+        """
+        Values for one filter of the pull request search, for what was typed so far: people (for author, assignee and review-requested, those who opened a pull request lately first), labels, milestones, branches (for base and head, the default one first), teams (for team-review-requested) or repositories. Each comes as the search writes it. An answer is kept for a minute, for the person who asked. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        kind : SuggestPullRequestsRequestKind
+            What the filter takes.
+
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        text : typing.Optional[str]
+            What was typed so far. Empty for the likeliest ones.
+
+        limit : typing.Optional[int]
+            How many values.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PullRequestSuggestionsOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "api/v0/connectors/github-pull-requests/suggestions",
+            method="GET",
+            params={
+                "kind": kind,
+                "text": text,
+                "limit": limit,
+                "workspace_id": workspace_id,
+                "catalog_asset_id": catalog_asset_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestSuggestionsOut,
+                    parse_obj_as(
+                        type_=PullRequestSuggestionsOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def list_repositories(
         self,
@@ -784,6 +1085,141 @@ class RawPullRequestsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def list_events(
+        self,
+        catalog_asset_id: str,
+        number: int,
+        *,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[PullRequestEventsOut]:
+        """
+        One page of what happened on a pull request beside its comments and reviews, oldest first: labels, review requests, assignments, a new title, draft and ready, force pushes, its branch deleted or restored, auto-merge, closed, reopened and merged, and where else it was mentioned. A mention is listed when it is in this repository or in a public one, and left out otherwise, so a page can hold fewer than limit while next_page_token has more. A merge is one event, with no closed beside it. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        limit : typing.Optional[int]
+            How many events.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PullRequestEventsOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/connectors/{jsonable_encoder(catalog_asset_id)}/pull-requests/{jsonable_encoder(number)}/events",
+            method="GET",
+            params={
+                "limit": limit,
+                "page_token": page_token,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestEventsOut,
+                    parse_obj_as(
+                        type_=PullRequestEventsOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def list_files(
         self,
         catalog_asset_id: str,
@@ -833,6 +1269,131 @@ class RawPullRequestsClient:
                     PullRequestFilesOut,
                     parse_obj_as(
                         type_=PullRequestFilesOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_file_text(
+        self, catalog_asset_id: str, number: int, *, path: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[PullRequestFileTextOut]:
+        """
+        The whole text of one file a pull request changes, as it stands at the pull request's newest commit: what the unchanged lines around a change are drawn from. A merged or closed one is read the same way, its branch gone or not. At most 1,000,000 bytes. Any other file of the repository is refused (pull_request_file_not_found). Each call is several requests to GitHub as the person, so ask for a file when it is opened, not for every one. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        path : str
+            The file's path, as the listing of the files gave it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PullRequestFileTextOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/connectors/{jsonable_encoder(catalog_asset_id)}/pull-requests/{jsonable_encoder(number)}/files/text",
+            method="GET",
+            params={
+                "path": path,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestFileTextOut,
+                    parse_obj_as(
+                        type_=PullRequestFileTextOut,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -1708,10 +2269,423 @@ class RawPullRequestsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def get_stack(
+        self, catalog_asset_id: str, number: int, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[PullRequestStackOut]:
+        """
+        The open pull requests this one builds on and the ones that build on it, in the order they are to be merged, at most 20. One builds on another when it is to be merged into that one's branch. A branch several open pull requests are to be merged into ends the stack, and so does one of a fork. Each step of the stack is a request to GitHub as the person. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PullRequestStackOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/connectors/{jsonable_encoder(catalog_asset_id)}/pull-requests/{jsonable_encoder(number)}/stack",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestStackOut,
+                    parse_obj_as(
+                        type_=PullRequestStackOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
 
 class AsyncRawPullRequestsClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._client_wrapper = client_wrapper
+
+    async def search(
+        self,
+        *,
+        workspace_id: str,
+        q: typing.Optional[str] = None,
+        pull_requests: typing.Optional[typing.Sequence[str]] = None,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        include: typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[PullRequestSearchOut]:
+        """
+        One page of pull requests across the repositories a person connected in a workspace, in the words GitHub's own search takes: is:open review-requested:@me, author:octo-member, label:billing, sort:updated-desc, or words of the title. The words only narrow those repositories: one that isn't connected finds nothing, even by name. Without q, every pull request of theirs. To read pull requests you already know, as a list of ones opened lately, name them in pull_requests instead: they come in that order, on one page. A repository that can't be read is left out and named in left_out; when none can, the request is refused with the first one's reason. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        q : typing.Optional[str]
+            GitHub's search words and qualifiers. Brackets, AND, OR and a leading - work; brackets go four deep at most.
+
+        pull_requests : typing.Optional[typing.Sequence[str]]
+            These pull requests instead of a search, each as owner/name#number; repeat it for several.
+
+        limit : typing.Optional[int]
+            How many pull requests a page of the search holds.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        include : typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]]
+            What each row says beside the rest. merge_state: how near its merge it is, which takes GitHub longer, and a page holds 50 rows at most then.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PullRequestSearchOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "api/v0/connectors/github-pull-requests",
+            method="GET",
+            params={
+                "q": q,
+                "pull_requests": pull_requests,
+                "limit": limit,
+                "page_token": page_token,
+                "include": include,
+                "workspace_id": workspace_id,
+                "catalog_asset_id": catalog_asset_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestSearchOut,
+                    parse_obj_as(
+                        type_=PullRequestSearchOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def suggest(
+        self,
+        *,
+        kind: SuggestPullRequestsRequestKind,
+        workspace_id: str,
+        text: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[PullRequestSuggestionsOut]:
+        """
+        Values for one filter of the pull request search, for what was typed so far: people (for author, assignee and review-requested, those who opened a pull request lately first), labels, milestones, branches (for base and head, the default one first), teams (for team-review-requested) or repositories. Each comes as the search writes it. An answer is kept for a minute, for the person who asked. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        kind : SuggestPullRequestsRequestKind
+            What the filter takes.
+
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        text : typing.Optional[str]
+            What was typed so far. Empty for the likeliest ones.
+
+        limit : typing.Optional[int]
+            How many values.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PullRequestSuggestionsOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "api/v0/connectors/github-pull-requests/suggestions",
+            method="GET",
+            params={
+                "kind": kind,
+                "text": text,
+                "limit": limit,
+                "workspace_id": workspace_id,
+                "catalog_asset_id": catalog_asset_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestSuggestionsOut,
+                    parse_obj_as(
+                        type_=PullRequestSuggestionsOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def list_repositories(
         self,
@@ -2458,6 +3432,141 @@ class AsyncRawPullRequestsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def list_events(
+        self,
+        catalog_asset_id: str,
+        number: int,
+        *,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[PullRequestEventsOut]:
+        """
+        One page of what happened on a pull request beside its comments and reviews, oldest first: labels, review requests, assignments, a new title, draft and ready, force pushes, its branch deleted or restored, auto-merge, closed, reopened and merged, and where else it was mentioned. A mention is listed when it is in this repository or in a public one, and left out otherwise, so a page can hold fewer than limit while next_page_token has more. A merge is one event, with no closed beside it. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        limit : typing.Optional[int]
+            How many events.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PullRequestEventsOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/connectors/{jsonable_encoder(catalog_asset_id)}/pull-requests/{jsonable_encoder(number)}/events",
+            method="GET",
+            params={
+                "limit": limit,
+                "page_token": page_token,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestEventsOut,
+                    parse_obj_as(
+                        type_=PullRequestEventsOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def list_files(
         self,
         catalog_asset_id: str,
@@ -2507,6 +3616,131 @@ class AsyncRawPullRequestsClient:
                     PullRequestFilesOut,
                     parse_obj_as(
                         type_=PullRequestFilesOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_file_text(
+        self, catalog_asset_id: str, number: int, *, path: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[PullRequestFileTextOut]:
+        """
+        The whole text of one file a pull request changes, as it stands at the pull request's newest commit: what the unchanged lines around a change are drawn from. A merged or closed one is read the same way, its branch gone or not. At most 1,000,000 bytes. Any other file of the repository is refused (pull_request_file_not_found). Each call is several requests to GitHub as the person, so ask for a file when it is opened, not for every one. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        path : str
+            The file's path, as the listing of the files gave it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PullRequestFileTextOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/connectors/{jsonable_encoder(catalog_asset_id)}/pull-requests/{jsonable_encoder(number)}/files/text",
+            method="GET",
+            params={
+                "path": path,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestFileTextOut,
+                    parse_obj_as(
+                        type_=PullRequestFileTextOut,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -3296,6 +4530,125 @@ class AsyncRawPullRequestsClient:
                     PullRequestReviewOut,
                     parse_obj_as(
                         type_=PullRequestReviewOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_stack(
+        self, catalog_asset_id: str, number: int, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[PullRequestStackOut]:
+        """
+        The open pull requests this one builds on and the ones that build on it, in the order they are to be merged, at most 20. One builds on another when it is to be merged into that one's branch. A branch several open pull requests are to be merged into ends the stack, and so does one of a fork. Each step of the stack is a request to GitHub as the person. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PullRequestStackOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/connectors/{jsonable_encoder(catalog_asset_id)}/pull-requests/{jsonable_encoder(number)}/stack",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PullRequestStackOut,
+                    parse_obj_as(
+                        type_=PullRequestStackOut,  # type: ignore
                         object_=_response.json(),
                     ),
                 )

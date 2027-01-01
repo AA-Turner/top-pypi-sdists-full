@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -37,7 +37,7 @@ class Connector(GenericConnector):
 
     def fetchall(self):
         try:
-            return self.cursor.fetchall()
+            return [tuple(_) for _ in self.cursor.fetchall()]     # Note: rows are being returned as pyhdbcli.ResultRow objects
         except dbapi.Error as ex:
             logger.warning(getSafeExString(ex))
             return None

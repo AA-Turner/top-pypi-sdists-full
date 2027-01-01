@@ -1,0 +1,2257 @@
+# Registry of every cohort-level expression source known to oncoref.
+#
+# Entries expose provenance through oncoref.expression_registry. Sources with a
+# registry-backed builder can also be regenerated under
+# ~/.cache/oncoref/expression/<id>/ and staged into the downloadable data bundle.
+#
+# Field reference:
+#   id                 — stable identifier; matches the cache subdir.
+#   category           — expression | (future) protein, etc.
+#   cancer_codes       — oncoref cancer codes this source feeds.
+#   source_type        — builder/loader contract, such as gdc, geo-matrix,
+#                        recount3, sra-ncbi-counts, or treehouse-compendium.
+#   builder            — build-time script that emits canonical source matrices.
+#   external_build_exemption
+#                      — nonempty reason a selected matrix cannot be rebuilt from
+#                        public inputs. Mutually exclusive with builder.
+#   routed_samples_may_overlap
+#                      — true only when parent and child matrices intentionally
+#                        reuse physical samples; otherwise routes are disjoint.
+#   project_id         — GDC project, when source_type == gdc.
+#   accession          — repository accession (GEO, BioProject, etc.).
+#   url                — Direct download URL for single-file sources.
+#   unit               — Native quantification unit at the source.
+#   expected_size_gb   — Rough estimate of cached size after fetch.
+#                        Used to summarize total disk usage. Treated
+#                        as a hint, not a hard cap.
+#   citation           — PMID / DOI / project URL for the source.
+#   special_handling   — Inclusion/exclusion or interpretation quirks
+#                        a re-runner needs to remember.
+
+schema_version: 1
+
+sources:
+  # ---- existing GDC builders ----
+
+  - id: cgci-blgsp
+    category: expression
+    cancer_codes: [BL]
+    source_type: gdc
+    project_id: CGCI-BLGSP
+    source_cohort: CGCI_BLGSP
+    source_project: CGCI Burkitt Lymphoma Genome Sequencing Project
+    builder: scripts/build_gdc_source.py
+    expected_samples_by_code: {BL: 184}
+    gdc_sample_types: [Primary Tumor]
+    gdc_primary_diagnosis_contains: [Burkitt]
+    unit: TPM
+    library_prep: polyA RNA-seq   # CGCI Illumina TruSeq mRNA (polyA)
+    expected_size_gb: 2
+    citation: https://portal.gdc.cancer.gov/projects/CGCI-BLGSP
+    source_version: GDC STAR - Counts, GENCODE v36; Ensembl IDs harmonized to Ensembl release 112; queried 2026-05-19
+    processing_pipeline: gdc_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    notes: >
+      Open GDC CGCI-BLGSP STAR-counts TPMs; one deterministic primary
+      Burkitt/Burkitt-like tumor sample per case; source matrix n=184 and
+      released reference artifacts use 182 sample_expression_qc_v3 pass samples.
+    special_handling: >
+      Open GDC STAR-counts; one deterministic primary-tumor sample per
+      case. GENCODE v36 → Ensembl 112.
+
+  - id: mmrf-commpass
+    category: expression
+    cancer_codes: [MM]
+    source_type: gdc
+    project_id: MMRF-COMMPASS
+    source_cohort: MMRF_COMMPASS
+    source_project: MMRF CoMMpass
+    builder: scripts/build_gdc_source.py
+    processing_pipeline: gdc_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    expected_samples_by_code: {MM: 764}
+    gdc_sample_types: [Primary Blood Derived Cancer - Bone Marrow]
+    gdc_primary_diagnosis_contains: [Multiple myeloma]
+    gdc_sample_id_include_match: "BM_CD138pos$"
+    unit: TPM
+    library_prep: polyA RNA-seq   # CoMMpass Illumina TruSeq stranded mRNA (polyA)
+    expected_size_gb: 5
+    citation: https://portal.gdc.cancer.gov/projects/MMRF-COMMPASS
+    special_handling: >
+      Inclusion: primary Bone Marrow CD138+ samples only
+      (sample_type == 'Primary Blood Derived Cancer - Bone Marrow' AND
+      sample_id endswith 'BM_CD138pos'); one deterministic sample per
+      case ordered by visit number.
+
+  - id: target-all
+    category: expression
+    cancer_codes: [B_ALL, T_ALL]
+    source_type: gdc
+    project_ids: [TARGET-ALL-P1, TARGET-ALL-P2, TARGET-ALL-P3]
+    source_cohort: TARGET_ALL_2018
+    source_project: TARGET ALL
+    builder: scripts/build_target_all_reference_expression.py
+    processing_pipeline: gdc_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    expected_samples_by_code: {B_ALL: 154, T_ALL: 264}
+    gdc_sample_types:
+      [Primary Blood Derived Cancer - Bone Marrow,
+       Primary Blood Derived Cancer - Peripheral Blood]
+    gdc_primary_diagnosis_contains: [acute lymphocytic leukemia]
+    unit: TPM
+    library_prep: polyA RNA-seq   # TARGET Illumina TruSeq mRNA (polyA)
+    expected_size_gb: 6
+    citation: https://portal.gdc.cancer.gov/projects/TARGET-ALL-P2
+    special_handling: >
+      Three TARGET ALL phases merged. GDC diagnoses do not encode B/T
+      lineage; the builder routes cases from the public Phase 1/2
+      sample-matrix "Cell of origin" comments.
+
+  # ---- existing non-GDC builders ----
+
+  - id: cllmap
+    category: expression
+    cancer_codes: [CLL]
+    source_type: geo-matrix
+    source_cohort: CLLMAP_2022
+    source_project: CLL-map
+    url: https://data.broadinstitute.org/cllmap/data/downloads/cllmap_rnaseq_tpms_full.tsv.gz
+    file_url: https://data.broadinstitute.org/cllmap/data/downloads/cllmap_rnaseq_tpms_full.tsv.gz
+    file_name: cllmap_rnaseq_tpms_full.tsv.gz
+    builder: scripts/build_geo_matrix.py
+    processing_pipeline: cllmap_raw_tpm_gencode19_ensembl112_clean_tpm_16_9_75
+    unit: TPM
+    gene_id_col: Name
+    symbol_col: Description
+    sample_filter:
+      exclude_match: "^(CRC-0007|CRC-0011|CRC-0028|CRC-0033|DFCI-5053|JB-0010|GCLL-0136)$"
+    expected_source_samples: 715
+    expected_samples_by_code: {CLL: 708}
+    library_prep: polyA RNA-seq   # CLL-map Broad Illumina TruSeq mRNA (polyA)
+    expected_size_gb: 1
+    citation: https://data.broadinstitute.org/cllmap/downloads.html
+    special_handling: >
+      Single bundled TPM TSV; GENCODE v19 IDs harmonized to Ensembl 112.
+
+  - id: gse100026-cml
+    category: expression
+    cancer_codes: [CML]
+    source_type: geo-matrix
+    accession: GSE100026
+    source_cohort: GSE100026_DING_2017
+    source_project: GEO
+    builder: scripts/build_geo_matrix.py
+    processing_pipeline: geo_heme_expression_ensembl112_clean_tpm_16_9_75
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE100nnn/GSE100026/suppl/GSE100026_expressed_gene_RPKM.txt.gz
+    file_name: GSE100026_expressed_gene_RPKM.txt.gz
+    gene_id_col: Gene
+    drop_cols: [Gene_len]
+    sample_filter:
+      include_match: "^CML-CP"
+    expected_source_samples: 15
+    expected_samples_by_code: {CML: 5}
+    unit: RPKM
+    expected_size_gb: 0.1
+    citation: GSE100026 (Ding 2017)
+    special_handling: >
+      Peripheral blood mononuclear cells; chronic-phase CML samples
+      only (title prefix CML-CP); RPKM → TPM within retained,
+      uniquely Ensembl-harmonized genes.
+
+  - id: gse114922-mds
+    category: expression
+    cancer_codes: [MDS]
+    source_type: recount3
+    accession: GSE114922
+    recount3_srp: SRP149374
+    recount3_route: mds_cd34
+    expected_samples_by_code: {MDS: 82}
+    source_cohort: GSE114922_SHIOZAWA_2018
+    source_project: GEO
+    builder: scripts/build_recount3_source.py
+    processing_pipeline: recount3_srp149374_gencode_v26_gene_sums_to_clean_tpm_16_9_75
+    unit: recount3 Gencode-v26 coverage gene-sums
+    expected_size_gb: 0.1
+    citation: GSE114922 (Shiozawa 2018)
+    special_handling: >
+      Rebuilt from recount3 (SRP149374, Gencode v26) for coverage-complete
+      gene universe — see docs/recount3-integration.md. Selection: bone-marrow
+      CD34+ HSPCs, disease status == 'Myelodysplastic Syndrome' (runs summed
+      per biological sample → n=82). Supersedes the author-HTSeq build
+      (scripts/build_geo_heme_reference_expression.py), kept in git history.
+
+  - id: gse271664-mcl
+    category: expression
+    cancer_codes: [MCL]
+    source_type: geo-matrix
+    accession: GSE271664
+    source_cohort: GSE271664_BODOR_2025
+    source_project: GEO
+    builder: scripts/build_geo_matrix.py
+    processing_pipeline: geo_heme_expression_ensembl112_clean_tpm_16_9_75
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE271nnn/GSE271664/suppl/GSE271664_HTSeq_counts.csv.gz
+    file_name: GSE271664_HTSeq_counts.csv.gz
+    unit: raw_counts
+    gene_id_col: Gene
+    sep: ","
+    expected_source_samples: 51
+    expected_samples_by_code: {MCL: 51}
+    expected_size_gb: 0.1
+    citation: GSE271664 (Bodor 2025)
+    special_handling: >
+      FFPE lymph-biopsy HTSeq counts; length-normalized to TPM with
+      Ensembl 112 exonic-union lengths.
+
+  - id: gse283710-mpn
+    category: expression
+    cancer_codes: [MPN]
+    source_type: geo-matrix
+    accession: GSE283710
+    source_cohort: GSE283710_WASHU_2024
+    source_project: GEO
+    builder: scripts/build_geo_matrix.py
+    processing_pipeline: geo_heme_expression_ensembl112_clean_tpm_16_9_75
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE283nnn/GSE283710/suppl/GSE283710_CD34_rawcounts.csv.gz
+    file_name: GSE283710_CD34_rawcounts.csv.gz
+    gene_id_col: external_gene_name
+    sep: ","
+    sample_filter:
+      include_match: "^(ET|MF|PV)[0-9]+_CD34$"
+    expected_source_samples: 90
+    expected_samples_by_code: {MPN: 45}
+    unit: raw counts
+    expected_size_gb: 0.1
+    citation: GSE283710 (WashU 2024)
+    special_handling: >
+      Sorted CD34+; chronic-phase Polycythemia vera, Essential
+      thrombocythemia, and Myelofibrosis only; length-normalized to TPM.
+
+  - id: gse171811-ctcl
+    category: expression
+    cancer_codes: [CTCL]
+    source_type: geo
+    accession: GSE171811
+    source_cohort: GSE171811_ECCITE_CTCL
+    source_project: GEO
+    builder: scripts/build_ctcl_scrna_reference_expression.py
+    processing_pipeline: gse171811_ctcl_scrna_tcrb_pseudobulk_ntpm_ensembl112_clean_tpm_16_9_75
+    unit: nTPM (pseudobulk)
+    expected_samples_by_code: {CTCL: 7}
+    source_scale_class: scrna_tcr_pseudobulk_ntpm
+    linear_tpm_comparable: false
+    tpm_proxy: true
+    tumor_origin: primary
+    expected_size_gb: 1
+    citation: GSE171811 (ECCITE-seq CTCL)
+    special_handling: >
+      scRNA + TCR-β ECCITE-seq; pseudobulk per donor; output is nTPM.
+
+  - id: zenodo-14917813-hcl
+    category: expression
+    cancer_codes: [HCL]
+    source_type: zenodo
+    accession: DOI:10.5281/zenodo.14917813
+    url: https://zenodo.org/records/14917813
+    source_cohort: ZENODO_14917813_BOHN_2026_HCL
+    source_project: Zenodo
+    builder: scripts/build_hcl_scrna_reference_expression.py
+    processing_pipeline: zenodo_14917813_hcl_t0_malignant_cell_pseudobulk_ntpm_ensembl112_clean_tpm_16_9_75
+    file_url: https://zenodo.org/records/14917813/files/50_de_analysis.zip?download=1
+    file_name: 50_de_analysis.zip
+    file_md5: 4f7676aa9dc44e9aa90e74495b5d9229
+    file_bytes: 68163890
+    unit: nTPM (pseudobulk)
+    expected_samples_by_code: {HCL: 5}
+    source_scale_class: scrna_malignant_cell_pseudobulk_ntpm
+    linear_tpm_comparable: false
+    tpm_proxy: true
+    tumor_origin: primary
+    expected_size_gb: 0.064
+    citation: Bohn et al. Blood Advances 2026; PMID:42200459; DOI:10.1182/bloodadvances.2025019057
+    source_pmid: PMID:42200459
+    license: CC-BY-4.0
+    special_handling: >
+      Use the published T0 matrix only; rename artifact-local sample IDs to
+      donor IDs P2-P6, retain P1 as excluded because it has no T0 pseudobulk,
+      and do not infer per-donor BRAF V600E status. Author-annotated malignant
+      HCL-cell UMIs are pseudobulked per donor and scaled to nTPM. The proxy
+      scale is not bulk-TPM comparable or independently classification-ready.
+
+  - id: gse141460-epn
+    category: expression
+    cancer_codes: [EPN]
+    source_type: geo-scrna-pseudobulk
+    accession: GSE141460
+    url: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE141460
+    source_cohort: GSE141460_GOJO_2020_EPN
+    source_project: GEO
+    builder: scripts/build_epn_scrna_reference_expression.py
+    processing_pipeline: gse141460_diagnosis_malignant_cell_mean_tpm_pseudobulk_ensembl112_clean_tpm_16_9_75
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE141nnn/GSE141460/suppl/GSE141460_EPN_tpm_meta.tar.gz
+    file_name: GSE141460_EPN_tpm_meta.tar.gz
+    file_md5: b4020a7029ebe72777e08afd984b5a3f
+    file_bytes: 139899167
+    clinical_file_url: https://pmc-oa-opendata.s3.amazonaws.com/PMC7479515.1/mmc2.xlsx
+    clinical_file_name: GSE141460_Table_S1.xlsx
+    clinical_file_md5: 894aa13d3c91a61d6c748cb5ce63b548
+    clinical_file_bytes: 15615
+    unit: nTPM (malignant-cell mean pseudobulk)
+    expected_source_samples: 28
+    expected_samples_by_code: {EPN: 11}
+    source_scale_class: scrna_malignant_cell_mean_tpm_pseudobulk
+    linear_tpm_comparable: false
+    tpm_proxy: true
+    tumor_origin: primary
+    library_prep: Smart-seq2 and 10X single-cell/single-nucleus RNA-seq
+    expected_size_gb: 0.131
+    citation: GSE141460; Gojo et al. Cancer Cell 2020; PMID:32663469; PMC7479515
+    source_pmid: PMID:32663469
+    license: CC-BY
+    special_handling: >
+      Join the 28 patient tissue matrices to checksum-pinned clinical Table S1.
+      Retain only the 11 diagnosis-stage specimens containing author-labeled
+      malignant cells; preserve 15 recurrent specimens and two diagnostic
+      normal-only specimens as explicit exclusions. Average author per-cell TPM
+      within each included patient and rescale to nTPM. Exclude cell lines and
+      PDXs. The direct EPN pseudobulk is neither bulk-TPM comparable nor, by
+      itself, classification-ready.
+
+  - id: gse125285-bcc-cscc
+    category: expression
+    cancer_codes: [BCC, cSCC]
+    source_type: geo-rnaseq-ncbi-tpm
+    accession: GSE125285
+    url: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE125285
+    source_cohort: GSE125285_BCC_CSCC
+    source_project: GEO
+    source_version: GSE125285; SRP180015; PMID:33997165; NCBI GRCh38.p13 exon-union gene-length TPM sha256 0a12577632d939426c6dd1d0d045b301c184c7351a834ac2db8c2a637b41d82f; harmonized to Ensembl release 112
+    builder: scripts/build_nci_gap_geo_references.py
+    builder_args: [gse125285-bcc-cscc]
+    processing_pipeline: gse125285_ncbi_grch38p13_gene_length_tpm_ensembl112_clean_tpm_16_9_75
+    matrix_file_url: https://www.ncbi.nlm.nih.gov/geo/download/?type=rnaseq_counts&acc=GSE125285&format=file&file=GSE125285_norm_counts_TPM_GRCh38.p13_NCBI.tsv.gz
+    matrix_file_name: GSE125285_norm_counts_TPM_GRCh38.p13_NCBI.tsv.gz
+    matrix_file_md5: 8009883874cad758d19f43dccf44ecac
+    matrix_file_sha256: 0a12577632d939426c6dd1d0d045b301c184c7351a834ac2db8c2a637b41d82f
+    matrix_file_bytes: 5074386
+    soft_file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE125nnn/GSE125285/soft/GSE125285_family.soft.gz
+    soft_file_name: GSE125285_family.soft.gz
+    soft_file_md5: 61f0585098689af76fa5039bf7d241c1
+    soft_file_bytes: 5094
+    unit: TPM
+    expected_source_samples: 70
+    expected_samples_by_code: {BCC: 25, cSCC: 10}
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    tumor_origin: primary
+    library_prep: bulk polyA RNA-seq
+    expected_size_gb: 0.01
+    citation: GSE125285; SRP180015; PMID:33997165
+    source_pmid: PMID:33997165
+    special_handling: >
+      Select the 25 diagnosis-confirmed BCC tumors and 10 diagnosis-confirmed
+      cSCC tumors from the 70-sample paired study using checksum-pinned NCBI
+      GEO RNA-seq counts (GRCh38.p13 exon-union gene-length-normalized TPM,
+      SRP180015); retain all 35 matched adjacent normals as explicit exclusions.
+      Harmonize NCBI GeneIDs to the Ensembl 112 canonical gene space (29,936
+      genes) and renormalize each tumor to 1e6 TPM before 16/9/75 clean-TPM
+      normalization. Supersedes the earlier author log2(CPM+1) nCPM proxy build (#737).
+
+  - id: gse139682-gbc
+    category: expression
+    cancer_codes: [GBC]
+    source_type: geo-rnaseq-rpkm
+    accession: GSE139682
+    url: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE139682
+    source_cohort: GSE139682_GBC
+    source_project: GEO
+    builder: scripts/build_nci_gap_geo_references.py
+    builder_args: [gse139682-gbc]
+    processing_pipeline: gse139682_rpkm_to_tpm_ensembl112_clean_tpm_16_9_75
+    matrix_file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE139nnn/GSE139682/suppl/GSE139682_all.rpkm.txt.gz
+    matrix_file_name: GSE139682_all.rpkm.txt.gz
+    matrix_file_md5: 894fb8a763abba2f0e853d7216878725
+    matrix_file_bytes: 3191706
+    soft_file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE139nnn/GSE139682/soft/GSE139682_family.soft.gz
+    soft_file_name: GSE139682_family.soft.gz
+    soft_file_md5: e42ec1ed94481c6b251504a601fa50f2
+    soft_file_bytes: 2865
+    unit: RPKM-derived TPM
+    expected_source_samples: 20
+    expected_samples_by_code: {GBC: 10}
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    tumor_origin: primary
+    library_prep: bulk RNA-seq
+    expected_size_gb: 0.01
+    citation: GSE139682; PMID:31792210
+    source_pmid: PMID:31792210
+    special_handling: >
+      Select all 10 primary gallbladder tumors and retain all 10 matched normal
+      gallbladder samples as explicit exclusions. Renormalize author RPKM to TPM
+      within each tumor sample. This direct n=10 reference is kept reference-only
+      rather than treated as independently classification-ready.
+
+  - id: openpbta-v23-cranio
+    category: expression
+    cancer_codes: [CRANIO]
+    source_type: openpbta-rnaseq-rsem
+    accession: OpenPBTA release-v23-20230115
+    url: https://github.com/AlexsLemonade/OpenPBTA-analysis
+    source_cohort: OPENPBTA_V23_CBTN_CRANIO
+    source_project: OpenPBTA
+    source_version: release-v23-20230115
+    builder: scripts/build_openpbta_cranio_reference_expression.py
+    processing_pipeline: openpbta_v23_primary_cranio_stranded_rsem_tpm_ensembl112_clean_tpm_16_9_75
+    expression_file_url: https://s3.amazonaws.com/d3b-openaccess-us-east-1-prd-pbta/data/release-v23-20230115/pbta-gene-expression-rsem-tpm.stranded.rds
+    expression_file_name: pbta-gene-expression-rsem-tpm.stranded.rds
+    expression_file_md5: 1f3c8bfa55ba38db2edde1a206f90bf1
+    expression_file_bytes: 77863728
+    histologies_file_url: https://s3.amazonaws.com/d3b-openaccess-us-east-1-prd-pbta/data/release-v23-20230115/pbta-histologies.tsv
+    histologies_file_name: pbta-histologies.tsv
+    histologies_file_md5: 954c536c308f30c1214f0aa632908c96
+    histologies_file_bytes: 1222838
+    unit: RSEM TPM
+    expected_source_samples: 36
+    expected_samples_by_code: {CRANIO: 29}
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    tumor_origin: primary
+    library_prep: stranded bulk RNA-seq
+    expected_size_gb: 0.074
+    citation: Shapiro et al. Cell Genomics 2023; PMID:37492101; DOI:10.1016/j.xgen.2023.100340
+    source_pmid: PMID:37492101
+    license: CC-BY-4.0
+    special_handling: >
+      Select the 29 independent CBTN solid-tissue initial CNS tumors harmonized
+      by OpenPBTA as craniopharyngioma, all from the stranded RSEM-TPM matrix.
+      Retain three recurrent and four progressive craniopharyngiomas as explicit
+      exclusions. Twenty selected tumors are adamantinomatous and nine are not
+      molecularly classified; no papillary tumors are represented, so subtype
+      status is never inferred. This direct pediatric cohort remains
+      reference-only rather than independently classification-ready.
+
+  - id: openpbta-v23-dipg-h3k27
+    category: expression
+    cancer_codes: [DIPG]
+    source_type: openpbta-rnaseq-rsem
+    accession: OpenPBTA release-v23-20230115
+    url: https://github.com/AlexsLemonade/OpenPBTA-analysis
+    source_cohort: OPENPBTA_V23_DIPG_H3K27
+    source_project: OpenPBTA
+    source_version: release-v23-20230115
+    builder: scripts/build_openpbta_dipg_reference_expression.py
+    processing_pipeline: openpbta_v23_primary_dipg_h3k27_polya_stranded_rsem_tpm_ensembl112_clean_tpm_16_9_75
+    polya_expression_file_url: https://s3.amazonaws.com/d3b-openaccess-us-east-1-prd-pbta/data/release-v23-20230115/pbta-gene-expression-rsem-tpm.polya.rds
+    polya_expression_file_name: pbta-gene-expression-rsem-tpm.polya.rds
+    polya_expression_file_md5: f207a129a5442f4ed3c3b63a46ec9fde
+    polya_expression_file_bytes: 5572947
+    stranded_expression_file_url: https://s3.amazonaws.com/d3b-openaccess-us-east-1-prd-pbta/data/release-v23-20230115/pbta-gene-expression-rsem-tpm.stranded.rds
+    stranded_expression_file_name: pbta-gene-expression-rsem-tpm.stranded.rds
+    stranded_expression_file_md5: 1f3c8bfa55ba38db2edde1a206f90bf1
+    stranded_expression_file_bytes: 77863728
+    histologies_file_url: https://s3.amazonaws.com/d3b-openaccess-us-east-1-prd-pbta/data/release-v23-20230115/pbta-histologies.tsv
+    histologies_file_name: pbta-histologies.tsv
+    histologies_file_md5: 954c536c308f30c1214f0aa632908c96
+    histologies_file_bytes: 1222838
+    unit: RSEM TPM
+    expected_source_samples: 51
+    expected_samples_by_code: {DIPG: 32}
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    tumor_origin: primary
+    library_prep: poly-A and stranded bulk RNA-seq
+    expected_size_gb: 0.080
+    citation: Shapiro et al. Cell Genomics 2023; PMID:37492101; DOI:10.1016/j.xgen.2023.100340
+    source_pmid: PMID:37492101
+    license: CC-BY-4.0
+    special_handling: >
+      Select one initial solid-tumor profile for each of 32 independent donors
+      whose pathology diagnosis is diffuse intrinsic pontine glioma and whose
+      OpenPBTA integrated and harmonized diagnoses are both H3 K28-mutant (the
+      source label for the canonical H3 K27-altered entity). Prefer the poly-A
+      profile when the same donor also has a stranded library. Retain all
+      51 RNA-sequenced DIPG-pathology specimens in the audit manifest, explicitly
+      excluding 13 without the canonical H3-altered diagnosis, four non-initial
+      H3-altered tumors, and two duplicate-library profiles. The mixed-library
+      direct cohort remains reference-only rather than independently
+      classification-ready.
+
+  # ---- imported via scripts/import_cancer_specific_expression.py ----
+  # These come from external neutral-summary tables, not per-sample
+  # quantifications. Extended-stat columns (std/min/max/p5/p10/p90/p95)
+  # are NaN here until the relevant per-sample fetcher lands —
+  # see docs/expression-data-refresh-plan.md milestone 6.
+
+  - id: treehouse-polya-25-01
+    category: expression
+    cancer_codes:
+      [ATRT, SARC_EWS, HEPB, MBL, NUTM, SARC_OS,
+       SARC_RMS_ARMS, SARC_RMS_ERMS, SARC_RMS_PRMS, SARC_RMS_SSRMS,
+       SARC_LMS, SARC_LPS_UNSPEC, SARC_MYXFIB, SARC_SYN, SARC_UPS,
+       SARC_ANGIO, SARC_ASPS, SARC_DSRCT, SARC_EPITH, SARC_IMT, SARC_IFS,
+       SARC_MPNST, SARC_EHE, SARC_LGFMS, NPC, SARC_GIST]
+    source_type: treehouse-compendium
+    accession: GSE294351
+    source_cohort: TREEHOUSE_POLYA_25_01
+    source_project: Treehouse
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_polya_cohorts.py  # superseded direct-cohort sweep
+      - scripts/sweep_treehouse_tcga_cohorts.py  # samples selected by TCGA provenance
+      - scripts/build_treehouse_reference_expression.py  # single-cohort CLI
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA (released Jan 2025; clinical 20250131v1, TPM matrix
+      2025-02-27). GSE294351.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01
+    tumor_origin: mixed
+    treehouse_cohorts:
+      - {cancer_code: ATRT, disease_label: atypical teratoid/rhabdoid tumor, group: polya_pediatric}
+      - {cancer_code: SARC_EWS, disease_label: Ewing sarcoma, group: polya_pediatric}
+      - {cancer_code: HEPB, disease_label: hepatoblastoma, group: polya_pediatric}
+      - {cancer_code: MBL, disease_label: medulloblastoma, group: polya_pediatric}
+      - {cancer_code: NUTM, disease_label: NUT midline carcinoma, group: polya_pediatric}
+      - {cancer_code: SARC_OS, disease_label: osteosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_RMS_ARMS, disease_label: alveolar rhabdomyosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_RMS_ERMS, disease_label: embryonal rhabdomyosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_RMS_PRMS, disease_label: pleomorphic rhabdomyosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_RMS_SSRMS, disease_label: spindle cell/sclerosing rhabdomyosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_LMS, disease_label: leiomyosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_LPS_UNSPEC, disease_label: liposarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_MYXFIB, disease_label: myxofibrosarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_SYN, disease_label: synovial sarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_UPS, disease_label: undifferentiated pleomorphic sarcoma, group: polya_pediatric}
+      - {cancer_code: SARC_ANGIO, disease_label: angiosarcoma, group: sarc_rare_direct}
+      - {cancer_code: SARC_ASPS, disease_label: alveolar soft part sarcoma, group: sarc_rare_direct}
+      - {cancer_code: SARC_DSRCT, disease_label: desmoplastic small round cell tumor, group: sarc_rare_direct}
+      - {cancer_code: SARC_EPITH, disease_label: epithelioid sarcoma, group: sarc_rare_direct}
+      - {cancer_code: SARC_IMT, disease_label: inflammatory myofibroblastic tumor, group: sarc_rare_direct}
+      - {cancer_code: SARC_IFS, disease_label: infantile fibrosarcoma, group: sarc_rare_direct}
+      - {cancer_code: SARC_MPNST, disease_label: malignant peripheral nerve sheath tumor, group: sarc_rare_direct}
+      - {cancer_code: SARC_EHE, disease_label: epithelioid hemangioendothelioma, group: sarc_rare_direct}
+      - {cancer_code: SARC_LGFMS, disease_label: low grade fibromyxoid sarcoma, group: sarc_rare_direct}
+      - {cancer_code: NPC, disease_label: nasopharyngeal carcinoma, group: sarc_rare_direct}
+      - {cancer_code: SARC_GIST, disease_label: gastrointestinal stromal tumor, group: sarc_subtypes}
+    special_handling: >
+      13,359 samples × 58,581 genes; matrix is RSEM log2(TPM+1) keyed
+      by HUGO symbol. Builder inverse-transforms to TPM, subsets by
+      `clinical.disease == <label>`, harmonizes HUGO to Ensembl
+      release 112, sums TPM across symbols that collapse to the same
+      ENSG, then applies the canonical 16/9/75 clean-TPM transform.
+      Every measured censored gene receives the same Treehouse PolyA
+      reference composition before stat summarization. Same builder is
+      parameterized for every Treehouse cancer code listed above.
+      Samples with TCGA provenance (~9,500 samples) are extracted from
+      this same file
+      by `scripts/sweep_treehouse_tcga_cohorts.py` and tagged
+      `source_cohort=TREEHOUSE_POLYA_25_01_TCGA_SAMPLES` so a future
+      authoritative GDC build can land alongside without clobbering.
+
+  - id: treehouse-polya-25-01-mbl-subgroup-markers
+    category: expression
+    cancer_codes: [MBL_WNT, MBL_SHH, MBL_G3, MBL_G4]
+    source_type: treehouse-derived
+    accession: GSE294351
+    source_cohort: TREEHOUSE_POLYA_25_01_MBL_SUBGROUP_MARKERS
+    source_project: Treehouse
+    source_version: "25.01"
+    builder: scripts/derive_mbl_subgroup_source_matrices.py
+    unit: TPM
+    library_prep: polyA RNA-seq
+    expected_size_gb: 0.04
+    citation: GSE294351; PMID:28617753
+    tumor_origin: primary
+    processing_pipeline: treehouse_polya_25_01_mbl_subgroup_markers_ensembl112_clean_tpm_16_9_75
+    special_handling: >
+      Deterministic partition of the 125-sample canonical MBL source matrix.
+      Each sample is assigned to the largest-TPM marker among WIF1 (WNT),
+      GLI2 (SHH), MYC (Group 3), and KCNA1 (Group 4). This reproduces the
+      historical 17/25/44/39 approximation; ties or missing marker values are
+      rejected. It is not a replacement for published per-sample methylation
+      or transcriptomic subgroup labels.
+
+  - id: treehouse-polya-25-01-tcga-subset
+    category: expression
+    cancer_codes:
+      [ACC, BLCA, BRCA, CESC, CHOL, COAD, DLBC, ESCA, HNSC, KICH,
+       KIRC, KIRP, LAML, LIHC, LUAD, LUSC, MESO, OV, PAAD, PCPG,
+       PRAD, READ, SKCM, STAD, TGCT, THCA, THYM, UCEC, UCS, UVM]
+    source_type: treehouse-compendium
+    accession: GSE294351
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_SAMPLES
+    source_project: Treehouse (TCGA samples)
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_tcga_cohorts.py  # superseded TCGA-only sweep
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA samples selected by TCGA provenance (released Jan 2025;
+      clinical 20250131v1,
+      TPM matrix 2025-02-27). GSE294351.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_samples
+    tumor_origin: mixed
+    treehouse_cohorts:
+      - {cancer_code: ACC, disease_label: adrenocortical carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_acc}
+      - {cancer_code: BLCA, disease_label: bladder urothelial carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_blca}
+      - {cancer_code: BRCA, disease_label: breast invasive carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_brca}
+      - {cancer_code: CESC, disease_label: cervical & endocervical cancer, group: tcga_direct, selection: tcga, cache_stem: tcga_cesc}
+      - {cancer_code: CHOL, disease_label: cholangiocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_chol}
+      - {cancer_code: COAD, disease_label: colon adenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_coad}
+      - {cancer_code: DLBC, disease_label: diffuse large B-cell lymphoma, group: tcga_direct, selection: tcga, cache_stem: tcga_dlbc}
+      - {cancer_code: ESCA, disease_label: esophageal carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_esca}
+      - {cancer_code: HNSC, disease_label: head & neck squamous cell carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_hnsc}
+      - {cancer_code: KICH, disease_label: kidney chromophobe, group: tcga_direct, selection: tcga, cache_stem: tcga_kich}
+      - {cancer_code: KIRC, disease_label: kidney clear cell carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_kirc}
+      - {cancer_code: KIRP, disease_label: kidney papillary cell carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_kirp}
+      - {cancer_code: LAML, disease_label: acute myeloid leukemia, group: tcga_direct, selection: tcga, cache_stem: tcga_laml}
+      - {cancer_code: LIHC, disease_label: hepatocellular carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_lihc}
+      - {cancer_code: LUAD, disease_label: lung adenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_luad}
+      - {cancer_code: LUSC, disease_label: lung squamous cell carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_lusc}
+      - {cancer_code: MESO, disease_label: mesothelioma, group: tcga_direct, selection: tcga, cache_stem: tcga_meso}
+      - {cancer_code: OV, disease_label: ovarian serous cystadenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_ov}
+      - {cancer_code: PAAD, disease_label: pancreatic adenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_paad}
+      - {cancer_code: PCPG, disease_label: pheochromocytoma & paraganglioma, group: tcga_direct, selection: tcga, cache_stem: tcga_pcpg}
+      - {cancer_code: PRAD, disease_label: prostate adenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_prad}
+      - {cancer_code: READ, disease_label: rectum adenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_read}
+      - {cancer_code: SKCM, disease_label: skin cutaneous melanoma, group: tcga_direct, selection: tcga, cache_stem: tcga_skcm}
+      - {cancer_code: STAD, disease_label: stomach adenocarcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_stad}
+      - {cancer_code: TGCT, disease_label: testicular germ cell tumor, group: tcga_direct, selection: tcga, cache_stem: tcga_tgct}
+      - {cancer_code: THCA, disease_label: thyroid carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_thca}
+      - {cancer_code: THYM, disease_label: thymoma, group: tcga_direct, selection: tcga, cache_stem: tcga_thym}
+      - {cancer_code: UCEC, disease_label: uterine corpus endometrioid carcinoma, group: tcga_direct, selection: tcga, cache_stem: tcga_ucec}
+      - {cancer_code: UCS, disease_label: uterine carcinosarcoma, group: tcga_direct, selection: tcga, cache_stem: tcga_ucs}
+      - {cancer_code: UVM, disease_label: uveal melanoma, group: tcga_direct, selection: tcga, cache_stem: tcga_uvm}
+    special_handling: >
+      TCGA-only subset of the Treehouse 25.01 PolyA compendium. Samples
+      are selected by matching the Treehouse clinical disease label and
+      requiring `th_dataset_id` to start with `TCGA`. This deliberately
+      excludes GBM/LGG, SARC, and subtype cohorts that require additional
+      cBioPortal, GDC, or histology side tables; those remain source-specific
+      follow-ups under oncoref#296. Uses its own source_cohort so a future authoritative
+      GDC STAR-counts build can coexist without clobbering Treehouse-derived
+      artifacts.
+
+  - id: treehouse-polya-25-01-tcga-brca-tnbc
+    category: expression
+    cancer_codes: [BRCA_TNBC]
+    source_type: source-matrix-subset
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_BRCA_TNBC
+    source_project: Treehouse (TCGA-BRCA) x cBioPortal receptor status
+    source_version: Treehouse 25.01 PolyA; BRCA source-v5.22.10; cBioPortal datahub 0cc9138746c08b304f8dac92c31983e0ef44af1d
+    url: https://github.com/pirl-unc/oncoref/releases/download/source-v5.22.10/BRCA_per_sample_tpm.parquet
+    builder: scripts/build_brca_tnbc.py
+    unit: TPM
+    library_prep: polyA
+    citation: TCGA breast cancer receptor metadata (PMID 23000897); Treehouse Tumor Compendium 25.01 PolyA; cBioPortal datahub pinned revision.
+    source_pmid: PMID:23000897
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    pipeline_stem: treehouse_polya_25_01_tcga_brca_tnbc
+    tumor_origin: primary
+    routed_samples_may_overlap: true
+    special_handling: >
+      Exact column subset of the checksum-pinned released BRCA raw TPM matrix.
+      Select primary tumor barcodes only and require reported ER-negative and
+      PR-negative IHC plus negative HER2 resolved from IHC/FISH categories.
+      Definite FISH resolves missing/equivocal/indeterminate IHC; conflicting
+      definite IHC/FISH calls remain indeterminate. Never impute from PAM50 or
+      expression. Preserve all parent samples and exclusion reasons in the
+      membership audit. 157 primary TNBC tumors; 77 primary cases indeterminate.
+      Overlaps the BRCA umbrella and PAM50 cohorts; never sum their counts.
+      See docs/audits/brca-tnbc.md for pinned inputs and reproduction commands.
+
+  - id: treehouse-polya-25-01-tcga-thym-histology
+    category: expression
+    cancer_codes: [THYM, THYMCA]
+    source_type: source-matrix-subset
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_THYM_HISTOLOGY
+    source_project: Treehouse (TCGA-THYM) x cBioPortal WHO histology
+    source_version: Treehouse 25.01 PolyA; THYM source-v5.22.10; cBioPortal datahub 0cc9138746c08b304f8dac92c31983e0ef44af1d
+    url: https://github.com/pirl-unc/oncoref/releases/download/source-v5.22.10/THYM_per_sample_tpm.parquet
+    builder: scripts/build_tcga_thym_histology.py
+    processing_pipeline: treehouse_polya_25_01_tcga_thym_histology_tpm_to_tpm_oncoref_canonical_clean_tpm_16_9_75
+    unit: TPM
+    library_prep: polyA
+    citation: TCGA-THYM WHO histology and ICD-O-3 morphology (PMID 29444460; PMID 29395863); Treehouse Tumor Compendium 25.01 PolyA; cBioPortal datahub pinned revision.
+    source_pmid: PMID:29444460
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    pipeline_stem: treehouse_polya_25_01_tcga_thym_histology
+    tumor_origin: primary
+    routed_samples_may_overlap: false
+    expected_samples_by_code: {THYM: 108, THYMCA: 11}
+    special_handling: >
+      Exact disjoint column partition of the checksum-pinned released TCGA-THYM
+      raw TPM matrix (119 primary tumors). Require primary tumor barcodes (-01)
+      and concordant WHO histology plus ICD-O-3 morphology across pinned
+      cBioPortal PanCancer Atlas and TCGA-THYM clinical tables: 108 WHO Type
+      A/AB/B1/B2/B3 thymomas enter THYM and 11 WHO Type C / ICD-O-3 8586/3
+      thymic carcinomas enter THYMCA (zero indeterminate conflicts). THYM_EPITHELIAL
+      unions both disjoint cohorts (n=119). See docs/audits/thym-histology.md.
+
+  - id: treehouse-polya-25-01-tcga-brca-pam50
+    category: expression
+    cancer_codes: [BRCA_Basal, BRCA_HER2, BRCA_LumA, BRCA_LumB, BRCA_Normal]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_BRCA_PAM50
+    source_project: Treehouse (TCGA-BRCA) x cBioPortal PAM50
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_tcga_brca_pam50.py  # superseded cBioPortal subtype split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-BRCA subset split by cBioPortal PAM50 subtype calls
+      from brca_tcga_pan_can_atlas_2018. PMID 29625050.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_brca_pam50
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: BRCA_Basal, disease_label: breast invasive carcinoma, group: tcga_brca_pam50, selection: "cbio_clinical:brca_tcga_pan_can_atlas_2018:SUBTYPE:BRCA_Basal", cache_stem: tcga_brca_basal}
+      - {cancer_code: BRCA_HER2, disease_label: breast invasive carcinoma, group: tcga_brca_pam50, selection: "cbio_clinical:brca_tcga_pan_can_atlas_2018:SUBTYPE:BRCA_Her2", cache_stem: tcga_brca_her2}
+      - {cancer_code: BRCA_LumA, disease_label: breast invasive carcinoma, group: tcga_brca_pam50, selection: "cbio_clinical:brca_tcga_pan_can_atlas_2018:SUBTYPE:BRCA_LumA", cache_stem: tcga_brca_luma}
+      - {cancer_code: BRCA_LumB, disease_label: breast invasive carcinoma, group: tcga_brca_pam50, selection: "cbio_clinical:brca_tcga_pan_can_atlas_2018:SUBTYPE:BRCA_LumB", cache_stem: tcga_brca_lumb}
+      - {cancer_code: BRCA_Normal, disease_label: breast invasive carcinoma, group: tcga_brca_pam50, selection: "cbio_clinical:brca_tcga_pan_can_atlas_2018:SUBTYPE:BRCA_Normal", cache_stem: tcga_brca_normal}
+    special_handling: >
+      Treehouse carries TCGA-BRCA samples in the parent breast invasive
+      carcinoma disease bucket. This source joins each TCGA sample barcode
+      prefix to cBioPortal PanCancer Atlas patient SUBTYPE calls and routes
+      the five PAM50 cohorts separately. It uses a distinct source_cohort from
+      the unsplit BRCA cohort so subtype-derived references remain auditable.
+
+  - id: treehouse-polya-25-01-tcga-hnsc-hpv
+    category: expression
+    cancer_codes: [HNSC_HPVneg, HNSC_HPVpos]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_HNSC_HPV
+    source_project: Treehouse (TCGA-HNSC) x cBioPortal HPV
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_tcga_hnsc_hpv.py  # superseded cBioPortal HPV split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-HNSC subset split by cBioPortal HPV subtype calls
+      from hnsc_tcga_pan_can_atlas_2018. PMID 27568064.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_hnsc_hpv
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: HNSC_HPVneg, disease_label: head & neck squamous cell carcinoma, group: tcga_hnsc_hpv, selection: "cbio_clinical:hnsc_tcga_pan_can_atlas_2018:SUBTYPE:HNSC_HPV-", cache_stem: tcga_hnsc_hpvneg}
+      - {cancer_code: HNSC_HPVpos, disease_label: head & neck squamous cell carcinoma, group: tcga_hnsc_hpv, selection: "cbio_clinical:hnsc_tcga_pan_can_atlas_2018:SUBTYPE:HNSC_HPV+", cache_stem: tcga_hnsc_hpvpos}
+    special_handling: >
+      Treehouse carries TCGA-HNSC samples in the parent head and neck squamous
+      cell carcinoma disease bucket. This source joins each TCGA sample barcode
+      prefix to cBioPortal PanCancer Atlas patient SUBTYPE calls and routes
+      HPV-negative and HPV-positive cohorts separately. It uses a distinct
+      source_cohort from the unsplit HNSC cohort so subtype-derived references
+      remain auditable.
+
+  - id: treehouse-polya-25-01-tcga-luad-mut
+    category: expression
+    cancer_codes: [LUAD_EGFR, LUAD_KRAS, LUAD_STK11]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_LUAD_MUT
+    source_project: Treehouse (TCGA-LUAD) x cBioPortal mutation calls
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/build_treehouse_luad_mutation_split.py  # superseded cBioPortal mutation split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-LUAD subset split by cBioPortal mutation calls from
+      luad_tcga_pan_can_atlas_2018. PMID 25079552.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_luad_mut
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: LUAD_EGFR, disease_label: lung adenocarcinoma, group: tcga_luad_mut, selection: "cbio_mutation:luad_tcga_pan_can_atlas_2018:EGFR", cache_stem: tcga_luad_egfr}
+      - {cancer_code: LUAD_KRAS, disease_label: lung adenocarcinoma, group: tcga_luad_mut, selection: "cbio_mutation:luad_tcga_pan_can_atlas_2018:KRAS", cache_stem: tcga_luad_kras}
+      - {cancer_code: LUAD_STK11, disease_label: lung adenocarcinoma, group: tcga_luad_mut, selection: "cbio_mutation:luad_tcga_pan_can_atlas_2018:STK11,KEAP1", cache_stem: tcga_luad_stk11}
+    special_handling: >
+      Treehouse carries TCGA-LUAD samples in the parent lung adenocarcinoma
+      disease bucket. This source joins each TCGA sample barcode prefix to
+      cBioPortal PanCancer Atlas mutation calls and routes EGFR-mutant,
+      KRAS-mutant, and STK11/KEAP1-altered cohorts separately. STK11 and
+      KEAP1 are treated as a union because the oncoref registry code
+      LUAD_STK11 represents the immune-cold STK11/KEAP1 axis.
+
+  - id: treehouse-polya-25-01-tcga-sarc-histology
+    category: expression
+    cancer_codes: [SARC_WDLPS, SARC_DDLPS, SARC_PLEOLPS]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_SARC_HISTOLOGY
+    source_project: Treehouse (TCGA-SARC) x GDC primary diagnosis
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_sarc_subtypes.py  # superseded WDLPS GDC histology split
+      - scripts/sweep_sarc_rare_subtypes.py  # superseded DDLPS GDC histology split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-SARC liposarcoma samples split by GDC
+      diagnoses.primary_diagnosis. PMID 24071852.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_sarc_histology
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: SARC_WDLPS, disease_label: liposarcoma, group: tcga_sarc_histology, selection: "gdc_primary_diagnosis:TCGA-SARC:Liposarcoma, well differentiated", cache_stem: tcga_sarc_wdlps}
+      - {cancer_code: SARC_DDLPS, disease_label: liposarcoma, group: tcga_sarc_histology, selection: "gdc_primary_diagnosis:TCGA-SARC:Dedifferentiated liposarcoma", cache_stem: tcga_sarc_ddlps}
+      - {cancer_code: SARC_PLEOLPS, disease_label: liposarcoma, group: tcga_sarc_histology, selection: "gdc_primary_diagnosis:TCGA-SARC:Pleomorphic liposarcoma", cache_stem: tcga_sarc_pleolps}
+    special_handling: >
+      Treehouse carries TCGA-SARC liposarcoma samples in one parent
+      liposarcoma disease bucket. This source joins each TCGA sample barcode
+      prefix to the GDC TCGA-SARC diagnoses.primary_diagnosis table and routes
+      well-differentiated, dedifferentiated, and pleomorphic liposarcoma
+      separately. The two-sample PLEOLPS overlay is published as an additional
+      source; the four-sample GSE75885 RNA-seq matrix remains its selected raw
+      source matrix.
+
+  - id: treehouse-polya-25-01-tcga-ucec-subtype
+    category: expression
+    cancer_codes: [UCEC_POLE, UCEC_MSI, UCEC_CNL, UCEC_CNH]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_UCEC_SUBTYPE
+    source_project: Treehouse (TCGA-UCEC) x cBioPortal molecular subtype
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/build_tcga_ucec_subtype_split.py  # superseded cBioPortal subtype split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-UCEC subset split by cBioPortal molecular subtype calls
+      from ucec_tcga_pan_can_atlas_2018. PMID 23636398.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_ucec_subtype
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: UCEC_POLE, disease_label: endometrial carcinoma, group: tcga_ucec_subtype, selection: "cbio_clinical:ucec_tcga_pan_can_atlas_2018:SUBTYPE:UCEC_POLE", cache_stem: tcga_ucec_pole}
+      - {cancer_code: UCEC_MSI, disease_label: endometrial carcinoma, group: tcga_ucec_subtype, selection: "cbio_clinical:ucec_tcga_pan_can_atlas_2018:SUBTYPE:UCEC_MSI", cache_stem: tcga_ucec_msi}
+      - {cancer_code: UCEC_CNL, disease_label: endometrial carcinoma, group: tcga_ucec_subtype, selection: "cbio_clinical:ucec_tcga_pan_can_atlas_2018:SUBTYPE:UCEC_CN_LOW", cache_stem: tcga_ucec_cnl}
+      - {cancer_code: UCEC_CNH, disease_label: endometrial carcinoma, group: tcga_ucec_subtype, selection: "cbio_clinical:ucec_tcga_pan_can_atlas_2018:SUBTYPE:UCEC_CN_HIGH", cache_stem: tcga_ucec_cnh}
+    special_handling: >
+      Treehouse carries TCGA-UCEC samples in a parent uterine/endometrial
+      disease bucket. This source joins each TCGA sample barcode prefix to
+      cBioPortal PanCancer Atlas patient SUBTYPE calls and routes POLE, MSI,
+      copy-number-low, and copy-number-high cohorts separately. It uses a
+      distinct source_cohort from the unsplit UCEC cohort so subtype-derived
+      references remain auditable.
+
+  - id: treehouse-polya-25-01-tcga-stad-subtype
+    category: expression
+    cancer_codes: [STAD_EBV, STAD_MSI, STAD_GS, STAD_CIN]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_STAD_SUBTYPE
+    source_project: Treehouse (TCGA-STAD) x cBioPortal molecular subtype
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/build_tcga_stad_subtype_split.py  # superseded cBioPortal subtype split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-STAD subset split by cBioPortal molecular subtype calls
+      from stad_tcga_pan_can_atlas_2018. PMID 25079317.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_stad_subtype
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: STAD_EBV, disease_label: stomach adenocarcinoma, group: tcga_stad_subtype, selection: "cbio_clinical:stad_tcga_pan_can_atlas_2018:SUBTYPE:STAD_EBV", cache_stem: tcga_stad_ebv}
+      - {cancer_code: STAD_MSI, disease_label: stomach adenocarcinoma, group: tcga_stad_subtype, selection: "cbio_clinical:stad_tcga_pan_can_atlas_2018:SUBTYPE:STAD_MSI", cache_stem: tcga_stad_msi}
+      - {cancer_code: STAD_GS, disease_label: stomach adenocarcinoma, group: tcga_stad_subtype, selection: "cbio_clinical:stad_tcga_pan_can_atlas_2018:SUBTYPE:STAD_GS", cache_stem: tcga_stad_gs}
+      - {cancer_code: STAD_CIN, disease_label: stomach adenocarcinoma, group: tcga_stad_subtype, selection: "cbio_clinical:stad_tcga_pan_can_atlas_2018:SUBTYPE:STAD_CIN", cache_stem: tcga_stad_cin}
+    special_handling: >
+      Treehouse carries TCGA-STAD samples in the parent stomach adenocarcinoma
+      disease bucket. This source joins each TCGA sample barcode prefix to
+      cBioPortal PanCancer Atlas patient SUBTYPE calls and routes EBV, MSI,
+      genomically stable, and chromosomal-instability cohorts separately. The
+      cBioPortal STAD_POLE label is intentionally not routed because oncoref
+      does not currently carry a STAD_POLE registry code.
+
+  - id: treehouse-polya-25-01-tcga-coadread-msi
+    category: expression
+    cancer_codes: [COAD_MSI, COAD_MSS, READ_MSI, READ_MSS]
+    source_type: treehouse-compendium
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_COADREAD_MSI
+    source_project: Treehouse (TCGA-COAD/READ) x cBioPortal MSIsensor
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_tcga_coadread_msi.py  # superseded cBioPortal MSIsensor split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA-COAD/READ subset split by cBioPortal MSIsensor score
+      from coadread_tcga_pan_can_atlas_2018. PMID 26028255.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_coadread_msi
+    tumor_origin: primary
+    treehouse_cohorts:
+      - {cancer_code: COAD_MSI, disease_label: colon adenocarcinoma, group: tcga_coadread_msi, selection: "cbio_sample_clinical:coadread_tcga_pan_can_atlas_2018:MSI_SENSOR_SCORE:>=10", cache_stem: tcga_coad_msi}
+      - {cancer_code: COAD_MSS, disease_label: colon adenocarcinoma, group: tcga_coadread_msi, selection: "cbio_sample_clinical:coadread_tcga_pan_can_atlas_2018:MSI_SENSOR_SCORE:<10", cache_stem: tcga_coad_mss}
+      - {cancer_code: READ_MSI, disease_label: rectum adenocarcinoma, group: tcga_coadread_msi, selection: "cbio_sample_clinical:coadread_tcga_pan_can_atlas_2018:MSI_SENSOR_SCORE:>=10", cache_stem: tcga_read_msi}
+      - {cancer_code: READ_MSS, disease_label: rectum adenocarcinoma, group: tcga_coadread_msi, selection: "cbio_sample_clinical:coadread_tcga_pan_can_atlas_2018:MSI_SENSOR_SCORE:<10", cache_stem: tcga_read_mss}
+    special_handling: >
+      Treehouse carries TCGA-COAD and TCGA-READ samples in separate colon and
+      rectum disease buckets. This source joins each TCGA sample barcode prefix
+      to cBioPortal PanCancer Atlas sample-level MSIsensor scores and routes
+      MSI-H as MSI_SENSOR_SCORE >= 10, matching the existing oncoref
+      TREEHOUSE_POLYA_25_01_TCGA_COADREAD_MSI source-cohort provenance. MSS
+      rows use MSI_SENSOR_SCORE < 10.
+
+  - id: treehouse-polya-25-01-tcga-glioma
+    category: expression
+    cancer_codes: [GBM, LGG]
+    source_type: treehouse-compendium
+    accession: GSE294351
+    source_cohort: TREEHOUSE_POLYA_25_01_TCGA_SAMPLES
+    source_project: Treehouse (TCGA samples)
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_polya
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_tcga_glioma_split.py  # superseded GDC-project split
+    unit: log2(TPM+1)
+    expected_size_gb: 6.2
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      PolyA, TCGA glioma subset split by GDC project assignment.
+      GSE294351.
+    files:
+      tpm: Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Polya_hugo_log2tpm_58581genes_2025-02-27.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-PolyA_20250131v1.tsv
+    pipeline_stem: treehouse_polya_25_01_tcga_glioma_split
+    tumor_origin: mixed
+    treehouse_cohorts:
+      - {cancer_code: GBM, disease_label: glioma, group: tcga_glioma, selection: gdc_project:TCGA-GBM, cache_stem: tcga_gbm}
+      - {cancer_code: LGG, disease_label: glioma, group: tcga_glioma, selection: gdc_project:TCGA-LGG, cache_stem: tcga_lgg}
+    special_handling: >
+      Treehouse labels TCGA-GBM and TCGA-LGG samples with the shared
+      disease label `glioma`. This source splits that bucket by joining
+      each Treehouse TCGA sample barcode prefix to a cached GDC
+      case-to-project lookup, then routes TCGA-GBM and TCGA-LGG separately.
+      It uses the same source_cohort as the direct Treehouse TCGA sample cohort
+      so downstream source comparisons can treat it as part of the same
+      Treehouse-reprocessed TCGA expression origin.
+
+  - id: treehouse-ribod-25-01
+    category: expression
+    cancer_codes: [SARC_CHOR, RB, SARC_IFS, CMN]
+    source_type: treehouse-compendium
+    accession: GSE294353
+    source_cohort: TREEHOUSE_RIBOD_25_01
+    source_project: Treehouse
+    url: https://public.gi.ucsc.edu/~ekephart/public-data/#tumor_25.01_ribodeplete
+    builder: scripts/build_treehouse_source.py
+    sibling_builders:
+      - scripts/sweep_treehouse_ribod_cohorts.py  # superseded direct-cohort sweep
+    unit: log2(TPM+1)
+    expected_size_gb: 1
+    citation: >
+      Treehouse Childhood Cancer Initiative, Tumor Compendium 25.01
+      RiboDeplete (released Jan 2025; TPM matrix 2025-03-19).
+      GSE294353.
+    files:
+      tpm: Tumor-25.01-Ribodeplete_hugo_log2tpm_58581genes_2025-03-19.tsv
+      clinical: clinical_Treehouse-Tumor-Compendium-25.01-RiboD_20250306v1.tsv
+      tpm_url: https://xena.treehouse.gi.ucsc.edu/download/Tumor-25.01-Ribodeplete_hugo_log2tpm_58581genes_2025-03-19.tsv
+      clinical_url: https://xena.treehouse.gi.ucsc.edu/download/clinical_Treehouse-Tumor-Compendium-25.01-RiboD_20250306v1.tsv
+    pipeline_stem: treehouse_ribod_25_01
+    tumor_origin: mixed
+    treehouse_cohorts:
+      - {cancer_code: SARC_CHOR, disease_label: chordoma, group: ribod}
+      - {cancer_code: RB, disease_label: retinoblastoma, group: ribod}
+      - {cancer_code: SARC_IFS, disease_label: infantile fibrosarcoma, group: infantile_spindle, extra_notes: "Three libraries from two donors; molecular status is unknown in public Treehouse metadata."}
+      - {cancer_code: CMN, disease_label: congenital mesoblastic nephroma, group: infantile_spindle, extra_notes: "One diagnosis-labelled library; molecular status is unknown in public Treehouse metadata."}
+    special_handling: >
+      RiboD (ribo-depleted) sibling of treehouse-polya-25-01; 2,079
+      samples. Same builder works after pointing `--cache-dir` /
+      `--tpm-file` / `--clinical-file` at the RiboD files. For
+      raw values for genes in the single global technical-RNA panel can
+      differ from PolyA by more than 10x. Clean TPM replaces that 9%
+      compartment with the Treehouse PolyA reference composition for
+      every assay. The physical cohorts remain separate source_cohort
+      tags because clean TPM does not make the assays physically
+      equivalent.
+
+  - id: ega-ifs-cmn-wegert-2018
+    category: expression
+    cancer_codes: [SARC_IFS, CMN]
+    source_type: controlled-rnaseq
+    source_cohort: EGA_WEGERT_2018_IFS_CMN
+    source_project: EGA
+    accession: EGAD00001003885
+    project_id: EGAS00001002534
+    url: https://ega-archive.org/datasets/EGAD00001003885
+    data_access_url: https://ega-archive.org/access/data-access
+    access_level: controlled
+    acquisition_status: access_required
+    molecular_annotation_status: public_sample_level_annotations
+    unit: gene feature counts
+    library_prep: PolyA RNA-seq
+    citation: PMID 29915264 (Wegert 2018 CMN/IFS genomes and transcriptomes)
+    expected_samples_by_code: {SARC_IFS: 1, CMN: 18}
+    external_build_exemption: >
+      The 19 transcriptomes are controlled-access EGA data. Public
+      Supplementary Data 1 and 3 provide sample-level diagnosis and driver
+      annotations, but oncoref cannot publish expression until access is granted.
+    special_handling: >
+      Keep the public molecular annotations loadable while expression_available
+      remains false. Never infer a driver for a diagnosis-only sample.
+
+  - id: stjude-ifs-cmn-controlled
+    category: expression
+    cancer_codes: [SARC_IFS, CMN]
+    source_type: controlled-rnaseq
+    source_cohort: STJUDE_IFS_CMN_CONTROLLED
+    source_project: St. Jude Cloud / RTCG
+    url: https://docs.stjude.cloud/genomics-platform/about-our-data/data-sets-and-data-access-units
+    data_access_url: https://platform.stjude.cloud/data/cohorts
+    access_level: controlled
+    acquisition_status: case_ids_identified_access_required
+    molecular_annotation_status: controlled_pairing_required
+    unit: gene feature counts
+    external_build_exemption: >
+      Treehouse identifies the relevant St. Jude donor and library IDs, but
+      paired genomic annotations and source RNA-seq files require authorized
+      St. Jude access.
+    special_handling: >
+      Candidate donor IDs SJ030375, SJ031085, and SJ030433 are recorded in the
+      public molecular-provenance manifest. Public Treehouse expression remains
+      a separate physical source and does not prove a fusion call.
+
+  - id: ccdi-mci-ifs-cmn-screen
+    category: expression
+    cancer_codes: [SARC_IFS, CMN, SARC_NTRK_SPINDLE]
+    source_type: controlled-rnaseq
+    source_cohort: CCDI_MCI_PHS002790_IFS_CMN_SCREEN
+    source_project: CCDI Molecular Characterization Initiative
+    accession: phs002790
+    url: https://datacatalog.ccdi.cancer.gov/dataset/IDC-CCDI-MCI
+    data_access_url: https://dbgap.ncbi.nlm.nih.gov/aa/wga.cgi?page=login
+    access_level: controlled
+    acquisition_status: cohort_screen_required
+    molecular_annotation_status: controlled_pairing_required
+    unit: gene feature counts
+    external_build_exemption: >
+      CCDI MCI is a controlled candidate source. Eligible IFS, CMN, and related
+      spindle-cell cases must be identified after authorized metadata access.
+    special_handling: >
+      Do not promote broad spindle-cell candidates by diagnosis alone; require
+      compatible age, site, pathology, and sample-level molecular evidence.
+
+  - id: beataml-ohsu-2022
+    category: expression
+    cancer_codes: [LAML_APL, LAML_ELNadv, LAML_ELNfav, LAML_ELNint]
+    source_type: gdc
+    source_cohort: BEATAML_OHSU_2022
+    source_project: BeatAML 1.0
+    project_id: BEATAML1.0-COHORT
+    url: https://biodev.github.io/BeatAML2/
+    builder: scripts/build_gdc_source.py
+    processing_pipeline: gdc_beataml_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    expected_samples_by_code:
+      {LAML_APL: 20, LAML_ELNadv: 189, LAML_ELNfav: 238, LAML_ELNint: 154}
+    gdc_primary_diagnosis_routes:
+      LAML_APL:
+        - Acute promyelocytic leukaemia, PML-RAR-alpha
+      LAML_ELNfav:
+        - Acute myeloid leukemia with mutated CEBPA
+        - Acute myeloid leukemia, CBF-beta/MYH11
+        - Acute myeloid leukemia with t(8;21)(q22;q22); RUNX1-RUNX1T1
+        - Acute myeloid leukemia with mutated NPM1
+      LAML_ELNadv:
+        - Acute myeloid leukemia with myelodysplasia-related changes
+        - Therapy related myeloid neoplasm
+        - Acute myeloid leukemia with inv(3)(q21q26.2) or t(3;3)(q21;q26.2); RPN1-EVI1
+        - Acute myeloid leukemia with t(6;9)(p23;q34); DEK-NUP214
+        - Acute erythroid leukaemia
+      LAML_ELNint:
+        - Acute myeloid leukemia, NOS
+        - Acute myelomonocytic leukemia
+        - Acute monoblastic and monocytic leukemia
+        - Acute myeloid leukemia, minimal differentiation
+        - Acute myeloid leukemia without maturation
+        - Acute myeloid leukemia with maturation
+        - Acute myeloid leukemia with t(9;11)(p22;q23); MLLT3-MLL
+        - Acute megakaryoblastic leukaemia
+        - Myeloid sarcoma
+    unit: TPM
+    library_prep: polyA RNA-seq   # OHSU BeatAML Illumina TruSeq stranded mRNA (polyA)
+    expected_size_gb: 0
+    citation: BeatAML 2.0 (Bottomly 2022)
+    special_handling: >
+      Summary-only import; subgrouped by ELN risk and APL. Per-sample
+      data is available from BeatAML2 — backfill candidate for the
+      full rebuild.
+
+  - id: gse118014-pannet
+    category: expression
+    cancer_codes: [NET_PANCREAS]
+    source_type: recount3
+    accession: GSE118014
+    recount3_srp: SRP156049
+    recount3_route: all
+    expected_samples_by_code: {NET_PANCREAS: 33}
+    source_cohort: GSE118014_ALVAREZ_2018
+    source_project: GEO
+    builder: scripts/build_recount3_source.py
+    unit: recount3 Gencode-v26 coverage gene-sums
+    expected_size_gb: 0.1
+    citation: GSE118014 (Alvarez 2018)
+    special_handling: >
+      Well-differentiated PRIMARY pancreatic neuroendocrine tumors (n=33),
+      rebuilt from recount3 (SRP156049, Gencode v26) for coverage-complete
+      genes — see docs/recount3-integration.md. Distinct from the liver-met
+      PANNET shard (gse98894-midnet). Supersedes the summary-only import
+      (scripts/import_cancer_specific_expression.py).
+
+  - id: gse299759-chon
+    category: expression
+    cancer_codes: [SARC_CHON]
+    source_type: geo-matrix
+    accession: GSE299759
+    source_cohort: GSE299759_MEIJER_2026
+    source_project: GEO
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE299nnn/GSE299759/suppl/GSE299759_raw_counts.tsv.gz
+    file_name: GSE299759_raw_counts.tsv.gz
+    gene_id_col: ""
+    unit: raw_counts
+    expected_source_samples: 54
+    expected_samples_by_code: {SARC_CHON: 54}
+    expected_size_gb: 0
+    citation: GSE299759 (Meijer 2026)
+    special_handling: Chondrosarcoma.
+
+  - id: gse239531-chordoma
+    category: expression
+    cancer_codes: [SARC_CHOR]
+    source_type: geo-matrix
+    accession: GSE239531
+    source_cohort: GSE239531_VANOOST_2024
+    source_project: GEO
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE239nnn/GSE239531/suppl/GSE239531_raw_counts.tsv.gz
+    file_name: GSE239531_raw_counts.tsv.gz
+    gene_id_col: ""
+    unit: raw_counts
+    expected_source_samples: 20
+    expected_samples_by_code: {SARC_CHOR: 20}
+    expected_size_gb: 0
+    citation: GSE239531 (van Oost 2024, PMID 38272563)
+    special_handling: >
+      20 primary chordoma tumors; augments the 3-sample Treehouse
+      ribo-depleted CHOR cohort. Ensembl-keyed raw counts,
+      length-normalized to TPM by the shared CHON builder core.
+
+  - id: gse75885-sarc
+    category: expression
+    cancer_codes: [SARC_DDLPS, SARC_LGFMS, SARC_PLEOLPS]
+    source_type: geo-rnaseq
+    accession: GSE75885
+    source_cohort: GSE75885_DELESPAUL_2017
+    source_project: GEO
+    builder: scripts/build_gse75885_sarc_reference_expression.py
+    unit: RPKM   # processed matrix is RPKM-like; builder renormalizes to TPM
+    expected_size_gb: 0.02
+    citation: GSE75885 (Delespaul 2017, PMID 28278311)
+    library_prep: polyA RNA-seq   # Illumina HiSeq 2000
+    special_handling: >
+      Soft-tissue sarcoma subtypes (DDLPS n=19, PLEOLPS n=4, LGFMS n=2) from the
+      GEO processed RNA-seq matrix (GSE75885_Expression_117_sarcomas.tsv.gz),
+      per-sample subtype from series-matrix !Sample_title. Per-sample build (#305)
+      replacing the lost summary-only import. The 117-sample matrix also holds
+      LMS/UPS/MFS/pleomorphic-RMS other sources already cover.
+
+  - id: sclc-ucologne-2015
+    category: expression
+    cancer_codes: [SCLC, SCLC_ASCL1, SCLC_NEUROD1, SCLC_POU2F3, SCLC_YAP1]
+    source_type: geo-matrix
+    source_cohort: SCLC_UCOLOGNE_2015
+    source_project: University of Cologne
+    url: https://www.nature.com/articles/nature14664
+    builder: scripts/build_sclc_reference_expression.py
+    file_url: https://media.githubusercontent.com/media/cBioPortal/datahub/master/public/sclc_ucologne_2015/data_mrna_seq_fpkm.txt
+    file_name: data_mrna_seq_fpkm.txt
+    unit: FPKM
+    gene_id_col: Hugo_Symbol
+    drop_cols: [Entrez_Gene_Id]
+    expected_source_samples: 81
+    expected_samples_by_code:
+      {SCLC: 81, SCLC_ASCL1: 61, SCLC_NEUROD1: 8, SCLC_POU2F3: 10, SCLC_YAP1: 2}
+    routed_samples_may_overlap: true
+    expected_size_gb: 0
+    citation: SCLC U.Cologne 2015 (George 2015, PMID 26168399)
+    special_handling: Small-cell lung cancer summary import.
+
+  - id: target-nbl
+    category: expression
+    cancer_codes: [NBL, NBL_MYCNamp, NBL_MYCNnonamp]
+    source_type: gdc
+    project_id: TARGET-NBL
+    source_cohort: TARGET_NBL_2018
+    source_project: TARGET Neuroblastoma
+    builder: scripts/build_target_subprojects.py
+    processing_pipeline: gdc_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    expected_samples_by_code: {NBL: 155, NBL_MYCNamp: 33, NBL_MYCNnonamp: 122}
+    expected_source_samples: 155
+    routed_samples_may_overlap: true
+    gdc_primary_diagnosis_contains: [neuroblastoma, ganglioneuroblastoma]
+    tumor_origin: mixed
+    unit: TPM
+    library_prep: polyA RNA-seq   # TARGET Illumina TruSeq mRNA (polyA)
+    expected_size_gb: 0
+    citation: TARGET Neuroblastoma 2018
+    special_handling: >
+      One deterministic GDC sample per case: 153 primary tumors plus
+      two recurrent samples required to reproduce the published
+      155-sample matrix. MYCN status comes from cBioPortal
+      nbl_target_2018_pub; the one explicit Unknown call stays in the
+      non-amplified child to preserve the published 33/122 split.
+
+  - id: target-rt
+    category: expression
+    cancer_codes: [RT]
+    source_type: gdc
+    project_id: TARGET-RT
+    source_cohort: TARGET_RT_2017
+    source_project: TARGET Rhabdoid Tumor
+    builder: scripts/build_gdc_source.py
+    processing_pipeline: gdc_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    expected_samples_by_code: {RT: 63}
+    gdc_sample_types: [Primary Tumor]
+    gdc_primary_diagnosis_contains: [rhabdoid]
+    unit: TPM
+    library_prep: polyA RNA-seq   # TARGET Illumina TruSeq mRNA (polyA)
+    expected_size_gb: 0
+    citation: TARGET Rhabdoid Tumor 2017
+    special_handling: Backfill candidate from GDC.
+
+  - id: target-wt
+    category: expression
+    cancer_codes: [WILMS]
+    source_type: gdc
+    project_id: TARGET-WT
+    source_cohort: TARGET_WT_2015
+    source_project: TARGET Wilms Tumor
+    builder: scripts/build_gdc_source.py
+    processing_pipeline: gdc_star_counts_tpm_ensembl112_clean_tpm_16_9_75
+    expected_samples_by_code: {WILMS: 125}
+    gdc_sample_types: [Primary Tumor]
+    gdc_primary_diagnosis_contains: [nephroblastoma, wilms]
+    unit: TPM
+    library_prep: polyA RNA-seq   # TARGET Illumina TruSeq mRNA (polyA)
+    expected_size_gb: 0
+    citation: TARGET Wilms Tumor 2015
+    special_handling: Backfill candidate from GDC.
+
+  # ---- net-new: TCGA bulk-adult cohorts via GDC ----
+  # All 32 cohorts currently in pan-cancer-expression.csv as
+  # FPKM_<code> columns (median only). Backfilled per-sample via the
+  # parameterized GDC builder under plan milestone 3.
+
+  - id: tcga-acc
+    category: expression
+    cancer_codes: [ACC]
+    source_type: gdc
+    project_id: TCGA-ACC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.5
+    citation: TCGA Adrenocortical carcinoma
+
+  - id: tcga-blca
+    category: expression
+    cancer_codes: [BLCA]
+    source_type: gdc
+    project_id: TCGA-BLCA
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2
+    citation: TCGA Bladder urothelial carcinoma
+
+  - id: tcga-brca
+    category: expression
+    cancer_codes: [BRCA]
+    source_type: gdc
+    project_id: TCGA-BRCA
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 6
+    citation: TCGA Breast invasive carcinoma
+
+  - id: tcga-cesc
+    category: expression
+    cancer_codes: [CESC]
+    source_type: gdc
+    project_id: TCGA-CESC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1.5
+    citation: TCGA Cervical squamous cell carcinoma
+
+  - id: tcga-chol
+    category: expression
+    cancer_codes: [CHOL]
+    source_type: gdc
+    project_id: TCGA-CHOL
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.3
+    citation: TCGA Cholangiocarcinoma
+
+  - id: tcga-coad
+    category: expression
+    cancer_codes: [COAD]
+    source_type: gdc
+    project_id: TCGA-COAD
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Colon adenocarcinoma
+
+  - id: tcga-dlbc
+    category: expression
+    cancer_codes: [DLBC]
+    source_type: gdc
+    project_id: TCGA-DLBC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.3
+    citation: TCGA Diffuse large B-cell lymphoma
+
+  - id: tcga-esca
+    category: expression
+    cancer_codes: [ESCA]
+    source_type: gdc
+    project_id: TCGA-ESCA
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1
+    citation: TCGA Esophageal carcinoma
+
+  - id: tcga-gbm
+    category: expression
+    cancer_codes: [GBM]
+    source_type: gdc
+    project_id: TCGA-GBM
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1
+    citation: TCGA Glioblastoma multiforme
+
+  - id: tcga-hnsc
+    category: expression
+    cancer_codes: [HNSC]
+    source_type: gdc
+    project_id: TCGA-HNSC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Head and neck squamous cell carcinoma
+
+  - id: tcga-kich
+    category: expression
+    cancer_codes: [KICH]
+    source_type: gdc
+    project_id: TCGA-KICH
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.3
+    citation: TCGA Kidney chromophobe
+
+  - id: tcga-kirc
+    category: expression
+    cancer_codes: [KIRC]
+    source_type: gdc
+    project_id: TCGA-KIRC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Kidney renal clear cell carcinoma
+
+  - id: tcga-kirp
+    category: expression
+    cancer_codes: [KIRP]
+    source_type: gdc
+    project_id: TCGA-KIRP
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1.5
+    citation: TCGA Kidney renal papillary cell carcinoma
+
+  - id: tcga-laml
+    category: expression
+    cancer_codes: [LAML]
+    source_type: gdc
+    project_id: TCGA-LAML
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1
+    citation: TCGA Acute myeloid leukemia
+
+  - id: tcga-lgg
+    category: expression
+    cancer_codes: [LGG]
+    source_type: gdc
+    project_id: TCGA-LGG
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Brain lower-grade glioma
+
+  - id: tcga-lihc
+    category: expression
+    cancer_codes: [LIHC]
+    source_type: gdc
+    project_id: TCGA-LIHC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2
+    citation: TCGA Liver hepatocellular carcinoma
+
+  - id: tcga-luad
+    category: expression
+    cancer_codes: [LUAD]
+    source_type: gdc
+    project_id: TCGA-LUAD
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 3
+    citation: TCGA Lung adenocarcinoma
+
+  - id: tcga-lusc
+    category: expression
+    cancer_codes: [LUSC]
+    source_type: gdc
+    project_id: TCGA-LUSC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 3
+    citation: TCGA Lung squamous cell carcinoma
+
+  - id: tcga-meso
+    category: expression
+    cancer_codes: [MESO]
+    source_type: gdc
+    project_id: TCGA-MESO
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.4
+    citation: TCGA Mesothelioma
+
+  - id: tcga-ov
+    category: expression
+    cancer_codes: [OV]
+    source_type: gdc
+    project_id: TCGA-OV
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2
+    citation: TCGA Ovarian serous cystadenocarcinoma
+
+  - id: tcga-paad
+    category: expression
+    cancer_codes: [PAAD]
+    source_type: gdc
+    project_id: TCGA-PAAD
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1
+    citation: TCGA Pancreatic adenocarcinoma
+
+  - id: tcga-pcpg
+    category: expression
+    cancer_codes: [PCPG]
+    source_type: gdc
+    project_id: TCGA-PCPG
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.8
+    citation: TCGA Pheochromocytoma and Paraganglioma
+
+  - id: tcga-prad
+    category: expression
+    cancer_codes: [PRAD]
+    source_type: gdc
+    project_id: TCGA-PRAD
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Prostate adenocarcinoma
+
+  - id: tcga-read
+    category: expression
+    cancer_codes: [READ]
+    source_type: gdc
+    project_id: TCGA-READ
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.8
+    citation: TCGA Rectum adenocarcinoma
+
+  - id: tcga-sarc
+    category: expression
+    cancer_codes: [SARC]
+    source_type: gdc
+    project_id: TCGA-SARC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 1.5
+    citation: TCGA Sarcoma
+
+  - id: tcga-skcm
+    category: expression
+    cancer_codes: [SKCM]
+    source_type: gdc
+    project_id: TCGA-SKCM
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Skin cutaneous melanoma
+
+  - id: tcga-stad
+    category: expression
+    cancer_codes: [STAD]
+    source_type: gdc
+    project_id: TCGA-STAD
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2
+    citation: TCGA Stomach adenocarcinoma
+
+  - id: tcga-tgct
+    category: expression
+    cancer_codes: [TGCT]
+    source_type: gdc
+    project_id: TCGA-TGCT
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.6
+    citation: TCGA Testicular germ cell tumors
+
+  - id: tcga-thca
+    category: expression
+    cancer_codes: [THCA]
+    source_type: gdc
+    project_id: TCGA-THCA
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 2.5
+    citation: TCGA Thyroid carcinoma
+
+  - id: tcga-thym
+    category: expression
+    cancer_codes: [THYM]
+    source_type: gdc
+    project_id: TCGA-THYM
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.6
+    citation: TCGA Thymoma
+
+  - id: tcga-ucec
+    category: expression
+    cancer_codes: [UCEC]
+    source_type: gdc
+    project_id: TCGA-UCEC
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 3
+    citation: TCGA Uterine corpus endometrial carcinoma
+
+  - id: tcga-ucs
+    category: expression
+    cancer_codes: [UCS]
+    source_type: gdc
+    project_id: TCGA-UCS
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.3
+    citation: TCGA Uterine carcinosarcoma
+
+  - id: tcga-uvm
+    category: expression
+    cancer_codes: [UVM]
+    source_type: gdc
+    project_id: TCGA-UVM
+    builder: scripts/sweep_treehouse_tcga_cohorts.py
+    unit: TPM
+    expected_size_gb: 0.3
+    citation: TCGA Uveal melanoma
+
+  # ─── Generic GEO-matrix Tier-A sources ─────────────────────────────────
+  # All built via scripts/build_geo_matrix.py + the YAML config below.
+  # Each carries the source-id, the direct-download URL, the unit
+  # (TPM/FPKM/RPKM/log2-TPM/raw_counts), the gene-id type, and any
+  # special handling. `pirlygenes build <source-id>` dispatches to
+  # scripts/build_geo_matrix.py which reads this block.
+
+  - id: gse120328-hl
+    category: expression
+    cancer_codes: [HL]
+    source_type: recount3
+    accession: GSE120328
+    recount3_srp: SRP162356
+    recount3_route: hl_tumor_title
+    expected_samples_by_code: {HL: 5}
+    source_cohort: GSE120328_LAMPRECHT_2018
+    source_project: GEO
+    builder: scripts/build_recount3_source.py
+    unit: recount3 Gencode-v26 coverage gene-sums
+    citation: Lamprecht 2018 PMID 30546079 (cHL LCM bulk RNA-seq)
+    expected_size_gb: 0.05
+    special_handling: >
+      Lamprecht 2018 (cHL): LCM-enriched HRS tumour cells (sample titles
+      _TU; 5 paired non-tumour _NTC dropped → n=5). Rebuilt from recount3
+      (SRP162356, Gencode v26) for coverage-complete genes — see
+      docs/recount3-integration.md. HRS-cell-specific not whole-tumour —
+      flag for TME comparisons. Supersedes the FPKM author-matrix build
+      (scripts/build_geo_matrix.py).
+
+  - id: gse142334-fl
+    category: expression
+    cancer_codes: [FL]
+    source_type: geo-matrix
+    accession: GSE142334
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE142nnn/GSE142334/suppl/GSE142334_Proj_3970_htseq_all_samples.txt.gz
+    file_name: GSE142334_Proj_3970_htseq_all_samples.txt.gz
+    unit: raw_counts
+    gene_id_col: GeneID
+    gene_id_type: ensembl
+    drop_cols: [GeneSymbol]
+    sample_filter:
+      include_match: "F$"    # FL samples (suffix F); drop _T (transformed-FL)
+    source_cohort: GSE142334_FL_TFL_2021
+    source_project: GEO
+    citation: PMID 33569544 (FL/tFL paired bulk RNA-seq)
+    expected_size_gb: 0.01
+    notes: >
+      Paired biopsies; 6 FL (sample IDs end F) used; 6 transformed-FL
+      (suffix T) excluded by sample_filter. HTSeq raw counts (Ensembl
+      with version suffix) → length-normalized → per-sample TPM.
+
+  - id: gse248751-sarc-ccs
+    category: expression
+    cancer_codes: [SARC_CCS]
+    source_type: geo-matrix
+    accession: GSE248751
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE248nnn/GSE248751/suppl/GSE248751_human_CCS_counts.txt.gz
+    file_name: GSE248751_human_CCS_counts.txt.gz
+    unit: raw_counts
+    gene_id_col: ""
+    gene_id_type: ensembl
+    sample_filter:
+      include_match: "^hCCS_"    # tumor only; drop muscle1/2/3 controls
+    source_cohort: GSE248751_HUMAN_CCS_2023
+    source_project: GEO
+    citation: PMID 38136296 (Clear Cell Sarcoma frozen primary RNA-seq)
+    expected_size_gb: 0.01
+    notes: >
+      n=5 primary CCS tumors (hCCS_1..5). 3 muscle normal controls
+      excluded by sample_filter. Raw counts → length-norm TPM. Low n.
+
+  - id: prjna1083972-mmnst
+    category: expression
+    cancer_codes: [SARC_MMNST]
+    source_type: sra-ncbi-counts
+    builder: scripts/build_sra_ncbi_counts_source.py
+    accession: PRJNA1083972
+    sra_study: SRP493407
+    source_cohort: SRP493407_MMNST_2024
+    source_project: NCBI SRA Gene Feature counts
+    expected_samples_by_code: {SARC_MMNST: 3}
+    expected_gene_rows: 59068
+    unit: NCBI Gene Feature count-derived TPM
+    library_prep: poly(A)-selected mRNA in the paper; RANDOM in INSDC metadata
+    tumor_origin: primary
+    source_scale_class: ncbi_gene_feature_count_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    expected_size_gb: 0.08
+    citation: PMID:41995777; DOI:10.1007/s11596-026-00197-6; PRJNA1083972
+    source_version: NCBI SRA Gene Feature analyses SRZ3595337/SRZ3709728/SRZ3615119/SRZ3647871/SRZ3665545/SRZ3633285; RefSeq GCF_000001405.40-RS_2025_08 length reference; harmonized to Ensembl release 112
+    processing_pipeline: ncbi_sra_gene_feature_counts_refseq2025_gene_length_tpm_oncoref_canonical_clean_tpm_16_9_75
+    pipeline_stem: srp493407_mmnst_2024
+    counts_base_url: https://sra-rnaseq-analysis.s3.amazonaws.com
+    annotation:
+      release: GCF_000001405.40-RS_2025_08
+      url: https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/GCF_000001405.40_GRCh38.p14_genomic.gff.gz
+      sha256: 4920f0eae7e2197c50b67a201e06d657387137b49dd60f474b4f1d5b29334051
+      assembly_report_url: https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/GCF_000001405.40_GRCh38.p14_assembly_report.txt
+      assembly_report_sha256: 64318ddff470b69b261a667d813210044f60d4ce654253a547db80ff73638d38
+    runs:
+      - accession: SRR28227826
+        biosample: SAMN40263701
+        sample_title: Melanotic schwannoma-1
+        role: tumor
+        cancer_code: SARC_MMNST
+        analysis_accession: SRZ3633285
+        counts_md5: 4995f33e80a894675b796d40fa6ebac6
+      - accession: SRR28227825
+        biosample: SAMN40263702
+        sample_title: Melanotic schwannoma-2
+        role: tumor
+        cancer_code: SARC_MMNST
+        analysis_accession: SRZ3665545
+        counts_md5: 98f23070663216d17b245804d033edac
+      - accession: SRR28227824
+        biosample: SAMN40263703
+        sample_title: Melanotic schwannoma-3
+        role: tumor
+        cancer_code: SARC_MMNST
+        analysis_accession: SRZ3647871
+        counts_md5: a2648f45ab37f5e037b93504cf5a1a8e
+      - accession: SRR28227823
+        biosample: SAMN40263704
+        sample_title: Normal nerve -1
+        role: normal_control
+        analysis_accession: SRZ3615119
+        counts_md5: 99e6dd42f0a3bb23f3aeef1a3b1ce076
+      - accession: SRR28227822
+        biosample: SAMN40263705
+        sample_title: Normal nerve -2
+        role: normal_control
+        analysis_accession: SRZ3709728
+        counts_md5: 653005d7238b83c2f83d03c4883af607
+      - accession: SRR28227821
+        biosample: SAMN40263706
+        sample_title: Normal nerve -3
+        role: normal_control
+        analysis_accession: SRZ3595337
+        counts_md5: 817b6ea3f095f075794210eb65a68fa4
+    notes: >
+      Three primary MMNST tumors and three independent normal-nerve donor
+      controls. NCBI-generated gene-count tables for all six runs are recorded
+      in the build audit; only the tumor runs enter the SARC_MMNST reference
+      matrix. The paper reports oligo(dT) mRNA enrichment, while INSDC metadata
+      report random library selection. This ultra-rare n=3 cohort has thin tail
+      estimates.
+    special_handling: >
+      Verify each NCBI Gene Feature count table and the RefSeq annotation by
+      their pinned checksums. The generic NCBI GEO pipeline page still names
+      GRCh38.p13 / Annotation Release 109.20190905, but these June 2026 SRZ
+      tables contain 6,574 GeneIDs absent from that release. Their 59,068-row
+      universe has length parity for all but 15 rows with RefSeq 2025_08.
+      Convert counts to TPM using primary-assembly exon-union lengths, matching
+      NCBI's published count-to-TPM behavior, and fall back to gene spans when
+      no exon is annotated.
+      Never route independent normal controls SRR28227821/22/23 into the tumor
+      reference.
+
+  - id: prjna994918-vscc
+    category: expression
+    cancer_codes: [VSCC]
+    source_type: sra-ncbi-counts
+    builder: scripts/build_sra_ncbi_counts_source.py
+    accession: PRJNA994918
+    sra_study: SRP449588
+    source_cohort: SRP449588_VSCC_2024
+    source_project: NCBI SRA Gene Feature counts
+    expected_samples_by_code: {VSCC: 9}
+    expected_gene_rows: 59068
+    unit: NCBI Gene Feature count-derived TPM
+    library_prep: poly(A)-selected paired-end bulk RNA-seq
+    tumor_origin: mixed
+    source_scale_class: ncbi_gene_feature_count_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    expected_size_gb: 0.01
+    citation: PMID:38898085; DOI:10.1038/s41525-024-00418-8; PRJNA994918
+    source_pmid: PMID:38898085
+    source_version: NCBI SRA Gene Feature analyses SRZ1277119/SRZ1610788/SRZ1611554/SRZ1278215/SRZ1276871/SRZ1277376/SRZ1277597/SRZ1277053/SRZ1611176 (scf_rnaseq_gene_counts 0.5.6); RefSeq GCF_000001405.40-RS_2025_08 length reference; harmonized to Ensembl release 112
+    processing_pipeline: ncbi_sra_gene_feature_counts_refseq2025_gene_length_tpm_oncoref_canonical_clean_tpm_16_9_75
+    pipeline_stem: srp449588_vscc_2024
+    counts_base_url: https://sra-rnaseq-analysis.s3.amazonaws.com
+    annotation:
+      release: GCF_000001405.40-RS_2025_08
+      url: https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/GCF_000001405.40_GRCh38.p14_genomic.gff.gz
+      sha256: 4920f0eae7e2197c50b67a201e06d657387137b49dd60f474b4f1d5b29334051
+      assembly_report_url: https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/GCF_000001405.40_GRCh38.p14_assembly_report.txt
+      assembly_report_sha256: 64318ddff470b69b261a667d813210044f60d4ce654253a547db80ff73638d38
+    runs:
+      - accession: SRR25281082
+        biosample: SAMN36452469
+        sample_title: Tumor 1
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1277119
+        counts_md5: caa1e284733eb089ed6390e542f283c7
+      - accession: SRR25281081
+        biosample: SAMN36452470
+        sample_title: Tumor 2
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1610788
+        counts_md5: 0f64820228edf129974196a316b91da6
+      - accession: SRR25281080
+        biosample: SAMN36452471
+        sample_title: Tumor 3
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1611554
+        counts_md5: 5a10ca5ef7db29bbea71936862b010e7
+      - accession: SRR25281079
+        biosample: SAMN36452472
+        sample_title: Tumor 4
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1278215
+        counts_md5: 33592acddc78f4ad63a9f34676b2f397
+      - accession: SRR25281078
+        biosample: SAMN36452473
+        sample_title: Tumor 5
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1276871
+        counts_md5: e2e632e6a967df8b326885ddf1cb8bbc
+      - accession: SRR25281077
+        biosample: SAMN36452474
+        sample_title: Tumor 6
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1277376
+        counts_md5: 89652601851e72b462ca0cae096ffa06
+      - accession: SRR25281076
+        biosample: SAMN36452475
+        sample_title: Tumor 7
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1277597
+        counts_md5: 2bbdc59a3cae7a77879a21aa56489cad
+      - accession: SRR25281074
+        biosample: SAMN36452476
+        sample_title: Tumor 8
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1277053
+        counts_md5: ca59de2d7553c63e2c05ec330b9c1f4c
+      - accession: SRR25281073
+        biosample: SAMN36452477
+        sample_title: Tumor 9
+        role: tumor
+        cancer_code: VSCC
+        analysis_accession: SRZ1611176
+        counts_md5: 9757a6f81a9e78e73face52bb0ffa23a
+    notes: >
+      Nine independent invasive vulvar squamous cell carcinomas with RIN above
+      6 were selected from the thirteen-tumor study and sequenced as poly(A),
+      paired-end bulk RNA-seq. Tumors 1-4, 6, and 9 were reported as primary;
+      Tumors 5, 7, and 8 as recurrent; and the Tumor 2 biopsy came from a
+      metastatic site. This mixed-origin n=9 cohort is a direct reference but
+      remains reference-only rather than independently classification-ready.
+      Direct per-tumor HPV evidence is preserved in the molecular-provenance
+      manifest and is never inferred from diagnosis or expression.
+    special_handling: >
+      Verify every NCBI Gene Feature count table and the RefSeq annotation by
+      its pinned checksum. All nine analyses use paired RF libraries,
+      scf_rnaseq_gene_counts 0.5.6, and assembly GCF_000001405.40; their
+      reported alignment rates span 55.21-70.15%. Convert counts to TPM using
+      primary-assembly exon-union lengths and harmonize uniquely to Ensembl
+      release 112. Keep the mixed primary, recurrent, and metastatic-site
+      composition explicit in all public reference metadata.
+
+  - id: gse328026-sarc-pec
+    category: expression
+    cancer_codes: [SARC_PEC]
+    source_type: geo-matrix
+    accession: GSE328026
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE328nnn/GSE328026/suppl/GSE328026_TPMs_all_Samples.txt.gz
+    file_name: GSE328026_TPMs_all_Samples.txt.gz
+    unit: TPM
+    gene_id_col: ""
+    gene_id_type: auto
+    source_cohort: GSE328026_PECOMA_2026
+    source_project: GEO
+    citation: GSE328026 (PEComa TPMs, PMID 42331846, public Apr 2026)
+    source_pmid: PMID:42331846
+    source_version: GSE328026 (PEComa TPMs, PMID 42331846, public Apr 2026); gene-id-type=hugo; unit=TPM; harmonized to Ensembl release 112
+    processing_pipeline: gse328026_pecoma_2026_tpm_to_tpm_ensembl112_clean_tpm_16_9_75
+    expected_size_gb: 0.01
+    notes: >
+      PEComa TPM source matrix n=69; released reference artifacts use 66
+      sample_expression_qc_v3 pass samples; harmonized to Ensembl 112.
+
+  - id: gse241095-sarc-ks-skin
+    category: expression
+    cancer_codes: [SARC_KS]
+    source_type: geo-matrix
+    accession: GSE241095
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE241nnn/GSE241095/suppl/GSE241095_Final_skin_asperpapersamplecode.csv.gz
+    file_name: GSE241095_Final_skin_asperpapersamplecode.csv.gz
+    unit: TPM
+    gene_id_col: ""
+    gene_id_type: auto
+    sep: ","
+    sample_filter:
+      include_match: "T$"     # tumor samples (suffix T); drop matched normals (suffix N)
+    source_cohort: GSE241095_KS_SKIN_2023
+    source_project: GEO
+    citation: PMID 37740179 (Kaposi sarcoma skin lesions, Lidenge 2023)
+    expected_size_gb: 0.01
+    notes: >
+      n=10 cutaneous KS lesions (sample IDs start KS_); 10 matched
+      normals excluded by sample_filter. Companion GI shard adds
+      another n=12 KS lesions if needed.
+
+  # GSE76354 is a NIH3T3 mouse transfection experiment, not AcCC tumor RNA-seq.
+  # GSE294016 below now supplies the diagnosis-filtered human AcCC cohort.
+
+  - id: gse294016-salivary-histology
+    category: expression
+    cancer_codes: [ADCC, ACINIC]
+    source_type: geo-matrix
+    builder: scripts/build_geo_matrix.py
+    accession: GSE294016
+    url: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE294016
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE294nnn/GSE294016/suppl/GSE294016_TPM_mat.tsv.gz
+    file_name: GSE294016_TPM_mat.tsv.gz
+    unit: TPM
+    gene_id_col: ""
+    gene_id_type: ensembl
+    transposed: true   # matrix is samples-as-rows × genes-as-cols (ENSG headers)
+    sample_to_cancer_code:
+      mapping_file: gse294016-sample-diagnoses.csv
+    expected_source_samples: 95
+    expected_samples_by_code:
+      ADCC: 57
+      ACINIC: 3
+    source_cohort: GSE294016_BARTL_2025_SGC
+    source_project: GEO
+    source_version: Bartl 2025 Supplementary Dataset 1 Table 1 diagnosis mapping
+    tumor_origin: mixed
+    pipeline_stem: gse294016_bartl_2025_diagnosis_split
+    processing_pipeline: gse294016_bartl_2025_diagnosis_split_tpm_to_tpm_oncoref_canonical_clean_tpm_16_9_75
+    citation: PMID 40506428 (Bartl 2025 salivary gland cancer panel, Supplementary Dataset 1)
+    expected_size_gb: 0.02
+    notes: >
+      Bartl 2025 salivary-gland cancer bulk RNA-seq panel: 95 matrix rows from
+      93 RNA-sequenced patients. Supplementary Dataset 1 Table 1 routes ACC to
+      ADCC (n=57, including repeated P-58 and P-77 biopsies) and AciCC to ACINIC
+      (n=3). The remaining 35 adenocarcinoma, BCC, CEPA, MEC, SDC, mesenchymal,
+      and other samples are excluded from histology-specific artifacts. The
+      matrix is transposed (rows = samples, cols = versioned Ensembl IDs).
+
+  - id: gse235092-merkel
+    category: expression
+    cancer_codes: [NEC_MERKEL]
+    source_type: geo-matrix
+    accession: GSE235092
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE235nnn/GSE235092/suppl/GSE235092_all_bulk_counts.csv.gz
+    file_name: GSE235092_all_bulk_counts.csv.gz
+    unit: raw_counts
+    gene_id_col: Symbol
+    gene_id_type: symbol
+    sep: ","
+    source_cohort: GSE235092_MERKEL_2024
+    source_project: GEO
+    citation: GSE235092 (Merkel cell carcinoma bulk RNA-seq panel)
+    expected_size_gb: 0.01
+    notes: >
+      All 91 bulk-RNA Merkel cell carcinoma tumor samples
+      (Sample_source_name == "Merkel Cell Carcinoma (MCC)"); symbol-keyed
+      raw counts → length-normalized → per-sample TPM. The MCPyV viral
+      transcripts (57kT / ALTO / …) drop out as non-human at harmonization.
+
+  - id: drmetrics-lnen-2020
+    category: expression
+    cancer_codes: [NET_LUNG, NEC_LUNG_LARGECELL]
+    source_type: github-release
+    builder: scripts/build_lnen_drmetrics_reference_expression.py
+    source_cohort: DRMETRICS_ALCALA_2019_LNEN
+    source_project: GEO (DR-metrics / Alcala LNEN)
+    url: https://github.com/IARCbioinfo/DRMetrics
+    expected_size_gb: 0.05
+    citation: PMID 31431620 (Alcala 2019) + PMID 33203751 (Gabriel 2020)
+    files:
+      counts_zip: read_counts_all.txt.zip
+      attributes_zip: Attributes.txt.zip
+    special_handling: >
+      IARC pan-LNEN cohort, 238 samples uniformly processed (STAR +
+      featureCounts, GENCODE v33, GRCh38). Histology routed via
+      Attributes.txt Histopathology_simplified — Typical/Atypical/
+      Carcinoid/Supra_carcinoid (n=118) → LUNG_NET_LC; LCNEC (n=69)
+      → LUNG_NET_LCNEC; SCLC (n=51) skipped (covered by SCLC
+      UCologne 2015).
+
+  - id: gse270638-meningioma
+    category: expression
+    cancer_codes: [MENINGIOMA]
+    source_type: geo-matrix
+    accession: GSE270638
+    url: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE270638
+    builder: scripts/build_geo_matrix.py
+    file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE270nnn/GSE270638/suppl/GSE270638_MNG_RNAseq_Htseq_RawCounts.txt.gz
+    file_name: GSE270638_MNG_RNAseq_Htseq_RawCounts.txt.gz
+    file_sha256: 7a0486612342707c7c1b58fdc4a8361667c6891019582dd4f8bf088c0cd8b4e3
+    file_bytes: 20298059
+    soft_file_url: https://ftp.ncbi.nlm.nih.gov/geo/series/GSE270nnn/GSE270638/soft/GSE270638_family.soft.gz
+    soft_file_name: GSE270638_family.soft.gz
+    soft_file_md5: 456979eb335728019be5c297b3489789
+    soft_file_bytes: 14141
+    unit: raw_counts
+    gene_id_col: gene_id
+    symbol_col: gene_symbol
+    drop_cols: [gene_type]
+    expected_source_samples: 384
+    expected_samples_by_code: {MENINGIOMA: 384}
+    source_cohort: GSE270638_MENINGIOMA_2024
+    source_project: GEO
+    source_version: GSE270638 public 2024-08-21; raw-count matrix sha256 7a0486612342707c7c1b58fdc4a8361667c6891019582dd4f8bf088c0cd8b4e3; harmonized to Ensembl release 112
+    processing_pipeline: gse270638_htseq_raw_counts_gene_length_tpm_ensembl112_clean_tpm_16_9_75
+    source_scale_class: linear_rnaseq_tpm
+    linear_tpm_comparable: true
+    tpm_proxy: false
+    tumor_origin: mixed
+    library_prep: fresh-frozen bulk RNA-seq
+    expected_size_gb: 0.02
+    citation: GSE270638; BioProject PRJNA1127224
+    notes: >
+      The public processed matrix contains 384 tumor columns and 60,662 gene
+      rows. GEO's free-text Overall design says n=994, while the accession
+      exposes 384 samples and the downloadable matrix contains exactly those
+      384 identifiers. Build and release only the auditable matrix cohort; do
+      not manufacture or impute the unexposed 610 profiles.
+
+  # ─── GPL570 Affymetrix HG-U133 Plus 2.0 microarray sources ────────────
+  # Generic builder lives in pirlygenes/builders/affy_gpl570.py +
+  # scripts/build_gpl570_microarray.py. Produces a TPM-PROXY (probe-max →
+  # anti-log2 → per-sample sum-to-1e6) — not directly comparable to
+  # RNA-seq TPM in absolute magnitude; within-sample gene rank order is
+  # preserved. processing_pipeline is tagged 'gpl570_microarray_tpm_proxy_...'
+  # so consumers can hold the caveat.
+  #
+  # NOTE: no GPL570 source entries are currently registered. Both
+  # candidate cohorts audited in May 2026 turned out wrong:
+  #   - GSE63790 (Dürig HCL) is a Vemurafenib drug-treatment timecourse
+  #     (24 samples, 4 patients × DMSO/drug × time × replicates), not a
+  #     clinical reference. Dropped.
+  #   - GSE21050 (Chibon CINSARC) is 310 STS samples — UPS / LMS /
+  #     dedifferentiated liposarcoma only, zero myxoid liposarcoma —
+  #     so it cannot supply SARC_MYXLPS. Dropped.
+  # The builder + YAML schema are kept in place for the next audited
+  # GPL570 cohort.
+
+  # ─── GEO RAW.tar series-matrix-routed sources ─────────────────────────
+  # Custom one-off builder; the RAW.tar contains many per-sample HTSeq
+  # count files keyed by GSM, and the series_matrix is parsed for the
+  # primary-site / tissue characteristic to route samples to cancer codes.
+
+  - id: gse98894-midnet
+    category: expression
+    cancer_codes: [NET_MIDGUT, NET_PANCREAS, NET_RECTAL]
+    source_type: recount3
+    accession: GSE98894
+    recount3_srp: SRP107025
+    recount3_route: net_origin
+    expected_samples_by_code: {NET_MIDGUT: 81, NET_PANCREAS: 113, NET_RECTAL: 18}
+    source_cohort: GSE98894_ALVAREZ_2018_NET
+    source_project: GEO
+    builder: scripts/build_recount3_source.py
+    unit: recount3 Gencode-v26 coverage gene-sums
+    expected_size_gb: 0.1
+    citation: PMID 30013182 (Alvarez 2018 NET master regulator analysis)
+    special_handling: >
+      Rebuilt from recount3 (SRP107025, Gencode v26) for coverage-complete
+      genes — the author HTSeq counts dropped XAGE1A/XAGE1B; recount3
+      recovers them (see docs/recount3-integration.md). Routed by recount3
+      sample 'origin' attribute: ~81 SI-NET → MID_NET, ~113 PNET → PANNET,
+      ~18 rectal NET → REC_NET. EVERY sample is a liver metastasis; all
+      shards tagged tumor_origin=metastasis, metastasis_site=liver. The
+      PANNET shard here is distinct from the primary-tumor
+      GSE118014_ALVAREZ_2018 PANNET shard — both coexist. Supersedes the
+      RAW.tar HTSeq build (scripts/build_gse98894_midgut_net.py). REC_NET
+      registry code was added with the original build.
+
+  # ─── v5.5.0 microarray cohorts ────────────────────────────────────────
+  # First production use of the generalized microarray builder
+  # (build_microarray_source) — previously GPL570-only, now handles
+  # any GEO platform whose acc.cgi text view exposes a probe→gene-
+  # symbol table.
+
+  - id: gse32662-mtc
+    category: expression
+    cancer_codes: [MTC]
+    source_type: geo-microarray
+    builder: scripts/build_v5_5_microarray_cohorts.py
+    builder_args: ["--only", "mtc"]
+    accession: GSE32662
+    platform: GPL6480
+    citation: GSE32662 (Pringle 2012 medullary thyroid carcinoma)
+    expected_size_gb: 0.05
+    source_cohort: GSE32662_PRINGLE_2012_MTC
+    source_project: GEO
+    tumor_origin: primary
+    unit: TPM proxy
+    processing_pipeline: GPL6480 series-matrix log2 intensity to TPM proxy; Ensembl 112
+    special_handling: >
+      Agilent Human Genome 4x44K v1 (GPL6480) microarray series; 49
+      primary MTC cases × ~3 hybridization replicates = 52 samples.
+      series_matrix log2 intensity → probe-max → anti-log2 → per-
+      sample sum-to-1e6 (TPM-proxy). Within-sample gene rank
+      preserved; absolute TPM-proxy NOT comparable to RNA-seq cohorts.
+      Biology sanity check: CALCA (calcitonin, defining MTC marker)
+      p95 ~3400 TPM-proxy; CHGA ~948; CEACAM5 ~481.
+
+  - id: gse11482-cmn
+    category: expression
+    cancer_codes: [CMN]
+    source_type: geo-microarray
+    builder: scripts/build_v5_5_microarray_cohorts.py
+    builder_args: ["--only", "cmn"]
+    accession: GSE11482
+    platform: GPL96
+    citation: PMID 20212451 (Gadd 2010 pediatric renal tumors)
+    expected_size_gb: 0.05
+    source_cohort: GSE11482_GADD_2010_CMN
+    source_project: GEO
+    tumor_origin: primary
+    unit: TPM proxy
+    processing_pipeline: GPL96 series-matrix log2 intensity to TPM proxy; Ensembl 112
+    special_handling: >
+      Twelve pretreatment cellular CMNs with at least 80% viable tumor.
+      Affymetrix HG-U133A intensity is converted to a within-sample TPM proxy
+      for cross-platform marker and rank validation. It is not absolute RNA-seq
+      TPM and must not be pooled into RNA-seq centroids.
+
+  - id: gse85383-ess
+    category: expression
+    cancer_codes: [SARC_ESS_LG, SARC_ESS_HG]
+    source_type: geo-microarray
+    builder: scripts/build_v5_5_microarray_cohorts.py
+    builder_args: ["--only", "ess"]
+    accession: GSE85383
+    source_project: GEO
+    source_cohort: GSE85383_YOSHIDA_2017_ESS
+    source_version: GSE85383/GPL22303
+    unit: TPM proxy
+    tumor_origin: primary
+    expected_samples_by_code: {SARC_ESS_LG: 9, SARC_ESS_HG: 4}
+    citation: PMID 29066508 (Yoshida 2017 ESS / UUS)
+    processing_pipeline: GPL22303 series-matrix log2 intensity with GPL13497 symbol bridge to TPM proxy; Ensembl 112
+    special_handling: >
+      Primary endometrial stromal sarcoma samples only: 9 low-grade and
+      4 high-grade tumors selected from the 25-sample study. UUS and LMS
+      samples are excluded. Microarray-derived TPM proxy preserves gene rank
+      but is not directly comparable to absolute RNA-seq TPM.
+
+  - id: unc-nutm1
+    category: expression
+    cancer_codes: [NUTM]
+    source_type: unc-case-series
+    builder: scripts/build_local_fastq_salmon_source.py
+    builder_args: ["--source-id", "unc-nutm1"]
+    access_level: controlled
+    acquisition_status: local_manifest_required
+    expected_samples_by_code: {NUTM: 3}
+    source_project: UNC NUTM1 case series
+    source_cohort: UNC_NUTM1
+    source_version: Controlled UNC NUTM1 paired-end RNA-seq case series, Salmon 1.10.1 against Ensembl 115 GRCh38.p14 cDNA and ncRNA
+    unit: TPM
+    source_scale_class: salmon_gene_tpm
+    linear_tpm_comparable: true
+    tumor_origin: primary
+    processing_pipeline: local_fastq_salmon_ensembl115_gene_tpm_oncoref_canonical_clean_tpm_16_9_75
+    pipeline_stem: unc_nutm1_salmon
+    reference:
+      combined_file: Homo_sapiens.GRCh38.115.cdna_ncrna.fa.gz
+      combined_sha256: cb3481247fad636b3043fd585788f90bea5825c3f01805f333b103f2a56b3540
+      fastas:
+        - file_name: Homo_sapiens.GRCh38.cdna.all.fa.gz
+          url: https://ftp.ensembl.org/pub/release-115/fasta/homo_sapiens/cdna/Homo_sapiens.GRCh38.cdna.all.fa.gz
+          sha256: 93af088ed22a46daa9645fc6292fb120c1e4ffe791d24abbcbd35062666c03f1
+        - file_name: Homo_sapiens.GRCh38.ncrna.fa.gz
+          url: https://ftp.ensembl.org/pub/release-115/fasta/homo_sapiens/ncrna/Homo_sapiens.GRCh38.ncrna.fa.gz
+          sha256: 7825db09257902df82172928537c1da16cfe79edcca56425556f74f1507437a0
+    special_handling: Three de-identified primary tumors. Only one passes sample QC. Two exceed the 70% zero-expression limit. Treat the all-sample summary as a sensitivity analysis. The Treehouse series is separate.
+
+  - id: gse30929-lps
+    category: expression
+    cancer_codes: [SARC_WDLPS, SARC_DDLPS, SARC_PLEOLPS, SARC_MYXLPS]
+    source_type: geo-microarray
+    builder: scripts/build_v5_5_microarray_cohorts.py
+    builder_args: ["--only", "lps"]
+    accession: GSE30929
+    platform: GPL96
+    citation: PMID 22241786 (Singer 2007 MSKCC 140-sample LPS classifier)
+    expected_size_gb: 0.1
+    source_cohort: GSE30929_SINGER_2007_LPS
+    source_project: GEO
+    tumor_origin: primary
+    special_handling: >
+      Affymetrix HG-U133A (GPL96) microarray; 140 primary liposarcomas
+      from MSKCC, explicitly histology-tagged via char_subtype: 52 WD-LPS,
+      40 DD-LPS, 20 pleomorphic, 17 myxoid, 11 myxoid/round-cell. The
+      round-cell variant IS high-grade myxoid LPS (WHO grade III, same
+      FUS::DDIT3 fusion entity), so both collapse to SARC_MYXLPS (n=28).
+      Builds 4 shards from one cohort via sample_include_regex
+      (matched against char_subtype). MYXLPS biology validates:
+      FABP4 2799 / ADIPOQ 917 / PPARG 424 (adipogenic program),
+      FUS+DDIT3 both ~165 (fusion partners both expressed), STAT3 253 +
+      JAK1 207 (FUS-DDIT3/JAK-STAT axis per PMC8851354).

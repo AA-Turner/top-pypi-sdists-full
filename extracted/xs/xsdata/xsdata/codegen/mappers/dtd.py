@@ -1,8 +1,8 @@
 import sys
 from collections.abc import Iterator
-from typing import Any
 
 from xsdata.codegen.models import Attr, AttrType, Class, Extension, Restrictions
+from xsdata.codegen.paths import CHOICE, SEQUENCE, Place
 from xsdata.models.dtd import (
     Dtd,
     DtdAttribute,
@@ -16,6 +16,7 @@ from xsdata.models.dtd import (
 )
 from xsdata.models.enums import DataType, Tag
 from xsdata.utils.constants import DEFAULT_ATTR_NAME
+from xsdata.utils.ids import unique_id
 
 
 class DtdMapper:
@@ -31,8 +32,16 @@ class DtdMapper:
         Yields:
             An iterator of mapped classes.
         """
+        elements = {element.name: element for element in dtd.elements}
         for element in dtd.elements:
-            yield cls.build_class(element, dtd.location)
+            target = cls.build_class(element, dtd.location)
+            for attr in target.attrs:
+                child = elements.get(attr.name)
+                if child and attr.tag == Tag.ELEMENT:
+                    attr.types[0].qname = child.qname
+                    if child.namespace != target.namespace:
+                        attr.namespace = child.namespace or ""
+            yield target
 
     @classmethod
     def build_class(cls, element: DtdElement, location: str) -> Class:
@@ -47,6 +56,7 @@ class DtdMapper:
         """
         target = Class(
             qname=element.qname,
+            namespace=element.namespace,
             ns_map=element.ns_map,
             tag=Tag.ELEMENT,
             location=location,
@@ -79,7 +89,7 @@ class DtdMapper:
         attr_type = cls.build_attribute_type(target, attribute)
         attr = Attr(
             name=attribute.name,
-            namespace=target.ns_map.get(attribute.prefix),
+            namespace=attribute.prefix and target.ns_map.get(attribute.prefix),
             tag=Tag.ATTRIBUTE,
             types=[attr_type],
         )
@@ -105,20 +115,10 @@ class DtdMapper:
             default: The default attribute type
             default_value: The default value
         """
+        attr.restrictions.min_occurs = int(default == DtdAttributeDefault.REQUIRED)
         attr.restrictions.max_occurs = 1
-        if default == DtdAttributeDefault.REQUIRED:
-            attr.restrictions.min_occurs = 1
-        elif default == DtdAttributeDefault.IMPLIED:
-            attr.restrictions.min_occurs = 0
-        elif default == DtdAttributeDefault.FIXED:
-            attr.fixed = True
-            attr.restrictions.min_occurs = 1
-            attr.default = default_value
-        elif default_value is not None:
-            attr.restrictions.min_occurs = 1
-            attr.default = default_value
-        else:
-            attr.restrictions.min_occurs = 0
+        attr.fixed = default == DtdAttributeDefault.FIXED
+        attr.default = default_value
 
     @classmethod
     def build_attribute_type(cls, target: Class, attribute: DtdAttribute) -> AttrType:
@@ -185,48 +185,52 @@ class DtdMapper:
         target.extensions.append(extension)
 
     @classmethod
-    def build_content(cls, target: Class, content: DtdContent, **kwargs: Any):
+    def build_content(cls, target: Class, content: DtdContent, path: Place = ()):
         """Build class content.
 
         Args:
             target: The target class instance
             content: The dtd content instance.
-            **kwargs: Additional restriction arguments.
+            path: The steps from the outermost container to the content
         """
         content_type = content.type
         if content_type == DtdContentType.ELEMENT:
-            restrictions = cls.build_restrictions(content.occur, **kwargs)
+            restrictions = cls.build_restrictions(content.occur, path)
             cls.build_element(target, content.name, restrictions)
         elif content_type == DtdContentType.SEQ:
-            cls.build_content_tree(target, content, **kwargs)
+            cls.build_content_tree(target, content, SEQUENCE, path)
         elif content_type == DtdContentType.OR:
-            params = cls.build_occurs(content.occur)
-            params.update(
-                {
-                    "choice": id(content),
-                    "min_occurs": 0,
-                }
-            )
-            params.update(**kwargs)
-            cls.build_content_tree(target, content, **params)
+            cls.build_content_tree(target, content, CHOICE, path)
         else:  # content_type == DtdContentType.PCDATA:
-            restrictions = cls.build_restrictions(content.occur, **kwargs)
+            restrictions = cls.build_restrictions(content.occur)
             cls.build_value(target, restrictions)
 
     @classmethod
-    def build_content_tree(cls, target: Class, content: DtdContent, **kwargs: Any):
+    def build_content_tree(
+        cls, target: Class, content: DtdContent, name: str, path: Place
+    ):
         """Build the class content tree.
+
+        The parser nests the containers in pairs, (a,b,c) is (a,(b,c)),
+        the ones that occur once are part of their parent.
 
         Args:
             target: The target class instance
             content: The dtd content instance
-            **kwargs: Additional restriction arguments
+            name: The step name of the container
+            path: The steps from the outermost container to the content
         """
+        is_nested = bool(path) and path[-1][0] == name
+        if not is_nested or content.occur != DtdContentOccur.ONCE:
+            occurs = cls.build_occurs(content.occur)
+            step = (name, unique_id(), occurs["min_occurs"], occurs["max_occurs"])
+            path = (*path, step)
+
         if content.left:
-            cls.build_content(target, content.left, **kwargs)
+            cls.build_content(target, content.left, path)
 
         if content.right:
-            cls.build_content(target, content.right, **kwargs)
+            cls.build_content(target, content.right, path)
 
     @classmethod
     def build_occurs(cls, occur: DtdContentOccur) -> dict:
@@ -257,20 +261,19 @@ class DtdMapper:
         }
 
     @classmethod
-    def build_restrictions(cls, occur: DtdContentOccur, **kwargs: Any) -> Restrictions:
+    def build_restrictions(
+        cls, occur: DtdContentOccur, path: Place = ()
+    ) -> Restrictions:
         """Map the dtd content occur instance to a restriction instance.
 
         Args:
             occur: The DtdContentOccur to be mapped
-            **kwargs: Additional restriction arguments
+            path: The steps from the outermost container to the content
 
         Returns:
             The mapped restrictions instance.
         """
-        params = cls.build_occurs(occur)
-        params.update(kwargs)
-
-        return Restrictions(**params)
+        return Restrictions(path=list(path), **cls.build_occurs(occur))
 
     @classmethod
     def build_element(cls, target: Class, name: str, restrictions: Restrictions):
@@ -283,7 +286,7 @@ class DtdMapper:
         """
         types = AttrType(qname=name, native=False)
         attr = Attr(
-            name=name, tag=Tag.ELEMENT, types=[types], restrictions=restrictions.clone()
+            name=name, tag=Tag.ELEMENT, types=[types], restrictions=restrictions
         )
         attr.index = len(target.attrs)
         target.attrs.append(attr)
@@ -301,7 +304,7 @@ class DtdMapper:
             name=DEFAULT_ATTR_NAME,
             tag=Tag.EXTENSION,
             types=[types],
-            restrictions=restrictions.clone(),
+            restrictions=restrictions,
         )
         attr.index = len(target.attrs)
         target.attrs.append(attr)

@@ -1,0 +1,107 @@
+name: build
+
+on:
+  push:
+    branches:
+      - 3.5.x-maintenance
+      - release**
+    paths-ignore:
+      - "**.md"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+# This will cancel previous run if a newer job that obsoletes the said previous
+# run, is started.
+# Based on https://github.com/zulip/zulip/commit/4a11642cee3c8aec976d305d51a86e60e5d70522
+concurrency:
+  group: "${{ github.workflow }}-${{ github.head_ref || github.run_id }}"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}-latest
+    # We need an explicit timeout because sometimes the batch_runner test never
+    # completes.
+    timeout-minutes: 6
+    strategy:
+      fail-fast: False
+      matrix:
+        os: [windows, ubuntu, macos]
+        python-version: ["3.15"]
+        pip-pre: [""]
+        include:
+          - os: ubuntu
+            python-version: "3.14"
+          - os: ubuntu
+            python-version: "3.13"
+          - os: ubuntu
+            python-version: "3.12"
+          - os: ubuntu
+            python-version: "3.15"
+            pip-pre: "--pre"
+          # Disabled for now. See https://github.com/mesa/mesa/issues/1253
+          #- os: ubuntu
+          #  python-version: 'pypy-3.8'
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
+          cache: "pip"
+      - name: Install uv
+        run: pip install uv
+      - name: Install Mesa and dependencies
+        run: uv pip install --system .[dev] ${{ matrix.pip-pre }}
+      - name: Setup Playwright
+        run: playwright install chromium-headless-shell
+      - name: Test with pytest
+        run: pytest --durations=10 tests/ -Werror -Wdefault::PendingDeprecationWarning -W "ignore:websockets.legacy is deprecated:DeprecationWarning"
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.15"
+      - run: pip install uv
+      - run: uv pip install --system .[dev]
+      - run: playwright install chromium-headless-shell
+      - run: python -Im pytest -p pytest_cov --cov --cov-report=xml --cov-report=markdown-append:"${GITHUB_STEP_SUMMARY}" --cov-context=test tests/
+      - uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.15"
+          allow-prereleases: true
+          cache: "pip"
+      - name: Install uv
+        run: pip install uv
+      - name: Install Mesa
+        run: uv pip install --system .[examples]
+      - name: Checkout mesa-examples
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: mesa/mesa-examples
+          ref: mesa-3.x
+          path: mesa-examples
+      - name: Test examples
+        run: |
+          cd mesa-examples
+          pytest -rA -Werror -Wdefault::PendingDeprecationWarning -W "ignore:websockets.legacy is deprecated:DeprecationWarning" test_examples.py

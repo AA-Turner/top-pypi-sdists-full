@@ -1,0 +1,11 @@
+[package]
+name = "statementkit"
+description = "Parse brokerage statement content into actionable numbers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository = "https://github.com/veratist/statementkit"
+readme = "../../README.md"
+
+[dependencies]

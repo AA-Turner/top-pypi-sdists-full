@@ -19,9 +19,9 @@ import re
 import time
 
 from .. import fhem, generic, utils
-from ..core import notify
+from ..core import memory, notify
 from ..fhem_modules import UPDATE_HINT
-from ..timeline import classify
+from ..timeline import classify, running
 from . import importer
 from . import miner as miner_mod
 from .miner import Miner
@@ -29,7 +29,8 @@ from .model import importance, probability
 from .store import Store
 
 # new values of the time series are written to the database this often
-FLUSH_INTERVAL = 60
+# every write costs the SD card about 70 kB, no matter how few values it has
+FLUSH_INTERVAL = 300
 # the learned rules (up to some MB), not too often on SD cards
 SAVE_INTERVAL = 6 * 3600
 # suggestions listed in the notification
@@ -707,6 +708,7 @@ class habits(generic.FhemModule):
                 )
             finally:
                 self._loading = False
+            await self._free_memory()
         except Exception:
             self.logger.exception("Failed to load what habits learned, starting new")
         self._loaded = True
@@ -800,6 +802,7 @@ class habits(generic.FhemModule):
         """timeline databases, FileLog files and DbLog devices of FHEM"""
         timeline = glob.glob(os.path.join(os.getcwd(), ".fhempy", "timeline", "*.db"))
         if timeline:
+            await running.flush()
             # the timeline module stores all events of FHEM, FileLog and
             # DbLog only a part of them (and big DbLog queries make FHEM wait)
             return timeline, [], []
@@ -910,6 +913,7 @@ class habits(generic.FhemModule):
                 if source is not None:
                     source.close()
             await self._after_import()
+            await self._free_memory()
 
     def _replay_day(self, events, end, status):
         """runs in a worker thread: replays the events of one day, then
@@ -1041,7 +1045,13 @@ class habits(generic.FhemModule):
                 self.logger.exception(f"Failed to evaluate {rule.key}")
                 continue
             self.miner.finish_evaluation(group, rule, analysis)
+        await self._free_memory()
         await self.process_suggestions()
+
+    async def _free_memory(self):
+        """after an analysis or the start: both need a lot for a moment"""
+        self.miner.forget_contexts()
+        await utils.run_blocking(functools.partial(memory.trim))
 
     async def update_counters(self):
         """user actions right away, the number of candidates once a minute"""
@@ -1568,7 +1578,9 @@ class habits(generic.FhemModule):
             return self.text("unknown", n=params["suggestion"])
 
         async def compute():
-            return self._analysis_text(rule, await self._analyse(rule, True, True))
+            analysis = await self._analyse(rule, True, True)
+            await self._free_memory()
+            return self._analysis_text(rule, analysis)
 
         return await self._answer(f"rule {rule.key}", compute)
 
@@ -1587,7 +1599,7 @@ class habits(generic.FhemModule):
         scored = []
         once = 0
         for rule in rules:
-            hits = sum(o[1] for o in rule.observations)
+            hits = rule.observations.hits
             if hits >= 2:
                 scored.append((hits, rule))
             else:
@@ -1654,6 +1666,7 @@ class habits(generic.FhemModule):
             # no new model fits here: they come with the next user action
             analysis = await self._analyse(rule, True, False)
             self._details[rule.key] = (count, analysis)
+        await self._free_memory()
         if len(self._details) > 200:
             # only the latest ones
             for key in list(self._details)[:-100]:

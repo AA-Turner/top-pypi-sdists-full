@@ -181,7 +181,7 @@ class RuntimePlace(Place):
     base: str
     """The runtime's address (``https://…`` or ``http://127.0.0.1:…``)."""
     agent_uid: str
-    headers: Dict[str, str] = field(default_factory=dict)
+    headers: Dict[str, str] = field(default_factory=dict, repr=False)
     where: str = "cloud"
     client: Any = None
     """An ``httpx`` client standing in for the network (a test)."""
@@ -329,9 +329,21 @@ class RuntimePlace(Place):
                     response = await http.request(
                         "POST", f"{self.url}{path}", **request
                     )
+        except httpx.ReadTimeout:
+            if not body.get("goes_on"):
+                raise SessionsRefused(
+                    503, f"The runtime at {self.base} did not answer: ReadTimeout"
+                ) from None
+            raise SessionsRefused(
+                504,
+                f"The agent did not finish within {int(timeout)} s. Its turn goes on: what it "
+                "says is kept in the session (`agent sessions show`), and a call it "
+                "holds waits in `agent approvals ls`.",
+            ) from None
         except httpx.HTTPError as error:
             raise SessionsRefused(
-                503, f"The runtime at {self.base} did not answer: {error}"
+                503,
+                f"The runtime at {self.base} did not answer: {str(error) or type(error).__name__}",
             ) from None
         if response.status_code >= 300:
             try:
@@ -392,12 +404,15 @@ class RuntimePlace(Place):
         *,
         session_uid: str = "",
         name: str = "",
+        new_uid: str = "",
         timeout: float = 600.0,
     ) -> Dict[str, Any]:
         """One turn of the agent: ``text`` as the next message of the session
         ``session_uid`` (``POST …/sessions/{session_uid}/messages``), or, with
         no session named, as the opener of a new one (``POST …/sessions``, a
-        session of the deployment its agent serves when it serves one). A
+        session of the deployment its agent serves when it serves one), under
+        the ULID ``new_uid`` when the caller chose one: it knows the address
+        before the turn ends. A
         named session the runtime does not hold but its store keeps — one a
         resumed runtime could not open again by itself, one paused, one
         transferred — is resumed first (``POST …/sessions/{session_uid}/resume``).
@@ -417,10 +432,13 @@ class RuntimePlace(Place):
         from agent_runtimes.agents.acting import ACTING_REQUIRED_EVENT
         from agent_runtimes.agents.deployments import session_result
 
+        # One line posted by a command: its turn goes on when this request
+        # is closed before it ends (`LiveSession.turn_goes_on`).
+        posted = {"text": text, "goes_on": True}
         if session_uid:
             try:
                 streamed = await self._stream(
-                    f"/{session_uid}/messages", {"text": text}, timeout
+                    f"/{session_uid}/messages", posted, timeout
                 )
             except SessionsRefused as refused:
                 if refused.status != 404:
@@ -431,7 +449,7 @@ class RuntimePlace(Place):
                 # refused there.
                 await self._stream(f"/{session_uid}/resume", {}, timeout)
                 streamed = await self._stream(
-                    f"/{session_uid}/messages", {"text": text}, timeout
+                    f"/{session_uid}/messages", posted, timeout
                 )
         else:
             # A session of the deployment the agent serves, when it serves one.
@@ -439,7 +457,9 @@ class RuntimePlace(Place):
                 "",
                 {
                     "opener": text,
+                    "goes_on": True,
                     **({"name": name} if name else {}),
+                    **({"session_uid": new_uid} if new_uid else {}),
                     **await self.serves(),
                 },
                 timeout,

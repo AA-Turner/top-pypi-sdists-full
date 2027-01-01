@@ -1,5 +1,11 @@
 //! WebAssembly bindings for djvu-rs.
 //!
+//! **Not part of the Rust API.** These items exist to be compiled by
+//! `wasm-bindgen` into the npm package. Their contract is the npm package's
+//! TypeScript declarations, versioned with the npm package
+//! (`docs/api-compatibility.md` §1, "Binding tier"), so the module is
+//! `#[doc(hidden)]`.
+//!
 //! Exposes a minimal browser-friendly API via `wasm-bindgen`:
 //!
 //! - [`WasmDocument`] — parsed DjVu document, created from raw bytes.
@@ -49,39 +55,10 @@ use wasm_bindgen::prelude::*;
 
 use crate::{
     djvu_document::DjVuDocument,
-    djvu_render::{Quality, RenderError, RenderOptions, RenderRect, RenderRequest},
+    djvu_render::{Quality, RenderError, RenderRect, RenderRequest},
     djvu_tile,
-    pixmap::Pixmap,
     render_size::RenderSize,
 };
-
-/// The coarse preview, or `None` when the page has no background.
-fn render_coarse(
-    page: &crate::djvu_document::DjVuPage,
-    opts: &RenderOptions,
-) -> Result<Option<Pixmap>, RenderError> {
-    match RenderRequest::new(opts.clone())
-        .quality(Quality::Coarse)
-        .operation("render_coarse")
-        .pixmap(page)
-    {
-        Err(RenderError::NoBackground) => Ok(None),
-        result => result.map(Some),
-    }
-}
-
-/// Progressive frame `chunk_n`: background chunks `0..=chunk_n` and every
-/// other layer.
-fn render_progressive(
-    page: &crate::djvu_document::DjVuPage,
-    opts: &RenderOptions,
-    chunk_n: usize,
-) -> Result<Pixmap, RenderError> {
-    RenderRequest::new(opts.clone())
-        .quality(Quality::Step(chunk_n))
-        .operation("render_progressive")
-        .pixmap(page)
-}
 
 // ── WasmPixmap — Rust-owned pixel buffer (#611) ──────────────────────────────
 
@@ -101,8 +78,8 @@ fn render_progressive(
 ///   — the Rust-side allocation is reused across frames (a progressive
 ///   session allocates once instead of once per refinement pass).
 ///
-/// The existing copying `render*` methods are unchanged for callers that need
-/// independently owned JS bytes.
+/// [`WasmPage::render`] and [`to_bytes`](WasmPixmap::to_bytes) stay for
+/// callers that need independently owned JS bytes.
 #[wasm_bindgen]
 pub struct WasmPixmap {
     data: Vec<u8>,
@@ -193,7 +170,8 @@ pub struct WasmRenderRequest {
 
 #[wasm_bindgen]
 impl WasmRenderRequest {
-    /// A full-quality render of the whole page at `target_dpi`.
+    /// A full-quality render of the whole page at `target_dpi`. Here and in
+    /// every other method, a `target_dpi` of `0` is the page's own resolution.
     #[wasm_bindgen(constructor)]
     pub fn new(target_dpi: u32) -> WasmRenderRequest {
         WasmRenderRequest {
@@ -447,91 +425,18 @@ impl WasmPage {
     pub fn text_zones_json(&self, target_dpi: u32) -> Result<Option<String>, JsError> {
         let page = crate::foreign::page(&self.doc, self.index)
             .map_err(|e| JsError::new(&e.to_string()))?;
-
-        let (render_w, render_h) = RenderSize::at_dpi(page, target_dpi as f32).display;
-
-        let Some(layer) = page
-            .text_layer_at_size(render_w, render_h)
-            .map_err(|e| JsError::new(&e.to_string()))?
-        else {
-            return Ok(None);
-        };
-
-        let mut buf = String::from("[");
-        let mut first = true;
-        for zone in &layer.zones {
-            collect_leaf_zones(zone, &mut buf, &mut first);
-        }
-        buf.push(']');
-        Ok(Some(buf))
+        page_text_zones_json(page, target_dpi)
     }
 
     /// Number of BG44 background chunks on this page.
     ///
-    /// Determines how many refinement steps are available via
-    /// [`render_progressive`](Self::render_progressive). Returns `0` for bilevel-only pages.
+    /// Determines how many refinement steps a [`WasmRenderRequest`] can ask
+    /// for with `set_step`. Returns `0` for bilevel-only pages.
     pub fn bg44_chunk_count(&self) -> u32 {
         self.doc
             .page(self.index)
             .map(|p| p.bg44_chunks().len() as u32)
             .unwrap_or(0)
-    }
-
-    /// Fast coarse render — decodes only the first BG44 chunk (~5 ms for a
-    /// typical color page).
-    ///
-    /// @deprecated Use `render_request` with `set_coarse()`.
-    ///
-    /// Returns `undefined` for bilevel-only pages (no BG44 data); use
-    /// [`render`](Self::render) for those.  For color pages the result is a blurry but
-    /// instantly visible preview; call [`render_progressive`](Self::render_progressive) or [`render`](Self::render)
-    /// on a Web Worker to produce the final image.
-    ///
-    /// Throws on decode error.
-    pub fn render_coarse(
-        &self,
-        target_dpi: u32,
-    ) -> Result<Option<js_sys::Uint8ClampedArray>, JsError> {
-        let page = crate::foreign::page(&self.doc, self.index)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-
-        let opts = crate::foreign::render_opts_for_dpi(page, target_dpi as f32);
-        let pm = render_coarse(page, &opts).map_err(|e| JsError::new(&e.to_string()))?;
-        Ok(pm.map(|p| {
-            let arr = js_sys::Uint8ClampedArray::new_with_length(p.data.len() as u32);
-            arr.copy_from(&p.data);
-            arr
-        }))
-    }
-
-    /// Progressive render — decodes BG44 chunks 0..=`chunk_n` plus all
-    /// foreground layers (JB2 mask, text).
-    ///
-    /// @deprecated Use `render_request` with `set_step(chunk_n)`.
-    ///
-    /// `chunk_n = 0` is equivalent to [`render_coarse`](Self::render_coarse) but also composites
-    /// the mask. Each subsequent call with `chunk_n += 1` adds one more
-    /// wavelet refinement pass. After the last chunk the result is identical
-    /// to [`render`](Self::render).
-    ///
-    /// Use [`bg44_chunk_count`](Self::bg44_chunk_count) to find the maximum valid `chunk_n`
-    /// (`bg44_chunk_count() - 1`).
-    ///
-    /// Throws on decode error or if `chunk_n` is out of range.
-    pub fn render_progressive(
-        &self,
-        target_dpi: u32,
-        chunk_n: u32,
-    ) -> Result<js_sys::Uint8ClampedArray, JsError> {
-        let page = crate::foreign::page(&self.doc, self.index)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-
-        let opts = crate::foreign::render_opts_for_dpi(page, target_dpi as f32);
-        let pm = render_progressive(page, &opts, chunk_n as usize)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-        let arr = js_sys::Uint8ClampedArray::new_with_length(pm.data.len() as u32);
-        arr.copy_from(&pm.data);
-        Ok(arr)
     }
 
     /// Render the page at `target_dpi` and return raw RGBA pixels
@@ -567,29 +472,6 @@ impl WasmPage {
         let page = crate::foreign::page(&self.doc, self.index)
             .map_err(|e| JsError::new(&e.to_string()))?;
         render_request_into(page, request, out).map_err(|e| JsError::new(&e.to_string()))
-    }
-
-    /// Render into a caller-owned [`WasmPixmap`], reusing its Rust-side
-    /// allocation (#611).
-    ///
-    /// @deprecated Use `render_request(new WasmRenderRequest(target_dpi), out)`.
-    pub fn render_into_pixmap(&self, target_dpi: u32, out: &mut WasmPixmap) -> Result<(), JsError> {
-        self.render_request(&WasmRenderRequest::new(target_dpi), out)
-    }
-
-    /// Progressive render into a caller-owned [`WasmPixmap`] (#611): the same
-    /// refinement semantics as [`render_progressive`](Self::render_progressive).
-    ///
-    /// @deprecated Use `render_request` with `set_step(chunk_n)`.
-    pub fn render_progressive_into_pixmap(
-        &self,
-        target_dpi: u32,
-        chunk_n: u32,
-        out: &mut WasmPixmap,
-    ) -> Result<(), JsError> {
-        let mut request = WasmRenderRequest::new(target_dpi);
-        request.set_step(chunk_n);
-        self.render_request(&request, out)
     }
 
     // ── Tile-first rendering (#691, contract in docs/tile-rendering.md) ──────
@@ -638,9 +520,9 @@ impl WasmPage {
     }
 
     /// Render one tile at progressive quality step `chunk_n` (BG44 chunks
-    /// `0..=chunk_n` only), byte-identical to the tile's rectangle of
-    /// [`render_progressive`](Self::render_progressive) with the same
-    /// `chunk_n`. Partial-quality tiles are never cached.
+    /// `0..=chunk_n` only), byte-identical to the tile's rectangle of a
+    /// [`render_request`](Self::render_request) with `set_step(chunk_n)`.
+    /// Partial-quality tiles are never cached.
     ///
     /// On bilevel pages (no BG44 data) `chunk_n = 0` is the full render.
     /// Throws on decode error, a grid violation, or `chunk_n` out of range.
@@ -706,6 +588,30 @@ impl WasmPage {
 }
 
 // ── Text zone helpers ─────────────────────────────────────────────────────────
+
+/// Leaf text zones of `page` as a JSON array, scaled to a render at
+/// `target_dpi`. `None` when the page has no text layer.
+fn page_text_zones_json(
+    page: &crate::djvu_document::DjVuPage,
+    target_dpi: u32,
+) -> Result<Option<String>, JsError> {
+    let (render_w, render_h) = RenderSize::at_dpi(page, target_dpi as f32).display;
+
+    let Some(layer) = page
+        .text_layer_at_size(render_w, render_h)
+        .map_err(|e| JsError::new(&e.to_string()))?
+    else {
+        return Ok(None);
+    };
+
+    let mut buf = String::from("[");
+    let mut first = true;
+    for zone in &layer.zones {
+        collect_leaf_zones(zone, &mut buf, &mut first);
+    }
+    buf.push(']');
+    Ok(Some(buf))
+}
 
 /// Recursively collect leaf zones (zones without children) into a JSON array.
 fn collect_leaf_zones(zone: &crate::text::TextZone, buf: &mut String, first: &mut bool) {
@@ -775,6 +681,7 @@ mod lazy {
         AsyncComponentResolver, LazyDocument, LazyIndirectDocument, from_async_reader_lazy_local,
     };
     use crate::djvu_document::{ComponentId, ComponentKind, ComponentResolveError, DjVuPage};
+    use crate::{djvu_tile, render_size::RenderSize};
 
     /// Fetch granularity. 64 KiB matches the native HTTP-Range probe (#584):
     /// the whole head + DIRM index of a 500-component book fits in one block,
@@ -941,6 +848,17 @@ mod lazy {
             self.inner.page_count() as u32
         }
 
+        /// Fetch (or reuse) page `index` and return a handle with the tile
+        /// and text methods.
+        pub async fn page(&self, index: u32) -> Result<WasmLazyPage, JsError> {
+            let page = self
+                .inner
+                .page_async(index as usize)
+                .await
+                .map_err(|e| JsError::new(&e.to_string()))?;
+            Ok(WasmLazyPage { page })
+        }
+
         /// Fetch (or reuse) page `index` and return `[width_px, height_px, dpi]`
         /// at the page's native resolution.
         pub async fn page_info(&self, index: u32) -> Result<js_sys::Uint32Array, JsError> {
@@ -987,6 +905,114 @@ mod lazy {
         }
     }
 
+    /// One page of a [`WasmLazyDocument`], already fetched and parsed.
+    ///
+    /// It has the tile and text methods of [`WasmPage`](super::WasmPage), so a
+    /// viewer draws a lazily opened document the same way as one opened from
+    /// bytes. Call `free()` to release the handle.
+    #[wasm_bindgen]
+    pub struct WasmLazyPage {
+        page: Arc<DjVuPage>,
+    }
+
+    #[wasm_bindgen]
+    impl WasmLazyPage {
+        /// Native DPI stored in the INFO chunk.
+        pub fn dpi(&self) -> u32 {
+            self.page.dpi() as u32
+        }
+
+        /// Output width in pixels when rendered at `target_dpi` (after the
+        /// page's INFO rotation).
+        pub fn width_at(&self, target_dpi: u32) -> u32 {
+            RenderSize::at_dpi(&self.page, target_dpi as f32).display.0
+        }
+
+        /// Output height in pixels when rendered at `target_dpi` (after the
+        /// page's INFO rotation).
+        pub fn height_at(&self, target_dpi: u32) -> u32 {
+            RenderSize::at_dpi(&self.page, target_dpi as f32).display.1
+        }
+
+        /// Number of BG44 background chunks on this page; `0` for a
+        /// bilevel-only page.
+        pub fn bg44_chunk_count(&self) -> u32 {
+            self.page.bg44_chunks().len() as u32
+        }
+
+        /// Text zones scaled to a render at `target_dpi`, in the JSON shape of
+        /// [`WasmPage::text_zones_json`](super::WasmPage::text_zones_json).
+        /// Returns `undefined` if the page has no text layer.
+        pub fn text_zones_json(&self, target_dpi: u32) -> Result<Option<String>, JsError> {
+            super::page_text_zones_json(&self.page, target_dpi)
+        }
+
+        /// Number of tile columns at `target_dpi` for `tile_size`-pixel tiles.
+        pub fn tile_cols(&self, target_dpi: u32, tile_size: u32) -> Result<u32, JsError> {
+            self.tile_layout(target_dpi, tile_size).map(|l| l.cols())
+        }
+
+        /// Number of tile rows at `target_dpi` for `tile_size`-pixel tiles.
+        pub fn tile_rows(&self, target_dpi: u32, tile_size: u32) -> Result<u32, JsError> {
+            self.tile_layout(target_dpi, tile_size).map(|l| l.rows())
+        }
+
+        /// Render one full-quality tile; see
+        /// [`WasmPage::render_tile`](super::WasmPage::render_tile).
+        pub fn render_tile(
+            &self,
+            target_dpi: u32,
+            tile_size: u32,
+            col: u32,
+            row: u32,
+        ) -> Result<WasmPixmap, JsError> {
+            let opts = crate::foreign::render_opts_for_dpi(&self.page, target_dpi as f32);
+            let pm = djvu_tile::render_tile_cached(&self.page, &opts, tile_size, col, row)
+                .map_err(|e| JsError::new(&e.to_string()))?;
+            Ok(WasmPixmap {
+                data: pm.data,
+                width: pm.width,
+                height: pm.height,
+            })
+        }
+
+        /// Render one tile at progressive quality step `chunk_n`; see
+        /// [`WasmPage::render_tile_progressive`](super::WasmPage::render_tile_progressive).
+        pub fn render_tile_progressive(
+            &self,
+            target_dpi: u32,
+            tile_size: u32,
+            col: u32,
+            row: u32,
+            chunk_n: u32,
+        ) -> Result<WasmPixmap, JsError> {
+            let opts = crate::foreign::render_opts_for_dpi(&self.page, target_dpi as f32);
+            let controls = djvu_tile::TileRenderControls {
+                quality_step: Some(chunk_n as usize),
+                ..Default::default()
+            };
+            let pm = djvu_tile::render_tile_with(&self.page, &opts, tile_size, col, row, &controls)
+                .map_err(|e| JsError::new(&e.to_string()))?;
+            Ok(WasmPixmap {
+                data: pm.data,
+                width: pm.width,
+                height: pm.height,
+            })
+        }
+    }
+
+    impl WasmLazyPage {
+        fn tile_layout(
+            &self,
+            target_dpi: u32,
+            tile_size: u32,
+        ) -> Result<djvu_tile::TileLayout, JsError> {
+            let opts = crate::foreign::render_opts_for_dpi(&self.page, target_dpi as f32);
+            djvu_tile::TileLayout::new(&self.page, &opts, tile_size)
+                .map_err(|e| JsError::new(&e.to_string()))
+        }
+    }
+
     /// Render `page` at `target_dpi`; `chunk_n == u32::MAX` decodes every
     /// BG44 chunk, any other value renders progressively.
     fn render(page: &Arc<DjVuPage>, target_dpi: u32, chunk_n: u32) -> Result<WasmPixmap, JsError> {
@@ -994,7 +1020,10 @@ mod lazy {
         let pm = if chunk_n == u32::MAX {
             crate::djvu_render::render_pixmap(page, &opts)
         } else {
-            crate::wasm::render_progressive(page, &opts, chunk_n as usize)
+            crate::djvu_render::RenderRequest::new(opts.clone())
+                .quality(crate::djvu_render::Quality::Step(chunk_n as usize))
+                .operation("render_progressive")
+                .pixmap(page)
         }
         .map_err(|e| JsError::new(&e.to_string()))?;
         Ok(WasmPixmap {
@@ -1033,13 +1062,14 @@ mod lazy {
             async move {
                 let failed = |e: JsValue| ComponentResolveError::Failed {
                     component: component.clone(),
-                    reason: e
+                    source: e
                         .as_string()
                         .or_else(|| {
                             e.dyn_ref::<js_sys::Error>()
                                 .map(|err| String::from(err.message()))
                         })
-                        .unwrap_or_else(|| "JS component resolver failed".to_string()),
+                        .unwrap_or_else(|| "JS component resolver failed".to_string())
+                        .into(),
                 };
                 let value = call.map_err(failed)?;
                 // `Promise.resolve` also accepts a plain (non-promise) value.
@@ -1163,6 +1193,33 @@ pub use lazy::{WasmLazyDocument, WasmLazyIndirectDocument};
 mod native_tests {
     use super::*;
     use crate::djvu_render::{RenderOptions, render_pixmap};
+    use crate::pixmap::Pixmap;
+
+    /// The coarse preview, or `None` when the page has no background.
+    fn render_coarse(
+        page: &crate::djvu_document::DjVuPage,
+        opts: &RenderOptions,
+    ) -> Result<Option<Pixmap>, RenderError> {
+        match RenderRequest::new(opts.clone())
+            .quality(Quality::Coarse)
+            .pixmap(page)
+        {
+            Err(RenderError::NoBackground) => Ok(None),
+            result => result.map(Some),
+        }
+    }
+
+    /// Progressive frame `chunk_n`: background chunks `0..=chunk_n` and every
+    /// other layer.
+    fn render_progressive(
+        page: &crate::djvu_document::DjVuPage,
+        opts: &RenderOptions,
+        chunk_n: usize,
+    ) -> Result<Pixmap, RenderError> {
+        RenderRequest::new(opts.clone())
+            .quality(Quality::Step(chunk_n))
+            .pixmap(page)
+    }
 
     fn boy_bytes() -> Vec<u8> {
         // boy.djvu: 192×256 px, 300 dpi, color IW44.

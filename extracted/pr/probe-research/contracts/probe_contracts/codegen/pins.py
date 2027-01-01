@@ -26,7 +26,6 @@ _TS_HEADER = (
 _ENUMS = (
     ("PinKind", "kinds", PinKind.__doc__),
     ("PinAnchorKind", "anchor_kinds", "Where a view lives: the project, one of its experiments or one of its runs."),
-    ("PinMetricKind", "metric_kinds", "The metric kinds Probe names; a chart pin takes any kind a run logs."),
     ("PinErrorCode", "error_codes", "A refused pin call's `detail.code`."),
 )
 

@@ -26,10 +26,6 @@
 //!    differential fuzzing (Option C: pre-rendered reference corpus + libfuzzer
 //!    target) is a separate piece of work tracked on the issue.
 
-// Names the deprecated, now-ignored `RenderOptions::scale` field (#377); allowed
-// so this harness keeps building while the back-compat field exists.
-#![allow(deprecated)]
-
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -208,12 +204,7 @@ fn process_file(path: &Path, target_w: u32, tolerance: u8, max_pages: usize) -> 
         let render_w = target_w.min(pw);
         let render_h = ((ph as u64 * render_w as u64) / pw as u64).max(1) as u32;
 
-        let opts = RenderOptions {
-            width: render_w,
-            height: render_h,
-            scale: render_w as f32 / pw as f32,
-            ..Default::default()
-        };
+        let opts = RenderOptions::new(render_w, render_h);
         let rs_pix = match render_pixmap(page, &opts) {
             Ok(p) => p,
             Err(e) => {

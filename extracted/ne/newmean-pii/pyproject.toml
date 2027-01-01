@@ -1,0 +1,76 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "newmean-pii"
+dynamic = ["version"]
+description = "Mask PII before it reaches your LLM: on-device multilingual PII detection and redaction with small models (newmean-pii-nano/small/medium/large) and reversible placeholders; no dependencies, no Docker or service to run"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "newmean.ai" }]
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["pii", "privacy", "redaction", "anonymization", "ner", "multilingual", "on-device", "langchain", "litellm", "presidio", "langfuse", "llm", "pii-detection", "pii-redaction", "pii-masking", "data-masking", "data-privacy", "llm-privacy", "llm-security", "guardrails", "reversible", "openai", "anthropic"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Operating System :: OS Independent",
+  "Programming Language :: C",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Security",
+  "Topic :: Text Processing :: Linguistic",
+  "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+langchain = ["langchain>=1.4.0"]
+litellm = ["litellm"]
+presidio = ["presidio-analyzer"]
+
+[project.urls]
+Homepage = "https://pii.newmean.ai"
+Documentation = "https://github.com/newmean-ai/pii/blob/main/python/README.md"
+Repository = "https://github.com/newmean-ai/pii"
+Issues = "https://github.com/newmean-ai/pii/issues"
+Changelog = "https://github.com/newmean-ai/pii/releases"
+Models = "https://huggingface.co/newmean-ai"
+Results = "https://pii.newmean.ai/results/"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["newmean_pii"]
+
+[tool.setuptools.dynamic]
+version = { attr = "newmean_pii.__version__" }
+
+[tool.setuptools.package-data]
+newmean_pii = ["py.typed", "*.pyi"]
+
+[tool.setuptools.exclude-package-data]
+newmean_pii = ["*.c", "*.h"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: downloads public model files from huggingface.co (run with NEWMEAN_PII_NETWORK_TESTS=1)"]
+
+# Wheels: one abi3 wheel (CPython 3.9+) per platform, tested on the oldest and newest CPython. Fixtures and model copies
+# are private, so CI runs the tests that need no model plus the network test (nano from Hugging Face).
+[tool.cibuildwheel]
+build = ["cp39-*", "cp314-*"]
+skip = ["*-musllinux_*", "*-manylinux_i686", "*-win32", "*t-*"]
+test-requires = ["pytest"]
+test-sources = ["tests"]
+test-command = "pytest -q -ra tests"
+test-environment = { NEWMEAN_PII_NETWORK_TESTS = "1" }
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }

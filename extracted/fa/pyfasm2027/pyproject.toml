@@ -1,0 +1,135 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pyfasm2027"
+version = "0.199.0"
+description = "Strict typed Python subset compiler targeting pure standalone FASM 1.73 (x86-64)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "eminsk", email = "M_N_N@tut.by" }
+]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["compiler", "fasm", "assembler", "x86-64", "native", "aot", "pyfasm", "pyfasm2027"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Software Development :: Build Tools",
+    "Topic :: Software Development :: Assemblers",
+]
+
+[project.urls]
+Homepage = "https://github.com/eminsk/pyfasm2027"
+Documentation = "https://github.com/eminsk/pyfasm2027#readme"
+Repository = "https://github.com/eminsk/pyfasm2027"
+Issues = "https://github.com/eminsk/pyfasm2027/issues"
+
+[project.scripts]
+pyfasmc = "pyfasmc.cli:main"
+pyfasm2027 = "pyfasmc.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pyfasmc", "src/pyfasm2027"]
+artifacts = [
+    "src/pyfasmc/stdlib_py/**/*.py",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"sdk/bin" = "pyfasmc/sdk/bin"
+"sdk/include" = "pyfasmc/sdk/include"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/sdk/bin",
+    "/sdk/include",
+    "/docs",
+    "/examples",
+    "/stubs",
+    "/tests",
+    "/recipe",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15.0",
+    "pytest>=8.3.0",
+    "ruff>=0.11.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = ["src", "stubs"]
+packages = ["pyfasmc"]
+warn_unreachable = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = [
+    "numpy",
+    "pygame",
+    "pygame.*",
+    "matplotlib",
+    "matplotlib.*",
+    "customtkinter",
+    "customtkinter.*",
+    "tkinter",
+    "tkinter.*",
+    "ttkbootstrap",
+    "ttkbootstrap.*",
+    "fastapi",
+    "fastapi.*",
+    "uvicorn",
+    "pydantic",
+    "PyQt6",
+    "PyQt6.*",
+    "PySide6",
+    "PySide6.*",
+    "olefile",
+    "xlrd",
+    "PIL",
+    "PIL.*",
+    "reportlab",
+    "reportlab.*",
+    "_qt6_core",
+    "_tk_event",
+    "requests",
+    "requests.*",
+    "bs4",
+    "pygments",
+    "pygments.*",
+]
+ignore_missing_imports = true

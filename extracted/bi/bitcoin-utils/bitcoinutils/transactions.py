@@ -153,7 +153,7 @@ class TxInput:
         cursor : int
             The cursor of which the algorithm will start to read the data
         has_segwit : boolean
-            Is the Tx Input segwit or not
+            Ignored; kept for backward compatibility
         """
         if isinstance(txinputrawhex, str):
             txinputraw = h_to_b(txinputrawhex)
@@ -187,7 +187,7 @@ class TxInput:
                 [unlocking_script.hex()]
             )  # Treat as single element for coinbase
         else:
-            script_sig = Script.from_raw(unlocking_script.hex(), has_segwit=has_segwit)
+            script_sig = Script.from_raw(unlocking_script.hex())
 
         # Create the TxInput instance
         tx_input = TxInput(
@@ -200,7 +200,9 @@ class TxInput:
     def copy(cls, txin: "TxInput") -> "TxInput":
         """Deep copy of TxInput"""
 
-        return cls(txin.txid, txin.txout_index, txin.script_sig, txin.sequence)
+        return cls(
+            txin.txid, txin.txout_index, Script.copy(txin.script_sig), txin.sequence
+        )
 
 
 class TxWitnessInput:
@@ -239,7 +241,7 @@ class TxWitnessInput:
     def copy(cls, txwin: "TxWitnessInput") -> "TxWitnessInput":
         """Deep copy of TxWitnessInput"""
 
-        return cls(txwin.stack)
+        return cls(list(txwin.stack))
 
     def __str__(self) -> str:
         return str(
@@ -306,7 +308,7 @@ class TxOutput:
         cursor : int
             The cursor of which the algorithm will start to read the data
         has_segwit : boolean
-            Is the Tx Output segwit or not
+            Ignored; kept for backward compatibility
         """
         if isinstance(txoutputrawhex, str):
             txoutputraw = h_to_b(txoutputrawhex)
@@ -316,7 +318,8 @@ class TxOutput:
             raise TypeError("Input must be a hexadecimal string or bytes")
 
         # Unpack the amount of the TxOutput directly in bytes
-        amount_format = "<Q"  # Little-endian unsigned long long (8 bytes)
+        # signed, like Bitcoin Core's CAmount and like TxOutput.to_bytes()
+        amount_format = "<q"
         (amount,) = struct.unpack_from(amount_format, txoutputraw, cursor)
         cursor += struct.calcsize(amount_format)
 
@@ -332,7 +335,7 @@ class TxOutput:
         # Create the TxOutput instance
         tx_output = TxOutput(
             amount=amount,
-            script_pubkey=Script.from_raw(lock_script.hex(), has_segwit=has_segwit),
+            script_pubkey=Script.from_raw(lock_script.hex()),
         )
 
         return tx_output, cursor
@@ -347,13 +350,38 @@ class TxOutput:
     def copy(cls, txout: "TxOutput") -> "TxOutput":
         """Deep copy of TxOutput"""
 
-        return cls(txout.amount, txout.script_pubkey)
+        return cls(txout.amount, Script.copy(txout.script_pubkey))
 
 
 def _hash256(data: bytes) -> bytes:
     """Double SHA-256 used by legacy and segwit v0 transaction digests."""
 
     return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+def _remove_codeseparators(script_bytes: bytes) -> bytes:
+    """Remove the OP_CODESEPARATOR op codes of a script, as the legacy
+    signature hash requires. Bytes of 0xab inside pushed data are kept."""
+
+    result = b""
+    start = 0
+    index = 0
+    while index < len(script_bytes):
+        opcode = script_bytes[index]
+        end = index + 1
+        if opcode <= 0x4B:
+            end += opcode
+        elif opcode <= 0x4E:
+            size = 1 << (opcode - 0x4C)
+            end += size + int.from_bytes(script_bytes[end : end + size], "little")
+        # a push cut short by the end of the script; the rest is kept as it is
+        if end > len(script_bytes):
+            break
+        if opcode == 0xAB:
+            result += script_bytes[start:index]
+            start = end
+        index = end
+    return result + script_bytes[start:]
 
 
 def _serialize_outputs(outputs: list[TxOutput]) -> bytes:
@@ -407,6 +435,10 @@ class Sequence:
             self.value < 1 or self.value > 0xFFFF
         ):
             raise ValueError("Sequence should be between 1 and 65535")
+        if self.seq_type == TYPE_ABSOLUTE_TIMELOCK and not (
+            0 <= self.value <= 0xFFFFFFFF
+        ):
+            raise ValueError("Locktime should be between 0 and 4294967295")
         self.is_type_block = is_type_block
 
     def for_input_sequence(self) -> Optional[str | bytes]:
@@ -462,10 +494,12 @@ class Locktime:
     Raises
     ------
     ValueError
-        if the value is not within range of 2 bytes.
+        if the value is not within range of 4 bytes.
     """
 
     def __init__(self, value: int) -> None:
+        if not 0 <= value <= 0xFFFFFFFF:
+            raise ValueError("Locktime should be between 0 and 4294967295")
         self.value = value
 
     def for_transaction(self) -> bytes:
@@ -557,7 +591,7 @@ class Transaction:
         self.version = version
 
     @staticmethod
-    def from_raw(rawtxhex: Union[str, bytes]):
+    def from_raw(rawtxhex: Union[str, bytes], allow_witness: bool = True):
         """
         Imports a Transaction from hexadecimal data.
 
@@ -565,6 +599,10 @@ class Transaction:
         ----------
         rawtxhex : string (hex)
             The hexadecimal raw string of the Transaction.
+        allow_witness : bool
+            Whether the data may use the segwit serialization. With False the
+            bytes 0x00 0x01 after the version are read as zero inputs and one
+            output, as in a PSBT's unsigned transaction (BIP-174).
         """
         if isinstance(rawtxhex, str):
             rawtx = h_to_b(rawtxhex)
@@ -579,7 +617,7 @@ class Transaction:
 
         # Detect and handle SegWit
         has_segwit = False
-        if rawtx[cursor : cursor + 2] == b"\x00\x01":
+        if allow_witness and rawtx[cursor : cursor + 2] == b"\x00\x01":
             has_segwit = True
             cursor += 2  # Skipping past the marker and flag bytes
 
@@ -590,7 +628,7 @@ class Transaction:
 
         # Read inputs
         for _ in range(n_inputs):
-            inp, cursor = TxInput.from_raw(rawtx.hex(), cursor, has_segwit)
+            inp, cursor = TxInput.from_raw(rawtx.hex(), cursor)
             inputs.append(inp)
 
         # Read the number of outputs using parse_compact_size
@@ -600,7 +638,7 @@ class Transaction:
 
         # Read outputs
         for _ in range(n_outputs):
-            output, cursor = TxOutput.from_raw(rawtx.hex(), cursor, has_segwit)
+            output, cursor = TxOutput.from_raw(rawtx.hex(), cursor)
             outputs.append(output)
 
         # Handle witnesses if SegWit is enabled and if they are present i.e. if
@@ -618,10 +656,17 @@ class Transaction:
                     witness_data = rawtx[cursor : cursor + item_size]
                     cursor += item_size
                     witnesses_tmp.append(witness_data.hex())
-                if witnesses_tmp:
-                    witnesses.append(TxWitnessInput(stack=witnesses_tmp))
+                # add an entry even when the stack is empty (non-witness input)
+                # so that witnesses stay parallel to inputs
+                witnesses.append(TxWitnessInput(stack=witnesses_tmp))
 
-        # Read locktime (4 bytes)
+        # Read locktime (4 bytes); like Bitcoin Core, reject data that ends
+        # before it or that goes on after it
+        if len(rawtx) != cursor + 4:
+            raise ValueError(
+                f"Invalid transaction length: expected {cursor + 4} bytes, "
+                f"got {len(rawtx)}"
+            )
         locktime = rawtx[cursor : cursor + 4]
 
         # Returning the Transaction object
@@ -754,13 +799,12 @@ class Transaction:
         for txin in tmp_tx.inputs:
             txin.script_sig = Script([])
 
-        #
-        # TODO Deal with (delete?) script's OP_CODESEPARATORs, if any
         # Very early versions of Bitcoin were using a different design for
         # scripts that were flawed. OP_CODESEPARATOR has no purpose currently
         # but we could not delete it for compatibility purposes. If it exists
         # in a script it needs to be removed.
-        #
+        if "OP_CODESEPARATOR" in script.script:
+            script = Script.from_raw(_remove_codeseparators(script.to_bytes()))
 
         # the temporary transaction's scriptSig needs to be set to the
         # scriptPubKey of the UTXO we are trying to spend - this is required to
@@ -861,7 +905,9 @@ class Transaction:
 
         # acquiring the signature type
         basic_sig_hash_type = sighash & 0x1F
-        anyone_can_pay = sighash & 0xF0 == SIGHASH_ANYONECANPAY
+        # as in Bitcoin Core, the 0x80 bit alone decides ANYONECANPAY, whatever
+        # the other high bits of the sighash type are
+        anyone_can_pay = bool(sighash & SIGHASH_ANYONECANPAY)
         sign_all = (basic_sig_hash_type != SIGHASH_SINGLE) and (
             basic_sig_hash_type != SIGHASH_NONE
         )
@@ -935,6 +981,7 @@ class Transaction:
         script: Optional[Script] = None,
         leaf_ver=LEAF_VERSION_TAPSCRIPT,
         sighash=TAPROOT_SIGHASH_ALL,
+        codesep_pos: int = 0xFFFFFFFF,
     ):
         """Returns the segwit v1 (taproot) transaction's digest for signing.
         https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki
@@ -967,16 +1014,33 @@ class Transaction:
             The script version. Defaults to ``LEAF_VERSION_TAPSCRIPT``.
         sighash : int
             The signature hash type to create.
+        codesep_pos : int
+            For the script path, the opcode position of the last executed
+            OP_CODESEPARATOR in the script (BIP-342), counting from 0.
+            Defaults to 0xffffffff, which means none was executed.
         """
 
         if script is None:
             script = Script([])
+        if not 0 <= codesep_pos <= 0xFFFFFFFF:
+            raise ValueError("codesep_pos must be between 0 and 0xffffffff")
+
+        # BIP-341 only defines these hash types, any other one makes the
+        # signature invalid
+        if sighash not in (0x00, 0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
+            raise ValueError(f"Invalid taproot sighash type: {sighash:#04x}")
 
         # acquiring the signature type
         # sign_all = sig_hash & 0x03 == SIGHASH_ALL
         sighash_none = sighash & 0x03 == SIGHASH_NONE
         sighash_single = sighash & 0x03 == SIGHASH_SINGLE
         anyone_can_pay = sighash & 0x80 == SIGHASH_ANYONECANPAY
+
+        # BIP-341 has no output to commit to in this case
+        if sighash_single and txin_index >= len(self.outputs):
+            raise ValueError(
+                "SIGHASH_SINGLE needs an output with the same index as the input"
+            )
 
         # add epoch
         tx_for_signing = bytes([0])
@@ -999,6 +1063,14 @@ class Transaction:
 
         # Data about the transaction
         if not anyone_can_pay:
+            # the signature commits to the amount and script of every input
+            if not len(script_pubkeys) == len(amounts) == len(self.inputs):
+                raise ValueError(
+                    f"The transaction has {len(self.inputs)} inputs, but "
+                    f"{len(script_pubkeys)} script_pubkeys and {len(amounts)} "
+                    "amounts were given"
+                )
+
             # the SHA256 of the serialization of all input outpoints
             for txin in self.inputs:
                 hash_prevouts += h_to_b(txin.txid)[::-1] + struct.pack(
@@ -1063,9 +1135,6 @@ class Transaction:
         if ext_flag == 1:  # script spending path (Signature Message Extension BIP-342)
             # committing the tapleaf hash - makes it safe to reuse keys for separate
             # scripts in the same output
-            leaf_ver = (
-                LEAF_VERSION_TAPSCRIPT  # pass as a parameter if a new version comes
-            )
             tx_for_signing += tagged_hash(
                 bytes([leaf_ver]) + prepend_compact_size(script.to_bytes()), "TapLeaf"
             )
@@ -1073,10 +1142,9 @@ class Transaction:
             # key version - type of public key used for this signature, currently only 0
             tx_for_signing += bytes([0])
 
-            # code separator position - records position of when the last
-            # OP_CODESEPARATOR was executed; not supported for now, we always
-            # use 0xffffffff
-            tx_for_signing += b"\xff\xff\xff\xff"
+            # code separator position - the opcode position of the last
+            # executed OP_CODESEPARATOR, 0xffffffff if none
+            tx_for_signing += codesep_pos.to_bytes(4, "little")
 
         # tag hash the digest and return
         return tagged_hash(tx_for_signing, "TapSighash")
@@ -1140,10 +1208,10 @@ class Transaction:
     def get_vsize(self) -> int:
         """Gets the virtual size of the transaction.
 
-        For non-segwit txs this is identical to get_size(). For segwit txs the
-        marker and witnesses length needs to be reduced to 1/4 of its original
-        length. Thus it is substructed from size and then it is divided by 4
-        before added back to size to produce vsize (always rounded up).
+        For non-segwit txs this is identical to get_size(). For segwit txs it
+        is the weight divided by 4 (always rounded up), where the weight is 3
+        times the size without the marker, flag and witnesses plus the full
+        size (BIP141).
 
         https://en.bitcoin.it/wiki/Weight_units
         """
@@ -1151,23 +1219,9 @@ class Transaction:
         if not self.has_segwit:
             return self.get_size()
 
-        marker_size = 2
+        weight = 3 * len(self.to_bytes(False)) + len(self.to_bytes(True))
 
-        wit_size = 0
-        data = b""
-
-        # count witnesses data
-        for witness in self.witnesses:
-            # add witnesses stack count
-            witnesses_count_bytes = chr(len(witness.stack)).encode()
-            data += witnesses_count_bytes
-            data += witness.to_bytes()
-        wit_size = len(data)
-
-        size = self.get_size() - (marker_size + wit_size)
-        vsize = size + (marker_size + wit_size) / 4
-
-        return int(math.ceil(vsize))
+        return math.ceil(weight / 4)
 
     def to_hex(self) -> str:
         """Converts object to hexadecimal string"""
@@ -1179,8 +1233,13 @@ class Transaction:
 
         return self.to_hex()
 
-    def to_psbt(self):
+    def to_psbt(self, version: int = 0):
         """Create a PSBT from this transaction.
+
+        Parameters
+        ----------
+        version : int
+            The version of the PSBT, 0 (default) or 2.
 
         Returns
         -------
@@ -1189,7 +1248,7 @@ class Transaction:
         """
         from bitcoinutils.psbt import PSBT
 
-        return PSBT(self)
+        return PSBT(self, version)
 
     @classmethod
     def from_psbt(cls, psbt_b64_or_hex: str) -> "Transaction":

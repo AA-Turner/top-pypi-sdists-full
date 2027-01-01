@@ -1,1 +1,0 @@
-"""Data Worker Allocation page."""

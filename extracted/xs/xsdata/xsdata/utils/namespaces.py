@@ -7,9 +7,9 @@ from xsdata.utils import text
 __uri_ignore__ = ("www", "xsd", "wsdl")
 
 URI_REGEX = re.compile(
-    r"^(([a-zA-Z][0-9a-zA-Z+\\-\\.]*:)?"
-    r"/{0,2}[0-9a-zA-Z;/?:@&=+$\\.\\-_!~*'()%]+)?"
-    r"(#[0-9a-zA-Z;/?:@&=+$\\.\\-_!~*'()%]+)?$"
+    r"^(([a-zA-Z][0-9a-zA-Z+\-.]*:)?"
+    r"/{0,2}[0-9a-zA-Z;/?:@&=+$.\-_!~*'()%]+)?"
+    r"(#[0-9a-zA-Z;/?:@&=+$.\-_!~*'()%]*)?$"
 )
 
 
@@ -25,10 +25,12 @@ def load_prefix(uri: str, ns_map: dict) -> str | None:
 def generate_prefix(uri: str, ns_map: dict) -> str:
     """Generate a prefix for the given uri and append it in the prefix-URI map."""
     namespace = Namespace.get_enum(uri)
-    if namespace:
+    if namespace and ns_map.get(namespace.prefix, uri) == uri:
         prefix = namespace.prefix
     else:
         number = len(ns_map)
+        while f"ns{number}" in ns_map:
+            number += 1
         prefix = f"ns{number}"
 
     ns_map[prefix] = uri
@@ -146,6 +148,8 @@ def to_package_name(uri: str | None) -> str:
     domain_sep = "."
     if uri.startswith("http://"):
         uri = uri[7:]
+    elif uri.startswith("https://"):
+        uri = uri[8:]
     elif uri.startswith("urn:"):
         uri = uri[4:]
         domain_sep = "-"
@@ -167,10 +171,7 @@ def to_package_name(uri: str | None) -> str:
 
     # Remove extension
     if len(tokens) > 1:
-        last = tokens[-1]
-        pos = tokens[-1].rfind(".")
-        if pos > 0:
-            tokens[-1] = last[:pos]
+        tokens[-1] = re.sub(r"\.(xsd|wsdl|html?|txt|dtd)$", "", tokens[-1])
 
     # Remove port from domain
     domain = tokens.pop(0)
@@ -181,6 +182,9 @@ def to_package_name(uri: str | None) -> str:
     # Remove www from domain
     if domain.startswith("www"):
         domain = domain[3:]
+
+    # Keep names like 4.4.2 or Foo.Bar in one part
+    tokens = [token.replace(".", "_") for token in tokens]
 
     for part in domain.split(domain_sep):
         tokens.insert(0, part)

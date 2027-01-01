@@ -1,0 +1,88 @@
+"""Proxied HTTP clients for workspace connections.
+
+Pipeline code reaches a declared connection with `get_connection(key).get_http_client()`. The
+declarations themselves live in the connections SDK, `segmentstream_connections`.
+"""
+
+# @legacy connections.pipeline-sdk-declarations: workspaces whose connections.py imports the
+# declarations from here keep deploying; they import them from segmentstream_connections.
+from segmentstream_connections import (
+    ApifyConnection,
+    ApiKeyConnection,
+    ApolloConnection,
+    Bearer,
+    BigQueryConnection,
+    ClientCredentialsConnection,
+    DeelConnection,
+    EvaluationConnection,
+    GmailConnection,
+    GoogleAdsConnection,
+    GoogleSheetsConnection,
+    HubSpotConnection,
+    LinkedInAdsConnection,
+    LinkedInCommunityConnection,
+    MercuryConnection,
+    MetaAdsConnection,
+    MicrosoftAdsConnection,
+    OAuth2Connection,
+    OAuth2TokenSet,
+    ResendConnection,
+    Secret,
+    SecretReference,
+    SlackConnection,
+    StarlingConnection,
+    StripeConnection,
+    SupabaseConnection,
+    TelegramBotConnection,
+    TikTokAdsConnection,
+    Value,
+    WhatsAppBusinessConnection,
+    WhatsAppConnection,
+    WiseConnection,
+    XAdsConnection,
+    XeroConnection,
+    secret_ref,
+)
+
+from segmentstream._runtime_context import (
+    get_connection,
+)
+
+__all__ = [
+    "ApiKeyConnection",
+    "ApifyConnection",
+    "Bearer",
+    "BigQueryConnection",
+    "ClientCredentialsConnection",
+    "DeelConnection",
+    "EvaluationConnection",
+    "GmailConnection",
+    "GoogleAdsConnection",
+    "GoogleSheetsConnection",
+    "MicrosoftAdsConnection",
+    "TikTokAdsConnection",
+    "LinkedInAdsConnection",
+    "LinkedInCommunityConnection",
+    "XAdsConnection",
+    "XeroConnection",
+    "HubSpotConnection",
+    "MetaAdsConnection",
+    "OAuth2Connection",
+    "OAuth2TokenSet",
+    "SlackConnection",
+    "ApolloConnection",
+    "MercuryConnection",
+    "StarlingConnection",
+    "WiseConnection",
+    "ResendConnection",
+    "StripeConnection",
+    "SupabaseConnection",
+    "TelegramBotConnection",
+    "WhatsAppBusinessConnection",
+    "WhatsAppConnection",
+    "Secret",
+    "SecretReference",
+    "Value",
+    "get_connection",
+    "secret_ref",
+]

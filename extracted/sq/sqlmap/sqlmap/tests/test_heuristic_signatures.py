@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Cross-engine invariants of the non-SQL heuristic signatures in lib/core/settings.py.
@@ -26,11 +26,10 @@ stdlib unittest only (no pytest / no pip); works on Python 2.7 and 3.x.
 import os
 import re
 import sys
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _testutils import bootstrap
+from _testutils import bootstrap, cpuTime
 bootstrap()
 
 from lib.core.settings import GRAPHQL_ERROR_REGEX
@@ -96,6 +95,7 @@ CORPUS = (
     ("ssti", "Handlebars", "Error: Parse error on line 1:\n{{#x}}\n-----^\nExpecting 'ID'"),
 
     ("hql", "Hibernate 5", "org.hibernate.hql.internal.ast.QuerySyntaxException: unexpected token: ' near line 1, column 42"),
+    ("hql", "Hibernate 5 (message only)", "unexpected token: where near line 1, column 28 [from where]"),
     ("hql", "Hibernate 6", "org.hibernate.query.SemanticException: line 1:25 no viable alternative at input 'from User where name='"),
     ("hql", "EclipseLink", "Exception [EclipseLink-8025] : Problem compiling [SELECT u FROM User u WHERE u.name=']"),
     ("hql", "JPA", "jakarta.persistence.PersistenceException: org.hibernate.QueryException: unexpected char"),
@@ -113,6 +113,7 @@ CORPUS = (
     # the quotes arrive backslash-escaped, because the message is a JSON string value
     ("graphql", "graphql-js parse", "{\"errors\":[{\"message\":\"Syntax Error: Expected Name, found <EOF>.\"}]}"),
     ("graphql", "graphql-js validation", "{\"errors\":[{\"message\":\"Cannot query field \\\"foo\\\" on type \\\"Query\\\". Did you mean \\\"food\\\"?\"}]}"),
+    ("graphql", "Directus (live)", "{\"errors\":[{\"message\":\"GraphQL validation error.\",\"extensions\":{\"errors\":[{\"message\":\"Syntax Error: Unexpected single quote character.\"}],\"code\":\"GRAPHQL_VALIDATION\"}}]}"),
     ("graphql", "Apollo APQ", "{\"errors\":[{\"message\":\"PersistedQueryNotFound\"}]}"),
 
     ("ldap", "Java JNDI", "javax.naming.directory.InvalidSearchFilterException: Missing 'equal' in filter"),
@@ -137,6 +138,7 @@ CORPUS = (
     ("nosql", "cassandra (live)", "error: line 1:76 mismatched character ' ' expecting '''"),
     ("nosql", "cassandra alt (live)", "error: line 1:60 no viable alternative at input 'OR' (...lab.users WHERE username='' [OR]...)"),
     ("nosql", "elasticsearch (live)", "error: Elasticsearch error: {\"root_cause\":[{\"type\":\"query_shard_exception\",\"reason\":\"Failed to parse query [username:luther]\"}]}"),
+    ("nosql", "elasticsearch query_string (live)", "{\"type\":\"query_shard_exception\",\"reason\":\"Failed to parse query [1'\\\"]\",\"caused_by\":{\"type\":\"parse_exception\",\"reason\":\"Cannot parse '1'\\\"': Lexical error at line 1, column 4.  Encountered: <EOF> after prefix \\\"\\\\\\\"(,)\\\" (in lexical state 2)\"}}"),
     ("nosql", "redis (live)", "error: ERR Error compiling script (new function): user_script:1: unfinished string near ' '"),
     ("nosql", "solr (live)", "error: Solr error: {\"metadata\":[\"error-class\",\"org.apache.solr.common.SolrException\"]}"),
     ("nosql", "dynamodb (live)", "error: Statement wasn't well formed, can't be processed: SELECT * FROM users WHERE username = 'luther' AND password = '''"),
@@ -166,6 +168,9 @@ CORPUS = (
     (NOBODY, "Oracle", "ORA-00933: SQL command not properly ended"),
     (NOBODY, "PostgreSQL", "ERROR:  unterminated quoted string at or near \"'\""),
     (NOBODY, "SQLite", "sqlite3.OperationalError: unrecognized token: \"'\""),
+    (NOBODY, "Apache Derby", "Lexical error at line 1, column 27.  Encountered: \"\\'\" (39), after : \"\"."),
+    (NOBODY, "HSQLDB (live)", "java.sql.SQLSyntaxErrorException: unexpected token: )"),
+    (NOBODY, "HSQLDB multiline (live)", "java.sql.SQLSyntaxErrorException: unexpected token : ( required: ) : line: 2"),
     (NOBODY, "Trino", "io.trino.sql.parser.ParsingException: line 1:15: mismatched input 'FROM'. Expecting: '(', <query>"),
 
     # ordinary pages and unrelated tool output
@@ -239,9 +244,9 @@ class HeuristicSignatureTest(unittest.TestCase):
         page = ("<div class=\"x\">lorem ipsum dolor sit amet consectetur adipiscing elit</div>" + ''.join("%s " % _ for _ in ("xpath", "HQL", "ParseException", "NameError", "Entity x", "handlebars", "no such file", "Twig"))) * 2000
 
         for name, regex in ENGINES:
-            start = time.time()
+            start = cpuTime()
             re.search(regex, page)
-            elapsed = time.time() - start
+            elapsed = cpuTime() - start
             self.assertLess(elapsed, 2, msg="'--%s' signatures took %.1fs on a %dKB single-line response" % (name, elapsed, len(page) // 1024))
 
     def test_every_engine_is_covered(self):

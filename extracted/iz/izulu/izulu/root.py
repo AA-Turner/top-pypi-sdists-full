@@ -3,32 +3,11 @@ from __future__ import annotations
 import copy
 import enum
 import functools
-import logging
 import types
 import typing as t
 
 from izulu import _utils
 from izulu import tools
-
-_IMPORT_ERROR_TEXTS = (
-    "",
-    "You have early version of Python.",
-    "  Extra compatibility dependency required.",
-    "  Please add 'izulu[compatibility]' to your project dependencies.",
-    "",
-    "Pip: `pip install izulu[compatibility]`",
-)
-
-
-if hasattr(t, "dataclass_transform"):
-    t_ext = t
-else:
-    try:
-        import typing_extensions as t_ext  # type: ignore[no-redef]
-    except ImportError:
-        for message in _IMPORT_ERROR_TEXTS:
-            logging.error(message)  # noqa: LOG015,TRY400
-        raise
 
 FactoryReturnType = t.TypeVar("FactoryReturnType")
 
@@ -86,7 +65,7 @@ class Toggles(enum.Flag):
     )
 
 
-@t_ext.dataclass_transform(
+@t.dataclass_transform(
     eq_default=False,
     order_default=False,
     kw_only_default=True,
@@ -141,7 +120,7 @@ class Error(Exception):
         defaults=frozenset(),
     )
 
-    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # noqa: ANN401
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # ruff: ignore[any-type]
         super().__init_subclass__(**kwargs)
         fields = frozenset(_utils.iter_fields(cls.__template__))
         const_hints, inst_hints = _utils.split_cls_hints(cls)
@@ -159,7 +138,7 @@ class Error(Exception):
         if Toggles.FORBID_UNANNOTATED_FIELDS in cls.__toggles__:
             _utils.check_unannotated_fields(cls.__cls_store)
 
-    def __init__(self, **kwargs: t.Any) -> None:  # noqa: ANN401
+    def __init__(self, **kwargs: t.Any) -> None:  # ruff: ignore[any-type]
         self.__iter = None
         self.__kwargs = kwargs.copy()
         self.__process_toggles()
@@ -219,10 +198,10 @@ class Error(Exception):
         kwargs.update(data)
         return _utils.format_template(self.__template__, kwargs)
 
-    def _override_message(  # noqa: PLR6301
+    def _override_message(  # ruff: ignore[unused-self]
         self,
-        store: _utils.Store,  # noqa: ARG002
-        kwargs: t.Dict[str, t.Any],  # noqa: ARG002
+        store: _utils.Store,  # ruff: ignore[unused-method-parameter]
+        kwargs: t.Dict[str, t.Any],  # ruff: ignore[unused-method-parameter]
         msg: str,
     ) -> str:
         """

@@ -1,0 +1,472 @@
+[project]
+name = "heinzel"
+version = "0.9.98"
+description = "An open-source crew of Heinzels that drafts your team's busywork and asks before anything leaves your machine."
+readme = "PYPI.md"
+authors = [{ name = "Helmut Hoffer von Ankershoffen", email = "helmut@heinzel.team" }]
+license = "MIT"
+# ATTRIBUTIONS.md: every package hz ships, with its license text; the wheel bundles the web app's (`make attributions`).
+license-files = ["LICENSE", "ATTRIBUTIONS.md"]
+requires-python = ">=3.15"
+keywords = ["cli", "typer", "pluggy", "agents", "product-development", "workflows"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
+]
+dependencies = ["croniter>=6.2.4", "cryptography>=50.0", "fastapi>=0.161", "keyring>=25.6", "mcp>=2.3", "packaging>=25.0", "platformdirs>=4.5", "pluggy>=1.6.0,<2", "psutil==7.2.2", "pydantic>=2.12.0,<3", "pydantic-ai-slim==2.61.0", "pydantic-settings>=2.11.0,<3", "pyyaml>=6.0.3,<7", "rich>=14.2.0", "tomlkit>=0.13", "typer>=0.23.0", "uv==0.13.7", "uvicorn>=0.54", "wsproto>=1.3"]
+
+[project.optional-dependencies]
+# A vendor's client for the `pydantic-ai` AI access option (ADR 0050, 0057); the core imports only pydantic_ai.
+anthropic = ["pydantic-ai-slim[anthropic]==2.61.0"]
+openai = ["pydantic-ai-slim[openai]==2.61.0", "pyjwt[crypto]>=2.15.1,<3"]
+
+[project.scripts]
+hz = "_heinzel_launcher:cli"
+hz-install = "_heinzel_launcher:install"
+heinzel = "_heinzel_launcher:main" # Isolate imports before entering the managed app launcher.
+
+[project.entry-points.pytest11]
+heinzel = "heinzel.testing"
+
+[project.urls]
+Homepage = "https://heinzel.team/"
+Documentation = "https://heinzel.team/guides/install/"
+Source = "https://github.com/helmut-hoffer-von-ankershoffen/heinzel"
+Changelog = "https://github.com/helmut-hoffer-von-ankershoffen/heinzel/blob/main/CHANGELOG.md"
+Issues = "https://github.com/helmut-hoffer-von-ankershoffen/heinzel/issues"
+
+[dependency-groups]
+# Isolated wheel and editable backends, prepared before builds (ADR 0125); never runtime dependencies.
+build = ["hatchling>=1.32.4", "editables>=0.5", "nodejs-wheel-binaries==24.19.0"]
+# What the unit, integration and e2e tests need, and no more: CI installs only this group for the test matrix.
+test = ["coverage>=7.12", "git-cliff>=2.14.0,<3", "httpx>=0.28", "hypothesis>=6.140", "jsonschema>=4.26", "markdown>=3.10", "pydantic-ai-slim[anthropic,openai]==2.61.0", "prek>=0.2", "pyright[nodejs]>=1.1.414", "pytest>=9.0.3,<10", "pytest-timeout>=2.4.0,<3", "pytest-xdist>=3.8", "types-psutil>=7.2.2.20260906"]
+# Fuzzing the contract parser (`make fuzz`, weekly in CI); atheris has wheels for x86_64 Linux, Python 3.14 and older; paused on 3.15.
+fuzz = ["atheris>=3.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.15'"]
+dev = [
+    { include-group = "test" },
+    "bump-my-version>=1.6.7,<2",
+    "commitizen>=4.10.0,<5",
+    "copier>=9.19",
+    "git-cliff>=2.14.0,<3", # release.sh writes the changelog with it
+    "import-linter>=2.5",
+    "mypy>=1.19.0,<3",
+    "pip-audit>=2.10.0,<3",
+    "pyright[nodejs]>=1.1.414", # Node.js from a locked wheel, instead of a download at the first run
+    "ruff>=0.14.8,<1",
+    "shellcheck-py>=0.10",
+    "types-croniter>=6.2.4",
+    "types-pyyaml>=6.0.12",
+    "typos==1.51.1", # heinzel-plugin-tools 0.4.2 pins it (scripts/plugin-tooling-requirements.txt)
+    "zizmor>=1.31",
+]
+# The documentation site and the recordings of every plugin's page (ADR 0082): `make docs-site`, `make docs-record`.
+# Neither ships with hz. Playwright here is the Python package, so a plugin needs no Node to record its screens.
+docs = [
+    "mkdocs-material>=9.8.0",
+    "playwright>=1.64.1",
+]
+
+[build-system]
+requires = ["hatchling>=1.32.4"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/heinzel"]
+
+# Ship the changelog inside the package so `hz system changelog` works from an installed wheel.
+[tool.hatch.build.targets.wheel.force-include]
+"src/_heinzel_launcher.py" = "_heinzel_launcher.py"
+"CHANGELOG.md" = "heinzel/CHANGELOG.md"
+"agent-skills/skills" = "heinzel/skills"
+
+# The web head's app (web/, ADR 0039) ships built inside the package: hatch_build.py builds it into
+# src/heinzel/heads/web/static (not in git) when it is missing or stale, and includes it in the sdist and the wheel.
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["web/node_modules", "web/test-results", "/plugins"]
+
+[tool.uv]
+required-version = ">=0.13.0"
+
+[tool.ruff]
+# The code runs on 3.15, but lints and formats as 3.13 on purpose: from 3.14 on ruff treats annotations as lazy and wants
+# typing-only imports in TYPE_CHECKING blocks (breaks the pydantic and typer annotations read at runtime) and drops the
+# parentheses around multiple exception types. Adopt the 3.14+ style in one deliberate pass.
+target-version = "py313"
+line-length = 120
+fix = true
+extend-exclude = ["template", "plugins", "scripts/acceptance", "tests/fixtures/state_folder_0_9_66"] # independent projects; a hash-pinned stdlib harness
+
+[tool.ruff.lint]
+select = ["ALL"]
+# pydoclint (DOC): docstring sections must match what the code raises, returns and yields. Preview rules, opted into
+# one by one so no other preview rule sneaks in.
+preview = true
+explicit-preview-rules = true
+extend-select = ["DOC201", "DOC202", "DOC402", "DOC403", "DOC501", "DOC502"]
+ignore = [
+    "COM812",  # conflicts with the ruff formatter
+    "CPY001",  # no copyright header in OSS files
+    "D203",    # incompatible with D211
+    "DOC201",  # a return value is documented by the type and the summary line; Returns: only when it adds meaning
+    "DOC502",  # documenting exceptions raised by callees is useful for callers
+    "D213",    # incompatible with D212
+    "FBT001",  # boolean positional arguments are idiomatic for Typer options
+    "FBT002",  # same as FBT001
+    "ISC001",  # conflicts with the ruff formatter
+    "TD003",   # todos don't need an issue link
+    "FIX002",  # todos are allowed
+]
+
+[tool.ruff.lint.per-file-ignores]
+".claude/hooks/*.py" = [
+    "D103",    # hook entry points are documented by the module docstring
+    "INP001",  # hooks are scripts, not a package
+    "S603",    # subprocess calls with fixed argument lists
+    "S607",    # tools (uv, git, make) are resolved from PATH on purpose
+    "T201",    # hooks talk to the agent through stdout/stderr
+]
+"fuzz/*.py" = [
+    "INP001",  # fuzz targets are scripts, not a package
+]
+"hatch_build.py" = [
+    "INP001",  # the build hook hatch loads by path, not a package
+]
+"scripts/*.py" = [
+    "INP001",  # scripts are not a package
+    "T201",    # scripts report on stdout/stderr
+]
+"**/tests/**/*.py" = [
+    "ANN",     # fixtures and tests don't need full annotations
+    "DOC",     # test docstrings describe behaviour, not interfaces
+    "ARG",     # fixtures are used for their side effects
+    "D",       # test names are the documentation
+    "INP001",  # tests are not a package
+    "PLC0415", # local imports keep fixtures isolated
+    "PLR2004", # magic values are fine in assertions
+    "S101",    # asserts are what tests do
+    "S105",    # fake tokens and passwords are test data (credentials, adapters for tracker and document services)
+    "S106",    # same as S105, passed as arguments
+    "S603",    # subprocess calls with trusted input
+    "S607",    # partial executable paths (uv, hz) are resolved from PATH on purpose
+    "SLF001",  # private access is needed for solitary unit tests
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+strict = true
+mypy_path = ["src"]
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+plugins = ["pydantic.mypy"]
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["atheris"] # no type information; installed only for `make fuzz` on Linux
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest]
+minversion = "9.0"
+strict = true
+testpaths = ["tests"]
+norecursedirs = ["tests/fixtures", ".hypothesis"]
+addopts = ["-ra", "--import-mode=importlib"]
+filterwarnings = ["error"]
+log_level = "INFO"
+timeout = "15" # Fallback; heinzel.testing gives each test its level's timeout (unit 5 s, integration 15 s, e2e 120 s).
+session_timeout = "900" # Nothing waits longer than this for a hung suite; make test caps unit + integration lower.
+markers = [
+    # Test categories, following a public SDK's taxonomy (Martin Fowler's solitary vs. sociable distinction).
+    # Every test carries exactly one of them; heinzel.testing (pytest11) enforces this.
+    "unit: Solitary unit tests - test one layer of a module in isolation with all collaborators mocked, except shared utils. Must pass offline. Timeout 5 s.",
+    "integration: Sociable integration tests - test interactions across layers (CLI -> service -> utils) or between modules with real collaborators, real file I/O and real subprocesses. Must pass offline; external services are mocked. Timeout 15 s.",
+    "e2e: End-to-end tests - complete workflows against real external services (PyPI, GitHub, a real `uv tool` install). Need network. Timeout 120 s; mark as long_running if a test needs >= 5 min.",
+    "long_running: Tests with a timeout >= 5 min.",
+    "e2e_early: Hint to start a long E2E case in an early xdist worker batch; no deadline or selection change.",
+    "perf: Performance tests that assert on elapsed time (linear time, a budget). Additional to the level marker; excluded from make check-fast, test, test-parallel and test-all-pythons, run by make test-perf in CI only, because load makes them flake.",
+    "real_system: Additional to the level marker. The test runs real processes, uv or the service manager on the update or lifecycle path: the upgrade proof. It runs where its level runs; their number may only fall.",
+    "macos_specific: Additional to the level marker. Exercises macOS behaviour only (the notifier, the launchd daemon service, Finder, process birth); CI runs these serially on macOS as the required macOS-specific tests job. They stay in the broader jobs too.",
+]
+
+[tool.coverage.run]
+# A package name, never a directory: a test child that starts where a `heinzel` folder sits (one planted to prove the
+# helper never imports it) would otherwise measure that folder as the source.
+source_pkgs = ["heinzel"]
+# Old module copies the tests load under heinzel's names (tests/fixtures) are inputs, not source.
+omit = ["tests/*"]
+branch = true
+relative_files = true
+# make test runs the suite on xdist workers: subprocesses, measured through coverage's .pth hook into a data file each
+# (parallel) and merged by `coverage combine`. Python subprocesses the tests start (`python -m heinzel`) count too.
+parallel = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "@overload", "raise NotImplementedError", "if __name__ == .__main__.:"]
+
+[tool.commitizen]
+# Only `cz check` is used (commit-msg hook, `make commits`, CI); git-cliff and bump-my-version release.
+# docs/CODING_STANDARDS.md#commits-branches-and-releases: these types and scopes, a summary of at most 72 characters
+# (plus the " (#12)" a squash merge appends).
+name = "cz_customize"
+# Commitizen's defaults, plus the titles Dependabot writes (.github/dependabot.yml), which long package names can push
+# past the length limit.
+allowed_prefixes = ["Merge", "Revert", "Pull request", "fixup!", "squash!", "amend!", "build: bump ", "ci: bump "]
+
+[tool.commitizen.customize]
+schema = "<type>(<scope>)!: <summary of at most 72 characters>\n\n<body: why>\n\n<footers>"
+schema_pattern = '(?s)(?=[^\n]{1,72}(?: \(#\d+\))?(?:\n|$))(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\((kernel|cli|heads|ai|system|setup|heinzel|workflow|team|org|plugin|template|ci|docs|adr|agents|dx|security|release|deps|web|chat|graph|report|clock|github|atlassian|google|zoom)\))?!?: [^\s][^\n]*(\n\n.*|\s*)?$'
+example = "fix(cli): exit with code 1 when an operation fails"
+info = "Conventional commits with the types and scopes in docs/CODING_STANDARDS.md."
+
+[tool.bumpversion]
+current_version = "0.9.98"
+parse = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)"
+serialize = ["{major}.{minor}.{patch}"]
+commit = false
+tag = false
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+search = "name = \"heinzel\"\nversion = \"{current_version}\""
+replace = "name = \"heinzel\"\nversion = \"{new_version}\""
+
+[[tool.bumpversion.files]]
+filename = "agent-skills/.claude-plugin/plugin.json"
+search = "\"version\": \"{current_version}\""
+replace = "\"version\": \"{new_version}\""
+
+[[tool.bumpversion.files]]
+filename = "copier.yml"
+search = "default: \"{current_version}\" # bumped by the release process"
+replace = "default: \"{new_version}\" # bumped by the release process"
+[tool.git-cliff.remote.github]
+owner = "helmut-hoffer-von-ankershoffen"
+repo = "heinzel"
+
+[tool.git-cliff.changelog]
+header = "# Changelog\n\nAll notable changes to Heinzelmännchen, newest first. Versions follow [Semantic Versioning](https://semver.org); entries are generated by [git-cliff](https://git-cliff.org) from [conventional commits](https://www.conventionalcommits.org).\n"
+body = """
+{% macro remote_url() -%}https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}{%- endmacro -%}
+{% if version %}
+## [{{ version | trim_start_matches(pat="v") }}]({{ self::remote_url() }}/releases/tag/{{ version }}) - {{ timestamp | date(format="%Y-%m-%d %H:%M", timezone="UTC") }} UTC
+{% else %}
+## [Unreleased]
+{% endif %}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }} ([{{ commit.id | truncate(length=7, end="") }}]({{ self::remote_url() }}/commit/{{ commit.id }})){% if commit.breaking and commit.breaking_description and commit.breaking_description != commit.message %} — **Breaking:** {{ commit.breaking_description | split(pat="\n\n") | first | trim | replace(from="\n", to=" ") }}{% endif %}
+{%- if version %}{% for footer in commit.footers %}{% if footer.token == "Screenshot" and footer.value is matching("^[a-z0-9][a-z0-9.-]{0,79}\\.png$") %}
+  ![{{ commit.message | upper_first }}](/changelog-media/{{ version | trim_start_matches(pat="v") }}/{{ footer.value }})
+{%- endif %}{% endfor %}{% endif %}
+{%- endfor %}
+{% endfor %}
+"""
+trim = true
+
+[tool.git-cliff.bump]
+initial_tag = "v0.1.0"
+# Before 1.0, a feature is a patch and a breaking change a minor: plugins cap the core at the next minor (`heinzel<0.10`),
+# so only a real break may cross that, and an automatic release must not (ADR 0114). git-cliff defaults would send a
+# breaking change to 1.0.0.
+breaking_always_bump_major = false
+features_always_bump_minor = false
+
+[tool.git-cliff.git]
+conventional_commits = true
+filter_unconventional = true
+commit_preprocessors = [
+    # Drop what squash merges append after the body: the "🤖 Generated with" line, the "-----" separator, co-authors.
+    { pattern = '(?m)^🤖 Generated with.*$\n?', replace = "" },
+    { pattern = '(?m)^-+ *$\n?', replace = "" },
+    { pattern = '(?mi)^Co-authored-by:.*$\n?', replace = "" },
+    # Link pull request numbers that squash merges append: "(#12)".
+    { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/helmut-hoffer-von-ankershoffen/heinzel/pull/${1}))" },
+]
+commit_parsers = [
+    { message = "^chore\\(release\\)", skip = true },
+    { field = "breaking", pattern = "true", group = "<!-- 00 -->💥 Breaking changes" },
+    { message = "^[a-z]+\\(security\\)", group = "<!-- 01 -->🛡️ Security" },
+    { body = "CVE-\\d{4}-\\d+|GHSA-[0-9a-z]{4}-", group = "<!-- 01 -->🛡️ Security" },
+    { message = "^feat", group = "<!-- 02 -->✨ Features" },
+    { message = "^fix", group = "<!-- 03 -->🐛 Bug fixes" },
+    { message = "^perf", group = "<!-- 04 -->⚡ Performance" },
+    { message = "^docs?", group = "<!-- 05 -->📚 Documentation" },
+    { message = "^refactor", group = "<!-- 06 -->♻️ Refactoring" },
+    { message = "^test", group = "<!-- 07 -->🧪 Testing" },
+    { message = "^(build|ci)", group = "<!-- 08 -->🏗️ Build and CI" },
+    { message = "^revert", group = "<!-- 09 -->⏪ Reverts" },
+    { message = "^(chore|style)", group = "<!-- 10 -->🧹 Miscellaneous" },
+]
+protect_breaking_commits = true
+tag_pattern = "^v[0-9].*"
+
+[tool.pyright]
+include = ["src"]
+typeCheckingMode = "strict"
+pythonVersion = "3.15"
+venvPath = "."
+venv = ".venv"
+
+[tool.typos.default.extend-words] # in pyproject.toml, so plugins get them with the shared files
+CPY = "CPY" # ruff rule prefix (flake8-copyright)
+Prompty = "Prompty" # a prompt file format, cited in docs/research/workflow-contracts.md
+Univeral = "Univeral" # Chrome DevTools Protocol parameter, misspelled by Chrome itself
+intoto = "intoto" # in-toto attestations, as in provenance.intoto.jsonl
+normale = "normale" # French, "école normale" in the team short-name vectors
+
+[tool.typos.default]
+extend-ignore-re = [
+  '\b[0-9a-f]{7,40}\b', # commit hashes in the changelog
+  '\[!c\]o[n]fig', # the path glob `[!t]*[!c]onfig.ts` in scripts/release_policy.json (not a word)
+]
+
+[tool.typos.files]
+extend-exclude = ["ATTRIBUTIONS.md", "site", "plugins", "docs/impressum.md", "docs/datenschutz.md", "src/heinzel/modules/ui/browser/cookie/public_suffix_list.dat", "apple/tests/fixtures/push-sealed.json", "tests/fixtures/apple-music-chat-goldens.json"] # plugins own their sources and docs; the two German legal pages are not English; the Public Suffix List is domain names, not words; the push fixture is sealed bytes; the widget goldens are base64 fingerprints
+
+[tool.importlinter]
+root_packages = ["heinzel"]
+include_external_packages = true # so contracts can forbid a head's toolkit
+
+[[tool.importlinter.contracts]]
+name = "Modules never import a head's toolkit: they return results, heads present them"
+type = "forbidden"
+source_modules = ["heinzel.modules"]
+forbidden_modules = ["typer", "fastapi", "mcp", "uvicorn"]
+
+[[tool.importlinter.contracts]]
+name = "The kernel knows nothing about heads or modules"
+type = "forbidden"
+source_modules = ["heinzel.kernel"]
+forbidden_modules = ["heinzel.heads", "heinzel.modules"]
+
+[[tool.importlinter.contracts]]
+name = "The kernel and its services never import keyring: the keychain backend belongs to system.credential (ADR 0030)"
+type = "forbidden"
+source_modules = ["heinzel.kernel", "heinzel.services", "heinzel.spec"]
+forbidden_modules = ["keyring"]
+
+[[tool.importlinter.contracts]]
+name = "The core imports no vendor client or agent SDK: adapters call CLIs; SDKs belong in plugins (ADR 0028, 0029)"
+type = "forbidden"
+source_modules = ["heinzel"]
+forbidden_modules = ["anthropic", "claude_agent_sdk", "openai", "github", "atlassian", "jira", "googleapiclient", "slack_sdk", "zoomus"]
+
+[[tool.importlinter.contracts]]
+name = "Modules never import heads"
+type = "forbidden"
+source_modules = ["heinzel.modules"]
+forbidden_modules = ["heinzel.heads"]
+
+[[tool.importlinter.contracts]]
+name = "Every module could be a plugin: system's submodules don't import each other"
+type = "independence"
+modules = ["heinzel.modules.system.agent", "heinzel.modules.system.bookmark", "heinzel.modules.system.capability", "heinzel.modules.system.changelog", "heinzel.modules.system.claude", "heinzel.modules.system.client", "heinzel.modules.system.state", "heinzel.modules.system.config", "heinzel.modules.system.connector", "heinzel.modules.system.lifecycle", "heinzel.modules.system.credential", "heinzel.modules.system.daemon", "heinzel.modules.system.directory", "heinzel.modules.system.doctor", "heinzel.modules.system.expert", "heinzel.modules.system.layer", "heinzel.modules.system.notify", "heinzel.modules.system.plugin", "heinzel.modules.system.prerequisite", "heinzel.modules.system.runner", "heinzel.modules.system.skill", "heinzel.modules.system.sound", "heinzel.modules.system.theme", "heinzel.modules.system.ui", "heinzel.modules.system.updater", "heinzel.modules.system.write"]
+# Edges the move into `updater` made visible (the files were system's own before); they may only shrink.
+ignore_imports = [
+    "heinzel.modules.system.updater._update_install -> heinzel.modules.system.plugin._sources",
+    "heinzel.modules.system.updater._plugin_releases -> heinzel.modules.system.plugin._sources",
+    "heinzel.modules.system.updater._plugin_releases -> heinzel.modules.system.plugin._models",
+]
+
+[[tool.importlinter.contracts]]
+name = "Every module could be a plugin: top-level modules don't import each other, they inject services by type"
+type = "independence"
+modules = ["heinzel.modules.ai", "heinzel.modules.graph", "heinzel.modules.org", "heinzel.modules.system", "heinzel.modules.telemetry", "heinzel.modules.heinzel"]
+
+[[tool.importlinter.contracts]]
+name = "Modules use only the kernel's public API, like plugins"
+type = "forbidden"
+source_modules = ["heinzel.modules"]
+forbidden_modules = [
+    "heinzel.kernel.ai._agents", "heinzel.kernel._bindings", "heinzel.kernel.session._chat", "heinzel.kernel._boot", "heinzel.kernel.ai._capabilities", "heinzel.kernel._config", "heinzel.kernel._connected_read", "heinzel.kernel._credentials", "heinzel.kernel._discovery", "heinzel.kernel._duration", "heinzel.kernel._errors", "heinzel.kernel.install._installation", "heinzel.kernel._identity", "heinzel.kernel._jobs",
+    "heinzel.kernel._git", "heinzel.kernel.session._presence",
+    # Capabilities stays kernel-internal authority (ADR 0028) at its new runtime homes too.
+    "heinzel.services.core._capabilities", "heinzel.services.core._capability_routing",
+    "heinzel.kernel._kernel", "heinzel.kernel._lets", "heinzel.kernel._module", "heinzel.kernel._notifications", "heinzel.kernel._org", "heinzel.kernel._progress", "heinzel.kernel.install._release", "heinzel.kernel._settings", "heinzel.kernel.session._session", "heinzel.kernel.session._session_store", "heinzel.kernel.ai._skills", "heinzel.kernel._signals", "heinzel.kernel.look._soundscapes",
+    "heinzel.kernel._protocols", "heinzel.kernel._spec", "heinzel.kernel._telemetry",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Heads only know what the kernel discovered"
+type = "forbidden"
+source_modules = ["heinzel.heads"]
+forbidden_modules = ["heinzel.modules"]
+# The planned exceptions: heads present what the `client` context owns (device and MCP tokens, the workspace
+# handshake) and the web head serves the `updater` context's schedule, each by importing the context's public entry,
+# never a private file. Until the kernel injects them by type, each importing file is listed; the list may only shrink.
+ignore_imports = [
+    "heinzel.heads._compose -> heinzel.modules.system.client",
+    "heinzel.heads.mcp -> heinzel.modules.system.client",
+    "heinzel.heads.web -> heinzel.modules.system.client",
+    "heinzel.heads.web._auto_update -> heinzel.modules.system.client",
+    "heinzel.heads.web._mcp -> heinzel.modules.system.client",
+    "heinzel.heads.web._pairing -> heinzel.modules.system.client",
+    "heinzel.heads.web._widget -> heinzel.modules.system.client",
+    "heinzel.heads.web._widget_fence_routes -> heinzel.modules.system.client",
+    "heinzel.heads.web._workspace_version -> heinzel.modules.system.client",
+    # The existing head imports of the public context APIs; new edges need their own review.
+    "heinzel.heads.web._auto_update -> heinzel.modules.system.updater.api",
+    "heinzel.heads.web._supervision -> heinzel.modules.system.lifecycle.api",
+    "heinzel.heads.web._lifecycle -> heinzel.modules.system.lifecycle.api",
+]
+
+# BEGIN generated from contexts.toml (scripts/contexts.py write); do not edit by hand
+
+[[tool.importlinter.contracts]]
+name = "Contexts import the spec and the ports, not each other (contexts.toml)"
+type = "independence"
+modules = ["heinzel.modules.system.updater", "heinzel.modules.system.lifecycle", "heinzel.modules.system.client", "heinzel.modules.system.daemon", "heinzel.modules.system.plugin", "heinzel.modules.heinzel", "heinzel.modules.ai", "heinzel.modules.ui.browser"]
+ignore_imports = [
+    "heinzel.modules.system.updater._plugin_releases -> heinzel.modules.system.plugin._models",
+    "heinzel.modules.system.updater._plugin_releases -> heinzel.modules.system.plugin._sources",
+    "heinzel.modules.system.updater._update_install -> heinzel.modules.system.plugin._sources",
+]
+
+[[tool.importlinter.contracts]]
+name = "The ports import no head and no module: they are spec (contexts.toml)"
+type = "forbidden"
+source_modules = ["heinzel.ports"]
+forbidden_modules = ["heinzel.heads", "heinzel.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Heads import the spec and the head kit, not each other (contexts.toml)"
+type = "independence"
+modules = ["heinzel.heads.cli", "heinzel.heads.api", "heinzel.heads.mcp", "heinzel.heads.web"]
+ignore_imports = [
+    "heinzel.heads._served_tools -> heinzel.heads.mcp",
+    "heinzel.heads.cli -> heinzel.heads._compose",
+    "heinzel.heads.cli._serve -> heinzel.heads._compose",
+    "heinzel.heads.web -> heinzel.heads.api",
+    "heinzel.heads.web._mcp -> heinzel.heads.mcp",
+]
+
+[[tool.importlinter.contracts]]
+name = "Kernel composition depends on declarative spec (contexts.toml)"
+type = "layers"
+layers = ["heinzel.kernel", "heinzel.services", "heinzel.spec", "heinzel.ports"]
+
+# END generated from contexts.toml

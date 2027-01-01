@@ -1,5 +1,0 @@
-# @package extensions.balancer
-defaults:
-  - default@_here_
-
-default_username: test

@@ -1,4 +1,0 @@
-#[path = "tests/test_jobs.rs"]
-mod jobs;
-#[path = "tests/test_types.rs"]
-mod test_types;

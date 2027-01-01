@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 The SQLAlchemy '-d' connector wrapper (lib/utils/sqlalchemy.py). The absolute
@@ -64,6 +64,35 @@ class TestSQLAlchemySqlitePath(unittest.TestCase):
         self.assertEqual(_sa.engine.url.make_url(sa.address).database, os.path.abspath(dbfile))
         # and end-to-end it must read from that file
         self.assertEqual(sa.select("SELECT x FROM t"), [("secret",)])
+        # ':name' inside of a query is not a bind parameter
+        for value in (":b", "a :b", "::text", "\\:b", "\\\\:b:c", "12:30 %s 5%", "\\"):
+            self.assertEqual(sa.select("SELECT '%s' FROM t WHERE x!=':b'" % value), [(value,)])
+
+    def test_mysql_error_of_following_statement(self):
+        class _Cursor(object):
+            executed = []
+
+            def execute(self, query):
+                self.executed.append(query)
+
+            def nextset(self):
+                raise ValueError("foobar")
+
+            def close(self):
+                pass
+
+        class _Connection(object):
+            connection = property(lambda self: self)
+
+            def cursor(self):
+                return _Cursor()
+
+        conf.direct = "mysql://foo:bar@localhost/baz"
+        conf.dbmsUser = conf.dbmsPass = None
+        sa = SQLAlchemy(dialect="mysql")
+        sa.connector = _Connection()
+        self.assertFalse(sa.execute("INSERT INTO a VALUES(':b'); INSERT INTO c VALUES(1)"))
+        self.assertEqual(_Cursor.executed, ["INSERT INTO a VALUES(':b'); INSERT INTO c VALUES(1)"])
 
 
 if __name__ == "__main__":

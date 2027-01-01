@@ -168,8 +168,16 @@ CarrierAcquisitionObj_init (CarrierAcquisitionObject *self, PyObject *args,
   Py_XDECREF (psd_template_arr);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError,
-                       "dp_carrier_acq_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "CarrierAcquisition: sample_rate_hz and "
+                       "symbol_rate_hz must be above 0, pfa and pd between 0 "
+                       "and 1, design_snr at least 0 and zero_pad at least "
+                       "1; leave psd_template out, or give it one value for "
+                       "each of the nfft bins (nfft on an object built "
+                       "without it). A finer resolution_hz or a larger "
+                       "zero_pad takes more memory");
       return -1;
     }
   return 0;
@@ -181,7 +189,7 @@ CarrierAcquisitionObj_steps (CarrierAcquisitionObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", NULL };
@@ -199,7 +207,7 @@ CarrierAcquisitionObj_steps (CarrierAcquisitionObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   dp_carrier_acq_steps (self->handle, x, x_len);
@@ -213,12 +221,12 @@ CarrierAcquisitionObj_reset (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   dp_carrier_acq_reset (self->handle);
@@ -231,7 +239,7 @@ CarrierAcquisitionObj_set_telemetry (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "tlm", "prefix", "decim", NULL };
@@ -279,7 +287,7 @@ CarrierAcquisitionObj_set_telemetry (CarrierAcquisitionObject *self,
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   int _rc = dp_carrier_acq_set_telemetry (self->handle, tlm, prefix, decim);
@@ -304,7 +312,7 @@ CarrierAcquisitionObj_state_bytes (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_carrier_acq_state_bytes (self->handle));
@@ -316,7 +324,7 @@ CarrierAcquisitionObj_get_state (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   size_t    _n = dp_carrier_acq_state_bytes (self->handle);
@@ -332,7 +340,7 @@ CarrierAcquisitionObj_set_state (CarrierAcquisitionObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -340,10 +348,14 @@ CarrierAcquisitionObj_set_state (CarrierAcquisitionObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_carrier_acq_state_bytes (self->handle))
+  size_t _need = dp_carrier_acq_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_carrier_acq_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -359,7 +371,7 @@ CarrierAcquisition_getprop_ready (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(self->handle->ready));
@@ -370,7 +382,7 @@ CarrierAcquisition_getprop_residual_hz (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->residual_hz);
@@ -381,7 +393,7 @@ CarrierAcquisition_getprop_n_blocks (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -393,7 +405,7 @@ CarrierAcquisition_getprop_dwell_target (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -405,7 +417,7 @@ CarrierAcquisition_getprop_max_n_blocks (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -417,7 +429,7 @@ CarrierAcquisition_getprop_nfft (CarrierAcquisitionObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierAcquisition is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nfft);
@@ -789,6 +801,19 @@ static PyTypeObject CarrierAcquisitionObjType = {
     "    design_snr's own point estimate would defeat the reason to test "
     "every\n"
     "    block in the first place.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is "
+    "``CarrierAcquisition:\n"
+    "    sample_rate_hz and symbol_rate_hz must be above 0, pfa and pd "
+    "between 0\n"
+    "    and 1, design_snr at least 0 and zero_pad at least 1; leave\n"
+    "    psd_template out, or give it one value for each of the nfft bins "
+    "(nfft\n"
+    "    on an object built without it). A finer resolution_hz or a larger\n"
+    "    zero_pad takes more memory``.\n"
     "\n"
     "Examples\n"
     "--------\n"

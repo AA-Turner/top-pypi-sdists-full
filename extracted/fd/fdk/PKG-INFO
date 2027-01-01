@@ -1,0 +1,37 @@
+Metadata-Version: 2.4
+Name: fdk
+Version: 0.1.134
+Summary: Function Developer Kit for Python
+Home-page: https://fnproject.github.io
+Author: Denis Makogon
+Author-email: denys.makogon@oracle.com
+License: Apache License 2.0
+Classifier: Intended Audience :: Information Technology
+Classifier: Intended Audience :: System Administrators
+Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Operating System :: POSIX :: Linux
+Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.12
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+License-File: LICENSE
+License-File: THIRD_PARTY_LICENSES.txt
+License-File: NOTICE.txt
+Requires-Dist: iso8601==0.1.12
+Requires-Dist: httptools>=0.5.0
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: home-page
+Dynamic: license
+Dynamic: license-file
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
+
+
+README.md

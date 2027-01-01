@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-reportlab
-Version: 5.1.3.20261229
+Version: 5.1.3.20270101
 Summary: Typing stubs for reportlab
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -37,4 +37,4 @@ This package was tested with the following type checkers:
 * [ty](https://docs.astral.sh/ty/) 1.5.0
 
 It was generated from typeshed commit
-[`8a5a0c966f5e2a570731848b6e8d68e1bfe5b7c3`](https://github.com/python/typeshed/commit/8a5a0c966f5e2a570731848b6e8d68e1bfe5b7c3).
+[`426804cd481c1d87dce29d03d582bb79e64e6fe6`](https://github.com/python/typeshed/commit/426804cd481c1d87dce29d03d582bb79e64e6fe6).

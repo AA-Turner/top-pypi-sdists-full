@@ -49,7 +49,7 @@ class HeldCause(StrEnum):
 def is_set_aside_alone(op: dict) -> bool:
     """Whether ``op`` may leave its run's line on its own: metric points, step records and
     uploads, which nothing later depends on. A PATCH replaces whole values (a stale one landing
-    after a newer one undoes it) and a span's child needs its parent, so those hold their lane, as a
+    after a newer one undoes it) and an event's child needs its parent, so those hold their lane, as a
     run's code does (`is_lane_followed`)."""
     from probe.sdk import routes
     from probe.sdk.delivery.ops.ops import KEYED_HTTP
@@ -110,7 +110,7 @@ def _append_lock(queue_dir: Path) -> Path:
 
 def is_best_effort(op: dict) -> bool:
     """A write that never holds its run's result (``blocking: false``: lineage, captured outputs,
-    diagnostics, the exit span); a multipart upload is the user's file, so it is not."""
+    diagnostics, the exit event); a multipart upload is the user's file, so it is not."""
     return op.get("blocking", True) is False and op.get("kind") != "multipart_upload"
 
 

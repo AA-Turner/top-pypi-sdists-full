@@ -1,0 +1,82 @@
+"""Unified render-mode resolution for Meridian CLI."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping, Sequence
+from typing import Literal
+
+from meridian.lib.core.depth import is_managed_meridian_session
+
+RenderMode = Literal["agent", "human"]
+
+
+def parse_render_mode(value: str | None) -> RenderMode:
+    """Parse a ``--mode`` value or exit with a clear error."""
+
+    if value is None or value == "":
+        raise SystemExit("--mode requires a value")
+    normalized = value.strip().lower()
+    if normalized == "agent":
+        return "agent"
+    if normalized == "human":
+        return "human"
+    raise SystemExit(f"--mode must be one of: agent, human (got {value!r})")
+
+
+def resolve_render_mode(
+    *,
+    forced: RenderMode | None,
+    env: Mapping[str, str] | None = None,
+) -> RenderMode:
+    """Resolve agent vs human rendering for one CLI invocation.
+
+    Precedence: explicit ``--mode`` > managed session env > human default.
+    A terminal is no signal: Codex and agy run an agent's shell commands on a PTY, so a
+    person in a shell that inherited a managed session's env passes ``--mode human``.
+    """
+
+    if forced is not None:
+        return forced
+    source = os.environ if env is None else env
+    return "agent" if is_managed_meridian_session(source) else "human"
+
+
+def is_agent_render_mode(mode: RenderMode) -> bool:
+    return mode == "agent"
+
+
+def extract_forced_render_mode(argv: Sequence[str]) -> RenderMode | None:
+    """Return the last forced mode from ``--mode`` tokens, validating conflicts."""
+
+    forced: RenderMode | None = None
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--mode":
+            if index + 1 >= len(argv):
+                raise SystemExit("--mode requires a value")
+            parsed = parse_render_mode(argv[index + 1])
+            if forced is not None and parsed != forced:
+                raise SystemExit("Cannot combine conflicting --mode values.")
+            forced = parsed
+            index += 2
+            continue
+        if token.startswith("--mode="):
+            parsed = parse_render_mode(token.partition("=")[2])
+            if forced is not None and parsed != forced:
+                raise SystemExit("Cannot combine conflicting --mode values.")
+            forced = parsed
+            index += 1
+            continue
+        index += 1
+    return forced
+
+
+__all__ = [
+    "RenderMode",
+    "extract_forced_render_mode",
+    "is_agent_render_mode",
+    "parse_render_mode",
+    "resolve_render_mode",
+]

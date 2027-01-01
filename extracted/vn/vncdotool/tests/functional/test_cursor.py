@@ -14,17 +14,17 @@ hide the pointer (RFC 6143 7.6.1); wayvnc, qemu and qemu-tls answer nothing
 at all. On any of those `--localcursor` has no shape to draw.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from PIL import Image, ImageChops
+
+from tests import TestCaseMixin
 
 from .utils import (
     CURSOR_FAR,
     CURSOR_NEAR,
     CURSOR_SETTLE,
     CURSOR_TESTED_SERVERS,
-    QEMU_TLS,
-    QEMU_TLS_CA,
     CursorShapeOffered,
     FleetTestCase,
     VNCServer,
@@ -35,26 +35,14 @@ from .utils import (
 )
 
 
-class CaptureHelper:
+class CaptureHelper(TestCaseMixin):
     """Deliberately not a TestCase, or `unittest discover` would collect this
     shared base as its own serverless case.
     """
 
     server: VNCServer
 
-    def env(self) -> Optional[Dict[str, str]]:
-        if self.server is not QEMU_TLS:
-            return None
-        # SSL_CERT_FILE is how OpenSSL, and so Twisted's platform trust, is
-        # pointed at a private CA. There is no vncdotool option that skips
-        # verification.
-        if not QEMU_TLS_CA.exists():
-            self.fail(f"{self.server.name} has not written {QEMU_TLS_CA}")
-        return {"SSL_CERT_FILE": str(QEMU_TLS_CA)}
-
-    def at_each(
-        self, positions: Dict[str, Tuple[int, int]], *flags: str
-    ) -> Dict[str, Image.Image]:
+    def at_each(self, positions: Dict[str, Tuple[int, int]], *flags: str) -> Dict[str, Image.Image]:
         """Capture at every position over one connection, one image per tag.
 
         `flags` are vncdo's own options rather than commands, so they apply
@@ -66,12 +54,12 @@ class CaptureHelper:
         for tag, (x, y) in positions.items():
             pngs[tag] = screenshot_dir() / f"{self.server.name}-cursor-{tag}.png"
             args += ["move", str(x), str(y), "pause", str(CURSOR_SETTLE), "capture", str(pngs[tag])]
-        result = run_vncdo(self.server, *args, env=self.env())
+        result = run_vncdo(self.server, *args)
         self.assertEqual(
             result.returncode, 0,
             f"{self.server.name}: `vncdo {' '.join(args)}` exited "
             f"{result.returncode}, stderr:\n{result.stderr}",
-        )
+        )  # fmt: skip
 
         shots = {}
         for tag, png in pngs.items():
@@ -93,7 +81,8 @@ class CursorFreeCapture(CaptureHelper):
         with CursorPositionIndependent's OS-hosted servers.
         """
         assert_pointer_position_is_invisible(
-            self, self.server.name,
+            self,
+            self.server.name,
             self.at_each({"near": CURSOR_NEAR, "far": CURSOR_FAR}),
         )
 

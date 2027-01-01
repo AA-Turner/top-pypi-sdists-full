@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -53,9 +53,9 @@ from lib.core.settings import HEURISTIC_PAGE_SIZE_THRESHOLD
 from lib.core.settings import IDENTYWAF_PARSE_COUNT_LIMIT
 from lib.core.settings import IDENTYWAF_PARSE_PAGE_LIMIT
 from lib.core.settings import MAX_CONNECTION_TOTAL_SIZE
+from lib.core.settings import MAX_COOKIE_LENGTH
 from lib.core.settings import META_CHARSET_REGEX
 from lib.core.settings import PARSE_HEADERS_LIMIT
-from lib.core.settings import PRINTABLE_BYTES
 from lib.core.settings import SELECT_FROM_TABLE_REGEX
 from lib.core.settings import UNICODE_ENCODING
 from lib.core.settings import VIEWSTATE_REGEX
@@ -67,6 +67,13 @@ from thirdparty.identywaf import identYwaf
 from collections import OrderedDict
 from thirdparty.six import unichr as _unichr
 from thirdparty.six.moves import http_client as _http_client
+
+# complement of string.printable (ASCII printable bytes plus \t\n\r\v\f) in a C-level scan instead of a
+# per-byte Python generator over every response body
+_NON_PRINTABLE_BYTES_REGEX = re.compile(b"[^\t\n\r\x0b\x0c\x20-\x7e]")
+
+# (still open) attribute holding an URL
+_URL_ATTRIBUTE_REGEX = re.compile(b"(?i)\\b(?:href|src|action)\\s*=\\s*[\"']?[^\"'<>]*\\Z")
 
 @lockedmethod
 def forgeHeaders(items=None, base=None):
@@ -103,7 +110,7 @@ def forgeHeaders(items=None, base=None):
 
         if key.upper() not in (_.upper() for _ in getPublicTypeMembers(HTTP_HEADER, True)):
             try:
-                headers[_str(key)] = value  # dirty hack for http://bugs.python.org/issue12455
+                headers[_str(key)] = value  # dirty hack for https://bugs.python.org/issue12455
             except UnicodeEncodeError:      # don't do the hack on non-ASCII header names (they have to be properly encoded later on)
                 pass
             else:
@@ -113,12 +120,18 @@ def forgeHeaders(items=None, base=None):
             headers[key] = value
 
     if conf.cj:
+        secondOrder = conf.secondUrl or kb.secondReq  # Note: payload could be carried by a cookie set in the first response
+
         if HTTP_HEADER.COOKIE in headers:
             for cookie in conf.cj:
                 # Note: a domain-scoped cookie (Domain=example.com) is stored by the cookie jar as
                 # '.example.com', so a plain endswith() wrongly excludes the apex host itself
                 # ('example.com' does not end with '.example.com'); accept the exact domain too
                 if cookie is None or cookie.domain_specified and not ((conf.hostname or "").endswith(cookie.domain) or (conf.hostname or "") == cookie.domain.lstrip('.')):
+                    continue
+
+                # Note: browsers ignore such cookies too (e.g. "recently viewed" list which collects all the used payloads, until server starts refusing the requests)
+                if len(cookie.name) + len(cookie.value or "") > MAX_COOKIE_LENGTH:
                     continue
 
                 # Note: cookie name has to start right after a delimiter (e.g. server's 'id' must not match inside user's 'x-id=2')
@@ -128,7 +141,7 @@ def forgeHeaders(items=None, base=None):
                     if conf.loadCookies:
                         conf.httpHeaders = filterNone((item if item[0] != HTTP_HEADER.COOKIE else None) for item in conf.httpHeaders)
                     elif kb.mergeCookies is None:
-                        message = "you provided a HTTP %s header value, while " % HTTP_HEADER.COOKIE
+                        message = "you provided an HTTP %s header value, while " % HTTP_HEADER.COOKIE
                         message += "target URL provides its own cookies within "
                         message += "HTTP %s header which intersect with yours. " % HTTP_HEADER.SET_COOKIE
                         message += "Do you want to merge them in further requests? [Y/n] "
@@ -137,7 +150,7 @@ def forgeHeaders(items=None, base=None):
 
                     if kb.mergeCookies and kb.injection.place != PLACE.COOKIE:
                         def _(value):
-                            return re.sub(r"(?i)%s%s=[^%s]+" % (boundary, re.escape(getUnicode(cookie.name)), conf.cookieDel or DEFAULT_COOKIE_DELIMITER), ("%s=%s" % (getUnicode(cookie.name), getUnicode(cookie.value))).replace('\\', r'\\'), value)
+                            return re.sub(r"(?i)%s%s=[^%s]+" % (boundary, re.escape(getUnicode(cookie.name)), re.escape(conf.cookieDel or DEFAULT_COOKIE_DELIMITER)), ("%s=%s" % (getUnicode(cookie.name), getUnicode(cookie.value))).replace('\\', r'\\'), value)
 
                         headers[HTTP_HEADER.COOKIE] = _(headers[HTTP_HEADER.COOKIE])
 
@@ -146,10 +159,10 @@ def forgeHeaders(items=None, base=None):
 
                         conf.httpHeaders = [(item[0], item[1] if item[0] != HTTP_HEADER.COOKIE else _(item[1])) for item in conf.httpHeaders]
 
-                elif not kb.testMode:
+                elif not kb.testMode or secondOrder:
                     headers[HTTP_HEADER.COOKIE] += "%s %s=%s" % (conf.cookieDel or DEFAULT_COOKIE_DELIMITER, getUnicode(cookie.name), getUnicode(cookie.value))
 
-        if kb.testMode and not any((conf.csrfToken, conf.safeUrl)):
+        if kb.testMode and not any((conf.csrfToken, conf.safeUrl, secondOrder)):
             resetCookieJar(conf.cj)
 
     return headers
@@ -238,14 +251,14 @@ def checkCharEncoding(encoding, warn=True):
     elif encoding.find("utf-8") > 0:
         encoding = "utf-8"
 
-    # Reference: http://philip.html5.org/data/charsets-2.html
+    # Reference: https://philip.html5.org/data/charsets-2.html
     if encoding in translate:
         encoding = translate[encoding]
     elif encoding in ("null", "{charset}", "charset", "*") or not re.search(r"\w", encoding):
         return None
 
-    # Reference: http://www.iana.org/assignments/character-sets
-    # Reference: http://docs.python.org/library/codecs.html
+    # Reference: https://www.iana.org/assignments/character-sets
+    # Reference: https://docs.python.org/library/codecs.html
     try:
         codecs.lookup(encoding)
     except (LookupError, ValueError):   # ValueError: an attacker-controlled charset with a NUL (e.g. "utf-8\x00") -> "embedded null character"
@@ -254,13 +267,31 @@ def checkCharEncoding(encoding, warn=True):
     if encoding:
         try:
             six.text_type(getBytes(randomStr()), encoding)
-        except (UnicodeDecodeError, LookupError):
+        except Exception:   # non-text codecs (e.g. UnicodeError in case of "undefined" or zlib.error/TypeError/... in case of Python 2's "zlib"/"hex"/...)
             if warn:
                 warnMsg = "invalid web page charset '%s'" % encoding
                 singleTimeLogMessage(warnMsg, logging.WARN, encoding)
             encoding = None
 
     return encoding
+
+_HTML_ENTITIES_BYTES = dict((getBytes(key), value) for key, value in HTML_ENTITIES.items())
+
+@cachedmethod
+def isAsciiCompatible(encoding):
+    """
+    Checks if ASCII bytes have the same meaning in a given encoding (e.g. not the case for UTF-16)
+
+    >>> isAsciiCompatible("windows-1252")
+    True
+    >>> isAsciiCompatible("utf-16")
+    False
+    """
+
+    try:
+        return six.text_type(b"<a>1+1=2", encoding) == u"<a>1+1=2"
+    except (UnicodeError, LookupError):
+        return False
 
 @lockedmethod
 def getHeuristicCharEncoding(page):
@@ -275,10 +306,14 @@ def getHeuristicCharEncoding(page):
     'windows-1251'
     """
 
-    key = (len(page), hash(page))
-    retVal = kb.cache.encoding.get(key)
-    if retVal is None:
-        retVal = detect(page[:HEURISTIC_PAGE_SIZE_THRESHOLD])["encoding"]
+    page = page[:HEURISTIC_PAGE_SIZE_THRESHOLD]
+
+    # Note: detection is slow in case of non-ASCII bytes (e.g. decoded &nbsp;), while those are regularly the same in all (e.g. payload reflecting) responses
+    key = b"".join(re.findall(b"[\x80-\xff]+", page)) or page
+    key = (len(key), hash(key))
+    retVal = kb.cache.encoding.get(key, False)
+    if retVal is False:  # Note: None is a (regular) result in case of a non-recognized encoding
+        retVal = detect(page)["encoding"]
         kb.cache.encoding[key] = retVal
 
     if retVal and retVal.lower().replace('-', "") == UNICODE_ENCODING.lower().replace('-', ""):
@@ -313,7 +348,9 @@ def decodePage(page, contentEncoding, contentType, percentDecode=True):
 
         try:
             if contentEncoding == "deflate":
-                obj = zlib.decompressobj(-15)
+                header = bytearray(page[:2])
+                wrapped = len(header) == 2 and header[0] & 0x0f == 8 and (header[0] * 256 + header[1]) % 31 == 0  # Note: standard (zlib) format as per RFC 9110, while some servers are sending it raw
+                obj = zlib.decompressobj(15 if wrapped else -15)
                 page = obj.decompress(page, MAX_CONNECTION_TOTAL_SIZE + 1)
 
                 # catch the deflate bomb before flush() forcefully expands it into RAM
@@ -356,14 +393,17 @@ def decodePage(page, contentEncoding, contentType, percentDecode=True):
     if not conf.encoding:
         httpCharset, metaCharset = None, None
 
-        # Reference: http://stackoverflow.com/questions/1020892/python-urllib2-read-to-unicode
+        # Reference: https://stackoverflow.com/questions/1020892/python-urllib2-read-to-unicode
         if contentType.find("charset=") != -1:
             httpCharset = checkCharEncoding(contentType.split("charset=")[-1])
 
-        metaCharset = checkCharEncoding(extractRegexResult(META_CHARSET_REGEX, page))
+        metaCharset = checkCharEncoding(extractRegexResult(META_CHARSET_REGEX, page[:HEURISTIC_PAGE_SIZE_THRESHOLD]))
 
-        if (any((httpCharset, metaCharset)) and (not all((httpCharset, metaCharset)) or isinstance(page, six.binary_type) and all(_ in PRINTABLE_BYTES for _ in page))) or (httpCharset == metaCharset and all((httpCharset, metaCharset))):
-            kb.pageEncoding = httpCharset or metaCharset  # Reference: http://bytes.com/topic/html-css/answers/154758-http-equiv-vs-true-header-has-precedence
+        if metaCharset and not isAsciiCompatible(metaCharset):  # Note: can't be true as it has just been read as ASCII
+            metaCharset = None
+
+        if (any((httpCharset, metaCharset)) and (not all((httpCharset, metaCharset)) or isinstance(page, six.binary_type) and not _NON_PRINTABLE_BYTES_REGEX.search(page))) or (httpCharset == metaCharset and all((httpCharset, metaCharset))):
+            kb.pageEncoding = httpCharset or metaCharset  # Reference: https://bytes.com/topic/html-css/answers/154758-http-equiv-vs-true-header-has-precedence
             debugMsg = "declared web page charset '%s'" % kb.pageEncoding
             singleTimeLogMessage(debugMsg, logging.DEBUG, debugMsg)
         else:
@@ -371,21 +411,39 @@ def decodePage(page, contentEncoding, contentType, percentDecode=True):
     else:
         kb.pageEncoding = conf.encoding
 
+    # Note: everything else (e.g. usage of kb.pageEncoding for conversion of internal values) presumes ASCII-compatible encoding
+    if kb.pageEncoding and isinstance(page, six.binary_type) and not isAsciiCompatible(kb.pageEncoding):
+        page = getBytes(getUnicode(page, kb.pageEncoding), UNICODE_ENCODING, unsafe=False)
+        kb.pageEncoding = UNICODE_ENCODING
+
     # can't do for all responses because we need to support binary files too
     if isinstance(page, six.binary_type) and "text/" in contentType:
         if not kb.disableHtmlDecoding:
+            # Note: single byte >= 128 is not a valid UTF-8 character, thus such references have to wait for the (Unicode) phase after the decoding
+            limit = 128 if re.sub(r"[_-]", "", (kb.pageEncoding or "").lower()) in ("utf8", "utf8sig") else 256
+
             # e.g. &#x9;&#195;&#235;&#224;&#226;&#224;
             if b"&#" in page:
-                page = re.sub(b"(?i)&#x([0-9a-f]{1,2});", lambda _: decodeHex(_.group(1) if len(_.group(1)) == 2 else b"0%s" % _.group(1)), page)
-                page = re.sub(b"&#(\\d{1,3});", lambda _: six.int2byte(int(_.group(1))) if int(_.group(1)) < 256 else _.group(0), page)
+                page = re.sub(b"(?i)&#x([0-9a-f]{1,2});", lambda _: six.int2byte(int(_.group(1), 16)) if int(_.group(1), 16) < limit else _.group(0), page)
+                page = re.sub(b"&#(\\d{1,3});", lambda _: six.int2byte(int(_.group(1))) if int(_.group(1)) < limit else _.group(0), page)
 
             # e.g. %20%28%29
             if percentDecode:
                 if b"%" in page:
-                    page = re.sub(b"(?i)%([0-9a-f]{2})", lambda _: decodeHex(_.group(1)), page)
+                    def _(match):
+                        if match.group(1):
+                            return decodeHex(match.group(1))
+                        elif _URL_ATTRIBUTE_REGEX.search(page[max(0, match.start() - 1024):match.start()]):
+                            return re.sub(b"(?i)%([0-9a-f]{2})", lambda _: decodeHex(_.group(1)), match.group(0))
+                        else:
+                            return match.group(0)
 
-            # e.g. &amp;
-            page = re.sub(b"&([^;]+);", lambda _: six.int2byte(HTML_ENTITIES[getText(_.group(1))]) if HTML_ENTITIES.get(getText(_.group(1)), 256) < 256 else _.group(0), page)
+                    # Note: retrieved values (e.g. 'a%20b') have to be left as is, except inside of URLs (e.g. <a href="?name=a%2520b">)
+                    page = re.sub(("(?is)%%([0-9a-f]{2})|%s.*?%s" % (kb.chars.start, kb.chars.stop)).encode(), _, page)
+
+            # e.g. &amp; (Note: escaped references - e.g. &amp;nbsp; - have to wait for the last phase, as those would be otherwise decoded twice)
+            if b"&" in page:
+                page = re.sub(b"&(?!amp;#?\\w+;)(\\w+);", lambda _: six.int2byte(_HTML_ENTITIES_BYTES[_.group(1)]) if _HTML_ENTITIES_BYTES.get(_.group(1), 256) < limit else _.group(0), page)
 
             kb.pageEncoding = kb.pageEncoding or checkCharEncoding(getHeuristicCharEncoding(page))
 
@@ -395,6 +453,9 @@ def decodePage(page, contentEncoding, contentType, percentDecode=True):
                     page = page[3:]
 
             page = getUnicode(page, kb.pageEncoding)
+
+            if kb.pageEncoding and not isAsciiCompatible(kb.pageEncoding):  # e.g. UTF-16 recognized by heuristics
+                kb.pageEncoding = UNICODE_ENCODING
 
             # e.g. &#8217;&#8230;&#8482;
             if "&#" in page:
@@ -418,7 +479,8 @@ def decodePage(page, contentEncoding, contentType, percentDecode=True):
                 page = re.sub(r"(?i)&#x([0-9a-f]+);", _, page)
 
             # e.g. &zeta;
-            page = re.sub(r"&([^;]+);", lambda _: _unichr(HTML_ENTITIES[_.group(1)]) if HTML_ENTITIES.get(_.group(1), 0) > 255 else _.group(0), page)
+            if "&" in page:
+                page = re.sub(r"&(\w+);", lambda _: _unichr(HTML_ENTITIES[_.group(1)]) if HTML_ENTITIES.get(_.group(1), 0) > 127 or _.group(1) == "amp" else _.group(0), page)
         else:
             page = getUnicode(page, kb.pageEncoding)
 
@@ -430,10 +492,10 @@ def processResponse(page, responseHeaders, code=None, status=None):
 
     parseResponse(page, responseHeaders if kb.processResponseCounter < PARSE_HEADERS_LIMIT else None, status)
 
-    if not kb.tableFrom and Backend.getIdentifiedDbms() in (DBMS.ACCESS,):
-        kb.tableFrom = extractRegexResult(SELECT_FROM_TABLE_REGEX, page)
-    else:
+    if Backend.getIdentifiedDbms() not in (DBMS.ACCESS,):
         kb.tableFrom = None
+    elif not kb.tableFrom:
+        kb.tableFrom = extractRegexResult(SELECT_FROM_TABLE_REGEX, page)
 
     if conf.parseErrors:
         msg = extractErrorMessage(page)
@@ -465,7 +527,7 @@ def processResponse(page, responseHeaders, code=None, status=None):
                     if conf.paramDict[PLACE.POST][name] in page:
                         continue
                     else:
-                        msg = "do you want to automatically adjust the value of '%s'? [y/N]" % name
+                        msg = "do you want to automatically adjust the value of '%s'? [y/N] " % name
 
                         if not readInput(msg, default='N', boolean=True):
                             continue
@@ -473,14 +535,16 @@ def processResponse(page, responseHeaders, code=None, status=None):
                         conf.paramDict[PLACE.POST][name] = value
                 conf.parameters[PLACE.POST] = re.sub(r"(?i)(%s=)[^&]+" % re.escape(name), r"\g<1>%s" % value.replace('\\', r'\\'), conf.parameters[PLACE.POST])
 
-    if not kb.browserVerification and re.search(r"(?i)browser.?verification", page or ""):
+    lowered = page.lower()  # Note: used for (much faster) prefiltering, as (case-insensitive) regular expressions are slow on large pages
+
+    if not kb.browserVerification and "verification" in lowered and re.search(r"(?i)browser.?verification", page):
         kb.browserVerification = True
         warnMsg = "potential browser verification protection mechanism detected"
         if re.search(r"(?i)CloudFlare", page):
-            warnMsg += " (CloudFlare)"
+            warnMsg += " (Cloudflare)"
         singleTimeWarnMessage(warnMsg)
 
-    if not kb.captchaDetected and re.search(r"(?i)captcha", page or ""):
+    if not kb.captchaDetected and "captcha" in lowered:
         for match in re.finditer(r"(?si)<form.+?</form>", page):
             if re.search(r"(?i)captcha", match.group(0)):
                 kb.captchaDetected = True
@@ -492,7 +556,7 @@ def processResponse(page, responseHeaders, code=None, status=None):
         if kb.captchaDetected:
             warnMsg = "potential CAPTCHA protection mechanism detected"
             if re.search(r"(?i)<title>[^<]*CloudFlare", page):
-                warnMsg += " (CloudFlare)"
+                warnMsg += " (Cloudflare)"
             singleTimeWarnMessage(warnMsg)
 
     if re.search(BLOCKED_IP_REGEX, page):

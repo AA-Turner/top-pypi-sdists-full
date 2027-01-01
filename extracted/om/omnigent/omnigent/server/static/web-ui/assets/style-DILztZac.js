@@ -1,0 +1,1 @@
+var e=`Claude Code`,t=`Codex`;export{e as n,t};

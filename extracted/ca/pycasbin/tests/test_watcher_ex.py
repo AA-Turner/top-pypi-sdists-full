@@ -1,19 +1,22 @@
-# Copyright 2023 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 import casbin
-from tests.test_enforcer import get_examples, TestCaseBase
+from tests.test_enforcer import get_examples, get_examples_copy, TestCaseBase
 from unittest import IsolatedAsyncioTestCase
 
 
@@ -221,7 +224,7 @@ class TestWatcherEx(TestCaseBase):
     def test_auto_notify_enabled(self):
         e = self.get_enforcer(
             get_examples("basic_model.conf"),
-            get_examples("basic_policy.csv"),
+            get_examples_copy("basic_policy.csv"),
         )
         w = SampleWatcher()
         e.set_watcher(w)
@@ -254,7 +257,7 @@ class TestWatcherEx(TestCaseBase):
     def test_auto_notify_disabled(self):
         e = self.get_enforcer(
             get_examples("basic_model.conf"),
-            get_examples("basic_policy.csv"),
+            get_examples_copy("basic_policy.csv"),
         )
         w = SampleWatcher()
         e.set_watcher(w)
@@ -286,6 +289,35 @@ class TestWatcherEx(TestCaseBase):
         e.remove_policies(rules)
         self.assertEqual(w.notify_message, None)
 
+    def test_auto_notify_with_auto_save_disabled(self):
+        e = self.get_enforcer(
+            get_examples("basic_model.conf"),
+            get_examples_copy("basic_policy.csv"),
+        )
+        w = SampleWatcher()
+        e.set_watcher(w)
+        e.enable_auto_save(False)
+        e.enable_auto_notify_watcher(True)
+
+        e.add_policy("admin", "data1", "read")
+        self.assertEqual(w.notify_message, "called add policy")
+
+        e.remove_policy("admin", "data1", "read")
+        self.assertEqual(w.notify_message, "called remove policy")
+
+        e.remove_filtered_policy(1, "data1")
+        self.assertEqual(w.notify_message, "called remove filtered policy")
+
+        rules = [
+            ["jack", "data4", "read"],
+            ["katy", "data4", "write"],
+        ]
+        e.add_policies(rules)
+        self.assertEqual(w.notify_message, "called add policies")
+
+        e.remove_policies(rules)
+        self.assertEqual(w.notify_message, "called remove policies")
+
 
 class AsyncMinimalWatcher:
     """A minimal async watcher that only implements async update() method."""
@@ -315,7 +347,7 @@ class TestAsyncWatcherEx(IsolatedAsyncioTestCase):
     async def test_auto_notify_enabled(self):
         e = self.get_enforcer(
             get_examples("basic_model.conf"),
-            get_examples("basic_policy.csv"),
+            get_examples_copy("basic_policy.csv"),
         )
         await e.load_policy()
 
@@ -350,7 +382,7 @@ class TestAsyncWatcherEx(IsolatedAsyncioTestCase):
     async def test_auto_notify_disabled(self):
         e = self.get_enforcer(
             get_examples("basic_model.conf"),
-            get_examples("basic_policy.csv"),
+            get_examples_copy("basic_policy.csv"),
         )
         await e.load_policy()
 
@@ -384,11 +416,42 @@ class TestAsyncWatcherEx(IsolatedAsyncioTestCase):
         await e.remove_policies(rules)
         self.assertEqual(w.notify_message, None)
 
+    async def test_auto_notify_with_auto_save_disabled(self):
+        e = self.get_enforcer(
+            get_examples("basic_model.conf"),
+            get_examples_copy("basic_policy.csv"),
+        )
+        await e.load_policy()
+
+        w = AsyncSampleWatcher()
+        e.set_watcher(w)
+        e.enable_auto_save(False)
+        e.enable_auto_notify_watcher(True)
+
+        await e.add_policy("admin", "data1", "read")
+        self.assertEqual(w.notify_message, "called add policy")
+
+        await e.remove_policy("admin", "data1", "read")
+        self.assertEqual(w.notify_message, "called remove policy")
+
+        await e.remove_filtered_policy(1, "data1")
+        self.assertEqual(w.notify_message, "called remove filtered policy")
+
+        rules = [
+            ["jack", "data4", "read"],
+            ["katy", "data4", "write"],
+        ]
+        await e.add_policies(rules)
+        self.assertEqual(w.notify_message, "called add policies")
+
+        await e.remove_policies(rules)
+        self.assertEqual(w.notify_message, "called remove policies")
+
     async def test_async_minimal_watcher(self):
         """Test that a watcher with only async update() method works properly."""
         e = self.get_enforcer(
             get_examples("basic_model.conf"),
-            get_examples("basic_policy.csv"),
+            get_examples_copy("basic_policy.csv"),
         )
         await e.load_policy()
 

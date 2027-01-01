@@ -1,0 +1,1016 @@
+"""Repository-wide invariants for `.github/workflows/*.yml`.
+
+CI configuration is the one part of the repo whose defects are invisible by construction: a
+workflow that silently does nothing reports the same green check as one that did its job, and
+nobody reads a passing run. Every invariant here was added after a real failure of exactly that
+shape, so each test names the failure it prevents rather than asserting a style rule.
+
+These parse the YAML rather than grepping it. A regex over workflow text cannot tell a real key
+from the same characters inside a `run:` script or a comment, which is how a "the guard is
+present" check passes while the guard is commented out.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
+
+UPSTREAM_REPOSITORY = "freesolo-co/flash"
+
+
+@pytest.mark.parametrize("filename", ["deploy-modal.yml", "deploy-modal-dev.yml"])
+def test_qwen_rollout_waits_for_active_pool_startup(filename):
+    from flash.serving.app.timeouts import ROUTER_TIMEOUT_SECONDS
+
+    workflow = _load(WORKFLOW_DIR / filename)
+    job = workflow["jobs"]["deploy"]
+    deployment = next(
+        step["run"]
+        for step in _steps(job)
+        if step.get("name") in {"Deploy serving", "Deploy development serving"}
+    )
+    assert "--strategy rolling" in deployment
+    if filename == "deploy-modal.yml":
+        from flash.serving.promotion.gate import _HEALTH_ROLLOUT_DEADLINE_SECONDS
+
+        budget = _HEALTH_ROLLOUT_DEADLINE_SECONDS
+    else:
+        readiness = next(
+            step["run"] for step in _steps(job) if "serving readiness" in step.get("name", "")
+        )
+        budget = int(re.search(r"SECONDS \+ (\d+)", readiness)[1])
+    assert budget >= ROUTER_TIMEOUT_SECONDS + 60
+    assert job["timeout-minutes"] * 60 >= budget + 15 * 60
+
+
+def test_deepinfer_redeploys_when_shared_model_capacity_changes():
+    workflow = _load(WORKFLOW_DIR / "deploy-deepinfer.yml")
+    push = _triggers(workflow)["push"]
+    assert set(push["branches"]) == {"main", "dev"}
+    assert "flash/serving/app/inference_provider.py" in push["paths"]
+
+
+def test_deepinfer_warm_rollout_is_opt_in_and_verifies_the_replacement():
+    workflow = yaml.safe_load((WORKFLOW_DIR / "deploy-deepinfer.yml").read_text())
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    job = workflow["jobs"]["deploy"]
+    assert job["timeout-minutes"] >= 60
+    rollout_id = job["env"]["DEEPINFER_ROLLOUT_ID"]
+    assert "github.run_attempt" in rollout_id
+    assert "inputs.warm_replacement == true" in rollout_id
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["workflow_dispatch"]["inputs"]["warm_replacement"]["default"] is False
+    for step in job["steps"]:
+        if "app.rollout" in step.get("run", ""):
+            assert step["if"] == "env.DEEPINFER_ROLLOUT_ID != ''"
+    commands = [step["run"] for step in job["steps"] if "run" in step]
+    begin = next(i for i, cmd in enumerate(commands) if "app.rollout --begin" in cmd)
+    deploy = next(i for i, cmd in enumerate(commands) if "modal deploy" in cmd)
+    verify = next(i for i, cmd in enumerate(commands) if cmd.endswith("app.rollout"))
+    assert begin < deploy < verify
+    assert "--strategy rolling" in commands[deploy]
+
+
+def _workflow_paths() -> list[Path]:
+    # Both extensions: Actions runs `.yaml` exactly as it runs `.yml`, so globbing only `.yml`
+    # would let a `.yaml` workflow run uncapped and unpinned while these contracts still reported
+    # that every workflow complied. The scan has to cover what GitHub covers, not what the repo
+    # happens to use today.
+    paths = sorted(p for ext in ("*.yml", "*.yaml") for p in WORKFLOW_DIR.glob(ext))
+    assert paths, f"no workflows found under {WORKFLOW_DIR}"
+    return paths
+
+
+def _load(path: Path) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text())
+
+
+def _jobs(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return document.get("jobs") or {}
+
+
+def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
+    return job.get("steps") or []
+
+
+def _assert_gated_upstream(condition: str | None, where: str) -> None:
+    """Assert `condition` contains a POSITIVE equality against the upstream repository.
+
+    Substring-matching the repository name is not enough, and this is not hypothetical: flipping
+    `==` to `!=` (which inverts the guard, so the job would run ONLY on forks -- publishing,
+    larger-runner and GPU-spending jobs exactly where they must never run) left every assertion in
+    this file passing. The name is present in both spellings. Match the operator too.
+
+    A compound condition is allowed (`auto-rebake` also requires the triggering run to have
+    succeeded); the requirement is that one conjunct is the positive equality, in either argument
+    order, under either quote style.
+    """
+    assert condition is not None, f"{where} has no `if:` guard at all"
+    normalised = " ".join(condition.split()).replace('"', "'")
+    accepted = (
+        f"github.repository == '{UPSTREAM_REPOSITORY}'",
+        f"'{UPSTREAM_REPOSITORY}' == github.repository",
+    )
+    assert any(form in normalised for form in accepted), (
+        f"{where} must be gated on `github.repository == '{UPSTREAM_REPOSITORY}'`; its condition is "
+        f"{condition!r}. Note a NEGATED comparison still contains the repository name while "
+        "inverting the meaning of the guard."
+    )
+
+
+@pytest.mark.parametrize("path", _workflow_paths(), ids=lambda p: p.name)
+def test_every_action_reference_is_pinned_to_a_full_sha(path: Path):
+    """The org sets `sha_pinning_required`, so a tag reference is rejected at "Set up job".
+
+    A tag-pinned action is not merely a supply-chain risk here, it is an outright broken run: the
+    job dies before its first real step with `steps=1`, and the red check says nothing about the
+    change that triggered it. `main` still carries tag references, which is why every dependabot
+    security PR cut from `main` fails at setup -- the failure is entirely about the stale workflow
+    file it inherited.
+
+    A version comment (`# v6.1.0`) is required alongside the sha so the pin stays legible and
+    dependabot can bump it; the sha alone is unreadable. That half is checked against the raw text
+    rather than the parsed document, because a YAML comment is discarded during parsing.
+    """
+    document = _load(path)
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if not stripped.startswith(("- uses:", "uses:")):
+            continue
+        if "@" not in stripped or "./.github/workflows/" in stripped:
+            continue
+        # A version-SHAPED comment, not merely any comment: `# TODO` would satisfy "has a comment"
+        # while telling a reviewer nothing about which release the sha is. Dependabot writes
+        # `# v6.1.0`; the digits are the part that carries the information.
+        #
+        # Anchored at the START of the comment, not searched anywhere in it. A bare `re.search` for
+        # "# then digits" is satisfied by an issue reference -- `# fixes #194` contains it -- which
+        # recreates the vacuous pass this assertion exists to close. An action reference cannot
+        # itself contain `#`, so the first one begins the comment.
+        _, hash_marker, comment = stripped.partition("#")
+        missing_version = (
+            f"{path.name}: {stripped!r} pins a sha with no version comment. Dependabot needs the "
+            "comment to know what it is bumping, and a reviewer cannot read a bare sha."
+        )
+        assert hash_marker, missing_version
+        assert re.match(r"\s*v?\d+(\.\d+)*(\s|$)", comment), missing_version
+
+    for job_name, job in _jobs(document).items():
+        # A reusable-workflow call (`jobs.<id>.uses`) is a local path, not a marketplace action.
+        local_call = job.get("uses")
+        if local_call is not None:
+            assert local_call.startswith("./.github/workflows/"), (
+                f"{path.name}:{job_name} calls a non-local reusable workflow {local_call!r}; "
+                "a remote one would need a sha pin too"
+            )
+            continue
+        for index, step in enumerate(_steps(job)):
+            reference = step.get("uses")
+            if reference is None:
+                continue
+            _, _, revision = reference.partition("@")
+            unpinned = (
+                f"{path.name}:{job_name} step {index} uses {reference!r}, which is not pinned to a "
+                "full-length commit sha. The org requires sha pinning, so this fails the run at "
+                '"Set up job" before any step executes.'
+            )
+            assert len(revision) == 40, unpinned
+            assert all(c in "0123456789abcdef" for c in revision), unpinned
+
+
+@pytest.mark.parametrize("path", _workflow_paths(), ids=lambda p: p.name)
+def test_every_job_bounds_its_runtime(path: Path):
+    """Without `timeout-minutes` a wedged job holds its runner for the six-hour default.
+
+    That is a real cost on the org's larger runners and a real bill on `bake-kernel-cache`, which
+    rents a GPU: there, the cap is the only thing bounding spend on a hung bake.
+    """
+    document = _load(path)
+    for job_name, job in _jobs(document).items():
+        if "uses" in job:
+            # The callee declares its own cap; asserting here would demand it in two places and
+            # let them drift.
+            continue
+        timeout = job.get("timeout-minutes")
+        uncapped = (
+            f"{path.name}:{job_name} declares no positive timeout-minutes, so a hang holds the "
+            "runner for GitHub's 6-hour default"
+        )
+        assert isinstance(timeout, int), uncapped
+        assert timeout > 0, uncapped
+
+
+def test_the_tests_repo_dispatch_cannot_silently_no_op():
+    """Keep the fork guard and fail when upstream has no dispatch credential."""
+    document = _load(WORKFLOW_DIR / "notify-tests-repo.yml")
+    job = _jobs(document)["notify"]
+    _assert_gated_upstream(job.get("if"), "notify-tests-repo.yml:notify")
+    step = next(step for step in _steps(job) if step.get("name") == "Dispatch to freesolo-co/tests")
+    assert step["env"] == {
+        "PAT": "${{ secrets.FREESOLO_GITHUB_PAT }}",
+        "SHA": "${{ github.sha }}",
+        "REF": "${{ github.ref_name }}",
+    }
+    assert step["run"] == "python3 .github/scripts/notify_tests_repo.py"
+    assert job["timeout-minutes"] >= 70
+    completed = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=REPO_ROOT,
+        env={"PATH": os.environ["PATH"], "PAT": ""},
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode != 0
+    assert "::error::FREESOLO_GITHUB_PAT is not set" in completed.stderr
+
+
+def _triggers(document: dict[str, Any]) -> dict[str, Any]:
+    """return the `on:` block.
+
+    bare `on` is a YAML 1.1 boolean, so `yaml.safe_load` yields the key `True`, not `"on"`. a
+    workflow quoted as `"on":` yields the string. looking up only one spelling silently returns
+    nothing for the other, and a trigger contract that finds no triggers passes vacuously.
+    """
+    for key in (True, "on"):
+        if key in document:
+            return document[key] or {}
+    raise AssertionError("workflow declares no `on:` block")
+
+
+@pytest.mark.parametrize("path", _workflow_paths(), ids=lambda p: p.name)
+def test_no_workflow_is_triggered_by_a_tag_push(path: Path):
+    """tags in this repo are published BY a workflow; none may be an input to one.
+
+    `publish.yml` fires on a push to `main` that bumps the version, and creates `v<version>` itself
+    afterwards. a tag trigger alongside that is a second route to PyPI which skips the version-bump
+    check, the "already on PyPI" check and the tag-conflict preflight, every gate the design relies
+    on.
+
+    the failure this pins: pushing an abandoned `flash-v*` tag runs whatever publish file is stored
+    at that tagged commit, because Actions resolves the workflow from the pushed ref. no edit on
+    `dev` can stop that for a tag that already exists; what this test buys is that the pattern
+    cannot come back on any commit reachable from here.
+
+    a literal `tags:` key is not the only way in: per actions semantics, `on.push` with NEITHER
+    `branches` NOR `tags` runs on every pushed ref, tags included. `on: push` (the bare shorthand)
+    loads as `push is None`, and `push: {paths: [...]}` with no `branches` key loads as a dict with
+    no `tags` key either -- both used to return early or pass the old `"tags" not in push` check
+    while still triggering on a tag push, so deleting the `branches:` filter from `publish.yml`
+    would have restored the tag-triggered release path this test claims to prevent, and stayed
+    green. the fix is to require a POSITIVE branch restriction (`branches` or `branches-ignore`)
+    on every push trigger rather than merely forbidding the `tags` key. `tags-ignore` covering every
+    tag would also close the hole, but is not accepted here to keep the rule a single simple check
+    rather than one that has to reason about ignore-glob coverage.
+    """
+    push = _triggers(_load(path)).get("push")
+    if push is None:
+        return
+    assert isinstance(push, dict), (
+        f"{path.name} declares `on: push` (the bare shorthand, with no `branches` filter at all). "
+        "that runs on every pushed ref, tags included, which is exactly the tag-triggered publish "
+        "path this contract exists to prevent."
+    )
+    assert "branches" in push or "branches-ignore" in push, (
+        f"{path.name} declares an `on.push` trigger with no `branches` or `branches-ignore` key "
+        f"({push!r}). without a positive branch restriction the trigger also fires on tag pushes, "
+        "which bypasses the version-bump and already-on-PyPI gates that publish.yml relies on."
+    )
+    assert "tags" not in push, (
+        f"{path.name} declares an `on.push.tags` trigger ({push['tags']!r}). Tags are produced by "
+        "publish.yml, not consumed: a tag-triggered publish bypasses the version-bump and "
+        "already-on-PyPI gates."
+    )
+
+
+def test_main_source_guard_checks_provenance_not_just_the_branch_name():
+    """a branch NAME check is spoofable by anyone with a fork the moment this repo is public.
+
+    for a fork PR, `github.head_ref` is the branch name *inside the fork*, so a guard comparing
+    only that name lets someone fork the repo, name a branch `dev`, open a PR straight into `main`,
+    and go green, under a check whose displayed name ("Source branch is dev") is what a reviewer
+    reads in the checks list. the repository of the head ref is the part that cannot be renamed
+    into compliance, so it is what must be compared.
+
+    the script is EXECUTED rather than grepped, for the same reason as the dispatch test above:
+    substring-matching `head.repo.full_name` proves the characters exist, not that they gate
+    anything. each outcome is asserted separately, and the two rejection paths must be
+    distinguishable in their messages: "you targeted main from the wrong branch" and "fork heads
+    may never target main" call for different actions from the person reading the log.
+    """
+    document = _load(WORKFLOW_DIR / "main-source-guard.yml")
+    job = _jobs(document)["source-is-dev"]
+
+    # the guard is only meaningful on PRs into `main`; a widened trigger would run it (and pass it)
+    # where it means nothing.
+    assert _triggers(document)["pull_request"]["branches"] == ["main"], (
+        "main-source-guard must stay scoped to pull requests targeting main"
+    )
+
+    steps = [step for step in _steps(job) if "run" in step]
+    assert len(steps) == 1, "the guard should stay a single step"
+    step = steps[0]
+    script = step["run"]
+
+    # read the head repository from the `pull_request` payload, not from `github.repository`
+    # (which is the BASE repo on a fork PR and would compare a value to itself) and not from
+    # `github.event.pull_request.head.label` (a display string a fork owner influences).
+    #
+    # this checks the exact env MAPPING, not merely that the right-hand expression appears
+    # somewhere in the step -- and it runs before the script is ever executed. the run() helper
+    # below feeds HEAD_REPO/HEAD_REF/UPSTREAM_REPO to the script directly, so every assertion past
+    # this point exercises the script's logic in isolation from the workflow file. that gap used to
+    # be the whole test: an `any(... in str(value) ...)` over env.values() proves the expression is
+    # present SOMEWHERE, not that it is wired to the name the script reads. `HEAD_REPO` rewired to
+    # `github.repository` -- with the correct expression parked under an unused env key, or with
+    # both HEAD_REPO and UPSTREAM_REPO bound to the head-repo expression so the script compares a
+    # value to itself -- passed every assertion below while the live guard would accept a fork
+    # branch named `dev`. asserting the mapping itself is what closes that.
+    env = step.get("env") or {}
+    assert env.get("HEAD_REPO") == "${{ github.event.pull_request.head.repo.full_name }}", (
+        "HEAD_REPO must be wired to github.event.pull_request.head.repo.full_name -- that is the "
+        f"only value a fork owner cannot set. its env is {env!r}"
+    )
+    assert env.get("UPSTREAM_REPO") == "${{ github.repository }}", (
+        f"UPSTREAM_REPO must be wired to github.repository (the base repo). its env is {env!r}"
+    )
+    assert env.get("UPSTREAM_REPO") != env.get("HEAD_REPO"), (
+        "UPSTREAM_REPO and HEAD_REPO must not resolve to the same expression -- that would compare "
+        f"the base repo to itself and accept any head. its env is {env!r}"
+    )
+    assert env.get("HEAD_REF") == "${{ github.head_ref }}", (
+        f"HEAD_REF must be wired to github.head_ref. its env is {env!r}"
+    )
+
+    def run(head_repo: str, head_ref: str) -> tuple[int, str]:
+        completed = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "HEAD_REPO": head_repo,
+                "HEAD_REF": head_ref,
+                "UPSTREAM_REPO": UPSTREAM_REPOSITORY,
+            },
+        )
+        return completed.returncode, completed.stdout + completed.stderr
+
+    # 1. the one legitimate promotion.
+    code, logged = run(UPSTREAM_REPOSITORY, "dev")
+    assert code == 0, f"upstream dev -> main must be allowed, got exit {code}: {logged}"
+
+    # 2. the spoof this test exists for: right branch name, wrong repository.
+    code, logged = run("attacker/flash", "dev")
+    assert code != 0, (
+        "a fork branch named 'dev' was accepted -- the guard is still comparing names only"
+    )
+    assert "fork" in logged.lower(), (
+        f"the fork rejection must say so, so it is not read as a branch-naming mistake: {logged}"
+    )
+
+    # 3. wrong branch, upstream repository. distinct message from case 2.
+    code, logged = run(UPSTREAM_REPOSITORY, "feature/thing")
+    assert code != 0, "a non-dev upstream branch was accepted"
+    assert "fork" not in logged.lower(), (
+        f"an upstream branch must not be reported as a fork problem: {logged}"
+    )
+    assert "dev" in logged, f"the branch rejection must name the required branch: {logged}"
+
+    # 4. fails closed when the field is absent (deleted fork, or a re-trigger where the payload
+    # carries no head repo) rather than treating "" as "not a fork".
+    code, logged = run("", "dev")
+    assert code != 0, (
+        f"an empty head repository must be rejected, not defaulted to upstream: {logged}"
+    )
+
+
+def test_main_source_guard_cannot_be_skipped_into_a_pass():
+    """`Source branch is dev` is a REQUIRED check, and a skipped required check counts as SUCCESS.
+
+    That makes a job-level `if:` on this job a supersede primitive rather than an exemption. Let
+    the guard run and fail on a human head, then fire an event whose payload takes the `if:` false
+    branch: the run is SKIPPED, the skip supersedes the failure on the same SHA, and the required
+    check reads green with the human commits still in place. Close-and-reopen is enough to do it --
+    this workflow declares no `types:`, so `reopened` is in its trigger set.
+
+    Every event-derived signal has this shape, so no condition on the job can be safe:
+    `pull_request.user.login` and `head_ref` are immutable for the PR's lifetime (they describe who
+    OPENED it, not what it now CONTAINS), and `github.actor` is the event trigger, which differs
+    between two runs of the same commits. The invariant is structural -- no `if:` at all.
+    """
+    job = _jobs(_load(WORKFLOW_DIR / "main-source-guard.yml"))["source-is-dev"]
+    assert "if" not in job, (
+        "source-is-dev must carry no job-level `if:`. it is a required check, so a false condition "
+        f"yields a SKIPPED run that counts as success and can supersede a real failure. got: {job['if']!r}"
+    )
+
+
+def test_main_source_guard_has_no_dependabot_carve_out():
+    """No exemption may be built from commit metadata, because none of it proves bot authorship.
+
+    An earlier revision of this guard carried a dependabot carve-out on the theory that security
+    updates ignore `target-branch: dev` and open against `main`. That premise was wrong here: all
+    11 dependabot PRs in this repo's history target `dev`, including under alert-driven security
+    updates (which are enabled and unpaused), and this job -- which only triggers on PRs into
+    `main` -- has never once run on a dependabot PR. The carve-out fixed nothing.
+
+    It could not have been written safely either. GitHub signs whatever a caller hands it, so the
+    signed payload of a real dependabot push carries no bot-specific fact:
+
+        author    dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>
+        committer GitHub <noreply@github.com>
+
+    The author line is a caller-supplied header, and the committer is the generic identity behind
+    every web-editor and contents-api commit. A write-capable maintainer calling the contents API
+    with dependabot's noreply address in the `author` object reproduces that tuple exactly. Three
+    successive versions of the carve-out (author+verified, committer+verified, author+committer+
+    verified) were each defeated by that, so this test pins its ABSENCE: if dependabot is ever
+    pointed at `main`, exempt it outside the commit -- a separate workflow keyed on the API's
+    PR-level bot identity, or a ruleset bypass actor -- not by re-reading forgeable fields here.
+    """
+    job = _jobs(_load(WORKFLOW_DIR / "main-source-guard.yml"))["source-is-dev"]
+    step = next(s for s in _steps(job) if "run" in s)
+    script = step["run"]
+    env = step.get("env") or {}
+
+    # the commit lookup is the shape of every defeated attempt: resolve the head sha, read identity
+    # fields off it, exit 0 on a match. no token, no sha, no lookup.
+    for token in ("GH_TOKEN", "GITHUB_TOKEN"):
+        assert token not in env, (
+            f"the guard needs no API token; {token} implies a commit lookup was reintroduced. "
+            f"env: {env!r}"
+        )
+    assert "HEAD_SHA" not in env, (
+        f"the guard must not resolve the head commit -- its metadata is forgeable. env: {env!r}"
+    )
+    for forgeable in ("author", "committer", "verification", "verified"):
+        assert forgeable not in script, (
+            f"the guard script references {forgeable!r}, which reads commit metadata a contents-api "
+            "caller controls. bot provenance cannot be established from the commit."
+        )
+    assert "dependabot" not in script, (
+        "the guard script names dependabot, so a carve-out was reintroduced. dependabot targets "
+        "`dev` here and this job never runs on its PRs; the exemption is unnecessary and unsafe."
+    )
+
+
+def test_workflows_that_touch_shared_resources_are_upstream_only():
+    """A fork must not run the jobs that publish, push images, or spend GPU money.
+
+    Beyond the wasted red X, two of these fail in ways worse than failing: `worker-image` requests
+    an org-provisioned runner label, and a fork without that label leaves the job QUEUED rather
+    than failing, so the PR never settles.
+    """
+    guarded = {
+        "publish.yml": "publish-pypi",
+        "publish-dev.yml": "publish-pypi-dev",
+        "publish-image.yml": "publish-flash-image",
+        "worker-image.yml": "build",
+        "auto-rebake.yml": "gate",
+        "dev-kernel-cache.yml": "detect",
+        "notify-tests-repo.yml": "notify",
+        # Reached two ways, and the gate on `auto-rebake` only covers one of them: this workflow is
+        # also directly dispatchable, so it needs its own guard. It is the most expensive job in the
+        # repo to leave ungated -- it rents a GPU.
+        "bake-kernel-cache.yml": "bake",
+    }
+    for filename, job_name in guarded.items():
+        job = _jobs(_load(WORKFLOW_DIR / filename))[job_name]
+        _assert_gated_upstream(job.get("if"), f"{filename}:{job_name}")
+
+
+def test_worker_image_can_build_an_exact_reusable_source():
+    document = _load(WORKFLOW_DIR / "worker-image.yml")
+    call = _triggers(document)["workflow_call"]
+    assert call["inputs"]["tag"]["required"] is True
+    assert call["inputs"]["source_ref"]["required"] is True
+    assert set(call["outputs"]) == {
+        "base_ref",
+        "fp_cache",
+        "fp_base",
+        "base_revision",
+    }
+
+    job = _jobs(document)["build"]
+    checkout = next(
+        step for step in _steps(job) if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert "inputs.source_ref" in checkout["with"]["ref"]
+    source = next(step for step in _steps(job) if step.get("id") == "source")
+    assert "git rev-parse HEAD" in source["run"]
+    image = next(step for step in _steps(job) if step.get("id") == "image")
+    assert "steps.source.outputs.tag" in image["with"]["tags"]
+    assert "steps.source.outputs.revision" in image["with"]["labels"]
+    assert "steps.image.outputs.digest" in job["outputs"]["base_ref"]
+
+
+def test_dev_cache_pushes_only_detect_and_off_peak_runs_build():
+    document = _load(WORKFLOW_DIR / "dev-kernel-cache.yml")
+    triggers = _triggers(document)
+    assert triggers["push"]["branches"] == ["dev"]
+    assert triggers["schedule"] == [{"cron": "0 9 * * *"}]
+    assert "workflow_dispatch" in triggers
+
+    jobs = _jobs(document)
+    dispatch = jobs["dispatch-dev"]
+    dispatch_script = next(step for step in _steps(dispatch) if "run" in step)["run"]
+    _assert_gated_upstream(dispatch.get("if"), "dev-kernel-cache.yml:dispatch-dev")
+    assert "github.event_name == 'schedule'" in dispatch["if"]
+    assert "gh workflow run dev-kernel-cache.yml" in dispatch_script
+    assert '--repo "$GITHUB_REPOSITORY"' in dispatch_script
+    assert "--ref dev" in dispatch_script
+    assert "github.event_name != 'schedule'" in jobs["detect"]["if"]
+    detect_checkout = next(
+        step
+        for step in _steps(jobs["detect"])
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert (
+        detect_checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+    )
+
+    build = jobs["build-base"]
+    bake = jobs["bake"]
+    assert "github.event_name == 'workflow_dispatch'" in build["if"]
+    assert "needs.detect.outputs.needs_bake == 'true'" in build["if"]
+    assert build["uses"] == "./.github/workflows/worker-image.yml"
+    assert "needs.detect.outputs.revision" in build["with"]["source_ref"]
+    assert "github.event_name == 'workflow_dispatch'" in bake["if"]
+    assert bake["uses"] == "./.github/workflows/bake-kernel-cache.yml"
+    assert "cu128-dev-" in bake["with"]["target_tag_prefix"]
+    assert triggers["workflow_dispatch"]["inputs"]["deadline_minutes"]["default"] == 90
+    assert "fromJSON(" in bake["with"]["deadline_minutes"]
+    assert "inputs.deadline_minutes" in bake["with"]["deadline_minutes"]
+    assert "inputs.deadline_minutes ||" not in bake["with"]["deadline_minutes"]
+    bake_workflow = _load(WORKFLOW_DIR / "bake-kernel-cache.yml")
+    assert "deadline_minutes" in _triggers(bake_workflow)["workflow_call"]["inputs"]
+    warm = next(
+        step
+        for step in _steps(_jobs(bake_workflow)["bake"])
+        if str(step.get("name", "")).startswith("Warm kernels")
+    )
+    assert warm["env"]["BAKE_DEADLINE_MINUTES"] == "${{ inputs.deadline_minutes }}"
+    assert '--deadline-min "$BAKE_DEADLINE_MINUTES"' in warm["run"]
+
+    publish = jobs["publish-ready"]
+    script = next(step for step in _steps(publish) if step.get("name") == "Publish ready aliases")[
+        "run"
+    ]
+    assert "cu128-dev-$REVISION-$sm" in script
+    assert "cu128-dev-ready-$sm" in script
+    assert script.index("candidate validation failed") < script.index("crane copy")
+    rerun = next(
+        step
+        for step in _steps(jobs["refresh-readiness"])
+        if step.get("name") == "Re-run failed production readiness for this revision"
+    )["run"]
+    assert "production-kernel-cache-ready.yml" in rerun
+    assert '--repo "$GITHUB_REPOSITORY"' in rerun
+    assert '--commit "$REVISION"' in rerun
+    assert "--event pull_request --status failure" in rerun
+    assert "gh run rerun" in rerun
+
+    classify = next(step for step in _steps(jobs["detect"]) if step.get("id") == "classify")["run"]
+    assert '[ "$prod_pc" != "$FP_CACHE" ] && [ "$candidate_pc" != "$FP_CACHE" ]' in classify
+    assert 'candidate_rev" != "$REVISION' not in classify
+
+
+def test_main_pr_check_accepts_each_fingerprint_compatible_sm_cache():
+    document = _load(WORKFLOW_DIR / "production-kernel-cache-ready.yml")
+    triggers = _triggers(document)
+    assert triggers["pull_request"]["branches"] == ["main"]
+    assert "workflow_dispatch" in triggers
+    job = _jobs(document)["ready"]
+    assert job["name"] == "production kernel cache ready"
+
+    checkout = next(
+        step for step in _steps(job) if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+    verify = next(
+        step for step in _steps(job) if step.get("name") == "Verify every sm cache is ready"
+    )
+    script = verify["run"]
+    assert "--print-baked-arches" in script
+    assert "cu128-dev-ready-$sm" in script
+    assert 'candidate_pc" = "$FP_CACHE' in script
+    assert 'candidate_rev" = "$HEAD_SHA' not in script
+    assert "exit 1" in script
+
+
+def test_production_relayer_promotes_matching_dev_cache_before_gpu_fallback():
+    document = _load(WORKFLOW_DIR / "auto-rebake.yml")
+    jobs = _jobs(document)
+    classify = next(step for step in _steps(jobs["gate"]) if step.get("id") == "classify")["run"]
+    assert "cu128-dev-ready-$sm" in classify
+    assert "crane digest" in classify
+    assert 'crane config "$candidate_ref"' in classify
+    assert 'candidate_pc" = "$FP_CACHE' in classify
+    assert '--arg source "$candidate_ref"' in classify
+    assert "gpu re-warm (candidate missing)" in classify
+    assert "relayer_matrix=" in classify
+
+    relayer = jobs["relayer"]
+    assert "relayer_matrix" in relayer["strategy"]["matrix"]["include"]
+    resolve = next(step for step in _steps(relayer) if step.get("id") == "old")["run"]
+    assert 'img="${{ matrix.source }}"' in resolve
+    assert '"$img" == *@sha256:*' in resolve
+
+
+def test_bake_workflow_can_publish_versioned_candidate_tags():
+    document = _load(WORKFLOW_DIR / "bake-kernel-cache.yml")
+    call_inputs = _triggers(document)["workflow_call"]["inputs"]
+    assert call_inputs["target_tag_prefix"]["default"] == "cu128"
+    image = next(
+        step
+        for step in _steps(_jobs(document)["bake"])
+        if "docker/build-push-action@" in step.get("uses", "")
+    )
+    assert "inputs.target_tag_prefix" in image["with"]["tags"]
+
+
+def _deploy_steps() -> list[dict[str, Any]]:
+    return _steps(_jobs(_load(WORKFLOW_DIR / "deploy-modal.yml"))["deploy"])
+
+
+def _step_index(name_fragment: str) -> int:
+    steps = _deploy_steps()
+    for index, step in enumerate(steps):
+        if name_fragment in (step.get("name") or ""):
+            return index
+    raise AssertionError(f"no deploy step named like {name_fragment!r}")
+
+
+def test_promotion_is_gated_on_a_real_stream_after_readiness():
+    """A healthy `/healthz` proves a ROUTER booted, not that the release can serve.
+
+    The gate must retain its full handoff budget, require a stable release identity, then
+    generate a stream and verify accounting. An earlier successful health response must not
+    shorten that budget while old routers are still draining.
+    """
+    canary = _deploy_steps()[_step_index("real streaming canary")]
+    assert "flash.serving.promotion.gate" in canary["run"]
+    assert canary["run"].strip() == "python -m flash.serving.promotion.gate"
+    assert _step_index("real streaming canary") > _step_index("Deploy serving")
+
+
+def test_the_job_cap_covers_readiness_and_promotion_budgets():
+    """The job cap includes readiness, canary, accounting and deployment time."""
+    job = _load(WORKFLOW_DIR / "deploy-modal.yml")["jobs"]["deploy"]
+    polls = sum(
+        int(seconds)
+        for step in _steps(job)
+        for seconds in re.findall(r"SECONDS \+ (\d+)", step.get("run") or "")
+    )
+    assert polls > 0, "no bounded polls found -- this test is measuring nothing"
+
+    from flash.serving.promotion import gate as gate_module
+
+    canary = next(step for step in _steps(job) if "real streaming canary" in step.get("name", ""))
+    assert "--health-timeout" not in canary["run"]
+    health_budget = gate_module._HEALTH_ROLLOUT_DEADLINE_SECONDS
+    gate_budget = (
+        gate_module.CANARY_TIMEOUT_SECONDS
+        + gate_module._DEFAULT_ACCOUNTING_DEADLINE_SECONDS
+        + health_budget
+    )
+    # Allow for controller/serving deployment, image builds and dependency setup.
+    deploy_allowance = 15 * 60
+
+    required_minutes = (polls + gate_budget + deploy_allowance) / 60
+    assert job["timeout-minutes"] >= required_minutes, (
+        f"the deploy job caps at {job['timeout-minutes']}m, but its own declared waits "
+        f"({polls}s of polls + {gate_budget:.0f}s of gate budget) plus a "
+        f"{deploy_allowance // 60}m deploy allowance need {required_minutes:.1f}m. A cap below that "
+        "can terminate the job before promotion validation completes."
+    )
+
+
+def test_the_promotion_canary_receives_its_credentials_only_through_the_environment():
+    """A credential passed as an argument is readable in the process table and the step echo.
+
+    `run:` lines are echoed into the public build log, so a key interpolated into argv leaks on
+    every run, including successful ones. The gate reads them from `env:` instead.
+    """
+    canary = _deploy_steps()[_step_index("real streaming canary")]
+    env = canary.get("env") or {}
+    assert "FREESOLO_INTERNAL_KEY" in env
+    assert "SUPABASE_SERVICE_ROLE_KEY" in env
+    for secret in ("FREESOLO_INTERNAL_KEY", "SUPABASE_SERVICE_ROLE_KEY", "secrets."):
+        assert secret not in canary["run"]
+
+
+PREVIOUS = "1111111111111111111111111111111111111111"
+CURRENT = "2222222222222222222222222222222222222222"
+
+
+@pytest.mark.parametrize(
+    ("event", "attempt", "expected"),
+    [
+        ("push", "1", "false"),
+        ("push", "2", "true"),
+        ("workflow_dispatch", "1", "true"),
+    ],
+)
+def test_explicit_reruns_reverify_even_when_the_current_sha_is_already_live(
+    event, attempt, expected
+):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "python3").write_text('#!/bin/sh\nprintf "%s\\n" "$CURRENT_SHA"\n')
+        (bin_dir / "git").write_text("#!/bin/sh\nexit 0\n")
+        for stub in bin_dir.iterdir():
+            stub.chmod(0o755)
+        output = root / "outputs"
+        gate = _deploy_steps()[_step_index("Decide whether to deploy serving")]
+        completed = subprocess.run(
+            ["bash", "-e", "-c", gate["run"]],
+            capture_output=True,
+            text=True,
+            cwd=tmp,
+            env={
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                "EVENT": event,
+                "GITHUB_RUN_ATTEMPT": attempt,
+                "CURRENT_SHA": CURRENT,
+                "GITHUB_OUTPUT": str(output),
+            },
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert f"deploy={expected}" in output.read_text().splitlines()
+
+
+@pytest.mark.parametrize("workflow", ["deploy-modal.yml", "deploy-modal-dev.yml"])
+@pytest.mark.parametrize(
+    ("event", "changed", "modal_sources", "expected"),
+    [
+        # A training-only change redeploys the serving host but keeps the Modal app and snapshots.
+        ("push", "flash/engine/worker/train/loop.py", "unchanged", ("true", "false")),
+        ("push", "pyproject.toml\nuv.lock", "unchanged", ("true", "false")),
+        ("push", "flash/serving/src/engine/lora_engine.py", "changed", ("true", "true")),
+        # Any failure to compare redeploys the Modal app.
+        ("push", "flash/serving/src/engine/lora_engine.py", "fail", ("true", "true")),
+        ("push", "README.md", "changed", ("false", "false")),
+        # An explicit dispatch reverifies everything without consulting the fingerprint.
+        ("workflow_dispatch", "", "unchanged", ("true", "true")),
+    ],
+)
+def test_modal_app_redeploys_only_when_its_fingerprint_changes(
+    workflow, event, changed, modal_sources, expected, tmp_path
+):
+    job = _load(WORKFLOW_DIR / workflow)["jobs"]["deploy"]
+    steps = _steps(job)
+    gate = next(step for step in steps if step.get("id") == "gate")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    (bin_dir / "python3").write_text(
+        "#!/bin/bash\n"
+        'if [ "$1" = flash/serving/app/modal_sources.py ]; then\n'
+        '  echo "$*" >> "$CALLS"\n'
+        '  [ "$MODAL_SOURCES" = fail ] && exit 1\n'
+        '  echo "$MODAL_SOURCES"; exit 0\n'
+        "fi\n"
+        'printf "%s\\n" "$PREVIOUS_SHA"\n'
+    )
+    (bin_dir / "git").write_text(
+        '#!/bin/bash\nif [ "$1" = diff ]; then printf "%b\\n" "$CHANGED"; fi\nexit 0\n'
+    )
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    output = tmp_path / "outputs"
+    completed = subprocess.run(
+        ["bash", "-e", "-c", gate["run"]],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "EVENT": event,
+            "GITHUB_RUN_ATTEMPT": "1",
+            "CURRENT_SHA": CURRENT,
+            "PREVIOUS_SHA": PREVIOUS,
+            "CHANGED": changed,
+            "MODAL_SOURCES": modal_sources,
+            "CALLS": str(calls),
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert completed.returncode == 0, completed.stderr
+    lines = output.read_text().splitlines()
+    assert (f"deploy={expected[0]}", f"deploy_modal={expected[1]}") == (
+        next(line for line in lines if line.startswith("deploy=")),
+        next(line for line in lines if line.startswith("deploy_modal=")),
+    )
+    if calls.exists():
+        # The fingerprint covers this workflow file too, at both revisions.
+        assert calls.read_text().split() == [
+            "flash/serving/app/modal_sources.py",
+            PREVIOUS,
+            CURRENT,
+            f".github/workflows/{workflow}",
+        ]
+
+    modal_deploys = [step for step in steps if "modal_app.py" in step.get("run", "")]
+    assert [step["if"] for step in modal_deploys] == ["steps.gate.outputs.deploy_modal == 'true'"]
+    canaries = [
+        step
+        for step in steps
+        if "promotion.gate" in step.get("run", "") or "serving readiness" in step.get("name", "")
+    ]
+    assert canaries
+    assert all(step["if"] == "steps.gate.outputs.deploy == 'true'" for step in canaries)
+
+
+@pytest.mark.parametrize("org_id", ["", "   ", "invalid", "11111111-2222-4333-8444-555555555555"])
+def test_canary_attribution_is_validated_before_production_deployment(org_id):
+    step = _deploy_steps()[_step_index("Verify required serving runtime secrets")]
+    env = dict.fromkeys(
+        (
+            "HF_TOKEN",
+            "AZURE_TENANT_ID",
+            "AZURE_CLIENT_ID",
+            "AZURE_CLIENT_SECRET",
+            "SUPABASE_URL",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "FREESOLO_INTERNAL_KEY",
+            "PLATFORM_BACKEND_URL",
+        ),
+        "configured",
+    )
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        capture_output=True,
+        text=True,
+        env={**env, "PATH": os.environ["PATH"], "SERVING_CANARY_ORG_ID": org_id},
+    )
+    assert (result.returncode == 0) == org_id.startswith("11111111-")
+    assert _step_index("Verify required serving runtime secrets") < _step_index("Deploy serving")
+
+
+@pytest.mark.parametrize("workflow", ["deploy-modal.yml", "deploy-modal-dev.yml"])
+def test_modal_deploy_client_matches_the_runtime_dependency_pin(workflow):
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    expected = next(
+        requirement
+        for requirement in project["project"]["optional-dependencies"]["serving"]
+        if requirement.startswith("modal==")
+    )
+    installs = [
+        step
+        for job in _jobs(_load(WORKFLOW_DIR / workflow)).values()
+        for step in _steps(job)
+        if step.get("name") == "Install Modal client"
+    ]
+    assert len(installs) == 1
+    requirements = [
+        argument
+        for line in installs[0]["run"].splitlines()
+        for argument in shlex.split(line, comments=True)
+        if argument.startswith("modal==")
+    ]
+    assert requirements == [expected]
+    # Fleet control imports httpx on the deployment host before building its image.
+    assert '"httpx==0.28.1"' in installs[0]["run"]
+
+
+@pytest.mark.parametrize("branch", ["dev", "main", "codex/modal-migration", ".feature"])
+def test_serving_publish_tags_support_feature_branches(branch, tmp_path):
+    workflow = _load(WORKFLOW_DIR / "publish-serving-image.yml")
+    job = _jobs(workflow)["publish-serving-image"]
+    script = next(step["run"] for step in _steps(job) if step.get("name") == "Compute tags")
+    output = tmp_path / "outputs"
+    env = {
+        **os.environ,
+        "GITHUB_REF_NAME": branch,
+        "IMAGE": "ghcr.io/example/serve",
+        "GITHUB_OUTPUT": str(output),
+    }
+    subprocess.run(["bash", "-eu", "-c", script], cwd=REPO_ROOT, env=env, check=True)
+    refs = [line for line in output.read_text().splitlines() if line.startswith(env["IMAGE"])]
+    assert refs
+    assert all(
+        re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", ref.rsplit(":", 1)[1]) for ref in refs
+    )
+    assert (env["IMAGE"] + ":latest" in refs) is (branch == "main")
+    if branch == "dev":
+        assert env["IMAGE"] + ":dev" in refs
+
+
+def test_promotion_failure_has_no_automatic_redeployment_path():
+    steps = _deploy_steps()
+    scripts = "\n".join(step.get("run", "") for step in steps)
+    assert "flash.serving.app.rollback" not in scripts
+    assert "$PREVIOUS_SHA" not in scripts
+    assert not any(
+        "modal deploy" in step.get("run", "") and "failure()" in str(step.get("if", ""))
+        for step in steps
+    )
+    canary = steps[_step_index("real streaming canary")]
+    assert not canary.get("continue-on-error", False)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "environment"),
+    [("deploy-modal.yml", "main"), ("deploy-modal-dev.yml", "dev")],
+)
+def test_serving_host_deploys_with_a_pinned_host_and_restricted_key(workflow, environment):
+    job = _load(WORKFLOW_DIR / workflow)["jobs"]["deploy"]
+    steps = _steps(job)
+    names = [s.get("name") for s in steps]
+    assert "Deploy Lambda fleet control" not in names
+    assert "Validate Lambda credentials" not in names
+    host = next(s for s in steps if "serving host" in (s.get("name") or ""))
+    assert host["if"] == "steps.gate.outputs.deploy == 'true'"
+    assert host["env"]["DEPLOY_KEY"] == "${{ secrets.SERVING_HOST_DEPLOY_KEY }}"
+    assert host["env"]["RELEASE"].split()[0] == environment
+    assert "StrictHostKeyChecking=yes" in host["run"]
+    assert "flashdeploy@" in host["run"]
+    # The host deploy runs after the Modal GPU engines and before readiness/promotion checks.
+    modal = next(i for i, s in enumerate(steps) if "modal_app.py" in s.get("run", ""))
+    assert modal < steps.index(host)
+
+
+@pytest.mark.parametrize("filename", ["deploy-modal.yml", "deploy-modal-dev.yml"])
+def test_lambda_capacity_watch_runs_alongside_fallback_deployment_for_five_hours(filename):
+    from flash.serving.lambda_cloud.capacity_gate import DEPLOY_CAPACITY_WAIT_SECONDS
+
+    jobs = _load(WORKFLOW_DIR / filename)["jobs"]
+    capacity = jobs["lambda-capacity"]
+    assert "needs" not in jobs["deploy"]
+    assert capacity["if"] == jobs["deploy"]["if"]
+    assert capacity["timeout-minutes"] * 60 >= DEPLOY_CAPACITY_WAIT_SECONDS + 10 * 60
+    assert any(
+        "flash.serving.lambda_cloud.capacity_gate" in step.get("run", "")
+        for step in capacity["steps"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("filename", "branch"), [("deploy-modal.yml", "main"), ("deploy-modal-dev.yml", "dev")]
+)
+@pytest.mark.parametrize("scenario", ["current", "superseded", "deleted", "unreachable"])
+def test_waiting_deploy_cannot_overwrite_a_newer_branch_tip(filename, branch, scenario, tmp_path):
+    job = _load(WORKFLOW_DIR / filename)["jobs"]["deploy"]
+    steps = _steps(job)
+    guard_index = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Reject superseded deployment revision"
+    )
+    guard = steps[guard_index]
+    # The remote-tip check must happen inside the deployment lock, after the long
+    # capacity wait and before the deploy decision or any provider mutation.
+    assert "needs" not in job
+    assert job["concurrency"]["cancel-in-progress"] is False
+    assert "if" not in guard
+    assert guard_index < next(i for i, step in enumerate(steps) if step.get("id") == "gate")
+    assert guard["env"] == {"CURRENT_SHA": "${{ github.sha }}", "TARGET_BRANCH": branch}
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "--bare", "--initial-branch=unused", "remote.git")
+    git("init")
+    git("config", "user.name", "Workflow test")
+    git("config", "user.email", "workflow@example.invalid")
+    git("remote", "add", "origin", str(tmp_path / "remote.git"))
+    git("commit", "--allow-empty", "-m", "older release waiting for capacity")
+    older = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-m", "newer release without unavailable GPU")
+    current = git("rev-parse", "HEAD")
+    git("push", "origin", f"HEAD:refs/heads/{branch}")
+    if scenario == "deleted":
+        git("push", "origin", f":refs/heads/{branch}")
+    elif scenario == "unreachable":
+        git("remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    result = subprocess.run(
+        ["bash", "-c", guard["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "CURRENT_SHA": older if scenario == "superseded" else current,
+            "TARGET_BRANCH": branch,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is (scenario == "current")
+    if scenario == "superseded":
+        assert "refusing to overwrite a newer release" in result.stdout

@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import os
 import re
 
+from lib.core.common import closingQuotePrefix
 from lib.core.common import singleTimeWarnMessage
 from lib.core.enums import DBMS
 from lib.core.enums import PRIORITY
@@ -39,6 +40,8 @@ def tamper(payload, **kwargs):
     retVal = payload
 
     if payload:
-        retVal = re.sub(r"'([^']*)'", lambda match: "$$%s$$" % match.group(1) if "$$" not in match.group(1) else match.group(0), payload)
+        # Note: first quote can be the one closing the string in the original statement (e.g. 1' AND 'a'='a)
+        prefix = closingQuotePrefix(payload)
+        retVal = prefix + re.sub(r"'((?:[^']|'')*)'", lambda match: "$$%s$$" % match.group(1).replace("''", "'") if "$" not in match.group(1) else match.group(0), payload[len(prefix):])
 
     return retVal

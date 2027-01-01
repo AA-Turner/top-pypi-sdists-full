@@ -8,7 +8,7 @@
 //! `<out>_both.pdf` (adaptive_raster + ccitt_g4 composed).
 
 use djvu_rs::djvu_document::DjVuDocument;
-use djvu_rs::pdf::{PdfOptions, djvu_to_pdf_with_options};
+use djvu_rs::pdf::{PdfOptions, djvu_to_pdf};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -24,32 +24,18 @@ fn main() {
 
     let variants: &[(&str, PdfOptions)] = &[
         ("default", PdfOptions::default()),
-        (
-            "g4",
-            PdfOptions {
-                ccitt_g4: true,
-                ..PdfOptions::default()
-            },
-        ),
-        (
-            "adaptive",
-            PdfOptions {
-                adaptive_raster: true,
-                ..PdfOptions::default()
-            },
-        ),
+        ("g4", PdfOptions::default().with_ccitt_g4(true)),
+        ("adaptive", PdfOptions::default().with_adaptive_raster(true)),
         (
             "both",
-            PdfOptions {
-                adaptive_raster: true,
-                ccitt_g4: true,
-                ..PdfOptions::default()
-            },
+            PdfOptions::default()
+                .with_adaptive_raster(true)
+                .with_ccitt_g4(true),
         ),
     ];
 
     for (name, opts) in variants {
-        let pdf = djvu_to_pdf_with_options(&doc, opts).expect("pdf export must succeed");
+        let pdf = djvu_to_pdf(&doc, opts).expect("pdf export must succeed");
         let path = format!("{out_prefix}_{name}.pdf");
         std::fs::write(&path, &pdf).expect("write pdf");
         println!("{name:>10}: {:>10} bytes -> {path}", pdf.len());

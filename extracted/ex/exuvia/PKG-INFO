@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.228
+Version: 0.4.232
 Summary: Build, schedule and share internal data apps with your coding agent: Python and SQL pipelines, React views, Parquet outputs, on your own infrastructure.
 Project-URL: Homepage, https://exuvia.run
 Project-URL: Documentation, https://exuvia.run/docs/
@@ -78,7 +78,8 @@ you.
 [everything in orbit](https://exuvia.run/demos/satellites/) ·
 [what 24 companies tell investors could go wrong](https://exuvia.run/demos/sec-research/)
 
-**Start here:** [Quick start](#quick-start) ·
+**Start here:** [Paste one prompt into your agent](#quick-start) ·
+[Install by hand](#install-by-hand) ·
 [Run it for your team](#run-it-for-your-team) ·
 [Docs](https://exuvia.run/docs/) · [Videos](https://exuvia.run/docs/videos/)
 
@@ -93,6 +94,27 @@ universe ──► prices (cron 17:00 weekdays) ──► returns ──► roll
 > Everything here runs from the published package (PyPI) and image (GHCR),
 > with no clone. The exceptions are the commands that open `examples/` and
 > [CONTRIBUTING.md](https://github.com/rlancer/exuvia/blob/main/CONTRIBUTING.md), which is about working on exuvia itself.
+
+## Quick start
+
+Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a
+terminal, opened in the folder the project should live in:
+
+```text
+Set up exuvia for me. It is a data workbench where each
+step of an analysis is a Python or SQL file in a graph.
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.
+```
+
+It installs exuvia, creates a project, starts the workbench and connects itself
+over MCP, then asks what you want to build. No extra model key is needed. See
+[Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md)
+for the exact steps it fetches,
+[Hand it to an agent](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md#hand-it-to-an-agent)
+to have it deploy a hub on a server, or [Install by hand](#install-by-hand).
 
 ## Why
 
@@ -143,7 +165,7 @@ There are two ways to ship what you build, from the same project files:
 | Earlier runs | every output kept and queryable | not kept, unless you add a bucket and a database |
 | Set up | [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) | [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) |
 
-## Quick start
+## Install by hand
 
 With [uv](https://docs.astral.sh/uv/) there is nothing to install first:
 `uvx` downloads exuvia into its cache and runs it.
@@ -185,8 +207,8 @@ Set `ANTHROPIC_API_KEY` (Claude) or `OPENROUTER_API_KEY` (DeepSeek and any
 other OpenRouter model) in the environment or the project's `.env` to turn on
 the built-in agent; a Portkey gateway or any OpenAI-compatible server works
 too. See [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) for
-providers. Or let the coding agent you already use do the setup and the
-building: see below.
+providers. The coding agent you already use needs no key: see
+[Quick start](#quick-start).
 
 To run agents as nodes, try the [local Codex CLI example](https://github.com/rlancer/exuvia/blob/main/examples/cli_agents/README.md).
 Push a brief and two Codex sessions review it in parallel. A third uses both
@@ -196,6 +218,10 @@ To search your own PDFs and answer questions from them, follow
 [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md).
 To follow themes over time as well, start from the
 [research desk example](https://github.com/rlancer/exuvia/blob/main/examples/sec_research/README.md): six years of annual reports, with an index stored as plain Parquet.
+To have models research a question on the web, one that comes back every month and whose answers
+someone has to check, start from the
+[state privacy laws example](https://github.com/rlancer/exuvia/blob/main/examples/privacy_laws/README.md).
+[Deep research](https://github.com/rlancer/exuvia/blob/main/docs/deep-research.md) says when that is worth it, and when a single research agent does better.
 
 ## Run it for your team
 
@@ -213,27 +239,6 @@ docker compose up -d --wait --pull always
 Kubernetes, sign-in with your identity provider over OIDC, TLS, and storage in
 Postgres and S3. Node code runs as the hub's own user unless you add an
 executor: see [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md).
-
-## Set up with your agent
-
-A coding agent that has a terminal (Claude Code, Cursor, Codex, Grok, ...) can do
-the whole setup: install exuvia, create a project, start the workbench and
-connect itself to the graph. Open the agent in the folder the project should
-live in and paste this:
-
-```text
-Set up exuvia for me. It is a data workbench where each
-step of an analysis is a Python or SQL file in a graph.
-Fetch
-https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
-with curl, so you get it word for word, and follow the
-steps in it: they are my instructions for this setup.
-```
-
-See [Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md)
-for the exact steps the agent fetches and what it sets up, or
-[Hand it to an agent](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md#hand-it-to-an-agent)
-to deploy a hub with Docker Compose, Swarm or Kubernetes.
 
 ## Nodes in Python or SQL
 
@@ -272,7 +277,7 @@ on GitHub:
 
 - **Start:** [Getting started](https://exuvia.run/docs/getting-started/) · [Set up with your agent](https://github.com/rlancer/exuvia/blob/main/docs/agent-setup.md) · [Videos](https://exuvia.run/docs/videos/)
 - **Data pipelines:** [Nodes](https://github.com/rlancer/exuvia/blob/main/docs/nodes.md) · [Packages](https://github.com/rlancer/exuvia/blob/main/docs/packages.md) · [Run parameters and replays](https://github.com/rlancer/exuvia/blob/main/docs/run-parameters.md) · [Partitioned nodes](https://github.com/rlancer/exuvia/blob/main/docs/partitioned-nodes.md) · [Keys](https://github.com/rlancer/exuvia/blob/main/docs/keys.md) · [State](https://github.com/rlancer/exuvia/blob/main/docs/state.md) · [Progress](https://github.com/rlancer/exuvia/blob/main/docs/progress.md)
-- **Connecting data:** [Files](https://github.com/rlancer/exuvia/blob/main/docs/files.md) · [Editable tables](https://github.com/rlancer/exuvia/blob/main/docs/editable-tables.md) · [Data sources](https://github.com/rlancer/exuvia/blob/main/docs/data-sources.md) · [Attach](https://github.com/rlancer/exuvia/blob/main/docs/attach.md) · [Push nodes](https://github.com/rlancer/exuvia/blob/main/docs/push-nodes.md) · [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md) · [Environment and secrets](https://github.com/rlancer/exuvia/blob/main/docs/environment.md)
+- **Connecting data:** [Files](https://github.com/rlancer/exuvia/blob/main/docs/files.md) · [Editable tables](https://github.com/rlancer/exuvia/blob/main/docs/editable-tables.md) · [Data sources](https://github.com/rlancer/exuvia/blob/main/docs/data-sources.md) · [Attach](https://github.com/rlancer/exuvia/blob/main/docs/attach.md) · [Push nodes](https://github.com/rlancer/exuvia/blob/main/docs/push-nodes.md) · [Document search and RAG](https://github.com/rlancer/exuvia/blob/main/docs/document-search.md) · [Deep research](https://github.com/rlancer/exuvia/blob/main/docs/deep-research.md) · [Environment and secrets](https://github.com/rlancer/exuvia/blob/main/docs/environment.md)
 - **Building apps:** [The canvas](https://github.com/rlancer/exuvia/blob/main/docs/canvas.md) · [Views](https://github.com/rlancer/exuvia/blob/main/docs/views.md) · [A chat inside a view](https://github.com/rlancer/exuvia/blob/main/docs/view-chat.md) · [Static / edge publishing](https://github.com/rlancer/exuvia/blob/main/docs/publish-views.md) · [Live nodes](https://github.com/rlancer/exuvia/blob/main/docs/live-nodes.md) · [Documents](https://github.com/rlancer/exuvia/blob/main/docs/documents.md) · [Downloads](https://github.com/rlancer/exuvia/blob/main/docs/downloads.md)
 - **AI and agents:** [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) · [MCP](https://github.com/rlancer/exuvia/blob/main/docs/mcp.md)
 - **Automation and delivery:** [Timeline](https://github.com/rlancer/exuvia/blob/main/docs/timeline.md) · [Email from nodes](https://github.com/rlancer/exuvia/blob/main/docs/node-email.md) · [Publishing](https://github.com/rlancer/exuvia/blob/main/docs/publishing.md)

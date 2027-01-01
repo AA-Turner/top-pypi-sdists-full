@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
-import json
 import re
 
 from lib.core.common import Backend
+from lib.core.common import decodeIdentificator
 from lib.core.common import extractRegexResult
 from lib.core.common import filterNone
 from lib.core.common import getSQLSnippet
@@ -18,6 +18,8 @@ from lib.core.common import hashDBRetrieve
 from lib.core.common import isDBMSVersionAtLeast
 from lib.core.common import isNumber
 from lib.core.common import isTechniqueAvailable
+from lib.core.common import jsonValueParts
+from lib.core.common import maskNested
 from lib.core.common import randomInt
 from lib.core.common import randomStr
 from lib.core.common import safeSQLIdentificatorNaming
@@ -26,6 +28,7 @@ from lib.core.common import singleTimeWarnMessage
 from lib.core.common import splitFields
 from lib.core.common import unArrayizeValue
 from lib.core.common import urlencode
+from lib.core.common import xmlValueStart
 from lib.core.common import zeroDepthSearch
 from lib.core.compat import xrange
 from lib.core.convert import encodeBase64
@@ -50,6 +53,7 @@ from lib.core.settings import BOUNDED_INJECTION_MARKER
 from lib.core.settings import CUSTOM_INJECTION_MARK_CHAR
 from lib.core.settings import DEFAULT_COOKIE_DELIMITER
 from lib.core.settings import DEFAULT_GET_POST_DELIMITER
+from lib.core.settings import DERIVABLE_TABLE_REGEX
 from lib.core.settings import GENERIC_SQL_COMMENT
 from lib.core.settings import GENERIC_SQL_COMMENT_MARKER
 from lib.core.settings import INFERENCE_MARKER
@@ -140,6 +144,7 @@ class Agent(object):
         paramDict = conf.paramDict[place]
         origValue = getUnicode(paramDict[parameter])
         lookupValue = None
+        bareValue = False
         newValue = getUnicode(newValue) if newValue else newValue
         try:
             # Dirty patch for Python 3.14.7 re.sub() regression (e.g. https://github.com/sqlmapproject/sqlmap/issues/6128)
@@ -165,19 +170,11 @@ class Agent(object):
             origValue = origValue.split(kb.customInjectionMark)[0]
             # Note: original value is taken in its raw (decoded) form, as the whole payload (including it) gets (re)encoded later on (connect.py)
             if kb.postHint in (POST_HINT.SOAP, POST_HINT.XML):
-                origValue = re.split(r"['\">]", origValue)[-1]
+                origValue = origValue[xmlValueStart(origValue):]
                 lookupValue = origValue
                 origValue = htmlUnescape(origValue) if '&' in origValue else origValue
             elif kb.postHint in (POST_HINT.JSON, POST_HINT.JSON_LIKE, POST_HINT.GRPC_WEB):
-                match = re.search(r"['\"]", origValue)
-                quote = match.group(0) if match else '"'
-                origValue = extractRegexResult(r"%s\s*:\s*(?P<result>\d+)\Z" % quote, origValue) or extractRegexResult(r"(?P<result>[^%s]*)\Z" % quote, origValue)
-                lookupValue = origValue
-                if quote == '"' and kb.postHint != POST_HINT.JSON_LIKE and '\\' in (origValue or ""):
-                    try:
-                        origValue = json.loads('"%s"' % origValue)
-                    except ValueError:
-                        pass
+                lookupValue, origValue, bareValue = jsonValueParts(origValue, kb.postHint == POST_HINT.JSON_LIKE)
             else:
                 _ = extractRegexResult(r"(?s)(?P<result>[^\s<>{}();'\"&]+\Z)", origValue) or ""
                 origValue = _.split('=', 1)[1] if '=' in _ else _
@@ -247,10 +244,8 @@ class Agent(object):
         if place in (PLACE.URI, PLACE.CUSTOM_POST, PLACE.CUSTOM_HEADER):
             _ = "%s%s" % (_origValue if base64Encoding else (origValue if lookupValue is None else lookupValue), kb.customInjectionMark)  # Note: raw value (as found in the request) for the lookup
 
-            if kb.postHint in (POST_HINT.JSON, POST_HINT.GRPC_WEB) and isNumber(origValue) and not isNumber(newValue) and '"%s"' % _ not in paramString:
-                newValue = '"%s"' % self.addPayloadDelimiters(newValue)
-            elif kb.postHint == POST_HINT.JSON_LIKE and isNumber(origValue) and not isNumber(newValue) and re.search(r"['\"]%s['\"]" % re.escape(_), paramString) is None:
-                newValue = "'%s'" % self.addPayloadDelimiters(newValue)
+            if bareValue and origValue and not isNumber(newValue) and newValue != origValue:
+                newValue = ("'%s'" if kb.postHint == POST_HINT.JSON_LIKE else '"%s"') % self.addPayloadDelimiters(newValue)
             else:
                 newValue = self.addPayloadDelimiters(newValue)
 
@@ -333,12 +328,12 @@ class Agent(object):
             query = ""
 
         # If the technique is stacked queries (<stype>) do not put a space
-        # after the prefix or it is in GROUP BY / ORDER BY (<clause>)
+        # after the prefix or it is in GROUP BY / ORDER BY (<clause>), except if starting with a word (e.g. UNION ALL...)
         elif getTechnique() == PAYLOAD.TECHNIQUE.STACKED:
             query = kb.injection.prefix
-        elif _isGroupOrderByClause(kb.injection.clause):
+        elif _isGroupOrderByClause(kb.injection.clause) and not expression[:1].isalpha():
             query = kb.injection.prefix
-        elif _isGroupOrderByClause(clause):
+        elif _isGroupOrderByClause(clause) and not expression[:1].isalpha():
             query = prefix
 
         # In any other case prepend with the full prefix
@@ -346,7 +341,7 @@ class Agent(object):
             query = kb.injection.prefix or prefix or ""
 
             if "SELECT '[RANDSTR]'" in query:  # escaping of pre-WHERE prefixes
-                query = query.replace("'[RANDSTR]'", unescaper.escape(randomStr(), quote=False))
+                query = query.replace("'[RANDSTR]'", unescaper.escape("'%s'" % randomStr()))
 
             if not (expression and expression[0] == ';') and not (query and query[-1] in ('(', ')') and expression and expression[0] in ('(', ')')) and not (query and query[-1] == '('):
                 query += " "
@@ -383,6 +378,10 @@ class Agent(object):
         if comment is not None:
             expression += comment
 
+            # Note: SAP MaxDB refuses statements with unbalanced quotes even inside of the comments
+            if comment and Backend.isDbms(DBMS.MAXDB) and expression.count("'") % 2:
+                expression += "'"
+
         # If we are replacing (<where>) the parameter original value with
         # our payload do not append the suffix
         if where == PAYLOAD.WHERE.REPLACE and not conf.suffix:
@@ -407,6 +406,7 @@ class Agent(object):
             "[SPACE_REPLACE]": kb.chars.space,
             "[DOLLAR_REPLACE]": kb.chars.dollar,
             "[HASH_REPLACE]": kb.chars.hash_,
+            "[BACKSLASH_REPLACE]": kb.chars.backslash,
             "[GENERIC_SQL_COMMENT]": GENERIC_SQL_COMMENT
         }
 
@@ -414,8 +414,13 @@ class Agent(object):
             if value in replacements:
                 payload = payload.replace(value, replacements[value])
 
+        used = set()
         for _ in set(re.findall(r"(?i)\[RANDNUM(?:\d+)?\]", payload)):
-            payload = payload.replace(_, _markerSafeRandom(randomInt))
+            value = _markerSafeRandom(randomInt)
+            while value in used:    # Note: same numbers could turn the payload into always true one (e.g. [RANDNUM]=(... ELSE (SELECT [RANDNUM1] UNION SELECT [RANDNUM2]) END) on SQLite)
+                value = _markerSafeRandom(randomInt)
+            used.add(value)
+            payload = payload.replace(_, value)
 
         for _ in set(re.findall(r"(?i)\[RANDSTR(?:\d+)?\]", payload)):
             payload = payload.replace(_, _markerSafeRandom(randomStr))
@@ -466,6 +471,7 @@ class Agent(object):
 
             payload = payload.replace(SLEEP_TIME_MARKER, str(conf.timeSec))
             payload = payload.replace(SINGLE_QUOTE_MARKER, "'")
+            payload = decodeIdentificator(payload)
 
             for _ in set(re.findall(r"\[RANDNUM(?:\d+)?\]", payload, re.I)):
                 payload = payload.replace(_, _markerSafeRandom(randomInt))
@@ -474,11 +480,14 @@ class Agent(object):
                 payload = payload.replace(_, _markerSafeRandom(randomStr))
 
             if hashDBRetrieve(HASHDB_KEYS.DBMS_FORK) in (FORK.MEMSQL, FORK.TIDB, FORK.DRIZZLE):
-                payload = re.sub(r"(?i)\bORD\(", "ASCII(", payload)
+                if hashDBRetrieve(HASHDB_KEYS.DBMS_FORK) == FORK.TIDB:
+                    payload = re.sub(r"(?i),0x20\)", ",SPACE(1))", payload)  # Note: hexadecimal literal turns the whole value into a binary one (i.e. bytes instead of characters)
+                else:
+                    payload = re.sub(r"(?i)\bORD\(", "ASCII(", payload)
                 payload = re.sub(r"(?i)\bMID\(", "SUBSTR(", payload)
                 payload = re.sub(r"(?i)\bNCHAR\b", "CHAR", payload)
             elif hashDBRetrieve(HASHDB_KEYS.DBMS_FORK) in (FORK.DM8,):
-                payload = re.sub(r"(?i)\bSUBSTRC\(", "SUBSTR(", payload)
+                payload = re.sub(r"(?i)\bSUBSTR4\(", "SUBSTR(", payload)
                 if "SYS.USER$" in payload:
                     payload = re.sub(r"(?i)\bSYS.USER\$", "DBA_USERS", payload)
                     payload = re.sub(r"(?i)\bNAME\b", "USERNAME", payload)
@@ -507,6 +516,11 @@ class Agent(object):
 
         if "hex" in rootQuery and hasattr(rootQuery.hex, "query"):
             hexField = rootQuery.hex.query % field
+
+            if Backend.isDbms(DBMS.MSSQL) and isDBMSVersionAtLeast("2008"):  # Note: fn_varbintohexstr() is too slow (quadratic) for anything longer than 8000 bytes, hence those are trimmed there
+                hexField = "CONVERT(NVARCHAR(MAX),CAST(%s AS VARBINARY(MAX)),1)" % field
+            elif Backend.isDbms(DBMS.SQLITE) and field in (conf.binaryFields or []) and (conf.direct or not conf.noCast):  # Note: HEX(NULL) is an empty string there
+                hexField = "(CASE WHEN %s IS NULL THEN NULL ELSE %s END)" % (field, hexField)
         else:
             warnMsg = "switch '--hex' is currently not supported on DBMS '%s'" % Backend.getIdentifiedDbms()
             singleTimeWarnMessage(warnMsg)
@@ -543,9 +557,9 @@ class Agent(object):
         @rtype: C{str}
         """
 
-        match = re.search(r"(?i)(.+)( AS \w+)\Z", field)
+        match = re.search(r"(?i)(?<=.) AS \w+\Z", field)
         if match:
-            field, suffix = match.groups()
+            field, suffix = field[:match.start()], match.group(0)
         else:
             suffix = ""
 
@@ -566,7 +580,10 @@ class Agent(object):
             # EXCEPT PostgreSQL's CONVERT_TO() (needs text), so PostgreSQL stays on the cast-first path too.
             hexRaw = kb.binaryField and not Backend.isDbms(DBMS.PGSQL)
 
-            if field.startswith("(CASE") or field.startswith("(IIF") or conf.noCast and not (field.startswith("COUNT(") and Backend.getIdentifiedDbms() == DBMS.MSSQL):
+            # Note: there is no implicit casting on SAP MaxDB (i.e. nothing but the character data could be retrieved without it)
+            noCast = conf.noCast and not (field.startswith("COUNT(") and Backend.isDbms(DBMS.MSSQL) or Backend.isDbms(DBMS.MAXDB))
+
+            if field.startswith("(CASE") or field.startswith("(IIF") or noCast:
                 nulledCastedField = field
                 if hexConvert:
                     nulledCastedField = self.hexConvertField(nulledCastedField)
@@ -576,9 +593,11 @@ class Agent(object):
                 elif Backend.isDbms(DBMS.MYSQL) and kb.get("mysqlUtf8mb4"):
                     # NCHAR (utf8mb3) downgrades 4-byte chars (emoji) to '?'; utf8mb4 preserves them
                     nulledCastedField = "CAST(%s AS CHAR CHARACTER SET utf8mb4)" % field
-                elif Backend.isDbms(DBMS.DERBY) and re.search(r"(?i)\bCOUNT\(", field):
-                    # Derby rejects CAST(INTEGER AS VARCHAR); route the numeric COUNT through a CHAR intermediate
+                elif Backend.isDbms(DBMS.DERBY) and re.search(r"(?i)\bCOUNT\(|\ALENGTH\(", field):
+                    # Derby rejects CAST(INTEGER AS VARCHAR); route the numeric COUNT/LENGTH through a CHAR intermediate
                     nulledCastedField = rootQuery.cast.query % ("CAST(%s AS CHAR(254))" % field)
+                elif Backend.isDbms(DBMS.HANA) and field.startswith("TO_NCLOB("):   # Note: NVARCHAR is limited to 5000 characters
+                    nulledCastedField = field
                 elif not (Backend.isDbms(DBMS.SQLITE) and not isDBMSVersionAtLeast('3')):
                     nulledCastedField = rootQuery.cast.query % field
 
@@ -589,8 +608,14 @@ class Agent(object):
                 else:
                     nulledCastedField = rootQuery.isnull.query % nulledCastedField
 
-                if hexConvert and not hexRaw:
-                    nulledCastedField = self.hexConvertField(nulledCastedField)
+                # Note: in case of '--hex' everything is being decoded afterwards (thus, raw bytes would be mangled and NULL turned into an empty string)
+                if hexConvert and (not hexRaw or conf.hexConvert):
+                    if Backend.isDbms(DBMS.MAXDB) and conf.hexConvert:
+                        # Note: leading dot is used for recognizing the (UTF-16) encoding (cf. decodeDbmsHexValue())
+                        nulledCastedField = rootQuery.cast.query % (field if not hexRaw else self.hexConvertField(field))
+                        nulledCastedField = rootQuery.isnull.query.replace("' '", "'20'") % self.hexConvertField(rootQuery.concatenate.query % ("'.'", nulledCastedField))
+                    else:
+                        nulledCastedField = self.hexConvertField(nulledCastedField)
 
         if suffix:
             nulledCastedField += suffix
@@ -626,23 +651,28 @@ class Agent(object):
         @param fields: fields string to be processed
         @type fields: C{str}
 
-        @return: fields string nulled, casted and concatened
+        @return: fields string nulled, casted and concatenated
         @rtype: C{str}
         """
 
         if not Backend.getIdentifiedDbms():
             return fields
 
-        if fields.startswith("(CASE") or fields.startswith("(IIF") or fields.startswith("SUBSTR") or fields.startswith("MID(") or re.search(r"\A'[^']+'\Z", fields):
+        fieldsSplitted = splitFields(fields)
+
+        if len(fieldsSplitted) == 1 and (fields.startswith("(CASE") or fields.startswith("(IIF") or fields.startswith("SUBSTR") or fields.startswith("MID(") or re.search(r"\A'[^']+'\Z", fields)):
             nulledCastedConcatFields = fields
         else:
-            fieldsSplitted = splitFields(fields)
             dbmsDelimiter = queries[Backend.getIdentifiedDbms()].delimiter.query
             nulledCastedFields = []
 
             for field in fieldsSplitted:
                 field = re.sub(r"(?i) AS \w+\Z", "", field)         # NOTE: fields such as "... AS type_name" have to be stripped from the alias part for this functionality to work
                 nulledCastedFields.append(self.nullAndCastField(field))
+
+            # Note: columns of the same table can have different collations (i.e. "Cannot resolve collation conflict..."), while Unicode values are not affected by it
+            if Backend.isDbms(DBMS.MSSQL) and kb.dumpTable and len(fieldsSplitted) > 1:
+                nulledCastedFields = [re.sub(r"\A(ISNULL\(CAST\(.+ AS NVARCHAR\(\w+\)\))(,' '\))\Z", r"\g<1> COLLATE DATABASE_DEFAULT\g<2>", _) for _ in nulledCastedFields]
 
             delimiterStr = "%s'%s'%s" % (dbmsDelimiter, kb.chars.delimiter, dbmsDelimiter)
             nulledCastedConcatFields = delimiterStr.join(field for field in nulledCastedFields)
@@ -675,19 +705,21 @@ class Agent(object):
         fieldsExists = re.search(r"EXISTS\(([^)]*)\)\Z", query, re.I)
         fieldsSelect = re.search(r"\ASELECT%s\s+(.*)" % prefixRegex, query, re.I | re.S)
         fieldsSubstr = re.search(r"\A(SUBSTR|MID\()", query, re.I)
-        fieldsMinMaxstr = re.search(r"(?:MIN|MAX)\(([^\(\)]+)\)", query, re.I)
+        fieldsMinMaxstr = re.search(r"(?:MIN|MAX)\(([^\(\)]+)\)", query[:unArrayizeValue(zeroDepthSearch(query, " FROM "))], re.I)
         fieldsNoSelect = query
 
         _ = zeroDepthSearch(query, " FROM ")
         if not _:
             fieldsSelectFrom = None
+        else:
+            fieldsExists = None     # Note: (e.g.) 'SELECT id FROM users WHERE EXISTS(SELECT ...)'
 
-        if re.search(r"\bWHERE\b.+(MIN|MAX)", query, re.I):
+        if query.startswith('(') or re.search(r"\bWHERE\b.+(MIN|MAX)", query, re.I):
             fieldsMinMaxstr = None
 
-        # Note: shortcut is meant only for a single MIN()/MAX() field (e.g. 'SELECT MAX(id),MIN(id) FROM users' has two)
-        if fieldsMinMaxstr and fieldsSelectFrom and len(splitFields(fieldsSelectFrom.group(1))) > 1:
-            fieldsMinMaxstr = None
+        # Note: shortcuts are meant only for a single MIN()/MAX() or CASE field (e.g. 'SELECT MAX(id),MIN(id) FROM users' has two)
+        if fieldsSelectFrom and len(splitFields(re.sub(r"\ASELECT%s\s+" % prefixRegex, "", query[:_[0]]))) > 1:
+            fieldsMinMaxstr = fieldsSelectCase = None
 
         fieldsToCastStr = fieldsNoSelect
 
@@ -703,10 +735,7 @@ class Agent(object):
         elif fieldsSelectRownum:
             fieldsToCastStr = fieldsSelectRownum.group(1)
         elif fieldsSelectDistinct:
-            if Backend.getDbms() in (DBMS.HSQLDB,):
-                fieldsToCastStr = fieldsNoSelect
-            else:
-                fieldsToCastStr = fieldsSelectDistinct.group(1)
+            fieldsToCastStr = fieldsSelectDistinct.group(1)
         elif fieldsSelectCase:
             fieldsToCastStr = fieldsSelectCase.group(1)
         elif fieldsSelectFrom:
@@ -736,13 +765,14 @@ class Agent(object):
         """
 
         retVal = field
-        if conf.db and table and conf.db in table:
-            table = table.split(conf.db)[-1].strip('.')
+        if conf.db and table and table.startswith("%s." % conf.db):
+            table = table[len(conf.db):].strip('.')
         try:
             columns = kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)][safeSQLIdentificatorNaming(table, True)]
             for name, type_ in columns.items():
-                if type_ and type_.upper() in DUMP_DATA_PREPROCESS.get(Backend.getDbms(), {}) and name == field:
-                    retVal = DUMP_DATA_PREPROCESS[Backend.getDbms()][type_.upper()] % name
+                type_ = re.sub(r"\(.*| NOT NULL\Z", "", type_.upper()) if type_ else type_  # e.g. array(integer)
+                if type_ and type_ in DUMP_DATA_PREPROCESS.get(Backend.getDbms(), {}) and name == field and not (conf.direct and type_ in ("FLOAT", "REAL")):
+                    retVal = DUMP_DATA_PREPROCESS[Backend.getDbms()][type_].replace("%s", name)
                     break
         except KeyError:
             pass
@@ -822,7 +852,7 @@ class Agent(object):
             query = self._collapseFieldDelimiterSpace(query)
             fieldsSelectFrom, fieldsSelect, fieldsNoSelect, fieldsSelectTop, fieldsSelectCase, _, fieldsToCastStr, fieldsExists = self.getFields(query)
             castedFields = self.nullCastConcatFields(fieldsToCastStr)
-            concatenatedQuery = query.replace(fieldsToCastStr, castedFields, 1)
+            concatenatedQuery = self.replaceField(query, fieldsToCastStr, castedFields)
         else:
             return query
 
@@ -842,7 +872,7 @@ class Agent(object):
             elif fieldsNoSelect:
                 concatenatedQuery = "CONCAT('%s',%s,'%s')" % (kb.chars.start, concatenatedQuery, kb.chars.stop)
 
-        elif Backend.getIdentifiedDbms() in (DBMS.PGSQL, DBMS.ORACLE, DBMS.SQLITE, DBMS.DB2, DBMS.FIREBIRD, DBMS.HSQLDB, DBMS.H2, DBMS.MONETDB, DBMS.DERBY, DBMS.VERTICA, DBMS.MCKOI, DBMS.PRESTO, DBMS.ALTIBASE, DBMS.MIMERSQL, DBMS.CRATEDB, DBMS.CUBRID, DBMS.CACHE, DBMS.EXTREMEDB, DBMS.FRONTBASE, DBMS.RAIMA, DBMS.VIRTUOSO, DBMS.SNOWFLAKE, DBMS.SPANNER, DBMS.HANA):
+        elif Backend.getIdentifiedDbms() in (DBMS.PGSQL, DBMS.ORACLE, DBMS.SQLITE, DBMS.DB2, DBMS.FIREBIRD, DBMS.HSQLDB, DBMS.H2, DBMS.MONETDB, DBMS.DERBY, DBMS.VERTICA, DBMS.MCKOI, DBMS.PRESTO, DBMS.ALTIBASE, DBMS.MIMERSQL, DBMS.CRATEDB, DBMS.CUBRID, DBMS.CACHE, DBMS.EXTREMEDB, DBMS.FRONTBASE, DBMS.RAIMA, DBMS.VIRTUOSO, DBMS.SNOWFLAKE, DBMS.SPANNER, DBMS.HANA, DBMS.INFORMIX):
             if fieldsExists:
                 concatenatedQuery = concatenatedQuery.replace("SELECT ", "'%s'||" % kb.chars.start, 1)
                 concatenatedQuery += "||'%s'" % kb.chars.stop
@@ -885,6 +915,11 @@ class Agent(object):
             if fieldsExists:
                 concatenatedQuery = concatenatedQuery.replace("SELECT ", "'%s'&" % kb.chars.start, 1)
                 concatenatedQuery += "&'%s'" % kb.chars.stop
+            elif fieldsSelectTop:
+                topNum = fieldsSelectTop.group(1)
+                concatenatedQuery = concatenatedQuery.replace("SELECT TOP%s " % topNum, "TOP%s '%s'&" % (topNum, kb.chars.start), 1)
+                _ = unArrayizeValue(zeroDepthSearch(concatenatedQuery, " FROM "))
+                concatenatedQuery = "%s&'%s'%s" % (concatenatedQuery[:_], kb.chars.stop, concatenatedQuery[_:])
             elif fieldsSelectCase:
                 concatenatedQuery = concatenatedQuery.replace("SELECT ", "'%s'&(SELECT " % kb.chars.start, 1)
                 concatenatedQuery += ")&'%s'" % kb.chars.stop
@@ -914,7 +949,7 @@ class Agent(object):
             elif fieldsSelectCase:
                 concatenatedQuery = concatenatedQuery.replace("SELECT ", "CONCAT(CONCAT('%s'," % kb.chars.start, 1)
                 concatenatedQuery += "),'%s')" % kb.chars.stop
-            elif fieldsSelectFrom or fieldsSelect:
+            elif fieldsSelectFrom or fieldsSelect or fieldsNoSelect:
                 fromTable = ""
 
                 _ = unArrayizeValue(zeroDepthSearch(concatenatedQuery, " FROM "))
@@ -935,8 +970,6 @@ class Agent(object):
             elif fieldsSelect:
                 concatenatedQuery = concatenatedQuery.replace("SELECT ", "CONCAT(CONCAT('%s'," % kb.chars.start, 1)
                 concatenatedQuery += "),'%s')" % kb.chars.stop
-            elif fieldsNoSelect:
-                concatenatedQuery = "CONCAT(CONCAT('%s',%s),'%s')" % (kb.chars.start, concatenatedQuery, kb.chars.stop)
 
         return concatenatedQuery
 
@@ -988,21 +1021,41 @@ class Agent(object):
         # collation (highest coercibility) wins the merge (Note: skipped for NULL/numeric values).
         # Note: requires the utf8mb4 charset (MySQL >= 5.5.3) used in MYSQL_UNION_VALUE_CAST; on
         # older versions there is no such collation clash to begin with (unknown version => assumed recent).
-        collateField = collate and Backend.isDbms(DBMS.MYSQL) and isDBMSVersionAtLeast('5.5.3') is not False
+        # Note: TiDB doesn't have such clashes, while it refuses COLLATE over aggregates (i.e. 'Invalid use of group function')
+        collateField = collate and Backend.isDbms(DBMS.MYSQL) and isDBMSVersionAtLeast('5.5.3') is not False and not Backend.isFork(FORK.TIDB)
 
         def _collate(value):
             return MYSQL_UNION_VALUE_CAST % value if collateField and value and value != NULL and not value.isdigit() else value
 
+        # A fuzzy-discovered per-column type template (kb.unionTemplate, e.g. ['1234', '%s', '5678'])
+        # forces type-compatible fillers on strict DBMSes (e.g. Apache Derby, which rejects bare NULL
+        # and demands UNION column-type parity); '%s' marks the slot carrying the injected expression.
+        template = kb.unionTemplate if isinstance(kb.unionTemplate, (list, tuple)) and len(kb.unionTemplate) == count else None
+
+        values = splitFields(conf.uValues) if conf.uValues else []
+
+        def _columns(value):
+            if len(values) == count:
+                return ','.join(_.replace(CUSTOM_INJECTION_MARK_CHAR, value) for _ in values)
+            elif template is not None:
+                return ','.join(_.replace("%s", value) for _ in template)
+            else:
+                return ','.join(value if _ == position else char for _ in xrange(count))
+
         unionQuery = self.prefixQuery("UNION ALL SELECT ", prefix=prefix)
 
-        if limited:
-            unionQuery += ','.join(char if _ != position else _collate('(SELECT %s)' % query) for _ in xrange(0, count))
+        if limited and not Backend.isDbms(DBMS.MAXDB):  # Note: LIMIT is not allowed inside of subqueries there
+            unionQuery += _columns(_collate(('(SELECT * FROM (SELECT %s))' if Backend.isDbms(DBMS.INFORMIX) else '(SELECT %s)') % query))    # Note: SKIP and LIMIT are allowed only inside of a derived table there
             unionQuery += fromTable
             unionQuery = self.suffixQuery(unionQuery, comment, suffix)
 
             return unionQuery
         else:
             _ = zeroDepthSearch(query, " FROM ")
+            if _ and Backend.isDbms(DBMS.ACCESS) and re.search(r"(?i)\ATOP\s.+\sORDER BY\s", query):     # Note: otherwise (outer) ordering is being done after the TOP
+                query = "qq FROM (SELECT %s AS qq%s)" % (query[:_[0]], query[_[0]:])
+                _ = [len("qq")]
+
             if _:
                 fromTable = query[_[0]:]
 
@@ -1014,6 +1067,11 @@ class Agent(object):
             topNum = topNumRegex.group(1)
             query = query[len("TOP %s " % topNum):]
             unionQuery += "TOP %s " % topNum
+
+        # Note: allowed only at the beginning (e.g. not in 'NULL,DISTINCT(name)')
+        elif re.search(r"(?i)\ADISTINCT\(", query):
+            query = query[len("DISTINCT"):]
+            unionQuery += "DISTINCT "
 
         intoFileRegExp = re.search(r"(\s+INTO (DUMP|OUT)FILE\s+'(.+?)')", query, re.I)
 
@@ -1029,26 +1087,7 @@ class Agent(object):
         if not infoFile:
             query = _collate(query)
 
-        # A fuzzy-discovered per-column type template (kb.unionTemplate, e.g. ['1234', '%s', '5678'])
-        # forces type-compatible fillers on strict DBMSes (e.g. Apache Derby, which rejects bare NULL
-        # and demands UNION column-type parity); '%s' marks the slot carrying the injected expression.
-        template = kb.unionTemplate if isinstance(kb.unionTemplate, (list, tuple)) and len(kb.unionTemplate) == count else None
-
-        for element in xrange(0, count):
-            if element > 0:
-                unionQuery += ','
-
-            if conf.uValues and conf.uValues.count(',') + 1 == count:
-                unionQuery += conf.uValues.split(',')[element]
-            elif template is not None:
-                unionQuery += query if template[element] == "%s" else template[element]
-            elif element == position:
-                unionQuery += query
-            else:
-                unionQuery += char
-
-        if conf.uValues:
-            unionQuery = unionQuery.replace(CUSTOM_INJECTION_MARK_CHAR, query)
+        unionQuery += _columns(query)
 
         if fromTable and not unionQuery.endswith(fromTable):
             unionQuery += fromTable
@@ -1057,18 +1096,7 @@ class Agent(object):
             unionQuery += infoFile
 
         if multipleUnions:
-            unionQuery += " UNION ALL SELECT "
-
-            for element in xrange(count):
-                if element > 0:
-                    unionQuery += ','
-
-                if template is not None:
-                    unionQuery += _collate(multipleUnions) if template[element] == "%s" else template[element]
-                elif element == position:
-                    unionQuery += _collate(multipleUnions)
-                else:
-                    unionQuery += char
+            unionQuery += " UNION ALL SELECT %s" % _columns(_collate(multipleUnions))
 
             if fromTable:
                 unionQuery += fromTable
@@ -1083,23 +1111,26 @@ class Agent(object):
         limitCond = True
         limitClause = None
 
-        topLimit = re.search(r"TOP\s+([\d]+)\s+", expression, re.I)
+        # Note: nested ones (e.g. '... FROM (SELECT ... LIMIT 5) x') limit only the subquery itself
+        outer = maskNested(expression)
+
+        topLimit = re.search(r"TOP\s+([\d]+)\s+", outer, re.I)
 
         # Note: Microsoft SQL Server 2012+ paging (e.g. 'ORDER BY id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY')
-        offsetFetch = re.search(r"(?i)\s+OFFSET\s+(?P<start>\d+)\s+ROWS?\s+FETCH\s+(?:NEXT|FIRST)\s+(?P<stop>\d+)\s+ROWS?\s+ONLY", expression) if Backend.isDbms(DBMS.MSSQL) else None
-
-        limitRegExp = re.search(queries[Backend.getIdentifiedDbms()].limitregexp.query, expression, re.I)
-
-        if hasattr(queries[Backend.getIdentifiedDbms()].limitregexp, "query2"):
-            limitRegExp2 = re.search(queries[Backend.getIdentifiedDbms()].limitregexp.query2, expression, re.I)
-        else:
-            limitRegExp2 = None
+        offsetFetch = re.search(r"(?i)\s+OFFSET\s+(?P<start>\d+)\s+ROWS?\s+FETCH\s+(?:NEXT|FIRST)\s+(?P<stop>\d+)\s+ROWS?\s+ONLY", outer) if Backend.isDbms(DBMS.MSSQL) else None
 
         # DBMSes whose paging is a simple appended "LIMIT ... OFFSET ..." (limitQuery '% (1, num)' group,
         # limitregexp 'query2' for a bare LIMIT, groupstart=2/stop=1): a user-supplied LIMIT must be parsed
         # AND stripped here, else limitQuery appends a SECOND LIMIT (e.g. '... LIMIT 3 LIMIT 1 OFFSET n' on
         # ClickHouse) and per-row extraction (blind/error) reads bogus offsets - only UNION was unaffected.
-        limitOffsetAppendDbmses = (DBMS.MYSQL, DBMS.PGSQL, DBMS.SQLITE, DBMS.H2, DBMS.CLICKHOUSE, DBMS.CRATEDB, DBMS.SPANNER, DBMS.HANA)
+        limitOffsetAppendDbmses = (DBMS.MYSQL, DBMS.PGSQL, DBMS.SQLITE, DBMS.H2, DBMS.CLICKHOUSE, DBMS.CRATEDB, DBMS.SPANNER, DBMS.HANA, DBMS.MONETDB, DBMS.VERTICA, DBMS.PRESTO, DBMS.CUBRID, DBMS.EXTREMEDB, DBMS.SNOWFLAKE, DBMS.HSQLDB, DBMS.CACHE)
+
+        limitRegExp = re.search(queries[Backend.getIdentifiedDbms()].limitregexp.query, outer if Backend.getIdentifiedDbms() in limitOffsetAppendDbmses else expression, re.I)
+
+        if hasattr(queries[Backend.getIdentifiedDbms()].limitregexp, "query2"):
+            limitRegExp2 = re.search(queries[Backend.getIdentifiedDbms()].limitregexp.query2, outer, re.I)
+        else:
+            limitRegExp2 = None
 
         if (limitRegExp or limitRegExp2 or offsetFetch) or (Backend.getIdentifiedDbms() in (DBMS.MSSQL, DBMS.SYBASE) and topLimit):
             if Backend.getIdentifiedDbms() in limitOffsetAppendDbmses:
@@ -1117,11 +1148,11 @@ class Agent(object):
                         stopLimit = limitRegExp2.group(1)
 
                 # Note: standard 'LIMIT n OFFSET m' (or 'OFFSET m LIMIT n') isn't (fully) covered by limitregexp (e.g. OFFSET was silently ignored on MySQL)
-                limitClause = re.search(r"(?i)\s+LIMIT\s+(?P<stop>\d+)\s+OFFSET\s+(?P<start>\d+)", expression) or re.search(r"(?i)\s+OFFSET\s+(?P<start>\d+)\s+LIMIT\s+(?P<stop>\d+)", expression)
+                limitClause = re.search(r"(?i)\s+LIMIT\s+(?P<stop>\d+)\s+OFFSET\s+(?P<start>\d+)", outer) or re.search(r"(?i)\s+OFFSET\s+(?P<start>\d+)\s+LIMIT\s+(?P<stop>\d+)", outer)
                 if limitClause:
                     startLimit, stopLimit = int(limitClause.group("start")), limitClause.group("stop")
 
-                limitCond = int(stopLimit) > 1
+                limitCond = int(stopLimit) > 1 or Backend.isDbms(DBMS.CACHE)  # Note: LIMIT can't be combined with ORDER BY inside of a subquery there
 
             elif Backend.getIdentifiedDbms() in (DBMS.MSSQL, DBMS.SYBASE):
                 if offsetFetch:
@@ -1141,9 +1172,16 @@ class Agent(object):
                     startLimit = 0
                     stopLimit = int(topLimit.group(1))
                     limitCond = int(stopLimit) > 1
+                    if Backend.isDbms(DBMS.SYBASE):     # Note: TOP can't be used inside of a subquery there
+                        limitCond = True
+                        expression = expression[:topLimit.start()] + expression[topLimit.end():]
 
             elif Backend.isDbms(DBMS.ORACLE):
                 limitCond = False
+
+            elif Backend.isDbms(DBMS.ACCESS):
+                stopLimit = int(limitRegExp.group(1))
+                limitCond = stopLimit > 1
 
         # We assume that only queries NOT containing a "LIMIT #, 1"
         # (or equivalent depending on the back-end DBMS) can return
@@ -1158,10 +1196,10 @@ class Agent(object):
                     stopLimit += startLimit
                     if limitClause:
                         _ = limitClause.start()
-                    elif expression.find(queries[Backend.getIdentifiedDbms()].limitstring.query) > 0:
-                        _ = expression.index(queries[Backend.getIdentifiedDbms()].limitstring.query)
+                    elif outer.find(queries[Backend.getIdentifiedDbms()].limitstring.query) > 0:
+                        _ = outer.index(queries[Backend.getIdentifiedDbms()].limitstring.query)
                     else:
-                        _ = re.search(r"\bLIMIT\b", expression, re.I).start()
+                        _ = re.search(r"\bLIMIT\b", outer, re.I).start()
                     expression = expression[:_]
 
                 elif Backend.getIdentifiedDbms() in (DBMS.MSSQL, DBMS.SYBASE):
@@ -1169,12 +1207,57 @@ class Agent(object):
                     if offsetFetch:
                         expression = expression[:offsetFetch.start()]
             elif dump:
-                if conf.limitStart:
-                    startLimit = conf.limitStart - 1
-                if conf.limitStop:
-                    stopLimit = conf.limitStop
+                if conf.limitStart and conf.limitStop and conf.limitStart > conf.limitStop:  # Note: reversed range (cf. getLimitRange())
+                    startLimit, stopLimit = conf.limitStop - 1, conf.limitStart
+                else:
+                    if conf.limitStart:
+                        startLimit = conf.limitStart - 1
+                    if conf.limitStop:
+                        stopLimit = conf.limitStop
 
         return expression, limitCond, topLimit, startLimit, stopLimit
+
+    def _exposeFields(self, outer, inner, field=None):
+        """
+        Returns SELECT parts of the outer and inner (derived table) query, where expressions are being aliased
+        """
+
+        # Note: derived table doesn't expose what is inside of expressions (e.g. UPPER(name)), hence, outer ones would end with an error or
+        # (if there is a column with the same name in the vulnerable query) silently use the value from there
+        fields = splitFields(outer[len("SELECT "):])
+        if not re.search(r"(?i)\ASELECT\s+DISTINCT\b", outer) and not (isinstance(field, six.string_types) and field not in fields):
+            names, parts = [], []
+            for index, part in enumerate(fields):
+                name = part
+                if re.search(r"(?:\A|\.)\*\Z", part):  # Note: wildcard can't be aliased (e.g. 't.* AS x')
+                    name = "*"
+                elif not re.search(r"\A([\w$#]+|\"[^\"]+\"|`[^`]+`|\*)\Z", part):
+                    match = re.search(r"(?is)\s+AS\s+(\w+|\"[^\"]+\")\Z", part)
+                    name = match.group(1) if match else "sqlmap_c%d" % index
+                    part = part if match else "%s AS %s" % (part, name)
+                names.append(name)
+                parts.append(part)
+            if isinstance(field, six.string_types):  # Note: the only one being used
+                index = fields.index(field)
+                names = [names[index]]
+                if any(field in _ for _ in fields[:index]):     # Note: first occurrence is the one being replaced afterwards (e.g. "LOWER(a||b),a||b")
+                    parts.insert(0, parts.pop(index))
+            outer, inner = "SELECT %s" % ','.join(names), "SELECT %s" % ','.join(parts)
+
+        return outer, inner
+
+    def rowKey(self, fields):
+        """
+        Returns (textual) expression distinguishing rows with the given fields on Microsoft Access, where only 255 characters can be sorted and
+        compared (i.e. used are the length and both ends of each value)
+
+        >>> agent.rowKey(["id", "name"])
+        "'.'&(MID(id,1,61)&RIGHT(id,61)&LEN(id))&' '&(MID(name,1,61)&RIGHT(name,61)&LEN(name))"
+        """
+
+        size = max(1, (254 // len(fields) - 5) // 2)
+
+        return "'.'&%s" % "&' '&".join("(MID(%s,1,%d)&RIGHT(%s,%d)&LEN(%s))" % (_, size, _, size, _) for _ in (re.sub(r"(?i)\s+AS\s+\w+\Z", "", field) for field in fields))
 
     def limitQuery(self, num, query, field=None, uniqueField=None):
         """
@@ -1208,6 +1291,10 @@ class Agent(object):
         fromFrom = limitedQuery[fromIndex + 1:]
         orderBy = None
 
+        # Note: some DBMSes (e.g. TiDB) return the distinct values in a random order, while (e.g.) blind techniques retrieve the same one with multiple queries
+        if limitedQuery.startswith("SELECT DISTINCT(") and len(splitFields(untilFrom[7:])) == 1 and " ORDER BY " not in limitedQuery and Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.PRESTO, DBMS.CRATEDB, DBMS.CLICKHOUSE, DBMS.VERTICA, DBMS.HSQLDB):
+            limitedQuery += " ORDER BY 1"
+
         if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL, DBMS.SQLITE, DBMS.VERTICA, DBMS.PRESTO, DBMS.MIMERSQL, DBMS.CUBRID, DBMS.EXTREMEDB, DBMS.DERBY):
             limitStr = queries[Backend.getIdentifiedDbms()].limit.query % (num, 1)
             limitedQuery += " %s" % limitStr
@@ -1220,47 +1307,66 @@ class Agent(object):
             limitStr = queries[Backend.getIdentifiedDbms()].limit.query % (num + 1, 1)
             limitedQuery += " %s" % limitStr
 
-        elif Backend.getIdentifiedDbms() in (DBMS.FRONTBASE, DBMS.VIRTUOSO):
+        elif Backend.getIdentifiedDbms() in (DBMS.FRONTBASE, DBMS.VIRTUOSO, DBMS.INFORMIX):
             limitStr = queries[Backend.getIdentifiedDbms()].limit.query % (num, 1)
             if query.startswith("SELECT "):
                 limitedQuery = query.replace("SELECT ", "SELECT %s " % limitStr, 1)
 
         elif Backend.getIdentifiedDbms() in (DBMS.MONETDB,):
-            if query.startswith("SELECT ") and field is not None and field in query:
+            if field is None:  # e.g. partial UNION and (blind) search
+                limitedQuery += " %s" % (limitStr % (1, num))
+                if query.startswith("SELECT DISTINCT("):  # Note: LIMIT is not supported inside scalar subqueries
+                    limitedQuery = "SELECT x.z FROM (%s)x" % limitedQuery.replace(" FROM ", " AS z FROM ", 1)
+                elif query.startswith("SELECT "):
+                    names, parts = [], []
+                    for index, part in enumerate(splitFields(untilFrom[len("SELECT "):])):
+                        match = re.search(r"(?is)\A(?:.+\s+AS\s+)?(\w+|\"[^\"]+\"|\*)\Z", part)
+                        names.append(match.group(1) if match else "sqlmap_c%d" % index)
+                        parts.append(part if match else "%s AS %s" % (part, names[-1]))
+                    limitedQuery = "SELECT %s FROM (SELECT %s %s %s)x" % (','.join(names), ','.join(parts), fromFrom, limitStr % (1, num))
+            elif " ORDER BY " in query and " ORDER BY " not in maskNested(query) and re.search(r"\A\w+\Z", field):  # Note: derived table takes care of the order
+                limitedQuery = "SELECT x.z FROM (SELECT %s AS z %s %s)x" % (field, fromFrom, limitStr % (1, num))
+            elif query.startswith("SELECT ") and field in query:
+                index = (zeroDepthSearch(query, " ORDER BY ") or [len(query)])[-1]
+                query, order = query[:index], query[index:].strip()  # Note: rows have to be numbered in the requested order
                 original = query.split("SELECT ", 1)[1].split(" FROM", 1)[0]
-                for part in original.split(','):
-                    if re.search(r"\b%s\b" % re.escape(field), part):
-                        _ = re.sub(r"SELECT.+?FROM", "SELECT %s AS z,row_number() over() AS y FROM" % part, query, count=1)
-                        replacement = "SELECT x.z FROM (%s)x WHERE x.y-1=%d" % (_, num)
-                        limitedQuery = replacement
+                for part in splitFields(original):
+                    if re.search(r"(?<!\w)%s(?!\w)" % re.escape(field), part):  # Note: field can be quoted (i.e. '\b' can't be used)
+                        _ = query.replace("SELECT %s" % original, "SELECT %s AS z,row_number() over(%s) AS y" % (part, order), 1)
+                        limitedQuery = "SELECT x.z FROM (%s)x WHERE x.y-1=%d" % (_, num)
                         break
 
         elif Backend.isDbms(DBMS.HSQLDB):
-            match = re.search(r"ORDER BY [^ ]+", limitedQuery)
+            index = maskNested(limitedQuery).find(" ORDER BY ")
+            match = re.compile(r"ORDER BY (?:\"[^\"]+\"|[^ \"]| (?=(?:ASC|DESC)\b)|(?<=,) )+").search(limitedQuery, index) if index >= 0 else None     # Note: not the nested one
             if match:
-                limitedQuery = re.sub(r"\s*%s\s*" % re.escape(match.group(0)), " ", limitedQuery).strip()
+                limitedQuery = ("%s %s" % (limitedQuery[:index], limitedQuery[match.end():].lstrip())).strip()
                 limitedQuery += " %s" % match.group(0)
 
-            if query.startswith("SELECT "):
+            if query.startswith("SELECT ") and not query.startswith("SELECT DISTINCT("):
                 limitStr = queries[Backend.getIdentifiedDbms()].limit.query % (num, 1)
                 limitedQuery = limitedQuery.replace("SELECT ", "SELECT %s " % limitStr, 1)
             else:
                 limitStr = queries[Backend.getIdentifiedDbms()].limit.query2 % (1, num)
                 limitedQuery += " %s" % limitStr
 
-            if not match:
+            if not match and " ORDER BY " not in limitedQuery:  # Note: nested one (e.g. in case of a derived table) already takes care of the order
                 match = re.search(r"%s\s+(\w+)" % re.escape(limitStr), limitedQuery)
                 if match:
                     orderBy = " ORDER BY %s" % match.group(1)
 
         elif Backend.isDbms(DBMS.CACHE):
-            match = re.search(r"ORDER BY ([^ ]+)\Z", limitedQuery)
-            if match:
-                limitedQuery = re.sub(r"\s*%s\s*" % re.escape(match.group(0)), " ", limitedQuery).strip()
-                orderBy = " %s" % match.group(0)
-                field = match.group(1)
+            if re.search(r"(?i)\ASELECT\s+DISTINCT\b", untilFrom):
+                outer = field if isinstance(field, six.string_types) else self.getFields(query)[6]
+            else:
+                outer, inner = self._exposeFields(untilFrom, untilFrom, field)
+                outer = field if isinstance(field, six.string_types) and outer == untilFrom else outer[len("SELECT "):]
+                limitedQuery = "%s %s" % (inner, fromFrom)
 
-            limitedQuery = queries[Backend.getIdentifiedDbms()].limit.query % (1, field, limitedQuery, num)
+            if " ORDER BY " in maskNested(limitedQuery):  # Note: ORDER BY is allowed inside of a subquery only in combination with TOP
+                limitedQuery = re.sub(r"(?i)\ASELECT(\s+DISTINCT\b)?(?!\s+TOP\b)", lambda match: "SELECT%s TOP ALL" % (match.group(1) or ""), limitedQuery)
+
+            limitedQuery = queries[Backend.getIdentifiedDbms()].limit.query % (1, outer, limitedQuery, num)
 
         elif Backend.isDbms(DBMS.FIREBIRD):
             limitStr = queries[Backend.getIdentifiedDbms()].limit.query % (num + 1, num + 1)
@@ -1274,22 +1380,81 @@ class Agent(object):
 
             if query.startswith("SELECT "):
                 delimiter = queries[Backend.getIdentifiedDbms()].delimiter.query
-                limitedQuery = "%s FROM (%s,%s" % (untilFrom, untilFrom.replace(delimiter, ','), limitStr)
+                outer, inner = self._exposeFields(untilFrom, untilFrom.replace(delimiter, ','), field)
+                limitedQuery = "%s FROM (%s,%s" % (outer, inner, limitStr)
             else:
                 limitedQuery = "%s FROM (SELECT %s,%s" % (untilFrom, ','.join(f for f in field), limitStr)
 
             limitedQuery = safeStringFormat(limitedQuery, (fromFrom,))
             limitedQuery += "=%d" % (num + 1)
 
-        elif Backend.getIdentifiedDbms() in (DBMS.MSSQL, DBMS.SYBASE):
-            forgeNotIn = True
+        elif Backend.isDbms(DBMS.SYBASE):   # Note: TOP is not supported inside of subqueries, hence, rows are being numbered by counting of the preceding ones
+            index = maskNested(limitedQuery).find(" ORDER BY ")
+            keys = splitFields(limitedQuery[index + len(" ORDER BY "):]) if index >= 0 else []
+            fromFrom = limitedQuery[fromIndex + 1:index if index >= 0 else len(limitedQuery)]
+            untilFrom = re.sub(r"(?i)\A(SELECT\s+)?(TOP\s+\d+\s+)?", "SELECT ", untilFrom)
+            fields = splitFields(untilFrom[len("SELECT "):])
+            outer, inner = self._exposeFields(untilFrom, untilFrom)
+            names = splitFields(outer[len("SELECT "):])
 
-            if " ORDER BY " in limitedQuery:
-                orderBy = limitedQuery[limitedQuery.index(" ORDER BY "):]
-                limitedQuery = limitedQuery[:limitedQuery.index(" ORDER BY ")]
+            cast, isnull = queries[DBMS.SYBASE].cast.query, queries[DBMS.SYBASE].isnull.query
+            before, same = [], ""
+            for i in xrange(len(keys)):
+                match = re.search(r"(?is)\A(.+?)(?:\s+(ASC|DESC))?\Z", keys[i].strip())
+                key, name = match.group(1), "sqlmap_k%d" % i
+                if key.isdigit() and 0 < int(key) <= len(names):
+                    name = names[int(key) - 1]
+                elif key in names:      # Note: also an alias, which can't be referenced inside of the very same SELECT list
+                    name = key
+                else:
+                    inner += ",%s AS %s" % (key, name)
+                first, second = "ab" if (match.group(2) or "").upper() == "DESC" else "ba"
+                before.append("(%s(%s.%s<%s.%s OR (%s.%s IS NULL AND %s.%s IS NOT NULL)))" % ((same,) + (first, name, second, name) * 2))
+                same += "(b.%s=a.%s OR (b.%s IS NULL AND a.%s IS NULL)) AND " % ((name,) * 4)
+
+            first, second = ("+CHAR(1)+".join(isnull % (cast % ("%s.%s" % (alias, _))) for _ in names) for alias in "ba")
+            before = " OR ".join(before + ["(%s%s<%s)" % (same, first, second)])
+
+            inner = "(%s %s)" % (inner, fromFrom)
+            limitedQuery = "SELECT %s FROM (SELECT %s FROM %s a WHERE (SELECT COUNT(*) FROM %s b WHERE %s)<=%d AND (SELECT COUNT(*) FROM %s b WHERE %s OR (%s%s=%s))>%d) x" % (names[fields.index(field)] if uniqueField and field in fields else ','.join(names), ','.join("MAX(%s) AS %s" % (cast % ("a.%s" % _), _) for _ in names), inner, inner, before, num, inner, before, same, first, second, num)
+
+        elif Backend.isDbms(DBMS.ACCESS):   # Note: there is no paging support, hence, row is being found by the position of its (ordered) key
+            prefix = re.search(r"(?i)\ASELECT\s+(DISTINCT\b\s*)?(TOP\s+\d+\s+)?", untilFrom).group(0)
+            untilFrom = "SELECT %s" % untilFrom[len(prefix):]
+            fields = splitFields(untilFrom[len("SELECT "):])
+            outer, inner = self._exposeFields(untilFrom, untilFrom)
+            names = splitFields(outer[len("SELECT "):])
+
+            index = (zeroDepthSearch(fromFrom, " ORDER BY ") or [len(fromFrom)])[-1]
+            order, columns = [], []
+            for key in splitFields(fromFrom[index + len(" ORDER BY "):]):   # Note: rows have to be retrieved in the requested order
+                match = re.search(r"(?is)\A\s*(.+?)(?:\s+(ASC|DESC))?\s*\Z", key)
+                if match:
+                    key = match.group(1)
+                    if key.isdigit() and 0 < int(key) <= len(fields):
+                        key = re.sub(r"(?i)\s+AS\s+\w+\Z", "", fields[int(key) - 1])
+                    columns.append("%s AS qo%d" % (key, len(columns)))
+                    order.append(("qo%d" % len(order), (match.group(2) or "").upper() == "DESC"))
+
+            derived = "(%s%s,%s AS qk%s %s)" % (prefix, inner[len("SELECT "):], self.rowKey(fields), "".join(",%s" % _ for _ in columns), fromFrom if "TOP" in prefix.upper() else fromFrom[:index])
+            if order:
+                ordered, reverse = (','.join(["%s%s" % (name, " DESC" if desc != inverted else "") for name, desc in order] + ["qk%s" % (" DESC" if inverted else "")]) for inverted in (False, True))
+                last = "SELECT MAX(qk) FROM (SELECT TOP 1 qk FROM (SELECT TOP %d * FROM (SELECT qk,%s FROM %s) ORDER BY %s) ORDER BY %s) HAVING (SELECT COUNT(*) FROM %s)>%d" % (num + 1, ','.join(_[0] for _ in order), derived, ordered, reverse, derived, num)
+            else:
+                last = "SELECT MAX(qk) FROM (SELECT TOP %d qk FROM %s ORDER BY qk) HAVING COUNT(*)>%d" % (num + 1, derived, num)
+            limitedQuery = "SELECT TOP 1 %s FROM %s WHERE qk=(%s)" % (names[fields.index(field)] if uniqueField and field in fields else ','.join(names), derived, last)
+
+        elif Backend.isDbms(DBMS.MSSQL):
+            forgeNotIn = True
+            field, uniqueField = (re.sub(r"(?i) AS \w+\Z", "", _) if isinstance(_, six.string_types) else _ for _ in (field, uniqueField))  # Note: alias (e.g. TYPE_NAME(...) AS type_name) is not allowed inside of ORDER BY and WHERE clauses
+
+            index = maskNested(limitedQuery).find(" ORDER BY ")
+            if index >= 0:
+                orderBy = limitedQuery[index:]
+                limitedQuery = limitedQuery[:index]
 
             # Note: Microsoft SQL Server 2012+ (and Azure) supports OFFSET/FETCH (row position based), while the (old) NOT IN forging is value based (i.e. collapses duplicate values)
-            if Backend.isDbms(DBMS.MSSQL) and (Backend.isVersionGreaterOrEqualThan("2012") or Backend.isVersionWithin(("Azure",))) and not re.search(r"(?i)\A(SELECT\s+)?(TOP|DISTINCT)\b", limitedQuery):
+            if (Backend.isVersionGreaterOrEqualThan("2012") or Backend.isVersionWithin(("Azure",))) and not re.search(r"(?i)\A(SELECT\s+)?(TOP|DISTINCT)\b", limitedQuery):
                 limitedQuery = "%s%s OFFSET %d ROWS FETCH NEXT 1 ROWS ONLY" % (limitedQuery, orderBy or " ORDER BY %s" % (uniqueField or '1'), num)
                 return limitedQuery
 
@@ -1341,6 +1506,52 @@ class Agent(object):
 
         return limitedQuery
 
+    def replaceField(self, expression, field, value):
+        """
+        Returns expression having the (first) field replaced with a given value, regardless of parts of other words (e.g. MAX) with the same content
+
+        >>> agent.replaceField("SELECT MAX(A) FROM t", "A", "CHR(A)")
+        'SELECT MAX(CHR(A)) FROM t'
+        >>> agent.replaceField("SELECT E FROM t", "E", "COUNT(*)")
+        'SELECT COUNT(*) FROM t'
+        """
+
+        match = re.search(r"(?<![\w$])%s(?![\w$])" % re.escape(field), expression)
+        return "%s%s%s" % (expression[:match.start()], value, expression[match.end():]) if match else expression.replace(field, value, 1)
+
+    def deriveTables(self, expression):
+        """
+        Replaces tables (from kb.derivedTables) with derived ones, as MySQL refuses to read (directly) from the table being changed by the vulnerable statement (e.g. UPDATE)
+
+        >>> kb.derivedTables = {"`db`.users": True}
+        >>> agent.deriveTables("SELECT id FROM `db`.users WHERE id>1")
+        'SELECT id FROM (SELECT * FROM `db`.users HAVING 1)users WHERE id>1'
+        >>> kb.derivedTables = {}
+        """
+
+        def _(match):
+            table = match.group("table")
+            return "FROM (SELECT * FROM %s HAVING 1)%s" % (table, match.group("name")) if kb.derivedTables.get(table) else match.group(0)
+
+        return re.sub(DERIVABLE_TABLE_REGEX, _, expression) if kb.derivedTables else expression
+
+    def replaceFields(self, expression, fields, field):
+        """
+        Replaces fields of a (limited) query with a single one
+
+        >>> agent.replaceFields("SELECT a,b FROM (SELECT a,b FROM c) x", "a,b", "b")
+        'SELECT b FROM (SELECT a,b FROM c) x'
+        >>> agent.replaceFields("SELECT x.z FROM (SELECT b AS z FROM (SELECT UPPER(c) AS a,b FROM c) x) x", "a,b", "b")
+        'SELECT x.z FROM (SELECT b AS z FROM (SELECT UPPER(c) AS a,b FROM c) x) x'
+        """
+
+        index = (zeroDepthSearch(expression, " FROM ") or [None])[0]
+
+        if fields in expression[:index]:    # Note: otherwise, field is already chosen by the limitQuery() (e.g. MonetDB)
+            expression = self.replaceField(expression, fields, field)
+
+        return expression
+
     def forgeQueryOutputLength(self, expression):
         lengthQuery = queries[Backend.getIdentifiedDbms()].length.query
         select = re.search(r"\ASELECT\s+", expression, re.I)
@@ -1352,10 +1563,11 @@ class Agent(object):
 
         if Backend.getIdentifiedDbms() in (DBMS.MCKOI,) and selectFrom:
             lengthExpr = "SELECT %s FROM %s" % (lengthQuery % selectFrom.group(1), selectFrom.group(2))
-        elif selectTopExpr or selectMinMaxExpr:
+        elif (selectTopExpr or selectMinMaxExpr) and not Backend.isDbms(DBMS.ACCESS):   # Note: result of a subquery is being trimmed to 255 characters there
             lengthExpr = lengthQuery % ("(%s)" % expression)
         elif select:
-            lengthExpr = expression.replace(fieldsStr, lengthQuery % fieldsStr, 1)
+            # Note: LENGTH() of a (non-casted) number on SAP MaxDB is the length of its internal representation
+            lengthExpr = self.replaceField(expression, fieldsStr, lengthQuery % (queries[DBMS.MAXDB].cast.query % fieldsStr if Backend.isDbms(DBMS.MAXDB) else fieldsStr))
         else:
             lengthExpr = lengthQuery % expression
 
@@ -1426,34 +1638,45 @@ class Agent(object):
 
     def runAsDBMSUser(self, query):
         if conf.dbmsCred and "Ad Hoc Distributed Queries" not in query:
-            query = getSQLSnippet(DBMS.MSSQL, "run_statement_as_user", USER=conf.dbmsUsername, PASSWORD=conf.dbmsPassword, STATEMENT=query.replace("'", "''"))
+            query = getSQLSnippet(DBMS.MSSQL, "run_statement_as_user", USER=conf.dbmsUsername, PASSWORD=(conf.dbmsPassword or "").replace("'", "''"), STATEMENT=query.replace("'", "''"))
 
         return query
 
     def whereQuery(self, query):
         if conf.dumpWhere and query:
+            condition = conf.dumpWhere
+
+            # Note: result can be chained with other conditions (e.g. pivot's "WHERE id>'3' AND ...")
+            if re.search(r"(?i)\bX?OR\b|\|\|", condition):
+                match = re.search(r"(?i)\s+(?:ORDER\s+BY|LIMIT)\s", maskNested(condition))
+                index = match.start() if match else len(condition)
+                condition = "(%s)%s" % (condition[:index], condition[index:])
+
             if Backend.isDbms(DBMS.ORACLE) and re.search(r"qq ORDER BY \w+\)", query, re.I) is not None:
-                prefix, suffix = re.sub(r"(?i)(qq)( ORDER BY \w+\))", r"\g<1> WHERE %s\g<2>" % conf.dumpWhere, query), ""
+                prefix, suffix = re.sub(r"(?i)(qq)( ORDER BY \w+\))", lambda match: "%s WHERE %s%s" % (match.group(1), condition, match.group(2)), query), ""
             else:
                 # Note: require a genuine trailing clause (ORDER BY / LIMIT word-bounded), so a
                 # column/identifier merely starting with "order"/"limit" (e.g. order_id) is not
                 # mistaken for the suffix and the WHERE is not spliced into the wrong place
-                match = re.search(r" (ORDER\s+BY\b|LIMIT\b).+", query, re.I)
+                match = re.search(r" (ORDER\s+BY\b|LIMIT\b(?!.*\sFROM\s)).+", query, re.I)  # Note: LIMIT can also come before the fields (e.g. 'SELECT SKIP 1 LIMIT 1 name FROM users')
                 if match:
                     suffix = match.group(0)
                     prefix = query[:-len(suffix)]
                 else:
                     prefix, suffix = query, ""
 
-            if conf.tbl and "%s)" % conf.tbl.upper() in prefix.upper():
-                prefix = re.sub(r"(?i)%s\)" % re.escape(conf.tbl), "%s WHERE %s)" % (conf.tbl, conf.dumpWhere), prefix)
+            nestedRegex = r"(?i)(\bFROM\s[^()]*(?<![\w$])%s)\)" % re.escape(conf.tbl or "")     # Note: column can have the same name (e.g. 'SELECT MIN(email) FROM email')
+            if conf.tbl and re.search(nestedRegex, prefix):
+                prefix = re.sub(nestedRegex, lambda match: "%s WHERE %s)" % (match.group(1), condition), prefix)
             elif re.search(r"(?i)\bWHERE\b", prefix):
-                prefix += " AND %s" % conf.dumpWhere
+                prefix += " AND %s" % condition
             else:
-                prefix += " WHERE %s" % conf.dumpWhere
+                prefix += " WHERE %s" % condition
 
             query = prefix
-            if suffix and not all(re.search(r"ORDER BY", _, re.I) is not None for _ in (query, suffix)):
+            if suffix:
+                if all(re.search(r"ORDER BY", _, re.I) is not None for _ in (query, suffix)):
+                    suffix = extractRegexResult(r"(?i)(?P<result>\s+(LIMIT|OFFSET|ROWS)\s+\d.*)", suffix) or ""  # Note: user's own ordering is used, while the paging has to stay
                 query += suffix
 
         return query

@@ -611,10 +611,9 @@ def _tool_registry_handout_url(capability: str, base_url: Optional[str] = None) 
         or settings.endpoints.get("TOOL_REGISTRY_URL")
         or "http://tool-registry-service.yantram-core.svc.cluster.local:4050"
     )
-    clean = str(raw).rstrip("/")
-    if clean.endswith("/api/v1"):
-        return f"{clean}/tools/assignments/handout/{capability}"
-    return f"{clean}/api/v1/tools/assignments/handout/{capability}"
+    # tool-registry serves this router under /tool_registry, not /api/v1; a configured address may end in either
+    clean = str(raw).rstrip("/").removesuffix("/api/v1").removesuffix("/tool_registry")
+    return f"{clean}/tool_registry/tools/assignments/handout/{capability}"
 
 
 def _resolve_agent_headers() -> Dict[str, str]:

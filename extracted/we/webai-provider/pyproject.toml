@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webai-provider"
+dynamic = ["version"]
+description = "Independent Python clients for ChatGPT, Gemini, Claude and Grok web sessions"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "COPYRIGHT"]
+readme = "README.md"
+authors = [{name = "TahsinCr"}]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "flowevent>=2.0.0,<3",
+]
+
+[project.urls]
+Repository = "https://github.com/TahsinCr/webai-provider"
+Changelog = "https://github.com/TahsinCr/webai-provider/blob/main/CHANGELOG.md"
+Issues = "https://github.com/TahsinCr/webai-provider/issues"
+
+[project.optional-dependencies]
+browser-auth = ["webaiprovider-browser-auth>=3.3.4"]
+dev = ["build>=1,<2", "ruff>=0.11,<1", "twine>=6,<7"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["webaiprovider", "tests"]
+
+[tool.setuptools]
+package-dir = {"" = "bindings/python"}
+
+[tool.setuptools.packages.find]
+where = ["bindings/python"]
+include = ["webaiprovider*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "webaiprovider.__version__"}
+
+[tool.setuptools.package-data]
+webaiprovider = ["py.typed"]

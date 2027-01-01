@@ -203,6 +203,9 @@ if typing.TYPE_CHECKING:
     from .grid_counts_out import GridCountsOut
     from .grid_criterion_in import GridCriterionIn
     from .grid_criterion_out import GridCriterionOut
+    from .grid_found_for_out import GridFoundForOut
+    from .grid_from_grid_in import GridFromGridIn
+    from .grid_from_grid_out import GridFromGridOut
     from .grid_monitor_look_out import GridMonitorLookOut
     from .grid_monitor_out import GridMonitorOut
     from .grid_monitor_out_depth import GridMonitorOutDepth
@@ -229,6 +232,7 @@ if typing.TYPE_CHECKING:
     from .grid_row_sort_in import GridRowSortIn
     from .grid_rows_changed_out import GridRowsChangedOut
     from .grid_rows_out import GridRowsOut
+    from .grid_run_from_grid_out import GridRunFromGridOut
     from .grid_run_monitor_out import GridRunMonitorOut
     from .grid_run_out import GridRunOut
     from .grid_run_out_depth import GridRunOutDepth
@@ -335,6 +339,7 @@ if typing.TYPE_CHECKING:
     from .publish_issue_out import PublishIssueOut
     from .publish_issue_out_severity import PublishIssueOutSeverity
     from .published_dashboard_out import PublishedDashboardOut
+    from .pull_request_assignee_out import PullRequestAssigneeOut
     from .pull_request_check_out import PullRequestCheckOut
     from .pull_request_checks_out import PullRequestChecksOut
     from .pull_request_comment_in import PullRequestCommentIn
@@ -347,9 +352,22 @@ if typing.TYPE_CHECKING:
     from .pull_request_details_out_mergeable import PullRequestDetailsOutMergeable
     from .pull_request_details_out_review_decision import PullRequestDetailsOutReviewDecision
     from .pull_request_details_out_state import PullRequestDetailsOutState
+    from .pull_request_event_out import PullRequestEventOut
+    from .pull_request_event_out_kind import PullRequestEventOutKind
+    from .pull_request_event_out_merge_method import PullRequestEventOutMergeMethod
+    from .pull_request_events_out import PullRequestEventsOut
     from .pull_request_file_out import PullRequestFileOut
+    from .pull_request_file_text_out import PullRequestFileTextOut
+    from .pull_request_file_text_out_no_text_reason import PullRequestFileTextOutNoTextReason
     from .pull_request_files_out import PullRequestFilesOut
     from .pull_request_label_out import PullRequestLabelOut
+    from .pull_request_left_out_repository_out import PullRequestLeftOutRepositoryOut
+    from .pull_request_mentioned_in_out import PullRequestMentionedInOut
+    from .pull_request_mentioned_in_out_kind import PullRequestMentionedInOutKind
+    from .pull_request_mentioned_in_out_state import PullRequestMentionedInOutState
+    from .pull_request_missing_out import PullRequestMissingOut
+    from .pull_request_missing_out_code import PullRequestMissingOutCode
+    from .pull_request_reaction_out import PullRequestReactionOut
     from .pull_request_readiness_out import PullRequestReadinessOut
     from .pull_request_repositories_out import PullRequestRepositoriesOut
     from .pull_request_repository_out import PullRequestRepositoryOut
@@ -357,7 +375,17 @@ if typing.TYPE_CHECKING:
     from .pull_request_review_out import PullRequestReviewOut
     from .pull_request_review_thread_out import PullRequestReviewThreadOut
     from .pull_request_review_threads_out import PullRequestReviewThreadsOut
+    from .pull_request_row_out import PullRequestRowOut
+    from .pull_request_row_out_checks_state import PullRequestRowOutChecksState
+    from .pull_request_row_out_merge_state import PullRequestRowOutMergeState
+    from .pull_request_row_out_review_decision import PullRequestRowOutReviewDecision
+    from .pull_request_row_out_state import PullRequestRowOutState
+    from .pull_request_search_out import PullRequestSearchOut
+    from .pull_request_searched_repository_out import PullRequestSearchedRepositoryOut
+    from .pull_request_stack_out import PullRequestStackOut
     from .pull_request_submitted_review_out import PullRequestSubmittedReviewOut
+    from .pull_request_suggestion_out import PullRequestSuggestionOut
+    from .pull_request_suggestions_out import PullRequestSuggestionsOut
     from .pull_request_thread_state_out import PullRequestThreadStateOut
     from .read_capabilities_out import ReadCapabilitiesOut
     from .recent_asset_out import RecentAssetOut
@@ -384,6 +412,8 @@ if typing.TYPE_CHECKING:
     from .semantic_model_source_snapshot_out import SemanticModelSourceSnapshotOut
     from .semantic_model_token_response_out import SemanticModelTokenResponseOut
     from .session_out import SessionOut
+    from .session_picked_environment_out import SessionPickedEnvironmentOut
+    from .session_viewing_project_out import SessionViewingProjectOut
     from .share_asset_response_out import ShareAssetResponseOut
     from .share_permission_type import SharePermissionType
     from .share_recipient import ShareRecipient
@@ -397,6 +427,8 @@ if typing.TYPE_CHECKING:
     from .ssh_access_token_out import SshAccessTokenOut
     from .ssh_key_list_response_out import SshKeyListResponseOut
     from .ssh_key_out import SshKeyOut
+    from .stacked_pull_request_out import StackedPullRequestOut
+    from .stacked_pull_request_out_checks_state import StackedPullRequestOutChecksState
     from .standing_grant_in import StandingGrantIn
     from .stopped_grid_run_out import StoppedGridRunOut
     from .structured_data_extractor_response import StructuredDataExtractorResponse
@@ -678,6 +710,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GridCountsOut": ".grid_counts_out",
     "GridCriterionIn": ".grid_criterion_in",
     "GridCriterionOut": ".grid_criterion_out",
+    "GridFoundForOut": ".grid_found_for_out",
+    "GridFromGridIn": ".grid_from_grid_in",
+    "GridFromGridOut": ".grid_from_grid_out",
     "GridMonitorLookOut": ".grid_monitor_look_out",
     "GridMonitorOut": ".grid_monitor_out",
     "GridMonitorOutDepth": ".grid_monitor_out_depth",
@@ -704,6 +739,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GridRowSortIn": ".grid_row_sort_in",
     "GridRowsChangedOut": ".grid_rows_changed_out",
     "GridRowsOut": ".grid_rows_out",
+    "GridRunFromGridOut": ".grid_run_from_grid_out",
     "GridRunMonitorOut": ".grid_run_monitor_out",
     "GridRunOut": ".grid_run_out",
     "GridRunOutDepth": ".grid_run_out_depth",
@@ -808,6 +844,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "PublishIssueOut": ".publish_issue_out",
     "PublishIssueOutSeverity": ".publish_issue_out_severity",
     "PublishedDashboardOut": ".published_dashboard_out",
+    "PullRequestAssigneeOut": ".pull_request_assignee_out",
     "PullRequestCheckOut": ".pull_request_check_out",
     "PullRequestChecksOut": ".pull_request_checks_out",
     "PullRequestCommentIn": ".pull_request_comment_in",
@@ -820,9 +857,22 @@ _dynamic_imports: typing.Dict[str, str] = {
     "PullRequestDetailsOutMergeable": ".pull_request_details_out_mergeable",
     "PullRequestDetailsOutReviewDecision": ".pull_request_details_out_review_decision",
     "PullRequestDetailsOutState": ".pull_request_details_out_state",
+    "PullRequestEventOut": ".pull_request_event_out",
+    "PullRequestEventOutKind": ".pull_request_event_out_kind",
+    "PullRequestEventOutMergeMethod": ".pull_request_event_out_merge_method",
+    "PullRequestEventsOut": ".pull_request_events_out",
     "PullRequestFileOut": ".pull_request_file_out",
+    "PullRequestFileTextOut": ".pull_request_file_text_out",
+    "PullRequestFileTextOutNoTextReason": ".pull_request_file_text_out_no_text_reason",
     "PullRequestFilesOut": ".pull_request_files_out",
     "PullRequestLabelOut": ".pull_request_label_out",
+    "PullRequestLeftOutRepositoryOut": ".pull_request_left_out_repository_out",
+    "PullRequestMentionedInOut": ".pull_request_mentioned_in_out",
+    "PullRequestMentionedInOutKind": ".pull_request_mentioned_in_out_kind",
+    "PullRequestMentionedInOutState": ".pull_request_mentioned_in_out_state",
+    "PullRequestMissingOut": ".pull_request_missing_out",
+    "PullRequestMissingOutCode": ".pull_request_missing_out_code",
+    "PullRequestReactionOut": ".pull_request_reaction_out",
     "PullRequestReadinessOut": ".pull_request_readiness_out",
     "PullRequestRepositoriesOut": ".pull_request_repositories_out",
     "PullRequestRepositoryOut": ".pull_request_repository_out",
@@ -830,7 +880,17 @@ _dynamic_imports: typing.Dict[str, str] = {
     "PullRequestReviewOut": ".pull_request_review_out",
     "PullRequestReviewThreadOut": ".pull_request_review_thread_out",
     "PullRequestReviewThreadsOut": ".pull_request_review_threads_out",
+    "PullRequestRowOut": ".pull_request_row_out",
+    "PullRequestRowOutChecksState": ".pull_request_row_out_checks_state",
+    "PullRequestRowOutMergeState": ".pull_request_row_out_merge_state",
+    "PullRequestRowOutReviewDecision": ".pull_request_row_out_review_decision",
+    "PullRequestRowOutState": ".pull_request_row_out_state",
+    "PullRequestSearchOut": ".pull_request_search_out",
+    "PullRequestSearchedRepositoryOut": ".pull_request_searched_repository_out",
+    "PullRequestStackOut": ".pull_request_stack_out",
     "PullRequestSubmittedReviewOut": ".pull_request_submitted_review_out",
+    "PullRequestSuggestionOut": ".pull_request_suggestion_out",
+    "PullRequestSuggestionsOut": ".pull_request_suggestions_out",
     "PullRequestThreadStateOut": ".pull_request_thread_state_out",
     "ReadCapabilitiesOut": ".read_capabilities_out",
     "RecentAssetOut": ".recent_asset_out",
@@ -857,6 +917,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SemanticModelSourceSnapshotOut": ".semantic_model_source_snapshot_out",
     "SemanticModelTokenResponseOut": ".semantic_model_token_response_out",
     "SessionOut": ".session_out",
+    "SessionPickedEnvironmentOut": ".session_picked_environment_out",
+    "SessionViewingProjectOut": ".session_viewing_project_out",
     "ShareAssetResponseOut": ".share_asset_response_out",
     "SharePermissionType": ".share_permission_type",
     "ShareRecipient": ".share_recipient",
@@ -870,6 +932,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SshAccessTokenOut": ".ssh_access_token_out",
     "SshKeyListResponseOut": ".ssh_key_list_response_out",
     "SshKeyOut": ".ssh_key_out",
+    "StackedPullRequestOut": ".stacked_pull_request_out",
+    "StackedPullRequestOutChecksState": ".stacked_pull_request_out_checks_state",
     "StandingGrantIn": ".standing_grant_in",
     "StoppedGridRunOut": ".stopped_grid_run_out",
     "StructuredDataExtractorResponse": ".structured_data_extractor_response",
@@ -1175,6 +1239,9 @@ __all__ = [
     "GridCountsOut",
     "GridCriterionIn",
     "GridCriterionOut",
+    "GridFoundForOut",
+    "GridFromGridIn",
+    "GridFromGridOut",
     "GridMonitorLookOut",
     "GridMonitorOut",
     "GridMonitorOutDepth",
@@ -1201,6 +1268,7 @@ __all__ = [
     "GridRowSortIn",
     "GridRowsChangedOut",
     "GridRowsOut",
+    "GridRunFromGridOut",
     "GridRunMonitorOut",
     "GridRunOut",
     "GridRunOutDepth",
@@ -1305,6 +1373,7 @@ __all__ = [
     "PublishIssueOut",
     "PublishIssueOutSeverity",
     "PublishedDashboardOut",
+    "PullRequestAssigneeOut",
     "PullRequestCheckOut",
     "PullRequestChecksOut",
     "PullRequestCommentIn",
@@ -1317,9 +1386,22 @@ __all__ = [
     "PullRequestDetailsOutMergeable",
     "PullRequestDetailsOutReviewDecision",
     "PullRequestDetailsOutState",
+    "PullRequestEventOut",
+    "PullRequestEventOutKind",
+    "PullRequestEventOutMergeMethod",
+    "PullRequestEventsOut",
     "PullRequestFileOut",
+    "PullRequestFileTextOut",
+    "PullRequestFileTextOutNoTextReason",
     "PullRequestFilesOut",
     "PullRequestLabelOut",
+    "PullRequestLeftOutRepositoryOut",
+    "PullRequestMentionedInOut",
+    "PullRequestMentionedInOutKind",
+    "PullRequestMentionedInOutState",
+    "PullRequestMissingOut",
+    "PullRequestMissingOutCode",
+    "PullRequestReactionOut",
     "PullRequestReadinessOut",
     "PullRequestRepositoriesOut",
     "PullRequestRepositoryOut",
@@ -1327,7 +1409,17 @@ __all__ = [
     "PullRequestReviewOut",
     "PullRequestReviewThreadOut",
     "PullRequestReviewThreadsOut",
+    "PullRequestRowOut",
+    "PullRequestRowOutChecksState",
+    "PullRequestRowOutMergeState",
+    "PullRequestRowOutReviewDecision",
+    "PullRequestRowOutState",
+    "PullRequestSearchOut",
+    "PullRequestSearchedRepositoryOut",
+    "PullRequestStackOut",
     "PullRequestSubmittedReviewOut",
+    "PullRequestSuggestionOut",
+    "PullRequestSuggestionsOut",
     "PullRequestThreadStateOut",
     "ReadCapabilitiesOut",
     "RecentAssetOut",
@@ -1354,6 +1446,8 @@ __all__ = [
     "SemanticModelSourceSnapshotOut",
     "SemanticModelTokenResponseOut",
     "SessionOut",
+    "SessionPickedEnvironmentOut",
+    "SessionViewingProjectOut",
     "ShareAssetResponseOut",
     "SharePermissionType",
     "ShareRecipient",
@@ -1367,6 +1461,8 @@ __all__ = [
     "SshAccessTokenOut",
     "SshKeyListResponseOut",
     "SshKeyOut",
+    "StackedPullRequestOut",
+    "StackedPullRequestOutChecksState",
     "StandingGrantIn",
     "StoppedGridRunOut",
     "StructuredDataExtractorResponse",

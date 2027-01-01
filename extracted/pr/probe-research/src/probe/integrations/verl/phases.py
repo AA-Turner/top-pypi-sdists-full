@@ -1,4 +1,4 @@
-"""verl's own step timers as phase spans: every block `marked_timer` / `simple_timer` times (the source of its
+"""verl's own step timers as phase events: every block `marked_timer` / `simple_timer` times (the source of its
 `timing_s/*` metrics, `utils/profiler/performance.py:140-174`) keeps its real start and end, and goes out with the step
 its metrics row is logged at. Line refs are `verl-project/verl@b17218ba58a6`. Why: DESIGN.md "Phases"."""
 

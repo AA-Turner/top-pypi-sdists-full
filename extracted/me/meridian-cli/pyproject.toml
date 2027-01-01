@@ -1,0 +1,175 @@
+[project]
+name = "meridian-cli"
+dynamic = ["version"]
+description = "Orchestrate CLI + MCP server for multi-model agent workflows"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Libraries",
+  "Topic :: Utilities",
+]
+dependencies = [
+  "ag-ui-protocol>=0.1",
+  "aiohttp>=3.11",
+  "anyio>=4.0",
+  "coolname>=4.0.0",
+  "cyclopts>=3.0",
+  "fastapi>=0.115",
+  "markdown-it-py>=4.0",
+  "mars-agents==0.57.3",
+  "mcp>=1.0,<2",
+  "meridian-sync==0.46.9; sys_platform != 'win32'",
+  "pathspec>=1.1.0",
+  "prompt-toolkit>=3.0,<4",
+  "psutil>=7.2.2",
+  "pydantic>=2.12",
+  "python-frontmatter>=1.1",
+  "sqlalchemy>=2.0,<3",
+  "structlog>=25.0",
+  "tomlkit>=0.14.0,<0.15",
+  "uvicorn[standard]>=0.34",
+  "watchfiles>=1.1.1",
+  "websockets>=14.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/haowjy/meridian-cli"
+Repository = "https://github.com/haowjy/meridian-cli"
+Issues = "https://github.com/haowjy/meridian-cli/issues"
+
+[project.scripts]
+meridian = "meridian.cli.entrypoint:main"
+
+[project.optional-dependencies]
+app = [
+  "httpx>=0.28",
+]
+dev = [
+  "coverage>=7.13",
+  "pyright>=1.1.400",
+  "pytest>=8.4.0",
+  "pytest-asyncio>=0.24.0",
+  "pytest-timeout>=2.4.0",
+  "ruff>=0.12.0",
+]
+templates = [
+  "jinja2>=3.1",
+]
+
+[build-system]
+# Pinned: hatchling >=1.28 emits Metadata-Version 2.5, rejected by pypa/gh-action-pypi-publish.
+# When the publisher supports 2.5, remove the pin and drop scripts/verify-release-metadata.py.
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/meridian/__init__.py"
+
+[tool.hatch.build]
+artifacts = [
+  "src/meridian/pi_runtime/dist/extensions/*",
+]
+exclude = ["src/meridian/claude_runtime/*/.claude-plugin/types"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/docs",
+  "/README.md",
+  "/LICENSE",
+  "/pyproject.toml",
+]
+exclude = [
+  "/src/meridian/pi_runtime/node_modules",
+  "/src/meridian/pi_runtime/node_modules/**",
+  "/src/meridian/pi_runtime/package-lock.json",
+  "/src/meridian/pi_runtime/bin",
+  "/src/meridian/pi_runtime/bin/**",
+]
+
+# The user docs ship at meridian/docs/; the source of truth stays in docs/. The wheel leaves out
+# the developer pages (the sdist keeps them: it is the source).
+[tool.hatch.build.targets.wheel]
+include = ["/src/meridian", "/docs"]
+sources = { "src" = "", "docs" = "meridian/docs" }
+exclude = [
+  "docs/atlas",
+  "docs/releasing.md",
+  "src/meridian/pi_runtime/node_modules",
+  "src/meridian/pi_runtime/node_modules/**",
+  "src/meridian/pi_runtime/package-lock.json",
+  "src/meridian/pi_runtime/bin",
+  "src/meridian/pi_runtime/bin/**",
+]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+# Strict rules must not be demoted. Genuine exceptions use a per-line
+# `# pyright: ignore[rule]  # reason` suppression.
+enableTypeIgnoreComments = false
+reportMissingModuleSource = false
+reportUnnecessaryTypeIgnoreComment = "error"
+venvPath = "."
+venv = ".venv"
+include = ["src"]
+exclude = [".venv", "build", "dist", "src/meridian/pi_runtime/node_modules"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "TCH"]
+ignore = [
+  # PEP 695 TypeVar syntax rules are intentionally deferred until tooling support lands.
+  "UP046",
+  # PEP 695 TypeVar syntax rules are intentionally deferred until tooling support lands.
+  "UP047",
+  # Deferred while modules are still scaffold-level and heavily protocol-oriented.
+  "TC001",
+  # Deferred while modules are still scaffold-level and heavily protocol-oriented.
+  "TC003",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+  "tests/unit",
+  "tests/contract",
+  "tests/platform",
+  "tests/integration/config",
+  "tests/integration/harness",
+  "tests/integration/telemetry",
+  "tests/integration/state",
+  "tests/integration/notify",
+]
+addopts = "-ra -n 4"
+asyncio_mode = "auto"
+pythonpath = ["src"]
+timeout = 60
+timeout_method = "signal"
+
+[dependency-groups]
+dev = [
+    "meridian-dev-commands",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.15.11",
+]
+
+[tool.uv]
+# Copy packages into each venv instead of hardlinking them from the uv cache. Worktrees share
+# that cache, so a hardlinked file (e.g. .venv/bin/mars) overwritten in one venv changes it in all.
+link-mode = "copy"
+
+[tool.uv.sources]
+meridian-dev-commands = { path = "tools/dev-commands" }
+meridian-sync = { path = "crates/meridian-sync" }

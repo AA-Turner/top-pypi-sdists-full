@@ -1,0 +1,17 @@
+Metadata-Version: 2.5
+Name: basstler-core
+Version: 7.33.3
+Summary: The foundation every basstler distribution builds on: locations, environment variables, exceptions and the package map.
+Project-URL: Source, https://github.com/KAOS-public/basstler
+Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues
+Author-email: Abdelrhman Bassiouny <bido.bassuny@gmail.com>
+License-Expression: Apache-2.0
+Requires-Python: >=3.12
+Requires-Dist: cyclopts>=5.3
+Requires-Dist: jinja2>=3
+Requires-Dist: krrood-core>=26.12
+Requires-Dist: markdown>=3.4.1
+Requires-Dist: nh3>=0.2.3
+Requires-Dist: pydantic>=2.12
+Requires-Dist: rustworkx>=0.15
+Requires-Dist: tqdm>=4.66

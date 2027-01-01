@@ -15,6 +15,11 @@ import pytest
 
 from coord import merge_queue as mq
 from coord.ci_store import CheckRun, JobRun, JobStep
+from coord.github_ops import (
+    GhBranchUpdateConflictError,
+    GhBranchUpdateRaceError,
+    GhTransientError,
+)
 from coord.merge_queue import (
     CONFLICT,
     MERGED,
@@ -779,6 +784,31 @@ class FakeGh:
     # configured for that branch.
     deployment_urls: dict[str, str] = field(default_factory=dict)
     deployment_url_calls: list[tuple[str, str]] = field(default_factory=list)
+    # #4511: branch name -> SHA/patch-id `get_branch_sha`/`get_branch_patch_id`
+    # report for it. Defaults keep every prior test (none of which set
+    # these) inert — both still return `None` for a branch with no entry,
+    # matching the pre-#4511 unconditional-`None` behaviour exactly.
+    branch_shas: dict[str, str] = field(default_factory=dict)
+    branch_patch_ids: dict[str, str] = field(default_factory=dict)
+    # #4511: PR number -> branch name, so `update_pr_branch` (keyed by PR
+    # number, like the real GitHub API) knows which of the two dicts above
+    # to mutate on a simulated successful update.
+    pr_branches: dict[int, str] = field(default_factory=dict)
+    # #4511: PR number -> `update_pr_branch` outcome: "ok" (default — apply
+    # `update_branch_new_shas`/`update_branch_new_patch_ids`), "race"
+    # (raise `GhBranchUpdateRaceError`), "conflict" (raise
+    # `GhBranchUpdateConflictError`), or "error" (raise a plain
+    # `RuntimeError`).
+    update_branch_results: dict[int, str] = field(default_factory=dict)
+    # #4511: PR number -> the branch head SHA/patch-id to report via
+    # `branch_shas`/`branch_patch_ids` AFTER a simulated "ok" update.
+    update_branch_new_shas: dict[int, str] = field(default_factory=dict)
+    update_branch_new_patch_ids: dict[int, str] = field(default_factory=dict)
+    update_branch_calls: list[tuple[str, int, str, str]] = field(default_factory=list)
+    # #4511: repo -> `repo_allows_rebase_merge` result. Defaults to `True`
+    # (every repo allows a rebase-merge, no opinion) for every test that
+    # doesn't configure it.
+    allows_rebase_merge: dict[str, bool | None] = field(default_factory=dict)
 
     def get_pr_deployment_url(self, repo: str, branch: str) -> str | None:
         self.deployment_url_calls.append((repo, branch))
@@ -821,15 +851,42 @@ class FakeGh:
         return "closed" if issue_number in self.closed_issues else "open"
 
     def get_branch_sha(self, repo: str, branch: str) -> str | None:
-        # Tests don't exercise SHA tracking by default; return None so the
-        # backward-compatible "no SHA → skip staleness check" path runs.
-        return None
+        # #4511: configurable via `branch_shas` — `None` (the pre-#4511
+        # unconditional default) for any branch a test hasn't populated it
+        # for, so every existing test's "no SHA → skip staleness check"
+        # path runs exactly as before.
+        return self.branch_shas.get(branch)
 
     def get_branch_patch_id(self, repo: str, base: str, branch: str) -> str | None:
-        # #1475: tests don't exercise patch-id tracking by default; return
-        # None so the fail-closed "no patch-id → stale on SHA mismatch"
-        # path runs, matching get_branch_sha's default above.
-        return None
+        # #1475/#4511: configurable via `branch_patch_ids` — `None` (the
+        # pre-#4511 unconditional default) for any branch a test hasn't
+        # populated it for, so every existing test's fail-closed "no
+        # patch-id → stale on SHA mismatch" path runs exactly as before.
+        return self.branch_patch_ids.get(branch)
+
+    def update_pr_branch(
+        self, repo: str, pr_number: int, *, expected_head_sha: str, merge_method: str = "rebase",
+    ) -> None:
+        self.update_branch_calls.append((repo, pr_number, expected_head_sha, merge_method))
+        outcome = self.update_branch_results.get(pr_number, "ok")
+        if outcome == "race":
+            raise GhBranchUpdateRaceError("head sha didn't match the current head ref.")
+        if outcome == "conflict":
+            raise GhBranchUpdateConflictError("PullRequest::RebaseConflictError")
+        if outcome == "error":
+            raise RuntimeError("gh: some other failure")
+        if outcome == "transient":
+            raise GhTransientError("gh: API rate limit exceeded")
+        branch = self.pr_branches.get(pr_number)
+        if branch is None:
+            return
+        if pr_number in self.update_branch_new_shas:
+            self.branch_shas[branch] = self.update_branch_new_shas[pr_number]
+        if pr_number in self.update_branch_new_patch_ids:
+            self.branch_patch_ids[branch] = self.update_branch_new_patch_ids[pr_number]
+
+    def repo_allows_rebase_merge(self, repo: str) -> bool | None:
+        return self.allows_rebase_merge.get(repo, True)
 
     def get_compare_files(self, repo: str, base: str, head: str) -> list[str] | None:
         # #1738: tests don't exercise the inert-base-move check by default;
@@ -12719,6 +12776,223 @@ class TestCiRevalidationCandidates:
         assert out == []
 
 
+class TestAttemptMechanicalChecksStaleRebase:
+    """#4511: the mechanical (no-worker) remedy both stale-rebase dispatch
+    sites try before `coord.conflict_fix.dispatch_conflict_fix(...,
+    stale_rebase=True)`."""
+
+    @pytest.fixture(autouse=True)
+    def _no_readback_wait(self, monkeypatch) -> None:
+        monkeypatch.setattr(mq, "MECHANICAL_REBASE_READBACK_DELAYS", (0.0, 0.0, 0.0))
+
+    @staticmethod
+    def _entry(pr: int = 99, branch: str = "issue-1-foo") -> QueuedMerge:
+        return _q("w1", branch=branch, pr=pr)
+
+    def test_transient_gh_failure_does_not_count_toward_cap(self, coord_db) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_results={99: "transient"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_ERROR
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 0
+        assert mq.last_mechanical_rebase_attempt_at(entry.assignment_id) is None
+
+    def test_read_back_waits_for_a_delayed_head_move(self, coord_db) -> None:
+        """GitHub applying the update a moment after accepting it must read
+        as UPDATED, not as a spurious "head did not change" error."""
+
+        @dataclass
+        class _LaggingGh(FakeGh):
+            reads_until_moved: int = 2
+
+            def update_pr_branch(self, repo, pr_number, *, expected_head_sha, merge_method="rebase"):
+                self.update_branch_calls.append((repo, pr_number, expected_head_sha, merge_method))
+
+            def get_branch_sha(self, repo, branch):
+                if self.update_branch_calls and branch == "issue-1-foo":
+                    self.reads_until_moved -= 1
+                    if self.reads_until_moved <= 0:
+                        self.branch_shas[branch] = "new-sha"
+                return super().get_branch_sha(repo, branch)
+
+        entry = self._entry()
+        gh = _LaggingGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            branch_patch_ids={"issue-1-foo": "same-patch"},
+            pr_branches={99: "issue-1-foo"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_UPDATED
+        assert result.new_branch_head_sha == "new-sha"
+
+    def test_records_the_updated_head_for_the_test_gate(self, coord_db) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            branch_patch_ids={"issue-1-foo": "same-patch"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_new_shas={99: "new-sha"},
+        )
+        mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert mq.mechanical_update_record_for_head("w1", "new-sha") is not None
+        assert mq.mechanical_update_record_for_head("w1", "old-sha") is None
+        assert mq.mechanical_update_record_for_head("w2", "new-sha") is None
+        assert mq.last_mechanical_rebase_attempt_at("w1") is not None
+
+    def test_content_identical_update_is_updated(self, coord_db) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            branch_patch_ids={"issue-1-foo": "same-patch"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_new_shas={99: "new-sha"},
+            update_branch_new_patch_ids={99: "same-patch"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_UPDATED
+        assert result.old_branch_head_sha == "old-sha"
+        assert result.new_branch_head_sha == "new-sha"
+        assert gh.update_branch_calls == [
+            ("acme/api", 99, "old-sha", "rebase"),
+        ]
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 1
+
+    def test_content_different_update_is_diverged(self, coord_db) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            branch_patch_ids={"issue-1-foo": "old-patch"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_new_shas={99: "new-sha"},
+            update_branch_new_patch_ids={99: "new-patch"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_DIVERGED
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 1
+
+    def test_unconfirmed_patch_id_is_diverged_not_updated(self, coord_db) -> None:
+        # Neither side's patch-id could be confirmed — #4511's "keep
+        # neither verdict" case must not default to UPDATED just because
+        # nothing proved it diverged.
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_new_shas={99: "new-sha"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_DIVERGED
+        assert result.old_patch_id is None
+        assert result.new_patch_id is None
+
+    def test_race_when_expected_head_sha_is_stale(self, coord_db) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_results={99: "race"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_RACE
+        # Nothing was overwritten — the branch's tracked SHA is unchanged.
+        assert gh.branch_shas["issue-1-foo"] == "old-sha"
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 1
+
+    def test_conflict_falls_back_to_worker(self, coord_db) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_results={99: "conflict"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_CONFLICT
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 1
+
+    def test_other_gh_failure_is_error_and_leaves_row_for_next_tick(
+        self, coord_db
+    ) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_results={99: "error"},
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_ERROR
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 1
+
+    def test_unavailable_without_pr_number_does_not_count_toward_cap(
+        self, coord_db
+    ) -> None:
+        entry = _q("w1")  # no pr_number
+        gh = FakeGh()
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_UNAVAILABLE
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 0
+
+    def test_unavailable_when_gh_ops_predates_support(self, coord_db) -> None:
+        @dataclass
+        class _OldGh:
+            def get_branch_sha(self, repo, branch):
+                return "sha"
+
+        entry = self._entry()
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, _OldGh())
+        assert result.outcome == mq.MECHANICAL_REBASE_UNAVAILABLE
+        assert mq.mechanical_rebase_attempts(entry.assignment_id) == 0
+
+    def test_no_actual_head_move_is_error(self, coord_db) -> None:
+        # A clean mutation response is not, by itself, proof that the
+        # branch moved (epic #2096) — if the post-update live read reports
+        # the SAME head, this must not be read as success.
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            # No `update_branch_new_shas` entry — `get_branch_sha` keeps
+            # reporting "old-sha" even after a successful `update_pr_branch`.
+        )
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert result.outcome == mq.MECHANICAL_REBASE_ERROR
+
+    def test_uses_merge_method_when_repo_disallows_rebase_merge(
+        self, coord_db
+    ) -> None:
+        entry = self._entry()
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha"},
+            pr_branches={99: "issue-1-foo"},
+            update_branch_new_shas={99: "new-sha"},
+            allows_rebase_merge={"acme/api": False},
+        )
+        mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        assert gh.update_branch_calls == [
+            ("acme/api", 99, "old-sha", "merge"),
+        ]
+
+    def test_mechanical_rebase_attempts_is_scoped_per_assignment(
+        self, coord_db
+    ) -> None:
+        entry1 = _q("w1", branch="issue-1-foo", pr=99)
+        entry2 = _q("w2", branch="issue-2-bar", pr=100)
+        gh = FakeGh(
+            branch_shas={"issue-1-foo": "old-sha", "issue-2-bar": "old-sha-2"},
+            pr_branches={99: "issue-1-foo", 100: "issue-2-bar"},
+            update_branch_results={99: "race", 100: "race"},
+        )
+        mq.attempt_mechanical_checks_stale_rebase(entry1, gh)
+        assert mq.mechanical_rebase_attempts("w1") == 1
+        assert mq.mechanical_rebase_attempts("w2") == 0
+        mq.attempt_mechanical_checks_stale_rebase(entry2, gh)
+        assert mq.mechanical_rebase_attempts("w1") == 1
+        assert mq.mechanical_rebase_attempts("w2") == 1
+
+
 class TestProcessCiStaleness:
     """#1851: `process()` refuses to merge a green-but-CI-stale entry, in
     both the live path and the `--dry-run` preview — named distinctly
@@ -16220,36 +16494,46 @@ class TestStaleSmokeVerdictReporting:
             test_patch_id="patch-1",
         )
 
-    def test_fresh_baseline_red_skip_still_passes_below_the_streak_limit(self) -> None:
-        """Guard against over-blocking: a repo with no chronic streak must
-        still merge on a fresh, unmoved baseline-red skip."""
+    def test_fresh_baseline_red_skip_is_inconclusive_below_the_streak_limit(self) -> None:
+        """#4532: below the streak limit, a fresh baseline-red skip is no
+        longer an unconditional pass (the #3378/#3386 behaviour this
+        replaces) — it is INCONCLUSIVE. A baseline-red classification
+        proves this Test machine's own merge-base is red, nothing about
+        the branch; claude-coordinator#4511/#4523 is two genuine
+        branch-owned failures on the same SHA, followed by a baseline-red
+        leg whose `"skipped"` verdict read as an unqualified pass and let
+        Review dispatch on a branch that was still broken."""
         board = self._board(completed=[self._baseline_red_skip()])
         entry = _q("w1", target="main")
 
         verdict = mq.evaluate_smoke_verdict(entry, board)
 
-        assert verdict.ok is True
-        assert verdict.kind == mq.SMOKE_OK
+        assert verdict.ok is False
+        assert verdict.kind == mq.SMOKE_BASELINE_RED_INCONCLUSIVE
+        assert verdict.message is not None
+        assert "INCONCLUSIVE" in verdict.message
 
-    def test_baseline_red_skip_is_not_stale_when_base_moves_alone(self) -> None:
+    def test_baseline_red_skip_stays_inconclusive_when_base_moves_alone(self) -> None:
         """Unlike `passed`, a `baseline_red` skip is not re-checked against
         a moved BASE — that check exists to catch a measurement going
         stale, whereas "the base is red" is exactly what this verdict
-        already asserts. Item 3's streak bound covers a chronically-moving
-        red base instead."""
+        already asserts. #4532: the verdict is INCONCLUSIVE either way
+        (never a pass), so a base move changes nothing about the outcome."""
         board = self._board(completed=[self._baseline_red_skip()])
         entry = _q("w1", target="main")
         entry.target_branch_head_sha = "base-new"
 
         verdict = mq.evaluate_smoke_verdict(entry, board)
 
-        assert verdict.ok is True
-        assert verdict.kind == mq.SMOKE_OK
+        assert verdict.ok is False
+        assert verdict.kind == mq.SMOKE_BASELINE_RED_INCONCLUSIVE
 
-    def test_baseline_red_skip_goes_stale_when_branch_content_changed(self) -> None:
-        """#3386 item 4: the live defect on #3376 — a skip cited from a
-        since-superseded assignment (a fix round pushed new commits) no
-        longer describes what is actually on the branch."""
+    def test_baseline_red_skip_stays_inconclusive_when_branch_content_changed(self) -> None:
+        """#4532: a baseline-red skip never reaches the #1479 branch-content
+        staleness check at all (the `SMOKE_BASELINE_RED_INCONCLUSIVE` return
+        fires first, unconditionally) — content changing doesn't make an
+        already-inconclusive verdict WORSE; `dispatch_pending_smoke` treats
+        both `SMOKE_STALE` and this kind as equally re-dispatchable."""
         board = self._board(completed=[self._baseline_red_skip()])
         entry = _q("w1", target="main")
         entry.branch_head_sha = "branch-new"    # new commit pushed
@@ -16258,8 +16542,72 @@ class TestStaleSmokeVerdictReporting:
         verdict = mq.evaluate_smoke_verdict(entry, board)
 
         assert verdict.ok is False
-        assert verdict.kind == mq.SMOKE_STALE
-        assert verdict.anchor == "branch"
+        assert verdict.kind == mq.SMOKE_BASELINE_RED_INCONCLUSIVE
+
+    def test_incident_4511_sequence_never_reads_as_passed_or_dispatches_review(
+        self,
+    ) -> None:
+        """#4532 regression, replaying the claude-coordinator#4511/#4523
+        incident on one work row's `test_state`/`test_confirmation`: two
+        genuine branch-owned Test failures (`GateSnapshot doesn't
+        implement [...]`), then a baseline-red (#2170) leg on the SAME SHA
+        (nothing pushed in between — `record_test_verdict` only ever writes
+        the row's CURRENT columns, so the row's final state after the third
+        leg is exactly what both gates read). Before #4532 the merge gate
+        read the fresh "skipped"/"baseline_red" row as `ok=True` — an
+        unqualified pass that masked the two real failures underneath it —
+        and the review-dispatch order gate read the same row's bare
+        `test_state="skipped"` as satisfied, dispatching Review on a branch
+        that was still broken.
+        """
+        from coord.review import bulk_review_eligibility_blockers
+        from coord.state import record_test_verdict
+
+        work = self._tested_work()
+        work.test_state = None  # no verdict yet
+
+        # Leg 1 and leg 2: genuine branch-owned failures.
+        for _ in range(2):
+            record_test_verdict(
+                assignment_id=work.assignment_id,
+                test_state="failed",
+                test_reason=(
+                    "GateSnapshot doesn't implement "
+                    "['repo_allows_rebase_merge', 'update_pr_branch'] — "
+                    "baseline re-run: every failing test PASSES on the "
+                    "merge-base, the branch owns this failure"
+                ),
+            )
+            work.test_state = "failed"
+
+        # Leg 3: the SAME SHA, now baseline-red.
+        record_test_verdict(
+            assignment_id=work.assignment_id,
+            test_state="skipped",
+            test_reason=(
+                "baseline-red (#2170): all 31 failing test(s) fail "
+                "identically on the merge-base"
+            ),
+            test_confirmation="baseline_red",
+        )
+        work.test_state = "skipped"
+        work.test_confirmation = "baseline_red"
+
+        board = self._board(completed=[work])
+        entry = _q(work.assignment_id, target="main")
+
+        verdict = mq.evaluate_smoke_verdict(entry, board)
+        assert verdict.ok is False
+        assert verdict.kind == mq.SMOKE_BASELINE_RED_INCONCLUSIVE
+
+        work.review_state = None
+        reasons = bulk_review_eligibility_blockers(work, board, gate_test=True)
+        assert reasons, (
+            "Review must stay held — the only verdict on this SHA is a "
+            "baseline-red classification, not genuine evidence the branch "
+            "is fine"
+        )
+        assert any("baseline-red" in r for r in reasons)
 
     def test_baseline_red_skip_blocked_after_consecutive_streak_limit(self) -> None:
         """#3386 item 3, the headline: a repo that has racked up
@@ -16992,6 +17340,91 @@ class TestStaleSmokeVerdictReporting:
         entry = _q("w1", target="main")
         entry.target_branch_head_sha = "base-new"
         entry.branch_head_sha = "branch-new"
+        gh = self._Gh(
+            compare_files=["coord/state.py"],
+            branch_compare_files=["coord/state.py", "coord/drive.py"],
+        )
+
+        verdict = mq.evaluate_smoke_verdict(entry, board, gh)
+
+        assert verdict.ok is False
+        assert verdict.kind == mq.SMOKE_STALE
+        assert verdict.anchor == "base"
+
+    # ── #4511: coord's own mechanical branch update ────────────────────────
+    #
+    # The overlapping-files shape above, but with the branch head moved by
+    # `attempt_mechanical_checks_stale_rebase` rather than by anyone else.
+
+    def _mechanically_updated(self, *, new_patch_id: str):
+        board = self._board(completed=[
+            self._tested_work(),
+            Assignment(
+                machine_name="m2", repo_name="api", issue_number=1, issue_title="t",
+                assignment_id="rev-w1", type="review", status="done",
+                review_of_assignment_id="w1", review_verdict="approve",
+                review_head_sha="branch-sha", review_patch_id="patch-1",
+                dispatched_at=100.0,
+            ),
+        ])
+        entry = _q("w1", target="main", pr=99)
+        gh = self._Gh(
+            compare_files=["coord/state.py"],
+            branch_compare_files=["coord/state.py", "coord/drive.py"],
+        )
+        patch_ids = {"current": "patch-1"}
+        gh.get_branch_patch_id = lambda repo, base, branch: patch_ids["current"]
+
+        def _update(repo, pr_number, *, expected_head_sha, merge_method="rebase"):
+            gh.branch_sha = "branch-new"
+            patch_ids["current"] = new_patch_id
+
+        gh.update_pr_branch = _update
+        result = mq.attempt_mechanical_checks_stale_rebase(entry, gh)
+        # Every later reader re-anchors live; mirror that.
+        live = _q("w1", target="main", pr=99)
+        mq.live_anchor_entry(live, gh)
+        return board, live, gh, result
+
+    def test_mechanical_update_with_identical_patch_id_keeps_test_ok(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(mq, "MECHANICAL_REBASE_READBACK_DELAYS", (0.0,))
+        board, entry, gh, result = self._mechanically_updated(new_patch_id="patch-1")
+        assert result.outcome == mq.MECHANICAL_REBASE_UPDATED
+
+        verdict = mq.evaluate_smoke_verdict(entry, board, gh)
+
+        assert verdict.ok is True
+        assert verdict.kind == mq.SMOKE_OK
+        # No `spared_reason`: CI staleness must stay a live gate, so green
+        # CI on the new head is still required before the merge.
+        assert verdict.spared_reason is None
+        assert mq.has_approved_review(entry, board, gh) is True
+
+    def test_mechanical_update_with_changed_patch_id_stays_stale(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(mq, "MECHANICAL_REBASE_READBACK_DELAYS", (0.0,))
+        board, entry, gh, result = self._mechanically_updated(new_patch_id="patch-2")
+        assert result.outcome == mq.MECHANICAL_REBASE_DIVERGED
+
+        verdict = mq.evaluate_smoke_verdict(entry, board, gh)
+
+        assert verdict.ok is False
+        assert verdict.kind == mq.SMOKE_STALE
+        assert mq.has_approved_review(entry, board, gh) is False
+
+    def test_head_moved_by_someone_else_with_identical_patch_id_stays_stale(
+        self,
+    ) -> None:
+        """Without coord's own update on record for this head, an identical
+        patch-id over an overlapping base move still stales (#1479)."""
+        board = self._board(completed=[self._tested_work()])
+        entry = _q("w1", target="main", pr=99)
+        entry.target_branch_head_sha = "base-new"
+        entry.branch_head_sha = "branch-new"
+        entry.branch_patch_id = "patch-1"
         gh = self._Gh(
             compare_files=["coord/state.py"],
             branch_compare_files=["coord/state.py", "coord/drive.py"],

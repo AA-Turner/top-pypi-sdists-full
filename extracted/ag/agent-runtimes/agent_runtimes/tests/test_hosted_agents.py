@@ -170,6 +170,12 @@ class Hosted(FakePlatform):
             {"type": "TEXT_MESSAGE_CONTENT", "messageId": "m", "delta": f"To {said}"},
             {"type": "RUN_FINISHED", "threadId": SESSION, "runId": "r"},
         ]
+        if not self.acting:
+            # As a runtime says it of a person who has not let the agent act in their name.
+            value = {"deployment_uid": deployment["uid"], "servers": ["odoo:0.0.1"]}
+            events.insert(
+                1, {"type": "CUSTOM", "name": "acting.grant_required", "value": value}
+            )
         return httpx.Response(
             200, text="".join(f"data: {json.dumps(e)}\n\n" for e in events)
         )
@@ -369,6 +375,15 @@ def test_a_file_is_deployed_for_a_team_private_at_its_addresses(
     again = _cli("specs", "deploy", uid, "--run-as", "team:finance")
     assert again.exit_code == 0, again.output
     assert "Already at version 1." in again.output
+    assert "Changed:" not in again.output
+    # A setting alone: the version is already there, and what was set is said.
+    limited = _cli("specs", "deploy", uid, "--spend-limit", "5")
+    assert limited.exit_code == 0, limited.output
+    assert "Already at version 1." in limited.output
+    assert "Changed: spend limit." in limited.output
+    as_json = _cli("specs", "deploy", uid, "--spend-limit", "5", "--json")
+    assert json.loads(as_json.stdout)["done"] == "unchanged"
+    assert json.loads(as_json.stdout)["changed"] == ["spend_limit"]
     assert "runs as @finance (team of @acme)" in again.output
     assert "Shared with: private" in again.output
     other = _cli("specs", "deploy", uid, "--run-as", "team:sales")
@@ -776,9 +791,13 @@ def test_its_owner_is_told_what_it_goes_without_too(
     platform: Hosted, tmp_path: Path
 ) -> None:
     _deployed(tmp_path)
+    platform.asked.clear()
     asked = _cli("ask", "books", "which bills?")
     assert asked.exit_code == 0, asked.output
     assert "goes without odoo:0.0.1" in asked.output
+    # One read, where the agent is, then the question: what the turn goes without is the
+    # turn's own word.
+    assert [request.method for request in platform.asked] == ["GET", "POST"]
 
 
 def test_who_may_not_talk_to_it_is_told_why_and_it_is_not_asked(
@@ -803,30 +822,40 @@ def test_its_owner_is_told_its_addresses_are_off(
     assert refused.exit_code == 1 and "--addresses" in refused.output
 
 
-def test_connect_holds_a_conversation_at_an_address(
-    platform: Hosted, tmp_path: Path
+@pytest.fixture()
+def chatted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """What the chat is opened with, which is not run (`test_chat_always_on`)."""
+    opened: list[dict[str, Any]] = []
+
+    def chat(place: Any, **said: Any) -> int:
+        opened.append({"base": place.base, "agent": place.agent_uid, **said})
+        return 0
+
+    monkeypatch.setattr("agent_runtimes.chat.always_on.chat", chat)
+    return opened
+
+
+def test_connect_opens_the_chat_with_the_agent_at_an_address(
+    platform: Hosted, tmp_path: Path, chatted: list[dict[str, Any]]
 ) -> None:
     _deployed(tmp_path)
     platform.visitor = True
-    # Let it act in their name: yes; then two turns of one session.
-    result = _cli(
-        "connect",
-        "https://books.agent.datalayer.ai",
-        input="y\nwhich bills?\nand then?\nquit\n",
-    )
+    # Let it act in their name: yes.
+    result = _cli("connect", "https://books.agent.datalayer.ai", input="y\n")
     assert result.exit_code == 0, result.output
-    assert "To which bills?" in result.output and "To and then?" in result.output
     assert len(platform.acting) == 1
-    paths = [r.url.path for r in platform.asked if r.url.host.endswith("datalayer.ai")]
-    assert paths[0].endswith("/sessions")
-    assert paths[1].endswith(f"/sessions/{SESSION}/messages")
+    [opened] = chatted
+    assert opened["base"] == "https://books.agent.datalayer.ai"
+    # Its name is asked by the chat, as the person is at a terminal.
+    assert opened["name"] is None and opened["agent"]
 
 
 def test_connect_lets_nothing_act_without_a_yes(
-    platform: Hosted, tmp_path: Path
+    platform: Hosted, tmp_path: Path, chatted: list[dict[str, Any]]
 ) -> None:
     _deployed(tmp_path)
     platform.visitor = True
-    result = _cli("connect", "https://books.agent.datalayer.ai", input="\nquit\n")
+    result = _cli("connect", "https://books.agent.datalayer.ai", input="\n")
     assert result.exit_code == 0, result.output
     assert platform.acting == [] and "goes without odoo:0.0.1" in result.output
+    assert len(chatted) == 1

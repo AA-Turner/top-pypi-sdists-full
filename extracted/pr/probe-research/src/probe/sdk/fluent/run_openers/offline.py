@@ -21,6 +21,7 @@ def _init_offline(
     capture: dict | None = None,
     deferred_client: Any = None,
     waits_for: str | None = None,
+    cause: BaseException | None = None,
 ) -> "Run":
     """``PROBE_MODE=offline`` (or the init fallback): bind a run recorded with
     no network (unbound under ``reinit="create_new"``, as online). See
@@ -33,7 +34,7 @@ def _init_offline(
 
     ``deferred_client``: the online client whose create Probe did not answer (outbox T9.8). The run is then
     DEFERRED, not offline: it queues in that client's outbox, which delivers it once Probe answers. ``waits_for``:
-    why it waits when Probe answered (its home's create is queued there, #6849 R3-2)."""
+    why it waits when Probe answered (its home's create is queued there, #6849 R3-2); ``cause``: what failed otherwise."""
     from ...settings.settings import env_run_id
     from ...delivery.offline.offline import LOCAL_PREFIX
 
@@ -64,7 +65,7 @@ def _init_offline(
     if deferred_client is not None:
         from ...delivery.offline.deferred import open_deferred_run
 
-        run = open_deferred_run(kw, client=deferred_client, sent=sent, waits_for=waits_for)
+        run = open_deferred_run(kw, client=deferred_client, sent=sent, waits_for=waits_for, cause=cause)
     else:
         run = open_offline_run(kw, sent=sent, fallback=fallback, settings=settings)
     if pinned is not None:
@@ -85,18 +86,22 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     """Join the offline run an offline `execute()` handed this process (``PROBE_RUN_ID=local:<key>``),
     as an online child joins its launcher's run: `project=FROM_ENV` accepted, other identity
     arguments refused (no server to check them against), the rest named. A deferred run (T9.8) is checked against
-    what its launcher typed, as online (D30): a matching home is accepted and the script's name is queued."""
+    what its launcher typed, as online (D30): a matching home is accepted and the script's name is queued.
+    Its description and intent are queued for a run whose launcher typed none (`script_text`)."""
     from ...client import FROM_ENV
     from ...delivery.offline.deferred import read_deferred_manifest
     from ...delivery.offline.offline import attach_offline_run
     from ..attach import _CHOOSING_KWARGS, _IDENTITY_KWARGS, _LABEL_KWARGS, _nonzero_global_rank, _should_join_launchers_run
+    from ..script_text import TEXT_KWARGS, queue_script_text, read_script_text
 
+    name, authored_by, text = kw.get("name"), kw.get("authored_by"), read_script_text(kw)
     if kw.get("project") is FROM_ENV:
         kw = {k: v for k, v in kw.items() if k != "project"}
     launcher = read_deferred_manifest(named)
     rename = None
     if launcher is not None:
         kw, rename = _check_against_launcher(named, kw, launcher, _CHOOSING_KWARGS)
+    kw = {k: v for k, v in kw.items() if k not in TEXT_KWARGS and not (k == "authored_by" and text)}
     # A script's `slug=` only labels the run: ignored with the warning below, never refused (D34).
     conflicting = sorted(k for k in _IDENTITY_KWARGS if kw.get(k) is not None and k not in _LABEL_KWARGS)
     if conflicting and _should_join_launchers_run(conflicting, named, stacklevel=5):
@@ -132,6 +137,8 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     _install_sigterm_flush()
     if rename is not None and _nonzero_global_rank() is None:
         _queue_script_name(run, named, launcher, *rename)
+    if text and _nonzero_global_rank() is None:
+        queue_script_text(run, named, text, name=name, authored_by=authored_by)
     if config is not None and _nonzero_global_rank() is None:
         run.update_config(config)
     _start_offline_lineage(run, capture, ignore)
@@ -218,7 +225,7 @@ def _queue_script_name(run: "Run", named: str, launcher: dict, name: str, author
 
     run._client.write("PATCH", path_for(WriteOp.RUN_PATCH, named), {
         **make_script_name_patch(name, launcher.get("name"), authored_by), "script_name": True,
-    })
+    }, blocking=False)
     run._data = {**run._data, "name": name}
 
 

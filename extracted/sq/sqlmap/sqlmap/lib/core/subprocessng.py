@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -67,16 +67,13 @@ def blockingWriteToFD(fd, data):
 
         break
 
-# the following code is taken from http://code.activestate.com/recipes/440554-module-to-allow-asynchronous-subprocess-use-on-win/
+# the following code is taken from https://web.archive.org/web/20250815114221/https://code.activestate.com/recipes/440554-module-to-allow-asynchronous-subprocess-use-on-win/
 class Popen(subprocess.Popen):
     def recv(self, maxsize=None):
         return self._recv('stdout', maxsize)
 
     def recv_err(self, maxsize=None):
         return self._recv('stderr', maxsize)
-
-    def send_recv(self, input=b'', maxsize=None):
-        return self.send(input), self.recv(maxsize), self.recv_err(maxsize)
 
     def get_conn_maxsize(self, which, maxsize):
         if maxsize is None:

@@ -1,0 +1,450 @@
+"""`spawn --fork` and `--continue`: launch from an existing spawn."""
+
+from contextlib import nullcontext
+from dataclasses import replace
+from pathlib import Path
+
+from meridian.lib.context.runtime import RuntimeContext
+from meridian.lib.core.refs import RefNotFound, parse_ref
+from meridian.lib.core.sink import OutputSink
+from meridian.lib.launch.continue_launch import (
+    begin_continue,
+    resolve_continue_target,
+)
+from meridian.lib.launch.continue_replay import (
+    build_continue_replay_contract,
+    continue_replay_source_from_reference,
+    reject_continue_policy_overrides,
+)
+from meridian.lib.launch.inherit import ResolvedForkLaunch, resolve_fork_launch
+from meridian.lib.launch.request import (
+    InheritedOverrides,
+    SessionRequest,
+    cross_harness_continue_error,
+)
+from meridian.lib.ops.reference import ResolvedSessionReference, resolve_session_reference
+from meridian.lib.ops.relocate_gate import (
+    RelocateStop,
+    copy_checkout_note,
+    refuse_if_session_directory_gone,
+)
+from meridian.lib.ops.runtime import (
+    runtime_context,
+)
+from meridian.lib.state.native_identity import NativeSessionUnavailable
+from meridian.lib.state.spawn.model import SpawnRecord
+
+from .create import (
+    execute_prepared_spawn_create,
+    merge_warnings,
+    run_spawn_create_preparation,
+    run_spawn_creation_boundary,
+)
+from .models import (
+    SpawnActionOutput,
+    SpawnContinueInput,
+    SpawnCreateInput,
+    SpawnForkInput,
+)
+from .pre_init import (
+    pre_init_failed_output,
+)
+from .query import (
+    read_spawn_row,
+)
+from .roots import resolve_spawn_read_authority
+
+
+def _source_spawn_for_follow_up(
+    payload_spawn_id: str,
+    project_root: Path,
+    *,
+    runtime_root: Path | None = None,
+    harness_hint: str | None = None,
+) -> tuple[str, SpawnRecord, ResolvedSessionReference]:
+    try:
+        # Resolve tracked chats in their native harness first. A requested
+        # harness is not evidence that the chat belongs to that harness.
+        resolved_reference = resolve_session_reference(
+            project_root,
+            payload_spawn_id,
+            runtime_root=runtime_root,
+            launching="continue",
+        )
+    except ValueError:
+        if harness_hint is None:
+            raise
+        # An untracked native session ID may need the hint to disambiguate it.
+        resolved_reference = resolve_session_reference(
+            project_root,
+            payload_spawn_id,
+            runtime_root=runtime_root,
+            harness_hint=harness_hint,
+            launching="continue",
+        )
+    if (
+        harness_hint is not None
+        and resolved_reference.harness is not None
+        and resolved_reference.harness != harness_hint
+    ):
+        raise ValueError(
+            cross_harness_continue_error(
+                resolved_reference.source_chat_id,
+                resolved_reference.harness,
+                harness_hint,
+            )
+        )
+    # The reference owns which spawn the session came from: a spawn ID names itself,
+    # a chat its owner, a native session its recorded provenance.
+    resolved_spawn_id = resolved_reference.source_spawn_id
+    row = (
+        read_spawn_row(project_root, resolved_spawn_id, runtime_root=runtime_root)
+        if resolved_spawn_id is not None
+        else None
+    )
+    if resolved_spawn_id is None or row is None:
+        raise ValueError(
+            f"Spawn '{payload_spawn_id}' not found; continuation requires retained spawn metadata"
+        )
+    return resolved_spawn_id, row, resolved_reference
+
+
+def _reject_continue_policy_overrides(payload: SpawnContinueInput) -> None:
+
+    reject_continue_policy_overrides(
+        {
+            "--skills": bool(payload.skills),
+            "--approval": payload.approval is not None,
+            "--sandbox": payload.sandbox is not None,
+            "--network": payload.network.mode is not None,
+            "--network-allow": bool(payload.network.allow),
+            "--network-deny": bool(payload.network.deny),
+            "--effort": payload.effort is not None,
+            "--autocompact": payload.autocompact is not None,
+            "--autocompact-pct": payload.autocompact_pct is not None,
+            "--": bool(payload.passthrough_args),
+            "--env": bool(payload.env),
+            "--task-dir": payload.task_dir is not None and bool(payload.task_dir.strip()),
+        }
+    )
+
+
+def _build_continue_create_input(
+    *,
+    payload: SpawnContinueInput,
+    source_spawn: SpawnRecord,
+    source_spawn_id: str,
+    resolved_reference: ResolvedSessionReference,
+    runtime_root: Path,
+) -> SpawnCreateInput:
+    continue_contract = build_continue_replay_contract(
+        source=continue_replay_source_from_reference(
+            source_spawn_id,
+            resolved_reference,
+            harness_session_id=resolved_reference.authoritative_harness_session_id,
+        ),
+        explicit_harness=(payload.harness or "").strip() or None,
+        requested_agent=payload.agent,
+        agent_opt_out=payload.agent_opt_out,
+        requested_model_override=payload.model,
+        runtime_root=runtime_root,
+    )
+    launch_options = payload.launch_option_updates()
+    launch_options.update(
+        {
+            "harness": continue_contract.harness,
+            "passthrough_args": continue_contract.passthrough_args,
+        }
+    )
+
+    resolved_goal = payload.goal if payload.goal is not None else source_spawn.goal
+
+    return SpawnCreateInput(
+        prompt=payload.prompt,
+        model=continue_contract.model,
+        files=payload.files,
+        template_vars=payload.template_vars,
+        agent=continue_contract.agent,
+        agent_opt_out=continue_contract.agent_opt_out,
+        goal=resolved_goal,
+        desc=payload.desc,
+        work=payload.work.strip() or continue_contract.work_id or "",
+        task_dir=continue_contract.task_dir,
+        caller_cwd=payload.caller_cwd,
+        launch_policy_snapshot=continue_contract.launch_policy_snapshot,
+        session=continue_contract.session,
+        **launch_options,
+    )
+
+
+def _with_command(result: SpawnActionOutput, command: str) -> SpawnActionOutput:
+    return result.model_copy(update={"command": command})
+
+
+def _build_fork_create_input(
+    *,
+    payload: SpawnForkInput,
+    fork: ResolvedForkLaunch | None,
+    requested_model: str,
+    requested_agent: str | None,
+    requested_task_dir: str | None,
+    requested_goal: str | None,
+) -> SpawnCreateInput:
+    launch_options = payload.launch_option_updates()
+    if fork is not None:
+        launch_options["harness"] = fork.harness
+    return SpawnCreateInput(
+        prompt=payload.prompt,
+        model=requested_model,
+        files=payload.files,
+        template_vars=payload.template_vars,
+        agent=requested_agent,
+        agent_opt_out=payload.agent_opt_out,
+        skills=payload.skills,
+        desc=payload.desc,
+        work=(fork.work_id if fork is not None else payload.work.strip()) or "",
+        task_dir=requested_task_dir or (fork.task_dir if fork is not None else None),
+        caller_cwd=payload.caller_cwd,
+        goal=requested_goal,
+        inherited_overrides=fork.overrides if fork is not None else InheritedOverrides(),
+        session=fork.session if fork is not None else SessionRequest(),
+        **launch_options,
+    )
+
+
+def spawn_fork_sync(
+    payload: SpawnForkInput,
+    ctx: RuntimeContext | None = None,
+    *,
+    sink: OutputSink | None = None,
+) -> SpawnActionOutput:
+    floor_check = run_spawn_creation_boundary(payload, ctx=ctx)
+    if isinstance(floor_check, SpawnActionOutput):
+        return floor_check
+    project_root, runtime_root = resolve_spawn_read_authority(
+        project_root=payload.project_root,
+    )
+    normalized_source_ref = payload.source_ref.strip()
+    if not normalized_source_ref:
+        raise ValueError("Session reference is required.")
+    if runtime_root is None:
+        raise ValueError(f"Session reference '{normalized_source_ref}' not found")
+
+    requested_model = payload.model.strip()
+    requested_agent = payload.agent
+    requested_work = payload.work.strip()
+    requested_task_dir = (payload.task_dir or "").strip() or None
+    requested_harness = (payload.harness or "").strip() or None
+
+    try:
+        fork = resolve_fork_launch(
+            project_root,
+            normalized_source_ref,
+            runtime_root=runtime_root,
+            fork_fresh=payload.fork_fresh,
+            agent=requested_agent,
+            agent_opt_out=payload.agent_opt_out,
+            model=requested_model,
+            skills=payload.skills,
+            explicit_harness=requested_harness,
+            explicit_task_dir=requested_task_dir,
+            explicit_work_id=requested_work or None,
+        )
+    except RelocateStop as exc:
+        return pre_init_failed_output(
+            payload=_build_fork_create_input(
+                payload=payload,
+                fork=None,
+                requested_model=requested_model,
+                requested_agent=requested_agent,
+                requested_task_dir=requested_task_dir,
+                requested_goal=payload.goal,
+            ),
+            exc=exc,
+        )
+
+    source_snapshot = fork.resolved.source_launch_policy_snapshot
+    source_check = run_spawn_creation_boundary(
+        payload,
+        existing_check=floor_check,
+        replayed_passthrough_args=(
+            source_snapshot.extra_args if source_snapshot is not None else ()
+        ),
+    )
+    if isinstance(source_check, SpawnActionOutput):
+        return source_check
+    floor_check = source_check
+
+    requested_goal = payload.goal if payload.goal is not None else fork.resolved.source_goal
+    unresolved_create_input = _build_fork_create_input(
+        payload=payload,
+        fork=fork,
+        requested_model=requested_model,
+        requested_agent=requested_agent,
+        requested_task_dir=requested_task_dir,
+        requested_goal=requested_goal,
+    )
+    create_input = unresolved_create_input.model_copy(
+        update={"project_root": project_root.as_posix()},
+    )
+    preparation = run_spawn_create_preparation(
+        create_input,
+        ctx=ctx,
+        sink=sink,
+        floor_check=floor_check,
+    )
+    if isinstance(preparation, SpawnActionOutput):
+        return preparation
+    artifacts = preparation.artifacts
+    if artifacts is None:
+        raise RuntimeError("Fork preparation did not produce launch artifacts.")
+    if fork.warnings:
+        artifacts = replace(
+            artifacts,
+            request=artifacts.request.model_copy(
+                update={
+                    "warning": merge_warnings(artifacts.request.warning, *fork.warnings),
+                }
+            ),
+        )
+        preparation = replace(preparation, artifacts=artifacts)
+
+    return execute_prepared_spawn_create(
+        preparation,
+        sink=sink,
+    )
+
+
+def spawn_continue_sync(
+    payload: SpawnContinueInput,
+    ctx: RuntimeContext | None = None,
+    *,
+    sink: OutputSink | None = None,
+) -> SpawnActionOutput:
+    if payload.fork:
+        fork_input = SpawnForkInput(
+            source_ref=payload.spawn_id,
+            prompt=payload.prompt,
+            model=payload.model or "",
+            files=payload.files,
+            template_vars=payload.template_vars,
+            agent=payload.agent,
+            agent_opt_out=payload.agent_opt_out,
+            skills=payload.skills,
+            goal=payload.goal,
+            desc=payload.desc,
+            work=payload.work,
+            task_dir=payload.task_dir,
+            caller_cwd=payload.caller_cwd,
+            **payload.launch_option_updates(),
+        )
+        return _with_command(spawn_fork_sync(fork_input, ctx=ctx, sink=sink), "spawn.continue")
+    # Resending the source's original prompt would redo its task, so a continue states
+    # what to do next. Checked first so no launch work happens for a bare continue.
+    if not payload.prompt.strip():
+        raise ValueError(
+            f"spawn --continue {payload.spawn_id.strip()} needs a prompt: pass -p/--prompt "
+            "or --prompt-file (use '-' for stdin) with the follow-up to send"
+        )
+    floor_check = run_spawn_creation_boundary(payload, ctx=ctx)
+    if isinstance(floor_check, SpawnActionOutput):
+        return _with_command(floor_check, "spawn.continue")
+    if payload.model is not None and not payload.model.strip():
+        raise ValueError("--model must not be empty")
+    project_root, runtime_root = resolve_spawn_read_authority(
+        project_root=payload.project_root,
+    )
+    if runtime_root is None:
+        normalized = payload.spawn_id.strip()
+        raise RefNotFound(normalized, "spawn")
+    resolved_spawn_id, source_spawn, resolved_reference = _source_spawn_for_follow_up(
+        payload.spawn_id,
+        project_root,
+        runtime_root=runtime_root,
+        harness_hint=payload.harness,
+    )
+    # A chat's conversation belongs to the spawn that ran it last: settle which spawn this
+    # continue reopens before anything is built, then build everything from that spawn.
+    caller_spawn_id = str(runtime_context(ctx).caller_in(runtime_root) or "") or None
+    target, redirect_notice = resolve_continue_target(
+        runtime_root,
+        source_spawn,
+        named_by_spawn_ref=parse_ref(payload.spawn_id.strip()).kind in {"spawn", "selector"},
+        chat_id=resolved_reference.source_chat_id,
+        parent_id=caller_spawn_id,
+        kind="child",
+    )
+    if target.id != source_spawn.id:
+        resolved_spawn_id, source_spawn, resolved_reference = _source_spawn_for_follow_up(
+            target.id,
+            project_root,
+            runtime_root=runtime_root,
+            harness_hint=payload.harness,
+        )
+    source_snapshot = resolved_reference.source_launch_policy_snapshot
+    source_check = run_spawn_creation_boundary(
+        payload,
+        existing_check=floor_check,
+        replayed_passthrough_args=(
+            source_snapshot.extra_args if source_snapshot is not None else ()
+        ),
+    )
+    if isinstance(source_check, SpawnActionOutput):
+        return _with_command(source_check, "spawn.continue")
+    floor_check = source_check
+    if resolved_reference.missing_harness_session_id:
+        raise NativeSessionUnavailable(resolved_spawn_id, "unbound")
+
+    _reject_continue_policy_overrides(payload)
+    create_input = _build_continue_create_input(
+        payload=payload,
+        source_spawn=source_spawn,
+        source_spawn_id=resolved_spawn_id,
+        resolved_reference=resolved_reference,
+        runtime_root=runtime_root,
+    )
+    try:
+        refuse_if_session_directory_gone(
+            project_root,
+            resolved_reference.source_chat_id,
+            create_input.harness,
+            resolved_spawn_id,
+            create_input.task_dir,
+            runtime_root=runtime_root,
+        )
+    except RelocateStop as exc:
+        return _with_command(
+            pre_init_failed_output(payload=create_input, exc=exc), "spawn.continue"
+        )
+    redirect_notice = merge_warnings(
+        redirect_notice,
+        copy_checkout_note(
+            runtime_root=runtime_root,
+            chat_id=resolved_reference.source_chat_id,
+            project_root=project_root,
+        ),
+    )
+    preparation = run_spawn_create_preparation(
+        create_input,
+        ctx=ctx,
+        sink=sink,
+        floor_check=floor_check,
+    )
+    if isinstance(preparation, SpawnActionOutput):
+        return _with_command(preparation, "spawn.continue")
+    hold = begin_continue(
+        project_root=project_root,
+        runtime_root=runtime_root,
+        target=source_spawn,
+        chat_id=resolved_reference.source_chat_id,
+        parent_id=caller_spawn_id,
+        caller_spawn_id=caller_spawn_id,
+        dry_run=payload.dry_run,
+    )
+    with hold.slot if hold is not None else nullcontext():
+        result = execute_prepared_spawn_create(preparation, sink=sink, hold=hold)
+    if redirect_notice:
+        result = result.model_copy(
+            update={"warning": merge_warnings(result.warning, redirect_notice)}
+        )
+    return _with_command(result, "spawn.continue")

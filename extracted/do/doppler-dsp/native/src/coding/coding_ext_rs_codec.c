@@ -102,6 +102,8 @@ ReedSolomonObj_init (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
                                              first_root, root_stride);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "ReedSolomon: not a usable code — need an even nroots "
                        "in 2..64 leaving at least one information symbol, 2 "
@@ -117,7 +119,7 @@ ReedSolomonObj_encode_max_out (ReedSolomonObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   Py_ssize_t n_in = 0;
@@ -125,7 +127,7 @@ ReedSolomonObj_encode_max_out (ReedSolomonObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -137,7 +139,7 @@ ReedSolomonObj_encode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -181,7 +183,7 @@ ReedSolomonObj_encode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
           return NULL;
         }
       size_t _omax    = dp_rs_codec_encode_max_out (self->handle, (size_t)n);
@@ -198,7 +200,7 @@ ReedSolomonObj_encode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
           return NULL;
         }
       size_t n_out = dp_rs_codec_encode (
@@ -234,7 +236,7 @@ ReedSolomonObj_encode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -261,7 +263,7 @@ ReedSolomonObj_encode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   size_t n_out = dp_rs_codec_encode (self->handle,
@@ -298,7 +300,7 @@ ReedSolomonObj_decode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   static char *_kwlist[]    = { "codeword", NULL };
@@ -329,7 +331,7 @@ ReedSolomonObj_decode (ReedSolomonObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (codeword_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   int y = dp_rs_codec_decode (self->handle, codeword, codeword_len);
@@ -342,7 +344,7 @@ ReedSolomonObj_syndromes_max_out (ReedSolomonObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   Py_ssize_t n_in = 0;
@@ -350,7 +352,7 @@ ReedSolomonObj_syndromes_max_out (ReedSolomonObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -363,7 +365,7 @@ ReedSolomonObj_syndromes (ReedSolomonObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -407,7 +409,7 @@ ReedSolomonObj_syndromes (ReedSolomonObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
           return NULL;
         }
       size_t _omax = dp_rs_codec_syndromes_max_out (self->handle, (size_t)n);
@@ -424,7 +426,7 @@ ReedSolomonObj_syndromes (ReedSolomonObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
           return NULL;
         }
       size_t n_out = dp_rs_codec_syndromes (
@@ -460,7 +462,7 @@ ReedSolomonObj_syndromes (ReedSolomonObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -488,7 +490,7 @@ ReedSolomonObj_syndromes (ReedSolomonObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   size_t n_out = dp_rs_codec_syndromes (self->handle,
@@ -526,7 +528,7 @@ ReedSolomonObj_codeword_ok (ReedSolomonObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   static char *_kwlist[]    = { "codeword", NULL };
@@ -544,7 +546,7 @@ ReedSolomonObj_codeword_ok (ReedSolomonObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (codeword_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   int y = dp_rs_codec_codeword_ok (self->handle, codeword, codeword_len);
@@ -558,7 +560,7 @@ ReedSolomonObj_generator (ReedSolomonObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "out", NULL };
@@ -587,7 +589,7 @@ ReedSolomonObj_generator (ReedSolomonObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (out_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   size_t y = dp_rs_codec_generator (self->handle, out, out_len);
@@ -599,7 +601,7 @@ ReedSolomon_getprop_n (ReedSolomonObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -610,7 +612,7 @@ ReedSolomon_getprop_k (ReedSolomonObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -621,7 +623,7 @@ ReedSolomon_getprop_e (ReedSolomonObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -632,7 +634,7 @@ ReedSolomon_getprop_nroots (ReedSolomonObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -644,7 +646,7 @@ ReedSolomon_getprop_symbol_bits (ReedSolomonObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ReedSolomon is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (

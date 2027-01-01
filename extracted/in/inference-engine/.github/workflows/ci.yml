@@ -1,0 +1,523 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 4 * * *'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash {0}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      approval-required: ${{ steps.release.outputs.approval-required }}
+      bump-level: ${{ steps.release.outputs.bump-level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: legra-ai/github-actions/.github/actions/prepare-cargo-release@47a89acec11023b1fcd47cb22159964a48d0171a
+        id: release
+        with:
+          release-bump: patch
+          breaking-change-bump: minor
+          token: ${{ github.token }}
+          plan-only: 'true'
+      - name: Show release proposal
+        env:
+          PROPOSED_VERSION: ${{ steps.release.outputs.version }}
+          BUMP_LEVEL: ${{ steps.release.outputs.bump-level }}
+          APPROVAL_REQUIRED: ${{ steps.release.outputs.approval-required }}
+          WORKFLOW_SOURCE: ${{ github.sha }}
+        run: |
+          python3 - <<'SUMMARY'
+          import os
+          level = os.environ['BUMP_LEVEL'] or 'none'
+          version = os.environ['PROPOSED_VERSION']
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f"Proposed version: {version} ({level})\n\n")
+              if os.environ['APPROVAL_REQUIRED'] == 'true':
+                  summary.write(f"This {level} release requires your explicit review in the "
+                                "release-approval environment. Use this exact approval comment:\n\n")
+                  summary.write(f"Approve {level} release {version} "
+                                f"from {os.environ['WORKFLOW_SOURCE']}\n")
+          SUMMARY
+
+  approve-release:
+    # Minor and major releases wait for the owner's review in the
+    # release-approval environment; preparation verifies the exact comment.
+    # The job always runs (patch plans select no environment), so no
+    # descendant job inherits a skipped ancestor.
+    name: Release approval (${{ needs.plan.outputs.bump-level || 'none' }} ${{ needs.plan.outputs.version }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    environment: ${{ needs.plan.outputs.approval-required == 'true' && 'release-approval' || '' }}
+    steps:
+      - name: Continue after any required environment review
+        run: python3 -c 'print("Preparation verifies the exact owner approval for minor and major releases.")'
+
+  prepare:
+    needs: [plan, approve-release]
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.manifest.outputs.version }}
+      revision: ${{ steps.release.outputs.revision }}
+      release: ${{ steps.release.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        if: github.ref == 'refs/heads/main'
+        id: writer
+        with:
+          app-id: ${{ secrets.RELEASE_WRITER_APP_ID }}
+          private-key: ${{ secrets.RELEASE_WRITER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - uses: legra-ai/github-actions/.github/actions/prepare-cargo-release@47a89acec11023b1fcd47cb22159964a48d0171a
+        id: release
+        with:
+          release-bump: patch
+          breaking-change-bump: minor
+          token: ${{ steps.writer.outputs.token || github.token }}
+      - name: Read version from the exact prepared source, including PR builds
+        id: manifest
+        env:
+          RELEASE_REVISION: ${{ steps.release.outputs.revision }}
+        run: |
+          git fetch origin "$RELEASE_REVISION" || exit 1
+          python3 - <<'PYTHON'
+          import os, runpy, subprocess, tomllib
+          raw = subprocess.check_output(['git', 'show', os.environ['RELEASE_REVISION'] + ':Cargo.toml'], text=True)
+          version = tomllib.loads(raw)['workspace']['package']['version']
+          runpy.run_path('scripts/release-version.py')['python_version'](version)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('version=' + version + '\n')
+          PYTHON
+
+  lint:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: nightly-2026-11-08
+          components: rustfmt
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+        with:
+          components: clippy
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: python3 scripts/test-release.py
+      - run: python3 scripts/test-workflow.py
+      - run: python3 scripts/test-standalone.py
+      - run: python3 scripts/test-shard-tests.py
+      - run: python3 scripts/release-version.py
+      - run: ./scripts/fmt.sh --check
+      - name: Install native storage test prerequisites
+        run: |
+          sudo apt-get update || exit 1
+          sudo apt-get install -y clang libclang-dev || exit 1
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Check the library without the command
+        run: |
+          cargo clippy --locked --no-default-features --lib --tests -- -D warnings || exit 1
+          cargo clippy --locked --no-default-features --features engine --lib --tests -- -D warnings || exit 1
+          cargo clippy --locked --no-default-features --features xpath-back-references --lib --tests -- -D warnings || exit 1
+          cargo test --locked --no-default-features --features xpath-back-references --lib xpath_pattern || exit 1
+      - name: Test the disk-backed Oxigraph decision path
+        run: cargo test --locked --features oxigraph-disk-tests --test schema_free_ground_disk --test ordinary_schema_disk --test ordinary_consistency_disk --test graph_analysis_disk --test rdfs_closure_disk
+      - run: cargo test --locked --doc
+      - run: cargo doc --locked --no-deps
+
+  package-build:
+    # The shared action packs the crate, checks the archive, and builds the tests of the unpacked
+    # archive with the default features and with all features. The runner of Cargo keeps each test
+    # program instead of starting it. The examples in the documentation run here.
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+        with:
+          cache-targets: 'false'
+          cache-directories: ~/.cache/ccache
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install native storage test prerequisites
+        run: |
+          sudo apt-get update || exit 1
+          sudo apt-get install -y clang libclang-dev ccache || exit 1
+      - uses: legra-ai/github-actions/.github/actions/test-cargo-package@47a89acec11023b1fcd47cb22159964a48d0171a
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: python3 ${{ github.workspace }}/scripts/shard-tests.py record
+          TEST_SHARDS: /tmp/package-tests
+          TEST_SHARDS_KEEP: 'true'
+          # RocksDB is most of the compile time, and its source seldom changes.
+          CC: ccache cc
+          CXX: ccache c++
+          CCACHE_DIR: /home/runner/.cache/ccache
+          CCACHE_NOHASHDIR: 'true'
+      - run: ccache --show-stats
+      - run: python3 scripts/shard-tests.py --store /tmp/package-tests pack --shards 2 --output /tmp/package-shards
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-tests-1
+          path: /tmp/package-shards/shard-1.tar.zst
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-tests-2
+          path: /tmp/package-shards/shard-2.tar.zst
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  package-tests:
+    # Each program has one test thread, as in the shared action, and so uses one processor.
+    needs: [prepare, package-build]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-tests-${{ matrix.shard }}
+          path: /tmp/package-shards
+      - run: python3 scripts/shard-tests.py --store /tmp/package-tests unpack /tmp/package-shards/shard-${{ matrix.shard }}.tar.zst
+      - run: python3 scripts/shard-tests.py --store /tmp/package-tests run --shard ${{ matrix.shard }} --shards 2 --jobs 4
+
+  native-tests:
+    # The tests of `cargo test --workspace`. Those of macOS run in the job `native`, because
+    # its runners are scarce.
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest]
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+        with:
+          cache-shared-key: native
+          cache-save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+      - run: python3 scripts/shard-tests.py --store target/test-shards build cargo test --locked --workspace --lib --bins --tests --examples
+      - name: Test the examples in the documentation
+        if: matrix.shard == 1
+        run: cargo test --locked --workspace --doc
+      - run: python3 scripts/shard-tests.py --store target/test-shards run --shard ${{ matrix.shard }} --shards 2 --jobs 2
+
+  verify:
+    # A part that failed, was cancelled or did not run is not a success.
+    if: always()
+    needs: [prepare, lint, package-build, package-tests, native-tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every part of the verification
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          failed = {name: value['result'] for name, value in json.loads(os.environ['RESULTS']).items() if value['result'] != 'success'}
+          if failed:
+              raise RuntimeError(f'Parts of the verification did not succeed: {failed}')
+          PY
+
+  sdist:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.7'
+      - run: uv build --sdist --out-dir dist
+      - run: python3 scripts/check-package.py dist/*.tar.gz
+      - run: uvx --from twine==7.0.0 twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  native:
+    name: native (${{ matrix.os }}, ${{ matrix.target }})
+    needs: [prepare, sdist]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            workspaces: .
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            workspaces: .
+          - os: macos-15
+            target: aarch64-apple-darwin
+            workspaces: |-
+              .
+              source-build
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            workspaces: |-
+              .
+              source-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-sdist
+          path: source-dist
+      # Before the toolchain, whose cache also has the dependencies of this folder.
+      - name: Extract verified source distribution
+        run: |
+          mkdir source-build || exit 1
+          tar -xzf source-dist/*.tar.gz --strip-components=1 -C source-build || exit 1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+        with:
+          cache-shared-key: packages
+          cache-workspaces: ${{ matrix.workspaces }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.7'
+      - run: python3 scripts/build-node.py
+        env:
+          # The default of Rust, and what maturin sets. Cargo compiles everything again if it differs.
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+      - run: npm test
+      - run: python3 scripts/test-npm-package.py
+      - name: Read the pinned Python build backend
+        id: backend
+        run: |
+          python3 - <<'PYTHON'
+          import os, re, tomllib
+          from pathlib import Path
+          requires = tomllib.loads(Path('pyproject.toml').read_text())['build-system']['requires']
+          if len(requires) != 1 or not re.fullmatch(r'maturin==[0-9]+\.[0-9]+\.[0-9]+', requires[0]):
+              raise ValueError('Expected one exact maturin build-backend pin')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('version=' + requires[0].split('==', 1)[1] + '\n')
+          PYTHON
+      - name: Build manylinux wheel from source distribution
+        if: runner.os == 'Linux'
+        uses: PyO3/maturin-action@v1
+        with:
+          maturin-version: ${{ steps.backend.outputs.version }}
+          target: ${{ matrix.target }}
+          manylinux: '2_28'
+          working-directory: source-build
+          before-script-linux: /opt/python/cp313-cp313/bin/python3.13 scripts/standalone.py build --target ${{ matrix.target }} --output ../dist --revision ${{ needs.prepare.outputs.revision }} || exit 1
+          args: --release --locked --out ../dist --interpreter python3.13
+      - name: Build macOS or Windows wheel from source distribution
+        if: runner.os != 'Linux'
+        env:
+          # Share the compiled dependencies with the Node.js addon.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: uv build --wheel --out-dir dist -C 'maturin.build-args=--locked' source-dist/*.tar.gz
+      - name: Build standalone macOS or Windows executable from the source distribution
+        if: runner.os != 'Linux'
+        run: python3 source-build/scripts/standalone.py build --target ${{ matrix.target }} --output dist --revision ${{ needs.prepare.outputs.revision }}
+      - run: python3 scripts/check-package.py dist/*.whl
+      - run: uvx --from twine==7.0.0 twine check --strict dist/*.whl
+      - name: Test installed wheel outside the checkout
+        run: python3 scripts/test-wheel.py
+      - name: Stage flat native artifact inventory
+        run: |
+          mkdir release-native || exit 1
+          cp dist/*.whl ./*.node dist/*.zip dist/*.sha256 dist/*.json release-native/ || exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-native-${{ matrix.target }}
+          path: release-native/*
+          if-no-files-found: error
+      - name: Build the tests on macOS
+        if: runner.os == 'macOS'
+        run: python3 scripts/shard-tests.py --store target/test-shards build cargo test --locked --workspace --lib --bins --tests --examples
+      - name: Test the examples in the documentation on macOS
+        if: runner.os == 'macOS'
+        run: cargo test --locked --workspace --doc
+      - name: Test on macOS
+        if: runner.os == 'macOS'
+        run: python3 scripts/shard-tests.py --store target/test-shards run --shard 1 --shards 1 --jobs 3
+
+  test:
+    if: always()
+    needs: [prepare, verify, sdist, native]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every validation and platform artifact
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          failed = {name: value['result'] for name, value in json.loads(os.environ['RESULTS']).items() if value['result'] != 'success'}
+          if failed:
+              raise RuntimeError(f'Required release gates failed: {failed}')
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Generate the checksum-bound Homebrew formula
+        run: python3 scripts/standalone.py homebrew --output dist --revision ${{ needs.prepare.outputs.revision }}
+      - name: Check complete publication inventory before tagging
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_REVISION: ${{ needs.prepare.outputs.revision }}
+        run: python3 scripts/release-packages.py check-build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-formula
+          path: dist/inference-engine.rb
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, test]
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_REVISION: ${{ needs.prepare.outputs.revision }}
+    steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        id: writer
+        with:
+          app-id: ${{ secrets.RELEASE_WRITER_APP_ID }}
+          private-key: ${{ secrets.RELEASE_WRITER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+          fetch-depth: 0
+          token: ${{ steps.writer.outputs.token }}
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - run: python3 scripts/release-version.py
+      - uses: legra-ai/github-actions/.github/actions/tag-tested-release@47a89acec11023b1fcd47cb22159964a48d0171a
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          revision: ${{ needs.prepare.outputs.revision }}
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5
+        with:
+          token: ${{ steps.writer.outputs.token }}
+          tag_name: v${{ needs.prepare.outputs.version }}
+          target_commitish: ${{ needs.prepare.outputs.revision }}
+          draft: true
+          prerelease: false
+          generate_release_notes: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Retain or restore immutable original packages
+        env:
+          GH_TOKEN: ${{ steps.writer.outputs.token }}
+        run: python3 scripts/release-packages.py stage
+      - name: Upload or verify the preserved native archives
+        env:
+          GH_TOKEN: ${{ steps.writer.outputs.token }}
+        run: python3 scripts/standalone.py upload --output release-packages --revision ${{ needs.prepare.outputs.revision }}
+      - uses: legra-ai/github-actions/.github/actions/publish-tested-crate@47a89acec11023b1fcd47cb22159964a48d0171a
+        with:
+          crate: inference-engine
+          version: ${{ needs.prepare.outputs.version }}
+          revision: ${{ needs.prepare.outputs.revision }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+      - id: npm
+        run: python3 scripts/release-packages.py check-npm
+      - name: Publish original npm archive through trusted publishing
+        if: steps.npm.outputs.npm_missing == 'true'
+        env:
+          NPM_ARCHIVE: ${{ steps.npm.outputs.npm_archive }}
+        run: npm publish "$GITHUB_WORKSPACE/$NPM_ARCHIVE" --tag latest --access public --provenance --ignore-scripts
+      - id: python
+        run: python3 scripts/release-packages.py filter-python
+      - if: steps.python.outputs.python_missing == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: pending-packages/
+      - uses: legra-ai/github-actions/.github/actions/verify-registry-publication@47a89acec11023b1fcd47cb22159964a48d0171a
+        with:
+          registry: npm
+          package: inference-engine
+          version: ${{ needs.prepare.outputs.version }}
+          revision: ${{ needs.prepare.outputs.revision }}
+          archive: release-packages.zip
+      - uses: legra-ai/github-actions/.github/actions/verify-registry-publication@47a89acec11023b1fcd47cb22159964a48d0171a
+        with:
+          registry: pypi
+          package: inference-engine
+          version: ${{ needs.prepare.outputs.version }}
+          revision: ${{ needs.prepare.outputs.revision }}
+          archive: release-packages.zip
+      - run: python3 scripts/release-packages.py verify-python
+      - name: Complete only after every registry is publicly verified
+        env:
+          GH_TOKEN: ${{ steps.writer.outputs.token }}
+        run: gh release edit "v$RELEASE_VERSION" --draft=false --prerelease=false

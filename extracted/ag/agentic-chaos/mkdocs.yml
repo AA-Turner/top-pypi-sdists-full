@@ -1,0 +1,105 @@
+site_name: Agentic Chaos Documentation
+site_url: https://deepagentlabs.io/agentic-chaos/docs/
+repo_url: https://github.com/DeepAgentLabs/agentic-chaos
+edit_uri: edit/main/docs/
+docs_dir: docs
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.tabs.link
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search
+
+nav:
+  - Coordinated v1 readiness: coordinated-v1-readiness.md
+  - MCP 0.7 readiness: mcp-0.7-readiness.md
+  - ChaosHub 0.11: v0.11.md
+  - Tower 0.10 contract readiness: tower-0.10-compatibility.md
+  - Lens 0.13 readiness: lens-0.13.md
+  - Sidecar 0.10 contracts: sidecar-0.10.md
+  - Evals 0.12 compatibility: evals-0.12.md
+  - MCP Phase 6 Containment: phase6-containment.md
+  - Evals 0.11 Containment Scoring: evals-0.11-containment.md
+  - Sidecar 0.9 authority and privacy: sidecar-0.9.md
+  - Home: index.md
+  - Developer Guide (simple): developer-guide.md
+  - API Reference (detailed): api-reference.md
+  - AI Readable Documentation: ai-reference-index.md
+  - Getting started: getting-started.md
+  - Architecture: architecture.md
+  - Features: features.md
+  - Configuration: configuration.md
+  - Safety rails: safety.md
+  - v0.5 guide: v0.5.md
+  - v0.6 contracts and pytest: v0.6.md
+  - v0.7 advanced chaos: v0.7.md
+  - v0.8 workflows: v0.8.md
+  - v0.9 probes and resilience score: v0.9.md
+  - Ecosystem compatibility:
+      - AIOS v0.6 examples and extensions: aios-v0.6.md
+      - AIOS v0.6.1 provenance and suite: aios-0.6.1.md
+      - AIOS v0.7.0 guidance: aios-0.7.0.md
+      - AIOS v0.8 operational artifacts: aios-0.8-operational-artifacts.md
+      - MCP 0.5 hosted access control: mcp-0.5-access-control.md
+      - Control Tower 0.6: control-tower-0.6.md
+      - Control Tower 0.7: tower-0.7-fleet-operations.md
+      - Control Tower 0.8 Live Operations: tower-0.8-live-operations.md
+      - Control Tower 0.9 Runbooks: tower-0.9-runbooks.md
+      - Evals report contract: evals-report-contract.md
+      - Evals CLI: evals-0.8-cli.md
+      - Evals judge reliability: evals-0.9-judge-reliability.md
+      - Evals evaluation evidence: evals-0.10-aios-evidence.md
+      - MCP unified workflows: mcp-0.4-unified-workflows.md
+      - Lens routing: lens-0.10-routing.md
+      - Lens optimization: lens-0.11-optimization.md
+      - Sidecar: sidecar-v0.8.md
+  - CLI reference: cli-reference.md
+  - Integrations: integrations.md
+  - Examples: examples.md
+  - Output formats: output-formats.md
+  - Troubleshooting: troubleshooting.md
+  - Limitations: limitations.md
+  - Roadmap: roadmap.md

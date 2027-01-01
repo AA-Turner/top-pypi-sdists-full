@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import _string  # type: ignore[import-not-found]  # noqa: PLC2701
+import _string  # type: ignore[import-not-found]  # ruff: ignore[import-private-name]
 import dataclasses
 import string
 import typing as t
@@ -63,7 +63,7 @@ def check_non_named_fields(store: Store) -> None:
     for field in store.fields:
         if isinstance(field, int):
             msg = f"Field names can't be digits: {field}"
-            raise ValueError(msg)  # noqa: TRY004
+            raise ValueError(msg)  # ruff: ignore[type-check-without-type-error]
         if not field:
             raise ValueError("Field names can't be empty")
 
@@ -79,7 +79,7 @@ def join_items(items: t.Iterable[str]) -> str:
     return ", ".join(map("'{}'".format, items))
 
 
-def join_kwargs(**kwargs: t.Any) -> str:  # noqa: ANN401
+def join_kwargs(**kwargs: t.Any) -> str:  # ruff: ignore[any-type]
     return ", ".join(f"{k!s}={v!r}" for k, v in kwargs.items())
 
 
@@ -123,7 +123,7 @@ def get_cls_defaults(
 
 
 def traverse_tree(cls: type) -> t.Generator[type, None, None]:
-    workload = cls.__subclasses__()
+    workload: list[type] = cls.__subclasses__()
     discovered = []
     while workload:
         item = workload.pop()

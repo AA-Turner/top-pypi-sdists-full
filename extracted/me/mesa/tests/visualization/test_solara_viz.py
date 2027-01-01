@@ -1,0 +1,1129 @@
+"""Test Solara visualizations - Modern API."""
+
+import random
+import re
+import time
+import unittest
+from unittest.mock import Mock
+
+import ipyvue
+import ipyvuetify as vw
+import matplotlib.pyplot as plt
+import pandas as pd
+import pytest
+import solara
+
+import mesa
+from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
+from mesa.experimental.scenarios import Scenario
+from mesa.space import MultiGrid, PropertyLayer
+from mesa.visualization import command_console, make_plot_component
+from mesa.visualization.backends.altair_backend import AltairBackend
+from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
+from mesa.visualization.command_console import (
+    CommandConsole,
+    ConsoleEntry,
+    ConsoleManager,
+    format_command_html,
+    format_output_html,
+)
+from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
+from mesa.visualization.solara_viz import (
+    ModelController,
+    ModelCreator,
+    Slider,
+    SolaraViz,
+    SpaceRendererComponent,
+    UserInputs,
+    _build_model_init_kwargs,
+    _check_model_params,
+    _validate_model_params,
+    copy_renderer,
+)
+from mesa.visualization.space_renderer import SpaceRenderer
+
+
+class TestMakeUserInput(unittest.TestCase):  # noqa: D101
+    def test_unsupported_type(self):  # noqa: D102
+        @solara.component
+        def Test(user_params):
+            UserInputs(user_params)
+
+        """unsupported input type should raise ValueError"""
+        # bogus type
+        with self.assertRaisesRegex(ValueError, "not a supported input type"):
+            solara.render(Test({"mock": {"type": "bogus"}}), handle_error=False)
+
+        # no type is specified
+        with self.assertRaisesRegex(ValueError, "not a supported input type"):
+            solara.render(Test({"mock": {}}), handle_error=False)
+
+    def test_input_text_field(self):
+        """Test that 'InputText' type correctly creates a vw.TextField."""
+
+        @solara.component
+        def Test(user_params):
+            UserInputs(user_params)
+
+        options = {"type": "InputText", "value": "JohnDoe", "label": "Agent Name"}
+        _, rc = solara.render(Test({"agent_name": options}), handle_error=False)
+        textfield = rc.find(vw.TextField).widget
+        assert textfield.v_model == "JohnDoe"
+        assert textfield.label == "Agent Name"
+
+    def test_slider_int(self):  # noqa: D102
+        @solara.component
+        def Test(user_params):
+            UserInputs(user_params)
+
+        options = {
+            "type": "SliderInt",
+            "value": 10,
+            "label": "number of agents",
+            "min": 10,
+            "max": 20,
+            "step": 1,
+        }
+        user_params = {"num_agents": options}
+        _, rc = solara.render(Test(user_params), handle_error=False)
+        slider_int = rc.find(vw.Slider).widget
+
+        assert slider_int.v_model == options["value"]
+        assert slider_int.label == options["label"]
+        assert slider_int.min == options["min"]
+        assert slider_int.max == options["max"]
+        assert slider_int.step == options["step"]
+
+    def test_checkbox(self):  # noqa: D102
+        @solara.component
+        def Test(user_params):
+            UserInputs(user_params)
+
+        options = {"type": "Checkbox", "value": True, "label": "On"}
+        user_params = {"num_agents": options}
+        _, rc = solara.render(Test(user_params), handle_error=False)
+        checkbox = rc.find(vw.Checkbox).widget
+
+        assert checkbox.v_model == options["value"]
+        assert checkbox.label == options["label"]
+
+    def test_label_fallback(self):
+        """Name should be used as fallback label."""
+
+        @solara.component
+        def Test(user_params):
+            UserInputs(user_params)
+
+        options = {"type": "SliderInt", "value": 10}
+        user_params = {"num_agents": options}
+        _, rc = solara.render(Test(user_params), handle_error=False)
+        slider_int = rc.find(vw.Slider).widget
+
+        assert slider_int.v_model == options["value"]
+        assert slider_int.label == "num_agents"
+        assert slider_int.min is None
+        assert slider_int.max is None
+        assert slider_int.step is None
+
+
+@pytest.mark.parametrize(
+    ("reporter", "measure"),
+    [
+        ("Volume", "Balance"),
+        ("index", "Balance"),
+        ("Value", "Balance"),
+        ("index", "index"),
+        ("Step", "Step"),
+        ("Value", "Value"),
+        ("Measure", "Measure"),
+        ("Step", {"Step": "red", "Balance": "blue"}),
+    ],
+)
+def test_altair_plot_reporter_names(reporter, measure, mocker):
+    """Reporter names must preserve the step index and the values of each series."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", reporter: "indicator"}
+    )
+    values = {"Balance": [37, 51], reporter: [108, 103]}
+    for model.balance, model.indicator in zip(values["Balance"], values[reporter]):
+        model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    names = [measure] if isinstance(measure, str) else list(measure)
+    assert list(chart.data.itertuples(index=False, name=None)) == [
+        (step, name, value) for name in names for step, value in enumerate(values[name])
+    ]
+    encoding = chart.to_dict()["encoding"]
+    assert encoding["x"]["field"] == "Step"
+    assert encoding["y"]["field"] == "Value"
+    assert [tip["field"] for tip in encoding["tooltip"]] == ["Step", "Measure", "Value"]
+    if isinstance(measure, dict):
+        assert encoding["color"]["field"] == "Measure"
+        assert encoding["color"]["scale"] == {
+            "domain": list(measure),
+            "range": list(measure.values()),
+        }
+
+
+def test_altair_plot_preserves_named_index(mocker):
+    """Use the collector index as Step without altering the source frame."""
+    frame = pd.DataFrame({"Balance": [37, 51]}, index=pd.Index([26, 7], name="tick"))
+    original = frame.copy(deep=True)
+    model = mesa.Model(rng=1)
+    model.datacollector = mocker.Mock(spec=mesa.DataCollector)
+    model.datacollector.get_model_vars_dataframe.return_value = frame
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(
+        "Balance", backend="altair", post_process=post_process
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    chart = post_process.call_args.args[0]
+    assert chart.data["Step"].tolist() == [26, 7]
+    assert chart.data["Value"].tolist() == [37, 51]
+    pd.testing.assert_frame_equal(frame, original)
+
+
+@pytest.mark.parametrize(
+    ("measure", "title"),
+    [("Balance", "Balance"), (["Debt", "Balance"], None), ({"Debt": "red"}, None)],
+)
+def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
+    """As in Matplotlib, only a single measure titles the y-axis."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(
+        model_reporters={"Balance": "balance", "Debt": "debt"}
+    )
+    model.balance, model.debt = 37, 5
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda chart: chart)
+    plot, _ = make_plot_component(measure, backend="altair", post_process=post_process)
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    axis = post_process.call_args.args[0].to_dict()["encoding"]["y"]["axis"]
+    assert axis["title"] == title
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_backends(mocker, backend):
+    """Validates BOTH backends using the modern API."""
+    spy_structure = mocker.spy(SpaceRenderer, "draw_structure")
+    spy_agents = mocker.spy(SpaceRenderer, "draw_agents")
+    spy_properties = mocker.spy(SpaceRenderer, "draw_propertylayer")
+
+    class MockModel(mesa.Model):
+        def __init__(self):
+            super().__init__()
+            # Include property layer to verify it gets drawn
+            layer = PropertyLayer("sugar", 10, 10, 10.0, dtype=float)
+            self.grid = MultiGrid(10, 10, True, property_layers=layer)
+            self.grid.place_agent(mesa.Agent(self), (5, 5))
+
+    model = MockModel()
+
+    def agent_portrayal(_):
+        return AgentPortrayalStyle(marker="o", color="gray")
+
+    def property_portrayal(_):
+        return PropertyLayerStyle(colormap="viridis")
+
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(agent_portrayal)
+        .setup_propertylayer(property_portrayal)
+        .render()
+    )
+
+    solara.render(SolaraViz(model, renderer, components=[]))
+
+    assert renderer.backend == backend
+
+    if backend == "matplotlib":
+        assert isinstance(renderer.backend_renderer, MatplotlibBackend)
+    elif backend == "altair":
+        assert isinstance(renderer.backend_renderer, AltairBackend)
+
+    spy_structure.assert_called_with(renderer)
+    spy_agents.assert_called_with(renderer)
+    spy_properties.assert_called_with(renderer)
+
+    # Test that nothing is drawn if the renderer is not passed
+    spy_structure.reset_mock()
+    spy_agents.reset_mock()
+    spy_properties.reset_mock()
+    solara.render(SolaraViz(model))
+    assert spy_structure.call_count == 0
+    assert spy_agents.call_count == 0
+    assert spy_properties.call_count == 0
+
+
+def test_slider():
+    """Test the Slider component."""
+    slider_float = Slider("Agent density", 0.8, 0.1, 1.0, 0.1)
+    assert slider_float.is_float_slider
+    assert slider_float.value == 0.8
+    assert slider_float.get("value") == 0.8
+    assert slider_float.min == 0.1
+    assert slider_float.max == 1.0
+    assert slider_float.step == 0.1
+    slider_int = Slider("Homophily", 3, 0, 8, 1)
+    assert not slider_int.is_float_slider
+    slider_dtype_float = Slider("Homophily", 3, 0, 8, 1, dtype=float)
+    assert slider_dtype_float.is_float_slider
+
+
+def test_model_param_checks():
+    """Test the model parameter checks."""
+
+    class ModelWithOptionalParams:
+        def __init__(self, required_param, optional_param=10):
+            pass
+
+    class ModelWithOnlyRequired:
+        def __init__(self, param1, param2):
+            pass
+
+    class ModelWithKwargs:
+        def __init__(self, **kwargs):
+            pass
+
+    # Test that optional params can be omitted
+    _check_model_params(ModelWithOptionalParams.__init__, {"required_param": 1})
+
+    # Test that optional params can be provided
+    _check_model_params(
+        ModelWithOptionalParams.__init__, {"required_param": 1, "optional_param": 5}
+    )
+
+    # Test that model_params are accepted if model uses **kwargs
+    _check_model_params(ModelWithKwargs.__init__, {"another_kwarg": 6})
+
+    # test hat kwargs are accepted even if no model_params are specified
+    _check_model_params(ModelWithKwargs.__init__, {})
+
+    # Test invalid parameter name raises ValueError
+    with pytest.raises(
+        ValueError, match=re.escape("Invalid model parameter: invalid_param")
+    ):
+        _check_model_params(
+            ModelWithOptionalParams.__init__, {"required_param": 1, "invalid_param": 2}
+        )
+
+    # Test missing required parameter raises ValueError
+    with pytest.raises(
+        ValueError, match=re.escape("Missing required model parameter: param2")
+    ):
+        _check_model_params(ModelWithOnlyRequired.__init__, {"param1": 1})
+
+    # Test passing extra parameters raises ValueError
+    with pytest.raises(ValueError, match=re.escape("Invalid model parameter: extra")):
+        _check_model_params(
+            ModelWithOnlyRequired.__init__, {"param1": 1, "param2": 2, "extra": 3}
+        )
+
+    # Test empty params dict raises ValueError if required params
+    with pytest.raises(ValueError, match=re.escape("Missing required model parameter")):
+        _check_model_params(ModelWithOnlyRequired.__init__, {})
+
+    # Test positional-only parameters raise ValueError (function and model instance)
+    class ModelWithPositionalOnly:
+        def __init__(self, param1, /, param2=10):
+            pass
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(
+            ModelWithPositionalOnly.__init__, {"param1": 1, "param2": 10}
+        )
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(ModelWithPositionalOnly(1), {"param1": 1, "param2": 10})
+
+    # Test var-positional (*args) parameters raise ValueError (function and model instance)
+    class ModelWithVarPositional:
+        def __init__(self, *args, param1=1):
+            pass
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(ModelWithVarPositional.__init__, {"param1": 1})
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape("Mesa's visualization requires the use of keyword arguments"),
+    ):
+        _check_model_params(ModelWithVarPositional(), {"param1": 1})
+
+
+def test_model_creator():  # noqa: D103
+    class ModelWithRequiredParam:
+        def __init__(self, param1):
+            pass
+
+    solara.render(
+        ModelCreator(
+            solara.reactive(ModelWithRequiredParam(param1="mock")),
+            user_params={"param1": 1},
+        ),
+        handle_error=False,
+    )
+
+    solara.render(
+        ModelCreator(
+            solara.reactive(ModelWithRequiredParam(param1="mock")),
+            user_params={"param1": Slider("Param1", 10, 10, 100, 1)},
+        ),
+        handle_error=False,
+    )
+
+    with pytest.raises(ValueError, match=re.escape("Missing required model parameter")):
+        solara.render(
+            ModelCreator(
+                solara.reactive(ModelWithRequiredParam(param1="mock")), user_params={}
+            ),
+            handle_error=False,
+        )
+
+
+# test that _check_model_params raises ValueError when *args are present
+def test_check_model_params_with_args_only():
+    """Test that _check_model_params raises ValueError when *args are present."""
+
+    class ModelWithArgsOnly:
+        def __init__(self, param1, *args):
+            pass
+
+    model_params = {"param1": 1}
+
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "Mesa's visualization requires the use of keyword arguments to ensure the parameters are passed to Solara correctly. Please ensure all model parameters are of form param=value"
+        ),
+    ):
+        _check_model_params(ModelWithArgsOnly.__init__, model_params)
+
+
+def test_solara_viz_with_scenario():
+    """Test SolaraViz with scenario-enabled models."""
+
+    class TestScenario(Scenario):
+        density: float = 0.8
+        vision: int = 7
+
+    class TestModel(mesa.Model):
+        def __init__(self, height=20, width=20, scenario: TestScenario | None = None):
+            super().__init__(scenario=scenario)
+            self.height = height
+            self.width = width
+
+    scenario = TestScenario(density=0.5, vision=10)
+    model = TestModel(scenario=scenario)
+
+    model_params = {
+        "height": Slider("Height", 30, 10, 50, 5),
+        "width": Slider("Width", 25, 10, 50, 5),
+        "density": Slider("Density", 0.7, 0.0, 1.0, 0.1),  # Scenario param
+        "vision": Slider("Vision", 5, 1, 15, 1),  # Scenario param
+    }
+
+    # Should render without error
+    solara.render(SolaraViz(model, model_params=model_params), handle_error=False)
+
+
+def test_model_creator_with_scenario():
+    """Test ModelCreator component with scenario parameters."""
+
+    class TestScenario(Scenario):
+        param1: float = 0.5
+        param2: int = 10
+
+    class TestModel(mesa.Model):
+        def __init__(self, model_param=5, scenario: TestScenario | None = None):
+            super().__init__(scenario=scenario)
+            self.model_param = model_param
+
+    scenario = TestScenario(param1=0.8, param2=15)
+    model = TestModel(model_param=10, scenario=scenario)
+
+    # Only include model parameters in user_params for ModelCreator
+    # Scenario parameters are handled internally by the parameter splitting logic
+    user_params = {
+        "model_param": 20,
+    }
+
+    # Should render without error
+    solara.render(
+        ModelCreator(
+            solara.reactive(model),
+            user_params=user_params,
+        ),
+        handle_error=False,
+    )
+
+
+def test_parameter_splitting_logic():
+    """Test the core parameter splitting logic used in ModelController."""
+
+    class TestScenario(Scenario):
+        scenario_param1: float = 0.5
+        scenario_param2: int = 10
+
+    class TestModel(mesa.Model):
+        def __init__(
+            self, model_param1=5, model_param2=15, scenario: TestScenario | None = None
+        ):
+            super().__init__(scenario=scenario)
+            self.model_param1 = model_param1
+            self.model_param2 = model_param2
+
+    # Test the splitting logic
+    scenario = TestScenario(scenario_param1=0.8, scenario_param2=20)
+    model = TestModel(model_param1=10, model_param2=25, scenario=scenario)
+
+    # Mock model parameters (mixed model and scenario params)
+    model_parameters = {
+        "model_param1": 15,
+        "model_param2": 30,
+        "scenario_param1": 0.9,  # Should go to scenario
+        "scenario_param2": 25,  # Should go to scenario
+    }
+
+    # Test the splitting logic using the actual helper
+    kwargs = _build_model_init_kwargs(
+        model,
+        model_parameters,
+        add_scenario_when_empty=True,
+        require_model_accepts_scenario=True,
+    )
+
+    # Verify the split
+    assert "model_param1" in kwargs
+    assert "model_param2" in kwargs
+    assert "scenario" in kwargs
+    assert isinstance(kwargs["scenario"], TestScenario)
+    assert kwargs["scenario"].scenario_param1 == 0.9
+    assert kwargs["scenario"].scenario_param2 == 25
+    assert kwargs["model_param1"] == 15
+    assert kwargs["model_param2"] == 30
+
+
+def test_raw_solara_component_in_model_params():  # noqa: D103
+    with pytest.raises(
+        TypeError,
+        match="model_params\\['raw_param'\\] has unsupported type",
+    ):
+        _validate_model_params({"raw_param": solara.SliderInt("Raw", 10)})
+
+
+def test_unsupported_type_rejected():  # noqa: D103
+    with pytest.raises(
+        TypeError, match="model_params\\['agents'\\] has unsupported type 'list'"
+    ):
+        _validate_model_params({"agents": [1, 2, 3]})
+
+    class MyObj:
+        pass
+
+    with pytest.raises(
+        TypeError, match="model_params\\['obj'\\] has unsupported type 'MyObj'"
+    ):
+        _validate_model_params({"obj": MyObj()})
+
+    with pytest.raises(
+        TypeError, match="model_params\\['x'\\] has unsupported type 'NoneType'"
+    ):
+        _validate_model_params({"x": None})
+
+
+def test_valid_model_params_types_accepted():  # noqa: D103
+    _validate_model_params(
+        {
+            "int_param": 5,
+            "float_param": 0.5,
+            "bool_param": False,
+            "str_param": "hello",
+        }
+    )
+
+    _validate_model_params({"slider_param": Slider("Slider", 5, 1, 10, 1)})
+
+    _validate_model_params({"dict_param": {"type": "SliderInt", "value": 5}})
+
+
+# ---------------------------------------------------------------------------
+# Class-vs-instance validation tests
+# ---------------------------------------------------------------------------
+
+
+class DummyModel(mesa.Model):
+    """A dummy model for validating SolaraViz class vs instance checks."""
+
+    def __init__(self):
+        """Initialize the dummy model."""
+        super().__init__()
+
+
+def test_solara_viz_rejects_class_instead_of_instance():
+    """Verify TypeError properly raised when passing a Model class."""
+    with pytest.raises(TypeError, match="initialized model instance") as exc_info:
+        solara.render(
+            SolaraViz(DummyModel, components=[], model_params={}), handle_error=False
+        )
+    assert (
+        "Did you mean: SolaraViz(DummyModel(), ...) instead of SolaraViz(DummyModel, ...)?"
+        in str(exc_info.value)
+    )
+
+    reactive_model = solara.reactive(DummyModel)
+    with pytest.raises(TypeError, match="initialized model instance") as exc_info:
+        solara.render(
+            SolaraViz(reactive_model, components=[], model_params={}),
+            handle_error=False,
+        )
+    assert (
+        "Did you mean: SolaraViz(DummyModel(), ...) instead of SolaraViz(DummyModel, ...)?"
+        in str(exc_info.value)
+    )
+
+
+def test_solara_viz_accepts_model_instance():
+    """Verify an instantiated model passes the instance validation check."""
+    model_instance = DummyModel()
+    solara.render(
+        SolaraViz(model_instance, components=[], model_params={}), handle_error=False
+    )
+
+    reactive_model = solara.reactive(model_instance)
+    solara.render(
+        SolaraViz(reactive_model, components=[], model_params={}), handle_error=False
+    )
+
+
+def test_interval_sliders_show_the_intervals_in_use():
+    """A slider shows its value rounded to min + k * step, so the intervals must fit."""
+    model = DummyModel()
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(model, components=[], render_interval=10, play_interval=100)
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    for label, value in [("Render Interval (steps)", 10), ("Play Interval (ms)", 100)]:
+        slider = rc.find(vw.Slider, label=label).widget
+        assert slider.v_model == value
+        assert (value - slider.min) % slider.step == 0
+
+
+def test_step_button_stops_when_model_stops_running():
+    """Step with render_interval > 1 must not step past model.running = False."""
+
+    class StoppingModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.step_calls = 0
+
+        def step(self):
+            self.step_calls += 1
+            if self.step_calls >= 3:
+                self.running = False
+
+    model = StoppingModel()
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(10),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    rc.find(vw.Btn, children=["Step"]).widget.click()
+
+    assert model.step_calls == 3
+    assert not model.running
+
+
+class FailingModel(mesa.Model):
+    """Model whose second step raises an error."""
+
+    def __init__(self):  # noqa: D107
+        super().__init__(rng=42)
+        self.step_calls = 0
+
+    def step(self):  # noqa: D102
+        self.step_calls += 1
+        if self.step_calls == 2:
+            raise ValueError("boom")
+
+
+def _render_controller(model):
+    _, rc = solara.render(
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(1),
+            use_threads=solara.reactive(False),
+        ),
+        handle_error=False,
+    )
+    return rc
+
+
+def _button(rc, label):
+    return rc.find(vw.Btn, children=[label]).widget
+
+
+def test_model_controller_shows_error_from_step_button():
+    """An error after clicking Step is shown, and only Reset goes on from there."""
+    model = FailingModel()
+    rc = _render_controller(model)
+
+    _button(rc, "Step").click()
+    assert len(rc.find(vw.Alert)) == 0
+    _button(rc, "Step").click()
+    assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+    # the model can't go on from an undefined state
+    assert _button(rc, "Step").disabled
+    assert _button(rc, "▶").disabled
+    assert not _button(rc, "Reset").disabled
+
+    _button(rc, "Reset").click()
+    assert len(rc.find(vw.Alert)) == 0
+    assert not _button(rc, "Step").disabled
+    assert not _button(rc, "▶").disabled
+
+
+def test_model_controller_pauses_after_error_while_playing():
+    """An error while playing is shown, and only Reset goes on from there."""
+    rc = _render_controller(FailingModel())
+    _button(rc, "▶").click()
+
+    # the model is played in a thread, which also draws the result
+    def wait_until(condition):
+        deadline = time.monotonic() + 10
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return condition()
+
+    assert wait_until(lambda: len(rc.find(vw.Btn, children=["▶"], disabled=True)))
+    assert rc.find(vw.Alert).widget.children == ["error in step: boom"]
+    assert _button(rc, "Step").disabled
+    assert not _button(rc, "Reset").disabled
+
+    _button(rc, "Reset").click()
+    assert wait_until(lambda: len(rc.find(vw.Alert)) == 0)
+    assert wait_until(lambda: not _button(rc, "▶").disabled)
+    assert not _button(rc, "Step").disabled
+
+
+def test_command_console_uses_new_model_after_reset(monkeypatch):
+    """After Reset, ``model`` in the CommandConsole is the model shown in the UI."""
+    consoles = []
+
+    class RecordingConsoleManager(ConsoleManager):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            consoles.append(self)
+
+    monkeypatch.setattr(command_console, "ConsoleManager", RecordingConsoleManager)
+
+    model = solara.reactive(mesa.Model(rng=42))
+
+    @solara.component
+    def Page():
+        # Same wiring as the SolaraViz sidebar
+        ModelController(
+            model,
+            model_parameters=solara.reactive({}),
+            render_interval=solara.reactive(1),
+            play_interval=solara.reactive(100),
+            use_threads=solara.reactive(False),
+        )
+        CommandConsole(model.value)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    console = consoles[-1]
+    console.execute_code("x = 1", lambda _: None)
+
+    old_model = model.value
+    rc.find(vw.Btn, children=["Reset"]).widget.click()
+    assert model.value is not old_model
+
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model.value
+    # the console itself is kept, with the user's variables
+    assert len(consoles) == 1
+    assert console.console.locals["x"] == 1
+
+
+def test_console_manager_set_model_without_initial_locals():
+    """set_model works when the console starts with no model or imports."""
+    console = ConsoleManager()
+    model = mesa.Model(rng=42)
+    console.set_model(model)
+    console.execute_code("result = model", lambda _: None)
+    assert console.console.locals["result"] is model
+
+
+def test_format_command_html_escapes_html_and_preserves_indentation():
+    """format_command_html must escape HTML special characters and keep indentation."""
+    entry = ConsoleEntry(
+        command='for a in agents:\n    if a.x<5 and a.y>0 & 1:\n        print("<b>ok</b>")'
+    )
+    html = format_command_html(entry)
+
+    assert "a.x&lt;5&nbsp;and&nbsp;a.y&gt;0&nbsp;&amp;&nbsp;1:" in html
+    assert "&nbsp;&nbsp;&nbsp;&nbsp;if&nbsp;" in html
+    assert (
+        '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;print("&lt;b&gt;ok&lt;/b&gt;")'
+        in html
+    )
+    assert "<b>" not in html
+
+
+def test_command_console_markdown_preserves_angle_brackets():
+    """Angle brackets in Python commands must not be stripped or parsed as HTML tags."""
+    entry = ConsoleEntry(command="x<y and y>z", output="True\n")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+    box, rc = solara.render(solara.Markdown(raw_html), handle_error=False)
+    try:
+        widget = box.children[0]
+        # Support both HTML-based and template-based Markdown widgets.
+        rendered = widget.html if hasattr(widget, "html") else widget.template
+
+        assert "x&lt;y" in rendered
+        assert "y&gt;z" in rendered
+        assert "<span>xz</span>" not in rendered
+    finally:
+        rc.close()
+
+
+def test_console_entries_readable_in_dark_theme():
+    """Console entries must not draw theme-colored text on a solid light background.
+
+    The text color comes from the theme (white in dark mode), so any background
+    behind it has to be translucent to stay readable in both themes.
+    """
+    entry = ConsoleEntry(command="model.time", output="3.0")
+    raw_html = format_command_html(entry) + format_output_html(entry)
+
+    backgrounds = re.findall(r"background-color:\s*([^;]+);", raw_html)
+    assert backgrounds  # commands are still highlighted
+    for background in backgrounds:
+        assert background.startswith("rgba(") or background == "transparent"
+
+
+def test_copy_renderer_keeps_setup_kwargs():
+    """Reset rebuilds the renderer with copy_renderer, which must keep the setup kwargs."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), random=random.Random(42))
+
+    renderer = (
+        SpaceRenderer(model, backend="matplotlib")
+        .setup_structure(grid_color="red")
+        .setup_agents(lambda _: AgentPortrayalStyle(), cmap="viridis")
+    )
+    new_renderer = copy_renderer(renderer, model)
+
+    assert new_renderer.draw_space_kwargs == {"grid_color": "red"}
+    assert new_renderer.draw_agent_kwargs == {"cmap": "viridis"}
+
+    # the copies should not share the same dict with the original renderer
+    assert new_renderer.draw_space_kwargs is not renderer.draw_space_kwargs
+    assert new_renderer.draw_agent_kwargs is not renderer.draw_agent_kwargs
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_renders_spawning_agents(backend):
+    """SolaraViz must render agents that are spawned after step 0."""
+
+    class SpawningModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
+
+        def step(self):
+            agent = CellAgent(self)
+            agent.cell = self.grid[(2, 2)]
+
+    model = SpawningModel()
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+        .render()
+    )
+
+    # Initial render with 0 agents
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert renderer.agent_mesh is None
+
+    # Step the model: agent spawns
+    model.step()
+    assert len(model.agents) == 1
+
+    # Re-render in SolaraViz
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        assert any(len(c.get_offsets()) > 0 for c in collections)
+    else:
+        assert renderer.agent_mesh is not None
+
+    # Verify that when setup_agents was not called, agent drawing is skipped
+    no_agents_renderer = SpaceRenderer(model, backend=backend).render()
+    solara.render(
+        SolaraViz(model, no_agents_renderer, components=[]), handle_error=False
+    )
+    assert no_agents_renderer.agent_mesh is None
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_solara_viz_population_recovery(backend):
+    """SolaraViz must recover agent rendering after population drops to zero."""
+
+    class PopulationRecoveryModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.grid = OrthogonalMooreGrid((5, 5), random=self.random)
+            # Step 0: start with 1 agent
+            agent = CellAgent(self)
+            agent.cell = self.grid[(1, 1)]
+            self.step_idx = 0
+
+        def step(self):
+            self.step_idx += 1
+            if self.step_idx == 1:
+                # Step 1: population drops to 0
+                for a in list(self.agents):
+                    a.remove()
+            elif self.step_idx == 2:
+                # Step 2: population recovers / respawns
+                agent = CellAgent(self)
+                agent.cell = self.grid[(2, 2)]
+
+    model = PopulationRecoveryModel()
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_agents(lambda _: AgentPortrayalStyle(color="red"))
+        .render()
+    )
+
+    # Step 0: initial render with 1 agent
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert len(model.agents) == 1
+    assert renderer.agent_mesh is not None
+
+    # Step 1: population drops to 0
+    model.step()
+    assert len(model.agents) == 0
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    assert renderer.agent_mesh is None
+
+    # Step 2: population recovers
+    model.step()
+    assert len(model.agents) == 1
+    solara.render(SolaraViz(model, renderer, components=[]), handle_error=False)
+    if backend == "matplotlib":
+        collections = renderer.canvas.collections
+        assert any(len(c.get_offsets()) > 0 for c in collections)
+    else:
+        assert renderer.agent_mesh is not None
+
+
+def test_post_process_reapplied_on_rerender():
+    """post_process overlays survive re-renders of the matplotlib space (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.axhline(2, color="red")
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.lines) == 1
+
+
+def test_post_process_texts_not_duplicated_on_rerender():
+    """Text overlays are re-applied, not duplicated, on re-render (#4296)."""
+    model = mesa.Model(rng=42)
+    model.grid = OrthogonalMooreGrid((5, 5), torus=True, random=model.random)
+
+    renderer = SpaceRenderer(model, backend="matplotlib")
+    renderer.post_process = lambda ax: ax.annotate("target", xy=(2, 2))
+
+    for _ in range(3):
+        SpaceRendererComponent.f(model, renderer, [])
+        assert len(renderer.canvas.texts) == 1
+
+
+def test_grid_cards_scale_images_to_fit():
+    """Images in the default grid cards must be constrained to their card."""
+
+    class EmptyModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+
+    def Text(model):
+        return solara.Text("component")
+
+    _, rc = solara.render(
+        SolaraViz(EmptyModel(), components=[Text]), handle_error=False
+    )
+
+    css = [
+        str(widget.template)
+        for widget in rc.find(ipyvue.VueTemplate).widgets
+        if ".vgl-item img" in str(widget.template)
+    ]
+    assert len(css) == 1
+    assert "max-height: 100%" in css[0]
+    assert "max-width: 100%" in css[0]
+    assert "object-fit: contain" in css[0]
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_plot_component_draws_grid_in_both_backends(backend, mocker):
+    """grid=True draws grid lines with either backend."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+
+    post_process = mocker.Mock(side_effect=lambda canvas: canvas)
+    plot, _ = make_plot_component(
+        "Balance", backend=backend, post_process=post_process, grid=True
+    )
+    _, context = solara.render(plot(model), handle_error=False)
+    context.close()
+
+    canvas = post_process.call_args.args[0]
+    if backend == "matplotlib":
+        lines = canvas.xaxis.get_gridlines() + canvas.yaxis.get_gridlines()
+        assert lines
+        assert all(line.get_visible() for line in lines)
+    else:
+        encoding = canvas.to_dict()["encoding"]
+        assert encoding["x"]["axis"]["grid"] is True
+        assert encoding["y"]["axis"]["grid"] is True
+
+
+@pytest.mark.parametrize("restore_grid", [False, True])
+def test_matplotlib_plot_grid_overrides_style_before_post_process(restore_grid):
+    """grid=False hides style gridlines, but post_process can restore them."""
+    model = mesa.Model(rng=1)
+    model.datacollector = mesa.DataCollector(model_reporters={"Balance": "balance"})
+    model.balance = 37
+    model.datacollector.collect(model)
+    axes = []
+
+    def post_process(ax):
+        axes.append(ax)
+        if restore_grid:
+            ax.grid(True)
+
+    plot, _ = make_plot_component(
+        "Balance", backend="matplotlib", grid=False, post_process=post_process
+    )
+    with plt.rc_context({"axes.grid": True}):
+        _, context = solara.render(plot(model), handle_error=False)
+        context.close()
+
+    ax = axes[-1]
+    for lines in (ax.get_xgridlines(), ax.get_ygridlines()):
+        assert lines
+        assert all(line.get_visible() == restore_grid for line in lines)
+
+
+def test_altair_plot_component_warns_that_save_format_is_unused():
+    """save_format only applies with Matplotlib, so Altair warns instead of failing."""
+    with pytest.warns(UserWarning, match="save_format is unused"):
+        make_plot_component("Balance", backend="altair", save_format="svg")
+
+
+def test_playback_does_not_step_after_pause(mocker):
+    """Pausing during the play interval must prevent further steps."""
+    model = DummyModel()
+    task = mocker.patch("solara.lab.use_task")
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.reactive(model),
+            render_interval=solara.reactive(20),
+            play_interval=solara.reactive(500),
+            use_threads=solara.reactive(False),
+        )
+
+    _, rc = solara.render(Page(), handle_error=False)
+
+    try:
+        rc.find(vw.Btn, children=["▶"]).widget.click()
+        playback = task.call_args.args[0]
+
+        def pause_during_sleep(_):
+            rc.find(vw.Btn, children=["❚❚"]).widget.click()
+
+        clock = mocker.patch("mesa.visualization.solara_viz.time")
+        clock.sleep.side_effect = pause_during_sleep
+
+        playback()
+
+        clock.sleep.assert_called_once_with(0.5)
+        assert rc.find(vw.Btn, children=["▶"]).widget is not None
+        assert model.time == 0
+
+        # Manual stepping must still work after pausing.
+        rc.find(vw.Btn, children=["Step"]).widget.click()
+        assert model.time == 20
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize(
+    ("default", "entered", "expected"),
+    [
+        ("A123", "00123", "00123"),
+        ("A123", "1e3", "1e3"),
+        ("00100", "00123", "00123"),
+        (42, "100", 100),
+        (0.5, "0.25", 0.25),
+    ],
+)
+def test_input_text_preserves_text_parameters(monkeypatch, default, entered, expected):
+    """Text parameters retain their type while numeric inputs still convert."""
+    widget = Mock()
+    on_change = Mock()
+    monkeypatch.setattr(solara, "InputText", widget)
+    _, rc = solara.render(
+        UserInputs({"parameter": {"type": "InputText", "value": default}}, on_change),
+        handle_error=False,
+    )
+    try:
+        widget.call_args.kwargs["on_value"](entered)
+        on_change.assert_called_once_with("parameter", expected)
+    finally:
+        rc.close()

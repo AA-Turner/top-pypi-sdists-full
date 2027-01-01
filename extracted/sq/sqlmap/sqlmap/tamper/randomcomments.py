@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -17,6 +17,10 @@ __priority__ = PRIORITY.LOW
 def tamper(payload, **kwargs):
     """
     Inserts random inline comments within SQL keywords (e.g. SELECT -> S/**/E/**/LECT)
+
+    Notes:
+        * Keyword split by comments is not valid in any (modern) DBMS. Hence, usable only if
+          the target (or its protection) removes the comments prior to running the query
 
     >>> import random
     >>> random.seed(0)

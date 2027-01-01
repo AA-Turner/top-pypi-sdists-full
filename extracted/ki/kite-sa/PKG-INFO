@@ -1,0 +1,102 @@
+Metadata-Version: 2.5
+Name: kite-sa
+Version: 1.15.3
+Summary: Official Python client for the Kite API: Saudi real-estate listings and market data.
+Project-URL: Homepage, https://platform.kite.sa
+Project-URL: Documentation, https://platform.kite.sa/docs/guides/quickstart
+Project-URL: API reference, https://platform.kite.sa/docs
+Project-URL: Changelog, https://platform.kite.sa/changelog
+License-Expression: MIT
+License-File: LICENSE
+Keywords: api,kite,listings,real-estate,saudi-arabia
+Classifier: Programming Language :: Python :: 3
+Classifier: Typing :: Typed
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+
+# kite-sa
+
+The official Python client for the [Kite API](https://platform.kite.sa/docs): every live rental and sale listing in Saudi Arabia, deduplicated across 55+ sources. Standard library only, Python 3.9+.
+
+```bash
+pip install kite-sa
+```
+
+```python
+from kite_sa import Kite, KiteError
+
+kite = Kite()  # reads KITE_API_KEY
+
+page = kite.listings.search(city="riyadh", listing_type="rent", beds=3, limit=25)
+print(page["data"][0]["price"]["yearly_sar"])
+
+# Every result, fetching pages as you go (stops at your plan's paging depth).
+for listing in kite.listings.search_all(city="jeddah", listing_type="sale"):
+    print(listing["id"], listing["location"]["neighborhood_name_en"])
+
+try:
+    kite.listings.get(1)
+except KiteError as e:
+    print(e.status, e.code, e.request_id)
+```
+
+Get a key at [platform.kite.sa](https://platform.kite.sa/?utm_source=pypi&utm_medium=referral).
+
+- Lists are sent comma-separated: `property_type=["apartment", "villa"]`.
+- `429` and `5xx` (and network errors) are retried, honoring `Retry-After`. A monthly-quota `429` isn't waited out; it raises.
+- POSTs are safe to retry: each carries an `Idempotency-Key`, generated for you unless you pass `idempotency_key="..."` (`kite.organization.keys.create(name="CI", idempotency_key=my_key)`), and every retry reuses it.
+- `kite.paginate(kite.transactions.search, city="riyadh")` follows the cursor of any list endpoint; for one with a path argument, wrap it: `kite.paginate(lambda **p: kite.projects.units(42, **p))`.
+- Webhook verification: `from kite_sa.webhooks import SIGNATURE_HEADER, verify_signature`; `verify_signature(request.headers[SIGNATURE_HEADER], raw_body, secret)` is truthy when valid and carries `.reason` when not. Constant-time compare, five-minute window, and `secret` may be a list during a rotation. `parse_event` also parses the event; see below.
+- Namespaces, generated from the API's OpenAPI spec so they track it exactly:
+  `listings`, `market`, `analytics`, `projects`, `reference`, and
+  `organization` (admin keys). `listings.search_all(...)` pages for you by
+  following the cursor, and `request(method, path, query, body)` reaches
+  anything not yet wrapped.
+- `cities.list / neighborhoods / directions` still work; they are the 0.1.0
+  names for what is now `reference`.
+
+## Receiving webhooks
+
+`parse_event` verifies a delivery and returns its event as a `TypedDict` (`WebhookEvent`, matching the API's OpenAPI `webhooks` schemas). It raises `WebhookError` on a bad signature, a body that isn't an event, or an event type newer than this SDK. Pass the raw body, before any JSON parsing.
+
+```python
+import os
+from flask import Flask, request
+from kite_sa.webhooks import SIGNATURE_HEADER, WebhookError, parse_event
+
+app = Flask(__name__)
+
+
+@app.post("/kite-webhook")
+def kite_webhook():
+    try:
+        event = parse_event(request.headers.get(SIGNATURE_HEADER), request.get_data(), os.environ["KITE_WEBHOOK_SECRET"])
+    except WebhookError as e:
+        app.logger.warning("rejected webhook: %s", e.reason)
+        return "", 400
+    if event.get("test") or already_seen(event["id"]):  # event["id"] is the Kite-Event-Id header
+        return "", 204
+    if event["type"] == "listing.created":
+        save(event["data"])
+    elif event["type"] == "listing.price_changed":
+        reprice(event["data"]["listing_id"], event["data"]["price_yearly_sar"])
+    elif event["type"] == "listing.delisted":
+        remove(event["data"]["listing_id"])
+    return "", 204  # any 2xx accepts; anything else is retried
+```
+
+Deliveries are at least once, so deduplicate on `event["id"]` (the `Kite-Event-Id` header). Test events carry `"test": True`.
+
+## Incremental listing sync
+
+Keep one checkpoint per filter set. Start with an empty checkpoint for an initial load. Save each page before advancing its checkpoint, then pass the saved fields on the next run. Preserve the timestamp string exactly. Use delisting webhooks for removals.
+
+```python
+filters = {"city": "riyadh", "listing_type": "rent"}
+checkpoint = load_checkpoint(filters) or {}
+for page in kite.listings.sync(**filters, **checkpoint):
+    upsert_listings(page["data"])
+    save_checkpoint(filters, page["checkpoint"])
+```
+
+Supply your own storage functions. The helper uses `updated_asc` and can continue across the result window. On Starter, Growth and Scale, a new or changed listing counts as one listing toward the month. Unchanged repeats count as one for every ten, rounded up per page.

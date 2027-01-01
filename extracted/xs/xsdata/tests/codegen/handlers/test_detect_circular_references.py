@@ -52,7 +52,23 @@ class DetectCircularReferencesTests(FactoryTestCase):
         third_flags = [tp.circular for tp in third.types()]
         self.assertEqual([False], third_flags)
 
-    def test_build_reference_types(self) -> None:
+    def test_process_with_shared_reference(self) -> None:
+        first = ClassFactory.create()
+        second = ClassFactory.create()
+        third = ClassFactory.create()
+        shared = ClassFactory.elements(1)
+
+        first.attrs.append(AttrFactory.reference("second", reference=second.ref))
+        second.attrs.append(AttrFactory.reference("shared", reference=shared.ref))
+        second.attrs.append(AttrFactory.reference("third", reference=third.ref))
+        third.attrs.append(AttrFactory.reference("shared", reference=shared.ref))
+        self.container.extend([first, second, third, shared])
+
+        self.processor.process(first)
+
+        self.assertFalse(first.attrs[0].types[0].circular)
+
+    def test_build_referrers(self) -> None:
         target = ClassFactory.create()
         inner = ClassFactory.create()
 
@@ -65,11 +81,13 @@ class DetectCircularReferencesTests(FactoryTestCase):
 
         self.container.add(target)
 
-        self.processor.build_reference_types()
+        self.processor.build_referrers()
 
         expected = {
-            target.ref: [inner_attr.types[0]],
-            inner.ref: [inner_attr.types[0]],
+            target.ref: [
+                (target.ref, inner_attr.types[0]),
+                (inner.ref, inner_attr.types[0]),
+            ],
         }
 
-        self.assertEqual(expected, self.processor.reference_types)
+        self.assertEqual(expected, self.processor.referrers)

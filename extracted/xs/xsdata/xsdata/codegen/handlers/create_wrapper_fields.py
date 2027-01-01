@@ -36,24 +36,28 @@ class CreateWrapperFields(RelativeHandlerInterface):
         if wrapped:
             ClassUtils.rename_duplicate_attributes(target)
 
-            if inner:
+            if wrapped_inner:
                 ClassUtils.clean_inner_classes(target)
 
     @classmethod
     def wrap_field(cls, source: Attr, attr: Attr, inner: bool):
         """Create a wrapper field.
 
-        Clone the source attr and update its name, local name and wrapper
-        attributes.
+        Clone the source attr, keep the wrapper name and docs for the
+        field and set the wrapper attribute.
 
         Args:
             source: The source attr instance
             attr: The attr instance to wrap
             inner: Specify if the source is from an inner class
         """
+        name = attr.name
+        help = attr.help
         wrapper = attr.local_name
 
         attr.swap(source)
+        attr.name = name
+        attr.help = help
         attr.wrapper = wrapper
         attr.types[0].forward = False
 
@@ -71,17 +75,11 @@ class CreateWrapperFields(RelativeHandlerInterface):
             A tuple of whether the source attr is inner and the source attr.
         """
         tp = attr.types[0]
-        inner = False
-        if tp.forward:
-            source = self.container.find_inner(parent, tp.qname)
-            inner = True
-        else:
-            source = self.container.first(tp.qname)
-
+        source = self.find_source(parent, tp)
         if self.validate_source(source, attr.namespace):
-            return inner, source.attrs[0]
+            return tp.forward, source.attrs[0]
 
-        return inner, None
+        return tp.forward, None
 
     @classmethod
     def validate_attr(cls, attr: Attr) -> bool:

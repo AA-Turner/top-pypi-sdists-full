@@ -1,0 +1,143 @@
+[package]
+name = "elixcee"
+version = "1.10.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["kent-tokyo <kent-tokyo@users.noreply.github.com>"]
+repository = "https://github.com/kent-tokyo/elixcee"
+homepage = "https://github.com/kent-tokyo/elixcee"
+description = "Run Excel VBA macros, recalculate formulas and edit xlsx/xlsm without Microsoft Excel (headless, Linux/macOS/Windows)"
+license = "MIT"
+keywords = ["excel", "vba", "xlsx", "spreadsheet", "headless"]
+categories = ["simulation", "text-processing"]
+readme = "README.md"
+# Local calibration helpers are deliberately kept out of registry packages;
+# they remain available from the checkout via `cargo run --bin ...`.
+exclude = [
+    "compat/benchmarks/",
+    "examples/bench_workbook.rs",
+    "examples/realworld_check.rs",
+    "compat/realworld/",
+    "formal/",
+    "src/bin/measure_formula_dirty.rs",
+    "src/bin/measure_reader_inprocess.rs",
+    "src/bin/measure_reader_vm_load.rs",
+    "src/bin/measure_reader_write_inprocess.rs",
+    "src/bin/benchmark_vba_vm.rs",
+]
+
+[workspace]
+members = ["crates/elixcee-types", "crates/elixcee-vba"]
+# fuzz/ is edition 2021 (root is 2024) and built via its own `cargo fuzz`
+# toolchain — excluded so it keeps resolving as its own workspace root
+# rather than being swept into this one.
+exclude = ["fuzz"]
+
+[lib]
+name = "elixcee"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+python = ["dep:pyo3", "pyo3/extension-module", "decrypt"]
+# Open password-protected .xlsx/.xlsm (`reader::decrypt_workbook`,
+# `elixcee decrypt`). Part of `python` and of the release CLI binaries.
+decrypt = ["dep:aes", "dep:sha1", "dep:sha2"]
+# Decode non-UTF-8 text: Shift_JIS/GBK/Big5/EUC-KR CSV and HTML, and Excel
+# 5.0/95 `.xls` text in those code pages. `.xls` and `.xlsb` themselves are
+# read natively in every build; the name is kept for compatibility.
+legacy-formats = ["dep:encoding_rs"]
+# Experimental: drive another application's objects from VBA (`vm::host`).
+host = ["elixcee-vba/host"]
+
+[package.metadata.docs.rs]
+features = ["host"]
+
+[dependencies]
+elixcee-types = { path = "crates/elixcee-types", version = "0.7.0" }
+elixcee-vba = { path = "crates/elixcee-vba", version = "0.3.0" }
+pyo3 = { version = "0.29.0", optional = true }
+# default-features off: elixcee only ever reads/writes Stored/Deflated zip entries
+# (grep-confirmed — no zstd/bzip2/lzma/AES anywhere in src/), but zip's *default*
+# feature set pulls in zstd-sys (a C library) and getrandom's aes-crypto path, both
+# of which fail to compile for wasm32-unknown-unknown in this toolchain (no C
+# codegen backend for that triple). "deflate" alone covers Stored (always
+# available) + Deflated via zlib-rs (pure Rust), closing the gap with no feature
+# loss for any real .xlsx/.xlsm/.ods (Excel/LibreOffice always emit Stored/
+# Deflated) — see crates/elixcee-wasm's Cargo.toml doc comment and
+# docs/xlsx-architecture.md's Phase 2B-0/2B WASM bridge section.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+# Raw Deflate: recovery of truncated ZIP entries in `elixcee repair`, and
+# parallel sheet compression in src/zip_out.rs. Already in the tree through
+# zip (same zlib-rs backend), so no new crates.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+# Used only by measurement binaries for Unix process resource counters.
+libc = "0.2"
+regex = "1.12"
+# Fast substring search; already in the tree through regex.
+memchr = "2"
+# CRC-32 (combined across chunks) for src/zip_out.rs; already in the tree.
+crc32fast = "1.5"
+# Decodes Shift_JIS and other non-UTF-8 text (CSV/HTML saved as .xls, and
+# Excel 5.0/95 workbooks) under `legacy-formats`.
+encoding_rs = { version = "0.8", optional = true }
+aes = { version = "0.8", optional = true }
+sha1 = { version = "0.10", optional = true }
+sha2 = { version = "0.10", optional = true }
+foldhash = "0.2"
+
+# Shortest-digit float text for saved cell values (several times faster than
+# `Display`; src/float_text.rs keeps the text identical). Native only: the
+# WASM build keeps `Display` and its size.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+zmij = "1"
+
+[dev-dependencies]
+# Test oracle only: the native .xlsx/.xls/.xlsb readers are checked against it.
+calamine   = "0.39"
+proptest   = "1"
+criterion  = { version = "0.5", features = ["html_reports"] }
+# Dev-only: lets integration tests parse --json CLI output with a real JSON
+# parser instead of substring matching. Does not affect the release binary's
+# runtime dependencies (hand-rolled JSON writer stays in src/diagnostics.rs).
+serde_json = "1"
+# Dev-only: lets tests/blackbox.rs parse declarative *.toml fixture files.
+# Does not affect the release binary's runtime dependencies.
+toml = "0.8"
+
+[[bench]]
+name = "vm_bench"
+harness = false
+
+# Cross-crate inlining (zlib-rs, the XML scanner, the writers): about 10% less
+# wall time on 1M-cell read, write and edit than the default release profile,
+# at the cost of a longer build. PR CI turns it off (.github/workflows/ci*.yml).
+# Applies to the CLI, MCP server, Python wheels and WASM built from this
+# repository, not to crates that depend on elixcee.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# MEASUREMENT-ONLY — not part of the shipped build. crates/elixcee-wasm/build.sh (the
+# script that actually produces what packages/xlsx vendors) calls `wasm-pack build`, which
+# uses the standard `release` profile, not this one; the 237,825-byte artifact reported in
+# this initiative's docs/commit history came from release + wasm-opt, NOT from
+# wasm-release. This profile exists only so a `cargo build --profile wasm-release --target
+# wasm32-unknown-unknown -p elixcee-wasm` one-off can show whether opt-level="z"/LTO/strip
+# would shrink the module further (useful context if size ever becomes a concern) —
+# regenerate that number by running the command above and checking
+# target/wasm32-unknown-unknown/wasm-release/elixcee_wasm.wasm's size, don't assume it's
+# what ships. Never applied to the default `release` profile, so it can't affect the CLI or
+# `python`-feature build (panic = "abort" in particular would be wrong there: pyo3's
+# extension-module glue needs unwinding to turn a Rust panic into a catchable Python
+# exception).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[[example]]
+name = "host_app"
+required-features = ["host"]

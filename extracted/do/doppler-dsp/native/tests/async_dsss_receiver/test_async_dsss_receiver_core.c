@@ -41,12 +41,12 @@
 #include "doppler/carrier_acq/carrier_acq_core.h" /* its blob magic, for forging */
 #include "doppler/correlator/correlator_private.h" /* the search's extra block */
 #include "doppler/doppler_channel/doppler_channel_core.h"
-#include "doppler/gold/gold_core.h" /* the specification Gold-1023 for the Es/N0-floor sweep   */
 #include "doppler/ppe/ppe_core.h" /* the fine hand-over's estimator */
 #include "doppler/spectral/spectral_core.h" /* dp_kaiser_window */
 #include "dp_air_test.h"
 #include "dp_chunk_inv.h"
 #include "dp_dsss_test.h"
+#include "dp_gap_frame_test.h"
 #include "dp_rng_test.h"
 #include "dp_s415_test.h"
 #include "dp_state_test.h"
@@ -97,17 +97,17 @@ _stream (dp_async_dsss_receiver_state_t *rx, const float _Complex *x, size_t n,
 static int
 _test_arg_validation (void)
 {
-  DP_CHECK (dp_async_dsss_receiver_create (NULL, 0, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                NULL, 0, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL);
   /* A 1-chip code: refused, where the Dll built under dp_xnn used to abort
      the process once it refused the code (doppler#2103). */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 1, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 1, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL);
   /* Refused by create itself, where each reached a dp_xnn build and
      aborted the process (doppler#2103): the searcher's own domain (a pfa of
@@ -117,47 +117,48 @@ _test_arg_validation (void)
   {
     dp_async_dsss_receiver_state_t *ok = dp_async_dsss_receiver_create (
         CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8, 0, 0.5,
-        4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, 0.0, 0.0, true);
+        4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL, 0.0, true, -1,
+        0, 0.0);
     DP_CHECK (ok != NULL);
     dp_async_dsss_receiver_destroy (ok);
   }
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 2.0, 0.9, 100.0, 4, 8, 0, 0.5,
-                                           4, 14.0, 64, 8, false, 100000,
-                                           2.5e9, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 2.0, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* pfa */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 1, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           2.5e9, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 1,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* sps */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           1e-305, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 1e-305, 0.0, false,
+                NULL, 0.0, true, -1, 0, 0.0)
             == NULL); /* carrier */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 1.5, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           2.5e9, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 1.5, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* pd */
   /* A symbol rate at either extreme: 5e-324 underflowed the chain's ratio
      to 0, and one past the chip rate sized the scratch at ~4e12 samples.
      The 2^20-partial cap holds at one segment too (doppler#2103). */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 5e-324, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           2.5e9, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 5e-324, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4,
+                8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false,
+                NULL, 0.0, true, -1, 0, 0.0)
             == NULL); /* symbol_rate underflows the ratio */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e15, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           2.5e9, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e15, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4,
+                8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false,
+                NULL, 0.0, true, -1, 0, 0.0)
             == NULL); /* symbol_rate past the chip rate */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 0.1, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 1, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           2.5e9, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 0.1, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 1, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* 1e6 / (7 * 0.1) partials at ONE segment */
   /* A symbol of more than 2^20 Dll partials -- here 4 * 1e6 / (7 * 0.1),
      about 5.7e6 -- is refused at create by the receiver's own chain-ratio
@@ -165,20 +166,20 @@ _test_arg_validation (void)
      is the same count the Dll's aid refuses past, so this case pins the
      receiver's clause, not the aid's: the tracker sets the period
      mid-stream, where a refusal used to drop the aid silently (#2103). */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 0.1, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 0.1, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL);
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 0.0, 1e3, 2.0 * 0.0, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 0.0, 1e3, 2.0 * 0.0, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* chip_rate <= 0 */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 3,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 3, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* m not 2 */
   /* BPSK only (doppler#4159): 4 and 8 are refused and the sentence names the
      order; 2 builds and leaves none, over one a refusal left; create() refuses
@@ -191,11 +192,12 @@ _test_arg_validation (void)
       const int                       m = orders[i];
       dp_async_dsss_receiver_state_t *q = dp_async_dsss_receiver_create_why (
           CODE7, 7, 1e6, 1e3, 2.0 * 1e6, m, 55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-          0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true,
-          &why);
+          0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true,
+          -1, 0, 0.0, &why);
       dp_async_dsss_receiver_state_t *p = dp_async_dsss_receiver_create (
           CODE7, 7, 1e6, 1e3, 2.0 * 1e6, m, 55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-          0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+          0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true,
+          -1, 0, 0.0);
       DP_CHECK ((q != NULL) == (m == 2) && (p != NULL) == (m == 2));
       char named[16];
       (void)snprintf (named, sizeof named, "m = %d ", m);
@@ -206,35 +208,36 @@ _test_arg_validation (void)
     }
   why = "stale";
   DP_CHECK (dp_async_dsss_receiver_create_why (
-                CODE7, 7, 0.0, 1e3, 0.0, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0,
-                true, &why)
+                CODE7, 7, -1.0, 1e3, 0.0, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
+                0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0,
+                true, -1, 0, 0.0, &why)
                 == NULL
-            && why == NULL);
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 0, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, 0.0, false, 0.0, 0.0, true)
+            && why && strncmp (why, "chip_rate is -1 ", 16) == 0);
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 0, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* segments < 1 */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           -1.0, 0.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, -1.0, 0.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* carrier_freq_hz < 0 */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, -1.0, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, -1.0, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* fade_hold_s < 0 */
-  DP_CHECK (dp_async_dsss_receiver_create (CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2,
-                                           55.0, 1e-3, 0.9, 100.0, 4, 8, 0,
-                                           0.5, 4, 14.0, 64, 8, false, 100000,
-                                           0.0, NAN, false, 0.0, 0.0, true)
+  DP_CHECK (dp_async_dsss_receiver_create (
+                CODE7, 7, 1e6, 1e3, 2.0 * 1e6, 2, 55.0, 1e-3, 0.9, 100.0, 4, 8,
+                0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, NAN, false, NULL,
+                0.0, true, -1, 0, 0.0)
             == NULL); /* fade_hold_s NaN */
 
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8,
-      0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true,
+      -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (rx)
     {
@@ -275,8 +278,8 @@ _test_acquire_and_decode (void)
 
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     {
@@ -306,8 +309,8 @@ _test_acquire_and_decode (void)
 
   dp_async_dsss_receiver_state_t *rx2 = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx2 != NULL);
   if (rx2)
     {
@@ -328,8 +331,8 @@ _test_acquire_and_decode (void)
   /* ── state-serialization round trip, while searching ─────────────────── */
   dp_async_dsss_receiver_state_t *rx3 = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx3 != NULL);
   if (rx3)
     {
@@ -340,7 +343,7 @@ _test_acquire_and_decode (void)
       dp_async_dsss_receiver_state_t *rx4 = dp_async_dsss_receiver_create (
           CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
           500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
-          0.0, 0.0, true);
+          NULL, 0.0, true, -1, 0, 0.0);
       DP_CHECK (rx4 != NULL);
       if (rx4)
         {
@@ -414,7 +417,8 @@ _test_give_up_cap (void)
           CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
           fine ? 500.0 : NO_FINE_CODE7_HZ, 4, 8, 0, fine ? 0.5 : NO_FINE_DB, 4,
           14.0, 16, 4, true, 1 /* refine_max_n_blocks */,
-          0.0 /* carrier_freq_hz: aiding off */, 0.0, false, 0.0, 0.0, true);
+          0.0 /* carrier_freq_hz: aiding off */, 0.0, false, NULL, 0.0, true,
+          -1, 0, 0.0);
       DP_REQUIRE (rx != NULL && rx->fine_on == fine);
       float _Complex *syms;
       size_t          n_syms = _stream (rx, x, n, te, &syms);
@@ -507,7 +511,7 @@ _test_spec_ramp_decode (void)
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       code, sf, chip_rate, sym_rate, chip_rate * (double)spc, 2, cn0, 1e-2,
       0.9, 500.0, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
-      0.0, 0.0, true);
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     {
@@ -570,7 +574,7 @@ _test_symbol_domain (void)
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
           CODE7, 7, rows[i].chip, rows[i].sym, 3.0 * rows[i].chip, 2, 58.0,
           1e-2, 0.9, 500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0,
-          0.0, false, 0.0, 0.0, true);
+          0.0, false, NULL, 0.0, true, -1, 0, 0.0);
       DP_CHECK ((rx != NULL) == rows[i].built);
       dp_async_dsss_receiver_destroy (rx);
     }
@@ -657,7 +661,7 @@ _test_handover_under_clock_offset (void)
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
           code, sf, chip_rate, sym_rate, chip_rate * (double)spc, 2, cn0, 1e-2,
           0.9, 1.2 * ppm * 1e-6 * carrier, 4, 8, 0, 0.5, 4, margin_db, 64, 8,
-          false, 100000, carrier, 0.0, false, 0.0, 0.0, true);
+          false, 100000, carrier, 0.0, false, NULL, 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (rx != NULL);
       float _Complex *syms;
       size_t          n_syms = _stream (rx, x, n, te, &syms);
@@ -785,7 +789,7 @@ _test_clock_offset_decodes_inside_the_allocation (void)
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
           code, sf, chip_rate, sym_rate, fs, 2, cn0, 1e-2, 0.9,
           1.2 * ppm * 1e-6 * carrier, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false,
-          100000, carrier, 0.0, false, 0.0, 0.0, true);
+          100000, carrier, 0.0, false, NULL, 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (rx != NULL);
       size_t ns = 0, run = 0, lock = SIZE_MAX;
       /* Each flag's longest sustained run, symbols: a draw that never
@@ -940,7 +944,7 @@ _test_spec_combined_scenario_at_spec_floor (void)
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       code, sf, chip_rate, sym_rate, chip_rate * (double)spc, 2, cn0, 1e-2,
       0.9, 500.0, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
-      0.0, 0.0, true);
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     {
@@ -1050,7 +1054,7 @@ _test_awgn_esn0_floor (void)
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
           code, sf, chip_rate, sym_rate, chip_rate * (double)spc, 2, cn0, 1e-3,
           0.9, 100.0, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0,
-          false, 0.0, 0.0, true);
+          false, NULL, 0.0, true, -1, 0, 0.0);
       /* The observed-lock window (dp_ber_lock_all, the five flags the
          receiver publishes, each sustained): every metric is read from
          the moment the link is locked, so a pull-in is never scored. A
@@ -1235,7 +1239,8 @@ _searching_rx_est (int fine, double cn0, double sym_rate, double fade_hold_s,
   return dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, sym_rate, 4.0 * 1.0e6, 2, cn0, 1e-2, 0.9,
       fine ? 500.0 : NO_FINE_CODE7_HZ, 4, 8, 0, fine ? 0.5 : NO_FINE_DB, 4,
-      14.0, 32, 8, false, 100000, 0.0, fade_hold_s, reacquire, 0.0, 0.0, true);
+      14.0, 32, 8, false, 100000, 0.0, fade_hold_s, reacquire, NULL, 0.0, true,
+      -1, 0, 0.0);
 }
 
 static dp_async_dsss_receiver_state_t *
@@ -1554,7 +1559,8 @@ _test_telemetry_reaches_the_search (void)
 {
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8,
-      0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true,
+      -1, 0, 0.0);
   dp_tlm_t *t  = dp_tlm_create (1 << 12);
   dp_tlm_t *t2 = dp_tlm_create (1 << 12);
   DP_CHECK (rx != NULL && rx->acq != NULL && t != NULL && t2 != NULL);
@@ -1598,8 +1604,8 @@ _test_seed_on_searching_flavor (void)
 
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     {
@@ -2077,7 +2083,8 @@ _test_fine_design (void)
   const double fcs[2] = { 2.2e9, 2.8e9 }, ph[3] = { 0.9, 0.99, 0.999 };
   const size_t want[2][3]  = { { 30, 40, 49 }, { 33, 43, 52 } };
   const size_t want_env[2] = { 41, 44 };
-  const double cn0         = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   for (int f = 0; f < 2; f++)
     for (int i = 0; i < 3; i++)
       {
@@ -2250,19 +2257,20 @@ _fine_receiver (const uint8_t *code, double fc, double fs, double max_err_db,
                 bool refine)
 {
   return dp_async_dsss_receiver_create (
-      code, 1023, dp_ccsds_415_chip_rate (fc), DP_CCSDS_415_SYM, fs, 2,
-      dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB), 1e-3, 0.9,
-      DP_CCSDS_415_SPAN_HZ, 4, 8, 0, max_err_db, 4, 14.0, 64, 8, false, 100000,
-      fc, 0.0, false, (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM,
-      dp_s415_r_env (), refine);
+      code, 1023, dp_ccsds_415_chip_rate (fc), DP_CCSDS_415_SYM_TEST, fs, 2,
+      dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST),
+      1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, max_err_db, 4, 14.0, 64, 8,
+      false, 100000, fc, 0.0, false, dp_ccsds_415_frame_default (),
+      dp_s415_r_env (), refine, -1, 0, 0.0);
 }
 
 static int
 _test_fine_every_rate (void)
 {
   const double fcs[2] = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
-  const double cn0    = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const double mhz[]  = {
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const double mhz[] = {
     7.0,  8.0,  9.0,  10.0, 10.5, 11.0, 11.5, 12.0,
     12.5, 13.0, 14.0, 16.0, 18.0, 20.0, 9.5
   }; /* last: it once asked for 6 GB */
@@ -2276,8 +2284,8 @@ _test_fine_every_rate (void)
         k_min++;
       dp_async_dsss_receiver_fine_t ref, bad;
       DP_REQUIRE (dp_async_dsss_receiver_fine_design (
-                      cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM, 2,
-                      (size_t)k_min, 3000.0, dp_s415_r_env (), 0.25,
+                      cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM_TEST,
+                      2, (size_t)k_min, 3000.0, dp_s415_r_env (), 0.25,
                       64.0 / 12000.0, 1e-3, 0.99, 100000, &ref)
                   == DP_OK);
       for (size_t i = 0; i < sizeof mhz / sizeof *mhz; i++)
@@ -2304,9 +2312,9 @@ _test_fine_every_rate (void)
       /* 37 sums a period, no rate to search: within the design's limit,
          so it is built, and past these bounds. */
       DP_REQUIRE (dp_async_dsss_receiver_fine_design (
-                      cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM, 2, 37,
-                      3000.0, 0.0, 0.25, 64.0 / 12000.0, 1e-3, 0.99, 100000,
-                      &bad)
+                      cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM_TEST,
+                      2, 37, 3000.0, 0.0, 0.25, 64.0 / 12000.0, 1e-3, 0.99,
+                      100000, &bad)
                   == DP_OK);
       DP_CHECK (bad.k == 37
                 && !_fine_fits (&bad, _fine_cost_s (bad.n_s, 0.0), k_min,
@@ -2342,7 +2350,8 @@ static int
 _test_fine_too_costly (void)
 {
   const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_LO);
-  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   /* The last two have no rate to search, and once took minutes to refuse. */
   const struct
   {
@@ -2363,7 +2372,7 @@ _test_fine_too_costly (void)
     {
       dp_async_dsss_receiver_fine_t o = { .too_costly = 0 };
       DP_CHECK (dp_async_dsss_receiver_fine_design (
-                    cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM, 2,
+                    cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM_TEST, 2,
                     rows[i].segs, 3000.0, rows[i].hz_s, 0.25, 64.0 / 12000.0,
                     1e-3, 0.99, 100000, &o)
                 == rows[i].rc);
@@ -2372,7 +2381,7 @@ _test_fine_too_costly (void)
   DP_CHECK (DP_ASYNC_DSSS_RX_FINE_MAX_POINTS >= 2u * 100000000u);
   dp_async_dsss_receiver_fine_t e = { .too_costly = 0 };
   DP_CHECK (dp_async_dsss_receiver_fine_design (
-                cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM, 2, 10,
+                cn0, chip, 1023, 544.0 / 1023.0, DP_CCSDS_415_SYM_TEST, 2, 10,
                 3000.0, 0.0, 0.25, 1e6, 1e-3, 0.99, 100000, &e)
             == DP_ERR_INVALID);
   DP_CHECK (e.too_costly == 1);
@@ -2392,9 +2401,9 @@ _test_fine_too_costly (void)
     {
       dp_async_dsss_receiver_fine_t o = { .too_costly = 0 };
       DP_CHECK (dp_async_dsss_receiver_fine_design (
-                    dp_ccsds_415_cn0 (17.0), chip, 1023, 544.0 / 1023.0,
-                    DP_CCSDS_415_SYM, 2, 10, 3000.0, 8000.0, 0.25,
-                    1023.0 / chip, 1e-3, 0.99, most, &o)
+                    dp_ccsds_415_cn0 (17.0, DP_CCSDS_415_SYM_TEST), chip, 1023,
+                    544.0 / 1023.0, DP_CCSDS_415_SYM_TEST, 2, 10, 3000.0,
+                    8000.0, 0.25, 1023.0 / chip, 1e-3, 0.99, most, &o)
                 == (most == 13 ? DP_ERR_INVALID : DP_OK));
       if (most == 14)
         DP_CHECK (o.blocks == 14 && o.n_rate > 1);
@@ -2581,7 +2590,7 @@ _test_fine_short_dwell_hands_over (void)
   dp_dsss_gold_1023 (code);
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       code, 1023, chip, sym, fs, 2, 70.0, 1e-3, 0.9, 500.0, 4, 8, 0, 0.5, 4,
-      14.0, 1, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      14.0, 1, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true, -1, 0, 0.0);
   DP_REQUIRE (rx != NULL && rx->fine_on);
   const size_t    te   = 2046;
   const size_t    cap  = dp_async_dsss_receiver_steps_max_out (rx, te);
@@ -2750,7 +2759,8 @@ _fine_run (int signal, int long_dwell, int fine, double *ho_hz, int *src,
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       code, sf, chip, sym, fs, 2, design, 1e-3, 0.9,
       fine ? 1500.0 : NO_FINE_GOLD_HZ, 4, 8, 0, fine ? 0.5 : NO_FINE_DB, 4,
-      14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true, -1, 0,
+      0.0);
   /* K is the geometry's: here refine_segments is 10 and K 5. */
   DP_REQUIRE (rx != NULL
               && (fine ? rx->fine_on && rx->fine.k > 1 : !rx->fine_on));
@@ -2924,8 +2934,9 @@ _test_carrier_design_figures (void)
       fabs (DP_ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (0.04, 5.0e6, 1023) - 97.8)
           < 0.05,
       "the acquisition bound is 97.8 Hz at 5 Mcps, bn 0.04");
-  const double fcs[2]    = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
-  const double floor_cn0 = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double fcs[2] = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
+  const double floor_cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   for (int f = 0; f < 2; f++)
     {
       const double chip = dp_ccsds_415_chip_rate (fcs[f]);
@@ -3119,6 +3130,129 @@ _test_an_older_state_is_refused_whole (void)
   return 0;
 }
 
+/* Three designs whose locks have no length are refused, each for its own
+ * reason. The refine's cap of one block leaves it no design; the 7-chip
+ * fixture's search is cheap to size at the edge.
+ *
+ * - A receiver asked for a rate, whose refine then has no design, runs the
+ *   second-order loop, and its locks are sized again for that: the one
+ *   create() that sizes them twice. The angle that loop rests at is why.
+ * - A pool's, at a rate its loop would hold with a fine estimate, is refused
+ *   by the first sizing, for the same angle.
+ * - A third-order receiver rests at no angle: no reason, its C/N0 is too low.
+ *
+ * Sabotage: the second sizing's answer ignored -> the build aborts, red; the
+ * first one's reason dropped -> the pool's is NULL, red; the first one's
+ * answer ignored at third order -> the last is refused for its rate, red. */
+static int
+_an_unsizable_lock_says_why (const uint8_t *code, double edge)
+{
+  dp_async_dsss_receiver_state_t *flat = NULL;
+  double                          c    = edge;
+  while (!flat && c < edge + 0.5)
+    flat = dp_async_dsss_receiver_create (
+        CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, c += 0.05, 1e-2, 0.9, 500.0, 4, 8,
+        0, 0.5, 4, 14.0, 32, 8, false, 1, 0.0, 0.0, false, NULL, 0.0, true, -1,
+        0, 0.0);
+  DP_REQUIRE (flat != NULL && !flat->fine_on && flat->car_order == 2);
+  dp_async_dsss_receiver_destroy (flat);
+  const double top
+      = dp_async_dsss_receiver_max_doppler_rate (c, 1.0e6, 7, false);
+  printf ("  at %.2f dB-Hz the locks have a length at rest and none at "
+          "%.2g Hz/s\n",
+          c, 0.999 * top);
+  for (int pooled = 0; pooled < 2; pooled++)
+    {
+      const char                     *why = NULL;
+      dp_async_dsss_receiver_state_t *rx
+          = (pooled ? dp__async_dsss_receiver_create_cold
+                    : dp_async_dsss_receiver_create_why) (
+              CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, c, 1e-2, 0.9, 500.0, 4, 8,
+              0, 0.5, 4, 14.0, 32, 8, false, 1, 0.0, 0.0, false, NULL,
+              (pooled ? 1.5 : 0.999) * top, true, -1, 0, 0.0, &why);
+      DP_CHECK_MSG (rx == NULL && why && strstr (why, "have no length"),
+                    "refused for the angle the loop rests at");
+      dp_async_dsss_receiver_destroy (rx);
+    }
+  const char                     *why = "unset";
+  dp_async_dsss_receiver_state_t *rx  = dp_async_dsss_receiver_create_why (
+      code, 1023, 3.069e6, 2700.0, 6.138e6, 2, 3.0, 1e-3, 0.9, 5000.0, 4, 8, 0,
+      0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
+      dp_gap_frame (0.02, 2700.0), 100.0, true, -1, 0, 0.0, &why);
+  DP_CHECK_MSG (rx == NULL && why && strstr (why, "cn0_dbhz is 3 dB-Hz"),
+                "refused before its rate is asked");
+  dp_async_dsss_receiver_destroy (rx);
+  return 0;
+}
+
+/* Every rule of create() has a sentence of its own, which opens with the
+   argument it is about and gives the value (#3275). One wrong value at a
+   time in a design that is built without it. The Python face has the longer
+   table, read from its stub: test_async_dsss_refusals.py. */
+static int
+_test_a_refusal_names_its_argument (void)
+{
+  enum
+  {
+    CHIP,
+    SYM,
+    FS,
+    CN0,
+    PFA,
+    PD,
+    SPAN,
+    FC,
+    HOLD,
+    RATE,
+    N_ARG
+  };
+  static const double good[N_ARG]
+      = { 3.069e6, 2700.0, 6.138e6, 0.0, 1e-3, 0.9, 500.0, 0.0, 0.3, 0.0 };
+  static const struct
+  {
+    int         arg;
+    double      value;
+    const char *opens;
+  } rows[] = {
+    { N_ARG, 0.0, NULL }, /* the good design itself */
+    { CHIP, -1.0, "chip_rate is -1 " },
+    { SYM, 0.0, "symbol_rate is 0 " },
+    { SYM, 6000.0, "symbol_rate is 6000 " },
+    { FS, 1.0, "sample_rate is 1 " },
+    { CN0, 3.0, "cn0_dbhz is 3 " },
+    { PFA, 1.0, "pfa is 1 " },
+    { PD, 0.0, "pd is 0 " },
+    { SPAN, -1.0, "doppler_uncertainty must be finite and >= 0, not -1 " },
+    { FC, 1.0, "carrier_freq_hz is 1 " },
+    { HOLD, -1.0, "fade_hold_s is -1 " },
+    { HOLD, 0.0, "fade_hold_s is 0 " },
+    { RATE, -1.0, "doppler_rate must be finite and >= 0, not -1 " },
+  };
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++)
+    {
+      double v[N_ARG];
+      memcpy (v, good, sizeof v);
+      if (rows[i].arg < N_ARG)
+        v[rows[i].arg] = rows[i].value;
+      const char                     *why = NULL;
+      dp_async_dsss_receiver_state_t *rx  = dp_async_dsss_receiver_create_why (
+          code, sizeof code, v[CHIP], v[SYM], v[FS], 2, v[CN0], v[PFA], v[PD],
+          v[SPAN], 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, v[FC], v[HOLD],
+          true, NULL, v[RATE], true, -1, 0, 0.0, &why);
+      if (!rows[i].opens)
+        DP_REQUIRE_MSG (rx && !why, "the design the rows spoil is built");
+      else
+        DP_CHECK_MSG (
+            !rx && why
+                && strncmp (why, rows[i].opens, strlen (rows[i].opens)) == 0,
+            rows[i].opens);
+      dp_async_dsss_receiver_destroy (rx);
+    }
+  return 0;
+}
+
 static int
 _test_unsized_carrier_lock_is_refused (void)
 {
@@ -3133,8 +3267,9 @@ _test_unsized_carrier_lock_is_refused (void)
     {
       const double chip = dp_ccsds_415_chip_rate (fcs[f]);
       DP_CHECK (dp_async_dsss_receiver_carrier_lock_n_noncoh (
-                    dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB), chip,
-                    DP_CCSDS_415_SF, 4, 2)
+                    dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB,
+                                      DP_CCSDS_415_SYM_TEST),
+                    chip, DP_CCSDS_415_SF, 4, 2)
                 == want[f]);
       dp_async_dsss_receiver_state_t *rx = dp_s415_rx (code, fcs[f], true);
       DP_REQUIRE (rx != NULL);
@@ -3196,6 +3331,7 @@ _test_unsized_carrier_lock_is_refused (void)
                 == above);
       dp_async_dsss_receiver_destroy (hi);
     }
+  DP_CHECK (_an_unsizable_lock_says_why (code, edge) == 0);
   return 0;
 }
 
@@ -3235,10 +3371,12 @@ _test_fine_seed_bound (void)
   const double span = 1.2 * 20e-6 * 2.5e9; /* the 20 ppm row's */
   dp_async_dsss_receiver_state_t *a = dp_async_dsss_receiver_create (
       code, 1023, 5.0e6, 2700.0, 1.0e7, 2, 40.0, 1e-2, 0.9, span, 4, 8, 0, 0.5,
-      4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, 0.0, 0.0, true);
+      4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL, 0.0, true, -1, 0,
+      0.0);
   dp_async_dsss_receiver_state_t *b = dp_async_dsss_receiver_create (
       code, 1023, 5.0e6, 2700.0, 1.0e7, 2, 40.0, 1e-2, 0.9, span, 4, 8, 0, 0.5,
-      4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, 0.0, 0.0, true);
+      4, 14.0, 64, 8, false, 100000, 2.5e9, 0.0, false, NULL, 0.0, true, -1, 0,
+      0.0);
   DP_REQUIRE (a && b);
   printf ("  seed bound: 415 point K %d / %zu and %d / %zu blocks; 5 Mcps, "
           "+-%.0f Hz: K %d, %zu blocks, fine_cap %zu\n",
@@ -3338,11 +3476,10 @@ _at_truth (double fc, double margin_db, size_t zero_pad, bool sequential,
   dp_dsss_gold_1023 (code);
   const double                    chip = dp_ccsds_415_chip_rate (fc);
   dp_async_dsss_receiver_state_t *rx   = dp_async_dsss_receiver_create (
-      code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM, DP_CCSDS_415_FS, 2, 41.0,
-      1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, margin_db, 64,
+      code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM_TEST, DP_CCSDS_415_FS, 2,
+      41.0, 1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, margin_db, 64,
       zero_pad, sequential, 100000, fc, 0.0, false,
-      (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM, dp_s415_r_env (),
-      true);
+      dp_ccsds_415_frame_default (), dp_s415_r_env (), true, -1, 0, 0.0);
   if (rx == NULL)
     return NULL;
   rx->samples_in = at; /* the scene's own count, so starts compare */
@@ -3465,11 +3602,11 @@ _test_the_link_without_precompensation (void)
       dp_ccsds_415_rx_t pre, raw;
       memset (&pre, 0, sizeof pre);
       memset (&raw, 0, sizeof raw);
-      DP_REQUIRE (dp_ccsds_415_rx (&pre, DP_CCSDS_415_SF, fcs[f], 0.0, true,
-                                   DP_CCSDS_415_FS, true, NULL)
+      DP_REQUIRE (dp_s415_table (&pre, fcs[f], 0.0, true, DP_CCSDS_415_FS,
+                                 DP_CCSDS_415_SYM_TEST, true, NULL)
                   == 0);
-      DP_REQUIRE (dp_ccsds_415_rx (&raw, DP_CCSDS_415_SF, fcs[f], 0.0, true,
-                                   DP_CCSDS_415_FS, false, NULL)
+      DP_REQUIRE (dp_s415_table (&raw, fcs[f], 0.0, true, DP_CCSDS_415_FS,
+                                 DP_CCSDS_415_SYM_TEST, false, NULL)
                   == 0);
       DP_CHECK (raw.doppler_uncertainty
                 == DP_CCSDS_415_RAW_SPAN_PPM * 1e-6 * fcs[f]);
@@ -3498,8 +3635,8 @@ _point_rx (const uint8_t *code, double fc, double hz_s, bool pooled,
            bool refine, size_t most_blocks, const char **why)
 {
   dp_ccsds_415_rx_t a;
-  if (dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fc, 0.0, refine, DP_CCSDS_415_FS,
-                       true, why)
+  if (dp_s415_table (&a, fc, 0.0, refine, DP_CCSDS_415_FS,
+                     DP_CCSDS_415_SYM_TEST, true, why)
       != 0)
     return NULL;
   return (pooled ? dp__async_dsss_receiver_create_cold
@@ -3509,7 +3646,7 @@ _point_rx (const uint8_t *code, double fc, double hz_s, bool pooled,
       a.differential, a.refine_max_error_db, a.refine_samples_per_symbol,
       a.refine_design_margin_db, a.refine_n_fft, a.refine_zero_pad,
       a.refine_sequential, most_blocks, a.carrier_freq_hz, 0.0, false,
-      a.code_only_s, hz_s, a.refine, why);
+      dp_ccsds_415_frame_default (), hz_s, a.refine, -1, 0, 0.0, why);
 }
 
 /* A second-order loop holds a rate up to its own limit, whoever runs it: a
@@ -3580,9 +3717,9 @@ _a_rate_past_the_loop_is_refused (const uint8_t *code)
         dp_async_dsss_receiver_destroy (rx);
       }
   const char *why = NULL;
-  DP_CHECK (dp_async_dsss_receiver_create_ccsds415 (
-                code, DP_CCSDS_415_SF, DP_CCSDS_415_FC_LO, 0.0, false,
-                DP_CCSDS_415_FS, false, &why)
+  DP_CHECK (dp_s415_build (code, DP_CCSDS_415_FC_LO, 0.0, false,
+                           DP_CCSDS_415_FS, DP_CCSDS_415_SYM_TEST, false,
+                           dp_ccsds_415_frame_default (), &why)
             == NULL);
   DP_CHECK (why && strstr (why, "turn refine on"));
   return 0;
@@ -3675,8 +3812,9 @@ _test_a_raw_pass_hands_its_rate_over (void)
   const size_t push  = 4096;
   dp_air_t     air;
   DP_REQUIRE (dp_air_init (&air, &e, 1, fs, cn0, 4242u, push));
-  dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create_ccsds415 (
-      code, DP_CCSDS_415_SF, fc, 0.0, true, fs, false, NULL);
+  dp_async_dsss_receiver_state_t *rx
+      = dp_s415_build (code, fc, 0.0, true, fs, DP_CCSDS_415_SYM_TEST, false,
+                       dp_ccsds_415_frame_default (), NULL);
   float _Complex *x = malloc (push * sizeof *x);
   float _Complex *y = malloc (push * sizeof *y);
   DP_REQUIRE (rx != NULL && x && y && rx->car_order == 3);
@@ -3804,8 +3942,9 @@ _test_fine_start_sample (void)
                       == DP_OK);
         }
       const double   period = 1023.0 * DP_CCSDS_415_FS / chip;
-      const uint64_t k = (uint64_t)ceil ((double)rx[0]->fine.blocks * 16.0
-                                         / DP_CCSDS_415_SYM * chip / 1023.0);
+      const uint64_t k
+          = (uint64_t)ceil ((double)rx[0]->fine.blocks * 16.0
+                            / DP_CCSDS_415_SYM_TEST * chip / 1023.0);
       const uint64_t start = (uint64_t)ceil ((double)k * period);
       const size_t   wait  = (size_t)(start - k * push);
       DP_CHECK (k == want_k[c] && start == want_start[c]
@@ -3959,7 +4098,7 @@ _test_refine_clock_blob (void)
   dp_async_dsss_receiver_state_t *off = dp_async_dsss_receiver_create (
       code, 1023, 3.069e6, 2700.0, 6.138e6, 2, 47.0, 1e-3, 0.9,
       NO_FINE_GOLD_HZ, 4, 8, 0, NO_FINE_DB, 4, 14.0, 64, 8, false, 100000, 0.0,
-      0.0, false, 0.0, 0.0, true);
+      0.0, false, NULL, 0.0, true, -1, 0, 0.0);
   DP_REQUIRE (off != NULL && !off->fine_on);
   DP_STATE_FORGE_TEST (
       dp_async_dsss_receiver, off, DP_ASYNC_DSSS_RECEIVER_STATE_MAGIC,
@@ -4001,21 +4140,21 @@ _test_refine_lo_restores (void)
       for (int i = 0; i < 2; i++)
         {
           rx[i] = dp_async_dsss_receiver_create (
-              code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM, DP_CCSDS_415_FS,
-              2, 41.0, 1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0,
-              64, 8, false, 100000, fc, 0.0, false,
-              (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM, rate,
-              true);
+              code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM_TEST,
+              DP_CCSDS_415_FS, 2, 41.0, 1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8,
+              0, 0.5, 4, 14.0, 64, 8, false, 100000, fc, 0.0, false,
+              dp_ccsds_415_frame_default (), rate, true, -1, 0, 0.0);
           DP_REQUIRE (rx[i] != NULL && rx[i]->fine_on);
         }
       /* Half the fine dwell: blocks of 64 points at 4 a symbol. */
-      const size_t split = (size_t)(0.5 * (double)rx[0]->fine.blocks * 64.0
-                                    / 4.0 / DP_CCSDS_415_SYM * DP_CCSDS_415_FS)
-                           / push;
-      float _Complex *x  = malloc (push * sizeof *x);
-      float _Complex *oa = malloc (push * sizeof *oa);
-      float _Complex *ob = malloc (push * sizeof *ob);
-      const size_t    nb = dp_async_dsss_receiver_state_bytes (rx[0]);
+      const size_t split
+          = (size_t)(0.5 * (double)rx[0]->fine.blocks * 64.0 / 4.0
+                     / DP_CCSDS_415_SYM_TEST * DP_CCSDS_415_FS)
+            / push;
+      float _Complex *x    = malloc (push * sizeof *x);
+      float _Complex *oa   = malloc (push * sizeof *oa);
+      float _Complex *ob   = malloc (push * sizeof *ob);
+      const size_t    nb   = dp_async_dsss_receiver_state_bytes (rx[0]);
       void           *blob = malloc (nb);
       DP_REQUIRE (x && oa && ob && blob);
       /* One push in, then the seed at the truth. */
@@ -4091,9 +4230,10 @@ _test_refine_lo_restores (void)
 static dp_async_dsss_receiver_state_t *
 _car_twin (double cn0)
 {
-  return dp_async_dsss_receiver_create (
-      CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, cn0, 1e-2, 0.9, 500.0, 4, 8, 0, 0.5,
-      4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+  return dp_async_dsss_receiver_create (CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2,
+                                        cn0, 1e-2, 0.9, 500.0, 4, 8, 0, 0.5, 4,
+                                        14.0, 32, 8, false, 100000, 0.0, 0.0,
+                                        false, NULL, 0.0, true, -1, 0, 0.0);
 }
 
 /* A carrier-configuration refusal, and any child sub-blob's envelope
@@ -4495,7 +4635,7 @@ _test_configure_chain_raw_keeps_the_carrier (void)
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
       20000.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
-      0.0, 0.0, true);
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     {
@@ -4569,7 +4709,8 @@ _test_configure_chain_raw_keeps_the_phase (void)
                    &n, &data);
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, fs, 2, cn0, 1e-2, 0.9, 20000.0, 4, 8, 0, 0.5,
-      4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true, -1, 0,
+      0.0);
   DP_REQUIRE (rx != NULL);
   /* 13-sample blocks: never a whole period (28), so the chain carries. */
   size_t          half = n / 2;
@@ -5310,7 +5451,7 @@ _test_differential_does_not_change_the_symbols (void)
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
           CODE7, 7, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
           0.0, 4, 8, d, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
-          0.0, 0.0, true);
+          NULL, 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (rx != NULL);
       DP_REQUIRE (dp_async_dsss_receiver_seed (rx, 0.0, 0.0, cn0) == DP_OK);
       n_syms[d] = _stream (rx, x + pre_silence, n - pre_silence, te, &syms[d]);
@@ -5710,7 +5851,8 @@ _test_refine_dwell_floor (void)
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
           code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9,
           fine ? 100.0 : NO_FINE_GOLD_HZ, 4, 8, 0, fine ? 0.5 : NO_FINE_DB, 4,
-          14.0, 64, 8, false, cap, 2.5e9, 2.0, false, 0.0, 0.0, true);
+          14.0, 64, 8, false, cap, 2.5e9, 2.0, false, NULL, 0.0, true, -1, 0,
+          0.0);
       DP_REQUIRE (rx != NULL && rx->fine_on == fine);
       DP_CHECK (rx->refine_min_blocks == DP_ASYNC_DSSS_RX_REFINE_MIN_BLOCKS);
       /* The default floor, none, one above the design, one above the cap. */
@@ -5770,7 +5912,8 @@ _test_carry_tail_is_zeros (void)
 {
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8,
-      0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true,
+      -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     return 1;
@@ -5910,7 +6053,7 @@ _test_seeded_blob_round_trip (void)
   dp_async_dsss_receiver_state_t *rs = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, sym_rate, 1.0e6 * (double)spc, 2, cn0, 1e-2, 0.9,
       500.0, 4, 16, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 2.0, false,
-      0.0, 0.0, true);
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (rs != NULL);
   if (rs)
     {
@@ -6102,7 +6245,8 @@ _test_accessor_coverage (void)
 {
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8,
-      0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true,
+      -1, 0, 0.0);
   DP_CHECK (rx != NULL);
   if (!rx)
     return 1;
@@ -6156,7 +6300,7 @@ _test_accessor_coverage (void)
       dp_async_dsss_receiver_state_t *r = dp_async_dsss_receiver_create (
           CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4,
           odd_sps[k], 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
-          0.0, 0.0, true);
+          NULL, 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (r != NULL);
       const int n = dp_async_dsss_receiver_get_n (r);
       DP_CHECK ((size_t)n == dp_mpsk_rx_derive_m_out ((double)odd_sps[k], 0));
@@ -6192,12 +6336,12 @@ _test_handoff_resumes_at_the_hit (void)
 
   dp_async_dsss_receiver_state_t *one = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *chunked = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (one != NULL && chunked != NULL);
   if (!one || !chunked)
     {
@@ -6248,20 +6392,20 @@ _test_handoff_survives_reconfigure_and_restore (void)
 
   dp_async_dsss_receiver_state_t *a = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *ref = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *b = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *whole = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (a && ref && b && whole);
   if (!a || !ref || !b || !whole)
     {
@@ -6294,8 +6438,8 @@ _test_handoff_survives_reconfigure_and_restore (void)
      over the whole capture is the truth. */
   dp_async_dsss_receiver_state_t *src = dp_async_dsss_receiver_create (
       CODE7, sf, 1.0e6, 35714.29, 1.0e6 * (double)spc, 2, 58.0, 1e-2, 0.9,
-      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0,
-      0.0, true);
+      500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      NULL, 0.0, true, -1, 0, 0.0);
   DP_CHECK (src != NULL);
   if (src)
     {
@@ -6358,12 +6502,12 @@ _test_forged_seed_is_refused (void)
     {
       dp_async_dsss_receiver_state_t *src = dp_async_dsss_receiver_create (
           code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9, 100.0, 4,
-          8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0,
-          0.0, true);
+          8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL,
+          0.0, true, -1, 0, 0.0);
       dp_async_dsss_receiver_state_t *dst = dp_async_dsss_receiver_create (
           code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9, 100.0, 4,
-          8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0,
-          0.0, true);
+          8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL,
+          0.0, true, -1, 0, 0.0);
       DP_REQUIRE (src != NULL && dst != NULL);
       DP_REQUIRE (dp_async_dsss_receiver_seed (src, forge[k].seed_phase,
                                                forge[k].seed_doppler, 45.0)
@@ -6454,12 +6598,12 @@ _test_handover_holds_the_refined_doppler_to_the_domain (void)
       const double err                    = fine_row ? 0.5 : NO_FINE_DB;
       dp_async_dsss_receiver_state_t *src = dp_async_dsss_receiver_create (
           code, 1023, 5.0e6, 2700.0, fs, 2, 45.0, 1e-3, 0.9, half, 4, 8, 0,
-          err, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0, 0.0,
-          true);
+          err, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL, 0.0,
+          true, -1, 0, 0.0);
       dp_async_dsss_receiver_state_t *dst = dp_async_dsss_receiver_create (
           code, 1023, 5.0e6, 2700.0, fs, 2, 45.0, 1e-3, 0.9, half, 4, 8, 0,
-          err, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0, 0.0,
-          true);
+          err, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL, 0.0,
+          true, -1, 0, 0.0);
       DP_REQUIRE (src != NULL && dst != NULL);
       DP_REQUIRE (src->fine_on == fine_row);
       /* The fine row's tone, and the seed it is handed over from. */
@@ -6568,8 +6712,8 @@ _test_seed_domain (void)
     code[i] = (uint8_t)(dp_bit (&cst) > 0 ? 0u : 1u);
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9, 100.0, 4, 8,
-      0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0, 0.0,
-      true);
+      0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL, 0.0,
+      true, -1, 0, 0.0);
   DP_REQUIRE (rx != NULL);
   int          fails   = 0;
   const double fs_half = 0.5 * 5.0e6 * 2.0; /* chip_rate * spc / 2 */
@@ -6623,7 +6767,7 @@ _test_forged_residual_refused (void)
   dp_async_dsss_receiver_state_t *src = dp_async_dsss_receiver_create (
       code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9,
       NO_FINE_GOLD_HZ, 4, 8, 0, NO_FINE_DB, 4, 14.0, 64, 8, false, 100000,
-      2.5e9, 2.0, false, 0.0, 0.0, true);
+      2.5e9, 2.0, false, NULL, 0.0, true, -1, 0, 0.0);
   DP_REQUIRE (src != NULL && !src->fine_on);
   const size_t   cb   = dp_async_dsss_receiver_state_bytes (src);
   unsigned char *blob = malloc (cb);
@@ -6645,7 +6789,7 @@ _test_forged_residual_refused (void)
       dp_async_dsss_receiver_state_t *dst = dp_async_dsss_receiver_create (
           code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9,
           NO_FINE_GOLD_HZ, 4, 8, 0, NO_FINE_DB, 4, 14.0, 64, 8, false, 100000,
-          2.5e9, 2.0, false, 0.0, 0.0, true);
+          2.5e9, 2.0, false, NULL, 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (dst != NULL);
       unsigned char *bad = malloc (cb);
       memcpy (bad, blob, cb);
@@ -6676,12 +6820,12 @@ _test_refused_hits_round_trips (void)
     code[i] = (uint8_t)(dp_bit (&cst) > 0 ? 0u : 1u);
   dp_async_dsss_receiver_state_t *src = dp_async_dsss_receiver_create (
       code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9, 100.0, 4, 8,
-      0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0, 0.0,
-      true);
+      0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL, 0.0,
+      true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *dst = dp_async_dsss_receiver_create (
       code, 1023, 5.0e6, 2700.0, 2.0 * 5.0e6, 2, 45.0, 1e-3, 0.9, 100.0, 4, 8,
-      0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, 0.0, 0.0,
-      true);
+      0, 0.5, 4, 14.0, 64, 8, false, 100000, 2.5e9, 2.0, false, NULL, 0.0,
+      true, -1, 0, 0.0);
   DP_REQUIRE (src != NULL && dst != NULL);
   src->refused_hits   = 7;
   const size_t   cb   = dp_async_dsss_receiver_state_bytes (src);
@@ -7278,11 +7422,12 @@ _slow_rx_by (bool cold, const uint8_t *code, double cn0, double du,
     return dp__async_dsss_receiver_create_cold (
         code, 1023, SLOW_CR, SLOW_RS, SLOW_CR * (double)SLOW_SPC, 2, cn0, 1e-3,
         0.9, du, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
-        code_only_s, doppler_rate, true, NULL);
+        dp_gap_frame (code_only_s, SLOW_RS), doppler_rate, true, -1, 0, 0.0,
+        NULL);
   return dp_async_dsss_receiver_create (
       code, 1023, SLOW_CR, SLOW_RS, SLOW_CR * (double)SLOW_SPC, 2, cn0, 1e-3,
       0.9, du, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false,
-      code_only_s, doppler_rate, true);
+      dp_gap_frame (code_only_s, SLOW_RS), doppler_rate, true, -1, 0, 0.0);
 }
 
 static dp_async_dsss_receiver_state_t *
@@ -7293,7 +7438,7 @@ _slow_rx (const uint8_t *code, double cn0, double du, double code_only_s,
 }
 
 /* The slow-time depth comes from the physical inputs (create()'s
- * @param code_only_s / doppler_rate): code_only_epochs = floor(W *
+ * @param frame, its gap W, / doppler_rate): code_only_epochs = floor(W *
  * chip_rate / sf) - 1, D at most (epochs + 1)/2 and f_epoch /
  * sqrt(2 * rate), run 7-smooth. Sabotage: pass the old `1, 0.0` -> red at
  * the design point; drop the `- 1` -> the 7.5-epoch row reads 4, not 3;
@@ -7328,11 +7473,8 @@ _test_slow_time_depth_from_physical_inputs (void)
       dp_async_dsss_receiver_destroy (rx);
     }
   (void)f_epoch;
-  /* Refused at create: a window that is not a time, a rate that is not. */
-  DP_CHECK (_slow_rx (code, 45.0, 500.0, -1e-3, 0.0) == NULL);
-  DP_CHECK (_slow_rx (code, 45.0, 500.0, NAN, 0.0) == NULL);
-  DP_CHECK (_slow_rx (code, 45.0, 500.0, INFINITY, 0.0) == NULL);
-  DP_CHECK (_slow_rx (code, 45.0, 500.0, 1e300, 0.0) == NULL);
+  /* Refused at create: a rate that is not one. The window is a frame's gap,
+     a count of symbols, so no bad one can be given. */
   DP_CHECK (_slow_rx (code, 45.0, 500.0, 0.0, -1.0) == NULL);
   DP_CHECK (_slow_rx (code, 45.0, 500.0, 0.0, NAN) == NULL);
   return 0;
@@ -7731,9 +7873,11 @@ _test_threads_change_nothing_but_cost (void)
 static int
 _test_dwells_start_on_the_block_grid (void)
 {
-  /* CODE7 at 1 Mchip/s: a 7 us epoch. 13.5 epochs of window -> 12 whole
-     -> D = 6, a block of 6 * 7 * 4 = 168 samples. */
-  const double    code_only_s = 13.5 * 7.0e-6;
+  /* CODE7 at 1 Mchip/s: a 7 us epoch. A symbol of 4.5 of them and a gap of
+     three: 13.5 epochs of window -> 12 whole -> D = 6, a block of
+     6 * 7 * 4 = 168 samples. */
+  const double    rs          = 1.0e6 / (7.0 * 4.5);
+  const double    code_only_s = 3.0 / rs;
   const size_t    block       = 6 * 7 * 4;
   const size_t    fed_before  = 1000; /* 1000 % 168 = 160: 8 owed after */
   const size_t    owed        = block - fed_before % block;
@@ -7744,9 +7888,9 @@ _test_dwells_start_on_the_block_grid (void)
   for (size_t chunk = 1; chunk <= 500; chunk = chunk * 3 + 4)
     {
       dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
-          CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 40.0, 1e-9, 0.9, 500.0, 4,
-          8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
-          code_only_s, 0.0, true);
+          CODE7, 7, 1.0e6, rs, 4.0 * 1.0e6, 2, 40.0, 1e-9, 0.9, 500.0, 4, 8, 0,
+          0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+          dp_gap_frame (code_only_s, rs), 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (rx != NULL);
       DP_REQUIRE (dp_async_dsss_receiver_get_coherent_bins (rx) == 6);
       (void)dp_async_dsss_receiver_steps (rx, pre, fed_before, out, 600);
@@ -7767,13 +7911,13 @@ _test_dwells_start_on_the_block_grid (void)
 
   /* Split mid-debt: 3 of the 8 paid, the blob taken, the rest fed to both. */
   dp_async_dsss_receiver_state_t *a = dp_async_dsss_receiver_create (
-      CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 40.0, 1e-9, 0.9, 500.0, 4, 8,
-      0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, code_only_s, 0.0,
-      true);
+      CODE7, 7, 1.0e6, rs, 4.0 * 1.0e6, 2, 40.0, 1e-9, 0.9, 500.0, 4, 8, 0,
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      dp_gap_frame (code_only_s, rs), 0.0, true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *b = dp_async_dsss_receiver_create (
-      CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 40.0, 1e-9, 0.9, 500.0, 4, 8,
-      0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, code_only_s, 0.0,
-      true);
+      CODE7, 7, 1.0e6, rs, 4.0 * 1.0e6, 2, 40.0, 1e-9, 0.9, 500.0, 4, 8, 0,
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      dp_gap_frame (code_only_s, rs), 0.0, true, -1, 0, 0.0);
   DP_REQUIRE (a != NULL && b != NULL);
   (void)dp_async_dsss_receiver_steps (a, pre, fed_before, out, 600);
   dp_async_dsss_receiver_reset (a);
@@ -7928,7 +8072,7 @@ _rank_rx (const uint8_t *code, double below_db, double pd, double *margin_db,
   dp_async_dsss_receiver_state_t *r      = dp_async_dsss_receiver_create (
       code, 1023, SLOW_CR, SLOW_RS, SLOW_CR * (double)SLOW_SPC, 2, design,
       1e-3, pd, 500.0, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0,
-      false, 0.0, 0.0, true);
+      false, NULL, 0.0, true, -1, 0, 0.0);
   /* NaN when it was not built or does not serve it: the caller's
      requirement on the Pd then refuses it. */
   *pd_pred = NAN;
@@ -8216,6 +8360,21 @@ _test_pooled_and_search_only (void)
   DP_CHECK (dp_correlator_position (rx->acq) == 0);
   dp_async_dsss_receiver_reset (rx);
   DP_CHECK (rx->state == DP_ASYNC_DSSS_RX_IDLE);
+  /* A pick that waits, and a reset: it is of the old stream, so nothing is
+     handed out, and the next stream gives picks again. Sabotage: reset()
+     leaves the picks -> red. */
+  for (int reset = 0; reset < 2; reset++)
+    {
+      for (size_t off = 0; off + P <= n; off += P)
+        (void)dp_async_dsss_receiver_steps (srch, x + off, P, out, 8192);
+      if (reset)
+        dp_async_dsss_receiver_reset (srch);
+      double       ph[4], dop[4], cn0[4];
+      const size_t k
+          = dp_async_dsss_receiver_take_picks (srch, ph, dop, cn0, 4);
+      DP_CHECK_MSG (reset ? k == 0 : k >= 1,
+                    "a pick waits until it is taken, or a reset");
+    }
   /* Both mutators travel (#2022): a fresh receiver restored from each
      blob is pooled and idle, or search-only with the same pick count.
      Sabotage: drop either field from get_state() -> red. */
@@ -8461,6 +8620,148 @@ _test_one_signal_holds_one_rank (void)
   return 0;
 }
 
+/* Rule 2 as written: every emitter's exact ratio, then the bound. What
+   dp__async_dsss_receiver_is_sidelobe() has to answer with fewer. */
+static bool
+_sidelobe_rule (const dp_async_dsss_receiver_state_t *s,
+                const dp_correlator_hit_t *cand, const dp_correlator_hit_t *em,
+                const double *stat, size_t n, double gate, double *bound)
+{
+  const bool   deep = s->acq->search->coherent_bins > 1;
+  const double fe   = s->acq->search->chip_rate / (double)s->code_len;
+  const double fl
+      = deep ? pow (10.0, dp_correlator_dsl_db (s->acq) / 20.0) : 0.0;
+  double worst = 0.0, sum = 0.0;
+  for (size_t j = 0; j < n; j++)
+    {
+      const double v
+          = stat[j]
+            * fmax (fl, dp_correlator_sidelobe_ratio (s->acq, &em[j], cand));
+      const double d = dp_fmod_pos (
+          dp_correlator_bin_doppler_hz (s->acq, cand->row)
+              - dp_correlator_bin_doppler_hz (s->acq, em[j].row),
+          fe);
+      worst = fmax (worst, v);
+      if (fmin (d, fe - d) <= 1.5 * s->acq->search->doppler_res_hz)
+        sum += v;
+    }
+  *bound = deep ? fmax (worst, sum) : worst;
+  return (double)cand->test_stat - *bound <= gate;
+}
+
+/* A peak's verdict is rule 2's, however few exact ratios it took: random
+ * lists of up to eight emitters, on one-epoch and deep searches of one tile
+ * and of several, a quarter of them with one on the row at the axis's wrap,
+ * each candidate a little to either side of the line its own
+ * bound and the gate draw, or well past it. And it takes few: a candidate
+ * well past the line reads none at all. The ceiling under it is one: over the
+ * same pairs it never reads below the ratio.
+ * Sabotage: halve the ceiling, or keep a peak on the floor alone -> a verdict
+ * differs; ask for every ratio -> the count. A part missing from the ceiling
+ * is test_correlator_search's to see. */
+static int
+_test_sidelobe_verdict_needs_few_rows (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  /* A carrier: the 415.1 receiver there, pre-compensated or not. None: a
+     search of that span with data on every epoch, one epoch deep. */
+  static const struct
+  {
+    double fc, span;
+    bool   pre;
+  } sc[]       = { { 0.0, 500.0, false },
+                   { 0.0, 5000.0, false },
+                   { DP_CCSDS_415_FC_LO, 0.0, true },
+                   { DP_CCSDS_415_FC_HI, 0.0, true },
+                   { DP_CCSDS_415_FC_LO, 0.0, false } };
+  bool shallow = false, deep = false, tiles = false;
+  for (size_t c = 0; c < sizeof sc / sizeof *sc; c++)
+    {
+      dp_async_dsss_receiver_state_t *s = NULL;
+      if (sc[c].fc > 0.0)
+        s = dp_async_dsss_receiver_create_ccsds415 (
+            code, 1023, sc[c].fc, DP_CCSDS_415_FS, DP_CCSDS_415_SYM_TEST,
+            sc[c].pre, NULL);
+      else
+        s = _slow_rx (code, 47.0, sc[c].span, 0.0, 0.0);
+      DP_REQUIRE (s != NULL);
+      const dp_correlator_search_t *const a = s->acq->search;
+      shallow |= a->coherent_bins == 1;
+      deep |= a->coherent_bins > 1;
+      tiles |= a->window_bins > 1;
+      const size_t rows   = a->window_bins * a->coherent_bins;
+      uint32_t     rng    = 0x2554u + (uint32_t)c;
+      size_t       differ = 0, below = 0, near_rows = 0, far_rows = 0;
+      size_t       asked = 0, dropped = 0, kept = 0;
+      double       least = INFINITY;
+      for (int t = 0; t < 60; t++)
+        {
+          dp_correlator_hit_t        em[8], cand = { 0 };
+          const dp_correlator_hit_t *pe[8];
+          double                     stat[8];
+          const size_t               n = 1 + dp_xs32 (&rng) % 8;
+          for (size_t j = 0; j < n; j++)
+            {
+              em[j]     = (dp_correlator_hit_t){ 0 };
+              em[j].row = dp_xs32 (&rng) % rows;
+              if (j == 0 && t % 4 == 0)
+                em[j].row = rows / 2; /* the wrap row, or next to it */
+              em[j].col = dp_xs32 (&rng) % a->lag_bins;
+              stat[j]   = 20.0 * pow (10.0, dp_uni (&rng));
+              pe[j]     = &em[j];
+            }
+          cand.row          = dp_xs32 (&rng) % rows;
+          cand.col          = dp_xs32 (&rng) % a->lag_bins;
+          const double gate = 4.0;
+          double       bound;
+          (void)_sidelobe_rule (s, &cand, em, stat, n, gate, &bound);
+          for (size_t j = 0; j < n; j++)
+            {
+              const double r
+                  = dp_correlator_sidelobe_ratio (s->acq, &em[j], &cand);
+              const double u
+                  = dp__search_sidelobe_ceiling (s->acq, &em[j], &cand);
+              below += u < r;
+              least = fmin (least, u - r);
+            }
+          for (int side = 0; side < 6; side++)
+            {
+              /* 0.1 and 5 percent to either side of the line, then four
+                 times the strongest there is */
+              static const double at[] = { 0.95, 0.999, 1.001, 1.05 };
+              double              top  = 0.0;
+              for (size_t j = 0; j < n; j++)
+                top += stat[j];
+              cand.test_stat = (float)(side < 4    ? at[side] * (bound + gate)
+                                       : side == 4 ? 4.0 * top + gate
+                                                   : 0.5 * gate);
+              const bool want
+                  = _sidelobe_rule (s, &cand, em, stat, n, gate, &bound);
+              s->acq->search->sl_cn = s->acq->search->sl_cnext = 0;
+              const bool got = dp__async_dsss_receiver_is_sidelobe (
+                  s, &cand, pe, stat, n, gate);
+              differ += got != want;
+              dropped += want;
+              kept += !want;
+              *(side < 4 ? &near_rows : &far_rows) += s->acq->search->sl_cn;
+              asked += side < 4 ? n : 0;
+            }
+        }
+      printf ("  D %zu, %zu tiles: near the line %zu rows of %zu asked; "
+              "ceiling at least %.4f over the ratio\n",
+              a->coherent_bins, a->window_bins, near_rows, asked, least);
+      DP_CHECK_MSG (below == 0, "the ceiling is never under the ratio");
+      DP_CHECK_MSG (differ == 0, "the verdict is the rule's");
+      DP_CHECK_MSG (dropped > 100 && kept > 100, "both verdicts are asked");
+      DP_CHECK_MSG (far_rows == 0, "far from the line no row is built");
+      DP_CHECK_MSG (near_rows < asked, "near it fewer than every row");
+      dp_async_dsss_receiver_destroy (s);
+    }
+  DP_CHECK (shallow && deep && tiles);
+  return 0;
+}
+
 /* A ranked or excluded search takes no sidelobe (#2525). One emitter's
  * dwell list also holds its code's Doppler-offset sidelobes, hundreds of
  * chips from its phase and up to dp_correlator_dsl_db() below it (design
@@ -8582,8 +8883,8 @@ _test_refining_reports_the_seed_phase (void)
   const double carrier = 2.2e6, dop = 2000.0, seed_phase = 3.25;
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 4.0 * 1.0e6, 2, 60.0, 1e-2, 0.9, 5000.0, 4, 8,
-      0, 0.5, 4, 14.0, 32, 8, false, 100000, carrier, 0.0, false, 0.0, 0.0,
-      true);
+      0, 0.5, 4, 14.0, 32, 8, false, 100000, carrier, 0.0, false, NULL, 0.0,
+      true, -1, 0, 0.0);
   DP_REQUIRE (rx != NULL);
   DP_CHECK (dp_async_dsss_receiver_seed (rx, seed_phase, dop, 50.0) == DP_OK);
   float _Complex *z = calloc (2000, sizeof *z);
@@ -8736,10 +9037,12 @@ _test_resampled_search_hands_off_into_its_history (void)
 
   dp_async_dsss_receiver_state_t *one = dp_async_dsss_receiver_create (
       CODE7, sf, chip_rate, 35714.29, fs, 2, 58.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true, -1,
+      0, 0.0);
   dp_async_dsss_receiver_state_t *chunked = dp_async_dsss_receiver_create (
       CODE7, sf, chip_rate, 35714.29, fs, 2, 58.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true, -1,
+      0, 0.0);
   DP_REQUIRE (one != NULL && chunked != NULL);
   /* The premise: the search is resampled, with a history to reach into. */
   DP_REQUIRE (one->srch_rs != NULL && one->srch_hist != NULL);
@@ -8798,7 +9101,8 @@ _test_a_long_search_takes_a_signal_as_a_fresh_one (void)
   DP_REQUIRE (x != NULL && out != NULL);
   for (size_t r = 0; r < sizeof rows / sizeof rows[0]; r++)
     {
-      const double fs = rows[r].fs, cn0 = dp_ccsds_415_cn0 (10.0);
+      const double fs       = rows[r].fs,
+                   cn0      = dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST);
       const double signal_s = 0.2; /* after this much noise */
       dp_async_dsss_receiver_state_t *rx[2];
       for (int k = 0; k < 2; k++)
@@ -8891,7 +9195,8 @@ _chunking_create (void *arg)
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, g->sym_rate, g->fs, 2, g->fine ? 58.0 : NO_FINE_CN0,
       1e-2, 0.9, 500.0, 4, 8, 0, g->err_db, 4, 14.0, 32, 8, false,
-      g->fine ? 100000 : NO_FINE_BLOCKS, 0.0, 0.0, false, 0.0, 0.0, true);
+      g->fine ? 100000 : NO_FINE_BLOCKS, 0.0, 0.0, false, NULL, 0.0, true, -1,
+      0, 0.0);
   if (rx && rx->fine_on != g->fine)
     {
       dp_async_dsss_receiver_destroy (rx);
@@ -9385,7 +9690,7 @@ _false_seed_then_user (double lag_s)
   uint8_t      code[1023];
   dp_dsss_gold_1023 (code);
   const double     fc   = DP_CCSDS_415_FC_LO;
-  const double     cn0  = dp_ccsds_415_cn0 (4.0);
+  const double     cn0  = dp_ccsds_415_cn0 (4.0, DP_CCSDS_415_SYM_TEST);
   const size_t     push = 4096;
   dp_air_emitter_t e
       = dp_s415_emitter (code, fc, -700.0, dp_s415_r_env (), cn0, lag_s, 41u);
@@ -9682,8 +9987,8 @@ _test_a_second_seed_is_a_new_receiver (void)
           r[i] = dp_async_dsss_receiver_create (
               CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, fine ? 58.0 : NO_FINE_CN0,
               1e-2, 0.9, 500.0, 4, 8, 0, 0.5, 4, 14.0, 32, 8, false,
-              fine ? 100000 : NO_FINE_BLOCKS, 2.2e9, 0.0, false, 0.002, 0.0,
-              refine != 0);
+              fine ? 100000 : NO_FINE_BLOCKS, 2.2e9, 0.0, false,
+              dp_gap_frame (0.002, 35714.29), 0.0, refine != 0, -1, 0, 0.0);
           DP_REQUIRE (r[i] != NULL && (r[i]->ca != NULL) == !fine);
         }
       dp_async_dsss_receiver_state_t *a = r[0], *b = r[1], *c = r[2];
@@ -9795,7 +10100,8 @@ _no_refine_create (void *arg)
   (void)arg;
   return dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, 58.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.002, 0.0, false);
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      dp_gap_frame (0.002, 35714.29), 0.0, false, -1, 0, 0.0);
 }
 
 static int
@@ -9819,10 +10125,12 @@ _test_no_refine_hands_over_at_the_seed (void)
   /* A refining blob: refused here, taken by a refine-true twin. */
   dp_async_dsss_receiver_state_t *yes = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, 58.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.002, 0.0, true);
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      dp_gap_frame (0.002, 35714.29), 0.0, true, -1, 0, 0.0);
   dp_async_dsss_receiver_state_t *twin = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, 58.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.002, 0.0, true);
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+      dp_gap_frame (0.002, 35714.29), 0.0, true, -1, 0, 0.0);
   DP_REQUIRE (yes && twin);
   DP_REQUIRE (dp_async_dsss_receiver_seed (yes, 3.25, 120.0, 58.0) == DP_OK);
   DP_REQUIRE (yes->state == DP_ASYNC_DSSS_RX_REFINING);
@@ -9927,7 +10235,8 @@ _test_carrier_bn_follows_the_loop_snr_rule (void)
   /* A receiver built at the floor carries the rule's bandwidth. */
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, 38.77, 1e-2, 0.9, 500.0, 4, 8, 0,
-      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0, true, -1,
+      0, 0.0);
   DP_REQUIRE (rx != NULL);
   const double want = dp_async_dsss_receiver_carrier_bn (38.77, 1.0e6, 7);
   DP_CHECK_MSG (want < DP_ASYNC_DSSS_RX_BN_CARRIER && rx->bn_carrier == want,
@@ -9981,25 +10290,27 @@ _test_no_refine_needs_a_deep_search (void)
 
   static const struct
   {
-    double code_only_s;
+    double epochs; /* the gap's, 11 symbols of them */
     size_t d;
-  } rows[] = { { 0.0, 1 }, { 49.5 * 7e-6, 24 }, { 50.5 * 7e-6, 25 } };
+  } rows[] = { { 0.0, 1 }, { 49.5, 24 }, { 50.5, 25 } };
   DP_CHECK (DP_ASYNC_DSSS_RX_NO_REFINE_MIN_BINS (DP_ASYNC_DSSS_RX_BN_CARRIER)
             == 25);
   for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
     {
+      const double gap_s = rows[i].epochs * 7e-6;
+      const double rs    = gap_s > 0.0 ? 11.0 / gap_s : 35714.29;
       dp_async_dsss_receiver_state_t *with = dp_async_dsss_receiver_create (
-          CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-          0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
-          rows[i].code_only_s, 0.0, true);
+          CODE7, 7, 1.0e6, rs, 3.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8, 0, 0.5,
+          4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+          dp_gap_frame (gap_s, rs), 0.0, true, -1, 0, 0.0);
       DP_REQUIRE (with != NULL);
       DP_REQUIRE (with->bn_carrier == DP_ASYNC_DSSS_RX_BN_CARRIER);
       DP_REQUIRE (with->acq->search->coherent_bins == rows[i].d);
       dp_async_dsss_receiver_destroy (with);
       dp_async_dsss_receiver_state_t *without = dp_async_dsss_receiver_create (
-          CODE7, 7, 1.0e6, 35714.29, 3.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8, 0,
-          0.5, 4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
-          rows[i].code_only_s, 0.0, false);
+          CODE7, 7, 1.0e6, rs, 3.0e6, 2, 70.0, 1e-2, 0.9, 500.0, 4, 8, 0, 0.5,
+          4, 14.0, 32, 8, false, 100000, 0.0, 0.0, false,
+          dp_gap_frame (gap_s, rs), 0.0, false, -1, 0, 0.0);
       DP_CHECK ((without != NULL) == (rows[i].d >= 25));
       dp_async_dsss_receiver_destroy (without);
     }
@@ -10035,13 +10346,12 @@ static int
 _ramp_handover (double f0, uint32_t seed, double *err_hz, double *bound_hz,
                 int *never_refining)
 {
-  const double     fc = DP_CCSDS_415_FC_HI, chip = dp_ccsds_415_chip_rate (fc);
-  const double     cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const double     rate = dp_s415_r_env ();
-  uint8_t          code[1023];
-  dp_gold_state_t *g = dp_gold_create (934, 350, 567, 73, 10);
-  DP_REQUIRE (g && dp_gold_generate (g, 1023, code, 1023) == 1023);
-  dp_gold_destroy (g);
+  const double fc = DP_CCSDS_415_FC_HI, chip = dp_ccsds_415_chip_rate (fc);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const double rate = dp_s415_r_env ();
+  uint8_t      code[1023];
+  dp_dsss_gold_1023 (code);
   dp_async_dsss_receiver_state_t *rx = dp_s415_rx (code, fc, false);
   /* The emitter on the air (dp_air_test.h): the shipped synth with its
      window, the front end's converter, a Doppler channel on the ramp. */
@@ -10236,12 +10546,12 @@ static int
 _hold_row (const uint8_t *code, const hold_row_t *w)
 {
   const double      fc = DP_CCSDS_415_FC_HI, f0 = w->f0, drop_s = 1.0;
-  const double      cn0    = dp_ccsds_415_cn0 (10.0);
+  const double      cn0    = dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST);
   const double      sf     = (double)DP_CCSDS_415_SF;
   const double      push_s = HOLD_PUSH / DP_CCSDS_415_FS;
   dp_ccsds_415_rx_t a;
-  DP_REQUIRE (dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fc, 0.0, false,
-                               DP_CCSDS_415_FS, true, NULL)
+  DP_REQUIRE (dp_s415_table (&a, fc, 0.0, false, DP_CCSDS_415_FS,
+                             DP_CCSDS_415_SYM_TEST, true, NULL)
               == 0);
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
       code, DP_CCSDS_415_SF, a.chip_rate, a.symbol_rate, a.sample_rate, a.m,
@@ -10249,8 +10559,8 @@ _hold_row (const uint8_t *code, const hold_row_t *w)
       a.differential, a.refine_max_error_db, a.refine_samples_per_symbol,
       a.refine_design_margin_db, a.refine_n_fft, a.refine_zero_pad,
       a.refine_sequential, a.refine_max_n_blocks,
-      w->aided ? a.carrier_freq_hz : 0.0, 0.0, false, a.code_only_s,
-      a.doppler_rate, false);
+      w->aided ? a.carrier_freq_hz : 0.0, 0.0, false,
+      dp_ccsds_415_frame_default (), a.doppler_rate, false, -1, 0, 0.0);
   dp_air_emitter_t e
       = dp_s415_emitter (code, fc, f0, 0.0, cn0, DP_S415_START_DRAWN, 77u);
   dp_air_t         air;
@@ -10354,8 +10664,9 @@ _test_what_a_hold_keeps (void)
 /* The receiver at the 415.1-B-1 point (Ccsds415Receiver) is
    dp_async_dsss_receiver_create() with dp_ccsds_415_rx()'s arguments, the
    one table of them: every argument is read back from the built object
-   and equals the table's, at both carriers, refine on and off, with the
-   release armed (dp_s415_rx_is_the_table), and the table is the test's
+   and equals the table's, at both carriers, with the release armed
+   (dp_s415_rx_is_the_table), as is the receiver the tests build from the
+   changed table, refine off (dp_s415_build()); and the table is the test's
    own typed expectation of it (dp_s415_table_is_expected). A state blob
    would not show it: pd, differential, the
    refine design margin and sequential flag, fade_hold_s, reacquire and
@@ -10367,12 +10678,12 @@ _test_what_a_hold_keeps (void)
    derivation the harness keeps): a different constant is a fitted one. */
 /* The view refuses with the sentence @p cause begins, NULL otherwise. */
 static int
-_refused_for (const uint8_t *code, size_t code_len, double fc, double lost,
-              double fs, const char *cause)
+_refused_for (const uint8_t *code, size_t code_len, double fc, double fs,
+              const char *cause)
 {
   const char                     *why = NULL;
   dp_async_dsss_receiver_state_t *v = dp_async_dsss_receiver_create_ccsds415 (
-      code, code_len, fc, lost, true, fs, true, &why);
+      code, code_len, fc, fs, DP_CCSDS_415_SYM_TEST, true, &why);
   const int ok
       = v == NULL && why != NULL && strncmp (why, cause, strlen (cause)) == 0;
   if (!ok)
@@ -10385,7 +10696,7 @@ static int
 _builds (const uint8_t *code, double fc, double fs)
 {
   dp_async_dsss_receiver_state_t *v = dp_async_dsss_receiver_create_ccsds415 (
-      code, DP_CCSDS_415_SF, fc, 0.0, true, fs, true, NULL);
+      code, DP_CCSDS_415_SF, fc, fs, DP_CCSDS_415_SYM_TEST, true, NULL);
   dp_async_dsss_receiver_destroy (v);
   return v != NULL;
 }
@@ -10398,29 +10709,35 @@ _test_the_ccsds415_view_is_the_point (void)
   DP_CHECK (DP_CCSDS_415_R_ENV_HZ_S == dp_s415_r_env ());
   static const double fcs[] = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
   DP_CHECK (DP_CCSDS_415_FS == 11e6);
-  for (size_t k = 0; k < 12; k++)
+  for (size_t k = 0; k < 24; k++)
     {
       const size_t      f      = k % 2;
       const bool        refine = k / 2 % 2;
-      const double      fs     = 1e6 * (double)(10 + k / 4); /* 10, 11, 12 */
+      const double      fs   = 1e6 * (double)(10 + k / 4 % 3); /* 10, 11, 12 */
+      const double      sym  = k < 12 ? 3000.0 : 2000.0;
+      const double      hold = refine ? DP_CCSDS_415_FADE_HOLD_S : 0.4;
       dp_ccsds_415_rx_t a;
-      DP_REQUIRE (dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fcs[f], 0.4, refine,
-                                   fs, true, NULL)
+      DP_REQUIRE ((refine ? dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fcs[f], fs,
+                                             sym, true, NULL)
+                          : dp_s415_table (&a, fcs[f], hold, false, fs, sym,
+                                           true, NULL))
                   == 0);
-      dp_s415_table_is_expected (&a, fcs[f], 0.4, refine, fs);
+      dp_s415_table_is_expected (&a, fcs[f], hold, refine, fs, sym);
       dp_async_dsss_receiver_state_t *v
-          = dp_async_dsss_receiver_create_ccsds415 (
-              code, DP_CCSDS_415_SF, fcs[f], 0.4, refine, fs, true, NULL);
+          = refine ? dp_async_dsss_receiver_create_ccsds415 (
+                         code, DP_CCSDS_415_SF, fcs[f], fs, sym, true, NULL)
+                   : dp_s415_build (code, fcs[f], hold, false, fs, sym, true,
+                                    dp_ccsds_415_frame_default (), NULL);
       DP_REQUIRE (v);
       dp_s415_rx_is_the_table (v, &a);
       dp_async_dsss_receiver_destroy (v);
     }
   /* With no hold time it never lets go, so there is nothing to search again
-     after: the table turns reacquire off, which create() refuses with 0.
-     Sabotage: reacquire always on -> nothing is built, red. */
-  dp_async_dsss_receiver_state_t *v = dp_async_dsss_receiver_create_ccsds415 (
-      code, DP_CCSDS_415_SF, DP_CCSDS_415_FC_LO, 0.0, true, DP_CCSDS_415_FS,
-      true, NULL);
+     after: dp_s415_table() turns reacquire off, which create() refuses with 0.
+     Sabotage: reacquire left on -> nothing is built, red. */
+  dp_async_dsss_receiver_state_t *v = dp_s415_build (
+      code, DP_CCSDS_415_FC_LO, 0.0, true, DP_CCSDS_415_FS,
+      DP_CCSDS_415_SYM_TEST, true, dp_ccsds_415_frame_default (), NULL);
   DP_REQUIRE (v != NULL);
   DP_CHECK (!v->reacquire && v->fade_hold_samples == 0);
   dp_async_dsss_receiver_destroy (v);
@@ -10428,37 +10745,43 @@ _test_the_ccsds415_view_is_the_point (void)
      is refused with its own cause. The upper edge is the rate's: at 10 and
      at 12 MSa/s it is not the 11 MSa/s one, so an edge left at the default
      rate is red on one side at each. */
-  const double lo = DP_CCSDS_415_RX_FC_MIN;
+  const double lo = DP_CCSDS_415_RX_FC_MIN (DP_CCSDS_415_SYM_TEST);
   for (double fs = 10e6; fs < 12.5e6; fs += 1e6)
     {
       const double hi = DP_CCSDS_415_RX_FC_MAX (fs);
       DP_CHECK (_builds (code, lo * (1.0 + 1e-9), fs));
       DP_CHECK (
-          _refused_for (code, DP_CCSDS_415_SF, lo * (1.0 - 1e-9), 0.0, fs,
+          _refused_for (code, DP_CCSDS_415_SF, lo * (1.0 - 1e-9), fs,
                         "carrier_freq_hz is below DP_CCSDS_415_RX_FC_MIN"));
       DP_CHECK (_builds (code, hi * (1.0 - 1e-9), fs));
       DP_CHECK (
-          _refused_for (code, DP_CCSDS_415_SF, hi * (1.0 + 1e-9), 0.0, fs,
+          _refused_for (code, DP_CCSDS_415_SF, hi * (1.0 + 1e-9), fs,
                         "carrier_freq_hz is above DP_CCSDS_415_RX_FC_MAX"));
     }
   const double fs = DP_CCSDS_415_FS;
-  DP_CHECK (_refused_for (code, DP_CCSDS_415_SF, NAN, 0.0, fs,
+  DP_CHECK (_refused_for (code, DP_CCSDS_415_SF, NAN, fs,
                           "carrier_freq_hz must be finite"));
-  DP_CHECK (_refused_for (code, 511, DP_CCSDS_415_FC_LO, 0.0, fs,
+  DP_CHECK (_refused_for (code, 511, DP_CCSDS_415_FC_LO, fs,
                           "the code must be 1,023 chips"));
-  DP_CHECK (_refused_for (code, DP_CCSDS_415_SF, DP_CCSDS_415_FC_LO, -1.0, fs,
-                          "fade_hold_s must be >= 0"));
+  /* The hold time is not the view's to give: the receiver refuses a bad
+     one. */
+  const char *why = NULL;
+  DP_CHECK (dp_s415_build (code, DP_CCSDS_415_FC_LO, -1.0, true, fs,
+                           DP_CCSDS_415_SYM_TEST, true,
+                           dp_ccsds_415_frame_default (), &why)
+                == NULL
+            && why && strstr (why, "fade_hold_s is -1 s and must be from 0"));
   static const double bad_fs[] = { NAN, INFINITY, 0.0, -11e6 };
   for (size_t k = 0; k < sizeof bad_fs / sizeof bad_fs[0]; k++)
-    DP_CHECK (_refused_for (code, DP_CCSDS_415_SF, DP_CCSDS_415_FC_LO, 0.0,
+    DP_CHECK (_refused_for (code, DP_CCSDS_415_SF, DP_CCSDS_415_FC_LO,
                             bad_fs[k], "sample_rate must be finite and > 0"));
   return 0;
 }
 
 /* ── Where a strobe sits inside its symbol (doppler#3177) ──────────────────
  *
- * dp__async_dsss_receiver_keep_strobes() places each symbol's strobe on the
- * input clock, for the library's own measurements: a value v of a call whose
+ * dp__async_dsss_receiver_get_strobes() says where each symbol's strobe sits
+ * on the input clock: a value v of a call whose
  * first sample is n names input-sample time n + v. The scene knows where
  * every symbol was sent (dp_air_truth()'s tx_chips, through the channel's
  * dilation and delay), so at that time the true symbol phase is
@@ -10487,7 +10810,8 @@ typedef struct
   float _Complex *syms;
   dp_tlm_rec_t   *recs; /* every record of the run, in order */
   size_t          n_recs;
-  size_t          t_finite, t_nan; /* every strobe while measuring */
+  double         *at; /* every strobe while measuring, an input time */
+  size_t          n_at;
 } sym_t_run_t;
 
 static void
@@ -10495,15 +10819,90 @@ _sym_t_run_free (sym_t_run_t *r)
 {
   free (r->syms);
   free (r->recs);
+  free (r->at);
   memset (r, 0, sizeof *r);
+}
+
+static dp_async_dsss_receiver_state_t *
+_sym_t_rx (const uint8_t *code, double chip, double fc)
+{
+  return dp_async_dsss_receiver_create (
+      code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM_TEST, DP_CCSDS_415_FS, 2,
+      41.0, 1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0, 64, 8,
+      false, 100000, fc, 0.0, false, dp_ccsds_415_frame_default (), 0.0, true,
+      -1, 0, 0.0);
+}
+
+/* What the receiver's rate converter really makes of @p n partials after a
+   reset: the integer arithmetic of its 32-bit step, exact. n < 2^32 at a rate
+   above 1/8, and less than 8 x 2^32 below. */
+static uint64_t
+_rc_outputs (const dp_RateConverter_state_t *rc, uint64_t n)
+{
+  const int last = rc->n_stages - 1;
+  if (rc->stage_types[last] != DP_RC_STAGE_RESAMP)
+    return n / (uint64_t)llround (1.0 / rc->rate);
+  const dp_resamp_state_t *r = rc->stage_ptrs[last];
+  n /= (uint64_t)llround (dp_resamp_get_rate (r) / rc->rate);
+  if (r->phase_inc == 0) /* rate 1: the step, 2^32, is 0 in 32 bits */
+    return n;
+  return r->upsample ? ((n << 32) + r->phase_inc - 1u) / r->phase_inc
+                     : (n * r->phase_inc) >> 32;
+}
+
+/* Turns a live blob into the one the same receiver saves hours later: every
+   clock on by the same time, and the counts by a number of partials that is
+   whole turns of the ring and, to 1 in 1,000, whole outputs of the converter.
+   Returns the hours, or 0. */
+static double
+_sym_t_age (const dp_async_dsss_receiver_state_t *rx, uint8_t *blob)
+{
+  dp_async_dsss_receiver_extra_t e;
+  uint8_t *const                 at = blob + sizeof (dp_state_hdr_t);
+  memcpy (&e, at, sizeof e);
+  const dp_RateConverter_state_t *rc = rx->rc;
+  const dp_resamp_state_t        *r  = rc->stage_ptrs[0];
+  if (rc->n_stages != 1 || rc->stage_types[0] != DP_RC_STAGE_RESAMP)
+    return 0.0;
+  const double rate = dp_resamp_get_actual_rate (r);
+  uint64_t     more = 1u << 26;
+  double       outs = 0.0;
+  for (;; more += 1u << 16)
+    {
+      outs = (double)more * rate;
+      if (fabs (outs - round (outs)) < 1e-3)
+        break;
+    }
+  /* the ring: the places behind the extra struct, all near the last sample */
+  size_t cap = 0;
+  for (double t;; cap++)
+    {
+      memcpy (&t, at + sizeof e + cap * sizeof t, sizeof t);
+      if (!(t > 0.0 && t <= (double)e.samples_in
+            && t > 0.5 * (double)e.samples_in))
+        break;
+      t += (double)more;
+      memcpy (at + sizeof e + cap * sizeof t, &t, sizeof t);
+    }
+  if (cap < 64 || (cap & (cap - 1)) || cap > (1u << 16) || e.place_n < cap)
+    return 0.0;
+  e.samples_in += more;
+  e.place_wrap_t += (double)more;
+  e.place_n += more;
+  e.place_rc_out += (uint64_t)round (outs);
+  memcpy (at, &e, sizeof e);
+  return (double)more
+         / (dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_LO) * (double)rx->segments
+            / (double)DP_CCSDS_415_SF)
+         / 3600.0;
 }
 
 /* One scene through one receiver, seeded at the truth as
    _at_truth() seeds it. `attach`: 0 never
-   attached, 1 attached with the strobes kept, 2 attached without, 3 as 1 and
-   the receiver's own blob set back into it as the measurement opens. With
-   `keep`
-   the symbols and every record are kept for a comparison. */
+   attached, 1 attached, 2 as 1 and handed over to a new receiver through a
+   blob as the measurement opens, 3 as 2 with the blob aged by hours. With
+   `keep` the symbols, the strobes and every record are kept for a comparison.
+ */
 static int
 _sym_t_run (const sym_t_scene_t *sc, int attach, int keep, sym_t_run_t *r)
 {
@@ -10522,19 +10921,12 @@ _sym_t_run (const sym_t_scene_t *sc, int attach, int keep, sym_t_run_t *r)
   dp_air_t     air;
   DP_REQUIRE (
       dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, sc->cn0, 4242u, push));
-  dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
-      code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM, DP_CCSDS_415_FS, 2, 41.0,
-      1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false,
-      100000, fc, 0.0, false,
-      (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM, 0.0, true);
+  dp_async_dsss_receiver_state_t *rx = _sym_t_rx (code, chip, fc);
   DP_REQUIRE (rx != NULL);
   dp_tlm_t *t = attach ? dp_tlm_create (1 << 16) : NULL;
   if (attach)
-    {
-      DP_REQUIRE (
-          t && dp_async_dsss_receiver_set_telemetry (rx, t, "rx", 1) == DP_OK);
-      dp__async_dsss_receiver_keep_strobes (rx, attach != 2);
-    }
+    DP_REQUIRE (
+        t && dp_async_dsss_receiver_set_telemetry (rx, t, "rx", 1) == DP_OK);
   float _Complex *x   = malloc (push * sizeof *x);
   float _Complex *out = malloc (push * sizeof *out);
   dp_tlm_rec_t   *got = malloc ((1u << 16) * sizeof *got);
@@ -10560,20 +10952,32 @@ _sym_t_run (const sym_t_scene_t *sc, int attach, int keep, sym_t_run_t *r)
   size_t         ps_cap    = 0;
   float          locked    = 0.0f;
   int            blob_done = 0;
-  size_t         syms_cap = 0, recs_cap = 0;
+  size_t         syms_cap = 0, recs_cap = 0, at_cap = 0;
   for (;;)
     {
       const uint64_t at = air.n_out;
       DP_REQUIRE (dp_air_next (&air, x, push));
       dp_tlm_set_now (t, at);
-      if (attach == 3 && !blob_done && tracking_at
+      if (attach >= 2 && !blob_done && tracking_at
           && at >= tracking_at + settle)
         {
-          /* Once, ahead of the first measured call: the blob round trip a
-             hand-off makes, into the same receiver. */
+          /* Once, ahead of the first measured call: a hand-off, into a
+             receiver that has seen nothing. Restored into the one it came
+             from, what the blob leaves out would still be there. */
           void *blob = malloc (dp_async_dsss_receiver_state_bytes (rx));
           DP_REQUIRE (blob);
           dp_async_dsss_receiver_get_state (rx, blob);
+          dp_async_dsss_receiver_destroy (rx);
+          rx = _sym_t_rx (code, chip, fc);
+          DP_REQUIRE (rx != NULL);
+          DP_REQUIRE (dp_async_dsss_receiver_set_telemetry (rx, t, "rx", 1)
+                      == DP_OK);
+          if (attach == 3)
+            {
+              const double hours = _sym_t_age (rx, blob);
+              printf ("  strobes: the state saved %.1f hours on\n", hours);
+              DP_REQUIRE (hours > 1.0);
+            }
           DP_REQUIRE (dp_async_dsss_receiver_set_state (rx, blob) == DP_OK);
           free (blob);
           blob_done = 1;
@@ -10608,20 +11012,25 @@ _sym_t_run (const sym_t_scene_t *sc, int attach, int keep, sym_t_run_t *r)
         }
       size_t        n_st   = 0;
       const double *strobe = dp__async_dsss_receiver_get_strobes (rx, &n_st);
+      if (measuring && keep && n_st)
+        {
+          if (r->n_at + n_st > at_cap)
+            {
+              at_cap = 2 * (r->n_at + n_st);
+              r->at  = realloc (r->at, at_cap * sizeof *r->at);
+              DP_REQUIRE (r->at);
+            }
+          for (size_t q = 0; q < n_st; q++)
+            r->at[r->n_at++] = (double)at + strobe[q];
+        }
       /* The lock's records and the strobes are both one a symbol. */
       for (size_t j = 0, q = 0; measuring && j < ng; j++)
         {
           if ((int)got[j].probe != id_lck)
             continue;
           locked = got[j].value;
-          if (!strobe)
-            continue;
           DP_REQUIRE (q < n_st);
           const double T = (double)at + strobe[q++];
-          if (isfinite (T))
-            r->t_finite++;
-          else
-            r->t_nan++;
           if (locked < 0.5f)
             continue;
           if (!isfinite (T))
@@ -10733,8 +11142,8 @@ _test_strobes_on_the_truth (void)
     { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, NAN, 1.0, 2.1 },
     { 20e-6 * DP_CCSDS_415_FC_LO, 50.0, NAN, 1.0, 2.1 },
     { 20e-6 * DP_CCSDS_415_FC_LO, 100.0, NAN, 1.0, 2.1 },
-    { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, 4.0 + 10.0 * log10 (DP_CCSDS_415_SYM),
-      1.0, 0.7 },
+    { 20e-6 * DP_CCSDS_415_FC_LO, 0.0,
+      4.0 + 10.0 * log10 (DP_CCSDS_415_SYM_TEST), 1.0, 0.7 },
   };
   const char *what[N_ROWS]
       = { "noiseless, code +20 ppm", "noiseless, symbol clock +50 ppm",
@@ -10744,7 +11153,7 @@ _test_strobes_on_the_truth (void)
     {
       sym_t_run_t r;
       DP_REQUIRE (_sym_t_run (&rows[i], 1, 0, &r) == 0);
-      const double spsym = DP_CCSDS_415_FS / DP_CCSDS_415_SYM;
+      const double spsym = DP_CCSDS_415_FS / DP_CCSDS_415_SYM_TEST;
       printf ("  strobe, %s: %zu locked symbols, mean %.5f (%+.2f samples, "
               "se %.2f), rms %.5f symbol (%zu NaN)\n",
               what[i], r.n, r.mean, (r.mean - 0.5) * spsym, r.se * spsym,
@@ -10773,47 +11182,187 @@ _test_strobes_on_the_truth (void)
   return 0;
 }
 
-/* Keeping the strobes changes nothing. One noiseless scene, three receivers:
- * never attached, attached with them kept, and attached without. The symbols
- * are byte-identical across all three, and every record is byte-identical
- * between the latter two, in order. Sabotage: the strobes' path steering
- * anything (its at form handing the demodulator a different ctrl) -> red. */
+/* The strobes are the stream's own. One noiseless scene, three receivers:
+ * one with no telemetry, one with it, and one handed over to a new receiver
+ * through a blob as the measurement opens. The symbols and their places are
+ * byte-identical across all three, and every place is found.
+ *
+ * Then the blob's own checks, each forged alone: more partials than samples
+ * fed, more rate-converter outputs than those partials make, a wrap past the
+ * last sample, an infinite one. The control: no wrap seen yet, NaN, is taken.
+ *
+ * Sabotages, each red here: the partials placed only where telemetry is
+ * attached; any of the counts, the wrap or the ring left out of get_state()
+ * or set_state(); each check dropped. */
 static int
-_test_strobes_change_nothing (void)
+_test_strobes_are_the_streams (void)
 {
   const sym_t_scene_t sc = { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, NAN, 0.1, 0.2 };
-  sym_t_run_t         never, live, off;
-  DP_REQUIRE (_sym_t_run (&sc, 0, 1, &never) == 0);
-  DP_REQUIRE (_sym_t_run (&sc, 1, 1, &live) == 0);
-  DP_REQUIRE (_sym_t_run (&sc, 2, 1, &off) == 0);
-  DP_REQUIRE_MSG (never.n_syms > 100, "the scene emits symbols");
-  DP_CHECK (live.n_syms == never.n_syms && off.n_syms == never.n_syms);
-  DP_CHECK (memcmp (live.syms, never.syms, never.n_syms * sizeof *never.syms)
-            == 0);
-  DP_CHECK (memcmp (off.syms, never.syms, never.n_syms * sizeof *never.syms)
-            == 0);
-  const int same
-      = live.n_recs == off.n_recs
-        && memcmp (live.recs, off.recs, off.n_recs * sizeof *off.recs) == 0;
-  /* The strobes are scratch, not in the blob: after a set_state() each one is
-     NaN, never a
-     time from counts that name another stream. Sabotage: set_state()
-     leaving them valid -> finite ones here. */
-  sym_t_run_t blob;
-  DP_REQUIRE (_sym_t_run (&sc, 3, 0, &blob) == 0);
-  printf ("  strobes after set_state: %zu symbols, %zu finite, %zu NaN\n",
-          blob.n_syms, blob.t_finite, blob.t_nan);
-  DP_CHECK (blob.n_syms > 100 && blob.t_finite == 0
-            && blob.t_nan == blob.n_syms);
-  _sym_t_run_free (&blob);
-  printf ("  strobes change nothing: %zu symbols, %zu records\n", never.n_syms,
-          off.n_recs);
-  DP_CHECK (same && off.n_recs > never.n_syms);
-  DP_CHECK (live.t_finite + live.t_nan == live.n_syms && off.t_finite == 0
-            && off.t_nan == 0);
-  _sym_t_run_free (&never);
-  _sym_t_run_free (&live);
-  _sym_t_run_free (&off);
+  const char         *what[3] = { "no telemetry", "telemetry", "handed over" };
+  sym_t_run_t         r[3];
+  for (int i = 0; i < 3; i++)
+    {
+      DP_REQUIRE (_sym_t_run (&sc, i, 1, &r[i]) == 0);
+      size_t placed = 0;
+      for (size_t k = 0; k < r[i].n_at; k++)
+        placed += isfinite (r[i].at[k]) != 0;
+      printf ("  strobes, %s: %zu symbols, %zu places, %zu found\n", what[i],
+              r[i].n_syms, r[i].n_at, placed);
+      DP_REQUIRE_MSG (r[i].n_syms > 100, "the scene emits symbols");
+      DP_CHECK (r[i].n_at == r[i].n_syms && placed == r[i].n_at);
+      DP_REQUIRE (r[i].n_syms == r[0].n_syms && r[i].n_at == r[0].n_at);
+      DP_CHECK_MSG (
+          memcmp (r[i].syms, r[0].syms, r[0].n_syms * sizeof *r[0].syms) == 0,
+          what[i]);
+      DP_CHECK_MSG (memcmp (r[i].at, r[0].at, r[0].n_at * sizeof *r[0].at)
+                        == 0,
+                    what[i]);
+    }
+  for (int i = 0; i < 3; i++)
+    _sym_t_run_free (&r[i]);
+
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  dp_async_dsss_receiver_state_t *rx = _sym_t_rx (
+      code, dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_LO), DP_CCSDS_415_FC_LO);
+  DP_REQUIRE (rx != NULL);
+  const size_t hdr = sizeof (dp_state_hdr_t);
+  const size_t off_n
+      = hdr + offsetof (dp_async_dsss_receiver_extra_t, place_n);
+  const size_t off_rc
+      = hdr + offsetof (dp_async_dsss_receiver_extra_t, place_rc_out);
+  const size_t off_t
+      = hdr + offsetof (dp_async_dsss_receiver_extra_t, place_wrap_t);
+  /* A new receiver has been fed nothing: 0 partials make 1 output at most. */
+  const uint64_t one = 1, two = 2;
+  const double   late = 1.0, inf = -INFINITY, early = -1.0;
+  DP_STATE_FORGE_TEST (
+      dp_async_dsss_receiver, rx, DP_ASYNC_DSSS_RECEIVER_STATE_MAGIC,
+      DP_ASYNC_DSSS_RECEIVER_STATE_VERSION, off_n, &one, sizeof one);
+  DP_STATE_FORGE_TEST (
+      dp_async_dsss_receiver, rx, DP_ASYNC_DSSS_RECEIVER_STATE_MAGIC,
+      DP_ASYNC_DSSS_RECEIVER_STATE_VERSION, off_rc, &two, sizeof two);
+  DP_STATE_FORGE_TEST (
+      dp_async_dsss_receiver, rx, DP_ASYNC_DSSS_RECEIVER_STATE_MAGIC,
+      DP_ASYNC_DSSS_RECEIVER_STATE_VERSION, off_t, &late, sizeof late);
+  DP_STATE_FORGE_TEST (
+      dp_async_dsss_receiver, rx, DP_ASYNC_DSSS_RECEIVER_STATE_MAGIC,
+      DP_ASYNC_DSSS_RECEIVER_STATE_VERSION, off_t, &inf, sizeof inf);
+  DP_STATE_ACCEPT_TEST (dp_async_dsss_receiver, rx, off_t, &early,
+                        sizeof early);
+  dp_async_dsss_receiver_destroy (rx);
+  return 0;
+}
+
+/* A lock may last. The rate converter does not run at quite the rate it was
+ * asked for, and the counts since the hand-over show it:
+ *
+ * - every count the converter really gives is one set_state() takes back, at
+ *   3,000 and 4,000 symbols a second and at two slow rates, where it decimates
+ *   first: one so near a whole ratio that it gets no resampler, one with a
+ *   residual above 1. A check against the asked rate refuses the first three;
+ *   the last would take it more than a month. Four outputs more are refused;
+ * - a receiver some hours into a lock places its symbols where the same one
+ *   did at the start. Divided by the asked rate they are samples off.
+ *
+ * Sabotages, each red here: the asked rate in the check, and in the place. */
+static int
+_test_strobes_after_hours (void)
+{
+  static const float _Complex zero[4096];
+  static float _Complex sink[8192 + 64];
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  const double lo = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_LO);
+  const struct
+  {
+    double   chip, sym;
+    uint64_t n;
+    int      over; /* more than the asked rate allows by then */
+  } row[] = {
+    { lo, DP_CCSDS_415_SYM_TEST, 2916483072u, 1 },
+    { dp_ccsds_415_chip_rate (2.803e9), 4000.0, 4294967295u, 1 },
+    { lo, lo * 4.0 / 1023.0 / 8.0 / (8.0 * (1.0 + 5e-7)), 80000000u, 1 },
+    { lo, lo * 4.0 / 1023.0 / 8.0 / 12.3, 4294967295u, 0 },
+  };
+  for (size_t i = 0; i < sizeof row / sizeof *row; i++)
+    {
+      dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
+          code, DP_CCSDS_415_SF, row[i].chip, row[i].sym, DP_CCSDS_415_FS, 2,
+          41.0, 1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0, 64, 8,
+          false, 100000, DP_CCSDS_415_FC_LO, 0.0, false, NULL, 0.0, true, -1,
+          0, 0.0);
+      DP_REQUIRE (rx != NULL);
+
+      /* the arithmetic against the converter itself */
+      dp_RateConverter_state_t *rc = dp_RateConverter_create (rx->rc->rate, 0);
+      DP_REQUIRE (rc != NULL);
+      uint64_t in = 0, made = 0;
+      for (int k = 0; k < 256; k++, in += 4096)
+        made += dp_RateConverter_execute (rc, zero, 4096, sink,
+                                          sizeof sink / sizeof *sink);
+      DP_CHECK_MSG (made == _rc_outputs (rx->rc, in),
+                    "the converter's count is the one worked out");
+      dp_RateConverter_destroy (rc);
+
+      const uint64_t outs  = _rc_outputs (rx->rc, row[i].n);
+      const double   asked = ceil (rx->rc->rate * (double)row[i].n) + 1.0;
+      printf ("  strobes: %.0f sym/s, %d stage(s), rate %.6f: %.1f hours, "
+              "%+.0f outputs on what the asked rate allows\n",
+              row[i].sym, rx->rc->n_stages, rx->rc->rate,
+              (double)row[i].n / (row[i].chip * 4.0 / 1023.0) / 3600.0,
+              (double)outs - asked);
+      if (i == 0)
+        DP_CHECK_MSG (outs == 5568849439u,
+                      "the count a converter gave, run that far");
+      DP_CHECK_MSG (((double)outs > asked) == row[i].over,
+                    "the failing case: a check at the asked rate refuses it");
+
+      const size_t nb   = dp_async_dsss_receiver_state_bytes (rx);
+      uint8_t     *blob = malloc (nb);
+      DP_REQUIRE (blob != NULL);
+      dp_async_dsss_receiver_get_state (rx, blob);
+      dp_async_dsss_receiver_extra_t e;
+      memcpy (&e, blob + sizeof (dp_state_hdr_t), sizeof e);
+      e.samples_in   = row[i].n * 1000u;
+      e.place_n      = row[i].n;
+      e.place_rc_out = outs;
+      memcpy (blob + sizeof (dp_state_hdr_t), &e, sizeof e);
+      DP_CHECK_MSG (dp_async_dsss_receiver_set_state (rx, blob) == DP_OK,
+                    "a count the converter gives is taken");
+      e.place_rc_out = outs + 4u;
+      memcpy (blob + sizeof (dp_state_hdr_t), &e, sizeof e);
+      DP_CHECK_MSG (dp_async_dsss_receiver_set_state (rx, blob)
+                        == DP_ERR_INVALID,
+                    "one it cannot give is refused");
+      free (blob);
+      dp_async_dsss_receiver_destroy (rx);
+    }
+
+  const sym_t_scene_t sc = { 20e-6 * DP_CCSDS_415_FC_LO, 0.0, NAN, 0.1, 0.2 };
+  sym_t_run_t         r[2];
+  for (int i = 0; i < 2; i++)
+    DP_REQUIRE (_sym_t_run (&sc, 2 + i, 1, &r[i]) == 0);
+  DP_REQUIRE (r[0].n_syms > 100 && r[1].n_syms == r[0].n_syms
+              && r[1].n_at == r[0].n_at);
+  DP_CHECK_MSG (memcmp (r[1].syms, r[0].syms, r[0].n_syms * sizeof *r[0].syms)
+                    == 0,
+                "the same symbols hours on");
+  double worst  = 0.0;
+  size_t placed = 0;
+  for (size_t k = 0; k < r[0].n_at; k++)
+    if (isfinite (r[0].at[k]) && isfinite (r[1].at[k]))
+      {
+        placed++;
+        worst = fmax (worst, fabs (r[1].at[k] - r[0].at[k]));
+      }
+  DP_CHECK_MSG (placed == r[0].n_at, "every symbol has a place, in both");
+  printf ("  strobes: hours on, places at most %.3f input samples apart\n",
+          worst);
+  /* 1 in 1,000 of an output is half a sample here */
+  DP_CHECK_MSG (worst < 0.5, "and in the same places");
+  for (int i = 0; i < 2; i++)
+    _sym_t_run_free (&r[i]);
   return 0;
 }
 
@@ -10882,9 +11431,10 @@ _ref_signal (const uint8_t *code, const uint8_t *bits, size_t n_sym,
 {
   const size_t sf = 1023, spc = 2;
   const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
-  const double cps  = chip / (double)DP_CCSDS_415_SYM;
+  const double cps  = chip / (double)DP_CCSDS_415_SYM_TEST;
   const double fs   = chip * (double)spc;
-  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
 
   size_t   n_chips = (size_t)((double)n_sym * cps) + 2 * sf;
   uint8_t *chips   = malloc (n_chips);
@@ -10910,10 +11460,12 @@ _ref_rx_make (const uint8_t *code)
   const size_t sf = 1023, spc = 2;
   const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
   const double fs   = chip * (double)spc;
-  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   return dp_async_dsss_receiver_create (
-      code, sf, chip, DP_CCSDS_415_SYM, fs, 2, cn0, 1e-3, 0.9, 100.0, 4, 8, 0,
-      0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      code, sf, chip, DP_CCSDS_415_SYM_TEST, fs, 2, cn0, 1e-3, 0.9, 100.0, 4,
+      8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0,
+      true, -1, 0, 0.0);
 }
 
 /* Feed x[from..to) one frame-sized chunk at a time (the last one shorter),
@@ -10935,11 +11487,11 @@ _ref_feed (dp_async_dsss_receiver_state_t *rx, const float _Complex *x,
 
 static double
 _ref_run (const uint8_t *code, const uint8_t *bits, size_t n_sym, double sign,
-          size_t window, uint32_t seed, int *known, int *pol)
+          size_t window, uint32_t seed, int *known, int *pol, size_t *declared)
 {
   const size_t    sf = 1023, spc = 2;
   const double    chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
-  const double    cps  = chip / (double)DP_CCSDS_415_SYM;
+  const double    cps  = chip / (double)DP_CCSDS_415_SYM_TEST;
   size_t          pre = 0, tot = 0;
   float _Complex *x = _ref_signal (code, bits, n_sym, sign, seed, &pre, &tot);
   dp_async_dsss_receiver_state_t *rx = _ref_rx_make (code);
@@ -10989,6 +11541,9 @@ _ref_run (const uint8_t *code, const uint8_t *bits, size_t n_sym, double sign,
   *known = dp_async_dsss_receiver_get_polarity_known (rx);
   *pol   = dp_async_dsss_receiver_get_polarity (rx);
   dp_async_dsss_receiver_destroy (rx);
+  /* Where it was declared: a call is one code period, so at most one symbol,
+     and the one that declared is output k_det - 1. */
+  *declared = k_det ? base + k_det - 1 : SIZE_MAX;
   free (dsym);
   free (syms);
   free (x);
@@ -11017,7 +11572,8 @@ _test_reference_resolves_the_inverted_start (void)
      payload bit is the symbol after the window. The receiver is pinned to
      the emitter, not to the bits this test builds. */
   {
-    const double cn0 = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+    const double cn0
+        = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
     /* on the edge: only the frame's layout is read, nothing is received */
     dp_air_emitter_t e = dp_s415_emitter (code, DP_CCSDS_415_FC_HI, 0.0, 0.0,
                                           cn0, DP_S415_START_ON_EDGE, 41u);
@@ -11031,40 +11587,54 @@ _test_reference_resolves_the_inverted_start (void)
     dp_air_free (&air);
   }
 
-  /* A start-and-seed sweep. The carrier's lock point, 0 or pi, is set by the
+  /* Declared on data, the sign would be a guess: so each is declared by a
+     symbol of a window. Sabotage: adr_ref_detect() with neither its
+     transition count nor its sign fraction -> declared among the data. With
+     one of the two left it stays green: each refuses random data by itself.
+
+     A start-and-seed sweep. The carrier's lock point, 0 or pi, is set by the
      noise, so no fixed seed is a reliable inverted start: the sweep must
      SEE both polarities before the flip is credited. Every run must
      resolve (raw BER under 5%, delivered sign correct) and every run must
      find its window. The sabotages are caught here: a never-flip leaves the
      inverted runs scoring about 0.98, an always-flip the upright ones. */
-  int n_pos = 0, n_neg = 0;
+  int    n_pos = 0, n_neg = 0;
+  size_t first = SIZE_MAX, last = 0;
   for (uint32_t seed = 0x51ced00du; seed < 0x51ced00du + 4u; seed++)
     for (int s = 0; s < 2; s++)
       {
         const double sign  = s ? -1.0 : 1.0;
         int          known = 0, pol = 0;
+        size_t       at = 0;
         const double ber
             = _ref_run (code, bits, n_sym, sign, DP_CCSDS_415_CODE_ONLY_SYM,
-                        seed, &known, &pol);
+                        seed, &known, &pol, &at);
         DP_CHECK (known == 1);
+        DP_CHECK_MSG (at % frame < n_code,
+                      "the sign is declared inside a code-only window");
+        first = at % frame < first ? at % frame : first;
+        last  = at % frame > last ? at % frame : last;
         DP_CHECK (ber < 0.05);
         if (pol < 0)
           n_neg++;
         else
           n_pos++;
       }
-  printf ("  code-only reference sweep: %d runs with an upright lock, %d "
-          "inverted; every run resolved\n",
-          n_pos, n_neg);
+  printf (
+      "  code-only reference sweep: %d runs with an upright lock, %d "
+      "inverted; every run resolved, at symbols %zu to %zu of a %zu-symbol "
+      "window\n",
+      n_pos, n_neg, first, last, n_code);
   DP_CHECK (n_pos > 0 && n_neg > 0); /* both polarities exercised */
 
   /* A stream with no code-only window never detects one, so it never
      flips: random data over the same receiver. */
   for (size_t i = 0; i < n_sym; i++)
     bits[i] = (uint8_t)(dp_xs32 (&st) & 1u);
-  int k_none = 0, p_none = 0;
+  int    k_none = 0, p_none = 0;
+  size_t at_none = 0;
   (void)_ref_run (code, bits, n_sym, -1.0, DP_CCSDS_415_CODE_ONLY_SYM,
-                  0x51ced00du, &k_none, &p_none);
+                  0x51ced00du, &k_none, &p_none, &at_none);
   DP_CHECK (k_none == 0 && p_none == 1);
 
   free (pay);
@@ -11087,10 +11657,12 @@ _test_reference_readback (void)
   dp_dsss_gold_1023 (code);
   const double chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
   const double fs   = chip * 2.0;
-  const double cn0  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
-      code, sf, chip, DP_CCSDS_415_SYM, fs, 2, cn0, 1e-3, 0.9, 100.0, 4, 8, 0,
-      0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, 0.0, 0.0, true);
+      code, sf, chip, DP_CCSDS_415_SYM_TEST, fs, 2, cn0, 1e-3, 0.9, 100.0, 4,
+      8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0, false, NULL, 0.0,
+      true, -1, 0, 0.0);
   DP_REQUIRE (rx != NULL);
 
   DP_CHECK (dp_async_dsss_receiver_get_window_len (rx) == 0);
@@ -11599,13 +12171,14 @@ _test_tlm_a_fault_shows (void)
   float _Complex *z = _ref_signal (code, bits, END, 0.0, 0x6dbu, &pre, &tot);
   const double    chip = dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
   const double    fs   = chip * (double)spc;
-  const double    sps  = fs / DP_CCSDS_415_SYM;
+  const double    sps  = fs / DP_CCSDS_415_SYM_TEST;
   const uint64_t  jump = pre + (uint64_t)(JUMP * sps);
   const uint64_t  drop = pre + (uint64_t)(DROP * sps);
   const uint64_t  gone = pre + (uint64_t)(GONE * sps);
   /* _ref_signal()'s is 4 dB with amplitude 1: 10 dB with 2. */
-  const double floor_cn0 = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const double up        = pow (10.0, 6.0 / 20.0);
+  const double floor_cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const double up = pow (10.0, 6.0 / 20.0);
   for (size_t i = 0; i < tot; i++)
     {
       const float a = i < drop ? (float)up : i < gone ? 1.0f : 0.0f;
@@ -11792,8 +12365,8 @@ static dp_async_dsss_receiver_state_t *
 _ep_rx (const uint8_t *code, double fc, double fade_hold_s, bool reacquire,
         dp_ccsds_415_rx_t *a)
 {
-  if (dp_ccsds_415_rx (a, DP_CCSDS_415_SF, fc, 0.0, false, DP_CCSDS_415_FS,
-                       true, NULL)
+  if (dp_s415_table (a, fc, 0.0, false, DP_CCSDS_415_FS, DP_CCSDS_415_SYM_TEST,
+                     true, NULL)
       != 0)
     return NULL;
   return dp_async_dsss_receiver_create (
@@ -11803,16 +12376,16 @@ _ep_rx (const uint8_t *code, double fc, double fade_hold_s, bool reacquire,
       a->refine_samples_per_symbol, a->refine_design_margin_db,
       a->refine_n_fft, a->refine_zero_pad, a->refine_sequential,
       a->refine_max_n_blocks, a->carrier_freq_hz, fade_hold_s, reacquire,
-      a->code_only_s, a->doppler_rate, true);
+      dp_ccsds_415_frame_default (), a->doppler_rate, true, -1, 0, 0.0);
 }
 
 static int
 _ep_run (const uint8_t *code, size_t push, ep_run_t *r)
 {
   memset (r, 0, sizeof *r);
-  const double                    fc  = DP_CCSDS_415_FC_HI;
-  const double                    cn0 = dp_ccsds_415_cn0 (10.0);
-  dp_ccsds_415_rx_t               a;
+  const double      fc  = DP_CCSDS_415_FC_HI;
+  const double      cn0 = dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST);
+  dp_ccsds_415_rx_t a;
   dp_async_dsss_receiver_state_t *rx = _ep_rx (code, fc, 0.0, false, &a);
   dp_air_emitter_t                e
       = dp_s415_emitter (code, fc, 1200.0, 0.0, cn0, DP_S415_START_DRAWN, 79u);
@@ -11979,7 +12552,6 @@ _pl_run (dp_async_dsss_receiver_state_t *rx, const float _Complex *x, size_t n,
   got->strobe         = malloc (PL_SYMS * sizeof *got->strobe);
   got->n = got->n_st = 0;
   DP_REQUIRE (rx && out && got->r && got->strobe && t);
-  dp__async_dsss_receiver_keep_strobes (rx, 1);
   DP_REQUIRE (dp_async_dsss_receiver_set_telemetry (rx, t, "rx", 1) == DP_OK);
   (void)dp_async_dsss_receiver_steps (rx, x, first, out, 65536);
   DP_REQUIRE (isnan (chip_phase)
@@ -12236,7 +12808,7 @@ _pl_life (const uint8_t *code, double fc, size_t n, size_t off_at, size_t back,
           size_t push)
 {
   const double     fs  = DP_CCSDS_415_FS;
-  const double     cn0 = dp_ccsds_415_cn0 (10.0);
+  const double     cn0 = dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST);
   dp_air_emitter_t e
       = dp_s415_emitter (code, fc, 1200.0, 0.0, cn0, DP_S415_START_DRAWN, 79u);
   dp_air_t         air;
@@ -12281,7 +12853,7 @@ _test_tlm_life_places (void)
   uint8_t code[1023];
   dp_dsss_gold_1023 (code);
   const double    fs = DP_CCSDS_415_FS, fc = DP_CCSDS_415_FC_LO;
-  const double    cn0  = dp_ccsds_415_cn0 (10.0);
+  const double    cn0  = dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST);
   const size_t    push = 4096, n = (size_t)(2.2 * fs) / push * push;
   const size_t    off_at = (size_t)(0.9 * fs), back = (size_t)(1.2 * fs);
   float _Complex *x = _pl_life (code, fc, n, off_at, back, push);
@@ -12960,15 +13532,17 @@ _test_tlm_epoch_axis (void)
  * bytes, and at each change of stage, coast or attachment and at the end so is
  * the whole state. Both 415 carriers.
  *
- * Each stage is required to have been reached, with its own probes emitting,
- * or the comparison says nothing about it.
+ * Each stage is required to have been reached, and every probe attached from
+ * the start to have written a record: this is the one run that has every
+ * stage in it, so a probe silent here is one nobody will ever see move.
  *
  * Sabotages, each a probe that writes into the loop it reads, and red here:
  * the code loop's steer set storing its kp * e into last_error -> the state;
  * the ".coast" emit adding to the carrier's held frequency -> the state in
  * the coast; one count of its NCO's phase there -> the symbols; the attach
  * zeroing the code loop's integrator -> the symbols of the receiver attached
- * in mid-track, and not those of the one attached from the start. */
+ * in mid-track, and not those of the one attached from the start. And a probe
+ * registered and never emitted, ".release" say -> its name. */
 #define PR_TRACK_S 0.30 /* tracked before the first absence */
 #define PR_AWAY_S 0.05
 #define PR_BACK_S 0.10
@@ -13006,8 +13580,9 @@ _pr_emitted (const dp_tlm_t *t, const char *name)
 static int
 _probes_change_nothing_at (const uint8_t *code, double fc)
 {
-  const double      fs = DP_CCSDS_415_FS, cn0 = dp_ccsds_415_cn0 (10.0);
-  dp_ccsds_415_rx_t a;
+  const double                    fs = DP_CCSDS_415_FS,
+                                  cn0 = dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST);
+  dp_ccsds_415_rx_t               a;
   dp_async_dsss_receiver_state_t *rx[PR_N];
   dp_tlm_t                       *t[PR_N];
   float _Complex                 *out[PR_N];
@@ -13122,12 +13697,11 @@ _probes_change_nothing_at (const uint8_t *code, double fc)
           fc / 1e9, n_syms, n_blobs, (double)at / fs);
   DP_CHECK_MSG (end != UINT64_MAX && at >= end, "released, and searching");
   DP_CHECK (refined && coasted && step == 3 && n_syms > 500);
-  /* Each stage's sets emitted: the search, the refine, the loops. */
+  for (uint32_t i = 0; i < t[1]->n_probes; i++)
+    DP_CHECK_MSG (t[1]->probes[i].emitted > 0, t[1]->probes[i].name);
   DP_CHECK (looks > 0);
   DP_CHECK_MSG (_pr_emitted (t[1], "rx.acq.stat") > looks,
                 "the search after the release decided too");
-  DP_CHECK (_pr_emitted (t[1], "rx.ref_fine.hz") > 0);
-  DP_CHECK (_pr_emitted (t[1], "rx.code.steer.e") > 0);
   DP_CHECK (_pr_emitted (t[2], "rx.code.steer.e") > 0);
   DP_CHECK (dp_tlm_dropped (t[1]) == 0 && dp_tlm_dropped (t[2]) == 0);
   for (int k = 1; k < PR_N; k++)
@@ -13383,6 +13957,7 @@ main (void)
   DP_CHECK (_test_fine_short_dwell_hands_over () == 0);
   DP_CHECK (_test_fine_long_designs () == 0);
   DP_CHECK (_test_fine_every_rate () == 0);
+  DP_CHECK (_test_a_refusal_names_its_argument () == 0);
   DP_CHECK (_test_unsized_carrier_lock_is_refused () == 0);
   DP_CHECK (_test_an_older_state_is_refused_whole () == 0);
   DP_CHECK (_test_carrier_design_figures () == 0);
@@ -13396,7 +13971,8 @@ main (void)
   DP_CHECK (_test_fine_start_sample () == 0);
   DP_CHECK (_test_refine_clock_blob () == 0);
   DP_CHECK (_test_strobes_on_the_truth () == 0);
-  DP_CHECK (_test_strobes_change_nothing () == 0);
+  DP_CHECK (_test_strobes_are_the_streams () == 0);
+  DP_CHECK (_test_strobes_after_hours () == 0);
   DP_CHECK (_test_tlm_part_places () == 0);
   DP_CHECK (_test_tlm_places_do_not_drift () == 0);
   DP_CHECK (_test_tlm_life_places () == 0);
@@ -13444,6 +14020,7 @@ main (void)
   DP_CHECK (_test_two_emitters_sidelobes_stack () == 0);
   DP_CHECK (_test_rank_and_exclusions_domain_and_blob () == 0);
   DP_CHECK (_test_one_signal_holds_one_rank () == 0);
+  DP_CHECK (_test_sidelobe_verdict_needs_few_rows () == 0);
   DP_CHECK (_test_ranked_search_takes_no_sidelobe () == 0);
   DP_CHECK (_test_refining_reports_the_seed_phase () == 0);
   DP_CHECK (_test_nested_trace_version_refused () == 0);

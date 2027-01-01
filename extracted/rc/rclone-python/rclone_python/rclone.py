@@ -135,15 +135,21 @@ def create_remote(
     remote_type: Union[str, RemoteTypes],
     client_id: Union[str, None] = None,
     client_secret: Union[str, None] = None,
+    args: Optional[List[str]] = None,
     **kwargs: Any,
 ) -> None:
     """Creates a new remote with name, type and options.
+
+    If the remote uses OAuth, this opens the browser and waits until the login is completed. The link for the login is
+    also logged, in case that the browser can't be opened. The questions that rclone returns when using the flag
+    "--non-interactive" are not supported.
 
     Args:
         remote_name (str): Name of the new remote.
         remote_type (Union[str, RemoteTypes]): The type of the remote (e.g. "onedrive", RemoteTypes.dropbox, ...)
         client_id (str, optional): OAuth Client Id.
         client_secret (str, optional): OAuth Client Secret.
+        args (List[str], optional): Additional rclone flags, e.g. ["--obscure"] if a password is passed in plain text.
         **kwargs: Additional options of the remote, as used by the "rclone config create" command.
 
     Raises:
@@ -155,28 +161,104 @@ def create_remote(
 
     if not check_remote_existing(remote_name):
         # set up the selected cloud
-        command = ["config", "create", "--", remote_name, remote_type]
+        command = ["config", "create", *utils.split_args(args), "--"]
+        command += [remote_name, remote_type]
 
-        if client_id and client_secret:
-            logger.info("Using the provided client id and client secret.")
-
+        if client_id:
             kwargs["client_id"] = client_id
+        if client_secret:
             kwargs["client_secret"] = client_secret
-        else:
-            logger.warning(
-                "The drive client id and the client secret have not been set. Using defaults."
-            )
 
         # add the options as key-value pairs
         for key, value in kwargs.items():
             command.append(f"{key}={value}")
 
         # run the setup command
-        utils.run_rclone_cmd(command)
+        utils.run_rclone_cmd(command, stderr_listener=utils.log_login_link)
     else:
         raise Exception(
             f"A rclone remote with the name '{remote_name}' already exists!"
         )
+
+
+@__check_installed
+def get_remote_config(remote_name: str) -> Dict[str, str]:
+    """Get the type and options of a remote from the config file.
+
+    The result can contain credentials. Passwords are only obscured by rclone, which can be reversed, so treat the
+    result as a secret.
+
+    Args:
+        remote_name (str): The name of the remote, with or without the trailing ':'.
+
+    Raises:
+        RcloneException: Raised when the remote is not in the config file or the rclone command does not succeed.
+
+    Returns:
+        Dict[str, str]: The options of the remote, e.g. {"type": "sftp", "host": "example.com"}.
+    """
+    name = _strip_colon(remote_name)
+    _, stdout, _ = utils.run_rclone_cmd(["config", "dump"])
+    remotes = json.loads(stdout)
+
+    if name not in remotes:
+        raise utils.RcloneException(
+            f"The remote '{name}' was not found",
+            "The rclone config file does not contain a remote with this name.",
+        )
+
+    return remotes[name]
+
+
+@__check_installed
+def update_remote(
+    remote_name: str,
+    args: Optional[List[str]] = None,
+    **kwargs: Any,
+) -> None:
+    """Change options of an existing remote. All other options keep their value.
+
+    If the remote uses OAuth, rclone also renews the login, which can open the browser. Use the option
+    config_refresh_token="false" to avoid this.
+
+    Args:
+        remote_name (str): The name of the remote, with or without the trailing ':'.
+        args (List[str], optional): Additional rclone flags, e.g. ["--obscure"].
+        **kwargs: The options to change, as used by the "rclone config update" command.
+
+    Raises:
+        RcloneException: Raised when the remote is not in the config file or the rclone command does not succeed.
+    """
+    # rclone has no helpful error message for unknown remotes
+    get_remote_config(remote_name)
+
+    options = [f"{key}={value}" for key, value in kwargs.items()]
+    utils.run_rclone_cmd(
+        ["config", "update", *utils.split_args(args), "--"]
+        + [_strip_colon(remote_name), *options],
+        stderr_listener=utils.log_login_link,
+    )
+
+
+@__check_installed
+def delete_remote(remote_name: str) -> None:
+    """Delete a remote from the config file. The files on the remote are not deleted.
+
+    Args:
+        remote_name (str): The name of the remote, with or without the trailing ':'.
+
+    Raises:
+        RcloneException: Raised when the remote is not in the config file or the rclone command does not succeed.
+    """
+    # rclone does not report an error for unknown remotes
+    get_remote_config(remote_name)
+
+    utils.run_rclone_cmd(["config", "delete", "--", _strip_colon(remote_name)])
+
+
+def _strip_colon(remote_name: str) -> str:
+    """Removes the trailing ':', as the config commands of rclone expect only the name."""
+    return remote_name[:-1] if remote_name.endswith(":") else remote_name
 
 
 @__check_installed
@@ -235,6 +317,31 @@ def cat(
 
     _, stdout, _ = utils.run_rclone_cmd(["cat", *flags, "--", path])
     return stdout
+
+
+@__check_installed
+def rcat(
+    path: Union[str, Path],
+    content: Union[str, bytes],
+    args: Optional[List[str]] = None,
+) -> None:
+    """Write text or bytes to a file, without the need for a local file. An existing file is overwritten and missing
+    folders are created.
+
+    The content has to fit into the memory and failed uploads are not retried. Use copyto for large files.
+
+    Args:
+        path (Union[str, Path]): The path of the file. Use 'remote_name:path_on_remote' for paths on a remote.
+        content (Union[str, bytes]): The new content of the file. Text is saved using UTF-8.
+        args (List[str], optional): Additional rclone flags, e.g. ["--dry-run"].
+
+    Raises:
+        RcloneException: Raised when the rclone command does not succeed.
+    """
+    if isinstance(content, str):
+        content = content.encode("utf-8")
+
+    utils.run_rclone_cmd(["rcat", *utils.split_args(args), "--", path], stdin=content)
 
 
 def copy(
@@ -463,11 +570,9 @@ def get_remotes() -> List[str]:
         List[str]: The names of the remotes, including the trailing ':'.
     """
     _, stdout, _ = utils.run_rclone_cmd(["listremotes"])
-    remotes = stdout.split()
-    if remotes is None:
-        remotes = []
 
-    return remotes
+    # one remote per line, the names can contain spaces
+    return stdout.splitlines()
 
 
 @__check_installed
@@ -496,6 +601,45 @@ def delete(path: Union[str, Path], args: Optional[List[str]] = None) -> None:
         RcloneException: Raised when the rclone command does not succeed.
     """
     utils.run_rclone_cmd(["delete", *utils.split_args(args), "--", path])
+
+
+@__check_installed
+def rmdir(path: Union[str, Path], args: Optional[List[str]] = None) -> None:
+    """Delete an empty folder. Use rmdirs to also delete empty subfolders or purge to delete a folder with its contents.
+
+    Args:
+        path (Union[str, Path]): The path of the folder. Use 'remote_name:path_on_remote' for paths on a remote.
+        args (List[str], optional): Additional rclone flags, e.g. ["--dry-run"].
+
+    Raises:
+        RcloneException: Raised when the rclone command does not succeed, e.g. because the folder is not empty.
+            Remotes without real folders, like S3, may ignore this instead.
+    """
+    utils.run_rclone_cmd(["rmdir", *utils.split_args(args), "--", path])
+
+
+@__check_installed
+def rmdirs(
+    path: Union[str, Path],
+    leave_root: bool = False,
+    args: Optional[List[str]] = None,
+) -> None:
+    """Delete all empty folders in a folder, including the folder itself if it is empty afterwards. Files and the
+    folders that contain them are kept.
+
+    Args:
+        path (Union[str, Path]): The path of the folder. Use 'remote_name:path_on_remote' for paths on a remote.
+        leave_root (bool, optional): If True, keep the folder itself, even if it is empty.
+        args (List[str], optional): Additional rclone flags, e.g. ["--dry-run"].
+
+    Raises:
+        RcloneException: Raised when the rclone command does not succeed.
+    """
+    flags = utils.split_args(args)
+    if leave_root:
+        flags.append("--leave-root")
+
+    utils.run_rclone_cmd(["rmdirs", *flags, "--", path])
 
 
 @__check_installed

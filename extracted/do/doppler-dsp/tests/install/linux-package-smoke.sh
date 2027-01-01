@@ -169,6 +169,7 @@ say "ldconfig lists $(ldconfig -p | grep -o 'libdoppler\.so\.[0-9.]*' | sed -n 1
 install "${dev[0]}" "${tools[0]}"
 [ -L "$libdir/libdoppler.so" ] || die "-dev did not install the dev symlink"
 [ -f /usr/include/doppler/lo/lo_core.h ] || die "-dev did not install headers"
+[ -f /usr/include/doppler/dp_own.hpp ] || die "-dev did not install the C++ header"
 wfmgen --help >/dev/null || die "wfmgen does not run"
 say "dev + tools installed; wfmgen runs"
 
@@ -245,53 +246,130 @@ say "all $n standalone installed headers compile at strict -std=c99 from pkg-con
 
 # ── 7. the RPM consumer (rpm legs): example-projects/rpm-consumer/ccsds-415,
 #       C++ linked statically against /usr/lib64/libdoppler.a through the
-#       -devel package's CMake config, built and run through its own Makefile
-#       exactly as its README says, with no PREFIX: the RPM is the install.
-#       It checks itself (lock, BER, no dropped symbol, a complete capture),
-#       so a run that exits 0 is the test. Plotting needs numpy, which a
-#       stock image lacks; rpm-consumer-check plots on the CI image.
+#       -devel package's CMake config. Its own install-deps.sh installs these
+#       packages, taken off again first, and its own Makefile builds and runs
+#       it. It checks itself (the lock, a good frame, a complete capture), so
+#       a run that exits 0 is the test. In a copy: install-deps.sh
+#       writes .venv/ beside it. Fedora also plots; the EL8 leg has no
+#       network, and numpy and matplotlib come from PyPI (make rpm-walk plots
+#       on both).
 if [ "$fmt" = rpm ]; then
-    rc_dir="$SRC/example-projects/rpm-consumer/ccsds-415"
+    rc_dir="$work/ccsds-415"
+    mkdir "$rc_dir"
+    (cd "$SRC/example-projects/rpm-consumer/ccsds-415" \
+        && tar -cf - --exclude=./build --exclude=./.venv .) \
+        | tar -xf - -C "$rc_dir"
+    # install-deps.sh runs a user's plain dnf: give it this script's settings.
+    sed -i '/^skip_if_unavailable/d; /^timeout/d' /etc/dnf/dnf.conf
+    printf 'timeout=%s\nskip_if_unavailable=True\n' "$dnf_timeout" \
+        >>/etc/dnf/dnf.conf
+    deps() { # deps <options>: install-deps.sh with the packages under test
+        "$rc_dir/install-deps.sh" --rpms "$PKGS" "$@" >"$work/deps.log" 2>&1 \
+            || { cat "$work/deps.log" >&2; die "install-deps.sh $*"; }
+        say "$(sed -n 's/^install-deps: \(done\|nothing\)/&/p' "$work/deps.log")"
+    }
+    if [ -f /etc/fedora-release ]; then plot=(); else plot=(--no-plot); fi
+    rpm -e doppler-dsp-tools libdoppler-dsp-devel libdoppler-dsp
+    # Not root, and no sudo to become it: one sentence, not the shell's
+    # "command not found".
+    if ! command -v sudo >/dev/null; then
+        chmod 755 "$work"
+        if runuser -u nobody -- "$rc_dir/install-deps.sh" --rpms "$PKGS" \
+            --no-plot >"$work/nosudo.log" 2>&1; then
+            die "install-deps.sh installed packages as nobody"
+        fi
+        grep '^install-deps: .*needs root, and there is no sudo here' \
+            "$work/nosudo.log" >/dev/null \
+            || { cat "$work/nosudo.log" >&2
+                 die "install-deps.sh did not say that it needs root"; }
+        say "install-deps.sh without root or sudo says so"
+    fi
+    # A .venv/ made with an older Python, which has the packages: what
+    # `make plot` refuses, install-deps.sh must make anew. Faked by a
+    # .venv/bin/python that says it is 3.6 and finds every package.
+    if [ -f /etc/fedora-release ]; then
+        mkdir -p "$rc_dir/.venv/bin"
+        cat >"$rc_dir/.venv/bin/python" <<'OLD'
+#!/bin/sh
+[ "$1" != -c ] || exit 0
+exec python3 -c 'import importlib.util, runpy, sys
+sys.version_info = (3, 6, 8)
+importlib.util.find_spec = lambda name: True
+runpy.run_path(sys.argv[1])' "$1"
+OLD
+        chmod +x "$rc_dir/.venv/bin/python"
+        ! make -C "$rc_dir" plot >"$work/old.log" 2>&1 \
+            && grep '^make plot needs Python 3.9' "$work/old.log" >/dev/null \
+            || { cat "$work/old.log" >&2
+                 die "make plot took a Python 3.6 .venv/"; }
+    fi
+    deps "${plot[@]}"
+    if [ -f /etc/fedora-release ]; then
+        (cd "$rc_dir" && .venv/bin/python plot_needs.py) \
+            || die "install-deps.sh left a Python 3.6 .venv/ alone"
+        say "a .venv/ of Python 3.6 is refused by make plot and made anew"
+    fi
+    deps "${plot[@]}"
+    grep '^install-deps: nothing to install' "$work/deps.log" >/dev/null \
+        || die "a second install-deps.sh did something"
     make -C "$rc_dir" BUILD_DIR="$work/rc" OUT="$work/rc-out" run \
         >"$work/rc.log" 2>&1 \
         || { cat "$work/rc.log" >&2; die "the C++ RPM consumer did not build or run"; }
-    grep -q '^OK$' "$work/rc.log" || die "the C++ RPM consumer printed no OK"
+    grep -q 'all checks passed' "$work/rc.log" \
+        || die "the C++ RPM consumer did not say that its checks passed"
     say "the C++ RPM consumer (rpm-consumer/ccsds-415) builds statically and checks itself"
-    # Its TUI, on Fedora, which packages FTXUI (EL8 needs EPEL: documented
-    # in the project's README, not run here). --snapshot draws the last
-    # frame as text with no terminal; every panel row must carry its value.
     if [ -f /etc/fedora-release ]; then
-        install ftxui-devel
+        make -C "$rc_dir" OUT="$work/rc-out" PLOT_ARGS=--save plot \
+            >"$work/plot.log" 2>&1 \
+            || { cat "$work/plot.log" >&2; die "make plot"; }
+        n="$(find "$work/rc-out" -name '*.png' | wc -l)"
+        [ "$n" -eq 2 ] || die "make plot wrote $n plots, want 2"
+        say "make plot draws both carriers with install-deps.sh's Python"
+    fi
+    # Its TUI, on Fedora with FTXUI 7 and on EL8 with EPEL's 5, which leave
+    # different things to the program. EL8's leg has no network: its image
+    # brings ftxui-devel, and rpm-walk is where install-deps.sh gets it.
+    if [ -f /etc/fedora-release ] || [ "$(rpm -E '%{?rhel}')" = 8 ]; then
+        deps --tui "${plot[@]}"
+        [ ! -f /etc/fedora-release ] \
+            || grep 'Next: make tui$' "$work/deps.log" >/dev/null \
+            || die "install-deps.sh --tui did not name make tui"
         make -C "$rc_dir" BUILD_DIR="$work/rc" OUT="$work/rc-out" build \
             >"$work/rc-tui.log" 2>&1 \
             || { cat "$work/rc-tui.log" >&2; die "the TUI did not build"; }
         [ -x "$work/rc/ccsds415-tui" ] \
             || die "ftxui-devel is installed but ccsds415-tui was not built"
-        # 10 s, the batch default: the frames panel and its checks need
-        # whole frames in the locked stream (four a carrier at 10 s), and
-        # the snapshot runs unpaced, so it costs about 9 s, not 10.
-        "$work/rc/ccsds415-tui" --snapshot --out "$work/rc-out" \
-            --seconds 10 >"$work/rc-snap.txt" \
-            || { cat "$work/rc-snap.txt" >&2; die "the TUI's checks failed"; }
-        bash "$SRC/tests/install/tui-snapshot-check.sh" "$work/rc-snap.txt" 2 \
-            || die "a TUI panel is missing a value"
-        say "its TUI builds against Fedora's FTXUI and every panel carries a value"
-        # q, in a terminal: script(1) gives the TUI a pty, q arrives at 2 s
-        # of a paced 30 s scene. An early quit is the user's choice, so it
-        # exits 0 on the checks a partial run can answer, and says which
-        # full-scene checks it did not evaluate.
-        install util-linux-script
-        rc=0
-        (sleep 2; printf q; sleep 3) | TERM=xterm-256color script -qec \
-            "$work/rc/ccsds415-tui --carrier lo --out $work/rc-out" \
-            /dev/null >"$work/rc-quit.log" 2>&1 || rc=$?
-        [ "$rc" -eq 0 ] \
-            || { tail -c 600 "$work/rc-quit.log" >&2
-                 die "the TUI quit early with exit $rc, not 0"; }
-        grep -aq 'stopped at .* by the user;.*: held' "$work/rc-quit.log" \
-            || { tail -c 600 "$work/rc-quit.log" >&2
-                 die "the TUI's early quit did not say what it checked"; }
-        say "q quits the TUI early: exit 0, partial checks held, the rest named"
+        [ ! -f /etc/fedora-release ] || install util-linux-script
+        bash "$SRC/tests/install/tui-terminal-check.sh" \
+            "$work/rc/ccsds415-tui" "$work/rc-out" || die "the TUI"
+        say "its TUI shows every value, and gives the terminal back however it ends"
     fi
+    # Without the RPM, or with another series than the project's, configuring
+    # stops with one message that says which, not find_package's list of paths
+    # nor, later, a compile error.
+    refuses() { # refuses <version the project asks for> <what it must say>
+        rm -rf "$work/no"
+        sed -i "s/^set(DOPPLER_NEEDED .*/set(DOPPLER_NEEDED $1)/" \
+            "$rc_dir/CMakeLists.txt"
+        ! cmake -S "$rc_dir" -B "$work/no" >"$work/no.log" 2>&1 \
+            || die "the C++ RPM consumer configured, and should not have"
+        tr -s ' \n' ' ' <"$work/no.log" >"$work/no.txt"
+        grep -qF "$2" "$work/no.txt" \
+            && grep -qF './install-deps.sh' "$work/no.txt" \
+            && ! grep -q 'doppler-config.cmake' "$work/no.txt" \
+            || { cat "$work/no.log" >&2; die "it did not say: $2"; }
+        say "refused: $2"
+    }
+    have_v="$(rpm -q --qf '%{VERSION}' libdoppler-dsp-devel)"
+    refuses 0.9999.0 \
+        "The installed doppler is $have_v, and this project needs 0.9999.0."
+    refuses 0.1.0 \
+        "The installed doppler is $have_v, and this project needs 0.1.0."
+    ! "$rc_dir/install-deps.sh" --no-plot >"$work/newer.log" 2>&1 \
+        && grep "is $have_v, newer than the 0.1.0" "$work/newer.log" >/dev/null \
+        || { cat "$work/newer.log" >&2
+             die "install-deps.sh took a newer doppler for the project's"; }
+    rpm -e libdoppler-dsp-devel
+    refuses "$have_v" "doppler's RPM, libdoppler-dsp-devel, is not installed."
 fi
 echo "   PASS ($fmt)"

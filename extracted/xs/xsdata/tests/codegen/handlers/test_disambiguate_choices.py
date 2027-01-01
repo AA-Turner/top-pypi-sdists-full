@@ -13,7 +13,7 @@ from xsdata.utils.testing import (
 )
 
 
-class DisambiguateChoicesTest(FactoryTestCase):
+class DisambiguateChoicesTests(FactoryTestCase):
     maxDiff = None
 
     def setUp(self) -> None:
@@ -55,7 +55,9 @@ class DisambiguateChoicesTest(FactoryTestCase):
         compound.types.clear()
         target = ClassFactory.create()
         target.attrs.append(compound)
-        compound.choices.append(AttrFactory.native(DataType.STRING, name="a"))
+        compound.choices.append(
+            AttrFactory.native(DataType.STRING, name="a", default="abc")
+        )
         compound.choices.append(
             AttrFactory.native(DataType.STRING, name="b", namespace="xs")
         )
@@ -71,7 +73,55 @@ class DisambiguateChoicesTest(FactoryTestCase):
         self.assertEqual("a", target.inner[0].qname)
         self.assertEqual("{xs}b", target.inner[1].qname)
 
+        # The default value moves to the intermediate class
+        self.assertIsNone(compound.choices[0].default)
+        self.assertEqual("abc", target.inner[0].attrs[0].default)
+        self.assertIsNone(target.inner[1].attrs[0].default)
+
         self.assertEqual([], [x.qname for x in compound.types])
+
+    def test_process_with_multiple_lists(self) -> None:
+        compound = AttrFactory.create(tag=Tag.CHOICE, types=[])
+        target = ClassFactory.create()
+        target.attrs.append(compound)
+        compound.choices.extend(
+            [
+                AttrFactory.native(
+                    DataType.INT, name="a", restrictions=Restrictions(tokens=True)
+                ),
+                AttrFactory.native(
+                    DataType.DATE, name="b", restrictions=Restrictions(tokens=True)
+                ),
+                AttrFactory.native(DataType.STRING, name="c"),
+            ]
+        )
+        self.container.add(target)
+
+        self.handler.process(target)
+
+        self.assertEqual(
+            ["a", "b", str(DataType.STRING)],
+            [choice.types[0].qname for choice in compound.choices],
+        )
+        self.assertEqual(["a", "b"], [inner.qname for inner in target.inner])
+        for inner in target.inner:
+            self.assertTrue(inner.attrs[0].restrictions.tokens)
+
+    def test_process_with_single_list(self) -> None:
+        compound = AttrFactory.create(tag=Tag.CHOICE, types=[])
+        target = ClassFactory.create()
+        target.attrs.append(compound)
+        compound.choices.extend(
+            [
+                AttrFactory.native(
+                    DataType.INT, name="a", restrictions=Restrictions(tokens=True)
+                ),
+                AttrFactory.reference("tokens", name="b"),
+                AttrFactory.native(DataType.STRING, name="c"),
+            ]
+        )
+
+        self.assertEqual([], list(self.handler.find_ambiguous_choices(compound)))
 
     def test_process_with_duplicate_any_types(self) -> None:
         compound = AttrFactory.create(tag=Tag.CHOICE, types=[])
@@ -205,16 +255,22 @@ class DisambiguateChoicesTest(FactoryTestCase):
 
     def test_add_any_type_value(self) -> None:
         target = ClassFactory.elements(2)
-        source = AttrFactory.any()
-        self.handler.add_any_type_value(target, source)
+        self.handler.add_any_type_value(target)
 
-        last = target.attrs[-1]
-        self.assertEqual("content", last.name)
-        self.assertEqual(Tag.ANY, last.tag)
-        self.assertEqual(source.namespace, last.namespace)
-        self.assertEqual([AttrTypeFactory.native(DataType.ANY_TYPE)], last.types)
-        self.assertTrue(last.restrictions.is_optional)  # anyType elements can be empty
-        self.assertFalse(last.restrictions.is_list)
+        content, any_attributes = target.attrs[-2:]
+        any_type = AttrTypeFactory.native(DataType.ANY_TYPE)
+        self.assertEqual("content", content.name)
+        self.assertEqual(Tag.ANY, content.tag)
+        self.assertEqual("##any", content.namespace)
+        self.assertEqual([any_type], content.types)
+        # anyType elements can be empty
+        self.assertTrue(content.restrictions.is_optional)
+        self.assertFalse(content.restrictions.is_list)
+
+        self.assertEqual("any_attributes", any_attributes.name)
+        self.assertEqual(Tag.ANY_ATTRIBUTE, any_attributes.tag)
+        self.assertEqual("##any", any_attributes.namespace)
+        self.assertEqual([any_type], any_attributes.types)
 
     def test_add_simply_type_value(self) -> None:
         target = ClassFactory.elements(2)

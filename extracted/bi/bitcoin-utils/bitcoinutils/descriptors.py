@@ -139,9 +139,12 @@ class _Key:
             raise NotImplementedError("Extended public keys are not supported")
         if value[:4] in ("xprv", "yprv", "zprv", "tprv", "uprv", "vprv"):
             raise NotImplementedError("Extended private keys are not supported")
-        if re.match(r"^[5KLc9][1-9A-HJ-NP-Za-km-z]+$", value):
+        if re.match(r"^[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}$", value):
             raise NotImplementedError("Private keys and WIF keys are not supported")
-        if not re.match(r"^[0-9a-fA-F]+$", value):
+        if not re.fullmatch(
+            r"(?:[0-9a-fA-F]{64}|0[23][0-9a-fA-F]{64}|04[0-9a-fA-F]{128})",
+            value,
+        ):
             raise DescriptorError(f"Invalid public key: {value}")
         try:
             PublicKey(value)
@@ -163,6 +166,12 @@ class _Key:
 
     def legacy_hex(self) -> str:
         return self.hex if len(self.hex) == 130 else self.compressed_hex()
+
+
+def _multisig_count(count: int) -> str | int:
+    # OP_1 to OP_16 for small counts; 17 to 20 are pushed as numbers, like
+    # Bitcoin Core's GetScriptForMultisig
+    return f"OP_{count}" if count <= 16 else count
 
 
 @dataclass(frozen=True)
@@ -208,7 +217,7 @@ class Descriptor:
             return P2wshAddress(
                 script=self._descriptor(0).to_script_pub_key()
             ).to_script_pub_key()
-        if self.name == "tr":
+        if self.name in ("tr", "rawtr"):
             return self.to_address().to_script_pub_key()
         if self.name == "addr":
             return self._address_script_pub_key()
@@ -240,12 +249,16 @@ class Descriptor:
             if not (key.is_compressed() or key.is_x_only()):
                 raise DescriptorError("tr() requires a compressed or x-only public key")
             return key.public_key().get_taproot_address()
+        if self.name == "rawtr":
+            # the key is the output key itself, with no taproot tweak
+            key = self._key(0)
+            return P2trAddress(witness_program=key.hex[-64:])
         if self.name == "addr":
             return _parse_address(self.args[0])  # type: ignore[arg-type]
         raise DescriptorError(f"Unsupported descriptor function: {self.name}")
 
     def _body(self) -> str:
-        if self.name in ("pk", "pkh", "wpkh", "tr"):
+        if self.name in ("pk", "pkh", "wpkh", "tr", "rawtr"):
             return f"{self.name}({self._key(0).hex})"
         if self.name in ("sh", "wsh"):
             return f"{self.name}({self._descriptor(0)._body()})"
@@ -275,15 +288,18 @@ class Descriptor:
             raise DescriptorError("Multisig threshold must be an integer")
         keys = list(self.args[1:])
         if self.name == "sortedmulti":
-            keys.sort(key=lambda key: key.compressed_hex())  # type: ignore[union-attr]
+            keys.sort(key=lambda key: key.legacy_hex())  # type: ignore[union-attr]
         return Script(
-            [f"OP_{threshold}"]
-            + [key.compressed_hex() for key in keys]  # type: ignore[union-attr]
-            + [f"OP_{len(keys)}", "OP_CHECKMULTISIG"]
+            [_multisig_count(threshold)]
+            + [key.legacy_hex() for key in keys]  # type: ignore[union-attr]
+            + [_multisig_count(len(keys)), "OP_CHECKMULTISIG"]
         )
 
     def _address_script_pub_key(self) -> Script:
-        address = self.to_address()
+        try:
+            address = self.to_address()
+        except _FutureWitnessProgram as future:
+            return future.script
         return address.to_script_pub_key()
 
 
@@ -298,6 +314,9 @@ def parse_descriptor(desc: str, require_checksum: bool = False) -> Descriptor:
     parsed, cursor = _parse_expression(body, 0)
     if cursor != len(body):
         raise DescriptorError(f"Unexpected descriptor text at position {cursor}")
+    if checksum is not None:
+        # hex is stored in lowercase, so the checksum has to match that text
+        checksum = descriptor_checksum(parsed._body())
     parsed = Descriptor(parsed.name, parsed.args, checksum)
     _validate_descriptor(parsed, is_top_level=True, parent=None)
     return parsed
@@ -350,8 +369,6 @@ def _parse_argument(value: str) -> object:
         if cursor != len(value):
             raise DescriptorError(f"Unexpected nested descriptor text: {value}")
         return parsed
-    if value.isdigit():
-        return int(value)
     return value
 
 
@@ -365,6 +382,7 @@ def _build_descriptor(name: str, raw_args: list[object]) -> Descriptor:
         "multi",
         "sortedmulti",
         "tr",
+        "rawtr",
         "addr",
         "raw",
     }
@@ -373,7 +391,7 @@ def _build_descriptor(name: str, raw_args: list[object]) -> Descriptor:
             raise NotImplementedError(f"{name}() descriptors are not supported")
         raise DescriptorError(f"Unsupported descriptor function: {name}")
 
-    if name in ("pk", "pkh", "wpkh", "tr"):
+    if name in ("pk", "pkh", "wpkh", "tr", "rawtr"):
         if len(raw_args) != 1 or not isinstance(raw_args[0], str):
             raise DescriptorError(f"{name}() expects exactly one key")
         return Descriptor(name, (_Key.parse(raw_args[0]),))
@@ -384,23 +402,28 @@ def _build_descriptor(name: str, raw_args: list[object]) -> Descriptor:
         return Descriptor(name, (raw_args[0],))
 
     if name in ("multi", "sortedmulti"):
-        if len(raw_args) < 3 or not isinstance(raw_args[0], int):
+        if len(raw_args) < 2 or not str(raw_args[0]).isdigit():
             raise DescriptorError(f"{name}() expects threshold and public keys")
-        threshold = raw_args[0]
+        threshold = int(str(raw_args[0]))
         key_args = raw_args[1:]
-        if not 1 <= threshold <= len(key_args) <= 16:
-            raise DescriptorError("Multisig threshold must satisfy 1 <= k <= n <= 16")
+        # like Bitcoin Core, up to 20 keys (MAX_PUBKEYS_PER_MULTISIG); bare and
+        # sh() multisig are limited further in _validate_descriptor
+        if not 1 <= threshold <= len(key_args) <= 20:
+            raise DescriptorError("Multisig threshold must satisfy 1 <= k <= n <= 20")
         if not all(isinstance(arg, str) for arg in key_args):
             raise DescriptorError(f"{name}() accepts only public key arguments")
         keys = tuple(_Key.parse(arg) for arg in key_args)  # type: ignore[arg-type]
-        if not all(key.is_compressed() for key in keys):
-            raise DescriptorError(f"{name}() requires compressed public keys")
+        if any(key.is_x_only() for key in keys):
+            raise DescriptorError(f"{name}() does not accept x-only public keys")
         return Descriptor(name, (threshold,) + keys)
 
     if name == "addr":
         if len(raw_args) != 1 or not isinstance(raw_args[0], str):
             raise DescriptorError("addr() expects exactly one address")
-        _parse_address(raw_args[0])
+        try:
+            _parse_address(raw_args[0])
+        except _FutureWitnessProgram:
+            pass
         return Descriptor(name, (raw_args[0],))
 
     if name == "raw":
@@ -446,11 +469,30 @@ def _validate_descriptor(
             raise DescriptorError("tr() is only supported at the top level in v1")
         if not (desc._key(0).is_compressed() or desc._key(0).is_x_only()):
             raise DescriptorError("tr() requires a compressed or x-only public key in v1")
+    elif name == "rawtr":
+        if not is_top_level:
+            raise DescriptorError("rawtr() is only supported at the top level")
+        if not (desc._key(0).is_compressed() or desc._key(0).is_x_only()):
+            raise DescriptorError("rawtr() requires a compressed or x-only public key")
     elif name in ("addr", "raw"):
         if not is_top_level:
             raise DescriptorError(f"{name}() is only supported at the top level")
-    elif name in ("pk", "pkh", "multi", "sortedmulti"):
-        return
+    elif name in ("pk", "pkh"):
+        if desc._key(0).is_x_only():
+            raise DescriptorError(f"{name}() does not accept x-only public keys")
+    elif name in ("multi", "sortedmulti"):
+        # BIP-383: bare multisig can have at most 3 keys, and inside sh() the
+        # script is the redeem script, a single push of at most 520 bytes
+        if is_top_level and len(desc.args) - 1 > 3:
+            raise DescriptorError("Bare multisig can have at most 3 public keys")
+        # BIP-383: uncompressed keys are fine in bare and sh() multisig, but
+        # segwit scripts only take compressed keys
+        if parent == "wsh" and not all(
+            desc._key(i).is_compressed() for i in range(1, len(desc.args))
+        ):
+            raise DescriptorError(f"{name}() inside wsh() requires compressed public keys")
+        if parent == "sh" and len(desc._multisig_script().to_bytes()) > 520:
+            raise DescriptorError("P2SH redeem script is larger than 520 bytes")
 
 
 def _parse_address(address: str) -> Address | SegwitAddress:
@@ -472,7 +514,16 @@ def _parse_address(address: str) -> Address | SegwitAddress:
         return _p2wsh_from_witness_program(witness_hex)
     if witness_version == 1 and len(witness_program) == 32:
         return P2trAddress(witness_program=witness_hex)
-    raise DescriptorError("addr() contains an unsupported witness program")
+    raise _FutureWitnessProgram(witness_version, witness_hex)
+
+
+class _FutureWitnessProgram(DescriptorError):
+    """A valid address of a witness version or length with no address class
+    here, such as the witness v2 to v16 outputs that Bitcoin Core accepts."""
+
+    def __init__(self, version: int, program: str) -> None:
+        super().__init__(f"addr() has no address class for witness version {version}")
+        self.script = Script([f"OP_{version}", program])
 
 
 def _p2wsh_from_witness_program(witness_program: str) -> P2wshAddress:

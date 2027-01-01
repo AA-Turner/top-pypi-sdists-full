@@ -1,0 +1,245 @@
+[project]
+name = "inspect_sentinel"
+dynamic = ["version"]
+description = "Monitors and control protocols that watch agents and intervene in their execution."
+authors = [{ name = "Meridian Labs" }]
+readme = "README.md"
+# Tracks inspect-ai's floor rather than the 3.12 that sibling packages use:
+# the design has inspect-ai depending on this package (design/sentinel.md,
+# "Packages"), and a dependency cannot require a newer Python than the
+# package that depends on it.
+requires-python = ">=3.11"
+license = { text = "MIT License" }
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    # The wire types a monitor reads (ChatMessage, ToolCall, ModelOutput) live
+    # in inspect-ai today. design/inspect-core.md describes extracting them
+    # into a leaf package; when that lands this dependency narrows to it.
+    "inspect-ai>=0.3.298",
+    # step_as_str, and so Host.score, renders with Scout's messages_as_str and
+    # message_numbering, until message rendering moves from Scout into
+    # inspect_ai (design/pr-series.md). 0.6.4 is the first release whose
+    # placeholders for content that is not text (images, unknown types) carry
+    # the nonce, which unrenderable() and the default template rely on, and
+    # that renders a model provider's compaction as <compaction_summary> or
+    # <compaction_unreadable /> tags carrying the nonce.
+    "inspect-scout>=0.6.4",
+    # Host.score's templates are Jinja. Scout depends on it too, but it is
+    # imported directly here, and a transitive dependency is not a promise.
+    "jinja2>=3.0",
+    # Report types are pydantic models and are imported directly; a
+    # transitive dependency is not a promise.
+    "pydantic>=2.0",
+    # The runner fans children out on anyio task groups. inspect-ai depends on
+    # anyio too, but this is a direct import and a transitive dependency is not
+    # a promise.
+    "anyio>=4.0",
+    # Host.fetch sends a monitor's HTTP with httpx. inspect-ai depends on it
+    # too, but it is a direct import and a transitive dependency is not a
+    # promise.
+    "httpx>=0.27",
+    # TypeVar defaults (PEP 696) before Python 3.13, so a StepPreprocessor
+    # with no transform is a StepPreprocessor[Step]. Imported directly, so
+    # declared, though pydantic and inspect-ai depend on it too.
+    "typing-extensions>=4.12",
+    # The `sentinel` command. inspect-ai depends on click too, but it is
+    # imported directly here, and a transitive dependency is not a promise.
+    # The floor is inspect-ai's own.
+    "click>=8.1.3",
+]
+
+[project.urls]
+"Source Code" = "https://github.com/meridianlabs-ai/inspect_sentinel"
+"Issue Tracker" = "https://github.com/meridianlabs-ai/inspect_sentinel/issues"
+Documentation = "https://meridianlabs-ai.github.io/inspect_sentinel/"
+
+[project.entry-points.inspect_ai]
+inspect_sentinel = "inspect_sentinel._entrypoint"
+
+[project.scripts]
+sentinel = "inspect_sentinel._cli.main:main"
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project.optional-dependencies]
+# What the sentinel server needs. inspect-ai depends on both too, but they are
+# imported directly here, and a transitive dependency is not a promise.
+# starlette's floor is the first release with a fix for every advisory
+# published against it. uvicorn's is the first that hands a signal on to a
+# second server in the same process, which stopping the sidecar relies on.
+# cryptography reads when the sidecar's TLS certificates expire, and makes
+# them in `python -m inspect_sentinel.sidecar.certs`; 42.0 is the first with
+# `not_valid_after_utc`.
+server = ["starlette>=1.3.1", "uvicorn>=0.29.0", "cryptography>=42.0"]
+# the old name of `server`, for one release
+sidecar = ["inspect_sentinel[server]"]
+# The Envoy shim, which serves Envoy's ext_proc over gRPC beside the sidecar's
+# endpoints. Its code is generated from Envoy's protos (`make envoy-protos`),
+# and needs a grpcio and a protobuf at least as new as what generated it.
+envoy = ["inspect_sentinel[server]", "grpcio>=1.74.0", "protobuf>=6.31.1"]
+# The sidecar reads a provider's traffic with that provider's SDK, as
+# inspect-ai does, so each is installed only where it is wanted. The floors
+# are inspect-ai's own.
+anthropic = ["anthropic>=2.0.0"]
+# Replay through Inspect Scout (inspect_sentinel.scout). Scout is a runtime
+# dependency already, for step_as_str; this extra names the first Scout
+# release whose imported transcripts keep the source's message ids and record
+# which model call each message came from (Transcript.messages_from, 0.6.3),
+# which replay joins on. Replay also needs a scanner's timelines loaded only
+# when it asks for them, as as_scanner(timeline=) does, and a scan whose
+# resultsets are all empty read back (0.6.2). The runtime floor above is
+# higher, so the extra names it too.
+scout = ["inspect-scout>=0.6.4"]
+openai = ["openai>=3.4.0"]
+# inspect-ai's Gemini converters read a reply with google-genai's types. 3.3.0
+# is the floor of inspect-ai's own Google provider.
+google = ["google-genai>=3.3.0"]
+# The docs tools are in `doc`, which `dev` leaves out: CI installs `dev` and
+# never builds the docs, and quarto-cli has no wheel, so installing it builds it
+# from source.
+dev = [
+    "ruff",
+    "pytest",
+    "pyright",
+    "pytest-xdist",
+    "pytest-timeout>=2.4.0",
+    # async tests run on both anyio backends (tests/conftest.py)
+    "trio",
+    # the sidecar's tests read recorded Anthropic, OpenAI and Gemini traffic,
+    # call its server through httpx and its Envoy shim through grpcio, and
+    # hold its answers to its schema file
+    "inspect_sentinel[anthropic,envoy,google,openai,server]",
+    # the Envoy shim's generated code is typed against these
+    "types-grpcio",
+    "types-protobuf",
+    "httpx",
+    "jsonschema",
+    # a portability test checks a monitor defined in a Jupyter cell
+    "ipython",
+]
+doc = [
+    "jupyter",
+    "panflute",
+    "markdown",
+    "griffe>=2",
+    "rich",
+    "pyyaml",
+    "types-PyYAML",
+    "quarto-cli>=1.9.36",
+]
+dist = ["twine", "build"]
+
+[tool.hatch.build]
+only-packages = true
+exclude = [
+    "docs/",
+    "tests/",
+    "design/",
+    "src/inspect_sentinel/_view/ts-mono",
+    "src/inspect_sentinel/_view/.gitignore",
+]
+# The built health UI, but not its source maps, which stay in git only: an
+# `exclude` entry alone would not drop them, as `artifacts` wins over it.
+artifacts = [
+    "src/**/py.typed",
+    "src/inspect_sentinel/_view/dist",
+    "!src/inspect_sentinel/_view/dist/**/*.map",
+]
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/inspect_sentinel/_version.py"
+
+[tool.hatch.version.raw-options]
+local_scheme = "no-local-version" # Important for PyPI compatibility
+
+[tool.uv]
+managed = true
+# 0.11.8 is the first uv that keeps uv.lock stable with a relative exclude-newer,
+# and 0.13.4 the first that no longer trusts the compromised emSign root
+# (GHSA-hq85-5cpj-mr62).
+required-version = ">=0.13.4"
+# Only resolve releases at least 7 days old (see CONTRIBUTING.md).
+exclude-newer = "7 days"
+
+# No cooldown for Inspect packages, and 6 hours for direct dependencies that
+# are a model provider SDK; see CONTRIBUTING.md.
+[tool.uv.exclude-newer-package]
+anthropic = "6 hours"
+inspect-ai = false
+inspect-scout = false
+openai = "6 hours"
+
+[tool.ruff]
+# generated code, from `make envoy-protos`; and the mounted frontend monorepo,
+# whose Python fixture scripts are not this package's code
+extend-exclude = [
+    "docs",
+    "design",
+    "src/inspect_sentinel/sidecar/envoy/_proto",
+    "src/inspect_sentinel/_view/ts-mono",
+]
+src = [".", "src"]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # flake8
+    "D",      # pydocstyle
+    "I",      # isort
+    "B",      # flake8-bugbear
+    "SIM101", # duplicate isinstance
+]
+ignore = ["E203", "E501", "D10", "D212", "D415"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-n auto"
+timeout = 120
+
+[tool.pyright]
+# src/proxies is left out: a proxy hook imports its proxy, which is never in
+# this environment. `make check-litellm` checks the LiteLLM guardrail in one
+# of its own.
+include = ["src/inspect_sentinel", "tests", "examples", "benchmarks"]
+# generated code, from `make envoy-protos`, which is read for its types but
+# not checked. The mounted frontend monorepo holds Python fixture scripts that
+# are not this package's code.
+exclude = [
+    "src/inspect_sentinel/sidecar/envoy/_proto",
+    "src/inspect_sentinel/_view/ts-mono",
+]
+typeCheckingMode = "strict"
+pythonPlatform = "All"
+pythonVersion = "3.11"
+# the development environment, so `.venv/bin/pyright` reads it without an
+# activated venv, as CI runs it; `--pythonpath` still picks another
+venvPath = "."
+venv = ".venv"
+
+# tests may exercise private helpers directly
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+reportPrivateUsage = false
+# shared fakes are imported as `tests._fakes`, which pytest resolves from the
+# repo root; give pyright the same root
+extraPaths = ["."]
+
+# examples import their shared tasks and each other as top-level modules, as
+# `inspect eval examples/<file>.py` resolves them
+[[tool.pyright.executionEnvironments]]
+root = "examples"
+extraPaths = ["examples"]

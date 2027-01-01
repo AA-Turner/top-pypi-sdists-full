@@ -103,6 +103,8 @@ class DeliveryWaiter:
         self._record_at: dict[str, float | None] = {}
         #: Why the queue that ended the wait as NO_SENDER found no service to take it (T2b).
         self._no_sender_why: str | None = None
+        #: This computer's own switch, as the worker's record or a refused drain ask says it.
+        self._retired_here: str | None = None
         #: The service's "its drain has not begun sending" was said (once per wait, G1b).
         self._has_said_stuck = False
 
@@ -251,7 +253,8 @@ class DeliveryWaiter:
         return None
 
     def _blocked(self, view: RunView) -> WaitOutcome | None:
-        """Paused, or the credential refused: only a person changes that, so raise now."""
+        """Paused, the credential refused, or Probe off on this computer: waiting changes none of them, so raise now."""
+        from probe.foundation.service_api.start import is_retired
         from probe.sdk.delivery.journal.journal import Journal
 
         for queue in self.holding:
@@ -260,15 +263,37 @@ class DeliveryWaiter:
             status = Journal.read_status(queue.dir, credential_queues=False) or {}
             if status.get(StatusField.AUTH_BLOCKED_SINCE):
                 return WaitOutcome.LOGIN_REFUSED
-        if DeliveryErrorKind.LOGIN_REFUSED in view.error_kinds:
+        if view.login_refused_queues and self._is_login_refused(view):
             return WaitOutcome.LOGIN_REFUSED
         if DeliveryErrorKind.NEEDS_NEWER in view.error_kinds:
             return WaitOutcome.NEEDS_NEWER_SERVICE
+        if view.retired_here and is_retired():  # asked now: the record may be from before a sign-in
+            self._retired_here = view.retired_here
+            return WaitOutcome.RETIRED_HERE
         return None
+
+    def _is_login_refused(self, view: RunView) -> bool:
+        """Does every queue that still holds writes of the run wait for a sign-in? Not one whose refusal a sign-in since
+        cleared or that is due to be tried again (its record is from before), nor while another queue, of a key that
+        works, still has some to send."""
+        from probe.sdk.delivery.outbox.drain.credentials import _cooling_refusals
+
+        for queue in self.holding:
+            if str(queue.dir) in view.moving_queues:
+                return False
+            if str(queue.dir) in view.login_refused_queues:
+                if not _cooling_refusals(queue):
+                    return False
+                continue
+            left = count_run([queue], self.run_ref, self._tallies, min_epoch=self.min_epoch)  # its record may lag
+            if left.pending + left.best_effort:
+                return False
+        return True
 
     # -- keeping a worker on each queue that holds the run ----------------------------------
     def _tend_workers(self, view: RunView, now: float, moved_at: float) -> WaitOutcome | None:
-        from probe.sdk.delivery.outbox.drainers.detached import get_why_not_taken, is_drain_promised
+        from probe.foundation.service_api.start import is_retired
+        from probe.sdk.delivery.outbox.drainers.detached import get_why_not_taken, get_why_retired, is_drain_promised
         from probe.sdk.delivery.outbox.lease import (
             PROGRESS_FEATURE,
             _lease_is_free,
@@ -306,6 +331,9 @@ class DeliveryWaiter:
                 # A worker ran and wrote a fresh record between polls.
                 self._record_at[key] = record_at
                 self._kicks[key] = 0
+            self._retired_here = get_why_retired(queue.dir)
+            if self._retired_here and is_retired():  # asked now: a sign-in since turned Probe on
+                return WaitOutcome.RETIRED_HERE
             if now - self._kicked_at.get(key, float("-inf")) >= _KICK_EVERY_SECONDS:
                 self._kicked_at[key] = now
                 self._kick(queue)
@@ -384,6 +412,7 @@ class DeliveryWaiter:
             holder=self._holder,
             service_version=_get_service_version() if outcome == WaitOutcome.NEEDS_NEWER_SERVICE else None,
             no_sender_why=self._no_sender_why if outcome == WaitOutcome.NO_SENDER else None,
+            retired_here=self._retired_here if outcome == WaitOutcome.RETIRED_HERE else None,
         )
 
 

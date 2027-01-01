@@ -9,7 +9,7 @@ cd $SRC/djvu-rs
 # the environment; cargo-fuzz builds all registered targets with those flags.
 # Keep in sync with fuzz/Cargo.toml and the table in oss-fuzz/README.md.
 TARGETS="fuzz_full fuzz_iff fuzz_jb2 fuzz_bzz fuzz_iw44 fuzz_encode fuzz_bzz_encode
-         fuzz_g4 fuzz_metadata fuzz_graph fuzz_validate"
+         fuzz_g4 fuzz_metadata fuzz_graph fuzz_graph_structured fuzz_validate"
 
 cargo fuzz build -O
 fuzz_out=fuzz/target/x86_64-unknown-linux-gnu/release
@@ -20,7 +20,7 @@ done
 # Seed corpora — OSS-Fuzz convention: $OUT/<target>_seed_corpus.zip is
 # unpacked into the per-target corpus dir on the first run. We ship the
 # in-tree fuzz/corpus/<target>/ contents which are all small (< 200 KB
-# each, < 1 MB total) and CC0/synthetic.
+# each, < 1 MB total) and CC0, Unlicense or synthetic.
 for target in $TARGETS; do
     if [ -d "fuzz/corpus/$target" ] && [ -n "$(ls -A fuzz/corpus/$target 2>/dev/null)" ]; then
         (cd "fuzz/corpus/$target" && zip -qr "$OUT/${target}_seed_corpus.zip" .)

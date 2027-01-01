@@ -5,7 +5,7 @@ import os
 import re
 from typing import Any, Callable
 
-from probe.generated.api_paths import EDGES, RUN
+from probe.generated.api_paths import RELATIONS, RUN
 from probe.generated.units import SECONDS_PER_MINUTE
 from ... import errors
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -206,33 +206,33 @@ def _run_exists_now() -> Callable[[dict], bool | None]:
     return run_exists
 
 
-#: The server's 409 for an edge whose exact (source, relation, target) exists
-#: (`app/lineage/service.py`). Its OTHER 409 here, "run already has a genealogy parent",
-#: names a DIFFERENT edge: a real conflict.
-_EDGE_EXISTS = "lineage edge already exists"
+#: The server's 409 for a relation whose exact (source, relation, target) exists
+#: (`app/projects/lineage/lineage.py`). Its OTHER 409 here, "run already has a genealogy parent",
+#: names a DIFFERENT relation: a real conflict.
+_RELATION_EXISTS = "lineage relation already exists"
 
 
-def edge_already_exists(exc: Exception) -> bool:
-    """Is this the server's "lineage edge already exists" 409 (the exact edge is there),
-    not its other 409 on `POST /v1/edges` (a second genealogy parent, a DIFFERENT edge)?
-    One rule for the outbox (`_edge_already_there`) and `probe lineage add`."""
+def relation_already_exists(exc: Exception) -> bool:
+    """Is this the server's "lineage relation already exists" 409 (the exact relation is there),
+    not its other 409 on `POST /v1/relations` (a second genealogy parent, a DIFFERENT relation)?
+    One rule for the outbox (`_relation_already_there`) and `probe lineage add`."""
     if not isinstance(exc, errors.ConflictError):
         return False
     detail = exc.detail if isinstance(exc.detail, dict) else {}
-    return str(detail.get("message") or exc).startswith(_EDGE_EXISTS)
+    return str(detail.get("message") or exc).startswith(_RELATION_EXISTS)
 
 
-def _edge_already_there(op: dict, exc: Exception) -> bool:
-    """A queued ``POST /v1/edges`` the server answered "lineage edge already exists": the
-    edge is recorded, so the write is done. Unlike the 409-with-existing_id rule, true on
-    a FIRST attempt too (the conflict key is the whole edge). What the op carried beyond
-    that (``reason``, ``meta``, ``provenance``) is NOT applied to the old edge; the
+def _relation_already_there(op: dict, exc: Exception) -> bool:
+    """A queued ``POST /v1/relations`` the server answered "lineage relation already exists": the
+    relation is recorded, so the write is done. Unlike the 409-with-existing_id rule, true on
+    a FIRST attempt too (the conflict key is the whole relation). What the op carried beyond
+    that (``reason``, ``meta``, ``provenance``) is NOT applied to the old relation; the
     delivery logs it (a dead letter would hold the outbox for a human over an annotation)."""
     if op.get("correlation"):
         return False
-    if not is_http_op(op) or op.get("method") != "POST" or op.get("path") != EDGES:
+    if not is_http_op(op) or op.get("method") != "POST" or op.get("path") != RELATIONS:
         return False
-    return edge_already_exists(exc)
+    return relation_already_exists(exc)
 
 
 #: The server's 409 `code` for a paper add sent with ``if_source_absent`` whose source the project already
@@ -325,21 +325,21 @@ def _get_cache_owner(client) -> str:
                                                 getattr(settings, "ingest_token", None)) or "")))
 
 
-#: The edge end types a queued `lineage add` may carry by slug or petname (`_resolve_queued_edge_ends`).
-_EDGE_END_KINDS = frozenset({"run", "project"})
+#: The relation end types a queued `lineage add` may carry by slug or petname (`_resolve_queued_relation_ends`).
+_RELATION_END_KINDS = frozenset({"run", "project"})
 
 
-def _resolve_queued_edge_ends(client, method: str, path: str, body: Any, cache: dict[str, str]) -> dict | None:
-    """A queued `POST /v1/edges` body a 422 just rejected, its run petname and project or experiment slug ends
+def _resolve_queued_relation_ends(client, method: str, path: str, body: Any, cache: dict[str, str]) -> dict | None:
+    """A queued `POST /v1/relations` body a 422 just rejected, its run petname and project or experiment slug ends
     named by id (`_resolve_queued_run_ref`, which raises `RefNotFound`), or None to re-raise it. `lineage add`
     queues an end as typed when Probe did not answer its lookup (outbox T9.12, D4); the route takes only ids."""
-    if method.upper() != "POST" or path.partition("?")[0] != EDGES or not isinstance(body, dict):
+    if method.upper() != "POST" or path.partition("?")[0] != RELATIONS or not isinstance(body, dict):
         return None
     resolved = dict(body)
     for side in ("source", "target"):
         kind = body.get(f"{side}_type")
         ref = body.get(f"{side}_id")
-        if kind not in _EDGE_END_KINDS or not isinstance(ref, str) or _is_uuid(ref):
+        if kind not in _RELATION_END_KINDS or not isinstance(ref, str) or _is_uuid(ref):
             continue
         named = _resolve_queued_run_ref(client, ref, cache, kind=kind)
         if named is None:

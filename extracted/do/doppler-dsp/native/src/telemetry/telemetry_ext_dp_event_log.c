@@ -62,6 +62,8 @@ EventLogObj_init (EventLogObject *self, PyObject *args, PyObject *kwds)
   Py_XDECREF (path);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_OSError,
                        "event log could not be opened: the path must be "
                        "non-empty and writable (the file is truncated if it "
@@ -102,7 +104,7 @@ EventLogObj_field (EventLogObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", "value", NULL };
@@ -112,7 +114,7 @@ EventLogObj_field (EventLogObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_field (self->handle, name, value);
@@ -133,7 +135,7 @@ EventLogObj_field_str (EventLogObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", "value", NULL };
@@ -143,7 +145,7 @@ EventLogObj_field_str (EventLogObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_field_str (self->handle, name, value);
@@ -164,7 +166,7 @@ EventLogObj_append (EventLogObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "sample_start", "label",        "sample_count",
@@ -224,7 +226,7 @@ EventLogObj_append (EventLogObject *self, PyObject *args, PyObject *kwds)
   uint64_t sample_count = (uint64_t)sample_count_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_append (self->handle, sample_start, label,
@@ -246,7 +248,7 @@ EventLogObj_finalize (EventLogObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -278,7 +280,7 @@ EventLogObj_finalize (EventLogObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_finalize (self->handle, meta_path, _arg_sample_type,
@@ -300,7 +302,7 @@ EventLogObj_set_dataset (EventLogObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", NULL };
@@ -309,7 +311,7 @@ EventLogObj_set_dataset (EventLogObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_set_dataset (self->handle, name);
@@ -328,7 +330,7 @@ EventLogObj_set_telemetry (EventLogObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "path", NULL };
@@ -337,7 +339,7 @@ EventLogObj_set_telemetry (EventLogObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_set_telemetry (self->handle, path);
@@ -355,12 +357,12 @@ EventLogObj_close (EventLogObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   int _rc = dp_event_log_close (self->handle);
@@ -380,7 +382,7 @@ EventLog_getprop_count (EventLogObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "EventLog is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (

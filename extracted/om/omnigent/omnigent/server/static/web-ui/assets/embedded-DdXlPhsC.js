@@ -1,0 +1,1 @@
+import{a as e}from"./rolldown-runtime-CNC7AqOf.js";import{J as t,Y as n}from"./streamdown-DRnEDi2q.js";import{E as r}from"./nativeBridge-DW9X43I3.js";var i=e(n(),1);t();var a=(0,i.createContext)(void 0);function o(){return(0,i.useContext)(a)!==void 0}function s(){let e=(0,i.useContext)(a);if(!(e===void 0||r()))return e?`dark`:`light`}export{o as n,s as t};

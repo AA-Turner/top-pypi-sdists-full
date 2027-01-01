@@ -14,6 +14,7 @@ from ..client.client import Client
 from ..client import FROM_ENV, to_key_metrics
 from ..values.run_type import to_run_type
 from ..values.total_steps import to_total_steps
+from .script_text import TEXT_KWARGS, offer_script_text, read_script_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,7 +37,7 @@ _DESCRIBING_KWARGS = ("name", "question", "hypothesis")
 #: Every kwarg that names or describes a run (the integrations drop them under a launcher).
 _IDENTITY_KWARGS = _CHOOSING_KWARGS + _DESCRIBING_KWARGS
 #: Kwargs an attach applies to the joined run (rank 0), so never named as ignored.
-_APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics", "hw", "snapshot")
+_APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics", "hw", "snapshot", *TEXT_KWARGS)
 #: The run's flags (0586): set only by whoever CREATES the run, never on an attach. The attach path also reopens a
 #: dead run, so applying them here would undo a person's later `probe run set`. They get their own warning.
 _CREATOR_FLAG_KWARGS = ("hidden", "email_alerts")
@@ -219,8 +220,8 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
             "happened to win."
         )
     # Everything else a caller passed is DROPPED -- attach_run has no use for
-    # it. Silence there is its own failure: tags/description would simply not
-    # arrive. Name them. `config` (plan (c)), `run_type` and `total_steps`
+    # it. Silence there is its own failure: tags would simply not
+    # arrive. Name them. `config` (plan (c)), `run_type`, `total_steps`, `description` and `intent`
     # are the exceptions: they reach the joined run below, from global rank 0 only;
     # `hw` starts (or keeps off) this machine's hardware collector, as a create's does; `snapshot` this job's own
     # record of its packages and machine.
@@ -229,7 +230,7 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     total_steps = to_total_steps(kw["total_steps"]) if kw.get("total_steps") is not None else None
     pinned = to_key_metrics(kw["key_metrics"]) if kw.get("key_metrics") is not None else None
     agreed = {k for k, agrees in verdicts.items() if agrees}  # a different slug is named as ignored below
-    name = kw.get("name")
+    name, text = kw.get("name"), read_script_text(kw)
     if name is not None and data is None:
         data = _read_run_quietly(client, run_id)  # whether the launcher's name is kept decides the next line
     # A name equal to the run's is not news. One the launcher left unkept (a slug or a placeholder) is
@@ -239,7 +240,7 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     dropped = sorted(
         k for k, v in kw.items()
         if v is not None and k not in _APPLIED_KWARGS and k not in _CREATOR_FLAG_KWARGS and k not in agreed and not (k == "name" and (same_name or names_run))
-        and not (k == "authored_by" and names_run)
+        and not (k == "authored_by" and (names_run or text))
     )
     flags = [k for k in _CREATOR_FLAG_KWARGS if kw.get(k) is not None]
     if flags:
@@ -312,8 +313,8 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
 
     def apply_choices() -> None:
         _apply_script_choices(client, run, name=name if names_run else None, read_name=read_name,
-                              authored_by=authored_by, config=config, run_type=run_type, total_steps=total_steps,
-                              pinned=pinned)
+                              authored_by=authored_by, text=text, text_name=name, config=config, run_type=run_type,
+                              total_steps=total_steps, pinned=pinned)
 
     return run, apply_choices
 
@@ -330,14 +331,16 @@ def _start_hardware(client: Client, run: "Run", should_collect: bool | None) -> 
 
 
 def _apply_script_choices(client: Client, run: "Run", *, name: str | None, read_name: str | None,
-                          authored_by: str | None, config: Any, run_type: str | None, total_steps: int | None,
-                          pinned: Any) -> None:
+                          authored_by: str | None, text: dict[str, str], text_name: str | None, config: Any,
+                          run_type: str | None, total_steps: int | None, pinned: Any) -> None:
     """From global rank 0, once per job: what the script chose that the launcher's run lacks."""
     if name is not None and _nonzero_global_rank() is None:
         named = _apply_script_name(client, str(run.id), name, read_name, authored_by,
                                    write_epoch=getattr(run, "write_epoch", None))
         if named is not None:
             run._data = {**run._data, **named}  # the handle reads the name the run now has
+    if text and _nonzero_global_rank() is None:
+        offer_script_text(client, run, text, name=text_name, authored_by=authored_by)
     if config is not None and _nonzero_global_rank() is None:
         # Under `probe exec` the launcher created the run without the script's
         # config, so this is the only place it can arrive. One rank is enough:
@@ -369,6 +372,7 @@ def _apply_script_name(client: Client, run_id: str, name: str, read_name: str | 
     for Probe (T9.8, A10: an unreachable Probe used to drop it). `script_name` + this attempt's `write_epoch`
     (D10): the server names the run on its first attempt only, and fences a rename an older attempt queued."""
     from ...foundation.safe_warn import safe_warn  # never raises, even under `-W error`
+    from ..answer_records.patch_outcomes import PatchFate, PatchOutcome, warn_outcome
     from ..client import make_script_name_patch
     from ..routes import WriteOp, path_for
 
@@ -376,13 +380,12 @@ def _apply_script_name(client: Client, run_id: str, name: str, read_name: str | 
         body = {**make_script_name_patch(name, read_name or name, authored_by), "script_name": True}
         if write_epoch is not None:
             body["write_epoch"] = int(write_epoch)
-        row = client.write("PATCH", path_for(WriteOp.RUN_PATCH, run_id), body, sync=True, raise_permanent=True)
+        row = client.write("PATCH", path_for(WriteOp.RUN_PATCH, run_id), body, sync=True, raise_permanent=True,
+                           blocking=False)
         return row if isinstance(row, dict) and row.get("name") else None
     except errors.ConflictError:
         # Renamed, or its name kept, since it was read: theirs stands, and code finding the run by `name` must know.
-        safe_warn.warn(f"probe: run {run_id} was renamed since it was read, its name was chosen and is kept, or "
-                       f"an earlier attempt already ran; it keeps that name, not {name!r}",
-                       stacklevel=4)
+        warn_outcome(client, PatchOutcome(run_id, PatchFate.KEPT, ("name",), script_name=name))
     except Exception as exc:  # noqa: BLE001 -- naming never costs the job
         safe_warn.warn(f"probe: could not name run {run_id} {name!r} ({type(exc).__name__}); it keeps its name",
                        stacklevel=4)

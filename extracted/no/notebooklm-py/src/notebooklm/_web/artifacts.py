@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .._artifact import polling as _artifact_polling
+from .._artifact.comics import comic_download_url
 from .._artifact.creation_normalized import NormalizedArtifactCreationRequest
 from .._artifact.download_selection import PreparedDownloadCache
 from .._artifact.downloads import AssetDownloadService
@@ -30,6 +31,7 @@ from .._types.enums import (
     ArtifactTypeCode,
     ExportType,
 )
+from .._types.immersive import ImmersivePreview, ImmersiveShow
 from .._types.research import MindMapResult
 from ..exceptions import (
     ArtifactNotFoundError,
@@ -61,10 +63,12 @@ from .params.artifacts import (
     build_copy_artifacts_params,
     build_customization_choices_params,
     build_suggest_reports_params,
+    immersive_params,
 )
 from .params.creation import encode_creation
 from .rows import artifacts as _artifact_rows
 from .rows.customization import unwrap_customization_choices
+from .rows.immersive import decode_preview, decode_shows
 from .rows.transfers import CopiedArtifactRow, unwrap_mapping_rows
 
 if TYPE_CHECKING:
@@ -257,6 +261,37 @@ class WebArtifactsAPI(RequestPolicyOwner, ArtifactsAPI):
     # Generate Operations
     # =========================================================================
 
+    async def _revise_comic(
+        self, notebook_id: str, artifact_id: str, page_index: int, prompt: str
+    ) -> GenerationStatus:
+        return await self._generation.revise_slide(
+            notebook_id, artifact_id, page_index, prompt, comic=True
+        )
+
+    async def _suggest_shows(
+        self, notebook_id: str, sources: builtins.list[str], language: str
+    ) -> builtins.list[ImmersiveShow]:
+        reply = await self._rpc.rpc_call(
+            RPCMethod.SUGGEST_PROMPTS,
+            immersive_params(notebook_id, sources, language),
+            allow_null=True,
+            raise_on_null_status=True,
+            source_path=f"/notebook/{notebook_id}",
+        )
+        return decode_shows(reply)
+
+    async def _preview_show(
+        self, notebook_id: str, sources: builtins.list[str], language: str, show: ImmersiveShow
+    ) -> ImmersivePreview:
+        reply = await self._rpc.rpc_call(
+            RPCMethod.GENERATE_IMMERSIVE_PREVIEW,
+            immersive_params(notebook_id, sources, language, show),
+            source_path=f"/notebook/{notebook_id}",
+            disable_internal_retries=True,
+            raise_on_null_status=True,
+        )
+        return decode_preview(reply)
+
     async def revise_slide(
         self,
         notebook_id: str,
@@ -410,6 +445,27 @@ class WebArtifactsAPI(RequestPolicyOwner, ArtifactsAPI):
                 return await self._download_infographic_legacy(
                     request.notebook_id, output_path, artifact_id, artifacts_data=artifacts_data
                 )
+            if request.kind is ArtifactType.COMIC:
+                rows: builtins.list[Any] | None
+                row: _artifact_rows.ArtifactRow | None
+                url: str | None
+                try:
+                    rows = (
+                        artifacts_data
+                        if artifacts_data is not None
+                        else await self._list_raw(request.notebook_id)
+                    )
+                    row = self._downloads._select_artifact(
+                        rows, artifact_id, "Comic", "comic", type_code=ArtifactTypeCode.COMIC
+                    )
+                    url = comic_download_url(
+                        row.artifact_url(row.type_code, suppress_drift=True),
+                        row.slides,
+                        request.output_format,
+                    )
+                    return await self._downloads.download_url(url, output_path)
+                finally:
+                    rows = row = url = None
             if request.kind is ArtifactType.SLIDE_DECK:
                 return await self._download_slide_deck_legacy(
                     request.notebook_id,

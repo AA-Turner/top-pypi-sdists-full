@@ -1,0 +1,40 @@
+Metadata-Version: 2.4
+Name: accio-stable
+Version: 0.3.0
+Summary: Stable Agent Server and Model Proxy for agentic rollout execution.
+License-Expression: Apache-2.0
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: agent-client-protocol<1.0.0,>=0.8.0
+Requires-Dist: anyio<5.0.0,>=4.0.0
+Requires-Dist: certifi>=2024.2.2
+Requires-Dist: fastapi<1.0.0,>=0.115.0
+Requires-Dist: httpx<1.0.0,>=0.27.0
+Requires-Dist: httpx2<3.0.0,>=2.17.0
+Requires-Dist: json5<1.0.0,>=0.9.0
+Requires-Dist: jsonschema<5.0.0,>=4.23.0
+Requires-Dist: openai<3.0.0,>=2.0.0
+Requires-Dist: packaging<27.0,>=24.0
+Requires-Dist: pydantic<3.0.0,>=2.8.0
+Requires-Dist: PyYAML<7.0.0,>=6.0.0
+Requires-Dist: tomli-w<2.0.0,>=1.0.0
+Requires-Dist: uvicorn<1.0.0,>=0.30.0
+Requires-Dist: websockets<16.0.0,>=15.0.1
+Dynamic: license-file
+
+# Accio Stable
+
+Accio Stable provides an HTTP Agent Server for managing agent sessions and turns, plus a Model Proxy for forwarding and translating model requests. It requires Python 3.11 or later.
+
+```bash
+python -m pip install accio-stable
+stable-agent-server --host 127.0.0.1 --port 23456 --server-runtime-root "$PWD/.accio-stable"
+curl --fail http://127.0.0.1:23456/health
+```
+
+Agent sessions require a compatible harness and an upstream model configured by the caller. The distribution also provides the `model-proxy` command and the `agent_server` and `model_proxy` Python packages.
+
+Use a separate environment for `accio-model-proxy` if you also use the standalone proxy distribution. Both distributions contain the `model_proxy` module and command.
+
+Licensed under Apache-2.0.

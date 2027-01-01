@@ -23,8 +23,19 @@ class NormalizedAudio(_NormalizedCreation):
     language: str
     instructions: str | None
     format_code: int
-    length_code: int
+    length_code: int | None
     later: bool = False
+    duration_minutes: int | None = None
+    archetype: str | None = None
+
+
+@dataclass(frozen=True)
+class NormalizedComic(_NormalizedCreation):
+    language: str
+    instructions: str | None
+    style_code: int
+    length_code: int
+    portrait: bool
 
 
 @dataclass(frozen=True)
@@ -106,6 +117,7 @@ class NormalizedInteractiveMindMap(_NormalizedCreation):
 
 NormalizedArtifactCreationRequest: TypeAlias = (
     NormalizedAudio
+    | NormalizedComic
     | NormalizedVideo
     | NormalizedCinematicVideo
     | NormalizedReport

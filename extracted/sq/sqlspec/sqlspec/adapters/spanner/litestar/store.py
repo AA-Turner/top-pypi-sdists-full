@@ -1,0 +1,382 @@
+"""Spanner session store for Litestar integration.
+
+Spanner writes use their own database transaction API on a snapshot or batch handle, so this store
+always opens its own Spanner transaction instead of the request session.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, ClassVar, Final, NotRequired, Protocol, cast
+
+from sqlspec.adapters.spanner._typing import SpannerGoogleAPICallError
+from sqlspec.adapters.spanner._typing import spanner_param_types as param_types
+from sqlspec.adapters.spanner.core import (
+    _SpannerAsyncUpdateJob,
+    _SpannerSyncUpdateJob,
+    create_mapped_exception,
+    execute_ddl_async,
+    execute_ddl_sync,
+    execute_partitioned_dml_async,
+    execute_partitioned_dml_sync,
+    list_existing_table_names_async,
+    list_existing_table_names_sync,
+)
+from sqlspec.adapters.spanner.type_converter import bytes_to_spanner, spanner_to_bytes
+from sqlspec.config import LitestarConfig
+from sqlspec.extensions.litestar.store import BaseSQLSpecStore, BaseSyncSQLSpecStore, CompanionIndex
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from sqlspec.adapters.spanner._typing import SpannerAsyncTransaction as AsyncTransaction
+    from sqlspec.adapters.spanner._typing import SpannerTransaction as Transaction
+    from sqlspec.adapters.spanner.config import SpannerAsyncConfig, SpannerSyncConfig
+
+    class _SpannerSyncDatabaseProtocol(Protocol):
+        def run_in_transaction(self, func: "Callable[[Transaction], Any]") -> Any: ...
+
+    class _SpannerAsyncDatabaseProtocol(Protocol):
+        async def run_in_transaction(self, func: "Callable[[AsyncTransaction], Any]") -> Any: ...
+
+
+__all__ = ("SpannerAsyncStore", "SpannerLitestarConfig", "SpannerSyncStore")
+
+_PARAM_TYPES_SESSION_ONLY: Final[dict[str, Any]] = {"session_id": param_types.STRING}
+_PARAM_TYPES_EXPIRES_ONLY: Final[dict[str, Any]] = {"expires_at": param_types.TIMESTAMP}
+_PARAM_TYPES_SESSION_EXPIRES: Final[dict[str, Any]] = {
+    "session_id": param_types.STRING,
+    "expires_at": param_types.TIMESTAMP,
+}
+_PARAM_TYPES_UPSERT: Final[dict[str, Any]] = {
+    "session_id": param_types.STRING,
+    "data": param_types.BYTES,
+    "expires_at": param_types.TIMESTAMP,
+}
+
+
+class SpannerLitestarConfig(LitestarConfig):
+    """Spanner-specific Litestar settings.
+
+    Use inside ``extension_config["litestar"]`` with this adapter's session store.
+    Note: Cloud Spanner Litestar store currently requires GoogleSQL dialect.
+    """
+
+    shard_count: NotRequired[int]
+    """Number of session key shards."""
+
+    table_options: NotRequired[str]
+    """Table DDL options."""
+
+    index_options: NotRequired[str]
+    """Index DDL options."""
+
+    enable_row_deletion_policy: NotRequired[bool]
+    """Whether to enable Spanner native ROW DELETION POLICY for session expiration."""
+
+
+class _SpannerLitestarStoreCommonMixin:
+    """Shared SQL, DDL, and parameter helpers for Spanner Litestar session stores.
+
+    Note: Cloud Spanner Litestar store currently requires GoogleSQL dialect.
+    """
+
+    __slots__ = ()
+
+    extension_config_options: ClassVar[frozenset[str]] = BaseSQLSpecStore.extension_config_options | frozenset({
+        "enable_row_deletion_policy",
+        "index_options",
+        "row_deletion_policy",
+        "shard_count",
+        "table_options",
+    })
+
+    _dialect: ClassVar[str] = "spanner"
+    _table_name: str
+    _shard_count: int
+    _table_options: "str | None"
+    _index_options: "str | None"
+    _enable_row_deletion_policy: bool
+
+    def get_companion_indexes(self) -> list[CompanionIndex]:
+        """Return the session expiry index."""
+        return [
+            CompanionIndex(
+                name=f"idx_{self._table_name}_expires_at", table=self._table_name, schema=None, ddl=self._index_ddl()
+            )
+        ]
+
+    def _ensure_utc(self, dt: "datetime | None") -> "datetime | None":
+        if dt is None:
+            return None
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+
+    def _build_params(
+        self, key: str, expires_at: "datetime | None" = None, data: "bytes | None" = None
+    ) -> "dict[str, Any]":
+        return {"session_id": key, "data": bytes_to_spanner(data), "expires_at": self._ensure_utc(expires_at)}
+
+    def _get_param_types(
+        self, session_id: bool = True, expires_at: bool = False, data: bool = False
+    ) -> "dict[str, Any]":
+        if session_id and data and expires_at:
+            return _PARAM_TYPES_UPSERT
+        if session_id and expires_at and not data:
+            return _PARAM_TYPES_SESSION_EXPIRES
+        if session_id and not expires_at and not data:
+            return _PARAM_TYPES_SESSION_ONLY
+        if not session_id and expires_at and not data:
+            return _PARAM_TYPES_EXPIRES_ONLY
+        types: dict[str, Any] = {}
+        if session_id:
+            types["session_id"] = param_types.STRING
+        if expires_at:
+            types["expires_at"] = param_types.TIMESTAMP
+        if data:
+            types["data"] = param_types.BYTES
+        return types
+
+    def _shard_prefix(self) -> str:
+        if self._shard_count > 1:
+            return f"shard_id = MOD(FARM_FINGERPRINT(@session_id), {self._shard_count}) AND "
+        return ""
+
+    def _shard_suffix(self) -> str:
+        if self._shard_count > 1:
+            return f" AND shard_id = MOD(FARM_FINGERPRINT(@session_id), {self._shard_count})"
+        return ""
+
+    def _build_select_session_sql(self) -> str:
+        return (
+            f"SELECT data, expires_at FROM {self._table_name} "
+            f"WHERE {self._shard_prefix()}session_id = @session_id "
+            "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP())"
+        )
+
+    def _build_renew_session_sql(self) -> str:
+        return (
+            f"UPDATE {self._table_name} "
+            "SET expires_at = @expires_at, updated_at = PENDING_COMMIT_TIMESTAMP() "
+            f"WHERE session_id = @session_id{self._shard_suffix()}"
+        )
+
+    def _build_upsert_sql(self) -> str:
+        return (
+            f"INSERT OR UPDATE INTO {self._table_name} (session_id, data, expires_at, created_at, updated_at) "
+            "VALUES (@session_id, @data, @expires_at, PENDING_COMMIT_TIMESTAMP(), PENDING_COMMIT_TIMESTAMP())"
+        )
+
+    def _build_delete_sql(self) -> str:
+        return f"DELETE FROM {self._table_name} WHERE session_id = @session_id{self._shard_suffix()}"
+
+    def _build_delete_all_sql(self) -> str:
+        return f"DELETE FROM {self._table_name} WHERE TRUE"
+
+    def _build_exists_sql(self) -> str:
+        return (
+            f"SELECT 1 FROM {self._table_name} "
+            f"WHERE {self._shard_prefix()}session_id = @session_id "
+            "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP()) LIMIT 1"
+        )
+
+    def _build_expires_in_sql(self) -> str:
+        return f"SELECT expires_at FROM {self._table_name} WHERE session_id = @session_id{self._shard_suffix()}"
+
+    def _build_delete_expired_sql(self) -> str:
+        return f"DELETE FROM {self._table_name} WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP()"
+
+    def _table_ddl(self) -> str:
+        shard_column = ""
+        pk = "PRIMARY KEY (session_id)"
+        if self._shard_count > 1:
+            shard_column = f",\n  shard_id INT64 AS (MOD(FARM_FINGERPRINT(session_id), {self._shard_count})) STORED"
+            pk = "PRIMARY KEY (shard_id, session_id)"
+        options = f"\nOPTIONS ({self._table_options})" if self._table_options else ""
+        policy = (
+            ",\nROW DELETION POLICY (OLDER_THAN(expires_at, INTERVAL 0 DAY))"
+            if self._enable_row_deletion_policy
+            else ""
+        )
+        return f"""
+CREATE TABLE IF NOT EXISTS {self._table_name} (
+  session_id STRING(128) NOT NULL,
+  data BYTES(MAX) NOT NULL,
+  expires_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL OPTIONS (allow_commit_timestamp=true),
+  updated_at TIMESTAMP NOT NULL OPTIONS (allow_commit_timestamp=true){shard_column}
+) {pk}{options}{policy}
+"""
+
+    def _index_ddl(self) -> str:
+        leading = "shard_id, expires_at" if self._shard_count > 1 else "expires_at"
+        opts = f" OPTIONS ({self._index_options})" if self._index_options else ""
+        return f"CREATE INDEX IF NOT EXISTS idx_{self._table_name}_expires_at ON {self._table_name}({leading}){opts}"
+
+    def _drop_table_sql(self) -> "list[str]":
+        return [f"DROP INDEX idx_{self._table_name}_expires_at", f"DROP TABLE {self._table_name}"]
+
+
+class SpannerSyncStore(_SpannerLitestarStoreCommonMixin, BaseSyncSQLSpecStore["SpannerSyncConfig"]):
+    """Spanner-backed Litestar session store using sync driver wrapped as async."""
+
+    __slots__ = ("_enable_row_deletion_policy", "_index_options", "_shard_count", "_table_options")
+    _use_lease_runner: ClassVar[bool] = False
+
+    def __init__(self, config: "SpannerSyncConfig") -> None:
+        super().__init__(config)
+        (self._shard_count, self._table_options, self._index_options, self._enable_row_deletion_policy) = (
+            _extract_spanner_litestar_options(config)
+        )
+
+    def _database(self) -> "_SpannerSyncDatabaseProtocol":
+        return cast("_SpannerSyncDatabaseProtocol", self._config.get_database())
+
+    def _run_in_transaction(self, job: "Callable[[Transaction], Any]") -> Any:
+        try:
+            return self._database().run_in_transaction(job)
+        except SpannerGoogleAPICallError as exc:
+            raise create_mapped_exception(exc) from exc
+
+    def _get(self, key: str, renew_for: "int | timedelta | None" = None) -> "bytes | None":
+        with self._config.provide_replica_session() as driver:
+            result = driver.select_one_or_none(self._build_select_session_sql(), {"session_id": key})
+        if result is None:
+            return None
+        expires_at = self._ensure_utc(result.get("expires_at"))
+        if self._is_renewal_requested(renew_for) and expires_at is not None:
+            new_expires = self._calculate_expires_at(renew_for)
+            self._run_in_transaction(
+                _SpannerSyncUpdateJob(
+                    self._build_renew_session_sql(),
+                    self._build_params(key, new_expires),
+                    self._get_param_types(expires_at=True),
+                )
+            )
+        return spanner_to_bytes(result.get("data"))
+
+    def _set(self, key: str, value: "str | bytes", expires_in: "int | timedelta | None" = None) -> None:
+        params = self._build_params(key, self._calculate_expires_at(expires_in), self._value_to_bytes(value))
+        types = self._get_param_types(session_id=True, expires_at=True, data=True)
+        self._run_in_transaction(_SpannerSyncUpdateJob(self._build_upsert_sql(), params, types))
+
+    def _delete(self, key: str) -> None:
+        self._run_in_transaction(
+            _SpannerSyncUpdateJob(self._build_delete_sql(), {"session_id": key}, self._get_param_types(session_id=True))
+        )
+
+    def _delete_all(self) -> None:
+        execute_partitioned_dml_sync(self._config.get_database(), self._build_delete_all_sql())
+
+    def _exists(self, key: str) -> bool:
+        with self._config.provide_replica_session() as driver:
+            return driver.select_one_or_none(self._build_exists_sql(), {"session_id": key}) is not None
+
+    def _expires_in(self, key: str) -> "int | None":
+        with self._config.provide_replica_session() as driver:
+            row = driver.select_one_or_none(self._build_expires_in_sql(), {"session_id": key})
+            if row is None:
+                return None
+            return self._seconds_until_expiry(self._ensure_utc(row.get("expires_at")))
+
+    def _delete_expired(self) -> int:
+        return execute_partitioned_dml_sync(self._config.get_database(), self._build_delete_expired_sql())
+
+    def _create_table(self) -> None:
+        try:
+            database = self._config.get_database()
+            if self._table_name not in list_existing_table_names_sync(database):
+                execute_ddl_sync(database, [self._table_ddl(), self._index_ddl()], timeout=300)
+        except SpannerGoogleAPICallError as exc:
+            raise create_mapped_exception(exc) from exc
+
+
+class SpannerAsyncStore(_SpannerLitestarStoreCommonMixin, BaseSQLSpecStore["SpannerAsyncConfig"]):
+    """Spanner-backed Litestar session store using native async Spanner client."""
+
+    __slots__ = ("_enable_row_deletion_policy", "_index_options", "_shard_count", "_table_options")
+
+    def __init__(self, config: "SpannerAsyncConfig") -> None:
+        super().__init__(config)
+        (self._shard_count, self._table_options, self._index_options, self._enable_row_deletion_policy) = (
+            _extract_spanner_litestar_options(config)
+        )
+
+    async def get(self, key: str, renew_for: "int | timedelta | None" = None) -> "bytes | None":
+        async with self._config.provide_replica_session() as driver:
+            result = await driver.select_one_or_none(self._build_select_session_sql(), {"session_id": key})
+        if result is None:
+            return None
+        expires_at = self._ensure_utc(result.get("expires_at"))
+        if self._is_renewal_requested(renew_for) and expires_at is not None:
+            new_expires = self._calculate_expires_at(renew_for)
+            await self._run_in_transaction(
+                _SpannerAsyncUpdateJob(
+                    self._build_renew_session_sql(),
+                    self._build_params(key, new_expires),
+                    self._get_param_types(expires_at=True),
+                )
+            )
+        return spanner_to_bytes(result.get("data"))
+
+    async def set(self, key: str, value: "str | bytes", expires_in: "int | timedelta | None" = None) -> None:
+        params = self._build_params(key, self._calculate_expires_at(expires_in), self._value_to_bytes(value))
+        types = self._get_param_types(session_id=True, expires_at=True, data=True)
+        await self._run_in_transaction(_SpannerAsyncUpdateJob(self._build_upsert_sql(), params, types))
+
+    async def delete(self, key: str) -> None:
+        await self._run_in_transaction(
+            _SpannerAsyncUpdateJob(
+                self._build_delete_sql(), {"session_id": key}, self._get_param_types(session_id=True)
+            )
+        )
+
+    async def delete_all(self) -> None:
+        await execute_partitioned_dml_async(await self._database(), self._build_delete_all_sql())
+
+    async def exists(self, key: str) -> bool:
+        async with self._config.provide_replica_session() as driver:
+            return (await driver.select_one_or_none(self._build_exists_sql(), {"session_id": key})) is not None
+
+    async def expires_in(self, key: str) -> "int | None":
+        async with self._config.provide_replica_session() as driver:
+            row = await driver.select_one_or_none(self._build_expires_in_sql(), {"session_id": key})
+            if row is None:
+                return None
+            return self._seconds_until_expiry(self._ensure_utc(row.get("expires_at")))
+
+    async def delete_expired(self) -> int:
+        return await execute_partitioned_dml_async(await self._database(), self._build_delete_expired_sql())
+
+    async def create_table(self) -> None:
+        if not self.create_schema_enabled:
+            await self.reconcile_schema()
+            return
+        await self._create_table()
+        await self.reconcile_schema(assume_existing=True)
+
+    async def _database(self) -> "_SpannerAsyncDatabaseProtocol":
+        return cast("_SpannerAsyncDatabaseProtocol", await self._config.get_database())
+
+    async def _run_in_transaction(self, job: "Callable[[AsyncTransaction], Any]") -> Any:
+        try:
+            database = await self._database()
+            return await database.run_in_transaction(job)
+        except SpannerGoogleAPICallError as exc:
+            raise create_mapped_exception(exc) from exc
+
+    async def _create_table(self) -> None:
+        try:
+            database = await self._config.get_database()
+            if self._table_name not in await list_existing_table_names_async(database):
+                await execute_ddl_async(database, [self._table_ddl(), self._index_ddl()], timeout=300)
+        except SpannerGoogleAPICallError as exc:
+            raise create_mapped_exception(exc) from exc
+
+
+def _extract_spanner_litestar_options(config: Any) -> "tuple[int, str | None, str | None, bool]":
+    litestar_cfg = cast("dict[str, Any]", config.extension_config.get("litestar", {}))
+    shard_count = int(litestar_cfg.get("shard_count", 0)) if litestar_cfg.get("shard_count") else 0
+    table_options = cast("str | None", litestar_cfg.get("table_options"))
+    index_options = cast("str | None", litestar_cfg.get("index_options"))
+    enable_row_deletion_policy = bool(
+        litestar_cfg.get("enable_row_deletion_policy", False) or litestar_cfg.get("row_deletion_policy", False)
+    )
+    return shard_count, table_options, index_options, enable_row_deletion_policy

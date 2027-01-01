@@ -1,5 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta, timezone
-from unittest import TestCase
+from itertools import pairwise
+from unittest import TestCase, mock
+from zoneinfo import ZoneInfo
 
 from xsdata.models.datatype import XmlDate, XmlDateTime, XmlDuration, XmlPeriod, XmlTime
 
@@ -117,7 +119,24 @@ class XmlDateTests(TestCase):
         self.assertGreaterEqual(b, a)
         self.assertGreaterEqual(a.replace(), a)
         self.assertEqual(a, a.replace())
+        self.assertNotEqual(a, b)
+
         self.assertNotEqual(a, a.replace(offset=0))
+        self.assertFalse(a == a.replace(offset=0))
+        self.assertEqual([a.replace(offset=0), b], sorted([b, a.replace(offset=0)]))
+
+        # Both start on 1999-12-31 at 11:00 in UTC
+        c = XmlDate.from_string("2000-01-01+13:00")
+        d = XmlDate.from_string("1999-12-31-11:00")
+        self.assertEqual(c, d)
+        self.assertFalse(c != d)
+        self.assertEqual(hash(c), hash(d))
+
+        # In UTC they start on 2021-01-01 at 10:00 and at 14:00
+        a = XmlDate.from_string("2021-01-02+14:00")
+        b = XmlDate.from_string("2021-01-01-14:00")
+        self.assertLess(a, b)
+        self.assertGreater(b, a)
 
 
 class XmlDateTimeTests(TestCase):
@@ -211,6 +230,16 @@ class XmlDateTimeTests(TestCase):
         self.assertEqual(actual, XmlDateTime.from_datetime(obj))
         self.assertEqual(obj, actual.to_datetime())
 
+        # 24:00:00 is the first instant of the next day
+        self.assertEqual(
+            datetime(2010, 9, 20, tzinfo=UTC),
+            XmlDateTime(2010, 9, 19, 24, 0, 0, 0, 0).to_datetime(),
+        )
+        self.assertEqual(
+            datetime(2011, 1, 1),
+            XmlDateTime.from_string("2010-12-31T24:00:00").to_datetime(),
+        )
+
         now = datetime.now().replace(microsecond=0, second=0, minute=1)
         self.assertEqual(
             XmlDateTime.from_datetime(now),
@@ -244,9 +273,46 @@ class XmlDateTimeTests(TestCase):
         self.assertNotEqual(a, c)
         self.assertEqual(a, b)
 
+        self.assertNotEqual(a, a.replace(offset=None))
+        self.assertFalse(a == a.replace(offset=None))
+        self.assertLess(a.replace(offset=None), c)
+
+        epoch = datetime(1, 1, 1, tzinfo=UTC)
+        self.assertEqual((a.to_datetime() - epoch).total_seconds(), a.duration)
+        self.assertEqual(a.duration, b.duration)
+
         a = XmlDateTime.from_string("-2010-09-20T12:00:00Z")
         b = XmlDateTime.from_string("-2010-09-20T13:00:00.000+01:00")
         self.assertEqual(a, b)
+
+        equal = [
+            ("2024-02-01T00:00:00Z", "2024-01-31T23:00:00-01:00"),
+            ("2024-03-01T00:00:00Z", "2024-02-29T23:00:00-01:00"),
+            ("2023-03-01T00:00:00Z", "2023-02-28T23:00:00-01:00"),
+            ("2025-01-01T00:00:00Z", "2024-12-31T24:00:00Z"),
+            ("0001-01-01T00:00:00Z", "0000-12-31T23:00:00-01:00"),
+            ("12025-01-01T00:00:00.1Z", "12024-12-31T10:00:00.1-14:00"),
+        ]
+        for first, second in equal:
+            a = XmlDateTime.from_string(first)
+            b = XmlDateTime.from_string(second)
+            self.assertEqual(a, b, first)
+            self.assertEqual(hash(a), hash(b), first)
+
+        ascending = [
+            "-0002-12-31T23:59:59Z",
+            "-0001-01-31T00:00:00Z",
+            "-0001-02-01T00:00:00Z",
+            "0000-02-29T00:00:00Z",
+            "0000-03-01T00:00:00Z",
+            "2024-01-31T10:29:03Z",
+            "2024-02-01T00:00:00Z",
+            "2024-02-01T00:00:00.000000001Z",
+        ]
+        values = [XmlDateTime.from_string(value) for value in ascending]
+        for earlier, later in pairwise(values):
+            self.assertLess(earlier, later)
+            self.assertNotEqual(earlier, later)
 
     def test_replace(self) -> None:
         actual = XmlDateTime(2002, 1, 1, 12, 1, 1, 0, -120)
@@ -358,23 +424,59 @@ class XmlTimeTests(TestCase):
         self.assertEqual(actual, XmlTime.from_time(obj))
         self.assertEqual(obj, actual.to_time())
 
+        # 24:00:00 is the same time of day as 00:00:00
+        self.assertEqual(time(0, 0, 0, tzinfo=UTC), XmlTime(24, 0, 0, 0, 0).to_time())
+
         now = datetime.now().replace(microsecond=0, second=0, minute=1)
         self.assertEqual(
             XmlTime.from_time(now.time()),
             XmlTime.now().replace(fractional_second=0, second=0, minute=1),
         )
 
-        now = datetime.now(tz=UTC).replace(microsecond=0, second=0, minute=1)
-        self.assertEqual(
-            XmlTime.from_time(now.time()),
-            XmlTime.utcnow().replace(fractional_second=0, second=0, minute=1),
+    def test_now_with_timezone(self) -> None:
+        cases = (
+            (None, "12:01:02.123456", None),
+            (UTC, "12:01:02.123456Z", 0),
+            (timezone(timedelta(hours=8)), "12:01:02.123456+08:00", 480),
+            (timezone(timedelta(minutes=-330)), "12:01:02.123456-05:30", -330),
         )
+        for tz, expected, offset in cases:
+            with self.subTest(tz=tz):
+                now = datetime(2026, 1, 15, 12, 1, 2, 123456, tzinfo=tz)
+                with mock.patch("xsdata.models.datatype.datetime.datetime") as dt:
+                    dt.now.side_effect = lambda tz=None, current=now: current.replace(
+                        tzinfo=tz
+                    )
+                    actual = XmlTime.now(tz)
 
-        now = datetime.now(UTC).replace(microsecond=0, second=0, minute=1)
-        self.assertEqual(
-            XmlTime.from_time(now.time()),
-            XmlTime.utcnow().replace(fractional_second=0, second=0, minute=1),
-        )
+                self.assertEqual(expected, str(actual))
+                self.assertEqual(offset, actual.offset)
+                self.assertEqual(now.timetz(), actual.to_time())
+                self.assertEqual(XmlTime.from_string(expected), actual)
+
+    def test_now_with_daylight_saving_timezone(self) -> None:
+        tz = ZoneInfo("Europe/Athens")
+        for month, offset in ((1, 120), (7, 180)):
+            with self.subTest(month=month):
+                now = datetime(2026, month, 15, 12, 1, 2, tzinfo=tz)
+                with mock.patch("xsdata.models.datatype.datetime.datetime") as dt:
+                    dt.now.side_effect = lambda tz=None, current=now: current.replace(
+                        tzinfo=tz
+                    )
+                    actual = XmlTime.now(tz)
+
+                self.assertEqual(offset, actual.offset)
+                self.assertEqual(now.utcoffset(), actual.to_time().utcoffset())
+
+    def test_utcnow(self) -> None:
+        now = datetime(2026, 1, 15, 12, 1, 2, tzinfo=UTC)
+        with mock.patch("xsdata.models.datatype.datetime.datetime") as dt:
+            dt.now.side_effect = lambda tz=None: now.replace(tzinfo=tz)
+            actual = XmlTime.utcnow()
+
+        self.assertEqual("12:01:02Z", str(actual))
+        self.assertEqual(0, actual.offset)
+        self.assertEqual(now.timetz(), actual.to_time())
 
     def test_comparisons(self) -> None:
         a = XmlTime.from_string("12:00:00Z")
@@ -390,7 +492,26 @@ class XmlTimeTests(TestCase):
         self.assertEqual(a, a.replace())
         self.assertNotEqual(a, c)
         self.assertEqual(a, b)
+        self.assertEqual(hash(a), hash(b))
         self.assertNotEqual(a, True)
+        self.assertNotEqual(a, a.replace(offset=None))
+        self.assertFalse(a == a.replace(offset=None))
+
+        a = XmlTime.from_string("00:00:00.1Z")
+        b = XmlTime.from_string("01:00:00.1+01:00")
+        self.assertEqual(a, b)
+        self.assertEqual(0.1, a.duration)
+
+        # 24:00:00 is the same time of day as 00:00:00
+        for offset in ("", "Z", "+01:00", "-14:00"):
+            a = XmlTime.from_string(f"24:00:00{offset}")
+            b = XmlTime.from_string(f"00:00:00{offset}")
+            c = XmlTime.from_string(f"00:00:01{offset}")
+            self.assertEqual(a, b)
+            self.assertEqual(hash(a), hash(b))
+            self.assertEqual(a.duration, b.duration)
+            self.assertLess(a, c)
+            self.assertGreater(c, a)
 
     def test_replace(self) -> None:
         actual = XmlTime(12, 1, 1, 1, 0)
@@ -518,6 +639,7 @@ class XmlPeriodTests(TestCase):
             "---15": {"day": 15},
             "---31": {"day": 31},
             "--05": {"month": 5},
+            " \t\n--05\r\n ": {"month": 5},
             "--11Z": {"month": 11, "offset": 0},
             "--11+02:00": {"month": 11, "offset": 120},
             "--11-04:00": {"month": 11, "offset": -240},
@@ -551,11 +673,13 @@ class XmlPeriodTests(TestCase):
             "--30-",
             "---35",
             "---5",
+            "---00",
             "15",
             # gMonth
             "-01-",
             "--13",
             "--1",
+            "--00",
             # gYear
             "01",
             "210",
@@ -563,12 +687,19 @@ class XmlPeriodTests(TestCase):
             "-01-30-",
             "--01-35",
             "--1-5",
+            "--00-01",
+            "--01-00",
             "01-15",
             # gYearMonth
             "2001-13",
+            "2001-00",
             "2001-13-26+02:00",
             "01-10",
             "2001+14:01",
+            # Not XML whitespace
+            "\u00a0--05",
+            "--05\x0b",
+            "\x85--05",
         ]
 
         for value in fixtures:
@@ -578,6 +709,16 @@ class XmlPeriodTests(TestCase):
     def test_repr(self) -> None:
         obj = XmlPeriod("--02-29")
         self.assertEqual('XmlPeriod("--02-29")', repr(obj))
+
+    def test_hash(self) -> None:
+        for first, second in (
+            ("2001", "2001 "),
+            ("--05--", "--05"),
+            ("2001Z", "2001+00:00"),
+        ):
+            a, b = XmlPeriod(first), XmlPeriod(second)
+            self.assertEqual(a, b)
+            self.assertEqual(hash(a), hash(b))
 
     def test_equal(self) -> None:
         a = XmlPeriod("--02-29")

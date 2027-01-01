@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -17,7 +17,7 @@ __priority__ = PRIORITY.NORMAL
 
 def tamper(payload, **kwargs):
     """
-    LUA-Nginx WAFs Bypass (e.g. Cloudflare)
+    Bypasses Lua-Nginx WAFs (e.g. Cloudflare)
 
     Reference:
         * https://opendatasecurity.io/cloudflare-vulnerability-allows-waf-be-disabled/

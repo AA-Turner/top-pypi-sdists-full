@@ -10,11 +10,14 @@ import copy
 import inspect
 import math
 import re
+import sys
 import types
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, fields, is_dataclass
+from functools import partialmethod
+from numbers import Real
 from typing import Any, ClassVar, Protocol, Union, cast, get_args, get_origin, get_type_hints
 
 import numpy as np
@@ -311,6 +314,155 @@ def _validate_search_space_entry(
         raise ValueError(f"{cls_name}: search_space[{key!r}]['range'] must be a 2-element sequence, got {rng!r}")
     if rng[0] >= rng[1]:
         raise ValueError(f"{cls_name}: search_space[{key!r}]['range'] must have low < high, got {rng!r}")
+    if space_type == "randint":
+        _check_randint_bounds(f"{cls_name}: search_space[{key!r}]['range']", rng)
+
+
+def _check_randint_bounds(label: str, rng: Any) -> None:
+    """Check the two bounds of a ``randint`` search range.
+
+    Args:
+        label: Setting named in the messages.
+        rng: The two bounds.
+
+    Raises:
+        ValueError: If a bound cannot be cut to a whole number.
+    """
+    if all(isinstance(bound, Real) and bound % 1 == 0 for bound in rng):
+        return
+    message = f"{label} with type 'randint' must have whole-number bounds, got {rng!r}"
+    try:
+        cut = [int(bound) for bound in rng]
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError(message) from e
+    # Optuna cuts such a bound, so the value it tries can lie outside the requested range.
+    warnings.warn(
+        f"{message}. It is cut to {cut}. Deprecated since 2.7.3: from 2.10.0 this raises ValueError.",
+        FutureWarning,
+        stacklevel=4,
+    )
+
+
+_CONFIDENCE_SETTINGS = ("track_activation_threshold", "high_conf_det_threshold")
+_IOU_SETTINGS = (
+    "minimum_iou_threshold",
+    "minimum_iou_threshold_first_assoc",
+    "minimum_iou_threshold_second_assoc",
+    "minimum_iou_threshold_unconfirmed_assoc",
+)
+# Compared with the IoU after score and appearance fusion, not with the IoU itself.
+_FUSED_IOU_SETTINGS = ("minimum_iou_threshold_first_assoc", "minimum_iou_threshold_unconfirmed_assoc")
+
+
+def _missing_members(value: Any, names: Sequence[str]) -> str:
+    """Return the names that ``value`` does not have, separated by commas."""
+    return ", ".join(name for name in names if not hasattr(value, name))
+
+
+def _builds_itself(value: type) -> bool:
+    """Return whether calling the class builds it the standard way, without its own `__new__` or metaclass `__call__`.
+
+    Classes written in C, such as `list`, have a built-in `__new__`.
+    """
+    return inspect.isbuiltin(value.__new__) and type(value).__call__ is type.__call__
+
+
+def _check_state_estimator_class(value: Any, members: Sequence[str]) -> None:
+    """Check that ``value`` can build a state estimator from a box.
+
+    A class is called once with a sample box to check what it builds. A class with its own `__new__` or a metaclass
+    `__call__`, and any other callable, is only checked for taking a box: it may hand out prepared estimators, so a call
+    here would change what the first detection gets.
+
+    Args:
+        value: The ``state_estimator_class`` setting: a class or any other callable that takes a box.
+        members: Attributes and methods that the tracker uses on an estimator.
+
+    Raises:
+        TypeError: If ``value`` is not callable, cannot be called with a box, or is a class whose result lacks one of
+            ``members``.
+    """
+    expected = "state_estimator_class must be a state estimator class such as XYXYStateEstimator"
+    if not callable(value):
+        raise TypeError(f"{expected}, got {value!r}")
+    if not isinstance(value, type) or not _builds_itself(value):
+        if not _accepts_box(value):
+            raise TypeError(f"{expected}, got {value!r}, which cannot be called with a box")
+        return
+    try:
+        estimator = value(np.array([0.0, 0.0, 10.0, 10.0]))
+    except Exception as e:
+        message = f"{expected}, got {value!r}, which fails for a box: {e}"
+        if not _accepts_box(value):
+            raise TypeError(message) from e
+        # A class may refuse the sample box and still work for the boxes of a video.
+        warnings.warn(
+            f"{message}. Deprecated since 2.7.3: from 2.10.0 this raises TypeError. Make it accept the box "
+            "[0, 0, 10, 10].",
+            FutureWarning,
+            stacklevel=4,
+        )
+        return
+    if missing := _missing_members(estimator, members):
+        raise TypeError(f"{expected}, got {value!r}, which returns {type(estimator).__name__} without {missing}")
+
+
+def _accepts_box(value: Callable[..., Any]) -> bool:
+    """Return whether ``value`` can be called with one box, whatever it then does with it."""
+    # An abstract class cannot be built, unless its own `__new__` or metaclass `__call__` builds another class.
+    if isinstance(value, type) and inspect.isabstract(value) and _builds_itself(value):
+        return False
+    descriptor = inspect.getattr_static(type(value), "__call__", None)
+    try:
+        # Some Python versions drop an argument when inspecting a callable instance with a special descriptor.
+        # Bind the descriptor on the class directly, as the special call bypasses instance attribute lookup.
+        target = (
+            descriptor.__get__(value, type(value))
+            if isinstance(descriptor, (staticmethod, classmethod, partialmethod))
+            else value
+        )
+        # A wrapper is called with its own signature, not with that of the function it wraps.
+        signature = inspect.signature(target, follow_wrapped=False)
+    except Exception:  # For example an annotation that cannot be resolved. Leave the call to the first detection.
+        return True
+    try:
+        signature.bind(None)
+    except TypeError:
+        return False
+    return True
+
+
+def _needs_instance(value: Any, method: str) -> bool:
+    """Return whether ``value`` is a class whose ``method`` can only be called on an instance of it."""
+    # A static method also reads as a function from the class, so look at what the class stores. A method that comes
+    # from the metaclass is stored as a function too, but reads as bound to the class.
+    if not isinstance(value, type):
+        return False
+    stored = inspect.getattr_static(value, method, None)
+    # A plain function without `self`, such as `compute = box_iou`, works on the class as it is.
+    return (
+        inspect.isfunction(stored)
+        and next(iter(inspect.signature(stored).parameters), None) == "self"
+        and not inspect.ismethod(getattr(value, method, None))
+    )
+
+
+def _check_iou(value: Any, methods: Sequence[str]) -> None:
+    """Check that ``value`` can be used as an IoU metric.
+
+    Args:
+        value: The ``iou`` setting.
+        methods: Methods that the tracker calls on it.
+
+    Raises:
+        TypeError: If one of ``methods`` is missing or not callable, or ``value`` is a metric class where an instance
+            is needed.
+    """
+    # A class such as `GIoU` has the methods too, but most of them need an instance.
+    if any(_needs_instance(value, name) for name in methods):
+        raise TypeError(f"iou must be an IoU metric instance, got a class; pass iou={value.__name__}()")
+    if missing := ", ".join(name for name in methods if not callable(getattr(value, name, None))):
+        raise TypeError(f"iou must be an IoU metric instance such as IoU() or GIoU(), got {value!r} without {missing}")
 
 
 class TrackletProtocol(Protocol):
@@ -349,11 +501,15 @@ class BaseTracker(ABC):
     _registry: ClassVar[dict[str, TrackerInfo]] = {}
     tracker_id: ClassVar[str | None] = None
     search_space: ClassVar[dict[str, dict] | None] = None
+    # What the tracker uses on its state estimators and its IoU metric, checked by `_validate_settings`.
+    _estimator_members: ClassVar[tuple[str, ...]] = ("kf", "predict", "set_kf_covariances", "state_to_bbox", "update")
+    _iou_methods: ClassVar[tuple[str, ...]] = ("compute",)
     # list[Any]: elements satisfy TrackletProtocol; list is invariant so
     # list[ConcreteTracklet] in subclasses rejects list[TrackletProtocol] base.
     tracks: list[Any]
     maximum_frames_without_update: int
     maximum_time_without_update: float | None
+    minimum_consecutive_frames: int
     _next_track_id: int
 
     @staticmethod
@@ -452,6 +608,59 @@ class BaseTracker(ABC):
 
     _frame_rate: float = 1.0
     _last_timestamp: float | None = None
+    _warned_cmc_without_frame: bool = False
+
+    def _validate_settings(self, *, maximum_fused_similarity: float = 1.0) -> None:
+        """Check the settings that a tracker's ``__init__`` has stored on the instance.
+
+        All trackers call this from ``__init__``; a setting that a tracker does not have is ignored. A component that
+        can never work raises. A number outside its useful range only warns and is still used, because existing code may
+        rely on it, for example to switch an association step off.
+
+        Args:
+            maximum_fused_similarity: Highest score that the first and the unconfirmed association step can compare
+                with their thresholds. Above 1 when appearance is added to the IoU.
+
+        Raises:
+            TypeError: If ``state_estimator_class`` cannot be called with a box, an estimator class returns an invalid
+                sample estimator, or ``iou`` is not a suitable IoU metric instance.
+
+        Warns:
+            FutureWarning: If an estimator class accepts a box but raises when given the constructor sample.
+            UserWarning: If a confidence threshold is outside 0 to 1, an IoU threshold is above 1, or
+                ``minimum_consecutive_frames`` is below 1.
+        """
+        # Read as attributes, because a subclass may keep a setting in a property or a slot.
+        _check_state_estimator_class(getattr(self, "state_estimator_class"), self._estimator_members)
+        _check_iou(getattr(self, "iou"), self._iou_methods)
+
+        # Every condition is written so that NaN fails it too.
+        problems = [
+            f"{name}={getattr(self, name)!r} should be between 0 and 1, the range of detection confidences"
+            for name in _CONFIDENCE_SETTINGS
+            if hasattr(self, name) and not 0 <= getattr(self, name) <= 1
+        ]
+        for name in _IOU_SETTINGS:
+            # No lower limit: signed metrics such as GIoU need negative thresholds.
+            limit = maximum_fused_similarity if name in _FUSED_IOU_SETTINGS else 1.0
+            if hasattr(self, name) and not getattr(self, name) <= limit:
+                value = getattr(self, name)
+                problems.append(f"{name}={value!r} should be at most {limit:g}, the highest score a match can have")
+        if not self.minimum_consecutive_frames >= 1:
+            problems.append(f"minimum_consecutive_frames={self.minimum_consecutive_frames!r} should be at least 1")
+        if not problems:
+            return
+
+        # C-BIoU and user subclasses get here through ``super().__init__()``, so the caller is not at a fixed depth.
+        stacklevel = 2
+        frame: types.FrameType | None = sys._getframe(1)
+        while frame is not None and frame.f_code.co_name == "__init__" and frame.f_locals.get("self") is self:
+            stacklevel += 1
+            frame = frame.f_back
+        for problem in problems:
+            warnings.warn(
+                f"{type(self).__name__}: {problem}. The value is used as it is.", UserWarning, stacklevel=stacklevel
+            )
 
     def _init_timestamp_state(self, frame_rate: float) -> None:
         """Register reference FPS and reset timestamp bookkeeping.
@@ -494,6 +703,26 @@ class BaseTracker(ABC):
                 UserWarning,
                 stacklevel=3,
             )
+
+    def _warn_if_cmc_without_frame(self, frame: np.ndarray | None) -> None:
+        """Emit one UserWarning per tracker when camera motion compensation (CMC) is on but gets no frame.
+
+        Trackers with CMC enabled call this directly from ``update()``, before any tracker state changes.
+
+        Args:
+            frame: Value passed to ``update(frame=...)``.
+        """
+        if frame is not None or self._warned_cmc_without_frame:
+            return
+        warnings.warn(
+            f"{type(self).__name__} has enable_cmc=True but update() received frame=None; "
+            "camera motion compensation is skipped for that step. Pass the current video "
+            "frame as update(frame=...), or create the tracker with enable_cmc=False. "
+            "This warning is shown once per tracker instance.",
+            UserWarning,
+            stacklevel=3,
+        )
+        self._warned_cmc_without_frame = True
 
     def _predict_timing(self, timestamp: float | None) -> PredictTiming:
         """Build predict timing from an optional timestamp.
@@ -638,7 +867,7 @@ class BaseTracker(ABC):
         the timestamps, so a gap of exactly 1.5 periods keeps the track. Just above 500 FPS the limit stays one float
         step of the timestamp (0.24 us for Unix time) below 3 ms, so that a skipped frame which reads 3 ms expires the
         track. Where 1.5 periods are within a few float steps of 3 ms, a gap of 1.5 periods can then expire it too. The
-        same happens above about a million FPS on a Unix clock, where a period is only a few float steps long.
+        same happens at hundreds of thousands of FPS on a Unix clock, where a period is only a few float steps long.
 
         With timestamps rounded to whole milliseconds, this holds up to about 666 FPS, with exceptions near 500 FPS:
         frame times that start on a half millisecond can read 3 ms for one frame and for two, and just above 500 FPS on
@@ -781,10 +1010,10 @@ class BaseTracker(ABC):
         associated detection score or class label.
 
         Note:
-            `sv.LabelAnnotator` and other supervision annotators that read
-            `class_id` or `confidence` cannot be used directly on this result
-            and will raise `TypeError`. Guard with
-            ``if detections.class_id is not None`` before annotating.
+            `sv.BoxAnnotator`, `sv.LabelAnnotator` and other supervision
+            annotators color by `class_id` by default and raise `ValueError` on
+            this result. Create them with
+            `color_lookup=sv.ColorLookup.TRACK`.
 
         Returns:
             sv.Detections with Kalman-predicted xyxy and tracker_id for each

@@ -39,35 +39,50 @@ jobs:
           - fuzz_g4
           - fuzz_metadata
           - fuzz_graph
+          - fuzz_graph_structured
           - fuzz_validate
         # Seconds for one run, corpus replay included. libFuzzer executes the
         # whole cached corpus before it mutates anything, so the budget must
         # exceed the replay. Default 60 s. The IW44 corpus replays in about
-        # 55-105 s even when minimised: a few inputs near the 64 MP cap carry
+        # 55-105 s even when minimised: a few inputs near the size cap carry
         # most of the time (FUZZ_CORPUS_REPLAY_BUDGET in PERF_EXPERIMENTS.md).
+        # fuzz_full renders the pages of each input since #1029, within a
+        # pixel budget. Its minimised corpus (492 inputs) replays in 98 s
+        # here, against 47 s without the renders (FUZZ_FULL_RENDER_REACH).
+        # The corpus now grows faster than the weekly cmin shrinks it: replay
+        # took 109-223 s for 650-1074 inputs, so fuzz_full gets 420 s
+        # (FUZZ_FULL_REPLAY_CHECK).
         include:
           - target: fuzz_iw44
             seconds: 240
+          - target: fuzz_full
+            seconds: 420
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust nightly
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: nightly
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       # Per-target key: each fuzz binary compiles different code, avoid cache contention
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: fuzz-${{ matrix.target }}
 
       # Cache the cargo-fuzz binary so cargo install --locked is a no-op on cache hit
       - name: Cache cargo-fuzz binary
         id: cargo-fuzz-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-fuzz
           key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('fuzz/Cargo.lock') }}
@@ -78,7 +93,7 @@ jobs:
 
       # Restore corpus from previous runs so coverage improves over time
       - name: Restore fuzz corpus
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -86,9 +101,10 @@ jobs:
 
       # `-timeout` is per input. It must clear the slowest input the decoder
       # caps allow, under ASan + SanCov on this runner. That is about 16x the
-      # native time, on a runner about 3x slower than an Apple M1: the IW44
-      # worst case under the 64 MP cap is 0.8 s native, 11.5 s on the M1 and
-      # an estimated 35 s here. With 10 s, two cap-bounded inputs in the
+      # native time, on a runner about 3x slower than an Apple M1. The IW44
+      # worst case for a tiny input is a colour image at the 144 MP cap: 1.4 s
+      # native, 21 s on the M1, about 63 s here (LARGE_LAYER_LIMITS in
+      # PERF_EXPERIMENTS.md). With 10 s, two cap-bounded inputs in the
       # cached corpus (0.26 s and 0.28 s native) failed 5 of 8 runs on
       # 2026-11-10 (FUZZ_CI_SEED_TIMEOUT in PERF_EXPERIMENTS.md).
       # Drop inputs that add no coverage. Without this the corpus only grows,
@@ -101,24 +117,24 @@ jobs:
           dir="fuzz/corpus/${{ matrix.target }}"
           if [ -d "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
             echo "before: $(ls "$dir" | wc -l) files"
-            cargo +nightly fuzz cmin ${{ matrix.target }} -- -timeout=60
+            cargo +nightly fuzz cmin ${{ matrix.target }} -- -timeout=120
             echo "after: $(ls "$dir" | wc -l) files"
           fi
 
       - name: Run ${{ matrix.target }} for ${{ matrix.seconds || 60 }} s
-        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ matrix.seconds || 60 }} -timeout=60
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ matrix.seconds || 60 }} -timeout=120
 
       # Save updated corpus (unique key ensures this run's findings are always stored)
       - name: Save fuzz corpus
         if: always()
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload crash artifacts
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crash-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}/

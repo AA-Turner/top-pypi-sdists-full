@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cocotbext-axi
-Version: 0.1.28
+Version: 0.1.30
 Summary: AXI, AXI lite, and AXI stream modules for cocotb
 Home-page: https://github.com/alexforencich/cocotbext-axi
 Download-URL: https://github.com/alexforencich/cocotbext-axi/tarball/master
@@ -24,7 +24,6 @@ Requires-Dist: cocotb>=1.6.0
 Requires-Dist: cocotb-bus
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
-Requires-Dist: cocotb-test; extra == "test"
 Dynamic: download-url
 Dynamic: license-file
 
@@ -176,8 +175,9 @@ It is also possible to extend these modules; operation can be customized by over
 * _bus_: `AxiBus`, `AxiLiteBus`, or `ApbBus` object containing interface signals
 * _clock_: clock signal
 * _reset_: reset signal (optional)
-* _reset_active_level_: reset active level (optional, default `True`)
 * _target_: target region (optional, default `None`)
+* _reset_active_level_: reset active level (optional, default `True`)
+* _read_interleave_: interleave depth for read operations (`AxiSlave` only, optional, default `1`)
 
 #### Attributes:
 

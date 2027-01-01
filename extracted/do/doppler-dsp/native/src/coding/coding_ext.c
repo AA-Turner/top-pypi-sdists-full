@@ -1,8 +1,9 @@
 /*
  * coding_ext.c — Python extension module coding
  *
- * Objects: ConvEncoder, Viterbi, ReedSolomon, Interleaver, Deinterleaver
- * GENERATED — do not hand-edit. Patches belong in the _ext_<obj>.c fragments.
+ * Objects: ConvEncoder, Viterbi, ReedSolomon, Bch, Interleaver, Hamming,
+ * Deinterleaver GENERATED — do not hand-edit. Patches belong in the
+ * _ext_<obj>.c fragments.
  */
 
 #define PY_SSIZE_T_CLEAN
@@ -187,8 +188,10 @@ jm_capsule_lend (void *ptr, const char *name, PyObject *owner)
 }
 #endif /* JM_CAPSULE_LEND_DEFINED */
 
+#include "coding_ext_bch_codec.c"
 #include "coding_ext_conv_enc.c"
 #include "coding_ext_deinterleaver.c"
+#include "coding_ext_hamming.c"
 #include "coding_ext_interleaver.c"
 #include "coding_ext_rs_codec.c"
 #include "coding_ext_viterbi.c"
@@ -208,8 +211,10 @@ static PyModuleDef coding_moduledef = {
     "rate-1/n convolutional code and both take the generator polynomials;\n"
     "`ReedSolomon` is both directions of an RS code over `GF(2**J)` and takes "
     "the\n"
-    "five numbers that define one. A caller names their own code rather than\n"
-    "choosing from a menu.\n"
+    "five numbers that define one; `Bch` is both directions of a code that\n"
+    "corrects a single bit error, by default the one of CCSDS 231.0-B-4, and\n"
+    "`Hamming` is a Hamming code from its number of parity bits. A\n"
+    "caller names their own code rather than choosing from a menu.\n"
     "\n"
     "`ccsds_tm` holds CCSDS 131.0-B's configuration of these, the way any "
     "other\n"
@@ -235,7 +240,11 @@ static PyModuleDef coding_moduledef = {
     "dtype('uint8')\n"
     ">>> rs = ReedSolomon(nroots=32)             # RS(255,223), corrects 16\n"
     ">>> rs.n, rs.k, rs.e\n"
-    "(255, 223, 16)\n",
+    "(255, 223, 16)\n"
+    ">>> from doppler.coding import Bch\n"
+    ">>> bch = Bch()                             # (63,56), corrects one bit\n"
+    ">>> bch.n, bch.k, bch.length\n"
+    "(63, 56, 64)\n",
   .m_size    = -1,
   .m_methods = NULL,
 };
@@ -250,7 +259,11 @@ PyInit_coding (void)
     return NULL;
   if (PyType_Ready (&ReedSolomonObjType) < 0)
     return NULL;
+  if (PyType_Ready (&BchObjType) < 0)
+    return NULL;
   if (PyType_Ready (&InterleaverObjType) < 0)
+    return NULL;
+  if (PyType_Ready (&HammingObjType) < 0)
     return NULL;
   if (PyType_Ready (&DeinterleaverObjType) < 0)
     return NULL;
@@ -280,11 +293,25 @@ PyInit_coding (void)
       Py_DECREF (m);
       return NULL;
     }
+  Py_INCREF (&BchObjType);
+  if (PyModule_AddObject (m, "Bch", (PyObject *)&BchObjType) < 0)
+    {
+      Py_DECREF (&BchObjType);
+      Py_DECREF (m);
+      return NULL;
+    }
   Py_INCREF (&InterleaverObjType);
   if (PyModule_AddObject (m, "Interleaver", (PyObject *)&InterleaverObjType)
       < 0)
     {
       Py_DECREF (&InterleaverObjType);
+      Py_DECREF (m);
+      return NULL;
+    }
+  Py_INCREF (&HammingObjType);
+  if (PyModule_AddObject (m, "Hamming", (PyObject *)&HammingObjType) < 0)
+    {
+      Py_DECREF (&HammingObjType);
       Py_DECREF (m);
       return NULL;
     }

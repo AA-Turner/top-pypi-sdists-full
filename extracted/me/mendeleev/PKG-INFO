@@ -1,16 +1,14 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: mendeleev
-Version: 1.4.0
+Version: 1.5.0
 Summary: Pythonic periodic table of elements
-License: MIT
-License-File: AUTHORS.rst
+Project-URL: Documentation, https://mendeleev.readthedocs.io
+Project-URL: Repository, https://github.com/lmmentel/mendeleev
+Author-email: Lukasz Mentel <lmmentel@gmail.com>
+Maintainer-email: Lukasz Mentel <lmmentel@gmail.com>
+License-Expression: MIT
 License-File: LICENSE
-Keywords: periodic table,chemistry,elements,science
-Author: Lukasz Mentel
-Author-email: lmmentel@gmail.com
-Maintainer: Lukasz Mentel
-Maintainer-email: lmmentel@gmail.com
-Requires-Python: >=3.11,<3.16
+Keywords: chemistry,elements,periodic table,science
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Education
 Classifier: Intended Audience :: Science/Research
@@ -18,31 +16,31 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
-Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Scientific/Engineering :: Chemistry
 Classifier: Topic :: Scientific/Engineering :: Physics
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Requires-Python: <3.16,>=3.11
+Requires-Dist: colorama<0.5,>=0.4.6
+Requires-Dist: numpy<3,>=2.0
+Requires-Dist: pandas>=2.1
+Requires-Dist: pint<0.25,>=0.24.4
+Requires-Dist: pydantic-core<3,>=2.23
+Requires-Dist: pydantic<3,>=2.12
+Requires-Dist: pyfiglet<2,>=1.0
+Requires-Dist: pygments<3,>=2.11.2
+Requires-Dist: sqlalchemy>=1.4.0
 Provides-Extra: vis
-Requires-Dist: Pygments (>=2.11.2,<3.0.0)
-Requires-Dist: SQLAlchemy (>=1.4.0)
-Requires-Dist: bokeh (>=3.0,<4.0) ; extra == "vis"
-Requires-Dist: colorama (>=0.4.6,<0.5.0)
-Requires-Dist: jupyter-bokeh (>=4.0,<5.0) ; extra == "vis"
-Requires-Dist: numpy (>=2.0,<3.0)
-Requires-Dist: pandas (>=2.1)
-Requires-Dist: pint (>=0.24.4,<0.25.0)
-Requires-Dist: plotly (>=5.0) ; extra == "vis"
-Requires-Dist: pydantic (>=2.12,<3.0)
-Requires-Dist: pydantic-core (>=2.23,<3.0)
-Requires-Dist: pyfiglet (>=0.8.post1,<0.9)
-Requires-Dist: seaborn (>=0.12) ; extra == "vis"
-Project-URL: Documentation, https://mendeleev.readthedocs.io
-Project-URL: Repository, https://github.com/lmmentel/mendeleev
+Requires-Dist: bokeh<4,>=3.0; extra == 'vis'
+Requires-Dist: jupyter-bokeh<5,>=4.0; extra == 'vis'
+Requires-Dist: plotly>=5.0; extra == 'vis'
+Requires-Dist: scipy>=1.14; extra == 'vis'
+Requires-Dist: seaborn>=0.12; extra == 'vis'
 Description-Content-Type: text/markdown
 
 [![Documentation Status](https://readthedocs.org/projects/mendeleev/badge/)](https://mendeleev.readthedocs.org)
@@ -94,7 +92,6 @@ of elements, ions and isotopes in the periodic table of elements.
 
 - [Table of Contents](#table-of-contents)
 - [About the project](#about-the-project)
-  - [Interactive web app](#interactive-web-app)
 - [Installation](#installation)
 - [Documentation](#documentation)
 - [Data](#data)
@@ -144,18 +141,6 @@ periodic trends in the periodic table. If you want to
 look at some examples there are a few
 [tutorials](http://mendeleev.readthedocs.io/en/stable/tutorials.html)
 available as [jupyter notebooks](http://jupyter.org/).
-
-### Interactive web app
-
-If you would like to explore the data available in
-[mendeleev](http://mendeleev.readthedocs.org) check out the interactive
-web app at [mendeleev.herokuapp.com](http://mendeleev.herokuapp.com/)
-where you can create your own periodic tables and visualize the
-relations between various properties of elements.
-
-![Periodic table view](https://raw.githubusercontent.com/lmmentel/mendeleev/master/docs/source/_static/img/mendeleevapp_periodic.png)
-
-![Correlations view](https://raw.githubusercontent.com/lmmentel/mendeleev/master/docs/source/_static/img/mendeleevapp_correlations.png)
 
 ## Installation
 
@@ -599,7 +584,7 @@ Here\'s the reference in the
    author = {Mentel, Łukasz},
    title = {{mendeleev} -- A Python resource for properties of chemical elements, ions and isotopes},
    url = {https://github.com/lmmentel/mendeleev},
-   version = {1.4.0},
+   version = {1.5.0},
    date = {2014--},
 }
 ```
@@ -609,7 +594,7 @@ or the older [BibTeX](http://www.bibtex.org/) format
 ``` {.sourceCode .latex}
 @misc{mendeleev2014,
    author = {Mentel, Łukasz},
-   title = {mendeleev} -- A Python resource for properties of chemical elements, ions and isotopes, ver. 1.4.0},
+   title = {mendeleev} -- A Python resource for properties of chemical elements, ions and isotopes, ver. 1.5.0},
    howpublished = {\url{https://github.com/lmmentel/mendeleev}},
    year  = {2014--},
 }
@@ -619,4 +604,3 @@ or the older [BibTeX](http://www.bibtex.org/) format
 
 This project was supported by the RCN (The Research Council of Norway)
 project number 239193.
-

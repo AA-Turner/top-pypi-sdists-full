@@ -62,61 +62,41 @@ class SchemaParserTests(TestCase):
             4, schema.simple_types[0].annotations[0].documentations[0].index
         )
 
-    def test_start_schema(self) -> None:
-        self.parser.start_schema({})
+    def test_parse_recovers_from_small_mistakes(self) -> None:
+        xsd = """
+        <?xml version="1.0"?>
+        <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+          <xs:element name="a"/>
+        </xs:schema>"""
 
-        self.assertIsNone(self.parser.element_form)
-        self.assertIsNone(self.parser.attribute_form)
-        self.assertIsNone(self.parser.default_attributes)
+        schema = self.parser.from_string(xsd, Schema)
+        self.assertEqual("a", schema.elements[0].name)
 
-        attrs = {
-            "elementFormDefault": "qualified",
-            "attributeFormDefault": "unqualified",
-            "defaultAttributes": "tns:attr",
-        }
-        self.parser.start_schema(attrs)
+    def test_parse_keeps_the_defaults_of_the_schema(self) -> None:
+        xsd = """
+        <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+          elementFormDefault="qualified" attributeFormDefault="unqualified"
+          defaultAttributes="tns:attr">
+          <xs:annotation><xs:appinfo><schema/></xs:appinfo></xs:annotation>
+        </xs:schema>"""
+
+        self.parser.from_string(xsd, Schema)
 
         self.assertEqual("qualified", self.parser.element_form)
         self.assertEqual("unqualified", self.parser.attribute_form)
         self.assertEqual("tns:attr", self.parser.default_attributes)
 
-    def test_set_schema_forms_default(self) -> None:
-        schema = Schema()
-        schema.elements.append(Element())
-        schema.elements.append(Element())
-        schema.attributes.append(Element())
-        schema.attributes.append(Element())
-
-        self.parser.set_schema_forms(schema)
-
-        self.assertEqual(FormType.UNQUALIFIED, schema.element_form_default)
-        self.assertEqual(FormType.UNQUALIFIED, schema.attribute_form_default)
-
-        for child_element in schema.elements:
-            self.assertEqual(FormType.QUALIFIED, child_element.form)
-
-        for child_attribute in schema.attributes:
-            self.assertEqual(FormType.QUALIFIED, child_attribute.form)
-
     def test_set_schema_forms(self) -> None:
-        schema = Schema()
-        schema.elements.append(Element())
-        schema.elements.append(Element())
-        schema.attributes.append(Element())
-        schema.attributes.append(Element())
+        override = Override(elements=[Element()], attributes=[Attribute()])
+        schema = Schema(
+            elements=[Element()], attributes=[Attribute()], overrides=[override]
+        )
 
-        self.parser.element_form = "unqualified"
-        self.parser.attribute_form = "qualified"
         self.parser.set_schema_forms(schema)
 
-        self.assertEqual(FormType.UNQUALIFIED, schema.element_form_default)
-        self.assertEqual(FormType.QUALIFIED, schema.attribute_form_default)
-
-        for child_element in schema.elements:
-            self.assertEqual(FormType.QUALIFIED, child_element.form)
-
-        for child_attribute in schema.attributes:
-            self.assertEqual(FormType.QUALIFIED, child_attribute.form)
+        for container in (schema, override):
+            self.assertEqual(FormType.QUALIFIED, container.elements[0].form)
+            self.assertEqual(FormType.QUALIFIED, container.attributes[0].form)
 
     def test_set_schema_namespaces(self) -> None:
         schema = Schema()
@@ -314,11 +294,13 @@ class SchemaParserTests(TestCase):
 
     def test_end_default_open_content(self) -> None:
         default_open_content = DefaultOpenContent()
-        default_open_content.any = Any()
 
         self.parser.end_default_open_content(default_open_content)
-        self.assertEqual(default_open_content, self.parser.default_open_content)
-        self.assertEqual(0, default_open_content.any.index)
+        self.assertIs(default_open_content, self.parser.default_open_content)
+
+        default_open_content.any = Any()
+        self.parser.end_default_open_content(default_open_content)
+        self.assertEqual(1, default_open_content.any.index)
 
         default_open_content.mode = Mode.SUFFIX
         self.parser.end_default_open_content(default_open_content)
@@ -341,27 +323,71 @@ class SchemaParserTests(TestCase):
         self.parser.end_element(obj)
         self.assertIsNone(obj.form)
 
-    def test_end_extension(self) -> None:
-        extension = Extension()
-        not_extension = Element()
+    def test_end_complex_content(self) -> None:
+        content = ComplexContent(extension=Extension())
+        self.parser.end_complex_content(content)
+        self.assertIsNone(content.extension.open_content)
 
-        self.parser.end_extension(not_extension)
-        self.parser.end_extension(extension)
+        schema = self.parser.from_string(
+            """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+              <xs:defaultOpenContent><xs:any/></xs:defaultOpenContent>
+              <xs:simpleType name="simple">
+                <xs:annotation><xs:appinfo><complexContent/></xs:appinfo></xs:annotation>
+                <xs:restriction base="xs:string"/>
+              </xs:simpleType>
+              <xs:complexType name="text">
+                <xs:simpleContent><xs:extension base="simple"/></xs:simpleContent>
+              </xs:complexType>
+              <xs:complexType name="extended">
+                <xs:complexContent><xs:extension base="text"/></xs:complexContent>
+              </xs:complexType>
+              <xs:complexType name="restricted">
+                <xs:complexContent><xs:restriction base="text"/></xs:complexContent>
+              </xs:complexType>
+              <xs:complexType name="own">
+                <xs:complexContent>
+                  <xs:extension base="text"><xs:openContent mode="none"/></xs:extension>
+                </xs:complexContent>
+              </xs:complexType>
+              <xs:complexType name="with_elements">
+                <xs:complexContent>
+                  <xs:restriction base="text">
+                    <xs:sequence><xs:element name="a"/></xs:sequence>
+                  </xs:restriction>
+                </xs:complexContent>
+              </xs:complexType>
+            </xs:schema>"""
+        )
+        default = schema.default_open_content
+        text, extended, restricted, own, with_elements = schema.complex_types
 
-        default_open_content = DefaultOpenContent()
-        self.parser.default_open_content = default_open_content
-        self.parser.end_extension(extension)
+        self.assertIsNone(schema.simple_types[0].restriction.open_content)
+        self.assertIsNone(text.simple_content.extension.open_content)
+        self.assertTrue(
+            extended.complex_content.extension.open_content.any.needs_content
+        )
+        self.assertFalse(default.any.needs_content)
+        self.assertIsNone(restricted.complex_content.restriction.open_content)
+        self.assertEqual(Mode.NONE, own.complex_content.extension.open_content.mode)
+        self.assertIs(default, with_elements.complex_content.restriction.open_content)
 
-        self.assertIs(default_open_content, extension.open_content)
+        default.applies_to_empty = True
+        self.parser.end_complex_content(ComplexContent())
+        self.parser.end_complex_content(restricted.complex_content)
+        self.assertIs(default, restricted.complex_content.restriction.open_content)
 
-        open_content = OpenContent()
-        extension.open_content = open_content
-        self.parser.end_extension(extension)
-        self.assertIs(open_content, extension.open_content)
+    def test_apply_defaults_to_redefines_once(self) -> None:
+        schema = self.parser.from_string(
+            """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                defaultAttributes="common">
+              <xs:redefine><xs:complexType name="a"/></xs:redefine>
+              <xs:complexType name="b"/>
+            </xs:schema>"""
+        )
 
-        obj = ComplexType()
-        self.parser.end_extension(obj)
-        self.assertIsNone(obj.open_content)
+        for container in (schema.redefines[0], schema):
+            groups = container.complex_types[0].attribute_groups
+            self.assertEqual(["common"], [group.ref for group in groups])
 
     def test_end_open_content(self) -> None:
         open_content = OpenContent()
@@ -377,28 +403,6 @@ class SchemaParserTests(TestCase):
         obj = All(any=Any())
         self.parser.end_open_content(obj)
         self.assertEqual(0, obj.any.index)
-
-    def test_end_restriction(self) -> None:
-        restriction = Restriction()
-        not_restriction = Element()
-
-        self.parser.end_restriction(not_restriction)
-        self.parser.end_restriction(restriction)
-
-        default_open_content = DefaultOpenContent()
-        self.parser.default_open_content = default_open_content
-        self.parser.end_restriction(restriction)
-
-        self.assertIs(default_open_content, restriction.open_content)
-
-        open_content = OpenContent()
-        restriction.open_content = open_content
-        self.parser.end_restriction(restriction)
-        self.assertIs(open_content, restriction.open_content)
-
-        obj = ComplexType()
-        self.parser.end_open_content(obj)
-        self.assertIsNone(obj.open_content)
 
     @mock.patch.object(SchemaParser, "resolve_schemas_locations")
     @mock.patch.object(SchemaParser, "add_default_imports")

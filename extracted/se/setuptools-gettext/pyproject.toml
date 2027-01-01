@@ -1,0 +1,94 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "setuptools-gettext"
+maintainers = [{name = "Breezy Developers", email = "breezy-core@googlegroups.com"}]
+description = "Setuptools gettext extension plugin"
+keywords = ["setuptools", "gettext"]
+classifiers = [
+    "Topic :: Software Development :: Version Control",
+    "License :: OSI Approved :: GNU General Public License v2 or later (GPLv2+)",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.10",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "setuptools>=69.0",
+    'tomli>=1.2.1; python_version<"3.11"',
+]
+dynamic = ["version"]
+
+[project.readme]
+file = "README.md"
+content-type = "text/markdown"
+
+[project.urls]
+Homepage = "https://github.com/breezy-team/setuptools-gettext"
+repository = "https://github.com/breezy-team/setuptools-gettext.git"
+
+[project.entry-points."distutils.commands"]
+build_mo = "setuptools_gettext:build_mo"
+clean_mo = "setuptools_gettext:clean_mo"
+install_mo = "setuptools_gettext:install_mo"
+update_pot = "setuptools_gettext:update_pot"
+
+[project.entry-points."setuptools.finalize_distribution_options"]
+setuptools_gettext = "setuptools_gettext:pyprojecttoml_config"
+
+[project.entry-points."setuptools.file_finders"]
+setuptools_gettext = "setuptools_gettext:find_source_files"
+
+[project.optional-dependencies]
+dev = [
+    "ruff==0.17.2",
+    "mypy==2.4.0"
+]
+translate-toolkit = [
+    "translate-toolkit>=3.14.0"
+]
+
+[tool.setuptools]
+packages = ["setuptools_gettext"]
+zip-safe = true
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "setuptools_gettext.__version__"}
+
+[tool.mypy]
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py310"
+line-length = 79
+
+[tool.ruff.lint]
+select = [
+    "ANN",
+    "D",
+    "E",
+    "F",
+    "I",
+    "UP",
+]
+ignore = [
+    "ANN001",
+    "ANN201",
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"

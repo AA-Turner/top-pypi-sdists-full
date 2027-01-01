@@ -1,0 +1,1 @@
+import{t as e}from"./queryOptions-Dfvzj6n2.js";import{C as t,J as n}from"./factoryApi-CJP222Jt.js";function r({queryKey:e,signal:t}){return n(e[1],{signal:t,includeSessions:!0})}function i(n){return e({queryKey:t.identities(n),queryFn:r})}export{i as t};

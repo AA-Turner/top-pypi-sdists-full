@@ -22,6 +22,12 @@ SPEC = {
     "symbol_rate": 2700.0,
     "sample_rate": 2 * 3.069e6,
     "doppler_uncertainty": 500.0,
+    # no RF carrier, no frame, and receivers the pool lets go
+    "carrier_freq_hz": 0.0,
+    "fade_hold_s": 2.0,
+    "reacquire": False,
+    "doppler_rate": 0.0,
+    "frame": None,
 }
 
 
@@ -32,7 +38,7 @@ def _pool(**kw):
 def test_defaults():
     p = AsyncDsssPool(CODE, **SPEC)
     assert p.n_receivers == 3
-    assert 1 <= p.threads <= 3
+    assert 1 <= p.threads <= p.n_receivers + 1
     assert p.samples == 0
     assert p.released_lost == 0 and p.released_duplicate == 0
     assert p.released_ghost == 0
@@ -40,16 +46,16 @@ def test_defaults():
 
 
 @pytest.mark.parametrize(
-    "kw",
+    ("kw", "cause"),
     [
-        {"n_receivers": 0},
-        {"n_receivers": 17},
-        {"threads": -1},
-        {"fade_hold_s": -1.0},
+        ({"n_receivers": 0}, "n_receivers is 0 and must be 1 to 16"),
+        ({"n_receivers": 17}, "n_receivers is 17 and must be 1 to 16"),
+        ({"threads": -1}, "threads is -1 and must be >= 0"),
+        ({"fade_hold_s": -1.0}, "fade_hold_s is -1 s and must be from 0"),
     ],
 )
-def test_refuses(kw):
-    with pytest.raises(ValueError, match="AsyncDsssPool"):
+def test_refuses(kw, cause):
+    with pytest.raises(ValueError, match=cause):
         _pool(**kw)
 
 

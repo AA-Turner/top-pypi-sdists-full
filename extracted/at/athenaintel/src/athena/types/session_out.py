@@ -5,6 +5,8 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .session_picked_environment_out import SessionPickedEnvironmentOut
+from .session_viewing_project_out import SessionViewingProjectOut
 
 
 class SessionOut(UniversalBaseModel):
@@ -47,6 +49,11 @@ class SessionOut(UniversalBaseModel):
     What produced `attention`: 'interrupt' (an approval or a question the run is paused on), 'run', 'pull_request', 'follow_up', 'termination', 'wake' or 'handoff' (the agent's closing next step), or null when nothing did
     """
 
+    autonomy: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    How much the session's agent does before it asks: 'low', 'medium' or 'high' (also the level of a session nobody set one for). Answered when one session is retrieved by its ID; null in every other answer, and when it can't be told
+    """
+
     collab_agent_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     Asset ID of the collab agent the session was created with, when one was bound; null for stock-agent sessions
@@ -60,6 +67,11 @@ class SessionOut(UniversalBaseModel):
     created_by_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     Unique identifier of the user who created this session
+    """
+
+    environment: typing.Optional[SessionPickedEnvironmentOut] = pydantic.Field(default=None)
+    """
+    The environment picked for the session's computer, by whoever started it or by the session that did. Answered when one session is retrieved by its ID, where null means that nobody picked one and it works in its agent's own; null in every other answer
     """
 
     failure_reason_v2: typing.Optional[str] = pydantic.Field(default=None)
@@ -125,6 +137,11 @@ class SessionOut(UniversalBaseModel):
     session_type: typing.Optional[str] = pydantic.Field(default=None)
     """
     Kind of session: 'session' (chat), 'video_session', or 'desktop_session'
+    """
+
+    shared_with_projects: typing.Optional[typing.List[SessionViewingProjectOut]] = pydantic.Field(default=None)
+    """
+    The projects whose members can view the session, because it was started in a project that shares its new sessions with them. Answered when one session is retrieved by its ID, where an empty list means none; null in every other answer, and when it can't be told
     """
 
     source_channel: typing.Optional[str] = pydantic.Field(default=None)

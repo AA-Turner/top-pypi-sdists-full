@@ -11,8 +11,10 @@ from __future__ import annotations
 import hashlib
 import inspect
 import tempfile
+import warnings
 from dataclasses import is_dataclass, replace
 from functools import partial
+from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args, get_type_hints
 
@@ -26,13 +28,20 @@ from trackers.eval.evaluate import (
     _get_ground_truth_path,
     _is_seqmap_file,
     _read_seqmap_text,
+    _reject_escaping_sequence_names,
     _validate_metrics,
     _warn_if_mot20_sequences_use_mot17_config,
 )
-from trackers.eval.mot_classes import MOTClassConfig, resolve_mot_class_config
+from trackers.eval.mot_classes import MOTClassConfig, MOTClassPreset, resolve_mot_class_config
 from trackers.eval.results import BenchmarkResult
 from trackers.io.frames import load_mot_frame_image
-from trackers.io.mot import _check_ground_truth_classes, _mot_frame_to_detections, _MOTOutput, load_mot_file
+from trackers.io.mot import (
+    _check_ground_truth_classes,
+    _last_frame,
+    _mot_frame_to_detections,
+    _MOTOutput,
+    load_mot_file,
+)
 from trackers.reid.encoder import _load_reid_encoder
 
 if TYPE_CHECKING:
@@ -108,6 +117,10 @@ class Tuner:
     ``cache_embeddings=True``, each detection is then embedded once for the
     whole study rather than once per trial.
 
+    Every sequence is tuned at the tracker's default ``frame_rate`` of 30 FPS.
+    The frame rate in ``seqinfo.ini`` is not read. For footage at another rate,
+    pass it as ``fixed_params={"frame_rate": 25.0}``; one study uses one rate.
+
     Args:
         tracker_id: Registered tracker identifier (e.g. ``"bytetrack"``).
         gt_dir: Directory of ground-truth MOT files, as ``{seq}.txt`` or ``{seq}/gt/gt.txt``.
@@ -130,7 +143,8 @@ class Tuner:
         enqueue_defaults: When ``True`` (default), the first trial evaluates a
             baseline parameter set before Optuna samples further combinations.
             For each ``search_space`` key, the baseline uses the tracker's
-            ``__init__`` default. Counts toward ``n_trials``.
+            ``__init__`` default. A default outside the requested range is
+            sampled instead, with a warning. Counts toward ``n_trials``.
         fixed_params: Tracker ``__init__`` kwargs held constant for every trial
             (including the baseline). Overrides ``search_space`` for the same
             key. Use for options you do not want tuned, e.g.
@@ -142,13 +156,18 @@ class Tuner:
             ``tracker.update(..., frame=)``. Required when ``fixed_params``
             sets ``enable_cmc=True`` or passes a ``reid_model``.
         seed: Random seed for Optuna's TPE sampler. When set, repeated runs with
-            the same data and ``n_trials`` sample the same hyperparameters
-            (excluding the deterministic baseline trial when
-            ``enqueue_defaults=True``). Defaults to ``None`` (non-deterministic).
+            the same data and ``n_trials`` sample the same hyperparameters. The
+            defaults in the baseline trial do not depend on the seed, but a
+            parameter that this trial samples does (see ``enqueue_defaults``).
+            Defaults to ``None`` (non-deterministic).
         threshold: IoU threshold forwarded to ``evaluate_mot_sequences``.
             Defaults to ``0.5``.
         seqmap: Optional path to a sequence map file. The listed sequences and
             their ground-truth paths are resolved at initialization and used for every trial.
+            An entry can include a folder, such as ``train/seq1``, but cannot be an absolute
+            path, name a drive or lead out of the folder with ``..``; a ``..`` that stays inside is
+            deprecated. Without a map, the sequences are the
+            ``*.txt`` files directly in ``detections_dir``; hidden files and subfolders are skipped.
         search_space: Entries that replace or add to the tracker's
             ``search_space`` for this run, validated the same way. Use it to fit
             a range to your data, e.g.
@@ -165,6 +184,9 @@ class Tuner:
             These names are not sampled by Optuna, even if they appear in
             ``search_space``, and are included in the result. An explicit value in
             ``fixed_params`` takes priority.
+        class_config: MOT class preset (``"mot17"``, ``"mot20"``) or custom
+            ``MOTClassConfig`` that every trial is scored with. Defaults to
+            ``"mot17"``.
 
     Examples:
         Tune ByteTrack hyperparameters on a local dataset::
@@ -217,6 +239,7 @@ class Tuner:
         search_space: dict[str, dict] | None = None,
         cache_embeddings: bool = False,
         fixed_defaults: list[str] | None = None,
+        class_config: MOTClassPreset | MOTClassConfig = "mot17",
     ) -> None:
         try:
             import optuna as _optuna
@@ -241,6 +264,7 @@ class Tuner:
 
         self._tracker_id = tracker_id
         self._tracker_info = tracker_info
+        self._class_config = resolve_mot_class_config(class_config)
         self._fixed_params = {
             **_constructor_defaults(tracker_info.tracker_class, fixed_defaults or []),
             **(fixed_params or {}),
@@ -260,7 +284,8 @@ class Tuner:
                 )
             merged_search_space.update(search_space)
         self._search_space: dict[str, dict] = {
-            name: spec
+            # Fractional `randint` bounds are deprecated; until they raise, cut them as Optuna does.
+            name: {**spec, "range": [int(bound) for bound in spec["range"]]} if spec["type"] == "randint" else spec
             for name, spec in merged_search_space.items()
             if spec.get("requires") is None or self._fixed_params.get(spec["requires"]) is not None
         }
@@ -409,7 +434,7 @@ class Tuner:
             with ``fixed_params`` so the result can be passed directly to the
             tracker constructor.
         """
-        class_config = resolve_mot_class_config("mot17")
+        class_config = self._class_config
         _warn_if_mot20_sequences_use_mot17_config(self._sequences, class_config)
         for _, gt_path in self._ground_truth:
             _check_ground_truth_classes(load_mot_file(gt_path), class_config, gt_path)
@@ -418,13 +443,21 @@ class Tuner:
         if self._default_trial_params is not None:
             # Only enqueue tunable keys; fixed_params are applied in _build_tracker and
             # are not passed to trial.suggest_* (avoids Optuna "not used" warnings).
-            self.study.enqueue_trial(
-                {
-                    name: value
-                    for name, value in self._default_trial_params.items()
-                    if name in self._tunable_search_space
-                }
-            )
+            baseline = {
+                name: value for name, value in self._default_trial_params.items() if name in self._tunable_search_space
+            }
+            for name, spec in self._tunable_search_space.items():
+                if not _is_in_search_range(baseline[name], spec):
+                    warnings.warn(
+                        f"The default {baseline[name]} of {name!r} is outside its search space "
+                        f"{spec['options'] if spec['type'] == 'choice' else spec['range']}, so the first trial "
+                        "samples that parameter instead.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    # Optuna uses an enqueued value even outside the range, and samples a missing one.
+                    del baseline[name]
+            self.study.enqueue_trial(baseline)
         self.study.optimize(partial(self._objective, class_config=class_config), n_trials=self._n_trials)
         return _assemble_constructor_params(
             self._tracker_info.tracker_class, {**dict(self.study.best_params), **self._fixed_params}
@@ -516,6 +549,17 @@ def _default_trial_params(
     return params
 
 
+def _is_in_search_range(value: Any, spec: dict[str, Any]) -> bool:
+    """Check whether a trial could sample ``value`` from a validated ``search_space`` entry."""
+    if spec["type"] == "choice":
+        return value in spec["options"]
+    # The bounds can be text, which Optuna converts in the same way.
+    low, high = (float(bound) for bound in spec["range"])
+    if not isinstance(value, Real) or not low <= float(value) <= high:
+        return False
+    return spec["type"] != "randint" or float(value).is_integer()
+
+
 def _nested_config_type(tracker_class: type[BaseTracker], group: str) -> type:
     """Resolve a constructor's dataclass option type."""
     annotation = get_type_hints(tracker_class.__init__)[group]
@@ -568,11 +612,16 @@ def _discover_sequences(
 
     Returns:
         Sorted list of sequence names.
+
+    Raises:
+        ValueError: If a ``seqmap`` entry is absolute, has a drive or leads out of the folder with ``..``.
     """
     detections_dir = Path(detections_dir)
     if seqmap is not None:
         lines = (line.strip() for line in _read_seqmap_text(Path(seqmap)).splitlines())
-        return [line for line in lines if line and not line.startswith("#") and line.lower() != "name"]
+        names = [line for line in lines if line and not line.startswith("#") and line.lower() != "name"]
+        _reject_escaping_sequence_names(names, seqmap)
+        return names
     return sorted(p.stem for p in detections_dir.glob("*.txt") if not p.name.startswith("."))
 
 
@@ -596,9 +645,12 @@ def _run_tracker_on_detections(
         pred_path: Destination path for the MOT-format prediction file.
         images_dir: Optional MOT image root for ``{seq}/img1/`` frames.
         seq_name: Sequence name used with ``images_dir``.
+
+    Raises:
+        ValueError: If the detection file is invalid, or its last frame number is above 50 million.
     """
     det_data = load_mot_file(det_path)
-    max_frame = max(det_data.keys())
+    max_frame = _last_frame(det_data, det_path)
 
     with _MOTOutput(pred_path) as mot_out:
         for frame_idx in range(1, max_frame + 1):

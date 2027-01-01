@@ -14,6 +14,7 @@ __all__ = [
     "AuthConfigBasicAuthConfigResponse",
     "AuthConfigRefreshTokenAuthConfigResponse",
     "CRMConfig",
+    "CRMConfigContactTable",
     "CRMConfigInboundSyncMapping",
     "CRMConfigOutboundSyncMapping",
 ]
@@ -52,6 +53,18 @@ AuthConfig: TypeAlias = Union[
 ]
 
 
+class CRMConfigContactTable(BaseModel):
+    """Table used for contact sync, for CRMs without a built-in contacts object.
+
+    The type must match the app's provider. Configure after OAuth. Once phone mappings are saved, use a new connection to change the table or primary phone column.
+    """
+
+    board_id: str
+    """Monday.com board that holds the contacts."""
+
+    type: Literal["monday"]
+
+
 class CRMConfigInboundSyncMapping(BaseModel):
     external_field_name: str
     """Field on the CRM's contact object to map to.
@@ -83,11 +96,12 @@ class CRMConfigOutboundSyncMapping(BaseModel):
 
 
 class CRMConfig(BaseModel):
-    contact_board_id: Optional[str] = None
-    """Monday.com board used for contact sync.
+    contact_table: Optional[CRMConfigContactTable] = None
+    """Table used for contact sync, for CRMs without a built-in contacts object.
 
-    Configure after OAuth. Once phone mappings are saved, use a new connection to
-    change the board or primary phone column. Not accepted by other providers.
+    The type must match the app's provider. Configure after OAuth. Once phone
+    mappings are saved, use a new connection to change the table or primary phone
+    column.
     """
 
     inbound_sync_mappings: Optional[List[CRMConfigInboundSyncMapping]] = None
@@ -152,9 +166,10 @@ class AppResponse(BaseModel):
     name: Optional[str] = None
 
     tenant_id: Optional[str] = None
-    """
-    Sub-account id, for providers that scope requests by a sub-account id on a
-    shared host. Omitted by every other provider.
+    """Connected tenant, workspace, or sub-account ID, when available.
+
+    For providers that discover this identifier during OAuth, the server sets it
+    after authorization.
     """
 
     tenant_type: Optional[Literal["business", "personal"]] = None

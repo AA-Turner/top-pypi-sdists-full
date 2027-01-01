@@ -1,0 +1,3 @@
+var e=/\s/u;function t(e,t,n){let r=t;for(;r>0&&n(e[r-1]);)--r;return r}var n=t=>e.test(t);function r(e,r){return t(e,t(e,r,n),e=>!n(e))}function i(e,t){let n=e.lastIndexOf(`
+`,t-1)+1;return t>n?n:Math.max(t-1,0)}function a(e,t){let n=e.indexOf(`
+`,t),r=n<0?e.length:n;return t<r?r:Math.min(t+1,e.length)}var o=30,s={entries:[],extending:!1};function c(e,t,n){let[r,...i]=e.entries;return e.extending&&r!==void 0?{entries:[n?t+r:r+t,...i],extending:!0}:{entries:[t,...e.entries].slice(0,o),extending:!0}}function l(e){return e.extending?{entries:e.entries,extending:!1}:e}function u(e){return e.entries[0]??null}export{c as a,i,l as n,r as o,a as r,u as s,s as t};

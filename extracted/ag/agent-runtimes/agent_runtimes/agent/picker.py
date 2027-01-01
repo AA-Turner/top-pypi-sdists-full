@@ -11,8 +11,8 @@ last row), typing filters, Enter resumes the session where it lives, and one
 key each does the rest to the highlighted row — fork, export, delete, start
 over — each said in a one-line legend.
 
-`agents` draws the same screen (:func:`agent_runtimes.commands.
-sessions.run_picker` runs both): its launch rows first — *Start a new
+`agent --resume` alone draws this screen (:func:`agent_runtimes.commands.
+sessions.run_picker`) with launch rows first — *Start a new
 session on Datalayer* with the default agentspec, highlighted, then *on this
 machine* — and under them the sessions exactly as `agent sessions` lists
 them.
@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from agent_runtimes.agent.paused import (
     MANAGED_BY_PLACE,
+    NO_NAME,
     ON_DATALAYER,
     ON_THIS_MACHINE,
     PLACE_TITLES,
@@ -131,11 +132,6 @@ def why_not(action: str, row: Paused, *, signed_in: bool = True) -> str:
             )
         if row.state == "open" and here:
             return f"Session {row.session_address} is open in a prompt on this machine: pause it there first (/pause)."
-        if not here and row.state != "open":
-            return (
-                f"Session {row.session_address} is paused on Datalayer, with no runtime running it: "
-                f"delete it on its page at {WEB_SESSIONS}, or resume it first."
-            )
         return ""
     if action == "start_over":
         if row.deployment_uid:
@@ -150,7 +146,7 @@ def why_not(action: str, row: Paused, *, signed_in: bool = True) -> str:
 
 def row_line(row: Paused, now: Optional[datetime] = None) -> str:
     """One session as the picker and the text listing draw it."""
-    name = row.name[:48] or "(unnamed)"
+    name = row.name[:48] or NO_NAME
     when = _ago(row.started_at, now)
     return "  ".join(
         part
@@ -171,7 +167,7 @@ def row_line(row: Paused, now: Optional[datetime] = None) -> str:
 
 @dataclass(frozen=True)
 class Launch:
-    """A row above the sessions that starts a new one, as `agents` draws it."""
+    """A row above the sessions that starts a new one."""
 
     id: str
     label: str
@@ -185,7 +181,7 @@ ON_A_LAUNCH_ROW = "This row starts a new session: Enter starts it. The other key
 class Picker:
     """What is listed, filtered and highlighted.
 
-    ``launch`` rows, of `agents`, come first, above the sessions;
+    ``launch`` rows come first, above the sessions;
     the sessions are numbered from 1 under them, as `agent sessions` numbers
     them. ``index`` counts the launch rows, then the sessions.
     """
@@ -305,7 +301,7 @@ class Picker:
         number = self.number
         if number is None:
             # Filtering highlights the first session that matches; nothing
-            # typed, the first row (a launch row of `agents`).
+            # typed, the first row (a launch row).
             self.index = len(self.launch) if self.typed and self.visible() else 0
         elif 1 <= number <= len(self.visible()):
             self.index = len(self.launch) + number - 1

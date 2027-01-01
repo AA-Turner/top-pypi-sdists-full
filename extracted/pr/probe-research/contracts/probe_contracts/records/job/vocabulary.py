@@ -1,6 +1,8 @@
-"""Where a queued job is."""
+"""Where a queued job is and how a machine job ended."""
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 
 from ...compat import StrEnum
 
@@ -23,3 +25,58 @@ class JobPhase(StrEnum):
     #: A word this variant does not know, or an end that may come back (a preempted Slurm job is requeued under
     #: the same id): recorded, never acted on; the reaper judges a run that never attached.
     UNKNOWN = "unknown"
+
+
+class JobEndKind(StrEnum):
+    FINISHED = "finished"
+    FAILED = "failed"
+    OUT_OF_RAM = "out_of_ram"
+    #: A signal, for no reason anyone gave.
+    KILLED = "killed"
+    EVICTED = "evicted"
+    TIME_LIMIT = "time_limit"
+    PREEMPTED = "preempted"
+    #: This attempt is over; the job starts again as another.
+    REQUEUED = "requeued"
+    CANCELED = "canceled"
+    MACHINE_FAILED = "machine_failed"
+    MACHINE_RESTARTED = "machine_restarted"
+    #: The scheduler's own word, shown as typed.
+    OTHER = "other"
+    UNKNOWN = "unknown"
+
+
+JOB_END_WORDS: Mapping[JobEndKind, str] = {
+    JobEndKind.FINISHED: "Completed",
+    JobEndKind.FAILED: "Failed",
+    JobEndKind.OUT_OF_RAM: "Out of memory",
+    JobEndKind.KILLED: "Killed",
+    JobEndKind.EVICTED: "Evicted",
+    JobEndKind.TIME_LIMIT: "Time limit",
+    JobEndKind.PREEMPTED: "Preempted",
+    JobEndKind.REQUEUED: "Requeued",
+    JobEndKind.CANCELED: "Canceled",
+    JobEndKind.MACHINE_FAILED: "Machine failed",
+    JobEndKind.MACHINE_RESTARTED: "Restarted",
+    JobEndKind.OTHER: "Stopped",
+    JobEndKind.UNKNOWN: "Unknown",
+}
+
+
+class JobScope(StrEnum):
+    """What one job is on this machine."""
+
+    CONTAINER = "container"
+    POD = "pod"
+    SLURM = "slurm"
+    PROCESS_TREE = "process_tree"
+
+
+class JobEndSource(StrEnum):
+    """Who saw the job end (D28)."""
+
+    KUBERNETES = "kubernetes"
+    SLURM = "slurm"
+    KERNEL = "kernel"
+    #: Pod mode: probe-node is the job's parent.
+    WRAPPER = "wrapper"

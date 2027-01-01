@@ -2,16 +2,22 @@
 Tests `tap.tapify`. Currently requires Pydantic v2.
 """
 
+import builtins
 import contextlib
-from dataclasses import dataclass
+import importlib.util
 import io
 import sys
-from typing import List, Optional, Tuple, Any
+import tempfile
 import unittest
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, List, Literal, LiteralString, Optional, Tuple
 from unittest import TestCase
 
-from tap import tapify, Positional
+from tap import Positional, tapify, to_tap_class
 
+if sys.version_info >= (3, 15):
+    UNSET = builtins.sentinel("UNSET")
 
 try:
     import pydantic
@@ -78,6 +84,32 @@ class TapifyTests(TestCase):
 
         for class_or_function in [pie, Pie, PieDataclass] + pydantic_data_models:
             self.assertEqual(tapify(class_or_function, command_line_args=[]), 3.14)
+
+    def test_tapify_dataclass_init_false(self):
+        @dataclass
+        class Rectangle:
+            width: int
+            height: int
+            area: int = field(init=False)
+
+            def __post_init__(self):
+                self.area = self.width * self.height
+
+        rectangle = tapify(Rectangle, command_line_args=["--width", "3", "--height", "4"])
+        self.assertEqual(rectangle.area, 12)
+        self.assertNotIn("--area", to_tap_class(Rectangle)().format_help())
+
+    def test_tapify_dataclass_init_false_with_default(self):
+        @dataclass
+        class Job:
+            name: str
+            finished: bool = field(init=False, default=False)
+
+        job = tapify(Job, command_line_args=["--name", "example"])
+        self.assertFalse(job.finished)
+        self.assertEqual(job, Job("example"))
+        with self.assertRaises(SystemExit):
+            tapify(Job, command_line_args=["--name", "example", "--finished"])
 
     def test_tapify_simple_types(self):
         def concat(a: int, simple: str, test: float, of: float, types: bool) -> str:
@@ -236,10 +268,10 @@ class TapifyTests(TestCase):
 
     def test_tapify_complex_types(self):
         def concat(complexity: list[str], requires: tuple[int, int], intelligence: Person) -> str:
-            return f'{" ".join(complexity)} {requires[0]} {requires[1]} {intelligence}'
+            return f"{' '.join(complexity)} {requires[0]} {requires[1]} {intelligence}"
 
         def concat_with_positionals(complexity: list[str], /, requires: tuple[int, int], intelligence: Person) -> str:
-            return f'{" ".join(complexity)} {requires[0]} {requires[1]} {intelligence}'
+            return f"{' '.join(complexity)} {requires[0]} {requires[1]} {intelligence}"
 
         class Concat:
             def __init__(self, complexity: list[str], requires: tuple[int, int], intelligence: Person):
@@ -321,10 +353,10 @@ class TapifyTests(TestCase):
 
     def test_tapify_complex_types_parameterized_standard(self):
         def concat(complexity: list[int], requires: tuple[int, int], intelligence: Person) -> str:
-            return f'{" ".join(map(str, complexity))} {requires[0]} {requires[1]} {intelligence}'
+            return f"{' '.join(map(str, complexity))} {requires[0]} {requires[1]} {intelligence}"
 
         def concat_with_positionals(complexity: list[int], requires: tuple[int, int], /, intelligence: Person) -> str:
-            return f'{" ".join(map(str, complexity))} {requires[0]} {requires[1]} {intelligence}'
+            return f"{' '.join(map(str, complexity))} {requires[0]} {requires[1]} {intelligence}"
 
         class Concat:
             def __init__(self, complexity: list[int], requires: tuple[int, int], intelligence: Person):
@@ -412,7 +444,7 @@ class TapifyTests(TestCase):
             maybe: Optional[str] = None,
             possibly: Optional[str] = None,
         ) -> str:
-            return f'{" ".join(complexity)} {requires[0]} {requires[1]} {intelligence} {maybe} {possibly}'
+            return f"{' '.join(complexity)} {requires[0]} {requires[1]} {intelligence} {maybe} {possibly}"
 
         def concat_with_positionals(
             complexity: List[str],
@@ -422,7 +454,7 @@ class TapifyTests(TestCase):
             possibly: Optional[str] = None,
             /,
         ) -> str:
-            return f'{" ".join(complexity)} {requires[0]} {requires[1]} {intelligence} {maybe} {possibly}'
+            return f"{' '.join(complexity)} {requires[0]} {requires[1]} {intelligence} {maybe} {possibly}"
 
         class Concat:
             def __init__(
@@ -1335,6 +1367,7 @@ class TapifyTests(TestCase):
     def test_tapify_with_positional_annotation(self):
         def greet(name: Positional[str]):
             return f"Hello, {name}!"
+
         output = tapify(greet, command_line_args=["Alice"])
         self.assertEqual(output, "Hello, Alice!")
         with self.assertRaises(SystemExit):
@@ -1345,6 +1378,7 @@ class TapifyTests(TestCase):
         # a default value does not make the positional optional on the CLI (follows argparse)
         def greet_with_default(name: Positional[str] = "Anonymous"):
             return f"Hello, {name}!"
+
         output = tapify(greet_with_default, command_line_args=["Bob"])
         self.assertEqual(output, "Hello, Bob!")
         with self.assertRaises(SystemExit):
@@ -1376,6 +1410,7 @@ class TapifyTests(TestCase):
 
     def test_tapify_positional_mixed_with_optional(self):
         """Multiple positional and non-positional arguments together."""
+
         def greet(name: Positional[str], age: int):
             return f"Hello, {name} ({age})!"
 
@@ -1388,6 +1423,7 @@ class TapifyTests(TestCase):
 
     def test_tapify_positional_supplied_via_func_kwargs(self):
         """A func_kwarg does not make a positional optional on the CLI (follows argparse)."""
+
         def greet(name: Positional[str], age: int):
             return f"Hello, {name} ({age})!"
 
@@ -1398,6 +1434,57 @@ class TapifyTests(TestCase):
         # providing the positional from the CLI works; it overrides the func_kwarg default
         output = tapify(greet, command_line_args=["Bob", "--age", "32"], name="Alice")
         self.assertEqual(output, "Hello, Bob (32)!")
+
+    @unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+")
+    def test_tapify_explicit_lazy_imports(self) -> None:
+        mod_name = "_tap_lazy_import_tapify_test_mod"
+        source = """lazy import pathlib
+lazy from decimal import Decimal
+
+def lazy_func(p: pathlib.Path, d: Decimal = Decimal("2.5")) -> tuple:
+    return (p, d)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_path = Path(tmp) / f"{mod_name}.py"
+            mod_path.write_text(source, encoding="utf-8")
+            spec = importlib.util.spec_from_file_location(mod_name, mod_path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            self.addCleanup(lambda: sys.modules.pop(mod_name, None))
+            spec.loader.exec_module(mod)
+
+            res = tapify(mod.lazy_func, command_line_args=["--p", "/tmp/bar"])
+            self.assertEqual(res[0], Path("/tmp/bar"))
+            self.assertEqual(str(res[1]), "2.5")
+
+            cls = to_tap_class(mod.lazy_func)
+            self.assertEqual(cls().parse_args(["--p", "/tmp/baz"]).p, Path("/tmp/baz"))
+
+    @unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+ PEP 661 sentinel")
+    def test_tapify_sentinel_unions(self):
+        def fn(x: int | UNSET = UNSET) -> int | UNSET:
+            return x
+
+        @dataclass
+        class Config:
+            x: int | UNSET = UNSET
+
+        self.assertIs(tapify(fn, command_line_args=[]), UNSET)
+        self.assertEqual(tapify(fn, command_line_args=["--x", "9"]), 9)
+
+        self.assertIs(tapify(Config, command_line_args=[]).x, UNSET)
+        self.assertEqual(tapify(Config, command_line_args=["--x", "9"]).x, 9)
+
+        self.assertIs(to_tap_class(Config)().parse_args([]).x, UNSET)
+        self.assertEqual(to_tap_class(Config)().parse_args(["--x", "9"]).x, 9)
+
+    def test_tapify_literal_string(self):
+        def greet(name: LiteralString, prefix: LiteralString = "hi") -> str:
+            return f"{prefix} {name}"
+
+        self.assertEqual(tapify(greet, command_line_args=["--name", "world"]), "hi world")
+        self.assertEqual(tapify(greet, command_line_args=["--name", "world", "--prefix", "hello"]), "hello world")
 
 
 class TestTapifyExplicitBool(unittest.TestCase):
@@ -1482,7 +1569,7 @@ class TestTapifyKwargs(unittest.TestCase):
             :param a: The first number.
             :param b: The second number.
             """
-            return f'{a}_{b}_{"-".join(f"{k}={v}" for k, v in kwargs.items())}'
+            return f"{a}_{b}_{'-'.join(f'{k}={v}' for k, v in kwargs.items())}"
 
         def concat_with_positionals(a: int, b: int = 2, /, **kwargs) -> str:
             """Concatenate three numbers.
@@ -1490,7 +1577,7 @@ class TestTapifyKwargs(unittest.TestCase):
             :param a: The first number.
             :param b: The second number.
             """
-            return f'{a}_{b}_{"-".join(f"{k}={v}" for k, v in kwargs.items())}'
+            return f"{a}_{b}_{'-'.join(f'{k}={v}' for k, v in kwargs.items())}"
 
         if _IS_PYDANTIC_V1 is not None:
 
@@ -1620,6 +1707,183 @@ class TestTapifyUnderscoresToDashes(unittest.TestCase):
             # Using underscore when dashes are expected causes a parse error.
             with self.assertRaises(SystemExit):
                 tapify(target, command_line_args=["--my_arg", "value"], underscores_to_dashes=True)
+
+
+class TestTapifyPercentHelp(unittest.TestCase):
+    def test_percent_in_tapify_and_to_tap_class_help(self) -> None:
+        def run_report(fmt: str = "%Y-%m-%d", zoom: Literal["50%", "100%"] = "100%") -> tuple[str, str]:
+            """Run report at 100% accuracy (%Y).
+
+            :param fmt: Date format like %Y-%m-%d (100% literal).
+            :param zoom: Zoom % level, e.g. %s or %(default)s.
+            """
+            return fmt, zoom
+
+        class ReportJob:
+            def __init__(self, fmt: str = "%Y-%m-%d", zoom: Literal["50%", "100%"] = "100%"):
+                """Run report at 100% accuracy (%Y).
+
+                :param fmt: Date format like %Y-%m-%d (100% literal).
+                :param zoom: Zoom % level, e.g. %s or %(default)s.
+                """
+                self.fmt = fmt
+                self.zoom = zoom
+
+        @dataclass
+        class ReportConfig:
+            """Run report at 100% accuracy (%Y)."""
+
+            fmt: str = field(default="%Y-%m-%d", metadata={"description": "Date format like %Y-%m-%d (100% literal)."})
+            zoom: Literal["50%", "100%"] = field(
+                default="100%", metadata={"description": "Zoom % level, e.g. %s or %(default)s."}
+            )
+
+        targets: list[Any] = [run_report, ReportJob, ReportConfig]
+        if _IS_PYDANTIC_V1 is False:
+
+            class PydanticReportConfig(pydantic.BaseModel):
+                """Run report at 100% accuracy (%Y)."""
+
+                fmt: str = pydantic.Field(default="%Y-%m-%d", description="Date format like %Y-%m-%d (100% literal).")
+                zoom: Literal["50%", "100%"] = pydantic.Field(
+                    default="100%", description="Zoom % level, e.g. %s or %(default)s."
+                )
+
+            targets.append(PydanticReportConfig)
+
+        for target in targets:
+            tap_help = " ".join(to_tap_class(target)().format_help().split())
+            self.assertIn(
+                "--fmt FMT (str, default=%Y-%m-%d) Date format like %Y-%m-%d (100% literal).",
+                tap_help,
+            )
+            self.assertIn(
+                "--zoom {50%,100%} (Literal['50%', '100%'], default=100%) Zoom % level, e.g. %s or %(default)s.",
+                tap_help,
+            )
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                with self.assertRaises(SystemExit) as cm:
+                    tapify(target, command_line_args=["-h"])
+            self.assertEqual(cm.exception.code, 0)
+            tapify_help = " ".join(buf.getvalue().split())
+            self.assertIn("Run report at 100% accuracy (%Y).", tapify_help)
+            self.assertIn(
+                "--fmt FMT (str, default=%Y-%m-%d) Date format like %Y-%m-%d (100% literal).",
+                tapify_help,
+            )
+            self.assertIn(
+                "--zoom {50%,100%} (Literal['50%', '100%'], default=100%) Zoom % level, e.g. %s or %(default)s.",
+                tapify_help,
+            )
+
+        self.assertEqual(tapify(run_report, command_line_args=[]), ("%Y-%m-%d", "100%"))
+        self.assertEqual(
+            tapify(run_report, command_line_args=["--fmt", "%d/%m/%Y", "--zoom", "50%"]),
+            ("%d/%m/%Y", "50%"),
+        )
+
+
+class TestTapifyDeferredAnnotations(unittest.TestCase):
+    def test_tapify_and_to_tap_class_resolve_string_forward_refs(self) -> None:
+        @dataclass
+        class StringRefConfig:
+            count: "_LaterInt"  # noqa: F821
+            items: "list[_LaterStr]"  # noqa: F821
+
+        class StringRefClass:
+            def __init__(
+                self,
+                count: "_LaterInt",  # noqa: F821
+                items: "list[_LaterStr]",  # noqa: F821
+            ) -> None:
+                self.count = count
+                self.items = items
+
+        def string_ref_fn(
+            count: "_LaterInt",  # noqa: F821
+            items: "list[_LaterStr]",  # noqa: F821
+        ) -> tuple[int, list[str]]:
+            return (count, items)
+
+        globals()["_LaterInt"] = int
+        self.addCleanup(globals().pop, "_LaterInt", None)
+        globals()["_LaterStr"] = str
+        self.addCleanup(globals().pop, "_LaterStr", None)
+
+        cfg = tapify(StringRefConfig, command_line_args=["--count", "42", "--items", "a", "b"])
+        self.assertEqual(cfg, StringRefConfig(count=42, items=["a", "b"]))
+        self.assertEqual(
+            to_tap_class(StringRefConfig)().parse_args(["--count", "7", "--items", "x"]).as_dict(),
+            {"count": 7, "items": ["x"]},
+        )
+
+        obj = tapify(StringRefClass, command_line_args=["--count", "9", "--items", "m", "n"])
+        self.assertEqual((obj.count, obj.items), (9, ["m", "n"]))
+        self.assertEqual(
+            to_tap_class(StringRefClass)().parse_args(["--count", "11", "--items", "p"]).as_dict(),
+            {"count": 11, "items": ["p"]},
+        )
+
+        self.assertEqual(
+            tapify(string_ref_fn, command_line_args=["--count", "3", "--items", "z"]),
+            (3, ["z"]),
+        )
+        self.assertEqual(
+            to_tap_class(string_ref_fn)().parse_args(["--count", "5", "--items", "w"]).as_dict(),
+            {"count": 5, "items": ["w"]},
+        )
+
+    @unittest.skipIf(sys.version_info < (3, 14), "Requires Python 3.14+ deferred annotations (PEP 649/749)")
+    def test_tapify_and_to_tap_class_resolve_deferred_annotations(self) -> None:
+        @dataclass
+        class DeferredConfig:
+            count: _LaterInt  # noqa: F821
+            items: list[_LaterStr]  # noqa: F821
+
+        class DeferredClass:
+            def __init__(
+                self,
+                count: _LaterInt,  # noqa: F821
+                items: list[_LaterStr],  # noqa: F821
+            ) -> None:
+                self.count = count
+                self.items = items
+
+        def deferred_fn(
+            count: _LaterInt,  # noqa: F821
+            items: list[_LaterStr],  # noqa: F821
+        ) -> tuple[int, list[str]]:
+            return (count, items)
+
+        globals()["_LaterInt"] = int
+        self.addCleanup(globals().pop, "_LaterInt", None)
+        globals()["_LaterStr"] = str
+        self.addCleanup(globals().pop, "_LaterStr", None)
+
+        cfg = tapify(DeferredConfig, command_line_args=["--count", "42", "--items", "a", "b"])
+        self.assertEqual(cfg, DeferredConfig(count=42, items=["a", "b"]))
+        self.assertEqual(
+            to_tap_class(DeferredConfig)().parse_args(["--count", "7", "--items", "x"]).as_dict(),
+            {"count": 7, "items": ["x"]},
+        )
+
+        obj = tapify(DeferredClass, command_line_args=["--count", "9", "--items", "m", "n"])
+        self.assertEqual((obj.count, obj.items), (9, ["m", "n"]))
+        self.assertEqual(
+            to_tap_class(DeferredClass)().parse_args(["--count", "11", "--items", "p"]).as_dict(),
+            {"count": 11, "items": ["p"]},
+        )
+
+        self.assertEqual(
+            tapify(deferred_fn, command_line_args=["--count", "3", "--items", "z"]),
+            (3, ["z"]),
+        )
+        self.assertEqual(
+            to_tap_class(deferred_fn)().parse_args(["--count", "5", "--items", "w"]).as_dict(),
+            {"count": 5, "items": ["w"]},
+        )
 
 
 if __name__ == "__main__":

@@ -9,7 +9,15 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import quote, unquote
 
-from probe.generated.api_paths import INGEST_V1_RUNS, RUN_STEPS_BATCH
+from probe.generated.api_paths import (
+    INGEST_V1_RUNS,
+    PROJECT_EXPERIMENT_RELATIONS,
+    PROJECT_PAPER_RELATIONS,
+    PROJECT_RELATIONS,
+    RELATIONS,
+    RUN_RELATIONS,
+    RUN_STEPS_BATCH,
+)
 
 from ...foundation.compat.compat import StrEnum
 from .. import errors
@@ -241,6 +249,16 @@ def is_foreign_run(own_run: str | None, target: object) -> bool:
     return target_id != own_id if own_id is not None else str(target).lower() != own_run.lower()
 
 
+# A repository, thread or cluster can have one of these names. Keep it only at a known route.
+_RELATION_ROUTES = frozenset({
+    RELATIONS,
+    PROJECT_RELATIONS.format(project_id="{id}"),
+    PROJECT_PAPER_RELATIONS.format(project_id="{id}"),
+    PROJECT_EXPERIMENT_RELATIONS.format(project_ref="{id}", experiment_ref="{id}"),
+    RUN_RELATIONS.format(run_ref="{run}"),
+})
+_RELATION_WORDS = frozenset(path.rsplit("/", 1)[1] for path in _RELATION_ROUTES)
+
 #: Every literal word of a route the SDK sends (its writes, uploads and reads). A route's shape
 #: keeps only these; anything else in a path (a project slug, a pane or dataset name) is a name.
 ROUTE_WORDS = frozenset("""
@@ -248,10 +266,10 @@ ROUTE_WORDS = frozenset("""
     v1 ingest imports runs projects experiments artifacts uploads multipart parts confirm complete batch
     many points samples steps timeline import metrics metric key-metrics chart-title chart-settings
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
-    files file content groups grouped notes sub-notes team-note span sessions workspaces workspace
+    files file content groups grouped notes sub-notes team-note edit sessions workspaces workspace
     workspace-files manifests versions edges lineage catalog datasets
-    environments evals panes visuals overview summary execution-record execution-records events messages transcript
-    trajectory status title data series inputs outputs references citations citation-graph
+    environments evals panes visuals overview summary execution-record execution-records events messages check-in
+    transcript trajectory status title data series inputs outputs references citations citation-graph
     papers paper-edges paragraph checkpoints commits branches branch code code-sources sources
     compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts
     members teams team scopes scope-options tokens service-tokens enrollment-tokens enrollment-token credentials
@@ -259,7 +277,7 @@ ROUTE_WORDS = frozenset("""
     client-installations agents agent-actions-paused launches trials rules run-alerts subscriptions
     unnamed-runs decisions directions intent features capabilities deployment onboarding settings options me server
     shared share unshare undelete restore retire retry revert revoke renew reopen reproduce fork move
-    mark pins pin-impact claim cancel extend end refresh reconnect sync poll apply copied created
+    mark pins pinned-projects pin-impact claim cancel extend end refresh reconnect sync poll apply copied created
     counts current latest live default deletion download downloads export preview diff digest query read
     search sql browse gallery filing tree subtree upstream provenance usage uses views web wide
     work templates bundle by-hash coordinates contributors chart-opening base-state
@@ -274,12 +292,12 @@ ROUTE_WORDS = frozenset("""
     update-reports updates verdict watch weights queue queue-access idle-alerts idle-action insights
     agent-session job-runs goodbye billing checkout old-copy
     threads neighbors link-targets comments attempts at-step
-""".split())
+""".split()) | _RELATION_WORDS
 #: A segment after one of these names one thing (an id, a slug, a digest): never kept, even
 #: when it happens to spell a route word.
 _COLLECTIONS = frozenset({"runs", "projects", "experiments", "artifacts", "writers", "groups",
                           "manifests", "files", "uploads", "sessions", "workspaces", "notes", "parts",
-                          "datasets", "environments", "evals", "panes"})
+                          "datasets", "environments", "evals", "panes", "relations"})
 #: Everything after this is a file's path in a workspace: names only, however they are spelled.
 _PATH_PREFIX = "workspace-files"
 
@@ -295,6 +313,8 @@ def get_route_template(method: str, path: str | None) -> str:
     for segment in bare.split("/") if bare else []:
         if previous == "runs":
             shaped.append("{run}")
+        elif segment in _RELATION_WORDS:
+            shaped.append(segment if f"/{'/'.join(shaped)}/{segment}" in _RELATION_ROUTES else "{id}")
         elif _PATH_PREFIX not in shaped and previous not in _COLLECTIONS and segment in ROUTE_WORDS:
             shaped.append(segment)
         else:

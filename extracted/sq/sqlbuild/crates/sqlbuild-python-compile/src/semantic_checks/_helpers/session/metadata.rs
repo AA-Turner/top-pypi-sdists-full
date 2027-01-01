@@ -1,5 +1,6 @@
 //! Native semantic metadata checks: config references, cursors, function calls and SQL tests.
 
+use sqlbuild_python_project::compiled_views::main::compiled_models::config_values::config_values;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -50,6 +51,9 @@ const METADATA_CONFIG_KEYS: [&str; 5] = [
 const ENFORCED_CONTRACT: &str = "enforced";
 const REF_FIXTURE_PREFIX: &str = "__ref__";
 
+/// Reference reporting on the caller while native resource SQL binds.
+pub(crate) type ReferenceCheck<'a, 'py> = Option<&'a dyn Fn(&Bound<'py, PyAny>)>;
+
 /// `[(relation, [(column, value)])]` in Python's order.
 pub(crate) type ShapeRows = Vec<(String, Vec<(String, String)>)>;
 /// `(key, names)` pairs in Python's order.
@@ -57,7 +61,6 @@ type NamesRow = (String, Vec<String>);
 
 /// The relations the metadata request reads, kept for building its diagnostics.
 struct MetadataInputs<'py> {
-    shapes: Bound<'py, PyAny>,
     models: Vec<Bound<'py, PyAny>>,
     sources: Vec<Bound<'py, PyAny>>,
     tests: Vec<Bound<'py, PyAny>>,
@@ -67,7 +70,7 @@ struct MetadataInputs<'py> {
 pub(crate) fn metadata_diagnostics<'py>(
     classes: &StageClasses<'py>,
     (project, profile): (&Bound<'py, PyAny>, &Bound<'py, PyAny>),
-    resource_sql_analysis: bool,
+    (resource_sql_analysis, references): (bool, ReferenceCheck<'_, 'py>),
     catalog: &validation::ProjectCatalog,
 ) -> PyResult<Vec<Bound<'py, PyAny>>> {
     let py: Python<'py> = classes.py();
@@ -134,7 +137,7 @@ pub(crate) fn metadata_diagnostics<'py>(
     }
     if resource_sql_analysis {
         let resource: Bound<'py, PyAny> =
-            resource_sql_diagnostics(project, &inputs.shapes, profile)?;
+            resource_sql_diagnostics(project, request.shapes, profile, references)?;
         diagnostics.extend(items(&resource)?);
     }
     Ok(diagnostics)
@@ -205,7 +208,6 @@ fn metadata_request<'py>(
         scenarios: metadata_scenarios,
     };
     let inputs = MetadataInputs {
-        shapes,
         models,
         sources,
         tests,
@@ -311,7 +313,7 @@ fn metadata_scenarios<'py>(
 ) -> PyResult<Vec<MetadataScenario>> {
     let mut enforced: HashMap<String, &Bound<'py, PyAny>> = HashMap::new();
     for model in models {
-        let values: Bound<'py, PyAny> = native_field(&native_field(model, "config")?, "values")?;
+        let values: Bound<'py, PyAny> = config_values(model)?;
         if mapping_get(&values, "contract")?.eq(ENFORCED_CONTRACT)? {
             enforced.insert(native_field(model, "name")?.extract()?, model);
         }
@@ -553,8 +555,8 @@ fn diagnostic<'py>(
 
 /// Python's `config.get(sql_analysis) is not False and model.binding_validated`.
 fn checked(classes: &StageClasses<'_>, model: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let opted: Bound<'_, PyAny> = native_field(&native_field(model, "config")?, "values")?
-        .call_method1("get", (&classes.sql_analysis_key,))?;
+    let opted: Bound<'_, PyAny> =
+        config_values(model)?.call_method1("get", (&classes.sql_analysis_key,))?;
     if opted.is(PyBool::new(model.py(), false)) {
         return Ok(false);
     }
@@ -569,7 +571,7 @@ fn text(value: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
 }
 
 fn metadata_model(classes: &StageClasses<'_>, model: &Bound<'_, PyAny>) -> PyResult<MetadataModel> {
-    let values: Bound<'_, PyAny> = native_field(&native_field(model, "config")?, "values")?;
+    let values: Bound<'_, PyAny> = config_values(model)?;
     let get = |key: &str| mapping_get(&values, key);
     let mut references: Vec<NamesRow> = Vec::new();
     for key in METADATA_CONFIG_KEYS {

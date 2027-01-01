@@ -56,9 +56,11 @@ from . import local_jobs
 from .auth import User, get_request_user
 from .browser_jobs import RUN_ON_BROWSER, browser_choice, claimable
 from .collection_overview import OverviewMaker
+from .converter import derived_key_for
+from .derived_cache import make_way
 from .execution_policy import current_requested_operation, require_execution_policy
 from .load_budget import ASSET_BUDGET
-from .queue import JobQueue
+from .queue import JOB_STATUS_QUEUED, JOB_STATUS_RUNNING, JobQueue
 from .scope import Scope
 from .storage import Storage
 from .worker_access import (
@@ -456,8 +458,10 @@ class QueueJobTransport(_BaseTransport):
         worker_registry: dict,
         *,
         pool: Callable[[], Any] | Any = None,
+        storage: Storage | None = None,
     ) -> None:
         self._queue = queue
+        self._storage = storage
         self._registry = worker_registry
         self._pool = pool
         #: ``(monotonic time, revision)`` of the last advertisement_revision answer.
@@ -477,6 +481,11 @@ class QueueJobTransport(_BaseTransport):
         db_pool = self._pool() if callable(self._pool) else self._pool
         resolve = getattr(self._queue, "resolve_capability", None)
         target_capability = await self._gate(req, db_pool, resolve_capability=resolve)
+        if self._storage is not None:
+            key = req.derived_key or derived_key_for(
+                req.source_key, req.target_format, step=req.step, field=req.field_name
+            )
+            await make_way(self._storage, req.scope, req.source_key, key, self._is_alive)
         # The publish is held back ONLY when there is a hook to run in the
         # gap. A caller with nothing to sequence takes the single-call form,
         # so the common path stays one round trip and one code path in the
@@ -501,6 +510,10 @@ class QueueJobTransport(_BaseTransport):
             await before_dispatch(submitted)
             await self._queue.publish(job)
         return submitted
+
+    async def _is_alive(self, job_id: str) -> bool:
+        job = await self._queue.get(job_id)
+        return job is not None and job.status in (JOB_STATUS_QUEUED, JOB_STATUS_RUNNING)
 
     async def _claim_for_browser(self, req: JobRequest, before_dispatch: BeforeDispatch | None) -> SubmittedJob:
         """A core job the viewer asked to run itself (``X-Ada-Run-On: browser``): the job record is
@@ -778,47 +791,26 @@ class LocalJobTransport(_BaseTransport):
         return _submitted_from_local(job)
 
     def _submit_asset_build(self, req: JobRequest) -> SubmittedJob:
-        """The build kind's local engine. Its identity travels in
-        ``conversion_options`` (core composed it), not in ``options``, which stay the
-        provider's opaque dict."""
-        from ada.assets.builders import BuildRequest
+        """An asset build, by the worker's own handler on a thread of this server
+        (``formats/asset_build.py`` says why not in a job process). A capability no builder here
+        serves is refused before a job starts: 501 (this process cannot), not 503 (this deployment
+        cannot), and the message names the capability to install or route to."""
+        from ada.assets.builders import require_asset_builder
 
         opts = req.conversion_options or {}
+        for name in ("provider", "collection", "subject", "revision", "fingerprint", "hierarchy_source"):
+            if name not in opts:
+                raise HTTPException(status_code=500, detail=f"asset build is missing {name!r} in conversion_options")
         try:
-            request = BuildRequest(
-                provider=opts["provider"],
-                collection=opts["collection"],
-                subject=opts["subject"],
-                revision=opts["revision"],
-                node=opts.get("node"),
-                fingerprint=opts["fingerprint"],
-                hierarchy_source=opts["hierarchy_source"],
-            )
-        except KeyError as exc:
-            raise HTTPException(status_code=500, detail=f"asset build is missing {exc} in conversion_options") from exc
-        try:
-            job = local_jobs.start_asset_build(
-                request=request,
-                capability=opts.get("capability") or "",
-                options=opts.get("options") or {},
-                # As the worker's handler: core's prefix, else the derived key's folder.
-                derived_prefix=opts.get("derived_prefix") or (req.derived_key or "").rsplit("/", 1)[0],
-                derived_key=req.derived_key or "",
-                storage=self._storage,
-                scope=req.scope,
-                exclude_nodes=opts.get("exclude_nodes") or (),
-                provider_version=opts.get("provider_version"),
-                parts=opts.get("parts") or (),
-            )
+            require_asset_builder(opts.get("capability") or "")
         except LookupError as exc:
-            # No builder HERE for that capability: 501 (this process cannot), not 503 (this
-            # deployment cannot) — the message names the capability to install or route to.
             raise HTTPException(status_code=501, detail=str(exc)) from exc
-        return _submitted_from_local(job)
+        return self._start_worker_kind(req)
 
     def _start_worker_kind(self, req: JobRequest, *, light: bool = False) -> SubmittedJob:
-        """A clash or selection-export job, run by the worker's own handler for its kind in a child
-        process of this server (``local_jobs.start_worker_job``) -- the handler a worker runs, so the
+        """A clash, selection-export or asset-build job, run by the worker's own handler for its kind in
+        a child process of this server, or on a thread of it when the kind says so
+        (``local_jobs.start_worker_job``) -- the handler a worker runs, so the
         document is the same, and a native fault in a reader or writer ends the job, not the
         server. The route already composed the request the way it does for a queue."""
         try:
@@ -1082,6 +1074,6 @@ def build_transport(
     """The one place the choice is made. Called once at app build time, so no
     request ever has to ask which shape the deployment is."""
     if queue.enabled:
-        return QueueJobTransport(queue, worker_registry, pool=pool)
+        return QueueJobTransport(queue, worker_registry, pool=pool, storage=storage)
     logger.info("no job queue configured — jobs run in this environment (see ada.comms.rest.local_jobs)")
     return LocalJobTransport(storage, pool=pool)

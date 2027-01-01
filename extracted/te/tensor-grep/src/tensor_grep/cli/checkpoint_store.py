@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime  # noqa: F401 -- checkpoint_create uses these too
 from pathlib import Path
 from typing import Any
 from uuid import uuid4  # noqa: F401 -- checkpoint_create uses this facade for test seams
@@ -26,9 +26,15 @@ from tensor_grep.cli._index_lock import (
 )
 
 # The creation helper reads these through this module so existing monkeypatch seams remain live.
-from tensor_grep.cli.checkpoint_create import filesystem_snapshot_entries
+from tensor_grep.cli.checkpoint_create import (
+    DISCOVERY_IGNORED_DIRS,
+    build_output_check,
+    filesystem_snapshot_entries,
+    has_build_name,
+)
 from tensor_grep.cli.checkpoint_retention import (
     _check_checkpoint_disk_budget,  # noqa: F401
+    _created_at_sort_key,
     _select_retained_checkpoints,  # noqa: F401 -- retained module attribute used by tests
     commit_rebuilt_index,
     is_confined_metadata_entry,
@@ -39,9 +45,11 @@ from tensor_grep.cli.checkpoint_retention import (
 )
 from tensor_grep.cli.checkpoint_scope import (
     matches_scoped_paths,
+    paths_added_since,
     resolved_rel_within,  # noqa: F401 -- used by checkpoint_create through this facade
     scope_violation,
     undo_prune_candidates,
+    unsaved_paths,
     validate_scoped_paths,
 )
 from tensor_grep.cli.checkpoint_undo_io import (
@@ -89,20 +97,6 @@ _CHECKPOINT_MAX_TOTAL_BYTES_ENV = "TG_CHECKPOINT_MAX_TOTAL_BYTES"
 _DEFAULT_CHECKPOINT_MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB per checkpoint
 _CHECKPOINT_FREE_SPACE_MARGIN_BYTES_ENV = "TG_CHECKPOINT_FREE_SPACE_MARGIN_BYTES"
 _DEFAULT_CHECKPOINT_FREE_SPACE_MARGIN_BYTES = 256 * 1024 * 1024  # keep >=256 MiB free after copy
-_NON_GIT_IGNORED_DIRS = frozenset(
-    ".git .hg .svn .venv node_modules __pycache__ .pytest_cache "
-    ".mypy_cache .ruff_cache .tensor-grep .tg_cache artifacts build dist site target".split()
-)
-_NON_GIT_IGNORED_DIRS_LOWER = {name.lower() for name in _NON_GIT_IGNORED_DIRS}
-_DISCOVERY_IGNORED_DIRS = _NON_GIT_IGNORED_DIRS - {"artifacts"}
-
-
-def _is_ignored_snapshot_dir(name: str) -> bool:
-    return (
-        (name.lower() in _NON_GIT_IGNORED_DIRS_LOWER)
-        if os.name == "nt"
-        else (name in _NON_GIT_IGNORED_DIRS)
-    )
 
 
 def _is_tg_cache_part(name: str) -> bool:
@@ -182,7 +176,7 @@ class CheckpointBudgetExceededError(RuntimeError):
 
 
 def _is_generated_discovery_dir(path: Path) -> bool:
-    return path.name in _DISCOVERY_IGNORED_DIRS or path.name.startswith(".tmp")
+    return path.name in DISCOVERY_IGNORED_DIRS or path.name.startswith(".tmp")
 
 
 def _write_json_atomic(
@@ -332,6 +326,8 @@ class CheckpointUndoResult:
     # Paths whose mtime could not be read, so divergence is UNKNOWN for them -- distinct from
     # "checked and unchanged". Empty by default; the CLI emits it only when non-empty.
     divergence_unchecked_paths: list[str] = field(default_factory=list)
+    # Files undo left alone because git ignored them at create time, so no copy exists.
+    kept_paths: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -721,8 +717,6 @@ def _rebuild_index_from_checkpoint_metadata(root: Path) -> Path | None:
                 label=checkpoint_labels.stored_checkpoint_label(payload.get("label")),
             )
         )
-    from tensor_grep.cli.checkpoint_retention import _created_at_sort_key
-
     records.sort(key=lambda record: _created_at_sort_key(record.created_at), reverse=True)
     if not records:
         return None
@@ -732,6 +726,18 @@ def _rebuild_index_from_checkpoint_metadata(root: Path) -> Path | None:
 def _write_index(root: Path, records: list[CheckpointRecord], *, owner: Any | None = None) -> None:
     index_path = _index_path(root)
     _write_json_atomic(index_path, [asdict(record) for record in records], root=root, owner=owner)
+
+
+def _git_ls_files(root: Path, *options: str) -> list[str]:
+    listing = run_subprocess(
+        git_cmd("-C", str(root), "ls-files", *options, "-z"),
+        env=git_env(),
+        capture_output=True,
+        text=False,
+        check=True,
+        timeout_seconds=configured_git_timeout_seconds(),
+    ).stdout
+    return [p.decode("utf-8", errors="surrogateescape") for p in listing.split(b"\x00") if p]
 
 
 def _git_snapshot_entries(root: Path) -> tuple[dict[str, bool], list[str]]:
@@ -750,30 +756,12 @@ def _git_snapshot_entries(root: Path) -> tuple[dict[str, bool], list[str]]:
     entry (mode 120000, not a gitlink), and the copy loop's `follow_symlinks=False` copies
     the link itself. Skipping it would silently drop a legitimately tracked path.
     """
-    git_timeout = configured_git_timeout_seconds()
-    tracked = run_subprocess(
-        git_cmd("-C", str(root), "ls-files", "-z"),
-        env=git_env(),
-        capture_output=True,
-        text=False,
-        check=True,
-        timeout_seconds=git_timeout,
-    ).stdout.split(b"\x00")
-    untracked = run_subprocess(
-        git_cmd("-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"),
-        env=git_env(),
-        capture_output=True,
-        text=False,
-        check=True,
-        timeout_seconds=git_timeout,
-    ).stdout.split(b"\x00")
+    tracked = _git_ls_files(root)
+    untracked = _git_ls_files(root, "--others", "--exclude-standard")
 
     entries: dict[str, bool] = {}
     skipped_nested_repos: list[str] = []
-    for raw in [*tracked, *untracked]:
-        if not raw:
-            continue
-        rel = raw.decode("utf-8", errors="surrogateescape")
+    for rel in [*tracked, *untracked]:
         parts = Path(rel).parts
         if _CHECKPOINT_DIRNAME in parts or any(_is_tg_cache_part(part) for part in parts):
             continue
@@ -786,11 +774,8 @@ def _git_snapshot_entries(root: Path) -> tuple[dict[str, bool], list[str]]:
 
 
 def _filesystem_snapshot_entries(root: Path) -> dict[str, bool]:
-    return filesystem_snapshot_entries(
-        root,
-        is_ignored_dir=_is_ignored_snapshot_dir,
-        walk_fn=os.walk,
-    )
+    """What undo may remove: nothing with a build name, which older checkpoints never saved."""
+    return filesystem_snapshot_entries(root, is_build_output=has_build_name, walk_fn=os.walk)
 
 
 def _snapshot_entries(scope: _CheckpointScope) -> tuple[dict[str, bool], list[str]]:
@@ -807,7 +792,11 @@ def _snapshot_entries(scope: _CheckpointScope) -> tuple[dict[str, bool], list[st
         }, []
     if scope.mode == "git-worktree-snapshot":
         return _git_snapshot_entries(scope.root)
-    return _filesystem_snapshot_entries(scope.root), []
+    return filesystem_snapshot_entries(
+        scope.root,
+        is_build_output=build_output_check(_git_ls_files),
+        walk_fn=os.walk,
+    ), []
 
 
 def _checkpoint_dir(root: Path, checkpoint_id: str) -> Path:
@@ -846,6 +835,7 @@ def _write_checkpoint_metadata(
     scope_kind: str,
     original_path: Path,
     scoped_paths: list[str] | None = None,
+    ignored_paths: list[str] | None = None,
     owner: Any | None = None,
 ) -> None:
     payload: dict[str, Any] = {
@@ -868,6 +858,8 @@ def _write_checkpoint_metadata(
     }
     if scoped_paths is not None:
         payload["scoped_paths"] = scoped_paths
+    if ignored_paths is not None:
+        payload["ignored_paths"] = ignored_paths
     _write_json_atomic(_metadata_path(root, result.checkpoint_id), payload, root=root, owner=owner)
 
 
@@ -1143,9 +1135,8 @@ def _paths_modified_since_checkpoint(
 ) -> tuple[list[str], list[str]]:
     """Which targets were modified AFTER the checkpoint was taken (task #308).
 
-    `created_at` is written at create time as `datetime.now(UTC).isoformat()`
-    (checkpoint_store.py:855, stored in the metadata file at :690), so no format change or
-    migration is needed -- this reads what already ships.
+    `created_at` is an ISO time, or whole epoch seconds from a native `tg run --checkpoint`;
+    there the fraction is unknown, so files from that same second are not claimed.
 
     mtime, not content hashing, is the discriminator on purpose. "Differs from the snapshot" is
     the NORMAL case for undo and would flag every file every time, which is noise rather than
@@ -1157,13 +1148,11 @@ def _paths_modified_since_checkpoint(
     them a file was clobbered when it was not. Under-claiming is the safer error here, and it is
     the opposite of the fail-closed rule that applies to completeness fields.
     """
-    try:
-        checkpoint_time = datetime.fromisoformat(created_at)
-    except (TypeError, ValueError):
+    known, threshold, raw_time = _created_at_sort_key(created_at)
+    if not known:
         return [], []
-    if checkpoint_time.tzinfo is None:
-        checkpoint_time = checkpoint_time.replace(tzinfo=UTC)
-    threshold = checkpoint_time.timestamp()
+    if raw_time.isdigit():
+        threshold += 1
 
     diverged: list[str] = []
     unchecked: list[str] = []
@@ -1255,10 +1244,12 @@ def undo_checkpoint(
             what = "Current tree path"
             if msg := scope_violation(root_resolved, root / rel_p, rel_p, scoped_paths, what):
                 raise CheckpointCorruptError(msg)
-    expected_paths = set(entries.keys())
+    new_paths = paths_added_since(entries, current_entries)
+    kept_paths: list[str] = []
+    if mode == "git-worktree-snapshot" and only_rewritten is False:
+        kept_paths = unsaved_paths(root, snapshot_dir, metadata, new_paths)
 
-    # Build a list of (staged_source, final_target, is_dir_symlink) tuples to restore.
-    staging_pairs: list[tuple[Path, Path, bool]] = []
+    staging_pairs: list[tuple[Path, Path, bool]] = []  # staged, target, is_dir_symlink
     staging_dir_obj = tempfile.TemporaryDirectory(prefix="tg-undo-staging-")
     try:
         staging_root = Path(staging_dir_obj.name)
@@ -1313,7 +1304,7 @@ def undo_checkpoint(
         try:
             removal_targets = [
                 root / Path(rel_path)
-                for rel_path in sorted(set(current_entries) - expected_paths, reverse=True)
+                for rel_path in sorted(new_paths.difference(kept_paths), reverse=True)
             ] + [resolved_targets[rel_path] for rel_path, exists in entries.items() if not exists]
             for remove_path in [] if only_rewritten is not False else removal_targets:
                 if os.path.lexists(remove_path):
@@ -1497,4 +1488,5 @@ def undo_checkpoint(
         removed_paths=removed_paths,
         diverged_paths=diverged_paths,
         divergence_unchecked_paths=divergence_unchecked_paths,
+        kept_paths=kept_paths,
     )

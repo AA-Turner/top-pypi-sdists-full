@@ -1,0 +1,67 @@
+workspace = { members = ["app", "zaft-js", "zaft-py"], exclude = ["fuzz"] }
+
+[package]
+name = "zaft"
+version = "0.3.23"
+edition = "2024"
+description = "Fast fourier transform"
+readme = "README.md"
+keywords = ["fft", "dft", "discrete", "fourier"]
+license = "BSD-3-Clause OR Apache-2.0"
+authors = ["Radzivon Bartoshyk"]
+documentation = "https://github.com/awxkee/zaft"
+categories = ["algorithms", "science"]
+repository = "https://github.com/awxkee/zaft"
+exclude = [
+    "*.jpg",
+    "/assets",
+    "*.png",
+    "*.sh",
+    "/assets/*",
+    ".github",
+    ".DS_Store",
+    "*.zip",
+    "/a",
+    "/b",
+]
+rust-version = "1.89.0"
+
+[dependencies]
+num-complex = "0.4"
+num-traits = "0.2.19"
+pxfm = "0.2.2"
+num-integer = "0.1.47"
+novtb = "0.2.1"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+getrandom = { version = "0.4.2", features = ["wasm_js"] }
+wasm-bindgen-test = "0.3.64"
+
+[dev-dependencies]
+rand = "0.10.0"
+
+[features]
+default = ["neon", "avx", "wasm"]
+# Aarch64 NEON intrinsics
+neon = []
+# Aarch64 FCMA feature, nightly is required
+fcma = ["neon"]
+# x86_64 AVX intrinsics
+avx = []
+# Allows to use SVE, backups only few algorihms, NEON still is a baseline
+sve = ["neon"]
+wasm = []
+
+[package.metadata.docs.rs]
+# To build locally:
+# RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --all-features --no-deps --open --manifest-path ./Cargo.toml
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.release.package."*"]
+strip = "debuginfo"

@@ -9,7 +9,9 @@ use super::*;
 /// Default (`downgrade_before_drop: false`) is byte-identical to
 /// [`DjVuDocument::enforce_cache_budget`]'s all-or-nothing eviction.
 #[cfg(feature = "std")]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[doc(hidden)]
 pub struct CacheBudgetOptions {
     /// C5_COMPRESS's cheaper middle tier: when true, a least-recently-used
     /// page over budget is first [`DjVuPage::downgrade_render_cache`]d —
@@ -22,6 +24,16 @@ pub struct CacheBudgetOptions {
     /// ceiling is honoured identically either way; only the *shape* of what
     /// stays cached changes.
     pub downgrade_before_drop: bool,
+}
+
+#[cfg(feature = "std")]
+impl CacheBudgetOptions {
+    /// Sets [`downgrade_before_drop`](Self::downgrade_before_drop).
+    #[must_use]
+    pub fn with_downgrade_before_drop(mut self, downgrade_before_drop: bool) -> Self {
+        self.downgrade_before_drop = downgrade_before_drop;
+        self
+    }
 }
 
 /// An opened DjVu document.
@@ -104,7 +116,7 @@ impl DjVuDocument {
     /// When [`ParseOptions::limits`](crate::resource_limits::ParseOptions::limits) is set, header-only estimates are checked
     /// before the document is fully parsed. The same limits are stored on the
     /// returned document and inherited by subsequent render calls unless
-    /// overridden via [`render_pixmap_with_limits`](crate::djvu_render::render_pixmap_with_limits).
+    /// overridden via [`RenderRequest::limits`](crate::djvu_render::RenderRequest::limits).
     #[cfg(feature = "std")]
     pub fn parse_with_options(
         data: &[u8],
@@ -228,6 +240,12 @@ impl DjVuDocument {
     ///
     /// The older [`Self::parse_with_resolver`] API remains available for
     /// callers whose resolver is keyed only by a string page name.
+    ///
+    /// This function takes no [`ParseOptions`](crate::resource_limits::ParseOptions):
+    /// it checks no resource limits, and the returned document carries none
+    /// ([`resource_limits`](Self::resource_limits) is `None` for an indirect
+    /// document). To apply limits, use
+    /// [`Self::parse_with_resolver_and_options`].
     pub fn parse_with_component_resolver<R>(data: &[u8], resolver: &R) -> Result<Self, DocError>
     where
         R: ComponentResolver + ?Sized,
@@ -281,6 +299,13 @@ impl DjVuDocument {
     ///
     /// The resolver receives the `name` field from each INCL chunk and must
     /// return the raw bytes of that external component file.
+    ///
+    /// # Errors
+    ///
+    /// When the resolver fails for a page component, the open fails with
+    /// [`DocError::IndirectResolve`], which names the component and carries
+    /// the resolver's error as its `source`. A failed shared component is
+    /// skipped.
     pub fn parse_with_resolver<R>(data: &[u8], resolver: Option<R>) -> Result<Self, DocError>
     where
         R: Fn(&str) -> Result<Vec<u8>, DocError>,
@@ -561,6 +586,7 @@ impl DjVuDocument {
     /// C5_COMPRESS: like [`downgrade_render_caches`](Self::downgrade_render_caches)
     /// applied to every page — downgrade instead of drop.
     #[cfg(feature = "std")]
+    #[doc(hidden)]
     pub fn downgrade_render_caches(&self) {
         for p in &self.pages {
             p.downgrade_render_cache();
@@ -572,6 +598,7 @@ impl DjVuDocument {
     /// tier. Returns the bytes freed (net of any bytes still held by
     /// downgraded — not fully dropped — pages).
     #[cfg(feature = "std")]
+    #[doc(hidden)]
     pub fn enforce_cache_budget_with(
         &self,
         max_bytes: usize,
@@ -692,6 +719,7 @@ impl DjVuDocument {
                     DirmComponentKind::Shared => 'I',
                     DirmComponentKind::SharedAnno => 'A',
                 },
+                title: component.title.unwrap_or_else(|| component.id.clone()),
                 id: component.id,
             })
             .collect())
@@ -758,8 +786,9 @@ impl DjVuDocument {
     ///
     /// # Errors
     ///
-    /// Returns `DocError::Io` if a component file cannot be read, or any parse
-    /// error from the component data.
+    /// Returns [`DocError::IndirectResolve`] with a [`DocError::Io`] source if
+    /// a page component file cannot be read, or any parse error from the
+    /// component data.
     #[cfg(feature = "std")]
     pub fn parse_from_dir(
         data: &[u8],
@@ -788,7 +817,10 @@ impl DjVuDocument {
             } else {
                 base.join(name)
             };
-            std::fs::read(&path).map_err(|_| DocError::IndirectResolve(name.to_string()))
+            std::fs::read(&path).map_err(|e| DocError::IndirectResolve {
+                name: name.to_string(),
+                source: Box::new(DocError::Io(e)),
+            })
         };
         Self::parse_with_resolver_and_options(data, Some(resolver), opts)
     }

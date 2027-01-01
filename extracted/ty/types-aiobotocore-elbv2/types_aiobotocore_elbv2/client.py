@@ -3,7 +3,7 @@ Type annotations for elbv2 service Client.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elbv2/client/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 

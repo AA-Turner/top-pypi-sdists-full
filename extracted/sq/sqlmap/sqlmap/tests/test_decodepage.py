@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 HTTP response decoding (lib/request/basic.py decodePage).
@@ -15,6 +15,7 @@ malformed-input handling are pinned here.
 
 import gzip
 import io
+import itertools
 import os
 import sys
 import unittest
@@ -26,6 +27,7 @@ bootstrap()
 
 from lib.request.basic import decodePage
 from lib.core.common import extractRegexResult
+from lib.core.convert import getUnicode
 from lib.core.data import conf, kb
 from lib.core.exception import SqlmapCompressionException
 from lib.core.settings import META_CHARSET_REGEX
@@ -80,6 +82,71 @@ class TestCharset(unittest.TestCase):
         out = decodePage(page, None, "text/html")
         self.assertIn(u"АБВ", out)
 
+    def test_http_and_meta_charset(self):
+        saved = kb.pageEncoding, conf.encoding
+        page = u'<html><head><meta charset="%s"></head><body>%s</body></html>'
+        try:
+            conf.encoding = None
+            for httpCharset, metaCharset, body, expected in (
+                ("koi8-r", "windows-1251", "a", "koi8-r"),
+                ("koi8-r", "windows-1251", u"\xc0", None),                # Note: not known which one is the right one
+                ("windows-1251", "windows-1251", u"\xc0", "windows-1251"),
+                ("windows-1251", None, u"\xc0", "windows-1251"),
+                (None, "windows-1251", u"\xc0", "windows-1251"),
+                (None, None, u"\xc0", None),
+            ):
+                decodePage((page % (metaCharset or "", body)).encode("latin1"), None, "application/xhtml+xml%s" % ("; charset=%s" % httpCharset if httpCharset else ""))
+                self.assertEqual(kb.pageEncoding, expected)
+        finally:
+            kb.pageEncoding, conf.encoding = saved
+
+
+class TestPercentDecoding(unittest.TestCase):
+    """page is being URL-decoded, while the retrieved values (e.g. stored URLs) must not be changed"""
+
+    def test_retrieved_values(self):
+        value = "%s%%s%s" % (kb.chars.start, kb.chars.stop)
+        for page, expected in (
+            ("<b>a%20b</b>", "<b>a b</b>"),
+            ("<b>%41" + value % "a%20b" + "%41</b>", "<b>A" + value % "a%20b" + "A</b>"),
+            ("<td>" + value % "%Calendar" + "</td><td>" + value % "%DeepSee" + "</td>",) * 2,
+            ("<a href=\"/x\">" + value % "100%25" + "</a>",) * 2,
+            ("<a href=\"/x?a=1&b=" + value % "a%2520b%20c" + "\">%41</a>", "<a href=\"/x?a=1&b=" + value % "a%20b c" + "\">A</a>"),
+        ):
+            self.assertEqual(decodePage(page.encode("ascii"), None, "text/html; charset=utf-8"), expected)
+
+
+class TestNonAsciiCompatibleCharset(unittest.TestCase):
+    """kb.pageEncoding is used for conversion of internal (ASCII) values too"""
+
+    PAGE = u"<html><body>caf\xe9 &amp; %41 &#x42;</body></html>"
+
+    def setUp(self):
+        self.saved = kb.pageEncoding, kb.originalPage, conf.encoding
+        kb.originalPage, conf.encoding = u"x", None
+
+    def tearDown(self):
+        kb.pageEncoding, kb.originalPage, conf.encoding = self.saved
+
+    def _check(self, page, contentType):
+        self.assertEqual(decodePage(page, None, contentType), u"<html><body>caf\xe9 & A B</body></html>")
+        self.assertEqual(getUnicode(b"SELECT 1"), u"SELECT 1")
+
+    def test_declared(self):
+        for charset in ("utf-16", "utf-16-le", "cp037", "utf-7"):
+            self._check(self.PAGE.encode(charset), "text/html; charset=%s" % charset)
+
+    def test_wrongly_declared(self):
+        self._check(self.PAGE.encode("utf-8"), "text/html; charset=utf-8")
+        page = u'<html><head><meta charset="utf-16"></head>caf\xe9 %41</html>'
+        self.assertIn(u"caf\xe9 A", decodePage(page.encode("utf-8"), None, "text/html"))
+        decodePage(b"<b>%41 &#x42;</b>", None, "text/html; charset=utf-16")
+        self.assertEqual(getUnicode(b"SELECT 1"), u"SELECT 1")
+
+    def test_heuristics(self):
+        decodePage(self.PAGE.encode("utf-16"), None, "text/html")
+        self.assertEqual(getUnicode(b"SELECT 1"), u"SELECT 1")
+
 
 class TestMetaCharsetRegex(unittest.TestCase):
     """META_CHARSET_REGEX must tolerate real-world <head>/meta forms while staying scoped
@@ -104,6 +171,17 @@ class TestMetaCharsetRegex(unittest.TestCase):
         # <header> is not <head>
         self.assertIsNone(self._charset('<html><header><meta charset="utf-8"></header></html>'))
 
+    def test_repeated_heads(self):
+        # Note: only the last of repeated openers is allowed to look for the rest (quadratic time otherwise)
+        reference = META_CHARSET_REGEX.replace(r"|<head\b[^<>]*>", "")
+        self.assertNotEqual(reference, META_CHARSET_REGEX)
+
+        for parts in itertools.product(("<head>", "<head x>", "<head ", "</head>", "<meta ", "charset=a>", ">", "<header>"), repeat=5):
+            html = "".join(parts)
+            self.assertEqual(self._charset(html), extractRegexResult(reference, html), html)
+
+        self.assertEqual(self._charset("%s<meta charset='utf-8'>" % ("<head>" * 1000)), "utf-8")
+
     def test_body_meta_not_hijacked(self):
         # a meta whose content merely mentions charset= in the body must not be picked up
         self.assertIsNone(self._charset('<html><head><title>t</title></head><body><meta name="d" content="learn charset=evil"></body></html>'))
@@ -111,10 +189,10 @@ class TestMetaCharsetRegex(unittest.TestCase):
 
 class TestMalformed(unittest.TestCase):
     def test_invalid_deflate_raises(self):
-        # zlib.compress() adds a 2-byte zlib header that raw-deflate decode rejects;
+        # reserved block type is rejected (Note: zlib wrapped data is a regular "deflate" as per RFC 9110);
         # body has no "<html" so decodePage surfaces it as a compression exception
         self.assertRaises(SqlmapCompressionException,
-                          lambda: decodePage(zlib.compress(BODY), "deflate", "text/plain"))
+                          lambda: decodePage(b"\xff" * 10, "deflate", "text/plain"))
 
 
 if __name__ == "__main__":

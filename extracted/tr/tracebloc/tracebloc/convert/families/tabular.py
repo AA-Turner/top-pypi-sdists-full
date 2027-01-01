@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import importlib
 import inspect
-import io
 import math
 import numbers
 import pickle
 import re
 import sys
-import threading
 from pathlib import Path
 from typing import Any, Iterable, Iterator, cast
 
@@ -29,6 +27,8 @@ from tracebloc.convert.estimator_parts import (
 )
 from tracebloc.utils.constants import Framework, TaskCategory
 from tracebloc.utils.errors import format_exception
+from tracebloc.utils.pickled_weights import WeightsRefusedError, load_fitted_weights
+from tracebloc.utils.safe_unpickle import UnlistedGlobalError, safe_ml_loads
 
 #: The libraries whose fitted models this family reads, by top-level module.
 FRAMEWORK_OF_ROOT = {
@@ -66,72 +66,11 @@ _MODEL_TYPES = (
 
 #: Where a fitted model's state lives besides the frameworks themselves.
 _DATA_ROOTS = frozenset({"numpy", "scipy", "pandas", "formulaic", "joblib"})
-#: The functions and builtins a fitted model's pickle reduces through. Not
-#: ``getattr`` or ``functools.partial``: the training image refuses both.
-_FUNCTIONS = frozenset(
-    [("builtins", n) for n in ("bytearray", "complex", "frozenset", "set", "slice")]
-    + [("collections", "OrderedDict"), ("collections", "defaultdict")]
-    + [("copyreg", "_reconstructor"), ("_codecs", "encode")]
-    + [(f"numpy.{c}.multiarray", f) for c in ("core", "_core") for f in ("_reconstruct", "scalar")]
-    + [(f"numpy.{c}.numeric", "_frombuffer") for c in ("core", "_core")]
-    + [("numpy.random._pickle", f"__{k}_ctor") for k in ("bit_generator", "randomstate", "generator")]
-    + [("pandas._libs.internals", "_unpickle_block"), ("pandas.core.indexes.base", "_new_Index")]
-)
-
 _KNOWN_ROOTS = frozenset(FRAMEWORK_OF_ROOT) | _DATA_ROOTS
 _PICKLE_SUFFIXES = (".pkl", ".pickle", ".joblib")
-_JOBLIB_LOCK = threading.Lock()
 #: Each library's own error for saved model bytes its loader cannot read.
 _LOAD_ERRORS = (("xgboost.core", "XGBoostError"), ("lightgbm.basic", "LightGBMError"), ("catboost", "CatBoostError"))
 _FROM_MODEL = Provenance(ValueSource.MODEL, "fitted estimator", verified=True)
-
-
-class _UnloadableError(Exception):
-    """The pickle names something no fitted model of these libraries holds."""
-
-    def __init__(self, module: str, name: str):
-        super().__init__(f"{module}.{name}")
-        self.module = module
-
-
-class _Allowlisted:
-    """``find_class`` admitting the frameworks' and data libraries' classes and
-    :data:`_FUNCTIONS`, refusing any other module before it is imported. The file
-    is the peer's own, loaded where their code runs: this keeps recognition to
-    what the frameworks build, and is not a sandbox."""
-
-    def find_class(self, module: str, name: str) -> Any:
-        if (module, name) in _FUNCTIONS:
-            return super().find_class(module, name)  # type: ignore[misc]
-        if module.split(".")[0] not in _KNOWN_ROOTS:
-            raise _UnloadableError(module, name)
-        found = cast(object, super().find_class(module, name))  # type: ignore[misc]
-        cython = name == "newObj" or name.startswith("__pyx_unpickle_")
-        if (isinstance(found, type) and _root(found) in _KNOWN_ROOTS) or cython:
-            return found
-        raise _UnloadableError(module, name)
-
-
-class _Unpickler(_Allowlisted, pickle.Unpickler): ...
-
-
-def _load_pickled(path: Path) -> Any:
-    if path.suffix.lower() != ".joblib":
-        with path.open("rb") as handle:
-            return _Unpickler(handle).load()
-    import joblib  # pyright: ignore[reportMissingTypeStubs]
-    from joblib import numpy_pickle  # pyright: ignore[reportMissingTypeStubs]
-
-    # joblib builds its unpickler by this module-level name, so the
-    # allowlisted subclass stands in for it during this one load.
-    original = numpy_pickle.NumpyUnpickler
-    allowlisted = type("_Joblib", (_Allowlisted, original), {})
-    with _JOBLIB_LOCK:
-        numpy_pickle.NumpyUnpickler = allowlisted  # type: ignore[misc]
-        try:
-            return joblib.load(path)  # pyright: ignore[reportUnknownMemberType]
-        finally:
-            numpy_pickle.NumpyUnpickler = original  # type: ignore[misc]
 
 
 def _load(source: ConversionInput) -> Any:
@@ -142,14 +81,16 @@ def _load(source: ConversionInput) -> Any:
     if not path.is_file() or path.suffix.lower() not in _PICKLE_SUFFIXES:
         return None
     try:
-        return _load_pickled(path)
-    except _UnloadableError as refused:
-        root = refused.module.split(".")[0]
+        return load_fitted_weights(path)
+    except WeightsRefusedError as refused:
+        if refused.held is None:
+            raise ConversionRefusedError(RefusalCause.NO_SOURCE, f"{path.name}: {refused}") from None
+        root = refused.held.split(".")[0]
         if root not in sys.stdlib_module_names and root not in _KNOWN_ROOTS:
             return None  # a class of the peer's own: their own code
         raise ConversionRefusedError(
             RefusalCause.NO_SOURCE,
-            f"{path.name} names {refused} in its saved state, which training does "
+            f"{path.name} names {refused.held} in its saved state, which training does "
             f"not load; pass the fitted model object itself instead",
         ) from None
     except ModuleNotFoundError as missing:
@@ -465,10 +406,11 @@ def _write_weights(model: Any, path: Path, notes: list[str]) -> Path | None:
     """Pickle the fitted model as the weights, if training can load it back."""
     data = pickle.dumps(model)
     try:
-        _Unpickler(io.BytesIO(data)).load()
-    except _UnloadableError as refused:
+        safe_ml_loads(data)
+    except pickle.UnpicklingError as refused:
+        held = refused.held if isinstance(refused, UnlistedGlobalError) else f"a value ({refused})"
         name = type(terminal_of(model)).__name__
-        notes.append(f"The fitted {name} is not shipped: its saved state names {refused}, "
+        notes.append(f"The fitted {name} is not shipped: its saved state names {held}, "
                      "which training does not load. Training fits it from the dataset.")
         return None
     path.write_bytes(data)

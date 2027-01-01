@@ -1,0 +1,6 @@
+[build-system]
+requires = ["setuptools>=61", "wheel", "setuptools_scm"]
+build-backend = "setuptools.build_meta"
+
+[tool.pyrefly]
+project-includes = ["src/picosvg/**/*.py"]

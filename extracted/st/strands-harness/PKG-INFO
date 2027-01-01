@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: strands-harness
-Version: 0.8.0
+Version: 0.9.0
 Summary: Strands harness: a batteries-included agent in one call, built on the Strands Harness SDK
 Project-URL: Homepage, https://github.com/strands-agents/harness-sdk
 Project-URL: Source Code, https://github.com/strands-agents/harness-sdk/tree/main/harness-py
@@ -29,12 +29,11 @@ Requires-Dist: opentelemetry-exporter-otlp-proto-http<2.0.0,>=1.30.0
 Requires-Dist: opentelemetry-processor-baggage<1.00b0,>=0.51b0
 Requires-Dist: pydantic-monty<2.0.0,>=1.4.0
 Requires-Dist: pydantic<3,>=2.5
-Requires-Dist: strands-agents[otel]<2.0.0,>=1.67.0
+Requires-Dist: strands-agents[otel]<2.0.0,>=1.71.0
 Provides-Extra: anthropic
 Requires-Dist: strands-agents[anthropic]; extra == 'anthropic'
 Provides-Extra: dev
 Requires-Dist: mcp<2.0.0,>=1.23.0; extra == 'dev'
-Requires-Dist: openai<3.0.0,>=2.0.0; extra == 'dev'
 Requires-Dist: pytest-asyncio<1.0.0,>=0.24.0; extra == 'dev'
 Requires-Dist: pytest<9.0.0,>=8.0.0; extra == 'dev'
 Requires-Dist: ruff<0.17.0,>=0.16.0; extra == 'dev'
@@ -53,7 +52,7 @@ Requires-Dist: strands-agents[litellm]; extra == 'litellm'
 Provides-Extra: ollama
 Requires-Dist: strands-agents[ollama]; extra == 'ollama'
 Provides-Extra: openai
-Requires-Dist: openai<3.0.0,>=2.0.0; extra == 'openai'
+Requires-Dist: openai<4.0.0,>=2.0.0; extra == 'openai'
 Requires-Dist: strands-agents[openai]; extra == 'openai'
 Description-Content-Type: text/markdown
 

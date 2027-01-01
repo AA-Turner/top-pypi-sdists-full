@@ -16,10 +16,10 @@ from .status import GpuStatus
 class Gpu(Record):
     """A GPU of a machine."""
 
-    table: ClassVar[str] = "node_gpus"
+    table: ClassVar[str] = "gpus"
 
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
-    node_id: Annotated[UUID, FieldFacts("Machine", ValueType.LINK)]
+    machine_id: Annotated[UUID, FieldFacts("Machine", ValueType.LINK)]
     gpu_uuid: Annotated[str, FieldFacts("ID", ValueType.TEXT)]
     index: Annotated[int, FieldFacts("Number", ValueType.NUMBER)]
     model: Annotated[str | None, FieldFacts("Model", ValueType.TEXT)] = None

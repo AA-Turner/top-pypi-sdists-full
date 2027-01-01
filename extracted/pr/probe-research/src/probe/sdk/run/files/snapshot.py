@@ -397,10 +397,10 @@ class SnapshotMixin:
             config=(self._data or {}).get("config"),
         ))
         fields.last_block = launch_block
-        current_meta = dict((self._data or {}).get("metadata") or {})
+        current_meta = (self._data or {}).get("metadata") or {}
         # A run whose row was never read (`probe code save` while Probe is down) has no metadata to merge into, and
         # RunPatch REPLACES metadata: its launch block is not sent rather than erasing the rest.
-        patch_body: dict = {} if self._is_row_unread else {"metadata": {**current_meta, "launch": launch_block}}
+        patch_body: dict = {} if self._is_row_unread else make_metadata_patch(current_meta, {"launch": launch_block})
         if content_hash is not None:
             if is_old_way:
                 patch_body["env_ref"] = content_hash
@@ -706,6 +706,7 @@ def is_caller_fenced() -> bool:
 
 
 from probe.sdk.run.launch.fields import get_launch_fields  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.metadata import make_metadata_patch  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.launch.program import get_absolute_folder  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.context.context import detached  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.snapshot_notices import print_data_note, warn_code_state, warn_credential_skips  # noqa: E402 -- pieces need each other; the front door loads this one first

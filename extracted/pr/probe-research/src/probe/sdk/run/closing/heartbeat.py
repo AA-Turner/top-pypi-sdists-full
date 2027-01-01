@@ -526,7 +526,7 @@ class HeartbeatMixin:
         # registered: an observer never staked its lifetime on anything, and
         # its exit says nothing about the work.
         if role == "owner":
-            self._register_with_node_agent()
+            self._register_with_machine_agent()
         # finalize holds the Event (its callback arg), never the Run, so the
         # handle stays collectable and its collection is what ends the beat.
         self._hb_finalizer = weakref.finalize(self, stop.set)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -44,6 +44,16 @@ class Connector(object):
 
     def initCursor(self):
         self.cursor = self.connector.cursor()
+
+    def cancel(self, connection=None):
+        """
+        Stops the query being run by other thread, as closing of the connection would wait for it in some of the drivers (e.g. psycopg2)
+        """
+
+        connection = connection or self.connector
+        method = getattr(connection, "cancel", None) or getattr(connection, "interrupt", None)
+        if method:
+            method()
 
     def close(self):
         try:

@@ -1,12 +1,13 @@
 """TimelineMixin, Run's methods: timeline_events and step records: TimelineEventHandle, event ids, event upserts and the
-flush a event citation needs."""
+flush an event citation needs."""
 
 from __future__ import annotations
 
 import contextvars
 import os
 from typing import TYPE_CHECKING, Any
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import NAMESPACE_URL as NAMESPACE_URL
+from uuid import UUID, uuid4, uuid5
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.signal_safe import keep_handlers_out
@@ -33,13 +34,13 @@ _current_timeline_event: contextvars.ContextVar["TimelineEventHandle | None"] = 
 
 #: Namespace for :func:`_timeline_event_id_for`. Frozen: changing it re-points every
 #: external-keyed event at a new id, which is a data migration, not a refactor.
-_EVENT_NS = uuid5(NAMESPACE_URL, "https://probe.research/span")
+_EVENT_NS = UUID("96eb00e6-9a22-5af3-9875-96d0c6906cc7")
 
 
 def _timeline_event_id_for(run_id: str, event_type: str, external_key: str | None) -> str:
     """This event's id: derived from its identity when it has one, else random.
 
-    A event is upserted ``ON CONFLICT (id)``, but the server ALSO holds a partial
+    An event is upserted ``ON CONFLICT (id)``, but the server ALSO holds a partial
     unique index on ``(run_id, event_type, external_key)`` -- so identity is stated
     twice, and a client that minted a fresh uuid per call made the two disagree.
     `probe timeline add --external-key k` twice was the observable form: the second
@@ -67,7 +68,7 @@ def _timeline_event_id_for(run_id: str, event_type: str, external_key: str | Non
 
 
 class TimelineEventHandle(str):
-    """A event id that is also a context manager.
+    """An event id that is also a context manager.
 
     Subclasses ``str`` because a event's handle IS its id: existing callers do
     ``timeline_event_id = run.timeline_event(...)`` and pass that string onward, so scope behaviour
@@ -80,7 +81,7 @@ class TimelineEventHandle(str):
     status, and whatever accumulated in ``attributes``. An exception sets status
     ``failed`` and records its type and message.
 
-    That last part is the reason this exists. A event opened with the two-call
+    That last part is the reason this exists. An event opened with the two-call
     form and abandoned by a raise stays ``running`` forever: runs have a
     heartbeat and a server-side reaper, timeline_events have neither, so nothing ever
     corrects it. The block closes the event on both paths.
@@ -108,7 +109,7 @@ class TimelineEventHandle(str):
         self._token: contextvars.Token | None = None
         return self
 
-    # A event id used to be a plain ``str``, and plain strings survive being
+    # An event id used to be a plain ``str``, and plain strings survive being
     # copied, pickled, and shipped across a process boundary — which distributed
     # training does routinely (Ray, multiprocessing, a checkpoint state dict).
     # Reconstructing goes through ``__new__``, which needs a live Run and a
@@ -256,7 +257,7 @@ class TimelineMixin:
         metric points carry in ``dimensions`` — merged over the ambient
         :meth:`unit` context (call site wins per key). Sent as the dedicated
         ``coords`` field, never folded into ``attributes``: the server
-        canonicalizes + hashes it (and mirrors it for display) itself. A event's
+        canonicalizes + hashes it (and mirrors it for display) itself. An event's
         coordinate is set-once server-side — a re-push may add one, an empty map
         keeps the existing coordinate, and a different one is a 409."""
         step_index = to_step_index(step, step_index)

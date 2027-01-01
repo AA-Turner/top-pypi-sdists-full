@@ -514,19 +514,21 @@ def get_moved_by_path(session_id: str) -> Path:
     return sessions_dir() / (session_id + MOVED_BY_SUFFIX)
 
 
-def save_agent_move(session_id: str, state: str, now: "float | None" = None, *, is_auto: bool = False) -> bool:
+def save_agent_move(session_id: str, state: str, now: "float | None" = None, *, is_auto: bool = False,
+                    is_directed: bool = False) -> bool:
     """Record that the agent moved this chat to `state` (a stored state, or MOVED_TO_INLINE) just now.
     `is_auto`: the chat was in auto (`is_auto_chat`), so it stays there, and the Stop hook says nothing
-    (the agent's own line says it)."""
+    (the agent's own line says it). `is_directed`: the person asked for exactly this (`--manual`)."""
     if not valid_session_id(session_id) or state not in STATES + (MOVED_TO_INLINE,):
         return False
     stamp = {"by": MOVED_BY_AGENT, "at": time.time() if now is None else now, "state": state, "told": is_auto,
-             "auto": is_auto}
+             "auto": is_auto, "directed": is_directed}
     return _publish_atomically(get_moved_by_path(session_id), json.dumps(stamp) + "\n")
 
 
 def load_agent_move(session_id: str) -> "dict | None":
-    """`{"state", "at", "told"}` while the agent's move still stands, else None."""
+    """`{"state", "at", "told", "auto", "directed"}` while the agent's move still stands, else None. An older client's
+    stamp says no `directed`: False."""
     if not valid_session_id(session_id):
         return None
     try:
@@ -542,7 +544,8 @@ def load_agent_move(session_id: str) -> "dict | None":
     stands = is_inline(session_id, current) if target == MOVED_TO_INLINE else current == target
     if not stands:
         return None
-    return {"state": target, "at": at, "told": stamp.get("told") is True, "auto": stamp.get("auto") is True}
+    return {"state": target, "at": at, "told": stamp.get("told") is True, "auto": stamp.get("auto") is True,
+            "directed": stamp.get("directed") is True}
 
 
 def is_auto_chat(session_id: str, config: "dict | None" = None) -> bool:
@@ -754,7 +757,8 @@ def set_state_by_agent(session_id: str, state: str, *, is_directed: bool) -> "tu
     """The agent's own move of this chat's switch to `state` (a stored state), decided and written under
     the chat's lock, so a `/probe` the researcher types at the same moment is never overwritten: it runs
     when the person asked (`is_directed`) or the chat is in auto (`is_auto_chat`, read inside the lock).
-    `(moved, is_auto)`; the stamp (`save_agent_move`) is written with the state STORED, so a move a spent
+    `(moved, is_auto)`. The state the person asked for stays theirs when the agent sets it again with no flag. The stamp
+    (`save_agent_move`) is written with the state STORED, so a move a spent
     allowance put inline still stands as the agent's (`load_agent_move`) and its next move runs too."""
     if not valid_session_id(session_id) or state not in STATES:
         return (False, False)
@@ -762,10 +766,13 @@ def set_state_by_agent(session_id: str, state: str, *, is_directed: bool) -> "tu
         is_auto = is_auto_chat(session_id)
         if not (is_auto or is_directed):
             return (False, False)
+        before = load_agent_move(session_id)
         stored = _set_session_state_locked(session_id, state, None, explicit=True)
         if stored is None:
             return (False, is_auto)
-        save_agent_move(session_id, _get_move_stamp(session_id, stored), is_auto=is_auto)
+        moved = _get_move_stamp(session_id, stored)
+        is_still_theirs = before is not None and before["directed"] and before["state"] == moved
+        save_agent_move(session_id, moved, is_auto=is_auto, is_directed=is_directed or is_still_theirs)
     return (True, is_auto)
 
 

@@ -6,6 +6,7 @@ import os
 from typing import Final, assert_never, override
 
 import boto3
+import msgspec
 from botocore import UNSIGNED
 from botocore.config import Config
 
@@ -23,6 +24,15 @@ from uncountable.types.secret_retrieval_t import (
 _SECRETS_MANAGER_SERVICE_NAME: Final = "secretsmanager"
 
 
+class _AwsSecretCache(msgspec.Struct, kw_only=True):
+    values: dict[SecretRetrievalAWS, str] = msgspec.field(default_factory=dict)
+
+
+@functools.cache
+def _get_aws_secret_cache() -> _AwsSecretCache:
+    return _AwsSecretCache()
+
+
 class SecretRetrievalError(Exception):
     def __init__(
         self, secret_retrieval: SecretRetrieval, message: str | None = None
@@ -38,22 +48,43 @@ class SecretRetrievalError(Exception):
         return f"{self.secret_retrieval.type} secret retrieval failed{append_message}"
 
 
-@functools.cache
-def _get_aws_secret(*, secret_name: str, region_name: str, sub_key: str | None) -> str:
-    client = boto3.client(_SECRETS_MANAGER_SERVICE_NAME, region_name=region_name)
-    response = client.get_secret_value(SecretId=secret_name)
+def _get_aws_secret(*, secret_retrieval: SecretRetrievalAWS) -> str:
+    cache = _get_aws_secret_cache().values
+    if secret_retrieval in cache:
+        return cache[secret_retrieval]
+
+    client = boto3.client(
+        _SECRETS_MANAGER_SERVICE_NAME, region_name=secret_retrieval.region
+    )
+    response = client.get_secret_value(SecretId=secret_retrieval.secret_name)
 
     if "SecretString" in response:
-        secret = response["SecretString"]
+        raw_secret = response["SecretString"]
     else:
-        secret = base64.b64decode(response["SecretBinary"])
+        raw_secret = base64.b64decode(response["SecretBinary"])
 
-    value = json.loads(secret)
+    value = json.loads(raw_secret)
 
-    if sub_key is not None:
+    if secret_retrieval.sub_key is not None:
         assert isinstance(value, dict)
-        return str(value[sub_key])
-    return str(value)
+        secret = str(value[secret_retrieval.sub_key])
+    else:
+        secret = str(value)
+    cache[secret_retrieval] = secret
+    return secret
+
+
+def clear_basic_secret_retrieval_cache(
+    *secret_retrievals: ClientSecretRetrieval,
+) -> None:
+    for secret_retrieval in secret_retrievals:
+        match secret_retrieval:
+            case SecretRetrievalAWS():
+                _get_aws_secret_cache().values.pop(secret_retrieval, None)
+            case SecretRetrievalEnv():
+                continue
+            case _:
+                assert_never(secret_retrieval)
 
 
 @functools.cache
@@ -107,11 +138,7 @@ def retrieve_basic_secret(
                 return file.read().rstrip("\n")
         case SecretRetrievalAWS():
             try:
-                return _get_aws_secret(
-                    secret_name=secret_retrieval.secret_name,
-                    region_name=secret_retrieval.region,
-                    sub_key=secret_retrieval.sub_key,
-                )
+                return _get_aws_secret(secret_retrieval=secret_retrieval)
             except Exception as e:
                 raise SecretRetrievalError(secret_retrieval) from e
         case _:

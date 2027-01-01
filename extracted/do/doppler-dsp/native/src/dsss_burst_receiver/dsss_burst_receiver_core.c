@@ -13,6 +13,7 @@
  */
 #include "doppler/dsss_burst_receiver/dsss_burst_receiver_core.h"
 
+#include "doppler/ccsds_tc/ccsds_tc.h"
 #include "doppler/cvt/cvt_core.h"
 #include "doppler/util/util_core.h"
 
@@ -21,29 +22,36 @@
 #include <math.h>
 
 /**
- * @brief Did the frame the demodulator just produced pass its trailer?
+ * @brief Check the frame the demodulator just produced: the verdict, and
+ *        what the check counted.
  *
  * Read from the demodulator's own soft bits rather than the caller's output
- * buffer, which may be absent or short. The verdict is what lets this object
- * honour its own rule that only a DECODED burst owns a span (§10.3): the
- * capture underneath arms the span on every emitted window, and this is the
- * one place that knows which of those were bursts.
+ * buffer, which may be absent or short, and which holds the frame as
+ * received: the stages are undone here on a copy. The verdict is what lets
+ * this object honour its own rule that only a DECODED burst owns a span
+ * (§10.3): the capture underneath arms the span on every emitted window, and
+ * this is the one place that knows which of those were bursts.
  */
-static int
-dsss_br_frame_valid (const dp_dsss_burst_receiver_state_t *s)
+static dp_wfm_frame_stage_rx_t
+dsss_br_check_frame (dp_dsss_burst_receiver_state_t *s)
 {
   const dp_burst_demod_state_t *d = s->demod;
   const size_t                  n = d->n_llr;
-  /* The verdict is the description's: its layout says where the trailer is,
-     and a description with no CRC stage is never valid (-1 is not 1). */
+  dp_wfm_frame_rx_t             rx;
+  memset (&rx, 0, sizeof rx); /* a refusal leaves it unwritten */
+  s->frame_valid = 0;
   if (n != s->frame_syms)
-    return 0;
+    return dp_wfm_frame_rx_total (&rx);
   uint8_t *fb = dp_xmalloc (n);
   for (size_t j = 0; j < n; j++)
     fb[j] = d->llr[j] < 0.0f; /* positive means bit 0 */
-  const int ok = dp_wfm_frame_desc_crc_ok (s->frame, fb) == 1;
+
+  dp_wfm_frame_ops_t ops;
+  dp_ccsds_tc_frame_ops (&ops, 1);
+  /* -1, nothing in the frame can be checked, is not valid */
+  s->frame_valid = dp_wfm_frame_check (s->frame, &ops, fb, &rx) == 1;
   free (fb);
-  return ok;
+  return dp_wfm_frame_rx_total (&rx);
 }
 
 dp_dsss_burst_receiver_state_t *
@@ -151,10 +159,36 @@ dp_dsss_burst_receiver_create_desc (
       }
   }
 
+  /* The chip clock runs with the carrier, so a receding burst lasts longer
+     than burst_len and a window of burst_len samples cuts its end off
+     (doppler#4225). The window holds the slowest burst the search can find:
+     the search covers doppler_uncertainty, and never less than half a cycle a
+     code period. The fastest burst is what min_gap is stated against. With no
+     carrier given the clock's rate is unknown, and both are burst_len. */
+  s->window_len = s->shortest_len = s->burst_len;
+  if (carrier_hz > 0.0 || carrier_hz < 0.0)
+    {
+      const double range   = fmax (doppler_uncertainty,
+                                   chip_rate / (2.0 * (double)acq_code_len));
+      const double ratio   = range / carrier_hz;
+      const double nominal = (double)s->burst_len;
+      if (carrier_hz < 0.0 || !(ratio < 1.0)
+          || !dp_size_from_double (ceil (nominal / (1.0 - ratio)),
+                                   &s->window_len))
+        {
+          if (why)
+            *why = "DsssBurstReceiver: carrier_hz must be 0 or above the "
+                   "Doppler range searched (doppler_uncertainty, and at least "
+                   "chip_rate / (2 * acq_code_len))";
+          goto fail;
+        }
+      s->shortest_len = (size_t)floor (nominal / (1.0 + ratio));
+    }
+
   /* ── The composed children ──────────────────────────────────────────
    * Certified individually; this object owns only the seam between them.
    *
-   * The capture takes `burst_len` because that is the one thing acquisition
+   * The capture takes `window_len` because that is the one thing acquisition
    * has no notion of -- and this object is where the frame is known, so it
    * is where the burst length comes from. noise_mode 0 = mean, matching
    * the burst search's own default. */
@@ -184,7 +218,7 @@ dp_dsss_burst_receiver_create_desc (
   (void)dp_bin_to_nrz (s->acq_code, acq_code_len, nrz, acq_code_len);
   for (size_t i = 0; i < n; i++)
     pre[i] = nrz[i / spc];
-  s->cap = dp_burst_capture_create (pre, n, s->burst_len, reps, fs, cn0_dbhz,
+  s->cap = dp_burst_capture_create (pre, n, s->window_len, reps, fs, cn0_dbhz,
                                     doppler_uncertainty, pfa, pd, 0,
                                     max_rate * fs * fs, 1);
   free (pre);
@@ -277,7 +311,7 @@ dp_dsss_burst_receiver_push_max_out (dp_dsss_burst_receiver_state_t *state,
      answers how many that is -- in samples, over the same input. Deriving it
      from the same numbers a second time is how the two come to disagree. */
   size_t windows
-      = dp_burst_capture_push_max_out (state->cap, x_len) / state->burst_len;
+      = dp_burst_capture_push_max_out (state->cap, x_len) / state->window_len;
   return windows * state->frame_syms;
 }
 
@@ -291,7 +325,7 @@ dp_dsss_burst_receiver_push_max_out (dp_dsss_burst_receiver_state_t *state,
  * deciding when two detections name one burst -- is the capture's.
  *
  * The window is BORROWED out of the capture's scratch: contiguous,
- * `burst_len` samples, valid until the next push(). It is not copied here,
+ * `window_len` samples, valid until the next push(). It is not copied here,
  * which is why the composition costs one memcpy per burst rather than two.
  */
 static size_t
@@ -305,23 +339,25 @@ dsss_br_demod_one (dp_dsss_burst_receiver_state_t *s, size_t i, uint8_t *out,
 
   double f0 = ce->doppler_hz_est / (s->chip_rate * (double)s->spc);
   dp_burst_demod_set_prior (s->demod, f0, 0);
-  size_t n = dp_burst_demod_demod (s->demod, w, s->burst_len, out, max_out);
+  size_t n = dp_burst_demod_demod (s->demod, w, s->window_len, out, max_out);
 
   /* Publish the event. These fields ARE the record a consumer receives, so
      they are written together, from one burst, and never left half-updated
      from a previous one. The first five are the capture's -- copied rather
      than re-derived, because the capture measured them; the last three are
      the demodulator's own estimates, which is the half this object adds. */
-  s->preamble_start     = ce->preamble_start;
-  s->doppler_hz_est     = ce->doppler_hz_est;
-  s->doppler_res_hz     = ce->doppler_res_hz;
-  s->cn0_dbhz_est       = ce->cn0_dbhz_est;
-  s->est_freq_hz        = s->demod->est_freq_hz;
-  s->est_rate_hz        = s->demod->est_rate_hz;
-  s->demod_cn0_dbhz     = s->demod->est_cn0_dbhz;
-  s->demod_timing_chips = s->demod->est_timing_chips;
-  s->frame_valid        = dsss_br_frame_valid (s);
-  s->n_bursts++;
+  s->preamble_start                   = ce->preamble_start;
+  s->doppler_hz_est                   = ce->doppler_hz_est;
+  s->doppler_res_hz                   = ce->doppler_res_hz;
+  s->cn0_dbhz_est                     = ce->cn0_dbhz_est;
+  s->est_freq_hz                      = s->demod->est_freq_hz;
+  s->est_rate_hz                      = s->demod->est_rate_hz;
+  s->demod_cn0_dbhz                   = s->demod->est_cn0_dbhz;
+  s->demod_timing_chips               = s->demod->est_timing_chips;
+  const dp_wfm_frame_stage_rx_t found = dsss_br_check_frame (s);
+  /* What the demodulator gave, not what @p out had room for. */
+  if (s->demod->n_llr == s->frame_syms)
+    s->n_bursts++;
 
   /* The burst's SOFT bits, alongside its record and for the same reason: one
      push can complete several, and a decoder handed the payload needs the
@@ -366,6 +402,11 @@ dsss_br_demod_one (dp_dsss_burst_receiver_state_t *s, size_t i, uint8_t *out,
     r->demod_cn0_dbhz     = s->demod_cn0_dbhz;
     r->demod_timing_chips = s->demod_timing_chips;
     r->frame_valid        = (uint8_t)s->frame_valid;
+    r->checked            = (uint32_t)found.checked;
+    r->units              = found.units;
+    r->ok                 = found.ok;
+    r->corrected          = found.corrected;
+    r->symbols            = found.symbols;
   }
   return n;
 }
@@ -559,7 +600,9 @@ size_t
 dp_dsss_burst_receiver_get_min_gap (
     const dp_dsss_burst_receiver_state_t *state)
 {
-  return state->cap->min_gap;
+  /* The capture's gap is behind a burst that fills its window. A shorter one
+     leaves the rest of the window to be dead air as well. */
+  return state->cap->min_gap + (state->window_len - state->shortest_len);
 }
 
 size_t

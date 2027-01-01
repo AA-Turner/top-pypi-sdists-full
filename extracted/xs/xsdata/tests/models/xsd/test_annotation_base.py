@@ -4,7 +4,7 @@ from xsdata.formats.dataclass.models.generics import AnyElement
 from xsdata.models.xsd import Annotation, AnnotationBase, Documentation
 
 
-class AnnotationBaseTest(TestCase):
+class AnnotationBaseTests(TestCase):
     def test_property_display_help(self) -> None:
         base = AnnotationBase()
         self.assertIsNone(base.display_help)
@@ -34,4 +34,14 @@ class AnnotationBaseTest(TestCase):
                 ]
             )
         )
-        self.assertEqual("I am a <p>test<span>!</span>\n</p>", base.display_help)
+        self.assertEqual("I am a \n\ntest!", base.display_help)
+
+        base.annotations.append(
+            Annotation(
+                documentations=[
+                    Documentation(content=[" "]),
+                    Documentation(content=["Another"]),
+                ]
+            )
+        )
+        self.assertEqual("I am a \n\ntest!\n\nAnother", base.display_help)

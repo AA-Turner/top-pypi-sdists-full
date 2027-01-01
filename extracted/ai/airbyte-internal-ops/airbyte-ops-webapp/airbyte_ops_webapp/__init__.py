@@ -1,1 +1,0 @@
-"""Connector pinning FastMCP app."""

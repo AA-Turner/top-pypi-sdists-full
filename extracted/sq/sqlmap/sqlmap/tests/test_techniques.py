@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Mocked-oracle / canned-input coverage for the self-contained extraction /
@@ -34,15 +34,19 @@ from _testutils import bootstrap, set_dbms, reset_dbms, save_attrs, restore_attr
 bootstrap()
 
 from lib.core.data import conf, kb
+from lib.utils.nonsql import grid
 from lib.core.datatype import AttribDict
 from lib.core.common import decodeDbmsHexValue
 from lib.core.common import getCurrentThreadData
+from lib.core.common import hashDBRetrieve
 from lib.core.common import hashDBWrite
 from lib.core.common import setTechnique
 from lib.core.enums import CHARSET_TYPE
 from lib.core.enums import PAYLOAD
 from lib.core.enums import PLACE
+from lib.core.exception import SqlmapConnectionException
 from lib.core.exception import SqlmapSyntaxException
+from lib.core.settings import PARTIAL_HEX_VALUE_MARKER
 from lib.core.settings import PARTIAL_VALUE_MARKER
 from lib.core.agent import agent
 from lib.core.unescaper import unescaper
@@ -50,6 +54,7 @@ from lib.request.connect import Connect
 from lib.request.connect import Connect as Request
 from lib.request import inject
 from lib.utils.hashdb import HashDB
+from plugins.dbms.mysql.syntax import Syntax
 
 import lib.techniques.union.use as uu
 import lib.techniques.error.use as eu
@@ -90,7 +95,7 @@ class _UnionCase(unittest.TestCase):
     def setUp(self):
         self._sc = {k: conf.get(k) for k in _UU_CONF}
         self._sk = {k: kb.get(k) for k in _UU_KB}
-        self._sqp = Request.queryPage
+        self._sqp = Request.__dict__["queryPage"]
         self._scounters = kb.get("counters")
         self._sinj_data = kb.injection.data
         self._shashdb = conf.get("hashDB")
@@ -109,6 +114,7 @@ class _UnionCase(unittest.TestCase):
         entry.vector = _UNION_VECTOR
         entry.where = PAYLOAD.WHERE.ORIGINAL
         kb.injection.data = {PAYLOAD.TECHNIQUE.UNION: entry}
+        kb.knownAnswers = {}
 
         # pass-through forge chain: the produced payload text is irrelevant - the mock
         # oracle answers from the EXPRESSION recorded out-of-band, not from the payload
@@ -223,6 +229,24 @@ class TestOneShotUnionUse(_UnionCase):
             if os.path.exists(path):
                 os.remove(path)
 
+    def test_json_exact_values(self):
+        set_dbms("Microsoft SQL Server")
+        kb.jsonAggMode = True
+        self._install_page('%s[{"a":12345678901234567890.1200,"b":1.500000000000000e+000,"c":true}]%s' % (kb.chars.start, kb.chars.stop))
+        self.assertEqual(uu._oneShotUnionUse("SELECT a,b,c FROM t"), _wrap(kb.chars.start, kb.chars.delimiter.join(("12345678901234567890.1200", "1.5", "1"))))
+
+    def test_nchar_not_turned_off_by_empty_result(self):
+        # e.g. empty table - otherwise, all non-ASCII characters of the following tables would be retrieved as '?'
+        nchar = kb.get("nchar")
+        set_dbms("Microsoft SQL Server")
+        try:
+            kb.nchar = True
+            self._install_page("<html>nothing useful here</html>")
+            self.assertIsNone(uu._oneShotUnionUse("SELECT a"))
+            self.assertTrue(kb.nchar)
+        finally:
+            kb.nchar = nchar
+
 
 class TestJsonAggExtraction(_UnionCase):
     """kb.jsonAggMode path: the page carries a JSON array between the markers (MySQL branch)."""
@@ -243,6 +267,22 @@ class TestJsonAggExtraction(_UnionCase):
         self.assertIn("bob", retVal)
         self.assertEqual(retVal.count(kb.chars.start), 2)
 
+    def test_trimmed_entries_warning(self):
+        entry = "<td>%sfoo%s</td>" % (kb.chars.start, kb.chars.stop)
+        messages = []
+        _, uu.singleTimeWarnMessage = uu.singleTimeWarnMessage, messages.append
+        kb.jsonAggMode = False
+        try:
+            self._install_page(2 * entry)
+            self.assertIn("foo", uu._oneShotUnionUse("SELECT name FROM users", False))
+            self.assertEqual(messages, [])
+
+            self._install_page("%s<td>%sbar</td>%s" % (entry, kb.chars.start, entry))
+            self.assertIn("foo", uu._oneShotUnionUse("SELECT name FROM users", False))
+            self.assertEqual(len(messages), 1)
+        finally:
+            uu.singleTimeWarnMessage = _
+
     def test_truncated_aggregate_sets_flag(self):
         # leading marker present but no trailing marker -> single-shot considered truncated
         page = "%sincomplete-json-array-no-stop" % kb.chars.start
@@ -250,6 +290,20 @@ class TestJsonAggExtraction(_UnionCase):
         retVal = uu._oneShotUnionUse("SELECT name FROM users", False)
         self.assertIsNone(retVal)
         self.assertTrue(kb.respTruncated)
+
+    def test_truncated_per_entry_aggregate_sets_flag(self):
+        # PostgreSQL STRING_AGG: every entry has its own markers, so a target truncating the value
+        # leaves complete entries plus a dangling (partial) leading marker - not a full result
+        set_dbms("PostgreSQL")
+        entries = "".join("%s%s%s" % (kb.chars.start, _, kb.chars.stop) for _ in ("a", "b"))
+        for cut in (kb.chars.start, kb.chars.start[:2]):
+            kb.respTruncated = False
+            self._install_page("<td>%s%sc</td>" % (entries, cut))
+            self.assertIsNone(uu._oneShotUnionUse("SELECT name FROM users", False))
+            self.assertTrue(kb.respTruncated)
+
+        self._install_page("<td>%s</td>" % entries)
+        self.assertEqual(uu._oneShotUnionUse("SELECT name FROM users", False), entries)
 
 
 class TestUnionUse(_UnionCase):
@@ -289,6 +343,29 @@ class TestUnionUse(_UnionCase):
         value = uu.unionUse("SELECT 1")
         self.assertIsNone(value)
 
+    def test_resumed_output_is_announced(self):
+        # Note: otherwise (e.g. whole table dump) stored data looks like freshly retrieved
+        self._install_page(_wrap(kb.chars.start, "v"))
+        saved, savedInfo, messages = uu.hashDBRetrieve, uu.logger.info, []
+        uu.logger.info = messages.append
+        try:
+            uu.unionUse("SELECT 1")
+            self.assertEqual(messages, [])
+            uu.hashDBRetrieve = lambda *args, **kwargs: _wrap(kb.chars.start, "a") + _wrap(kb.chars.start, "b")
+            uu.unionUse("SELECT 1")
+            self.assertEqual(messages, ["resumed 2 entries from the stored session"])
+        finally:
+            uu.hashDBRetrieve, uu.logger.info = saved, savedInfo
+
+    def test_ordering_kept_along_with_limit(self):
+        # Note: otherwise, 'ORDER BY id DESC LIMIT 1' results with an arbitrary row
+        set_dbms("CrateDB")
+        self._install_page(_wrap(kb.chars.start, "v"))
+        captured = []
+        agent.concatQuery = lambda expression, unpack=True: captured.append(expression) or expression
+        uu.unionUse("SELECT a,b FROM t ORDER BY a DESC LIMIT 1")
+        self.assertEqual(captured[-1], "SELECT a,b FROM t ORDER BY a DESC LIMIT 1")
+
 
 # ===========================================================================
 # UNION-based:  lib/techniques/union/use.py  (partial / LIMIT-loop branches)
@@ -316,7 +393,7 @@ class _UnionLimitCase(unittest.TestCase):
     def setUp(self):
         self._sc = {k: conf.get(k) for k in _UU_CONF_LIMIT}
         self._sk = {k: kb.get(k) for k in _UU_KB_LIMIT}
-        self._sqp = Request.queryPage
+        self._sqp = Request.__dict__["queryPage"]
         self._scounters = kb.get("counters")
         self._sinj_data = kb.injection.data
         self._shashdb = conf.get("hashDB")
@@ -338,6 +415,7 @@ class _UnionLimitCase(unittest.TestCase):
         entry.vector = _UNION_VECTOR_LIMIT
         entry.where = PAYLOAD.WHERE.NEGATIVE
         kb.injection.data = {PAYLOAD.TECHNIQUE.UNION: entry}
+        kb.knownAnswers = {}
 
         # record the expression seen by each _oneShotUnionUse so the oracle can branch on it
         def rec_concat(expression, unpack=True):
@@ -408,6 +486,28 @@ class TestUnionPartialDump(_UnionLimitCase):
         value = uu.unionUse("SELECT name FROM users")
         self.assertEqual([uu.unArrayizeValue(v) for v in value], ["alice", "bob"])
 
+        # special column types are being preprocessed
+        value = uu.unionUse("SELECT CONVERT(VARBINARY(MAX),name) FROM users", dump=True)
+        self.assertEqual([uu.unArrayizeValue(v) for v in value], ["alice", "bob"])
+
+    def test_missing_row_warning(self):
+        self._install_row_oracle([("1", "a"), ("2", "b"), ("3", "c")])
+        oracle = Request.queryPage
+        checkInband = uu.Request.checkInband
+        _, uu.singleTimeWarnMessage = uu.singleTimeWarnMessage, lambda message: messages.append(message)
+        try:
+            messages = []
+            uu.Request.checkInband = staticmethod(lambda payload=None: True)
+            uu.unionUse("SELECT id,name FROM users")
+            self.assertEqual(messages, [])
+
+            uu.Request.queryPage = staticmethod(lambda *args, **kwargs: ("", AttribDict(), 500) if "LIMIT 1,1" in agent._lastexpr else oracle(*args, **kwargs))
+            self.assertEqual(list(uu.unionUse("SELECT id,name FROM users")), [["1", "a"], ["3", "c"]])
+            self.assertEqual(len(messages), 1)
+        finally:
+            uu.singleTimeWarnMessage = _
+            uu.Request.checkInband = staticmethod(checkInband)
+
     def test_query_count_matches_rows(self):
         # one COUNT query + one query per row = 4 UNION requests for 3 rows
         rows = [("1", "a"), ("2", "b"), ("3", "c")]
@@ -439,6 +539,19 @@ class TestUnionPartialDump(_UnionLimitCase):
         self._install_row_oracle(rows, count=5)
         value = uu.unionUse("SELECT name FROM users", dump=True)
         self.assertEqual([uu.unArrayizeValue(v) for v in value], ["b", "c", "d"])
+
+    def test_offset_past_the_last_row(self):
+        # must not end up with the first row
+        conf.limitStart = 2
+        self._install_row_oracle([("solo",)])
+        self.assertEqual(uu.unionUse("SELECT name FROM users", dump=True), [])
+
+    def test_empty_rows_preserved(self):
+        self._install_row_oracle([("alice",), ("",), ("None",), ("bob",)])
+        self.assertEqual([uu.unArrayizeValue(_) for _ in uu.unionUse("SELECT name FROM users")], ["alice", "", "None", "bob"])
+
+        self._install_row_oracle([("1", "alice"), ("", ""), ("2", "")])
+        self.assertEqual(list(uu.unionUse("SELECT id,name FROM users")), [["1", "alice"], ["", ""], ["2", ""]])
 
 
 class TestOneShotUnionUseLimited(_UnionLimitCase):
@@ -483,7 +596,7 @@ class _ErrorCase(unittest.TestCase):
     def setUp(self):
         self._sc = {k: conf.get(k) for k in _ERR_CONF}
         self._sk = {k: kb.get(k) for k in _ERR_KB}
-        self._sqp = Request.queryPage
+        self._sqp = Request.__dict__["queryPage"]
         self._scounters = kb.get("counters")
         self._stechnique = kb.get("technique")
         self._sinj_data = kb.injection.data
@@ -514,6 +627,7 @@ class _ErrorCase(unittest.TestCase):
         entry.vector = _ERR_VECTOR
         entry.where = PAYLOAD.WHERE.ORIGINAL
         kb.injection.data = {PAYLOAD.TECHNIQUE.ERROR: entry}
+        kb.knownAnswers = {}
 
         # pass-through forge chain: the produced payload text carries the injExpression so
         # the oracle can (optionally) branch on the requested field; agent.payload returns
@@ -645,6 +759,50 @@ class TestOneShotErrorUse(_ErrorCase):
         self._install_page(self._wrap(""))
         self.assertEqual(eu._oneShotErrorUse("SELECT x"), "")
 
+    def test_no_cast_without_hex_refetch(self):
+        # numbers (e.g. count) are mangled by hexadecimal encoding without casting, thus everything used to be lost
+        set_dbms("MySQL")
+        refetched = []
+        params = {"errorUse": inject.errorUse, "isTechniqueAvailable": inject.isTechniqueAvailable, "initTechnique": inject.initTechnique}
+        noCast, hexConvert, binaryFields = conf.get("noCast"), conf.get("hexConvert"), conf.get("binaryFields")
+
+        def errorUse(*args):
+            if conf.hexConvert:
+                refetched.append(True)
+                return [u"fine"]
+            return [u"\xf0\x9f\x98\x80"]
+
+        inject.errorUse, inject.isTechniqueAvailable, inject.initTechnique = errorUse, lambda technique: technique == PAYLOAD.TECHNIQUE.ERROR, lambda *args: None
+
+        try:
+            conf.hexConvert, conf.binaryFields = False, None
+            for conf.noCast, expected in ((False, (True, u"fine")), (True, (False, u"\xf0\x9f\x98\x80"))):
+                del refetched[:]
+                value = uu.unArrayizeValue(inject.getValue("SELECT name FROM users", dump=True))
+                self.assertEqual((bool(refetched), value), expected)
+        finally:
+            for name in params:
+                setattr(inject, name, params[name])
+            conf.noCast, conf.hexConvert, conf.binaryFields = noCast, hexConvert, binaryFields
+
+    def test_plain_value_not_resumed_for_hex(self):
+        # value corrupted by the page charset would be otherwise resumed instead of being re-fetched in its hexadecimal form
+        store = {}
+        hashDBRetrieve, hashDBWrite, hexConvert, binaryFields = eu.hashDBRetrieve, eu.hashDBWrite, conf.get("hexConvert"), conf.get("binaryFields")
+        eu.hashDBRetrieve = lambda key, *args, **kwargs: store.get(key)
+        eu.hashDBWrite = lambda key, value, *args: store.__setitem__(key, value)
+        try:
+            self._install_page(self._wrap("\\xf0"))
+            self.assertEqual(eu._oneShotErrorUse("SELECT name FROM users", "name"), "\\xf0")
+            self._install_page(self._wrap("616263"))
+            self.assertEqual(eu._oneShotErrorUse("SELECT name FROM users", "name"), "\\xf0")
+            conf.hexConvert = True
+            self.assertEqual(eu._oneShotErrorUse("SELECT name FROM users", "name"), "abc")
+            conf.hexConvert, conf.binaryFields = False, ["name"]
+            self.assertEqual(eu._oneShotErrorUse("SELECT name FROM users", "name"), "616263")
+        finally:
+            eu.hashDBRetrieve, eu.hashDBWrite, conf.hexConvert, conf.binaryFields = hashDBRetrieve, hashDBWrite, hexConvert, binaryFields
+
 
 class TestOneShotErrorUseChunking(_ErrorCase):
     """The MySQL multi-chunk reassembly loop: with kb.errorChunkLength set, output >= chunk
@@ -675,6 +833,50 @@ class TestOneShotErrorUseChunking(_ErrorCase):
         # a field is required for the SUBSTRING windowing branch to engage
         self.assertEqual(eu._oneShotErrorUse("SELECT data FROM t", field="data"), secret)
 
+    def test_decoded_entity_is_not_the_last_chunk(self):
+        # unescaped entity (e.g. value itself containing &amp;) gets decoded, making a (full) chunk look like a short one
+        secret = "x&amp;yzabcdefghi"
+        kb.errorChunkLength = 8
+
+        def oracle(payload=None, content=False, raise404=False, **kwargs):
+            off, length = (int(_) for _ in re.search(r"MID\(.*?,(\d+),(\d+)\)", payload).groups())
+            return ("%s%s%s" % (kb.chars.start, secret[off - 1:off - 1 + length].replace("&amp;", "&"), kb.chars.stop), {}, 200) if content else None
+        eu.Request.queryPage = staticmethod(oracle)
+
+        self.assertEqual(eu._oneShotErrorUse("SELECT data FROM t", field="data"), "x&yzabcdefghi")
+
+
+    def test_trimmed_chunk_without_hex_retains_content(self):
+        # Firebird/Access have no <hex> query, so the \xff sentinel could never trigger a refetch
+        set_dbms("Firebird")
+        kb.errorChunkLength = 1
+        secret = "abc"
+
+        def oracle(payload=None, content=False, raise404=False, **kwargs):
+            match = re.search(r"FROM\s+(\d+)\s+FOR\s+(\d+)", payload or "")
+            offset, length = int(match.group(1)), int(match.group(2))
+            chunk = secret[offset - 1:offset - 1 + length]
+            page = "<html>%s%s</html>" % (kb.chars.start, chunk) if offset == 1 else "%s%s%s" % (kb.chars.start, chunk, kb.chars.stop)
+            return (page, {}, 200) if content else None
+        Request.queryPage = staticmethod(oracle)
+        eu.Request.queryPage = staticmethod(oracle)
+
+        value = eu._oneShotErrorUse("SELECT data FROM t", field="data")
+        self.assertEqual(value, secret)
+        self.assertNotIn("\\xff", value)
+
+    def test_trimmed_chunk_with_hex_keeps_refetch_sentinel(self):
+        set_dbms("MySQL")
+        kb.errorChunkLength = 4
+        page = "<html>%s%s</html>" % (kb.chars.start, "abc")
+
+        def oracle(payload=None, content=False, raise404=False, **kwargs):
+            return (page, {}, 200) if content else None
+        Request.queryPage = staticmethod(oracle)
+        eu.Request.queryPage = staticmethod(oracle)
+
+        self.assertTrue(eu._oneShotErrorUse("SELECT data FROM t", field="data").endswith("\\xff"))
+
 
 class TestErrorFields(_ErrorCase):
     """_errorFields iterates the field list, recovering one value per column."""
@@ -691,16 +893,14 @@ class TestErrorFields(_ErrorCase):
         self.assertEqual(values, ["root@localhost"])
 
     def test_empty_field_yields_null(self):
-        # a field listed in emptyFields is short-circuited to the NULL sentinel (no oracle hit)
-        from lib.core.settings import NULL
-
+        # a field listed in emptyFields is short-circuited to the NULL marker (no oracle hit)
         def boom(*a, **k):
             raise AssertionError("oracle must not be called for an empty field")
         Request.queryPage = staticmethod(boom)
         eu.Request.queryPage = staticmethod(boom)
         values = eu._errorFields("SELECT col FROM t", "col", ["col"],
                                  emptyFields=["col"], suppressOutput=True)
-        self.assertEqual(values, [NULL])
+        self.assertEqual(values, [" "])
 
     def test_rownum_field_skipped(self):
         # a "ROWNUM " field is skipped entirely (Oracle limit artifact)
@@ -751,8 +951,9 @@ class TestErrorUse(_ErrorCase):
         Request.queryPage = staticmethod(oracle)
         eu.Request.queryPage = staticmethod(oracle)
 
-        value = eu.errorUse("SELECT name FROM users", dump=True)
-        self.assertEqual([eu.unArrayizeValue(v) for v in value], ["alice", "bob", "carol"])
+        for column in ("name", "CONVERT(VARBINARY(MAX),name)", "(name).STAsText()"):  # Note: special column types are being preprocessed
+            value = eu.errorUse("SELECT %s FROM users" % column, dump=True)
+            self.assertEqual([eu.unArrayizeValue(v) for v in value], ["alice", "bob", "carol"], msg=column)
 
     def test_dump_zero_count_returns_empty(self):
         # COUNT yields "0" (non-positive) -> the query returned no output -> None
@@ -767,6 +968,45 @@ class TestErrorUse(_ErrorCase):
         eu.Request.queryPage = staticmethod(oracle)
         # a "0" count is truthy-but-not-positive -> empty-table sentinel (returns [])
         self.assertEqual(eu.errorUse("SELECT name FROM users", dump=True), [])
+
+    def test_offset_past_the_last_row(self):
+        # must not end up with the first row
+        conf.limitStart = 2
+
+        def oracle(payload=None, content=False, raise404=False, **kwargs):
+            return (self._wrap("1" if "COUNT" in payload.upper() else "solo"), {}, 200) if content else None
+        Request.queryPage = staticmethod(oracle)
+        eu.Request.queryPage = staticmethod(oracle)
+        self.assertEqual(eu.errorUse("SELECT name FROM users", dump=True), [])
+
+    def test_firebird_escaped_bytes(self):
+        # conversion error from string "...#xc5#xa1..."
+        set_dbms("Firebird")
+        self._install_page(self._wrap("#xc5#xa1#xc4#x91 #x41#x0a#xe6#x97#xa5"))
+        self.assertEqual(eu.errorUse("SELECT name"), u"\u0161\u0111 #x41\n\u65e5")
+
+    def test_h2_escaped_characters(self):
+        # Data conversion error converting "...a\\b\000a..."
+        from lib.core.common import Backend
+        set_dbms("H2")
+        Backend.setVersion("2.2")
+        self._install_page(self._wrap('C:\\\\\\\\000a\\000a\\00a0""x""'))
+        self.assertEqual(eu.errorUse("SELECT name"), u'C:\\\\000a\n\xa0"x"')
+
+    def test_oracle_order_of_rows(self):
+        # without sorting, (separate) retrievals of indexed and non-indexed columns have a different order of rows
+        set_dbms("Oracle")
+        seen = []
+
+        def oracle(payload=None, content=False, raise404=False, **kwargs):
+            seen.append(payload)
+            return (self._wrap("2" if "COUNT" in payload.upper() else "x"), {}, 200) if content else None
+        Request.queryPage = staticmethod(oracle)
+        eu.Request.queryPage = staticmethod(oracle)
+        eu.errorUse("SELECT NAME,PASSWORD FROM SYS.USER$")
+        seen = [_ for _ in seen if "WHERE CAP=" in _]
+        self.assertEqual(len(seen), 4)
+        self.assertTrue(all("FROM SYS.USER$ ORDER BY ROWNUM) WHERE CAP=" in _ for _ in seen), msg=seen)
 
 
 # ===========================================================================
@@ -784,9 +1024,6 @@ class TestLdapPureHelpers(unittest.TestCase):
 
     def test_ldap_literal_backslash(self):
         self.assertEqual(ldap._ldapLiteral("a\\b"), "a\\5cb")
-
-    def test_transport_encode(self):
-        self.assertEqual(ldap._transportEncode("a b&c=d"), "a%20b%26c%3Dd")
 
     def test_is_password_param(self):
         self.assertTrue(ldap._isPasswordParam("password"))
@@ -817,11 +1054,11 @@ class TestLdapPureHelpers(unittest.TestCase):
         self.assertIsNone(ldap._fingerprintByError(None))
 
     def test_grid_renders_table(self):
-        grid = ldap._grid(["a", "bb"], [["1", "2"], ["33", "4"]])
-        self.assertIn("| a  | bb |", grid)
-        self.assertIn("| 33 | 4  |", grid)
+        output = grid(["a", "bb"], [["1", "2"], ["33", "4"]])
+        self.assertIn("| a  | bb |", output)
+        self.assertIn("| 33 | 4  |", output)
         # header + 2 rows + 4 separators (top, under-header, ... actually 3 borders + n rows)
-        self.assertEqual(grid.count("+----+----+"), 3)
+        self.assertEqual(output.count("+----+----+"), 3)
 
     def test_charset_includes_metachars_escaped(self):
         # filter metacharacters ARE extractable - _ldapLiteral() escapes them, so a value containing
@@ -843,7 +1080,7 @@ class TestLdapPureHelpers(unittest.TestCase):
         # compound probe closes its own (&...) and opens a suffix-eater
         compound = b.presence("uid", constraint=("ou", "people"))
         self.assertIn("(ou=people)", compound)
-        self.assertIn("(objectClass=", compound)
+        self.assertTrue(re.search(r"\(cn=\w+\*\Z", compound))
 
     def test_probe_builder_default_breakout(self):
         b = ldap._ProbeBuilder(None)
@@ -874,6 +1111,13 @@ class _LdapOracleCase(unittest.TestCase):
         directory = self.DIRECTORY
 
         def fake_send(place, parameter, value):
+            match = re.search(r"\(&(.+)\)\(cn=[^()]*\Z", value)     # closed (compound) filter, where the last assertion only consumes the original suffix
+            if match:
+                for negated, attr, pat in re.findall(r"\((!\()?(\w+)=([^()]*)\)", match.group(1)):
+                    matches = attr in directory and (directory[attr].startswith(pat.rstrip("*")) if pat.endswith("*") else directory[attr] == pat)
+                    if matches == bool(negated):
+                        return "FALSE-PAGE-baseline-content"
+                return "TRUE-CONTENT-stable-match"
             assertions = re.findall(r"\((\w+)=([^()]*)", value)
             if not assertions:
                 return "FALSE-PAGE-baseline-content"
@@ -925,9 +1169,11 @@ class TestLdapOracle(_LdapOracleCase):
         oracle, builder = self._oracle(), ldap._ProbeBuilder(")")
         self.assertEqual(ldap._inferAttribute(oracle, builder, "mail"), "bob")
 
-    def test_infer_attribute_missing_none(self):
+    def test_infer_attribute_missing_is_confirmed_empty(self):
+        # _inferAttribute extracts a value (None is reserved for an inconclusive abort); existence is
+        # established separately with _exists() before callers treat a value as meaningful
         oracle, builder = self._oracle(), ldap._ProbeBuilder(")")
-        self.assertIsNone(ldap._inferAttribute(oracle, builder, "zzz"))
+        self.assertEqual(ldap._inferAttribute(oracle, builder, "zzz"), "")
 
     def test_enumerate_entry_keys(self):
         oracle, builder = self._oracle(), ldap._ProbeBuilder(")")
@@ -1015,6 +1261,17 @@ class TestGraphqlPureHelpers(unittest.TestCase):
         self.assertEqual(gql._parseJSON('{"a": 1}'), {"a": 1})
         self.assertIsNone(gql._parseJSON("not json"))
         self.assertIsNone(gql._parseJSON(""))
+
+    def test_too_deep_json(self):
+        import lib.techniques.ldap.inject as ldap
+        import lib.techniques.nosql.inject as nosql
+        from lib.core.datatype import AttribDict
+        from lib.parse.openapi import _loadSpec
+        page = '{"entries":%s' % ('[' * 100000)
+        self.assertIsNone(gql._parseJSON(page))
+        self.assertIsNone(nosql._records(page))
+        self.assertFalse(ldap._dumpInband(AttribDict({"template": page}), None))
+        self.assertRaises(ValueError, _loadSpec, page)
 
     def test_is_graphql_response(self):
         self.assertTrue(gql._isGraphQLResponse('{"data": {"__typename": "Query"}}'))
@@ -1253,12 +1510,12 @@ def _make_sql_truth(secret, dialect):
         if m:
             op, n, L = m.group(2), int(m.group(3)), len(secret)
             return (L >= n) if op == ">=" else (L > n) if op == ">" else (L == n)
-        m = re.search(r"\((?:ASCII|UNICODE)\((?:SUBSTRING|SUBSTR)\(\((.+?)\),(\d+),1\)\)\s*&\s*(\d+)\)>0", cond)
+        m = re.search(r"\((?:ASCII|UNICODE|ORD\(CONVERT)\((?:SUBSTRING|SUBSTR)\(\((.+?)\),(\d+),1\)(?: USING ucs2\))?\)\s*&\s*(\d+)\)>0", cond)
         if m:
             pos, bit = int(m.group(2)), int(m.group(3))
             c = ord(secret[pos - 1]) if pos - 1 < len(secret) else 0
             return (c & bit) > 0
-        m = re.search(r"(?:ASCII|UNICODE)\((?:SUBSTRING|SUBSTR)\(\((.+?)\),(\d+),1\)\)\s*(>=|>|=)\s*(\d+)", cond)
+        m = re.search(r"(?:ASCII|UNICODE|ORD\(CONVERT)\(?(?:SUBSTRING|SUBSTR)\(\((.+?)\),(\d+),1\)(?: USING ucs2\))?\)\s*(>=|>|=)\s*(\d+)", cond)
         if m:
             pos, op, n = int(m.group(2)), m.group(3), int(m.group(4))
             c = ord(secret[pos - 1]) if pos - 1 < len(secret) else 0
@@ -1341,10 +1598,10 @@ class TestGraphqlDumpTable(unittest.TestCase):
         d = self.DIALECT
         colFrom = d.columnFrom("users")
         responses = {
-            "(SELECT COUNT(*) %s)" % colFrom: "2",
+            "(SELECT CAST(COUNT(*) AS CHAR(10)) %s)" % colFrom: "2",
             "(SELECT %s %s %s)" % (d.columnCol, colFrom, d.paginate(d.columnCol, 0)): "id",
             "(SELECT %s %s %s)" % (d.columnCol, colFrom, d.paginate(d.columnCol, 1)): "name",
-            "(SELECT COUNT(*) FROM %s)" % d.fromIdent("users"): "2",
+            "(SELECT CAST(COUNT(*) AS CHAR(10)) FROM %s)" % d.fromIdent("users"): "2",
             d.row(["id", "name"], "users", 0): gql.COL_SEP.join(("1", "alice")),
             d.row(["id", "name"], "users", 1): gql.COL_SEP.join(("2", "bob")),
         }
@@ -1379,11 +1636,8 @@ class TestGraphqlParseRows(unittest.TestCase):
     def test_parse_rows_non_json(self):
         self.assertIsNone(gql._parseRows("not json", None))
 
-    def test_grid_empty(self):
-        self.assertEqual(gql._grid([], []), "(empty)")
-
     def test_grid_renders(self):
-        out = gql._grid(["a", "b"], [["1", "22"]])
+        out = grid(["a", "b"], [["1", "22"]])
         self.assertIn("| a | b  |", out)
         self.assertIn("| 1 | 22 |", out)
 
@@ -1411,7 +1665,7 @@ class _InferenceCase(unittest.TestCase):
     def setUp(self):
         self._saved_conf = {k: conf.get(k) for k in _CONF}
         self._saved_kb = {k: kb.get(k) for k in _KB}
-        self._saved_qp = Connect.queryPage
+        self._saved_qp = Connect.__dict__["queryPage"]
         self._saved_processChar = kb.data.get("processChar")
         for k, v in _CONF.items():
             conf[k] = v
@@ -1494,6 +1748,48 @@ class TestRangeLimiting(_InferenceCase):
         # combined window: chars 3..6 inclusive -> "CDEF"
         _, value = self._bisect(self.SECRET, firstChar=3, lastChar=6)
         self.assertEqual(value, "CDEF")
+
+    def test_last_char_not_bypassed_by_prediction_shortcut(self):
+        # A common-output prediction hit asks for full-value equality; with --last active that must
+        # not discard the range limit and return the whole wordlist candidate.
+        conf.lastChar = 2
+        conf.noHuffman = True
+        saved = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        savedGetTechData = inf.getTechniqueData
+        savedPartRun, savedCommon = kb.get("partRun"), kb.get("commonOutputs")
+        vector = AttribDict()
+        vector.vector = inf.INFERENCE_MARKER
+        vector.title = "mock"
+        vector.falseCode = vector.trueCode = None
+        try:
+            inf.getTechniqueData = lambda: vector
+            kb.partRun = "Tables"
+            kb.commonOutputs = {"Tables": set(["admin"])}
+            agent.prefixQuery = lambda x: x
+            agent.suffixQuery = lambda x: x
+            agent.payload = lambda *args, **kwargs: kwargs.get("newValue")
+
+            def oracle(payload=None, *args, **kwargs):
+                if "admin" in (payload or ""):
+                    return True                  # the whole-value shortcut probe
+                match = _PARSE.search(payload)
+                if not match:
+                    return False
+                idx, op, threshold = int(match.group(1)), match.group(2), int(match.group(3))
+                ch = ord("admin"[idx - 1]) if 0 <= idx - 1 < 5 else 0
+                return (ch > threshold) if op == ">" else (ch == threshold)
+
+            Connect.queryPage = staticmethod(oracle)
+            inf.Request.queryPage = staticmethod(oracle)
+            self._reset_thread()
+            kb.knownAnswers = {inf.getTechnique(): False}
+            _, value = inf.bisection(TEMPLATE, "SELECT secret", length=5, dump=False)
+            self.assertEqual(value, "ad")
+        finally:
+            kb.knownAnswers = {}
+            inf.getTechniqueData = savedGetTechData
+            kb.partRun, kb.commonOutputs = savedPartRun, savedCommon
+            restore_attrs(saved)
 
 
 class TestHexConvert(_InferenceCase):
@@ -1592,6 +1888,93 @@ class TestHexEncodedShortcutsGated(_InferenceCase):
         self.assertEqual(calls["guess"], 0, "shortcuts must be skipped for a --binary-fields column")
         self.assertEqual(calls["litmus"], 0)
 
+    def test_litmus_skipped_for_range_limited_subsets(self):
+        conf.hexConvert = False
+        kb.lowCardCache = {}
+        calls = {"litmus": 0}
+
+        def litmus_spy(*args, **kwargs):
+            calls["litmus"] += 1
+            return True
+
+        inf.oracleReliabilityLitmus = litmus_spy
+        conf.firstChar = 2
+        _, value = self._bisect("Hello", expression="SELECT secret", length=5, dump=True)
+        self.assertEqual(value, "ello")
+        self.assertEqual(calls["litmus"], 0)
+        conf.firstChar = None
+        _, value = self._bisect("Hello", expression="SELECT secret", length=5, dump=True, firstChar=2)
+        self.assertEqual(value, "ello")
+        self.assertEqual(calls["litmus"], 0)
+
+    def _wire_low_card_context(self, expression):
+        vector = AttribDict()
+        vector.vector = inf.INFERENCE_MARKER
+        vector.title = "mock"
+        vector.falseCode = vector.trueCode = None
+        savedGetTechData = inf.getTechniqueData
+        savedHashWrite = inf.hashDBWrite
+        savedAgent = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        writes = []
+
+        inf.getTechniqueData = lambda: vector
+        inf.valueMatchCondition = lambda expr, candidate: "MATCH"
+        inf.hashDBWrite = lambda key, value: writes.append((key, value))
+        agent.prefixQuery = lambda x: x
+        agent.suffixQuery = lambda x: x
+        agent.payload = lambda *args, **kwargs: kwargs.get("newValue")
+
+        def oracle(payload=None, *args, **kwargs):
+            if payload == "MATCH":
+                return True
+            match = _PARSE.search(payload)
+            if not match:
+                return False
+            idx, op, threshold = int(match.group(1)), match.group(2), int(match.group(3))
+            ch = ord("Hello"[idx - 1]) if 0 <= idx - 1 < 5 else 0
+            return (ch > threshold) if op == ">" else (ch == threshold)
+
+        Connect.queryPage = staticmethod(oracle)
+        inf.Request.queryPage = staticmethod(oracle)
+        kb.lowCardCache[inf.normalizedExpression(expression)] = {"Hello": 3}
+        return writes, (savedGetTechData, savedHashWrite, savedAgent)
+
+    def _restore_low_card_context(self, saved):
+        savedGetTechData, savedHashWrite, savedAgent = saved
+        inf.getTechniqueData = savedGetTechData
+        inf.hashDBWrite = savedHashWrite
+        restore_attrs(savedAgent)
+
+    def test_low_card_hit_propagates_to_hashdb_write(self):
+        conf.hexConvert = False
+        expression = "SELECT secret"
+        writes, saved = self._wire_low_card_context(expression)
+        try:
+            self._reset_thread()
+            _, value = inf.bisection(TEMPLATE, expression, length=5, dump=True)
+            self.assertEqual(value, "Hello")
+            self.assertIn((expression, "Hello"), writes)
+        finally:
+            self._restore_low_card_context(saved)
+
+    def test_low_card_hit_respects_range_limit(self):
+        conf.hexConvert = False
+        expression = "SELECT secret"
+        writes, saved = self._wire_low_card_context(expression)
+        try:
+            self._reset_thread()
+            conf.firstChar = 2
+            _, value = inf.bisection(TEMPLATE, expression, length=5, dump=True)
+            self.assertEqual(value, "ello")
+            self.assertEqual(writes, [])
+            self._reset_thread()
+            conf.firstChar = None
+            _, value = inf.bisection(TEMPLATE, expression, length=5, dump=True, firstChar=2)
+            self.assertEqual(value, "ello")
+            self.assertEqual(writes, [])
+        finally:
+            self._restore_low_card_context(saved)
+
 
 class TestRecordDumpValue(unittest.TestCase):
     _KB = ("lowCardCache", "dumpCharset", "dumpCharsetStable", "dumpLengths", "dumpMatch")
@@ -1660,6 +2043,7 @@ class TestResumeFromHashDB(_InferenceCase):
             conf.hashDB.closeAll()
         except Exception:
             pass
+        getCurrentThreadData().hashDBCursor = None
         if os.path.exists(self.path):
             os.remove(self.path)
         _InferenceCase.tearDown(self)
@@ -1682,6 +2066,50 @@ class TestResumeFromHashDB(_InferenceCase):
         self.assertEqual(value, "ABCDE")
         self.assertGreater(count, 0)     # it did real work for "CDE"
 
+    def test_session_can_be_skipped(self):
+        hashDBWrite("SELECT cached", "STALE")
+        self._install_oracle("fresh")
+        self._reset_thread()
+        count, value = inf.bisection(TEMPLATE, "SELECT cached", length=5, resume=False)
+        self.assertEqual(value, "fresh")
+        self.assertGreater(count, 0)
+
+    def test_resumed_value_is_encoded(self):
+        # resumed value has to be the same as the originally retrieved one
+        hashDBWrite("SELECT cached", "a\nb\x1b")
+        kb.safeCharEncode = True
+        try:
+            self.assertEqual(self._bisect("ignored", expression="SELECT cached", length=4)[1], "a\\nb\\x1b")
+        finally:
+            kb.safeCharEncode = False
+
+    def test_interrupted_value(self):
+        # already retrieved part has to be continued, except if it is not the start of the value (i.e. '--first')
+        def queryPage(payload=None, *args, **kwargs):
+            requests.append(payload)
+            if len(requests) == limit:
+                raise KeyboardInterrupt
+            return oracle(payload, *args, **kwargs)
+
+        kb.inferenceMode = True
+        for conf.hexConvert, conf.firstChar, marker in ((False, None, PARTIAL_VALUE_MARKER), (True, None, PARTIAL_HEX_VALUE_MARKER), (False, 3, None)):
+            expression = "SELECT data%s%s" % (conf.hexConvert, conf.firstChar)
+            self._install_oracle("4142434445464748")
+            oracle, requests, limit = inf.Request.queryPage, [], 70
+            Connect.queryPage = inf.Request.queryPage = staticmethod(queryPage)
+            self._reset_thread()
+            self.assertRaises(KeyboardInterrupt, inf.bisection, TEMPLATE, expression, length=16)
+            stored = hashDBRetrieve(expression) or ""
+            self.assertTrue(re.search(r"\A%s4142\d+\Z" % re.escape(marker), stored) if marker else not stored, stored)
+
+            # continued
+            count, limit = len(requests), None
+            self._reset_thread()
+            value = inf.bisection(TEMPLATE, expression, length=16)[1]
+            self.assertEqual(value, {None: "42434445464748", PARTIAL_VALUE_MARKER: "4142434445464748", PARTIAL_HEX_VALUE_MARKER: "ABCDEFGH"}[marker])
+            self.assertFalse(marker and any(re.search(r",[1-4],1\)", _) for _ in requests[count:]))
+            self.assertEqual(hashDBRetrieve(expression), value if marker else None)
+
 
 class TestQueryOutputLength(_InferenceCase):
     def test_length_retrieved(self):
@@ -1695,6 +2123,16 @@ class TestQueryOutputLength(_InferenceCase):
         self._install_oracle("7")
         self._reset_thread()
         self.assertEqual(int(inf.queryOutputLength("SELECT data", TEMPLATE)), 7)
+
+    def test_query_output_length_of_null(self):
+        # NULL (i.e. blank) must not be taken for an empty string (i.e. length 0)
+        saved = inf.bisection
+        try:
+            for value, expected in ((" ", None), ("0", "0")):
+                inf.bisection = lambda *args, **kwargs: (5, value)
+                self.assertEqual(inf.queryOutputLength("SELECT data", "x"), expected)
+        finally:
+            inf.bisection = saved
 
     def test_digits_charset_extracts_number(self):
         # direct bisection with the DIGITS charset (queryOutputLength's inner call)
@@ -1750,6 +2188,7 @@ class TestConfigUnion(unittest.TestCase):
 
     def test_inverted_range_raises(self):
         self.assertRaises(SqlmapSyntaxException, uu.configUnion, char="NULL", columns="9-2")
+        self.assertRaises(SqlmapSyntaxException, uu.configUnion, char="NULL", columns="0-2")
 
     def test_non_string_char_ignored(self):
         # a non-string char leaves kb.uChar untouched (early return)
@@ -1820,6 +2259,413 @@ class TestCharsetCorruptionDetection(unittest.TestCase):
     def test_low_hex_escape_not_flagged(self):
         # a literal low '\x41' (ASCII 'A') is not an undecodable-byte marker
         self.assertFalse(inject._pageCharsetCorrupted(u"literal \\x41 text"))
+
+    def test_refetch(self):
+        # values that legitimately look like corrupted ones (e.g. U+0085), as well as binary columns, must not prevent the repair of others
+        names = ("isTechniqueAvailable", "errorUse", "setTechnique", "getTechnique")
+        saved = dict((_, getattr(inject, _)) for _ in names)
+        savedConf = dict((_, conf.get(_)) for _ in ("hexConvert", "noCast", "binaryFields", "direct", "dnsDomain"))
+        savedSafe = kb.safeCharEncode
+        try:
+            set_dbms("MySQL")
+            conf.hexConvert = conf.noCast = conf.direct = conf.dnsDomain = None
+            conf.binaryFields = ["photo"]
+            inject.isTechniqueAvailable = lambda _: _ == PAYLOAD.TECHNIQUE.ERROR
+            inject.setTechnique = lambda _: None
+            inject.getTechnique = lambda: PAYLOAD.TECHNIQUE.ERROR
+            inject.errorUse = lambda query, dump=False: [u"\\x85", u"\u0161"] if conf.hexConvert else [u"\\x85", u"\\xc5\\xa1"]
+            self.assertEqual(inject.getValue("SELECT name FROM users", union=False, blind=False, time=False), [u"\\x85", u"\u0161"])
+        finally:
+            for _ in names:
+                setattr(inject, _, saved[_])
+            for _ in savedConf:
+                conf[_] = savedConf[_]
+            kb.safeCharEncode = savedSafe
+            reset_dbms()
+
+
+class TestDistinctExpressionWrap(_InferenceCase):
+    """Multi-threaded inference wraps 'SELECT DISTINCT(f) ...' into a derived table; with an expression
+    as f (e.g. MySQL password hash IF(...)) the outer SELECT must read it by a column alias."""
+
+    def test_expression_field_is_aliased(self):
+        seen = []
+        saved = inject._goDns, inject.queryOutputLength, inject.bisection
+        conf.threads = 2
+        field = "IF(LEFT(a,3)=0x24,b,a)"
+        expression = "SELECT DISTINCT(%s) FROM mysql.user WHERE user='root' ORDER BY 1 LIMIT 0,1" % field
+        try:
+            inject._goDns = lambda *_: None
+            inject.queryOutputLength = lambda expression, *_: seen.append(expression) or 1
+            inject.bisection = lambda payload, expression, *_, **__: seen.append(expression) or (1, "x")
+            inject._goInference("P", expression, field=field)
+        finally:
+            inject._goDns, inject.queryOutputLength, inject.bisection = saved
+
+        outer, inner = re.match(r"SELECT (\w+) FROM \((.+)\) AS \w+\Z", seen[-1]).groups()
+        self.assertIn("DISTINCT(%s) AS %s FROM" % (field, outer), inner)
+
+        # Note: always the same (i.e. it is a part of the session key), regardless of the randomized hash() of Python 3
+        self.assertEqual(outer, inject.randomStr(lowercase=True, seed=HashDB.hashKey(field)))
+
+    def test_derived_table_alias(self):
+        # Derby (e.g. blind --search) refuses a derived table without an alias
+        seen = []
+        saved = inject._goDns, inject.queryOutputLength, inject.bisection
+        conf.threads = 2
+        set_dbms("Apache Derby")
+        try:
+            inject._goDns = lambda *_: None
+            inject.queryOutputLength = lambda expression, *_: 1
+            inject.bisection = lambda payload, expression, *_, **__: seen.append(expression) or (1, "x")
+            inject._goInference("P", "SELECT DISTINCT(a) FROM t", field="a")
+        finally:
+            inject._goDns, inject.queryOutputLength, inject.bisection = saved
+        self.assertTrue(re.search(r"\ASELECT a FROM \(SELECT DISTINCT\(a\) FROM t\) AS \w+\Z", seen[-1]), msg=seen[-1])
+
+    def test_derived_table_prefixed_column(self):
+        # table alias (e.g. Firebird's blind --search) is not visible outside of the derived table
+        seen = []
+        saved = inject._goDns, inject.queryOutputLength, inject.bisection
+        conf.threads = 2
+        set_dbms("Firebird")
+        try:
+            inject._goDns = lambda *_: None
+            inject.queryOutputLength = lambda expression, *_: 1
+            inject.bisection = lambda payload, expression, *_, **__: seen.append(expression) or (1, "x")
+            inject._goInference("P", "SELECT DISTINCT(r.a) FROM t r", field="r.a")
+        finally:
+            inject._goDns, inject.queryOutputLength, inject.bisection = saved
+        self.assertEqual(seen[-1], "SELECT a FROM (SELECT DISTINCT(r.a) FROM t r)")
+
+
+class TestValueParallelVerification(unittest.TestCase):
+    """A value which fails its verification has to be extracted anew, not read back from the session where
+    it has just been stored (and a value resumed from the session needs no verification at all)."""
+
+    def setUp(self):
+        self._saved = save_attrs(inject, "bisection", "initTechnique", "getTechniqueData", "isTechniqueAvailable", "_verifyInferredValue")
+        self._savedAgent = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        self._savedConf = dict((_, conf.get(_)) for _ in ("threads", "eta", "verbose", "hashDB"))
+        inject.initTechnique = lambda *args: None
+        inject.getTechniqueData = lambda *args: AttribDict({"vector": "x"})
+        inject.isTechniqueAvailable = lambda *args: True
+        agent.prefixQuery = agent.suffixQuery = lambda value, *args, **kwargs: value
+        agent.payload = lambda *args, **kwargs: "x"
+        conf.threads, conf.eta, conf.verbose, conf.hashDB = 1, False, 0, None
+        self.session, self.requests, self.verified = {}, [], []
+
+        def bisection(payload, expression, resume=True, **kwargs):
+            getCurrentThreadData().lowCardHit = False
+            if resume and expression in self.session:
+                return 0, self.session[expression]
+            self.requests.append(expression)
+            self.session[expression] = getCurrentThreadData().rawValue = "c`t" if len(self.requests) == 1 else "cat"
+            return 7, self.session[expression]
+
+        def verify(expression, value):
+            self.verified.append(value)
+            return value == "cat"
+
+        inject.bisection, inject._verifyInferredValue = bisection, verify
+
+    def tearDown(self):
+        restore_attrs(self._saved)
+        restore_attrs(self._savedAgent)
+        for key in self._savedConf:
+            conf[key] = self._savedConf[key]
+
+    def test_derived_table(self):
+        saved, kb.derivedTables = kb.derivedTables, {"users": True}
+        try:
+            self.assertEqual(inject._threadedInferenceValues(lambda index: "SELECT id FROM users LIMIT %d,1" % index, [0], dump=True), ["cat"])
+            self.assertEqual(self.requests[0], "SELECT id FROM (SELECT * FROM users HAVING 1)users LIMIT 0,1")
+        finally:
+            kb.derivedTables = saved
+
+    def test_corrupted_value_is_extracted_anew(self):
+        self.assertEqual(inject._threadedInferenceValues(lambda index: "q%d" % index, [0]), ["cat"])
+        self.assertEqual(len(self.requests), 2)
+
+    def test_partial_values_on_user_abort(self):
+        # values retrieved until the Ctrl+C pressed during the dump are not lost
+        bisection, saved = inject.bisection, kb.dumpKeyboardInterrupt
+
+        def _(payload, expression, **kwargs):
+            if expression == "q2":
+                raise KeyboardInterrupt
+            return bisection(payload, expression, **kwargs)
+
+        inject.bisection = _
+        try:
+            self.assertEqual(inject._threadedInferenceValues(lambda index: "q%d" % index, [0, 1, 2, 3], dump=True), ["cat", "cat", None, None])
+            self.assertTrue(kb.dumpKeyboardInterrupt)
+            kb.dumpKeyboardInterrupt, kb.lastCtrlCTime = False, None
+            self.assertRaises(KeyboardInterrupt, inject._threadedInferenceValues, lambda index: "q%d" % index, [0, 1, 2, 3])
+        finally:
+            kb.dumpKeyboardInterrupt, kb.lastCtrlCTime = saved, None
+
+    def test_resumed_value_is_not_verified(self):
+        self.session["q0"] = "resumed"
+        self.assertEqual(inject._threadedInferenceValues(lambda index: "q%d" % index, [0]), ["resumed"])
+        self.assertEqual((self.requests, self.verified), ([], []))
+
+    def test_lost_target(self):
+        # rest of the values must not be silently missing, contrary to a failure related to a single one
+        saved, getValue = kb.targetLost, inject.getValue
+
+        def bisection(payload, expression, **kwargs):
+            self.requests.append(expression)
+            if expression == "q1":
+                raise SqlmapConnectionException("target lost")
+            return 0, expression
+
+        inject.bisection = bisection
+        inject.getValue = lambda expression, **kwargs: "serial"
+        try:
+            kb.targetLost = False
+            self.assertEqual(inject._threadedInferenceValues(lambda index: "q%d" % index, [0, 1, 2]), ["q0", "serial", "q2"])
+            kb.targetLost = True
+            del self.requests[:]
+            self.assertRaises(SqlmapConnectionException, inject._threadedInferenceValues, lambda index: "q%d" % index, [0, 1, 2])
+            self.assertEqual(self.requests, ["q0", "q1"])
+        finally:
+            kb.targetLost, inject.getValue = saved, getValue
+
+    def test_unstable_value(self):
+        # value being different each time must not end up in an endless loop
+        def bisection(payload, expression, **kwargs):
+            self.requests.append(expression)
+            self.assertLess(len(self.requests), 10)
+            getCurrentThreadData().rawValue = "value%d" % len(self.requests)
+            return 7, getCurrentThreadData().rawValue
+
+        inject.bisection = bisection
+        self.assertEqual(inject._threadedInferenceValues(lambda index: "q%d" % index, [0]), ["value4"])
+
+    def test_verification(self):
+        payloads, saved = [], (kb.dbms, Connect.__dict__["queryPage"], getCurrentThreadData().lastCode, kb.counters)
+        escape = dict(unescaper)
+
+        def queryPage(payload, **kwargs):
+            payloads.append(payload)
+            getCurrentThreadData().lastCode = code
+            return result
+
+        restore_attrs(self._saved)
+        inject.getTechniqueData = lambda *args: AttribDict({"vector": inf.INFERENCE_MARKER, "trueCode": 200, "falseCode": 404})
+        agent.payload = lambda *args, **kwargs: kwargs["newValue"]
+        Connect.queryPage = staticmethod(queryPage)
+        try:
+            set_dbms("MySQL")
+            kb.dbms, kb.counters = "MySQL", {}
+            unescaper["MySQL"] = Syntax.escape
+            # Note: rejected request (e.g. 414 because of a long literal) says nothing about the value
+            for result, code, expected in ((True, 200, True), (False, 200, False), (False, 404, False), (False, 414, True), (False, None, False)):
+                self.assertIs(inject._verifyInferredValue("SELECT name FROM users LIMIT 0,1", "o'b"), expected, msg=(result, code))
+            self.assertEqual(payloads[-1], "(SELECT IFNULL(CAST(name AS NCHAR),0x20) FROM users LIMIT 0,1)=BINARY 0x6f2762")
+            del payloads[:]
+            self.assertIsNone(inject._verifyInferredValue("SELECT name FROM users LIMIT 0,1", u"\u0161"))
+            self.assertFalse(payloads)
+        finally:
+            kb.dbms, Connect.queryPage, getCurrentThreadData().lastCode, kb.counters = saved
+            unescaper.clear()
+            unescaper.update(escape)
+            reset_dbms()
+
+
+class TestInferenceProxy(unittest.TestCase):
+    def test_none_string_is_a_value(self):
+        saved = save_attrs(inject, "_goInference", "initTechnique", "getTechniqueData")
+        savedAgent = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        try:
+            inject.initTechnique = lambda *args: None
+            inject.getTechniqueData = lambda *args: AttribDict({"vector": "x"})
+            agent.prefixQuery = agent.suffixQuery = lambda value, *args, **kwargs: value
+            agent.payload = lambda *args, **kwargs: "x"
+            for value, expected in (("None", "None"), ("", None), (None, None), ("0", "0")):
+                inject._goInference = lambda *args, **kwargs: value
+                self.assertEqual(inject._goInferenceProxy("SELECT name FROM users LIMIT 0,1"), expected)
+        finally:
+            restore_attrs(saved)
+            restore_attrs(savedAgent)
+
+    def test_verified_empty_value_is_not_repeated(self):
+        # time-based costs (at least) a whole '--time-sec' for each empty value
+        saved = save_attrs(inject, "_goInferenceProxy", "isTechniqueAvailable")
+        savedAnswers, savedTechnique, used = kb.knownAnswers, inject.getTechnique(), []
+        savedTables, kb.derivedTables = kb.derivedTables, {"users": False}
+        set_dbms("MySQL")
+        try:
+            inject.isTechniqueAvailable = lambda technique: technique in (PAYLOAD.TECHNIQUE.BOOLEAN, PAYLOAD.TECHNIQUE.TIME)
+            inject._goInferenceProxy = lambda *args: used.append(inject.getTechnique())
+            for answers, expected in (({PAYLOAD.TECHNIQUE.BOOLEAN: True}, [PAYLOAD.TECHNIQUE.BOOLEAN]), ({}, [PAYLOAD.TECHNIQUE.BOOLEAN, PAYLOAD.TECHNIQUE.TIME])):
+                kb.knownAnswers = answers
+                del used[:]
+                self.assertIsNone(inject.getValue("SELECT name FROM users LIMIT 0,1", dump=True))
+                self.assertEqual(used, expected)
+        finally:
+            kb.knownAnswers, kb.derivedTables = savedAnswers, savedTables
+            inject.setTechnique(savedTechnique)
+            restore_attrs(saved)
+
+    def test_table_changed_by_vulnerable_statement(self):
+        # MySQL: "You can't specify target table 'users' for update in FROM clause"
+        saved = save_attrs(inject, "_goInferenceProxy", "isTechniqueAvailable")
+        savedTechnique, savedTables, used = inject.getTechnique(), kb.derivedTables, []
+        set_dbms("MySQL")
+        try:
+            kb.derivedTables = {}
+            inject.isTechniqueAvailable = lambda technique: technique == PAYLOAD.TECHNIQUE.BOOLEAN
+
+            def _(query, *args):
+                used.append(query)
+                return "13" if "FROM (SELECT * FROM db.users HAVING 1)users" in query else None
+
+            inject._goInferenceProxy = _
+            self.assertEqual(inject.getValue("SELECT COUNT(*) FROM db.users"), "13")
+            self.assertEqual(inject.getValue("SELECT COUNT(*) FROM db.users WHERE id>1"), "13")
+            self.assertEqual(len(used), 3)
+
+            del used[:]
+            for i in range(2):      # Note: other (e.g. empty) tables are tried only once
+                self.assertIsNone(inject.getValue("SELECT name FROM db.empty LIMIT 0,1"))
+            self.assertEqual([_.count("HAVING 1") for _ in used], [0, 1, 0])
+
+            for query in ("SELECT table_name FROM INFORMATION_SCHEMA.TABLES", "SELECT 1 FROM DUAL", "SELECT a.id FROM db.foo a,db.bar b"):
+                del used[:]
+                self.assertIsNone(inject.getValue(query))
+                self.assertEqual(len(used), 1)
+        finally:
+            kb.derivedTables = savedTables
+            inject.setTechnique(savedTechnique)
+            restore_attrs(saved)
+
+    def test_multiple_fields_with_distinct(self):
+        # DISTINCT applied only to the first one of (separately retrieved) fields mixes values of different rows
+        saved = save_attrs(inject, "_goInference", "initTechnique", "getTechniqueData")
+        savedAgent = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        queries_ = []
+        set_dbms("H2")
+        try:
+            inject.initTechnique = lambda *args: None
+            inject.getTechniqueData = lambda *args: AttribDict({"vector": "x"})
+            agent.prefixQuery = agent.suffixQuery = lambda value, *args, **kwargs: value
+            agent.payload = lambda *args, **kwargs: "x"
+            inject._goInference = lambda payload, expression, *args, **kwargs: queries_.append(expression) or "x"
+            inject._goInferenceProxy("SELECT DISTINCT(name),surname FROM users LIMIT 1 OFFSET 0")
+        finally:
+            restore_attrs(saved)
+            restore_attrs(savedAgent)
+        self.assertEqual(queries_, ["SELECT name FROM users LIMIT 1 OFFSET 0", "SELECT surname FROM users LIMIT 1 OFFSET 0"])
+
+    def test_dummy_table(self):
+        saved = save_attrs(inject, "_goInference", "initTechnique", "getTechniqueData")
+        savedAgent = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        queries_ = []
+        try:
+            inject.initTechnique = lambda *args: None
+            inject.getTechniqueData = lambda *args: AttribDict({"vector": "x"})
+            agent.prefixQuery = agent.suffixQuery = lambda value, *args, **kwargs: value
+            agent.payload = lambda *args, **kwargs: "x"
+            inject._goInference = lambda payload, expression, *args, **kwargs: queries_.append(expression)
+            for dbms, query, expected in (("Oracle", "SELECT 1", "SELECT 1 FROM DUAL"), ("Oracle", "SELECT 1 FROM DUAL", "SELECT 1 FROM DUAL"), ("Oracle", "USER", "USER"), ("Oracle", "select a from b", "select a from b"), ("MySQL", "SELECT 1", "SELECT 1"), ("Microsoft Access", "SELECT 1", "SELECT 1")):
+                set_dbms(dbms)
+                inject._goInferenceProxy(query)
+                self.assertEqual(queries_.pop(), expected)
+        finally:
+            restore_attrs(saved)
+            restore_attrs(savedAgent)
+            reset_dbms()
+
+
+class TestValueParallelEncoding(unittest.TestCase):
+    def test_values_are_encoded(self):
+        saved = save_attrs(inject, "bisection", "initTechnique", "getTechniqueData", "isTechniqueAvailable", "_verifyInferredValue")
+        savedAgent = save_attrs(agent, "prefixQuery", "suffixQuery", "payload")
+        savedConf = dict((_, conf.get(_)) for _ in ("threads", "eta", "verbose", "hashDB"))
+        try:
+            inject.initTechnique = lambda *args: None
+            inject.getTechniqueData = lambda *args: AttribDict({"vector": "x"})
+            inject.isTechniqueAvailable = lambda *args: True
+            inject._verifyInferredValue = lambda *args: True
+            agent.prefixQuery = agent.suffixQuery = lambda value, *args, **kwargs: value
+            agent.payload = lambda *args, **kwargs: "x"
+            conf.threads, conf.eta, conf.verbose, conf.hashDB = 1, False, 0, None
+            getCurrentThreadData().lowCardHit = False
+            getCurrentThreadData().rawValue = None
+            inject.bisection = lambda *args, **kwargs: (1, "a\nb\x1b")
+            self.assertEqual(inject._threadedInferenceValues(lambda index: "q%d" % index, [0]), ["a\\nb\\x1b"])
+        finally:
+            restore_attrs(saved)
+            restore_attrs(savedAgent)
+            for key in savedConf:
+                conf[key] = savedConf[key]
+
+
+class TestGetValue(unittest.TestCase):
+    def setUp(self):
+        self._saved = save_attrs(inject, "isTechniqueAvailable", "errorUse", "_goUnion", "_goInferenceProxy", "direct")
+        self._conf = dict((_, conf.get(_)) for _ in ("hexConvert", "noCast", "binaryFields", "direct", "dnsDomain", "forceDns"))
+        self._technique, self._safeCharEncode = getCurrentThreadData().technique, kb.safeCharEncode
+        for _ in self._conf:
+            conf[_] = None
+        inject.isTechniqueAvailable = lambda _: _ == PAYLOAD.TECHNIQUE.ERROR
+        self.queries = []
+
+    def tearDown(self):
+        restore_attrs(self._saved)
+        for _ in self._conf:
+            conf[_] = self._conf[_]
+        setTechnique(self._technique)
+        kb.safeCharEncode = self._safeCharEncode
+        reset_dbms()
+
+    def _errorUse(self, value):
+        inject.errorUse = lambda query, dump=False: self.queries.append(query) or (value() if callable(value) else value)
+
+    def test_distinct(self):
+        self._errorUse("x")
+        for dbms, fromUser, query, expected in (
+            ("MySQL", False, "SELECT DISTINCT name FROM users", "SELECT name FROM users"),
+            ("MySQL", False, "SELECT DISTINCT(name) FROM users", "SELECT DISTINCT(name) FROM users"),
+            ("MySQL", True, "SELECT DISTINCT name FROM users", "SELECT name FROM users"),
+            ("MySQL", True, "SELECT name FROM (SELECT DISTINCT name FROM users) x", "SELECT name FROM (SELECT DISTINCT name FROM users) x"),
+            ("MySQL", True, "SELECT DISTINCT(name) FROM users", "SELECT DISTINCT(name) FROM users"),
+            ("Microsoft Access", True, "SELECT DISTINCT(name) FROM users", "SELECT name FROM users"),
+            ("Microsoft Access", True, "SELECT COUNT(*) FROM (SELECT DISTINCT(name) FROM users)", "SELECT COUNT(*) FROM (SELECT DISTINCT(name) FROM users)"),
+        ):
+            set_dbms(dbms)
+            inject.getValue(query, fromUser=fromUser)
+            self.assertEqual(self.queries.pop(), expected)
+
+    def test_keywords(self):
+        self._errorUse("x")
+        set_dbms("MySQL")
+        inject.getValue("select name from users where note='select from' and (id in (1,2)) order by id")
+        self.assertEqual(self.queries.pop(), "SELECT name FROM users WHERE note='select from' and (id in (1,2)) ORDER BY id")
+
+    def test_worse_hexadecimal_refetch(self):
+        # re-fetched value has to be adopted only if being better than the original one
+        set_dbms("MySQL")
+        for refetched, expected in ((None, u"\\xc5"), (u"\\xc5\\xa1", u"\\xc5"), ([u"\\xc5", u"\\xa1"], u"\\xc5"), (u"\u0161", u"\u0161")):
+            self._errorUse(lambda: refetched if conf.hexConvert else u"\\xc5")
+            self.assertEqual(inject.getValue("SELECT name FROM users"), expected)
+            self.assertFalse(conf.hexConvert)
+
+    def test_mssql_binary_fields(self):
+        # Note: NULL inside of a binary column
+        set_dbms("Microsoft SQL Server")
+        conf.binaryFields = ["photo"]
+        self._errorUse([[u"1", None], [u"2", u"0x4100"]])
+        self.assertEqual(inject.getValue("SELECT id,photo FROM users"), [[u"1", None], [u"2", u"4100"]])
+
+    def test_direct_boolean(self):
+        set_dbms("MySQL")
+        conf.direct = "mysql://root@localhost/db"
+        inject.direct = lambda query, dump=False: self.queries.append(query) or "1"
+        self.assertIs(inject.checkBooleanExpression("1=1"), True)
+        self.assertEqual(self.queries, ["SELECT (CASE WHEN (1=1) THEN 1 ELSE 0 END)"])
 
 
 if __name__ == "__main__":

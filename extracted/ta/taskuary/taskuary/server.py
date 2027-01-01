@@ -1706,11 +1706,17 @@ class StartBody(BaseModel):
     model: str = ''
     picked: list[dict] = []          # the things he picked in the box: facts under his words for its agent (suggest.facts)
 
+_SWARM_LOOKS, _SWARM_POOL = {}, ThreadPoolExecutor(2, 'swarm-look')      # pick -> the look at its sign-in now running
+
+# ...A CLI ASKED WHETHER IT IS SIGNED IN TAKES ITS SECONDS OFF THE THREADS THE PAGE READS BY (2.0 s an ask, 2026-12-31): a whole process starts for
+# it. Asks that overlap share the one look; nothing is kept after it, so a sign-in made since is seen by the next ask
 @app.get('/api/swarm-available')
-def swarm_available(pick: str):
-    import threading
+async def swarm_available(pick: str):
     from . import swarm
-    try: swarm.verified(store, pick, threading.Event())
+    if (look := _SWARM_LOOKS.get(pick)) is None:
+        look = _SWARM_LOOKS[pick] = asyncio.get_running_loop().run_in_executor(_SWARM_POOL, swarm.verified, store, pick, threading.Event())
+        look.add_done_callback(lambda _: _SWARM_LOOKS.pop(pick, None))
+    try: await asyncio.shield(look)
     except Exception: return {'available': False}
     return {'available': True, 'perspectives': [{k: p[k] for k in ('name', 'title', 'description')} for p in swarm.perspectives()]}
 
@@ -3671,6 +3677,7 @@ def update_task(task_id: int, body: TaskBody, background: BackgroundTasks = None
     closing = fields.get('Status') in ('done', 'dropped') and t.get('Status') not in ('done', 'dropped')
     if closing: closing = fields.pop('Status')
     store.update_task(task_id, fields, ACTOR)
+    if fields.get('Title') and fields['Title'] != t.get('Title'): store.audit('task', task_id, 'titled', ACTOR)      # ...his name for it: no mail that joins takes it away
     # the owner's own priority call is evidence: every task from one sender marked urgent by hand is a rule worth asking about (promote.py)
     if fields.get('Priority'):
         from .processing_order import level
@@ -4698,7 +4705,22 @@ def get_message(mid: int, fyi: bool = False):
     doc = _mail_document(m)
     if fyi and m.get('Channel') == 'email':
         doc['Thread'] = _mail_thread_headers(m)
+        # ONE EMAIL IS LISTED ONCE (the owner, 2026-12-31: the same two mails stood under "Earlier in this email" and again under "Also in this
+        # conversation"): what is quoted under it and is here as its own mail is that mail; a quote nobody holds stays
+        doc['Chain'] = _quoted_only(doc['Chain'], doc['Thread'])
     return doc
+
+
+def _quoted_only(chain: list, thread: list) -> list:
+    "The quoted mails that are not in `thread` as mails of their own: the same words by the same sender are the same mail."
+    from .triage import split_own
+    flat = lambda s: re.sub(r'\W+|mailto|cid', '', str(s or '').lower())
+    held = [(str(r.get('FromEmail') or '').lower(), flat(b.get('OwnText') or split_own(b.get('BodyText') or '', floor=0)[0]))
+            for r in thread if (b := store.get_message(r['MessageId']))]
+    def here(c):
+        words, who = flat(c['text'])[:120], str(c.get('email') or '').lower()
+        return len(words) >= 12 and any((not who or not e or e == who) and t.startswith(words[:len(t)] if len(t) >= 12 else words) for e, t in held)
+    return [c for c in chain if not here(c)]
 
 
 def _mail_document(m):
@@ -4717,10 +4739,14 @@ def _mail_document(m):
 def _mail_thread_headers(m):
     # Never join unrelated notices by subject. Keep bodies lazy and scope to the original mailbox.
     if not m.get('ConversationId') or not m.get('SourceName'): return []
-    return store._rows("""SELECT MessageId, FromName, FromEmail, Direction, Subject, SentAt FROM message
+    from .triage import split_own
+    # ...`Preview`: its first words, so two mails of one subject are told apart before either is opened
+    first = lambda r: ' '.join((r.pop('OwnText') or split_own(r.pop('Top') or '', floor=0)[0]).split())[:160]
+    rows = store._rows("""SELECT MessageId, FromName, FromEmail, Direction, Subject, SentAt, OwnText, substr(BodyText, 1, 1200) AS Top FROM message
                           WHERE Channel='email' AND SourceName=? AND ConversationId=? AND MessageId<>?
                           ORDER BY SentAt DESC, MessageId DESC""",
                        (m['SourceName'], m['ConversationId'], m['MessageId']))
+    return [{**{k: v for k, v in r.items() if k not in ('OwnText', 'Top')}, 'Preview': first(dict(r))} for r in rows]
 
 
 @app.get('/api/messages/{mid}/full-email')
@@ -5812,7 +5838,7 @@ def mine_message(mid: int, body: MineBody = None, background: BackgroundTasks = 
     _who = str((store.get_task(tid) or {}).get('Assignee') or '')
     if not _who or _who.startswith('agent:'): store.update_task(tid, {'Assignee': ACTOR}, ACTOR)
     operations.record_direct(store, 'task.create_from_message', mid, {'kind': (body.kind if body else None) or 'task'}, ACTOR, {'taskId': tid}, verdict=verdict, route_id=route_id)
-    if body and (body.title or '').strip(): store.update_task(tid, {'Title': body.title.strip()[:200]}, ACTOR)
+    if body and (body.title or '').strip(): store.update_task(tid, {'Title': body.title.strip()[:200]}, ACTOR); store.audit('task', tid, 'titled', ACTOR)
     store.audit('task', tid, 'mine', ACTOR, detail={'message_id': mid, 'subject': m.get('Subject')})
     return {'taskId': tid, 'ref': task_ref(tid)}
 
@@ -7083,6 +7109,8 @@ def agent_remind(body: AgentRemindBody, request: Request):
     if not (t := store.get_task(body.task_id)): raise HTTPException(404, 'no such task')
     # ...a call with no day on a task with no reminder took nothing off, and said it had (the stress run, 2026-11-10)
     if not str(body.until or '').strip() and not t.get('RemindAt'): raise HTTPException(422, 'no reminder is set on this task - give `until` (a day or a time) to set one')
+    from . import metachat
+    if same := metachat.reminded(store, body.task_id, body.until): raise HTTPException(409, f'not set again: the same line of theirs set the reminder "{same}" for that day already')
     try: out = remind.set_reminder(store, body.task_id, body.until, body.agent, agent=True)
     except ValueError as e: raise HTTPException(404 if 'not found' in str(e) else 422, str(e))
     operations.record_direct(store, 'task.defer', body.task_id, {'until': body.until or 'none'}, body.agent, out)
@@ -7431,14 +7459,17 @@ async def agent_gate(body: dict, request: Request):
 
 
 @app.post('/api/agent/host-cli')
-def agent_host_cli(body: dict, request: Request):
-    """A walled agent's `gh` / `glab` (gate.host): judged as its shell line, run here with the connected card's sign-in (shellgate.host_run)."""
+async def agent_host_cli(body: dict, request: Request):
+    """A walled agent's `gh` / `glab` (gate.host): judged as its shell line, run here with the connected card's sign-in (shellgate.host_run).
+    Held, it waits for his press on a thread of its own, and no longer than its shell does (_attended)."""
     from . import shellgate
     tid = int(body.get('task') or 0) if str(body.get('task') or '').isdigit() else 0
     _own_task_only(request, tid)
-    if not tid or not store.get_task(tid): raise HTTPException(404, 'no such task')
     argv = [str(a) for a in body.get('argv') or []]
-    return shellgate.host_run(store, tid, str(body.get('sid') or ''), argv, str(body.get('cwd') or ''))
+    def go():
+        if not tid or not store.get_task(tid): raise HTTPException(404, 'no such task')
+        return shellgate.host_run(store, tid, str(body.get('sid') or ''), argv, str(body.get('cwd') or ''))
+    return await _attended(request, go)
 
 
 @app.post('/api/agent/propose')
@@ -8062,10 +8093,10 @@ def _pile_along(only: str = None, include_surfaced: bool = False, exclude: str =
         logger.debug(f'the pile did not ride along: {e}'); return None
 
 @app.get('/api/funnel/old')
-def funnel_old(days: int = 14):
-    "What clearing everything older than `days` would close, mark read and leave - and the very rows, which the press names (concierge.old_items)."
+def funnel_old(hours: int = 24):
+    "What clearing everything older than `hours` would close, mark read and leave - and the very rows, which the press names (concierge.old_items)."
     from . import concierge, funnel
-    return concierge.old_items(store, max(1, days) * 24, pipe=funnel.pile(store, quiet=True).get('items') or [])          # ...the rail as kept: a count builds nothing
+    return concierge.old_items(store, max(1, hours), pipe=funnel.pile(store, quiet=True).get('items') or [])          # ...the rail as kept: a count builds nothing
 
 
 @app.get('/api/funnel/pile')
@@ -8107,13 +8138,15 @@ class MetaFocusBody(BaseModel): do: str; id: str | None = None; tid: int | None 
 
 @app.post('/api/metachat/focus')
 def metachat_focus(body: MetaFocusBody):
-    """What stands on his table in MetaChat (metawalk). `begin`: walk me through it all; `show`: that decision (`id`); `on`: where what stood there is through
+    """What stands on his table in MetaChat (metawalk). `begin`: walk me through it all; `show`: that decision (`id`); `bring`: the task `tid`, from a link in what was said; `on`: where what stood there is through
     with, bring the next - reads and closes nothing; `word`: what he chose so far on the list `id`; `did`: a card on `id` did what he pressed, and it may be through with; `move`: his Next on the card `id`, or its Mark done (`done`); `settle`: his `word` on each task gone through together
     there; `reopen`: what that move put down is back - `tid`, of several; `clear_old`: what the row `id` counted goes; `fresh`: New chat."""
     from . import metachat, metawalk
     _talks_here(); metachat.PRESS.set(body.line_id)
     his = {'said': (body.said[:120], body.line_id)} if body.said else {}          # ...the words on what he pressed, his line there as one he typed is
-    if body.do in ('reopen', 'show', 'settle', 'word', 'move', 'fresh', 'clear_old'):
+    if body.do == 'bring':          # ...a task he opened from words said here, here
+        if not body.tid or not metawalk.bring_up(store, tid=body.tid): raise HTTPException(409, 'That is not on your list now.')
+    elif body.do in ('reopen', 'show', 'settle', 'word', 'move', 'fresh', 'clear_old'):
         try: metawalk.fresh(store) if body.do == 'fresh' else metawalk.clear_old(store, body.id, **his) if body.do == 'clear_old' else metawalk.move(store, body.id, body.done, unseen=body.unseen, **his) if body.do == 'move' else metawalk.show(store, body.id, **his) if body.do == 'show' else metawalk.word(store, body.id, body.word or {}) if body.do == 'word' else metawalk.reopen(store, body.id, body.tid) if body.do == 'reopen' else metawalk.settle(store, body.id, body.word or {}, **his)
         except LookupError as e: raise HTTPException(409, e.args[0])
     elif body.do == 'did': metawalk.did(store, body.id)
@@ -8277,7 +8310,7 @@ def _walk_answer(out: dict, body: RailWalkBody, along: bool = True) -> Response:
     # NO PRESS BUILDS THE RAIL (the owner, 2026-12-10: "next and back buttons on tasks still takes a good 5 seconds"): the cached rail rides
     # only while nothing moved under it, from every press; else none does and the page reads it behind the answer. A Back or a Done whose
     # answer built it waited 0.2-0.7 s on the count tests' desk, 2-60 s on a real home. The walk's word is whole without it: where it
-    # stands, the row above and the row below, off the rows the move held (railwalk._walk) - never a second look at the rail here
+    # stands, what is behind and the row below, off the rows the move held (railwalk._walk) - never a second look at the rail here
     # ...and an answer not asked `light` (the phone, an older page) still carries a rail where none is warm: the one last built, with the
     # rows the move held as its rows (`held`) - said by the rail's one road, under that build's stamps, never built here
     # ...AND A LIGHT ANSWER CARRIES NO RAIL AT ALL (the owner, 2026-12-14: "next is still not instant why?"): the warm one said against the
@@ -8341,7 +8374,7 @@ def walk_next(body: RailWalkBody = None):
 def walk_back(body: RailWalkBody = None):
     from . import railwalk
     body = body or RailWalkBody()
-    with slowwhere.part('move'): out = railwalk.back(store, body.from_key, ACTOR, press=body.press)
+    with slowwhere.part('move'): out = railwalk.back(store, body.from_key, ACTOR, press=body.press, key=body.key)
     return _walk_answer(out, body)
 
 @app.post('/api/walk/open')
@@ -9077,12 +9110,13 @@ def connectors(request: Request):
     # State: is it connected - connected / not_signed_in / signed_out / failing / off, its plain line and its fix (connectorcatalog.state),
     # the one answer every spot on the page reads. SignedOut rides on it: a stored token is not a sign-in - Microsoft can let it lapse
     # LastErrorPlain: the card's red line in words - LastError stays raw for connectorcatalog.lapsed and the Advisor's facts
-    from .channels import card_error
+    # Trouble: the same error for the note at the card's top - its kind, a heading and the line (channels.card_trouble), None for none
+    from .channels import card_error, card_trouble
     # IsAI: an AI card (llm.AI_TYPES) - what agents think with, never a system they act in: Agent permissions leaves it out
     from .llm import AI_TYPES
     srcs = store.list_sources()
     rows = [c | {'ScopeDefault': scopes.default_scope(c['Type']), 'State': (st := connectorcatalog.state(c, srcs)), 'SignedOut': st['state'] == 'signed_out',
-                 'LastErrorPlain': card_error(c), 'IsAI': c['Type'] in AI_TYPES} for c in assistant_bots.cards(store, store.list_connectors())]
+                 'LastErrorPlain': card_error(c), 'Trouble': card_trouble(c, st['state']), 'IsAI': c['Type'] in AI_TYPES} for c in assistant_bots.cards(store, store.list_connectors())]
     # FellBack: the card's calls are answered by another model than the one asked for (brainroute.fell_line) - the bell's own line
     from .brainroute import fell_line
     rows = [c | {'FellBack': fell_line(store, f"connector:{c['ConnectorId']}")} if c['IsAI'] else c for c in rows]
@@ -9679,7 +9713,7 @@ def wa_chats(cid: int):
     return {'data': rows}
 
 # ── SET UP WITH AI, every kind, on its own page (taskuary/build.py): the Assistant drafts, checks, saves; the page shows its steps ──
-class BuildBody(BaseModel): kind: str; words: str = ''; ref: int | None = None; ctx: dict | None = None; message_id: int | None = None
+class BuildBody(BaseModel): kind: str; words: str = ''; message_id: int | None = None
 class BuildAnswer(BaseModel): text: str
 
 @app.post('/api/build')
@@ -9688,7 +9722,7 @@ def build_start(body: BuildBody):
     m = store.get_message(body.message_id) if body.message_id is not None else None
     # ...a past email a skill is made from: reference data, read by the model as such (build.SKILL_SYSTEM)
     example = {k: m.get(k) for k in ('Subject', 'FromName', 'SentAt')} | {'BodyText': (m.get('BodyText') or '')[:12000]} if m else None
-    try: return build.start(store, body.kind, body.words, body.ref, body.ctx, example)
+    try: return build.start(store, body.kind, body.words, example)
     except ValueError as e: raise HTTPException(422, str(e))
 
 @app.get('/api/build/{bid}')
@@ -10749,7 +10783,7 @@ def zoho_callback(code: str = None, state: str = '', error: str = None):
         store.save_connector({'ConnectorId': cid, 'Active': True}, ACTOR)
         store.audit('connector', cid, 'zoho_connected', ACTOR, detail={'organization_id': first.get('organization_id')})
     except Exception as e: return page(str(e)[:300], False)
-    return page(f'Zoho Invoice organization {first.get("name") or first.get("organization_id")} is connected. Press Test on the card to verify it.')
+    return page(f'Zoho Invoice organization {first.get("name") or first.get("organization_id")} is connected. Go back to Taskuary - its card goes on by itself.')
 
 # LinkedIn takes the same local OAuth road as QuickBooks and Zoho. What differs is the end of it:
 # there is no company or organization to choose, and the token that arrives IS the card's secret
@@ -10811,7 +10845,7 @@ def linkedin_callback(code: str = None, state: str = '', error: str = None,
     left = linkedin.days_left(json.loads((store.get_connector(cid) or {}).get('ConfigJson') or '{}'))
     return page(f'{me.get("name") or "Your LinkedIn account"} is connected'
                 + (f' - the token lasts {left} more days' if left else '')
-                + '. Press Test on the card to verify it.')
+                + '. Go back to Taskuary - its card goes on by itself.')
 
 # ── THE ONE OAUTH ROAD (oauth.py): Basecamp, Box, DocuSign, HubSpot, Salesforce, Threads, Webex, Zoom ──
 def _oauth_card(cid: int):
@@ -11249,7 +11283,7 @@ def setup_adopt_brain(body: SetupAdoptBrainBody):
 # ── first run: three questions on the assistant canvas (firstrun.py, FirstRun.jsx) ──────────────────────────────────────
 class FirstRunAiBody(BaseModel): name: str
 class FirstRunKeyBody(BaseModel): type: str; key: str; cid: int | None = None; config: dict | None = None
-class FirstRunMailBody(BaseModel): type: str; address: str; password: str; host: str = ''; cid: int | None = None
+class FirstRunMailBody(BaseModel): type: str; address: str; password: str; host: str = ''; cid: int | None = None; port: str = ''; out_host: str = ''; out_port: str = ''
 
 @app.get('/api/setup/first-run')
 def first_run_state():
@@ -11357,7 +11391,7 @@ def first_run_finish():
     from . import firstrun, reports
     # never closed on a day that will not fill: no AI, or no mailbox, is said with what to do instead (firstrun.unfinished)
     if (why := firstrun.unfinished(store)): raise HTTPException(409, why)
-    firstrun.finish(store)
+    firstrun.finish(store); _ADVISOR_AT[0] = float('-inf')      # ...the Advisor's first look is at the clock's next tick, not a quarter hour on
     # ...and the opener's Morning digest is written now, once the mail is sorted - it says it waits, then that it writes
     try: firstrun.first_digest(store, lambda src: reports.run_one(store, src, _llm(), trigger='manual'))
     except Exception as e: logger.warning(f'setup: no first Morning digest - {e}')
@@ -11381,7 +11415,7 @@ def first_run_connector(body: FirstRunConnBody):
 def first_run_mail(body: FirstRunMailBody):
     """Gmail or any IMAP mailbox, switched on and read at once - Microsoft 365 signs in through /ms/signin instead."""
     from . import firstrun
-    out = firstrun.connect_mail(store, body.type, body.address, body.password, body.host, body.cid)
+    out = firstrun.connect_mail(store, body.type, body.address, body.password, body.host, body.cid, port=body.port, out_host=body.out_host, out_port=body.out_port)
     if out.get('ok'):
         from .docsync import sync_connections
         try: sync_connections(store, ACTOR)
@@ -12716,7 +12750,7 @@ def catch_up_on_startup():
         try: learning.reflect_if_due(store)
         except Exception as e: logger.warning(f'reflection failed: {e}')
         # ...and the workstreams kept current, once a week: each section from its last two weeks, a quiet one put by, and the hat a new
-        # connector or GitHub project brought noticed - added when sure, else an Advisor card (wsboot.tick, the owner 2026-11-01)
+        # connector or GitHub project brought noticed - added when sure (wsboot.tick, the owner 2026-11-01)
         from . import wsboot
         wsboot.tick(store)
     t = threading.Thread(target=_catch_up, daemon=True)

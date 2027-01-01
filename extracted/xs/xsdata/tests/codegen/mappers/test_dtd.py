@@ -1,9 +1,9 @@
 import sys
-from collections.abc import Iterator
 from unittest import mock
 
 from xsdata.codegen.mappers import DtdMapper
 from xsdata.codegen.models import Class, Restrictions
+from xsdata.codegen.parsers import DtdParser
 from xsdata.models.dtd import (
     DtdAttributeDefault,
     DtdAttributeType,
@@ -29,10 +29,22 @@ class DtdMapperTests(FactoryTestCase):
         dtd = DtdFactory.root(2, location="tests.dtd")
         result = DtdMapper.map(dtd)
 
-        self.assertIsInstance(result, Iterator)
         for cls in result:
             self.assertIsInstance(cls, Class)
             self.assertEqual(cls.location, dtd.location)
+
+    def test_map_with_namespaces(self) -> None:
+        source = (
+            b"<!ELEMENT p:root (p:same, none, undeclared)>"
+            b'<!ATTLIST p:root xmlns:p CDATA #FIXED "a">'
+            b"<!ELEMENT p:same EMPTY>"
+            b"<!ELEMENT none EMPTY>"
+        )
+        dtd = DtdParser.parse(source, "http://localhost/a.dtd")
+
+        root = next(DtdMapper.map(dtd))
+
+        self.assertEqual([None, "", None], [attr.namespace for attr in root.attrs])
 
     @mock.patch.object(DtdMapper, "build_attributes")
     @mock.patch.object(DtdMapper, "build_elements")
@@ -44,6 +56,7 @@ class DtdMapperTests(FactoryTestCase):
         actual = DtdMapper.build_class(element, "tests.dtd")
         expected = ClassFactory.create(
             qname="{xsdata}root",
+            namespace="xsdata",
             ns_map=element.ns_map,
             tag=Tag.ELEMENT,
             location=location,
@@ -112,7 +125,7 @@ class DtdMapperTests(FactoryTestCase):
 
     def test_build_attribute_restrictions_with_default_required(self) -> None:
         attr = AttrFactory.create()
-        DtdMapper.build_attribute_restrictions(attr, DtdAttributeDefault.REQUIRED, "")
+        DtdMapper.build_attribute_restrictions(attr, DtdAttributeDefault.REQUIRED, None)
         self.assertEqual(1, attr.restrictions.max_occurs)
         self.assertEqual(1, attr.restrictions.min_occurs)
         self.assertFalse(attr.fixed)
@@ -120,7 +133,7 @@ class DtdMapperTests(FactoryTestCase):
 
     def test_build_attribute_restrictions_with_default_implied(self) -> None:
         attr = AttrFactory.create()
-        DtdMapper.build_attribute_restrictions(attr, DtdAttributeDefault.IMPLIED, "")
+        DtdMapper.build_attribute_restrictions(attr, DtdAttributeDefault.IMPLIED, None)
         self.assertEqual(1, attr.restrictions.max_occurs)
         self.assertEqual(0, attr.restrictions.min_occurs)
         self.assertFalse(attr.fixed)
@@ -130,7 +143,7 @@ class DtdMapperTests(FactoryTestCase):
         attr = AttrFactory.create()
         DtdMapper.build_attribute_restrictions(attr, DtdAttributeDefault.FIXED, "abc")
         self.assertEqual(1, attr.restrictions.max_occurs)
-        self.assertEqual(1, attr.restrictions.min_occurs)
+        self.assertEqual(0, attr.restrictions.min_occurs)
         self.assertTrue(attr.fixed)
         self.assertEqual("abc", attr.default)
 
@@ -148,7 +161,7 @@ class DtdMapperTests(FactoryTestCase):
         attr = AttrFactory.create()
         DtdMapper.build_attribute_restrictions(attr, DtdAttributeDefault.NONE, "abc")
         self.assertEqual(1, attr.restrictions.max_occurs)
-        self.assertEqual(1, attr.restrictions.min_occurs)
+        self.assertEqual(0, attr.restrictions.min_occurs)
         self.assertFalse(attr.fixed)
         self.assertEqual("abc", attr.default)
 
@@ -260,25 +273,42 @@ class DtdMapperTests(FactoryTestCase):
         content = DtdContentFactory.create(
             type=DtdContentType.ELEMENT, occur=DtdContentOccur.ONCE
         )
+        path = (("s", 1, 0, 1),)
         target = ClassFactory.create()
-        DtdMapper.build_content(target, content, nillable=True)
+        DtdMapper.build_content(target, content, path)
         self.assertEqual(1, len(target.attrs))
         self.assertEqual(content.name, target.attrs[0].name)
-        self.assertTrue(target.attrs[0].restrictions.nillable)
-        self.assertEqual(1, target.attrs[0].restrictions.max_occurs)
-        self.assertEqual(1, target.attrs[0].restrictions.min_occurs)
+        self.assertEqual(
+            Restrictions(min_occurs=1, max_occurs=1, path=list(path)),
+            target.attrs[0].restrictions,
+        )
 
     def test_build_content_type_seq(self) -> None:
+        """Test that a nested sequence keeps its own occurs, e.g. (a*,(b,c)?)."""
         content = DtdContentFactory.create(
             type=DtdContentType.SEQ,
-            left=DtdContentFactory.create(type=DtdContentType.ELEMENT),
-            right=DtdContentFactory.create(type=DtdContentType.ELEMENT),
+            left=DtdContentFactory.create(
+                type=DtdContentType.ELEMENT, occur=DtdContentOccur.MULT
+            ),
+            right=DtdContentFactory.create(
+                type=DtdContentType.SEQ,
+                occur=DtdContentOccur.OPT,
+                left=DtdContentFactory.create(type=DtdContentType.ELEMENT),
+                right=DtdContentFactory.create(type=DtdContentType.ELEMENT),
+            ),
         )
         target = ClassFactory.create()
-        DtdMapper.build_content(target, content, nillable=True)
-        self.assertEqual(2, len(target.attrs))
-        self.assertTrue(target.attrs[0].restrictions.nillable)
-        self.assertTrue(target.attrs[1].restrictions.nillable)
+        DtdMapper.build_content(target, content)
+
+        first, second, third = (attr.restrictions for attr in target.attrs)
+        ((name, _, *occurs),) = first.path
+        self.assertEqual(("s", [1, 1]), (name, occurs))
+        self.assertEqual((0, sys.maxsize), (first.min_occurs, first.max_occurs))
+
+        outer, (name, _, *occurs) = second.path
+        self.assertEqual(first.path, [outer])
+        self.assertEqual(("s", [0, 1]), (name, occurs))
+        self.assertEqual(second.path, third.path)
 
     def test_build_content_type_or(self) -> None:
         content = DtdContentFactory.create(
@@ -288,25 +318,34 @@ class DtdMapperTests(FactoryTestCase):
             right=DtdContentFactory.create(type=DtdContentType.ELEMENT),
         )
         target = ClassFactory.create()
-        DtdMapper.build_content(target, content, nillable=True)
-        self.assertEqual(2, len(target.attrs))
-        for attr in target.attrs:
-            self.assertEqual(id(content), attr.restrictions.choice)
-            self.assertEqual(0, attr.restrictions.min_occurs)
-            self.assertEqual(sys.maxsize, attr.restrictions.max_occurs)
+        DtdMapper.build_content(target, content)
+        first, second = (attr.restrictions.path for attr in target.attrs)
+        ((name, _, *occurs),) = first
+        self.assertEqual(("c", [0, sys.maxsize]), (name, occurs))
+        self.assertEqual(first, second)
+
+        other = ClassFactory.create()
+        DtdMapper.build_content(other, content)
+        self.assertNotEqual(first, other.attrs[0].restrictions.path)
 
     def test_build_content_type_or_nested(self) -> None:
+        """Test that (a|b|c), which the parser reads as (a|(b|c)), is one choice."""
         content = DtdContentFactory.create(
             type=DtdContentType.OR,
             left=DtdContentFactory.create(type=DtdContentType.ELEMENT),
-            right=DtdContentFactory.create(type=DtdContentType.ELEMENT),
+            right=DtdContentFactory.create(
+                type=DtdContentType.OR,
+                left=DtdContentFactory.create(type=DtdContentType.ELEMENT),
+                right=DtdContentFactory.create(type=DtdContentType.ELEMENT),
+            ),
         )
         target = ClassFactory.create()
-        DtdMapper.build_content(target, content, min_occurs=1, choice="abc")
-        self.assertEqual(2, len(target.attrs))
-        for attr in target.attrs:
-            self.assertEqual("abc", attr.restrictions.choice)
-            self.assertEqual(1, attr.restrictions.min_occurs)
+        DtdMapper.build_content(target, content)
+
+        first, second, third = (attr.restrictions.path for attr in target.attrs)
+        self.assertEqual(1, len(first))
+        self.assertEqual(first, second)
+        self.assertEqual(first, third)
 
     def test_build_content_type_pcdata(self) -> None:
         content = DtdContentFactory.create(
@@ -325,24 +364,6 @@ class DtdMapperTests(FactoryTestCase):
         ]
         self.assertEqual(expected, target.attrs)
 
-    @mock.patch.object(DtdMapper, "build_content")
-    def test_build_content_tree(self, mock_build_content) -> None:
-        center = DtdContentFactory.create()
-        target = ClassFactory.create()
-
-        DtdMapper.build_content_tree(target, center, nillable=True)
-
-        center.left = DtdContentFactory.create()
-        center.right = DtdContentFactory.create()
-        DtdMapper.build_content_tree(target, center, nillable=False)
-
-        mock_build_content.assert_has_calls(
-            [
-                mock.call(target, center.left, nillable=False),
-                mock.call(target, center.right, nillable=False),
-            ]
-        )
-
     def test_build_restrictions(self) -> None:
         result = DtdMapper.build_restrictions(DtdContentOccur.ONCE)
         self.assertEqual(1, result.min_occurs)
@@ -360,21 +381,12 @@ class DtdMapperTests(FactoryTestCase):
         self.assertEqual(1, result.min_occurs)
         self.assertEqual(sys.maxsize, result.max_occurs)
 
-        result = DtdMapper.build_restrictions(DtdContentOccur.PLUS, nillable=True)
-        self.assertEqual(1, result.min_occurs)
-        self.assertEqual(sys.maxsize, result.max_occurs)
-        self.assertTrue(result.nillable)
-
-        result = DtdMapper.build_restrictions(DtdContentOccur.PLUS, min_occurs=0)
-        self.assertEqual(0, result.min_occurs)
-
     def test_build_element(self) -> None:
         target = ClassFactory.create()
-        restrictions = Restrictions()
         names = ["firs", "second", "third"]
 
         for name in names:
-            DtdMapper.build_element(target, name, restrictions)
+            DtdMapper.build_element(target, name, Restrictions())
 
         self.assertEqual(len(names), len(target.attrs))
 
@@ -382,8 +394,7 @@ class DtdMapperTests(FactoryTestCase):
             self.assertEqual(names[index], attr.name)
             self.assertEqual(index, attr.index)
             self.assertEqual(Tag.ELEMENT, attr.tag)
-            self.assertEqual(restrictions, attr.restrictions)
-            self.assertIsNot(restrictions, attr.restrictions)
+            self.assertEqual(Restrictions(), attr.restrictions)
 
             self.assertEqual(1, len(attr.types))
             self.assertFalse(attr.types[0].native)

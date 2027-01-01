@@ -1,18 +1,19 @@
-import copy
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from xsdata.exceptions import ParserError
 from xsdata.formats.dataclass.context import XmlContext
+from xsdata.formats.dataclass.parsers import nodes
 from xsdata.formats.dataclass.parsers.mixins import (
     EventsHandler,
     PushParser,
     XmlHandler,
     XmlNode,
+    split_records,
 )
 from xsdata.formats.dataclass.parsers.utils import ParserUtils
 from xsdata.formats.types import T
-from xsdata.models.enums import EventType
 
 Parsed = tuple[str | None, Any]
 
@@ -24,6 +25,7 @@ class NodeParser(PushParser):
     Args:
         context: The models context instance
         handler: The xml handler class
+        parent_ns: The inherited namespace of the root element
 
     Attributes:
         ns_map: The parsed namespace prefix-URI map
@@ -31,6 +33,7 @@ class NodeParser(PushParser):
 
     context: XmlContext = field(default_factory=XmlContext)
     handler: type[XmlHandler] = field(default=EventsHandler)
+    parent_ns: str | None = None
 
     def parse(
         self,
@@ -65,6 +68,45 @@ class NodeParser(PushParser):
         target_class = clazz.__name__ if clazz else ""
         raise ParserError(f"Failed to create target class `{target_class}`")
 
+    def iterparse(
+        self,
+        source: Any,
+        clazz: type[T],
+        qname: str | None = None,
+    ) -> Iterator[T]:
+        """Parse the records of a big document one by one.
+
+        Only one record at a time is in memory. If a record has more records
+        inside, they are part of it.
+
+        Args:
+            source: The source file or stream object to parse
+            clazz: The class type of the records
+            qname: The qualified name of the record elements, if it's not
+                the one of the class
+
+        Yields:
+            An instance of the class for each record.
+        """
+        if self.config.process_xinclude:
+            raise ParserError("XML inclusions are not supported by iterparse")
+
+        parser = self
+        if qname is None:
+            qname = self.context.build(clazz, globalns=self.config.globalns).qname
+        elif self.config.fail_on_unexpected_root:
+            # The name comes from the caller, not from the class
+            config = replace(self.config, fail_on_unexpected_root=False)
+            parser = replace(self, config=config)
+
+        try:
+            context = self.handler(clazz=clazz, parser=parser).stream(source)
+            for record in split_records(context, qname):
+                handler = self.handler(clazz=clazz, parser=parser)
+                yield handler.process_context(record, {})
+        except SyntaxError as e:
+            raise ParserError(e)
+
     def start(
         self,
         clazz: type | None,
@@ -84,15 +126,23 @@ class NodeParser(PushParser):
             attrs: The element attributes
             ns_map: The element namespace prefix-URI map
         """
-        from xsdata.formats.dataclass.parsers.nodes import ElementNode, WrapperNode
-
         try:
             item = queue[-1]
-            if isinstance(item, ElementNode) and qname in item.meta.wrappers:
-                child = cast(XmlNode, WrapperNode(parent=item, qname=qname))
+            if isinstance(item, nodes.ElementNode) and qname in item.meta.wrappers:
+                item.reject_attrs(attrs, qname)
+                child = cast(XmlNode, nodes.WrapperNode(parent=item, qname=qname))
             else:
                 child = item.child(qname, attrs, ns_map, len(objects))
         except IndexError:
+            if clazz and self.config.fail_on_unexpected_root:
+                expected = self.context.build(
+                    clazz, self.parent_ns, globalns=self.config.globalns
+                ).qname
+                if expected != qname:
+                    raise ParserError(
+                        f"Root element `{qname}` doesn't match `{expected}`"
+                    )
+
             xsi_type = ParserUtils.xsi_type(attrs, ns_map)
 
             clazz = self.find_root_clazz(
@@ -106,7 +156,12 @@ class NodeParser(PushParser):
             if clazz is None:
                 raise ParserError(f"No class found matching root: {qname}")
 
-            meta = self.context.fetch(clazz, xsi_type=xsi_type)
+            meta = self.context.fetch(
+                clazz,
+                self.parent_ns,
+                xsi_type=xsi_type,
+                globalns=self.config.globalns,
+            )
             if xsi_type is None or meta.qname == qname:
                 derived_factory = None
             else:
@@ -114,7 +169,7 @@ class NodeParser(PushParser):
 
             xsi_nil = ParserUtils.xsi_nil(attrs)
 
-            child = ElementNode(
+            child = nodes.ElementNode(
                 position=0,
                 meta=meta,
                 config=self.config,
@@ -179,78 +234,3 @@ class NodeParser(PushParser):
             clazz = self.context.find_type(xsi_type)
 
         return clazz
-
-
-@dataclass
-class RecordParser(NodeParser):
-    """Bind xml nodes to dataclasses and store the intermediate events.
-
-    Attributes:
-        events: The list of recorded events
-    """
-
-    events: list = field(init=False, default_factory=list)
-
-    def start(
-        self,
-        clazz: type | None,
-        queue: list[XmlNode],
-        objects: list[Parsed],
-        qname: str,
-        attrs: dict,
-        ns_map: dict,
-    ) -> None:
-        """Build and queue the XmlNode for the starting element.
-
-        Record the start event for later processing.
-
-        Args:
-            clazz: The target class type, auto locate if omitted
-            queue: The XmlNode queue list
-            objects: The list of all intermediate parsed objects
-            qname: The element qualified name
-            attrs: The element attributes
-            ns_map: The element namespace prefix-URI map
-        """
-        self.events.append((EventType.START, qname, copy.deepcopy(attrs), ns_map))
-        super().start(clazz, queue, objects, qname, attrs, ns_map)
-
-    def end(
-        self,
-        queue: list[XmlNode],
-        objects: list[Parsed],
-        qname: str,
-        text: str | None,
-        tail: str | None,
-    ) -> Any:
-        """Parse the last xml node and bind any intermediate objects.
-
-        Record the end event for later processing
-
-        Args:
-            queue: The XmlNode queue list
-            objects: The list of all intermediate parsed objects
-            qname: The element qualified name
-            text: The element text content
-            tail: The element tail content
-
-        Returns:
-            Whether the binding process was successful.
-        """
-        self.events.append((EventType.END, qname, text, tail))
-        return super().end(queue, objects, qname, text, tail)
-
-    def register_namespace(
-        self, ns_map: dict[str | None, str], prefix: str | None, uri: str
-    ) -> None:
-        """Register the uri prefix in the namespace prefix-URI map.
-
-        Record the start-ns event for later processing.
-
-        Args:
-            ns_map: The namespace prefix-URI map
-            prefix: The namespace prefix
-            uri: The namespace uri
-        """
-        self.events.append((EventType.START_NS, prefix, uri))
-        super().register_namespace(ns_map, prefix, uri)

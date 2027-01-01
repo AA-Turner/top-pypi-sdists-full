@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, Field
+from pydantic import Field
 
 from ..field_facts import Column, FieldFacts, Unit, ValueType, Worked
 from ..records import Record
@@ -32,4 +32,4 @@ class MetricPoint(Record):
     wall_clock: Annotated[datetime, FieldFacts("Captured", ValueType.TIME, is_public=True)]
     dimensions: Annotated[dict, FieldFacts("Dimensions", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.machines:MachineNames.hide_dimensions")] = Field(default_factory=dict)
     labels: Annotated[dict, FieldFacts("Labels", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.machines:MachineNames.hide_dimensions")] = Field(default_factory=dict)
-    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, is_public=True, home=Column("span_id"))] = Field(None, validation_alias=AliasChoices("timeline_event_id", "span_id"))
+    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, is_public=True, home=Column("timeline_event_id"))] = None

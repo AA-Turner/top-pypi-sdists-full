@@ -1,22 +1,21 @@
 //! Loaders for the scalar sections of the project and local configuration files.
 
-use std::collections::BTreeMap;
-
 use crate::project::_helpers::durations::parse_duration;
 use crate::project::_helpers::fields::{
     bool_or_none, coerce_mapping, get, has, key_name, keyed, member, object, object_mapping,
     optional_bool, optional_choice, optional_int, optional_nullable_bool, optional_nullable_int,
     optional_str, optional_text_field, string_sequence, text_or_none, value_or_none,
 };
-use crate::project::_helpers::keys::{Place, validate_allowed_keys};
+use crate::project::_helpers::keys::{Place, problem_failure, validate_allowed_keys};
 use crate::project::_helpers::targets::seconds_value;
 use crate::project::_helpers::values::int_below;
 use crate::project::constants::{
     ALLOW_MISSING_SECRETS_KEY, ALLOW_WAREHOUSE_ROUND_TRIPS_KEY, AUTO_WIDEN_KEY,
     BUILD_FUNCTIONS_KEY, CANCEL_GRACE_KEY, DEFAULT_RUN_ON, DEFAULT_TEST_TIMEOUT,
     DEFAULT_UNIT_TEST_MAX_REAL_MODELS, DELTA_COMPILE_KEY, DISABLED_VALUE,
-    IGNORE_AUDIT_FAILURES_KEY, RECORD_RUN_HOST_KEY, REQUIRE_DESCRIPTIONS_KEY, RUN_ON_CHOICES,
-    RUN_TESTS_KEY, SCENARIO_RUN_ON_KEY, SCENARIO_TIMEOUT_KEY, TEST_RUN_ON_KEY, TEST_TIMEOUT_KEY,
+    IGNORE_AUDIT_FAILURES_KEY, ON_SUB_MILLISECOND_CHOICES, ON_SUB_MILLISECOND_KEY,
+    RECORD_RUN_HOST_KEY, REQUIRE_DESCRIPTIONS_KEY, RUN_ON_CHOICES, RUN_TESTS_KEY,
+    SCENARIO_RUN_ON_KEY, SCENARIO_TIMEOUT_KEY, TEST_RUN_ON_KEY, TEST_TIMEOUT_KEY,
     UNIT_TEST_MAX_REAL_MODELS_KEY, WAREHOUSE_COMMENTS_KEY,
 };
 use crate::project::constants::{
@@ -30,9 +29,8 @@ use crate::project::constants::{
     UNACCOUNTED_PARTITION_POLICIES, USD_PER_CREDIT_KEY, ZERO_FIXED_DURATION, ZERO_FLOAT,
 };
 use crate::project::constants::{
-    CHANGE_COUNTS, CHANGE_REACHES, CHANGES_KEYS, CONTROL_KEYS, MAX_PLAN_SLOTS, MAX_POOL_LIMIT,
-    MIN_SYNC_INTERVAL_SECONDS, MIN_SYNC_RETRY_SECONDS, SEMANTIC_SECTION_KEYS, SYNC_INTERVAL_HELP,
-    SYNC_INTERVAL_OFF, SYNC_RETRY_HELP, TIME_SPINE_KEYS,
+    CHANGE_COUNTS, CHANGE_REACHES, CHANGES_KEYS, MIN_SYNC_INTERVAL_SECONDS, MIN_SYNC_RETRY_SECONDS,
+    SEMANTIC_SECTION_KEYS, SYNC_INTERVAL_OFF, TIME_SPINE_KEYS,
 };
 use crate::project::constants::{GIT_KEYS, SINCE_INCLUDE_KEY, TESTING_KEYS, TESTING_LOCAL_KEYS};
 use crate::project::errors::ConfigFailure;
@@ -41,6 +39,8 @@ use crate::project::models::{
 };
 use crate::project::types::{Entries, Fields, Loaded};
 use dagnet_discovery::models::ConfigValue;
+use dagnet_project::rules::constants::{MAX_PLAN_SLOTS, SYNC_INTERVAL_HELP, SYNC_RETRY_HELP};
+use dagnet_project::rules::main::check_control::check_control;
 use sqlbuild_core::constants::{SEMANTIC_GRANULARITIES, ZERO_DAY_DURATION};
 
 /// A duration setting that is unset: no text and no seconds.
@@ -81,6 +81,7 @@ pub(crate) fn cancel_grace(
                 "{label}.{CANCEL_GRACE_KEY} must be a positive fixed duration such as '60s' or '5m'"
             ),
         )
+        .within(&[CANCEL_GRACE_KEY])
     })
 }
 
@@ -108,6 +109,7 @@ pub(crate) fn item_timeout(
                  'disabled'"
             ),
         )
+        .within(&[key])
     })
 }
 
@@ -132,7 +134,8 @@ fn real_model_limit(mapping: &Entries) -> Loaded<ConfigValue> {
     if int_below(&value, 1) {
         return Err(ConfigFailure::plain(format!(
             "settings.{UNIT_TEST_MAX_REAL_MODELS_KEY} must be >= 1"
-        )));
+        ))
+        .within(&[UNIT_TEST_MAX_REAL_MODELS_KEY]));
     }
     Ok(value)
 }
@@ -152,7 +155,8 @@ pub(crate) fn run_on(mapping: &Entries, key: &str, label: &str) -> Loaded<Option
         return Err(ConfigFailure::plain(format!(
             "{label}.{key} must be one of: {}",
             RUN_ON_CHOICES.join(", ")
-        )));
+        ))
+        .within(&[key]));
     }
     Ok(Some(value))
 }
@@ -164,7 +168,8 @@ fn unaccounted_partition_policy(mapping: &Entries) -> Loaded<String> {
         return Err(ConfigFailure::plain(format!(
             "settings.microbatch_unaccounted_partition_policy must be one of: {}",
             UNACCOUNTED_PARTITION_POLICIES.join(", ")
-        )));
+        ))
+        .within(&["microbatch_unaccounted_partition_policy"]));
     }
     Ok(policy)
 }
@@ -172,7 +177,9 @@ fn unaccounted_partition_policy(mapping: &Entries) -> Loaded<String> {
 fn concurrency(mapping: &Entries) -> Loaded<ConfigValue> {
     let value = optional_int(mapping, CONCURRENCY_KEY, 1)?;
     if int_below(&value, 1) {
-        return Err(ConfigFailure::plain("settings.concurrency must be >= 1"));
+        return Err(
+            ConfigFailure::plain("settings.concurrency must be >= 1").within(&["concurrency"])
+        );
     }
     Ok(value)
 }
@@ -186,7 +193,8 @@ fn default_audit_severity(mapping: &Entries) -> Loaded<Built> {
         Some(_) => Err(ConfigFailure::plain(format!(
             "settings.default_audit_severity must be one of: {}",
             AUDIT_SEVERITIES.join(", ")
-        ))),
+        ))
+        .within(&["default_audit_severity"])),
     }
 }
 
@@ -293,6 +301,15 @@ pub(crate) fn load_settings(payload: Option<&ConfigValue>, file: ConfigFile) -> 
             )?)),
         ),
         (
+            ON_SUB_MILLISECOND_KEY,
+            Built::Value(ConfigValue::String(optional_choice(
+                mapping,
+                ON_SUB_MILLISECOND_KEY,
+                &ON_SUB_MILLISECOND_CHOICES,
+                ON_SUB_MILLISECOND_CHOICES[0],
+            )?)),
+        ),
+        (
             IGNORE_AUDIT_FAILURES_KEY,
             Built::Value(ConfigValue::Bool(optional_bool(
                 mapping,
@@ -382,7 +399,8 @@ fn cursor_duration(mapping: &Entries, key: &str, label: &str) -> Loaded<Option<S
     if invalid {
         return Err(ConfigFailure::plain(format!(
             "{label}.{key} must be a duration like 0d, 7d, 12h, or 1mo"
-        )));
+        ))
+        .within(&[key]));
     }
     Ok(limit)
 }
@@ -396,9 +414,10 @@ fn cursor_limit(
     let action = optional_str(mapping, keys.1)?;
     let action = action.as_deref().unwrap_or("error");
     if !FUTURE_CURSOR_ACTIONS.contains(&action) {
-        return Err(ConfigFailure::plain(format!(
-            "{label}.action must be one of: cap, error"
-        )));
+        return Err(
+            ConfigFailure::plain(format!("{label}.action must be one of: cap, error"))
+                .within(&["action"]),
+        );
     }
     Ok((limit, member("FutureCursorAction", action)))
 }
@@ -424,49 +443,74 @@ fn refuse_short_warn_after(
     if shorter {
         return Err(ConfigFailure::plain(format!(
             "{label}.{WARN_AFTER_KEY} '{warn_after}' must be at least {label}.{distance_key} '{distance}'"
-        )));
+        )).within(&[WARN_AFTER_KEY]));
     }
     Ok(())
+}
+
+/// One checked `[cursors.<part>]` table.
+struct CursorPart<'a> {
+    entries: &'a Entries,
+    distance: Option<String>,
+    action: Built,
+    warn_after: Option<String>,
+}
+
+/// One `[cursors.<part>]` table: its cap distance, action and `warn_after`.
+fn cursor_part<'a>(
+    mapping: &'a Entries,
+    (part, distance_key): (&str, &str),
+    file: ConfigFile,
+) -> Loaded<CursorPart<'a>> {
+    let label: String = format!("cursors.{part}");
+    let checked = || {
+        let entries = coerce_mapping(get(mapping, part), place(file, &label))?;
+        validate_allowed_keys(
+            entries,
+            &[distance_key, "action", WARN_AFTER_KEY],
+            place(file, &label),
+        )?;
+        let (distance, action) = cursor_limit(entries, (distance_key, "action"), &label)?;
+        let warn_after = cursor_duration(entries, WARN_AFTER_KEY, &label)?;
+        Ok(CursorPart {
+            entries,
+            distance,
+            action,
+            warn_after,
+        })
+    };
+    checked().map_err(|failure: ConfigFailure| failure.within(&[part]))
 }
 
 /// `_load_cursors`.
 pub(crate) fn load_cursors(payload: Option<&ConfigValue>, file: ConfigFile) -> Loaded<Built> {
     let mapping = coerce_mapping(payload, place(file, "cursors"))?;
     validate_allowed_keys(mapping, &["future", "start"], place(file, "cursors"))?;
-    let future = coerce_mapping(get(mapping, "future"), place(file, "cursors.future"))?;
-    validate_allowed_keys(
-        future,
-        &["max_distance", "action", WARN_AFTER_KEY],
-        place(file, "cursors.future"),
-    )?;
-    let (max_distance, action) =
-        cursor_limit(future, ("max_distance", "action"), "cursors.future")?;
-    let future_warn_after = cursor_duration(future, WARN_AFTER_KEY, "cursors.future")?;
-    let start = coerce_mapping(get(mapping, "start"), place(file, "cursors.start"))?;
-    validate_allowed_keys(
-        start,
-        &["max_ahead", "action", WARN_AFTER_KEY],
-        place(file, "cursors.start"),
-    )?;
-    let (max_ahead, start_action) = cursor_limit(start, ("max_ahead", "action"), "cursors.start")?;
-    let start_warn_after = cursor_duration(start, WARN_AFTER_KEY, "cursors.start")?;
-    for (mapping, label, distance_key, distance, warn_after) in [
+    let CursorPart {
+        entries: future,
+        distance: max_distance,
+        action,
+        warn_after: future_warn_after,
+    } = cursor_part(mapping, ("future", "max_distance"), file)?;
+    let CursorPart {
+        entries: start,
+        distance: max_ahead,
+        action: start_action,
+        warn_after: start_warn_after,
+    } = cursor_part(mapping, ("start", "max_ahead"), file)?;
+    for (entries, part, distance_key, distance, warn_after) in [
         (
             future,
-            "cursors.future",
+            "future",
             "max_distance",
             &max_distance,
             &future_warn_after,
         ),
-        (
-            start,
-            "cursors.start",
-            "max_ahead",
-            &max_ahead,
-            &start_warn_after,
-        ),
+        (start, "start", "max_ahead", &max_ahead, &start_warn_after),
     ] {
-        refuse_short_warn_after(mapping, (label, distance_key), distance, warn_after)?;
+        let label: String = format!("cursors.{part}");
+        refuse_short_warn_after(entries, (&label, distance_key), distance, warn_after)
+            .map_err(|failure| failure.within(&[part]))?;
     }
     Ok(object(
         "CursorsConfig",
@@ -501,8 +545,10 @@ fn positive_max_batches(limits: &Entries) -> Loaded<Option<ConfigValue>> {
     if !has(limits, MAX_BATCHES_KEY) {
         return Ok(None);
     }
-    let invalid =
-        || ConfigFailure::plain("microbatches.limits.max_batches must be a positive integer");
+    let invalid = || {
+        ConfigFailure::plain("microbatches.limits.max_batches must be a positive integer")
+            .within(&[MAX_BATCHES_KEY])
+    };
     if matches!(get(limits, MAX_BATCHES_KEY), Some(ConfigValue::Bool(_))) {
         return Err(invalid());
     }
@@ -517,18 +563,24 @@ fn positive_max_batches(limits: &Entries) -> Loaded<Option<ConfigValue>> {
 pub(crate) fn load_microbatches(payload: Option<&ConfigValue>, file: ConfigFile) -> Loaded<Built> {
     let mapping = coerce_mapping(payload, place(file, "microbatches"))?;
     validate_allowed_keys(mapping, &["limits"], place(file, "microbatches"))?;
-    let limits = coerce_mapping(get(mapping, "limits"), place(file, "microbatches.limits"))?;
+    let in_limits = |failure: ConfigFailure| failure.within(&["limits"]);
+    let limits = coerce_mapping(get(mapping, "limits"), place(file, "microbatches.limits"))
+        .map_err(in_limits)?;
     validate_allowed_keys(
         limits,
         &[MAX_BATCHES_KEY, "action"],
         place(file, "microbatches.limits"),
-    )?;
-    let max_batches = positive_max_batches(limits)?;
-    let action = optional_str(limits, "action")?.unwrap_or_else(|| "error".to_owned());
+    )
+    .map_err(in_limits)?;
+    let max_batches = positive_max_batches(limits).map_err(in_limits)?;
+    let action = optional_str(limits, "action")
+        .map_err(in_limits)?
+        .unwrap_or_else(|| "error".to_owned());
     if !MICROBATCH_LIMIT_ACTIONS.contains(&action.as_str()) {
-        return Err(ConfigFailure::plain(
-            "microbatches.limits.action must be one of: error, warn",
-        ));
+        return Err(
+            ConfigFailure::plain("microbatches.limits.action must be one of: error, warn")
+                .within(&["limits", "action"]),
+        );
     }
     Ok(object(
         "MicrobatchesConfig",
@@ -560,7 +612,8 @@ pub(crate) fn load_migrations(payload: Option<&ConfigValue>, file: ConfigFile) -
                 file,
                 "migrations.old_name_views must be a positive duration such as '30d', \
                  or false to disable compatibility views at old model names",
-            ));
+            )
+            .within(&["old_name_views"]));
         }
     };
     Ok(object("MigrationsConfig", vec![("old_name_views", views)]))
@@ -603,17 +656,18 @@ pub(crate) fn load_cost(payload: Option<&ConfigValue>, file: ConfigFile) -> Load
             raw @ (ConfigValue::Integer(_) | ConfigValue::BigInteger(_) | ConfigValue::Float(_)),
         ) => raw,
         Some(_) => {
-            return Err(ConfigFailure::at(
-                file,
-                "cost.usd_per_credit must be a number",
-            ));
+            return Err(
+                ConfigFailure::at(file, "cost.usd_per_credit must be a number")
+                    .within(&["usd_per_credit"]),
+            );
         }
     };
     if !is_positive_number(raw) {
         return Err(ConfigFailure::at(
             file,
             "cost.usd_per_credit must be a finite number greater than zero",
-        ));
+        )
+        .within(&["usd_per_credit"]));
     }
     Ok(object(
         "CostConfig",
@@ -635,10 +689,10 @@ pub(crate) fn load_constants(payload: Option<&ConfigValue>, file: ConfigFile) ->
         None => COLLECTION_RENDERINGS[0],
         Some(ConfigValue::String(text)) => text.as_str(),
         Some(_) => {
-            return Err(ConfigFailure::at(
-                file,
-                "constants.collection_rendering must be a string",
-            ));
+            return Err(
+                ConfigFailure::at(file, "constants.collection_rendering must be a string")
+                    .within(&["collection_rendering"]),
+            );
         }
     };
     if !COLLECTION_RENDERINGS.contains(&rendering) {
@@ -648,7 +702,8 @@ pub(crate) fn load_constants(payload: Option<&ConfigValue>, file: ConfigFile) ->
                 "constants.collection_rendering must be one of: {}",
                 COLLECTION_RENDERINGS.join(", ")
             ),
-        ));
+        )
+        .within(&["collection_rendering"]));
     }
     Ok(object(
         "ConstantsConfig",
@@ -669,7 +724,8 @@ pub(crate) fn load_diff(payload: Option<&ConfigValue>, file: ConfigFile) -> Load
         return Err(ConfigFailure::at(
             file,
             "diff.query_artifact_ttl must be a positive fixed duration such as '24h'",
-        ));
+        )
+        .within(&["query_artifact_ttl"]));
     }
     Ok(object(
         "DiffConfig",
@@ -686,11 +742,13 @@ pub(crate) fn load_git(payload: Option<&ConfigValue>, file: ConfigFile) -> Loade
             file,
             "git.base_ref must be a non-empty git ref such as 'origin/main'",
         )
+        .within(&["base_ref"])
     })?;
     let since_include: Vec<String> = string_sequence(
         get(mapping, SINCE_INCLUDE_KEY),
         place(file, "git.since_include"),
-    )?
+    )
+    .map_err(|failure| failure.within(&[SINCE_INCLUDE_KEY]))?
     .iter()
     .map(|path| {
         repository_path(path).ok_or_else(|| {
@@ -701,6 +759,7 @@ pub(crate) fn load_git(payload: Option<&ConfigValue>, file: ConfigFile) -> Loade
                      as 'config'; got '{path}'"
                 ),
             )
+            .within(&["since_include"])
         })
     })
     .collect::<Loaded<Vec<String>>>()?;
@@ -765,7 +824,7 @@ pub(crate) fn load_dynamic(
         return Err(ConfigFailure::at(
             file,
             "dynamic.heartbeat_grace must be longer than 1m: a build writes a heartbeat every minute, so a shorter grace expires builds that are still running",
-        ));
+        ).within(&["heartbeat_grace"]));
     }
     let allow_ignore_grace: bool = match get(mapping, "allow_ignore_grace") {
         None => false,
@@ -774,7 +833,8 @@ pub(crate) fn load_dynamic(
             return Err(ConfigFailure::at(
                 file,
                 "dynamic.allow_ignore_grace must be true or false",
-            ));
+            )
+            .within(&["allow_ignore_grace"]));
         }
     };
     Ok(DynamicConfig {
@@ -788,109 +848,46 @@ fn grace_failure(file: ConfigFile) -> ConfigFailure {
         file,
         "dynamic.heartbeat_grace must be a fixed duration such as 30m or 2h",
     )
+    .within(&["heartbeat_grace"])
 }
 
-/// `[control]`: where a signed-in build asks for a sync, how often a location syncs anyway, and how many plans it runs at once.
+/// `[control]`: where a signed-in build asks for a sync, how often a location syncs anyway, and how many plans it runs at once, checked by the shared project rules.
 pub(crate) fn load_control(
     payload: Option<&ConfigValue>,
     file: ConfigFile,
 ) -> Loaded<ControlConfig> {
     let mapping = coerce_mapping(payload, place(file, "control"))?;
-    validate_allowed_keys(mapping, &CONTROL_KEYS, place(file, "control"))?;
-    let server = optional_str(mapping, "server").map_err(|_| {
-        ConfigFailure::at(
-            file,
-            "control.server must be a server origin such as 'https://sqlbuild.example.com'",
-        )
-    })?;
-    let location = optional_str(mapping, "location").map_err(|_| {
-        ConfigFailure::at(file, "control.location must be a non-empty location name")
-    })?;
-    let sync_at_least_every_seconds = match get(mapping, "sync_at_least_every") {
-        None => None,
-        Some(value) => Some(
-            match value {
-                ConfigValue::String(text) => sync_interval(text),
-                _ => Err(SYNC_INTERVAL_HELP),
-            }
-            .map_err(|help| {
-                ConfigFailure::at(file, format!("control.sync_at_least_every {help}"))
-            })?,
-        ),
+    if let Some(value) = payload {
+        check_control(value, None).map_err(|problem| problem_failure(file, problem))?;
+    }
+    let text = |key: &str| match get(mapping, key) {
+        Some(ConfigValue::String(text)) => Some(text.clone()),
+        _ => None,
     };
-    let sync_retry_after_seconds = match get(mapping, "sync_retry_after") {
-        None => None,
-        Some(value) => Some(
-            match value {
-                ConfigValue::String(text) => sync_retry(text),
-                _ => Err(SYNC_RETRY_HELP),
-            }
-            .map_err(|help| ConfigFailure::at(file, format!("control.sync_retry_after {help}")))?,
-        ),
-    };
-    let slots_failure = || {
-        ConfigFailure::at(
-            file,
-            format!("control.plan_slots must be a whole number from 1 to {MAX_PLAN_SLOTS}"),
-        )
+    let seconds = |key: &str, parse: fn(&str) -> Result<u64, &'static str>| match get(mapping, key)
+    {
+        Some(ConfigValue::String(text)) => parse(text).map(Some).map_err(|help| {
+            ConfigFailure::at(file, format!("control.{key} {help}")).within(&[key])
+        }),
+        _ => Ok(None),
     };
     let plan_slots = match get(mapping, "plan_slots") {
-        None => None,
-        Some(ConfigValue::Integer(slots)) if (1..=MAX_PLAN_SLOTS).contains(slots) => {
-            Some(u32::try_from(*slots).map_err(|_| slots_failure())?)
-        }
-        Some(_) => return Err(slots_failure()),
-    };
-    Ok(ControlConfig {
-        server,
-        location,
-        sync_at_least_every_seconds,
-        sync_retry_after_seconds,
-        plan_slots,
-    })
-}
-
-/// A `pools` table at `label`: each pool's limit, by pool name.
-pub(crate) fn load_pools(
-    payload: Option<&ConfigValue>,
-    (label, file): (&str, ConfigFile),
-) -> Loaded<BTreeMap<String, u32>> {
-    let mapping = coerce_mapping(payload, place(file, label))?;
-    let mut pools: BTreeMap<String, u32> = BTreeMap::new();
-    for (key, value) in mapping {
-        let name = key_name(key);
-        if !pool_name(name) {
-            return Err(ConfigFailure::at(
-                file,
-                format!("{label}.{name} must be named with letters, digits, '_' and '-'"),
-            ));
-        }
-        let invalid = || {
+        Some(ConfigValue::Integer(slots)) => Some(u32::try_from(*slots).map_err(|_| {
             ConfigFailure::at(
                 file,
-                format!(
-                    "{label}.{name} must be the pool's limit, a whole number of slots from 1 to \
-                     {MAX_POOL_LIMIT}, such as {name} = 1"
-                ),
+                format!("control.plan_slots must be a whole number from 1 to {MAX_PLAN_SLOTS}"),
             )
-        };
-        let limit: u32 = match value {
-            ConfigValue::Integer(limit) if (1..=MAX_POOL_LIMIT).contains(limit) => {
-                u32::try_from(*limit).map_err(|_| invalid())?
-            }
-            _ => return Err(invalid()),
-        };
-        pools.insert(name.to_owned(), limit);
-    }
-    Ok(pools)
-}
-
-/// Pool names are TOML bare keys: letters, digits, `_` and `-`.
-fn pool_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            .within(&["plan_slots"])
+        })?),
+        _ => None,
+    };
+    Ok(ControlConfig {
+        server: text("server"),
+        location: text("location"),
+        sync_at_least_every_seconds: seconds("sync_at_least_every", sync_interval)?,
+        sync_retry_after_seconds: seconds("sync_retry_after", sync_retry)?,
+        plan_slots,
+    })
 }
 
 /// `[changes]`: what `--changed` counts as a change and how far a change reaches downstream.
@@ -903,7 +900,8 @@ pub(crate) fn load_changes(
     let counts: Option<Vec<String>> = match get(mapping, "counts") {
         None => None,
         payload => {
-            let counts: Vec<String> = string_sequence(payload, place(file, "changes.counts"))?;
+            let counts: Vec<String> = string_sequence(payload, place(file, "changes.counts"))
+                .map_err(|failure| failure.within(&["counts"]))?;
             if counts.is_empty()
                 || counts
                     .iter()
@@ -915,7 +913,8 @@ pub(crate) fn load_changes(
                         "changes.counts must list one or more of: {}",
                         CHANGE_COUNTS.join(", ")
                     ),
-                ));
+                )
+                .within(&["counts"]));
             }
             Some(counts)
         }
@@ -932,7 +931,8 @@ pub(crate) fn load_changes(
                     "changes.reach must be one of: {}",
                     CHANGE_REACHES.join(", ")
                 ),
-            ));
+            )
+            .within(&["reach"]));
         }
     };
     Ok(ChangesConfig { counts, reach })
@@ -955,7 +955,8 @@ pub(crate) fn load_semantic(payload: Option<&ConfigValue>, file: ConfigFile) -> 
                 return Err(ConfigFailure::at(
                     file,
                     format!("semantic.time_spine.{key} must be a non-empty string"),
-                ));
+                )
+                .within(&["time_spine", key]));
             }
         }
     }
@@ -969,7 +970,8 @@ pub(crate) fn load_semantic(payload: Option<&ConfigValue>, file: ConfigFile) -> 
                 "semantic.time_spine.granularity must be one of: {}",
                 SEMANTIC_GRANULARITIES.join(", ")
             ),
-        ));
+        )
+        .within(&["time_spine", "granularity"]));
     }
     Ok(())
 }
@@ -978,8 +980,10 @@ pub(crate) fn load_semantic(payload: Option<&ConfigValue>, file: ConfigFile) -> 
 pub(crate) fn load_review(payload: Option<&ConfigValue>, file: ConfigFile) -> Loaded<ReviewConfig> {
     let mapping = coerce_mapping(payload, place(file, "review"))?;
     validate_allowed_keys(mapping, &REVIEW_KEYS, place(file, "review"))?;
-    let against = optional_str(mapping, "against")
-        .map_err(|_| ConfigFailure::at(file, "review.against must be a non-empty target name"))?;
+    let against = optional_str(mapping, "against").map_err(|_| {
+        ConfigFailure::at(file, "review.against must be a non-empty target name")
+            .within(&["against"])
+    })?;
     let downstream = match get(mapping, "downstream") {
         None => None,
         Some(ConfigValue::String(text)) if REVIEW_DOWNSTREAM_POLICIES.contains(&text.as_str()) => {
@@ -992,7 +996,8 @@ pub(crate) fn load_review(payload: Option<&ConfigValue>, file: ConfigFile) -> Lo
                     "review.downstream must be one of: {}",
                     REVIEW_DOWNSTREAM_POLICIES.join(", ")
                 ),
-            ));
+            )
+            .within(&["downstream"]));
         }
     };
     let valid_prefix = |prefix: &str| {
@@ -1012,15 +1017,16 @@ pub(crate) fn load_review(payload: Option<&ConfigValue>, file: ConfigFile) -> Lo
                 file,
                 "review.schema_prefix must start with a letter and contain only letters, digits \
                  and underscores",
-            ));
+            )
+            .within(&["schema_prefix"]));
         }
     };
     let critical_tags = match get(mapping, "critical_tags") {
         None => None,
-        payload => Some(string_sequence(
-            payload,
-            place(file, "review.critical_tags"),
-        )?),
+        payload => Some(
+            string_sequence(payload, place(file, "review.critical_tags"))
+                .map_err(|failure| failure.within(&["critical_tags"]))?,
+        ),
     };
     Ok(ReviewConfig {
         against,
@@ -1046,7 +1052,8 @@ pub(crate) fn load_janitor(payload: Option<&ConfigValue>, file: ConfigFile) -> L
     let exclude = string_sequence(
         get(mapping, "exclude_patterns"),
         place(file, "janitor.exclude_patterns"),
-    )?;
+    )
+    .map_err(|failure| failure.within(&["exclude_patterns"]))?;
     let keep_in_use = optional_bool(mapping, "keep_in_use", false)?;
     let prune_loader_schema = optional_bool(mapping, "prune_loader_schema", false)?;
     let in_use_window = match get(mapping, "in_use_window") {
@@ -1058,7 +1065,8 @@ pub(crate) fn load_janitor(payload: Option<&ConfigValue>, file: ConfigFile) -> L
             return Err(ConfigFailure::at(
                 file,
                 "janitor.in_use_window must be a positive fixed duration such as '7d'",
-            ));
+            )
+            .within(&["in_use_window"]));
         }
     };
     let checks = [
@@ -1070,10 +1078,7 @@ pub(crate) fn load_janitor(payload: Option<&ConfigValue>, file: ConfigFile) -> L
         .iter()
         .find(|(value, _)| value.is_some_and(|number| int_below(number, 0)))
     {
-        return Err(ConfigFailure::at(
-            file,
-            format!("janitor.{key} must be >= 0"),
-        ));
+        return Err(ConfigFailure::at(file, format!("janitor.{key} must be >= 0")).within(&[key]));
     }
     Ok(object(
         "JanitorConfig",
@@ -1152,7 +1157,8 @@ pub(crate) fn load_scenario(payload: Option<&ConfigValue>, file: ConfigFile) -> 
                 file,
                 "scenario.run_namespace must be 1–128 characters: ASCII letters, digits, '-', \
                  '_' or '.'",
-            ));
+            )
+            .within(&["run_namespace"]));
         }
     };
     Ok(object(
@@ -1209,7 +1215,8 @@ pub(crate) fn load_testing(payload: Option<&ConfigValue>, file: ConfigFile) -> L
             file,
             label: "testing.local",
         },
-    )?;
+    )
+    .map_err(|failure| failure.within(&["local"]))?;
     validate_allowed_keys(
         local,
         &TESTING_LOCAL_KEYS,
@@ -1217,14 +1224,16 @@ pub(crate) fn load_testing(payload: Option<&ConfigValue>, file: ConfigFile) -> L
             file,
             label: "testing.local",
         },
-    )?;
+    )
+    .map_err(|failure| failure.within(&["local"]))?;
     let allow = coerce_mapping(
         get(local, "allow"),
         Place {
             file,
             label: "testing.local.allow",
         },
-    )?;
+    )
+    .map_err(|failure| failure.within(&["local", "allow"]))?;
     allow
         .iter()
         .map(|(name, allowed)| match allowed {
@@ -1236,7 +1245,8 @@ pub(crate) fn load_testing(payload: Option<&ConfigValue>, file: ConfigFile) -> L
                      difference",
                     key_name(name)
                 ),
-            )),
+            )
+            .within(&["local", "allow", key_name(name)])),
         })
         .collect::<Loaded<Vec<_>>>()
         .map(Built::Dict)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -52,6 +52,11 @@ class InternalError(DatabaseError):
 class NotSupportedError(DatabaseError):
     pass
 
+class ConnectionLostError(OperationalError):
+    """
+    The socket died - unlike a server-reported error, nothing more can be sent or read on this connection
+    """
+
 def http_origin(host, port):
     """
     'http://host:port', with a literal IPv6 address bracketed as RFC 3986 requires. Without the brackets
@@ -72,7 +77,7 @@ def connection_lost(ex):
     from a send/recv leaves them with an unhandled traceback instead of a handled connection failure.
     """
 
-    return OperationalError("connection lost (%s)" % ex)
+    return ConnectionLostError("connection lost (%s)" % ex)
 
 def handshake_done(sock):
     """

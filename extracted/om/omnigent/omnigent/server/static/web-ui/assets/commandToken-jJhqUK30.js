@@ -1,0 +1,1 @@
+var e=`text-brand-accent`;export{e as t};

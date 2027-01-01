@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    permissions:
+      contents: read
+      checks: write
+      # verify.yml's shared system test and simulator evidence jobs read this run's artifacts.
+      actions: read
+    uses: ./.github/workflows/verify.yml
+    with:
+      pre-release: true
+  release:
+    needs: verify
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
+    permissions:
+      contents: write
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@v1.5.37
+    with:
+      draft-release: true
+  package:
+    needs: release
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.release.outputs.draft-created == 'true' &&
+      needs.release.outputs.git-tag == format('v{0}', needs.release.outputs.version) &&
+      needs.release.outputs.commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.assets.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.release.outputs.git-tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Build tagged wheel, source archive, and checksums
+        id: package
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@03ce7c8a170378e63349455348db39a8e965b07d # v1.4.15
+        with:
+          out-dir: dist
+          smoke-import: livingproof_verifier
+      - id: assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verifier-release-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: [release, package]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.package.result == 'success' &&
+      needs.release.outputs.commit == github.sha &&
+      needs.package.outputs.artifact-id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: dist/
+          merge-multiple: true
+      - name: Verify wheel and source checksums
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS
+      - name: Attach assets and publish draft release
+        uses: Living-Proof-Labs/collaboration-guidelines/.github/actions/publish-draft-release@92c35784402a5c025c1e0c9686d3013629bfc316 # v10.0.70
+        with:
+          asset-policy: strict
+          tag: ${{ needs.release.outputs.git-tag }}
+          assets: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+  queue-pypi:
+    needs: [release, publish]
+    if: >-
+      !cancelled() &&
+      github.repository == 'Living-Proof-Labs/livingproof-verifier' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name == 'push' &&
+      needs.publish.result == 'success' &&
+      needs.release.outputs.git-tag != '' &&
+      needs.release.outputs.commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    concurrency:
+      group: queue-pypi-${{ needs.release.outputs.git-tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@03ce7c8a170378e63349455348db39a8e965b07d # v1.4.15
+        with:
+          tag: ${{ needs.release.outputs.git-tag }}
+          source-sha: ${{ needs.release.outputs.commit }}
+  build-manual:
+    needs: [release, publish]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.publish.result == 'success' && needs.release.outputs.version != '' && needs.release.outputs.git-tag == format('v{0}', needs.release.outputs.version) && needs.release.outputs.commit == github.sha
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      artifact-name: ${{ steps.build.outputs.artifact-name }}
+      artifact-id: ${{ steps.build.outputs.artifact-id }}
+      tar-sha256: ${{ steps.build.outputs.tar-sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.release.outputs.git-tag }}
+          persist-credentials: false
+      - id: build
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        with:
+          mode: release
+          version: ${{ needs.release.outputs.version }}
+          release-tag: ${{ needs.release.outputs.git-tag }}
+          source-commit: ${{ needs.release.outputs.commit }}
+  deploy-docs:
+    needs: [release, build-manual]
+    if: needs.build-manual.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: repository-manual-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require a valid Pages artifact ID
+        env:
+          UPLOADED_ID: ${{ needs.build-manual.outputs.artifact-id }}
+        run: '[[ "$UPLOADED_ID" =~ ^[1-9][0-9]*$ ]]'
+      - name: Read exact Pages artifact by id
+        id: pages-id-first
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build-manual.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pages-id-first
+      - name: Allow the id lookup to settle
+        if: steps.pages-id-first.outcome == 'failure'
+        run: sleep 4
+      - name: Retry read by id once
+        id: pages-id-retry
+        if: steps.pages-id-first.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build-manual.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pages-id-retry
+      - name: Read exact Pages artifact by name
+        id: pages-name-first
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build-manual.outputs.artifact-name }}
+          path: ${{ runner.temp }}/pages-name-first
+      - name: Allow the name lookup to settle
+        if: steps.pages-name-first.outcome == 'failure'
+        run: sleep 4
+      - name: Retry read by name once
+        id: pages-name-retry
+        if: steps.pages-name-first.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build-manual.outputs.artifact-name }}
+          path: ${{ runner.temp }}/pages-name-retry
+      - name: Require matching ID and name readback of the exact tar
+        env:
+          EXPECTED_TAR: ${{ needs.build-manual.outputs.tar-sha256 }}
+          EXPECTED_NAME: ${{ needs.build-manual.outputs.artifact-name }}
+          ID_READBACK: ${{ steps.pages-id-first.outcome == 'success' && steps.pages-id-first.outputs.download-path || steps.pages-id-retry.outputs.download-path }}
+          NAME_READBACK: ${{ steps.pages-name-first.outcome == 'success' && steps.pages-name-first.outputs.download-path || steps.pages-name-retry.outputs.download-path }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_TAR" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$EXPECTED_NAME"
+          test -n "$ID_READBACK"
+          test -n "$NAME_READBACK"
+          for path in "$ID_READBACK/$EXPECTED_NAME" "$NAME_READBACK"; do
+            test -f "$path/artifact.tar"
+            digest=$(sha256sum "$path/artifact.tar")
+            test "${digest%% *}" = "$EXPECTED_TAR"
+          done
+      - name: Extract release manual
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/release-manual"
+          tar -xf "${{ steps.pages-id-first.outcome == 'success' && steps.pages-id-first.outputs.download-path || steps.pages-id-retry.outputs.download-path }}/${{ needs.build-manual.outputs.artifact-name }}/artifact.tar" -C "${{ runner.temp }}/release-manual"
+          test -f "${{ runner.temp }}/release-manual/index.html"
+      - name: Download offline catalog preview report
+        id: download-report
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: catalog-offline-report
+          path: ${{ runner.temp }}/verifier-release-viewer
+      - name: Publish versioned release reports
+        if: steps.download-report.outcome == 'success'
+        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        with:
+          viewer-dir: ${{ runner.temp }}/verifier-release-viewer
+          report-version: ${{ needs.release.outputs.version }}
+          previous-site: https://docs.livingprooflabs.com/livingproof-verifier/
+          output: ${{ runner.temp }}/release-manual/reports
+          upload-artifact: 'false'
+          image: ghcr.io/living-proof-labs/livingproof:17.9.39@sha256:b121121f1bec7bff111e8ca6fe28f76e4da9f4f77b2090c8d7a12212b8200de3
+      - name: Preserve published versioned reports
+        if: steps.download-report.outcome != 'success'
+        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        with:
+          preserve-previous: 'true'
+          previous-site: https://docs.livingprooflabs.com/livingproof-verifier/
+          output: ${{ runner.temp }}/release-manual/reports
+          upload-artifact: 'false'
+          image: ghcr.io/living-proof-labs/livingproof:17.9.39@sha256:b121121f1bec7bff111e8ca6fe28f76e4da9f4f77b2090c8d7a12212b8200de3
+      - name: Assemble open PR previews
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        with:
+          main-dir: ${{ runner.temp }}/release-manual
+          preview-workflow: verify.yml
+          overlay-workflow: verify.yml
+          overlay-artifact: catalog-offline-report
+          overlay-subdir: docs/reports
+          overlay-default-branch: 'true'
+          overlay-missing-message: The offline catalog report is not published for this revision yet.
+          output-dir: ${{ runner.temp }}/combined-site
+          artifact-name: github-pages-${{ github.run_attempt }}
+      - name: Check deployment freshness
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import re
+          from urllib.request import Request, urlopen
+
+          if os.environ["GITHUB_REF"] != "refs/heads/main":
+              raise SystemExit("Refusing deployment outside main")
+          request = Request(
+              f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/main",
+              headers={
+                  "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Cache-Control": "no-cache",
+              },
+          )
+          with urlopen(request, timeout=30) as response:
+              current = json.load(response)["object"]["sha"]
+          candidate = os.environ["GITHUB_SHA"]
+          if not isinstance(current, str) or not re.fullmatch(r"[0-9a-f]{40}", current):
+              raise SystemExit("Invalid current main SHA; refusing deployment")
+          if not re.fullmatch(r"[0-9a-f]{40}", candidate):
+              raise SystemExit("Invalid candidate SHA; refusing deployment")
+          fresh = current == candidate
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"current={str(fresh).lower()}\n")
+          if fresh:
+              print("Deployment revision matches current main")
+          else:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  summary.write("Skipped stale deployment: workflow revision is no longer main\n")
+          PYTHON
+      - name: Deploy manual
+        if: steps.freshness.outputs.current == 'true'
+        id: deployment
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

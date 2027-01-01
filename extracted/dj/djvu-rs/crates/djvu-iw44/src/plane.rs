@@ -599,13 +599,15 @@ impl PlaneDecoder {
         use djvu_zp::tables::{LPS_NEXT, MPS_NEXT, PROB, THRESHOLD};
 
         // Extract ZP state to true stack-locals — LLVM keeps these in registers.
-        let mut a = zp.a;
-        let mut c = zp.c;
-        let mut fence = zp.fence;
-        let mut bit_buf = zp.bit_buf;
-        let mut bit_count = zp.bit_count;
-        let data = zp.data;
-        let mut pos = zp.pos;
+        let djvu_zp::ZpState {
+            mut a,
+            mut c,
+            mut fence,
+            mut bit_buf,
+            mut bit_count,
+            mut pos,
+        } = zp.state();
+        let data = zp.input();
 
         macro_rules! read_byte {
             () => {{
@@ -736,12 +738,14 @@ impl PlaneDecoder {
         }
 
         // Write back ZP state so subsequent calls see the updated arithmetic.
-        zp.a = a;
-        zp.c = c;
-        zp.fence = fence;
-        zp.bit_buf = bit_buf;
-        zp.bit_count = bit_count;
-        zp.pos = pos;
+        zp.set_state(djvu_zp::ZpState {
+            a,
+            c,
+            fence,
+            bit_buf,
+            bit_count,
+            pos,
+        });
     }
 
     /// Advance quantization step and band counter after one slice.
@@ -1113,20 +1117,20 @@ pub(super) const BAND_MIN_KEEP_BLOCKS: usize = 4 * BAND_HALO_BLOCKS;
 /// that; under [`BAND_MIN_PLANE_BYTES`] the whole-plane path runs exactly as
 /// it did before.
 ///
+/// `plane_bytes_per_px` is what the reconstructed planes hold per pixel (see
+/// `Iw44Image::plane_bytes_per_px`).
+///
 /// `out_bytes_per_px` is what the caller keeps per kept pixel beside the
 /// planes: 0 when the RGB goes into a picture that exists anyway, 4 when the
 /// caller holds one band of RGB rows and nothing else (#811). Those bytes come
 /// out of the same budget, so such a band keeps fewer block rows.
 pub(super) fn band_keep_blocks(
     y_dec: &PlaneDecoder,
-    chroma_half: bool,
+    plane_bytes_per_px: usize,
     out_bytes_per_px: usize,
 ) -> Option<usize> {
     let stride = y_dec.width.div_ceil(32) * 32;
-    // Bytes the three planes hold per luma row. Luma is two bytes a pixel; the
-    // two chroma planes add two more each, or one more together when chroma is
-    // stored at half resolution in both directions.
-    let per_row = if chroma_half { stride * 3 } else { stride * 6 };
+    let per_row = stride * plane_bytes_per_px;
     let block_rows = y_dec.height.div_ceil(32);
     if per_row.saturating_mul(block_rows * 32) <= BAND_MIN_PLANE_BYTES {
         return None;

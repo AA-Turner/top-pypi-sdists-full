@@ -43,6 +43,7 @@ import time
 
 import pytest
 
+from doppler.ccsds import ccsds415_point
 from doppler.tests._repo import HANG_S, build_dir, repo_root
 
 pytestmark = pytest.mark.examples
@@ -109,9 +110,9 @@ def test_receiver_stops_on_sigint_after_the_sender_has_stopped() -> None:
     """The reported defect: Ctrl+C is ignored once traffic stops.
 
     `dp_sub_recv` with the default timeout blocks inside the NATS client
-    until a message arrives, so an example's `keep_running` flag is never
+    until a message arrives, so a flag of the example's own is never
     re-read and the handler that sets it may as well not exist. The fix
-    is a bounded `dp_sub_set_timeout`; this is the test that can tell.
+    is `dp_interrupt_on_signal`; this is the test that can tell.
     """
     _require("receiver")
     _require("transmitter")
@@ -123,7 +124,7 @@ def test_receiver_stops_on_sigint_after_the_sender_has_stopped() -> None:
     tx, tx_out = _start(str(BIN / "transmitter"))
 
     # Wait for the SENDER to say it is up before anything is interrupted.
-    # Its banner is printed after `signal(SIGINT, ...)` in main(), so the
+    # Its banner is printed after `dp_interrupt_on_signal()` in main(), so the
     # line is proof the handler is installed -- and that is the whole
     # point: a signal delivered before then is not ignored, it KILLS the
     # process (exit -2) while it is still in the dynamic linker, which no
@@ -223,7 +224,7 @@ def test_clean_stop_demo_ends_on_sigint(face: str) -> None:
 TWINS = (
     "async_dsss_pool_demo",
     "async_dsss_receiver_lifecycle",
-    "async_dsss_receiver_415_demo",
+    "async_dsss_own_link",
 )
 
 
@@ -237,8 +238,8 @@ def _result_lines(text: str) -> list[str]:
 
 # `examples_wallclock` (pyproject.toml): each case runs a whole example under
 # a guard against a hang (`HANG_S`), and under xdist it competes with every
-# other worker for the cores it needs to finish. Measured 2026-10-22:
-# async_dsss_receiver_415_demo.py takes 21 s on an optimized build and 102 s
+# other worker for the cores it needs to finish. Measured 2026-10-22: an
+# example since removed took 21 s on an optimized build and 102 s
 # on the coverage build (llvm instrumentation, -O0) with a 20-core box to
 # itself; on CI's 4-vCPU coverage leg, sharing the machine with `-n auto`,
 # it passed on #2545 and then timed out twice on #2548, whose only change
@@ -283,16 +284,15 @@ def test_twins_print_the_same_lines(name: str, tmp_path) -> None:
     )
 
 
-def test_415_demo_rate_is_the_fixtures_r_env() -> None:
-    """The 415 demo's Doppler rate is R_env, the residual's rate.
+def test_ccsds415_doppler_rate_is_the_pass_models() -> None:
+    """The point's Doppler rate is R_env, the residual the pass model gives.
 
     The C test fixture derives R_env once (`dp_s415_r_env()`,
     `native/tests/dp_s415_test.h`: the pass envelope's largest residual
     rate on its 50 km grid, times the rotation factor, rounded up), and the
-    pull-in validator prints it in its `# pass` section. Both faces of the
-    415 demo carry it as a literal, `DOPPLER_RATE_HZ_S`; this holds the
-    Python face to the derivation, and `test_twins_print_the_same_lines`
-    holds the C face to the Python. A different R_env fails here.
+    pull-in validator prints it in its `# pass` section. The library installs
+    it as a literal, DP_CCSDS_415_R_ENV_HZ_S, which `ccsds415_point()`
+    returns; this holds the literal to the derivation.
     """
     binary = build_dir() / "native" / "validation"
     binary = binary / "validate_async_dsss_receiver_pullin"
@@ -311,9 +311,4 @@ def test_415_demo_rate_is_the_fixtures_r_env() -> None:
     head, row = out[i + 1].split(","), out[i + 2].split(",")
     assert row[head.index("step_km")] == "50"
     r_env = float(row[head.index("r_env_hz_s")])
-    sys.path.insert(0, str(REPO / "src" / "doppler" / "examples"))
-    try:
-        import async_dsss_receiver_415_demo as demo
-    finally:
-        sys.path.pop(0)
-    assert r_env == demo.DOPPLER_RATE_HZ_S
+    assert r_env == ccsds415_point().doppler_rate

@@ -1,0 +1,77 @@
+spec:
+  inputs:
+    retries:
+      default: 3
+      description: Number of times to retry the command
+      type: number
+    delay:
+      default: 5
+      description: Initial delay in seconds between retries
+      type: number
+    exitcode:
+      default: 1
+      description: Exit code to return if all retries fail
+      type: number
+
+---
+
+# -- templates
+
+# Bash script to retry a command with exponential backoff
+# Inspired by https://medium.com/@obaff/13-bash-only-tricks-you-can-drop-into-any-ci-cd-pipeline-e70ed0caca4c
+# (under 'script' so that other files can use them via !reference,
+# e.g. `- !reference [.retry_sh, script]`, as anchors don't work across
+# included files)
+.retry_sh:
+  script:
+    - &retry_sh |
+      retry() {
+        local retries=$[[ inputs.retries ]]
+        local delay=$[[ inputs.delay ]]
+        local exitcode=$[[ inputs.exitcode ]]
+        for ((i=1; i<=retries; i++)); do
+          if [ $i -gt 1 ]; then
+            sleep "$delay"
+            delay=$((delay * 2))
+            echo -e "\x1B[93m[retry] Running '$@' [$i/$retries]…\x1B[0m" >&2
+          fi
+          "$@" && return 0
+          exitcode=$?
+          if [ "$i" -lt "$retries" ]; then
+            echo -e "\x1B[93m[retry] Attempt $i failed. Waiting $delay s…\x1B[0m" >&2
+          else
+            echo -e "\x1B[93m[retry] Attempt $i failed. No more retries left, returning $exitcode.\x1B[0m" >&2
+          fi
+        done
+        return $exitcode  # propagate failure
+      }
+
+.retry_psh:
+  script:
+    - &retry_psh |
+      function Retry-Command {
+        $retries = $[[ inputs.retries ]]
+        $delay = $[[ inputs.delay ]]
+        $exitcode = $[[ inputs.exitcode ]]
+        $command = $args
+        for ($i = 1; $i -le $retries; $i++) {
+          if ($i -gt 1) {
+            Start-Sleep -Seconds $delay
+            $delay = $delay * 2
+            Write-Host "[retry] Running '$command' [$i/$retries]…" -ForegroundColor Yellow
+          }
+          $commandString = $command -join ' '
+          Invoke-Expression $commandString
+          if ($LASTEXITCODE -eq 0 -or $?) {
+            return 0
+          }
+          $exitcode = $LASTEXITCODE
+          if ($i -lt $retries) {
+            Write-Host "[retry] Attempt $i failed. Waiting $delay s…" -ForegroundColor Yellow
+          } else {
+            Write-Host "[retry] Attempt $i failed. No more retries left, returning $exitcode." -ForegroundColor Yellow
+          }
+        }
+        return $exitcode
+      }
+      Set-Alias -Name retry -Value Retry-Command

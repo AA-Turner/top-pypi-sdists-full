@@ -1,0 +1,347 @@
+interactions:
+- request:
+    body: '{"model": "openai/gpt-4o-mini-2024-07-18", "stream": false, "messages":
+      [{"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy Hadley Wickham\nApples
+      are delicious and tasty and I like to eat them.\nExcept for red delicious, that
+      is. They are NOT delicious.\n"}], "role": "user"}], "response_format": {"type":
+      "json_schema", "json_schema": {"name": "structured_data", "description": "Summary
+      of the article", "schema": {"description": "Summary of the article", "properties":
+      {"title": {"type": "string"}, "author": {"type": "string"}}, "required": ["title",
+      "author"], "type": "object", "additionalProperties": false}, "strict": false}},
+      "seed": 1014}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate, zstd
+      connection:
+      - keep-alive
+      content-length:
+      - '623'
+      content-type:
+      - application/json
+      host:
+      - openrouter.ai
+      http-referer:
+      - https://posit-dev.github.io/chatlas
+      x-stainless-async:
+      - 'false'
+      x-stainless-read-timeout:
+      - '600'
+      x-title:
+      - chatlas
+    method: POST
+    uri: https://openrouter.ai/api/v1/chat/completions
+  response:
+    body:
+      string: "\n         \n{\"id\":\"gen-1797384656-e7gdM2hBmtH4MXlM3cYB\",\"object\":\"chat.completion\",\"created\":1797384656,\"model\":\"openai/gpt-4o-mini-2024-07-18\",\"provider\":\"OpenAI\",\"system_fingerprint\":\"fp_dfe850d49d\",\"service_tier\":\"default\",\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"title\\\":\\\"Apples
+        are tasty\\\",\\\"author\\\":\\\"Hadley Wickham\\\"}\",\"refusal\":null,\"reasoning\":null}}],\"usage\":{\"prompt_tokens\":95,\"completion_tokens\":15,\"total_tokens\":110,\"cost\":0.00002325,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0.00002325,\"upstream_inference_prompt_cost\":0.00001425,\"upstream_inference_completions_cost\":0.000009},\"completion_tokens_details\":{\"reasoning_tokens\":0,\"image_tokens\":0,\"audio_tokens\":0}}}"
+    headers:
+      access-control-allow-origin:
+      - '*'
+      access-control-expose-headers:
+      - WWW-Authenticate,PAYMENT-REQUIRED,Payment-Receipt,PAYMENT-RESPONSE,Location,X-Generation-Id,X-Audio-Media-Type,x-openrouter-error-origin,x-openrouter-error-tool,X-Provider-Name,request-id,x-openrouter-subscription-passthrough,anthropic-ratelimit-unified-status,Retry-After,cf-ray,Accept-Ranges,Content-Range
+      alt-svc:
+      - h3=":443"; ma=86400
+      connection:
+      - keep-alive
+      content-length:
+      - '892'
+      content-type:
+      - application/json
+      date:
+      - Wed, 16 Dec 2026 01:30:58 GMT
+      permissions-policy:
+      - payment=(self "https://checkout.stripe.com" "https://connect-js.stripe.com"
+        "https://js.stripe.com" "https://*.js.stripe.com" "https://hooks.stripe.com")
+      referrer-policy:
+      - no-referrer, strict-origin-when-cross-origin
+      server:
+      - cloudflare
+      strict-transport-security:
+      - max-age=63072000; includeSubDomains
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - nosniff
+      x-generation-id:
+      - gen-1797384656-e7gdM2hBmtH4MXlM3cYB
+      x-openrouter-release:
+      - api;af11550c-e17e-4b46-93b0-f39160187b34
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"model": "openai/gpt-4o-mini-2024-07-18", "stream": false, "messages":
+      [{"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy Hadley Wickham\nApples
+      are delicious and tasty and I like to eat them.\nExcept for red delicious, that
+      is. They are NOT delicious.\n"}], "role": "user"}, {"role": "assistant", "content":
+      [{"type": "text", "text": "{\"title\":\"Apples are tasty\",\"author\":\"Hadley
+      Wickham\"}"}]}, {"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy
+      Hadley Wickham\nApples are delicious and tasty and I like to eat them.\nExcept
+      for red delicious, that is. They are NOT delicious.\n"}], "role": "user"}],
+      "response_format": {"type": "json_schema", "json_schema": {"name": "structured_data",
+      "description": "Summary of the article", "schema": {"description": "Summary
+      of the article", "properties": {"title": {"type": "string"}, "author": {"type":
+      "string"}}, "required": ["title", "author"], "type": "object", "additionalProperties":
+      false}, "strict": false}}, "seed": 1014}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate, zstd
+      connection:
+      - keep-alive
+      content-length:
+      - '957'
+      content-type:
+      - application/json
+      host:
+      - openrouter.ai
+      http-referer:
+      - https://posit-dev.github.io/chatlas
+      x-stainless-async:
+      - 'false'
+      x-stainless-read-timeout:
+      - '600'
+      x-title:
+      - chatlas
+    method: POST
+    uri: https://openrouter.ai/api/v1/chat/completions
+  response:
+    body:
+      string: "\n         \n{\"id\":\"gen-1797384658-1Js2k4EC5eaxpIXVlftL\",\"object\":\"chat.completion\",\"created\":1797384658,\"model\":\"openai/gpt-4o-mini-2024-07-18\",\"provider\":\"OpenAI\",\"system_fingerprint\":\"fp_004dfe7a60\",\"service_tier\":\"default\",\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"title\\\":\\\"Apples
+        are tasty\\\",\\\"author\\\":\\\"Hadley Wickham\\\"}\",\"refusal\":null,\"reasoning\":null}}],\"usage\":{\"prompt_tokens\":160,\"completion_tokens\":15,\"total_tokens\":175,\"cost\":0.000033,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0.000033,\"upstream_inference_prompt_cost\":0.000024,\"upstream_inference_completions_cost\":0.000009},\"completion_tokens_details\":{\"reasoning_tokens\":0,\"image_tokens\":0,\"audio_tokens\":0}}}"
+    headers:
+      access-control-allow-origin:
+      - '*'
+      access-control-expose-headers:
+      - WWW-Authenticate,PAYMENT-REQUIRED,Payment-Receipt,PAYMENT-RESPONSE,Location,X-Generation-Id,X-Audio-Media-Type,x-openrouter-error-origin,x-openrouter-error-tool,X-Provider-Name,request-id,x-openrouter-subscription-passthrough,anthropic-ratelimit-unified-status,Retry-After,cf-ray,Accept-Ranges,Content-Range
+      alt-svc:
+      - h3=":443"; ma=86400
+      connection:
+      - keep-alive
+      content-length:
+      - '887'
+      content-type:
+      - application/json
+      date:
+      - Wed, 16 Dec 2026 01:30:58 GMT
+      permissions-policy:
+      - payment=(self "https://checkout.stripe.com" "https://connect-js.stripe.com"
+        "https://js.stripe.com" "https://*.js.stripe.com" "https://hooks.stripe.com")
+      referrer-policy:
+      - no-referrer, strict-origin-when-cross-origin
+      server:
+      - cloudflare
+      strict-transport-security:
+      - max-age=63072000; includeSubDomains
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - nosniff
+      x-generation-id:
+      - gen-1797384658-1Js2k4EC5eaxpIXVlftL
+      x-openrouter-release:
+      - api;af11550c-e17e-4b46-93b0-f39160187b34
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"model": "openai/gpt-4o-mini-2024-07-18", "stream": false, "messages":
+      [{"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy Hadley Wickham\nApples
+      are delicious and tasty and I like to eat them.\nExcept for red delicious, that
+      is. They are NOT delicious.\n"}], "role": "user"}, {"role": "assistant", "content":
+      [{"type": "text", "text": "{\"title\":\"Apples are tasty\",\"author\":\"Hadley
+      Wickham\"}"}]}, {"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy
+      Hadley Wickham\nApples are delicious and tasty and I like to eat them.\nExcept
+      for red delicious, that is. They are NOT delicious.\n"}], "role": "user"}, {"role":
+      "assistant", "content": [{"type": "text", "text": "{\"title\":\"Apples are tasty\",\"author\":\"Hadley
+      Wickham\"}"}]}, {"content": [{"type": "text", "text": "Generate the name and
+      age of a random person."}], "role": "user"}], "response_format": {"type": "json_schema",
+      "json_schema": {"name": "structured_data", "description": "", "schema": {"properties":
+      {"name": {"type": "string"}, "age": {"type": "integer"}}, "required": ["name",
+      "age"], "type": "object", "additionalProperties": false}, "strict": false}},
+      "seed": 1014}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate, zstd
+      connection:
+      - keep-alive
+      content-length:
+      - '1109'
+      content-type:
+      - application/json
+      host:
+      - openrouter.ai
+      http-referer:
+      - https://posit-dev.github.io/chatlas
+      x-stainless-async:
+      - 'false'
+      x-stainless-read-timeout:
+      - '600'
+      x-title:
+      - chatlas
+    method: POST
+    uri: https://openrouter.ai/api/v1/chat/completions
+  response:
+    body:
+      string: "\n         \n{\"id\":\"gen-1797384658-vr8Oo87No6z95ok0XEcU\",\"object\":\"chat.completion\",\"created\":1797384658,\"model\":\"openai/gpt-4o-mini-2024-07-18\",\"provider\":\"OpenAI\",\"system_fingerprint\":\"fp_b7df8f5016\",\"service_tier\":\"default\",\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"name\\\":\\\"Emily
+        Johnson\\\",\\\"age\\\":27}\",\"refusal\":null,\"reasoning\":null}}],\"usage\":{\"prompt_tokens\":184,\"completion_tokens\":10,\"total_tokens\":194,\"cost\":0.0000336,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0.0000336,\"upstream_inference_prompt_cost\":0.0000276,\"upstream_inference_completions_cost\":0.000006},\"completion_tokens_details\":{\"reasoning_tokens\":0,\"image_tokens\":0,\"audio_tokens\":0}}}"
+    headers:
+      access-control-allow-origin:
+      - '*'
+      access-control-expose-headers:
+      - WWW-Authenticate,PAYMENT-REQUIRED,Payment-Receipt,PAYMENT-RESPONSE,Location,X-Generation-Id,X-Audio-Media-Type,x-openrouter-error-origin,x-openrouter-error-tool,X-Provider-Name,request-id,x-openrouter-subscription-passthrough,anthropic-ratelimit-unified-status,Retry-After,cf-ray,Accept-Ranges,Content-Range
+      alt-svc:
+      - h3=":443"; ma=86400
+      connection:
+      - keep-alive
+      content-length:
+      - '867'
+      content-type:
+      - application/json
+      date:
+      - Wed, 16 Dec 2026 01:30:59 GMT
+      permissions-policy:
+      - payment=(self "https://checkout.stripe.com" "https://connect-js.stripe.com"
+        "https://js.stripe.com" "https://*.js.stripe.com" "https://hooks.stripe.com")
+      referrer-policy:
+      - no-referrer, strict-origin-when-cross-origin
+      server:
+      - cloudflare
+      strict-transport-security:
+      - max-age=63072000; includeSubDomains
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - nosniff
+      x-generation-id:
+      - gen-1797384658-vr8Oo87No6z95ok0XEcU
+      x-openrouter-release:
+      - api;af11550c-e17e-4b46-93b0-f39160187b34
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"model": "openai/gpt-4o-mini-2024-07-18", "stream": true, "messages":
+      [{"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy Hadley Wickham\nApples
+      are delicious and tasty and I like to eat them.\nExcept for red delicious, that
+      is. They are NOT delicious.\n"}], "role": "user"}, {"role": "assistant", "content":
+      [{"type": "text", "text": "{\"title\":\"Apples are tasty\",\"author\":\"Hadley
+      Wickham\"}"}]}, {"content": [{"type": "text", "text": "\n# Apples are tasty\n\nBy
+      Hadley Wickham\nApples are delicious and tasty and I like to eat them.\nExcept
+      for red delicious, that is. They are NOT delicious.\n"}], "role": "user"}, {"role":
+      "assistant", "content": [{"type": "text", "text": "{\"title\":\"Apples are tasty\",\"author\":\"Hadley
+      Wickham\"}"}]}, {"content": [{"type": "text", "text": "Generate the name and
+      age of a random person."}], "role": "user"}, {"role": "assistant", "content":
+      [{"type": "text", "text": "{\"name\":\"Emily Johnson\",\"age\":27}"}]}, {"content":
+      [{"type": "text", "text": "What is the name of the person?"}], "role": "user"}],
+      "seed": 1014, "stream_options": {"include_usage": true}}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate, zstd
+      connection:
+      - keep-alive
+      content-length:
+      - '1070'
+      content-type:
+      - application/json
+      host:
+      - openrouter.ai
+      http-referer:
+      - https://posit-dev.github.io/chatlas
+      x-stainless-async:
+      - 'false'
+      x-stainless-read-timeout:
+      - '600'
+      x-title:
+      - chatlas
+    method: POST
+    uri: https://openrouter.ai/api/v1/chat/completions
+  response:
+    body:
+      string: 'data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"The","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        name","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        of","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        the","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        person","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        is","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        Emily","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"
+        Johnson","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":".","role":"assistant"},"finish_reason":null,"native_finish_reason":null}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","choices":[{"index":0,"delta":{"content":"","role":"assistant"},"finish_reason":"stop","native_finish_reason":"stop"}]}
+
+
+        data: {"id":"gen-1797384659-i0ouBS2iMBetD83SgG2m","object":"chat.completion.chunk","created":1797384659,"model":"openai/gpt-4o-mini-2024-07-18","provider":"OpenAI","system_fingerprint":"fp_eaae210c79","service_tier":"default","choices":[{"index":0,"delta":{"content":"","role":"assistant"},"finish_reason":"stop","native_finish_reason":"stop"}],"usage":{"prompt_tokens":165,"completion_tokens":9,"total_tokens":174,"cost":0.00003015,"is_byok":false,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0,"audio_tokens":0,"video_tokens":0},"cost_details":{"upstream_inference_cost":0.00003015,"upstream_inference_prompt_cost":0.00002475,"upstream_inference_completions_cost":0.0000054},"completion_tokens_details":{"reasoning_tokens":0,"image_tokens":0,"audio_tokens":0}}}
+
+
+        data: [DONE]
+
+
+        '
+    headers:
+      access-control-allow-origin:
+      - '*'
+      access-control-expose-headers:
+      - WWW-Authenticate,PAYMENT-REQUIRED,Payment-Receipt,PAYMENT-RESPONSE,Location,X-Generation-Id,X-Audio-Media-Type,x-openrouter-error-origin,x-openrouter-error-tool,X-Provider-Name,request-id,x-openrouter-subscription-passthrough,anthropic-ratelimit-unified-status,Retry-After,cf-ray,Accept-Ranges,Content-Range
+      alt-svc:
+      - h3=":443"; ma=86400
+      cache-control:
+      - no-cache
+      connection:
+      - keep-alive
+      content-type:
+      - text/event-stream
+      date:
+      - Wed, 16 Dec 2026 01:31:00 GMT
+      permissions-policy:
+      - payment=(self "https://checkout.stripe.com" "https://connect-js.stripe.com"
+        "https://js.stripe.com" "https://*.js.stripe.com" "https://hooks.stripe.com")
+      referrer-policy:
+      - no-referrer, strict-origin-when-cross-origin
+      server:
+      - cloudflare
+      strict-transport-security:
+      - max-age=63072000; includeSubDomains
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - nosniff
+      x-generation-id:
+      - gen-1797384659-i0ouBS2iMBetD83SgG2m
+      x-openrouter-release:
+      - api;af11550c-e17e-4b46-93b0-f39160187b34
+    status:
+      code: 200
+      message: OK
+version: 1

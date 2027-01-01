@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pkscreener
-Version: 0.46.20261231.990
+Version: 0.46.20261231.993
 Summary: A Python-based stock screener for NSE, India with alerts to Telegram Channel (pkscreener)
 Home-page: https://github.com/pkjmesra/pkscreener
-Download-URL: https://github.com/pkjmesra/pkscreener/archive/v0.46.20261231.990.zip
+Download-URL: https://github.com/pkjmesra/pkscreener/archive/v0.46.20261231.993.zip
 Author: pkjmesra
 Author-email: pkjmesra@gmail.com
 License: OSI Approved (MIT)
@@ -17,8 +17,7 @@ Classifier: Programming Language :: Python :: 3.12
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: advanced_ta==0.1.8
-Requires-Dist: TA-Lib>=0.6.0
-Requires-Dist: fin-primitives>=3.9.0
+Requires-Dist: TA-Lib>=0.8.4
 Requires-Dist: alive-progress==1.6.2
 Requires-Dist: click>=8.1.7
 Requires-Dist: Halo>=0.0.31
@@ -57,6 +56,7 @@ Requires-Dist: requests_ratelimiter>=0.7.0
 Requires-Dist: pyrate_limiter>=2.10.0
 Requires-Dist: urllib3>=1.26.20
 Requires-Dist: vectorbt==0.28.1
+Requires-Dist: plotly<7.0.0,>=5.0.0
 Requires-Dist: numba==0.61.2
 Requires-Dist: llvmlite==0.44.0
 Requires-Dist: coverage==7.13.0
@@ -130,7 +130,7 @@ strategically important features.
 ## ⚡ Quick start
 
 ```bash
-pip install pkscreener   # TA-Lib is optional (falls back to pandas_ta_classic)
+pip install pkscreener
 pkscreener               # launch the menu
 ```
 
@@ -468,17 +468,7 @@ The story is similar for other low severity vulnerabilities that docker might sh
 
 # Installing the latest version from PyPi.
 * Go ahead and install using `pip install pkscreener`. The releases page also has the latest wheels for multiple platforms.
-* This should install all of the major dependencies, except maybe, TA-Lib.
-* This app can still run without TA-Lib, but if you need to install TA-Lib for technical indicators (which otherwise is used from `pandas_ta_classic` in the absence of TA-Lib), you can do this: Head to `.github/dependencies/` under this repo. Download the respective TA-Lib file/whl file and install either from the .whl file or from source. Check out any of the workflow files for steps to install TA-Lib.
-
-For example:
-
-For `Windows`: See https://github.com/pkjmesra/PKScreener/blob/c1e94ba3137915cb781161fa2d5fb69129940fd3/.github/workflows/w1-workflow-build-matrix.yml#L91-L101 
-
-For `Mac`: Run `brew install ta-lib` assuming you have homebrew installed.
-
-For `Ubuntu/Linux`: See https://github.com/pkjmesra/PKScreener/blob/main/.github/workflows/w1-workflow-build-matrix.yml#L121-L132
-
+* This should install all of the major dependencies.
 * Now launch your favorite command line CLI and issue `pkscreener`. This will launch the pkscreener executable.
 
 # Building from source repo
@@ -502,7 +492,7 @@ python -m pip install --no-deps -e ../pknsetools/pknsetools
 python -m pip install --no-deps -e ../PKBrokers
 ```
 
-The paths above assume the repositories are siblings under the same `codes` directory. The regular CLI runs without Kite or Telegram credentials. Broker features and a personal Telegram bot need their respective credentials; keep credentials in a local environment file and never commit them. TA-Lib is optional for some indicators; consult the OS-specific build workflow before installing it. For the installed console command use `pkscreener`; `python pkscreener/pkscreenercli.py -h` lists CLI options.
+The paths above assume the repositories are siblings under the same `codes` directory. The regular CLI runs without Kite or Telegram credentials. Broker features and a personal Telegram bot need their respective credentials; keep credentials in a local environment file and never commit them. For the installed console command use `pkscreener`; `python pkscreener/pkscreenercli.py -h` lists CLI options.
 
 # Running the executables
 **Short version** (the full, plain-text walkthrough is [docs/USER_GUIDE.txt](docs/USER_GUIDE.txt); the same file is inside every `*_onedir.zip` as `USER_GUIDE.txt`):
@@ -695,11 +685,11 @@ If you are a 3rd year or final year engineering graduate or pursuing masters in 
 [MADE-IN-INDIA-badge]: https://img.shields.io/badge/MADE%20WITH%20%E2%9D%A4%20IN-INDIA-orange
 [MADE-IN-INDIA]: https://en.wikipedia.org/wiki/India
 [Windows-badge]: https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white
-[Windows]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.989/pkscreenercli.exe
+[Windows]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.992/pkscreenercli.exe
 [Linux-badge_x64]: https://img.shields.io/badge/Linux(x64)-FCC624?logo=linux&logoColor=black
-[Linux_x64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.989/pkscreenercli_x64.bin
+[Linux_x64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.992/pkscreenercli_x64.bin
 [Linux-badge_arm64]: https://img.shields.io/badge/Linux(arm64)-FCC624?logo=linux&logoColor=black
-[Linux_arm64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.989/pkscreenercli_arm64.bin
+[Linux_arm64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.992/pkscreenercli_arm64.bin
 [macOS-badge]: https://img.shields.io/badge/macOS-pip%20install-D3D3D3?logo=apple&logoColor=000000
 [GitHub release (latest by date)-badge]: https://img.shields.io/github/v/release/pkjmesra/PKScreener
 [GitHub release (latest by date)]: https://github.com/pkjmesra/PKScreener/releases/latest

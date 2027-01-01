@@ -1,0 +1,1439 @@
+"""A Python script to convert excel files into JSON."""
+
+import os
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import IO, Any
+
+from pyxform import aliases, constants
+from pyxform import external_instance as qt_external_instance
+from pyxform.constants import EXTERNAL_INSTANCE_EXTENSIONS, ROW_FORMAT_STRING
+from pyxform.elements import action as action_module
+from pyxform.entities.entities_parsing import (
+    ContainerPath,
+    apply_entities_declarations,
+    get_entity_declarations,
+    get_entity_references_by_question,
+    get_entity_variable_references,
+    validate_update_dataset_references,
+)
+from pyxform.errors import ErrorCode, PyXFormError
+from pyxform.parsing.expression import is_xml_tag
+from pyxform.parsing.parameters import parse as parameters_parse
+from pyxform.parsing.sheet_headers import dealias_and_group_headers
+from pyxform.parsing.variable_reference import has_pyxform_reference, is_pyxform_reference
+from pyxform.question_type_dictionary import get_meta_group
+from pyxform.utils import coalesce, default_is_dynamic, print_pyobj_to_json
+from pyxform.validators.pyxform import control_content as ccv
+from pyxform.validators.pyxform import parameters as pv
+from pyxform.validators.pyxform import question_types as qt
+from pyxform.validators.pyxform import select_from_file, sheet_misspellings, unique_names
+from pyxform.validators.pyxform import settings as validate_settings
+from pyxform.validators.pyxform.android_package_name import validate_android_package_name
+from pyxform.validators.pyxform.choices import validate_and_clean_choices
+from pyxform.validators.pyxform.question_types import geo as qt_geo
+from pyxform.validators.pyxform.question_types import range as qt_range
+from pyxform.validators.pyxform.translations_checks import SheetTranslations
+from pyxform.validators.pyxform.variable_reference import (
+    validate_pyxform_references_in_workbook,
+)
+from pyxform.xls2json_backends import DefinitionData, get_xlsform
+
+RE_BEGIN_CONTROL = re.compile(
+    r"^(?P<begin>begin)(\s|_)(?P<type>("
+    + "|".join(aliases.control)
+    + r"))( (over )?(?P<list_name>\S+))?$"
+)
+RE_END_CONTROL = re.compile(
+    r"^(?P<end>end)(\s|_)(?P<type>(" + "|".join(aliases.control) + r"))$"
+)
+RE_SELECT = re.compile(
+    r"^(?P<select_command>("
+    + "|".join(aliases.select)
+    + r")) (?P<list_name>\S+)"
+    + "( (?P<specify_other>(or specify other|or_other|or other)))?$"
+)
+
+
+def dealias_types(dict_array):
+    """
+    Look at all the type values in a dict array and if any aliases are found,
+    replace them with the name they map to.
+    """
+    for row in dict_array:
+        found_type = row.get(constants.TYPE)
+        if found_type in aliases._type_alias_map:
+            row[constants.TYPE] = aliases._type_alias_map[found_type]
+    return dict_array
+
+
+def group_dictionaries_by_key(list_of_dicts, key, remove_key=True):
+    """
+    Takes a list of dictionaries and returns a
+    dictionary of lists of dictionaries with the same value for the given key.
+    The grouping key is removed by default.
+    If the key is not in any dictionary an empty dict is returned.
+    """
+    dict_of_lists = {}
+    for dicty in list_of_dicts:
+        if key not in dicty:
+            continue
+        dicty_value = dicty[key]
+        if remove_key:
+            dicty.pop(key)
+        if dicty_value in dict_of_lists:
+            dict_of_lists[dicty_value].append(dicty)
+        else:
+            dict_of_lists[dicty_value] = [dicty]
+    return dict_of_lists
+
+
+def add_flat_annotations(prompt_list, parent_relevant="", name_prefix=""):
+    """
+    This is a helper function for generating flat instances
+    for the benefit of ODK Tables.
+    It makes the following modifications to the survey:
+    X Renames prompts with their group name as a prefix
+      (Decided against chaning the names because it breaks formulas)
+      (However, there could be namespace collisions now.)
+    - "and"s group relevance formulas onto that of their children.
+    - Adds a flat property to groups
+      The flat property is used in the json2xform code.
+    """
+    for prompt in prompt_list:
+        prompt_relevant = prompt.get("bind", {}).get("relevant", "")
+        new_relevant = ""
+        if parent_relevant != "":
+            new_relevant += parent_relevant
+            if prompt_relevant != "":
+                new_relevant += " and (" + prompt_relevant + ")"
+        elif prompt_relevant != "":
+            new_relevant = prompt_relevant
+
+        children = prompt.get(constants.CHILDREN)
+        if children:
+            prompt["flat"] = True
+            add_flat_annotations(
+                children, new_relevant, name_prefix + "_" + prompt["name"]
+            )
+        elif new_relevant != "":
+            prompt["bind"] = prompt.get("bind", {})
+            prompt["bind"]["relevant"] = new_relevant
+            # if name_prefix != '':
+            #    prompt['name'] = name_prefix + prompt['name']
+
+
+def process_image_default(default_value):
+    # prepend image files with the correct prefix, if they don't have it.
+    image_jr_prefix = "jr://images/"
+    if image_jr_prefix not in default_value:
+        return "{}{}".format("jr://images/", default_value)
+    return default_value
+
+
+def add_choices_info_to_question(
+    question: dict[str, Any],
+    list_name: str,
+    choices: dict[str, list],
+    choice_filter: str | None = None,
+    file_extension: str | None = None,
+):
+    """
+    Add choices-related info to the question dict, e.g. itemset, list_name, choices, etc.
+
+    :param question: A dict with question details.
+    :param list_name: The choice list name for the question.
+    :param choices: The available choices in the survey.
+    :param choice_filter: The question's choice_filter, if any.
+    :param file_extension: The question's external select file_extension, if any.
+    :return: The updated question dict.
+    """
+    if choice_filter is None:
+        choice_filter = ""
+    if file_extension is None:
+        file_extension = ""
+
+    question[constants.ITEMSET] = list_name
+
+    if choice_filter:
+        # External selects e.g. type = "select_one_external city".
+        if question[constants.TYPE] == constants.SELECT_ONE_EXTERNAL:
+            question["query"] = list_name
+        elif choices.get(list_name):
+            # Reference to list name for data dictionary tools (ilri/odktools).
+            question[constants.LIST_NAME_U] = list_name
+            # Copy choices for data export tools (onaio/onadata).
+            # TODO: could onadata use the list_name to look up the list for
+            #  export, instead of pyxform internally duplicating choices data?
+            question[constants.CHOICES] = choices[list_name]
+    elif not (
+        # Select with randomized choices.
+        (
+            constants.ParametersSelect.RANDOMIZE in question[constants.PARAMETERS]
+            and question[constants.PARAMETERS][constants.ParametersSelect.RANDOMIZE]
+            == "true"
+        )
+        # Select from file e.g. type = "select_one_from_file cities.xml".
+        or file_extension in EXTERNAL_INSTANCE_EXTENSIONS
+        # Select from previous answers e.g. type = "select_one ${q1}".
+        or has_pyxform_reference(list_name)
+    ):
+        question[constants.LIST_NAME_U] = list_name
+        question[constants.CHOICES] = choices[list_name]
+
+
+def workbook_to_json(
+    workbook_dict: DefinitionData,
+    form_name: str | None = None,
+    fallback_form_name: str | None = None,
+    default_language: str | None = None,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    workbook_dict -- nested dictionaries representing a spreadsheet.
+                    should be similar to those returned by xls_to_dict
+    form_name -- The spreadsheet's filename
+    default_language -- default_language does two things:
+    1. In the xform the default language is the language reverted to when
+       there is no translation available for some itext element. Because
+       of this every itext element must have a default language translation.
+    2. In the workbook if media/labels/hints that do not have a
+       language suffix will be treated as though their suffix is the
+       default language.
+       If the default language is used as a suffix for media/labels/hints,
+       then the suffixless version will be overwritten.
+    warnings -- an optional list which warnings will be appended to.
+
+    returns a nested dictionary equivalent to the format specified in the
+    json form spec.
+    """
+    warnings = coalesce(warnings, [])
+    sheet_names = workbook_dict.sheet_names
+    if not workbook_dict.survey and not workbook_dict.survey_header:
+        sheet_misspellings.validate_survey(sheet_names=sheet_names)
+
+    # Make sure the passed in vars are unicode
+    validate_settings.validate_name(name=form_name, from_sheet=False)
+    form_name = str(coalesce(form_name, constants.DEFAULT_FORM_NAME))
+    default_language = str(coalesce(default_language, constants.DEFAULT_LANGUAGE_VALUE))
+
+    # Break the spreadsheet dict into easier to access objects
+    # (settings, choices, survey_sheet):
+
+    # ########## Settings sheet ##########
+    settings = {}
+    if workbook_dict.settings:
+        settings_sheet_headers = workbook_dict.settings_header or []
+        settings_sheet = workbook_dict.settings or []
+        try:
+            if (
+                sum(
+                    [
+                        element in {constants.ID_STRING, "form_id"}
+                        for element in settings_sheet_headers[0]
+                    ]
+                )
+                == 2
+            ):
+                settings_sheet_headers[0].pop(constants.ID_STRING, None)
+                settings_sheet[0].pop(constants.ID_STRING, None)
+                warnings.append(
+                    "The form_id and id_string column headers are both"
+                    " specified in the settings sheet provided."
+                    " This may cause errors during conversion."
+                    " In future, its best to avoid specifying both"
+                    " column headers in the settings sheet."
+                )
+        except IndexError:  # In case there is no settings sheet
+            pass
+
+        from pyxform.survey import Survey
+
+        settings_sheet = dealias_and_group_headers(
+            sheet_name=constants.SETTINGS,
+            sheet_data=settings_sheet,
+            sheet_header=settings_sheet_headers,
+            header_aliases=aliases.settings_header,
+            header_columns=set(Survey.get_slot_names()),
+        )
+        settings = settings_sheet.data[0]
+        validate_settings.validate_name(name=settings.get(constants.NAME, None))
+    else:
+        warnings = sheet_misspellings.validate_optional(
+            sheet_name=constants.SETTINGS, sheet_names=sheet_names, warnings=warnings
+        )
+
+    default_language = settings.get(constants.DEFAULT_LANGUAGE_KEY, default_language)
+    validate_settings.resolve_bool_settings(settings=settings, warnings=warnings)
+
+    # Here we create our json dict root with default settings:
+    id_string = settings.get(
+        constants.ID_STRING, coalesce(fallback_form_name, constants.DEFAULT_FORM_NAME)
+    )
+    sms_keyword = settings.get(constants.SMS_KEYWORD, id_string)
+    json_dict = {
+        constants.TYPE: constants.SURVEY,
+        constants.NAME: form_name,
+        constants.TITLE: id_string,
+        constants.ID_STRING: id_string,
+        constants.SMS_KEYWORD: sms_keyword,
+        constants.DEFAULT_LANGUAGE_KEY: default_language,
+        # By default the version is based on the date and time yyyymmddhh
+        # Leaving default version out for now since it might cause
+        # problems for formhub.
+        # constants.VERSION : datetime.datetime.now().strftime("%Y%m%d%H"),
+        constants.CHILDREN: [],
+    }
+    # Here the default settings are overridden by those in the settings sheet
+    json_dict.update(settings)
+    from pyxform.question import Option
+
+    option_fields = set(Option.get_slot_names())
+
+    # ########## External Choices sheet ##########
+    external_choices = workbook_dict.external_choices
+    if external_choices:
+        external_choices = dealias_and_group_headers(
+            sheet_name=constants.EXTERNAL_CHOICES,
+            sheet_data=external_choices,
+            sheet_header=workbook_dict.external_choices_header,
+            header_aliases=aliases.list_header,
+            header_columns=option_fields,
+            default_language=default_language,
+        )
+        external_choices = group_dictionaries_by_key(
+            list_of_dicts=external_choices.data, key=constants.LIST_NAME_S
+        )
+
+    # ########## Choices sheet ##########
+    choices_sheet = workbook_dict.choices
+    choices = {}
+    if choices_sheet:
+        choices_sheet = dealias_and_group_headers(
+            sheet_name=constants.CHOICES,
+            sheet_data=choices_sheet,
+            sheet_header=workbook_dict.choices_header,
+            header_aliases=aliases.list_header,
+            header_columns=option_fields,
+            headers_required={constants.NAME},
+            default_language=default_language,
+            add_row_number=True,
+        )
+        choices = group_dictionaries_by_key(
+            list_of_dicts=choices_sheet.data, key=constants.LIST_NAME_S
+        )
+        # To combine the warning into one message, the check for missing choices translation
+        # columns is run with Survey sheet below.
+
+        # Warn and remove invalid headers in case the form uses headers for notes.
+        choices = validate_and_clean_choices(
+            choices=choices,
+            warnings=warnings,
+            headers=choices_sheet.headers,
+            allow_duplicates=settings.get(constants.ALLOW_CHOICE_DUPLICATES, False),
+        )
+        if choices:
+            json_dict[constants.CHOICES] = choices
+
+    # ########## Entities sheet ###########
+    entity_declarations = None
+    entity_variable_references = None
+    if workbook_dict.entities:
+        entities_sheet = dealias_and_group_headers(
+            sheet_name=constants.ENTITIES,
+            sheet_data=workbook_dict.entities,
+            sheet_header=workbook_dict.entities_header,
+            header_aliases=aliases.entities_header,
+            header_columns={i.value for i in constants.EntityColumns.value_list()},
+        )
+        entity_declarations = get_entity_declarations(entities_sheet=entities_sheet.data)
+        entity_variable_references = get_entity_variable_references(
+            entity_declarations=entity_declarations
+        )
+    else:
+        warnings = sheet_misspellings.validate_optional(
+            sheet_name=constants.ENTITIES, sheet_names=sheet_names, warnings=warnings
+        )
+
+    # ########## Survey sheet ###########
+    # Process the headers:
+    from pyxform.question import MultipleChoiceQuestion
+
+    survey_sheet = dealias_and_group_headers(
+        sheet_name=constants.SURVEY,
+        sheet_data=workbook_dict.survey,
+        sheet_header=workbook_dict.survey_header,
+        header_aliases=aliases.survey_header,
+        header_columns=set(MultipleChoiceQuestion.get_slot_names()),
+        headers_required={constants.TYPE},
+        default_language=default_language,
+        strip_whitespace=settings.get("clean_text_values", True),
+    )
+    survey_sheet.data = dealias_types(dict_array=survey_sheet.data)
+
+    # Check for missing translations. The choices sheet is checked here so that the
+    # warning can be combined into one message.
+    if not choices_sheet:
+        choices_headers = ()
+    else:
+        choices_headers = choices_sheet.headers
+    sheet_translations = SheetTranslations(
+        survey_sheet=survey_sheet.headers,
+        choices_sheet=choices_headers,
+    )
+    sheet_translations.missing_check(warnings=warnings)
+
+    # #################################
+
+    # Parse the survey sheet while generating a survey in our json format:
+    # A stack is used to keep track of begin/end expressions
+    stack: list[dict[str, Any]] = [
+        {
+            "control_type": None,
+            "control_name": None,
+            "parent_children": json_dict.get(constants.CHILDREN),
+            "child_names": set(),
+            "child_names_lower": set(),
+            "row_number": None,
+            "container_path": ContainerPath.default(),
+        }
+    ]
+    # If a group has a table-list appearance flag
+    # this will be set to the name of the list
+    table_list = None
+
+    # Rows from the survey sheet that should be nested in meta
+    meta_children = []
+    # To check that questions with triggers refer to other questions that exist.
+    question_names = set()
+    questions_visible = set()
+    element_names = Counter()
+    trigger_references: list[tuple[str, int]] = []
+    geo_references: list[tuple[str, int]] = []
+    # secondary_instances items: tuple[name, file_extension]
+    secondary_instances: set[tuple[str, str]] = set()
+    repeat_names: set[str] = set()
+    entity_references_by_question = {}
+
+    # row by row, validate questions, throwing errors and adding warnings where needed.
+    for row_number, row in enumerate(survey_sheet.data, start=2):
+        prev_control_type = stack[-1]["control_type"]
+        parent_children_array = stack[-1]["parent_children"]
+        child_names = stack[-1]["child_names"]
+        child_names_lower = stack[-1]["child_names_lower"]
+
+        # Disabled should probably be first
+        # so the attributes below can be disabled.
+        if "disabled" in row:
+            warnings.append(
+                ROW_FORMAT_STRING % row_number
+                + " The 'disabled' column header is not part of the current"
+                + " spec. We recommend using relevant instead."
+            )
+            disabled = row.pop("disabled")
+            if aliases.yes_no.get(disabled):
+                continue
+
+        # skip empty rows
+        if not row:
+            continue
+
+        # Get question type
+        question_type = row.get(constants.TYPE)
+        appearance = row.get(constants.CONTROL, {}).get(constants.APPEARANCE)
+
+        if not question_type:
+            # if name and label are also missing,
+            # then its a comment row, and we skip it with warning
+            if not (constants.NAME in row or constants.LABEL in row):
+                warnings.append(
+                    ROW_FORMAT_STRING % row_number
+                    + " Row without name, text, or label is being skipped:\n"
+                    + str(row)
+                )
+                continue
+            raise PyXFormError(
+                ROW_FORMAT_STRING % row_number + " Question with no type.\n" + str(row)
+            )
+
+        if constants.TRIGGER in row:
+            row[constants.TRIGGER] = qt.process_trigger(
+                trigger=row[constants.TRIGGER],
+                row_num=row_number,
+                trigger_references=trigger_references,
+            )
+
+        if "default" in row:
+            question_default = row.get("default")
+            if question_default and default_is_dynamic(question_default, question_type):
+                row["_dynamic_default"] = True
+                row["actions"] = row.get("actions", [])
+                row["actions"].append(
+                    action_module.ActionLibrary.setvalue_first_load.value.to_dict()
+                )
+                if next(
+                    (i for i in reversed(stack) if i["control_type"] == "repeat"), False
+                ):
+                    row["actions"].append(
+                        action_module.ActionLibrary.setvalue_new_repeat.value.to_dict()
+                    )
+
+        parameters = parameters_parse(
+            raw_parameters=row.get(constants.PARAMETERS, ""),
+            row_number=row_number,
+        )
+
+        # Pull out questions that will go in meta block
+        if question_type == "audit":
+            # Force audit name to always be "audit" to follow XForms spec
+            if "name" in row and row["name"] not in {None, "", "audit"}:
+                raise PyXFormError(
+                    ROW_FORMAT_STRING % row_number
+                    + " Audits must always be named 'audit.'"
+                    + " The name column should be left blank."
+                )
+            row["name"] = "audit"
+
+            qt_params = constants.ParametersAudit
+            pv.validate(
+                parameters=parameters,
+                accepted=qt_params,
+                row_number=row_number,
+            )
+
+            if qt_params.TRACK_CHANGES in parameters:
+                if parameters[qt_params.TRACK_CHANGES] not in {"true", "false"}:
+                    msg = (
+                        f"{qt_params.TRACK_CHANGES.value} must be set to true or false: "
+                        f"'{parameters[qt_params.TRACK_CHANGES]}' is an invalid value."
+                    )
+                    raise PyXFormError(msg)
+                else:
+                    row[constants.BIND] = row.get(constants.BIND, {})
+                    row[constants.BIND].update(
+                        {
+                            f"odk:{qt_params.TRACK_CHANGES.value}": parameters[
+                                qt_params.TRACK_CHANGES
+                            ]
+                        }
+                    )
+
+            if qt_params.TRACK_CHANGES_REASONS in parameters:
+                if parameters[qt_params.TRACK_CHANGES_REASONS] != "on-form-edit":
+                    raise PyXFormError(
+                        f"{qt_params.TRACK_CHANGES_REASONS.value} must be set to on-form-edit"
+                    )
+                else:
+                    row[constants.BIND] = row.get(constants.BIND, {})
+                    row[constants.BIND].update(
+                        {f"odk:{qt_params.TRACK_CHANGES_REASONS.value}": "on-form-edit"}
+                    )
+
+            if qt_params.IDENTIFY_USER in parameters:
+                if parameters[qt_params.IDENTIFY_USER] not in {"true", "false"}:
+                    msg = (
+                        f"{qt_params.IDENTIFY_USER.value} must be set to true or false: "
+                        f"'{parameters[qt_params.IDENTIFY_USER]}' is an invalid value."
+                    )
+                    raise PyXFormError(msg)
+                else:
+                    row[constants.BIND] = row.get(constants.BIND, {})
+                    row[constants.BIND].update(
+                        {
+                            f"odk:{qt_params.IDENTIFY_USER.value}": parameters[
+                                qt_params.IDENTIFY_USER
+                            ]
+                        }
+                    )
+
+            location_parameters = {
+                qt_params.LOCATION_PRIORITY,
+                qt_params.LOCATION_MIN_INTERVAL,
+                qt_params.LOCATION_MAX_AGE,
+            }
+            if any(k in parameters for k in location_parameters):
+                if all(k in parameters for k in location_parameters):
+                    if parameters[qt_params.LOCATION_PRIORITY] not in {
+                        "no-power",
+                        "low-power",
+                        "balanced",
+                        "high-accuracy",
+                    }:
+                        msg = (
+                            f"Parameter {qt_params.LOCATION_PRIORITY.value} must be set to "
+                            "no-power, low-power, balanced, or high-accuracy:"
+                            f"'{parameters[qt_params.LOCATION_PRIORITY]}' is an invalid value"
+                        )
+                        raise PyXFormError(msg)
+
+                    try:
+                        int(parameters[qt_params.LOCATION_MIN_INTERVAL])
+                    except ValueError as lmi_err:
+                        raise PyXFormError(
+                            f"Parameter {qt_params.LOCATION_MIN_INTERVAL.value}"
+                            + " must have an integer value."
+                        ) from lmi_err
+                    if int(parameters[qt_params.LOCATION_MIN_INTERVAL]) < 0:
+                        raise PyXFormError(
+                            f"Parameter {qt_params.LOCATION_MIN_INTERVAL.value}"
+                            + " must be greater than or equal to zero."
+                        )
+
+                    try:
+                        int(parameters[qt_params.LOCATION_MAX_AGE])
+                    except ValueError as lma_err:
+                        raise PyXFormError(
+                            f"Parameter {qt_params.LOCATION_MAX_AGE.value}"
+                            + " must have an integer value."
+                        ) from lma_err
+                    if int(parameters[qt_params.LOCATION_MAX_AGE]) < 0:
+                        raise PyXFormError(
+                            f"Parameter {qt_params.LOCATION_MAX_AGE.value}"
+                            + " must be greater  than or equal to zero."
+                        )
+
+                    if int(parameters[qt_params.LOCATION_MAX_AGE]) < int(
+                        parameters[qt_params.LOCATION_MIN_INTERVAL]
+                    ):
+                        raise PyXFormError(
+                            f"Parameter {qt_params.LOCATION_MAX_AGE.value}"
+                            + f" must be greater than or equal to {qt_params.LOCATION_MIN_INTERVAL.value}."
+                        )
+
+                    row[constants.BIND] = row.get(constants.BIND, {})
+                    row[constants.BIND].update(
+                        {
+                            f"odk:{qt_params.LOCATION_MAX_AGE.value}": parameters[
+                                qt_params.LOCATION_MAX_AGE
+                            ],
+                            f"odk:{qt_params.LOCATION_MIN_INTERVAL.value}": parameters[
+                                qt_params.LOCATION_MIN_INTERVAL.value
+                            ],
+                            f"odk:{qt_params.LOCATION_PRIORITY.value}": parameters[
+                                qt_params.LOCATION_PRIORITY.value
+                            ],
+                        }
+                    )
+                else:
+                    raise PyXFormError(
+                        "To include location information in"
+                        + f" the audit, '{qt_params.LOCATION_PRIORITY.value}'"
+                        + f", '{qt_params.LOCATION_MIN_INTERVAL.value}'"
+                        + f", and '{qt_params.LOCATION_MAX_AGE.value}'"
+                        + " are required parameters."
+                    )
+
+            meta_children.append(row)
+            continue
+
+        if question_type == constants.CALCULATE:
+            calculation = row.get(constants.BIND, {}).get(constants.CALCULATE)
+            if not calculation and not row.get("_dynamic_default", False):
+                raise PyXFormError(
+                    ROW_FORMAT_STRING % row_number + " Missing calculation."
+                )
+        if question_type in constants.DEPRECATED_DEVICE_ID_METADATA_FIELDS:
+            warnings.append(
+                (ROW_FORMAT_STRING % row_number)
+                + " "
+                + question_type
+                + " is no longer supported on most devices. "
+                "Only old versions of Collect on Android versions older than 11 still support it."
+            )
+        # Check if the question is actually a setting specified
+        # on the survey sheet
+        settings_type = aliases.settings_header.get(question_type)
+        if settings_type:
+            json_dict[settings_type] = str(row.get(constants.NAME))
+            continue
+
+        # Try to parse question as begin control statement
+        # (i.e. begin loop/repeat/group):
+        begin_control_parse = RE_BEGIN_CONTROL.search(question_type)
+        # Try to parse question as a end control statement
+        # (i.e. end loop/repeat/group):
+        end_control_parse = RE_END_CONTROL.search(question_type)
+
+        # Make sure the row has a valid name
+        question_name = None
+        if not end_control_parse:
+            if constants.NAME not in row:
+                if row[constants.TYPE] == "note":
+                    # autogenerate names for notes without them
+                    row[constants.NAME] = f"generated_note_name_{row_number}"
+                elif not end_control_parse:
+                    raise PyXFormError(
+                        ROW_FORMAT_STRING % row_number
+                        + " Question or group with no name."
+                    )
+            question_name = str(row[constants.NAME])
+            if not is_xml_tag(question_name):
+                raise PyXFormError(
+                    code=ErrorCode.NAMES_008,
+                    context={
+                        "sheet": constants.SURVEY,
+                        "row": row_number,
+                        "column": constants.NAME,
+                    },
+                )
+            element_names.update((question_name,))
+
+            unique_names.validate_question_group_repeat_name(
+                row_number=row_number,
+                name=question_name,
+                seen_names=child_names,
+                seen_names_lower=child_names_lower,
+                warnings=warnings,
+            )
+
+        get_entity_references_by_question(
+            container_path=stack[-1]["container_path"],
+            row=row,
+            row_number=row_number,
+            question_name=question_name,
+            entity_declarations=entity_declarations,
+            entity_variable_references=entity_variable_references,
+            entity_references_by_question=entity_references_by_question,
+            is_container_begin=begin_control_parse is not None,
+            is_container_end=end_control_parse is not None,
+        )
+
+        if end_control_parse:
+            parse_dict = end_control_parse.groupdict()
+            if parse_dict.get("end") and "type" in parse_dict:
+                control_type = aliases.control[parse_dict["type"]]
+                if prev_control_type != control_type or len(stack) == 1:
+                    raise PyXFormError(
+                        code=ErrorCode.SURVEY_001,
+                        context={
+                            "row": row_number,
+                            "type": control_type,
+                            "name": row.get(constants.NAME, "(unknown)"),
+                        },
+                    )
+                stack.pop()
+                table_list = None
+                continue
+
+        if begin_control_parse:
+            parse_dict = begin_control_parse.groupdict()
+            if parse_dict.get("begin") and "type" in parse_dict:
+                # Create a new json dict with children, and the proper type,
+                # and add it to parent_children_array in place of a question.
+                # parent_children_array will then be set to its children array
+                # (so following questions are nested under it)
+                # until an end command is encountered.
+                control_type = aliases.control[parse_dict["type"]]
+
+                unique_names.validate_repeat_name(
+                    row_number=row_number,
+                    name=question_name,
+                    control_type=control_type,
+                    instance_element_name=json_dict[constants.NAME],
+                    seen_names=repeat_names,
+                )
+
+                # Check if the control item has a label, if applicable.
+                # This label check used to apply to all items, but no longer is
+                # relevant for questions since label nodes are added by default.
+                # There isn't an easy and neat place to put this besides here.
+                # Could potentially be simplified for control item cases.
+                if (
+                    control_type == constants.REPEAT
+                    and constants.LABEL not in row
+                    and row.get(constants.MEDIA) is None
+                ):
+                    # Row number, name, and type probably enough for user message.
+                    # Also means the error message text is stable for tests.
+                    msg_dict = {"name": row.get("name"), "type": row.get("type")}
+                    warnings.append(
+                        ROW_FORMAT_STRING % row_number
+                        + f" {control_type.capitalize()} has no label: {msg_dict}"
+                    )
+
+                row[constants.TYPE] = control_type
+                child_list = []
+                row[constants.CHILDREN] = child_list
+                if control_type == constants.LOOP:
+                    if not parse_dict.get(constants.LIST_NAME_U):
+                        # TODO: Perhaps warn and make repeat into a group?
+                        raise PyXFormError(
+                            ROW_FORMAT_STRING % row_number
+                            + " Repeat loop without list name."
+                        )
+                    list_name = parse_dict[constants.LIST_NAME_U]
+                    if list_name not in choices:
+                        raise PyXFormError(
+                            ROW_FORMAT_STRING % row_number
+                            + " List name not in columns sheet: "
+                            + list_name
+                        )
+                    row[constants.COLUMNS] = choices[list_name]
+
+                # Generate a new node for the jr:count column so xpath expressions can be used.
+                repeat_count_expression = row.get(constants.CONTROL, {}).get("jr:count")
+                if repeat_count_expression:
+                    # Simple expressions don't require a new node, they can reference directly.
+                    if not is_pyxform_reference(value=repeat_count_expression):
+                        generated_node_name = f"""{row[constants.NAME]}_count"""
+                        row_count_question = {
+                            constants.NAME: generated_node_name,
+                            constants.BIND: {
+                                "readonly": "true()",
+                                constants.CALCULATE: repeat_count_expression,
+                            },
+                            constants.TYPE: constants.CALCULATE,
+                        }
+                        ccv.validate_control_content(
+                            row=row_count_question, row_num=row_number
+                        )
+                        if ccv.question_has_visible_control(row=row_count_question):
+                            questions_visible.add(row_count_question[constants.NAME])
+                        parent_children_array.append(row_count_question)
+                        # This re-directs the body/repeat ref to the above generated node.
+                        row[constants.CONTROL]["jr:count"] = f"${{{generated_node_name}}}"
+
+                # Code to deal with table_list appearance flags
+                # (for groups of selects)
+                if appearance:
+                    appearance_mods_as_list = appearance.split()
+                    if constants.TABLE_LIST in appearance_mods_as_list:
+                        # Table List modifier should add field list to the new dict,
+                        # as well as appending other appearance modifiers.
+                        table_list = True
+                        appearance_string = "field-list"
+                        for w in appearance_mods_as_list:
+                            if w != constants.TABLE_LIST:
+                                appearance_string += " " + str(w)
+                        row[constants.CONTROL][constants.APPEARANCE] = appearance_string
+
+                        # Generate a note label element so hints and labels
+                        # work as expected in table-lists.
+                        # see https://github.com/modilabs/pyxform/issues/62
+                        if constants.LABEL in row or constants.HINT in row:
+                            generated_label_element = {
+                                constants.TYPE: "note",
+                                constants.NAME: f"generated_table_list_label_{row_number}",
+                            }
+                            if constants.LABEL in row:
+                                generated_label_element[constants.LABEL] = row[
+                                    constants.LABEL
+                                ]
+                                del row[constants.LABEL]
+                            if constants.HINT in row:
+                                generated_label_element[constants.HINT] = row[
+                                    constants.HINT
+                                ]
+                                del row[constants.HINT]
+                            ccv.validate_control_content(
+                                row=generated_label_element, row_num=row_number
+                            )
+                            if ccv.question_has_visible_control(
+                                row=generated_label_element
+                            ):
+                                questions_visible.add(
+                                    generated_label_element[constants.NAME]
+                                )
+                            child_list.append(generated_label_element)
+                if "intent" in row:
+                    row[constants.CONTROL] = row.get(constants.CONTROL, {})
+                    row[constants.CONTROL]["intent"] = row["intent"]
+
+                parent_children_array.append(row)
+                stack.append(
+                    {
+                        "control_type": control_type,
+                        "control_name": question_name,
+                        "parent_children": child_list,
+                        "child_names": set(),
+                        "child_names_lower": set(),
+                        "row_number": row_number,
+                    }
+                )
+                stack[-1]["container_path"] = ContainerPath.from_stack(stack=stack)
+                continue
+
+        # Assuming a question is anything not processed above as a loop/repeat/group.
+        question_names.add(question_name)
+        if row[constants.TYPE] in constants.EXTERNAL_INSTANCE_TYPES:
+            qt_external_instance.validate_scope(row_number=row_number, stack=stack)
+            secondary_instances.add(
+                (question_name, f".{row[constants.TYPE].split('-')[0]}")
+            )
+
+        # Try to parse question as a select:
+        select_parse = RE_SELECT.search(question_type)
+
+        if select_parse:
+            parse_dict = select_parse.groupdict()
+            if parse_dict.get("select_command"):
+                select_command = parse_dict["select_command"]
+                select_type = aliases.select[select_command]
+                list_name = parse_dict[constants.LIST_NAME_U]
+                instance_name, file_extension = os.path.splitext(list_name)
+
+                # Validate external selects.
+                if select_type == constants.SELECT_ONE_EXTERNAL:
+                    if constants.CHOICE_FILTER not in row:
+                        warnings.append(
+                            ROW_FORMAT_STRING % row_number
+                            + " select one external is only meant for filtered selects."
+                        )
+                    if not external_choices:
+                        sheet_misspellings.validate_choices(
+                            row_number=row_number,
+                            sheet_name=constants.EXTERNAL_CHOICES,
+                            sheet_names=sheet_names,
+                        )
+                    if list_name not in external_choices:
+                        raise PyXFormError(
+                            ROW_FORMAT_STRING % row_number
+                            + "List name not in external choices sheet: "
+                            + list_name
+                        )
+
+                # Validate internal selects.
+                if (
+                    select_type != constants.SELECT_ONE_EXTERNAL
+                    and select_command not in aliases.select_from_file
+                    and not has_pyxform_reference(list_name)
+                ):
+                    if not choices:
+                        sheet_misspellings.validate_choices(
+                            row_number=row_number,
+                            sheet_name=constants.CHOICES,
+                            sheet_names=sheet_names,
+                        )
+                    elif list_name not in choices:
+                        raise PyXFormError(
+                            code=ErrorCode.NAMES_016, context={"row": row_number}
+                        )
+
+                    # Validate select_multiple choice names by making sure
+                    # they have no spaces (will cause errors in exports).
+                    if select_type == constants.SELECT_ALL_THAT_APPLY:
+                        for choice in choices[list_name]:
+                            if " " in choice[constants.NAME]:
+                                raise PyXFormError(
+                                    "Choice names with spaces cannot be added "
+                                    "to multiple choice selects. See ["
+                                    + choice[constants.NAME]
+                                    + "] in ["
+                                    + list_name
+                                    + "]"
+                                )
+                    # Track the secondary instance.
+                    secondary_instances.add((instance_name, ""))
+
+                specify_other_question = None
+                if parse_dict.get("specify_other") is not None:
+                    sheet_translations.or_other_seen = True
+                    if row.get(constants.CHOICE_FILTER):
+                        msg = (
+                            ROW_FORMAT_STRING % row_number
+                            + " Choice filter not supported with or_other."
+                        )
+                        raise PyXFormError(msg)
+                    itemset_choices = choices.get(list_name, None)
+                    if not itemset_choices:
+                        msg = (
+                            ROW_FORMAT_STRING % row_number
+                            + " Please specify choices for this 'or other' question."
+                        )
+                        raise PyXFormError(msg)
+                    if (
+                        itemset_choices is not None
+                        and isinstance(itemset_choices, list)
+                        and not any(
+                            c[constants.NAME] == constants.OR_OTHER_CHOICE[constants.NAME]
+                            for c in itemset_choices
+                        )
+                    ):
+                        if any(
+                            isinstance(c.get(constants.LABEL), dict)
+                            for c in itemset_choices
+                        ):
+                            itemset_choices.append(
+                                {
+                                    constants.NAME: constants.OR_OTHER_CHOICE[
+                                        constants.NAME
+                                    ],
+                                    constants.LABEL: dict.fromkeys(
+                                        {
+                                            lang
+                                            for c in itemset_choices
+                                            for lang in c[constants.LABEL]
+                                            if isinstance(c.get(constants.LABEL), dict)
+                                        },
+                                        constants.OR_OTHER_CHOICE[constants.LABEL],
+                                    ),
+                                }
+                            )
+                        else:
+                            itemset_choices.append(constants.OR_OTHER_CHOICE)
+                    specify_other_question = {
+                        constants.TYPE: "text",
+                        constants.NAME: f"{row[constants.NAME]}_other",
+                        constants.LABEL: "Specify other.",
+                        constants.BIND: {
+                            "relevant": f"selected(../{row[constants.NAME]}, 'other')"
+                        },
+                    }
+
+                row[constants.TYPE] = select_type
+
+                if select_command in aliases.select_from_file:
+                    select_from_file.validate_list_name_extension(
+                        select_command=select_command,
+                        list_name=list_name,
+                        row_number=row_number,
+                    )
+                    qt_params = constants.ParametersSelectFromFile
+                    pv.validate(
+                        parameters=parameters,
+                        accepted=qt_params,
+                        row_number=row_number,
+                    )
+                    if qt_params.VALUE in parameters:
+                        select_from_file.value_or_label_check(
+                            name=qt_params.VALUE.value,
+                            value=parameters[qt_params.VALUE],
+                            row_number=row_number,
+                        )
+                    if qt_params.LABEL in parameters:
+                        select_from_file.value_or_label_check(
+                            name=qt_params.LABEL.value,
+                            value=parameters[qt_params.LABEL],
+                            row_number=row_number,
+                        )
+                    # Track the secondary instance.
+                    secondary_instances.add((instance_name, file_extension))
+                else:
+                    qt_params = constants.ParametersSelect
+                    pv.validate(
+                        parameters=parameters,
+                        accepted=qt_params,
+                        row_number=row_number,
+                    )
+
+                if qt_params.RANDOMIZE in parameters:
+                    if parameters[qt_params.RANDOMIZE] not in {"true", "false"}:
+                        raise PyXFormError(
+                            f"{qt_params.RANDOMIZE.value} must be set to true or false: "
+                            f"""'{parameters[qt_params.RANDOMIZE]}' is an invalid value"""
+                        )
+
+                    if qt_params.SEED in parameters:
+                        if not is_pyxform_reference(parameters[qt_params.SEED]):
+                            try:
+                                float(parameters[qt_params.SEED])
+                            except ValueError as seed_err:
+                                raise PyXFormError(
+                                    f"{qt_params.SEED.value} value must be a number or a reference to another field."
+                                ) from seed_err
+                elif qt_params.SEED in parameters:
+                    raise PyXFormError(
+                        f"Parameters must include {qt_params.RANDOMIZE.value}=true to use a {qt_params.SEED.value}."
+                    )
+
+                row[constants.PARAMETERS] = parameters
+
+                add_choices_info_to_question(
+                    question=row,
+                    list_name=list_name,
+                    choices=choices,
+                    choice_filter=row.get(constants.CHOICE_FILTER),
+                    file_extension=file_extension,
+                )
+
+                # Code to deal with table_list appearance flags
+                # (for groups of selects)
+                if table_list is not None:
+                    # Then this row is the first select in a table list
+                    if not isinstance(table_list, str):
+                        table_list = list_name
+                        if row.get(constants.CHOICE_FILTER, None) is not None:
+                            msg = (
+                                ROW_FORMAT_STRING % row_number
+                                + " Choice filter not supported for table-list appearance."
+                            )
+                            raise PyXFormError(msg)
+                        table_list_header = {
+                            constants.TYPE: select_type,
+                            constants.NAME: "reserved_name_for_field_list_labels_"
+                            + str(row_number),
+                            # Adding row number for uniqueness
+                            constants.CONTROL: {
+                                constants.APPEARANCE: constants.APPEARANCE_LABEL
+                            },
+                            constants.CHOICES: choices[list_name],
+                            constants.ITEMSET: list_name,
+                        }
+                        ccv.validate_control_content(
+                            row=table_list_header, row_num=row_number
+                        )
+                        if ccv.question_has_visible_control(row=table_list_header):
+                            questions_visible.add(table_list_header[constants.NAME])
+                        parent_children_array.append(table_list_header)
+
+                    if table_list != list_name:
+                        error_message = ROW_FORMAT_STRING % row_number
+                        error_message += (
+                            " Badly formatted table list,"
+                            " list names don't match: " + table_list + " vs. " + list_name
+                        )
+                        raise PyXFormError(error_message)
+
+                    if constants.CONTROL not in row:
+                        row[constants.CONTROL] = {}
+                    row[constants.CONTROL][constants.APPEARANCE] = constants.LIST_NOLABEL
+                parent_children_array.append(row)
+                if specify_other_question:
+                    ccv.validate_control_content(
+                        row=specify_other_question, row_num=row_number
+                    )
+                    if ccv.question_has_visible_control(row=specify_other_question):
+                        questions_visible.add(specify_other_question[constants.NAME])
+                    parent_children_array.append(specify_other_question)
+
+        elif question_type == "range":
+            row = qt_range.process_range_question_type(
+                row_number=row_number,
+                row=row,
+                parameters=parameters,
+                appearance=appearance,
+                choices=choices,
+            )
+            parent_children_array.append(row)
+
+        elif question_type == "text":
+            qt_params = constants.ParametersText
+            pv.validate(
+                parameters=parameters,
+                accepted=qt_params,
+                row_number=row_number,
+            )
+
+            if qt_params.ROWS in parameters:
+                try:
+                    int(parameters[qt_params.ROWS])
+                except ValueError as rows_err:
+                    raise PyXFormError(
+                        (ROW_FORMAT_STRING % row_number)
+                        + f" Parameter {qt_params.ROWS.value} must have an integer value."
+                    ) from rows_err
+
+                row[constants.CONTROL] = row.get(constants.CONTROL, {})
+                row[constants.CONTROL].update(
+                    {qt_params.ROWS.value: parameters[qt_params.ROWS]}
+                )
+
+            parent_children_array.append(row)
+
+        elif question_type == "photo":
+            if row.get("default"):
+                row["default"] = process_image_default(row["default"])
+            qt_params = constants.ParametersImage
+            pv.validate(
+                parameters=parameters,
+                accepted=qt_params,
+                row_number=row_number,
+            )
+            if qt_params.MAX_PIXELS in parameters:
+                try:
+                    int(parameters[qt_params.MAX_PIXELS])
+                except ValueError as mp_err:
+                    raise PyXFormError(
+                        f"Parameter {qt_params.MAX_PIXELS.value} must have an integer value."
+                    ) from mp_err
+
+                row[constants.BIND] = row.get(constants.BIND, {})
+                row[constants.BIND].update(
+                    {
+                        f"orx:{qt_params.MAX_PIXELS.value}": parameters[
+                            qt_params.MAX_PIXELS
+                        ]
+                    }
+                )
+            else:
+                warnings.append(
+                    (ROW_FORMAT_STRING % row_number)
+                    + f" Use the {qt_params.MAX_PIXELS.value} parameter to speed up submission sending and save storage space. Learn more: https://xlsform.org/#image"
+                )
+
+            if qt_params.APP in parameters:
+                if appearance is None or appearance == "annotate":
+                    app_package_name = str(parameters[qt_params.APP])
+                    validation_result = validate_android_package_name(app_package_name)
+                    if validation_result is None:
+                        row[constants.CONTROL] = row.get(constants.CONTROL, {})
+                        row[constants.CONTROL].update({"intent": app_package_name})
+                    else:
+                        raise PyXFormError(
+                            (ROW_FORMAT_STRING % row_number) + " " + validation_result
+                        )
+
+            parent_children_array.append(row)
+
+        elif question_type == "audio":
+            qt_params = constants.ParametersAudio
+            pv.validate(
+                parameters=parameters,
+                accepted=qt_params,
+                row_number=row_number,
+            )
+
+            if qt_params.QUALITY in parameters:
+                if parameters[qt_params.QUALITY] not in {
+                    constants.AUDIO_QUALITY_VOICE_ONLY,
+                    constants.AUDIO_QUALITY_LOW,
+                    constants.AUDIO_QUALITY_NORMAL,
+                    constants.AUDIO_QUALITY_EXTERNAL,
+                }:
+                    raise PyXFormError(f"Invalid value for {qt_params.QUALITY.value}.")
+
+                row[constants.BIND] = row.get(constants.BIND, {})
+                row[constants.BIND].update(
+                    {f"odk:{qt_params.QUALITY.value}": parameters[qt_params.QUALITY]}
+                )
+
+            parent_children_array.append(row)
+
+        elif question_type == "background-audio":
+            qt_params = constants.ParametersAudio
+            pv.validate(
+                parameters=parameters,
+                accepted=qt_params,
+                row_number=row_number,
+            )
+            action = (
+                action_module.ActionLibrary.odk_recordaudio_instance_load.value.to_dict()
+            )
+
+            if qt_params.QUALITY in parameters:
+                if parameters[qt_params.QUALITY] not in {
+                    constants.AUDIO_QUALITY_VOICE_ONLY,
+                    constants.AUDIO_QUALITY_LOW,
+                    constants.AUDIO_QUALITY_NORMAL,
+                }:
+                    raise PyXFormError(f"Invalid value for {qt_params.QUALITY.value}.")
+
+                action[f"odk:{qt_params.QUALITY.value}"] = parameters[qt_params.QUALITY]
+
+            row["actions"] = row.get("actions", [])
+            row["actions"].append(action)
+            parent_children_array.append(row)
+
+        elif question_type in {"geopoint", "geoshape", "geotrace"}:
+            row = qt_geo.process_geo_question_type(
+                row_number=row_number,
+                row=row,
+                parameters=parameters,
+                geo_references=geo_references,
+            )
+            parent_children_array.append(row)
+        # TODO: Consider adding some question_type validation here.
+
+        elif question_type == "start-geopoint":
+            row["actions"] = row.get("actions", [])
+            row["actions"].append(
+                action_module.ActionLibrary.odk_setgeopoint_first_load.value.to_dict()
+            )
+            parent_children_array.append(row)
+        elif question_type == "background-geopoint":
+            qt.validate_background_geopoint_trigger(
+                trigger=row.get(constants.TRIGGER), row_num=row_number
+            )
+            qt.validate_background_geopoint_calculation(row=row, row_num=row_number)
+            parent_children_array.append(row)
+        else:
+            # Put the row in the json dict as is:
+            parent_children_array.append(row)
+
+        ccv.validate_big_image(row=row, row_num=row_number, sheet_name=constants.SURVEY)
+        ccv.validate_control_content(row=row, row_num=row_number)
+        if ccv.question_has_visible_control(row=row):
+            questions_visible.add(question_name)
+
+    sheet_translations.or_other_check(warnings=warnings)
+    qt.validate_trigger_references(
+        referrers=trigger_references,
+        questions=question_names,
+        questions_visible=questions_visible,
+    )
+    qt_geo.validate_parameter_reference_geometry(
+        geo_references=geo_references,
+        secondary_instances=secondary_instances,
+        repeat_names=repeat_names,
+        choices=choices,
+        entity_declarations=entity_declarations,
+    )
+
+    if len(stack) > 1:
+        raise PyXFormError(
+            code=ErrorCode.SURVEY_002,
+            context={
+                "row": stack[-1]["row_number"],
+                "type": stack[-1]["control_type"],
+                "name": stack[-1]["control_name"],
+            },
+        )
+
+    if settings.get("flat", False):
+        # print "Generating flattened instance..."
+        add_flat_annotations(stack[0]["parent_children"])
+
+    # instanceID: The unique ID of the record (required).
+    meta_children.append(
+        {
+            constants.NAME: constants.INSTANCE_ID,
+            constants.BIND: {"readonly": "true()", "jr:preload": "uid"},
+            constants.TYPE: constants.CALCULATE,
+        }
+    )
+    # Allow ${instanceID} reference for longitudinal / entities workflows.
+    element_names.update((constants.INSTANCE_ID,))
+
+    if "instance_name" in settings:
+        # instanceName: The name of the record (optional).
+        meta_children.append(
+            {
+                constants.NAME: constants.INSTANCE_NAME,
+                constants.BIND: {constants.CALCULATE: settings["instance_name"]},
+                constants.TYPE: constants.CALCULATE,
+            }
+        )
+
+    if entity_declarations:
+        validate_update_dataset_references(
+            entity_declarations=entity_declarations,
+            secondary_instances=secondary_instances,
+        )
+        apply_entities_declarations(
+            entity_declarations=entity_declarations,
+            entity_references_by_question=entity_references_by_question,
+            json_dict=json_dict,
+        )
+
+    if len(meta_children) > 0:
+        existing_meta = next(
+            (
+                e
+                for e in json_dict[constants.CHILDREN]
+                if e[constants.NAME] == "meta" and e[constants.TYPE] == constants.GROUP
+            ),
+            None,
+        )
+        if existing_meta:
+            existing_meta[constants.CHILDREN].extend(meta_children)
+        else:
+            json_dict[constants.CHILDREN].append(get_meta_group(children=meta_children))
+
+    validate_pyxform_references_in_workbook(
+        workbook_dict=workbook_dict,
+        survey_headers=survey_sheet.headers,
+        choices_headers=choices_headers,
+        element_names=element_names,
+    )
+
+    # print_pyobj_to_json(json_dict)
+    return json_dict
+
+
+def parse_file_to_json(
+    path: str,
+    default_name: str = constants.DEFAULT_FORM_NAME,
+    default_language: str = constants.DEFAULT_LANGUAGE_VALUE,
+    warnings: list[str] | None = None,
+    file_object: IO | None = None,
+) -> dict[str, Any]:
+    """A wrapper for workbook_to_json."""
+    if warnings is None:
+        warnings = []
+    workbook_dict = get_xlsform(xlsform=coalesce(path, file_object))
+    return workbook_to_json(
+        workbook_dict=workbook_dict,
+        form_name=default_name,
+        fallback_form_name=workbook_dict.fallback_form_name,
+        default_language=default_language,
+        warnings=warnings,
+    )
+
+
+class SpreadsheetReader:
+    def __init__(self, path_or_file):
+        path = path_or_file
+        try:
+            path = path.name
+        except AttributeError:
+            pass
+        self._dict = get_xlsform(xlsform=path)
+        self._path = path
+        self._id = str(os.path.splitext(os.path.basename(path))[0])
+        self._name = self._print_name = self._title = self._id
+
+    def to_json_dict(self):
+        return self._dict
+
+    # TODO: Make sure the unicode chars don't show up
+    def print_json_to_file(self, filename=""):
+        if not filename:
+            filename = self._path[:-4] + ".json"
+        print_pyobj_to_json(self.to_json_dict(), filename)
+
+
+class SurveyReader(SpreadsheetReader):
+    """
+    SurveyReader is a wrapper for the parse_file_to_json function.
+    It allows us to use the old interface where a SpreadsheetReader
+    based object is created then a to_json_dict function is called on it.
+    """
+
+    def __init__(self, path_or_file, default_name=None):
+        if isinstance(path_or_file, str):
+            self._file_object = None
+            path = path_or_file
+        else:
+            self._file_object = path_or_file
+            path = path_or_file.name
+
+        self._warnings = []
+        self._dict = parse_file_to_json(
+            path,
+            default_name=default_name,
+            warnings=self._warnings,
+            file_object=self._file_object,
+        )
+        self._path = path
+
+    def print_warning_log(self, warn_out_file):
+        # Open file to print warning log to.
+        warn_out = open(warn_out_file, mode="w", encoding="utf-8")
+        warn_out.write("\n".join(self._warnings))
+
+
+if __name__ == "__main__":
+    # Open the excel file specified by the argument of this python call,
+    # convert that file to json, then print it
+    if len(sys.argv) < 2:
+        # print "You must supply a file argument."
+        _path = str(
+            Path(__file__).parent.parent
+            / "tests"
+            / "fixtures"
+            / "example_forms"
+            / "xlsform_spec_test.xlsx"
+        )
+    else:
+        _path = sys.argv[1]
+
+    _warnings = []
+
+    _json_dict = parse_file_to_json(path=_path, warnings=_warnings)
+    print_pyobj_to_json(pyobj=_json_dict)
+
+    if len(_warnings) > 0:
+        sys.stderr.write("Warnings:" + "\n")
+        sys.stderr.write("\n".join(_warnings) + "\n")

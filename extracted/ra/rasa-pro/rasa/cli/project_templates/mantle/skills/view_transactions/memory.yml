@@ -1,0 +1,6 @@
+selected_account_id:
+  type: text
+  description: ID returned by fetch_accounts for the account chosen for this skill.
+  llm_settable: true
+selected_account_label:
+  type: text

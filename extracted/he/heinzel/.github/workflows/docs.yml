@@ -1,0 +1,177 @@
+name: Docs
+
+# Product/docs site: offline builds for pull requests; fresh public metadata for publication (ADR 0098).
+# Media recording is explicit and separate. Shared plugin repositories without a catalog retain ordinary MkDocs.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - scripts/site_*.py
+      - scripts/ubuntu_browser_mirror.*
+      - scripts/mkdocs_hooks.*
+      - scripts/adr_index.*
+      - mkdocs.yml
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - docs/**
+      - scripts/site_*.py
+      - scripts/ubuntu_browser_mirror.*
+      - scripts/mkdocs_hooks.*
+      - scripts/adr_index.*
+      - mkdocs.yml
+      - .github/workflows/docs.yml
+  schedule:
+    - cron: '17 * * * *'
+  repository_dispatch:
+    types: [core-release-published]
+  workflow_call:
+    inputs:
+      site_only:
+        description: Publish existing pages without re-recording, including when the caller was a push
+        type: boolean
+        default: false
+      record:
+        description: Re-record every scene and open a pull request with the changed media
+        type: boolean
+        default: false
+    secrets:
+      CONFIDENTIAL_TERMS:
+        required: false
+  workflow_dispatch:
+    inputs:
+      record:
+        description: Re-record every scene and open a pull request with the changed media
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || 'production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  record:
+    name: Record the scenes
+    # Reusable workflows inherit the caller's event: a release push is explicitly site-only.
+    if: inputs.site_only != true && inputs.record == true && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # push the docs/recordings branch
+      pull-requests: write # open the pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The exact event commit on main and in pull requests; a dispatch from another branch builds main.
+          ref: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && github.sha || 'main' }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10" # exact: required-version in pyproject.toml is a range
+          enable-cache: false # this job pushes a branch, and a poisoned cache must not be able to reach it (zizmor)
+      - name: Fonts for the terminal recordings
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-jetbrains-mono fonts-noto-color-emoji
+      - name: Chromium's system libraries, for Playwright
+        run: uv run --quiet --frozen --no-build --no-install-package pyyaml --group docs playwright install-deps chromium
+      - name: Build the reviewed PyYAML once (no upstream wheel for Python 3.15)
+        run: make pyyaml
+      - name: Record every scene
+        env:
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
+        run: make docs-record
+      - name: Rebuild the pages, so they embed what was recorded
+        run: make docs-plugins
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          base: main
+          branch: docs/recordings
+          title: "docs: re-record the plugin pages"
+          commit-message: "docs: re-record the plugin pages"
+          body: Re-recorded by the Docs workflow (`make docs-record`) from `docs/scenes.toml` and the derived scenes. Look at the last frames before merging.
+          add-paths: |
+            docs/plugins/**
+            docs/assets/demo.*
+          delete-branch: true
+
+  site:
+    name: Build the site
+    # The producer only requests a refresh. Build from protected main without event-supplied inputs.
+    if: >-
+      github.event_name != 'repository_dispatch' ||
+      (github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' &&
+       github.ref == 'refs/heads/main' &&
+       github.event.sender.login == 'github-actions[bot]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The exact event commit on main and in pull requests; a dispatch from another branch builds main.
+          ref: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && github.sha || 'main' }}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10" # exact: required-version in pyproject.toml is a range
+          enable-cache: false # the site is published, and a poisoned cache must not be able to reach it (zizmor)
+      - name: Build the reviewed PyYAML once (no upstream wheel for Python 3.15)
+        run: make pyyaml
+      # The hosted Azure mirror exhausted the existing browser-install deadline while fetching packages.
+      # Change only its transport endpoint; suites, components and Ubuntu archive signing keys stay intact.
+      - name: Use Ubuntu's primary archive for browser dependencies
+        run: sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+      - name: Select the verified alternate mirror for Docs dependencies
+        if: github.repository == 'helmut-hoffer-von-ankershoffen/heinzel'
+        run: make -f scripts/ubuntu_browser_mirror.mk
+      - name: Build and verify the product site or a standalone documentation site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HZ_SITE_CATALOG: ${{ runner.temp }}/catalog.json
+          REFRESH_PUBLIC: ${{ github.event_name != 'pull_request' }}
+        run: make docs-publish-check
+      - name: Stage the Apple Universal Links association
+        id: apple-association
+        if: >-
+          github.event_name != 'pull_request' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' &&
+          vars.APPLE_APPLICATION_IDENTIFIER_PREFIX != ''
+        env:
+          APPLE_APPLICATION_IDENTIFIER_PREFIX: ${{ vars.APPLE_APPLICATION_IDENTIFIER_PREFIX }}
+        run: make docs-stage-apple-association
+      - name: Keep browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-browser-evidence
+          path: reports/site
+          if-no-files-found: ignore
+          retention-days: 1
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+          include-hidden-files: ${{ steps.apple-association.outcome == 'success' }}
+
+  pages:
+    name: Deploy to GitHub Pages
+    needs: site
+    # Public repositories publish; a private one only when its owner says so, so no page of a company's plugin leaks.
+    if: github.event_name != 'pull_request' && (github.event.repository.visibility == 'public' || vars.DOCS_PAGES == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        with:
+          enablement: true # turns Pages on for the repository the first time, from the Actions source
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

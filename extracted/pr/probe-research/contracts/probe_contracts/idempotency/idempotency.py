@@ -67,7 +67,7 @@ ALLOWLIST: tuple[KeyedRoute, ...] = (
     _make_keyed("POST", r"^/v1/projects/[^/]+/papers$"),
     _make_keyed("PATCH", r"^/v1/papers/[^/]+$"),
     _make_keyed("POST", r"^/v1/projects/[^/]+/references$"),
-    _make_keyed("POST", r"^/v1/edges$"),
+    _make_keyed("POST", r"^/v1/relations$"),
     # A run's data use: an upsert, but a replay must not add its evidence entry twice.
     _make_keyed("POST", r"^/v1/runs/[^/]+/uses$"),
     _make_keyed("POST", r"^/v1/runs/[^/]+/views$"),
@@ -114,7 +114,7 @@ ALLOWLIST: tuple[KeyedRoute, ...] = (
     _make_keyed("POST", _EXPERIMENT + r"/artifacts$"),
     _make_keyed("POST", _EXPERIMENT + r"/versions$"),
     _make_keyed("POST", r"^/v1/runs/[^/]+/(?:inputs|outputs|delivery-stalled|writer-gone)$"),
-    _make_keyed("DELETE", r"^/v1/edges/[^/]+$"),
+    _make_keyed("DELETE", r"^/v1/relations/[^/]+$"),
     # v2 (T9.13): unlinks a queued CLI write sends; each deletes no data. A metric PUT is a whole value a second
     # person can edit (E15), so keyed, not replay-safe.
     _make_keyed("PUT", r"^/v1/projects/[^/]+/metric$", since=2),
@@ -166,7 +166,7 @@ _ID = re.compile(r"[0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}")
 #: holds, a session. A run's best, newest or step-400 checkpoint moves.
 _FIXED_LINK = re.compile(
     rf"(?:[a-z_]+:)?{_ID.pattern}|artifact:{_ID.pattern}@(?:[0-9]+|{_ID.pattern})|session:.+"
-    rf"|(?:job|episode|task|sample|span|metric):{_ID.pattern}/.+", re.DOTALL)
+    rf"|(?:job|episode|task|sample|timeline_event|metric):{_ID.pattern}/.+", re.DOTALL)
 
 
 def _strip_query(path: str) -> str:

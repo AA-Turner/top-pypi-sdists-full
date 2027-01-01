@@ -18,6 +18,7 @@ Storage Structure:
 
 import os
 import json
+import re
 import time
 import sys
 import hashlib
@@ -26,6 +27,7 @@ from praisonaiagents._logging import get_logger
 from praisonaiagents.utils._cjk import CJK_RUN_RE, cjk_terms
 from praisonaiagents.utils.safe_path import safe_child
 import threading
+import unicodedata
 import weakref
 from collections import Counter
 from pathlib import Path
@@ -88,17 +90,42 @@ def _shared_store_lock(path):
         return lock
 
 
-def _match_terms(text: str) -> Set[str]:
-    """Whitespace words, plus character bigrams of Han, kana and Hangul runs.
+# Two texts have no word in common because of the endings of "she'll", "we're" and "I've",
+# or because "won't" and "can't" start with "won" and "can".
+_CONTRACTION_RE = re.compile("(?:\\b\\w*n't|'(?:ll|re|ve))$")
+
+
+def _without_punctuation(word: str) -> Set[str]:
+    """``word`` without the punctuation around it, and its parts of two or more characters.
+
+    "alice?" gives "alice", "alice's" gives "alice's" and "alice", "c++?" gives "c++".
+    """
+    marks = {c for c in word if unicodedata.category(c)[0] in "PS"}
+    # The marks at the end of "C++" and "C#" are part of the name.
+    core = word.lstrip("".join(marks)).rstrip("".join(marks - {"+", "#"}))
+    parts = "".join(" " if c in marks else c for c in _CONTRACTION_RE.sub("", core)).split()
+    return {core, *(part for part in parts if len(part) > 1)} - {""}
+
+
+def _match_terms(text: str, as_written: bool = False) -> Set[str]:
+    """Whitespace words with and without punctuation, plus bigrams of Han, kana and Hangul runs.
+
+    A question ends in "?" and a fact in ".", so "alice?" has to match "alice"
+    and "alice:". The word as written stays a term.
+    ``as_written`` leaves out the words without punctuation.
 
     Korean attaches particles to words ("서울에") and Chinese and Japanese use
     no spaces, so a query word is usually only part of a written word. The
     bigrams let "서울" match "서울에" and "東京" match "東京に住んでいる".
-    Text without those scripts yields exactly ``set(text.split())``.
+    Text without punctuation and those scripts yields exactly ``set(text.split())``.
     """
+    if not as_written:
+        text = text.replace("\u2019", "'")  # typed and typeset text use different apostrophes
     terms: Set[str] = set()
     for word in text.split():
         terms.add(word)
+        if not as_written and not word.isalnum():
+            terms.update(_without_punctuation(word))
         for run in CJK_RUN_RE.findall(word):
             terms.update(cjk_terms(run))
     return terms
@@ -278,8 +305,8 @@ class FileMemory:
         self._log(f"FileMemory initialized for user '{user_id}' at {self.user_path}")
     
     def _log(self, msg: str, level: int = logging.INFO):
-        """Log message if verbose."""
-        if self.verbose >= 1:
+        """Log message; warnings and errors are always logged regardless of verbose."""
+        if level >= logging.WARNING or self.verbose >= 1:
             logger.log(level, msg)
     
     def _emit_memory_event(self, event_type: str, memory_type: str, 
@@ -326,8 +353,8 @@ class FileMemory:
                     if _HAS_FCNTL:
                         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
                 return data
-        except (json.JSONDecodeError, IOError) as e:
-            self._log(f"Error reading {filepath}: {e}", logging.WARNING)
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
+            logger.warning("Error reading %s: %s", filepath, e)
             if isinstance(e, OSError):
                 self._loaded_files.pop(filepath, None)  # not read: try again at the next access
             return default if default is not None else []
@@ -345,11 +372,12 @@ class FileMemory:
         pattern used across the SDK, e.g. storage/base.py and session/store.py).
         """
         import tempfile
-        tmp_fd, tmp_name = tempfile.mkstemp(
-            dir=str(filepath.parent), prefix=f".{filepath.name}.", suffix=".tmp"
-        )
-        tmp_path = Path(tmp_name)
+        tmp_path: Optional[Path] = None
         try:
+            tmp_fd, tmp_name = tempfile.mkstemp(
+                dir=str(filepath.parent), prefix=f".{filepath.name}.", suffix=".tmp"
+            )
+            tmp_path = Path(tmp_name)
             with os.fdopen(tmp_fd, 'w', encoding='utf-8') as f:
                 if _HAS_FCNTL:
                     fcntl.flock(f.fileno(), fcntl.LOCK_EX)
@@ -362,14 +390,15 @@ class FileMemory:
                         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
             os.replace(tmp_path, filepath)
             return True
-        except (IOError, OSError) as e:
-            self._log(f"Error writing {filepath}: {e}", logging.ERROR)
+        except OSError as e:
+            logger.warning("Error writing %s: %s", filepath, e)
             return False
         finally:
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
 
     def commit_memory_batch(
         self,
@@ -508,19 +537,37 @@ class FileMemory:
     def _load_config(self, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Load or create configuration."""
         config = self.DEFAULT_CONFIG.copy()
-        
+        config_exists = self.config_file.exists()
+        config_unreadable = False
+
         # Load existing config
-        if self.config_file.exists():
-            saved_config = self._read_json(self.config_file, {})
-            config.update(saved_config)
-        
+        if config_exists:
+            read_failed = object()
+            saved_config = self._read_json(self.config_file, read_failed)
+            if saved_config is read_failed:
+                config_unreadable = True
+                logger.warning(
+                    "Preserving unreadable or corrupt config file %s and using defaults in memory",
+                    self.config_file,
+                )
+            elif not isinstance(saved_config, dict):
+                config_unreadable = True
+                logger.warning(
+                    "Preserving invalid config file %s (expected JSON object, got %s) and using defaults in memory",
+                    self.config_file,
+                    type(saved_config).__name__,
+                )
+            else:
+                config.update(saved_config)
+
         # Apply overrides
         if overrides:
             config.update(overrides)
-        
-        # Save config
-        self._write_json(self.config_file, config)
-        
+
+        # Never overwrite an existing unreadable/corrupt config file on disk.
+        if not config_unreadable and (not config_exists or overrides):
+            self._write_json(self.config_file, config)
+
         return config
     
     def _load_all(self):
@@ -993,6 +1040,7 @@ class FileMemory:
         query: str,
         memory_types: Optional[List[str]] = None,
         limit: int = 10,
+        as_written: bool = False,
         **kwargs
     ) -> List[Dict[str, Any]]:
         """
@@ -1002,6 +1050,7 @@ class FileMemory:
             query: Search query
             memory_types: List of types to search (short_term, long_term, entity, episodic)
             limit: Maximum results
+            as_written: Compare words with the punctuation next to them
             **kwargs: Accepted and ignored, as in the other search methods. This
                 store is one directory per instance and does not filter by user
             
@@ -1013,7 +1062,7 @@ class FileMemory:
         
         results = []
         query_lower = query.lower()
-        query_words = _match_terms(query_lower)
+        query_words = _match_terms(query_lower, as_written)
         single_cjk = {
             word for word in query_words
             if len(word) == 1 and CJK_RUN_RE.fullmatch(word)
@@ -1028,7 +1077,7 @@ class FileMemory:
                 return 1.0
             
             # Word overlap
-            text_words = _match_terms(text_lower)
+            text_words = _match_terms(text_lower, as_written)
             overlap = len(query_words & text_words)
             if single_cjk:
                 # Stored runs have bigrams, so check singleton query terms directly.
@@ -1468,8 +1517,8 @@ class FileMemory:
         Returns:
             Number of memories deleted
         """
-        # Search for matching memories
-        results = self.search(query, memory_types=memory_types, limit=limit)
+        # A deleted memory is gone, so match strictly: "Alice's birthday" must not take "Alice: ..."
+        results = self.search(query, memory_types=memory_types, limit=limit, as_written=True)
         
         # Extract IDs and delete
         deleted = 0
@@ -1699,7 +1748,8 @@ class FileMemory:
                     "has_conversation": len(data.get("conversation_history", [])) > 0,
                     "file_path": str(session_file)
                 })
-            except Exception:
+            except Exception as e:
+                logger.warning("Skipping unreadable session file %s: %s", session_file, e)
                 continue
         
         # Sort by saved_at descending
@@ -1766,6 +1816,9 @@ Context to summarize:
 
 Summary:"""
                 summary = llm_func(prompt)
+                # A persisted "[Session Summary]" prefix alone cannot replace the source records.
+                if not isinstance(summary, str) or not summary.strip():
+                    return ""
             else:
                 # Simple concatenation if no LLM
                 summary = "Compressed context: " + " | ".join(content_list) + "..."
@@ -1951,7 +2004,8 @@ Summary:"""
                     "has_file_snapshots": len(data.get("file_snapshots", {})) > 0,
                     "file_path": str(checkpoint_file)
                 })
-            except Exception:
+            except Exception as e:
+                logger.warning("Skipping unreadable checkpoint file %s: %s", checkpoint_file, e)
                 continue
         
         # Sort by created_at descending

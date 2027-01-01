@@ -27,6 +27,11 @@ class ApprovalDecisionOut(UniversalBaseModel):
     id: str
     note: typing.Optional[str] = None
     option: str
+    passkey_confirmed: bool = pydantic.Field()
+    """
+    Whether the decider confirmed this decision with their own passkey (Face ID on a phone), checked by Athena before it was recorded. False when no passkey was asked for: a rejection never needs one
+    """
+
     surface: typing.Optional[str] = pydantic.Field(default=None)
     """
     web, public_api, mobile_app, mobile_notification, slack_dm, agent or session

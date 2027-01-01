@@ -20,10 +20,8 @@ with a concurrent run on the same broker.
 
 from __future__ import annotations
 
-import contextlib
 import gc
 import random
-import select
 import socket
 import subprocess
 import sys
@@ -50,6 +48,7 @@ from doppler.tests._nats import (
     delete_stream_if_present as _delete_stream_if_present,
 )
 from doppler.tests._nats import owns_work_queue
+from doppler.tests._relay import Relay
 
 
 def _nats_available() -> bool:
@@ -802,6 +801,17 @@ def test_requester_reply_timeout_raises():
     rep.__exit__(None, None, None)
 
 
+def test_a_request_nobody_replies_to_says_so():
+    ep = _unique_endpoint()
+    with Requester(ep, CF64) as req:
+        req.send(np.ones(4, dtype=np.complex128))
+        with pytest.raises(RuntimeError) as why:
+            req.recv(timeout_ms=5000)
+    assert str(why.value) == (
+        f"nobody replies on {ep}: start the Replier first, then send again"
+    )
+
+
 # ------------------------------------------------------------------ #
 # Context managers — remaining types                                  #
 # ------------------------------------------------------------------ #
@@ -1275,53 +1285,6 @@ def test_close_ends_a_blocked_recv(cls, request):
         del guard
 
 
-class _StallingRelay:
-    """A TCP hop to the broker that can stop reading from its client.
-
-    Its segments and window are small, so a few frames fill the socket.
-    """
-
-    def __init__(self):
-        self.listener = socket.socket()
-        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        self.listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 536)
-        self.listener.bind(("127.0.0.1", 0))
-        self.listener.listen(1)
-        self.port = self.listener.getsockname()[1]
-        self.stalled = threading.Event()  # asked to stop reading ...
-        self.parked = threading.Event()  # ... and it has
-        threading.Thread(target=self._run, daemon=True).start()
-
-    def _run(self):
-        client, _ = self.listener.accept()
-        broker = socket.create_connection(("127.0.0.1", 4222))
-
-        def back():
-            with contextlib.suppress(OSError):  # one of the two has left
-                while data := broker.recv(16384):
-                    client.sendall(data)
-
-        threading.Thread(target=back, daemon=True).start()
-        while True:
-            if self.stalled.is_set():
-                self.parked.set()
-                time.sleep(0.01)
-            elif select.select([client], [], [], 0.01)[0]:
-                try:
-                    data = client.recv(16384)
-                except ConnectionResetError:  # it left with bytes unread
-                    data = b""
-                if not data:
-                    break
-                broker.sendall(data)
-        broker.close()
-
-    def stall(self):
-        """Stop reading, and return once no read is still under way."""
-        self.stalled.set()
-        assert self.parked.wait(20)
-
-
 # An interpreter of its own, which has to end by itself with the close still
 # blocked. The relay is this test's, not the child's: creating a socket keeps
 # the GIL, so a relay in the same process could not answer it. Sends of
@@ -1373,7 +1336,7 @@ def test_a_close_that_gives_up_warns_and_lets_python_end(how):
     """
     said = ""
     for sends in range(2, 12):
-        relay = _StallingRelay()
+        relay = Relay()
         args = [str(relay.port), str(sends), how]
         child = subprocess.Popen(
             [sys.executable, "-c", _CLOSE_WHILE_STALLED, *args],
@@ -1474,3 +1437,30 @@ def test_close_during_sends_on_another_thread():
         assert blocked.done.wait(20)
         assert isinstance(blocked.error, RuntimeError)
         assert "closed" in str(blocked.error)
+
+
+@pytest.mark.parametrize("cls", [Subscriber, Replier])
+def test_a_server_that_does_not_confirm_is_an_error(cls):
+    """The server takes the connection, then never says it knows the
+    subscription (#4273). An object that may miss frames is not returned."""
+    server = socket.create_server(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+
+    def serve():
+        conn, _ = server.accept()
+        info = '{"server_id":"x","version":"2.10.0","proto":1,"headers":true,'
+        conn.sendall(f'INFO {info}"max_payload":1048576}}\r\n'.encode())
+        seen = b""
+        while b"PING\r\n" not in seen:
+            seen += conn.recv(4096)
+        conn.sendall(b"PONG\r\n")  # it is connected, and hears no more
+        while conn.recv(4096):
+            pass
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        with pytest.raises(RuntimeError, match="did not answer in time"):
+            cls(f"nats://127.0.0.1:{port}/x")
+    finally:
+        server.close()

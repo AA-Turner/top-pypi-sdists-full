@@ -17,6 +17,16 @@ from probe.sdk.routes import WriteOp, path_for
 _PINNING_TYPES = frozenset({RunType.SFT.value, RunType.RL.value})
 
 
+def make_metadata_patch(held: dict[str, Any], changes: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The run PATCH fields that write ``changes`` over ``held``, the metadata its writer read earlier: the PATCH replaces
+    metadata whole, so what was read goes back too. Its `intent` is only carried (`keep_intent`): the server keeps the one
+    the run has by then, and an older server, which replaces everything, loses none."""
+    body: dict[str, Any] = {"metadata": {**held, **(changes or {})}}
+    if "intent" in held and "intent" not in (changes or {}):
+        body["keep_intent"] = True
+    return body
+
+
 class MetadataMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 

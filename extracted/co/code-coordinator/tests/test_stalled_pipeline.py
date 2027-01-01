@@ -66,6 +66,7 @@ def _work(
     *,
     status: str = "done",
     test_state: str | None = None,
+    test_confirmation: str | None = None,
     provider_name: str | None = None,
     review_state: str | None = None,
     required_gates: list[str] | None = None,
@@ -84,6 +85,7 @@ def _work(
         type="work",
         branch=f"issue-{issue_number}-fix",
         test_state=test_state,
+        test_confirmation=test_confirmation,
         provider_name=provider_name,
         review_state=review_state,
         required_gates=required_gates or [],
@@ -387,6 +389,24 @@ class TestDoneNoReview:
         )
         assert len(results) == 1
         assert results[0][0].reason == "done_no_review"
+
+    def test_not_flagged_for_baseline_red_skip(self, config: Config) -> None:
+        """#4532: a #2170 baseline-red skip (`test_state="skipped"`,
+        `test_confirmation="baseline_red"`) is a statement about the TEST
+        MACHINE's own merge-base, not the branch — it must not satisfy
+        this arm's Test gate either, or the stall recovery at
+        `notify.py`'s `done_no_review` handling would call `dispatch_review`
+        directly (no Test gate of its own) on a branch whose Test stage
+        learned nothing (claude-coordinator#4511/#4523)."""
+        board = _board(
+            _work(
+                "work-1", test_state="skipped", test_confirmation="baseline_red",
+            )
+        )
+        results = notify_mod.detect_stalled_pipeline(
+            config, board=board, merge_queue_items=[]
+        )
+        assert results == []
 
     def test_not_flagged_when_a_scoped_review_covers_the_leg(self, config: Config) -> None:
         """#4089: a scoped re-review names the leg only in
@@ -1768,6 +1788,12 @@ class TestDispatchPerReason:
         stub = MagicMock(return_value=fix_assignment)
         monkeypatch.setattr("coord.conflict_fix.dispatch_conflict_fix", stub)
         monkeypatch.setattr("coord.merge_queue.load_queue", lambda: queued)
+        # #4511: this arm now tries a mechanical branch update FIRST — stub
+        # it unavailable (no live branch head to anchor on) so this test
+        # keeps exercising exactly what it always has, the worker fallback,
+        # deterministically rather than depending on a real `gh` call.
+        import coord.github_ops as github_ops
+        monkeypatch.setattr(github_ops, "get_branch_sha", lambda *a, **kw: None)
 
         action = notify_mod.dispatch_stalled_pipeline_action(detection, work, board, config)
 
@@ -1776,6 +1802,128 @@ class TestDispatchPerReason:
         stub.assert_called_once()
         _, call_kwargs = stub.call_args
         assert call_kwargs["stale_rebase"] is True
+
+    def _mechanical_scenario(self, config: Config, monkeypatch, *, update):
+        """A `merge_gate_checks_stale` row with a PR, so the arm reaches the
+        mechanical branch update; *update* stands in for
+        `github_ops.update_pr_branch`."""
+        import coord.github_ops as github_ops
+
+        config.pipeline.auto_dispatch_stalled = True
+        board = _board(
+            _work("work-1", test_state="passed"),
+            _review("work-1", aid="review-1", review_verdict="approve"),
+        )
+        queued = [QueuedMerge(
+            assignment_id="work-1", repo_name="vimcode", repo_github="acme/vimcode",
+            branch="issue-951-fix", target_branch="develop", issue_number=951,
+            issue_title="t", state=PENDING, pr_number=42,
+            error=f"{CI_STALE_PREFIX} checks predate the current base",
+        )]
+        detection, work = notify_mod.detect_stalled_pipeline(
+            config, board=board, merge_queue_items=queued
+        )[0]
+        shas = {"issue-951-fix": "old-sha", "develop": "base-sha"}
+        monkeypatch.setattr(
+            github_ops, "get_branch_sha", lambda repo, branch, **_kw: shas[branch],
+        )
+        monkeypatch.setattr(
+            github_ops, "get_branch_patch_id", lambda repo, base, branch: "same-patch",
+        )
+        monkeypatch.setattr(github_ops, "repo_allows_rebase_merge", lambda repo: True)
+        monkeypatch.setattr(
+            github_ops, "update_pr_branch", lambda *a, **kw: update(shas),
+        )
+        monkeypatch.setattr("coord.merge_queue.load_queue", lambda: queued)
+        monkeypatch.setattr("coord.merge_queue.MECHANICAL_REBASE_READBACK_DELAYS", (0.0,))
+        stub = MagicMock()
+        monkeypatch.setattr("coord.conflict_fix.dispatch_conflict_fix", stub)
+        return detection, work, board, stub
+
+    def test_merge_gate_checks_stale_mechanical_update_needs_no_worker(
+        self, config: Config, monkeypatch
+    ) -> None:
+        def _move(shas):
+            shas["issue-951-fix"] = "new-sha"
+
+        detection, work, board, stub = self._mechanical_scenario(
+            config, monkeypatch, update=_move,
+        )
+        action = notify_mod.dispatch_stalled_pipeline_action(detection, work, board, config)
+
+        assert action.kind == "mechanical_rebase_updated"
+        assert "new-sha" in action.detail
+        stub.assert_not_called()
+
+    def test_merge_gate_checks_stale_mechanical_race_takes_no_action(
+        self, config: Config, monkeypatch
+    ) -> None:
+        from coord.github_ops import GhBranchUpdateRaceError
+
+        def _race(shas):
+            raise GhBranchUpdateRaceError("head sha didn't match the current head ref.")
+
+        detection, work, board, stub = self._mechanical_scenario(
+            config, monkeypatch, update=_race,
+        )
+        action = notify_mod.dispatch_stalled_pipeline_action(detection, work, board, config)
+
+        assert action.kind == "no_action"
+        assert "race" in action.detail
+        stub.assert_not_called()
+
+    def test_merge_gate_checks_stale_mechanical_attempts_hit_the_cap(
+        self, config: Config, monkeypatch
+    ) -> None:
+        from coord.conflict_fix import MAX_STALE_REBASE_RACE_ATTEMPTS
+        from coord.merge_queue import (
+            MECHANICAL_REBASE_RACE,
+            MechanicalRebaseResult,
+            _record_mechanical_rebase_attempt,
+        )
+
+        calls: list = []
+        detection, work, board, stub = self._mechanical_scenario(
+            config, monkeypatch, update=calls.append,
+        )
+        entry = QueuedMerge(
+            assignment_id="work-1", repo_name="vimcode", repo_github="acme/vimcode",
+            branch="issue-951-fix", target_branch="develop", issue_number=951,
+            issue_title="t", state=PENDING, pr_number=42,
+        )
+        for _ in range(MAX_STALE_REBASE_RACE_ATTEMPTS):
+            _record_mechanical_rebase_attempt(
+                entry, MechanicalRebaseResult(outcome=MECHANICAL_REBASE_RACE), actor="t",
+            )
+        # Outside the settle window, so only the cap can stop it.
+        import time as _time
+        now = _time.time() + 3600.0
+
+        action = notify_mod.dispatch_stalled_pipeline_action(
+            detection, work, board, config, now=now,
+        )
+
+        assert action.kind == "skipped_human_required"
+        assert calls == []
+        stub.assert_not_called()
+
+    def test_merge_gate_checks_stale_mechanical_defers_to_a_sibling_reservation(
+        self, config: Config, monkeypatch
+    ) -> None:
+        from coord.state import reserve_merge_slot
+
+        calls: list = []
+        detection, work, board, stub = self._mechanical_scenario(
+            config, monkeypatch, update=calls.append,
+        )
+        reserve_merge_slot("vimcode", "vimcode#999", 3600)
+
+        action = notify_mod.dispatch_stalled_pipeline_action(detection, work, board, config)
+
+        assert action.kind == "no_action"
+        assert "reservation" in action.detail
+        assert calls == []
+        stub.assert_not_called()
 
     def test_merge_gate_checks_stale_debounced_after_a_recent_stale_rebase(
         self, config: Config, monkeypatch
@@ -1861,6 +2009,9 @@ class TestDispatchPerReason:
         stub = MagicMock(return_value=fix_assignment)
         monkeypatch.setattr("coord.conflict_fix.dispatch_conflict_fix", stub)
         monkeypatch.setattr("coord.merge_queue.load_queue", lambda: queued)
+        # #4511: see the sibling test above for why this is stubbed.
+        import coord.github_ops as github_ops
+        monkeypatch.setattr(github_ops, "get_branch_sha", lambda *a, **kw: None)
 
         # `prior_fix.dispatched_at` (1000.0) + the 300s settle window + a
         # 1s margin.
@@ -2089,6 +2240,10 @@ class TestDispatchPerReason:
 
         monkeypatch.setattr("coord.conflict_fix.dispatch_conflict_fix", _decline)
         monkeypatch.setattr("coord.merge_queue.load_queue", lambda: queued)
+        # #4511: see test_merge_gate_checks_stale_dispatches_conflict_fix
+        # above for why this is stubbed.
+        import coord.github_ops as github_ops
+        monkeypatch.setattr(github_ops, "get_branch_sha", lambda *a, **kw: None)
 
         action = notify_mod.dispatch_stalled_pipeline_action(
             detection, work, board, config

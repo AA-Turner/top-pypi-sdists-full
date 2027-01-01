@@ -14,7 +14,7 @@ from .vocabulary import NoteKind
 class Note(Record):
     """A note. A run's, experiment's and project's own note sits on its row (`notes`, `notes_version`, `notes_tokens`); the team's in `team_notes`."""
 
-    table: ClassVar[str] = "entity_sub_notes"
+    table: ClassVar[str] = "sub_notes"
 
     id: Annotated[UUID | None, FieldFacts("ID", ValueType.TEXT)] = None
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]

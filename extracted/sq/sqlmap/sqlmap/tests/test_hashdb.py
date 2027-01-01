@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Session storage layer (lib/utils/hashdb.py) - the on-disk SQLite cache that
@@ -17,8 +17,10 @@ cycle on both Python 2 and 3 (it silently failed on py3 before the patch.py fix)
 """
 
 import os
+import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +28,11 @@ from _testutils import bootstrap
 bootstrap()
 
 from lib.utils.hashdb import HashDB
+from lib.core.common import hashDBRetrieve
+from lib.core.common import hashDBWrite
+from lib.utils import hashdb
+from lib.core.data import conf
+from lib.core.data import kb
 from lib.core.datatype import AttribDict
 from lib.core.bigarray import BigArray
 
@@ -44,6 +51,41 @@ class _HashDBCase(unittest.TestCase):
             pass
         if os.path.exists(self.path):
             os.remove(self.path)
+
+
+class TestSessionKey(_HashDBCase):
+    KEYS = ("hashDB", "hostname", "port", "path", "direct", "flushSession", "freshQueries")
+
+    def test_ports_not_mixed(self):
+        # different web servers on the same host (e.g. local containers) must not share the results
+        saved = (dict((_, conf.get(_)) for _ in self.KEYS), kb.resumeValues)
+        conf.update({"hashDB": self.db, "hostname": "127.0.0.1", "path": "/", "direct": None, "flushSession": False, "freshQueries": False})
+        kb.resumeValues = True
+        try:
+            for port in (80, 8001, 8002):
+                conf.port = port
+                self.assertIsNone(hashDBRetrieve("query"))
+                hashDBWrite("query", "value%d" % port)
+                self.db.flush()
+                self.assertEqual(hashDBRetrieve("query"), "value%d" % port)
+        finally:
+            conf.update(saved[0])
+            kb.resumeValues = saved[1]
+
+    def test_direct_databases_not_mixed(self):
+        # e.g. two SQLite files
+        saved = (dict((_, conf.get(_)) for _ in self.KEYS + ("dbmsDb",)), kb.resumeValues)
+        conf.update({"hashDB": self.db, "hostname": "localhost", "path": None, "port": 0, "direct": "sqlite3://a.db", "flushSession": False, "freshQueries": False})
+        kb.resumeValues = True
+        try:
+            for conf.dbmsDb in ("a.db", "b.db"):
+                self.assertIsNone(hashDBRetrieve("query"))
+                hashDBWrite("query", conf.dbmsDb)
+                self.db.flush()
+                self.assertEqual(hashDBRetrieve("query"), conf.dbmsDb)
+        finally:
+            conf.update(saved[0])
+            kb.resumeValues = saved[1]
 
 
 class TestScalar(_HashDBCase):
@@ -147,6 +189,113 @@ class TestKeyHashing(_HashDBCase):
         keys = ["key_%d_%s" % (i, "abcdefgh"[i % 8]) for i in range(200)]
         hashes = set(HashDB.hashKey(k) for k in keys)
         self.assertEqual(len(hashes), len(keys), msg="hashKey produced collisions across distinct keys")
+
+
+class TestFailedFlush(_HashDBCase):
+    def _stored(self):
+        connection = sqlite3.connect(self.path)
+        try:
+            return connection.execute("SELECT COUNT(*) FROM storage").fetchone()[0]
+        finally:
+            connection.close()
+
+    def _failOnce(self, ex):
+        # the tenth INSERT fails (and keeps failing until the method returns)
+        db, state = self.db, {"count": 0}
+
+        class _Cursor(object):
+            def __init__(self, cursor):
+                self._cursor = cursor
+
+            def __getattr__(self, name):
+                return getattr(self._cursor, name)
+
+            def execute(self, statement, *args):
+                if statement.startswith("INSERT"):
+                    state["count"] += 1
+                    if state["count"] >= 10:
+                        raise ex
+                return self._cursor.execute(statement, *args)
+
+        saved, db.cursor = db.cursor, _Cursor(db.cursor)
+        retries, hashdb.HASHDB_FLUSH_RETRIES = hashdb.HASHDB_FLUSH_RETRIES, 0
+        try:
+            db.flush()
+        finally:
+            db.cursor, hashdb.HASHDB_FLUSH_RETRIES = saved, retries
+
+    def test_values_are_kept(self):
+        for ex in (KeyboardInterrupt(), sqlite3.OperationalError("database is locked")):
+            for i in range(50):
+                self.db.write("%s%d" % (type(ex).__name__, i), "value")
+            try:
+                self._failOnce(ex)
+            except KeyboardInterrupt:
+                pass
+            self.assertEqual(len(self.db._write_cache), 50)
+            self.db.write("%s0" % type(ex).__name__, "newer")
+            self.db.flush()
+            self.assertEqual(self.db._write_cache, {})
+            self.db._read_cache.clear()
+            self.assertEqual(self.db.retrieve("%s0" % type(ex).__name__), "newer")
+        self.assertEqual(self._stored(), 100)
+
+
+class TestParallelWriters(_HashDBCase):
+    def test_wal_file_stays_small(self):
+        def _write(index):
+            for i in range(10000):
+                self.db.write("%d-%d" % (index, i), "x" * 100)
+
+        threads = [threading.Thread(target=_write, args=(_,)) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.db.flush()
+
+        connection = sqlite3.connect(self.path)
+        self.assertEqual(connection.execute("SELECT COUNT(*) FROM storage").fetchone()[0], 80000)
+        connection.close()
+
+        if os.path.exists("%s-wal" % self.path):    # Note: not used in case of PyPy
+            self.assertLess(os.path.getsize("%s-wal" % self.path), 32 * 1024 * 1024)
+
+
+class TestUnusableSessionFile(unittest.TestCase):
+    def test_no_traceback_on_exit(self):
+        # session file that can't be opened is first noticed during the final flush (i.e. outside of the main exception handling)
+        import shutil
+        import subprocess
+        import threading
+
+        from thirdparty.six.moves import BaseHTTPServer
+
+        class Handler(BaseHTTPServer.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"static")
+
+            def log_message(self, *args):
+                pass
+
+        server = BaseHTTPServer.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+
+        directory = tempfile.mkdtemp()
+        os.makedirs(os.path.join(directory, "127.0.0.1", "session.sqlite"))
+        try:
+            process = subprocess.Popen([sys.executable, "-B", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sqlmap.py"), "-u", "http://127.0.0.1:%d/?id=1" % server.server_address[1], "--batch", "--technique=B", "--output-dir=%s" % directory], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            output = process.communicate(b"")[0]
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(directory, ignore_errors=True)
+        self.assertIn(b"error occurred while opening a session file", output)
+        self.assertNotIn(b"Traceback", output)
 
 
 if __name__ == "__main__":

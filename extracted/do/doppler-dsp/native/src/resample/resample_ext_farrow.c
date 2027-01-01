@@ -66,6 +66,8 @@ FarrowObj_init (FarrowObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_farrow_create (order);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_MemoryError, "dp_farrow_create returned NULL");
       return -1;
     }
@@ -77,7 +79,7 @@ FarrowObj_delay_max_out (FarrowObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_farrow_delay_max_out (self->handle));
@@ -88,7 +90,7 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "mu", "out", NULL };
@@ -134,7 +136,7 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
           return NULL;
         }
       size_t _omax    = dp_farrow_delay_max_out (self->handle);
@@ -153,7 +155,7 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -167,6 +169,12 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_farrow_delay (_jm_h, x, x_len, mu, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -197,7 +205,7 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -225,7 +233,7 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -238,6 +246,12 @@ FarrowObj_delay (FarrowObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_farrow_delay (_jm_h, x, x_len, mu, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -268,12 +282,12 @@ FarrowObj_reset (FarrowObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   dp_farrow_reset (self->handle);
@@ -285,7 +299,7 @@ FarrowObj_state_bytes (FarrowObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_farrow_state_bytes (self->handle));
@@ -296,7 +310,7 @@ FarrowObj_get_state (FarrowObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   size_t    _n = dp_farrow_state_bytes (self->handle);
@@ -312,7 +326,7 @@ FarrowObj_set_state (FarrowObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -320,9 +334,14 @@ FarrowObj_set_state (FarrowObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_farrow_state_bytes (self->handle))
+  size_t _need = dp_farrow_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_farrow_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -337,7 +356,7 @@ Farrow_getprop_group_delay (FarrowObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Farrow is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (

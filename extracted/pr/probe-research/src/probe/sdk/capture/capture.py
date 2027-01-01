@@ -30,7 +30,7 @@ from urllib.parse import quote
 from ...foundation.durable.durable import now_iso as _now, write_text_atomic
 
 SCHEMA_VERSION = "probe.capture/v1"
-_EVENT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "probe.capture.span")
+_EVENT_NAMESPACE = uuid.UUID("a2d562d6-9051-5f93-b66b-781d1c596a98")  # Never change the namespace of recorded event IDs.
 
 
 def stable_external_key(source: str, entity: str, *parts: object) -> str:
@@ -62,7 +62,7 @@ def stable_external_key(source: str, entity: str, *parts: object) -> str:
 
 
 def stable_timeline_event_id(run_id: str, external_key: str) -> str:
-    """Return the retry-stable UUID for a span identity within one run."""
+    """Return the retry-stable UUID for an event identity within one run."""
 
     if not str(run_id).strip() or not str(external_key).strip():
         raise ValueError("run_id and external_key must be non-empty")

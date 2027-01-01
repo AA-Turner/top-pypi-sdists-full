@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: compel
-Version: 2.6.0
+Version: 2.7.2
 Summary: A prompting enhancement library for transformers-type text embedding systems.
 Author-email: Damian Stewart <null@damianstewart.com>
 Project-URL: Homepage, https://github.com/damian0815/compel
@@ -18,12 +18,16 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: diffusers>=0.11
 Requires-Dist: pyparsing~=3.0
-Requires-Dist: torch
-Requires-Dist: transformers<6,>=5
+Requires-Dist: transformers>=4.25
+Provides-Extra: mlx
+Requires-Dist: mlx>=0.22; extra == "mlx"
+Requires-Dist: mlx-lm>=0.21; extra == "mlx"
 Dynamic: license-file
 
 # Compel
 A text prompt weighting and blending library for transformers-type text embedding systems, by [@damian0815](https://github.com/damian0815).
+
+> **[TODO: COPY-EDIT — Intro]** Update this intro if you want to reflect that Compel now supports modern diffusion models (SDXL, Flux, Lumina2, SANA, Z-Image) as well as causal LLMs (`CompelForLLM` / MLX), not just `StableDiffusionPipeline`.
 
 With a flexible and intuitive syntax, you can re-weight different parts of a prompt string and thus re-weight the different parts of the embedding tensor produced from the string.
 
@@ -35,12 +39,20 @@ Note that cross-attention control `.swap()` is currently ignored by Compel, but 
 
 ## Installation
 
-`pip install compel`
+> **[TODO: COPY-EDIT — Installation]** Review the `torch` wording below and add a note for optional Apple Silicon LLM support (`pip install compel[mlx]`).
+
+Install [PyTorch](https://pytorch.org/get-started/locally/) for your hardware first, then install Compel:
+
+```bash
+pip install compel
+```
+
+Compel intentionally does not list `torch` as a dependency so that installing it will not overwrite or force-upgrade an existing system/CUDA/ROCm PyTorch installation.
 
 Current main-branch support targets:
 
 - Python `>=3.10`
-- `transformers >=5,<6`
+- `transformers >=4.25`
 
 ## Documentation
 
@@ -208,6 +220,36 @@ image = pipe(prompt_embeds=conditioning.embeds,
 image.save("sana_image.jpg")
 ```
 
+### Z-Image (Qwen3 text encoder)
+
+> **[TODO: COPY-EDIT — Z-Image]** Review the Z-Image description and example snippet.
+
+`CompelForZImage` wraps prompts in the Qwen3 chat template (keeping control tokens unweighted and preserving `.blend()` / `.and()` syntax) and returns the list of unpadded prompt embedding tensors expected by `ZImagePipeline`:
+
+```python
+from diffusers import ZImagePipeline
+from compel import CompelForZImage
+import torch
+
+device = "cuda"
+pipe = ZImagePipeline.from_pretrained("Tongyi-MAI/Z-Image-Turbo", torch_dtype=torch.bfloat16).to(device)
+compel = CompelForZImage(pipe)
+
+prompt = "a cat playing with a ball++ in the forest"
+conditioning = compel(prompt, negative_prompt="")
+
+image = pipe(prompt_embeds=conditioning.embeds,
+             negative_prompt_embeds=conditioning.negative_embeds,
+             num_inference_steps=9, guidance_scale=0.0,
+             height=1024, width=1024,
+             generator=torch.Generator().manual_seed(42)).images[0]
+image.save("zimage.jpg")
+```
+
+### LLMs (`CompelForLLM` / MLX)
+
+> **[TODO: COPY-EDIT — LLM Quickstart]** Add a short usage example for `CompelForLLM` + `MLXBackend` (installing `compel[mlx]`, prompt weighting / `.blend()`, and `build_chat_conditioning` / `generate`).
+
 ### Style prompt
 
 Works with SDXL or Flux:
@@ -273,6 +315,23 @@ COMPEL_RUN_LOCAL_CHECKPOINT_TESTS=1 python -m unittest test.test_diffusers_smoke
 This opt-in path only uses local files and does not pull remote model weights.
 
 ## Changelog
+
+#### 2.7.2
+- Fix `TypeError` when downweighting prompt fragments that tokenize to zero tokens (e.g. whitespace-only fragments), in both `MASK` and `REMOVE` downweight modes (#105, #136, thanks @yqia03)
+
+#### 2.7.1 - packaging improvements
+
+Dropped `torch` from core dependencies so Compel doesn't overwrite system/CUDA PyTorch, and dropped the `transformers` < 5 version cap.
+
+### 2.7.0 - Qwen3 / Z-Image support & LLM support scaffolding
+
+* Added `Qwen3Model` / `Qwen2Tokenizer` support in core `Compel` / `EmbeddingsProvider` (including empty-token-list safety for tokenizers without automatic BOS/EOS and longest-branch tokenization selection for `.blend()`).
+* New `CompelForZImage` convenience wrapper for `ZImagePipeline` (applies the Qwen3 chat template around parsed prompt branches without corrupting control tokens or `.blend()`/`.and()` syntax, uses penultimate non-normalized hidden states with EOS suppression, and returns the unpadded `List[torch.Tensor]` embeddings expected by `ZImagePipeline`.
+* New `compel.llm` package with core types for `CompelForLLM` - `LLMConditioning`, `GenerationConfig`, `ChatTemplateConfig`, and enums `AlignmentStrategy`, `PadFillMode` and `FragmentWeightingMode`, plus the `LLMBackend` protocol that concrete backends (e.g. the MLX backend) implement. `mlx`/`mlx-lm` is optional - `pip install compel[mlx]` to install.
+* New `CompelForLLM`: compiles prompt strings into input-embedding `LLMConditioning` for causal LLMs. 
+    * Supports fragment weighting and `.blend()`. Unequal-length blends need to be aligned and/or padded - this is controlled by `AlignmentStrategy` and `PadFillMode` enums.
+    * Supports chat templates via `CompelForLLM.build_chat_conditioning(prompt, chat_config=ChatTemplateConfig(...))` (or pass `chat_template=` to the constructor). Wraps the compiled prompt in the model's own chat template so control tokens stay out of the blend/weight logic.
+    * New `MLXBackend` (`from compel.llm import MLXBackend`) implementing the `LLMBackend` protocol on Apple Silicon via `mlx`/`mlx-lm`. To load a MLX llm, use `MLXBackend.from_pretrained("mlx-community/...")`. The backend also supports embedding/mean-embedding lookups and layer activation extraction (`extract_activations`). Generate text with `generate()`. Needs `pip install compel[mlx]`.
 
 ### 2.6.0 - faster prompt parsing
 

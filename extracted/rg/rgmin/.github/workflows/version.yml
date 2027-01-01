@@ -1,0 +1,38 @@
+name: version copies
+
+# Shared policy.yml runs stackhands/.github tools/release/prepare.py --check
+# for the manifests and [version] files in meerkat.toml. This workflow checks
+# the C header version macros, the Cargo lock files, and the changelog rules.
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+# A new push to a pull request stops the run of its older commit. Every other
+# run has a group of its own, so none on develop, main or a tag is dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: C header RGMIN_H_* macros
+        run: python3 scripts/sync_header_version.py --check
+      - name: Cargo.lock and python/Cargo.lock
+        run: python3 scripts/check_lock_versions.py
+      - name: No Unreleased entry beside a fragment
+        run: python3 scripts/check_changelog.py

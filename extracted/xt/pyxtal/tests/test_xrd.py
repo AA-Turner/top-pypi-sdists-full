@@ -3,8 +3,10 @@ import importlib.util
 import os
 import unittest
 
+import numpy as np
+
 from pyxtal import pyxtal
-from pyxtal.XRD import Similarity, check_pxrd_match
+from pyxtal.XRD import ATOMIC_SCATTERING_PARAMS, Similarity, check_pxrd_match, mod_pseudo_voigt
 
 def resource_filename(package_name, resource_path):
     package_path = importlib.util.find_spec(package_name).submodule_search_locations[0]
@@ -13,6 +15,14 @@ def resource_filename(package_name, resource_path):
 cif_path = resource_filename("pyxtal", "database/cifs/")
 
 class TestPXRD(unittest.TestCase):
+    def test_scattering_params_tin_chlorine(self):
+        # x-ray factors at sin(theta)/lambda = 0.4 from International Tables (1992)
+        for symbol, z, expected in (("Sn", 50, 30.015), ("Cl", 17, 8.179)):
+            coeffs = np.array(ATOMIC_SCATTERING_PARAMS[symbol])
+            s2 = 0.4**2
+            factor = z - 41.78214 * s2 * np.sum(coeffs[:, 0] * np.exp(-coeffs[:, 1] * s2))
+            assert abs(factor / expected - 1) < 5e-3
+
     def test_similarity(self):
         C1 = pyxtal()
         C1.from_random(3, 227, ["C"], [8], sites=[["8a"]])
@@ -40,6 +50,16 @@ class TestPXRD(unittest.TestCase):
         sub = sub.subgroup_once(H=74, eps=0.01)
         sub = sub.subgroup_once(H=12, eps=0.01)
         assert check_pxrd_match(sub, pxrd1, s_tol=0.7) > 0.7
+
+    def test_mod_pseudo_voigt(self):
+        # high-angle side = low-angle side with A -> 1/A and eta_l <-> eta_h
+        x = np.linspace(-0.5, 0.5, 101)
+        A, eta_h, eta_l = 1.5, 0.3, 0.7
+        y1 = mod_pseudo_voigt(x, 0.1, A, eta_h, eta_l, len(x))
+        y2 = mod_pseudo_voigt(-x, 0.1, 1 / A, eta_l, eta_h, len(x))
+        assert np.allclose(y1, y2)
+        # single peak, decreasing on the high-angle side
+        assert np.all(np.diff(y1[50:]) < 0)
 
 
 if __name__ == "__main__":

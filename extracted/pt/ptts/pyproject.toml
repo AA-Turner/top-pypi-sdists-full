@@ -1,0 +1,55 @@
+[build-system]
+# 1.9.2: the first release that writes `license` below as a PEP 639 `License-Expression`.
+requires = ["maturin>=1.9.2,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "ptts"
+description = "Text to 24 kHz speech, on device. No PyTorch."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT OR Apache-2.0"
+# Links to the files at the repository root, which PEP 639 does not let this name directly.
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+authors = [{ name = "Laurent Mazare" }, { name = "Gradium" }]
+keywords = ["tts", "text-to-speech", "speech-synthesis", "voice-cloning", "on-device"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = ["numpy"]
+dynamic = ["version"]
+
+[project.scripts]
+ptts = "ptts.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/gradium-ai/xn-ptts"
+Repository = "https://github.com/gradium-ai/xn-ptts"
+Issues = "https://github.com/gradium-ai/xn-ptts/issues"
+
+[project.optional-dependencies]
+# For a local `uv sync` or an editable install. The wheel jobs cannot use it: they install
+# the built wheel with `--no-index`, which cannot then resolve an extra's dependencies, so
+# `test-wheel` installs pytest directly.
+test = ["pytest>=7"]
+
+[tool.maturin]
+module-name = "ptts._ptts"
+# sdist only: a source build should be testable, but the tests have no business in the wheel.
+include = [{ path = "tests/**/*.py", format = "sdist" }]
+manifest-path = "ptts-pyo3/Cargo.toml"
+python-source = "python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "checkpoint: needs model weights; deselect with -m 'not checkpoint'",
+]

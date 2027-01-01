@@ -1,0 +1,66 @@
+"""Convert recorded RNA hypotheses to a source-qualified ORFdata Proteome.
+
+Accepts unified `RNACandidateSet` JSON written by `isovar rna-candidates` as
+well as per-family JSON written by `isovar protein-hypotheses`, `isovar sv-rna`,
+`isovar fusion-rna`, `isovar viral-rna`, `isovar isoforms`, or
+`reconstruct_variant_orfs`. The --reference-context build, and the Ensembl
+release when the input records it, must match what produced the input.
+"""
+
+import os
+
+from ..logging import configure_cli_logging, get_logger
+from .help import HelpArgumentParser
+from .input_args import add_input_arg
+from .output_args import add_log_level_arg, add_output_file_arg
+from .validation import CommandInputError, check_outputs, input_error
+
+logger = get_logger(__name__)
+
+
+def make_parser(prog="isovar rna-proteome"):
+    parser = HelpArgumentParser(prog=prog, description=__doc__)
+    add_input_arg(
+        parser,
+        action='append',
+        required=True,
+        help='Recorded Isovar RNA JSON/JSON.gz result; repeat to combine sources',
+    )
+    parser.add_argument('--reference-context', required=True,
+                        help='JSON object of ORFdata ReferenceContext fields; must agree with recorded inputs')
+    add_output_file_arg(parser, required=True, help='ORFdata Proteome JSON or JSON.gz output file')
+    parser.add_argument('--output-fasta', dest='fasta', metavar='FILE',
+                        help='Also write all retained protein hypotheses as FASTA')
+    add_log_level_arg(parser)
+    return parser
+
+
+def run(args=None, *, prog=None):
+    parser = make_parser(prog or "isovar rna-proteome")
+    options = parser.parse_args(args)
+    configure_cli_logging(options.log_level)
+    try:
+        from orfdata import ReferenceContext
+        from ..json_files import read_json
+        from ..rna_proteome import from_rna_result
+
+        check_outputs(options, "output", "fasta", output_attrs=("output", "fasta"))
+        reference = ReferenceContext(**read_json(options.reference_context))
+        proteome = None
+        for path in options.input:
+            converted = from_rna_result(read_json(path), reference=reference)
+            try:
+                proteome = converted if proteome is None else proteome.merge(converted)
+            except ValueError as error:
+                if 'Conflicting producer record identity' not in str(error):
+                    raise
+                raise ValueError(f'{path} repeats a sample and source already merged; give each '
+                                 'input a distinct --source when it is produced') from error
+        if proteome is None:
+            raise ValueError('At least one input is required')
+        proteome.save(os.path.expanduser(options.output))
+        if options.fasta:
+            proteome.write_fasta(os.path.expanduser(options.fasta))
+        logger.info("Wrote %s%s", options.output, " and " + str(options.fasta) if options.fasta else "")
+    except (CommandInputError, ValueError, TypeError, OSError) as error:
+        input_error(parser, error)

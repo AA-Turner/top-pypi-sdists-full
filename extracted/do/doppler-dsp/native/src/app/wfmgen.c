@@ -25,6 +25,7 @@
 #include <fcntl.h> /* _O_BINARY */
 #include <io.h>    /* isatty, fileno (the UCRT's POSIX names), _setmode */
 #else
+#include <sys/stat.h>
 #include <unistd.h> /* isatty */
 #endif
 
@@ -339,11 +340,13 @@ static const char USAGE[]
       "  data symbol (fs/symbol_rate samples). Data source: default PRBS\n"
       "  (seeded PN a receiver regenerates), --code-only for the pure\n"
       "  code, or --data / --data-from-file, one bit per data symbol (no\n"
-      "  frame, so --data-len and --fill are refused). --frame-symbols F\n"
+      "  frame, so --data-len and --fill are refused). --frame FILE sends\n"
+      "  frames instead, one after another, each over the next chunk of the\n"
+      "  data source. --frame-symbols F\n"
       "  --code-only-symbols W frame the stream: the first W of every F\n"
       "  symbols carry the code alone and the data pauses through them,\n"
       "  so a searcher can integrate the pure code. Rejects the\n"
-      "  burst-frame flags (--acq-code/--sync/--crc/--frame) and --code-only\n"
+      "  burst-frame flags (--acq-code/--sync/--crc) and --code-only\n"
       "  with a data source. --data-code (above) is "
       "required.\n" DP_WFM_SURFACE_HELP_DSSS_CONT "\n"
       "OFDM (--type ofdm)\n"
@@ -495,9 +498,9 @@ typedef struct
   dp_wfm_segment_t seg;
   /* --sync and --crc are sugar for fields of one fixed layout,
      [preamble x reps | sync | data | crc], that build_common_frame() turns
-     into a frame DESCRIPTION before anything else sees it (frame-description
-     .md R). They live here, not on the source: a source carries no sync word
-     and no CRC, only the description. `sync` owns its bits; `crc_set` is
+     into a frame DESCRIPTION before anything else sees it (docs/design/
+     frames.md). They live here, not on the source: a source carries no sync
+     word and no CRC, only the description. `sync` owns its bits; `crc_set` is
      whether --crc was GIVEN, which --frame refuses even as `none`. */
   dp_wfm_seq_t sync;
   int          crc, crc_set;
@@ -646,10 +649,9 @@ static const opt_t OPTS[] = {
    parse switch reads both. The row's offsets are into its own struct, so
    this adds where that struct sits in wfmgen_opts_t. */
 /* Flags that USED to exist, each refused with what replaced it -- never
- * aliased (docs/design/frame-description.md F.3). A Field flag took over
- * every spelling of its field: the -hex and -gen forms, the separate
- * repetition count, and the payload's bound, which is exactly the PN
- * sequence `--data pn:N:REG[:SEED[:POLY]]` names. */
+ * aliased. A Field flag took over every spelling of its field: the -hex and
+ * -gen forms, the separate repetition count, and the payload's bound, which is
+ * exactly the PN sequence `--data pn:N:REG[:SEED[:POLY]]` names. */
 typedef struct
 {
   const char *flag, *instead;
@@ -675,7 +677,7 @@ static const retired_t RETIRED[] = {
   { "--data-code-gen", "--data-code <FIELD>, e.g. --data-code gold:64:10:...",
     NULL },
   { "--sync-gen", "--sync <FIELD>, e.g. --sync pn:63:6", NULL },
-/* The coding sugar (docs/design/frame-description.md R): a coded frame is
+/* The coding sugar (docs/design/frames.md): a coded frame is
    a description, and a stage names the span it covers. */
 #define CODED "a coded frame is a description"
   { "--rs-depth", "--frame FILE, with an \"rs\" stage over the data group",
@@ -1013,12 +1015,17 @@ typedef struct
   dp_sample_clock_t      *clk;     /* NULL unless the run is real-time */
 } emit_ctx_t;
 
-/* Open a writer on `fp` and apply the run's gain and clip tracking. */
+/* Open a writer on `fp`, or on `path` without one, and apply the
+ * run's gain and clip tracking. */
 static dp_wfm_writer_state_t *
-open_writer (const emit_ctx_t *e, FILE *fp, int file_type)
+open_writer (const emit_ctx_t *e, FILE *fp, const char *path, int file_type)
 {
-  dp_wfm_writer_state_t *w = dp_wfm_writer_open (
-      fp, file_type, e->o->sample_type, e->o->endian, e->fs, e->o->fc, 0, 0.0);
+  const wfmgen_opts_t   *o = e->o;
+  dp_wfm_writer_state_t *w
+      = fp ? dp_wfm_writer_open (fp, file_type, o->sample_type, o->endian,
+                                 e->fs, o->fc, 0, 0.0)
+           : dp_wfm_writer_create (path, e->fs, file_type, o->sample_type,
+                                   o->endian, o->fc, 0, 0.0, 0.0, false);
   if (!w)
     return NULL;
   dp_wfm_writer_set_gain (w, e->gain);
@@ -1044,8 +1051,10 @@ drain_to_writer (const emit_ctx_t *e, dp_wfm_writer_state_t *w, int paced)
      change, not the end -- 0 is the end. */
   while ((n = dp_wfm_compose_execute_rate (e->comp, buf, BLK, &rate)) > 0)
     {
-      dp_wfm_writer_write (w, buf, n);
-      total += n;
+      const size_t wrote = dp_wfm_writer_write (w, buf, n);
+      total += wrote;
+      if (wrote < n) /* a full disk: close_writer() says so */
+        break;
       if (paced && e->clk)
         {
           dp_sample_clock_set_rate (e->clk, rate);
@@ -1069,7 +1078,12 @@ close_writer (const emit_ctx_t *e, dp_wfm_writer_state_t *w)
   int rc = report_clip (dp_wfm_writer_peak (w),
                         dp_wfm_writer_clip_fraction (w), e->o->sample_type,
                         e->o->headroom, e->o->clip_report, e->o->clip_error);
-  dp_wfm_writer_close (w);
+  if (dp_wfm_writer_close (w) != 0)
+    {
+      (void)fprintf (stderr, "error: the output is cut short: not all of it "
+                             "could be written\n");
+      rc = 1;
+    }
   return rc ? 1 : 0;
 }
 
@@ -1106,6 +1120,8 @@ emit_to_stream (const emit_ctx_t *e)
       = dp_wfm_stream_sink_open (o->out_path, o->sample_type);
   if (!sink)
     {
+      if (dp_interrupted ())
+        return 0; /* stopped while it connected: nothing was sent */
       (void)fprintf (stderr, "error: cannot open stream sink %s\n",
                      o->out_path);
       return 1;
@@ -1129,6 +1145,8 @@ emit_to_stream (const emit_ctx_t *e)
   while ((n = dp_wfm_compose_execute_rate (e->comp, buf, BLK, &rate)) > 0)
     {
       int src = dp_wfm_stream_sink_send (sink, buf, n, rate, o->fc);
+      if (src == DP_ERR_INTERRUPTED)
+        break; /* asked to stop: that block is not owed to anybody */
       if (src != DP_OK)
         {
           if (lost_blocks++ == 0)
@@ -1227,7 +1245,7 @@ emit_detached_blue (const emit_ctx_t *e)
 
   int                    rc    = 0;
   size_t                 total = 0;
-  dp_wfm_writer_state_t *w     = open_writer (e, df, DP_WFM_FT_RAW);
+  dp_wfm_writer_state_t *w     = open_writer (e, df, NULL, DP_WFM_FT_RAW);
   if (w)
     {
       /* Unpaced, unlike the stream and file paths, and now unreachable with
@@ -1279,13 +1297,30 @@ write_sigmf_meta (const emit_ctx_t *e)
   free (meta);
 }
 
+/* Whether `path` is a pipe, by name or as stdout. Its waits, for a reader and
+ * for one that has stopped reading, are the writer's own, which a stop can
+ * end. */
+static int
+is_pipe (const char *path)
+{
+#ifndef _WIN32
+  struct stat sb;
+  return stat (path, &sb) == 0 && S_ISFIFO (sb.st_mode);
+#else
+  (void)path;
+  return 0;
+#endif
+}
+
 /* A file or stdout. SigMF writes the pair <base>.sigmf-data + .sigmf-meta. */
 static int
 emit_to_file (const emit_ctx_t *e)
 {
   const wfmgen_opts_t *o     = e->o;
   int                  sigmf = o->file_type == 3;
-  FILE                *fp;
+  int                  pipe  = 0;
+  FILE                *fp    = NULL;
+  const char          *path  = NULL;
   char                 data_path[1024];
 
   if (sigmf)
@@ -1329,9 +1364,15 @@ emit_to_file (const emit_ctx_t *e)
           (void)fputs (USAGE, stderr);
           return 1;
         }
-      fp = to_stdout ? stdout : fopen (o->out_path, "wb");
+      /* Stdout by its path is an open of our own where the system has one
+       * (Linux): a pipe that does not block us still blocks the programs that
+       * share it. */
+      path = to_stdout ? "/dev/stdout" : o->out_path;
+      pipe = is_pipe (path);
+      if (!pipe)
+        fp = to_stdout ? stdout : fopen (o->out_path, "wb");
     }
-  if (!fp)
+  if (!fp && !pipe)
     {
       (void)fprintf (stderr, "error: cannot open output\n");
       return 1;
@@ -1339,7 +1380,11 @@ emit_to_file (const emit_ctx_t *e)
 
   int                    rc = 0;
   dp_wfm_writer_state_t *w
-      = open_writer (e, fp, sigmf ? DP_WFM_FT_RAW : o->file_type);
+      = open_writer (e, fp, path, sigmf ? DP_WFM_FT_RAW : o->file_type);
+  if (!w && pipe && dp_interrupted ())
+    return 0; /* no reader ever came: nothing was written or lost */
+  if (!w && pipe && path != o->out_path) /* another user's pipe, say */
+    w = open_writer (e, stdout, NULL, o->file_type);
   if (!w)
     {
       (void)fprintf (stderr, "error: cannot open writer\n");
@@ -1350,7 +1395,7 @@ emit_to_file (const emit_ctx_t *e)
       (void)drain_to_writer (e, w, 1);
       rc = close_writer (e, w);
     }
-  if (fp != stdout)
+  if (fp && fp != stdout)
     (void)fclose (fp);
 
   if (sigmf && rc == 0)
@@ -1484,11 +1529,12 @@ check_continuous_dsss (const wfmgen_opts_t *o)
                              "--data-code\n");
       return 2;
     }
-  if (o->src.acq_code.len || o->sync.len || o->src.frame || o->crc_set)
+  if (o->src.acq_code.len || o->sync.len || o->crc_set)
     {
-      (void)fprintf (stderr, "error: --acq-code/--sync/--crc/--frame are "
+      (void)fprintf (stderr, "error: --acq-code/--sync/--crc are "
                              "burst-frame flags, meaningless with "
-                             "--symbol-rate\n");
+                             "--symbol-rate: --frame FILE describes the "
+                             "frames of a continuous stream\n");
       return 2;
     }
   return 0;
@@ -1642,7 +1688,7 @@ build_common_frame (wfmgen_opts_t *o)
 static int
 check_source (wfmgen_opts_t *o)
 {
-  /* A data source sets the run's length (payload-data-source.md 4.6),
+  /* A data source sets the run's length (docs/design/frames.md),
      and so does a lone dsss burst: a --count beside either is refused by
      dp_wfm_scene_error() below, the one rule every face asks, and an
      absent one is 0 -- "derive it". */
@@ -1650,10 +1696,10 @@ check_source (wfmgen_opts_t *o)
   if (has_data)
     {
       /* Paced, a pause in a pipe is an idle frame -- and continuous dsss
-         has no frame, so it has nothing to send while it waits: the output
-         would fall behind the clock it is paced to. */
+         without --frame has none, so it has nothing to send while it waits:
+         the output would fall behind the clock it is paced to. */
       if (o->realtime && o->src.type == DP_WFM_SYNTH_DSSS
-          && o->src.symbol_rate > 0.0
+          && o->src.symbol_rate > 0.0 && !o->src.frame
           && dp_wfm_source_data_is_stream (&o->src))
         {
           (void)fprintf (stderr,

@@ -1,0 +1,95 @@
+name: docs
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "docs/**"
+      - "README.org"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CITATION.cff"
+      - "meerkat.toml"
+      - "pixi.toml"
+      - "pixi.lock"
+      - "scripts/check_links.py"
+      - "scripts/test_check_links.py"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "README.org"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CITATION.cff"
+      - "meerkat.toml"
+      - "pixi.toml"
+      - "pixi.lock"
+      - "scripts/check_links.py"
+      - "scripts/test_check_links.py"
+      - ".github/workflows/docs.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: stackhands/.github/.github/workflows/docs-pages.yml@77b2459c70fae932514bb7d581046b78b79a94bc # main
+
+  readme:
+    name: README.md matches README.org
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: >-
+        docs-readme-${{ github.event.pull_request.number
+        || (github.event_name == 'push'
+        && startsWith(github.ref, 'refs/heads/')
+        && github.ref != 'refs/heads/develop'
+        && github.ref != 'refs/heads/main'
+        && github.ref)
+        || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the README that Cargo displays
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pandoc
+          pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md
+          git diff --exit-code -- README.md
+
+  links:
+    name: DOIs and URLs in tracked sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: >-
+        docs-links-${{ github.event.pull_request.number
+        || (github.event_name == 'push'
+        && startsWith(github.ref, 'refs/heads/')
+        && github.ref != 'refs/heads/develop'
+        && github.ref != 'refs/heads/main'
+        && github.ref)
+        || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check release link expansion
+        run: python3 scripts/test_check_links.py
+      - name: DOIs and URLs in the tracked sources
+        run: python3 scripts/check_links.py --candidate

@@ -23,6 +23,11 @@ class PullRequestChecksOut(UniversalBaseModel):
     Pass as page_token for the next page. Null on the last.
     """
 
+    required_checks: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    """
+    The checks the base branch asks for before a merge, by name, the same on every page. One that no check on any page is named for has not reported yet, and the merge waits for it. Null when GitHub did not say.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

@@ -78,7 +78,12 @@ PolynomialPhaseEstimatorObj_init (PolynomialPhaseEstimatorObject *self,
   self->handle   = dp_ppe_create (max_len, max_rate);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_ppe_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "PolynomialPhaseEstimator: max_len must be at least 4 "
+                       "samples and small enough to fit in memory, and "
+                       "max_rate at least 0 (0 searches the frequency alone)");
       return -1;
     }
   return 0;
@@ -90,7 +95,8 @@ PolynomialPhaseEstimatorObj_reset (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   dp_ppe_reset (self->handle);
@@ -117,7 +123,8 @@ PolynomialPhaseEstimatorObj_estimate (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   PyObject *in_obj = NULL;
@@ -143,7 +150,8 @@ PolynomialPhaseEstimatorObj_estimate (PolynomialPhaseEstimatorObject *self,
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -157,6 +165,11 @@ PolynomialPhaseEstimatorObj_estimate (PolynomialPhaseEstimatorObject *self,
     _r = dp_ppe_estimate (_jm_h, _ng0, n_in);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   PyObject *_o
       = PyStructSequence_New (PolynomialPhaseEstimatorObj_estimate_type);
@@ -174,7 +187,8 @@ PolynomialPhaseEstimatorObj_spectrum_max_out (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_ppe_spectrum_max_out (self->handle));
@@ -186,7 +200,8 @@ PolynomialPhaseEstimatorObj_spectrum (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "rate_norm", "out", NULL };
@@ -232,7 +247,8 @@ PolynomialPhaseEstimatorObj_spectrum (PolynomialPhaseEstimatorObject *self,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "PolynomialPhaseEstimator is destroyed");
           return NULL;
         }
       size_t _omax    = dp_ppe_spectrum_max_out (self->handle);
@@ -251,7 +267,8 @@ PolynomialPhaseEstimatorObj_spectrum (PolynomialPhaseEstimatorObject *self,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "PolynomialPhaseEstimator is destroyed");
           return NULL;
         }
       size_t n_out = dp_ppe_spectrum (self->handle, x, x_len, rate_norm,
@@ -286,7 +303,8 @@ PolynomialPhaseEstimatorObj_spectrum (PolynomialPhaseEstimatorObject *self,
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -315,7 +333,8 @@ PolynomialPhaseEstimatorObj_spectrum (PolynomialPhaseEstimatorObject *self,
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   size_t n_out
@@ -352,7 +371,8 @@ PolynomialPhaseEstimatorObj_noise_threshold_db (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", "pfa", NULL };
@@ -383,7 +403,8 @@ PolynomialPhaseEstimatorObj_noise_threshold_db (
   size_t n = (size_t)n_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   double y = dp_ppe_noise_threshold_db (self->handle, n, pfa);
@@ -422,7 +443,8 @@ PolynomialPhaseEstimatorObj_performance (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", "snr_db", "rate_norm", "pfa", NULL };
@@ -465,7 +487,8 @@ PolynomialPhaseEstimatorObj_performance (PolynomialPhaseEstimatorObject *self,
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   dp_ppe_performance_t _r
@@ -489,7 +512,8 @@ PolynomialPhaseEstimatorObj_set_threads (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "n", NULL };
@@ -498,7 +522,8 @@ PolynomialPhaseEstimatorObj_set_threads (PolynomialPhaseEstimatorObject *self,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   int _rc = dp_ppe_set_threads (self->handle, n);
@@ -516,7 +541,8 @@ PolynomialPhaseEstimator_getprop_threads (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_ppe_get_threads (self->handle));
@@ -527,7 +553,8 @@ PolynomialPhaseEstimator_getprop_max_len (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -539,7 +566,8 @@ PolynomialPhaseEstimator_getprop_nfft (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nfft);
@@ -550,7 +578,8 @@ PolynomialPhaseEstimator_getprop_max_rate (
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->max_rate);
@@ -561,7 +590,8 @@ PolynomialPhaseEstimator_getprop_n_rate (PolynomialPhaseEstimatorObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError,
+                       "PolynomialPhaseEstimator is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -970,6 +1000,15 @@ static PyTypeObject PolynomialPhaseEstimatorObjType = {
     "max_rate : float, default 0.0\n"
     "    Chirp-rate search half-span (cycles/sample^2); 0 searches frequency\n"
     "    only (a single FFT — near-static Doppler).\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is\n"
+    "    ``PolynomialPhaseEstimator: max_len must be at least 4 samples and\n"
+    "    small enough to fit in memory, and max_rate at least 0 (0 searches "
+    "the\n"
+    "    frequency alone)``.\n"
     "\n"
     "Examples\n"
     "--------\n"

@@ -70,7 +70,7 @@ def _restore_record_names(refs: dict, document: dict[str, Any], contracts: Contr
     """The definitions by name. pydantic spells out both of two classes with one name (a session's `Message`, a
     sample's); the record keeps the plain one."""
     text = json.dumps(document["$defs"])
-    for model in (*contracts.records, *contracts.node_models):
+    for model in (*contracts.records, *contracts.machine_models):
         key = refs[(model, "validation")]["$ref"].rpartition("/")[2]
         if key != model.__name__:
             text = text.replace(f'"#/$defs/{key}"', f'"#/$defs/{model.__name__}"').replace(f'"{key}": {{', f'"{model.__name__}": {{')
@@ -86,7 +86,7 @@ def find_unfinished_homes(contracts: Contracts) -> list[str]:
 
 
 def build_records_schema(contracts: Contracts) -> dict[str, Any]:
-    models: tuple[type[BaseModel], ...] = (*contracts.records, *contracts.node_models)
+    models: tuple[type[BaseModel], ...] = (*contracts.records, *contracts.machine_models)
     refs, document = models_json_schema([(model, "validation") for model in models], by_alias=False)
     definitions = _drop_titles(_restore_record_names(refs, document, contracts))
     records = {}
@@ -105,7 +105,7 @@ def build_records_schema(contracts: Contracts) -> dict[str, Any]:
         "$comment": COMMENT,
         FACTS_KEYWORD: {
             "records": records,
-            "node_models": [model.__name__ for model in contracts.node_models],
+            "machine_models": [model.__name__ for model in contracts.machine_models],
             "words": {constant.name: describe_words(constant) for constant in list_word_constants(enums)},
             "value_types": [member.value for member in ValueType],
             "units": [member.value for member in Unit],

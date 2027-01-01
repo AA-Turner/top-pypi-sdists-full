@@ -500,6 +500,7 @@ def test_a_frame_with_no_crc_carries_no_check_rather_than_a_failed_one():
     d = _deframer(crc=False)
     got = np.asarray(d.deframe(bits))
     assert d.rx_checked == 0, "there is no check in this frame to run"
+    assert d.rx_units == 0, "...and it is counted as none"
     assert d.rx_ok == 0, "...so nothing passed, either"
     off = d.field_off(1)
     assert np.array_equal(got[off : off + payload.size], payload)
@@ -515,7 +516,8 @@ def test_the_randomiser_round_trips_and_a_mismatch_is_caught() -> None:
     got = np.asarray(matched.deframe(bits))
     off = matched.field_off(1)
     assert np.array_equal(got[off : off + payload.size], payload)
-    assert matched.rx_ok == matched.rx_units == 2, "the CRC and the randomiser"
+    assert matched.rx_ok == matched.rx_units == 1, "the CRC"
+    assert matched.rx_checked == 2, "the randomizer was undone too"
 
     # A description that does not derandomise gets noise-looking bits — and
     # the CRC says so, rather than the payload quietly being wrong.
@@ -561,6 +563,30 @@ def test_an_outer_code_repairs_before_the_payload_is_read() -> None:
     off = d.field_off(1)
     assert np.array_equal(got[off : off + n_pay], payload), "RS repaired it"
     assert d.rx_ok == d.rx_units, "and every check came out good"
+
+
+@pytest.mark.parametrize(
+    ("stages", "valid"),
+    [
+        ({}, 1),
+        ({"randomise": 1}, 1),
+        ({"payload_bits": 223 * 8, "crc": False, "rs_depth": 1}, 1),
+        ({"crc": False}, 0),
+        ({"crc": False, "randomise": 1}, 0),
+    ],
+    ids=["crc", "crc-randomizer", "rs", "nothing", "randomizer"],
+)
+def test_the_event_is_the_frames_own_check(stages, valid) -> None:
+    """`events()` has `check()`'s verdict and counts, for any frame."""
+    cap, _payload, rx_kw = _link(**stages)
+    rx = DsssBurstReceiver(**rx_kw)
+    bits = rx.push(cap)
+    ev = rx.events()
+    assert ev.size == 1 and bits.size == rx_kw["frame"].nbits
+    want = rx_kw["frame"].check(bits)
+    assert ev["frame_valid"][0] == want.passed == rx.frame_valid == valid
+    for name in ("checked", "units", "ok", "corrected", "symbols"):
+        assert ev[name][0] == getattr(want, name), name
 
 
 # ── the soft bits ───────────────────────────────────────────────────────
@@ -641,3 +667,63 @@ def test_the_llr_scale_tracks_the_link() -> None:
             f"6 dB should scale the LLRs by about 4x, measured {hi / lo:.2f}x "
             f"({mags})"
         )
+
+
+@pytest.mark.parametrize("payload_bits", [96, 4000])
+@pytest.mark.parametrize("ppm", [-25.0, 0.0, 25.0])
+@pytest.mark.parametrize("spc", [2, 3, 4])
+def test_a_moving_emitter_decodes(monkeypatch, spc, ppm, payload_bits):
+    """Both ends of the Doppler range, through the shipped channel.
+
+    With `carrier_hz` known the chip clock moves with the carrier. A receding
+    emitter's burst is longer than its nominal length, by 12.6 samples for
+    the long frame here at 4 samples a chip, and the receiver used to lose
+    every one of them, at any rate (doppler#4225). 25 ppm is a satellite in
+    low orbit at its fastest.
+    """
+    from doppler.impairment import DopplerChannel
+
+    monkeypatch.setitem(globals(), "_TX_SPC", spc)
+    fc = 2.2e9
+    capture, _, kw = _link(payload_bits)
+    x = np.concatenate([capture, np.zeros(100_000, np.complex64)])
+    heard = DopplerChannel(
+        fs=1.0e6 * spc, carrier_hz=fc, doppler_ppm=ppm
+    ).execute(x)
+    kw |= {"carrier_hz": fc, "doppler_uncertainty": abs(ppm) * 1e-6 * fc}
+    with DsssBurstReceiver(**kw) as rx:
+        rows = rx.push(heard).reshape(-1, kw["frame"].nbits)
+        good = rx.events()["frame_valid"] == 1
+        assert rows.shape[0] == good.size, "a row for every event"
+        assert good.sum() == 1
+        assert np.array_equal(rows[good][0], kw["frame"].bits())
+
+
+@pytest.mark.parametrize("spc", [2, 3, 4])
+def test_a_known_carrier_costs_nothing_without_doppler(spc):
+    """`carrier_hz` set, nothing moving: every noise draw decodes.
+
+    The Doppler estimate is then noise alone, and half the draws are below
+    zero. Those used to lose the frame (doppler#4225): the demodulator's code
+    slipped a sample late on any negative estimate. The level is 12 dB Es/N0
+    a symbol, this suite's own, and the same draws with `carrier_hz=0` are
+    the control: the two receivers must agree on the bits.
+    """
+    acq, data, _ = _codes()
+    clean, _payload = _burst()
+    clean = np.repeat(clean[::SPC], spc)
+    # Es is |x|^2 = 1 over data.size * spc samples.
+    n0 = data.size * spc / 10 ** (12.0 / 10)
+    rng = np.random.default_rng(4225)
+    n, at, draws = clean.size + 40 * acq.size * spc, 777, 40
+    decoded = {0.0: 0, 2.2e9: 0}
+    for _ in range(draws):
+        z = rng.standard_normal((n, 2)) @ np.array([1.0, 1j])
+        x = (z * np.sqrt(n0 / 2)).astype(np.complex64)
+        x[at : at + clean.size] += clean
+        for fc in decoded:
+            with _make(spc=spc, carrier_hz=fc) as rx:
+                rx.push(x)
+                decoded[fc] += int(np.sum(rx.events()["frame_valid"]))
+    assert decoded[2.2e9] == decoded[0.0]
+    assert decoded[0.0] > draws * 0.9, "the control decodes"

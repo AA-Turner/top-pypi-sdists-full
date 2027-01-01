@@ -1,15 +1,15 @@
 """ZRLE. RFC 6143 section 7.7.6."""
+
 from __future__ import annotations
 
 import zlib
-from functools import lru_cache
 from struct import unpack
-from typing import ClassVar, Generator, Optional, Tuple
+from typing import ClassVar, Generator, Tuple
 
 from ..const import Encoding
 from ..pixelformat import PixelFormat, cpixel_bytes, cpixel_offset
 from .base import PixelDecoder
-from .buffer import RectBuffer
+from .buffer import RectBuffer, packed_index_tables
 from .errors import DecodeError
 
 TILE = 64
@@ -21,35 +21,8 @@ def _expand_cpixels(raw: bytes, count: int, cbytes: int, bypp: int, coffset: int
         return raw
     out = bytearray(count * bypp)
     for i in range(cbytes):
-        out[coffset + i::bypp] = raw[i::cbytes]
+        out[coffset + i :: bypp] = raw[i::cbytes]
     return bytes(out)
-
-
-@lru_cache(maxsize=64)
-def _index_tables(
-    palette: Tuple[bytes, ...], bits: int
-) -> Tuple[Tuple[bytes, ...], Optional[Tuple[bytes, ...]]]:
-    """Each of the 256 bytes a packed-index row can hold, as its pixels.
-
-    The second table flags the same pixels, one byte apiece, where the index
-    behind one is undefined. It is None when the palette fills the index
-    space, where no byte can hold a bad index.
-    """
-    per_byte = 8 // bits
-    mask = (1 << bits) - 1
-    size = len(palette)
-    blank = bytes(len(palette[0]))
-
-    expanded = []
-    undefined = []
-    for byte in range(256):
-        indices = [(byte >> (8 - bits - slot * bits)) & mask for slot in range(per_byte)]
-        expanded.append(b"".join(palette[i] if i < size else blank for i in indices))
-        undefined.append(bytes(1 if i >= size else 0 for i in indices))
-
-    if size == 1 << bits:
-        return tuple(expanded), None
-    return tuple(expanded), tuple(undefined)
 
 
 class ZRLEDecoder(PixelDecoder):
@@ -117,12 +90,10 @@ class ZRLEDecoder(PixelDecoder):
                     if pos + need > end:
                         raise short(tx, ty)
                     flat = _expand_cpixels(
-                        data[pos:pos + need], palette_size, cbytes, bypp, coffset
+                        data[pos : pos + need], palette_size, cbytes, bypp, coffset
                     )
                     pos += need
-                    palette = tuple(
-                        flat[i * bypp:(i + 1) * bypp] for i in range(palette_size)
-                    )
+                    palette = tuple(flat[i * bypp : (i + 1) * bypp] for i in range(palette_size))
 
                 if subencoding & 0x80:
                     pixel_data = bytearray()
@@ -132,7 +103,7 @@ class ZRLEDecoder(PixelDecoder):
                             if pos + cbytes > end:
                                 raise short(tx, ty)
                             pixel = _expand_cpixels(
-                                data[pos:pos + cbytes], 1, cbytes, bypp, coffset
+                                data[pos : pos + cbytes], 1, cbytes, bypp, coffset
                             )
                             pos += cbytes
                         else:
@@ -180,15 +151,21 @@ class ZRLEDecoder(PixelDecoder):
                     need = pixels_in_tile * cbytes
                     if pos + need > end:
                         raise short(tx, ty)
-                    target.blit(tx, ty, tw, th, _expand_cpixels(
-                        data[pos:pos + need], pixels_in_tile, cbytes, bypp, coffset
-                    ))
+                    target.blit(
+                        tx,
+                        ty,
+                        tw,
+                        th,
+                        _expand_cpixels(
+                            data[pos : pos + need], pixels_in_tile, cbytes, bypp, coffset
+                        ),
+                    )
                     pos += need
                 elif palette_size == 1:
                     target.fill(tx, ty, tw, th, palette[0])
                 else:
                     bits = 1 if palette_size == 2 else (2 if palette_size <= 4 else 4)
-                    expanded, undefined = _index_tables(palette, bits)
+                    expanded, undefined = packed_index_tables(palette, bits)
                     per_byte = 8 // bits
                     # RFC 6143 7.7.6: "padding bits are used to align each
                     # row to an exact number of bytes" -- so a row is its own
@@ -201,7 +178,7 @@ class ZRLEDecoder(PixelDecoder):
 
                     rows = []
                     for _ in range(th):
-                        packed = data[pos:pos + row_size]
+                        packed = data[pos : pos + row_size]
                         pos += row_size
                         if undefined is not None and any(
                             b"".join(map(undefined.__getitem__, packed))[:tw]

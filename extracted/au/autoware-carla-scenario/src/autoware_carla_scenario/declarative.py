@@ -591,6 +591,18 @@ class DeclarativeScenario(BaseScenario):
         self._ego_stop_actions = {}
         search = self._document.route
         if search is None:
+            ego = self._document.ego
+            if (
+                ego is not None
+                and ego.driven_by == "autoware"
+                and self.goal_pose is not None
+            ):
+                # Autoware stops at its goal: a driver standing in for it
+                # (carla_driver) is shown the road ending there, rather than
+                # driving on past it.
+                from .route.active import set_ego_stops  # noqa: PLC0415
+
+                set_ego_stops([self.goal_pose])
             return
         from .route.frame import RouteFrame  # noqa: PLC0415
 
@@ -1439,6 +1451,10 @@ class DeclarativeScenario(BaseScenario):
         than from CARLA's mesh, so a map whose footway heights are wrong puts
         the walker slightly above or below the pavement.  That is visible and
         fixable; a pedestrian standing in the road is neither.
+
+        Its ``posture`` goes on its config, and a posture other than
+        ``standing`` is held from when it is registered to the end of the
+        run (:meth:`~.scenario_base.BaseScenario.register_pedestrian`).
         """
         transform = self._declare(entity, world, snapped=False)
         return PedestrianEntity(
@@ -1446,6 +1462,8 @@ class DeclarativeScenario(BaseScenario):
                 role_name=self._compiled.role_of(entity.id),
                 spawn_location=SpawnTransform(transform),
                 walker_type=entity.blueprint,
+                # Held from when it is registered (register_pedestrian).
+                posture=entity.concrete_posture,
             )
         )
 

@@ -90,7 +90,9 @@ def describe(exc: BaseException, what: str) -> str:
             return f"probe: {what}: {hosted_limit_message(exc)}"
         return f"probe: {what}: refused by a plan limit: {exc}"
     if isinstance(exc, errors.TransportError):
-        return f"probe: {what}: Probe could not be reached ({type(exc).__name__}: {exc}); nothing was recorded."
+        line = errors.get_retired_line(exc)
+        why = line or f"Probe could not be reached ({type(exc).__name__}: {exc})"
+        return f"probe: {what}: {why}; nothing was recorded."
     if isinstance(exc, errors.RosError):
         status = f" ({exc.status})" if exc.status else ""
         hint = f" {SEND_AS_IS}" if KEEP_SECRETS_HEADER in str(exc) else ""

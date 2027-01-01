@@ -1,6 +1,5 @@
-import os
 import stat as stat_module
-from collections.abc import Callable
+from collections.abc import Iterator
 from typing import IO, Self
 
 import paramiko
@@ -41,7 +40,7 @@ def _open_ssh_and_sftp(
     return ssh, sftp
 
 
-class SFTPConnection:
+class SFTPConnection:  # ruff: ignore[too-many-public-methods] -- preserve the public facade while adding listdir_iter
     """Connection façade over paramiko.SFTPClient providing the pysftp-style API
     that this codebase relies on.
     """
@@ -81,6 +80,9 @@ class SFTPConnection:
     def listdir_attr(self, path: str = ".") -> list[paramiko.SFTPAttributes]:
         return self._sftp.listdir_attr(path)
 
+    def listdir_iter(self, *, path: str = ".") -> Iterator[paramiko.SFTPAttributes]:
+        return self._sftp.listdir_iter(path)
+
     def stat(self, path: str) -> paramiko.SFTPAttributes:
         return self._sftp.stat(path)
 
@@ -117,6 +119,9 @@ class SFTPConnection:
     def mkdir(self, path: str, mode: int = 0o777) -> None:
         self._sftp.mkdir(path, mode)
 
+    def rmdir(self, path: str) -> None:
+        self._sftp.rmdir(path)
+
     def remove(self, path: str) -> None:
         self._sftp.remove(path)
 
@@ -142,29 +147,3 @@ class SFTPConnection:
 
     def cwd(self, path: str) -> None:
         self._sftp.chdir(path)
-
-    def walktree(
-        self,
-        remotepath: str,
-        fcallback: Callable[[str], None],
-        dcallback: Callable[[str], None],
-        ucallback: Callable[[str], None],
-        recurse: bool = True,
-    ) -> None:
-        for entry in self._sftp.listdir_attr(remotepath):
-            entry_path = os.path.join(remotepath, entry.filename)
-            mode = entry.st_mode or 0
-            if stat_module.S_ISDIR(mode):
-                dcallback(entry_path)
-                if recurse:
-                    self.walktree(
-                        entry_path,
-                        fcallback,
-                        dcallback,
-                        ucallback,
-                        recurse=recurse,
-                    )
-            elif stat_module.S_ISREG(mode):
-                fcallback(entry_path)
-            else:
-                ucallback(entry_path)

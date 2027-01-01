@@ -9,6 +9,7 @@ from itertools import chain
 import logging
 from typing import Any, TypeVar
 
+from .availability import Availability
 from .calendar import Calendar
 from .component import adjust_recurrence_date
 from .event import Event
@@ -31,6 +32,7 @@ from .types.duration import add_duration
 from .tzif.timezoneinfo import TimezoneInfoError
 from .util import (
     comparable_in_series,
+    elapsed_duration,
     resolve_dst_gap,
     shift_wall_clock,
 )
@@ -105,10 +107,12 @@ def _tzids_from_extras(
     return tzids
 
 
-def item_tzids(item: Event | Todo | Journal) -> set[str]:
-    """Return all TZID strings referenced by an item's date/time fields and extras."""
-    tzids = _tzids_from_extras(item.extras)
-    for dtvalue in _item_tz_datetimes(item):
+def _tzids_from_datetimes(
+    values: Sequence[datetime.date | datetime.datetime | None],
+) -> set[str]:
+    """Return all non-UTC TZID strings referenced by date/datetime values."""
+    tzids: set[str] = set()
+    for dtvalue in values:
         if (
             not isinstance(dtvalue, datetime.datetime)
             or dtvalue.tzinfo is None
@@ -116,14 +120,51 @@ def item_tzids(item: Event | Todo | Journal) -> set[str]:
         ):
             continue
         tzids.add(tzinfo_tz_id(dtvalue.tzinfo))
+    return tzids
+
+
+def item_tzids(item: Event | Todo | Journal) -> set[str]:
+    """Return all TZID strings referenced by an item's date/time fields and extras."""
+    tzids = _tzids_from_extras(item.extras)
+    tzids.update(_tzids_from_datetimes(_item_tz_datetimes(item)))
     for loc in item.locations:
         tzids.update(_tzids_from_extras(loc.extras))
+    for res in item.structured_resources:
+        tzids.update(_tzids_from_extras(res.extras))
+    for part in item.participants:
+        tzids.update(_tzids_from_extras(part.extras))
+        for loc in part.locations:
+            tzids.update(_tzids_from_extras(loc.extras))
+        for res in part.structured_resources:
+            tzids.update(_tzids_from_extras(res.extras))
     if isinstance(item, Event):
         for alarm in item.alarm:
             tzids.update(_tzids_from_extras(alarm.extras))
     elif isinstance(item, Todo):
         for alarm in item.alarms:
             tzids.update(_tzids_from_extras(alarm.extras))
+    return tzids
+
+
+def _availability_tzids(availability: Availability) -> set[str]:
+    """Return all TZID strings referenced by a VAVAILABILITY and its AVAILABLE children."""
+    tzids = _tzids_from_extras(availability.extras)
+    candidates: list[datetime.date | datetime.datetime | None] = [
+        availability.dtstart,
+        availability.dtend,
+    ]
+    for avail in availability.available:
+        tzids.update(_tzids_from_extras(avail.extras))
+        candidates.extend((avail.dtstart, avail.dtend))
+        if avail.recurrence_id is not None:
+            candidates.append(RecurrenceId.to_value(avail.recurrence_id))
+        for rd in avail.rdate:
+            if isinstance(rd, Period):
+                candidates.extend((rd.start, rd.end))
+            else:
+                candidates.append(rd)
+        candidates.extend(avail.exdate)
+    tzids.update(_tzids_from_datetimes(candidates))
     return tzids
 
 
@@ -136,12 +177,27 @@ def _iter_calendar_tzid_sets(calendar: Calendar) -> Generator[set[str], None, No
     for item in chain(calendar.events, calendar.todos, calendar.journal):
         if tzids := item_tzids(item):
             yield tzids
+    for avail in calendar.availability:
+        if tzids := _availability_tzids(avail):
+            yield tzids
     for fb in calendar.freebusy:
         if tzids := _tzids_from_extras(fb.extras):
             yield tzids
         for loc in fb.locations:
             if tzids := _tzids_from_extras(loc.extras):
                 yield tzids
+        for res in fb.structured_resources:
+            if tzids := _tzids_from_extras(res.extras):
+                yield tzids
+        for part in fb.participants:
+            if tzids := _tzids_from_extras(part.extras):
+                yield tzids
+            for loc in part.locations:
+                if tzids := _tzids_from_extras(loc.extras):
+                    yield tzids
+            for res in part.structured_resources:
+                if tzids := _tzids_from_extras(res.extras):
+                    yield tzids
 
 
 def find_unused_timezones(
@@ -433,15 +489,9 @@ def is_override_valid_for_master(
     override: Event | Todo | Journal,
     master: Event | Todo | Journal,
 ) -> bool:
-    """Return True if a standalone override still matches an occurrence of master.
-
-    A master whose rule cannot be expanded has no occurrences to judge the
-    override against, so it is kept.
-    """
+    """Return True if a standalone override still matches an occurrence of master."""
     if not override.recurrence_id or not master.dtstart or not master.recurring:
         return False
-    if master.rrule is not None and not rule_is_expandable(master.rrule):
-        return True
     raw_rid_val = RecurrenceId.to_value(override.recurrence_id)
     if temporal_class(raw_rid_val) != temporal_class(master.dtstart):
         return False
@@ -687,26 +737,16 @@ def _shift_rdate_wall_clock(
     return shift_wall_clock(val, delta, old_tz, new_tz, fold=0)
 
 
-def reanchor_first_instance_dtstart(
-    first_instance_rid: str,
-    store_dtstart: datetime.date | datetime.datetime,
-    patch_dtstart: datetime.date | datetime.datetime,
-) -> datetime.date | datetime.datetime:
-    """Re-anchor a first-instance THIS_AND_FUTURE shift when an RDATE precedes DTSTART.
-
-    When the earliest occurrence is an RDATE before DTSTART, shifting that first
-    slot by `delta` shifts DTSTART by the same wall-clock `delta` rather
-    than pulling DTSTART back to the RDATE's date.
-    """
-    old_slot = align_recurrence_id_value(first_instance_rid, store_dtstart)
-    if temporal_class(patch_dtstart) != temporal_class(store_dtstart) or _same_temporal(
-        old_slot, store_dtstart
-    ):
-        return patch_dtstart
-    delta = _wall_clock_delta(old_slot, patch_dtstart)
-    return shift_wall_clock(
-        store_dtstart, delta, tzinfo_of(store_dtstart), tzinfo_of(patch_dtstart), fold=0
-    )
+def _is_leading_rdate(
+    first_slot: datetime.date | datetime.datetime,
+    dtstart: datetime.date | datetime.datetime,
+    rrule: Recur | None,
+) -> bool:
+    """Return True if the first instance comes from an RDATE, not DTSTART or RRULE."""
+    if _same_temporal(first_slot, dtstart):
+        return False
+    rrule_start = next(iter(as_rrule(rrule, [], [], dtstart) or ()), dtstart)
+    return not _same_temporal(first_slot, rrule_start)
 
 
 def realign_schedule_for_dtstart(
@@ -763,4 +803,62 @@ def realign_schedule_for_dtstart(
         result["exdate"] = [
             shift_wall_clock(ex, delta, old_tz, new_tz, fold=0) for ex in eff_exdate
         ]
+    return result
+
+
+def realign_dtstart_update(
+    store_item: Event | Todo | Journal,
+    partial_update: dict[str, Any],
+    pending_update: dict[str, Any],
+    *,
+    first_instance_rid: str | None,
+) -> dict[str, Any]:
+    """Return the updates for an in-place edit that sets DTSTART.
+
+    In a THIS_AND_FUTURE edit of the first instance (`first_instance_rid`), that
+    instance becomes DTSTART, also when the old DTSTART didn't match the RRULE.
+    When the instance is an RDATE other than DTSTART and the RRULE is inherited,
+    DTSTART and the patched dtend/due are shifted by the same wall-clock delta
+    instead, so the RRULE keeps its own dates.
+    """
+    old_slot = store_item.dtstart
+    new_dtstart = patch_dtstart = partial_update["dtstart"]
+    result: dict[str, Any] = {}
+    if first_instance_rid is not None and old_slot is not None:
+        first_slot = align_recurrence_id_value(first_instance_rid, old_slot)
+        if (
+            "rrule" not in partial_update
+            and temporal_class(patch_dtstart) == temporal_class(old_slot)
+            and _is_leading_rdate(first_slot, old_slot, store_item.rrule)
+        ):
+            new_dtstart = shift_wall_clock(
+                old_slot,
+                _wall_clock_delta(first_slot, patch_dtstart),
+                tzinfo_of(old_slot),
+                tzinfo_of(patch_dtstart),
+                fold=0,
+            )
+            result["dtstart"] = new_dtstart
+            for field in ("dtend", "due"):
+                end = partial_update.get(field)
+                if end is not None and temporal_class(end) == temporal_class(
+                    patch_dtstart
+                ):
+                    result[field] = add_duration(
+                        new_dtstart, elapsed_duration(patch_dtstart, end)
+                    )
+        else:
+            old_slot = first_slot
+    result.update(shift_end_or_due(store_item, new_dtstart, partial_update))
+    if old_slot is not None:
+        result.update(
+            realign_schedule_for_dtstart(
+                old_slot,
+                new_dtstart,
+                store_item,
+                partial_update,
+                pending_update,
+                shift_same_class=first_instance_rid is not None,
+            )
+        )
     return result

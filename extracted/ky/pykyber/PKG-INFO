@@ -1,0 +1,90 @@
+Metadata-Version: 2.4
+Name: pykyber
+Version: 3.5.5
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Rust
+Classifier: Operating System :: OS Independent
+Classifier: Topic :: Security :: Cryptography
+Classifier: Typing :: Typed
+License-File: LICENSE-MIT
+License-File: LICENSE-APACHE
+Summary: ML-KEM (FIPS 203, the standardized Kyber) and hybrid post-quantum key encapsulation in Rust, with legacy round-3 Kyber
+Keywords: kyber,ml-kem,mlkem,fips-203,x-wing,hybrid-kem,post-quantum,post-quantum-cryptography,cryptography,pqc,key-encapsulation
+Author-email: Yoav Haimov <haimovyoav.work@gmail.com>
+License-Expression: MIT OR Apache-2.0
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Documentation, https://github.com/Zikithezikit/pykyber/wiki
+Project-URL: Homepage, https://github.com/Zikithezikit/pykyber
+Project-URL: Issues, https://github.com/Zikithezikit/pykyber/issues
+Project-URL: Repository, https://github.com/Zikithezikit/pykyber
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zikithezikit/pykyber/main/docs/assets/logo-dark.png">
+    <img src="https://raw.githubusercontent.com/Zikithezikit/pykyber/main/docs/assets/logo.png" alt="pykyber" width="400">
+  </picture>
+</p>
+
+Post-quantum key exchange and encryption for Python, written in Rust. It's ML-KEM (FIPS 203), the NIST standard that came out of Kyber.
+
+![Columns that show how many key exchanges per second each class makes](https://raw.githubusercontent.com/Zikithezikit/pykyber/main/performance-tests/speed.svg)
+
+```bash
+pip install pykyber
+```
+
+It needs nothing but Python 3.11 or newer. There are wheels for Linux, macOS, Windows and Android.
+
+## Agree on a secret
+
+```python
+import pykyber
+
+alice = pykyber.ML_KEM_768()
+bob = pykyber.ML_KEM_768.encapsulate(alice.public_key)  # Bob only needs her public key
+secret = alice.decapsulate(bob.ciphertext)  # the same 32 bytes as bob.shared_secret
+```
+
+If somebody changed the ciphertext, `decapsulate` doesn't raise an error. It gives a different secret.
+
+Nothing here proves who Alice is, so Bob has to get her public key from a source he trusts.
+
+## Encrypt a message
+
+```python
+import pykyber
+from pykyber.hpke import AEAD, KDF, Suite
+
+alice = pykyber.ML_KEM_768()
+suite = Suite(pykyber.ML_KEM_768, KDF.HKDF_SHA256, AEAD.AES_128_GCM)
+enc, sealed = suite.seal(alice.public_key, b"attack at dawn")  # send both to Alice
+message = suite.open(enc, alice, sealed)  # b"attack at dawn"
+```
+
+Here a changed message or a wrong key raises an error. This is HPKE (RFC 9180), and its ML-KEM part follows a draft that can still change.
+
+## Pick a class
+
+- `ML_KEM_768` is the usual choice. `ML_KEM_512` is faster, and `ML_KEM_1024` is stronger.
+- `ML_KEM_768_X25519` adds X25519, so the secret is safe as long as one of the two holds. `ML_KEM_768_P256` and `ML_KEM_1024_P384` do the same with NIST curves. All three follow drafts that can still change.
+- `TLS_X25519_ML_KEM_768`, `TLS_P256_ML_KEM_768` and `TLS_P384_ML_KEM_1024` are the hybrid groups of TLS 1.3, only for a TLS stack.
+- `Kyber512`, `Kyber768` and `Kyber1024` are the old Kyber. They're deprecated and don't work together with ML-KEM.
+
+## Read more
+
+Everything else is in the [wiki](https://github.com/Zikithezikit/pykyber/wiki):
+
+- [How it works](https://github.com/Zikithezikit/pykyber/wiki/How-it-works) and [what is inside the bytes](https://github.com/Zikithezikit/pykyber/wiki/Inside-the-bytes) of a key or a message, in pictures
+- [API reference](https://github.com/Zikithezikit/pykyber/wiki/API-reference): every class, key files and errors
+- [Moving from Kyber](https://github.com/Zikithezikit/pykyber/wiki/Migration), and [what to check when you upgrade](https://github.com/Zikithezikit/pykyber/wiki/Upgrading)
+- [Performance](https://github.com/Zikithezikit/pykyber/wiki/Performance): all the numbers, next to two other libraries
+- [Testing](https://github.com/Zikithezikit/pykyber/wiki/Testing) and [security](https://github.com/Zikithezikit/pykyber/wiki/Security-status): what was checked, and what wasn't
+- [Using it in a company](https://github.com/Zikithezikit/pykyber/wiki/Using-PyKyber-in-a-company): licenses, dependencies and releases
+
+pykyber passes the official NIST test vectors, but it hasn't been independently audited. MIT or Apache-2.0 license.
+

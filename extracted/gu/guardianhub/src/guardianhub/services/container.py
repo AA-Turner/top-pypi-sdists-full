@@ -213,7 +213,6 @@ class ServiceContainer:
         self._master_sessionmaker: Optional[Any] = None
         self.gateway_client: Optional[Any] = None
         self.openclaw_client: Optional[Any] = None
-        self.discord_client: Optional[Any] = None
 
         self._episodic_manager: Optional[Any] = None
         self._memory_manager: Optional[Any] = None
@@ -236,7 +235,6 @@ class ServiceContainer:
         try:
             if ServiceFlavor.CORE in self._active_flavors:
                 from guardianhub.clients.ashtadhyaii_client import AshtadhyaiiClient
-                from guardianhub.clients.discord_client import DiscordClient
                 from guardianhub.clients.llm_client import LLMClient
                 from guardianhub.clients.tool_registry_client import ToolRegistryClient
 
@@ -248,7 +246,6 @@ class ServiceContainer:
                 self.llm = LLMClient(shared_client=self._http_client)
                 self.ashtadhyaii = AshtadhyaiiClient(shared_client=self._http_client)
                 self.registry = ToolRegistryClient(http_client=self._http_client)
-                self.discord_client = DiscordClient(shared_client=self._http_client)
 
             if ServiceFlavor.KNOWLEDGE in self._active_flavors:
                 from guardianhub.clients.graph_db_client import GraphDBClient

@@ -1,0 +1,33 @@
+[package]
+name = "vernier-mask"
+description = "COCO RLE codec, polygon rasterizer, and mask kernels for the vernier evaluation library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["evaluation", "rle", "mask", "segmentation", "coco"]
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# Label-map PNG decoding (`label_png`), for the panoptic and semantic crates.
+png = ["dep:png"]
+
+[dependencies]
+thiserror.workspace = true
+png = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# Hand-built PNGs in the `label_png` tests.
+fdeflate = { workspace = true }
+crc32fast = { workspace = true }

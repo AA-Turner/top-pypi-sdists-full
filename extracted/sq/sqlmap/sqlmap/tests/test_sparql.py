@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the SPARQL injection engine. A mock oracle mirrors the boolean-blind
@@ -17,6 +17,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _testutils import bootstrap
+from _testutils import compared
 bootstrap()
 
 import lib.techniques.sparql.inject as sparql
@@ -56,12 +57,13 @@ def _cmp(value, expr):
     if match:
         return len("%s" % value) >= int(match.group(1))
     # the literal may be escaped ('\"' / '\\'), the way a real store receives it
-    match = re.match(r'^SUBSTR\(STR\(\?v\),(\d+),1\) >= "(\\.|.)"$', expr)
+    match = re.match(r'^SUBSTR\(STR\(\?v\),(\d+),1\) (>=|<=) "(\\.|.)"$', expr)
     if match:
-        pos, ch = int(match.group(1)), match.group(2)
+        pos, op, ch = int(match.group(1)), match.group(2), match.group(3)
         ch = {'\\"': '"', "\\\\": "\\"}.get(ch, ch)
         text = "%s" % value
-        return (text[pos - 1] if pos <= len(text) else "") >= ch
+        actual = text[pos - 1] if pos <= len(text) else ""
+        return actual >= ch if op == ">=" else actual <= ch
     return False
 
 
@@ -71,6 +73,8 @@ def _predicate(pred):
         return True
     if pred in ("1=2", "(1=2)"):
         return False
+    if re.match(r"^\d+>\d+$", pred):
+        return compared(pred)
     if "FILTER(!isIRI(?zo))" in pred:
         return False
     if pred == "EXISTS { ?zs ?zp ?zo }":
@@ -115,7 +119,7 @@ class TestHelpers(unittest.TestCase):
         self.assertFalse(sparql._isError("<html><body><ul><li>luther</li></ul></body></html>"))
 
     def test_backend_from_error(self):
-        self.assertEqual(sparql._backendFromError("Lexical error at line 1, column 8."), "Apache Jena / Fuseki")
+        self.assertEqual(sparql._backendFromError("Lexical error at line 1, column 8.  Encountered: '\\'' (39), after prefix \"x\""), "Apache Jena / Fuseki")
         self.assertEqual(sparql._backendFromError("org.eclipse.rdf4j.query.parser.ParseException"), "RDF4J / GraphDB")
         self.assertIsNone(sparql._backendFromError("plain results page"))
 
@@ -144,7 +148,7 @@ class TestNoAmpersandInvariant(unittest.TestCase):
         by a truncated query."""
         sent = []
         savedParams, sparql.conf.parameters = sparql.conf.parameters, {sparql.PLACE.GET: "q=luther"}
-        savedGet = sparql.Request.getPage
+        savedGet = sparql.Request.__dict__["getPage"]
         sparql.Request.getPage = staticmethod(
             lambda **kwargs: (sent.append(sparql.conf.parameters[sparql.PLACE.GET]), "", None, 200)[1:])
         try:
@@ -245,7 +249,7 @@ class TestErrorStatusIsNeverAnOracleSample(unittest.TestCase):
 
     def _sendWithCode(self, code, raw):
         savedParams, sparql.conf.parameters = sparql.conf.parameters, {sparql.PLACE.GET: "q=luther"}
-        savedGet = sparql.Request.getPage
+        savedGet = sparql.Request.__dict__["getPage"]
         sparql.Request.getPage = staticmethod(lambda **kwargs: ("BODY", None, code))
         try:
             return sparql._send(sparql.PLACE.GET, "q", "x", raw=raw)
@@ -324,6 +328,26 @@ class TestDetectionAndExtraction(unittest.TestCase):
         template, _p, boundary = sparql._detectBoolean(sparql.PLACE.GET, "q")
         self.assertIsNone(template)      # no true/false divergence -> not even boolean-detected
 
+    def test_non_ascii_character_becomes_question_mark_not_tilde(self):
+        class ValueTruth(object):
+            def __init__(self, value):
+                self.value = value
+
+            def __call__(self, payload):
+                match = re.search(r"STRLEN\(STR\(\?v\)\) >= (\d+)", payload)
+                if match:
+                    return len(self.value) >= int(match.group(1))
+                match = re.search(r'SUBSTR\(STR\(\?v\),(\d+),1\) (>=|<=) "(\\.|.)"', payload)
+                if match:
+                    pos, op, ch = int(match.group(1)), match.group(2), match.group(3)
+                    ch = {'\\"': '"', "\\\\": "\\"}.get(ch, ch)
+                    actual = self.value[pos - 1] if pos <= len(self.value) else ""
+                    return actual >= ch if op == ">=" else actual <= ch
+                return False
+
+        self.assertEqual(sparql._inferString(ValueTruth(u"a\u00e9b"), "INNER"), u"a?b")
+        self.assertEqual(sparql._inferString(ValueTruth(u"a~b"), "INNER"), u"a~b")
+
 
 class _Dumper(object):
     """Stands in for conf.dumper, which the offline bootstrap does not build."""
@@ -377,7 +401,7 @@ class TestCapsAreDisclosed(unittest.TestCase):
         finally:
             sparql.SPARQL_MAX_PREDICATES = saved
 
-        self.assertTrue(any("hit the 2 cap" in _ for _ in self.warnings), self.warnings)
+        self.assertTrue(any("reached the limit of 2," in _ for _ in self.warnings), self.warnings)
 
 
 if __name__ == "__main__":

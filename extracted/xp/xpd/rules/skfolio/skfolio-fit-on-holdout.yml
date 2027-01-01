@@ -1,9 +1,0 @@
-id: skfolio-fit-on-holdout
-language: python
-severity: warning
-message: Fit the skfolio optimizer on the training split before using it on the holdout.
-rule:
-  all: [{kind: call}, {pattern: '$MODEL.fit($$$ARGS)'}]
-metadata:
-  fix: unsafe
-  structuralFix: skfolio-fit-on-holdout

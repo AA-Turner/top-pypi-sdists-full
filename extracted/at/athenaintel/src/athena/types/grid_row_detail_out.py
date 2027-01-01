@@ -5,6 +5,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .grid_answer_detail_out import GridAnswerDetailOut
+from .grid_found_for_out import GridFoundForOut
 
 
 class GridRowDetailOut(UniversalBaseModel):
@@ -36,6 +37,11 @@ class GridRowDetailOut(UniversalBaseModel):
     found_by_run_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     The run that found it.
+    """
+
+    found_for: typing.Optional[GridFoundForOut] = pydantic.Field(default=None)
+    """
+    The row of another Grid it was found for. Null in a Grid that looks on its own.
     """
 
     id: str = pydantic.Field()

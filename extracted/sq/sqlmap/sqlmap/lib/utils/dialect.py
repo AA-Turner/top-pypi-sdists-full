@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -156,6 +156,10 @@ def dialectCheckDbms(injection):
                         unknown.update(bits)
 
             retVal = _classify(signature, unknown)
+
+            # SAP HANA has the same signature as Oracle, while an empty string is not NULL there
+            if retVal == DBMS.ORACLE and checkBooleanExpression(SINGLE_QUOTE_MARKER * 2 + "=" + SINGLE_QUOTE_MARKER * 2):
+                retVal = DBMS.HANA
     finally:
         kb.injection = popValue()
 

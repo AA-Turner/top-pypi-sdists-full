@@ -204,6 +204,36 @@ test_eos_is_acked_on_the_work_queue (void)
   dp_sub_destroy (pull);
 }
 
+/* A request with nobody to reply: said at once, by a code of its own, and the
+   Requester works once a Replier is there. */
+static void
+test_a_request_nobody_replies_to (void)
+{
+  const char *ep  = dp_nats_endpoint ("noreplier");
+  dp_req_t   *req = dp_req_create (ep);
+  DP_CHECK (req != NULL);
+  if (!req)
+    return;
+  dp_msg_t *msg  = NULL;
+  size_t    size = 0;
+  dp_req_set_timeout (req, 5000);
+  DP_CHECK (dp_req_send (req, "ping", 5) == DP_OK);
+  DP_CHECK (dp_req_recv (req, &msg, &size) == DP_ERR_NO_REPLIER);
+  DP_CHECK (strstr (dp_ctx_last_error (req), ep) != NULL);
+  DP_CHECK (strstr (dp_strerror (DP_ERR_NO_REPLIER), "start the Replier"));
+
+  dp_rep_t *rep = dp_rep_create (ep);
+  DP_CHECK (dp_req_send (req, "ping", 5) == DP_OK);
+  dp_rep_set_timeout (rep, 3000);
+  DP_CHECK (dp_rep_recv (rep, &msg, &size) == DP_OK);
+  dp_msg_free (msg);
+  DP_CHECK (dp_rep_send (rep, "pong", 5) == DP_OK);
+  DP_CHECK (dp_req_recv (req, &msg, &size) == DP_OK);
+  dp_msg_free (msg);
+  dp_rep_destroy (rep);
+  dp_req_destroy (req);
+}
+
 /* ------------------------------------------------------------------
  * test_req_rep_roundtrip
  * ------------------------------------------------------------------ */
@@ -250,6 +280,131 @@ test_req_rep_roundtrip (void)
 
   dp_req_destroy (req);
   dp_rep_destroy (rep);
+}
+
+/* ------------------------------------------------------------------
+ * test_a_receiver_is_ready_when_create_returns (doppler#4273): the sender is
+ * there first and sends at once, with no pause, so a subscription the server
+ * does not know yet misses it. Sabotage: drop nats_subscribe_known()'s flush.
+ * ------------------------------------------------------------------ */
+static void
+test_a_receiver_is_ready_when_create_returns (void)
+{
+  printf ("\n-- a receiver is ready when create returns --\n");
+  enum
+  {
+    ROUNDS = 100
+  };
+  int answered = 0, heard = 0;
+  for (int i = 0; i < ROUNDS; i++)
+    {
+      const char *ep         = dp_nats_endpoint ("ready");
+      const float _Complex x = 1.0f;
+      dp_req_t   *req        = dp_req_create (ep);
+      dp_pub_t   *pub        = dp_pub_create (ep, DP_CF32);
+      dp_rep_t   *rep        = dp_rep_create (ep);
+      dp_msg_t   *m          = NULL;
+      size_t      n          = 0;
+      dp_header_t hdr;
+      if (req && rep && dp_req_send (req, "ping", 5) == DP_OK)
+        {
+          dp_rep_set_timeout (rep, 1000);
+          answered += dp_rep_recv (rep, &m, &n) == DP_OK;
+          dp_msg_free (m);
+        }
+      dp_sub_t *sub = dp_sub_create (ep);
+      if (pub && sub && dp_pub_send_cf32 (pub, &x, 1, 1.0, 0.0) == DP_OK)
+        {
+          m = NULL;
+          dp_sub_set_timeout (sub, 1000);
+          heard += dp_sub_recv (sub, &m, &hdr) == DP_OK;
+          dp_msg_free (m);
+        }
+      dp_req_destroy (req);
+      dp_pub_destroy (pub);
+      dp_rep_destroy (rep);
+      dp_sub_destroy (sub);
+    }
+  DP_CHECK_MSG (answered == ROUNDS, "every first request arrived");
+  DP_CHECK_MSG (heard == ROUNDS, "every first frame arrived");
+  printf ("   %d and %d of %d\n", answered, heard, ROUNDS);
+}
+
+/* ------------------------------------------------------------------
+ * test_reply_addresses_are_a_connections_own (doppler#4277): what comes
+ * before nats.c's counter in the addresses replies are sent to. Two
+ * connections of one process share nats.c's generator, as two processes with
+ * the same seed do. Sabotage: drop the prefix in nats_connect(), or make
+ * either address with natsInbox_Create().
+ * ------------------------------------------------------------------ */
+enum
+{
+  BY_REQ,  /* a request's */
+  BY_PUSH, /* a work-queue message's acknowledgement */
+  BY_API,  /* a request to the server's JetStream */
+  BY_ALL,
+  OWN = 12 /* characters: what one generator gives all its addresses */
+};
+
+static int
+reply_address (natsSubscription *sub, char *own)
+{
+  natsMsg *m = NULL;
+  if (natsSubscription_NextMsg (&m, sub, 2000) != NATS_OK)
+    return -1;
+  const char *r  = natsMsg_GetReply (m);
+  const int   ok = r && strncmp (r, "_INBOX.", 7) == 0 && strlen (r) > 7 + OWN;
+  if (ok)
+    memcpy (own, r + 7, OWN);
+  natsMsg_Destroy (m);
+  return ok ? 0 : -1;
+}
+
+/* The addresses of one new connection of each kind. */
+static int
+reply_addresses (natsConnection *nc, char own[BY_ALL][OWN])
+{
+  const float _Complex x = 1.0f;
+  char              ep[160], subj[200];
+  natsSubscription *s[BY_ALL] = { 0 };
+  (void)snprintf (ep, sizeof ep, "%s", dp_nats_endpoint ("own"));
+  const char *base = strrchr (ep, '/') + 1;
+  DP_REQUIRE (natsConnection_SubscribeSync (&s[BY_REQ], nc, base) == NATS_OK);
+  (void)snprintf (subj, sizeof subj, "work.%s.>", base);
+  DP_REQUIRE (natsConnection_SubscribeSync (&s[BY_PUSH], nc, subj) == NATS_OK);
+  (void)snprintf (subj, sizeof subj, "$JS.API.STREAM.*.DP_WORK_%s", base);
+  DP_REQUIRE (natsConnection_SubscribeSync (&s[BY_API], nc, subj) == NATS_OK);
+  DP_REQUIRE (natsConnection_Flush (nc) == NATS_OK);
+
+  dp_req_t  *req  = dp_req_create (ep);
+  dp_push_t *push = dp_push_create (ep, DP_CF32);
+  DP_REQUIRE (req && push);
+  DP_CHECK (dp_req_send (req, "ping", 5) == DP_OK);
+  DP_CHECK (dp_push_send_cf32 (push, &x, 1, 1.0, 0.0) == DP_OK);
+  for (int k = 0; k < BY_ALL; k++)
+    {
+      DP_CHECK (reply_address (s[k], own[k]) == 0);
+      natsSubscription_Destroy (s[k]);
+    }
+  DP_CHECK (dp_ctx_delete_stream (push) == DP_OK);
+  dp_push_destroy (push);
+  dp_req_destroy (req);
+  return 0;
+}
+
+static int
+test_reply_addresses_are_a_connections_own (void)
+{
+  printf ("\n-- reply addresses are a connection's own --\n");
+  natsConnection *nc             = NULL;
+  char            a[BY_ALL][OWN] = { { 0 } }, b[BY_ALL][OWN] = { { 0 } };
+  DP_REQUIRE (natsConnection_ConnectTo (&nc, DP_NATS_URL) == NATS_OK);
+  DP_REQUIRE (reply_addresses (nc, a) == 0 && reply_addresses (nc, b) == 0);
+  DP_CHECK_MSG (memcmp (a[BY_REQ], b[BY_REQ], OWN) != 0, "a requester's");
+  DP_CHECK_MSG (memcmp (a[BY_PUSH], b[BY_PUSH], OWN) != 0, "a push's");
+  DP_CHECK_MSG (memcmp (a[BY_API], b[BY_API], OWN) != 0, "JetStream's");
+  natsConnection_Destroy (nc);
+  return 0;
 }
 
 /* ------------------------------------------------------------------
@@ -776,6 +931,59 @@ test_drain_then_send (void)
   dp_pub_destroy (pub); /* still safe: destroy is just the free now */
 }
 
+/* A Push drains as fast as a Pub, whether its consumer reads, pauses with a
+   frame in hand, or is not there: the queue is the server's, so the drain
+   waits for nobody.
+
+   Sabotage: nats_drain_job() without the unsubscribe. The drain then waits
+   for its acknowledgment inbox to be read, and gives up after 5 s. */
+static void
+test_push_drain (int consumer)
+{
+  printf ("\n-- push, EOS, drain; the consumer %s --\n",
+          consumer ? "pauses" : "is not there yet");
+  const char *ep   = dp_nats_endpoint (consumer ? "pdrainc" : "pdrain");
+  dp_pub_t   *push = dp_push_create (ep, DP_CF32);
+  dp_sub_t   *pull = consumer ? dp_pull_create (ep) : NULL;
+  DP_CHECK (push && (pull || !consumer));
+  if (!push || (consumer && !pull))
+    return;
+  dp_msg_t   *msg = NULL;
+  dp_header_t hdr;
+  float _Complex tx[4] = { 1, 2, 3, 4 };
+  for (int i = 0; i < 3; i++)
+    DP_CHECK (dp_push_send_cf32 (push, tx, 4, 48000.0, 0.0) == DP_OK);
+  if (consumer)
+    {
+      DP_CHECK (dp_sub_recv (pull, &msg, &hdr) == DP_OK);
+      dp_msg_free (msg);
+    }
+  DP_CHECK (dp_pub_send_eos (push) == DP_OK);
+
+  const uint64_t t0 = dp_mono_ns ();
+  const int      rc = dp_stream_drain (push, 5000);
+  const double   ms = (double)(dp_mono_ns () - t0) / 1e6;
+  printf ("   drained in %.0f ms\n", ms);
+  DP_CHECK (rc == DP_OK);
+  DP_CHECK_MSG (ms < 2000.0, "a drain with nothing to wait for is short");
+  DP_CHECK (dp_push_send_cf32 (push, tx, 4, 48000.0, 0.0) == DP_ERR_CLOSED);
+
+  /* And all of it is there, for the consumer that reads on or comes late. */
+  if (!pull)
+    pull = dp_pull_create (ep);
+  DP_CHECK (pull != NULL);
+  dp_sub_set_timeout (pull, 3000);
+  for (int i = consumer; i < 3; i++)
+    {
+      DP_CHECK (dp_sub_recv (pull, &msg, &hdr) == DP_OK);
+      dp_msg_free (msg);
+    }
+  DP_CHECK (dp_sub_recv (pull, &msg, &hdr) == DP_ERR_EOF);
+  DP_CHECK (dp_ctx_delete_stream (pull) == DP_OK);
+  dp_sub_destroy (pull);
+  dp_push_destroy (push);
+}
+
 /* ------------------------------------------------------------------
  * test_unparseable_frame_does_not_wedge_the_queue
  * ------------------------------------------------------------------ */
@@ -1274,6 +1482,10 @@ main (void)
   test_pull_first_provisions_the_work_queue ();
   test_unparseable_frame_does_not_wedge_the_queue ();
   test_req_rep_roundtrip ();
+  test_a_request_nobody_replies_to ();
+  test_a_receiver_is_ready_when_create_returns ();
+  if (test_reply_addresses_are_a_connections_own ())
+    return 1;
   test_chunked_pub_sub ();
   test_interrupt_unblocks_recv ();
   test_flush_after_send ();
@@ -1283,6 +1495,8 @@ main (void)
   test_ack_after_close_is_refused ();
   test_ack_on_core_nats_is_a_noop ();
   test_drain_then_send ();
+  test_push_drain (0);
+  test_push_drain (1);
   test_work_queue_is_age_bounded ();
   test_mid_frame_timeout_resumes_the_frame ();
   test_a_stale_frame_is_abandoned ();

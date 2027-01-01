@@ -1,28 +1,29 @@
-from argparse import ArgumentTypeError
+import builtins
 import inspect
 import json
 import os
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
-from typing import Any, Callable, List, Literal, Dict, Set, Tuple, Union
 import unittest
+from argparse import ArgumentTypeError
+from tempfile import TemporaryDirectory
+from typing import Any, Callable, Dict, List, Literal, Set, Tuple, Union
 from unittest import TestCase
 
 from tap.utils import (
+    GitInfo,
+    TupleTypeEnforcer,
+    UnpicklableObject,
+    _nested_replace_type,
+    as_python_object,
+    define_python_object_encoder,
+    enforce_reproducibility,
     get_class_column,
     get_class_variables,
-    GitInfo,
+    get_literals,
     is_literal_type,
     tokenize_source,
     type_to_str,
-    get_literals,
-    TupleTypeEnforcer,
-    _nested_replace_type,
-    define_python_object_encoder,
-    UnpicklableObject,
-    as_python_object,
-    enforce_reproducibility,
 )
 
 
@@ -100,6 +101,16 @@ class GitTests(TestCase):
         subprocess.run(["git", "remote", "set-url", "origin", f"{true_url}.git"])
         url = f"{true_url}/tree/"
         self.assertEqual(self.git_info.get_git_url(commit_hash=True)[: len(url)], url)
+
+    def test_get_git_url_https_no_dot_git_suffix(self) -> None:
+        true_url = "https://github.tap.com/test_account/test_repo"
+        subprocess.run(["git", "remote", "set-url", "origin", true_url])
+        self.assertEqual(self.git_info.get_git_url(commit_hash=False), true_url)
+
+    def test_get_git_url_ssh_no_dot_git_suffix(self) -> None:
+        true_url = "https://github.tap.com/test_account/test_repo"
+        subprocess.run(["git", "remote", "set-url", "origin", "git@github.tap.com:test_account/test_repo"])
+        self.assertEqual(self.git_info.get_git_url(commit_hash=False), true_url)
 
     def test_get_git_url_ssh_enterprise(self) -> None:
         true_url = "https://github.tap.com/test_account/test_repo"
@@ -182,7 +193,6 @@ class ClassColumnTests(TestCase):
 
     def test_column_space(self):
         class SpaceColumn:
-
             arg = 2
 
         tokens = tokenize_source(inspect.getsource(SpaceColumn))
@@ -335,16 +345,20 @@ T
 
     def test_multiline_argument(self):
         class MultilineArgument:
+            # fmt: off
             bar: str = "This is a multiline argument" " that should not be included in the docstring"
             """biz baz"""
+            # fmt: on
 
         class_variables = {"bar": {"comment": "biz baz"}}
         self.assertEqual(get_class_variables(MultilineArgument), class_variables)
 
     def test_multiline_argument_with_final_hashtag_comment(self):
         class MultilineArgumentWithHashTagComment:
+            # fmt: off
             bar: str = "This is a multiline argument" " that should not be included in the docstring"  # biz baz
             barr: str = "This is a multiline argument" " that should not be included in the docstring"  # bar baz
+            # fmt: on
             barrr: str = (  # meow
                 "This is a multiline argument"  # blah
                 " that should not be included in the docstring"  # grrrr
@@ -383,6 +397,7 @@ T
 
         class_variables = {"arg": {"comment": ""}}
         self.assertEqual(get_class_variables(DataclassColumn), class_variables)
+
 
 class IsLiteralTypeTests(TestCase):
     def test_is_literal_type_bare_literal(self) -> None:
@@ -430,6 +445,7 @@ class IsLiteralTypeTests(TestCase):
     def test_is_literal_type_any(self) -> None:
         self.assertFalse(is_literal_type(Any))
 
+
 class GetLiteralsTests(TestCase):
     def test_get_literals_string(self) -> None:
         literal_f, shapes = get_literals(Literal["square", "triangle", "circle"], "shape")
@@ -442,7 +458,6 @@ class GetLiteralsTests(TestCase):
         literal_f, _ = get_literals(Literal, "hi")
         with self.assertRaises(ArgumentTypeError):
             literal_f("anything")
-
 
     def test_get_literals_primitives(self) -> None:
         literals = [True, "one", 2, 3.14]
@@ -558,6 +573,13 @@ class NestedReplaceTypeTests(TestCase):
         self.assertNotEqual(obj, replaced_obj)
         self.assertEqual(correct_obj, replaced_obj)
 
+    @unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+ PEP 814 frozendict")
+    def test_nested_replace_type_frozendict(self):
+        fdict = builtins.frozendict
+        replaced = _nested_replace_type(fdict({"a": (1, 2)}), tuple, list)
+        self.assertIsInstance(replaced, fdict)
+        self.assertEqual(replaced["a"], [1, 2])
+
 
 class Person:
     def __init__(self, name: str) -> None:
@@ -620,6 +642,33 @@ class PythonObjectEncoderTests(TestCase):
         dumps = json.dumps(obj, indent=4, sort_keys=True, cls=define_python_object_encoder(True))
         recreated_obj = json.loads(dumps, object_hook=as_python_object)
         self.assertEqual(recreated_obj, expected_obj)
+
+    @unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+ PEP 814 frozendict")
+    def test_python_object_encoder_frozendict(self):
+        fdict = builtins.frozendict
+        nested = fdict(
+            {
+                "pair": (1, 2),
+                "inner": fdict({"nums": (3, 4)}),
+                "list": [fdict({"k": (5,)})],
+                "dict": {"nested": fdict({"z": 6})},
+            }
+        )
+        wrapper = (fdict({"a": (7, 8)}), nested)
+        dumped = json.dumps(wrapper, cls=define_python_object_encoder())
+        loaded = json.loads(dumped, object_hook=as_python_object)
+
+        self.assertEqual(loaded, wrapper)
+        self.assertIsInstance(loaded, tuple)
+        self.assertIsInstance(loaded[0], fdict)
+        self.assertIsInstance(loaded[0]["a"], tuple)
+        self.assertIsInstance(loaded[1], fdict)
+        self.assertIsInstance(loaded[1]["pair"], tuple)
+        self.assertIsInstance(loaded[1]["inner"], fdict)
+        self.assertIsInstance(loaded[1]["inner"]["nums"], tuple)
+        self.assertIsInstance(loaded[1]["list"][0], fdict)
+        self.assertIsInstance(loaded[1]["list"][0]["k"], tuple)
+        self.assertIsInstance(loaded[1]["dict"]["nested"], fdict)
 
 
 class EnforceReproducibilityTests(TestCase):

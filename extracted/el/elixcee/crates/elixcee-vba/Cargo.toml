@@ -1,0 +1,21 @@
+[package]
+name = "elixcee-vba"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["kent-tokyo <kent-tokyo@users.noreply.github.com>"]
+license = "MIT"
+repository = "https://github.com/kent-tokyo/elixcee"
+homepage = "https://github.com/kent-tokyo/elixcee"
+description = "VBA language front end and runtime of elixcee"
+
+[features]
+# Experimental: syntax for host object chains (`parser::parse_for_host`).
+host = []
+
+[dependencies]
+foldhash = "0.2"
+elixcee-types = { path = "../elixcee-types", version = "0.7.0" }
+
+[package.metadata.docs.rs]
+features = ["host"]

@@ -16,6 +16,8 @@ from ..._artifact.creation_policy import (
 from ..._types.enums import (
     AudioFormat,
     AudioLength,
+    ComicLength,
+    ComicStyle,
     InfographicDetail,
     InfographicOrientation,
     InfographicStyle,
@@ -28,6 +30,7 @@ from ..._types.enums import (
     VideoFormat,
     VideoStyle,
 )
+from ..._types.immersive import ImmersiveShow
 from ...exceptions import ValidationError
 from ...rpc import nest_source_ids
 from .sources import build_template_block as _build_template_block
@@ -62,6 +65,24 @@ def _artifact_client_options() -> list[Any]:
         [1, None, None, None, None, None, None, None, None, None, [1]],
         [[1, 4, 8, 2, 3, 6]],
     ]
+
+
+def immersive_params(
+    notebook_id: str, sources: list[str], language: str, show: ImmersiveShow | None = None
+) -> list[Any]:
+    """Mode 12 and previews use a richer context than ordinary prompt suggestions."""
+    params: list[Any] = [
+        [2, None, [1], [1] + [None] * 9 + [[1, 3]]],
+        notebook_id,
+        nest_source_ids(sources, 1),
+    ]
+    if show is None:
+        return [*params, 12, None, None, language]
+    params.extend([show.premise, show.archetype, language])
+    spec = [show.description, show.speakers, show.sound]
+    if any(spec):
+        params.append(spec)
+    return params
 
 
 def build_audio_artifact_params(
@@ -244,6 +265,30 @@ def build_revise_slide_params(artifact_id: str, slide_index: int, prompt: str) -
         artifact_id,
         [[[slide_index, prompt]]],
     ]
+
+
+def build_comic_artifact_params(
+    notebook_id: str,
+    source_ids: list[str],
+    *,
+    language: str,
+    instructions: str | None,
+    style: ComicStyle | None,
+    length: ComicLength | None,
+    portrait: bool,
+) -> list[Any]:
+    """Encode a comic using the shared normalization policy."""
+    return _encode_public_creation(
+        raw.ComicCreationRequest(
+            notebook_id, tuple(source_ids), language, instructions, style, length, portrait
+        )
+    )
+
+
+def build_revise_comic_params(artifact_id: str, page_index: int, prompt: str) -> list[Any]:
+    """Derive a new comic from a single zero-based page edit."""
+    context = [2, None, None, [1] + [None] * 9 + [[1]], [[1, 25, 4, 8, 10, 14, 2, 3, 6]]]
+    return [context, artifact_id, [[[page_index, prompt]]]]
 
 
 def build_retry_artifact_params(artifact_id: str) -> list[Any]:

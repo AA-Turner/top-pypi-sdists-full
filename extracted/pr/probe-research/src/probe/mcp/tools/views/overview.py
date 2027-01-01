@@ -5,7 +5,7 @@ from typing import Any
 from ....sdk import errors
 from ....sdk.reads import links
 from ....shared.reads.search_contract import EntityType
-from probe.mcp.tools.shaping.cards import _notes_excerpt
+from ...delivery.notes_excerpt import make_notes_excerpt
 from probe.mcp.tools.view import _Req, _ViewData
 
 #: One page of a summary's version history (GET …/summary/versions): the
@@ -54,7 +54,7 @@ def _experiment_project_id(entity: dict) -> str | None:
     return str(found) if found else None
 
 
-#: The page counter's column type (`entity_overviews.version`, int4): a number
+#: The page counter's column type (`overviews.version`, int4): a number
 #: past it binds nowhere, so it is refused here rather than as a server 500.
 _INT4_MAX = 2_147_483_647
 
@@ -289,7 +289,7 @@ class OverviewViewsMixin:
         if document:
             summary["document"] = document
         payload: dict[str, Any] = {f"{kind}_summary": summary}
-        caveat = _notes_excerpt(entity.get("notes"))
+        caveat = make_notes_excerpt(entity.get("notes"))
         if caveat is not None:
             payload["notes"] = caveat
         return _ViewData(payload=payload)

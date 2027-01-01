@@ -1,0 +1,17 @@
+from enum import StrEnum
+
+
+class RegionOverviewRankingsItem(StrEnum):
+    DAILY_GAME_RANK = "DAILY_GAME_RANK"
+    DAILY_RANK = "DAILY_RANK"
+    FANS_TEAM_RANK = "FANS_TEAM_RANK"
+    HOURLY_RANK = "HOURLY_RANK"
+    RANKING_LEAGUE = "RANKING_LEAGUE"
+    SALE_RANK = "SALE_RANK"
+    WEEKLY_GAME_HIGHLIGHT_1 = "WEEKLY_GAME_HIGHLIGHT_1"
+    WEEKLY_GAME_HIGHLIGHT_2 = "WEEKLY_GAME_HIGHLIGHT_2"
+    WEEKLY_GAME_HIGHLIGHT_3 = "WEEKLY_GAME_HIGHLIGHT_3"
+    WEEKLY_GAME_RANK = "WEEKLY_GAME_RANK"
+
+    def __str__(self) -> str:
+        return str(self.value)

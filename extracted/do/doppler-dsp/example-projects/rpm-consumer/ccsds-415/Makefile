@@ -17,17 +17,26 @@ CMAKE_ARGS       ?=
 ARGS             ?=
 # Where the captures go, and the plots from them.
 OUT              ?= $(BUILD_DIR)/out
-PYTHON           ?= python3
+# plot.py's Python: the one install-deps.sh made, if it did.
+PYTHON           ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
+# Options for install-deps.sh, e.g. DEPS_ARGS=--tui (--help lists them).
+DEPS_ARGS        ?=
 
 CMAKE_FLAGS := -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) $(CMAKE_ARGS)
 ifneq ($(strip $(PREFIX)),)
 CMAKE_FLAGS += -DCMAKE_PREFIX_PATH=$(abspath $(PREFIX))
 endif
 
-.PHONY: all build run tui plot clean help
+# V=1 shows the build and every command, as `make build` does by itself.
+V                ?=
+
+.PHONY: all install-deps build built run tui plot clean help
 .DEFAULT_GOAL := build
 
 all: build
+
+install-deps:
+	@./install-deps.sh $(DEPS_ARGS)
 
 # Configure every time: cheap, and a cached configure would silently ignore
 # a changed PREFIX.
@@ -35,26 +44,46 @@ build:
 	cmake -S . -B $(BUILD_DIR) $(CMAKE_FLAGS)
 	cmake --build $(BUILD_DIR)
 
+# The same, quiet: one line when there is something to build, and all of the
+# output when it fails.
+ifneq ($(strip $(V)),)
+built: build
+else
+LOG = $(BUILD_DIR)/build.log
+built:
+	@mkdir -p $(BUILD_DIR)
+	@[ -x $(BUILD_DIR)/ccsds415 ] && [ -f $(LOG) ] && \
+	    [ -z "$$(find *.cpp *.hpp CMakeLists.txt -newer $(LOG))" ] \
+	    || echo "Building…"
+	@{ cmake -S . -B $(BUILD_DIR) $(CMAKE_FLAGS) \
+	   && cmake --build $(BUILD_DIR); } >$(LOG) 2>&1 \
+	   || { cat $(LOG); rm -f $(LOG); exit 1; }
+endif
+
 # The program checks itself and exits non-zero on any failed check, so
 # `make run` succeeding is the test.
-run: build
+run: built
 	@mkdir -p $(OUT)
-	$(BUILD_DIR)/ccsds415 --out $(OUT) $(ARGS)
+	@$(BUILD_DIR)/ccsds415 --out $(OUT) $(ARGS)
 
 # The same run, drawn live at real time (q quits). Built only where FTXUI
 # is found: see CMakeLists.txt.
-tui: build
+tui: built
 	@mkdir -p $(OUT)
 	@[ -x $(BUILD_DIR)/ccsds415-tui ] || { \
-	    echo "no ccsds415-tui: install ftxui-devel, or" \
-	         "CMAKE_ARGS=-DCCSDS415_FETCH_FTXUI=ON"; exit 1; }
-	$(BUILD_DIR)/ccsds415-tui --out $(OUT) $(ARGS)
+	    echo "make tui needs FTXUI: run ./install-deps.sh --tui"; \
+	    exit 1; }
+	@$(BUILD_DIR)/ccsds415-tui --out $(OUT) $(ARGS)
 
 # Plots what `make run` captured: numpy and matplotlib, no doppler wheel.
 # PLOT_ARGS=--save writes PNGs beside the captures instead of showing them.
 PLOT_ARGS ?=
 plot:
-	$(PYTHON) plot.py $(OUT) $(PLOT_ARGS)
+	@$(PYTHON) plot_needs.py || { \
+	    echo "make plot needs Python 3.9 or newer with numpy and" \
+	         "matplotlib, and '$(PYTHON)' is not: run ./install-deps.sh"; \
+	    exit 1; }
+	@$(PYTHON) plot.py $(OUT) $(PLOT_ARGS)
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -62,16 +91,19 @@ clean:
 help:
 	@echo "rpm-consumer/ccsds-415 — the 415.1-B-1 receiver from C++"
 	@echo
+	@echo "  make install-deps       install what the project needs (dnf)"
 	@echo "  make build              configure and compile"
 	@echo "  make run                build, then run and self-check"
 	@echo "  make tui                the same run drawn live (needs FTXUI)"
 	@echo "  make plot               plot the captures (numpy, matplotlib)"
 	@echo "  make clean              remove $(BUILD_DIR)/"
 	@echo
+	@echo "  DEPS_ARGS='<options>'   install-deps.sh's options (--help lists them)"
 	@echo "  PREFIX=<dir>            where doppler is installed"
 	@echo "  CMAKE_ARGS='<flags>'    more CMake options"
 	@echo "  ARGS='<options>'        the program's options (--help lists them)"
 	@echo "  OUT=<dir>               captures and plots (default $(BUILD_DIR)/out)"
 	@echo "  PLOT_ARGS=--save        write PNGs rather than showing them"
+	@echo "  V=1                     show the build"
 	@echo "  CMAKE_BUILD_TYPE=<t>    default Release"
 	@echo "  BUILD_DIR=<dir>         default build"

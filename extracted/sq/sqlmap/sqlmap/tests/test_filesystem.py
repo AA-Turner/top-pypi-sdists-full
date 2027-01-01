@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit coverage for the file-read/file-write/UDF-injection SQL & command builders:
@@ -24,6 +24,8 @@ logic fails the test. No live target / network / DBMS involved.
 """
 
 import os
+import shutil
+import re
 import sys
 import tempfile
 import unittest
@@ -172,8 +174,9 @@ class TestGenericFilesystem(_FsBase):
         self.assertIs(same, False)
 
     def test_checkFileLength_mssql_openrowset_stacked(self):
-        # MSSQL path issues an OPENROWSET BULK INSERT then DATALENGTH probe.
-        # createSupportTbl lives in the misc mixin; stub it on a subclass so the
+        # MSSQL path issues an OPENROWSET SINGLE_BLOB insert then DATALENGTH probe.
+        # createSupportTbl lives in the misc mixin; stub it (and getFullTblName,
+        # which is normally provided by the same mixin) on a subclass so the
         # OPENROWSET-building branch runs in isolation.
         set_dbms("Microsoft SQL Server")
         path = os.path.join(
@@ -186,6 +189,9 @@ class TestGenericFilesystem(_FsBase):
             def createSupportTbl(self, *a, **k):
                 pass
 
+            def getFullTblName(self, tblName):
+                return tblName
+
         self.patch(self.module.inject, "goStacked",
                    lambda q, *a, **k: stacked.append(q))
         self.patch(self.module.inject, "getValue", lambda q, *a, **k: "4")
@@ -195,9 +201,10 @@ class TestGenericFilesystem(_FsBase):
         finally:
             os.remove(path)
         tbl, fld = fs.fileTblName, fs.tblField
-        # createSupportTbl DROP+CREATE, then the OPENROWSET insert
-        insert = ("INSERT INTO %s(%s) SELECT %s FROM OPENROWSET(BULK "
-                  "'C:\\boot.ini', SINGLE_BLOB) AS %s(%s)"
+        # createSupportTbl DROP+CREATE, then the OPENROWSET insert (a nested
+        # SELECT so a missing file yields no row rather than a NULL)
+        insert = ("INSERT INTO %s(%s) SELECT (SELECT %s FROM OPENROWSET(BULK "
+                  "'C:\\boot.ini', SINGLE_BLOB) AS %s(%s))"
                   % (tbl, fld, fld, tbl, fld))
         self.assertIn(insert, stacked)
         self.assertIs(same, True)
@@ -215,6 +222,26 @@ class TestGenericFilesystem(_FsBase):
         finally:
             os.remove(path)
         self.assertIs(same, False)
+
+    def test_checkFileLength_pgsql_written_file(self):
+        # Note: written file has to be checked, not the large object it was exported from
+        set_dbms("PostgreSQL")
+        handle, path = tempfile.mkstemp()
+        os.close(handle)
+        stacked, queries = [], []
+        self.patch(self.module.inject, "goStacked", lambda q, *a, **k: stacked.append(q))
+        self.patch(self.module.inject, "getValue", lambda q, *a, **k: queries.append(q) or "0")
+        fs = self._fs()
+        fs.oid = 1234
+        try:
+            self.assertIs(fs._checkFileLength(path, "/tmp/foo"), True)      # Note: empty file
+            self.patch(self.module.inject, "getValue", lambda q, *a, **k: None)
+            self.assertIs(fs._checkFileLength(path, "/tmp/foo"), False)
+        finally:
+            os.remove(path)
+        self.assertIn("lo_import('/tmp/foo')", stacked[0])
+        self.assertIn("COALESCE(SUM(LENGTH(data)),0)", queries[0])
+        self.assertNotIn("1234", queries[0])
 
     # -- readFile ---------------------------------------------------------- #
     def test_readFile_decodes_hex_and_writes(self):
@@ -247,6 +274,22 @@ class TestGenericFilesystem(_FsBase):
         self.assertEqual(written["d"][1], b"secret-data")
         self.assertEqual(out, ["/out/path"])
 
+    def test_readFile_null(self):
+        # NULL is not a content (e.g. missing privileges)
+        class FS(self.module.Filesystem):
+            def checkDbmsOs(self):
+                pass
+
+            def cleanup(self, *a, **k):
+                pass
+
+            def stackedReadFile(self, remoteFile):
+                return ["NULL"]
+
+        set_dbms("MySQL")
+        self.patch(self.module, "dataToOutFile", lambda *args: self.fail("file stored"))
+        self.assertFalse(FS().readFile("/etc/shadow"))
+
     def test_readFile_listlike_chunks_joined(self):
         # list-of-chunks return value gets flattened before hex-decoding
         set_dbms("MySQL")
@@ -277,6 +320,34 @@ class TestGenericFilesystem(_FsBase):
         # askCheckReadFile True -> suffix annotation
         self.assertEqual(out, ["/out (same file)"])
 
+    def test_readFile_missing_and_whitespace_files(self):
+        from lib.core.exception import SqlmapNoneDataException
+        set_dbms("MySQL")
+        cleanups = []
+
+        class FS(self.module.Filesystem):
+            def checkDbmsOs(self):
+                pass
+
+            def cleanup(self, *a, **k):
+                cleanups.append(True)
+
+            def stackedReadFile(self, remoteFile):
+                if remoteFile == "/missing":
+                    raise SqlmapNoneDataException("unable to retrieve the content")
+                return "0A"
+
+            def askCheckReadFile(self, localFile, remoteFile):
+                return None
+
+        errors = []
+        self.patch(self.module.logger, "error", errors.append)
+        self.patch(self.module, "dataToOutFile", lambda name, data: (name, data))
+        self.assertEqual(FS().readFile("/missing,/newline"), [("/newline", b"\n")])
+        self.assertEqual(errors, ["no data retrieved"])
+        self.assertEqual(len(cleanups), 2)
+        self.assertFalse(kb.fileReadMode)
+
     # -- writeFile dispatch ------------------------------------------------ #
     def test_writeFile_dispatches_to_stacked(self):
         # With stacking available (conf.direct True), writeFile must route to
@@ -306,6 +377,15 @@ class TestGenericFilesystem(_FsBase):
         self.assertIs(res, True)
         self.assertEqual(calls["args"], (path, "/var/www/x", "text", True))
         self.assertTrue(calls["cleanup"])
+
+    def test_checkFileLength_read_not_checkable(self):
+        # must not be reported as "(same file)"
+        for dbms in ("PostgreSQL", "H2"):
+            set_dbms(dbms)
+            self.assertIsNone(self._fs()._checkFileLength(__file__, "/etc/passwd", fileRead=True))
+
+        set_dbms("H2")
+        self.assertIs(self._fs()._checkFileLength(__file__, "/tmp/foo"), True)
 
 
 # --------------------------------------------------------------------------- #
@@ -360,17 +440,37 @@ class TestMSSQLFilesystem(_FsBase):
 
         result = fs.stackedReadFile("C:\\secret.txt")
 
-        # the BULK INSERT statement loading the file into the support table
-        bulk = [q for q in stacked if q.startswith("BULK INSERT ")]
+        # the OPENROWSET SINGLE_BLOB statement loading the file into the support
+        # table (BULK INSERT is only used on versions without OPENROWSET(BULK ...),
+        # as it converts UTF-16 files and drops trailing NUL byte(s))
+        bulk = [q for q in stacked if "OPENROWSET(BULK " in q]
         self.assertEqual(len(bulk), 1)
-        self.assertIn("FROM 'C:\\secret.txt'", bulk[0])
-        self.assertIn("CODEPAGE='RAW'", bulk[0])
+        self.assertIn("'C:\\secret.txt', SINGLE_BLOB", bulk[0])
+        self.assertNotIn("BULK INSERT ", "".join(stacked))
         # the bin->hex conversion routine must reference the 0..F charset
         binhex = [q for q in stacked if "0123456789ABCDEF" in q]
         self.assertEqual(len(binhex), 1)
         self.assertIn("DATALENGTH", binhex[0])
         # result is the raw hex string returned by getValue
         self.assertEqual(result, encodeHex(b"file-bytes", binary=False))
+
+    def test_readFile_leaves_no_tables(self):
+        import plugins.generic.filesystem as gmod
+        h = self._handler()
+        tables = set()
+
+        def goStacked(query, *a, **k):
+            match = re.search(r"\A(CREATE|DROP) TABLE (\w+)", query)
+            if match:
+                (tables.add if match.group(1) == "CREATE" else tables.discard)(match.group(2))
+
+        self.patch(self.module.inject, "goStacked", goStacked)
+        self.patch(self.module.inject, "getValue", lambda q, *a, **k: "2" if "DATALENGTH" in q else ("1" if "COUNT" in q else "4142"))
+        self.patch(gmod, "dataToOutFile", lambda name, data: "/out")
+        conf.batch = True
+        h.checkDbmsOs = lambda *a, **k: None
+        h.readFile("C:/boot.ini")
+        self.assertEqual(tables, set())
 
     def test_stackedReadFile_chunked_when_no_union(self):
         # No UNION technique -> COUNT(*) then per-row TOP-1 retrieval into a list
@@ -420,20 +520,24 @@ class TestMSSQLFilesystem(_FsBase):
         self.assertIn("powershell -ExecutionPolicy ByPass -File", cmds[0])
 
     def test_stackedWriteFilePS_script_decodes_to_remote(self):
-        # Assert the PS script body contains the FromBase64String + Set-Content
-        # targeting the exact remote file path.
+        # Assert the PS script body decodes base64 and writes the bytes with
+        # WriteAllBytes (Set-Content does not create an empty file, and the
+        # remote path is now passed as $args[0] so it also handles odd names).
         fs = self._handler()
         script = {}
+        cmds = []
 
         def grab(content, path, name):
             if name.endswith(".ps1"):
                 script["body"] = content
 
         self.patch(fs, "xpCmdshellWriteFile", grab)
-        self.patch(fs, "execCmd", lambda cmd: None)
+        self.patch(fs, "execCmd", lambda cmd: cmds.append(cmd))
         fs._stackedWriteFilePS("C:\\T", b"abc", "C:\\target.dll", "binary")
         self.assertIn("[System.Convert]::FromBase64String($Base64)", script["body"])
-        self.assertIn('Set-Content -Path "C:\\target.dll"', script["body"])
+        self.assertIn("[System.IO.File]::WriteAllBytes($args[0], $Content)", script["body"])
+        # the remote path is handed to the script as an argument, not embedded
+        self.assertIn('"C:\\target.dll"', cmds[0])
 
     # -- _stackedWriteFileCertutilExe (certutil base64) -------------------- #
     def test_stackedWriteFileCertutil_splits_b64_and_decodes(self):
@@ -447,7 +551,7 @@ class TestMSSQLFilesystem(_FsBase):
         # >500 chars of base64 so the splitter actually wraps lines
         content = b"Z" * 600
         fs._stackedWriteFileCertutilExe("C:\\T", "local", content,
-                                        "C:\\out.bin", "binary")
+                                        "C:\\my out.bin", "binary")
 
         b64 = encodeBase64(content, binary=False)
         # uploaded text == base64 rejoined on newline at 500-char boundaries
@@ -457,7 +561,7 @@ class TestMSSQLFilesystem(_FsBase):
         # certutil -decode command targeting the remote file
         self.assertEqual(len(cmds), 1)
         self.assertIn("certutil -f -decode", cmds[0])
-        self.assertIn("C:\\out.bin", cmds[0])
+        self.assertIn("\"C:\\my out.bin\"", cmds[0])
 
 
 # --------------------------------------------------------------------------- #
@@ -476,9 +580,11 @@ class TestUDF(_FsBase):
     def test_udfForgeCmd_wraps_quotes(self):
         u = self._udf()
         self.assertEqual(u.udfForgeCmd("whoami"), "'whoami'")
-        # already partially quoted -> not doubled
-        self.assertEqual(u.udfForgeCmd("'whoami"), "'whoami'")
-        self.assertEqual(u.udfForgeCmd("whoami'"), "'whoami'")
+        # already quoted -> not doubled
+        self.assertEqual(u.udfForgeCmd("'whoami'"), "'whoami'")
+        # quotes being part of the command itself
+        self.assertEqual(u.udfForgeCmd("ls '/tmp'"), "'ls ''/tmp'''")
+        self.assertEqual(u.udfForgeCmd("'/bin/ls' '/tmp'"), "'''/bin/ls'' ''/tmp'''")
 
     def _escaped(self, u, cmd):
         # mirror udfExecCmd's argument preparation: forge then escape via the
@@ -509,31 +615,57 @@ class TestUDF(_FsBase):
                          "SELECT my_fn(%s)" % self._escaped(u, "id"))
 
     # -- udfEvalCmd -------------------------------------------------------- #
-    def test_udfEvalCmd_direct_joins_lines(self):
-        # conf.direct -> uses udfExecCmd output, converting \r to \n
-        set_dbms("MySQL")
-        conf.direct = True
-        u = self._udf()
-        self.patch(self.module.inject, "goStacked",
-                   lambda q, silent=False: ["foo\rbar", "baz"])
-        out = u.udfEvalCmd("id")
-        self.assertEqual(out, "foo\nbarbaz")
-
-    def test_udfEvalCmd_stacked_insert_select_delete(self):
-        # non-direct -> INSERT via UDF, SELECT back, then DELETE
+    def test_udfEvalCmd_mysql_insert_hexselect_delete(self):
+        # MySQL (any mode) -> INSERT via UDF, then SELECT HEX() back (so binary
+        # command output survives the character set), decode, then DELETE
         set_dbms("MySQL")
         conf.direct = False
         u = self._udf()
         stacked = []
+        selects = []
         self.patch(self.module.inject, "goStacked",
                    lambda q, *a, **k: stacked.append(q))
-        self.patch(self.module.inject, "getValue",
-                   lambda q, *a, **k: "RESULT")
+
+        def getValue(q, *a, **k):
+            selects.append(q)
+            return "68656C6C6F"  # HEX of 'hello'
+        self.patch(self.module.inject, "getValue", getValue)
         out = u.udfEvalCmd("id", udfName="sys_eval")
         self.assertEqual(
             stacked[0],
             "INSERT INTO cmdtbl(data) VALUES (sys_eval(%s))"
             % self._escaped(u, "id"))
+        # the SELECT must hex-encode the column (regression: raw SELECT lost bytes)
+        self.assertEqual(selects[0], "SELECT HEX(data) FROM cmdtbl")
+        self.assertEqual(stacked[1], "DELETE FROM cmdtbl")
+        self.assertEqual(out, "hello")
+
+    def test_udfEvalCmd_mysql_empty_output_is_none(self):
+        # empty/blank HEX output must not become a bogus "" (so dumper prints "No output")
+        set_dbms("MySQL")
+        conf.direct = False
+        u = self._udf()
+        self.patch(self.module.inject, "goStacked", lambda q, *a, **k: None)
+        for value in ("", " ", "NULL", None):
+            self.patch(self.module.inject, "getValue", lambda q, *a, **k: value)
+            self.assertIsNone(u.udfEvalCmd("id", udfName="sys_eval"))
+
+    def test_udfEvalCmd_pgsql_plain_select(self):
+        # non-MySQL (e.g. PostgreSQL) keeps the plain text SELECT path
+        set_dbms("PostgreSQL")
+        conf.direct = False
+        u = self._udf()
+        stacked = []
+        selects = []
+        self.patch(self.module.inject, "goStacked",
+                   lambda q, *a, **k: stacked.append(q))
+
+        def getValue(q, *a, **k):
+            selects.append(q)
+            return "RESULT"
+        self.patch(self.module.inject, "getValue", getValue)
+        out = u.udfEvalCmd("id", udfName="sys_eval")
+        self.assertEqual(selects[0], "SELECT data FROM cmdtbl")
         self.assertEqual(stacked[1], "DELETE FROM cmdtbl")
         self.assertEqual(out, "RESULT")
 
@@ -652,8 +784,8 @@ class TestUDF(_FsBase):
         # binary upload forced; remote path threaded through
         self.assertEqual(calls["write"], ("/tmp/lib.so", "binary", True))
         self.assertEqual(calls["created"], ["sys_eval"])
-        # MySQL support table uses longtext
-        self.assertEqual(calls["supportType"], "longtext")
+        # MySQL support table uses longblob (binary-safe command output)
+        self.assertEqual(calls["supportType"], "longblob")
 
     def test_udfInjectCore_noop_when_all_already_created(self):
         # If every UDF is already created, nothing is uploaded and it returns True
@@ -663,11 +795,16 @@ class TestUDF(_FsBase):
             def writeFile(self, *a, **k):
                 raise AssertionError("writeFile must not be called")
 
+            def udfCreateSupportTbl(self, dataType):
+                tables.append(dataType)
+
+        tables = []
         u = U()
         u.createdUdf = {"sys_eval"}
         result = u.udfInjectCore({"sys_eval": {"return": "string"}})
         self.assertIs(result, True)
         self.assertEqual(u.udfToCreate, set())
+        self.assertEqual(tables, ["longblob"])      # Note: table could be missing (e.g. deleted at the end of a previous run)
 
     # -- MySQL udfCreateFromSharedLib (CREATE FUNCTION ... SONAME) --------- #
     def test_mysql_udfCreateFromSharedLib_sql(self):
@@ -730,6 +867,280 @@ class TestUDF(_FsBase):
             self.assertEqual(t.udfRemoteFile, "libsxyz.dll")
         finally:
             kb.os = _os
+
+    def test_quotes_and_custom_arguments(self):
+        set_dbms("MySQL")
+        u = self._udf()
+        captured = []
+        self.patch(self.module.inject, "goStacked", lambda q, silent=False: captured.append(q))
+        u.udfExecCmd("ls '/tmp'")
+        self.assertEqual(captured.pop(), "SELECT sys_exec(0x%s)" % encodeHex("ls '/tmp'", binary=False))
+
+        # arguments of a custom (user provided) UDF
+        u.udfs = {"my_fn": {"input": ["string", "int"]}}
+        u.udfExecCmd("'foo',1", udfName="my_fn")
+        self.assertEqual(captured.pop(), "SELECT my_fn(0x666f6f,1)")
+
+
+class TestSpecialFiles(_FsBase):
+    import plugins.generic.filesystem as module
+
+    def _path(self, name, content):
+        path = os.path.join(tempfile.mkdtemp(), name)
+        with open(path, "wb") as f:
+            f.write(content)
+        self.addCleanup(shutil.rmtree, os.path.dirname(path))
+        return path
+
+    def test_trailing_underscore_is_not_decloaked(self):
+        set_dbms("MySQL")
+        path = self._path("notes_", b"data")
+        calls = []
+
+        class FS(self.module.Filesystem):
+            def checkDbmsOs(self):
+                pass
+
+            def cleanup(self, *a, **k):
+                pass
+
+            def stackedWriteFile(self, localFile, *a, **k):
+                calls.append(localFile)
+
+        conf.fileWrite = path
+        FS().writeFile(path, "/tmp/notes")
+        self.assertEqual(calls, [path])
+
+    def test_empty_file(self):
+        set_dbms("MySQL")
+        path = self._path("empty", b"")
+        fs = self.module.Filesystem()
+        self.assertEqual(fs.fileEncode(path, "hex", True), ["''"])
+        self.assertEqual(fs.fileEncode(path, "hex", False), ["''"])
+        self.patch(self.module.inject, "getValue", lambda q, *a, **k: "0")
+        self.assertIs(fs._checkFileLength(path, "/tmp/empty"), True)
+        self.patch(self.module.inject, "getValue", lambda q, *a, **k: None)
+        self.assertIs(fs._checkFileLength(path, "/tmp/empty"), False)
+
+    def test_sqlite_textual_quotes(self):
+        from plugins.dbms.sqlite import SQLiteMap
+        import plugins.dbms.sqlite.filesystem as smod
+        set_dbms("SQLite")
+        path = self._path("quotes", b"it's 'quoted'")
+        queries = []
+        handler = SQLiteMap()
+        handler._checkFunction = lambda name: name != "unhex"
+        handler.askCheckWrittenFile = lambda *a, **k: True
+        self.patch(smod.inject, "getValue", lambda q, *a, **k: queries.append(q))
+        handler.nonStackedWriteFile(path, "/tmp/quotes", "text")
+        self.assertEqual(queries, ["writefile('/tmp/quotes','it''s ''quoted''')"])
+
+
+    def test_sqlite_attach(self):
+        import sqlite3
+        import plugins.dbms.sqlite.filesystem as smod
+        set_dbms("SQLite")
+        content = b"<?php /*" + b"\x00'x" * 2000 + b"*/ ?>"
+        path = self._path("foo.php", content)
+        remote = path + ".remote"
+        handler = smod.Filesystem()
+        handler._checkFunction = lambda name: False
+        connection = sqlite3.connect(":memory:")
+        self.patch(smod.inject, "goStacked", lambda q, *a, **k: connection.executescript(q))
+        self.assertTrue(handler.stackedWriteFile(path, remote, "text"))
+        connection.close()
+
+        with open(remote, "rb") as f:
+            self.assertIn(content, f.read())        # Note: in one piece
+
+        with open(path, "wb") as f:
+            f.write(b"x" * 65536)
+        self.assertRaises(smod.SqlmapUnsupportedFeatureException, handler.stackedWriteFile, path, remote, "text")
+
+    def test_postgresql_large_object(self):
+        import base64
+        import re
+        import plugins.dbms.postgresql.filesystem as pmod
+        set_dbms("PostgreSQL")
+        content = b"\x00\xff'foo" * 100
+        path = self._path("foo.bin", content)
+        queries = []
+        handler = pmod.Filesystem()
+        handler.askCheckWrittenFile = lambda *a, **k: True
+        self.patch(pmod.inject, "getValue", lambda q, *a, **k: queries.append(q))
+        self.assertTrue(handler.nonStackedWriteFile(path, "/tmp/foo", "binary"))
+
+        written = b""
+        for offset, chunk in re.findall(r"LO_PUT\(\d+,(\d+),DECODE\('([^']+)'", " ".join(queries)):
+            self.assertEqual(int(offset), len(written))
+            written += base64.b64decode(chunk)
+
+        self.assertEqual(written, content)
+        self.assertIn("LO_EXPORT(", queries[-2])
+        self.assertIn("LO_UNLINK(", queries[-1])
+
+
+class TestMySQLLoadDataInfile(_FsBase):
+    # name of the file has to be a string literal (i.e. 0x... is a syntax error)
+    def test_file_name_not_escaped(self):
+        from lib.core.unescaper import unescaper
+        from plugins.dbms.mysql.syntax import Syntax
+
+        set_dbms("MySQL")
+        saved = dict(unescaper)
+        unescaper["MySQL"] = Syntax.escape
+
+        try:
+            query = "LOAD DATA INFILE '/tmp/tmpfoobar' INTO TABLE sqlmapfile"
+            self.assertEqual(unescaper.escape(query), query)
+            self.assertEqual(unescaper.escape("SELECT 'a'"), "SELECT 0x61")
+        finally:
+            unescaper.clear()
+            unescaper.update(saved)
+
+
+class TestMySQLStackedReadMissing(_FsBase):
+    def test_null_not_written_as_content(self):
+        import plugins.dbms.mysql.filesystem as mod
+
+        set_dbms("MySQL")
+        stacked = []
+
+        class FS(mod.Filesystem):
+            def createSupportTbl(self, *a, **k):
+                pass
+
+            def getRemoteTempPath(self):
+                conf.tmpPath = "/tmp"
+
+        self.patch(mod.inject, "goStacked", lambda q, *a, **k: stacked.append(q))
+        self.patch(mod.inject, "getValue", lambda q, *a, **k: None)
+        self.assertIsNone(FS().stackedReadFile("/missing"))
+        self.assertTrue(stacked[0].startswith("SELECT IFNULL(HEX(LOAD_FILE('/missing')),'') INTO DUMPFILE '/tmp/"))
+
+
+class TestPostgreSQLStackedRead(_FsBase):
+    def test_udf_used_only_as_a_fallback(self):
+        import plugins.dbms.postgresql.filesystem as mod
+        from lib.core.exception import SqlmapUnsupportedFeatureException
+
+        def _unsupported():
+            raise SqlmapUnsupportedFeatureException("unsupported feature on PostgreSQL 16 (64-bit)")
+
+        fs = mod.Filesystem()
+        fs.initEnv = _unsupported
+        fs.udfEvalCmd = lambda cmd, udfName: "udf"
+
+        self.patch(mod.inject, "getValue", lambda *args, **kwargs: "666f6f")
+        self.assertEqual(fs.stackedReadFile("/etc/hostname"), "666f6f")
+
+        self.patch(mod.inject, "getValue", lambda *args, **kwargs: None)
+        self.assertEqual(fs.stackedReadFile("/etc/missing"), None)
+
+        fs.initEnv = lambda: None
+        self.assertEqual(fs.stackedReadFile("/etc/hostname"), "udf")
+
+
+class TestMySQLUnionWriteFile(_FsBase):
+    # Regression: the hex payload fed to 'INTO DUMPFILE' must be wrapped in
+    # CAST(... AS BINARY). Without it MariaDB converts it to the (character)
+    # type of the UNION column, corrupting binary bytes and truncating files
+    # larger than ~64 KB.
+    def test_dumpfile_payload_cast_as_binary(self):
+        import plugins.dbms.mysql.filesystem as mod
+
+        set_dbms("MySQL")
+        _origInjection = kb.get("injection")
+        self.addCleanup(lambda: kb.__setitem__("injection", _origInjection))
+        kb.injection = type("I", (), {"place": "GET"})()
+
+        fs = mod.Filesystem()
+        self.patch(fs, "fileEncode", lambda localFile, enc, single: ["0x4142"])
+        seen = {}
+        self.patch(mod, "unionUse", lambda sql, **k: seen.setdefault("sql", sql))
+        self.patch(fs, "askCheckWrittenFile", lambda l, r, forceCheck=False: True)
+
+        fs.unionWriteFile("local", "/tmp/out.bin", "binary")
+
+        self.assertIn("CAST(0x4142 AS BINARY) INTO DUMPFILE '/tmp/out.bin'", seen["sql"])
+
+    # Regression (#6223): technique of the last query (e.g. boolean-based blind) was being used
+    def test_union_technique_used(self):
+        import plugins.dbms.mysql.filesystem as mod
+        from lib.core.common import getTechnique, setTechnique
+        from lib.core.enums import PAYLOAD
+
+        set_dbms("MySQL")
+        _origInjection = kb.get("injection")
+        self.addCleanup(lambda: kb.__setitem__("injection", _origInjection))
+        self.addCleanup(setTechnique, getTechnique())
+        kb.injection = type("I", (), {"place": "GET"})()
+
+        fs = mod.Filesystem()
+        self.patch(fs, "fileEncode", lambda localFile, enc, single: ["0x4142"])
+        seen = {}
+        self.patch(mod, "unionUse", lambda sql, **k: seen.setdefault("technique", getTechnique()))
+        self.patch(fs, "askCheckWrittenFile", lambda l, r, forceCheck=False: True)
+
+        setTechnique(PAYLOAD.TECHNIQUE.BOOLEAN)
+        fs.unionWriteFile("local", "/tmp/out.bin", "binary")
+
+        self.assertEqual(seen["technique"], PAYLOAD.TECHNIQUE.UNION)
+
+
+class TestMySQLStackedWrite(_FsBase):
+    def test_packet_size_never_decreased(self):
+        import plugins.dbms.mysql.filesystem as mod
+
+        set_dbms("MySQL")
+        handle, path = tempfile.mkstemp()
+        os.write(handle, b"\0" * (2 * 1024 * 1024))
+        os.close(handle)
+        stacked = []
+
+        class FS(mod.Filesystem):
+            def createSupportTbl(self, *a, **k):
+                pass
+
+        self.patch(mod.inject, "goStacked", lambda q, *a, **k: stacked.append(q))
+        try:
+            fs = FS()
+            fs.fileEncode = lambda *a, **k: ["0x00"]
+            fs.askCheckWrittenFile = lambda *a, **k: True
+            fs.stackedWriteFile(path, "/tmp/foo", "binary")
+        finally:
+            os.remove(path)
+
+        self.assertIn("SET GLOBAL max_allowed_packet = CAST(GREATEST(@@global.max_allowed_packet,%d) AS UNSIGNED)" % (2 * 1024 * 1024 + 2048), stacked)
+
+
+class TestPostgreSQLCopyExec(_FsBase):
+    # Regression: COPY ... FROM PROGRAM output is read back with an aggregate so
+    # it works through blind techniques too (a plain multi-row SELECT raised a
+    # cardinality-violation subquery error and returned nothing).
+    def test_output_read_with_string_agg(self):
+        import plugins.dbms.postgresql.takeover as mod
+
+        set_dbms("PostgreSQL")
+        conf.direct = True
+        tk = mod.Takeover()
+        tk.cmdTblName = "sqlmapoutput"
+        tk.tblField = "data"
+
+        seen = {}
+        self.patch(mod.inject, "goStacked", lambda q, *a, **k: None)
+
+        def getValue(q, *a, **k):
+            seen["q"] = q
+            return "a\nb"
+        self.patch(mod.inject, "getValue", getValue)
+        out = tk.copyExecCmd("echo x")
+
+        self.assertIn("STRING_AGG(data,CHR(10))", seen["q"])
+        self.assertEqual(out, "a\nb")
+
+        self.patch(mod.inject, "getValue", lambda q, *a, **k: " ")  # Note: command without an output
+        self.assertIsNone(tk.copyExecCmd("true"))
 
 
 if __name__ == "__main__":

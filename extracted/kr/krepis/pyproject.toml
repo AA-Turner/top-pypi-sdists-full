@@ -1,0 +1,243 @@
+[build-system]
+requires = ["setuptools>=80", "setuptools-scm==10.3.4"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "krepis"
+dynamic = ["version"]  # from the Git tag, see .github/workflows/publish.yml
+description = "krepis (Greek κρηπίς — the foundation a structure stands on): general-purpose Python primitives for production data and LLM pipelines on AWS — logging, SSM secrets, Telegram/SNS/Web Push alerts, bounded-backoff HTTP retry, S3 writer locks, the Anthropic payload chokepoint, LLM cost telemetry, trading-calendar/date helpers, and EC2-spot/SSM resilience."
+readme = "README.md"
+# The fleet runs 3.12. The trading host is the one that still runs 3.11; when it moves, this becomes >=3.12.
+requires-python = ">=3.11"
+authors = [{ name = "Brian McMahon" }]
+license = { text = "MIT" }
+keywords = ["aws", "ssm", "telemetry", "pipeline", "alerts", "trading-calendar"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+dependencies = [
+    "boto3>=1.35.70",
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+    "requests>=2.31",
+]
+
+[project.urls]
+Homepage = "https://github.com/nousergon/krepis"
+Repository = "https://github.com/nousergon/krepis"
+Issues = "https://github.com/nousergon/krepis/issues"
+
+[project.optional-dependencies]
+# flow-doctor pipeline error-handler. krepis.logging owns the integration glue
+# (setup_logging attaches a FlowDoctorHandler; flow_doctor is imported lazily),
+# so the dependency is declared here — a consumer wires flow-doctor with
+# `krepis[flow_doctor]` + `from krepis.logging import setup_logging`, no AGPL
+# nousergon-lib required.
+#
+# krepis.logging touches exactly two names off the bare `flow_doctor` package
+# root — `flow_doctor.FlowDoctor.from_config()` and
+# `flow_doctor.FlowDoctorHandler(...)` (src/krepis/logging.py) — both are
+# base-package exports needing no extra. The old `[diagnosis,s3]` extras pulled
+# the `anthropic` SDK (diagnosis) and `boto3` (s3 storage backend) onto every
+# `krepis[flow_doctor]` consumer regardless of whether it uses LLM diagnosis or
+# an S3 dedup store — neither is krepis's own glue, both are a consumer's own
+# flow-doctor.yaml choice. flow-doctor 0.15.0 removed the `anthropic`
+# distribution outright and the `diagnosis` extra with it; a consumer that
+# wants LLM diagnosis or S3 storage now names `flow-doctor[diagnosis-openai]`,
+# `flow-doctor[router]`, or `flow-doctor[s3]` itself. No upper bound: 0.8.1
+# through 0.15.0's CHANGELOG carries no change to `FlowDoctor.from_config()` or
+# `FlowDoctorHandler`'s constructor signature, the only surface krepis touches
+# (0.15.0 breaks `diagnosis.provider` defaults and the `anthropic` transport,
+# neither reachable from krepis's own glue).
+#
+# FLOOR RAISED TO 0.16.0 AND LOAD-BEARING. Below it,
+# `TelegramNotifier.validate()` raises a transport failure as a config error,
+# and `TimeoutError` is not a `URLError` subclass so a read timeout escaped its
+# handler entirely and propagated out of `FlowDoctor.__init__` under `strict`.
+# Lambda handlers call `setup_logging` at MODULE level and `_is_deployed()`
+# makes `strict` True in every deployed runtime, so an unresponsive
+# api.telegram.org would fail the IMPORT of the handler. 0.16.0 splits verdict
+# from transport and bounds the preflight. Do not lower this floor: krepis is
+# the layer that puts flow-doctor on the import path, so krepis is the layer
+# that owes consumers a version where being on that path is safe.
+flow_doctor = ["flow-doctor>=0.16.0"]
+# krepis.llm transports. Both SDKs are lazy-imported at call time, so a
+# consumer installs only the transport(s) its ModelSpec can resolve to:
+# `krepis[anthropic]` for the native Anthropic transport, `krepis[openai]`
+# for OpenAI / OpenRouter / any OpenAI-compatible endpoint. (These were
+# intended to ship in 0.9.0 with krepis.llm; a silently-no-op'd edit
+# dropped them from the merged pyproject — restored in 0.9.1.)
+#
+# The `anthropic` extra pins the SDK EXACTLY, not with a floor. A shared krepis
+# venv must keep an exact SDK version without naming the provider distribution
+# itself, so the venv names only `krepis[anthropic]` and this line is the one
+# place the SDK version is declared. Raising it is a krepis release, which is
+# the point: the SDK version moves only through this file's review and CI.
+#
+# The `openai` extra is pinned exactly for the same reason. The router edge and
+# every OpenAI-wire row of the registry are called on the openai transport,
+# so a venv that can only name `krepis[...]` needs this extra to carry the SDK.
+# Without it every such call raises ModuleNotFoundError at call time. 3.51.0 is
+# the version uv.lock already resolves, so krepis's own CI has run on it.
+anthropic = ["anthropic==0.112.0"]
+openai = ["openai==3.51.0"]
+# krepis.webpush's send_push() transport. Lazy-imported at call time (same
+# shape as anthropic/openai above) - a consumer installs krepis[webpush]
+# only if it actually sends Web Push notifications.
+webpush = ["pywebpush>=1.14"]
+# boto3 1.41 is the first with STS GetWebIdentityToken, with which the router proves its host's role.
+router-tools = ["boto3>=1.41", "psutil>=6", "nousergon-lib>=0.124.150"]
+# Runtime dependencies for the systemd agent-slot host, `krepis.llm_usage` and `krepis.router_calls`. The deployment
+# file's `deploy` section is nousergon_lib.host_deploy's, and [github_app] provides the deploy's
+# git credential helper.
+agent-slot-host = ["nousergon-lib[github_app]>=0.124.566", "psycopg2-binary>=2.9.10"]
+dev = [
+    # The router probes' tests call a local server through the real Messages client.
+    "krepis[anthropic]",
+    "pytest>=7.0",
+    # krepis.agent_slot.deployment types its deploy section with nousergon_lib.host_deploy, so
+    # typing and the agent-slot render tests need it.
+    "nousergon-lib[github_app]>=0.124.566",
+    "pytest-cov>=4.0",
+    "pytest-xdist>=3.6",
+    "pytest-impacted>=0.47.3",
+    "moto>=5.0",
+    "psutil>=6",
+    # tests/test_llm_usage.py runs the packaged SQL on a real PostgreSQL server.
+    "psycopg2-binary>=2.9.10",
+    # litellm 1.109.0 and later are excluded: the router moved its fallback
+    # walk into `router_python_core`, so the
+    # `litellm.router.run_async_fallback` seam
+    # tests/test_router_contract_errors.py patches is no longer the one that
+    # runs, and the real walk raises `KeyError: 'metadata'` from
+    # `_core_log_retry` (logged as "Error occurred while trying to do fallbacks -
+    # 'metadata'"), failing the 503/429 positive controls. Measured
+    # 2026-11-12 on 3.12: 1.108.4 and 1.108.6 pass (25/25); 1.109.0 and 1.109.1
+    # fail 2; 1.110.0rc2 fails 4 (the 400 fail-fast control as well). The
+    # request path through `acompletion` still falls back correctly on 1.109.1,
+    # so this guards the contract seam, not a production outage. Remove when
+    # the seam is re-pointed at the new module and the suite passes on the
+    # newest release.
+    "litellm>=1.0,<1.109",
+    # Validates the router resolve contract against resolve_schema.json.
+    # Declared (not merely assumed present) so the contract test RUNS in CI
+    # instead of importorskip'ing itself into silence -- an unrun guard is
+    # how a field rename reaches consumers unnoticed.
+    "jsonschema>=4.0",
+    # tests/test_trading_calendar_reconciliation.py reconciles NYSE_HOLIDAYS +
+    # NYSE_EARLY_CLOSES against the reference calendar for the whole declared
+    # range and fails CI on divergence. Dev-only -- never a runtime dependency
+    # of krepis itself; see trading_calendar.py's module docstring for why the
+    # full runtime swap was rejected (pulls numpy/pandas onto every consumer,
+    # including Lambdas that install krepis for unrelated primitives).
+    "exchange_calendars>=4.0",
+    # Types of the boto3 EC2 client, read by the type checker only. Not
+    # `boto3-stubs`, which would type every other boto3 client in the package.
+    "mypy-boto3-ec2>=1.43",
+]
+
+[tool.setuptools_scm]
+# An archive from GitHub carries its version in .git_archival.txt. Any other copy without Git history has none.
+fallback_version = "0.0.0"
+
+[tool.setuptools]
+include-package-data = false  # setuptools-scm would ship every tracked file; package-data below is the list
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# `dlp_config/*.toml` is the in-process DLP ruleset. It is package DATA, not a
+# sample: `krepis.session_dlp` resolves it as the last-resort config so no
+# execution context can be missing the control (see that module's docstring).
+# Dropping it from this list restores the outage it exists to close, silently —
+# `tests/test_session_dlp_packaged_config.py` fails if it is unreadable.
+"krepis" = ["model_pricing.yaml", "cache_minimums.yaml", "fleet_event_schema_v1.json", "resolve_schema.json", "native_entry_schema.json", "py.typed", "dlp_config/*.toml"]
+
+"krepis.agent_slot" = ["sql/*.sql"]
+"krepis.llm_usage" = ["*.sql"]
+"krepis.router_calls" = ["*.sql"]
+
+[tool.uv]
+# uv.lock is the DEV lockfile only: CI and every consumer install with pip
+# against the ranges above, never from it.
+#
+# Security floor for the dev lock.
+# filelock below 4.2.1 carries a security advisory, and every litellm from
+# 1.104.0 on caps `filelock<4.0`, so a grouped update that raises litellm
+# silently re-locks filelock to a 3.x version. The constraint makes that
+# downgrade unresolvable instead of silent: litellm stays on the 1.103 line,
+# which already clears every litellm GHSA (the newest fix is 1.88.6), until a
+# litellm release accepts filelock 4. Dev lock only; consumers install with pip
+# against the ranges above.
+#
+# litellm>=1.88.6 is the same kind of floor: current
+# litellm caps `openai<3.0.0`, so an update that raises openai to 3 makes the
+# resolver backtrack to litellm 1.83.0, which accepts openai 3 and re-opens all
+# 14 GHSAs. 1.88.6 is the newest fix among them; openai stays on 2.x here.
+constraint-dependencies = ["filelock>=4.2.1", "litellm>=1.88.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["real_stream_transport: exercises the probe's incremental HTTP response handling"]
+# For `pytest --impacted`, which runs the test files that import what changed, directly or through other modules. A pull
+# request runs those; the merge queue and main run every test. Locally: `pytest -n auto --impacted --impacted-git-mode=unstaged`.
+impacted_module = "src/krepis"
+impacted_tests_dir = "tests"
+impacted_git_mode = "branch"
+impacted_base_branch = "origin/main"
+# The two smoke files start these as programs of their own, which no import shows.
+impacted_map = [
+    "src/krepis/router_host/*=tests/router_tools/router_scan_smoke.py",
+    "src/krepis/session_dlp.py=tests/router_tools/router_scan_smoke.py",
+    "src/krepis/router_probes/*=tests/router_tools/router_probes_smoke.py",
+    "src/krepis/publish_llm_model_registry*.py=tests/router_tools/router_probes_smoke.py",
+]
+# Read by tests, but by path, so no import shows which tests: a change to one runs them all.
+impacted_invalidate_all = [
+    ".github/**", "scripts/**", "locks/**", "tests/golden/**", "tests/**/fixtures/**", ".git_archival.txt",
+    "src/**/*.json", "src/**/*.yaml", "src/**/*.sql", "src/**/*.toml", "src/**/*.txt", "src/**/*.md",
+]
+
+[tool.ruff]
+extend-exclude = [".fleet"]  # other repositories' files that CI checks out
+
+[tool.ruff.lint]
+# The one home of the lint rules: CI and every other caller run plain `ruff check`.
+# ANN is here because a missing return annotation is not a type error to basedpyright.
+# B finds likely bugs, DTZ a date or time without a zone, PLW1510 a `subprocess.run` that ignores a failure silently.
+select = ["E4", "E7", "E9", "F", "ANN", "B", "DTZ", "PLW1510"]
+# basedpyright's reportExplicitAny owns `Any`; a named lambda is fine; `getattr` and `setattr` with a constant name
+# (B009, B010) are how untyped objects are read here.
+ignore = ["ANN401", "E731", "B009", "B010"]
+
+[tool.ruff.lint.per-file-ignores]
+"!src/**" = ["ANN"]
+"tests/**" = ["DTZ"]
+
+[tool.basedpyright]
+# Strict typing gate. CI runs it as a BLOCKING step in the existing test job.
+#
+# `.basedpyright/baseline.json` records the errors that existed when the gate was
+# switched on. basedpyright ignores exactly those and fails on any NEW error, so
+# every new or changed line is held to strict from day one. The baseline shrinks
+# as old errors are fixed; CI refuses a PR that grows any rule's count. Never
+# regenerate it (`--writebaseline`) to get a PR green: fix the code, or suppress
+# one line with `# pyright: ignore[<rule>]` and say why.
+include = ["src/krepis"]
+# Analysed at the declared floor, where version-specific syntax regressions bite.
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+# Strict mode does not flag an explicit `Any`; this does. A needed `Any` (an
+# untyped SDK object, raw JSON) gets a line-level ignore with a reason.
+reportExplicitAny = "error"
+# A bare `# type: ignore` silences every rule on the line; only rule-scoped
+# `# pyright: ignore[rule]` comments are honoured.
+enableTypeIgnoreComments = false
+reportIgnoreCommentWithoutRule = "error"
+reportUnnecessaryTypeIgnoreComment = "error"

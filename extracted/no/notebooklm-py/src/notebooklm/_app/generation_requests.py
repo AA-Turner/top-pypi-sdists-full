@@ -14,6 +14,8 @@ from ..exceptions import ValidationError
 from ..types import (
     AudioFormat,
     AudioLength,
+    ComicLength,
+    ComicStyle,
     InfographicDetail,
     InfographicOrientation,
     InfographicStyle,
@@ -32,6 +34,8 @@ GenerationKind: TypeAlias = Literal[
     "audio",
     "video",
     "cinematic-video",
+    "comic",
+    "revise-comic",
     "slide-deck",
     "revise-slide",
     "quiz",
@@ -70,6 +74,9 @@ GenerationOptionName: TypeAlias = Literal[
     "video_format",
     "style",
     "style_prompt",
+    "comic_style",
+    "comic_length",
+    "comic_orientation",
     "deck_format",
     "deck_length",
     "orientation",
@@ -135,6 +142,7 @@ _GENERATION_OPTION_SPECS: Mapping[
                             "brief": AudioFormat.BRIEF,
                             "critique": AudioFormat.CRITIQUE,
                             "debate": AudioFormat.DEBATE,
+                            "immersive": AudioFormat.IMMERSIVE,
                         }
                     ),
                     AudioFormat.DEEP_DIVE,
@@ -184,6 +192,35 @@ _GENERATION_OPTION_SPECS: Mapping[
             }
         ),
         "cinematic-video": MappingProxyType({}),
+        "comic": MappingProxyType(
+            {
+                "comic_style": _GenerationOptionSpec(
+                    "style",
+                    _enum_values(
+                        default=ComicStyle.DEFAULT,
+                        watercolor=ComicStyle.WATERCOLOR,
+                        kawaii=ComicStyle.KAWAII,
+                        fantasy=ComicStyle.FANTASY,
+                    ),
+                    ComicStyle.DEFAULT,
+                ),
+                "comic_length": _GenerationOptionSpec(
+                    "length",
+                    _enum_values(
+                        **{
+                            "one-page": ComicLength.ONE_PAGE,
+                            "medium": ComicLength.MEDIUM,
+                            "long": ComicLength.LONG,
+                        }
+                    ),
+                    ComicLength.MEDIUM,
+                ),
+                "comic_orientation": _GenerationOptionSpec(
+                    "portrait", _enum_values(landscape=False, portrait=True), False
+                ),
+            }
+        ),
+        "revise-comic": MappingProxyType({}),
         "slide-deck": MappingProxyType(
             {
                 "deck_format": _GenerationOptionSpec(
@@ -383,7 +420,27 @@ class AudioGenerationRequest(_DeferredGenerationRequest):
     language: OptionalText = UNSET
     instructions: OptionalText = UNSET
     audio_format: AudioFormat = AudioFormat.DEEP_DIVE
-    audio_length: AudioLength = AudioLength.DEFAULT
+    audio_length: AudioLength | None = AudioLength.DEFAULT
+    duration_minutes: int | None = None
+    archetype: str | None = None
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.audio_format == AudioFormat.IMMERSIVE:
+            if self.audio_length is not None:
+                raise ValidationError(
+                    "Immersive audio uses duration_minutes instead of audio_length"
+                )
+            if self.duration_minutes is not None and self.duration_minutes not in (
+                5,
+                10,
+                20,
+                30,
+                40,
+            ):
+                raise ValidationError("duration_minutes must be 5, 10, 20, 30 or 40")
+        elif self.duration_minutes is not None or self.archetype is not None:
+            raise ValidationError("duration_minutes and archetype require immersive audio")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -461,6 +518,31 @@ class CinematicVideoGenerationRequest(_SourcedGenerationRequest):
     kind: Literal["cinematic-video"] = "cinematic-video"
     language: OptionalText = UNSET
     instructions: OptionalText = UNSET
+
+
+@dataclass(frozen=True, kw_only=True)
+class ComicGenerationRequest(_SourcedGenerationRequest):
+    kind: Literal["comic"] = "comic"
+    language: OptionalText = UNSET
+    instructions: OptionalText = UNSET
+    style: ComicStyle = ComicStyle.DEFAULT
+    length: ComicLength = ComicLength.MEDIUM
+    portrait: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReviseComicGenerationRequest(_GenerationRequestBase):
+    kind: Literal["revise-comic"] = "revise-comic"
+    artifact_id: str
+    page_index: int
+    prompt: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.artifact_id.strip() or self.page_index < 0 or not self.prompt.strip():
+            raise ValidationError(
+                "Comic revision requires an artifact ID, a nonnegative page index and a prompt"
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -555,6 +637,8 @@ GenerationRequest: TypeAlias = (
     AudioGenerationRequest
     | VideoGenerationRequest
     | CinematicVideoGenerationRequest
+    | ComicGenerationRequest
+    | ReviseComicGenerationRequest
     | SlideDeckGenerationRequest
     | ReviseSlideGenerationRequest
     | QuizGenerationRequest
@@ -691,6 +775,8 @@ def build_generation_request(
     max_retries: int = 0,
     option_values: Mapping[GenerationOptionName, object] | None = None,
     audio_format: AudioFormat | None | UnsetType = UNSET,
+    duration_minutes: int | None = None,
+    archetype: str | None = None,
     audio_length: AudioLength | None | UnsetType = UNSET,
     video_format: VideoFormat | None | UnsetType = UNSET,
     video_style: VideoStyle | None | UnsetType = UNSET,
@@ -698,6 +784,7 @@ def build_generation_request(
     slide_format: SlideDeckFormat | None | UnsetType = UNSET,
     slide_length: SlideDeckLength | None | UnsetType = UNSET,
     artifact_id: str = "",
+    page_index: int = 0,
     slide_index: int = 0,
     quantity: QuizQuantity | None | UnsetType = UNSET,
     difficulty: QuizDifficulty | None | UnsetType = UNSET,
@@ -710,7 +797,14 @@ def build_generation_request(
 ) -> GenerationRequest:
     """Build one frozen variant using the canonical per-kind option contract."""
 
-    if later and kind in ("cinematic-video", "data-table", "mind-map", "revise-slide"):
+    if later and kind in (
+        "cinematic-video",
+        "data-table",
+        "mind-map",
+        "revise-slide",
+        "comic",
+        "revise-comic",
+    ):
         raise ValidationError(f"Deferred generation is not supported for {kind}")
 
     normalized = _normalize_generation_options(
@@ -734,6 +828,14 @@ def build_generation_request(
         ),
     )
 
+    if kind != "audio" and (duration_minutes is not None or archetype is not None):
+        raise ValidationError("duration_minutes and archetype require immersive audio")
+    if (
+        normalized.get("audio_format") == AudioFormat.IMMERSIVE
+        and audio_length in (None, UNSET)
+        and (option_values or {}).get("audio_length") is None
+    ):
+        normalized["audio_length"] = None
     if kind == "audio":
         return AudioGenerationRequest(
             notebook_id=notebook_id,
@@ -742,6 +844,8 @@ def build_generation_request(
             instructions=instructions,
             audio_format=normalized["audio_format"],  # type: ignore[arg-type]
             audio_length=normalized["audio_length"],  # type: ignore[arg-type]
+            duration_minutes=duration_minutes,
+            archetype=archetype,
             later=later,
             wait=wait,
             timeout=timeout,
@@ -781,6 +885,31 @@ def build_generation_request(
                 max_retries=normalized_video.max_retries,
             )
         return normalized_video
+    if kind == "comic":
+        return ComicGenerationRequest(
+            notebook_id=notebook_id,
+            source_ids=source_ids,
+            language=language,
+            instructions=instructions,
+            style=normalized["style"],  # type: ignore[arg-type]
+            length=normalized["length"],  # type: ignore[arg-type]
+            portrait=normalized["portrait"],  # type: ignore[arg-type]
+            wait=wait,
+            timeout=timeout,
+            interval=interval,
+            max_retries=max_retries,
+        )
+    if kind == "revise-comic":
+        return ReviseComicGenerationRequest(
+            notebook_id=notebook_id,
+            artifact_id=artifact_id,
+            page_index=page_index,
+            prompt=instructions if isinstance(instructions, str) else "",
+            wait=wait,
+            timeout=timeout,
+            interval=interval,
+            max_retries=max_retries,
+        )
     if kind == "slide-deck":
         return SlideDeckGenerationRequest(
             notebook_id=notebook_id,
@@ -914,6 +1043,8 @@ __all__ = [
     "MindMapGenerationRequest",
     "QuizGenerationRequest",
     "ReportGenerationRequest",
+    "ComicGenerationRequest",
+    "ReviseComicGenerationRequest",
     "ReviseSlideGenerationRequest",
     "SlideDeckGenerationRequest",
     "UNSET",

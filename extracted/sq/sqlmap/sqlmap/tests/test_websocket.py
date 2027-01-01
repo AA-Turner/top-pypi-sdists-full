@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit coverage for the PURE (network-free) parts of the native WebSocket client in
@@ -26,6 +26,7 @@ bootstrap()
 from lib.request.websocket import (
     WebSocket,
     WebSocketConnectionClosedException,
+    WebSocketException,
     WebSocketTimeoutException,
     _GUID,
     OPCODE_TEXT,
@@ -170,6 +171,7 @@ class TestWebSocket(unittest.TestCase):
         import tempfile
         import lib.request.websocket as W
         from lib.core.data import conf, kb
+        from lib.core.enums import POST_HINT
         from lib.core.option import _setKnowledgeBaseAttributes
         from lib.core.threads import getCurrentThreadData
 
@@ -177,6 +179,7 @@ class TestWebSocket(unittest.TestCase):
             def __init__(self):
                 _FakeSock.__init__(self)
                 self.handshake = None
+                self.sent = []
                 self.response = b""
 
             def settimeout(self, value):
@@ -188,6 +191,8 @@ class TestWebSocket(unittest.TestCase):
                     key = next(line.split(b":", 1)[1].strip() for line in data.split(b"\r\n") if line.lower().startswith(b"sec-websocket-key:"))
                     accept = base64.b64encode(hashlib.sha1(key + _GUID.encode("ascii")).digest())
                     self.response = b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n" + _serverFrame("ok")
+                else:
+                    self.sent.append(data)
 
             def recv(self, size):
                 result, self.response = self.response[:size], self.response[size:]
@@ -238,6 +243,22 @@ class TestWebSocket(unittest.TestCase):
                 hostLines = [line for line in sockets[-1].handshake.split(b"\r\n") if line.lower().startswith(b"host:")]
                 self.assertEqual(len(hostLines), 1)
                 self.assertEqual(hostLines[0].split(b":", 1)[1].strip(), expected.encode("ascii"))
+
+            # A Cookie header must be sent exactly once, even though it is also passed as the cookie argument
+            conf.url = "ws://example.test:8080/test"
+            conf.httpHeaders = [("Cookie", "sid=abc")]
+            conf.localhost, kb.headersFile = False, None
+            self.assertEqual(Connect.getPage(url=conf.url)[0], "ok")
+            cookieLines = [line for line in sockets[-1].handshake.split(b"\r\n") if line.lower().startswith(b"cookie:")]
+            self.assertEqual(cookieLines, [b"Cookie: sid=abc"])
+
+            # JSON message is not URL encoded, hence, must not be decoded (e.g. '+' used for concatenation in MSSQL payloads became ' ')
+            for hint, message, expected in ((POST_HINT.JSON, '{"id": "CHAR(1)+CHAR(2)", "x": "%41"}', b'{"id": "CHAR(1)+CHAR(2)", "x": "%41"}'), (None, "id=1%20AND&x=a+b", b"id=1 AND&x=a b")):
+                kb.postHint = hint
+                self.assertEqual(Connect.getPage(url=conf.url, post=message)[0], "ok")
+                frame = bytearray(sockets[-1].sent[0])
+                mask, payload = frame[2:6], frame[6:]
+                self.assertEqual(bytes(bytearray(_ ^ mask[i % 4] for i, _ in enumerate(payload))), expected)
         finally:
             Connect.getPage = oldGetPage
             W.socket.create_connection = original
@@ -246,6 +267,89 @@ class TestWebSocket(unittest.TestCase):
             kb.clear(); kb.update(oldKb)
             threadData.__dict__.clear(); threadData.__dict__.update(oldThreadData)
             os.unlink(headersFile)
+
+
+class TestProxy(unittest.TestCase):
+    def test_http_proxy_is_used(self):
+        import test_authrefresh
+        import lib.request.websocket as W
+        from lib.core.data import conf
+
+        class _ProxySock(_FakeSock):
+            def __init__(self, status):
+                _FakeSock.__init__(self)
+                self.received = []
+                self.response = b"HTTP/1.1 " + status + b"\r\n\r\n"
+
+            def settimeout(self, value):
+                pass
+
+            def sendall(self, data):
+                self.received.append(data)
+
+            def recv(self, size):
+                result, self.response = self.response[:size], self.response[size:]
+                return result
+
+        addresses, sockets = [], []
+
+        env = test_authrefresh.TestAuthRefresh("setUp")
+        env.setUp()
+        original = W.socket.create_connection
+        try:
+            conf.authRefresh = None
+            conf.retries = 0
+            conf.url, conf.hostname, conf.scheme, conf.port = "ws://example.test/test", "example.test", "ws", 80
+
+            def create_connection(address, *args, **kwargs):
+                addresses.append(address)
+                sockets.append(_ProxySock(status))
+                return sockets[-1]
+
+            W.socket.create_connection = create_connection
+
+            for conf.proxy, conf.proxyCred, status, expected in (
+                ("http://127.0.0.1:8080", "foo:bar", b"200 OK", ("127.0.0.1", 8080)),
+                ("http://127.0.0.1:8080", None, b"403 Forbidden", ("127.0.0.1", 8080)),
+                ("socks5://127.0.0.1:1080", None, b"", ("example.test", 80)),
+            ):
+                _GET_PAGE.__func__(url=conf.url, silent=True)
+                self.assertEqual(addresses[-1], expected)
+                self.assertEqual(sockets[-1].received[0].startswith(b"CONNECT example.test:80 HTTP/1.1"), conf.proxy.startswith("http"))
+                self.assertEqual(b"Proxy-Authorization: Basic Zm9vOmJhcg==" in sockets[-1].received[0], conf.proxyCred is not None)
+                self.assertEqual(any(_.startswith(b"GET /test HTTP/1.1") for _ in sockets[-1].received), status != b"403 Forbidden")
+        finally:
+            W.socket.create_connection = original
+            env.tearDown()
+
+
+class TestFrameSize(unittest.TestCase):
+    def test_declared_size_is_capped(self):
+        ws = _client(b"\x81\x7f" + struct.pack("!Q", 1 << 40))
+        ws._recvSome = lambda: self.fail("frame of such size must not be read")
+        self.assertRaises(WebSocketException, ws.recv)
+
+    def test_fragments_are_capped(self):
+        import lib.request.websocket as W
+
+        original = W.MAX_CONNECTION_TOTAL_SIZE if hasattr(W, "MAX_CONNECTION_TOTAL_SIZE") else None
+        W.MAX_CONNECTION_TOTAL_SIZE = 1000
+        ws = _client()
+        frames = [_serverFrame("x" * 100, fin=0)] * 50
+        ws._recvSome = lambda: frames.pop() if frames else b""
+        try:
+            with self.assertRaises(WebSocketException) as context:
+                ws.recv()
+            self.assertIn("oversized", str(context.exception))
+        finally:
+            W.MAX_CONNECTION_TOTAL_SIZE = original
+
+    def test_large_frame(self):
+        frame = _serverFrame("x\n" * 150000 + "y")
+        chunks = [frame[_:_ + 8192] for _ in range(0, len(frame), 8192)][::-1]
+        ws = _client()
+        ws._recvSome = lambda: chunks.pop()
+        self.assertEqual(ws.recv(), "x\n" * 150000 + "y")
 
 
 if __name__ == "__main__":

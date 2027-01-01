@@ -1,0 +1,2049 @@
+name: CI
+run-name: "${{ github.event_name == 'push' && 'CI batch admission ' || inputs.lane == 'macos' && 'CI macOS main ' || 'CI ' }}${{ github.sha }}"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      lane: # main lanes: a push runs Linux; its macos-main job dispatches lane macos on main
+        description: "all: the whole workflow; macos: the coalesced macOS main run"
+        type: choice
+        options: [all, macos]
+        default: all
+  schedule:
+    - cron: "23 5 * * *" # daily: new advisories and upstream changes break unchanged code too
+
+permissions: {}
+
+# Every commit on main gets its own group, so a later push never replaces a queued run or cancels a running one and
+# each main commit ends with a CI result. Pull requests share one group per ref and cancel superseded runs, except a
+# release PR (head release/*): its full-suite run is release evidence and is never cancelled.
+# main lanes: a push to main runs the Linux jobs in that per-commit group and dispatches the macOS jobs (lane macos)
+# into the one group ci-main-macos. That group keeps the running run and the newest pending one: GitHub cancels
+# an older pending run when a newer one arrives. The macOS run always runs its full macOS set, so a replaced run
+# never hides a change behind a diff base, and no batch proof binds to it (proofs bind to push runs only).
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.lane == 'macos' && 'ci-main-macos' || format('ci-{0}-{1}', github.workflow, github.ref == 'refs/heads/main' && github.sha || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') }}
+
+env:
+  UV_FROZEN: "1"
+  FORCE_COLOR: "1"
+
+# Ordinary changes and main baselines run the complete matrix directly.
+# External scope registries cannot prevent CI from checking a corrective change.
+# Release identity remains separate from workload selection. Forks stay read-only.
+jobs:
+  admission:
+    name: Main batch admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+      pull-requests: read
+    outputs:
+      full: ${{ steps.batch.outputs.full }}
+      base: ${{ steps.batch.outputs.base }}
+      run: ${{ steps.batch.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+      - id: batch
+        name: Resolve the aggregate base and any explicit batch delegation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-build --script scripts/main_batch.py
+
+  batch-full:
+    permissions:
+      contents: read
+    name: Main batch focused scope (${{ needs.admission.outputs.base }})
+    needs: [admission, changes]
+    if: github.event_name == 'push' && needs.changes.outputs.focused_mode != '' && needs.admission.outputs.base != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo 'The validated aggregate base selects the focused batch scope.'
+
+  batch-delegated:
+    permissions:
+      contents: read
+    name: Main batch delegated to ${{ needs.admission.outputs.run }}
+    needs: admission
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.admission.outputs.full == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Record delegation without claiming CI OK for this intermediate commit
+        env:
+          FINAL_RUN: ${{ needs.admission.outputs.run }}
+        run: echo "Integration CI is recorded by final main run $FINAL_RUN" >> "$GITHUB_STEP_SUMMARY"
+
+  changes:
+    permissions:
+      contents: read
+      pull-requests: read
+    needs: admission
+    if: github.event_name != 'push' || needs.admission.outputs.full != 'false'
+    name: Changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      batch_base: ${{ needs.admission.outputs.base }}
+      lane: ${{ steps.lane.outputs.lane }} # main lanes
+      lane_exclude: ${{ steps.lane.outputs.exclude }} # main lanes
+      notifier: ${{ steps.paths.outputs.notifier }}
+      contracts: ${{ steps.paths.outputs.contracts }}
+      electron: ${{ steps.paths.outputs.electron }}
+      core: ${{ steps.paths.outputs.core }}
+      plugins: ${{ steps.paths.outputs.plugins }}
+      site_only: ${{ steps.paths.outputs.site_only }}
+      homepage_only: ${{ steps.paths.outputs.homepage_only }}
+      surface_only: ${{ steps.paths.outputs.surface_only }}
+      upgrade: ${{ steps.paths.outputs.upgrade }} # Core upgrade lane
+      apple_only: ${{ steps.paths.outputs.apple_only }}
+      macos_full: ${{ steps.paths.outputs.macos_full }}
+      apple_build: ${{ steps.paths.outputs.apple_build }}
+      scheduled_maintenance: ${{ steps.maintenance.outputs.selected }}
+      full_release: ${{ steps.release.outputs.full_release }}
+      # The full candidate matrix: a release candidate, or an integration PR (`integrate/*`) that predicts it (L10).
+      full_matrix: ${{ steps.release.outputs.full_matrix }}
+      # Select the normal app workload once; site and policy jobs have their own gates.
+      full_ci: ${{ steps.full.outputs.selected == 'true' && steps.paths.outputs.homepage_only != 'true' }}
+      # Keep the legacy skipped job names for existing candidate inventory readers.
+      focused_mode: ""
+      focused_matrix: '{"include":[]}'
+      focused_base: ""
+      # focused PR: begin
+      # Focused pull request CI (scripts/ci_focus.py): unset or anything but `true` means the full run.
+      affected: ${{ steps.affected.outputs.affected }}
+      affected_tests: ${{ steps.affected.outputs.affected_tests }}
+      affected_lanes: ${{ steps.affected.outputs.affected_lanes }}
+      # The Mac unit and integration cells: the tests of only the Mac-relevant paths; anything but `true` is the full suite.
+      mac_affected: ${{ steps.affected.outputs.mac_affected }}
+      mac_tests: ${{ steps.affected.outputs.mac_tests }}
+      # focused PR: end
+    steps:
+      - id: lane # main lanes
+        name: Select the lane, Linux for a push to main and macOS for its coalesced dispatch
+        env:
+          EVENT: ${{ github.event_name }}
+          LANE: ${{ inputs.lane }}
+        run: |
+          case "$EVENT:${LANE:-all}" in
+            push:*) lane=linux exclude='[{"os":"macos-latest"}]' ;;
+            workflow_dispatch:macos)
+              if [ "$GITHUB_REPOSITORY" != helmut-hoffer-von-ankershoffen/heinzel ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+                echo "::error::The macOS lane runs only on the canonical main branch"
+                exit 1
+              fi
+              lane=macos exclude='[{"os":"ubuntu-24.04"},{"os":"ubuntu-24.04-arm"}]' ;;
+            *) lane=all exclude='[]' ;;
+          esac
+          { echo "lane=$lane"; echo "exclude=$exclude"; } >> "$GITHUB_OUTPUT"
+      - id: maintenance
+        name: Select bounded scheduled main maintenance
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$GITHUB_REPOSITORY" != helmut-hoffer-von-ankershoffen/heinzel ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Scheduled maintenance requires the canonical main branch"
+            exit 1
+          fi
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      # The nightly selects the complete workload like a push to main, macOS e2e included.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+      - id: release
+        name: Recognize the canonical open release candidate
+        if: github.event_name != 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release_candidate.py select --output "$GITHUB_OUTPUT"
+      - id: full
+        name: Run the complete CI workload without an external admission plan
+        run: echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - id: paths
+        name: Heinzel Notifier is built always, except on a pull request that leaves its sources alone
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_RELEASE: ${{ steps.release.outputs.full_release }}
+          FULL_MATRIX: ${{ steps.release.outputs.full_matrix }}
+          BASE: ${{ needs.admission.outputs.base || github.event.pull_request.base.sha || github.event.before }}
+          BATCH_BASE: ${{ needs.admission.outputs.base }}
+          RELEASE_FULL: ${{ steps.release.outputs.full_release }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          changed="$(python3 -I scripts/ci_changed_paths.py "$EVENT" "$BASE")" || changed=""
+          full_release="${FULL_RELEASE:-false}"
+          # Any release/* branch gets the complete run, the canonical candidate or not.
+          [[ "${HEAD_REF:-}" != release/* ]] || full_release=true
+          # An integration PR (integrate/* into main) selects the candidate's complete run too, so green predicts green.
+          [ "${FULL_MATRIX:-false}" != true ] || full_release=true
+          # A push to main of prose alone: the pull request already ran everything on the same content. docs/ also
+          # holds the install scripts, and release commits change CHANGELOG.md, so neither counts.
+          prose_push=false
+          if [ "$EVENT" = push ] && [ -n "$changed" ] && ! grep -qvE '^(docs/.*|.*\.md)$' <<< "$changed" \
+            && ! grep -qE '(^|/)CHANGELOG\.md$|^docs/.*\.sh$' <<< "$changed"; then
+            prose_push=true
+          fi
+          # A pull request of the site alone skips the app's test jobs and runs site-tests. The E2E suite runs the root
+          # README's commands, and nested Markdown can be a template or a skill, so those do not count. These paths
+          # are documents and tooling to the pre-push scope too; ci_test.py pins that.
+          site_only=false
+          if [ "$EVENT" = pull_request ] && [ "$full_release" != true ] && [ -n "$changed" ] \
+            && ! grep -qvE '^(docs/.*|[^/]*\.md|mkdocs\.yml|scripts/(site_[a-z_]+|check_docs)\.py|tests/unit/(site_[a-z_]+|docs_style|documentation)_test\.py)$' <<< "$changed" \
+            && ! grep -qE '^(CHANGELOG|README)\.md$|^docs/.*\.sh$' <<< "$changed"; then
+            site_only=true
+          fi
+          # Only presentation assets/templates qualify for the homepage lane on both events.
+          # A missing/failed/empty diff and candidate/manual/full lanes retain app coverage.
+          homepage_only=false
+          if { [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; } \
+            && [ "$full_release" != true ] && [ -z "${BATCH_BASE:-}" ] \
+            && [ -n "$changed" ] && [ "$(printf '%s\n' "$changed" | wc -l)" -lt 200 ] \
+            && ! grep -qvE '^(docs/README\.md|docs/assets/hero-(dark|light)\.svg|docs/assets/website/([^/]+\.(css|js|svg|png|jpg|webp)|album/([^/]+\.(svg|png|jpg|webp)|ARTWORK\.txt))|docs/overrides/(partials/)?[^/]+\.html)$' <<< "$changed"; then
+            homepage_only=true
+            site_only=true
+          fi
+          echo "homepage_only=$homepage_only" >> "$GITHUB_OUTPUT"
+          echo "site_only=$site_only" >> "$GITHUB_OUTPUT"
+          # Pull requests never run the macOS setup, e2e and Electron lanes (a release PR keeps them): those run on main, schedule
+          # and dispatch.
+          # macos_full still scopes the Linux Electron lane on a PR (native and unknown paths keep it).
+          # Non-PR runs always retain the complete macOS matrix.
+          macos_full=true
+          if [ "$EVENT" = pull_request ] && [ "$full_release" != true ] && [ -n "$changed" ] \
+            && ! grep -qvE '^(src/heinzel/(kernel/(look/_contributions|_exposure)\.py$|modules/team/_(models|render)\.py$)|web/(src/|e2e/|openapi\.json$)|tests/(unit/|integration/|e2e/)|scripts/(main_batch|sync_template|ci_logs|scoped_checks|merge_gate|source_review|review_tier)\.py$|docs/|\.github/(workflows/ci\.yml$|[^/]*\.md$)|template/\.github/workflows/ci\.yml\.jinja$|[^/]*\.md$)' <<< "$changed" \
+            && ! grep -qE '^(tests/(e2e/.*(install|daemon|update|ui_service)|.*(macos|notifier|supervision|tool_install|session_io|reveal|acceptance))|web/e2e/.*(install|daemon|update|native|electron|desktop|macos|notifier)|docs/.*\.sh$)' <<< "$changed"; then
+            macos_full=false
+          fi
+          # Hosted macOS runners are scarce: an ordinary pull request runs macOS-specific only when a path can change what
+          # it exercises (contexts.toml [select] macos). An answer other than macos=false keeps it; the Linux Electron lane
+          # below keeps the wider macos_full rule.
+          macos_jobs="$macos_full"
+          if [ "$EVENT" = pull_request ] && [ "$full_release" != true ] && [ "$macos_full" = true ] && [ -n "$changed" ] \
+            && [ "$(printf '%s\n' "$changed" | python3 -I scripts/contexts.py macos 2>/dev/null)" = macos=false ]; then
+            macos_jobs=false
+          fi
+          # Core upgrade lane: the in-place upgrade (job upgrade) and the macOS unit and integration cells run on a pull
+          # Core upgrade lane: request only when it touches update, lifecycle or kernel or an upgrade path (contexts.toml
+          # Core upgrade lane: [select] upgrade). Every other run, a release PR and a selector that does not answer keep them.
+          selected="$(printf '%s\n' "$changed" | python3 -I scripts/contexts.py upgrade 2>/dev/null)" || selected="" # Core upgrade lane
+          upgrade=true # Core upgrade lane
+          [ "$EVENT" != pull_request ] || [ "${RELEASE_FULL:-false}" = true ] || [ "${FULL_MATRIX:-false}" = true ] || [[ "${HEAD_REF:-}" == release/* ]] || [ "$selected" != upgrade=false ] || upgrade=false # Core upgrade lane
+          echo "upgrade=$upgrade" >> "$GITHUB_OUTPUT" # Core upgrade lane
+          echo "macos_full=$macos_jobs" >> "$GITHUB_OUTPUT"
+          # The Apple build (Swift Mac and iOS compiles) has its own, narrower selector: on an ordinary pull request only
+          # the native apps and their CI files select it (contexts.toml [select] apple_paths). An answer other than
+          # apple=false keeps it.
+          apple_build=true
+          if [ "$EVENT" = pull_request ] && [ "$full_release" != true ] && [ -n "$changed" ] \
+            && [ "$(printf '%s\n' "$changed" | python3 -I scripts/contexts.py apple 2>/dev/null)" = apple=false ]; then
+            apple_build=false
+          fi
+          echo "apple_build=$apple_build" >> "$GITHUB_OUTPUT"
+          if [ "$full_release" = true ] || [ -n "${BATCH_BASE:-}" ]; then
+            prose_push=false
+          fi
+          # Level L0 of the test selection (contexts.toml): a pull request that changes only the Apple apps and prose
+          # skips the Python jobs. The release run, a batch, a push to main and the nightly stay complete.
+          surface_only=false
+          # RELEASE_FULL is the real release-candidate flag, the same as FULL_RELEASE above. Fail closed: a release branch, a candidate, a batch, a push, a refactor-sized change, a path no context
+          # owns or a selector that does not answer keep the complete run.
+          if [ "$EVENT" = pull_request ] && [ "${RELEASE_FULL:-false}" != true ] && [ -z "${BATCH_BASE:-}" ] \
+            && [ "${FULL_MATRIX:-false}" != true ] && [[ "${HEAD_REF:-}" != release/* ]] && [ -n "$changed" ] && [ "$(printf '%s\n' "$changed" | wc -l)" -lt 200 ] \
+            && [ "$(printf '%s\n' "$changed" | python3 -I scripts/contexts.py select 2>/dev/null)" = python=false ]; then
+            surface_only=true
+          fi
+          echo "surface_only=$surface_only" >> "$GITHUB_OUTPUT"
+          # The template and its Core wheel also read some prose. Skip only changes that stay inside apple/.
+          apple_only=false
+          if [ "$surface_only" = true ] && apple_paths=$(grep -xE 'apple/.+' <<< "$changed") \
+            && [ "$apple_paths" = "$changed" ]; then
+            apple_only=true
+          fi
+          echo "apple_only=$apple_only" >> "$GITHUB_OUTPUT"
+          if [ "$prose_push" = true ] || [ "$surface_only" = true ]; then
+            echo "core=false" >> "$GITHUB_OUTPUT"
+            core_work=false
+          elif [ "$full_release" = true ] || [ -n "${BATCH_BASE:-}" ] || [ "$EVENT" != pull_request ] \
+            || [ -z "$changed" ] || grep -qvE '^plugins/' <<< "$changed"; then
+            echo "core=true" >> "$GITHUB_OUTPUT"
+            core_work=true
+          else
+            echo "core=false" >> "$GITHUB_OUTPUT"
+            core_work=false
+          fi
+          if grep -qE '^plugins/' <<< "$changed"; then
+            echo "plugins=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "plugins=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$core_work" = true ] && { [ "$full_release" = true ] || [ "$EVENT" != pull_request ] || [ -z "$changed" ] \
+            || grep -qE '^(src/heinzel/modules/system/notify/macos/|scripts/notifier\.py$|scripts/tools\.toml$|Makefile$|pyproject\.toml$|\.github/workflows/ci\.yml$)' <<< "$changed"; }; then
+            echo "notifier=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "notifier=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Contract consumers fail closed: only a change whose every path is in the known-safe list (prose, the web UI
+          # outside web/src/plugins/, desktop, the Apple apps, tests) leaves them off. An empty or failed diff, an unknown
+          # path, src/heinzel/ code, pyproject.toml and uv.lock keep them on.
+          if [ "$core_work" = true ] && { [ "$full_release" = true ] || [ "$EVENT" != pull_request ] || [ -z "$changed" ] \
+            || grep -qE '^web/src/plugins/' <<< "$changed" \
+            || grep -qvE '^(docs/.*|[^/]*\.md|mkdocs\.yml|web/(src|e2e)/.*|desktop/.*|apple/.*|tests/.*)$' <<< "$changed"; }; then
+            echo "contracts=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "contracts=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Every event but a pull request keeps Electron: CI OK requires it on push, schedule and dispatch. A pull request
+          # needs it only for the paths below; an unknown diff runs it.
+          if [ "$core_work" = true ] && [ -f desktop/package.json ] && { [ "$full_release" = true ] || [ "$EVENT" != pull_request ] \
+            || [ -z "$changed" ] \
+            || { [ "$EVENT" = pull_request ] && [ "$macos_full" = true ] && [ "$site_only" = false ]; } \
+            || grep -qE '^(desktop/|Makefile$|scripts/sync_template\.py$|\.github/workflows/ci\.yml$)' <<< "$changed"; }; then
+            echo "electron=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "electron=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The merge gate derives the jobs this run must have from this selection (focused_gate.py in scripts).
+          sed 's/^/selector-output: /' "$GITHUB_OUTPUT" | grep -E '^selector-output: (core|site_only|surface_only|macos_full|notifier|contracts|electron|plugins)=(true|false)$'
+          echo "selector-output: release=${FULL_RELEASE:-false}"
+          # Keep ordinary full-workload evidence compatible with the verifier on the current protected base.
+          if [ "$upgrade" = false ]; then echo "selector-output: upgrade=false"; fi
+          if [ "$homepage_only" = true ]; then echo "selector-output: homepage_only=true"; fi
+          if [ "${FULL_MATRIX:-false}" = true ]; then echo "selector-output: full_matrix=true"; fi
+          if [ "$apple_only" = true ]; then echo "selector-output: apple_only=true"; fi
+          # Printed only when the Apple build differs from macos_full, so earlier verifiers read unchanged evidence.
+          if [ "$apple_build" != "$macos_jobs" ]; then echo "selector-output: apple_build=$apple_build"; fi
+      # focused PR: begin
+      # An ordinary pull request runs the tests its change can affect; main, the nightly, release candidates and
+      # integration pull requests keep everything. HEAD^1 is the base of the test merge this run checked out.
+      - id: affected
+        name: Select the tests this pull request can affect
+        if: github.event_name == 'pull_request' && steps.release.outputs.full_release != 'true' && steps.release.outputs.full_matrix != 'true' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'integrate/')
+        run: uv run --no-project --no-build --python 3.15 python scripts/ci_focus.py select
+      # focused PR: end
+      # ADR 0114: the tree this run tested (HEAD^{tree} of the merge checkout). It proves nothing alone; a candidate's
+      # base takes it only from a green first attempt whose tree equals the merged commit's (scripts/release_base.py).
+      # Like every step here, a failure fails this job and so CI OK (no continue-on-error in a required job).
+      - name: Record the tested tree of this pull request run
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && github.event.pull_request.head.repo.full_name == github.repository
+        run: python3 -I scripts/release_base.py record --output reports/tested-tree.json
+      - name: Upload the tested-tree receipt
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-tree
+          path: reports/tested-tree.json
+          if-no-files-found: error
+
+  macos-main: # main lanes
+    permissions:
+      actions: write
+    name: Dispatch the coalesced macOS main run
+    needs: changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.lane == 'linux' && needs.changes.outputs.homepage_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Queue lane macos on main in group ci-main-macos (it replaces an older pending run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f lane=macos
+
+  dependency-review:
+    permissions:
+      contents: read
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  commits:
+    permissions:
+      contents: read
+    name: Conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - name: Commit messages, pull request title and branch (conventional, no confidential terms)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BRANCH: ${{ github.head_ref }}
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
+        run: make commits
+
+  lint:
+    permissions:
+      contents: read
+    name: Lint, contracts and types
+    needs: changes
+    if: (needs.changes.outputs.homepage_only == 'true' || needs.changes.outputs.core == 'true' || needs.changes.outputs.surface_only == 'true' || needs.changes.outputs.scheduled_maintenance == 'true' || needs.changes.outputs.focused_mode != '') && needs.changes.outputs.lane != 'macos' # Core focused structural
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: ${{ needs.changes.outputs.full_ci == 'true' }}
+          cache-dependency-glob: uv.lock
+          save-cache: false
+      - name: Require the confidential terms
+        # Without the secret the confidentiality check would silently pass; pull requests from forks have no secrets.
+        if: github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork
+        env:
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
+        run: uv run --no-project --frozen --no-build --python 3.15 python scripts/check_confidentiality.py --require --text ""
+      - name: Check homepage policy
+        if: needs.changes.outputs.homepage_only == 'true'
+        env:
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
+        run: |
+          uv run --no-build --script scripts/check_confidentiality.py
+          uv run --no-build --script scripts/release_policy.py --check
+          uv run --no-build --script scripts/sync_template.py --check
+          uv tool run --no-build --from zizmor==1.32.0 zizmor --offline --quiet .github/workflows
+          uv run --no-build --script scripts/tools.py run actionlint
+          uv tool run --no-build --from typos==1.51.1 typos
+          uv run --no-build --script scripts/check_docs.py
+      - run: make lint
+        if: needs.changes.outputs.homepage_only != 'true'
+        env:
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
+      - run: make managed-backend-setup # private Node process owner
+        if: needs.changes.outputs.homepage_only != 'true'
+      - run: make managed-backend-static
+        if: needs.changes.outputs.full_ci != 'true' && needs.changes.outputs.homepage_only != 'true'
+      - run: make managed-backend-check
+        if: needs.changes.outputs.full_ci == 'true'
+      - run: make typecheck
+        if: needs.changes.outputs.homepage_only != 'true'
+      - if: needs.changes.outputs.full_ci == 'true'
+        run: make test-web # full candidate component suite
+
+  secrets:
+    permissions:
+      contents: read
+    needs: admission
+    if: github.event_name != 'push' || needs.admission.outputs.full != 'false'
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every commit, not just the tip
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false # The pinned-tool launcher has no Python dependencies.
+      - name: Scan the history for credentials (gitleaks pinned in scripts/tools.toml, checksum verified)
+        env:
+          # Keep more decompressed Git base objects in memory during the history walk.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.deltaBaseCacheLimit
+          GIT_CONFIG_VALUE_0: 768m
+        run: make secrets
+
+  setup:
+    permissions:
+      contents: read
+    name: make setup (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    # What a contributor runs on Linux architectures and Apple-silicon macOS: `make setup` installs
+    # everything the build needs, relying only on git, make and uv, and `make doctor` confirms it.
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || matrix.os }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false # every red cell shows in one run, so one fix covers them all
+      matrix:
+        exclude: ${{ fromJSON(needs.changes.outputs.lane_exclude || '[]') }} # main lanes
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+      - run: make setup
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only (job permissions), for the gh release-asset fallback only
+      - run: make doctor
+      - name: Every pinned tool, for every platform, still downloads and matches its checksum
+        if: matrix.os == 'ubuntu-24.04'
+        run: make tools-verify
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only (job permissions), for the gh release-asset fallback only
+
+  audit:
+    permissions:
+      contents: read
+    needs: changes
+    if: (needs.changes.outputs.homepage_only == 'true' || needs.changes.outputs.core == 'true' || needs.changes.outputs.scheduled_maintenance == 'true' || needs.changes.outputs.focused_mode != '') && needs.changes.outputs.lane != 'macos' # Core focused structural
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: ${{ needs.changes.outputs.full_ci == 'true' }}
+          cache-dependency-glob: uv.lock
+          save-cache: false
+      - run: make audit
+
+  test:
+    permissions:
+      contents: read
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    name: Test (${{ matrix.os }}, Python ${{ matrix.python }}${{ matrix.levels && format(', {0}', matrix.levels) || '' }})
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || matrix.os }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    # Integration runs two 420-second sessions; macOS unit allows 660 seconds plus reporting and setup. A macOS integration
+    # cell needs its Debug app build, one session at its budget and the other at its p95 (tests/fixtures/ci/macos_sessions.toml).
+    timeout-minutes: ${{ contains(matrix.os, 'macos') && matrix.levels == 'integration' && 17 || (matrix.levels == 'integration' || (contains(matrix.os, 'macos') && matrix.levels == 'unit')) && 15 || 10 }}
+    strategy:
+      fail-fast: false # every red cell shows in one run, so one fix covers them all
+      matrix:
+        exclude: ${{ fromJSON(needs.changes.outputs.lane_exclude || '[]') }} # main lanes
+        os: [ubuntu-24.04]
+        # Linux: oldest and newest Python on a pull request, every supported one on main, schedule and dispatch.
+        python: ${{ fromJSON('["3.15"]') }}
+        # One shard per level on Linux too: the whole suite ran 4m42-6m50 against the 420 s cap on 4 vCPU and hit it
+        # under runner contention with every test passing (#585). Each shard keeps that same cap.
+        levels: [unit, integration]
+    env:
+      HZ_TEST_TIMEOUT_SCALE: "${{ contains(matrix.os, 'macos') && '3' || '1' }}" # hosted macOS runners are slower; Linux stays at 1
+      # Unit-bearing cells need locked Node; integration-only dependency groups stay unchanged.
+      CI_NODE_GROUP_ARGUMENT: ${{ matrix.levels != 'integration' && '--group=build' || '' }}
+    steps:
+      # focused PR: begin
+      - name: Covered by the Coverage job in a focused run
+        if: needs.changes.outputs.affected == 'true'
+        run: echo 'This pull request runs its selected tests once, in the Coverage job.' >> "$GITHUB_STEP_SUMMARY"
+      # focused PR: end
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.affected != 'true' # focused PR
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        if: needs.changes.outputs.affected != 'true' # focused PR
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+          python-version: ${{ matrix.python }}
+      - name: Install Python 3.15 dependencies with the verified PyYAML compatibility build
+        if: needs.changes.outputs.affected != 'true' # focused PR
+        run: |
+          uv sync --frozen --no-build --no-dev --group test ${CI_NODE_GROUP_ARGUMENT:+"$CI_NODE_GROUP_ARGUMENT"} --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+      - name: Select the locked wheel Node without executing it
+        if: needs.changes.outputs.affected != 'true' && (matrix.levels != 'integration')
+        run: uv run --frozen --no-sync --no-build python scripts/ci_node.py
+      - name: Inspect the Linux user manager without starting services
+        if: needs.changes.outputs.affected != 'true' && (matrix.os == 'ubuntu-24.04' && matrix.python == '3.15' && matrix.levels == 'unit') # a cell every pull request runs
+        env:
+          UV_NO_SYNC: "1"
+          PROBE_PREFIX: heinzel-probe-${{ github.run_id }}
+        run: make linux-user-manager-proof
+      - name: Unit and integration tests (unit first, 4 workers, stop at the first failure)
+        if: needs.changes.outputs.affected != 'true' # focused PR
+        env:
+          UV_NO_SYNC: "1" # use the test group just installed
+          TEST_LEVELS: ${{ matrix.levels || 'unit or integration' }}
+          # Reduce contention with subprocesses and test I/O on four-CPU Linux unit runners.
+          MAKEFLAGS: ${{ matrix.os == 'ubuntu-24.04' && matrix.levels == 'unit' && 'PARALLEL_WORKERS=3' || '' }}
+          VERBOSE: "1" # a worker's INTERNALERROR trace comes first, above what the step wrapper's tail keeps
+        run: make test-parallel
+
+  # The measured suite of a full run, cut in three: unit tests and the two integration halves (--integration-half).
+  # Each uploads its raw coverage data; the Coverage job combines them and alone judges the threshold.
+  coverage-tests:
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    name: Coverage tests (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26 # Dependency setup, one covered session and its data upload.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false # every red part shows in one run
+      matrix:
+        part: [unit, integration-1, integration-2]
+    env:
+      UV_NO_SYNC: "1"
+    steps:
+      - name: Covered by the Coverage job in a focused run
+        if: needs.changes.outputs.affected == 'true'
+        run: echo 'This pull request runs its selected tests once, in the Coverage job.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.affected != 'true'
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        if: needs.changes.outputs.affected != 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+          python-version: "3.15"
+      - name: Install dependencies with the verified PyYAML compatibility build (no 3.15 wheel)
+        if: needs.changes.outputs.affected != 'true'
+        run: |
+          uv sync --frozen --no-build --no-dev --group test --group build --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+      - name: Select the locked wheel Node without executing it
+        if: needs.changes.outputs.affected != 'true'
+        run: uv run --frozen --no-sync --no-build python scripts/ci_node.py
+      - run: make test-cover
+        if: needs.changes.outputs.affected != 'true' # focused PR
+        env:
+          COVERAGE_PART: ${{ matrix.part }}
+          COVERAGE_SESSION_TIMEOUT: "1200"
+          STEP_TIMEOUT: "1260" # Let pytest finish teardown and combine coverage after its 20-minute budget.
+      - name: Upload this part's coverage data
+        if: ${{ !cancelled() && needs.changes.outputs.affected != 'true' }} # a failed test still leaves data to judge
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-${{ matrix.part }}
+          path: .coverage.*
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true # a rerun of this part replaces its earlier attempt's data
+          retention-days: 7
+
+  coverage:
+    needs: [changes, coverage-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') && needs.changes.outputs.lane != 'macos' }} # Core candidate-only
+    name: Coverage
+    # The verdict on the data of the three coverage-tests parts; a focused run measures its selected tests here.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26 # Dependency setup, a focused run's tests or the combine, and the report uploads.
+    permissions:
+      contents: read
+    outputs:
+      uncovered: ${{ steps.uncovered.outputs.files }} # the Coverage floor job names them in its verdict
+    env:
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the focused coverage judge diffs the test merge against its base
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+          python-version: "3.15"
+      - name: Install dependencies with the verified PyYAML compatibility build (no 3.15 wheel)
+        run: |
+          uv sync --frozen --no-build --no-dev --group test --group build --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+      - name: Select the locked wheel Node without executing it
+        run: uv run --frozen --no-sync --no-build python scripts/ci_node.py
+      - name: Run the tests this pull request selects, under coverage
+        if: needs.changes.outputs.affected == 'true'
+        env:
+          AFFECTED_TESTS: ${{ needs.changes.outputs.affected_tests }}
+        run: uv run --frozen --no-sync --no-build python scripts/ci_focus.py test
+      - name: Judge the coverage of the changed source lines
+        if: ${{ !cancelled() && needs.changes.outputs.affected == 'true' }}
+        run: uv run --frozen --no-sync --no-build python scripts/ci_focus.py coverage
+      - name: Download the coverage data of the three parts
+        if: needs.changes.outputs.affected != 'true' # focused PR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-data-*
+          merge-multiple: true
+          path: .
+      - run: make coverage-combine
+        if: needs.changes.outputs.affected != 'true' # focused PR
+      - name: Require every measured part to have passed
+        if: ${{ !cancelled() && needs.changes.outputs.affected != 'true' }}
+        env:
+          PARTS: ${{ needs.coverage-tests.result }}
+        run: test "$PARTS" = success || { echo "::error::coverage-tests ended with $PARTS"; exit 1; }
+      - name: Enforce coverage and record the measured total
+        if: ${{ !cancelled() && needs.changes.outputs.affected != 'true' }} # after a failed combine or part too, so the floor names the measured total
+        env:
+          MINIMUM_ORANGE: 80
+        run: uv run --no-build coverage report --format=total --precision=2 --fail-under=90 > coverage-total.txt
+      - id: uncovered
+        name: Name the least covered files for the Coverage floor verdict
+        if: ${{ !cancelled() && needs.changes.outputs.affected != 'true' && hashFiles('coverage-total.txt') != '' }}
+        run: |
+          uv run --no-build coverage report --sort=-miss --skip-covered --skip-empty --show-missing > coverage-files.txt || true
+          { echo 'files<<COVERAGE_EOF'; sed -n '3,14p' coverage-files.txt | grep -v '^-' | cut -c1-300 || true; echo 'COVERAGE_EOF'; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('coverage-total.txt') != '' }} # a total below the threshold is still judged
+        with:
+          name: coverage-total
+          path: coverage-total.txt
+          retention-days: 7
+
+  perf:
+    permissions:
+      contents: read
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    name: Performance tests
+    # Timing assertions (linear time) run here only: on a loaded developer machine they flake, so neither the
+    # pre-push hook nor the test matrix runs them.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+          python-version: "3.15"
+      - name: Install dependencies with the verified PyYAML compatibility build (no 3.15 wheel)
+        run: |
+          uv sync --frozen --no-build --no-dev --group test --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+      - run: make test-perf
+
+  site-tests:
+    permissions:
+      contents: read
+    needs: changes
+    if: (needs.changes.outputs.full_ci == 'true' || needs.changes.outputs.homepage_only == 'true') && (needs.changes.outputs.site_only == 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    name: Site tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: false
+          python-version: "3.15"
+      - run: make docs-site # strict build of the exact checked-out homepage
+      - run: make test-site # the tests that read documents and the site
+
+  e2e:
+    name: End-to-end ${{ matrix.suite }} (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || matrix.os }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    # macOS: setup and browsers, the README check and the 750 s session budget (tests/fixtures/ci/macos_sessions.toml).
+    timeout-minutes: ${{ contains(matrix.os, 'macos') && 18 || 15 }}
+    env:
+      # focused PR: begin
+      # A focused run keeps every lane's job and name; a lane the change cannot affect runs no step.
+      SELECTED: ${{ needs.changes.outputs.affected != 'true' || contains(fromJSON(needs.changes.outputs.affected_lanes || '[]'), matrix.suite) }}
+      # focused PR: end
+      HZ_TEST_TIMEOUT_SCALE: "${{ contains(matrix.os, 'macos') && '3' || '1' }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        exclude: ${{ fromJSON(needs.changes.outputs.lane_exclude || '[]') }} # main lanes
+        os: [ubuntu-24.04]
+        # Core E2E lanes: supervised cold starts, tool-install/CLI, and four browser shards; every lane blocks CI OK.
+        suite: [cli, supervised, web-1, web-2, web-3, web-4]
+    steps:
+      # focused PR: begin
+      - name: Not affected by this pull request
+        if: env.SELECTED != 'true'
+        run: echo 'Lane ${{ matrix.suite }} is not affected by this change; main runs it.' >> "$GITHUB_STEP_SUMMARY"
+      # focused PR: end
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SELECTED == 'true' # focused PR
+        with:
+          fetch-depth: 0 # the install-from-git tests clone this repository
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        if: env.SELECTED == 'true' # focused PR
+        env:
+          # Create the CLI test venv from uv-managed Python on macOS so xdist can copy the exact patch without a download.
+          UV_PYTHON_PREFERENCE: ${{ matrix.os == 'macos-latest' && matrix.suite == 'cli' && 'only-managed' || 'managed' }}
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+      - name: Reuse the browsers this lockfile's Playwright installs
+        if: env.SELECTED == 'true' && (matrix.suite == 'supervised' || startsWith(matrix.suite, 'web'))
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          lookup-only: ${{ runner.environment == 'self-hosted' }} # our VM image has them: ask, never download
+      - name: Use Ubuntu's primary archive for browser dependencies
+        if: env.SELECTED == 'true' && (matrix.os == 'ubuntu-24.04' && (matrix.suite == 'supervised' || startsWith(matrix.suite, 'web')))
+        run: sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+      - name: Select the verified alternate mirror for Ubuntu browser dependencies
+        if: env.SELECTED == 'true' && (github.repository == 'helmut-hoffer-von-ankershoffen/heinzel' && matrix.os == 'ubuntu-24.04' && (matrix.suite == 'supervised' || startsWith(matrix.suite, 'web')))
+        run: make -f scripts/ubuntu_browser_mirror.mk
+      - name: Fetch the pinned pnpm for the browser installer
+        if: env.SELECTED == 'true' && (matrix.suite == 'supervised' || startsWith(matrix.suite, 'web'))
+        run: make web-pnpm
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, for the gh release-asset fallback only
+      - name: Install browser runtimes and host dependencies
+        if: env.SELECTED == 'true' && (matrix.suite == 'supervised' || startsWith(matrix.suite, 'web'))
+        run: make test-browser-deps
+      # Keep the full pytest traceback in CI logs when a browser interaction flakes; the step wrapper's default tail
+      # can otherwise hide the test name and the action that timed out.
+      - run: make test-e2e SUITE=${{ matrix.suite }}
+        if: env.SELECTED == 'true' # focused PR
+        env:
+          VERBOSE: "1"
+          # read-only (contents: read): e2e tests ask GitHub's API (`hz system changelog --newer`), which rate-limits
+          # shared runners' unauthenticated requests; hz sends the token to api.github.com only (ADR 0031)
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Browser drivers write their screenshots (and a failure's page) here; a failed run keeps them.
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Keep the browser screenshots of a failed run
+        if: env.SELECTED == 'true' && (failure())
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screenshots-${{ matrix.suite }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/e2e-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  template:
+    permissions:
+      contents: read
+    name: Plugin template
+    needs: changes # starts with the Linux jobs; lint gates the merge through CI OK
+    # Apple-only PRs affect neither the generated plugin nor its Linux Core wheel.
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.apple_only != 'true') && needs.changes.outputs.lane != 'macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+      - run: make template-test AUDIT=1
+
+  macos-tests:
+    permissions:
+      contents: read
+    name: macOS tests
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.upgrade == 'true') || (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.macos_full == 'true' || needs.changes.outputs.surface_only == 'true') && (needs.changes.outputs.core == 'true' || needs.changes.outputs.surface_only == 'true') && needs.changes.outputs.site_only != 'true') && needs.changes.outputs.lane != 'linux' # Core candidate-only
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || 'macos-latest' }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 45 # setup, then unit, four integration sessions and the macOS-only tests (tests/fixtures/ci/macos_sessions.toml)
+    env:
+      HZ_TEST_TIMEOUT_SCALE: "3"
+      MAC_PYTHON: ${{ needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.upgrade == 'true') }}
+      MAC_SPECIFIC: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.macos_full == 'true' || needs.changes.outputs.surface_only == 'true') && (needs.changes.outputs.core == 'true' || needs.changes.outputs.surface_only == 'true') && needs.changes.outputs.site_only != 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        id: uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+          python-version: "3.15"
+      - name: Install what the tests need, and no more
+        id: deps
+        run: |
+          uv sync --frozen --no-build --no-dev --group test --group build --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+          uv run --frozen --no-sync --no-build python scripts/ci_node.py
+          echo 'DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer' >> "$GITHUB_ENV"
+          DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -version
+          DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun --sdk macosx --show-sdk-version
+      - name: Prepare the Debug Mac app outside the timed integration sessions
+        env:
+          UV_NO_SYNC: "1"
+          APPLE_DEBUG_BUILD: ${{ runner.temp }}/heinzel-apple-debug
+        run: make apple-integration-prepare APPLE_DEBUG_BUILD="$APPLE_DEBUG_BUILD"
+      - name: Unit tests (4 workers, stop at the first failure)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_PYTHON == 'true' && needs.changes.outputs.mac_affected != 'true' }}
+        env:
+          UV_NO_SYNC: "1"
+          TEST_LEVELS: unit
+          VERBOSE: "1" # a worker's INTERNALERROR trace comes first, above what the step wrapper's tail keeps
+        run: make test-parallel
+      - name: Integration tests, sessions 1 to 4 (4 workers, stop at the first failure)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_PYTHON == 'true' && needs.changes.outputs.mac_affected != 'true' }}
+        env:
+          # The fixture reuses the prepared Debug app only after verifying it.
+          HZ_TEST_APPLE_DEBUG_BUILD: ${{ runner.temp }}/heinzel-apple-debug
+          UV_NO_SYNC: "1"
+          TEST_LEVELS: integration
+          INTEGRATION_SESSIONS: "1 2 3 4"
+          INTEGRATION_SHARDS: "4"
+          VERBOSE: "1"
+        run: make test-parallel
+      # A pull request runs the tests of only its Mac-relevant paths (scripts/ci_focus.py mac_relevant), even when Linux
+      # runs everything; none of them is a pass here, Linux still runs every selected test.
+      - name: Selected unit and integration tests (focused pull request run)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_PYTHON == 'true' && needs.changes.outputs.mac_affected == 'true' }}
+        env:
+          AFFECTED_TESTS: ${{ needs.changes.outputs.mac_tests }}
+          HZ_TEST_APPLE_DEBUG_BUILD: ${{ runner.temp }}/heinzel-apple-debug
+          UV_NO_SYNC: "1"
+          VERBOSE: "1"
+        run: |
+          read -ra tests <<< "$AFFECTED_TESTS"
+          if [ "${#tests[@]}" -eq 0 ]; then echo 'No changed path can behave differently on a Mac.' >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          uv run pytest -m '(unit or integration) and not perf' -n 4 --maxfail=25 -q --session-timeout=900 --durations=20 "${tests[@]}"
+      # After the unit and integration tests: a built app would change which of them skip.
+      - name: Build Heinzel Notifier for the real-launch tests
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_SPECIFIC == 'true' }}
+        run: make notifier
+      # Serial on purpose (no -n): the notifier tests share one machine-wide bundle id, and contention must not hit them.
+      - name: Tests that only exercise macOS behaviour (marker macos_specific)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_SPECIFIC == 'true' }}
+        env:
+          # The fixture reuses the prepared Debug app only after verifying it; it never rebuilds it in the session.
+          HZ_TEST_APPLE_DEBUG_BUILD: ${{ runner.temp }}/heinzel-apple-debug
+          UV_NO_SYNC: "1"
+          VERBOSE: "1"
+        run: make test-macos-specific
+
+  macos-web:
+    permissions:
+      contents: read
+    name: macOS web end-to-end
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true')) && needs.changes.outputs.lane != 'linux' # Core candidate-only
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || 'macos-latest' }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 50 # setup, browsers and two web sessions (web-1, web-3), each with its own prepare, one after another
+    env:
+      HZ_TEST_TIMEOUT_SCALE: "3"
+      MAC_E2E: ${{ needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the install-from-git tests clone this repository
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        id: uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+      - name: Reuse the browsers this lockfile's Playwright installs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          lookup-only: ${{ runner.environment == 'self-hosted' }} # our VM image has them: ask, never download
+      - name: Fetch the pinned pnpm for the browser installer
+        run: make web-pnpm
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, for the gh release-asset fallback only
+      - name: Install browser runtimes and host dependencies
+        id: browsers
+        run: make test-browser-deps
+      - name: Run make test-e2e SUITE=web-1
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' && env.MAC_E2E == 'true' }}
+        run: make test-e2e SUITE=web-1
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only, as in the e2e job (ADR 0031)
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Run make test-e2e SUITE=web-3
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' && env.MAC_E2E == 'true' }}
+        run: make test-e2e SUITE=web-3
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only, as in the e2e job (ADR 0031)
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Keep the browser screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screenshots-web-macos-latest
+          path: ${{ runner.temp }}/e2e-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The Mac end-to-end sessions run as three jobs side by side, each on its own VM: web-1 and web-3 above, the supervised
+  # session with web-2 and web-4 here, and cli with the app builds in macos-apps. One after another on two VMs they were
+  # the tail of every release candidate. CI OK and the release chain require each session in the job that runs it.
+  macos-supervised:
+    permissions:
+      contents: read
+    name: macOS supervised and web end-to-end
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true')) && needs.changes.outputs.lane != 'linux' # Core candidate-only
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || 'macos-latest' }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 40 # setup, browsers, the supervised session and two web sessions, each with its own prepare, one after another
+    env:
+      HZ_TEST_TIMEOUT_SCALE: "3"
+      MAC_E2E: ${{ needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the install-from-git tests clone this repository
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        id: uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+      - name: Reuse the browsers this lockfile's Playwright installs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          lookup-only: ${{ runner.environment == 'self-hosted' }} # our VM image has them: ask, never download
+      - name: Fetch the pinned pnpm for the browser installer
+        run: make web-pnpm
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, for the gh release-asset fallback only
+      - name: Install browser runtimes and host dependencies
+        id: browsers
+        run: make test-browser-deps
+      - name: Run make test-e2e SUITE=supervised
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' && env.MAC_E2E == 'true' }}
+        run: make test-e2e SUITE=supervised
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only, as in the e2e job (ADR 0031)
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Run make test-e2e SUITE=web-2
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' && env.MAC_E2E == 'true' }}
+        run: make test-e2e SUITE=web-2
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only, as in the e2e job (ADR 0031)
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Run make test-e2e SUITE=web-4
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' && env.MAC_E2E == 'true' }}
+        run: make test-e2e SUITE=web-4
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only, as in the e2e job (ADR 0031)
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Keep the browser screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screenshots-supervised-macos-latest
+          path: ${{ runner.temp }}/e2e-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  macos-apps:
+    permissions:
+      contents: read
+    name: macOS apps and CLI end-to-end
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true') || (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.apple_build == 'true' || needs.changes.outputs.surface_only == 'true') && (needs.changes.outputs.core == 'true' || needs.changes.outputs.surface_only == 'true') && needs.changes.outputs.site_only != 'true' || needs.changes.outputs.notifier == 'true' || needs.changes.outputs.electron == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true')) && needs.changes.outputs.lane != 'linux' # Core candidate-only
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || 'macos-latest' }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 40 # cli end-to-end first, in the untouched environment, then the Notifier, Apple and Electron builds
+    outputs:
+      notifier: ${{ steps.notifier-upload.outcome }}
+    env:
+      HZ_TEST_TIMEOUT_SCALE: "3"
+      MAC_E2E: ${{ needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true') }}
+      MAC_NOTIFIER: ${{ needs.changes.outputs.notifier == 'true' }}
+      MAC_APPLE: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true' || needs.changes.outputs.apple_build == 'true' || needs.changes.outputs.surface_only == 'true') && (needs.changes.outputs.core == 'true' || needs.changes.outputs.surface_only == 'true') && needs.changes.outputs.site_only != 'true' }}
+      MAC_ELECTRON: ${{ needs.changes.outputs.electron == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.full_matrix == 'true') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the install-from-git tests clone this repository
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        id: uv
+        env:
+          # Create the CLI test venv from uv-managed Python so xdist can copy the exact patch without a download.
+          UV_PYTHON_PREFERENCE: only-managed
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }} # pull requests reuse main's cache
+      - name: Run make test-e2e SUITE=cli
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && env.MAC_E2E == 'true' }}
+        run: make test-e2e SUITE=cli
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only, as in the e2e job (ADR 0031)
+          HZ_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+      - name: Keep the browser screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-screenshots-apps-macos-latest
+          path: ${{ runner.temp }}/e2e-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Build Heinzel Notifier
+        id: notifier-build
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && env.MAC_NOTIFIER == 'true' }}
+        run: make notifier
+      - name: Real launches leave no process behind (ADR 0043)
+        id: notifier-test
+        if: ${{ !cancelled() && steps.notifier-build.outcome == 'success' && env.MAC_NOTIFIER == 'true' }}
+        run: make test-notifier
+      - name: Pack the app, keeping its executable bit and signature
+        id: notifier-pack
+        if: ${{ !cancelled() && steps.notifier-test.outcome == 'success' && env.MAC_NOTIFIER == 'true' }}
+        run: tar -czf notifier.tar.gz -C src/heinzel/modules/system/notify/macos HeinzelNotifier.app
+      - name: Upload Heinzel Notifier
+        id: notifier-upload
+        if: ${{ !cancelled() && steps.notifier-pack.outcome == 'success' && env.MAC_NOTIFIER == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notifier
+          path: notifier.tar.gz
+      - name: Install what the tests need, and no more
+        id: deps
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && env.MAC_APPLE == 'true' }}
+        run: |
+          uv sync --frozen --no-build --no-dev --group test --group build --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+          uv run --frozen --no-sync --no-build python scripts/ci_node.py
+          echo 'DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer' >> "$GITHUB_ENV"
+          DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -version
+          DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun --sdk macosx --show-sdk-version
+      - name: Run Apple fixtures without skips
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_APPLE == 'true' }}
+        run: make test-apple-ci
+      - name: Compile the unsigned Swift Mac Release target
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_APPLE == 'true' }}
+        run: make build-apple-ci
+      # TestFlight archives iOS only after the tag; this catches macOS-only code outside #if os(macOS) on the PR.
+      - name: Compile the unsigned Swift iOS Release target
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && env.MAC_APPLE == 'true' }}
+        run: make build-apple-ios-ci
+      - name: Require Apple silicon for macOS CI
+        id: arm
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && env.MAC_ELECTRON == 'true' }}
+        run: make ci-macos-arm
+      - name: Set up Node for Electron
+        id: node
+        if: ${{ !cancelled() && steps.arm.outcome == 'success' && env.MAC_ELECTRON == 'true' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.19.0
+      - name: Set up pnpm for Electron
+        id: pnpm
+        if: ${{ !cancelled() && steps.node.outcome == 'success' && env.MAC_ELECTRON == 'true' }}
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Install the locked Electron package and native runtime
+        id: electron-test
+        if: ${{ !cancelled() && steps.pnpm.outcome == 'success' && env.MAC_ELECTRON == 'true' }}
+        run: make desktop-electron-test
+      - name: Build and verify unsigned native package
+        id: electron-package
+        if: ${{ !cancelled() && steps.electron-test.outcome == 'success' && env.MAC_ELECTRON == 'true' }}
+        run: make desktop-electron-package
+      # Build once: a release candidate's macOS apps are built here, before any smoke test runs the bundle, and Publish
+      # promotes them by sha256 when the tag's tree is this run's (scripts/release_apps.py); else it builds them again.
+      - name: Archive the release candidate's desktop apps and bind their manifests
+        id: archive
+        if: ${{ !cancelled() && steps.electron-package.outcome == 'success' && needs.changes.outputs.full_matrix == 'true' }}
+        env:
+          APPLE_APPLICATION_IDENTIFIER_PREFIX: ${{ vars.APPLE_APPLICATION_IDENTIFIER_PREFIX }}
+        run: |
+          version="$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' pyproject.toml | head -n 1)"
+          export TAG="v$version"
+          node desktop/ci/release-macos.mjs "$TAG" "$GITHUB_SHA" desktop-release
+          make desktop-swift-package
+      - name: Upload the release candidate's desktop apps
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-desktop-macos-arm64
+          path: desktop-release/
+          if-no-files-found: error
+          compression-level: 0
+      - name: macOS Electron native window smoke test
+        if: ${{ !cancelled() && steps.electron-package.outcome == 'success' && env.MAC_ELECTRON == 'true' }}
+        env:
+          HZ_DISPOSABLE_NATIVE_CI: '1'
+        run: make desktop-electron-native
+
+  macos-smoke:
+    permissions:
+      contents: read
+    name: macOS smoke
+    # Every app PR checks the CLI and macOS-only tests; full-macOS PRs also run the other platform jobs.
+    # Build the notifier so the real-launch tests cannot silently skip.
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (github.event_name == 'pull_request' && needs.changes.outputs.full_ci != 'true' && needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') # Core candidate-only
+    runs-on: ${{ vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || 'macos-latest' }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 10
+    env:
+      UV_NO_SYNC: "1"
+      VERBOSE: "1"
+      HZ_TEST_TIMEOUT_SCALE: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: false # pull requests reuse main's cache
+      - name: Install what the tests need, and no more
+        run: |
+          uv sync --frozen --no-build --no-dev --group test --no-install-package pyyaml
+          bash scripts/bootstrap-pyyaml.sh
+      - name: Build Heinzel Notifier for the real-launch tests
+        run: make notifier
+      - name: The CLI starts, and the tests that only exercise macOS behaviour pass (serially)
+        run: make test-macos-smoke
+      - name: Pack Heinzel Notifier for the wheel
+        run: tar -czf notifier.tar.gz -C src/heinzel/modules/system/notify/macos HeinzelNotifier.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notifier
+          path: notifier.tar.gz
+
+  electron:
+    permissions:
+      contents: read
+    name: Electron (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.electron == 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || matrix.os }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        exclude: ${{ fromJSON(needs.changes.outputs.lane_exclude || '[]') }} # main lanes
+        os: [ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require Apple silicon for macOS CI
+        if: runner.os == 'macOS'
+        run: make ci-macos-arm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.19.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Install the locked Electron package and native runtime
+        run: make desktop-electron-test
+      - name: Build and verify unsigned native package
+        run: make desktop-electron-package
+      - name: Configure Linux Electron sandbox helper
+        if: runner.os == 'Linux'
+        run: make desktop-electron-sandbox
+      - name: Linux Electron native window smoke test
+        if: runner.os == 'Linux'
+        env:
+          HZ_DISPOSABLE_NATIVE_CI: '1'
+        run: make desktop-electron-native
+
+
+  # ADR 0162: a press raced inside another site's frame is provable only with a really shown window. Xvfb on the hosted
+  # runner replaces the local Docker run. Candidate and integration PR lane only (L10) and not in ci-ok for one release
+  # (9h8l), then required.
+  # Core-only: the template drops it with the electron job (scripts/sync_template.py).
+  browser-journey:
+    permissions:
+      contents: read
+    name: Browser journey (Xvfb)
+    needs: changes
+    if: needs.changes.outputs.full_matrix == 'true' && needs.changes.outputs.electron == 'true' # candidate-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.19.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Install this checkout's Python environment and build the web app it serves
+        run: |
+          make install
+          make web-build
+      - name: Browser journeys with a shown window under Xvfb (in-frame press proof)
+        env:
+          HZ_DISPOSABLE_NATIVE_CI: '1'
+          HZ_JOURNEY_TALLY: ${{ runner.temp }}/journey-in-frame
+        run: make desktop-browser-journey
+
+  build:
+    permissions:
+      contents: read
+    name: Build
+    needs: [changes, macos-apps, macos-smoke]
+    if: ${{ !cancelled() && needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.core == 'true' && needs.macos-smoke.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - if: needs.macos-apps.outputs.notifier == 'success' || needs.macos-smoke.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notifier
+      - name: Unpack Heinzel Notifier into the package
+        if: needs.macos-apps.outputs.notifier == 'success' || needs.macos-smoke.result == 'success'
+        run: tar -xzf notifier.tar.gz -C src/heinzel/modules/system/notify/macos && rm notifier.tar.gz
+      - run: make build
+      - name: Check the wheel ships the changelog
+        run: unzip -l dist/heinzel-[0-9]*.whl | grep -q 'heinzel/CHANGELOG.md'
+      - name: Check the wheel ships the attributions
+        run: unzip -l dist/heinzel-[0-9]*.whl | grep -q 'licenses/ATTRIBUTIONS.md'
+      - name: Check the wheel ships the web app
+        run: unzip -l dist/heinzel-[0-9]*.whl | grep -q 'heinzel/heads/web/static/index.html'
+      - name: Check the wheel ships Heinzel Notifier
+        if: needs.macos-apps.outputs.notifier == 'success' || needs.macos-smoke.result == 'success'
+        run: unzip -l dist/heinzel-[0-9]*.whl | grep -q 'HeinzelNotifier.app/Contents/MacOS/notifier'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  upgrade:
+    permissions:
+      contents: read
+    name: Upgrade in place (published to candidate, Linux)
+    needs: [changes, core-wheel]
+    # Lane B (scripts/acceptance/scenario.py --candidate-wheel): the published release, installed
+    # with user state in a private home, updates itself in place to this change's wheel with its own updater, then the
+    # updated app serves and answers a chat. Reuse the exact workflow run's SDK wheel whenever the upgrade selector picks the run.
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.upgrade == 'true' && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-core
+          path: dist
+      - name: The published release updates in place to this wheel
+        timeout-minutes: 20
+        env:
+          TMPDIR: /tmp
+        run: make test-upgrade
+      - name: Upload the receipt, logs and the updater plan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-in-place
+          path: reports/acceptance/
+          if-no-files-found: warn
+          retention-days: 7
+
+  core-wheel:
+    permissions:
+      contents: read
+    name: Plugin SDK candidate
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - name: Build core artifacts for isolated consumer checks
+        run: make build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-core
+          path: dist/heinzel-*.whl
+
+  local-plugin-plan:
+    permissions:
+      contents: read
+    name: Optional source plugins
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.plugins == 'true' || needs.changes.outputs.contracts == 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      selected: ${{ steps.plan.outputs.selected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: helmut-hoffer-von-ankershoffen/heinzel-plugins
+          ref: ${{ vars.PLUGIN_COMPAT_REF || 'main' }}
+          path: .plugin-tooling
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - id: plan
+        env:
+          UV_PYTHON: "3.12" # the tooling's own lock: PyYAML has wheels there, and its sync runs with --no-build
+          BASE: ${{ needs.changes.outputs.batch_base || github.event.pull_request.base.sha || github.event.before }}
+          CONTRACT: ${{ needs.changes.outputs.contracts == 'true' && 'core:plugin-api@1' || '' }}
+          PLUGIN_SOURCE_ROOT: ${{ github.workspace }}
+        run: |
+          make --no-print-directory -C .plugin-tooling plan BASE="$BASE" CONTRACT="$CONTRACT" > plan.json
+          echo "matrix=$(python -c 'import json; print(json.dumps({"include":json.load(open("plan.json"))["include"]}))')" >> "$GITHUB_OUTPUT"
+          echo "selected=$(python -c 'import json; print(bool(json.load(open("plan.json"))["include"]))')" >> "$GITHUB_OUTPUT"
+          cat plan.json >> "$GITHUB_STEP_SUMMARY"
+
+  local-plugin-check:
+    name: Source plugin (${{ matrix.name }})
+    env:
+      PLUGIN_PRIVATE: ${{ github.event.repository.private }}
+    needs: [changes, core-wheel, local-plugin-plan]
+    if: ${{ !cancelled() && needs.local-plugin-plan.outputs.selected == 'True' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.local-plugin-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: helmut-hoffer-von-ankershoffen/heinzel-plugins
+          ref: ${{ vars.PLUGIN_COMPAT_REF || 'main' }}
+          path: .plugin-tooling
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.core-wheel.result == 'success'
+        with:
+          name: plugin-core
+          path: candidate
+      - uses: ./.github/actions/setup-uv
+      - name: Build the reviewed PyYAML wheel (Python 3.15 has none; the plugin tooling syncs with --no-build)
+        run: |
+          bash scripts/bootstrap-pyyaml.sh --wheel-dir "$RUNNER_TEMP/reviewed-pyyaml"
+          echo "UV_FIND_LINKS=$RUNNER_TEMP/reviewed-pyyaml" >> "$GITHUB_ENV"
+      - id: core
+        env:
+          CORE_URL: ${{ vars.CORE_ARTIFACT }}
+          CORE_RUN: ${{ vars.CORE_CANDIDATE_RUN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if compgen -G 'candidate/heinzel-*.whl' >/dev/null; then
+            echo "wheel=$(realpath candidate/heinzel-*.whl)" >> "$GITHUB_OUTPUT"
+          else
+            uv run --no-project --frozen --no-build --python 3.15 python .plugin-tooling/scripts/core_artifact.py
+          fi
+      - name: Check, audit, build and accept only this plugin
+        env:
+          PLUGIN: ${{ matrix.name }}
+          DIRECTORY: ${{ matrix.path }}
+          CORE: ${{ steps.core.outputs.wheel }}
+          PLUGIN_SOURCE_ROOT: ${{ github.workspace }}
+        run: |
+          make --no-print-directory -C .plugin-tooling check NAME="$PLUGIN" CORE="$CORE"
+          make --no-print-directory -C .plugin-tooling audit NAME="$PLUGIN" CORE="$CORE"
+          make --no-print-directory -C .plugin-tooling build NAME="$PLUGIN"
+          if [ -d "$DIRECTORY/tests/browser" ] || [ -d "$DIRECTORY/tests/acceptance" ] || [ -d "$DIRECTORY/tests/e2e" ]; then
+            make --no-print-directory -C .plugin-tooling acceptance NAME="$PLUGIN" CORE="$CORE"
+          fi
+
+  consumer-plan:
+    permissions:
+      contents: read
+    name: Public contract consumers
+    needs: [changes, core-wheel]
+    if: needs.changes.outputs.full_ci == 'true' && (needs.changes.outputs.contracts == 'true') && needs.changes.outputs.lane != 'macos' # Core candidate-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      selected: ${{ steps.plan.outputs.selected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: helmut-hoffer-von-ankershoffen/heinzel-plugins
+          ref: 2c25b2f6d77a149369ecb044cdc753ef3cf0f36c # heinzel-plugins main: menu bar sections (#156), clock work left (#159), Google kinds (#157), working location (#160), tool set (#162)
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-core
+          path: candidate
+      - name: Check out this exact core revision's bootstrap action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .core-bootstrap
+          sparse-checkout: .github/actions/setup-uv
+          persist-credentials: false
+      - uses: ./.core-bootstrap/.github/actions/setup-uv
+      - id: plan
+        run: |
+          make plan CONTRACT=core:plugin-api@1 CORE="$(realpath candidate/*.whl)" > plan.json
+          matrix="$(python -c 'import json; print(json.dumps({"include":json.load(open("plan.json"))["include"]}))')"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "selected=$(python -c 'import json; print(bool(json.load(open("plan.json"))["include"]))')" >> "$GITHUB_OUTPUT"
+          cat plan.json >> "$GITHUB_STEP_SUMMARY"
+
+  consumer-check:
+    permissions:
+      contents: read
+    name: Consumer (${{ matrix.name }})
+    needs: consumer-plan
+    if: needs.consumer-plan.outputs.selected == 'True'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.consumer-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: helmut-hoffer-von-ankershoffen/heinzel-plugins
+          ref: 2c25b2f6d77a149369ecb044cdc753ef3cf0f36c # heinzel-plugins main: menu bar sections (#156), clock work left (#159), Google kinds (#157), working location (#160), tool set (#162)
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-core
+          path: candidate
+      - name: Check out this exact core revision's bootstrap action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .core-bootstrap
+          sparse-checkout: .github/actions/setup-uv
+          persist-credentials: false
+      - uses: ./.core-bootstrap/.github/actions/setup-uv
+      - name: Test one consumer against the built public contract
+        env:
+          PLUGIN: ${{ matrix.name }}
+          CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }} # the plugins' screenshot guard scans for these
+        run: make check NAME="$PLUGIN" CORE="$(realpath candidate/*.whl)"
+
+  stop-after-dependency-review:
+    name: Stop after dependency-review failure
+    # Each cheap check can cancel as soon as it fails; the expensive jobs start in parallel.
+    needs: [dependency-review]
+    if: failure() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancels this run only
+    steps:
+      - name: Cancel the remaining jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID" --repo "$REPOSITORY"
+
+  stop-after-commits:
+    name: Stop after commits failure
+    # Each cheap check can cancel as soon as it fails; the expensive jobs start in parallel.
+    needs: [commits]
+    if: failure() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancels this run only
+    steps:
+      - name: Cancel the remaining jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID" --repo "$REPOSITORY"
+
+  stop-after-lint:
+    name: Stop after lint failure
+    # Each cheap check can cancel as soon as it fails; the expensive jobs start in parallel.
+    needs: [lint]
+    if: failure() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancels this run only
+    steps:
+      - name: Cancel the remaining jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID" --repo "$REPOSITORY"
+
+  stop-after-secrets:
+    name: Stop after secrets failure
+    # Each cheap check can cancel as soon as it fails; the expensive jobs start in parallel.
+    needs: [secrets]
+    if: failure() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancels this run only
+    steps:
+      - name: Cancel the remaining jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID" --repo "$REPOSITORY"
+
+  stop-after-setup:
+    name: Stop after setup failure
+    # Each cheap check can cancel as soon as it fails; the expensive jobs start in parallel.
+    needs: [setup]
+    if: failure() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancels this run only
+    steps:
+      - name: Cancel the remaining jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID" --repo "$REPOSITORY"
+
+  stop-after-audit:
+    name: Stop after audit failure
+    # Each cheap check can cancel as soon as it fails; the expensive jobs start in parallel.
+    needs: [audit]
+    if: failure() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write # cancels this run only
+    steps:
+      - name: Cancel the remaining jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID" --repo "$REPOSITORY"
+
+  release-candidate-source:
+    name: Release candidate source
+    needs: changes
+    if: needs.changes.outputs.full_release == 'true' && needs.changes.outputs.lane != 'macos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+      - name: Bind the actual tested tree to the exact release head
+        run: python3 -I scripts/release_candidate.py record --output reports/release-candidate.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate-source
+          path: reports/release-candidate.json
+          if-no-files-found: error
+
+  # The quarantine lane (scripts/quarantine.py): tests/quarantine.toml takes a known flake out of every required job
+  # for at most 7 days. The required registry fails on an expired entry.
+  # The separate advisory quarantine lane runs on the full candidate.
+  quarantine-registry:
+    permissions:
+      contents: read
+    needs: admission
+    if: github.event_name != 'push' || needs.admission.outputs.full != 'false'
+    name: Quarantine registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+      - run: make quarantine-check
+
+  quarantine-plan:
+    permissions:
+      contents: read
+    name: Quarantine plan
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && ((github.event_name != 'pull_request' || needs.changes.outputs.full_ci == 'true') && needs.changes.outputs.core == 'true' && needs.changes.outputs.site_only != 'true') # Core candidate-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      selected: ${{ steps.plan.outputs.selected }}
+      browsers: ${{ steps.plan.outputs.browsers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: false
+      - id: plan
+        run: make --no-print-directory quarantine-plan >> "$GITHUB_OUTPUT"
+
+  quarantine:
+    permissions:
+      contents: read
+    name: Quarantine (${{ matrix.os }})
+    needs: [changes, quarantine-plan]
+    # Non-blocking by design: not in `CI OK`, and `make test-quarantine` exits 0 whatever the tests do.
+    if: needs.changes.outputs.full_ci == 'true' && ((github.event_name != 'pull_request' || needs.changes.outputs.full_ci == 'true') && needs.quarantine-plan.outputs.selected == 'true') # Core candidate-only
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || matrix.os }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        exclude: ${{ fromJSON(needs.changes.outputs.lane_exclude || '[]') }} # main lanes
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # an end-to-end entry may clone this repository
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: false # the required jobs own the cache
+      - name: Use Ubuntu's primary archive for browser dependencies
+        if: matrix.os == 'ubuntu-24.04' && needs.quarantine-plan.outputs.browsers == 'true'
+        run: sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+      - name: Fetch the pinned pnpm for the browser installer
+        if: needs.quarantine-plan.outputs.browsers == 'true'
+        run: make web-pnpm
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, for the gh release-asset fallback only
+      - name: Install browser runtimes and host dependencies
+        if: needs.quarantine-plan.outputs.browsers == 'true'
+        run: make test-browser-deps
+      - name: Run only the quarantined tests, retrying a failure up to 3 times, and report each result
+        run: make test-quarantine
+        env:
+          VERBOSE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read-only; as in the e2e job, for an end-to-end entry
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quarantine-report-${{ matrix.os }}
+          path: reports/quarantine.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  focused-tests:
+    name: Focused tests (${{ matrix.lane }})
+    needs: changes
+    if: needs.changes.outputs.focused_mode != ''
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.SELF_HOSTED_MAC != 'off' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && (github.triggering_actor == github.repository_owner || github.triggering_actor == 'github-actions[bot]'))) && fromJSON('["self-hosted","heinzel-mac-ci"]') || matrix.os }} # heinzel-mac: trusted events only, fork PRs stay hosted
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.focused_matrix || '{"include":[]}') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+          save-cache: false
+      - name: Use Ubuntu's primary archive for browser dependencies
+        if: runner.os == 'Linux' && matrix.kind == 'e2e'
+        run: sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
+      - name: Fetch the pinned pnpm for the browser installer
+        if: matrix.kind == 'e2e'
+        run: make web-pnpm
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, for the gh release-asset fallback only
+      - name: Install browser runtimes and host dependencies
+        if: matrix.kind == 'e2e'
+        run: make test-browser-deps
+      - name: Run the exact reviewed selection with fresh evidence
+        env:
+          FOCUSED_LANE: ${{ matrix.lane }}
+          FOCUSED_CI_PLANS: ${{ vars.FOCUSED_CI_PLANS }}
+          FOCUSED_CI_PLANS_V2_0: ${{ vars.FOCUSED_CI_PLANS_V2_0 }}
+          FOCUSED_CI_PLANS_V2_1: ${{ vars.FOCUSED_CI_PLANS_V2_1 }}
+          FOCUSED_CI_PLANS_V2_2: ${{ vars.FOCUSED_CI_PLANS_V2_2 }}
+          FOCUSED_CI_PLANS_V2_3: ${{ vars.FOCUSED_CI_PLANS_V2_3 }}
+          BATCH_BASE: ${{ needs.changes.outputs.focused_base }}
+          PYTHONPATH: .
+        run: uv run --no-build --frozen --script scripts/focused_coverage.py
+      - name: Upload focused CI evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: focused-pr-evidence-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/focused-evidence/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The coverage floor, judged inside the pull request's own run (scripts/coverage_floor.py): this run tests the pull
+  # request's merge commit, so there is no stale tested base and no separate check. CI OK requires it on pull requests
+  # and dispatched runs; its verdict names measured vs required percent, the scope and the least covered files, and a
+  # broken judge says TOOL ERROR. A push to main has no floor job: main's coverage is the Coverage job's own threshold.
+  coverage-floor:
+    permissions:
+      contents: read
+    name: Coverage floor
+    needs: [changes, coverage]
+    if: ${{ !cancelled() && needs.changes.outputs.full_ci == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && needs.changes.outputs.lane != 'macos') }} # Core coverage floor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verdict: ${{ steps.judge.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the total this run's Coverage job measured
+        if: needs.coverage.result == 'success' || needs.coverage.result == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-total
+          path: ${{ runner.temp }}/coverage-total
+      - id: judge
+        name: Judge the coverage floor of this run's merge commit
+        if: ${{ !cancelled() }} # also after a failed download: the judge names a missing total
+        env:
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
+          COVERAGE_TOTAL: ${{ runner.temp }}/coverage-total/coverage-total.txt
+          UNCOVERED: ${{ needs.coverage.outputs.uncovered }}
+          FOCUSED_MODE: ${{ needs.changes.outputs.focused_mode }}
+          AFFECTED: ${{ needs.changes.outputs.affected }}
+        run: python3 -I scripts/coverage_floor.py
+
+  # Sonar ratings (scripts/sonar_ratings.py, ADR 0167). On a pull request: its new code must be rated A once
+  # SonarCloud analysed this head (polled); main's overall ratings below A only warn. CI OK requires it on pull
+  # requests. On a push to main: the overall ratings must be A, so a sub-A main fails red here and stays loud.
+  sonar-ratings:
+    permissions:
+      contents: read
+    name: Sonar ratings
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.result == 'success' || github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' # Core coverage floor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15 # up to 10 minutes of polling for the pull request's analysis
+    outputs:
+      verdict: ${{ steps.judge.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: judge
+        name: New code (pull request) or main's overall code is rated A
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I scripts/sonar_ratings.py
+
+  ci-ok:
+    permissions:
+      actions: read # names a job no hosted runner acquired as abandoned
+      contents: read
+    name: CI OK
+    if: always() && (github.event_name != 'push' || needs.admission.outputs.full != 'false')
+    needs: [admission, batch-full, dependency-review, commits, changes, lint, secrets, setup, audit, test, coverage-tests, coverage, perf, site-tests, e2e, template, macos-tests, macos-web, macos-supervised, macos-apps, macos-smoke, electron, build, core-wheel, upgrade, local-plugin-plan, local-plugin-check, consumer-plan, consumer-check, release-candidate-source, quarantine-registry, focused-tests, coverage-floor, sonar-ratings, macos-main]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Fail if any required job failed, naming each with its verdict
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          JOBS_API: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+          ANNOTATIONS_API: repos/${{ github.repository }}/check-runs
+        run: |
+          # A skipped job is one the selection did not choose: fine here; the next step checks what was required.
+          jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped")
+            | "::error::Required job \(.key) ended with \(.value.result)\(if .value.outputs.verdict then ": " + .value.outputs.verdict else "" end)"' <<< "$NEEDS"
+          # A job GitHub never gave a runner (no runner, no step, "not acquired") is abandoned: an infra failure a rerun
+          # clears, not a test failure. Unreadable job data names nothing; the loop below fails the run either way.
+          failed=false
+          for result in $RESULTS; do case "$result" in success | skipped) ;; *) failed=true ;; esac; done
+          if [ "$failed" = true ]; then
+            abandoned=()
+            while IFS=$'\t' read -r id name; do
+              [ -n "$id" ] || continue
+              if gh api "$ANNOTATIONS_API/$id/annotations" --jq '.[].message' 2>/dev/null \
+                | grep -q 'was not acquired by Runner'; then abandoned+=("$name"); fi
+            done < <(gh api --paginate "$JOBS_API?per_page=100" --jq '.jobs[]
+              | select((.conclusion == "cancelled" or .conclusion == "failure") and (.runner_name // "") == ""
+                and (.steps | length) == 0) | [.id, .name] | @tsv' 2>/dev/null || true)
+            for name in "${abandoned[@]}"; do
+              echo "::error::Job $name was abandoned: no hosted runner acquired it (infra failure, not a test failure)"
+            done
+            if [ "${#abandoned[@]}" -gt 0 ]; then echo "Infra failure: ${#abandoned[@]} job(s) abandoned"; fi
+          fi
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) echo "A required job ended with: $result"; exit 1 ;;
+            esac
+          done
+      - name: Require successful focused workload and all owning checks
+        if: github.event_name == 'schedule' || needs.changes.outputs.focused_mode != ''
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULED_MAINTENANCE: ${{ needs.changes.outputs.scheduled_maintenance }}
+        run: |
+          required=(admission changes lint secrets audit quarantine-registry)
+          if [ "$EVENT" = schedule ]; then
+            if [ "$SCHEDULED_MAINTENANCE" != true ]; then
+              echo "::error::Scheduled maintenance was not selected"
+              exit 1
+            fi
+          else
+            required+=(focused-tests)
+            if [ "$EVENT" = pull_request ]; then required+=(commits dependency-review); fi
+          fi
+          for job in "${required[@]}"; do
+            jq -e --arg job "$job" '.[$job].result == "success"' <<< "$RESULTS" >/dev/null \
+              || { echo "::error::Required $EVENT workload job did not pass: $job"; exit 1; }
+          done
+      - name: Require the complete direct CI workload # the nightly too: the full macOS matrix must pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          SURFACE_ONLY: ${{ needs.changes.outputs.surface_only }}
+          PLUGINS: ${{ needs.local-plugin-plan.outputs.selected }}
+          FULL_RELEASE: ${{ needs.changes.outputs.full_release }}
+          FULL_MATRIX: ${{ needs.changes.outputs.full_matrix }}
+          HEAD_REF: ${{ github.head_ref }}
+          SITE_ONLY: ${{ needs.changes.outputs.site_only }}
+          HOMEPAGE_ONLY: ${{ needs.changes.outputs.homepage_only }}
+          CORE: ${{ needs.changes.outputs.core }}
+          NOTIFIER: ${{ needs.changes.outputs.notifier }}
+          ELECTRON: ${{ needs.changes.outputs.electron }}
+          UPGRADE: ${{ needs.changes.outputs.upgrade }} # Core upgrade lane
+          MACOS_FULL: ${{ needs.changes.outputs.macos_full }}
+          APPLE_BUILD: ${{ needs.changes.outputs.apple_build }}
+          CONTRACTS: ${{ needs.changes.outputs.contracts }}
+          PLUGIN_PATHS: ${{ needs.changes.outputs.plugins }}
+          LANE: ${{ needs.changes.outputs.lane }} # main lanes
+        run: |
+          required=(admission changes lint secrets setup audit test coverage-tests coverage perf e2e template macos-tests macos-web macos-supervised macos-apps electron build core-wheel local-plugin-plan consumer-plan consumer-check quarantine-registry)
+          case "${LANE:-all}" in # main lanes
+            linux) required=(admission changes lint secrets setup audit test coverage-tests coverage perf e2e template electron build core-wheel local-plugin-plan consumer-plan consumer-check quarantine-registry macos-main) ;; # main lanes
+            macos) required=(admission changes secrets macos-tests macos-web macos-supervised macos-apps build quarantine-registry) ;; # main lanes
+          esac # main lanes
+          if [ "$EVENT" = pull_request ]; then required+=(commits dependency-review); fi
+          if [ "${PLUGINS:-False}" = True ]; then required+=(local-plugin-check); fi
+          # The list follows the selector outputs of the changes job and the `if` of each job; ci_test.py runs this
+          # script against every (event, selection) pair and fails when a required job is not one the selection runs.
+          drop() { local keep=() job x; for job in "${required[@]}"; do for x in "$@"; do [ "$job" = "$x" ] && continue 2; done; keep+=("$job"); done; required=("${keep[@]}"); }
+          if [ "${SURFACE_ONLY:-false}" = true ]; then
+            # An Apple-only or prose-only pull request (contexts.toml, level L0) skips the Python jobs; macos-specific
+            # does not run next to site_only.
+            required=(admission changes lint secrets commits dependency-review quarantine-registry)
+            if [ "${SITE_ONLY:-false}" = true ]; then required+=(site-tests); else required+=(macos-tests macos-apps); fi
+          elif [ "${CORE:-true}" != true ]; then
+            # No core workload: keep policy, selected plugin jobs, and the macOS dispatch on main.
+            required=(admission changes secrets quarantine-registry)
+            if [ "$EVENT" = push ] && [ "${LANE:-all}" = linux ]; then required+=(macos-main); fi
+
+            [ "$EVENT" != pull_request ] || required+=(commits dependency-review)
+            [ "${PLUGIN_PATHS:-false}" != true ] || required+=(local-plugin-plan)
+            [ "${PLUGINS:-False}" != True ] || required+=(local-plugin-check)
+          elif [ "$EVENT" = pull_request ] && [ "${FULL_RELEASE:-true}" != true ] && [ "${FULL_MATRIX:-true}" != true ] \
+            && [[ "${HEAD_REF:-}" != release/* ]] && [ "${LANE:-all}" = all ]; then
+            # An ordinary pull request (not a release candidate or integration PR) requires what its paths select.
+            if [ "${SITE_ONLY:-false}" = true ]; then drop test coverage-tests coverage perf e2e template; required+=(site-tests); fi
+            [ "${ELECTRON:-true}" = true ] || drop electron
+            drop macos-web macos-supervised # an ordinary pull request runs no Mac end-to-end suite
+            # The Mac unit and integration cells follow the upgrade lane, the macOS-only tests their own selection.
+            # A site-only change starts neither part, whatever the Mac selectors answer: each job's `if` excludes it.
+            { [ "${SITE_ONLY:-false}" != true ] && { [ "${MACOS_FULL:-true}" = true ] || [ "${UPGRADE:-true}" = true ]; }; } || drop macos-tests
+            { [ "${SITE_ONLY:-false}" != true ] && [ "${APPLE_BUILD:-true}" = true ]; } || [ "${NOTIFIER:-true}" = true ] || drop macos-apps
+            [ "${CONTRACTS:-true}" = true ] || drop consumer-plan consumer-check
+            [ "${PLUGIN_PATHS:-true}" = true ] || [ "${CONTRACTS:-true}" = true ] || drop local-plugin-plan
+          fi
+          # Core upgrade lane: keep the run's wheel and upgrade proof after any ordinary inventory reset.
+          if [ "${LANE:-all}" != macos ]; then drop core-wheel; required+=(core-wheel); [ "${UPGRADE:-true}" = false ] || required+=(upgrade); fi # Core upgrade lane
+          # The coverage floor: on every pull request, and on a dispatched run outside the macOS main lane.
+          if [ "$EVENT" = pull_request ] || { [ "$EVENT" = workflow_dispatch ] && [ "${LANE:-all}" != macos ]; }; then required+=(coverage-floor); fi # Core coverage floor
+          if [ "$EVENT" = pull_request ]; then required+=(sonar-ratings); fi # Core coverage floor
+          if [ "${HOMEPAGE_ONLY:-false}" = true ]; then
+            required=(admission changes lint secrets audit quarantine-registry site-tests)
+            if [ "$EVENT" = pull_request ]; then required+=(commits dependency-review sonar-ratings); fi
+          fi
+          # One jq for the whole list: the first required job, in order, whose result is not success. RESULTS that jq
+          # cannot read fails on the first job.
+          failed="$(jq -r '. as $r | first($ARGS.positional[] | select($r[.].result != "success")) // empty' \
+            --args "${required[@]}" <<< "$RESULTS")" || failed="${required[0]}"
+          if [ -n "$failed" ]; then echo "::error::Required full CI job did not pass: $failed"; exit 1; fi

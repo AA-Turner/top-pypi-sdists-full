@@ -1,0 +1,279 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "django-smart-ratelimit"
+version = "4.17.0"
+description = "A flexible and efficient rate limiting library for Django applications"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+keywords = ["django", "rate-limiting", "redis", "middleware", "decorator"]
+authors = [
+    {name = "Yasser Shkeir", email = "shkeiryasser@gmail.com"},
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: Django",
+    "Framework :: Django :: 3.2",
+    "Framework :: Django :: 4.2",
+    "Framework :: Django :: 5.0",
+    "Framework :: Django :: 5.1",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = [
+    "Django>=3.2",
+    "asgiref>=3.6.0",
+]
+
+[project.optional-dependencies]
+redis = [
+    "redis>=4.0",
+    "hiredis>=2.0",
+]
+mongodb = [
+    "pymongo>=4.0",
+]
+memcached = [
+    "pymemcache>=4.0",
+]
+jwt = [
+    "PyJWT>=2.0",
+]
+drf = [
+    "djangorestframework>=3.12",
+]
+prometheus = [
+    "prometheus-client>=0.14.0",
+]
+opentelemetry = [
+    "opentelemetry-api>=1.20.0",
+    "opentelemetry-sdk>=1.20.0",
+]
+geoip = [
+    "geoip2>=4.0",
+]
+graphql = [
+    "graphene>=3.0",
+]
+# Not in "all": django-modern-rest needs Python 3.11+ and Django 5.0+.
+dmr = [
+    "django-modern-rest>=0.17",
+]
+all = [
+    "redis>=4.0",
+    "hiredis>=2.0",
+    "pymongo>=4.0",
+    "pymemcache>=4.0",
+    "PyJWT>=2.0",
+    "djangorestframework>=3.12",
+    "prometheus-client>=0.14.0",
+    "opentelemetry-api>=1.20.0",
+    "opentelemetry-sdk>=1.20.0",
+]
+dev = [
+    "pytest>=7.0",
+    # !=4.13.* is a hard exclusion, not caution: pytest-django 4.13.0 accesses
+    # PytestDjangoTestCase._pre_setup_ran_eagerly (fixtures.py:292), which is
+    # absent on Django <= 5.1, so every DB-backed test errors with
+    # "AttributeError: type object 'PytestDjangoTestCase' has no attribute
+    # '_pre_setup_ran_eagerly'". This project still supports Django 3.2-5.1
+    # (see the Framework :: Django classifiers above). 4.13.0 is the only
+    # release carrying the bug and no 4.13.1 was published; 4.14.0 fixes it.
+    # Verified on Django 5.1: 4.13.0 -> AttributeError on every DB-backed
+    # test, 4.14.0 -> passes.
+    #
+    # Hence an exclusion rather than an upper bound. Both bounds get it wrong
+    # in opposite directions: `<4.13` excludes the bug but also locks out
+    # 4.14+, i.e. the fix; `<4.14` (proposed in #110) keeps 4.13.0 as the
+    # newest installable release, i.e. it pins to the bug. `!=4.13.*` skips
+    # the one broken series and tracks everything after it.
+    "pytest-django>=4.5,!=4.13.*",
+    "pytest-asyncio>=0.21",
+    "pytest-cov>=4.0",
+    "black>=22.0",
+    "flake8>=5.0",
+    "flake8-docstrings>=1.7",
+    "isort>=5.0",
+    "mypy>=1.8,<2.6",
+    "pre-commit>=2.20",
+    "django-stubs>=5,<7",
+    "bandit>=1.7",
+    "pip-audit>=2.0",
+    "build>=0.8",
+    "twine>=4.0",
+    "tox>=4.0",
+    # Every optional backend and integration, so their tests run.
+    "django-smart-ratelimit[all]",
+]
+docs = [
+    "mkdocs-material>=9.7.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/YasserShkeir/django-smart-ratelimit"
+Documentation = "https://django-smart-ratelimit.readthedocs.io"
+Repository = "https://github.com/YasserShkeir/django-smart-ratelimit"
+Issues = "https://github.com/YasserShkeir/django-smart-ratelimit/issues"
+Discussions = "https://github.com/YasserShkeir/django-smart-ratelimit/discussions"
+Changelog = "https://github.com/YasserShkeir/django-smart-ratelimit/blob/main/CHANGELOG.md"
+Funding = "https://www.yasser-shkeir.com/donate"
+
+[project.entry-points."pytest11"]
+django_smart_ratelimit = "django_smart_ratelimit.testing"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/django_smart_ratelimit",
+    "/tests",
+    "/docs",
+    "/CHANGELOG.md",
+]
+# The demo project integration_tests.yml runs with runserver; not part of the
+# test suite.
+exclude = [
+    "/tests/test_project",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["django_smart_ratelimit"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "--verbose",
+    "--tb=short",
+    "--strict-markers",
+    "--disable-warnings",
+]
+testpaths = ["tests"]
+# tests/test_project is the demo project integration_tests.yml runs with
+# runserver; it holds no pytest tests.
+norecursedirs = ["tests/test_project"]
+python_files = ["test_*.py", "*_test.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "benchmark: marks tests as benchmarks (deselect with '-m \"not benchmark\"')",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+    "asyncio: marks tests as async tests",
+    "e2e: real-backend end-to-end scenario tests (live Redis/Mongo/DB)",
+]
+
+[tool.coverage.run]
+source = ["django_smart_ratelimit"]
+omit = [
+    "*/tests/*",
+    "*/test_*",
+    "*/migrations/*",
+    "*/venv/*",
+    "*/env/*",
+    "*/__pycache__/*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "if self.debug:",
+    "if settings.DEBUG",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if 0:",
+    "if __name__ == .__main__.:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]
+show_missing = true
+skip_covered = false
+
+[tool.black]
+line-length = 88
+target-version = ['py39']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+    \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | _build
+  | buck-out
+  | build
+  | dist
+  | migrations
+)/
+'''
+
+[tool.mypy]
+# The lowest target mypy 2.x accepts; the package itself supports Python 3.9.
+python_version = "3.10"
+check_untyped_defs = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_decorators = true
+strict_optional = true
+strict_equality = true
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = [
+    "django_smart_ratelimit.backends.redis_backend",
+    "django_smart_ratelimit.backends.mongodb",
+]
+ignore_errors = true
+
+# flake8 reads .flake8 (it does not read pyproject.toml).
+
+[tool.isort]
+profile = "black"
+multi_line_output = 3
+line_length = 88
+known_django = "django"
+known_first_party = "django_smart_ratelimit"
+sections = ["FUTURE", "STDLIB", "THIRDPARTY", "DJANGO", "FIRSTPARTY", "LOCALFOLDER"]
+
+# Note: Version management is handled by `make release VERSION=x.y.z`
+# See RELEASE_GUIDE.md for the release workflow.
+
+[tool.djlint]
+ignore = "H025,H014"
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+tag_format = "v$version"
+version_scheme = "semver"
+version_provider = "pep621"
+version_files = [
+    "django_smart_ratelimit/__init__.py:__version__",
+    "pyproject.toml:version"
+]

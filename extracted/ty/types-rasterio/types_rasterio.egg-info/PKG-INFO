@@ -1,0 +1,43 @@
+Metadata-Version: 2.4
+Name: types-rasterio
+Version: 1.5.2.20261224
+Summary: Typing stubs for rasterio
+License-Expression: Apache-2.0
+Project-URL: Homepage, https://github.com/python/typeshed
+Project-URL: GitHub, https://github.com/python/typeshed
+Project-URL: Changes, https://github.com/typeshed-internal/stub_uploader/blob/main/data/changelogs/rasterio.md
+Project-URL: Issue tracker, https://github.com/python/typeshed/issues
+Project-URL: Chat, https://gitter.im/python/typing
+Classifier: Programming Language :: Python :: 3
+Classifier: Typing :: Stubs Only
+Requires-Python: >=3.12
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: numpy>=2
+Requires-Dist: click>=8
+Requires-Dist: affine>=3
+Dynamic: license-file
+
+## Typing stubs for rasterio
+
+This is a [type stub package](https://typing.python.org/en/latest/tutorials/external_libraries.html)
+for the [`rasterio`](https://github.com/rasterio/rasterio) package. It can be used by type checkers
+to check code that uses `rasterio`. This version of
+`types-rasterio` aims to provide accurate annotations for
+`rasterio==1.5.2`.
+
+This package is part of the [typeshed project](https://github.com/python/typeshed).
+All fixes for types and metadata should be contributed there.
+See [the README](https://github.com/python/typeshed/blob/main/README.md)
+for more details. The source for this package can be found in the
+[`stubs/rasterio`](https://github.com/python/typeshed/tree/main/stubs/rasterio)
+directory.
+
+This package was tested with the following type checkers:
+* [mypy](https://www.mypy-lang.org/) 2.5.0
+* [pyrefly](https://pyrefly.org/) 1.5.3
+* [pyright](https://microsoft.github.io/pyright/) 1.1.414
+* [ty](https://docs.astral.sh/ty/) 1.4.0
+
+It was generated from typeshed commit
+[`a911d262bac0e220658253a12a74e4a6712b1d82`](https://github.com/python/typeshed/commit/a911d262bac0e220658253a12a74e4a6712b1d82).

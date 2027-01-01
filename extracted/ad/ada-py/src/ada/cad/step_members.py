@@ -16,7 +16,8 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Mapping
 
 #: The property's name.
 MEMBER = "ada:member"
@@ -27,9 +28,32 @@ _NO_NAME = re.compile(r"^(|solid|compound|compsolid|shell|body|none|untitled|ope
 
 _STATEMENT = re.compile(r"#(\d+)\s*=\s*([^;']*(?:'[^']*'[^;']*)*);")
 _STRING = re.compile(r"'((?:[^']|'')*)'")
+_DATA = re.compile(r"'[^']*'|/\*(?s:.*?)\*/|DATA;")
+_COMMENT = r"/\*(?s:.*?)\*/"
+#: A whole string (its content in group 1) or a whole comment, else the start of one that is not closed.
+_QUOTED = re.compile(rf"'([^']*(?:''[^']*)*)'(?!')|{_COMMENT}|'|/\*")
+#: Text up to a string or a comment that is not closed. While there is more to read, also up to a quote or a slash at
+#: the end, which may be the first of two characters that belong together.
+_WHOLE = re.compile(rf"(?:[^'/]++|'[^']*+(?:''[^']*+)*+'|{_COMMENT}|/(?!\*))*+")
+_WHOLE_SO_FAR = re.compile(rf"(?:[^'/]++|'[^']*+(?:''[^']*+)*+'(?=[^'])|{_COMMENT}|/(?=[^*]))*+")
+#: The rest of a string up to its last quote, which is not part of it.
+_STRING_REST = re.compile(r"[^']*(?:''[^']*)*")
 _REF = re.compile(r"#(\d+)")
 _KIND = re.compile(r"\s*([A-Z0-9_]+)\s*\(")
-_ESCAPE = re.compile(r"\\X2\\((?:[0-9A-Fa-f]{4})*)\\X0\\|\\X\\([0-9A-Fa-f]{2})|\\\\")
+#: The directives of a STEP string. ``\N\`` and ``\T\`` are what OCCT writes for a line break and a tab.
+_ESCAPE = re.compile(
+    r"\\X2\\(?P<x2>(?:[0-9A-Fa-f]{4})*)\\X0\\|\\X4\\(?P<x4>(?:[0-9A-Fa-f]{8})*)\\X0\\|\\X\\(?P<x>[0-9A-Fa-f]{2})"
+    r"|\\S\\(?P<s>[\x20-\x7e])|\\P(?P<page>[A-I])\\|\\(?P<c>[NT])\\|\\\\"
+)
+#: Text up to a string that is written anew (``restate_strings``), one with a directive or a line break in it, and the
+#: content of that string.
+_RESTATED = re.compile(rf"((?:[^'/]++|{_COMMENT}|/|'[^'\\\r\n]*+(?:''[^'\\\r\n]*+)*+')*+)(?:'([^']*+(?:''[^']*+)*+)')?")
+#: The start of the keyword a header ends before, at the end of a text.
+_DATA_CUT = re.compile(r"(?:D|DA|DAT|DATA)\Z")
+#: A string is taken whole up to this many characters, or a part of the file if that is more.
+_LONGEST = 1 << 16
+#: How a STEP file is opened to be written again to the byte, whatever is in it.
+_AS_IT_IS = dict(encoding="utf-8", errors="surrogateescape", newline="")
 _SOLIDS = ("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "FACETED_BREP")
 #: The kinds that say what a body is, by a part of their names, which holds for their subtypes too.
 _KEPT = re.compile("PRODUCT|DEFINITION|REPRESENTATION|ASSEMBLY|BREP|SHELL")
@@ -65,13 +89,26 @@ def step_string(text: str) -> str:
 
 
 def step_text(raw: str) -> str:
-    """The text a STEP string (without its outer quotes) stands for. A line break inside it is no part of it."""
+    r"""The text a STEP string (without its outer quotes) stands for: ``\X2\``, ``\X4\``, ``\X\`` and ``\S\`` as their
+    characters, doubled quotes and backslashes as one. A line break inside it is no part of it."""
+    page = "iso8859-1"
 
     def one(m: re.Match) -> str:
-        if m.group(1) is not None:
-            return bytes.fromhex(m.group(1)).decode("utf-16-be", errors="replace")
-        if m.group(2) is not None:
-            return bytes.fromhex(m.group(2)).decode("latin-1")
+        nonlocal page
+        kind, value = m.lastgroup, m.group(m.lastgroup) if m.lastgroup else ""
+        if kind == "x2":
+            return bytes.fromhex(value).decode("utf-16-be", errors="replace")
+        if kind == "x4":
+            return bytes.fromhex(value).decode("utf-32-be", errors="replace")
+        if kind == "x":
+            return bytes.fromhex(value).decode("latin-1")
+        if kind == "s":  # a character of the upper half of the ISO 8859 part that \P.\ chose, the first by itself
+            return bytes([ord(value) + 128]).decode(page, errors="replace")
+        if kind == "page":
+            page = f"iso8859-{ord(value) - 64}"
+            return ""
+        if kind == "c":
+            return "\n" if value == "N" else "\t"
         return "\\"
 
     return _ESCAPE.sub(one, re.sub(r"[\r\n]", "", raw).replace("''", "'"))
@@ -234,20 +271,125 @@ def member_doc(
     return doc
 
 
-def with_written_names(text: str, names: Iterable[str]) -> str:
-    """``text``, as OCCT's writer wrote it, with those of ``names`` right that are not ASCII: the writer takes the
-    UTF-8 bytes of a name for Latin-1 characters and encodes them once more, and may break a line inside one. Every
-    other string stays as it is, and with ASCII names only so does the whole text."""
-    asked = {n.encode("utf-8").decode("latin-1"): n for n in names if not n.isascii()}
-    if not asked:
+def _miswritten(names: Iterable[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Those of ``names`` that OCCT's writer gets wrong, by the text and by the raw string it writes for them: it takes
+    the UTF-8 bytes of a name for Latin-1 characters and encodes them once more, and leaves what looks like a
+    directive (``\\S\\d``) as it is, with which it stands for another character."""
+    coded, literal = {}, {}
+    for n in names:
+        written = n.encode("utf-8").decode("latin-1")
+        if not n.isascii():
+            coded[written] = n
+        raw = written.replace("'", "''")
+        if "\\" in n and "\\\\" not in n and step_text(raw) != written:
+            literal[raw] = n
+    return coded, literal
+
+
+def _data_at(text: str) -> int:
+    """Where the DATA section of a STEP file starts, -1 when that is not in ``text``."""
+    return next((m.start() for m in _DATA.finditer(text) if m.group(0)[0] == "D"), -1)
+
+
+def with_written_names(text: str, names: Iterable[str], *, whole: bool = True) -> str:
+    """``text``, as OCCT's writer wrote it, with those of ``names`` right that it gets wrong (:func:`_miswritten`; it
+    may also break a line inside one). Every other string stays as it is, and so does the whole text when there is
+    no such name. ``whole`` False: ``text`` is a part of the file after its header."""
+    coded, literal = _miswritten(names)
+    if not coded and not literal:
         return text
 
     def one(m: re.Match) -> str:
-        name = None if m.group(0).isascii() else asked.get(_readable(step_text(m.group(1))))
+        if m.group(1) is None:  # a comment
+            return m.group(0)
+        name = literal.get(re.sub(r"[\r\n]", "", m.group(1))) if literal else None
+        if name is None and not m.group(0).isascii():
+            name = coded.get(_readable(step_text(m.group(1))))
         return m.group(0) if name is None else step_string(name)
 
-    at = max(text.find("DATA;"), 0)
-    return text[:at] + _STRING.sub(one, text[at:])
+    at = max(_data_at(text), 0) if whole else 0
+    return text[:at] + _QUOTED.sub(one, text[at:])
+
+
+def _parts(src, size: int) -> Iterator[tuple[str, bool]]:
+    """The text of an open STEP file in parts of about ``size`` characters, each with whether its strings can be
+    looked at: every string in it is then whole, and what is in a comment is no string.
+
+    A part that may not be looked at is a piece of a comment, or of a string longer than any name (a file with a
+    quote missing ends in one). So a part is never much longer than ``size``, whatever the file holds, and the text
+    is gone through once: what is open at the end of a part is remembered, not worked out again."""
+    longest = max(size, _LONGEST)
+    text, inside, more = "", "", True
+    while more:
+        chunk = src.read(size)
+        more = bool(chunk)
+        text += chunk
+        while inside or text:
+            if inside:
+                if inside == "'":
+                    at = _STRING_REST.match(text).end()
+                    closed = at < len(text) - more  # a last quote may be the first of two
+                    end = at + closed
+                else:
+                    at = text.find("*/")
+                    closed = at >= 0
+                    end = at + 2 if closed else len(text) - (more and text.endswith("*"))
+                if end:
+                    yield text[:end], False
+                text = text[end:]
+                if not closed:
+                    break
+                inside = ""
+                continue
+            end = (_WHOLE_SO_FAR if more else _WHOLE).match(text).end()
+            if end == len(text):
+                if more and (cut := _DATA_CUT.search(text, max(end - 4, 0))):
+                    end = cut.start()
+            elif text.startswith("/*", end):
+                inside = "/*"
+            elif text[end] == "'" and (not more or len(text) - end >= longest):
+                inside = "'"
+            end += len(inside)
+            if end:
+                yield text[:end], True
+            text = text[end:]
+            if not inside:
+                break  # what is left goes on in what is still to be read
+
+
+def rewrite_names(path: str | Path, names: Iterable[str], size: int = 1 << 22) -> None:
+    """:func:`with_written_names` on the file ``path``, ``size`` characters at a time. The file is not touched when
+    OCCT's writer has all of ``names`` right."""
+    names = [n for n in names if not n.isascii() or "\\" in n]
+    coded, literal = _miswritten(names)
+    if not coded and not literal:
+        return
+    path = Path(path)
+    new = path.with_name(path.name + ".names.tmp")
+    try:
+        with open(path, **_AS_IT_IS) as src, open(new, "w", **_AS_IT_IS) as out:
+            header = True
+            for part, whole in _parts(src, size):
+                starts = header and whole and _data_at(part) >= 0
+                # plain ASCII without a backslash has none of the names in it
+                right = not whole or (header and not starts) or (part.isascii() and not (literal and "\\" in part))
+                out.write(part if right else with_written_names(part, names, whole=starts))
+                header = header and not starts
+        new.replace(path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def restate_strings(src: str | Path, dst: str | Path, size: int = 1 << 22) -> None:
+    """``src`` at ``dst`` with each string that has a directive or a line break in it as :func:`step_string` writes
+    its text. All else stays as it is, comments too."""
+
+    def one(m: re.Match) -> str:
+        return m.group(0) if m.group(2) is None else m.group(1) + step_string(step_text(m.group(2)))
+
+    with open(src, **_AS_IT_IS) as source, open(dst, "w", **_AS_IT_IS) as out:
+        for part, whole in _parts(source, size):
+            out.write(_RESTATED.sub(one, part) if whole else part)
 
 
 def with_members(text: str, docs: Mapping[str, Mapping[str, Any]]) -> str:
@@ -311,6 +453,8 @@ __all__ = [
     "StepText",
     "is_name",
     "member_doc",
+    "restate_strings",
+    "rewrite_names",
     "step_string",
     "step_text",
     "with_members",

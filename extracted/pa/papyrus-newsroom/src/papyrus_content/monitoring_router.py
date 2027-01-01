@@ -72,6 +72,7 @@ from .automation_gate import (
     parse_json,
     query_prefix,
     retry_request,
+    serial_scope_of,
     settle_request,
     trigger_prefix,
     wake_key_of,
@@ -2962,6 +2963,7 @@ class Router:
                 if gate.automation_id:   # an automation record governs this start: its limit goes with the request
                     request["timeoutSeconds"] = gate.timeout_seconds
                     request["trigger"]["automationId"] = gate.automation_id
+                    request["trigger"].update(serial_scope_of(gate))
                     record["automationId"] = gate.automation_id
                 if not self.store.put_new(self.monitor_id, {**record, "status": "starting", "request": request}):
                     continue
@@ -3022,7 +3024,6 @@ class Router:
                         self.clear_unreadable_flag(publication)
                         if gate.automation_id and not row.get("automationId"):
                             row = {**row, "automationId": gate.automation_id}   # the record the item waited for governs it now, and its wake key names that agent
-                        key = row["sk"]
                         if gate.action == "skip":   # the automation was disabled while the item waited
                             self.store.put_any(self.monitor_id, {**row, "status": "skipped", "reason": gate.reason})
                             self.counts["procedureSkipped"] += 1

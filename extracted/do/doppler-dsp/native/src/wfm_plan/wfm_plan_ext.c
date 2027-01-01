@@ -203,6 +203,21 @@ typedef struct
   jm_inflight_t _jm_inflight; /* gh-2272: GIL-free calls running */
 } PlanObject;
 
+/* An instance whose __init__ has not succeeded is closed: every method and
+   getter already refuses a closed handle, where a zeroed one passed a NULL
+   to C. `tp_init` opens it. */
+static PyObject *
+Plan_new (PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+  (void)args;
+  (void)kwds;
+  PlanObject *self = (PlanObject *)type->tp_alloc (type, 0);
+  if (!self)
+    return NULL;
+  self->closed = 1;
+  return (PyObject *)self;
+}
+
 static int
 Plan_init (PlanObject *self, PyObject *args, PyObject *kwds)
 {
@@ -230,6 +245,8 @@ Plan_init (PlanObject *self, PyObject *args, PyObject *kwds)
   self->h = dp_wfm_plan_prepare (spec_json);
   if (!self->h)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_RuntimeError, "dp_wfm_plan_prepare failed");
       return -1;
     }
@@ -268,6 +285,11 @@ Plan_render (PlanObject *self, PyObject *args)
     _got = dp_wfm_plan_render (self->h, overrides_json, _out);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr);
+      return NULL;
+    }
   if ((size_t)(_got) > (size_t)(_n))
     {
       Py_DECREF (arr);
@@ -318,6 +340,11 @@ Plan_at (PlanObject *self, PyObject *args)
     _got = dp_wfm_plan_at (self->h, snr, seed, _out);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr);
+      return NULL;
+    }
   if ((size_t)(_got) > (size_t)(_n))
     {
       Py_DECREF (arr);
@@ -695,8 +722,31 @@ static PyMethodDef Plan_methods[] = {
     "    (gh-869).\n" },
   { "close", (PyCFunction)Plan_close, METH_NOARGS,
     "Release the handle and free resources." },
-  { "__enter__", (PyCFunction)Plan_enter, METH_NOARGS, NULL },
-  { "__exit__", (PyCFunction)Plan_exit, METH_VARARGS, NULL },
+  { "__enter__", (PyCFunction)Plan_enter, METH_NOARGS,
+    "Enter a context manager, returning this object.\n"
+    "\n"
+    "Lets a Plan be used in a `with` statement so its C resources are\n"
+    "released deterministically on exit rather than at collection time.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "Plan\n"
+    "    This same object, not a copy.\n" },
+  { "__exit__", (PyCFunction)Plan_exit, METH_VARARGS,
+    "Exit a context manager, releasing the Plan.\n"
+    "\n"
+    "Equivalent to calling `close()`. Returns ``None``, so an exception\n"
+    "raised inside the `with` body propagates normally; this never\n"
+    "suppresses one.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "exc_type : object | None\n"
+    "    Exception class, or None. Ignored.\n"
+    "exc : object | None\n"
+    "    Exception instance, or None. Ignored.\n"
+    "tb : object | None\n"
+    "    Traceback object, or None. Ignored.\n" },
   { NULL, NULL, 0, NULL }
 };
 
@@ -704,7 +754,7 @@ static PyTypeObject PlanType = {
   PyVarObject_HEAD_INIT (NULL, 0).tp_name = "doppler.wfm.Plan",
   .tp_basicsize                           = sizeof (PlanObject),
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
-  .tp_new                                 = PyType_GenericNew,
+  .tp_new                                 = Plan_new,
   .tp_init                                = (initproc)Plan_init,
   .tp_dealloc                             = (destructor)Plan_dealloc,
   .tp_getset                              = Plan_getset,
@@ -780,6 +830,8 @@ wfm_plan_PlanFromBlob (PyObject *_mod, PyObject *args)
       = dp_wfm_plan_restore ((const void *)blob, (size_t)blob_len);
   if (!_h)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return NULL;
       PyErr_SetString (PyExc_ValueError, "PlanFromBlob failed");
       return NULL;
     }
@@ -805,6 +857,8 @@ wfm_plan_PlanFromFile (PyObject *_mod, PyObject *args)
   Py_XDECREF (path);
   if (!_h)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return NULL;
       PyErr_SetString (PyExc_ValueError, "PlanFromFile failed");
       return NULL;
     }
@@ -852,5 +906,33 @@ PyInit_wfm_plan (void)
       Py_DECREF (m);
       return NULL;
     }
+  /* gh-1117: adopt dp_interrupt_guard's process-global state from its owner.
+   */
+  {
+    void     *dp_interrupt_guard_state_ptr (void);
+    void      dp_interrupt_guard_state_adopt (void *shared);
+    PyObject *_own = PyImport_ImportModule ("doppler.interrupt.interrupt");
+    if (!_own)
+      {
+        Py_DECREF (m);
+        return NULL;
+      }
+    PyObject *_pg = PyObject_GetAttrString (_own, "_jm_pg_dp_interrupt_guard");
+    Py_DECREF (_own);
+    if (!_pg)
+      {
+        Py_DECREF (m);
+        return NULL;
+      }
+    void *_p = PyCapsule_GetPointer (
+        _pg, "doppler.dp_interrupt_guard._jm_procglobal");
+    Py_DECREF (_pg);
+    if (!_p)
+      {
+        Py_DECREF (m);
+        return NULL;
+      }
+    dp_interrupt_guard_state_adopt (_p);
+  }
   return m;
 }

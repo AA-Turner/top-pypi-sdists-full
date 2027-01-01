@@ -1,120 +1,15 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: sqlmap
-Version: 1.10.12
+Version: 2.0
 Summary: Automatic SQL injection and database takeover tool
 Home-page: https://sqlmap.org
+Download-URL: https://github.com/sqlmapproject/sqlmap/archive/2.0.zip
 Author: Miroslav Stampar, Bernardo Damele Assumpcao Guimaraes
 Author-email: miroslav@sqlmap.org, bernardo@sqlmap.org
 License: GNU General Public License v2 (GPLv2)
-Download-URL: https://github.com/sqlmapproject/sqlmap/archive/1.10.12.zip
-Project-URL: Source, https://github.com/sqlmapproject/sqlmap/
 Project-URL: Documentation, https://github.com/sqlmapproject/sqlmap/wiki
+Project-URL: Source, https://github.com/sqlmapproject/sqlmap/
 Project-URL: Tracker, https://github.com/sqlmapproject/sqlmap/issues
-Description: sqlmap
-        ======
-        
-        |Python 2.7|3.x| |License| |X|
-        
-        sqlmap is an open source penetration testing tool that automates the
-        process of detecting and exploiting SQL injection flaws and taking over
-        of database servers. It comes with a powerful detection engine, many
-        niche features for the ultimate penetration tester and a broad range of
-        switches lasting from database fingerprinting, over data fetching from
-        the database, to accessing the underlying file system and executing
-        commands on the operating system via out-of-band connections.
-        
-        Screenshots
-        -----------
-        
-        .. figure:: https://raw.github.com/wiki/sqlmapproject/sqlmap/images/sqlmap_screenshot.png
-           :alt: Screenshot
-        
-        
-        You can visit the `collection of
-        screenshots <https://github.com/sqlmapproject/sqlmap/wiki/Screenshots>`__
-        demonstrating some of features on the wiki.
-        
-        Installation
-        ------------
-        
-        You can use pip to install and/or upgrade the sqlmap to latest (monthly) tagged version with: ::
-        
-            pip install --upgrade sqlmap
-        
-        Alternatively, you can download the latest tarball by clicking
-        `here <https://github.com/sqlmapproject/sqlmap/tarball/master>`__ or
-        latest zipball by clicking
-        `here <https://github.com/sqlmapproject/sqlmap/zipball/master>`__.
-        
-        If you prefer fetching daily updates, you can download sqlmap by cloning the
-        `Git <https://github.com/sqlmapproject/sqlmap>`__ repository:
-        
-        ::
-        
-            git clone --depth 1 https://github.com/sqlmapproject/sqlmap.git sqlmap-dev
-        
-        sqlmap works out of the box with
-        `Python <http://www.python.org/download/>`__ version **2.7** and
-        **3.x** on any platform.
-        
-        Usage
-        -----
-        
-        To get a list of basic options and switches use:
-        
-        ::
-        
-            sqlmap -h
-        
-        To get a list of all options and switches use:
-        
-        ::
-        
-            sqlmap -hh
-        
-        You can find a sample run `here <https://asciinema.org/a/46601>`__. To
-        get an overview of sqlmap capabilities, list of supported features and
-        description of all options and switches, along with examples, you are
-        advised to consult the `user's
-        manual <https://github.com/sqlmapproject/sqlmap/wiki/Usage>`__.
-        
-        Authors
-        -------
-        
-        -  Miroslav Stampar (`@stamparm <https://github.com/stamparm>`__) — co-author,
-           lead developer and maintainer
-        -  Bernardo Damele Assumpcao Guimaraes
-           (`@inquisb <https://github.com/inquisb>`__) — co-author and early lead
-           developer
-        
-        Links
-        -----
-        
-        -  Homepage: https://sqlmap.org
-        -  Download:
-           `.tar.gz <https://github.com/sqlmapproject/sqlmap/tarball/master>`__
-           or `.zip <https://github.com/sqlmapproject/sqlmap/zipball/master>`__
-        -  Commits RSS feed:
-           https://github.com/sqlmapproject/sqlmap/commits/master.atom
-        -  Issue tracker: https://github.com/sqlmapproject/sqlmap/issues
-        -  User's manual: https://github.com/sqlmapproject/sqlmap/wiki
-        -  Frequently Asked Questions (FAQ):
-           https://github.com/sqlmapproject/sqlmap/wiki/FAQ
-        -  X: https://x.com/sqlmap
-        -  Demos: http://www.youtube.com/user/inquisb/videos
-        -  Screenshots: https://github.com/sqlmapproject/sqlmap/wiki/Screenshots
-        
-        .. |Python 2.7|3.x| image:: https://img.shields.io/badge/python-2.7|3.x-yellow.svg
-           :target: https://www.python.org/
-        .. |License| image:: https://img.shields.io/badge/license-GPLv2-red.svg
-           :target: https://raw.githubusercontent.com/sqlmapproject/sqlmap/master/LICENSE
-        .. |X| image:: https://img.shields.io/badge/x-@sqlmap-blue.svg
-           :target: https://x.com/sqlmap
-        
-        .. pandoc --from=markdown --to=rst --output=README.rst sqlmap/README.md
-        .. http://rst.ninjs.org/
-        
-Platform: UNKNOWN
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: License :: OSI Approved :: GNU General Public License v2 (GPLv2)
 Classifier: Natural Language :: English
@@ -124,3 +19,132 @@ Classifier: Environment :: Console
 Classifier: Topic :: Database
 Classifier: Topic :: Security
 Description-Content-Type: text/x-rst
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: download-url
+Dynamic: home-page
+Dynamic: license
+Dynamic: project-url
+Dynamic: summary
+
+sqlmap
+======
+
+|Python 2.7|3.x| |License| |X|
+
+sqlmap is an open source penetration testing tool that automates the
+process of detecting and exploiting SQL injection flaws and taking over
+database servers. It comes with a powerful detection engine, many
+niche features for the ultimate penetration tester, and a broad range of
+switches including database fingerprinting, data fetching from the
+database, accessing the underlying file system, and executing commands
+on the operating system via out-of-band connections.
+
+Screenshots
+-----------
+
+.. figure:: https://raw.github.com/wiki/sqlmapproject/sqlmap/images/sqlmap_screenshot.png
+   :alt: Screenshot
+
+.. figure:: https://raw.github.com/wiki/sqlmapproject/sqlmap/images/sqlmap_gui_findings.png
+   :alt: Graphical user interface
+
+
+You can visit the `collection of
+screenshots <https://github.com/sqlmapproject/sqlmap/wiki/Screenshots>`__
+demonstrating some of the features on the wiki.
+
+Installation
+------------
+
+You can use pip to install and/or upgrade sqlmap to the latest (monthly) tagged version with: ::
+
+    pip install --upgrade sqlmap
+
+Alternatively, you can download the latest tarball by clicking
+`here <https://github.com/sqlmapproject/sqlmap/tarball/master>`__ or the
+latest zipball by clicking
+`here <https://github.com/sqlmapproject/sqlmap/zipball/master>`__.
+
+If you prefer fetching daily updates, you can download sqlmap by cloning the
+`Git <https://github.com/sqlmapproject/sqlmap>`__ repository:
+
+::
+
+    git clone --depth 1 https://github.com/sqlmapproject/sqlmap.git sqlmap-dev
+
+sqlmap works out of the box with
+`Python <https://www.python.org/download/>`__ version **2.7** and
+**3.x** on any platform.
+
+Usage
+-----
+
+To get a list of basic options and switches use:
+
+::
+
+    sqlmap -h
+
+To get a list of all options and switches use:
+
+::
+
+    sqlmap -hh
+
+To use the graphical user interface (in the web browser) use:
+
+::
+
+    sqlmap --gui
+
+To use the textual user interface (inside of the terminal) use:
+
+::
+
+    sqlmap --tui
+
+You can find a sample run `here <https://asciinema.org/a/46601>`__. To
+get an overview of sqlmap capabilities, a list of supported features, and a
+description of all options and switches, along with examples, you are
+advised to consult the `user's
+manual <https://github.com/sqlmapproject/sqlmap/wiki/Usage>`__.
+
+Authors
+-------
+
+-  Miroslav Stampar (`@stamparm <https://github.com/stamparm>`__) — co-author,
+   lead developer and maintainer
+-  Bernardo Damele Assumpcao Guimaraes
+   (`@inquisb <https://github.com/inquisb>`__) — co-author and early lead
+   developer
+
+Links
+-----
+
+-  Homepage: https://sqlmap.org
+-  Download:
+   `.tar.gz <https://github.com/sqlmapproject/sqlmap/tarball/master>`__
+   or `.zip <https://github.com/sqlmapproject/sqlmap/zipball/master>`__
+-  Commits RSS feed:
+   https://github.com/sqlmapproject/sqlmap/commits/master.atom
+-  Issue tracker: https://github.com/sqlmapproject/sqlmap/issues
+-  User's manual: https://github.com/sqlmapproject/sqlmap/wiki
+-  Frequently Asked Questions (FAQ):
+   https://github.com/sqlmapproject/sqlmap/wiki/FAQ
+-  X: https://x.com/sqlmap
+-  Demos: https://www.youtube.com/user/inquisb/videos
+-  Screenshots: https://github.com/sqlmapproject/sqlmap/wiki/Screenshots
+
+.. |Python 2.7|3.x| image:: https://img.shields.io/badge/python-2.7|3.x-yellow.svg
+   :target: https://www.python.org/
+.. |License| image:: https://img.shields.io/badge/license-GPLv2-red.svg
+   :target: https://raw.githubusercontent.com/sqlmapproject/sqlmap/master/LICENSE
+.. |X| image:: https://img.shields.io/badge/x-@sqlmap-blue.svg
+   :target: https://x.com/sqlmap
+
+.. pandoc --from=markdown --to=rst --output=README.rst sqlmap/README.md
+.. https://web.archive.org/web/20151231145306/http://rst.ninjs.org/

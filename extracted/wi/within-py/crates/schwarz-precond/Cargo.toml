@@ -1,0 +1,30 @@
+[package]
+name = "schwarz-precond"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Schwarz domain decomposition preconditioner"
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords = ["schwarz", "preconditioner", "domain-decomposition", "sparse", "iterative-solver"]
+categories.workspace = true
+
+[features]
+serde = ["dep:serde"]
+
+[dependencies]
+dyn-stack = { version = "0.13.2", default-features = false, features = ["alloc"] }
+inflight.workspace = true
+serde = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+inflight = { workspace = true, features = ["testing"] }
+faer.workspace = true
+postcard.workspace = true
+rayon.workspace = true
+rstest.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,285 @@
+[build-system]
+# Minimum requirements for the build system to execute.
+requires = [
+    'setuptools >= 77.0.0',
+    'passagemath-setup ~= 10.8.17.0',
+    'pkgconfig',
+    'passagemath-conf ~= 10.8.17.0 ; sys_platform != "win32"',
+    'passagemath-environment ~= 10.8.17.0',
+    'passagemath-modules ~= 10.8.17.0',
+    'cython >=3.1.0,<3.4.0',
+    'gmpy2 ~=2.1.b999', 'gmpy2 ~=2.3.b1; sys_platform == "win32"',
+    'cysignals !=1.12.4; sys_platform == "win32"', 'cysignals >= 1.12.6; python_version >= "3.14"', 'cysignals >=1.11.2, != 1.12.0',
+    'memory_allocator <0.2',
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "passagemath-polyhedra"
+description = "passagemath: Convex polyhedra in arbitrary dimension, mixed integer linear optimization"
+dependencies = [
+    'gmpy2 ~=2.1.b999', 'gmpy2 ~=2.3.b1; sys_platform == "win32"',
+    'cysignals !=1.12.4; sys_platform == "win32"', 'cysignals >= 1.12.6; python_version >= "3.14"', 'cysignals >=1.11.2, != 1.12.0',
+    'passagemath-ppl',
+    'memory_allocator <0.2',
+    'passagemath-conf ~= 10.8.17.0 ; sys_platform != "win32"',
+    'passagemath-environment ~= 10.8.17.0',
+    'passagemath-glpk ~= 10.8.17.0',
+    'passagemath-modules ~= 10.8.17.0',
+]
+dynamic = ["version"]
+license = "GPL-2.0-or-later"
+authors = [{name = "The Sage Developers", email = "sage-support@googlegroups.com"}]
+maintainers = [
+    {name = "Matthias Köppe"},
+    {name = "passagemath contributors"},
+]
+classifiers = [
+    "Development Status :: 6 - Mature",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+requires-python = ">=3.11, <3.15"
+
+[project.urls]
+"release notes" = "https://github.com/passagemath/passagemath/releases"
+"repo (upstream)" = "https://github.com/sagemath/sage"
+"repo" = "https://github.com/passagemath/passagemath"
+documentation = "https://passagemath.org/docs/latest"
+"homepage (upstream)" = "https://www.sagemath.org"
+"discourse" = "https://passagemath.discourse.group"
+"tracker (upstream)" = "https://github.com/sagemath/sage/issues"
+"tracker" = "https://github.com/passagemath/passagemath/issues"
+
+[tool.uv.sources]
+passagemath-bootstrap = { workspace = true}
+passagemath-conf = { workspace = true }
+passagemath-setup = { workspace = true }
+passagemath-docbuild = { workspace = true }
+passagemath-sws2rst = { workspace = true }
+#
+passagemath-benzene = { workspace = true }
+passagemath-bliss = { workspace = true }
+passagemath-brial = { workspace = true }
+passagemath-buckygen = { workspace = true }
+passagemath-categories = { workspace = true }
+passagemath-cddlib = { workspace = true }
+passagemath-cliquer = { workspace = true }
+passagemath-cmr = { workspace = true }
+passagemath-combinat = { workspace = true }
+passagemath-coxeter3 = { workspace = true }
+passagemath-database-cremona-ellcurve = { workspace = true }
+passagemath-database-cunningham = { workspace = true }
+passagemath-database-jones-numfield = { workspace = true }
+passagemath-database-kohel = { workspace = true }
+passagemath-database-mutation-class = { workspace = true }
+passagemath-database-odlyzko-zeta = { workspace = true }
+passagemath-database-polytopes-4d = { workspace = true }
+passagemath-database-stein-watkins = { workspace = true }
+passagemath-database-stein-watkins-mini = { workspace = true }
+passagemath-database-symbolic-data = { workspace = true }
+passagemath-doc-html = { workspace = true }
+passagemath-doc-pdf = { workspace = true }
+passagemath-ecl = { workspace = true }
+passagemath-eclib = { workspace = true }
+passagemath-environment = { workspace = true }
+passagemath-flint = { workspace = true }
+passagemath-fricas = { workspace = true }
+passagemath-frobby = { workspace = true }
+passagemath-gap = { workspace = true }
+passagemath-gap-pkg-agt-data = { workspace = true }
+passagemath-gap-pkg-caratinterface = { workspace = true }
+passagemath-gap-pkg-cddinterface = { workspace = true }
+passagemath-gap-pkg-ctbllib-data = { workspace = true }
+passagemath-gap-pkg-curlinterface = { workspace = true }
+passagemath-gap-pkg-difsets-data = { workspace = true }
+passagemath-gap-pkg-factint-data = { workspace = true }
+passagemath-gap-pkg-float = { workspace = true }
+passagemath-gap-pkg-irredsol-data = { workspace = true }
+passagemath-gap-pkg-normalizinterface = { workspace = true }
+passagemath-gap-pkg-numericalsgps-data = { workspace = true }
+passagemath-gap-pkg-perfgrp-data = { workspace = true }
+passagemath-gap-pkg-primgrp-data = { workspace = true }
+passagemath-gap-pkg-rcwa-data = { workspace = true }
+passagemath-gap-pkg-semigroups = { workspace = true }
+passagemath-gap-pkg-sglppow-data = { workspace = true }
+passagemath-gap-pkg-simpcomp-data = { workspace = true }
+passagemath-gap-pkg-smallgrp-data = { workspace = true }
+passagemath-gap-pkg-smallsemi-data = { workspace = true }
+passagemath-gap-pkg-sonata-data = { workspace = true }
+passagemath-gap-pkg-tomlib-data = { workspace = true }
+passagemath-gap-pkg-transgrp-data = { workspace = true }
+passagemath-gap-pkg-unitlib-data = { workspace = true }
+passagemath-gap-pkg-yangbaxter-data = { workspace = true }
+passagemath-gap3 = { workspace = true }
+passagemath-gfan = { workspace = true }
+passagemath-giac = { workspace = true }
+passagemath-glpk = { workspace = true }
+passagemath-glucose = { workspace = true }
+passagemath-graphs = { workspace = true }
+passagemath-graphviz = { workspace = true }
+passagemath-groups = { workspace = true }
+passagemath-gsl = { workspace = true }
+passagemath-highs = { workspace = true }
+passagemath-homfly = { workspace = true }
+passagemath-iml = { workspace = true }
+passagemath-kenzo = { workspace = true }
+passagemath-kissat = { workspace = true }
+passagemath-latte-4ti2 = { workspace = true }
+passagemath-lcalc = { workspace = true }
+passagemath-libbraiding = { workspace = true }
+passagemath-libecm = { workspace = true }
+passagemath-lie = { workspace = true }
+passagemath-linbox = { workspace = true }
+passagemath-lrslib = { workspace = true }
+passagemath-m4ri-m4rie = { workspace = true }
+passagemath-macaulay2 = { workspace = true }
+passagemath-macaulay2-doc = { workspace = true }
+passagemath-mathilda = { workspace = true }
+passagemath-maxima = { workspace = true }
+passagemath-mcqd = { workspace = true }
+passagemath-meataxe = { workspace = true }
+passagemath-modules = { workspace = true }
+passagemath-msolve = { workspace = true }
+passagemath-nauty = { workspace = true }
+passagemath-ntl = { workspace = true }
+passagemath-objects = { workspace = true }
+passagemath-palp = { workspace = true }
+passagemath-pari = { workspace = true }
+passagemath-pari-elldata = { workspace = true }
+passagemath-pari-galdata = { workspace = true }
+passagemath-pari-galpol = { workspace = true }
+passagemath-pari-nflistdata = { workspace = true }
+passagemath-pari-nftables = { workspace = true }
+passagemath-pari-seadata = { workspace = true }
+passagemath-pari-seadata-big = { workspace = true }
+passagemath-pari-seadata-small = { workspace = true }
+passagemath-planarity = { workspace = true }
+passagemath-plantri = { workspace = true }
+passagemath-plot = { workspace = true }
+passagemath-polyhedra = { workspace = true }
+passagemath-polymake = { workspace = true }
+passagemath-qepcad = { workspace = true }
+passagemath-rankwidth = { workspace = true }
+passagemath-repl = { workspace = true }
+passagemath-rubiks = { workspace = true }
+passagemath-schemes = { workspace = true }
+passagemath-singular = { workspace = true }
+passagemath-sirocco = { workspace = true }
+passagemath-standard = { workspace = true }
+passagemath-standard-no-symbolics = { workspace = true }
+passagemath-symbolics = { workspace = true }
+passagemath-sympow = { workspace = true }
+passagemath-tachyon = { workspace = true }
+passagemath-tdlib = { workspace = true }
+passagemath-tides = { workspace = true }
+passagemath-topcom = { workspace = true }
+
+[project.readme]
+file = "README.rst"
+content-type = "text/x-rst"
+
+[project.optional-dependencies]
+conf        = ['passagemath-conf ~= 10.8.17.0 ; sys_platform != "win32"',]
+test        = ['passagemath-repl ~= 10.8.17.0',]
+
+# general libraries
+flint       = ['passagemath-flint ~= 10.8.17.0',]
+fpylll      = ['fpylll >=0.5.9; sys_platform != "win32"',]
+linbox      = ['passagemath-linbox ~= 10.8.17.0',]
+pari        = ['passagemath-pari ~= 10.8.17.0',]
+
+# polyhedral libraries
+4ti2        = ['passagemath-latte-4ti2 ~= 10.8.17.0',]
+cddlib      = ['passagemath-cddlib ~= 10.8.17.0',]
+latte       = ["passagemath-polyhedra[latte_int]"]  # alias
+latte_int   = ['passagemath-latte-4ti2 ~= 10.8.17.0',]
+normaliz    = ['pynormaliz >=2.18; platform_machine != "aarch64" and platform_machine != "arm64" ',]
+palp        = ['passagemath-palp ~= 10.8.17.0',]
+polymake    = ['passagemath-polymake ~= 10.8.17.0',]
+ppl         = []  # no extra required
+topcom      = ['passagemath-topcom ~= 10.8.17.0',]
+
+# optimization libraries
+cbc         = ["passagemath-polyhedra[cbc_sage]"]
+cbc_sage    = ['passagemath-coin-or-cbc',]
+coin        = ["passagemath-polyhedra[cbc_sage]"]
+coin_sage   = ["passagemath-polyhedra[cbc_sage]"]
+cplex       = ["passagemath-polyhedra[cplex_sage]"]
+cplex_sage  = ['passagemath-cplex',]
+cvxopt      = ["passagemath-polyhedra[cvxopt_sage]"]
+cvxopt_sage = ['cvxopt >=1.2.5',]
+cvxpy       = ['cvxpy',]
+glpk        = ["passagemath-polyhedra[glpk_sage]"]
+glpk_sage   = []  # no extra required
+highs       = ['passagemath-highs ~= 10.8.17.0',]
+gurobi      = ["passagemath-polyhedra[gurobi_sage]"]
+gurobi_sage = ['passagemath-gurobi',]
+scip        = ['PySCIPOpt',]
+
+# databases
+polytopes-db-4d = ['passagemath-database-polytopes-4d ~= 10.8.17.0',]
+
+# supported rings
+QQ          = []
+ZZ          = []
+RDF         = ["passagemath-polyhedra[cddlib]"]
+NumberField = ["passagemath-polyhedra[flint]"]
+
+# features
+databases   = ["passagemath-polyhedra[polytopes-db-4d]"]
+graphs      = ['passagemath-graphs ~= 10.8.17.0',]
+groups      = ['passagemath-groups ~= 10.8.17.0',]
+plot        = ['passagemath-plot ~= 10.8.17.0',]
+
+# the whole package
+standard    = [
+    "passagemath-polyhedra[flint,fpylll,linbox,glpk,graphs,groups,highs,pari,RDF]",
+    "passagemath-plot[tachyon]",
+]
+
+[tool.cibuildwheel.linux]
+repair-wheel-command = [
+    'python3 -m pip install passagemath-conf auditwheel',
+    'python3 {package}/repair_wheel.py {wheel}',
+    'auditwheel repair -w {dest_dir} {wheel}',
+]
+[tool.cibuildwheel.macos]
+repair-wheel-command = [
+    'python3 -m pip install passagemath-conf auditwheel',
+    'python3 {package}/repair_wheel.py {wheel}',
+    'delocate-wheel --require-archs {delocate_archs} -w {dest_dir} -v {wheel}',
+]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {file = ["VERSION.txt"]}
+
+[external]
+# External dependencies in the format proposed by https://peps.python.org/pep-0725
+build-requires = [
+  "virtual:compiler/c",
+  "virtual:compiler/cpp",
+  "pkg:generic/pkg-config",
+]
+
+host-requires = [
+  "pkg:generic/gmp",
+  "pkg:generic/mpc",
+  "pkg:generic/mpfr",
+]
+
+dependencies = [
+]

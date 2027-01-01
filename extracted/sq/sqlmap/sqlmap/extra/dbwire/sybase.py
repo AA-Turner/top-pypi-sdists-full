@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -126,7 +126,10 @@ def _loginrec(host, user, password, appname, servername, charset, packetsize):
     out += b"\x00" * 7                                  # spare
     out += _login_string(appname, 30)                   # application name
     out += _login_string(servername, 30)                # server name
-    remote = b"\x00" + struct.pack("<B", len(password or "")) + (password or "").encode("utf-8")
+    secret = (password or "").encode("utf-8")
+    if len(secret) > 253:
+        raise ProgrammingError("password too long")
+    remote = b"\x00" + struct.pack("<B", len(secret)) + secret  # length in bytes, not characters
     out += remote + b"\x00" * (255 - len(remote)) + struct.pack("<B", len(remote))  # remote passwords
     out += struct.pack("<4B", 5, 0, 0, 0)               # TDS version 5.0.0.0
     out += _login_string("dbwire", 10)                  # library name
@@ -199,7 +202,7 @@ def _decode_date(raw):
 def _decode_time(raw):
     import datetime
     ticks = struct.unpack("<I", raw)[0]                 # 300ths of a second since midnight
-    return "%s" % (datetime.datetime(1900, 1, 1) + datetime.timedelta(milliseconds=ticks * 10.0 / 3.0)).time()
+    return "%s" % (datetime.datetime(1900, 1, 1) + datetime.timedelta(milliseconds=(ticks * 10 + 1) // 3)).time()
 
 def _decode_bigdatetime(raw, time_only=False):
     import datetime
@@ -354,7 +357,7 @@ class Connection(object):
         _send_message(self._sock, _PKT_NORMAL, token, self._chunk)
         try:
             return self._read_response()
-        except (struct.error, IndexError, ValueError, KeyError) as ex:
+        except (struct.error, IndexError, ValueError, KeyError, OverflowError) as ex:
             raise InterfaceError("malformed server response: %s" % ex)
 
     def _read_response(self, login=False):
@@ -416,9 +419,14 @@ def connect(host=None, port=5000, user=None, password=None, database=None, conne
         _send_message(sock, _PKT_LOGIN, login, _LOGIN_CHUNK)
         connection._read_response(login=True)
         handshake_done(sock)
+        # ASE silently cuts TEXT/IMAGE values at @@textsize (32K by default); native clients raise it at login too
+        try:
+            connection._query("SET TEXTSIZE 2147483647")
+        except ProgrammingError:  # best-effort (e.g. an Open Server gateway refusing it)
+            pass
         if database:
             if not _IDENTIFIER.match(database):
-                raise ProgrammingError("unsupported database name %r" % database)
+                raise ProgrammingError("unsupported database name '%s'" % database)
             connection._query("USE %s" % database)
     except (DatabaseError, InterfaceError):
         connection.close()

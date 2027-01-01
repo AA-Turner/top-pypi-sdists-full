@@ -1,0 +1,1 @@
+import{K as e,q as t}from"./streamdown-DRnEDi2q.js";var n=e({extend:{classGroups:{"font-size":[`text-ui`,`text-message`]}}});function r(...e){return n(t(e))}export{r as t};

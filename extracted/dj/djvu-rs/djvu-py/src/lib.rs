@@ -5,20 +5,29 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyBufferError, PyDeprecationWarning, PyValueError};
+use pyo3::exceptions::{PyBufferError, PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::pybacked::PyBackedBytes;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBytes, PyDict, PyType};
 use pythonize::{depythonize, pythonize};
 
 use djvu_rs::annotation::{Annotation, MapArea};
 use djvu_rs::cbz::CbzOptions;
+use djvu_rs::djvm::{self, DjvmError, UnreachablePolicy};
 use djvu_rs::djvu_document::{DjVuBookmark, DjVuDocument};
+use djvu_rs::djvu_encode::{
+    EncodeError as RustEncodeError, EncodeQuality, PageEncoder, classify_content,
+    encode_djvm_layered_shared_streaming,
+};
 use djvu_rs::djvu_mut::{DjVuDocumentMut, MutError};
 use djvu_rs::djvu_render::{Quality, RenderRect, RenderRequest, UserRotation};
 use djvu_rs::editor::DocumentEditor;
 use djvu_rs::epub::EpubOptions;
+use djvu_rs::jb2_encode::encode_djvm_bundle_jb2_with_thumbnails;
 use djvu_rs::metadata::DjVuMetadata;
 use djvu_rs::pdf::PdfOptions;
+use djvu_rs::segment::{SegmentOptions, segment_page};
 use djvu_rs::text::TextLayer;
 use djvu_rs::tiff_export::{TiffBilevelCompression, TiffMode, TiffOptions};
 
@@ -46,17 +55,50 @@ create_exception!(
     Error,
     "Conversion to PDF, EPUB, CBZ or TIFF failed."
 );
-create_exception!(
-    djvu_rs,
-    PageIndexError,
-    pyo3::exceptions::PyIndexError,
-    "Page index is out of range for this document."
-);
+/// `djvu_rs.PageIndexError`: page index out of range.
+///
+/// It inherits both `djvu_rs.Error` and the built-in `IndexError`, so
+/// `except djvu_rs.Error` and `except IndexError` both catch it.
+/// `create_exception!` takes one base only, so the module initialiser builds
+/// the class with `type(name, bases, namespace)` and stores it here.
+struct PageIndexError;
+
+static PAGE_INDEX_ERROR: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+
+impl PageIndexError {
+    fn type_object(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+        PAGE_INDEX_ERROR
+            .get_or_try_init(py, || {
+                let namespace = PyDict::new(py);
+                namespace.set_item("__doc__", "Page index is out of range for this document.")?;
+                namespace.set_item("__module__", "djvu_rs")?;
+                let bases = (py.get_type::<Error>(), py.get_type::<PyIndexError>());
+                let class = py
+                    .get_type::<PyType>()
+                    .call1(("PageIndexError", bases, namespace))?;
+                Ok(class.cast_into::<PyType>()?.unbind())
+            })
+            .map(|class| class.bind(py))
+    }
+
+    fn new_err(message: String) -> PyErr {
+        Python::attach(|py| match Self::type_object(py) {
+            Ok(class) => PyErr::from_type(class.clone(), message),
+            Err(error) => error,
+        })
+    }
+}
 create_exception!(
     djvu_rs,
     EditError,
     Error,
     "An edit was rejected, or the edited document could not be saved."
+);
+create_exception!(
+    djvu_rs,
+    EncodeError,
+    Error,
+    "An image could not be encoded to DjVu."
 );
 
 // ---- Document model as Python data ----------------------------------------
@@ -131,6 +173,346 @@ fn edit_error(e: MutError) -> PyErr {
     }
 }
 
+// ---- Structural edits --------------------------------------------------------
+//
+// Module-level functions over `djvu_rs::djvm`. Each takes whole documents as
+// bytes and returns a new document as bytes; none of them decodes a page. All
+// release the GIL: the work is copying, and a book can be hundreds of megabytes.
+
+fn djvm_error(e: DjvmError) -> PyErr {
+    match e {
+        DjvmError::PageRangeOutOfBounds { .. } | DjvmError::PageIndexOutOfBounds { .. } => {
+            PageIndexError::new_err(format!("{e}"))
+        }
+        DjvmError::Iff(_) | DjvmError::Doc(_) => DecodeError::new_err(format!("{e}")),
+        // The crate words this one for `to_indirect`; say what applies here.
+        DjvmError::NotBundledDjvm => {
+            EditError::new_err("the document is not a bundled multi-page (FORM:DJVM) file")
+        }
+        other => EditError::new_err(format!("{other}")),
+    }
+}
+
+/// Join documents into one bundled multi-page document, in the given order.
+#[pyfunction]
+fn merge<'py>(py: Python<'py>, documents: Vec<PyBackedBytes>) -> PyResult<Bound<'py, PyBytes>> {
+    let merged = py.detach(|| {
+        let parts: Vec<&[u8]> = documents.iter().map(|d| &**d).collect();
+        djvm::merge(&parts).map_err(djvm_error)
+    })?;
+    Ok(PyBytes::new(py, &merged))
+}
+
+/// Copy pages `start..end` (0-based, `end` excluded) into a new document.
+#[pyfunction]
+fn split<'py>(
+    py: Python<'py>,
+    document: PyBackedBytes,
+    start: usize,
+    end: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let part = py.detach(|| djvm::split(&document, start, end).map_err(djvm_error))?;
+    Ok(PyBytes::new(py, &part))
+}
+
+/// Remove the pages at the given 0-based indices from a bundled document.
+///
+/// Shared data that only the removed pages used is dropped as well.
+#[pyfunction]
+fn remove_pages<'py>(
+    py: Python<'py>,
+    document: PyBackedBytes,
+    indices: Vec<usize>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let rebuilt = py.detach(|| {
+        djvm::remove_pages(&document, &indices, UnreachablePolicy::GarbageCollect)
+            .map(|removal| removal.document)
+            .map_err(djvm_error)
+    })?;
+    Ok(PyBytes::new(py, &rebuilt))
+}
+
+// ---- Encoding ----------------------------------------------------------------
+//
+// `encode_page` turns one image into a single-page DjVu file. The pixels are
+// copied out of the Python object first, so the codec work runs without the GIL.
+
+/// Copy `image` into an RGBA pixmap.
+///
+/// Accepts a `Pixmap`, a PIL image, a numpy array of `uint8` (H x W, H x W x 3
+/// or H x W x 4), or raw RGBA `bytes` together with `size`.
+fn image_to_rgba(image: &Bound<'_, PyAny>, size: Option<(u32, u32)>) -> PyResult<djvu_rs::Pixmap> {
+    let (width, height, channels, data): (u32, u32, usize, Vec<u8>) = if let Some((w, h)) = size {
+        let bytes: PyBackedBytes = image.extract().map_err(|_| {
+            PyTypeError::new_err("with `size`, the image must be RGBA bytes or a bytearray")
+        })?;
+        (w, h, 4, bytes.to_vec())
+    } else if let Ok(pixmap) = image.cast::<Pixmap>() {
+        let pixmap = pixmap.borrow();
+        (pixmap.width, pixmap.height, 4, pixmap.data.clone())
+    } else if image.hasattr("convert")? && image.hasattr("size")? {
+        // A PIL image, in any mode.
+        let rgba = image.call_method1("convert", ("RGBA",))?;
+        let (w, h): (u32, u32) = rgba.getattr("size")?.extract()?;
+        let bytes: PyBackedBytes = rgba.call_method0("tobytes")?.extract()?;
+        (w, h, 4, bytes.to_vec())
+    } else if image.hasattr("shape")? && image.hasattr("tobytes")? {
+        // A numpy array.
+        if image.getattr("dtype")?.str()?.to_string_lossy() != "uint8" {
+            return Err(PyTypeError::new_err("the array must have dtype uint8"));
+        }
+        let shape: Vec<usize> = image.getattr("shape")?.extract()?;
+        let (h, w, channels) = match shape[..] {
+            [h, w] => (h, w, 1),
+            [h, w, c @ (1 | 3 | 4)] => (h, w, c),
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "the array must have the shape (H, W), (H, W, 3) or (H, W, 4), not {shape:?}"
+                )));
+            }
+        };
+        let too_large = || PyValueError::new_err("the array is too large");
+        let w = u32::try_from(w).map_err(|_| too_large())?;
+        let h = u32::try_from(h).map_err(|_| too_large())?;
+        let bytes: PyBackedBytes = image.call_method0("tobytes")?.extract()?;
+        (w, h, channels, bytes.to_vec())
+    } else if image.extract::<PyBackedBytes>().is_ok() {
+        return Err(PyTypeError::new_err(
+            "raw RGBA bytes need `size=(width, height)`",
+        ));
+    } else {
+        return Err(PyTypeError::new_err(
+            "the image must be a Pixmap, a PIL image, a numpy array, or RGBA bytes with `size`",
+        ));
+    };
+
+    if width == 0 || height == 0 {
+        return Err(PyValueError::new_err("the image is empty"));
+    }
+    let pixels = (width as usize)
+        .checked_mul(height as usize)
+        .filter(|n| n.checked_mul(channels) == Some(data.len()))
+        .ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "{} bytes do not match a {width} x {height} image with {channels} bytes per pixel",
+                data.len()
+            ))
+        })?;
+    let data = match channels {
+        4 => data,
+        3 => {
+            let mut rgba = Vec::with_capacity(pixels * 4);
+            for px in data.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+            rgba
+        }
+        _ => {
+            let mut rgba = Vec::with_capacity(pixels * 4);
+            for &v in &data {
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+            rgba
+        }
+    };
+    Ok(djvu_rs::Pixmap {
+        width,
+        height,
+        data,
+    })
+}
+
+/// The black-and-white version of `pixmap` for the `lossless` profile.
+///
+/// An image that is already pure black and white maps pixel for pixel. Any
+/// other image goes through the page segmenter, as in the `djvu encode` CLI.
+fn bilevel_mask(pixmap: &djvu_rs::Pixmap) -> djvu_rs::Bitmap {
+    let is_black = |px: &[u8]| px[0] == 0 && px[1] == 0 && px[2] == 0;
+    let is_white = |px: &[u8]| px[0] == 255 && px[1] == 255 && px[2] == 255;
+    let pixels = pixmap.data.as_chunks::<4>().0;
+    if !pixels.iter().all(|px| is_black(px) || is_white(px)) {
+        return segment_page(pixmap, &SegmentOptions::default()).mask;
+    }
+    let mut mask = djvu_rs::Bitmap::new(pixmap.width, pixmap.height);
+    let width = pixmap.width as usize;
+    for (i, px) in pixels.iter().enumerate() {
+        if is_black(px) {
+            mask.set((i % width) as u32, (i / width) as u32, true);
+        }
+    }
+    mask
+}
+
+/// Encode one image as a single-page DjVu file.
+///
+/// `quality` is `'auto'` (pick a profile from the image content),
+/// `'lossless'` (black and white), `'quality'`, `'archival'` or `'photo'`.
+#[pyfunction]
+#[pyo3(signature = (image, *, size=None, dpi=300, quality="auto", text_layer=None, metadata=None))]
+fn encode_page<'py>(
+    py: Python<'py>,
+    image: &Bound<'py, PyAny>,
+    size: Option<(u32, u32)>,
+    dpi: u16,
+    quality: &str,
+    text_layer: Option<&Bound<'py, PyAny>>,
+    metadata: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let requested = match quality {
+        "auto" => None,
+        "lossless" => Some(EncodeQuality::Lossless),
+        "quality" => Some(EncodeQuality::Quality),
+        "archival" => Some(EncodeQuality::Archival),
+        "photo" => Some(EncodeQuality::Photo),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "quality must be 'auto', 'lossless', 'quality', 'archival' or 'photo', not {other:?}"
+            )));
+        }
+    };
+    if dpi == 0 {
+        return Err(PyValueError::new_err("dpi must be at least 1"));
+    }
+    let text_layer: Option<TextLayer> = text_layer
+        .map(|layer| from_python(layer, "text layer"))
+        .transpose()?;
+    let metadata: Option<DjVuMetadata> = metadata
+        .map(|metadata| from_python(metadata, "metadata"))
+        .transpose()?;
+    let pixmap = image_to_rgba(image, size)?;
+
+    let encoded = py.detach(|| {
+        let finish = |mut encoder: PageEncoder<'_>| {
+            encoder = encoder.with_dpi(dpi);
+            if let Some(layer) = text_layer.clone() {
+                encoder = encoder.with_text_layer(layer);
+            }
+            if let Some(metadata) = metadata.clone() {
+                encoder = encoder.with_metadata(metadata);
+            }
+            encoder.encode()
+        };
+        match requested.unwrap_or_else(|| classify_content(&pixmap)) {
+            EncodeQuality::Lossless => {
+                let mask = bilevel_mask(&pixmap);
+                finish(PageEncoder::from_bitmap(&mask))
+            }
+            profile => finish(PageEncoder::from_pixmap(&pixmap).with_quality(profile)),
+        }
+        .map_err(|e| EncodeError::new_err(format!("{e}")))
+    })?;
+    Ok(PyBytes::new(py, &encoded))
+}
+
+/// Encode a sequence of images as one multi-page DjVu file.
+///
+/// The pages are read one at a time by index, so a sequence that loads each
+/// image on access keeps the memory use low. Letter shapes that repeat on
+/// `shared_dict_pages` or more pages are stored once for the whole file.
+#[pyfunction]
+#[pyo3(signature = (pages, *, dpi=300, quality="auto", shared_dict_pages=2, thumbnails=false))]
+fn encode_document<'py>(
+    py: Python<'py>,
+    pages: &Bound<'py, PyAny>,
+    dpi: u16,
+    quality: &str,
+    shared_dict_pages: usize,
+    thumbnails: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let requested = match quality {
+        "auto" => None,
+        "lossless" => Some(EncodeQuality::Lossless),
+        "quality" => Some(EncodeQuality::Quality),
+        "archival" => Some(EncodeQuality::Archival),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "quality must be 'auto', 'lossless', 'quality' or 'archival', not {other:?}"
+            )));
+        }
+    };
+    if dpi == 0 {
+        return Err(PyValueError::new_err("dpi must be at least 1"));
+    }
+    if shared_dict_pages == 0 {
+        return Err(PyValueError::new_err(
+            "shared_dict_pages must be at least 1",
+        ));
+    }
+    // A generator has no length and no index: read it into a list first.
+    let pages = if pages.hasattr("__len__")? && pages.hasattr("__getitem__")? {
+        pages.clone()
+    } else {
+        pages
+            .try_iter()
+            .map_err(|_| PyTypeError::new_err("pages must be a sequence or an iterable of images"))?
+            .collect::<PyResult<Vec<_>>>()?
+            .into_pyobject(py)?
+            .into_any()
+    };
+    let count = pages.len()?;
+    if count == 0 {
+        return Err(PyValueError::new_err("pages is empty"));
+    }
+    let pages = pages.unbind();
+
+    let encoded = py.detach(|| -> PyResult<Vec<u8>> {
+        let load = |index: usize| -> PyResult<djvu_rs::Pixmap> {
+            Python::attach(|py| image_to_rgba(&pages.bind(py).get_item(index)?, None))
+        };
+        // The file has one profile. `auto` looks at every page first: all
+        // black and white gives `lossless`, anything else gives `quality`.
+        let profile = match requested {
+            Some(profile) => profile,
+            None => {
+                let mut profile = EncodeQuality::Lossless;
+                for index in 0..count {
+                    if classify_content(&load(index)?) != EncodeQuality::Lossless {
+                        profile = EncodeQuality::Quality;
+                        break;
+                    }
+                }
+                profile
+            }
+        };
+        if profile == EncodeQuality::Lossless {
+            let masks = (0..count)
+                .map(|index| load(index).map(|pixmap| bilevel_mask(&pixmap)))
+                .collect::<PyResult<Vec<_>>>()?;
+            if masks.iter().any(|m| m.width > 0xFFFF || m.height > 0xFFFF) {
+                return Err(EncodeError::new_err(
+                    "a page side is larger than 65535 pixels",
+                ));
+            }
+            return Ok(encode_djvm_bundle_jb2_with_thumbnails(
+                &masks,
+                shared_dict_pages,
+                dpi,
+                thumbnails,
+            ));
+        }
+        encode_djvm_layered_shared_streaming(
+            count,
+            load,
+            profile,
+            dpi,
+            None,
+            shared_dict_pages,
+            thumbnails,
+            None,
+            None,
+        )
+        .map_err(|e| match e {
+            // A page that failed to load keeps its own Python exception.
+            RustEncodeError::PageSource(source) => match source.downcast::<PyErr>() {
+                Ok(err) => *err,
+                Err(other) => EncodeError::new_err(format!("{other}")),
+            },
+            other => EncodeError::new_err(format!("{other}")),
+        })
+    })?;
+    Ok(PyBytes::new(py, &encoded))
+}
+
 // ---- Export ------------------------------------------------------------------
 //
 // Every converter below takes the document this handle already parsed and hands
@@ -160,14 +542,15 @@ fn pdf_options(
     adaptive: bool,
     ccitt_g4: bool,
     mrc: bool,
+    pages: Option<Vec<usize>>,
 ) -> PdfOptions {
-    PdfOptions {
-        jpeg_quality,
-        output_dpi: dpi,
-        adaptive_raster: adaptive,
-        ccitt_g4,
-        mrc,
-    }
+    PdfOptions::default()
+        .with_jpeg_quality(jpeg_quality)
+        .with_dpi(dpi)
+        .with_adaptive_raster(adaptive)
+        .with_ccitt_g4(ccitt_g4)
+        .with_mrc(mrc)
+        .with_pages(pages)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -180,17 +563,18 @@ fn epub_options(
     reflowable_text: bool,
     jpeg_quality: Option<u8>,
     adaptive: bool,
+    pages: Option<Vec<usize>>,
 ) -> EpubOptions {
-    EpubOptions {
-        title: title.to_owned(),
-        author: author.to_owned(),
-        dpi,
-        language: language.to_owned(),
-        modified,
-        reflowable_text,
-        jpeg_quality,
-        adaptive,
-    }
+    EpubOptions::default()
+        .with_title(title.to_owned())
+        .with_author(author.to_owned())
+        .with_dpi(dpi)
+        .with_language(language.to_owned())
+        .with_modified(modified)
+        .with_reflowable_text(reflowable_text)
+        .with_jpeg_quality(jpeg_quality)
+        .with_adaptive_raster(adaptive)
+        .with_pages(pages)
 }
 
 /// Map a rotation in degrees onto the render enum. Only quarter turns exist.
@@ -206,7 +590,12 @@ fn user_rotation(degrees: i32) -> PyResult<UserRotation> {
     }
 }
 
-fn tiff_options(mode: &str, scale: f32, bilevel_compression: &str) -> PyResult<TiffOptions> {
+fn tiff_options(
+    mode: &str,
+    dpi: u32,
+    bilevel_compression: &str,
+    pages: Option<Vec<usize>>,
+) -> PyResult<TiffOptions> {
     let mode = match mode {
         "color" => TiffMode::Color,
         "bilevel" => TiffMode::Bilevel,
@@ -225,11 +614,11 @@ fn tiff_options(mode: &str, scale: f32, bilevel_compression: &str) -> PyResult<T
             )));
         }
     };
-    Ok(TiffOptions {
-        mode,
-        scale,
-        bilevel_compression,
-    })
+    Ok(TiffOptions::default()
+        .with_mode(mode)
+        .with_dpi(dpi)
+        .with_bilevel_compression(bilevel_compression)
+        .with_pages(pages))
 }
 
 /// A DjVu document.
@@ -309,7 +698,8 @@ impl Document {
     ///
     /// Args:
     ///     dpi: Output resolution. 0 means the page's own DPI (largest,
-    ///         slowest). 150 is screen quality, 300 is print quality.
+    ///         slowest). 150 is screen quality, 300 is print quality. A
+    ///         value above the page's own DPI gives the page's own DPI.
     ///     jpeg_quality: 1-100 for JPEG page images, or None for lossless
     ///         Deflate (larger files).
     ///     adaptive: Encode each page both ways and keep the smaller one.
@@ -318,10 +708,13 @@ impl Document {
     ///         whichever is smaller.
     ///     mrc: Embed the background layer alone and repaint the text from
     ///         the mask, instead of embedding the composited page.
+    ///     pages: 0-based page numbers to export, in the order given. None
+    ///         exports every page. A page may repeat. Bookmarks that point at
+    ///         a page left out are dropped.
     ///
     /// The PDF carries an invisible text layer, the bookmarks and the links.
     /// Use `write_pdf` for a long book: it holds one page at a time.
-    #[pyo3(signature = (dpi=150, jpeg_quality=80, adaptive=false, ccitt_g4=false, mrc=false))]
+    #[pyo3(signature = (dpi=150, jpeg_quality=80, adaptive=false, ccitt_g4=false, mrc=false, pages=None))]
     fn to_pdf<'py>(
         &self,
         py: Python<'py>,
@@ -330,10 +723,11 @@ impl Document {
         adaptive: bool,
         ccitt_g4: bool,
         mrc: bool,
+        pages: Option<Vec<usize>>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let opts = pdf_options(dpi, jpeg_quality, adaptive, ccitt_g4, mrc);
+        let opts = pdf_options(dpi, jpeg_quality, adaptive, ccitt_g4, mrc, pages);
         let buf = py.detach(|| {
-            djvu_rs::pdf::djvu_to_pdf_with_options(self.inner.inner(), &opts)
+            djvu_rs::pdf::djvu_to_pdf(self.inner.inner(), &opts)
                 .map_err(|e| ExportError::new_err(format!("PDF export failed: {e}")))
         })?;
         Ok(PyBytes::new(py, &buf))
@@ -343,7 +737,7 @@ impl Document {
     ///
     /// Takes the same arguments as `to_pdf`. Holds one page at a time, so the
     /// memory it needs does not grow with the page count.
-    #[pyo3(signature = (path, dpi=150, jpeg_quality=80, adaptive=false, ccitt_g4=false, mrc=false))]
+    #[pyo3(signature = (path, dpi=150, jpeg_quality=80, adaptive=false, ccitt_g4=false, mrc=false, pages=None))]
     #[allow(clippy::too_many_arguments)]
     fn write_pdf(
         &self,
@@ -354,12 +748,13 @@ impl Document {
         adaptive: bool,
         ccitt_g4: bool,
         mrc: bool,
+        pages: Option<Vec<usize>>,
     ) -> PyResult<()> {
-        let opts = pdf_options(dpi, jpeg_quality, adaptive, ccitt_g4, mrc);
+        let opts = pdf_options(dpi, jpeg_quality, adaptive, ccitt_g4, mrc, pages);
         let sink = create(path)?;
         py.detach(|| {
             let mut sink = sink;
-            djvu_rs::pdf::djvu_to_pdf_to_writer(self.inner.inner(), &opts, &mut sink)
+            djvu_rs::pdf::djvu_to_pdf_writer(self.inner.inner(), &opts, &mut sink)
                 .map_err(|e| ExportError::new_err(format!("PDF export failed: {e}")))?;
             finish(sink, path)
         })
@@ -368,7 +763,8 @@ impl Document {
     /// Convert the document to EPUB 3 and return the bytes.
     ///
     /// Args:
-    ///     dpi: Resolution of the page images.
+    ///     dpi: Resolution of the page images. 0 means the page's own DPI.
+    ///         A value above the page's own DPI gives the page's own DPI.
     ///     title, author, language: OPF metadata. `language` is a BCP-47 tag.
     ///     modified: ISO 8601 timestamp for `dcterms:modified`. None uses the
     ///         current UTC time.
@@ -376,9 +772,12 @@ impl Document {
     ///         image, for readers that prefer flowing text.
     ///     jpeg_quality: 1-100 for JPEG page images, or None for PNG.
     ///     adaptive: Encode each page both ways and keep the smaller one.
+    ///     pages: 0-based page numbers to export, in the order given. None
+    ///         exports every page. A page may repeat. Table-of-contents
+    ///         entries that point at a page left out are dropped.
     #[pyo3(signature = (dpi=150, title="DjVu Document", author="",
                         language="en", modified=None, reflowable_text=false,
-                        jpeg_quality=None, adaptive=false))]
+                        jpeg_quality=None, adaptive=false, pages=None))]
     #[allow(clippy::too_many_arguments)]
     fn to_epub<'py>(
         &self,
@@ -391,6 +790,7 @@ impl Document {
         reflowable_text: bool,
         jpeg_quality: Option<u8>,
         adaptive: bool,
+        pages: Option<Vec<usize>>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let opts = epub_options(
             dpi,
@@ -401,6 +801,7 @@ impl Document {
             reflowable_text,
             jpeg_quality,
             adaptive,
+            pages,
         );
         let buf = py.detach(|| {
             djvu_rs::epub::djvu_to_epub(self.inner.inner(), &opts)
@@ -414,7 +815,7 @@ impl Document {
     /// Takes the same arguments as `to_epub`.
     #[pyo3(signature = (path, dpi=150, title="DjVu Document", author="",
                         language="en", modified=None, reflowable_text=false,
-                        jpeg_quality=None, adaptive=false))]
+                        jpeg_quality=None, adaptive=false, pages=None))]
     #[allow(clippy::too_many_arguments)]
     fn write_epub(
         &self,
@@ -428,6 +829,7 @@ impl Document {
         reflowable_text: bool,
         jpeg_quality: Option<u8>,
         adaptive: bool,
+        pages: Option<Vec<usize>>,
     ) -> PyResult<()> {
         let opts = epub_options(
             dpi,
@@ -438,6 +840,7 @@ impl Document {
             reflowable_text,
             jpeg_quality,
             adaptive,
+            pages,
         );
         let sink = create(path)?;
         py.detach(|| {
@@ -453,7 +856,8 @@ impl Document {
     /// Each page becomes one PNG entry, named `page_0001.png` and upward.
     ///
     /// Args:
-    ///     dpi: Resolution of the page images.
+    ///     dpi: Resolution of the page images. 0 means the page's own DPI.
+    ///         A value above the page's own DPI gives the page's own DPI.
     ///     rotation: Extra rotation in degrees: 0, 90, 180 or 270. It applies
     ///         on top of the rotation the page itself declares.
     ///     pages: 0-based page numbers to export, in the order given. None
@@ -466,11 +870,10 @@ impl Document {
         rotation: i32,
         pages: Option<Vec<usize>>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let opts = CbzOptions {
-            dpi,
-            rotation: user_rotation(rotation)?,
-            pages,
-        };
+        let opts = CbzOptions::default()
+            .with_dpi(dpi)
+            .with_rotation(user_rotation(rotation)?)
+            .with_pages(pages);
         let buf = py.detach(|| {
             djvu_rs::cbz::djvu_to_cbz(self.inner.inner(), &opts)
                 .map_err(|e| ExportError::new_err(format!("CBZ export failed: {e}")))
@@ -490,11 +893,10 @@ impl Document {
         rotation: i32,
         pages: Option<Vec<usize>>,
     ) -> PyResult<()> {
-        let opts = CbzOptions {
-            dpi,
-            rotation: user_rotation(rotation)?,
-            pages,
-        };
+        let opts = CbzOptions::default()
+            .with_dpi(dpi)
+            .with_rotation(user_rotation(rotation)?)
+            .with_pages(pages);
         let sink = create(path)?;
         py.detach(|| {
             let mut sink = sink;
@@ -509,19 +911,25 @@ impl Document {
     /// Args:
     ///     mode: "color" for full-colour pages, "bilevel" for the black and
     ///         white mask alone.
-    ///     scale: Size factor against the page's own resolution.
+    ///     dpi: Resolution of the page images in "color" mode. 0 means the
+    ///         resolution stored in the file. A value above the page's own
+    ///         resolution gives the page's own resolution. "bilevel" mode
+    ///         ignores it and writes the mask at the file's resolution.
     ///     bilevel_compression: "deflate" or "g4". "g4" is the archival
     ///         choice for scans and is usually much smaller. It applies only
     ///         in "bilevel" mode.
-    #[pyo3(signature = (mode="color", scale=1.0, bilevel_compression="deflate"))]
+    ///     pages: 0-based page numbers to export, in the order given. None
+    ///         exports every page. A page may repeat.
+    #[pyo3(signature = (mode="color", dpi=0, bilevel_compression="deflate", pages=None))]
     fn to_tiff<'py>(
         &self,
         py: Python<'py>,
         mode: &str,
-        scale: f32,
+        dpi: u32,
         bilevel_compression: &str,
+        pages: Option<Vec<usize>>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let opts = tiff_options(mode, scale, bilevel_compression)?;
+        let opts = tiff_options(mode, dpi, bilevel_compression, pages)?;
         let buf = py.detach(|| {
             djvu_rs::tiff_export::djvu_to_tiff(self.inner.inner(), &opts)
                 .map_err(|e| ExportError::new_err(format!("TIFF export failed: {e}")))
@@ -533,16 +941,17 @@ impl Document {
     /// `path`.
     ///
     /// Takes the same arguments as `to_tiff`.
-    #[pyo3(signature = (path, mode="color", scale=1.0, bilevel_compression="deflate"))]
+    #[pyo3(signature = (path, mode="color", dpi=0, bilevel_compression="deflate", pages=None))]
     fn write_tiff(
         &self,
         py: Python<'_>,
         path: &str,
         mode: &str,
-        scale: f32,
+        dpi: u32,
         bilevel_compression: &str,
+        pages: Option<Vec<usize>>,
     ) -> PyResult<()> {
-        let opts = tiff_options(mode, scale, bilevel_compression)?;
+        let opts = tiff_options(mode, dpi, bilevel_compression, pages)?;
         let sink = create(path)?;
         py.detach(|| {
             let mut sink = sink;
@@ -591,24 +1000,19 @@ fn parse_quality(quality: Option<&Bound<'_, PyAny>>) -> PyResult<Quality> {
     })
 }
 
-/// Emit a `DeprecationWarning` pointing at the caller's line.
-fn deprecated(py: Python<'_>, message: &std::ffi::CStr) -> PyResult<()> {
-    PyErr::warn(py, &py.get_type::<PyDeprecationWarning>(), message, 1)
-}
-
 impl Page {
-    /// The one render path behind ``render`` and its deprecated variants.
+    /// The render path behind ``render``.
     ///
     /// `size` sides left `None` default to the render size at `dpi` (native
     /// DPI when `None`).
     fn render_request(
         &self,
         py: Python<'_>,
-        operation: &str,
         size: Option<(Option<u32>, Option<u32>)>,
         dpi: Option<f32>,
         region: Option<(u32, u32, u32, u32)>,
         quality: Quality,
+        permissive: bool,
     ) -> PyResult<Pixmap> {
         let pixmap = py.detach(|| {
             let page = self
@@ -620,7 +1024,8 @@ impl Page {
                 Some((w, h)) => (w.unwrap_or(dw), h.unwrap_or(dh)),
                 None => (dw, dh),
             };
-            let mut request = RenderRequest::new(page.options_for_size(w, h)).quality(quality);
+            let options = page.options_for_size(w, h).with_permissive(permissive);
+            let mut request = RenderRequest::new(options).quality(quality);
             if let Some((x, y, width, height)) = region {
                 request = request
                     .region(RenderRect {
@@ -632,7 +1037,7 @@ impl Page {
                     .cached(true);
             }
             page.render_request(&request)
-                .map_err(|e| DecodeError::new_err(format!("{operation} failed: {e}")))
+                .map_err(|e| DecodeError::new_err(format!("render failed: {e}")))
         })?;
         Ok(Pixmap {
             width: pixmap.width,
@@ -665,7 +1070,8 @@ impl Page {
     /// Render the page as RGBA bytes.
     ///
     /// Args:
-    ///     dpi: Target DPI. If not specified, renders at native DPI.
+    ///     dpi: Target DPI. ``None`` (the default) or ``0`` renders at the
+    ///         page's own DPI.
     ///     size: ``(width, height)`` of the full render, in place of ``dpi``
     ///         (the zoom level as a pixel size).
     ///     region: ``(x, y, w, h)`` — render only this rectangle of the full
@@ -677,18 +1083,26 @@ impl Page {
     ///         for a fast, blurry preview from the first background chunk;
     ///         an int ``n`` for background chunks ``0..=n`` (a progressive
     ///         step; ``bg44_chunk_count - 1`` is the full render).
+    ///     permissive: ``False`` (the default) is strict: a damaged chunk
+    ///         raises ``DecodeError``. ``True`` returns a best-effort image
+    ///         instead: the background keeps what decoded before the first
+    ///         error (it can be blurry or blank), and a mask that fails to
+    ///         decode is left out. Nothing reports what was skipped, so
+    ///         keep the default when a silent partial image would be wrong.
     ///
     /// Returns:
     ///     Pixmap with width, height, and RGBA data.
     ///
     /// Raises:
-    ///     ValueError: both ``dpi`` and ``size``, or an unknown ``quality``.
-    ///     DecodeError: a decode error, a step past the last chunk, or a
-    ///         coarse render of a page without a background.
+    ///     ValueError: both ``dpi`` and ``size``, a negative or NaN ``dpi``,
+    ///         or an unknown ``quality``.
+    ///     DecodeError: a decode error (unless ``permissive``), a step past
+    ///         the last chunk, or a coarse render of a page without a
+    ///         background.
     ///
     /// Releases the GIL for the (CPU-heavy) decode + compositing + resampling
     /// work, so other Python threads can render other pages concurrently.
-    #[pyo3(signature = (dpi=None, *, size=None, region=None, quality=None))]
+    #[pyo3(signature = (dpi=None, *, size=None, region=None, quality=None, permissive=false))]
     fn render(
         &self,
         py: Python<'_>,
@@ -696,89 +1110,21 @@ impl Page {
         size: Option<(u32, u32)>,
         region: Option<(u32, u32, u32, u32)>,
         quality: Option<&Bound<'_, PyAny>>,
+        permissive: bool,
     ) -> PyResult<Pixmap> {
         if dpi.is_some() && size.is_some() {
             return Err(PyValueError::new_err("pass dpi or size, not both"));
         }
+        if let Some(dpi) = dpi
+            && (dpi.is_nan() || dpi < 0.0)
+        {
+            return Err(PyValueError::new_err(format!(
+                "dpi must be 0 or more, not {dpi}"
+            )));
+        }
         let quality = parse_quality(quality)?;
         let size = size.map(|(w, h)| (Some(w), Some(h)));
-        self.render_request(py, "render", size, dpi, region, quality)
-    }
-
-    /// Deprecated: use ``render(size=(full_width, full_height), region=(x, y, w, h))``.
-    ///
-    /// Renders the rectangle ``(x, y, w, h)`` cut from a full render of
-    /// ``full_width x full_height`` (the page size by default).
-    #[pyo3(signature = (x, y, w, h, full_width=None, full_height=None))]
-    #[allow(clippy::too_many_arguments)]
-    fn render_region(
-        &self,
-        py: Python<'_>,
-        x: u32,
-        y: u32,
-        w: u32,
-        h: u32,
-        full_width: Option<u32>,
-        full_height: Option<u32>,
-    ) -> PyResult<Pixmap> {
-        deprecated(
-            py,
-            c"Page.render_region is deprecated; use Page.render(size=..., region=(x, y, w, h))",
-        )?;
-        let size = match (full_width, full_height) {
-            (None, None) => None,
-            (fw, fh) => Some((fw, fh)),
-        };
-        self.render_request(
-            py,
-            "render_region",
-            size,
-            None,
-            Some((x, y, w, h)),
-            Quality::Full,
-        )
-    }
-
-    /// Deprecated: use ``render(dpi, quality="coarse")``.
-    ///
-    /// A fast, blurry preview; None for bilevel-only pages.
-    #[pyo3(signature = (dpi=None))]
-    fn render_coarse(&self, py: Python<'_>, dpi: Option<f32>) -> PyResult<Option<Pixmap>> {
-        deprecated(
-            py,
-            c"Page.render_coarse is deprecated; use Page.render(dpi, quality=\"coarse\")",
-        )?;
-        let has_background = self.bg44_chunk_count()? > 0;
-        if !has_background {
-            return Ok(None);
-        }
-        self.render_request(py, "render_coarse", None, dpi, None, Quality::Coarse)
-            .map(Some)
-    }
-
-    /// Deprecated: use ``render(dpi, quality=chunk_n)``.
-    ///
-    /// Progressive render: BG44 chunks ``0..=chunk_n`` plus all foreground
-    /// layers.
-    #[pyo3(signature = (chunk_n, dpi=None))]
-    fn render_progressive(
-        &self,
-        py: Python<'_>,
-        chunk_n: usize,
-        dpi: Option<f32>,
-    ) -> PyResult<Pixmap> {
-        deprecated(
-            py,
-            c"Page.render_progressive is deprecated; use Page.render(dpi, quality=chunk_n)",
-        )?;
-        self.render_request(
-            py,
-            "render_progressive",
-            None,
-            dpi,
-            None,
-            Quality::Step(chunk_n),
-        )
+        self.render_request(py, size, dpi, region, quality, permissive)
     }
 
     /// Number of BG44 refinement chunks (0 for bilevel pages).
@@ -814,7 +1160,8 @@ impl Page {
     /// of map-area dicts with `url`, `target`, `description`, `shape`,
     /// `border`, `highlight` and `extra`. A shape is a one-key dict such as
     /// `{"Rect": {"x": 10, "y": 10, "width": 100, "height": 20}}`, in DjVu
-    /// coordinates (origin at the bottom-left corner).
+    /// coordinates (origin at the bottom-left corner). `x` and `y` can be
+    /// negative when an area starts outside the page.
     fn annotations<'py>(
         &self,
         py: Python<'py>,
@@ -1233,11 +1580,17 @@ fn djvu_rs_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DecodeError", m.py().get_type::<DecodeError>())?;
     m.add("IoError", m.py().get_type::<IoError>())?;
     m.add("ExportError", m.py().get_type::<ExportError>())?;
-    m.add("PageIndexError", m.py().get_type::<PageIndexError>())?;
+    m.add("PageIndexError", PageIndexError::type_object(m.py())?)?;
     m.add("EditError", m.py().get_type::<EditError>())?;
+    m.add("EncodeError", m.py().get_type::<EncodeError>())?;
     m.add_class::<Document>()?;
     m.add_class::<Page>()?;
     m.add_class::<Editor>()?;
     m.add_class::<Pixmap>()?;
+    m.add_function(wrap_pyfunction!(merge, m)?)?;
+    m.add_function(wrap_pyfunction!(split, m)?)?;
+    m.add_function(wrap_pyfunction!(remove_pages, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_page, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_document, m)?)?;
     Ok(())
 }

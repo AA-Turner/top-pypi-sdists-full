@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -14,11 +14,11 @@ def tamper(payload, **kwargs):
     Appends (MsSQL) function 'sp_password' to the end of the payload for automatic obfuscation from DBMS logs
 
     Requirement:
-        * MSSQL
+        * Microsoft SQL Server
 
     Notes:
         * Appending sp_password to the end of the query will hide it from T-SQL logs as a security measure
-        * Reference: http://websec.ca/kb/sql_injection
+        * Reference: https://websec.ca/kb/sql_injection
 
     >>> tamper('1 AND 9227=9227-- ')
     '1 AND 9227=9227-- sp_password'

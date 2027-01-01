@@ -1,0 +1,391 @@
+[build-system]
+requires = ["maturin>=1.13,<2.0"]
+build-backend = "maturin"
+
+# ---------------------------------------------------------------------------
+# Project metadata
+# ---------------------------------------------------------------------------
+[project]
+name = "vernier"
+version = "0.6.3"
+description = "High-performance, parity-preserving COCO-style evaluation"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "The vernier authors" }]
+keywords = ["evaluation", "metrics", "computer-vision", "detection", "coco", "object-detection"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+    "numpy>=1.26",
+    # ADR-0046 §F2: ``vernier.aggregate`` is implemented on top of
+    # pyarrow's Table/RecordBatch primitives. It is part of the
+    # top-level :mod:`vernier` namespace, so importing the package
+    # must succeed without an extra. pyarrow's wheel is ~20 MB but
+    # is industry-standard for any Arrow-shaped data flow; we pay
+    # the install cost rather than gating the rich analysis lane
+    # behind an extra.
+    "pyarrow>=15",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.4"]
+viz = ["plotly>=6.0"]
+# Result tables (ADR-0019). polars is the canonical consumer for the
+# Arrow PyCapsule the FFI emits; pandas/duckdb/pyarrow also work and
+# are *not* declared here because they are optional alternatives the
+# user picks themselves. (pyarrow moved to base ``dependencies`` for
+# the ADR-0046 ``vernier.aggregate`` surface.)
+tables = ["polars>=1.0"]
+# Real-model validation harness. Two families share this extra:
+#   * rfdetr (TIDE Week 5) — RFDETRNano (bbox) + RFDETRSegNano (segm)
+#     used by tests/python/integration/real_models/tide/. Pinned exact:
+#     this is the "non-parity sanity-check" vendoring flavor — see
+#     docs/engineering/vendoring.md and THIRD_PARTY_NOTICES.md.
+#   * Hugging Face SOTA harness (tests/python/integration/real_models/sota/) —
+#     transformers + huggingface_hub drive inference for HF-hosted models
+#     (DETR for now; Mask2Former / SegFormer / ViTPose to follow). torch
+#     is shared with rfdetr; pinning the lower bound here keeps the extra
+#     self-contained so users don't need both `--extra real-models` and
+#     `--extra torch`. Pillow drives image IO on the SOTA path.
+# Pulled in explicitly via `uv sync --extra real-models`; the
+# @pytest.mark.real_models tests skip cleanly when the extra is absent.
+real-models = [
+    "rfdetr==1.13.0",
+    "platformdirs>=4",
+    "torch>=2.4",
+    # Already required by rfdetr. Listed directly only so
+    # the CPU-index source in `[tool.uv.sources]` applies to it (uv sources
+    # bind direct dependencies only); a PyPI torchvision is built against
+    # PyPI's CUDA torch and fails to load its ops on the CPU build.
+    "torchvision",
+    # rfdetr's core install does not depend on transformers, so this floor is
+    # what keeps the SOTA path off a 4.x release that lacks the current shape
+    # of AutoModelForObjectDetection / post_process_object_detection.
+    "transformers>=5.1",
+    "huggingface_hub>=0.27",
+    "Pillow>=11",
+    # facebook/detr-resnet-50 wraps its ResNet-50 backbone via timm's
+    # `TimmBackbone`; transformers raises ImportError on .from_pretrained
+    # without it. Same backbone choice is shared by other DETR-family
+    # checkpoints we'll add next (DETA, RT-DETR), so pinning here keeps
+    # the dep set monotonic across paradigms.
+    "timm>=1.0",
+    # Consumer-contract oracle for the ADR-0007 drop-in:
+    # `MeanAveragePrecision` drives `pycocotools.cocoeval.COCOeval` through
+    # params mutations (`iouThrs`, `recThrs`, `maxDets`, `catIds`) and reads
+    # `ious` / `eval` back out, which is the widest use of that surface any
+    # real consumer makes. `tests/python/test_compat_torchmetrics.py` runs it
+    # patched and unpatched and asserts equality; the test is fast (synthetic
+    # tensors, no checkpoints) and is *not* marked `real_models` / `slow`. It
+    # lands in this extra only because torchmetrics needs torch, which lives
+    # here. Floor, not a pin: this is a consumer we satisfy, not an oracle
+    # whose quirks we reproduce.
+    "torchmetrics>=1.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/NoeFontana/vernier"
+Repository = "https://github.com/NoeFontana/vernier"
+Documentation = "https://github.com/NoeFontana/vernier#readme"
+Issues = "https://github.com/NoeFontana/vernier/issues"
+
+# ---------------------------------------------------------------------------
+# Maturin: PyO3 mixed Rust/Python build
+# ---------------------------------------------------------------------------
+[tool.maturin]
+module-name = "vernier._core"
+manifest-path = "crates/vernier-ffi/Cargo.toml"
+python-source = "python"
+features = ["pyo3/extension-module", "extension-module"]
+strip = true
+# Maturin's sdist is rooted at the FFI crate manifest above, so repo-root
+# files (LICENSE-*, …) need an explicit include — without this, PKG-INFO
+# declares License-File entries that PyPI rejects as missing on upload.
+include = [
+    { path = "LICENSE-APACHE", format = "sdist" },
+    { path = "LICENSE-MIT",    format = "sdist" },
+]
+
+# ---------------------------------------------------------------------------
+# uv dev dependencies (PEP 735)
+# ---------------------------------------------------------------------------
+[dependency-groups]
+dev = [
+    "maturin>=1.13,<2.0",
+    "pytest>=9",
+    "pytest-benchmark>=5",
+    "pytest-xdist>=3.5",
+    "ruff>=0.15",
+    "pyright>=1.1.409",
+    # Reference oracle for parity tests. Pinned exact: every quirk we reproduce
+    # (see docs/engineering/pycocotools-quirks.md) is keyed to this version.
+    # Bumping this is an ADR-level decision, not a routine dep update.
+    # 2.0.11 is the first release that links cleanly against NumPy 2.0+.
+    "pycocotools==2.0.11",
+    # Boundary-IoU oracle dependency: bowenc0221/boundary-iou-api's
+    # mask_to_boundary calls cv2.erode + cv2.copyMakeBorder. Pin mirrored by
+    # ORACLE_OPENCV_PIN in crates/vernier-core/src/boundary_parity.rs; both
+    # update atomically. Bumping is ADR-level (see ADR-0010 §"Oracle (E2 + E3)").
+    "opencv-python==5.1.0.95",
+    # LVIS reference oracle (ADR-0026). Vendored verbatim under
+    # tests/python/parity_lvis/oracle/lvis_api/ at the same SHA, but
+    # `pip install lvis==0.5.3` is the canonical way users obtain the
+    # package — pinning it here pulls in the matplotlib/numpy
+    # transitive deps the vendored tree imports at module load.
+    # Pin mirrored by ORACLE_LVIS_VERSION in
+    # crates/vernier-core/src/lvis_parity.rs; both update atomically.
+    # Bumping is ADR-level (see ADR-0026 §"Parity strategy").
+    "lvis==0.5.3",
+    # Result tables consumer (ADR-0019). polars validates the Arrow
+    # PyCapsule round-trip in tests/python/tables/. Available to the
+    # `tables` extra for end users; mirrored here so tests can rely on
+    # it without conditional skips.
+    "polars>=1.0",
+    # Single source of truth for the COCO val2017 dev cache contract
+    # (URL, SHA256, filename, fetch flow). Path source declared below
+    # in [tool.uv.sources]. Consumed by tests/python/coco_val_paths.py
+    # and tools/fetch-coco-val.sh; bench has its own copy of the dep
+    # since bench resolves against its own pyproject.
+    "vernier-coco-val-cache",
+    # Same shape, LVIS v1 val flavor (ADR-0026 PR-6). Single source of
+    # truth for the URL + SHA256 of `lvis_v1_val.json`; consumed by
+    # `tests/python/parity_lvis/lvis_val_paths.py` and the
+    # `python -m lvis_val_cache` CLI.
+    "vernier-lvis-val-cache",
+    # LVIS v1 val real-prediction cache. Pairs the LVIS GT JSON with
+    # the val2017 image set (delegated to `coco_val_cache`) so the
+    # SOTA harness's `_lvis_detector_predict` has one entry point to
+    # provision both sides. Consumed by the LVIS SOTA parity test and
+    # the `python -m lvis_v1_val_cache` CLI.
+    "vernier-lvis-v1-val-cache",
+    # Panoptic oracle dependency (ADR-0025): `panopticapi/evaluation.py`
+    # imports `PIL.Image` at module scope and decodes panoptic PNGs via
+    # `np.array(Image.open(path), dtype=np.uint32)`. Pin mirrored by
+    # ORACLE_PILLOW_PIN in crates/vernier-panoptic/src/parity.rs; both
+    # update atomically. Bumping is ADR-level (ADR-0072 records why
+    # Python 3.10 stays on 12.3.0).
+    "Pillow==13.0.0; python_version >= '3.11'",
+    "Pillow==12.3.0; python_version < '3.11'",
+    # COCO panoptic val2017 cache (ADR-0025 PR-6). Single source of
+    # truth for the URL + SHA256 of the panoptic GT zip; consumed by
+    # `tests/python/parity_panoptic/test_panoptic_val.py` and the
+    # `python -m panoptic_val_cache` CLI.
+    "vernier-panoptic-val-cache",
+    # ADE20K SceneParse150 val cache. Single source of truth for the URL
+    # + SHA256 of the SceneParse150 challenge bundle; consumed by the
+    # Mask2Former ADE-semantic real-prediction harness and the
+    # `python -m ade20k_val_cache` CLI. SHA pinning is bootstrapped via
+    # `--compute-sha`; see `tools/ade20k_val_cache/README.md`.
+    "vernier-ade20k-val-cache",
+    # Real-model predictions cache (Mask R-CNN downloaded; rf-detr
+    # inferred via the TIDE harness). Single source of truth for the
+    # cache-path contract shared between bench's real-prediction adapter
+    # and `tools/fetch-real-predictions.sh`.
+    "vernier-real-predictions-cache",
+]
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.25",
+    "mike>=2.1",
+    "mkdocs-redirects>=1.2",
+    "codespell>=2.3",
+]
+
+[tool.uv]
+# Python 3.10 cannot install the fixed filelock (>= 4.3 needs 3.11), and the
+# 4.x releases it can install carry more advisories than this one.
+constraint-dependencies = ["filelock<=3.29.0; python_version < '3.11'"]
+# `uv run` / `uv sync` rebuild the editable extension whenever one of
+# these changes, so a Python test can never run against a `_core*.so`
+# that predates a Rust edit. uv's default keys are pyproject.toml alone,
+# which is what let stale builds through.
+# Only the crates linked into `_core`: editing the CLI, the facade or a
+# test file must not trigger an extension rebuild.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/*/Cargo.toml" },
+    { file = "crates/vernier-ffi/build.rs" },
+    { file = "crates/vernier-ffi/src/**/*.rs" },
+    { file = "crates/vernier-core/src/**/*.rs" },
+    { file = "crates/vernier-mask/src/**/*.rs" },
+    { file = "crates/vernier-panoptic/src/**/*.rs" },
+    { file = "crates/vernier-semantic/src/**/*.rs" },
+    { file = "crates/vernier-partial/src/**/*.rs" },
+]
+# Editable builds use the `pyext` profile (optimized, no LTO; see
+# Cargo.toml) instead of maturin's PEP 517 default of `--release`.
+# Scoped to vernier: wheels and the bench env build through maturin
+# directly, with `--release`.
+config-settings-package = { vernier = { build-args = "--profile=pyext" } }
+
+# CPU-only torch for dev environments on Linux. PyPI's Linux wheels pull
+# ~4 GiB of CUDA libraries (nvidia-*, triton) into every venv, and nothing
+# here runs on a GPU. Dev-only: published metadata still says plain
+# `torch`, and macOS/Windows PyPI wheels are CPU-only already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+vernier-coco-val-cache = { path = "tools/coco_val_cache", editable = true }
+vernier-lvis-val-cache = { path = "tools/lvis_val_cache", editable = true }
+vernier-lvis-v1-val-cache = { path = "tools/lvis_v1_val_cache", editable = true }
+vernier-panoptic-val-cache = { path = "tools/panoptic_val_cache", editable = true }
+vernier-ade20k-val-cache = { path = "tools/ade20k_val_cache", editable = true }
+vernier-real-predictions-cache = { path = "tools/real_predictions_cache", editable = true }
+
+# ---------------------------------------------------------------------------
+# Ruff: lint + format
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["python", "tests/python"]
+# tests/python/parity_boundary/oracle/boundary_iou_api/ is verbatim vendored
+# upstream code (BSD-2-Clause). Linting it is both pointless (we don't
+# modify it) and incorrect (we'd be enforcing our style on someone else's
+# project). See VENDORING.md alongside.
+# bench/ is the local-only benchmark harness (ADR-0017) with its own
+# pyproject.toml + ruff config, so it is excluded from a bare `ruff
+# check .`; `just lint-py` passes `bench/` explicitly instead, which
+# bypasses this list and picks up bench's own config.
+#
+# EVERY entry here is anchored with `./`. Ruff reads a pattern with no
+# separator as a gitignore-style BASENAME match at any depth: a bare
+# `bench` also swallowed `tests/python/bench` (the ADR-0047
+# zero-overhead gate) and left it silently unlinted for as long as it
+# existed. Note a leading `/` does NOT anchor -- it disables the match
+# entirely. Keep this list uniform so no entry's behaviour depends on
+# remembering that.
+extend-exclude = [
+    "./target",
+    "./.venv",
+    "tests/python/parity_boundary/oracle/boundary_iou_api",
+    "tests/python/parity_lvis/oracle/lvis_api",
+    "tests/python/parity_panoptic/oracle/boundary_iou_api",
+    "tests/python/parity_panoptic/oracle/panopticapi",
+    "tests/python/parity_semantic/oracle/mmsegmentation/mmseg",
+    "./bench",
+]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",   # pycodestyle / pyflakes
+    "I",             # isort
+    "UP",            # pyupgrade
+    "B",             # bugbear
+    "SIM",           # flake8-simplify
+    "RUF",           # ruff-specific
+    "N",             # pep8-naming
+    "PT",            # pytest style
+    "PYI",           # stub files
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B", "N802"]   # tests can be sloppier
+# `_core.pyi` mirrors PyO3 #[pyclass] names from vernier-ffi; the
+# `Partial*Mismatch`/`Partial*Overlap`/`Partial*Collision` exception
+# classes are part of the shipped public surface (ADR-0032 §"Errors")
+# and cannot be renamed without a coordinated Rust + Python break.
+"python/vernier/_core.pyi" = ["N818"]
+
+# ---------------------------------------------------------------------------
+# Pyright: strict on the public API, warn on tests
+# ---------------------------------------------------------------------------
+[tool.pyright]
+include = ["python", "tests/python"]
+# Resolve `vernier` from the source layout so pyright works without an
+# editable install (CI lint job runs with `uv sync --no-install-project`
+# to skip the maturin Rust build).
+extraPaths = ["python"]
+exclude = [
+    "**/__pycache__",
+    "target",
+    ".venv",
+    # Verbatim vendored upstream — see VENDORING.md alongside.
+    "tests/python/parity_boundary/oracle/boundary_iou_api",
+    "tests/python/parity_lvis/oracle/lvis_api",
+    "tests/python/parity_panoptic/oracle/boundary_iou_api",
+    "tests/python/parity_panoptic/oracle/panopticapi",
+    "tests/python/parity_semantic/oracle/mmsegmentation/mmseg",
+    # ADR-0017 bench harness — typed independently from its own pyproject.
+    "bench",
+    # Real-model validation harness — depends on the `real-models` extra
+    # (rfdetr / supervision / torch) which is not in the default sync.
+    # Same philosophy as the bench exclude: opt-in heavy code that we
+    # don't gate `just lint` on. Linted by ruff (style) but not typed.
+    "tests/python/integration/real_models",
+    # Semantic parity harness — depends on optional `torch` extra; see conftest.py
+    "tests/python/parity_semantic",
+]
+strict = ["python/vernier"]
+pythonVersion = "3.10"
+reportMissingImports = "error"
+reportMissingTypeStubs = "warning"
+reportUnnecessaryTypeIgnoreComment = "warning"
+
+# ---------------------------------------------------------------------------
+# Pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+# `-m "not slow"` by default, matching CI: a bare `pytest` on a machine with
+# the real-model caches populated would otherwise start hours of CPU
+# inference. A later `-m` replaces it (`-m slow`; `-m ""` for everything).
+addopts = '-ra --strict-markers --strict-config -n auto -m "not slow"'
+# Don't descend into the vendored boundary-IoU oracle tree — it's not
+# vernier's tests, and pytest collection would try to import modules that
+# need opencv-python at module load time. The harness adds the oracle to
+# sys.path explicitly when it needs to run reference comparisons.
+norecursedirs = [
+    ".venv",
+    "target",
+    "tests/python/parity_boundary/oracle/boundary_iou_api",
+    "tests/python/parity_lvis/oracle/lvis_api",
+    "tests/python/parity_panoptic/oracle/boundary_iou_api",
+    "tests/python/parity_panoptic/oracle/panopticapi",
+    "tests/python/parity_semantic/oracle/mmsegmentation/mmseg",
+]
+markers = [
+    "slow: marks tests as slow (skip with -m 'not slow')",
+    "parity: parity tests against the pycocotools reference oracle",
+    "parity_boundary: parity tests against the bowenc0221/boundary-iou-api reference oracle",
+    "parity_calibration: parity tests against the numpy calibration oracle (ADR-0018)",
+    "parity_lvis: parity tests against the lvis-dataset/lvis-api reference oracle (ADR-0026)",
+    "parity_lvis_val: LVIS v1 val whole-dataset parity smoke (skipped unless VERNIER_LVIS_*_PATH env vars point at real files)",
+    "parity_panoptic: parity tests against the cocodataset/panopticapi reference oracle (ADR-0025)",
+    "parity_panoptic_val: COCO panoptic val2017 whole-dataset parity smoke (skipped unless VERNIER_PANOPTIC_*_PATH env vars point at real files)",
+    "parity_semantic: parity tests against the open-mmlab/mmsegmentation IoUMetric reference oracle (ADR-0036)",
+    "parity_semantic_val: COCO val2017 panoptic-derived semantic whole-dataset parity smoke (skipped unless the panoptic cache is provisioned via `python -m panoptic_val_cache`)",
+    "parity_threads: ADR-0047 cross-thread strict-mode bit-equality (vernier `num_threads=N` vs vernier `num_threads=None`)",
+    "coco_val: whole-dataset parity smoke (skipped unless VERNIER_COCO_*_PATH env vars point at real files)",
+    "real_models: real-model validation harness (rfdetr + Hugging Face SOTA cells: DETR-R50, Mask2Former panoptic + ADE-semantic). Heavy, opt-in only. Co-marked `slow` so CI's PR-time `-m 'not slow'` filter excludes them by NAME — env-state gating (cache provisioning, pin SHAs) is defence-in-depth, not the load-bearing skip. Skipped on default CI; runs under `slow.yml` (no marker filter) and locally when the cache + pinned revisions are present.",
+    "tripwire: sanity gates against vendored first-party references (e.g., kemaloksuz/LRP-Error). Not a parity contract — when a tripwire fires, investigate manually; do not auto-resolve.",
+]
+
+# ---------------------------------------------------------------------------
+# Codespell
+# ---------------------------------------------------------------------------
+[tool.codespell]
+# `Paeth` is Alan Paeth's PNG filter (cited in frozen 0.6.1 changelog notes).
+ignore-words-list = "paeth"

@@ -1,0 +1,1 @@
+function e(){if(typeof window>`u`)return null;let e=window.omnigentDesktop;return e?.browserDesignTools&&e.onBrowserDesignToolsEvent?e:null}export{e as t};

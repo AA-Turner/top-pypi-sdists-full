@@ -1,10 +1,35 @@
 from __future__ import annotations
 
+from functools import lru_cache
+from itertools import product
+
 from .errors import DecodeError
 
 
+@lru_cache(maxsize=64)
+def packed_index_tables(
+    palette: tuple[bytes, ...], bits: int
+) -> tuple[tuple[bytes, ...], tuple[bytes, ...] | None]:
+    """Each of the 256 bytes a packed-index row can hold, as its pixels.
+
+    The second table flags the same pixels, one byte apiece, where the index
+    behind one is undefined. It is None when the palette fills the index
+    space, where no byte can hold a bad index.
+    """
+    spare = (1 << bits) - len(palette)
+    per_byte = 8 // bits
+    pixels = palette + (bytes(len(palette[0])),) * spare
+    expanded = tuple(map(b"".join, product(pixels, repeat=per_byte)))
+    if not spare:
+        return expanded, None
+    flags = (b"\0",) * len(palette) + (b"\1",) * spare
+    return expanded, tuple(map(b"".join, product(flags, repeat=per_byte)))
+
+
 class RectBuffer:
-    def __init__(self, width: int, height: int, bypp: int, backing: bytearray | None = None) -> None:
+    def __init__(
+        self, width: int, height: int, bypp: int, backing: bytearray | None = None
+    ) -> None:
         self.width = width
         self.height = height
         self.bypp = bypp
@@ -30,8 +55,7 @@ class RectBuffer:
             raise DecodeError(f"negative rect: x={x}, y={y}, w={w}, h={h}")
         if x + w > self.width or y + h > self.height:
             raise DecodeError(
-                f"rect ({x}, {y}, {w}, {h}) extends past buffer bounds "
-                f"({self.width}x{self.height})"
+                f"rect ({x}, {y}, {w}, {h}) extends past buffer bounds ({self.width}x{self.height})"
             )
 
     def blit(self, x: int, y: int, w: int, h: int, pixels: bytes) -> None:
@@ -57,14 +81,14 @@ class RectBuffer:
         if x == 0 and w == self.width:
             # Contiguous rows: one slice assignment instead of h separate copies.
             offset = y * stride
-            buf[offset:offset + expected] = pixels
+            buf[offset : offset + expected] = pixels
             return
 
         x_off = x * self.bypp
         for row in range(h):
             dst = (y + row) * stride + x_off
             src = row * row_bytes
-            buf[dst:dst + row_bytes] = pixels[src:src + row_bytes]
+            buf[dst : dst + row_bytes] = pixels[src : src + row_bytes]
 
     def fill(self, x: int, y: int, w: int, h: int, color: bytes) -> None:
         width = self.width
@@ -86,18 +110,18 @@ class RectBuffer:
         dst = y * stride + x * bypp
 
         if h == 1:
-            buf[dst:dst + len(row)] = row
+            buf[dst : dst + len(row)] = row
         elif w == width:
-            buf[dst:dst + h * stride] = row * h
+            buf[dst : dst + h * stride] = row * h
         else:
             row_bytes = len(row)
             for dst in range(dst, dst + h * stride, stride):
-                buf[dst:dst + row_bytes] = row
+                buf[dst : dst + row_bytes] = row
 
     def _clear(self) -> None:
         if self._covered:
             return
-        self._backing[:self._nbytes] = bytes(self._nbytes)
+        self._backing[: self._nbytes] = bytes(self._nbytes)
         self._covered = True
 
     def _materialize(self) -> None:
@@ -105,10 +129,10 @@ class RectBuffer:
         partial write has something to write into."""
         if self._whole is None:
             return
-        self._backing[:self._nbytes] = self._whole
+        self._backing[: self._nbytes] = self._whole
         self._whole = None
 
     def tobytes(self) -> bytes:
         if self._whole is not None:
             return self._whole
-        return bytes(self._backing[:self._nbytes])
+        return bytes(self._backing[: self._nbytes])

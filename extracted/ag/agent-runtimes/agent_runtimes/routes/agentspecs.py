@@ -80,6 +80,12 @@ from agent_runtimes.agents.plugins import (
 )
 from agent_runtimes.agents.record import COMMENT_LIMIT, recorder_of
 from agent_runtimes.routes.mcp_apps import AppResourceRead, AppToolCall, relayed
+from agent_runtimes.sessions.asked import (
+    ANOTHER_DEPLOYMENT,
+    ASKER,
+    NOT_A_QUESTION,
+    let_in,
+)
 from agent_runtimes.sessions.shared import SHARED_TO_READ
 from agent_runtimes.types import AgentSpec
 from agent_runtimes.voice import hear, spoken_of, voice_settings
@@ -312,6 +318,15 @@ async def _authorize(
             status_code=403,
             detail="Only a person configures the agent a runtime runs.",
         )
+    if caller.kind == ASKER:
+        # A person's question through a client of theirs: that person, on the
+        # three routes a question uses (`sessions.asked`).
+        asked_for = let_in(
+            caller, str(getattr(request, "method", "") or ""), request.url.path
+        )
+        if asked_for is None:
+            raise HTTPException(status_code=403, detail=NOT_A_QUESTION)
+        caller = asked_for
     if caller.kind == "channel":
         # A channel's token posts messages in the session that declared its
         # place, and reaches no other route (`sessions.channels`).
@@ -950,6 +965,59 @@ async def runtime_proof(body: RuntimeProofRequest, request: Request) -> Dict[str
     return {"success": True, "deployment": deployment}
 
 
+class AgentProofRequest(BaseModel):
+    """What the companion gives a runtime its owner runs an Agent on, with no deployment."""
+
+    proof: str = Field(
+        ...,
+        description="The proof the Operator minted for this runtime and its "
+        "Agent, naming no deployment",
+    )
+    pod_secret: str = Field(
+        ...,
+        description="What the companion holds, and is told by from now on",
+    )
+
+
+@router.put("/agent-proof")
+async def agent_proof(body: AgentProofRequest, request: Request) -> Dict[str, Any]:
+    """Keep the proof that this runtime runs an Agent its owner launched with
+    no deployment.
+
+    The runtime serves no deployment by it: it registers its Agent's key for
+    the MCP server's team tools with it, and nothing else changes. Only the
+    pod itself gives it, with the pod's secret: a call passed on by a proxy,
+    a browser's page, or one that does not send the secret already held, is
+    refused. Nobody reads it back: this route answers the Agent it names.
+    See `agent_runtimes.agents.principal.give_agent_proof`.
+    """
+    from agent_runtimes.agents.callers import (
+        from_a_browser,
+        headers_of,
+        is_forwarded,
+    )
+    from agent_runtimes.agents.principal import give_agent_proof
+
+    headers = headers_of(request.scope)
+    if (
+        is_forwarded(headers)
+        or from_a_browser(headers)
+        or not is_the_pod(
+            request.client.host if request.client else None,
+            request.headers.get(POD_SECRET_HEADER),
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the runtime's own pod gives it its proof.",
+        )
+    try:
+        agent = give_agent_proof(body.proof, body.pod_secret)
+    except ValueError as refused:
+        raise HTTPException(status_code=422, detail=str(refused)) from None
+    return {"success": True, "agent_uid": agent}
+
+
 class HandedContextsRequest(BaseModel):
     """What the companion gives a runtime launched for an agent: its owner's contexts."""
 
@@ -1416,6 +1484,11 @@ class StartSessionRequest(BaseModel):
         description="The deployment it runs as, checked against the agent's; none for a Preview",
     )
     opener: str = Field("", description="The first message, answered at once")
+    goes_on: bool = Field(
+        False,
+        description="The turn goes on when this request is closed before it ends: asked by "
+        "who may not stay to read it; never honoured for a visitor's session",
+    )
     settings: Dict[str, Any] = Field(default_factory=dict)
     profile: str = Field(
         "", description="The profile it is with (P-20); the first when unsaid"
@@ -1480,6 +1553,11 @@ class SessionMessageRequest(BaseModel):
     )
     provenance: Optional[TurnProvenance] = Field(
         None, description="Where a host's turn comes from"
+    )
+    goes_on: bool = Field(
+        False,
+        description="The turn goes on when this request is closed before it ends: asked by "
+        "who may not stay to read it; never honoured for a visitor's session",
     )
 
     _provenance = field_validator("provenance")(_provenance_within_limit)
@@ -1657,6 +1735,9 @@ async def _acts_as(
                 status_code=403,
                 detail="This host token runs a session of the deployment it was issued for, and no other.",
             )
+    if caller.through and deployment != caller.deployment_uid:
+        # A question through a client: the one deployment it was let in for.
+        raise HTTPException(status_code=403, detail=ANOTHER_DEPLOYMENT)
     if caller.kind == "embed":
         # An embed token runs a session of its agent's embedded
         # deployment, as that deployment's principal, and nothing beyond:
@@ -1798,6 +1879,9 @@ async def _woken_by(
     deployment = str(instance.get("deployment_uid") or "")
     if not body.woken_by or not deployment:
         return body.woken_by
+    if authorized.caller.through:
+        # A question through a client wakes nothing, its owner's included.
+        raise HTTPException(status_code=403, detail=NOT_WOKEN_BY_THEM)
     try:
         await its_owner(authorized, [deployment], bearer)
     except HTTPException as refused:
@@ -1875,19 +1959,25 @@ def _prune() -> None:
 def _check_instance(
     body: StartSessionRequest, agent_id: str, app: AgentSpec, instance: Dict[str, Any]
 ) -> None:
-    """The session asked for is the one the agent runs: the same deployment, or a Preview."""
+    """The session asked for is the one the agent runs.
+
+    A body that names a deployment names the one the agent serves, or is
+    refused (409); so is one naming a deployment on an agent that runs a
+    Preview. A body that names none on an agent that serves a deployment
+    opens a session of that deployment: the runtime knows what it runs, and
+    whoever may open a session there (its owner, somebody it is shared
+    with — decided after this, `_acts_as`) is not asked to learn its uid
+    first, which the runtime tells its owner alone.
+    """
     from agent_runtimes.agents.sessions import SessionRefused
 
     runs = str(instance.get("deployment_uid") or "")
-    if body.deployment_uid != runs:
+    if body.deployment_uid and body.deployment_uid != runs:
         raise _refused(
             SessionRefused(
                 409,
                 f"The agent {agent_id} runs {app.name} as deployment {runs}, "
                 f"not {body.deployment_uid}."
-                if runs and body.deployment_uid
-                else f"The agent {agent_id} runs {app.name} as deployment {runs}: "
-                "a Preview runs on an agent of its own."
                 if runs
                 else f"The agent {agent_id} runs a Preview of {app.name}, not "
                 f"deployment {body.deployment_uid}.",
@@ -2039,7 +2129,9 @@ async def _standing(live: Any, authorized: Authorized, bearer: str) -> str:
         from agent_runtimes.sessions.attached import posts_in
 
         return ATTACHED_IN if posts_in(authorized.caller, live.address) else ""
-    if authorized.caller.kind != "person":
+    if authorized.caller.kind != "person" or authorized.caller.through:
+        # A question through a client reaches its person's own sessions alone
+        # (`sessions.asked`), the agent's owner's too: nobody is asked.
         return ""
     if await _owns_the_agent(authorized, live.instance, bearer):
         return OWNER
@@ -2113,7 +2205,10 @@ async def _may_drive(
         if not shared or live.state != "open":
             return False
         return follows or _shared_writes(live.address, authorized.caller)
-    live.left_by(authorized.caller)
+    if not authorized.caller.through:
+        # A question refused says nothing of its person, who may have joined
+        # the session signed in and still be in it.
+        live.left_by(authorized.caller)
     return False
 
 
@@ -2158,10 +2253,12 @@ def _reads_only(live: Any, caller: Caller) -> bool:
     -------
     bool
         True for somebody it is shared with at `sessions.shared.READ`,
-        while it is open.
+        while it is open; never for a question through a client, which is
+        told of no session but its person's own.
     """
     return (
         live.state == "open"
+        and not caller.through
         and live.shared_with(caller)
         and not _shared_writes(live.address, caller)
     )
@@ -2204,7 +2301,7 @@ async def _shared_with(authorized: Authorized, address: str, bearer: str) -> boo
     from agent_runtimes.sessions.shared import share_of
 
     caller = authorized.caller
-    if caller.kind != "person" or not caller.uid or not bearer:
+    if caller.kind != "person" or caller.through or not caller.uid or not bearer:
         return False
     return await share_of(address, caller.uid, bearer) is not None
 
@@ -2404,7 +2501,9 @@ async def _owns_the_agent(
     caller = authorized.caller
     if caller.kind == "local":
         return True
-    if caller.kind != "person" or not caller.uid:
+    if caller.kind != "person" or caller.through or not caller.uid:
+        # A question through a client gives nobody the owner's standing,
+        # its owner included (`sessions.asked`).
         return False
     deployment = deployment_of(instance)
     if not deployment:
@@ -2563,7 +2662,7 @@ async def _opener_of_kept(
     try:
         if await kept.find(uid, scope=scope_for(caller)) is not None:
             return caller
-        if caller.kind != "person":
+        if caller.kind != "person" or caller.through:
             return None
         other = await kept.find(uid)
     except SessionsRefused as refused:
@@ -2905,19 +3004,27 @@ async def _opened(
                 asked,
                 live,
                 body.external_event_id,
-                lambda head: live.open(
-                    opener=body.opener.strip(),
-                    woken_by=woken_by or None,
-                    head=head,
-                    bearer=bearer,
+                lambda head: _going_on(
+                    live,
+                    live.open(
+                        opener=body.opener.strip(),
+                        woken_by=woken_by or None,
+                        head=head,
+                        bearer=bearer,
+                    ),
+                    body,
                 ),
             )
         return _stream(
-            live.open(
-                opener=body.opener.strip(),
-                woken_by=woken_by or None,
-                head=live.session_event(),
-                bearer=bearer,
+            _going_on(
+                live,
+                live.open(
+                    opener=body.opener.strip(),
+                    woken_by=woken_by or None,
+                    head=live.session_event(),
+                    bearer=bearer,
+                ),
+                body,
             )
         )
     except SessionRefused as refused:
@@ -3442,9 +3549,16 @@ async def delete_session(
             session_uid, credentials, _ended_by(authorized.caller)
         )
     try:
-        return await sessions.delete(session_uid, scope=scope_for(authorized.caller))
+        exported = await sessions.delete(
+            session_uid, scope=scope_for(authorized.caller)
+        )
     except SessionsRefused as refused:
         raise _sessions_refused(refused) from None
+    # Paused here, or let go of: what it used of its limits goes with it.
+    from agent_runtimes.guardrails.session_use import session_uses
+
+    session_uses().forget(session_uid)
+    return exported
 
 
 class ForkRequest(BaseModel):
@@ -4194,6 +4308,15 @@ async def session_message(
     return await message_turn(live, bearer, caller, body, request)
 
 
+def _going_on(live: Any, stream: Any, body: Any) -> Any:
+    """The stream of a turn just started, the turn let go on without its
+    reader when its poster asked so (``goes_on``, `LiveSession.turn_goes_on`).
+    """
+    if body.goes_on:
+        live.turn_goes_on()
+    return stream
+
+
 async def message_turn(
     live: Any,
     bearer: str,
@@ -4227,10 +4350,16 @@ async def _turn_of(
                 asked,
                 live,
                 body.external_event_id,
-                lambda head: live.message(body.text, bearer=bearer, head=head),
+                lambda head: _going_on(
+                    live, live.message(body.text, bearer=bearer, head=head), body
+                ),
             )
         return _stream(
-            live.message(body.text, bearer=bearer, head=live.session_event())
+            _going_on(
+                live,
+                live.message(body.text, bearer=bearer, head=live.session_event()),
+                body,
+            )
         )
     except SessionRefused as refused:
         raise _refused(refused) from None
@@ -5189,12 +5318,22 @@ async def resume_session(
         set_request_user_jwt(bearer or None)
         set_request_poster(authorized.caller)
         set_request_channel(_channel_said(request))
+        opener = None
+        if authorized.caller.through:
+            # A question through a client resumes its person's own: read of the
+            # store here before the platform is asked anything, and anybody
+            # else's answered as one that does not exist.
+            opener = await _opener_of_kept(
+                agent_id, session_uid, authorized, instance, bearer or ""
+            )
+            if opener is None:
+                raise _not_kept(agent_uid, session_uid)
         acts_as = await _acts_as(instance, authorized.caller, bearer, app)
         # Opened again: its user signed again, when its agent takes only that.
         user = _signed_user(app, instance, body.user_token)
         # The caller's own, or another person's the agent's owner joins:
         # held again as its opener's (404 from the store for anybody else's).
-        opener = await _opener_of_kept(
+        opener = opener or await _opener_of_kept(
             agent_id, session_uid, authorized, instance, bearer or ""
         )
         _prune()

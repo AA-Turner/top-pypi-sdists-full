@@ -54,6 +54,8 @@ from ..replay.recording import is_gap
 from ..trajectory_recorder import map_frame_offset
 from ._trajectory_run import HIDDEN_DEPTH_M, _as_walker
 from .base import ActionState, BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -188,11 +190,11 @@ class ReplayTrafficAction(BaseAction):
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
-                or not math.isfinite(value)
+                or not is_finite(value)
                 or value < 0
             ):
                 raise ValueError(
-                    f"{key} must be finite and not negative, not {value!r}"
+                    f"{key} must be finite and not negative, not {shown(value)}"
                 )
         if max_gap_s == 0:
             raise ValueError(
@@ -289,6 +291,10 @@ class ReplayTrafficAction(BaseAction):
         """The road users brought in since the last call, for the run's log."""
         taken, self._spawns = self._spawns, []
         return taken
+
+    def recorded_track(self, role: str) -> Optional[str]:
+        """The track id of the road user named *role* in this replay."""
+        return next((t for t, named in self._roles.items() if named == role), None)
 
     def take_despawns(self) -> list[tuple[str, int]]:
         """The road users taken out since the last call, for the run's log."""

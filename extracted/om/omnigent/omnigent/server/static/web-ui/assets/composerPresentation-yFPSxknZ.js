@@ -1,0 +1,1 @@
+import{a as e}from"./rolldown-runtime-CNC7AqOf.js";import{Y as t}from"./streamdown-DRnEDi2q.js";var n=e(t(),1),r=(0,n.createContext)({kind:`page`});function i(){return(0,n.useContext)(r)}export{i as n,r as t};

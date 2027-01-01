@@ -2,14 +2,21 @@
 """Read and write an application's config files."""
 
 from __future__ import unicode_literals
+
+import copy
 import io
 import logging
 import os
+import warnings
 
-from configobj import ConfigObj, ConfigObjError
+from configobj import ConfigObj, ConfigObjError, flatten_errors
 from validate import ValidateError, Validator
 
-from .compat import MAC, text_type, UserDict, WIN
+from .compat import MAC, WIN, UserDict, text_type
+
+warnings.warn(
+    "Deprecated cli_helpers.config has been imported.", UserWarning, stacklevel=2
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +44,10 @@ class Config(UserDict, object):
     :param bool validate: Whether or not to validate the config file.
     :param bool write_default: Whether or not to write the default config
                                file to the user config directory if it doesn't
-                               already exist.
+                               already exist. This option is validated and
+                               stored on the instance; :meth:`read` does not
+                               automatically write the default file—call
+                               :meth:`write_default_config` explicitly.
     :param tuple additional_dirs: Additional directories to check for a config
                                   file.
     """
@@ -106,27 +116,41 @@ class Config(UserDict, object):
                 Validator(), copy=True, preserve_errors=True
             )
             if valid is not True:
-                for name, section in valid.items():
-                    if section is True:
-                        continue
-                    for key, value in section.items():
-                        if isinstance(value, ValidateError):
-                            raise DefaultConfigValidationError(
-                                'section [{}], key "{}": {}'.format(name, key, value)
-                            )
+                errors = flatten_errors(self.default_config, valid)
+                for sections, key, error in errors:
+                    if isinstance(error, ValidateError):
+                        location = f'key "{key}"'
+                        if sections:
+                            section = "".join(f"[{s}]" for s in sections)
+                            location = f"section {section}, {location}"
+                        raise DefaultConfigValidationError(f"{location}: {error}")
         elif self.default_file:
             self.default_config, _ = self.read_config_file(self.default_file)
 
-        self.update(self.default_config)
+        # Later files are merged into these sections, so don't share them.
+        self.update(copy.deepcopy(self.default_config))
 
     def read(self):
         """Read the default, additional, system, and user config files.
 
+        If *write_default* is set, the default config is first written to the
+        user config file, unless that file already exists.
+
+        Config values are loaded and merged in increasing order of precedence:
+        ``default`` -> :meth:`additional_files` -> :meth:`system_config_files`
+        -> :meth:`user_config_file`.
+
+        :return: ``True`` if all config files validated successfully (or
+                 validation is disabled), or a :class:`dict` mapping filenames
+                 with validation errors to their error dictionaries.
+        :rtype: bool or dict
         :raises DefaultConfigValidationError: There was a validation error with
                                               the *default* file.
         """
         if self.default_file:
             self.read_default_config()
+        if self.write_default:
+            self.write_default_config()
         return self.read_config_files(self.all_config_files())
 
     def user_config_file(self):
@@ -157,12 +181,23 @@ class Config(UserDict, object):
     def write_default_config(self, overwrite=False):
         """Write the default config to the user's config file.
 
+        Requires :meth:`read_default_config` (or :meth:`read` with a *default*
+        file path) to have been called first so ``self.default_config`` is
+        populated, and requires the parent directory of
+        :meth:`user_config_file` to already exist.
+
         :param bool overwrite: Write over an existing config if it exists.
+        :raises FileNotFoundError: If the parent directory of
+                                   :meth:`user_config_file` does not exist.
+        :raises AttributeError: If :meth:`read_default_config` has not been
+                                called yet (``self.default_config`` is
+                                :data:`None`).
         """
         destination = self.user_config_file()
         if not overwrite and os.path.exists(destination):
             return
 
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
         with io.open(destination, mode="wb") as f:
             self.default_config.write(f)
 
@@ -180,6 +215,11 @@ class Config(UserDict, object):
         """Read a config file *f*.
 
         :param str f: The path to a file to read.
+        :return: A ``(config, valid)`` tuple where *config* is the parsed
+                 :class:`~configobj.ConfigObj` and *valid* is ``True`` on
+                 success (or when validation is disabled) or a :class:`dict`
+                 of validation errors.
+        :rtype: tuple
         """
         configspec = self.default_file if self.validate else None
         try:
@@ -207,11 +247,15 @@ class Config(UserDict, object):
         """Read a list of config files.
 
         :param iterable files: An iterable (e.g. list) of files to read.
+        :return: ``True`` if all files validated successfully (or validation is
+                 disabled), or a :class:`dict` mapping filenames with
+                 validation errors to their error dictionaries.
+        :rtype: bool or dict
         """
         errors = {}
         for _file in files:
             config, valid = self.read_config_file(_file)
-            self.update(config)
+            self.data.merge(config)
             if valid is not True:
                 errors[_file] = valid
         return errors or True
@@ -226,13 +270,13 @@ def get_user_config_dir(app_name, app_author, roaming=True, force_xdg=True):
 
     macOS (non-XDG):
       ``~/Library/Application Support/My App``
-    Mac OS X (XDG):
+    macOS (XDG):
       ``~/.config/my-app``
     Unix:
       ``~/.config/my-app``
-    Windows 7 (roaming):
+    Windows (roaming):
       ``C:\\Users\\<user>\\AppData\\Roaming\\Acme\\My App``
-    Windows 7 (not roaming):
+    Windows (not roaming):
       ``C:\\Users\\<user>\\AppData\\Local\\Acme\\My App``
 
     :param app_name: the application name. This should be properly capitalized
@@ -255,7 +299,7 @@ def get_user_config_dir(app_name, app_author, roaming=True, force_xdg=True):
             os.path.expanduser("~/Library/Application Support"), app_name
         )
     return os.path.join(
-        os.path.expanduser(os.environ.get("XDG_CONFIG_HOME", "~/.config")),
+        os.path.expanduser(os.environ.get("XDG_CONFIG_HOME") or "~/.config"),
         _pathify(app_name),
     )
 
@@ -268,11 +312,11 @@ def get_system_config_dirs(app_name, app_author, force_xdg=True):
 
     macOS (non-XDG):
       ``['/Library/Application Support/My App']``
-    Mac OS X (XDG):
+    macOS (XDG):
       ``['/etc/xdg/my-app']``
     Unix:
       ``['/etc/xdg/my-app']``
-    Windows 7:
+    Windows:
       ``['C:\ProgramData\Acme\My App']``
 
     :param app_name: the application name. This should be properly capitalized
@@ -289,7 +333,7 @@ def get_system_config_dirs(app_name, app_author, force_xdg=True):
         return [os.path.join(folder, app_author, app_name)]
     if MAC and not force_xdg:
         return [os.path.join("/Library/Application Support", app_name)]
-    dirs = os.environ.get("XDG_CONFIG_DIRS", "/etc/xdg")
+    dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
     paths = [os.path.expanduser(x) for x in dirs.split(os.pathsep)]
     return [os.path.join(d, _pathify(app_name)) for d in paths]
 

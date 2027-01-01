@@ -1,0 +1,1 @@
+import{s as e}from"./capabilities-DTCwIQwb.js";import{jt as t}from"./nativeBridge-DW9X43I3.js";function n(n){let r=[];return t()&&e(n,`workspace_direct_access`)&&r.push(`direct`),e(n,`workspace_api_server_access`)&&r.push(`server`),r}export{n as t};

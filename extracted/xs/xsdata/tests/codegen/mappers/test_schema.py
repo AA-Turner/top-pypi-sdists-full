@@ -1,29 +1,34 @@
-from collections.abc import Iterator
 from types import GeneratorType
 from unittest import mock
 
 from xsdata.codegen.mappers import SchemaMapper
 from xsdata.codegen.models import Class, Restrictions
 from xsdata.models.enums import DataType, FormType, Tag
+from xsdata.models.mixins import TypeRef
 from xsdata.models.xsd import (
     Alternative,
     Annotation,
+    Any,
     Attribute,
     AttributeGroup,
     Choice,
     ComplexContent,
     ComplexType,
+    Documentation,
     Element,
     Enumeration,
     Extension,
     Group,
+    List,
     Override,
+    Pattern,
     Redefine,
     Restriction,
     Schema,
     Sequence,
     SimpleContent,
     SimpleType,
+    Union,
 )
 from xsdata.utils.namespaces import build_qname
 from xsdata.utils.testing import (
@@ -175,6 +180,19 @@ class SchemaMapperTests(FactoryTestCase):
         )
         self.assertEqual(expected, result)
 
+    def test_build_class_with_documented_anonymous_type(self) -> None:
+        def annotate(text: str) -> list[Annotation]:
+            return [Annotation(documentations=[Documentation(content=[text])])]
+
+        element = Element(name="a")
+        element.complex_type = ComplexType(annotations=annotate("type"))
+        result = SchemaMapper.build_class(element, "container", "tests", None)
+        self.assertEqual("type", result.help)
+
+        element.annotations = annotate("element")
+        result = SchemaMapper.build_class(element, "container", "tests", None)
+        self.assertEqual("element", result.help)
+
     @mock.patch.object(SchemaMapper, "children_extensions")
     def test_build_class_extensions(self, mock_children_extensions) -> None:
         bar_type = AttrTypeFactory.create(qname="bar")
@@ -239,7 +257,7 @@ class SchemaMapperTests(FactoryTestCase):
 
         _child, restrictions = next(children)
         expected = Restrictions(
-            path=[("s", id(complex_type.sequence), 0, 3), ("c", id(choice), 1, 1)]
+            path=[("s", complex_type.sequence.uid, 0, 3), ("c", choice.uid, 1, 1)]
         )
         self.assertEqual(expected, restrictions)
 
@@ -319,10 +337,19 @@ class SchemaMapperTests(FactoryTestCase):
         mock_build_attr_types.assert_called_once_with(item, attribute)
         mock_element_namespace.assert_called_once_with(attribute, item.target_namespace)
 
+    def test_build_class_attribute_with_default_open_content(self) -> None:
+        item = ClassFactory.create()
+        wildcard = Any()
+        wildcard.needs_content = True
+
+        SchemaMapper.build_class_attribute(item, wildcard, Restrictions())
+        SchemaMapper.build_class_attribute(item, Any(), Restrictions())
+        self.assertEqual([True, False], [attr.needs_content for attr in item.attrs])
+
     @mock.patch.object(Attribute, "attr_types", new_callable=mock.PropertyMock)
     @mock.patch.object(SchemaMapper, "build_inner_classes")
     def test_build_attr_types(self, mock_build_inner_classes, mock_attr_types) -> None:
-        mock_attr_types.return_value = ["xs:integer", "xs:string"]
+        mock_attr_types.return_value = [TypeRef("xs:integer"), TypeRef("xs:string")]
         mock_build_inner_classes.return_value = []
 
         item = ClassFactory.create()
@@ -335,6 +362,11 @@ class SchemaMapperTests(FactoryTestCase):
         ]
 
         self.assertEqual(expected, actual)
+        self.assertFalse(any(tp.declaration for tp in actual))
+
+        attribute.ref = "foo"
+        actual = SchemaMapper.build_attr_types(item, attribute)
+        self.assertTrue(all(tp.declaration for tp in actual))
 
     @mock.patch.object(Attribute, "attr_types", new_callable=mock.PropertyMock)
     @mock.patch.object(SchemaMapper, "build_inner_classes")
@@ -342,7 +374,7 @@ class SchemaMapperTests(FactoryTestCase):
         self, mock_build_inner_classes, mock_attr_types
     ) -> None:
         inner_class = ClassFactory.create(qname="foo")
-        mock_attr_types.return_value = ["xs:integer", "xs:string"]
+        mock_attr_types.return_value = [TypeRef("xs:integer"), TypeRef("xs:string")]
         mock_build_inner_classes.return_value = [inner_class]
 
         item = ClassFactory.create()
@@ -375,6 +407,42 @@ class SchemaMapperTests(FactoryTestCase):
         self.assertEqual(1, len(actual))
         self.assertEqual(AttrTypeFactory.native(DataType.STRING), actual[0])
 
+    def test_build_attr_types_with_nested_enumerations(self) -> None:
+        def enumeration(value: str) -> SimpleType:
+            return SimpleType(
+                restriction=Restriction(enumerations=[Enumeration(value=value)])
+            )
+
+        item = ClassFactory.create()
+        union = Union(simple_types=[enumeration("a"), enumeration("b")])
+        first = Attribute(name="first", simple_type=SimpleType(union=union))
+        items = List(simple_type=enumeration("c"))
+        second = Attribute(name="second", simple_type=SimpleType(list=items))
+
+        types = [
+            *SchemaMapper.build_attr_types(item, first),
+            *SchemaMapper.build_attr_types(item, second),
+        ]
+
+        self.assertEqual(["first", "second"], [tp.name for tp in types])
+        self.assertEqual(["first", "first", "second"], [x.name for x in item.inner])
+
+    def test_build_attr_types_with_anonymous_union_members(self) -> None:
+        def pattern(value: str) -> SimpleType:
+            return SimpleType(
+                restriction=Restriction(base="a", patterns=[Pattern(value=value)])
+            )
+
+        item = ClassFactory.create(target_namespace="xsdata")
+        union = Union(simple_types=[pattern("a+"), pattern("b+")], member_types="a a")
+
+        expected = [
+            AttrTypeFactory.create(qname="{xsdata}a", facets=(("pattern", "a+"),)),
+            AttrTypeFactory.create(qname="{xsdata}a", facets=(("pattern", "b+"),)),
+            AttrTypeFactory.create(qname="{xsdata}a"),
+        ]
+        self.assertEqual(expected, SchemaMapper.build_attr_types(item, union))
+
     @mock.patch.object(SchemaMapper, "build_class")
     def test_build_inner_classes(self, mock_build_class) -> None:
         inner_classes = ClassFactory.list(2)
@@ -394,7 +462,6 @@ class SchemaMapperTests(FactoryTestCase):
             ]
         )
         result = SchemaMapper.build_inner_classes(element, "module", "target_ns")
-        self.assertIsInstance(result, Iterator)
         self.assertEqual(inner_classes, list(result))
         self.assertEqual("a", complex_type.name)
         self.assertEqual("c", enumeration.name)
@@ -416,7 +483,6 @@ class SchemaMapperTests(FactoryTestCase):
         )
 
         result = SchemaMapper.build_inner_classes(enumeration, "module", "target_ns")
-        self.assertIsInstance(result, Iterator)
         self.assertEqual([inner], list(result))
         self.assertIsNone(enumeration.name)
 

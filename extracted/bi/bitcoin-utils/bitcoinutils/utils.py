@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 import hashlib
 from ecdsa import ellipticcurve  # type: ignore
+from bitcoinutils.bech32 import bech32_decode
 from bitcoinutils.constants import SATOSHIS_PER_BITCOIN, LEAF_VERSION_TAPSCRIPT
 from bitcoinutils.schnorr import full_pubkey_gen, point_add, point_mul, G
 import struct
@@ -97,10 +98,11 @@ class ControlBlock:
         self.pubkey = pubkey
         self.scripts = scripts
         self.merkle_path = _generate_merkle_path(scripts, index)
+        self.leaf_version = _leaf_version_at(scripts, index)
         self.is_odd = is_odd
 
     def to_bytes(self) -> bytes:
-        leaf_version = bytes([(1 if self.is_odd else 0) + LEAF_VERSION_TAPSCRIPT])
+        leaf_version = bytes([(1 if self.is_odd else 0) + self.leaf_version])
         # x-only public key is required
         pub_key = bytes.fromhex(self.pubkey.to_x_only_hex())
         return leaf_version + pub_key + self.merkle_path
@@ -130,6 +132,11 @@ def _generate_merkle_path(all_leafs, target_leaf_index):
     ----------
     merkle_path : bytes
         Tagged hash representing the merkle path.
+
+    Raises
+    ------
+    IndexError
+        If there is no leaf script with that index.
     """
     traversed = 0
 
@@ -156,9 +163,14 @@ def _generate_merkle_path(all_leafs, target_leaf_index):
             traversed += 1
             return tapleaf_tagged_hash(level), False
 
-    merkle_path = traverse_level(all_leafs)
+    merkle_path, found = traverse_level(all_leafs)
+    if not found:
+        raise IndexError(
+            f"There is no leaf script with index {target_leaf_index}, the tree "
+            f"has {traversed}"
+        )
 
-    return merkle_path[0]
+    return merkle_path
 
 
 def get_tag_hashed_merkle_root(
@@ -169,6 +181,7 @@ def get_tag_hashed_merkle_root(
 
     Scripts is a list of list of Scripts describing the merkle tree of scripts to commit
     Example of scripts' list:  [ [A, B], C ]
+    A leaf can also be a (Script, leaf_version) tuple, e.g. [ A, (B, 0xfa) ]
     """
     # empty scripts or empty list
     if not scripts:
@@ -232,16 +245,22 @@ def encode_varint(i: int) -> bytes:
 def parse_compact_size(data: bytes) -> tuple:
     """
     Parse variable integer. Returns (count, size)
+
+    Like Bitcoin Core, a value encoded with more bytes than needed
+    (non-canonical) is rejected.
     """
     first_byte = data[0]
     if first_byte < 0xFD:
         return (first_byte, 1)
     elif first_byte == 0xFD:
-        return (struct.unpack("<H", data[1:3])[0], 3)
+        count, size, minimum = struct.unpack("<H", data[1:3])[0], 3, 0xFD
     elif first_byte == 0xFE:
-        return (struct.unpack("<I", data[1:5])[0], 5)
-    elif first_byte == 0xFF:
-        return (struct.unpack("<Q", data[1:9])[0], 9)
+        count, size, minimum = struct.unpack("<I", data[1:5])[0], 5, 0x10000
+    else:
+        count, size, minimum = struct.unpack("<Q", data[1:9])[0], 9, 0x100000000
+    if count < minimum:
+        raise ValueError("Non-canonical CompactSize encoding")
+    return (count, size)
 
 
 def get_transaction_length(data: bytes) -> int:
@@ -303,7 +322,7 @@ def get_transaction_length(data: bytes) -> int:
 
 
 def is_address_bech32(address: str) -> bool:
-    """Returns if an address (string) is bech32 or not
+    """Returns whether an address has a valid Bech32 or Bech32m encoding.
     
     Parameters
     ----------
@@ -313,24 +332,10 @@ def is_address_bech32(address: str) -> bool:
     Returns
     -------
     bool
-        True if the address is bech32, False otherwise
+        True if the encoding is valid Bech32 or Bech32m, False otherwise
     """
-    if not address:
-        return False
-
-    CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
-    # Check if the string has valid characters
-    for char in address:
-        if char.lower() not in CHARSET:
-            return False
-    try:
-        hrp, data = address.lower().split("1")
-    except ValueError:
-        return False
-    # Check if the human-readable part (hrp) and data part are of appropriate lengths
-    if len(hrp) < 1 or len(data) < 6:
-        return False
-    return True
+    hrp, _, _ = bech32_decode(address)
+    return hrp is not None
 
 
 def vi_to_int(byteint: bytes) -> Tuple[int, int]:
@@ -360,8 +365,10 @@ def add_magic_prefix(message: str) -> bytes:
     # need to use varint for big messages
     # note that previously big-endian was used but varint uses little-endian
     # successfully tested with signatures from bitcoin core but keep this in mind
-    message_size = encode_varint(len(message))
+    # the size is the length of the UTF-8 encoded message in bytes, not the
+    # number of characters, which differ for non-ASCII messages
     message_encoded = message.encode("utf-8")
+    message_size = encode_varint(len(message_encoded))
     message_magic = magic_prefix + message_size + message_encoded
     return message_magic
 
@@ -403,20 +410,54 @@ def calculate_tweak(
     return tweak_int
 
 
-def tapleaf_tagged_hash(script: Script) -> bytes:
+def _split_leaf(leaf) -> Tuple[Script, int]:
+    """Returns the script and leaf version of a tree leaf.
+
+    A leaf is a Script (leaf version 0xc0) or a (Script, leaf_version) tuple.
+    """
+    if isinstance(leaf, tuple):
+        script, leaf_version = leaf
+    else:
+        script, leaf_version = leaf, LEAF_VERSION_TAPSCRIPT
+    if not 0 <= leaf_version <= 0xFE or leaf_version % 2 != 0:
+        raise ValueError(f"Invalid tapleaf version: {leaf_version}")
+    return script, leaf_version
+
+
+def _leaf_version_at(scripts, index: int) -> int:
+    """Returns the leaf version of the leaf with that index, in the same depth
+    first order that _generate_merkle_path uses."""
+    leaves: list = []
+
+    def collect(level):
+        if isinstance(level, list):
+            for item in level:
+                collect(item)
+        elif level is not None:
+            leaves.append(level)
+
+    collect(scripts)
+    if 0 <= index < len(leaves):
+        return _split_leaf(leaves[index])[1]
+    return LEAF_VERSION_TAPSCRIPT
+
+
+def tapleaf_tagged_hash(script) -> bytes:
     """Calculates the tagged hash for a tapleaf
-    
+
     Parameters
     ----------
-    script : Script
-        The script to calculate the tagged hash for
-        
+    script : Script | tuple[Script, int]
+        The leaf script, or a (script, leaf_version) tuple for a leaf version
+        other than 0xc0
+
     Returns
     -------
     bytes
         The tagged hash of the tapleaf
     """
-    script_part = bytes([LEAF_VERSION_TAPSCRIPT]) + prepend_compact_size(
+    script, leaf_version = _split_leaf(script)
+    script_part = bytes([leaf_version]) + prepend_compact_size(
         script.to_bytes()
     )
     return tagged_hash(script_part, "TapLeaf")

@@ -1,10 +1,12 @@
 import itertools
+import sys
 from collections.abc import Iterator
+from dataclasses import replace
 
 from xsdata.codegen.models import Attr, AttrType, Class, Restrictions, Status
 from xsdata.formats.dataclass.models.generics import AnyElement
 from xsdata.logger import logger
-from xsdata.models.enums import DataType, Namespace, Tag
+from xsdata.models.enums import DataType, Namespace, NamespaceType, Tag
 from xsdata.models.wsdl import (
     Binding,
     BindingMessage,
@@ -22,8 +24,8 @@ from xsdata.utils import collections, namespaces, text
 class DefinitionsMapper:
     """Map a definitions instance to message and service classes.
 
-    Currently, only SOAP 1.1 bindings with rpc/document style is
-    supported.
+    Currently, only SOAP 1.1 and 1.2 bindings with rpc/document style
+    are supported.
     """
 
     @classmethod
@@ -39,19 +41,23 @@ class DefinitionsMapper:
         Returns:
             The generated class instances
         """
-        return [
-            obj
-            for service in definitions.services
-            for port in service.ports
-            for obj in cls.map_port(definitions, port)
-        ]
+        classes: list[Class] = []
+        for service in definitions.services:
+            # Merged definitions keep only the first target namespace
+            namespace = service.target_namespace or definitions.target_namespace
+            scope = replace(definitions, target_namespace=namespace)
+            for port in service.ports:
+                classes.extend(cls.map_port(scope, port))
+
+        return classes
 
     @classmethod
     def map_port(cls, definitions: Definitions, port: ServicePort) -> Iterator[Class]:
         """Map a service port into binding and service classes.
 
         Match a ServicePort to a Binding and PortType object and
-        delegate the process to the next entry point.
+        delegate the process to the next entry point. Ports with
+        a plain http binding are skipped.
 
         Args:
             definitions: The definitions instance
@@ -60,13 +66,57 @@ class DefinitionsMapper:
         Yields:
             An iterator of class instances.
         """
-        binding = definitions.find_binding(text.suffix(port.binding))
-        port_type = definitions.find_port_type(text.suffix(binding.type))
+        binding = definitions.find_binding(*port.resolve(port.binding))
+        # Plain http bindings have no envelope, https://www.w3.org/TR/wsdl#_http
+        if cls.has_extension(binding, "http://schemas.xmlsoap.org/wsdl/http/"):
+            return
+
+        port_type = definitions.find_port_type(*binding.resolve(binding.type))
 
         elements = itertools.chain(binding.extended_elements, port.extended_elements)
         config = cls.attributes(elements)
 
         yield from cls.map_binding(definitions, binding, port_type, config)
+
+    @classmethod
+    def binding_name(
+        cls, definitions: Definitions, binding: Binding, port_type: PortType
+    ) -> str:
+        """Return the prefix for the binding class names.
+
+        A SOAP 1.2 binding takes the binding name when a SOAP 1.1
+        binding shares its port type, so their classes don't collide.
+
+        Args:
+            definitions: The definitions instance
+            binding: The binding instance
+            port_type: The port type instance
+
+        Returns:
+            The binding or port type name.
+        """
+        if cls.is_soap12(binding) and any(
+            text.suffix(other.type) == port_type.name and not cls.is_soap12(other)
+            for other in definitions.bindings
+        ):
+            return binding.name
+
+        return port_type.name
+
+    @classmethod
+    def is_soap12(cls, binding: Binding) -> bool:
+        """Return whether the binding is a SOAP 1.2 binding."""
+        return cls.has_extension(binding, Namespace.SOAP12.uri)
+
+    @classmethod
+    def has_extension(cls, binding: Binding, uri: str) -> bool:
+        """Return whether the binding has an extended element from the namespace."""
+        return any(
+            isinstance(element, AnyElement)
+            and element.qname is not None
+            and namespaces.target_uri(element.qname) == uri
+            for element in binding.extended_elements
+        )
 
     @classmethod
     def map_binding(
@@ -90,13 +140,15 @@ class DefinitionsMapper:
         Yields:
             An iterator of class instances.
         """
+        name = cls.binding_name(definitions, binding, port_type)
+        namespace = cls.envelope_namespace(binding)
         for operation in binding.unique_operations():
             cfg = config.copy()
             cfg.update(cls.attributes(operation.extended_elements))
             port_operation = port_type.find_operation(operation.name)
 
             yield from cls.map_binding_operation(
-                definitions, operation, port_operation, cfg, port_type.name
+                definitions, operation, port_operation, cfg, name, namespace
             )
 
     @classmethod
@@ -107,6 +159,7 @@ class DefinitionsMapper:
         port_type_operation: PortTypeOperation,
         config: dict,
         name: str,
+        namespace: str | None,
     ) -> Iterator[Class]:
         """Map a binding operation to a service and binding classes.
 
@@ -118,7 +171,8 @@ class DefinitionsMapper:
             binding_operation: The binding operation instance
             port_type_operation: The port type operation instance
             config: Configuration dictionary
-            name: The operation name
+            name: The binding class names prefix
+            namespace: The envelope namespace
 
         Yields:
             An iterator of class instances.
@@ -131,7 +185,6 @@ class DefinitionsMapper:
 
         style = config.get("style", "document")
         name = f"{name}_{binding_operation.name}"
-        namespace = cls.operation_namespace(config)
         operation_messages = cls.map_binding_operation_messages(
             definitions,
             binding_operation,
@@ -147,7 +200,7 @@ class DefinitionsMapper:
                 message_type = message_class.name.split("_")[-1]
                 attrs.append(
                     cls.build_attr(
-                        message_type, message_class.qname, reference=id(message_class)
+                        message_type, message_class.qname, reference=message_class.ref
                     )
                 )
 
@@ -185,7 +238,7 @@ class DefinitionsMapper:
         Yields:
             An iterator of class instances.
         """
-        messages: list[tuple[str, BindingMessage, PortTypeMessage, str | None]] = []
+        messages: list[tuple[str, BindingMessage, PortTypeMessage, str]] = []
 
         if binding_operation.input:
             messages.append(
@@ -199,12 +252,19 @@ class DefinitionsMapper:
 
         if binding_operation.output:
             messages.append(
-                ("output", binding_operation.output, port_type_operation.output, None)
+                (
+                    "output",
+                    binding_operation.output,
+                    port_type_operation.output,
+                    f"{binding_operation.name}Response",
+                )
             )
 
         for suffix, binding_message, port_type_message, operation_name in messages:
             if style == "rpc":
-                yield cls.build_message_class(definitions, port_type_message)
+                yield cls.build_message_class(
+                    definitions, binding_message, port_type_message
+                )
 
             target = cls.build_envelope_class(
                 definitions,
@@ -241,44 +301,119 @@ class DefinitionsMapper:
 
         detail_attrs: list[Attr] = []
         for fault in port_type_operation.faults:
-            message = definitions.find_message(text.suffix(fault.message))
+            message = definitions.find_message(*fault.resolve(fault.message))
             detail_attrs.extend(cls.build_parts_attributes(message.parts, ns_map))
 
+        if target.namespace == Namespace.SOAP12_ENV.uri:
+            cls.build_soap12_fault(fault_class, detail_attrs)
+        else:
+            cls.build_soap11_fault(fault_class, detail_attrs)
+
+        # A fault replaces the content of the body, and can leave out the header
+        headers = (attr for attr in target.attrs if attr.name == "Header")
+        for attr in itertools.chain(body.attrs, headers):
+            attr.restrictions.min_occurs = 0
+
+    @classmethod
+    def build_soap11_fault(cls, fault_class: Class, detail_attrs: list[Attr]):
+        """Add the SOAP 1.1 fault fields.
+
+        Args:
+            fault_class: The fault class instance
+            detail_attrs: The fault detail attrs from the operation fault messages
+        """
         # faultcode and faultstring are required, faultactor and detail are optional
-        required_fields = ["faultcode", "faultstring"]
-        optional_fields = ["faultactor"]
+        faultactor = cls.build_attr("faultactor", str(DataType.STRING), native=True)
+        faultactor.restrictions.min_occurs = 0
+        fault_class.attrs.extend(
+            [
+                cls.build_attr("faultcode", str(DataType.QNAME), native=True),
+                cls.build_attr("faultstring", str(DataType.STRING), native=True),
+                faultactor,
+            ]
+        )
+        cls.build_fault_detail(fault_class, "detail", "", detail_attrs)
+
+    @classmethod
+    def build_soap12_fault(cls, fault_class: Class, detail_attrs: list[Attr]):
+        """Add the SOAP 1.2 fault fields.
+
+        Unlike SOAP 1.1, the fault children are qualified with the
+        envelope namespace.
+
+        Args:
+            fault_class: The fault class instance
+            detail_attrs: The fault detail attrs from the operation fault messages
+        """
+        code = cls.build_inner_class(fault_class, "Code")
+        code.attrs.append(cls.build_soap12_attr("Value", DataType.QNAME))
+        subcode = cls.build_inner_class(code, "Subcode")
+        subcode.attrs.append(cls.build_soap12_attr("Value", DataType.QNAME))
+        code.attrs[-1].restrictions.min_occurs = 0
+
+        reason = cls.build_inner_class(fault_class, "Reason")
+        reason_text = cls.build_soap12_attr("Text")
+        reason_text.restrictions.max_occurs = sys.maxsize
+        reason.attrs.append(reason_text)
+
+        for name in ("Node", "Role"):
+            fault_class.attrs.append(cls.build_soap12_attr(name, optional=True))
+
+        cls.build_fault_detail(fault_class, "Detail", None, detail_attrs)
+
+    @classmethod
+    def build_fault_detail(
+        cls,
+        fault_class: Class,
+        name: str,
+        namespace: str | None,
+        detail_attrs: list[Attr],
+    ) -> None:
+        """Add the optional fault detail, it can have any content.
+
+        Args:
+            fault_class: The fault class instance
+            name: The detail element name
+            namespace: The detail element namespace
+            detail_attrs: The fault detail attrs from the operation fault messages
+        """
         if detail_attrs:
-            detail = cls.build_inner_class(fault_class, "detail", namespace="")
+            detail = cls.build_inner_class(fault_class, name, namespace)
             detail.attrs.extend(detail_attrs)
-            # Make detail attr optional
-            detail_attr = fault_class.attrs[
-                -1
-            ]  # Last added attr is the detail forward ref
-            detail_attr.restrictions.min_occurs = 0
-            # Make detail attributes optional since SOAP faults contain one fault type
+            cls.add_wildcard(detail)
+            # SOAP faults contain one fault type
             for attr in detail_attrs:
                 attr.restrictions.min_occurs = 0
         else:
-            optional_fields.append("detail")
+            detail_attr = cls.build_attr(name, str(DataType.ANY_TYPE), native=True)
+            detail_attr.namespace = namespace
+            fault_class.attrs.append(detail_attr)
 
-        optional_attrs = [
-            cls.build_attr(f, str(DataType.STRING), native=True, namespace="")
-            for f in optional_fields
-        ]
-        for attr in optional_attrs:
+        fault_class.attrs[-1].restrictions.min_occurs = 0
+
+    @classmethod
+    def build_soap12_attr(
+        cls,
+        name: str,
+        data_type: DataType = DataType.STRING,
+        optional: bool = False,
+    ) -> Attr:
+        """Build a native attr qualified with the parent namespace.
+
+        Args:
+            name: The attr name
+            data_type: The attr data type
+            optional: Whether the attr is optional
+
+        Returns:
+            The new attr instance.
+        """
+        attr = cls.build_attr(name, str(data_type), native=True)
+        attr.namespace = None
+        if optional:
             attr.restrictions.min_occurs = 0
 
-        collections.prepend(fault_class.attrs, *optional_attrs)
-        collections.prepend(
-            fault_class.attrs,
-            *(
-                cls.build_attr(f, str(DataType.STRING), native=True, namespace="")
-                for f in required_fields
-            ),
-        )
-
-        for attr in body.attrs:
-            attr.restrictions.min_occurs = 0
+        return attr
 
     @classmethod
     def build_envelope_class(
@@ -289,7 +424,7 @@ class DefinitionsMapper:
         name: str,
         style: str,
         namespace: str | None,
-        operation: str | None,
+        operation: str,
     ) -> Class:
         """Map the binding message to an envelope class.
 
@@ -300,8 +435,7 @@ class DefinitionsMapper:
             name: The class name
             style: The operation style e.g. rpc
             namespace: The operation namespace
-            operation: The custom operation name, if it's empty
-                the message name will be used instead
+            operation: The name of the rpc style wrapper element
 
         Returns:
             The class instance.
@@ -316,9 +450,15 @@ class DefinitionsMapper:
             ns_map=binding_message.ns_map,
             namespace=namespace,
         )
-        message = port_type_message.message
+        message_name, message_ns = port_type_message.resolve(port_type_message.message)
+        message = namespaces.build_qname(message_ns, message_name)
 
-        for ext in binding_message.extended_elements:
+        # The soap envelope Header must precede the Body
+        extended = sorted(
+            cls.soap_elements(binding_message.extended),
+            key=lambda x: namespaces.local_name(x.qname or "") != "header",
+        )
+        for ext in extended:
             assert ext.qname is not None
             class_name = namespaces.local_name(ext.qname).title()
             inner = cls.build_inner_class(target, class_name)
@@ -335,28 +475,90 @@ class DefinitionsMapper:
 
             inner.attrs.extend(attrs)
 
+        if target.namespace:
+            header = collections.first(x for x in target.inner if x.name == "Header")
+            cls.add_wildcard(header or cls.build_optional_header(target))
+
         return target
+
+    @classmethod
+    def soap_elements(cls, elements: list[object]) -> Iterator[AnyElement]:
+        """Yield the soap headers and bodies, also inside a multipart message.
+
+        Args:
+            elements: The extended elements of a binding message
+        """
+        for element in elements:
+            if not isinstance(element, AnyElement):
+                continue
+
+            if namespaces.local_name(element.qname or "") in ("header", "body"):
+                yield element
+            else:
+                yield from cls.soap_elements(element.children)
+
+    @classmethod
+    def build_optional_header(cls, target: Class) -> Class:
+        """Add an optional header to an envelope class.
+
+        The soap envelope Header is optional, even when the binding
+        doesn't describe it.
+
+        Args:
+            target: The envelope class instance
+
+        Returns:
+            The header class instance.
+        """
+        header = cls.build_inner_class(target, "Header")
+        target.attrs[-1].restrictions.min_occurs = 0
+        target.attrs.insert(0, target.attrs.pop())
+
+        return header
+
+    @classmethod
+    def add_wildcard(cls, target: Class) -> None:
+        """Add a wildcard for the content the definitions don't describe.
+
+        Messages can have more headers and fault details than their binding,
+        https://www.ws-i.org/Profiles/BasicProfile-1.1.html R2739 and R2742.
+
+        Args:
+            target: The header or fault detail class instance
+        """
+        wildcard = cls.build_attr("any_element", str(DataType.ANY_TYPE), native=True)
+        wildcard.tag = Tag.ANY
+        wildcard.namespace = NamespaceType.ANY_NS
+        wildcard.restrictions = Restrictions(min_occurs=0, max_occurs=sys.maxsize)
+        target.attrs.append(wildcard)
 
     @classmethod
     def build_message_class(
         cls,
         definitions: Definitions,
+        binding_message: BindingMessage,
         port_type_message: PortTypeMessage,
     ) -> Class:
         """Map the input/output message of a rpc style operation.
 
+        The body can list the parts it has, the rest are headers.
+
         Args:
             definitions: The definitions instance
+            binding_message: The binding message instance
             port_type_message: The port type message instance
 
         Returns:
             The class instance.
         """
-        prefix, name = text.split(port_type_message.message)
-
-        definition_message = definitions.find_message(name)
+        name, source_namespace = port_type_message.resolve(port_type_message.message)
+        definition_message = definitions.find_message(name, source_namespace)
         ns_map = definition_message.ns_map.copy()
-        source_namespace = ns_map.get(prefix)
+        parts = definition_message.parts
+        for element in cls.soap_elements(binding_message.extended):
+            if "parts" in element.attributes:
+                names = element.attributes["parts"].split()
+                parts = [part for part in parts if part.name in names]
 
         assert port_type_message.location is not None
 
@@ -367,7 +569,7 @@ class DefinitionsMapper:
             tag=Tag.ELEMENT,
             location=port_type_message.location,
             ns_map=ns_map,
-            attrs=list(cls.build_parts_attributes(definition_message.parts, ns_map)),
+            attrs=list(cls.build_parts_attributes(parts, ns_map)),
         )
 
     @classmethod
@@ -406,15 +608,14 @@ class DefinitionsMapper:
     @classmethod
     def map_port_type_message(
         cls,
-        operation: str | None,
+        operation: str,
         message: PortTypeMessage,
         namespace: str | None,
     ) -> Iterator[Attr]:
         """Build an attribute for the given port type message.
 
         Args:
-            operation: The operation name, use the message name
-                if it's empty
+            operation: The name of the rpc style wrapper element
             message: The port type message instance
             namespace: The operation namespace
 
@@ -423,9 +624,6 @@ class DefinitionsMapper:
         """
         prefix, name = text.split(message.message)
         source_namespace = message.ns_map.get(prefix)
-
-        if operation is None:
-            operation = name
 
         yield cls.build_attr(
             operation,
@@ -454,12 +652,9 @@ class DefinitionsMapper:
         elif "parts" in extended.attributes:
             parts.extend(extended.attributes["parts"].split())
 
-        if "message" in extended.attributes:
-            message_name = namespaces.local_name(extended.attributes["message"])
-        else:
-            message_name = text.suffix(message)
-
-        definition_message = definitions.find_message(message_name)
+        qname = extended.attributes.get("message", message)
+        namespace, name = namespaces.split_qname(qname)
+        definition_message = definitions.find_message(name, namespace)
         message_parts = definition_message.parts
 
         if parts:
@@ -500,21 +695,22 @@ class DefinitionsMapper:
             yield cls.build_attr(name, type_qname, namespace=namespace, native=native)
 
     @classmethod
-    def operation_namespace(cls, config: dict) -> str | None:
-        """Return the operation namespace by the operation transport.
+    def envelope_namespace(cls, binding: Binding) -> str | None:
+        """Return the envelope namespace by the soap version of the binding.
 
         Args:
-            config: The operation configuration
+            binding: The binding instance
 
         Returns:
-            The operation namespace string or None if transport is not soap.
+            The envelope namespace string or None if the binding is not soap.
         """
-        transport = config.get("transport")
-        namespace = None
-        if transport == "http://schemas.xmlsoap.org/soap/http":
-            namespace = "http://schemas.xmlsoap.org/soap/envelope/"
+        if cls.is_soap12(binding):
+            return Namespace.SOAP12_ENV.uri
 
-        return namespace
+        if cls.has_extension(binding, Namespace.SOAP11.uri):
+            return Namespace.SOAP_ENV.uri
+
+        return None
 
     @classmethod
     def attributes(cls, elements: Iterator[AnyElement]) -> dict:

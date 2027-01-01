@@ -92,43 +92,56 @@ held_keys = defaultdict(lambda: 0)
 rebinds = dict()
 
 
-def bind(original_key, alternative_key):
+def bind(original_key, alternative_key, also_rebind_up_and_hold=True):
+    if isinstance(original_key, Keys):
+        original_key = original_key.value
+    if isinstance(alternative_key, Keys):
+        alternative_key = alternative_key.value
+
     if not original_key in rebinds:
         rebinds[original_key] = {original_key, }
 
     rebinds[original_key].add(alternative_key)
 
+    if also_rebind_up_and_hold:
+        if ' mouse ' in alternative_key:
+            if not rebinds.get(f'{original_key} up'):
+                rebinds[f'{original_key} up'] = {original_key, }
+            rebinds[f'{original_key} up'].add(f'{alternative_key.removesuffix(' down')} up')
+            return
 
-    if ' mouse ' in alternative_key:
+
+        if not rebinds.get(f'{original_key} hold'):
+            rebinds[f'{original_key} hold'] = {f'{original_key} hold', }
+        rebinds[f'{original_key} hold'].add(f'{alternative_key} hold')
+
         if not rebinds.get(f'{original_key} up'):
-            rebinds[f'{original_key} up'] = {original_key, }
-        rebinds[f'{original_key} up'].add(f'{alternative_key[:-5]} up')
+            rebinds[f'{original_key} up'] = {f'{original_key} up', }
+        rebinds[f'{original_key} up'].add(f'{alternative_key} up')
+
+
+def unbind(key, also_rebind_up_and_hold=True):
+    if isinstance(key, Keys):
+        key = key.value
+
+    if not also_rebind_up_and_hold:
+        if key in rebinds:
+            del rebinds[key]
         return
+    for _key in (key, f'{key} hold', f'{key} up'):
+        if _key in rebinds:
+            del rebinds[_key]
 
 
-    if not rebinds.get(f'{original_key} hold'):
-        rebinds[f'{original_key} hold'] = {f'{original_key} hold', }
-    rebinds[f'{original_key} hold'].add(f'{alternative_key} hold')
-
-    if not rebinds.get(f'{original_key} up'):
-        rebinds[f'{original_key} up'] = {f'{original_key} up', }
-    rebinds[f'{original_key} up'].add(f'{alternative_key} up')
-
-    # rebinds[original_key + ' hold'] = alternative_key + ' hold'
-    # rebinds[original_key + ' up'] = alternative_key + ' up'
-
-def unbind(key):
-    if key in rebinds:
-        del rebinds[key]
-        del rebinds[key + ' hold']
-        del rebinds[key + ' up']
-    else:
-        rebinds[key] = 'none'
+def rebind(to_key, from_key, also_rebind_up_and_hold=True):
+    unbind(to_key, also_rebind_up_and_hold=also_rebind_up_and_hold)
+    bind(to_key, from_key, also_rebind_up_and_hold=also_rebind_up_and_hold)
 
 
-def rebind(to_key, from_key):
-    unbind(to_key)
-    bind(to_key, from_key)
+def change_keybind(action_name, original, new):
+    if original in rebinds:
+        rebinds[original].discard(action_name)
+    rebinds[new] = {action_name, } if (new not in rebinds or rebinds[new] is None) else rebinds[new].add(action_name)
 
 
 def input(key):
@@ -153,6 +166,12 @@ def get_combined_key(key):
 
     return ''.join(e+'+' for e in ('control', 'shift', 'alt') if held_keys[e] and not e == key) + key
 
+
+def get_key_for_action(name): # name could for example be 'attack', in which case this could return for example 'A', the name of the actual key. Useful for input hints.
+    for input_key, bindings in rebinds.items():
+        if name in bindings:
+            return input_key
+    return name
 
 
 if __name__ == '__main__':

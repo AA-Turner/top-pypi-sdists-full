@@ -334,7 +334,7 @@ class Part(BackendGeom):
 
     def add_sections_in_batch(self, secs: Iterable[Section]) -> dict[Section, Section]:
         """
-        Add each unique section exactly once.  Returns a map
+        Add each unique section exactly once, in the units of this part.  Returns a map
         original_section -> container_section.
         """
         unique_secs: dict[str, Section] = {}
@@ -343,7 +343,7 @@ class Part(BackendGeom):
 
         mapping: dict[Section, Section] = {}
         for orig in unique_secs.values():
-            new = self.sections.add(orig)
+            new = self.add_section(orig)
             mapping[orig] = new
         return mapping
 
@@ -774,7 +774,8 @@ class Part(BackendGeom):
 
         # The native reader is solid-only; for "auto" a file carrying roots of kinds it does not
         # index (loose curve/geometric sets of wireframe bodies, CSG primitives, faceted and
-        # tessellated bodies) would silently lose them. The file's roots are counted first, in one
+        # tessellated bodies) would silently lose them, and one with B-splines whose knots are implied
+        # would come out with wrong geometry. The file's roots are counted first, in one
         # chunked pass at any file size, and such a file goes to the lossless pure-Python reader
         # so "auto" keeps its no-geometry-left-behind contract. ("native" stays as asked, and is
         # told what it left out below.) The Python reader stays strict: a solid it cannot read
@@ -782,16 +783,16 @@ class Part(BackendGeom):
         root_census = None
         if use_native:
             from ada.cadit.step.write._solid_source import (
-                roots_native_cannot_read,
-                step_root_census,
+                file_census,
+                what_native_cannot_read,
             )
 
-            root_census = step_root_census(step_path)
-            not_indexed = roots_native_cannot_read(root_census)
-            if not_indexed and reader in ("auto", "kernel_free"):
+            root_census = file_census(step_path)
+            unread = what_native_cannot_read(root_census)
+            if unread and reader in ("auto", "kernel_free"):
                 logger.info(
                     "read_step_file: the native STEP reader does not read %s in %s; using the pure-Python reader",
-                    ", ".join(f"{n} {kind}" for kind, n in not_indexed.items()),
+                    unread,
                     step_path,
                 )
                 use_native = False
@@ -863,6 +864,7 @@ class Part(BackendGeom):
                             if fall_back
                             else "they are missing from the model"
                         ),
+                        python_next=fall_back,
                     )
                 if fall_back:
                     # Native recognised no solids, or passed over some; the pure-Python reader
@@ -874,6 +876,12 @@ class Part(BackendGeom):
                     use_native = False
 
         if not use_native:
+            from ada.cadit.step.write._solid_source import (
+                report_python_losses,
+                report_unresolved,
+            )
+
+            not_taken = report_python_losses(step_path, root_census)
             geom_iter = stream_read_step(step_path, local_pool=local_pool, tolerant=tolerant)
             try:
                 for i, geometry in enumerate(geom_iter):
@@ -893,6 +901,8 @@ class Part(BackendGeom):
         if not new_shapes and reader == "auto":
             logger.info("read_step_file: streaming reader produced no solids; falling back to OCC reader")
             return False
+        if not use_native:
+            report_unresolved(step_path, root_census, not_taken, len(new_shapes))
 
         for parent, shp in new_shapes:
             parent.add_shape(shp)
@@ -1941,6 +1951,7 @@ class Part(BackendGeom):
         )
         for i, (obj, shape) in enumerate(shape_iter, start=1):
             step_writer.add_shape(shape, obj.name, rgb_color=obj.color.rgb)
+            first.check(obj, shape)
             if solids and obj is not last and is_shell(shape, backend):
                 shells.append(obj.name)
             num_written += obj is not last  # an object with several instances comes once for each

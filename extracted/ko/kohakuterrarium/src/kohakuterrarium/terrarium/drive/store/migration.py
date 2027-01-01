@@ -1,0 +1,372 @@
+"""Drive sidecar schema, paths, validation, and legacy migration.
+
+Drive sidecar schema, path helpers, validation, and legacy migration.
+"""
+
+import sqlite3
+import time
+import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from kohakuvault.errors import KohakuVaultError
+
+from kohakuterrarium.session.drives.migration_lock import (
+    _MIGRATE_LOCK_TIMEOUT_S,
+    _MIGRATE_POLL_S,
+)
+from kohakuterrarium.session.drives.migration_lock import (
+    drive_sidecar_path as drive_sidecar_path,
+)
+from kohakuterrarium.session.drives.schema import DRIVE_SCHEMA, DRIVE_SCHEMA_VERSION
+from kohakuterrarium.session.occupancy.gate import acquire_legacy, occupied
+from kohakuterrarium.session.occupancy.registry import live_store_for
+from kohakuterrarium.session.vault.apart.process import run_apart
+from kohakuterrarium.session.vault.handles import dispose
+from kohakuterrarium.session.vault.read import is_snapshot_target, open_read_table
+from kohakuterrarium.terrarium.drive.errors import DriveSchemaVersionError
+from kohakuterrarium.utils.file.lock import FileLock, FileLockBusy
+from kohakuterrarium.utils.file.names import names_starting
+from kohakuterrarium.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+# Session deletion includes the sidecar's WAL and shared-memory companions.
+_DRIVE_SIDECAR_SUFFIXES: tuple[str, ...] = (".drives", ".drives-wal", ".drives-shm")
+
+
+def drive_sidecar_family(session_path: str | Path) -> list[str]:
+    """Return every deletable Drive sidecar file paired with a session.
+
+    The persistent migration lock is excluded because unlinking it can split lock
+    ownership across different inodes.
+    """
+    base = str(session_path)
+    return [base + suffix for suffix in _DRIVE_SIDECAR_SUFFIXES]
+
+
+# Migration reseeds metadata, so only data tables are copied from legacy storage.
+_DRIVE_DATA_TABLES = (
+    "drives",
+    "drive_assignments",
+    "drive_deliveries",
+    "drive_audit",
+    "drive_progress",
+    "drive_idempotency",
+    "drive_outbox",
+    "drive_dead_letters",
+    "drive_proposals",
+)
+
+
+def _parse_schema_version(value: Any) -> int:
+    """Parse a positive integer Drive schema version."""
+    parsed = int(str(value).strip())
+    if parsed < 1:
+        raise ValueError(f"schema version must be >= 1, got {parsed}")
+    return parsed
+
+
+def _sidecar_is_complete(sidecar_path: str, *, timeout_s: float | None = None) -> bool:
+    """Return whether a sidecar exists with a valid schema marker.
+
+    ``timeout_s`` bounds SQLite's busy wait, but callers must separately enforce
+    wall-clock deadlines because opening and scheduling also consume time.
+    """
+    p = Path(sidecar_path)
+    if not p.exists() or p.stat().st_size == 0:
+        return False
+    probe_deadline = (
+        None if timeout_s is None else time.monotonic() + max(timeout_s, 0.0)
+    )
+
+    def _remaining() -> float:
+        if probe_deadline is None:
+            return 5.0
+        return max(probe_deadline - time.monotonic(), 0.0)
+
+    try:
+        conn = sqlite3.connect(sidecar_path, timeout=_remaining())
+    except sqlite3.Error:
+        return False
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {int(_remaining() * 1000)}")
+        marker = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='drive_meta'"
+        ).fetchone()
+        if marker is None or (probe_deadline is not None and _remaining() <= 0):
+            return False
+        conn.execute(f"PRAGMA busy_timeout = {int(_remaining() * 1000)}")
+        row = conn.execute(
+            "SELECT value FROM drive_meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if row is None:
+            return False
+        _parse_schema_version(row[0])
+        return True
+    except (sqlite3.DatabaseError, ValueError):
+        return False
+    finally:
+        conn.close()
+
+
+def _quarantine_incomplete_sidecar(sidecar_path: str) -> None:
+    """Quarantine an incomplete sidecar so migration can rebuild it."""
+    if not any(Path(sidecar_path + suffix).exists() for suffix in ("", "-wal", "-shm")):
+        return
+    for suffix in ("", "-wal", "-shm"):
+        source = Path(sidecar_path + suffix)
+        quarantine = Path(sidecar_path + ".corrupt" + suffix)
+        quarantine.unlink(missing_ok=True)
+        if not source.exists():
+            continue
+        try:
+            source.replace(quarantine)
+        except OSError:
+            source.unlink(missing_ok=True)
+    logger.warning(
+        "Quarantined an incomplete Drive sidecar; rebuilding from legacy rows",
+        sidecar=sidecar_path,
+    )
+
+
+# Open sessions whose file was found without Drive rows; none are written there now.
+_without_drives: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+
+def _legacy_same_file_drives(kohakutr_path: str) -> bool:
+    """Return whether a session database still contains legacy Drive rows."""
+    path = Path(kohakutr_path)
+    if not path.exists():
+        return False
+    live = live_store_for(path)
+    if live is not None and live in _without_drives:
+        return False
+    if not _may_have_drives(path):
+        if live is not None:
+            _without_drives.add(live)
+        return False
+    try:
+        rows = _read(path, "SELECT 1 FROM drives LIMIT 1")
+    except sqlite3.Error as exc:
+        logger.info("No Drives read", path=str(path), error=str(exc))
+        return False
+    return bool(rows)
+
+
+def _may_have_drives(path: Path) -> bool:
+    """Whether the session file has a Drives table, as far as KohakuVault can tell."""
+    lease = acquire_legacy(path, "drive_probe")
+    released = False
+    try:
+        table = open_read_table(path, "drives", snapshot=True)
+        released = table is None or dispose(table)
+        return table is not None
+    except KohakuVaultError:
+        released = True
+        return True
+    finally:
+        lease.finish(source_released=released)
+
+
+def _read(path: Path, query: str) -> list[tuple]:
+    with occupied(path, "drive_read"):
+        return run_apart("read", path, [(query,)], is_snapshot_target(path, True))[0]
+
+
+@contextmanager
+def _migration_lock(sidecar_path: str):
+    """Serialize sidecar quarantine and rebuild across processes and threads.
+
+    Yields whether the caller acquired the migration lock. Waiters may return
+    ``False`` after observing a peer complete migration, and fail on the deadline
+    rather than waiting indefinitely for a live but stuck holder.
+    """
+    lock = FileLock(sidecar_path + ".migrate-lock")
+    deadline = time.monotonic() + _MIGRATE_LOCK_TIMEOUT_S
+
+    def remaining_budget() -> float:
+        """Budget left before the deadline, never more than the configured bound."""
+        return min(deadline - time.monotonic(), _MIGRATE_LOCK_TIMEOUT_S)
+
+    while True:
+        try:
+            lock.acquire()
+            break
+        except FileLockBusy:
+            remaining = remaining_budget()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Drive migration lock {lock.path.name!r} is held past the "
+                    "deadline by a live process; refusing to wait longer"
+                )
+            complete = _sidecar_is_complete(sidecar_path, timeout_s=remaining)
+            # SQLite's busy timeout excludes connection setup and scheduling time.
+            remaining = remaining_budget()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Drive migration lock {lock.path.name!r} is held past the "
+                    "deadline by a live process; refusing to wait longer"
+                )
+            if complete:
+                yield False  # The waiting peer completed migration.
+                return
+            time.sleep(min(_MIGRATE_POLL_S, remaining))
+    try:
+        yield True
+    finally:
+        lock.release()
+
+
+@contextmanager
+def alone_while_made(sidecar_path: str) -> Iterator[None]:
+    """Let one opener make the tables of a new sidecar while the others wait.
+
+    One that is half made looks like the rest of a crash, which is put aside.
+    Nothing is made where the folder is gone, as with a drive that is away.
+    """
+    if (
+        sidecar_path == ":memory:"
+        or not Path(sidecar_path).parent.is_dir()
+        or _sidecar_is_complete(sidecar_path)
+    ):
+        yield
+        return
+    with _migration_lock(sidecar_path):
+        yield
+
+
+def _reject_invalid_sidecar_marker(sidecar_path: str) -> None:
+    """Reject invalid or unsupported schema markers without mutating the sidecar.
+
+    Missing markers identify incomplete destinations and are left for migration to
+    rebuild.
+    """
+    p = Path(sidecar_path)
+    if not p.exists() or p.stat().st_size == 0:
+        return
+    try:
+        conn = sqlite3.connect(sidecar_path)
+    except sqlite3.Error:
+        return
+    try:
+        has_meta = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='drive_meta'"
+        ).fetchone()
+        if has_meta is None:
+            return
+        row = conn.execute(
+            "SELECT value FROM drive_meta WHERE key = 'schema_version'"
+        ).fetchone()
+    except sqlite3.DatabaseError:
+        return
+    finally:
+        conn.close()
+    if row is None:
+        return
+    try:
+        found = _parse_schema_version(row[0])
+    except ValueError as exc:
+        raise DriveSchemaVersionError(
+            f"Drive sidecar {sidecar_path!r} has an unparseable schema version "
+            f"{row[0]!r}; refusing to migrate (repair/rebuild required)"
+        ) from exc
+    if found > DRIVE_SCHEMA_VERSION:
+        raise DriveSchemaVersionError(
+            f"Drive sidecar {sidecar_path!r} declares schema version {found}, but "
+            f"this build supports at most {DRIVE_SCHEMA_VERSION}; a newer build "
+            "wrote it (migration required)"
+        )
+
+
+def _sweep_abandoned_migration_temps(sidecar_path: str) -> None:
+    """Remove abandoned migration databases and their SQLite companions."""
+    sidecar = Path(sidecar_path)
+    prefix = sidecar.name + ".migrating."
+    for name in names_starting(sidecar.parent, prefix):
+        tail = name[len(prefix) :]
+        attempt_id = tail.split("-", 1)[0]
+        if len(attempt_id) != 32 or any(
+            c not in "0123456789abcdef" for c in attempt_id
+        ):
+            continue
+        if tail != attempt_id and tail not in {
+            attempt_id + "-journal",
+            attempt_id + "-wal",
+            attempt_id + "-shm",
+        }:
+            continue
+        sidecar.with_name(name).unlink(missing_ok=True)
+
+
+def _unlink_migration_temps(tmp: Path) -> None:
+    """Remove a failed rebuild temp and companions, as far as that is possible."""
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        try:
+            Path(str(tmp) + suffix).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(
+                "Drive migration temp cleanup failed", tmp=str(tmp), error=str(exc)
+            )
+
+
+def _migrate_same_file_drives(kohakutr_path: str, sidecar_path: str) -> None:
+    """Atomically copy legacy same-file Drive rows into a sidecar.
+
+    A unique temporary database and rename make retries crash-safe. The migration
+    lock prevents concurrent rebuilds, and the source session remains unchanged.
+    """
+    # Validate before locking or quarantine so older builds cannot destroy newer data.
+    _reject_invalid_sidecar_marker(sidecar_path)
+    if _sidecar_is_complete(sidecar_path):
+        return
+    lease = acquire_legacy(kohakutr_path, "drive_migrate")
+    try:
+        with _migration_lock(sidecar_path) as acquired:
+            # A peer may complete migration while this opener waits for the lock.
+            if not acquired:
+                return
+            _sweep_abandoned_migration_temps(sidecar_path)
+            if _sidecar_is_complete(sidecar_path):
+                return
+            # Preserve an incomplete destination before rebuilding from the legacy source.
+            if any(
+                Path(sidecar_path + suffix).exists() for suffix in ("", "-wal", "-shm")
+            ):
+                _quarantine_incomplete_sidecar(sidecar_path)
+            if not _legacy_same_file_drives(kohakutr_path):
+                return
+            _rebuild_sidecar_from_legacy(kohakutr_path, sidecar_path)
+    finally:
+        lease.finish(source_released=True)
+
+
+def _rebuild_sidecar_from_legacy(kohakutr_path: str, sidecar_path: str) -> None:
+    """Rebuild a sidecar through a unique temporary database and atomic rename.
+
+    Failed attempts remove the temporary database and all SQLite companions.
+    """
+    source = Path(kohakutr_path)
+    tables = "SELECT name FROM sqlite_master WHERE type = 'table'"
+    present = {name for (name,) in _read(source, tables)}
+    version = "INSERT INTO drive_meta(key, value) VALUES('schema_version', ?)"
+    orders = [(version, str(DRIVE_SCHEMA_VERSION))]
+    for table in _DRIVE_DATA_TABLES:
+        if table in present:
+            orders.append((f"INSERT INTO {table} SELECT * FROM old.{table}",))
+    tmp = Path(sidecar_path + f".migrating.{uuid4().hex}")
+    still = is_snapshot_target(source, True)
+    try:
+        _, *copied = run_apart("fill", tmp, DRIVE_SCHEMA, source, orders, still)
+        tmp.replace(sidecar_path)
+    except BaseException:
+        _unlink_migration_temps(tmp)
+        raise
+    logger.info(
+        "Migrated legacy same-file Drive rows into sidecar",
+        rows=sum(copied),
+        sidecar=sidecar_path,
+    )

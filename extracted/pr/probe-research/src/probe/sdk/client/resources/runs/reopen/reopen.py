@@ -593,6 +593,7 @@ class ReopenMixin:
         delays = backoff_delays(1_000_000, (0.5, 10.0))
         remaining: set[str] = set(before)
         outage = has_new_writer = False
+        retired_line = None
         while remaining:
             for ref in sorted(refs):
                 if time.monotonic() >= deadline:
@@ -607,8 +608,8 @@ class ReopenMixin:
                             wait_for_lock=False,
                             promote_timeout=max(0.0, deadline - time.monotonic()),
                         )
-                except errors.TransportError:
-                    outage = True
+                except errors.TransportError as exc:
+                    outage, retired_line = True, errors.get_retired_line(exc)
                 except Exception:  # noqa: BLE001 -- the bound below decides, not one error
                     pass
                 else:
@@ -631,7 +632,7 @@ class ReopenMixin:
                         # reopen after this would fail the same way. Stop now
                         # rather than loop for the whole budget outside
                         # `probe.init()`'s own (review of #2019).
-                        outage = True
+                        outage, retired_line = True, errors.get_retired_line(report)
                 if outage:
                     break
             if outage:
@@ -664,7 +665,7 @@ class ReopenMixin:
         stranded = self._incumbent_writes_elsewhere(refs)
         if remaining or stranded:
             why = (
-                "the server could not be reached"
+                retired_line or "the server could not be reached"
                 if outage
                 else "another process writes to the run on this machine"
                 if has_new_writer

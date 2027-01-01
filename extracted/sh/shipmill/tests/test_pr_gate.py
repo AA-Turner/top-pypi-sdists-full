@@ -167,7 +167,7 @@ def answer_gh(fake: dict[str, Any], args: list[str], sys: Any, print: Any) -> No
             print(json.dumps(runs))
             return
         for run in runs if isinstance(runs, list) else [runs]:  # every page, one {conclusion} a line (#3258)
-            print(json.dumps({"conclusion": run} if isinstance(runs, list) else run))
+            print(json.dumps(run if isinstance(run, dict) else {"conclusion": run}))  # or a whole run (#3958)
     elif args[:2] == ["issue", "view"]:  # an issue a fork's PR closes, by its URL (D-218)
         print(json.dumps({"labels": fake.get("issue_labels", {}).get(args[2], [])}))
     elif args[:2] == ["pr", "diff"]:
@@ -309,15 +309,19 @@ def pr(
     renamed: dict[str, str] | None = None,
     draft: bool = False,
     added: tuple[str, ...] = (),
-    commits: tuple[str, ...] = (f"Change the app\n\n{AUTHORED}",),
+    commits: tuple[str, ...] | None = None,
     title: str = "Change the app",
     labels: tuple[str, ...] = (),
     patches: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """listed caps the files the files API returns (GitHub's stops at 3000); renamed maps a
     file's new path to its old one; the files API reads added's files `added`, the others
-    `modified` (or `renamed`); commits are the PR's commit messages, each on its own commit;
-    patches, a file's patch as the files API lists it (None: omitted, "": a pure rename's none)"""
+    `modified` (or `renamed`); commits are the PR's commit messages, each on its own commit
+    (default: one session AUTHOR pushed for the App's, one naming no session for anyone else's,
+    since a session's commit makes anyone's owe the review, #3956); patches, a file's patch as
+    the files API lists it (None: omitted, "": a pure rename's none)"""
+    if commits is None:
+        commits = (f"Change the app\n\n{AUTHORED}",) if login == "app/shipmill-demo" else ("Change the app",)
     return {
         "title": title,
         "labels": [{"name": label} for label in labels],
@@ -1147,16 +1151,44 @@ def test_1310_a_base_check_rerunning_a_failure_is_pending(tmp_path: Path, rerun:
             [base_run("failure", run=910), base_run(None, "in_progress", run=900, job=905, started=LATER)],
             1,
             [RED],
-            id="a failure in another check suite is its own check",
+            id="a failure in another workflow is its own check",
         ),
     ],
 )
 def test_1310_a_rerun_of_no_failure_keeps_the_verdict(
     tmp_path: Path, runs: list[dict[str, Any]], code: int, lines: list[str]
 ) -> None:
-    proc = run_gate(tmp_path, None, {7: pr(body="Fixes #7", login="amy")}, base={"check_runs": runs})
+    workflows = base_workflows((900, "ci.yml"), (910, "nightly.yml"))
+    proc = run_gate(
+        tmp_path, None, {7: pr(body="Fixes #7", login="amy")}, base={"check_runs": runs}, head_runs=workflows
+    )
     assert proc.returncode == code, proc.stdout + proc.stderr
     assert proc.stdout.splitlines()[1:] == lines
+
+
+def base_workflows(*runs: tuple[int, str]) -> dict[str, Any]:
+    """The base head's workflow runs, (run, its workflow's file), each in a check suite of its own, as
+    `actions/runs?head_sha=` lists them"""
+    listed = [{"id": run, "check_suite_id": run + 7, "path": f".github/workflows/{name}"} for run, name in runs]
+    return {BASE_SHA: listed}
+
+
+def test_3958_a_newer_run_of_the_same_workflow_after_a_failure_is_pending(tmp_path: Path) -> None:
+    runs = [base_run("failure", run=910), base_run(None, "in_progress", run=900, job=905, started=LATER)]
+    workflows = base_workflows((900, "ci.yml"), (910, "ci.yml"))
+    proc = run_gate(
+        tmp_path, None, {7: pr(body="Fixes #7", login="amy")}, base={"check_runs": runs}, head_runs=workflows
+    )
+    assert (proc.returncode, proc.stdout) == (gate.PENDING, MAIN_PENDING + RERUN + "\n"), proc.stderr
+
+
+def test_3958_a_newer_passing_run_of_the_same_workflow_clears_the_base(tmp_path: Path) -> None:
+    runs = [base_run("failure", run=910), base_run("success", run=900, job=905, started=LATER)]
+    workflows = base_workflows((900, "ci.yml"), (910, "ci.yml"))
+    proc = run_gate(
+        tmp_path, None, {7: pr(body="Fixes #7", login="amy")}, base={"check_runs": runs}, head_runs=workflows
+    )
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, MAIN_READY, "")
 
 
 def test_1310_a_red_pr_on_a_rerunning_base_stays_failed(tmp_path: Path) -> None:
@@ -1263,6 +1295,24 @@ def test_3600_a_failed_release_job_is_left_out_without_a_config(tmp_path: Path) 
 def test_3600_a_failed_ci_job_of_the_same_release_run_stays_red(tmp_path: Path) -> None:
     runs = [base_run("failure", name="ci / test"), base_run("failure", name="land / land", job=902)]
     proc = gate_on_release_base(tmp_path, runs, workflow_run(900, "schedule", "release.yml"))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert proc.stdout.splitlines()[1:] == ["  base: red: ci / test failed on main@ba5e012"]
+
+
+# #3957: a dispatched run of the release workflow may test another line's tree (a hotfix), though
+# GitHub records it on the base's head, whose own push CI tests its code: every job of it is the release's
+
+
+@pytest.mark.parametrize("name", ["ci / test", "ci / checks / lint", "test"])
+def test_3957_a_failed_ci_job_of_a_dispatched_release_run_is_not_red(tmp_path: Path, name: str) -> None:
+    runs = [base_run("failure", name=name)]
+    proc = gate_on_release_base(tmp_path, runs, workflow_run(900, "workflow_dispatch", "release.yml"))
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, MAIN_READY, "")
+
+
+def test_3957_a_failed_ci_job_of_a_push_started_release_run_stays_red(tmp_path: Path) -> None:
+    runs = [base_run("failure", name="ci / test")]
+    proc = gate_on_release_base(tmp_path, runs, workflow_run(900, "push", "release.yml"))
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert proc.stdout.splitlines()[1:] == ["  base: red: ci / test failed on main@ba5e012"]
 
@@ -3119,9 +3169,9 @@ def headed(
     """pr(**kw) at head, its commits (oid, committedDate) as gh pr view lists them"""
     data = pr(**kw)
     data["headRefOid"] = head
+    body = data["commits"][0]["messageBody"].strip()  # pr()'s: a session's on the App's alone (#3956)
     data["commits"] = [
-        {"oid": oid, "messageHeadline": "Change", "messageBody": AUTHORED, "committedDate": when}
-        for oid, when in commits
+        {"oid": oid, "messageHeadline": "Change", "messageBody": body, "committedDate": when} for oid, when in commits
     ]
     return data
 
@@ -4251,11 +4301,80 @@ def test_s118_14_the_first_check_that_fails_gives_the_line(
     assert (proc.returncode, proc.stdout) == (9, MAIN_UNREVIEWED + line + "\n"), proc.stderr
 
 
+# #3956, D-132: a session's commit on anyone's pull request owes the review an agent's owes
+
+BUMP = "Bumps urllib3 from 2.2.1 to 2.2.2."  # a Dependabot body: no plan, no agent marker
+NO_RECORD = (
+    f"  unreviewed: no review of {HEAD_SHA[:7]} on record; review it, then record it with shipmill review record"
+)
+
+
+def bumped(*commits: str) -> dict[str, Any]:
+    """Dependabot's pull request, its own commit first, then commits, each pushed to it"""
+    return pr(body=BUMP, login="app/dependabot", commits=("Bump urllib3 from 2.2.1 to 2.2.2", *commits))
+
+
+def test_3956_a_dependabot_pr_a_session_pushed_to_reads_unreviewed(tmp_path: Path) -> None:
+    data = bumped(f"Fix the tests\n\n{AUTHORED}")
+    proc = run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, reviews={7: []})
+    assert (proc.returncode, proc.stdout) == (9, MAIN_UNREVIEWED + NO_RECORD + "\n"), proc.stderr
+
+
+@pytest.mark.parametrize(
+    "commits",
+    [
+        pytest.param((), id="Dependabot's commit alone"),
+        pytest.param(("Fix the tests",), id="a commit naming no session"),
+        pytest.param((f"Fix the tests\n\nSays Shipmill-Session: {AUTHOR} in prose",), id="not a line of its own"),
+    ],
+)
+def test_3956_a_dependabot_pr_no_session_pushed_to_reads_as_before(tmp_path: Path, commits: tuple[str, ...]) -> None:
+    proc = run_gate(tmp_path, None, {7: bumped(*commits)}, "--bot-login", BOT, reviews={7: []})
+    assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
+    assert "commits" not in calls_of(tmp_path)  # S-118-15: no commits list read for it
+
+
+def test_3956_a_session_merge_commit_alone_owes_no_review(tmp_path: Path) -> None:
+    data = bumped(f"Merge branch 'main' into bump\n\n{AUTHORED}")
+    data["commits"][1]["parents"] = 2
+    proc = run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, reviews={7: []})
+    assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
+
+
+def test_3956_another_sessions_record_lets_a_persons_pr_a_session_pushed_to_through(tmp_path: Path) -> None:
+    """a person's pull request every commit of which a session pushed: another session's merge record
+    lands it, and the plan and outside-files checks still hold only an agent's (its body has no plan)"""
+    data = pr(body="Fixes #7", login="amy", commits=(f"Change the app\n\n{AUTHORED}",))
+    proc = run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, reviews={7: [recorded("merge")]})
+    assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
+    assert calls_of(tmp_path).count("commits") == 1  # D-132's writer check reads the same list
+
+
+def test_3956_the_pushing_sessions_record_doesnt_let_it_through(tmp_path: Path) -> None:
+    data = bumped(f"Fix the tests\n\n{AUTHORED}")
+    record = recorded("merge", writer=AUTHOR)
+    proc = run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, reviews={7: [record]})
+    assert (proc.returncode, proc.stdout) == (9, MAIN_UNREVIEWED + pusher("abc2234", AUTHOR) + "\n"), proc.stderr
+
+
+def test_3956_dependabots_own_commit_leaves_a_record_short_of_a_persons_approval(tmp_path: Path) -> None:
+    """S-118-12 stands: Dependabot's commit names no session, so another session's record alone doesn't
+    land it, and a trusted person's approval of the head does"""
+    data = bumped(f"Fix the tests\n\n{AUTHORED}")
+    proc = run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, reviews={7: [recorded("merge")]})
+    assert (proc.returncode, proc.stdout) == (9, MAIN_UNREVIEWED + no_session() + "\n"), proc.stderr
+    proc = run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, reviews={7: [recorded("merge"), APPROVED]})
+    assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
+
+
 @pytest.mark.parametrize(
     ("data", "records"),
     [
         pytest.param(pr(files=("docs/guide.md",)), [recorded("merge")], id="docs-only"),
-        pytest.param(pr(body="Fixes #7", login="amy"), [recorded("merge")], id="a person's"),
+        # #3956: a person's whose commits name no session; a session's commit makes it owe the review
+        pytest.param(
+            pr(body="Fixes #7", login="amy", commits=("Change the app",)), [recorded("merge")], id="a person's"
+        ),
         pytest.param(pr(), [recorded("refuse")], id="a refuse record"),
         pytest.param(pr(), [recorded("merge"), recorded("refuse")], id="a newer refuse record"),
         pytest.param(pr(), [], id="no record"),

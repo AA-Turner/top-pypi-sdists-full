@@ -95,6 +95,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ steps.ref.outputs.ref }}
 
       - name: Check package versions
@@ -102,10 +103,12 @@ jobs:
 
       - name: Read crate version
         id: ver
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Packaging version $VERSION (ref ${{ steps.ref.outputs.ref }})"
+          echo "Packaging version $VERSION (ref $REF)"
 
   python-sdist:
     name: Python sdist
@@ -115,23 +118,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
         with:
           toolchain: stable
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: py-sdist
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
       - name: Install cargo-about
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-about
 
@@ -225,9 +225,10 @@ jobs:
       - name: Decide whether to run
         id: gate
         shell: bash
+        env:
+          full: ${{ needs.resolve.outputs.full_matrix }}
+          when: ${{ matrix.when }}
         run: |
-          full="${{ needs.resolve.outputs.full_matrix }}"
-          when="${{ matrix.when }}"
           if [ "$when" = "always" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           elif [ "$full" = "true" ] && [ "$when" = "release" ]; then
@@ -241,11 +242,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.run == 'true'
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Install Rust stable
         if: steps.gate.outputs.run == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
         with:
           toolchain: stable
 
@@ -266,7 +268,7 @@ jobs:
 
       - name: Install cargo-about
         if: steps.gate.outputs.run == 'true'
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-about
 
@@ -302,7 +304,6 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --manifest-path djvu-py/Cargo.toml --out dist --find-interpreter
-          sccache: 'true'
 
       # maturin silently skips a missing `license-files` entry, so check.
       - name: Verify license files in wheels
@@ -343,6 +344,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.ref }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -358,6 +360,8 @@ jobs:
 
       - name: Install wheel in clean prefix
         shell: bash
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           python -m venv /tmp/djvu-wheel-venv
@@ -367,11 +371,11 @@ jobs:
           # wheels, so "first .whl by name" is not installable here.
           ls wheelhouse
           /tmp/djvu-wheel-venv/bin/pip install --no-index --find-links wheelhouse \
-            "djvu-rs==${{ needs.resolve.outputs.version }}"
+            "djvu-rs==$VERSION"
           cd /tmp
           /tmp/djvu-wheel-venv/bin/python "$GITHUB_WORKSPACE/scripts/smoke_python_wheel.py" \
             --fixture "$GITHUB_WORKSPACE/tests/fixtures/boy.djvu" \
-            --expect-version "${{ needs.resolve.outputs.version }}" \
+            --expect-version "$VERSION" \
             --repo-root "$GITHUB_WORKSPACE"
 
   npm-package:
@@ -382,29 +386,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          key: npm-wasm
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
+          package-manager-cache: false
           node-version: '22'
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: wasm-pack@0.13.1
 
       - name: Install cargo-about
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-about
 
@@ -446,10 +448,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.ref }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version: '22'
 
       - name: Download npm artifacts
@@ -459,18 +463,23 @@ jobs:
           path: .
 
       - name: Node + bundler smoke from tarball
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           TGZ=$(ls npm-dist/*.tgz | head -1)
           node scripts/smoke_npm_package.mjs \
             --package "$TGZ" \
             --fixture tests/fixtures/boy.djvu \
-            --expect-version "${{ needs.resolve.outputs.version }}" \
+            --expect-version "$VERSION" \
             --bundler
 
       - name: Install Playwright Chromium
         run: |
           npm install --no-save playwright@1.53.0
+          # This job checks out the released ref, which can be older than
+          # the script.
+          if [ -x scripts/ci_apt_update.sh ]; then scripts/ci_apt_update.sh; fi
           npx playwright install --with-deps chromium
 
       - name: Browser smoke
@@ -478,6 +487,12 @@ jobs:
           node scripts/smoke_npm_browser.mjs \
             --package npm-pkg \
             --fixture tests/fixtures/boy.djvu
+
+      - name: Viewer component smoke
+        run: |
+          node scripts/smoke_viewer_browser.mjs \
+            --package npm-pkg \
+            --fixture tests/fixtures/DjVu3Spec_bundled.djvu
 
   checksums-and-attest:
     name: Checksums + attestations
@@ -491,6 +506,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.resolve.outputs.ref }}
 
       - name: Download all package artifacts
@@ -537,9 +553,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Require complete package set
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          echo "version=${{ needs.resolve.outputs.version }}"
+          echo "version=$VERSION"
           echo "All packaging jobs succeeded — set is complete."
 
   publish-pypi:
@@ -578,8 +596,9 @@ jobs:
       # environment as the trusted publisher of `djvu-rs` (docs/packaging.md).
       id-token: write
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           # Trusted publishing needs npm >= 11.5.1; Node 22 ships npm 10.
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
@@ -603,6 +622,36 @@ jobs:
           name: npm-package
           path: .
 
+      # `npm install djvu-rs` takes the `latest` tag, so only a newest stable
+      # release may move it. A prerelease (1.0.0-rc.1) goes to `next`. A fix
+      # for an older line (0.46.1 after 1.0.0) goes to `legacy`.
+      - name: Choose the npm tag
+        id: dist-tag
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag=latest
+          if [[ "$VERSION" == *-* ]]; then
+            tag=next
+          else
+            current="$(npm view djvu-rs dist-tags.latest 2>/dev/null || true)"
+            if [[ -n "$current" ]] && node -e '
+              const p = (v) => v.split("-")[0].split(".").map(Number);
+              const [a, b] = [p(process.argv[1]), p(process.argv[2])];
+              for (let i = 0; i < 3; i++) {
+                if (a[i] !== b[i]) process.exit(a[i] < b[i] ? 0 : 1);
+              }
+              process.exit(1);
+            ' "$VERSION" "$current"; then
+              tag=legacy
+            fi
+          fi
+          echo "npm tag for $VERSION: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Publish
         working-directory: npm-pkg
-        run: npm publish --access public
+        env:
+          DIST_TAG: ${{ steps.dist-tag.outputs.tag }}
+        run: npm publish --access public --tag "$DIST_TAG"

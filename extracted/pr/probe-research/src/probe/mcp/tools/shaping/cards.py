@@ -1,4 +1,4 @@
-"""the entity card: a per-kind glance projection, literal field paths, the notes excerpt."""
+"""the entity card: a per-kind glance projection, literal field paths."""
 
 from __future__ import annotations
 import json
@@ -11,9 +11,6 @@ from ....shared.reads.status_labels import STATUS_LABEL_FIELD, add_status_labels
 # (entity kind, view) -> builder method. Explicit and greppable: this table IS the
 # answer to "what can I read about a run?", and _checked_view derives its error
 # message from it, so a view can never be advertised without a builder behind it.
-#: How much of the notes rides along on a card before it defers to
-#: `view="notes"`. Bounded because a card is the cheap glance.
-_NOTES_CARD_EXCERPT = 1200
 
 # These are projections of already-fetched fields, never another set of source
 # reads. Long documents/configs are available through RECORD instead of riding
@@ -360,23 +357,3 @@ def _record_field(entity: dict, field: Any) -> tuple[list[str | int], Any]:
         else:
             raise errors.NotFoundError("record field not found")
     return path, value
-
-
-def _notes_excerpt(text: str | None, *, read_all: str = 'view="notes"') -> dict | None:
-    """The `{text, truncated, read_all?}` block a card carries, or None.
-
-    ONE renderer for every carrier (0124): a note reads the same whether it hangs
-    off a project, experiment or run, and the shape matches the
-    browse orientation's excerpt so the product feels like one thing rather than
-    four independently invented excerpt formats.
-
-    None rather than an empty block when there is nothing: a `notes` key with no
-    text reads as "this entity has notes" and is worse than silence.
-    """
-    if not text:
-        return None
-    is_truncated = len(text) > _NOTES_CARD_EXCERPT
-    excerpt: dict = {"text": text[:_NOTES_CARD_EXCERPT], "truncated": is_truncated}
-    if is_truncated:
-        excerpt["read_all"] = read_all
-    return excerpt

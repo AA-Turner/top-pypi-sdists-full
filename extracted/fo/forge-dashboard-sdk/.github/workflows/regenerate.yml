@@ -1,0 +1,169 @@
+name: Regenerate from spec
+
+on:
+  workflow_dispatch: {}
+  # Fired by forge-dashboard's openapi-dispatch.yml whenever
+  # api/openapi.sdk.yaml changes on a merge to its main. No schedule
+  # fallback: regeneration is
+  # spec-change-only, matching the hush-hush and pipeline-analytics SDK
+  # families' own trigger-only-on-spec-change fix.
+  repository_dispatch:
+    types: [openapi-spec-updated]
+  # These two only bring an open regeneration pull request that fell behind
+  # main up to date (scripts/regeneration-needed.sh); they never open one.
+  # The schedule covers merges made with GITHUB_TOKEN (Dependabot's), which
+  # fire no push event, and a pull request opened already behind.
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/15 * * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      needed: ${{ steps.gate.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        run: ./scripts/regeneration-needed.sh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+
+  regenerate:
+    needs: gate
+    if: needs.gate.outputs.needed == 'true'
+    # On the job, not the workflow, so a run the gate turns away can't replace
+    # a queued regeneration.
+    concurrency:
+      group: regenerate-spec
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Current main, not the commit that was main when the run queued.
+          ref: main
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.15"
+      - run: uv sync --locked --all-groups
+
+      - name: Fetch the currently-pinned spec, for the oasdiff baseline
+        run: |
+          ./hack/fetch-spec.sh
+          cp openapi/openapi.yaml /tmp/before.yaml
+
+      - name: Bump the pinned spec commit to forge-dashboard's current main
+        id: bump
+        run: |
+          before=$(cat openapi/SPEC_COMMIT)
+          after=$(gh api repos/alrayyes/forge-dashboard/commits/main --jq '.sha')
+          echo "$after" > openapi/SPEC_COMMIT
+          if [ "$before" = "$after" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Fetch the spec at the bumped commit
+        if: steps.bump.outputs.changed == 'true'
+        run: ./hack/fetch-spec.sh
+
+      - name: Install oasdiff
+        if: steps.bump.outputs.changed == 'true'
+        # go install alone doesn't put it on PATH for the next step -- a
+        # plain `run:` is a fresh non-login shell each time, and this
+        # runner's preinstalled Go was never set up via actions/setup-go,
+        # which is what would normally add $(go env GOPATH)/bin itself
+        # (confirmed live on hush-hush-python#12).
+        run: |
+          go install github.com/oasdiff/oasdiff@v1.11.6
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Classify the spec change
+        if: steps.bump.outputs.changed == 'true'
+        id: classify
+        run: |
+          if oasdiff breaking /tmp/before.yaml openapi/openapi.yaml --fail-on ERR > /tmp/breaking.txt 2>&1; then
+            echo "breaking=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "breaking=true" >> "$GITHUB_OUTPUT"
+          fi
+          # The report is text derived from the spec, so the delimiter is random:
+          # a fixed one could be closed early by a line of the report itself.
+          delimiter="report_$(openssl rand -hex 16)"
+          {
+            echo "report<<$delimiter"
+            cat /tmp/breaking.txt
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Regenerate the client
+        if: steps.bump.outputs.changed == 'true'
+        # hack/generate.sh inlines the spec's property-level $refs first and
+        # fails if the generator logs "Unable to process schema", which it
+        # otherwise reports as a green run.
+        run: ./hack/generate.sh
+
+      - name: Build the commit/PR message from oasdiff's classification
+        if: steps.bump.outputs.changed == 'true'
+        id: message
+        # Step outputs go in through env:, never into the script text, so
+        # backticks or $() in the spec-derived report stay literal
+        # (docs.github.com/en/actions/reference/security/secure-use).
+        env:
+          BREAKING: ${{ steps.classify.outputs.breaking }}
+          REPORT: ${{ steps.classify.outputs.report }}
+        run: |
+          if [ "$BREAKING" = "true" ]; then
+            delimiter="body_$(openssl rand -hex 16)"
+            {
+              echo "title=fix!: regenerate client from updated forge-dashboard spec"
+              echo "body<<$delimiter"
+              echo "BREAKING CHANGE: forge-dashboard's spec changed in a way oasdiff classifies as breaking."
+              echo
+              echo '```'
+              printf '%s\n' "$REPORT"
+              echo '```'
+              echo "$delimiter"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "title=fix: regenerate client from updated forge-dashboard spec"
+              echo "body=oasdiff classifies this spec change as additive/non-breaking."
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open a pull request
+        if: steps.bump.outputs.changed == 'true'
+        # A regenerated SDK can touch every file in the repo -- real review,
+        # not the Renovate/Dependabot self-merge exception
+        # (rules/sdk-generation.md's "Regeneration in CI"). token is
+        # RELEASE_TOKEN, not GITHUB_TOKEN: a GITHUB_TOKEN-authored PR needs a
+        # human approval GitHub itself injects, and its own checks can come
+        # back completely empty rather than just failing
+        # (rules/releases.md's hush-hush-* codegen precedent).
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+          commit-message: ${{ steps.message.outputs.title }}
+          title: ${{ steps.message.outputs.title }}
+          body: ${{ steps.message.outputs.body }}
+          branch: chore/regenerate-spec
+          labels: dependencies

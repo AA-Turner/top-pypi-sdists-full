@@ -1,0 +1,45 @@
+[workspace]
+members = ["crates/schwarz-precond", "crates/within", "crates/within-py"]
+resolver = "2"
+
+[workspace.package]
+version = "0.5.1"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/py-econometrics/within"
+categories = ["mathematics", "science", "algorithms"]
+
+[workspace.dependencies]
+schwarz-precond = { version = "0.5.1", path = "crates/schwarz-precond" }
+faer = { version = "0.24.4", default-features = false, features = ["std"] }
+inflight = { version = "0.5.0", features = ["rayon"] }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+thiserror = "2"
+rstest = { version = "0.26.1", default-features = false }
+once_cell = "1.21"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+# Release-like build for day-to-day iteration: parallel codegen, no cross-crate
+# LTO, incremental. Not for timings you quote: those use `release`.
+# Build with `cargo build --profile fast` or `maturin develop --profile fast`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# Release-equivalent build that keeps line-level debug info so samply/perf/
+# dtrace can resolve stack frames. Build with `cargo build --profile profiling`.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"

@@ -1,0 +1,274 @@
+"""Markdown engineering brief and horizontal CSV tables."""
+
+import csv
+from html import escape
+from io import StringIO
+
+from ..domain import require
+from .views import display_text
+
+
+_SUMMARY = {
+    "study_id": "研究", "candidate_id": "方案编号", "name": "方案名", "status": "工程状态",
+    "dc_kwp": "直流装机 (kWp)", "ac_kw": "交流装机 (kW)", "grid_kwh": "年发电量 (kWh)",
+    "useful_yield_kwh": "有效发电量 (kWh)", "specific_yield": "等效小时 (h)", "pr": "PR",
+    "currency": "币种", "capex": "投资额",
+    "annual_opex": "年运维费", "year1_revenue": "首年收益", "year1_net_cashflow": "首年净现金流",
+    "npv": "NPV", "irr_pct": "IRR (%)", "lcoe": "LCOE",
+    "simple_payback_years": "简单回收期 (年)",
+    "amount_minor": "首年收益 (最小货币单位)", "incremental_npv_minor": "增量 NPV (最小货币单位)",
+}
+_KINDS = {"document_fact": "资料事实", "user_assumption": "工程假设", "system_default": "系统默认"}
+_LOSSES = {"clipping_kwh": "逆变器削峰", "current_limit_kwh": "逆变器限流",
+           "inverter_loss_kwh": "逆变器总损耗", "curtailment_kwh": "电网限发",
+           "shading_irradiance_kwh_m2": "遮挡辐照损失", "electrical_shading_kwh": "电气遮挡损失",
+           "soiling_loss_kwh_m2": "污渍辐照损失", "bifacial_rear_kwh_m2": "背面辐照",
+           "ac_ohmic_loss_kwh": "AC 线损", "mv_transformer_loss_kwh": "MV 变压器损耗",
+           "hv_transformer_loss_kwh": "HV 变压器损耗", "mv_ohmic_loss_kwh": "MV 电缆损耗",
+           "hv_ohmic_loss_kwh": "HV 电缆损耗"}
+_LOSS_UNITS = {
+    "shading_irradiance_kwh_m2": "kWh/m²",
+    "soiling_loss_kwh_m2": "kWh/m²",
+    "bifacial_rear_kwh_m2": "kWh/m²",
+}
+_STORAGE = {
+    "name": "方案", "load_kwh": "负荷", "grid_import_kwh": "电网购电", "direct_solar_kwh": "光伏直供",
+    "battery_charge_kwh": "电池充电", "battery_discharge_kwh": "电池放电", "charger_loss_kwh": "充电器损耗",
+    "battery_inverter_loss_kwh": "电池逆变器损耗", "self_consumption_ratio": "自用率", "autarky_ratio": "自给率",
+}
+_DISPATCH = {
+    "name": "方案", "coupling": "耦合", "strategy": "策略", "energy_kwh": "容量 (kWh)", "power_kw": "功率 (kW)",
+    "charged_kwh": "充电 (kWh)", "discharged_kwh": "放电 (kWh)", "clipping_recovered_kwh": "回收削峰电量 (kWh)",
+    "equivalent_full_cycles": "等效满循环次数", "currency": "币种", "year1_revenue": "光储首年收益",
+    "incremental_npv": "增量 NPV",
+}
+_CASH = ("revenue", "opex", "net_cashflow", "discounted_cashflow")
+
+
+def _markdown(value):
+    if value is None:
+        return "—"
+    if type(value) is float:
+        value = f"{value:,.3f}".rstrip("0").rstrip(".")
+    text = escape(" ".join(display_text(value).splitlines()), quote=False)
+    for symbol in ("\\", "|", "\x60", "*", "[", "]", "~"):
+        text = text.replace(symbol, "\\" + symbol)
+    return text or "—"
+
+
+def _table(lines, headers, rows):
+    def line(row):
+        return "| " + " | ".join(map(_markdown, row)) + " |"
+
+    lines.extend((line(headers), "|---" * len(headers) + "|"))
+    lines.extend(line(row) for row in rows)
+    lines.append("")
+
+
+def _series(rows, field, columns):
+    """Pivot run series so the first column is the month or year."""
+    multi = len(rows) > 1
+    keys = ["month" if field == "monthly_kwh" else "year"]
+    data = {}
+    for row in rows:
+        prefix = f"{row['candidate_id']}." if multi else ""
+        keys.extend(prefix + column for column in columns)
+        values = row.get(field) or ()
+        if field == "monthly_kwh":
+            require(len(values) in (0, 12), "expected twelve monthly energy values")
+            values = [dict(month=i, grid_kwh=value) for i, value in enumerate(values, 1)]
+        for item in values:
+            point = data.setdefault(item[keys[0]], {})
+            for column in columns:
+                point[prefix + column] = item.get(column)
+    return keys, [[key, *(data[key].get(column) for column in keys[1:])] for key in sorted(data)]
+
+
+def _summary(views, *, brief):
+    rows = views["runs"]
+    columns = _SUMMARY.copy()
+    if any(row.get("useful_yield_kwh") is not None and row["useful_yield_kwh"] != row["grid_kwh"] for row in rows):
+        columns["grid_kwh"] = "净上网电量 (kWh)"
+    else:
+        del columns["useful_yield_kwh"]
+    if brief:
+        required = ("study_id", "name", "dc_kwp", "ac_kw", "grid_kwh", "specific_yield", "pr")
+        columns = {key: label for key, label in columns.items() if key in required
+                   or key != "candidate_id" and any(row.get(key) is not None for row in rows)}
+    values = []
+    for row in rows:
+        data = {**row, "study_id": views["study_id"]}
+        if brief and row["pr"] is not None:
+            data["pr"] = f"{row['pr']:.2%}"
+        values.append([data.get(key) for key in columns])
+    return columns, values
+
+
+def _finding(finding):
+    if not isinstance(finding, dict):
+        return str(finding)
+    label = finding.get("code") or finding.get("message")
+    detail = " ".join(str(finding[key]) for key in ("value", "unit") if key in finding)
+    return f"{label} {detail}".strip()
+
+
+def _diagnostics(lines, views):
+    lines.extend(("## 工程警告与诊断", ""))
+    messages = list(views["warnings"])
+    for row in views["runs"]:
+        for finding in row["findings"] or ():
+            messages.append(f"{row['name']} · {_finding(finding)}")
+    lines.extend(f"- {_markdown(message)}" for message in messages or ["暂无工程警告"])
+    lines.append("")
+    if any(row[key] is not None for row in views["runs"] for key in _LOSSES):
+        _table(lines, ["方案", *(label + " (" + _LOSS_UNITS.get(key, "kWh") + ")"
+                                  for key, label in _LOSSES.items())],
+               ([row["name"], *(row[key] for key in _LOSSES)] for row in views["runs"]))
+
+
+def _storage_table(lines, columns, rows):
+    keys = [key for key in columns if any(row.get(key) is not None for row in rows)]
+    values = []
+    for row in rows:
+        item = dict(row)
+        for ratio in ("self_consumption_ratio", "autarky_ratio"):
+            if item.get(ratio) is not None:
+                item[ratio] = f"{item[ratio]:.2%}"
+        values.append([item.get(key) for key in keys])
+    _table(lines, [columns[key] for key in keys], values)
+
+
+def _dispatch_row(name, bess):
+    strategy = {"self_consumption": "自发自用", "tou_peak_shaving": "分时削峰"}.get(bess.get("strategy"))
+    metrics = {**bess.get("energy_accounting", {}), **(bess.get("economics") or {})}
+    return dict(metrics, name=name, coupling=str(bess.get("coupling", "")).upper(), strategy=strategy,
+                energy_kwh=bess.get("energy_kwh"), power_kw=bess.get("power_kw"))
+
+
+def _screening(lines, name, candidates):
+    lines.extend((f"### {_markdown(name)} · 储能初筛 {len(candidates)} 个方案", "",
+                  "储能初筛参考（非 PVsyst 原生校验推荐）", ""))
+    if not candidates:
+        return
+    rows = [_dispatch_row(name, case) for case in candidates]
+    keys = ["energy_kwh", "power_kw", "strategy", "charged_kwh", "discharged_kwh"]
+    if any(row.get("incremental_npv") is not None for row in rows):
+        keys.append("incremental_npv")
+    _table(lines, [_DISPATCH[key] for key in keys], ([row.get(key) for key in keys] for row in rows))
+
+
+def _storage(lines, rows):
+    native = [row for row in rows if row.get("battery_charge_kwh") is not None
+              or row.get("battery_discharge_kwh") is not None]
+    dispatch = [(row["name"], row["bess"]) for row in rows if "bess" in row]
+    if not native and not dispatch:
+        return
+    lines.extend(("## 储能与光储平衡", ""))
+    if native:
+        lines.extend(("PVsyst 原生储能读数（电量单位为 kWh）", ""))
+        _storage_table(lines, _STORAGE, native)
+    singles = [_dispatch_row(name, bess) for name, bess in dispatch if bess.get("mode") != "sweep"]
+    if singles:
+        lines.extend(("基于光伏时序的储能调度估算", ""))
+        _storage_table(lines, _DISPATCH, singles)
+    for name, bess in dispatch:
+        if bess.get("mode") == "sweep":
+            _screening(lines, name, bess.get("candidates") or ())
+
+
+def _equipment(bom, kind, count):
+    models = "、".join(f"{item['model']} × {item['count']}" for item in bom.get(kind, ()))
+    return f"{bom[count]}（{models}）" if models else bom.get(count)
+
+
+def _bom(lines, rows):
+    summaries = [(row["name"], row["bom"]) for row in rows if "bom" in row]
+    if not summaries:
+        return
+    lines.extend(("## 电气设备与线缆清单 (BOM)", "",
+                  "线缆按单程曼哈顿路径计量，未计预留长度及导体倍数。回路未全部布线时，相应总长留空。", ""))
+    _table(lines, ["方案", "组件 (块)", "逆变器 (台)", "组串 (串)", "直流线缆 (m)", "交流线缆 (m)",
+                   "未布线 DC 回路", "未布线 AC 回路"],
+           ([name, _equipment(bom, "modules_by_model", "module_count"),
+             _equipment(bom, "inverters_by_model", "inverter_count"), bom.get("string_count"),
+             bom.get("dc_cable_m"), bom.get("ac_cable_m"),
+             len(bom.get("missing_string_ids", ())) + len(bom.get("missing_home_run_ids", ())),
+             len(bom.get("missing_ac_inverter_ids", ()))] for name, bom in summaries))
+
+
+def _comparison(lines, views, columns):
+    comparison = dict(views["comparison"])
+    rows = views["runs"]
+    if len(rows) < 2:
+        return
+    lines.extend(("## 多方案横向对比", ""))
+    if comparison.get("tied"):
+        comparison["candidate_ids"] = comparison["tied"]
+        comparison.pop("selected_id", None)
+    labels = {"objective": "比较指标", "reference": "参考方案", "selected_id": "推荐方案", "margin": "领先幅度",
+              "candidate_ids": "容差内并列", "missing": "待验证方案", "required_evidence": "缺少依据"}
+    for key, label in labels.items():
+        value = comparison.get(key)
+        if value is not None:
+            if isinstance(value, (list, tuple)):
+                value = "、".join(value)
+            lines.append(f"- {label}　{_markdown(value)}")
+    lines.append("")
+    fields = ("grid_kwh", "useful_yield_kwh", "specific_yield", "year1_revenue", "npv", "simple_payback_years",
+              "amount_minor", "incremental_npv_minor")
+    metrics = [[columns[key], *(row.get(key) for row in rows)] for key in fields
+               if key in columns and any(row.get(key) is not None for row in rows)]
+    if comparison.get("objective") == "incremental_npv" and comparison.get("ranking"):
+        values = {item["run_id"]: item["value"] for item in comparison["ranking"]}
+        metrics.append(["增量 NPV", *(values.get(row["candidate_id"]) for row in rows)])
+    _table(lines, ["指标", *(row["name"] for row in rows)], metrics)
+
+
+def render_report(views: dict[str, object]) -> str:
+    lines = [f"# 光伏工程报告 · {_markdown(views['study_id'])}", "", "## 工程 KPI 汇总", ""]
+    columns, summary = _summary(views, brief=True)
+    _table(lines, columns.values(), summary)
+    lines.extend(("## 输入依据分层台账", "", "资料事实取自列明的文件，工程假设由使用者提供，系统默认由计算程序补入。", ""))
+    lines.extend(("### 待核实清单", ""))
+    lines.extend(f"- {_markdown(item)}" for item in views["unverified_items"] or ["暂无待核实项"])
+    lines.extend(("", "### 参数与来源", ""))
+    input_columns = {"parameter": "参数", "value": "采用值", "kind": "来源类别", "source": "具体依据/说明"}
+    inputs = []
+    for item in views["provenance"]:
+        note = " · ".join(str(value) for value in (item["source"], item.get("note")) if value)
+        inputs.append((item["parameter"], item["value"], _KINDS[item["kind"]], note))
+    _table(lines, input_columns.values(), inputs)
+    if not inputs:
+        lines.extend(("未提供分层输入依据。", ""))
+    _diagnostics(lines, views)
+    _storage(lines, views["runs"])
+    _bom(lines, views["runs"])
+    _, months = _series(views["runs"], "monthly_kwh", ("grid_kwh",))
+    if months:
+        title = "月度净上网电量" if "useful_yield_kwh" in columns else "月度发电量"
+        lines.extend((f"## {title}", ""))
+        _table(lines, ["月份", *(row["name"] + " (kWh)" for row in views["runs"])], months)
+    _comparison(lines, views, columns)
+    return "\n".join(lines)
+
+
+def _cell(value):
+    if not isinstance(value, str):
+        return value
+    text = display_text(value)
+    return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+
+
+def render_csv(views: dict[str, object], *, table: str = "summary") -> bytes:
+    require(table in ("summary", "monthly", "cashflow"), "unknown CSV table")
+    if table == "summary":
+        keys, rows = _summary(views, brief=False)
+    elif table == "monthly":
+        keys, rows = _series(views["runs"], "monthly_kwh", ("grid_kwh",))
+    else:
+        keys, rows = _series(views["runs"], "cashflows", _CASH)
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(map(_cell, keys))
+    writer.writerows(map(_cell, row) for row in rows)
+    return output.getvalue().encode("utf-8")

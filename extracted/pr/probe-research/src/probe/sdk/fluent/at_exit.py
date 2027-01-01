@@ -1,9 +1,10 @@
-"""close, at interpreter exit or preemption, the runs the script never closed, writing the exit span."""
+"""close, at interpreter exit or preemption, the runs the script never closed, writing the exit event."""
 
 from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+from ...generated.timeline_event_kinds import TimelineEventType
 from ..guard import guard_function
 
 if TYPE_CHECKING:
@@ -20,9 +21,9 @@ def _write_exit_event(
     extra: dict | None = None,
     direct: bool = False,
 ) -> None:
-    """The exit code, as a ``process`` span named ``exit``. Never raises.
+    """The exit code, as a ``process`` event named ``exit``. Never raises.
 
-    The crash email reads a run's exit code from its latest process span
+    The crash email reads a run's exit code from its latest process event
     (`_EXIT_SQL`); without this an in-process run that ended with
     ``sys.exit(2)`` and no traceback could only say it "was marked failed".
     Non-blocking, like the diagnostic: it must never hold the close. The id is
@@ -41,7 +42,7 @@ def _write_exit_event(
             attributes["rank"] = rank
         now = _now()
         run.timeline_event(
-            "process",
+            TimelineEventType.PROCESS,
             name="exit",
             external_key=key,
             parent_event_id=None,
@@ -127,7 +128,7 @@ def _close_for_preemption() -> None:
 
     ending = preempt.ending()
     # Recorded, so a finalizing launcher's child still speaks (the launcher
-    # never learns the SIGTERM), and no exit span from here: `Run.finish`
+    # never learns the SIGTERM), and no exit event from here: `Run.finish`
     # writes the preemption's own.
     _record_exit(ending.get_status() if ending is not None else "failed")
     _finish_at_exit()

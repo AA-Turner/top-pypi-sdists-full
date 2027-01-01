@@ -1,27 +1,52 @@
 """Alarm information for calendar components."""
 
+from collections.abc import Sequence
 import dataclasses
 import datetime
 import logging
-from typing import Any, Self
+import re
+from typing import Annotated, Any, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from .component import ComponentModel
+from .location import Location
 from .parse_context import get_parse_context
 from .parsing.component import ParsedComponent
 from .parsing.property import ParsedProperty, ParsedPropertyParameter
-from .types import Attachment, CalAddress, CaseInsensitiveEnum, ExtraProperty
+from .types import (
+    Attachment,
+    CalAddress,
+    CaseInsensitiveEnum,
+    ExtensibleEnum,
+    ExtraComponent,
+    ExtraProperty,
+    Link,
+    RelatedTo,
+    RelationshipType,
+)
 from .types.cal_address import validate_no_group_scheduling_params
+from .types.data_types import DATA_TYPE, PropertySpec
 from .types.duration import add_duration
-from .util import normalize_datetime, resolve_dst_gap, to_utc
+from .types.styled_description import StyledDescriptionList
+from .types.uri import StrictUri
+from .util import normalize_datetime, resolve_dst_gap, to_utc, uid_factory
 
 
-__all__ = ["Alarm", "AlarmTrigger", "Action", "Related"]
+__all__ = [
+    "Alarm",
+    "AlarmTrigger",
+    "Action",
+    "Proximity",
+    "Related",
+    "dismiss_alarm",
+    "snooze_alarm",
+]
 
 _LOGGER = logging.getLogger(__name__)
 
 _RELATED = "RELATED"
+_IANA_TOKEN_RE = re.compile(r"^[A-Za-z0-9-]+$")
 
 
 class Action(CaseInsensitiveEnum):
@@ -54,6 +79,35 @@ class Related(CaseInsensitiveEnum):
     """The trigger offset is relative to DTEND."""
 
 
+@DATA_TYPE.register("PROXIMITY")
+class Proximity(ExtensibleEnum):
+    """Location-based trigger action for a proximity alarm (RFC 9074 Section 8.1)."""
+
+    ARRIVE = "ARRIVE"
+    """Trigger when arriving in the vicinity of one or more locations."""
+
+    DEPART = "DEPART"
+    """Trigger when departing from the vicinity of one or more locations."""
+
+    CONNECT = "CONNECT"
+    """Trigger when connecting to a paired automobile via Bluetooth."""
+
+    DISCONNECT = "DISCONNECT"
+    """Trigger when disconnecting from a paired automobile via Bluetooth."""
+
+    @classmethod
+    def _missing_(cls, value: object) -> Self | None:
+        """Allow iana-token/x-name extension values while rejecting invalid tokens."""
+        if not isinstance(value, str) or not _IANA_TOKEN_RE.match(value):
+            return None
+        return super()._missing_(value)
+
+    @classmethod
+    def __parse_property_value__(cls, prop: ParsedProperty) -> Self:
+        """Parse a PROXIMITY property value."""
+        return cls(prop.value)
+
+
 class Alarm(ComponentModel):
     """An alarm component for a calendar.
 
@@ -66,6 +120,35 @@ class Alarm(ComponentModel):
 
     trigger: datetime.timedelta | datetime.datetime
     """May be either a relative time or absolute time."""
+
+    uid: str | None = None
+    """Optional globally unique identifier for the alarm (RFC 9074 Section 4)."""
+
+    related_to: list[RelatedTo] = Field(alias="related-to", default_factory=list)
+    """Relationships to other alarms by UID (RFC 9074 Section 5)."""
+
+    acknowledged: datetime.datetime | None = None
+    """UTC date and time when the alarm was last sent or acknowledged (RFC 9074 Section 6)."""
+
+    proximity: Proximity | None = None
+    """Location-based trigger action for the alarm (RFC 9074 Section 8.1)."""
+
+    locations: list[Location] = Field(alias="vlocation", default_factory=list)
+    """Structured locations associated with a proximity alarm (RFC 9074 Section 8)."""
+
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the alarm (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the alarm (RFC 9253 Section 8.2)."""
 
     trigger_related: Related = Related.START
     """Whether a relative `trigger` is measured from the start or the end.
@@ -94,6 +177,11 @@ class Alarm(ComponentModel):
     description: str | None = None
     """A description of the notification or email body."""
 
+    styled_description: StyledDescriptionList = Field(
+        alias="styled-description", default_factory=list
+    )
+    """Rich-text descriptions for the alarm (RFC 9073 Section 6.5)."""
+
     #
     # Properties for EMAIL actions
     #
@@ -108,6 +196,19 @@ class Alarm(ComponentModel):
     """Associate a document object with the alarm."""
 
     extras: list[ExtraProperty] = Field(default_factory=list)
+
+    extra_components: list[ExtraComponent] = Field(default_factory=list)
+    """Unrecognized nested subcomponents preserved verbatim for round-tripping."""
+
+    @field_validator("acknowledged", mode="after")
+    @classmethod
+    def _validate_acknowledged_utc(
+        cls, value: datetime.datetime | None
+    ) -> datetime.datetime | None:
+        """Require ACKNOWLEDGED to be a UTC DATE-TIME per RFC 9074 §6.1."""
+        if value is not None and value.tzinfo != datetime.UTC:
+            raise ValueError("ACKNOWLEDGED must be a UTC date-time")
+        return value
 
     @field_validator("attendees", mode="after")
     @classmethod
@@ -128,8 +229,24 @@ class Alarm(ComponentModel):
         return value
 
     @model_validator(mode="after")
+    def _validate_audio_fields(self) -> Self:
+        """Validate action-specific properties for AUDIO alarms (RFC 9074 §3)."""
+        action = self.action
+        if action.upper() != Action.AUDIO:
+            return self
+        if len(self.attach) > 1:
+            raise ValueError(f"At most one attach is allowed for action {action}")
+        if self.description is not None:
+            raise ValueError(f"Description is not allowed for action {action}")
+        if self.summary is not None:
+            raise ValueError(f"Summary is not allowed for action {action}")
+        if self.attendees:
+            raise ValueError(f"Attendee is not allowed for action {action}")
+        return self
+
+    @model_validator(mode="after")
     def parse_display_required_fields(self) -> Self:
-        """Validate required fields for display actions."""
+        """Validate action-specific properties for DISPLAY alarms (RFC 9074 §3)."""
         action = self.action
         if action.upper() != Action.DISPLAY:
             return self
@@ -146,6 +263,12 @@ class Alarm(ComponentModel):
                 self._set_field_unvalidated("description", "")
             else:
                 raise ValueError(f"Description value is required for action {action}")
+        if self.summary is not None:
+            raise ValueError(f"Summary is not allowed for action {action}")
+        if self.attendees:
+            raise ValueError(f"Attendee is not allowed for action {action}")
+        if self.attach:
+            raise ValueError(f"Attach is not allowed for action {action}")
         return self
 
     def __encode_component__(self, name: str) -> ParsedComponent:
@@ -183,6 +306,8 @@ class Alarm(ComponentModel):
             raise ValueError(f"Description value is required for action {action}")
         if self.summary is None:
             raise ValueError(f"Summary value is required for action {action}")
+        if not self.attendees:
+            raise ValueError(f"Attendee value is required for action {action}")
         return self
 
     @model_validator(mode="after")
@@ -191,6 +316,22 @@ class Alarm(ComponentModel):
         if (self.duration is None) != (self.repeat is None):
             raise ValueError(
                 "Duration and Repeat must both be specified or both omitted"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_proximity_locations(self) -> Self:
+        """Enforce RFC 9074 §8/§8.1 pairing between PROXIMITY and VLOCATION."""
+        if self.locations and self.proximity is None:
+            raise ValueError(
+                "Nested VLOCATION components are only allowed when PROXIMITY is present"
+            )
+        if (
+            self.proximity in (Proximity.ARRIVE, Proximity.DEPART)
+            and not self.locations
+        ):
+            raise ValueError(
+                f"PROXIMITY:{self.proximity.value} requires at least one VLOCATION component"
             )
         return self
 
@@ -282,3 +423,133 @@ class AlarmTrigger:
 
     alarm: Alarm
     """The alarm the time was resolved from."""
+
+
+def _snooze_source_uid(alarm: Alarm) -> str | None:
+    """Return the original alarm UID referenced by RELTYPE=SNOOZE, if any."""
+    for rel in alarm.related_to:
+        if rel.reltype == RelationshipType.SNOOZE:
+            return rel.uid
+    return None
+
+
+def _find_alarm_index(alarms: Sequence[Alarm], target: Alarm) -> int:
+    """Locate `target` in `alarms` by identity first, then equality."""
+    for idx, candidate in enumerate(alarms):
+        if candidate is target:
+            return idx
+    for idx, candidate in enumerate(alarms):
+        if candidate == target:
+            return idx
+    raise ValueError("Alarm not found in alarms")
+
+
+def _require_utc(dt: datetime.datetime, name: str) -> None:
+    """Reject naive or non-UTC datetimes for RFC 9074 UTC timestamps."""
+    if dt.tzinfo != datetime.UTC:
+        raise ValueError(f"{name} must be a UTC datetime")
+
+
+def _build_snooze_alarm(
+    source: Alarm, *, source_uid: str, trigger: datetime.datetime
+) -> Alarm:
+    """Build a fresh sibling snooze VALARM referencing `source_uid`."""
+    return Alarm(
+        uid=uid_factory(),
+        action=source.action,
+        trigger=trigger,
+        description=source.description,
+        summary=source.summary,
+        attendees=list(source.attendees),
+        attach=list(source.attach),
+        related_to=[RelatedTo(uid=source_uid, reltype=RelationshipType.SNOOZE)],
+    )
+
+
+def snooze_alarm(
+    alarms: Sequence[Alarm],
+    alarm: Alarm,
+    *,
+    trigger: datetime.datetime,
+    acknowledged_at: datetime.datetime,
+) -> list[Alarm]:
+    """Return an updated alarm list after snoozing `alarm` per RFC 9074 Section 7.
+
+    Acknowledges the original alarm (assigning a `uid` if absent), removes the
+    triggered snooze alarm when re-snoozing, and appends a new sibling snooze
+    alarm linked via `RELATED-TO;RELTYPE=SNOOZE` with an absolute UTC `trigger`.
+    """
+    _require_utc(trigger, "trigger")
+    _require_utc(acknowledged_at, "acknowledged_at")
+    idx = _find_alarm_index(alarms, alarm)
+
+    if (source_uid := _snooze_source_uid(alarm)) is not None:
+        orig_idx = next(
+            (
+                i
+                for i, candidate in enumerate(alarms)
+                if i != idx and candidate.uid == source_uid
+            ),
+            None,
+        )
+        if orig_idx is None:
+            raise ValueError(
+                f"Original alarm with UID {source_uid!r} not found in alarms"
+            )
+        updated = [
+            candidate.model_copy(update={"acknowledged": acknowledged_at})
+            if i == orig_idx
+            else candidate
+            for i, candidate in enumerate(alarms)
+            if i != idx
+        ]
+        updated.append(
+            _build_snooze_alarm(
+                alarms[orig_idx], source_uid=source_uid, trigger=trigger
+            )
+        )
+        return updated
+
+    orig_uid = alarm.uid or uid_factory()
+    updated = [
+        candidate.model_copy(update={"uid": orig_uid, "acknowledged": acknowledged_at})
+        if i == idx
+        else candidate
+        for i, candidate in enumerate(alarms)
+    ]
+    updated.append(_build_snooze_alarm(alarm, source_uid=orig_uid, trigger=trigger))
+    return updated
+
+
+def dismiss_alarm(
+    alarms: Sequence[Alarm],
+    alarm: Alarm,
+    *,
+    acknowledged_at: datetime.datetime,
+    remove_snooze: bool = False,
+) -> list[Alarm]:
+    """Return an updated alarm list after dismissing `alarm` per RFC 9074 Section 7.
+
+    Sets `acknowledged` on `alarm`. When `alarm` is a snooze alarm, also updates
+    `acknowledged` on the original related alarm and either acknowledges or
+    removes the snooze alarm according to `remove_snooze`.
+    """
+    _require_utc(acknowledged_at, "acknowledged_at")
+    idx = _find_alarm_index(alarms, alarm)
+    source_uid = _snooze_source_uid(alarm)
+
+    result: list[Alarm] = []
+    for i, candidate in enumerate(alarms):
+        if i == idx:
+            if source_uid is not None and remove_snooze:
+                continue
+            result.append(
+                candidate.model_copy(update={"acknowledged": acknowledged_at})
+            )
+        elif source_uid is not None and candidate.uid == source_uid:
+            result.append(
+                candidate.model_copy(update={"acknowledged": acknowledged_at})
+            )
+        else:
+            result.append(candidate)
+    return result

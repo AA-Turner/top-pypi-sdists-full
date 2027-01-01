@@ -1,8 +1,9 @@
 """Domain errors. Services raise these; app.py maps them to HTTP status codes."""
 
+from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 
 from muxtower.security.models import Mark
 
@@ -20,6 +21,9 @@ class ConflictCode(StrEnum):
     INPUT_BOX_SHELL = "input_box_shell"
     DIRECTORY_MISSING = "directory_missing"
     TERMINAL_SERVER_MISSING = "terminal_server_missing"
+    OWNER_WROTE = "owner_wrote"  # within the hour, in a session about to start fresh: asked first
+    NOTHING_TO_CLEAR = "nothing_to_clear"  # a fresh start of a session nobody has used yet: it is as fresh as can be
+    MODE_GONE = "mode_gone"  # the permission mode asked for: the agent installed there no longer has it
     FILES_ELSEWHERE = "files_elsewhere"  # on the disk of another machine than this one
 
 
@@ -48,6 +52,17 @@ class RecoveryConflict(BaseModel):
 
 class ConflictResponse(ConflictDetail):
     recovery: RecoveryConflict | None = None
+    session_id: str | None = Field(default=None, description="of `owner_wrote`: the session")
+    owner_wrote_at: AwareDatetime | None = Field(
+        default=None,
+        description="of `owner_wrote`: when the owner last wrote there, or with `only_activity` the session's last "
+        "activity. Sent back as the very text it is, it confirms",
+    )
+    only_activity: bool | None = Field(
+        default=None,
+        description='of `owner_wrote`: true where its machine does not keep the owner\'s words: say "was last active", '
+        'not "you wrote"',
+    )
 
 
 class NotFound(Exception):
@@ -66,6 +81,15 @@ class Conflict(Exception):
             self.response.code = code
         if login is not None:
             self.response.login = login
+
+
+class OwnerWrote(Conflict):
+    """The owner wrote in this session a moment ago, and it would be cleared: nothing is done until they confirm."""
+
+    def __init__(self, detail: str, session_id: str, at: datetime, only_activity: bool) -> None:
+        super().__init__(detail, code=ConflictCode.OWNER_WROTE)
+        self.response.session_id, self.response.owner_wrote_at = session_id, at
+        self.response.only_activity = only_activity
 
 
 class Forbidden(Exception):
@@ -115,6 +139,13 @@ class LoginExpired(Unavailable):
     (`claude /login`) brings it back."""
 
 
+def nothing_typed(exc: Exception) -> bool:
+    """Of a message that failed to go in: refused before its first key. Anything else (a node that did not answer, tmux
+    failing on the way) leaves it open. Not for a `restricted` send, whose "Enter was withheld" (`terminal/service.py`)
+    is a Conflict after typing: a timer's run never goes that way."""
+    return isinstance(exc, Conflict | NotFound | Invalid | Forbidden | TooLarge | NotSent)
+
+
 # The status each domain error answers with (serving.py adds an adapter's own, such as tmux's).
 # 503, not 502: Cloudflare (a tunnel) swaps an origin's 502 for its own page, and the reason is lost.
 STATUSES: tuple[tuple[type[Exception], int], ...] = (
@@ -147,6 +178,10 @@ class BoxInShell(BoxTaken):
 
     def __init__(self, detail: str) -> None:
         super().__init__(detail, ConflictCode.INPUT_BOX_SHELL)
+
+
+def nothing_to_clear(exc: Exception) -> bool:
+    return isinstance(exc, Conflict) and exc.response.code is ConflictCode.NOTHING_TO_CLEAR
 
 
 def box_taken(exc: Exception) -> bool:

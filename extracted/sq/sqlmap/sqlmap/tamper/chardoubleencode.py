@@ -1,12 +1,14 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import string
 
+from lib.core.convert import getBytes
+from lib.core.convert import getOrds
 from lib.core.enums import PRIORITY
 
 __priority__ = PRIORITY.LOWEST
@@ -36,7 +38,7 @@ def tamper(payload, **kwargs):
                 retVal += '%%25%s' % payload[i + 1:i + 3]
                 i += 3
             else:
-                retVal += '%%25%.2X' % ord(payload[i])
+                retVal += "".join('%%25%.2X' % _ for _ in getOrds(getBytes(payload[i])))
                 i += 1
 
     return retVal

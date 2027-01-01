@@ -1,0 +1,1 @@
+var e=new WeakSet,t=new WeakSet;function n(t){return!!t&&!e.has(t)}function r(t){e.add(t)}function i(n){n&&(e.add(n),t.add(n))}function a(e){return!!e&&t.has(e)}function o(e){let{line:t,column:n,endLine:r}=e??{};if(s(t))return{line:t,...s(n)?{column:n}:{},...s(r)&&r>t?{endLine:r}:{}}}function s(e){return Number.isSafeInteger(e)&&e>0}export{r as a,n as i,i as n,a as r,o as t};

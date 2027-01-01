@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -12,6 +12,8 @@ import sqlite3
 import threading
 import time
 import traceback
+
+from collections import Counter
 
 from lib.core.compat import WichmannHill
 from lib.core.compat import xrange
@@ -29,6 +31,31 @@ from lib.core.exception import SqlmapValueException
 from lib.core.settings import MAX_NUMBER_OF_THREADS
 
 shared = AttribDict()
+
+class _SequenceMatcher(difflib.SequenceMatcher):
+    """
+    Same results as difflib's own, just without the (slow) indexing of the second sequence (i.e. whole
+    page) which quick_ratio() never uses, and with character counting done by Counter
+
+    >>> _ = _SequenceMatcher(None)
+    >>> _.set_seq1("abcd"); _.set_seq2("bcde")
+    >>> (_.quick_ratio(), _.ratio())
+    (0.75, 0.75)
+    """
+
+    def set_seq2(self, b):
+        self.b = b
+        self.matching_blocks = self.opcodes = self.fullbcount = None
+
+    def quick_ratio(self):
+        length = len(self.a) + len(self.b)
+        first, second = Counter(self.a), Counter(self.b)
+        return 2.0 * sum(min(first[_], second[_]) for _ in first) / length if length else 1.0
+
+    def ratio(self):
+        b, self.b = self.b, None
+        difflib.SequenceMatcher.set_seq2(self, b)
+        return difflib.SequenceMatcher.ratio(self)
 
 class _ThreadData(threading.local):
     """
@@ -58,9 +85,10 @@ class _ThreadData(threading.local):
         self.lastPageTemplate = None
         self.lastErrorPage = tuple()
         self.lastHTTPError = None
+        self.lastIncomplete = False
         self.lastRedirectMsg = None
         self.lastQueryDuration = 0
-        self.authRefreshTime = 0
+        self.excludedTime = 0
         self.lastPage = None
         self.lastRequestMsg = None
         self.lastRequestUID = 0
@@ -68,7 +96,7 @@ class _ThreadData(threading.local):
         self.random = WichmannHill()
         self.resumed = False
         self.retriesCount = 0
-        self.seqMatcher = difflib.SequenceMatcher(None)
+        self.seqMatcher = _SequenceMatcher(None)
         self.shared = shared
         self.technique = None
         self.validationRun = 0
@@ -116,7 +144,7 @@ def exceptionHandledFunction(threadFunction, silent=False):
                 traceback.print_exc()
 
 def setDaemon(thread):
-    # Reference: http://stackoverflow.com/questions/190010/daemon-threads-explanation
+    # Reference: https://stackoverflow.com/questions/190010/daemon-threads-explanation
     thread.daemon = True
 
 def runThreads(numThreads, threadFunction, cleanupFunction=None, forwardException=True, threadChoice=False, startThreadMsg=True):
@@ -138,7 +166,7 @@ def runThreads(numThreads, threadFunction, cleanupFunction=None, forwardExceptio
     try:
         if threadChoice and conf.threads == numThreads == 1 and not (kb.injection.data and not any(_ not in (PAYLOAD.TECHNIQUE.TIME, PAYLOAD.TECHNIQUE.STACKED) for _ in kb.injection.data)):
             while True:
-                message = "please enter number of threads? [Enter for %d (current)] " % numThreads
+                message = "please enter number of threads [Enter for %d (current)] " % numThreads
                 choice = readInput(message, default=str(numThreads))
                 if choice:
                     skipThreadCheck = False
@@ -149,7 +177,7 @@ def runThreads(numThreads, threadFunction, cleanupFunction=None, forwardExceptio
 
                     if isDigit(choice):
                         if int(choice) > MAX_NUMBER_OF_THREADS and not skipThreadCheck:
-                            errMsg = "maximum number of used threads is %d avoiding potential connection issues" % MAX_NUMBER_OF_THREADS
+                            errMsg = "maximum number of threads is %d (to avoid potential connection issues)" % MAX_NUMBER_OF_THREADS
                             logger.critical(errMsg)
                         else:
                             conf.threads = numThreads = int(choice)
@@ -188,15 +216,9 @@ def runThreads(numThreads, threadFunction, cleanupFunction=None, forwardExceptio
             threads.append(thread)
 
         # And wait for them to all finish
-        while True:
-            alive = False
-            for thread in threads:
-                if thread.is_alive():
-                    alive = True
-                    break
-            if not alive:
-                break
-            time.sleep(0.1)
+        for thread in threads:
+            while thread.is_alive():
+                thread.join(0.1)  # Note: (interruptible) without the blind sleep, as this is being run even for a single value
 
     except (KeyboardInterrupt, SqlmapUserQuitException) as ex:
         print()
@@ -213,15 +235,9 @@ def runThreads(numThreads, threadFunction, cleanupFunction=None, forwardExceptio
         if numThreads > 1:
             logger.info("waiting for threads to finish%s" % (" (Ctrl+C was pressed)" if isinstance(ex, KeyboardInterrupt) else ""))
         try:
-            while True:
-                alive = False
-                for thread in threads:
-                    if thread.is_alive():
-                        alive = True
-                        break
-                if not alive:
-                    break
-                time.sleep(0.1)
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(0.1)
 
         except KeyboardInterrupt:
             kb.multipleCtrlC = True

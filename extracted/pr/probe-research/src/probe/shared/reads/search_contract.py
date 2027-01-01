@@ -599,6 +599,10 @@ class MissingMarker(StrEnum):
     # row cannot be fetched (limit == want), so `more_beyond` is False by construction and THIS is the only
     # signal the agent has not seen everything. Every _bounded consumer must emit its marker.
     EVENTS_BEYOND_BACKEND_LIMIT = "events_beyond_backend_limit"
+    # entity(run, view="trajectory"): the server adds the newest 200 events of each of its types (`run`, `machine`,
+    # `checkpoint`) and this run has more. `filters` reach the older checkpoints by `step_from`/`step_to`; when the sent
+    # events filled the answer, one type at a time by `event_type`.
+    BUILT_EVENTS_BEYOND_SERVER_LIMIT = "built_events_beyond_server_limit"
     METRIC_POINTS_BEYOND_BACKEND_LIMIT = "metric_points_beyond_backend_limit"
     # entity(run, view="commands"): the run had more commands than the view walks (`_COMMAND_BACKEND_MAX`); the
     # rest are `probe run commands RUN --after <seq>`.
@@ -634,10 +638,10 @@ class MissingMarker(StrEnum):
     # lineage on a project or experiment: the SERVER's read stopped at a window, and the payload's
     # `*_truncated` flags say which: children past the route's limit, stored links past 500, links among
     # runs past the edges route's 1,000, or "built on" derived over only the newest runs. No offset exists;
-    # `probe experiment edges` lists the whole graph among an experiment's runs and files.
+    # `probe experiment relations` lists the whole graph among an experiment's runs and files.
     LINEAGE_BEYOND_WINDOW = "lineage_beyond_window"
     # lineage on a project or experiment (swarm friction P6): a link list on this page (`built_on`,
-    # `used_by`, `run_edges`) is a glance cut to the budget; `total` counts all and `read_more` names the
+    # `used_by`, `run_relations`) is a glance cut to the budget; `total` counts all and `read_more` names the
     # `view_options.links` that pages the whole list. Nothing is out of reach.
     LINKS_BEYOND_PAGE = "links_beyond_page"
     # picks on a project, or `pick_history` on browse(mode="branches"): the best route reads at most 50

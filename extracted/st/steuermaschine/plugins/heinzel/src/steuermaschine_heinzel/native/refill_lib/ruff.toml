@@ -1,0 +1,5 @@
+# slots.py moved unchanged from the old tools; it is not relinted.
+line-length = 200
+
+[lint.per-file-ignores]
+"slots.py" = ["ALL"]

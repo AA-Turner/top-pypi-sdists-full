@@ -46,7 +46,6 @@ class Pins:
     doc: str
     kinds: tuple[PinKindSpec, ...]
     anchor_kinds: tuple[PinTerm, ...]
-    metric_kinds: tuple[PinTerm, ...]
     error_codes: tuple[PinTerm, ...]
     caps: tuple[PinCap, ...]
 
@@ -61,7 +60,6 @@ class Pins:
             doc=raw["doc"],
             kinds=tuple(PinKindSpec(k["name"], k["doc"], dict(k["ref"])) for k in raw["kinds"]),
             anchor_kinds=read_terms("anchor_kinds"),
-            metric_kinds=read_terms("metric_kinds"),
             error_codes=read_terms("error_codes"),
             caps=tuple(PinCap(c["name"], int(c["value"]), c["doc"]) for c in raw["caps"]),
         )

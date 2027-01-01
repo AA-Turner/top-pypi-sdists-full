@@ -1,4 +1,4 @@
-import datetime
+import datetime as dtm
 
 import pytest
 
@@ -7,7 +7,7 @@ from tests import errors
 
 @pytest.fixture
 def derived_error():
-    ts = datetime.datetime.now(datetime.timezone.utc)
+    ts = dtm.datetime.now(dtm.UTC)
     return errors.DerivedError(
         name="John",
         surname="Brown",

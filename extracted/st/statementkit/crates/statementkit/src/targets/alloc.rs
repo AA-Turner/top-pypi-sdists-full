@@ -1,0 +1,279 @@
+//! `allocation`: allocation by account, currency, asset class.
+//!
+//! `Net Asset Value` table 1 IS the allocation: `Asset Class` rows with
+//! `Current Long` / `Current Short` / `Current Total`, base currency,
+//! already netted, `Total` row as denominator — zero derivation. The
+//! `Current Long`/`Current Short` columns are optional (some templates
+//! omit them; they report as null). Long/Short/Total report exact.
+//! IB's class labels are authoritative but IB-specific (`Equity and
+//! Index Options`, `Ideal Pro`, `Paxos`) and pass through verbatim.
+//!
+//! Per-account grouping uses the NAV rows' `Account` column when the
+//! file carries one (consolidated files) and the file's `Account ID`
+//! otherwise. The latest snapshot per account is reported ranked.
+//!
+//! Currency allocation converts `Open Positions` `Value` at the same
+//! file's `Base Currency Exchange Rate`, else the row's `FX Rate` — the
+//! rate table ships in the daily template only; rows without either are
+//! excluded and counted.
+
+use std::collections::BTreeMap;
+
+use super::fields::dec;
+use super::fields::share;
+use crate::dates;
+use crate::dec::Dec;
+use crate::json::Value;
+use crate::target::{RowRef, Target};
+
+#[derive(Default)]
+struct ClassRow {
+    long: Option<Dec>,
+    short: Option<Dec>,
+    total: Option<Dec>,
+}
+
+#[derive(Default)]
+struct FileState {
+    account: String,
+    base: String,
+    end: Option<String>,
+    seq: usize,
+    // account -> (class -> row, total)
+    nav: BTreeMap<String, (BTreeMap<String, ClassRow>, Option<Dec>)>,
+    pos: Vec<(Dec, String, String, bool, Option<Dec>)>, // value, currency, account, is_futures, row rate
+    rates: BTreeMap<String, Dec>,
+    has_positions: bool,
+}
+
+pub struct Allocation {
+    files: Vec<FileState>,
+    cur: FileState,
+    seq: usize,
+}
+
+impl Allocation {
+    pub fn new() -> Self {
+        Allocation {
+            files: Vec::new(),
+            cur: FileState::default(),
+            seq: 0,
+        }
+    }
+}
+
+/// (period_end, file seq, nav total)
+type Latest = (String, usize, Dec);
+impl Target for Allocation {
+    fn name(&self) -> &'static str {
+        "allocation"
+    }
+
+    fn on_meta(&mut self, key: &str, value: &str) {
+        match key {
+            "Account ID" => self.cur.account = value.to_string(),
+            "Currency" => self.cur.base = value.to_string(),
+            "Period" => {
+                if let Some((_, end, _)) = dates::stated_period(value) {
+                    self.cur.end = end;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_row(&mut self, row: &RowRef) {
+        match row.title {
+            "Net Asset Value" => {
+                let Some(r) = super::nav_stack::row(row) else {
+                    return;
+                };
+                let acct = r.account.unwrap_or(&self.cur.account).to_string();
+                let (entry, total) = self.cur.nav.entry(acct).or_default();
+                if r.is_total() {
+                    *total = dec(r.current);
+                    return;
+                }
+                let c = entry.entry(r.class.to_string()).or_default();
+                c.long = r.long;
+                c.short = r.short;
+                c.total = dec(r.current);
+            }
+            "Open Positions" => {
+                if row.cell("DataDiscriminator").unwrap_or("Summary") != "Summary" {
+                    return;
+                }
+                let Some(value) = dec(row.cell("Value")) else {
+                    return;
+                };
+                self.cur.has_positions = true;
+                let ccy = row.cell("Currency").unwrap_or(&self.cur.base).to_string();
+                let acct = row.cell("Account").unwrap_or(&self.cur.account).to_string();
+                let futures = row.cell("Asset Category") == Some("Futures");
+                let fx = dec(row.cell("FX Rate"));
+                self.cur.pos.push((value, ccy, acct, futures, fx));
+            }
+            "Base Currency Exchange Rate" => {
+                if let (Some(ccy), Some(rate)) =
+                    (row.cell("Currency"), dec(row.cell("Exchange Rate")))
+                {
+                    self.cur.rates.insert(ccy.to_string(), rate);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_file_end(&mut self) {
+        self.cur.seq = self.seq;
+        self.seq += 1;
+        let done = std::mem::take(&mut self.cur);
+        if !done.nav.is_empty() {
+            self.files.push(done);
+        }
+    }
+
+    fn report(&self) -> Value {
+        let mut snaps: Vec<Value> = Vec::new();
+        // account -> (end, seq, ranked classes, total)
+        let mut latest: BTreeMap<String, Latest> = BTreeMap::new();
+        let mut no_rate_excluded = 0usize;
+        let mut rateless_files = 0usize;
+
+        let mut files: Vec<&FileState> = self.files.iter().collect();
+        files.sort_by_key(|f| f.seq);
+        for f in files {
+            let mut class_notes: Vec<Value> = Vec::new();
+            for (acct, (classes, total)) in &f.nav {
+                let total = match total {
+                    Some(t) => *t,
+                    None => {
+                        class_notes.push(Value::Str(format!(
+                            "account {acct}: no Total row, snapshot skipped"
+                        )));
+                        continue;
+                    }
+                };
+                let mut ranked: Vec<(String, Dec)> = classes
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.total.unwrap_or(Dec::ZERO)))
+                    .collect();
+                ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                let class_list: Vec<Value> = ranked
+                    .iter()
+                    .map(|(name, tot)| {
+                        let c = &classes[name];
+                        Value::Obj(vec![
+                            ("class".to_string(), Value::Str(name.clone())),
+                            (
+                                "long".to_string(),
+                                c.long.map(|v| Value::num(&v)).unwrap_or(Value::Null),
+                            ),
+                            (
+                                "short".to_string(),
+                                c.short.map(|v| Value::num(&v)).unwrap_or(Value::Null),
+                            ),
+                            ("total".to_string(), Value::num(tot)),
+                        ])
+                    })
+                    .collect();
+                // currency shares from positions of this account in this file
+                let mut by_ccy: BTreeMap<String, Dec> = BTreeMap::new();
+                let mut mut_no_rate = 0usize;
+                for (value, ccy, pacct, futures, fx) in &f.pos {
+                    if pacct != acct || *futures {
+                        continue; // futures notional has no NAV slice to sit in
+                    }
+                    let usd = if *ccy == f.base {
+                        Some(*value)
+                    } else {
+                        f.rates.get(ccy).copied().or(*fx).map(|r| *value * r)
+                    };
+                    match usd {
+                        Some(u) => {
+                            *by_ccy.entry(ccy.clone()).or_insert(Dec::ZERO) =
+                                *by_ccy.entry(ccy.clone()).or_insert(Dec::ZERO) + u
+                        }
+                        None => {
+                            mut_no_rate += 1;
+                        }
+                    }
+                }
+                no_rate_excluded += mut_no_rate;
+                if mut_no_rate > 0 {
+                    class_notes.push(Value::Str(format!(
+                        "account {acct}: {mut_no_rate} position rows excluded from currency shares (no rate in file)"
+                    )));
+                }
+                let ccy_list: Vec<Value> = by_ccy
+                    .iter()
+                    .map(|(ccy, u)| {
+                        Value::Obj(vec![
+                            ("currency".to_string(), Value::Str(ccy.clone())),
+                            ("value_usd".to_string(), Value::num(u)),
+                            ("weight".to_string(), share(*u, total)),
+                        ])
+                    })
+                    .collect();
+                snaps.push(Value::Obj(vec![
+                    ("account".to_string(), Value::Str(acct.clone())),
+                    (
+                        "period_end".to_string(),
+                        match &f.end {
+                            Some(d) => Value::Str(d.clone()),
+                            None => Value::Null,
+                        },
+                    ),
+                    ("nav".to_string(), Value::num(&total)),
+                    ("classes".to_string(), Value::Arr(class_list)),
+                    ("currency_shares".to_string(), Value::Arr(ccy_list)),
+                ]));
+                if total > Dec::ZERO {
+                    if let Some(d) = &f.end {
+                        let best = latest
+                            .entry(acct.clone())
+                            .or_insert_with(|| (d.clone(), f.seq, total));
+                        if (d.as_str(), f.seq) >= (best.0.as_str(), best.1) {
+                            *best = (d.clone(), f.seq, total);
+                        }
+                    }
+                }
+            }
+            if f.rates.is_empty() && f.has_positions {
+                rateless_files += 1;
+            }
+            if !class_notes.is_empty() {
+                snaps.push(Value::Obj(vec![
+                    ("file_seq".to_string(), Value::Num(f.seq.to_string())),
+                    ("notes".to_string(), Value::Arr(class_notes)),
+                ]));
+            }
+        }
+        let latest_list: Vec<Value> = latest
+            .iter()
+            .map(|(acct, (end, _, total))| {
+                Value::Obj(vec![
+                    ("account".to_string(), Value::Str(acct.clone())),
+                    ("period_end".to_string(), Value::Str(end.clone())),
+                    ("nav".to_string(), Value::num(total)),
+                ])
+            })
+            .collect();
+        let mut notes = Vec::new();
+        if no_rate_excluded > 0 {
+            notes.push(Value::Str(format!(
+                "position rows excluded from currency shares (no rate): {no_rate_excluded}"
+            )));
+        }
+        if rateless_files > 0 {
+            notes.push(Value::Str(format!(
+                "files with positions but no rate table: {rateless_files} (rows convert at their own FX Rate when present)"
+            )));
+        }
+        Value::Obj(vec![
+            ("snapshots".to_string(), Value::Arr(snaps)),
+            ("latest_by_account".to_string(), Value::Arr(latest_list)),
+            ("notes".to_string(), Value::Arr(notes)),
+        ])
+    }
+}

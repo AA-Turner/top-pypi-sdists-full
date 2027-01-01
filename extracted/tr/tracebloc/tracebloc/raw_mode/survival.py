@@ -30,7 +30,7 @@ from typing import Any, cast
 
 from ..exceptions import RawModeCheckError
 from .declaration import CONTRACT_HEADER
-from .fitted_model import FittedModel, LinkUser, load_beside, load_or_refuse, require_fitted_weights
+from .fitted_model import FittedModel, LinkUser, load_or_refuse, require_fitted_weights
 from .schema import LABEL_COLUMN, dataset_schema
 from .sklearn_check import model_feature_names
 
@@ -184,7 +184,7 @@ def survival_input_contract(user: LinkUser, dataset_id: str) -> tuple[str, Fitte
     """``raw_mode_input_contract``'s time-to-event step: the checked input
     contract and the fitted model it was checked on."""
     weights_path = require_fitted_weights(user)
-    model = load_or_refuse(load_beside(user._User__model_file_path), weights_path)
+    model = load_or_refuse(weights_path)
     schema = dataset_schema(user._User__client, dataset_id, excluded=SURVIVAL_EXCLUDED)
     features = [c for c in schema if c not in (TIME_COLUMN, LABEL_COLUMN)]
     if not features:

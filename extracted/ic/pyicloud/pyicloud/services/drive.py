@@ -9,7 +9,7 @@ import os
 from re import Match, search
 import time
 from typing import IO, Any, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 import uuid
 
 from requests import Response
@@ -36,6 +36,53 @@ NODE_ROOT: str = "root"
 NODE_TRASH: str = "TRASH_ROOT"
 CLOUD_DOCS_ZONE_ID_ROOT: str = f"FOLDER::{CLOUD_DOCS_ZONE}::{NODE_ROOT}"
 CLOUD_DOCS_ZONE_ID_TRASH: str = f"FOLDER::{CLOUD_DOCS_ZONE}::{NODE_TRASH}"
+_INVALID_REFRESHED_FILE_METADATA = "Invalid refreshed Drive file metadata"
+
+
+_INVALID_DOWNLOAD_TOKEN = "Invalid Drive download token metadata"
+
+
+def _download_token_url(token: Any) -> str | None:
+    """Check a token's URL without changing the existing origin/redirect policy."""
+    if token is None:
+        return None
+    if not isinstance(token, dict):
+        raise PyiCloudAPIResponseException(_INVALID_DOWNLOAD_TOKEN)
+    url = token.get("url")
+    # An absent URL can legitimately mean that this representation is unavailable.
+    if url is None or url == "":
+        return None
+    if (
+        not isinstance(url, str)
+        or url != url.strip()
+        or any(ord(char) < 32 or ord(char) == 127 for char in url)
+    ):
+        raise PyiCloudAPIResponseException(_INVALID_DOWNLOAD_TOKEN)
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError("Invalid content URL")
+        # Accessing port catches out-of-range and non-integer port values.
+        _ = parts.port
+    except ValueError as exc:
+        raise PyiCloudAPIResponseException(_INVALID_DOWNLOAD_TOKEN) from exc
+    return url
+
+
+def _parse_file_size(
+    value: Any, *, error: str = "Invalid Drive file size"
+) -> int | None:
+    """Parse byte counts without accepting booleans, fractions, or negatives."""
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise PyiCloudAPIResponseException(error) from exc
+    raise PyiCloudAPIResponseException(error)
 
 
 class DriveService(BaseService):
@@ -96,9 +143,14 @@ class DriveService(BaseService):
         zone: str = CLOUD_DOCS_ZONE,
         *,
         owner_record_name: str | None = None,
+        on_package_download: Callable[[], None] | None = None,
         **kwargs: Any,
     ) -> Response:
-        """Returns iCloud Drive file."""
+        """Return the raw download response for a Drive file.
+
+        If supplied, `on_package_download` runs before downloading via a package
+        token, whose serialized byte length can differ from the node's size.
+        """
         file_params: dict[str, Any] = dict(self.params)
         file_params.update({"document_id": file_id})
         # Shared-folder documents live in the owner's zone. The caller's dsid
@@ -109,22 +161,34 @@ class DriveService(BaseService):
         response: Response = self.session.get(
             self._document_root + path,
             params=file_params,
-            **(
-                {"allow_redirects": kwargs["allow_redirects"]}
-                if "allow_redirects" in kwargs
-                else {}
-            ),
+            **{
+                key: kwargs[key]
+                for key in ("allow_redirects", "timeout")
+                if key in kwargs
+            },
         )
         self._raise_if_error(response)
-        response_json = response.json()
+        try:
+            response_json = response.json()
+        except ValueError as exc:
+            raise PyiCloudAPIResponseException(_INVALID_DOWNLOAD_TOKEN) from exc
+        if not isinstance(response_json, dict):
+            raise PyiCloudAPIResponseException(_INVALID_DOWNLOAD_TOKEN)
         validator = kwargs.pop("download_url_validator", None)
-        package_token = response_json.get("package_token")
-        data_token = response_json.get("data_token")
-        if data_token and data_token.get("url"):
-            url = validator(data_token["url"]) if validator else data_token["url"]
+
+        # Only the content request is opaque. Token discovery and all HTTP
+        # failures continue through the session's control-response processing.
+        if isinstance(self.session, PyiCloudSession):
+            kwargs["opaque_content"] = True
+        data_url = _download_token_url(response_json.get("data_token"))
+        if data_url is not None:
+            url = validator(data_url) if validator else data_url
             return self.session.get(url, params=self.params, **kwargs)
-        if package_token and package_token.get("url"):
-            url = validator(package_token["url"]) if validator else package_token["url"]
+        package_url = _download_token_url(response_json.get("package_token"))
+        if package_url is not None:
+            url = validator(package_url) if validator else package_url
+            if on_package_download is not None:
+                on_package_download()
             return self.session.get(url, params=self.params, **kwargs)
         raise KeyError("'data_token' nor 'package_token'")
 
@@ -653,10 +717,7 @@ class DriveNode:
     @property
     def size(self) -> int | None:
         """Gets the node size."""
-        size: str | None = self.data.get("size")  # Folder does not have size
-        if not size:
-            return None
-        return int(size)
+        return _parse_file_size(self.data.get("size"))
 
     @property
     def date_changed(self) -> datetime | None:
@@ -688,7 +749,7 @@ class DriveNode:
         return name if isinstance(name, str) and name else None
 
     def open(self, **kwargs: Any) -> Response:
-        """Gets the node file."""
+        """Get the raw download response; forward options to `get_file`."""
         # iCloud returns 400 Bad Request for 0-byte files
         if self._is_empty_file():
             response = Response()
@@ -702,24 +763,88 @@ class DriveNode:
             self.data["docwsid"], zone=self.data["zone"], **kwargs
         )
 
+    def _get_refreshed_node_data(
+        self, drivewsid: str, share_id: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Fetch refreshed node data, turning malformed API data into a clean error."""
+        try:
+            return self.connection.get_node_data(drivewsid, share_id)
+        except (IndexError, KeyError, TypeError) as exc:
+            raise PyiCloudAPIResponseException(
+                _INVALID_REFRESHED_FILE_METADATA
+            ) from exc
+
+    def _refresh_empty_file_metadata(self, identifier: str) -> dict[str, Any]:
+        """Resolve the same file from a fresh parent inventory when available."""
+        parent_id = self.data.get("parentId")
+        share_id = self.data.get("shareID")
+        if parent_id is None:
+            # Preserve the direct lookup for legacy nodes without a known parent.
+            return self._get_refreshed_node_data(identifier, share_id)
+        if not isinstance(parent_id, str) or not parent_id or parent_id == identifier:
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+
+        # retrieveItemDetailsInFolders accepts the parent folder's ID.
+        # Direct requests for file IDs can return HTTP 500 even for valid files.
+        parent = self._get_refreshed_node_data(parent_id, share_id)
+        if (
+            not isinstance(parent, dict)
+            or parent.get("drivewsid") != parent_id
+            or parent.get("status", "OK") != "OK"
+        ):
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        items = parent.get("items")
+        if not isinstance(items, list):
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        matches = [
+            item
+            for item in items
+            if isinstance(item, dict) and item.get("drivewsid") == identifier
+        ]
+        if len(matches) != 1 or matches[0].get("parentId") != parent_id:
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        return matches[0]
+
     def _is_empty_file(self) -> bool:
         """Verify identified zero sizes; propagate refresh errors without fallback."""
-        size = self.data.get("size")
-        if isinstance(size, bool) or size not in (0, "0"):
+        raw_size = self.data.get("size")
+        if raw_size != "0" and not (
+            isinstance(raw_size, int)
+            and not isinstance(raw_size, bool)
+            and raw_size == 0
+        ):
             return False
         identifier = self.data.get("drivewsid")
         if identifier is None:
             return True
-        fresh = self.connection.get_node_data(identifier, self.data.get("shareID"))
+        if not isinstance(identifier, str) or not identifier:
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        fresh = self._refresh_empty_file_metadata(identifier)
         if (
-            fresh.get("drivewsid") != identifier
+            not isinstance(fresh, dict)
+            or fresh.get("drivewsid") != identifier
             or fresh.get("type") != "FILE"
+            or fresh.get("status", "OK") != "OK"
             or fresh.get("size") is None
         ):
-            raise PyiCloudAPIResponseException("Invalid refreshed Drive file metadata")
-        self.data = {**self.data, **fresh}
-        size = self.data["size"]
-        return not isinstance(size, bool) and size in (0, "0")
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        size = _parse_file_size(fresh["size"], error=_INVALID_REFRESHED_FILE_METADATA)
+        # The file revision/size may change, but its download identity must not.
+        if any(
+            key in self.data and fresh.get(key) != self.data[key]
+            for key in ("docwsid", "zone")
+        ):
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        if "shareID" in fresh and fresh["shareID"] != self.data.get("shareID"):
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        merged = {**self.data, **fresh}
+        if (
+            DriveNode(self.connection, merged).owner_record_name
+            != self.owner_record_name
+        ):
+            raise PyiCloudAPIResponseException(_INVALID_REFRESHED_FILE_METADATA)
+        self.data = merged
+        return size == 0
 
     def upload(self, file_object: IO[bytes], **kwargs: Any) -> None:
         """Upload a new file."""

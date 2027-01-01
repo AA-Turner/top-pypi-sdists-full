@@ -1,30 +1,9 @@
 from __future__ import annotations
 
 import contextlib
-import logging
 import typing as t
 
 from izulu import _utils
-
-_IMPORT_ERROR_TEXTS = (
-    "",
-    "You have early version of Python.",
-    "  Extra compatibility dependency required.",
-    "  Please add 'izulu[compatibility]' to your project dependencies.",
-    "",
-    "Pip: `pip install izulu[compatibility]`",
-)
-
-
-if hasattr(t, "dataclass_transform"):
-    t_ext = t
-else:
-    try:
-        import typing_extensions as t_ext  # type: ignore[no-redef]
-    except ImportError:
-        for message in _IMPORT_ERROR_TEXTS:
-            logging.error(message)  # noqa: LOG015,TRY400
-        raise
 
 _T_KWARGS = t.Dict[str, t.Any]
 _T_EXC_CLASS_OR_TUPLE = t.Union[
@@ -54,7 +33,7 @@ _T_COMPILED_RULES = t.Union[
 
 _MISSING = object()
 
-DecParam = t_ext.ParamSpec("DecParam")
+DecParam = t.ParamSpec("DecParam")
 DecReturnType = t.TypeVar("DecReturnType")
 
 
@@ -66,7 +45,7 @@ class FatalMixin:
     Fatal exceptions are by-passed by ``ReraisingMixin`` tools.
     """
 
-    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # noqa: ANN401
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # ruff: ignore[any-type]
         if FatalMixin not in cls.__bases__:
             raise TypeError("Fatal can't be indirectly inherited")
         super().__init_subclass__(**kwargs)
@@ -77,7 +56,7 @@ class ReraisingMixin:
 
     __reraising: _T_COMPILED_RULES
 
-    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # noqa: ANN401
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # ruff: ignore[any-type]
         super().__init_subclass__(**kwargs)
         rules = cls.__dict__.get("__reraising__", False)
         cls.__reraising = cls.__compile_rules(rules)
@@ -93,23 +72,23 @@ class ReraisingMixin:
         )
 
     @classmethod
-    def __compile_action(  # noqa: C901
+    def __compile_action(  # ruff: ignore[complex-structure]
         cls,
         action: _T_ACTION,
     ) -> _T_COMPILED_ACTION:
         if action is None:
 
             def compiled_action(
-                orig: Exception,  # noqa: ARG001
-                kwargs: _T_KWARGS,  # noqa: ARG001
+                orig: Exception,  # ruff: ignore[unused-function-parameter]
+                kwargs: _T_KWARGS,  # ruff: ignore[unused-function-parameter]
             ) -> t.Optional[Exception]:
                 return None
 
         # TODO(d.burmistrov): temporary ignore
-        elif action is t_ext.Self:  # type: ignore[comparison-overlap]
+        elif action is t.Self:  # type: ignore[comparison-overlap]
 
             def compiled_action(
-                orig: Exception,  # noqa: ARG001
+                orig: Exception,  # ruff: ignore[unused-function-parameter]
                 kwargs: _T_KWARGS,
             ) -> t.Optional[Exception]:
                 kls = t.cast("t.Type[Exception]", cls)
@@ -122,7 +101,7 @@ class ReraisingMixin:
                 kwargs: _T_KWARGS,
             ) -> t.Optional[Exception]:
                 action_ = t.cast(
-                    "t.Callable[[Exception, _T_KWARGS], t.Optional[Exception]]",  # noqa: E501
+                    "t.Callable[[Exception, _T_KWARGS], t.Optional[Exception]]",  # ruff: ignore[line-too-long]
                     getattr(cls, action),
                 )
                 return action_(orig, kwargs)
@@ -130,7 +109,7 @@ class ReraisingMixin:
         elif isinstance(action, type) and issubclass(action, Exception):
 
             def compiled_action(
-                orig: Exception,  # noqa: ARG001
+                orig: Exception,  # ruff: ignore[unused-function-parameter]
                 kwargs: _T_KWARGS,
             ) -> t.Optional[Exception]:
                 return action(**kwargs)
@@ -209,12 +188,7 @@ class ReraisingMixin:
             kls = t.cast("t.Type[Exception]", cls)
             return kls(**remap_kwargs)
 
-        reraising__ = t.cast(
-            "t.Tuple[t.Tuple[_T_EXC_CLASS_OR_TUPLE, _T_COMPILED_ACTION], ...]",
-            reraising_,
-        )
-
-        for match, rule in reraising__:
+        for match, rule in reraising_:
             if not isinstance(exc, match):
                 continue
 
@@ -230,7 +204,7 @@ class ReraisingMixin:
 
     @classmethod
     @contextlib.contextmanager
-    def reraise(  # type: ignore[no-untyped-def] # noqa: ANN206
+    def reraise(  # type: ignore[no-untyped-def] # ruff: ignore[missing-return-annotation-for-class-method]
         cls,
         reraising: _T_RERAISING = None,
         remap_kwargs: t.Optional[_T_KWARGS] = None,
@@ -245,7 +219,7 @@ class ReraisingMixin:
         """
         try:
             yield
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             orig = e
         else:
             return
@@ -256,13 +230,13 @@ class ReraisingMixin:
             remap_kwargs=remap_kwargs,
         )
         if exc is None:
-            raise  # noqa: PLE0704
+            raise  # ruff: ignore[misplaced-bare-raise]
 
         raise exc from orig
 
     @classmethod
     @contextlib.asynccontextmanager
-    async def async_reraise(  # type: ignore[no-untyped-def] # noqa: ANN206
+    async def async_reraise(  # type: ignore[no-untyped-def] # ruff: ignore[missing-return-annotation-for-class-method]
         cls,
         reraising: _T_RERAISING = None,
         remap_kwargs: t.Optional[_T_KWARGS] = None,
@@ -287,7 +261,7 @@ def catch(
     target: t.Type[Exception] = Exception,
     *,
     exclude: t.Optional[t.Type[Exception]] = None,
-    new: t.Any = t_ext.Self,  # noqa: ANN401
+    new: t.Any = t.Self,  # ruff: ignore[any-type]
 ) -> _T_RULE:
     rule = (target, new)
     if exclude:
@@ -295,14 +269,14 @@ def catch(
     return (rule,)
 
 
-# TODO: async?
+# TODO(d.burmistrov): async?
 @contextlib.contextmanager
 def add_note(
     note: str,
     *,
     target: t.Type[Exception] = Exception,
     exclude: t.Optional[t.Type[Exception]] = None,
-):
+) -> t.Generator[None, None, None]:
     try:
         yield
     except target as exc:
@@ -312,15 +286,15 @@ def add_note(
         raise
 
 
-class chain:  # noqa: N801
+class chain:  # ruff: ignore[non-camel-case-class-name]
     def __init__(self, kls: ReraisingMixin, *klasses: ReraisingMixin) -> None:
         self._klasses = (kls, *klasses)
 
     def __call__(
         self,
-        actor: t.Type[Exception],  # noqa: ARG002
+        actor: t.Type[Exception],  # ruff: ignore[unused-method-parameter]
         exc: Exception,
-        reraising: _T_RERAISING = None,  # noqa: ARG002
+        reraising: _T_RERAISING = None,  # ruff: ignore[unused-method-parameter]
         remap_kwargs: t.Optional[_T_KWARGS] = None,
     ) -> t.Optional[Exception]:
         for kls in self._klasses:
@@ -341,7 +315,7 @@ class chain:  # noqa: N801
     def from_names(cls, name: str, *names: str) -> chain:
         objects = globals()
         err_klasses = []
-        for name in (name, *names):  # noqa: B020,PLR1704
+        for name in (name, *names):  # ruff: ignore[loop-variable-overrides-iterator, redefined-parameter-from-local]
             kls = objects.get(name, _MISSING)
             if kls is _MISSING:
                 msg = f"module '{__name__}' has no attribute '{name}'"

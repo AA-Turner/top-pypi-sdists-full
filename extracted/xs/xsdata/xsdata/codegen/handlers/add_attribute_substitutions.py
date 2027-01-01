@@ -1,10 +1,15 @@
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
-from xsdata.codegen.mixins import ContainerInterface, RelativeHandlerInterface
+from xsdata.codegen.mixins import RelativeHandlerInterface
 from xsdata.codegen.models import Attr, AttrType, Class
+from xsdata.codegen.paths import CHOICE, ELEMENT
 from xsdata.codegen.utils import ClassUtils
 from xsdata.models.enums import Tag
-from xsdata.utils import collections
+from xsdata.utils.ids import unique_id
+
+if TYPE_CHECKING:
+    from xsdata.codegen.container import ClassContainer
 
 
 class AddAttributeSubstitutions(RelativeHandlerInterface):
@@ -19,7 +24,7 @@ class AddAttributeSubstitutions(RelativeHandlerInterface):
 
     __slots__ = "substitutions"
 
-    def __init__(self, container: ContainerInterface):
+    def __init__(self, container: "ClassContainer"):
         """Initialize the class."""
         super().__init__(container)
         self.substitutions: dict[str, list[Attr]] | None = None
@@ -38,11 +43,12 @@ class AddAttributeSubstitutions(RelativeHandlerInterface):
         if self.substitutions is None:
             self.create_substitutions()
 
+        seen = set(target.attrs)
         for attr in target.attrs.copy():
             if not (attr.is_enumeration or attr.is_wildcard):
-                self.process_attribute(target, attr)
+                self.process_attribute(target, attr, seen)
 
-    def process_attribute(self, target: Class, attr: Attr) -> None:
+    def process_attribute(self, target: Class, attr: Attr, seen: set[Attr]) -> None:
         """Add substitution attrs that refer to the attr type.
 
         If the given attr is referenced in substitution groups
@@ -55,8 +61,8 @@ class AddAttributeSubstitutions(RelativeHandlerInterface):
         Args:
             target: The target class instance
             attr: The source attr instance to check and process
+            seen: The attrs of the target class, for quick lookups
         """
-        index = target.attrs.index(attr)
         assert self.substitutions is not None
 
         for attr_type in attr.types:
@@ -64,20 +70,29 @@ class AddAttributeSubstitutions(RelativeHandlerInterface):
                 continue
 
             attr_type.substituted = True
-            for substitution in self.substitutions.get(attr_type.qname, []):
+            substitutions = self.substitutions.get(attr_type.qname, [])
+            if substitutions:
+                index = target.attrs.index(attr)
                 self.prepare_substituted(attr)
 
+            for option, substitution in enumerate(substitutions, start=1):
                 clone = ClassUtils.clone_attribute(substitution, attr.restrictions)
                 clone.restrictions.min_occurs = 0
                 clone.restrictions.max_occurs = attr.restrictions.max_occurs
+                clone.restrictions.places = [
+                    (*place[:-1], (ELEMENT, option, 1, 1))
+                    for place in attr.restrictions.places
+                ]
 
                 attr.substitution = clone.substitution = attr_type.name
 
-                pos = collections.find(target.attrs, clone)
-                index = pos + 1 if pos > -1 else index
+                if clone in seen:
+                    index = target.attrs.index(clone) + 1
+
+                seen.add(clone)
                 target.attrs.insert(index, clone)
 
-                self.process_attribute(target, clone)
+                self.process_attribute(target, clone, seen)
 
     def create_substitutions(self) -> None:
         """Build the substitutions mapping of type names to attr values.
@@ -93,16 +108,13 @@ class AddAttributeSubstitutions(RelativeHandlerInterface):
 
     @classmethod
     def prepare_substituted(cls, attr: Attr):
-        """Prepare the original attr for substitutions.
-
-        Effectively place the attr inside a xs:choice container
-        with min occurs zero.
-        """
+        """Place the attr inside a choice, that occurs as often as the attr did."""
         attr.restrictions.min_occurs = 0
-        if not attr.restrictions.choice:
-            choice = id(attr)
-            attr.restrictions.choice = choice
-            attr.restrictions.path.append(("c", choice, 1, 1))
+        attr.restrictions.choice = attr.restrictions.choice or unique_id()
+        attr.restrictions.places = [
+            (*outer, (CHOICE, -1 - index, mi, ma), (ELEMENT, 0, 1, 1))
+            for *outer, (_name, index, mi, ma) in attr.restrictions.places
+        ]
 
     @classmethod
     def create_substitution(cls, source: Class) -> Attr:
@@ -116,7 +128,7 @@ class AddAttributeSubstitutions(RelativeHandlerInterface):
         """
         return Attr(
             name=source.name,
-            types=[AttrType(qname=source.qname)],
+            types=[AttrType(qname=source.qname, declaration=True)],
             tag=Tag.ELEMENT,
             namespace=source.namespace,
         )

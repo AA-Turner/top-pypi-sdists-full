@@ -198,9 +198,8 @@ def is_chat_project_changed(report) -> bool:
     """Did a chat a run waits for get a project, or another one, since the pass that held it (`report.chat_homes`)?
     A project set for another Probe server or team that stayed as it was changes nothing: no pass for it."""
     from ... import session_marker
-    from ..ops.waiting_creates import get_session_home_mark
 
-    return any(get_session_home_mark(session_marker.read_run_home(sid)) != mark
+    return any(session_marker.get_session_home_mark(session_marker.read_run_home(sid)) != mark
                for sid, mark in report.chat_homes.items())
 
 

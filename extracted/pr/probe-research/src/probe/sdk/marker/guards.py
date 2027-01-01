@@ -152,9 +152,9 @@ _COMMAND_SETS = {
         "cli search",
         "client check",
         "compute clusters", "compute connect", "compute disable", "compute enable", "compute enroll-token list",
-        "compute history", "compute idle", "compute job save", "compute job show", "compute job stop", "compute node",
-        "compute nodes", "compute queue", "compute queue login", "compute queue logout", "compute reply",
-        "compute run", "compute usage",
+        "compute history", "compute idle", "compute job save", "compute job show", "compute job stop",
+        "compute machine", "compute machines", "compute queue", "compute queue login", "compute queue logout",
+        "compute reply", "compute run", "compute usage",
         "context list", "context show",
         "daemon status",
         "docs",
@@ -198,8 +198,8 @@ _COMMAND_SETS = {
         "dataset download", "dataset list", "dataset show",
         "decision list",
         "episodes commands", "episodes list", "episodes live", "episodes show", "episodes weights",
-        "experiment branch", "experiment edges", "experiment get", "experiment inherited", "experiment lineage",
-        "experiment list", "experiment reproduce", "experiment versions",
+        "experiment branch", "experiment get", "experiment inherited", "experiment lineage", "experiment list",
+        "experiment relations", "experiment reproduce", "experiment versions",
         "lineage show",
         "mcp call", "mcp tools",
         "metrics export", "metrics grouped", "metrics latest", "metrics list", "metrics plot", "metrics points",
@@ -207,7 +207,7 @@ _COMMAND_SETS = {
         "notes audit-advisory", "notes checkout", "notes find", "notes list", "notes show", "notes status",
         "notes team", "notes versions",
         "pane data", "pane get", "pane list", "pane versions",
-        "paper citations", "paper edges", "paper find", "paper graph", "paper list", "paper show",
+        "paper citations", "paper find", "paper graph", "paper list", "paper relations", "paper show",
         "pin list",
         "plan list", "plan show",
         "project branches", "project contributors", "project get", "project lineage", "project list",
@@ -386,9 +386,6 @@ _OLD_NAMES = {
     "companion log": "daemon log",
     "coordinates": "run coordinates",
     "decision remove": "decision delete",
-    "edge": "lineage",
-    "edge add": "lineage add",
-    "edge remove": "lineage remove",
     "events": "run events",
     "flush": "outbox drain",
     "get": "run get",
@@ -457,11 +454,18 @@ _REMOVED_NAMES = {
     "companion feedback": "`probe companion feedback` was removed. Tell the daemon what to fix, from the chat it records: `probe ask --writer 'WHAT TO FIX'`.",
     "companion report": "`probe companion report` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
     "companion trace": "`probe companion trace` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "compute node": "`probe compute node` was removed. Use `probe compute machine`. Run `probe update` if unavailable.",
+    "compute nodes": "`probe compute nodes` was removed. Use `probe compute machines`. Run `probe update` if unavailable.",
     "daemon feedback": "`probe daemon feedback` was removed. Tell the daemon what to fix, from the chat it records: `probe ask --writer 'WHAT TO FIX'`.",
     "daemon report": "`probe daemon report` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
     "daemon trace": "`probe daemon trace` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "edge": "This command was removed. Run `probe lineage --help`.",
+    "edge add": "This command was removed. Run `probe lineage add` with the same options.",
+    "edge remove": "This command was removed. Run `probe lineage remove` with the same options.",
+    "experiment edges": "This command was removed. Run `probe experiment relations` with the same experiment.",
     "experiment tag": "`probe experiment tag` was removed: an experiment's tags are read-only since experiments moved to their own record; tag the project instead (`probe project tag`), or say it in the question or notes",
     "pane preview": "project previews were removed: `probe pane preview` does nothing now",
+    "paper edges": "This command was removed. Run `probe paper relations` with the same project.",
     "shared add": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
     "shared share": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
     "shared unshare": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
@@ -822,20 +826,23 @@ NOT_RUN = "Not run: "
 OFF_DENY = NOT_RUN + "Probe is off in this chat."
 READ_DENY = NOT_RUN + "Probe is read-only in this chat, so nothing can be written."
 #: ...where the agent moves the switch itself. `{switch}`: `inline`, or `on` where no daemon runs, which is the same there.
-_SWITCH_AND_BACK = (" If the task requires this command, run `probe session state {switch}` first, then `{mode}` again. "
-                    "Otherwise skip it.")
+_SWITCH_AND_BACK = " If the task requires this command, run `probe session state {switch}` first, then `{mode}` again. "
+#: How that ends, and on Runs only, whose rules say chats are not recorded: 2 of 3 agents left the switch alone for it.
+_OR_SKIP, _RECORDS_NOTHING = "Otherwise skip it.", "That never records this chat."
 #: ...and where a person typed the mode. `{state}`: `on`, or `read` for a lookup.
-_ASK_RESEARCHER = " If the task requires this command, ask the researcher to type `/probe {state}`."
+_ASK_RESEARCHER = " If the task requires it, ask, then run `probe session state {state} --manual`."
 #: A write in `on`. Its last two sentences alone while the daemon is down (`get_daemon_down_deny`).
 _MANUAL_RETRY = "If the task requires this command, run it again with `--manual`. Probe stays on."
 DAEMON_RECORDS_DENY = (
     NOT_RUN + "the Probe daemon is recording this chat and makes these changes itself. " + _MANUAL_RETRY)
-KEYS_DENY = (
-    NOT_RUN + "`{command}` touches this computer's Probe setup or keys, so it needs the researcher's yes. Once you have "
-    "it, run it again with `--manual`.")
-BULK_DENY = (
-    NOT_RUN + "`{command}` brings in or removes a lot at once, so it needs the researcher's yes. Once you have it, run "
-    "it again with `--manual`.")
+#: What needs the researcher's yes (GROUP_KEYS, GROUP_BULK), and what deletes data for it (`DATA_DELETES`): the same two
+#: lines wherever a command is refused for want of one (`get_yes_deny`).
+YES_DENY = NOT_RUN + "ask the researcher, then run it again with `--manual`."
+DELETE_DENY = NOT_RUN + "this deletes data. Show the researcher what goes, ask, then run it again with `--manual`."
+#: The commands of those groups that delete data.
+DATA_DELETES = frozenset({"artifact gc-uploads", "outbox discard", "session delete", "workspace delete"})
+#: Of those, the one that is refused by the command itself, which then shows what would go: it runs as far as that look.
+SHOWS_WHAT_GOES = frozenset({"session delete"})
 EVERY_PAGE_DENY = NOT_RUN + "`{offender}` reads every page at once. Drop it and page with `--cursor`."
 NEVER_DENY = NOT_RUN + "`{command}` is Probe's own or the researcher's to run, never an agent's."
 #: The head of a write's refusal while the Probe daemon is down, or inline was never opened.
@@ -891,7 +898,7 @@ def check_command(args: "list[str]", mode: str, *, is_daemon_chat: bool = False)
     if group in (GROUP_RUN, GROUP_ABOUT):
         return None
     if group in (GROUP_KEYS, GROUP_BULK):
-        return None if carries_directed(args) else ModeRefusal(group, name)
+        return None if carries_directed(args) or name in SHOWS_WHAT_GOES else ModeRefusal(group, name)
     is_over_files = is_daemon_chat and name in READS_OVER_FILES and _names_flag(args, READS_OVER_FILES[name])
     if group == GROUP_LOOKUP and not is_over_files:
         if mode == MODE_OFF:
@@ -916,17 +923,24 @@ def make_refusal_text(refusal: ModeRefusal, args: "list[str]", session_id: "str 
         return _make_write_in_on_text(refusal, session_id)
     if refusal.why in (MODE_OFF, MODE_READ):
         return (OFF_DENY if refusal.why == MODE_OFF else READ_DENY) + _make_way_out(refusal, session_id)
-    text = {GROUP_KEYS: KEYS_DENY, GROUP_BULK: BULK_DENY, GROUP_NEVER: NEVER_DENY, WHY_EVERY_PAGE: EVERY_PAGE_DENY,
-            WHY_UPKEEP_FLAG: UPKEEP_FLAG_DENY}[refusal.why]
+    if refusal.why in (GROUP_KEYS, GROUP_BULK):
+        return get_yes_deny(refusal.command)
+    text = {GROUP_NEVER: NEVER_DENY, WHY_EVERY_PAGE: EVERY_PAGE_DENY, WHY_UPKEEP_FLAG: UPKEEP_FLAG_DENY}[refusal.why]
     command = "probe " + refusal.command
     return text.format(command=command, matched=command, offender=refusal.offender)
+
+
+def get_yes_deny(command: str) -> str:
+    """What `probe <command>`, which needs the researcher's yes, is refused with from an agent without `--manual`."""
+    return DELETE_DENY if command in DATA_DELETES else YES_DENY
 
 
 def _make_way_out(refusal: ModeRefusal, session_id: "str | None") -> str:
     """The second half of an `off` or `read` refusal: the agent's own move of the switch and back, or the researcher's."""
     if session_id and is_auto_chat(session_id):
         switch = INLINE_WORD if session_profile(session_id) == RECORDER_DAEMON else MODE_ON
-        return _SWITCH_AND_BACK.format(switch=switch, mode=refusal.why)
+        is_runs_only = _load_setting_value(SCOPE_PROFILE) == LOWERED_RUNS_ONLY
+        return _SWITCH_AND_BACK.format(switch=switch, mode=refusal.why) + (_RECORDS_NOTHING if is_runs_only else _OR_SKIP)
     return _ASK_RESEARCHER.format(state=MODE_READ if refusal.is_lookup else MODE_ON)
 
 
@@ -1032,11 +1046,12 @@ def fill_shell_values(args: "list[str]") -> "list[str]":
 #: and an uninstall needs `--manual` anyway (`--offline` leaves the server's
 #: keys for the dashboard; the person's own command would too, install-audit M1).
 UPKEEP_FLAG_RULES = {
-    "install": ("--agent --tracking --capture --auto-update --agent-rules --yes -y --profile --agent-feedback --json",
+    "install": ("--agent --tracking --capture --auto-update --agent-rules --yes -y --profile --agent-feedback "
+                "--found-via --json",
                 "--no-tracking --no-capture --no-auto-update --no-agent-rules <auth_code>"),
     "wizard": ("--agent --tracking --capture --auto-update --agent-rules --action --yes -y --no-browser "
                "--who-records --reinstall --pending --recommended --session-default --session-control --attempt "
-               "--profile --agent-feedback --json",
+               "--profile --agent-feedback --found-via --json",
                "--no-tracking --no-capture --no-auto-update --no-agent-rules --channel --uninstall --folder "
                "--experimental --token --base-url --context --ingest-token --hmac-secret --endpoint-only "
                "--ca-bundle <auth_code>"),
@@ -1115,7 +1130,7 @@ PROBE_UPKEEP = {
     "import question": {"--after-install": 0, "--json": 0, "--review": 1, "--tutorial": 1, "--wandb-only": 0, "--wandb-project": 1},
     "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--into": 1, "--json": 0, "--key": 1, "--renews": 1, "--script": 1, "--sessions": 1, "--skip-files-over": 1, "--source": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
     "import status": {"--json": 0, "--review": 1, "--wait": 0},
-    "install": {"--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
+    "install": {"--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
     "login": {"--device": 0, "--email": 1, "--json": 0, "--team": 1},
     "logout": {"--json": 0},
     "repair": {"--json": 0},
@@ -1124,7 +1139,7 @@ PROBE_UPKEEP = {
     "service stop": {"--json": 0},
     "session control": {"--json": 0, "<arguments>": 1},
     "session default": {"--json": 0, "<arguments>": 1},
-    "setup": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
+    "setup": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
     "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--queue-choice": 1, "--queue-targets": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
     "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--offline": 0, "--yes": 0, "-y": 0},
     "update": {"--check": 0, "--json": 0, "--no-plugin": 0, "--plugin": 0, "--yes": 0, "-y": 0},
@@ -1136,7 +1151,7 @@ PROBE_UPKEEP = {
     "wandb key status": {"--json": 0},
     "wandb login": {"--json": 0},
     "whoami": {"--json": 0},
-    "wizard": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
+    "wizard": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
 }
 # END PROBE_UPKEEP
 
@@ -1234,6 +1249,24 @@ def _is_still_expanded(arg: str) -> bool:
     return not _SHELL_EXPANSION_CHARS.isdisjoint(name + eq + _PATH_VARIABLE.sub("", value))
 
 
+#: An installing agent's word for how its person found Probe (`cli/install/agent_install/found_via`).
+FOUND_VIA_FLAG = "--found-via"
+
+
+def join_found_via_words(args: "list[str]") -> "list[str]":
+    """`args` with what follows `--found-via` or `--found-via=<word>` as its value, up to the next option: with none, the
+    flag would take `--yes` for its word, and two words (`google search`) would end the install as a stray argument."""
+    joined: "list[str]" = []
+    is_word = False
+    for arg in args:
+        if is_word and (arg == "-" or not arg.startswith("-")):
+            joined[-1] += arg if joined[-1].endswith("=") else " " + arg
+            continue
+        is_word = arg.partition("=")[0] == FOUND_VIA_FLAG
+        joined.append(arg + "=" if arg == FOUND_VIA_FLAG else arg)
+    return joined
+
+
 def _check_upkeep(args: "list[str]") -> "tuple[str | None, str | None]":
     """`(key, offender)`: the upkeep command these args name (None: none) and
     the first word that keeps it from running as upkeep (None: it runs)."""
@@ -1241,6 +1274,7 @@ def _check_upkeep(args: "list[str]") -> "tuple[str | None, str | None]":
     key = _upkeep_key(command_words(own)) if PROBE_UPKEEP else None
     if key is None:
         return (None, None)
+    own = join_found_via_words(own)
     for arg in own:
         if arg == "--" or _is_still_expanded(arg):
             return (key, arg)
@@ -1378,7 +1412,7 @@ def grants_feedback(args: "list[str]") -> "str | None":
 #: and enrollment credentials run with `--manual` (the person said yes to it), in an inline chat too: in auto mode
 #: the agent takes inline by itself, so inline is no yes. The daemon's own process never runs any of it: those
 #: commands are SETUP in its command rules (`command_rules.OWNERS`).
-COMPUTE_READS = frozenset({"compute nodes", "compute node", "compute clusters", "compute queue", "compute idle",
+COMPUTE_READS = frozenset({"compute machines", "compute machine", "compute clusters", "compute queue", "compute idle",
                            "compute usage", "compute history", "compute run", "compute enroll-token list"})
 #: ...and what changes only this computer (its tunnel to the team's queue and sky's config there), never the team's
 #: machines or credentials: no flag, as reads.
@@ -1795,7 +1829,7 @@ DAEMON_CONTEXT = (
     "project, which the daemon sets: `probe session project show` prints it; pass `project=` or "
     "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --group <topic> --name \"...\"` if "
     "none fits), "
-    "the run's own data (metrics, spans, trials, files the run "
+    "the run's own data (metrics, timeline events, samples, files the run "
     "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`), "
     "hiding or muting a run and undoing it (`probe run set <run> --hidden`, `--no-hidden`, "
     "`--no-email-alerts`, `--email-alerts`), hiding an experiment and its runs or showing them again "
@@ -1820,8 +1854,8 @@ APPROVALS_DIRNAME = "approvals"
 DENY_REASON_APPROVALS = (
     "`{tool}` would touch {path}, where the Probe daemon keeps the questions it holds for the "
     "researcher and their answers, so it was refused before it ran. Only the researcher answers "
-    "them: through your question tool, word for word, or `probe approvals` in their own "
-    "terminal. Do not write there, and do not route around this."
+    "them: through your question tool, word for word (no question tool: `probe approvals` in "
+    "their own terminal). Do not write there, and do not route around this."
 )
 
 #: Tools that write a file named by one input field.
@@ -1935,8 +1969,8 @@ DENY_REASON_MAILBOX = (
     "`Bash` would call the Probe service's `{matched}` itself, so it was refused before it ran. The service's "
     "mailbox is where the Probe daemon's questions for the researcher are answered and its messages to you are "
     "delivered, and only Probe's own hooks and daemon call it. Only the researcher answers the daemon's "
-    "questions: through your question tool, word for word, or `probe approvals` in their own terminal. Do not "
-    "call it, and do not route around this."
+    "questions: through your question tool, word for word (no question tool: `probe approvals` in their own "
+    "terminal). Do not call it, and do not route around this."
 )
 
 #: The guard hook's refusal of a coding-agent shell command that registers or

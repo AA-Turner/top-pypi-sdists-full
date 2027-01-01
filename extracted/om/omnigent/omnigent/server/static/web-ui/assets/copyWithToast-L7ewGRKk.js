@@ -1,0 +1,1 @@
+import{ui as e}from"./sessionsApi-B-m9t5KN.js";import{r as t}from"./clipboard-CyDiT_N0.js";function n(n,r,i){t(n).then(()=>e.success(r),()=>e.error(i))}export{n as t};

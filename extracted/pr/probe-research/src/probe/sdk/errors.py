@@ -82,11 +82,26 @@ class TransportError(RosError):
     ``offline`` is True when an offline run's own transport refused it without
     trying: it says nothing about the server (the drain charges no attempt).
     ``is_untrusted``: a self-hosted server answered, with a certificate this computer does not trust (the message names
-    what fixes it)."""
+    what fixes it).
+    ``retired_here``: this computer's own switch stopped it before the network (Probe off here, or its login refused
+    for good); the line says what turns it on. ``unreachable`` is True as well: nothing was sent."""
 
     unreachable: bool = False
+    retired_here: str | None = None
     is_untrusted: bool = False
     offline: bool = False
+
+
+def get_retired_line(exc: BaseException | None) -> str | None:
+    """What stopped ``exc``'s request on this computer and what turns Probe on (`TransportError.retired_here`), as a clause
+    of a longer line; None for any other failure."""
+    line = getattr(exc, "retired_here", None)
+    return line.rstrip(".") if line else None
+
+
+def describe_unreachable(exc: BaseException | None) -> str:
+    """Why nothing reached Probe, as a clause: this computer's own switch, or the network."""
+    return get_retired_line(exc) or "Probe could not be reached"
 
 
 class InvalidEndpointError(RosError):
@@ -154,7 +169,7 @@ class RunWaitsForChatProject(OfflineRunNotCreated):
     nothing a drain can change. The drain holds it on its run's lane (no attempt charged, never dead-lettered) and,
     when nothing else is left, exits as an idle one does: `probe session project set` wakes a drain (D20) and the rescue
     sweep is the backstop (P24). ``session_id``: the chat; ``home_mark``: its project record as this drain read it
-    (`waiting_creates.get_session_home_mark`: None while unset, else one set for another Probe server or team), so a worker
+    (`session_marker.get_session_home_mark`: None while unset, else one set for another Probe server or team), so a worker
     passes again only once it changed."""
 
     def __init__(self, message: str, *, session_id: str, home_mark: "str | None" = None):
@@ -191,6 +206,8 @@ class AuthError(RosError):
     #: True when there is no key at all: nobody signed in on this computer, none in the environment, nothing sent.
     #: Not a class of its own: messages print the class name, and scripts read them.
     is_signed_out: bool = False
+    #: What signs this computer in again, when the refused key is its own login; None for any other key (a job's).
+    sign_in_again: str | None = None
 
 
 class UnroutableEndpointError(AuthError):

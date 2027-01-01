@@ -1,0 +1,209 @@
+//! Shared line syntax to the CLI's existing scratch term representation.
+use super::{
+    args::Args,
+    datatypes::Mentions,
+    format::Format,
+    id::TermClass,
+    input::Statements,
+    store::{Batch, EncodedTerm, LiteralTerm, TermLimits},
+};
+use crate::engine::rdf::BlankLabels;
+use iri_rfc3987::Iri;
+use rdf_line_codec::{LineSyntax, RdfVersion};
+use rdf_reasoning::RdfMappedDatatypeSet;
+use rdf_structural_model::{GraphName, XSD_STRING};
+use std::{collections::HashMap, io, sync::Arc};
+
+/// Parses parts of one line document, on any worker.
+pub(super) struct LineParser {
+    args: Arc<Args>,
+    format: Format,
+    scope: usize,
+    syntax: LineSyntax,
+    limits: TermLimits,
+}
+impl LineParser {
+    pub fn new(args: Arc<Args>, format: Format, scope: usize) -> anyhow::Result<Self> {
+        let scope_iri = Iri::parse_owned(format!("urn:inference-engine:input:{scope}"))
+            .map_err(|(error, _)| error)?;
+        let depth = args.max_depth.get() as usize;
+        Ok(Self {
+            syntax: LineSyntax::new(scope_iri, RdfVersion::V12, depth),
+            limits: args.term_limits(),
+            args,
+            format,
+            scope,
+        })
+    }
+    /// Parse complete lines. An error ends the batch after the lines before it.
+    pub fn parse(&self, lines: &[u8], batch: Batch) -> Batch {
+        let mut part = Part {
+            parser: self,
+            known: HashMap::new(),
+            statements: Statements {
+                args: &self.args,
+                // Every node of these formats has a name.
+                labels: BlankLabels::Input(self.scope),
+                batch,
+            },
+        };
+        for line in lines.split(|byte| matches!(byte, b'\n' | b'\r')) {
+            if let Err(error) = part.line(line) {
+                part.statements.batch.fail(error);
+                break;
+            }
+        }
+        part.statements.batch
+    }
+}
+
+/// The parts of a statement without escapes or unusual spacing.
+struct Tokens<'a> {
+    terms: [&'a str; 4],
+    count: usize,
+}
+impl<'a> Tokens<'a> {
+    /// Split a line that has nothing but simple terms with one space after each.
+    /// Anything else is for the codec, which also reports the errors.
+    fn split(line: &'a str) -> Option<Self> {
+        let mut rest = line;
+        let mut terms = [""; 4];
+        let mut count = 0;
+        while rest != "." {
+            let end = match rest.as_bytes().first()? {
+                b'<' if rest.as_bytes().get(1) != Some(&b'<') => rest.find('>')? + 1,
+                b'_' => rest.find(' ')?,
+                b'"' if count == 2 => {
+                    let close = 1 + rest[1..].find('"')?;
+                    let after = &rest[close + 1..];
+                    if after.starts_with("^^<") {
+                        close + 1 + after.find('>')? + 1
+                    } else {
+                        close + 1
+                    }
+                }
+                _ => return None,
+            };
+            *terms.get_mut(count)? = &rest[..end];
+            count += 1;
+            rest = rest[end..].strip_prefix(' ')?;
+        }
+        (count >= 3).then_some(Self { terms, count })
+    }
+}
+
+/// One part of a document while it is parsed.
+struct Part<'p> {
+    parser: &'p LineParser,
+    /// Terms of this part by their syntax.
+    // bounded: the terms of one part of the input.
+    known: HashMap<Box<str>, u32>,
+    statements: Statements<'p>,
+}
+impl Part<'_> {
+    fn line(&mut self, line: &[u8]) -> anyhow::Result<()> {
+        if line.is_empty() || self.simple(line)? {
+            return Ok(());
+        }
+        let parser = self.parser;
+        let mut record = line.to_vec();
+        if parser.format == Format::Nt {
+            if let Some(triple) = parser.syntax.parse_ntriple_in_place(&mut record)? {
+                self.statements.state(&triple, &GraphName::Default)?;
+            }
+        } else if let Some(quad) = parser.syntax.parse_nquad_in_place(&mut record)? {
+            self.statements.state(quad.triple(), quad.graph())?;
+        }
+        Ok(())
+    }
+    /// Take a line whose terms are all simple. `false` leaves it to the codec.
+    fn simple(&mut self, line: &[u8]) -> anyhow::Result<bool> {
+        let plain = |byte: &u8| (0x20..0x7f).contains(byte) && *byte != b'\\';
+        if !line.iter().all(plain) {
+            return Ok(false);
+        }
+        let line = std::str::from_utf8(line)?;
+        let Some(Tokens { terms, count }) = Tokens::split(line) else {
+            return Ok(false);
+        };
+        if count == 4 && self.parser.format == Format::Nt
+            || !terms[1].starts_with('<')
+            || terms[count - 1].starts_with('"') && count == 4
+        {
+            return Ok(false);
+        }
+        let mut found = [0; 4];
+        for (found, term) in found.iter_mut().zip(&terms[..count]) {
+            let Some(index) = self.term(term)? else {
+                return Ok(false);
+            };
+            *found = index;
+        }
+        let [s, p, o, g] = found;
+        self.statements
+            .batch
+            .state([s, p, o], (count == 4).then_some(g));
+        Ok(true)
+    }
+    /// The position of a simple term whose dictionary form is known to be the same
+    /// as its syntax, but for the scope of a blank node.
+    fn term(&mut self, token: &str) -> io::Result<Option<u32>> {
+        if let Some(index) = self.known.get(token) {
+            return Ok(Some(*index));
+        }
+        let iri = |token: &str| {
+            let iri = token.strip_prefix('<').and_then(|t| t.strip_suffix('>'));
+            iri.filter(|iri| Iri::parse(iri).is_ok()).map(str::to_owned)
+        };
+        let term = if let Some(label) = token.strip_prefix("_:") {
+            let simple = |byte: u8| byte.is_ascii_alphanumeric();
+            if label.is_empty() || !label.bytes().all(simple) {
+                return Ok(None);
+            }
+            let text = format!("_:input{}_{label}", self.parser.scope);
+            EncodedTerm {
+                class: TermClass::Blank,
+                text,
+                mentions: Mentions::default(),
+                members: RdfMappedDatatypeSet::EMPTY,
+            }
+        } else if token.starts_with('<') {
+            let Some(iri) = iri(token) else {
+                return Ok(None);
+            };
+            EncodedTerm {
+                class: TermClass::of_iri(&iri),
+                text: token.to_owned(),
+                mentions: Mentions::of_iri(&iri),
+                members: RdfMappedDatatypeSet::EMPTY,
+            }
+        } else {
+            let (lexical, datatype) = match token.rsplit_once("\"^^") {
+                Some((lexical, datatype)) => match iri(datatype) {
+                    // These have a form of their own, or are errors.
+                    Some(iri) if !Mentions::is_default(&iri) => (lexical, iri),
+                    _ => return Ok(None),
+                },
+                None => {
+                    let string = XSD_STRING.to_owned();
+                    (token.trim_end_matches('"'), string)
+                }
+            };
+            // The token has no escapes, and so its text is the lexical form.
+            let lexical = lexical.strip_prefix('"').unwrap_or_default();
+            let literal = LiteralTerm::new(&datatype, lexical, self.parser.limits.value);
+            EncodedTerm {
+                class: literal.class,
+                text: token.to_owned(),
+                mentions: Mentions::of_iri(&datatype),
+                members: literal.members,
+            }
+        };
+        if term.text.len() > self.parser.limits.text {
+            return Ok(None);
+        }
+        let index = self.statements.batch.encoded(&term)?;
+        self.known.insert(token.into(), index);
+        Ok(Some(index))
+    }
+}

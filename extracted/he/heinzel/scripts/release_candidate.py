@@ -1,0 +1,915 @@
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
+"""Bind one full release-candidate CI run to its exact source tree and complete latest-attempt job inventory.
+
+A run may have at most MAX_ATTEMPTS attempts: every job of its latest attempt is green, and a job that did not pass
+on attempt 1 passed on a later attempt of the same run, head and tree. A competing run on the head is never chosen.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+REPOSITORY = "helmut-hoffer-von-ankershoffen/heinzel"
+WORKFLOW = ".github/workflows/ci.yml"
+RECORDER = "scripts/release_candidate.py"
+ARTIFACT = "release-candidate-source"
+PROOF_FILE = "release-candidate.json"
+VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+SHA = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+MAX_JOBS = 1000
+PR_PAGE_SIZE = 100
+MAX_PROOF = 64 * 1024
+READ_RETRY_PAUSES = (5, 20, 60)  # seconds between tries of a GitHub read answered with a server error
+SERVER_ERROR = re.compile(r"HTTP 50[0234]\b|Server Error", re.IGNORECASE)
+# The original attempt plus at most two reruns of its failed jobs, all of the same run on the same head and tree.
+MAX_ATTEMPTS = 3
+SOURCE_JOB = "Release candidate source"
+# The macOS apps Publish promotes, each bound to the job attempt that uploaded it (scripts/release_apps.py).
+MAC_APPS = "macOS apps and CLI end-to-end"
+APP_ARTIFACTS = {"notifier": MAC_APPS, "release-desktop-macos-arm64": MAC_APPS}
+MAC_SUPERVISED = "macOS supervised and web end-to-end"
+MAC_JOBS = ("macOS tests", "macOS web end-to-end", MAC_SUPERVISED, MAC_APPS)
+"""The four self-hosted Mac jobs: unit, integration and macOS-only tests; web E2E 1 and 3; supervised and web E2E 2
+and 4; CLI E2E and the app builds. The three end-to-end jobs run side by side, one VM each."""
+CONSUMERS = (
+    "atlassian",
+    "clock",
+    "example",
+    "github",
+    "google",
+    "issues",
+    "resource",
+    "slack",
+    "tailscale",
+    "theme",
+    "weather",
+    "zoom",
+)
+
+
+class CandidateError(ValueError):
+    """Candidate evidence is incomplete, changed or outside the reviewed release contract."""
+
+
+def require(condition: object, message: str) -> None:
+    """Refuse unknown evidence instead of inferring a successful test execution.
+
+    Raises:
+        CandidateError: The supplied evidence does not satisfy the contract.
+    """
+    if not condition:
+        raise CandidateError(message)
+
+
+@dataclass(frozen=True)
+class ExpectedCandidate:
+    """The coordinator's exact run, open PR and reviewed source head to verify."""
+
+    run_id: int
+    pr_number: int
+    head: str
+    tree: str
+    # Only protected post-merge consumers provide the squash and its verified single parent.
+    merged: tuple[str, str] | None = None
+
+
+def command(argv: list[str]) -> bytes:
+    """Run fixed read-only source/API commands through installed tools without a shell.
+
+    Raises:
+        CalledProcessError: The command failed, after the retries of a GitHub server error.
+    """
+    require(argv[0] in {"git", "gh"}, "unsupported release evidence tool")
+    executable = shutil.which(argv[0])
+    require(executable, "release evidence tool is not installed")
+
+    def run() -> bytes:
+        return subprocess.run(  # noqa: S603 - fixed installed git/gh, no shell; callers validate all source identities
+            [str(executable), *argv[1:]],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+
+    for pause in READ_RETRY_PAUSES:
+        try:
+            return run()
+        except subprocess.CalledProcessError as error:  # every caller only reads: a server error is tried again
+            if argv[0] != "gh" or not SERVER_ERROR.search((error.stderr or b"").decode(errors="replace")):
+                raise
+            time.sleep(pause)
+    return run()
+
+
+def valid_sha(value: object) -> bool:
+    """Recognize a complete immutable Git identity at an untyped API boundary."""
+    return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def release_version(event: str, repository: str, ref: str, payload: dict[str, Any]) -> str | None:
+    """Select full CI only for canonical release branches in the owner repository; this grants no merge authority."""
+    if repository != REPOSITORY:
+        return None
+    if event == "pull_request":
+        pr = payload.get("pull_request", {})
+        if (
+            pr.get("head", {}).get("repo", {}).get("full_name") != REPOSITORY
+            or pr.get("base", {}).get("repo", {}).get("full_name") != REPOSITORY
+            or pr.get("base", {}).get("ref") != "main"
+        ):
+            return None
+        ref = pr.get("head", {}).get("ref", "")
+    elif event != "workflow_dispatch":
+        return None
+    version = ref.removeprefix("release/v") if ref.startswith("release/v") else ""
+    if not VERSION.fullmatch(version):
+        return None
+    if event == "pull_request" and payload["pull_request"].get("title") != f"chore(release): v{version}":
+        return None
+    return version
+
+
+INTEGRATION_PREFIX = "integrate/"
+
+
+def integration_pull(event: str, repository: str, payload: dict[str, Any]) -> bool:
+    """Recognize an integration PR (`integrate/*` into main, in the owner repository): it runs the full matrix.
+
+    A green integration PR then predicts a green candidate (learning L10 of 0.9.59). This selects jobs only: it is no
+    release candidate, records no candidate source and grants no merge authority.
+    """
+    if event != "pull_request" or repository != REPOSITORY:
+        return False
+    pr = payload.get("pull_request", {})
+    ref = pr.get("head", {}).get("ref", "")
+    return (
+        pr.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY
+        and pr.get("base", {}).get("repo", {}).get("full_name") == REPOSITORY
+        and pr.get("base", {}).get("ref") == "main"
+        and isinstance(ref, str)
+        and ref.startswith(INTEGRATION_PREFIX)
+        and len(ref) > len(INTEGRATION_PREFIX)
+    )
+
+
+def dispatch_pull(
+    head: str,
+    ref: str,
+    get: Callable[[str], Any],
+) -> dict[str, Any]:
+    """Find the unique open canonical release PR for an exact candidate dispatch."""
+    require(valid_sha(head), "candidate dispatch requires the exact source head")
+    pulls = get(f"commits/{head}/pulls?per_page={PR_PAGE_SIZE}")
+    require(isinstance(pulls, list) and len(pulls) < PR_PAGE_SIZE, "candidate pull request lookup may be truncated")
+    matches: list[dict[str, Any]] = [
+        pr
+        for pr in pulls
+        if pr["state"] == "open"
+        and pr["draft"] is False
+        and pr["head"]["sha"] == head
+        and pr["head"]["ref"] == ref
+        and valid_sha(pr["base"]["sha"])
+        and release_version("pull_request", REPOSITORY, "", {"pull_request": pr})
+    ]
+    require(len(matches) == 1, "dispatch has no unique canonical open release PR")
+    return matches[0]
+
+
+def select_release() -> bool:
+    """Recognize a canonical non-draft candidate without executing any focused code."""
+    event, repository, ref, payload = context()
+    if not release_version(event, repository, ref, payload):
+        return False
+    if event == "pull_request":
+        pr = payload["pull_request"]
+        require(
+            pr.get("state") == "open"
+            and pr.get("draft") is False
+            and valid_sha(pr["head"].get("sha"))
+            and valid_sha(pr["base"].get("sha"))
+            and pr["head"]["sha"] != pr["base"]["sha"],
+            "candidate requires an exact open non-draft release PR",
+        )
+    else:
+
+        def get(path: str) -> Any:  # noqa: ANN401 - the GitHub JSON response is validated at the source boundary
+            return json.loads(command(["gh", "api", f"repos/{REPOSITORY}/{path}"]))
+
+        dispatch_pull(os.environ["GITHUB_SHA"], ref, get)
+    return True
+
+
+def context() -> tuple[str, str, str, dict[str, Any]]:
+    """Read only the public Actions event identity, never a token or workflow grant."""
+    return (
+        os.environ.get("GITHUB_EVENT_NAME", ""),
+        os.environ.get("GITHUB_REPOSITORY", ""),
+        os.environ.get("GITHUB_REF_NAME", ""),
+        json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
+    )
+
+
+def git(*args: str) -> str:
+    """Read source identity without changing the checkout or executing its product code."""
+    return command(["git", *args]).decode().strip()
+
+
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse a source artifact that hides repeated provenance fields behind duplicate JSON keys."""
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate candidate source JSON key")
+        result[key] = value
+    return result
+
+
+def record(root: Path) -> dict[str, Any]:
+    """Record the checked-out tree and independently queried PR head tree before the full candidate is consumed."""
+    import tomllib  # noqa: PLC0415 - only here: the signing policy loads this module with a runner's older python3
+
+    event, repository, ref, payload = context()
+    version = release_version(event, repository, ref, payload)
+    require(version, "not an owner-repository canonical release candidate")
+    source = git("rev-parse", "HEAD")
+    require(source == os.environ.get("GITHUB_SHA"), "checkout differs from the Actions event SHA")
+    tree = git("rev-parse", "HEAD^{tree}")
+    if event == "pull_request":
+        head = payload["pull_request"]["head"]["sha"]
+        base = payload["pull_request"]["base"]["sha"]
+        number = payload["pull_request"]["number"]
+    else:
+        head, base, number = source, git("merge-base", "HEAD", "origin/main"), None
+    require(SHA.fullmatch(head) and SHA.fullmatch(base), "invalid source commit identity")
+    require(git("rev-parse", f"{head}^{{tree}}") == tree, "tested merge tree differs from the exact release head tree")
+    require(
+        tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == version,
+        "project version differs from the release branch",
+    )
+    return {
+        "schema": 1,
+        "repository": repository,
+        "event": event,
+        "version": version,
+        "pr": number,
+        "head": head,
+        "base": base,
+        "source_commit": source,
+        "tree": tree,
+        "run_id": int(os.environ["GITHUB_RUN_ID"]),
+        "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+        "sources": {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in (WORKFLOW, RECORDER)},
+    }
+
+
+COVERAGE_PARTS = ("unit", "integration-1", "integration-2")
+
+
+def expected_jobs(event: str) -> dict[str, str]:
+    """Name the complete reviewed full-candidate workload: two test cells, six E2E cells and four Mac jobs."""
+    require(event in ("pull_request", "workflow_dispatch"), "unsupported candidate event")
+    success = {
+        "Main batch admission",
+        "Changed paths",
+        "Secret scan",
+        "Dependency audit",
+        "Coverage",
+        *[f"Coverage tests ({part})" for part in COVERAGE_PARTS],
+        "Coverage floor",
+        "Optional source plugins",
+        "Plugin SDK candidate",
+        "Lint, contracts and types",
+        "Performance tests",
+        *MAC_JOBS,
+        "Public contract consumers",
+        "Build",
+        "Upgrade in place (published to candidate, Linux)",
+        "Plugin template",
+        "Release candidate source",
+        "CI OK",
+        *[f"make setup ({runner})" for runner in ("ubuntu-24.04", "ubuntu-24.04-arm")],
+        *[f"Test (ubuntu-24.04, Python 3.15, {level})" for level in ("unit", "integration")],
+        *[f"End-to-end {suite} (ubuntu-24.04)" for suite in ("supervised", "cli", "web-1", "web-2", "web-3", "web-4")],
+        "Electron (ubuntu-24.04)",
+        *[f"Consumer (heinzel-{name})" for name in CONSUMERS],
+    }
+    skipped = {
+        "Main batch focused scope (${{ needs.admission.outputs.base }})",
+        "Main batch delegated to ${{ needs.admission.outputs.run }}",
+        "Site tests",
+        "Focused tests (${{ matrix.lane }})",
+        "macOS smoke",
+        "Dispatch the coalesced macOS main run",  # a push to main only
+        "Source plugin (${{ matrix.name }})",
+        *[
+            f"Stop after {name} failure"
+            for name in ("commits", "dependency-review", "secrets", "audit", "setup", "lint")
+        ],
+    }
+    (success if event == "pull_request" else skipped).update(
+        ("Conventional commits", "Dependency review", "Sonar ratings")
+    )
+    return dict.fromkeys(success, "success") | dict.fromkeys(skipped, "skipped")
+
+
+QUARANTINE_REGISTRY = "Quarantine registry"
+QUARANTINE_PLAN = "Quarantine plan"
+QUARANTINE_RUNS = frozenset({"Quarantine (ubuntu-24.04)", "Quarantine (macos-latest)"})
+QUARANTINE_IDLE = "Quarantine (${{ matrix.os }})"
+
+
+BROWSER_JOURNEY = "Browser journey (Xvfb)"
+"""The hosted Xvfb browser journey (9h8l): non-blocking for its first release, then a required candidate job."""
+
+
+NONBLOCKING_JOBS = frozenset({BROWSER_JOURNEY, QUARANTINE_PLAN, QUARANTINE_IDLE, *QUARANTINE_RUNS})
+"""Candidate jobs whose conclusion never refuses a candidate (scripts/release_policy.json `nonblocking_jobs`).
+
+The quarantine registry is not among them: it must pass."""
+
+
+def browser_journey_lane(
+    jobs: list[dict[str, Any]], run_id: object, head: str, attempt: int = 1
+) -> list[dict[str, Any]]:
+    """Check the non-blocking browser journey job and return the others for the exact inventory.
+
+    Absent from a workflow that predates it; otherwise one job in the inventory of `attempt` (as the quarantine lane:
+    a rerun lists a job it did not repeat under its own attempt) on the exact head, whatever it concluded.
+
+    Raises:
+        CandidateError: The journey ran twice, was rerun or belongs to another run or head.
+    """
+    found = [job for job in jobs if job.get("name") == BROWSER_JOURNEY]
+    require(len(found) <= 1, "duplicated browser journey job")
+    for job in found:
+        require(
+            job.get("run_id") == run_id
+            and job.get("run_attempt") == attempt
+            and job.get("head_sha") == head
+            and job.get("status") == "completed"
+            and job.get("conclusion") in {"success", "failure", "skipped", "cancelled"},
+            "browser journey job changed or reran",
+        )
+    return [job for job in jobs if job.get("name") != BROWSER_JOURNEY]
+
+
+def quarantine_lane(jobs: list[dict[str, Any]], run_id: object, head: str, attempt: int = 1) -> list[dict[str, Any]]:
+    """Check the quarantine lane's jobs and return the others for the exact inventory.
+
+    The lane (tests/quarantine.toml, scripts/quarantine.py) is absent from a workflow that predates it. Otherwise the
+    required registry check passed, and the non-blocking plan and lane jobs are in the inventory of `attempt`: both OS
+    jobs, whatever their tests did, or the one skipped placeholder when nothing is quarantined. A lane failure never
+    refuses a candidate; a missing, extra or foreign-attempt lane job does.
+
+    Raises:
+        CandidateError: The lane's jobs are incomplete, duplicated, rerun or the registry check did not pass.
+    """
+    jobs = browser_journey_lane(jobs, run_id, head, attempt)  # the other non-blocking lane, wherever this is checked
+    names = {QUARANTINE_REGISTRY, QUARANTINE_PLAN, QUARANTINE_IDLE, *QUARANTINE_RUNS}
+    lane = [job for job in jobs if job.get("name") in names]
+    if not lane:
+        return jobs
+    found = sorted(str(job.get("name")) for job in lane)
+    require(
+        found
+        in (
+            sorted({QUARANTINE_REGISTRY, QUARANTINE_PLAN, *QUARANTINE_RUNS}),
+            sorted({QUARANTINE_REGISTRY, QUARANTINE_PLAN, QUARANTINE_IDLE}),
+        ),
+        "missing, extra or duplicated quarantine lane jobs",
+    )
+    for job in lane:
+        # A lane job that hit its time limit ends cancelled; it still never blocks the candidate.
+        allowed = {"success"} if job["name"] == QUARANTINE_REGISTRY else {"success", "failure", "skipped", "cancelled"}
+        if job["name"] == QUARANTINE_IDLE:
+            allowed = {"skipped"}
+        require(
+            job.get("run_id") == run_id
+            and job.get("run_attempt") == attempt
+            and job.get("head_sha") == head
+            and job.get("status") == "completed"
+            and job.get("conclusion") in allowed,
+            "quarantine lane job failed its registry check, changed or reran",
+        )
+    return [job for job in jobs if job.get("name") not in names]
+
+
+def job_inventory(get: Callable[[str], Any], run_id: int, attempt: int = 1) -> list[dict[str, Any]]:
+    """Exhaust the immutable job pages of one attempt and refuse inconsistent totals or duplicate IDs.
+
+    Raises:
+        CandidateError: The complete bounded inventory cannot be collected.
+    """
+    rows: list[Any] = []
+    total = None
+    for page in range(1, 11):
+        data = get(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}")
+        require(
+            isinstance(data, dict) and type(data.get("total_count")) is int and isinstance(data.get("jobs"), list),
+            "malformed candidate job page",
+        )
+        if total is None:
+            total = data["total_count"]
+        require(data["total_count"] == total and 0 < total <= MAX_JOBS, "candidate job count changed or exceeds bound")
+        rows.extend(data["jobs"])
+        require(len(rows) <= total, "extra jobs beyond declared inventory")
+        if len(rows) == total:
+            require(all(isinstance(row, dict) and type(row.get("id")) is int for row in rows), "malformed job identity")
+            require(len({row["id"] for row in rows}) == total, "duplicate candidate job IDs")
+            return rows
+        require(data["jobs"], "truncated candidate job inventory")
+    message = "candidate job pagination exceeded bound"
+    raise CandidateError(message)
+
+
+def by_name(jobs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Index one attempt's jobs by their unique name.
+
+    Raises:
+        CandidateError: A job is unnamed or a name repeats.
+    """
+    names = [job.get("name") for job in jobs]
+    require(all(isinstance(name, str) for name in names) and len(set(names)) == len(names), "ambiguous job names")
+    return {job["name"]: job for job in jobs}
+
+
+def attempt_inventory(earlier: dict[str, dict[str, Any]], names: set[str]) -> dict[str, dict[str, Any]]:
+    """An earlier attempt's jobs under the latest inventory's names.
+
+    A matrix whose needed job did not pass is never expanded: that attempt lists one skipped or cancelled job under the
+    unexpanded name, and a rerun lists the expanded jobs (0.9.62 candidate, "Consumer (${{ matrix.name }})"). Those
+    jobs count as not run in the earlier attempt. Any other difference refuses.
+
+    Raises:
+        CandidateError: The attempts list different jobs.
+    """
+    unexpanded = {
+        name
+        for name, row in earlier.items()
+        if name not in names and "${{ matrix." in name and row.get("conclusion") in ("skipped", "cancelled")
+    }
+    prefixes = tuple(name.split("${{", 1)[0] for name in unexpanded)
+    absent = names - set(earlier)
+    require(
+        set(earlier) - names == unexpanded and all(name.startswith(prefixes) for name in absent),
+        "an earlier candidate attempt ran a different job inventory",
+    )
+    return {**{name: row for name, row in earlier.items() if name in names}, **{name: {} for name in absent}}
+
+
+def moment(value: object) -> datetime:
+    """Parse one GitHub timestamp, refusing a missing one."""
+    require(isinstance(value, str), "candidate timestamp missing")
+    text = str(value)  # Python before 3.11 reads no "Z": GitHub's UTC suffix as the offset it means
+    return datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+
+
+def same_execution(earlier: dict[str, Any], later: dict[str, Any]) -> bool:
+    """A later attempt lists a passed job it did not rerun with the original execution's timestamps and runner."""
+    keys = ("conclusion", "started_at", "completed_at", "runner_id", "runner_name")
+    return earlier.get("conclusion") == "success" and all(earlier.get(key) == later.get(key) for key in keys)
+
+
+def rerun_history(
+    run: dict[str, Any], jobs: list[dict[str, Any]], attempts: dict[int, dict[str, Any]], head: str
+) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    """Find the attempt each passed job of the latest inventory ran in, and which jobs a rerun replaced.
+
+    GitHub lists every job in every attempt: a job a rerun did not repeat keeps its original timestamps and runner
+    under the new attempt. Each earlier attempt must be a failed attempt of the same run, head, branch and workflow
+    with the same job names. A rerun counts (owner 2026-12-02): a job GitHub ran again, green before or not, is judged
+    by its latest run, which must lie inside its attempt.
+
+    Returns:
+        The executing attempt per passed job, and the rerun jobs with their attempt and attempt-1 conclusion.
+
+    Raises:
+        CandidateError: An earlier attempt is missing, foreign or contradicts the latest inventory.
+    """
+    final = run["run_attempt"]
+    require(set(attempts) == set(range(1, final)), "candidate rerun lacks the evidence of an earlier attempt")
+    latest = by_name(jobs)
+    history = {final: latest}
+    starts = {final: run.get("run_started_at")}
+    for number in range(1, final):
+        meta, rows = attempts[number].get("run") or {}, attempts[number].get("jobs") or []
+        require(
+            meta.get("id") == run["id"]
+            and meta.get("run_attempt") == number
+            and meta.get("head_sha") == head
+            and meta.get("path") == WORKFLOW
+            and meta.get("event") == run.get("event")
+            and meta.get("head_branch") == run.get("head_branch")
+            and meta.get("status") == "completed"
+            and meta.get("conclusion") in ("failure", "cancelled"),
+            "an earlier candidate attempt is not a failed attempt of the same run and head",
+        )
+        require(
+            all(
+                row.get("run_id") == run["id"]
+                and row.get("run_attempt") == number
+                and row.get("head_sha") == head
+                and row.get("status") == "completed"
+                for row in rows
+            ),
+            "an earlier candidate attempt has an unbound or incomplete job",
+        )
+        history[number] = attempt_inventory(by_name(rows), set(latest))
+        starts[number] = meta.get("run_started_at")
+    if final > 1:
+        require(
+            all(moment(starts[number]) < moment(starts[number + 1]) for number in range(1, final)),
+            "candidate attempts are out of order",
+        )
+    executed: dict[str, int] = {}
+    reruns: list[dict[str, Any]] = []
+    for name, row in sorted(latest.items()):
+        if row.get("conclusion") != "success":
+            continue
+        attempt = final
+        while attempt > 1 and same_execution(history[attempt - 1][name], row):
+            attempt -= 1
+        executed[name] = attempt
+        if attempt > 1:
+            require(moment(row.get("started_at")) >= moment(starts[attempt]), "a rerun job ran outside its attempt")
+            reruns.append({"job": name, "attempt": attempt, "first_conclusion": history[1][name].get("conclusion")})
+    return executed, reruns
+
+
+def validate(evidence: dict[str, Any], expected: ExpectedCandidate, approved_sources: dict[str, str]) -> dict[str, Any]:
+    """Consume a real completed attempt's evidence only, without aliasing checks or replacing any main gate.
+
+    `jobs` is the latest attempt's complete inventory; `attempts` holds every earlier attempt's run and inventory.
+    """
+    run, jobs, proof, pr, source, head = (evidence[key] for key in ("run", "jobs", "proof", "pr", "source", "head"))
+    expected_head = expected.head
+    expected_tree = expected.tree
+    require(
+        valid_sha(expected_head) and valid_sha(expected_tree),
+        "invalid expected head or tree",
+    )
+    require(
+        set(approved_sources) == {WORKFLOW, RECORDER}
+        and all(DIGEST.fullmatch(value) for value in approved_sources.values()),
+        "missing reviewed CI source pins",
+    )
+    require(
+        type(run.get("id")) is int and run["id"] == expected.run_id and run["id"] > 0,
+        "candidate is not the expected run; never substitute a competing run",
+    )
+    require(
+        type(run.get("run_attempt")) is int and 1 <= run["run_attempt"] <= MAX_ATTEMPTS,
+        f"candidate must be one of the run's first {MAX_ATTEMPTS} attempts",
+    )
+    require(
+        run.get("repository", {}).get("full_name") == REPOSITORY
+        and run.get("head_repository", {}).get("full_name") == REPOSITORY
+        and run.get("path") == WORKFLOW,
+        "wrong candidate repository or workflow",
+    )
+    require(
+        run.get("status") == "completed" and run.get("conclusion") == "success",
+        "candidate is not completed successfully",
+    )
+    event = run.get("event")
+    require(event in ("pull_request", "workflow_dispatch"), "candidate event is not a PR or explicit dispatch")
+    require(run.get("head_sha") == expected_head, "candidate run is not the exact expected head")
+    require(
+        pr.get("number") == expected.pr_number
+        and (
+            pr.get("state") == "open"
+            if expected.merged is None
+            else (
+                pr.get("state") == "closed"
+                and pr.get("merged") is True
+                and pr.get("merge_commit_sha") == expected.merged[0]
+            )
+        )
+        and pr.get("draft") is False
+        and pr.get("head", {}).get("sha") == expected_head,
+        "release PR is no longer the expected open head",
+    )
+    version = release_version("pull_request", REPOSITORY, "", {"pull_request": pr})
+    require(version and run.get("head_branch") == f"release/v{version}", "candidate branch/title is not canonical")
+    require(
+        proof.get("schema") == 1
+        and proof.get("repository") == REPOSITORY
+        and proof.get("event") == event
+        and proof.get("run_id") == run["id"]
+        and type(proof.get("run_attempt")) is int
+        and proof.get("head") == expected_head
+        and proof.get("tree") == expected_tree
+        and proof.get("version") == version
+        and proof.get("sources") == approved_sources,
+        "candidate source artifact differs from reviewed run or release identity",
+    )
+    base = expected.merged[1] if expected.merged is not None else pr.get("base", {}).get("sha")
+    require(proof.get("base") == base, "release base changed after candidate execution")
+    require(
+        head.get("sha") == expected_head and head.get("commit", {}).get("tree", {}).get("sha") == expected_tree,
+        "live release head tree differs",
+    )
+    require(
+        source.get("sha") == proof.get("source_commit")
+        and source.get("commit", {}).get("tree", {}).get("sha") == expected_tree,
+        "tested checkout tree differs",
+    )
+    if event == "pull_request":
+        require(
+            proof.get("pr") == pr.get("number")
+            and [p.get("sha") for p in source.get("parents", [])] == [proof["base"], expected_head],
+            "PR merge source does not bind its exact base and head",
+        )
+    else:
+        require(
+            proof.get("pr") is None and proof.get("source_commit") == expected_head,
+            "dispatch source differs from the exact release head",
+        )
+    complete = jobs
+    jobs = quarantine_lane(jobs, run["id"], expected_head, run["run_attempt"])
+    inventory = expected_jobs(event)
+    require(
+        len(jobs) == len(inventory) and {job.get("name") for job in jobs} == set(inventory),
+        "missing, extra or short-matrix candidate jobs",
+    )
+    require(len({job.get("id") for job in jobs}) == len(jobs), "duplicate candidate job IDs")
+    for job in jobs:
+        require(
+            job.get("run_id") == run["id"]
+            and job.get("run_attempt") == run["run_attempt"]
+            and job.get("head_sha") == expected_head
+            and job.get("status") == "completed"
+            and job.get("conclusion") == inventory[job["name"]],
+            "candidate job failed, changed, reran or skipped workload",
+        )
+        if inventory[job["name"]] == "success":
+            require(
+                type(job.get("runner_id")) is int and job["runner_id"] > 0 and job.get("steps"),
+                "candidate workload never acquired a runner",
+            )
+    executed, reruns = rerun_history(run, complete, evidence.get("attempts") or {}, expected_head)
+    require(
+        proof["run_attempt"] == executed.get(SOURCE_JOB),
+        "candidate source artifact was not recorded by its job's executing attempt",
+    )
+    created, finished = run.get("created_at"), run.get("updated_at")
+    require(isinstance(created, str) and isinstance(finished, str), "candidate timestamps missing")
+    duration = (datetime.fromisoformat(finished) - datetime.fromisoformat(created)).total_seconds()
+    require(duration >= 0, "candidate timestamps reversed")
+    return {
+        "schema": 1,
+        "run_id": run["id"],
+        "run_attempt": run["run_attempt"],
+        "reruns": reruns,
+        "event": event,
+        "head": expected_head,
+        "tree": expected_tree,
+        "base": proof["base"],
+        "source_commit": proof["source_commit"],
+        "job_count": len(jobs),
+        "created_at": created,
+        "updated_at": finished,
+        "workflow_wall_seconds": duration,
+        "sources": approved_sources,
+    }
+
+
+def discover(get: Callable[[str], Any], expected_head: str) -> int:
+    """Require one CI run on this exact head; never select a later green from a competing run.
+
+    The run may be at any of its first MAX_ATTEMPTS attempts; verify() checks what each rerun replaced.
+
+    Raises:
+        CandidateError: Run identity is ambiguous, incomplete or outside the bounded listing.
+    """
+    require(valid_sha(expected_head), "invalid release head for candidate discovery")
+    rows = []
+    total = None
+    for page in range(1, 11):
+        data = get(f"actions/workflows/ci.yml/runs?head_sha={expected_head}&per_page=100&page={page}")
+        require(
+            isinstance(data, dict)
+            and type(data.get("total_count")) is int
+            and isinstance(data.get("workflow_runs"), list),
+            "malformed candidate run listing",
+        )
+        if total is None:
+            total = data["total_count"]
+        require(data["total_count"] == total and 0 < total <= MAX_JOBS, "candidate run listing changed or is empty")
+        rows.extend(data["workflow_runs"])
+        require(len(rows) <= total, "extra candidate runs beyond listing total")
+        if len(rows) == total:
+            require(
+                len(rows) == 1
+                and type(rows[0].get("id")) is int
+                and rows[0]["id"] > 0
+                and rows[0].get("head_sha") == expected_head
+                and type(rows[0].get("run_attempt")) is int
+                and 1 <= rows[0]["run_attempt"] <= MAX_ATTEMPTS,
+                "ambiguous, changed or too often rerun candidate; retain all original runs",
+            )
+            return int(rows[0]["id"])
+        require(data["workflow_runs"], "truncated candidate run listing")
+    message = "candidate run listing exceeded bound"
+    raise CandidateError(message)
+
+
+def source_bytes(get: Callable[[str], Any], path: str, ref: str) -> bytes:
+    """Decode an exact official source blob, never a moving branch or an unchecked path."""
+    require(path in (WORKFLOW, RECORDER) and SHA.fullmatch(ref), "invalid reviewed source request")
+    data = get(f"contents/{path}?ref={ref}")
+    require(
+        isinstance(data, dict) and data.get("encoding") == "base64" and data.get("type") == "file",
+        "source blob missing",
+    )
+    return base64.b64decode("".join(data["content"].split()), validate=True)
+
+
+def produced_artifact(artifacts: list[Any], name: str, job: dict[str, Any] | None) -> dict[str, Any]:
+    """The one unexpired same-name artifact uploaded while its producer job's latest execution ran.
+
+    An artifact has no attempt of its own; a rerun job's upload falls inside the rerun's window, an earlier attempt's
+    upload does not.
+
+    Raises:
+        CandidateError: The producer is missing, or not exactly one upload falls inside its window.
+    """
+    if job is None:
+        message = f"no producer job for the {name} artifact"
+        raise CandidateError(message)
+    start, end = moment(job.get("started_at")), moment(job.get("completed_at"))
+    matches = [
+        row
+        for row in artifacts
+        if isinstance(row, dict)
+        and row.get("name") == name
+        and isinstance(row.get("created_at"), str)
+        and start <= moment(row["created_at"]) <= end
+    ]
+    require(
+        len(matches) == 1 and matches[0].get("expired") is False,
+        f"{name} artifact absent, duplicated or not from its job's latest attempt",
+    )
+    return matches[0]
+
+
+def verify(
+    get: Callable[[str], Any],
+    download: Callable[[int], bytes],
+    expected: ExpectedCandidate,
+    approved_sources: dict[str, str],
+) -> dict[str, Any]:
+    """Read every attempt's jobs and the same-run artifacts of each producer's latest attempt, then re-fetch the run."""
+    run_id, pr_number, expected_head = expected.run_id, expected.pr_number, expected.head
+    require(
+        type(run_id) is int
+        and run_id > 0
+        and type(pr_number) is int
+        and pr_number > 0
+        and valid_sha(expected_head)
+        and valid_sha(expected.tree),
+        "invalid expected candidate identity",
+    )
+    run = get(f"actions/runs/{run_id}")
+    require(isinstance(run, dict) and run.get("status") == "completed", "candidate run is not terminal")
+    final = run.get("run_attempt")
+    require(
+        type(final) is int and 1 <= final <= MAX_ATTEMPTS, f"candidate must be one of the first {MAX_ATTEMPTS} attempts"
+    )
+    inventory = job_inventory(get, run_id, final)
+    attempts = {
+        number: {"run": get(f"actions/runs/{run_id}/attempts/{number}"), "jobs": job_inventory(get, run_id, number)}
+        for number in range(1, final)
+    }
+    latest = {job.get("name"): job for job in inventory}
+    data = get(f"actions/runs/{run_id}/artifacts?per_page=100")
+    require(
+        isinstance(data, dict) and data.get("total_count") == len(data.get("artifacts", [])),
+        "truncated artifact inventory",
+    )
+    artifact = produced_artifact(data["artifacts"], ARTIFACT, latest.get(SOURCE_JOB))
+    require(
+        artifact.get("workflow_run", {}).get("id") == run_id
+        and artifact.get("workflow_run", {}).get("head_sha") == expected_head,
+        "artifact belongs to another run or head",
+    )
+    require(type(artifact.get("id")) is int and artifact["id"] > 0, "malformed source artifact ID")
+    apps = {}
+    for name, producer in APP_ARTIFACTS.items():
+        if not any(row.get("name") == name for row in data["artifacts"] if isinstance(row, dict)):
+            continue  # Publish then builds the apps itself
+        app = produced_artifact(data["artifacts"], name, latest.get(producer))
+        require(
+            app.get("workflow_run", {}).get("id") == run_id
+            and app.get("workflow_run", {}).get("head_sha") == expected_head
+            and type(app.get("id")) is int
+            and app["id"] > 0
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", str(app.get("digest", ""))),
+            f"{name} artifact is not bound to the candidate run and head",
+        )
+        apps[name] = {"id": app["id"], "digest": app["digest"], "job": producer}
+    archive = download(artifact["id"])
+    require(len(archive) <= 1024 * 1024, "candidate source artifact exceeds bound")
+    with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+        require(zipped.namelist() == [PROOF_FILE], "unexpected candidate source archive contents")
+        require(zipped.getinfo(PROOF_FILE).file_size <= MAX_PROOF, "candidate source proof exceeds bound")
+        proof = json.loads(zipped.read(PROOF_FILE), object_pairs_hook=unique_object)
+    require(
+        isinstance(proof, dict)
+        and all(
+            isinstance(proof.get(key), str) and SHA.fullmatch(proof[key])
+            for key in ("source_commit", "head", "base", "tree")
+        ),
+        "malformed candidate source identities",
+    )
+    pr = get(f"pulls/{pr_number}")
+    head = get(f"commits/{expected_head}")
+    source = get(f"commits/{proof['source_commit']}")
+    for path, digest in approved_sources.items():
+        require(
+            hashlib.sha256(source_bytes(get, path, proof["source_commit"])).hexdigest() == digest,
+            "executed CI source differs from independent review",
+        )
+    require(get(f"actions/runs/{run_id}") == run, "candidate run changed during evidence collection")
+    result = validate(
+        {"run": run, "jobs": inventory, "attempts": attempts, "proof": proof, "pr": pr, "source": source, "head": head},
+        expected,
+        approved_sources,
+    )
+    reran = {row["job"]: row["attempt"] for row in result["reruns"]}
+    result["artifacts"] = {
+        name: binding | {"attempt": reran.get(binding["job"], 1)} for name, binding in apps.items()
+    } | {ARTIFACT: {"id": artifact["id"], "job": SOURCE_JOB, "attempt": proof["run_attempt"]}}
+    return result
+
+
+def main() -> int:
+    """Select full release CI, record its real checkout, or verify one externally selected immutable run."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    select = commands.add_parser("select")
+    select.add_argument("--output", type=Path, required=True)
+    recording = commands.add_parser("record")
+    recording.add_argument("--output", type=Path, required=True)
+    checking = commands.add_parser("verify")
+    checking.add_argument("--run-id", type=int, required=True)
+    checking.add_argument("--pr", type=int, required=True)
+    checking.add_argument("--head", required=True)
+    checking.add_argument("--tree", required=True)
+    checking.add_argument("--workflow-sha256", required=True)
+    checking.add_argument("--recorder-sha256", required=True)
+    args = parser.parse_args()
+    if args.command == "select":
+        selected = select_release()
+        event, repository, _ref, payload = context()
+        matrix = selected or integration_pull(event, repository, payload)
+        with args.output.open("a") as output:
+            output.write(f"full_release={str(selected).lower()}\n")
+            # The full candidate matrix: a release candidate, or an integration PR that predicts one (L10).
+            output.write(f"full_matrix={str(matrix).lower()}\n")
+    elif args.command == "verify":
+
+        def get(path: str) -> Any:  # noqa: ANN401 - the GitHub JSON response is validated at the evidence boundary
+            return json.loads(command(["gh", "api", f"repos/{REPOSITORY}/{path}"]))
+
+        def download(artifact_id: int) -> bytes:
+            return command(["gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}/zip"])
+
+        result = verify(
+            get,
+            download,
+            ExpectedCandidate(args.run_id, args.pr, args.head, args.tree),
+            {WORKFLOW: args.workflow_sha256, RECORDER: args.recorder_sha256},
+        )
+        print(json.dumps(result, indent=2))
+    else:
+        proof = record(Path.cwd())
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open("x") as output:
+            output.write(json.dumps(proof, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

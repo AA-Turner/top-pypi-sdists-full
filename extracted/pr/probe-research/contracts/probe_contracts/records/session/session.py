@@ -15,7 +15,7 @@ from ..records import Record
 class Session(Record):
     """A coding agent's session. Its text is a transcript, stored apart."""
 
-    table: ClassVar[str] = "agent_session_activity"
+    table: ClassVar[str] = "agent_sessions"
 
     session_id: Annotated[str, FieldFacts("ID", ValueType.TEXT)]
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]

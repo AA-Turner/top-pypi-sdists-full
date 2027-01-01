@@ -53,6 +53,11 @@ class PullRequestReviewThreadOut(UniversalBaseModel):
     The line it is on, the last of several. Null when the thread is on the whole file, or its line is no longer in the change.
     """
 
+    original_line: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    The line it was on in the version of the code it was opened on: where an outdated thread stood once line is null. Null when the thread is on the whole file.
+    """
+
     path: str = pydantic.Field()
     """
     The file it is on.

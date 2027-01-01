@@ -1,0 +1,14 @@
+[package]
+name = "chematic-surface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Volumetric grid sampling and molecular isosurfaces"
+readme = "README.md"
+
+[dependencies]
+chematic-mol = { path = "../chematic-mol", version = "1.4.2" }

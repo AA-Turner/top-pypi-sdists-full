@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
+from probe.foundation.agent_command import SIGN_IN_HINT
+
 #: The 401's `code` (the server's `MessageCode.CREDENTIAL_WRONG_MACHINE`, F1 PR1) and its `message_id`.
 WRONG_MACHINE_CODE = "credential_wrong_machine"
 WRONG_MACHINE_MESSAGE_ID = "wrong_machine"
@@ -32,8 +34,8 @@ class OtherMachineKey:
         """The D24 line: what to run on this computer."""
         named = f"belongs to {self.machine_name}" if self.machine_name else "belongs to another computer"
         prefix = f", id starts {self.machine_id_prefix}" if self.machine_id_prefix else ""
-        return (f"Probe: this computer is not signed in (the saved key {named}{prefix}). Run `probe login` here; "
-                "with no browser it prints a link to approve from any computer. Batch jobs: `probe exec --job-token`.")
+        return (f"Probe: this computer is not signed in (the saved key {named}{prefix}): "
+                f"{SIGN_IN_HINT}. Batch jobs: `probe exec --job-token`.")
 
 
 def get_key_fingerprint(token: str) -> str:

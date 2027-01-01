@@ -100,9 +100,14 @@ AGENT_COMMAND = "npx -y probe-research@latest"
 #: How a message sends someone to fix this device from the chat (fixes-1107b): the
 #: command the agent runs itself, never the wizard or "a terminal"
 #: (tests/test_no_terminal_handoff.py). Here because every surface reaches this file
-#: (the SDK imports it, the hooks vendor it); the tap, the pi extension, safe_warn and
-#: two shell scripts copy SIGN_IN_HINT (tests/test_sign_in_hint_sync.py).
-SIGN_IN_HINT = f"run `{AGENT_COMMAND} sign-in --json`"
+#: (the SDK imports it, the hooks vendor it). The commands and hints copy `probe.foundation.agent_command`'s; the tap, the pi extension and two shell scripts copy SIGN_IN_AGAIN_HINT (tests/test_sign_in_hint_sync.py).
+SIGN_IN_COMMAND = "probe login" if sys.platform == "win32" else f"{AGENT_COMMAND} sign-in --if-needed --json"
+SIGN_IN_AGAIN_COMMAND = "probe login" if sys.platform == "win32" else f"{AGENT_COMMAND} sign-in --json"
+#: The link is all the person gets; Windows' `probe login` opens the browser itself.
+_LINK_TAIL = "" if sys.platform == "win32" else " yourself now; it gives you a link for the person to click"
+SIGN_IN_HINT = f"run `{SIGN_IN_COMMAND}`{_LINK_TAIL}"
+#: For the MCP's and capture's own keys: `--if-needed` changes nothing while the sign-in itself works.
+SIGN_IN_AGAIN_HINT = f"run `{SIGN_IN_AGAIN_COMMAND}`{_LINK_TAIL}"
 UPDATE_HINT = f"run `{AGENT_COMMAND} update --json`"
 #: The install, keeping every choice: it re-pairs capture and re-points the agents' MCP.
 INSTALL_HINT = f"run `{AGENT_COMMAND} install --yes --json`"

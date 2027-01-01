@@ -1,0 +1,107 @@
+[build-system]
+# setuptools for its package-dir mapping: each part's src/ folder becomes its
+# package (python/core/src -> camoucore, python/<launcher>/src ->
+# camoucore.<launcher>) in the wheel and in an editable install alike.
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# One distribution: the core and every launcher built on it, as subpackages
+# (camoucore.camoucat, camoucore.camouwolf). The `camoucat`, `camoufox` and
+# `camouwolf` names, their import packages and console scripts belong to the
+# browser repositories' wrapper packages, which pin exactly one release of
+# this one (RELEASING.md, "The wrapper packages").
+name = "camoucore"
+version = "0.11.1"
+description = "The Camoucat (formerly Camoufox) and Camouwolf launchers and the core they share"
+authors = [{ name = "JWriter20" }, { name = "daijro", email = "daijro.dev@gmail.com" }]
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+# 3.11: myuri (humanize) and its cursory need it, and 3.10 reached end of life
+# in October 2026.
+requires-python = ">=3.11,<3.16"
+keywords = [
+    "client",
+    "fingerprint",
+    "browser",
+    "scraping",
+    "injector",
+    "firefox",
+    "chromium",
+    "playwright",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Internet :: WWW/HTTP :: Browsers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "requests",
+    # requests reaches a socks5 proxy only with PySocks installed.
+    "pysocks",
+    "rich",
+    "rich-click",
+    "pyyaml",
+    "platformdirs",
+    "typing_extensions",
+    "screeninfo",
+    "language-tags",
+    "numpy",
+    "inquirer",
+    "browserforge==2.0.1",
+    # Keep a ceiling. Every Playwright minor is free to change Juggler (1.61
+    # added Juggler params camoucat's protocol schema had to learn),
+    # camouwolf.switches restates the --disable-features list of Playwright's
+    # Chromium launch (Chromium reads only the last one), and both launchers'
+    # server modules import playwright._impl._driver, a private API with no
+    # compat guarantee. Bump deliberately, with a run of `make -C browser tests`
+    # in the camoufox browser repository and a check of chromiumSwitches against
+    # switches.PLAYWRIGHT_DISABLED_FEATURES.
+    "playwright<1.63",
+    # camoucat reads the platform from a user agent with it.
+    "ua_parser",
+    # humanize's default engine. Pinned: a seed must plan the same input in
+    # Python and TypeScript, and in every install of one release.
+    "myuri==5.1.5",
+]
+
+[project.optional-dependencies]
+geoip = ["maxminddb"]
+# Camoucat Pro (needs a Pro key): a profile's state sync (XChaCha20-Poly1305,
+# zstd, FastCDC) and `camoucat fetch pro`'s signature check (pynacl). A leased
+# launch behind its own proxy, or of a stored profile, turns geoip on.
+pro = ["maxminddb", "pynacl>=1.5", "zstandard>=0.22", "pyfastcdc>=0.3"]
+
+[project.urls]
+Repository = "https://github.com/CamouBrowser/camoucore"
+
+[tool.setuptools]
+# Every package, listed: a launcher added without its line here is missing
+# from the wheel, which the release's wheel check catches.
+# camouwolf/src/data/ holds JSON only, but Python can import any folder, so
+# setuptools wants it listed too.
+packages = ["camoucore", "camoucore.launcher", "camoucore.camoucat", "camoucore.camoufox", "camoucore.camouwolf", "camoucore.camouwolf.data"]
+
+[tool.setuptools.package-dir]
+"camoucore" = "core/src"
+"camoucore.camoucat" = "camoucat/src"
+# Camoucat under its name before the rename (camoucore.launcher.alias).
+"camoucore.camoufox" = "camoufox/src"
+"camoucore.camouwolf" = "camouwolf/src"
+
+[tool.setuptools.package-data]
+# The data files beside the modules: everything the 0.6 wheels shipped.
+"*" = ["*.json", "*.yml", "*.xml", "*.js", "py.typed"]
+
+[tool.pytest.ini_options]
+# Each suite runs on its own (pytest core/tests, camoucat/tests,
+# camouwolf/tests): each has its own conftest and imports its sibling test
+# modules by name. conftest.py checks that camoucore is this checkout's
+# editable install.

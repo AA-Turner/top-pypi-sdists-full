@@ -1,0 +1,5 @@
+# These tests came over from the old tools with their text. Not relinted.
+line-length = 160
+
+[lint.per-file-ignores]
+"test_native_*.py" = ["ALL"]

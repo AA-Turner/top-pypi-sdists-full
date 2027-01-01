@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Queue Common PyPI publication
+run-name: >-
+  Common PyPI handoff @ ${{ github.event.workflow_run.head_sha }}
+  (release verification ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }})
+on:
+  workflow_run:
+    workflows: [Library verification and release]
+    types: [completed]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: common-pypi-handoff-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  identify:
+    if: >-
+      github.repository == 'Living-Proof-Labs/livingproof-common' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.workflow_run.path == '.github/workflows/verify.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      (github.event.workflow_run.conclusion == 'success' ||
+       github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      # Check out only the protected-main receiver code, never triggering workflow data.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Identify a successfully published Common release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN_ID: ${{ github.event.workflow_run.id }}
+          VERIFY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 -m tools.pypi_handoff discover
+
+  dispatch:
+    needs: identify
+    if: needs.identify.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # A Verify run that failed only in an unrelated job (such as the docs deploy) still
+      # dispatches when the jobs named here succeeded in that exact attempt. Cancelled and
+      # skipped runs never do. tools/pypi_handoff.py REQUIRED_JOBS names the same jobs, and the
+      # receiver (publish-pypi.yml) checks them again.
+      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@03ce7c8a170378e63349455348db39a8e965b07d # v1.4.15
+        with:
+          tag: ${{ needs.identify.outputs.tag }}
+          source-sha: ${{ github.event.workflow_run.head_sha }}
+          required-jobs: release / release,publish

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ...foundation.safe_warn import safe_warn as _diagnostics
+from ..answer_records.patch_outcomes import PatchFate, PatchOutcome
 from ..values import values as _coerce
 from .. import errors
 from probe.sdk.routes import WriteOp, path_for
@@ -177,12 +178,8 @@ class ConfigMixin:
                 )
             if not self._config_merge_refused:
                 self._config_merge_refused = True
-                _diagnostics.warn(
-                    "probe: this Probe server cannot merge a run's config after it "
-                    f"started (feature run_config_merge), so {sorted(plain)} were not "
-                    "recorded. Pass config= when the run is created, or upgrade the server.",
-                    stacklevel=stacklevel,
-                )
+                refused = PatchOutcome(self.id, PatchFate.UNTAKEN, tuple(plain), is_config=True)
+                _diagnostics.warn(f"probe: {refused.describe()}", stacklevel=stacklevel)
             return None
         self._data["config"] = {**current, **wire}
         data = self._client.write(

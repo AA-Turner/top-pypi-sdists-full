@@ -1,0 +1,135 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omnipython-audiodsp"
+dynamic = ["version"]
+description = "CircuitPython-compatible audio synthesis and effects for PyDevices"
+readme = "README.md"
+requires-python = ">=3.11"
+# audiovorbis compiles Xiph's Tremor into the extension, under its own
+# BSD-3-Clause licence, and audioanalysis compiles TensorFlow Lite Micro's
+# microfrontend (Apache-2.0) and kissfft (BSD-3-Clause). Their texts travel
+# with the wheel. audiomp3 compiles the Helix MP3 decoder, under the
+# RealNetworks Public Source License 1.0, which its source files state
+# themselves (the sdist carries them). picotts compiles the SVOX Pico engine
+# and carries its voice, both Apache-2.0: the engine's LICENSE and NOTICE are
+# installed inside the picotts package (setup.py), since they are fetched at
+# build time.
+license = "MIT AND BSD-3-Clause AND Apache-2.0 AND RPSL-1.0"
+license-files = ["LICENSE", "NOTICE", "third_party/tremor/COPYING", "third_party/microfrontend/LICENSE", "third_party/kissfft/COPYING", "third_party/msfa/LICENSE"]
+authors = [{name = "PyDevices contributors"}]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: Free Threading :: 2 - Beta",
+  "Programming Language :: C",
+]
+dependencies = []
+
+# audiorender is the one thing in this wheel that needs anything beyond the
+# standard library: numpy, a whole song in memory, a desktop's job. The core
+# modules run on boards and in wasm, where numpy has no place -- so numpy is
+# an extra, not a dependency, and the bare wheel stays dependency-free:
+#   pip install "omnipython-audiodsp[render]"
+[project.optional-dependencies]
+render = ["numpy"]
+
+[project.urls]
+Repository = "https://github.com/PyDevices/audiodsp"
+Issues = "https://github.com/PyDevices/audiodsp/issues"
+
+[tool.setuptools]
+py-modules = [
+  "audioanalysis", "audiocore", "audiodelays", "audiofilters", "audiofreeverb",
+  "audiograph", "audiomixer", "audiomp3", "audiopump", "audiospace", "audiospeed",
+  "audiotone", "audioutility", "audiovoices", "audiovorbis", "synthio",
+]
+# Keep py-modules explicit: src/cpython is the root package directory now, and
+# an automatic scan there would also pick up anything else that lands in it.
+packages = ["audiorender", "audiodsp_util", "audiocomponent"]
+# audiocomponent and audiodsp_util also run on boards. The instruments
+# and effects themselves ship in their own distributions.
+
+# The CPython target is one directory: src/cpython holds the extension source,
+# the extension built in place, and the Python modules that wrap it. They are
+# top-level modules once installed -- `import audiocore` -- so the "" entry
+# below is what remaps the root package, and it is also what puts a
+# `build_ext --inplace` .so beside the wrappers instead of at the repo root.
+#
+# audiorender lives under lib/ rather than beside the wrappers because
+# <repo>/lib/<package> is the layout for pure-Python packages (it is
+# what the MIP publisher expects). It is desktop-only -- numpy, a whole song
+# in memory -- so it ships in the wheel and is never MIP-published.
+[tool.setuptools.package-dir]
+"" = "src/cpython"
+audiorender = "lib/audiorender"
+audiodsp_util = "lib/audiodsp_util"
+audiocomponent = "lib/audiocomponent"
+
+# The pure-Python packages carry their stubs and a py.typed marker, so type
+# checkers read them. The native modules' stubs are copied in by setup.py.
+[tool.setuptools.package-data]
+audiorender = ["*.pyi", "py.typed"]
+audiodsp_util = ["*.pyi", "py.typed"]
+audiocomponent = ["*.pyi", "py.typed"]
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
+[tool.cibuildwheel]
+build = "cp311-* cp312-* cp313-* cp314-* cp315-* cp315t-*"
+# 3.15 and its free-threaded build (3.15t) on the desktops only: Android and
+# Pyodide have no 3.15 users yet, and each would add wheels the release's
+# expected count would have to follow.
+skip = "*musllinux* *-win32 cp315*-android_* cp315*-pyodide_*"
+test-command = "python -c \"from array import array; import audiocore, synthio; s=synthio.Synthesizer(sample_rate=8000); s.press(69); r,b=audiocore.get_buffer(s); assert r == 1 and b.format == 'h' and len(b) == 256 and b.nbytes == 512; import audioutility; _,u=audioutility.get_buffer(s); assert u.format == 'B' and len(u) == 512; import audiopump; assert audiopump.driver() == 'none'; import _picotts, picotts; assert _picotts.SAMPLE_RATE == 16000 and picotts.TTS\""
+
+# auto64 -- the runner's own 64-bit architecture -- NOT ["x86_64",
+# "aarch64"]. Naming both would make the x86_64 release runner try to
+# build aarch64 under QEMU, which no workflow here configures; the release
+# path would slow to emulation speed or fail outright. auto64 resolves to
+# x86_64 on an x86_64 runner and aarch64 on an ARM one (verified against
+# cibuildwheel's own Architecture.parse_config, 2026-09-02), so one config
+# is correct on both and adding an ARM runner to a matrix is all it takes
+# to get ARM wheels.
+#
+# aarch64 is the Raspberry Pi and every 64-bit SBC -- the audience
+# desktop-Linux coverage is meant for.
+# musllinux stays skipped above: the test that admits aarch64 is what
+# excludes it, since we can name aarch64's users and cannot name Alpine's.
+[tool.cibuildwheel.linux]
+archs = ["auto64"]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+
+# The release runner builds both architectures. Test CPython also runs
+# cibuildwheel on a native runner for each architecture.
+[tool.cibuildwheel.macos]
+archs = ["arm64", "x86_64"]
+test-sources = ["tools/smoke_macos_wheel.py"]
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
+
+[tool.cibuildwheel.android]
+archs = ["arm64_v8a", "x86_64"]
+environment = { ANDROID_API_LEVEL = "21" }
+# Fetch the target Pythons into cibuildwheel's cache first, retrying a passing
+# 404 that cibuildwheel's own download gives up on (audiodsp#194).
+before-all = "python3 tools/prefetch_android_python.py"
+test-skip = "*"
+
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_*"
+inherit.test-command = "append"
+test-command = "python -I tools/smoke_macos_wheel.py"
+
+[[tool.cibuildwheel.overrides]]
+select = "*-android_*"
+build-frontend = "build"

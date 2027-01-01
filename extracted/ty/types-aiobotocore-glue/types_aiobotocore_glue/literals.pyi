@@ -3,7 +3,7 @@ Type annotations for glue service literal definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/literals/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -25,10 +25,13 @@ __all__ = (
     "AdditionalOptionKeysType",
     "AggFunctionType",
     "AllowFullTableExternalDataAccessEnumType",
+    "AnalysisTypeType",
     "AuthenticationTypeType",
+    "AutoUpgradeStatusType",
     "BackfillErrorCodeType",
     "BlueprintRunStateType",
     "BlueprintStatusType",
+    "CatalogDiscoveryModeType",
     "CatalogEncryptionModeType",
     "CloudWatchEncryptionModeType",
     "ColumnStatisticsStateType",
@@ -48,6 +51,7 @@ __all__ = (
     "CrawlStateType",
     "CrawlerHistoryStateType",
     "CrawlerLineageSettingsType",
+    "CrawlerProvisioningStatusType",
     "CrawlerStateType",
     "CsvHeaderOptionType",
     "CsvSerdeOptionType",
@@ -58,6 +62,10 @@ __all__ = (
     "DataOperationType",
     "DataQualityEncryptionModeType",
     "DataQualityEngineType",
+    "DataQualityEvaluationConfigLevelType",
+    "DataQualityEvaluationConfigManagedRulesetType",
+    "DataQualityEvaluationConfigTriggerType",
+    "DataQualityEvaluationRunModeType",
     "DataQualityModelStatusType",
     "DataQualityRuleResultStatusType",
     "DatabaseAttributesType",
@@ -100,6 +108,7 @@ __all__ = (
     "GlueRecordTypeType",
     "GlueResourceTypeType",
     "GlueServiceName",
+    "GovernanceModeType",
     "HTTPMethodType",
     "HudiTargetCompressionTypeType",
     "HyperTargetCompressionTypeType",
@@ -124,6 +133,7 @@ __all__ = (
     "ListAssetTypesPaginatorName",
     "ListBlueprintsPaginatorName",
     "ListConnectionTypesPaginatorName",
+    "ListDataQualityEvaluationConfigsPaginatorName",
     "ListDataQualityResultsV2PaginatorName",
     "ListEntitiesPaginatorName",
     "ListFormTypesPaginatorName",
@@ -178,7 +188,7 @@ __all__ = (
     "SchemaStatusType",
     "SchemaVersionStatusType",
     "SearchAssetsPaginatorName",
-    "SearchFilterOperatorType",
+    "SearchFilterComparatorType",
     "SearchSortOrderType",
     "SeparatorType",
     "ServiceName",
@@ -192,7 +202,9 @@ __all__ = (
     "StartingPositionType",
     "StatementStateType",
     "StatisticEvaluationLevelType",
+    "StatusType",
     "SubObjectSourceTypeType",
+    "SyncStatusType",
     "TableAttributesType",
     "TableOptimizerEventTypeType",
     "TableOptimizerTypeType",
@@ -210,6 +222,7 @@ __all__ = (
     "UnnestSpecType",
     "UpdateBehaviorType",
     "UpdateCatalogBehaviorType",
+    "UpgradeConsentType",
     "ViewDialectType",
     "ViewUpdateActionType",
     "WorkerTypeType",
@@ -237,7 +250,16 @@ AggFunctionType = Literal[
     "var_samp",
 ]
 AllowFullTableExternalDataAccessEnumType = Literal["False", "True"]
+AnalysisTypeType = Literal["AUTO_UPGRADE"]
 AuthenticationTypeType = Literal["BASIC", "CUSTOM", "IAM", "OAUTH2"]
+AutoUpgradeStatusType = Literal[
+    "OBSERVING",
+    "STOPPED",
+    "UPGRADE_FAILED",
+    "UPGRADE_SUCCEEDED",
+    "UPGRADING",
+    "WAITING_FOR_CONSENT",
+]
 BackfillErrorCodeType = Literal[
     "ENCRYPTED_PARTITION_ERROR",
     "INTERNAL_ERROR",
@@ -247,6 +269,7 @@ BackfillErrorCodeType = Literal[
 ]
 BlueprintRunStateType = Literal["FAILED", "ROLLING_BACK", "RUNNING", "SUCCEEDED"]
 BlueprintStatusType = Literal["ACTIVE", "CREATING", "FAILED", "UPDATING"]
+CatalogDiscoveryModeType = Literal["OPTED_IN", "OPTED_OUT"]
 CatalogEncryptionModeType = Literal["DISABLED", "SSE-KMS", "SSE-KMS-WITH-SERVICE-ROLE"]
 CloudWatchEncryptionModeType = Literal["DISABLED", "SSE-KMS"]
 ColumnStatisticsStateType = Literal["FAILED", "RUNNING", "STARTING", "STOPPED", "SUCCEEDED"]
@@ -415,6 +438,7 @@ ContentTypeType = Literal["APPLICATION_JSON", "URL_ENCODED"]
 CrawlStateType = Literal["CANCELLED", "CANCELLING", "ERROR", "FAILED", "RUNNING", "SUCCEEDED"]
 CrawlerHistoryStateType = Literal["COMPLETED", "FAILED", "RUNNING", "STOPPED"]
 CrawlerLineageSettingsType = Literal["DISABLE", "ENABLE"]
+CrawlerProvisioningStatusType = Literal["FAILED", "PROVISIONED", "PROVISIONING"]
 CrawlerStateType = Literal["READY", "RUNNING", "STOPPING"]
 CsvHeaderOptionType = Literal["ABSENT", "PRESENT", "UNKNOWN"]
 CsvSerdeOptionType = Literal["LazySimpleSerDe", "None", "OpenCSVSerDe"]
@@ -425,6 +449,10 @@ DataFormatType = Literal["AVRO", "JSON", "PROTOBUF"]
 DataOperationType = Literal["READ", "WRITE"]
 DataQualityEncryptionModeType = Literal["DISABLED", "SSE-KMS"]
 DataQualityEngineType = Literal["PYTHON", "SPARK"]
+DataQualityEvaluationConfigLevelType = Literal["CATALOG", "DATABASE", "TABLE"]
+DataQualityEvaluationConfigManagedRulesetType = Literal["ADVANCED", "SIMPLE"]
+DataQualityEvaluationConfigTriggerType = Literal["METADATA_CHANGE", "ONCE", "SCHEDULE"]
+DataQualityEvaluationRunModeType = Literal["EVALUATION_CONFIG", "ON_DEMAND"]
 DataQualityModelStatusType = Literal["FAILED", "RUNNING", "SUCCEEDED"]
 DataQualityRuleResultStatusType = Literal["ERROR", "FAIL", "PASS"]
 DatabaseAttributesType = Literal["NAME", "TARGET_DATABASE"]
@@ -497,6 +525,7 @@ GlueRecordTypeType = Literal[
     "BIGDECIMAL", "BYTE", "DATE", "DOUBLE", "FLOAT", "INT", "LONG", "SHORT", "STRING", "TIMESTAMP"
 ]
 GlueResourceTypeType = Literal["JOB", "SESSION"]
+GovernanceModeType = Literal["IAM_ONLY", "LAKE_FORMATION"]
 HTTPMethodType = Literal["GET", "POST"]
 HudiTargetCompressionTypeType = Literal["gzip", "lzo", "snappy", "uncompressed"]
 HyperTargetCompressionTypeType = Literal["uncompressed"]
@@ -586,6 +615,7 @@ LastRefreshTypeType = Literal["FULL", "INCREMENTAL"]
 ListAssetTypesPaginatorName = Literal["list_asset_types"]
 ListBlueprintsPaginatorName = Literal["list_blueprints"]
 ListConnectionTypesPaginatorName = Literal["list_connection_types"]
+ListDataQualityEvaluationConfigsPaginatorName = Literal["list_data_quality_evaluation_configs"]
 ListDataQualityResultsV2PaginatorName = Literal["list_data_quality_results_v2"]
 ListEntitiesPaginatorName = Literal["list_entities"]
 ListFormTypesPaginatorName = Literal["list_form_types"]
@@ -611,7 +641,7 @@ MaterializedViewRefreshTypeType = Literal["FULL", "INCREMENTAL"]
 MetadataOperationType = Literal["CREATE"]
 NodeTypeType = Literal["CRAWLER", "JOB", "TRIGGER"]
 OAuth2GrantTypeType = Literal[
-    "AUTHORIZATION_CODE", "CLIENT_CREDENTIALS", "JWT_BEARER", "REFRESH_TOKEN"
+    "AUTHORIZATION_CODE", "CLIENT_CREDENTIALS", "JWT_BEARER", "REFRESH_TOKEN", "TOKEN_EXCHANGE"
 ]
 ObservationConfigurationType = Literal["ALL", "NONE"]
 ObservationModeType = Literal["FIXED", "SCHEDULED"]
@@ -663,8 +693,13 @@ SchemaDiffTypeType = Literal["SYNTAX_DIFF"]
 SchemaStatusType = Literal["AVAILABLE", "DELETING", "PENDING"]
 SchemaVersionStatusType = Literal["AVAILABLE", "DELETING", "FAILURE", "PENDING"]
 SearchAssetsPaginatorName = Literal["search_assets"]
-SearchFilterOperatorType = Literal[
-    "equals", "greaterThan", "greaterThanOrEquals", "lessThan", "lessThanOrEquals", "notExists"
+SearchFilterComparatorType = Literal[
+    "EQUALS",
+    "GREATER_THAN",
+    "GREATER_THAN_OR_EQUALS",
+    "LESS_THAN",
+    "LESS_THAN_OR_EQUALS",
+    "NOT_EXISTS",
 ]
 SearchSortOrderType = Literal["ASCENDING", "DESCENDING"]
 SeparatorType = Literal["comma", "ctrla", "pipe", "semicolon", "tab"]
@@ -678,9 +713,13 @@ SourceControlProviderType = Literal["AWS_CODE_COMMIT", "BITBUCKET", "GITHUB", "G
 StartingPositionType = Literal["earliest", "latest", "timestamp", "trim_horizon"]
 StatementStateType = Literal["AVAILABLE", "CANCELLED", "CANCELLING", "ERROR", "RUNNING", "WAITING"]
 StatisticEvaluationLevelType = Literal["Column", "Dataset", "Multicolumn"]
+StatusType = Literal[
+    "FAILED", "OBSERVING", "STOPPED", "SUCCEEDED", "TIMEOUT", "UPGRADING", "WAITING_FOR_CONSENT"
+]
 SubObjectSourceTypeType = Literal[
     "HIVE_CSV", "HIVE_JSON", "HIVE_ORC", "HIVE_PARQUET", "ICEBERG", "PLAIN_PARQUET"
 ]
+SyncStatusType = Literal["DISABLED", "ENABLED"]
 TableAttributesType = Literal["DEFAULT", "LATEST_ICEBERG_METADATA", "NAME", "TABLE_TYPE"]
 TableOptimizerEventTypeType = Literal["completed", "failed", "in_progress", "starting"]
 TableOptimizerTypeType = Literal["compaction", "orphan_file_deletion", "retention"]
@@ -715,28 +754,59 @@ UnionTypeType = Literal["ALL", "DISTINCT"]
 UnnestSpecType = Literal["FULL", "NOUNNEST", "TOPLEVEL"]
 UpdateBehaviorType = Literal["LOG", "UPDATE_IN_DATABASE"]
 UpdateCatalogBehaviorType = Literal["LOG", "UPDATE_IN_DATABASE"]
+UpgradeConsentType = Literal["APPROVE", "DECLINE"]
 ViewDialectType = Literal["ATHENA", "REDSHIFT", "SPARK"]
 ViewUpdateActionType = Literal["ADD", "ADD_OR_REPLACE", "DROP", "REPLACE"]
-WorkerTypeType = Literal["G.025X", "G.1X", "G.2X", "G.4X", "G.8X", "Standard", "Z.2X"]
+WorkerTypeType = Literal[
+    "G.025X",
+    "G.12X",
+    "G.12X.GRAVITON",
+    "G.16X",
+    "G.16X.GRAVITON",
+    "G.1X",
+    "G.1X.GRAVITON",
+    "G.2X",
+    "G.2X.GRAVITON",
+    "G.4X",
+    "G.4X.GRAVITON",
+    "G.8X",
+    "G.8X.GRAVITON",
+    "R.1X",
+    "R.1X.GRAVITON",
+    "R.2X",
+    "R.2X.GRAVITON",
+    "R.4X",
+    "R.4X.GRAVITON",
+    "R.8X",
+    "R.8X.GRAVITON",
+    "Standard",
+    "Z.2X",
+]
 WorkflowRunStatusType = Literal["COMPLETED", "ERROR", "RUNNING", "STOPPED", "STOPPING"]
 GlueServiceName = Literal["glue"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -746,18 +816,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -790,6 +863,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -828,9 +902,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -868,6 +947,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -1011,17 +1091,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -1077,7 +1161,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -1117,6 +1203,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -1180,6 +1267,7 @@ PaginatorName = Literal[
     "list_asset_types",
     "list_blueprints",
     "list_connection_types",
+    "list_data_quality_evaluation_configs",
     "list_data_quality_results_v2",
     "list_entities",
     "list_form_types",

@@ -1,0 +1,94 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sailfork"
+version = "0.197.0"
+description = "Official Python SDK for Sailfork, git hosting built for AI coding agents: a typed sync and async API client for repositories, pull requests, code review, issues, CI and sandboxes, with Anthropic and OpenAI tool definitions."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sailfork" }]
+keywords = [
+  "sailfork",
+  "sdk",
+  "api-client",
+  "git",
+  "git-hosting",
+  "github-alternative",
+  "pull-requests",
+  "code-review",
+  "issues",
+  "ci",
+  "ci-cd",
+  "devops",
+  "ai-agents",
+  "coding-agent",
+  "llm",
+  "mcp",
+  "sandbox",
+  "automation",
+  "asyncio",
+  "python",
+  "typed",
+  "pydantic",
+  "httpx",
+  "rest-api",
+  "github-api",
+  "ai",
+  "agents",
+  "agentic",
+  "ai-coding-agent",
+  "llm-tools",
+  "tool-use",
+  "function-calling",
+  "anthropic",
+  "claude",
+  "openai",
+  "human-in-the-loop",
+  "worktree",
+]
+dependencies = ["httpx==0.28.1", "pydantic==2.14.3"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Framework :: AsyncIO",
+  "Framework :: Pydantic :: 2",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: Software Development :: Version Control :: Git",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://sailfork.com"
+Documentation = "https://sailfork.com/docs/sdk"
+"API Reference" = "https://sailfork.com/docs/sdk-reference"
+Changelog = "https://sailfork.com/changelog"
+Repository = "https://sailfork.com/sailfork/sdk"
+Issues = "https://sailfork.com/sailfork/sdk/issues"
+
+[dependency-groups]
+dev = ["pyright==1.1.414"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sailfork"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"AGENTS.md" = "sailfork/AGENTS.md"
+"llms.txt" = "sailfork/llms.txt"
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"

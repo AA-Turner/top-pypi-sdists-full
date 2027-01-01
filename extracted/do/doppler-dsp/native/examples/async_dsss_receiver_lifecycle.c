@@ -77,7 +77,7 @@
  * floor. */
 #define SF DP_CCSDS_415_SF
 #define FS DP_CCSDS_415_FS
-#define SYM_RATE DP_CCSDS_415_SYM
+#define SYM_RATE DP_CCSDS_415_SYM_TEST
 #define CARRIER_HZ DP_CCSDS_415_FC_LO
 #define START_HZ 1000.0
 #define ESN0_DB 10.0
@@ -315,7 +315,10 @@ int
 main (void)
 {
   uint8_t          code[SF];
-  dp_gold_state_t *gd = dp_gold_create (934, 350, 567, 73, 10);
+  dp_gold_state_t *gd = dp_gold_create (
+      DP_CCSDS_415_GOLD_TAPS_A, DP_CCSDS_415_GOLD_SEED_A_TEST,
+      DP_CCSDS_415_GOLD_TAPS_B, DP_CCSDS_415_GOLD_SEED_B,
+      DP_CCSDS_415_GOLD_STAGES);
   DP_REQUIRE_FMT (gd != NULL, "the Gold generator opens");
   dp_gold_generate (gd, SF, code, SF);
   dp_gold_destroy (gd);
@@ -335,13 +338,14 @@ main (void)
                       (float)(ESN0_DB - 10.0 * log10 (FS / SYM_RATE)), 1.0f));
   DP_REQUIRE_FMT (em && awg, "the emitter and the noise open");
 
-  /* The receiver. The release rule is armed by the hold time; the
-     refine stage is on, as it is by default in Python. */
+  /* The receiver. It lets go once its symbol lock has been down for the hold
+     time, which this example makes shorter than the 0.3 s it comes with. */
   const char                     *why = NULL;
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create_ccsds415 (
-      code, SF, CARRIER_HZ, FADE_HOLD_S, true, FS, true, &why);
-  DP_REQUIRE_FMT (rx != NULL, "the receiver opens: %s",
-                  why ? why : "no reason given");
+      code, SF, CARRIER_HZ, FS, DP_CCSDS_415_SYM_TEST, true, &why);
+  DP_REQUIRE_FMT (
+      rx && dp_async_dsss_receiver_set_fade_hold_s (rx, FADE_HOLD_S) == DP_OK,
+      "the receiver opens: %s", why ? why : "no reason given");
 
   /* The telemetry. set_telemetry() registers every probe the receiver and
      its loops publish, under "rx."; the memory capture opens after it, since
@@ -498,8 +502,9 @@ main (void)
      carrier loop pulls in within its normal lock time. The bound follows from
      the loop's bandwidth, which the receiver sizes at the point's floor. The
      search's own seed can be hundreds of Hz out. */
-  const dp_ccsds_415_point_t p          = dp_ccsds_415_point (CARRIER_HZ, FS);
-  const double               pull_in_hz = DP_ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (
+  const dp_ccsds_415_point_t p
+      = dp_ccsds_415_point (CARRIER_HZ, FS, DP_CCSDS_415_SYM_TEST);
+  const double pull_in_hz = DP_ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (
       dp_async_dsss_receiver_carrier_bn (p.cn0_dbhz, p.chip_rate, p.code_len),
       p.chip_rate, p.code_len);
   const size_t handed[2] = { first, reacq };

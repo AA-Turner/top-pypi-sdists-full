@@ -1,0 +1,27 @@
+name: Gitleaks scan
+
+# Thin caller — all scan behavior lives in the reusable workflow. Edit it
+# there, not here: nousergon/nousergon-lib/.github/workflows/gitleaks-scan.yml
+
+on:
+  # On pull requests too: a match found only after the merge leaves main red.
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Monday 06:00 UTC — 2h ahead of the config-I2528 fleet security-alert
+    # sweep (Mon 08:00 UTC) so a fresh finding registers as a code-scanning
+    # alert before the sweep enumerates alerts for the week.
+    - cron: "0 6 * * MON"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  gitleaks:
+    uses: nousergon/nousergon-lib/.github/workflows/gitleaks-scan.yml@025333371d7599361da65e36d4bbf7e12b989432 # v0.124.524
+    with:
+      publication: true  # Refuses private references and account ids in the lines that a pull request adds.
+    secrets: inherit

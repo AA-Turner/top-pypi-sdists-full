@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel
-Version: 0.7.12
+Version: 0.7.13
 Summary: A wrapper library that provides one API to read, manipulate and writedata in different excel formats
 Home-page: https://github.com/pyexcel/pyexcel
-Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.12.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.13.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -1253,7 +1253,16 @@ In alphabetical order:
 Change log
 ================================================================================
 
-unreleased - tbd
+0.7.13 - 31.12.2026
+--------------------------------------------------------------------------------
+
+**updated**
+
+#. Keep appended labels aligned with their data after unnamed rows or columns.
+#. Keep the header position when adding columns to a copy of a sheet.
+#. Find the file type of a url when a query or a fragment follows the file name.
+
+0.7.12 - 31.12.2026
 --------------------------------------------------------------------------------
 
 **updated**

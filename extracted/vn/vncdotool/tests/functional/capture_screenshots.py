@@ -27,11 +27,11 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional
 
 _HERE = Path(__file__).resolve().parent
-# This module's own directory, for utils, plus the repo root, so the
-# script works from a checkout without vncdotool having been pip installed.
-sys.path[:0] = [str(_HERE), str(_HERE.parents[1])]
+# The repo root, so the script works from a checkout without vncdotool
+# having been pip installed.
+sys.path[:0] = [str(_HERE.parents[1])]
 
-from utils import (  # noqa: E402
+from tests.functional.utils import (  # noqa: E402
     HOST,
     VNCServer,
     capture_screenshot,
@@ -58,8 +58,8 @@ def capture(server: VNCServer, directory: Path) -> Capture:
 
     path = directory / f"{server.name}.png"
     try:
-        with probe_context(server) as env:
-            capture_screenshot(server, path, env=env)
+        with probe_context(server):
+            capture_screenshot(server, path)
     except Exception as exc:  # noqa: BLE001 - diagnostics must not fail the build
         return Capture(server, None, f"failed, {exc}")
 
@@ -110,9 +110,7 @@ def write_gallery(captures: List[Capture], directory: Path) -> Path:
         ".missing{color:#a00}"
         "img{max-width:100%;border:1px solid #ccc}"
         "</style></head><body>"
-        "<h1>vncdotool test server screenshots</h1>"
-        + "".join(sections)
-        + "</body></html>\n",
+        "<h1>vncdotool test server screenshots</h1>" + "".join(sections) + "</body></html>\n",
         encoding="utf-8",
     )
     return index

@@ -319,6 +319,8 @@ LevelInfo::LevelInfo(ImageSpec* spec_, ImageDims* dims_)
     full_pixel_range      = has_full_pixel_range(dims);
     onetile               = has_one_tile(dims);
     polecolorcomputed     = false;
+    untiled               = false;
+    autotiled             = false;
     // Allocate bit field for which tiles have been read at least once.
     if (!onetile) {
         nxtiles = (dims.width + dims.tile_width - 1) / dims.tile_width;
@@ -344,6 +346,8 @@ LevelInfo::LevelInfo(const LevelInfo& src)
     , full_pixel_range(src.full_pixel_range)
     , onetile(src.onetile)
     , polecolorcomputed(src.polecolorcomputed)
+    , untiled(src.untiled)
+    , autotiled(src.autotiled)
 {
     if (src.polecolor) {
         polecolor.reset(new float[2 * nchannels]);
@@ -850,10 +854,12 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
         ImageSpec* sispec       = nullptr;
         bool clamp_texture_dims = false;
         do {
+            bool lvl_untiled = false, lvl_autotiled = false;
             nativespec = inp->spec(nsubimages, nmip);
             if (nativespec.nchannels > std::numeric_limits<uint16_t>::max())
                 return invalid_file(
                     "Images with more than 65535 channels are not supported.");
+            OIIO::pvt::sanitize_channel_designations(nativespec);
             tempspec = nativespec;
             if (nmip == 0) {
                 OIIO::pvt::set_source_provenance(tempspec, inp->format_name(),
@@ -872,6 +878,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
             }
             if (tempspec.tile_width == 0 || tempspec.tile_height == 0) {
                 si.untiled   = true;
+                lvl_untiled  = true;
                 int autotile = imagecache().autotile();
                 // Special consideration: a file that reads groups of
                 // scanlines at a time (TIFF strips, EXR compressed chunks) is
@@ -890,7 +897,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                                    ? aligned
                                    : target;
                 }
-                si.autotiled = (autotile != 0);
+                lvl_autotiled = (autotile != 0);
                 if (autotile) {
                     // Automatically make it appear as if it's tiled
                     if (imagecache().autoscanline() || rps > 1) {
@@ -938,6 +945,8 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                 OIIO_DASSERT(dims);
             }
             si.levels.emplace_back(LevelInfo(sispec, dims));
+            si.levels.back().untiled   = lvl_untiled;
+            si.levels.back().autotiled = lvl_autotiled;
             ++nmip;
         } while (inp->seek_subimage(nsubimages, nmip));
 
@@ -1126,7 +1135,7 @@ ImageCacheFile::read_tile(ImageCachePerThreadInfo* thread_info,
         return false;
 
     // Special case for untiled images -- need to do tile emulation
-    if (si.untiled)
+    if (si.levelinfo(miplevel).untiled)
         return read_untiled(thread_info, inp.get(), id, data);
 
     // Ordinary tiled
@@ -1321,7 +1330,7 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
     ImageSpec::auto_stride(xstride, ystride, zstride, format, nchans, tw, th);
 
     bool ok = true;
-    if (subimageinfo(subimage).autotiled) {
+    if (si.levelinfo(miplevel).autotiled) {
         // Auto-tile is on, with a tile size that isn't the whole image.
         // We're only being asked for one tile, but since it's a
         // scanline image, we are forced to read (at the very least) a
@@ -1350,6 +1359,7 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
             std::string err = inp->geterror();
             if (!err.empty() && errors_should_issue())
                 imagecache().error("{}", err);
+            return false;
         }
         size_t b = (y1 - y0 + 1) * si.get_scanline_bytes(miplevel);
         thread_info->m_stats.bytes_read += b;
@@ -1385,6 +1395,13 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
         }
     } else {
         // No auto-tile -- the tile is the whole image
+        if (tw < dims.width || th < dims.height
+            || std::max(dims.tile_depth, 1) < dims.depth) {
+            if (errors_should_issue())
+                imagecache().error("Invalid tile geometry for \"{}\"",
+                                   filename());
+            return false;
+        }
         ok = inp->read_image(subimage, miplevel, chbegin, chend, format, data,
                              xstride, ystride, zstride);
         if (!ok) {
@@ -1930,6 +1947,8 @@ ImageCacheTile::read(ImageCachePerThreadInfo* thread_info)
     } else {
         // (! m_valid)
         m_used = false;  // Don't let it hold mem if invalid
+        // Never expose uninitialized or partially read pixels
+        memset(m_pixels.get(), 0, size);
         if (file.mod_time() != Filesystem::last_write_time(file.filename()))
             file.imagecache().error(
                 "File \"{}\" was modified after being opened by OIIO",
@@ -2872,7 +2891,7 @@ ImageCacheImpl::find_tile_main_cache(const TileID& id, ImageCacheTileRef& tile,
             tile->use();
             OIIO_DASSERT(id == tile->id());
             OIIO_DASSERT(tile);
-            return true;
+            return tile->valid();
         }
     }
 
@@ -3699,8 +3718,13 @@ ImageCacheImpl::get_pixels(ImageCacheFile* file,
                     TileID tileid(*file, subimage, miplevel, tx, ty, tz,
                                   cache_chbegin, cache_chend);
                     ok &= find_tile(tileid, thread_info, npixelsread == 0);
-                    if (!ok)
-                        return false;  // Just stop if file read failed
+                    if (!ok) {
+                        // Just stop if file read failed. A tile that failed
+                        // earlier hasn't issued an error for this request.
+                        if (!has_error() && file->errors_should_issue())
+                            error("Invalid tile in \"{}\"", file->filename());
+                        return false;
+                    }
                     old_tx = tx;
                     old_ty = ty;
                     old_tz = tz;
@@ -4607,11 +4631,11 @@ ImageCache::destroy(std::shared_ptr<ImageCache>& cache, bool teardown)
 bool
 ImageCache::attribute(string_view name, TypeDesc type, cspan<std::byte> value)
 {
-    if (value.size_bytes() != type.size()) {
-        errorfmt(
-            "ImageCache::attribute given a {}-byte span as data for a {}-byte attribute {} {}",
-            value.size(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() == type.size());
+    if (value.size_bytes() < type.size()) {
+        m_impl->error(
+            "ImageCache::attribute given a {}-byte span, too small for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->attribute(name, type, value.data());
@@ -4631,11 +4655,11 @@ bool
 ImageCache::getattribute(string_view name, TypeDesc type,
                          span<std::byte> value) const
 {
-    if (value.size_bytes() != type.size()) {
-        errorfmt(
-            "ImageCache::getattribute given a {}-byte span as data for a {}-byte attribute {} {}",
-            value.size(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() == type.size());
+    if (value.size_bytes() < type.size()) {
+        m_impl->error(
+            "ImageCache::getattribute given a {}-byte span, too small for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->getattribute(name, type, value.data());
@@ -4741,6 +4765,42 @@ ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
 {
     return m_impl->get_image_info(file, thread_info, subimage, miplevel,
                                   dataname, datatype, data);
+}
+
+
+
+bool
+ImageCache::get_image_info(ustring filename, int subimage, int miplevel,
+                           ustring dataname, TypeDesc datatype,
+                           span<std::byte> data)
+{
+    if (data.size_bytes() < datatype.size()) {
+        m_impl->error(
+            "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
+            data.size_bytes(), datatype.size(), datatype, dataname);
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
+        return false;
+    }
+    return m_impl->get_image_info(filename, subimage, miplevel, dataname,
+                                  datatype, data.data());
+}
+
+
+
+bool
+ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
+                           int subimage, int miplevel, ustring dataname,
+                           TypeDesc datatype, span<std::byte> data)
+{
+    if (data.size_bytes() < datatype.size()) {
+        m_impl->error(
+            "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
+            data.size_bytes(), datatype.size(), datatype, dataname);
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
+        return false;
+    }
+    return m_impl->get_image_info(file, thread_info, subimage, miplevel,
+                                  dataname, datatype, data.data());
 }
 
 

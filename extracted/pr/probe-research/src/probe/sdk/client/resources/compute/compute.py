@@ -1,5 +1,5 @@
-"""ComputeMixin, Client's methods: the team's GPU nodes and clusters as their node daemons report them, and
-the enrollment tokens that join new nodes (probe-node P0; twin: app/compute)."""
+"""ComputeMixin, Client's methods: the team's GPU machines and clusters as their machine daemons report them, and
+the enrollment tokens that join new machines (probe-node P0; twin: app/compute)."""
 
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ from probe.generated.api_paths import (
     COMPUTE_IDLE_ACTION,
     COMPUTE_IDLE_ALERTS,
     COMPUTE_INSIGHTS,
-    COMPUTE_NODE,
-    COMPUTE_NODES,
-    COMPUTE_NODE_SERIES,
+    COMPUTE_MACHINE,
+    COMPUTE_MACHINES,
+    COMPUTE_MACHINE_SERIES,
     COMPUTE_QUEUE,
     COMPUTE_QUEUE_JOB_RUNS,
     RUN_GPUS,
@@ -47,7 +47,7 @@ class ComputeMixin:
     Reads and token writes are sent straight, never queued: a token is shown once, and a refusal is the
     answer the caller acts on. Each answer is read tolerantly: a bare list or `{"<items>": [...]}`."""
 
-    def list_compute_nodes(
+    def list_compute_machines(
         self,
         *,
         state: str | None = None,
@@ -55,15 +55,15 @@ class ComputeMixin:
         provider: str | None = None,
         cluster: str | None = None,
     ) -> list[dict[str, Any]]:
-        """``GET /v1/compute/nodes``: the team's nodes, each with its cluster, GPUs and last report."""
+        """``GET /v1/compute/machines``: the team's machines, each with its cluster, GPUs and last report."""
         query = {key: value for key, value in (("state", state), ("capacity", capacity),
                                                 ("provider", provider), ("cluster", cluster)) if value}
-        return get_items(self.transport.get(COMPUTE_NODES, params=query or None), "nodes")
+        return get_items(self.transport.get(COMPUTE_MACHINES, params=query or None), "machines")
 
-    def get_compute_node(self, node_id: str) -> dict[str, Any]:
-        """``GET /v1/compute/nodes/{id}``: one node, each GPU with who is on it."""
-        answer = self.transport.get(COMPUTE_NODE.format(node_id=_quote(node_id)))
-        return dict(answer.get("node", answer)) if isinstance(answer, Mapping) else {}
+    def get_compute_machine(self, machine_id: str) -> dict[str, Any]:
+        """``GET /v1/compute/machines/{id}``: one machine, each GPU with who is on it."""
+        answer = self.transport.get(COMPUTE_MACHINE.format(machine_id=_quote(machine_id)))
+        return dict(answer.get("machine", answer)) if isinstance(answer, Mapping) else {}
 
     def list_compute_clusters(self) -> list[dict[str, Any]]:
         """``GET /v1/compute/clusters``."""
@@ -123,17 +123,17 @@ class ComputeMixin:
                                                 ("cluster", cluster)) if value}
         return _get_object(self.transport.get(COMPUTE_INSIGHTS, params=query or None))
 
-    def get_node_history(
+    def get_machine_history(
         self,
-        node_id: str,
+        machine_id: str,
         *,
         keys: list[str] | None = None,
         gpu_uuid: str | None = None,
         from_at: str | None = None,
         to_at: str | None = None,
     ) -> dict[str, Any]:
-        """``GET /v1/compute/nodes/{id}/series``: a node's 60 s metric windows (default the last hour, at most
-        7 days). ``gpu_uuid`` "" asks for node-level series only. Shorten it with `summarize_series`."""
+        """``GET /v1/compute/machines/{id}/series``: a machine's 60 s metric windows (default the last hour, at most
+        7 days). ``gpu_uuid`` "" asks for machine-level series only. Shorten it with `summarize_series`."""
         query: dict[str, str] = {}
         if keys:
             query["keys"] = ",".join(keys)
@@ -143,7 +143,7 @@ class ComputeMixin:
             query["from"] = from_at
         if to_at:
             query["to"] = to_at
-        return _get_object(self.transport.get(COMPUTE_NODE_SERIES.format(node_id=_quote(node_id)),
+        return _get_object(self.transport.get(COMPUTE_MACHINE_SERIES.format(machine_id=_quote(machine_id)),
                                               params=query or None))
 
     def list_run_gpus(self, run: str) -> list[dict[str, Any]]:
@@ -153,7 +153,7 @@ class ComputeMixin:
 
     def get_run_machine_curves(self, run: str, *, max_points: int = 60) -> dict[str, Any]:
         """``GET /v1/runs/{id or slug}/machine-curves``: the run's GPU, RAM and power as its machines measured them, for
-        the metrics it did not send itself: ``curves``, each with its ``node``, ``key``, ``gpu_index``, ``min``, ``mean``,
+        the metrics it did not send itself: ``curves``, each with its ``machine``, ``key``, ``gpu_index``, ``min``, ``mean``,
         ``max``, at most ``max_points`` ``points`` and a ``note`` of what else is in it."""
         return _get_object(self.transport.get(RUN_MACHINE_CURVES.format(run_ref=_quote(run)),
                                               params={"max_points": str(int(max_points))}))
@@ -173,13 +173,13 @@ class ComputeMixin:
         *,
         kind: str,
         labels: Mapping[str, str] | None = None,
-        max_nodes: int | None = None,
+        max_machines: int | None = None,
         expires_in_seconds: int | None = None,
         runs_submit_key_id: str | None = None,
         is_for_jobs: bool = False,
     ) -> dict[str, Any]:
         """``POST /v1/compute/enrollment-tokens``: the new token, its secret included this once.
-        ``kind`` (required): ``"single_use"`` installs one machine within 2 h (no ``max_nodes`` above 1);
+        ``kind`` (required): ``"single_use"`` installs one machine within 2 h (no ``max_machines`` above 1);
         ``"reusable"`` enrolls until it expires (a cluster, pod jobs, many hosts).
         ``runs_submit_key_id``: a SkyPilot queue reader's server key (yours), revoked with the token's cluster.
         ``is_for_jobs``: jobs a launcher starts later enroll with it, so removing one machine keeps it."""
@@ -191,8 +191,8 @@ class ComputeMixin:
         body: dict[str, Any] = {"name": str(name).strip(), "kind": str(kind)}
         if labels:
             body["labels"] = dict(labels)
-        if max_nodes is not None:
-            body["max_nodes"] = int(max_nodes)
+        if max_machines is not None:
+            body["max_machines"] = int(max_machines)
         if expires_in_seconds is not None:
             body["expires_in_seconds"] = int(expires_in_seconds)
         if runs_submit_key_id:
@@ -205,10 +205,10 @@ class ComputeMixin:
         """``GET /v1/compute/enrollment-tokens``: the team's tokens, never their secrets."""
         return get_items(self.transport.get(COMPUTE_ENROLLMENT_TOKENS), "tokens")
 
-    def revoke_enrollment_token(self, token_id: str, *, should_revoke_nodes: bool = False) -> None:
-        """``DELETE /v1/compute/enrollment-tokens/{id}``: no new node joins with it; joined nodes stay, unless
-        ``should_revoke_nodes`` (``?revoke_nodes=true``), which revokes the nodes it enrolled too."""
-        query = {"revoke_nodes": "true"} if should_revoke_nodes else None
+    def revoke_enrollment_token(self, token_id: str, *, should_revoke_machines: bool = False) -> None:
+        """``DELETE /v1/compute/enrollment-tokens/{id}``: no new machine joins with it; joined machines stay, unless
+        ``should_revoke_machines`` (``?revoke_machines=true``), which revokes the machines it enrolled too."""
+        query = {"revoke_machines": "true"} if should_revoke_machines else None
         self.transport.request("DELETE", COMPUTE_ENROLLMENT_TOKEN.format(token_id=_quote(token_id)), params=query,
                                idempotent=True)
 
@@ -249,7 +249,7 @@ def read_run_compute(client: Any, run: str, *, max_points: int = 60) -> dict[str
 
 
 def summarize_series(history: Mapping[str, Any], *, max_points: int = 60) -> list[dict[str, Any]]:
-    """Each series of a `get_node_history` answer as last/min/mean/max plus at most ``max_points`` points
+    """Each series of a `get_machine_history` answer as last/min/mean/max plus at most ``max_points`` points
     (bucket means, each stamped with its bucket's last time). 7 days is 10,080 windows per key per GPU."""
     out = []
     for series in history.get("series") or ():
@@ -297,7 +297,7 @@ def _get_object(answer: Any) -> dict[str, Any]:
 def _quote(segment: str) -> str:
     value = str(segment or "").strip().removeprefix("id:")
     if not value:
-        raise errors.ValidationError("name the node or token: an id can't be empty")
+        raise errors.ValidationError("name the machine or token: an id can't be empty")
     if value in {".", ".."}:  # quote() keeps dots: `/v1/runs/../gpus` would read another route
         raise errors.ValidationError(f"{value!r} is not an id")
     return quote(value, safe="")

@@ -1,0 +1,66 @@
+[project]
+name = "tsp-client"
+description = "An IETF Time-Stamp Protocol (TSP) (RFC 3161) client"
+readme = "README.rst"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Andrey Kislyuk", email = "kislyuk@gmail.com" }]
+dynamic = ["version"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "certifi",
+    "cryptography >= 50",
+    "requests >= 2.33.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/pyauth/tsp-client"
+Documentation = "https://pyauth.github.io/tsp-client/"
+"Change Log" = "https://github.com/pyauth/tsp-client/blob/main/Changes.rst"
+"Issue Tracker" = "https://github.com/pyauth/tsp-client/issues"
+
+[project.optional-dependencies]
+tests = [
+    "build",
+    "coverage",
+    "mypy",
+    "ruff",
+    "types-requests",
+    "wheel",
+]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "tsp_client/version.py"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/AGENTS.md"]
+
+[tool.coverage.run]
+source = ["tsp_client"]
+omit = ["tsp_client/version.py"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+unfixable = ["F401"]

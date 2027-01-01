@@ -182,7 +182,8 @@ add_num_or_range (cJSON *o, const char *key, double lo, double hi, int ranged)
    names the wrong stage. */
 _Static_assert (DP_WFM_STAGE_CRC16 == 0 && DP_WFM_STAGE_RS == 1
                     && DP_WFM_STAGE_RANDOMISE == 2 && DP_WFM_STAGE_CONV == 3
-                    && DP_WFM_STAGE_INTERLEAVE == 4 && DP_N_STAGE_KINDS == 5,
+                    && DP_WFM_STAGE_INTERLEAVE == 4 && DP_WFM_STAGE_BCH == 5
+                    && DP_N_STAGE_KINDS == 6,
                 "DP_STAGE_KIND_NAMES is indexed by dp_wfm_stage_kind_t");
 _Static_assert (DP_WFM_STAGE_USER >= DP_N_STAGE_KINDS,
                 "a named stage kind must not collide with a caller's own");
@@ -190,7 +191,7 @@ _Static_assert (DP_WFM_STAGE_USER >= DP_N_STAGE_KINDS,
 /* One numeric member of a frame's field or stage, named ONCE for both
  * directions.
  *
- * A stage carries six of these and a field three. That is the size at which
+ * A stage carries six of these and a field eight. That is the size at which
  * a hand-written emitter list and a hand-written parser list start to
  * disagree, and the disagreement is silent: every key here has a meaningful
  * zero default, so one added to the writer and forgotten in the reader
@@ -199,13 +200,14 @@ _Static_assert (DP_WFM_STAGE_USER >= DP_N_STAGE_KINDS,
  * this reason; this is the same move applied to both directions at once.
  *
  * @p wide says which member type the offset points at, because a field mixes
- * `size_t` (reps, bits) with `unsigned` (derived_by), and reading one as the
- * other is precisely the corruption a shared list exists to prevent. */
+ * `size_t` (bits) with `unsigned` (derived_by) and `int` (count_offset), and
+ * reading one as the other is precisely the corruption a shared list exists
+ * to prevent. */
 typedef struct
 {
   const char *key;
   size_t      off;  /**< offsetof into the owning struct   */
-  int         wide; /**< 1 = size_t member, 0 = unsigned   */
+  int         wide; /**< 1 = size_t, 0 = unsigned, 2 = int */
 } num_key_t;
 
 #define STAGE_KEY(m) { #m, offsetof (dp_wfm_stage_t, m), 0 }
@@ -218,6 +220,12 @@ static const num_key_t STAGE_KEYS[] = {
 static const num_key_t FIELD_KEYS[] = {
   { "bits", offsetof (dp_wfm_field_t, bits), 1 },
   { "derived_by", offsetof (dp_wfm_field_t, derived_by), 0 },
+  { "count_first", offsetof (dp_wfm_field_t, count_first), 0 },
+  { "count_fields", offsetof (dp_wfm_field_t, count_fields), 0 },
+  { "count_unit", offsetof (dp_wfm_field_t, count_unit), 0 },
+  { "count_offset", offsetof (dp_wfm_field_t, count_offset), 2 },
+  { "marker", offsetof (dp_wfm_field_t, marker), 0 },
+  { "fixed", offsetof (dp_wfm_field_t, fixed), 0 },
 };
 #define N_FIELD_KEYS (sizeof FIELD_KEYS / sizeof *FIELD_KEYS)
 
@@ -230,8 +238,9 @@ add_num_keys (cJSON *o, const void *base, const num_key_t *keys, size_t n)
   for (size_t i = 0; i < n; i++)
     {
       const void  *p = (const char *)base + keys[i].off;
-      const double v = keys[i].wide ? (double)*(const size_t *)p
-                                    : (double)*(const unsigned *)p;
+      const double v = keys[i].wide == 2   ? (double)*(const int *)p
+                       : keys[i].wide == 1 ? (double)*(const size_t *)p
+                                           : (double)*(const unsigned *)p;
       if (v != 0.0)
         cJSON_AddNumberToObject (o, keys[i].key, v);
     }
@@ -240,10 +249,10 @@ add_num_keys (cJSON *o, const void *base, const num_key_t *keys, size_t n)
 /* Read every member named by @p keys; an absent key is 0. The inverse of
    add_num_keys, from the same list -- which is the whole point of the list.
 
-   A number must be a whole, non-negative value that the member holds
-   exactly: below 2^53 for a size_t (a JSON double holds no more, so a larger
-   "bits" is already a rounded number, and a 2^64 - 2048 cast to size_t is
-   the wrap the layout would then sum), below UINT_MAX for an unsigned. The
+   A number must be a whole value that the member holds exactly, negative
+   only for an int: below 2^53 for a size_t (a JSON double holds no more, so a
+   larger "bits" is already a rounded number, and a 2^64 - 2048 cast to size_t
+   is the wrap the layout would then sum), below UINT_MAX for an unsigned. The
    cast of an out-of-range double is undefined, so it is refused before it is
    made, with its own sentence. */
 static int
@@ -256,18 +265,25 @@ read_num_keys (const cJSON *o, void *base, const num_key_t *keys, size_t n,
       const double v = num (o, keys[i].key, 0);
       /* 2^53 for a size_t, 2^32 for an unsigned: the cast below is exact
          and in range for every value this accepts. */
-      const double hi = keys[i].wide ? 9007199254740992.0 /* 2^53 */
-                                     : (double)UINT_MAX + 1.0;
-      if (v < 0.0 || v != floor (v) || v >= hi)
+      const double hi = keys[i].wide == 2   ? (double)INT_MAX + 1.0
+                        : keys[i].wide == 1 ? 9007199254740992.0 /* 2^53 */
+                                            : (double)UINT_MAX + 1.0;
+      const double lo = keys[i].wide == 2 ? (double)INT_MIN : 0.0;
+      if (!(v >= lo) || v != floor (v) || v >= hi)
         {
-          *why = keys[i].wide
+          *why = keys[i].wide == 2
+                     ? "a field's \"count_offset\" must be a whole number "
+                       "that fits an int"
+                 : keys[i].wide == 1
                      ? "a field's \"bits\" must be a whole number below "
                        "2^53, the largest a JSON number holds exactly"
                      : "a field's or stage's count must be a whole number "
                        "below 2^32";
           return -1;
         }
-      if (keys[i].wide)
+      if (keys[i].wide == 2)
+        *(int *)p = (int)v;
+      else if (keys[i].wide == 1)
         *(size_t *)p = (size_t)v;
       else
         *(unsigned *)p = (unsigned)v;
@@ -422,7 +438,7 @@ read_data_identity (const cJSON *so, uint64_t *bits, uint64_t *h,
 }
 
 /* Refuse a data file that is not the one the record sent: its length or
-   its dp_hash64 differs (payload-data-source.md 4.8). Before the first
+   its dp_hash64 differs (docs/design/frames.md). Before the first
    sample, so a replay never sends different data under the same record.
    The reason names the file and BOTH hashes, so it is formatted, into a
    thread-local buffer as refuse_unknown_keys does: no static sentence can
@@ -459,8 +475,8 @@ check_data_identity (const char *path, uint64_t bits, uint64_t want,
 /* A scene's "data_from_file": a path to a file of packed octets, owned by
  * the source from here (free_src_bits). stdin is refused BY NAME: a scene
  * is replayed from its record, and stdin's bytes are gone once read, so
- * `-` belongs to `wfmgen --data-from-file -` alone (payload-data-source.md
- * section 4.8). Returns 0, or -1 with the reason in @p why. */
+ * `-` belongs to `wfmgen --data-from-file -` alone (docs/design/frames.md,
+ * "Sending"). Returns 0, or -1 with the reason in @p why. */
 static int
 read_data_file (const cJSON *so, dp_wfm_source_t *out, const char *base,
                 replay_t *rp, const char **why)
@@ -540,11 +556,13 @@ frame_desc_obj (const dp_wfm_frame_desc_t *d)
         cJSON_AddStringToObject (fo, "name", f->name);
       /* A field with bits is its Field text -- `*REPS` included -- through
          the one printer of the grammar; a DERIVED field has no text form
-         and is its length and producing stage (frame-description.md F.3). */
-      if (f->derived_by)
-        add_num_keys (fo, f, FIELD_KEYS, N_FIELD_KEYS);
-      else
+         and is its length and producing stage (docs/design/frames.md),
+         and a COUNT is its length and what it counts. The numbers are written
+         for every field: one with bits may carry a receiver's mark, and the
+         rest are zero there. */
+      if (!f->derived_by && !f->count_fields)
         add_field_text (fo, "spec", f);
+      add_num_keys (fo, f, FIELD_KEYS, N_FIELD_KEYS);
       cJSON_AddItemToArray (fields, fo);
     }
 
@@ -1071,7 +1089,7 @@ parse_source_obj (const cJSON *so, dp_wfm_source_t *out, const char *base,
                   const char **why)
 {
   /* Keys a Field replaced, refused by name with what replaced them -- never
-     read as aliases (docs/design/frame-description.md F.3). */
+     read as aliases. */
   static const struct
   {
     const char *key, *why;
@@ -1101,7 +1119,7 @@ parse_source_obj (const cJSON *so, dp_wfm_source_t *out, const char *base,
                   "\"frame\" description -- give the generated one as its "
                   "\"spec\", e.g. \"pn:63:6\"" },
     /* The coding sugar: a coded frame is a description, "frame", whose
-       stages name the spans they cover (frame-description.md R). */
+       stages name the spans they cover (docs/design/frames.md). */
     { "rs_depth", "\"rs_depth\" is retired: a coded frame is a \"frame\" "
                   "description -- add an RS stage over its data group" },
     { "randomise", "\"randomise\" is retired: a coded frame is a "

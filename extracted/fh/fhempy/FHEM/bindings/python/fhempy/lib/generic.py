@@ -11,6 +11,54 @@ from . import utils
 _README_CACHE = {}
 _JS_ESCAPED_LT = r"\u003c"
 
+# Page of a module with something of its own on it: the tables of FHEMWEB (set,
+# readings, attributes, internals) are folded behind one link, everyday use needs
+# none of them. The browser remembers who wants to see them. A page which stays
+# (nearly) empty keeps its tables.
+FOLD_TABLES = r"""
+        <style>
+        .fhempyFold { display: none !important; }
+        #fhempyFoldLink { margin: 12px 0; }
+        </style>
+        <script type="text/javascript">
+        $(document).ready(function() {
+          var content = document.getElementById("content");
+          // Fresh UI has a part of the page for each of them
+          if (!content || $("html").hasClass("fhth")) return;
+          var parts = $(content).find("div.makeSelect, div.makeTable.internals, " +
+            "div.makeTable.readings, div.makeTable.attributes");
+          if (!parts.length || document.getElementById("fhempyFoldLink")) return;
+          var german = /^de/i.test(navigator.language || "");
+          var link = $("<div>", {id: "fhempyFoldLink"}).append($("<a>", {href: "#"}));
+          var open = false, tries = 0;
+          try { open = localStorage.getItem("fhempyTables") === "1"; } catch (e) { }
+          function draw() {
+            parts.toggleClass("fhempyFold", !open);
+            link.find("a").text(german
+              ? "Readings und Attribute " + (open ? "ausblenden" : "zeigen")
+              : (open ? "Hide" : "Show") + " readings and attributes");
+          }
+          link.find("a").on("click", function(event) {
+            event.preventDefault();
+            open = !open;
+            try { localStorage.setItem("fhempyTables", open ? "1" : "0"); } catch (e) { }
+            draw();
+          });
+          // most pages are filled by a script which is still loading
+          function look() {
+            var height = parts[0].getBoundingClientRect().top -
+              parts[0].parentNode.getBoundingClientRect().top;
+            if (height > 100) {
+              link.insertBefore(parts[0]);
+              draw();
+            } else if (++tries < 40) {
+              setTimeout(look, 250);
+            }
+          }
+          look();
+        });
+        </script>"""
+
 
 class FhemModule:
     def __init__(self, logger):
@@ -24,6 +72,8 @@ class FhemModule:
         self._conf_set = {}
         self._conf_get = {}
         self._conf_attr = {}
+        # value of the attribute group for new devices, default: the module
+        self.default_group = None
         self._errors_default = None
         self._poll_errors = []
         self._wake_watches = []
@@ -206,6 +256,8 @@ class FhemModule:
             "###README_HELP_STRING###",
             json.dumps(readme_str).replace("<", _JS_ESCAPED_LT),
         )
+        if type(self).FW_detailFn is not FhemModule.FW_detailFn:
+            ret += FOLD_TABLES
 
         return ret
 
@@ -280,7 +332,8 @@ class FhemModule:
             if info["attr"]["group"] == "":
                 await fhem.CommandAttr(
                     self.hash,
-                    (f"{self.hash['NAME']} group {self.hash['FHEMPYTYPE']}"),
+                    f"{self.hash['NAME']} group"
+                    f" {self.default_group or self.hash['FHEMPYTYPE']}",
                 )
 
     # FHEM FUNCTION

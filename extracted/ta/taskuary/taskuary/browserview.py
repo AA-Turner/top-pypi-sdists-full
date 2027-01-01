@@ -109,7 +109,7 @@ def program() -> str:
     if p and gate.is_gate(p):
         p = next((x for d in os.environ.get('PATH', '').split(os.pathsep) if d
                   and (x := shutil.which('agent-browser', path=d)) and not gate.is_gate(x)), None)
-    p = p or browserruntime.find()
+    p = p and browserruntime.instead(p) or p or browserruntime.find()
     if os.name == 'nt' and p.lower().endswith(('.cmd', '.bat')):
         import platform
         arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
@@ -424,7 +424,29 @@ def his_tab(sid: str) -> str:
         tabs = {x for x in browsergate.owner_tabs(server.store, int(tid), sid) if x} if tid else set()
     except Exception as e:
         logger.debug(f'browser {sid}: whose tab it is was not read - {e}'); return ''
-    return next((t['id'] for t in pages(sid) if t.get('id') in tabs), '') if tabs else ''
+    if not tabs: return ''
+    ids = [t.get('id') for t in pages(sid)]
+    tab, by = next((i for i in ids if i in tabs), ''), dict(_POPPED.get(sid) or {})
+    # ...and the window his own tab opened stands in front of it until it closes (_popped)
+    while tab and (kid := next((i for i in ids if by.get(i) == tab), '')): tab = kid; by.pop(kid)
+    return tab
+
+
+# A WINDOW HIS TAB OPENS IS HIS (the owner, 2026-12-31: "sign in with google did not work as well? the popup is not showing"): a sign-in was handed
+# to him, he pressed Sign in with Google, and the view held to his tab while Google asked him for an account in a window he was never shown.
+# {session: {the window: the tab that opened it}}, kept as each appears - one opened before the step was his is no part of it
+_POPPED: dict = {}
+def _popped(sid: str, tab: str, new: list) -> set:
+    "Keep which of the `new` pages his `tab` opened. -> the ones Chrome did not answer for, to be asked again."
+    from . import signin
+    try:
+        c = signin.Cdp(devtools_url(sid), tab, exact=True)
+        try: by = {t.get('targetId'): t.get('openerId') or '' for t in c.call('Target.getTargets', top=True).get('targetInfos') or []}
+        finally: c.close()
+    except Exception as e: logger.debug(f'browser {sid}: who opened its new window was not read - {e}'); by = {}
+    for t in new:
+        if by.get(t['id']) == tab: _POPPED.setdefault(sid, {})[t['id']] = tab; logger.info(f'browser {sid}: the window his tab opened is shown to him')
+    return {t['id'] for t in new} - set(by)
 
 
 def front(sid: str, tab: str) -> bool:
@@ -594,8 +616,9 @@ def _follow(sid, stop, every, switch) -> None:
         new = [t for t in ts if t['id'] not in known]
         # A just-started watcher can already have the clicked tab in its initial list.
         clicked = _opening_tab(sid)
-        target = clicked if clicked in ids else (new[-1]['id'] if new else '')
-        if target and sid not in FILLING and not his_tab(sid):                 # ...never off the tab handed to him
+        target, late = clicked if clicked in ids else (new[-1]['id'] if new else ''), set()
+        if target and sid not in FILLING and (his := his_tab(sid)): late = _popped(sid, his, new)     # ...never off the tab handed to him, but for a window it opened
+        elif target and sid not in FILLING:
             came_from = came_from or active_tab(sid)
             if switch(sid, target): logger.info(f'browser {sid}: the view follows the new tab')
             elif clicked == target: logger.warning(f'browser {sid}: the driver could not switch to the clicked link')
@@ -605,7 +628,7 @@ def _follow(sid, stop, every, switch) -> None:
             switch(sid, came_from); came_from = ''                     # ...its window closed: back where it came from
         for t in ts:
             if t['id'] in known: refused(sid, t.get('url'))
-        known = ids
+        known = ids - late
 
 
 # A HUMAN CHECK IS HIS - handed to him by the agent that reads the page (hand_over), never by a frame Taskuary spots: walk 7, 2026-11-23,
@@ -1031,9 +1054,9 @@ def close(sid: str, tid: int = None):
         with _RESIZE_LOCK: _RESIZING.pop(sid, None)
         if exe and _read(session_name(sid), 'stream'):
             _safe_keep(sid)                                        # what it holds now, whether or not agent-browser's own save on close works
-            shut(sid, exe, 'could not close the browser of')
+            _quit_chrome(sid); shut(sid, exe, 'could not close the browser of')
         _end_daemon(sid)
-        _CACHE.pop(sid, None); LAST.pop(sid, None); _BEGAN.pop(str(sid), None); [_MOVED.pop(k, None) for k in [k for k in _MOVED if k[0] == str(sid)]]; listed(sid, False); _forget_profile(sid)
+        _CACHE.pop(sid, None); LAST.pop(sid, None); _POPPED.pop(sid, None); _BEGAN.pop(str(sid), None); [_MOVED.pop(k, None) for k in [k for k in _MOVED if k[0] == str(sid)]]; listed(sid, False); _forget_profile(sid)
     with _START_LOCKS_GUARD:
         if _START_LOCKS.get(sid) is lock: _START_LOCKS.pop(sid, None)
 
@@ -1170,6 +1193,16 @@ def front_tab(sid: str, site: str) -> bool:
     return bool(hit) and switch_tab(sid, str(hit['id']))
 
 
+def _other_page(sid: str, named: str) -> str:
+    "The address session `sid` shows where it is another host of the site `named` belongs to, with no sign-in on it - else ''."
+    from urllib.parse import urlsplit
+    from . import signin
+    url, want = signin_url(sid)[1], named.removeprefix('www.')
+    host = (urlsplit(str(url or '')).hostname or '').lower()
+    if not want or not host or host == want or host.endswith('.' + want) or signin.registrable(host) != signin.registrable(want): return ''
+    return '' if signin.shows_signin(sid) else str(url).split('?')[0]
+
+
 def left_on_signin(store, tid: int, sid: str) -> bool:
     """A turn ended asking nothing, its browser on a page that asks for a password: would that sign-in be his step now? NO TURN'S END READS IT
     (locked rule 5: a step on a page is his only where its agent hands it over - turnend.file reads `handing`); a locked contract test asks it.
@@ -1212,6 +1245,11 @@ def hand_over(store, tid: int, what: str = '', site: str = '', sid: str = None, 
     # ...THE STEP IS ON THE TAB OF THE SITE IT NAMES (walk 9, CLI 8: three sites in three tabs, and "Sign in to Reddit" was handed over as "Your
     # turn in the browser on linkedin.com" - the tab in front): that tab comes to the front, so what he is shown and named is that page's own
     if site: front_tab(sid, signin.clean_claim(site))
+    # ...AND THE PAGE IS THAT ONE (the owner, 2026-12-31: "why is it on the screen to signing?"): "Sign in to Ahrefs" named its app's address over the
+    # vendor's free tool page, no sign-in on it, under a card that said the page is open beside it
+    if elsewhere := _other_page(sid, signin.clean_claim(site)):
+        return {'ok': False, 'why': f'nothing was handed to him - the page open is {elsewhere}, not {signin.clean_claim(site)}. Next: open that page, then hand_over '
+                                    'again - or leave `site` out where the step is on the page that is open'}
     # ...AND AN ERROR PAGE IS THE AGENT'S, NEVER HIS (CLI 4: LinkedIn's own error page was handed to him as a "security check") - but a page
     # that turned a sign-in away (401/403) is his to get past (a recorded walk, 2026-12-03: refused there, the agent had no way on for 5 minutes)
     # ...with the read that answers it, where Taskuary reads that service itself (the dev walk, 2026-12-10: a connected host's private page, a 404)
@@ -1350,6 +1388,7 @@ def seed(sid: str, store=None) -> int:
     with _KEEP_LOCK:
         d = home() / 'sessions'; d.mkdir(parents=True, exist_ok=True)
         (d / PROFILES).write_text(json.dumps({**kept, session_name(sid): mine}), encoding='utf-8')
+    if not _own_state(sid).exists() and (n := _take_up(sid, mine)) is not None: return n          # ...the task's own Chrome holds its sign-ins
     ours = lambda ws: not walled or (ws is not None and ws in ('', mine))
     own = _own_state(sid)
     # Restoring every closed browser's transient sign-in cookies mixes unrelated login attempts.
@@ -1448,6 +1487,8 @@ def forget_site(site: str) -> int:
     if not site: return 0
     ours = lambda h: bool(h) and (h == site or h.endswith('.' + site))
     n = 0
+    for p in _profile('x').parent.glob('task-*'):          # ...a Chrome put away for its task goes whole: its files are Chrome's own
+        if _holds(p, site): shutil.rmtree(p, ignore_errors=True); n += 1
     for p in _kept_state():
         try: d = json.loads(p.read_text(encoding='utf-8'))
         except (OSError, ValueError): continue                  # not ours to read (sealed, half-written): left as it is
@@ -1597,10 +1638,66 @@ def installed_chrome() -> str:
 def _profile(sid: str) -> Path:
     from . import config
     return config.home() / 'browser-profiles' / session_name(sid)
+# A TASK KEEPS ITS OWN CHROME (the owner, 2026-12-31: signed in to Google by hand, Taskuary restarted, and its next browser was signed out). Each session began
+# a fresh profile with the last one's cookies copied in, and a site that changes its cookies as it goes takes a copy that is behind for a stolen one. A closed session's
+# profile is put away under its task, and that task's next browser is that same Chrome: nothing is copied but the cookies Chrome drops as it quits
+KEPT_PROFILES, OF, PASSING = 12, 'taskuary-task.json', 'taskuary-passing.json'
+def _of_task(prof: Path) -> dict:
+    try: return json.loads((prof / OF).read_text(encoding='utf-8')) or {}
+    except (OSError, ValueError): return {}
+def _put_away(sid: str) -> bool:
+    "Session `sid`'s profile, kept for its task's next browser. False where it names no task or could not be moved: its cookies are kept beside it either way (keep)."
+    prof = _profile(sid); tid = _of_task(prof).get('tid')
+    if not tid: return False
+    to = prof.parent / f'task-{int(tid)}'
+    try: jar = json.loads(_own_state(sid).read_text(encoding='utf-8')).get('cookies') or []
+    except (OSError, ValueError, AttributeError): jar = []
+    try:
+        (prof / PASSING).write_text(json.dumps([c for c in jar if isinstance(c, dict) and (c.get('session') or c.get('expires') == -1)]), encoding='utf-8')
+        shutil.rmtree(to, ignore_errors=True)
+        for wait in (.2, .5, 1, 2, 0):          # ...a Chrome that is still going holds its files a moment
+            try: os.replace(prof, to); break
+            except OSError:
+                if not wait: raise
+                time.sleep(wait)
+        for old in sorted(prof.parent.glob('task-*'), key=lambda p: (p / OF).stat().st_mtime if (p / OF).exists() else 0)[:-KEPT_PROFILES]: shutil.rmtree(old, ignore_errors=True)
+        return True
+    except OSError as e: logger.warning(f'the browser of task {tid} starts afresh next time: its profile was not kept - {e}'); return False
+def _take_up(sid: str, hat: str) -> int | None:
+    "Its task's own Chrome, for session `sid`: the cookies it is given beside what it holds - None where there is none, or another browser of the task has it."
+    from . import terminal as hub_term
+    tid, prof = getattr(hub_term.get(sid), 'task_id', None), _profile(sid)
+    if not tid: return None
+    jar = None
+    if not prof.exists() and (was := prof.parent / f'task-{int(tid)}').is_dir() and _of_task(was).get('hat') == hat:
+        try: os.replace(was, prof); jar = json.loads((prof / PASSING).read_text(encoding='utf-8'))
+        except (OSError, ValueError) as e: logger.warning(f'the browser task {tid} had is not taken up - {e}'); jar = [] if prof.exists() else None
+    prof.mkdir(parents=True, exist_ok=True); (prof / OF).write_text(json.dumps({'tid': int(tid), 'hat': hat}), encoding='utf-8')
+    if jar is None: return None
+    _own_state(sid).write_text(json.dumps({'cookies': jar, 'origins': []}), encoding='utf-8'); return len(jar)
+def _holds(prof: Path, site: str) -> bool:
+    "Whether a profile put away holds cookies of `site` - and True where it cannot be read, so a sign-in he removed is never left behind."
+    import sqlite3
+    f = next((p for p in (prof / 'Default' / 'Network' / 'Cookies', prof / 'Default' / 'Cookies') if p.exists()), None)
+    if not f: return False
+    try:
+        with contextlib.closing(sqlite3.connect(f'{f.as_uri()}?mode=ro', uri=True, timeout=2)) as c: hosts = [str(h).lstrip('.') for h, in c.execute('SELECT DISTINCT host_key FROM cookies')]
+    except sqlite3.Error: return True
+    return any(h == site or h.endswith('.' + site) for h in hosts)
+def _quit_chrome(sid: str) -> None:
+    "Chrome asked to quit as his own does, so what it holds is on its disk: ended by force, the last half minute's cookies were not."
+    import urllib.request
+    try:
+        port = _PORTS.get(str(sid)) or int(port_file(session_name(sid)).read_text(encoding='utf-8'))
+        if not _listening(port): return
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{port}/json/version', timeout=3) as r: ws = json.loads(r.read())['webSocketDebuggerUrl']
+        from websockets.sync.client import connect
+        with connect(ws, open_timeout=3, close_timeout=1) as c: c.send('{"id":1,"method":"Browser.close"}')
+        _until(5, lambda: not _listening(port))
+    except Exception as e: logger.debug(f'the browser of {sid} did not quit when asked: {e}')
 def _forget_profile(sid: str) -> None:
-    "A closed session's profile goes: its sign-ins were kept already (keep, at close), and a profile per session would only pile up."
-    import shutil
-    shutil.rmtree(_profile(sid), ignore_errors=True)
+    "A closed session's profile is its task's (_put_away), and goes where it is no task's: a profile per session would only pile up."
+    if not _put_away(sid): shutil.rmtree(_profile(sid), ignore_errors=True)
     with _PORTS_LOCK: _PORTS.pop(str(sid), None)
     port_file(session_name(sid)).unlink(missing_ok=True)
 
@@ -1838,7 +1935,7 @@ def close_orphans() -> int:
     for sid, pid in _listed().items():
         done = False
         if exe and _read(session_name(sid), 'stream'):
-            done = shut(sid, exe, 'could not close the left-over browser')
+            _quit_chrome(sid); done = shut(sid, exe, 'could not close the left-over browser')
         n += _end_daemon(sid, pid) or done
         listed(sid, False); _forget_profile(sid)
     if n: logger.info(f'closed {n} browser(s) the last run left open')

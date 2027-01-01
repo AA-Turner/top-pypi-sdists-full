@@ -64,6 +64,8 @@ def parse_datetime(string: str, default_timezone: datetime.tzinfo) -> datetime.d
         dt = dateutil.parser.isoparse(string)
     except ValueError:
         raise errors.DatetimeSyntaxError('invalid datetime literal', string) from None
+    except OverflowError:
+        raise errors.ArithmeticError('datetime is out of range') from None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=default_timezone)
     return dt
@@ -113,6 +115,7 @@ def parse_timedelta(string: str) -> datetime.timedelta:
 
     :param str string: The string to parse.
     :rtype: datetime.timedelta
+    :raises ~rule_engine.errors.ArithmeticError: The time period is too large for a :py:class:`datetime.timedelta`.
     """
     if string == "P":
         raise errors.TimedeltaSyntaxError('empty timedelta string', string)
@@ -126,10 +129,13 @@ def parse_timedelta(string: str) -> datetime.timedelta:
             for key, val in match.groupdict().items()
     }
 
-    return datetime.timedelta(
-            weeks=groups['weeks'],
-            days=groups['days'],
-            hours=groups['hours'],
-            minutes=groups['minutes'],
-            seconds=groups['seconds'],
-    )
+    try:
+        return datetime.timedelta(
+                weeks=groups['weeks'],
+                days=groups['days'],
+                hours=groups['hours'],
+                minutes=groups['minutes'],
+                seconds=groups['seconds'],
+        )
+    except OverflowError:
+        raise errors.ArithmeticError('timedelta is out of range') from None

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -28,7 +28,6 @@ from lib.request import inject
 from lib.takeover.udf import UDF
 from lib.takeover.web import Web
 from lib.takeover.xp_cmdshell import XP_cmdshell
-from lib.utils.safe2bin import safechardecode
 from thirdparty.six.moves import input as _input
 
 class Abstraction(Web, UDF, XP_cmdshell):
@@ -65,7 +64,7 @@ class Abstraction(Web, UDF, XP_cmdshell):
             self.h2ExecCmd(cmd, silent=silent)
 
         else:
-            errMsg = "Feature not yet implemented for the back-end DBMS"
+            errMsg = "feature not yet implemented for the back-end DBMS"
             raise SqlmapUnsupportedFeatureException(errMsg)
 
     def evalCmd(self, cmd, first=None, last=None):
@@ -90,10 +89,10 @@ class Abstraction(Web, UDF, XP_cmdshell):
             retVal = self.h2EvalCmd(cmd, first, last)
 
         else:
-            errMsg = "Feature not yet implemented for the back-end DBMS"
+            errMsg = "feature not yet implemented for the back-end DBMS"
             raise SqlmapUnsupportedFeatureException(errMsg)
 
-        return safechardecode(retVal)
+        return retVal
 
     def runCmd(self, cmd):
         choice = None
@@ -139,6 +138,11 @@ class Abstraction(Web, UDF, XP_cmdshell):
                 infoMsg += "operating system command execution"
                 logger.info(infoMsg)
 
+            elif Backend.isDbms(DBMS.H2):
+                infoMsg = "going to use a Java function alias for "
+                infoMsg += "operating system command execution"
+                logger.info(infoMsg)
+
             else:
                 errMsg = "feature not yet implemented for the back-end DBMS"
                 raise SqlmapUnsupportedFeatureException(errMsg)
@@ -180,7 +184,7 @@ class Abstraction(Web, UDF, XP_cmdshell):
             return
 
         if not conf.direct and not isStackingAvailable():
-            errMsg = "stacked queries are not supported hence sqlmap cannot "
+            errMsg = "stacked queries are not supported, hence sqlmap cannot "
             errMsg += "execute statements as another user. The execution "
             errMsg += "will continue and the DBMS credentials provided "
             errMsg += "will simply be ignored"
@@ -189,10 +193,10 @@ class Abstraction(Web, UDF, XP_cmdshell):
             return
 
         if Backend.isDbms(DBMS.MSSQL):
-            msg = "on Microsoft SQL Server 2005 and 2008, OPENROWSET function "
+            msg = "on Microsoft SQL Server 2005 and later, OPENROWSET function "
             msg += "is disabled by default. This function is needed to execute "
             msg += "statements as another DBMS user since you provided the "
-            msg += "option '--dbms-creds'. If you are DBA, you can enable it. "
+            msg += "option '--dbms-cred'. If you are a DBA, you can enable it. "
             msg += "Do you want to enable it? [Y/n] "
 
             if readInput(msg, default='Y', boolean=True):
@@ -223,7 +227,7 @@ class Abstraction(Web, UDF, XP_cmdshell):
                     warnMsg += ". You can try to use option '--dbms-cred' "
                     warnMsg += "to execute statements as a DBA user if you "
                     warnMsg += "were able to extract and crack a DBA "
-                    warnMsg += "password by any mean"
+                    warnMsg += "password by any means"
 
                 logger.warning(warnMsg)
 

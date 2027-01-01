@@ -5,26 +5,24 @@ is the other half and is not measured here: a shared CI runner cannot time a
 decode against a 256x192 scene to any useful precision. `make bench` against a
 captured fixture does that.
 """
+
 from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from unittest import TestCase
 
 from tests.goldens import scenes
 
-from .utils import HOST, TIGERVNC, awaiting, capture_through_vnclog, port_open, run_vncdo
+from .utils import TIGERVNC, FleetTestCase, awaiting, capture_through_vnclog, run_vncdo
 
-PROXY_PORT = 5998
+PROXY_PORT = 5991
 
 FLAT = "s"
 DENSE = "d"
 
 
-class TestBandwidth(TestCase):
-    def setUp(self) -> None:
-        if not port_open(HOST, TIGERVNC.port):
-            self.fail(f"{TIGERVNC.name} is not listening on {TIGERVNC.port}; {TIGERVNC.how_to_start}")
+class TestBandwidth(FleetTestCase):
+    server = TIGERVNC
 
     def _show(self, scene: str) -> None:
         # The scene the sizes are compared over has to be on screen before
@@ -38,7 +36,7 @@ class TestBandwidth(TestCase):
             recorded = capture_through_vnclog(
                 self, TIGERVNC, PROXY_PORT,
                 "--encodings", encodings, "capture", str(Path(tmp) / "screen.png"),
-            )
+            )  # fmt: skip
         return len(recorded.s2c)
 
     def _assert_sends_less_than_raw(self, encoding: str, scene: str) -> None:
@@ -48,9 +46,12 @@ class TestBandwidth(TestCase):
         pixels = scenes.SIZE[0] * scenes.SIZE[1]
         # A capture that never asked for pixels is a few hundred bytes of
         # handshake, and two of those compare equal for the wrong reason.
-        self.assertGreater(raw, pixels, f"raw sent {raw} bytes for {pixels} pixels; nothing was captured")
+        self.assertGreater(
+            raw, pixels, f"raw sent {raw} bytes for {pixels} pixels; nothing was captured"
+        )
         self.assertLess(
-            measured, raw,
+            measured,
+            raw,
             f"{encoding} sent {measured} bytes against raw's {raw} for scene {scene!r} "
             f"at {scenes.SIZE[0]}x{scenes.SIZE[1]}",
         )

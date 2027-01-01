@@ -3,6 +3,7 @@ server. Raised only for loss or a definite stall, never for slowness; the writes
 
 from __future__ import annotations
 
+from probe.foundation.agent_command import SIGN_IN_HINT
 from probe.sdk import errors
 from probe.sdk.delivery.outbox.drain.credentials import render_job_key
 from probe.sdk.delivery.outbox.waiter.outcome import SET_ASIDE_WHY, WaitOutcome, WaitResult
@@ -18,8 +19,9 @@ _NEXT = {
     WaitOutcome.UNSENT: (
         "check each is not in Probe, then `probe outbox retry <op id>` sends it (`probe outbox status` lists them)"
     ),
-    WaitOutcome.LOGIN_REFUSED: "sign in again (`probe login`); the writes go out on their own then",
+    WaitOutcome.LOGIN_REFUSED: f"to sign in again, {SIGN_IN_HINT}; the writes go out on their own then",
     WaitOutcome.PAUSED: "`probe outbox resume` sends them",
+    WaitOutcome.RETIRED_HERE: "they go out on their own once Probe is on",
     WaitOutcome.STALLED: "they are retried every hour; `probe outbox retry` tries them now",
     WaitOutcome.UNREACHABLE: "the background worker keeps trying for a day; `probe outbox status` shows them",
     WaitOutcome.WORKER_CRASH_LOOP: "see the outbox's drainer.log; `{command}` sends them in the foreground",
@@ -44,6 +46,7 @@ _WHY = {
     WaitOutcome.SET_ASIDE: "the server refuses {set_aside} of them for good (" + SET_ASIDE_WHY + ")",
     WaitOutcome.LOGIN_REFUSED: "the server refused this machine's credential",
     WaitOutcome.PAUSED: "the outbox is paused",
+    WaitOutcome.RETIRED_HERE: "{retired_here}",
     WaitOutcome.STALLED: "{held} kept failing and were set aside",
     WaitOutcome.UNREACHABLE: "the server could not be reached for {minutes} minutes",
     WaitOutcome.WORKER_CRASH_LOOP: "the background worker kept dying without delivering",
@@ -76,6 +79,7 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
     why = _WHY.get(result.outcome, str(result.outcome)).format(
         refused=result.failed - result.unsent, unsent=result.unsent, held=result.held, set_aside=result.set_aside, minutes=minutes, holder=result.holder or "?",
         service_version=result.service_version or "unknown version",
+        retired_here=(result.retired_here or "Probe is off on this computer").rstrip("."),
     )
     next_step = _NEXT.get(result.outcome, "see `probe outbox status`")
     key = result.key or render_job_key([TOKEN_ENV], whose="that")

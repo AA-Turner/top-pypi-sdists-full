@@ -56,6 +56,11 @@ pub(super) fn ycbcr_row(src: &[u8], y_row: &mut [i16], cb_row: &mut [i16], cr_ro
 /// Encode a color [`Pixmap`] into BG44 chunk payloads (one `Vec<u8>` per chunk).
 ///
 /// Wrap each chunk in a `BG44` IFF chunk tag before embedding in a DjVu file.
+///
+/// The chunk header stores the width and height as 16-bit values. A side above
+/// 65 535 pixels is truncated there (to its low 16 bits), so the stream does
+/// not decode to the input. The function does not panic and does not report
+/// this.
 pub fn encode_iw44_color(pixmap: &Pixmap, opts: &Iw44EncodeOptions) -> Vec<Vec<u8>> {
     let w = pixmap.width as usize;
     let h = pixmap.height as usize;
@@ -96,15 +101,9 @@ pub fn encode_iw44_color(pixmap: &Pixmap, opts: &Iw44EncodeOptions) -> Vec<Vec<u
     // it into the coefficient grid in place (`PlaneEncoder::from_plane`).
     let mut y_plane = PlaneEncoder::new_plane(w, h);
 
-    // `chroma_half` remains in the public options for source compatibility,
-    // but its old half-plane encoding was not a valid IW44 v1.2 stream: both
-    // DjVuLibre and our corrected decoder consume full-resolution Cb/Cr.
-    let chroma_half = false;
-    let (cw, ch) = if chroma_half {
-        (w.div_ceil(2), h.div_ceil(2))
-    } else {
-        (w, h)
-    };
+    // IW44 v1.2 colour streams use full-resolution Cb/Cr: both DjVuLibre and
+    // our decoder read them that way.
+    let (cw, ch) = (w, h);
     let c_stride = cw.div_ceil(32) * 32;
     let c_plane_h = ch.div_ceil(32) * 32;
     let mut cb_plane = PlaneEncoder::new_plane(cw, ch);
@@ -116,41 +115,20 @@ pub fn encode_iw44_color(pixmap: &Pixmap, opts: &Iw44EncodeOptions) -> Vec<Vec<u
     // The decoder's to_rgb flips via out_row = h-1-row, so mirror that here.
     // Scale by 64 because normalize() divides by 64 on decode.
     //
-    // Single pass: compute Y for every pixel; if chroma_half, accumulate 2×2
-    // box-filter for Cb/Cr (matches DjVuLibre's chroma downsampling).
     let (y_flat, cb_flat, cr_flat) = (
         y_plane.as_flattened_mut(),
         cb_plane.as_flattened_mut(),
         cr_plane.as_flattened_mut(),
     );
-    if chroma_half {
-        // Single pass: fill Y and accumulate 2×2 box-filter chroma (matches
-        // DjVuLibre's c44 downsampling).  Each chroma output cell receives
-        // contributions from up to 4 source pixels with weight 16 each, so
-        // a full 2×2 block sums to 64 — the same scale used by the 1:1 path.
-        for row in 0..h {
-            let wavelet_row = h - 1 - row;
-            for col in 0..w {
-                let (r, g, b) = pixmap.get_rgb(col as u32, row as u32);
-                let (y, cb, cr) = rgb_to_ycbcr(r, g, b);
-                y_flat[wavelet_row * stride + col] = (y as i32 * 64) as i16;
-                let cc = col / 2;
-                let cr_row = wavelet_row / 2;
-                cb_flat[cr_row * c_stride + cc] += (cb as i32 * 16) as i16;
-                cr_flat[cr_row * c_stride + cc] += (cr as i32 * 16) as i16;
-            }
-        }
-    } else {
-        for row in 0..h {
-            let off = (h - 1 - row) * stride;
-            let c_off = (h - 1 - row) * c_stride;
-            ycbcr_row(
-                &pixmap.data[row * w * 4..(row + 1) * w * 4],
-                &mut y_flat[off..off + w],
-                &mut cb_flat[c_off..c_off + w],
-                &mut cr_flat[c_off..c_off + w],
-            );
-        }
+    for row in 0..h {
+        let off = (h - 1 - row) * stride;
+        let c_off = (h - 1 - row) * c_stride;
+        ycbcr_row(
+            &pixmap.data[row * w * 4..(row + 1) * w * 4],
+            &mut y_flat[off..off + w],
+            &mut cb_flat[c_off..c_off + w],
+            &mut cr_flat[c_off..c_off + w],
+        );
     }
 
     // Transform + gather all three planes.  Each plane is independent, so with
@@ -217,6 +195,11 @@ pub fn encode_iw44_color(pixmap: &Pixmap, opts: &Iw44EncodeOptions) -> Vec<Vec<u
 
 #[cfg(feature = "std")]
 /// Encode a grayscale [`GrayPixmap`] into BG44/FG44 chunk payloads.
+///
+/// The chunk header stores the width and height as 16-bit values. A side above
+/// 65 535 pixels is truncated there (to its low 16 bits), so the stream does
+/// not decode to the input. The function does not panic and does not report
+/// this.
 pub fn encode_iw44_gray(pixmap: &GrayPixmap, opts: &Iw44EncodeOptions) -> Vec<Vec<u8>> {
     let w = pixmap.width as usize;
     let h = pixmap.height as usize;

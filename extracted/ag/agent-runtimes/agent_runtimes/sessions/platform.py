@@ -16,7 +16,11 @@ opened as themselves, with the **runtime's proof** of its deployment
 session that came **through the deployment** (`THROUGH_THE_DEPLOYMENT`) — the
 deployment's principal's (a schedule, an event, another agent) or a host's (a
 channel: Slack, Discord, WhatsApp, whose token no service takes for a
-person's) — which is the deployment's owner's. A local runtime, or a runtime
+person's) — which is the deployment's owner's. A question a person asked
+through a client (`sessions.asked`) goes with **both**: its ask token is no
+sign-in, and says whose the session is; the proof says it is this runtime, for
+that deployment. The platform takes the two together for an opening and a
+resume, so the session is the person's own. A local runtime, or a runtime
 with no Runtimes URL, does nothing here.
 
 - **Opened** (`open_on_platform`): ``POST …/sessions`` with what the
@@ -93,6 +97,9 @@ PERSON = "person"
 #: principal, and a host (a channel's installation, for its linked person).
 THROUGH_THE_DEPLOYMENT = ("principal", "host")
 
+#: What the runtime says of a person's session by its proof alone.
+COUNTS = frozenset({"turns", "usage", "active"})
+
 #: A transport standing in for the network (a test); ``None`` for httpx's own.
 _TRANSPORT: Optional[Any] = None
 
@@ -159,12 +166,22 @@ def credentials_of(
     """
     if not on_platform():
         return {}
+    from agent_runtimes.agents.principal import runtime_proof_for_sessions
+    from agent_runtimes.sessions.asked import is_ask_token
+
     kind = getattr(caller, "kind", "")
+    if kind == PERSON and is_ask_token(bearer):
+        proof = runtime_proof_for_sessions(deployment_uid, runtimes_url())
+        if not proof:
+            logger.warning(
+                "A question asked through a client is not told to the platform: this runtime holds no proof of the deployment %s.",
+                deployment_uid or "(none)",
+            )
+            return {}
+        return {**_headers(bearer), **proof}
     if kind == PERSON:
         return _headers(bearer) if bearer else {}
     if kind in THROUGH_THE_DEPLOYMENT:
-        from agent_runtimes.agents.principal import runtime_proof_for_sessions
-
         return runtime_proof_for_sessions(deployment_uid, runtimes_url())
     return {}
 
@@ -192,14 +209,46 @@ def through_runtimes(caller: Any, bearer: str, deployment_uid: str = "") -> bool
     return bool(credentials_of(caller, bearer, deployment_uid))
 
 
+def is_team_turn(live: Any) -> bool:
+    """Whether a session was started by a turn of an agent team: it runs a
+    member's turns in the team's session (``runs_on.kind`` is
+    `agent_teams.mentions.contract.RELAYED`). Its poster is a person whose
+    mention ai-agents signed: no sign-in of theirs ever reaches this runtime.
+    """
+    from agent_teams.mentions.contract import RELAYED
+
+    runs_on = getattr(live, "runs_on", None) or {}
+    return isinstance(runs_on, Mapping) and runs_on.get("kind") == RELAYED
+
+
+def off_the_platform(live: Any) -> bool:
+    """Whether a session a team's turn started is kept on this runtime alone:
+    the runtime holds no proof of the deployment the session is of (an
+    agent its owner runs with no deployment, a runtime not given its proof
+    yet), so the Operator has no object for it and ai-agents would refuse
+    its events (404). Nothing of it is sent to the platform; its owner
+    reads it from the runtime, as any session held there.
+    """
+    return is_team_turn(live) and on_platform() and not credentials_of_session(live, "")
+
+
 def credentials_of_session(live: Any, bearer: str) -> Dict[str, str]:
     """What a call on a session this runtime holds goes through Runtimes
     with, by who opened it: the proof for one that came through the
     deployment, whoever of its callers acts on it now (a host's linked
-    person, signed in on the web, as the host); else the bearer given, the
+    person, signed in on the web, as the host); the proof too for one a
+    team's turn started (`is_team_turn`: its poster's sign-in is not here,
+    and it runs as its deployment's principal); else the bearer given, the
     person's who opened it.
     """
-    return credentials_of(live.opened_by, bearer, str(live.deployment_uid or ""))
+    deployment_uid = str(live.deployment_uid or "")
+    if is_team_turn(live):
+        if not on_platform():
+            return {}
+        from agent_runtimes.agents.principal import runtime_proof_for_sessions
+
+        return runtime_proof_for_sessions(deployment_uid, runtimes_url())
+    return credentials_of(live.opened_by, bearer, deployment_uid)
 
 
 def opening_of(live: Any) -> Dict[str, Any]:
@@ -219,8 +268,17 @@ def opening_of(live: Any) -> Dict[str, Any]:
         runs["harness"] = harness
     opened_by = getattr(live.opened_by, "uid", "") or ""
     kind = getattr(live.opened_by, "kind", "")
-    through = kind in THROUGH_THE_DEPLOYMENT
-    if through:
+    acts_as: Mapping[str, Any] = getattr(live, "acts_as", None) or {}
+    team_turn = is_team_turn(live)
+    through = kind in THROUGH_THE_DEPLOYMENT or team_turn
+    if team_turn:
+        # A team's turn runs as its deployment's principal, whoever wrote the
+        # message it answers: the session is the deployment's owner's, never
+        # the poster's own.
+        opened_by = "principal:" + (
+            str(acts_as.get("uid") or "") if acts_as.get("kind") == "principal" else ""
+        )
+    elif through:
         # Who opened it, said with how: no person's uid alone, which reads as a person's own.
         opened_by = f"{kind}:{opened_by}"
     body: Dict[str, Any] = {
@@ -235,7 +293,6 @@ def opening_of(live: Any) -> Dict[str, Any]:
     if through:
         # Whose it is, is the Operator's to say, from the proof's deployment:
         # here, the principal it runs as.
-        acts_as: Mapping[str, Any] = getattr(live, "acts_as", None) or {}
         principal = (
             str(acts_as.get("uid") or "") if acts_as.get("kind") == "principal" else ""
         )
@@ -342,6 +399,9 @@ async def open_on_platform(live: Any, bearer: str) -> bool:
     """
     headers = credentials_of_session(live, bearer)
     if not headers:
+        if off_the_platform(live):
+            # Kept here alone, and said nowhere: nothing of it is reported.
+            return False
         if (
             on_platform()
             and getattr(live.opened_by, "kind", "") in THROUGH_THE_DEPLOYMENT
@@ -466,10 +526,17 @@ def report(live: Any, bearer: str, **changes: Any) -> None:
     """Report a change of a session — paused, resumed — in a task of its
     own, fire-and-forget: the session goes on at once. A person's goes with
     the bearer given, one that came through the deployment with the runtime's
-    proof (`credentials_of_session`). Nothing is sent
+    proof (`credentials_of_session`). A person's counts, in a turn asked
+    through a client, go with the proof alone: the turn may outlive its ask
+    token, and counts are the runtime's to say. Nothing is sent
     when the session is nobody's account's on the platform.
     """
-    report_with(live.uid, credentials_of_session(live, bearer), **changes)
+    from agent_runtimes.sessions.asked import is_ask_token
+
+    credentials = credentials_of_session(live, bearer)
+    if credentials and is_ask_token(bearer) and set(changes) <= COUNTS:
+        credentials.pop("Authorization", None)
+    report_with(live.uid, credentials, **changes)
 
 
 def report_with(
@@ -552,6 +619,8 @@ __all__ = [
     "credentials_of",
     "credentials_of_call",
     "credentials_of_session",
+    "is_team_turn",
+    "off_the_platform",
     "end_on_platform",
     "fork_opening",
     "on_platform",

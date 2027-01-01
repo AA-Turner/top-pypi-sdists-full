@@ -1,0 +1,35 @@
+# Entry config of the outbound scan (`krepis.session_dlp`). It ships with the package, so the
+# scan also works where no operator has installed a config. A config in
+# `$KREPIS_GITLEAKS_DIR` or in an operator directory wins; `python -m krepis.session_dlp
+# preflight` shows which one is used.
+#
+# This is the canonical copy; see gitleaks-custom.toml.
+title = "LLM egress session content-scan config (DeepSeek, xAI, ...)"
+
+# gitleaks resolves this path against its working directory and not against this file. Run
+# it with this file's directory as the working directory.
+[extend]
+path = "./gitleaks-custom.toml"
+
+# Vendored, build and cache trees, which give false positives.
+[allowlist]
+paths = [
+  '''(^|/)\.venv/''',
+  '''(^|/)venv/''',
+  '''(^|/)trading-env/''',
+  '''(^|/)[^/]*-env/''',
+  '''(^|/)__pycache__/''',
+  '''(^|/)\.git/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)\.claude/''',
+  '''(^|/)site-packages/''',
+  '''(^|/)\.eggs/''',
+  '''(^|/)dist/''',
+  '''(^|/)build/''',
+  '''(^|/)\.next/''',
+  # Binary and data formats, which take long to scan and hold no readable text.
+  '''\.(parquet|pkl|joblib|npz|npy|h5|hdf5|feather|arrow)$''',
+  '''\.(pt|pth|safetensors|onnx|pb|ckpt)$''',
+  '''\.(whl|so|dylib|dll|a|o)$''',
+  '''\.(png|jpg|jpeg|gif|ico|pdf|zip|tar|gz|bz2)$''',
+]

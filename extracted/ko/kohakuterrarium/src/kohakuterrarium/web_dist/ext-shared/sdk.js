@@ -1,0 +1,3 @@
+const __m = await globalThis.__KT_SHARED__.load("@kohakuterrarium/ui-sdk")
+export default __m.default ?? __m
+export const { ActionButton, FRAME_MESSAGES, FRAME_PROTOCOL, FRAME_SUPPORTED, FrameIsolationUnsupportedError, NewSessionDialog, OwnerCallError, SDK_VERSION, SettingsGroup, SettingsRow, THEME_TOKENS, confirm, createFrameBridge, defineExtension, hostInfo, notify, notifyDesktop, openChat, openExternal, openTab, satisfiesRange, useCreature, useExtension, useFileView, useGraphNode, useHost, useLocale, useMessage, useMessageBlock, useOverlay, useOwner, useSession, useSessionEvents, useTheme, useWidget, useWorkContext } = __m

@@ -1,16 +1,19 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 import threading
 import time
@@ -35,18 +38,145 @@ class AtomicBool:
             self._value = value
 
 
-class SyncedEnforcer:
+class _DeferredNotifier:
+    """Queues the watcher notifications raised inside a locked section and delivers them
+    once the lock has been released.
 
+    Watchers have a lock of their own, and some of them (the redis watcher, for one) hold
+    it while running the update callback, which calls back into the enforcer to reload the
+    policy. Notifying from inside the enforcer lock would let the two threads take those
+    two locks in opposite orders and deadlock:
+    https://github.com/casbin/pycasbin/issues/408
+    """
+
+    def __init__(self):
+        self._local = threading.local()
+
+    def _stack(self):
+        stack = getattr(self._local, "stack", None)
+        if stack is None:
+            stack = []
+            self._local.stack = stack
+        return stack
+
+    def defer(self, func, args, kwargs):
+        """queues a call, and returns whether it was queued. False means no lock is held
+        by this thread, so the caller has to run the call itself."""
+        stack = self._stack()
+        if not stack:
+            return False
+        stack[-1].append((func, args, kwargs))
+        return True
+
+    def begin(self):
+        """starts collecting, called right after the lock has been taken."""
+        self._stack().append([])
+
+    def end(self, suppress_errors=False):
+        """delivers what was collected, called right after the lock has been released."""
+        stack = self._stack()
+        queued = stack.pop()
+        if stack:
+            # an outer lock is still held, so hand the calls over to it
+            stack[-1].extend(queued)
+            return
+
+        for func, args, kwargs in queued:
+            try:
+                func(*args, **kwargs)
+            except Exception:
+                # the caller is already unwinding an exception of its own, and hiding it
+                # behind a notification failure would only make the original harder to find
+                if not suppress_errors:
+                    raise
+
+
+class _NotifyAfterUnlock:
+    """wraps one of the enforcer locks so that _DeferredNotifier collects notifications
+    for as long as the lock is held."""
+
+    def __init__(self, lock, notifier):
+        self._lock = lock
+        self._notifier = notifier
+
+    def __enter__(self):
+        self._lock.__enter__()
+        self._notifier.begin()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            self._lock.__exit__(exc_type, exc_value, traceback)
+        finally:
+            self._notifier.end(suppress_errors=exc_type is not None)
+        return False
+
+
+class _CountedWriteLock(_NotifyAfterUnlock):
+    """the write lock, counting how often it has been taken, so that load_policy can tell
+    whether the policy changed while it was reading the adapter."""
+
+    def __init__(self, lock, notifier):
+        super().__init__(lock, notifier)
+        self.count = 0
+
+    def __enter__(self):
+        super().__enter__()
+        self.count += 1
+        return self
+
+
+class _DeferredWatcher:
+    """stands in for the user's watcher on the wrapped enforcer, and routes every call it
+    makes through a _DeferredNotifier."""
+
+    def __init__(self, watcher, notifier):
+        self._watcher = watcher
+        self._notifier = notifier
+
+    def __bool__(self):
+        return bool(self._watcher)
+
+    def __getattr__(self, name):
+        watcher = self.__dict__.get("_watcher")
+        if watcher is None:
+            raise AttributeError(name)
+
+        attr = getattr(watcher, name)
+        if not callable(attr):
+            return attr
+
+        notifier = self._notifier
+
+        def deferred(*args, **kwargs):
+            # a deferred call has no result to hand back yet, but the enforcer ignores
+            # what the watcher returns anyway
+            if notifier.defer(attr, args, kwargs):
+                return None
+            return attr(*args, **kwargs)
+
+        return deferred
+
+
+class SyncedEnforcer:
     """SyncedEnforcer wraps Enforcer and provides synchronized access.
     It's also a drop-in replacement for Enforcer"""
 
     def __init__(self, model=None, adapter=None):
-        self._e = Enforcer(model, adapter)
+        self._e = self._new_enforcer(model, adapter)
         self._rwlock = RWLockWrite()
-        self._rl = self._rwlock.gen_rlock()
-        self._wl = self._rwlock.gen_wlock()
+        self._notifier = _DeferredNotifier()
+        self._rl = _NotifyAfterUnlock(self._rwlock.gen_rlock(), self._notifier)
+        self._wl = _CountedWriteLock(self._rwlock.gen_wlock(), self._notifier)
+        self._watcher = None
         self._auto_loading = AtomicBool(False)
         self._auto_loading_thread = None
+
+    @staticmethod
+    def _new_enforcer(model, adapter):
+        """builds the enforcer this wrapper guards. Subclasses override it to wrap a
+        different one without duplicating the constructor."""
+        return Enforcer(model, adapter)
 
     def is_auto_loading_running(self):
         """check if SyncedEnforcer is auto loading policies"""
@@ -102,7 +232,7 @@ class SyncedEnforcer:
     def get_adapter(self):
         """gets the current adapter."""
         with self._rl:
-            self._e.get_adapter()
+            return self._e.get_adapter()
 
     def set_adapter(self, adapter):
         """sets the current adapter."""
@@ -110,9 +240,19 @@ class SyncedEnforcer:
             self._e.set_adapter(adapter)
 
     def set_watcher(self, watcher):
-        """sets the current watcher."""
+        """sets the current watcher.
+
+        It is notified only once the enforcer lock has been released, so a watcher that
+        holds a lock of its own while running the update callback cannot deadlock against
+        the enforcer."""
         with self._wl:
-            self._e.set_watcher(watcher)
+            self._watcher = watcher
+            self._e.set_watcher(None if watcher is None else _DeferredWatcher(watcher, self._notifier))
+
+    def get_watcher(self):
+        """gets the watcher that was passed to set_watcher()."""
+        with self._rl:
+            return self._watcher
 
     def set_effector(self, eft):
         """sets the current effector."""
@@ -125,9 +265,22 @@ class SyncedEnforcer:
             return self._e.clear_policy()
 
     def load_policy(self):
-        """reloads the policy from file/database."""
+        """reloads the policy from file/database.
+
+        The adapter is read under the read lock, so enforce() keeps answering from the
+        current policy while the database is queried, and the write lock is only taken to
+        swap the new policy in. A failed read leaves the current policy in place.
+        """
+        with self._rl:
+            writes = self._wl.count
+            new_model = self._e._load_policy_from_adapter()
+
         with self._wl:
-            return self._e.load_policy()
+            if self._wl.count != writes + 1:
+                # the policy was changed between the two locks, and the rows read may not
+                # include that change, so read again with writers kept out
+                return self._e.load_policy()
+            return self._e._apply_loaded_model(new_model)
 
     def load_filtered_policy(self, filter):
         """ "reloads a filtered policy from file/database."""
@@ -350,7 +503,7 @@ class SyncedEnforcer:
             return self._e.get_roles_for_user(name)
 
     def get_users_for_role(self, name):
-        """gets the users that has a role."""
+        """gets the users that have a role."""
         with self._rl:
             return self._e.get_users_for_role(name)
 
@@ -511,7 +664,7 @@ class SyncedEnforcer:
             return self._e.get_roles_for_user_in_domain(name, domain)
 
     def get_users_for_role_in_domain(self, name, domain):
-        """gets the users that has a role inside a domain."""
+        """gets the users that have a role inside a domain."""
         with self._rl:
             return self._e.get_users_for_role_in_domain(name, domain)
 
@@ -589,7 +742,7 @@ class SyncedEnforcer:
     def is_filtered(self):
         """returns true if the loaded policy has been filtered."""
         with self._rl:
-            self._e.is_filtered()
+            return self._e.is_filtered()
 
     def add_policies(self, rules):
         """adds authorization rules to the current policy.
@@ -695,6 +848,21 @@ class SyncedEnforcer:
         """sets the index of the field name."""
         assertion = self._e.model["p"][ptype]
         assertion.field_index_map[field] = index
+
+    def set_policy_index(self, ptype, index):
+        """partitions the policy rules of ptype with a PolicyIndex."""
+        with self._wl:
+            return self._e.set_policy_index(ptype, index)
+
+    def set_policy_index_by_token(self, ptype, request_token, policy_token):
+        """partitions ptype's rules by the string value of two tokens."""
+        with self._wl:
+            return self._e.set_policy_index_by_token(ptype, request_token, policy_token)
+
+    def remove_policy_index(self, ptype):
+        """removes the policy partition for ptype."""
+        with self._wl:
+            return self._e.remove_policy_index(ptype)
 
     def get_all_roles_by_domain(self, domain):
         """gets all roles associated with the domain.

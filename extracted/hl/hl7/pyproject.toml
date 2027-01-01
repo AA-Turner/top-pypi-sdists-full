@@ -9,7 +9,7 @@ readme = "README.rst"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
-version = "0.6.1"
+version = "0.6.2"
 authors = [
     { name = "John Paulett", email = "john@paulett.org" }
 ]
@@ -52,7 +52,9 @@ mllp_send = "hl7.client:mllp_send"
 # Development requirements, installed by `uv sync` (not published to PyPI)
 dev = [
     "tox==4.67.17",
-    "Sphinx==9.0.4",
+    # Sphinx 9.2 is the first to allow docutils 0.23, and needs Python 3.13. Only the
+    # docs build uses it.
+    "Sphinx==9.2.0; python_version >= '3.13'",
     "coverage==7.18.0",
     "ruff==0.17.6",
 ]

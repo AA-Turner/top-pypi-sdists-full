@@ -14,7 +14,7 @@ from codecs import BOM_UTF8
 from collections.abc import Iterable
 from contextlib import suppress
 from io import StringIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from trackers.eval.clear import aggregate_clear_metrics, compute_clear_metrics
@@ -100,8 +100,9 @@ def evaluate_mot_sequence(
     Raises:
         FileNotFoundError: If `gt_path` or `tracker_path` does not exist.
         ValueError: If an unsupported metric family is requested, if `class_config` is neither a supported
-            preset name nor a `MOTClassConfig`, or if a ground-truth row not marked ignored has a class below 1
-            that `class_config` does not name.
+            preset name nor a `MOTClassConfig`, if a ground-truth row not marked ignored has a class below 1
+            that `class_config` does not name, or if a file is invalid, for example because a box value is not
+            finite or a frame number is above 50 million.
 
     Examples:
         >>> from trackers.eval import evaluate_mot_sequence  # doctest: +SKIP
@@ -190,7 +191,9 @@ def _evaluate_mot_sequence_resolved(
     tracker_data = _load_predictions(tracker_path)
 
     # Prepare sequence (compute IoU, remap IDs)
-    seq_data = _prepare_mot_sequence(gt_data, tracker_data, class_config=class_config, ground_truth_path=gt_path)
+    seq_data = _prepare_mot_sequence(
+        gt_data, tracker_data, class_config=class_config, ground_truth_path=gt_path, tracker_path=tracker_path
+    )
 
     # Compute metrics
     clear_metrics: CLEARMetrics | None = None
@@ -204,6 +207,7 @@ def _evaluate_mot_sequence_resolved(
             seq_data.similarity_scores,
             threshold=threshold,
         )
+        clear_metrics_dict["CLR_Frames"] = seq_data.num_frames  # the lists leave out frames without rows
         clear_metrics = CLEARMetrics.from_dict(clear_metrics_dict)
 
     if "HOTA" in metrics:
@@ -308,9 +312,13 @@ def evaluate_mot_sequences(
 
     Raises:
         FileNotFoundError: If `gt_dir` or `tracker_dir` does not exist.
-        ValueError: If no sequences are found, if an unsupported metric family is requested, if `class_config`
-            is neither a supported preset name nor a `MOTClassConfig`, or if a ground-truth row not marked ignored
-            has a class below 1 that `class_config` does not name.
+        ValueError: If no sequences are found, if no `seqmap` is given and `gt_dir` has flat files next to a
+            nested sequence without a flat file of the same name, because that sequence would be skipped,
+            if a `seqmap` entry is absolute, has a drive or leads out of the folder with `..`,
+            if an unsupported metric family is requested, if `class_config`
+            is neither a supported preset name nor a `MOTClassConfig`, if a ground-truth row not marked ignored
+            has a class below 1 that `class_config` does not name, or if a file is invalid, for example because a
+            box value is not finite or a frame number is above 50 million.
 
     Examples:
         Auto-detect layout and evaluate all sequences:
@@ -344,6 +352,7 @@ def evaluate_mot_sequences(
 
     seqmap_stat = None
     if seqmap is None:
+        _reject_mixed_layouts(gt_dir)
         data_format = _detect_format(gt_dir)
         sequences = _discover_sequences(gt_dir, data_format)
     else:
@@ -447,8 +456,8 @@ def _warn_if_mot20_sequences_use_mot17_config(sequence_names: Iterable[str], cla
     subject = f"Sequence {quoted_names} matches" if len(mot20_names) == 1 else f"Sequences {quoted_names} match"
     warnings.warn(
         f"{subject} MOT20 pattern, but MOT17 class configuration is selected. "
-        "To treat non_mot_vehicle (class 6) as a distractor, pass class_config='mot20' in Python or run "
-        "'trackers eval --class_config mot20'; 'trackers tune' does not support class_config yet.",
+        "To treat non_mot_vehicle (class 6) as a distractor, pass class_config='mot20' in Python or "
+        "'--class_config mot20' to 'trackers eval' or 'trackers tune'.",
         UserWarning,
         # 1 = this helper, 2 = the public evaluator, 3 = the user's call site.
         stacklevel=3,
@@ -511,6 +520,25 @@ def _detect_format(
     return data_format
 
 
+def _reject_mixed_layouts(gt_dir: Path) -> None:
+    """Stop before scoring only the flat sequences of a directory that also holds nested ones.
+
+    Args:
+        gt_dir: Ground truth directory (direct parent of sequences).
+
+    Raises:
+        ValueError: If a nested sequence has no flat file of the same name, so it would be skipped.
+    """
+    flat_sequences = _discover_sequences(gt_dir, "flat")
+    skipped_sequences = sorted(set(_discover_sequences(gt_dir, "mot")) - set(flat_sequences))
+    if flat_sequences and skipped_sequences:
+        raise ValueError(
+            f"Ground truth directory {gt_dir} mixes two layouts: '{flat_sequences[0]}.txt' (flat) and "
+            f"'{skipped_sequences[0]}/gt/gt.txt' (MOT). Keep one layout, or pass a seqmap that lists sequences of one "
+            f"layout. If '{flat_sequences[0]}.txt' is itself the sequence map, pass it as seqmap."
+        )
+
+
 def _discover_sequences(
     gt_dir: Path,
     data_format: Literal["flat", "mot"],
@@ -564,6 +592,58 @@ def _read_seqmap_text(seqmap_path: Path) -> str:
         return data.decode("utf-8")
 
 
+def _parents_stay_inside(name: str) -> bool:
+    """Return whether every `..` in `name` stays below the data folder, and the name still ends below it.
+
+    Both path rules are checked, because a backslash is a separator only on Windows.
+    """
+    for flavour in (PurePosixPath, PureWindowsPath):
+        depth = 0
+        for part in flavour(name).parts:
+            depth += -1 if part == ".." else 1
+            if depth < 0:
+                return False
+        if not depth:
+            return False
+    return True
+
+
+def _reject_escaping_sequence_names(names: list[str], seqmap_path: str | Path) -> None:
+    """Reject sequence map names that can lead out of the data folders.
+
+    The names become parts of the paths that are read and, by the tuner, also written.
+
+    Windows rules apply on every platform, so a map is accepted or rejected the same way everywhere. A `..` that
+    stays inside the folders, as in `x/../S1`, is deprecated: it is accepted unchanged, with a `FutureWarning`.
+
+    Args:
+        names: Sequence names read from the map.
+        seqmap_path: Sequence map file, named in the error.
+
+    Raises:
+        ValueError: If a name is absolute, has a drive or a part of only dots and spaces, or names no file, as `.` does.
+            A `..` part counts only when it leads out of the folders.
+    """
+    for name in names:
+        # Windows rules split at both slashes. A drive is checked in every part, because joining one resets the path.
+        # Windows also ignores spaces and dots at the end of a part, so `.. ` can lead to the parent folder like `..`.
+        path = PureWindowsPath(name)
+        inner = ".." in path.parts and _parents_stay_inside(name)
+        parts = [part for part in path.parts if not (inner and part == "..")]
+        if not parts or path.root or any(not part.rstrip(" .") or PureWindowsPath(part).drive for part in parts):
+            raise ValueError(
+                f"Sequence map {seqmap_path} lists {name!r}, which can lead out of the data folders. Use sequence "
+                "names relative to them, without a leading slash, drive letters or '..'."
+            )
+        if inner:
+            warnings.warn(
+                f"Sequence map {seqmap_path} lists {name!r}. '..' in a sequence name is deprecated since 2.7.3 and "
+                "raises ValueError from 2.10.0.",
+                FutureWarning,
+                stacklevel=4,
+            )
+
+
 def _parse_seqmap(seqmap_path: str | Path) -> list[str]:
     """Parse a sequence map file to get list of sequence names."""
     seqmap_path = Path(seqmap_path)
@@ -579,6 +659,7 @@ def _parse_seqmap(seqmap_path: str | Path) -> list[str]:
                 continue
             sequences.append(line)
 
+    _reject_escaping_sequence_names(sequences, seqmap_path)
     return sequences
 
 

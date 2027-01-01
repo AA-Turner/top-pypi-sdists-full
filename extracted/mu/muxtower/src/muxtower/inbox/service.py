@@ -203,14 +203,17 @@ class InboxService:
         self.audit.record(actor, "inbox-hand", to.session.id, f"item {row.id} task {task.id}")
         return written
 
-    def hand(self, item_id: int, target: HandTarget, actor: str) -> InboxItem:
-        """Blocking. Sends it as one team task (`FROM`); it becomes handed."""
+    def hand(self, item_id: int, target: HandTarget, actor: str, by_owner: bool) -> InboxItem:
+        """Blocking. Sends it as one team task (`FROM`); it becomes handed. `by_owner`: with their own tap, which counts
+        as their words there; not an agent's, nor by its time (`firing.py`)."""
         with self.db.transaction():
             row = self.store.get(item_id)
             if row.status is InboxStatus.DONE:
                 raise Conflict("it is done: open it again first")
             written = self.handed_now(row, target, actor)
         self.changed()
+        if by_owner and written.handed_session:
+            self.directory.owner_wrote(written.handed_session)
         return self.item(written)
 
     def targets(self, project: str) -> HandoffTargets:

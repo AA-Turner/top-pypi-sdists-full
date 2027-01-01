@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -43,7 +43,7 @@ def _decode_bytea(raw):
     if raw[:2] == b"\\x":
         try:
             return binascii.unhexlify(raw[2:])
-        except (binascii.Error, ValueError):
+        except (binascii.Error, TypeError, ValueError):   # TypeError: Python 2
             return raw.decode("utf-8", "replace")
     src, out, i, n = bytearray(raw), bytearray(), 0, len(raw)
     while i < n:

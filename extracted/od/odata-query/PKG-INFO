@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: odata-query
-Version: 1.0.1
+Version: 1.1.0
 Summary: Parse OData v4 query options ($filter, $orderby, $top, $skip) and transpile them to Django, SQLAlchemy or raw SQL queries.
 Keywords: odata,odata-v4,filter,query,parser,transpiler,django,sqlalchemy,sql,rest,api
 Author: Oliver Hofkens

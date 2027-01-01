@@ -1,0 +1,111 @@
+[package]
+name = "vernier-ffi"
+description = "PyO3 bindings for the vernier evaluation library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false  # FFI shim; real distribution is via the wheel.
+
+[lib]
+name = "_core"
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[features]
+# Symbols added by the gated features below are absent from
+# `python/vernier/_core.pyi` by design. They are allowlisted in
+# `_FEATURE_GATED_FUNCTIONS` / `_FEATURE_GATED_MEMBERS` in
+# tests/python/test_core_stub_conformance.py — update both when adding one.
+default = ["mimalloc"]
+# Enabled by maturin during wheel builds. We keep it opt-in so that
+# `cargo test -p vernier-ffi` still links (extension-module breaks
+# linking against libpython on most platforms).
+extension-module = ["pyo3/extension-module"]
+# Enables `WorkerMessage::Poison` and `BackgroundEvaluator::_inject_poison_for_tests`
+# for the panic-recovery test in tests/python/background/. CI runs
+# `maturin develop --features test-poison` for that single job.
+test-poison = []
+# Stage-0 instrumentation for the bbox-IoU optimization plan: surfaces
+# `dump_bbox_iou_histogram(path)` to Python for the bench harness to
+# call at end-of-run. Off by default; never compiled into shipped
+# wheels.
+bench-histogram = ["vernier-core/bench-histogram"]
+# ADR-0046 partitioned-eval matching-pass call counter. Surfaces
+# `_test_reset_panoptic_matching_count` /
+# `_test_read_panoptic_matching_count` and the sibling semantic
+# variants so the Python perf tests can assert the matching pass
+# runs exactly once regardless of slice count. Off by default; never
+# compiled into shipped wheels.
+_test-counter = []
+# Stage-0 instrumentation for the bbox-scaling investigation: surfaces
+# `read_and_reset_evaluate_parallel_timings()` and
+# `read_and_reset_build_anns_count()` to Python so the bench harness
+# can split `evaluate_with_parallel` wall time and count per-cell
+# `Vec<K::Annotation>` allocations. Off by default; never compiled
+# into shipped wheels.
+bench-timings = ["vernier-core/bench-timings"]
+# mimalloc as the extension's global allocator (ADR-0070). On by
+# default so every build of the extension — wheels, `uv run`, nextest —
+# runs the shipped allocator; `--no-default-features` gives the system
+# allocator back for an A/B.
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+vernier-core = { path = "../vernier-core", version = "0.6.3" }
+# Mask kernels (ADR-0009): bitmask ingest calls `Rle::from_raster_bytes`.
+vernier-mask = { path = "../vernier-mask", version = "0.6.3" }
+# Panoptic-quality evaluation crate (ADR-0025). Sibling to vernier-core;
+# the FFI layer wires both through `_core` while keeping their kernels
+# independent.
+vernier-panoptic = { path = "../vernier-panoptic", version = "0.6.3" }
+# Semantic-segmentation evaluation crate (ADR-0028). Sibling to
+# vernier-panoptic; depends on vernier-core for ParityMode reuse (the
+# documented first asymmetry vs. panoptic). The FFI layer is the only
+# place the three paradigms (instance / panoptic / semantic) meet.
+vernier-semantic = { path = "../vernier-semantic", version = "0.6.3" }
+# Shared partial wire envelope (ADR-0032). The FFI re-uses the leaf
+# crate's typed errors directly so the five Python exception classes
+# (PartialFormatMismatch, PartialDatasetMismatch, etc.) map back to
+# the same shape regardless of which paradigm produced them.
+vernier-partial = { path = "../vernier-partial", version = "0.6.3" }
+pyo3.workspace = true
+numpy.workspace = true
+# Arrow columnar buffers for ADR-0019 result tables. Subset is
+# deliberate (no `arrow-ipc`, no `arrow-pyarrow`); see workspace
+# Cargo.toml for the rationale.
+arrow-array.workspace = true
+arrow-buffer.workspace = true
+arrow-data.workspace = true
+arrow-schema.workspace = true
+# Serde for parsing panoptic segments_info / categories JSON at the
+# FFI boundary (ADR-0025). Already pulled in transitively via
+# `vernier-core`'s public types; declared explicitly here so the
+# `panoptic` module can deserialize without relying on an indirect
+# re-export.
+serde = { workspace = true }
+serde_json = { workspace = true }
+# FFI-internal scheduling deps for the background evaluator (ADR-0014).
+# Both are best-effort and crate-local; do NOT promote to
+# `[workspace.dependencies]` (only one consumer).
+thread-priority = "3"
+core_affinity = "0.8"
+# Global allocator (ADR-0070). v2: as fast as v3 here with a smaller
+# peak working set. `local_dynamic_tls`: the extension is dlopen'd, so
+# initial-exec TLS could exhaust the loader's static TLS reserve. Crate-
+# local; do NOT promote to `[workspace.dependencies]` (one consumer).
+mimalloc = { version = "0.1", default-features = false, optional = true, features = ["local_dynamic_tls", "v2"] }
+# Opt-in `num_threads` parallelism (ADR-0047). Used at the FFI
+# boundary to build scoped per-call pools (batch path) and at
+# `BackgroundEvaluator` construction to build the per-worker pool.
+# Re-exported from `vernier-core` for the parallel evaluator entry
+# points; declared explicitly here so the FFI can build pools and
+# install closures without an indirect path through core.
+rayon = { workspace = true }
+
+[build-dependencies]
+# libpython rpath for the test binaries (see build.rs).
+pyo3-build-config = "0.30"

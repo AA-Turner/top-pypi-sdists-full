@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from probe.generated.metric_vocabulary import MetricKind
 from probe.generated.samples import derive_sample_id
 from probe.generated.samples.hardware import GpuReading
 
@@ -16,7 +17,7 @@ class SampleHardwareWriter:
             reading = GpuReading.model_validate(value)
             metrics = {f"rollout/{key}": number for key, number in reading.metrics.items()}
             metrics["rollout/gpu/active_requests"] = reading.active_requests
-            self._run.log(metrics, step=None, kind="hardware", wall_clock=reading.wall_clock.isoformat(),
+            self._run.log(metrics, step=None, kind=MetricKind.HARDWARE.value, wall_clock=reading.wall_clock.isoformat(),
                           dimensions={"host": reading.host, "gpu": reading.device,
                                       "attribution": reading.attribution.value},
                           labels={"sample_id": sample_id, "request_id": reading.request_id})

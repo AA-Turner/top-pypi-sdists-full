@@ -629,8 +629,13 @@ def card_for(store, item, compact, live_state, now, states=None, noise=None, lea
             card['summary'] = next((r for r in summaries if r['Key'] == card['key']), summaries[-1])['Summary']
     card['actionable'] = bool(unread and not card['deferred'] and not card['watching'] and not card.get('settling') and not funnel._not_yet(card))
     card['arrived_at'] = arrived_at(store, card, task, view, allowed)
-    if tid and card.get('tid') == tid and task.get('Goal') and card.get('lane') != 'fyi':
-        card['task_goal'] = ' '.join(task['Goal'].split())[:240]
+    # THE ROW WEARS THE TASK'S OWN NAME, as its page does; its goal stands in only for a name that is still a mail's subject. A reply had renamed the
+    # task to what it asks now and the row went on reading by the first goal: he looked for the reply and it had "disappeared" (the owner, 2026-12-31)
+    if tid and card.get('tid') == tid and card.get('lane') != 'fyi':
+        name, goal = (' '.join(str(task.get(k) or '').split())[:240] for k in ('Title', 'Goal'))
+        # ...a mail's: his own request is filed as a message under the task's name, and its row read "send it. two things: i need..." (the thirteenth new user, 2026-12-31)
+        subject = any(name == ' '.join(str(m.get('Subject') or '').split())[:240] for m in view.get('messages') or [] if m.get('Channel') != 'own')
+        if said := (goal if subject else '') or name: card['task_name'] = said
     card.update(news_since_seen(view, read, allowed))
     return card
 
@@ -913,7 +918,7 @@ def _card(store, kept, item, compact, live_state, now, states, noise, leads, eli
     from .processing_reads import state, drawn
     keep, tid, reads = (False, None, None) if kept is None else eligibility
     if not keep: return card_for(store, item, compact, live_state, now, states, noise, leads)
-    key = (item['view_revision'], hash(leads), json.dumps([compact, state(item, now), noise], sort_keys=True, default=str))
+    key = (item['view_revision'], leads, compact, state(item, now), noise)         # ...compared, never encoded: a row not made again is the same object
     got = kept.get(item['item_id'])
     if got and got[0] == key:
         drawn(store, item['item_id'], item['view_revision'], item['view'].get('processing_read', {}).get('units', ()))
@@ -945,7 +950,8 @@ def build(store, *, now=None, live_state=None, include_read=False, only=None,
     # `rail`: the rail's own rows made again by their keys (funnel._patched) - a rail, which waits: read before the census lands, the next read
     # found the census's own writes and built the rail again (3x the statements of a rail read under an agent)
     for attempt in ((0, 1, 2) if keys is not None and not rail else (1, 2)):
-        if attempt: processing_all.wait_settled(store)
+        # ...settled for this read, what is still pending was written after it: one build, never two (the owner's slow rail, 2026-12-31)
+        settled = bool(attempt) and processing_all.wait_settled(store)
         snapshot = store.processing_inventory_snapshot(
             fixed_now=now.isoformat(), live_state=live_state, display_only=True,
             history_days=window, lookup=(query['days'], keys) if looked else None)
@@ -956,7 +962,7 @@ def build(store, *, now=None, live_state=None, include_read=False, only=None,
         leads = processing_all.stamped_leads(snapshot['items'])     # one count serves the rows and the review cards (card_for)
         try:
             rows, coverage, counts = processing_all.compact_inventory(
-                snapshot, query, include_excluded=include_read, degraded_ok=attempt != 1, keep=keep, leads=leads)
+                snapshot, query, include_excluded=include_read, degraded_ok=settled or attempt != 1, keep=keep, leads=leads)
             # ...and waits only where the census was behind: settled, nothing found is the answer, never a second read of the same rows
             if attempt == 0 and not rows and (snapshot['coverage'].get('processing_reconciliation') or {}).get('pending', True): continue
             break

@@ -1,0 +1,215 @@
+import inspect
+import logging
+import sys
+from contextvars import ContextVar
+from datetime import tzinfo
+from typing import TYPE_CHECKING, Any, ClassVar, TextIO
+
+from loguru import logger
+from loguru._better_exceptions import ExceptionFormatter
+from loguru._simple_sinks import StreamSink
+
+from bake.ui.logger import deferred
+from bake.ui.logger.deferred import reset_all_logging_states as reset_all_logging_states
+from bake.ui.logger.keys import UNPARSABLE_LINE as UNPARSABLE_LINE
+from bake.ui.logger.keys import LogKey as LogKey
+from bake.ui.logger.keys import LogKeyMixin as LogKeyMixin
+from bake.ui.logger.keys import LogType as LogType
+from bake.ui.logger.log_json import to_log_json
+
+if TYPE_CHECKING:
+    from loguru import Message, Record
+
+    class ExtendedRecord(Record):
+        default_extra: dict[str, Any]
+        extra_json: str
+        default_extra_json: str
+
+
+def get_global_min_log_level(level_per_module: dict[str, int]) -> int:
+    if "" not in level_per_module:
+        raise ValueError("Missing empty string key for default logging level")
+
+    if not all(isinstance(v, int) for v in level_per_module.values()):
+        raise ValueError("All values in the dictionary must be of type 'int'")
+
+    global_min_log_level = min(v for v in level_per_module.values() if isinstance(v, int))
+
+    return global_min_log_level
+
+
+# a record the deferred setup forwards passes through its handler first
+_LOGGING_FILES = frozenset({logging.__file__, deferred.__file__})
+
+
+class InterceptHandler(logging.Handler):
+    default_log_record_attr: ClassVar[set[str]] = {
+        "args",
+        "asctime",
+        "created",
+        "exc_info",
+        "exc_text",
+        "filename",
+        "funcName",
+        "levelname",
+        "levelno",
+        "lineno",
+        "module",
+        "msecs",
+        "message",
+        "msg",
+        "name",
+        "pathname",
+        "process",
+        "processName",
+        "relativeCreated",
+        "stack_info",
+        "taskName",
+        "thread",
+        "threadName",
+    }
+
+    @staticmethod
+    def _set_record_name(record_name: str):
+        def patcher(record: "ExtendedRecord") -> None:
+            record["name"] = record_name
+
+        return patcher
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # Get corresponding Loguru level if it exists.
+        try:
+            level: str | int = logger.level(record.levelname).name
+        except ValueError:
+            level = record.levelno
+
+        # Find caller from where originated the logged message.
+        frame, depth = inspect.currentframe(), 0
+        while frame:
+            filename = frame.f_code.co_filename
+            is_logging = filename in _LOGGING_FILES
+            is_frozen = "importlib" in filename and "_bootstrap" in filename
+            if depth > 0 and not (is_logging or is_frozen):
+                break
+            frame = frame.f_back
+            depth += 1
+
+        extra = {k: v for k, v in record.__dict__.items() if k not in self.default_log_record_attr}
+        logger.patch(self._set_record_name(record.name)).opt(
+            depth=depth, exception=record.exc_info
+        ).bind(**extra).log(level, record.getMessage())
+
+
+def flatten_extra(record_extra: dict[str, Any]) -> dict[str, Any]:
+    # Maintain consistent extra= API between standard logging and Loguru
+    # Flatten Loguru's nested structure to match logging module behavior
+    if "extra" in record_extra:
+        nested_extra = record_extra.pop("extra")
+        record_extra.update(
+            {f"extra_{k}" if k in record_extra else k: v for k, v in nested_extra.items()}
+        )
+
+    return record_extra
+
+
+class PrettyLogFormatter:
+    def __init__(
+        self, thread_local_context: dict[str, ContextVar[Any]], timezone: tzinfo | None = None
+    ):
+        self.thread_local_context: dict[str, ContextVar[Any]] = thread_local_context
+        self.timezone = timezone
+
+    def __call__(self, record: "ExtendedRecord") -> str:
+        if self.timezone is not None:
+            record["time"] = record["time"].astimezone(self.timezone)
+
+        thread_local_extra: dict[str, Any] = {}
+        for context_var_name, context_var in self.thread_local_context.items():
+            try:
+                value: Any = context_var.get()
+            except LookupError:
+                value = None
+            thread_local_extra[context_var_name] = str(value)
+
+        record["extra"] = flatten_extra(record["extra"])
+        record["extra"] = {**thread_local_extra, **record["extra"]}
+        # Ensure all values are JSON-serializable (e.g., PosixPath -> str)
+        record["extra_json"] = to_log_json(record["extra"])
+
+        record["default_extra"] = {
+            "process_name": record["process"].name,
+            "file_name": record["file"].name,
+            "thread_name": record["thread"].name,
+        }
+        record["default_extra_json"] = to_log_json(record["default_extra"])
+
+        return (
+            "<green>{time:YYYY-MM-DD HH:mm:ss.SSS Z}</green> | "
+            "<level>{level: <8}</level> | "
+            "<dim>{name}:{function}:{line}</dim> - "
+            "<level>{message}</level> - "
+            "<dim>{extra_json}</dim> - "
+            "<light-black>{default_extra_json}</light-black>\n"
+        ) + ("\n{exception}\n\n" if record["exception"] else "")
+
+
+class JsonSink(StreamSink):
+    def __init__(
+        self,
+        thread_local_context: dict[str, ContextVar[Any]] | None = None,
+        stream: TextIO | Any = None,
+        timezone: tzinfo | None = None,
+    ):
+        # sys.stderr is mutable object
+        if stream is None:
+            stream = sys.stderr
+        super().__init__(stream)
+
+        if thread_local_context is None:
+            thread_local_context = {}
+
+        self.thread_local_context: dict[str, ContextVar[Any]] = thread_local_context
+        self.timezone = timezone
+
+    def write(self, message: "Message"):
+        record = message.record
+        log_entry = self.json_formatter(record=record)
+        log_message = to_log_json(log_entry) + "\n"
+        return super().write(log_message)
+
+    def json_formatter(self, record: "Record") -> LogType:
+        if self.timezone is not None:
+            record["time"] = record["time"].astimezone(self.timezone)
+
+        log_entry: LogType = {
+            LogKey.TIMESTAMP.value: record["time"],
+            LogKey.LEVEL.value: record["level"].name,
+            LogKey.MESSAGE.value: record["message"],
+            LogKey.NAME.value: record["name"],
+            LogKey.PROCESS_NAME.value: record["process"].name,
+            LogKey.FILE_NAME.value: record["file"].name,
+            LogKey.FUNCTION_NAME.value: record["function"],
+            LogKey.LINE_NO.value: record["line"],
+            LogKey.MODULE.value: record["module"],
+            LogKey.THREAD_NAME.value: record["thread"].name,
+        }
+
+        for context_var_name, context_var in self.thread_local_context.items():
+            try:
+                value: Any = context_var.get()
+            except LookupError:
+                value = None
+            log_entry[context_var_name] = str(value)
+
+        if record["exception"] is not None:
+            log_entry[LogKey.EXCEPTION.value] = "".join(
+                ExceptionFormatter().format_exception(
+                    type_=record["exception"][0],
+                    value=record["exception"][1],
+                    tb=record["exception"][2],
+                )
+            )
+
+        record["extra"] = flatten_extra(record["extra"])
+        log_entry.update(record["extra"])
+        return log_entry

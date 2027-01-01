@@ -43,6 +43,8 @@ already used everywhere else in this package (``Agent(guardrail=fn)``,
   the user.
 * A bare ``True`` / ``False`` works too, as does a
   :class:`~praisonaiagents.guardrails.GuardrailResult`.
+* A :class:`~praisonaiagents.guardrails.GuardrailRetry`, returned or raised, blocks
+  with its feedback as the reason. The function may also be ``async def``.
 * ``None`` (a validator that only ever returns ``False`` to object, and falls
   off the end otherwise) means "no opinion" - allow unchanged. The deny path is
   explicit, so nothing is lost by being permissive here.
@@ -57,11 +59,13 @@ reuse an existing guardrail unchanged.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from .chain import GuardrailChain, is_plain_function
+from .chain import GuardrailChain, _read_tool_verdict, is_plain_function
 from .guardrail_result import GuardrailResult
+from .retry import GuardrailRetry
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +93,14 @@ ATTR_FOR = {INPUT: "input_guardrails", OUTPUT: "output_guardrails"}
 _CACHE_ATTR = "_praison_tool_guardrail_chains"
 
 
+def _settled(outcome: Any) -> Any:
+    """The verdict itself: that of an ``async def`` guardrail is awaited."""
+    if inspect.isawaitable(outcome):
+        from ..utils.async_bridge import run_coroutine_from_any_context
+        return run_coroutine_from_any_context(outcome)
+    return outcome
+
+
 def _interpret(outcome: Any, original: Any, default_reason: str) -> Tuple[bool, Any, str]:
     """Normalise a user guardrail's return value into ``(ok, value, reason)``.
 
@@ -99,6 +111,9 @@ def _interpret(outcome: Any, original: Any, default_reason: str) -> Tuple[bool, 
         # "No opinion": a validator that objects explicitly (returns False or
         # raises) and simply falls off the end on the happy path.
         return True, original, ""
+
+    if isinstance(outcome, GuardrailRetry):
+        return False, original, outcome.feedback
 
     if isinstance(outcome, GuardrailResult):
         if outcome.success:
@@ -144,7 +159,7 @@ class _CallableToolGuardrail:
         self.name = name or getattr(fn, "__name__", None) or type(fn).__name__
 
     def _run(self, value: Any) -> Tuple[bool, Any, str]:
-        return _interpret(self._fn(value), value, _DEFAULT_REASON[self.direction])
+        return _interpret(_settled(self._fn(value)), value, _DEFAULT_REASON[self.direction])
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<{type(self).__name__} {self.name}>"
@@ -219,7 +234,17 @@ class ToolGuardrailChain(GuardrailChain):
             if method is None:
                 continue
             try:
-                ok, processed = method(tool_name, value, **kwargs)
+                # Read every verdict form (bare bool, GuardrailResult,
+                # returned GuardrailRetry, async) before unpacking, as the
+                # agent-wide chain does: an explicit denial must not become
+                # an unpacking error that fail_open then allows through.
+                # Per-tool convention (module docstring): (True, None)
+                # allows the original through unchanged, unlike the base
+                # chain's tool-result direction, where it is a rewrite.
+                ok, processed, reason = _read_tool_verdict(
+                    method(tool_name, value, **kwargs), value, keep_on_none=True)
+            except GuardrailRetry as e:
+                return False, e.feedback  # the author's message to the model, as it is
             except Exception as e:  # noqa: BLE001
                 name = getattr(guardrail, "name", type(guardrail).__name__)
                 if self.fail_open:
@@ -231,8 +256,7 @@ class ToolGuardrailChain(GuardrailChain):
                 # Fail closed: a broken guardrail must block, not permit.
                 return False, f"guardrail '{name}' failed: {e}"
             if not ok:
-                reason = processed if isinstance(processed, str) and processed else default_reason
-                return False, reason
+                return False, reason or default_reason
             value = processed
         return True, value
 
@@ -240,9 +264,11 @@ class ToolGuardrailChain(GuardrailChain):
 def _coerce_one(item: Any, direction: str):
     """Turn one user-supplied entry into a protocol-conforming guardrail."""
     method_name = _METHOD_FOR[direction]
+    if type(item) is GuardrailChain:
+        return build_tool_guardrails(item, direction)  # awaits its members and keeps their reasons
     if callable(getattr(item, method_name, None)):
-        # Already speaks the protocol (a GuardrailProtocol object, a
-        # GuardrailChain, another ToolGuardrailChain) - reuse it verbatim.
+        # Already speaks the protocol (a GuardrailProtocol object,
+        # another ToolGuardrailChain) - reuse it verbatim.
         return item
     if callable(item):
         adapter = ToolInputGuardrail if direction == INPUT else ToolOutputGuardrail
@@ -268,7 +294,8 @@ def build_tool_guardrails(spec: Any, direction: str) -> Optional[ToolGuardrailCh
     if isinstance(spec, GuardrailChain):
         # Reuse the chain's contents and its fail_open posture; only the
         # reason-reporting behaviour differs. A plain function is adapted, as in a list.
-        members = [_coerce_one(g, direction) if is_plain_function(g) else g for g in spec.guardrails]
+        members = [_coerce_one(g, direction) if is_plain_function(g) or type(g) is GuardrailChain else g
+                   for g in spec.guardrails]
         return ToolGuardrailChain(members, fail_open=spec.fail_open,
                                   direction=direction)
     if isinstance(spec, (str, bytes)) or not isinstance(spec, (list, tuple, set)):

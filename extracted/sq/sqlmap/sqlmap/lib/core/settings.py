@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -18,11 +18,11 @@ from lib.core.enums import DBMS_DIRECTORY_NAME
 from lib.core.enums import OS
 from thirdparty import six
 
-# sqlmap version (<major>.<minor>.<month>.<monthly commit>)
-VERSION = "1.10.12"
+# sqlmap version (<major>.<release>[.<commit>])
+VERSION = "2.0"
 TYPE = "pip"
 TYPE_COLORS = {"dev": 33, "stable": 90, "pip": 34}
-VERSION_STRING = "sqlmap/%s#%s" % ('.'.join(VERSION.split('.')[:-1]) if VERSION.count('.') > 2 and VERSION.split('.')[-1] == '0' else VERSION, TYPE)
+VERSION_STRING = "sqlmap/%s#%s" % (VERSION, TYPE)
 DESCRIPTION = "automatic SQL injection and database takeover tool"
 SITE = "https://sqlmap.org"
 DEFAULT_USER_AGENT = "%s (%s)" % (VERSION_STRING, SITE)
@@ -30,7 +30,6 @@ DEV_EMAIL_ADDRESS = "dev@sqlmap.org"
 ISSUES_PAGE = "https://github.com/sqlmapproject/sqlmap/issues/new"
 GIT_REPOSITORY = "https://github.com/sqlmapproject/sqlmap.git"
 GIT_PAGE = "https://github.com/sqlmapproject/sqlmap"
-WIKI_PAGE = "https://github.com/sqlmapproject/sqlmap/wiki/"
 ZIPBALL_PAGE = "https://github.com/sqlmapproject/sqlmap/zipball/master"
 
 # colorful banner
@@ -61,12 +60,26 @@ WAF_BLOCK_HTTP_CODES = (403, 406, 429, 451, 501, 503)
 # httplib has no such constant)
 TOO_MANY_REQUESTS_HTTP_CODE = 429
 
-# Adaptive rate-limit handling: one-time backoff used when a rate-limited response carries no usable
-# 'Retry-After', the additive step by which the inter-request delay is raised on each hit, and the
-# ceiling for both the honored backoff and the auto-throttle (seconds)
+# Adaptive rate-limit handling: initial backoff used when a rate-limited response carries no usable
+# 'Retry-After' (doubled on each consecutive retry), the minimal auto-throttled inter-request delay (doubled
+# on each rate-limited request, while decaying by the given factor on each regular response - i.e. AIMD),
+# and the ceiling for both the honored backoff and the auto-throttle (seconds)
 RATE_LIMIT_DEFAULT_DELAY = 1.0
-RATE_LIMIT_DELAY_STEP = 0.5
+RATE_LIMIT_INITIAL_DELAY = 0.1
+RATE_LIMIT_DELAY_DECAY = 0.95
 RATE_LIMIT_MAX_DELAY = 60.0
+
+# Maximum number of (exponentially backed off) retries of a single rate-limited request (if higher than '--retries')
+RATE_LIMIT_MAX_RETRIES = 8
+
+# Number of consecutive repeats giving the same failed response (e.g. HTTP 500) after which it is considered to be a regular one (i.e. not worth of repeating)
+MAX_REPRODUCED_FAILURES = 3
+
+# Delays (in seconds) between the checks of a target that stopped giving the known answers (e.g. outage or expired session)
+TARGET_RECOVERY_DELAYS = (1, 2, 4, 8, 16)
+
+# Regular expression used for recognition of (soft) rate-limiting "cool off" pages (e.g. served with HTTP code 200, 403 or 503)
+RATE_LIMIT_PAGE_REGEX = r"(?i)\b(?:too many requests|rate[ -]?limit(?:ed|ing)?\b|(?:please )?slow down\b|unusual traffic\b|requests? (?:limit|quota) (?:exceeded|reached)|(?:requests|traffic) too (?:fast|quickly|frequently))"
 
 # Candidate tamper scripts for automatic WAF-bypass, ordered by empirical WAF-bypass value
 # (structural token-substitution first, camouflage last; per identYwaf data). The back-end DBMS
@@ -119,6 +132,12 @@ DUMMY_JUNK = "eof9uTo0"
 # Markers for special cases when parameter values contain html encoded characters
 PARAMETER_AMP_MARKER = "__PARAMETER_AMP__"
 PARAMETER_SEMICOLON_MARKER = "__PARAMETER_SEMICOLON__"
+
+# Marker used at the start of those lines of (multi-line) configuration file values that would be otherwise changed or skipped while reading (e.g. empty ones in Python 2)
+CONFIG_LINE_MARKER = "__CONFIG_LINE__"
+
+# Regular expression used for recognition of quoted configuration file values (i.e. those having the surrounding whitespace)
+QUOTED_CONFIG_VALUE_REGEX = r'(?su)\A"(?P<result>"*(?:\s.*|.*\s)"*)"\Z'
 BOUNDARY_BACKSLASH_MARKER = "__BOUNDARY_BACKSLASH__"
 PARAMETER_PERCENTAGE_MARKER = "__PARAMETER_PERCENTAGE__"
 PARTIAL_VALUE_MARKER = "__PARTIAL_VALUE__"
@@ -128,9 +147,15 @@ ASTERISK_MARKER = "__ASTERISK__"
 REPLACEMENT_MARKER = "__REPLACEMENT__"
 BOUNDED_BASE64_MARKER = "__BOUNDED_BASE64__"
 BOUNDED_INJECTION_MARKER = "__BOUNDED_INJECTION__"
-SAFE_VARIABLE_MARKER = "__SAFE_VARIABLE__"
 SAFE_HEX_MARKER = "__SAFE_HEX__"
 DOLLAR_MARKER = "__DOLLAR__"
+
+# Marker for (special) characters inside of quoted SQL identificators (e.g. 'Price (USD)'), being replaced with the original ones just before the usage of payload
+IDENTIFICATOR_CHAR_MARKER = "__ORD_%X__"
+IDENTIFICATOR_CHAR_MARKER_REGEX = r"__ORD_([0-9A-F]+)__"
+
+# Regular expression used for recognition of characters inside of quoted SQL identificators that could interfere with the (textual) processing of SQL queries
+IDENTIFICATOR_CHAR_REGEX = r"(?iu)[^\w $@\x00-\x1f\x7f-\x9f-]|(?<=-)-| (?=(?:AS|FROM|WHERE|ORDER|LIMIT|OFFSET|FETCH|UNION)\b)"
 
 RANDOM_INTEGER_MARKER = "[RANDINT]"
 RANDOM_STRING_MARKER = "[RANDSTR]"
@@ -152,9 +177,6 @@ TEXT_CONTENT_TYPE_REGEX = r"(?i)(text|form|message|xml|javascript|ecmascript|jso
 # Regular expression used for recognition of generic permission messages
 PERMISSION_DENIED_REGEX = r"\b(?P<result>(command|permission|access|user)\s*(was|is|has been)?\s*(denied|forbidden|unauthorized|rejected|not allowed))"
 
-# Regular expression used in recognition of generic protection mechanisms
-GENERIC_PROTECTION_REGEX = r"(?i)\b(rejected|blocked|protection|incident|denied|detected|dangerous|firewall)\b"
-
 # Regular expression used to detect errors in fuzz(y) UNION test
 FUZZ_UNION_ERROR_REGEX = r"(?i)data\s?type|mismatch|comparable|compatible|conversion|convert|failed|error|unexpected"
 
@@ -165,7 +187,7 @@ FUZZ_UNION_MAX_COLUMNS = 10
 FUZZ_UNION_MAX_REQUESTS = 80
 
 # Regular expression used for recognition of generic maximum connection messages
-MAX_CONNECTIONS_REGEX = r"\bmax.{1,100}\bconnection"
+MAX_CONNECTIONS_REGEX = r"max(?<=\bmax).{1,100}\bconnection"  # Note: starting with a literal (instead of \b) as it is searched for in every page (much faster)
 
 # Maximum consecutive connection errors before asking the user if he wants to continue
 MAX_CONSECUTIVE_CONNECTION_ERRORS = 15
@@ -245,11 +267,7 @@ NULL_CONNECTION_LENGTH_TOLERANCE_HIGH = 4.0
 IP_ADDRESS_REGEX = r"\b(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\b"
 
 # Regular expression used for recognition of generic "your ip has been blocked" messages
-BLOCKED_IP_REGEX = r"(?i)(\A|\b)ip\b.*\b(banned|blocked|block\s?list|firewall)"
-
-# Dumping characters used in GROUP_CONCAT MySQL technique
-CONCAT_ROW_DELIMITER = ','
-CONCAT_VALUE_DELIMITER = '|'
+BLOCKED_IP_REGEX = r"(?i)ip(?<=\bip)\b(?:(?!\bip\b).)*\b(banned|blocked|block\s?list|firewall)"
 
 # Coefficient used for a time-based query delay checking (must be >= 7)
 TIME_STDEV_COEFF = 7
@@ -295,8 +313,17 @@ BACKDOOR_RUN_CMD_TIMEOUT = 5
 # Number of seconds to wait for thread finalization at program end
 THREAD_FINALIZATION_TIMEOUT = 1
 
+# Number of seconds given to a run stopped by the REST API (or user interfaces) to store what was retrieved so far
+TERMINATE_TIMEOUT = 30
+
+# Maximum number of (system) databases to be excluded by their names without checking which of them exist
+MAX_EXCLUDED_DBS = 20
+
 # Maximum number of techniques used in inject.py/getValue() per one value
 MAX_TECHNIQUES_PER_VALUE = 2
+
+# Maximum number of database names used in a single query (Note: too long requests are being refused by web servers)
+MAX_DBS_PER_QUERY = 10
 
 # Fraction of the currently displayed progress-bar ETA kept when a fresh estimate arrives (eases the on-screen countdown toward the new value instead of snapping); 0 disables smoothing, higher is smoother but laggier
 ETA_DISPLAY_SMOOTHING = 0.5
@@ -309,6 +336,9 @@ JSON_AGG_CHUNK_ROWS = 1000
 
 # Maximum size of cache used in @cachedmethod decorator
 MAX_CACHE_ITEMS = 1024
+
+# Maximum length of a (string) argument used as a key in @cachedmethod decorator (larger ones are not cached)
+MAX_CACHE_ITEM_SIZE = 4096
 
 # Suffix used for naming meta databases in DBMS(es) without explicit database name
 METADB_SUFFIX = "_masterdb"
@@ -334,17 +364,11 @@ INFERENCE_UNKNOWN_CHAR = '?'
 # Character used for operation "greater" in inference
 INFERENCE_GREATER_CHAR = ">"
 
-# Character used for operation "greater or equal" in inference
-INFERENCE_GREATER_EQUALS_CHAR = ">="
-
 # Character used for operation "equals" in inference
 INFERENCE_EQUALS_CHAR = "="
 
 # Character used for operation "not-equals" in inference
 INFERENCE_NOT_EQUALS_CHAR = "!="
-
-# String used for representation of unknown DBMS
-UNKNOWN_DBMS = "Unknown"
 
 # String used for representation of unknown DBMS version
 UNKNOWN_DBMS_VERSION = "Unknown"
@@ -352,10 +376,16 @@ UNKNOWN_DBMS_VERSION = "Unknown"
 # Dynamicity boundary length used in dynamicity removal engine
 DYNAMICITY_BOUNDARY_LENGTH = 20
 
+# Maximum length of a page for removal of dynamic content in case of a tolerable difference (Note: quadratic complexity, while in larger pages such difference has no impact)
+MAX_TOLERABLE_DYNAMICITY_LENGTH = 100 * 1024
+
+# Maximum number of dynamic markings being individually checked for a removal of stable text
+MAX_DYNAMIC_MARKINGS_CHECK = 50
+
 # Dummy user prefix used in dictionary attack
 DUMMY_USER_PREFIX = "__dummy__"
 
-# Reference: http://en.wikipedia.org/wiki/ISO/IEC_8859-1
+# Reference: https://en.wikipedia.org/wiki/ISO/IEC_8859-1
 DEFAULT_PAGE_ENCODING = "iso-8859-1"
 
 try:
@@ -383,14 +413,14 @@ IS_TTY = hasattr(sys.stdout, "fileno") and os.isatty(sys.stdout.fileno())
 
 # DBMS system databases
 MSSQL_SYSTEM_DBS = ("Northwind", "master", "model", "msdb", "pubs", "tempdb", "Resource", "ReportServer", "ReportServerTempDB", "distribution", "mssqlsystemresource")
-MYSQL_SYSTEM_DBS = ("information_schema", "mysql", "performance_schema", "sys", "ndbinfo")
-PGSQL_SYSTEM_DBS = ("postgres", "template0", "template1", "information_schema", "pg_catalog", "pg_toast", "pgagent")
+MYSQL_SYSTEM_DBS = ("information_schema", "mysql", "performance_schema", "sys", "ndbinfo") + ("INFORMATION_SCHEMA", "METRICS_SCHEMA", "PERFORMANCE_SCHEMA")  # Note: TiDB
+PGSQL_SYSTEM_DBS = ("postgres", "template0", "template1", "information_schema", "pg_catalog", "pg_toast", "pgagent", "crdb_internal", "pg_extension")
 ORACLE_SYSTEM_DBS = ("ADAMS", "ANONYMOUS", "APEX_030200", "APEX_PUBLIC_USER", "APPQOSSYS", "AURORA$ORB$UNAUTHENTICATED", "AWR_STAGE", "BI", "BLAKE", "CLARK", "CSMIG", "CTXSYS", "DBSNMP", "DEMO", "DIP", "DMSYS", "DSSYS", "EXFSYS", "FLOWS_%", "FLOWS_FILES", "HR", "IX", "JONES", "LBACSYS", "MDDATA", "MDSYS", "MGMT_VIEW", "OC", "OE", "OLAPSYS", "ORACLE_OCM", "ORDDATA", "ORDPLUGINS", "ORDSYS", "OUTLN", "OWBSYS", "PAPER", "PERFSTAT", "PM", "SCOTT", "SH", "SI_INFORMTN_SCHEMA", "SPATIAL_CSW_ADMIN_USR", "SPATIAL_WFS_ADMIN_USR", "SYS", "SYSMAN", "SYSTEM", "TRACESVR", "TSMSYS", "WK_TEST", "WKPROXY", "WKSYS", "WMSYS", "XDB", "XS$NULL")
 SQLITE_SYSTEM_DBS = ("sqlite_master", "sqlite_temp_master")
 ACCESS_SYSTEM_DBS = ("MSysAccessObjects", "MSysACEs", "MSysObjects", "MSysQueries", "MSysRelationships", "MSysAccessStorage", "MSysAccessXML", "MSysModules", "MSysModules2", "MSysNavPaneGroupCategories", "MSysNavPaneGroups", "MSysNavPaneGroupToObjects", "MSysNavPaneObjectIDs")
 FIREBIRD_SYSTEM_DBS = ("RDB$BACKUP_HISTORY", "RDB$CHARACTER_SETS", "RDB$CHECK_CONSTRAINTS", "RDB$COLLATIONS", "RDB$DATABASE", "RDB$DEPENDENCIES", "RDB$EXCEPTIONS", "RDB$FIELDS", "RDB$FIELD_DIMENSIONS", "RDB$FILES", "RDB$FILTERS", "RDB$FORMATS", "RDB$FUNCTIONS", "RDB$FUNCTION_ARGUMENTS", "RDB$GENERATORS", "RDB$INDEX_SEGMENTS", "RDB$INDICES", "RDB$LOG_FILES", "RDB$PAGES", "RDB$PROCEDURES", "RDB$PROCEDURE_PARAMETERS", "RDB$REF_CONSTRAINTS", "RDB$RELATIONS", "RDB$RELATION_CONSTRAINTS", "RDB$RELATION_FIELDS", "RDB$ROLES", "RDB$SECURITY_CLASSES", "RDB$TRANSACTIONS", "RDB$TRIGGERS", "RDB$TRIGGER_MESSAGES", "RDB$TYPES", "RDB$USER_PRIVILEGES", "RDB$VIEW_RELATIONS")
 MAXDB_SYSTEM_DBS = ("SYSINFO", "DOMAIN")
-SYBASE_SYSTEM_DBS = ("master", "model", "sybsystemdb", "sybsystemprocs", "tempdb")
+SYBASE_SYSTEM_DBS = ("master", "model", "sybmgmtdb", "sybpcidb", "sybsecurity", "sybsystemdb", "sybsystemprocs", "tempdb")
 DB2_SYSTEM_DBS = ("NULLID", "SQLJ", "SYSCAT", "SYSFUN", "SYSIBM", "SYSIBMADM", "SYSIBMINTERNAL", "SYSIBMTS", "SYSPROC", "SYSPUBLIC", "SYSSTAT", "SYSTOOLS", "SYSDEBUG", "SYSINST")
 HSQLDB_SYSTEM_DBS = ("INFORMATION_SCHEMA", "SYSTEM_LOBS")
 H2_SYSTEM_DBS = ("INFORMATION_SCHEMA",) + ("IGNITE", "ignite-sys-cache")
@@ -401,7 +431,7 @@ VERTICA_SYSTEM_DBS = ("v_catalog", "v_internal", "v_monitor",)
 MCKOI_SYSTEM_DBS = ("",)
 PRESTO_SYSTEM_DBS = ("information_schema",)
 ALTIBASE_SYSTEM_DBS = ("SYSTEM_",)
-MIMERSQL_SYSTEM_DBS = ("information_schema", "SYSTEM",)
+MIMERSQL_SYSTEM_DBS = ("INFORMATION_SCHEMA", "SYSTEM",)
 CRATEDB_SYSTEM_DBS = ("information_schema", "pg_catalog", "sys")
 CLICKHOUSE_SYSTEM_DBS = ("information_schema", "INFORMATION_SCHEMA", "system")
 CUBRID_SYSTEM_DBS = ("DBA",)
@@ -412,7 +442,7 @@ RAIMA_SYSTEM_DBS = ("",)
 VIRTUOSO_SYSTEM_DBS = ("",)
 SNOWFLAKE_SYSTEM_DBS = ("INFORMATION_SCHEMA",)
 SPANNER_SYSTEM_DBS = ("INFORMATION_SCHEMA", "SPANNER_SYS")
-HANA_SYSTEM_DBS = ("SYS", "SYSTEM", "_SYS_BI", "_SYS_BIC", "_SYS_REPO", "_SYS_STATISTICS", "_SYS_XS", "HANA_XS_BASE")
+HANA_SYSTEM_DBS = ("SYS", "SYSTEM", "_SYS_ADVISOR", "_SYS_AFL", "_SYS_AUDIT", "_SYS_BI", "_SYS_BIC", "_SYS_DATA_ANONYMIZATION", "_SYS_DI", "_SYS_EPM", "_SYS_EPM_DATA", "_SYS_LDB", "_SYS_PLAN_STABILITY", "_SYS_REPO", "_SYS_RT", "_SYS_SECURITY", "_SYS_SQL_ANALYZER", "_SYS_STATISTICS", "_SYS_TABLE_REPLICAS", "_SYS_TASK", "_SYS_TELEMETRY", "_SYS_WORKLOAD_REPLAY", "_SYS_XS", "HANA_XS_BASE")
 
 # Note: (<regular>) + (<forks>)
 MSSQL_ALIASES = ("microsoft sql server", "mssqlserver", "mssql", "ms")
@@ -459,7 +489,7 @@ REFERER_ALIASES = ("ref", "referer", "referrer")
 HOST_ALIASES = ("host",)
 
 # DBMSes with upper case identifiers
-UPPER_CASE_DBMSES = set((DBMS.ORACLE, DBMS.DB2, DBMS.FIREBIRD, DBMS.MAXDB, DBMS.H2, DBMS.HSQLDB, DBMS.DERBY, DBMS.ALTIBASE, DBMS.SNOWFLAKE, DBMS.HANA))
+UPPER_CASE_DBMSES = set((DBMS.ORACLE, DBMS.DB2, DBMS.FIREBIRD, DBMS.MAXDB, DBMS.H2, DBMS.HSQLDB, DBMS.DERBY, DBMS.ALTIBASE, DBMS.SNOWFLAKE, DBMS.HANA, DBMS.MIMERSQL))
 
 # Default schemas to use (when unable to enumerate)
 H2_DEFAULT_SCHEMA = HSQLDB_DEFAULT_SCHEMA = "PUBLIC"
@@ -507,7 +537,9 @@ BASIC_HELP_ITEMS = (
     "checkTor",
     "flushSession",
     "tor",
-    "sqlmapShell",
+    "gui",
+    "shell",
+    "tui",
     "wizard",
 )
 
@@ -554,10 +586,25 @@ ERROR_PARSING_REGEXES = (
 # '(?:(?!</head>).)*?' keeps the meta strictly INSIDE <head> - as the old trailing '.*</head>' did -
 # while the bounded meta-attr scan '{0,300}?' keeps it LINEAR; the old greedy form went quadratic and
 # hung for many minutes on an attacker-controlled body full of '<meta' tokens lacking '>'/'</head>')
-META_CHARSET_REGEX = r"""(?si)<head\b[^>]*>(?:(?!</head>).)*?<meta[^>]{0,300}?charset\s*=\s*["']?(?P<result>[^"'> ]+)"""
+META_CHARSET_REGEX = r"""(?si)<head\b[^>]*>(?:(?!</head>|<head\b[^<>]*>).)*?<meta[^>]{0,300}?charset\s*=\s*["']?(?P<result>[^"'> ]+)"""
+
+# Regular expression used for recognition of (JavaScript) anti-bot challenges passable (only) by a real browser (Cloudflare, Vercel, DataDome, Anubis)
+BROWSER_CHALLENGE_REGEX = r"<title>\s*(?:Just a moment\.\.\.|Vercel Security Checkpoint)\s*</title>|_cf_chl_opt\b|captcha-delivery\.com/|anubis_challenge\b"
+
+# Maximum time (in seconds) for a (headless) browser to pass the anti-bot challenge
+BROWSER_CHALLENGE_TIMEOUT = 30
+
+# Maximum number of (leading zero) bits in Anubis proof-of-work challenges being solved (Note: each one doubles the work, while the value comes from the target)
+MAX_ANUBIS_PROOF_OF_WORK_BITS = 24
+
+# Chrome/Chromium (based) browser executables (in order of preference) used with switch '--browser'
+BROWSER_CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge", "microsoft-edge", "brave-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe", "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe", "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe", "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe")
+
+# Maximum (honored) delay (in seconds) of a followed refresh (e.g. '<meta http-equiv="refresh" content="3; url=...">')
+MAX_REFRESH_DELAY = 10
 
 # Regular expression used for parsing refresh info from meta html headers
-META_REFRESH_REGEX = r'(?i)<meta http-equiv="?refresh"?[^>]+content="?[^">]+;\s*(url=)?["\']?(?P<result>[^\'">]+)'
+META_REFRESH_REGEX = r'(?i)<meta http-equiv="?refresh"?[^<>]+content="?[^">]+;\s*(url=)?["\']?(?P<result>[^\'">]+)'
 
 # Regular expression used for parsing Javascript redirect request
 JAVASCRIPT_HREF_REGEX = r'<script>\s*(\w+\.)?location\.href\s*=\s*["\'](?P<result>[^"\']+)'
@@ -565,10 +612,10 @@ JAVASCRIPT_HREF_REGEX = r'<script>\s*(\w+\.)?location\.href\s*=\s*["\'](?P<resul
 # Regular expression used for parsing empty fields in tested form data
 EMPTY_FORM_FIELDS_REGEX = r'(&|\A)(?P<result>[^=]+=)(?=&|\Z)'
 
-# Reference: http://www.cs.ru.nl/bachelorscripties/2010/Martin_Devillers___0437999___Analyzing_password_strength.pdf
+# Reference: https://www.cs.ru.nl/bachelorscripties/2010/Martin_Devillers___0437999___Analyzing_password_strength.pdf
 COMMON_PASSWORD_SUFFIXES = ("1", "123", "2", "12", "3", "13", "7", "11", "5", "22", "23", "01", "4", "07", "21", "14", "10", "06", "08", "8", "15", "69", "16", "6", "18")
 
-# Reference: http://www.the-interweb.com/serendipity/index.php?/archives/94-A-brief-analysis-of-40,000-leaked-MySpace-passwords.html
+# Reference: https://web.archive.org/web/20221126122414/http://www.the-interweb.com/serendipity/index.php?/archives/94-A-brief-analysis-of-40,000-leaked-MySpace-passwords.html
 COMMON_PASSWORD_SUFFIXES += ("!", ".", "*", "!!", "?", ";", "..", "!!!", ",", "@")
 
 # Most common passwords (frequency-ordered) tried for very slow, per-hash-salted algorithms (bcrypt) where a
@@ -579,7 +626,7 @@ COMMON_PASSWORDS = ("123456", "123456789", "12345678", "password", "qwerty", "12
 WEBSCARAB_SPLITTER = "### Conversation"
 
 # Splitter used between requests in BURP log files
-BURP_REQUEST_REGEX = r"={10,}\s+([A-Z]{3,} .+?)\s+(={10,}|\Z)"
+BURP_REQUEST_REGEX = r"={10,}\s+([A-Z]{3,} .+?)\s+(?=(?:=+ ?\d+ )?={10,}|\Z)"  # Note: numbered separators are used by e.g. ZAP ('===2 ==========')
 
 # Regex used for parsing XML Burp saved history items
 BURP_XML_HISTORY_REGEX = r'<port>(\d+)</port>\s*(?:<protocol>\s*(https?)\s*</protocol>)?.*?<request base64="true"><!\[CDATA\[([^]]+)'
@@ -587,7 +634,7 @@ BURP_XML_HISTORY_REGEX = r'<port>(\d+)</port>\s*(?:<protocol>\s*(https?)\s*</pro
 # Encoding used for Unicode data
 UNICODE_ENCODING = "utf8"
 
-# Reference: http://www.w3.org/Protocols/HTTP/Object_Headers.html#uri
+# Reference: https://www.w3.org/Protocols/HTTP/Object_Headers.html#uri
 URI_HTTP_HEADER = "URI"
 
 # Uri format which could be injectable (e.g. www.site.com/id82)
@@ -634,9 +681,29 @@ NAME_PREDICTION_CONTEXTS = ("Tables", "Columns")
 # name enumeration: warmed from the shipped identifier corpus so it predicts a name from the first
 # character (identifiers are short, structured and low-entropy). CATALOG_IDENTIFIERS_PRIOR_PEAK is the
 # weight the corpus prior is scaled to (higher -> the predicted next character sits nearer the tree
-# root -> closer to one request per character). Data dumps keep the classic order-0 adaptive model.
+# root -> closer to one request per character). Data dumps use the per-column context mixing below.
 NAME_MARKOV_ORDER = 3
 CATALOG_IDENTIFIERS_PRIOR_PEAK = 20
+
+# PPM-style context mixing for per-column data dumps. The classic adaptive model learns only an
+# order-0 unigram distribution per column, so structured values (emails, dates, URLs, repeated
+# suffixes) still cost ~entropy of each character independently. Here per-column order-0..N context
+# counts are mixed hierarchically with Dirichlet smoothing: P_k(s) = (c_k(s) + alpha*P_{k-1}(s)) /
+# (N_k + alpha), where the lower-order distribution acts as the prior. Unseen contexts fall back to
+# shorter contexts (ultimately the shipped order-0 prior), so cold-start pays no penalty while repeated
+# contexts approach ~1 request/character; correctness is model-independent as with the classic tree.
+DUMP_CONTEXT_ORDER = 2
+DUMP_CONTEXT_MIX_ALPHA = 12.0
+
+# LZ-style cross-row prefix reuse for single-threaded data dumps: remember recent column values
+# and probe whether the current cell shares a repeated prefix (e.g. URL base, date framing) in ONE
+# hex-exact SQL request, so those characters are copied instead of extracted one probe per character. Only printable-ASCII values of bounded length are kept; the probe uses
+# the DBMS's own substring+hex atoms for a byte/case-exact comparison. Upgrade-only optimization:
+# a miss costs one probe and extraction falls back to the normal char loop, never affecting correctness.
+DUMP_LZ_HISTORY = 16
+DUMP_LZ_MIN_MATCH = 3
+DUMP_LZ_MAX_VALUE = 256
+DUMP_LZ_MAX_MISSES = 3
 
 # Maximum number of distinct values a dumped column may show before it is treated as high-cardinality
 # and whole-value guessing is abandoned for it. At or below this, each new cell is first confirmed by
@@ -652,6 +719,15 @@ LOW_CARDINALITY_THRESHOLD = 32
 # into a one-time "results may be unreliable" warning. The first value is always checked (catch it before
 # a whole garbage dump), then every Nth. Cheap and amortized; set to 0 to disable.
 ORACLE_LITMUS_CHECK_EVERY = 25
+
+# Number of consecutive TRUE answers in blind retrieval after which it is being checked whether the target still gives FALSE ones
+ORACLE_TRUE_STREAK = 16
+
+# Character position (in blind retrieval) that no value can have, used for recognition of failing queries (Note: has to fit into a 32-bit integer)
+UNREACHABLE_POSITION = 10 ** 9
+
+# Regular expression recognizing a quote (in tamper scripts) as an opening one, by the SQL preceding it
+OPENING_QUOTE_REGEX = r"(?i)\s[^'\"]*(?:[=(,<>]|(?:;|\b(?:AND|OR|UNION|CASE|WHERE|HAVING|SELECT)\b)[^'\"]*\b(?:LIKE|SELECT|THEN|ELSE)\b)\s*(?=['\"]?\Z)"
 
 # Whole-value guessing only starts once some value has repeated (proof the column is low-cardinality), so
 # an all-unique column - primary key, hash, free text - never wastes a probe. Once armed, at most this
@@ -707,8 +783,14 @@ MIN_ERROR_CHUNK_LENGTH = 8
 # Maximum chunk length used for retrieving data over error based payloads
 MAX_ERROR_CHUNK_LENGTH = 1024
 
+# Chunk length used for retrieving longer entries over UNION on Microsoft Access (Note: results of expressions are being trimmed to 255 characters there)
+ACCESS_UNION_CHUNK_LENGTH = 200
+
+# Number of (most) common table names to try inside of the FROM clause (Note: mandatory in UNION on Microsoft Access) if system tables are not available
+ACCESS_UNION_TABLES_LIMIT = 50
+
 # Do not escape the injected statement if it contains any of the following SQL keywords
-EXCLUDE_UNESCAPE = ("WAITFOR DELAY '", " INTO DUMPFILE ", " INTO OUTFILE ", "CREATE ", "BULK ", "EXEC ", "RECONFIGURE ", "DECLARE ", "'%s'" % CHAR_INFERENCE_MARK)
+EXCLUDE_UNESCAPE = ("WAITFOR DELAY '", " INTO DUMPFILE ", " INTO OUTFILE ", "CREATE ", "BULK ", "EXEC ", "RECONFIGURE ", "DECLARE ", "LOAD DATA INFILE ", "'%s'" % CHAR_INFERENCE_MARK)
 
 # Mark used for replacement of reflected values
 REFLECTED_VALUE_MARKER = "__REFLECTED_VALUE__"
@@ -753,8 +835,11 @@ SQLITE_INT_MAX = 0x7fffffffffffffff
 # Replacement for unsafe characters in dump table filenames
 UNSAFE_DUMP_FILEPATH_REPLACEMENT = '_'
 
+# Maximum length (in bytes) of a database/table name inside of the dump file path (Note: file systems are usually limited to 255 bytes per name, extension and suffix included)
+MAX_DUMP_FILEPATH_NAME_LENGTH = 200
+
 # Options that need to be restored in multiple targets run mode
-RESTORE_MERGED_OPTIONS = ("col", "db", "dbms", "os", "dnsDomain", "privEsc", "tbl", "regexp", "string", "textOnly", "threads", "timeSec", "tmpPath", "uChar", "user")
+RESTORE_MERGED_OPTIONS = ("chunked", "code", "col", "csrfToken", "db", "dbms", "os", "dnsDomain", "forceDbms", "hexConvert", "lengths", "notString", "privEsc", "tbl", "regexp", "string", "textOnly", "threads", "timeSec", "titles", "tmpPath", "uChar", "user")
 
 # Parameters to be ignored in detection phase (upper case)
 IGNORE_PARAMETERS = ("__VIEWSTATE", "__VIEWSTATEENCRYPTED", "__VIEWSTATEGENERATOR", "__EVENTARGUMENT", "__EVENTTARGET", "__EVENTVALIDATION", "__SCROLLPOSITIONX", "__SCROLLPOSITIONY", "__PREVIOUSPAGE", "ASPSESSIONID", "ASP.NET_SESSIONID", "JSESSIONID", "PHPSESSID", "SESSID", "CFID", "CFTOKEN")
@@ -778,10 +863,13 @@ TURN_OFF_RESUME_INFO_LIMIT = 20
 RESULTS_FILE_FORMAT = "results-%m%d%Y_%I%M%p.csv"
 
 # Official web page with the list of Python supported codecs
-CODECS_LIST_PAGE = "http://docs.python.org/library/codecs.html#standard-encodings"
+CODECS_LIST_PAGE = "https://docs.python.org/library/codecs.html#standard-encodings"
 
 # Simple regular expression used to distinguish scalar from multiple-row commands (not sole condition)
 SQL_SCALAR_REGEX = r"\A(SELECT(?!\s+DISTINCT\(?))?\s*\w*\("
+
+# Same, but for the table dumping where column itself can be wrapped inside a (conversion) function (e.g. SELECT CONVERT(VARBINARY(MAX),image) FROM users)
+DUMP_SCALAR_REGEX = r"\ASELECT\s+(MIN|MAX|COUNT)\("
 
 # Option/switch values to ignore during configuration save
 IGNORE_SAVE_OPTIONS = ("saveConfig",)
@@ -798,12 +886,9 @@ DEFAULT_TOR_HTTP_PORTS = (8123, 8118)
 # Percentage below which comparison engine could have problems
 LOW_TEXT_PERCENT = 20
 
-# Auxiliary value used in isDBMSVersionAtLeast() version comparison correction cases
-VERSION_COMPARISON_CORRECTION = 0.0001
-
 # These MySQL keywords can't go (alone) into versioned comment form (/*!...*/)
-# Reference: http://dev.mysql.com/doc/refman/5.1/en/function-resolution.html
-IGNORE_SPACE_AFFECTED_KEYWORDS = ("CAST", "COUNT", "EXTRACT", "GROUP_CONCAT", "MAX", "MID", "MIN", "SESSION_USER", "SUBSTR", "SUBSTRING", "SUM", "SYSTEM_USER", "TRIM")
+# Reference: https://dev.mysql.com/doc/refman/5.1/en/function-resolution.html
+IGNORE_SPACE_AFFECTED_KEYWORDS = ("CAST", "COUNT", "EXTRACT", "GROUP_CONCAT", "JSON_ARRAYAGG", "MAX", "MID", "MIN", "SESSION_USER", "SUBSTR", "SUBSTRING", "SUM", "SYSTEM_USER", "TRIM")
 
 # Keywords expected to be in UPPERCASE in getValue()
 GET_VALUE_UPPERCASE_KEYWORDS = ("SELECT", "FROM", "WHERE", "DISTINCT", "COUNT")
@@ -821,9 +906,6 @@ ITOA64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 # Options/switches to be ignored in command-line parsing (e.g. those passed from Firefox)
 IGNORED_OPTIONS = ("--compressed",)
-
-# Chars used to quickly distinguish if the user provided tainted parameter values
-DUMMY_SQL_INJECTION_CHARS = ";()'"
 
 # Simple check against dummy users
 DUMMY_USER_INJECTION = r"(?i)[^\w](AND|OR)\s+[^\s]+[=><]|\bUNION\b.+\bSELECT\b|\bSELECT\b.+\bFROM\b|\b(CONCAT|information_schema|SLEEP|DELAY|FLOOR\(RAND)\b"
@@ -850,7 +932,7 @@ MAX_SITEMAP_URLS = 100000
 # Note: the ';q=' quality-value class excludes '*' so a user-placed injection mark right after a
 # quality value (e.g. 'Accept: ...;q=0.9*') is not swallowed (ref: #5357 - header injection was then
 # missed on a GET lacking a Content-Length header, which is otherwise what forces params detection)
-PROBLEMATIC_CUSTOM_INJECTION_PATTERNS = r"(;q=[^;'*]+)|(\*/\*)"
+PROBLEMATIC_CUSTOM_INJECTION_PATTERNS = r"(((?<![^,\s/])\*)?;q=[^;,'*]+)|(\*/\*)|((?<![^,\s'])(application|audio|font|image|text|video)/\*(?=[,;\s']|\Z))"
 
 # Template used for common table existence check
 BRUTE_TABLE_EXISTS_TEMPLATE = "EXISTS(SELECT %d FROM %s)"
@@ -891,7 +973,7 @@ SOCKET_PRE_CONNECT_QUEUE_SIZE = 3
 # Only console display last n table rows
 TRIM_STDOUT_DUMP_SIZE = 256
 
-# Reference: http://stackoverflow.com/a/3168436
+# Reference: https://stackoverflow.com/a/3168436
 # Reference: https://web.archive.org/web/20150407141500/https://support.microsoft.com/en-us/kb/899149
 DUMP_FILE_BUFFER_SIZE = 1024
 
@@ -925,6 +1007,9 @@ DEFAULT_GET_POST_DELIMITER = '&'
 # Default delimiter in cookie values
 DEFAULT_COOKIE_DELIMITER = ';'
 
+# Maximum length of a cookie (name and value) set by server (Note: bigger ones are ignored by browsers)
+MAX_COOKIE_LENGTH = 4096
+
 # Unix timestamp used for forcing cookie expiration when provided with --load-cookies
 FORCE_COOKIE_EXPIRATION_TIME = "9999999999"
 
@@ -936,6 +1021,9 @@ GITHUB_REPORT_PAT_TOKEN = "0EZh0n8npcacTH4oBcdKKWvfZLcdGWx0N5XFHD2xYaQDOkmI9LWae
 
 # Age (in days) past which a resumed session file is considered stale (triggers a one-time nudge)
 HASHDB_STALE_DAYS = 7
+
+# Age (in days) past which a temporary directory of a dead (e.g. killed) sqlmap process gets removed
+TEMP_DIR_STALE_DAYS = 1
 
 # Flush HashDB threshold number of cached items
 HASHDB_FLUSH_THRESHOLD_ITEMS = 200
@@ -952,6 +1040,9 @@ HASHDB_RETRIEVE_RETRIES = 3
 # Number of retries for unsuccessful HashDB end transaction attempts
 HASHDB_END_TRANSACTION_RETRIES = 3
 
+# Timeout (in seconds) for inactive clients of the (single-threaded) REST API server
+RESTAPI_CLIENT_TIMEOUT = 10
+
 # Unique milestone value used for forced deprecation of old HashDB values (e.g. when changing the hash/serialization mechanism)
 HASHDB_MILESTONE_VALUE = "CvHUbaSNZL"  # python -c 'import random, string; print "".join(random.sample(string.ascii_letters, 10))'
 
@@ -963,7 +1054,7 @@ HASH_RECOGNITION_QUIT_THRESHOLD = 1000
 
 # Wall-clock budget (in seconds) for the pure-Python cracking of very slow, per-hash-salted algorithms
 # (bcrypt); candidate-major so the most common passwords are tried against every hash first, then it stops
-# and the remainder is left for a dedicated tool (e.g. 'hashcat'). Overridable via 'SQLMAP_HASH_ATTACK_TIME_LIMIT'
+# and the remainder is left for a dedicated tool (e.g. 'hashcat'). Overridable via 'SQLMAP__HASH_ATTACK_TIME_LIMIT'
 HASH_ATTACK_TIME_LIMIT = 300
 
 # Regular expression used for automatic hex conversion and hash cracking of (RAW) binary column values
@@ -972,15 +1063,18 @@ HASH_BINARY_COLUMNS_REGEX = r"(?i)pass|psw|hash|secret|digest"
 # Regular expression matching (declared) binary column types, used to auto-hex their values during dumping
 # so raw bytes (e.g. password hashes stored in binary form) are not silently truncated at NUL / mangled by
 # the text extraction channel (mirrors a manual '--binary-fields', using the already-fetched column type)
-BINARY_FIELDS_TYPE_REGEX = r"(?i)binary|blob|bytea|image|\braw\b"
+BINARY_FIELDS_TYPE_REGEX = r"(?i)binary(?!_(?:double|float))|blob|bytea|image|\braw\b|\bbit data\b"
 
 # Uppercased keywords of the above, for building an in-SQL "is this column binary-typed?" check when only
 # column names (not types) were fetched - i.e. blind dumping (keep in sync with BINARY_FIELDS_TYPE_REGEX)
-BINARY_FIELDS_TYPE_KEYWORDS = ("BINARY", "BLOB", "BYTEA", "IMAGE", "RAW")
+BINARY_FIELDS_TYPE_KEYWORDS = ("BINARY", "BLOB", "BYTEA", "IMAGE", "RAW", "BIT DATA")
 
 # MySQL-only: BIT and spatial (WKB) columns store raw bytes that the NCHAR text-cast silently NULLs, so they
 # must be hex-extracted too (MSSQL/PostgreSQL 'bit' render fine as 0/1 or a bit-string, hence not global)
 MYSQL_BINARY_CAST_TYPE_REGEX = r"(?i)\A(bit|geometry|point|linestring|polygon|multipoint|multilinestring|multipolygon|geomcollection|geometrycollection)\b"
+
+# Uppercased prefixes of the above, for the same (in-SQL) purpose as BINARY_FIELDS_TYPE_KEYWORDS
+MYSQL_BINARY_CAST_TYPE_PREFIXES = ("BIT", "GEOM", "POINT", "LINESTRING", "POLYGON", "MULTI")
 
 # Maximum number of redirections to any single URL - this is needed because of the state that cookies introduce
 MAX_SINGLE_URL_REDIRECTIONS = 4
@@ -1083,7 +1177,7 @@ GRAPHQL_INTROSPECTION_QUERY = """query IntrospectionForSqlmap {
           defaultValue
           type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }
         }
-        type { kind name ofType { kind name ofType { kind name } } }
+        type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }
       }
       inputFields {
         name
@@ -1423,10 +1517,11 @@ HQL_ERROR_SIGNATURES = (
     # ANTLR "line N:M ..." line is emitted by Cassandra and Trino as well. Both are dropped: the
     # package-qualified fragment above already covers org.hibernate.QueryException
     ("Hibernate", r"(?:QuerySyntaxException|SemanticException|PathElementException|UnknownEntityException|InterpretationException)"),
-    ("Hibernate", r"(?:unexpected (?:token:|end of subtree|AST node)|Could not (?:resolve|interpret) (?:attribute|root entity|path|property))"),
+    # NOTE: HSQLDB says 'unexpected token: X' too, while Hibernate always adds the position ('near line N')
+    ("Hibernate", r"(?:unexpected (?:token:[^\n]{1,200}?near line \d|end of subtree|AST node)|Could not (?:resolve|interpret) (?:attribute|root entity|path|property))"),
     ("EclipseLink / JPQL", r"(?:org\.eclipse\.persistence\.exceptions\.JPQLException|Exception \[EclipseLink|Problem compiling \[|An exception occurred while creating a query)"),
     ("JPA / JPQL", r"(?:javax|jakarta)\.persistence\.(?:PersistenceException|Query(?:Syntax|Timeout)?Exception)"),
-    ("Generic HQL/JPQL", r"(?:HQL|JPQL|EJBQL)\b[^\n]{0,100}?(?:error|exception|syntax|not (?:mapped|resolve))"),
+    ("Generic HQL/JPQL", r"\b(?:HQL|JPQL|EJBQL)\b[^\n]{0,100}?(?:error|exception|syntax|not (?:mapped|resolve))"),
 )
 
 HQL_ERROR_REGEX = r"(?i)(?:%s)" % '|'.join(regex for _, regex in HQL_ERROR_SIGNATURES)
@@ -1436,7 +1531,7 @@ HQL_ERROR_REGEX = r"(?i)(?:%s)" % '|'.join(regex for _, regex in HQL_ERROR_SIGNA
 # loop branches on them and the option validation rejects a pair. Kept in ONE place because it used to
 # be spelled out at every site and had already drifted - '--jwt' was missing from the validation, which
 # let '--jwt --nosql' through to run neither (conf.jwt also suppresses the passive JWT heuristic)
-NONSQL_TECHNIQUES = ("graphql", "nosql", "ldap", "xpath", "ssti", "xxe", "xslt", "hql", "sparql", "odata", "jwt")
+NONSQL_TECHNIQUES = ("graphql", "nosql", "ldap", "xpath", "ssti", "xxe", "xslt", "hql", "sparql", "odata", "orm", "jwt")
 
 # Small, fast dictionary the always-on JWT heuristic tries against an HS* signature (the full
 # '--jwt' audit streams the shipped wordlist instead); these are the secrets seen over and over in
@@ -1487,7 +1582,8 @@ HQL_COMMON_ENTITIES = (
 # "Encountered" that several engines share) so they stay exclusive from the other non-SQL engines.
 # Each tuple is (engine_name, regex_fragment).
 SPARQL_ERROR_SIGNATURES = (
-    ("Apache Jena / Fuseki", r"org\.apache\.jena|com\.hp\.hpl\.jena|Lexical error at line \d+, column \d+|\bQueryParseException\b"),
+    # NOTE: "Lexical error at line N, column M" on its own comes from any JavaCC based parser (e.g. Lucene/Elasticsearch, Apache Derby)
+    ("Apache Jena / Fuseki", r"org\.apache\.jena|com\.hp\.hpl\.jena|Parse error:\s*Lexical error at line \d+, column \d+|Lexical error at line \d+, column \d+\.\s+Encountered: [^\n]{1,100}? after prefix (?![^\n]{0,500}\(in lexical state)|\bQueryParseException\b"),
     ("Virtuoso", r"Virtuoso \d+ Error|SPARQL (?:compiler|query):|\bSP03\d\b"),
     # NOTE 'MalformedQueryException' is the RDF4J/Sesame API type, which Blazegraph and Stardog raise
     # too - matching on it alone mislabelled them as RDF4J, so only the package name is kept
@@ -1543,6 +1639,39 @@ ODATA_COMMON_FIELDS = (
     "FullName", "Phone", "Address", "City", "Country", "Status", "Type", "Code", "Hash", "Salt",
     "Note", "Comment", "Value", "Content", "Data", "Owner", "Category", "Product", "Company",
 )
+
+# Error signatures of the ORMs whose filters can be controlled through the names of request parameters ('--orm')
+ORM_ERROR_SIGNATURES = (
+    ("Django ORM", r"django\.core\.exceptions\.FieldError|Cannot resolve keyword '[^']*' into field|Unsupported lookup '[^']*' for \w+"),
+    ("Prisma", r"PrismaClientValidationError|Invalid `[^`]*prisma\.\w+\.\w+\(\)` invocation"),
+    ("Ransack", r"Ransack::InvalidSearchError|Invalid search term \w+|Ransack needs \w+ (?:attributes|associations) explicitly allowlisted"),
+)
+
+ORM_ERROR_REGEX = r"(?i)(?:%s)" % '|'.join(regex for _, regex in ORM_ERROR_SIGNATURES)
+
+ORM_MAX_LENGTH = 256            # a single value
+ORM_MAX_RECORDS = 20            # records read from each of the models
+
+# Fields usable for telling the records apart, when there is no (readable) numeric key
+ORM_KEY_CANDIDATES = ("uuid", "username", "login", "email", "name", "title", "label")
+
+# Fields tried on each of the models when their names are not known (Note: mostly the ones that an application would never show)
+ORM_COMMON_FIELDS = (
+    "username", "login", "email", "name", "password", "passwd", "password_hash", "hashed_password", "encrypted_password",
+    "password_digest", "hash", "salt", "secret", "token", "api_key", "api_token", "access_token", "refresh_token", "auth_token",
+    "reset_token", "password_reset_token", "reset_password_token", "confirmation_token", "remember_token", "session_key",
+    "otp_secret", "totp_secret", "two_factor_secret", "pin", "phone", "ssn", "role", "admin", "is_admin", "is_staff", "is_superuser",
+)
+
+# Relations tried when their names are not known
+ORM_COMMON_RELATIONS = (
+    "user", "users", "author", "authors", "owner", "creator", "created_by", "updated_by", "customer", "client", "account", "accounts",
+    "member", "members", "profile", "person", "employee", "manager", "assignee", "admin", "team", "group", "groups", "company",
+    "organization", "tenant", "session", "sessions", "token", "tokens", "api_keys",
+)
+
+# Fields with (regularly) long and visible values, not worth reading in a blind way
+ORM_LONG_FIELDS = r"(?i)\A(body|content|text|description|summary|html|excerpt)\Z"
 
 XXE_IMPACT_FILES = (
     ("file:///etc/os-release", r"(?i)^(?:NAME|ID|VERSION)="),                     # anchored, high-signal
@@ -1617,8 +1746,15 @@ MAX_CONNECTION_TOTAL_SIZE = 100 * 1024 * 1024
 # Maximum number of requests served over a single persistent (Keep-Alive) connection before it is recycled
 KEEPALIVE_MAX_REQUESTS = 1000
 
+# Regular expression used for recognition of (non-system) MySQL tables which can be replaced with derived ones (Note: without an alias)
+DERIVABLE_TABLE_REGEX = r"(?i)\bFROM (?P<table>(?!`?(?:INFORMATION_SCHEMA|PERFORMANCE_SCHEMA|mysql|sys)`?\.|DUAL\b)(?:(?:`[^`]+`|[\w$]+)\.)?(?P<name>`[^`]+`|[\w$]+))(?=\Z|\)| (?:WHERE|ORDER|GROUP|HAVING|LIMIT)\b)"
+
 # Maximum idle time (in seconds) a pooled persistent (Keep-Alive) connection is considered reusable before being recycled
 KEEPALIVE_IDLE_TIMEOUT = 30
+
+# Minimum time (in seconds) between the headers and the end of the body of a response, and number of such ones in a row, after which Keep-Alive is considered slower than new connections
+KEEPALIVE_STALL_TIME = 0.03
+KEEPALIVE_MAX_STALLS = 10
 
 # For preventing MemoryError exceptions (caused when using large sequences in difflib.SequenceMatcher)
 MAX_DIFFLIB_SEQUENCE_LENGTH = 10 * 1024 * 1024
@@ -1642,7 +1778,7 @@ VALID_TIME_CHARS_RUN_THRESHOLD = 100
 CHECK_ZERO_COLUMNS_THRESHOLD = 10
 
 # Boldify all logger messages containing these "patterns"
-BOLD_PATTERNS = ("' injectable", "provided empty", "leftover chars", "might be injectable", "' is vulnerable", "is not injectable", "does not seem to be", "test failed", "test passed", "live test final result", "test shows that", "the back-end DBMS is", "created Github", "blocked by the target server", "protection is involved", "CAPTCHA", "specific response", "NULL connection is supported", "PASSED", "FAILED", "for more than", "connection to ", "will be trimmed", "counterpart to database", "several characters")
+BOLD_PATTERNS = ("' injectable", "provided empty", "leftover chars", "might be injectable", "' is vulnerable", "is not injectable", "does not seem to be", "test failed", "test shows that", "the back-end DBMS is", "created GitHub", "blocked by the target server", "protection is involved", "CAPTCHA", "NULL connection is supported", "PASSED", "FAILED", "version is outdated", "connection to ", "will be trimmed", "counterpart to database", "several characters")
 
 # Regular expression used to search for bold-patterns
 BOLD_PATTERNS_REGEX = '|'.join(BOLD_PATTERNS)
@@ -1663,10 +1799,10 @@ MAX_CONNECT_RETRIES = 100
 FORMAT_EXCEPTION_STRINGS = ("Type mismatch", "Error converting", "Please enter a", "Conversion failed", "String or binary data would be truncated", "Failed to convert", "unable to interpret text value", "Input string was not in a correct format", "System.FormatException", "java.lang.NumberFormatException", "ValueError: invalid literal", "TypeMismatchException", "CF_SQL_INTEGER", "CF_SQL_NUMERIC", " for CFSQLTYPE ", "cfqueryparam cfsqltype", "InvalidParamTypeException", "Invalid parameter type", "Attribute validation error for tag", "is not of type numeric", "<cfif Not IsNumeric(", "invalid input syntax for integer", "invalid input syntax for type", "invalid number", "character to number conversion error", "String was not recognized as a valid", "Convert.ToInt", "cannot be converted to a ", "InvalidDataException", "Arguments are of the wrong type", "Invalid conversion", "Incorrect integer value", "Truncated incorrect", "Out of range value", "datatype mismatch")
 
 # Regular expression used for extracting ASP.NET view state values
-VIEWSTATE_REGEX = r'(?i)(?P<name>__VIEWSTATE[^"]*)[^>]+value="(?P<result>[^"]+)'
+VIEWSTATE_REGEX = r'(?i)(?P<name>__VIEWSTATE[^"]{0,64})[^>]{1,512}value="(?P<result>[^"]+)'
 
 # Regular expression used for extracting ASP.NET event validation values
-EVENTVALIDATION_REGEX = r'(?i)(?P<name>__EVENTVALIDATION[^"]*)[^>]+value="(?P<result>[^"]+)'
+EVENTVALIDATION_REGEX = r'(?i)(?P<name>__EVENTVALIDATION[^"]{0,64})[^>]{1,512}value="(?P<result>[^"]+)'
 
 # Number of rows to generate inside the full union test for limited output (mustn't be too large to prevent payload length problems)
 LIMITED_ROWS_TEST_NUMBER = 15
@@ -1689,8 +1825,29 @@ RESTAPI_DEFAULT_ADDRESS = "127.0.0.1"
 # Default REST API server listen port
 RESTAPI_DEFAULT_PORT = 8775
 
-# Unsupported options by REST API server
-RESTAPI_UNSUPPORTED_OPTIONS = ("sqlShell", "wizard", "evalCode", "alert", "reportJson")
+# Unsupported options by REST API server (Note: either running local programs or writing files, which could be used to plant a local code, e.g. as a new tamper script)
+RESTAPI_UNSUPPORTED_OPTIONS = ("sqlShell", "wizard", "evalCode", "alert", "preprocess", "postprocess", "authRefresh", "reportJson", "dumpFile", "harFile", "resultsFile", "trafficFile", "msfPath")
+
+# Environment variable used (by the user interfaces) to request storing of the regular console output along with the log messages in API runs
+CONSOLE_LOG_ENV = "SQLMAP_CONSOLE_LOG"
+
+# Maximum number of (hashed) words describing the tested page (used only by the user interfaces)
+MAX_PAGE_WORDS = 256
+
+# Number of blank rows after which it is checked that the (user provided) query is valid at all (e.g. misspelled name of a column)
+BLANK_ROWS_CHECK = 5
+
+# Number of rows without any answer after which the technique is considered as not usable for the (user provided) query
+MAX_FAILED_ROWS = 10
+
+# Similarity of words under which the original page is considered to be changed in the meantime (e.g. expired session)
+MIN_UNCHANGED_SIMILARITY = 0.8
+
+# Level used for marking the regular console output stored along with the log messages
+CONSOLE_LOG_LEVEL = "OUTPUT"
+
+# Default (local) port used by the graphical user interface (--gui)
+GUI_DEFAULT_PORT = 8776
 
 # Use "Supplementary Private Use Area-A"
 INVALID_UNICODE_PRIVATE_AREA = False
@@ -1758,7 +1915,7 @@ MIN_ENCODED_LEN_CHECK = 5
 # Timeout in seconds in which Metasploit remote session has to be initialized
 METASPLOIT_SESSION_TIMEOUT = 180
 
-# Reference: http://www.postgresql.org/docs/9.0/static/catalog-pg-largeobject.html
+# Reference: https://www.postgresql.org/docs/9.0/static/catalog-pg-largeobject.html
 LOBLKSIZE = 2048
 
 # Prefix used to mark special variables (e.g. keywords, having special chars, etc.)
@@ -1767,7 +1924,7 @@ EVALCODE_ENCODED_PREFIX = "EVAL_"
 # Reference: https://en.wikipedia.org/wiki/Zip_(file_format)
 ZIP_HEADER = b"\x50\x4b\x03\x04"
 
-# Reference: http://www.cookiecentral.com/faq/#3.5
+# Reference: https://web.archive.org/web/20260929200338/http://www.cookiecentral.com/faq/#3.5
 NETSCAPE_FORMAT_HEADER_COOKIES = "# Netscape HTTP Cookie File."
 
 # Infixes used for automatic recognition of parameters carrying anti-CSRF tokens
@@ -1794,7 +1951,7 @@ KB_CHARS_LOW_FREQUENCY_ALPHABET = "zxjkvbp"
 # Printable bytes
 PRINTABLE_BYTES = set(bytes(string.printable, "ascii") if six.PY3 else string.printable)
 
-# SQL keywords used for splitting in HTTP chunked transfer encoded requests (switch --chunk)
+# SQL keywords used for splitting in HTTP chunked transfer encoded requests (switch --chunked)
 HTTP_CHUNKED_SPLIT_KEYWORDS = ("SELECT", "UPDATE", "INSERT", "FROM", "LOAD_FILE", "UNION", "information_schema", "sysdatabases", "msysaccessobjects", "msysqueries", "sysmodules")
 
 # CSS style used in HTML dump format

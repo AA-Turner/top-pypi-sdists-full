@@ -24,11 +24,10 @@ from trackers.utils.state_representations import (
 class ByteTrackTracker(BaseTracker):
     """ByteTrack operates online by processing all detector outputs, categorizing them by confidence thresholds to
     enable a two-stage association process. High-score boxes are initially linked to tracklets via Kalman filter
-    predictions and IoU-based Hungarian matching, optionally enhanced with appearance features. Low-score boxes follow
-    in a secondary matching phase using pure motion similarity to revive occluded tracks. Tracks without matches are
-    kept briefly for potential re-association, preventing premature termination. This inclusive approach addresses
-    common pitfalls in detection filtering, establishing ByteTrack as a flexible enhancer for existing tracking
-    frameworks.
+    predictions and IoU-based Hungarian matching. Low-score boxes follow in a secondary matching phase using pure motion
+    similarity to revive occluded tracks. Tracks without matches are kept briefly for potential re-association,
+    preventing premature termination. This inclusive approach addresses common pitfalls in detection filtering,
+    establishing ByteTrack as a flexible enhancer for existing tracking frameworks.
 
     ByteTrack excels in dense environments, where its low-score recovery mechanism
     minimizes missed detections and enhances overall trajectory completeness. It
@@ -68,6 +67,7 @@ class ByteTrackTracker(BaseTracker):
         state_estimator_class: State estimator class to use for Kalman filter.
             Defaults to `XYXYStateEstimator`. Can also use
             `XCYCSRStateEstimator` for center-based representation.
+            A non-class factory is first called when a track is created.
         iou: IoU similarity metric instance to use for data association.
             Defaults to standard `IoU`. Can be replaced with any `BaseIoU`
             subclass (e.g. GIoU, DIoU, CIoU) to change how bounding-box
@@ -75,6 +75,15 @@ class ByteTrackTracker(BaseTracker):
             Passing ``None`` (the default) is equivalent to ``IoU()`` and is
             provided for backward compatibility with existing code that did not
             supply an ``iou`` argument.
+
+    Raises:
+        TypeError: If ``state_estimator_class`` cannot be called with a box or
+            an estimator class returns an invalid sample estimator, or if ``iou`` is not an IoU metric instance.
+
+    Warns:
+        FutureWarning: If an estimator class accepts a box but raises when given the constructor sample.
+        UserWarning: If a confidence threshold is outside 0 to 1, an IoU threshold is
+            above 1, or ``minimum_consecutive_frames`` is below 1. The value is still used.
     """
 
     tracker_id = "bytetrack"
@@ -110,6 +119,7 @@ class ByteTrackTracker(BaseTracker):
         self.tracks: list[ByteTrackTracklet] = []
         self.state_estimator_class = state_estimator_class
         self.iou = iou if iou is not None else IoU()
+        self._validate_settings()
         self._reset_id_allocator()
 
         self._init_timestamp_state(frame_rate)
@@ -202,7 +212,10 @@ class ByteTrackTracker(BaseTracker):
         # Step 2: associate low-confidence detections to remaining tracks
         remaining_boxes = predicted_boxes[unmatched_tracks] if unmatched_tracks else np.empty((0, 4))
         iou_matrix = self.iou.compute(remaining_boxes, low_boxes)
-        matched, _, unmatched_low = self._get_associated_indices(iou_matrix, self.minimum_iou_threshold)
+        matched, unmatched_remaining, unmatched_low = self._get_associated_indices(
+            iou_matrix, self.minimum_iou_threshold
+        )
+        missed_tracks = {remaining_tracks[i] for i in unmatched_remaining}
 
         ByteTrackTracklet.update_batch(
             [remaining_tracks[row] for row, _ in matched], [low_boxes[col] for _, col in matched]
@@ -235,10 +248,13 @@ class ByteTrackTracker(BaseTracker):
         # Full lifecycle prune: removes immature+unmatched and any remaining expired tracks
         self.tracks = _get_alive_tracklets(
             tracklets=self.tracks,
+            missed_tracklets=missed_tracks,
             minimum_consecutive_frames=self.minimum_consecutive_frames,
             maximum_frames_without_update=self.maximum_frames_without_update,
             maximum_time_without_update=_budget,
         )
+        for track in missed_tracks:
+            track.mark_missed()
 
         # Build final sv.Detections from original by indexing
         if not out_det_indices:

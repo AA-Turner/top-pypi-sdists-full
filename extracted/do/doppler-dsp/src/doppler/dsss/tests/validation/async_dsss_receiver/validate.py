@@ -79,10 +79,13 @@ from typing import Any, Union
 import numpy as np
 
 from doppler.dsss import (
+    AsyncDsssPool,
     AsyncDsssReceiver,
     Ccsds415Receiver,
     DsssReceiver,
 )
+from doppler.dsss.tests._frames import CLAIMS as CLAIMS_FRAMES
+from doppler.dsss.tests._frames import face as frames_face
 from doppler.telemetry import read_capture
 from doppler.tests._repo import build_dir, exe, repo_root
 from doppler.tests._validation_common import (
@@ -2369,7 +2372,10 @@ def characterise(
         "and 4 dB, from at most forty tried. One draw's return varies by "
         "tens of milliseconds, so read section 2.3's against the last two "
         "columns, whose times are from the signal's return. Printed, not "
-        "asserted (doppler#3157)."
+        "asserted (doppler#3157). These values, the loss of S3 and S4 in "
+        "section 2.7 and the errors in section 2.8 are taken again for "
+        "v0.96.0, for the first time since before v0.95.0. They differ from "
+        "the record before, and v0.95.0 gives the same as v0.96.0."
     )
     R.md()
     rows = []
@@ -2741,6 +2747,18 @@ def limits(
         "[BPSK only] `AsyncDsssReceiver` and `DsssReceiver` build at m = 2, "
         "and refuse m = 4 and m = 8 with a ValueError that names the value",
     )
+    R.limit(
+        _names_what_is_wrong(AsyncDsssReceiver)
+        and _names_what_is_wrong(AsyncDsssPool),
+        f"[refusals] `AsyncDsssReceiver` and `AsyncDsssPool` open with the "
+        f"argument and the value given, for {len(_WRONG)} wrong ones, and the "
+        f"C/N0 a refusal names builds",
+    )
+    # Nine frames of 40 octets at 13 dB, one behind the other, read through
+    # the binding: every one but those the receiver locks in and the last.
+    for key, held in frames_face(pool=False).items():
+        claim = CLAIMS_FRAMES[key].format("AsyncDsssReceiver")
+        R.limit(held, f"[frames] {claim}")
     # Noise alone: false seeds given one after another, so the gate has
     # hundreds of them in seconds where the search makes one a minute.
     refused = [r for r in noise if int(r["ho_src"]) == 0]
@@ -2833,7 +2851,8 @@ def limits(
     # the receiver itself reads: 0 asks for them all, and the point's search
     # is deep enough that its tiles do not cap the count.
     rx = Ccsds415Receiver(
-        np.asarray(Gold().generate(1023), np.uint8), carrier_freq_hz=2.8e9
+        np.asarray(Gold().generate(1023), np.uint8),
+        carrier_freq_hz=2.8e9,
     )
     default = rx.threads
     rx.set_threads(0)
@@ -2865,6 +2884,33 @@ def limits(
         "precompensated=False builds for the whole Doppler of a pass: its "
         f"search sums {whole.coherent_bins} code periods coherently, against "
         f"{rx.coherent_bins}",
+    )
+
+    # The symbol rates the help gives: both ends build, 100 past is refused.
+    def builds(fc: float, rate: float) -> bool:
+        try:
+            Ccsds415Receiver(
+                np.asarray(Gold().generate(1023), np.uint8),
+                carrier_freq_hz=fc,
+                symbol_rate=rate,
+            )
+        except ValueError:
+            return False
+        return True
+
+    R.limit(
+        all(
+            builds(fc, least)
+            and builds(fc, most)
+            and not builds(fc, least - 100.0)
+            and not builds(fc, most + 100.0)
+            for fc, least, most in (
+                (2.2e9, 300.0, 3100.0),
+                (2.8e9, 350.0, 3950.0),
+            )
+        ),
+        "`Ccsds415Receiver` builds at 300 and 3,100 symbols a second at "
+        "2.2 GHz, and at 350 and 3,950 at 2.8 GHz, and refuses 100 past each",
     )
     # The steepest rate a second-order loop is given: it starts and holds
     # there, the slope the limit counts on is there, and past it create()
@@ -2931,18 +2977,19 @@ def limits(
         f"{len(ctl)} is",
     )
     try:
-        Ccsds415Receiver(
+        AsyncDsssReceiver(
             np.asarray(Gold().generate(1023), np.uint8),
             refine=False,
-            precompensated=False,
+            doppler_uncertainty=whole.doppler_uncertainty,
+            doppler_rate=whole.doppler_rate,
         )
         said = ""
     except ValueError as e:
         said = str(e)
     R.limit(
         "turn refine on" in said,
-        "precompensated=False with refine off is refused, and the error says "
-        "to turn refine on",
+        "an `AsyncDsssReceiver` for the Doppler of a whole pass with refine "
+        "off is refused, and the error says to turn refine on",
     )
     # The error rate at 415.1: what the harness asserts, read from the row
     # it asserted -- valid, not below the bound, and no burst handed over
@@ -3224,7 +3271,9 @@ def section_rate(hold: Rows, past: Rows, slope: Rows, third: Rows) -> None:
         "a refine and the start without one. A start has all five flags up "
         "within "
         f"{RATE_START_S:g} s; a slip is a half turn of the carrier after "
-        "that. Run on "
+        "that. `locked` includes that the timing's rate has settled closely "
+        "enough to carry over the frame's gap, as for a 415 user. Data from "
+        "before 5a95484cc were taken without a gap and lock earlier. Run on "
         + RATE_PROVENANCE.read_text(encoding="utf-8").strip()
         + "."
     )
@@ -3428,6 +3477,8 @@ def _takes_only_bpsk(cls: Any) -> bool:
         "symbol_rate": 2700.0,
         "sample_rate": 6.138e6,
     }
+    if cls is AsyncDsssReceiver:
+        point["frame"] = None
     cls(code, m=2, **point)
     for m in (4, 8):
         try:
@@ -3435,6 +3486,50 @@ def _takes_only_bpsk(cls: Any) -> bool:
         except ValueError as e:
             if not str(e).startswith(f"m = {m} is not supported yet"):
                 return False
+        else:
+            return False
+    return True
+
+
+_WRONG = (
+    ("chip_rate", -1.0),
+    ("symbol_rate", 6000.0),
+    ("sample_rate", 1.0),
+    ("cn0_dbhz", 12.0),
+    ("pfa", 1.0),
+    ("pd", 0.0),
+    ("fade_hold_s", -1.0),
+    ("carrier_freq_hz", 1.0),
+)
+
+
+def _names_what_is_wrong(cls: Any) -> bool:
+    """Whether `cls` opens each refusal with the argument and its value.
+
+    The whole table, an argument at a time, is `test_async_dsss_refusals.py`;
+    the build with nothing wrong is the control.
+    """
+    code = np.asarray(Gold().generate(1023)).astype(np.uint8)
+    point: dict[str, Any] = {
+        "chip_rate": 3.069e6,
+        "symbol_rate": 2700.0,
+        "sample_rate": 6.138e6,
+        "frame": None,
+    }
+    if cls is AsyncDsssPool:
+        point["n_receivers"] = 2
+    cls(code, **point)
+    for name, value in _WRONG:
+        try:
+            cls(code, **{**point, name: value})
+        except ValueError as e:
+            if not str(e).startswith(f"{name} is {value:g} "):
+                return False
+            works = re.search(r"([\d.]+) works", str(e))
+            if name == "cn0_dbhz":
+                if not works:
+                    return False
+                cls(code, **{**point, name: float(works[1])})
         else:
             return False
     return True

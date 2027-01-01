@@ -3,6 +3,7 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <iomanip>
@@ -865,6 +866,107 @@ test_over(TypeDesc dtype = TypeFloat)
 
 
 
+// alpha_channel or z_channel that doesn't name a real channel: ImageBuf
+// should drop it, and IBA should reject it if set later via specmod().
+void
+test_invalid_channel_designations()
+{
+    std::cout << "test invalid alpha_channel/z_channel\n";
+    ImageSpec spec(2, 1, 4, TypeUInt8);
+    spec.alpha_channel = 4;
+    spec.z_channel     = 7;
+    ImageBuf A(spec);
+    OIIO_CHECK_EQUAL(A.spec().alpha_channel, -1);
+    OIIO_CHECK_EQUAL(A.spec().z_channel, -1);
+    OIIO_CHECK_EQUAL(A.nativespec().alpha_channel, -1);
+    uint8_t pixels[8] = { 128, 128, 128, 255, 64, 64, 64, 255 };
+    ImageBuf W(spec, pixels);
+    OIIO_CHECK_EQUAL(W.spec().alpha_channel, -1);
+    A.reset(spec);
+    OIIO_CHECK_EQUAL(A.spec().alpha_channel, -1);
+
+    A.specmod().alpha_channel = 4;
+    ImageBuf R;
+    OIIO_CHECK_FALSE(ImageBufAlgo::premult(R, A));
+    OIIO_CHECK_ASSERT(R.has_error());
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::unpremult(R, A));
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::repremult(R, A));
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::over(R, A, A));
+    (void)R.geterror();
+
+    ImageBuf B(ImageSpec(2, 1, 4, TypeUInt8));
+    B.specmod().z_channel = 4;
+    ImageBuf P = ImageBufAlgo::perpixel_op(B,
+                                           [](span<float> d, cspan<float> s) {
+                                               return true;
+                                           });
+    OIIO_CHECK_ASSERT(P.has_error());
+    (void)P.geterror();
+    // A bad dst is rejected too
+    ROI roi;
+    OIIO_CHECK_FALSE(ImageBufAlgo::IBAprep(roi, &B));
+    (void)B.geterror();
+}
+
+
+
+// Float RGBA inputs into a dst that is not float RGBA, or into wrapped
+// buffers with gaps between pixels, must not use the SIMD fast path.
+void
+test_over_rgbafloat_layouts()
+{
+    std::cout << "test over rgba float layouts\n";
+    const int w = 8, h = 4;
+    const float Aval[] = { 0.25f, 0.25f, 0.25f, 0.5f };
+    const float Bval[] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    const float Rval[] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    ImageBuf A         = filled_image(Aval, w, h);
+    ImageBuf B         = filled_image(Bval, w, h);
+    const std::byte guard { 0xab };
+
+    auto check_vals = [&](const ImageBuf& R, float tol) {
+        float p[4];
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                R.getpixel(x, y, p);
+                for (int c = 0; c < 4; ++c)
+                    OIIO_CHECK_ASSERT(std::abs(p[c] - Rval[c]) <= tol);
+            }
+    };
+
+    for (TypeDesc dt : { TypeUInt8, TypeHalf, TypeUInt16 }) {
+        ImageSpec spec(w, h, 4, dt);
+        size_t nbytes = spec.image_bytes();
+        std::vector<std::byte> mem(nbytes * 4, guard);
+        ImageBuf R(spec, span<std::byte>(mem.data(), nbytes));
+        OIIO_CHECK_ASSERT(ImageBufAlgo::over(R, A, B));
+        check_vals(R, 1.0f / 255.0f);
+        OIIO_CHECK_ASSERT(std::all_of(mem.begin() + nbytes, mem.end(),
+                                      [&](std::byte b) { return b == guard; }));
+    }
+
+    // Float images with a pixel stride of 8 floats: 4 channels + 4 unused
+    const stride_t xstride = 8 * sizeof(float);
+    ImageSpec spec(w, h, 4, TypeFloat);
+    std::vector<float> Amem(w * h * 8, -1.0f), Rmem(w * h * 8, -1.0f);
+    ImageBuf Astrided(spec, make_span(Amem), nullptr, xstride);
+    ImageBufAlgo::copy(Astrided, A);
+    ImageBuf R(spec);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::over(R, Astrided, B));
+    check_vals(R, 0.0f);
+    ImageBuf Rstrided(spec, make_span(Rmem), nullptr, xstride);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::over(Rstrided, A, B));
+    check_vals(Rstrided, 0.0f);
+    for (size_t p = 0; p < size_t(w * h); ++p)
+        for (int c = 4; c < 8; ++c)
+            OIIO_CHECK_EQUAL(Rmem[p * 8 + c], -1.0f);
+}
+
+
+
 // Test ImageBuf::zover
 void
 test_zover()
@@ -1604,6 +1706,42 @@ test_resample()
     ImageBuf bigu8(ImageSpec(3840, 2160, 4, TypeUInt8));
     bench("  IBA::resample HD->4K      rgba u8->u8 no interp ",
           [&]() { ImageBufAlgo::resample(bigu8, buf_hd_rgba_u8, false); });
+}
+
+
+
+// Non-separable resize filters with different x and y tap radii. Each source
+// pixel holds its row number, and a sentinel follows the buffer so that any
+// read past its end shows up in the result.
+static void
+test_resize_nonseparable_radii()
+{
+    print("test resize non-separable filter, unequal x/y radii\n");
+    auto run = [](const char* filter, int w, int h, int w2, int h2) {
+        std::vector<float> mem(size_t(w) * h + 16, 1000.0f);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                mem[size_t(y) * w + x] = float(y);
+        ImageBuf src(ImageSpec(w, h, 1, TypeFloat), mem.data());
+        ImageBuf dst(ImageSpec(w2, h2, 1, TypeFloat));
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::resize(dst, src, { { "filtername", filter } }));
+        return dst;
+    };
+
+    // Shrink only in x: every output row keeps its value.
+    ImageBuf disk = run("disk", 64, 16, 16, 16);
+    ImageBuf rl3  = run("radial-lanczos3", 64, 16, 16, 16);
+    for (int y = 0; y < 16; ++y)
+        OIIO_CHECK_EQUAL_THRESH(disk.getchannel(8, y, 0, 0), float(y), 1e-5f);
+    for (int y = 2; y < 14; ++y)
+        OIIO_CHECK_EQUAL_THRESH(rl3.getchannel(8, y, 0, 0), float(y), 1e-4f);
+
+    // Shrink only in y: output row y averages source rows 4y..4y+3.
+    disk = run("disk", 16, 64, 16, 16);
+    for (int y = 0; y < 16; ++y)
+        OIIO_CHECK_EQUAL_THRESH(disk.getchannel(8, y, 0, 0), 4.0f * y + 1.5f,
+                                1e-4f);
 }
 
 
@@ -2856,12 +2994,15 @@ main(int argc, char** argv)
     test_max();
     test_over(TypeFloat);
     test_over(TypeHalf);
+    test_over_rgbafloat_layouts();
     test_zover();
+    test_invalid_channel_designations();
     test_resample_hwy_nearest();
     test_resample_correctness();
     test_resample_channel_bounds();
     test_dst_more_channels_than_src();
     test_resample();
+    test_resize_nonseparable_radii();
     test_compare();
     test_isConstantColor();
     test_isConstantChannel();

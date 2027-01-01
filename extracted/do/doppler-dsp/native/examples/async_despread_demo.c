@@ -70,7 +70,7 @@
  * 10 dB, 6 dB above the link's floor. */
 #define SF DP_CCSDS_415_SF
 #define FS DP_CCSDS_415_FS
-#define SYM_RATE DP_CCSDS_415_SYM
+#define SYM_RATE DP_CCSDS_415_SYM_TEST
 #define CARRIER_HZ DP_CCSDS_415_FC_LO
 #define CARRIER_OFFSET_HZ DP_CCSDS_415_SPAN_HZ
 #define LINK_PPM (1e6 * CARRIER_OFFSET_HZ / CARRIER_HZ)
@@ -225,7 +225,9 @@ track (const uint8_t *code, const dp_ccsds_415_point_t *p,
   const int look    = (int)lround ((double)dp_dll_get_symbol_window (dll)
                                    * ((double)SF * spc) / SEGMENTS);
   const int n_looks = dp_det_n_noncoh (
-      dp_det_cn0_to_snr (dp_ccsds_415_cn0 (ESN0_DB), FS), look, PD, PFA, 4000);
+      dp_det_cn0_to_snr (dp_ccsds_415_cn0 (ESN0_DB, DP_CCSDS_415_SYM_TEST),
+                         FS),
+      look, PD, PFA, 4000);
   DP_REQUIRE_FMT (n_looks >= 1, "the C/N0 supports a lock decision");
   DP_REQUIRE_FMT (dp_dll_configure_lock (dll, PFA, (size_t)n_looks, 0.0)
                       == DP_OK,
@@ -297,7 +299,10 @@ int
 main (void)
 {
   uint8_t          code[SF];
-  dp_gold_state_t *gd = dp_gold_create (934, 350, 567, 73, 10);
+  dp_gold_state_t *gd = dp_gold_create (
+      DP_CCSDS_415_GOLD_TAPS_A, DP_CCSDS_415_GOLD_SEED_A_TEST,
+      DP_CCSDS_415_GOLD_TAPS_B, DP_CCSDS_415_GOLD_SEED_B,
+      DP_CCSDS_415_GOLD_STAGES);
   DP_REQUIRE_FMT (gd != NULL, "the Gold generator opens");
   dp_gold_generate (gd, SF, code, SF);
   dp_gold_destroy (gd);
@@ -305,9 +310,10 @@ main (void)
   /* The point's numbers at this carrier and rate. One code period is
      3,500.6 samples. The code NCO's rate step, chips per chip, is one phase
      increment of its 32-bit accumulator, which turns once per period. */
-  const dp_ccsds_415_point_t point    = dp_ccsds_415_point (CARRIER_HZ, FS);
-  const double               period   = (double)SF * point.samples_per_chip;
-  const double               nco_step = period / 4294967296.0;
+  const dp_ccsds_415_point_t point
+      = dp_ccsds_415_point (CARRIER_HZ, FS, DP_CCSDS_415_SYM_TEST);
+  const double period   = (double)SF * point.samples_per_chip;
+  const double nco_step = period / 4294967296.0;
 
   /* The capture, with a sample of slack a pass for the fractional rate and
      the dilation. */

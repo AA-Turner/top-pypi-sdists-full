@@ -1,0 +1,57 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=82.0.1"]
+
+[project]
+name = "types-rasterio"
+version = "1.5.2.20261224"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+description = "Typing stubs for rasterio"
+readme = { text = """\
+## Typing stubs for rasterio
+
+This is a [type stub package](https://typing.python.org/en/latest/tutorials/external_libraries.html)
+for the [`rasterio`](https://github.com/rasterio/rasterio) package. It can be used by type checkers
+to check code that uses `rasterio`. This version of
+`types-rasterio` aims to provide accurate annotations for
+`rasterio==1.5.2`.
+
+This package is part of the [typeshed project](https://github.com/python/typeshed).
+All fixes for types and metadata should be contributed there.
+See [the README](https://github.com/python/typeshed/blob/main/README.md)
+for more details. The source for this package can be found in the
+[`stubs/rasterio`](https://github.com/python/typeshed/tree/main/stubs/rasterio)
+directory.
+
+This package was tested with the following type checkers:
+* [mypy](https://www.mypy-lang.org/) 2.5.0
+* [pyrefly](https://pyrefly.org/) 1.5.3
+* [pyright](https://microsoft.github.io/pyright/) 1.1.414
+* [ty](https://docs.astral.sh/ty/) 1.4.0
+
+It was generated from typeshed commit
+[`a911d262bac0e220658253a12a74e4a6712b1d82`](https://github.com/python/typeshed/commit/a911d262bac0e220658253a12a74e4a6712b1d82).
+""", content-type = "text/markdown" }
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Typing :: Stubs Only",
+]
+requires-python = ">=3.12"
+dependencies = ['numpy>=2', 'click>=8', 'affine>=3']
+
+
+
+[project.urls]
+"Homepage" = "https://github.com/python/typeshed"
+"GitHub" = "https://github.com/python/typeshed"
+"Changes" = "https://github.com/typeshed-internal/stub_uploader/blob/main/data/changelogs/rasterio.md"
+"Issue tracker" = "https://github.com/python/typeshed/issues"
+"Chat" = "https://gitter.im/python/typing"
+
+[tool.setuptools]
+packages = ['rasterio-stubs']
+include-package-data = false
+
+[tool.setuptools.package-data]
+'rasterio-stubs' = ['__init__.pyi', '_base.pyi', '_env.pyi', '_err.pyi', '_features.pyi', '_filepath.pyi', '_io.pyi', '_path.pyi', '_show_versions.pyi', '_transform.pyi', '_typing.pyi', '_version.pyi', '_vsiopener.pyi', '_warp.pyi', 'abc.pyi', 'cache.pyi', 'control.pyi', 'coords.pyi', 'crs.pyi', 'drivers.pyi', 'dtypes.pyi', 'enums.pyi', 'env.pyi', 'errors.pyi', 'features.pyi', 'fill.pyi', 'io.pyi', 'mask.pyi', 'merge.pyi', 'path.pyi', 'plot.pyi', 'profiles.pyi', 'rpc.pyi', 'sample.pyi', 'serde.pyi', 'session.pyi', 'shutil.pyi', 'stack.pyi', 'tools.pyi', 'transform.pyi', 'vrt.pyi', 'warp.pyi', 'windows.pyi', 'METADATA.toml', 'py.typed']

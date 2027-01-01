@@ -81,6 +81,7 @@ from trackers.cli._annotate import (
     annotate_tracklet_boxes,
     draw_status_lines,
 )
+from trackers.cli._detections import find_frame_path
 from trackers.cli.inspect._common import (
     INSPECT_OUTPUT_ROOT,
     get_mask_tracklet_ids_in_order,
@@ -293,8 +294,9 @@ def run_manual_mode(
             the next frame. Given as one list,
             ``--add_at='["frame.jpg:10,20,110,220"]'``, or appended one at a
             time with ``--add_at+ frame.jpg:10,20,110,220``.
-        remove_at: Tracklets to remove before propagating to the given frame,
-            each in ``filename:tracklet_id`` format. Given as one list,
+        remove_at: Tracklets to remove after the given frame, each in
+            ``filename:tracklet_id`` format. That frame still shows the mask,
+            and the next one no longer does. Given as one list,
             ``--remove_at='["frame.jpg:3"]'``, or appended one at a time with
             ``--remove_at+ frame.jpg:3``.
         output_root: Directory holding one timestamped run directory per run.
@@ -426,13 +428,12 @@ def run_manual_mode(
             tracklet_id = next_tracklet_id
             next_tracklet_id += 1
 
-            tracklet = TrackletSnapshot(
-                tracker_id=tracklet_id,
-                xyxy=validate_and_clip_xyxy_box(
-                    box=event.xyxy,
-                    image_shape=frame.shape[:2],
-                ),
-            )
+            try:
+                xyxy = validate_and_clip_xyxy_box(box=event.xyxy, image_shape=frame.shape[:2])
+            except ValueError as error:  # a box can only be checked against its own frame
+                print(f"Error: {error}", file=sys.stderr)
+                return 1
+            tracklet = TrackletSnapshot(tracker_id=tracklet_id, xyxy=xyxy)
             active_tracklets[tracklet_id] = tracklet
             new_tracklets_for_next_frame.append(tracklet)
 
@@ -470,11 +471,6 @@ class FrameTrackletState:
     tracklets: list[TrackletSnapshot]
     new_tracklets: list[TrackletSnapshot]
     removed_tracklet_ids: list[int]
-
-
-def frame_number_to_filename(frame_number: int) -> str:
-    """Convert integer frame number to SoccerNet/MOT image filename."""
-    return f"{frame_number:06d}.jpg"
 
 
 def validate_frame_range(start_frame: int, end_frame: int) -> None:
@@ -774,7 +770,7 @@ def run_gt_mode(
     previous_visible_tracklet_ids: set[int] = set()
 
     for frame_number in range(start_frame, end_frame + 1):
-        frame_path = image_dir / frame_number_to_filename(frame_number)
+        frame_path = find_frame_path(image_dir, frame_number)
         frame = load_rgb_image(frame_path)
 
         mask_output = mask_manager.get_updated_masks(
@@ -963,10 +959,11 @@ def mask_manager_inspection(
             propagating to the next frame. Given as one list,
             ``--add_at='["frame.jpg:10,20,110,220"]'``, or appended one at a
             time with ``--add_at+ frame.jpg:10,20,110,220``.
-        remove_at: ``manual`` mode. Tracklets to remove before propagating to
-            the given frame, each in ``filename:tracklet_id`` format. Given as
-            one list, ``--remove_at='["frame.jpg:3"]'``, or appended one at a
-            time with ``--remove_at+ frame.jpg:3``.
+        remove_at: ``manual`` mode. Tracklets to remove after the given frame,
+            each in ``filename:tracklet_id`` format. That frame still shows the
+            mask, and the next one no longer does. Given as one list,
+            ``--remove_at='["frame.jpg:3"]'``, or appended one at a time with
+            ``--remove_at+ frame.jpg:3``.
         gt_file: ``gt`` mode. MOT-format ground-truth file to replay.
         start_frame: ``gt`` mode. First frame number to replay.
         end_frame: ``gt`` mode. Last frame number to replay.

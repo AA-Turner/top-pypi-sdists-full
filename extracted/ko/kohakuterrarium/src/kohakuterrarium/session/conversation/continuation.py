@@ -1,0 +1,234 @@
+"""Continue a user turn on an explicitly selected persisted branch.
+
+Idle text continuation reloads the in-memory conversation from the event
+log when the requested view differs from the live path, then enqueues the
+new user input. ``select_branch`` makes the same switch without new input.
+Branch selection is persisted so resume restores it.
+"""
+
+import asyncio
+from typing import Any
+
+from kohakuterrarium.core.conversation.branch import build_branch_conversation
+from kohakuterrarium.core.conversation.file_note import notes_at_their_turn
+from kohakuterrarium.core.jobs.job import running_jobs
+from kohakuterrarium.errors import (
+    AgentNotRunningError,
+    ConflictError,
+    HistoryMutationConflictError,
+)
+from kohakuterrarium.session.conversation.chosen import (
+    live_branch_path,
+    load_persisted_branch_view,
+    persist_branch_view,
+    selected_branch_view,
+)
+from kohakuterrarium.session.conversation.message_history import (
+    apply_prepared_branch_view,
+    indexed_live_path,
+    prepare_branch_view,
+)
+from kohakuterrarium.session.history.replay import (
+    InvalidBranchViewError,
+    recorded_branch_path,
+    resolve_live_path,
+    select_live_event_ids,
+)
+from kohakuterrarium.session.readonly.live import read_beside
+from kohakuterrarium.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+# What branch-view resolution reads from an event.
+_BRANCH_FIELDS = frozenset(
+    {"type", "event_id", "turn_index", "branch_id", "parent_branch_path"}
+)
+
+
+def selected_history(agent: Any, events: list[dict]) -> list[dict]:
+    """Keep the events that a transcript of the agent's selected branches shows."""
+    view = selected_branch_view(agent)
+    live = select_live_event_ids(events, branch_view=view)
+    shown = [
+        event
+        for event in events
+        if not isinstance(event.get("event_id"), int) or event["event_id"] in live
+    ]
+    return notes_at_their_turn(shown, view)
+
+
+def _history_mutation_in_flight(agent: Any) -> bool:
+    mutation_lock = getattr(agent, "_message_mutation_lock", None)
+    return mutation_lock is not None and mutation_lock.locked()
+
+
+def compact_in_flight(agent: Any) -> bool:
+    """Whether a compaction round currently owns the conversation."""
+    manager = getattr(agent, "compact_manager", None)
+    return manager is not None and bool(getattr(manager, "is_compacting", False))
+
+
+def require_no_active_compact(agent: Any) -> None:
+    """Reject history mutation while a compaction round can still splice it."""
+    if compact_in_flight(agent):
+        raise HistoryMutationConflictError(
+            "The conversation is being compacted. Try again once that is done.",
+            code="compaction_running",
+        )
+
+
+def require_no_running_jobs(agent: Any) -> None:
+    """Reject history changes until running jobs have ended and that was told."""
+    jobs = running_jobs(agent)
+    if jobs or getattr(agent, "model_calls", None):
+        raise HistoryMutationConflictError(
+            "A tool or a job in the background is still running. Stop it, or wait for it.",
+            code="jobs_running",
+            data={"jobs": _job_infos(agent, jobs)},
+        )
+
+
+def _job_infos(agent: Any, jobs: list[Any]) -> list[dict[str, Any]]:
+    """JobInfo dicts for a jobs_running refusal (frontend decide prompt)."""
+    job_info = getattr(agent, "_job_info", None)
+    if callable(job_info):
+        return [job_info(status.job_id) for status in jobs]
+    return [
+        {
+            "job_id": status.job_id,
+            "name": getattr(status, "type_name", None)
+            or status.job_id.rsplit("_", 1)[0],
+            "kind": "subagent" if status.job_id.startswith("agent_") else "tool",
+            "turn_index": None,
+        }
+        for status in jobs
+    ]
+
+
+def _require_history_switch_available(agent: Any) -> None:
+    if _history_mutation_in_flight(agent):
+        raise HistoryMutationConflictError(
+            "The conversation is being changed. Try again in a moment.",
+            code="turn_active",
+        )
+    require_switch_admissible(agent)
+
+
+def require_switch_admissible(
+    agent: Any, *, tolerate_queued_input: bool = False
+) -> None:
+    """Refuse a branch switch for input unless the agent is idle and running."""
+    agent._ensure_history_mutation_idle(tolerate_queued_input=tolerate_queued_input)
+    if getattr(agent, "_running", True) is False:
+        raise AgentNotRunningError(
+            f"Agent {getattr(getattr(agent, 'config', None), 'name', '')!r} is not running — "
+            "start() it before injecting input"
+        )
+    if getattr(agent, "_paused", False):
+        raise HistoryMutationConflictError(
+            "The creature is paused. Start it again first.",
+            code="paused",
+        )
+    require_no_running_jobs(agent)
+
+
+async def _submit_event(agent: Any, event: Any, capture: Any) -> bool:
+    if capture is None:
+        return await agent._process_event(event)
+    return await agent._process_event(event, capture=capture)
+
+
+async def select_branch(
+    agent: Any, turn_index: int | None = None, branch_id: int | None = None
+) -> int:
+    """Install and persist the path through one recorded branch.
+
+    Without a target every turn returns to its latest branch. Later turns follow
+    their latest compatible branch, except that reselecting a live branch keeps
+    the live path. The caller must keep turns from starting meanwhile. Returns
+    the number of non-system messages in the selected history.
+    """
+    store, namespace = agent.session_store, agent.config.name
+    output = getattr(agent, "_session_output", None)
+    if output is not None:
+        await output.drain()
+    current = live_branch_path(agent)
+    events = await read_beside(store, lambda reader: reader.get_events(namespace))
+
+    def prepare() -> tuple[dict[str, Any], Any]:
+        if turn_index is None or branch_id is None:
+            view = {}
+        elif current.get(turn_index) == branch_id:
+            view = current
+        else:
+            view = recorded_branch_path(events, turn_index, branch_id)
+        prepared = prepare_branch_view(
+            agent, resolve_live_path(events, view), events=events
+        )
+        return prepared, build_branch_conversation(
+            agent.controller.conversation,
+            prepared["messages"],
+            prepared,
+        )
+
+    prepared, candidate = await asyncio.to_thread(prepare)
+    require_no_active_compact(agent)
+    persist_branch_view(store, namespace, prepared["selected"])
+    apply_prepared_branch_view(agent, prepared, candidate=candidate)
+    return sum(message.role != "system" for message in candidate.get_messages())
+
+
+def _requested_path(agent: Any, view: dict[int, int]) -> dict[int, int]:
+    """The live path ``view`` asks for, from the event digest or the log's fields."""
+    store, namespace = agent.session_store, agent.config.name
+    try:
+        path = indexed_live_path(store, namespace, view)
+        if path is None:
+            path = resolve_live_path(
+                store.get_event_fields(namespace, _BRANCH_FIELDS), view
+            )
+    except InvalidBranchViewError as exc:
+        raise ValueError(str(exc)) from exc
+    return path
+
+
+async def _continue_path(agent: Any, event: Any, view: dict[int, int]) -> None:
+    """Make ``view`` the live history of ``agent`` when it is another one."""
+    current = live_branch_path(agent)
+    store, namespace = agent.session_store, agent.config.name
+    if getattr(agent, "_running", True) is False or _history_mutation_in_flight(agent):
+        _require_history_switch_available(agent)
+    if view == current and load_persisted_branch_view(store, namespace) == current:
+        return
+    path = _requested_path(agent, view)
+    if path == current:
+        persist_branch_view(store, namespace, path)
+        return
+    _require_history_switch_available(agent)
+    await agent._switch_to_branch(path)
+    # Anything that arrived during the switch was sent after this event.
+    if len(agent._event_inbox):
+        event.context["insert_front"] = True
+
+
+async def continue_on_branch(
+    agent: Any, event: Any, view: dict[int, int], *, capture: Any = None
+) -> bool:
+    """Select a persisted subtree when needed, then enqueue the user event.
+
+    An event sent while another one switches waits for that switch.
+    """
+    store = getattr(agent, "session_store", None)
+    if store is None:
+        current = live_branch_path(agent)
+        if any(current.get(turn) != branch for turn, branch in view.items()):
+            raise ConflictError(
+                "Cannot continue a selected branch without a session store"
+            )
+        if _history_mutation_in_flight(agent):
+            _require_history_switch_available(agent)
+        return await _submit_event(agent, event, capture)
+    async with agent._branch_send_lock:
+        await _continue_path(agent, event, view)
+    # Nothing may suspend between the switch and the event reaching the inbox.
+    return await _submit_event(agent, event, capture)

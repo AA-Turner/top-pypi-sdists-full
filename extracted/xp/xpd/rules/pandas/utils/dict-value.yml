@@ -1,8 +1,0 @@
-id: dict-value
-language: python
-rule:
-  any:
-    - kind: dictionary
-    - kind: dictionary_comprehension
-    - kind: call
-      has: { field: function, regex: '^(collections\.)?(dict|defaultdict|OrderedDict)$' }

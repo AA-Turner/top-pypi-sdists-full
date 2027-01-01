@@ -30,6 +30,10 @@ from typing import Any
 __all__ = [
     "BOUNDS",
     "BOUND_PARAMETERS",
+    "EGO_DECEL_PARAMETER",
+    "EGO_PACE_DECEL_PARAMETER",
+    "EGO_ACCEL_PARAMETER",
+    "EGO_PACE_ACCEL_PARAMETER",
     "KINDS",
     "LATERAL",
     "bounds_of_document",
@@ -52,7 +56,30 @@ BOUNDS = (
 LATERAL = ("lateral_speed_max_mps", "lateral_accel_max_mps2")
 #: Every parameter name the driver reads a bound from: a parameter so named
 #: is read, though no expression reads it.
-BOUND_PARAMETERS = frozenset(f"{kind}_{field}" for kind in KINDS for field, _ in BOUNDS)
+#: The parameter whose max is the hardest the ego plans to brake: the
+#: driver's ``limits.max_decel_mps2`` (its comfort bound), where a document
+#: gives one -- an ego standing in for a stack that brakes no harder.
+EGO_DECEL_PARAMETER = "ego_decel_max_mps2"
+#: The parameter whose value is how hard the ego brakes for an ordinary
+#: slow-down (to a stop, a lower limit ahead): the driver's
+#: ``limits.pace_decel_mps2``, where a document gives one.
+EGO_PACE_DECEL_PARAMETER = "ego_pace_decel_mps2"
+#: The parameter whose max is the hardest the ego plans to accelerate: the
+#: driver's ``limits.max_accel_mps2``, where a document gives one.
+EGO_ACCEL_PARAMETER = "ego_accel_max_mps2"
+#: The parameter whose value is how hard the ego accelerates to its pace
+#: (pulling away, back up to a limit): the driver's
+#: ``limits.pace_accel_mps2``, where a document gives one.
+EGO_PACE_ACCEL_PARAMETER = "ego_pace_accel_mps2"
+BOUND_PARAMETERS = frozenset(
+    {f"{kind}_{field}" for kind in KINDS for field, _ in BOUNDS}
+    | {
+        EGO_DECEL_PARAMETER,
+        EGO_PACE_DECEL_PARAMETER,
+        EGO_ACCEL_PARAMETER,
+        EGO_PACE_ACCEL_PARAMETER,
+    }
+)
 
 
 def entity_kinds(entity: dict[str, Any]) -> set[str]:
@@ -91,7 +118,9 @@ def bounds_of_document(doc: dict[str, Any]) -> dict[str, Any]:
     An entity whose ``enabled`` is ``false`` is not counted: it never spawns
     (:func:`~.compiler.compile_document` leaves it out); nor is an action so,
     or an action of such an entity, among ``longitudinal``.  An ``enabled``
-    expression counts.  A bound whose end
+    expression counts.  A ``replay_traffic`` action brings vehicles, and those
+    other kinds the document gives a bound of: which ones its recording has is
+    not read.  A bound whose end
     is missing or ``None`` (``max: null``) is absent."""
     parameters = {p["name"]: p for p in doc.get("parameters", []) or []}
     kinds: dict[str, list[str]] = {}
@@ -106,6 +135,14 @@ def bounds_of_document(doc: dict[str, Any]) -> dict[str, Any]:
             road_user = road_user_kind(kind, entity)
             if road_user is not None:
                 kinds.setdefault(road_user, []).append(entity.get("id", "?"))
+    for action in doc.get("actions", []) or []:
+        if action.get("type") != "replay_traffic" or action.get("enabled") is False:
+            continue
+        # The recording's road users, which the document does not list: vehicles,
+        # and whichever other kinds it gives a bound of.
+        given = {k for k in KINDS if any(f"{k}_{f}" in parameters for f, _ in BOUNDS)}
+        for kind in sorted(given | {"vehicle"}):
+            kinds.setdefault(kind, []).append(action.get("id", "?"))
     settings: dict[str, float] = {}
     missing: list[str] = []
     for kind in sorted(kinds):

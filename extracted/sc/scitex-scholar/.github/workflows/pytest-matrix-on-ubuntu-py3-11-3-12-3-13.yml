@@ -1,0 +1,26 @@
+name: tests
+
+# PILOT: org-level reusable-workflow caller (scitex-ai/.github, 2026-07-10).
+# Triggers preserved verbatim from the prior local file. Job body (plain
+# `pip install` matrix) replaced by the org-level reusable workflow, which
+# does the same matrix via `uv`.
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: "0 17 * * *"  # nightly 17:00 UTC (~02:00 JST), off-peak
+  workflow_dispatch:
+
+jobs:
+  pytest-matrix:
+    # New required-status-check context: "pytest-matrix / pytest-matrix-on-ubuntu-py<X.YY>"
+    uses: scitex-ai/.github/.github/workflows/pytest-matrix.yml@189c5334e052ca2b117dd13932f4a989ecc0e1fb
+    with:
+      # Real frontend sorter tests require Node on every Python matrix leg.
+      # The preparation hook appends only a checksum-verified, job-owned runtime.
+      pre_test_command: bash .github/ci/setup-node-owned.sh
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -1,0 +1,23 @@
+name: Bot PR Recovery
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Specific PR number to kick (optional)'
+        required: false
+        type: string
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  recover:
+    uses: MervinPraison/github-automation-template/.github/workflows/bot-pr-recovery-callable.yml@5054d2eac87615ca25966980e7e386e65124f270 # v1.1.27
+    secrets: inherit
+    with:
+      hub_ref: 5054d2eac87615ca25966980e7e386e65124f270 # v1.1.27
+      pr_number: ${{ github.event.inputs.pr_number || '' }}

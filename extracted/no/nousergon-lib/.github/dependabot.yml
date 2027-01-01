@@ -1,0 +1,55 @@
+# Standard fleet Dependabot config (weekly, grouped minor+patch) — alpha-engine-config-I2525
+# Majors are surfaced as ONE grouped PR per ecosystem, throttled by a 30-day
+# major-version cooldown — alpha-engine-config-I2734. NOTE: Dependabot requires a
+# unique (package-ecosystem, directory, target-branch) per update config, so the
+# I2734 intent CANNOT be a second per-ecosystem block on its own monthly schedule
+# (that shape is invalid and disables ALL updates for the repo). The `majors`
+# group + `cooldown.semver-major-days: 30` below is the closest legal expression.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly
+    # A version range is a decision; the default strategy widens it (it lifted the arcticdb cap in #592).
+    versioning-strategy: lockfile-only
+    # Every release edits uv.lock, so a rebase would restart the checks after each merge; the merge queue tests the result.
+    rebase-strategy: disabled
+    cooldown:
+      semver-major-days: 30
+    # Generated from the semgrep pin alone; its header has the command. An update of one line in it breaks Semgrep.
+    exclude-paths:
+      - scripts/semgrep.lock.txt
+    # The semgrep pin in the dev extra allows no newer ones, and one impossible update stops the whole group.
+    # When the pin moves, compare these with its requirements.
+    ignore:
+      - dependency-name: jsonschema
+        versions: [">=4.26"]
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+      majors:
+        update-types:
+          - major
+
+  # NOTE: no cooldown here — Dependabot rejects cooldown.semver-major-days for
+  # the github-actions ecosystem (semver cooldown keys are per-ecosystem; pip
+  # supports them, actions does not — validated live 2026-07-16). The majors
+  # group alone carries the I2734 grouping intent for actions.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    # This repository's own scanners. Their pin decides which rules check a pull request, so it moves on purpose, by hand.
+    ignore:
+      - dependency-name: "nousergon/nousergon-lib/.github/actions/*"
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+      majors:
+        update-types:
+          - major

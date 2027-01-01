@@ -1,0 +1,33 @@
+# Timestamp: "2025-10-13 09:05:00 (ywatanabe)"
+# File: ./src/scitex/scholar/config/categories/search_engines.yaml
+# Search engine configuration
+
+# ----------------------------------------
+# Search Engines Priority Order
+# ----------------------------------------
+engines:
+  - URL
+  - CrossRefLocal
+  - OpenAlexLocal
+  - Semantic_Scholar
+  - CrossRef
+  - OpenAlex
+  - PubMed
+  - arXiv
+
+# Local package adapters are primary; public APIs are the last fallback for
+# those same corpora. Hosts provide deployment/context only, never this policy.
+source_tiers:
+  primary:
+    - CrossRefLocal
+    - OpenAlexLocal
+  online_fallback:
+    - CrossRef
+    - OpenAlex
+
+# ----------------------------------------
+# Search Settings
+# ----------------------------------------
+default_search_limit: 20
+
+# EOF

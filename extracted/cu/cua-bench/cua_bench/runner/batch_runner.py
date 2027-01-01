@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional, Protocol
 
 from ..sandboxes import Progress, explain_error, image_facts, open_sandbox
 from ..targets import EnvSpec, Target, TargetError
-from .episode import AgentOptions, run_episode
+from .episode import AgentOptions, discard_evidence, run_episode
 from .output import routed_stdio, task_log
 
 
@@ -169,6 +169,21 @@ def _dataset_session(sandbox: Any, spec: EnvSpec) -> Any:
     return DatasetSession(width=spec.width, height=spec.height)
 
 
+def environment_for(
+    spec: EnvSpec,
+    opener: Opener = open_sandbox,
+    attach: Callable[[Any, EnvSpec], Any] = _attach_session,
+) -> tuple[Opener, Callable[[Any, EnvSpec], Any]]:
+    """How to open ``spec``'s environment and attach a session to it.
+
+    ``opener`` and ``attach`` for a task with a sandbox. A dataset task opens
+    nothing (its opener yields ``None``) and gets a ``DatasetSession``.
+    """
+    if spec.needs_sandbox:
+        return opener, attach
+    return _no_sandbox, _dataset_session
+
+
 class BatchRunner:
     def __init__(
         self,
@@ -289,13 +304,14 @@ class BatchRunner:
         agent_started = False
         job.output_dir.mkdir(parents=True, exist_ok=True)
         # An earlier run in the same --output-dir (or the attempt being retried)
-        # left its result here. If this one is killed, that must not pass for its own.
+        # left its result here. If this one is killed, that must not pass for its own,
+        # nor may the earlier trajectory, trace or agent logs if it fails before it
+        # writes any.
         (job.output_dir / "result.json").unlink(missing_ok=True)
+        discard_evidence(job.output_dir, job.variant)
         self._status(job, "starting")
 
-        opener, attach = self._opener, self._attach
-        if not spec.needs_sandbox:
-            opener, attach = _no_sandbox, _dataset_session
+        opener, attach = environment_for(spec, self._opener, self._attach)
 
         def on_progress(event: Progress) -> None:
             print(f"[sandbox] {event.stage}: {event.message}")

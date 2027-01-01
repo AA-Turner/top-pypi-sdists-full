@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sparkquill"
+version = "2.96.0"
+description = "Build, check and play quiz decks: strict deck validation, CSV conversion, decks shared by link, a terminal quiz, and the SparkQuill website build."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "EthicSyber" }]
+keywords = ["quiz", "flashcards", "ccna", "cybersecurity", "pentest", "oscp", "study", "terminal", "static-site",
+            "command-line", "bash", "powershell", "incident-response"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Topic :: Education :: Testing",
+    "Intended Audience :: Education",
+]
+dependencies = []  # standard library only
+
+[project.urls]
+Homepage = "https://ethicsyber.github.io/sparkquill/"
+Source = "https://github.com/EthicSyber/sparkquill"
+Changelog = "https://github.com/EthicSyber/sparkquill/blob/main/CHANGELOG.md"
+Issues = "https://github.com/EthicSyber/sparkquill/issues"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyflakes>=3", "build>=1"]
+
+[project.scripts]
+sparkquill = "sparkquill.cli:run"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sparkquill"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schema/deck.schema.json" = "sparkquill/data/deck.schema.json"
+"decks" = "sparkquill/data/decks"
+"schema/lab.schema.json" = "sparkquill/data/lab.schema.json"
+"labs" = "sparkquill/data/labs"
+"exams" = "sparkquill/data/exams"
+"achievements" = "sparkquill/data/achievements"
+# What `sparkquill init` needs to start a site. packaging/core builds sparkquill-core, the same without the content.
+"academy" = "sparkquill/data/academy"
+"web" = "sparkquill/data/web"
+"starter" = "sparkquill/data/starter"
+"docs/PYTHON.md" = "sparkquill/data/docs/PYTHON.md"
+"docs/BUILD-A-DECK.md" = "sparkquill/data/docs/BUILD-A-DECK.md"
+"docs/SHARING.md" = "sparkquill/data/docs/SHARING.md"
+"docs/MATH.md" = "sparkquill/data/docs/MATH.md"
+"docs/CLI.md" = "sparkquill/data/docs/CLI.md"
+"docs/SCHEMA.md" = "sparkquill/data/docs/SCHEMA.md"
+"docs/ERRORS.md" = "sparkquill/data/docs/ERRORS.md"
+"docs/pictures" = "sparkquill/data/docs/pictures"
+"LICENSE" = "sparkquill/data/LICENSE"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/sparkquill", "schema", "decks", "labs", "exams", "achievements", "academy", "web", "starter", "packaging", "tests", "examples", "scripts", "docs", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

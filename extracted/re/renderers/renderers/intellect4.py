@@ -55,11 +55,12 @@ from renderers.base import (
     Tokenizer,
     ToolCallParseStatus,
     ToolSpec,
-    reject_assistant_in_extension,
+    message_reasoning,
     resolve_thinking_retention,
     should_rerender_for_thinking_retention,
 )
 from renderers.configs import Intellect4RendererConfig
+from renderers.stream import TokenRenderer
 
 BOS = "<｜begin▁of▁sentence｜>"
 EOS = "<｜end▁of▁sentence｜>"
@@ -243,9 +244,9 @@ class _Builder:
         )
 
 
-class Intellect4Renderer:
+class Intellect4Renderer(TokenRenderer):
+    content_format = None
     config_class = Intellect4RendererConfig
-    supports_tools = True
     is_prefix_stable = True
     # ``bridge_to_next_turn`` takes ``previous_tool_call_ids``; callers that hold
     # the previous assistant message should pass its tool-call IDs.
@@ -278,15 +279,13 @@ class Intellect4Renderer:
 
     # Rendering
 
-    def render(
+    def _render_messages(
         self,
         messages: list[Message],
         *,
         tools: list[ToolSpec] | None = None,
         add_generation_prompt: bool = False,
     ) -> RenderedTokens:
-        if not messages:
-            raise ValueError("No messages provided.")
         builder = _Builder(self._tokenizer)
         builder.special(self._bos, -1)
         tool_names = self._tool_names(messages)
@@ -316,17 +315,6 @@ class Intellect4Renderer:
         if in_environment:
             builder.special(self._close["environment"], -1)
         return builder.build(messages, tool_names)
-
-    def render_ids(
-        self,
-        messages: list[Message],
-        *,
-        tools: list[ToolSpec] | None = None,
-        add_generation_prompt: bool = False,
-    ) -> list[int]:
-        return self.render(
-            messages, tools=tools, add_generation_prompt=add_generation_prompt
-        ).token_ids
 
     def _field(
         self,
@@ -405,7 +393,7 @@ class Intellect4Renderer:
     def _render_assistant(
         self, message: Message, index: int, builder: _Builder
     ) -> None:
-        reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
+        reasoning = message_reasoning(message) or message.get("reasoning") or ""
         builder.text(reasoning, index, sampled=True)
         content = _text(message)
         if content:
@@ -719,7 +707,7 @@ class Intellect4Renderer:
                 expected = None
         return expected is not None
 
-    def bridge_to_next_turn(
+    def _bridge(
         self,
         previous_prompt_ids: list[int],
         previous_completion_ids: list[int],
@@ -734,12 +722,6 @@ class Intellect4Renderer:
         Without them, an output with no ``name`` takes the call at its position,
         so the bridge declines when that position could name the wrong tool.
         """
-        if (
-            not previous_prompt_ids
-            or not new_messages
-            or reject_assistant_in_extension(new_messages)
-        ):
-            return None
         if should_rerender_for_thinking_retention(
             self.effective_thinking_retention, new_messages
         ):

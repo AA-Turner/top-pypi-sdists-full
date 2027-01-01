@@ -1,4 +1,4 @@
-"""A trainer's own step timers as phase spans (`run.samples.record_phases`): each timed block keeps its real start and
+"""A trainer's own step timers as phase events (`run.samples.record_phases`): each timed block keeps its real start and
 end until the metrics row that reports it (`<prefix><name>`) gives it a step. Shared by the verl and SkyRL adapters."""
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class PhaseClock:
         self._source = source
         self._pending: list[dict] = []
         self._lock = threading.Lock()
-        self._node = socket.gethostname()
+        self._machine = socket.gethostname()
         #: Phases not kept (A-ph), counted on the run's `run.losses` once `losses.bind(run)` names it.
         self.losses = HeldLosses()
 
@@ -39,7 +39,7 @@ class PhaseClock:
                 self.losses.add(LossKind.PHASES, 1, DROPPED_PHASE)
                 return
             self._pending.append({"name": str(name), "started_at": _to_iso(started), "ended_at": _to_iso(ended),
-                                  "role": ROLE, "node": self._node, "attributes": {"source": self._source}})
+                                  "role": ROLE, "machine": self._machine, "attributes": {"source": self._source}})
 
     def take_reported(self, metrics: Mapping[str, Any]) -> list[dict]:
         """The phases since the last metrics row that this row reports as `<prefix><name>` (or under their own

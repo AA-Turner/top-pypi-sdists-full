@@ -1,0 +1,105 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oc-box"
+dynamic = ["version"]
+description = "Persistent rootless Podman development environments for mainline OpenCode"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Paulo Dias", email = "paulo.miguel.dias@gmail.com" }]
+keywords = ["opencode", "podman", "containers", "development", "sandbox"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development",
+]
+dependencies = [
+  "cryptography>=51.0.1",
+  "textual>=8.2.8,<9",
+  "pyte>=0.8.2,<0.9",
+]
+
+[project.optional-dependencies]
+vault = ["cryptography>=51.0.1"]
+tui = ["textual>=8.2.8,<9", "pyte>=0.8.2,<0.9"]
+
+[project.urls]
+Homepage = "https://github.com/groopcd/oc-box"
+Documentation = "https://github.com/groopcd/oc-box/blob/devel/docs/cli.md"
+Repository = "https://github.com/groopcd/oc-box.git"
+Issues = "https://github.com/groopcd/oc-box/issues"
+
+[project.scripts]
+oc-box = "oc_box.oc_box:entrypoint"
+
+[tool.setuptools]
+packages = ["oc_box"]
+package-dir = { "" = "src" }
+include-package-data = false
+
+[tool.setuptools.package-data]
+oc_box = [
+  "plugin_bridge.js",
+  "web_sessions.js",
+  "web_sessions.css",
+  "web_studio_shell.css",
+  "web_studio_shell.mjs",
+  "web_manager_read_panels.mjs",
+  "web_manager_logs_copy.mjs",
+  "web_manager_session_panel.mjs",
+  "web_manager_settings_panel.mjs",
+  "web_manager_bootstrap.mjs",
+  "web_manager_live_panels.mjs",
+  "web_manager_slash.mjs",
+  "web_manager_studio.css",
+  "web_manager_frame_bootstrap.mjs",
+  "web_manager_operation_panels.mjs",
+  "web_manager_terminal_panel.mjs",
+  "web_manager_terminal_handoff.mjs",
+  "web_manager_terminal_window.mjs",
+  "web_manager_terminal_viewport.mjs",
+  "web_studio_transcript.css",
+  "web_studio_transcript.mjs",
+  "web_studio_composer.css",
+  "web_studio_composer.mjs",
+  "web_named_login.html",
+  "web_named_login.css",
+  "web_named_login.mjs",
+  "web_named_login_slot.mjs",
+  "web_named_handoff_client.mjs",
+  "web_pake_client.mjs",
+  "web_named_studio_client.mjs",
+  "web_named_studio_entry.mjs",
+  "oc-box-mark.png",
+  "ui_state_server.js",
+  "ui_state_tui.js",
+  "ui_state_rpc.js",
+  "ui_state_memory.js",
+  "resource_pressure_tui.js",
+  "history_sync_tui.tsx",
+  "history_sync_status.mjs",
+  "features_sidebar_tui.tsx",
+  "features_sidebar_state.mjs",
+  "file_preview_tui.tsx",
+  "activity_timeline_tui.tsx",
+  "activity_timeline_events.mjs",
+  "inline_timestamps.mjs",
+  "inline_timestamps_tui.mjs",
+]
+
+[tool.setuptools.data-files]
+"share/man/man1" = ["docs/oc-box.1"]
+"share/info" = ["docs/oc-box.info"]
+"share/bash-completion/completions" = ["completions/oc-box"]

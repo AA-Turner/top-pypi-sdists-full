@@ -22,6 +22,13 @@ from ._sftp_session import (
     list_sftp_files as list_sftp_files,
     move_sftp_files as move_sftp_files,
 )
+from .bounded_file_source import (
+    BoundedFileSource as BoundedFileSource,
+    FileListingEntry as FileListingEntry,
+    FileReadOverLimit as FileReadOverLimit,
+    FileReadResult as FileReadResult,
+    FileReadWithinLimit as FileReadWithinLimit,
+)
 from .file_type_utils import (
     FileObjectData as FileObjectData,
     FileSystemBlobConfig as FileSystemBlobConfig,
@@ -42,7 +49,12 @@ from .gcs_session import (
 
 __all__ = [
     "BlobSession",
+    "BoundedFileSource",
     "FileObjectData",
+    "FileListingEntry",
+    "FileReadOverLimit",
+    "FileReadResult",
+    "FileReadWithinLimit",
     "FileShareSession",
     "FileSystemBlobConfig",
     "FileSystemFileReference",

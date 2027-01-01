@@ -1,0 +1,28 @@
+name: Agent
+
+# The tests of the connector in agent/, on each change to it and on each commit that is about to reach main.
+# publish.yml runs them again on the release's tag, before it attaches the package.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths: [agent/**, .github/workflows/agent.yml]
+  merge_group:  # takes no paths, so every merge pays about a minute
+
+jobs:
+  test:
+    name: krepis-agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci && npm test
+        working-directory: agent

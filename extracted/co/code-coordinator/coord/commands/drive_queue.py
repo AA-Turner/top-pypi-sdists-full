@@ -132,7 +132,11 @@ from coord.drive_queue import (
     validate_apply_gate,
     validate_enqueue,
 )
-from coord.models import coordinator_doc_overlap, coordinator_owned_docs
+from coord.models import (
+    coordinator_doc_overlap,
+    coordinator_owned_docs,
+    trust_issue_closed_for,
+)
 from coord.overlap_predict import (
     AUDIT_CATEGORY,
     EVENT_PREDICTED,
@@ -9778,6 +9782,7 @@ def _run_auto_revalidate_checks_stale(config_path: Path | None) -> None:
         )
         from coord.github_ops import GhTransientError  # noqa: PLC0415
         from coord.network import fetch_status  # noqa: PLC0415
+        from coord.notify import STALE_REBASE_DEBOUNCE_SECONDS  # noqa: PLC0415
         from coord.state import (  # noqa: PLC0415
             dismiss_drive_escalation,
             get_merge_reservation,
@@ -9904,6 +9909,46 @@ def _run_auto_revalidate_checks_stale(config_path: Path | None) -> None:
         # that divergence (#3807) matters.
         row_key = entry_key(entry.repo_name, entry.issue_number)
 
+        # #4520: `candidates` was computed from `ci_revalidation_candidates`
+        # (which trusts the drive-queue row's own, possibly stale, `state`)
+        # a moment ago in this same tick — long enough for a sibling `coord
+        # merge`/a human running `gh pr merge` to land this exact PR in
+        # between. Re-check live, right before acting on it, rather than
+        # trusting that snapshot: quadraui#4084/PR #4088 merged two minutes
+        # before this tick still logged it `checks_stale` and attempted a
+        # stale-rebase dispatch (#4511). `work_is_terminal` is the same
+        # fail-open primitive `may_dispatch_rework` already uses inside
+        # `dispatch_conflict_fix` itself — this check is strictly earlier,
+        # so a merged/closed entry never reaches a `checks_stale` log line,
+        # an escalation, or a dispatch attempt at all. Any escalation or
+        # merge-gate reservation this now-resolved entry still held is
+        # cleared immediately rather than left for the next tick's cleanup
+        # passes above, which only look at entries NO LONGER in
+        # *candidates* — this one still is, since that snapshot predates
+        # the merge.
+        #
+        # `trust_issue_closed_for(entry.assignment_type)` rather than the
+        # default `trust_issue_closed=True`: for a sealed-path author entry
+        # (test-author/mock-author), `issue_number` is the milestone's
+        # tracking issue, which stays closed for most of the milestone's
+        # life regardless of whether THIS entry's own branch ever landed
+        # (#2639) — trusting it here would silently skip remediation for
+        # that row on every tick. Every other `work_is_terminal` call site
+        # (`may_dispatch_rework`, `merge_queue` Gate 3,
+        # `auto_loop._work_is_terminal`) already passes this.
+        if _gh_ops.work_is_terminal(
+            entry.repo_github,
+            entry.issue_number,
+            entry.branch,
+            trust_issue_closed=trust_issue_closed_for(entry.assignment_type),
+        ):
+            try:
+                dismiss_drive_escalation(entry.repo_name, entry.issue_number)
+            except Exception:  # noqa: BLE001 — best-effort, see docstring
+                pass
+            release_merge_reservation(entry.repo_name, row_key)
+            continue
+
         # #3859: `ci_revalidation_candidates` never populates
         # `target_branch_head_sha` (only `process()`'s own live merge
         # attempt does — see that field's docstring in `coord/merge_queue.py`),
@@ -10021,13 +10066,23 @@ def _run_auto_revalidate_checks_stale(config_path: Path | None) -> None:
         # cadence). Applies unconditionally — not only on repos that opted
         # into the `stale_race` reservation tier below — since the
         # reservation orders dispatches, it does not cap them.
-        race_attempts = count_stale_rebase_attempts(board, entry.assignment_id)
+        # #4511: a mechanical update creates no board assignment, so it
+        # cannot be counted the way `count_stale_rebase_attempts` counts
+        # conflict-fix dispatches — `_mq.mechanical_rebase_attempts` reads
+        # its own durable audit trail instead. Summed into the SAME cap: a
+        # busy base that keeps outrunning this entry's CI must not be able
+        # to restart it, mechanically, without limit, any more than it
+        # could via the worker.
+        race_attempts = count_stale_rebase_attempts(
+            board, entry.assignment_id
+        ) + _mq.mechanical_rebase_attempts(entry.assignment_id)
         if race_attempts >= MAX_STALE_REBASE_RACE_ATTEMPTS:
             reason = (
                 f"{label} is checks_stale and has lost {race_attempts} "
-                "stale-rebase races against sibling merges in this repo in "
-                "a row — a fresh rebase keeps being invalidated before it "
-                "can land; needs a human to break the cycle"
+                "stale-rebase races (mechanical or worker-dispatched) "
+                "against sibling merges in this repo in a row — a fresh "
+                "rebase keeps being invalidated before it can land; needs "
+                "a human to break the cycle"
             )
             click.echo(f"auto-revalidate: {reason}")
             record_audit(
@@ -10085,10 +10140,67 @@ def _run_auto_revalidate_checks_stale(config_path: Path | None) -> None:
                 )
                 continue
 
+        # #4511: before falling back to a `claude -p` stale-rebase WORKER,
+        # ask GitHub itself to rebase (or, for a repo that disallows a
+        # rebase-merge, merge) the PR branch onto its current base — no
+        # worker, no checkout, one API call plus a read-back confirming it
+        # moved. Tried only after the #3859 reservation above is held: the
+        # reservation orders sibling MERGES against this rebase, so a
+        # sibling cannot land, move the base, and stale this row's fresh CI
+        # before it merges. On success the reservation stays held, exactly
+        # as for a dispatched worker — `_finalize_merged_entry` releases it
+        # when this row merges on green CI, and the release pass above does
+        # once the row stops being a candidate any other way.
+        last_mech = _mq.last_mechanical_rebase_attempt_at(entry.assignment_id)
+        if (
+            last_mech is not None
+            and time.time() - last_mech < STALE_REBASE_DEBOUNCE_SECONDS
+        ):
+            click.echo(
+                f"auto-revalidate: {label} is checks_stale — last mechanical "
+                f"branch update was {time.time() - last_mech:.0f}s ago, inside "
+                f"the {STALE_REBASE_DEBOUNCE_SECONDS:.0f}s settle window "
+                "(#3536); waiting for the base to settle"
+            )
+            continue
+        mech = _mq.attempt_mechanical_checks_stale_rebase(entry, _gh_ops)
+        if mech.outcome in (_mq.MECHANICAL_REBASE_UPDATED, _mq.MECHANICAL_REBASE_DIVERGED):
+            click.echo(
+                f"auto-revalidate: {label} is checks_stale — GitHub updated "
+                f"the branch mechanically ({mech.old_branch_head_sha} -> "
+                f"{mech.new_branch_head_sha}, #4511); "
+                + (
+                    "content-identical — the review/Test verdicts carry "
+                    "forward, auto_drain merges on the next green CI"
+                    if mech.outcome == _mq.MECHANICAL_REBASE_UPDATED
+                    else "content changed by the update itself — the "
+                    "existing staleness rules decide what still covers it"
+                )
+            )
+            try:
+                dismiss_drive_escalation(entry.repo_name, entry.issue_number)
+            except Exception:  # noqa: BLE001 — best-effort, see docstring
+                pass
+            continue
+        if mech.outcome in (_mq.MECHANICAL_REBASE_RACE, _mq.MECHANICAL_REBASE_ERROR):
+            click.echo(
+                f"auto-revalidate: {label} is checks_stale — mechanical "
+                f"branch update {mech.outcome} (#4511): {mech.detail}; "
+                "leaving it for the next tick rather than overwriting "
+                "anything or spending a worker on it"
+            )
+            continue
+        # mech.outcome is MECHANICAL_REBASE_CONFLICT (GitHub confirmed a
+        # real conflict) or MECHANICAL_REBASE_UNAVAILABLE (this `gh_ops`
+        # cannot update a branch, or the entry lacks the data it needs) —
+        # fall through to the stale-rebase worker below.
+
         pick_out: list = []
+        decline_reason_out: list = []
         fix = dispatch_conflict_fix(
             entry, board, cfg, stale_rebase=True,
             status_fetcher=fetch_status, machine_pick_out=pick_out,
+            decline_reason_out=decline_reason_out,
         )
         if fix is not None:
             click.echo(
@@ -10132,7 +10244,7 @@ def _run_auto_revalidate_checks_stale(config_path: Path | None) -> None:
         # is going to clear it on its own — surface it the same durable way
         # a genuine retry-cap exhaustion does, rather than a print-only line
         # nothing but the journal ever sees.
-        decline_reason = describe_conflict_fix_decline(pick_out)
+        decline_reason = describe_conflict_fix_decline(pick_out, decline_reason_out)
         reason = (
             f"{label} is checks_stale with a content-preserving rebase "
             f"expected to clear it, but dispatch declined: {decline_reason}"

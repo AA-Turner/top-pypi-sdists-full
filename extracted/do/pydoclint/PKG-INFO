@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pydoclint
-Version: 0.12.1
+Version: 0.13.0
 Summary: A Python docstring linter that checks arguments, returns, yields, and raises sections
 Author: jsh9
 License: MIT
@@ -338,8 +338,8 @@ Every page of the [full documentation](https://jsh9.github.io/pydoclint):
 **FAQ and limitations**
 
 - [Notes for users](https://jsh9.github.io/pydoclint/notes_for_users.html):
-  cases _pydoclint_ is not designed to handle, notes on type hints, and editor
-  integration
+  cases _pydoclint_ is not designed to handle, names that must be written as
+  bare names, notes on type hints, and editor integration
 
 **Contributing**
 

@@ -1,0 +1,26 @@
+Metadata-Version: 2.4
+Name: moztest
+Version: 1.2.0
+Summary: Package for storing and outputting Mozilla test results
+Home-page: https://wiki.mozilla.org/Auto-tools/Projects/Mozbase
+Author: Mozilla Automation and Tools team
+Author-email: tools@lists.mozilla.org
+License: MPL
+Keywords: mozilla
+Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Development Status :: 5 - Production/Stable
+Requires-Python: >=3.9
+Requires-Dist: mozinfo>=0.7
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: home-page
+Dynamic: keywords
+Dynamic: license
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
+
+see https://firefox-source-docs.mozilla.org/mozbase/index.html

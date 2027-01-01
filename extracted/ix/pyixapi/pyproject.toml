@@ -1,0 +1,100 @@
+[project]
+name = "pyixapi"
+version = "0.3.2"
+description = "Python API client library for IX-API"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+classifiers = [
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "PyJWT>=2.15.0,<3.0",
+    "requests>=2.33.0,<3.0",
+]
+
+[[project.authors]]
+name = "Guillaume Mazoyer"
+email = "oss@mazoyer.eu"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "ty",
+]
+
+[tool.ruff]
+line-length = 120
+exclude = [
+    ".git",
+    ".tox",
+    ".venv",
+    "env",
+    "_build",
+    "build",
+    "dist",
+    "examples",
+    "__main__.py",
+]
+
+[tool.ruff.lint]
+select = [
+    "C90",
+    "E",
+    "W",
+    "F",
+    "I",
+    "DTZ",
+    "ICN",
+    "TCH",
+    "T10",
+    "Q",
+    "YTT",
+]
+task-tags = [
+    "FIXME",
+    "TODO",
+    "XXX",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pyixapi"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 31
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.ty.rules]
+unresolved-attribute = "ignore"
+invalid-return-type = "ignore"
+unresolved-import = "ignore"
+
+[tool.pytest.ini_options]
+addopts = "--cov=pyixapi --cov-branch --cov-report=term-missing --cov-report=xml"
+
+[tool.coverage.run]
+source = ["pyixapi"]
+omit = ["pyixapi/__main__.py"]
+
+[tool.coverage.report]
+exclude_lines = ["if TYPE_CHECKING:"]
+
+[tool.uv.build-backend]
+module-root = "."
+
+[build-system]
+requires = ["uv_build>=0.9.21,<0.13.0"]
+build-backend = "uv_build"

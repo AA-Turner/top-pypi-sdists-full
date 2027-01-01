@@ -1,0 +1,220 @@
+"""The MCP head: every operation becomes a tool for MCP clients such as coding agents (which can also use the CLI).
+
+The tool's input schema comes from the operation's parameters (`Annotated[T, Field(description=...)]`), its
+description from the docstring, its output schema from the return model, and `read_only` from the operation's flag.
+
+With `chat=<session>` (`hz system serve mcp --chat <session>`, started over stdio by the agent CLI of a chat turn,
+ADR 0045) it is that turn's private pipe: a thin adapter over the kernel's `chat_tools`, the same toolset and policy
+a turn that runs its model inside hz calls directly (ADR 0162). A read-only operation runs and returns its result as
+JSON without email addresses; any other operation does not run. It is handed to the `ActionGate` as a proposal, and
+the tool returns its action id. MCP cannot supply an approval proof. Direct stdio MCP
+schedule activation or resume requires a separate exact-intent challenge typed on the controlling terminal; without
+that terminal, the call fails closed. Chat MCP can consume a one-use approval the person issued through CLI or paired
+web; the proof stays in private state and never appears in MCP arguments or results. Tools follow the MCP head's own
+exposure, so what a UI hides from beginners is still a tool here.
+"""
+
+from __future__ import annotations
+
+import base64 as base64
+import functools as functools
+import inspect as inspect
+import json as json
+import logging
+import os as os
+import secrets as secrets
+import select as select
+import stat as stat
+import time as time
+from collections.abc import Callable
+from contextlib import AbstractContextManager as AbstractContextManager
+from contextlib import nullcontext as nullcontext
+from threading import Lock
+from typing import TYPE_CHECKING, Any, Literal
+
+from mcp import server as sdk
+from mcp.server import transport_security
+from mcp.server.auth.middleware.auth_context import get_access_token as get_access_token
+from mcp.server.auth.provider import AccessToken as AccessToken
+from mcp.server.mcpserver.exceptions import ToolError as ToolError
+from mcp.server.mcpserver.utilities.types import Image as Image
+from pydantic import TypeAdapter as TypeAdapter
+from pydantic_core import to_jsonable_python as to_jsonable_python
+
+if TYPE_CHECKING:
+    from heinzel.kernel._head_view import HeadKernel
+else:
+    from heinzel.kernel import _kernel
+
+    HeadKernel = getattr(_kernel, "HeadKernel", _kernel.Kernel)
+
+
+from heinzel.heads import _exposure
+from heinzel.heads._presence import mark_authenticated_presence as mark_authenticated_presence
+from heinzel.heads.mcp import _auth, _schedule_approval, _tools, _transport
+from heinzel.heads.mcp._app import build as build
+from heinzel.heads.mcp._app import http_security as http_security
+from heinzel.kernel import CurrentUser as CurrentUser
+from heinzel.kernel import HeinzelError as HeinzelError
+from heinzel.kernel import Kernel
+from heinzel.kernel import boot as boot
+from heinzel.kernel._approval import ApprovalIssuer as ApprovalIssuer
+from heinzel.kernel._browser import BROWSER_MODULE as BROWSER_MODULE
+from heinzel.kernel._browser import BrowserBridge as BrowserBridge
+from heinzel.kernel._browser import BrowserCaller as BrowserCaller
+from heinzel.kernel._browser import PageImage as PageImage
+from heinzel.kernel._browser import browser_caller as browser_caller
+from heinzel.kernel._browser_relay import relay as relay
+from heinzel.kernel._logging import get_logger
+from heinzel.kernel._logging import log_event as log_event
+from heinzel.kernel._logging import step as step
+from heinzel.kernel.ai import _agents
+from heinzel.kernel.ai._agent_writes import AgentWrites as AgentWrites
+from heinzel.kernel.ai._agent_writes import Caller as Caller
+from heinzel.kernel.ai._agent_writes import calling as calling
+from heinzel.kernel.session import _chat_tools
+from heinzel.kernel.session._chat_tools import ChatToolError as ChatToolError
+from heinzel.kernel.session._chat_tools import agent_write as agent_write
+from heinzel.kernel.session._chat_tools import note_write as note_write
+from heinzel.modules.system.client import READ as READ
+from heinzel.modules.system.client import SCOPES as SCOPES
+from heinzel.modules.system.client import WRITE as WRITE
+from heinzel.modules.system.client import McpTokens
+from heinzel.modules.system.client import require_reachable_only_as_asked as require_reachable_only_as_asked
+from heinzel.modules.system.client import tokens_for_user as tokens_for_user
+
+KernelType = Kernel
+TransportSecuritySettings = transport_security.TransportSecuritySettings
+ChatTool = _chat_tools.ChatTool
+TokenStore = McpTokens
+MCPServer = sdk.MCPServer
+Exposed = _exposure.Exposed
+ChatToolSet = _agents.ChatToolSet
+
+HEAD = "mcp"
+log = logging.getLogger(__name__)
+audit = get_logger("mcp.http")
+_SCHEDULE_APPROVAL_LOCK = Lock()
+_SCHEDULE_APPROVAL_TIMEOUT_SECONDS = 60
+_SCHEDULE_APPROVAL_INPUT_LIMIT = 256
+INSTRUCTIONS = (
+    "Heinzelmännchen is an open-source crew of Heinzels that drafts your team's busywork and asks before anything "
+    "leaves your machine. Tools are named after their command path: `system_doctor` is `hz system doctor`. Start "
+    "with `system_info` or `system_doctor`; tools marked as not read-only change state, so ask the user before "
+    "calling them unless they asked for exactly that."
+)
+CHAT_INSTRUCTIONS = (
+    "Heinzelmännchen's operations for one chat. Tools are named after their command path: `system_doctor` is "
+    "`hz system doctor`. Read-only tools run and return JSON. A tool that changes things either runs at once and "
+    "returns its result, or, where the person's approval is needed, does not run: it is proposed to the person, "
+    "who confirms or declines it in the chat, and the call returns its action id."
+)
+NO_ISSUER = "http://127.0.0.1/"
+"""The SDK's `AuthSettings` require an issuer; it is never used or advertised, because hz runs no OAuth server and
+publishes no protected-resource metadata: agents send a token made with `hz system serve mcp-token create`."""
+
+Transport = Literal["stdio", "streamable-http"]
+
+# Historical names of the moved bearer check and schedule challenge. The implementations look these up here at call
+# time, so a patch of `heinzel.heads.mcp.<name>` still takes effect.
+TokenVerifier = _auth.TokenVerifier
+_verifier = _auth.verifier
+_is_schedule_approval = _schedule_approval.is_schedule_approval
+_authorize_mcp_schedule = _schedule_approval.authorize_mcp_schedule
+_write_tty_text = _schedule_approval.write_tty_text
+_read_tty_challenge = _schedule_approval.read_tty_challenge
+_require_controlling_tty = _schedule_approval.require_controlling_tty
+_confirm_schedule_on_tty = _schedule_approval.confirm_schedule_on_tty
+
+
+def verifier_for(transport: Transport, tokens: McpTokens | None) -> TokenVerifier | None:
+    """Resolve the transport verifier through the historical MCP policy hook."""
+    return _verifier(transport, tokens)
+
+
+# Historical names of the moved tool runners. The implementations look these up here at call time, so a patch of
+# `heinzel.heads.mcp.<name>` still takes effect.
+_relayed_browser_call = _tools.relayed_browser_call
+_browser_actor = _tools.browser_actor
+_returns = _tools.returns
+_content = _tools.content
+_run_for_agent = _tools.run_for_agent
+_invoke = _tools.invoke
+_authorized_http_call = _tools.authorized_http_call
+
+
+def tool(kernel: HeadKernel, item: Exposed, *, local: bool = True) -> Callable[..., Any]:
+    """A function with the operation's public signature that runs it through the kernel."""
+    return _tools.tool(kernel, item, local=local)
+
+
+def chat_tool(chat_item: ChatTool) -> Callable[..., Any]:
+    """One chat tool over MCP: the kernel's policy decides, this only turns a refusal into a tool error (ADR 0162)."""
+    return _tools.chat_tool(chat_item)
+
+
+def _signed[F: Callable[..., Any]](run: F, item: Exposed, returns: object, *, name: str | None = None) -> F:
+    return _tools.signed(run, item, returns, name=name)
+
+
+def serve(  # noqa: PLR0913 - one parameter per option of `hz system serve mcp`
+    transport: Transport = "stdio",
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    *,
+    chat: str | None = None,
+    chat_tools: ChatToolSet = "everyday",
+    expose: bool = False,
+    allowed_hosts: tuple[str, ...] = (),
+    tokens: McpTokens | None = None,
+) -> None:
+    """Boot the kernel and serve its operations over `transport` until interrupted; for one chat over stdio only.
+
+    Over streamable HTTP it listens on loopback unless `expose`, needs at least one MCP token, and accepts the Host
+    names in `allowed_hosts` (a Tailscale Serve name) besides loopback, keeping DNS-rebinding protection on.
+
+    Raises:
+        HeinzelError: If `chat` is given with another transport than stdio, the host is not loopback without
+            `expose`, or no MCP token exists.
+    """
+    _transport.serve(
+        transport,
+        host,
+        port,
+        chat=chat,
+        chat_tools=chat_tools,
+        expose=expose,
+        allowed_hosts=allowed_hosts,
+        tokens=tokens,
+    )
+
+
+def http_server(
+    kernel: HeadKernel,
+    host: str,
+    *,
+    expose: bool = False,
+    allowed_hosts: tuple[str, ...] = (),
+    tokens: McpTokens | None = None,
+) -> tuple[MCPServer, TransportSecuritySettings]:
+    """The authenticated streamable-HTTP server and its Host/Origin checks, after the exposure and token checks.
+
+    Raises:
+        HeinzelError: If the host is not loopback without `expose`, or no unexpired MCP token exists.
+    """
+    return _transport.http_server(kernel, host, expose=expose, allowed_hosts=allowed_hosts, tokens=tokens)
+
+
+def workspace_tool_handler(
+    kernel: HeadKernel, *, local: bool
+) -> Callable[[Exposed, tuple[str, object] | None], Callable[..., object]]:
+    """Bind historical policy and signatures for the application registrar."""
+
+    def handler(item: Exposed, legacy: tuple[str, object] | None) -> Callable[..., object]:
+        run = tool(kernel, item, local=local)
+        if legacy is None:
+            return run
+        alias, returns = legacy
+        return _signed(run, item, returns, name=alias)
+
+    return handler

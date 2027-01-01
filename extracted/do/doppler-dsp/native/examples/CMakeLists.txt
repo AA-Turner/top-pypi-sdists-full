@@ -15,7 +15,8 @@ foreach(_ex nco_demo fir_demo hbdecim_demo fft_demo fft_many_demo agc_demo corr_
              spectrogram_demo wlan_mac_demo wlan_ppdu_demo state_filter_demo
              state_filter_kalman_demo ofdm_demo crc_demo ratesync_demo
              symbol_timing_estimator_demo cellular_downlink_demo
-             lock_combine_demo error_rate_demo)
+              lock_combine_demo error_rate_demo bch_demo sync_finder_demo
+              ccsds_uplink_demo chunking_demo)
     add_executable(${_ex} ${_ex}.c)
     target_include_directories(${_ex} PRIVATE
         ${CMAKE_SOURCE_DIR}/native/inc
@@ -35,7 +36,7 @@ find_package(Threads REQUIRED)
 # (dp_parallel.h); glibc < 2.34 needs -lpthread on the final link.
 # ring_threaded_demo is a producer thread against a blocking wait()
 # (dp_thread.h); ring_backed_demo names its file in the temp directory.
-foreach(_ex async_dsss_pool_demo async_dsss_receiver_lifecycle async_dsss_receiver_415_demo
+foreach(_ex async_dsss_pool_demo async_dsss_receiver_lifecycle async_dsss_own_link
              delay_doppler_batch_demo delay_doppler_bank_demo
              ring_threaded_demo ring_backed_demo pool_demo)
     add_executable(${_ex} ${_ex}.c)
@@ -50,7 +51,7 @@ endforeach()
 if(DP_WITH_STREAM)
     foreach(_ex transmitter receiver pipeline_demo spectrum_analyzer
                 graceful_shutdown_demo spool_follow_demo
-                stream_clean_stop_demo)
+                stream_clean_stop_demo ctrl_c_demo)
         add_executable(${_ex} ${_ex}.c)
         target_include_directories(${_ex} PRIVATE
             ${CMAKE_SOURCE_DIR}/native/inc

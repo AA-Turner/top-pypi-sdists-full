@@ -19,7 +19,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push replaces the run of a pull request. Each commit on `main`
+  # has its own group, so its run finishes: the check compares a commit with
+  # its parent, and the next commit does not repeat that comparison.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,13 +37,34 @@ jobs:
   # break that an earlier PR had already declared: after #843 merged, every
   # following PR and push to main failed until the next release. A manual run
   # (workflow_dispatch) has no parent and still compares against crates.io.
-  # For a 0.x crate, cargo-semver-checks treats a MINOR bump as the breaking axis, so
-  # this fails only on an *unintended* break of the stable surface that was not
-  # accompanied by the required version bump.
+  # This fails only on an *unintended* break of the stable surface: one that
+  # the change does not declare as a major release.
   semver:
-    name: Public API breakage (cargo-semver-checks)
+    name: Public API breakage (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Three runs cover the stable surface (docs/api-review-1.0.md, row A1).
+    # Until 1.0 only the first existed, so the writers, `async` and the seven
+    # codec crates had no gate. Experimental features (`experimental`,
+    # `iw44-probe`, `ocr-onnx`, `ffi`, `wasm-threads`, `alloc-profile`) and the
+    # binding tier (`wasm`, `wasm-lazy`) stay out of every run. Each run is its
+    # own job: a second run of the action in one job finds the first run's
+    # baseline checkout under the workspace and fails on two `djvu-rs`
+    # manifests. `ocr-tesseract` needs a system leptonica (see the OCR job in
+    # ci.yml); its items are reviewed by hand (docs/api-review-1.0.md).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "djvu-rs, default features"
+            package: djvu-rs
+            features: ""
+          - name: "djvu-rs, writer and async features"
+            package: djvu-rs
+            features: "pdf,epub,cbz,tiff,async,parallel,mmap,serde,image-0_25"
+          - name: "codec crates"
+            package: "djvu-zp,djvu-bzz,djvu-iff,djvu-bitmap,djvu-pixmap,djvu-jb2,djvu-iw44"
+            features: ""
     # Blocking since v0.32.0 (#695). It ran with continue-on-error from #695
     # until then, for one reason: the error enums were exhaustive, so every
     # intended new variant reported as breakage and the gate could not tell that
@@ -53,26 +77,29 @@ jobs:
     # after the type/scope in the PR title (the squash-merge subject) or a
     # `BREAKING CHANGE:` footer in the PR body. The step below turns that
     # declaration into `--release-type major`: an explicit release type is
-    # taken literally, and `major` is cargo-semver-checks' name for the
-    # breaking axis, which on 0.x is the minor bump release-please makes. So a
+    # taken literally, and `major` is the release release-please makes for a
+    # declared break (on 0.x it was the minor bump). So a
     # declared break is checked as the bump it will produce and the job still
     # fails on any break the PR does *not* declare. Cargo.toml is not bumped by
     # hand: release-please owns the version and the manifest (#814). Do not
     # re-add continue-on-error. Adding a variant to an error enum is not a
     # break and does not trip this.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # --baseline-rev checks out the parent commit from local history.
           fetch-depth: 0
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: semver-checks
+          key: semver-checks-${{ strategy.job-index }}
 
       - name: Read the release type the change declares
         id: declared
@@ -90,13 +117,14 @@ jobs:
           echo "release-type=$release_type" >> "$GITHUB_OUTPUT"
           echo "declared release type: ${release_type:-none (derived from Cargo.toml)}"
 
-      - name: cargo-semver-checks (stable public API)
-        uses: obi1kenobi/cargo-semver-checks-action@v2
+      - name: cargo-semver-checks (${{ matrix.name }})
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
-          # Default features = the decode-only `std` stable surface. Writer /
-          # async / experimental surfaces are checked as they stabilize.
+          # Default features = the decode-only `std` stable surface; the
+          # matrix adds the stable writer features on top for one run.
           feature-group: default-features
-          package: djvu-rs
+          features: ${{ matrix.features }}
+          package: ${{ matrix.package }}
           # Empty = derive from the version number (the action skips the flag).
           release-type: ${{ steps.declared.outputs.release-type }}
           # The change's parent; empty (workflow_dispatch) = latest crates.io
@@ -117,8 +145,8 @@ jobs:
             flags: "--no-default-features"
           - name: "default (std, decode-only)"
             flags: ""
-          - name: "jpeg"
-            flags: "--features std,jpeg"
+          - name: "ffi"
+            flags: "--features ffi"
           - name: "pdf"
             flags: "--features pdf"
           - name: "epub"
@@ -137,18 +165,22 @@ jobs:
             flags: "--features mmap"
           - name: "serde"
             flags: "--features serde"
-          - name: "image"
-            flags: "--features image"
+          - name: "image-0_25"
+            flags: "--features image-0_25"
           - name: "kitchen-sink"
-            flags: "--features cli,tiff,async,serde,image,epub,mmap,parallel"
+            flags: "--features cli,tiff,async,serde,image-0_25,epub,mmap,parallel"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: feature-matrix
 
@@ -171,15 +203,18 @@ jobs:
           - name: "wasm-lazy"
             flags: "--features wasm-lazy"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable + wasm32 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: feature-matrix-wasm
 
@@ -195,13 +230,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: contract-tests
 

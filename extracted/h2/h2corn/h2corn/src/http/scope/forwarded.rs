@@ -1,0 +1,541 @@
+use std::borrow::Cow;
+use std::fmt::{self, Write};
+use std::net::IpAddr;
+use std::num::NonZeroU16;
+
+use atoi_simd::parse_pos;
+
+use crate::config::{BindTarget, ForwardedFields, ServerConfig};
+use crate::http::header::{
+    ForwardedView, header_value_text, last_csv_token, normalize_scheme, parse_forwarded_value,
+    parse_host_port, parse_x_forwarded_for_value,
+};
+use crate::http::header_meta::{ProxyHeaderIndex, ProxyHeaderSlots};
+use crate::http::types::{RequestHead, RequestHeaders};
+use crate::proxy_protocol::{ConnectionInfo, ServerEndpoint};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ScopeHost<'a> {
+    Text(Cow<'a, str>),
+    Ip(&'a IpAddr),
+}
+
+impl ScopeHost<'_> {
+    pub(crate) fn with_text<T>(self, f: impl FnOnce(&str) -> T) -> T {
+        match self {
+            Self::Text(text) => f(&text),
+            Self::Ip(ip) => {
+                let mut text = IpText::default();
+                write!(text, "{ip}").expect("an IP address fits in its fixed display buffer");
+                let written = text
+                    .bytes
+                    .get(..text.len)
+                    .expect("IP text length is within its buffer");
+                f(std::str::from_utf8(written).expect("`IpAddr::fmt` writes valid ASCII"))
+            },
+        }
+    }
+}
+
+struct IpText {
+    bytes: [u8; 45],
+    len: usize,
+}
+
+impl Default for IpText {
+    fn default() -> Self {
+        Self {
+            bytes: [0; 45],
+            len: 0,
+        }
+    }
+}
+
+impl Write for IpText {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        let destination = self
+            .bytes
+            .get_mut(self.len..)
+            .and_then(|remaining| remaining.get_mut(..value.len()))
+            .ok_or(fmt::Error)?;
+        destination.copy_from_slice(value.as_bytes());
+        self.len = self
+            .len
+            .checked_add(value.len())
+            .expect("formatted IP text fits its destination");
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ProxyHeaderView<'a> {
+    x_forwarded_proto: Option<&'a str>,
+    x_forwarded_host: Option<&'a str>,
+    x_forwarded_port: Option<&'a str>,
+    x_forwarded_prefix: Option<&'a str>,
+}
+
+pub(crate) fn default_server<'a>(
+    config: &'a ServerConfig,
+    info: &'a ConnectionInfo,
+) -> (ScopeHost<'a>, Option<u16>) {
+    if let Some(server) = &info.server {
+        return (ScopeHost::Ip(&server.ip), server.port.map(NonZeroU16::get));
+    }
+    if let Some(server) = &info.actual_server {
+        return match server {
+            ServerEndpoint::Tcp(server) => {
+                (ScopeHost::Ip(&server.ip), server.port.map(NonZeroU16::get))
+            },
+            #[cfg(unix)]
+            ServerEndpoint::Unix(path) => (ScopeHost::Text(Cow::Borrowed(path)), None),
+        };
+    }
+    match config.binds.first() {
+        Some(BindTarget::Tcp { host, port }) => (ScopeHost::Text(Cow::Borrowed(host)), Some(*port)),
+        Some(BindTarget::Unix { path }) => (ScopeHost::Text(Cow::Borrowed(path)), None),
+        Some(BindTarget::Fd) | None => (ScopeHost::Text(Cow::Borrowed("")), None),
+    }
+}
+
+pub(crate) fn default_client(info: &ConnectionInfo) -> Option<(ScopeHost<'_>, u16)> {
+    info.client
+        .as_ref()
+        .map(|client| (ScopeHost::Ip(&client.ip), client.port))
+}
+
+impl<'a> ResolvedScopeView<'a> {
+    pub(crate) fn stripped_prefix(&self) -> &str {
+        self.root_path
+            .get(..self.stripped_prefix_len)
+            .expect("prefix length taken at a mount boundary")
+    }
+
+    /// Within each part of the mount (stripped, then retained), the
+    /// forwarded component goes before the configured one.
+    fn add_forwarded_prefix(&mut self, prefix: &'a str, stripped: bool) {
+        if prefix.is_empty() {
+            return;
+        }
+        if self.root_path.is_empty() {
+            self.root_path = Cow::Borrowed(prefix);
+            self.stripped_prefix_len = if stripped { prefix.len() } else { 0 };
+            return;
+        }
+        let mut joined = String::with_capacity(
+            prefix
+                .len()
+                .checked_add(self.root_path.len())
+                .expect("two paths fit usize"),
+        );
+        let (outer, inner) = self.root_path.split_at(self.stripped_prefix_len);
+        if stripped {
+            joined.push_str(prefix);
+            joined.push_str(outer);
+            self.stripped_prefix_len = joined.len();
+        } else {
+            joined.push_str(outer);
+            joined.push_str(prefix);
+        }
+        joined.push_str(inner);
+        self.root_path = Cow::Owned(joined);
+    }
+}
+
+/// Absent overrides reuse the connection's cached Python endpoints.
+#[derive(Debug)]
+pub(crate) struct ResolvedScopeView<'a> {
+    pub scheme: Cow<'a, str>,
+    pub root_path: Cow<'a, str>,
+    stripped_prefix_len: usize,
+    pub client_override: Option<(ScopeHost<'a>, u16)>,
+    pub server_override: Option<(ScopeHost<'a>, Option<u16>)>,
+    pub consumed_fields: ForwardedFields,
+}
+
+/// Parse only headers that can identify the client. ASGI also consumes the
+/// other parts of the same Forwarded element; the access log needs neither
+/// the default scope nor a reconstructed scheme, server, or mounted path.
+struct ClientForwarding<'a> {
+    client: Option<(ScopeHost<'a>, u16)>,
+    forwarded: Option<ForwardedView<'a>>,
+    consumed: ForwardedFields,
+}
+
+fn client_forwarding<'a>(
+    request: &'a RequestHead,
+    config: &ServerConfig,
+    slots: &ProxyHeaderSlots,
+) -> ClientForwarding<'a> {
+    let fields = config.proxy.forwarded_fields;
+    let mut consumed = ForwardedFields::empty();
+    let mut forwarded = fields
+        .contains(ForwardedFields::FORWARDED)
+        .then(|| {
+            parse_forwarded_value(
+                proxy_header_value(&request.headers, slots.forwarded.single_index())?,
+                config,
+            )
+        })
+        .flatten();
+    let client = if fields.contains(ForwardedFields::FOR)
+        && let Some(client) = proxy_header_value(&request.headers, slots.x_forwarded_for)
+            .and_then(|value| parse_x_forwarded_for_value(value, config))
+    {
+        if forwarded.is_some() {
+            consumed.insert(ForwardedFields::FORWARDED);
+        }
+        consumed.insert(ForwardedFields::FOR);
+        Some(client)
+    } else {
+        forwarded.as_mut().and_then(|value| {
+            consumed.insert(ForwardedFields::FORWARDED);
+            value.client.take()
+        })
+    };
+    ClientForwarding {
+        client: client.map(|(host, port)| (ScopeHost::Text(host), port)),
+        forwarded,
+        consumed,
+    }
+}
+
+pub(crate) fn forwarded_client<'a>(
+    request: &'a RequestHead,
+    config: &ServerConfig,
+    info: &ConnectionInfo,
+) -> Option<(ScopeHost<'a>, u16)> {
+    if !info.proxy_headers_trusted {
+        return None;
+    }
+    client_forwarding(request, config, request.header_meta.proxy_headers()?).client
+}
+
+/// The ordinary path needs neither endpoint until the connection cache misses.
+pub(crate) fn resolve_scope_view_for_asgi<'a>(
+    request: &'a RequestHead,
+    config: &'a ServerConfig,
+    info: &'a ConnectionInfo,
+) -> ResolvedScopeView<'a> {
+    let mut view = ResolvedScopeView {
+        scheme: Cow::Borrowed(request.scheme_str()),
+        root_path: Cow::Borrowed(config.root_path.as_ref()),
+        stripped_prefix_len: config.stripped_prefix_len,
+        client_override: None,
+        server_override: None,
+        consumed_fields: ForwardedFields::empty(),
+    };
+    let Some(slots) = request
+        .header_meta
+        .proxy_headers()
+        .filter(|_| info.proxy_headers_trusted)
+    else {
+        return view;
+    };
+    let default = default_server(config, info);
+    let mut server = default.clone();
+    let ClientForwarding {
+        client,
+        forwarded,
+        consumed: mut consumed_fields,
+    } = client_forwarding(request, config, slots);
+    view.client_override = client;
+    let proxy_headers = request_proxy_headers(&request.headers, slots);
+    let forwarded_fields = config.proxy.forwarded_fields;
+    if let Some(forwarded) = forwarded {
+        if let Some(proto) = forwarded.proto {
+            view.scheme = match proto {
+                Cow::Borrowed(proto) => normalize_scheme(proto),
+                Cow::Owned(mut proto) => {
+                    proto.make_ascii_lowercase();
+                    Cow::Owned(proto)
+                },
+            };
+        }
+        if let Some((host, port)) = forwarded.host {
+            server = (
+                ScopeHost::Text(host),
+                port.or_else(|| default_port_for_scheme(&view.scheme))
+                    .or(server.1),
+            );
+        }
+    }
+
+    if forwarded_fields.contains(ForwardedFields::PROTO)
+        && let Some(proto) = proxy_headers
+            .x_forwarded_proto
+            .map(last_csv_token)
+            .filter(|value| !value.is_empty())
+    {
+        consumed_fields.insert(ForwardedFields::PROTO);
+        view.scheme = normalize_scheme(proto);
+    }
+    if forwarded_fields.contains(ForwardedFields::HOST)
+        && let Some(host) = proxy_headers
+            .x_forwarded_host
+            .map(last_csv_token)
+            .filter(|value| !value.is_empty())
+        && let Some((host, port)) = parse_host_port(host)
+    {
+        consumed_fields.insert(ForwardedFields::HOST);
+        server = (
+            ScopeHost::Text(Cow::Borrowed(host)),
+            port.or_else(|| default_port_for_scheme(&view.scheme))
+                .or(server.1),
+        );
+    }
+    if forwarded_fields.contains(ForwardedFields::PORT)
+        && let Some(port) = proxy_headers
+            .x_forwarded_port
+            .map(last_csv_token)
+            .and_then(|value| parse_pos::<u16, false>(value.as_bytes()).ok())
+    {
+        consumed_fields.insert(ForwardedFields::PORT);
+        server.1 = Some(port);
+    }
+
+    if forwarded_fields.intersects(ForwardedFields::PREFIX | ForwardedFields::STRIPPED_PREFIX)
+        && let Some(prefix) = proxy_headers
+            .x_forwarded_prefix
+            .map(last_csv_token)
+            .filter(|value| value.starts_with('/'))
+    {
+        consumed_fields.insert(ForwardedFields::PREFIX);
+        view.add_forwarded_prefix(
+            prefix.trim_end_matches('/'),
+            forwarded_fields.contains(ForwardedFields::STRIPPED_PREFIX),
+        );
+    }
+
+    view.server_override = (server != default).then_some(server);
+    view.consumed_fields = consumed_fields;
+    view
+}
+
+fn request_proxy_headers<'a>(
+    headers: &'a RequestHeaders,
+    slots: &ProxyHeaderSlots,
+) -> ProxyHeaderView<'a> {
+    ProxyHeaderView {
+        x_forwarded_proto: proxy_header_value(headers, slots.x_forwarded_proto),
+        x_forwarded_host: proxy_header_value(headers, slots.x_forwarded_host),
+        x_forwarded_port: proxy_header_value(headers, slots.x_forwarded_port),
+        x_forwarded_prefix: proxy_header_value(headers, slots.x_forwarded_prefix),
+    }
+}
+
+fn proxy_header_value(headers: &RequestHeaders, index: Option<ProxyHeaderIndex>) -> Option<&str> {
+    ProxyHeaderSlots::index(index)
+        .and_then(|index| headers.get(index))
+        .and_then(|header| header_value_text(header.value()))
+}
+
+fn default_port_for_scheme(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" | "ws" => Some(80),
+        "https" | "wss" => Some(443),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+    #[cfg(unix)]
+    use std::sync::Arc;
+
+    use bytes::Bytes;
+    use http::Method;
+
+    use super::resolve_scope_view_for_asgi;
+    use crate::config::{ForwardedFields, ServerConfig};
+    use crate::http::header_meta::RequestHeaderMeta;
+    use crate::http::types::{
+        BytesStr, H1RequestHeaders, HttpVersion, KnownRequestHeaderName, RequestHead,
+        RequestHeaderName, RequestHeaderValue, RequestHeaders, RequestTarget,
+    };
+    use crate::proxy_protocol::{ClientAddr, ConnectionInfo, ServerAddr, ServerEndpoint};
+    use crate::runtime::test_fixtures;
+
+    #[test]
+    fn forwarded_prefix_borrows_the_request_header_until_scope_construction() {
+        let raw = Bytes::from_static(b"/edge");
+        let mut headers = H1RequestHeaders::new(raw.clone());
+        let known = headers
+            .push(b"x-forwarded-prefix", raw.as_ref())
+            .expect("field is valid")
+            .expect("field is known");
+        let mut header_meta = RequestHeaderMeta::default();
+        header_meta.observe_known_header(known, &raw, 0, true);
+        let request = RequestHead {
+            http_version: HttpVersion::Http1_1,
+            method: Method::GET,
+            target: RequestTarget::normal(
+                BytesStr::from_static("http"),
+                BytesStr::from_static("/"),
+            ),
+            headers: RequestHeaders::from_h1(headers),
+            header_meta,
+        };
+        let info = ConnectionInfo {
+            actual_server: None,
+            proxy_headers_trusted: true,
+            client: None,
+            server: None,
+        };
+        let mut config = ServerConfig {
+            root_path: Box::from(""),
+            ..test_fixtures::server_config_parts()
+        };
+        config.proxy.forwarded_fields = ForwardedFields::PREFIX;
+
+        let view = resolve_scope_view_for_asgi(&request, &config, &info);
+        assert!(matches!(view.root_path, Cow::Borrowed("/edge")));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unix_listener_path_overrides_an_unrelated_first_configured_bind() {
+        let info = ConnectionInfo {
+            actual_server: Some(ServerEndpoint::Unix(Arc::from("/run/h2corn.sock"))),
+            proxy_headers_trusted: false,
+            client: None,
+            server: None,
+        };
+        let config = test_fixtures::server_config_parts();
+
+        let server = super::default_server(&config, &info);
+
+        assert_eq!(server.1, None);
+        server
+            .0
+            .with_text(|host| assert_eq!(host, "/run/h2corn.sock"));
+    }
+
+    #[rstest::rstest]
+    #[case::bytes_from_static_b_for_203_0_113_10_proto_https(
+        Bytes::from_static(b"for=203.0.113.10;proto=\"https"),
+        false
+    )]
+    #[case::scheme_starts_with_digit(
+        Bytes::from_static(b"for=203.0.113.10;proto=1https;host=bad.example"),
+        false
+    )]
+    #[case::bytes_from_static_b_for_xff(Bytes::from_static(b"for=\xff"), false)]
+    #[case::valid_literal_semicolon_in_extension(
+        Bytes::from_static(
+            br#"for=203.0.113.10;proto=https;host="good.example:8443";ext="edge;one""#,
+        ),
+        true
+    )]
+    #[case::valid_escaped_semicolon_in_extension(
+        Bytes::from_static(
+            br#"for=203.0.113.10;proto=https;host="good.example:8443";ext="edge\;one""#,
+        ),
+        true
+    )]
+    #[case::escaped_mixed_case_scheme(
+        Bytes::from_static(br#"for=203.0.113.10;proto="H\TtPS";host="good.example:8443""#),
+        true
+    )]
+    fn malformed_forwarded_dialect_changes_nothing_and_never_applies_prefix(
+        #[case] forwarded: Bytes,
+        #[case] valid: bool,
+    ) {
+        let prefix = Bytes::from_static(b"/edge");
+        let mut header_meta = RequestHeaderMeta::default();
+        header_meta.observe_known_header_slice(
+            KnownRequestHeaderName::Forwarded,
+            forwarded.as_ref(),
+            0,
+            true,
+        );
+        header_meta.observe_known_header_slice(
+            KnownRequestHeaderName::XForwardedPrefix,
+            prefix.as_ref(),
+            1,
+            true,
+        );
+        let x_for = Bytes::from_static(b"192.0.2.66");
+        let x_proto = Bytes::from_static(b"https");
+        let x_host = Bytes::from_static(b"attacker.example");
+        let x_port = Bytes::from_static(b"9443");
+        for (name, value, index) in [
+            (KnownRequestHeaderName::XForwardedFor, &x_for, 2),
+            (KnownRequestHeaderName::XForwardedProto, &x_proto, 3),
+            (KnownRequestHeaderName::XForwardedHost, &x_host, 4),
+            (KnownRequestHeaderName::XForwardedPort, &x_port, 5),
+        ] {
+            header_meta.observe_known_header_slice(name, value.as_ref(), index, true);
+        }
+        let request = RequestHead {
+            http_version: HttpVersion::Http2,
+            method: Method::GET,
+            target: RequestTarget::normal(
+                BytesStr::from_static("http"),
+                BytesStr::from_static("/"),
+            ),
+            headers: RequestHeaders::from_h2(vec![
+                (
+                    RequestHeaderName::Known(KnownRequestHeaderName::Forwarded),
+                    RequestHeaderValue::from_h2_validated(forwarded),
+                ),
+                (
+                    RequestHeaderName::Known(KnownRequestHeaderName::XForwardedPrefix),
+                    RequestHeaderValue::from_h2_validated(prefix),
+                ),
+                (
+                    RequestHeaderName::Known(KnownRequestHeaderName::XForwardedFor),
+                    RequestHeaderValue::from_h2_validated(x_for),
+                ),
+                (
+                    RequestHeaderName::Known(KnownRequestHeaderName::XForwardedProto),
+                    RequestHeaderValue::from_h2_validated(x_proto),
+                ),
+                (
+                    RequestHeaderName::Known(KnownRequestHeaderName::XForwardedHost),
+                    RequestHeaderValue::from_h2_validated(x_host),
+                ),
+                (
+                    RequestHeaderName::Known(KnownRequestHeaderName::XForwardedPort),
+                    RequestHeaderValue::from_h2_validated(x_port),
+                ),
+            ]),
+            header_meta,
+        };
+        let info = ConnectionInfo {
+            actual_server: Some(ServerEndpoint::Tcp(ServerAddr {
+                ip: "198.51.100.20".parse().unwrap(),
+                port: Some(std::num::NonZeroU16::new(8443).unwrap()),
+            })),
+            proxy_headers_trusted: true,
+            client: Some(ClientAddr {
+                ip: "192.0.2.66".parse().unwrap(),
+                port: 41234,
+            }),
+            server: None,
+        };
+        let mut config = ServerConfig {
+            root_path: Box::from(""),
+            ..test_fixtures::server_config_parts()
+        };
+        config.proxy.forwarded_fields = ForwardedFields::FORWARDED;
+        let view = resolve_scope_view_for_asgi(&request, &config, &info);
+        if valid {
+            assert_eq!(view.scheme, "https");
+            view.client_override
+                .unwrap()
+                .0
+                .with_text(|host| assert_eq!(host, "203.0.113.10"));
+            let server = view.server_override.unwrap();
+            server.0.with_text(|host| assert_eq!(host, "good.example"));
+            assert_eq!(server.1, Some(8443));
+            assert_eq!(view.root_path, "");
+            return;
+        }
+        assert_eq!(view.scheme, "http");
+        assert!(view.client_override.is_none());
+        assert!(view.server_override.is_none());
+        assert_eq!(view.root_path, "");
+    }
+}

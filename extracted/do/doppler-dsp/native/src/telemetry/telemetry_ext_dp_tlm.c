@@ -78,6 +78,8 @@ TelemetryObj_init (TelemetryObject *self, PyObject *args, PyObject *kwds)
   self->handle        = dp_tlm_create (ring_records);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "ring_records must be at least 1, and small enough to "
                        "map");
@@ -92,7 +94,7 @@ TelemetryObj_read_max_out (TelemetryObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_tlm_read_max_out (self->handle));
@@ -109,6 +111,7 @@ TelemetryObj_read_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (TelemetryObj_read_dtype)
     {
@@ -136,9 +139,23 @@ TelemetryObj_read_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_tlm_rec_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -156,7 +173,7 @@ TelemetryObj_read (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", "out", NULL };
@@ -224,7 +241,7 @@ TelemetryObj_read (TelemetryObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
           return NULL;
         }
       size_t _omax    = dp_tlm_read_max_out (self->handle);
@@ -241,7 +258,7 @@ TelemetryObj_read (TelemetryObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
           return NULL;
         }
       size_t n_out = dp_tlm_read (
@@ -281,7 +298,7 @@ TelemetryObj_read (TelemetryObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   size_t _need = dp_tlm_read_max_out (self->handle);
@@ -312,7 +329,7 @@ TelemetryObj_read (TelemetryObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   size_t n_out = dp_tlm_read (self->handle, n, _d0, _cap);
@@ -345,7 +362,7 @@ TelemetryObj_probe (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", "decim", NULL };
@@ -364,7 +381,7 @@ TelemetryObj_probe (TelemetryObject *self, PyObject *args, PyObject *kwds)
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_probe (self->handle, name, decim);
@@ -384,7 +401,7 @@ TelemetryObj_probe_id (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", NULL };
@@ -393,7 +410,7 @@ TelemetryObj_probe_id (TelemetryObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_probe_id (self->handle, name);
@@ -411,7 +428,7 @@ TelemetryObj_set_decim (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "name", "decim", NULL };
@@ -430,7 +447,7 @@ TelemetryObj_set_decim (TelemetryObject *self, PyObject *args, PyObject *kwds)
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_set_decim (self->handle, name, decim);
@@ -449,7 +466,7 @@ TelemetryObj_set_cadence (TelemetryObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char       *_kwlist[]   = { "name", "samples", "sampler", NULL };
@@ -482,7 +499,7 @@ TelemetryObj_set_cadence (TelemetryObject *self, PyObject *args,
   uint64_t samples = (uint64_t)samples_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_set_cadence (self->handle, name, samples, sampler);
@@ -500,12 +517,12 @@ TelemetryObj_flush (TelemetryObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   dp_tlm_flush (self->handle);
@@ -517,7 +534,7 @@ TelemetryObj_emit (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "id", "v", NULL };
@@ -536,7 +553,7 @@ TelemetryObj_emit (TelemetryObject *self, PyObject *args, PyObject *kwds)
   int32_t id = (int32_t)id_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_emit_checked (self->handle, id, v);
@@ -554,7 +571,7 @@ TelemetryObj_set_now (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", NULL };
@@ -584,7 +601,7 @@ TelemetryObj_set_now (TelemetryObject *self, PyObject *args, PyObject *kwds)
   uint64_t n = (uint64_t)n_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   dp_tlm_set_now (self->handle, n);
@@ -596,7 +613,7 @@ TelemetryObj_emitted (TelemetryObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "id", NULL };
@@ -605,7 +622,7 @@ TelemetryObj_emitted (TelemetryObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   uint64_t y = dp_tlm_emitted (self->handle, id);
@@ -632,7 +649,7 @@ TelemetryObj_stats (TelemetryObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   if (!TelemetryObj_stats_type)
@@ -644,7 +661,7 @@ TelemetryObj_stats (TelemetryObject *self, PyObject *Py_UNUSED (ignored))
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   dp_tlm_stats_t _r = dp_tlm_stats (self->handle);
@@ -667,7 +684,7 @@ Telemetry_getprop_probe_names (TelemetryObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   size_t    _n = dp_tlm_probe_count (self->handle);
@@ -707,7 +724,7 @@ Telemetry_getprop_capacity (TelemetryObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -718,7 +735,7 @@ Telemetry_getprop_dropped (TelemetryObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -730,7 +747,7 @@ Telemetry_getprop_probe_count (TelemetryObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -741,7 +758,7 @@ Telemetry_getprop_avail (TelemetryObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -752,7 +769,7 @@ Telemetry_getprop__capsule (TelemetryObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Telemetry is destroyed");
       return NULL;
     }
   /* Lent, not owned: the capsule never frees the pointer, and

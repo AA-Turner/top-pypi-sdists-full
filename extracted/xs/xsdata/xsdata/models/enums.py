@@ -31,6 +31,7 @@ class Namespace(Enum):
     SOAP11 = ("http://schemas.xmlsoap.org/wsdl/soap/", "soap")
     SOAP12 = ("http://schemas.xmlsoap.org/wsdl/soap12/", "soap12")
     SOAP_ENV = ("http://schemas.xmlsoap.org/soap/envelope/", "soapenv")
+    SOAP12_ENV = ("http://www.w3.org/2003/05/soap-envelope", "soap12env")
     SOAP_ENC = ("http://schemas.xmlsoap.org/soap/encoding/", "soapenc")
 
     def __init__(self, uri: str, prefix: str):
@@ -74,9 +75,10 @@ class NamespaceType:
 
     Attributes:
         ANY_NS: elements from any namespace is allowed
-        OTHER_NS: elements from any namespace except the parent element's namespace
+        OTHER_NS: elements from any namespace except the target namespace,
+            the ones without a namespace aren't allowed
         LOCAL_NS: elements must come from no namespace
-        TARGET_NS: elements from the namespace of the parent element can be present
+        TARGET_NS: elements from the target namespace can be present
     """
 
     ANY_NS = "##any"
@@ -231,17 +233,10 @@ def int_datatype(value: int) -> DataType:
     return DataType.INTEGER
 
 
-def float_datatype(value: float) -> DataType:
-    """Infer the datatype of a float value."""
-    if -1.175494351e-38 <= value <= 3.402823466e38:
-        return DataType.FLOAT
-    return DataType.DOUBLE
-
-
 __DataTypeIndex__ = {
     bool: DataType.BOOLEAN,
     int: DataType.INT,
-    float: DataType.FLOAT,
+    float: DataType.DOUBLE,
     str: DataType.STRING,
     Decimal: DataType.DECIMAL,
     QName: DataType.QNAME,
@@ -256,7 +251,6 @@ __DataTypeIndex__ = {
 }
 __DataTypeInferIndex__: dict[type, Callable] = {
     int: int_datatype,
-    float: float_datatype,
     XmlPeriod: period_datatype,
 }
 __DataTypeQNameIndex__ = {str(dt): dt for dt in DataType}

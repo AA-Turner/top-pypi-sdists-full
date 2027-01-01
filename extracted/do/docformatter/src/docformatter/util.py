@@ -70,14 +70,19 @@ def find_py_files(sources, recursive, exclude=None):
         if recursive and os.path.isdir(_name):
             for root, dirs, children in os.walk(unicode(_name)):
                 if is_excluded(root, exclude):
-                    break
+                    dirs[:] = []
+                    continue
+
+                dirs[:] = [
+                    d for d in dirs if not is_hidden(d) and not is_excluded(d, exclude)
+                ]
 
                 files = sorted(
                     [
                         _file
                         for _file in children
                         if not is_hidden(_file)
-                        and not is_excluded(_file, exclude)
+                        and not is_excluded(os.path.join(root, _file), exclude)
                         and _file.endswith(".py")
                     ]
                 )

@@ -193,10 +193,9 @@ class ImportableModuleFilter(Filter):
             return False
 
         if word not in self.sought_modules:
-            self.sought_modules.add(word)
             try:
                 mod = importlib.util.find_spec(word)
-            except BaseException as err:  # noqa: BLE001 - find_spec may raise SystemExit
+            except (Exception, SystemExit) as err:  # noqa: BLE001
                 # This could be an ImportError, SystemExit, some more detailed
                 # error out of distutils, or something else triggered
                 # by failing to be able to import a parent package to
@@ -205,6 +204,7 @@ class ImportableModuleFilter(Filter):
             else:
                 if mod is not None:
                     self.found_modules.add(word)
+            self.sought_modules.add(word)
 
         return word in self.found_modules
 
@@ -232,25 +232,25 @@ class ContributorFilter(IgnoreWordsFilter):
 
     _pretty_format = "%(trailers:key=Co-Authored-By,separator=%x0A)%x0A%an%x0A%cn"
 
-    def __init__(self, tokenizer):
-        contributors = self._get_contributors()
+    def __init__(self, tokenizer, *, cwd=None):
+        contributors = self._get_contributors(cwd)
         super().__init__(tokenizer, contributors)
 
-    def _get_contributors(self):
+    def _get_contributors(self, cwd):
         logger.info("Scanning contributors")
         cmd = [
             "git",
             "log",
             "--quiet",
             "--no-color",
+            "--encoding=UTF-8",
             f"--pretty=format:{self._pretty_format}",
         ]
 
         try:
-            p = subprocess.run(cmd, check=True, stdout=subprocess.PIPE)
+            p = subprocess.run(cmd, check=True, capture_output=True, cwd=cwd)
         except (subprocess.CalledProcessError, FileNotFoundError) as err:
-            logger.warning("Called: %s", " ".join(cmd))
-            logger.warning("Failed to scan contributors: %s", err)
+            logger.info("Skipping contributor scan: %s", err)
             return set()
         output = p.stdout.decode("utf-8")
         tokenizer = get_tokenizer("en_US", filters=[])

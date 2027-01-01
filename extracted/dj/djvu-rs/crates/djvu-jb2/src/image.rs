@@ -94,10 +94,8 @@ pub(super) fn decode_image_with_pool(
     };
     let mut dict = JbmDict::new(initial_symbols);
 
-    // Safety cap: ~64M pixels (same guard, but now the backing store is 8× smaller).
-    const MAX_PIXELS: usize = 64 * 1024 * 1024;
     let page_size = (image_width as usize).saturating_mul(image_height as usize);
-    if page_size > MAX_PIXELS {
+    if page_size > MAX_PAGE_PIXELS {
         return Err(Jb2Error::ImageTooLarge);
     }
     // Use a packed 1-bit-per-pixel bitmap as the page buffer instead of a
@@ -131,20 +129,21 @@ pub(super) fn decode_image_with_pool(
     let mut layout = LayoutState::new(image_height);
 
     // Main decode loop — capped to prevent infinite spin when ZP input is exhausted
-    let max_sym_px = MAX_PAGE_SYMBOL_WORK;
+    let max_sym_px = page_symbol_work(page_size);
     let mut record_count = 0usize;
+    let max_records = page_record_budget(page_size);
     loop {
         if zp.synthetic_bytes() > ZP_EOF_SLACK_BYTES {
             // ZP input is exhausted and the record loop is now spinning on
             // synthetic `0xFF` fill: every record decoded past this point comes
             // from padding, including types that decode no symbol (7/9/10) and
             // so never reach `check_symbol_decode_budget`. Bail well before
-            // MAX_RECORDS so corrupt/truncated streams stop fast. A valid stream
+            // the record budget so corrupt/truncated streams stop fast. A valid stream
             // reaches its type-11 end record while `synthetic_bytes` is still
             // within the look-ahead slack, so this never rejects a good page.
             return Err(Jb2Error::Truncated);
         }
-        if record_count >= MAX_RECORDS {
+        if record_count >= max_records {
             return Err(Jb2Error::TooManyRecords);
         }
         record_count += 1;
@@ -339,12 +338,36 @@ pub(super) fn decode_image_with_pool(
                 bm.recycle_into(pool);
             }
 
-            // 9 — required-dict-or-reset (already consumed in preamble; ignore here)
-            9 => {}
+            // 9 — after the start of the image: reset the numeric contexts.
+            // DjVuLibre writes it once its coder holds too many of them; the
+            // bit contexts (bitmaps, `offset_type`) live on. The preamble form
+            // (required dictionary) is read above, and the preamble-only
+            // contexts are not used again.
+            9 => {
+                coord_ctx.reset_nums();
+                for ctx in [
+                    &mut record_type_ctx,
+                    &mut symbol_width_ctx,
+                    &mut symbol_height_ctx,
+                    &mut symbol_index_ctx,
+                    &mut symbol_width_diff_ctx,
+                    &mut symbol_height_diff_ctx,
+                    &mut horiz_abs_loc_ctx,
+                    &mut vert_abs_loc_ctx,
+                    &mut comment_length_ctx,
+                    &mut comment_octet_ctx,
+                ] {
+                    ctx.reset();
+                }
+            }
 
             // 10 — comment: skip bytes
             10 => {
                 let length = decode_num(&mut zp, &mut comment_length_ctx, 0, 262142) as usize;
+                record_count += length;
+                if record_count > max_records {
+                    return Err(Jb2Error::TooManyRecords);
+                }
                 // Consume ALL `length` octets: decode_num is ZP-stateful, so
                 // skipping any (e.g. capping the loop) desynchronizes the
                 // arithmetic coder for every following record — silent corruption.
@@ -437,9 +460,8 @@ pub(super) fn decode_image_indexed_with_pool(
     };
     let mut dict = JbmDict::new(initial_symbols_idx);
 
-    const MAX_PIXELS: usize = 64 * 1024 * 1024;
     let page_size = (image_width as usize).saturating_mul(image_height as usize);
-    if page_size > MAX_PIXELS {
+    if page_size > MAX_INDEXED_PAGE_PIXELS {
         return Err(Jb2Error::ImageTooLarge);
     }
     let mut page = vec![0u8; page_size];
@@ -448,20 +470,21 @@ pub(super) fn decode_image_indexed_with_pool(
     let mut layout = LayoutState::new(image_height);
     let mut blit_count: i32 = 0;
 
-    let max_sym_px = MAX_PAGE_SYMBOL_WORK;
+    let max_sym_px = page_symbol_work(page_size);
     let mut record_count = 0usize;
+    let max_records = page_record_budget(page_size);
     loop {
         if zp.synthetic_bytes() > ZP_EOF_SLACK_BYTES {
             // ZP input is exhausted and the record loop is now spinning on
             // synthetic `0xFF` fill: every record decoded past this point comes
             // from padding, including types that decode no symbol (7/9/10) and
             // so never reach `check_symbol_decode_budget`. Bail well before
-            // MAX_RECORDS so corrupt/truncated streams stop fast. A valid stream
+            // the record budget so corrupt/truncated streams stop fast. A valid stream
             // reaches its type-11 end record while `synthetic_bytes` is still
             // within the look-ahead slack, so this never rejects a good page.
             return Err(Jb2Error::Truncated);
         }
-        if record_count >= MAX_RECORDS {
+        if record_count >= max_records {
             return Err(Jb2Error::TooManyRecords);
         }
         record_count += 1;
@@ -701,9 +724,30 @@ pub(super) fn decode_image_indexed_with_pool(
                 blit_count += 1;
                 bm.recycle_into(pool);
             }
-            9 => {}
+            // 9 — reset the numeric contexts, as in `decode_image_with_pool`
+            9 => {
+                coord_ctx.reset_nums();
+                for ctx in [
+                    &mut record_type_ctx,
+                    &mut symbol_width_ctx,
+                    &mut symbol_height_ctx,
+                    &mut symbol_index_ctx,
+                    &mut symbol_width_diff_ctx,
+                    &mut symbol_height_diff_ctx,
+                    &mut horiz_abs_loc_ctx,
+                    &mut vert_abs_loc_ctx,
+                    &mut comment_length_ctx,
+                    &mut comment_octet_ctx,
+                ] {
+                    ctx.reset();
+                }
+            }
             10 => {
                 let length = decode_num(&mut zp, &mut comment_length_ctx, 0, 262142) as usize;
+                record_count += length;
+                if record_count > max_records {
+                    return Err(Jb2Error::TooManyRecords);
+                }
                 // Consume ALL `length` octets: decode_num is ZP-stateful, so
                 // skipping any (e.g. capping the loop) desynchronizes the
                 // arithmetic coder for every following record — silent corruption.

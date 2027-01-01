@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Hidden GET parameter mining (lib/utils/paraminer.py), driven through the real
@@ -114,6 +114,29 @@ class TestMineParametersJitterProbe(unittest.TestCase):
         paraminer.mineParameters()
 
         self.assertNotIn("debug", conf.paramDict[PLACE.GET])
+
+    def _mine(self, respond):
+        paraminer.getFileItems = lambda path, unique=False: ["debug", "foo", "page", "q"]
+        paraminer.Request.getPage = staticmethod(lambda **kwargs: respond(kwargs.get("get") or ""))
+        paraminer.mineParameters()
+        return sorted(_ for _ in conf.paramDict[PLACE.GET] if _ != "id")
+
+    def test_echo_of_the_whole_query_string(self):
+        # e.g. WordPress, where each and every candidate got 'found' (reflected)
+        def respond(get):
+            search = "".join(_[2:] for _ in get.split("&") if _.startswith("q="))
+            return BASE * 10 + "<a href='?%s&p=2'>next</a><a href='?%s&p=3'>last</a><b>%s</b>" % (get, get, search), None, 200
+
+        self.assertEqual(self._mine(respond), ["q"])
+
+    def test_refusal_of_unknown_parameters(self):
+        # e.g. Elasticsearch, where each and every candidate got 'found' (behavioral)
+        known = ("id", "page")
+        self.assertEqual(self._mine(lambda get: (BASE, None, 200) if all(_.split("=")[0] in known for _ in get.split("&")) else ("Unrecognized parameter", None, 400)), [])
+
+    def test_parameter_breaking_the_request_is_held_back(self):
+        for code in (404, 500):
+            self.assertEqual(self._mine(lambda get: ("Not found", None, code) if "page=" in get else (BASE, None, 200)), [])
 
 
 if __name__ == "__main__":

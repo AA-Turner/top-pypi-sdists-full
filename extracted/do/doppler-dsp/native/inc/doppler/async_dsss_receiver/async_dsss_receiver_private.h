@@ -52,9 +52,11 @@ extern "C"
  * @param refine_sequential,refine_max_n_blocks  The refine's.
  * @param carrier_freq_hz         The carrier, Hz; 0 for none.
  * @param fade_hold_s,reacquire  The release rule.
- * @param code_only_s             The code-only window, s.
+ * @param frame                   What a frame looks like; NULL for none.
  * @param doppler_rate            The Doppler rate bound, Hz/s.
  * @param refine                  Refine before tracking.
+ * @param max_errors,target_errors,conf  The frame reader's; -1, 0 and 0
+ *                                leave them alone.
  * @param why                     Set to the refusal's sentence where there is
  *                                one; may be NULL.
  * @return The receiver, or NULL where dp_async_dsss_receiver_create()
@@ -68,7 +70,66 @@ dp_async_dsss_receiver_state_t *dp__async_dsss_receiver_create_cold (
     double refine_design_margin_db, size_t refine_n_fft,
     size_t refine_zero_pad, bool refine_sequential, size_t refine_max_n_blocks,
     double carrier_freq_hz, double fade_hold_s, bool reacquire,
-    double code_only_s, double doppler_rate, bool refine, const char **why);
+    const dp_wfm_frame_desc_t *frame, double doppler_rate, bool refine,
+    int max_errors, size_t target_errors, double conf, const char **why);
+
+/**
+ * @brief Say which frame the signal carries, for the receiver to read.
+ *
+ * For the creates, before the first sample: it replaces the reader and its
+ * counts.
+ *
+ * @param state          Must be non-NULL.
+ * @param frame          The description; copied. NULL reads no frames.
+ * @param max_errors     dp_frame_reader_create()'s.
+ * @param target_errors  dp_frame_reader_create()'s.
+ * @param conf           dp_frame_reader_create()'s.
+ * @param why            On refusal, receives a static sentence; may be NULL.
+ * @return `DP_OK`, or `DP_ERR_INVALID` with @p why set and nothing changed: a
+ *         last stage that is a convolutional code, or what
+ *         dp_frame_reader_create() refuses.
+ */
+int dp__async_dsss_receiver_set_frame (dp_async_dsss_receiver_state_t *state,
+                                       const dp_wfm_frame_desc_t      *frame,
+                                       int max_errors, size_t target_errors,
+                                       double conf, const char **why);
+
+/**
+ * @brief Drop the frame rows gathered so far, and from now on keep those of
+ *        every steps() until the next call of this one.
+ *
+ * The pool steps a receiver many times in one push, and gives out the frames
+ * of the whole push.
+ *
+ * @param state  Must be non-NULL. With no frame this does nothing.
+ */
+void dp__async_dsss_receiver_gather_frames (
+    dp_async_dsss_receiver_state_t *state);
+
+/**
+ * @brief dp_async_dsss_receiver_reset(), with the frames kept: the rows not
+ *        yet dropped and the counts. A frame under way counts as bad.
+ *
+ * For the pool, which lets go of a receiver's signal while the stream, and
+ * the counts over it, go on.
+ *
+ * @param state  Must be non-NULL.
+ */
+void dp__async_dsss_receiver_release (dp_async_dsss_receiver_state_t *state);
+
+/**
+ * @brief dp_async_dsss_receiver_end(), with the last samples of the input
+ *        still to come and the frame rows kept.
+ *
+ * For the pool, which holds back samples until it has a group of them. Their
+ * symbols go to nobody but the frames, and no telemetry record is written.
+ *
+ * @param state  Must be non-NULL.
+ * @param x      The last input samples; may be NULL when @p x_len is 0.
+ * @param x_len  How many.
+ */
+void dp__async_dsss_receiver_end_after (dp_async_dsss_receiver_state_t *state,
+                                        const float _Complex *x, size_t x_len);
 
 /**
  * @brief Make a receiver a pooled one: while it holds nothing it is idle
@@ -115,6 +176,39 @@ int dp_async_dsss_receiver_set_search_only (
     dp_async_dsss_receiver_state_t *state, size_t n_picks);
 
 /**
+ * @brief Would a call of @p x_len samples end a dwell of the receiver's
+ *        search? The pool runs its search before the receivers in that call,
+ *        and beside them in every other.
+ *
+ * @param state  Must be non-NULL.
+ * @param x_len  Input samples the call would be given.
+ * @return 1 or 0; 0 when the receiver is not searching.
+ */
+int dp__async_dsss_receiver_dwell_ends_in (
+    const dp_async_dsss_receiver_state_t *state, size_t x_len);
+
+/**
+ * @brief Is a peak no more than the sidelobes of the stronger ones: the
+ *        pick's second rule (doppler#2554), exported for its test.
+ *
+ * True when the statistic of @p cand exceeds what the emitters' sidelobes can
+ * read at its cell by no more than @p gate. It reads as few of their exact
+ * ratios as the verdict takes, and the verdict is the one all of them give.
+ *
+ * @param state  Must be non-NULL.
+ * @param cand   The peak.
+ * @param em     The emitters found so far, @p n of them.
+ * @param stat   Each one's statistic on its own lag.
+ * @param n      At most DP_ASYNC_DSSS_RX_MAX_PEAKS; 0 leaves the gate alone.
+ * @param gate   The search's gate, as a statistic.
+ * @return true when the peak is to be dropped as a sidelobe.
+ */
+bool dp__async_dsss_receiver_is_sidelobe (
+    const dp_async_dsss_receiver_state_t *state,
+    const dp_correlator_hit_t *cand, const dp_correlator_hit_t *const *em,
+    const double *stat, size_t n, double gate);
+
+/**
  * @brief Take a search-only receiver's waiting picks, in the order their
  *        dwells found them (each dwell's strongest first), and clear them.
  *
@@ -151,9 +245,8 @@ int dp__async_dsss_receiver_refine_decided (
     const dp_async_dsss_receiver_state_t *state);
 
 /**
- * @brief Keep where each symbol's strobe sits inside its symbol: what a
- *        measurement of the symbol timing needs. A user's symbol time is its
- *        record's sample.
+ * @brief Where the symbols of the last steps() call sit on the input, one for
+ *        each symbol it demodulated, in order.
  *
  * A record's sample is the partial a symbol came out on, a quarter of a code
  * period wide, and later than the symbol by the filters' delay. This is the
@@ -161,26 +254,15 @@ int dp__async_dsss_receiver_refine_decided (
  * delays taken out: the demodulator's place for it, carried back through the
  * rate converter and through the code loop's own wraps.
  *
- * Ask before the seed that starts the chain to be measured: a running chain,
- * or one a set_state() restored, has no places and reads NaN until the next.
- * It runs only with telemetry attached. Nothing of it is kept, allocated or
- * serialized otherwise, and it changes no symbol and no record.
- *
- * @param state  Must be non-NULL.
- * @param on     1 to keep them, 0 to stop and free.
- */
-void dp__async_dsss_receiver_keep_strobes (
-    dp_async_dsss_receiver_state_t *state, int on);
-
-/**
- * @brief The strobes of the last steps() call, one for each symbol it
- *        demodulated, in order.
+ * It runs with telemetry attached or without and changes no symbol. What it
+ * counts is in the state blob, so a receiver a set_state() restored goes on
+ * placing its symbols where the saved one would have.
  *
  * @param state  Must be non-NULL.
  * @param n      Receives how many.
  * @return Input samples from that call's first one, fractional and below 0
  *         for a symbol sent before it; NaN where it cannot be placed. Valid
- *         until the next call. NULL when none are kept.
+ *         until the next call; may be NULL when @p n is 0.
  */
 const double *dp__async_dsss_receiver_get_strobes (
     const dp_async_dsss_receiver_state_t *state, size_t *n);

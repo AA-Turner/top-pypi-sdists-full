@@ -53,8 +53,8 @@ MAX_MINUTES = 480
 #: The environment an agent runs in on Datalayer unless another is chosen.
 DEFAULT_ENVIRONMENT = "ai-agents-env"
 
-#: The agentspec Agent Runtimes ships as the default: what ``agent``,
-#: ``agent run`` and ``agents`` start when no default agentspec was set.
+#: The agentspec Agent Runtimes ships as the default: what ``agent``
+#: and ``agent run`` start when no default agentspec was set.
 SHIPPED_AGENTSPEC = "assistant"
 
 #: The person's preferences for ``agent``: ``{"default_agentspec": "<id>"}``.
@@ -204,7 +204,7 @@ def choose_where(
     return answer
 
 
-#: The two places, as the question and the launch rows of `agents` name them.
+#: The two places, as the question and the launch rows of the picker name them.
 PLACES = {LOCAL: "On this machine", CLOUD: "On Datalayer"}
 
 #: What each place is, in a few words.
@@ -219,7 +219,7 @@ def start_choices(
     cloud_offered: bool = True,
     preferences: Optional[Path] = None,
 ) -> tuple[list[tuple[str, str]], str]:
-    """The launch rows `agents` draws above the sessions, as ``(id, label)``,
+    """The launch rows the picker draws above the sessions, as ``(id, label)``,
     and the one highlighted.
 
     *Start a new session on Datalayer* with the default agentspec (`CLOUD`),
@@ -710,6 +710,11 @@ class CloudLaunch:
     @property
     def server_url(self) -> str:
         return self.relay.url
+
+    @property
+    def ingress_base(self) -> str:
+        """Where its own routes are, as its relay reaches them."""
+        return self.relay.target
 
     @property
     def label(self) -> str:
@@ -1501,6 +1506,7 @@ def resume_running(
             timeout=timeout,
             say=lambda sentence: None,
             said="resuming",
+            accepted=True,
         )
     except RuntimesRefused as refused:
         raise CloudRefused(str(refused)) from None
@@ -2221,6 +2227,13 @@ def session_moved(runtime_name: str) -> None:
 _SESSION_PAUSED: set[str] = set()
 
 
+def session_ended(runtime_name: str) -> None:
+    """Have a runtime left running as its prompt ends, its session ended from
+    the prompt: nothing goes on with that session.
+    """
+    _SESSION_PAUSED.add(runtime_name)
+
+
 def session_paused(runtime_name: str) -> None:
     """Have a runtime left running as its prompt ends, its session paused
     from the prompt: `agent runtimes pause` is the agent's own pause.
@@ -2250,6 +2263,18 @@ _OPEN_SESSIONS: dict[str, str] = {}
 def session_open(runtime_name: str, uid: str) -> None:
     """Note the session a runtime's prompt is in."""
     _OPEN_SESSIONS[runtime_name] = uid
+
+
+def session_left(runtime_name: str) -> tuple[str, bool]:
+    """The session a runtime's prompt was in as it ended, ``""`` for none, and
+    whether the prompt paused, ended or transferred it; asked once.
+    """
+    gone = runtime_name in _SESSION_PAUSED or runtime_name in _SESSION_MOVED
+    left = _LEFT_SESSIONS.pop(runtime_name, "")
+    opened = _OPEN_SESSIONS.pop(runtime_name, "")
+    _SESSION_PAUSED.discard(runtime_name)
+    _SESSION_MOVED.discard(runtime_name)
+    return left or opened, gone
 
 
 def leave_session(runtime_name: str, uid: str) -> None:
@@ -2372,9 +2397,9 @@ def finish_cloud(
         say(
             left_running_said(
                 launch,
+                # The paused session's own command is said with its pause.
                 f"The {launch.said} {launch.named} runs on with its other sessions, "
                 f"{'unmetered' if launch.unmetered else 'billed until its reservation ends'}.",
-                session,
             )
         )
         return

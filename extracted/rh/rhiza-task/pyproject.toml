@@ -1,0 +1,300 @@
+[project]
+license = "MIT"
+license-files = ["LICENSE"]
+name = "rhiza-task"
+# Derived from the git tag by hatch-vcs, not written here. See [tool.hatch.version] below.
+dynamic = ["version"]
+description = "The rhiza developer tasks as a pinned CLI: one set of task names across Python, Rust and Go, replacing a synced make layer"
+readme = "README.md"
+# 3.11.4 and not 3.11: `dist-check` unpacks with tarfile's `filter=`, which came in that patch
+# release, and it crashed on the three before it (#436).
+requires-python = ">=3.11.4"
+authors = [{ name = "Jebel Quant Research" }]
+keywords = ["rhiza", "task-runner", "make", "uv", "ci"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Build Tools",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+
+# Three runtime dependencies, held down for the reason pytest-rhiza holds its four down:
+# this package is provisioned by `uvx` on every gate invocation in CI, so its resolve time
+# is paid per job. Everything a *task* needs -- pytest, ty, bandit, interrogate, deptry,
+# zensical, prek -- is provisioned by the task itself through `uv run --with` / `uvx`,
+# exactly as the make recipes did, and so is deliberately absent here. tomllib is stdlib
+# from 3.11, which is why there is no tomli.
+dependencies = [
+    # 0.16 and not 0.15: with a current click, every help page of 0.15.0 is a traceback, because
+    # it calls a click method whose signature changed (#436).
+    "typer>=0.16",
+    "rich>=13.0",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+# The script name matches the distribution name so that `uvx rhiza-task <task>` needs no
+# `--from`. Worth stating, because it is the whole ergonomic argument for the package name.
+rhiza-task = "rhiza_task.cli:main"
+
+[project.entry-points."rhiza_task.tasks"]
+# Task modules are discovered through this group rather than imported from a hardcoded
+# list, which is what lets a downstream project add a task without a fork -- the
+# replacement for `-include local.mk`. The built-ins register themselves the same way, so
+# there is one mechanism rather than a built-in path and a plugin path.
+python = "rhiza_task.tasks.python"
+# `dist-check` is Python-layer like `python`'s gates, but its own module: it reads archives
+# and metadata in-process rather than delegating to a tool, which is a different shape from
+# every gate there and would have taken python.py past the accumulation ceiling.
+dist = "rhiza_task.tasks.dist"
+rust = "rhiza_task.tasks.rust"
+# The checks around a GitHub release's publish step. Neutral, unlike `dist`: one workflow
+# publishes wheels and crates alike.
+release = "rhiza_task.tasks.release"
+go = "rhiza_task.tasks.go"
+quality = "rhiza_task.tasks.quality"
+extras = "rhiza_task.tasks.extras"
+book = "rhiza_task.tasks.book"
+doctor = "rhiza_task.tasks.doctor"
+# `setup` is bound here like any other module, but it is the one whose *absence* would be
+# invisible: an unresolvable prerequisite is skipped rather than an error (see runner.py),
+# so an unbound entry point would leave every `install` silently running no hook at all --
+# the failure this task exists to remove. rhiza's own test_bundle_cli_targets.py asserts the
+# pinned CLI still lists it.
+setup = "rhiza_task.tasks.setup"
+# The five bundle-owned fragments `.rhiza/make.d/` kept because nothing here answered for
+# their targets. One module per bundle, so which bundle owns a task stays as legible as it
+# was when each was a file the template synced.
+github = "rhiza_task.tasks.github"
+docker = "rhiza_task.tasks.docker"
+lfs = "rhiza_task.tasks.lfs"
+paper = "rhiza_task.tasks.paper"
+presentation = "rhiza_task.tasks.presentation"
+# `update` is the odd one out: it wraps another project's scripts rather than a make recipe,
+# and it is the only task this repository cannot run against itself -- there is no `.rhiza/`
+# here to sync. See the module docstring, which says so at length rather than leaving it to
+# be discovered.
+template = "rhiza_task.tasks.template"
+
+[project.urls]
+Homepage = "https://github.com/jebel-quant/rhiza-task"
+Repository = "https://github.com/jebel-quant/rhiza-task"
+Issues = "https://github.com/jebel-quant/rhiza-task/issues"
+
+[dependency-groups]
+# hypothesis is declared here rather than left to `rhiza-task hypothesis-test`'s own
+# `--with`, so that the property tests in tests/core/test_properties.py are collected by every
+# runner and not only by that gate. `all` does not depend on hypothesis-test, so without
+# this line CI would never execute them: ci.yml's matrix job syncs `--group test` and the
+# `gates` job's `uv sync --all-extras --all-groups` picks it up too.
+#
+# The floor is what ci.yml's `lowest-deps` job installs, so it has to be a version that
+# works with `pytest>=8.0` resolved to 8.0.0 on Python 3.11. 6.98 is the first that does.
+test = ["pytest>=8.0", "pytest-cov>=6.0", "hypothesis>=6.98"]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rhiza_task"]
+
+# The version is the tag, and nothing else records it. This is what makes a release one
+# step instead of the eleven the old flow took (Jebel-Quant/rhiza-task#160): there is no
+# number to write into pyproject.toml, into __init__.py and into uv.lock, and therefore no
+# release that can ship with two of the three updated -- v1.0.0 shipped exactly that way,
+# with uv.lock left behind, and every gate failed because `uv lock --check` is the first
+# thing `install` runs.
+#
+# `raw-options.version_scheme = "no-guess-dev"` keeps an untagged commit's version at the
+# last tag plus `.post1.devN` rather than guessing the *next* release number, which the
+# default `guess-next-dev` does. Guessing is worse than useless here: a development build
+# would claim to be 1.7.0.dev4 while 1.7.0 is unreleased, and `uvx rhiza-task@1.7.0` would
+# then resolve to something else entirely.
+#
+# One thing this cannot do for itself: a clone with no tags derives 0.1.dev1+g<sha>, so any
+# job that builds a distribution needs the full history. `fetch-depth: 0` in
+# rhiza_release.yml, asserted by tests/repo/test_version_source.py.
+[tool.hatch.version]
+source = "vcs"
+raw-options = { version_scheme = "no-guess-dev" }
+
+# A version derived from git needs uv to know that git is an input. By default uv rebuilds
+# the editable install only when pyproject.toml changes, so the version baked into .venv
+# froze at whatever commit last triggered a build -- 1.7.0.post1.dev0+g8b5f828f1 while
+# main had moved a dozen commits and a release past it (#187), which is what
+# `rhiza-task --version` and the `license` listing then reported. Keying the cache on the
+# commit and the tags makes the next `uv run` rebuild instead. CI never saw it, because
+# every job builds a fresh environment.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+# What `uv build` and `uv sync` build this package with (#480). `[build-system]` names the two
+# without a version, so a release was built by whatever was newest that day. The pin is here and
+# not there because uv applies it only in this repository: building from the sdist elsewhere
+# stays free to use another version.
+build-constraint-dependencies = ["hatchling==1.33.0", "hatch-vcs==0.5.0"]
+
+# bump-my-version no longer writes this project's version -- hatch-vcs derives it from the
+# tag. What is left is the three entries below, which rewrite the `rhiza-task@X.Y.Z` pins in
+# the README, the docs and the paper. Those are *documentation* pins: they have to be right
+# in the commit the tag names, so they cannot be derived from a tag that does not exist yet.
+# That is the whole reason a release still commits something before it tags.
+#
+# With no `[project].version` and no `current_version` here, bump-my-version resolves the
+# current version from the newest reachable tag. That used to be a fallback worth warning
+# about (jebel-quant/rhiza#1453, where it meant a release got cut against `git describe`
+# instead of the project's version); with the version defined as the tag it is now simply
+# the right answer, and the same answer hatch-vcs gives.
+[tool.bumpversion]
+allow_dirty = false
+commit = false
+tag = false
+
+# The README pins the CLI in its usage examples. Without this entry those examples drift:
+# they still read `rhiza-task@0.1.0` two releases after 0.1.0.
+[[tool.bumpversion.files]]
+filename = "README.md"
+search = "rhiza-task@{current_version}"
+replace = "rhiza-task@{new_version}"
+
+# The same argument, and it was left unmade for a release: `docs/` carries the same pins,
+# and the entry above covered only README.md. Cutting v1.1.0 was what surfaced it, one step
+# after the bump and one before the tag, which is late.
+#
+# Nothing catches this. `docs-examples` parses those fences as shell and they parse fine at any
+# version; lychee resolves links, not arguments; and a stale pin is a *working* command that
+# installs the wrong release, so it does not fail for the reader either -- it just silently
+# gives them the version before the one they are reading about.
+#
+# `glob`, not one entry per file: a list of filenames is one to forget to extend the next
+# time a page is added, which is the failure being fixed rather than a different one. Every
+# occurrence in every matched file is rewritten, so a new page needs no config change at all.
+#
+# `ignore_missing_version` is what makes the glob usable, and it is not optional here: the glob
+# matches every page while only some carry a pin, and without this bump-my-version treats
+# the first pin-less page as an error -- `Did not find 'rhiza-task@1.0.0' in file:
+# 'docs/api.md'`. Worse, it fails *partway*: the first attempt at v1.1.0 had already rewritten
+# README.md and __init__.py before it reached api.md and stopped, leaving a half-bumped tree
+# that looked like a successful run to anything not reading the exit status. That is the reason
+# the release flow shows `git diff --stat` after this command rather than trusting it.
+#
+# The cost is real and accepted: a page that *should* carry a pin and does not is now silently
+# fine. That trade only works because the glob is over a whole directory rather than a list --
+# the failure it removes (a new page nobody adds to a list) is the likelier one.
+[[tool.bumpversion.files]]
+glob = "docs/*.md"
+ignore_missing_version = true
+search = "rhiza-task@{current_version}"
+replace = "rhiza-task@{new_version}"
+
+# The paper is the last pin, and it needs its own entry twice over: it is `.tex` rather than
+# `.md`, and it sits one directory down, which `docs/*.md` does not reach on either count. It
+# was the one occurrence the glob above still left at the old version, found by grepping for
+# the old pin after the bump rather than by trusting the config -- worth doing, because the
+# next such file will be missed the same way. `docs/` is otherwise flat, so there is nothing
+# else a recursive glob would pick up today.
+[[tool.bumpversion.files]]
+filename = "docs/paper/paper.tex"
+search = "rhiza-task@{current_version}"
+replace = "rhiza-task@{new_version}"
+
+# `relative_files` makes coverage record paths relative to the project rather than absolute.
+# Without it every artefact carries the build machine's layout: `coverage.xml`'s Cobertura
+# `<source>` element held `/Users/<someone>/repos/.../src`, and `rhiza-task book` publishes
+# that file to GitHub Pages. It also matters off the book -- a Codecov upload and genbadge
+# both read this file, and an absolute source root is what makes a report from one machine
+# disagree with the same report from another.
+#
+# There is no CLI flag for it, deliberately on coverage's side: it changes how data is
+# *stored*, so it has to be set before measurement rather than at report time. That is why
+# this is repo config and not something `coverage_args` in tasks/python.py could pass.
+[tool.coverage.run]
+relative_files = true
+
+# This repository's own settings, read by `rhiza-task` as layer 4 of its own resolution
+# order -- the package configuring itself with the mechanism it sells.
+#
+# The floor is 100, not the shipped default of 90 and no longer the 95 it passed through:
+# the suite covers every statement in `src/` -- 1234 of them at the time of writing -- and a
+# floor below what the suite already achieves is a ratchet that never catches anything.
+# The figure is incidental to the argument and moves with every commit, which is why it is
+# written as "at the time of writing" rather than as a claim the next branch invalidates;
+# `rhiza-task test` prints the current total. At 100 a new branch arrives
+# with the test that exercises it or the gate goes red. It is enforced wherever `test`
+# runs -- the `gates` job's `rhiza-task all` in CI, and every local invocation -- which is
+# what makes it a gate rather than a note.
+#
+# What 100 does *not* claim is that every line is meaningfully asserted -- only that none
+# is unvisited. Every `# pragma: no cover` carries its reason on the line and is structural:
+# a TYPE_CHECKING guard or an `if __name__ == "__main__"` delegation, unreachable under test
+# by construction rather than merely awkward to reach. So every exclusion left is one no
+# test could retire, and a new one would need that argument made. List them with
+# `grep -rn 'pragma: no cover' src .github/scripts`.
+[tool.rhiza-task]
+coverage_fail_under = 100
+
+# `ty` is already the shipped default (`typechecker` in config.py), so this line changes
+# nothing today. It is here because *this* package owns that default: a future release
+# that flipped it to `mypy` or `both` would change how this repository is typechecked
+# without a commit touching this repository, and the dogfood `all` in CI is where that
+# would land first and read as unrelated. Pinning it makes the choice this repo's own.
+#
+# The value is `both` because the second resolve paid for itself. `ty` alone was the
+# setting here first -- it is Astral's, like `uv` and `ruff` which every gate already
+# provisions -- and the note in its place said adding `mypy --strict` was the reasonable
+# other answer whenever the extra signal proved worth it. It was: run against the project's
+# own environment, `mypy --strict` found `Config.path` returning `Any` from a function
+# declared `-> Path`, because `getattr` is typed `Any` and `ty` does not report the widening.
+# One real finding in twenty modules is a low yield and exactly the kind `ty` is still young
+# enough to miss, so the pair stays until `ty` grows the check.
+#
+# Worth knowing before reading a failure here: run `mypy --strict src` through `uvx`, with
+# no project environment, and it reports ten errors rather than none -- four unresolvable
+# imports and five untyped Typer decorators that follow from them. Those are artefacts of
+# the invocation, not of the source. The task runs it under `uv run`, where the
+# dependencies are present and the count is zero.
+typechecker = "both"
+
+# The CI scripts are Python outside the package, and #161 measured what that cost: a planted
+# `def broken(x: int) -> str: return x` under `.github/scripts` passed `typecheck`, `security`
+# and `docs-coverage`, and only ruff saw the file. Listing the folder here puts it under every
+# Python gate -- those three, `deps`, `complexity` and the coverage floor -- through the
+# setting this package ships for exactly that hole (#272), rather than through a separate
+# `uvx mypy` step in `ci.yml` that checked only types (#275).
+#
+# `integration/` is deliberately *not* listed, for two reasons that do not apply here: the
+# unit suite never runs it, so it would sit under the coverage floor at zero, and the setting
+# has no exclusion, so the fixtures -- projects the cases run tasks *against* -- would be
+# typechecked and dependency-checked as if they were this repository's code. It keeps its own
+# `mypy` step in `gates`.
+extra-source-folders = [".github/scripts"]
+
+# Opt-in checks, run besides those every Python project gets.
+extra-rhiza-checks = ["pytest_rhiza.checks.test_workflows", "pytest_rhiza.checks.test_docs"]
+
+# The folders under `tests/` follow `src/`, and most files one module of it, but the suite is
+# not a 1:1 mirror: `test_layers.py`, `test_bundles.py` and `test_every_task.py` cover what
+# several task modules share, because a file for each would be one test copied per module, and
+# `tests/repo/` covers this repository rather than a module. Undeclared, `check_test_layout.py` reads that as missing
+# mirrors and orphans, and reports disorder where there is a decision.
+#
+# `enforce = false` requires a non-empty `reason` precisely so the opt-out cannot be a
+# silent one. The reason used to stop short of claiming per-module coverage, because only a
+# 100 floor would guarantee it and this repo's was 95. The floor is 100 now (see above), so
+# the stronger claim is available and the reason makes it: there is no module a missing
+# test file could leave unexercised, because an unexercised module would put the total
+# below the floor.
+#
+# The reason spells that floor "100" and never "100%": radon reads *every* `[tool.*]` table
+# through configparser, which treats `%` as interpolation syntax and dies on any value
+# containing one -- so a percent sign anywhere in this string breaks `radon cc src`, the
+# command the complexity notes in spec.py, runner.py and config.py are there to answer.
+# The constraint outlives the number, so it is stated as a rule rather than about one
+# value: whatever the floor becomes, write it bare in here.
+[tool.check_test_layout]
+enforce = false
+reason = "Tests follow the package's folders but are not mirrored 1:1 -- what several task modules share is covered once, and tests/repo covers no module. Per-module coverage is guaranteed instead by the coverage_fail_under floor of 100 in [tool.rhiza-task]: at that floor no module a missing test file would have covered can go unexercised."

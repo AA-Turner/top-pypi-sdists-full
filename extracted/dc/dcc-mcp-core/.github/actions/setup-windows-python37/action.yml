@@ -1,0 +1,36 @@
+name: Setup Windows Python 3.7
+description: >-
+  Install SHA-256 verified Windows Python 3.7 portable archives from
+  vx-org/python via vx.
+
+inputs:
+  version:
+    description: Reviewed vx-org/python Windows Python 3.7 archive version or revision.
+    required: false
+    default: '3.7.9'
+
+runs:
+  using: composite
+  steps:
+    - name: Install vx
+      uses: vx-org/vx@v0.9.40
+      with:
+        version: '0.9.40'
+        cache-key-prefix: 'vx-tools-v0.9.40'
+        cache: 'false'
+
+    - name: Cache verified vx-org/python archive
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/vx-windows-python37/cache/downloads
+        key: vx-windows-python37-${{ runner.arch }}-${{ inputs.version }}-${{ hashFiles('.github/actions/setup-windows-python37/archives.json') }}
+
+    - name: Install verified Windows Python 3.7 archive via vx
+      shell: pwsh
+      env:
+        PYTHON37_ARCHIVE_VERSION: ${{ inputs.version }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/install.ps1" `
+          -Version $env:PYTHON37_ARCHIVE_VERSION `
+          -VxHome (Join-Path $env:RUNNER_TEMP "vx-windows-python37") `
+          -CleanStore

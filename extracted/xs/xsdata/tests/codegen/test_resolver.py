@@ -1,7 +1,7 @@
 from unittest import mock
 
 from xsdata.codegen.exceptions import CodegenError
-from xsdata.codegen.models import Class
+from xsdata.codegen.models import AttrType, Class
 from xsdata.codegen.resolver import DependenciesResolver
 from xsdata.models.enums import DataType
 from xsdata.utils.namespaces import build_qname
@@ -15,7 +15,7 @@ from xsdata.utils.testing import (
 )
 
 
-class DependenciesResolverTest(FactoryTestCase):
+class DependenciesResolverTests(FactoryTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.resolver = DependenciesResolver({})
@@ -187,6 +187,35 @@ class DependenciesResolverTest(FactoryTestCase):
         self.assertEqual(None, imports[2].alias)
         self.assertEqual("common:penalty", imports[3].alias)
 
+        imports = [
+            PackageFactory.create(qname="{a}e", source="models.s_a.s_a"),
+            PackageFactory.create(qname="{b}e", source="models.s_a.s_b"),
+        ]
+        self.resolver.resolve_conflicts(imports, set())
+
+        self.assertEqual("a:e", imports[0].alias)
+        self.assertEqual("b:e", imports[1].alias)
+
+        imports = [
+            PackageFactory.create(qname="{a}e", source="models.s"),
+            PackageFactory.create(qname="{b}e", source="models.s_x"),
+        ]
+        self.resolver.resolve_conflicts(imports, set())
+
+        self.assertEqual("s:e", imports[0].alias)
+        self.assertEqual("x:e", imports[1].alias)
+
+        imports = [
+            PackageFactory.create(qname="{a}e", source="models.s"),
+            PackageFactory.create(qname="{b}e", source="models.x"),
+            PackageFactory.create(qname="{b}SE", source="models.x"),
+        ]
+        self.resolver.resolve_conflicts(imports, {"xe", "xe1"})
+
+        self.assertEqual("s:e_1", imports[0].alias)
+        self.assertEqual("x:e_2", imports[1].alias)
+        self.assertIsNone(imports[2].alias)
+
     def test_class_slugs(self) -> None:
         obj = ClassFactory.create(
             qname="a",
@@ -230,23 +259,18 @@ class DependenciesResolverTest(FactoryTestCase):
         with self.assertRaises(CodegenError):
             self.resolver.create_class_map(classes)
 
-    @mock.patch.object(Class, "dependencies")
-    def test_create_class_list(self, mock_dependencies) -> None:
-        classes = ClassFactory.list(3)
-        mock_dependencies.side_effect = [
-            {build_qname("xsdata", "class_C"), "b"},
-            {"c", "d"},
-            {"e", "d"},
+    def test_create_class_list(self) -> None:
+        def create(name: str, *types: AttrType) -> Class:
+            attrs = [AttrFactory.create(types=[tp]) for tp in types]
+            return ClassFactory.create(qname=name, attrs=attrs)
+
+        classes = [
+            create("a", AttrTypeFactory.create("b"), AttrTypeFactory.create("x")),
+            create(
+                "b",
+                AttrTypeFactory.create("a", circular=True),
+                AttrTypeFactory.create("y", circular=True),
+            ),
         ]
 
-        actual = self.resolver.create_class_list(classes)
-        expected = [
-            "b",
-            "c",
-            "d",
-            "e",
-            "{xsdata}class_C",
-            "{xsdata}class_D",
-            "{xsdata}class_B",
-        ]
-        self.assertEqual(expected, list(map(str, actual)))
+        self.assertEqual(["x", "y", "b", "a"], self.resolver.create_class_list(classes))

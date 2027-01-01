@@ -1,0 +1,226 @@
+# Input identities for reviewed MS predictions. The compact tables are regenerated
+# by scripts/curate_ms_predictions.py from the local bulk file and pinned supplements.
+35494241:
+  publication: https://doi.org/10.1016/j.isci.2022.104215
+  reference_iri: http://www.iedb.org/reference/1041438
+  source: iedb
+  mhc_class: II
+  mhc_species: Homo sapiens
+  assay_method: cellular MHC/mass spectrometry
+  qualitative_measurement: Positive
+  prediction_method: MixMHC2pred v1.2
+  prediction_evidence: Statistically inferred by motif or alleles present
+  methods: https://pmc.ncbi.nlm.nih.gov/articles/PMC9051626/#sec4.3.2
+  scope: >-
+    Discovery arm only. S2 column A reports residues localized at or above
+    0.75. S3 uses that case-sensitive key. A site match alone does not
+    confirm all modifications. S1 typing and the listed predictor inputs are
+    separate. Do not resolve grouped alpha chains or infer sample identity.
+  crosscheck:
+    publication: https://doi.org/10.1038/s41587-019-0289-6
+    pmid: 31611696
+    url: https://media.springernature.com/original/springer-static/esm/art%3A10.1038%2Fs41587-019-0289-6/MediaObjects/41587_2019_289_MOESM1_ESM.pdf#page=25
+    sha256: 639faebc2e96194dbc0397418be46dae740f0dcd5e4a71aa6488abdfebcd1f5b
+    locator: Supplementary Table 1, printed p. 24, BP455 (nine chains)
+  bulk_sha256: 95fbea01cedf3c2dc8127d62f628aaccf6090d10bd1f2ebcfc5d44717da7b3c3
+  workbooks:
+    typing:
+      url: https://pmc-oa-opendata.s3.amazonaws.com/PMC9051626.1/mmc2.xlsx
+      sha256: 22c4ab6722c31d65d387f88529d3a75b7349242fbde46b7d740f989ca22b09f2
+      sheets: [Multiallelic samples, Monoallelic samples]
+    observations:
+      url: https://pmc-oa-opendata.s3.amazonaws.com/PMC9051626.1/mmc3.xlsx
+      sha256: 93c609b1d68f6534f89aee2e5cc3fb9e30e5cb6bd0687455f52864d5e6824ee8
+      sheet: Mono- + multiallelic samples
+    predictions:
+      url: https://pmc-oa-opendata.s3.amazonaws.com/PMC9051626.1/mmc4.xlsx
+      sha256: b4456b30d6ad00b2a7e6cc90e6188a9aaaf117dcf352ee1b7ce57ca49ffd568a
+      sheet: Sheet1
+  # Literal comparisons only. A cell type or a transfection host is not a donor.
+  nonspecific_sources:
+    - cell found in tissue
+    - tumor infiltrating lymphocyte
+    - HEK293 cell (epithelial cell)
+  source_conflicts:
+    CM467 cell (B cell): CM647
+  # MixMHC2pred v1.2 official Alleles_list.txt (38 alleles; #1671). All 33
+  # S3 alleles — including DQA1_03_01__DQB1_03_01 and DQA1_03_03__DQB1_03_01
+  # omitted from every S1 predictor list — are present in MixMHC2pred v1.2.
+  # Keep S1 predictor_list_raw verbatim; never split 3-chain tokens or infer
+  # sample-specific scoring from catalog support alone.
+  predictor_catalog:
+    url: https://raw.githubusercontent.com/GfellerLab/MixMHC2pred/73ec1751/Alleles_list.txt
+    commit: 73ec1751
+    sha256: ac9fca0eabea1ef90734c12f9e2f23aab31996be55c8d68136116e8f6d8cccf2
+    alleles:
+      - DRB1_01_01
+      - DRB1_01_02
+      - DRB1_01_03
+      - DRB1_03_01
+      - DRB1_04_01
+      - DRB1_04_04
+      - DRB1_04_05
+      - DRB1_04_08
+      - DRB1_07_01
+      - DRB1_08_01
+      - DRB1_10_01
+      - DRB1_11_01
+      - DRB1_11_04
+      - DRB1_12_01
+      - DRB1_13_01
+      - DRB1_13_03
+      - DRB1_15_01
+      - DRB1_16_01
+      - DRB3_01_01
+      - DRB3_02_02
+      - DRB4_01_01
+      - DRB4_01_03
+      - DRB5_01_01
+      - DRB5_02_02
+      - DPA1_01_03__DPA1_02_01__DPB1_03_01
+      - DPA1_01_03__DPA1_02_01__DPB1_11_01
+      - DPA1_01_03__DPA1_02_01__DPB1_17_01
+      - DPA1_01_03__DPA1_02_02__DPB1_05_01
+      - DPA1_01_03__DPB1_02_01
+      - DPA1_01_03__DPB1_03_01
+      - DPA1_01_03__DPB1_04_01
+      - DPA1_01_03__DPB1_06_01
+      - DPA1_01_03__DPB1_105_01__DPB1_126_01
+      - DPA1_01_03__DPB1_20_01
+      - DQA1_02_01__DQB1_02_02
+      - DQA1_03_01__DQB1_03_01
+      - DQA1_03_03__DQB1_03_01
+      - DQA1_05_05__DQB1_03_01
+    s1_omitted_s3_alleles: [DQA1_03_01__DQB1_03_01, DQA1_03_03__DQB1_03_01]
+    s1_grouped_dp_tokens: [DPA1_01_03__DPA1_02_01__DPB1_03_01, DPA1_01_03__DPA1_02_01__DPB1_11_01]
+  # All 15 discovery S2 forms carrying Acetyl (Protein N-term) / _(ac)..._ come
+  # from Abelin monoallelic HEK293 MAPTAC samples and map to protein N-termini
+  # (pos 1 or 2 after initiator Met1 cleavage). IEDB omits N-term acetylation
+  # across PMID 35494241 (0 ACET rows), so direct confidence transfer stays
+  # withheld while S2 probabilities remain on the published form (#1676).
+  terminal_acetylation_holds:
+    - 21530796
+    - 21530806
+    - 21531097
+    - 21531688
+    - 21531757
+    - 21531862
+    - 21531940
+    - 21532404
+    - 21532511
+    - 21532544
+    - 21532567
+    - 21533415
+    - 21533419
+    - 21533550
+    - 21533830
+  forms:
+    file: ms_reanalysis_forms_35494241.csv.gz
+    sha256: 56f1c5bd9a62e3257e6882d06a405455c8fb67003c493b1ecc81240ce12f1759
+  reanalysis:
+    methods: https://pmc.ncbi.nlm.nih.gov/articles/PMC9051626/#sec4.3.1
+    software: MaxQuant 1.5.5.1 / Andromeda
+    database: UniProt UP000005640, March 2017, reviewed canonical sequences without isoforms
+    n_reference_proteins: 21026
+    n_contaminant_proteins: 247
+    variable_modifications: "M:Oxidation;protein N-term:Acetylation;S/T/Y:Phosphorylation"
+    peptide_fdr_pct: 5
+    protein_fdr_applied: false
+    score_min: 40
+    delta_score_min: 10
+    localization_exclusive_min: 0.75
+    validation_sheet: Samples external validation
+    validation_typing_holds: [MCL034_rep1, MCL034_rep2]  # #1675
+    validation_typing_hold_details:
+      MCL034_rep1:
+        status: duplicate_label_hold
+        shared_donor: MCL034
+        s1_duplicate_rows: [9, 10]
+        pride_raw_files: [e000566, e000567, e000610]
+      MCL034_rep2:
+        status: duplicate_label_hold
+        shared_donor: MCL034
+        s1_duplicate_rows: [9, 10]
+        pride_raw_files: [e000583, e000584, e000612]
+    validation_delta_exceptions: [7, 15, 17, 30, 37, 42, 45, 54, 58, 68, 89, 103, 118, 136]
+    # S1 sheet determines origin. Instrument evidence is separate from capture.
+    origins:
+      Multiallelic samples:
+        original_pmid: 31611696
+        original_publication: https://doi.org/10.1038/s41587-019-0289-6
+        original_project: PXD012308
+        original_search: MaxQuant 1.5.5.1 / Andromeda
+        inventory_url: https://ftp.pride.ebi.ac.uk/pride/data/archive/2019/10/PXD012308/PXD012308_community_annotated.sdrf.tsv
+        inventory_sha256: 7b4b9f5de62f5f3c6b43b98844fd18ea71b93407486f69e67749e892e2a8af21
+        instrument: Q Exactive
+        instrument_scope: arm_inventory
+        captures:
+          HLA-II: {capture_scope: pan-HLA-II, capture_clone: IVA12, capture_catalog: HB-145, capture_reference: https://www.atcc.org/products/hb-145}
+          HLA-DR: {capture_scope: HLA-DR, capture_clone: LB3.1, capture_catalog: HB-298, capture_reference: https://www.atcc.org/products/hb-298}
+        inventory_resolutions:
+          CM647_HLA-DR:
+            status: sdrf_individual_alias_verified  # #1672
+            canonical_individual: CM467
+            n_raw_files: 4
+            note: >-
+              PXD012308 SDRF rows 91-94 map individual CM467 (CM467_28, HB298/LB3.1,
+              Q Exactive) to all 4 HLADR_CM647 raw files; 11-allele HLA-II genotype
+              matches Chong 2018 CM467 (CVCL_B4UG, PMID 29242379). Literal CM467 and
+              CM647 names remain separate in IEDB comparisons.
+          CM647_HLA-II:
+            status: sdrf_individual_alias_verified  # #1672
+            canonical_individual: CM467
+            n_raw_files: 7
+            note: >-
+              PXD012308 SDRF rows 88-90 (CM467_14, Chong 2017) and 95-98 (CM467_29,
+              Racle 2018) map individual CM467 (HB145/IVA12, Q Exactive) to all 7
+              pan-HLA-II CM647 raw files; literal CM467 and CM647 names remain
+              separate in IEDB comparisons.
+          3947GA_HLA-DR:
+            status: pride_raw_verified_sdrf_misassigned  # #1674
+            canonical_individual: 3947-GA
+            n_raw_files: 2
+            note: >-
+              PRIDE PXD012308 confirms both HLADR_3947_GA raw files (accessions
+              8c1a578d... and ae83517d...; HB298/LB3.1, Q Exactive). Community SDRF
+              rows 26-27 misassigned both files to 3869-GA_12; independent S3 calls
+              confirm all 21 scored 3947GA_HLA-DR-only assays match 3947_GA DR
+              alleles (DRB1*01:01, DRB1*13:01, DRB3*01:01) with zero 3869_GA calls.
+          3971ORA_HLA-DR:
+            status: dr_only_in_reanalysis_pan_unused  # #1674
+            canonical_individual: 3971-ORA
+            n_raw_files: 2
+            note: >-
+              PXD012308 holds 4 pan-HLA-II and 2 HLA-DR files for 3971-ORA; S1 col B
+              copied Racle's donor note while S1 col C, S2 col B (20 forms), and
+              PMC9051626 sec4.3.1 confirm Solleder analyzed only 3971ORA_HLA-DR.
+      Monoallelic samples:
+        original_pmid: 31495665
+        original_publication: https://doi.org/10.1016/j.immuni.2019.08.012
+        original_project: MSV000083991
+        project_alias: PXD014293
+        original_search: Spectrum Mill
+        inventory_url: https://proteomecentral.proteomexchange.org/cgi/GetDataset?ID=PXD014293
+        instrument: Orbitrap Fusion Lumos
+        instrument_scope: project
+        capture_scope: monoallelic
+        capture_method: MAPTAC / streptavidin
+        capture_reference: https://ars.els-cdn.com/content/image/1-s2.0-S1074761319303632-mmc2.xlsx
+      Samples external validation:
+        original_pmid: 28329770
+        original_publication: https://doi.org/10.1038/nature21433
+        original_project: PXD004746
+        original_search: SEQUEST / PEAKS
+        inventory_url: https://ftp.pride.ebi.ac.uk/pride/data/archive/2017/03/PXD004746/Uploadedrawfilemappingtosample.txt
+        inventory_sha256: 3407c1dc4fab1469e98781508a780586b8291a0198a4a28f8eb0076d74f6b169
+        instrument: LTQ Orbitrap Elite
+        instrument_scope: project
+        capture_scope: HLA-DR
+        capture_clone: L243
+        capture_reference: https://doi.org/10.1038/nature21433
+  samples:
+    file: ms_prediction_samples_35494241.csv
+    sha256: 16984cc967745228537d0c4e614dca90f320d619262295fcd4a2d12979e41ed4
+  assays:
+    file: ms_prediction_assays_35494241.csv.gz
+    sha256: 4b14859b1b1f416ceca718d12dac7569e0cda289cd0a1f8e56b109062f4ad3e0

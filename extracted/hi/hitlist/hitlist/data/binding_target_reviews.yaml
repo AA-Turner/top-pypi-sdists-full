@@ -1,0 +1,71 @@
+schema_version: 1
+revision: binding_target_reviews_v1
+issue: "pirl-unc/hitlist#1223"
+policy_note: >
+  Primary-source reviews for binding/stability assays whose measured complex target
+  is NOT peptide-MHC complex dissociation or affinity (for example, TCR-pMHC
+  multimer staining decay on T cells measuring TCR avidity rather than pMHC
+  stability). Original measurements, units, and citations are preserved verbatim
+  in binding.parquet and excluded tables; reviewed non-pMHC stability targets are
+  routed out of measured pMHC stability supervision without applying a blanket
+  multimer keyword filter (which would falsely drop genuine pMHC stability assays
+  probed with TCR multimers, such as PMID 19755422 assay 3477337).
+
+reviews:
+  - review_id: "iedb:pmid22737070:pentamer_tcr_avidity_decay:v1"
+    measured_complex_target: "tcr_pmhc_avidity_pentamer_staining"
+    target_review_status: "non_pmhc_stability_target_excluded"
+    exclude_from_tasks:
+      - "mhc_stability"
+    expected_source: "iedb"
+    expected_pmid: 22737070
+    reference_iri: "http://www.iedb.org/reference/1024516"
+    assay_iris:
+      - "http://www.iedb.org/assay/2372143"
+      - "http://www.iedb.org/assay/2372144"
+      - "http://www.iedb.org/assay/2372145"
+      - "http://www.iedb.org/assay/2372146"
+      - "http://www.iedb.org/assay/2372147"
+      - "http://www.iedb.org/assay/2372148"
+    expected_response_measured: "half life"
+    expected_measurement_kind: "half_life"
+    expected_assay_method: "cellular MHC/direct/fluorescence"
+    expected_comment_substring: "pentamer staining"
+    source_locator: "PMC3380931 Figure 8, Results s2f, Methods s4g"
+    rationale: >
+      Franceschini et al. (PLoS Pathog 2012, PMID 22737070, PMC3380931) measure
+      the decay half-life of HLA-A*02:01 pentamer staining on fresh patient CD8+
+      T cells (Figure 8, Results s2f, Methods s4g) as a readout of TCR avidity
+      rather than peptide-MHC complex stability. These six assays (2372143-2372148)
+      are tagged with measured_complex_target='tcr_pmhc_avidity_pentamer_staining'
+      and excluded from pMHC stability training while keeping the study's 415
+      purified MHC IC50 rows and genuine scTCR-probed pMHC stability assays
+      (e.g. PMID 19755422 assay 3477337) admitted (#1223).
+
+  - review_id: "iedb:pmid22394599:proimmune_reveal_association_on_rate_half_time:v1"
+    issue: "pirl-unc/hitlist#1718"
+    measured_complex_target: "pmhc_association_on_rate_half_time"
+    target_review_status: "non_pmhc_stability_target_excluded"
+    exclude_from_tasks:
+      - "mhc_stability"
+    expected_source: "iedb"
+    expected_pmid: 22394599
+    reference_iri: "http://www.iedb.org/reference/1025139"
+    expected_response_measured: "half life"
+    expected_measurement_kind: "half_life"
+    expected_assay_method: "purified MHC/direct/fluorescence"
+    source_locator: "PMC3986681 (Steinitz et al., Blood 2012), Supplementary Tables S2 and S3"
+    rationale: >
+      Steinitz et al. (Blood 2012, PMID 22394599, PMC3986681, reference/1025139)
+      report 168 ProImmune REVEAL full-rate kinetic measurements (148 numeric,
+      20 blank Negative) across 28 FVIII/control peptides and 6 HLA-DRB1 alleles.
+      Quantitative values are inverted relative to binding stability: Positive-High
+      (n=48) has median 322.5 min (25.8-646.2 min; canonical HA306-318
+      PKYVKQNTLKLAT on HLA-DRB1*01:01 = 346.2 min), Positive (n=66) median 683.7 min,
+      Positive-Low (n=18) median 2,280.3 min, and Negative (n=16 numeric) median
+      9,600.0 min up to 15,000.0 min (250 h ceiling), with Spearman=+0.560 against
+      independent IC50 across 81 overlapping peptide-allele pairs (opposite sign of
+      dissociation half-life). These measurements represent association on-rate
+      half-times (t1/2_on) rather than pMHC dissociation half-lives (t1/2_off); raw
+      rows are preserved verbatim in binding.parquet and routed out of pMHC
+      dissociation stability supervision (#1718, #1709).

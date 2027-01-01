@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ....generated.metric_vocabulary import MetricKind, is_hardware_kind
 from ....generated.records import RunStatus
 from ....sdk import errors
 from ....sdk.run.summary import FINISH_KEY
@@ -20,9 +21,6 @@ NOT_A_NUMBER = "not a number"
 #: The read could not say: never "not logged", which would be a guess.
 NOT_READ = "could not be read"
 SAVED_RESULT = "result saved at the end"
-#: The machine's readings (GPU use, memory), not the run's results.
-_HARDWARE_KIND = "hardware"
-_DEFAULT_KIND = "model"
 _PLAIN_KEY = re.compile(r"[\w/.-]+")
 _NOT_ENDED = frozenset({RunStatus.CREATED, RunStatus.PENDING, RunStatus.LIVE, RunStatus.PAUSED})
 #: The server keeps a metric's last finite value: said whenever one is shown, so a run that ended in NaN never reads as fine.
@@ -54,7 +52,7 @@ def compare_numbers(client: Any, runs: list[ComparedRun]) -> tuple[list[Compared
     series = _build_rows(runs, logged, unread, NOT_LOGGED)
     rows = list(series.values())
     for path, row in _build_rows(runs, saved, set(), NOT_SAVED).items():
-        logged_row = series.get((_DEFAULT_KIND, path[0], "{}")) if len(path) == 1 else None
+        logged_row = series.get((MetricKind.MODEL, path[0], "{}")) if len(path) == 1 else None
         if not _is_repeat(row, logged_row):
             rows.append(row)
     if any(logged.values()):
@@ -91,16 +89,16 @@ def _read_logged(client: Any, runs: list[ComparedRun]) -> tuple[dict[str, dict],
                      f"{problem.get('message') or problem.get('code') or 'no reason given'}")
     for row in answer.get("scalars") or []:
         run_id = str(row.get("run_id"))
-        if run_id not in found or row.get("kind") == _HARDWARE_KIND:
+        if run_id not in found or is_hardware_kind(row.get("kind")):
             continue
         if (row.get("read_provenance") or {}).get("coverage") == "partial" and run_id not in unread:
             unread.add(run_id)
             notes.append(f"{labels[run_id]}'s list of logged numbers is not complete.")
-        kind = row.get("kind") or _DEFAULT_KIND
+        kind = row.get("kind") or MetricKind.MODEL
         value = row.get("last_value")
         words = None if value is not None else NOT_A_NUMBER if row.get("point_count") else NOT_READ
         identity = (kind, str(row.get("key")), json.dumps(row.get("dimensions") or {}, sort_keys=True))
-        detail = None if kind == _DEFAULT_KIND else f"{kind} metric"
+        detail = None if kind == MetricKind.MODEL else f"{kind} metric"
         found[run_id][identity] = _Number(_get_series_name(row), detail, value, words)
     return found, unread, notes
 

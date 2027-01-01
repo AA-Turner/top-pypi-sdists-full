@@ -1,0 +1,20 @@
+"""Account-mail texts; ``email_texts`` is their single source."""
+from .email_texts import (  # noqa: F401
+    INVITE_BODY,
+    INVITE_SUBJECT,
+    PENDING_REGISTRATION_BODY,
+    PENDING_REGISTRATION_SUBJECT,
+    RECOVERY_BODY,
+    RECOVERY_SUBJECT,
+    RESET_BODY,
+    RESET_SUBJECT,
+    SUPPORTED_LANGUAGES,
+    get_greeting_name,
+    get_invite_link_ttl_days,
+    get_preferred_language,
+    get_project_name,
+    render_invite_email,
+    render_pending_registration_email,
+    render_recovery_email,
+    render_reset_email,
+)

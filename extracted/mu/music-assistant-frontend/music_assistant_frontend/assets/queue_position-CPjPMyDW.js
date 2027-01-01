@@ -1,0 +1,1 @@
+var e=e=>e?e.ended?e.items:e.current_index??-1:-1,t=e=>!!e?.ended&&e.items>0,n=(e,t)=>{let n=new Set;if(!t)return n;for(let t of e)t.media_item?.uri&&n.add(t.media_item.uri);return n};export{t as n,n as r,e as t};

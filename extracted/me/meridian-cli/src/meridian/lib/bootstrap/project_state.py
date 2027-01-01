@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from meridian.lib.config.context_config import ContextConfig, ContextSourceType
+from meridian.lib.state.paths import (
+    ProjectPaths,
+    load_context_config,
+    resolve_project_paths,
+    resolve_project_paths_for_write,
+)
+
+
+@dataclass(frozen=True)
+class ProjectLayoutSnapshot:
+    """Read-only snapshot of project-local Meridian layout."""
+
+    project_root: Path
+    paths: ProjectPaths
+    context_config: ContextConfig | None
+
+    @property
+    def project_state_dir(self) -> Path:
+        return self.paths.root_dir
+
+    @property
+    def kb_dir(self) -> Path | None:
+        return self.paths.kb_dir
+
+    @property
+    def work_dir(self) -> Path | None:
+        return self.paths.work_dir
+
+    @property
+    def work_archive_dir(self) -> Path | None:
+        return self.paths.work_archive_dir
+
+
+def resolve_layout(project_root: Path) -> ProjectLayoutSnapshot:
+
+    context_config = load_context_config(project_root)
+    return ProjectLayoutSnapshot(
+        project_root=project_root,
+        paths=resolve_project_paths(project_root),
+        context_config=context_config,
+    )
+
+
+def _has_non_empty_remote(remote: str | None) -> bool:
+    return isinstance(remote, str) and bool(remote.strip())
+
+
+def ensure_project_dirs(project_root: Path) -> None:
+
+    context_config = load_context_config(project_root)
+    project_paths = resolve_project_paths_for_write(project_root)
+    if (
+        project_paths.kb_dir is None
+        or project_paths.work_dir is None
+        or project_paths.work_archive_dir is None
+    ):
+        return
+    if context_config is None:
+        project_paths.kb_dir.mkdir(parents=True, exist_ok=True)
+        project_paths.work_dir.mkdir(parents=True, exist_ok=True)
+        project_paths.work_archive_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        kb_git_with_remote = (
+            context_config.kb.source == ContextSourceType.GIT
+            and _has_non_empty_remote(context_config.kb.remote)
+        )
+        work_git_with_remote = (
+            context_config.work.source == ContextSourceType.GIT
+            and _has_non_empty_remote(context_config.work.remote)
+        )
+
+        if not kb_git_with_remote:
+            project_paths.kb_dir.mkdir(parents=True, exist_ok=True)
+        if not work_git_with_remote:
+            project_paths.work_dir.mkdir(parents=True, exist_ok=True)
+            project_paths.work_archive_dir.mkdir(parents=True, exist_ok=True)

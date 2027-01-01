@@ -1,0 +1,186 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=77.0"]
+
+[project]
+name = "HAP-python"
+license = "Apache-2.0"
+description = "HomeKit Accessory Protocol implementation in python"
+readme = "README.md"
+authors = [{ name = "Ivan Kalchev" }]
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Home Automation",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "cryptography",
+    "chacha20poly1305-reuseable",
+    "orjson>=3.7.2",
+    "zeroconf>=0.36.2",
+    "h11",
+    "pylibsrtp>=0.10",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+QRCode = [
+    "base36",
+    "pyqrcode",
+]
+# Kept for existing installs: two-way audio needs nothing extra.
+Talkback = []
+WebRTC = [
+    "ifaddr>=0.2",
+    "pyOpenSSL>=24.3",
+]
+bench = [
+    "psutil",
+    "py-spy",
+]
+
+[project.urls]
+"Source" = "https://github.com/ikalchev/HAP-python"
+"Bug Reports" = "https://github.com/ikalchev/HAP-python/issues"
+"Documentation" = "http://hap-python.readthedocs.io/en/latest/"
+
+[tool.setuptools.package-data]
+pyhap = ["resources/*"]
+
+[tool.setuptools.packages.find]
+include = ["pyhap*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pyhap.const.__version__" }
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+# Directories previously excluded from black.
+exclude = ["generated"]
+
+[tool.ruff.lint]
+# Replaces flake8 (E/W/F), flake8-docstrings/pydocstyle (D), isort (I),
+# pylint (PL) and bandit (S). B and UP are adopted additions.
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "D",  # pydocstyle
+    "I",  # isort
+    "PL", # pylint
+    "S",  # flake8-bandit
+    "B",  # flake8-bugbear
+    "BLE", # flake8-blind-except: broad excepts must opt out per use
+    "UP", # pyupgrade
+    "ANN", # flake8-annotations
+    "E721", # type-comparison: use isinstance(x, T) instead of type(x) == T
+    "RUF006", # asyncio-dangling-task: keep a reference to create_task/ensure_future results
+]
+ignore = [
+    "ANN401", # Any is sometimes the honest type; prefer precise types
+    # Old flake8 invocation:
+    #   flake8 pyhap tests --ignore=D10,D205,D4,E501,E126,E128,W504,W503,E203
+    # E501 is now enforced at 88 instead of ignored. E126/E128/W503/W504 are
+    # not implemented in ruff (the formatter owns those decisions).
+    "D10",  # D100-D107: docstring presence was not enforced
+    "D203", # conflicts with D211; ruff defaults to no blank line before class
+    "D205", # 1 blank line required between summary and description
+    "D213", # conflicts with D212; ruff defaults to summary on the first line
+    "D4",   # D400-D419: docstring punctuation/content rules
+    "E203", # whitespace before ':' conflicts with the formatter
+    # Pylint parity: the too-many-* design checks were disabled and
+    # magic-value-comparison is off by default in pylint.
+    "PLR2004", # magic-value-comparison
+    "PLR0904", # too-many-public-methods
+    "PLR0911", # too-many-return-statements
+    "PLR0912", # too-many-branches
+    "PLR0913", # too-many-arguments
+    "PLR0914", # too-many-locals
+    "PLR0915", # too-many-statements
+    "PLR0916", # too-many-boolean-expressions
+    "PLR0917", # too-many-positional-arguments
+]
+
+[tool.ruff.lint.per-file-ignores]
+# bandit previously only ever scanned pyhap (`bandit -r pyhap`), never the
+# test suite - keep ignoring the whole S family there.
+"tests/*" = [
+    "S", # flake8-bandit
+]
+# The benchmark orchestrator spawns subprocesses by design (the accessory
+# server, git, sysctl, py-spy) with locally-computed arguments.
+"benchmarks/*" = [
+    "S603", # subprocess call - args are not user input
+    "S607", # partial executable path is resolved via shutil.which
+]
+
+[tool.ruff.lint.isort]
+# Settings carried over from [tool.isort].
+force-sort-within-sections = true
+combine-as-imports = true
+known-first-party = [
+    "pyhap",
+    "benchmarks",
+]
+
+[tool.ty.rules]
+# Recommended stricter configuration from ty's migration guide:
+# https://docs.astral.sh/ty/coming-from-mypy-or-pyright/#recommended-configuration
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+possibly-unresolved-reference = "warn"
+unsound-return = "error"
+
+[tool.ty.src]
+include = [
+    "pyhap",
+    "tests",
+    "benchmarks",
+    "scripts",
+]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests",
+]
+norecursedirs = [
+    ".git",
+    "testing_config",
+]
+asyncio_mode = "auto"
+# Catch awaitables that are never awaited: an un-awaited coroutine raises
+# RuntimeWarning("coroutine ... was never awaited") when it is finalized;
+# the error filter turns that into an exception inside the coroutine's
+# __del__, which surfaces as an unraisable "Exception ignored while
+# finalizing coroutine ..." (pytest.PytestUnraisableExceptionWarning) and is
+# promoted to a test failure by the second entry.
+#
+# Pending tasks destroyed at
+# loop shutdown ("Task was destroyed but it is pending!") only log on the
+# asyncio logger and are caught by the guard fixture in tests/conftest.py.
+filterwarnings = [
+    "error::RuntimeWarning",
+    "error:Exception ignored.*coroutine:pytest.PytestUnraisableExceptionWarning",
+    # The legacy-semantics tests are the compatibility contract; they
+    # intentionally use the deprecated callbacks. Dedicated tests assert the
+    # warnings with pytest.warns, which sees through this filter.
+    "ignore:The legacy (setter|getter)_callback is deprecated:DeprecationWarning",
+]
+addopts = [
+    "-n",
+    "logical",
+]

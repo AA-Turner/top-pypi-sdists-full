@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -173,6 +173,14 @@ class _Enumeration(object):
                 self.dialect.notes.append("enumeration stopped: %r holds an unrecoverable character" % name)
                 break
             prev = name
+        if names and len(names) >= limit:
+            # hit the cap - one more probe tells "exactly `limit` names" apart from a silently cut listing
+            beyond = self._beyondSql(col, prev, "text", seen=names)
+            try:
+                if beyond is not None and self._ask("(SELECT MIN(%s) FROM %s%s%s%s) IS NOT NULL" % (col, src, where, conj, beyond)):
+                    self.dialect.notes.append("enumeration capped at %d entries (more exist)" % limit)
+            except OracleUndecided:
+                pass
         return names
 
     def _beyondSql(self, expr, prev, unit, seen=None, boundfn=None):
@@ -270,17 +278,17 @@ class _Enumeration(object):
             self.dialect.identQuote = False             # sentinel: probed, none worked
         return None
 
-    def columns(self, table, schema=None, limit=50):
+    def columns(self, table, schema=None, limit=1000):
         """Enumerate a table's column names (keyset), optionally scoped to `schema`
         (so identically-named tables in different schemas don't merge columns). Falls
         back to brute-forcing common column names when no column catalog is usable."""
         names = None
         spec = _COLUMN_SPECS.get(self.dialect.catalog)
-        if spec and self._canPage:
+        for spelling in (self._spellings(table) if spec and self._canPage else ()):
             col, source, wheretmpl = spec[0], spec[1], spec[2]
             ordcol = spec[3] if len(spec) > 3 else None     # catalog's ordinal-position column
             schemacol = spec[4] if len(spec) > 4 else None  # the column source's OWN schema column
-            lit = self.buildLiteral(table)
+            lit = self.buildLiteral(spelling)
             filt = (wheretmpl % lit) if wheretmpl else ""
             if schema is not None and schemacol:            # explicit (e.g. Oracle OWNER, not table_schema)
                 filt += " AND %s=%s" % (schemacol, self.buildLiteral(schema))
@@ -294,9 +302,21 @@ class _Enumeration(object):
             names = self._keysetWalk(col, source, where, limit)
             if names and ordcol:
                 names = self._orderByOrdinal(names, col, source, filt, ordcol)
+            if names:
+                break
         if not names:
             names = self.bruteColumns(table, schema, limit)  # no catalog -> guess the usual names
         return names
+
+    @staticmethod
+    def _spellings(name):
+        # a catalog stores an unquoted identifier case-folded (Firebird/Oracle/DB2: UPPER, PostgreSQL:
+        # lower), so a user-typed 'users' is also tried as 'USERS' (native sqlmap's UPPER_CASE_DBMSES)
+        retVal = []
+        for _ in (name, name.upper(), name.lower()):
+            if _ not in retVal:
+                retVal.append(_)
+        return retVal
 
     def _orderByOrdinal(self, names, namecol, source, filt, ordcol):
         # reorder the enumerated columns by their catalog ordinal so a dump matches the
@@ -321,22 +341,23 @@ class _Enumeration(object):
         if not spec:
             return None
         source, tcol, ncol, extra = spec
-        filt = "%s=%s" % (tcol, self.buildLiteral(table))
-        if schema is not None:
-            filt += " AND table_schema=%s" % self.buildLiteral(schema)
-        if extra:
-            filt += " AND %s" % extra
-        # take the alphabetically-first key column (deterministic); a compound key
-        # still yields a usable ordering column for the walk
-        keyexpr = "(SELECT MIN(%s) FROM %s WHERE %s)" % (ncol, source, filt)
-        # discovering the key COLUMN NAME is setup, not data - run it inside the probe phase so a
-        # catalog lacking this key structure degrades to "no key" (not fatal) AND so the name does
-        # not surface on the live "retrieved:" feed (it is a column name, not a dumped entry).
-        with self._probePhase():
-            if self._ask("%s IS NOT NULL" % keyexpr):
-                res = self.extractResult(keyexpr)   # a key COLUMN NAME becomes SQL -> require an EXACT value
-                if res.exact and res.value:          # (a case-ambiguous name could mis-target)
-                    return res.value
+        for spelling in self._spellings(table):
+            filt = "%s=%s" % (tcol, self.buildLiteral(spelling))
+            if schema is not None:
+                filt += " AND table_schema=%s" % self.buildLiteral(schema)
+            if extra:
+                filt += " AND %s" % extra
+            # take the alphabetically-first key column (deterministic); a compound key
+            # still yields a usable ordering column for the walk
+            keyexpr = "(SELECT MIN(%s) FROM %s WHERE %s)" % (ncol, source, filt)
+            # discovering the key COLUMN NAME is setup, not data - run it inside the probe phase so a
+            # catalog lacking this key structure degrades to "no key" (not fatal) AND so the name does
+            # not surface on the live "retrieved:" feed (it is a column name, not a dumped entry).
+            with self._probePhase():
+                if self._ask("%s IS NOT NULL" % keyexpr):
+                    res = self.extractResult(keyexpr)   # a key COLUMN NAME becomes SQL -> require an EXACT value
+                    if res.exact and res.value:          # (a case-ambiguous name could mis-target)
+                        return res.value
         return None
 
     def columnType(self, expr):
@@ -471,7 +492,9 @@ class _Enumeration(object):
             text = self.dialect.textcast[1].format(expr=qc) if self.dialect.textcast else qc
             hexed = self.dialect.hexfn[1].format(expr=text)
             if self._rowLenFramed:
-                lenstr = self.dialect.textcast[1].format(expr=self._len(qc))   # source CHAR length as text
+                # source CHAR length as text - of the cast text when the cast can't truncate (LENGTH() of
+                # a number errors on e.g. PostgreSQL/ClickHouse), else of the column (catches a short cast)
+                lenstr = self.dialect.textcast[1].format(expr=self._len(text if self.dialect.textcast.get("bounded") is False else qc))
                 body = self._concatMany(["'V'", lenstr, "':'", hexed, "';'"])
                 parts.append("CASE WHEN (%s) IS NULL THEN 'N;' ELSE %s END" % (qc, body))
             else:
@@ -490,13 +513,18 @@ class _Enumeration(object):
         # marker framing (so no concat) and its NULL is detected directly (so no hex 'N'
         # sentinel) - this is how a dump still works on a back-end that can neither
         # concatenate nor hex-encode. Slower (one extraction per cell), but it retrieves.
-        row = []
+        # Note: an unreadable cell (e.g. binary content) invalidates the row, but doesn't drop its other cells
+        row, valid = [], True
         for c in cols:
             res = self.extractResult("(SELECT %s FROM %s WHERE %s)" % (self.quoteIdent(c), qtable, where))
-            if not res.complete:
-                return None, False
-            row.append(res.value)
-        return row, True
+            valid = valid and res.complete
+            row.append(res.value if res.complete else (res.value or _REPL))
+        return row, valid
+
+    @staticmethod
+    def _hasLength(value, declared):
+        # a length fn counts either code points or UTF-16 code units (e.g. 2 for an emoji on SQL Server)
+        return declared in (len(value.encode("utf-32-le", "replace")) // 4, len(value.encode("utf-16-le", "replace")) // 2)
 
     def _splitRow(self, data, ncols):
         # returns (row, valid); a malformed token count/marker/length means invalid, never
@@ -531,7 +559,7 @@ class _Enumeration(object):
                 if not lenpart.isdigit():
                     return None, False
                 v = "" if hexpart == "" else self._decodeHexToken(hexpart, enc)
-                if v is None or len(v) != int(lenpart):   # INDEPENDENT length witness: decoded != source
+                if v is None or not self._hasLength(v, int(lenpart)):   # INDEPENDENT length witness: decoded != source
                     return None, False
                 vals.append(v)
             return vals, True
@@ -575,7 +603,7 @@ class _Enumeration(object):
         if expected == 0:
             return {"columns": cols, "rows": [], "complete": True, "exact": True, "keyed_by": None}
         keyexpr, unit, keyed_by, boundfn = self._walkKey(qtable, table, schema, total=expected)
-        rows, ok = [], True
+        rows, ok, lossNote = [], True, None
 
         def readrow(where):
             # a whole row: one framed extraction when hex+concat exist, else cell-by-cell. The
@@ -625,13 +653,14 @@ class _Enumeration(object):
                     row, valid = readrow("%s=%s" % (keyexpr, bound))
                     if not valid:                    # a truncated/invalid cell != complete row
                         ok = False
-                        break
+                        self.dialect.notes.append("dump %s: unreadable value(s) in the row with key %s" % (table, bound))
                     rows.append(row)
                     self._emit(", ".join("NULL" if c is None else c for c in row))
                     prev = key
                     keys.append(key)                 # for order-free NOT IN() paging
             else:                                    # value keyset (distinct rows only)
-                ok = False
+                # this walk can only LOSE rows (never invent them), so matching COUNT(*) below still
+                # proves it complete; the loss note is surfaced only when the count says rows are missing
                 # ACCURATE loss report: a framed page-key is the whole-row tuple, so only
                 # fully-identical rows collapse; a bare first-column page-key collapses every
                 # row that merely shares column 1 (much lossier) - say which, don't blur it
@@ -639,7 +668,7 @@ class _Enumeration(object):
                 # column are unreachable by this walk - call that out too (not just collapse)
                 loss = "identical rows collapse" if framed else \
                        "rows sharing column '%s' collapse, and rows with a NULL there are unreachable" % cols[0]
-                self.dialect.notes.append("dump %s: no key/row-id, value-keyset walk (%s)" % (table, loss))
+                lossNote = "dump %s: no key/row-id, value-keyset walk (%s)" % (table, loss)
                 pageexpr = payload if framed else self.quoteIdent(cols[0])
                 # the framed page-key is text; a bare first-column page-key may be numeric,
                 # and a numeric column MUST be read via extractInteger + a numeric bound - a
@@ -689,6 +718,8 @@ class _Enumeration(object):
         # cover every row yet hold case/accent-ambiguous cells when the dialect has no byte-exact
         # primitive (no hex/binary, not code-codepoint) - callers must surface that, not hide it.
         complete = ok and expected is not None and len(rows) == expected
+        if lossNote and not complete:
+            self.dialect.notes.append(lossNote)
         exact = bool(self._byteFaithful())
         # EFFECTIVE decode codec (same evidence _splitRow uses): a proven hex encoding OR the
         # discovered charset. Non-ASCII text is provably exact only when that codec is KNOWN -
@@ -698,13 +729,13 @@ class _Enumeration(object):
         note = None
         if rows and not exact:
             note = ("dump %s: values recovered via a collation-dependent comparison "
-                    "(no byte-exact primitive) - case/accents may be inexact" % table)
+                    "(no exact binary comparison available), so letter case and accents might be inaccurate" % table)
         elif exact and self.dialect.hexfn is not None and not effenc and self._hasNonAscii(rows):
             # bytes are faithful (hex), but with no PROVEN codec the TEXT reading of non-ASCII
             # cells is a guess (utf-8 vs a single-byte codepage) -> content is not provably exact
             exact = False
             note = ("dump %s: non-ASCII values decoded under an undetermined character set "
-                    "- text may be inexact" % table)
+                    "(text might be inaccurate)" % table)
         elif exact and self.dialect.textcast and not self._castPreservesAccents():
             # bytes are faithful, but they are the output of a text cast NOT proven to preserve a
             # canary accented char -> a narrowing cast may have folded unrepresentable chars to "?"
@@ -712,8 +743,8 @@ class _Enumeration(object):
             # ALREADY-folded output) -> content is not provably source-exact
             exact = False
             note = ("dump %s: values extracted through a text cast not proven to preserve accented "
-                    "characters (possible lossy/narrowing cast) - content is not provably "
-                    "source-exact" % table)
+                    "characters (possible lossy cast), so the content might differ from the "
+                    "original" % table)
         if note:
             self.dialect.notes.append(note)
         return {"columns": cols, "rows": rows, "complete": complete, "exact": exact, "keyed_by": keyed_by}
@@ -885,7 +916,7 @@ class _Enumeration(object):
                     continue
                 declared, body = int(lenpart), hexpart
             v = self._decodeHexToken(body, encoding)
-            if v is not None and (declared is None or len(v) == declared):   # independent length witness
+            if v is not None and (declared is None or self._hasLength(v, declared)):   # independent length witness
                 if v not in seen:                          # dedupe (non-unique columns repeat)
                     seen.add(v)
                     names.append(v)

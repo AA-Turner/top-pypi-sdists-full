@@ -339,6 +339,9 @@ class Run(
     #: A handle whose row's metadata this process never read: a deferred `probe exec` child's holds `{}`, not its
     #: launcher's (review of #6875, I3).
     _is_metadata_unread: bool = False
+    #: Its create, still on this machine, says somebody wrote its description: no joining script's replaces it. False
+    #: also when that is not known here, and the server decides (`fluent/script_text.py`).
+    _is_description_kept: bool = False
 
     @property
     def _is_row_unread(self) -> bool:
@@ -383,9 +386,9 @@ class Run(
         self._data = self._client.get_run(self.id)
         return self
 
-    def edges(self) -> list[dict]:
-        """Lineage edges touching this run (fold #2): GET /v1/runs/{id}/edges."""
-        return self._client.transport.get(f"/v1/runs/{self.id}/edges")
+    def relations(self) -> list[dict]:
+        """Lineage relations touching this run (fold #2): GET /v1/runs/{id}/relations."""
+        return self._client.transport.get(f"/v1/runs/{self.id}/relations")
 
     # -- spine --------------------------------------------------------------
     @mark_forwarder(lambda run, *_args, **_kwargs: _get_child_keywords(run))
@@ -404,7 +407,7 @@ class Run(
 
         For a run that CONSUMED this one's output rather than re-attempting it --
         an eval of its checkpoint, an SFT run over its rollouts -- none of the four
-        is honest. That is a lineage edge, not parentage: ``probe lineage add
+        is honest. That is a lineage relation, not parentage: ``probe lineage add
         --relation consumes`` (or ``evaluates_on`` / ``derived_from``).
 
         The child inherits this run's attachment, which is why it branches: a
@@ -453,7 +456,7 @@ def _get_child_keywords(run: Run) -> frozenset[str] | None:
 
 #: Reads return data the script needs and Probe cannot invent, so they keep raising (Revision 5).
 RUN_READS = frozenset({
-    "coordinates", "edges", "export_points", "grouped_metrics", "is_resumed_sample", "is_resumed_step",
+    "coordinates", "relations", "export_points", "grouped_metrics", "is_resumed_sample", "is_resumed_step",
     "list_artifacts", "preview_view", "reconcile_artifact", "refresh", "resolve_artifact", "view_data", "views",
     "wide_metrics",
 })

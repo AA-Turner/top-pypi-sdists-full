@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from probe.foundation.durable.durable import now_iso
+from probe.foundation.retired_mark import get_off_here_notice
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts
 from probe.sdk.delivery.journal.journal import Journal
 from probe.sdk.delivery.ops.ops import _lane_of
@@ -192,6 +193,8 @@ class _Outbox:
         self.wait = self._get_wait(latest, server_wait, is_worth_a_pass=has_moved or bool(released))
 
     def _is_server_unreachable(self, latest: DrainReport) -> bool:
+        if latest.retired_here:
+            return False  # never asked: this computer's own switch stopped it
         if latest.unreachable or self.captures.is_server_missed:
             return True
         if self.limits.waiting_since is None or latest.auth_refusals or not (latest.lock_busy or latest.busy_runs):
@@ -250,7 +253,7 @@ class _Outbox:
         is_queue_held = latest.lock_busy or latest.deadline_reached  # the latter: it did not get the lock back
         self.held_refs = None if is_queue_held else busy
         self.is_held = is_queue_held or any(left.run_ref in busy for left in movable)
-        if not movable or latest.queue_auth_stopped:
+        if not movable or latest.queue_auth_stopped or latest.retired_here:
             return None
         if server_wait is not None:
             return server_wait
@@ -293,7 +296,10 @@ class _Outbox:
         why += self.captures.explain_stopped(self._say_again())
         why += [reason for reason in (self._explain_left(),) if reason]
         # A pass that was kept out is over: `why` names who still has something, and nothing left has no reason.
-        report.errors = [*why, *(error for error in report.errors if error != LOCK_BUSY)]
+        # So is one this computer's own switch stopped: `why` says what turns Probe on, once.
+        said = (report.errors if report.retired_here is None
+                else [error for error in report.errors if report.retired_here not in error])
+        report.errors = [*why, *(error for error in said if error != LOCK_BUSY)]
         return report
 
     def _explain_left(self) -> str | None:
@@ -302,6 +308,8 @@ class _Outbox:
         movable = self._list_movable()
         if not movable:
             return None
+        if self.report is not None and self.report.retired_here:
+            return f"{self._describe(len(movable))} not sent yet: {self.report.retired_here}"
         if self.has_live_sender(movable):
             return (f"{self._describe(len(movable))} not sent yet: {self._get_run_words()} is still going and its own sender "
                     "delivers them, so there is nothing to do")
@@ -316,6 +324,9 @@ class _Outbox:
             stuck = f"nothing of them moved for {WAIT_SECONDS:.0f} s, so stop that process, then " if is_stuck else ""
             return f"{who} still has {self._describe(len(held))}. They stay queued here: {stuck}{self._say_again()}"
         set_aside = self._count_set_aside()
+        off_here = get_off_here_notice() if set_aside else None  # nothing was sent, so no answer said so
+        if off_here:
+            return f"{self._describe(len(movable))} not sent yet: {off_here}"
         if set_aside:
             return (f"{set_aside} write(s) set aside after a failed send: Probe's background sender tries them again by "
                     "itself, `probe outbox retry` puts them back in line now"
@@ -481,6 +492,7 @@ def _add_counts(earlier: DrainReport, latest: DrainReport, *, should_keep_stalls
         latest.queue_auth_stopped |= earlier.queue_auth_stopped
         latest.deadline_reached |= earlier.deadline_reached
         latest.unreachable |= earlier.unreachable
+        latest.retired_here = latest.retired_here or earlier.retired_here
         latest.busy_runs |= earlier.busy_runs
         latest.lock_busy |= earlier.lock_busy
         latest.stalled_runs = {**earlier.stalled_runs, **latest.stalled_runs}

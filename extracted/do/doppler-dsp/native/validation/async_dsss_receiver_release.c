@@ -289,7 +289,7 @@ make_rx (const uint8_t *code, double cn0_dbhz, double carrier_hz)
   return dp_async_dsss_receiver_create (
       code, SF, CHIP_RATE, SYM_RATE, CHIP_RATE * (double)SPC, 2, cn0_dbhz,
       1e-2, 0.9, 500.0, 4, 8, 0, 100.0, 4, 14.0, 32, 8, false, 100000,
-      carrier_hz, 0.0, false, 0.0, 0.0, true);
+      carrier_hz, 0.0, false, NULL, 0.0, true, -1, 0, 0.0);
 }
 
 static int
@@ -366,7 +366,7 @@ run_trial (const uint8_t *code, int ev, double cn0_dbhz, uint32_t seed,
       chb  = dp_doppler_channel_create (FS, CARRIER_HZ, xppm, 0.0);
       if (!synb || !chb)
         return 1;
-      bcap               = dp_doppler_channel_execute_max_out (chb);
+      bcap               = dp_doppler_channel_execute_max_out (chb, TE);
       bin                = dp_xmalloc (TE * sizeof *bin);
       btmp               = dp_xmalloc (bcap * sizeof *btmp);
       bfifo              = dp_xmalloc ((bcap + 2 * TE) * sizeof *bfifo);
@@ -796,7 +796,8 @@ static int
 lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
          uint32_t draw, int twin, lv_out_t *o)
 {
-  const double   fs = DP_CCSDS_415_FS, cn0 = dp_ccsds_415_cn0 (es);
+  const double   fs   = DP_CCSDS_415_FS,
+                 cn0  = dp_ccsds_415_cn0 (es, DP_CCSDS_415_SYM_TEST);
   const double   rc   = dp_ccsds_415_chip_rate (fc);
   const int      kind = lv_row[row].kind;
   const double   len = lv_row[row].t_s, dt = LV_PUSH / fs;
@@ -809,15 +810,8 @@ lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
   o->back_ms = INFINITY;
 
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create_ccsds415 (
-      code, DP_CCSDS_415_SF, fc, DP_CCSDS_415_FADE_HOLD_S, true, fs, !raw,
-      NULL);
-  /* The receiver places its strobes while telemetry is attached. Nobody
-     reads the records here, so each probe writes its first and no more. */
-  dp_tlm_t *tlm = dp_tlm_create (1u << 12);
-  DP_REQUIRE (rx != NULL && tlm != NULL && rx->reacquire);
-  DP_REQUIRE (dp_async_dsss_receiver_set_telemetry (rx, tlm, "rx", UINT32_MAX)
-              == DP_OK);
-  dp__async_dsss_receiver_keep_strobes (rx, 1);
+      code, DP_CCSDS_415_SF, fc, fs, DP_CCSDS_415_SYM_TEST, !raw, NULL);
+  DP_REQUIRE (rx != NULL && rx->reacquire);
   const double unc
       = raw ? DP_CCSDS_415_RAW_SPAN_PPM * 1e-6 * fc : DP_CCSDS_415_SPAN_HZ;
   /* A run over ten seconds cannot move at the steepest rate and stay in the
@@ -831,19 +825,22 @@ lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
   if (kind == LV_HELD_PHASE)
     {
       const double side = draw & 1u ? 1.0 : -1.0;
-      fa                = -side * 0.25 * DP_CCSDS_415_SYM;
-      fb                = fa + side * 0.5 * DP_CCSDS_415_SYM;
+      fa                = -side * 0.25 * DP_CCSDS_415_SYM_TEST;
+      fb                = fa + side * 0.5 * DP_CCSDS_415_SYM_TEST;
       ra = rb = 0.0;
     }
   /* The data of both; the stretch without data begins 3 s after the first
      symbol, past the lock, or with it. */
-  const size_t s0   = dp_s415_start_sym (seed);
-  const size_t from = kind == LV_CODE ? s0 + 3 * (size_t)DP_CCSDS_415_SYM : 0;
-  const size_t to = kind == LV_CODE || kind == LV_CODE_FIRST
-                        ? (from ? from : s0) + (size_t)(len * DP_CCSDS_415_SYM)
-                        : 0;
+  const size_t s0 = dp_s415_start_sym (seed);
+  const size_t from
+      = kind == LV_CODE ? s0 + 3 * (size_t)DP_CCSDS_415_SYM_TEST : 0;
+  const size_t to
+      = kind == LV_CODE || kind == LV_CODE_FIRST
+            ? (from ? from : s0) + (size_t)(len * DP_CCSDS_415_SYM_TEST)
+            : 0;
   const size_t n_bits
-      = (size_t)((len + LV_LOCK_S + watch + 4.0) * DP_CCSDS_415_SYM) + 4096;
+      = (size_t)((len + LV_LOCK_S + watch + 4.0) * DP_CCSDS_415_SYM_TEST)
+        + 4096;
   uint8_t         *ba = lv_bits (&rng, n_bits, from, to);
   uint8_t         *bb = lv_bits (&rng, n_bits, 0, 0);
   dp_air_t         a, b, *air = &a;
@@ -865,8 +862,7 @@ lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
       tw.same = 1;
       tw.len  = (size_t)(fs / LV_PUSH) * LV_PUSH;
       tw.rx   = dp_async_dsss_receiver_create_ccsds415 (
-          code, DP_CCSDS_415_SF, fc, DP_CCSDS_415_FADE_HOLD_S, true, fs, !raw,
-          NULL);
+          code, DP_CCSDS_415_SF, fc, fs, DP_CCSDS_415_SYM_TEST, !raw, NULL);
       DP_REQUIRE (tw.rx != NULL);
       tw.cap  = dp_async_dsss_receiver_steps_max_out (tw.rx, tw.len);
       tw.x    = dp_xmallocn (tw.len, sizeof *tw.x);
@@ -895,7 +891,7 @@ lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
           arrives    = t;
           if (kind == LV_CODE || kind == LV_CODE_FIRST)
             /* the data's return */
-            arrives = (double)(to - s0) / DP_CCSDS_415_SYM;
+            arrives = (double)(to - s0) / DP_CCSDS_415_SYM_TEST;
           else if (kind == LV_STEADY)
             arrives = t + len - watch;
           else
@@ -937,7 +933,6 @@ lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
       dp_awgn_generate (g, LV_PUSH, w, LV_PUSH);
       for (size_t i = 0; i < LV_PUSH; i++)
         x[i] = (quiet ? 0.0f : x[i]) + w[i];
-      dp_tlm_set_now (tlm, at);
       const size_t n = dp_async_dsss_receiver_steps (rx, x, LV_PUSH, y, cap);
       if (twin)
         DP_REQUIRE (lv_twin_feed (&tw, x, LV_PUSH, y, n) == 0);
@@ -1017,7 +1012,6 @@ lv_draw (const uint8_t *code, double fc, double es, int raw, size_t row,
     dp_air_free (&b);
   free (ba);
   free (bb);
-  dp_tlm_destroy (tlm);
   dp_async_dsss_receiver_destroy (rx);
   return 0;
 }
@@ -1272,21 +1266,18 @@ re_cell (uint32_t draw)
 static int
 re_draw (const uint8_t *code, uint32_t draw, int off, size_t *n_bad)
 {
-  const re_cell_t c  = re_cell (draw);
-  const double    fs = DP_CCSDS_415_FS, cn0 = dp_ccsds_415_cn0 (c.es);
+  const re_cell_t c    = re_cell (draw);
+  const double    fs   = DP_CCSDS_415_FS,
+                  cn0  = dp_ccsds_415_cn0 (c.es, DP_CCSDS_415_SYM_TEST);
   const uint32_t  seed = 1u + draw;
   uint64_t        rng  = (0x4556u + (uint64_t)draw) * 0x9e3779b97f4a7c15u;
   for (int i = 0; i < 4; i++)
     (void)dp_uni64 (&rng);
 
-  dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create_ccsds415 (
-      code, DP_CCSDS_415_SF, c.fc, off ? 0.0 : DP_CCSDS_415_FADE_HOLD_S, true,
-      fs, !c.raw, NULL);
-  dp_tlm_t *tlm = dp_tlm_create (1u << 12);
-  DP_REQUIRE (rx != NULL && tlm != NULL && rx->reacquire == !off);
-  DP_REQUIRE (dp_async_dsss_receiver_set_telemetry (rx, tlm, "rx", UINT32_MAX)
-              == DP_OK);
-  dp__async_dsss_receiver_keep_strobes (rx, 1);
+  dp_async_dsss_receiver_state_t *rx = dp_s415_build (
+      code, c.fc, off ? 0.0 : DP_CCSDS_415_FADE_HOLD_S, true, fs,
+      DP_CCSDS_415_SYM_TEST, !c.raw, dp_ccsds_415_frame_default (), NULL);
+  DP_REQUIRE (rx != NULL && rx->reacquire == !off);
 
   /* The plan. The straight lines stay in the range as long as a draw
      lasts. */
@@ -1320,7 +1311,7 @@ re_draw (const uint8_t *code, uint32_t draw, int off, size_t *n_bad)
   uint8_t        *bits[2];
   float _Complex *x[2];
   const size_t    n_knot = 2 * RE_MAX_SEG + 2;
-  const size_t    n_bits = (size_t)((p->t + 4.0) * DP_CCSDS_415_SYM) + 4096;
+  const size_t n_bits = (size_t)((p->t + 4.0) * DP_CCSDS_415_SYM_TEST) + 4096;
   for (int i = 0; i < 2; i++)
     {
       knots[i] = dp_xmallocn (3 * n_knot, sizeof *knots[i]);
@@ -1364,7 +1355,6 @@ re_draw (const uint8_t *code, uint32_t draw, int off, size_t *n_bad)
           if (j < p->n && p->seg[j].amp > 0.0f)
             w[i] += p->seg[j].amp * x[p->seg[j].who][i];
         }
-      dp_tlm_set_now (tlm, at);
       const size_t n = dp_async_dsss_receiver_steps (rx, w, LV_PUSH, y, cap);
       const dp_async_dsss_receiver_status_t q
           = dp_async_dsss_receiver_status (rx);
@@ -1450,7 +1440,6 @@ re_draw (const uint8_t *code, uint32_t draw, int off, size_t *n_bad)
       free (bits[i]);
     }
   free (p);
-  dp_tlm_destroy (tlm);
   dp_async_dsss_receiver_destroy (rx);
   return 0;
 }

@@ -1,0 +1,167 @@
+(function () {
+    'use strict';
+
+    // Entrance animations ([data-dlux-reveal], base/css/main.css) play once. By
+    // now they are over, so an element moved later (a reordered card, a tab
+    // switch) keeps still instead of fading in again.
+    window.setTimeout(function () {
+        document.documentElement.classList.add('dlux-reveal-done');
+    }, 2000);
+
+    const NOTICE_LOOKS = {
+        success: ['alert-success', 'bi-check-circle-fill'],
+        info: ['alert-info', 'bi-info-circle-fill'],
+        warning: ['alert-warning', 'bi-exclamation-triangle-fill'],
+        error: ['alert-danger', 'bi-x-octagon-fill'],
+    };
+
+    /**
+     * Show a short notice without a page load, drawn and timed like the server's own
+     * (notifications/messages.html). `kind`: info (default), success, warning or error.
+     * Returns the notice, or null when notices are switched off. A project's own
+     * window.showToast stays.
+     */
+    window.showToast = window.showToast || function (text, kind) {
+        const template = document.querySelector('template[data-dlux-flash-template]');
+        const words = String(text || '').trim();
+        if (!template || !words) return null;
+        const fresh = document.importNode(template.content, true).firstElementChild;
+        const notice = fresh.querySelector('.alert');
+        const [look, icon] = NOTICE_LOOKS[kind === 'danger' ? 'error' : kind] || NOTICE_LOOKS.info;
+        notice.classList.add(look);
+        notice.setAttribute('role', look === 'alert-danger' ? 'alert' : 'status');
+        notice.querySelector('.dlux-alert__icon').className = `bi ${icon} dlux-alert__icon`;
+        notice.querySelector('.dlux-alert__message').textContent = words;
+        // Beside the notices that show already; else at the end of the page, above an open window.
+        let box = Array.from(document.querySelectorAll('[data-dlux-flash-timeout]'))
+            .find((element) => element.querySelector('.alert') || element.parentElement === document.body);
+        if (!box) {
+            box = fresh;
+            box.replaceChildren();
+            document.body.append(box);
+        }
+        const most = Math.max(1, parseInt(box.dataset.dluxFlashMaxVisible || '', 10) || 3);
+        const shown = Array.from(box.querySelectorAll('.alert:not(.dlux-alert--closing)'));
+        shown.slice(0, Math.max(0, shown.length - most + 1)).forEach((old) => old.remove());
+        box.append(notice);
+        return notice;
+    };
+
+    function ensureArabicDatepickerLocale() {
+        if (!window.Datepicker || !window.Datepicker.locales) {
+            return;
+        }
+
+        if (!window.Datepicker.locales.ar) {
+            window.Datepicker.locales.ar = {
+                days: ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'],
+                daysShort: ['أحد', 'إثن', 'ثلا', 'أرب', 'خم', 'جم', 'سبت'],
+                daysMin: ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'],
+                months: ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],
+                monthsShort: ['ينا', 'فبر', 'مار', 'أبر', 'ماي', 'يون', 'يول', 'أغس', 'سبت', 'أكت', 'نوف', 'ديس'],
+                today: 'اليوم',
+                clear: 'مسح',
+                titleFormat: 'MM y',
+            };
+        }
+    }
+
+    function dluxDatepickerOptions() {
+        const options = {
+            format: 'yyyy-mm-dd',
+            autohide: true,
+            buttonClass: 'btn',
+        };
+
+        if ((document.documentElement.getAttribute('lang') || 'en') === 'ar') {
+            ensureArabicDatepickerLocale();
+            options.language = 'ar';
+        }
+
+        return options;
+    }
+
+    const DATE_FIELDS = '.dlux-datepicker, .flatpickr';
+
+    window.initDluxDatepickers = function (scope) {
+        const root = scope || document;
+        if (!window.Datepicker) {
+            // The first date field on this page: its files come now (dlux/lazy_assets.py).
+            if (window.DluxAssets && root.querySelector(DATE_FIELDS)) {
+                window.DluxAssets.load('dates').then(function () {
+                    if (window.Datepicker) window.initDluxDatepickers(root);
+                }).catch(function () {});
+            }
+            return;
+        }
+
+        root.querySelectorAll(DATE_FIELDS).forEach(function (input) {
+            if (!(input instanceof HTMLInputElement) || input.type === 'hidden') {
+                return;
+            }
+            if (input.dataset.dluxDatepickerReady === 'true') {
+                return;
+            }
+            input.setAttribute('autocomplete', 'off');
+            input.dataset.dluxDatepickerReady = 'true';
+            new Datepicker(input, dluxDatepickerOptions());
+        });
+    };
+
+    document.addEventListener('DOMContentLoaded', function () {
+        function prepare(root) {
+            root.querySelectorAll('[data-inline-width]').forEach(function (element) {
+                element.style.width = element.dataset.inlineWidth || '';
+            });
+            window.initDluxDatepickers(root);
+        }
+
+        prepare(document);
+
+        function closeAlert(message) {
+            if (!message || !message.isConnected) {
+                return;
+            }
+            message.classList.add('dlux-alert--closing');
+            message.setAttribute('aria-hidden', 'true');
+            setTimeout(function () {
+                if (message.isConnected) {
+                    message.remove();
+                }
+            }, 260);
+        }
+
+        // Auto-hide is OPT-IN, not the default. Only alerts explicitly marked
+        // data-autohide="true" fade out on their own. The Dlux flash/notification
+        // template stamps that attribute on its messages, so real notifications
+        // still auto-dismiss — but every other .alert on the page (modal notices,
+        // form warnings, inline hints) now stays until the user dismisses it, with
+        // no opt-out attribute needed. data-autoclose="false" still force-pins an
+        // alert that would otherwise auto-hide (kept for backward compatibility).
+        function autoHide(message) {
+            const container = message.closest('[data-dlux-flash-timeout]');
+            const configuredTimeout = container ? parseInt(container.dataset.dluxFlashTimeout || '', 10) : NaN;
+            const timeout = Number.isFinite(configuredTimeout) ? configuredTimeout : 3200;
+            if (timeout <= 0) {
+                return;
+            }
+            setTimeout(function () {
+                closeAlert(message);
+            }, timeout);
+        }
+
+        const autoHidden = '.alert[data-autohide="true"]:not([data-autoclose="false"])';
+        document.querySelectorAll(autoHidden).forEach(autoHide);
+        // Notices that arrive without a page load.
+        if (window.DluxDom) window.DluxDom.onAdded(`[data-dlux-flash-timeout] ${autoHidden}`, autoHide);
+        // The parts of a page switched in place (base/js/inplace.js).
+        document.addEventListener('dlux:page-content-loaded', function (event) {
+            event.detail.parts.forEach(function (part) {
+                prepare(part);
+                part.querySelectorAll(autoHidden).forEach(function (message) {
+                    if (!message.closest('[data-dlux-flash-timeout]')) autoHide(message);
+                });
+            });
+        });
+    });
+})();

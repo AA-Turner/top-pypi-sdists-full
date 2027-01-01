@@ -24,7 +24,7 @@ from ical.parsing.component import ParsedComponent
 from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
 from ical.recurrence import Recurrences
 from ical.todo import Todo
-from ical.types import Frequency, Period, Recur
+from ical.types import Frequency, Period, Recur, Uri
 from ical.types.data_types import PropertySpec
 
 
@@ -1331,6 +1331,58 @@ END:VCALENDAR"""
     assert "CONFERENCE;VALUE=URI:https://meet.example.com/room" in output
 
 
+@pytest.mark.parametrize(
+    "prop_line",
+    [
+        pytest.param("URL;LABEL=A;LABEL=B:https://example.com", id="duplicate-label"),
+        pytest.param(
+            "URL;label=A;LABEL=B:https://example.com",
+            id="duplicate-label-case-insensitive",
+        ),
+        pytest.param("URL;LABEL=A,B:https://example.com", id="multi-value-label"),
+        pytest.param(
+            "X-LINK;LABEL=A;LABEL=B:https://example.com", id="extra-duplicate-label"
+        ),
+    ],
+)
+def test_component_rejects_duplicate_and_multi_value_label(prop_line: str) -> None:
+    """RFC 7986 §6.4: ComponentModel rejects duplicate or multi-valued LABEL on any property."""
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "VERSION:2.0\n"
+        "PRODID:-//Test//EN\n"
+        "BEGIN:VEVENT\n"
+        "UID:label-err-1\n"
+        "DTSTAMP:20250501T080000Z\n"
+        "DTSTART:20250501T090000Z\n"
+        f"{prop_line}\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    with pytest.raises(CalendarParseError, match="LABEL"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_component_allows_repeated_x_param() -> None:
+    """RFC 5545 allows X-* extension parameters to occur more than once on a property."""
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "VERSION:2.0\n"
+        "PRODID:-//Test//EN\n"
+        "BEGIN:VEVENT\n"
+        "UID:x-param-1\n"
+        "DTSTAMP:20250501T080000Z\n"
+        "DTSTART:20250501T090000Z\n"
+        "X-LINK;X-TAG=a;X-TAG=b:https://example.com\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert len(cal.events[0].extras) == 1
+    assert cal.events[0].extras[0].params is not None
+    assert len(cal.events[0].extras[0].params) == 2
+
+
 def test_property_spec_explicit_value_type_emits_once() -> None:
     """PropertySpec(explicit_value_type=...) prepends VALUE without duplicating it."""
 
@@ -1357,3 +1409,250 @@ def test_property_spec_explicit_value_type_emits_once() -> None:
             params=[ParsedPropertyParameter(name="VALUE", values=["DATE"])],
         ),
     ]
+
+
+def test_concept_and_refid_roundtrip_across_components() -> None:
+    """CONCEPT and REFID parse into typed fields and round-trip on Calendar, Event, FreeBusy, and Alarm."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "CONCEPT:https://example.com/calendars/work\r\n"
+        "REFID:workspace-1\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-1\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "DTEND:20250501T100000Z\r\n"
+        "CONCEPT;X-TAXONOMY=v1:https://example.com/events/music;live,1\r\n"
+        r"REFID;X-GROUP=travel:trip\;2025\,eu"
+        "\r\n"
+        "BEGIN:VALARM\r\n"
+        "ACTION:DISPLAY\r\n"
+        "TRIGGER:-PT15M\r\n"
+        "DESCRIPTION:Reminder\r\n"
+        "CONCEPT:urn:example:alarm:reminder\r\n"
+        "REFID:alarm-group-1\r\n"
+        "END:VALARM\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VFREEBUSY\r\n"
+        "UID:fb-1\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "CONCEPT:https://example.com/freebusy/work\r\n"
+        "REFID:fb-group-1\r\n"
+        "END:VFREEBUSY\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert cal.concept == ["https://example.com/calendars/work"]
+    assert cal.refid == ["workspace-1"]
+    assert cal.events[0].concept == ["https://example.com/events/music;live,1"]
+    assert cal.events[0].refid == ["trip;2025,eu"]
+    assert cal.events[0].alarm[0].concept == ["urn:example:alarm:reminder"]
+    assert cal.events[0].alarm[0].refid == ["alarm-group-1"]
+    assert cal.freebusy[0].concept == ["https://example.com/freebusy/work"]
+    assert cal.freebusy[0].refid == ["fb-group-1"]
+
+    serialized = IcsCalendarStream.calendar_to_ics(cal)
+    unfolded = serialized.replace("\r\n ", "").replace("\n ", "")
+    assert "CONCEPT;X-TAXONOMY=v1:https://example.com/events/music;live,1" in unfolded
+    assert r"REFID;X-GROUP=travel:trip\;2025\,eu" in unfolded
+    reparsed = IcsCalendarStream.calendar_from_ics(serialized)
+    assert reparsed.events[0].concept == cal.events[0].concept
+    assert reparsed.events[0].refid == cal.events[0].refid
+
+
+def test_concept_python_construction_rejects_invalid_uri() -> None:
+    """Direct Python construction rejects non-URI CONCEPT values."""
+    with pytest.raises(CalendarParseError, match="Expected a valid URI with scheme"):
+        Event(
+            uid="evt-bad-concept",
+            dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+            dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+            concept=[Uri("not-a-uri")],
+        )
+
+
+def test_refid_python_construction_rejects_empty_string() -> None:
+    """Direct Python construction rejects empty REFID values."""
+    with pytest.raises(CalendarParseError, match="at least 1 character"):
+        Event(
+            uid="evt-bad-refid",
+            dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+            dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+            refid=[""],
+        )
+
+
+def test_observance_concept_and_refid_roundtrip() -> None:
+    """STANDARD observance parses and round-trips CONCEPT and REFID."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:Etc/UTC\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:19700101T000000\r\n"
+        "TZOFFSETFROM:+0000\r\n"
+        "TZOFFSETTO:+0000\r\n"
+        "CONCEPT:https://example.com/tz/utc\r\n"
+        "REFID:tz-group-1\r\n"
+        "END:STANDARD\r\n"
+        "END:VTIMEZONE\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert cal.timezones[0].standard[0].concept == ["https://example.com/tz/utc"]
+    assert cal.timezones[0].standard[0].refid == ["tz-group-1"]
+    serialized = IcsCalendarStream.calendar_to_ics(cal)
+    assert "CONCEPT:https://example.com/tz/utc" in serialized
+    assert "REFID:tz-group-1" in serialized
+
+
+def test_order_and_derived_preserved_on_typed_properties() -> None:
+    """ORDER and DERIVED round-trip on typed properties without resurrecting cleared LABEL."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-1\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "DTEND:20250501T100000Z\r\n"
+        "ATTACH;ORDER=1;DERIVED=TRUE:https://example.com/a.pdf\r\n"
+        "CONFERENCE;VALUE=URI;ORDER=2;LABEL=Call:https://example.com/meet\r\n"
+        "LINK;VALUE=URI;LINKREL=alternate;ORDER=3;LABEL=Docs:https://example.com/docs\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    cal.events[0].conference[0].label = None
+    cal.events[0].link[0].label = None
+    out = IcsCalendarStream.calendar_to_ics(cal)
+    assert "ATTACH;ORDER=1;DERIVED=TRUE:https://example.com/a.pdf" in out
+    assert "CONFERENCE;VALUE=URI;ORDER=2:https://example.com/meet" in out
+    assert "LINK;VALUE=URI;LINKREL=alternate;ORDER=3:https://example.com/docs" in out
+    assert "LABEL=Call" not in out
+    assert "LABEL=Docs" not in out
+
+
+def test_ignored_styled_description_does_not_shift_extra_params_onto_sibling() -> None:
+    """Ignoring an unknown-VALUE STYLED-DESCRIPTION does not leak its X-* or LABEL onto siblings."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-sd-xparam\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "STYLED-DESCRIPTION;VALUE=X-FUTURE;DERIVED=TRUE;X-IGN=1;LABEL=Drop:opaque\r\n"
+        "STYLED-DESCRIPTION;VALUE=TEXT;FMTTYPE=text/html;X-KEPT=2;LABEL=Keep:<p>hi</p>\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    out = IcsCalendarStream.calendar_to_ics(cal)
+    assert "X-KEPT=2" in out
+    assert "LABEL=Keep" in out
+    assert "X-IGN=1" not in out
+    assert "LABEL=Drop" not in out
+
+
+def test_property_model_in_place_list_mutation_keeps_extra_params_attached() -> None:
+    """Reordering or popping PropertyModel items in place keeps each item's extra params."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-mutate-params\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "ATTENDEE;X-ROLE=first:mailto:a@example.com\r\n"
+        "ATTENDEE;X-ROLE=second:mailto:b@example.com\r\n"
+        "ATTACH;DERIVED=TRUE;X-DOC=drop:https://example.com/1.pdf\r\n"
+        "ATTACH;X-DOC=keep:https://example.com/2.pdf\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    event = cal.events[0]
+    event.attendees.reverse()
+    event.attach.pop(0)
+    out = IcsCalendarStream.calendar_to_ics(cal)
+    assert "ATTENDEE;X-ROLE=second:mailto:b@example.com" in out
+    assert "ATTENDEE;X-ROLE=first:mailto:a@example.com" in out
+    assert "ATTACH;X-DOC=keep:https://example.com/2.pdf" in out
+    assert "X-DOC=drop" not in out
+    assert "DERIVED=TRUE" not in out
+
+
+def test_copy_and_validate_preserves_property_model_extra_params() -> None:
+    """ComponentModel.copy_and_validate preserves PropertyModel extra params."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-copy-params\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "ATTENDEE;X-FOO=bar;DERIVED=TRUE:mailto:a@example.com\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    updated = cal.events[0].copy_and_validate({"summary": "Edited"})
+    out = IcsCalendarStream.calendar_to_ics(Calendar(events=[updated]))
+    assert "X-FOO=bar" in out
+    assert "DERIVED=TRUE" in out
+
+
+def test_rdate_union_period_extra_params_do_not_leak_onto_datetime_sibling() -> None:
+    """Period RDATE params stay on the Period item and do not leak onto datetime siblings."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-rdate-union\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART:20250501T090000Z\r\n"
+        "RDATE;VALUE=PERIOD;LABEL=Slot;DERIVED=TRUE:20250502T090000Z/PT1H\r\n"
+        "RDATE:20250503T090000Z\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    cal.events[0].rdate.reverse()
+    out = IcsCalendarStream.calendar_to_ics(cal)
+    assert "RDATE:20250503T090000Z\n" in out
+    assert "RDATE;LABEL=Slot;DERIVED=TRUE;VALUE=PERIOD:20250502T090000Z/PT1H\n" in out
+
+
+def test_primitive_typed_property_preserves_repeated_x_params_on_roundtrip() -> None:
+    """Primitive typed properties preserve repeated X-* params across round-trip and copy_and_validate."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:evt-xparam-1\r\n"
+        "DTSTAMP:20250501T080000Z\r\n"
+        "DTSTART;X-TAG=a;x-tag=b:20250501T090000Z\r\n"
+        "STATUS;X-EXT=1:CONFIRMED\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    serialized = IcsCalendarStream.calendar_to_ics(cal)
+    assert "DTSTART;X-TAG=a;X-TAG=b:20250501T090000Z\n" in serialized
+    assert "STATUS;X-EXT=1:CONFIRMED\n" in serialized
+
+    updated = cal.events[0].copy_and_validate({"summary": "Renamed"})
+    updated_ics = IcsCalendarStream.calendar_to_ics(Calendar(events=[updated]))
+    assert "DTSTART;X-TAG=a;X-TAG=b:20250501T090000Z\n" in updated_ics
+    assert "STATUS;X-EXT=1:CONFIRMED\n" in updated_ics

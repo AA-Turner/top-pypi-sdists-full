@@ -1,0 +1,68 @@
+[build-system]
+requires = [
+    "setuptools>=64,<70; python_version<'3.12'",
+    "setuptools>=75; python_version>='3.12'",
+    "packaging",
+    "wheel",
+    "oldest-supported-numpy; python_version<'3.12'",
+    "scipy==1.9.2; python_version=='3.11'",
+    "scipy==1.16.3; python_version>='3.12' and python_version<'3.14'",
+    "scipy>=1.16.3; python_version=='3.14'",
+    "scipy>=1.18.1; python_version>='3.15'",
+    "pandas==1.5.1; python_version=='3.11'",
+    "pandas==2.3.2; python_version>='3.12' and python_version<'3.14'",
+    "pandas>=2.3.3; python_version=='3.14'",
+    "pandas>=3.0.6; python_version>='3.15'",
+    "numpy==2.2.6; python_version>='3.12' and python_version<'3.14'",
+    "numpy>=2.3.3; python_version=='3.14'",
+    "numpy>=2.5.2; python_version>='3.15'",
+    "cython>=0.29.33; python_version<'3.14'",
+    "cython>=3.2.0; python_version=='3.14'",
+    "cython>=3.3.0; python_version>='3.15'",
+    "cmake>=3.21; python_version<'3.14'",
+    "cmake>=3.30; python_version>='3.14'",
+    "requests>=2.4.0",
+    "cloudpickle>=2.2.1",
+]
+build-backend = "setuptools.build_meta"
+
+[tool.black]
+include = '\.pyi?$'
+force-exclude = '''
+(
+  ^/xoscar/(_version.py)
+| shared_memory.py
+)
+'''
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope="function"
+markers = [
+    "cuda: mark a test as a cuda case.",
+    "nixl: requires the optional NIXL runtime, without requiring multiple GPUs.",
+    "collective: collective-communication tests (CPU, libuv/TCP Gloo, NCCL, mocks).",
+    "unix: test only runs on Unix platforms.",
+    "linux: test only runs on Linux (e.g. Gloo reduce_scatter/TCP transport).",
+    "windows: test only runs on Windows (libuv transport coverage).",
+]
+log_cli = true
+log_cli_level = "INFO"
+log_cli_format = "%(asctime)s [%(levelname)8s] %(message)s (%(filename)s:%(lineno)s)"
+log_cli_date_format = "%Y-%m-%d %H:%M:%S"
+
+[tool.cibuildwheel]
+build = ["cp311-*", "cp312-*", "cp313-*", "cp314-*", "cp314t-*", "cp315-*", "cp315t-*"]
+skip = "pp* *musllinux* *i686 *-win32"
+manylinux-x86_64-image = "manylinux_2_28"
+
+[tool.cibuildwheel.windows]
+# uv.dll is already bundled next to xoscar_pygloo.pyd. Still repair its dependencies.
+repair-wheel-command = "delvewheel repair --ignore-existing -w {dest_dir} -v {wheel}"
+
+# Keep the glibc 2.17 baseline for CPython 3.11 on Linux x86_64.
+# Newer Python versions need manylinux_2_28 wheels for NumPy and pandas
+# during both build and testing.
+[[tool.cibuildwheel.overrides]]
+select = "cp311-*"
+manylinux-x86_64-image = "manylinux2014"

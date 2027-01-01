@@ -2,14 +2,11 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-if [ ! -f ~/.pypirc ]; then
-    echo "File ~/.pypirc is missing"
-    exit 1
-fi
+# Builds PyPI package from the last commit (e.g. ./extra/shutils/pypi.sh /tmp/dist). Upload is being done by .github/workflows/release.yml
 
-declare -x SCRIPTPATH="${0}"
-SETTINGS="${SCRIPTPATH%/*}/../../lib/core/settings.py"
-VERSION=$(cat $SETTINGS | grep -E "^VERSION =" | cut -d '"' -f 2 | cut -d '.' -f 1-3)
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+OUTPUT="$(mkdir -p "$1" && cd "$1" && pwd)"
+VERSION=$(git -C "$ROOT" show HEAD:lib/core/settings.py | grep -E "^VERSION =" | cut -d '"' -f 2)
 TYPE=pip
 TMP_DIR="$(mktemp -d -t pypi.XXXXXXXX)"
 cleanup() { rm -rf -- "${TMP_DIR:?}"; }
@@ -19,7 +16,7 @@ cat > "$TMP_DIR/setup.py" << EOF
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -45,7 +42,7 @@ setup(
     package_dir={'sqlmap':'sqlmap'},
     include_package_data=True,
     zip_safe=False,
-    # https://pypi.python.org/pypi?%3Aaction=list_classifiers
+    # https://pypi.org/classifiers/
     classifiers=[
         'Development Status :: 5 - Production/Stable',
         'License :: OSI Approved :: GNU General Public License v2 (GPLv2)',
@@ -63,19 +60,12 @@ setup(
     },
 )
 EOF
-cat > "$TMP_DIR/setup.cfg" << "EOF"
-[bdist_wheel]
-universal = 1
-EOF
-wget "https://github.com/sqlmapproject/sqlmap/archive/$VERSION.zip" -O sqlmap.zip
-unzip sqlmap.zip
-rm sqlmap.zip
-mv "sqlmap-$VERSION" sqlmap
+git -C "$ROOT" archive --prefix=sqlmap/ HEAD | tar x
 cat > sqlmap/__init__.py << EOF
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -84,6 +74,10 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lib.utils.library import scan, scanFromRequest, SqlmapError
+
+__all__ = ["scan", "scanFromRequest", "SqlmapError"]
 EOF
 cat > README.rst << "EOF"
 sqlmap
@@ -93,11 +87,11 @@ sqlmap
 
 sqlmap is an open source penetration testing tool that automates the
 process of detecting and exploiting SQL injection flaws and taking over
-of database servers. It comes with a powerful detection engine, many
-niche features for the ultimate penetration tester and a broad range of
-switches lasting from database fingerprinting, over data fetching from
-the database, to accessing the underlying file system and executing
-commands on the operating system via out-of-band connections.
+database servers. It comes with a powerful detection engine, many
+niche features for the ultimate penetration tester, and a broad range of
+switches including database fingerprinting, data fetching from the
+database, accessing the underlying file system, and executing commands
+on the operating system via out-of-band connections.
 
 Screenshots
 -----------
@@ -105,20 +99,23 @@ Screenshots
 .. figure:: https://raw.github.com/wiki/sqlmapproject/sqlmap/images/sqlmap_screenshot.png
    :alt: Screenshot
 
+.. figure:: https://raw.github.com/wiki/sqlmapproject/sqlmap/images/sqlmap_gui_findings.png
+   :alt: Graphical user interface
+
 
 You can visit the `collection of
 screenshots <https://github.com/sqlmapproject/sqlmap/wiki/Screenshots>`__
-demonstrating some of features on the wiki.
+demonstrating some of the features on the wiki.
 
 Installation
 ------------
 
-You can use pip to install and/or upgrade the sqlmap to latest (monthly) tagged version with: ::
+You can use pip to install and/or upgrade sqlmap to the latest (monthly) tagged version with: ::
 
     pip install --upgrade sqlmap
 
 Alternatively, you can download the latest tarball by clicking
-`here <https://github.com/sqlmapproject/sqlmap/tarball/master>`__ or
+`here <https://github.com/sqlmapproject/sqlmap/tarball/master>`__ or the
 latest zipball by clicking
 `here <https://github.com/sqlmapproject/sqlmap/zipball/master>`__.
 
@@ -130,7 +127,7 @@ If you prefer fetching daily updates, you can download sqlmap by cloning the
     git clone --depth 1 https://github.com/sqlmapproject/sqlmap.git sqlmap-dev
 
 sqlmap works out of the box with
-`Python <http://www.python.org/download/>`__ version **2.7** and
+`Python <https://www.python.org/download/>`__ version **2.7** and
 **3.x** on any platform.
 
 Usage
@@ -148,8 +145,20 @@ To get a list of all options and switches use:
 
     sqlmap -hh
 
+To use the graphical user interface (in the web browser) use:
+
+::
+
+    sqlmap --gui
+
+To use the textual user interface (inside of the terminal) use:
+
+::
+
+    sqlmap --tui
+
 You can find a sample run `here <https://asciinema.org/a/46601>`__. To
-get an overview of sqlmap capabilities, list of supported features and
+get an overview of sqlmap capabilities, a list of supported features, and a
 description of all options and switches, along with examples, you are
 advised to consult the `user's
 manual <https://github.com/sqlmapproject/sqlmap/wiki/Usage>`__.
@@ -177,7 +186,7 @@ Links
 -  Frequently Asked Questions (FAQ):
    https://github.com/sqlmapproject/sqlmap/wiki/FAQ
 -  X: https://x.com/sqlmap
--  Demos: http://www.youtube.com/user/inquisb/videos
+-  Demos: https://www.youtube.com/user/inquisb/videos
 -  Screenshots: https://github.com/sqlmapproject/sqlmap/wiki/Screenshots
 
 .. |Python 2.7|3.x| image:: https://img.shields.io/badge/python-2.7|3.x-yellow.svg
@@ -188,9 +197,8 @@ Links
    :target: https://x.com/sqlmap
 
 .. pandoc --from=markdown --to=rst --output=README.rst sqlmap/README.md
-.. http://rst.ninjs.org/
+.. https://web.archive.org/web/20151231145306/http://rst.ninjs.org/
 EOF
-sed -i "s/^VERSION =.*/VERSION = \"$VERSION\"/g" sqlmap/lib/core/settings.py
 sed -i "s/^TYPE =.*/TYPE = \"$TYPE\"/g" sqlmap/lib/core/settings.py
 : > MANIFEST.in
 while IFS= read -r -d '' file; do
@@ -199,7 +207,6 @@ while IFS= read -r -d '' file; do
     esac
     echo "include $file" >> MANIFEST.in
 done < <(find sqlmap -type f -print0)
-python setup.py sdist bdist_wheel
-twine check dist/*
-twine upload --config-file=~/.pypirc dist/*
-rm -rf "$TMP_DIR"
+python3 setup.py -q sdist bdist_wheel --python-tag py2.py3
+twine check --strict dist/*
+cp dist/* "$OUTPUT"

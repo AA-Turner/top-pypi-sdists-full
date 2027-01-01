@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -33,6 +33,7 @@ import hmac
 import math
 import os
 import re
+import signal
 import struct
 import tempfile
 import time
@@ -95,7 +96,6 @@ from lib.core.settings import IS_WIN
 from lib.core.settings import ITOA64
 from lib.core.settings import NULL
 from lib.core.settings import ROTATING_CHARS
-from lib.core.settings import UNICODE_ENCODING
 from lib.core.wordlist import Wordlist
 from lib.utils.bcrypt import bcryptHash
 from thirdparty import six
@@ -131,7 +131,7 @@ def mysql_old_passwd(password, uppercase=True):  # prior to version '4.1'
     """
     Reference(s):
         https://web.archive.org/web/20091205000600/http://www.sfr-fresh.com/unix/privat/tpop3d-1.5.5.tar.gz:a/tpop3d-1.5.5/password.c
-        https://github.com/pwnieexpress/pwn_plug_sources/blob/master/src/darkmysqli/DarkMySQLi.py
+        https://github.com/g13net/PwnBerryPi/blob/master/src/pentest/darkmysqli/DarkMySQLi.py
 
     >>> mysql_old_passwd(password='testpass', uppercase=True)
     '7DCDA0D57290B453'
@@ -139,11 +139,10 @@ def mysql_old_passwd(password, uppercase=True):  # prior to version '4.1'
 
     a, b, c = 1345345333, 7, 0x12345671
 
-    for d in password:
-        if d == ' ' or d == '\t':
+    for e in bytearray(getBytes(password)):
+        if e in (0x20, 0x09):  # Note: space and tab are ignored
             continue
 
-        e = ord(d)
         a ^= (((a & 63) + b) * e) + (a << 8)
         c += (c << 8) ^ a
         b += e
@@ -155,7 +154,7 @@ def mysql_old_passwd(password, uppercase=True):  # prior to version '4.1'
 def postgres_passwd(password, username, uppercase=False):
     """
     Reference(s):
-        http://pentestmonkey.net/blog/cracking-postgres-hashes/
+        https://pentestmonkey.net/blog/cracking-postgres-hashes/
 
     >>> postgres_passwd(password='testpass', username='testuser', uppercase=False)
     'md599e5ea7a6f7c3269995cba3927fd0093'
@@ -186,7 +185,7 @@ def postgres_scram_passwd(password, salt, iterations, **kwargs):  # since versio
 def mssql_new_passwd(password, salt, uppercase=False):  # since version '2012'
     """
     Reference(s):
-        http://hashcat.net/forum/thread-1474.html
+        https://hashcat.net/forum/thread-1474.html
         https://sqlity.net/en/2460/sql-password-hash/
 
     >>> mssql_new_passwd(password='testpass', salt='4086ceb6', uppercase=False)
@@ -203,8 +202,8 @@ def mssql_new_passwd(password, salt, uppercase=False):  # since version '2012'
 def mssql_passwd(password, salt, uppercase=False):  # versions '2005' and '2008'
     """
     Reference(s):
-        http://www.leidecker.info/projects/phrasendrescher/mssql.c
-        https://www.evilfingers.com/tools/GSAuditor.php
+        https://www.leidecker.info/projects/phrasendrescher/mssql.c
+        https://web.archive.org/web/20140330181520/https://www.evilfingers.com/tools/GSAuditor.php
 
     >>> mssql_passwd(password='testpass', salt='4086ceb6', uppercase=False)
     '0x01004086ceb60c90646a8ab9889fe3ed8e5c150b5460ece8425a'
@@ -221,8 +220,8 @@ def mssql_old_passwd(password, salt, uppercase=True):  # version '2000' and befo
     """
     Reference(s):
         www.exploit-db.com/download_pdf/15537/
-        http://www.leidecker.info/projects/phrasendrescher/mssql.c
-        https://www.evilfingers.com/tools/GSAuditor.php
+        https://www.leidecker.info/projects/phrasendrescher/mssql.c
+        https://web.archive.org/web/20140330181520/https://www.evilfingers.com/tools/GSAuditor.php
 
     >>> mssql_old_passwd(password='testpass', salt='4086ceb6', uppercase=True)
     '0x01004086CEB60C90646A8AB9889FE3ED8E5C150B5460ECE8425AC7BB7255C0C81D79AA5D0E93D4BB077FB9A51DA0'
@@ -231,16 +230,16 @@ def mssql_old_passwd(password, salt, uppercase=True):  # version '2000' and befo
     binsalt = decodeHex(salt)
     unistr = getUnicode(password).encode("utf-16-le")   # MSSQL hashes the password as UCS-2/UTF-16LE
 
-    retVal = "0100%s%s%s" % (salt, sha1(unistr + binsalt).hexdigest(), sha1(unistr.upper() + binsalt).hexdigest())
+    retVal = "0100%s%s%s" % (salt, sha1(unistr + binsalt).hexdigest(), sha1(getUnicode(password).upper().encode("utf-16-le") + binsalt).hexdigest())
 
     return "0x%s" % (retVal.upper() if uppercase else retVal.lower())
 
 def oracle_passwd(password, salt, uppercase=True):
     """
     Reference(s):
-        https://www.evilfingers.com/tools/GSAuditor.php
-        http://www.notesbit.com/index.php/scripts-oracle/oracle-11g-new-password-algorithm-is-revealed-by-seclistsorg/
-        http://seclists.org/bugtraq/2007/Sep/304
+        https://web.archive.org/web/20140330181520/https://www.evilfingers.com/tools/GSAuditor.php
+        https://web.archive.org/web/20110708031420/http://www.notesbit.com/index.php/scripts-oracle/oracle-11g-new-password-algorithm-is-revealed-by-seclistsorg/
+        https://seclists.org/bugtraq/2007/Sep/304
 
     >>> oracle_passwd(password='SHAlala', salt='1B7B5F82B7235E9E182C', uppercase=True)
     'S:2BFCFDF5895014EE9BB2B9BA067B01E0389BB5711B7B5F82B7235E9E182C'
@@ -256,7 +255,7 @@ def oracle_passwd(password, salt, uppercase=True):
 def oracle_12c_passwd(password, salt, uppercase=False, **kwargs):  # 'T:' verifier since version '12c' (PBKDF2-HMAC-SHA512 then SHA-512)
     """
     Reference(s):
-        https://www.trustwave.com/en-us/resources/blogs/spiderlabs-blog/changes-in-oracle-database-12c-password-hashes/
+        https://web.archive.org/web/20250806151158/https://www.trustwave.com/en-us/resources/blogs/spiderlabs-blog/changes-in-oracle-database-12c-password-hashes/
         https://hashcat.net/wiki/doku.php?id=example_hashes (mode 12300)
 
     >>> oracle_12c_passwd(password='hashcat', salt='34141655046766111066420254008225', uppercase=True)
@@ -272,7 +271,7 @@ def oracle_12c_passwd(password, salt, uppercase=False, **kwargs):  # 'T:' verifi
 def oracle_old_passwd(password, username, uppercase=True):  # prior to version '11g'
     """
     Reference(s):
-        http://www.notesbit.com/index.php/scripts-oracle/oracle-11g-new-password-algorithm-is-revealed-by-seclistsorg/
+        https://web.archive.org/web/20110708031420/http://www.notesbit.com/index.php/scripts-oracle/oracle-11g-new-password-algorithm-is-revealed-by-seclistsorg/
 
     >>> oracle_old_passwd(password='tiger', username='scott', uppercase=True)
     'F894844C34402B67'
@@ -280,7 +279,7 @@ def oracle_old_passwd(password, username, uppercase=True):  # prior to version '
 
     IV, pad = b"\0" * 8, b"\0"
 
-    unistr = b"".join((b"\0" + _.encode(UNICODE_ENCODING)) if ord(_) < 256 else _.encode(UNICODE_ENCODING) for _ in (getUnicode(username) + getUnicode(password)).upper())
+    unistr = (getUnicode(username) + getUnicode(password)).upper().encode("utf-16-be")
 
     if des.__module__ == "Crypto.Cipher.DES":
         unistr += b"\0" * ((8 - len(unistr) % 8) & 7)
@@ -321,6 +320,14 @@ def sha1_generic_passwd(password, uppercase=False):
     retVal = sha1(password).hexdigest()
 
     return retVal.upper() if uppercase else retVal.lower()
+
+def base64_generic_passwd(password, digestmod, **kwargs):
+    """
+    >>> base64_generic_passwd(password='testpass', digestmod=md5)
+    'F5rUXGziy5fPECniEgRugQ=='
+    """
+
+    return getText(base64.b64encode(digestmod(getBytes(password)).digest()))
 
 def apache_sha1_passwd(password, **kwargs):
     """
@@ -408,16 +415,16 @@ def sha512_generic_passwd(password, uppercase=False):
 def crypt_generic_passwd(password, salt, **kwargs):
     """
     Reference(s):
-        http://docs.python.org/library/crypt.html
-        http://helpful.knobs-dials.com/index.php/Hashing_notes
-        http://php.net/manual/en/function.crypt.php
-        http://carey.geek.nz/code/python-fcrypt/
+        https://docs.python.org/library/crypt.html
+        https://helpful.knobs-dials.com/index.php/Hashing_notes
+        https://php.net/manual/en/function.crypt.php
+        https://carey.geek.nz/code/python-fcrypt/
 
     >>> crypt_generic_passwd(password='rasmuslerdorf', salt='rl', uppercase=False)
     'rl.3StKT.4T8M'
     """
 
-    password = getText(password)  # crypt.crypt() requires native str (unicode on Py3, bytes on Py2/PyPy), unlike the hashlib-based functions here
+    password = getBytes(password) if six.PY2 else getText(password)  # crypt.crypt() requires native str (unicode on Py3, bytes on Py2/PyPy), unlike the hashlib-based functions here
 
     return getText(crypt(password, salt))
 
@@ -619,7 +626,7 @@ def joomla_passwd(password, salt, **kwargs):
 
 def django_md5_passwd(password, salt, **kwargs):
     """
-    Reference: https://github.com/jay0lee/GAM/blob/master/src/passlib/handlers/django.py
+    Reference: https://foss.heptapod.net/python-libs/passlib/-/blob/branch/stable/passlib/handlers/django.py
 
     >>> django_md5_passwd(password='testpass', salt='salt')
     'md5$salt$972141bcbcb6a0acc96e92309175b3c5'
@@ -629,7 +636,7 @@ def django_md5_passwd(password, salt, **kwargs):
 
 def django_sha1_passwd(password, salt, **kwargs):
     """
-    Reference: https://github.com/jay0lee/GAM/blob/master/src/passlib/handlers/django.py
+    Reference: https://foss.heptapod.net/python-libs/passlib/-/blob/branch/stable/passlib/handlers/django.py
 
     >>> django_sha1_passwd(password='testpass', salt='salt')
     'sha1$salt$6ce0e522aba69d8baa873f01420fccd0250fc5b2'
@@ -657,7 +664,7 @@ def werkzeug_pbkdf2_passwd(password, salt, iterations, digestmod="sha256", **kwa
     'pbkdf2:sha256:1000$salt$3770cb26cb4427a9888e9d1fabf291707989ff816d3331d8996f5f047722fda2'
     """
 
-    dk = pbkdf2_hmac(digestmod, getBytes(password), getBytes(salt), iterations)
+    dk = pbkdf2_hmac(str(digestmod), getBytes(password), getBytes(salt), iterations)
 
     return "pbkdf2:%s:%d$%s$%s" % (digestmod, iterations, salt, getText(encodeHex(dk, binary=False)))
 
@@ -711,7 +718,7 @@ def phpass_passwd(password, salt, count, prefix, **kwargs):
     """
     Reference(s):
         https://web.archive.org/web/20120219120128/packetstormsecurity.org/files/74448/phpassbrute.py.txt
-        http://scriptserver.mainframe8.com/wordpress_password_hasher.php
+        https://web.archive.org/web/20240918071506/http://scriptserver.mainframe8.com/wordpress_password_hasher.php
         https://www.openwall.com/phpass/
         https://github.com/jedie/django-phpBB3/blob/master/django_phpBB3/hashers.py
 
@@ -813,10 +820,10 @@ __functions__ = {
     HASH.SSHA: ssha_passwd,
     HASH.SSHA256: ssha256_passwd,
     HASH.SSHA512: ssha512_passwd,
-    HASH.MD5_BASE64: md5_generic_passwd,
-    HASH.SHA1_BASE64: sha1_generic_passwd,
-    HASH.SHA256_BASE64: sha256_generic_passwd,
-    HASH.SHA512_BASE64: sha512_generic_passwd,
+    HASH.MD5_BASE64: base64_generic_passwd,
+    HASH.SHA1_BASE64: base64_generic_passwd,
+    HASH.SHA256_BASE64: base64_generic_passwd,
+    HASH.SHA512_BASE64: base64_generic_passwd,
 }
 
 if _scrypt is not None:
@@ -853,7 +860,8 @@ HASHCAT_MODES = {
     HASH.SHA512_UNIX_CRYPT: 1800,
     HASH.BCRYPT: 3200,
     HASH.PHPASS: 400,
-    HASH.VBULLETIN: 2611,
+    HASH.VBULLETIN: 2711,
+    HASH.VBULLETIN_OLD: 2611,
     HASH.DJANGO_SHA1: 124,
     HASH.DJANGO_PBKDF2_SHA256: 10000,
 }
@@ -861,6 +869,20 @@ HASHCAT_MODES = {
 def _finalize(retVal, results, processes, attack_info=None):
     if _multiprocessing:
         gc.enable()
+
+    items = []
+    retries = 0
+
+    # Note: has to be done before terminating, as process(es) can't finish until all of their results are read
+    while retVal:
+        alive = any(_.is_alive() for _ in processes)
+
+        try:
+            items.append(retVal.get(timeout=0.1) if alive else retVal.get(block=False))
+        except _queue.Empty:
+            retries += 1
+            if not alive or retries > 10:
+                break
 
     # NOTE: https://github.com/sqlmapproject/sqlmap/issues/4367
     # NOTE: https://dzone.com/articles/python-101-creating-multiple-processes
@@ -877,18 +899,19 @@ def _finalize(retVal, results, processes, attack_info=None):
         if conf.hashDB:
             conf.hashDB.beginTransaction()
 
-        while not retVal.empty():
-            user, hash_, word = item = retVal.get(block=False)
-            results.append(item)
-            removals.add((user, hash_))
-            hashDBWrite(hash_, word)
+        try:
+            for item in items:
+                user, hash_, word = item
+                results.append(item)
+                removals.add((user, hash_))
+                hashDBWrite(hash_, word)
 
-        for item in list(attack_info or []):
-            if (item[0][0], item[0][1]) in removals:
-                attack_info.remove(item)
-
-        if conf.hashDB:
-            conf.hashDB.endTransaction()
+            for item in list(attack_info or []):
+                if (item[0][0], item[0][1]) in removals:
+                    attack_info.remove(item)
+        finally:
+            if conf.hashDB:
+                conf.hashDB.endTransaction()
 
         if hasattr(retVal, "close"):
             retVal.close()
@@ -920,7 +943,7 @@ def storeHashesToFile(attack_dict):
 
     if kb.choices.storeHashes is None:
         message = "do you want to store hashes to a temporary file "
-        message += "for eventual further processing with other tools [y/N] "
+        message += "for further processing with other tools? [y/N] "
 
         kb.choices.storeHashes = readInput(message, default='N', boolean=True)
 
@@ -1024,7 +1047,7 @@ def attackDumpedTable():
 
                         attack_dict[table[col_user]["values"][i]].append(value)
                     else:
-                        attack_dict["%s%d" % (DUMMY_USER_PREFIX, i)] = [value]
+                        attack_dict.setdefault("%s%d" % (DUMMY_USER_PREFIX, i), []).append(value)
 
                     col_passwords.add(column)
 
@@ -1077,6 +1100,8 @@ def hashRecognition(value):
     True
     >>> hashRecognition("foobar") == None
     True
+    >>> hashRecognition("4111111111111111") == None
+    True
     """
 
     retVal = None
@@ -1108,15 +1133,21 @@ def hashRecognition(value):
 
     return retVal
 
-def _bruteProcessVariantA(attack_info, hash_regex, suffix, retVal, proc_id, proc_count, wordlists, custom_wordlist, api):
+def _initWorker(proc_count):
     if IS_WIN:
         coloramainit()
+
+    if hasattr(proc_count, "value"):  # Note: inherited (Python level) handler can't run while the (separate) process is waiting for a lock
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+def _bruteProcessVariantA(attack_info, hash_regex, suffix, retVal, proc_id, proc_count, wordlists, custom_wordlist, api, proc_total=0):
+    _initWorker(proc_count)
 
     count = 0
     rotator = 0
     hashes = set(item[0][1] for item in attack_info)
 
-    wordlist = Wordlist(wordlists, proc_id, getattr(proc_count, "value", 0), custom_wordlist)
+    wordlist = Wordlist(wordlists, proc_id, proc_total, custom_wordlist)  # Note: not using (live) proc_count.value as faster processes could have already decremented it
 
     try:
         for word in wordlist:
@@ -1187,14 +1218,13 @@ def _bruteProcessVariantA(attack_info, hash_regex, suffix, retVal, proc_id, proc
             with proc_count.get_lock():
                 proc_count.value -= 1
 
-def _bruteProcessVariantB(user, hash_, kwargs, hash_regex, suffix, retVal, found, proc_id, proc_count, wordlists, custom_wordlist, api):
-    if IS_WIN:
-        coloramainit()
+def _bruteProcessVariantB(user, hash_, kwargs, hash_regex, suffix, retVal, found, proc_id, proc_count, wordlists, custom_wordlist, api, proc_total=0):
+    _initWorker(proc_count)
 
     count = 0
     rotator = 0
 
-    wordlist = Wordlist(wordlists, proc_id, getattr(proc_count, "value", 0), custom_wordlist)
+    wordlist = Wordlist(wordlists, proc_id, proc_total, custom_wordlist)  # Note: not using (live) proc_count.value as faster processes could have already decremented it
 
     try:
         for word in wordlist:
@@ -1267,21 +1297,20 @@ def _bruteProcessVariantB(user, hash_, kwargs, hash_regex, suffix, retVal, found
             with proc_count.get_lock():
                 proc_count.value -= 1
 
-def _bruteProcessVariantSalted(attack_info, hash_regex, suffix, retVal, proc_id, proc_count, wordlists, custom_wordlist, api, deadline):
+def _bruteProcessVariantSalted(attack_info, hash_regex, suffix, retVal, proc_id, proc_count, wordlists, custom_wordlist, api, deadline, proc_total=0):
     # Candidate-major crack for the very slow, per-hash-salted algorithms (bcrypt): the OUTER loop is the
     # candidate word (partitioned across processes) and the INNER loop is every still-unsolved hash, each
     # verified with its own salt. Trying the most common passwords against ALL hashes first means a weak
     # account anywhere in a dumped table is found in the first rounds - a hash-major loop would instead grind
     # the whole wordlist on row 1 before ever testing row 2. Bounded by `deadline` so hundreds of separately
     # salted hashes can't become an hours-long run; whatever is left is meant for a dedicated tool.
-    if IS_WIN:
-        coloramainit()
+    _initWorker(proc_count)
 
     count = 0
     rotator = 0
     remaining = attack_info[:]   # per-process (post-fork) copy; shrinks as this process solves hashes
 
-    wordlist = Wordlist(wordlists, proc_id, getattr(proc_count, "value", 0), custom_wordlist)
+    wordlist = Wordlist(wordlists, proc_id, proc_total, custom_wordlist)  # Note: not using (live) proc_count.value as faster processes could have already decremented it
 
     try:
         for word in wordlist:
@@ -1424,17 +1453,17 @@ def dictionaryAttack(attack_dict):
                             hash_ = hash_.lower()
 
                         if hash_regex in (HASH.MD5_BASE64, HASH.SHA1_BASE64, HASH.SHA256_BASE64, HASH.SHA512_BASE64):
-                            item = [(user, encodeHex(decodeBase64(hash_, binary=True), binary=False)), {}]
+                            item = [(user, hash_), {"digestmod": {HASH.MD5_BASE64: md5, HASH.SHA1_BASE64: sha1, HASH.SHA256_BASE64: sha256, HASH.SHA512_BASE64: sha512}[hash_regex]}]
                         elif hash_regex in (HASH.MYSQL, HASH.MYSQL_OLD, HASH.MD5_GENERIC, HASH.SHA1_GENERIC, HASH.SHA224_GENERIC, HASH.SHA256_GENERIC, HASH.SHA384_GENERIC, HASH.SHA512_GENERIC, HASH.APACHE_SHA1):
                             if hash_.startswith("0x"):  # Reference: https://docs.microsoft.com/en-us/sql/t-sql/functions/hashbytes-transact-sql?view=sql-server-2017
                                 hash_ = hash_[2:]
                             item = [(user, hash_), {}]
                         elif hash_regex in (HASH.SSHA,):
-                            item = [(user, hash_), {"salt": decodeBase64(hash_, binary=True)[20:]}]
+                            item = [(user, hash_), {"salt": decodeBase64(hash_[6:], binary=True)[20:]}]
                         elif hash_regex in (HASH.SSHA256,):
-                            item = [(user, hash_), {"salt": decodeBase64(hash_, binary=True)[32:]}]
+                            item = [(user, hash_), {"salt": decodeBase64(hash_[9:], binary=True)[32:]}]
                         elif hash_regex in (HASH.SSHA512,):
-                            item = [(user, hash_), {"salt": decodeBase64(hash_, binary=True)[64:]}]
+                            item = [(user, hash_), {"salt": decodeBase64(hash_[9:], binary=True)[64:]}]
                         elif hash_regex in (HASH.ORACLE_OLD, HASH.POSTGRES):
                             item = [(user, hash_), {'username': user}]
                         elif hash_regex in (HASH.ORACLE,):
@@ -1461,7 +1490,7 @@ def dictionaryAttack(attack_dict):
                             _ = hash_.split('*')
                             item = [(user, hash_), {"salt": decodeHex(_[1]), "rounds": int(_[0].split('$')[-1], 16) * 1000, "prefix": hash_[:hash_.rindex('*') + 1]}]
                         elif hash_regex in (HASH.JOOMLA, HASH.VBULLETIN, HASH.VBULLETIN_OLD, HASH.OSCOMMERCE_OLD):
-                            item = [(user, hash_), {"salt": hash_.split(':')[-1]}]
+                            item = [(user, hash_), {"salt": hash_.split(':', 1)[-1]}]
                         elif hash_regex in (HASH.DJANGO_MD5, HASH.DJANGO_SHA1):
                             item = [(user, hash_), {"salt": hash_.split('$')[1]}]
                         elif hash_regex in (HASH.DJANGO_PBKDF2_SHA256,):
@@ -1499,24 +1528,25 @@ def dictionaryAttack(attack_dict):
         if not attack_info:
             continue
 
+        # the slowest of the remaining methods hence smaller default dict
+        defaultPaths = [paths.SMALL_DICT if hash_regex in (HASH.ORACLE_OLD, HASH.ORACLE_12C, HASH.PHPASS, HASH.SHA256_UNIX_CRYPT, HASH.SHA512_UNIX_CRYPT, HASH.WERKZEUG_SCRYPT, HASH.MYSQL_SHA2) else paths.WORDLIST]
+
         # the pure-Python bcrypt is so slow (seconds per candidate) that even the small dictionary would take
         # many hours; it uses the built-in COMMON_PASSWORDS list (no file), tried candidate-major under a time
         # budget below, and points at a dedicated tool for anything beyond it
         if hash_regex in (HASH.BCRYPT, HASH.WORDPRESS_BCRYPT):
-            warnMsg = "bcrypt hashing is very slow in pure Python; trying only the most common passwords. "
+            warnMsg = "bcrypt hashing is very slow in pure Python, so only the most common passwords will be tried. "
             warnMsg += "For an exhaustive attack use a dedicated tool"
             if hash_regex in HASHCAT_MODES:
                 warnMsg += " (e.g. 'hashcat -m %d')" % HASHCAT_MODES[hash_regex]
             singleTimeWarnMessage(warnMsg)
 
+        elif kb.wordlists in ([paths.SMALL_DICT], [paths.WORDLIST]):  # Note: default dictionary depends on the hash type
+            kb.wordlists = defaultPaths
+
         elif not kb.wordlists:
             while not kb.wordlists:
-
-                # the slowest of the remaining methods hence smaller default dict
-                if hash_regex in (HASH.ORACLE_OLD, HASH.ORACLE_12C, HASH.PHPASS, HASH.SHA256_UNIX_CRYPT, HASH.SHA512_UNIX_CRYPT, HASH.WERKZEUG_SCRYPT, HASH.MYSQL_SHA2):
-                    dictPaths = [paths.SMALL_DICT]
-                else:
-                    dictPaths = [paths.WORDLIST]
+                dictPaths = list(defaultPaths)
 
                 message = "what dictionary do you want to use?\n"
                 message += "[1] default dictionary file '%s' (press Enter)\n" % dictPaths[0]
@@ -1599,17 +1629,21 @@ def dictionaryAttack(attack_dict):
                         count = _multiprocessing.Value('i', _multiprocessing.cpu_count())
 
                         for i in xrange(_multiprocessing.cpu_count()):
-                            process = _multiprocessing.Process(target=_bruteProcessVariantA, args=(attack_info, hash_regex, suffix, retVal, i, count, kb.wordlists, custom_wordlist, conf.api))
+                            process = _multiprocessing.Process(target=_bruteProcessVariantA, args=(attack_info, hash_regex, suffix, retVal, i, count, kb.wordlists, custom_wordlist, conf.api, _multiprocessing.cpu_count()))
                             processes.append(process)
 
                         for process in processes:
                             process.daemon = True
                             process.start()
 
-                        while count.value > 0:
+                        while count.value > 0 and any(_.is_alive() for _ in processes):
                             time.sleep(0.5)
 
-                    else:
+                        if count.value > 0:  # worker(s) died without finishing (e.g. a launcher re-running the main script in 'spawn' workers - #6200)
+                            _multiprocessing = None
+                            gc.enable()
+
+                    if not _multiprocessing:
                         warnMsg = "multiprocessing hash cracking is currently "
                         warnMsg += "%s on this platform" % ("not supported" if not conf.disableMulti else "disabled")
                         singleTimeWarnMessage(warnMsg)
@@ -1659,17 +1693,21 @@ def dictionaryAttack(attack_dict):
                         count = _multiprocessing.Value('i', _multiprocessing.cpu_count())
 
                         for i in xrange(_multiprocessing.cpu_count()):
-                            process = _multiprocessing.Process(target=_bruteProcessVariantSalted, args=(attack_info, hash_regex, suffix, retVal, i, count, [], bcryptWordlist, conf.api, deadline))
+                            process = _multiprocessing.Process(target=_bruteProcessVariantSalted, args=(attack_info, hash_regex, suffix, retVal, i, count, [], bcryptWordlist, conf.api, deadline, _multiprocessing.cpu_count()))
                             processes.append(process)
 
                         for process in processes:
                             process.daemon = True
                             process.start()
 
-                        while count.value > 0:
+                        while count.value > 0 and any(_.is_alive() for _ in processes):
                             time.sleep(0.5)
 
-                    else:
+                        if count.value > 0:  # worker(s) died without finishing (e.g. a launcher re-running the main script in 'spawn' workers - #6200)
+                            _multiprocessing = None
+                            gc.enable()
+
+                    if not _multiprocessing:
                         warnMsg = "multiprocessing hash cracking is currently "
                         warnMsg += "%s on this platform" % ("not supported" if not conf.disableMulti else "disabled")
                         singleTimeWarnMessage(warnMsg)
@@ -1689,14 +1727,16 @@ def dictionaryAttack(attack_dict):
             clearConsoleLine()
 
             if attack_info and not processException:  # _finalize() drops solved hashes, so any left are uncracked
-                warnMsg = "%d bcrypt hash(es) not cracked with common passwords; " % len(attack_info)
-                warnMsg += "use a dedicated tool for an exhaustive attack"
+                warnMsg = "%d bcrypt hash(es) not cracked with common passwords. " % len(attack_info)
+                warnMsg += "Use a dedicated tool for an exhaustive attack"
                 if hash_regex in HASHCAT_MODES:
                     warnMsg += " (e.g. 'hashcat -m %d')" % HASHCAT_MODES[hash_regex]
                 logger.warning(warnMsg)
 
         else:
-            for ((user, hash_), kwargs) in attack_info:
+            # Snapshot: _finalize() removes solved entries from attack_info after each item, and
+            # iterating the live list while it shrinks skips the next hash (every other salted hash).
+            for ((user, hash_), kwargs) in list(attack_info):
                 if processException:
                     break
 
@@ -1731,19 +1771,23 @@ def dictionaryAttack(attack_dict):
                             count = _multiprocessing.Value('i', _multiprocessing.cpu_count())
 
                             for i in xrange(_multiprocessing.cpu_count()):
-                                process = _multiprocessing.Process(target=_bruteProcessVariantB, args=(user, hash_, kwargs, hash_regex, suffix, retVal, found_, i, count, kb.wordlists, custom_wordlist, conf.api))
+                                process = _multiprocessing.Process(target=_bruteProcessVariantB, args=(user, hash_, kwargs, hash_regex, suffix, retVal, found_, i, count, kb.wordlists, custom_wordlist, conf.api, _multiprocessing.cpu_count()))
                                 processes.append(process)
 
                             for process in processes:
                                 process.daemon = True
                                 process.start()
 
-                            while count.value > 0:
+                            while count.value > 0 and any(_.is_alive() for _ in processes):
                                 time.sleep(0.5)
 
                             found = found_.value != 0
 
-                        else:
+                            if count.value > 0:  # worker(s) died without finishing (e.g. a launcher re-running the main script in 'spawn' workers - #6200)
+                                _multiprocessing = None
+                                gc.enable()
+
+                        if not _multiprocessing:
                             warnMsg = "multiprocessing hash cracking is currently "
                             warnMsg += "%s on this platform" % ("not supported" if not conf.disableMulti else "disabled")
                             singleTimeWarnMessage(warnMsg)
@@ -1794,13 +1838,16 @@ def crackHashFile(hashFile):
     attack_dict = {}
 
     check = None
-    for line in getFileItems(conf.hashFile):
+    for line in getFileItems(conf.hashFile, commentPrefix=None):
+        if line.startswith('#'):  # Note: only whole comment lines (salts can contain '#')
+            continue
+
         if check is None and not attack_dict and ':' in line:
             check = any(re.search(_, line) for _ in getPublicTypeMembers(HASH, True))
 
         if ':' in line and check is False:
             user, hash_ = line.split(':', 1)
-            attack_dict[user] = [hash_]
+            attack_dict.setdefault(user, []).append(hash_)
         else:
             attack_dict["%s%d" % (DUMMY_USER_PREFIX, i)] = [line]
             i += 1

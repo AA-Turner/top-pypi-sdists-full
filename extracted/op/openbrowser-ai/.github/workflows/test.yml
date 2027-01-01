@@ -1,0 +1,525 @@
+# Fast, honest CI.
+#
+# - PRs run the tests the diff can reach, on Ubuntu, in six measured shards.
+# - The merge queue runs the full non-integration suite on Ubuntu and macOS.
+# - Lint, format, and type check are a ratchet: existing findings are visible,
+#   new findings fail the job.
+# - No retries, no widened timeouts, no skipped test selection.
+#
+# The full suite means `pytest -m "not integration"`. Integration tests need a
+# real browser and remain a separate lane; this workflow does not claim they ran.
+
+name: Tests
+
+on:
+  pull_request:
+    branches: [main, develop]
+  merge_group:
+  push:
+    branches: [main, develop]
+  schedule:
+    # GitHub can delay a run scheduled on the hour. Minute 17 keeps the daily
+    # suite off the busiest minute and reduces queueing delay.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  # A schedule run once fired off-cron after this file changed on main, joined
+  # the push run's group, and cancelled it. Scope the group by event so
+  # schedule, push, and dispatch runs on the same ref never cancel each other.
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.9.15"
+  SHARDS: "6"
+  RUST_VERSION: "1.100.1"
+  TIMINGS_KEY: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+
+jobs:
+  selection-guard:
+    name: selection-guard
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-extras
+      - name: Select tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            uv run --locked python scripts/ci/select_tests.py \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --output "$RUNNER_TEMP/selection.json" --summary
+          else
+            uv run --locked python scripts/ci/select_tests.py --force-all \
+              --output "$RUNNER_TEMP/selection.json" --summary
+          fi
+      - name: Verify shard coverage and balance
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python scripts/ci/shard_tests.py \
+            --selection "$RUNNER_TEMP/selection.json" \
+            --timings tests/ci/test_timings.json \
+            --shards "$SHARDS" --verify-all
+      - name: Run selector and sharder tests
+        run: |
+          uv run --locked python scripts/ci/budget.py --name selection-guard -- \
+            uv run --locked pytest tests/ci/test_select_tests.py \
+            tests/ci/test_shard_tests.py tests/ci/test_split_shard.py \
+            tests/ci/test_check_baseline.py tests/ci/test_audit_runs.py \
+            tests/ci/test_record_timings.py tests/ci/test_merge_queue.py \
+            tests/ci/test_merge_queue_runner.py -q --tb=short -p no:cacheprovider
+      - name: Prove selection catches a planted break
+        if: github.event_name != 'pull_request'
+        run: |
+          uv run --locked python scripts/ci/budget.py --name selection-guard -- \
+            uv run --locked python scripts/ci/prove_selection.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selection
+          path: ${{ runner.temp }}/selection.json
+          retention-days: 1
+
+  mcp-signal-cleanup:
+    name: MCP signal cleanup
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-extras
+      - uses: browser-actions/setup-chrome@v1
+        id: setup-chrome
+        with:
+          chrome-version: stable
+      - name: Expose Chrome to OpenBrowser
+        run: sudo ln -sf "${{ steps.setup-chrome.outputs.chrome-path }}" /usr/local/bin/google-chrome
+      - name: Verify termination cleanup on Linux
+        run: |
+          uv run --locked pytest \
+            tests/test_mcp_lean_transport.py \
+            -k "signal_shutdown_reaps_browser or sigkill_reaps_browser_on_linux" \
+            -q --tb=short -p no:cacheprovider
+
+  static:
+    name: static
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-extras
+      - name: Run Ruff, format, Pyright, and backend compile
+        run: uv run --locked python scripts/ci/budget.py --name static -- ./scripts/ci/run_static.sh .
+      - name: Validate skills.sh manifest
+        run: uv run --locked python scripts/ci/validate_skills_manifest.py
+
+  test:
+    name: Test ${{ matrix.os }} shard ${{ matrix.shard }}/6
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.CI_UBUNTU_RUNNER || 'ubuntu-latest') || (vars.CI_MACOS_RUNNER || 'macos-latest') }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Restore recorded test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: tests/ci/test_timings.json
+          key: test-timings-${{ env.TIMINGS_KEY }}-${{ github.run_id }}
+          restore-keys: test-timings-${{ env.TIMINGS_KEY }}-
+          fail-on-cache-miss: false
+      - run: uv sync --locked --all-extras
+      - name: Select and shard tests
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            uv run --locked python scripts/ci/select_tests.py \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --output "$RUNNER_TEMP/selection.json" --summary
+          else
+            uv run --locked python scripts/ci/select_tests.py --force-all \
+              --output "$RUNNER_TEMP/selection.json" --summary
+          fi
+          uv run --locked python scripts/ci/shard_tests.py \
+            --selection "$RUNNER_TEMP/selection.json" \
+            --timings tests/ci/test_timings.json \
+            --shards "$SHARDS" --shard "${{ matrix.shard }}" --output shard.txt
+          echo "needs_mcp1=$(jq -r '.needs_mcp1' "$RUNNER_TEMP/selection.json")" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq -r '.files | length' "$RUNNER_TEMP/selection.json")" >> "$GITHUB_OUTPUT"
+      - name: Prepare isolated MCP 1.x compatibility client
+        if: steps.select.outputs.needs_mcp1 == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --python "$PYTHON_VERSION" "$RUNNER_TEMP/mcp1-client"
+          uv pip install --python "$RUNNER_TEMP/mcp1-client/bin/python" "mcp==1.26.0"
+          "$RUNNER_TEMP/mcp1-client/bin/python" -c \
+            'from importlib.metadata import version; assert version("mcp") == "1.26.0"'
+          echo "OPENBROWSER_TEST_MCP1_PYTHON=$RUNNER_TEMP/mcp1-client/bin/python" >> "$GITHUB_ENV"
+      - name: Run selected tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -s shard.txt ]; then
+            echo "no selected tests for shard ${{ matrix.shard }}"
+            exit 0
+          fi
+          uv run --locked python scripts/ci/split_shard.py \
+            --input shard.txt \
+            --serial-file tests/test_navigation.py \
+            --parallel-output parallel.txt \
+            --serial-output serial.txt
+
+          run_group() {
+            local name="$1" list="$2" workers="$3" junit="$4"
+            local group=()
+            while IFS= read -r file; do
+              if [ -n "$file" ]; then
+                group+=("$file")
+              fi
+            done < "$list"
+            if [ ${#group[@]} -eq 0 ]; then
+              return 0
+            fi
+            local budget_flag=""
+            if [ "$name" = "test-parallel" ] && [ "${{ matrix.os }}" = "macos-latest" ]; then
+              # macOS runners are slower; 150 matches the declared test-shard budget.
+              budget_flag="--budget 150"
+            fi
+            local collect_status
+            uv run --locked pytest "${group[@]}" -q -m "not integration" \
+              --collect-only > "/tmp/collect-${name}.txt" 2>&1
+            collect_status=$?
+            if [ "$collect_status" -eq 5 ]; then
+              return 0
+            fi
+            if [ "$collect_status" -ne 0 ]; then
+              cat "/tmp/collect-${name}.txt"
+              return "$collect_status"
+            fi
+            if [ "$workers" = "0" ]; then
+              uv run --locked python scripts/ci/budget.py --name "$name" $budget_flag -- \
+                uv run --locked pytest "${group[@]}" -v -o faulthandler_timeout=170 -m "not integration" \
+                -n 0 --tb=short --junitxml="$junit"
+            else
+              uv run --locked python scripts/ci/budget.py --name "$name" $budget_flag -- \
+                uv run --locked pytest "${group[@]}" -v -o faulthandler_timeout=170 -m "not integration" \
+                -n "$workers" --dist load --tb=short --junitxml="$junit"
+            fi
+          }
+
+          set +e
+          run_group test-parallel parallel.txt 4 \
+            "junit-${{ matrix.os }}-${{ matrix.shard }}-parallel.xml"
+          parallel_status=$?
+          run_group test-serial serial.txt 0 \
+            "junit-${{ matrix.os }}-${{ matrix.shard }}-serial.xml"
+          serial_status=$?
+          set -e
+          if [ "$parallel_status" -ne 0 ] || [ "$serial_status" -ne 0 ]; then
+            echo "test groups failed: parallel=$parallel_status serial=$serial_status" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.os }}-${{ matrix.shard }}
+          path: junit-${{ matrix.os }}-${{ matrix.shard }}*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  backend-smoke:
+    name: backend-smoke
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Build and import the app once
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --locked
+          uv run --locked python -c \
+            'import app.main; from fastapi import FastAPI; assert isinstance(app.main.app, FastAPI); import app.main as again; assert again.app is app.main.app'
+
+  frontend-static:
+    name: frontend-static
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: bun install --frozen-lockfile
+      - name: Type check frontend
+        working-directory: frontend
+        run: bun check
+      - name: Lint frontend with Oxlint
+        working-directory: frontend
+        run: bun run lint:oxlint
+      - name: Check frontend formatting
+        working-directory: frontend
+        run: bun run fmt:check
+      - name: Lint frontend
+        working-directory: frontend
+        run: bun run lint
+      - name: Build frontend
+        working-directory: frontend
+        run: bun run build
+
+  rust-runtime:
+    name: rust-runtime ${{ matrix.os }}
+    # Standard runners are free for the public repository only, so these literal
+    # labels ignore the CI_*_RUNNER variables and other repositories skip the job.
+    if: github.repository == 'billy-enrizky/openbrowser-ai'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    env:
+      OPENBROWSER_BROKER_SECRET_BACKEND: file
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_VERSION"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-runtime-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast
+
+  extension-smoke:
+    name: extension-smoke ${{ matrix.os }}
+    if: github.repository == 'billy-enrizky/openbrowser-ai'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: extension-smoke-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build the broker, the native host and the stand-in agent
+        working-directory: rust
+        run: |
+          cargo build --locked -p openbrowser-broker -p openbrowser-native-host --bins --examples
+          cargo build --locked --release --target wasm32-unknown-unknown -p openbrowser-wasm
+      - name: Build the extension
+        working-directory: extension
+        run: bun install --frozen-lockfile && bun run build
+      - name: Prove that a missing native host fails the check
+        run: |
+          if uv run --no-project --with websockets==15.0.1 python scripts/ci/extension_smoke.py --without-native-host --artifacts smoke-without-host; then
+            echo "the check passed without a native host" >&2
+            exit 1
+          fi
+      - name: Start, control and stop an agent from the extension
+        run: uv run --no-project --with websockets==15.0.1 python scripts/ci/extension_smoke.py
+      - name: Click through the first setup to an answer that remembers
+        run: uv run --no-project --with websockets==15.0.1 python scripts/ci/extension_setup_check.py
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: extension-smoke-${{ matrix.os }}
+          path: |
+            extension-smoke
+            smoke-without-host
+            extension-setup-check
+
+  record-timings:
+    name: record-timings
+    needs: [test]
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: junit-ubuntu-latest-*
+          path: junit
+          merge-multiple: true
+      - run: uv sync --locked --all-extras
+      - name: Record Ubuntu file times
+        run: |
+          uv run --locked python scripts/ci/record_timings.py \
+            --junit junit/*.xml --output tests/ci/test_timings.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-timings
+          path: tests/ci/test_timings.json
+          retention-days: 7
+      - uses: actions/cache/save@v4
+        with:
+          path: tests/ci/test_timings.json
+          key: test-timings-${{ env.TIMINGS_KEY }}-${{ github.run_id }}
+
+  coverage:
+    name: coverage
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked --all-extras
+      - name: Prepare isolated MCP 1.x compatibility client
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --python "$PYTHON_VERSION" "$RUNNER_TEMP/mcp1-client"
+          uv pip install --python "$RUNNER_TEMP/mcp1-client/bin/python" "mcp==1.26.0"
+          "$RUNNER_TEMP/mcp1-client/bin/python" -c \
+            'from importlib.metadata import version; assert version("mcp") == "1.26.0"'
+          echo "OPENBROWSER_TEST_MCP1_PYTHON=$RUNNER_TEMP/mcp1-client/bin/python" >> "$GITHUB_ENV"
+      - name: Run the full suite with coverage
+        run: |
+          uv run --locked python scripts/ci/budget.py --name coverage -- \
+            uv run --locked pytest tests/ -q -m "not integration and not wallclock" -n 4 --dist loadfile \
+            --cov=src/openbrowser --cov-branch --cov-report=xml --cov-report=term-missing
+      - uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+          fail_ci_if_error: false
+          verbose: true
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs: [selection-guard, static, test, backend-smoke, frontend-static, rust-runtime, extension-smoke]
+    runs-on: ${{ vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require every gate job to pass
+        shell: bash
+        env:
+          SELECTION: ${{ needs.selection-guard.result }}
+          STATIC: ${{ needs.static.result }}
+          TEST: ${{ needs.test.result }}
+          BACKEND: ${{ needs.backend-smoke.result }}
+          FRONTEND: ${{ needs.frontend-static.result }}
+          RUST: ${{ needs.rust-runtime.result }}
+          SMOKE: ${{ needs.extension-smoke.result }}
+        run: |
+          set -euo pipefail
+          echo "selection-guard=$SELECTION static=$STATIC test=$TEST backend-smoke=$BACKEND frontend-static=$FRONTEND rust-runtime=$RUST extension-smoke=$SMOKE"
+          if [ "$RUST$SMOKE" = "skippedskipped" ] && [ "$GITHUB_REPOSITORY" != "billy-enrizky/openbrowser-ai" ]; then
+            RUST=success
+            SMOKE=success
+          fi
+          for result in "$SELECTION" "$STATIC" "$TEST" "$BACKEND" "$FRONTEND" "$RUST" "$SMOKE"; do
+            if [ "$result" != "success" ]; then
+              echo "ci-gate failed: a required job did not succeed" >&2
+              exit 1
+            fi
+          done

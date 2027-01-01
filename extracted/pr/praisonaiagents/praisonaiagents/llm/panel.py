@@ -30,9 +30,10 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Union
 
+from ..errors import BudgetExceededError
 from ._model_middleware import adopt
 from .error_classifier import is_hook_failure
-from .llm import LLM, _bind_agent_request_limiter
+from .llm import LLM, _bind_agent_request_limiter, _share_usage_sink
 
 logger = logging.getLogger(__name__)
 
@@ -258,8 +259,9 @@ class PanelLLM(LLM):
 
     @contextmanager
     def _reference_turn(self, ref_llm):
-        """Run a reference with this turn's model hooks and cancel token."""
-        with adopt(ref_llm, self), _bind_agent_request_limiter(ref_llm, None, self._bound_cancel_token()):
+        """Run a reference with this turn's model hooks, usage count and cancel token."""
+        with adopt(ref_llm, self), _share_usage_sink(ref_llm, self), \
+                _bind_agent_request_limiter(ref_llm, None, self._bound_cancel_token()):
             yield
 
     def _run_references_sync(self, view: List[Dict[str, str]]) -> str:
@@ -280,7 +282,7 @@ class PanelLLM(LLM):
                     )
                 results.append((label, text if isinstance(text, str) else str(text)))
             except Exception as e:  # partial-failure tolerance
-                if is_hook_failure(e):
+                if isinstance(e, BudgetExceededError) or is_hook_failure(e):
                     raise
                 logger.warning(
                     "Panel reference '%s' failed: %s", model, type(e).__name__
@@ -307,7 +309,7 @@ class PanelLLM(LLM):
                     )
                 return (label, text if isinstance(text, str) else str(text))
             except Exception as e:  # partial-failure tolerance
-                if is_hook_failure(e):
+                if isinstance(e, BudgetExceededError) or is_hook_failure(e):
                     raise
                 logger.warning(
                     "Panel reference '%s' failed: %s", model, type(e).__name__
@@ -326,15 +328,20 @@ class PanelLLM(LLM):
 
     # -- overridden entry points -------------------------------------------
 
+    def _prepare_prompt(self, prompt, system_prompt=None, chat_history=None):
+        """Return ``prompt`` with the references' advice; ask them unless this turn has it already."""
+        if not (self._panel_enabled and self._panel_references):
+            return prompt
+        sig = self._panel_view_signature(prompt, system_prompt, chat_history)
+        guidance = self._panel_ref_cache.get(sig)
+        if guidance is None:
+            guidance = self._run_references_sync(
+                self._panel_trimmed_messages(prompt, system_prompt, chat_history))
+            self._cache_guidance(sig, guidance)
+        return self._inject_into_prompt(prompt, guidance)
+
     def get_response(self, prompt, system_prompt=None, chat_history=None, **kwargs):
-        if self._panel_enabled and self._panel_references:
-            view = self._panel_trimmed_messages(prompt, system_prompt, chat_history)
-            sig = self._panel_view_signature(prompt, system_prompt, chat_history)
-            guidance = self._panel_ref_cache.get(sig)
-            if guidance is None:
-                guidance = self._run_references_sync(view)
-                self._cache_guidance(sig, guidance)
-            prompt = self._inject_into_prompt(prompt, guidance)
+        prompt = self._prepare_prompt(prompt, system_prompt, chat_history)
         return super().get_response(
             prompt=prompt, system_prompt=system_prompt, chat_history=chat_history, **kwargs
         )

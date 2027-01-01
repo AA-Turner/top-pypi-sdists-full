@@ -6,6 +6,8 @@
 import contextlib
 import io
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -107,6 +109,53 @@ def test_setup(sphinx_project):
         warning=stderr,
         freshenv=True,
     )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
+def test_contributors_come_from_source_repository(
+    sphinx_project, tmp_path, monkeypatch
+):
+    srcdir, outdir = sphinx_project
+    other_repo = tmp_path / "other_repo"
+    other_repo.mkdir()
+    for path, author in [(str(srcdir), "zzdocwriter"), (other_repo, "zzotherwriter")]:
+        subprocess.run(["git", "init", "--quiet", path], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                f"user.name={author}",
+                "-c",
+                "user.email=spelling@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "Initial commit",
+            ],
+            cwd=path,
+            check=True,
+        )
+    monkeypatch.chdir(other_repo)
+    add_file(srcdir, "index.rst", "Index\n=====\n\nzzdocwriter zzotherwriter\n")
+    _, _, report = get_sphinx_output(srcdir, outdir, "index")
+
+    assert report is not None
+    assert "(zzdocwriter)" not in report
+    assert "(zzotherwriter)" in report
+
+
+def test_missing_source_repository_does_not_warn(sphinx_project, monkeypatch, capfd):
+    srcdir, outdir = sphinx_project
+    monkeypatch.chdir(srcdir)
+    add_file(srcdir, "index.rst", "Index\n=====\n\nA short sentence.\n")
+    _, warnings, report = get_sphinx_output(srcdir, outdir, "index")
+
+    assert report is None
+    assert "Failed to scan contributors" not in warnings.getvalue()
+    assert "not a git repository" not in capfd.readouterr().err
 
 
 def test_title(sphinx_project):
@@ -718,6 +767,29 @@ def test_domain_ignore_multiple_words(sphinx_project):
     )
     assert "(baddddd)" in output_text
     assert output_text.count("\n") == 2  # Only expect 2 errors, not 3.
+
+
+def test_domain_ignore_in_substitution(sphinx_project):
+    srcdir, outdir = sphinx_project
+    add_file(
+        srcdir,
+        "index.rst",
+        """
+        Index
+        =====
+
+        .. |term| replace:: :spelling:ignore:`zzsubstitution`
+
+        Use |term| twice: |term|.
+
+        Check the unmarked occurrence: zzsubstitution.
+        """,
+    )
+
+    _, _, report = get_sphinx_output(srcdir, outdir, "index")
+
+    assert report is not None
+    assert report.count("(zzsubstitution)") == 1
 
 
 def test_domain_ignore_output(sphinx_project):

@@ -56,6 +56,7 @@ This module supports Python 3.6 and later.
 
 import datetime as dt
 import errno
+import heapq
 import logging
 import os
 import stat
@@ -67,7 +68,16 @@ import warnings
 from contextlib import contextmanager, suppress
 from io import TextIOWrapper
 from logging.handlers import BaseRotatingHandler, TimedRotatingFileHandler
-from typing import TYPE_CHECKING, Dict, Generator, List, Optional, Tuple, Union
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Dict,
+    Generator,
+    List,
+    Optional,
+    Tuple,
+    Union,
+)
 
 from portalocker import LOCK_EX, LOCK_NB, AlreadyLocked, lock, unlock
 
@@ -223,9 +233,24 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         # For the LOCK file, we try to honor the user's preference
         self._actual_keep_lock_file_open = self.user_keep_file_open_preference
 
+        # logging.Handler registers us for shutdown during super().__init__().
+        # If setup fails later, dictConfig() can still call close() on us.
         # noinspection PyTypeChecker
         self.stream: Optional[TextIOWrapper] = None  # type: ignore[assignment]
         self.stream_lock: Optional[TextIOWrapper] = None
+        self.is_locked = False
+        # Include time spent acquiring the file lock, before is_locked is set.
+        self._lock_depth = 0
+        self._pending_closes: Tuple[Callable[[], None], ...] = ()
+        # In-process thread serialisation.  flock() is per-open-file-description
+        # and does NOT serialise threads that share the same FD.  The RLock here
+        # fills that gap and makes emit() safe to call directly from concurrent
+        # threads (the standard Logger→Handler.handle() path also uses an RLock
+        # from logging.Handler, but we can't rely on that always being held).
+        # RLock (rather than Lock) lets the same thread re-enter _do_lock() via
+        # recursive logging without deadlocking.
+        self._thread_lock: threading.RLock = threading.RLock()
+
         self.owner = owner
         self.chmod = chmod
         self.umask = umask
@@ -279,15 +304,6 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
             ).gr_gid
 
         self.lockFilename = self.getLockFilename(lock_file_directory)
-        self.is_locked = False
-        # In-process thread serialisation.  flock() is per-open-file-description
-        # and does NOT serialise threads that share the same FD.  The RLock here
-        # fills that gap and makes emit() safe to call directly from concurrent
-        # threads (the standard Logger→Handler.handle() path also uses an RLock
-        # from logging.Handler, but we can't rely on that always being held).
-        # RLock (rather than Lock) lets the same thread re-enter _do_lock() via
-        # recursive logging without deadlocking.
-        self._thread_lock: threading.RLock = threading.RLock()
         # Capture the PID at creation so we can detect if this handler is later
         # used in a forked child process.  flock() locks are per-open-file-
         # description; when a child inherits the parent's lock-file FD the two
@@ -466,14 +482,17 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         """
         try:
             msg = self.format(record)
+            # Not inside the try block: if this fails, another thread may hold
+            # the lock, and _do_unlock() would release it.
+            owns_lock = self._do_lock() is not False
             try:
-                self._do_lock()
-
                 # Perform stale handle check if we are keeping the file open on POSIX
                 self._check_stream()
 
                 try:
-                    if self.shouldRollover(record):
+                    # A nested call must not rotate: the outer call may be
+                    # in the middle of a rotation or a write.
+                    if owns_lock and self.shouldRollover(record):
                         self.doRollover()
                 except Exception as e:
                     self._console_log(
@@ -484,7 +503,8 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
                 self.do_write(msg)
 
             finally:
-                self._do_unlock()
+                if owns_lock:
+                    self._do_unlock()
         except (KeyboardInterrupt, SystemExit):
             raise
         except Exception:
@@ -547,33 +567,44 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         This assumes emit() has already locked the file."""
 
         # Open the stream if it's not already open
-        if self.stream is None or self.stream.closed:
-            self.stream = self.do_open()
-
         stream = self.stream
+        opened_here = False
+        if stream is None or stream.closed:
+            stream = self.stream = self.do_open()
+            opened_here = True
+
         msg = msg + self.terminator
 
         try:
-            stream.write(msg)
-        except UnicodeError:
-            # Try to emit in a form acceptable to the output encoding
-            # The unicode_error_policy determines whether this is lossy.
             try:
+                stream.write(msg)
+            except UnicodeError:
+                # Try to emit in a form acceptable to the output encoding
+                # The unicode_error_policy determines whether this is lossy.
                 encoding = getattr(stream, "encoding", self.encoding or "us-ascii")
                 msg_bin = msg.encode(encoding, self.unicode_error_policy)
                 msg = msg_bin.decode(encoding, self.unicode_error_policy)
                 stream.write(msg)
-            except UnicodeError:
-                # self._console_log(str(e))
-                raise
 
-        stream.flush()
+            stream.flush()
+        finally:
+            # Only close the stream if we're not keeping it open (platform-aware).
+            # If it was already open, this is a nested call (for example, from a
+            # signal handler), and the outer call still has to write to it.
+            if opened_here and not self._actual_keep_log_stream_open:
+                self._close()
 
-        # Only close the stream if we're not keeping it open (platform-aware)
-        if not self._actual_keep_log_stream_open:
-            self._close()
+    def _do_lock(self) -> bool:
+        """Take the thread lock and the file lock.
 
-    def _do_lock(self) -> None:
+        Return True if this call took them. Then the caller must call
+        _do_unlock(). Return False for a nested call, for example if a namer
+        logs during a rotation. This thread already holds the locks then, and
+        only the outer call may release them.
+
+        Callers must check for `is not False`. Before 0.9.32 this method
+        returned None, and an override in a subclass may still do so.
+        """
         # Acquire the in-process threading RLock first.
         # flock() is per-open-file-description and does NOT prevent two threads
         # in the same process (sharing the same FD) from both "holding" the lock
@@ -582,11 +613,12 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         # logging without deadlocking; the is_locked guard still causes those
         # recursive calls to return immediately.
         self._thread_lock.acquire()
+        self._lock_depth += 1
 
         # Local flag: should the finally block below release the RLock?
         # True for every early-exit path (recursive call, no stream_lock, error).
         # False only when the flock is also acquired; in that case _do_unlock()
-        # owns the matching release so there is no shared mutable state involved.
+        # owns the matching release.
         release_in_finally = True
         try:
             # Detect fork: flock() locks are per-open-file-description, so a
@@ -608,13 +640,14 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
                         self.stream_lock.close()
                 self.stream_lock = None
                 self.is_locked = False  # child does not inherit parent's lock state
+                self._pending_closes = ()
                 self._creation_pid = current_pid
 
             if self.is_locked:
                 # Recursive call from the same thread (e.g. formatter triggered
                 # a log message).  Return without re-acquiring; the finally
                 # block releases the thread lock we just acquired.
-                return
+                return False
 
             # Open the lock file if it's not already open
             if self.stream_lock is None or self.stream_lock.closed:
@@ -642,11 +675,12 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
                     )
             else:
                 self._console_log("No self.stream_lock to lock", stack=True)
+            return not release_in_finally
         finally:
             if release_in_finally:
                 # Recursive call, no stream_lock, or lock acquisition failed:
                 # release the thread lock we acquired at the top.
-                self._thread_lock.release()
+                self._release_thread_lock()
 
     def _lock_stream_lock(self, stream_lock: TextIOWrapper) -> None:
         """Take the exclusive lock on the lock file. Wait while another process
@@ -683,22 +717,42 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
                 time.sleep(self.lockPollInterval)
 
     def _do_unlock(self) -> None:
-        if self.stream_lock:
-            if self.is_locked:
-                try:
-                    unlock(self.stream_lock)
-                    # self._console_log("Released lock")
-                finally:
-                    self.is_locked = False
-                    if not self._actual_keep_lock_file_open:
-                        self.stream_lock.close()
-                        self.stream_lock = None
-                    # Balance the _thread_lock.acquire() from _do_lock().
-                    # _do_lock() set release_in_finally=False when it succeeded,
-                    # so the thread lock is still held here and needs releasing.
-                    self._thread_lock.release()
-        else:
+        if not self.stream_lock:
             self._console_log("No self.stream_lock to unlock", stack=True)
+            return
+        if not self.is_locked:
+            return
+
+        try:
+            unlock(self.stream_lock)
+        finally:
+            self.is_locked = False
+            try:
+                if not self._actual_keep_lock_file_open:
+                    self.stream_lock.close()
+                    self.stream_lock = None
+            finally:
+                self._release_thread_lock()
+
+    def _release_thread_lock(self) -> None:
+        """Finish a deferred close on the way out of the outermost write."""
+        # An override that replaces _do_lock() may not increment the depth. Below
+        # zero, it would look like a write in progress, and defer every close().
+        self._lock_depth = max(0, self._lock_depth - 1)
+        if self._lock_depth or not self._pending_closes:
+            self._thread_lock.release()
+            return
+
+        pending = self._pending_closes
+        self._pending_closes = ()
+        try:
+            self._close_streams()
+        finally:
+            self._thread_lock.release()
+            # The base close methods take logging locks. A thread holding
+            # one of them may itself be waiting for _thread_lock.
+            for finish_close in pending:
+                finish_close()
 
     def _at_fork_reinit(self) -> None:
         """Reset locks in a forked child. Python 3.9+ logging calls this.
@@ -706,41 +760,65 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         logging resets self.lock in the child, but not our _thread_lock. If
         another thread was inside emit() when the process forked, the child
         gets _thread_lock in the held state, with no thread to release it, and
-        its first log call blocks forever. (Before 3.9, logging holds every
-        handler lock across fork(), so emit() cannot be in progress then.)
+        its first log call blocks forever.
 
-        The child also inherits is_locked=True, and the lock file FD shares
-        its open file description with the parent. If the child then called
-        close() before it logged, the unlock() in close() would release the
-        parent's lock while the parent was still writing. Clear the flag; the
-        lock file is reopened later, by the fork check in _do_lock().
+        Python 3.7.4 to 3.8 call createLock() in the child and never call this
+        method, so they do not get this reset. Python 3.6 does nothing at fork.
+
+        The parent's in-progress write and any deferred close belong to the
+        parent alone. The child must be able to close its copy immediately
+        without unlocking the parent's file. The fork check in _do_lock()
+        reopens the lock file on the child's first write.
         """
         super()._at_fork_reinit()  # type: ignore[misc]  # private; not in typeshed
         self._thread_lock = threading.RLock()
         self.is_locked = False
+        self._lock_depth = 0
+        self._pending_closes = ()
 
-    def close(self) -> None:
-        """Close log stream and stream_lock."""
-        # self._console_log("In close()", stack=True)
+    def _defer_close(self, finish_close: Callable[[], None]) -> bool:
+        """Only the writing thread can re-enter the RLock during a write.
+
+        Both the timed handler and its inner handler can be closed by shutdown().
+        Remember each base close method once, even if close() is called repeatedly.
+        """
+        with self._thread_lock:
+            if not self._lock_depth:
+                return False
+            if finish_close not in self._pending_closes:
+                self._pending_closes += (finish_close,)
+            return True
+
+    def _close_streams(self) -> None:
+        """Close both streams under _thread_lock, after releasing the file lock."""
         try:
-            # Always fully close files when the handler is closed
             if self.stream and not self.stream.closed:
                 self.stream.close()
-                # noinspection PyTypeChecker
-                self.stream = None
-
-            # Also close the lock file if it's open
-            if self.stream_lock and not self.stream_lock.closed:
-                if self.is_locked:
-                    with suppress(Exception):
-                        unlock(self.stream_lock)
-                    self.is_locked = False
-                self.stream_lock.close()
-                self.stream_lock = None
         finally:
-            super(ConcurrentRotatingFileHandler, self).close()
+            self.stream = None
+            if self.stream_lock and not self.stream_lock.closed:
+                self.stream_lock.close()
+            self.stream_lock = None
 
-    def doRollover(self) -> None:  # noqa: C901, PLR0912, PLR0915
+    def close(self) -> None:
+        """Close log stream and stream_lock.
+
+        Wait for a write in another thread. If the writer itself calls close(),
+        defer cleanup until it finishes. Otherwise close() can release the file
+        lock early and leave other threads blocked forever (Issue #92).
+        """
+        # Skip FileHandler.close(). It could close a stream another thread
+        # reopened after we released _thread_lock.
+        finish_close = super(logging.FileHandler, self).close
+        if self._defer_close(finish_close):
+            return
+        try:
+            with self._thread_lock:
+                self._close_streams()
+        finally:
+            finish_close()
+
+    def doRollover(self) -> None:  # noqa: C901, PLR0912
         """
         Do a rollover, as described in __init__().
         """
@@ -793,6 +871,10 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         try:
             # Do a rename test to determine if we can successfully rename the log file
             os.rename(self.baseFilename, temp_file_name)
+            # A nested record (for example, from a signal handler) may have
+            # reopened the stream before the rename. It then points to the
+            # rotated file, and the outer record would go there too.
+            self._close()
 
             if self.use_gzip:
                 # do_gzip() gives the temp .gz the configured owner and mode
@@ -802,20 +884,6 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         except OSError as e:
             self._console_log(f"rename failed.  File in use? e={e}", stack=True)
             return
-
-        gzip_ext = ".gz" if self.use_gzip else ""
-
-        def do_rename(source_fn: str, dest_fn: str) -> None:
-            self._console_log(f"Rename {source_fn} -> {dest_fn + gzip_ext}")
-            if os.path.exists(dest_fn):
-                os.remove(dest_fn)
-            if os.path.exists(dest_fn + gzip_ext):
-                os.remove(dest_fn + gzip_ext)
-            source_gzip = source_fn + gzip_ext
-            if os.path.exists(source_gzip):
-                os.rename(source_gzip, dest_fn + gzip_ext)
-            elif os.path.exists(source_fn):
-                os.rename(source_fn, dest_fn)
 
         # Q: Is there some way to protect this code from a KeyboardInterrupt?
         # This isn't necessarily a data loss issue, but it certainly does
@@ -827,28 +895,77 @@ class ConcurrentRotatingFileHandler(BaseRotatingHandler):
         # nobody's complained about this being an issue; so the additional
         # code complexity isn't warranted.
 
-        do_renames = []
-        for i in range(1, self.backupCount):
-            sfn = self.rotation_filename(f"{self.baseFilename}.{i}")
-            dfn = self.rotation_filename(f"{self.baseFilename}.{i + 1}")
-            # Also match an uncompressed file. A failed gzip (for example,
-            # disk full) leaves ".N" instead of ".N.gz". If the chain stopped
-            # there, do_rename() would delete that file below.
-            if os.path.exists(sfn + gzip_ext) or os.path.exists(sfn):
-                do_renames.append((sfn, dfn))
-            else:
-                # Break looking for more rollover files as soon as we can't find one
-                # at the expected name.
-                break
+        self._shift_backups()
 
-        for sfn, dfn in reversed(do_renames):
-            do_rename(sfn, dfn)
-
-        dfn = self.rotation_filename(self.baseFilename + ".1")
-        do_rename(temp_file_name, dfn)
+        dfn = self.rotation_filename(f"{self.baseFilename}.1")
+        # A failed gzip leaves the temp file uncompressed. Keep it that way.
+        if self.use_gzip and os.path.exists(temp_file_name + ".gz"):
+            self._rename_backup(temp_file_name + ".gz", dfn + ".gz")
+        else:
+            self._rename_backup(temp_file_name, dfn)
 
         self.num_rollovers += 1
         self._console_log("Rotation completed (on size)")
+
+    def _rename_backup(self, source_fn: str, dest_fn: str) -> None:
+        self._console_log(f"Rename {source_fn} -> {dest_fn}")
+        # Windows refuses to rename onto an existing file.
+        if os.path.exists(dest_fn):
+            os.remove(dest_fn)
+        os.rename(source_fn, dest_fn)
+
+    def _shift_backups(self) -> None:  # noqa: C901
+        """Free slot 1 for the new backup, and delete backups over backupCount.
+
+        With use_gzip, slot N can hold ".N.gz", ".N" (after a failed gzip, or
+        from a time when use_gzip was off), or both. Both exist if use_gzip was
+        on, then off, then on again, because without use_gzip we leave ".gz"
+        files alone. Each file needs its own slot, or we lose one (Issue #93).
+        """
+        backups = []  # Newest to oldest: (slot, name, extension)
+        has_both_forms = False
+        for slot in range(1, self.backupCount + 1):
+            name = self.rotation_filename(f"{self.baseFilename}.{slot}")
+            has_plain = os.path.exists(name)
+            has_gzip = self.use_gzip and os.path.exists(name + ".gz")
+            if has_plain:
+                backups.append((slot, name, ""))
+            if has_gzip:
+                backups.append((slot, name + ".gz", ".gz"))
+            has_both_forms = has_both_forms or (has_plain and has_gzip)
+            # The files found so far move to slot 2 and up. If they fit in the
+            # slots up to this one, later files can stay where they are.
+            if len(backups) < slot:
+                break
+
+        if has_both_forms:
+            # The names cannot tell us which form is newer, so compare the
+            # modification times, which renames keep. Each form is already in
+            # order, so merge the two lists. On a tie, the plain file is first.
+            backups = list(
+                heapq.merge(
+                    [b for b in backups if not b[2]],
+                    [b for b in backups if b[2]],
+                    key=lambda b: -os.stat(b[1]).st_mtime_ns,
+                )
+            )
+
+        moves_up = []
+        moves_down = []
+        for dest_slot, (slot, source_fn, ext) in enumerate(backups, start=2):
+            if dest_slot > self.backupCount:
+                self._console_log(f"Remove old backup {source_fn}")
+                os.remove(source_fn)
+                continue
+            dest_fn = self.rotation_filename(f"{self.baseFilename}.{dest_slot}") + ext
+            if dest_slot > slot:
+                moves_up.append((source_fn, dest_fn))
+            elif dest_slot < slot:  # Only possible after a merge
+                moves_down.append((source_fn, dest_fn))
+
+        # In this order, each destination is free by the time we need it.
+        for source_fn, dest_fn in moves_up[::-1] + moves_down:
+            self._rename_backup(source_fn, dest_fn)
 
     def shouldRollover(self, record: logging.LogRecord) -> bool:  # noqa: ARG002
         """
@@ -1251,14 +1368,17 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
         """
         try:
             msg = self.format(record)
+            # Not inside the try block: if this fails, another thread may hold
+            # the lock, and _do_unlock() would release it.
+            owns_lock = self.clh._do_lock() is not False
             try:
-                self.clh._do_lock()
-
                 # CRITICAL: Call the check method on the composed handler
                 self.clh._check_stream()
 
                 try:
-                    if self.shouldRollover(record):
+                    # A nested call must not rotate: the outer call may be
+                    # in the middle of a rotation or a write.
+                    if owns_lock and self.shouldRollover(record):
                         self.doRollover()
                 except Exception as e:
                     self._console_log(
@@ -1271,7 +1391,8 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
                 self.clh.do_write(msg)
 
             finally:
-                self.clh._do_unlock()
+                if owns_lock:
+                    self.clh._do_unlock()
         except (KeyboardInterrupt, SystemExit):
             raise
         except Exception:
@@ -1369,8 +1490,8 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
     def initialize_rollover_time(self) -> None:
         """Run by the __init__ to read an existing rollover time from the lockfile,
         and if it can't do that, compute and write a new one."""
+        owns_lock = self.clh._do_lock() is not False
         try:
-            self.clh._do_lock()
             self.read_rollover_time()
             self._console_log(
                 f"Initializing; current self.rolloverAt after read_rollover_time: {self.rolloverAt}"
@@ -1406,7 +1527,8 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
                     stack=True,
                 )
         finally:
-            self.clh._do_unlock()
+            if owns_lock:
+                self.clh._do_unlock()
 
     def shouldRollover(self, record: logging.LogRecord) -> bool:
         """
@@ -1423,6 +1545,34 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
         size_rollover_needed = self.clh.shouldRollover(record)
 
         return time_rollover_needed or size_rollover_needed
+
+    def _next_rotation_filename(self, period_name: str) -> str:
+        """Choose a name that sorts after every backup for this period.
+
+        Cleanup can leave gaps, including the unnumbered name. Reusing a gap
+        would make getFilesToDelete() treat the new backup as an old one.
+        Both plain and compressed backups share the counter across restarts.
+        """
+        directory, basename = os.path.split(period_name)
+        prefix = basename + "."
+        counter = 0
+        # A custom rotator may create its own directory, or may only have
+        # write access. In that case fall back to checking individual names.
+        with suppress(FileNotFoundError, PermissionError):
+            for name in os.listdir(directory or "."):
+                if not name.startswith(prefix):
+                    continue
+                suffix = name[len(prefix) :]
+                if suffix.endswith(".gz"):
+                    suffix = suffix[:-3]
+                if suffix.isdecimal():
+                    counter = max(counter, int(suffix) + 1)
+
+        candidate = f"{period_name}.{counter}" if counter else period_name
+        while os.path.exists(candidate) or os.path.exists(candidate + ".gz"):
+            counter += 1
+            candidate = f"{period_name}.{counter}"
+        return candidate
 
     def doRollover(self) -> None:  # noqa: C901, PLR0912, PLR0915
         """
@@ -1506,24 +1656,12 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
             self.baseFilename + "." + time.strftime(self.suffix, timeTuple)
         )
 
-        gzip_ext = ".gz" if self.clh.use_gzip else ""
-
-        def name_taken(name: str) -> bool:
-            # Check both forms. A failed gzip (for example, disk full) leaves
-            # the uncompressed file, and rename() would replace it.
-            return os.path.exists(name) or os.path.exists(name + gzip_ext)
-
-        if name_taken(dfn):
-            base_dfn_for_counter = dfn
-            counter = 1
-            while True:
-                numbered_dfn_candidate = f"{base_dfn_for_counter}.{counter}"
-                if not name_taken(numbered_dfn_candidate):
-                    dfn = numbered_dfn_candidate
-                    break
-                counter += 1
+        dfn = self._next_rotation_filename(dfn)
 
         self.rotate(self.baseFilename, dfn)
+        # If the namer or rotator logged a record, that reopened the stream,
+        # which now points to the rotated file.
+        self.clh._close()
 
         if self.clh.use_gzip:
             self.clh.do_gzip(dfn)
@@ -1581,7 +1719,6 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
         dirName, baseName = os.path.split(self.baseFilename)
         fileNames = os.listdir(dirName)
         file_data_for_sorting = []
-        gzip_ext = ".gz" if self.clh.use_gzip else ""
 
         for fileName in fileNames:
             # Huh... interesting. PyCharm detected a 20 line duplicate here
@@ -1593,8 +1730,8 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
             time_part = ""
             counter_part = 0
             parse_name = fileName
-            if gzip_ext and parse_name.endswith(gzip_ext):
-                parse_name = parse_name[: -len(gzip_ext)]
+            if parse_name.endswith(".gz"):
+                parse_name = parse_name[:-3]
 
             parts = parse_name[len(baseName) + 1 :].split(".")
 
@@ -1642,6 +1779,8 @@ class ConcurrentTimedRotatingFileHandler(TimedRotatingFileHandler):
         if hasattr(self, "clh") and self.clh:
             with suppress(Exception):
                 self.clh.close()
+                if self.clh._defer_close(super().close):
+                    return
         super(ConcurrentTimedRotatingFileHandler, self).close()
 
 

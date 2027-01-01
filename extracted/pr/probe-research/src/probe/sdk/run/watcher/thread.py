@@ -65,7 +65,7 @@ class WatcherThread:
         """Stop sweeping and let the lease go, waiting up to `wait_s` for a sweep in flight.
 
         The lease goes even if that sweep is still reporting: a successor may then sweep once
-        beside it, and a report is idempotent (`watcher._span_id`)."""
+        beside it, and a report is idempotent (`watcher._event_id`)."""
         self._stop.set()
         if self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(wait_s)

@@ -1,0 +1,38 @@
+[package]
+name = "sqlbabel-blocks"
+version.workspace = true
+description = "DuckDB building blocks shared by SQLBabel rules."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# `engine` links native DuckDB for check_printed's parse-and-bind check. Without it, the building
+# blocks and the lexical checks still compile, for targets such as wasm32 that bind elsewhere.
+# Off by default: every consumer that links the engine turns it on by name.
+[features]
+default = []
+engine = ["dep:duckdb"]
+# Compiles DuckDB into the binary, for distributions that must not need a system DuckDB. Its json,
+# ICU and parquet extensions come with it: the checking engine's helper macros call json functions,
+# zone-dependent statements bind only with ICU, and file stage bindings check through read_parquet,
+# so without them conversions fail their check or download an extension.
+bundled = ["engine", "duckdb/bundled", "duckdb/json", "duckdb/bundled-icu", "duckdb/parquet"]
+# `sqlbabel run` reads Parquet fixtures with the parquet extension `bundled` compiles in.
+extensions = ["bundled"]
+
+[dependencies]
+duckdb = { workspace = true, optional = true }
+serde_json.workspace = true
+sha2.workspace = true
+sqlbabel-diagnostics.workspace = true
+sqlbabel-format.workspace = true
+sqlbabel-semantics = { workspace = true, features = ["snowflake"] }
+
+[dev-dependencies]
+duckdb.workspace = true
+
+[lints]
+workspace = true

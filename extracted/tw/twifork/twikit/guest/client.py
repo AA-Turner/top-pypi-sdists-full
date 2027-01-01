@@ -1,0 +1,580 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import warnings
+from functools import partial
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+from httpx import AsyncClient, AsyncHTTPTransport, Request, Response
+from httpx._utils import URLPattern
+
+from ..client.gql import GQLClient
+from ..client.v11 import V11Client
+from ..constants import COOKIE_DOMAINS, DOMAIN, TOKEN
+from ..errors import (
+    BadRequest,
+    Forbidden,
+    NotFound,
+    RequestTimeout,
+    ServerError,
+    TooManyRequests,
+    TweetNotAvailable,
+    TwitterException,
+    Unauthorized,
+    UserNotFound,
+    UserUnavailable
+)
+from ..utils import Result, find_dict, find_entry_by_type, first_dict, httpx_transport_to_url, subobject
+from ..x_client_transaction import ClientTransaction
+from .tweet import Tweet
+from .user import User
+
+
+def tweet_from_data(client: GuestClient, data: dict) -> Tweet:
+    ':meta private:'
+    tweet_data_ = find_dict(data, 'result', True)
+    if not tweet_data_:
+        return None
+    tweet_data = tweet_data_[0]
+
+    if tweet_data.get('__typename') == 'TweetTombstone':
+        return None
+    if 'tweet' in tweet_data:
+        tweet_data = tweet_data['tweet']
+    core = tweet_data.get('core')
+    if not isinstance(core, dict):
+        return None
+    # Same shape as the logged-in parser guards against: a promoted module
+    # carries the advertiser's User object, whose `core` has no user_results.
+    user_results = core.get('user_results')
+    if not isinstance(user_results, dict) or 'result' not in user_results:
+        return None
+    if 'legacy' not in tweet_data:
+        return None
+
+    user_data = user_results['result']
+    return Tweet(client, tweet_data, User(client, user_data))
+
+
+class _TransactionSession:
+    """Session for the transaction handshake, routed through _send."""
+    def __init__(self, client: GuestClient) -> None:
+        self._client = client
+
+    async def request(self, method: str = 'GET', url: str = '', **kwargs):
+        return await self._client._send(method, url, **kwargs)
+
+
+def _is_bad_guest_token(response: Response) -> bool:
+    """Whether X refused the request because the guest token is dead."""
+    if response.status_code != 403:
+        return False
+    try:
+        errors = response.json().get('errors')
+    except (json.decoder.JSONDecodeError, AttributeError):
+        return False
+    return isinstance(errors, list) and any(
+        isinstance(error, dict) and error.get('code') == 239
+        for error in errors
+    )
+
+
+class GuestClient:
+    """
+    A client for interacting with the Twitter API as a guest.
+    This class is used for interacting with the Twitter API
+    without requiring authentication.
+
+    The guest token expires when it goes unused for a couple of hours; the
+    client fetches a new one and repeats the request when X reports that.
+
+    Parameters
+    ----------
+    language : :class:`str` | None, default=None
+        The language code to use in API requests.
+    proxy : :class:`str` | None, default=None
+        The proxy server URL to use for request
+        (e.g., 'http://0.0.0.0:0000').
+    impersonate : :class:`str` | None, default=None
+        Browser whose TLS fingerprint to present (e.g., 'chrome124'), as in
+        :class:`.Client`. Needs the optional ``curl_cffi`` backend
+        (``pip install twifork[impersonate]``). Off by default; turn it on
+        when X answers 403 to requests that are otherwise valid, which
+        :func:`get_user_by_id` does to httpx built against an older OpenSSL.
+
+    Examples
+    --------
+    >>> client = GuestClient()
+    >>> await client.activate()  # Activate the client by generating a guest token.
+    """
+
+    def __init__(
+        self,
+        language: str = 'en-US',
+        proxy: str | None = None,
+        impersonate: str | None = None,
+        **kwargs
+    ) -> None:
+        if 'proxies' in kwargs:
+            message = (
+                "The 'proxies' argument is now deprecated. Use 'proxy' "
+                "instead. https://github.com/encode/httpx/pull/2879"
+            )
+            warnings.warn(message)
+
+        # AsyncClient builds the proxy transport itself, with the rest of
+        # kwargs (verify, http2, ...); going through the `proxy` setter here
+        # swapped in a bare transport and dropped them.
+        self.http = AsyncClient(proxy=proxy, **kwargs)
+        self.language = language
+        self._impersonate = impersonate
+        self._curl_session = None
+        if impersonate is not None:
+            from curl_cffi.requests import AsyncSession
+            self._curl_session = AsyncSession(proxy=proxy, impersonate=impersonate)
+
+        self._token = TOKEN
+        self._user_agent = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                            'AppleWebKit/537.36 (KHTML, like Gecko) '
+                            'Chrome/122.0.0.0 Safari/537.36')
+        self._guest_token: str | None = None  # set when activate method is called
+        self._refresh_lock = asyncio.Lock()
+        self.gql = GQLClient(self)
+        self.v11 = V11Client(self)
+        # Guests only ever see the logged-out app, which carries its keys
+        # differently; without this every call died with InvalidSession.
+        self.client_transaction = ClientTransaction(logged_out=True)
+
+    async def _send(self, method: str, url: str, **kwargs) -> Response:
+        """
+        Raw request, matching :meth:`Client._send`.
+
+        Media and Stream reach for this to fetch binaries; without it every
+        guest-side download died with AttributeError instead of returning
+        bytes. Goes through curl_cffi when ``impersonate=`` is set and
+        through plain httpx otherwise.
+
+        :meta private:
+        """
+        if self._curl_session is None:
+            return await self.http.request(method, url, **kwargs)
+        forwarded = {
+            key: kwargs[key] for key in (
+                'headers', 'params', 'data', 'json', 'timeout'
+            ) if key in kwargs
+        }
+        # httpx does not follow redirects unless asked, curl_cffi does.
+        forwarded['allow_redirects'] = kwargs.get('follow_redirects', False)
+        # The httpx jar stays the only one: send what belongs to this host,
+        # take back what the response changed, and leave curl's jar empty.
+        sent = self._cookies_for(url)
+        r = await self._curl_session.request(
+            method, url, cookies=sent, **forwarded
+        )
+        for cookie in r.cookies.jar:
+            if sent.get(cookie.name) == cookie.value:
+                continue
+            self.http.cookies.set(
+                cookie.name, cookie.value, domain=cookie.domain or ''
+            )
+        self._curl_session.cookies.clear()
+        # curl_cffi already decompressed the body.
+        resp_headers = {
+            k: v for k, v in r.headers.items()
+            if k.lower() not in ('content-encoding', 'content-length')
+        }
+        return Response(
+            status_code=r.status_code,
+            headers=resp_headers,
+            content=r.content,
+            request=Request(method, url),
+        )
+
+    def _cookies_for(self, url: str) -> dict:
+        """Cookies from the jar that belong to this URL's host."""
+        host = urlparse(url).hostname or ''
+        cookies = {}
+        for cookie in self.http.cookies.jar:
+            domain = cookie.domain or ''
+            if not domain:
+                cookies[cookie.name] = cookie.value
+            elif domain.startswith('.'):
+                base = domain[1:]
+                if host == base or host.endswith('.' + base):
+                    cookies[cookie.name] = cookie.value
+            elif host == domain:
+                cookies[cookie.name] = cookie.value
+        return cookies
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        raise_exception: bool = True,
+        **kwargs
+    ) -> tuple[dict | Any, Response]:
+        ':meta private:'
+        headers = kwargs.pop('headers', {})
+
+        if not self.client_transaction.is_inited():
+            # dict(jar) raises CookieConflict on duplicate names across
+            # domains; walk the jar like Client.get_cookies does.
+            cookies_backup = {
+                c.name: c.value for c in self.http.cookies.jar
+            }
+            ct_headers = {
+                'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
+                'Cache-Control': 'no-cache',
+                'Referer': f'https://{DOMAIN}',
+                'User-Agent': self._user_agent
+            }
+            # Through _send, so impersonate= covers the handshake as well.
+            await self.client_transaction.init(
+                _TransactionSession(self), ct_headers
+            )
+            # Assigning a bare dict strips every domain, and httpx sends a
+            # domain-less cookie to *every* host - the guest token would ride
+            # along to abs.twimg.com and anywhere else contacted afterwards.
+            self.http.cookies.clear()
+            for key, value in cookies_backup.items():
+                for domain in COOKIE_DOMAINS:
+                    self.http.cookies.set(key, value, domain=domain)
+
+        tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
+        headers['X-Client-Transaction-Id'] = tid
+
+        response = await self._send(method, url, headers=headers, **kwargs)
+
+        # A guest token dies after roughly two and a half hours without use
+        # and X then answers 403, code 239. Fetch a new one and repeat the
+        # request once instead of leaving every long-running caller to do it.
+        sent_token = next(
+            (v for k, v in headers.items() if k.lower() == 'x-guest-token'),
+            None
+        )
+        if sent_token is not None and _is_bad_guest_token(response):
+            async with self._refresh_lock:
+                # A concurrent request may have replaced the token already.
+                if self._guest_token == sent_token:
+                    await self.activate()
+            for key in list(headers):
+                if key.lower() == 'x-guest-token':
+                    headers[key] = self._guest_token
+            headers['X-Client-Transaction-Id'] = (
+                self.client_transaction.generate_transaction_id(
+                    method=method, path=urlparse(url).path
+                )
+            )
+            response = await self._send(
+                method, url, headers=headers, **kwargs
+            )
+
+        try:
+            response_data = response.json()
+        except json.decoder.JSONDecodeError:
+            response_data = response.text
+
+        status_code = response.status_code
+
+        if status_code >= 400 and raise_exception:
+            message = f'status: {status_code}, message: "{response.text}"'
+            if status_code == 400:
+                raise BadRequest(message, headers=response.headers)
+            elif status_code == 401:
+                raise Unauthorized(message, headers=response.headers)
+            elif status_code == 403:
+                raise Forbidden(message, headers=response.headers)
+            elif status_code == 404:
+                raise NotFound(message, headers=response.headers)
+            elif status_code == 408:
+                raise RequestTimeout(message, headers=response.headers)
+            elif status_code == 429:
+                raise TooManyRequests(message, headers=response.headers)
+            elif 500 <= status_code < 600:
+                raise ServerError(message, headers=response.headers)
+            else:
+                raise TwitterException(message, headers=response.headers)
+
+        return response_data, response
+
+    async def get(self, url, **kwargs) -> tuple[dict | Any, Response]:
+        ':meta private:'
+        return await self.request('GET', url, **kwargs)
+
+    async def post(self, url, **kwargs) -> tuple[dict | Any, Response]:
+        ':meta private:'
+        return await self.request('POST', url, **kwargs)
+
+    @property
+    def proxy(self) -> str:
+        ':meta private:'
+        transport: AsyncHTTPTransport = self.http._mounts.get(
+            URLPattern('all://')
+        )
+        if transport is None:
+            return None
+        if not hasattr(transport._pool, '_proxy_url'):
+            return None
+        return httpx_transport_to_url(transport)
+
+    @proxy.setter
+    def proxy(self, url: str) -> None:
+        self.http._mounts = {
+            URLPattern('all://'): AsyncHTTPTransport(proxy=url)
+        }
+
+    @property
+    def _base_headers(self) -> dict[str, str]:
+        """
+        Base headers for Twitter API requests.
+        """
+        headers = {
+            'authorization': f'Bearer {self._token}',
+            'content-type': 'application/json',
+            'X-Twitter-Active-User': 'yes',
+            'Referer': f'https://{DOMAIN}',
+            'User-Agent': self._user_agent,
+        }
+
+        if self.language is not None:
+            headers['Accept-Language'] = self.language
+            headers['X-Twitter-Client-Language'] = self.language
+
+        if self._guest_token is not None:
+            headers['X-Guest-Token'] = self._guest_token
+
+        return headers
+
+    async def activate(self) -> str:
+        """
+        Activate the client by generating a guest token.
+        """
+        response, _ = await self.v11.guest_activate()
+        self._guest_token = response['guest_token']
+        return self._guest_token
+
+    async def get_user_by_screen_name(self, screen_name: str) -> User:
+        """
+        Retrieves a user object based on the provided screen name.
+
+        Parameters
+        ----------
+        screen_name : :class:`str`
+            The screen name of the user to retrieve.
+
+        Returns
+        -------
+        :class:`.user.User`
+            An instance of the `User` class containing user details.
+
+        Examples
+        --------
+        >>> user = await client.get_user_by_screen_name('example_user')
+        >>> print(user)
+        <User id="...">
+        """
+        response, _ = await self.gql.user_by_screen_name(screen_name)
+        return self._user_from_response(response)
+
+    async def get_user_by_id(self, user_id: str) -> User:
+        """
+        Retrieves a user object based on the provided user ID.
+
+        Parameters
+        ----------
+        user_id : :class:`str`
+            The ID of the user to retrieve.
+
+        Returns
+        -------
+        :class:`.user.User`
+            An instance of the `User` class
+
+        Examples
+        --------
+        >>> user = await client.get_user_by_id('123456789')
+        >>> print(user)
+        <User id="123456789">
+        """
+        response, _ = await self.gql.user_by_rest_id(user_id)
+        return self._user_from_response(response)
+
+    def _user_from_response(self, response: dict) -> User:
+        # Same guards as the logged-in client: an unknown user comes back
+        # without `user` (or without `data` for an id X cannot parse).
+        user_data = subobject(subobject(response.get('data') or {}, 'user'), 'result')
+        if not user_data:
+            raise UserNotFound('The user does not exist.')
+        if user_data.get('__typename') == 'UserUnavailable':
+            raise UserUnavailable(user_data.get('message'))
+        return User(self, user_data)
+
+    async def get_user_tweets(
+        self,
+        user_id: str,
+        tweet_type: Literal['Tweets'] = 'Tweets',
+        count: int = 40,
+    ) -> list[Tweet]:
+        """
+        Fetches tweets from a specific user's timeline.
+
+        Parameters
+        ----------
+        user_id : :class:`str`
+            The ID of the Twitter user whose tweets to retrieve.
+            To get the user id from the screen name, you can use
+            `get_user_by_screen_name` method.
+        tweet_type : {'Tweets'}, default='Tweets'
+            The type of tweets to retrieve.
+        count : :class:`int`, default=40
+            The number of tweets to retrieve.
+
+        Returns
+        -------
+        list[:class:`.tweet.Tweet`]
+            A Result object containing a list of `Tweet` objects.
+
+        Examples
+        --------
+        >>> user_id = '...'
+
+        If you only have the screen name, you can get the user id as follows:
+
+        >>> screen_name = 'example_user'
+        >>> user = client.get_user_by_screen_name(screen_name)
+        >>> user_id = user.id
+
+        >>> tweets = await client.get_user_tweets(user_id)
+        >>> for tweet in tweets:
+        ...    print(tweet)
+        <Tweet id="...">
+        <Tweet id="...">
+        ...
+        ...
+
+        See Also
+        --------
+        .get_user_by_screen_name
+        """
+        tweet_type = tweet_type.capitalize()
+        f = {
+            'Tweets': self.gql.user_tweets,
+        }[tweet_type]
+        response, _ = await f(user_id, count, None)
+        instructions_ = find_dict(response, 'instructions', True)
+        if not instructions_:
+            return []
+        instructions = instructions_[0]
+        # An account with no tweets has no TimelineAddEntries instruction.
+        instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
+        if instruction is None:
+            return []
+        items = instruction['entries']
+        results = []
+
+        for item in items:
+            entry_id = item['entryId']
+            if not entry_id.startswith(('tweet', 'profile-conversation', 'profile-grid')):
+                continue
+            tweet = tweet_from_data(self, item)
+            if tweet is None:
+                continue
+            results.append(tweet)
+
+        return results
+
+    async def get_tweet_by_id(self, tweet_id: str) -> Tweet:
+        """
+        Fetches a tweet by tweet ID.
+
+        Parameters
+        ----------
+        tweet_id : :class:`str`
+            The ID of the tweet.
+
+        Returns
+        -------
+        :class:`.tweet.Tweet`
+            Tweet object
+
+        Examples
+        --------
+        >>> await client.get_tweet_by_id('123456789')
+        <Tweet id="123456789">
+        """
+        response, _ = await self.gql.tweet_result_by_rest_id(tweet_id)
+        tweet = tweet_from_data(self, response)
+        if tweet is None:
+            raise TweetNotAvailable('The tweet is not available.')
+        return tweet
+
+    async def get_user_highlights_tweets(
+        self,
+        user_id: str,
+        count: int = 20,
+        cursor: str | None = None
+    ) -> Result[Tweet]:
+        """
+        Retrieves highlighted tweets from a user's timeline.
+
+        Parameters
+        ----------
+        user_id : :class:`str`
+            The user ID
+        count : :class:`int`, default=20
+            The number of tweets to retrieve.
+
+        Returns
+        -------
+        Result[:class:`.tweet.Tweet`]
+            An instance of the `Result` class containing the highlighted tweets.
+
+        Examples
+        --------
+        >>> result = await client.get_user_highlights_tweets('123456789')
+        >>> for tweet in result:
+        ...     print(tweet)
+        <Tweet id="...">
+        <Tweet id="...">
+        ...
+        ...
+
+        >>> more_results = await result.next()  # Retrieve more highlighted tweets
+        >>> for tweet in more_results:
+        ...     print(tweet)
+        <Tweet id="...">
+        <Tweet id="...">
+        ...
+        ...
+        """
+        response, _ = await self.gql.user_highlights_tweets(user_id, count, cursor)
+
+        instructions = first_dict(response, 'instructions', [])
+        instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
+        if instruction is None:
+            return Result.empty()
+        entries = instruction['entries']
+        previous_cursor = None
+        next_cursor = None
+        results = []
+
+        for entry in entries:
+            entryId = entry['entryId']
+            if entryId.startswith('tweet'):
+                tweet = tweet_from_data(self, entry)
+                if tweet is not None:
+                    results.append(tweet)
+            elif entryId.startswith('cursor-top'):
+                previous_cursor = entry['content']['value']
+            elif entryId.startswith('cursor-bottom'):
+                next_cursor = entry['content']['value']
+
+        return Result(
+            results,
+            partial(self.get_user_highlights_tweets, user_id, count, next_cursor) if next_cursor else None,
+            next_cursor,
+            partial(self.get_user_highlights_tweets, user_id, count, previous_cursor) if previous_cursor else None,
+            previous_cursor
+        )

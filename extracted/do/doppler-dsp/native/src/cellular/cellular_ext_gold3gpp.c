@@ -58,6 +58,8 @@ Gold3gppObj_init (Gold3gppObject *self, PyObject *args, PyObject *kwds)
   self->handle    = dp_cellular_gold_create (c_init);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError, "c_init is 0 to 2**31 - 1");
       return -1;
     }
@@ -69,7 +71,7 @@ Gold3gppObj_reset (Gold3gppObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   dp_gold_reset (self->handle);
@@ -82,7 +84,7 @@ Gold3gppObj_generate_max_out (Gold3gppObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_gold_generate_max_out (self->handle));
@@ -93,7 +95,7 @@ Gold3gppObj_generate (Gold3gppObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -126,7 +128,7 @@ Gold3gppObj_generate (Gold3gppObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
           return NULL;
         }
       size_t _omax    = dp_gold_generate_max_out (self->handle);
@@ -141,7 +143,7 @@ Gold3gppObj_generate (Gold3gppObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
           return NULL;
         }
       size_t n_out = dp_gold_generate (
@@ -174,7 +176,7 @@ Gold3gppObj_generate (Gold3gppObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -199,7 +201,7 @@ Gold3gppObj_generate (Gold3gppObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   size_t n_out = dp_gold_generate (self->handle, (size_t)n, _d0, _cap);
@@ -233,7 +235,7 @@ Gold3gppObj_state_bytes (Gold3gppObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_gold_state_bytes (self->handle));
@@ -244,7 +246,7 @@ Gold3gppObj_get_state (Gold3gppObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   size_t    _n = dp_gold_state_bytes (self->handle);
@@ -260,7 +262,7 @@ Gold3gppObj_set_state (Gold3gppObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold3gpp is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -268,9 +270,14 @@ Gold3gppObj_set_state (Gold3gppObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_gold_state_bytes (self->handle))
+  size_t _need = dp_gold_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_gold_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)

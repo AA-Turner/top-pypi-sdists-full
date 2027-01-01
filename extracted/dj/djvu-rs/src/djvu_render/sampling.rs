@@ -48,6 +48,136 @@ pub(super) const FRACBITS: u32 = 4;
 pub(super) const FRAC: u32 = 1 << FRACBITS;
 pub(super) const FRAC_MASK: u32 = FRAC - 1;
 
+/// Fraction bits a [`Step`] keeps beyond [`FRACBITS`].
+const STEP_EXTRA: u32 = 28;
+
+/// Source pixels per output pixel on one axis; 28 extra bits, as sixteenths drifted 51 rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Step(u64);
+
+impl Step {
+    /// Rounded up, so the last output pixel ends exactly at the page's edge.
+    pub(super) fn new(page: u32, full: u32) -> Self {
+        Self((u64::from(page) << (FRACBITS + STEP_EXTRA)).div_ceil(u64::from(full.max(1))))
+    }
+
+    /// Where output pixel `o` starts, in `1 / FRAC` source pixels.
+    #[inline(always)]
+    pub(super) fn at(self, o: u32) -> u32 {
+        ((u64::from(o) * self.0) >> STEP_EXTRA) as u32
+    }
+
+    /// The same starts with an add per pixel instead of a multiply.
+    #[inline(always)]
+    pub(super) fn starting_at(self, o: u32) -> Positions {
+        Positions {
+            at: u64::from(o) * self.0,
+            by: self.0,
+        }
+    }
+
+    /// One output pixel is one source pixel.
+    pub(super) fn is_identity(self) -> bool {
+        self.0 == u64::from(FRAC) << STEP_EXTRA
+    }
+
+    /// One output pixel covers more than one source pixel.
+    pub(super) fn shrinks(self) -> bool {
+        self.0 > u64::from(FRAC) << STEP_EXTRA
+    }
+
+    /// One output pixel covers less than one source pixel.
+    pub(super) fn grows(self) -> bool {
+        self.0 < u64::from(FRAC) << STEP_EXTRA
+    }
+
+    /// Output pixel `o`'s centre on a plane mapped by `q24`, in Q(`FRACBITS` + 24).
+    pub(super) fn plane_q(self, o: u32, q24: u64) -> u64 {
+        PlaneWalk::new(self, o, q24).q()
+    }
+
+    /// One output pixel on a plane mapped by `q24`, rounded down: how far a band must reach.
+    pub(super) fn plane_step_q(self, q24: u64) -> u64 {
+        ((u128::from(self.0) * u128::from(q24)) >> STEP_EXTRA) as u64
+    }
+}
+
+/// The starts of successive output pixels.
+#[derive(Clone, Copy)]
+pub(super) struct Positions {
+    at: u64,
+    by: u64,
+}
+
+impl Iterator for Positions {
+    type Item = Column;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Column> {
+        let column = Column(self.at);
+        self.at += self.by;
+        Some(column)
+    }
+}
+
+/// Where an output pixel starts on the page, kept with [`Step`]'s precision.
+#[derive(Clone, Copy)]
+pub(super) struct Column(u64);
+
+impl Column {
+    /// The start, in `1 / FRAC` source pixels: [`Step::at`] of the pixel.
+    #[inline(always)]
+    pub(super) fn start(self) -> u32 {
+        (self.0 >> STEP_EXTRA) as u32
+    }
+
+    /// The source pixel it starts in, with one shift.
+    #[inline(always)]
+    pub(super) fn pixel(self) -> u32 {
+        (self.0 >> (STEP_EXTRA + FRACBITS)) as u32
+    }
+}
+
+/// Where a footprint ending at `end` ends on a plane; the page's edge maps to the plane's.
+#[inline(always)]
+pub(super) fn plane_end(end: u32, page: u32, q24: u64) -> u32 {
+    if end >= page << FRACBITS {
+        ((u64::from(page) * q24).div_ceil(1 << 24) << FRACBITS) as u32
+    } else {
+        ((u64::from(end) * q24) >> 24) as u32
+    }
+}
+
+/// A plane column walk at full precision, so it agrees from any starting pixel.
+#[derive(Clone, Copy)]
+pub(super) struct PlaneWalk {
+    at: u128,
+    by: u128,
+}
+
+impl PlaneWalk {
+    /// The walk from output pixel `o` over a plane mapped by `q24`.
+    pub(super) fn new(step: Step, o: u32, q24: u64) -> Self {
+        let pos = u128::from(step.0) * u128::from(o) + (u128::from(FRAC / 2) << STEP_EXTRA);
+        Self {
+            at: pos * u128::from(q24),
+            by: u128::from(step.0) * u128::from(q24),
+        }
+    }
+
+    /// The current pixel's centre on the plane, in Q(`FRACBITS` + 24).
+    #[inline(always)]
+    pub(super) fn q(self) -> u64 {
+        (self.at >> STEP_EXTRA) as u64
+    }
+
+    /// On to the next output pixel.
+    #[inline(always)]
+    pub(super) fn advance(&mut self) {
+        self.at += self.by;
+    }
+}
+
 /// Maps each byte value to 8 fg-mask bytes (MSB-first): 0xFF if bit set (fg), 0x00 otherwise.
 pub(super) const MASK_EXPAND: [[u8; 8]; 256] = {
     let mut lut = [[0u8; 8]; 256];
@@ -424,25 +554,7 @@ pub(super) fn sample_nearest(pm: &Pixmap, fx: u32, fy: u32) -> (u8, u8, u8) {
     pm.get_rgb(x, y)
 }
 
-/// Area-average (box filter) sample: average all source pixels covered by the
-/// output pixel's footprint.  Used when downscaling (scale < 1.0) for better
-/// anti-aliasing and fewer moire patterns than bilinear.
-///
-/// `fx`, `fy` are the top-left corner of the output pixel in fixed-point.
-/// `fx_step`, `fy_step` are the output pixel size in source coordinates.
-#[inline]
-pub(super) fn sample_area_avg(
-    pm: &Pixmap,
-    fx: u32,
-    fy: u32,
-    fx_step: u32,
-    fy_step: u32,
-) -> (u8, u8, u8) {
-    let (x0, x1) = area_range(pm.width, fx, fx_step);
-    let (y0, y1) = area_range(pm.height, fy, fy_step);
-    sample_area_avg_bounds(PlaneView::whole(pm), x0, x1, y0, y1)
-}
-
+/// Area average (box filter) of `[x0, x1) x [y0, y1)`, against moire on downscale.
 #[inline]
 pub(super) fn sample_area_avg_bounds(
     pm: PlaneView<'_>,
@@ -502,11 +614,8 @@ pub(super) fn sample_area_avg_bounds(
     }
 }
 
-/// Coverage-weighted bilevel downscale: returns the fraction of set mask bits in
-/// the output pixel's footprint as a gray value (0 = all background, 255 = all foreground).
-///
-/// Used by `composite_rows_bilevel_one` for anti-aliased text at downscale DPIs.
-#[inline]
+/// [`mask_box_coverage_bounds`] of the footprint at `(fx, fy)`, for tests.
+#[cfg(test)]
 pub(super) fn mask_box_coverage(
     mask: &crate::bitmap::Bitmap,
     fx: u32,
@@ -514,10 +623,23 @@ pub(super) fn mask_box_coverage(
     fx_step: u32,
     fy_step: u32,
 ) -> u8 {
-    let x0 = (fx >> FRACBITS).min(mask.width.saturating_sub(1));
-    let y0 = (fy >> FRACBITS).min(mask.height.saturating_sub(1));
-    let x1 = ((fx + fx_step) >> FRACBITS).min(mask.width);
-    let y1 = ((fy + fy_step) >> FRACBITS).min(mask.height);
+    let (x0, x1) = area_range(mask.width, fx, fx_step);
+    let (y0, y1) = area_range(mask.height, fy, fy_step);
+    mask_box_coverage_bounds(mask, x0, x1, y0, y1)
+}
+
+/// Coverage-weighted bilevel downscale: returns the fraction of set mask bits in
+/// `[x0, x1) x [y0, y1)` as a gray value (0 = all background, 255 = all foreground).
+///
+/// Used for anti-aliased text at downscale DPIs; callers hoist the ranges.
+#[inline]
+pub(super) fn mask_box_coverage_bounds(
+    mask: &crate::bitmap::Bitmap,
+    x0: u32,
+    x1: u32,
+    y0: u32,
+    y1: u32,
+) -> u8 {
     let total = (x1 - x0) * (y1 - y0);
     if total == 0 {
         return 0;
@@ -563,11 +685,11 @@ pub(super) fn mask_box_coverage(
 /// Treats each set mask bit as full foreground coverage (255) and each clear
 /// bit as full background coverage (0), then blends the four nearest mask
 /// pixels the same way [`sample_bilinear`] blends a [`Pixmap`] — mirroring
-/// `mask_box_coverage`'s box-average approach used at *downscale*, but for the
+/// `mask_box_coverage_bounds`'s box-average approach used at *downscale*, but for the
 /// opposite direction.
 ///
 /// Returns the interpolated foreground fraction, 0 (all background) ..= 255
-/// (all foreground) — same convention as `mask_box_coverage`.
+/// (all foreground) — same convention as `mask_box_coverage_bounds`.
 ///
 /// Opt-in via [`RenderOptions::mask_aa`]: DjVuLibre hard-edges the mask under
 /// zoom, so this is a deliberate, judged divergence from the reference
@@ -652,8 +774,17 @@ pub(super) fn aa_downscale(pm: &Pixmap) -> Pixmap {
 
 /// `window` of a page whose pixels from `origin` on are `src`, white where
 /// the window leaves `src`.
-pub(super) fn white_crop(src: &Pixmap, origin: (u32, u32), window: RenderRect) -> Pixmap {
-    let mut pm = Pixmap::white(window.width, window.height);
+///
+/// # Errors
+///
+/// [`RenderError::ResourceLimit`] or [`RenderError::InvalidDimensions`] when
+/// `window` is a size no pixmap holds.
+pub(super) fn white_crop(
+    src: &Pixmap,
+    origin: (u32, u32),
+    window: RenderRect,
+) -> Result<Pixmap, RenderError> {
+    let mut pm = Pixmap::try_white(window.width, window.height)?;
     let x0 = window.x.max(origin.0);
     let y0 = window.y.max(origin.1);
     let x1 = window
@@ -665,7 +796,7 @@ pub(super) fn white_crop(src: &Pixmap, origin: (u32, u32), window: RenderRect) -
         .saturating_add(window.height)
         .min(origin.1.saturating_add(src.height));
     if x1 <= x0 || y1 <= y0 {
-        return pm;
+        return Ok(pm);
     }
     let row = (x1 - x0) as usize * 4;
     for y in y0..y1 {
@@ -674,5 +805,5 @@ pub(super) fn white_crop(src: &Pixmap, origin: (u32, u32), window: RenderRect) -
             ((y - window.y) as usize * window.width as usize + (x0 - window.x) as usize) * 4;
         pm.data[dst_at..dst_at + row].copy_from_slice(&src.data[src_at..src_at + row]);
     }
-    pm
+    Ok(pm)
 }

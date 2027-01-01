@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: livekit-plugins-openai
-Version: 1.9.7
+Version: 1.9.8
 Summary: Agent Framework plugin for services from OpenAI
 Project-URL: Documentation, https://docs.livekit.io
 Project-URL: Website, https://livekit.io/
@@ -18,8 +18,8 @@ Classifier: Topic :: Multimedia :: Video
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Requires-Python: >=3.10.0
 Requires-Dist: httpx2<3,>=2.12
-Requires-Dist: livekit-agents[codecs,images]>=1.9.7
-Requires-Dist: openai<4,>=3.28
+Requires-Dist: livekit-agents[codecs,images]>=1.9.8
+Requires-Dist: openai[realtime]<4,>=3.28
 Provides-Extra: vertex
 Requires-Dist: google-auth>=2.0.0; extra == 'vertex'
 Description-Content-Type: text/markdown
@@ -41,3 +41,23 @@ pip install livekit-plugins-openai
 ## Pre-requisites
 
 You'll need an API key from OpenAI. It can be set as an environment variable: `OPENAI_API_KEY`
+
+## Text to speech
+
+[OpenAI retires its Speech API models on January 6, 2027](https://developers.openai.com/api/docs/deprecations).
+On hosted OpenAI, `openai.TTS()` now uses `gpt-realtime-2.1-mini` and logs a
+migration warning. Selecting a retiring model raises `ValueError`.
+To use Realtime without the warning, set the model explicitly.
+
+```python
+from livekit.plugins import openai
+
+tts = openai.TTS(model="gpt-realtime-2.1-mini")
+```
+
+Realtime may rephrase the input. Check your voice and speed settings before
+migrating. Use `synthesize(text)` for complete text or `stream()` for incremental
+input. Each stream sends sentences over one WebSocket. Call `end_input()` to
+send the remaining text and finish the stream.
+
+Azure and custom endpoints keep the HTTP Speech API default.

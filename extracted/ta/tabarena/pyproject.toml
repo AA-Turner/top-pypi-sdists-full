@@ -1,0 +1,222 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tabarena"
+version = "0.1.0"  # keep equal to packages/bencheval/pyproject.toml; PyPI releases ship both at one version
+description = "A Living Benchmark for Machine Learning on Tabular Data"
+# README.md and LICENSE are not in this directory: scripts/release/build_pypi_dists.py copies the
+# repository's README.md (links made absolute) and LICENSE next to this file when building for PyPI.
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "TabArena Community" }]
+requires-python = ">=3.11,<3.14"
+keywords = [
+  "tabular",
+  "machine-learning",
+  "benchmark",
+  "automl",
+  "autogluon",
+  "ensemble",
+  "deep-learning",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+# NOTE: To allow pre-release resolution of AutoGluon with uv, install with:
+#   uv pip install --prerelease=allow .
+dependencies = [
+  # Minimal evaluation/leaderboard core. Heavier capabilities live in
+  # the optional extras below: plotting -> [plot], text embeddings -> [text],
+  # skrub feature generators -> [preprocessing], model fitting -> [benchmark].
+  #
+  # We depend on `autogluon.tabular` (the tabular distribution) rather than the full
+  # `autogluon` meta-package, which would also pull in `autogluon.multimodal` /
+  # `autogluon.timeseries` (torch, transformers, ...). `autogluon.tabular` transitively
+  # provides `autogluon.{common,core,features}`, which is everything the code uses.
+  # To use `uv`, you need to do `uv pip install --prerelease=allow .` so it recognizes pre-release AutoGluon.
+  "autogluon.tabular>=1.6,<1.7",
+  # core's [ray] extra is exactly ray[default] at the range autogluon.core pins, so the
+  # two cannot drift apart. (Not autogluon.tabular[ray]: that maps to core[all], which
+  # additionally drags in raytune's hyperopt/stevedore/ray[tune].) autogluon.core is
+  # already a transitive dependency via autogluon.tabular, so this adds only ray.
+  "autogluon.core[ray]>=1.6,<1.7",
+  "bencheval==0.1.0",
+  "openml>=0.14.1",
+  "pyyaml",
+  "tqdm",
+  "typing-extensions>=4.11,<5",  # used for `Self` type hint
+  "huggingface-hub",
+  "numpy",
+  "pandas",
+  "loguru",
+]
+
+[project.optional-dependencies]
+
+# Requirements with a direct URL (`name @ git+https://...`) install from a git checkout but cannot
+# be published to PyPI. `scripts/release/build_pypi_dists.py` strips them from the PyPI build, which
+# leaves that extra empty on PyPI; the model's `pip_extra` in its `info.py` keeps the exact git
+# dependency for the install hint. Use a PyPI release whenever the upstream package has one.
+
+# Plotting / leaderboard visualization (the `tabarena.plot` modules + bencheval plots).
+# All plotting imports are lazy, so the core install never requires these.
+plot = [
+  # matplotlib/seaborn/plotly pins are single-sourced in bencheval's `plot` extra;
+  # bencheval itself is already a base dependency, so this only activates the extra.
+  "bencheval[plot]==0.1.0",
+  "tueplots",
+  "autorank==1.2.1",
+  "adjusttext",  # for pareto front plots
+]
+
+# Semantic text features: the sentence-transformers embedding model used by the
+# tabarena_default preprocessing. Heavy (pulls torch); imported lazily at encode time.
+text = ["sentence_transformers>=5.4"]
+
+# skrub-based feature generators (datetime + statistical-text) used by the
+# tabarena_default preprocessing. Light; imported lazily inside the generators.
+preprocessing = ["skrub"]
+
+# Data Foundry integration: lets `tabarena.benchmark.task.data_foundry` convert
+# curated containers into TabArena UserTasks. Included in the `benchmark` union.
+# FIXME: To use `uv`, you need to do `uv pip install --prerelease=allow .` so it recognizes pre-release data-foundry
+data-foundry = ["data-foundry>=0.0.3"]
+
+# Core model extras — installed together via the `benchmark` union below.
+tabpfn = [
+  "tabpfn>=8.0.8",
+  "tabpfn-extensions[many_class]>=0.6.1",
+]
+tabicl = ["tabicl>=2.0.0"]
+ebm = ["autogluon.tabular[interpret]>=1.6,<1.7"]
+search_spaces = ["configspace>=1.2,<2.0"]
+realmlp = ["pytabkit>=1.5.0,<2.0"]
+tabdpt = ["tabdpt>=1.2.0"]
+tabm = ["torch", "tabm>=0.0.3", "rtdl_num_embeddings>=0.0.12"]
+
+# Extended model extras — opt-in individually or together via the `extended` union below.
+modernnca = ["category_encoders"]
+xrfm = ["xrfm[cu12]"]
+# sap-rpt-oss and tabfm stay pinned to the git commits used for the benchmark runs, so these two
+# extras are empty on PyPI (see the note at the top of this table).
+sap-rpt-oss = []
+# TabFM uses its PyTorch backend; the `[pytorch]` extra pulls `torch` for GPU/CPU execution.
+tabfm = []
+tabstar = ["tabstar==1.1.15"]
+perpetualboosting = ["perpetual"] # We used version 2.1.0
+# The benchmark runs installed TabTune from git main (kept as `pip_extra` in models/orionmsp/info.py);
+# 0.1.18 is the PyPI release that ships the `orionmsp_v15` modules the wrapper imports.
+orionmsp = ["tabtune==0.1.18"]
+probmetrics = [
+    "probmetrics",
+    "pytorch-minimize",
+]
+limix = [
+  "einops",
+  "kditransform",
+]
+tabpfnwide = ["tabpfnwide>=0.3.0"]
+iltm = ["iltm>=0.1.1"]
+chimeraboost = ["chimeraboost>=0.30.0"]
+nori = ["synthefy-nori>=0.10.0"]
+# EXAONE Tabular is not published on PyPI; pinned to a commit so the benchmarked code is fixed
+# (empty extra on PyPI). Keep in sync with `pip_extra` in models/exaone_tabular/info.py.
+exaone_tabular = [
+  
+]
+# TabSwift is vendored under models/tabswift/_vendor/ (not pip-installable). All of its
+# runtime deps (torch, numpy, scikit-learn, scipy, psutil, tqdm, huggingface_hub, packaging)
+# are already in the base tree, so this extra is intentionally empty.
+tabswift = []
+
+# Core benchmark set: the always-on models for benchmarking, plus the plotting and
+# preprocessing capabilities split out of the core install. Self-references avoid
+# duplicating package specs.
+benchmark = [
+  "tabarena[tabpfn]",
+  "tabarena[tabicl]",
+  "tabarena[ebm]",
+  "tabarena[search_spaces]",
+  "tabarena[realmlp]",
+  "tabarena[tabdpt]",
+  "tabarena[tabm]",
+  "tabarena[data-foundry]",
+  "tabarena[plot]",
+  "tabarena[text]",
+  "tabarena[preprocessing]",
+]
+
+# Extended set: extra models layered on top of `benchmark` when needed.
+# Note: `probmetrics` is intentionally excluded — install it explicitly via `tabarena[probmetrics]` or `tabarena[all]`.
+extended = [
+  "tabarena[modernnca]",
+  "tabarena[xrfm]",
+  "tabarena[sap-rpt-oss]",
+  "tabarena[tabfm]",
+  "tabarena[tabstar]",
+  "tabarena[perpetualboosting]",
+  "tabarena[orionmsp]",
+  "tabarena[limix]",
+  "tabarena[tabpfnwide]",
+  "tabarena[iltm]",
+  "tabarena[chimeraboost]",
+  "tabarena[nori]",
+  "tabarena[tabswift]",
+  "tabarena[exaone_tabular]",
+]
+
+# Convenience: everything (core + extended + probmetrics).
+all = [
+  "tabarena[benchmark]",
+  "tabarena[extended]",
+  "tabarena[probmetrics]",
+]
+
+[project.urls]
+Homepage = "https://github.com/autogluon/tabarena"
+Leaderboard = "https://tabarena.ai/"
+Repository = "https://github.com/autogluon/tabarena"
+Issues = "https://github.com/autogluon/tabarena/issues"
+"Paper (TabArena)" = "https://arxiv.org/abs/2506.16791"
+"Paper (BeyondArena)" = "https://arxiv.org/abs/2606.30410"
+
+# PEP 735 dependency groups: dev-only tools, not shipped in the wheel.
+# Install with: `uv sync --group dev`  (or `--group lint`, `--group test`).
+# NOTE: keep the ruff pin in sync with .github/workflows/pytest-pytest.yml and
+# .pre-commit-config.yaml so local, pre-commit, and CI all agree.
+[dependency-groups]
+lint = ["ruff==0.14.0"]
+test = ["pytest>=7"]
+dev = [{ include-group = "lint" }, { include-group = "test" }]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["tabarena*"]
+
+# Non-Python files shipped in the wheel, matched recursively so vendored models (configs, licenses)
+# are picked up wherever they live. `scripts/release/build_pypi_dists.py` fails the build when a
+# git-tracked non-.py file under src/ is missing from the wheel. Compiled `.so` files are not
+# shipped: the C++ metrics compile on first use from the shipped sources.
+[tool.setuptools.package-data]
+tabarena = [
+  "**/*.csv",
+  "**/*.json",
+  "**/*.sh",
+  "**/*.cpp",
+  "**/*.md",
+  "**/LICENSE*",
+]

@@ -1,0 +1,142 @@
+[build-system]
+requires = ["maturin>=1.10.2,<2.0", "polars>1.30.0"]
+build-backend = "maturin"
+
+[project]
+name = "immunum"
+dynamic = ["version"]
+description = "Flexible and fast antibody sequence annotation in Rust with python bindings"
+readme = "README.md"
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "License :: OSI Approved :: MIT License",
+]
+keywords = ["antibody", "numbering", "schemes", "python", "imgt"]
+authors = [{ name = "ENPICOM", email = "dev@enpicom.com" }]
+license = { file = "LICENSE" }
+
+[project.urls]
+Homepage = "https://immunum.enpicom.com"
+Documentation = "https://immunum.enpicom.com"
+Repository = "https://github.com/ENPICOM/immunum"
+
+[project.optional-dependencies]
+# `pip install "immunum[polars]"` for immunum.polars
+polars = ["polars>1.30.0"]
+
+[project.scripts]
+# The Rust CLI, so `pip install immunum` and `uvx immunum` give the `immunum` command
+immunum = "immunum._internal:_run_cli"
+
+[tool.maturin]
+module-name = "immunum._internal"
+features = ["python", "polars", "cli"]
+profile = "release"
+
+
+[dependency-groups]
+polars = ["polars>1.30.0"]
+docs = [
+    "mkdocs<2.0",
+    "mkdocs-autorefs",
+    "mkdocs-material",
+    "mkdocstrings[python]",
+    "pymdown-extensions>=11.0.1,<12",
+    "tomli; python_version < '3.11'",
+]
+# What the test suite needs, so CI can test a Python the lint and audit tools don't support yet
+test = [
+    { include-group = "polars" },
+    "pytest-benchmark>=5.2.3",
+    "pytest-markdown-docs>=0.9.1",
+    "pytest-xdist>=3.8.0",
+    "pytest>=8.4.2",
+    "rtoml>=0.14.0",
+]
+dev = [
+    { include-group = "test" },
+    "coverage>=7.10.6",
+    "go-task-bin>=3.44.1",
+    "hypothesis>=6.151.9",
+    "pandas-stubs>=2.3.3.251219",
+    "pandas>=2.3.3",
+    "pre-commit>=4.3.0",
+    "pyrefly>=0.53.0",
+    "pysentry-rs>=0.4.6",
+    "ruff>=0.15.4",
+    "ty>=0.0.19",
+]
+benchmark = [
+    { include-group = "polars" },
+    "anarcii>=2.0.5",
+    "antpack~=0.2.7",
+    "biopython>=1.86",
+    "scikit-bio==0.6.2",
+    "typer>=0.24.1",
+]
+
+
+[tool.uv]
+default-groups = ["dev"]
+cache-keys = [{ file = "./Cargo.toml" }, { file = "./**/*.rs" }]
+
+# The package supports 3.10, which is end-of-life; the dev tools don't have to. filelock
+# (via pre-commit, and torch for the benchmarks) only fixes its security advisories in
+# releases that require 3.11, and pysentry flags every version in the lock.
+[tool.uv.dependency-groups]
+dev = { requires-python = ">=3.11" }
+benchmark = { requires-python = ">=3.11" }
+
+[tool.uv.workspace]
+members = ["."]
+
+[tool.pyrefly]
+project-includes = ["**/*.py*"]
+project-excludes = [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/*venv/**/*",
+    "**/.[!/.]*/**/*",
+    "scripts/*",
+    "tests/*.py",
+    "benches/*.py",
+]
+
+[tool.uv.sources]
+immunum-rs = { workspace = true }
+
+
+[tool.pytest.ini_options]
+markers = ["slow: mark test as slow (requires full validation fixtures)"]
+addopts = "--markdown-docs --doctest-modules --ignore=docs/assets/wasm"
+testpaths = ["docs", "tests", "immunum"]
+
+
+[tool.coverage.report]
+exclude_also = [
+    'no cover: start(?s:.)*?no cover: stop',
+    "def __repr__",
+    "@abstract",
+]
+fail_under = 90
+
+[tool.coverage.run]
+omit = ["/tmp/*", "benches/*.py"]
+include = ["src/**", "tests/**"]
+
+[tool.pysentry.sources]
+enabled = ["pypa", "pypi", "osv"]
+
+[tool.pysentry.defaults]
+groups = ["polars", "dev"]
+
+[tool.ty.src]
+include = ["immunum"]
+exclude = ["tests", "benches"]
+
+[tool.ruff.format]
+docstring-code-format = true
+docstring-code-line-length = 40

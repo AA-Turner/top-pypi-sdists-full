@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from typing import Any
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
     field_serializer,
@@ -18,8 +18,10 @@ from ical.parsing.property import ParsedProperty
 
 from ._binary_uri import encode_base64, encode_binary_or_uri, parse_binary_or_uri
 from .const import ExtensibleEnum
-from .data_types import DATA_TYPE
-from .uri import Uri
+from .data_types import DATA_TYPE, PropertyModel
+from .extra import is_valid_rfc_name
+from .parsing import OrderParam, validate_standard_params
+from .uri import Uri, has_valid_uri_scheme
 
 # RFC 4288 / RFC 5545 §3.2.8 media-type syntax restricted to image/*.
 _IMAGE_MEDIA_TYPE_RE = re.compile(r"^image/[A-Za-z0-9!#$&^_.+-]+$", re.IGNORECASE)
@@ -29,12 +31,13 @@ class Display(ExtensibleEnum):
     """The display parameter for an image."""
 
     BADGE = "BADGE"
+    GRAPHIC = "GRAPHIC"
     THUMBNAIL = "THUMBNAIL"
     FULLSIZE = "FULLSIZE"
 
 
 @DATA_TYPE.register("IMAGE", disable_value_param=True)
-class Image(BaseModel):
+class Image(PropertyModel):
     """A value type for a property that contains an image."""
 
     uri: Uri | None = None
@@ -62,7 +65,30 @@ class Image(BaseModel):
     value_attr: str | None = Field(alias="VALUE", default=None)
     """The value parameter."""
 
+    order: OrderParam | None = Field(alias="ORDER", default=None)
+    """Optional relative display order (`>= 1`, RFC 9073 Section 5.1)."""
+
     _parse_image = model_validator(mode="before")(parse_binary_or_uri)
+
+    @field_validator("uri", mode="after")
+    @classmethod
+    def _validate_uri_scheme(cls, value: Uri | None) -> Uri | None:
+        """Require IMAGE URI values to include a valid URI scheme per RFC 7986 §5.10."""
+        if value is not None and not has_valid_uri_scheme(value):
+            raise ValueError(f"IMAGE requires a valid URI, got {value!r}")
+        return value
+
+    @field_validator("display", mode="after")
+    @classmethod
+    def _validate_display_tokens(
+        cls, value: list[Display] | Display
+    ) -> list[Display] | Display:
+        """Validate DISPLAY tokens against RFC 7986 §6.1 iana-token/x-name syntax."""
+        tokens = value if isinstance(value, list) else [value]
+        for token in tokens:
+            if not is_valid_rfc_name(str(token)):
+                raise ValueError(f"Invalid DISPLAY token: {token!r}")
+        return value
 
     @field_validator("format_type")
     @classmethod
@@ -81,7 +107,25 @@ class Image(BaseModel):
             return None
         return encode_base64(content)
 
-    __parse_property_value__ = dataclasses.asdict
+    @classmethod
+    def __parse_property_value__(cls, prop: ParsedProperty) -> dict[str, Any]:
+        """Validate RFC 7986 §5.10 wire VALUE/ENCODING rules before model parsing."""
+        validate_standard_params(prop)
+        raw_value_type = prop.get_parameter_value("VALUE")
+        raw_encoding = prop.get_parameter_value("ENCODING")
+        value_type = raw_value_type.upper() if raw_value_type is not None else None
+        encoding = raw_encoding.upper() if raw_encoding is not None else None
+        if value_type == "URI":
+            if encoding is not None:
+                raise ValueError("ENCODING is not allowed on IMAGE with VALUE=URI")
+        elif value_type == "BINARY":
+            if encoding != "BASE64":
+                raise ValueError("IMAGE with VALUE=BINARY requires ENCODING=BASE64")
+        else:
+            raise ValueError(
+                f"IMAGE must specify VALUE=URI or VALUE=BINARY, got {value_type!r}"
+            )
+        return dataclasses.asdict(prop)
 
     @classmethod
     def __encode_property__(cls, value: Image) -> ParsedProperty:

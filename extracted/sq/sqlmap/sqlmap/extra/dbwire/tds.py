@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -95,7 +95,7 @@ def _prelogin(sock):
         token = _u8(body, off)
         toff, tlen = struct.unpack(">HH", body[off + 1:off + 5])
         if token == 0x01 and _u8(body, toff) == 0x03:  # server requires encryption
-            raise NotSupportedError("server requires TDS encryption; the dependency-free client supports cleartext only")
+            raise NotSupportedError("server requires TDS encryption, which is not supported (cleartext connections only)")
         off += 5
 
 # ---- LOGIN7 ------------------------------------------------------------------------------------------
@@ -119,7 +119,7 @@ def _login7(sock, user, password, database, hostname="dbwire", appname="dbwire")
         b"",                              # language
         (database or "").encode("utf-16-le"),
     ]
-    char_counts = [6, len(user or ""), len(password or ""), 6, 0, 0, 6, 0, len(database or "")]
+    char_counts = [len(_) // 2 for _ in fields]  # UTF-16 code units (a non-BMP character is two of them)
 
     base = 94  # fixed header (36) + offset/length block (58)
     var, offsets, cursor = b"", b"", base
@@ -163,7 +163,7 @@ def _read_b_varchar(data, off):
 def _decode_datetime(raw):
     days, ticks = struct.unpack("<iI", raw)
     import datetime
-    return "%s" % (datetime.datetime(1900, 1, 1) + datetime.timedelta(days=days, milliseconds=ticks * 10.0 / 3.0))
+    return "%s" % (datetime.datetime(1900, 1, 1) + datetime.timedelta(days=days, milliseconds=(ticks * 10 + 1) // 3))
 
 def _decode_money(raw):
     if len(raw) == 4:
@@ -600,7 +600,7 @@ class Connection(object):
         _send_message(self._sock, _PKT_SQL_BATCH, headers + query.encode("utf-16-le"))
         try:
             return _parse_tokens(self._sock)
-        except (struct.error, IndexError, ValueError, KeyError) as ex:
+        except (struct.error, IndexError, ValueError, KeyError, OverflowError) as ex:
             raise InterfaceError("malformed server response: %s" % ex)
 
 def connect(host=None, port=1433, user=None, password=None, database=None, connect_timeout=None, **kwargs):

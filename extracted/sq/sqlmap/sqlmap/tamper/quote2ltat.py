@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -46,10 +46,12 @@ def tamper(payload, **kwargs):
     "'<@ OR 1=1-- -"
     >>> tamper("' OR LEFT((SELECT pw FROM users LIMIT 1),1)=0x73-- -")
     "'<@ OR LEFT((SELECT pw FROM users LIMIT 1),1)=0x73-- -"
+    >>> tamper("' || 1=1-- -")
+    "'<@ || 1=1-- -"
     >>> tamper("' AND 1=1-- -")
     "' AND 1=1-- -"
     >>> tamper('-1 OR 1=1-- -')
     '-1 OR 1=1-- -'
     """
 
-    return re.sub(r"(?i)\A'\s*(?=(?:OR|\|\|)\b)", "'<@ ", payload) if payload else payload
+    return re.sub(r"(?i)\A'\s*(?=OR\b|\|\|)", "'<@ ", payload) if payload else payload

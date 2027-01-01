@@ -1,0 +1,65 @@
+[package]
+name = "pykyber"
+version = "3.5.5"
+edition = "2021"
+# What the curve crates need: the fixes for RUSTSEC-2026-0385 and
+# RUSTSEC-2026-0387 are only in releases that require 1.87.
+rust-version = "1.87"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+
+[lib]
+name = "pykyber"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311"] }
+zeroize = { version = "1.7", features = ["derive"] }
+# The third-party cryptography at runtime is the curves of the hybrid KEMs
+# (issues #58 and #63) and the symmetric primitives of HPKE (#150), each
+# pinned exactly: that code changes only when we review it. X25519 uses only
+# the Montgomery ladder, see `src/x25519.rs`. P-256 and P-384 use only the group arithmetic (no ECDSA, no
+# key formats, no precomputed tables), see `src/nistec.rs`.
+curve25519-dalek = { version = "=5.1.0", default-features = false, features = ["zeroize"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["arithmetic"] }
+# The symmetric primitives of HPKE (issue #150): HKDF is built on `hmac` and
+# `sha2`, and the AEADs are `aes-gcm` and `chacha20poly1305`. Pinned exactly
+# and used only through `src/symmetric.rs`, like the curves above. `sha2`
+# stays at 0.11.0, the last release that builds with Rust 1.87, and for the
+# same reason Cargo.lock holds `aes` (from `aes-gcm`) at 0.9.2.
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+# Not named in the code: chacha20poly1305 0.11.0 does not pass its `zeroize`
+# feature on to poly1305, so this line turns it on. The Poly1305 state, which
+# holds the one-time key of a message, is then wiped when it is dropped.
+poly1305 = { version = "=0.9.1", features = ["zeroize"] }
+hmac = { version = "=0.13.0", features = ["zeroize"] }
+sha2 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+# Only the operating system generator (`SysRng`, from `getrandom`) and the
+# `TryCryptoRng` trait are used; no userspace generator is compiled in.
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+rand_core = "0.10"
+
+[features]
+# Exposes the ML-KEM `*_internal` functions that take caller-chosen randomness,
+# for vector tests only (FIPS 203 section 3.3). Never enable it in a release.
+acvp = []
+
+[dev-dependencies]
+flate2 = "1"
+# Independent FIPS 203 implementation for the differential test only (never a
+# runtime dependency). `hazmat` exposes encapsulation with a caller-chosen m.
+ml-kem = { version = "=0.3.4", features = ["hazmat"] }
+rand = "0.10"
+# Independent X-Wing implementation for the differential test only (never a
+# runtime dependency). Its `encapsulate_deterministic` takes a caller-chosen eseed.
+x-wing = "=0.1.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+opt-level = 0
+
+[profile.release]
+opt-level = 3

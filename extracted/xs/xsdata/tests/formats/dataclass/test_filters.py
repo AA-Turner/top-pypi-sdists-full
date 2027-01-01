@@ -1,7 +1,8 @@
+import re
 from collections import namedtuple
 from unittest import mock
 
-from tests.fixtures.datatypes import Telephone
+from tests.fixtures.python.datatypes import Telephone
 from xsdata.codegen.models import Restrictions
 from xsdata.formats.dataclass.filters import Code, Filters
 from xsdata.models.config import (
@@ -58,7 +59,7 @@ class FiltersTests(FactoryTestCase):
         self.obj_nested_nested_nested = obj_nested_nested_nested
 
     def test_class_name(self) -> None:
-        self.filters.substitutions[ObjectType.CLASS]["Abc"] = "Cba"
+        self.filters.substitutions[ObjectType.CLASS][re.compile("Abc")] = "Cba"
 
         self.assertEqual("XsString", self.filters.class_name("xs:string"))
         self.assertEqual("FooBarBam", self.filters.class_name("foo:bar_bam"))
@@ -114,70 +115,35 @@ class FiltersTests(FactoryTestCase):
         expected = self.filters.class_bases(target, "FooBar")
         self.assertEqual(["d", "c", "b"], expected)
 
-    def test_enum_base_with_str_members(self) -> None:
-        obj = ClassFactory.create(
-            attrs=[
-                AttrFactory.native(DataType.STRING, tag=Tag.ENUMERATION),
-                AttrFactory.native(DataType.TOKEN, tag=Tag.ENUMERATION),
-            ]
-        )
-        self.assertEqual("StrEnum", self.filters.enum_base(obj))
+        self.filters.aliases = {"b": "b_", "d": "d_"}
+        expected = self.filters.class_bases(target, "FooBar")
+        self.assertEqual(["d_", "c", "b_"], expected)
 
-    def test_enum_base_with_int_members(self) -> None:
-        obj = ClassFactory.create(
-            attrs=[
-                AttrFactory.native(DataType.INT, tag=Tag.ENUMERATION),
-                AttrFactory.native(DataType.POSITIVE_INTEGER, tag=Tag.ENUMERATION),
-            ]
-        )
-        self.assertEqual("IntEnum", self.filters.enum_base(obj))
+    def test_enum_base(self) -> None:
+        cases = [
+            ([DataType.STRING, DataType.TOKEN], "StrEnum"),
+            ([DataType.INT, DataType.POSITIVE_INTEGER], "IntEnum"),
+            ([DataType.STRING, DataType.INT], "Enum"),
+            ([DataType.BOOLEAN], "Enum"),
+            ([DataType.DECIMAL], "Enum"),
+            ([DataType.QNAME], "Enum"),
+        ]
+        for datatypes, expected in cases:
+            attrs = [AttrFactory.native(x, tag=Tag.ENUMERATION) for x in datatypes]
+            obj = ClassFactory.create(attrs=attrs)
+            self.assertEqual(expected, self.filters.enum_base(obj))
 
-    def test_enum_base_with_other_native_members(self) -> None:
-        for datatype in (DataType.BOOLEAN, DataType.DECIMAL, DataType.QNAME):
-            obj = ClassFactory.create(
-                attrs=[AttrFactory.native(datatype, tag=Tag.ENUMERATION)]
-            )
+    def test_enum_base_with_complex_members(self) -> None:
+        attrs = [
+            AttrFactory.enumeration(
+                types=[type_str], restrictions=Restrictions(tokens=True)
+            ),
+            AttrFactory.enumeration(types=[type_str, type_int]),
+            AttrFactory.enumeration(types=[AttrTypeFactory.create()]),
+        ]
+        for attr in attrs:
+            obj = ClassFactory.create(attrs=[attr])
             self.assertEqual("Enum", self.filters.enum_base(obj))
-
-    def test_enum_base_with_mixed_members(self) -> None:
-        obj = ClassFactory.create(
-            attrs=[
-                AttrFactory.native(DataType.STRING, tag=Tag.ENUMERATION),
-                AttrFactory.native(DataType.INT, tag=Tag.ENUMERATION),
-            ]
-        )
-        self.assertEqual("Enum", self.filters.enum_base(obj))
-
-    def test_enum_base_with_tokens_member(self) -> None:
-        obj = ClassFactory.create(
-            attrs=[
-                AttrFactory.native(
-                    DataType.STRING,
-                    tag=Tag.ENUMERATION,
-                    restrictions=Restrictions(tokens=True),
-                )
-            ]
-        )
-        self.assertEqual("Enum", self.filters.enum_base(obj))
-
-    def test_enum_base_with_union_member(self) -> None:
-        obj = ClassFactory.create(
-            attrs=[
-                AttrFactory.enumeration(
-                    types=[
-                        AttrTypeFactory.native(DataType.STRING),
-                        AttrTypeFactory.native(DataType.INT),
-                    ]
-                )
-            ]
-        )
-        self.assertEqual("Enum", self.filters.enum_base(obj))
-
-    def test_enum_base_with_user_type_member(self) -> None:
-        obj = ClassFactory.create(
-            attrs=[AttrFactory.enumeration(types=[AttrTypeFactory.create()])]
-        )
-        self.assertEqual("Enum", self.filters.enum_base(obj))
 
     def test_class_annotations(self) -> None:
         etp = ExtensionType.DECORATOR
@@ -239,12 +205,12 @@ class FiltersTests(FactoryTestCase):
         expected = self.filters.class_annotations(target, "FooBar")
         self.assertEqual(["@c", "@b", "@d"], expected)
 
-        self.filters.default_class_annotation = None
+        self.filters.aliases = {"b": "b_", "d": "d_"}
         expected = self.filters.class_annotations(target, "FooBar")
-        self.assertEqual(["@c", "@b", "@d"], expected)
+        self.assertEqual(["@c", "@b_", "@d_"], expected)
 
     def test_field_name(self) -> None:
-        self.filters.substitutions[ObjectType.FIELD]["abc"] = "cba"
+        self.filters.substitutions[ObjectType.FIELD][re.compile("abc")] = "cba"
 
         self.assertEqual("value", self.filters.field_name("", "cls"))
         self.assertEqual("foo", self.filters.field_name("foo", "cls"))
@@ -260,7 +226,7 @@ class FiltersTests(FactoryTestCase):
         self.assertEqual("foo", self.filters.field_name("@foo", "cls"))
 
     def test_constant_name(self) -> None:
-        self.filters.substitutions[ObjectType.FIELD]["ABC"] = "CBA"
+        self.filters.substitutions[ObjectType.FIELD][re.compile("ABC")] = "CBA"
 
         self.assertEqual("VALUE", self.filters.constant_name("", "cls"))
         self.assertEqual("FOO", self.filters.constant_name("foo", "cls"))
@@ -274,7 +240,7 @@ class FiltersTests(FactoryTestCase):
 
     def test_module_name(self) -> None:
         self.filters.substitutions[ObjectType.MODULE].update(
-            {"http://pypi.org/project/xsdata/": "xsdata"}
+            {re.compile("http://pypi.org/project/xsdata/"): "xsdata"}
         )
 
         self.assertEqual("foo_bar", self.filters.module_name("fooBar"))
@@ -288,8 +254,8 @@ class FiltersTests(FactoryTestCase):
         )
 
     def test_package_name(self) -> None:
-        self.filters.substitutions[ObjectType.PACKAGE]["bam"] = "boom"
-        self.filters.substitutions[ObjectType.PACKAGE]["abc"] = "a.b.c"
+        self.filters.substitutions[ObjectType.PACKAGE][re.compile("bam")] = "boom"
+        self.filters.substitutions[ObjectType.PACKAGE][re.compile("abc")] = "a.b.c"
 
         self.assertEqual(
             "foo.bar_bar.pkg_1", self.filters.package_name("Foo.BAR_bar.1")
@@ -321,7 +287,8 @@ class FiltersTests(FactoryTestCase):
         self.assertEqual("Alias", self.filters.constant_value(attr))
 
     def test_apply_substitutions_with_regexes(self) -> None:
-        self.filters.substitutions[ObjectType.CLASS]["(.*)Class"] = "\\1Type"
+        pattern = re.compile("(.*)Class")
+        self.filters.substitutions[ObjectType.CLASS][pattern] = "\\1Type"
 
         actual = self.filters.apply_substitutions("FooClass", ObjectType.CLASS)
         self.assertEqual("FooType", actual)
@@ -354,6 +321,25 @@ class FiltersTests(FactoryTestCase):
         )
         self.assertEqual(expected, result)
 
+    def test_field_definition_with_optional_nillable_tokens(self) -> None:
+        attr = AttrFactory.native(DataType.INT)
+        attr.restrictions = Restrictions(
+            min_occurs=0, max_occurs=1, tokens=True, nillable=True
+        )
+
+        # An empty list would be written as a nil element
+        result = self.filters.field_definition(self.obj, attr, None)
+        self.assertIn("default=None", result)
+
+        attr.restrictions.min_occurs = 1
+        result = self.filters.field_definition(self.obj, attr, None)
+        self.assertIn("default_factory=list", result)
+
+        attr.restrictions.min_occurs = 0
+        attr.restrictions.max_occurs = 2
+        result = self.filters.field_definition(self.obj, attr, None)
+        self.assertIn("default_factory=list", result)
+
     def test_field_definition_with_prohibited_attr(self) -> None:
         attr = AttrFactory.native(DataType.INT)
         attr.restrictions.max_occurs = 0
@@ -371,6 +357,21 @@ class FiltersTests(FactoryTestCase):
         )
         self.assertEqual(expected, result)
 
+    def test_field_metadata_with_required_tokens(self) -> None:
+        attr = AttrFactory.element(
+            restrictions=Restrictions(min_occurs=1, max_occurs=1, tokens=True)
+        )
+        self.assertTrue(self.filters.field_metadata(self.obj, attr, None)["required"])
+
+        attr.restrictions.min_occurs = 0
+        self.assertNotIn("required", self.filters.field_metadata(self.obj, attr, None))
+
+        attr.tag = Tag.ATTRIBUTE
+        self.assertNotIn("required", self.filters.field_metadata(self.obj, attr, None))
+
+        attr.restrictions.min_occurs = 1
+        self.assertTrue(self.filters.field_metadata(self.obj, attr, None)["required"])
+
     @mock.patch.object(Filters, "field_default_value")
     def test_field_definition_with_restriction_pattern(
         self, mock_field_default_value
@@ -387,7 +388,7 @@ class FiltersTests(FactoryTestCase):
             "field(\n"
             "        default=None,\n"
             "        metadata={\n"
-            '            "pattern": r\'([^\\ \\? > < \\* / " ": |]{1,256})\',\n'
+            '            "pattern": r\'^(?:([^ "*/:<>?\\|]{1,256}))$\',\n'
             "        }\n"
             "    )"
         )
@@ -404,6 +405,10 @@ class FiltersTests(FactoryTestCase):
     def test_field_default_value_with_value_none(self) -> None:
         attr = AttrFactory.create(types=[type_str])
         self.assertEqual(False, self.filters.field_default_value(attr))
+
+        attr.accepts_none = True
+        self.assertEqual(False, self.filters.field_default_value(attr))
+        self.assertEqual("str | None", self.filters.field_type(self.obj, attr))
 
         attr.restrictions.min_occurs = 0
         self.assertEqual(None, self.filters.field_default_value(attr))
@@ -480,11 +485,22 @@ class FiltersTests(FactoryTestCase):
         attr.default = "@enum@{a}foo::bar@thug"
         self.assertEqual("FooBar.BAR_THUG", self.filters.field_default_value(attr))
 
+        attr.default = "@enum@{a}foo::bar 1 @enum@{a}foo::thug"
+        attr.types.append(type_int)
         attr.restrictions.tokens = True
         expected = """lambda: [
             FooBar.BAR,
+            1,
             FooBar.THUG,
         ]"""
+        self.assertEqual(expected, self.filters.field_default_value(attr))
+
+        self.filters.format.frozen = True
+        self.filters.generic_collections = True
+        self.assertEqual(expected, self.filters.field_default_value(attr))
+
+        self.filters.generic_collections = False
+        expected = expected.replace("[", "(").replace("]", ")")
         self.assertEqual(expected, self.filters.field_default_value(attr))
 
         attr.types[0].qname = "nomatch"  # impossible
@@ -607,6 +623,29 @@ class FiltersTests(FactoryTestCase):
         expected = {"max_inclusive": 2, "nillable": True, "tokens": True}
         self.assertEqual(expected, self.filters.field_metadata(self.obj, attr, None))
 
+    def test_field_metadata_with_ignore_restrictions(self) -> None:
+        self.filters.ignore_restrictions = True
+        repeated = Restrictions(min_occurs=1, max_occurs=3, nillable=True)
+        attr = AttrFactory.element(
+            name="a",
+            restrictions=repeated,
+            choices=[AttrFactory.element(name="b", restrictions=repeated.clone())],
+        )
+        expected = {
+            "type": "Element",
+            "nillable": True,
+            "choices": ({"name": "b", "type": Code("str"), "nillable": True},),
+        }
+        self.assertEqual(expected, self.filters.field_metadata(self.obj, attr, None))
+
+        attr = AttrFactory.attribute(
+            name="a",
+            default="1",
+            restrictions=Restrictions(min_occurs=1, max_occurs=1),
+        )
+        expected = {"type": "Attribute", "required": True}
+        self.assertEqual(expected, self.filters.field_metadata(self.obj, attr, None))
+
     def test_field_metadata_mixed(self) -> None:
         attr = AttrFactory.element(mixed=True)
         expected = {"mixed": True, "name": "attr_B", "type": "Element"}
@@ -680,14 +719,14 @@ class FiltersTests(FactoryTestCase):
         self.assertEqual("FooBar", self.filters.field_type(self.obj, attr))
 
         attr.restrictions.nillable = True
-        self.assertEqual("None | FooBar", self.filters.field_type(self.obj, attr))
+        self.assertEqual("FooBar | None", self.filters.field_type(self.obj, attr))
 
     def test_field_type_with_optional_value(self) -> None:
         attr = AttrFactory.create(types=AttrTypeFactory.list(1, qname="foo_bar"))
         self.assertEqual("FooBar", self.filters.field_type(self.obj, attr))
 
         attr.restrictions.min_occurs = 0
-        self.assertEqual("None | FooBar", self.filters.field_type(self.obj, attr))
+        self.assertEqual("FooBar | None", self.filters.field_type(self.obj, attr))
 
     def test_field_type_with_circular_reference(self) -> None:
         attr = AttrFactory.create(
@@ -748,15 +787,15 @@ class FiltersTests(FactoryTestCase):
             types=AttrTypeFactory.list(1, qname="foo_bar"),
             restrictions=Restrictions(max_occurs=2, nillable=True),
         )
-        self.assertEqual("list[None | FooBar]", self.filters.field_type(self.obj, attr))
+        self.assertEqual("list[FooBar | None]", self.filters.field_type(self.obj, attr))
 
         attr.restrictions.tokens = True
         self.assertEqual(
-            "list[None | list[FooBar]]", self.filters.field_type(self.obj, attr)
+            "list[list[FooBar] | None]", self.filters.field_type(self.obj, attr)
         )
 
         attr.restrictions.max_occurs = 1
-        self.assertEqual("None | list[FooBar]", self.filters.field_type(self.obj, attr))
+        self.assertEqual("list[FooBar] | None", self.filters.field_type(self.obj, attr))
 
     def test_field_type_with_alias(self) -> None:
         attr = AttrFactory.create(
@@ -804,6 +843,9 @@ class FiltersTests(FactoryTestCase):
 
         self.assertEqual("Any", self.filters.field_type(self.obj, attr))
 
+        self.filters.aliases = {"Any": "Any_"}
+        self.assertEqual("Any_", self.filters.field_type(self.obj, attr))
+
     def test_field_type_with_compound_attr(self) -> None:
         attr = AttrFactory.create(
             tag=Tag.CHOICE,
@@ -823,7 +865,7 @@ class FiltersTests(FactoryTestCase):
             restrictions=Restrictions(min_occurs=0, max_occurs=1),
         )
 
-        expected = "None | str | int | list[Decimal]"
+        expected = "str | int | list[Decimal] | None"
         self.assertEqual(expected, self.filters.field_type(self.obj, attr))
 
         attr.restrictions.max_occurs = 2
@@ -858,6 +900,10 @@ class FiltersTests(FactoryTestCase):
         actual = self.filters.choice_type(self.obj_nested_nested_nested, choice)
         self.assertEqual(Code('ForwardRef("C")'), actual)
 
+        choice.types.append(type_str)
+        actual = self.filters.choice_type(self.obj_nested_nested_nested, choice)
+        self.assertEqual(Code('ForwardRef("C | str")'), actual)
+
     def test_choice_type_with_multiple_types(self) -> None:
         choice = AttrFactory.create(types=[type_str, type_bool])
         target = ClassFactory.create()
@@ -882,27 +928,28 @@ class FiltersTests(FactoryTestCase):
         actual = self.filters.choice_type(target, choice)
         self.assertEqual(Code("tuple[str | bool, ...]"), actual)
 
-    def test_default_imports_with_decimal(self) -> None:
-        expected = "from decimal import Decimal"
+    def test_default_imports_with_types(self) -> None:
+        cases = {
+            "Decimal": "decimal",
+            "QName": "xml.etree.ElementTree",
+            "XmlDuration": "xsdata.models.datatype",
+        }
+        for name, module in cases.items():
+            expected = f"from {module} import {name}"
+            for output in (
+                f"list[{name}]",
+                f"tuple[{name}, ...]",
+                f"dict[str, {name}]",
+                f"tuple[str, {name}, int]",
+                f"str | {name}",
+                f"{name} | None",
+                f"number: {name} = ",
+                f" = {name}(",
+            ):
+                self.assertIn(expected, self.filters.default_imports(output))
 
-        self.assertIn(expected, self.filters.default_imports("Optional[Decimal]"))
-        self.assertIn(expected, self.filters.default_imports("Union[str, Decimal]"))
-        self.assertIn(expected, self.filters.default_imports("Union[Decimal, "))
-        self.assertIn(expected, self.filters.default_imports("Union[str, Decimal, int"))
-        self.assertIn(expected, self.filters.default_imports("number: Decimal = "))
-        self.assertIn(expected, self.filters.default_imports(" = Decimal("))
-        self.assertNotIn(expected, self.filters.default_imports("class fooDecimal"))
-
-    def test_default_imports_with_qname(self) -> None:
-        expected = "from xml.etree.ElementTree import QName"
-
-        self.assertIn(expected, self.filters.default_imports("Optional[QName]"))
-        self.assertIn(expected, self.filters.default_imports("Union[str, QName]"))
-        self.assertIn(expected, self.filters.default_imports("Union[QName, "))
-        self.assertIn(expected, self.filters.default_imports("Union[str, QName, int"))
-        self.assertIn(expected, self.filters.default_imports("number: QName = "))
-        self.assertIn(expected, self.filters.default_imports(" = QName("))
-        self.assertNotIn(expected, self.filters.default_imports("class fooQName"))
+            output = f"class foo{name}"
+            self.assertNotIn(expected, self.filters.default_imports(output))
 
     def test_default_imports_with_enum(self) -> None:
         output = " (Enum) "
@@ -927,17 +974,6 @@ class FiltersTests(FactoryTestCase):
         output = " = field( @dataclass "
         expected = "from dataclasses import dataclass, field"
         self.assertIn(expected, self.filters.default_imports(output))
-
-    def test_default_imports_with_builtin_datatype(self) -> None:
-        expected = "from xsdata.models.datatype import XmlDateTime"
-
-        self.assertIn(expected, self.filters.default_imports("Optional[XmlDateTime]"))
-        self.assertIn(expected, self.filters.default_imports("Union[str, XmlDateTime]"))
-        self.assertIn(expected, self.filters.default_imports("Union[XmlDateTime, "))
-        self.assertIn(expected, self.filters.default_imports("Union[a, XmlDateTime, a"))
-        self.assertIn(expected, self.filters.default_imports("number: XmlDateTime = "))
-        self.assertIn(expected, self.filters.default_imports(" = XmlDateTime("))
-        self.assertNotIn(expected, self.filters.default_imports("class fooXmlDateTime"))
 
     def test_default_imports_with_typing(self) -> None:
         output = ": ForwardRef("
@@ -964,31 +1000,37 @@ class FiltersTests(FactoryTestCase):
         expected = "from __future__ import annotations\nimport attrs"
         self.assertEqual(expected, self.filters.default_imports(output))
 
-    def test_format_docstring_simple(self) -> None:
-        """Test simple single-line docstring."""
-        result = self.filters.format_docstring('"""Short doc."""', level=1)
-        self.assertEqual('"""\nShort doc.\n"""', result)
+    def test_import_patterns_contain_the_name(self) -> None:
+        for types in self.filters.import_patterns.values():
+            for name, patterns in types.items():
+                for pattern in patterns:
+                    self.assertIn(name, pattern)
+
+    def test_class_params(self) -> None:
+        obj = ClassFactory.create(
+            attrs=[
+                AttrFactory.create(name="a", help="One"),
+                AttrFactory.create(name="b", help=" "),
+                AttrFactory.create(name="c", help="- One\n- Two"),
+            ]
+        )
+        expected = [("a", "One"), ("b", ""), ("c", "\n\n- One\n- Two")]
+        self.assertEqual(expected, list(self.filters.class_params(obj)))
+
+    def test_text_wrap_keeps_long_names_with_their_role(self) -> None:
+        self.filters.max_line_length = 12
+        actual = self.filters.text_wrap(":ivar a_long_name: One two three")
+        self.assertEqual(":ivar a_long_name:\n    One two\n    three", actual)
 
     def test_format_docstring_adds_period(self) -> None:
-        """Test that period is added if missing."""
         result = self.filters.format_docstring('"""No period"""', level=1)
         self.assertEqual('"""\nNo period.\n"""', result)
 
-        # Should not add period if already has punctuation
-        result = self.filters.format_docstring('"""Has period."""', level=1)
-        self.assertEqual('"""\nHas period.\n"""', result)
-
-        result = self.filters.format_docstring('"""Has question?"""', level=1)
-        self.assertEqual('"""\nHas question?\n"""', result)
-
-        result = self.filters.format_docstring('"""Has exclamation!"""', level=1)
-        self.assertEqual('"""\nHas exclamation!\n"""', result)
-
-        result = self.filters.format_docstring('"""Has colon:"""', level=1)
-        self.assertEqual('"""\nHas colon:\n"""', result)
+        for char in ".!?:":
+            result = self.filters.format_docstring(f'"""Text{char}"""', level=1)
+            self.assertEqual(f'"""\nText{char}\n"""', result)
 
     def test_format_docstring_with_params(self) -> None:
-        """Test docstring with RST-style params."""
         doc = '"""Class description."""\n:ivar foo: Foo desc.\n:ivar bar: Bar desc.'
         result = self.filters.format_docstring(doc, level=1)
         expected = (
@@ -997,93 +1039,45 @@ class FiltersTests(FactoryTestCase):
         self.assertEqual(expected, result)
 
     def test_format_docstring_empty_with_params(self) -> None:
-        """Test docstring with only params, no description."""
         doc = '""""""\n:ivar foo: Foo description.'
         result = self.filters.format_docstring(doc, level=1)
         expected = '"""\n:ivar foo: Foo description.\n"""'
         self.assertEqual(expected, result)
 
     def test_format_docstring_empty(self) -> None:
-        """Test completely empty docstring returns empty string."""
         result = self.filters.format_docstring('""""""', level=1)
         self.assertEqual("", result)
 
     def test_format_docstring_wraps_long_lines(self) -> None:
-        """Test that long lines are wrapped."""
-        self.filters.max_line_length = 79
-        long_text = "A " * 50  # Much longer than 79 chars
-        doc = f'"""{long_text.strip()}"""'
+        self.filters.max_line_length = 20
+        doc = '"""Aaa bbb ccc ddd. Eee fff ggg hhh."""'
+
         result = self.filters.format_docstring(doc, level=1)
+        expected = '"""\nAaa bbb ccc\nddd.\n\nEee fff ggg\nhhh.\n"""'
+        self.assertEqual(expected, result)
 
-        # Result should be multi-line
-        lines = result.split("\n")
-        self.assertGreater(len(lines), 3)  # Opening, at least 2 content lines, closing
-
-        # Each content line should respect max_line_length minus indentation
-        for line in lines[1:-1]:  # Skip opening and closing quotes
-            # level=1 means 4 spaces indent, plus some margin
-            self.assertLessEqual(len(line), self.filters.max_line_length - 4)
-
-    def test_format_docstring_nested_level(self) -> None:
-        """Test that nested classes get different wrapping width."""
-        self.filters.max_line_length = 79
-        long_text = "A " * 40
-        doc = f'"""{long_text.strip()}"""'
-
-        result_level1 = self.filters.format_docstring(doc, level=1)
-        result_level2 = self.filters.format_docstring(doc, level=2)
-
-        # Level 2 should wrap earlier (more indent = less space)
-        lines_level1 = result_level1.split("\n")
-        lines_level2 = result_level2.split("\n")
-
-        # Level 2 should have more lines due to narrower width
-        self.assertGreaterEqual(len(lines_level2), len(lines_level1))
+        result = self.filters.format_docstring(doc, level=2)
+        expected = '"""\nAaa bbb\nccc ddd.\n\nEee fff\nggg hhh.\n"""'
+        self.assertEqual(expected, result)
 
     def test_format_docstring_no_separator(self) -> None:
-        """Test that missing closing quotes returns empty string."""
         result = self.filters.format_docstring("no quotes here", level=1)
         self.assertEqual("", result)
 
     def test_format_docstring_splits_summary_description(self) -> None:
-        """Test that first sentence becomes summary, rest becomes description."""
-        doc = '"""First sentence here. Second sentence follows. Third one too."""'
+        doc = '"""First one. Second one. Third one."""'
         result = self.filters.format_docstring(doc, level=1)
-        expected = (
-            '"""\nFirst sentence here.\n\nSecond sentence follows. Third one too.\n"""'
-        )
-        self.assertEqual(expected, result)
+        self.assertEqual('"""\nFirst one.\n\nSecond one. Third one.\n"""', result)
 
-        # With params
-        doc = '"""Summary sentence. Description here."""\n:ivar x: X desc.'
+        doc = '"""Summary. Description."""\n:ivar x: X desc.'
         result = self.filters.format_docstring(doc, level=1)
-        expected = (
-            '"""\nSummary sentence.\n\nDescription here.\n\n:ivar x: X desc.\n"""'
-        )
-        self.assertEqual(expected, result)
-
-        # Single sentence - no split
-        doc = '"""Just one sentence here."""'
-        result = self.filters.format_docstring(doc, level=1)
-        expected = '"""\nJust one sentence here.\n"""'
+        expected = '"""\nSummary.\n\nDescription.\n\n:ivar x: X desc.\n"""'
         self.assertEqual(expected, result)
 
     def test_format_docstring_normalizes_whitespace(self) -> None:
-        """Test that internal whitespace is normalized."""
-        doc = '"""Text  with   multiple    spaces."""'
+        doc = '"""Text  with   multiple\nspaces."""'
         result = self.filters.format_docstring(doc, level=1)
         self.assertEqual('"""\nText with multiple spaces.\n"""', result)
-
-        # Multi-line input gets joined and sentences are split
-        doc = '"""Line one.\nLine two."""'
-        result = self.filters.format_docstring(doc, level=1)
-        # "Line one." becomes summary, "Line two." becomes description
-        self.assertEqual('"""\nLine one.\n\nLine two.\n"""', result)
-
-        # Single sentence stays together
-        doc = '"""Line one and\nline two."""'
-        result = self.filters.format_docstring(doc, level=1)
-        self.assertEqual('"""\nLine one and line two.\n"""', result)
 
     def test_quote(self) -> None:
         self.assertEqual(
@@ -1110,6 +1104,7 @@ class FiltersTests(FactoryTestCase):
             '"\\\\\'+print(\\"x\\")#\\""',
             self.filters.format_pattern('\\\'+print("x")#"'),
         )
+        self.assertEqual('"\\\\"', self.filters.format_pattern("\\"))
 
     def test_format_metadata(self) -> None:
         data = {
@@ -1202,12 +1197,14 @@ class FiltersTests(FactoryTestCase):
 
     def test__init(self) -> None:
         config = GeneratorConfig()
+        config.output.generic_collections = True
         config.conventions.package_name.safe_prefix = "safe_package"
         config.conventions.package_name.case = NameCase.MIXED
         config.conventions.class_name.safe_prefix = "safe_class"
         config.conventions.class_name.case = NameCase.CAMEL
         config.conventions.field_name.safe_prefix = "safe_field"
         config.conventions.field_name.case = NameCase.PASCAL
+        config.conventions.constant_name.safe_prefix = "safe_constant"
         config.conventions.module_name.safe_prefix = "safe_module"
         config.conventions.module_name.case = NameCase.SNAKE
         config.substitutions.substitution.append(
@@ -1228,6 +1225,7 @@ class FiltersTests(FactoryTestCase):
         filters = Filters(config)
 
         self.assertFalse(filters.relative_imports)
+        self.assertTrue(filters.generic_collections)
 
         self.assertEqual("safe_class", filters.class_safe_prefix)
         self.assertEqual("safe_field", filters.field_safe_prefix)
@@ -1236,14 +1234,16 @@ class FiltersTests(FactoryTestCase):
 
         self.assertEqual("cAb", filters.class_name("cAB"))
         self.assertEqual("CAb", filters.field_name("cAB", "cls"))
+        self.assertEqual("SafeField1", filters.field_name("1", "cls"))
+        self.assertEqual("SAFE_CONSTANT_1", filters.constant_name("1", "cls"))
         self.assertEqual("cAB", filters.package_name("cAB"))
         self.assertEqual("c_ab", filters.module_name("cAB"))
 
         expected_substitutions = {
             ObjectType.CLASS: {},
-            ObjectType.FIELD: {"k": "l"},
+            ObjectType.FIELD: {re.compile("k"): "l"},
             ObjectType.MODULE: {},
-            ObjectType.PACKAGE: {"m": "n"},
+            ObjectType.PACKAGE: {re.compile("m"): "n"},
         }
         self.assertEqual(expected_substitutions, filters.substitutions)
 

@@ -1,0 +1,452 @@
+//! Read a scalar directly from a derived shape without rounding its coordinates through WKT.
+
+use serde_json::Value;
+use sqlbabel_blocks::raises::main::raised::raised;
+use sqlbabel_blocks::spatial::constants::GEOHASH_DIGITS;
+use sqlbabel_blocks::spatial::main::bounds::bounds;
+use sqlbabel_blocks::spatial::main::coordinates::coordinates;
+use sqlbabel_blocks::spatial::main::geohash::geohash as decode_geohash;
+use sqlbabel_blocks::spatial::main::geohash_axis::geohash_axis;
+use sqlbabel_blocks::spatial::main::{
+    buffer::buffer, centre_or_box::centre_or_box, overlay::overlay,
+};
+use sqlbabel_blocks::spatial_reads::main::cell_contains::cell_contains as contains_formula;
+use sqlbabel_blocks::spatial_reads::main::geohash_cell::geohash_cell;
+use sqlbabel_blocks::spatial_reads::main::{mercator::mercator, target_srid::target_srid};
+use sqlbabel_diagnostics::failures::constants::INVALID_GEOHASH_PRECISION;
+use sqlbabel_diagnostics::failures::main::tagged_message::tagged_message;
+use sqlbabel_diagnostics::refusals::models::Refusal;
+use sqlbabel_semantics::snowflake::typing::constants::MAX_PRECISION;
+use sqlbabel_semantics::snowflake::typing::models::SnowflakeType;
+
+use crate::snowflake::conversion::_helpers::expressions::casts::number_literal_text;
+use crate::snowflake::conversion::_helpers::expressions::geometry::{direct_geography, geometry};
+use crate::snowflake::conversion::_helpers::expressions::scalar::{call_name, convert_expression};
+use crate::snowflake::conversion::_helpers::expressions::temporal_functions::builtin;
+use crate::snowflake::conversion::_helpers::support::scope::Emitted;
+use crate::snowflake::conversion::_helpers::support::site::{Placement, Site};
+use crate::snowflake::conversion::_helpers::support::tree::{integer_literal, node_kind};
+use crate::snowflake::conversion::constants::GEOMETRY_READER;
+
+const LONGITUDE_LIMIT: f64 = 180.0;
+const LATITUDE_LIMIT: f64 = 90.0;
+
+fn invalid_precision(input: &str) -> Emitted {
+    let error = raised(&tagged_message(
+        INVALID_GEOHASH_PRECISION,
+        "ST_GEOHASH precision out of range",
+    ));
+    Emitted::new(
+        format!("CASE WHEN {input} IS NULL THEN NULL ELSE CAST({error} AS VARCHAR) END"),
+        SnowflakeType::Varchar,
+    )
+}
+
+/// Scale coordinates in integer nanodegrees before interleaving longitude and latitude.
+pub(super) fn encode_geohash(args: &[Value], site: Site<'_>) -> Result<Option<Emitted>, Refusal> {
+    let (shape, precision) = match args {
+        [shape] => (shape, 20),
+        [shape, n] => {
+            let Some(n) = integer_literal(n) else {
+                return Ok(None);
+            };
+            (shape, n)
+        }
+        _ => return Ok(None),
+    };
+    let text = if let Some([text]) = builtin(shape, "TO_GEOGRAPHY", site) {
+        text
+    } else if let Some([text, srid]) = builtin(shape, "TO_GEOMETRY", site)
+        && integer_literal(srid) == Some(4326)
+    {
+        text
+    } else {
+        return Ok(None);
+    };
+    let input = convert_expression(text, site)?;
+    if input.data_type != SnowflakeType::Varchar {
+        return Ok(None);
+    }
+    let _rule = site.context.log.rule(GEOMETRY_READER);
+    if !(1..=20).contains(&precision) {
+        return Ok(Some(invalid_precision(&input.sql)));
+    }
+    let guard = raised("ST_GEOHASH needs a point within longitude and latitude bounds");
+    let coordinate = r"-?[0-9]{1,3}(\.[0-9]{1,9})?";
+    let sql = format!(
+        "list_transform([{}], lambda w: CASE WHEN w IS NULL THEN NULL \
+         WHEN regexp_full_match(w, 'POINT[(]{coordinate} {coordinate}[)]') THEN \
+         list_transform([string_split(w[7:-2], ' ')::DECIMAL(22,9)[]], lambda p: CASE \
+         WHEN abs(p[1]) < 180 AND abs(p[2]) < 90 THEN \
+         list_transform([list_transform(p, lambda x,i: list_transform([(180000000000 // i)::HUGEINT], lambda h: \
+         lpad(bin(((x * 1000000000)::HUGEINT + h) * 1125899906842624 // (2 * h)), 50, '0'))[1])], lambda b: \
+         list_transform([array_to_string(list_transform(range(1,51), lambda j: b[1][j] || b[2][j]), '')], lambda bits: \
+         array_to_string(list_transform(range(1,{precision} * 5,5), lambda k: '{GEOHASH_DIGITS}'[1 + bits[k:k+4]::BIT::INTEGER]), ''))[1])[1] \
+         ELSE CAST({guard} AS VARCHAR) END)[1] ELSE CAST({guard} AS VARCHAR) END)[1]",
+        input.sql
+    );
+    Ok(Some(Emitted::new(sql, SnowflakeType::Varchar)))
+}
+
+/// At these precisions distinct cells cannot round to the same nine-place geography WKT.
+fn geography_cell(node: &Value, site: Site<'_>) -> Result<Option<String>, Refusal> {
+    let Some(args) = builtin(node, "ST_GEOGFROMGEOHASH", site) else {
+        return Ok(None);
+    };
+    let (hash, precision) = match args {
+        [hash] => (hash, 20),
+        [hash, size] => {
+            let Some(n @ 1..=20) = integer_literal(size) else {
+                return Ok(None);
+            };
+            (hash, n)
+        }
+        _ => return Ok(None),
+    };
+    let _rule = site.context.log.rule(GEOMETRY_READER);
+    let hash = convert_expression(hash, site)?;
+    if hash.data_type != SnowflakeType::Varchar {
+        return Ok(None);
+    }
+    Ok(Some(geohash_cell(&hash.sql, &precision.to_string())))
+}
+
+pub(super) fn cell_key(node: &Value, site: Site<'_>) -> Result<Option<Emitted>, Refusal> {
+    let Some([shape]) = builtin(node, "ST_ASWKT", site) else {
+        return Ok(None);
+    };
+    Ok(geography_cell(shape, site)?.map(|key| Emitted::new(key, SnowflakeType::Varchar)))
+}
+
+/// Exclude the strip between each horizontal edge's endpoint latitude and its midpoint extreme.
+pub(super) fn cell_contains(
+    left: &Value,
+    right: &Value,
+    site: Site<'_>,
+) -> Result<Option<Emitted>, Refusal> {
+    let Some([lon, lat]) = builtin(right, "ST_MAKEPOINT", site) else {
+        return Ok(None);
+    };
+    let Some(cell) = geography_cell(left, site)? else {
+        return Ok(None);
+    };
+    let (Some(lon), Some(lat)) = (number_literal_text(lon), number_literal_text(lat)) else {
+        return Ok(None);
+    };
+    let (Ok(x), Ok(y)) = (lon.parse::<f64>(), lat.parse::<f64>()) else {
+        return Ok(None);
+    };
+    if !(x.abs() < LONGITUDE_LIMIT && y.abs() < LATITUDE_LIMIT) {
+        return Ok(None);
+    }
+    let sql = contains_formula(&cell, &lon, &lat);
+    Ok(Some(Emitted::new(sql, SnowflakeType::Boolean)))
+}
+
+/// Test nullability without exposing a shape or a NUMBER(0,0) as a scalar result.
+fn null_operand(
+    name: &str,
+    args: &[Value],
+    site: Site<'_>,
+    guard: &str,
+) -> Result<Option<Emitted>, Refusal> {
+    let (input, prefix) = match (name, args) {
+        ("ST_NPOINTS" | "ST_DIMENSION", [shape]) => {
+            return Ok(geometry(shape, site, true)?
+                .map(|sql| Emitted::new(sql, SnowflakeType::SemiStructured)));
+        }
+        ("ST_INTERPOLATE", [shape]) if direct_geography(shape) => (shape, "LINESTRING("),
+        ("ST_SIMPLIFY", [shape, tolerance])
+            if direct_geography(shape) && integer_literal(tolerance).is_some_and(|n| n > 0) =>
+        {
+            (shape, "POINT(")
+        }
+        ("ST_MAKELINE" | "ST_COLLECT", [left, right])
+            if direct_geography(left) && direct_geography(right) =>
+        {
+            let (Some(l), Some(r)) = (geometry(left, site, true)?, geometry(right, site, true)?)
+            else {
+                return Ok(None);
+            };
+            let result = if matches!(name, "ST_COLLECT") {
+                format!("CASE WHEN p[1] IS NULL AND p[2] IS NULL THEN {guard} ELSE 1 END")
+            } else {
+                format!(
+                    "CASE WHEN p[1] IS NULL OR p[2] IS NULL THEN NULL WHEN p[1] <> p[2] THEN 1 ELSE {guard} END"
+                )
+            };
+            let sql = format!(
+                "list_transform([[({l})['wkt'], ({r})['wkt']]], lambda p: CASE \
+                 WHEN NOT starts_with(p[1],'POINT(') OR NOT starts_with(p[2],'POINT(') THEN {guard} ELSE {result} END)[1]"
+            );
+            return Ok(Some(Emitted::new(sql, SnowflakeType::Float)));
+        }
+        _ => return Ok(None),
+    };
+    Ok(geometry(input, site, true)?.map(|shape| Emitted::new(format!(
+        "list_transform([({shape})['wkt']], lambda w: CASE WHEN w IS NULL THEN NULL WHEN starts_with(w,'{prefix}') THEN 1 ELSE {guard} END)[1]"
+    ), SnowflakeType::Float)))
+}
+
+pub(super) fn read(reader: &str, node: &Value, site: Site<'_>) -> Result<Option<Emitted>, Refusal> {
+    let Some(("function", payload)) = node_kind(node) else {
+        return Ok(None);
+    };
+    let name = call_name(payload);
+    let Some(args) = builtin(node, &name, site) else {
+        return Ok(None);
+    };
+    let guard = raised("Outside the supported derived shape domain");
+    if matches!(reader, "IS_NULL")
+        && let Some(result) = null_operand(&name, args, site, &guard)?
+    {
+        return Ok(Some(result));
+    }
+    let null = match (name.as_str(), reader) {
+        ("ST_BUFFER" | "ST_GEOMPOINTFROMGEOHASH", "IS_NULL") => "1",
+        ("ST_BUFFER" | "ST_GEOMPOINTFROMGEOHASH", _) => &guard,
+        _ => "NULL",
+    };
+    let (input, value) = match (name.as_str(), args) {
+        ("ST_UNION_AGG" | "ST_INTERSECTION_AGG", [shape])
+            if site.placement.aggregates && matches!(reader, "ST_AREA" | "IS_NULL") =>
+        {
+            let Some([arg]) = builtin(shape, "TO_GEOGRAPHY", site) else {
+                return Ok(None);
+            };
+            let _rule = site.context.log.rule(GEOMETRY_READER);
+            let text = convert_expression(arg, site.placed(Placement::ROW))?;
+            if !matches!(text.data_type, SnowflakeType::Varchar) {
+                return Ok(None);
+            }
+            return Ok(Some(super::geography::aggregate_area(&name, &text.sql)));
+        }
+        ("ST_GEOGFROMGEOHASH", _) if matches!(reader, "IS_NULL") => {
+            return Ok(
+                geography_cell(node, site)?.map(|sql| Emitted::new(sql, SnowflakeType::Varchar))
+            );
+        }
+        ("ST_MAKEPOLYGON" | "ST_MAKEPOLYGONORIENTED", [input]) => {
+            return polygon((reader, &name), input, site, &guard);
+        }
+        ("ST_GEOMFROMGEOHASH" | "ST_GEOGFROMGEOHASH", [hash, n])
+            if matches!(reader, "ST_ASWKT")
+                && integer_literal(n).is_some_and(|p| !(1..=20).contains(&p)) =>
+        {
+            let hash = convert_expression(hash, site)?;
+            if hash.data_type != SnowflakeType::Varchar {
+                return Ok(None);
+            }
+            let _rule = site.context.log.rule(GEOMETRY_READER);
+            return Ok(Some(invalid_precision(&hash.sql)));
+        }
+        ("ST_GEOGPOINTFROMGEOHASH" | "ST_GEOMPOINTFROMGEOHASH" | "ST_GEOMFROMGEOHASH", _) => {
+            let (hash, precision) = match args {
+                [hash] => (hash, 20),
+                [hash, n] if matches!(name.as_str(), "ST_GEOMFROMGEOHASH") => {
+                    let Some(precision @ 1..=20) = integer_literal(n) else {
+                        return Ok(None);
+                    };
+                    (hash, precision)
+                }
+                _ => return Ok(None),
+            };
+            let Some(value) = geohash(reader, matches!(name.as_str(), "ST_GEOMFROMGEOHASH")) else {
+                return Ok(None);
+            };
+            let hash = convert_expression(hash, site)?;
+            if !matches!(hash.data_type, SnowflakeType::Varchar) {
+                return Ok(None);
+            }
+            let _rule = site.context.log.rule(GEOMETRY_READER);
+            let sql = decode_geohash(&hash.sql, precision, &value, (null, &guard));
+            return Ok(Some(Emitted::new(sql, SnowflakeType::Float)));
+        }
+        ("ST_UNION" | "ST_INTERSECTION" | "ST_DIFFERENCE" | "ST_SYMDIFFERENCE", [a, b])
+            if direct_geography(a) && direct_geography(b) =>
+        {
+            let Some(value) = overlay(reader, &name, &guard) else {
+                return Ok(None);
+            };
+            let (Some(left), Some(right)) = (geometry(a, site, true)?, geometry(b, site, true)?)
+            else {
+                return Ok(None);
+            };
+            let _rule = site.context.log.rule(GEOMETRY_READER);
+            let sql = format!(
+                "list_transform([row({left},{right})],lambda pair: CASE WHEN pair[1] IS NULL OR pair[2] IS NULL THEN NULL ELSE {value} END)[1]"
+            );
+            return Ok(Some(Emitted::new(sql, SnowflakeType::Float)));
+        }
+        ("ST_BUFFER", [input, radius]) if matches!(reader, "ST_AREA" | "IS_NULL") => {
+            let Some(radius) = number_literal_text(radius) else {
+                return Ok(None);
+            };
+            let Ok(radius) = radius.parse::<i32>() else {
+                return Ok(None);
+            };
+            (input, buffer(radius, &guard))
+        }
+        ("ST_TRANSFORM", [input, to]) if integer_literal(to) == Some(3857) => {
+            let Some(value) = mercator(reader, false, &guard) else {
+                return Ok(None);
+            };
+            (input, value)
+        }
+        ("ST_TRANSFORM", [input, to]) if matches!(reader, "ST_ASWKT" | "IS_NULL") => {
+            return transform_target(input, to, site, &guard);
+        }
+        ("ST_TRANSFORM", [input, from, to])
+            if integer_literal(from) == Some(4326) && integer_literal(to) == Some(3857) =>
+        {
+            let Some(value) = mercator(reader, true, &guard) else {
+                return Ok(None);
+            };
+            (input, value)
+        }
+        ("ST_CENTROID", [input])
+            if matches!(reader, "ST_X" | "ST_Y")
+                && let Some([text]) = builtin(input, "TO_GEOGRAPHY", site) =>
+        {
+            let _rule = site.context.log.rule(GEOMETRY_READER);
+            let text = convert_expression(text, site)?;
+            if !matches!(text.data_type, SnowflakeType::Varchar) {
+                return Ok(None);
+            }
+            return Ok(Some(super::geography::centroid(reader, &text.sql, &guard)));
+        }
+        ("ST_ENVELOPE" | "ST_CENTROID", [input]) => {
+            let Some(value) = centre_or_box(reader, &name, direct_geography(input), &guard) else {
+                return Ok(None);
+            };
+            (input, value)
+        }
+        _ => return Ok(None),
+    };
+    let allow_geography =
+        matches!(name.as_str(), "ST_ENVELOPE" | "ST_CENTROID") && direct_geography(input);
+    let Some(shape) = geometry(input, site, allow_geography)? else {
+        return Ok(None);
+    };
+    let _rule = site.context.log.rule(GEOMETRY_READER);
+    let (cast, kind) = match reader {
+        "ST_SRID" => (
+            "DECIMAL(38,0)",
+            SnowflakeType::Number {
+                precision: MAX_PRECISION,
+                scale: 0,
+            },
+        ),
+        _ => ("DOUBLE", SnowflakeType::Float),
+    };
+    let points = coordinates("w");
+    Ok(Some(Emitted::new(
+        format!(
+            "list_transform([{shape}],lambda g: CASE WHEN g IS NULL THEN {null} ELSE list_transform([g['wkt']],lambda w: list_transform([{points}],lambda p: ({value})::{cast})[1])[1] END)[1]"
+        ),
+        kind,
+    )))
+}
+
+/// A clockwise ring selects the spherical complement only for the oriented constructor.
+fn polygon(
+    (reader, name): (&str, &str),
+    input: &Value,
+    site: Site<'_>,
+    guard: &str,
+) -> Result<Option<Emitted>, Refusal> {
+    let oriented = matches!(name, "ST_MAKEPOLYGONORIENTED");
+    let _rule = site.context.log.rule(GEOMETRY_READER);
+    let ring = "'POLYGON(' || substr(w,11) || ')'";
+    let points = coordinates("w");
+    if let Some([text]) = builtin(input, "TO_GEOGRAPHY", site) {
+        if !matches!(reader, "ST_AREA" | "IS_NULL") {
+            return Ok(None);
+        }
+        let text = convert_expression(text, site)?;
+        if !matches!(text.data_type, SnowflakeType::Varchar) {
+            return Ok(None);
+        }
+        let number = "(0|-?([1-9]|[1-7][0-9]|80))";
+        let line = format!("LINESTRING[(]{number} {number}(,{number} {number}){{4}}[)]");
+        let rectangle = bounds(ring);
+        let area = if oriented {
+            "CASE WHEN signed_area < 0 THEN 4 * pi() + signed_area ELSE signed_area END"
+        } else {
+            "abs(signed_area)"
+        };
+        let sql = format!(
+            "list_transform([upper({})], lambda w: CASE WHEN w IS NULL THEN NULL WHEN regexp_full_match(w,'{line}') AND {rectangle} IS NOT NULL THEN list_transform([{points}], lambda p: list_transform([2 * list_sum(list_transform([1,2,3,4], lambda i: atan(tan(radians(p[i][1] - p[i+1][1])/2) * sin(radians(p[i][2])))))], lambda signed_area: ({area}) * pow(6371010,2))[1])[1] ELSE {guard} END)[1]",
+            text.sql
+        );
+        return Ok(Some(Emitted::new(sql, SnowflakeType::Float)));
+    }
+    if oriented {
+        return Ok(None);
+    }
+    let (value, kind) = match reader {
+        "ST_ASWKT" | "ST_ASTEXT" => (ring, SnowflakeType::Varchar),
+        "ST_AREA" => (
+            "(b[3] - b[1])::DOUBLE * (b[4] - b[2])",
+            SnowflakeType::Float,
+        ),
+        "ST_SRID" | "IS_NULL" => (
+            "g['srid']::DECIMAL(38,0)",
+            SnowflakeType::Number {
+                precision: MAX_PRECISION,
+                scale: 0,
+            },
+        ),
+        _ => return Ok(None),
+    };
+    let Some(shape) = geometry(input, site, false)? else {
+        return Ok(None);
+    };
+    let checked_ring = if matches!(reader, "ST_ASWKT" | "ST_ASTEXT") {
+        "CASE WHEN len(p) = 4 THEN 'POLYGON(' || substr(w,11,length(w) - 11) || ',' || split_part(substr(w,12),',',1) || '))' ELSE 'POLYGON(' || substr(w,11) || ')' END"
+    } else {
+        ring
+    };
+    let rectangle = bounds("r");
+    let sql = format!(
+        "list_transform([{shape}], lambda g: list_transform([g['wkt']], lambda w: list_transform([{points}], lambda p: CASE WHEN g IS NULL THEN NULL WHEN starts_with(w,'LINESTRING(') THEN list_transform([{checked_ring}], lambda r: list_transform([{rectangle}], lambda b: CASE WHEN b IS NOT NULL THEN {value} END)[1])[1] ELSE {guard} END)[1])[1])[1]"
+    );
+    Ok(Some(Emitted::new(sql, kind)))
+}
+
+/// Alternate longitude and latitude bits, with each bit halving the remaining interval.
+fn geohash(reader: &str, cell: bool) -> Option<String> {
+    let offset = match (reader, cell) {
+        ("IS_NULL", _) => return Some("1.0::DOUBLE".to_owned()),
+        ("ST_X" | "ST_Y", false) => "0.5",
+        ("ST_XMIN" | "ST_YMIN", true) => "0",
+        ("ST_XMAX" | "ST_YMAX", true) => "1",
+        _ => return None,
+    };
+    let (start, span) = if reader.starts_with("ST_X") {
+        (1, 360)
+    } else {
+        (2, 180)
+    };
+    Some(geohash_axis(start, span, offset))
+}
+
+fn transform_target(
+    input: &Value,
+    to: &Value,
+    site: Site<'_>,
+    guard: &str,
+) -> Result<Option<Emitted>, Refusal> {
+    let _rule = site.context.log.rule(GEOMETRY_READER);
+    let Some(shape) = geometry(input, site, false)? else {
+        return Ok(None);
+    };
+    let target = convert_expression(to, site)?;
+    if !matches!(target.data_type, SnowflakeType::Number { scale: 0, .. }) {
+        return Ok(None);
+    }
+    Ok(Some(Emitted::new(
+        target_srid(&shape, &target.sql, guard),
+        SnowflakeType::Varchar,
+    )))
+}

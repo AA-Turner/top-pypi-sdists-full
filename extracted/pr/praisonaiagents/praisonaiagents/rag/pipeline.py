@@ -6,6 +6,8 @@ Provides citations, streaming, and async support.
 """
 
 from praisonaiagents._logging import get_logger
+from praisonaiagents.errors import BudgetExceededError
+import inspect
 import re
 import time
 from typing import Any, AsyncIterator, Dict, Iterator, List, Optional
@@ -19,10 +21,42 @@ logger = get_logger(__name__)
 # Named options of retrieve() and of a store's search(): never sent to the model
 _SEARCH_ONLY_OPTIONS = ("top_k", "limit", "hybrid", "rerank", "filters", "visible_to")
 
+# Options of one model call: never sent to the store
+_MODEL_OPTIONS = ("temperature", "max_tokens", "top_p", "stop", "seed", "presence_penalty",
+                  "frequency_penalty", "reasoning_effort")
+
 
 def _model_options(options: Dict[str, Any]) -> Dict[str, Any]:
-    """The options of one call that a non-streamed model request takes."""
-    return {k: options[k] for k in ("temperature",) if options.get(k) is not None}
+    """The options that belong to the model, without those that are None."""
+    return {k: options[k] for k in _MODEL_OPTIONS if options.get(k) is not None}
+
+
+def store_reranks(knowledge: Any) -> bool:
+    """Whether the knowledge store uses the reranker model in its configuration.
+
+    mem0 does. The built-in Chroma, SQLite and MongoDB adapters ignore it and say
+    so with ``reranks = False``; a store without that attribute is trusted.
+    """
+    config = getattr(knowledge, "config", None)
+    backend = config.get("reranker") if isinstance(config, dict) else None
+    if not isinstance(backend, dict) or not backend.get("provider"):
+        return False
+    return getattr(getattr(knowledge, "memory", None), "reranks", True) is not False
+
+
+def _accepted(function, options):
+    """The ``options`` that ``function`` takes, so a plain function as the model is not given others."""
+    try:
+        parameters = inspect.signature(function).parameters.values()
+    except (TypeError, ValueError):
+        return options
+    if any(parameter.kind == parameter.VAR_KEYWORD for parameter in parameters):
+        return options
+    names = {parameter.name for parameter in parameters}
+    left_out = sorted(set(options) - names)
+    if left_out:
+        logger.warning("The model function takes no %s: left out", ", ".join(left_out))
+    return {name: value for name, value in options.items() if name in names}
 
 
 class DefaultCitationFormatter:
@@ -209,12 +243,15 @@ class RAG:
         **kwargs,
     ) -> List[Any]:
         """Retrieve, then rerank; the options apply to this call only."""
+        kwargs = {k: v for k, v in kwargs.items() if k not in _MODEL_OPTIONS}
         if hybrid is None and self._strategy_name(None) == RetrievalStrategy.HYBRID.value:
             hybrid = True
         results = self._retrieve(query=query, top_k=top_k, rerank=rerank, hybrid=hybrid, **kwargs)
         if hybrid:
             # Copies would take the places of other passages in the cut below.
             results = self._fuse_keyword_ranks(query, deduplicate_chunks(results))
+        elif len(results) > (self.config.top_k if top_k is None else top_k):
+            results = deduplicate_chunks(results)  # a wider pool: copies must not use up top_k
         results = self._rerank(query, results, rerank=rerank)
         return results[:self.config.top_k if top_k is None else top_k]
     
@@ -249,10 +286,9 @@ class RAG:
         knowledge (e.g. mem0 with rerank_model), which has its own default."""
         if self.reranker and (self.config.rerank if rerank is None else rerank):
             return True
-        cfg = getattr(self.knowledge, "config", None)
-        backend = cfg.get("reranker") if isinstance(cfg, dict) else None
-        if not isinstance(backend, dict) or not backend.get("provider"):
+        if not store_reranks(self.knowledge):
             return False
+        backend = self.knowledge.config["reranker"]
         return bool(backend.get("default_rerank") if rerank is None else rerank)
 
     def _rerank(
@@ -366,10 +402,10 @@ class RAG:
                 messages.append({"role": "user", "content": prompt})
                 response = self.llm.chat(messages=messages, **kwargs)
             elif hasattr(self.llm, 'generate'):
-                response = self.llm.generate(prompt, **kwargs)
+                response = self.llm.generate(prompt, **_accepted(self.llm.generate, kwargs))
                 coerce_answer = False
             elif callable(self.llm):
-                response = self.llm(prompt, **kwargs)
+                response = self.llm(prompt, **_accepted(self.llm, kwargs))
                 coerce_answer = False
             else:
                 if _metadata is not None:
@@ -381,6 +417,8 @@ class RAG:
             if coerce_answer and not isinstance(response, str):
                 return str(response)
             return response
+        except (BudgetExceededError, InterruptedError):
+            raise  # A stopped agent is not an answer
         except Exception as e:
             if _metadata is not None:
                 _metadata["generation_failed"] = True
@@ -729,6 +767,8 @@ class RAG:
                 # Simulate streaming while preserving newlines and indentation
                 for token in re.findall(r'\S+\s*|\s+', str(answer)):
                     yield token
+        except (BudgetExceededError, InterruptedError):
+            raise
         except Exception as e:
             logger.error(f"Streaming failed: {e}")
             yield f"Error: {e}"
@@ -793,6 +833,8 @@ class RAG:
                     if chunk is sentinel:
                         break
                     yield chunk
+        except (BudgetExceededError, InterruptedError):
+            raise
         except Exception as e:
             logger.error(f"Async streaming failed: {e}")
             yield f"Error: {e}"

@@ -1,0 +1,85 @@
+[project]
+name = "rellu"
+version = "3.0.0"
+description = "Tooling to ease creating releases"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = [
+    "LICENSE.txt",
+    "COPYRIGHT.txt",
+]
+keywords = ["releasing"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Build Tools",
+]
+dependencies = [
+    "invoke>=2.0",
+    "requests>=2.32",
+]
+
+[[project.authors]]
+name = "Pekka Klärck and contributors"
+email = "robotframework@gmail.com"
+
+[project.urls]
+Homepage = "https://github.com/robotframework/rellu"
+Source = "https://github.com/robotframework/rellu"
+Issues = "https://github.com/robotframework/rellu/issues"
+Changelog = "https://github.com/robotframework/rellu/tree/main/doc"
+
+[dependency-groups]
+dev = [
+    "approvaltests-minimal>=21.1.3",
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "pytest-recording",
+    "ruff",
+    "types-requests",
+    "vcrpy",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.ruff]
+include = [
+    "rellu/**/*.py",
+    "tasks.py",
+    "utest/**/*.py",
+]
+
+[tool.pytest.ini_options]
+addopts = [
+    "-p",
+    "no:approvaltests_pytest",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = [
+    "rellu",
+    "tasks.py",
+    "utest",
+]
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = "utest.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false

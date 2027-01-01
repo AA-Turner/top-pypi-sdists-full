@@ -51,6 +51,8 @@ StateFilterObj_init (StateFilterObject *self, PyObject *args, PyObject *kwds)
   self->handle     = dp_state_filter_create_why (bn, t, &_why);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       if (_why)
         PyErr_SetString (PyExc_ValueError, _why);
       else
@@ -67,7 +69,7 @@ StateFilter_step (StateFilterObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double x;
@@ -75,7 +77,7 @@ StateFilter_step (StateFilterObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_step (self->handle, x);
@@ -87,7 +89,7 @@ StateFilter_steps (StateFilterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *kwlist[] = { "x", "out", NULL };
@@ -139,7 +141,7 @@ StateFilter_steps (StateFilterObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (in_arr);
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
           return NULL;
         }
       dp_state_filter_steps (self->handle,
@@ -161,7 +163,7 @@ StateFilter_steps (StateFilterObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (in_arr);
       Py_DECREF (out_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   dp_state_filter_steps (self->handle, (const double *)PyArray_DATA (in_arr),
@@ -178,7 +180,7 @@ StateFilterObj_configure (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "bn", "t", NULL };
@@ -188,7 +190,7 @@ StateFilterObj_configure (StateFilterObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   int _rc = dp_state_filter_configure (self->handle, bn, t);
@@ -209,12 +211,12 @@ StateFilterObj_reset (StateFilterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   dp_state_filter_reset (self->handle);
@@ -226,7 +228,7 @@ StateFilterObj_seed (StateFilterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "integ", "rate", NULL };
@@ -236,7 +238,7 @@ StateFilterObj_seed (StateFilterObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   dp_state_filter_seed (self->handle, integ, rate);
@@ -249,7 +251,7 @@ StateFilterObj_set_rate_average (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "t_avg", NULL };
@@ -258,7 +260,7 @@ StateFilterObj_set_rate_average (StateFilterObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   int _rc = dp_state_filter_set_rate_average (self->handle, t_avg);
@@ -277,12 +279,12 @@ StateFilterObj_mark (StateFilterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   dp_state_filter_mark (self->handle);
@@ -294,7 +296,7 @@ StateFilterObj_step_held (StateFilterObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double x;
@@ -302,7 +304,7 @@ StateFilterObj_step_held (StateFilterObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_step_held (self->handle, x);
@@ -314,12 +316,12 @@ StateFilterObj_coast (StateFilterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_coast (self->handle);
@@ -332,7 +334,7 @@ StateFilterObj_coast_noise (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "s", "n", "s_d", "d", NULL };
@@ -387,7 +389,7 @@ StateFilterObj_coast_noise (StateFilterObject *self, PyObject *args,
   size_t d = (size_t)d_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_coast_noise (self->handle, s, n, s_d, d);
@@ -400,7 +402,7 @@ StateFilterObj_coast_lag (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "j", "n", NULL };
@@ -431,7 +433,7 @@ StateFilterObj_coast_lag (StateFilterObject *self, PyObject *args,
   size_t n = (size_t)n_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_coast_lag (self->handle, j, n);
@@ -444,7 +446,7 @@ StateFilterObj_bandwidth (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "delay", "gain", NULL };
@@ -454,7 +456,7 @@ StateFilterObj_bandwidth (StateFilterObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_bandwidth (self->handle, delay, gain);
@@ -466,7 +468,7 @@ StateFilterObj_stable (StateFilterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "delay", "gain", NULL };
@@ -476,7 +478,7 @@ StateFilterObj_stable (StateFilterObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   bool y = dp_state_filter_stable (self->handle, delay, gain);
@@ -509,7 +511,7 @@ StateFilterObj_margins (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "delay", NULL };
@@ -527,7 +529,7 @@ StateFilterObj_margins (StateFilterObject *self, PyObject *args,
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   dp_state_filter_margins_t _r = dp_state_filter_margins (self->handle, delay);
@@ -547,7 +549,7 @@ StateFilterObj_settle_time (StateFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "delay", "eps", NULL };
@@ -557,7 +559,7 @@ StateFilterObj_settle_time (StateFilterObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   double y = dp_state_filter_settle_time (self->handle, delay, eps);
@@ -570,7 +572,7 @@ StateFilterObj_state_bytes (StateFilterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_state_filter_state_bytes (self->handle));
@@ -582,7 +584,7 @@ StateFilterObj_get_state (StateFilterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   size_t    _n = dp_state_filter_state_bytes (self->handle);
@@ -598,7 +600,7 @@ StateFilterObj_set_state (StateFilterObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -606,10 +608,14 @@ StateFilterObj_set_state (StateFilterObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_state_filter_state_bytes (self->handle))
+  size_t _need = dp_state_filter_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_state_filter_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -624,7 +630,7 @@ StateFilter_getprop_kp (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->kp);
@@ -634,7 +640,7 @@ StateFilter_getprop_ki (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->ki);
@@ -644,7 +650,7 @@ StateFilter_getprop_kr (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->kr);
@@ -654,7 +660,7 @@ StateFilter_getprop_integ (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->integ);
@@ -665,7 +671,7 @@ StateFilter_setprop_integ (StateFilterObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -673,7 +679,7 @@ StateFilter_setprop_integ (StateFilterObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return -1;
     }
   self->handle->integ = v;
@@ -684,7 +690,7 @@ StateFilter_getprop_rate (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->rate);
@@ -695,7 +701,7 @@ StateFilter_setprop_rate (StateFilterObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -703,7 +709,7 @@ StateFilter_setprop_rate (StateFilterObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return -1;
     }
   self->handle->rate = v;
@@ -714,7 +720,7 @@ StateFilter_getprop_bn (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->bn);
@@ -724,7 +730,7 @@ StateFilter_getprop_t (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->t);
@@ -734,7 +740,7 @@ StateFilter_getprop_t_avg (StateFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->t_avg);
@@ -745,7 +751,7 @@ StateFilter_getprop_rate_avg (StateFilterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->rate_avg);
@@ -756,7 +762,7 @@ StateFilter_getprop_held_integ (StateFilterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->held_integ);
@@ -767,7 +773,7 @@ StateFilter_getprop_held_rate (StateFilterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "StateFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->held_rate);

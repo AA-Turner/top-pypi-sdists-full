@@ -1,7 +1,7 @@
-"""This machine's node key, asked of every metadata server (AWS IMDSv2, GCP, Azure, OCI) at once within one
-total budget, else read from what cloud-init recorded (Lambda). It is the key the node daemon gives the same
+"""This machine's machine key, asked of every metadata server (AWS IMDSv2, GCP, Azure, OCI) at once within one
+total budget, else read from what cloud-init recorded (Lambda). It is the key the machine daemon gives the same
 machine (`agent/tools/probe-node/internal/identity`), so the server can match this process's GPUs to the
-node's: AWS `i-0abc`, GCP `<project>/<zone>/<name>`, Azure the lowercased resource id, OCI the instance OCID,
+machine's: AWS `i-0abc`, GCP `<project>/<zone>/<name>`, Azure the lowercased resource id, OCI the instance OCID,
 Lambda the API instance id. Never raises."""
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ METADATA_HOST = "169.254.169.254"
 BUDGET_SECONDS = 0.2
 #: An instance id as a provider's API names it (`i-0abc...`, a GCP or Azure instance name, an OCID).
 _INSTANCE_ID = re.compile(r"^[A-Za-z0-9._:()-]{1,128}$")
-#: A node key: an instance id, or a path of them (GCP, Azure).
-_NODE_KEY = re.compile(r"^[A-Za-z0-9._:/()-]{1,256}$")
+#: A machine key: an instance id, or a path of them (GCP, Azure).
+_MACHINE_KEY = re.compile(r"^[A-Za-z0-9._:/()-]{1,256}$")
 #: cloud-init's world-readable instance data, and the dpkg database that marks a Lambda Cloud image.
 CLOUD_INIT_DATA = Path("/run/cloud-init/instance-data.json")
 DPKG_STATUS = Path("/var/lib/dpkg/status")
@@ -112,13 +112,13 @@ SOURCES: tuple[tuple[str, Callable[[Requester, float], "str | None"]], ...] = (
 )
 
 
-def fetch_node_key(
+def fetch_machine_key(
     budget: float = BUDGET_SECONDS,
     request: Requester = request_metadata,
     cloud_init: Path = CLOUD_INIT_DATA,
     dpkg_status: Path = DPKG_STATUS,
 ) -> str | None:
-    """The first metadata source's node key that answered within ``budget`` seconds in total, else the one
+    """The first metadata source's machine key that answered within ``budget`` seconds in total, else the one
     cloud-init recorded, else None."""
     return _ask_metadata(budget, request) or read_cloud_init_key(cloud_init, dpkg_status)
 
@@ -129,7 +129,7 @@ def _ask_metadata(budget: float, request: Requester) -> str | None:
 
     def ask(name: str, source: Callable[[Requester, float], str | None]) -> None:
         try:
-            value = clean_node_key(source(request, budget))
+            value = clean_machine_key(source(request, budget))
         except Exception:  # noqa: BLE001
             value = None
         if value:
@@ -159,10 +159,10 @@ def read_cloud_init_key(cloud_init: Path = CLOUD_INIT_DATA, dpkg_status: Path = 
     # Lambda Stack brings the same package to people's own servers, and Proxmox boots VMs from NoCloud too:
     # only a Lambda API id (a UUID) makes it Lambda Cloud (the daemon's identity/cloud/local/lambda.go agrees).
     if v1.get("platform") == "nocloud" and _LAMBDA_ID.match(lambda_id) and _has_lambda_image(dpkg_status):
-        return clean_node_key(lambda_id)
+        return clean_machine_key(lambda_id)
     if str(v1.get("cloud_name") or "").lower() in ("", "unknown", "none", "nocloud"):
         return None
-    return clean_node_key(instance_id)
+    return clean_machine_key(instance_id)
 
 
 def _has_lambda_image(dpkg_status: Path) -> bool:
@@ -173,15 +173,15 @@ def _has_lambda_image(dpkg_status: Path) -> bool:
     return status.startswith(_LAMBDA_PACKAGE) or f"\n{_LAMBDA_PACKAGE}" in status
 
 
-def get_instance_id(node_key: str | None) -> str | None:
-    """The instance id inside a node key: its last path segment (a GCP or Azure instance name)."""
-    return clean_instance_id((node_key or "").rsplit("/", 1)[-1])
+def get_instance_id(machine_key: str | None) -> str | None:
+    """The instance id inside a machine key: its last path segment (a GCP or Azure instance name)."""
+    return clean_instance_id((machine_key or "").rsplit("/", 1)[-1])
 
 
-def clean_node_key(text: str | None) -> str | None:
+def clean_machine_key(text: str | None) -> str | None:
     """The key as one token, or None for an empty or odd answer (an HTML error page, a captive portal)."""
     value = (text or "").strip()
-    return value if _NODE_KEY.match(value) else None
+    return value if _MACHINE_KEY.match(value) else None
 
 
 def clean_instance_id(text: str | None) -> str | None:

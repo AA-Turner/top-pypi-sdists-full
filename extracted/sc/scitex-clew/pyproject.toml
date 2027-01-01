@@ -1,0 +1,235 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scitex-clew"
+version = "0.77.0"
+description = "Verifiable knowledge graph for scientific experiments"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+authors = [
+    { name = "Yusuke Watanabe", email = "ywatanabe@scitex.ai" },
+]
+keywords = [
+    "reproducibility",
+    "verification",
+    "hash",
+    "dag",
+    "provenance",
+    "scitex",
+    "science",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    # Every store resolves through `scitex_dev.store.host_store()`, so the
+    # floor must be a scitex-dev that actually HAS a working store. 0.17.8
+    # does not, and the old floor let a stale consumer install cleanly and
+    # then fail at use — scitex-python pinned `scitex-dev==0.28.0`, resolved
+    # happily, and got `ModuleNotFoundError: No module named
+    # 'scitex_dev.store'` at import.
+    #
+    # 0.49.2 is measured, not guessed, and importing is NOT the test: 0.43.1
+    # is the first release with the module and `host_store`, yet a real
+    # write-then-read raises `TypeError: tuple indices must be integers or
+    # slices, not str` inside `Store.rows()`. Running a real record+read
+    # against PostgreSQL with the published clew wheel: 0.43.1 FAIL, 0.46.0
+    # FAIL, 0.48.0 FAIL, 0.49.0 FAIL, 0.49.2 OK, 0.49.3 OK, 0.50.0 OK,
+    # 0.57.0 OK.
+    # Structured help, mounted-owner vocabulary and runner seeds require public 0.62.2.
+    # 0.67.0: an unset SCITEX_STORE_DSN resolves to the per-user local store
+    # instead of a private fleet host, so a PyPI install records provenance and
+    # runs `clew verify` with no configuration (scitex-dev#1111).
+    # 0.70.0: Store(open_timeout=) bounds the WHOLE open (connect + setup
+    # statements are cancelled at the deadline). The 15 s lock_timeout of
+    # 0.68.3 bounds lock waits only, and stx.io.save still hung 60 s inside a
+    # setup DDL statement in scitex-python CI (2026-12-02). 0.70.1: the
+    # deadline also frees the caller when the backend is stuck in an fsync
+    # and cannot act on the cancel (scitex-python CI, 2026-12-03).
+    # 0.72.0: a non-owner open of an outdated store raises
+    # StoreSchemaOutdatedError instead of attempting ALTER TABLE, and
+    # migrate_store() is the owner-side migration provision_tenant() runs.
+    # 0.73.0 opens a store that lacks only an index for a role that may not add
+    # it. Older ones refuse, so a new index here would lock such roles out.
+    "scitex-dev>=0.73.0",
+    "click>=8.1",
+    "scitex-logging>=0.2.2",
+    # Offline-run manifests (`clew offline-run`) and .scitex/clew config are YAML.
+    "pyyaml>=6.0",
+]
+[project.optional-dependencies]
+gui = ["scitex-dev>=0.66.0", "scitex-sdk[gui]>=0.3.25", "django>=5.2", "scitex-logging>=0.2.2", "psycopg[binary]>=3.1"]
+# Evidence-bundle signing (Ed25519) and schema validation (`clew bundle`).
+# Optional: clew core stays stdlib-only; both are imported lazily and fail
+# loudly with this install hint when absent.
+sign = ["cryptography>=41.0", "jsonschema>=4.18"]
+# Claim-graph drawing (`render_graph`, the live-paper `graph-render` port).
+# figrecipe owns the engine (layout, Graphviz `dot` when installed, SVG);
+# clew only builds the scene and raises an install hint without it.
+graph = ["figrecipe>=0.47.2"]
+all = [
+    "scitex-clew[gui]",
+    "scitex-clew[sign]",
+    "scitex-clew[graph]",
+    "click>=8.0.0",
+    "fastmcp>=2.0.0",
+    "matplotlib",
+    "cryptography>=41.0",
+]
+dev = [
+    # The leaf GUI is part of this package's own suite; run it unconditionally.
+    "scitex-sdk[gui]>=0.3.25",
+    "django>=5.2",
+    "scitex-logging>=0.2.2",
+    "Pillow>=10.0",
+    "fastmcp",
+    "click>=8.0.0",
+    "pytest>=7.0.0",
+    "coverage[toml]>=7.13.0",
+    "pytest-cov>=7.0.0",
+    # pytest-timeout — CI runs pytest with --timeout=120 (test.yml).
+    "pytest-timeout>=2.0",
+    # GUI tests require the published tenant-store capability.
+    "scitex-dev>=0.66.0",
+    "cryptography>=41.0",
+    # clew's stores are Postgres-backed and its tests run against a REAL
+    # database (tests/conftest.py gives each test its own schema). Declared
+    # here rather than relied on transitively: conftest skips when the
+    # driver is missing, and a silently-absent psycopg would turn the whole
+    # store suite into skips that read exactly like passes.
+    "psycopg[binary]>=3.1",
+    # The session-seam integration tests (tests/integration/
+    # test_session_036_seam.py) drive a REAL scitex-session >= 0.3.6 run
+    # (relocations / entry / packages). Test-only: clew itself has no
+    # runtime dependency on scitex-session. >=0.4.0: the notebook entry
+    # (tests/integration/test_notebook_runs.py). >=0.5.0: package_provenance
+    # (tests/scitex_clew/_chain/test__env_requirements.py; it skips without).
+    "scitex-session>=0.5.0",
+    # The evidence-provider tests validate clew's report against the vendored
+    # scitex-live-paper.evidence-report schema (draft 2020-12). Test-only: the
+    # adapter itself needs no validator. scitex-io comes with scitex-session.
+    "jsonschema>=4.18",
+    # The claim-graph tests draw through figrecipe.diagram.render_graph.
+    "figrecipe>=0.47.2",
+    # Real Jupyter kernels for the notebook tests (and `clew run-notebook`,
+    # whose executor is optional at runtime).
+    "ipykernel",
+    "nbclient",
+    "nbconvert",
+    "nbformat",
+]
+docs = [
+    "sphinx>=7.0",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=2.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-autodoc-typehints>=1.25",
+]
+
+[project.scripts]
+clew = "scitex_clew._cli._main:main"
+scitex-clew = "scitex_clew._cli._main:main"
+[project.entry-points."scitex.apps"]
+clew = "scitex_clew._django.apps:ClewAppConfig"
+
+# Claims on a SciTeX host (/api/v1/clew/, MCP tools clew_claims_*), declared
+# through scitex-sdk's operation contract. The host hands each call an
+# authorized project and its private store; it never imports Clew.
+[project.entry-points."scitex.apis"]
+clew = "scitex_clew._rest:PLUGIN"
+
+# Evidence provider for scitex-live-paper, through its provider-neutral contract
+# (scitex-live-paper.evidence-report 1.6.0, schema vendored in the package),
+# and its `graph-render` port (graph data from clew, drawn by figrecipe;
+# live-paper only displays). Neither side imports the other; live-paper finds
+# these by entry point only.
+[project.entry-points."scitex.livepaper.renderers"]
+clew = "scitex_clew._evidence_provider:EvidenceEntry"
+clew-graph = "scitex_clew._evidence_provider:GraphRenderEntry"
+
+# Dataset provenance provider for scitex-dataset (the Hub's Dataset app),
+# through its provider-neutral contract (scitex-dataset.provenance-readers
+# 1.0.0, schema vendored in the package). Neither side imports the other.
+[project.entry-points."scitex.dataset.provenance"]
+clew = "scitex_clew._dataset_readers:ReadersEntry"
+
+[project.entry-points."scitex_dev.docs"]
+scitex-clew = "scitex_clew"
+[project.entry-points."scitex_dev.skills"]
+scitex-clew = "scitex_clew"
+
+[project.entry-points."scitex_dev.linter.plugins"]
+clew = "scitex_clew._linter_plugin:get_plugin"
+
+[project.entry-points."scitex_dev.gate.checks"]
+scitex-clew = "scitex_clew._gate_plugin:provide"
+
+# Observer federation: scitex-io / scitex-session scan these entry-point groups
+# on THEIR import and invoke each 0-arg registrar, so clew's auto-provenance
+# hooks self-activate from `import scitex_io` / `import scitex_session` ALONE —
+# no `import scitex_clew` needed in the mission script (the clean-idiom path).
+# Acyclic: the peer discovers the callable via importlib.metadata, never imports
+# clew in source. register_with_* are idempotent (safe alongside the legacy
+# import-time bootstrap during rollout).
+[project.entry-points."scitex_io.observers"]
+scitex-clew = "scitex_clew._observers:register_with_scitex_io"
+
+[project.entry-points."scitex_session.observers"]
+scitex-clew = "scitex_clew._observers:register_with_scitex_session"
+[project.urls]
+Homepage = "https://github.com/scitex-ai/scitex-clew"
+Repository = "https://github.com/scitex-ai/scitex-clew"
+Issues = "https://github.com/scitex-ai/scitex-clew/issues"
+Documentation = "https://scitex-clew.readthedocs.io"
+[tool.hatch.build.targets.wheel]
+packages = ["src/scitex_clew"]
+[tool.hatch.build.targets.wheel.force-include]
+"src/scitex_clew/_cli_audit_dict.yaml" = "scitex_clew/_cli_audit_dict.yaml"
+# init_examples / the GUI's "Add examples" copy these (found by _examples.py)
+"examples/sequential" = "scitex_clew/_example_data/sequential"
+"examples/multi_parent" = "scitex_clew/_example_data/multi_parent"
+[tool.hatch.build.targets.sdist]
+exclude = ["/examples/*_out/"]
+
+[tool.hatch.build.targets.sdist.force-include]
+".dev/frontend/package.json" = ".dev/frontend/package.json"
+".dev/frontend/package-lock.json" = ".dev/frontend/package-lock.json"
+".dev/frontend/build.mjs" = ".dev/frontend/build.mjs"
+".dev/frontend/vitest.config.ts" = ".dev/frontend/vitest.config.ts"
+"src/scitex_clew/_cli_audit_dict.yaml" = "src/scitex_clew/_cli_audit_dict.yaml"
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+# Subprocess coverage wiring (skill leaf 05_development_06_subprocess-coverage):
+# parallel=true makes every coverage process write to its own
+# .coverage.<host>.<pid>.<rand> shard; concurrency covers subprocess.run + threads.
+parallel = true
+patch = ["subprocess"]
+source = ["scitex_clew"]
+concurrency = ["multiprocessing", "thread"]
+
+[tool.scitex-linter]
+library_dirs = ["src", "tests", "examples"]
+
+[tool.scitex_dev.audit]
+# PS-168 — Per-package secret + env-var prefix in GitHub Actions workflows.
+# `GH_PERSONAL_ACCESS_TOKEN` is the ecosystem-wide cross-cutting PAT used
+# by the contributor-assistant CLA action. The natural GITHUB_* namespace
+# is reserved by GitHub Actions on the secret-name surface (HTTP 422 on
+# every `gh secret set`), so the GH_ shorthand is the canonical
+# substitute and is registered ecosystem-wide via PR #122 on scitex-dev
+# (EXCEPTION_SECRETS_DEFAULT). This per-package entry pins the same
+# exception inline so the audit passes on every scitex-dev version,
+# independent of release timing.
+ps168_secret_exceptions = ["GH_PERSONAL_ACCESS_TOKEN"]

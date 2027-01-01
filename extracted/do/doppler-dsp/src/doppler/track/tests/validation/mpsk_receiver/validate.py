@@ -123,8 +123,9 @@ TIMING_PROVENANCE = DATA / "timing_provenance.txt"
 TIMING_HARNESS = exe(
     build_dir(__file__) / "native/validation/validate_mpsk_receiver_dttl"
 )
-#: Frames a loop: 24,000 starts of 30.
-TIMING_FRAMES = 720_000
+#: The two runs `timing.csv` holds: settling, then 24,000 starts of 30
+#: gaps a loop.
+TIMING_RUNS = ((), ("--gaps", "720000"))
 
 #: Amplitude is 0.5, not 1.0, and the reason is the same one
 #: ``test_mpsk_receiver_core.c``'s header gives: a cascade that plans a CIC
@@ -1466,6 +1467,19 @@ def characterise(R, write):
     ]
     d["real_delay"] = slope
     d["real_turn"] = turned
+
+    def bits_cut(m: int, n: int) -> tuple[int, int]:
+        """`bits()` of 6,000 samples: in one call, and in calls of `n`."""
+        x = np.random.default_rng(1).uniform(-1, 1, 6000).astype(np.float32)
+        cut = MpskReceiverR(m=m, sps=4.1)
+        return (
+            len(MpskReceiverR(m=m, sps=4.1).bits(x)),
+            sum(len(cut.bits(x[i : i + n])) for i in range(0, len(x), n)),
+        )
+
+    d["real_bits_cut"] = [
+        (m, n, *bits_cut(m, n)) for m in (2, 4, 8) for n in (1, 5)
+    ]
     R.md(
         "**A real input then comes out turned** by `-2 pi D (f - 0.25)`, `f` "
         "being `init_norm_freq` and `D` the input halfband's delay: "
@@ -2110,7 +2124,7 @@ def _timing_section(R):
             "`make validate-mpsk-receiver-timing`"
         )
     b = parse_blocks(TIMING.read_text(encoding="utf-8"), "data/timing.csv")
-    turn, frames = b["dttl"], b["frames"]
+    turn, gaps = b["dttl"], b["gaps"]
     stamp = TIMING_PROVENANCE.read_text(encoding="utf-8").strip()
     R.md("### 2.13 BPSK timing on the in-phase rail")
     R.md()
@@ -2157,9 +2171,9 @@ def _timing_section(R):
         f"settled by {far['inphase']:.0f} symbols against "
         f"{far['both']:.0f}.\n\n"
         "**Does it hold through a stretch with no transitions?** The "
-        "415.1-B-1 frame opens with 275 of them. Each row runs the same "
-        f"{frames[0]['starts']:.0f} starts of 30 frames, about "
-        f"{frames[0]['tracked_sym'] / 3000 / 3600:.0f} hours at 3,000 "
+        "gaps of a 415.1-B-1 link are 275 of them each. Each row runs the "
+        f"same {gaps[0]['starts']:.0f} starts of 30 gaps, about "
+        f"{gaps[0]['tracked_sym'] / 3000 / 3600:.0f} hours at 3,000 "
         "symbols a second. A slip while the loops pull in is part of "
         "acquiring; one after is a lost symbol count. The line between them "
         "is the receiver's own settle time, "
@@ -2187,13 +2201,13 @@ def _timing_section(R):
                 f"{r['slips_twice']:.0f}",
                 f"{r['slips_locked']:.0f}",
             ]
-            for r in frames
+            for r in gaps
         ],
     )
     R.md()
     R.md(
         "The slips after the settle time: how long after it they come, and "
-        "where in the frame the strobe left its symbol. `drift` is the "
+        "where in the period the strobe left its symbol. `drift` is the "
         "strobe's rms move across the stretch and `jitter` its rms error in "
         "data:"
     )
@@ -2219,11 +2233,11 @@ def _timing_section(R):
                 f"{r['drift_rms']:.4f}",
                 f"{r['jitter_rms']:.4f}",
             ]
-            for r in frames
+            for r in gaps
         ],
     )
     R.md()
-    by = {r["loop"]: r for r in frames}
+    by = {r["loop"]: r for r in gaps}
     # Paired by start, as below, on the slips after the settle time.
     late = {k: int(r["starts_slipped_only"]) for k, r in by.items()}
     ls = wilson(late["inphase"], sum(late.values()), 0.99)
@@ -2824,6 +2838,13 @@ def limits(R, d):
         "and BPSK locks at just those of the carriers where that is a whole "
         "number of half turns",
     )
+    cuts = d["real_bits_cut"]
+    R.limit(
+        all(whole == cut > 0 for _m, _n, whole, cut in cuts),
+        "`MpskReceiverR.bits()` gives every bit however short the call: "
+        "calls of 1 and of 5 samples give as many as one long call, at "
+        "m = 2, 4 and 8 and 4.1 samples a symbol",
+    )
 
     # §2.11: the report's own scoring premise, and the bank A/B.
     pi = d["pullin"]
@@ -2858,7 +2879,7 @@ def limits(R, d):
     only, hi = tm["only"], tm["share"][1]
     R.limit(
         hi < 0.5,
-        "over a frame with 275 symbols of no transitions the in-phase DTTL "
+        "over gaps of 275 symbols with no transitions the in-phase DTTL "
         "slips after both locks on fewer starts than the DTTL on both rails: "
         f"of the {sum(only.values())} starts where one slips and the other "
         f"does not, {only['inphase']} are the in-phase loop's (paired sign "
@@ -3441,6 +3462,13 @@ def build(write: bool = True) -> Report:
             "§2.13 for what it buys; the choice itself is C, "
             "`test_mpsk_receiver_core.c`'s detector test",
         ],
+        [
+            "C35",
+            "`bits_max_out(x_len)`, `x_len * log2(M)`, is room for every bit "
+            "of a block of any length, on both faces",
+            "C `_test_calls_of_any_length`, every split of a stream; the "
+            "real face's limit in section 4",
+        ],
     ]
     R.table(["#", "claim in `mpsk_receiver_core.h`", "covered by"], claims)
     R.md()
@@ -3644,7 +3672,7 @@ def _refresh_timing() -> None:
         )
     stamp = run_stamp(repo_root())
     with ThreadPoolExecutor(2) as pool:
-        text = "".join(pool.map(run, [[], ["--frames", str(TIMING_FRAMES)]]))
+        text = "".join(pool.map(run, TIMING_RUNS))
     DATA.mkdir(exist_ok=True)
     TIMING.write_text(text, encoding="utf-8")
     TIMING_PROVENANCE.write_text(stamp + "\n", encoding="utf-8")

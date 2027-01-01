@@ -50,6 +50,8 @@ impl core::fmt::Display for SmmrError {
     }
 }
 
+impl core::error::Error for SmmrError {}
+
 /// Maximum Smmr (G4) bitmap area. An 8-byte header can declare up to
 /// 65535×65535 (~4.3 G pixels ≈ 537 MB packed) — far beyond any real DjVu page
 /// mask. Bound it so a tiny crafted chunk can't trigger a huge allocation.
@@ -511,10 +513,18 @@ fn decode_row_pixels(
             break;
         };
 
-        let a1 = ((b1 as i32) + v_offset).clamp(0, ncols as i32) as usize;
-        // Fill cur[a0..a1] with a0_color
-        cur[idx0..a1.min(ncols)].fill(a0_color);
-        a0 = a1 as i64;
+        let a1 = ((b1 as i64) + i64::from(v_offset)).clamp(0, ncols as i64);
+        // A transition left of `a0` is damage. One exactly on `a0` is an empty
+        // run: no encoder needs it, but DjVuLibre and libtiff accept it.
+        if a1 < a0 {
+            return Err(SmmrError::BadCode);
+        }
+        let a1_usize = a1 as usize;
+        // Fill cur[idx0..a1] with a0_color
+        if let Some(slice) = cur.get_mut(idx0..a1_usize) {
+            slice.fill(a0_color);
+        }
+        a0 = a1;
         a0_color = !a0_color;
     }
 
@@ -681,6 +691,13 @@ fn emit_black(bits: &mut Vec<bool>, mut run: usize) {
 /// would produce. This is sufficient for round-trip correctness and
 /// for the layered page encoder's mask alternative; size-tuned modes
 /// can be added incrementally without breaking the wire format.
+///
+/// # Size limit
+///
+/// The header stores the width and height as 16-bit values. A side above
+/// 65 535 pixels is truncated there (to its low 16 bits), so the stream
+/// decodes to a smaller bitmap. The function does not panic and does not
+/// report this.
 pub fn encode_smmr(bm: &Bitmap) -> Vec<u8> {
     let ncols = bm.width as usize;
     let nrows = bm.height as usize;
@@ -1603,5 +1620,33 @@ mod tests {
             full_2d < h_only,
             "full 2D encode ({full_2d} B) should beat H-mode-only ({h_only} B) on repetitive content"
         );
+    }
+
+    #[test]
+    fn smmr_negative_v_offset_does_not_panic() {
+        let payload: &[u8] = &[
+            0x54, 0x46, 0x29, 0x6c, 0xad, 0x2c, 0x49, 0x52, 0x4d, 0x4d, 0xe6, 0x97, 0xa5, 0xf5,
+            0x58, 0xf3, 0x4a, 0x61, 0x76, 0x61, 0x53, 0x63, 0x72, 0x6d, 0x70, 0x74, 0x0a, 0x3a,
+            0x49, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4d, 0xb1, 0xe0, 0x0a,
+            0x0a, 0xf0,
+        ];
+        assert!(matches!(decode_smmr(payload), Err(SmmrError::BadCode)));
+    }
+
+    /// A vertical code that lands exactly on `a0` codes an empty run.
+    /// DjVuLibre decodes this chunk to the same two rows.
+    #[test]
+    fn smmr_vertical_mode_accepts_an_empty_run() {
+        let payload: &[u8] = &[
+            0x4d, 0x4d, 0x52, 0x00, 0x00, 0x08, 0x00, 0x02, 0x23, 0xaa, 0x0b, 0x80, 0x08, 0x00,
+            0x80,
+        ];
+        let bm = decode_smmr(payload).expect("an empty run is not an error");
+        assert_eq!((bm.width, bm.height), (8, 2));
+        for y in 0..2 {
+            for x in 0..8 {
+                assert_eq!(bm.get(x, y), x == 1, "({x}, {y})");
+            }
+        }
     }
 }

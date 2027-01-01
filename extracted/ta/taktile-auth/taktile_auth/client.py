@@ -1,5 +1,7 @@
 import datetime
 import json
+import math
+import threading
 import time
 import typing as t
 from enum import Enum
@@ -28,6 +30,12 @@ ALGORITHM = "RS256"
 PUBLIC_KEY_CACHE_KEY = "_jwks"
 PUBLIC_KEY_REFRESH_MARKER = "_refresh:_jwks"
 REFRESH_MARKER_PREFIX = "_refresh:"
+API_KEY_USE_MARKER_PREFIX = "_use_report:"
+API_KEY_USE_REPORT_INTERVAL_SECONDS = 60
+# The use marker lives this much longer than the interval, and a put_marker answer later than this is dropped,
+# so another client's next claim lands at least one interval after this client's POST.
+API_KEY_USE_MARKER_CLAIM_ALLOWANCE_SECONDS = 5
+API_KEY_USE_REPORT_MAX_PENDING = 100
 
 
 def _get_auth_server_url(env: str) -> str:
@@ -100,12 +108,21 @@ class AuthClient:
         # is exact: a value that is a prefix of another grants nothing.
         audiences: t.Optional[t.List[str]] = None,
         extend_on_use: bool = False,
+        # Off by default. When on, a ``get_access`` served from the cache
+        # reports use of the API key to taktile-api, at most once a minute
+        # per key across the clients that share the cache, and waits for the
+        # report at most ``API_KEY_USE_REPORT_BUDGET_SECONDS``. Exchanges by
+        # ``renew_cached_token`` do not count as use whatever this is, so a
+        # client that serves API keys from the cache needs this on to keep
+        # their "Last used" advancing.
+        report_api_key_use: bool = False,
     ) -> None:
         if extend_on_use and not callable(getattr(cache, "get_and_extend", None)):
             raise ValueError("extend_on_use needs a cache with a get_and_extend method")
 
         self.public_key_url = urljoin(url, ".well-known/jwks.json")
         self.access_token_url = urljoin(url, "api/v1/login/access-token")
+        self._api_key_use_url = urljoin(url, "api/v1/login/api-key-use")
         self.cert = cert
         self._cache = cache
         self._cache_speedup_time = cache_speedup_time
@@ -117,6 +134,16 @@ class AuthClient:
         self._audiences = list(audiences) if audiences else [settings.ENV]
         self._recursion_gate: t.Optional[RecursionGate] = None
         self._extend_on_use = extend_on_use
+        self._api_key_use_report_enabled = report_api_key_use
+        self._api_key_use_lock = threading.Lock()
+        # Keyed by an unsalted hash of the API key, so clients with other salts share it; never by the API key.
+        self._api_key_use_reserved_at: t.Dict[str, float] = {}
+        self._api_key_use_pruned_at = -math.inf
+        self._api_key_use_thread: t.Optional[threading.Thread] = None
+        # Each pending key maps to its token and the monotonic time of the cache hit.
+        self._api_key_use_pending: t.Dict[str, t.Tuple[str, float]] = {}
+        self._api_key_use_worker_running = False
+        self._api_key_use_session = requests.Session()
 
         if recursion_check_enabled and recursion_counter is None:
             # Miswired: feature flag flipped on but no counter to
@@ -241,6 +268,10 @@ class AuthClient:
 
         Reads and writes no token entry: the caller applies the result. RENEWED carries the replacement,
         REFUSED means taktile-api refused the token (401 or 403). Raises on any other failure.
+
+        Every exchange carries the renewal marker, so taktile-api does not count it as use of the API key,
+        whatever ``report_api_key_use`` is. A client that serves an API key's token from the cache needs
+        ``report_api_key_use`` on to keep that key's "Last used" advancing.
         """
         try:
             current = self.decode_id_token(token=token)
@@ -252,7 +283,7 @@ class AuthClient:
         if time.time() - current.iat < max_age.total_seconds():
             return TokenRenewal(RenewalOutcome.FRESH)
 
-        response = self._refresh_jwt(session_state=SessionState(api_key=None, jwt=token))
+        response = self._refresh_jwt(session_state=SessionState(api_key=None, jwt=token), renewal=True)
         if not isinstance(response, AuthClient.JWTResponseSuccess):
             exc = response.exception
             if isinstance(exc, requests.exceptions.HTTPError) and exc.response.status_code in (401, 403):
@@ -380,16 +411,7 @@ class AuthClient:
                     tapi_response,
                     AuthClient.JWTResponseAllowedFailure,
                 ):
-                    if session_state.jwt:
-                        return (
-                            self.decode_id_token(
-                                token=session_state.jwt,
-                                key=key,
-                                kid=kid,
-                            ),
-                            session_state,
-                        )
-                    else:
+                    if not session_state.jwt:
                         raise InvalidAuthException(
                             "Invalid authentication credentials"
                             " provided (no cached token). Check"
@@ -407,10 +429,18 @@ class AuthClient:
                         "Invalid authentication credentials provided. Check again your credentials."
                     ) from tapi_response.exception
 
-            return (
-                self.decode_id_token(token=session_state.jwt, key=key, kid=kid),
-                session_state,
-            )
+            id_token = self.decode_id_token(token=session_state.jwt, key=key, kid=kid)
+            if (
+                self._api_key_use_report_enabled
+                and method == "cache"
+                and self._cache is not None
+                and session_state.api_key
+                and session_state.jwt
+            ):
+                self._maybe_report_api_key_use(
+                    cache=self._cache, api_key=str(session_state.api_key), token=session_state.jwt
+                )
+            return id_token, session_state
         except Exception:
             success = False
             raise
@@ -499,6 +529,37 @@ class AuthClient:
         to the requestable actors, and forwards as the ``actor`` query
         param.
         """
+        return self._fetch_jwt(
+            session_state=session_state,
+            expires_seconds=expires_seconds,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            roles=roles,
+            resource=resource,
+            actor=actor,
+        )
+
+    def _fetch_jwt(
+        self,
+        *,
+        session_state: SessionState,
+        expires_seconds: int,
+        organization_id: t.Optional[str] = None,
+        workspace_id: t.Optional[str] = None,
+        roles: t.Optional[t.Sequence[str]] = None,
+        resource: t.Optional[str] = None,
+        actor: t.Optional[RequestableActor] = None,
+        renewal: bool = False,
+    ) -> t.Union[
+        JWTResponseSuccess,
+        JWTResponseAllowedFailure,
+        JWTResponseForbiddenFailure,
+    ]:
+        """Exchange at ``/access-token``.
+
+        ``renewal`` marks a background renewal of a cached token, which
+        taktile-api does not count as use of the API key.
+        """
         # PEP-295 prefix is for *customer* hop accounting. The internal
         # access-token exchange is not a hop — the prefix would only
         # corrupt the credential the taktile-api auth server validates
@@ -521,6 +582,8 @@ class AuthClient:
             params["resource"] = resource
         if actor is not None:
             params["actor"] = actor.value
+        if renewal:
+            params["renewal"] = "true"
         try:
             res = requests.post(
                 self.access_token_url,
@@ -543,12 +606,21 @@ class AuthClient:
             return AuthClient.JWTResponseForbiddenFailure(exception=exc)
 
     def _refresh_jwt(
-        self, *, session_state: SessionState
+        self, *, session_state: SessionState, renewal: bool = False
     ) -> t.Union[
         JWTResponseSuccess,
         JWTResponseAllowedFailure,
         JWTResponseForbiddenFailure,
     ]:
+        if renewal:
+            return self._fetch_jwt(
+                session_state=session_state,
+                expires_seconds=int(self._cache_fallback_time.total_seconds()),
+                organization_id=self._organization_id,
+                workspace_id=self._workspace_id,
+                resource=self._resource,
+                renewal=True,
+            )
         return self.fetch_jwt(
             session_state=session_state,
             expires_seconds=int(self._cache_fallback_time.total_seconds()),
@@ -556,6 +628,122 @@ class AuthClient:
             workspace_id=self._workspace_id,
             resource=self._resource,
         )
+
+    def _maybe_report_api_key_use(self, *, cache: Cache, api_key: str, token: str) -> None:
+        """Start a use report for ``api_key`` unless one was started for it within the interval.
+
+        Waits for the report at most ``API_KEY_USE_REPORT_BUDGET_SECONDS`` and never raises.
+        """
+        try:
+            cache_key = blake2b(api_key.encode()).hexdigest()
+            now = time.monotonic()
+            with self._api_key_use_lock:
+                if cache_key in self._api_key_use_pending:
+                    # Checked before the reservation and the queue size, because a queued key already has its slot.
+                    self._api_key_use_pending[cache_key] = (token, now)
+                    return
+                reserved_at = self._api_key_use_reserved_at.get(cache_key, -math.inf)
+                # A reservation lasts as long as the marker this client may have set, so a lone client
+                # does not claim against its own live marker.
+                if now - reserved_at < API_KEY_USE_REPORT_INTERVAL_SECONDS + API_KEY_USE_MARKER_CLAIM_ALLOWANCE_SECONDS:
+                    return
+                queue_full = len(self._api_key_use_pending) >= API_KEY_USE_REPORT_MAX_PENDING
+                self._api_key_use_reserved_at[cache_key] = now
+                if now - self._api_key_use_pruned_at >= API_KEY_USE_REPORT_INTERVAL_SECONDS:
+                    self._api_key_use_pruned_at = now
+                    self._api_key_use_reserved_at = {
+                        reserved_key: at
+                        for reserved_key, at in self._api_key_use_reserved_at.items()
+                        if now - at < API_KEY_USE_REPORT_INTERVAL_SECONDS + API_KEY_USE_MARKER_CLAIM_ALLOWANCE_SECONDS
+                    }
+                if not queue_full:
+                    self._api_key_use_pending[cache_key] = (token, now)
+                    if self._api_key_use_worker_running:
+                        return
+                    self._api_key_use_worker_running = True
+                    thread = threading.Thread(
+                        target=self._drain_api_key_use_reports,
+                        kwargs={"cache": cache},
+                        name="taktile-auth-api-key-use-report",
+                        daemon=True,
+                    )
+                    self._api_key_use_thread = thread
+            if queue_full:
+                logger.warning("API key use report not sent: %s", "overflow")
+                emit_metric("ApiKeyUseReport", 1, {"Outcome": "overflow"}, unit="Count")
+                return
+            try:
+                thread.start()
+            except Exception:
+                # Only a started worker empties the queue, so drop what it would have sent.
+                with self._api_key_use_lock:
+                    self._api_key_use_pending.clear()
+                    self._api_key_use_worker_running = False
+                raise
+            thread.join(timeout=settings.API_KEY_USE_REPORT_BUDGET_SECONDS)
+        except Exception as exc:
+            logger.warning("API key use report not started: %s", type(exc).__name__)
+
+    def _drain_api_key_use_reports(self, *, cache: Cache) -> None:
+        """Send the pending use reports one at a time, oldest first, until none is left. Never raises."""
+        while True:
+            with self._api_key_use_lock:
+                if not self._api_key_use_pending:
+                    self._api_key_use_worker_running = False
+                    return
+                cache_key = next(iter(self._api_key_use_pending))
+                token, hit_at = self._api_key_use_pending.pop(cache_key)
+                now = time.monotonic()
+                # A hit older than the interval is no current use. Nothing is sent for it, so its key
+                # is no longer reserved and the next hit for the key is reported. A reservation newer
+                # than the hit belongs to a report sent after the hit was queued, and stays.
+                stale = now - hit_at >= API_KEY_USE_REPORT_INTERVAL_SECONDS
+                if stale:
+                    if self._api_key_use_reserved_at.get(cache_key, math.inf) <= hit_at:
+                        del self._api_key_use_reserved_at[cache_key]
+                else:
+                    self._api_key_use_reserved_at[cache_key] = now
+            if self._send_api_key_use_report(cache=cache, cache_key=cache_key, token=token, stale=stale):
+                # The next interval starts after the POST, so a slow send does not shorten it.
+                with self._api_key_use_lock:
+                    self._api_key_use_reserved_at[cache_key] = time.monotonic()
+
+    def _send_api_key_use_report(self, *, cache: Cache, cache_key: str, token: str, stale: bool) -> bool:
+        """Send one use report if the hit is not ``stale`` and this client wins the shared marker. Never raises.
+
+        Returns whether the POST was sent, whatever its answer.
+        """
+        # Nothing here decodes a token, so these catches cannot hide an InvalidAuthException.
+        outcome = "marker_failed"
+        try:
+            claimed_at = time.monotonic()
+            if stale:
+                outcome = "stale"
+            elif not cache.put_marker(
+                f"{API_KEY_USE_MARKER_PREFIX}{cache_key}",
+                ttl_seconds=API_KEY_USE_REPORT_INTERVAL_SECONDS + API_KEY_USE_MARKER_CLAIM_ALLOWANCE_SECONDS,
+            ):
+                outcome = "deduplicated"
+            elif time.monotonic() - claimed_at >= API_KEY_USE_MARKER_CLAIM_ALLOWANCE_SECONDS:
+                outcome = "marker_late"
+            else:
+                outcome = "failed"
+                res = self._api_key_use_session.post(
+                    self._api_key_use_url,
+                    headers=SessionState(api_key=None, jwt=token).to_auth_headers(),
+                    timeout=settings.API_KEY_USE_REPORT_TIMEOUT_SECONDS,
+                    cert=self.cert,
+                )
+                outcome = "sent" if res.ok else "refused"
+        except Exception:
+            pass
+        try:
+            emit_metric("ApiKeyUseReport", 1, {"Outcome": outcome}, unit="Count")
+            if outcome not in ("sent", "deduplicated"):
+                logger.warning("API key use report not sent: %s", outcome)
+        except Exception:
+            pass
+        return outcome in ("sent", "refused", "failed")
 
     def _get_cache_key(self, key: str) -> str:
         salt = self._salt if self._salt else ""

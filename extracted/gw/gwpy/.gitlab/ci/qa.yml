@@ -1,0 +1,156 @@
+# -- Quality Assurance jobs
+
+spec:
+  inputs:
+    stage:
+      default: test
+      description: "Pipeline stage in which to add jobs"
+      type: string
+    project_dir:
+      default: "."
+      description: "Project directory to scan"
+      type: string
+    requirements:
+      default: ""
+      description: "Extra requirements to install with pip"
+      type: string
+    ruff_options:
+      default: ""
+      description: "Extra options to pass to ruff check"
+      type: string
+    mypy_options:
+      default: ""
+      description: "Extra options to pass to mypy"
+      type: string
+    python_version:
+      default: "3.13"
+      description: "Python version to use for testing"
+      type: string
+    minimum_python_version:
+      default: "3.11"
+      description: "Python version for minimum dependency compatibility check"
+      type: string
+
+---
+
+include:
+  - component: gitlab.com/components/dependency-scanning/main@2
+    inputs:
+      stage: $[[ inputs.stage ]]
+      job_name: "dependency-scanning"
+      disabled_resolution_jobs: "python"  # we solve ourselves with uv
+  - component: gitlab.com/components/sast/sast@~latest
+    inputs:
+      stage: $[[ inputs.stage ]]
+      run_advanced_sast: true
+    rules:
+      - if: '$GITLAB_FEATURES =~ /\bsast_advanced\b/'
+  - component: gitlab.com/components/sast/sast@~latest
+    inputs:
+      stage: $[[ inputs.stage ]]
+      run_advanced_sast: false
+    rules:
+      - if: '$GITLAB_FEATURES !~ /\bsast_advanced\b/'
+  - local: .gitlab/ci/uv.yml
+    inputs:
+      template_name: .uv_qa
+  - local: .gitlab/ci/pixi.yml
+    inputs:
+      template_name: .pixi_ty
+
+.qa:
+  extends: .rules_qa_security
+  stage: $[[ inputs.stage ]]
+  needs: []
+
+gitlab-advanced-sast:
+  needs: !reference [.qa, needs]
+  rules:
+    # skip if we just can't run advanced sast
+    - if: '$GITLAB_FEATURES !~ /\bsast_advanced\b/'
+      when: never
+    - !reference [.qa, rules]
+
+semgrep-sast:
+  needs: !reference [.qa, needs]
+  rules:
+    # skip if we can run advanced sast
+    - if: '$GITLAB_FEATURES =~ /\bsast_advanced\b/'
+      when: never
+    - !reference [.qa, rules]
+
+ruff:
+  extends: .qa
+  image: ghcr.io/astral-sh/ruff:alpine
+  script:
+    - ruff check
+          $[[ inputs.project_dir ]]
+          $[[ inputs.ruff_options ]]
+          --exit-zero
+    - ruff check
+          $[[ inputs.project_dir ]]
+          $[[ inputs.ruff_options ]]
+          --exit-zero
+          --output-format gitlab
+          --output-file gl-ruff.json
+  artifacts:
+    reports:
+      codequality: gl-ruff.json
+
+ty:
+  extends:
+    - .pixi_ty
+    - .qa
+  # use the pipeline's pixi.lock (see test.yml)
+  needs:
+    - pixi.lock
+  before_script:
+    # git is needed to version GWpy when pixi builds it
+    - apt-get -yqq update
+    - apt-get -yqq install --no-install-recommends git
+  script:
+    # Run ty and format for gitlab
+    - pixi run --frozen
+      ty check
+          $[[ inputs.project_dir ]]
+          --exit-zero
+          --output-format gitlab
+          > $CI_PROJECT_DIR/gl-ty.json
+    # Run ty and print to console
+    - pixi run --frozen ty check
+          $[[ inputs.project_dir ]]
+          --exit-zero
+  artifacts:
+    reports:
+      codequality: gl-ty.json
+
+rstcheck:
+  extends:
+    - .uv_qa
+    - .qa
+  script:
+    - uvx --with rstcheck[sphinx] python .gitlab/ci/rstcheck.py > gl-rstcheck.json
+    - uvx python -m json.tool gl-rstcheck.json
+  artifacts:
+    reports:
+      codequality: gl-rstcheck.json
+
+uv.lock:
+  extends:
+    - .uv_qa
+    - .qa
+  script:
+    # Generate uv.lock file with minimum dependencies
+    - uv venv --python $[[ inputs.minimum_python_version ]]
+    - uv lock --resolution lowest-direct
+  artifacts:
+    paths:
+      - uv.lock
+
+dependency-scanning:
+  needs: ["uv.lock"]
+  rules:
+    # skip if we can't run advanced dependency scanning
+    - if: '$GITLAB_FEATURES !~ /\bdependency_scanning\b/'
+      when: never
+    - !reference [.qa, rules]

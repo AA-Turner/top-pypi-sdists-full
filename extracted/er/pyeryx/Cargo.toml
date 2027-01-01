@@ -1,0 +1,249 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# The shell guest (wasm32-wasip3, plus a wasm32-wasip2 build for js/eryx) and
+# the bundler (wasm32-wasip2) build only for wasm and pin their dependencies
+# (brush, rolldown) with their own locks. The filesystem guest
+# (wasm32-unknown-unknown) builds only for wasm too.
+exclude = ["crates/eryx-guest-shell", "crates/eryx-bundler", "crates/eryx-guest-fs"]
+
+# Dev tools (install via cargo or mise):
+# - cargo-nextest: Fast test runner (`cargo nextest run`)
+
+[workspace.package]
+version = "0.17.1"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/eryx-org/eryx"
+authors = ["Ben Sully <ben.sully88@gmail.com>"]
+
+[workspace.dependencies]
+# Kept sorted alphabetically (cargo-rail used to enforce it). Purpose notes
+# ride on the dependency itself rather than sitting above a block
+# — a header only stays true until the next dependency sorts underneath it.
+# Self-explanatory crates are left unannotated.
+anyhow = "1.0"
+async-trait = "0.1"
+# S3 request signing for disks (eryx-disk): the AWS SDK's own signer.
+aws-credential-types = "1.2"
+aws-sigv4 = { version = "1.6", default-features = false, features = ["sign-http", "http1"] }
+base64 = "0.23"
+bytes = "1"
+blake3 = "1.8"
+clap = { version = "^4.6.6", features = ["derive", "env"] } #unified
+criterion = { version = "0.8", features = ["async_tokio"] } # benchmarking
+crossterm = "0.29"                                          # terminal control
+dashmap = "6"                                               # concurrent maps
+eryx = { path = "crates/eryx", version = "^0.17.1" }
+eryx-macros = { path = "crates/eryx-macros", version = "^0.17.1" }
+eryx-runtime = { path = "crates/eryx-runtime", version = "^0.17.1" } #unified
+eryx-vfs = { path = "crates/eryx-vfs", version = "^0.15.0" } #unified
+# No version: eryx-disk isn't published, so nothing published may depend on
+# it (a path-only dev-dependency is dropped when a crate is packaged).
+eryx-disk = { path = "crates/eryx-disk", default-features = false }
+flate2 = "1.0"
+futures = "0.3"
+hex = "0.4"
+hmac = "0.13"
+http = "1.5"           # request-target parsing
+ipnet = "2"
+libc = "0.2"
+# Chunk compression in the disk filesystem. Its safe encoder and decoder.
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.18.1", default-features = false, features = ["http-listener"] }
+opentelemetry = "0.33"
+opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic"] }
+opentelemetry_sdk = "0.33"
+prost = "0.14"          # gRPC (with tonic)
+pyo3 = { version = "^0.30.0", features = ["abi3-py312", "extension-module"] } #unified
+pyo3-async-runtimes = "0.30" # asyncio awaitables for pyeryx
+pythonize = "0.30"
+rand = "0.10"           # secret placeholder generation
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] } # child proxy CA and test certificates
+redb = "5.0"            # the disk filesystem's names and inodes
+regex = "1.13"          # HTTP rule query patterns
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rmcp = "3.0"            # Model Context Protocol SDK
+rustix = "^1.1.5" #unified
+rustls = "0.23"
+schemars = "1.2" # JSON Schema
+serde = { version = "1.0", features = ["derive"] }
+# preserve_order: objects keep their keys in insertion order. Callback schemas
+# keep their parameters in declaration order, which positional arguments bind
+# to (#860).
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sha2 = "0.11"
+tar = "0.4"
+tempfile = "3.20"
+thiserror = "2.0"
+tikv-jemallocator = { version = "0.7", features = ["background_threads"] } # eryx-server's allocator
+time = "0.3"                # child proxy certificate validity
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = "0.26"
+tokio-stream = "0.1"
+tokio-util = "0.7"
+toml = "1.2"
+tonic = "0.14"
+tonic-health = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+tracing = "0.1"
+tracing-error = "0.2"
+tracing-opentelemetry = "0.34"
+url = "2.5"            # redirect targets on credentialed requests
+uuid = "1"
+walkdir = "2.5"
+# Browser WASM bindings. Exact pin: must match the mise `cargo:wasm-bindgen-cli`
+# version, and lets Renovate move the =-pinned js-sys/web-sys family with it.
+wasm-bindgen = "=0.2.130"
+wasm-encoder = "0.263"
+wasmparser = "0.263"
+# wasmtime v40+ required for the async component model.
+# 44.0.2 patches GHSA-2r75-cxrj-cmph (WASI path_open TRUNCATE bypasses FilePerms::WRITE).
+# wasmtime's defaults minus `cache` (its on-disk compilation cache, which eryx
+# doesn't use): from 51 it pulls in `directories` -> `option-ext`, MPL-2.0,
+# a licence about.toml doesn't accept. Recheck this list on wasmtime bumps.
+wasmtime = { version = "51.0.0", default-features = false, features = [
+    "addr2line",
+    "anyhow",
+    "async",
+    "backtrace",
+    "compile-time-builtins",
+    "component-model",
+    "component-model-async",
+    "coredump",
+    "cranelift",
+    "debug",
+    "debug-builtins",
+    "demangle",
+    "gc",
+    "gc-copying",
+    "gc-drc",
+    "gc-null",
+    "parallel-compilation",
+    "pooling-allocator",
+    "profiling",
+    "runtime",
+    "stack-switching",
+    "std",
+    "threads",
+    "wat",
+    "wit-parser",
+] }
+wasmtime-wasi = "51.0.0"
+wasmtime-wasi-io = "51.0.0"
+# Only for `VMOffsets`, to size children's instance metadata (#942). It
+# must be exactly the version wasmtime itself uses: move this pin with every
+# wasmtime bump (Renovate groups it with wasmtime). A hand bump of wasmtime
+# alone leaves a second wasmtime-environ in the tree, sizing with the old
+# layout; process.rs's instance_metadata_estimates_match_wasmtime test, which
+# checks the estimate against wasmtime's own figure, is what catches that.
+wasmtime-environ = "=51.0.0"
+wasmtime-wizer = { version = "51.0.0", features = ["component-model", "wasmtime"] }
+wat = "1"
+webpki-roots = "1.0.11" # TLS trust roots (>=1.0.11 drops all compromised eMudhra CAs)
+wit-component = "0.263"
+# The wit-component and wit-parser wasmtime itself builds with (its
+# wasmparser/wasm-encoder), so components they encode are ones wasmtime
+# parses: eryx adapts WASI preview 1 modules with wit-component (#993), and
+# its tests probe the child linker with both. Bump with wasmtime.
+wit-component-wasmtime = { package = "wit-component", version = "=0.263.0" }
+wit-parser-wasmtime = { package = "wit-parser", version = "=0.263.0" }
+wit-dylib = "0.263"
+# wit-dylib FFI for implementing the interpreter interface (inlined from wasm-tools).
+wit-dylib-ffi = { path = "crates/wit-dylib-ffi" }
+# The wit-dylib value stack shared by the guest runtimes.
+eryx-guest-call = { path = "crates/eryx-guest-call" }
+# QuickJS (quickjs-ng) bindings for the JavaScript guest.
+rquickjs = { version = "0.15", default-features = false, features = ["std", "loader"] }
+# HTTP/1.1 for the JS guest's `fetch` (#825).
+httparse = "1.10"
+wit-parser = "0.263"
+zip = "9.0"
+zstd = "0.14"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+# Priority -1 ensures this lint group is applied before individual lints,
+# avoiding clippy::lint_groups_priority warning about ambiguous ordering.
+rust_2018_idioms = { level = "warn", priority = -1 }
+# Note: unsafe_code lint is handled per-crate in lib.rs, not at workspace level.
+# The eryx crate uses `forbid(unsafe_code)` by default, relaxed to `deny` when
+# the `embedded` feature is enabled.
+
+# Cargo's own lints (Rust 1.100). Warn by default; the Lint job sets
+# CARGO_BUILD_WARNINGS=deny so CI fails on them. unused_dependencies only
+# fires for the selected packages and targets, so it misses some.
+[workspace.lints.cargo]
+unused_dependencies = "warn"
+unused_workspace_dependencies = "warn"
+missing_lints_inheritance = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+
+# See https://nnethercote.github.io/perf-book/build-configuration.html
+[profile.release]
+codegen-units = 1
+lto = false
+
+[profile.profiling]
+inherits = "release"
+debug = true
+
+# Optimize heavy deps in dev mode to speed up tests
+# (wasmtime/cranelift JIT is ~10-50x slower unoptimized)
+[profile.dev.package]
+cranelift-codegen.opt-level = 3
+regalloc2.opt-level = 3
+wasmtime.opt-level = 3
+wasmparser.opt-level = 3
+# The rest of the compile pipeline, plus pre-init's wizer/wit-component/zstd
+# work. Generic code is compiled in the crate that instantiates it, so these
+# matter even where the hot types come from the crates above. Together they
+# cut a pre-init from ~10s to ~6s on 4 cores.
+cranelift-assembler-x64.opt-level = 3
+cranelift-bforest.opt-level = 3
+cranelift-bitset.opt-level = 3
+cranelift-control.opt-level = 3
+cranelift-entity.opt-level = 3
+cranelift-frontend.opt-level = 3
+cranelift-native.opt-level = 3
+gimli.opt-level = 3
+object.opt-level = 3
+pulley-interpreter.opt-level = 3
+wasm-compose.opt-level = 3
+wasm-encoder.opt-level = 3
+wasm-metadata.opt-level = 3
+wasmtime-environ.opt-level = 3
+wasmtime-internal-component-util.opt-level = 3
+wasmtime-internal-core.opt-level = 3
+wasmtime-internal-cranelift.opt-level = 3
+wasmtime-internal-fiber.opt-level = 3
+wasmtime-internal-unwinder.opt-level = 3
+wasmtime-wasi.opt-level = 3
+wasmtime-wizer.opt-level = 3
+# wasmtime-wizer's snapshot_component() debug-asserts that its output is valid,
+# but it strips _initialize exports that the component model still references.
+# Our restore_initialize_exports() post-processing fixes this, but runs after
+# the assertion. Disable debug assertions for this dep since the final output
+# is valid.
+wasmtime-wizer.debug-assertions = false
+wit-component.opt-level = 3
+wit-dylib.opt-level = 3
+wit-parser.opt-level = 3
+# build.rs hashes the embedded runtime (~47 MB, ~1s unoptimized) and cache.rs
+# hashes native extensions and the base libraries.
+sha2.opt-level = 3
+zstd-safe.opt-level = 3
+zstd-sys.opt-level = 3
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

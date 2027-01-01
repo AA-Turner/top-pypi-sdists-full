@@ -1,38 +1,36 @@
 import ast
+import builtins
 import inspect
 import os
 import pickle
 import re
 import subprocess
-import typing
 import textwrap
 import tokenize
+import typing
 import warnings
 from argparse import ArgumentParser, ArgumentTypeError
 from base64 import b64decode, b64encode
+from collections.abc import Callable, Generator, Iterable, Iterator
 from io import StringIO
 from json import JSONEncoder
-from types import GenericAlias
 from typing import (
     Annotated,
     Any,
-    Callable,
-    Generator,
-    Iterable,
-    Iterator,
     Literal,
-    Optional,
     TypeAlias,
     TypeVar,
-    _GenericAlias,
-    _SpecialGenericAlias,
 )
 
-
-TYPING_GENERIC_ALIAS = (_GenericAlias, _SpecialGenericAlias, GenericAlias)
 NO_CHANGES_STATUS = """nothing to commit, working tree clean"""
 PRIMITIVES = (str, int, float, bool)
 PathLike = str | os.PathLike
+# TODO: Remove once Python < 3.15 is no longer supported and use builtins.frozendict directly
+_FROZENDICT_TYPE = getattr(builtins, "frozendict", None)
+# TODO: Remove once Python < 3.15 is no longer supported and use builtins.sentinel directly
+_SENTINEL_TYPE = getattr(builtins, "sentinel", None)
+# TODO: Remove once Python < 3.12 is no longer supported and use typing.TypeAliasType directly
+_TYPE_ALIAS_TYPE = getattr(typing, "TypeAliasType", None)
 
 
 def check_output(command: list[str], suppress_stderr: bool = True, **kwargs) -> str:
@@ -108,8 +106,8 @@ class GitInfo:
                 return ""
             raise e
 
-        # Remove .git at end
-        url = url[: -len(".git")]
+        # Remove .git at end (if present)
+        url = url.removesuffix(".git")
 
         # Convert ssh url to https url
         m = re.search("git@(.+):", url)
@@ -368,7 +366,6 @@ def get_class_variables(cls: type) -> dict[str, dict[str, str]]:
                 and len(tokens) > i
                 and tokens[i + 1]["token"] in ["=", ":"]
             ):
-
                 class_variable = token["token"]
                 variable_to_comment[class_variable] = {"comment": ""}
 
@@ -384,8 +381,9 @@ def get_class_variables(cls: type) -> dict[str, dict[str, str]]:
     return variable_to_comment
 
 
-def get_literals(literal: Literal, variable: str) -> tuple[Callable[[str], Any], list[type]]:
+def get_literals(literal: Literal, variable: str) -> tuple[Callable[[str], Any], list[type]]:  # pyright: ignore[reportInvalidTypeForm]
     """Extracts the values from a Literal type and ensures that the values are all primitive types."""
+    literal = unwrap_type_alias(literal)
     literals = list(typing.get_args(literal))
 
     if not all(isinstance(literal, PRIMITIVES) for literal in literals):
@@ -443,36 +441,58 @@ class MockTuple:
         self.tuple = _tuple
 
 
-def _nested_replace_type(obj: Any, find_type: type, replace_type: type) -> Any:
-    """Replaces any instance (including instances within lists, tuple, dict) of find_type with an instance of replace_type.
+class MockFrozenDict:
+    """Mock of a frozendict needed to prevent JSON encoding frozendicts as dicts."""
 
-    Note: Tuples, lists, and dicts are NOT modified in place.
-    Note: Does NOT do a nested search through objects besides tuples, lists, and dicts (e.g. sets).
+    def __init__(self, _frozendict: Any) -> None:
+        self.frozendict = _frozendict
+
+
+def _nested_replace_types(obj: Any, type_map: dict[type, type]) -> Any:
+    """Recursively replaces instances of types in ``type_map`` with the result of calling the mapped wrapper.
+
+    Recurses through tuples, lists, dicts, and (on Python 3.15+) frozendicts in a single pass.
+    Containers are NOT modified in place.
+    """
+    if isinstance(obj, tuple):
+        obj = tuple(_nested_replace_types(item, type_map) for item in obj)
+
+    elif isinstance(obj, list):
+        obj = [_nested_replace_types(item, type_map) for item in obj]
+
+    elif isinstance(obj, dict):
+        obj = {
+            _nested_replace_types(key, type_map): _nested_replace_types(value, type_map) for key, value in obj.items()
+        }
+
+    elif _FROZENDICT_TYPE is not None and isinstance(obj, _FROZENDICT_TYPE):
+        obj = _FROZENDICT_TYPE(
+            {_nested_replace_types(key, type_map): _nested_replace_types(value, type_map) for key, value in obj.items()}
+        )
+
+    for find_type, replace_type in type_map.items():
+        if isinstance(obj, find_type):
+            obj = replace_type(obj)
+            break
+
+    return obj
+
+
+def _nested_replace_type(obj: Any, find_type: type, replace_type: type) -> Any:
+    """Replaces any instance (including instances within lists, tuple, dict, frozendict) of find_type with an instance of replace_type.
+
+    Note: Tuples, lists, dicts, and frozendicts are NOT modified in place.
+    Note: Does NOT do a nested search through objects besides tuples, lists, dicts, and frozendicts (e.g. sets).
 
     :param obj: The object to modify by replacing find_type instances with replace_type instances.
     :param find_type: The type to find in obj.
     :param replace_type: The type to used to replace find_type in obj.
     :return: A version of obj with all instances of find_type replaced by replace_type
     """
-    if isinstance(obj, tuple):
-        obj = tuple(_nested_replace_type(item, find_type, replace_type) for item in obj)
-
-    elif isinstance(obj, list):
-        obj = [_nested_replace_type(item, find_type, replace_type) for item in obj]
-
-    elif isinstance(obj, dict):
-        obj = {
-            _nested_replace_type(key, find_type, replace_type): _nested_replace_type(value, find_type, replace_type)
-            for key, value in obj.items()
-        }
-
-    if isinstance(obj, find_type):
-        obj = replace_type(obj)
-
-    return obj
+    return _nested_replace_types(obj, {find_type: replace_type})
 
 
-def define_python_object_encoder(skip_unpicklable: bool = False) -> "PythonObjectEncoder":  # noqa F821
+def define_python_object_encoder(skip_unpicklable: bool = False) -> "PythonObjectEncoder":  # pyright: ignore[reportUndefinedVariable] # noqa: F821
     class PythonObjectEncoder(JSONEncoder):
         """Stores parameters that are not JSON serializable as pickle dumps.
 
@@ -480,14 +500,19 @@ def define_python_object_encoder(skip_unpicklable: bool = False) -> "PythonObjec
         """
 
         def iterencode(self, o: Any, _one_shot: bool = False) -> Iterator[str]:
-            o = _nested_replace_type(o, tuple, MockTuple)
-            return super(PythonObjectEncoder, self).iterencode(o, _one_shot)
+            type_map: dict[type, type] = {tuple: MockTuple}
+            if _FROZENDICT_TYPE is not None:
+                type_map[_FROZENDICT_TYPE] = MockFrozenDict
+            o = _nested_replace_types(o, type_map)
+            return super().iterencode(o, _one_shot)
 
         def default(self, obj: Any) -> Any:
             if isinstance(obj, set):
                 return {"_type": "set", "_value": list(obj)}
             elif isinstance(obj, MockTuple):
                 return {"_type": "tuple", "_value": list(obj.tuple)}
+            elif isinstance(obj, MockFrozenDict):
+                return {"_type": "frozendict", "_value": dict(obj.frozendict)}
 
             try:
                 return {
@@ -529,6 +554,9 @@ def as_python_object(dct: Any) -> Any:
         elif _type == "set":
             return set(value)
 
+        elif _type == "frozendict" and _FROZENDICT_TYPE is not None:
+            return _FROZENDICT_TYPE(value)
+
         elif _type.startswith("python_object"):
             return pickle.loads(b64decode(value.encode("utf-8")))
 
@@ -542,7 +570,7 @@ def as_python_object(dct: Any) -> Any:
 
 
 def enforce_reproducibility(
-    saved_reproducibility_data: Optional[dict[str, str]], current_reproducibility_data: dict[str, str], path: PathLike
+    saved_reproducibility_data: dict[str, str] | None, current_reproducibility_data: dict[str, str], path: PathLike
 ) -> None:
     """Checks if reproducibility has failed and raises the appropriate error.
 
@@ -554,27 +582,25 @@ def enforce_reproducibility(
 
     if saved_reproducibility_data is None:
         raise ValueError(
-            f"{no_reproducibility_message}: Could not find reproducibility "
-            f'information in args loaded from "{path}".'
+            f'{no_reproducibility_message}: Could not find reproducibility information in args loaded from "{path}".'
         )
 
     if "git_url" not in saved_reproducibility_data:
-        raise ValueError(f"{no_reproducibility_message}: Could not find " f'git url in args loaded from "{path}".')
+        raise ValueError(f'{no_reproducibility_message}: Could not find git url in args loaded from "{path}".')
 
     if "git_url" not in current_reproducibility_data:
-        raise ValueError(f"{no_reproducibility_message}: Could not find " f"git url in current args.")
+        raise ValueError(f"{no_reproducibility_message}: Could not find git url in current args.")
 
     if saved_reproducibility_data["git_url"] != current_reproducibility_data["git_url"]:
         raise ValueError(
-            f"{no_reproducibility_message}: Differing git url/hash "
-            f'between current args and args loaded from "{path}".'
+            f'{no_reproducibility_message}: Differing git url/hash between current args and args loaded from "{path}".'
         )
 
     if saved_reproducibility_data["git_has_uncommitted_changes"]:
-        raise ValueError(f"{no_reproducibility_message}: Uncommitted changes " f'in args loaded from "{path}".')
+        raise ValueError(f'{no_reproducibility_message}: Uncommitted changes in args loaded from "{path}".')
 
     if current_reproducibility_data["git_has_uncommitted_changes"]:
-        raise ValueError(f"{no_reproducibility_message}: Uncommitted changes " f"in current args.")
+        raise ValueError(f"{no_reproducibility_message}: Uncommitted changes in current args.")
 
 
 def get_origin(tp: Any) -> Any:
@@ -584,14 +610,33 @@ def get_origin(tp: Any) -> Any:
     return origin
 
 
+def is_none_or_sentinel(tp: Any) -> bool:
+    """Returns whether ``tp`` is ``None``/``NoneType`` or a Python 3.15+ PEP 661 ``sentinel`` object."""
+    return tp is type(None) or tp is None or (_SENTINEL_TYPE is not None and isinstance(tp, _SENTINEL_TYPE))
+
+
+def unwrap_type_alias(tp: Any) -> Any:
+    """Recursively unwraps PEP 695 ``TypeAliasType`` objects to their underlying value."""
+    if _TYPE_ALIAS_TYPE is not None:
+        while isinstance(tp, _TYPE_ALIAS_TYPE):
+            tp = tp.__value__
+    return tp
+
+
+def unwrap_type(tp: Any) -> Any:
+    """Recursively unwraps ``TypeAliasType`` and ``Annotated`` wrappers to the underlying runtime type."""
+    while True:
+        unwrapped = unwrap_type_alias(tp)
+        if typing.get_origin(unwrapped) is Annotated:
+            unwrapped = typing.get_args(unwrapped)[0]
+        if unwrapped is tp:
+            return unwrapped
+        tp = unwrapped
+
+
 def is_literal_type(tp: Any) -> bool:
-    if tp is Literal:
-        return True
-
-    if isinstance(tp, TYPING_GENERIC_ALIAS) and tp.__origin__ is Literal:
-        return True
-
-    return False
+    tp = unwrap_type_alias(tp)
+    return tp is Literal or typing.get_origin(tp) is Literal
 
 
 _T = TypeVar("_T")
@@ -600,21 +645,27 @@ _T = TypeVar("_T")
 class _TapIgnoreMarker:
     """Internal marker that if present in a type annotation indicates that the argument should be ignored."""
 
+
 class _TapPositionalMarker:
     """Internal marker that if present in a type annotation indicates that the argument is positional-only."""
 
+
 def _is_marked_annotation(var_type: type | Any, marker: type) -> bool:
     """Checks if the provided type is `Annotated` and contains the provided marker in the Annotation arguments."""
+    var_type = unwrap_type_alias(var_type)
     # Note: typing_inspect.get_origin will return the inner type and args and not Annotated
     return typing.get_origin(var_type) is Annotated and marker in typing.get_args(var_type)[1:]
+
 
 def _is_marked_tap_ignore(var_type: type | Any) -> bool:
     """Checks if the provided type is `Annotated` and contains the TapIgnore marker in the Annotation arguments."""
     return _is_marked_annotation(var_type, _TapIgnoreMarker)
 
+
 def _is_marked_positional(var_type: type | Any) -> bool:
     """Checks if the provided type is `Annotated` and contains the TapPositional marker in the Annotation arguments."""
     return _is_marked_annotation(var_type, _TapPositionalMarker)
+
 
 # TODO: Python 3.12 turn this into a TypeAliasType for better IDE tooltips
 TapIgnore: TypeAlias = Annotated[_T, _TapIgnoreMarker]
@@ -631,7 +682,7 @@ Usage:
         e: TapIgnore[int] = 5
 """
 
-Positional = Annotated[_T, _TapPositionalMarker]
+Positional: TypeAlias = Annotated[_T, _TapPositionalMarker]
 """
 Type annotation to indicate that an argument is positional-only.
 

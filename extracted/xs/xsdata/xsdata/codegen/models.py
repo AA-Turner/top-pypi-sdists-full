@@ -3,16 +3,20 @@ import operator
 import sys
 import unicodedata
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import Any, Optional, TypeVar
 
 from xsdata.codegen.exceptions import CodegenError
+from xsdata.codegen.paths import Place
+from xsdata.codegen.patterns import translate
 from xsdata.formats.converter import converter
 from xsdata.formats.dataclass.models.elements import XmlType
+from xsdata.logger import logger
 from xsdata.models.enums import DataType, Namespace, Tag
-from xsdata.models.mixins import ElementBase
+from xsdata.models.mixins import FACETS, ElementBase
 from xsdata.utils import namespaces, text
+from xsdata.utils.ids import unique_id
 
 xml_type_map = {
     Tag.ANY: XmlType.WILDCARD,
@@ -38,15 +42,21 @@ class CodegenModel:
     """Base codegen model."""
 
     def clone(self: T, **kwargs: Any) -> T:
-        """Return a deep cloned instance."""
-        clone = copy.deepcopy(self)
-        return replace(clone, **kwargs) if kwargs else clone
+        """Return a copy with the given values.
 
-    def swap(self, source: "CodegenModel") -> None:
+        The copy shares everything that `clone_nested` doesn't replace,
+        assign new values to those fields, never edit them in place.
+        """
+        clone = replace(self, **kwargs) if kwargs else copy.copy(self)
+        clone.clone_nested()
+        return clone
+
+    def clone_nested(self) -> None:
+        """Replace the nested models of a new copy with clones."""
+
+    def swap(self: T, source: T) -> None:
         """Swap the instance attributes from the source instance."""
-        for f in fields(self):
-            value = copy.deepcopy(getattr(source, f.name))
-            setattr(self, f.name, value)
+        vars(self).update(vars(source.clone()))
 
 
 @dataclass
@@ -71,11 +81,14 @@ class Restrictions(CodegenModel):
         nillable: Specifies whether nil content is allowed
         sequence: The sequence reference number of the attr
         tokens: Specifies whether the value needs tokenization
+        id: Specifies whether the value is an xs:ID
+        idref: Specifies whether the value is an xs:IDREF or xs:IDREFS
         format: The output format used for byte and datetime types
         choice: The choice reference number of the attr
         group: The group reference number of the attr
         process_contents: Specifies the content processed mode: strict, lax, skip
-        path: The coded attr path in the source document
+        path: The containers of the attr in the source document
+        places: All the places of the attr in the class content
     """
 
     min_occurs: int | None = field(default=None)
@@ -95,11 +108,14 @@ class Restrictions(CodegenModel):
     nillable: bool | None = field(default=None)
     sequence: int | None = field(default=None, compare=False)
     tokens: bool | None = field(default=None)
+    id: bool | None = field(default=None, compare=False)
+    idref: bool | None = field(default=None, compare=False)
     format: str | None = field(default=None)
     choice: int | None = field(default=None, compare=False)
     group: int | None = field(default=None)
     process_contents: str | None = field(default=None)
     path: list[tuple[str, int, int, int]] = field(default_factory=list)
+    places: list[Place] = field(default_factory=list, compare=False)
 
     @property
     def is_list(self) -> bool:
@@ -122,23 +138,7 @@ class Restrictions(CodegenModel):
         Args:
             source: The source instance to merge properties from
         """
-        keys = (
-            "min_exclusive",
-            "min_inclusive",
-            "min_length",
-            "max_exclusive",
-            "max_inclusive",
-            "max_length",
-            "total_digits",
-            "fraction_digits",
-            "length",
-            "white_space",
-            "pattern",
-            "explicit_timezone",
-            "process_contents",
-        )
-
-        for key in keys:
+        for key in (*FACETS, "pattern", "process_contents"):
             value = getattr(source, key)
             if value is not None:
                 setattr(self, key, value)
@@ -147,8 +147,12 @@ class Restrictions(CodegenModel):
         self.sequence = self.sequence or source.sequence
         self.choice = self.choice or source.choice
         self.tokens = self.tokens or source.tokens
+        self.id = self.id or source.id
+        self.idref = self.idref or source.idref
         self.format = self.format or source.format
         self.group = self.group or source.group
+
+        self.places = self.places or source.places
 
         if self.min_occurs is None and source.min_occurs is not None:
             self.min_occurs = source.min_occurs
@@ -168,7 +172,7 @@ class Restrictions(CodegenModel):
         Returns:
             A key-value of map of the attr restrictions for generation.
         """
-        result = {}
+        result: dict[str, Any] = {}
         sorted_types = converter.sort_types(types) if types else []
 
         if self.is_list:
@@ -183,13 +187,14 @@ class Restrictions(CodegenModel):
         ):
             result["required"] = True
 
-        for key, value in asdict(self).items():
+        for key, value in vars(self).items():
             if value is None or key in (
                 "choice",
                 "group",
                 "min_occurs",
                 "max_occurs",
                 "path",
+                "places",
             ):
                 continue
 
@@ -200,6 +205,13 @@ class Restrictions(CodegenModel):
                 value = converter.deserialize(value, sorted_types)
 
             result[key] = value
+
+        if self.pattern is not None:
+            try:
+                result["pattern"] = translate(self.pattern)
+            except ValueError as e:
+                logger.warning("Skipping invalid pattern %r: %s", self.pattern, e)
+                del result["pattern"]
 
         return result
 
@@ -228,6 +240,8 @@ class AttrType(CodegenModel):
         forward: Specifies if it's a forward reference
         circular: Specifies if it's a circular reference
         substituted: Specifies if it has been processed for substitution groups
+        declaration: Specifies if it references an element or attribute declaration
+        facets: The facets of the type, if it's an anonymous member of a union
     """
 
     qname: str
@@ -237,6 +251,8 @@ class AttrType(CodegenModel):
     forward: bool = field(default=False)
     circular: bool = field(default=False)
     substituted: bool = field(default=False, compare=False)
+    declaration: bool = field(default=False, compare=False)
+    facets: tuple[tuple[str, Any], ...] = field(default=())
 
     @property
     def datatype(self) -> DataType | None:
@@ -265,7 +281,7 @@ class AttrType(CodegenModel):
         )
 
 
-@dataclass
+@dataclass(unsafe_hash=True)
 class Attr(CodegenModel):
     """Class field model representation.
 
@@ -286,6 +302,8 @@ class Attr(CodegenModel):
         restrictions: The attr restrictions instance
         parent: The parent class qualified name of the attr
         substitution: The substitution group this attr belongs to
+        accepts_none: Specifies if none is a valid value, but not the default
+        needs_content: Specifies if the attr only applies to a base with content
     """
 
     tag: str
@@ -304,6 +322,8 @@ class Attr(CodegenModel):
     restrictions: Restrictions = field(default_factory=Restrictions, compare=False)
     parent: str | None = field(default=None, compare=False)
     substitution: str | None = field(default=None, compare=False)
+    accepts_none: bool = field(default=False, compare=False)
+    needs_content: bool = field(default=False, compare=False)
 
     def __post_init__(self):
         """Post init processing."""
@@ -312,6 +332,12 @@ class Attr(CodegenModel):
 
         if text.alnum(self.name) == "":
             self.name = "_".join(unicodedata.name(char) for char in self.name)
+
+    def clone_nested(self) -> None:
+        """Replace the nested models of a new copy with clones."""
+        self.types = [tp.clone() for tp in self.types]
+        self.choices = [choice.clone() for choice in self.choices]
+        self.restrictions = self.restrictions.clone()
 
     @property
     def key(self) -> str:
@@ -470,6 +496,11 @@ class Extension(CodegenModel):
     type: AttrType
     restrictions: Restrictions = field(hash=False)
 
+    def clone_nested(self) -> None:
+        """Replace the nested models of a new copy with clones."""
+        self.type = self.type.clone()
+        self.restrictions = self.restrictions.clone()
+
 
 class Status(IntEnum):
     """Class process status enumeration."""
@@ -500,6 +531,7 @@ class Class(CodegenModel):
         mixed: Specifies whether this class supports mixed content
         abstract: Specifies whether this is an abstract class
         nillable: Specifies whether this class supports nil content
+        tokens: Specifies whether the values of this enumeration can be in a list
         local_type: Specifies if this class was an inner type at some point
         status: The processing status of the class
         container: The xml container of the class, schema, override, redefine
@@ -516,6 +548,11 @@ class Class(CodegenModel):
         inner: The list of all the inner class instances
         ns_map: The namespace prefix-URI map
         parent: The parent outer class
+        content: The places of all the elements in the class content by attr key
+        accepts_nil: Specifies whether a nillable element uses this class
+
+    Attributes:
+        ref: The number the types use to reference this class
     """
 
     qname: str
@@ -524,6 +561,7 @@ class Class(CodegenModel):
     mixed: bool = field(default=False)
     abstract: bool = field(default=False)
     nillable: bool = field(default=False)
+    tokens: bool = field(default=False)
     local_type: bool = field(default=False)
     status: Status = field(default=Status.RAW)
     container: str | None = field(default=None)
@@ -540,6 +578,19 @@ class Class(CodegenModel):
     inner: list["Class"] = field(default_factory=list)
     ns_map: dict = field(default_factory=dict)
     parent: Optional["Class"] = field(default=None, compare=False)
+    content: dict[str, list[Place]] = field(default_factory=dict, compare=False)
+    accepts_nil: bool = field(default=False, compare=False)
+    ref: int = field(default_factory=unique_id, init=False, compare=False, repr=False)
+
+    def clone_nested(self) -> None:
+        """Replace the nested models of a new copy with clones."""
+        self.ref = unique_id()
+        self.substitutions = self.substitutions.copy()
+        self.extensions = [ext.clone() for ext in self.extensions]
+        self.attrs = [attr.clone() for attr in self.attrs]
+        self.inner = [inner.clone(parent=self) for inner in self.inner]
+        self.ns_map = self.ns_map.copy()
+        self.content = {key: places.copy() for key, places in self.content.items()}
 
     @property
     def name(self) -> str:
@@ -550,11 +601,6 @@ class Class(CodegenModel):
     def slug(self) -> str:
         """Return a slugified version of the class name."""
         return text.alnum(self.name)
-
-    @property
-    def ref(self) -> int:
-        """Return this id reference of this instance."""
-        return id(self)
 
     @property
     def target_namespace(self) -> str | None:
@@ -607,9 +653,7 @@ class Class(CodegenModel):
     @property
     def is_restricted(self) -> bool:
         """Return whether this class includes any restriction extensions."""
-        return any(
-            True for extension in self.extensions if extension.tag == Tag.RESTRICTION
-        )
+        return any(ext.tag == Tag.RESTRICTION for ext in self.extensions)
 
     @property
     def is_service(self) -> bool:
@@ -703,17 +747,6 @@ class Class(CodegenModel):
 
         for inner in self.inner:
             yield from inner.children()
-
-    def has_forward_ref(self) -> bool:
-        """Return whether this class has any forward references."""
-        for attr in self.attrs:
-            if attr.is_forward_ref:
-                return True
-
-            if any(choice for choice in attr.choices if choice.is_forward_ref):
-                return True
-
-        return any(inner.has_forward_ref() for inner in self.inner)
 
     def parent_names(self) -> list[str]:
         """Return the outer class names."""

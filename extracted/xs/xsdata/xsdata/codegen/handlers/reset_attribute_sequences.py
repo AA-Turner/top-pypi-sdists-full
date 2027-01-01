@@ -1,5 +1,6 @@
 from xsdata.codegen.mixins import HandlerInterface
 from xsdata.codegen.models import Attr, Class, get_restriction_sequence
+from xsdata.codegen.paths import steps_until
 from xsdata.utils import collections
 
 
@@ -23,12 +24,15 @@ class ResetAttributeSequences(HandlerInterface):
             if not sequence:
                 continue
 
-            if len(attrs) == 1:
-                attrs[0].restrictions.sequence = None
-            else:
-                for attr in attrs:
-                    if not self.is_repeatable_sequence(attr):
-                        attr.restrictions.sequence = None
+            repeatable = []
+            for attr in attrs:
+                if self.is_repeatable_sequence(attr):
+                    repeatable.append(attr)
+                else:
+                    attr.restrictions.sequence = None
+
+            if len(repeatable) == 1:
+                repeatable[0].restrictions.sequence = None
 
     @classmethod
     def is_repeatable_sequence(cls, attr: Attr) -> bool:
@@ -42,13 +46,9 @@ class ResetAttributeSequences(HandlerInterface):
         Returns:
             The bool result
         """
-        seq = attr.restrictions.sequence
-        if seq:
-            for path in attr.restrictions.path:
-                if path[0] == "s" and path[1] == seq:
-                    return path[3] > 1 if path else False
-
-                if path[3] > 1:
-                    return True
-
-        return False
+        sequence = attr.restrictions.sequence
+        return any(
+            step[3] > 1
+            for place in attr.restrictions.places
+            for step in steps_until(place, sequence)
+        )

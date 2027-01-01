@@ -1,0 +1,183 @@
+Metadata-Version: 2.4
+Name: litrl
+Version: 0.0.233
+Summary: Reinforcement learning algorithms in PyTorch Lightning, with a unit commitment environment and MILP baseline
+Author: Clement Gohlke
+Project-URL: Author, https://c-gohlke.github.io/
+Project-URL: Homepage, https://github.com/c-gohlke-rl/LitRL
+Project-URL: Repository, https://github.com/c-gohlke-rl/LitRL
+Project-URL: Demo, https://huggingface.co/spaces/c-gohlke/LitRL-Demo-Frontend
+Keywords: pytorch,reinforcement-learning,machine-learning,mypy,pytorch-lightning,huggingface,torchrl,unit-commitment,mathematical-optimization,milp,energy,power-systems
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.13
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Operating System :: POSIX :: Linux
+Classifier: Intended Audience :: Developers
+Classifier: Intended Audience :: Science/Research
+Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Classifier: Topic :: Software Development :: Libraries
+Classifier: Topic :: Software Development
+Classifier: Topic :: Scientific/Engineering
+Classifier: Typing :: Typed
+Requires-Python: <3.14,>=3.13
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: Pillow==13.0.0
+Requires-Dist: lightning==2.6.6
+Requires-Dist: gymnasium[box2d]==1.4.0
+Requires-Dist: loguru==0.8.0
+Requires-Dist: pettingzoo==1.28.0
+Requires-Dist: pygame-ce==2.5.8
+Requires-Dist: huggingface-hub==2.8.0
+Requires-Dist: mlflow==3.19.0
+Requires-Dist: pydantic==2.14.4
+Requires-Dist: imageio==2.37.2
+Requires-Dist: imageio-ffmpeg==0.6.0
+Requires-Dist: torchmetrics==1.9.0
+Requires-Dist: tensordict==0.15.7
+Requires-Dist: torchrl==0.15.0
+Requires-Dist: numpy==2.5.5
+Requires-Dist: torch==2.16.0
+Requires-Dist: PyYAML==6.0.3
+Requires-Dist: typing-extensions==4.16.0
+Requires-Dist: cvxpy==1.10.0
+Requires-Dist: plotly==7.3.0
+Requires-Dist: kaleido==1.5.2
+Provides-Extra: dev
+Requires-Dist: litrl[lint,test]; extra == "dev"
+Provides-Extra: lint
+Requires-Dist: mypy==2.5.0; extra == "lint"
+Requires-Dist: ruff==0.1.7; extra == "lint"
+Requires-Dist: black==26.10.1; extra == "lint"
+Requires-Dist: pylint==4.0.9; extra == "lint"
+Requires-Dist: types-PyYAML==6.0.12.12; extra == "lint"
+Requires-Dist: bandit==1.7.7; extra == "lint"
+Provides-Extra: test
+Requires-Dist: pytest==9.2.0; extra == "test"
+Requires-Dist: pytest-cov==7.1.0; extra == "test"
+Requires-Dist: nbmake==1.5.5; extra == "test"
+Requires-Dist: httpx==0.29.0; extra == "test"
+Requires-Dist: litrl[atari,demo]; extra == "test"
+Provides-Extra: demo
+Requires-Dist: fastapi==0.168.4; extra == "demo"
+Requires-Dist: uvicorn==0.58.0; extra == "demo"
+Provides-Extra: atari
+Requires-Dist: ale-py==0.12.1; extra == "atari"
+Requires-Dist: opencv-python-headless==5.1.0.95; extra == "atari"
+Requires-Dist: stable-baselines3==2.9.2; extra == "atari"
+Dynamic: license-file
+
+# LitRL
+
+<table>
+    <tr>
+        <td>Compatibility</td>
+        <td>
+            <a href="https://pypi.org/project/litrl/" target="_blank">
+                <img src="https://img.shields.io/pypi/pyversions/litrl.svg?color=%2334D058" alt="Python">
+            </a>
+            <a href="https://pypi.org/project/litrl/" target="_blank">
+                <img src="https://img.shields.io/pypi/v/litrl.svg?color=%2334D058" alt="Pypi">
+            </a>
+        </td>
+    </tr>
+    <tr>
+        <td>CI</td>
+        <td>
+            <a href="https://github.com/c-gohlke-rl/LitRL/actions/workflows/pytest.yaml" target="_blank">
+                <img
+                src="https://github.com/c-gohlke-rl/LitRL/actions/workflows/pytest.yaml/badge.svg?branch=main"
+                alt="pytest">
+            </a>
+            <a href="https://github.com/c-gohlke-rl/LitRL/actions/workflows/lint.yaml" target="_blank">
+                <img
+                src="https://github.com/c-gohlke-rl/LitRL/actions/workflows/lint.yaml/badge.svg?branch=main"
+                alt="Lint">
+            </a>
+            <a href="https://codecov.io/gh/c-gohlke-rl/LitRL" target="_blank">
+                <img
+                src="https://codecov.io/gh/c-gohlke-rl/LitRL/graph/badge.svg"
+                alt="coverage">
+            </a>
+        </td>
+    </tr>
+    <tr>
+        <td>Contributing</td>
+        <td>
+            <a href="https://pypi.org/project/litrl/" target="_blank">
+                <img
+                src="https://img.shields.io/pypi/l/litrl?color=%2334D058"
+                alt="License">
+            </a>
+        </td>
+    </tr>
+    <tr>
+        <td>Try it out</td>
+        <td>
+            <a href="https://huggingface.co/c-gohlke/LitRL" target="_blank">
+                <img
+                src="https://img.shields.io/badge/%F0%9F%A4%97%20Models-Huggingface-F8D521"
+                alt="Models">
+            </a>
+            <a href="https://c-gohlke-litrl-demo-frontend.hf.space/folder/ConnectFour" target="_blank">
+                <img
+                src="https://img.shields.io/badge/%F0%9F%A4%97%20Demo-Huggingface-F8D521"
+                alt="Demo">
+            </a>
+            <a
+            href="https://githubtocolab.com/c-gohlke-rl/LitRL/blob/main/notebooks/colab/train_lunar_sac.ipynb"
+            target="_blank">
+                <img
+                src="https://colab.research.google.com/assets/colab-badge.svg"
+                alt="Colab">
+            </a>
+        </td>
+    </tr>
+</table>
+
+LitRL is optimized for code readability and expandability. It also provides a structure for Reinforcement Learning research.
+
+## Get Started
+
+LitRL requires Python 3.13.
+
+```bash
+uv pip install LitRL
+```
+
+## Run demo locally
+
+```bash
+uv run --extra demo python demo/backend/run.py
+```
+
+In a separate terminal
+
+```bash
+npm install --prefix demo/frontend
+npm run dev --prefix demo/frontend
+```
+
+## Train
+
+```bash
+uv run -m litrl --config=sac_cartpole trainer.limit_train_batches=500
+```
+
+## Acknowledgments
+
+The code structure was influenced by implementations in:
+
+- [CleanRL](https://github.com/vwxyzjn/cleanrl/tree/master)
+- [Lizhi-sjtu](https://github.com/Lizhi-sjtu/DRL-code-pytorch)
+- [lightning_bolts](https://github.com/Lightning-Universe/lightning-bolts/tree/master/src/pl_bolts/models/rl)
+
+Specific algorithms were also influenced by:
+
+- SAC: [Haarnoja SAC](https://github.com/haarnoja/sac)
+- Expert Iteration: [MuZero General](https://github.com/werner-duvaud/muzero-general)
+
+## Author
+
+[Clement Gohlke](https://c-gohlke.github.io/)

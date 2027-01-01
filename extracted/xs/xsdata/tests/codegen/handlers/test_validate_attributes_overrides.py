@@ -58,6 +58,37 @@ class ValidateAttributesOverridesTests(FactoryTestCase):
         self.assertIsNone(child.attrs[1].default)
         self.assertTrue(child.attrs[1].is_prohibited)
 
+    def test_process_merges_mixed_choices(self) -> None:
+        inner = ClassFactory.create(qname="inner")
+        shared = AttrFactory.element(name="a")
+        nested = AttrFactory.reference("inner", name="b", forward=True)
+        parent = ClassFactory.create(
+            status=Status.FLATTENED,
+            attrs=[AttrFactory.any(name="content", mixed=True)],
+            inner=[inner],
+        )
+        parent.attrs[0].choices = [shared, nested]
+        inner.parent = parent
+
+        child = ClassFactory.create(
+            status=Status.FLATTENED,
+            attrs=[AttrFactory.any(name="content", mixed=True)],
+            extensions=[ExtensionFactory.reference(parent.qname, tag=Tag.EXTENSION)],
+        )
+        child.attrs[0].choices = [shared.clone(), AttrFactory.element(name="c")]
+        same = child.clone()
+        same.qname = "same"
+        same.attrs[0].choices.pop()
+        self.container.extend((parent, child, same))
+
+        self.processor.process(child)
+        names = [choice.name for choice in child.attrs[0].choices]
+        self.assertEqual(["b", "a", "c"], names)
+        self.assertEqual(["inner"], [x.qname for x in child.inner])
+
+        self.processor.process(same)
+        self.assertEqual([], same.attrs)
+
     @mock.patch.object(ValidateAttributesOverrides, "resolve_conflict")
     @mock.patch.object(ValidateAttributesOverrides, "validate_override")
     def test_validate_attrs(
@@ -94,6 +125,44 @@ class ValidateAttributesOverridesTests(FactoryTestCase):
         mock_resolve_conflict.assert_called_once_with(
             class_a.attrs[1], class_c.attrs[1]
         )
+
+    def test_breaks_order(self) -> None:
+        parent = ClassFactory.elements(3, status=Status.FLATTENED)
+        parent.attrs[0].restrictions.choice = 1
+        parent.attrs[1].restrictions.choice = 1
+        child = ClassFactory.create(status=Status.FLATTENED)
+        child.attrs = [parent.attrs[0].clone(), parent.attrs[2].clone()]
+        child.attrs[0].restrictions.min_occurs = 0
+        child.extensions.append(
+            ExtensionFactory.reference(parent.qname, tag=Tag.RESTRICTION)
+        )
+        self.container.extend((parent, child))
+        base_attrs_map = self.processor.base_attrs_map(child)
+        first, last = child.attrs
+
+        def breaks_order() -> bool:
+            return self.processor.breaks_order(child, first, base_attrs_map)
+
+        self.assertFalse(breaks_order())
+
+        self.container.config.output.compound_fields.enabled = True
+        self.assertTrue(breaks_order())
+        self.assertFalse(self.processor.breaks_order(child, last, base_attrs_map))
+
+        child.attrs = [last, first]
+        self.assertFalse(breaks_order())
+
+        child.attrs = [first, last]
+        parent.attrs[1].restrictions.choice = None
+        self.assertFalse(breaks_order())
+
+        parent.attrs[1].restrictions.choice = 1
+        child.extensions[0].tag = Tag.EXTENSION
+        self.assertFalse(breaks_order())
+
+        child.extensions[0].tag = Tag.RESTRICTION
+        self.processor.process(child)
+        self.assertTrue(all(attr.is_prohibited for attr in child.attrs))
 
     def test_validate_attrs_remove_non_overriding_prohibited_attrs(self) -> None:
         target = ClassFactory.elements(1)
@@ -197,6 +266,46 @@ class ValidateAttributesOverridesTests(FactoryTestCase):
         target = ClassFactory.create(attrs=[attr_a])
         self.processor.validate_override(target, attr_a.clone(), attr_b)
         self.assertEqual(attr_a, target.attrs[0])
+
+    def test_validate_override_with_narrower_type(self) -> None:
+        base = ClassFactory.create(qname="base")
+        middle = ClassFactory.create(
+            qname="middle", extensions=[ExtensionFactory.reference("base")]
+        )
+        narrow = ClassFactory.create(
+            qname="narrow", extensions=[ExtensionFactory.reference("middle")]
+        )
+        self.container.extend([base, middle, narrow, ClassFactory.create(qname="x")])
+        output = self.container.config.output
+        cases = (
+            ("narrow", "base", {}, {}, True),
+            ("base", "base", {}, {}, False),
+            ("base", "narrow", {}, {}, False),
+            ("x", "base", {}, {}, False),
+            ("narrow", "base", {"max_occurs": 2}, {}, False),
+            ("narrow", "base", {"max_occurs": 2}, {"frozen": True}, True),
+            ("narrow", "base", {"max_occurs": 2}, {"generic": True}, True),
+            ("narrow", "base", {"choice": 1}, {}, True),
+            ("narrow", "base", {"choice": 1}, {"compound": True}, False),
+            ("narrow", "base", {}, {"compound": True}, True),
+            ("narrow", "base", {}, {"wrapper": True}, False),
+        )
+        for child, parent, restrictions, config, expected in cases:
+            with self.subTest(child=child, parent=parent, **restrictions, **config):
+                output.format.frozen = config.get("frozen", False)
+                output.generic_collections = config.get("generic", False)
+                output.compound_fields.enabled = config.get("compound", False)
+                output.wrapper_fields = config.get("wrapper", False)
+                attr = AttrFactory.reference(child, name="a")
+                parent_attr = AttrFactory.reference(parent, name="a")
+                for key, value in restrictions.items():
+                    setattr(attr.restrictions, key, value)
+                    setattr(parent_attr.restrictions, key, value)
+                target = ClassFactory.create(attrs=[attr])
+
+                self.processor.validate_override(target, attr, parent_attr)
+
+                self.assertEqual([attr] if expected else [], target.attrs)
 
     def test_resolve_conflicts(self) -> None:
         a = AttrFactory.create(name="foo", tag=Tag.ATTRIBUTE)

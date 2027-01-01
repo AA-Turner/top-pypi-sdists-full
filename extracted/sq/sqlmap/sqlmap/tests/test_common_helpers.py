@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Assorted request-shaping helpers in lib/core/common.py:
@@ -84,6 +84,29 @@ class TestGetHostHeader(unittest.TestCase):
         )
         for url, expected in cases:
             self.assertEqual(getHostHeader(url), expected, msg=url)
+
+
+class TestChunkedHandlerHeaders(unittest.TestCase):
+    def test_content_type_is_kept(self):
+        from lib.core.common import getRequestHeader
+        from lib.core.convert import getText
+        from lib.core.data import conf
+        from lib.request.chunkedhandler import ChunkedHandler
+        from thirdparty.six.moves import urllib as _urllib
+
+        old = conf.get("chunked")
+        conf.chunked = True
+        try:
+            opener = _urllib.request.OpenerDirector()
+            opener.addheaders = []
+            handler = ChunkedHandler()
+            opener.add_handler(handler)
+            for value, expected in (("application/json", "application/json"), (None, "application/x-www-form-urlencoded")):
+                req = _urllib.request.Request("http://example.test/", b"x", dict([("X-Foo", "bar")] + ([("Content-Type", value)] if value else [])))
+                handler.http_request(req)
+                self.assertEqual(["Content-type" in req.unredirected_hdrs, getText(getRequestHeader(req, "Content-Type"))], [value is None, expected])
+        finally:
+            conf.chunked = old
 
 
 if __name__ == "__main__":

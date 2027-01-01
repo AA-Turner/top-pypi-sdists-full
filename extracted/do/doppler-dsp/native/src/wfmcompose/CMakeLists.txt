@@ -73,8 +73,10 @@ target_include_directories(wfm_compose_core PUBLIC
 # Threads::Threads (located once at the top-level CMakeLists) is PUBLIC so the
 # tests and the .so that link this object library pick up -pthread transitively.
 # the ofdm source type renders its PPDUs through wlan, and its LTE and NR
-# radio frames through cellular (wfm_synth_bridge.c)
-target_link_libraries(wfm_compose_core PUBLIC ${DP_MATH_LIBRARY} Threads::Threads)
+# radio frames through cellular (wfm_synth_bridge.c), whose data sources ask
+# dp_interrupt while they wait for a pipe
+target_link_libraries(wfm_compose_core PUBLIC ${DP_MATH_LIBRARY} Threads::Threads
+                                              ccsds_tc_kernels dp_interrupt_core)
 
 # The pull that replaces the cycle: a synth fed frame by frame from a data
 # source (dp_wfm_synth_attach_data in the bridge). Links as test_wfm_compose
@@ -124,6 +126,7 @@ add_executable(test_wfm_compose
     ${CMAKE_SOURCE_DIR}/native/tests/test_wfm_compose.c)
 # the composer reuses synth, which pulls in lo/awgn/pn
 target_link_libraries(test_wfm_compose PRIVATE
+    ccsds_415_frame_core ccsds_415_core
     wfm_compose_core wlan_core cellular_core ofdm_core fft_core conv_core mpsk_core doppler_channel_core wfm_draw_core wfm_dsp_core wfm_frame_core cvt_core wfm_cjson_core
     ccsds_tm_core conv_core rs_core
     wfm_synth_core lo_core awgn_core
@@ -195,9 +198,9 @@ add_executable(test_wfm_plan_split
     $<FILTER:$<TARGET_OBJECTS:wfm_compose_core>,EXCLUDE,wfm_plan[.]c>)
 target_link_libraries(test_wfm_plan_split PRIVATE
     wlan_core cellular_core ofdm_core fft_core conv_core mpsk_core doppler_channel_core wfm_draw_core wfm_dsp_core wfm_frame_core cvt_core wfm_cjson_core
-    ccsds_tm_core conv_core rs_core
+    ccsds_tc_kernels ccsds_tm_core conv_core rs_core
     wfm_synth_core lo_core awgn_core
-    pn_core gold_core fir_core resamp_core
+    pn_core gold_core fir_core resamp_core dp_interrupt_core
     ${DP_MATH_LIBRARY})
 target_include_directories(test_wfm_plan_split PRIVATE
     $<TARGET_PROPERTY:wfm_compose_core,INTERFACE_INCLUDE_DIRECTORIES>
@@ -223,7 +226,7 @@ add_library(wfm_frame_core OBJECT
     # bits come from, LEN at a time. Here rather than in a library of its
     # own because its dependencies ARE this one's -- the Field parser, pn,
     # cvt's dp_bytes_to_bin -- so every consumer of a frame already links
-    # everything it needs (docs/design/payload-data-source.md).
+    # everything it needs (docs/design/frames.md).
     ${CMAKE_SOURCE_DIR}/native/src/wfm/wfm_data.c)
 target_include_directories(wfm_frame_core PUBLIC
     ${CMAKE_SOURCE_DIR}/native/inc
@@ -234,7 +237,7 @@ target_link_libraries(wfm_frame_core PUBLIC pn_core gold_core cvt_core ${DP_MATH
 
 add_executable(test_wfm_data
     ${CMAKE_SOURCE_DIR}/native/tests/test_wfm_data.c)
-target_link_libraries(test_wfm_data PRIVATE wfm_frame_core
+target_link_libraries(test_wfm_data PRIVATE wfm_frame_core dp_interrupt_core
     cvt_core pn_core gold_core ${DP_MATH_LIBRARY})
 target_include_directories(test_wfm_data PRIVATE
     ${CMAKE_SOURCE_DIR}/native/inc ${CMAKE_SOURCE_DIR}/native/tests)

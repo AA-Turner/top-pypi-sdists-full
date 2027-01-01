@@ -1,0 +1,246 @@
+# Default prices, loaded by ``krepis.cost.load_default_pricing`` and
+# ``load_default_tool_fees``. To use your own prices, pass a file with the same shape to
+# ``load_pricing`` and ``load_tool_fees``.
+#
+# A card has, in USD per 1,000,000 tokens:
+#   input_per_1m, output_per_1m
+#   cache_read_per_1m:       prompt tokens read from the cache.
+#   cache_create_per_1m:     cache writes with the 5-minute TTL.
+#   cache_create_1h_per_1m:  cache writes with the 1-hour TTL. Optional; without it they
+#                            are priced as 5-minute writes.
+# and:
+#   model_name:              the model id that the provider reports.
+#   effective_from:          the first day of the price.
+#
+# Cards of one model MUST be in ascending order of effective_from. When a price changes, add
+# a card, so that older calls keep their price. Correct a wrong card in place.
+#
+# A price belongs to a model AND its route. The same model can cost more through an
+# aggregator, so never copy a price between `model` and `provider/model`.
+#
+# Sources, unless a card names its own:
+#   Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
+#   OpenRouter slugs: https://openrouter.ai/api/v1/models (`pricing` block)
+#   Direct providers: LiteLLM's model_prices_and_context_window.json
+# version: 1
+cards:
+  - model_name: claude-haiku-4-5
+    effective_from: 2026-01-01
+    input_per_1m: 1.00
+    output_per_1m: 5.00
+    cache_read_per_1m: 0.10
+    cache_create_per_1m: 1.25
+    cache_create_1h_per_1m: 2.00
+  - model_name: claude-sonnet-4-6
+    effective_from: 2026-01-01
+    input_per_1m: 3.00
+    output_per_1m: 15.00
+    cache_read_per_1m: 0.30
+    cache_create_per_1m: 3.75
+    cache_create_1h_per_1m: 6.00
+  # Cache read is 0.05x input here, not the usual 0.10x.
+  - model_name: claude-sonnet-5-5
+    effective_from: 2026-01-01
+    input_per_1m: 2.00
+    output_per_1m: 10.00
+    cache_read_per_1m: 0.10
+    cache_create_per_1m: 2.50
+    cache_create_1h_per_1m: 4.00
+  - model_name: claude-opus-4-7
+    effective_from: 2026-01-01
+    input_per_1m: 5.00
+    output_per_1m: 25.00
+    cache_read_per_1m: 0.50
+    cache_create_per_1m: 6.25
+    cache_create_1h_per_1m: 10.00
+
+  # ── Models served through OpenRouter ──────────────────────────────────
+  # List prices. They are used only when the response has no `usage.cost`; with a routing
+  # variant such as `:floor` the billed amount can differ.
+  #
+  # This wire format has no cache-write count, so cache_create_per_1m is the input rate.
+  - model_name: moonshotai/kimi-k2.6
+    effective_from: 2026-07-03
+    input_per_1m: 0.646
+    output_per_1m: 2.72
+    cache_read_per_1m: 0.1088
+    cache_create_per_1m: 0.646
+  - model_name: deepseek/deepseek-v4-flash
+    effective_from: 2026-07-03
+    input_per_1m: 0.14
+    output_per_1m: 0.28
+    cache_read_per_1m: 0.028     # 10x the direct rate
+    cache_create_per_1m: 0.14
+  # A separate model, not a price change: the bare slug above still serves the
+  # original version.
+  - model_name: deepseek/deepseek-v4-flash-0731
+    effective_from: 2026-07-31
+    input_per_1m: 0.09
+    output_per_1m: 0.18
+    cache_read_per_1m: 0.018
+    cache_create_per_1m: 0.09
+  - model_name: deepseek/deepseek-v4-pro
+    effective_from: 2026-07-03
+    input_per_1m: 0.435
+    output_per_1m: 0.87
+    cache_read_per_1m: 0.003625  # same as direct
+    cache_create_per_1m: 0.435
+  - model_name: openai/gpt-oss-120b
+    effective_from: 2026-07-03
+    input_per_1m: 0.037
+    output_per_1m: 0.17
+    cache_read_per_1m: 0.037     # no published cache rate, so the input rate
+    cache_create_per_1m: 0.037
+  - model_name: qwen/qwen3.7-plus
+    effective_from: 2026-07-03
+    input_per_1m: 0.32
+    output_per_1m: 1.28
+    cache_read_per_1m: 0.064
+    cache_create_per_1m: 0.32
+  - model_name: qwen/qwen3-max
+    effective_from: 2026-07-27
+    input_per_1m: 0.78
+    output_per_1m: 3.90
+    cache_read_per_1m: 0.156
+    cache_create_per_1m: 0.78
+  - model_name: moonshotai/kimi-k3
+    effective_from: 2026-07-27
+    input_per_1m: 3.00
+    output_per_1m: 15.00
+    cache_read_per_1m: 0.30
+    cache_create_per_1m: 3.00
+  - model_name: x-ai/grok-4.5
+    effective_from: 2026-07-27
+    input_per_1m: 2.00
+    output_per_1m: 6.00
+    cache_read_per_1m: 0.30
+    cache_create_per_1m: 2.00
+
+  # ── DeepSeek, direct ──────────────────────────────────────────────────
+  # Automatic prefix caching has no extra charge for writes, so cache_create_per_1m is
+  # the input rate. The same holds for the direct providers below.
+  - model_name: deepseek-v4-flash
+    effective_from: 2026-07-26
+    input_per_1m: 0.14
+    output_per_1m: 0.28
+    cache_read_per_1m: 0.0028
+    cache_create_per_1m: 0.14
+  - model_name: deepseek-v4-pro
+    effective_from: 2026-07-26
+    input_per_1m: 0.435
+    output_per_1m: 0.87
+    cache_read_per_1m: 0.003625
+    cache_create_per_1m: 0.435
+  # Sources:
+  #   https://api-docs.deepseek.com/quick_start/pricing
+  #   https://api-docs.deepseek.com/updates  (dates)
+  # DeepSeek has peak and off-peak rates (off-peak is half). A card has one rate, so
+  # these are the peak rates, which never understate the cost.
+  - model_name: deepseek-v4-pro
+    effective_from: 2026-08-16
+    input_per_1m: 1.32
+    output_per_1m: 3.96
+    cache_read_per_1m: 0.044
+    cache_create_per_1m: 1.32
+  # The older name `deepseek-v4-flash` is still accepted and billed at this price, so
+  # both names have the card.
+  - model_name: deepseek-v4-flash
+    effective_from: 2026-09-10
+    input_per_1m: 0.30
+    output_per_1m: 1.20
+    cache_read_per_1m: 0.006
+    cache_create_per_1m: 0.30
+  - model_name: deepseek-flash
+    effective_from: 2026-09-10
+    input_per_1m: 0.30
+    output_per_1m: 1.20
+    cache_read_per_1m: 0.006
+    cache_create_per_1m: 0.30
+  # ── DeepInfra ─────────────────────────────────────────────────────────
+  # Sources: the model pages, https://deepinfra.com/<model_name>. Writes to its cache have
+  # no extra charge. The date is the day of reading; the pages give none.
+  - model_name: deepseek-ai/DeepSeek-V4.1-Flash-1214
+    effective_from: 2026-12-24
+    input_per_1m: 0.098
+    output_per_1m: 0.294
+    cache_read_per_1m: 0.0029
+    cache_create_per_1m: 0.098
+  - model_name: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    effective_from: 2026-12-22   # a promotion, half of the list price
+    input_per_1m: 0.098
+    output_per_1m: 0.294
+    cache_read_per_1m: 0.003
+    cache_create_per_1m: 0.098
+  - model_name: deepseek-ai/DeepSeek-V4-Pro-0813
+    effective_from: 2026-12-24
+    input_per_1m: 1.30
+    output_per_1m: 2.60
+    cache_read_per_1m: 0.10
+    cache_create_per_1m: 1.30
+  # ── Moonshot, direct ──────────────────────────────────────────────────
+  - model_name: kimi-k3
+    effective_from: 2026-07-26
+    input_per_1m: 3.00
+    output_per_1m: 15.00
+    cache_read_per_1m: 0.30
+    cache_create_per_1m: 3.00
+  # ── Zhipu, direct ─────────────────────────────────────────────────────
+  # Source: https://docs.z.ai/guides/overview/pricing
+  - model_name: glm-5.2
+    effective_from: 2026-07-26
+    input_per_1m: 1.40
+    output_per_1m: 4.40
+    cache_read_per_1m: 0.26
+    cache_create_per_1m: 1.40
+  - model_name: glm-5.3
+    effective_from: 2026-08-14   # release date
+    input_per_1m: 1.40
+    output_per_1m: 4.40
+    cache_read_per_1m: 0.26
+    cache_create_per_1m: 1.40
+  # ── Google Gemini, direct ─────────────────────────────────────────────
+  # Sources: https://ai.google.dev/gemini-api/docs/pricing and
+  # https://aistudio.google.com/docs/pricing (paid tier, Standard, text). Thinking tokens
+  # are billed as output. The hourly price of explicit cache storage is not covered.
+  - model_name: gemini-3.5-flash
+    effective_from: 2026-11-28   # date of reading; the page gives no release date
+    input_per_1m: 1.50
+    output_per_1m: 9.00
+    cache_read_per_1m: 0.15
+    cache_create_per_1m: 1.50
+  - model_name: gemini-4-neon
+    effective_from: 2026-11-18   # launch
+    input_per_1m: 3.00
+    output_per_1m: 15.00
+    cache_read_per_1m: 0.15
+    cache_create_per_1m: 3.00
+  # No card covers the time before this date: its launch price is not published by Google.
+  - model_name: gemini-4-carbon
+    effective_from: 2026-12-01
+    input_per_1m: 4.00
+    output_per_1m: 20.00
+    cache_read_per_1m: 0.20
+    cache_create_per_1m: 4.00
+  # Prompts above 200k tokens cost more (input 2.50, output 15.00, cache read 0.25). A card
+  # has one rate, so price those yourself.
+  - model_name: gemini-2.5-pro
+    effective_from: 2026-11-28   # date of reading; the page gives no release date
+    input_per_1m: 1.25
+    output_per_1m: 10.00
+    cache_read_per_1m: 0.125
+    cache_create_per_1m: 1.25
+
+# Fees for server-side tools, in USD per 1,000 requests, for any model. The rules for
+# effective_from are the same as above. web_fetch is free; its row keeps the count priced.
+tool_fees:
+  - tool_name: web_search
+    effective_from: 2026-01-01
+    per_1k_requests_usd: 10.00
+  - tool_name: web_fetch
+    effective_from: 2026-01-01
+    per_1k_requests_usd: 0.00
+  # The name carries the provider, because Anthropic's `web_search` has another price. The
+  # extra charge for more than 10 results per request is not covered.
+  - tool_name: "openrouter:web_search"
+    effective_from: 2026-07-03
+    per_1k_requests_usd: 5.00

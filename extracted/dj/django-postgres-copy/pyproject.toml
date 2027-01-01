@@ -1,40 +1,85 @@
 [build-system]
-requires = ["setuptools>=45", "setuptools_scm[toml]>=6.2"]
+requires = ["setuptools>=84.2.1", "setuptools_scm>=10.3.4"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-postgres-copy"
+dynamic = ["version"]
 description = "Quickly import and export delimited data with Django support for PostgreSQL's COPY command"
 readme = "README.md"
-authors = [
-    {name = "Ben Welsh", email = "b@palewi.re"},
-]
+requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ben Welsh", email = "b@palewi.re" }]
+keywords = ["django", "postgresql", "postgres", "copy", "csv", "import", "export"]
+dependencies = ["Django>=5.2,<6.2"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
-    "Operating System :: OS Independent",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
     "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "Framework :: Django",
-    "Framework :: Django :: 4.2",
-    "Framework :: Django :: 5.1",
-    "Framework :: Django :: 5.2",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
-requires-python = ">=3.9"
-dependencies = []
-dynamic = ["version"]
+
+[project.optional-dependencies]
+psycopg = ["psycopg[binary]>=3.1"]
+psycopg2 = ["psycopg2-binary>=2.9"]
 
 [project.urls]
 Documentation = "https://palewi.re/docs/django-postgres-copy/"
 Source = "https://github.com/palewire/django-postgres-copy"
-Tracker = "https://github.com/palewire/django-postgres-copy/issues"
-Tests = "https://github.com/palewire/django-postgres-copy/actions/workflows/test.yaml"
+Issues = "https://github.com/palewire/django-postgres-copy/issues"
+
+[dependency-groups]
+dev = [
+    "check-manifest",
+    "check-wheel-contents",
+    "click",
+    "deptry",
+    "django-stubs",
+    "pre-commit",
+    "ruff",
+    "setuptools-scm",
+    "twine",
+    "types-psycopg2",
+    "ty",
+    "zizmor",
+]
+test = [
+    "pytest",
+    "pytest-cov",
+    "pytest-django",
+    "pytest-timeout",
+]
+# The library uses psycopg 3 when it is installed and falls back to psycopg 2.
+# Install exactly one of these two groups to test against a driver.
+test-psycopg = [{ include-group = "test" }, "psycopg[binary]>=3.1"]
+test-psycopg2 = [{ include-group = "test" }, "psycopg2-binary>=2.9"]
+docs = [
+    "sphinx",
+    "sphinx-autobuild",
+    "sphinx_copybutton",
+    "psycopg[binary]>=3.1",
+    "myst-parser",
+    "sphinx-palewire-theme>=0.1.11",
+]
+
+[tool.uv]
+conflicts = [
+    [{ group = "test-psycopg" }, { group = "test-psycopg2" }],
+    [{ group = "test-psycopg2" }, { extra = "psycopg" }],
+    [{ group = "test-psycopg" }, { extra = "psycopg2" }],
+    [{ extra = "psycopg" }, { extra = "psycopg2" }],
+]
 
 [tool.setuptools]
 packages = ["postgres_copy"]
@@ -44,30 +89,176 @@ postgres_copy = ["py.typed"]
 
 [tool.setuptools_scm]
 
-[tool.pytest]
-python_files = ["test*.py", "test_*.py", "*_test.py"]
+[tool.ruff]
+target-version = "py311"
+# pydoclint (DOC) rules are still in preview, so opt in to them by name only.
+preview = true
 
-[tool.flake8]
-max-line-length = 119
-ignore = ["D100", "D101", "D102", "D103", "D104", "D106", "D107", "D200", "D205", "D400", "D401", "SIM115", "B006"]
+[tool.ruff.lint]
+explicit-preview-rules = true
+select = [
+    "E",    # pycodestyle
+    "F",    # pyflakes
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions - comprehension improvements
+    "DTZ",  # flake8-datetimez - timezone-aware datetimes
+    "G",    # flake8-logging-format - logging formatting
+    "LOG",  # flake8-logging - logging best practices
+    "W",    # pycodestyle warnings
+    "I",    # isort - import sorting
+    "UP",   # pyupgrade - modern Python idioms
+    "N",    # pep8-naming - naming conventions
+    "ANN",  # flake8-annotations - type annotations
+    "YTT",  # flake8-2020 - sys.version_info checks
+    "S",    # flake8-bandit - security issues
+    "BLE",  # flake8-blind-except - blind except statements
+    "FA",   # flake8-future-annotations - future annotations
+    "ICN",  # flake8-import-conventions - import conventions
+    "PIE",  # flake8-pie - misc lints
+    "Q",    # flake8-quotes - quote consistency
+    "RSE",  # flake8-raise - raise statement improvements
+    "RET",  # flake8-return - return statement improvements
+    "SLOT", # flake8-slots - __slots__ usage
+    "SIM",  # flake8-simplify - code simplification
+    "TID",  # flake8-tidy-imports - tidy imports
+    "PTH",  # flake8-use-pathlib - pathlib usage
+    "PT",   # flake8-pytest-style - pytest conventions
+    "TC",   # flake8-type-checking - type-only imports
+    "FLY",  # flynt - f-string conversion
+    "PERF", # perflint - performance improvements
+    "RUF",  # ruff-specific rules
+    "D",    # pydocstyle - docstring style
+    "DOC201", # pydoclint - document return values
+    "DOC402", # pydoclint - document yielded values
+    "DOC403", # pydoclint - no Yields section without yield
+    "DOC501", # pydoclint - document raised exceptions
+    "DOC502", # pydoclint - no Raises section for exceptions not raised
+    "ASYNC",  # flake8-async
+    "C90",    # mccabe - complexity
+    "ERA",    # eradicate - commented-out code
+    "EXE",    # flake8-executable
+    "FIX",    # flake8-fixme - TODO and FIXME comments
+    "FURB",   # refurb
+    "INT",    # flake8-gettext
+    "ISC",    # flake8-implicit-str-concat
+    "PGH",    # pygrep-hooks - blanket ignores
+    "PL",     # pylint, including size limits
+    "PYI",    # flake8-pyi
+    "T10",    # flake8-debugger
+]
+ignore = [
+    "E501",    # Line length
+    "UP046",   # Generic class `Loader` uses `Generic` subclass instead of type parameters
+    "S101",    # Allow assert
+    "SIM103",  # Allow for True/False returns after a test
+    "SIM108",  # Don't force ternary expressions
+    "SIM117",  # Allow for nested with statements
+    "PERF401", # For for appending to a list
+    "RUF001",  # Allow for curly quotes
+    "RUF005",  # Allow for adding lists
+]
 
-[project.optional-dependencies]
-dev = [
-    "twine",
-    "coverage",
-    "mock",
-    "setuptools-scm",
-    "wheel",
-    "pre-commit",
-    "pytest",
-    "pytest-django",
+# Set to today's largest values. Lower them when code shrinks; never raise them.
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 13
+max-positional-args = 13
+max-branches = 12
+max-returns = 6
+max-statements = 50
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Existing findings. Remove these as the scripts are simplified; add no more.
+"scripts/worktree_prune.py" = ["C901", "PLR0911", "PLR0912"]
+"scripts/check_suppression_inventory.py" = ["PLW2901"]
+"tests/*" = [
+    "D",       # Docstrings
+    "DOC",     # Docstring sections
+    "ANN",     # Annotations
+    "PLR2004", # Expected values are plain numbers
+    "S105",    # Possible hardcoded password
+    "S108",    # Temp directory
+    "C408",    # dict() calls keep the test data readable
+    "G004",    # f-strings in logging
+    "PT009",   # The tests are written as unittest-style classes
+    "PT019",   # Fixtures requested by name for their side effects
+    "PT027",   # The tests are written as unittest-style classes
+    "PTH118",  # os.path.join
+    "PTH120",  # os.path.dirname
+    "S608",    # SQL built from fixed test table names
+    "SIM115",  # Files left open on purpose for the loader to read
+    "UP031",   # Percent formatting in expected SQL
+    "SIM118",  # dict.keys() in assertions
 ]
-mypy = [
-    "mypy",
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.pytest.ini_options]
+addopts = [
+    "--strict-config",
+    "--strict-markers",
+    "--durations=10",
+    "--durations-min=1.0",
+    "--reuse-db",
+    "--nomigrations",
 ]
-docs = [
-    "sphinx",
-    "sphinx-autobuild",
-    "sphinx-palewire-theme",
-    "myst-parser",
+testpaths = ["tests", "scripts"]
+python_files = "test_*.py"
+timeout = 60
+xfail_strict = true
+markers = [
+    "unit: Unit tests",
+    "component: Component tests",
+    "integration: Integration tests",
+    "e2e: End-to-end tests",
 ]
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+source = ["postgres_copy"]
+omit = ["*/__pycache__/*"]
+
+# Measured across both database drivers with `make coverage-all`.
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.analysis]
+# psycopg 3 is optional: the library falls back to psycopg 2 when it is missing.
+allowed-unresolved-imports = ["psycopg"]
+
+[tool.ty.src]
+include = ["postgres_copy"]
+exclude = [
+    "tests/**",
+    "build/**",
+    ".venv/**",
+    ".github/**",
+    ".vscode/**",
+    "**/__pycache__",
+]
+
+[tool.ty.rules]
+# Every rule is an error. Do not relax this.
+all = "error"
+# typing.override needs Python 3.12, and this package supports 3.11.
+missing-override-decorator = "ignore"
+
+[tool.deptry]
+extend_exclude = ["tests", "docs", "scripts"]
+
+[tool.deptry.per_rule_ignores]
+# The driver extras are used through postgres_copy.psycopg_compat.
+DEP001 = ["psycopg2"]
+DEP002 = ["psycopg", "psycopg2-binary"]

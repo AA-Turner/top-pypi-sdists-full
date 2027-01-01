@@ -149,7 +149,12 @@ GoldObj_init (GoldObject *self, PyObject *args, PyObject *kwds)
   self->handle    = dp_gold_create (taps_a, seed_a, taps_b, seed_b, length);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_gold_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "Gold: length must be 1 to 64, and seed_a and seed_b "
+                       "must each have a bit set in their low `length` bits; "
+                       "Gold() is the CCSDS command link's code");
       return -1;
     }
   return 0;
@@ -160,7 +165,7 @@ GoldObj_reset (GoldObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   dp_gold_reset (self->handle);
@@ -172,7 +177,7 @@ GoldObj_generate_max_out (GoldObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_gold_generate_max_out (self->handle));
@@ -183,7 +188,7 @@ GoldObj_generate (GoldObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -216,7 +221,7 @@ GoldObj_generate (GoldObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
           return NULL;
         }
       size_t _omax    = dp_gold_generate_max_out (self->handle);
@@ -231,7 +236,7 @@ GoldObj_generate (GoldObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
           return NULL;
         }
       size_t n_out = dp_gold_generate (
@@ -264,7 +269,7 @@ GoldObj_generate (GoldObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -289,7 +294,7 @@ GoldObj_generate (GoldObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   size_t n_out = dp_gold_generate (self->handle, (size_t)n, _d0, _cap);
@@ -322,7 +327,7 @@ GoldObj_state_bytes (GoldObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_gold_state_bytes (self->handle));
@@ -333,7 +338,7 @@ GoldObj_get_state (GoldObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   size_t    _n = dp_gold_state_bytes (self->handle);
@@ -349,7 +354,7 @@ GoldObj_set_state (GoldObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Gold is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -357,9 +362,14 @@ GoldObj_set_state (GoldObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_gold_state_bytes (self->handle))
+  size_t _need = dp_gold_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_gold_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -612,6 +622,15 @@ static PyTypeObject GoldObjType = {
     "length : int, default 10\n"
     "    Register width in bits, 1..64. CCSDS command link uses 10 (period\n"
     "    1023). Default 10.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``Gold: length must "
+    "be\n"
+    "    1 to 64, and seed_a and seed_b must each have a bit set in their "
+    "low\n"
+    "    `length` bits; Gold() is the CCSDS command link's code``.\n"
     "\n"
     "Examples\n"
     "--------\n"

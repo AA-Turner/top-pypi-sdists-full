@@ -45,7 +45,7 @@ PNObj_init (PNObject *self, PyObject *args, PyObject *kwds)
   PyObject          *poly_obj   = NULL;
   unsigned long long poly_raw   = 0;
   PyObject          *seed_obj   = NULL;
-  unsigned long long seed_raw   = 0;
+  unsigned long long seed_raw   = 1;
   long long          length_raw = 0;
   const char        *lfsr_str   = "galois";
 
@@ -116,7 +116,12 @@ PNObj_init (PNObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_pn_create_mls (poly, seed, length, lfsr);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_pn_create_mls returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "PN: give length, 1 to 64: PN(length=7) is a "
+                       "maximal-length code of 127 chips. Leave seed out, or "
+                       "give one with a bit set in its low `length` bits");
       return -1;
     }
   return 0;
@@ -127,7 +132,7 @@ PNObj_reset (PNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   dp_pn_reset (self->handle);
@@ -139,7 +144,7 @@ PNObj_generate_max_out (PNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_pn_generate_max_out (self->handle));
@@ -150,7 +155,7 @@ PNObj_generate (PNObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -183,7 +188,7 @@ PNObj_generate (PNObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
           return NULL;
         }
       size_t _omax    = dp_pn_generate_max_out (self->handle);
@@ -198,7 +203,7 @@ PNObj_generate (PNObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
           return NULL;
         }
       size_t n_out = dp_pn_generate (self->handle, (size_t)n,
@@ -230,7 +235,7 @@ PNObj_generate (PNObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -255,7 +260,7 @@ PNObj_generate (PNObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   size_t n_out = dp_pn_generate (self->handle, (size_t)n, _d0, _cap);
@@ -288,7 +293,7 @@ PNObj_state_bytes (PNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_pn_state_bytes (self->handle));
@@ -299,7 +304,7 @@ PNObj_get_state (PNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   size_t    _n = dp_pn_state_bytes (self->handle);
@@ -315,7 +320,7 @@ PNObj_set_state (PNObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "PN is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -323,9 +328,14 @@ PNObj_set_state (PNObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_pn_state_bytes (self->handle))
+  size_t _need = dp_pn_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_pn_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -534,8 +544,9 @@ static PyTypeObject PNObjType = {
     "realizations share the same primitive polynomial and therefore the same\n"
     "period; they differ only in chip ordering/phase. Leave ``poly`` at 0 "
     "and\n"
-    "the maximal-length polynomial for ``length`` is used, so ``PN(seed=1,\n"
-    "length=7)`` is the 127-chip m-sequence.\n"
+    "the maximal-length polynomial for ``length`` is used, so "
+    "``PN(length=7)``\n"
+    "is the 127-chip m-sequence.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -549,18 +560,28 @@ static PyTypeObject PNObjType = {
     "    ``length``. The Fibonacci taps are derived automatically so you "
     "only\n"
     "    supply one value.\n"
-    "seed : int, default 0\n"
+    "seed : int, default 1\n"
     "    Initial LFSR register state; must be non-zero WITHIN the register,\n"
     "    `seed & dp_pn_register_mask (length)` -- the all-zero state is a "
     "fixed\n"
     "    point, and a seed that masks to it (128 on 7 bits) is refused like "
     "0.\n"
+    "    Python's default is 1.\n"
     "length : int, default 0\n"
     "    Register width in bits, 1..64. The sequence period is 2^length - 1 "
     "for\n"
     "    a primitive polynomial.\n"
     "lfsr : Literal[\"galois\", \"fibonacci\"], default \"galois\"\n"
     "    One of ``\"galois\"``, ``\"fibonacci\"``.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``PN: give length, 1 "
+    "to\n"
+    "    64: PN(length=7) is a maximal-length code of 127 chips. Leave seed "
+    "out,\n"
+    "    or give one with a bit set in its low `length` bits``.\n"
     "\n"
     "Notes\n"
     "-----\n"
@@ -577,7 +598,7 @@ static PyTypeObject PNObjType = {
     "dtype('uint8')\n"
     ">>> int(chips.sum())   # 64 ones per MLS period (2^(n-1))\n"
     "64\n"
-    ">>> int(PN(seed=1, length=7).generate(127).sum())\n"
+    ">>> int(PN(length=7).generate(127).sum())\n"
     "64\n",
   .tp_methods = PNObj_methods,
   .tp_new     = PNObj_new,

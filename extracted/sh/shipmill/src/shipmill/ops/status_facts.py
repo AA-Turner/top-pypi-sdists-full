@@ -36,7 +36,8 @@ from shipmill.domain.gate.watch_row import (
 from shipmill.domain.gate.watch_tiers import SWEPT, TIERS, VETOED, hold_fix
 from shipmill.domain.items import label as label_names
 from shipmill.domain.items.agent_as_person import Flagged
-from shipmill.domain.items.item import MergeState, PullFacts
+from shipmill.domain.items.item import ItemFacts, MergeState, PullFacts
+from shipmill.domain.items.item_rules import BODY_AT, facts_asked_at
 from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.label_registry import READY, UPGRADE
 from shipmill.domain.items.listing import Listed
@@ -61,6 +62,7 @@ OF_AN_ITEM = frozenset(
     }
 )
 # rows that list open items in their detail, after these words
+CHAIN_CYCLE = "CHAIN_CYCLE"
 LISTS = {UNTRUSTED: "", PRS_OPEN: "", PLAN_OPEN: "", "AGENT_DRAFT": "", SPEC_DUE: f"{ACCEPTED} "}
 LISTS |= {FEEDBACK_DUE: f"{NEW_FEEDBACK} "}
 ASKED_TIERS = frozenset({3, 4})  # the walk's tiers that read NEEDS_DECISION
@@ -100,6 +102,7 @@ class Shown:
     people: Flagged | None
     parts: tuple[Part, ...]
     unplaced: tuple[int, ...] = ()
+    goals_at: dt.datetime | None = None  # #3993: when the goals' report its rows give was read
 
     @property
     def partial(self) -> bool:
@@ -118,6 +121,18 @@ class Shown:
         if self.unplaced:
             found.append(f"open and not placed yet: {' '.join(f'#{n}' for n in self.unplaced)}")
         return f"{'; '.join(found)}; read now: {command} status --fresh"
+
+
+def asked_at(facts: ItemFacts, bot_login: str | None) -> dt.datetime | None:
+    """#3943: when the item's open question was asked, as the item cache keeps its facts: the time of the
+    comment that asks it, or of its body where the body does; None while no question stands, or when the
+    cache keeps no time for it. Never its text, which no read keeps (S-158-1)"""
+    at = facts_asked_at(facts, bot_login)
+    if at is None:
+        return None
+    if at == BODY_AT:
+        return None if facts.body is None else facts.body.at
+    return facts.comments[at].at
 
 
 def newer[Found: (KeptWalk, Swept, IssueReadings, Open, KeptGoals)](
@@ -154,6 +169,8 @@ def pruned(row: WatchRow, open_: Collection[int], repo: str) -> list[WatchRow]:
         return pull_rows(repo, placed, None, None)
     if row.state == VETOED:
         return [row]  # it names closed pull requests too, which no list of the open ones holds
+    if row.state == CHAIN_CYCLE:
+        return [row]  # #3948: its named only say which items of its loop are the repo's own
     kept = left(row.named)
     if kept == row.named:
         return [row]
@@ -195,7 +212,8 @@ def pull_of(
         draft, merge, base = before.draft, before.merge, before.base
     maintainer = label_names.HUMAN in item.labels or f"{label_names.ROLE}maintainer" in item.labels
     asked = label_names.NEEDS_DECISION in item.labels
-    return KeptPull(item.number, draft, merge, base, READY in item.labels, maintainer, asked, item.branch, item.fork)
+    ready = READY in item.labels
+    return KeptPull(item.number, draft, merge, base, ready, maintainer, asked, item.branch, item.fork, item.title)
 
 
 def hold_rows(listed: Open, before: Sequence[WatchRow], repo: str) -> list[WatchRow]:
@@ -431,4 +449,5 @@ def together(repo: str, kept: Kept, tag: str | None = None) -> Shown:
         *([Part(GOALS_READ, goals.at), Part(REST_READ, full)] if goals is not None else [Part(FULL_READ, full)]),
     ]
     people = None if report is None else report.people
-    return Shown(tuple(rows), tuple(issues), pulls, people, tuple(parts), unplaced)
+    goals_at = full if goals is None else goals.at
+    return Shown(tuple(rows), tuple(issues), pulls, people, tuple(parts), unplaced, goals_at)

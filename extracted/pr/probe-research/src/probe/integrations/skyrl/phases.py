@@ -1,4 +1,4 @@
-"""SkyRL's own step timers as phase spans: every block its `Timer` adds to a step's timings (reported as `timing/<name>`,
+"""SkyRL's own step timers as phase events: every block its `Timer` adds to a step's timings (reported as `timing/<name>`,
 `trainer.py:578`, `fully_async_trainer.py:671`) keeps its real start and end, and goes out with the step its metrics row
 is logged at. Pure: the caller hands in SkyRL's `Timer`. Line refs are `NovaSky-AI/SkyRL@d87004689e3a`. Why: DESIGN.md."""
 

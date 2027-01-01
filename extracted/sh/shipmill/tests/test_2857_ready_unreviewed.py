@@ -15,16 +15,18 @@ from typing import Any
 import pytest
 
 from shipmill.commands import state_watch
-from shipmill.commands.status import Pull, Row, report
 from shipmill.domain.gate.merge_verdict import GateError
+from shipmill.domain.gate.status_report import StatusVerdict, TakenBy, Work, WorkKind
 from shipmill.domain.gate.watch_facts import WatchRefused
 from shipmill.domain.items.item import MergeState
+from shipmill.domain.reference import ItemRef
 from shipmill.ops import gate_review
-from shipmill.ops.host_checks import Verdict
+from shipmill.ops.status_report import Pull, Row, report
 
 from . import reviews, watch_out
+from .status_said import steps
 from .test_status_picture import REPO as STATUS_REPO
-from .test_status_picture import URL, facts, lines
+from .test_status_picture import URL, facts
 
 REPO = "o/r"
 BOT = "shipmill-demo[bot]"
@@ -127,6 +129,15 @@ def test_2857_a_persons_pr_needs_no_record_and_its_reviews_are_not_read(tmp_path
     assert [c[1:3] for c in gh.calls] == [["pr", "view"]]  # one read: the pull request itself
 
 
+def test_3956_the_watch_owes_the_review_the_gate_owes_on_a_persons_pr_a_session_pushed_to(tmp_path: Path) -> None:
+    """D-239: the watch reads the gate's own review step, so a Dependabot pull request a session pushed a
+    commit to reads UNREVIEWED here as `script pr-gate` reads it (#3956), not TO_MERGE"""
+    pushed = viewed(author="app/dependabot", body="Bumps urllib3 from 2.2.1 to 2.2.2.")
+    pushed["commits"] = [{"messageHeadline": "Fix the tests", "messageBody": f"Shipmill-Session: {AUTHOR}"}]
+    gh = Gh({5: pushed}, {5: []})
+    assert state_watch.review_owed(5, REPO, BOT, str(tmp_path), execute=gh).startswith("no review of aaaaaaa")
+
+
 def test_2857_the_review_step_the_gate_and_the_watch_share_owes_nothing_for_a_persons_or_docs_alone() -> None:
     """`ops.gate_review.owed`, which `script pr-gate`'s review and `state_watch.review_owed` both ask: a
     person's reads neither its files nor its reviews, documentation alone reads no review, else the head's"""
@@ -212,11 +223,12 @@ def test_2857_the_watch_asks_the_gates_check_for_its_repo_and_bot_and_refuses_wh
 
 def test_2857_status_reads_a_ready_pr_the_watch_lists_open_as_the_gates_work_not_yours_to_merge() -> None:
     pulls = [Pull(409, False, MergeState.CLEAN, "main", ready=True), Pull(408, False, MergeState.CLEAN, "main")]
-    found = facts(Row("PRS_OPEN", STATUS_REPO, "#408 #409", False, named=(408, 409)), pulls=pulls)
-    done = report(found)
-    assert (done.verdict, done.reasons, done.working) == (Verdict.WORKING, [], ["pull request #409 #408 to land"])
-    assert not any(line.startswith("  to merge") for line in lines(found))
+    done = report(facts(Row("PRS_OPEN", STATUS_REPO, "#408 #409", False, named=(408, 409)), pulls=pulls))
+    assert (done.verdict, steps(done)) == (StatusVerdict.READY, [])
+    to_land = [Work(ItemRef(STATUS_REPO, n), None, WorkKind.LAND, TakenBy.GATE) for n in (408, 409)]
+    assert list(done.next.items) == to_land
     # the one the watch lists TO_MERGE is still yours
     parked = Row("PRS_PARKED", STATUS_REPO, "TO_MERGE #409", False, to_merge=(409,))
-    text = lines(facts(Row("PRS_OPEN", STATUS_REPO, "#408", False, named=(408,)), parked, pulls=pulls))
-    assert f"  to merge       #409 {URL}/pull/409" in text
+    done = report(facts(Row("PRS_OPEN", STATUS_REPO, "#408", False, named=(408,)), parked, pulls=pulls))
+    assert steps(done) == [("merge", f"{STATUS_REPO}#409", f"merge it once you have read it: {URL}/pull/409")]
+    assert list(done.next.items) == to_land[:1]

@@ -32,16 +32,8 @@ fn integrated(path: &str) {
         let doc = DjVuDocument::parse(&data).unwrap();
         let page = doc.page(0).unwrap();
         let (w, h) = (page.width() as u32, page.height() as u32);
-        let s4 = djvu_rs::djvu_render::RenderOptions {
-            width: w / 4,
-            height: h / 4,
-            ..Default::default()
-        };
-        let s1 = djvu_rs::djvu_render::RenderOptions {
-            width: w,
-            height: h,
-            ..Default::default()
-        };
+        let s4 = djvu_rs::djvu_render::RenderOptions::new(w / 4, h / 4);
+        let s1 = djvu_rs::djvu_render::RenderOptions::new(w, h);
         let _ = djvu_rs::djvu_render::render_pixmap(page, &s4).unwrap();
         let t0 = Instant::now();
         let _ = djvu_rs::djvu_render::render_pixmap(page, &s1).unwrap();
@@ -124,7 +116,7 @@ fn main() {
         // Retained-bytes estimate: coefficient planes are full-size i16 after
         // chunk 0 (PlaneDecoder allocates up front) — measure via the image
         // dims: Y (w*h*2) + 2 chroma planes (full res per CARTE_CHROMA_HEADER).
-        let (w, h) = (ckpt.width as usize, ckpt.height as usize);
+        let (w, h) = (ckpt.width() as usize, ckpt.height() as usize);
         let ckpt_bytes = w * h * 2 * 3;
         println!(
             "{path}: chunks={} cold={:.2}ms resume={:.2}ms ({:+.1}%) clone={:.2}ms ckpt≈{:.1}MB identical={}",

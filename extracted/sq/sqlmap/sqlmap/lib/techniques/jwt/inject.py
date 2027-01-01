@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -31,6 +31,8 @@ from lib.utils.nonsql import EXTRACT_MATCH_MARGIN
 from lib.utils.nonsql import leansTrue
 from lib.utils.nonsql import ratio
 from lib.utils.nonsql import sqlErrorPresent
+from lib.utils.nonsql import storeFinding
+from lib.utils.nonsql import stripReflection
 from thirdparty import six
 
 # improbable literal used to build tamper values / reject calibration; randomized per run so it never
@@ -50,6 +52,9 @@ _SKIP_CLAIMS = frozenset(("exp", "nbf", "iat"))
 
 # upper bound on the number of claims actively probed, so a hostile/huge token cannot explode the request count
 _MAX_PROBE_CLAIMS = 20
+
+# HTTP code of the last response
+_CODE = None
 
 # resolved location of the token in the outgoing request (set by _locate)
 _TOKEN = None
@@ -82,17 +87,17 @@ def _send(token):
     """Issue one request with the located token replaced by 'token', returning the response body (or None
     on a transport failure/block, which must never enter the oracle as an empty string)."""
 
+    global _CODE
+
     skipUrlEncode = conf.skipUrlEncode
-    conf.skipUrlEncode = True
-
-    # Note: a rejected token is commonly answered with HTTP 401/403 - that is an oracle answer here, not a connection problem
     ignoreCode = conf.ignoreCode
-    conf.ignoreCode = list(set((ignoreCode or []) + [401, 403]))
-
-    if conf.delay:
-        time.sleep(conf.delay)
 
     try:
+        conf.skipUrlEncode = True
+
+        # Note: a rejected token is commonly answered with HTTP 401/403 - that is an oracle answer here, not a connection problem
+        conf.ignoreCode = list(ignoreCode or []) + [401, 403]
+
         kwargs = {"raise404": False, "silent": True}
 
         if _PLACE == _HEADER_PLACE:
@@ -108,13 +113,17 @@ def _send(token):
                 kwargs["cookie"] = payload
 
         logger.log(CUSTOM_LOGGING.PAYLOAD, payload)
-        page = Request.getPage(**kwargs)[0]
+        page, _, _CODE = Request.getPage(**kwargs)
     except Exception as ex:
         logger.debug("JWT probe request failed: %s" % getUnicode(ex))
         return None
     finally:
         conf.skipUrlEncode = skipUrlEncode
         conf.ignoreCode = ignoreCode
+
+    # Note: a page that merely repeats the token (e.g. debug output of request headers) says nothing about its acceptance
+    for value in [token] + [_ for _ in token.split('.') if len(_) > 3]:
+        page = stripReflection(page, value)
 
     return page
 
@@ -145,8 +154,16 @@ def _corruptSignature(token):
     does not verify the signature at all."""
 
     header, payload, signature = token.split('.')
-    flipped = (signature[:-1] + ("A" if not signature.endswith("A") else "B")) if signature else "AAAA"
+    # Mutate the FIRST base64url character: changing the LAST one can alter only unused padding bits
+    # (e.g. an HS256 signature ending in 'A' changed to 'B' decodes to the same 32 bytes), leaving the
+    # signature valid and fabricating a 'signature-not-verified' finding on a correctly verifying server.
+    flipped = ("A" if not signature.startswith("A") else "B") + signature[1:] if signature else "AAAA"
     return "%s.%s.%s" % (header, payload, flipped)
+
+def _expired(token):
+    payload = parseJWT(token)["payload"]
+    exp = payload.get("exp") if isinstance(payload, dict) else None
+    return isinstance(exp, (int, float)) and exp < time.time()
 
 def _makeOracle():
     """Calibrate an acceptance oracle from the original (authenticated) response vs a structurally-broken
@@ -158,6 +175,9 @@ def _makeOracle():
     which a hard identical-page gate would misread as a rejection)."""
 
     baseline = _send(_TOKEN)
+    if _CODE in (401, 403):
+        logger.warning("the original token is refused by the server (HTTP code %d%s)" % (_CODE, ", probably because it expired" if _expired(_TOKEN) else ""))
+        return None                                    # looking like a refusal is not an acceptance
     baseline2 = _send(_TOKEN)
     reject = _send("%s.%s.%s" % (JWT_SENTINEL, JWT_SENTINEL, JWT_SENTINEL))
 
@@ -248,8 +268,9 @@ def jwtScan():
     findings = []      # (id, severity, summary, detail, confirmed)
 
     # offline findings that are inherently speculative (not proven by reading the token or an active probe):
-    # an asymmetric alg is only a confusion CANDIDATE, and a bare 'kid' is only a candidate injection point
-    OFFLINE_CANDIDATES = ("alg-confusion", "kid-injection")
+    # an asymmetric alg is only a confusion CANDIDATE, a bare 'kid' is only a candidate injection point, while
+    # a header carrying key material doesn't mean that it is being trusted
+    OFFLINE_CANDIDATES = ("alg-confusion", "kid-injection", "header-key-injection")
 
     # 1. offline heuristic battery (structural), then a single wordlist pass for the HMAC secret
     for fid, severity, summary, detail in auditJWT(_TOKEN):
@@ -263,15 +284,17 @@ def jwtScan():
             findings.append(("weak-hmac-secret", "critical", "HMAC secret recovered ('%s')" % secret, "arbitrary tokens can be forged and re-signed", True))
 
     algNoneAccepted = False
+    signatureNotVerified = False
 
     # 2. active oracle: which forgeries does the server actually accept?
     oracle = _makeOracle()
     if oracle is None:
-        logger.warning("the endpoint does not distinguish a valid token from a broken one - cannot actively confirm forgeries (offline findings still apply)")
+        logger.warning("the endpoint does not reliably distinguish a valid token from a broken one, so forged tokens cannot be confirmed (offline findings still apply)")
     else:
         # signature not verified: same claims, wrong signature (skip when the token is already unsigned - the
         # 'alg:none' finding below covers that, and signing an unsigned token proves nothing)
         if (header.get("alg") or "").lower() != "none" and data["signature"] and oracle(_send(_corruptSignature(_TOKEN))):
+            signatureNotVerified = True
             findings.append(("signature-not-verified", "critical", "server accepts a token with an invalid signature", "any claim can be forged without a key", True))
 
         # alg:none accepted: strip the signature entirely, keep the claims
@@ -283,21 +306,22 @@ def jwtScan():
         except ValueError:
             pass
 
-        # expired token accepted: only meaningful once we can re-sign (cracked secret or alg:none)
-        if isinstance(payload, dict) and "exp" in payload and (secret or algNoneAccepted):
-            forged = dict(payload, exp=1)     # 1970 - unmistakably expired
-            expToken = forgeJWT(header, forged, key=secret) if secret else forgeJWT(dict(header, alg="none"), forged)
-            if oracle(_send(expToken)):
-                findings.append(("expired-accepted", "high", "server accepts an expired token", "expiry ('exp') is not enforced - stolen tokens never lapse", True))
-
-    # a re-signing primitive (recovered secret, else an accepted alg:none) keeps a tampered token valid so
-    # its mutated component actually reaches the back-end
+    # a forgery primitive (recovered secret, accepted invalid signature, else accepted alg:none) keeps a
+    # tampered token valid so its mutated component actually reaches the back-end
     if secret:
         signer = lambda hdr, pl: forgeJWT(hdr, pl, key=secret)
+    elif signatureNotVerified:
+        signer = lambda hdr, pl: "%s.%s.%s" % (encodeSegment(hdr), encodeSegment(pl), data["signature"] or "AAAA")
     elif algNoneAccepted:
         signer = lambda hdr, pl: forgeJWT(dict(hdr, alg="none"), pl)
     else:
         signer = None
+
+    # expired token accepted: only meaningful once we can re-sign/forge
+    if oracle is not None and isinstance(payload, dict) and "exp" in payload and signer:
+        forged = dict(payload, exp=1)     # 1970 - unmistakably expired
+        if oracle(_send(signer(header, forged))):
+            findings.append(("expired-accepted", "high", "server accepts an expired token", "expiry ('exp') is not enforced - stolen tokens never lapse", True))
 
     # 3. 'kid' header injection: with a primitive, tamper 'kid' in a validly (re)signed token; without one,
     # keep the original signature (this only reaches the sink when 'kid' is resolved before verification)
@@ -359,8 +383,9 @@ def _report(findings):
         marker = "confirmed" if confirmed else "candidate"
         message = "JWT %s [%s]: %s (%s)" % (marker, severity, summary, detail)
         (logger.info if severity == "info" else logger.warning)(message)
+        storeFinding("JSON Web Token", None, fid, summary, _TOKEN, detail, severity if confirmed else "info")
 
     if conf.beep:
         beep()
 
-    logger.info("JWT audit is self-contained; SQL enumeration switches (e.g. --banner, --dbs, --tables) do not apply here")
+    logger.info("JWT audit is self-contained, so SQL enumeration switches (e.g. --banner, --dbs, --tables) do not apply here")

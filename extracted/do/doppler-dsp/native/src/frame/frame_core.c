@@ -10,7 +10,7 @@
  */
 #include "doppler/frame/frame_core.h"
 
-#include "doppler/ccsds_tm/ccsds_tm_frame.h"
+#include "doppler/ccsds_tc/ccsds_tc.h"
 #include "doppler/cvt/cvt_core.h"
 
 #include <stdlib.h>
@@ -149,6 +149,76 @@ dp_frame_bits (dp_frame_state_t *state, size_t n, uint8_t *out, size_t max_out)
   return n * state->nbits;
 }
 
+size_t
+dp_frame_desc_bits (dp_frame_state_t *state, size_t n, uint8_t *out,
+                    size_t max_out, const char **why)
+{
+  if (n != 0 && (!state || !state->one))
+    {
+      if (why)
+        *why = state && state->built
+                   ? "the frame has a data field: give its data to the "
+                     "source, data="
+                   : "the frame is not built: call build() first";
+      return SIZE_MAX;
+    }
+  return dp_frame_bits (state, n, out, max_out);
+}
+
+/* Bits of the built description's data field; 0 with none. */
+static size_t
+data_field_bits (const dp_frame_state_t *state)
+{
+  size_t bits = 0;
+  if (state && state->built)
+    (void)dp_wfm_frame_desc_data_field (&state->d, &bits);
+  return bits;
+}
+
+size_t
+dp_frame_bits_data_max_out (dp_frame_state_t *state, size_t data_len)
+{
+  const size_t len = data_field_bits (state);
+  return len ? data_len / len * state->nbits : 0;
+}
+
+size_t
+dp_frame_bits_data (dp_frame_state_t *state, const uint8_t *data,
+                    size_t data_len, uint8_t *out, size_t max_out,
+                    const char **why)
+{
+  const size_t len = data_field_bits (state);
+  const char  *no  = NULL;
+  if (!len)
+    no = "the frame has no data field, or is not built";
+  else if (!data || data_len == 0 || data_len % len != 0)
+    no = "the data is not a whole number of the frame's data fields: give "
+         "its data field's bits for each frame wanted";
+  else if (!out || max_out < data_len / len * state->nbits)
+    no = "the output holds fewer bits than the frames";
+  for (size_t i = 0; !no && i < data_len; i++)
+    if (data[i] > 1u)
+      no = "a data element is not a bit (0 or 1)";
+  dp_wfm_frame_ops_t ops;
+  dp_ccsds_tc_frame_ops (&ops, 1);
+  size_t n = 0;
+  for (size_t at = 0; !no && at < data_len; at += len)
+    {
+      const size_t got = dp_wfm_frame_assemble_data (
+          &state->d, &ops, data + at, out + n, max_out - n);
+      if (got == 0)
+        no = "the frame does not assemble";
+      n += got;
+    }
+  if (no)
+    {
+      if (why)
+        *why = no;
+      return 0;
+    }
+  return n;
+}
+
 int
 dp_frame_crc_ok (dp_frame_state_t *state, const uint8_t *rx_bits,
                  size_t rx_bits_len)
@@ -189,6 +259,38 @@ dp_frame_create_desc (const uint8_t *preamble, size_t preamble_len,
                      payload_len, crc)
              != 0)
     {
+      dp_frame_destroy (obj);
+      return NULL;
+    }
+  return obj;
+}
+
+dp_frame_state_t *
+dp_frame_create_ccsds415 (size_t data_octets, int scid, int vcid, int seq,
+                          size_t gap_sym, const char **why)
+{
+  /* A negative value is past every field's range once unsigned, so the
+     description's own check refuses it. */
+  const dp_ccsds_415_frame_cfg_t cfg
+      = { (unsigned)scid, (unsigned)vcid, (unsigned)seq, gap_sym };
+  dp_ccsds_415_frame_t f;
+  if (dp_ccsds_415_frame_desc (&f, &cfg, data_octets, why) != 0)
+    return NULL;
+  dp_frame_state_t *obj = dp_xcalloc (1, sizeof (*obj));
+  obj->d                = f.desc;
+  /* The description borrows its literal bits from `f`, which ends with this
+     call: copy each into the slot of its field, as add_field does. A field
+     with a width and no bits (the FECF) has none to copy. */
+  for (unsigned i = 0; i < obj->d.n_fields; i++)
+    {
+      dp_wfm_seq_t *s = &obj->d.field[i].seq;
+      if (s->kind == DP_WFM_SEQ_LITERAL && s->len)
+        (void)literal_fill (s, &obj->own[i], s->bits, s->len);
+    }
+  if (dp_frame_build (obj) != 0)
+    {
+      if (why)
+        *why = "the 415.1-B-1 period does not build";
       dp_frame_destroy (obj);
       return NULL;
     }
@@ -261,29 +363,25 @@ dp_frame_build (dp_frame_state_t *state)
 
      The CCSDS kernels are what make the coded stages reachable from Python at
      all: ccsds_tm has no binding of its own and is not getting one, so this
-     object is where a caller meets the outer code, the randomiser and the
-     inner code. The dependency runs frame -> ccsds_tm -> wfm_frame, which is
+     object is where a caller meets the outer code, the randomisers, the
+     inner code and the uplink's BCH: ccsds_tc's table holds them all. The
+     dependency runs frame -> ccsds_tc -> ccsds_tm -> wfm_frame, which is
      the direction ccsds_tm's own CMakeLists anticipated ("BOTH ends want it:
      wfmgen encodes, and frame/ber_meter will decode").
 
      NULL for the inner encoder's state: a description describes ONE frame, so
      each build starts from the all-zero register. A stream of CADUs sharing
-     one register is a transmitter's job, and dp_ccsds_tm_frame_encode is where
-     that lives. */
+     one register is a transmitter's job: it hands its own encoder to
+     dp_ccsds_tm_frame_ops. */
   dp_wfm_frame_ops_t ops;
-  dp_ccsds_tm_frame_ops (&ops, NULL);
+  dp_ccsds_tc_frame_ops (&ops, 1);
 
   /* A data field has no bits until a source draws them, so such a
      description is laid out from lengths (all a receiver needs) and its
      stages are proved runnable over a SCRATCH chunk that is thrown away:
      the same check as below, with nothing kept that could pass for the
      frame. bits() then has no single frame to repeat. */
-  int has_data = 0;
-  for (unsigned i = 0; i < state->d.n_fields; i++)
-    if (!state->d.field[i].derived_by
-        && state->d.field[i].seq.kind == DP_WFM_SEQ_DATA
-        && state->dl.field_bits[i])
-      has_data = 1;
+  const int has_data = dp_wfm_frame_desc_data_field (&state->d, NULL) >= 0;
 
   uint8_t     *frame   = dp_xmalloc (state->nbits);
   uint8_t     *scratch = has_data ? dp_xcalloc (state->nbits, 1) : NULL;
@@ -369,24 +467,16 @@ dp_frame_deframe (dp_frame_state_t *state, const uint8_t *rx_bits,
   memcpy (out, rx_bits, state->dl.frame_bits);
 
   dp_wfm_frame_ops_t ops;
-  dp_ccsds_tm_frame_ops (&ops, NULL);
+  dp_ccsds_tc_frame_ops (&ops, 1);
   dp_wfm_frame_rx_t rx;
-  const int         verdict = dp_wfm_frame_check (&state->d, &ops, out, &rx);
+  memset (&rx, 0, sizeof rx); /* a refusal leaves it unwritten */
+  (void)dp_wfm_frame_check (&state->d, &ops, out, &rx);
 
-  state->rx_checked = 0;
-  state->rx_units   = 0;
-  state->rx_ok      = 0;
-  state->rx_symbols = 0;
-  if (verdict >= 0)
-    {
-      state->rx_checked = (int)rx.checked;
-      for (unsigned i = 0; i < rx.n_stages; i++)
-        {
-          state->rx_units += (int)rx.stage[i].units;
-          state->rx_ok += (int)rx.stage[i].ok;
-          state->rx_symbols += (int)rx.stage[i].symbols;
-        }
-    }
+  const dp_wfm_frame_stage_rx_t t = dp_wfm_frame_rx_total (&rx);
+  state->rx_checked               = t.checked;
+  state->rx_units                 = (int)t.units;
+  state->rx_ok                    = (int)t.ok;
+  state->rx_symbols               = (int)t.symbols;
   return state->dl.frame_bits;
 }
 
@@ -408,25 +498,20 @@ dp_frame_check (dp_frame_state_t *state, const uint8_t *rx_bits,
   memcpy (work, rx_bits, state->dl.frame_bits);
 
   dp_wfm_frame_ops_t ops;
-  dp_ccsds_tm_frame_ops (&ops, NULL);
+  dp_ccsds_tc_frame_ops (&ops, 1);
   dp_wfm_frame_rx_t rx;
-  const int         verdict = dp_wfm_frame_check (&state->d, &ops, work, &rx);
+  memset (&rx, 0, sizeof rx); /* a refusal leaves it unwritten */
+  const int verdict = dp_wfm_frame_check (&state->d, &ops, work, &rx);
   free (work);
-  if (verdict < 0)
-    return out; /* no reversible stage: pass = 0, checked = 0 */
 
-  out.passed  = verdict;
-  out.stages  = rx.n_stages;
-  out.checked = rx.checked;
-  for (unsigned k = 0; k < rx.n_stages; k++)
-    {
-      if (!rx.stage[k].checked)
-        continue;
-      out.units += rx.stage[k].units;
-      out.ok += rx.stage[k].ok;
-      out.corrected += rx.stage[k].corrected;
-      out.symbols += rx.stage[k].symbols;
-    }
+  const dp_wfm_frame_stage_rx_t t = dp_wfm_frame_rx_total (&rx);
+  out.passed    = verdict == 1; /* -1: nothing verified, so not passed */
+  out.stages    = rx.n_stages;
+  out.checked   = rx.checked;
+  out.units     = t.units;
+  out.ok        = t.ok;
+  out.corrected = t.corrected;
+  out.symbols   = t.symbols;
   return out;
 }
 
@@ -477,6 +562,33 @@ dp_frame_add_derived (dp_frame_state_t *state, const char *name, size_t bits)
 }
 
 int
+dp_frame_set_count (dp_frame_state_t *state, const char *name,
+                    const char *first, const char *last, uint32_t unit_bits,
+                    int offset)
+{
+  if (!state || state->built)
+    return -1;
+  return dp_wfm_frame_set_count (&state->d, name, first, last, unit_bits,
+                                 offset);
+}
+
+int
+dp_frame_set_marker (dp_frame_state_t *state, const char *name)
+{
+  if (!state || state->built)
+    return -1;
+  return dp_wfm_frame_set_marker (&state->d, name);
+}
+
+int
+dp_frame_set_fixed (dp_frame_state_t *state, const char *name)
+{
+  if (!state || state->built)
+    return -1;
+  return dp_wfm_frame_set_fixed (&state->d, name);
+}
+
+int
 dp_frame_add_data (dp_frame_state_t *state, const char *name, size_t len)
 {
   /* The range the Field grammar accepts for `data:LEN`, so this door
@@ -492,7 +604,8 @@ dp_frame_add_data (dp_frame_state_t *state, const char *name, size_t len)
 
 int
 dp_frame_add_stage_over (dp_frame_state_t *state, int kind, const char *first,
-                         const char *last, uint32_t depth, uint32_t unit_bits)
+                         const char *last, uint32_t depth, uint32_t unit_bits,
+                         uint32_t emit_num, uint32_t emit_den)
 {
   if (!state || state->built)
     return -1;
@@ -502,6 +615,8 @@ dp_frame_add_stage_over (dp_frame_state_t *state, int kind, const char *first,
     return -1;
   state->d.stage[s].depth     = depth;
   state->d.stage[s].unit_bits = unit_bits;
+  state->d.stage[s].emit_num  = emit_num;
+  state->d.stage[s].emit_den  = emit_den;
   return s;
 }
 
@@ -530,8 +645,11 @@ dp_frame_read_field (dp_frame_state_t *state, const uint8_t *rx_bits,
 size_t
 dp_frame_read_field_bits_max_out (dp_frame_state_t *state, size_t rx_bits_len)
 {
-  (void)rx_bits_len; /* a field is at most the whole frame */
-  return state ? state->dl.frame_bits : 0u;
+  /* A field is at most the whole frame, and the read refuses fewer bits than
+     that, so before build() lays the frame out the bits given bound it. */
+  if (!state)
+    return 0u;
+  return state->built ? state->dl.frame_bits : rx_bits_len;
 }
 
 size_t

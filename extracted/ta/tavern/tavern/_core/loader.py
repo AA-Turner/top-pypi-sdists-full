@@ -48,7 +48,7 @@ class RememberComposer(Composer):
         self.get_event()
 
         # Compose the root node.
-        node = self.compose_node(None, None)  # ty: ignore[invalid-argument-type]
+        node = self.compose_node(None, None)
 
         # Drop the DOCUMENT-END event.
         self.get_event()
@@ -148,15 +148,17 @@ def get_include_dirs(loader_list: list[str]) -> Iterable[str]:
         environment-based include paths.
 
     Note:
-        The TAVERN_INCLUDE environment variable should contain colon-separated
-        directory paths. Environment variables in the paths will be expanded
+        The TAVERN_INCLUDE environment variable should contain directory paths
+        separated by os.pathsep (':' on Linux and macOS, ';' on Windows). Environment variables in the paths will be expanded
         using os.path.expandvars().
     """
     if IncludeLoader.env_path_list is None:
         if IncludeLoader.env_var_name in os.environ:
             IncludeLoader.env_path_list = [
                 os.path.expandvars(path_part)
-                for path_part in os.environ[IncludeLoader.env_var_name].split(":")
+                for path_part in os.environ[IncludeLoader.env_var_name].split(
+                    os.pathsep
+                )
             ]
         else:
             IncludeLoader.env_path_list = []

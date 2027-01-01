@@ -1,6 +1,6 @@
 /**
  * @file ccsds_tm_frame.h
- * @brief The CCSDS frame assembler — where the ASM goes, and the one place
+ * @brief The CCSDS frame, described — where the ASM goes, and the one place
  * the stages' disagreements about what they cover become visible.
  *
  * The four kernels in `ccsds_tm/` are each separately falsifiable against a
@@ -38,17 +38,14 @@
  * span makes the disagreement a value a test can assert, which is what
  * `test_ccsds_tm_frame` does against all three rows above.
  *
- * ## The packed/unpacked boundary lives here
+ * ## Packed octets and unpacked bits
  *
  * `ccsds_tm_rs.h` takes **packed** symbols, because a Reed-Solomon symbol is a
  * byte; `ccsds_tm.h` takes **unpacked** bits, one per byte, because a
- * randomiser and a convolutional coder are bit machines. Both are right, and
- * the conversion between them belongs to exactly one place rather than being
- * hidden inside a kernel that then only works for one caller.
- *
- * This is that place: @ref dp_ccsds_tm_frame_encode takes a Transfer Frame as
- * packed octets and returns unpacked channel symbols, the representation
- * `dp_wfm_frame_assemble` and the spreader already pass around. Octets go on the
+ * randomiser and a convolutional coder are bit machines. A described frame is
+ * unpacked bits throughout, the representation @ref dp_wfm_frame_assemble and
+ * the spreader pass around, so a caller that has octets unpacks them, and the
+ * outer code's stage packs what it needs. Octets go on the
  * wire **MSB-first** — figure 9-1 numbers the first transmitted bit of the
  * ASM as the most significant bit of `0x1A`, and 4.3.9.2 orders an R-S symbol
  * the same way.
@@ -112,7 +109,7 @@ extern "C"
   } dp_ccsds_tm_frame_span_t;
 
   /**
-   * @brief The shape of one CADU, and what each stage covered.
+   * @brief The shape of one CADU, and what each stage covers.
    *
    * The three stage spans are the point: @ref inner starts at bit 0 while
    * @ref outer and @ref randomised start after the marker, and that single
@@ -122,7 +119,7 @@ extern "C"
   {
     size_t block_bits; /**< The codeblock — or the frame, with no outer code */
     size_t cadu_bits;  /**< Marker plus block, i.e. the whole CADU */
-    size_t out_bits; /**< Channel symbols the encode writes         */
+    size_t out_bits; /**< Channel symbols the assembled frame has   */
 
     dp_ccsds_tm_frame_span_t marker;     /**< The ASM itself (9.4.1) */
     /** The R-S encoded data space (9.5.1)   */
@@ -137,7 +134,7 @@ extern "C"
    * @brief Work out the CADU shape for a config, without encoding anything.
    *
    * This is both the buffer-sizing call and the description of the coverage
-   * the encoder will apply, which is deliberate: a caller that sizes its
+   * a described frame has, which is deliberate: a caller that sizes its
    * buffer from one function and reasons about coverage from a comment is a
    * caller whose two beliefs can drift apart.
    *
@@ -145,7 +142,7 @@ extern "C"
    * @param frame_len  Transfer Frame length in **octets**.
    * @param out        Receives the layout; may be `NULL` to ask only for the
    *                   output length.
-   * @return The number of channel symbols the encode will write,
+   * @return The number of channel symbols the assembled frame has,
    *         or 0 if the configuration is refused — an interleaving depth
    *         outside 4.3.5.1's `{1, 2, 3, 4, 5, 8}`, an empty frame, or a
    *         frame that is not exactly `DP_CCSDS_TM_RS_K * rs_depth` octets
@@ -165,163 +162,13 @@ extern "C"
                            dp_ccsds_tm_frame_layout_t *out);
 
   /**
-   * @brief Encode one Transfer Frame into channel symbols.
-   *
-   * Runs whichever of the four stages @p cfg selects, each over the bits it
-   * covers and no others.
-   *
-   * ## The inner encoder belongs to the CALLER, because it is continuous
-   *
-   * 3.3.2 fixes the output as one uninterrupted symbol sequence with no
-   * per-frame flush, so the register carries from the last bit of one CADU
-   * into the first bit of the next. @p conv is where it lives. Pass the same
-   * one to every call in a stream; pass `NULL` for a frame encoded on its own.
-   *
-   * The difference is small and it is exactly where it hurts: measured on
-   * depth 1, encoding two frames with `NULL` differs from the continuous
-   * stream in **6 of 8288 symbols**, all of them in the first 7 symbols of
-   * frame 2 — the `K - 1 = 6` bits of register memory, landing on the ASM a
-   * receiver is trying to correlate. A matched Viterbi absorbs it, which is
-   * what makes this the same class as the inversion on G2 and the dual basis:
-   * self-consistent, decodes against a receiver of one's own construction,
-   * and not what the standard says.
-   *
-   * @param cfg        The coding to apply.
-   * @param conv       Inner-encoder state (@ref dp_conv_enc_t) carried across
-   *                   frames, or `NULL` to
-   *                   start from the all-zero register. Ignored when
-   *                   `cfg->convolutional` is 0.
-   * @param frame      @p frame_len **packed** octets, MSB-first on the wire.
-   * @param frame_len  Transfer Frame length in octets.
-   * @param out        Receives the **unpacked** channel symbols, one per byte.
-   * @param max_out    Capacity of @p out in symbols. The CADU is assembled in
-   *                   the TAIL of this buffer, so a short one is not a
-   *                   truncated result but a write past the end — hence a
-   *                   capacity rather than a comment telling you to call
-   *                   @ref dp_ccsds_tm_frame_layout first.
-   * @return The number of symbols written, or 0 if the configuration is
-   *         refused or @p max_out is too small — in which case @p out is
-   *         untouched.
-   *
-   * @code
-   * uint8_t frame[223 * 5];
-   * uint8_t sym[(32 + 255 * 5 * 8) * 2];
-   * const dp_ccsds_tm_frame_cfg_t cfg
-   *     = { .rs_depth = 5, .randomise = 1, .attach_asm = 1,
-   *         .convolutional = 1 };
-   * dp_conv_enc_t conv;
-   * dp_conv_enc_init (&conv);
-   * const size_t n
-   *     = dp_ccsds_tm_frame_encode (&cfg, &conv, frame, sizeof frame, sym,
-   *                         sizeof sym);
-   * @endcode
-   */
-  size_t dp_ccsds_tm_frame_encode (const dp_ccsds_tm_frame_cfg_t *cfg,
-                               dp_conv_enc_t               *conv,
-                           const uint8_t *frame, size_t frame_len,
-                           uint8_t *out, size_t max_out);
-
-  /**
-   * @brief What @ref dp_ccsds_tm_frame_decode found on the way through.
-   *
-   * The outer code **corrects** (`rs/rs_core.h`), so @ref rs_ok counts the
-   * codewords that are good *afterwards* — clean or repaired — and
-   * `rs_ok < rs_codewords` means the returned frame is **wrong in a way this
-   * function knows about**: at least one codeword was too far from any
-   * codeword to name. That is reported rather than folded into the return
-   * value because a caller doing frame accounting wants the count, and a
-   * caller wanting only good frames can compare the two.
-   *
-   * @ref rs_corrected and @ref rs_symbols are the work the outer code
-   * actually did. They are the honest measure of how hard the link is
-   * running: `rs_ok == rs_codewords` with a rising @ref rs_symbols is a
-   * margin being spent, and it is spent before it is lost.
-   */
-  typedef struct
-  {
-    size_t   frame_len;    /**< Transfer Frame octets written             */
-    unsigned rs_codewords; /**< Codewords decoded; 0 with no outer code   */
-    unsigned rs_ok;        /**< How many are valid after decoding         */
-    unsigned rs_corrected; /**< How many of those needed repair           */
-    unsigned rs_symbols;   /**< Symbol errors repaired across the block   */
-  } dp_ccsds_tm_frame_rx_t;
-
-  /**
-   * @brief Recover a Transfer Frame from the bits of one CADU.
-   *
-   * The mirror of @ref dp_ccsds_tm_frame_encode, over the same spans and reading
-   * the same @ref dp_ccsds_tm_frame_cfg_t — so the two cannot disagree about
-   * which stage covered what, which is the failure `ccsds_tm_frame.h` opens
-   * by describing.
-   *
-   * ## Where the inner code is, and why it is not here
-   *
-   * This begins **after** the inner decode and after frame synchronisation:
-   * @p cadu is one marker-plus-codeblock, already Viterbi-decoded and already
-   * aligned by @ref dp_ccsds_tm_asm_find. That is not an omission, it is the
-   * only place the boundary can go. A Viterbi is streaming and emits its
-   * decisions `depth` bits late, so the bits of one CADU are not a function
-   * of that CADU's symbols alone; and the marker that says where a CADU
-   * *starts* is only readable once the inner code has been undone. A function
-   * taking channel symbols would therefore have to own a decoder, a search
-   * window and a buffer — that is a streaming receiver object, and this is
-   * the pure per-frame chain it would call.
-   *
-   * Consistent with the encoder, where @ref dp_conv_enc_t belongs to the
-   * caller for the same reason: the inner code is continuous and the frame is
-   * not.
-   *
-   * ## What it undoes
-   *
-   * The marker is skipped, the randomiser is re-applied over the block span
-   * (10.3.4 — it is involutive, so the same call serves both directions), the
-   * block is packed back to octets MSB-first, and with an outer code each of
-   * the @c rs_depth interleaved codewords is **decoded** — up to `E = 16`
-   * symbol errors per codeword repaired, in place, before anything reads the
-   * frame. The Transfer Frame is the information section, which 4.4.1 keeps
-   * in the order it entered.
-   *
-   * @param cfg       The coding that was applied. Must match the transmitter.
-   * @param cadu      @p n_cadu unpacked CADU bits, one per byte.
-   * @param n_cadu    Number of CADU bits; must equal the layout's
-   *                  `cadu_bits` for this configuration.
-   * @param frame     Receives the recovered Transfer Frame, packed octets.
-   * @param max_frame Capacity of @p frame in octets.
-   * @param rx        Receives what was found; may be `NULL`.
-   * @return          Transfer Frame octets written, or 0 if the configuration
-   *                  is refused, @p n_cadu is not the layout's CADU length,
-   *                  or @p max_frame is too small — in which case @p frame is
-   *                  untouched.
-   *
-   * @code
-   * const dp_ccsds_tm_frame_cfg_t cfg
-   *     = { .rs_depth = 5, .randomise = 1, .attach_asm = 1,
-   *         .convolutional = 1 };
-   * dp_ccsds_tm_frame_layout_t lay;
-   * dp_ccsds_tm_frame_layout (&cfg, 223 * 5, &lay);
-   *
-   * uint8_t        frame[223 * 5];
-   * dp_ccsds_tm_frame_rx_t rx;
-   * // `cadu` is lay.cadu_bits of Viterbi output, ASM-aligned.
-   * const size_t n = dp_ccsds_tm_frame_decode (&cfg, cadu, lay.cadu_bits, frame,
-   *                                    sizeof frame, &rx);
-   * printf ("%zu octets, R-S %u/%u ok, %u symbols repaired\n", n, rx.rs_ok,
-   *         rx.rs_codewords, rx.rs_symbols);
-   * @endcode
-   */
-  size_t dp_ccsds_tm_frame_decode (const dp_ccsds_tm_frame_cfg_t *cfg,
-                               const uint8_t            *cadu,
-                           size_t n_cadu, uint8_t *frame, size_t max_frame,
-                           dp_ccsds_tm_frame_rx_t *rx);
-
-  /**
    * @brief This CADU as a @ref dp_wfm_frame_desc_t — the standard as DATA.
    *
    * The same fact `dp_CCSDS_TM_CONV` states about the inner code and
    * `dp_CCSDS_TM_RS` about the outer one, at the level of the frame: 131.0-B-3
    * section 9 is a CONFIGURATION of a general description, not a framer of
-   * its own. Three fields — the marker, the Transfer Frame, and the check
-   * symbols the outer code derives — and three stages whose covers are the
+   * its own. Three fields — `marker`, `frame` (the Transfer Frame) and
+   * `parity`, the check symbols the outer code derives — and three stages whose covers are the
    * whole of the coverage table this file opens with.
    *
    * The dependency runs THIS way on purpose. `wfm/wfm_frame.h` knows nothing
@@ -334,10 +181,29 @@ extern "C"
    *                    MSB-first — the representation the description works
    *                    in, so the packed/unpacked boundary is crossed by the
    *                    caller and is visible rather than hidden in a kernel.
+   *                    They are pointed at and not copied, so they have to
+   *                    outlive the description, and writing the next frame
+   *                    over them needs no new one.
    *                    May be `NULL` to describe the geometry alone.
    * @param out         receives the description.
    * @return 0, or -1 if the configuration is refused — the same refusals
    *         @ref dp_ccsds_tm_frame_layout applies, for the same reasons.
+   *
+   * @code
+   * uint8_t bits[223 * 5 * 8];                  // the frame, one bit a byte
+   * uint8_t sym[(32 + 255 * 5 * 8) * 2];
+   * const dp_ccsds_tm_frame_cfg_t cfg
+   *     = { .rs_depth = 5, .randomise = 1, .attach_asm = 1,
+   *         .convolutional = 1 };
+   * dp_conv_enc_t       conv;                   // one for the whole stream
+   * dp_wfm_frame_desc_t frame;
+   * dp_wfm_frame_ops_t  ops;
+   * dp_conv_enc_init (&conv);
+   * dp_ccsds_tm_frame_ops (&ops, &conv);
+   * dp_ccsds_tm_frame_describe (&cfg, 223 * 5, bits, &frame);
+   * // for every frame: fill `bits`, then
+   * const size_t n = dp_wfm_frame_assemble (&frame, &ops, sym, sizeof sym);
+   * @endcode
    */
   int dp_ccsds_tm_frame_describe (const dp_ccsds_tm_frame_cfg_t *cfg,
                                size_t frame_len, const uint8_t *frame_bits,
@@ -347,17 +213,30 @@ extern "C"
    * @brief The kernels a described CADU is assembled with.
    *
    * The outer code, the randomiser and the inner code, as the transforms
-   * @ref dp_wfm_frame_assemble calls. Each one is the same function
-   * @ref dp_ccsds_tm_frame_encode calls, so the two paths cannot come to
-   * disagree about what a stage does — only about which bits it is handed,
-   * and that is what the description states.
+   * @ref dp_wfm_frame_assemble calls. Which bits each one is handed is what
+   * the description states.
    *
-   * @param out   receives the table.
-   * @param conv  inner-encoder state carried across frames, or `NULL` to
-   *              start each frame from the all-zero register. Exactly
-   *              @ref dp_ccsds_tm_frame_encode's @p conv, and it matters for
-   *              the same reason: 3.3.2 fixes one uninterrupted symbol
-   *              sequence.
+   * ## The inner encoder belongs to the CALLER, because it is continuous
+   *
+   * 3.3.2 fixes the output as one uninterrupted symbol sequence with no
+   * per-frame flush, so the register carries from the last bit of one CADU
+   * into the first bit of the next. @p conv is where it lives. Give one table
+   * made with it to every assemble in a stream; pass `NULL` for a frame coded
+   * on its own.
+   *
+   * The difference is small and it is exactly where it hurts: measured on
+   * depth 1, coding two frames with `NULL` differs from the continuous
+   * stream in **6 of 8288 symbols**, all of them in the first 7 symbols of
+   * frame 2 — the `K - 1 = 6` bits of register memory, landing on the ASM a
+   * receiver is trying to correlate. A matched Viterbi absorbs it, which is
+   * what makes this the same class as the inversion on G2 and the dual basis:
+   * self-consistent, decodes against a receiver of one's own construction,
+   * and not what the standard says.
+   *
+   * @param out   receives the table, which keeps @p conv.
+   * @param conv  inner-encoder state (@ref dp_conv_enc_t) carried across
+   *              frames, or `NULL` to start each frame from the all-zero
+   *              register.
    */
   void dp_ccsds_tm_frame_ops (dp_wfm_frame_ops_t *out, dp_conv_enc_t *conv);
 

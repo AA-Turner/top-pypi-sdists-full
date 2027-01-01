@@ -1,0 +1,44 @@
+Metadata-Version: 2.4
+Name: aiosendspin
+Version: 14.0.2
+Summary: Async Python implementation of the Sendspin Protocol.
+Author-email: Sendspin Protocol Authors <sendspin@openhomefoundation.org>
+License: Apache-2.0
+Classifier: Environment :: Console
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Requires-Python: >=3.12
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: aiohttp>=3.14.3
+Requires-Dist: cpace>=0.1.0
+Requires-Dist: cryptography>=44.0.1
+Requires-Dist: mashumaro>=3.14
+Requires-Dist: noiseprotocol>=0.3.1
+Requires-Dist: zeroconf>=0.149.16
+Provides-Extra: server
+Requires-Dist: av>=15.0.0; extra == "server"
+Requires-Dist: numpy>=2.1; extra == "server"
+Requires-Dist: pillow>=12.3.0; extra == "server"
+Provides-Extra: source
+Requires-Dist: av>=15.0.0; extra == "source"
+Requires-Dist: numpy>=2.1; extra == "source"
+Provides-Extra: asrc
+Requires-Dist: av>=15.0.0; extra == "asrc"
+Requires-Dist: numpy>=2.1; extra == "asrc"
+Requires-Dist: soxr>=1.1.0; extra == "asrc"
+Dynamic: license-file
+
+# aiosendspin
+
+[![pypi_badge](https://img.shields.io/pypi/v/aiosendspin.svg)](https://pypi.python.org/pypi/aiosendspin)
+
+Async Python library implementing the [Sendspin Protocol](https://github.com/Sendspin/spec).
+
+For a WIP reference implementation of a server using this library, see [Music Assistant](https://github.com/music-assistant/server/tree/sendspin/music_assistant/providers/sendspin)
+
+[![A project from the Open Home Foundation](https://www.openhomefoundation.org/badges/ohf-project.png)](https://www.openhomefoundation.org/)
+
+## Player
+
+For a ready-to-use synchronized audio player, see the [sendspin](https://github.com/Sendspin/sendspin) package.

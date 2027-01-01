@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -32,13 +32,12 @@ try:
         sys.exit("[!] wrong installation detected (missing modules). Visit 'https://github.com/sqlmapproject/sqlmap/#installation' for further details")
 
     import bdb
-    import glob
     import inspect
     import json
     import logging
     import os
     import re
-    import shutil
+    import signal
     import sys
     import tempfile
     import threading
@@ -73,12 +72,12 @@ try:
     from lib.core.common import createGithubIssue
     from lib.core.common import dataToStdout
     from lib.core.common import extractRegexResult
-    from lib.core.common import filterNone
     from lib.core.common import getDaysFromLastUpdate
     from lib.core.common import getFileItems
     from lib.core.common import getSafeExString
     from lib.core.common import maskSensitiveData
     from lib.core.common import openFile
+    from lib.core.common import removeTemporaryDirectory
     from lib.core.common import setPaths
     from lib.core.common import weAreFrozen
     from lib.core.convert import getUnicode
@@ -90,7 +89,6 @@ try:
     from lib.core.data import conf
     from lib.core.data import kb
     from lib.core.datatype import OrderedSet
-    from lib.core.enums import MKSTEMP_PREFIX
     from lib.core.exception import SqlmapBaseException
     from lib.core.exception import SqlmapShellQuitException
     from lib.core.exception import SqlmapSilentQuitException
@@ -103,6 +101,7 @@ try:
     from lib.core.settings import IS_WIN
     from lib.core.settings import LAST_UPDATE_NAGGING_DAYS
     from lib.core.settings import LEGAL_DISCLAIMER
+    from lib.core.settings import TERMINATE_TIMEOUT
     from lib.core.settings import THREAD_FINALIZATION_TIMEOUT
     from lib.core.settings import UNICODE_ENCODING
     from lib.core.settings import VERSION
@@ -136,7 +135,7 @@ def checkEnvironment():
         os.path.isdir(modulePath())
     except UnicodeEncodeError:
         errMsg = "your system does not properly handle non-ASCII paths. "
-        errMsg += "Please move the sqlmap's directory to the other location"
+        errMsg += "Please move sqlmap's directory to another location"
         logger.critical(errMsg)
         raise SystemExit
 
@@ -158,8 +157,8 @@ def checkEnvironment():
 
     if repackaged:
         errMsg = "this sqlmap instance appears to be running from inside a third-party "
-        errMsg += "repackage. sqlmap is free and open source under the GPL (https://sqlmap.org). "
-        errMsg += "embedding it into proprietary or paid software requires a separate commercial "
+        errMsg += "repackaged distribution. sqlmap is free and open source under the GPL (https://sqlmap.org). "
+        errMsg += "Embedding it into proprietary or paid software requires a separate commercial "
         errMsg += "license (sales@sqlmap.org)"
         logger.critical(errMsg)
         raise SystemExit
@@ -172,10 +171,37 @@ def checkEnvironment():
         for _ in ("SqlmapBaseException", "SqlmapShellQuitException", "SqlmapSilentQuitException", "SqlmapUserQuitException"):
             globals()[_] = getattr(sys.modules["lib.core.exception"], _)
 
+def terminateHandler(signum, frame):
+    """
+    Used for stopping a run started by the REST API (or user interfaces), without losing what was retrieved so far
+    """
+
+    signal.signal(signum, signal.SIG_DFL)
+
+    if os.getpid() != conf.get("pid"):                                     # Note: e.g. process used for cracking of hashes
+        os._exit(1)
+
+    def _abort():
+        for process in getattr(sys.modules.get("multiprocessing"), "active_children", list)():
+            process.terminate()
+        os._exit(1)
+
+    thread = threading.Timer(TERMINATE_TIMEOUT, _abort)                    # Note: in case that something is stuck
+    thread.daemon = True
+    thread.start()
+
+    # Note: same as Ctrl+C, partially dumped table is being provided too (contrary to the detection phase, where user would be asked how to proceed, and multiple targets, where the next one would follow)
+    raise KeyboardInterrupt if kb.get("fingerprinted") and not conf.get("multipleTargets") and (conf.get("dumpTable") or conf.get("dumpAll")) else SystemExit(1)
+
 def main():
     """
     Main function of sqlmap when running from command line.
     """
+
+    # a multiprocessing 'spawn' worker still bootstrapping must never run the scan itself (e.g. a launcher re-executing
+    # this script as '__main__' when the worker imports it - #6200); bail out, so the parent can fall back to a single process
+    if getattr(sys.modules.get("multiprocessing") and sys.modules["multiprocessing"].current_process(), "_inheriting", False):
+        return
 
     try:
         dirtyPatches()
@@ -187,22 +213,25 @@ def main():
         # Store original command line options for possible later restoration
         args = cmdLineParser()
         cmdLineOptions.update(args.__dict__ if hasattr(args, "__dict__") else args)
-        initOptions(cmdLineOptions)
+        try:
+            initOptions(cmdLineOptions)
+        finally:                                                           # Note: invalid options have to be reported too
+            if conf.get("api"):
+                # heavy imports
+                from lib.utils.api import StdDbOut
+                from lib.utils.api import setRestAPILog
+
+                # Overwrite system standard output and standard error to write
+                # to an IPC database
+                sys.stdout = StdDbOut(conf.taskid, messagetype="stdout")
+                sys.stderr = StdDbOut(conf.taskid, messagetype="stderr")
+                conf.pid = os.getpid()
+
+                setRestAPILog()
+                signal.signal(signal.SIGTERM, terminateHandler)
 
         if checkPipedInput():
             conf.batch = True
-
-        if conf.get("api"):
-            # heavy imports
-            from lib.utils.api import StdDbOut
-            from lib.utils.api import setRestAPILog
-
-            # Overwrite system standard output and standard error to write
-            # to an IPC database
-            sys.stdout = StdDbOut(conf.taskid, messagetype="stdout")
-            sys.stderr = StdDbOut(conf.taskid, messagetype="stderr")
-
-            setRestAPILog()
 
         conf.showTime = True
         dataToStdout("[!] legal disclaimer: %s\n\n" % LEGAL_DISCLAIMER, forceOutput=True)
@@ -310,6 +339,11 @@ def main():
     except SystemExit as ex:
         os._exitcode = ex.code or 0
 
+        if kb.get("timeLimitReached"):
+            warnMsg = "time limit of %g second(s) set by option '--time-limit' has been reached. " % conf.timeLimit
+            warnMsg += "Data retrieved so far is stored in the session file, so you can continue by rerunning the same command"
+            logger.warning(warnMsg)
+
     except:
         print()
         errMsg = unhandledExceptionMessage()
@@ -406,7 +440,7 @@ def main():
             raise SystemExit
 
         elif all(_ in excMsg for _ in ("scramble_caching_sha2", "TypeError")):
-            errMsg = "please downgrade the 'PyMySQL' package (=< 0.8.1) "
+            errMsg = "please downgrade the 'PyMySQL' package (<= 0.8.1) "
             errMsg += "(Reference: 'https://github.com/PyMySQL/PyMySQL/issues/700')"
             logger.critical(errMsg)
             raise SystemExit
@@ -431,14 +465,14 @@ def main():
             raise SystemExit
 
         elif any(_ in excMsg for _ in ("AttributeError:", "TypeError:")) and re.search(r"3\.11\.\d+a", sys.version):
-            errMsg = "there is a known issue when sqlmap is run with ALPHA versions of Python 3.11. "
+            errMsg = "there is a known issue when sqlmap is run with alpha versions of Python 3.11. "
             errMsg += "Please download a stable Python version"
             logger.critical(errMsg)
             raise SystemExit
 
         elif all(_ in excMsg for _ in ("Resource temporarily unavailable", "os.fork()", "dictionaryAttack")):
             errMsg = "there has been a problem while running the multiprocessing hash cracking. "
-            errMsg += "Please rerun with option '--threads=1'"
+            errMsg += "Please rerun with switch '--disable-multi'"
             logger.critical(errMsg)
             raise SystemExit
 
@@ -457,12 +491,12 @@ def main():
             raise SystemExit
 
         elif all(_ in excMsg for _ in ("pymysql", "configparser")):
-            errMsg = "wrong initialization of 'pymsql' detected (using Python3 dependencies)"
+            errMsg = "wrong initialization of 'pymysql' detected (using Python 3 dependencies)"
             logger.critical(errMsg)
             raise SystemExit
 
         elif all(_ in excMsg for _ in ("drda", "to_bytes")):
-            errMsg = "wrong initialization of 'drda' detected (using Python3 syntax)"
+            errMsg = "wrong initialization of 'drda' detected (using Python 3 syntax)"
             logger.critical(errMsg)
             raise SystemExit
 
@@ -473,7 +507,7 @@ def main():
             raise SystemExit
 
         elif all(_ in excMsg for _ in ("window = tkinter.Tk()",)):
-            errMsg = "there has been a problem in initialization of GUI interface "
+            errMsg = "there has been a problem in initialization of the GUI "
             errMsg += "('%s')" % excMsg.strip().split('\n')[-1]
             logger.critical(errMsg)
             raise SystemExit
@@ -496,7 +530,7 @@ def main():
 
         elif valid is False:
             errMsg = "code checksum failed (turning off automatic issue creation). "
-            errMsg += "You should retrieve the latest development version from official GitHub "
+            errMsg += "You should retrieve the latest development version from the official GitHub "
             errMsg += "repository at '%s'" % GIT_PAGE
             logger.critical(errMsg)
             print()
@@ -530,9 +564,9 @@ def main():
             logger.critical(errMsg)
             raise SystemExit
 
-        elif all(_ in excMsg for _ in ("No such file", "_'")):
+        elif all(_ in excMsg for _ in ("No such file", "_'")) or re.search(r"(?m)^SyntaxError: invalid (non-printable )?character", excMsg):  # Note: source code is ASCII only
             errMsg = "corrupted installation detected ('%s'). " % excMsg.strip().split('\n')[-1]
-            errMsg += "You should retrieve the latest development version from official GitHub "
+            errMsg += "You should retrieve the latest development version from the official GitHub "
             errMsg += "repository at '%s'" % GIT_PAGE
             logger.critical(errMsg)
             raise SystemExit
@@ -544,7 +578,7 @@ def main():
 
         elif "'DictObject' object has no attribute '" in excMsg and all(_ in errMsg for _ in ("(fingerprinted)", "(identified)")):
             errMsg = "there has been a problem in enumeration. "
-            errMsg += "Because of a considerable chance of false-positive case "
+            errMsg += "Because of a considerable chance of a false positive, "
             errMsg += "you are advised to rerun with switch '--flush-session'"
             logger.critical(errMsg)
             raise SystemExit
@@ -560,38 +594,16 @@ def main():
             raise SystemExit
 
         elif "AttributeError: 'module' object has no attribute 'F_GETFD'" in excMsg:
-            errMsg = "invalid runtime (\"%s\") " % excMsg.split("Error: ")[-1].strip()
+            errMsg = "invalid runtime ('%s') " % excMsg.split("Error: ")[-1].strip()
             errMsg += "(Reference: 'https://stackoverflow.com/a/38841364' & 'https://bugs.python.org/issue24944#msg249231')"
             logger.critical(errMsg)
             raise SystemExit
 
         elif "bad marshal data (unknown type code)" in excMsg:
             match = re.search(r"\s*(.+)\s+ValueError", excMsg)
-            errMsg = "one of your .pyc files are corrupted%s" % (" ('%s')" % match.group(1) if match else "")
+            errMsg = "one of your .pyc files is corrupted%s" % (" ('%s')" % match.group(1) if match else "")
             errMsg += ". Please delete .pyc files on your system to fix the problem"
             logger.critical(errMsg)
-            raise SystemExit
-
-        elif (sys._jit.is_enabled() if hasattr(sys, "_jit") else (sys.version_info >= (3, 13) and os.environ.get("PYTHON_JIT") == '1')):
-            errMsg = "the experimental Python JIT compiler is turned on. CPython has an open defect where "
-            errMsg += "the tier-2 optimizer runs the wrong instruction stream against a correct frame, raising "
-            errMsg += "exceptions that the executed code cannot produce "
-            errMsg += "(Reference: 'https://github.com/python/cpython/issues/156319'). Please rerun with it "
-            errMsg += "turned off (e.g. 'PYTHON_JIT=0') and report the problem only if it still occurs"
-            logger.critical(errMsg)
-            print()
-            dataToStdout(excMsg)
-            raise SystemExit
-
-        elif re.search(r"(?m)^CPU: .*Intel.*\bFamily 6 Model (183|191)\b", errMsg):
-            errMsg = "your CPU is an Intel 13th/14th Gen desktop processor, prone to the Vmin Shift instability "
-            errMsg += "which makes programs raise exceptions that the executed code cannot produce "
-            errMsg += "(Reference: 'https://www.intel.com/content/www/us/en/support/articles/000102331/processors.html'). "
-            errMsg += "Please update your BIOS (microcode 0x12F or later), use 'Intel Default Settings' and "
-            errMsg += "report the problem only if it is consistently reproducible"
-            logger.critical(errMsg)
-            print()
-            dataToStdout(excMsg)
             raise SystemExit
 
         for match in re.finditer(r'File "(.+?)", line', excMsg):
@@ -610,6 +622,13 @@ def main():
 
         errMsg = maskSensitiveData(errMsg)
         excMsg = maskSensitiveData(excMsg)
+
+        # Note: such CPU occasionally executes a wrong instruction, raising exceptions that the code can't produce (Reference: https://github.com/python/cpython/issues/159764)
+        if re.search(r"(?m)^CPU: .*Intel.*\bFamily 6 Model (183|191)\b", errMsg):
+            warnMsg = "your CPU is an Intel 13th/14th Gen processor, prone to the Vmin Shift instability which causes random errors in any program "
+            warnMsg += "(Reference: 'https://www.intel.com/content/www/us/en/support/articles/000102331/processors.html'). "
+            warnMsg += "If this one is not reproducible, please update your BIOS (microcode 0x12F or later) and use 'Intel Default Settings'"
+            logger.warning(warnMsg)
 
         if conf.get("api") or not valid or kb.get("lastCtrlCTime"):
             logger.critical("%s\n%s" % (errMsg, excMsg))
@@ -634,6 +653,7 @@ def main():
                 logger.info("JSON report written to '%s'" % conf.reportJson)
             except Exception as ex:
                 logger.error("unable to write JSON report to '%s' ('%s')" % (conf.reportJson, getSafeExString(ex)))
+                os._exitcode = 1
             finally:
                 try:
                     conf.reportCollector.disconnect()
@@ -646,33 +666,28 @@ def main():
         kb.threadException = True
 
         for tempDir in conf.get("tempDirs", []):
-            for prefix in (MKSTEMP_PREFIX.IPC, MKSTEMP_PREFIX.TESTING, MKSTEMP_PREFIX.COOKIE_JAR, MKSTEMP_PREFIX.BIG_ARRAY):
-                for filepath in glob.glob(os.path.join(tempDir, "%s*" % prefix)):
-                    try:
-                        os.remove(filepath)
-                    except OSError:
-                        pass
-
-            if any((conf.vulnTest, conf.fpTest, conf.smokeTest, conf.payloadLint, conf.apiTest)) or not filterNone(filepath for filepath in glob.glob(os.path.join(tempDir, '*')) if not any(filepath.endswith(_) for _ in (".lock", ".exe", ".so", '_'))):  # ignore junk files
-                try:
-                    shutil.rmtree(tempDir, ignore_errors=True)
-                except OSError:
-                    pass
+            removeTemporaryDirectory(tempDir, force=any((conf.vulnTest, conf.fpTest, conf.smokeTest, conf.payloadLint, conf.apiTest)))
 
         # Note: --time-limit must not interrupt the final cleanup (e.g. session flush or HAR file writing)
         conf.timeLimit = None
 
         if conf.get("hashDB"):
-            conf.hashDB.flush()
-            conf.hashDB.close()         # NOTE: because of PyPy
+            try:
+                conf.hashDB.flush()
+            except Exception as ex:     # e.g. session file that can't be opened
+                logger.critical(getSafeExString(ex))
+            finally:
+                conf.hashDB.close()         # NOTE: because of PyPy
 
-        if conf.get("harFile"):
+        if conf.get("harFile") and conf.get("httpCollector"):    # Note: collector is missing in case of an error in the (early) initialization phase
             try:
                 with openFile(conf.harFile, "w+") as f:
                     json.dump(conf.httpCollector.obtain(), fp=f, indent=4, separators=(',', ': '))
             except SqlmapBaseException as ex:
                 errMsg = getSafeExString(ex)
                 logger.critical(errMsg)
+            except (IOError, OSError) as ex:
+                logger.error("unable to write HAR file to '%s' ('%s')" % (conf.harFile, getSafeExString(ex)))
 
         if conf.get("api"):
             conf.databaseCursor.disconnect()
@@ -702,7 +717,13 @@ if __name__ == "__main__":
     except:
         traceback.print_exc()
     finally:
-        # Reference: http://stackoverflow.com/questions/1635080/terminate-a-multi-thread-python-program
+        # Reference: https://docs.python.org/3/library/signal.html#note-on-sigpipe
+        try:
+            sys.stdout.flush()
+        except (IOError, OSError, ValueError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+
+        # Reference: https://stackoverflow.com/questions/1635080/terminate-a-multi-thread-python-program
         if threading.active_count() > 1:
             os._exit(getattr(os, "_exitcode", 0))
         else:

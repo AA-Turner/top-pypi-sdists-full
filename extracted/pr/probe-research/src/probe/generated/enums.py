@@ -89,7 +89,7 @@ class ActionKind(StrEnum):
     message_agent = 'message_agent'
     write_note = 'write_note'
     submit_job = 'submit_job'
-    release_node = 'release_node'
+    release_machine = 'release_machine'
     resume_session = 'resume_session'
 
 
@@ -158,16 +158,16 @@ class AlertKind(StrEnum):
     unlinked_job = 'unlinked_job'
     files_withheld = 'files_withheld'
     code_not_tracked = 'code_not_tracked'
-    node_silent = 'node_silent'
-    node_restarted = 'node_restarted'
-    node_stopped = 'node_stopped'
-    node_gpu_lost = 'node_gpu_lost'
-    node_disk_low = 'node_disk_low'
-    node_oom_kill = 'node_oom_kill'
-    node_job_ended = 'node_job_ended'
-    node_idle = 'node_idle'
+    machine_silent = 'machine_silent'
+    machine_restarted = 'machine_restarted'
+    machine_stopped = 'machine_stopped'
+    machine_gpu_lost = 'machine_gpu_lost'
+    machine_disk_low = 'machine_disk_low'
+    machine_oom_kill = 'machine_oom_kill'
+    machine_job_ended = 'machine_job_ended'
+    machine_idle = 'machine_idle'
     gpus_idle = 'gpus_idle'
-    burst_node_idle = 'burst_node_idle'
+    burst_machine_idle = 'burst_machine_idle'
     gpus_stalled = 'gpus_stalled'
     session_idle = 'session_idle'
     session_crashed = 'session_crashed'
@@ -183,7 +183,7 @@ class Scope(StrEnum):
     message_agent = 'message_agent'
     resume_session = 'resume_session'
     submit_job = 'submit_job'
-    release_node = 'release_node'
+    release_machine = 'release_machine'
 
 
 class Template(StrEnum):
@@ -222,16 +222,16 @@ class AlertKinds1Enum(StrEnum):
     unlinked_job = 'unlinked_job'
     files_withheld = 'files_withheld'
     code_not_tracked = 'code_not_tracked'
-    node_silent = 'node_silent'
-    node_restarted = 'node_restarted'
-    node_stopped = 'node_stopped'
-    node_gpu_lost = 'node_gpu_lost'
-    node_disk_low = 'node_disk_low'
-    node_oom_kill = 'node_oom_kill'
-    node_job_ended = 'node_job_ended'
-    node_idle = 'node_idle'
+    machine_silent = 'machine_silent'
+    machine_restarted = 'machine_restarted'
+    machine_stopped = 'machine_stopped'
+    machine_gpu_lost = 'machine_gpu_lost'
+    machine_disk_low = 'machine_disk_low'
+    machine_oom_kill = 'machine_oom_kill'
+    machine_job_ended = 'machine_job_ended'
+    machine_idle = 'machine_idle'
     gpus_idle = 'gpus_idle'
-    burst_node_idle = 'burst_node_idle'
+    burst_machine_idle = 'burst_machine_idle'
     gpus_stalled = 'gpus_stalled'
     session_idle = 'session_idle'
     session_crashed = 'session_crashed'
@@ -247,7 +247,7 @@ class Scopes1Enum(StrEnum):
     message_agent = 'message_agent'
     resume_session = 'resume_session'
     submit_job = 'submit_job'
-    release_node = 'release_node'
+    release_machine = 'release_machine'
 
 
 class Id(StrEnum):
@@ -525,7 +525,7 @@ class CanvasInclude(StrEnum):
     papers = 'papers'
 
 
-class CanvasPaperEdgeType(StrEnum):
+class CanvasPaperRelationType(StrEnum):
     """
     `cites` as the citation graph computes it; the others as stored. Listed
     in the order a capped board keeps them: the declared links first.
@@ -1310,6 +1310,7 @@ class EmailChoice(StrEnum):
 
 
 class EmailKind(StrEnum):
+    notifications = 'notifications'
     live_run = 'live_run'
     run_failed = 'run_failed'
     run_quiet = 'run_quiet'
@@ -1756,6 +1757,14 @@ class GuardRule(StrEnum):
     css_layer = 'css_layer'
 
 
+class HardwareGap(StrEnum):
+    """
+    `Run.hardware_gap`; null when nothing explains it, or nothing is missing.
+    """
+
+    old_sdk = 'old_sdk'
+
+
 class HardwareRead(StrEnum):
     """
     What `POST /v1/series/latest` does with hardware.
@@ -2079,7 +2088,7 @@ class LineSource(StrEnum):
 
 class LineageEntityType(StrEnum):
     """
-    The endpoints a lineage edge can connect (closed set).
+    The endpoints a lineage relation can connect (closed set).
     """
 
     run = 'run'
@@ -2255,6 +2264,43 @@ class LossRole(StrEnum):
     critic = 'critic'
 
 
+class MachineEventKind(StrEnum):
+    """
+    What happened. A fact, never a diagnosis (D8).
+    """
+
+    gpu_lost = 'gpu_lost'
+    xid = 'xid'
+    ecc_error = 'ecc_error'
+    rows_remapped = 'rows_remapped'
+    nvlink_error = 'nvlink_error'
+    pcie_link_narrow = 'pcie_link_narrow'
+    oom_kill = 'oom_kill'
+    disk_low = 'disk_low'
+    disk_error = 'disk_error'
+    filesystem_read_only = 'filesystem_read_only'
+    memory_hardware_error = 'memory_hardware_error'
+    network_link_down = 'network_link_down'
+    network_errors = 'network_errors'
+    cloud_notice = 'cloud_notice'
+    node_condition = 'node_condition'
+    restarted = 'restarted'
+    silent = 'silent'
+    stopped = 'stopped'
+    clock_drift = 'clock_drift'
+
+
+class MachineKeySource(StrEnum):
+    """
+    Which identity rule produced the machine key (spec: Identity).
+    """
+
+    instance_id = 'instance_id'
+    k8s_node = 'k8s_node'
+    minted = 'minted'
+    pod_uid = 'pod_uid'
+
+
 class MachineSource(StrEnum):
     """
     Who listed a machine last: `probe compute connect`, or the queue reader of that scheduler.
@@ -2267,9 +2313,24 @@ class MachineSource(StrEnum):
     ray = 'ray'
 
 
+class MachineState(StrEnum):
+    """
+    Where a machine is. `silent` after missed reports; `released` on a goodbye or a provider answer;
+    `uninstalling` once an admin asked to remove Probe from it (its report ack carries the order).
+    """
+
+    active = 'active'
+    silent = 'silent'
+    released = 'released'
+    billing_unattended = 'billing_unattended'
+    unknown = 'unknown'
+    retired = 'retired'
+    uninstalling = 'uninstalling'
+
+
 class MachineStatus(StrEnum):
     """
-    An expected machine now: its node reports, it never reported, its node stopped, or its scheduler
+    An expected machine now: its machine reports, it never reported, its machine stopped, or its scheduler
     no longer lists it.
     """
 
@@ -2312,7 +2373,7 @@ class MatchSource(StrEnum):
 
 class MessageAnswer(StrEnum):
     """
-    A session's answer to an agent's message (`session_messages.answer`, 0559).
+    A session's answer to an agent's message (`agent_session_messages.answer`, 0559).
     """
 
     accept = 'accept'
@@ -2346,6 +2407,21 @@ class MessageLevel(StrEnum):
     evidence = 'evidence'
     consider = 'consider'
     act = 'act'
+
+
+class MessageRefusal(StrEnum):
+    """
+    Why a request about a chat's messages was refused: its `code`, and a chat's `refusal` in a check-in.
+    """
+
+    SESSION_NOT_FOUND = 'SESSION_NOT_FOUND'
+    SESSION_HAS_NO_OWNER = 'SESSION_HAS_NO_OWNER'
+    NOT_YOUR_SESSION = 'NOT_YOUR_SESSION'
+    WRONG_CREDENTIAL = 'WRONG_CREDENTIAL'
+    MESSAGE_NOT_FOUND = 'MESSAGE_NOT_FOUND'
+    DAEMON_INSTANCE_REQUIRED = 'DAEMON_INSTANCE_REQUIRED'
+    LEASE_LOST = 'LEASE_LOST'
+    ALREADY_ANSWERED = 'ALREADY_ANSWERED'
 
 
 class MessageSource(StrEnum):
@@ -2481,61 +2557,9 @@ class NextStep(StrEnum):
     edit_parent = 'edit_parent'
 
 
-class NodeEventKind(StrEnum):
-    """
-    What happened. A fact, never a diagnosis (D8).
-    """
-
-    gpu_lost = 'gpu_lost'
-    xid = 'xid'
-    ecc_error = 'ecc_error'
-    rows_remapped = 'rows_remapped'
-    nvlink_error = 'nvlink_error'
-    pcie_link_narrow = 'pcie_link_narrow'
-    oom_kill = 'oom_kill'
-    disk_low = 'disk_low'
-    disk_error = 'disk_error'
-    filesystem_read_only = 'filesystem_read_only'
-    memory_hardware_error = 'memory_hardware_error'
-    network_link_down = 'network_link_down'
-    network_errors = 'network_errors'
-    cloud_notice = 'cloud_notice'
-    node_condition = 'node_condition'
-    restarted = 'restarted'
-    silent = 'silent'
-    stopped = 'stopped'
-    clock_drift = 'clock_drift'
-
-
-class NodeKeySource(StrEnum):
-    """
-    Which identity rule produced the node key (spec: Identity).
-    """
-
-    instance_id = 'instance_id'
-    k8s_node = 'k8s_node'
-    minted = 'minted'
-    pod_uid = 'pod_uid'
-
-
 class NodeKind(StrEnum):
     primary = 'primary'
     suggested = 'suggested'
-
-
-class NodeState(StrEnum):
-    """
-    Where a node is. `silent` after missed reports; `released` on a goodbye or a provider answer;
-    `uninstalling` once an admin asked to remove Probe from it (its report ack carries the order).
-    """
-
-    active = 'active'
-    silent = 'silent'
-    released = 'released'
-    billing_unattended = 'billing_unattended'
-    unknown = 'unknown'
-    retired = 'retired'
-    uninstalling = 'uninstalling'
 
 
 class NoteCarrier(StrEnum):
@@ -2642,7 +2666,7 @@ class Operator(StrEnum):
 class OriginType(StrEnum):
     """
     What a node's origin is. Not `LineageEntityType`: an origin can be a
-    container that is never an edge end (a group, a workspace), and an
+    container that is never a relation end (a group, a workspace), and an
     experiment and a project -- one `projects` row type -- are
     named apart so a reader need not look the kind up.
     """
@@ -2679,6 +2703,18 @@ class Source1(StrEnum):
     lane = 'lane'
     agent = 'agent'
     human = 'human'
+
+
+class PagePinKind(StrEnum):
+    pane = 'pane'
+    metric_chart = 'metric_chart'
+    key_metrics = 'key_metrics'
+    parallel_coordinates = 'parallel_coordinates'
+    visual = 'visual'
+    run = 'run'
+    experiment = 'experiment'
+    task = 'task'
+    dataset = 'dataset'
 
 
 class PageSection(StrEnum):
@@ -2918,11 +2954,11 @@ class PaperMode(StrEnum):
 
 class PaperProvenance(StrEnum):
     """
-    How an edge came to be known -- four different strengths of claim.
+    How a relation came to be known -- four different strengths of claim.
 
-    Stored in `lineage_edges.provenance`, mandatory on any edge touching a paper
-    (`lineage_edges_paper_provenance_chk`). The UI must render these differently:
-    an inferred edge that looks like an observed one is a fabricated measurement,
+    Stored in `relations.provenance`, mandatory on any relation touching a paper
+    (`relations_paper_provenance_chk`). The UI must render these differently:
+    an inferred relation that looks like an observed one is a fabricated measurement,
     and a reader who cannot tell them apart trusts the weakest as much as the
     strongest.
     """
@@ -2936,7 +2972,7 @@ class PaperProvenance(StrEnum):
 class ParentProvenance(StrEnum):
     """
     How a run's declared parent is known: the run-side subset of
-    `lineage_edges.provenance` (`provider_citation` is a paper-only word).
+    `relations.provenance` (`provider_citation` is a paper-only word).
     """
 
     human = 'human'
@@ -2996,6 +3032,7 @@ class PinKind(StrEnum):
     What a pin shows: one view kind, the `kind` of its ref.
     """
 
+    project = 'project'
     pane = 'pane'
     metric_chart = 'metric_chart'
     key_metrics = 'key_metrics'
@@ -3382,21 +3419,6 @@ class ReferenceDirection(StrEnum):
     incoming = 'incoming'
 
 
-class Refusal(StrEnum):
-    """
-    Why a request was refused: the `code` of its 403 / 404.
-    """
-
-    SESSION_NOT_FOUND = 'SESSION_NOT_FOUND'
-    SESSION_HAS_NO_OWNER = 'SESSION_HAS_NO_OWNER'
-    NOT_YOUR_SESSION = 'NOT_YOUR_SESSION'
-    WRONG_CREDENTIAL = 'WRONG_CREDENTIAL'
-    MESSAGE_NOT_FOUND = 'MESSAGE_NOT_FOUND'
-    DAEMON_INSTANCE_REQUIRED = 'DAEMON_INSTANCE_REQUIRED'
-    LEASE_LOST = 'LEASE_LOST'
-    ALREADY_ANSWERED = 'ALREADY_ANSWERED'
-
-
 class Registered(StrEnum):
     """
     `GET /v1/catalog/datasets?registered=`: team datasets, run-logged
@@ -3616,6 +3638,12 @@ class RunStatus(StrEnum):
     untracked = 'untracked'
 
 
+class RunTextOutcome(StrEnum):
+    filled = 'filled'
+    equal = 'equal'
+    kept = 'kept'
+
+
 class RunType(StrEnum):
     """
     What a run is, as its creator declares it. Training and evaluation are phases inside a run, not types.
@@ -3626,11 +3654,6 @@ class RunType(StrEnum):
     general = 'general'
     sft = 'sft'
     rl = 'rl'
-
-
-class ObservedBy(StrEnum):
-    output_helper = 'output_helper'
-    node_agent = 'node_agent'
 
 
 class SQLSource(StrEnum):
@@ -3974,8 +3997,8 @@ class StageState(StrEnum):
 
 class StintEndReason(StrEnum):
     exited = 'exited'
-    node_gone = 'node_gone'
-    node_released = 'node_released'
+    machine_gone = 'machine_gone'
+    machine_released = 'machine_released'
     gpu_lost = 'gpu_lost'
     run_ended = 'run_ended'
 
@@ -4007,7 +4030,7 @@ class SubjectKind(StrEnum):
     """
 
     run = 'run'
-    node = 'node'
+    machine = 'machine'
     session = 'session'
     project = 'project'
     team = 'team'
@@ -4243,6 +4266,15 @@ class Tier(StrEnum):
     pro = 'pro'
 
 
+class TimelineImportSource(StrEnum):
+    """
+    The framework whose raw events a batch carries.
+    """
+
+    mastra = 'mastra'
+    generic = 'generic'
+
+
 class TimelineState(StrEnum):
     """
     Freshness verdict on a proxied read, rendered rather than hidden.
@@ -4273,15 +4305,6 @@ class TokenEndResult(StrEnum):
     writers_left = 'writers_left'
     busy = 'busy'
     already = 'already'
-
-
-class TraceSourceName(StrEnum):
-    """
-    The framework whose raw events a batch carries.
-    """
-
-    mastra = 'mastra'
-    generic = 'generic'
 
 
 class TranscriptState(StrEnum):
@@ -4402,8 +4425,8 @@ class Fn5(StrEnum):
 
 class UninstallStatus(StrEnum):
     """
-    Where a node's uninstall stands: only what the protocol confirms (D12). There is no "reached": a
-    report from an uninstalling node bumps `last_report_at` before its ack, so it proves nothing.
+    Where a machine's uninstall stands: only what the protocol confirms (D12). There is no "reached": a
+    report from an uninstalling machine bumps `last_report_at` before its ack, so it proves nothing.
     """
 
     ordered = 'ordered'
@@ -4459,7 +4482,7 @@ class UsageKind(StrEnum):
 
 class UseProvenance(StrEnum):
     """
-    How a run's use is known (`lineage_edges.provenance` on a `consumes` edge), the
+    How a run's use is known (`relations.provenance` on a `consumes` relation), the
     values `POST /v1/runs/{ref}/uses` takes. A paper's `provider_citation` is not one.
     """
 
@@ -4621,6 +4644,15 @@ class Lease(StrEnum):
     live = 'live'
     released = 'released'
     gone = 'gone'
+
+
+class WriterObserver(StrEnum):
+    """
+    The process still present to report a writer leaving.
+    """
+
+    machine_agent = 'machine_agent'
+    output_helper = 'output_helper'
 
 
 class WriterRoleModel(StrEnum):

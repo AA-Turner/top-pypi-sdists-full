@@ -1,0 +1,24 @@
+[semantic_release]
+commit_parser = "conventional-monorepo"
+tag_format = "pip-v{version}"
+version_toml = ["pyproject.toml:project.version"]
+commit_message = "chore(release): pip {version}"
+major_on_zero = false
+allow_zero_version = true
+build_command = "npm --prefix ../.. run release:locks"
+assets = ["package-lock.json", "packages/npm/package-lock.json", "packages/npm-tenantadmin/package-lock.json", "packages/npm-ams/package-lock.json", "packages/pip/uv.lock", "packages/pip-tenantadmin/uv.lock", "packages/cli/pip/uv.lock"]
+
+[semantic_release.commit_parser_options]
+path_filters = [".", "../../core-api/src", "../../core-api/packages"]  # the SDKs build their Core models from the Core API
+allowed_tags = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "style", "refactor", "test"]
+minor_tags = ["feat"]
+patch_tags = ["fix", "perf"]
+
+[semantic_release.branches.main]
+match = "main"
+
+[semantic_release.changelog.default_templates]
+changelog_file = "CHANGELOG.md"
+
+[semantic_release.remote]
+type = "github"

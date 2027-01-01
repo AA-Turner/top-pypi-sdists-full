@@ -2,7 +2,8 @@ from collections.abc import Callable, Iterator
 
 from xsdata.codegen.handlers import (
     AddAttributeSubstitutions,
-    AddNillableTextOverrides,
+    AddNillableContentOverrides,
+    CalculateAttributeOccurrences,
     CalculateAttributePaths,
     CreateCompoundFields,
     CreateWrapperFields,
@@ -10,10 +11,12 @@ from xsdata.codegen.handlers import (
     DetectCircularReferences,
     DisambiguateChoices,
     FilterClasses,
+    FlattenAlternatives,
     FlattenAttributeGroups,
     FlattenClassExtensions,
     MergeAttributes,
     MergeDuplicateClasses,
+    MergeUnionEnumerations,
     ProcessAttributeTypes,
     ProcessMixedContentClass,
     RenameDuplicateAttributes,
@@ -28,8 +31,7 @@ from xsdata.codegen.handlers import (
     ValidateAttributesOverrides,
     ValidateReferences,
 )
-from xsdata.codegen.mixins import ContainerInterface
-from xsdata.codegen.models import Class, Status
+from xsdata.codegen.models import AttrType, Class, Status
 from xsdata.codegen.stopwatch import stopwatch
 from xsdata.codegen.utils import ClassUtils
 from xsdata.codegen.validator import ClassValidator
@@ -49,7 +51,7 @@ class Steps:
     FINALIZE = 60
 
 
-class ClassContainer(ContainerInterface):
+class ClassContainer:
     """A class list wrapper with an easy access api.
 
     Args:
@@ -61,7 +63,7 @@ class ClassContainer(ContainerInterface):
         step: The current process step
     """
 
-    __slots__ = ("processors", "step")
+    __slots__ = ("config", "data", "processors", "step")
 
     def __init__(self, config: GeneratorConfig):
         """Initialize the container and all the class processors.
@@ -72,11 +74,14 @@ class ClassContainer(ContainerInterface):
         Args:
             config: The generator configuration instance
         """
-        super().__init__(config)
+        self.config = config
+        self.data: dict[str, list[Class]] = {}
         self.step: int = 0
         self.processors: dict[int, list] = {
             Steps.UNGROUP: [
+                MergeUnionEnumerations(),
                 FlattenAttributeGroups(self),
+                FlattenAlternatives(self),
             ],
             Steps.FLATTEN: [
                 CalculateAttributePaths(),
@@ -87,6 +92,7 @@ class ClassContainer(ContainerInterface):
                 AddAttributeSubstitutions(self),
                 ProcessAttributeTypes(self),
                 MergeAttributes(),
+                CalculateAttributeOccurrences(),
                 ProcessMixedContentClass(),
             ],
             Steps.SANITIZE: [
@@ -94,11 +100,11 @@ class ClassContainer(ContainerInterface):
                 RenameDuplicateAttributes(),
             ],
             Steps.RESOLVE: [
-                AddNillableTextOverrides(self),
+                AddNillableContentOverrides(self),
                 ValidateAttributesOverrides(self),
             ],
             Steps.CLEANUP: [
-                VacuumInnerClasses(),
+                VacuumInnerClasses(self),
             ],
             Steps.FINALIZE: [
                 DetectCircularReferences(self),
@@ -138,12 +144,12 @@ class ClassContainer(ContainerInterface):
                 return row
         return None
 
-    def find_inner(self, source: Class, qname: str) -> Class:
-        """Search by qualified name for a specific inner class or fail.
+    def find_inner(self, source: Class, attr_type: AttrType) -> Class:
+        """Search for the inner class of a forward type or fail.
 
         Args:
             source: The source class to search for the inner class
-            qname: The qualified name of the inner class to look up
+            attr_type: The attr type that refers to the inner class
 
         Returns:
             The inner class instance
@@ -151,29 +157,32 @@ class ClassContainer(ContainerInterface):
         Raises:
             CodeGenerationError: If the inner class is not found.
         """
-        inner = ClassUtils.find_nested(source, qname)
+        inner = ClassUtils.find_nested(source, attr_type)
         if inner.status < self.step:
             self.process_class(inner, self.step)
 
         return inner
 
-    def first(self, qname: str) -> Class:
-        """Return the first class that matches the qualified name.
+    def first(self, qname: str, condition: Callable = return_true) -> Class:
+        """Return the first class that matches the qualified name and condition.
+
+        Unlike find, the matching class is not processed for the current step.
 
         Args:
             qname: The qualified name of the class
+            condition: A user callable to filter further
 
         Returns:
             The first matching class
 
         Raises:
-            KeyError: If no class matches the qualified name
+            KeyError: If no class matches the qualified name and condition
         """
-        classes = self.data.get(qname)
-        if not classes:
-            raise KeyError(f"Class {qname} not found")
+        for row in self.data.get(qname, []):
+            if condition(row):
+                return row
 
-        return classes[0]
+        raise KeyError(f"Class {qname} not found")
 
     def process(self) -> None:
         """Run the processor and filter steps."""
@@ -196,13 +205,16 @@ class ClassContainer(ContainerInterface):
     def process_classes(self, step: int) -> None:
         """Run the given step processors for all classes.
 
+        The processors may add new classes to the container.
+
         Args:
             step: The step reference number
         """
         self.step = step
-        for obj in self:
-            if obj.status < step:
-                self.process_class(obj, step)
+        while pending := [obj for obj in self if obj.status < step]:
+            for obj in pending:
+                if obj.status < step:
+                    self.process_class(obj, step)
 
     def process_class(self, target: Class, step: int) -> None:
         """Run the step processors for the given class.

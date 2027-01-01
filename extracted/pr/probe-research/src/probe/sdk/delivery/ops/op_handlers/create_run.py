@@ -648,8 +648,9 @@ def bind_session_home(journal: Journal, op: dict, client: Any, op_path: Path) ->
     Its project set for another server or team never lands it there: it keeps waiting, and the op records that
     record (`HOME_TRIED_KEY`) so the rescue sweep asks for no drain again until the chat's project changes."""
     from ..awaited import get_session_home_wait
-    from ..waiting_creates import HOME_ELSEWHERE, fix_session_home, get_session_home_mark, load_chat_home
-    from ..ops import HOME_OF_SESSION_KEY, HOME_TRIED_KEY
+    from ..waiting_creates import HOME_ELSEWHERE, fix_session_home, load_chat_home
+    from ..ops import HOME_OF_SESSION_KEY
+    from .... import session_marker
 
     create = op.get("create")
     if not isinstance(create, dict) or create.get("project") or not create.get(HOME_OF_SESSION_KEY):
@@ -657,9 +658,9 @@ def bind_session_home(journal: Journal, op: dict, client: Any, op_path: Path) ->
     session_id = str(create[HOME_OF_SESSION_KEY])
     record, elsewhere = load_chat_home(session_id, client.settings)
     if record is None:
-        mark = get_session_home_mark(elsewhere)
-        if mark is not None and op.get(HOME_TRIED_KEY) != mark:
-            op[HOME_TRIED_KEY] = mark
+        mark = session_marker.get_session_home_mark(elsewhere)
+        if mark is not None and op.get(session_marker.HOME_TRIED_KEY) != mark:
+            op[session_marker.HOME_TRIED_KEY] = mark
             try:
                 _save_op(op_path, op)
             except OSError:

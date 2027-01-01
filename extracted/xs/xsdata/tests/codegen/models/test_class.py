@@ -13,6 +13,41 @@ from xsdata.utils.testing import (
 
 
 class ClassTests(FactoryTestCase):
+    def test_clone(self) -> None:
+        outer = ClassFactory.create()
+        inner = ClassFactory.elements(1)
+        inner.extensions.append(ExtensionFactory.reference("a"))
+        inner.content = {"a": [()]}
+        nested = ClassFactory.create()
+        inner.parent = outer
+        nested.parent = inner
+        inner.inner.append(nested)
+        outer.inner.append(inner)
+
+        actual = inner.clone(module="foo")
+
+        self.assertIs(outer, actual.parent)
+        self.assertEqual("foo", actual.module)
+        self.assertIsNot(inner.attrs[0], actual.attrs[0])
+        self.assertIsNot(inner.attrs[0].types[0], actual.attrs[0].types[0])
+        self.assertIsNot(inner.attrs[0].restrictions, actual.attrs[0].restrictions)
+        self.assertIsNot(nested, actual.inner[0])
+        self.assertIs(actual, actual.inner[0].parent)
+        self.assertIsNot(inner.content["a"], actual.content["a"])
+
+        source_ext, clone_ext = inner.extensions[0], actual.extensions[0]
+        self.assertEqual(source_ext, clone_ext)
+        self.assertIsNot(source_ext.type, clone_ext.type)
+        self.assertIsNot(source_ext.restrictions, clone_ext.restrictions)
+
+        for name, value in vars(inner).items():
+            if isinstance(value, (list, dict)):
+                self.assertIsNot(value, getattr(actual, name), name)
+
+        refs = {inner.ref, nested.ref, actual.ref, actual.inner[0].ref}
+        self.assertEqual(4, len(refs))
+        self.assertNotEqual(inner.ref, inner.clone().ref)
+
     def test_dependencies(self) -> None:
         obj = ClassFactory.create(
             attrs=[
@@ -133,10 +168,6 @@ class ClassTests(FactoryTestCase):
         self.assertTrue(ClassFactory.create(tag=Tag.ATTRIBUTE_GROUP).is_group)
         self.assertFalse(ClassFactory.create(tag=Tag.ELEMENT).is_group)
 
-    def test_property_ref(self) -> None:
-        obj = ClassFactory.create()
-        self.assertEqual(id(obj), obj.ref)
-
     def test_property_references(self) -> None:
         ext_1 = ExtensionFactory.create(AttrTypeFactory.create(reference=1))
         ext_2 = ExtensionFactory.create(AttrTypeFactory.create(reference=2))
@@ -175,26 +206,3 @@ class ClassTests(FactoryTestCase):
 
         obj = ClassFactory.create(mixed=True)
         self.assertTrue(obj.is_mixed)
-
-    def test_has_forward_ref(self) -> None:
-        forward_type = AttrTypeFactory.create("foo", forward=True)
-        circular_type = AttrTypeFactory.create("foo", circular=True)
-
-        obj = ClassFactory.elements(1)
-        self.assertFalse(obj.has_forward_ref())
-
-        obj.attrs[0].types.append(forward_type)
-        self.assertTrue(obj.has_forward_ref())
-
-        obj.attrs[0].types.pop()
-        obj.attrs[0].choices.append(AttrFactory.create())
-        obj.attrs[0].choices.append(AttrFactory.create(types=[circular_type]))
-        self.assertTrue(obj.has_forward_ref())
-
-        obj.attrs.clear()
-        self.assertFalse(obj.has_forward_ref())
-
-        inner = ClassFactory.elements(1)
-        inner.attrs[0].types.append(circular_type)
-        obj.inner.append(inner)
-        self.assertTrue(obj.has_forward_ref())

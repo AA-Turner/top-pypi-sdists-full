@@ -235,7 +235,7 @@ class MQTTResponse(BaseResponse):
             if msg.expected.get("unexpected"):
                 self._adderr(
                     "Got '%s' on topic '%s' marked as unexpected",
-                    msg.expected["payload"],
+                    msg.msg.payload,
                     topic,
                 )
 
@@ -353,7 +353,7 @@ class _MessageVerifier:
             payload = expected["json"]
             json_payload = True
 
-            if payload.pop("$ext", None):
+            if isinstance(payload, dict) and payload.pop("$ext", None):
                 raise exceptions.MisplacedExtBlockException(
                     "json",
                 )

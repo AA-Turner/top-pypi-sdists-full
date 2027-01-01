@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
+from naas_abi.apps.nexus.apps.api.app.core.workspace_seed_catalog import (
+    dump_catalog_seed,
+    parse_catalog_seed,
+)
+from naas_abi.apps.nexus.apps.api.app.models import (
+    AgentConfigModel,
+    ConversationModel,
+    GraphEdgeModel,
+    GraphNodeModel,
+    InferenceServerModel,
+    OrganizationModel,
+    UserModel,
+    WorkspaceModel,
+)
+from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import SqlDefaultsStore
+from naas_abi.apps.nexus.apps.api.app.services.people.port import status_of_row
+from naas_abi.apps.nexus.apps.api.app.services.workspaces.port import (
+    InferenceServerCreateInput,
+    InferenceServerRecord,
+    InferenceServerUpdateInput,
+    UserRecord,
+    WorkspaceCreateInput,
+    WorkspacePermissionPort,
+    WorkspaceRecord,
+    WorkspaceStatsRecord,
+    WorkspaceUpdateInput,
+    new_workspace_id,
+)
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+AsyncSessionGetter = Callable[[], AsyncSession | None]
+
+
+class WorkspaceSecondaryAdapterPostgres(WorkspacePermissionPort):
+    def __init__(self, db: AsyncSession | None = None, db_getter: AsyncSessionGetter | None = None):
+        self._db = db
+        self._db_getter = db_getter
+
+    @property
+    def db(self) -> AsyncSession:
+        if self._db is not None:
+            return self._db
+        if self._db_getter is None:
+            raise RuntimeError("WorkspaceSecondaryAdapterPostgres has no database binding")
+        db = self._db_getter()
+        if db is None:
+            raise RuntimeError("No database session bound in ServiceRegistry context")
+        return db
+
+    def container_defaults(self) -> SqlDefaultsStore:
+        """Where the access policy and default groups of what this adapter creates
+        are recorded: this adapter's session, so in the same transaction."""
+        return SqlDefaultsStore(self.db)
+
+    async def list_all_workspaces(self) -> list[WorkspaceRecord]:
+        result = await self.db.execute(select(WorkspaceModel).order_by(WorkspaceModel.name))
+        rows = [self._to_workspace_record(row) for row in result.scalars().all()]
+        return await self._apply_organizations(rows)
+
+    async def get_users_by_ids(self, user_ids: list[str]) -> dict[str, UserRecord]:
+        if not user_ids:
+            return {}
+        result = await self.db.execute(select(UserModel).where(UserModel.id.in_(user_ids)))
+        return {
+            user.id: UserRecord(
+                id=user.id,
+                email=user.email,
+                name=user.name,
+                avatar=user.avatar,
+                status=status_of_row(user),
+            )
+            for user in result.scalars().all()
+        }
+
+    @staticmethod
+    def _to_workspace_record(model: WorkspaceModel) -> WorkspaceRecord:
+        return WorkspaceRecord(
+            id=model.id,
+            name=model.name,
+            slug=model.slug,
+            owner_id=model.owner_id,
+            organization_id=model.organization_id,
+            logo_url=model.logo_url,
+            logo_emoji=model.logo_emoji,
+            primary_color=model.primary_color,
+            accent_color=model.accent_color,
+            background_color=model.background_color,
+            background_image_url=model.background_image_url,
+            sidebar_color=model.sidebar_color,
+            font_family=model.font_family,
+            description=model.description,
+            workspace_group=model.workspace_group,
+            language=model.language,
+            catalog_seed=parse_catalog_seed(getattr(model, "catalog_seed", None)),
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    @staticmethod
+    def _to_inference_server_record(model: InferenceServerModel) -> InferenceServerRecord:
+        return InferenceServerRecord(
+            id=model.id,
+            workspace_id=model.workspace_id,
+            name=model.name,
+            type=model.type,
+            endpoint=model.endpoint,
+            description=model.description,
+            enabled=model.enabled,
+            api_key=model.api_key,
+            health_path=model.health_path,
+            models_path=model.models_path,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    async def _apply_organizations(self, rows: list[WorkspaceRecord]) -> list[WorkspaceRecord]:
+        """Each workspace's organization: its name, slug, logos and language."""
+        org_ids = {row.organization_id for row in rows if row.organization_id}
+        if not org_ids:
+            return rows
+
+        org_res = await self.db.execute(
+            select(
+                OrganizationModel.id,
+                OrganizationModel.name,
+                OrganizationModel.slug,
+                OrganizationModel.logo_url,
+                OrganizationModel.logo_rectangle_url,
+                OrganizationModel.default_language,
+            ).where(OrganizationModel.id.in_(org_ids))
+        )
+        organizations = {org_id: rest for org_id, *rest in org_res.all()}
+
+        for row in rows:
+            found = organizations.get(row.organization_id) if row.organization_id else None
+            if found is not None:
+                (
+                    row.organization_name,
+                    row.organization_slug,
+                    row.organization_logo_url,
+                    row.organization_logo_rectangle_url,
+                    row.organization_language,
+                ) = found
+        return rows
+
+    async def get_workspace_by_id(self, workspace_id: str) -> WorkspaceRecord | None:
+        result = await self.db.execute(
+            select(WorkspaceModel).where(WorkspaceModel.id == workspace_id)
+        )
+        workspace = result.scalar_one_or_none()
+        if workspace is None:
+            return None
+        rows = await self._apply_organizations([self._to_workspace_record(workspace)])
+        return rows[0]
+
+    async def get_workspace_by_slug(self, slug: str) -> WorkspaceRecord | None:
+        result = await self.db.execute(select(WorkspaceModel).where(WorkspaceModel.slug == slug))
+        workspace = result.scalar_one_or_none()
+        if workspace is None:
+            return None
+        rows = await self._apply_organizations([self._to_workspace_record(workspace)])
+        return rows[0]
+
+    async def workspace_slug_exists(self, slug: str) -> bool:
+        result = await self.db.execute(select(WorkspaceModel.id).where(WorkspaceModel.slug == slug))
+        return result.scalar_one_or_none() is not None
+
+    async def create_workspace(self, workspace: WorkspaceCreateInput) -> WorkspaceRecord:
+        now = datetime.now(UTC).replace(tzinfo=None)
+        workspace_id = workspace.id or new_workspace_id()
+        workspace_model = WorkspaceModel(
+            id=workspace_id,
+            name=workspace.name,
+            slug=workspace.slug,
+            owner_id=workspace.owner_id,
+            organization_id=workspace.organization_id,
+            logo_url=workspace.logo_url,
+            logo_emoji=workspace.logo_emoji,
+            primary_color=workspace.primary_color,
+            accent_color=workspace.accent_color,
+            background_color=workspace.background_color,
+            background_image_url=workspace.background_image_url,
+            sidebar_color=workspace.sidebar_color,
+            font_family=workspace.font_family,
+            description=(workspace.description or "").strip() or None,
+            workspace_group=(workspace.workspace_group or "").strip() or None,
+            catalog_seed=dump_catalog_seed(workspace.catalog_seed),
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(workspace_model)
+        await self.db.flush()
+        return self._to_workspace_record(workspace_model)
+
+    async def rollback(self) -> None:
+        await self.db.rollback()
+
+    async def delete_workspace(self, workspace_id: str) -> bool:
+        result = await self.db.execute(
+            select(WorkspaceModel).where(WorkspaceModel.id == workspace_id)
+        )
+        workspace = result.scalar_one_or_none()
+        if workspace is None:
+            return False
+        await self.db.delete(workspace)
+        return True
+
+    async def update_workspace(
+        self, workspace_id: str, updates: WorkspaceUpdateInput
+    ) -> WorkspaceRecord | None:
+        result = await self.db.execute(
+            select(WorkspaceModel).where(WorkspaceModel.id == workspace_id)
+        )
+        workspace = result.scalar_one_or_none()
+        if workspace is None:
+            return None
+
+        update_data = {
+            "name": updates.name,
+            "logo_url": updates.logo_url,
+            "logo_emoji": updates.logo_emoji,
+            "primary_color": updates.primary_color,
+            "accent_color": updates.accent_color,
+            "background_color": updates.background_color,
+            "background_image_url": updates.background_image_url,
+            "sidebar_color": updates.sidebar_color,
+            "font_family": updates.font_family,
+            "description": updates.description,
+            "workspace_group": updates.workspace_group,
+        }
+        for field, value in update_data.items():
+            if value is not None:
+                setattr(workspace, field, value)
+        if updates.workspace_group is not None:
+            # A blank group clears it (the workspace lists under "Others").
+            workspace.workspace_group = updates.workspace_group.strip() or None
+        if updates.language is not None:
+            # "" is Not set: the organization's language applies.
+            workspace.language = updates.language or None
+        if updates.owner_id is not None and updates.owner_id != workspace.owner_id:
+            # The owner's role is IAM's: the service moves it (``update_workspace``).
+            workspace.owner_id = updates.owner_id
+        workspace.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        await self.db.flush()
+        return self._to_workspace_record(workspace)
+
+    async def get_workspace_stats(self, workspace_id: str) -> WorkspaceStatsRecord | None:
+        exists_result = await self.db.execute(
+            select(WorkspaceModel.id).where(WorkspaceModel.id == workspace_id)
+        )
+        if exists_result.scalar_one_or_none() is None:
+            return None
+
+        nodes = (
+            await self.db.execute(
+                select(func.count())
+                .select_from(GraphNodeModel)
+                .where(GraphNodeModel.workspace_id == workspace_id)
+            )
+        ).scalar() or 0
+        edges = (
+            await self.db.execute(
+                select(func.count())
+                .select_from(GraphEdgeModel)
+                .where(GraphEdgeModel.workspace_id == workspace_id)
+            )
+        ).scalar() or 0
+        conversations = (
+            await self.db.execute(
+                select(func.count())
+                .select_from(ConversationModel)
+                .where(ConversationModel.workspace_id == workspace_id)
+            )
+        ).scalar() or 0
+        agents = (
+            await self.db.execute(
+                select(func.count())
+                .select_from(AgentConfigModel)
+                .where(AgentConfigModel.workspace_id == workspace_id)
+            )
+        ).scalar() or 0
+
+        return WorkspaceStatsRecord(
+            nodes=int(nodes),
+            edges=int(edges),
+            conversations=int(conversations),
+            agents=int(agents),
+        )
+
+    async def get_user_by_email(self, email: str) -> UserRecord | None:
+        normalized = email.lower().strip()
+        result = await self.db.execute(select(UserModel).where(UserModel.email == normalized))
+        user = result.scalar_one_or_none()
+        if user is None:
+            return None
+        return UserRecord(id=user.id, email=user.email)
+
+    async def list_inference_servers(self, workspace_id: str) -> list[InferenceServerRecord]:
+        result = await self.db.execute(
+            select(InferenceServerModel)
+            .where(InferenceServerModel.workspace_id == workspace_id)
+            .order_by(InferenceServerModel.created_at.desc())
+        )
+        return [self._to_inference_server_record(server) for server in result.scalars().all()]
+
+    async def create_inference_server(
+        self, server: InferenceServerCreateInput
+    ) -> InferenceServerRecord:
+        now = datetime.now(UTC).replace(tzinfo=None)
+        model = InferenceServerModel(
+            id=server.id,
+            workspace_id=server.workspace_id,
+            name=server.name,
+            type=server.type,
+            endpoint=server.endpoint,
+            description=server.description,
+            enabled=server.enabled,
+            api_key=server.api_key,
+            health_path=server.health_path,
+            models_path=server.models_path,
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(model)
+        await self.db.commit()
+        await self.db.refresh(model)
+        return self._to_inference_server_record(model)
+
+    async def update_inference_server(
+        self, workspace_id: str, server_id: str, updates: InferenceServerUpdateInput
+    ) -> InferenceServerRecord | None:
+        result = await self.db.execute(
+            select(InferenceServerModel).where(
+                (InferenceServerModel.id == server_id)
+                & (InferenceServerModel.workspace_id == workspace_id)
+            )
+        )
+        model = result.scalar_one_or_none()
+        if model is None:
+            return None
+
+        if updates.name is not None:
+            model.name = updates.name
+        if updates.endpoint is not None:
+            model.endpoint = updates.endpoint
+        if updates.description is not None:
+            model.description = updates.description
+        if updates.enabled is not None:
+            model.enabled = updates.enabled
+        if updates.api_key is not None:
+            model.api_key = updates.api_key
+        if updates.health_path is not None:
+            model.health_path = updates.health_path
+        if updates.models_path is not None:
+            model.models_path = updates.models_path
+        model.updated_at = datetime.now(UTC).replace(tzinfo=None)
+
+        await self.db.commit()
+        await self.db.refresh(model)
+        return self._to_inference_server_record(model)
+
+    async def delete_inference_server(self, workspace_id: str, server_id: str) -> bool:
+        result = await self.db.execute(
+            select(InferenceServerModel).where(
+                (InferenceServerModel.id == server_id)
+                & (InferenceServerModel.workspace_id == workspace_id)
+            )
+        )
+        model = result.scalar_one_or_none()
+        if model is None:
+            return False
+        await self.db.delete(model)
+        await self.db.commit()
+        return True
+
+    async def set_workspace_logo(
+        self, workspace_id: str, logo_url: str | None
+    ) -> WorkspaceRecord | None:
+        result = await self.db.execute(
+            select(WorkspaceModel).where(WorkspaceModel.id == workspace_id)
+        )
+        workspace = result.scalar_one_or_none()
+        if workspace is None:
+            return None
+        workspace.logo_url = logo_url
+        workspace.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        await self.db.commit()
+        await self.db.refresh(workspace)
+        return self._to_workspace_record(workspace)

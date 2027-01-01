@@ -34,7 +34,7 @@ DAEMON_REASON_WORDS = {
     "expired": "not responding",
     "gateway": "unable to reach its model",
     "budget": "out of budget",
-    "unauthorized": "not authorized",
+    "unauthorized": "signed out of Probe",
     "error": "hitting an error",
     "disk_full": "out of disk space",
     DAEMON_SERVICE_DOWN: "not running because the Probe service isn't running",
@@ -68,9 +68,7 @@ DAEMON_FIXES = {
     DAEMON_NOT_STARTED: _RESTART_FIX,
     "expired": _RESTART_FIX,
     "error": _RESTART_FIX,
-    "unauthorized": (
-        f"approve a new key with `{PROBE_LAUNCHER} install --yes --json --who-records daemon --manual`, then type "
-        "`/probe on`"),
+    "unauthorized": "ask your agent to sign in to Probe",
     "gateway": "none needed, it retries by itself once its model answers",
     "disk_full": "free disk space, then it retries by itself",
     "budget": "none needed: this chat switches to inline by itself while the team's Probe daemon allowance is spent",
@@ -87,6 +85,13 @@ DAEMON_STOPPED_TEXT = (
     "to inline now: type `/probe inline` and your agent records and files them; `/probe on` hands back once the "
     "Probe daemon is fixed."
 )
+#: ...while it is signed out: their agent signs in, so no command here (12-31: a person was handed the agent's).
+DAEMON_SIGNED_OUT_TEXT = (
+    "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Your agent can fix it: ask it to "
+    "sign in to Probe.")
+#: The agent's own text then, whoever sets the chat's switch: it signs in, and hands nobody a line.
+DAEMON_SIGNED_OUT_AGENT = (
+    "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). To fix it, {fix}.")
 #: The line the agent ends its reply with, as written (D4: at most 260 characters without `{waiting}`).
 DAEMON_FOOTER_FIX = " Fix: {fix}."
 DAEMON_FOOTER_FILED = (
@@ -143,6 +148,22 @@ def get_daemon_words(reason: "str | None") -> str:
     return DAEMON_REASON_WORDS.get(reason or "", DAEMON_REASON_WORDS[DAEMON_NOT_STARTED])
 
 
+def _is_sign_in_the_fix(reason: "str | None") -> bool:
+    """Does a sign-in on this computer end outage `reason`? Never on Windows (`DAEMON_WINDOWS_FIX`)."""
+    return reason == "unauthorized" and os.name != "nt"
+
+
+def get_daemon_agent_fix(reason: "str | None", session_id: "str | None" = None, is_auto: "bool | None" = None) -> str:
+    """`get_daemon_down_fix` for an agent to run: signed out, its own sign-in, then the chat's switch (`--manual` in
+    a chat whose switch is the researcher's, D7)."""
+    if not _is_sign_in_the_fix(reason):
+        return get_daemon_down_fix(reason, session_id)
+    if is_auto is None:
+        is_auto = session_id is None or is_auto_chat(session_id)
+    return rewrite_manual_flag(
+        f"{SIGN_IN_AGAIN_HINT}; then run `probe session state on{'' if is_auto else ' --manual'}`")
+
+
 def get_daemon_down_fix(reason: "str | None", session_id: "str | None" = None) -> str:
     """The fix for `reason` (`DAEMON_FIXES`); an unknown reason gets the restart's. `/probe on` for chat `session_id`
     when that brings it back (`can_probe_on_restart`); `DAEMON_WINDOWS_FIX` on Windows. (`get_daemon_fix` is the status
@@ -158,11 +179,18 @@ def describe_waiting_runs(names: "list[str]") -> str:
     """`2 waiting: "a", "b"`, or `NONE_WAITING`."""
     if not names:
         return NONE_WAITING
-    return "%d waiting: %s" % (len(names), ", ".join('"%s"' % name for name in names))
+    return "%d waiting: %s" % (len(names), quote_run_names(names))
+
+
+def quote_run_names(names: "list[str]") -> str:
+    """`"a", "b"`."""
+    return ", ".join('"%s"' % name for name in names)
 
 
 def make_daemon_down_line(reason: "str | None", names: "list[str]", session_id: "str | None" = None) -> str:
-    """The researcher's line while the Probe daemon is down (`DAEMON_STOPPED_TEXT`)."""
+    """The researcher's line while the Probe daemon is down (`DAEMON_STOPPED_TEXT`, `DAEMON_SIGNED_OUT_TEXT`)."""
+    if _is_sign_in_the_fix(reason):
+        return DAEMON_SIGNED_OUT_TEXT.format(reason=get_daemon_words(reason), waiting=describe_waiting_runs(names))
     return _drop_handback(DAEMON_STOPPED_TEXT).format(reason=get_daemon_words(reason),
                                                       waiting=describe_waiting_runs(names),
                                                       fix=get_daemon_down_fix(reason, session_id))
@@ -197,7 +225,11 @@ def make_daemon_down_footer(reason: "str | None", names: "list[str]", is_switche
 def make_daemon_down_agent_text(reason: "str | None", names: "list[str]", is_auto: bool,
                                 should_switch: "bool | None" = None, session_id: "str | None" = None) -> str:
     """The agent's text while the Probe daemon is down: switch itself in an auto chat that needs it (`should_switch`,
-    by default `is_auto`; D7: `is_auto and needs_person(...)`), wait in any other auto chat, tell in a manual one."""
+    by default `is_auto`; D7: `is_auto and needs_person(...)`), wait in any other auto chat, tell in a manual one. Signed out,
+    it signs in, in either."""
+    if _is_sign_in_the_fix(reason):
+        return DAEMON_SIGNED_OUT_AGENT.format(reason=get_daemon_words(reason), waiting=describe_waiting_runs(names),
+                                              fix=get_daemon_agent_fix(reason, session_id, is_auto))
     is_switched = is_auto if should_switch is None else is_auto and should_switch
     if is_switched:
         text = DAEMON_DOWN_AGENT_AUTO if names else DAEMON_DOWN_AGENT_AUTO_NONE_WAITING
@@ -219,9 +251,9 @@ def get_outage_agent_text(session_id: str, reason: "str | None" = None) -> "str 
 
 
 def make_daemon_down_banner(reason: "str | None", name: str, session_id: "str | None" = None) -> str:
-    """The boxed stderr banner for run `name`, waiting while the Probe daemon is down."""
+    """The boxed stderr banner for run `name`, waiting while the Probe daemon is down. Its chat's agent reads it."""
     body = _drop_handback(DAEMON_DOWN_BANNER_BODY).format(reason=get_daemon_words(reason), name=name,
-                                                          fix=get_daemon_down_fix(reason, session_id))
+                                                          fix=get_daemon_agent_fix(reason, session_id))
     return make_banner(DAEMON_DOWN_BANNER_TITLE, body)
 
 
@@ -636,6 +668,13 @@ def get_daemon_outage(session_id: str, state: "str | None" = None, now: "float |
     if reason == DAEMON_NOT_STARTED and not companion_key_held():
         return "unauthorized"
     return reason
+
+
+def is_signed_out_here(session_id: str) -> bool:
+    """Is this `on` chat with no worker on a computer with no key? None ever comes, whatever its start's grace: what
+    session start tells the person, told to the agent with the sign-in to run."""
+    status = daemon_status(session_id)
+    return status is not None and status[1] == DAEMON_NOT_STARTED and not companion_key_held()
 
 
 def needs_person(session_id: str, reason: "str | None") -> bool:

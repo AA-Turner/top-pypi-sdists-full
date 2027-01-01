@@ -1,0 +1,98 @@
+[build-system]
+requires = [
+    "setuptools>=80",
+    "setuptools-scm[simple]>=10",
+    "wheel"
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anny"
+dynamic = ["version"]
+authors = [
+    { name = "Romain Brégier", email = "romain.bregier@naverlabs.com" }
+]
+description="A parametric body model based on MakeHuman for PyTorch."
+readme = "README.md"
+license-files = ["LICENSE", "LICENSE_THINGS"]
+requires-python = ">=3.10"
+
+dependencies = [
+    "torch>=2.0.0",
+    "roma>=1.7.1",
+    "numpy",
+    "pyyaml",
+    "pillow",
+    "requests",
+    "safetensors",
+    "trimesh",
+    "warp-lang"
+]
+
+[tool.setuptools_scm]
+# Between releases, a version counts towards the next minor release (0.6.1 + 7 commits -> 0.7.0.dev7+g<hash>);
+# towards the next patch release only on a release branch named like 0.6.x or release-0.6.
+version_scheme = "semver-pep440-release-branch"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+"anny" = ["data/*"]
+
+[project.optional-dependencies]
+examples = [
+    "gradio",
+    "jsonargparse",
+    "matplotlib>=3.10.9",
+    "ipykernel",
+    "notebook",
+    "scipy",
+    "jupytext",
+    "py-soma-x==0.1.0"  # keep in sync with anny.models.soma.SOMA_ASSETS_REVISION
+]
+smpl = [
+    "smplx",
+    "chumpy"
+]
+dev = [
+    "ruff==0.14.5",
+    "build",
+    "twine"
+]
+cu126 = ["torch"]
+
+[tool.uv.extra-build-dependencies]
+chumpy = ["pip"]
+
+[tool.uv.sources]
+torch = { index = "torch-cu126", extra = "cu126" }
+
+[[tool.uv.index]]
+name = "torch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.ruff]
+# Formatter target: `ruff format` wraps code to 88 columns.
+line-length = 88
+
+[tool.ruff.lint]
+# "E" and "W" are pycodestyle (PEP8, incl. W291/W293 trailing whitespace),
+# "F" is pyflakes (ruff's default set).
+select = ["E", "W", "F"]
+
+[tool.ruff.lint.pycodestyle]
+# E501 only fires past 120, above the formatter's 88. The formatter already keeps code
+# within 88; what it cannot wrap is prose and long string literals, so linting at 88
+# would just flag those. 120 catches the genuinely unreadable ones instead.
+max-line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# Public API surface: names are re-exported, not used locally.
+"src/anny/__init__.py" = ["F401", "F403"]
+# jupytext py:percent tutorials: imports belong to the cell that introduces them.
+"tutorials/*.py" = ["E402"]

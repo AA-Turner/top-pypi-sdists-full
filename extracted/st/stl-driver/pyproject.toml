@@ -1,0 +1,75 @@
+# A maturin mixed project: the Python package in `src/stl_driver`, and its
+# compiled core, `stl_driver._core`, built from the Rust crate in `python/`
+# (which binds `core/`, the decision step). Building from source needs a Rust
+# toolchain; the wheels carry the compiled module.
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "stl-driver"
+# Released with the framework, under its version: the release workflow
+# (.github/workflows/release.yml) bumps both and publishes both to PyPI, so a
+# release of stl-driver is the policy as it was in that release of the
+# framework (test_stl_driver_dependencies.py checks they agree).
+version = "37.40.0"
+description = "An ego policy whose driving behaviour is written in Signal Temporal Logic and optimised for STL robustness"
+readme = "README.md"
+# autoware_carla_scenario's range, so the policy loads in the scenario's own
+# process (`driver.transport=direct`).
+requires-python = ">=3.10,<3.15"
+license = { text = "Apache-2.0" }
+
+dependencies = [
+  # The policy half of the egodriver contract: `BaseDriver`, the server, the
+  # geometry. The same range as autoware_carla_scenario's, so the policy loads
+  # in the scenario's own process (`driver.transport=direct`);
+  # `test_stl_driver_dependencies.py` in the framework checks the lower bound.
+  "carla-driver-interface>=2.14.0,<3",
+  "numpy>=1.24",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-timeout>=2.3"]
+
+[project.scripts]
+stl-driver = "stl_driver.cli:main"
+
+[tool.maturin]
+python-source = "src"
+module-name = "stl_driver._core"
+manifest-path = "python/Cargo.toml"
+features = ["pyo3/extension-module"]
+
+[tool.uv]
+# Rebuild the compiled core on `uv sync` / `uv run` when its Rust changes:
+# by default uv only watches pyproject.toml.
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Cargo.toml" },
+  { file = "Cargo.lock" },
+  { file = "core/Cargo.toml" },
+  { file = "core/src/**/*.rs" },
+  { file = "python/Cargo.toml" },
+  { file = "python/src/**/*.rs" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# So test modules can import the scenario builders from `tests.conftest`.
+pythonpath = ["."]
+timeout = 300
+# A parametrize over an empty list is a test that never runs; make it an error.
+empty_parameter_set_mark = "fail_at_collect"
+markers = [
+  "slow: closed-loop rollouts and latency benchmarks",
+  "latency: wall-clock budgets, which hold on a quiet machine and not on a shared runner",
+  "road_users_checked: a session refuses road users of a kind with no bounds given (conftest)",
+  "ego_turning_checked: a session refuses an ego whose steering or max_curvature_per_m is not given (conftest)",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

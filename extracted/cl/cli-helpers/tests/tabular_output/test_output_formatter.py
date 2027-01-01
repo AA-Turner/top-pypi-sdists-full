@@ -2,14 +2,21 @@
 """Test the generic output formatter interface."""
 
 from __future__ import unicode_literals
+
 from decimal import Decimal
 from textwrap import dedent
 
 import pytest
 
-from cli_helpers.tabular_output import format_output, TabularOutputFormatter
-from cli_helpers.compat import binary_type, text_type
+from cli_helpers import utils
+from cli_helpers.compat import HAS_PYGMENTS, binary_type, text_type
+from cli_helpers.tabular_output import TabularOutputFormatter, format_output
+from cli_helpers.tabular_output.preprocessors import convert_to_undecoded_string
 from cli_helpers.utils import strip_ansi
+
+if HAS_PYGMENTS:
+    from pygments.style import Style
+    from pygments.token import Token
 
 
 def test_tabular_output_formatter():
@@ -291,6 +298,31 @@ def test_tabulate_ansi_escape_in_default_value():
     assert list(unstyled) == stripped_styled
 
 
+@pytest.mark.skipif(not HAS_PYGMENTS, reason="requires the Pygments library")
+@pytest.mark.parametrize("max_field_width", [4, 6, 10, None])
+def test_truncated_missing_value_keeps_its_style(max_field_width):
+    """Test that truncating a styled missing value doesn't cut its escape codes."""
+
+    class NullStyle(Style):
+        styles = {Token.Output.Null: "#0f0"}
+
+    def output(style=None):
+        lines = format_output(
+            [["abc", None]],
+            ["h1", "h2"],
+            "ascii",
+            style=style,
+            missing_value="<null>",
+            max_field_width=max_field_width,
+        )
+        return "\n".join(lines)
+
+    styled = output(NullStyle)
+    text = "<..." if max_field_width == 4 else "<null>"
+    assert utils.style_field(Token.Output.Null, text, NullStyle) in styled
+    assert strip_ansi(styled) == output()
+
+
 def test_get_type():
     """Test that _get_type returns the expected type."""
     formatter = TabularOutputFormatter()
@@ -299,6 +331,8 @@ def test_get_type():
         (1, int),
         (2.0, float),
         (b"binary", binary_type),
+        (bytearray(b"binary"), binary_type),
+        (memoryview(b"binary"), binary_type),
         ("text", text_type),
         (None, type(None)),
         ((), text_type),
@@ -318,6 +352,29 @@ def test_get_type():
 def test_infer_column_types_from_iterator_rows(format_name, expected):
     rows = (map(str, row) for row in [(1, 2), (3, 4)])
     assert list(format_output(rows, ["a", "b"], format_name)) == expected
+
+
+@pytest.mark.parametrize("format_name", ["csv", "jsonl", "vertical"])
+@pytest.mark.parametrize("binary", [memoryview, bytearray])
+def test_binary_output(format_name, binary):
+    """Psycopg 2 returns memoryviews and DuckDB fetchnumpy returns bytearrays."""
+    headers = ["id", "payload"]
+    rows = [(1, "雪".encode()), (2, b"\x00\xff"), (3, None)]
+    values = [(i, binary(b) if b is not None else None) for i, b in rows]
+    assert list(format_output(values, headers, format_name)) == list(
+        format_output(rows, headers, format_name)
+    )
+
+
+@pytest.mark.parametrize("value", [memoryview(b"a-b")[::2], bytearray(b"ab")])
+def test_undecoded_binary_output(value):
+    output = format_output(
+        [(value,)],
+        ["payload"],
+        "csv",
+        preprocessors=(convert_to_undecoded_string,),
+    )
+    assert list(output) == ["payload", "0x6162"]
 
 
 def test_provide_column_types():
@@ -387,6 +444,26 @@ def test_all_text_type(extra_kwargs):
 def test_inferred_float_column_type(column):
     formatter = TabularOutputFormatter()
     assert formatter._get_column_type(column) is float
+
+
+def test_column_type_stops_at_text():
+    def column():
+        yield None
+        yield 1
+        yield "name"
+        pytest.fail("More values cannot change a text column's type")
+
+    assert TabularOutputFormatter()._get_column_type(column()) is text_type
+
+
+def test_column_types_with_ragged_rows():
+    rows = [(1, None), (2.5,), ("three", b"b", None), (4, "c", None, 1)]
+    assert TabularOutputFormatter()._get_column_types(rows) == [
+        text_type,
+        text_type,
+        type(None),
+        int,
+    ]
 
 
 @pytest.mark.parametrize("number_type", [float, Decimal])

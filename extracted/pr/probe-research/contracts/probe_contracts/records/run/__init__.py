@@ -1,5 +1,6 @@
 """A run: the record, its status words and the sets built from them."""
 
+from .hardware_gap import JOINED_HARDWARE_SDK, HardwareGap
 from .run import ParentRelation, Run, RunCounts, RunType
 from .silence import (
     ENDED_SILENCE_REASONS,
@@ -27,11 +28,13 @@ from .status import (
     get_run_status_word,
     get_shown_silence_reason,
 )
+from .text_outcome import RunTextOutcome
 
 __all__ = [
     "ENDED_RUN_STATUSES",
     "ENDED_SILENCE_REASONS",
     "FAILED_RUN_STATUSES",
+    "JOINED_HARDWARE_SDK",
     "NOTICE_SOURCE_NAMES",
     "OPEN_RUN_STATUSES",
     "REOPENED_SILENCE_KEY",
@@ -42,12 +45,14 @@ __all__ = [
     "STALE_REASON",
     "WAITING_AGAIN_STATUSES",
     "WAITING_AGAIN_WORD",
+    "HardwareGap",
     "NoticeSource",
     "ParentRelation",
     "Run",
     "RunCounts",
     "RunStatus",
     "RunStatusGroup",
+    "RunTextOutcome",
     "RunType",
     "SilenceFacts",
     "SilenceReason",

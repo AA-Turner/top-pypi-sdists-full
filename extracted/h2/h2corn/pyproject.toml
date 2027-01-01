@@ -1,0 +1,199 @@
+[project]
+name = "h2corn"
+description = "High-performance ASGI server for Python, built in Rust"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0 OR MIT"
+authors = [{ name = "Kamil Monicz", email = "kamil@monicz.dev" }]
+keywords = [
+  "asgi",
+  "fastapi",
+  "h2c",
+  "http",
+  "http2",
+  "server",
+  "starlette",
+  "tls",
+  "websocket",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Framework :: AsyncIO",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: Apache Software License",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: Unix",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: Free Threading :: 3 - Stable",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Rust",
+  "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Changelog = "https://github.com/Zaczero/pkgs/blob/main/CHANGELOG.md#h2corn"
+Documentation = "https://h2corn.monicz.dev/"
+Homepage = "https://h2corn.monicz.dev/"
+Issues = "https://github.com/Zaczero/pkgs/issues"
+Repository = "https://github.com/Zaczero/pkgs/tree/main/h2corn"
+
+[project.scripts]
+h2corn = "h2corn._server:main"
+
+[project.optional-dependencies]
+# Windows does not support uvloop. The suite already runs asyncio-only when it
+# is absent -- see `pytest_asyncio_loop_factories` in tests/conftest.py.
+uvloop = [
+  "uvloop>=0.23.0; sys_platform != 'win32'",
+]
+
+[dependency-groups]
+pgo = [
+  "h11>=0.16.0",
+  "h2>=4.2.0",
+  "starlette>=0.46.0",
+  "trustme>=1.2.0",
+  "uvloop>=0.23.0; sys_platform != 'win32'",
+  "websockets>=16.0",
+]
+
+dev = [
+  { include-group = "freethreaded" },
+  { include-group = "grpc-interop" },
+  "markdownify>=1; python_full_version >= '3.11.5'",
+  "matplotlib>=3.10.8",
+  "mkdocs-gen-files>=0.5",
+  "mkdocs-material>=9.7.7",
+  "mkdocs-minify-plugin>=0.8",
+  "mkdocstrings[python]>=0.27",
+  "properdocs>=1.6",
+  "pymdown-extensions>=10.7",
+  "pyo3stubs",
+  "ruff>=0.17.7",
+]
+
+# Native parser dependencies in dev do not have free-threaded builds.
+freethreaded = [
+  "benchroom",
+  "fastapi>=0.118.0",
+  "griffe-inherited-docstrings>=1.0",
+  "gunicorn[http2]==26.2.0",
+  "h2>=4.2.0",
+  "h2corn[uvloop]",
+  "hpack>=4.1.0",
+  "hypercorn>=0.18.0",
+  "pytest-asyncio>=1.4",
+  "pytest-timeout>=2.4",
+  "pytest-xdist[psutil]>=3.8",
+  "pytest>=9.1",
+  "starlette>=0.46.0",
+  "trustme>=1.2.0",
+  "uvicorn==0.54.0",
+  "websockets>=16.0",
+]
+
+# Optional gRPC interoperability, benchmark runtimes, and protobuf generation.
+grpc-interop = [
+  "asgi-lifespan>=2.1.0",
+  "buf-bin>=1.72.0",
+  "connectrpc>=0.12.1",
+  "grpcio>=1.83.1",
+  "grpclib>=0.4.9",
+  "protoc-gen-connectrpc>=0.12.1",
+  "protoc-gen-grpc-py>=0.3.0",
+  "protoc-gen-py>=0.3.0",
+  "types-grpcio>=1.83.0.20260730",
+]
+
+[build-system]
+requires = ["maturin~=1.14"]
+build-backend = "maturin"
+
+[tool.maturin]
+editable-profile = "dev"
+include = [
+  { path = "LICENSE*.md", format = "sdist" },
+  { path = "rust-toolchain.toml", format = "sdist" },
+  { path = ".cargo/config.toml", format = "sdist" },
+]
+module-name = "h2corn._lib"
+exclude = ["**/__pycache__/**", "**/*.py[co]"]
+manifest-path = "h2corn/Cargo.toml"
+python-source = "python"
+
+[tool.cibuildwheel]
+test-command = "python {package}/examples/embedded.py"
+
+[tool.ci]
+test-tools = ["rust"]
+test-once = ["tests/test_public_docs.py"]
+
+[tool.ci.pgo]
+builds = ["cp315-manylinux_x86_64", "cp315-manylinux_aarch64"]
+adapter = "bench.pgo.adapter"
+test-groups = ["freethreaded", "grpc-interop"]
+native-inputs = [
+  "h2corn/fast-abi/Cargo.toml",
+  "h2corn/fast-abi/src/**/*.rs",
+  "pyo3-extra/Cargo.toml",
+  "pyo3-extra/build.rs",
+  "pyo3-extra/src/**/*.rs",
+]
+
+[tool.pyright]
+extraPaths = ["python", "../tools", "../tools/docs"]
+include = ["bench", "python/h2corn", "scripts", "tests", "tools"]
+pythonPlatform = "All"
+pythonVersion = "3.11"
+strict = ["python/h2corn"]
+
+[tool.pyo3stubs]
+typecheck-targets = ["python/h2corn"]
+
+[tool.pyo3stubs.uninspectable-allowlist]
+SendAfterCloseError = "PyO3 create_exception! subclass of OSError has no inspectable __text_signature__"
+
+[tool.ruff]
+extend = "../ruff.toml"
+
+[tool.ruff.lint.isort]
+known-first-party = ["examples"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.uv]
+sources = { pyo3stubs = { path = "../pyo3stubs", editable = true }, benchroom = { path = "../benchroom", editable = true } }
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Cargo.toml" },
+  { file = "build.rs" },
+  { file = "src/**/*.rs" },
+  { file = "fast-abi/Cargo.toml" },
+  { file = "fast-abi/src/**/*.rs" },
+  { file = "python/h2corn/**/*.py" },
+  { file = "python/h2corn/**/*.pyi" },
+  { file = "python/h2corn/py.typed" },
+  { file = "../Cargo.toml" },
+  { file = "../Cargo.lock" },
+  { file = "../.cargo/config.toml" },
+  { file = "../pyo3-extra/**/*" },
+  { file = "../vendor/pyo3/**/*" },
+  { env = "MATURIN_PEP517_ARGS" },
+  { env = "CARGO_BUILD_TARGET" },
+  { env = "RUSTFLAGS" },
+  { env = "CARGO_ENCODED_RUSTFLAGS" },
+  { env = "PYO3_PYTHON" },
+  { env = "PYO3_CONFIG_FILE" },
+]

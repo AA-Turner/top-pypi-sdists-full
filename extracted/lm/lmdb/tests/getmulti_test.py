@@ -1,3 +1,4 @@
+import sys
 import unittest
 
 import testlib, struct
@@ -8,6 +9,7 @@ class GetMultiTestBase(unittest.TestCase):
 
     dupsort = None  # type: bool | None
     dupfixed = None  # type: bool | None
+    buffers = False
 
     def tearDown(self):
         testlib.cleanup()
@@ -15,7 +17,7 @@ class GetMultiTestBase(unittest.TestCase):
     def setUp(self):
         self.db_key = "testdb".encode('utf-8')
         self.path, self.env = testlib.temp_env(max_dbs=1)
-        self.txn = self.env.begin(write=True)
+        self.txn = self.env.begin(write=True, buffers=self.buffers)
         self.db = self.env.open_db(
             key=self.db_key, txn=self.txn,
             dupsort=self.dupsort,  # type: ignore[arg-type]
@@ -51,8 +53,9 @@ class GetMultiTestValuesOff(GetMultiTestBase):
         self.assertIsInstance(test_list, list)
         self.assertEqual(len(test_list), len(KEYSFIXED))
         for k in test_list:
-            self.assertIsInstance(k, bytes)
-            self.assertIn(k, KEYSFIXED)
+            if not self.buffers:
+                self.assertIsInstance(k, bytes)
+            self.assertIn(bytes(k), KEYSFIXED)
 
     def testValuesOffMissing(self):
         """Missing keys are skipped."""
@@ -116,6 +119,39 @@ class GetMultiTestDupsortDupfixedKeyfixed(GetMultiTestBase):
             ))
         self.assertEqual(all(asserts), True)
 
+    def testGetMultiBuffers(self):
+        # CFFI raised TypeError for keyfixed=True with buffers=True.
+        expected = bytes(self.c.getmulti(
+            KEYSFIXED, dupdata=True,  # type: ignore[arg-type]
+            dupfixed_bytes=1, keyfixed=True))
+        self.txn.commit()
+        with self.env.begin(db=self.db, buffers=True) as txn:
+            got = bytes(txn.cursor().getmulti(
+                KEYSFIXED, dupdata=True,  # type: ignore[arg-type]
+                dupfixed_bytes=1, keyfixed=True))
+        self.assertEqual(got, expected)
+
+
+class GetMultiDupfixedChecks(GetMultiTestBase):
+
+    dupsort = True
+    dupfixed = True
+
+    def test_wrong_dupfixed_bytes_raises(self):
+        for keyfixed in (False, True):
+            self.assertRaises(
+                ValueError, self.c.getmulti, KEYSFIXED,
+                dupdata=True, dupfixed_bytes=3, keyfixed=keyfixed)
+
+    def test_buffers_values_are_buffers(self):
+        expected = self.c.getmulti(KEYSFIXED, dupdata=True, dupfixed_bytes=1)
+        self.txn.commit()
+        with self.env.begin(db=self.db, buffers=True) as txn:
+            got = txn.cursor().getmulti(
+                KEYSFIXED, dupdata=True, dupfixed_bytes=1)
+            self.assertFalse(any(isinstance(v, bytes) for _, v in got))
+            self.assertEqual([(bytes(k), bytes(v)) for k, v in got], expected)
+
 
 class GetMultiKeyfixedMixedKeySizes(unittest.TestCase):
     """keyfixed=True packs a structured array assuming every key is the width
@@ -135,6 +171,53 @@ class GetMultiKeyfixedMixedKeySizes(unittest.TestCase):
             self.assertRaises(
                 ValueError, c.getmulti, [b'a', b'bb'],
                 dupdata=True, dupfixed_bytes=1, keyfixed=True)
+
+    @unittest.skipUnless(hasattr(sys, 'getallocatedblocks'),
+                         'needs sys.getallocatedblocks (CPython)')
+    def test_mixed_key_sizes_no_leak(self):
+        # The error exit leaked the key object (#520).
+        _, env = testlib.temp_env(max_dbs=1)
+        with env.begin(write=True) as txn:
+            db = env.open_db(b'mixed', txn=txn, dupsort=True, dupfixed=True)
+            txn.put(b'a' * 16, b'\x01', db=db)
+            txn.put(b'b' * 256, b'\x02', db=db)
+            c = txn.cursor(db=db)
+
+            def call():
+                try:
+                    c.getmulti([b'a' * 16, b'b' * 256], dupdata=True,
+                               dupfixed_bytes=1, keyfixed=True)
+                except ValueError:
+                    pass
+
+            call()
+            before = sys.getallocatedblocks()
+            for _ in range(1000):
+                call()
+            self.assertLess(sys.getallocatedblocks() - before, 100)
+
+
+
+# The same tests in a buffers=True transaction.
+class GetMultiTestNoDupsortNoDupfixedBuffers(GetMultiTestNoDupsortNoDupfixed):
+    buffers = True
+
+
+class GetMultiTestValuesOffBuffers(GetMultiTestValuesOff):
+    buffers = True
+
+
+class GetMultiTestDupsortNoDupfixedBuffers(GetMultiTestDupsortNoDupfixed):
+    buffers = True
+
+
+class GetMultiTestDupsortDupfixedBuffers(GetMultiTestDupsortDupfixed):
+    buffers = True
+
+
+class GetMultiTestDupsortDupfixedKeyfixedBuffers(
+        GetMultiTestDupsortDupfixedKeyfixed):
+    buffers = True
 
 
 if __name__ == '__main__':

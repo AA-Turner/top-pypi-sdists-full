@@ -10,6 +10,7 @@ from praisonaiagents._logging import get_logger
 from typing import Any, Deque, Dict, Literal, Optional, List, Tuple, Callable, Union, overload
 from ..main import display_error, TaskOutput
 from ..agent.agent import Agent
+from ..agent.durable import RepeatKeys
 from ..llm.model_providers import DEFAULT_MODEL
 from ..task.task import Task
 from ..process.process import Process, find_branches, task_choices
@@ -588,6 +589,7 @@ def _build_execution_context(agents_instance, task_id, skip_memory_init=False):
     # Create agent from agent_config if provided and no agent assigned
     if executor_agent is None and getattr(task, 'agent_config', None):
         executor_agent = agents_instance._create_agent_from_config(task.agent_config)
+        executor_agent._made_by_team = True  # its whole history comes from the team's runs
         task.agent = executor_agent
         agents_instance._join_batch_item(executor_agent)
     
@@ -1260,11 +1262,15 @@ class AgentTeam(SpawnAnnounceProtocol):
         self.max_iter = _max_iter
 
         # Pass user_id and autonomy to each agent
+        self._user_named = _user_named
         for agent in agents:
-            agent.user_id = self.user_id
+            own_user_id = None
             # Once the agent or its team named a user, it never searches knowledge without one.
             if hasattr(agent, "_team_named_user"):  # a member of another class may not have it
                 agent._team_named_user = _user_named
+                own_user_id = agent._own_user_id
+            # A user named by the team wins; its default does not replace a user the agent named.
+            agent.user_id = self.user_id if _user_named else own_user_id or self.user_id
             # Propagate autonomy config to agents that don't already have it
             if self._autonomy is not None and self._autonomy is not False:
                 if not agent.autonomy_enabled:
@@ -2058,10 +2064,12 @@ class AgentTeam(SpawnAnnounceProtocol):
         task_max = _task_retry_limit(self, task)
         attempt_limit = 1 if task_max == 0 else task_max
         retries = 0
+        tool_keys = RepeatKeys()  # a tool call that a retry repeats keeps its idempotency key
         while task.status != "completed" and retries < attempt_limit:
             logger.debug(f"Attempt {retries+1} for task {task_id}")
             if task.status in ["not started", "in progress"]:
-                task_output = await self._aattempt_execute_task(task_id, task)
+                with tool_keys.attempt():
+                    task_output = await self._aattempt_execute_task(task_id, task)
                 if task_output is _TERMINAL_ATTEMPT:
                     break
                 if task_output and self.completion_checker(task, task_output.raw):
@@ -2462,6 +2470,11 @@ class AgentTeam(SpawnAnnounceProtocol):
                 getattr(task, "_last_error", None),
             )
 
+    def _loop_failed(self, task_id):
+        """True for a loop whose file cannot be read. It has no row to run, so the team applies ``on_error``."""
+        task = self.tasks[task_id]
+        return task.task_type == "loop" and task.status == "failed"
+
     async def arun_all_tasks(self):
         """Async version of run_all_tasks method"""
         self._team_stopped = False
@@ -2491,6 +2504,12 @@ class AgentTeam(SpawnAnnounceProtocol):
             async for task_id in process.aworkflow():
                 task = self.tasks[task_id]
                 self._last_real_task_id = task_id
+                if self._loop_failed(task_id):
+                    if tasks_to_run:
+                        await self._run_async_batch(tasks_to_run)
+                        tasks_to_run = []
+                    self._enforce_on_error(task_id, task)
+                    continue
                 if task.async_execution:
                     # If this async task depends on another async task still
                     # pending in the current batch, flush first so its context
@@ -2629,6 +2648,10 @@ class AgentTeam(SpawnAnnounceProtocol):
     _tools_scope_depths: "contextvars.ContextVar" = contextvars.ContextVar(
         "praisonai_tools_scope_depths", default=()
     )
+    # The open sandbox of each team, per run like the depths above.
+    _open_tools_sandboxes: "contextvars.ContextVar" = contextvars.ContextVar(
+        "praisonai_open_tools_sandboxes", default=()
+    )
 
     # ── re-entrancy ownership ────────────────────────────────────────────────
     # A ContextVar, not an instance attribute keyed by threading.get_ident():
@@ -2667,8 +2690,16 @@ class AgentTeam(SpawnAnnounceProtocol):
         token = self._tools_scope_depths.set(tuple(sorted(depths.items())))
         try:
             with SharedCompute(self.tools_run_on) as shared:
-                shared.attach(list(self.agents or []))
-                yield shared
+                made = [t.agent for t in self.tasks.values()
+                        if getattr(t.agent, "_made_from_task_config", False)]
+                shared.attach(list(self.agents or []) + made)
+                opened = dict(self._open_tools_sandboxes.get())
+                opened[key] = shared
+                held = self._open_tools_sandboxes.set(tuple(opened.items()))
+                try:
+                    yield shared
+                finally:
+                    self._open_tools_sandboxes.reset(held)
         finally:
             self._tools_scope_depths.reset(token)
 
@@ -2785,11 +2816,13 @@ class AgentTeam(SpawnAnnounceProtocol):
         # Re-entrant on the owning thread so batch runs (astart_for_each) can hold
         # the guard across the whole batch while still calling astart() per item.
         with self._guard_execution():
+            fresh = getattr(self, "_previous_run_finished", False)
             self._reset_if_previous_run_finished()
             try:
                 from ..trace.context_events import _workflow_scope
                 with _workflow_scope("team", self._replay_name(), self.process,
-                                     graph_fn=self.to_graph, run_id=self.run_id) as _run:
+                                     graph_fn=self.to_graph, run_id=self.run_id) as _run, \
+                        self._agent_histories(fresh):
                     result = await self._astart_impl(content=content, return_dict=return_dict, **kwargs)
                     self._mark_run_status(_run)
                     return result
@@ -2814,6 +2847,8 @@ class AgentTeam(SpawnAnnounceProtocol):
             await self._arun_with_planning()
         else:
             await self.arun_all_tasks()
+
+        self._show_token_usage_if_asked()
 
         # When planning ran, results live in the executed plan-step tasks
         # (self.tasks is restored to the user's original set for reuse).
@@ -2937,10 +2972,12 @@ class AgentTeam(SpawnAnnounceProtocol):
         task_max = _task_retry_limit(self, task)
         attempt_limit = 1 if task_max == 0 else task_max
         retries = 0
+        tool_keys = RepeatKeys()  # a tool call that a retry repeats keeps its idempotency key
         while task.status != "completed" and retries < attempt_limit:
             logger.debug(f"Attempt {retries+1} for task {task_id}")
             if task.status in ["not started", "in progress"]:
-                task_output = self._attempt_execute_task(task_id, task)
+                with tool_keys.attempt():
+                    task_output = self._attempt_execute_task(task_id, task)
                 if task_output is _TERMINAL_ATTEMPT:
                     break
                 if task_output and self.completion_checker(task, task_output.raw):
@@ -3041,6 +3078,9 @@ class AgentTeam(SpawnAnnounceProtocol):
             if self.process == "workflow":
                 for task_id in process.workflow():
                     self._last_real_task_id = task_id
+                    if self._loop_failed(task_id):
+                        self._enforce_on_error(task_id, self.tasks[task_id])
+                        continue
                     if self._deps_failed(task_id) and not self._should_continue_on_dep_failure(task_id):
                         self.tasks[task_id].status = "failed"
                         continue
@@ -3185,11 +3225,13 @@ class AgentTeam(SpawnAnnounceProtocol):
         # Re-entrant on the owning thread so batch runs (start_for_each) can hold
         # the guard across the whole batch while still calling start() per item.
         with self._guard_execution():
+            fresh = getattr(self, "_previous_run_finished", False)
             self._reset_if_previous_run_finished()
             try:
                 from ..trace.context_events import _workflow_scope
                 with _workflow_scope("team", self._replay_name(), self.process,
-                                     graph_fn=self.to_graph, run_id=self.run_id) as _run:
+                                     graph_fn=self.to_graph, run_id=self.run_id) as _run, \
+                        self._agent_histories(fresh):
                     result = self._start_impl(content=content, return_dict=return_dict,
                                               output=output, **kwargs)
                     self._mark_run_status(_run)
@@ -3378,16 +3420,8 @@ class AgentTeam(SpawnAnnounceProtocol):
             else:
                 self.run_all_tasks()
         
-        # Auto-display token metrics if any agent has metrics=True
-        metrics_enabled = any(getattr(agent, 'metrics', False) for agent in self.agents)
-        if metrics_enabled:
-            try:
-                self.display_token_usage()
-            except (ImportError, AttributeError) as e:
-                logger.debug(f"Could not auto-display token usage: {e}")
-            except Exception as e:
-                logger.debug(f"Unexpected error in token metrics display: {e}")
-        
+        self._show_token_usage_if_asked()
+
         # When planning ran, results live in the executed plan-step tasks
         # (self.tasks is restored to the user's original set for reuse).
         result_tasks = getattr(self, "_plan_tasks", None) if self.planning else None
@@ -3493,6 +3527,13 @@ class AgentTeam(SpawnAnnounceProtocol):
                 else:
                     variables[name] = previous
 
+    def _agent_histories(self, fresh):
+        """Scope of one run: a fresh one starts without the messages of earlier runs."""
+        from ..agent.agent import _run_histories
+        return _run_histories(
+            lambda: [*(self.agents or []), *(task.agent for task in self.tasks.values())],
+            self.__dict__.setdefault("_histories_of_last_run", {}), fresh)
+
     def _reset_if_previous_run_finished(self):
         """Make a repeated ``start()``/``astart()`` a fresh run.
 
@@ -3583,17 +3624,42 @@ class AgentTeam(SpawnAnnounceProtocol):
         return item_input
 
     @contextlib.contextmanager
-    def _batch_item_histories(self):
+    def _batch_item_histories(self, states=None):
         """Scope in which the agents keep one batch item's messages from the next item."""
         from ..agent.agent import _agents_with_private_history, _isolate_agent_histories
         agents = _agents_with_private_history([*(self.agents or []), *(task.agent for task in self.tasks.values())])
         # A Session() object saves its agents' history itself, after the batch.
         agents = [agent for agent in agents if getattr(agent, "_owner_session_id", None) is None]
-        with _isolate_agent_histories(agents, None) as self._batch_item_agent_ids:
+        with _isolate_agent_histories(agents, None, states) as self._batch_item_agent_ids:
             try:
                 yield
             finally:
                 self._batch_item_agent_ids = None
+
+    @contextlib.contextmanager
+    def _conversation_histories(self, histories):
+        """Scope in which the agents see only ``histories``, the messages of one conversation."""
+        from ..agent.agent import AsyncSafeState, _agents_with_private_history
+        members = {id(a): a for a in [*(self.agents or []), *(task.agent for task in self.tasks.values())]
+                   if isinstance(a, Agent)}
+        stored = set(members) - {id(a) for a in _agents_with_private_history(members.values())}
+        if stored and not getattr(self, "_warned_stored_history", False):
+            self._warned_stored_history = True
+            logger.warning(
+                "%s of this team keep a stored session. All callers of this server share it: "
+                "leave the session out to keep them apart.",
+                ", ".join(repr(members[key].name) for key in stored),
+            )
+        for key in set(members) - stored:  # a stored session keeps its own messages
+            histories.setdefault(key, AsyncSafeState([]))
+        try:
+            with self._batch_item_histories(histories):
+                yield
+        finally:
+            # An agent that the run made stays if a task keeps it (agent_config); the others' ids are free again.
+            kept = set(members) | {id(task.agent) for task in self.tasks.values()}
+            for key in set(histories) - kept:
+                del histories[key]
 
     def _join_batch_item(self, agent):
         """Keep the messages of an agent that a batch item created in that item too."""
@@ -4306,6 +4372,14 @@ class AgentTeam(SpawnAnnounceProtocol):
             }
         }
     
+    def _show_token_usage_if_asked(self) -> None:
+        """Print the token summary after a run when an agent has ``metrics=True``."""
+        if any(getattr(agent, 'metrics', False) for agent in self.agents):
+            try:
+                self.display_token_usage()
+            except Exception as e:
+                logger.debug(f"Could not auto-display token usage: {e}")
+
     def display_token_usage(self):
         """Display token usage in a formatted table."""
         if not get_token_collector:
@@ -4646,7 +4720,7 @@ class AgentTeam(SpawnAnnounceProtocol):
         """
         from ..agent.agent import Agent
         
-        return Agent(
+        agent = Agent(
             name=agent_config.get('name', 'TaskAgent'),
             role=agent_config.get('role'),
             goal=agent_config.get('goal'),
@@ -4654,8 +4728,22 @@ class AgentTeam(SpawnAnnounceProtocol):
             llm=agent_config.get('llm'),
             tools=agent_config.get('tools'),
             output='verbose' if self.verbose >= 1 else 'silent',
-            memory=self.memory
         )
+        if self.llm:
+            agent._apply_default_llm(self.llm)
+        # The user and the autonomy that the members of the team were given.
+        agent._team_named_user = self._user_named
+        agent.user_id = self.user_id
+        if self._autonomy is not None and self._autonomy is not False and not agent.autonomy_enabled:
+            agent._init_autonomy(self._autonomy)
+        if self.tools_run_on is not None:
+            # Its tools run where the team's run, not on the host.
+            agent._made_from_task_config = True
+            shared = dict(self._open_tools_sandboxes.get()).get(id(self))
+            if shared is None:
+                raise RuntimeError("The team's tools_run_on sandbox is not open; start the team to run this task.")
+            shared.attach([agent])
+        return agent
     
     def _get_planning_agent(self):
         """Lazy load PlanningAgent."""
@@ -5027,6 +5115,8 @@ class AgentTeam(SpawnAnnounceProtocol):
                 max_retries=(None if original_task is None or
                              getattr(original_task, "_inherit_team_retries", False)
                              else original_task.max_retries),
+                retry_delay=original_task.retry_delay if original_task else 0.0,
+                max_retry_delay=original_task.max_retry_delay if original_task else 300,
                 output_json=original_task.output_json if original_task else None,
                 output_pydantic=original_task.output_pydantic if original_task else None,
                 config=original_task.config if original_task else {}
@@ -5147,6 +5237,25 @@ class AgentTeam(SpawnAnnounceProtocol):
                 logger.warning(f"Context manager cleanup failed: {e}")
 
     # Spawn-Announce Protocol Implementation
+    @staticmethod
+    def _spawn_prompt(task: Any) -> str:
+        """What a spawned agent is asked: the task's description, or the task as text."""
+        return task.description if hasattr(task, 'description') else str(task)
+
+    def _publish_spawned(self, spawned: SpawnedSubAgent) -> None:
+        """Publish the spawn event. The caller holds ``_spawn_lock``."""
+        self._event_bus.publish(
+            EventType.SUBAGENT_SPAWNED.value,
+            {
+                "agent_id": spawned.agent_id,
+                "task_id": spawned.task_id,
+                "parent_id": self._team_id,
+                "agent_name": getattr(spawned.agent, 'name', 'unknown'),
+                "spawn_time": spawned.spawn_time,
+                "metadata": spawned.metadata
+            }
+        )
+
     def spawn_sub_agent(
         self,
         agent: Agent,
@@ -5198,26 +5307,15 @@ class AgentTeam(SpawnAnnounceProtocol):
             if completion_callback:
                 self._completion_callbacks[agent_id] = completion_callback
             
-            # Publish spawn event
-            self._event_bus.publish(
-                EventType.SUBAGENT_SPAWNED.value,
-                {
-                    "agent_id": agent_id,
-                    "task_id": task_id,
-                    "parent_id": self._team_id,
-                    "agent_name": getattr(agent, 'name', 'unknown'),
-                    "spawn_time": spawned.spawn_time,
-                    "metadata": spawned.metadata
-                }
-            )
-            
+            self._publish_spawned(spawned)
+
             # Start the sub-agent asynchronously
             import threading
             def _execute_sub_agent():
                 from ..agent.chat_mixin import _chat_or_raise
                 try:
                     # Execute the task with the sub-agent; a failed model call raises
-                    prompt = task.description if hasattr(task, 'description') else str(task)
+                    prompt = self._spawn_prompt(task)
                     result = _chat_or_raise(agent, prompt, _method="start")
 
                     # Announce successful completion
@@ -5418,19 +5516,8 @@ class AgentTeam(SpawnAnnounceProtocol):
             if completion_callback:
                 self._completion_callbacks[agent_id] = completion_callback
             
-            # Publish spawn event
-            if self._event_bus:
-                self._event_bus.publish(
-                    EventType.SUBAGENT_SPAWNED,
-                    {
-                        "agent_id": agent_id,
-                        "task_id": task_id,
-                        "parent_id": self._team_id,
-                        "spawn_time": spawned.spawn_time,
-                        "metadata": spawned.metadata
-                    }
-                )
-        
+            self._publish_spawned(spawned)
+
         # Execute sub-agent asynchronously using asyncio.create_task
         async def _aexecute_sub_agent():
             from ..agent.chat_mixin import _achat_or_raise
@@ -5438,7 +5525,7 @@ class AgentTeam(SpawnAnnounceProtocol):
             leave_turn()  # it outlives the turn that spawned it
             try:
                 # Use agent's async start method; a failed model call raises
-                prompt = task.description if hasattr(task, 'description') else str(task)
+                prompt = self._spawn_prompt(task)
                 result = await _achat_or_raise(agent, prompt, _method="astart")
                 await self.aannounce_completion(agent_id, task_id, result, success=True)
             except Exception as e:

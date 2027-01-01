@@ -1,4 +1,4 @@
-import datetime
+import datetime as dtm
 import types
 import typing as t
 from unittest import mock
@@ -64,9 +64,7 @@ from tests import errors
             errors.MixedError,
             frozenset(("name", "age", "note")),
             types.MappingProxyType(
-                dict(
-                    name=str, age=int, timestamp=datetime.datetime, my_type=str
-                )
+                dict(name=str, age=int, timestamp=dtm.datetime, my_type=str)
             ),
             frozenset(("name", "age", "note", "timestamp", "my_type")),
             frozenset(("age", "timestamp", "my_type")),
@@ -79,11 +77,11 @@ from tests import errors
                 dict(
                     name=str,
                     age=int,
-                    timestamp=datetime.datetime,
+                    timestamp=dtm.datetime,
                     my_type=str,
                     surname=str,
                     location=t.Tuple[float, float],
-                    updated_at=datetime.datetime,
+                    updated_at=dtm.datetime,
                     full_name=str,
                     box=dict,
                 )

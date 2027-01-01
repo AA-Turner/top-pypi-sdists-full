@@ -19,6 +19,18 @@ magnitude, so the two are anti-correlated and no threshold on the tested one
 separates "converged" from "stuck". At `aca_tol=1e-8` it stays frozen for forty
 further ranks before a pivot escapes. That is why the fix is a sampled residual
 checked from outside the loop, not a tighter tolerance.
+
+momwire#2525's outer theta steps (Steve 12-30) removed this stagnation from
+this geometry: on the new lattice the remainder's ACA converges, the old rule
+reads the dense currents to 4.2e-7 and the probe is 1.1e-6. The stagnation
+was a property of the operator on the coarse zone-4 lattice (10 deg), not of
+the geometry alone.
+
+The guard needs an operator that stagnates. The PRIMARY cases are the invented
+decks of `_stagnation_decks` (momwire#2543), which stagnate on the shipped
+lattice with nothing patched; they come first below and run in the default
+lane. The SECONDARY cases are this skyloop on the lattice it was measured on
+(`pre_2525_lattice`, conftest). The catalog verdicts run on the live lattice.
 """
 
 import pathlib
@@ -26,6 +38,7 @@ import pathlib
 import numpy as np
 import pytest
 
+from _stagnation_decks import HEALTHY_SIBLING, STAGNANT
 from momwire import BSplineSolver, HMatrixSolver
 
 # The two polylines antennaknobs' skyloop_lmatch hands the solver: a 0.1 m
@@ -66,8 +79,8 @@ def _z(solver_cls, **extra):
     return s, np.asarray(s.compute_impedance()[1])
 
 
-@pytest.fixture(scope="module")
-def dense_currents():
+@pytest.fixture
+def dense_currents(pre_2525_lattice):
     _s, c = _z(BSplineSolver)
     return c
 
@@ -75,6 +88,76 @@ def dense_currents():
 def _rel(a, b):
     na = np.linalg.norm(b)
     return float(np.linalg.norm(a - b) / na) if na else float("nan")
+
+
+# --- the primary cases: invented decks, shipped lattice (#2543) -------------
+
+
+def _deck_z(kw, solver_cls, **extra):
+    s = solver_cls(**kw, **extra)
+    return s, np.asarray(s.compute_impedance()[1])
+
+
+@pytest.mark.parametrize("deck", sorted(STAGNANT))
+def test_g2543_the_old_rule_misses_and_the_check_catches_on_the_live_lattice(deck):
+    """Both halves, as in the skyloop gate below. With the check off the
+    currents are 5.9e-2 (crossed) and 5.3e-2 (tee) from dense; with it on,
+    5e-9 and 2e-9."""
+    kw = STAGNANT[deck]
+    _s, dense = _deck_z(kw, BSplineSolver)
+    _s, c_off = _deck_z(kw, HMatrixSolver, somm_residual_tol=float("inf"))
+    _s, c_on = _deck_z(kw, HMatrixSolver)
+
+    err_off = _rel(c_off, dense)
+    err_on = _rel(c_on, dense)
+
+    assert err_off > 1e-3, (
+        f"{deck}: the pre-#973 rule should MISS this ({err_off:.3e}); if it no "
+        "longer does, this deck stopped stagnating and the gate measures nothing"
+    )
+    assert err_on < 1e-4, f"{deck}: the sampled check should catch it, {err_on:.3e}"
+    assert err_on < err_off / 100.0
+
+
+@pytest.mark.parametrize("deck", sorted(STAGNANT))
+def test_g2543_the_fallback_fires_at_the_default_settings_and_says_so(deck):
+    s, _ = _deck_z(STAGNANT[deck], HMatrixSolver)
+    assert s._last_somm_fallback is True
+    assert s._last_somm_residual > 0.5, s._last_somm_residual
+
+
+@pytest.mark.parametrize("deck", sorted(STAGNANT))
+def test_g2543_the_check_is_flat_across_aca_tol(deck):
+    """Six rungs, as for the skyloop below. On some of them the crossed deck's
+    ACA escapes by itself and on the others the check has to; the answer must
+    not show which."""
+    kw = STAGNANT[deck]
+    _s, dense = _deck_z(kw, BSplineSolver)
+    errs = {}
+    for t in (1e-4, 1e-5, 1e-6, 1e-7, 3e-8, 1e-8):
+        _s, c = _deck_z(kw, HMatrixSolver, aca_tol=t)
+        errs[t] = _rel(c, dense)
+    assert max(errs.values()) < 1e-4, errs
+    assert max(errs.values()) / max(min(errs.values()), 1e-18) < 100.0, errs
+
+
+@pytest.mark.parametrize("deck", sorted(STAGNANT))
+def test_g2543_a_healthy_sibling_still_does_not_fall_back(deck):
+    """The absence assertion, on the shipped lattice: the same two dipoles
+    moved apart stay on the low-rank route."""
+    from momwire.hmatrix import DEFAULT_SOMM_RESIDUAL_TOL as tol
+
+    s, _ = _deck_z(STAGNANT[deck], HMatrixSolver)
+    assert s._last_somm_residual > tol
+    assert s._last_somm_fallback is True
+
+    healthy, _ = _deck_z(HEALTHY_SIBLING[deck], HMatrixSolver)
+    assert healthy._last_somm_fallback is False, healthy._last_somm_residual
+    assert healthy._last_somm_residual < HEALTHY_MAX_PROBE
+    assert healthy._last_somm_rank < healthy._context()["n_basis"]
+
+
+# --- the secondary cases: the skyloop on the lattice it was measured on -----
 
 
 @pytest.mark.slow
@@ -105,6 +188,7 @@ def test_the_old_rule_misses_the_stagnation_and_the_new_check_catches_it(
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("pre_2525_lattice")
 def test_the_fallback_fires_on_this_geometry_and_says_so():
     s, _ = _z(HMatrixSolver, aca_tol=1e-6)
     assert s._last_somm_fallback is True
@@ -147,6 +231,7 @@ def test_g984_the_threshold_catches_the_missed_cell_and_no_healthy_deck():
     )
 
 
+@pytest.mark.usefixtures("pre_2525_lattice")
 def test_g984_a_healthy_geometry_still_does_not_fall_back():
     """The absence assertion. Without it the threshold could 'work' by
     falling back everywhere, which is a dense fill wearing a check."""
@@ -177,11 +262,26 @@ def test_g984_a_healthy_geometry_still_does_not_fall_back():
 #                                                   9.735e-01 on the old gap-wire feed)
 #     rhombic                probe 3.002e-05  ->  served   (rel dZ 2.66e-07)
 #     diamond_loop_turnstile probe 1.205e-04  ->  served   (rel dZ 1.64e-06)
+#
+# Re-measured on momwire#2525's outer theta steps; rel dZ is the low-rank
+# answer with the check off against the dense fill, so it is what a served
+# verdict would print:
+#     triangular_skyloop     probe 2.544e-03 -> 2.537e-03   served (2.54e-06)
+#     skyloop_lmatch         probe 1.205e+00 -> 1.106e-06   served (4.56e-07;
+#                                                   4.68e-03 on the old lattice)
+#     dipole_turnstile       probe 1.000e+00 -> 1.000e+00   fallback (6.00e-02)
+#     horizontal_loop        probe 9.999e-01 -> 2.232e-07   served (2.18e-06;
+#                                                   1.06e-04 on the old lattice)
+#     rhombic                probe 3.002e-05 -> 4.016e-06   served (1.73e-06)
+#     diamond_loop_turnstile probe 8.989e-04 -> 1.206e-05   served (1.44e-07)
+# Two verdicts flip because the two decks stopped stagnating, not because a
+# healthy probe drifted across the threshold: their low-rank answers now
+# match the dense fill. The threshold's window is unchanged.
 FALLBACK_VERDICTS = {
     "loops.triangular_skyloop": False,
-    "loops.skyloop_lmatch": True,
+    "loops.skyloop_lmatch": False,
     "dipoles.dipole_turnstile": True,
-    "loops.horizontal_loop": True,
+    "loops.horizontal_loop": False,
     "wire.rhombic": False,
     "loops.diamond_loop_turnstile": False,
 }

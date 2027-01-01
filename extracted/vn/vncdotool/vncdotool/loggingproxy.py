@@ -11,6 +11,7 @@ from struct import unpack, unpack_from
 from typing import IO, Callable, Iterable, Sequence, cast
 
 from twisted.internet import reactor
+from twisted.internet.endpoints import UNIXClientEndpoint
 from twisted.internet.error import ReactorNotRunning
 from twisted.internet.interfaces import IAddress, ITCPTransport, ITransport
 from twisted.internet.protocol import Protocol, connectionDone
@@ -20,12 +21,12 @@ from zope.interface import implementer
 
 from . import __version__ as VNCDOTOOL_VERSION
 from . import websocket
-from .capture import CaptureWriter, HandshakeScrubber
+from .capture import CaptureWriter, HandshakeScrubber, Tap
 from .const import AuthTypes, Encoding, MsgC2S, QemuClientMessage
-from .client import VNCDoToolClient
-from .cursor import CursorMode
-from .keys import KEYMAP
-from .rfb import PixelFormat
+from .client import VNCDoToolClient, VNCDoToolFactory
+from .keys import KEYMAP, keysym_char
+from .pixelformat import PixelFormat, UnsupportedPixelFormat
+from .replay import NEED_MORE, UNKNOWN_MESSAGE, client_message_length
 
 log = logging.getLogger(__name__)
 
@@ -34,23 +35,10 @@ class ProtocolError(Exception):
     """VNC Protocol error"""
 
 
-TYPE_LEN = {
-    MsgC2S.SET_PIXEL_FORMAT: 20,
-    MsgC2S.SET_ENCODING: 4,
-    MsgC2S.FRAMEBUFFER_UPDATE_REQUEST: 10,
-    MsgC2S.KEY_EVENT: 8,
-    MsgC2S.POINTER_EVENT: 6,
-    MsgC2S.CLIENT_CUT_TEXT: 8,
-    MsgC2S.QEMU_CLIENT_MESSAGE: 2,
-    MsgC2S.CLIENT_FENCE: 9,
-}
-
 REVERSE_MAP = {v: n for (n, v) in KEYMAP.items()}
 
 
 class RFBServer(Protocol):
-    _handler: tuple[Callable[..., None], int] = (lambda data: None, 0)
-
     def connectionMade(self) -> None:
         super().connectionMade()
         # Only ever reached via listenTCP (see command.py) -- unlike
@@ -59,61 +47,49 @@ class RFBServer(Protocol):
         cast(ITCPTransport, self.transport).setTcpNoDelay(True)
 
         self.buffer = bytearray()
-        # XXX send version message
-        self._handler = self._handle_version, 12
+        self.scrubber = HandshakeScrubber(session_only=True)
 
     def dataReceived(self, data: bytes) -> None:
-        self.buffer += data
-        while len(self.buffer) >= self._handler[1]:
-            self._handler[0]()
+        self.buffer += self._follow(self.scrubber.c2s, data)
+        while self.buffer and self._handle_protocol():
+            pass
 
-    def _handle_version(self) -> None:
-        msg = self.buffer[:12]
-        del self.buffer[:12]
-        if not msg.startswith(b"RFB 003.") and msg.endswith(b"\n"):
-            cast(ITransport, self.transport).loseConnection()
+    def serverDataReceived(self, data: bytes) -> bytes:
+        before_session = self.scrubber.shared is None
+        session = self._follow(self.scrubber.s2c, data)
+        if before_session:
+            RFBServer.dataReceived(self, b"")
+        return session
 
-        version = msg[8:11]
-        if version in (b"003", b"005"):
-            if self.factory.password_required:
-                self._handler = self._handle_VNCAuthResponse, 16
-            else:
-                self._handler = self._handle_clientInit, 1
-        elif version in (b"007", b"008"):
-            # XXX send security v3.7+
-            self._handler = self._handle_security, 1
-
-    def _handle_security(self) -> None:
-        sectype = self.buffer[0]
-        log.debug("Client selected %s", AuthTypes.lookup(sectype))
-        del self.buffer[:1]
-        if sectype == AuthTypes.VNC_AUTHENTICATION:
-            # The challenge/response is the same 16 bytes as on the pre-3.7
-            # path, and must be skipped the same way: otherwise the response's
-            # first byte is read as ClientInit's `shared` flag and everything
-            # downstream desyncs.
-            self._handler = self._handle_VNCAuthResponse, 16
-        else:
-            self._handler = self._handle_clientInit, 1
-
-    def _handle_VNCAuthResponse(self) -> None:
-        del self.buffer[:16]
-        self._handler = self._handle_clientInit, 1
+    def _follow(self, tap: Tap, data: bytes) -> bytes:
+        scrubber = self.scrubber
+        if scrubber.abort_reason is not None:
+            return b""
+        before_session = scrubber.shared is None
+        session = tap.feed(data)
+        if scrubber.abort_reason is not None:
+            log.warning(
+                "cannot follow this login (%s), so nothing the viewer sends is recorded; "
+                "forwarding continues",
+                scrubber.unstrippable_auth or "unreadable client version",
+            )
+        elif before_session and scrubber.shared is not None:
+            self._handle_clientInit()
+        return session
 
     def _handle_clientInit(self) -> None:
-        shared = self.buffer[0]
-        log.debug("Client shares: %s", shared)
-        del self.buffer[:1]
-        # XXX react to shared
-        # XXX send serverInit
-        self._handler = self._handle_protocol, 1
+        assert self.scrubber.security_type is not None
+        log.debug("Client selected %s", AuthTypes.lookup(self.scrubber.security_type))
+        log.debug("Client shares: %s", self.scrubber.shared)
 
-    def _handle_protocol(self) -> None:
-        (ptype,) = unpack_from("!B", self.buffer)
-        nbytes = TYPE_LEN.get(ptype, 0)
-        if len(self.buffer) < nbytes:
-            self._handler = self._handle_protocol, nbytes
-            return
+    def _handle_protocol(self) -> bool:
+        ptype = self.buffer[0]
+        nbytes = client_message_length(self.buffer)
+        if nbytes == UNKNOWN_MESSAGE:
+            log.debug("Unhandled message %s", MsgC2S.lookup(ptype))
+            raise ProtocolError(ptype)
+        if nbytes == NEED_MORE or len(self.buffer) < nbytes:
+            return False
 
         block = bytes(self.buffer[1:nbytes])
         del self.buffer[:nbytes]
@@ -122,55 +98,32 @@ class RFBServer(Protocol):
             pixel_fomat = PixelFormat.from_bytes(args)
             self.handle_setPixelFormat(pixel_fomat)
         elif ptype == MsgC2S.SET_ENCODING:
-            (nencodings,) = unpack("!xH", block)
-            nbytes = 4 * nencodings
+            payload = block[3:]
             # Signed: every pseudo-encoding is negative (:rfc:`6143` 7.5.2).
-            encodings = unpack_from("!" + "i" * nencodings, self.buffer)
-            del self.buffer[:nbytes]
+            encodings = unpack(f"!{len(payload) // 4}i", payload)
             for encoding in encodings:
                 log.debug(f"Client announces {Encoding.lookup(encoding)}")
             self.handle_setEncodings(encodings)
         elif ptype == MsgC2S.FRAMEBUFFER_UPDATE_REQUEST:
-            inc, x, y, w, h = unpack("!BHHHH", block)
+            inc, x, y, w, h = unpack("!?HHHH", block)
             self.handle_framebufferUpdate(x, y, w, h, inc)
         elif ptype == MsgC2S.KEY_EVENT:
-            down, key = unpack("!BxxI", block)
+            down, key = unpack("!?xxI", block)
             self.handle_keyEvent(key, down)
         elif ptype == MsgC2S.POINTER_EVENT:
             buttonmask, x, y = unpack("!BHH", block)
             self.handle_pointerEvent(x, y, buttonmask)
         elif ptype == MsgC2S.CLIENT_CUT_TEXT:
-            (length,) = unpack("!xxxI", block)
-            self._cutTextLength = length
-            self._handler = self._handle_clientCutText, length
+            self.handle_clientCutText(block[7:])
         elif ptype == MsgC2S.CLIENT_FENCE:
-            flags, length = unpack("!xxxIB", block)
-            payload = bytes(self.buffer[:length])
-            del self.buffer[:length]
-            self.handle_clientFence(flags, payload)
-        elif ptype == MsgC2S.QEMU_CLIENT_MESSAGE:
-            (subtype,) = unpack("!B", block)
-            if subtype == QemuClientMessage.EXTENDED_KEY_EVENT:
-                self._handler = self._handle_qemuExtendedKeyEvent, 10
-            else:
-                log.debug("Unhandled subtype %s", QemuClientMessage.lookup(subtype))
-                raise ProtocolError(subtype)
-        else:
-            log.debug("Unhandled response %s", MsgC2S.lookup(ptype))
-            raise ProtocolError(ptype)
-
-    def _handle_qemuExtendedKeyEvent(self) -> None:
-        down_flag, keysym, keycode = unpack_from("!HII", self.buffer)
-        del self.buffer[:12]
-        self.handle_keyEventExtended(keysym, down_flag, keycode)
-        self._handler = self._handle_protocol, 1
-
-    def _handle_clientCutText(self) -> None:
-        length = self._cutTextLength
-        text = bytes(self.buffer[:length])
-        del self.buffer[:length]
-        self.handle_clientCutText(text)
-        self._handler = self._handle_protocol, 1
+            (flags,) = unpack_from("!xxxI", block)
+            self.handle_clientFence(flags, block[8:])
+        elif (
+            ptype == MsgC2S.QEMU_CLIENT_MESSAGE and block[0] == QemuClientMessage.EXTENDED_KEY_EVENT
+        ):
+            down_flag, keysym, keycode = unpack("!xHII", block)
+            self.handle_keyEventExtended(keysym, bool(down_flag), keycode)
+        return True
 
     def handle_setPixelFormat(self, pixel_format: PixelFormat) -> None:
         pass
@@ -178,9 +131,7 @@ class RFBServer(Protocol):
     def handle_setEncodings(self, encodings: Sequence[int]) -> None:
         pass
 
-    def handle_framebufferUpdate(
-        self, x: int, y: int, w: int, h: int, incremental: bool
-    ) -> None:
+    def handle_framebufferUpdate(self, x: int, y: int, w: int, h: int, incremental: bool) -> None:
         pass
 
     def handle_keyEvent(self, key: int, down: bool) -> None:
@@ -231,7 +182,7 @@ class VNCLoggingClient(VNCDoToolClient):
         # NullTransport.loseConnection() is a no-op, so the parser has to be
         # stopped here instead.
         self._aborted = True
-        super().vncProtocolError(reason)
+        log.error("vnclog stopped decoding this session: %s", reason)
 
     def _handleRectangle(self, block: bytes) -> None:
         # Tallied off the decoded stream: SetEncodings only says what the
@@ -252,12 +203,12 @@ class VNCLoggingClientProxy(portforward.ProxyClient):
     """
 
     vnclog: VNCLoggingClient | None = None
-    peer: VNCLoggingServerProxy
+    peer: VNCLoggingServerProxy | None
 
     def startLogging(self, peer: VNCLoggingServerProxy) -> None:
         self.vnclog = VNCLoggingClient()
         self.vnclog.transport = NullTransport()
-        self.vnclog.factory = self.peer.factory
+        self.vnclog.factory = VNCDoToolFactory()
         self.vnclog.capture = peer.capture
         # XXX double call to connectionMade?
         self.vnclog.connectionMade()
@@ -275,16 +226,19 @@ class VNCLoggingClientProxy(portforward.ProxyClient):
             if self.peer.capture.abort_reason is not None:
                 self.peer._abortCapture(self.peer.capture.abort_reason)
                 return
-        if self.vnclog:
+        if self.peer is not None:
             # The decoder is an observer: it feeds the log, never the client.
             # Killing a session the server was happy with, because our own
             # optional logging choked, would record a vnclog artefact.
             try:
-                self.vnclog.dataReceived(data)
+                session = self.peer.serverDataReceived(data)
+                if self.vnclog and session:
+                    self.vnclog.dataReceived(session)
             except Exception:
                 log.warning(
                     "vnclog client failed to parse %d server bytes; forwarding continues",
-                    len(data), exc_info=True,
+                    len(data),
+                    exc_info=True,
                 )
         # Forwarding is not wrapped: if bytes cannot reach the client, the
         # session has to fail like it always did rather than hang.
@@ -306,7 +260,7 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
 
     clientProtocolFactory = VNCLoggingClientFactory
     factory: VNCLoggingServerFactory  # type: ignore[assignment]
-    peer: VNCLoggingClientProxy
+    peer: VNCLoggingClientProxy | None
 
     server: str | None = None
     buttons = 0
@@ -332,6 +286,9 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
         client.setServer(self)
         if self.factory.address_family is websocket.WEBSOCKET:
             conn = websocket.connect(reactor, client, self.factory.host)
+            conn.addErrback(lambda reason: client.clientConnectionFailed(None, reason))
+        elif self.factory.address_family == getattr(socket, "AF_UNIX", None):
+            conn = UNIXClientEndpoint(reactor, self.factory.host).connect(client)
             conn.addErrback(lambda reason: client.clientConnectionFailed(None, reason))
         else:
             reactor.connectTCP(self.factory.host, self.factory.port, client)
@@ -359,7 +316,7 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
             self.took_session = True
         if self.factory.capture_path:
             self.capture = CaptureWriter(
-                server=self.factory.server_address,
+                server=websocket.redact(self.factory.server_address),
                 scrubber=HandshakeScrubber(preserve_auth=self.factory.capture_preserve_auth),
             )
 
@@ -378,7 +335,9 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
                 if self.capture is not None:
                     self._writeCapture()
             except Exception:
-                log.error("--capture-raw: could not write %s", self.factory.capture_path, exc_info=True)
+                log.error(
+                    "--capture-raw: could not write %s", self.factory.capture_path, exc_info=True
+                )
                 self.factory.capture_failed = True
             finally:
                 # Even a failed write has to end a --one-shot run: the
@@ -417,8 +376,7 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
 
     @property
     def vnclog_client(self) -> VNCLoggingClient | None:
-        peer = getattr(self, "peer", None)
-        return getattr(peer, "vnclog", None) if peer is not None else None
+        return self.peer.vnclog if self.peer is not None else None
 
     def dataReceived(self, data: bytes) -> None:
         if self.refused:
@@ -441,12 +399,14 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
         except Exception:
             log.warning(
                 "RFBServer failed to parse %d client bytes; forwarding continues",
-                len(data), exc_info=True,
+                len(data),
+                exc_info=True,
             )
         super().dataReceived(data)
 
     def _handle_clientInit(self) -> None:
         RFBServer._handle_clientInit(self)
+        assert self.peer is not None
         self.peer.startLogging(self)
 
     def handle_setPixelFormat(self, pixel_format: PixelFormat) -> None:
@@ -455,7 +415,10 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
         observer = self.vnclog_client
         if observer is not None:
             observer.requested_pixel_format = pixel_format
-            observer.setImageMode()
+            try:
+                observer.setImageMode()
+            except UnsupportedPixelFormat as exc:
+                observer.abortConnection(f"cannot decode the requested pixel format: {exc}")
 
     def handle_setEncodings(self, encodings: Sequence[int]) -> None:
         # SetEncodings is client-to-server too, and the observer refuses a
@@ -464,16 +427,14 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
         observer = self.vnclog_client
         if observer is not None:
             named = (Encoding.lookup(e) for e in encodings)
-            observer.encodingsOffered(
-                frozenset(e for e in named if isinstance(e, Encoding))
-            )
+            observer.encodingsOffered(frozenset(e for e in named if isinstance(e, Encoding)))
 
     def handle_keyEvent(self, key: int, down: bool) -> None:
         now = time.time()
 
         # Unmapped keysyms fall back to a raw char (', ", #, \) that shlex
         # would otherwise treat as quoting or a comment on replay.
-        rev = shlex.quote(REVERSE_MAP.get(key, chr(key)))
+        rev = shlex.quote(REVERSE_MAP.get(key) or keysym_char(key))
 
         cmds = ["pause", "%.4f" % (now - self.last_event)]
         self.last_event = now
@@ -504,19 +465,9 @@ class VNCLoggingServerProxy(portforward.ProxyServer, RFBServer):
 
 class VNCLoggingServerFactory(portforward.ProxyFactory):
     protocol = VNCLoggingServerProxy
-    shared = True
 
     address_family: websocket.AddressFamily = socket.AF_INET
 
-    cursor = CursorMode.OMIT
-    pseudodesktop = True
-    qemu_extended_key = True
-    last_rect = True
-    fence = False
-    force_caps = False
-
-    password_required = False
-    password: str | None = None
     listen_port: int = 0
 
     output: IO[str] | str = sys.stdout
@@ -558,12 +509,6 @@ class VNCLoggingServerFactory(portforward.ProxyFactory):
 
     def getRecordedSession(self) -> bytes:
         return self._capture_vdo.getvalue().encode() if self._capture_vdo else b""
-
-    def clientConnectionMade(self, client: VNCLoggingServerProxy) -> None:
-        pass
-
-    def clientConnectionFailed(self, client: VNCLoggingClient, reason: object) -> None:
-        log.error("vnclog stopped decoding this session: %s", reason)
 
     def clientConnectionLost(self, client: VNCLoggingServerProxy) -> None:
         if self._out:

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -484,6 +485,8 @@ pvt::catalog_all_plugins(std::string searchpath)
     for (const auto& dir : dirs) {
         std::vector<std::string> dir_entries;
         Filesystem::get_directory_entries(dir, dir_entries);
+        // Sort so that order doesn't depend on arbitrary order in filesystem.
+        std::sort(dir_entries.begin(), dir_entries.end());
         for (const auto& full_filename : dir_entries) {
             std::string leaf = Filesystem::filename(full_filename);
             size_t found     = leaf.find(pattern);
@@ -687,6 +690,8 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
                 // Special case: we don't need to return the file
                 // already opened, and this ImageInput says that the
                 // file is the right type with a fast valid_file test.
+                if (ioproxy)
+                    in->set_ioproxy(ioproxy);
                 return in;
             }
         }
@@ -701,8 +706,11 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         }
         if (ok) {
             // It worked
-            if (!do_open)
+            if (!do_open) {
                 in->close();
+                if (ioproxy)
+                    in->set_ioproxy(ioproxy);
+            }
             return in;
         } else {
             // Oops, it failed.  Apparently, this file can't be
@@ -778,8 +786,11 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
             in->set_ioproxy(ioproxy);
             bool ok = in->open(filename, tmpspec, myconfig);
             if (ok) {
-                if (!do_open)
+                if (!do_open) {
                     in->close();
+                    if (ioproxy)
+                        in->set_ioproxy(ioproxy);
+                }
                 if (OIIO::pvt::oiio_print_debug > 1)
                     OIIO::debugfmt(
                         "ImageInput::create: \"{}\" succeeded using format \"{}\".\n",
@@ -821,7 +832,18 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         return in;
     }
 
-    return std::unique_ptr<ImageInput>(create_function());
+    in = std::unique_ptr<ImageInput>(create_function());
+    if (in && ioproxy) {
+        if (!in->supports("ioproxy")) {
+            OIIO::errorfmt(
+                "ImageInput::create called with IOProxy, but format {} does not support IOProxy",
+                in->format_name());
+            in.reset();
+        } else {
+            in->set_ioproxy(ioproxy);
+        }
+    }
+    return in;
 }
 
 

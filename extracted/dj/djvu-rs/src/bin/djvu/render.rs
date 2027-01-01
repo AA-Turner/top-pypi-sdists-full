@@ -12,26 +12,110 @@ pub(super) fn to_user_rotation(r: &RotateArg) -> djvu_rs::djvu_render::UserRotat
     }
 }
 
+/// Name of a `clap::ValueEnum` value as the user types it on the command line.
+fn value_name<T: clap::ValueEnum>(value: &T) -> String {
+    value
+        .to_possible_value()
+        .map(|v| v.get_name().to_owned())
+        .unwrap_or_default()
+}
+
+/// Option combinations `djvu render` cannot honour.
+///
+/// Every option must either take effect or be refused: a conversion tool that
+/// exits 0 after silently dropping `--page`, `--dpi` or `--rotate` writes a
+/// file that is not what the user asked for (#1050). `page` and `dpi` are
+/// `None` when the user did not type them, so a default never counts as a
+/// conflict.
+///
+/// `--permissive` (#1051) is a render option of the composite PNG path only:
+/// the PDF, EPUB and CBZ writers and the layer extractors have no permissive
+/// mode, so it is refused there too.
+fn render_conflicts(
+    page: Option<usize>,
+    dpi: Option<u32>,
+    format: &Format,
+    layer: &Layer,
+    rotate: &RotateArg,
+    permissive: bool,
+) -> Vec<String> {
+    let mut conflicts = Vec::new();
+    let format_name = value_name(format);
+    let layer_name = value_name(layer);
+    let single_layer = !matches!(layer, Layer::Composite);
+
+    if single_layer && !matches!(format, Format::Png) {
+        conflicts.push(format!(
+            "--layer {layer_name} writes a PNG, so it cannot be combined with --format {format_name}"
+        ));
+    }
+    if matches!(format, Format::Pdf | Format::Epub) {
+        if page.is_some() {
+            conflicts.push(format!(
+                "--page cannot be used with --format {format_name}: {} output always holds the whole document",
+                format_name.to_uppercase()
+            ));
+        }
+        if !matches!(rotate, RotateArg::None) {
+            conflicts.push(format!(
+                "--rotate {} cannot be used with --format {format_name}: {} output has no rotation option",
+                value_name(rotate),
+                format_name.to_uppercase()
+            ));
+        }
+    }
+    if single_layer && dpi.is_some() {
+        conflicts.push(format!(
+            "--dpi cannot be used with --layer {layer_name}: a layer is written at its stored resolution"
+        ));
+    }
+    if permissive {
+        if !matches!(format, Format::Png) {
+            conflicts.push(format!(
+                "--permissive cannot be used with --format {format_name}: only PNG output can render a damaged page best-effort"
+            ));
+        }
+        if single_layer {
+            conflicts.push(format!(
+                "--permissive cannot be used with --layer {layer_name}: layer extraction has no best-effort mode"
+            ));
+        }
+    }
+    conflicts
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cmd_render(
     path: &Path,
-    page: usize,
+    page: Option<usize>,
     all: bool,
-    dpi: u32,
+    dpi: Option<u32>,
     format: Format,
     layer: Layer,
     rotate: RotateArg,
+    permissive: bool,
     output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let conflicts = render_conflicts(page, dpi, &format, &layer, &rotate, permissive);
+    if !conflicts.is_empty() {
+        return Err(format!(
+            "unsupported option combination for `djvu render`:\n  - {}",
+            conflicts.join("\n  - ")
+        )
+        .into());
+    }
+    // Unset means the documented defaults: page 1, 150 dpi.
+    let page = page.unwrap_or(1);
+
     // PDF uses the new DjVuDocument API directly (preserves text, bookmarks, links)
     if matches!(format, Format::Pdf) {
-        return render_pdf_structured(path, output);
+        return render_pdf_structured(path, dpi, output);
     }
 
     // EPUB uses the new DjVuDocument API directly
     #[cfg(feature = "epub")]
     if matches!(format, Format::Epub) {
-        return render_epub_structured(path, output);
+        return render_epub_structured(path, dpi, output);
     }
     #[cfg(not(feature = "epub"))]
     if matches!(format, Format::Epub) {
@@ -40,13 +124,17 @@ pub(super) fn cmd_render(
 
     // Layer extraction uses the DjVuDocument API
     if !matches!(layer, Layer::Composite) {
-        return render_layer(path, page, all, layer, output);
+        return render_layer(path, page, all, layer, to_user_rotation(&rotate), output);
     }
 
+    let dpi = dpi.unwrap_or(DEFAULT_DPI);
+
     // When the `parallel` feature is enabled and --all is requested for PNG,
-    // use rayon-based parallel rendering via the DjVuDocument API.
+    // use rayon-based parallel rendering via the DjVuDocument API. That
+    // helper has no permissive mode, so --permissive takes the sequential
+    // path below (which also reuses one pixmap for every page).
     #[cfg(feature = "parallel")]
-    if all && matches!(format, Format::Png) {
+    if all && !permissive && matches!(format, Format::Png) {
         return render_png_parallel(path, dpi, to_user_rotation(&rotate), output);
     }
 
@@ -55,7 +143,7 @@ pub(super) fn cmd_render(
     let user_rot = to_user_rotation(&rotate);
 
     match format {
-        Format::Png => render_png(&doc, page, all, dpi, count, user_rot, output),
+        Format::Png => render_png(&doc, page, all, dpi, count, user_rot, permissive, output),
         Format::Pdf | Format::Epub => unreachable!(),
         Format::Cbz => render_cbz(path, page, all, dpi, count, user_rot, output),
     }
@@ -66,6 +154,7 @@ pub(super) fn render_layer(
     page: usize,
     all: bool,
     layer: Layer,
+    rotate: djvu_rs::djvu_render::UserRotation,
     output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
@@ -94,7 +183,10 @@ pub(super) fn render_layer(
             output.to_path_buf()
         };
 
-        match layer {
+        // Every layer becomes an RGBA pixmap first, so one code path applies
+        // the user rotation (the same `apply_user_rotation` the composite PNG
+        // path uses) and writes the file.
+        let pixmap = match layer {
             Layer::Mask => {
                 let bm = pg.extract_mask()?.ok_or("page has no JB2 mask layer")?;
                 // Convert 1-bit bitmap to RGBA (black/white)
@@ -111,30 +203,26 @@ pub(super) fn render_layer(
                         }
                     }
                 }
-                let file = std::fs::File::create(&out_path)?;
-                let mut writer = std::io::BufWriter::new(file);
-                encode_png(&mut writer, w, h, &rgba)?;
+                djvu_rs::Pixmap {
+                    width: w,
+                    height: h,
+                    data: rgba,
+                }
             }
-            Layer::Foreground => {
-                let pm = pg
-                    .extract_foreground()?
-                    .ok_or("page has no foreground layer")?;
-                let rgba = pixmap_to_rgba(&pm);
-                let file = std::fs::File::create(&out_path)?;
-                let mut writer = std::io::BufWriter::new(file);
-                encode_png(&mut writer, pm.width, pm.height, &rgba)?;
-            }
-            Layer::Background => {
-                let pm = pg
-                    .extract_background()?
-                    .ok_or("page has no background layer")?;
-                let rgba = pixmap_to_rgba(&pm);
-                let file = std::fs::File::create(&out_path)?;
-                let mut writer = std::io::BufWriter::new(file);
-                encode_png(&mut writer, pm.width, pm.height, &rgba)?;
-            }
+            Layer::Foreground => pg
+                .extract_foreground()?
+                .ok_or("page has no foreground layer")?,
+            Layer::Background => pg
+                .extract_background()?
+                .ok_or("page has no background layer")?,
             Layer::Composite => unreachable!(),
-        }
+        };
+        let pixmap = apply_user_rotation(pixmap, rotate);
+        // Foreground and background pixmaps are written opaque.
+        let rgba = pixmap_to_rgba(&pixmap);
+        let file = std::fs::File::create(&out_path)?;
+        let mut writer = std::io::BufWriter::new(file);
+        encode_png(&mut writer, pixmap.width, pixmap.height, &rgba)?;
     }
     Ok(())
 }
@@ -165,6 +253,7 @@ pub(super) fn pixmap_to_rgba(pm: &djvu_rs::Pixmap) -> Vec<u8> {
     rgba
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_png(
     doc: &Document,
     page: usize,
@@ -172,6 +261,7 @@ pub(super) fn render_png(
     dpi: u32,
     count: usize,
     rotate: djvu_rs::djvu_render::UserRotation,
+    permissive: bool,
     output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // One pixmap for every page: a 300 dpi Letter page is 33.6 MB, and a
@@ -181,7 +271,7 @@ pub(super) fn render_png(
         std::fs::create_dir_all(output)?;
         for i in 0..count {
             let out = output.join(format!("page_{:04}.png", i + 1));
-            render_page_png(doc, i, dpi, rotate, &out, &mut pixmap)?;
+            render_page_png(doc, i, dpi, rotate, permissive, &out, &mut pixmap)?;
         }
     } else {
         let idx = page_idx(page, count)?;
@@ -190,26 +280,27 @@ pub(super) fn render_png(
         {
             std::fs::create_dir_all(parent)?;
         }
-        render_page_png(doc, idx, dpi, rotate, output, &mut pixmap)?;
+        render_page_png(doc, idx, dpi, rotate, permissive, output, &mut pixmap)?;
     }
     Ok(())
 }
 
 pub(super) fn render_pdf_structured(
     path: &Path,
+    dpi: Option<u32>,
     output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
     let doc = djvu_rs::djvu_document::DjVuDocument::parse(&data)?;
+    let mut opts = djvu_rs::pdf::PdfOptions::default();
+    if let Some(dpi) = dpi {
+        opts = opts.with_dpi(dpi);
+    }
     // Stream straight to a sibling temp file (#606), then atomically commit
     // only a complete PDF — the whole document is never buffered.
     write_atomic_with(output, |file| {
         let mut writer = std::io::BufWriter::new(file);
-        djvu_rs::pdf::djvu_to_pdf_to_writer(
-            &doc,
-            &djvu_rs::pdf::PdfOptions::default(),
-            &mut writer,
-        )?;
+        djvu_rs::pdf::djvu_to_pdf_writer(&doc, &opts, &mut writer)?;
         use std::io::Write;
         writer.flush()?;
         writer
@@ -223,19 +314,20 @@ pub(super) fn render_pdf_structured(
 #[cfg(feature = "epub")]
 pub(super) fn render_epub_structured(
     path: &Path,
+    dpi: Option<u32>,
     output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let data = std::fs::read(path)?;
     let doc = djvu_rs::djvu_document::DjVuDocument::parse(&data)?;
+    let mut opts = djvu_rs::epub::EpubOptions::default();
+    if let Some(dpi) = dpi {
+        opts = opts.with_dpi(dpi);
+    }
     // Stream straight to a sibling temp file, then atomically commit only a
     // complete EPUB — the whole document is never buffered.
     write_atomic_with(output, |file| {
         let mut writer = std::io::BufWriter::new(file);
-        djvu_rs::epub::djvu_to_epub_writer(
-            &doc,
-            &djvu_rs::epub::EpubOptions::default(),
-            &mut writer,
-        )?;
+        djvu_rs::epub::djvu_to_epub_writer(&doc, &opts, &mut writer)?;
         use std::io::Write;
         writer.flush()?;
         writer
@@ -263,16 +355,14 @@ pub(super) fn render_cbz(
 
     let data = std::fs::read(path)?;
     let doc = djvu_rs::djvu_document::DjVuDocument::parse(&data)?;
-    let opts = djvu_rs::cbz::CbzOptions {
-        dpi,
-        rotation: rotate,
-        pages,
-    };
+    let opts = djvu_rs::cbz::CbzOptions::default()
+        .with_dpi(dpi)
+        .with_rotation(rotate)
+        .with_pages(pages);
 
     write_atomic_with(output, |file| {
-        let mut zip = zip::ZipWriter::new(file);
-        djvu_rs::cbz::write_pages(&mut zip, &doc, &opts)?;
-        zip.finish()?.sync_all()?;
+        djvu_rs::cbz::djvu_to_cbz_writer(&doc, &opts, &file)?;
+        file.sync_all()?;
         Ok(())
     })
 }
@@ -308,12 +398,17 @@ pub(super) fn render_page_png(
     idx: usize,
     dpi: u32,
     rotate: djvu_rs::djvu_render::UserRotation,
+    permissive: bool,
     out: &Path,
     pixmap: &mut djvu_rs::Pixmap,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let page = doc.page(idx)?;
+    // 0 is the page's own resolution, as in the PDF, EPUB and CBZ writers.
     let (w, h) = page.size_at_dpi(dpi as f32);
-    djvu_rs::djvu_render::RenderRequest::new(page.options_for_size(w, h))
+    // Strict unless the user opted in: a conversion tool must not turn a
+    // damaged page into a partial image without being asked (#1051).
+    let options = page.options_for_size(w, h).with_permissive(permissive);
+    djvu_rs::djvu_render::RenderRequest::new(options)
         .pixmap_into(doc.inner().page(idx)?, pixmap)?;
     let rotated;
     let pixmap = if matches!(rotate, djvu_rs::djvu_render::UserRotation::None) {

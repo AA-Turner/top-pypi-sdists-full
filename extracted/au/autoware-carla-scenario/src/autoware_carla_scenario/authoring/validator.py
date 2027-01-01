@@ -73,6 +73,7 @@ from ..action_state import ActionState
 from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
 from ..hils.values import ecu_fields, ecu_value
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
+from ..pedestrian.posture import STANDING, posture_names
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
@@ -327,7 +328,9 @@ def _check_field(
 
     # A record list with no records is blank too: an empty list is what an
     # unset one holds, so a required one needs a record.
-    if _is_blank(value) or (spec.kind == "record_list" and value in ([], ())):
+    if _is_blank(value) or (
+        spec.kind in ("record_list", "entity_list") and value in ([], ())
+    ):
         if spec.required:
             out.error(f"{path}.{spec.name}", f"{spec.label} is required.", object_id)
         return
@@ -386,6 +389,25 @@ def _check_field(
                 f"{spec.label} references unknown entity {value!r}.",
                 object_id,
             )
+    elif spec.kind == "entity_list":
+        # Entities by their ids; a selector picks one entity a tick and is
+        # not one of a set of them.
+        if not isinstance(value, (list, tuple)) or not all(
+            isinstance(item, str) for item in value
+        ):
+            out.error(
+                f"{path}.{spec.name}",
+                f"{spec.label} must be a list of entity ids.",
+                object_id,
+            )
+        else:
+            for item in value:
+                if item not in refs.entities:
+                    out.error(
+                        f"{path}.{spec.name}",
+                        f"{spec.label} references unknown entity {item!r}.",
+                        object_id,
+                    )
     elif spec.kind == "action":
         if str(value) not in refs.actions:
             out.error(
@@ -1271,6 +1293,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_ecu_send(out, path, node)
     if node.type == "routing":
         _check_routing(out, path, node)
+    if node.type == "reverse":
+        _check_reverse(out, path, node)
     if node.type == "spawn":
         _check_spawn(out, path, node)
     if node.type in ("spawn", "despawn"):
@@ -1421,6 +1445,34 @@ def _vertex_count(node: ActionNode) -> Optional[int]:
     return None
 
 
+def _check_reverse(out: _Collector, path: str, node: ActionNode) -> None:
+    """Check a *Reverse* card's path: backing through vertices needs one
+    (the path starts where the vehicle stands, and goes on through them),
+    and backing along the lane reads none, so vertices written then are
+    ignored (a warning)."""
+    vertices = node.params.get("vertices")
+    if _value(node, "path_source") != "vertices":
+        if not _is_blank(vertices) and vertices != []:
+            out.warn(
+                f"{path}.vertices",
+                "Backing along the lane reads no vertices: these are "
+                "ignored. Choose Through vertices to back through them.",
+                node.id,
+            )
+        return
+    if _vertex_count(node) != 0:
+        return
+    try:
+        parse_vertices(vertices)
+    except ValueError:
+        return  # said against the field itself
+    out.error(
+        f"{path}.vertices",
+        "Backing through vertices needs at least one vertex to back to.",
+        node.id,
+    )
+
+
 def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
     """Check what the *Set Goal* card's fields only mean together.
 
@@ -1542,6 +1594,18 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
     if not _positive(_value(node, "time_scale")):
         out.error(f"{path}.time_scale", "Time scale must be positive.", node.id)
     _check_speed_profile(out, path, node, timed)
+    if not _is_blank(node.params.get("lane_offset_m")) and _value(node, "mode") not in (
+        None,
+        "",
+        "driver",
+    ):
+        out.error(
+            f"{path}.lane_offset_m",
+            "A lane offset is kept by the entity's driver (Driver mode); in "
+            "Follow or Position mode the trajectory says where in the lane "
+            "it goes.",
+            node.id,
+        )
 
 
 def _check_speed_profile(
@@ -2107,11 +2171,25 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
         node.type == "entity_distance"
         and read_bool(_value(node, "signed")) is True
         and str(_value(node, "measure")) != "lane"
+        and str(_value(node, "distance_type")) not in ("LONGITUDINAL", "LATERAL")
     ):
         out.error(
             f"{path}.signed",
-            "A signed distance is ahead or behind along the road: measure it "
-            "in the lane frame (measure: lane), or clear signed.",
+            "A signed distance says which side of the subject the target is "
+            "on: measure it in the lane frame (measure: lane), or along or "
+            "across the subject or the route (distance_type: LONGITUDINAL or "
+            "LATERAL), or clear signed.",
+            node.id,
+        )
+    if (
+        node.type == "entity_distance"
+        and str(_value(node, "measure")) == "route"
+        and str(_value(node, "distance_type")) not in ("LONGITUDINAL", "LATERAL")
+    ):
+        out.error(
+            f"{path}.distance_type",
+            "Along the route a distance is measured along it or across it: "
+            "choose a longitudinal or lateral component.",
             node.id,
         )
     in_lane = str(_value(node, "measure")) == "lane"
@@ -2200,6 +2278,7 @@ def _check_entity(
         )
     _check_model(out, path, entity)
     _check_color(out, path, entity)
+    _check_posture(out, path, entity)
     _check_unread_fields(out, path, entity)
     spawn = entity.spawn
     if routed and (entity.kind == "ego" or spawn.hidden):
@@ -2445,6 +2524,41 @@ def _check_color(out: _Collector, path: str, entity: Entity) -> None:
         color_attribute(entity.color)
     except ValueError as exc:
         out.error(f"{path}.color", str(exc), entity.id)
+
+
+def _check_posture(out: _Collector, path: str, entity: Entity) -> None:
+    """Check an entity's posture: ``standing``, or a posture of the bundled
+    table (:func:`~..pedestrian.posture.posture_names`), on a pedestrian.
+
+    Only a walker has a skeleton to hold one, so a posture other than
+    ``standing`` on any other kind would be dropped in silence; it is
+    refused instead.
+    """
+    posture = entity.concrete_posture
+    if posture == STANDING:
+        return
+    kind = entity.concrete_kind
+    if kind != "pedestrian":
+        out.error(
+            f"{path}.posture",
+            f"Only a pedestrian holds a posture; {_article(kind)} {kind} has no "
+            f"skeleton to pose. Remove it, or set it to {STANDING}.",
+            entity.id,
+        )
+        return
+    names = posture_names()
+    if posture not in names:
+        out.error(
+            f"{path}.posture",
+            f"No posture {posture!r}: a pedestrian's posture is one of "
+            f"{', '.join(names)}.",
+            entity.id,
+        )
+
+
+def _article(word: str) -> str:
+    """``an`` before a vowel, else ``a``."""
+    return "an" if word[:1] in "aeiou" else "a"
 
 
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:
@@ -2890,19 +3004,29 @@ def _paces_by_speed(action: ActionNode) -> bool:
     )
 
 
+def _speed_paced_actors(document: ScenarioDocument) -> set[str]:
+    """The actors a card moves along a path paced by a speed: a *Set Goal*
+    card in Follow or Position mode, untimed and ungated, or a *Reverse* or
+    a *U-Turn* card (a Position run at its speed), which a *Change Path
+    Speed* or an *Arrive Together* card can retime."""
+    return {
+        str(action.actor)
+        for action in document.actions
+        if action.actor is not None
+        and (
+            action.type in ("reverse", "u_turn")
+            or (action.type == "routing" and _paces_by_speed(action))
+        )
+    }
+
+
 def _check_path_speed_cards(out: _Collector, document: ScenarioDocument) -> None:
     """A *Change Path Speed* card retimes the path run of a *Set Goal* card
     on the same entity (``FollowSpeedAction``): one on an entity no such card
     drives along a speed-paced path -- Follow or Position mode, untimed and
     ungated -- only warns at run time and changes nothing.  A warning here:
     which card holds the entity when it fires is the run's to say."""
-    pacing = {
-        str(action.actor)
-        for action in document.actions
-        if action.type == "routing"
-        and action.actor is not None
-        and _paces_by_speed(action)
-    }
+    pacing = _speed_paced_actors(document)
     for index, action in enumerate(document.actions):
         if action.type != "follow_speed" or action.actor is None:
             continue
@@ -2951,13 +3075,7 @@ def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) ->
     card (a warning: the run waits for one), and offsets only where they are
     read (a warning).  Route poses are checked against the route search with
     the other route rows (:func:`validate_document`)."""
-    pacing = {
-        str(action.actor)
-        for action in document.actions
-        if action.type == "routing"
-        and action.actor is not None
-        and _paces_by_speed(action)
-    }
+    pacing = _speed_paced_actors(document)
     for index, action in enumerate(document.actions):
         if action.type != "arrive_together":
             continue
@@ -3171,7 +3289,11 @@ def validate_document(
     _check_map_paths(written, document)
     if not written.issues:
         return report
-    return ValidationReport(issues=report.issues + tuple(written.issues))
+    # An ego's posture choice is refused as written; each case's posture on
+    # it is then the same mistake, not another (said once).
+    refused = {i.path for i in written.issues if i.path.endswith(".posture")}
+    issues = tuple(i for i in report.issues if i.path not in refused)
+    return ValidationReport(issues=issues + tuple(written.issues))
 
 
 def _validate_concrete(
@@ -3463,7 +3585,8 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
-    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
+    from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
+    from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
 
     sweep = document.sweep
     defaults = parameter_values(document)
@@ -3558,6 +3681,17 @@ def _check_document_sweep(
         if document.route is not None and document.route.kerb_offset
         else set()
     )
+    # Where each of the match's segments ends (scenario.route.segment_ends,
+    # an element per segment, #4551): a relation keeps a drawn distance
+    # within the road the case's route found.
+    if document.route is not None:
+        matched |= {
+            f"{SEGMENT_ENDS_KEY}[{i}]" for i in range(len(document.route.segments))
+        }
+    # The case's timeout (scenario.timeout_seconds): the route search's for
+    # the match, else the document's own (sweep.defaults), so a relation
+    # keeps a slow road user's case within the time the run may last.
+    matched |= {TIMEOUT_KEY}
     relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"
@@ -3731,6 +3865,8 @@ def _check_expressions(
         if not isinstance(entity.vehicle_type, str):
             path = f"entities[{index}].vehicle_type.by"
             choices[path] = len(entity.vehicle_type.choices)
+        if not isinstance(entity.posture, str):
+            choices[f"entities[{index}].posture.by"] = len(entity.posture.choices)
         if isinstance(entity.kind, KindChoice):
             choices[f"entities[{index}].kind.by"] = len(entity.kind.choices)
     for path, value in sound:
@@ -4119,6 +4255,13 @@ def _check_selectors(out: _Collector, document: ScenarioDocument, refs: _Refs) -
                 f"within_m must be positive and finite, not {pick.within_m!r}.",
                 selector.id,
             )
+        elif pick.type == "first" and pick.within_m is not None:
+            out.error(
+                f"{path}.pick.within_m",
+                "within_m is nearest_ahead's and nearest's: first is measured "
+                "from nothing.",
+                selector.id,
+            )
         if pick.type != "nearest_ahead" and not pick.same_lane:
             out.error(
                 f"{path}.pick.same_lane",
@@ -4229,13 +4372,21 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
     on the ego: its model is the run's ``ego.vehicle_type``, which the export
     reads off the document as written, and which a sweep sets as any config
     key.  The choices themselves are checked in each case, as the
-    ``vehicle_type`` the case resolves to."""
+    ``vehicle_type`` the case resolves to.  Nor is the ego's ``posture``
+    (:class:`~.models.PostureChoice`): only a pedestrian holds one."""
     for index, entity in enumerate(document.entities):
         if entity.kind == "ego" and not isinstance(entity.vehicle_type, str):
             out.error(
                 f"entities[{index}].vehicle_type",
                 "The ego's model is not chosen by a parameter: name its "
                 "blueprint, and set ego.vehicle_type to vary it.",
+                entity.id,
+            )
+        if entity.kind == "ego" and not isinstance(entity.posture, str):
+            out.error(
+                f"entities[{index}].posture",
+                "The ego holds no posture, in any case: only a pedestrian "
+                "does. Remove the choice.",
                 entity.id,
             )
 

@@ -18,7 +18,11 @@ from ical.calendar_stream import IcsCalendarStream
 from ical.compat import enable_compat_mode
 from ical.event import Event
 from ical.exceptions import CalendarParseError
-from ical.parse_context import retain_raw_properties, with_timezones
+from ical.parse_context import (
+    allow_partial_parse,
+    retain_raw_properties,
+    with_timezones,
+)
 from ical.parsing.property import ParsedProperty
 from ical.timezone import IcsTimezoneInfo, Observance, Timezone
 from ical.types.date_time import DateTimeEncoder
@@ -517,6 +521,21 @@ def test_rfc7986_calendar_properties() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "interval",
+    [
+        pytest.param(datetime.timedelta(0), id="zero"),
+        pytest.param(datetime.timedelta(minutes=-15), id="negative"),
+    ],
+)
+def test_calendar_refresh_interval_rejects_non_positive_timedelta(
+    interval: datetime.timedelta,
+) -> None:
+    """RFC 7986 §5.7: Calendar.refresh_interval rejects zero and negative durations."""
+    with pytest.raises(CalendarParseError, match="REFRESH-INTERVAL"):
+        Calendar(refresh_interval=interval)
+
+
 def test_parsing_x_wr_timezone_propagation() -> None:
     """Verify floating DATE-TIME properties are promoted to X-WR-TIMEZONE timezone."""
     ics = """BEGIN:VCALENDAR
@@ -1011,3 +1030,103 @@ def test_calendar_allows_programmatic_name_and_description_lists() -> None:
     cal = Calendar(name=["First", "Second"], description=["A", "B"])
     assert cal.name == ["First", "Second"]
     assert cal.description == ["A", "B"]
+
+
+@pytest.mark.parametrize(
+    "component",
+    ["VEVENT", "VTODO", "VJOURNAL"],
+)
+def test_calendar_rejects_unsupported_rscale_with_same_uid_override(
+    component: str,
+) -> None:
+    """Calendars combining an unexpandable RSCALE master with a same-UID override are rejected."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//EN",
+            f"BEGIN:{component}",
+            "UID:unsup-1",
+            "DTSTAMP:20250101T000000Z",
+            "DTSTART;VALUE=DATE:20250101",
+            "RRULE:RSCALE=X-UNSUPPORTED;FREQ=YEARLY;COUNT=3",
+            "SUMMARY:Master",
+            f"END:{component}",
+            f"BEGIN:{component}",
+            "UID:unsup-1",
+            "DTSTAMP:20250101T000000Z",
+            "RECURRENCE-ID;VALUE=DATE:20250101",
+            "DTSTART;VALUE=DATE:20250102",
+            "SUMMARY:Override",
+            f"END:{component}",
+            "END:VCALENDAR",
+        ]
+    )
+    with pytest.raises(CalendarParseError, match="Unsupported RSCALE"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_calendar_rejects_cross_component_unsupported_rscale_override() -> None:
+    """Same-UID overrides across different component types are rejected when a master has unexpandable RSCALE."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//EN",
+            "BEGIN:VEVENT",
+            "UID:unsup-cross-1",
+            "DTSTAMP:20250101T000000Z",
+            "DTSTART;VALUE=DATE:20250101",
+            "RRULE:RSCALE=X-UNSUPPORTED;FREQ=YEARLY;COUNT=3",
+            "SUMMARY:Master",
+            "END:VEVENT",
+            "BEGIN:VTODO",
+            "UID:unsup-cross-1",
+            "DTSTAMP:20250101T000000Z",
+            "RECURRENCE-ID;VALUE=DATE:20250101",
+            "DTSTART;VALUE=DATE:20250102",
+            "SUMMARY:Override",
+            "END:VTODO",
+            "END:VCALENDAR",
+        ]
+    )
+    with pytest.raises(CalendarParseError, match="Unsupported RSCALE"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_calendar_partial_parse_drops_overrides_for_unsupported_rscale(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Partial parse mode logs a warning and drops orphaned RECURRENCE-ID overrides."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//EN",
+            "BEGIN:VEVENT",
+            "UID:unsup-compat-1",
+            "DTSTAMP:20250101T000000Z",
+            "DTSTART;VALUE=DATE:20250101",
+            "RRULE:RSCALE=X-UNSUPPORTED;FREQ=YEARLY;COUNT=3",
+            "SUMMARY:Master",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:unsup-compat-1",
+            "DTSTAMP:20250101T000000Z",
+            "RECURRENCE-ID;VALUE=DATE:20250101",
+            "DTSTART;VALUE=DATE:20250102",
+            "SUMMARY:Override",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+    )
+    with caplog.at_level(logging.WARNING), allow_partial_parse():
+        cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert len(cal.events) == 1
+    assert cal.events[0].recurrence_id is None
+    assert [(e.dtstart, e.summary) for e in cal.timeline] == [
+        (datetime.date(2025, 1, 1), "Master")
+    ]
+    serialized = IcsCalendarStream.calendar_to_ics(cal)
+    assert "RECURRENCE-ID" not in serialized
+    assert "unsup-compat-1" in caplog.text

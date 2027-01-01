@@ -1,0 +1,1 @@
+import{Ai as e,Fa as t,Ma as n,Ti as r,Yi as i}from"./lucide-AFeJndpB.js";import{t as a}from"./utils-D0T3A-kS.js";var o=e({__name:`Skeleton`,props:{class:{type:[Boolean,null,String,Object,Array]}},setup(e){let o=e;return(e,s)=>(i(),r(`div`,{"data-slot":`skeleton`,class:t(n(a)(`animate-pulse rounded-md bg-accent`,o.class))},null,2))}});export{o as t};

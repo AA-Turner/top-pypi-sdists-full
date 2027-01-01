@@ -72,6 +72,8 @@ AWGNObj_init (AWGNObject *self, PyObject *args, PyObject *kwds)
   self->handle  = dp_awgn_create (seed, amplitude);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "AWGN: invalid parameter (need amplitude finite and "
                        ">= 0)");
@@ -85,7 +87,7 @@ AWGNObj_reset (AWGNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   dp_awgn_reset (self->handle);
@@ -97,7 +99,7 @@ AWGNObj_generate_max_out (AWGNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_awgn_generate_max_out (self->handle));
@@ -108,7 +110,7 @@ AWGNObj_generate (AWGNObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -141,7 +143,7 @@ AWGNObj_generate (AWGNObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
           return NULL;
         }
       size_t _omax    = dp_awgn_generate_max_out (self->handle);
@@ -156,7 +158,7 @@ AWGNObj_generate (AWGNObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
           return NULL;
         }
       size_t n_out
@@ -190,7 +192,7 @@ AWGNObj_generate (AWGNObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -215,7 +217,7 @@ AWGNObj_generate (AWGNObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   size_t n_out = dp_awgn_generate (self->handle, (size_t)n, _d0, _cap);
@@ -248,7 +250,7 @@ AWGNObj_reseed (AWGNObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "seed", NULL };
@@ -278,7 +280,7 @@ AWGNObj_reseed (AWGNObject *self, PyObject *args, PyObject *kwds)
   uint64_t seed = (uint64_t)seed_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   dp_awgn_reseed (self->handle, seed);
@@ -290,7 +292,7 @@ AWGNObj_state_bytes (AWGNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_awgn_state_bytes (self->handle));
@@ -301,7 +303,7 @@ AWGNObj_get_state (AWGNObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   size_t    _n = dp_awgn_state_bytes (self->handle);
@@ -317,7 +319,7 @@ AWGNObj_set_state (AWGNObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -325,9 +327,14 @@ AWGNObj_set_state (AWGNObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_awgn_state_bytes (self->handle))
+  size_t _need = dp_awgn_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_awgn_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -342,7 +349,7 @@ AWGN_getprop_amplitude (AWGNObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble ((double)dp_awgn_get_amplitude (self->handle));
@@ -353,7 +360,7 @@ AWGN_setprop_amplitude (AWGNObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return -1;
     }
   float v = 0.0f;
@@ -361,7 +368,7 @@ AWGN_setprop_amplitude (AWGNObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AWGN is destroyed");
       return -1;
     }
   int _rc = dp_awgn_set_amplitude (self->handle, v);

@@ -10,7 +10,6 @@ import asyncio
 from guardianhub.agents.hydrate_specialist_container import SpecialistContainerHydrator
 from guardianhub.agents.services.prompt_manager import SovereignPromptRegistry
 from guardianhub.agents.services.worker_manager import TenantWorkerManager
-from guardianhub.clients.discord_client import DiscordClient
 from guardianhub.clients.langfuse.manager import LangfuseManager
 from guardianhub.clients.llm_client import LLMClient
 from guardianhub.clients.llm_worker import model_unavailable
@@ -117,7 +116,6 @@ class SovereignContext(BaseModel):
     llm: LLMClient
     openclaw: OpenclawClient
     vector: VectorClient
-    discord_client: DiscordClient  # 🎯 Add this as a standard field
     graph: GraphDBClient
     ashtadhyaii: AshtadhyaiiClient
     registry: ToolRegistryClient
@@ -596,16 +594,6 @@ class SovereignSpecialistBase:
             attained = [s for s in request.expected_signals if any(s.lower() in str(f).lower() for f in found_facts)]
             score = len(attained) / len(request.expected_signals) if request.expected_signals else 1.0
 
-            recon_content = (
-                # Discord is an outside service: counts only, never the request or what was found (client data)
-                f"📡 **[RECONNAISSANCE]** Past knowledge read.\n"
-                f"• **Session ID:** `{request.session_id}`\n"
-                f"• **Facts:** {len(found_facts)} • **Lessons:** {len(context.get('beliefs', []))} "
-                f"• **Episodes:** {len(episodes)} • **Signals:** {len(attained)}/{len(request.expected_signals)}"
-            )
-            discord_client = ctx.discord_client  # a plain DiscordClient; awaiting it raised TypeError and failed the step
-            await discord_client.dispatch_discord_text(recon_content)
-
             # 2. Build the Standardized Response
             response = DiscoveryResponse(
                 success=True,
@@ -673,15 +661,6 @@ class SovereignSpecialistBase:
 
             # 3. EXTRACTION: Pull Lessons
             lessons = [h.get("aha_moment") for h in hindsight if h.get("aha_moment")]
-
-            content = (
-                f"📡 **[History Phase]** Identifying Previous Episodes/Hindsights.\n"
-                f"• **Session ID:** `{request.session_id}`\n"
-                f"• **avg_similarity_score:** `{round(avg_score, 4)}`\n"
-                f"• **Past missions:** {len(hindsight)}"      # counts only: Discord is an outside service
-            )
-            discord_client = ctx.discord_client  # a plain DiscordClient; awaiting it raised TypeError and failed the step
-            await discord_client.dispatch_discord_text(content)
 
             response = HistoryResponse(
                 success=True,
@@ -1525,20 +1504,13 @@ class SovereignSpecialistBase:
         callback_url = arg["callback_url"]
         tenant_id = arg["tenant_id"]
         callback_payload = arg["callback_payload"]
-        discord_payload = arg["discord_payload"]
 
-        # Resolve live network sensing interfaces
-        ctx = await self.get_sovereign_context()
+        from .utils.plan_sync import sync_plan_state
 
-        from .utils.discord_utils import ProposalNotificationUtility
-
-        success = await ProposalNotificationUtility.sync_and_notify_plan_ready(
-            session_id=session_id,
+        success = await sync_plan_state(
             callback_url=callback_url,
             tenant_id=tenant_id,
             callback_payload=callback_payload,
-            discord_payload=discord_payload,
-            discord_client=ctx.discord_client
         )
         return {"success": success, "status": "NOTIFIED"}
     # guardianhub/utils/fastapi_utils.py
@@ -1608,8 +1580,6 @@ class SovereignSpecialistBase:
         missing_services = []
         if not getattr(container, "llm", None): missing_services.append("LLMClient (container.llm)")
         if not getattr(container, "vector", None): missing_services.append("VectorClient (container.vector)")
-        if not getattr(container, "discord_client", None): missing_services.append(
-            "DiscordClient (container.discord_client)")
         if not getattr(container, "graph", None): missing_services.append("GraphDBClient (container.graph)")
         if not getattr(container, "ashtadhyaii", None): missing_services.append(
             "AshtadhyaiiClient (container.ashtadhyaii)")
@@ -1636,7 +1606,6 @@ class SovereignSpecialistBase:
             prompts=sovereign_registry,
             episodes=episodes,
             memory=memory,
-            discord_client=container.discord_client,  # 🎯 Initialize it here
             temporal_client=container.temporal_client,  # 🎯 Initialize it here
             a2a=A2AClient(sender_name=self.name, consul_service=ConsulClient())
         )

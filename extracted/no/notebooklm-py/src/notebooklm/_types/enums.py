@@ -118,6 +118,7 @@ class ArtifactTypeCode(int, Enum):
     SLIDE_DECK = 8
     DATA_TABLE = 9
     FILE = 10
+    COMIC = 12
 
 
 # Variant codes at artifact_data[9][1][0], distinguishing sub-kinds within the
@@ -213,6 +214,19 @@ def artifact_status_to_str(status_code: int) -> str:
     return _ARTIFACT_STATUS_MAP.get(status_code, "unknown")
 
 
+class ComicStyle(int, Enum):
+    WATERCOLOR = 1
+    KAWAII = 2
+    FANTASY = 3
+    DEFAULT = 6
+
+
+class ComicLength(int, Enum):
+    ONE_PAGE = 1
+    MEDIUM = 2
+    LONG = 3
+
+
 class AudioFormat(int, Enum):
     """Audio overview format options."""
 
@@ -220,6 +234,7 @@ class AudioFormat(int, Enum):
     BRIEF = 2
     CRITIQUE = 3
     DEBATE = 4
+    IMMERSIVE = 6
 
 
 class AudioLength(int, Enum):

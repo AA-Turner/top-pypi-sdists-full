@@ -4,6 +4,7 @@
 
 __all__ = [
     "alarm",
+    "availability",
     "calendar",
     "calendar_stream",
     "compat",
@@ -11,6 +12,8 @@ __all__ = [
     "freebusy",
     "journal",
     "location",
+    "participant",
+    "resource",
     "rrule",
     "store",
     "timeline",

@@ -2,8 +2,9 @@
 """Test CLI Helpers' tabular output preprocessors."""
 
 from __future__ import unicode_literals
-from decimal import Decimal
+
 import os
+from decimal import Decimal
 
 import pytest
 
@@ -14,12 +15,13 @@ from cli_helpers.tabular_output.preprocessors import (
     convert_to_string,
     convert_to_undecoded_string,
     escape_newlines,
-    quote_whitespaces,
-    override_missing_value,
-    override_tab_value,
-    style_output,
+    escape_pipes,
     format_numbers,
     format_timestamps,
+    override_missing_value,
+    override_tab_value,
+    quote_whitespaces,
+    style_output,
 )
 
 if HAS_PYGMENTS:
@@ -27,8 +29,9 @@ if HAS_PYGMENTS:
     from pygments.token import Token
 
 import inspect
-import cli_helpers.tabular_output.preprocessors
 import types
+
+import cli_helpers.tabular_output.preprocessors
 
 
 @pytest.fixture
@@ -95,6 +98,25 @@ def test_override_tab_value():
     headers = ["id", "name"]
     expected = ([[1, "    John"], [2, "Jill"]], ["id", "name"])
     results = override_tab_value(data, headers)
+
+    assert expected == (list(results[0]), results[1])
+
+
+def test_escape_pipes():
+    """Test the escape_pipes() function."""
+    data = [["a|b", 1], ["||", None], [r"a\|b", 2], [r"a\\|b", 3], [r"a\b", 4]]
+    headers = ["h|1", "n"]
+    expected = (
+        [
+            [r"a\|b", 1],
+            [r"\|\|", None],
+            [r"a\\\|b", 2],
+            [r"a\\\\\|b", 3],
+            [r"a\b", 4],
+        ],
+        [r"h\|1", "n"],
+    )
+    results = escape_pipes(data, headers)
 
     assert expected == (list(results[0]), results[1])
 
@@ -209,6 +231,20 @@ def test_quote_whitespaces_empty_result():
     results = quote_whitespaces(data, headers)
 
     assert expected == (list(results[0]), results[1])
+
+
+def test_quote_whitespaces_keeps_other_values():
+    """Test that *quote_whitespaces()* only changes values that need quotes."""
+    data = [[1, None, b"a", " x "], [2.5, "b", None, None], [3, "c", b"d", 4]]
+    headers = ["h1", "h2", "h3", "h4"]
+    expected = [
+        [1, None, b"a", "' x '"],
+        [2.5, "b", None, None],
+        [3, "c", b"d", "'4'"],
+    ]
+    results = quote_whitespaces(data, headers)
+
+    assert (expected, headers) == (list(results[0]), results[1])
 
 
 def test_quote_whitespaces_non_spaces():

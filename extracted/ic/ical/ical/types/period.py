@@ -3,10 +3,10 @@
 import dataclasses
 import datetime
 import logging
+import re
 from typing import Any, Self
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
     SerializationInfo,
@@ -17,21 +17,28 @@ from pydantic import (
 from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
 from ical.util import (
     disambiguate_fall_back_end,
+    elapsed_duration,
     is_ambiguous_fold1,
 )
 
-from .const import CaseInsensitiveEnum
-from .data_types import DATA_TYPE, encode_model_property_params, serialize_field
+from .const import ExtensibleEnum
+from .data_types import (
+    DATA_TYPE,
+    PropertyModel,
+    encode_model_property_params,
+    serialize_field,
+)
 from .date_time import DateTimeEncoder, encode_datetime_property
 from .duration import DurationEncoder, add_duration
 from .parsing import parse_parameter_values
 
 _LOGGER = logging.getLogger(__name__)
 _PERIOD_VALUE_FIELDS = frozenset({"start", "end", "duration"})
+_FBTYPE_TOKEN_RE = re.compile(r"^[A-Za-z0-9-]+$")
 
 
 @DATA_TYPE.register("FBTYPE")
-class FreeBusyType(CaseInsensitiveEnum):
+class FreeBusyType(ExtensibleEnum):
     """Specifies the free/busy time type."""
 
     FREE = "FREE"
@@ -47,16 +54,58 @@ class FreeBusyType(CaseInsensitiveEnum):
     """One or more events have been tentatively scheduled for the interval."""
 
     @classmethod
-    def __parse_property_value__(cls, prop: ParsedProperty) -> Self | None:
-        """Parse value into enum."""
-        try:
-            return cls(prop.value)
-        except ValueError:
+    def _missing_(cls, value: object) -> Self | None:
+        """Accept valid RFC 5545 iana-token/x-name values and reject malformed tokens."""
+        if not isinstance(value, str) or not _FBTYPE_TOKEN_RE.fullmatch(value):
             return None
+        return super()._missing_(value)
+
+    @classmethod
+    def __parse_property_value__(cls, prop: ParsedProperty) -> Self:
+        """Parse value into enum."""
+        return cls(prop.value)
+
+
+def parse_period_fields(values: dict[str, Any]) -> dict[str, Any]:
+    """Parse an RFC 5545 PERIOD `"value"` entry in `values` into `start` and `end`/`duration`."""
+    if not (value := values.get("value")):
+        return values
+    values = dict(values)
+    values.pop("value")
+    parts = value.split("/")
+    if len(parts) != 2:
+        raise ValueError(f"Period did not have two time values: {value}")
+    params = values.get("params")
+    if params and isinstance(params, list) and all(isinstance(p, dict) for p in params):
+        params = [
+            ParsedPropertyParameter(name=p["name"], values=p["values"]) for p in params
+        ]
+    prop_name = values.get("name", "ignored")
+    try:
+        start = DateTimeEncoder.__parse_property_value__(
+            ParsedProperty(name=prop_name, value=parts[0], params=params)
+        )
+    except ValueError as err:
+        _LOGGER.debug("Failed to parse start date as date time: %s", parts[0])
+        raise err
+    values["start"] = start
+    try:
+        end = DateTimeEncoder.__parse_property_value__(
+            ParsedProperty(name=prop_name, value=parts[1], params=params)
+        )
+    except ValueError:
+        pass
+    else:
+        values["end"] = end
+        return values
+    values["duration"] = DurationEncoder.__parse_property_value__(
+        ParsedProperty(name="ignored", value=parts[1])
+    )
+    return values
 
 
 @DATA_TYPE.register("PERIOD", parse_order=3)
-class Period(BaseModel):
+class Period(PropertyModel):
     """A value with a precise period of time."""
 
     start: datetime.datetime
@@ -109,55 +158,21 @@ class Period(BaseModel):
                 fixed_end := disambiguate_fall_back_end(self.start, self.end)
             ) is not self.end:
                 self.end = fixed_end
+            if elapsed_duration(self.start, self.end) <= datetime.timedelta(0):
+                raise ValueError(
+                    f"Period end must be later than start: {self.start} >= {self.end}"
+                )
+        if self.duration is not None and self.duration <= datetime.timedelta(0):
+            raise ValueError(f"Period duration must be positive: {self.duration}")
         return self
 
     @model_validator(mode="before")
     @classmethod
-    def parse_period_fields(cls, values: dict[str, Any]) -> dict[str, Any]:
+    def _parse_period_fields(cls, values: Any) -> Any:
         """Parse an RFC 5545 PERIOD value."""
         if not isinstance(values, dict):
             return values
-        if not (value := values.pop("value", None)):
-            return values
-        parts = value.split("/")
-        if len(parts) != 2:
-            raise ValueError(f"Period did not have two time values: {value}")
-        params = values.get("params")
-        if (
-            params
-            and isinstance(params, list)
-            and all(isinstance(p, dict) for p in params)
-        ):
-            params = [
-                ParsedPropertyParameter(name=p["name"], values=p["values"])
-                for p in params
-            ]
-        prop_name = values.get("name", "ignored")
-        try:
-            start = DateTimeEncoder.__parse_property_value__(
-                ParsedProperty(name=prop_name, value=parts[0], params=params)
-            )
-        except ValueError as err:
-            _LOGGER.debug("Failed to parse start date as date time: %s", parts[0])
-            raise err
-        values["start"] = start
-        try:
-            end = DateTimeEncoder.__parse_property_value__(
-                ParsedProperty(name=prop_name, value=parts[1], params=params)
-            )
-        except ValueError:
-            pass
-        else:
-            values["end"] = end
-            return values
-        try:
-            duration = DurationEncoder.__parse_property_value__(
-                ParsedProperty(name="ignored", value=parts[1])
-            )
-        except ValueError as err:
-            raise err
-        values["duration"] = duration
-        return values
+        return parse_period_fields(values)
 
     @classmethod
     def __parse_property_value__(cls, prop: ParsedProperty) -> dict[str, Any]:

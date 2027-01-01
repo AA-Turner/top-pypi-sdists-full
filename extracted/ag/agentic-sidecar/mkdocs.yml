@@ -1,0 +1,103 @@
+site_name: Agentic Sidecar Documentation
+site_url: https://deepagentlabs.io/agentic-sidecar/docs/
+repo_url: https://github.com/DeepAgentLabs/agentic-sidecar
+edit_uri: edit/main/docs/
+docs_dir: docs
+# Serve the generated AI reference as Markdown, without rendering declaration fragments.
+exclude_docs: |
+  llms-full.md
+
+theme:
+  name: material
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+  font:
+    text: Inter
+    code: JetBrains Mono
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+
+extra_css:
+  - assets/stylesheets/extra.css
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+# A page missing from nav fails the strict build
+nav:
+  - Home: index.md
+  - Developer Guide (simple): developer-guide.md
+  - API Reference (detailed): api-reference.md
+  - AI Readable Documentation: ai-reference-index.md
+  - Developer guide topics:
+      - Overview: guide/overview.md
+      - Quickstart: guide/quickstart.md
+      - Capabilities: guide/capabilities.md
+      - Core concepts: guide/concepts.md
+      - Recommended workflow: guide/workflow.md
+      - Configuration: guide/configuration.md
+      - Approvals: guide/approvals.md
+      - Reference: guide/reference.md
+      - Troubleshooting: guide/troubleshooting.md
+  - Getting started: getting-started.md
+  - Architecture: architecture.md
+  - Features: features.md
+  - Live operations: live-operations.md
+  - Governance & evaluators: governance.md
+  - Configuration: configuration.md
+  - CLI reference: cli-reference.md
+  - Scoped supervision: scoped-supervision.md
+  - Integrations: integrations.md
+  - Control Tower integration: control-tower-integration.md
+  - Examples: examples.md
+  - Use cases: https://deepagentlabs.io/agentic-sidecar/usecases/
+  - Troubleshooting: troubleshooting.md
+  - Limitations: limitations.md
+  - Roadmap: roadmap.md
+  - Coordinated v1 readiness: coordinated-v1-readiness.md
+  - MCP 0.7 readiness: mcp-0.7-readiness.md
+  - Chaos 0.11 ChaosHub: chaos-0.11-chaoshub.md
+  - Tower 0.10 contract readiness: tower-0.10-compatibility.md
+  - Lens 0.13 readiness: lens-0.13.md
+  - v0.10 Contracts and migration: v0.10.md
+  - Sidecar 0.10 contracts: v0.10-contracts.md
+  - Evals 0.12 compatibility: evals-0.12.md
+  - MCP Phase 6 Containment: phase6-containment.md
+  - Evals 0.11 Containment Scoring: evals-0.11-containment.md
+  - v0.9 Authority and privacy: v0.9.md
+  - AIOS v0.6 Compatibility: aios-v0.6.md
+  - AIOS 0.6.1 Compatibility: aios-0.6.1.md
+  - AIOS 0.7.0 Guidance: aios-0.7.0.md
+  - AIOS 0.8 Operational Artifacts: aios-0.8-operational-artifacts.md
+  - MCP 0.4 Unified Workflows: mcp-0.4-unified-workflows.md
+  - MCP 0.5 Hosted Access Control: mcp-0.5-access-control.md
+  - Chaos 0.7 Compatibility: chaos-0.7.md
+  - Chaos 0.8 Compatibility: chaos-0.8.md
+  - Chaos 0.9 Compatibility: chaos-0.9.md
+  - Evals Native Report Contract: evals-report-contract.md
+  - Evals 0.8 CLI: evals-0.8-cli.md
+  - Evals 0.9 Judge Reliability: evals-0.9-judge-reliability.md
+  - Evals 0.10 AIOS Evidence: evals-0.10-aios-evidence.md
+  - Lens 0.10 Routing: lens-0.10-routing.md
+  - Lens 0.11 Optimization: lens-0.11-optimization.md
+  - Tower 0.6 Recovery: control-tower-0.6.md
+  - Tower 0.7 Fleet Operations: tower-0.7-fleet-operations.md
+  - Control Tower 0.8 Live Operations: tower-0.8-live-operations.md
+  - Control Tower 0.9 Runbooks: tower-0.9-runbooks.md

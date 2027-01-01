@@ -1,5 +1,8 @@
+from itertools import product
+
 from xsdata.codegen.mixins import HandlerInterface
 from xsdata.codegen.models import Attr, Class
+from xsdata.codegen.paths import is_before, is_exclusive
 from xsdata.codegen.utils import ClassUtils
 from xsdata.utils import collections
 
@@ -15,7 +18,7 @@ class MergeAttributes(HandlerInterface):
 
         Cases:
             - Enumeration: remove duplicates
-            - Otherwise: merge attrs and
+            - Otherwise: merge attrs and sort them to fit all their places
 
         Args:
             target: The target class instance
@@ -45,49 +48,65 @@ class MergeAttributes(HandlerInterface):
         Args:
             target: The target class instance
         """
-        result: list[Attr] = []
+        result: dict[Attr, Attr] = {}
         for attr in target.attrs:
-            pos = collections.find(result, attr)
-            existing = result[pos] if pos > -1 else None
+            existing = result.setdefault(attr, attr)
 
-            if not existing:
-                result.append(attr)
-            elif not (attr.is_attribute or attr.is_enumeration):
+            if existing is not attr and attr.is_attribute:
+                existing.types.extend(attr.types)
+                if existing.default != attr.default:
+                    existing.default = None
+                    existing.fixed = False
+            elif existing is not attr:
                 existing.help = existing.help or attr.help
 
                 e_res = existing.restrictions
                 a_res = attr.restrictions
 
-                min_occurs = e_res.min_occurs or 0
-                max_occurs = e_res.max_occurs or 1
-                attr_min_occurs = a_res.min_occurs or 0
-                attr_max_occurs = a_res.max_occurs or 1
-
-                e_res.min_occurs = min(min_occurs, attr_min_occurs)
-
-                # Determine if attrs are mutually exclusive (max) or additive (sum)
-                is_mutually_exclusive = (
-                    e_res.choice is not None
-                    and a_res.choice is not None
-                    and existing.index != attr.index
-                    and (
-                        # Same choice, different branches
-                        e_res.choice == a_res.choice
-                        # Different sibling choices at same depth
-                        or len(e_res.path) == len(a_res.path)
-                    )
-                )
-
-                if is_mutually_exclusive:
-                    e_res.max_occurs = max(max_occurs, attr_max_occurs)
-                else:
-                    e_res.max_occurs = max_occurs + attr_max_occurs
-
-                if a_res.sequence is not None:
+                if a_res.sequence is not None and any(
+                    is_exclusive(a, b) for a, b in product(e_res.places, a_res.places)
+                ):
                     e_res.sequence = a_res.sequence
+                e_res.places = e_res.places + a_res.places
 
                 existing.fixed = False
                 existing.types.extend(attr.types)
 
-        target.attrs = result
+        target.attrs = list(result)
+        if any(len(attr.restrictions.places) > 1 for attr in target.attrs):
+            target.attrs = cls.sort_attrs(target.attrs)
+
         ClassUtils.cleanup_class(target)
+
+    @classmethod
+    def sort_attrs(cls, attrs: list[Attr]) -> list[Attr]:
+        """Sort the attrs in an order that fits all their places.
+
+        e.g. (a,b)|(c,b) needs the order a,c,b. Attrs that have to be both
+        before and after each other, like (a,b)|(b,a), stay as they are.
+
+        Args:
+            attrs: The unique attrs of a class
+
+        Returns:
+            The attrs, moved only if another one has to be before them.
+        """
+        result = []
+        left = attrs.copy()
+        while left:
+            ready = (x for x in left if not any(cls.is_before(y, x) for y in left))
+            result.append(next(ready, left[0]))
+            left.remove(result[-1])
+
+        return result
+
+    @classmethod
+    def is_before(cls, first: Attr, second: Attr) -> bool:
+        """Return whether the first attr is always before the second one."""
+        # Start from the last place, it rules out most attrs right away
+        places = reversed(first.restrictions.places)
+        pairs = list(product(places, second.restrictions.places))
+        if any(is_before(b, a) for a, b in pairs):
+            return False
+
+        return any(is_before(a, b) for a, b in pairs)

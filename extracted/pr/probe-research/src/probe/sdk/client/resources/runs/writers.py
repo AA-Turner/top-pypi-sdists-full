@@ -99,7 +99,7 @@ class RunWritersMixin:
         ``{run_status, write_epoch, liveness_protocol}``; a 409 means a newer
         attempt took the run over. Sent once (I14): the next beat is its retry.
 
-        Carries this process's join keys (probe-node P0: ``gpu_uuids``, ``node_key``, ``pod_uid``...) on a
+        Carries this process's join keys (probe-node P0: ``gpu_uuids``, ``machine_key``, ``pod_uid``...) on a
         session's first answered beat and again whenever they change; an older server ignores them."""
         join_keys = get_beat_join_keys(run_id, session_id)
         with disable_retries():

@@ -1,5 +1,5 @@
 site_name: VNCDoTool
-site_description: CLI and Python library to automate and test anything that runs a VNC server
+site_description: VNC client and CLI for automation, testing and AI computer-use agents
 repo_url: https://github.com/sibson/vncdotool
 edit_uri: edit/main/docs/
 
@@ -21,17 +21,26 @@ theme:
 nav:
   - Introduction: index.md
   - Installation: install.md
-  - Usage: usage.md
-  - Embedding in Python Applications: library.md
-  - Command Reference: commands.md
-  - Capturing a Session: capture.md
+  - Guides:
+      - Usage: usage.md
+      - AI Agents over MCP: mcp.md
+      - Embedding in Python Applications: library.md
+      - Capturing a Session: capture.md
+  - Reference:
+      - vncdo: vncdo.md
+      - Commands: commands.md
+      - vnclog: vnclog.md
+      - vncdo-replay: vncdo-replay.md
+      - Python API: api.md
+  - Upgrading: upgrading.md
   - Release History: history.md
   - Contributing: contributing.md
-  - Code Documentation: api.md
 
 markdown_extensions:
   - admonition
   - tables
+  - pymdownx.snippets:
+      check_paths: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -49,5 +58,10 @@ plugins:
             docstring_style: sphinx
   - include-markdown
 
+validation:
+  links:
+    anchors: warn
+
 exclude_docs: |
   rfbproto/
+  snippets/

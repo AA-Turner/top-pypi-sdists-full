@@ -103,11 +103,14 @@ class FakeSession:
         return self.pages[int(cursor or 1) - 1]
 
     async def send_request(self, request, result_type):
-        assert result_type is CallToolResult
         self.requests.append(request)
         if request.params.name not in self.results:
             raise MCPError(-32602, f"Unknown tool: {request.params.name}")
-        return self.results[request.params.name]
+        answered = self.results[request.params.name]
+        if not isinstance(answered, dict):
+            answered = answered.model_dump(by_alias=True, mode="json")
+        # As the session does: what the server sent, read as the type asked.
+        return result_type.model_validate(answered)
 
 
 #: A tool whose `number` is a string however numeric it looks.
@@ -310,6 +313,25 @@ def fake(monkeypatch):
 
 
 runner = CliRunner()
+
+
+def test_cli_call_says_a_held_call_waits_for_an_approval(fake):
+    """The gateway answers a call it holds with a task, not a result: said in
+    one sentence that names where it waits, never a validation error."""
+    session, _ = fake
+    session.results["board_update"] = {
+        "resultType": "task",
+        "task": {"taskId": "task-7", "status": "working"},
+    }
+    result = runner.invoke(mcp_cli.app, ["call", "board_update"])
+    assert result.exit_code == 3, result.output
+    assert "ValidationError" not in result.output
+    assert "MCP session failed" not in result.output
+    assert (
+        "board_update was not run: it waits for an approval" in result.output
+        and "agent approvals ls" in result.output
+    )
+    assert len(result.output.strip().splitlines()) == 1
 
 
 def test_cli_call_prints_json_and_passes_session_options(fake):
@@ -783,11 +805,13 @@ def test_connect_says_what_its_block_raised_out_of_the_task_group(transport):
 
     async def go():
         async with connect(GATEWAY, retry_wait=0):
-            raise MCPToolError("board_list", "board_list needs the scope teams:read.")
+            raise MCPToolError(
+                "team_board_list", "team_board_list needs the scope teams:read."
+            )
 
     with pytest.raises(MCPToolError) as caught:
         asyncio.run(go())
-    assert caught.value.text == "board_list needs the scope teams:read."
+    assert caught.value.text == "team_board_list needs the scope teams:read."
     assert transport["initialized"] == 1
 
 

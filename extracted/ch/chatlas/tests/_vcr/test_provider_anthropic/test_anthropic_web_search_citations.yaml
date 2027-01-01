@@ -1,0 +1,176 @@
+interactions:
+- request:
+    body: '{"max_tokens": 32000, "messages": [{"role": "user", "content": [{"text":
+      "When was ggplot2 1.0.0 released to CRAN? Answer in YYYY-MM-DD format.", "type":
+      "text", "cache_control": {"type": "ephemeral", "ttl": "5m"}}]}], "model": "claude-haiku-5-5",
+      "stream": true, "system": [{"type": "text", "text": "[empty string]", "cache_control":
+      {"type": "ephemeral", "ttl": "5m"}}], "tools": [{"name": "web_search", "type":
+      "web_search_20250305"}]}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate, zstd
+      anthropic-version:
+      - '2026-10-21'
+      connection:
+      - keep-alive
+      content-length:
+      - '405'
+      content-type:
+      - application/json
+      host:
+      - api.anthropic.com
+      x-stainless-async:
+      - 'false'
+      x-stainless-read-timeout:
+      - '600'
+      x-stainless-timeout:
+      - NOT_GIVEN
+    method: POST
+    uri: https://api.anthropic.com/v1/messages
+  response:
+    body:
+      string: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_011Ci4YJTMtbCzmpukpCCMY7\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":2863,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":2863,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":8,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"diagnostics\":null}
+        }\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}
+        \          }\n\nevent: ping\ndata: {\"type\": \"ping\"}\n\nevent: content_block_delta\ndata:
+        {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}
+        \          }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQS3QcKEAgkGAI4AUIIdGhpbmtpbmcSDAhV5ujM1aNKLBqg2BoMSDvyL1QGqdMHq1X2IjDIGgFr0Reup90YrcBOLD1tYIabzlTsiIv0nJOgoLZJxepavACY0mkIzcbdeMvMSfIq+gbXe6qchUiHeV/QEx1AHPPmDrXPVeq0Tl7hXJ29qtiCODWRI7QN8pp+r4acY4MGam3O9FP9owO06LAuK5Jsgk8bkVJp0lju2NPsziMMFqHCGnGu9Vz66t7oRTe3WvgU2zRQq3zjASCwxNRgkInSTlHXlFTiI226m/iNZaQnxmOX39VhgrZPUYFKvX9UX+fQYks9lr2ZC8SD2FqxZn24dh0ctxkZja0EcHmYGbGNml3nsxRG8M+t/5Cr0+tEiNAVLXqifIlfcuJrHRZcGzPFyNOuxLIzWsfFtu2MVC/Yr50XVXuLE4j/ZBQf/SI1pFC2R6TM2wA5TdwMCpNlwy/Yw9818Jla/JRGm7WKkgQJpuuMk86YuFitR2t2MlVPzdWDcvXRWcZKdiqVG0YV+T+6aZNVTQ8bIMkqLYBao9p8S2GzkN1Ee7forH1DaO0k+QXXS1y9+eKnlEbJxC0VgL5yU47xu7gjQeXQsaR8dbAPTgag/pvJlt+XsxKyqmCD5Q89vzxd9rDu7PAExm3Hv+wn3+leL3E4yeQOO+l63VubTt4BqN94QEMoTBWgNT/eo70ygAlbku99uARpefGNXyCYuyQlFFmzClaMhDsH4N/QZ7XY/uh59BX3ErbbwTmuhXq39J7M9Y3QC2vXm2rnqQd723wluj90oe8RrP/NdB/DE2CmVLW6ZjYugOMy5XUNK1L6E6SiyYRyedN8MULoHP+TV7iSgVytsUVH4+cjYjFX1zos04TxLs9vnrNYfoCj/120eX1sx4Al+TtDHdzJ5BAxDWOo/5YBXREkYzx6WkTtNaUm48suMtIMReDWEABKrIfMO02KW9++w5G85JsjBWInjrQ+dAMigDneFcTmQyb3Ve16mwfklvcMLbdzn8CCnh3np7LyM6qGlynSW0TIEzFsATQCsap2cgwtkrN+/mwLLIVpOA33oxMuAo7vw/SOFVjEKlsMIXkKRXXipY7jysfjfn4DSYCCUjv6qhbt+kf6YXhkDLBCguhxAnhN96/Y0n1ywipp1n+wCj18GyGc0LZ1xlM1jUJWdGcqC6pghSgyRpFCqNh/cZARafC6E5Tt/CdpfhOV4AiVFy3JYLjwSkmaH0Nlgu1FqgkHF+aSNqU6CL6iiP2WKVybh1e2qBmcUdEirAQqYMh+5j3s7PWDr1EIftgIHqt9PQ4JQe4JfhgB\"}
+        \ }\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0
+        \              }\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_01RCTRjtgPVM3mAejQcxioyB\",\"name\":\"web_search\",\"input\":{},\"caller\":{\"type\":\"direct\"}}
+        \        }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}
+        \     }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\"}
+        \             }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\":
+        \\\"ggp\"}       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"lot2
+        1.\"}  }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"0.0
+        CRA\"}           }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"N
+        relea\"}       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"se
+        date\"}           }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"}\"}
+        \    }\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1
+        \           }\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_01RCTRjtgPVM3mAejQcxioyB\",\"content\":[{\"type\":\"web_search_result\",\"title\":\"Releasing
+        a new version of ggplot2\",\"url\":\"https://cran.microsoft.com/snapshot/2015-06-27/web/packages/ggplot2/vignettes/release.html\",\"encrypted_content\":\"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\",\"page_age\":null},{\"type\":\"web_search_result\",\"title\":\"CRAN:
+        Package ggplot2\",\"url\":\"https://cran.r-project.org/package=ggplot2\",\"encrypted_content\":\"ErsECioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDJ7ab8MUbFiY7h0h6BoMfscp/x4bo9y9CYkLIjDrPpfbSDgVLKvM2C+wSDG1uXzEsdFP7fGBNry8BMOeHDukcF6Ijx2WH1Id+vzeSkkqvgPeoAj9bNvCcvMHBH3ZXjMMrhPBeXPGjhvvt0eeVxfzn+kS8wkBJtUinZpeBMv3Udj2oT+f/pAi47A0npHJLwRt/Mdt4NAHp1FX58hneym6cnloGH3XYKOWiZIcVI+ABY+zbno1L9z1lF+BG17giY0FRXTeDNuNybf2s9P+J6NyB2IIaEigJNjujUzt0Ji2ddP9P8zwTNRKAUL+zPLOywOV1LzSihWPoIQHQP5yWKMNAShmxYPLGzUGY78pzpHli2CHKGu5+nMsmjydGL3dWzlopLhP+BuI+zhN1a9nrOCrLTBmcNUcXjftmBNyumwnssXci53GXyBGPtb2gpbigvfTq8RrtzbOdZu/OSElL0EqeCJ1hCmgjivrMmSo9nJnGy5G7QKCXUg4HerIwwnKSl9Gmx2HmWxWI+QsIzKIodz4e0af0ZUYB/8ftnIEtoGMqBCoEDSSjnRNFa6qwFum29c/s1yXpsHJ3WJX1B7Jpe1LkrVr0Ot17lU6nHSY3ptr2O4yYuk68MtZwPWmz04H3g9S/+XyAvQ/MQ/lHNULlfVlPAL9SzDZcmcQUOqs5pBlenq5+jYO6qR7/UMwGV17phgD\",\"page_age\":\"13
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"ggplot2\",\"url\":\"https://en.wikipedia.org/wiki/Ggplot2\",\"encrypted_content\":\"EpEKCioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDLgYIJBH5PN21xk+8xoMCutqc/Qbd56kA/wcIjDK4UNLC7lZQnvIY758Y8+e54rimDnQXuH+0Gx1AbYVqqzIooHFAz/mmKGaLjO8jn8qlAkD5ov5L6UUJdri7qSrxNgPNoUNHT7dRbpyODZz6MkM6j6bvokrPbUnLd/WVcr7Ckwtug9NKdFjBTSrk/52VyqdBPBBHJu80mu2fkiI21IoBD0pJuGZZ+oFhTzW55nw3c0QFnTF5/hB7GTD+tnqkUUjdnPMyrpWP25xdjgjsKbr9F9NC1rDMJLBvs9JA32BILUG2uFiSl//5sg6qJOyA4fcGyzzzM7G6NyiuH1dVdmQ+2uFFSOtRwp0cDpgzhG/DkoSPEKhRJeVBcP+0b0qvypH8n987rLJK7P/N61o4BTjcanQktGT2iP5UTwcRgq4SM2l+tGtlX0NZJ2Lmr90rfZjBI1thrSLuaXe8dvzB3CkeOtPxDYOr6iIDKqZkc+a6qcfUT4lIozT8TCc4rsbT3x+MZ2yGcBxU8ZVGpBBHaPodhr3F62US5N3H6vERvePzJVpFxvWIBmX+ERjfJf186qX/xQpFpNT6JMicd6x2VqV8ld0hPvsrz84EO8DmrdBkhQOLYwPICY0gFLH0eAwvIxesABNCu44dt+SLGdVhAN7Mg0eNO5lc3IxWfOwG5qoGetp4Y0W753fCCit+ZKawDzcG+Pmq9Sh33ATL9MKRfrzhMTCNtlH9GcL8ZmIgad11bcRWh1+vMtRo95YPH9VyNdjJmQHJ8PYPwPj+HbOAzic3xTMqOEAJWmAZWL6gDSdkdH4ZTD0mZyGwOvuu/+/6/Bh083+TmJqHUMnEgKZdBfmeuSVpttIr9k9AVKgaN6/YbLaNJJjMJ4LqvOGKkDNzk46P9Je20DcyGulyxlymHKvhvF4AA+lmAYU3UrL0krt0THKqJFD1ZE3PKDuCQIw7xRuXqvFBjTAsnae6OLcr7BZ1ctfTXfleOueZp1180wneY/DECvngSFj4YHC8Cvj8I+YPfIJpj+JlL9c2HhzPEsrYmMN48JZ9l1jnZhWkwPd91fz8x3nf9msjQuPKDZ9RJ+e88V38zPzlfWvJ0aGRDkzW+aovHMSusJrEz51rB2P1EvbdDlEK7S5yPYpjU8DtHRXWqL5x8Fq3tmr4b2tvMmrngkxvxos3CCcWVmqmksMJyy6L9KnczPpEGZy91kduadX6ngLXtStHhDBd9Q9xUmwf+yX9rsQAsUM3NrAawnGa5iazM687dd/ly/KKPcy8i4bTS+8JcsiWGs98FmZQ/02IhAJhqBYEbCNWr85jgf5CGql16885WBdYDrTKue4un5zIgWAPTyOAN+tVPZ5UDVsX90rkK06OXCzAlwaWEoYhjXcO8u6bscvErTFFhU2QNYG4accCS547IFvbN3GW0MjWABZG2uNqKTb/2LBm1tt51f9PdW2WtIjLaKiADr8ppBwtPk349lstqX6Yb5G1DUp5NYx44vah24HURD3t0GoTxdrVSH0HNfZs2rus47FYlHuptd60Kzq2Z9ZeXMMLgf0e4T9tVXkOkWTKkniS4P5x+9UI8TtHOVIC7+Ad8JPosg4wEc0asJN7ujwhU+mn5fPlQI0+iEmAO+4dV212NH71/mAh0792wRn4oUR5mxW6NnansfsQhgD\",\"page_age\":\"17
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"Release New CRAN Release
+        v1.0.0 (major update) \xB7 maraab23/ggseqplot \xB7 GitHub\",\"url\":\"https://github.com/maraab23/ggseqplot/releases/tag/v1.0.0\",\"encrypted_content\":\"EosFCioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDAVY9jDPpUeWzRUlJhoMnPqq33YF5yeGkUWJIjAGSGxLY2kC38Lh41+B30+54JKtlpbBeJL+iUkXruNdduWWnQHHZhSvnKTHDMM5m5oqjgRzw8ncxJAuZLui6nc2zRQy0T8mT4ldAjIGqV83PorLl5q/Tjw1qxThqhmrIhL+bYbcHWE7L/AR1mxhefBEAT44Oe6K/1fryq8XQiL9g0LFSRkxurNC607ct4vng0/xnGufOJj8cyc562z2YaHhxtslvMcUsOpRhdfNre8P5emv3Fk03kgZUqQjX3xaLd3TePTR/tjE7L92phMuw+XdUakc7AH9EzM8sFOk5B/lhvVHTNp5MrlyIY3/WA68n/QwQfrX2ZJnAOzREyDRbGNXCrt9gLiu9ZxncTyusnQJKvYQiP2rrhwoBu+UysCaCwG9NIKGH1XlFymmma4GPAekY8ofSPfj190UKDi24KShZ+/knkDqd9UDQMCbnheQ1/PDEFzOqt6FJNPLK8+N/aWgwA48UxEva4SRHi946tHw0FDgKqUpseKXGQAg2G2EUPnStQvuiFO8seM5D85SLSsCS9+J/clx2NHZSw1m2YshVa+K8bX8iz5om9cY/p3gefcc8LdP8HnHcVVWnBwUmpzg/53WqHsPiSw15PXIq+47ELGBHOgb4/2zoeTnEx3oPG6431EcX5/7hsUvVI0F6inVdjGrummqck0owaRRCRODc3bickBR34jhILxfpCtDdu712oMNWDnnO4cUQkUuFBqFDbHCOzyLQiIX9AvFKdQVzxThs5NL8+I2/gaxfdrkuXcQGAM=\",\"page_age\":null},{\"type\":\"web_search_result\",\"title\":\"Changelog
+        \u2022 ggpubr\",\"url\":\"https://rpkgs.datanovia.com/ggpubr/news/index.html\",\"encrypted_content\":\"Es4CCioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDE2v5Tkv8RaFJ2weYxoMleUL63/mz/dRb7r/IjDBrH59qX8NfdgATulc89ZYly0jUmTBh33jEpsg+RaoIKIqfvUOMYg9x9giOVKjDvgq0QEUHT4E+DjcIvdOwCy46L4D/DUSQt0IhSCDV7I8yw3LmyHT6oVnxNkzTVWpTN21GQS6c2P5zouK312Y62ukbGU7/10h5il6AQHQ2SwIMJsPHpVFXVYcg13A8xZP6X7teDdW+2JWbiq48iIJHCUdcew/p4vE65gXF2+Th0O+BEsGFBsO47fi95RSJgNQzKBEAgUXEbffpRFyAa4huNMFZKoR6B42vegua40TThqoXv2nZM5YpSYFVIXO/MxVPRiT7z7J0iqZOi6M3Z4A3ukfCsLI5BgD\",\"page_age\":\"2363
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"ggplot2: Create Elegant
+        Data Visualisations Using the Grammar of Graphics\",\"url\":\"https://cran.r-project.org/web/packages/ggplot2/ggplot2.pdf\",\"encrypted_content\":\"Eq4ECioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDDb+2SWB19a71BLbXxoMHIjUavaMk6IwiQkrIjDdziPgV08r7zHDLBURx3/7+Xrg+IwEBH/AowQQvKJxVEixzblnGLVDIjp3pE70VcoqsQMwZaNHRB6OxQ6Npec3DnFfwl7yBiT8z6lroHPSswvg/7J+PheZx2iazGWCbeDzYDLy1USeD2qbG39FJvsf2VsKiZX3PVsHP8DouRvGeYpbN++H1bvC3h1JRsfScYYIBZFFrUmdaP4XsuxUzOkEXAEytkTPrJxeosPE1m80M4noTpzuZACV/jMqJR2zdkr7pLP7ZDSP60sx1HcJjA8fTIUDzLdGvsC6GhWhpgV0hiMqfaBiSzYWtXuT4U+AMPBYiWpYf1R7TTGon4TuKoF3DO445LHq1PIm35brp0ButrPIf1Txk6ASAs0Ry1GFPBGurRWaJm5wZ3OYwZb6deT8ylw6K3PZ7SNm+ulVVZIkiG3otSlfVYefhn73nURO3lwjih00AuDQ/KjN11ChOAvnJlapm8mIW15hNbGUkRhwbYGxMP/FB0B8B+CwfDB0aNOP1iB0EAm4Zl6vSPkCbtK8jOAoy+Wp0G+bgISG8gf/uiuvnsKbRPGoP7jN14iPtqRj5yNjaJmzzgHYf0Y2mGj2y4sMT8Lbw5HxKJxgK2XjLGNirzIi7Do1nBViFWOvp/ClzNE6GAM=\",\"page_age\":\"967
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"ggplot2 R Package
+        Stats, Author, Search and Tutorials\",\"url\":\"https://rpkg.net/package/ggplot2\",\"encrypted_content\":\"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\",\"page_age\":\"47
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"Releases \xB7 kassambara/ggpubr
+        \xB7 GitHub\",\"url\":\"https://github.com/kassambara/ggpubr/releases\",\"encrypted_content\":\"EvMGCioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDMaNEpsOC8PhHs8Q6hoM5ggiwDF6O2Uv2AFaIjBZl0NecAV7kteYa2XpDDh0KqnT9Yc+5wCCIKavZjM1/wgxjaSa51RJfRiPEdLpzkwq9gXBtdhj3n9rALoHaxHBh41QgJUcPMc2IiTX5W+y3SSr7ZaUW0eGQ/3iXiSy50yWzNgKnLHzMEKOgqfBbIxTasOfHf08w/WnDDAB8qJjrP0DlBYP36V4SgZ5ppKMIkg3BuaEvTVs2icQrVs7d93uUix6QkAPJqHKlMlGFz6tMtYnfBWWcE7okOuRZXJxLZcm5dSIdyhNbD2lYNFTWpV6wmgyeABo+yTx7Nma2VoCZJxallPp5eU7If+ArPs1Tl+PDcusVkixc/IOeO+m6yRgcvEyo2cqYfvfWvq1fvNDsaP+I1Pkg5z8G9l+ZygkDBmVBLoPnOyZAj/Wr3nORN7tEXyRJpXykjo3+SUEFq44eeo+YwFmz3vaPK5ryYxkDzswAWlmT7RrsYo6Df1gZ3Qe7GMwCQsGpxERr9aedVu6RuJ+vxMHpfhfNV+l5fvDs/9UcBZvPCJsCYdC7/u2eD8T3FCJ5AkUMou1bUEZtVxh8tSf9m0yiaNkEykCP1cI15RzJ1KNm1V+aMQ96h3sBDa55Dlpxbm4EaKBqSp0NiTa2gVBuuEDWWQP3X3keeo/eODVDGvTMNWIilKyzZ7CY7AMy5NX1dNvNCT1EGEXZD85syIlvT8dz1dJSj4sqc2PJIWK2Bnn4vQmAwJiOhtTSsvsNKwu/6kRpuT5bv9uIc+WjMoI0MByzPibWdRxvPUmpvJrK0GsBfsEZyYcG/qqq4Tiz29lCkN60+VZms4gxA4bZqSHdb6aRR8whMvfCqrkSyE693AvWZrzU9LGMKEZum9xp9rz0VO1jM3H2JUb6C2XEzwQfuJCEuJgfqora7gxaPk7SMQY8MCsIV/hmVdbp1kGAaQBGpxgdAAiLPJ3CJ7DzX/1TZNrU1HLGEVWGV7nt1ani8jiPFRSDJWHcZ6gLYJgN1a/bpy7rjrP6su09Zkl9JRW34uZ8D+rmk7vGhAxU9U6JM+gJCPJAFgySq3/1qkFAiZQxBpDWH/67WuKN7WHrQg4g3B9MqXdGRgD\",\"page_age\":\"424
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"Index of /src/contrib/Archive/ggplot2
+        - CRAN - R Project\",\"url\":\"https://cran.r-project.org/src/contrib/Archive/ggplot2/\",\"encrypted_content\":\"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\",\"page_age\":\"1688
+        days ago\"},{\"type\":\"web_search_result\",\"title\":\"ggpubr: 'ggplot2'
+        Based Publication Ready Plots\",\"url\":\"https://cran.r-project.org/package=ggpubr\",\"encrypted_content\":\"EooHCioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDMOHK4WKQHZNyNwJTBoMmBFPnoUo/2skNy+YIjAF6xvgvEvv4ls7fm2tjciJ6Ykpgdc5jLqa46jsfQ9HzoT25oa07p6zGuSgH19+TKUqjQbGogsKSo6Vbxi3kHh6UFSqoPzs/lyJD6Po6iqGgt86kfTgIKm0KtimnvGnEiASjcvR4CCBOKxgj9OEHiaBxY0rmW3h96KiFt3GCVMXbJChSOBQDm8G6s/54d94NZx72NTEH3xonARLd/3tKged9knSN5tLJ3goXQvSBzOZ7laeDrmTkD681erg3dnqEqTRGxXlPtwW3bUH4VHMgWizSCXeeS0RJviNxMmWDGlxjknxfTpu3Gk3ZrBUiOV0z91KWWPHu5FIs/ATbmnyx9au6alnA5zEMy8oyEDCwXMQpHV8ZqrN8RPY7wrhlE7FhpETo5suWNg8v+7aXeUoDHHvLkSLMeHNHqxMFhrpX5tFxezqdENUigpj1pRhhUMVjXxpx4xCig55FezeokDMgLoz9aucUgDIlz61JjHj6/BVZaIly7W9ouKkcwbwj4/Qq05rAhmIw50/VsdSWf5muK8KjLi55C5zeLmgTrbeyxLvwtmdRr7ltMSKTeCq5gJRYn084kihYwZRzuyQKe1ui/jiQ+tkbQAvva/yzUvWOgtZ0DGatUyzHWUHkL/ocpFvteqW1gge0CxX+XsZLISO0ss+mcOtmIZrG0v6XaV6MyFwpMTVlc3aLKkAd4TpvkE+8O29Jv9Bk94xCAzRzcFKEislEE88F60Lx21RkQCKzSMgtWraFVNKEXGKPxFQ+HkyX/LtdaVO0AoY/znCBFieNVhVKAiN3KBLx2A0dyqkAc9nZ09thBhIpu6/twV8RrHWn5qC0VGdC3yc0FoQlyc3Eh6v+XeeseIWp8Emk/WGHutNSF6nOvtcVKslsas332UtJl2HN5apekeQawGUll1g1TAH2SzBlqe7VB6KbvEdZt2jiFmyLqAjS+7NQKk0HTjBoldxaA+njvA26Dbc7WBg7PpkNd5GLdPSniuyGnWUPmeMJc0PsALeeYbdvnX7sgMZ5HOVY5m728eurDnGw9QYFR1ozJXBioAaHMQNReb4hTtuy2XaQ/elp8nm2ym2jFD0GynIuu9E3xiv3qbNF2cYUtjgGAM=\",\"page_age\":\"163
+        days ago\"}],\"caller\":{\"type\":\"direct\"}}   }\n\nevent: content_block_stop\ndata:
+        {\"type\":\"content_block_stop\",\"index\":2               }\n\nevent: content_block_start\ndata:
+        {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}
+        \    }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}
+        \           }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQSvAgKEAgkGAI4AUIIdGhpbmtpbmcSDA5ELcILLcFSNvn3IBoM1vPU5G7DRLqt3mGVIjAca7nJs4TpCesscCcTnaZAocthQPl52dUWNPqkPotvL4dAbWbWIBg0I/27sm4gGz4q2QfDEkU5eqG5sgVy92vsKmlPTkgAC0DnlkKKpFdK1TIwYl1NDz33ptYY3jc5lQfiawy2liG/Fe5U4JsQ2K0uqtLjlLkcEtNFtO+9zhBMhjh3CUvOIshw4/4xeShpmpSS0uv+O8JT9zg+LaEmL4pYuyW/Sspjl3Y8TVkohbk3YIufXXnToHlUgHMkG7OVDYKIC5JcISLyQYxqrNa5hiXFLnovFp4pcsWFvuGyRaMD0XhCCPziGxivlIco/OysLzNlTZIHxM90w709Jd0v40lJIoB7zAk1hnnG0Iu5RtL40XsjdLjSGKa8J5boyHqbU2K7DAiQTnriumnJq2lEqlrJV68FWtEhwc+wqfMpfODh6gP7LvnPFbnthAN7stvpfW6iP2pZ9X7l1nEYUqsO6eWHMbCabCffQ/+feyoK3HuNAVyCYIzE1jf3NQ7ZLGEyHgSOZ6GZ61x64bKfF5EPLMzWQNiuDMg9RMyhw6hACtkMZOco+uxCy9DlHfXfG2Snh8CwIy8mFor7zAo8rrIBEIJCTdtGQBczThWRpaTk7SwVZYpsujmMmonvej9fEStRu79KlSHcuDzIaUJvKr//cTGds0Km+M4idH2Ma0x74VERJQSVUZJtmSVRWcoAt7PuY6lltontnbP7W32A47o3KabUHChaHr0p8q06/9sxdYGZew5DFQIz4FIPzUgfBTUMha0pwkTfSNbw9VFZk3ebp7oNnjtaD5dEsjVuDCz1R5GHyHlAKnRD6swMz1GsoBPgJ4gu3Nu8bVEs0W1/DeqOTfqxjSkkAkkQCLpzFAPTzPcf3vLTvzilOk6VBih0Ep26BTDWKMB7C1Q01HiGvwVPklp8TbHoPsMW8r6TMtcaL62T7PjKyP6+rZw6NW+SFIitfhDK1bzYbSNZBwVTkJuQ2Og8ZwqwUXW19b9IfvZuxi3uafxK7JH/gMEK0VOLWLo0JHXMsvTfAwhW6yUhpNniXoLbPG5GFpFljpgNdcudkSQfhQwyWSA28NnsKMRnzlxPB1vepHXbgImpzM901T8JP1A/9VfiFUMTnm5+3z2gtg0xVdZpq1e44IFucqyVACm/FUEiakGQbzEI2qVfwFQqlOgJHjAGbNJq8A7O9nYB0XFxrypW6RSsbyZLSuboOJ1RGwmhnUpvl443rfriR9f/ine+R40rP0H0Eef+IBWVQtyG/V6lxg7IrREgelhnvXB73CIKTEm79moDUNnMWMWhvC6M9g09XLJHJS0RcL7pUau+yI64PJasgvo0qp+WUrk9eB19wu8iZiivpZWVJYrJAy0HZ2d08X9F5rWEJEgYGAE=\"}
+        \ }\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3
+        \            }\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"text\",\"text\":\"\"}
+        \  }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\"ggplot2
+        1.0\"}    }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\".0
+        was released to CR\"}       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\"AN
+        on **2014-05\"}               }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\"-21**.
+        The CRA\"}         }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\"N
+        archive l\"}          }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\"ists
+        \"}       }\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":4
+        \           }\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":5,\"content_block\":{\"citations\":[],\"type\":\"text\",\"text\":\"\"}
+        \      }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"cited_text\":\"[ICO]:
+        [ ]; Name: ggplot2_1.0.0.tar.gz; Last modified: **2014-05-21 15:36**; Size:
+        2.2M\\n\\n# Index of /src/contrib/Archive/ggplot2\\n| \\\\[ICO] | Name | Las...\",\"url\":\"https://cran.r-project.org/src/contrib/Archive/ggplot2/\",\"title\":\"Index
+        of /src/contrib/Archive/ggplot2 - CRAN - R Project\",\"encrypted_index\":\"Eo8BCioIFhgCIiQ1MzY3Y2M0OC03OTYwLTQ5NmUtOTkyYS1kYmExZTRkMDViNDISDNJ7FsbbdoVuHdhZ+hoMwa05KxfG/7rikVVwIjDBUyoboiETsOAI8pPbilAKuZ6+if78Q5MzgUZtfMaduKSCXBgv8lwwdBQEfOE59OoqE3xn/5fc2RrOqzQSzuSHEIv4ELcYBA==\"}}
+        \  }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"text_delta\",\"text\":\"ggplot2\"}
+        }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"text_delta\",\"text\":\"_1.0.0.t\"}
+        }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"text_delta\",\"text\":\"ar.gz\"}
+        \    }\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":5
+        \            }\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":6,\"content_block\":{\"type\":\"text\",\"text\":\"\"}
+        }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        with a\"}               }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        last-modified tim\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"estamp
+        of 2014-\"} }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"05-21
+        15:36,\"}       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        and a package\"}     }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"-\"}
+        \       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"history
+        listing g\"}               }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"ives
+        the same date for\"}          }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        version\"}    }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        1.0.0.\"}            }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        The\"}  }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        release\"}               }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        team\"}      }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        had\"}       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        ear\"}          }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"lier
+        planned a\"}       }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        May\"}          }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        9 submission\"}               }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\",
+        but the arch\"}   }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"ive
+        shows the package\"} }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        actually went up\"}             }\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"text_delta\",\"text\":\"
+        on May 21.\"}              }\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":6
+        \             }\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":6,\"cache_creation_input_tokens\":9936,\"cache_read_input_tokens\":2863,\"output_tokens\":557,\"output_tokens_details\":{\"thinking_tokens\":338},\"server_tool_use\":{\"web_search_requests\":1,\"web_fetch_requests\":0}}
+        \           }\n\nevent: message_stop\ndata: {\"type\":\"message_stop\" }\n\n"
+    headers:
+      accept-encoding:
+      - gzip, identity
+      anthropic-ratelimit-input-tokens-limit:
+      - '10000000'
+      anthropic-ratelimit-input-tokens-remaining:
+      - '9998000'
+      anthropic-ratelimit-input-tokens-reset:
+      - '2026-12-16T01:31:03Z'
+      anthropic-ratelimit-output-tokens-limit:
+      - '2000000'
+      anthropic-ratelimit-output-tokens-remaining:
+      - '2000000'
+      anthropic-ratelimit-output-tokens-reset:
+      - '2026-12-16T01:31:03Z'
+      anthropic-ratelimit-requests-limit:
+      - '45000'
+      anthropic-ratelimit-requests-remaining:
+      - '44999'
+      anthropic-ratelimit-requests-reset:
+      - '2026-12-16T01:31:03Z'
+      anthropic-ratelimit-tokens-limit:
+      - '12000000'
+      anthropic-ratelimit-tokens-remaining:
+      - '11998000'
+      anthropic-ratelimit-tokens-reset:
+      - '2026-12-16T01:31:03Z'
+      anthropic-workspace-id:
+      - wrkspc_01D4K8epTDxMNmDoR6V5auh4
+      cache-control:
+      - no-cache
+      cf-cache-status:
+      - DYNAMIC
+      connection:
+      - keep-alive
+      content-length:
+      - '28698'
+      content-security-policy:
+      - default-src 'none'; frame-ancestors 'none'
+      content-type:
+      - text/event-stream; charset=utf-8
+      date:
+      - Wed, 16 Dec 2026 01:31:03 GMT
+      server:
+      - cloudflare
+      server-timing:
+      - x-originResponse;dur=73
+      strict-transport-security:
+      - max-age=31536000; includeSubDomains; preload
+      traceresponse:
+      - 00-7e5edc22ac803265c3ca3dccfa2cddbf-e7a804d034952bed-01
+      transfer-encoding:
+      - chunked
+      vary:
+      - Accept-Encoding
+      x-robots-tag:
+      - none
+    status:
+      code: 200
+      message: OK
+version: 1

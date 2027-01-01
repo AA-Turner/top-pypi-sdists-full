@@ -1,1 +1,0 @@
-"""Platform Admin pages."""

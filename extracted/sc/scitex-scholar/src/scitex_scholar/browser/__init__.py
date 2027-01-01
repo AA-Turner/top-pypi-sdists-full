@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Timestamp: "2025-08-05 17:03:46 (ywatanabe)"
+# File: src/scitex_scholar/browser/__init__.py
+# ----------------------------------------
+from __future__ import annotations
+
+import os
+
+__FILE__ = __file__
+__DIR__ = os.path.dirname(__FILE__)
+# ----------------------------------------
+
+from scitex_browser.debugging import browser_logger, show_grid_async
+from scitex_browser.interaction import (
+    PopupHandler,
+    click_center_async,
+    close_popups_async,
+)
+from scitex_browser.pdf import (
+    click_download_for_chrome_pdf_viewer_async,
+    detect_chrome_pdf_viewer_async,
+)
+
+from .ScholarBrowserManager import ScholarBrowserManager
+
+__all__ = [
+    "ScholarBrowserManager",
+    "click_center_async",
+    "click_download_for_chrome_pdf_viewer_async",
+    "close_popups_async",
+    "detect_chrome_pdf_viewer_async",
+    "PopupHandler",
+    "show_grid_async",
+    "browser_logger",
+]
+
+# EOF

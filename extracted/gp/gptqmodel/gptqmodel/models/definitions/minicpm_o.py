@@ -1,0 +1,189 @@
+# SPDX-FileCopyrightText: 2024-2025 ModelCloud.ai
+# SPDX-FileCopyrightText: 2024-2025 qubitium@modelcloud.ai
+# SPDX-License-Identifier: Apache-2.0
+# Contact: qubitium@modelcloud.ai, x.com/qubitium
+
+from copy import deepcopy
+
+from gptqmodel.models.ports.runtime import ProcessorMixin
+
+from ...utils.audio import process_audio_info
+from ...utils.image import fetch_image
+from ...utils.model import MODALITY, move_to, nested_move_to
+from .._const import CPU
+from ..base import BaseQModel
+from ..local import LocalModelLoader
+
+
+class MiniCPMOQModel(BaseQModel):
+    loader = LocalModelLoader(
+        config_class="gptqmodel.models.ports.minicpm_o.configuration_minicpmo.MiniCPMOConfig",
+        model_class="gptqmodel.models.ports.minicpm_o.modeling_minicpmo.MiniCPMO",
+        processor_class="gptqmodel.models.ports.minicpm_o.processing_minicpmo.MiniCPMOProcessor",
+        tokenizer_class="gptqmodel.models.ports.minicpm_o.tokenization_minicpmo_fast.MiniCPMOTokenizerFast",
+    )
+
+    pre_lm_head_norm_module = "llm.model.norm"
+
+    require_trust_remote_code = False
+    rotary_embedding = "llm.model.rotary_emb"
+    modules_with_direct_meta_tensors = ["resampler"]
+
+    module_tree = [
+        "llm",
+        "model",
+        "layers",
+        "#",
+        {
+            "input_layernorm": ("input_layernorm:!",),
+            # Q/K/V are parallel consumers of `input_layernorm`, and `out`
+            # consumes the attention output. Sequential stages made the norm
+            # fold into q only and then q into k. The MLP stages were also
+            # merged, so `down` shared the gate/up GPTQ subset.
+            # The per-head q/k norms read the q/k outputs, so they precede
+            # their projections here (Qwen3 order): AWQ takes the last entry of
+            # the q/k/v stage as the `out` fold source, which must be v.
+            "self_attn": (
+                "q_norm:!",
+                "q:0:in=x",
+                "k_norm:!",
+                "k:0:in=x",
+                "v:0:in=x",
+                "out:1",
+            ),
+            "post_attention_layernorm": ("post_attention_layernorm:!",),
+            "mlp": ("gate:0:in=x", "up:0:in=x", "down:1"),
+        },
+    ]
+
+    modality = [MODALITY.TEXT, MODALITY.IMAGE_TO_TEXT]
+    require_load_processor = True
+    conversation_calibration = True
+
+    calibration_device_modules = (
+        "llm.model.token_embedding",
+        "llm.model.rotary_emb",
+        "vpm",
+        "resampler",
+        "apm",
+        "audio_avg_pooler",
+        "audio_projection_layer",
+    )
+
+    def awq_module_replay_inputs(self, module, x, module_kwargs):
+        x, module_kwargs = super().awq_module_replay_inputs(module, x, module_kwargs)
+        # Input capture runs the omni `generate` prefill, so the captured decoder
+        # kwargs carry its DynamicCache. Layer replay already drops it; the AWQ
+        # block replay must too, or every scored scale appends K/V to that cache
+        # and the next replay attends over stale keys (mask/key length mismatch).
+        cache_keys = ("cache", "past_key_values", "past_key_value")
+        if any(module_kwargs.get(key) is not None for key in cache_keys):
+            module_kwargs = {key: None if key in cache_keys else value for key, value in module_kwargs.items()}
+            if "use_cache" in module_kwargs:
+                module_kwargs["use_cache"] = False
+        return x, module_kwargs
+
+    def pre_quantize_generate_hook_end(self):
+        super().pre_quantize_generate_hook_end()
+        # `tts` is never staged by the start hook; the CPU release still moves it.
+        if not self.quantize_config.offload_to_disk and hasattr(self.model, "tts"):
+            self.model.tts = move_to(self.model.tts, device=CPU)
+
+    def load_processor(self) -> ProcessorMixin:
+        return self.loader.load_processor(
+            self.model_local_path,
+            config=self.model.config,
+            tokenizer=self.tokenizer.tokenizer if self.tokenizer is not None else None,
+        )
+
+    @staticmethod
+    def _normalize_conversation(
+        conversation: list[dict],
+        version: str = "4.5",
+    ) -> tuple[list[dict], list, list[int]]:
+        normalized = []
+        images = []
+        audio_parts = []
+
+        for index, message in enumerate(deepcopy(conversation)):
+            content = message.get("content", "")
+            if isinstance(content, str):
+                normalized.append(message)
+                continue
+
+            text_parts = []
+            for item in content:
+                if isinstance(item, str):
+                    text_parts.append(item)
+                    continue
+
+                item_type = item.get("type")
+                if item_type == "image":
+                    images.append(fetch_image(item))
+                    text_parts.append("(<image>./</image>)" if str(version) == "2.6" else "<image>./</image>")
+                elif item_type == "audio":
+                    audio_parts.append(index)
+                    text_parts.append("(<audio>./</audio>)" if str(version) == "2.6" else "<audio>./</audio>")
+                elif item_type == "text":
+                    text_parts.append(item.get("text", ""))
+                else:
+                    raise ValueError(f"Unsupported MiniCPM-o content type: {item_type}")
+
+            message["content"] = "\n".join(part for part in text_parts if part)
+            normalized.append(message)
+
+        return normalized, images, audio_parts
+
+    @classmethod
+    def prepare_inputs_for_conversations(
+        cls,
+        processor: ProcessorMixin,
+        conversations: list[dict] | list[list[dict]],
+    ):
+        if conversations and isinstance(conversations[0], dict):
+            conversations = [conversations]
+
+        prompts = []
+        images = []
+        audios = []
+        audio_parts = []
+
+        for conversation in conversations:
+            normalized, image_inputs, audio_part_inputs = cls._normalize_conversation(conversation, processor.version)
+            audio_inputs = process_audio_info(conversation, use_audio_in_video=False) or []
+
+            prompts.append(
+                processor.tokenizer.apply_chat_template(
+                    normalized,
+                    tokenize=False,
+                )
+            )
+            images.append(image_inputs)
+            audios.append(audio_inputs)
+            audio_parts.append(audio_part_inputs)
+
+        inputs = processor(
+            prompts,
+            images,
+            audios,
+            audio_parts,
+            return_tensors="pt",
+        )
+        inputs.pop("image_sizes")
+        return inputs
+
+    def move_input_capture_example(self, example, data_device):
+        for key, value in example.items():
+            example[key] = nested_move_to(value, device=data_device)
+
+        return self.finalize_input_capture_example(example)
+
+    def run_input_capture(self, example, use_cache: bool, data_device):
+        generation_config = self.model.prepare_generation_config(do_sample=False, max_new_tokens=1)
+        generation_config["use_cache"] = use_cache
+
+        return self.model.generate(
+            **example,
+            tokenizer=self.tokenizer.tokenizer,
+            **generation_config,
+        )

@@ -237,6 +237,7 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.deadline_reached |= part.deadline_reached
     combined.lock_busy |= part.lock_busy
     combined.unreachable |= part.unreachable
+    combined.retired_here = combined.retired_here or part.retired_here
     if part.queued_runs is not None:
         combined.queued_runs = (combined.queued_runs or set()) | part.queued_runs
     combined.unknown_kinds += part.unknown_kinds

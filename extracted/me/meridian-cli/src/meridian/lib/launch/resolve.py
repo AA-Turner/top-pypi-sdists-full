@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+from pydantic import BaseModel, ConfigDict
+
+from meridian.lib.catalog.agent import AgentProfile
+from meridian.lib.config.models import MeridianConfig
+from meridian.lib.core.domain import SkillContent
+from meridian.lib.core.types import HarnessId
+from meridian.lib.machines.caller import command_for_reader
+
+
+def dedupe_skill_names(names: Iterable[str]) -> tuple[str, ...]:
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in names:
+        normalized = raw.strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        ordered.append(normalized)
+    return tuple(ordered)
+
+
+@dataclass(frozen=True)
+class AgentLaunchInput:
+    """Resolved agent selection from a raw CLI ``--agent`` value."""
+
+    agent: str | None = None
+    agent_opt_out: bool = False
+
+
+def resolve_agent_launch_input(raw_agent: str | None) -> AgentLaunchInput:
+    if raw_agent is None:
+        return AgentLaunchInput()
+    stripped = raw_agent.strip().lstrip("@")
+    if not stripped:
+        return AgentLaunchInput(agent_opt_out=True)
+    return AgentLaunchInput(agent=stripped)
+
+
+class ResolvedSkills(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    skill_names: tuple[str, ...]
+    loaded_skills: tuple[SkillContent, ...]
+    missing_skills: tuple[str, ...]
+
+
+def format_missing_skills_warning(missing_skills: tuple[str, ...], *, project: Path) -> str:
+
+    if not missing_skills:
+        return ""
+
+    return "\n".join(
+        (
+            f"Skipped unavailable skills: {', '.join(missing_skills)}",
+            f"Run `{command_for_reader('meridian mars sync', project=project)}` to install "
+            "missing skills.",
+        )
+    )
+
+
+def resolve_profile_path(profile: AgentProfile | None) -> str:
+    if profile is None:
+        return ""
+    if profile.path.is_absolute() and profile.path.exists():
+        return profile.path.resolve().as_posix()
+    return ""
+
+
+def resolve_skill_paths(loaded_skills: tuple[SkillContent, ...]) -> tuple[str, ...]:
+    return tuple(Path(skill.path).expanduser().resolve().as_posix() for skill in loaded_skills)
+
+
+def _coerce_positive_timeout_seconds(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        timeout = float(value)
+        return timeout if timeout > 0 else None
+    if isinstance(value, str):
+        normalized = value.strip()
+        if not normalized:
+            return None
+        try:
+            timeout = float(normalized)
+        except ValueError:
+            return None
+        return timeout if timeout > 0 else None
+    return None
+
+
+def _resolve_pi_child_wave_timeout_from_config_snapshot(
+    config_snapshot: dict[str, object],
+) -> float | None:
+    try:
+        config = MeridianConfig.model_validate(config_snapshot)
+    except Exception:
+        config = None
+    if config is not None and config.pi_child_wave_timeout_seconds is not None:
+        timeout_seconds = _coerce_positive_timeout_seconds(config.pi_child_wave_timeout_seconds)
+        if timeout_seconds is not None:
+            return timeout_seconds
+
+    raw_seconds = config_snapshot.get("pi_child_wave_timeout_seconds")
+    timeout_seconds = _coerce_positive_timeout_seconds(raw_seconds)
+    if timeout_seconds is not None:
+        return timeout_seconds
+
+    timeouts_section = config_snapshot.get("timeouts")
+    if isinstance(timeouts_section, dict):
+        typed_timeouts_section = cast("dict[str, object]", timeouts_section)
+        section_value = typed_timeouts_section.get("pi_child_wave_timeout_seconds")
+        timeout_seconds = _coerce_positive_timeout_seconds(section_value)
+        if timeout_seconds is not None:
+            return timeout_seconds
+    return None
+
+
+def _resolve_timeout_field_from_config_snapshot(
+    config_snapshot: dict[str, object],
+    field_name: str,
+) -> float | None:
+    try:
+        config = MeridianConfig.model_validate(config_snapshot)
+    except Exception:
+        config = None
+    if config is not None:
+        timeout_seconds = _coerce_positive_timeout_seconds(getattr(config, field_name, None))
+        if timeout_seconds is not None:
+            return timeout_seconds
+
+    timeout_seconds = _coerce_positive_timeout_seconds(config_snapshot.get(field_name))
+    if timeout_seconds is not None:
+        return timeout_seconds
+
+    timeouts_section = config_snapshot.get("timeouts")
+    if isinstance(timeouts_section, dict):
+        typed_timeouts_section = cast("dict[str, object]", timeouts_section)
+        timeout_seconds = _coerce_positive_timeout_seconds(typed_timeouts_section.get(field_name))
+        if timeout_seconds is not None:
+            return timeout_seconds
+    return None
+
+
+def parse_duration_seconds(value: str | None) -> float | None:
+
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if not normalized:
+        return None
+    multipliers = (
+        ("ms", 0.001),
+        ("s", 1.0),
+        ("m", 60.0),
+        ("h", 3600.0),
+    )
+    for suffix, multiplier in multipliers:
+        if normalized.endswith(suffix):
+            number_text = normalized[: -len(suffix)].strip()
+            if not number_text:
+                return None
+            try:
+                parsed = float(number_text)
+            except ValueError:
+                return None
+            return parsed * multiplier if parsed > 0 else None
+    try:
+        parsed = float(normalized)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _resolve_pi_task_ping_interval_from_config_snapshot(
+    config_snapshot: dict[str, object],
+) -> float | None:
+    try:
+        config = MeridianConfig.model_validate(config_snapshot)
+    except Exception:
+        config = None
+    if config is not None and config.pi_task_ping_interval_seconds is not None:
+        interval_seconds = _coerce_positive_timeout_seconds(config.pi_task_ping_interval_seconds)
+        if interval_seconds is not None:
+            return interval_seconds
+
+    raw_seconds = config_snapshot.get("pi_task_ping_interval_seconds")
+    interval_seconds = _coerce_positive_timeout_seconds(raw_seconds)
+    if interval_seconds is not None:
+        return interval_seconds
+
+    timeouts_section = config_snapshot.get("timeouts")
+    if isinstance(timeouts_section, dict):
+        typed_timeouts_section = cast("dict[str, object]", timeouts_section)
+        section_value = typed_timeouts_section.get("pi_task_ping_interval_seconds")
+        interval_seconds = _coerce_positive_timeout_seconds(section_value)
+        if interval_seconds is not None:
+            return interval_seconds
+    return None
+
+
+def resolve_pi_task_ping_interval_seconds(
+    *,
+    explicit_interval_seconds: float | None,
+    config_snapshot: dict[str, object] | None,
+) -> float | None:
+
+    if explicit_interval_seconds is not None and explicit_interval_seconds > 0:
+        return float(explicit_interval_seconds)
+    if config_snapshot:
+        timeout_from_config = _resolve_pi_task_ping_interval_from_config_snapshot(config_snapshot)
+        if timeout_from_config is not None:
+            return timeout_from_config
+    return None
+
+
+def resolve_pi_child_wave_timeout_seconds(
+    *,
+    explicit_timeout_seconds: float | None,
+    config_snapshot: dict[str, object] | None,
+) -> float:
+    if explicit_timeout_seconds is not None and explicit_timeout_seconds > 0:
+        return float(explicit_timeout_seconds)
+    if config_snapshot:
+        timeout_from_config = _resolve_pi_child_wave_timeout_from_config_snapshot(config_snapshot)
+        if timeout_from_config is not None:
+            return timeout_from_config
+    return 300.0
+
+
+def resolve_resident_deadline_seconds(
+    *,
+    config_snapshot: dict[str, object] | None,
+    harness_id: HarnessId | str | None = None,
+) -> float:
+
+    if config_snapshot:
+        timeout_from_config = _resolve_timeout_field_from_config_snapshot(
+            config_snapshot,
+            "resident_deadline_seconds",
+        )
+        if timeout_from_config is not None:
+            return timeout_from_config
+    try:
+        config = MeridianConfig.model_validate(config_snapshot or {})
+    except Exception:
+        config = MeridianConfig()
+    return config.wait_yield_seconds_for_harness(
+        harness_id.value if isinstance(harness_id, HarnessId) else harness_id
+    )
+
+
+def resolve_resident_poll_seconds(
+    *,
+    config_snapshot: dict[str, object] | None,
+) -> float:
+
+    if config_snapshot:
+        timeout_from_config = _resolve_timeout_field_from_config_snapshot(
+            config_snapshot,
+            "resident_poll_seconds",
+        )
+        if timeout_from_config is not None:
+            return timeout_from_config
+    return 10.0
+
+
+def resolve_startup_timeout_seconds(
+    *,
+    config_snapshot: dict[str, object] | None,
+) -> float:
+
+    try:
+        config = (
+            MeridianConfig.model_validate(config_snapshot) if config_snapshot else MeridianConfig()
+        )
+    except Exception:
+        config = MeridianConfig()
+    return float(config.startup_timeout_minutes) * 60.0
+
+
+__all__ = [
+    "AgentLaunchInput",
+    "ResolvedSkills",
+    "dedupe_skill_names",
+    "format_missing_skills_warning",
+    "parse_duration_seconds",
+    "resolve_agent_launch_input",
+    "resolve_pi_child_wave_timeout_seconds",
+    "resolve_pi_task_ping_interval_seconds",
+    "resolve_profile_path",
+    "resolve_resident_deadline_seconds",
+    "resolve_resident_poll_seconds",
+    "resolve_skill_paths",
+    "resolve_startup_timeout_seconds",
+]

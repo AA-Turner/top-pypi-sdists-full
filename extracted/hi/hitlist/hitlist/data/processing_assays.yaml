@@ -1,0 +1,3078 @@
+# Unified partial-pathway / stage-isolated antigen processing assay registry (#1091, #986).
+#
+# Per #986, per-study metadata, pathway scope, active/absent machinery declarations,
+# license/availability status, and SHA-256-pinned source assets live in YAML under
+# hitlist/data/ rather than bespoke per-paper Python package families. All normalized
+# stage-isolated measurements land in the shared SHA-256-verified modality table
+# ``processing_assays.parquet`` via ``hitlist.processing_assays``.
+#
+# Cellular paired-arm quantitative immunopeptidomes (WT vs KO/KD/OE/inhibitor) live
+# in ``quantitative_ms.yaml`` / ``quantitative_ms.parquet`` using the same #1091
+# pathway and contrast metadata contract.
+
+schema_version: 1
+
+studies:
+  - dataset_id: maben_2021_erap1_kinetics
+    pmid: 34489420
+    doi: "10.1038/s41467-021-25564-w"
+    study_label: "Maben 2021 — Purified recombinant ERAP1 biochemical trimming kinetics"
+    stage: "stage_3_erap_trimming"
+    processing_pathway: "cell_free_erap_digest"
+    active_machinery:
+      - ERAP1
+    absent_machinery:
+      - B2M
+      - ERAP2
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: ""
+    mhc_class: ""
+    endpoints:
+      - erap_trimming_rate
+      - erap_time_course
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    contract_ref: "hitlist/data/evidence_revisions/erap1_biochemical_inventory.json"
+    source_assets:
+      - filename: "41467_2021_25564_MOESM3_ESM.zip"
+        role: "maben_2021_source_data_zip"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-021-25564-w/MediaObjects/41467_2021_25564_MOESM3_ESM.zip"
+        sha256: "a9d7bcbae52b25e55aec5f725578238fd0e6719720153dc829b999dd4bde5d2c"
+        size_bytes: 479402
+    lod_notes: >
+      Continuous biochemical hydrolysis_rate and percent_trimmed assays without published
+      floor/ceiling censoring bounds (values >100% are intentionally unclipped; t=0 baseline
+      0.0 readings are observed baselines, and 3 blank workbook cells H14/I15/D5 carry
+      value_status='missing' and lod_basis='unreported_not_detected') (#1120).
+    notes: >
+      Pure recombinant human ERAP1 biochemical assays (Nature Communications 2021;
+      correction DOI 10.1038/s41467-023-37300-7 does not affect numeric data).
+      Ingests Fig 2h (LVAFKARKF initial hydrolysis rate by ERAP1 WT vs C404S/C443S,
+      preserving missing H14/I15) and Fig S8d (LVAFKARKF & LLKHHAFSFK-BPA trimming
+      time courses, preserving missing D5 and unclipped >100% values) per
+      erap1_biochemical_inventory.json (#1094).
+
+  - dataset_id: evnouchidou_2008_erap1_internal
+    pmid: 18987748
+    doi: "10.1371/journal.pone.0003658"
+    study_label: "Evnouchidou 2008 — Internal sequence specificity of ERAP1"
+    stage: "stage_3_erap_trimming"
+    processing_pathway: "cell_free_erap_digest"
+    active_machinery:
+      - ERAP1
+    absent_machinery:
+      - B2M
+      - ERAP2
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    mhc_class: ""
+    endpoints:
+      - erap_trimming_rate
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "cc_by_4_0"
+    contract_ref: "hitlist/data/evidence_revisions/erap1_biochemical_inventory.json"
+    notes: >
+      Audited in erap1_biochemical_inventory.json: published graphs and aggregate
+      library summaries only; no deposited raw replicate tables. Do not expand
+      unresolved peptide library mixtures or fabricate single-peptide rates (#1094).
+
+  - dataset_id: invitrospi_2023_proteasome
+    pmid: 36627305
+    doi: "10.1038/s41597-022-01890-6"
+    study_label: "Roetschke 2023 — invitroSPI purified 20S & immunoproteasome digest atlas"
+    stage: "stage_1_proteasome_cleavage"
+    processing_pathway: "cell_free_proteasome_digest"
+    active_machinery:
+      - proteasome
+    absent_machinery:
+      - B2M
+      - ERAP1
+      - ERAP2
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "enzymatic_digest"
+    ip_antibody: "none"
+    search_engine: "Mascot;invitroSPI"
+    organism_name: "Homo sapiens"
+    mhc_species: ""
+    mhc_class: ""
+    source_accessions:
+      - PMC9832164
+      - PXD016782
+      - PXD021339
+      - PXD025893
+      - PXD025995
+      - 10.6084/m9.figshare.17143865.v1
+    endpoints:
+      - proteasome_cleavage
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "ProteasomeDB.csv"
+        role: "invitrospi_proteasomedb_psm_atlas"
+        url: "https://ndownloader.figshare.com/files/37690590"
+        sha256: "ad90af151615b1d4d12c804a38f5a742dddbe55734d66822124d1550785935f4"
+        size_bytes: 61787937
+    notes: >
+      Purified human constitutive (20S/26S standard, 20S K562) and immunoproteasome
+      (20S/26S immuno) in vitro digests across 80 synthetic polypeptide substrates
+      (229,353 PSMs; ProteasomeDB.csv from Figshare 10.6084/m9.figshare.17143865.v1).
+      Restores native I/L residues from substrateSeq for non-spliced PCP products and
+      preserves explicit is_spliced, splice_type, and synErrSR2 flags (#1092).
+
+  - dataset_id: peters_2003_tap_affinity
+    pmid: 12902473
+    doi: "10.4049/jimmunol.171.4.1741"
+    study_label: "Peters 2003 / Diez-Rivero 2010 (DS613) — Quantitative human TAP binding affinity library"
+    stage: "stage_2_tap_transport"
+    processing_pathway: "purified_tap_transport"
+    active_machinery:
+      - TAP1
+      - TAP2
+    absent_machinery:
+      - B2M
+      - ERAP1
+      - ERAP2
+      - MHC
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "microsomal_membrane"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: ""
+    mhc_class: "I"
+    endpoints:
+      - tap_ic50
+    ingestion_status: "ingestible"
+    license_status: "apache_2_0_redistributed_benchmark"
+    source_assets:
+      - filename: "regression_DS613.xlsx"
+        role: "ds613_quantitative_human_tap_ic50"
+        url: "https://raw.githubusercontent.com/zjupgx/DeepTAP/d2dad5bdea146ecc245304f509e97ae8137f94fd/data/reg_data/regression_DS613.xlsx"
+        sha256: "ffcebdf10880b42ac1042add7c57c26db42e76bf89be4ef13c629bb218cf3f01"
+        size_bytes: 40252
+    lod_notes: >
+      DS613 reports uncensored continuous relative TAP IC50 values in nM (4.0 to 1.73e6 nM,
+      calibrated to RRYNASTEL = 400 nM) with qualifier='=' and no < or > assay ceiling flags
+      in the source table (lod_basis='not_applicable') (#1120).
+    notes: >
+      Canonical 613-peptide quantitative human microsomal TAP binding affinity
+      benchmark (DS613; IC50 in nM calibrated to reference RRYNASTEL = 400 nM),
+      compiled from Peters 2003 (PMID 12902473), Daniel 1998 (PMID 9670935),
+      van Endert 1994 (PMID 7895159), Uebel 1997 (PMID 9256420), and Diez-Rivero
+      2010 (PMID 19705485), pinned from Apache-2.0 zjupgx/DeepTAP (PMID 37454505) (#1093).
+
+  - dataset_id: deeptap_2023_tap_classification
+    pmid: 37454505
+    doi: "10.1016/j.compbiomed.2023.107247"
+    study_label: "Zhang 2023 (DeepTAP DS868) — Length-diverse (6-17 aa) human TAP binding classification"
+    stage: "stage_2_tap_transport"
+    processing_pathway: "purified_tap_transport"
+    active_machinery:
+      - TAP1
+      - TAP2
+    absent_machinery:
+      - B2M
+      - ERAP1
+      - ERAP2
+      - MHC
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "microsomal_membrane"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: ""
+    mhc_class: "I"
+    endpoints:
+      - tap_affinity
+    ingestion_status: "ingestible"
+    license_status: "apache_2_0_redistributed_benchmark"
+    source_assets:
+      - filename: "classification_DS868.xlsx"
+        role: "ds868_length_diverse_tap_classification"
+        url: "https://raw.githubusercontent.com/zjupgx/DeepTAP/d2dad5bdea146ecc245304f509e97ae8137f94fd/data/cla_data/classification_DS868.xlsx"
+        sha256: "d8abb6de0ab8df63d3ef3e19d5239bb1e2a0b134b96cf8e7cac49204d01fd5b8"
+        size_bytes: 36603
+    notes: >
+      868-peptide human TAP binding benchmark spanning lengths 6-17 aa (including
+      255 peptides outside DS613 from MHCBN and primary literature). Preserves
+      upstream source provenance and DS613 overlap status in source_locator (#1093).
+
+  - dataset_id: marijt_2018_teipp_panel
+    pmid: 30115740
+    doi: "10.1084/jem.20180577"
+    study_label: "Marijt 2018 — Table 1 in-silico-predicted TEIPP candidates (not measured capture)"
+    stage: "stage_2_tap_transport"
+    processing_pathway: "unknown"
+    active_machinery: []
+    absent_machinery: []
+    mhc_construct: "unknown"
+    extraction_method: "unknown"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "in_silico_candidate_panel"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    cell_line_name: ""
+    source_tissue: ""
+    mhc_class: "I"
+    source_accessions:
+      - PMC6122969
+    endpoints:
+      - other
+    ingestion_status: "ingestible"
+    license_status: "cc_by_nc_sa_4_0"
+    source_assets:
+      - filename: "PMC6122969.1.xml"
+        role: "pmc_fulltext_table1_teipp_candidates"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC6122969.1/PMC6122969.1.xml"
+        sha256: "94bbbfcc3c745cba4474632d625c2bd5b5b607e69469564ec98fa6e45a516352"
+        size_bytes: 140368
+    notes: >
+      16 HLA-A*02:01 TEIPP candidate peptides from Marijt 2018 Table 1 (PMC6122969).
+      Table 1 column 5 ('HLA-A2 affinity (IC50)c') is explicitly footnote-c NetMHC
+      predicted binding affinity (<500 nM), NOT a measured capture/binding assay (#1210).
+      Retained with quant_value=NaN, value_status='predicted_not_measured', and
+      eligibility_status='excluded_in_silico_prediction' so predictions never enter
+      measured supervision. Independent experimental support in PMC6122969 Results is
+      recorded per candidate in source_locator: all 16 were positive in healthy-donor
+      HLA-A*02:01 tetramer T-cell repertoire screening; 5 (p14, p29, p34, p35, p55)
+      underwent T2 cellular binding/stability testing (p14/p34/p35/p55 bound >=4h, p29
+      failed cellular binding); only p14 (LRPAP1 FLGPWPAAS) was validated for
+      TAP-independent presentation on 518A2 TAP1-KO vs 518A2 WT.
+
+  - dataset_id: bashirova_2020_tapasin_dependence
+    pmid: 33097667
+    doi: "10.1073/pnas.2013554117"
+    study_label: "Bashirova 2020 — Quantitative HLA class I allele tapasin-dependence scores (97 allotypes)"
+    stage: "stage_4_chaperone_editing"
+    processing_pathway: "allele_chaperone_dependence"
+    active_machinery:
+      - MHC
+      - TAPBP
+    absent_machinery: []
+    mhc_construct: "mhc_transfectant"
+    extraction_method: "unknown"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    cell_line_name: "721.220"
+    source_tissue: "EBV-LCL"
+    mhc_class: "I"
+    source_accessions:
+      - PMC7668082
+    endpoints:
+      - tapasin_dependence_score
+    ingestion_status: "ingestible"
+    license_status: "cc_by_nc_nd_4_0"
+    source_assets:
+      - filename: "pnas.2013554117.sapp.pdf"
+        role: "pnas_supplementary_table_s1_97_allotypes"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC7668082.1/pnas.2013554117.sapp.pdf"
+        sha256: "7ebaaa0a60a73cb2c7f507a3352c6548e0488d63d7a0583f7ed5bab8a7c509a3"
+        size_bytes: 749022
+    table_s1_alleles:
+      - {allele: "HLA-A*01:01", mfi_ratio: 32.11, sd: 13.77}
+      - {allele: "HLA-A*01:02", mfi_ratio: 109.86, sd: 35.04}
+      - {allele: "HLA-A*02:01", mfi_ratio: 2.02, sd: 0.22}
+      - {allele: "HLA-A*02:02", mfi_ratio: 1.45, sd: 0.16}
+      - {allele: "HLA-A*02:05", mfi_ratio: 1.49, sd: 0.12}
+      - {allele: "HLA-A*03:01", mfi_ratio: 3.14, sd: 0.46}
+      - {allele: "HLA-A*11:01", mfi_ratio: 4.00, sd: 0.40}
+      - {allele: "HLA-A*11:02", mfi_ratio: 3.99, sd: 0.57}
+      - {allele: "HLA-A*23:01", mfi_ratio: 2.36, sd: 0.20}
+      - {allele: "HLA-A*24:02", mfi_ratio: 3.61, sd: 0.35}
+      - {allele: "HLA-A*25:01", mfi_ratio: 3.91, sd: 0.29}
+      - {allele: "HLA-A*26:01", mfi_ratio: 8.33, sd: 2.14}
+      - {allele: "HLA-A*29:02", mfi_ratio: 4.38, sd: 0.45}
+      - {allele: "HLA-A*30:01", mfi_ratio: 6.52, sd: 2.01}
+      - {allele: "HLA-A*30:02", mfi_ratio: 4.54, sd: 1.71}
+      - {allele: "HLA-A*31:01", mfi_ratio: 3.67, sd: 0.50}
+      - {allele: "HLA-A*32:01", mfi_ratio: 2.92, sd: 0.20}
+      - {allele: "HLA-A*33:01", mfi_ratio: 5.34, sd: 0.71}
+      - {allele: "HLA-A*33:03", mfi_ratio: 4.20, sd: 0.48}
+      - {allele: "HLA-A*34:02", mfi_ratio: 4.66, sd: 0.67}
+      - {allele: "HLA-A*36:01", mfi_ratio: 16.33, sd: 3.80}
+      - {allele: "HLA-A*66:01", mfi_ratio: 3.77, sd: 0.42}
+      - {allele: "HLA-A*66:02", mfi_ratio: 3.16, sd: 0.27}
+      - {allele: "HLA-A*68:01", mfi_ratio: 1.17, sd: 0.09}
+      - {allele: "HLA-A*68:02", mfi_ratio: 1.19, sd: 0.21}
+      - {allele: "HLA-A*74:01", mfi_ratio: 2.31, sd: 0.28}
+      - {allele: "HLA-A*74:03", mfi_ratio: 2.40, sd: 0.31}
+      - {allele: "HLA-A*80:01", mfi_ratio: 9.70, sd: 3.34}
+      - {allele: "HLA-B*07:02", mfi_ratio: 2.37, sd: 0.28}
+      - {allele: "HLA-B*07:05", mfi_ratio: 1.72, sd: 0.24}
+      - {allele: "HLA-B*08:01", mfi_ratio: 23.78, sd: 5.94}
+      - {allele: "HLA-B*13:02", mfi_ratio: 12.35, sd: 3.68}
+      - {allele: "HLA-B*14:01", mfi_ratio: 9.48, sd: 1.76}
+      - {allele: "HLA-B*14:02", mfi_ratio: 7.68, sd: 1.01}
+      - {allele: "HLA-B*15:01", mfi_ratio: 6.10, sd: 0.49}
+      - {allele: "HLA-B*15:03", mfi_ratio: 7.52, sd: 1.49}
+      - {allele: "HLA-B*15:10", mfi_ratio: 3.72, sd: 0.36}
+      - {allele: "HLA-B*15:16", mfi_ratio: 9.18, sd: 1.82}
+      - {allele: "HLA-B*18:01", mfi_ratio: 2.40, sd: 0.23}
+      - {allele: "HLA-B*27:05", mfi_ratio: 3.38, sd: 0.47}
+      - {allele: "HLA-B*35:01", mfi_ratio: 1.26, sd: 0.16}
+      - {allele: "HLA-B*35:02", mfi_ratio: 2.38, sd: 0.29}
+      - {allele: "HLA-B*35:03", mfi_ratio: 2.10, sd: 0.36}
+      - {allele: "HLA-B*37:01", mfi_ratio: 3.13, sd: 0.72}
+      - {allele: "HLA-B*38:01", mfi_ratio: 6.39, sd: 0.84}
+      - {allele: "HLA-B*39:01", mfi_ratio: 4.10, sd: 0.41}
+      - {allele: "HLA-B*39:06", mfi_ratio: 11.95, sd: 3.11}
+      - {allele: "HLA-B*39:10", mfi_ratio: 2.32, sd: 0.21}
+      - {allele: "HLA-B*40:01", mfi_ratio: 1.90, sd: 0.28}
+      - {allele: "HLA-B*40:02", mfi_ratio: 1.71, sd: 0.11}
+      - {allele: "HLA-B*41:02", mfi_ratio: 3.45, sd: 0.53}
+      - {allele: "HLA-B*42:01", mfi_ratio: 1.72, sd: 0.21}
+      - {allele: "HLA-B*42:02", mfi_ratio: 2.31, sd: 0.21}
+      - {allele: "HLA-B*44:02", mfi_ratio: 190.40, sd: 121.20}
+      - {allele: "HLA-B*44:03", mfi_ratio: 274.16, sd: 85.74}
+      - {allele: "HLA-B*44:05", mfi_ratio: 1.82, sd: 0.33}
+      - {allele: "HLA-B*45:01", mfi_ratio: 16.31, sd: 4.70}
+      - {allele: "HLA-B*46:01", mfi_ratio: 60.66, sd: 17.61}
+      - {allele: "HLA-B*49:01", mfi_ratio: 82.40, sd: 16.89}
+      - {allele: "HLA-B*50:01", mfi_ratio: 286.17, sd: 110.15}
+      - {allele: "HLA-B*51:01", mfi_ratio: 4.92, sd: 0.66}
+      - {allele: "HLA-B*52:01", mfi_ratio: 17.51, sd: 5.42}
+      - {allele: "HLA-B*53:01", mfi_ratio: 1.96, sd: 0.31}
+      - {allele: "HLA-B*55:01", mfi_ratio: 6.46, sd: 1.15}
+      - {allele: "HLA-B*56:01", mfi_ratio: 4.60, sd: 0.73}
+      - {allele: "HLA-B*57:01", mfi_ratio: 28.43, sd: 3.42}
+      - {allele: "HLA-B*57:02", mfi_ratio: 2.74, sd: 0.41}
+      - {allele: "HLA-B*57:03", mfi_ratio: 2.46, sd: 0.24}
+      - {allele: "HLA-B*58:01", mfi_ratio: 4.30, sd: 0.86}
+      - {allele: "HLA-B*58:02", mfi_ratio: 73.28, sd: 22.75}
+      - {allele: "HLA-B*73:01", mfi_ratio: 3.97, sd: 1.38}
+      - {allele: "HLA-B*78:01", mfi_ratio: 3.33, sd: 1.23}
+      - {allele: "HLA-B*81:01", mfi_ratio: 1.45, sd: 0.34}
+      - {allele: "HLA-C*01:02", mfi_ratio: 3.67, sd: 1.09}
+      - {allele: "HLA-C*02:02", mfi_ratio: 4.17, sd: 0.95}
+      - {allele: "HLA-C*02:10", mfi_ratio: 2.34, sd: 0.67}
+      - {allele: "HLA-C*03:02", mfi_ratio: 3.19, sd: 1.65}
+      - {allele: "HLA-C*03:03", mfi_ratio: 3.01, sd: 1.42}
+      - {allele: "HLA-C*03:04", mfi_ratio: 2.32, sd: 1.01}
+      - {allele: "HLA-C*04:01", mfi_ratio: 13.59, sd: 7.47}
+      - {allele: "HLA-C*05:01", mfi_ratio: 1.68, sd: 0.66}
+      - {allele: "HLA-C*06:02", mfi_ratio: 7.43, sd: 2.52}
+      - {allele: "HLA-C*07:01", mfi_ratio: 1.38, sd: 0.45}
+      - {allele: "HLA-C*07:02", mfi_ratio: 1.63, sd: 0.66}
+      - {allele: "HLA-C*07:04", mfi_ratio: 1.69, sd: 0.59}
+      - {allele: "HLA-C*08:02", mfi_ratio: 1.97, sd: 0.57}
+      - {allele: "HLA-C*08:04", mfi_ratio: 1.28, sd: 0.36}
+      - {allele: "HLA-C*12:02", mfi_ratio: 2.83, sd: 0.69}
+      - {allele: "HLA-C*12:03", mfi_ratio: 3.76, sd: 1.17}
+      - {allele: "HLA-C*14:02", mfi_ratio: 3.19, sd: 1.19}
+      - {allele: "HLA-C*15:02", mfi_ratio: 3.31, sd: 1.39}
+      - {allele: "HLA-C*15:05", mfi_ratio: 2.99, sd: 1.17}
+      - {allele: "HLA-C*16:01", mfi_ratio: 5.98, sd: 1.33}
+      - {allele: "HLA-C*17:01", mfi_ratio: 2.92, sd: 0.98}
+      - {allele: "HLA-C*17:03", mfi_ratio: 3.63, sd: 1.29}
+      - {allele: "HLA-C*18:01", mfi_ratio: 2.76, sd: 0.80}
+      - {allele: "HLA-C*18:02", mfi_ratio: 2.28, sd: 0.66}
+    notes: >
+      Allele-level tapasin dependence (MFI ratio of cell-surface expression in 721.220+tpn
+      over 721.220-tpn cells; higher = more tapasin-dependent, e.g. B*44:02=190.40 vs
+      B*44:05=1.82) across all 97 HLA-A/B/C allotypes from PNAS 2020 Table S1
+      (PMID 33097667, PMC7668082) (#1095).
+
+  - dataset_id: hartman_2010_cell_free_class2
+    pmid: 21037588
+    doi: "10.1038/nm.2248"
+    study_label: "Hartman 2010 — Cell-free reconstituted Class II processing (CatB/H/S + DR1 +/- DM)"
+    stage: "stage_5_class2_editing"
+    processing_pathway: "cell_free_reconstituted_class2"
+    active_machinery:
+      - CTSB
+      - CTSH
+      - CTSS
+      - HLA-DM
+      - HLA-DR1
+    absent_machinery:
+      - CD74
+      - HLA-DOA
+      - HLA-DOB
+      - IFI30
+      - LGMN
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "purified_in_vitro"
+    instrument: "MALDI-TOF/TOF"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "medium_res"
+    prep_protocol: "enzymatic_digest"
+    ip_antibody: "L243"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "II"
+    source_accessions:
+      - PMC3058316
+    endpoints:
+      - class2_cell_free_detection
+    ingestion_status: "ingestible"
+    license_status: "public_nihms_manuscript"
+    source_assets:
+      - filename: "NIHMS224657-supplement-1.pdf"
+        role: "pmc_s3_supplementary_tables_1_to_4"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC3058316.1/NIHMS224657-supplement-1.pdf"
+        sha256: "e7ddea03b2875d8c04047c964cb49c67d10ee17c112512de01b0553bf4f35f97"
+        size_bytes: 712368
+    substrates:
+      rHA1:
+        source_organism: "Influenza A virus"
+        sequence: "MRGSHHHHHHTDPSSRSADADTICIGYHANNSTDTVDTVLEKNVTVTHSVNLLEDSHNGKLCRLKGIAPLQLKCNIAGWLLGNPECDPLLPVRSWSYIVETPNSENGICYPGDFIDYEELREQLSSVSSFERFEIFPKESSWPNHNTNGVTAACSHEGKSSFYRNLLWLTEKEGSYPKLKNSYVNKKGKEVLVLWGIHHPPNSKEQQNLYQNENAYVSVVTSNYNRRFTPEIAERPKVRDQAGRMNYYWTLLKPGDTIIFEANGNLIAPMYAFALSRGFGSGIITSNASMHECNTKCQTPLGAINSSLPYQNIHPVTIGECPKYVRSAKLRMVTGLRNIPSIQSRGACPKYVKQNTLKLATGMRKLHHHHHH"
+      LSA-NRC:
+        source_organism: "Plasmodium falciparum"
+        sequence: "MGTNSEKDEIIKSNLRSGSSNSRNRINEEKHEKKHVLSHNSYEKTKNNENNKFFDKDKELTMSNVKNVSTNFKSLLRNLGVSENIFLKENKLNKEGKLIEHIINDDDDKKKYIKGQDENRQEDLEEKAAEQQSDLEQERLAKEKLQERLAKEKLQEQQRDLEQRKADTKKNLERKKEHGDVLAEDLYGRLEIPAIELPSENERGYYIPHQSSLPQDNRGNSRDSKEISIIEKTNRESITTNVEGRRDIHKGHLEEKKDGSIKPEQKEDKSADIQNHTLETVNISDVNDFQISKYEDEISAEYDDSLIDEEEDDEDLDEFKPIVQYDNFQDEENIGIYKELEDLIEKNENLDDLDEGIEKSSEELSEEKIKKGKKYEKTKDNNFKPNDKSLYDEHIKKYKNDKQVNKEKEKFIKSLFHIFDGDNEILQIVDELSEDITKYFMKLGGSGSPHHHHHH"
+      bCII:
+        source_organism: "Bos taurus"
+        sequence: ""
+      H5N1_HA1:
+        source_organism: "Influenza A virus"
+        sequence: ""
+    epitopes:
+      - {substrate_id: "rHA1", peptide: "GACPKYVKQNTLKLATGMR", modifications: "Ccam;Mox", mass_da: 2153.0, locator: "SuppTable1!rHA1_HA306-318_2153"}
+      - {substrate_id: "rHA1", peptide: "GACPKYVKQNTLKLATGMRK", modifications: "Ccam;Mox", mass_da: 2217.0, locator: "SuppTable1!rHA1_HA306-318_2217"}
+      - {substrate_id: "rHA1", peptide: "SRGACPKYVKQNTLKLATGMRK", modifications: "Ccam;Mox", mass_da: 2524.0, locator: "SuppTable1!rHA1_HA306-318_2524"}
+      - {substrate_id: "rHA1", peptide: "INSSLPYQNIHPVTIGECPK", modifications: "Ccam", mass_da: 2265.0, locator: "SuppTable1!rHA1_HA298-317_2265"}
+      - {substrate_id: "rHA1", peptide: "AINSSLPYQNIHPVTIGECPK", modifications: "Ccam", mass_da: 2339.0, locator: "SuppTable1!rHA1_HA298-317_2339"}
+      - {substrate_id: "bCII", peptide: "QTGEPGIAGFKGEQGPKGEPGPAGVQGAPGPAG", modifications: "4xHydroxyproline", mass_da: 3064.46, locator: "SuppTable3!bCII273-305_4OH"}
+      - {substrate_id: "H5N1_HA1", peptide: "SNGNFIAPEYAYKIVKKGDS", modifications: "", mass_da: 2201.0, locator: "SuppFig10!H5N1_HA259-278"}
+      - {substrate_id: "LSA-NRC", peptide: "YDNFQDEENIGIYK", modifications: "", mass_da: 1747.0, locator: "SuppTable4!LSA-NRC_1747"}
+      - {substrate_id: "LSA-NRC", peptide: "YDNFQDEENIGIYKE", modifications: "", mass_da: 1877.0, locator: "SuppTable4!LSA-NRC_1877"}
+      - {substrate_id: "LSA-NRC", peptide: "EDITKYFMKLGGSGSPHHHH", modifications: "", mass_da: 2278.0, locator: "SuppTable4!LSA-NRC_2278"}
+      - {substrate_id: "LSA-NRC", peptide: "EDITKYFMKLGGSGSPHHHH", modifications: "Mox", mass_da: 2295.0, locator: "SuppTable4!LSA-NRC_2295_Mox"}
+      - {substrate_id: "LSA-NRC", peptide: "LPSENERGYYIPHQSSLPQDNRGNSRDSKE", modifications: "", mass_da: 3475.0, locator: "SuppTable4!LSA-NRC_3475"}
+    notes: >
+      Reductionist cell-free MHC-II antigen processing system with purified Cathepsin
+      B/H/S and soluble recombinant HLA-DR1 + HLA-DM at endosomal pH 5.0 (37 C, L243 IP,
+      MALDI-TOF/TOF) across rHA1, bovine CII, H5N1 HA1, and P. falciparum LSA-NRC
+      (Nature Medicine 2010, PMID 21037588, PMC3058316) (#1096).
+
+  - dataset_id: mcshan_morozov_2021_tapbpr
+    pmid: 34039964
+    doi: "10.1038/s41467-021-23225-6"
+    study_label: "McShan / Morozov 2021 — TAPBPR WT vs scoop-loop/trap-mutant HLA-A*02:01 peptide loading"
+    stage: "arms_1_2_cytosolic_capture"
+    processing_pathway: "tapbpr_bound_intermediate"
+    active_machinery:
+      - B2M
+      - MHC
+      - TAPBPR
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "tapbpr_assisted_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    source_organism: "Human T-lymphotropic virus 1"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    source_accessions:
+      - PMC8154891
+    endpoints:
+      - mhc_capture_intensity
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "41467_2021_23225_MOESM4_ESM.xlsx"
+        role: "mcshan_morozov_2021_source_data"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC8154891.1/41467_2021_23225_MOESM4_ESM.xlsx"
+        sha256: "558f2109f9a919dba2fdb59bf5604ae4b4c4a8e9747636df62ca5bd5659734b9"
+        size_bytes: 5757086
+    lod_notes: >
+      Baseline-subtracted fluorescence polarization readings (-0.6 to 115.7 mP) without
+      censored floor/ceiling bounds (0 mP reflects baseline polarization; PMC8154891 ITC
+      KD2,app upper-limit notes do not apply to FP curves) -> lod_basis='not_applicable' (#1120).
+    notes: >
+      Cell-free recombinant HLA-A*02:01 + TAPBPR (WT vs dALAS scoop-loop mutant vs
+      dG24-R36 peptide-trap deletion) fluorescence-polarization competitive loading
+      curves across TAX8 (LFGYPVYV), TAX9 (LLFGYPVYV), TAX10 (LLFGGYPVYV),
+      TAX11 (LLFGGGYPVYV), TAX12 (LLFGGGGYPVYV), and KLL15 (KLLEIPDPDKNWATL)
+      from Figure 5d and Supplementary Fig 8b/8c (#1097).
+
+  - dataset_id: morozov_2016_tapbpr_editing
+    pmid: 26869717
+    doi: "10.1073/pnas.1519894113"
+    study_label: "Morozov 2016 — TAPBPR interaction with MHC-I promotes peptide editing (PNAS)"
+    stage: "arms_1_2_cytosolic_capture"
+    processing_pathway: "tapbpr_bound_intermediate"
+    active_machinery:
+      - B2M
+      - MHC
+      - TAPBPR
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "tapbpr_assisted_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    source_accessions:
+      - PMC4776512
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "public_literature_audit"
+    notes: >
+      Foundational TAPBPR-MHC-I peptide editing paper (true PMID 26869717,
+      PMC4776512; note #1097 had a typo 26861927). Biochemical SPR/FP/SEC
+      analysis without deposited machine-readable peptide capture tables (#1097).
+
+  - dataset_id: anjanappa_2020_disulfide_mhc
+    pmid: 32161266
+    doi: "10.1038/s41467-020-14862-4"
+    study_label: "Anjanappa / Springer 2020 — Disulfide-stabilized empty HLA-A*02:01 (Y84C/A139C) native MS"
+    stage: "arms_1_2_cytosolic_capture"
+    processing_pathway: "cytosolic_extract_rec_mhc_capture"
+    active_machinery:
+      - B2M
+      - MHC
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - TAPBPR
+      - proteasome
+    mhc_construct: "disulfide_empty_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "DDA"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    source_accessions:
+      - PXD016708
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "raw_native_ms_peaklists_only"
+    license_status: "cc_by_4_0"
+    notes: >
+      Native MS and structural study of disulfide-stabilized empty recombinant
+      HLA-A*02:01 (Y84C/A139C). PRIDE PXD016708 contains native-MS peaklists and
+      raw spectra rather than a tabular cytosolic-extract peptide capture table (#1097).
+
+  - dataset_id: cytosolic_extract_rec_mhc_capture_tracking
+    pmid: null
+    doi: ""
+    study_label: "Arms 1 & 2 — Digitonin cytosolic extract + recombinant MHC-I (+/- ERAP1/2) capture tracking"
+    stage: "arms_1_2_cytosolic_capture"
+    processing_pathway: "cytosolic_extract_rec_mhc_capture"
+    active_machinery:
+      - B2M
+      - MHC
+      - proteasome
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+    mhc_construct: "disulfide_empty_recombinant"
+    extraction_method: "digitonin_cytosol"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    endpoints:
+      - mhc_capture_detection
+      - mhc_capture_intensity
+    ingestion_status: "tracked_pending_public_data"
+    license_status: "pending_public_deposit"
+    notes: >
+      Schema-ready placeholder tracking Arm 1 (cytosolic_extract_rec_mhc_capture)
+      and Arm 2 (cytosolic_extract_rec_erap_mhc_capture) digitonin cytosolic
+      extract + recombinant/empty MHC-I +/- ERAP1/2 MS capture cohorts as public
+      tables are deposited (#1097).
+
+  - dataset_id: zittlau_2025_intact_degradomics
+    pmid: 39964708
+    doi: "10.1073/pnas.2419607122"
+    study_label: "Zittlau 2025 — Cross-organ mouse 20S proteasome intact degradomics of alpha-synuclein"
+    stage: "stage_1_proteasome"
+    processing_pathway: "cell_free_proteasome_digest"
+    active_machinery:
+      - 20S_proteasome
+    absent_machinery:
+      - B2M
+      - ERAP1
+      - ERAP2
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    instrument: "Q Exactive UHMR"
+    acquisition_mode: "native_top_down_intact_ms"
+    prep_protocol: "purified_20s_intact_degradomics"
+    search_engine: "ClipsMS"
+    organism_name: "Mus musculus"
+    source_organism: "Homo sapiens"
+    mhc_species: ""
+    mhc_class: ""
+    endpoints:
+      - proteasome_cleavage
+    ingestion_status: "ingestible"
+    license_status: "cc0_pride_search_results"
+    contract_ref: "hitlist/data/evidence_revisions/intact_degradomics.json"
+    substrate_uniprot: "P37840"
+    substrate_sequence: "MDVFMKGLSKAKEGVVAAAEKTKQGVAEAAGKTKEGVLYVGSKTKEGVVHGVATVAEKTKEQVTNVGGAVVTGVTAVAQKTVEGAGSIAAATGFVKKDQLGKNEEGAPQEGILEDMPVDPDNEAYEMPSEEGYQDYEPEA"
+    source_assets:
+      - filename: "F1_SF2_SF3_SF4_SF5_SearchResults.xlsx"
+        role: "f1_20s_vs_negative_controls"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2025/08/PXD058121/F1_SF2_SF3_SF4_SF5_SearchResults.xlsx"
+        sha256: "a456075c84dae86e3104882fb0f0e5d6cf8a2f3fbffa7b204b6fb60c77f4d99b"
+        size_bytes: 276292
+      - filename: "F2_SF6_SearchResults.xlsx"
+        role: "f2_liver_20s_timecourse_0_120min"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2025/08/PXD058121/F2_SF6_SearchResults.xlsx"
+        sha256: "9f71662595a5539dd8f135bef7ee042a90135f5147fe2482af53daeac3af36cb"
+        size_bytes: 457989
+      - filename: "F3_SF7_SearchResults.xlsx"
+        role: "f3_cross_organ_brain_liver_spleen_20s"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2025/08/PXD058121/F3_SF7_SearchResults.xlsx"
+        sha256: "71f6ef6327387a0b739c358015a49f9b39c7bc6f3703e6cc413ee9eaf307f55f"
+        size_bytes: 760180
+    lod_notes: >
+      PMC11874349 Methods specify no intensity threshold during spectral deconvolution;
+      continuous peak_intensity rows carry per-arm/replicate empirical_run_min floors in
+      lod_value with lod_basis='empirical_run_min' (#1120).
+    notes: >
+      PNAS 2025 (PMID 39964708, PMC11874349, PXD058121; Zittlau, Zachor-Movshovitz et al.).
+      Purified mouse brain (c20S), liver (mixed 20S), and spleen (i20S) 20S proteasomes
+      digesting human alpha-synuclein (P37840, 140 aa) at 37 C, pH 7.4 across kinetic time
+      courses (0-120 min, 3 replicates/timepoint) via intact degradomics MS (Q Exactive UHMR,
+      ClipsMS). MultiMass Assignment > 1 tagged eligibility_status='ambiguous_multimass';
+      enzyme-free aSyn controls tagged 'negative_control_no_enzyme' (#1092).
+
+  - dataset_id: merops_2022_endolysosomal_proteases
+    pmid: 29145643
+    doi: "10.1093/nar/gkx1134"
+    study_label: "MEROPS 12 — Curated endolysosomal protease cleavage sites (CTSS/L/B/H/D/E/V/K/G/C & LGMN)"
+    stage: "stage_5_class2_processing"
+    processing_pathway: "cell_free_endolysosomal_proteolysis"
+    active_machinery:
+      - CTSB
+      - CTSC
+      - CTSD
+      - CTSE
+      - CTSG
+      - CTSH
+      - CTSK
+      - CTSL
+      - CTSS
+      - CTSV
+      - LGMN
+    absent_machinery:
+      - CD74
+      - HLA-DM
+      - HLA-DOA
+      - HLA-DOB
+      - MHC
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "ms_cleavage_profiling"
+    prep_protocol: "pics_tails_or_merops_curated_cleavage"
+    organism_name: "Homo sapiens;Mus musculus"
+    source_organism: "Homo sapiens;Mus musculus"
+    mhc_species: ""
+    mhc_class: "II"
+    endpoints:
+      - endolysosomal_cleavage
+    ingestion_status: "ingestible"
+    license_status: "embl_ebi_merops_lgpl_open_data"
+    source_assets:
+      - filename: "Substrate_search.txt"
+        role: "merops_12_curated_cleavage_sites"
+        url: "http://ftp.ebi.ac.uk/pub/databases/merops/current_release/Substrate_search.txt"
+        sha256: "a42b67a58666b5a61c94bfeb92dd66dc89116ea4d7926b3131280771ac640ec2"
+        size_bytes: 29005829
+    notes: >
+      EMBL-EBI MEROPS 12 curated cleavage-site database (Rawlings et al., NAR 2018, verified
+      PMID 29145643, PMC5753285; includes Biniossek 2011 PICS for Cathepsins B/L/S and TAILS
+      proteomics). Extracts 15,908 cleavage sites across all 11 MHC-II endolysosomal proteases
+      (CTSS 3,126; CTSL 2,956; LGMN/AEP 2,266; CTSK 2,207; CTSV 1,654; CTSE 1,596; CTSD 923;
+      CTSB 634; CTSG 465; CTSH 48; CTSC 33) with exact P4..P1 (n_flank_15), P1'..P4'
+      (c_flank_15), substrate UniProt, and P1 coordinate. Theoretical predictions (195 rows)
+      are tagged eligibility_status='theoretical_prediction_excluded' and synthetic substrates
+      (136 rows) are tagged 'synthetic_substrate' (#1096).
+
+  # ── #1128 Wave B: Non-classical MHC & innate / unconventional receptor datasets ──
+
+  - dataset_id: huisman_2023_hlae_nkg2x
+    pmid: 37558657
+    doi: "10.1038/s41467-023-40220-1"
+    study_label: "Huisman 2023 — HLA-E*01:03 yeast-display CD94/NKG2A & CD94/NKG2C peptide library"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_binding"
+    active_machinery:
+      - B2M
+      - HLA-E
+      - KLRC1
+      - KLRC2
+      - KLRD1
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "yeast_display_single_chain"
+    extraction_method: "synthetic_pool"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "yeast_display_single_chain_trimer"
+    organism_name: "Homo sapiens"
+    source_organism: "synthetic"
+    mhc_species: "Homo sapiens"
+    cell_line_name: "Saccharomyces_cerevisiae_RJY100"
+    display_host_citation: "PMC10412585 Methods (#Sec14): 'electroporated into electrocompetent RJY100 yeast' (#1245)"
+    mhc_class: "non-classical"
+    endpoints:
+      - nkg2_cd94_binding
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "41467_2023_40220_MOESM3_ESM.xlsx"
+        role: "huisman_2023_hlae_nkg2x_library_counts"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-023-40220-1/MediaObjects/41467_2023_40220_MOESM3_ESM.xlsx"
+        sha256: "07ffaf8b3d0e404cda25e52ee520a357a51dd9e16756a7637243f0040b2d47dd"
+        size_bytes: 30062350
+    notes: >
+      High-throughput yeast-display single-chain HLA-E*01:03 peptide selection screen
+      (Nature Communications 2023, PMID 37558657 / PMC10412585). Ingests 51,471 enriched
+      rows across 9-mer round 3/4 CD94/NKG2A (A3, AA4, CA4) and CD94/NKG2C (C3, AC4, CC4)
+      plus 10-mer CD94/NKG2C (C3) arms with explicit effector_receptor_family separation
+      (nkg2a_cd94 vs nkg2c_cd94) (#1128).
+
+  - dataset_id: lin_2023_hlae_sp_nkg2
+    pmid: 37264229
+    doi: "10.1038/s41590-023-01523-z"
+    study_label: "Lin 2023 — HLA-I signal peptide polymorphism & CD94/NKG2A vs NKG2C HLA-E activation"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_activation"
+    active_machinery:
+      - B2M
+      - HLA-E
+      - KLRC1
+      - KLRC2
+      - KLRD1
+    absent_machinery: []
+    mhc_construct: "mhc_transfectant"
+    extraction_method: "synthetic_pool"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "synthetic_peptide_pulsing_or_endogenous_sp"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "non-classical"
+    endpoints:
+      - nkg2_cd94_activation
+    ingestion_status: "ingestible"
+    license_status: "springer_nature_source_data"
+    source_assets:
+      - filename: "41590_2023_1523_MOESM8_ESM.xlsx"
+        role: "lin_2023_fig2bc_jurkat_nkg2a_nkg2c_source_data"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41590-023-01523-z/MediaObjects/41590_2023_1523_MOESM8_ESM.xlsx"
+        sha256: "2a91de10b2a99676efd0753b0a92f3c8c343c0dcc50bf1d145e5717bdc3ddc59"
+        size_bytes: 16521
+    notes: >
+      Nature Immunology 2023 (PMID 37264229 / PMC10690437) Figure 2b/2c Source Data
+      quantifying Jurkat-CD94/NKG2A (nkg2a_cd94) vs Jurkat-CD94/NKG2C (nkg2c_cd94)
+      %CD69+ activation across all polymorphic human HLA-A/B/C/G signal 9-mer peptides
+      (Table 1) presented by both HLA-E*01:01 and HLA-E*01:03 (#1128).
+
+  - dataset_id: murakoshi_2025_kir2dl2_hlac12
+    pmid: 41198628
+    doi: "10.1038/s41467-025-64768-2"
+    study_label: "Chikata 2025 — KIR2DL2/KIR2DL3/KIR2DS2 recognition of HLA-C*12:02 HIV-1 Pol peptides"
+    study_label_aliases:
+      - "Murakoshi 2025 — KIR2DL2/KIR2DL3/KIR2DS2 recognition of HLA-C*12:02 HIV-1 Pol peptides"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_binding"
+    active_machinery:
+      - B2M
+      - HLA-C
+      - KIR2DL2
+      - KIR2DL3
+      - KIR2DS2
+    absent_machinery:
+      - TAP1
+      - TAP2
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "recombinant_pmhc_spr_and_rma_s_nk"
+    organism_name: "Homo sapiens"
+    source_organism: "Human immunodeficiency virus 1"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    endpoints:
+      - kir_binding
+      - nk_degranulation_ifng
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "41467_2025_64768_MOESM4_ESM.xlsx"
+        role: "murakoshi_2025_kir_spr_and_nk_source_data"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-025-64768-2/MediaObjects/41467_2025_64768_MOESM4_ESM.xlsx"
+        sha256: "7458c3c6b5039f0b3b7127160931e5bfcd1911a63c813e07e64ed9d91b045848"
+        size_bytes: 28729
+    notes: >
+      Nature Communications 2025 (PMID 41198628 / PMC12592487) Source Data: SPR equilibrium
+      binding RU curves for KIR2DL2, KIR2DL3, and KIR2DS2 (0.21-108 uM analytes) on
+      HLA-C*12:02-PolIY10 (ILKEPVHGVY) vs PolIY11 (ILKEPVHGVYY) (Fig. 4a), plus Table S3
+      primary human NK cell CD107a/IFN-gamma responses across 12 KIR-typed donor panels on
+      RMA-S-HLA-C*12:02 pulsed with PolIY10 vs V9A escape mutant PolIY10-9A (ILKEPVHGAY).
+      Reconciles Fig4 workbook header typos D3/D16 ('KIR3DL3' -> KIR2DL3) and B3/B16 ('mM' ->
+      uM analyte concentration) against PMC12592487 Fig. 4a & legend while preserving verbatim
+      workbook spellings/units and legacy IDs as aliases (#1128, #1264). PubMed lead
+      author verified as Chikata T (PMID 41198628); legacy dataset_id and prior
+      Murakoshi 2025 label preserved as searchable alias (#1255).
+
+  - dataset_id: sim_2021_kir2dl2_3_hlac
+    pmid: 33846289
+    doi: "10.1038/s41467-021-22359-x"
+    study_label: "Moradi 2021 — KIR2DL2 vs KIR2DL3 peptide-HLA-C*07:02 / HLA-C*03:04 docking & binding"
+    study_label_aliases:
+      - "Sim 2021 — KIR2DL2 vs KIR2DL3 peptide-HLA-C*07:02 / HLA-C*03:04 docking & binding"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_binding"
+    active_machinery:
+      - B2M
+      - HLA-C
+      - KIR2DL2
+      - KIR2DL3
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "recombinant_pmhc_tetramer_staining"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    endpoints:
+      - kir_binding
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "41467_2021_22359_MOESM4_ESM.xlsx"
+        role: "sim_2021_kir2dl2_3_binding_source_data"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-021-22359-x/MediaObjects/41467_2021_22359_MOESM4_ESM.xlsx"
+        sha256: "dcebb1ed9a819ec4fdf315b10a8dccdd2b967e7ad24bd14a510005bb4c26abb2"
+        size_bytes: 30325
+    notes: >
+      Nature Communications 2021 (PMID 33846289 / PMC8041999) Source Data (Fig. 3B/3C):
+      normalized binding of KIR2DL2 and KIR2DL3 WT and alanine-scan mutants to soluble
+      HLA-C*07:02-RL9 (RYRPGTVAL) and HLA-C*03:04-GL9 (GAVDPLLAL) (#1128). PubMed lead
+      author verified as Moradi S (PMID 33846289); legacy dataset_id and prior Sim 2021
+      label preserved as searchable alias (#1255).
+
+  - dataset_id: morales_2025_hlag_hcmv
+    pmid: 40347012
+    doi: "10.1111/tan.70089"
+    study_label: "Altadill 2025 — HLA-G*01:01 HCMV immunopeptidome & RMA-S/HLA-G vs HLA-E stabilization"
+    study_label_aliases:
+      - "Morales 2025 — HLA-G*01:01 HCMV immunopeptidome & RMA-S/HLA-G vs HLA-E stabilization"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - B2M
+      - HLA-E
+      - HLA-G
+    absent_machinery: []
+    mhc_construct: "mhc_transfectant"
+    extraction_method: "whole_cell_ip"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "hla_g_ip_elution"
+    organism_name: "Homo sapiens"
+    source_organism: "Human cytomegalovirus"
+    mhc_species: "Homo sapiens"
+    mhc_class: "non-classical"
+    endpoints:
+      - mhc_capture_detection
+      - mhc_surface_stabilization
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "TAN-105-e70089-s002.xlsx"
+        role: "morales_2025_table_s3_eluted_peptides"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC12065092.1/TAN-105-e70089-s002.xlsx"
+        sha256: "793e936ab6b5c8c7f9b59d435f0db7b5e4456ab965ff8808de30e1be6c87e2fc"
+        size_bytes: 11601
+      - filename: "TAN-105-e70089-s007.xlsx"
+        role: "morales_2025_table_s6_rma_s_stabilization"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC12065092.1/TAN-105-e70089-s007.xlsx"
+        sha256: "8b3960b05402b89125280df764c736d4c35ff8fc3903a0378010ce4ad74ab565"
+        size_bytes: 13518
+    notes: >
+      HLA 2025 (PMID 40347012 / PMC12065092): naturally eluted HCMV peptides from infected
+      MSR3-HLA-G1m cells (Table S3, MEM-G/9 IP) paired with TAP-deficient RMA-S/HLA-G1m vs
+      RMA-S/HLA-E peptide surface stabilization ratings (Table S6) (#1128). PubMed lead
+      author verified as Altadill M (PMID 40347012); legacy dataset_id and prior Morales 2025
+      label preserved as searchable alias (#1255).
+
+  - dataset_id: dulberger_2017_hlaf_elution
+    pmid: 28636952
+    doi: "10.1016/j.immuni.2017.06.002"
+    study_label: "Dulberger 2017 — HLA-F WT & W62R eluted peptides and KIR3DS1/LILRB1 regulation"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - B2M
+      - HLA-F
+      - KIR3DS1
+      - LILRB1
+    absent_machinery: []
+    mhc_construct: "mhc_transfectant"
+    extraction_method: "whole_cell_ip"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "non-classical"
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "access_gated_or_manual_download"
+    license_status: "publisher_nihms_gated"
+    notes: >
+      Primary-source audit (#1128): Immunity 2017 (verified PMID 28636952, PMC5523829)
+      Table S3 (NIHMS882457-supplement-3.xlsx) lists peptides eluted from WT and W62R
+      HLA-F in HEK293T cells, but direct automated download is gated behind PMC's browser
+      challenge and Cell Press PII S1074761317302297 returns HTTP 404 on ars.els-cdn.com.
+
+  - dataset_id: garcia_beltran_2016_hlaf_kir3ds1
+    pmid: 27455421
+    doi: "10.1038/ni.3513"
+    study_label: "Garcia-Beltran 2016 — Open conformers of HLA-F as high-affinity KIR3DS1 ligands"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_binding"
+    active_machinery:
+      - HLA-F
+      - KIR3DS1
+    absent_machinery:
+      - B2M
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "non-classical"
+    endpoints:
+      - kir_binding
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "nihms_author_manuscript"
+    notes: >
+      Primary-source audit (#1128): Nature Immunology 2016 (PMID 27455421 / PMC4992421)
+      establishes peptide- and B2M-free HLA-F open conformer recognition by KIR3DS1;
+      supplementary files contain figures/methods only without machine-readable peptide tables.
+
+  - dataset_id: sim_2023_kir_hlac_specificity
+    pmid: 37683038
+    doi: "10.1126/sciimmunol.adh1781"
+    preprint_reference:
+      doi: "10.1101/2023.02.06.527249v1"
+      url: "https://www.biorxiv.org/content/10.1101/2023.02.06.527249v1.full"
+      version: "v1"
+      date: "2023-02-06"
+    study_label: "Sim 2023 — High-specificity KIR2DL1/2DL2/2DL3/2DS1/2DS4 screens on four HLA-C ligands"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_binding"
+    active_machinery:
+      - B2M
+      - HLA-C
+      - KIR2DL1
+      - KIR2DL2
+      - KIR2DL3
+      - KIR2DS1
+      - KIR2DS4
+    absent_machinery: []
+    mhc_construct: "cell_surface_pulsed"
+    extraction_method: "synthetic_pool"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    endpoints:
+      - mhc_surface_stabilization
+      - kir_binding
+      - nk_degranulation_ifng
+    assay_roles:
+      - role: "flow_cytometry_screen"
+        endpoints:
+          - mhc_surface_stabilization
+          - kir_binding
+        method_basis: "bioRxiv 10.1101/2023.02.06.527249v1 Results & Methods: TAP-deficient 221-HLA-C cell-surface peptide stabilization and soluble KIR-Fc flow-cytometry binding screens across five KIRs and four HLA-C ligands."
+      - role: "spr_receptor_binding"
+        endpoints:
+          - kir_binding
+        method_basis: "bioRxiv 10.1101/2023.02.06.527249v1 Results & Methods: purified recombinant KIR vs. immobilized pHLA-C surface plasmon resonance (SPR) equilibrium affinity and kinetic measurements, distinct from cellular flow-cytometry binding."
+      - role: "nk_functional_readout"
+        endpoints:
+          - nk_degranulation_ifng
+        method_basis: "bioRxiv 10.1101/2023.02.06.527249v1 Results & Methods: primary NK cell functional degranulation / activation readouts, kept separate from biophysical receptor binding."
+    ingestion_status: "access_gated_or_manual_download"
+    license_status: "aaas_subscription_paywall"
+    notes: >
+      Primary-source audit (#1128, #1588): Science Immunology 2023 (verified PMID 37683038,
+      DOI 10.1126/sciimmunol.adh1781) systematically profiles five KIRs (KIR2DL1, KIR2DL2,
+      KIR2DL3, KIR2DS1, KIR2DS4) across >3,500 interactions on four HLA-C ligands. The
+      versioned author preprint (bioRxiv 10.1101/2023.02.06.527249v1, 2023-02-06) documents
+      three distinct experimental modalities (cell-surface flow-cytometry stabilization/KIR-Fc
+      binding, purified recombinant SPR binding, and primary NK functional readouts). Verify the
+      final Science Immunology article and supplementary tables before admitting individual
+      observations; no open-access PMC deposit exists and AAAS supplements remain paywalled.
+
+  - dataset_id: hammer_2018_ul40_nkg2c
+    pmid: 29632329
+    doi: "10.1038/s41590-018-0082-6"
+    study_label: "Hammer 2018 — HCMV UL40 peptide variants controlling adaptive NKG2C+ NK cells"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "innate_receptor_activation"
+    active_machinery:
+      - B2M
+      - HLA-E
+      - KLRC2
+      - KLRD1
+    absent_machinery: []
+    mhc_construct: "cell_surface_pulsed"
+    extraction_method: "synthetic_pool"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Homo sapiens"
+    source_organism: "Human cytomegalovirus"
+    mhc_species: "Homo sapiens"
+    mhc_class: "non-classical"
+    endpoints:
+      - nkg2_cd94_activation
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "springer_nature_esm"
+    notes: >
+      Primary-source audit (#1128): Nature Immunology 2018 (PMID 29632329) supplementary
+      workbooks (MOESM3/MOESM4) contain HCMV GenBank UL40 strain sequences and patient
+      cohort metadata rather than per-peptide functional titration tables.
+
+  - dataset_id: mr1_cd1d_nonpeptidic_ligands
+    pmid: 30006464
+    doi: "10.1126/sciimmunol.aao2556"
+    study_label: "Harriff 2018 / JBC 2026 (PMID 42586424) — MR1 & CD1d non-peptidic metabolome/lipidome"
+    stage: "innate_receptor_nonclassical_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - B2M
+      - MR1
+    absent_machinery: []
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "whole_cell_ip"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "non-classical"
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "non_peptidic_small_molecule_ligandome"
+    license_status: "pmc_open_access"
+    notes: >
+      Primary-source audit (#1128): MR1 (Harriff 2018 PMID 30006464 / PMC7085347;
+      JBC 2026 PMID 42586424 / PMC13597202) and CD1d present non-peptidic microbial
+      riboflavin/purine metabolites and glycolipids to coreceptor-independent MAIT/iNKT
+      (tcr_dn) cells rather than linear peptide sequences; tracked explicitly here rather
+      than fabricating peptide rows.
+
+  # ── #1128 Wave C: Expanded non-mammalian vertebrate MHC datasets ──
+
+  - dataset_id: halabi_2021_chicken_blb2
+    pmid: 33901176
+    doi: "10.1371/journal.pbio.3001057"
+    study_label: "Halabi & Kaufman 2021 — Chicken MHC class II (Gaga-BLB2*02:01 / BLB1*02:01) immunopeptidome"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - BLB1
+      - BLB2
+      - DMA
+      - DMB
+    absent_machinery: []
+    mhc_construct: "native_endogenous"
+    extraction_method: "whole_cell_ip"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "2g11_anti_chicken_mhc_ii_ip"
+    organism_name: "Gallus gallus"
+    source_organism: "Gallus gallus;Gallid alphaherpesvirus 2"
+    mhc_species: "Gallus gallus"
+    mhc_class: "II"
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "pbio.3001057.s015.xlsx"
+        role: "halabi_2021_s1_m11_2018_rb1b"
+        url: "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.3001057.s015&type=supplementary"
+        sha256: "07cf3a8b2d5eaceed7f53bf57e5d523ec0999e7675ece2da5a4d60f57b5caf50"
+        size_bytes: 495014
+      - filename: "pbio.3001057.s016.xlsx"
+        role: "halabi_2021_s2_m11_2019_uninfected"
+        url: "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.3001057.s016&type=supplementary"
+        sha256: "b719b1fb053de996578be6e860ba9fb2b924601773a880c364adefb03dbe405f"
+        size_bytes: 337680
+      - filename: "pbio.3001057.s017.xlsx"
+        role: "halabi_2021_s3_m11_2019_rb1b"
+        control_arm_id: "m11_b2_2019_uninfected"
+        url: "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.3001057.s017&type=supplementary"
+        sha256: "a5ed2dde74945feaaaf0be42021aadaf603293bea9fb7aa98edfc8db7638a21c"
+        size_bytes: 524398
+      - filename: "pbio.3001057.s018.xlsx"
+        role: "halabi_2021_s4_m11_2019_cvi988"
+        control_arm_id: "m11_b2_2019_uninfected"
+        url: "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.3001057.s018&type=supplementary"
+        sha256: "16aedba89f57f99d0d19c40c1313991a9a2290e44c8111fb6297121acb6533cb"
+        size_bytes: 630588
+      - filename: "pbio.3001057.s019.xlsx"
+        role: "halabi_2021_s5_m11_2020_rb1b"
+        url: "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.3001057.s019&type=supplementary"
+        sha256: "afbb33a0061080d7e3009d117e9da00c27af59684145f2941732fcd1a2e53d5f"
+        size_bytes: 593440
+      - filename: "pbio.3001057.s020.xlsx"
+        role: "halabi_2021_s6_m11_2020_cvi988"
+        url: "https://journals.plos.org/plosbiology/article/file?id=10.1371/journal.pbio.3001057.s020&type=supplementary"
+        sha256: "8b7ee524b0cc4b140903caafdf35d10ef3e3dfa688f9e297f6c1d3a2ed97b932"
+        size_bytes: 582063
+    notes: >
+      PLOS Biology 2021 (PMID 33901176 / PMC8101999 / PRIDE PXD023954): ~18,400 eluted
+      chicken MHC Class II (Gaga-BLB1*02:01;Gaga-BLB2*02:01) ligands from M11 (B2/B2)
+      bursal B cells across uninfected, virulent RB-1B Marek's disease virus, and CVI988
+      vaccine arms (2G11 mAb IP) (#1128; see pirl-unc/mhcgnomes#370 for BL2* shorthand).
+
+  - dataset_id: harrison_2026_chicken_bf2_2101
+    pmid: 42970346
+    doi: "10.7554/eLife.111098"
+    study_label: "Harrison & Kaufman 2026 — Promiscuous chicken MHC class I (Gaga-BF2*21:01) immunopeptidome"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - B2M
+      - BF2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    absent_machinery: []
+    mhc_construct: "native_endogenous"
+    extraction_method: "whole_cell_ip"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "f21_2_anti_chicken_mhc_i_ip"
+    organism_name: "Gallus gallus"
+    source_organism: "Gallus gallus"
+    mhc_species: "Gallus gallus"
+    mhc_class: "I"
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "elife-111098-fig17-data1-v1.xlsx"
+        role: "harrison_2026_bf2_2101_avol1_immunopeptidomics"
+        url: "https://cdn.elifesciences.org/articles/111098/elife-111098-fig17-data1-v1.xlsx"
+        sha256: "4c2f5489c69df7f94c16a1e34efca1e5317fb5c4816c7e21fae19dc102a40eee"
+        size_bytes: 2045013
+    notes: >
+      eLife 2026 (PMID 42970346 / PMC13727077): ~3,818 eluted chicken MHC Class I
+      (Gaga-BF2*21:01) ligands from AVOL-1 (B21) cells capturing the highly promiscuous
+      binding motif of BF2*21:01 (#1128).
+
+  - dataset_id: cagi_2026_cyhv2_mhcii
+    pmid: 41459947
+    doi: "10.1128/jvi.01870-25"
+    study_label: "J Virol 2026 — Teleost Carassius gibelio MHC class II (Cagi-DDA/DFA) CyHV-2 immunopeptidome"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - Cagi-DDA
+      - Cagi-DFA
+    absent_machinery: []
+    mhc_construct: "native_endogenous"
+    extraction_method: "whole_cell_ip"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "anti_cagi_dda_dfa_pab_ip"
+    organism_name: "Carassius gibelio"
+    source_organism: "Cyprinid herpesvirus 2"
+    mhc_species: "Carassius gibelio"
+    mhc_class: "II"
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "jvi.01870-25-s0004.xlsx"
+        role: "cagi_2026_table_s1_cyhv2_peptides"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC12911862.1/jvi.01870-25-s0004.xlsx"
+        sha256: "3b87d520850da66f4c3dd1be8c53458bafbb425ce4e091fec800dc2e52614051"
+        size_bytes: 19209
+    notes: >
+      Journal of Virology 2026 (PMID 41459947 / PMC12911862 / PRIDE PXD066128): 276
+      naturally presented CyHV-2 viral peptides eluted from teleost gibel carp
+      (Carassius gibelio) MHC Class II (Cagi-DDA/Cagi-DFA) (#1128; filed
+      pirl-unc/mhcgnomes#370 for Cagi-DDA/DFA gene support).
+
+  - dataset_id: dieseth_2008_salmon_sasa_uba
+    pmid: 18206244
+    doi: "10.1016/j.molimm.2007.10.014"
+    study_label: "Zhao 2008 — Atlantic salmon (Salmo salar) Sasa-UBA*03:01 phage-display motif"
+    study_label_aliases:
+      - "Dieseth 2008 — Atlantic salmon (Salmo salar) Sasa-UBA*03:01 phage-display motif"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - B2M
+      - Sasa-UBA
+    absent_machinery: []
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Salmo salar"
+    mhc_species: "Salmo salar"
+    mhc_class: "I"
+    endpoints:
+      - other
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "elsevier_subscription"
+    notes: >
+      Primary-source audit (#1128): Molecular Immunology 2008 (verified PMID 18206244)
+      defines the Sasa-UBA*03:01 phage-display motif (P2-Pro, C-terminal L/M/V/I); no
+      public machine-readable peptide table is deposited. Salmo salar reference proteome
+      UP001652741 (OX=8030) is registered in SPECIES_PROTEOMES. PubMed lead author
+      verified as Zhao H (PMID 18206244); legacy dataset_id and prior Dieseth 2008
+      label preserved as searchable alias (#1255).
+
+  - dataset_id: star_2011_cod_mhc_loss
+    pmid: 21832995
+    doi: "10.1038/nature10342"
+    study_label: "Star 2011 / Sci Rep 2024 (PMID 39455705) — Atlantic cod (Gadus morhua) MHC-II loss & MHC-I U/Z/S/L/P"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - B2M
+    absent_machinery:
+      - CD74
+      - HLA-DM
+      - HLA-DOA
+      - HLA-DOB
+    mhc_construct: "native_endogenous"
+    extraction_method: "whole_cell_lysate"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    organism_name: "Gadus morhua"
+    mhc_species: "Gadus morhua"
+    mhc_class: "I"
+    endpoints:
+      - other
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "pmc_open_access"
+    notes: >
+      Primary-source audit (#1128): Atlantic cod lacks classical MHC Class II, CD4, and
+      invariant chain CD74 (Star 2011 PMID 21832995) and relies on expanded MHC-I lineages
+      (U/Z/S/L/P) trafficking to endolysosomal compartments (PMID 36760361, PMID 39455705);
+      no MHC-I eluted ligand table is currently deposited. Gadus morhua reference proteome
+      UP000694546 (OX=8049) is registered in SPECIES_PROTEOMES (see pirl-unc/mhcgnomes#370).
+
+  - dataset_id: dijkstra_2015_zebrafish_mhc_lineages
+    pmid: 24291825
+    doi: "10.1007/s00251-013-0749-y"
+    study_label: "McConnell & Dijkstra 2014/2015 — Zebrafish (Danio rerio) divergent MHC-I U haplotypes"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "endogenous_whole_cell"
+    active_machinery:
+      - B2M
+      - Dare-UAA
+    absent_machinery: []
+    mhc_construct: "native_endogenous"
+    extraction_method: "unknown"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Danio rerio"
+    mhc_species: "Danio rerio"
+    mhc_class: "I"
+    endpoints:
+      - other
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "pmc_open_access"
+    notes: >
+      Primary-source audit (#1128): Immunogenetics 2014 (PMID 24291825) & 2015
+      (PMID 26254596) characterize divergent zebrafish MHC-I U-lineage haplotypes; no MS
+      elution or binding affinity table is deposited. Danio rerio reference proteome
+      UP000000437 (OX=7955) is registered in SPECIES_PROTEOMES.
+
+  - dataset_id: wu_2021_shark_mhc_class1
+    pmid: 31932500
+    doi: "10.4049/jimmunol.1901025"
+    study_label: "Almeida 2020 / Wu 2021 — Cartilaginous fish (Ginglymostoma cirratum) shark MHC-I lineages"
+    stage: "non_mammalian_vertebrate_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - B2M
+      - Gici-UAA
+    absent_machinery: []
+    mhc_construct: "soluble_recombinant"
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Ginglymostoma cirratum"
+    mhc_species: "Ginglymostoma cirratum"
+    mhc_class: "I"
+    endpoints:
+      - other
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "pmc_open_access"
+    notes: >
+      Primary-source audit (#1128): Almeida et al. J Immunol 2020 (PMID 31932500 /
+      PMC7002201) and structural comparison (PMID 34194421 / PMC8236899) characterize
+      ancient nurse shark MHC Class I lineages (Gici-UAA); no public machine-readable
+      elution or quantitative binding table is currently deposited.
+
+  # ---------------------------------------------------------------------------
+  # Engineered single-chain MHC-II/I yeast-display & decoupled peptide display (#1126)
+  # ---------------------------------------------------------------------------
+
+  - dataset_id: rappazzo_2020_scmhc2_yeast
+    pmid: 32887877
+    doi: "10.1038/s41467-020-18204-2"
+    study_label: "Rappazzo, Huisman & Birnbaum 2020 — Single-chain MHC-II yeast display (HLA-DRB1*04:01 ± HLA-DM, *04:02) + IC50 validation"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - HLA-DRA*01:01
+      - HLA-DRB1*04:01
+      - HLA-DRB1*04:02
+      - HLA-DM
+    absent_machinery: []
+    mhc_construct: "yeast_display_single_chain"
+    mhc_construct_architecture: "engineered_single_chain_class2"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: true
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "yeast_display_scmhc2_3c_cleavage_hla_dm_exchange"
+    organism_name: "Homo sapiens"
+    source_organism: "synthetic_library"
+    mhc_species: "Homo sapiens"
+    cell_line_name: "Saccharomyces_cerevisiae_RJY100"
+    display_host_citation: "PMC7473865 Methods (#Sec13): 'electroporated into electrically competent RJY100 yeast' (separate 119 MOESM6 soluble IC50 rows remain cell_free_recombinant) (#1245)"
+    mhc_class: "II"
+    endpoints:
+      - yeast_display_mhc_binding
+      - mhc_binding_ic50
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "41467_2020_18204_MOESM4_ESM.xlsx"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-020-18204-2/MediaObjects/41467_2020_18204_MOESM4_ESM.xlsx"
+        sha256: "23ba9636984bd55f53e55c30692aabc0da138c74ec3a24d74a1270fa148613c2"
+        description: "Supplementary Data 1 (PMC7473865): multi-round (R0-R5) yeast-displayed single-chain MHC-II libraries for HLA-DRB1*04:01 9-mer (+/- HLA-DM), 13-mer, and HLA-DRB1*04:02 9-mer"
+      - filename: "41467_2020_18204_MOESM6_ESM.xlsx"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-020-18204-2/MediaObjects/41467_2020_18204_MOESM6_ESM.xlsx"
+        sha256: "4e4a49a0c61f82d3321ae53aa4a46b52d7de6c2c60aa58db1e59b88e858e0ef2"
+        description: "Source Data (PMC7473865): soluble HLA-DRB1*04:01 competitive binding IC50 (nM) validation tables (Fig3B, Fig5F, SuppFig6C, SuppFig10)"
+    notes: >
+      Repertoire-scale yeast-displayed single-chain MHC-II libraries (Nature
+      Communications 2020, PMID 32887877, PMC7473865). Ingests all Round 4-5
+      multi-round enriched 15-mer peptides (enrichment_round in {4, 5}) across
+      HLA-DRB1*04:01 9-mer (+HLA-DM vs -HLA-DM paired editing contrast),
+      HLA-DRB1*04:01 13-mer (+HLA-DM), and HLA-DRB1*04:02 9-mer (+HLA-DM), plus
+      soluble free-peptide IC50 validation rows from Source Data MOESM6.
+
+  - dataset_id: huisman_2022_pathogen_scmhc2
+    pmid: 35781135
+    doi: "10.7554/eLife.78589"
+    study_label: "Huisman, Dai, Gifford & Birnbaum 2022 — Single-chain MHC-II yeast display of SARS-CoV-2, SARS-CoV, Dengue 1-4 & Zika proteomes"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - HLA-DRA*01:01
+      - HLA-DRB1*04:01
+      - HLA-DRB1*04:02
+      - HLA-DRB1*04:04
+      - HLA-DM
+    absent_machinery: []
+    mhc_construct: "yeast_display_single_chain"
+    mhc_construct_architecture: "engineered_single_chain_class2"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: true
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "yeast_display_scmhc2_pathogen_tiled_library"
+    organism_name: "Homo sapiens"
+    source_organism: "Severe acute respiratory syndrome coronavirus 2"
+    mhc_species: "Homo sapiens"
+    cell_line_name: "Saccharomyces_cerevisiae_RJY100"
+    display_host_citation: "PMC9292997 Methods (#s4-8): 'Saccharomyces cerevisiae RJY100' (#1245)"
+    mhc_class: "II"
+    endpoints:
+      - yeast_display_mhc_binding
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "elife-78589-supp1-v2.xlsx"
+        url: "https://cdn.elifesciences.org/articles/78589/elife-78589-supp1-v2.xlsx"
+        sha256: "f748d9f1bd061873901274ad5b5241de389100067fc15f629da7f33160b8e4a8"
+        description: "eLife 78589 Supplementary File 1 (PMC9292997): tiled SARS-CoV-2+SARS-CoV (1A) and Dengue 1-4 + Zika + control (1C) 15-mer libraries with R0-R4 doped and undoped positive/negative sort-gate NGS read counts"
+    notes: >
+      Defined pathogen-proteome single-chain MHC-II yeast-display libraries
+      (eLife 2022, PMID 35781135, PMC9292997). Ingests all designed viral and
+      benchmark 15-mer peptides (excluding random doped background) across
+      HLA-DRB1*04:01, *04:02, and *04:04 with explicit undoped positive vs.
+      negative sort-gate log2 enrichment scores (display_enrichment_score) and
+      doped R4/R0 counts, capturing both binders and explicit non-binders.
+
+  - dataset_id: huisman_2023_peptide_display_mhc2
+    pmid: 36649909
+    doi: "10.1016/j.jbc.2023.102913"
+    study_label: "Huisman, Balivada & Birnbaum 2023 — Decoupled yeast linear peptide display across HLA-DR, HLA-DP, and HLA-DQ"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - HLA-DRA*01:01
+      - HLA-DRB1*04:01
+      - HLA-DRB1*15:01
+      - HLA-DPA1*01:03
+      - HLA-DPB1*04:01
+      - HLA-DQA1*01:02
+      - HLA-DQB1*06:02
+      - HLA-DQB1*06:03
+    absent_machinery: []
+    mhc_construct: "yeast_display_decoupled_peptide"
+    mhc_construct_architecture: "native_class2_heterodimer"
+    grooves_on_same_chain: false
+    peptide_covalently_tethered: false
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "yeast_display_linear_peptide_soluble_mhc2_tetramer"
+    organism_name: "Homo sapiens"
+    source_organism: "synthetic_library"
+    mhc_species: "Homo sapiens"
+    cell_line_name: "Saccharomyces_cerevisiae_RJY100"
+    display_host_citation: "PMC9971316 Experimental Procedures (#sec3.3): 'electroporating RJY100 yeast' (#1245)"
+    mhc_class: "II"
+    endpoints:
+      - yeast_display_mhc_binding
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "mmc1.xlsx"
+        url: "https://pmc-oa-opendata.s3.amazonaws.com/PMC9971316.1/mmc1.xlsx"
+        sha256: "85d88d0a964910d72abaaaf96eab14aec5551195e976a2ee2f286b0522cbb09a"
+        size_bytes: 11156410
+        description: "PMC OA OpenData CC-BY workbook for JBC 2023 (PMC9971316): mmc1.xlsx (Round 3 enriched reads + register clusters across 6 HLA-DR/DP/DQ arms and Round 0 unselected library)"
+    notes: >
+      Decoupled yeast linear peptide display probed with soluble native MHC-II
+      heterodimers (JBC 2023, PMID 36649909, PMC9971316; grooves_on_same_chain=False,
+      peptide_covalently_tethered=False). Spans HLA-DRB1*04:01 (tetramer and monomer),
+      HLA-DRB1*15:01, HLA-DPA1*01:03/DPB1*04:01, HLA-DQA1*01:02/DQB1*06:02, and
+      HLA-DQA1*01:02/DQB1*06:03 with Round 3 read counts and R3/R0 log2 enrichment.
+
+  - dataset_id: holec_2025_sct_class1_yeast
+    pmid: 41264236
+    doi: "10.1073/pnas.2514741122"
+    study_label: "Holec et al. 2025 (Birnbaum Lab) — Engineered single-chain Class I MHC yeast display across 12 HLA-A/B/C alleles"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - B2M
+    absent_machinery: []
+    mhc_construct: "yeast_display_single_chain"
+    mhc_construct_architecture: "engineered_single_chain_trimer_class1"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: true
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "yeast_display_single_chain_trimer_class1_defined_library"
+    organism_name: "Homo sapiens"
+    source_organism: "synthetic_library"
+    mhc_species: "Homo sapiens"
+    cell_line_name: ""
+    display_host_citation: "PMC12663924 Methods: reports generic 'competent yeast' and 'protocol analogous to Deventer et al.' without naming RJY100 or EBY100; strain left unresolved (#1245)"
+    mhc_class: "I"
+    endpoints:
+      - yeast_display_mhc_binding
+    ingestion_status: "ingestible"
+    license_status: "github_public_companion_data"
+    source_assets:
+      - filename: "twist_ladder_complete.csv"
+        url: "https://raw.githubusercontent.com/birnbaumlab/Holec-et-al-2025/e64e59b513b8dba4ef196325f10b77ae7045d9f0/datasets/twist_ladder_complete.csv"
+        sha256: "0c91f52b82b3eaa8a87e984887f46f804e5422e722380db5788a3be1771b70b2"
+        description: "birnbaumlab/Holec-et-al-2025 pinned commit e64e59b5 defined Twist ladder library across 12 HLA-A/B/C alleles (PNAS 2025, PMID 41264236, PMC12663924)"
+    notes: >
+      High-throughput Class I single-chain trimer yeast surface display across
+      12 HLA-A/B/C alleles (HLA-A*02:01, A*24:02, A*68:01, B*35:02, B*35:03,
+      B*52:01, B*55:02, B*57:01, C*01:02, C*04:01, C*06:02, C*12:02; PNAS 2025,
+      PMID 41264236, PMC12663924). Computes exact author-defined log2(after/before)
+      enrichment scores across IEDB, NetMHC, and explicit Neg control peptides.
+
+  - dataset_id: birnbaum_2014_scmhc2_tcr
+    pmid: 24855945
+    doi: "10.1016/j.cell.2014.03.047"
+    study_label: "Birnbaum et al. 2014 — Single-chain MHC-II yeast display (I-Ek, HLA-DR15) TCR specificity"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - H2-IEk
+      - HLA-DRB1*15:01
+    absent_machinery: []
+    mhc_construct: "yeast_display_single_chain"
+    mhc_construct_architecture: "engineered_single_chain_class2"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: true
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Mus musculus"
+    mhc_species: "Mus musculus"
+    mhc_class: "II"
+    endpoints:
+      - yeast_display_mhc_binding
+    ingestion_status: "access_gated_or_manual_download"
+    license_status: "cell_press_open_archive"
+    notes: >
+      Primary-source audit (#1126): Cell 2014 (verified PMID 24855945, PMC4071348)
+      screened yeast-displayed single-chain I-Ek and HLA-DR15 libraries against
+      autoreactive and model TCRs; EuropePMC supplementaryFiles endpoint returns
+      HTTP 500 and publisher supplementary files require browser session.
+
+  - dataset_id: starwalt_2003_scmhc2_yeast
+    pmid: 12676983
+    doi: "10.1093/proeng/gzg018"
+    study_label: "Starwalt et al. 2003 — Directed evolution of single-chain MHC-II (I-Ag7) by yeast display"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - H2-IAg7
+    absent_machinery: []
+    mhc_construct: "yeast_display_single_chain"
+    mhc_construct_architecture: "engineered_single_chain_class2"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: true
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Mus musculus"
+    mhc_species: "Mus musculus"
+    mhc_class: "II"
+    endpoints:
+      - yeast_display_mhc_binding
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "oxford_academic_subscription"
+    notes: >
+      Primary-source audit (#1126): Protein Engineering 2003 (verified PMID 12676983)
+      engineered the foundational single-chain I-Ag7 yeast-display platform; no
+      machine-readable peptide-binding library table is deposited.
+
+  - dataset_id: wen_2008_2011_scmhc2_yeast
+    pmid: 18448115
+    doi: "10.1016/j.jim.2008.03.008"
+    study_label: "Wen et al. 2008 / 2011 — Single-chain HLA-DR yeast display for CD4+ epitope discovery"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - HLA-DRA*01:01
+      - HLA-DRB1*01:01
+    absent_machinery: []
+    mhc_construct: "yeast_display_single_chain"
+    mhc_construct_architecture: "engineered_single_chain_class2"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: true
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "II"
+    endpoints:
+      - yeast_display_mhc_binding
+    ingestion_status: "no_public_machine_readable_table"
+    license_status: "pmc_open_access"
+    notes: >
+      Primary-source audit (#1126): Wen et al. J Immunol Methods 2008 (verified
+      PMID 18448115; note #1126 cited 18534621 which is a pediatric norovirus paper)
+      and PEDS 2011 (verified PMID 21752831, PMC3160208) describe yeast-displayed
+      single-chain HLA-DR constructs with small clone-level figures only.
+
+  - dataset_id: chimeric_groove_and_pocket_mutants_survey
+    pmid: 28636952
+    doi: "10.1016/j.immuni.2017.06.002"
+    study_label: "Dulberger 2017 HLA-F R62W/W62R open-groove mutants & disulfide-empty Class I literature audit"
+    stage: "engineered_yeast_display_mhc"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - B2M
+      - HLA-F
+    absent_machinery: []
+    mhc_construct: "disulfide_empty_recombinant"
+    mhc_construct_architecture: "engineered_disulfide_empty_class1"
+    grooves_on_same_chain: true
+    peptide_covalently_tethered: false
+    extraction_method: "purified_in_vitro"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    organism_name: "Homo sapiens"
+    mhc_species: "Homo sapiens"
+    mhc_class: "I"
+    endpoints:
+      - other
+    ingestion_status: "access_gated_or_manual_download"
+    license_status: "elsevier_cell_press_open_archive"
+    notes: >
+      Primary-source audit (#1126): Dulberger et al. Immunity 2017 (verified PMID
+      28636952, PMC5523829; note #1126 cited 28636951 which is a CCR5 structure
+      paper) characterizes open-groove HLA-F R62W/W62R pocket mutants; see also
+      dulberger_2017_hlaf_elution (Wave B) and mcshan_morozov_2021_tapbpr for
+      disulfide/TAPBPR-stabilized empty Class I constructs.
+
+  # ── #1143: Soh 2024 20S proteasome kinetics & ProteomeTools nontryptic MS1 ──
+
+  - dataset_id: soh2024_digestion
+    pmid: 38326304
+    doi: "10.1038/s41467-024-45339-3"
+    study_label: "Soh et al. 2024 — Human 20S proteasome time-course digests of 15 recombinant substrates (aSPIRE)"
+    stage: "stage_1_proteasome"
+    processing_pathway: "cell_free_proteasome_digest"
+    active_machinery:
+      - PSMB5
+      - PSMB6
+      - PSMB7
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - MHC
+      - PSMB8
+      - PSMB9
+      - PSMB10
+      - TAP1
+      - TAP2
+      - TAPBP
+      - TAPBPL
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    instrument: "Q Exactive HF-X;Orbitrap Fusion"
+    acquisition_mode: "dda_lfq"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "purified_human_hela_20s_proteasome_timecourse_aspire"
+    search_engine: "Mascot+inSPIRE1.5+aSPIRE"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens;Escherichia coli"
+    mhc_species: ""
+    mhc_class: "I"
+    endpoints:
+      - proteasome_cleavage
+    source_accessions:
+      - MSV000092631
+      - PXD044463
+      - PMC10850103
+    ingestion_status: "ingestible"
+    license_status: "massive_cc0_1_0"
+    source_assets:
+      - filename: "Identifier.xlsx"
+        role: "run_instrument_metadata"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/metadata/Identifier.xlsx"
+        sha256: "2e6ea54198bf53417fa33afb3fee0da9b6e54a03726d3d9b6fd51e6560466913"
+        size_bytes: 28339
+      - filename: "aSPIRE_outputs_zip.zip"
+        role: "aspire_kinetics_archive"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/other/aSPIRE_outputs_zip.zip"
+        sha256: "939a87fc73f8321d177011ad68380aec0b3ea84020bf07f88e221cee2103e0ff"
+        size_bytes: 963763954
+      - filename: "substrate-fastas/AnnexinA1.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/AnnexinA1.fasta"
+        sha256: "4249baee930de34317911abc904a77d56451e2d8f443a4e3eaf66b0b20153dd2"
+        size_bytes: 429
+      - filename: "substrate-fastas/CaM.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/CaM.fasta"
+        sha256: "bd1aa276b87bfe392893238f683f14886e367bfc3e5a008c15f1f831004f046a"
+        size_bytes: 153
+      - filename: "substrate-fastas/Ffh.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/Ffh.fasta"
+        sha256: "320a65df322b0e275c2d72545c0e5f9ac69939f497a8a28060eb004eeaa09c50"
+        size_bytes: 458
+      - filename: "substrate-fastas/H2A.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/H2A.fasta"
+        sha256: "f471dce8d0dbff4c774c4fea1bea6d512bbc16c39bd2501b5762bdb31ee487d4"
+        size_bytes: 137
+      - filename: "substrate-fastas/H2B.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/H2B.fasta"
+        sha256: "5e324e69c151d34073b40945e02f6098d9782261d19caff80afedd89eb0dec5b"
+        size_bytes: 128
+      - filename: "substrate-fastas/H3.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/H3.fasta"
+        sha256: "aadd289762e57a181b9c970d8822495dec4f80136af7a12e67bcd9683e8b8b8d"
+        size_bytes: 142
+      - filename: "substrate-fastas/H4.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/H4.fasta"
+        sha256: "3e70621a4cee38355bf8a3a6fda8e05dabb20a811c8b9404468737b437eba0d8"
+        size_bytes: 108
+      - filename: "substrate-fastas/IF2.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/IF2.fasta"
+        sha256: "04db15344695cbb30a753080eea4f95e1ecf31e2b7b48d94bb033d44c67e5037"
+        size_bytes: 895
+      - filename: "substrate-fastas/IL37b.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/IL37b.fasta"
+        sha256: "8cab74e95fb99da131804fa2fec252897b087956f0cbef6b51ebed3918d43c85"
+        size_bytes: 264
+      - filename: "substrate-fastas/LEDGF.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/LEDGF.fasta"
+        sha256: "b29c2e299f499e9c5f9c6aeae00a941142e12e123f48764749f29f1d67eb651e"
+        size_bytes: 542
+      - filename: "substrate-fastas/RF1.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/RF1.fasta"
+        sha256: "a0228624a8cf4214297baa9982aadcf4a2ebf8d55b206b7809cb977c582692d1"
+        size_bytes: 366
+      - filename: "substrate-fastas/Ube2K.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/Ube2K.fasta"
+        sha256: "f8ab26ba14baf61fa02168d6f3df7bb91dd7f77199c1d373c94fc54500a52bbb"
+        size_bytes: 207
+      - filename: "substrate-fastas/Ube2S.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/Ube2S.fasta"
+        sha256: "58aad03219692d4fd25e1e9575ef97b1d4dc48f4d264463267255c29f70e9959"
+        size_bytes: 229
+      - filename: "substrate-fastas/aSynuclein.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/aSynuclein.fasta"
+        sha256: "1dfd9520bc124f51d027d4ad1f3f6986389622dde903370149bf6a93ecf4fc3e"
+        size_bytes: 220
+      - filename: "substrate-fastas/tau.fasta"
+        role: "substrate_fasta"
+        url: "ftp://massive-ftp.ucsd.edu/v06/MSV000092631/sequence/AA_Sequences/tau.fasta"
+        sha256: "26f276968b717a429ed3000baefd04fbea0c6bfcbc0a60468a88e7e88d765930"
+        size_bytes: 548
+    notes: >
+      Soh et al., Nature Communications 2024 (verified PMID 38326304, PMC10850103,
+      MassIVE MSV000092631 / PXD044463, CC0-1.0). Purified human HeLa 20S standard
+      proteasome time-course digests (0-24h, 37C, pH 7.2) of 15 full-length recombinant
+      protein substrates across 17 enzyme-substrate ratio contexts (53,144 kinetic vectors,
+      280,664 time-point MS1 peak-area measurements). Pure-Python ingestion reads
+      *_finalKinetics.csv directly from aSPIRE_outputs_zip.zip without R, restores exact
+      native I/L from substrateSeq on 100% of PCP products (46,256/46,256) with 15-aa flanks,
+      tags spliced PSP products explicitly, and preserves postprocessing_forced_zero,
+      postprocessing_missing, and RF1 b1 time-conflict caveats (#1143).
+
+  - dataset_id: proteometools_ms1
+    pmid: 34099720
+    doi: "10.1038/s41467-021-23713-9"
+    study_label: "Wilhelm / Zolg et al. 2021 — ProteomeTools nontryptic synthetic HLA-I/II MS1 panel (PXD021013)"
+    stage: "stage_ms_detectability"
+    processing_pathway: "synthetic_ms_library"
+    active_machinery: []
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - HLA-DM
+      - HLA-DOA
+      - HLA-DOB
+      - MHC
+      - PSMB5
+      - PSMB6
+      - PSMB7
+      - PSMB8
+      - PSMB9
+      - PSMB10
+      - TAP1
+      - TAP2
+      - TAPBP
+      - TAPBPL
+    mhc_construct: "none"
+    extraction_method: "synthetic_pool"
+    instrument: "Orbitrap Fusion Lumos"
+    acquisition_mode: "dda_lfq"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "synthetic_peptide_pool_crude_200_or_500fmol_lcms1"
+    search_engine: "MaxQuant"
+    organism_name: "Homo sapiens"
+    source_organism: "synthetic_library"
+    mhc_species: ""
+    mhc_class: ""
+    endpoints:
+      - synthetic_ms1_response
+    source_accessions:
+      - PXD021013
+      - PMC8184761
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0_and_pride_open"
+    source_assets:
+      - filename: "41467_2021_23713_MOESM4_ESM.xlsx"
+        role: "planned_synthetic_peptides_workbook"
+        url: "https://static-content.springer.com/esm/art%3A10.1038%2Fs41467-021-23713-9/MediaObjects/41467_2021_23713_MOESM4_ESM.xlsx"
+        sha256: "14987fc732f84b827120103dda7a9f9fc1f82995b861fea2b8b0f8195ac7ca77"
+        size_bytes: 63188883
+      - filename: "TUM_HLA_90_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_90"
+        library_origin: "HLA Class I"
+        c_term_aa: "A"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_90_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 19381516
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_90/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "42d0a52ad568e97c37d6c7c4a66c263a3627fbf85de813b2d4eb0a5c2d5afbb9"
+            size_bytes: 388532
+          - filename: "pools/TUM_HLA_90/peptides.txt"
+            member: "peptides.txt"
+            sha256: "904915cd5660f61980d60e872ec847c7030929b5adcc398ff0b6b0ab642d9f8f"
+            size_bytes: 425981
+          - filename: "pools/TUM_HLA_90/summary.txt"
+            member: "summary.txt"
+            sha256: "b7790b6653ba52aece6d8a64c621b6bdf952935d0d52a297439ea20215024b05"
+            size_bytes: 1725
+      - filename: "TUM_HLA_135_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_135"
+        library_origin: "HLA Class I"
+        c_term_aa: "C"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_135_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 13804458
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_135/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "17787d70e923d6d54ccec93d370bcfc237e70c66a70d5dc113bbff394b310f50"
+            size_bytes: 164436
+          - filename: "pools/TUM_HLA_135/peptides.txt"
+            member: "peptides.txt"
+            sha256: "f674a5b49d0041d9efb89dc29644afe9d11e978530f00c426e4d8d98c4bcbac8"
+            size_bytes: 179986
+          - filename: "pools/TUM_HLA_135/summary.txt"
+            member: "summary.txt"
+            sha256: "416049bd538f23ce7db09dcb84bc67040a21ff507658cafef901fa8a9a2aa1d5"
+            size_bytes: 1721
+      - filename: "TUM_HLA_109_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_109"
+        library_origin: "HLA Class I"
+        c_term_aa: "D"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_109_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 24450162
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_109/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "ac8f5fddc857478ea9c0f1f406c135d5bb95fd69076863b520af8a5379d49fcb"
+            size_bytes: 475037
+          - filename: "pools/TUM_HLA_109/peptides.txt"
+            member: "peptides.txt"
+            sha256: "2b37d96e681e7b386b614d537c59665f2c193530f001136e090730279ce929e6"
+            size_bytes: 521939
+          - filename: "pools/TUM_HLA_109/summary.txt"
+            member: "summary.txt"
+            sha256: "cbfb653d393853855f78c09751c6b473685ac474de27914eee5ed8b71b10050b"
+            size_bytes: 1731
+      - filename: "TUM_HLA_136_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_136"
+        library_origin: "HLA Class I"
+        c_term_aa: "E"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_136_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 25723557
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_136/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "3242c9029e06d9808c115b9ebcb4a98c27b7fcdf785deb6787ef6d45c984e94c"
+            size_bytes: 530421
+          - filename: "pools/TUM_HLA_136/peptides.txt"
+            member: "peptides.txt"
+            sha256: "76d7fdb5e3c2b39a1df2a3063d14823629c9c198eff35cfc764350850f7ca807"
+            size_bytes: 580310
+          - filename: "pools/TUM_HLA_136/summary.txt"
+            member: "summary.txt"
+            sha256: "81378f73ec7f0f3a175ba534930f6d2531911097291977b9a9c601d9991368cb"
+            size_bytes: 1732
+      - filename: "TUM_HLA_137_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_137"
+        library_origin: "HLA Class I"
+        c_term_aa: "F"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_137_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 23942034
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_137/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "c8e038747840bce73f0a613de55a2de576a32135daad6f2dfbd669518eac1c15"
+            size_bytes: 427084
+          - filename: "pools/TUM_HLA_137/peptides.txt"
+            member: "peptides.txt"
+            sha256: "599f6370921f610b088208f44ca2152216e4098f25fed9e077ad0da3808c2d4a"
+            size_bytes: 468889
+          - filename: "pools/TUM_HLA_137/summary.txt"
+            member: "summary.txt"
+            sha256: "d28f996e92fe8c4b8589d08d74f2fcc6a30c12ba2fca4b044eaafc1e563450fe"
+            size_bytes: 1726
+      - filename: "TUM_HLA_104_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_104"
+        library_origin: "HLA Class I"
+        c_term_aa: "G"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_104_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 24696778
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_104/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "970bef9050a7468921216075e29f34bb73ebef76527ff2bc9c65c61a390a253a"
+            size_bytes: 493379
+          - filename: "pools/TUM_HLA_104/peptides.txt"
+            member: "peptides.txt"
+            sha256: "9f963b7f11882d77f3ff44c05a3823069692fbd9d14745e6f665b5b0c816996d"
+            size_bytes: 538130
+          - filename: "pools/TUM_HLA_104/summary.txt"
+            member: "summary.txt"
+            sha256: "ecd91a3e194ab7f3ca2ecccba1494ee20470c620cf3c594baaeb6b17c94a5352"
+            size_bytes: 1728
+      - filename: "TUM_HLA_173_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_173"
+        library_origin: "HLA Class I"
+        c_term_aa: "H"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_173_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 25962422
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_173/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "c5e522a4426f1a009452421a54e077c398bc6d31e6b8132dd45569068a4f0ff5"
+            size_bytes: 556601
+          - filename: "pools/TUM_HLA_173/peptides.txt"
+            member: "peptides.txt"
+            sha256: "a339d169c582ff5797dc1e78abbf6ed549b6d305694ac1ca3640dc899b9a8ceb"
+            size_bytes: 595270
+          - filename: "pools/TUM_HLA_173/summary.txt"
+            member: "summary.txt"
+            sha256: "1b66b98b690ef1751c89e93fc7cb2e534a5196ec3540a8e565e67106e5f3b5a1"
+            size_bytes: 1734
+      - filename: "TUM_HLA_1_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_1"
+        library_origin: "HLA Class I"
+        c_term_aa: "I"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_1_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 21615641
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_1/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "5deb011bc0862a923137e804b415276a3f46609e7ec4ed2cfa2ee76987fafe56"
+            size_bytes: 418845
+          - filename: "pools/TUM_HLA_1/peptides.txt"
+            member: "peptides.txt"
+            sha256: "cd33b86e7ee8f1fc65bab44d3d94c1615c1f660ac4c0fc94f77b723215ff9c96"
+            size_bytes: 462285
+          - filename: "pools/TUM_HLA_1/summary.txt"
+            member: "summary.txt"
+            sha256: "b68e4a79ffb7503070c68a419a4041476f747e7be323b4926b878b1c6cb77bb7"
+            size_bytes: 1723
+      - filename: "TUM_HLA_25_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_25"
+        library_origin: "HLA Class I"
+        c_term_aa: "K"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_25_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 23235483
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_25/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "53626b2a5d921e1655c7b1d34c3fb72ee2fd664a139776bc274c6585765d9710"
+            size_bytes: 403422
+          - filename: "pools/TUM_HLA_25/peptides.txt"
+            member: "peptides.txt"
+            sha256: "0faee97ce92492011a2f0b4be86e86e6a30ab679cfa6398d5187a99e85e651a0"
+            size_bytes: 430990
+          - filename: "pools/TUM_HLA_25/summary.txt"
+            member: "summary.txt"
+            sha256: "932add12310790b431079f978bfc87ce94834a9780a358bc243c577813998e43"
+            size_bytes: 1728
+      - filename: "TUM_HLA_43_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_43"
+        library_origin: "HLA Class I"
+        c_term_aa: "L"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_43_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 22142953
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_43/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "fc0e87f8ec632cb0c8bbf25e6d4f59dcf34b6e2d0f62228788145a14725a4f0d"
+            size_bytes: 357059
+          - filename: "pools/TUM_HLA_43/peptides.txt"
+            member: "peptides.txt"
+            sha256: "dd2941a25707d95b990c7865ae4d997544786e32771dc1ee2def2203d7a345ca"
+            size_bytes: 376915
+          - filename: "pools/TUM_HLA_43/summary.txt"
+            member: "summary.txt"
+            sha256: "a0526947360b5fbbae9af6d5e535bb95343daba35f69928b4437f0ac354cef74"
+            size_bytes: 1728
+      - filename: "TUM_HLA_168_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_168"
+        library_origin: "HLA Class I"
+        c_term_aa: "M"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_168_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 32429057
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_168/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "1b945072087fc211e68ee4ab8f20520849f4772f90f619cdbdaef5f53ec11b55"
+            size_bytes: 764465
+          - filename: "pools/TUM_HLA_168/peptides.txt"
+            member: "peptides.txt"
+            sha256: "fe269b435a7b0366efadc40f3d47ce9f14c0789620c74807e078d8629465178f"
+            size_bytes: 571689
+          - filename: "pools/TUM_HLA_168/summary.txt"
+            member: "summary.txt"
+            sha256: "1f12dfac82de4b7e80423175fd70fb83c12356515903c4b6f2b03d510755cd95"
+            size_bytes: 1737
+      - filename: "TUM_HLA_106_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_106"
+        library_origin: "HLA Class I"
+        c_term_aa: "N"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_106_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 22391128
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_106/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "e58c253631155533fd74c60b14fd6b1792f831717b55d006dbd6984e4542da85"
+            size_bytes: 408872
+          - filename: "pools/TUM_HLA_106/peptides.txt"
+            member: "peptides.txt"
+            sha256: "ce0837227a73a87bc37150e33b11e7868ea5e0ea13dc459a52fa62d7b4ca6a01"
+            size_bytes: 446710
+          - filename: "pools/TUM_HLA_106/summary.txt"
+            member: "summary.txt"
+            sha256: "9172aa28aba71e7e3e0a3231631cc1dfcf1d6c4396b0a81c9d63d90c0a195968"
+            size_bytes: 1734
+      - filename: "TUM_HLA_175_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_175"
+        library_origin: "HLA Class I"
+        c_term_aa: "P"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_175_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 14600666
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_175/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "235d4c5ecdd5f25309dc7e2af31f408cf42feb980b11df34b7f5336f7310849e"
+            size_bytes: 175774
+          - filename: "pools/TUM_HLA_175/peptides.txt"
+            member: "peptides.txt"
+            sha256: "818d95c5238e7e15e004bade2f8ef9a3d37b1d408c8537511332b55252ff253d"
+            size_bytes: 192765
+          - filename: "pools/TUM_HLA_175/summary.txt"
+            member: "summary.txt"
+            sha256: "ba28920c237201fe0cf101b3caf8c85152ea2f8ec0fef989e081b442318b7f02"
+            size_bytes: 1719
+      - filename: "TUM_HLA_177_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_177"
+        library_origin: "HLA Class I"
+        c_term_aa: "Q"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_177_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 30216964
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_177/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "e702bf0c65732e30576fe5becd77ea2ff1d8a582702f6ef92dd84f0c93be4f18"
+            size_bytes: 539354
+          - filename: "pools/TUM_HLA_177/peptides.txt"
+            member: "peptides.txt"
+            sha256: "12b2a63c446b54e7c8c1c1861ada540bd7f2afd2a59fbc718689325f759d3bee"
+            size_bytes: 570337
+          - filename: "pools/TUM_HLA_177/summary.txt"
+            member: "summary.txt"
+            sha256: "933874517cbd07b87b08115fd9819c8105e0d6ad4ee7ad4086e0393f62f89505"
+            size_bytes: 1734
+      - filename: "TUM_HLA_155_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_155"
+        library_origin: "HLA Class I"
+        c_term_aa: "R"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_155_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 27404387
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_155/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "affe85fccecf0570739df0bec5d3b31dee4147bd8856a33efcafa26182846ad7"
+            size_bytes: 522900
+          - filename: "pools/TUM_HLA_155/peptides.txt"
+            member: "peptides.txt"
+            sha256: "e0c8830ad5afd296561274993d8efe81304af2d402ce9266458cd1d94a0ce68b"
+            size_bytes: 565038
+          - filename: "pools/TUM_HLA_155/summary.txt"
+            member: "summary.txt"
+            sha256: "64362271684197c4f42d95ca138407ddce64dbd072fc30144ef86cf683e8bb26"
+            size_bytes: 1738
+      - filename: "TUM_HLA_110_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_110"
+        library_origin: "HLA Class I"
+        c_term_aa: "S"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_110_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 29455357
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_110/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "01eb9b49270a7f2253d37e7ddc7c270f5f7b15742aa0fb5742ba6a2c4f75cdf8"
+            size_bytes: 481365
+          - filename: "pools/TUM_HLA_110/peptides.txt"
+            member: "peptides.txt"
+            sha256: "06e7519d7feeaef8bb6a9b09d42492b56e52698da8fc4eaf6e15aa54a72c0e43"
+            size_bytes: 503950
+          - filename: "pools/TUM_HLA_110/summary.txt"
+            member: "summary.txt"
+            sha256: "af4c6fdc38e5ad8e7b074f594d04dd6a4b91672c806931c502a1a65abdebcc5d"
+            size_bytes: 1736
+      - filename: "TUM_HLA_107_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_107"
+        library_origin: "HLA Class I"
+        c_term_aa: "T"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_107_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 27304733
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_107/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "fbd4c04ab03f50b2988fa407a2a9738aab7cee496653ade92947d04defba2a18"
+            size_bytes: 478414
+          - filename: "pools/TUM_HLA_107/peptides.txt"
+            member: "peptides.txt"
+            sha256: "86bb4eee12695752903231fb290dfe6004ebda0e3b1ef9101d3deddabc324493"
+            size_bytes: 495837
+          - filename: "pools/TUM_HLA_107/summary.txt"
+            member: "summary.txt"
+            sha256: "5f058b25260714835022aaaf6190a360aaee37ec7c5dc44115d2706a0d1b8e49"
+            size_bytes: 1735
+      - filename: "TUM_HLA_11_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_11"
+        library_origin: "HLA Class I"
+        c_term_aa: "V"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_11_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 24495718
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_11/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "a8d19ea1631d40617dd541ec0ed580742f3df7c1f4c7375986b4ea74fb63c501"
+            size_bytes: 476730
+          - filename: "pools/TUM_HLA_11/peptides.txt"
+            member: "peptides.txt"
+            sha256: "5ad231e89521890242fd106862c6d0dd76990eef6e715c85cb65f5d705fc59d9"
+            size_bytes: 508300
+          - filename: "pools/TUM_HLA_11/summary.txt"
+            member: "summary.txt"
+            sha256: "2f3ffb41e61516445f218572d51295da61e8e7d6305caf44411f0b57034338c8"
+            size_bytes: 1723
+      - filename: "TUM_HLA_100_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_100"
+        library_origin: "HLA Class I"
+        c_term_aa: "W"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_100_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 29515477
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_100/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "9667b9f89d922b99036464ee7ab8356893999e3131057b21b2d1da9a03c4f448"
+            size_bytes: 673703
+          - filename: "pools/TUM_HLA_100/peptides.txt"
+            member: "peptides.txt"
+            sha256: "57e34368ed806196fac439e49fcc7b2045b67297eb525411d89729ad685c24f8"
+            size_bytes: 710486
+          - filename: "pools/TUM_HLA_100/summary.txt"
+            member: "summary.txt"
+            sha256: "874a0d9ab7cb5277578b71750c1c2336bb813042819fe3fe833fe7f98aac6131"
+            size_bytes: 1735
+      - filename: "TUM_HLA_112_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA_112"
+        library_origin: "HLA Class I"
+        c_term_aa: "Y"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA_112_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 26649019
+        remote_zip_members:
+          - filename: "pools/TUM_HLA_112/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "b2d993a2e76722645c0b37f5eae7ea0c6c776840c2ede3560fe4801381abb35e"
+            size_bytes: 453977
+          - filename: "pools/TUM_HLA_112/peptides.txt"
+            member: "peptides.txt"
+            sha256: "e4ee565d161115366ce0e1910cf74ff0bb960efa25ea14679cf8c6c3b21f8f30"
+            size_bytes: 477145
+          - filename: "pools/TUM_HLA_112/summary.txt"
+            member: "summary.txt"
+            sha256: "a0db34dbb82b8e451ec699fda30b8c5adb62851800ecd0bd8f3fb1c1b219e558"
+            size_bytes: 1732
+      - filename: "TUM_HLA2_60_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_60"
+        library_origin: "HLA Class II"
+        c_term_aa: "A"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_60_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 21668785
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_60/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "e709bb9fffdd61445eb3b3075bafaa837cbc1471a8a9c47e970137d6f363236f"
+            size_bytes: 327039
+          - filename: "pools/TUM_HLA2_60/peptides.txt"
+            member: "peptides.txt"
+            sha256: "f9c661b56e887178c80652a2d01911bd36efa85a7c717368c3a873c2914202f0"
+            size_bytes: 355879
+          - filename: "pools/TUM_HLA2_60/summary.txt"
+            member: "summary.txt"
+            sha256: "98f5268f7d7dbdb5d5ceec8a57d0034fb4ae68400cd598bd40f89c17336b51fb"
+            size_bytes: 1727
+      - filename: "TUM_HLA2_158_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_158"
+        library_origin: "HLA Class II"
+        c_term_aa: "C"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_158_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 21586635
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_158/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "fa2bb526c9e28187c8caeecc76819216a539e24c7b576f3e9f04c2330ae01fdc"
+            size_bytes: 278306
+          - filename: "pools/TUM_HLA2_158/peptides.txt"
+            member: "peptides.txt"
+            sha256: "3bd5fbe8dc899758a2df141daa035cdaf899e7f531aea1d2089ba80fcce6471e"
+            size_bytes: 293922
+          - filename: "pools/TUM_HLA2_158/summary.txt"
+            member: "summary.txt"
+            sha256: "b0ed38caef14286b62025728f31b6e5dfea3567e4c14190d140b855fb77c7603"
+            size_bytes: 1731
+      - filename: "TUM_HLA2_51_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_51"
+        library_origin: "HLA Class II"
+        c_term_aa: "D"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_51_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 21391522
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_51/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "740debeaf10e8448da798c870ed232ce8d1bd92ce7f9ba4ab7424ad7a4ca14c4"
+            size_bytes: 299558
+          - filename: "pools/TUM_HLA2_51/peptides.txt"
+            member: "peptides.txt"
+            sha256: "5d3909aa77c7304786604985a3011914577ec7071cdbb29045e523259eaa74ae"
+            size_bytes: 326933
+          - filename: "pools/TUM_HLA2_51/summary.txt"
+            member: "summary.txt"
+            sha256: "e14c9626e3af07aa391b90d74cb6d0ee55e28482e3437b12fefd74fa6cf0e643"
+            size_bytes: 1726
+      - filename: "TUM_HLA2_105_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_105"
+        library_origin: "HLA Class II"
+        c_term_aa: "E"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_105_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 30591563
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_105/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "af945870dd0e43fabd91ab2417e111f0ef52bf50c7c41d2779ecf592ded55035"
+            size_bytes: 478850
+          - filename: "pools/TUM_HLA2_105/peptides.txt"
+            member: "peptides.txt"
+            sha256: "afab60eb7b57f0ba552e7118a40ca3663a949fc8938ba69ac9f5791e700db590"
+            size_bytes: 515450
+          - filename: "pools/TUM_HLA2_105/summary.txt"
+            member: "summary.txt"
+            sha256: "bd3848905823e8a059aa9cd498123c85958ae73ea3d01e3a1b5e7a6c39bb9196"
+            size_bytes: 1739
+      - filename: "TUM_HLA2_89_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_89"
+        library_origin: "HLA Class II"
+        c_term_aa: "F"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_89_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 27577102
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_89/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "243af3e3dc94b88bd6be3e85a4a4012347d52c7baf6cbd9f7479a1e46a43a535"
+            size_bytes: 422162
+          - filename: "pools/TUM_HLA2_89/peptides.txt"
+            member: "peptides.txt"
+            sha256: "a658f621dd7112eac1f939e57112080b4c83ef0019f6c9852d6d159b79dd6644"
+            size_bytes: 455155
+          - filename: "pools/TUM_HLA2_89/summary.txt"
+            member: "summary.txt"
+            sha256: "0d1c6b6871c6d1f1d9ae2744d064cf81651190dd056c6623759bda8f8bcb69d2"
+            size_bytes: 1736
+      - filename: "TUM_HLA2_33_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_33"
+        library_origin: "HLA Class II"
+        c_term_aa: "G"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_33_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 20849330
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_33/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "6529c234afd5487d18465ab6d775ed4fc2143a70a6109594c357695fdfd8258c"
+            size_bytes: 293407
+          - filename: "pools/TUM_HLA2_33/peptides.txt"
+            member: "peptides.txt"
+            sha256: "c2ac666822665a0fd82bb71cd4203e9a9eafdee5645c878da5fe153c16b51cf2"
+            size_bytes: 320909
+          - filename: "pools/TUM_HLA2_33/summary.txt"
+            member: "summary.txt"
+            sha256: "d80309f54456a8138c3e019a401f1c3784a50463e4343c171d7ec9791834ebdf"
+            size_bytes: 1728
+      - filename: "TUM_HLA2_46_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_46"
+        library_origin: "HLA Class II"
+        c_term_aa: "H"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_46_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 37225144
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_46/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "9d9599ec89649df81631222fdf4d891ebfefcb21ac0224442dbb7a0a907d0534"
+            size_bytes: 658618
+          - filename: "pools/TUM_HLA2_46/peptides.txt"
+            member: "peptides.txt"
+            sha256: "ce828277bfdd67f72c7d9da9fe929d35f7f5943668418ae531815e21c3925351"
+            size_bytes: 664662
+          - filename: "pools/TUM_HLA2_46/summary.txt"
+            member: "summary.txt"
+            sha256: "ec3f70f170eb63a00ca07e7148ad38aa5e0096198a16ddd49501d68686ff8014"
+            size_bytes: 1735
+      - filename: "TUM_HLA2_115_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_115"
+        library_origin: "HLA Class II"
+        c_term_aa: "I"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_115_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 24608133
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_115/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "cf5ea133223a23e1e6ad1e7ad24dd6333d73d49d0a7964780b697110b9638d75"
+            size_bytes: 382535
+          - filename: "pools/TUM_HLA2_115/peptides.txt"
+            member: "peptides.txt"
+            sha256: "8769f37daf5fc2bed2f2bfd4508522a9636222396b5da114089364cd42a58a79"
+            size_bytes: 418341
+          - filename: "pools/TUM_HLA2_115/summary.txt"
+            member: "summary.txt"
+            sha256: "fbfd111d3c36f903e510ddbd0b15e63f66fe6e55d912b3f50c9d9d6791b93f20"
+            size_bytes: 1735
+      - filename: "TUM_HLA2_139_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_139"
+        library_origin: "HLA Class II"
+        c_term_aa: "K"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_139_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 24935455
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_139/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "1f78096429d82935b81eefc80c133602b478a54b516e9832ce54c8a44d7bd087"
+            size_bytes: 324283
+          - filename: "pools/TUM_HLA2_139/peptides.txt"
+            member: "peptides.txt"
+            sha256: "ba29246b77f0bca08cce232e9a174fe68ab1e7bf6c380e5700b6d7f1da8a6aa8"
+            size_bytes: 345421
+          - filename: "pools/TUM_HLA2_139/summary.txt"
+            member: "summary.txt"
+            sha256: "7fb647144e22792d6de8af74a85d6fae9d7ac0db283db6bc50700f8757b6c694"
+            size_bytes: 1731
+      - filename: "TUM_HLA2_10_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_10"
+        library_origin: "HLA Class II"
+        c_term_aa: "L"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_10_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 22536803
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_10/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "4e686d659ecdeab352dada0c78e3f7167c2fbf35955471b77036722b7e846061"
+            size_bytes: 364704
+          - filename: "pools/TUM_HLA2_10/peptides.txt"
+            member: "peptides.txt"
+            sha256: "c2ecb41fa2859467d603c1b34d34fe7c014a4e1a55c48cbaa64fa0362e64b9e5"
+            size_bytes: 393648
+          - filename: "pools/TUM_HLA2_10/summary.txt"
+            member: "summary.txt"
+            sha256: "61982eff92a25cfb4086e98a4bed7f73129629728f1adcbda822e1f62069612e"
+            size_bytes: 1727
+      - filename: "TUM_HLA2_155_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_155"
+        library_origin: "HLA Class II"
+        c_term_aa: "M"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_155_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 33109518
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_155/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "8dddc073e90d928f52bc403f19929eeceabf099a86c919bfea075ff854983c44"
+            size_bytes: 617125
+          - filename: "pools/TUM_HLA2_155/peptides.txt"
+            member: "peptides.txt"
+            sha256: "e4bfde686d631f30dd13a444bfc89d21dbeeb2fdbc93c9a25cb8a92409517a1d"
+            size_bytes: 464097
+          - filename: "pools/TUM_HLA2_155/summary.txt"
+            member: "summary.txt"
+            sha256: "04c398edf4804a29a715b4a92060217cbac93cc709d2f4f9da995f39e2a12121"
+            size_bytes: 1736
+      - filename: "TUM_HLA2_150_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_150"
+        library_origin: "HLA Class II"
+        c_term_aa: "N"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_150_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 33060450
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_150/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "0869b65402ac43af14cd46bf215809477fe396ada8a8a103c5463faf0d4690bd"
+            size_bytes: 472049
+          - filename: "pools/TUM_HLA2_150/peptides.txt"
+            member: "peptides.txt"
+            sha256: "c7ce4ab680454886179ce5d19524f343dbacaf27f854be790271aa22ef4e2e12"
+            size_bytes: 497304
+          - filename: "pools/TUM_HLA2_150/summary.txt"
+            member: "summary.txt"
+            sha256: "7b0f65c9692a46b483d8075936d5cddf74a18f2b497166277e678cb86fe29152"
+            size_bytes: 1735
+      - filename: "TUM_HLA2_84_01_01_DDA-1h-R2-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_84"
+        library_origin: "HLA Class II"
+        c_term_aa: "P"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_84_01_01_DDA-1h-R2-unspecific.zip"
+        zip_size_bytes: 26808969
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_84/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "8489111596d44ea221128efc475003e2cbe3d5cbdb41d8d2c0ae65cff5171e6f"
+            size_bytes: 593690
+          - filename: "pools/TUM_HLA2_84/peptides.txt"
+            member: "peptides.txt"
+            sha256: "d65389041dd5565e04688d7c8e4456addc281330f845efd0c2819dd53d26666e"
+            size_bytes: 646479
+          - filename: "pools/TUM_HLA2_84/summary.txt"
+            member: "summary.txt"
+            sha256: "9ad67cafff97fd83bbd504ccf32e28923c732d91a9ccb7837634a19c7e0a4186"
+            size_bytes: 1736
+      - filename: "TUM_HLA2_1_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_1"
+        library_origin: "HLA Class II"
+        c_term_aa: "Q"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_1_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 30881033
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_1/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "96feca281b42056f94d710794032442656e51518ce7ad7b85d372bf803a0a593"
+            size_bytes: 435327
+          - filename: "pools/TUM_HLA2_1/peptides.txt"
+            member: "peptides.txt"
+            sha256: "9baac221a863232748d1036fe609c7a09d45a90df875d8dc3196502d6541df1c"
+            size_bytes: 457208
+          - filename: "pools/TUM_HLA2_1/summary.txt"
+            member: "summary.txt"
+            sha256: "99e183da9aeb10d43cd3f43c9b0a265741fc08153b189e4ee901ef4cabd2471b"
+            size_bytes: 1732
+      - filename: "TUM_HLA2_124_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_124"
+        library_origin: "HLA Class II"
+        c_term_aa: "R"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_124_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 33396085
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_124/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "e1c5808b59067c3643ea9814cea98f95604d7469bd379214904e1be179529406"
+            size_bytes: 522562
+          - filename: "pools/TUM_HLA2_124/peptides.txt"
+            member: "peptides.txt"
+            sha256: "479ee83af929282c6db35ba798d56dae606200a330a798554742ffe5d741d5ff"
+            size_bytes: 545613
+          - filename: "pools/TUM_HLA2_124/summary.txt"
+            member: "summary.txt"
+            sha256: "cbba81d525f162c647aa7075fec5955f1284bacc6b23860dba8bc78b005a41fc"
+            size_bytes: 1736
+      - filename: "TUM_HLA2_100_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_100"
+        library_origin: "HLA Class II"
+        c_term_aa: "S"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_100_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 33166488
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_100/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "2972eec72590bd57ebfcf2c240f0c8e9273846407f11281c097150e5fd313680"
+            size_bytes: 682833
+          - filename: "pools/TUM_HLA2_100/peptides.txt"
+            member: "peptides.txt"
+            sha256: "4d970e2a1d22b80da34b019fb69dec2beef29d71f518d3934fd86df74e457627"
+            size_bytes: 717363
+          - filename: "pools/TUM_HLA2_100/summary.txt"
+            member: "summary.txt"
+            sha256: "86cf267051c8b8e9fd7c7f2d067eeedb684aaf7a04f433b7ef8151ba8a831829"
+            size_bytes: 1737
+      - filename: "TUM_HLA2_25_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_25"
+        library_origin: "HLA Class II"
+        c_term_aa: "T"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_25_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 28083374
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_25/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "dc514bc8258b8dc74293fad455aa91738e122634676bc1e56b21b80664f09c4b"
+            size_bytes: 432684
+          - filename: "pools/TUM_HLA2_25/peptides.txt"
+            member: "peptides.txt"
+            sha256: "c9b9e4f0a50f98105a182995ca3fed9bb4275044f15cb942c9747fca2f91a754"
+            size_bytes: 455993
+          - filename: "pools/TUM_HLA2_25/summary.txt"
+            member: "summary.txt"
+            sha256: "bc79116f33339b0d3a39534b4a5b17c8687cd968c3961a91405b24a4e7e5f605"
+            size_bytes: 1736
+      - filename: "TUM_HLA2_74_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_74"
+        library_origin: "HLA Class II"
+        c_term_aa: "V"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_74_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 26114919
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_74/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "fdbb5f695f92cd9acabde77f0ecd531aee48647bda8ec3c63a62f612d0f79640"
+            size_bytes: 421713
+          - filename: "pools/TUM_HLA2_74/peptides.txt"
+            member: "peptides.txt"
+            sha256: "48b5aece21ad526a26e4cb92c62e2a56254e0309dead121fd320292bc8a150af"
+            size_bytes: 443631
+          - filename: "pools/TUM_HLA2_74/summary.txt"
+            member: "summary.txt"
+            sha256: "912d153843ac595f80a710f1580408d4f1b0b90d8402e78adb096a026f5b48b5"
+            size_bytes: 1735
+      - filename: "TUM_HLA2_137_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_137"
+        library_origin: "HLA Class II"
+        c_term_aa: "W"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_137_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 32578361
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_137/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "14774d62308bcd101831156e2990603ef9f488391697aa5fd23bfe0561dcfb48"
+            size_bytes: 483808
+          - filename: "pools/TUM_HLA2_137/peptides.txt"
+            member: "peptides.txt"
+            sha256: "fb45785828dc531f1967035feb3c9c55d20ea16e997837970e5202dbc2b5f06b"
+            size_bytes: 501504
+          - filename: "pools/TUM_HLA2_137/summary.txt"
+            member: "summary.txt"
+            sha256: "434a0b4826a514cfdf643ed12e9d65be21fc8e33db5dd26979715b11911c1e08"
+            size_bytes: 1737
+      - filename: "TUM_HLA2_120_01_01_DDA-1h-R1-unspecific.zip"
+        role: "maxquant_search_pool_range"
+        pool_name: "TUM_HLA2_120"
+        library_origin: "HLA Class II"
+        c_term_aa: "Y"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/04/PXD021013/TUM_HLA2_120_01_01_DDA-1h-R1-unspecific.zip"
+        zip_size_bytes: 31618178
+        remote_zip_members:
+          - filename: "pools/TUM_HLA2_120/modificationSpecificPeptides.txt"
+            member: "modificationSpecificPeptides.txt"
+            sha256: "b6913b5f19b1804f759c5c60681efa93347dd59e54d63d7673ccdaf176d8a81f"
+            size_bytes: 417362
+          - filename: "pools/TUM_HLA2_120/peptides.txt"
+            member: "peptides.txt"
+            sha256: "ccf9dd10a2c3eb4a1c6e7ffc39ebdcac45f97dd2254490e5a4aeb37d093921d4"
+            size_bytes: 431939
+          - filename: "pools/TUM_HLA2_120/summary.txt"
+            member: "summary.txt"
+            sha256: "d13f8a5e7b386c1152fdd6d2e5a81a6f9e060dfba78f323a1705fd49197479b1"
+            size_bytes: 1734
+    notes: >
+      Wilhelm / Zolg et al., Nature Communications 2021 (verified PMID 34099720, PMC8184761,
+      PRIDE PXD021013). C-terminal-balanced 40-pool synthetic DDA panel (20 HLA Class I pools
+      + 20 HLA Class II pools covering all 20 canonical C-terminal amino acids A..Y), fetched
+      via SHA-256-verified HTTP-Range extraction of peptides.txt, modificationSpecificPeptides.txt,
+      and summary.txt and cross-referenced against the 305,331-peptide planned synthesis workbook.
+      Preserves crude-synthesis / 200-vs-500-fmol load / pool-C-term caveats explicitly and never
+      fabricates pure detector zeros for planned-but-unobserved peptides (#1143).
+
+  # ── Non-Model Vertebrate Purified MHC-I RPLD-MS (#980 Wave 8) ────────────
+  - dataset_id: wang_2024_bat_mhci_rpld
+    pmid: 38755285
+    doi: "10.1038/s42003-024-06292-5"
+    study_label: "Wang 2024 — Bat MHC-I (Ptal-N*01:01, Mylu-B*67:01 WT & ΔMQQPW) in-vitro RPLD-MS"
+    stage: "non_model_vertebrates"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - B2M
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "soluble_recombinant"
+    mhc_construct_architecture: "native_class1_heavy_b2m"
+    extraction_method: "purified_in_vitro"
+    instrument: "Orbitrap"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "in_vitro_refolding_random_peptide_library_acid_elution"
+    search_engine: "PEAKS De Novo"
+    ms_id_evidence: "msms"
+    organism_name: "Pteropus alecto;Myotis lucifugus"
+    source_organism: "synthetic_random_library"
+    mhc_species: "Pteropus alecto"
+    b2m_species: "Pteropus alecto"
+    mhc_class: "I"
+    endpoints:
+      - mhc_capture_intensity
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_accessions:
+      - PXD046952
+      - PXD047090
+      - PXD047017
+    source_assets:
+      - filename: "Ptal-N-0101.csv"
+        role: "bat_ptal_n0101_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2024/05/PXD046952/Ptal-N-0101.csv"
+        sha256: "ed9890a1e2040bf10287df1af712487a567b766a36cf48ee9717cd3bb502632a"
+        size_bytes: 3827426
+      - filename: "Mylu-B-67.csv"
+        role: "bat_mylu_b6701_wt_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2024/05/PXD047090/Mylu-B-67.csv"
+        sha256: "085a385f8f40eccbb46aba83ec22344507bcb8fe15bf4c3d71f186efc30546cb"
+        size_bytes: 1449326
+      - filename: "Mylu-B-67-MQQPW.csv"
+        role: "bat_mylu_b6701_dmqqpw_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2024/05/PXD047017/Mylu-B-67-MQQPW.csv"
+        sha256: "da9f1d85fc957b17eb505bc7775b9e28fb48da06c7f20cf1103d48d9a05d99e4"
+        size_bytes: 1682908
+    notes: >
+      Communications Biology 2024 (verified PMID 38755285, DOI 10.1038/s42003-024-06292-5,
+      CC-BY 4.0; Wang, Zheng, Wei, Qu, Du, Wang, Zhang). In-vitro refolded random peptide
+      library + LC-MS/MS (RPLD-MS) de novo peptidomes for black flying fox Ptal-N*01:01
+      (PXD046952, 8,527 rows ALC >= 50%), little brown bat MyotisLucifugus-B*67:01 WT
+      (PXD047090, 9,646 rows ALC >= 50%), and its causal 5-aa bat-insertion deletion mutant
+      MyotisLucifugus-B*67:01 ΔMQQPW (PXD047017, 4,705 rows ALC >= 50%). All three arms were
+      refolded with the shared Pteropus alecto B2M light chain (XP_006920478.1; 98 mature
+      residues matching PDB 8HSM chain B, while chain A matches Myotis lucifugus XP_006107180.2
+      heavy chain), recorded explicitly as b2m_species='Pteropus alecto' (#1603). Isolated
+      cleanly in processing_assays.parquet (purified_mhc_binding, never mixed into cellular MS);
+      CID de novo MS cannot resolve isobaric Ile/Leu residues (#980).
+
+  - dataset_id: wei_2021_swine_sla1_rpld
+    pmid: 33717070
+    doi: "10.3389/fimmu.2021.592447"
+    study_label: "Wei 2021 — Swine SLA-1*04:01 / SLA-1*13:01 WT & pocket-mutant (R156A, F99Y) RPLD-MS"
+    stage: "non_model_vertebrates"
+    processing_pathway: "purified_mhc_binding"
+    active_machinery:
+      - B2M
+    absent_machinery:
+      - ERAP1
+      - ERAP2
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "soluble_recombinant"
+    mhc_construct_architecture: "native_class1_heavy_b2m"
+    extraction_method: "purified_in_vitro"
+    instrument: "Orbitrap"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "in_vitro_refolding_random_peptide_library_acid_elution"
+    search_engine: "PEAKS De Novo"
+    ms_id_evidence: "msms"
+    organism_name: "Sus scrofa"
+    source_organism: "synthetic_random_library"
+    mhc_species: "Sus scrofa"
+    mhc_class: "I"
+    endpoints:
+      - mhc_capture_detection
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_accessions:
+      - PXD019523
+    source_assets:
+      - filename: "SLA-1-0401.xlsx"
+        role: "swine_sla1_0401_wt_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2021/09/PXD019523/SLA-1-0401.xlsx"
+        sha256: "04b11ba971b3e3d385e03b5c74240f920cb1ab47fabd9fea707cba34b8e9c8f1"
+        size_bytes: 353069
+      - filename: "SLA-1-0401R156A.xlsx"
+        role: "swine_sla1_0401_r156a_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2021/09/PXD019523/SLA-1-0401R156A.xlsx"
+        sha256: "b227062696452c86b68f8728eb948a4a9ea312f2eda6ab1db1e19e9fe8cf99df"
+        size_bytes: 464294
+      - filename: "SLA-1-1301.xlsx"
+        role: "swine_sla1_1301_wt_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2021/09/PXD019523/SLA-1-1301.xlsx"
+        sha256: "ed2ab93c4511e9840868ac0bcdf0b011c595d82acd17c86c185e5279e86d99a9"
+        size_bytes: 119561
+      - filename: "SLA-1-1301F99Y.xlsx"
+        role: "swine_sla1_1301_f99y_rpld"
+        url: "http://ftp.pride.ebi.ac.uk/pride/data/archive/2021/09/PXD019523/SLA-1-1301F99Y.xlsx"
+        sha256: "5e49d3175fb6e88d232b0b77b265299ff3c9e17c83912497f0844afce8dd9c8a"
+        size_bytes: 483015
+    notes: >
+      Frontiers in Immunology 2021 (verified PMID 33717070, DOI 10.3389/fimmu.2021.592447,
+      CC-BY 4.0, PRIDE PXD019523; Wei, Wang, Li, Qu, Wang, Zou, Liang, Xia, Zhang). In-vitro
+      refolded random peptide library + HCD de novo LC-MS/MS (RPLD-MS) binding profiles for
+      swine SLA-1*04:01 WT (3,534 rows), SLA-1*04:01 R156A pocket mutant (4,715 rows),
+      SLA-1*13:01 WT (1,140 rows), and SLA-1*13:01 F99Y pocket mutant (4,799 rows) — 14,188
+      purified MHC-I rows total. HCD de novo MS cannot resolve isobaric Ile/Leu residues (#980).
+
+  # ── #1710: Direct i20S/c20S proteasome, sequence-diverse ERAP1/ERAP2/IRAP, & murine TAP ──
+  - dataset_id: winter_2017_proteasome_mhc_cleavage
+    pmid: 29182146
+    doi: "10.7554/eLife.27364"
+    study_label: "Winter 2017 — Purified human i20S vs c20S (+PA28-alpha) MHC-I precursor library cleavage"
+    stage: "stage_1_proteasome_cleavage"
+    processing_pathway: "cell_free_proteasome_digest"
+    active_machinery:
+      - PSME1
+      - proteasome
+    absent_machinery:
+      - B2M
+      - ERAP1
+      - ERAP2
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    instrument: "LTQ Orbitrap"
+    acquisition_mode: "DDA"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "enzymatic_digest"
+    ip_antibody: "none"
+    search_engine: "Protein Prospector"
+    ms_id_evidence: "msms"
+    organism_name: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    mhc_species: ""
+    mhc_class: "I"
+    source_accessions:
+      - PMC5705213
+    endpoints:
+      - proteasome_cleavage
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "elife-27364-fig4-data1-v1.xlsx"
+        role: "winter_2017_fig4_mhc_library_proteasome_cleavage"
+        url: "https://cdn.elifesciences.org/articles/27364/elife-27364-fig4-data1-v1.xlsx"
+        sha256: "4ce1fcf21fc575f1570a261e1fbd60866c1ef7d60a9584cba2e0f1b1bd760d10"
+        size_bytes: 7975098
+    lod_notes: >
+      Qualitative/spectral-count DDA LC-MS/MS cleavage profiling (Protein Prospector PSM
+      counts) without reported numeric LoD bounds (lod_basis='not_applicable'). Fragments
+      detected in PA28-only No-Enzyme Controls (NEC, 15 & 2880 min) are preserved with
+      eligibility_status='negative_control_no_enzyme' and matched enzyme cleavage products
+      are explicitly flagged eligibility_status='nec_background_present' (#1710).
+    notes: >
+      Winter et al., eLife 2017 (verified PMID 29182146, PMC5705213, DOI 10.7554/eLife.27364,
+      CC-BY 4.0). Direct biochemical digestion of 95 natural MHC-I precursor 15-mers
+      (positions 1-7 = MHC-I C-terminus, positions 8-14 = downstream parent protein flank,
+      position 15 = D-Arg synthesized on Fmoc-D-Arg-Wang resin; zero norleucine) by purified
+      human immunoproteasome (i20S) vs constitutive proteasome (c20S) activated with PA28-alpha
+      (20 mM Tris-HCl pH 8.0, 0.5 mM EDTA, 37 C) across 7 time points (15, 30, 60, 120, 240,
+      1440, 2880 min) x 4 paired replicates per isoform plus PA28-alpha No-Enzyme Controls (NEC).
+      Expands direct non-spliced human i20S cleavage evidence >10x with exact matched c20S
+      contrasts (#1710).
+
+  - dataset_id: stamatakis_2021_erap1_allotypes
+    pmid: 34688668
+    doi: "10.1016/j.jbc.2021.101329"
+    study_label: "Stamatakis 2021 — Purified human ERAP1 allotypes (Hap1-Hap10) SARS-CoV-2 Spike 15-mer library"
+    stage: "stage_3_erap_trimming"
+    processing_pathway: "cell_free_erap_digest"
+    active_machinery:
+      - ERAP1
+    absent_machinery:
+      - B2M
+      - ERAP2
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    instrument: "Q Exactive HF-X"
+    acquisition_mode: "dda_lfq"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "enzymatic_digest"
+    ip_antibody: "none"
+    search_engine: "Proteome Discoverer;Sequest HT"
+    organism_name: "Homo sapiens"
+    source_organism: "Severe acute respiratory syndrome coronavirus 2"
+    mhc_species: ""
+    mhc_class: "I"
+    source_accessions:
+      - PMC8530767
+      - PXD027006
+    substrate_uniprot: "P0DTC2"
+    substrate_sequence: "MFVFLVLLPLVSSQCVNLTTRTQLPPAYTNSFTRGVYYPDKVFRSSVLHSTQDLFLPFFSNVTWFHAIHVSGTNGTKRFDNPVLPFNDGVYFASTEKSNIIRGWIFGTTLDSKTQSLLIVNNATNVVIKVCEFQFCNDPFLGVYYHKNNKSWMESEFRVYSSANNCTFEYVSQPFLMDLEGKQGNFKNLREFVFKNIDGYFKIYSKHTPINLVRDLPQGFSALEPLVDLPIGINITRFQTLLALHRSYLTPGDSSSGWTAGAAAYYVGYLQPRTFLLKYNENGTITDAVDCALDPLSETKCTLKSFTVEKGIYQTSNFRVQPTESIVRFPNITNLCPFGEVFNATRFASVYAWNRKRISNCVADYSVLYNSASFSTFKCYGVSPTKLNDLCFTNVYADSFVIRGDEVRQIAPGQTGKIADYNYKLPDDFTGCVIAWNSNNLDSKVGGNYNYLYRLFRKSNLKPFERDISTEIYQAGSTPCNGVEGFNCYFPLQSYGFQPTNGVGYQPYRVVVLSFELLHAPATVCGPKKSTNLVKNKCVNFNFNGLTGTGVLTESNKKFLPFQQFGRDIADTTDAVRDPQTLEILDITPCSFGGVSVITPGTNTSNQVAVLYQDVNCTEVPVAIHADQLTPTWRVYSTGSNVFQTRAGCLIGAEHVNNSYECDIPIGAGICASYQTQTNSPRRARSVASQSIIAYTMSLGAENSVAYSNNSIAIPTNFTISVTTEILPVSMTKTSVDCTMYICGDSTECSNLLLQYGSFCTQLNRALTGIAVEQDKNTQEVFAQVKQIYKTPPIKDFGGFNFSQILPDPSKPSKRSFIEDLLFNKVTLADAGFIKQYGDCLGDIAARDLICAQKFNGLTVLPPLLTDEMIAQYTSALLAGTITSGWTFGAGAALQIPFAMQMAYRFNGIGVTQNVLYENQKLIANQFNSAIGKIQDSLSSTASALGKLQDVVNQNAQALNTLVKQLSSNFGAISSVLNDILSRLDKVEAEVQIDRLITGRLQSLQTYVTQQLIRAAEIRASANLAATKMSECVLGQSKRVDFCGKGYHLMSFPQSAPHGVVFLHVTYVPAQEKNFTTAPAICHDGKAHFPREGVFVSNGTHWFVTQRNFYEPQIITTDNTFVSGNCDVVIGIVNNTVYDPLQPELDSFKEELDKYFKNHTSPDVDLGDISGINASVVNIQKEIDRLNEVAKNLNESLIDLQELGKYEQYIKWPWYIWLGFIAGLIAIVMVTIMLCCMTSCCSCLKGCCSCGSCCKFDEDDSEPVLKGVKLHYT"
+    endpoints:
+      - erap_endpoint_fraction
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "stamatakis2021_mmc1.xlsx"
+        role: "stamatakis_2021_table_s1_low_enzyme_100nm"
+        url: "https://ars.els-cdn.com/content/image/1-s2.0-S0021925821011352-mmc1.xlsx"
+        sha256: "ed0308a51389969ede64d2888c8e37f18aa26840e1971795ce5b7aa52518389b"
+        size_bytes: 1522095
+      - filename: "stamatakis2021_mmc2.xlsx"
+        role: "stamatakis_2021_table_s2_high_enzyme_300nm"
+        url: "https://ars.els-cdn.com/content/image/1-s2.0-S0021925821011352-mmc2.xlsx"
+        sha256: "dedac0336e5ae8ff2b21dc59c102b642e99422816f7b673ae7476c8fc7eb1aca"
+        size_bytes: 750640
+    lod_notes: >
+      Proteome Discoverer Minora MS1 grouped peak-area quantification without reported absolute
+      LoD/LLOQ thresholds; empirical per-arm minimum positive peak areas populate lod_value
+      with lod_basis='empirical_run_min' while blank/undetected cells remain quant_value=NaN
+      and value_status='missing' (#1710).
+    notes: >
+      Stamatakis, Samiotaki, Temponeras, Panayotou, Stratikos, J. Biol. Chem. 2021 (verified
+      PMID 34688668, PMC8530767, PRIDE PXD027006, DOI 10.1016/j.jbc.2021.101329, CC-BY 4.0).
+      Purified recombinant human ERAP1 allotypes Hap1-Hap10 trimming 315 equimolar synthetic
+      15-mer precursors spanning SARS-CoV-2 Spike glycoprotein (P0DTC2, 11-aa overlap, 48 uM
+      pool) in 10 mM Hepes pH 7.0, 150 mM NaCl at 37 C for 120 min (triplicates) at both
+      100 nM (Table S1 / mmc1.xlsx, low-enzyme, PRIDE samples 11735-11767) and 300 nM
+      (Table S2 / mmc2.xlsx, high-enzyme, PRIDE samples 12726-12758) vs matched No-Enzyme
+      Control/Buffer arms (verified 1-to-1 against PXD027006 Sample_Key.xlsx). Reconstructs
+      exact P0DTC2 coordinates, 15-mer N/C flanks, and on-grid 15-mer precursors (#1710).
+
+  - dataset_id: stamatakis_2020_erap1_erap2_irap
+    pmid: 32931291
+    doi: "10.1021/acs.jproteome.0c00457"
+    study_label: "Stamatakis 2020 — Purified human ERAP1, ERAP2, ERAP1+ERAP2, and IRAP Spike 15-mer library"
+    stage: "stage_3_erap_trimming"
+    processing_pathway: "cell_free_erap_digest"
+    active_machinery:
+      - ERAP1
+      - ERAP2
+      - LNPEP
+    absent_machinery:
+      - B2M
+      - MHC
+      - TAP1
+      - TAP2
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "purified_in_vitro"
+    instrument: "Q Exactive HF-X"
+    acquisition_mode: "dda_lfq"
+    ms1_resolution_tier: "high_res"
+    prep_protocol: "enzymatic_digest"
+    ip_antibody: "none"
+    search_engine: "MaxQuant"
+    organism_name: "Homo sapiens"
+    source_organism: "Severe acute respiratory syndrome coronavirus 2"
+    mhc_species: ""
+    mhc_class: "I"
+    source_accessions:
+      - PXD019901
+    substrate_uniprot: "P0DTC2"
+    substrate_sequence: "MFVFLVLLPLVSSQCVNLTTRTQLPPAYTNSFTRGVYYPDKVFRSSVLHSTQDLFLPFFSNVTWFHAIHVSGTNGTKRFDNPVLPFNDGVYFASTEKSNIIRGWIFGTTLDSKTQSLLIVNNATNVVIKVCEFQFCNDPFLGVYYHKNNKSWMESEFRVYSSANNCTFEYVSQPFLMDLEGKQGNFKNLREFVFKNIDGYFKIYSKHTPINLVRDLPQGFSALEPLVDLPIGINITRFQTLLALHRSYLTPGDSSSGWTAGAAAYYVGYLQPRTFLLKYNENGTITDAVDCALDPLSETKCTLKSFTVEKGIYQTSNFRVQPTESIVRFPNITNLCPFGEVFNATRFASVYAWNRKRISNCVADYSVLYNSASFSTFKCYGVSPTKLNDLCFTNVYADSFVIRGDEVRQIAPGQTGKIADYNYKLPDDFTGCVIAWNSNNLDSKVGGNYNYLYRLFRKSNLKPFERDISTEIYQAGSTPCNGVEGFNCYFPLQSYGFQPTNGVGYQPYRVVVLSFELLHAPATVCGPKKSTNLVKNKCVNFNFNGLTGTGVLTESNKKFLPFQQFGRDIADTTDAVRDPQTLEILDITPCSFGGVSVITPGTNTSNQVAVLYQDVNCTEVPVAIHADQLTPTWRVYSTGSNVFQTRAGCLIGAEHVNNSYECDIPIGAGICASYQTQTNSPRRARSVASQSIIAYTMSLGAENSVAYSNNSIAIPTNFTISVTTEILPVSMTKTSVDCTMYICGDSTECSNLLLQYGSFCTQLNRALTGIAVEQDKNTQEVFAQVKQIYKTPPIKDFGGFNFSQILPDPSKPSKRSFIEDLLFNKVTLADAGFIKQYGDCLGDIAARDLICAQKFNGLTVLPPLLTDEMIAQYTSALLAGTITSGWTFGAGAALQIPFAMQMAYRFNGIGVTQNVLYENQKLIANQFNSAIGKIQDSLSSTASALGKLQDVVNQNAQALNTLVKQLSSNFGAISSVLNDILSRLDKVEAEVQIDRLITGRLQSLQTYVTQQLIRAAEIRASANLAATKMSECVLGQSKRVDFCGKGYHLMSFPQSAPHGVVFLHVTYVPAQEKNFTTAPAICHDGKAHFPREGVFVSNGTHWFVTQRNFYEPQIITTDNTFVSGNCDVVIGIVNNTVYDPLQPELDSFKEELDKYFKNHTSPDVDLGDISGINASVVNIQKEIDRLNEVAKNLNESLIDLQELGKYEQYIKWPWYIWLGFIAGLIAIVMVTIMLCCMTSCCSCLKGCCSCGSCCKFDEDDSEPVLKGVKLHYT"
+    endpoints:
+      - erap_endpoint_fraction
+    ingestion_status: "ingestible"
+    license_status: "public_pride_archive"
+    source_assets:
+      - filename: "KEY_Stratikos.xlsx"
+        role: "pxd019901_sample_key"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/11/PXD019901/KEY_Stratikos.xlsx"
+        sha256: "6d2d01dde1211ec29112e9eff349e1bc9377b9219f6b54b0b28c6cebadcfa275"
+        size_bytes: 9887
+      - filename: "txt.zip"
+        role: "pxd019901_maxquant_peptides_range"
+        url: "https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/11/PXD019901/txt.zip"
+        zip_size_bytes: 247752019
+        remote_zip_members:
+          - filename: "txt/peptides.txt"
+            member: "txt/peptides.txt"
+            sha256: "f457d526b336d3f41297a0497804055b5100222cf9b60a2697b1d72e7cdc5f16"
+            size_bytes: 1024999
+          - filename: "txt/modificationSpecificPeptides.txt"
+            member: "txt/modificationSpecificPeptides.txt"
+            sha256: "3ced48eb57155a39f54421accc15464adaa1d86bef75af607efe64d5c5cf1330"
+            size_bytes: 756888
+          - filename: "txt/summary.txt"
+            member: "txt/summary.txt"
+            sha256: "9569d434854f5836a8d87a2efd02f950d774c1397cbef6e523f43b2bba27a3dc"
+            size_bytes: 5584
+    lod_notes: >
+      MaxQuant 1.6.14.0 label-free quantification (LFQ intensity) without published absolute
+      LoD/LLOQ bounds; MaxQuant 0 entries denote undetected features and are encoded as
+      quant_value=NaN, value_status='missing' while per-replicate empirical minimums populate
+      lod_value with lod_basis='empirical_run_min' (#1710).
+    notes: >
+      Stamatakis, Samiotaki, Mpakali, Panayotou, Stratikos, J. Proteome Res. 2020 (verified
+      PMID 32931291, DOI 10.1021/acs.jproteome.0c00457, PRIDE PXD019901). Direct biochemical
+      trimming of the 315-peptide SARS-CoV-2 Spike 15-mer pool (48 uM, 10 mM Hepes pH 7.0,
+      100 mM NaCl, 37 C, 120 min, 50 nM enzyme) by purified recombinant human ERAP1, ERAP2,
+      ERAP1+ERAP2 co-digestion, and IRAP (LNPEP) vs matched Neg_Control (16 Q Exactive HF-X
+      DDA LFQ runs, MaxQuant 1.6.14.0). Provides the first direct biochemical ERAP2 and
+      ERAP1+ERAP2 trimming supervision in Hitlist (#1710).
+
+  - dataset_id: burgevin_2008_mouse_tap
+    pmid: 18545702
+    doi: "10.1371/journal.pone.0002402"
+    study_label: "Burgevin 2008 — Quantitative murine TAP (TAP1/TAP2) binding affinity (8-11mers)"
+    stage: "stage_2_tap_transport"
+    processing_pathway: "purified_tap_transport"
+    active_machinery:
+      - TAP1
+      - TAP2
+    absent_machinery:
+      - B2M
+      - ERAP1
+      - ERAP2
+      - MHC
+      - TAPBP
+      - proteasome
+    mhc_construct: "none"
+    extraction_method: "microsomal_membrane"
+    acquisition_mode: "non_ms"
+    ms1_resolution_tier: "non_ms"
+    prep_protocol: "biochemical_assay"
+    organism_name: "Mus musculus"
+    source_organism: "synthetic"
+    mhc_species: ""
+    mhc_class: "I"
+    source_accessions:
+      - PMC2408963
+    endpoints:
+      - tap_ic50
+    ingestion_status: "ingestible"
+    license_status: "cc_by_4_0"
+    source_assets:
+      - filename: "pone.0002402.s001.xls"
+        role: "burgevin_2008_table_s1_mouse_tap_ic50"
+        url: "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0002402.s001&type=supplementary"
+        sha256: "6c0491927ca6ee20efbbc2ef1aa91e184e68d9b18f0deec6ae59e00e7d97082a"
+        size_bytes: 43008
+    lod_notes: >
+      Table S1 explicitly reports right-censoring inequality '>' on 26 low-affinity/non-binding
+      peptides where only a lower bound on IC50 could be determined; those 26 rows retain
+      qualifier='>' and populate upper_bound_value with the calibrated nM censoring threshold,
+      while 297 exact measurements carry qualifier='=' (lod_basis='not_applicable') (#1710).
+    notes: >
+      Burgevin et al., PLOS ONE 2008 (verified PMID 18545702, PMC2408963, DOI
+      10.1371/journal.pone.0002402, CC-BY 4.0). Quantitative murine TAP1/TAP2 binding affinities
+      for 323 peptides (21 8-mers, 231 9-mers, 54 10-mers, 17 11-mers; 297 exact '=' + 26
+      right-censored '>' non-binders) measured via competitive R9L-FITC fluorescence polarization
+      on Sf9 microsomes expressing mouse TAP1/TAP2 (calibrated to KD(R9L) = 400 nM, matching
+      peters_2003_tap_affinity DS613) (#1710).

@@ -1,0 +1,57 @@
+[package]
+name = "sqlbabel-evidence"
+version.workspace = true
+description = "SQLBabel evidence: cases, content hashes, pending files, recorded results, DuckDB replay and audits."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrow.workspace = true
+base64.workspace = true
+duckdb.workspace = true
+rayon.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlbabel-compare.workspace = true
+sqlbabel-diagnostics = { workspace = true, features = ["snowflake"] }
+sqlbabel-policy.workspace = true
+sqlbabel-semantics = { workspace = true, optional = true, features = ["postgres"] }
+sqlbabel-syntax.workspace = true
+sqlbabel-syntax-bigquery = { workspace = true, optional = true }
+sqlbabel-syntax-databricks = { workspace = true, optional = true }
+sqlbabel-syntax-duckdb = { workspace = true, optional = true }
+sqlbabel-syntax-postgres = { workspace = true, optional = true }
+sqlbabel-syntax-sqlite = { workspace = true, optional = true }
+tempfile.workspace = true
+toml.workspace = true
+walkdir.workspace = true
+
+[features]
+default = []
+# Cases recorded on BigQuery: their source SQL, results kept as the jobs API's cell text, journal import, and the scope of effect cases.
+bigquery = ["dep:sqlbabel-syntax-bigquery"]
+# Cases recorded on ClickHouse: their source SQL, results kept as text, and journal import.
+clickhouse = []
+# Cases recorded on Databricks SQL: their source SQL, results kept as text, journal import, and the scope of effect cases.
+databricks = ["dep:sqlbabel-syntax-databricks"]
+# DuckDB cases recorded on BigQuery: the scope of effect cases, read with DuckDB's own scanner.
+duckdb = ["dep:sqlbabel-syntax-duckdb"]
+# Cases recorded on PostgreSQL: their source SQL, results kept as text, journal import, and the scope of effect cases.
+postgres = ["dep:sqlbabel-syntax-postgres", "dep:sqlbabel-semantics"]
+# Local Snowflake effects with before and after Arrow readings.
+snowflake = []
+# Cases recorded on SQLite: their source SQL, results kept with each cell's storage class, journal import, and the scope of effect cases.
+sqlite = ["dep:sqlbabel-syntax-sqlite"]
+
+[dev-dependencies]
+# The tests read every warehouse's evidence.
+sqlbabel-evidence = { path = ".", features = ["bigquery", "clickhouse", "databricks", "duckdb", "postgres", "snowflake", "sqlite"] }
+
+[lints]
+workspace = true

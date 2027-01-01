@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -21,6 +21,7 @@ import sys
 import time
 import traceback
 
+from lib.request import antibot
 from lib.request import websocket
 from lib.request import authrefresh
 from lib.request.websocket import WebSocketException
@@ -33,7 +34,7 @@ from lib.core.common import checkSameHost
 from lib.core.common import chunkSplitPostData
 from lib.core.common import clearConsoleLine
 from lib.core.common import dataToStdout
-from lib.core.common import escapeJsonValue
+from lib.core.common import escapePostHintValue
 from lib.core.common import evaluateCode
 from lib.core.common import extractRegexResult
 from lib.core.common import filterNone
@@ -43,8 +44,14 @@ from lib.core.common import getHeader
 from lib.core.common import getHostHeader
 from lib.core.common import getRequestHeader
 from lib.core.common import getSafeExString
+from lib.core.common import getTechnique
+from lib.core.common import incrementCounter
+from lib.core.common import isCsrfHeader
+from lib.core.common import isDigit
+from lib.core.common import listToStrValue
 from lib.core.common import logHTTPTraffic
 from lib.core.common import openFile
+from lib.core.common import padPostBody
 from lib.core.common import popValue
 from lib.core.common import parseJson
 from lib.core.common import pushValue
@@ -68,6 +75,7 @@ from lib.core.convert import encodeBase64
 from lib.core.convert import getBytes
 from lib.core.convert import getText
 from lib.core.convert import getUnicode
+from lib.core.convert import htmlUnescape
 from lib.core.data import cmdLineOptions
 from lib.core.data import conf
 from lib.core.data import kb
@@ -105,7 +113,7 @@ from lib.core.settings import EVALCODE_ENCODED_PREFIX
 from lib.core.settings import HTTP_ACCEPT_ENCODING_HEADER_VALUE
 from lib.core.settings import HTTP_ZSTD_AVAILABLE
 from lib.core.settings import HTTP_ACCEPT_HEADER_VALUE
-from lib.core.settings import IPS_WAF_CHECK_PAYLOAD
+from lib.core.settings import IDENTIFICATOR_CHAR_MARKER
 from lib.core.settings import IS_WIN
 from lib.core.settings import JAVASCRIPT_HREF_REGEX
 from lib.core.settings import LARGE_READ_TRIM_MARKER
@@ -115,6 +123,8 @@ from lib.core.settings import MAX_CONNECTIONS_REGEX
 from lib.core.settings import MAX_CONNECTION_TOTAL_SIZE
 from lib.core.settings import MAX_CONSECUTIVE_CONNECTION_ERRORS
 from lib.core.settings import MAX_JITTER_SPIKE_TIME
+from lib.core.settings import MAX_REFRESH_DELAY
+from lib.core.settings import MAX_REPRODUCED_FAILURES
 from lib.core.settings import JITTER_SIGMAS
 from lib.core.settings import JITTER_SPIKE_CHANCE
 from lib.core.settings import JITTER_JUNK_RESPONSES
@@ -127,10 +137,12 @@ from lib.core.settings import PLAIN_TEXT_CONTENT_TYPE
 from lib.core.settings import RANDOM_INTEGER_MARKER
 from lib.core.settings import RANDOM_STRING_MARKER
 from lib.core.settings import RATE_LIMIT_DEFAULT_DELAY
-from lib.core.settings import RATE_LIMIT_DELAY_STEP
+from lib.core.settings import RATE_LIMIT_DELAY_DECAY
+from lib.core.settings import RATE_LIMIT_INITIAL_DELAY
 from lib.core.settings import RATE_LIMIT_MAX_DELAY
-from lib.core.settings import REPLACEMENT_MARKER
-from lib.core.settings import SAFE_HEX_MARKER
+from lib.core.settings import RATE_LIMIT_MAX_RETRIES
+from lib.core.settings import RATE_LIMIT_PAGE_REGEX
+from lib.core.settings import TARGET_RECOVERY_DELAYS
 from lib.core.settings import TEXT_CONTENT_TYPE_REGEX
 from lib.core.settings import TOO_MANY_REQUESTS_HTTP_CODE
 from lib.core.settings import UNENCODED_ORIGINAL_VALUE
@@ -192,8 +204,8 @@ class Connect(object):
         if kb.testMode and kb.previousMethod == PAYLOAD.METHOD.TIME:
             # timed based payloads can cause web server unresponsiveness
             # if the injectable piece of code is some kind of JOIN-like query
-            warnMsg = "most likely web server instance hasn't recovered yet "
-            warnMsg += "from previous timed based payload. If the problem "
+            warnMsg = "most likely the web server instance hasn't recovered yet "
+            warnMsg += "from the previous time-based payload. If the problem "
             warnMsg += "persists please wait for a few minutes and rerun "
             warnMsg += "without flag 'T' in option '--technique' "
             warnMsg += "(e.g. '--flush-session --technique=BEUS') or try to "
@@ -204,7 +216,7 @@ class Connect(object):
             if conf.tor:
                 warnMsg = "please make sure that you have "
                 warnMsg += "Tor installed and running so "
-                warnMsg += "you could successfully use "
+                warnMsg += "you can successfully use "
                 warnMsg += "switch '--tor' "
                 if IS_WIN:
                     warnMsg += "(e.g. 'https://www.torproject.org/download/')"
@@ -244,11 +256,48 @@ class Connect(object):
         value = (responseHeaders.get(HTTP_HEADER.RETRY_AFTER) if responseHeaders else None) or ""
         value = value.strip()
 
-        if value.isdigit():
-            return float(value)
+        try:
+            if value.isdigit():
+                return float(value)
 
-        parsed = email.utils.parsedate(value)
-        return max(0.0, calendar.timegm(parsed) - time.time()) if parsed else None
+            parsed = email.utils.parsedate(value)
+            return max(0.0, calendar.timegm(parsed) - time.time()) if parsed else None
+        except (ValueError, OverflowError):     # Note: e.g. superscript digit(s) or an out-of-range year
+            return None
+
+    @staticmethod
+    def _parseRateLimitReset(responseHeaders):
+        """
+        Parses a '(X-)RateLimit-Reset' response header (delta-seconds or an epoch timestamp, as used by
+        e.g. GitHub) into a number of seconds to wait, or None when it is absent or unparseable.
+        """
+
+        value = ((responseHeaders.get("RateLimit-Reset") or responseHeaders.get("X-RateLimit-Reset")) if responseHeaders else None) or ""
+        value = value.strip()
+
+        try:
+            value = float(value) if value.isdigit() else None
+        except ValueError:      # Note: e.g. superscript digit(s)
+            value = None
+
+        if value is None:
+            return None
+
+        return max(0.0, value - time.time()) if value > 10 ** 9 else value
+
+    @staticmethod
+    def _isCoolOffPage(page):
+        """
+        Returns True for a (soft) rate-limiting "cool off" page (e.g. 'Too many requests. Please slow down'),
+        unless the original page itself carries the same marker (i.e. it is the regular content)
+        """
+
+        def _(page):  # Note: only the title/headings (or a short non-HTML response) count, so a regular page merely reflecting (e.g. dumped) content can't trigger it
+            page = page or ""
+            text = " ".join(re.findall(r"(?is)<(?:title|h[1-3])\b[^<>]*>(.*?)</", page[:page.rfind("</") + 2])) if '<' in page else page[:1024]
+            return re.search(RATE_LIMIT_PAGE_REGEX, text) is not None
+
+        return _(page) and not _(kb.originalPage)
 
     @staticmethod
     def _rateLimitRetry(responseHeaders, code, **kwargs):
@@ -260,22 +309,106 @@ class Connect(object):
         """
 
         threadData = getCurrentThreadData()
-        if threadData.retriesCount >= conf.retries or kb.threadException:
+        if threadData.retriesCount >= max(conf.retries, RATE_LIMIT_MAX_RETRIES) or kb.threadException:
             return None
 
         retryAfter = Connect._parseRetryAfter(responseHeaders)
-        backoff = min(retryAfter if retryAfter is not None else RATE_LIMIT_DEFAULT_DELAY, RATE_LIMIT_MAX_DELAY)
+        if retryAfter is None:
+            retryAfter = Connect._parseRateLimitReset(responseHeaders)
 
-        # additive-increase throttle: nudge the inter-request delay up toward a sustainable pace. The
-        # auto-throttle is capped, but a larger user-set '--delay' is never lowered. It is monotonic,
-        # so a lost concurrent update across threads self-heals on the next hit.
-        conf.delay = max(conf.delay or 0, min(RATE_LIMIT_MAX_DELAY, (conf.delay or 0) + RATE_LIMIT_DELAY_STEP))
+        # exponential backoff (e.g. 1, 2, 4, 8,... seconds) when the target doesn't say how long to cool off
+        backoff = min(retryAfter if retryAfter is not None else RATE_LIMIT_DEFAULT_DELAY * 2 ** threadData.retriesCount, RATE_LIMIT_MAX_DELAY)
 
-        singleTimeWarnMessage("target appears to be rate-limiting requests; sqlmap is backing off and throttling accordingly (consider raising '--delay' or lowering '--threads')")
+        # auto-throttle (once per cool-off event, not per thread or retry): double the inter-request delay, which then
+        # decays back on each regular response (see getPage()), so the pace settles just under the target's limit. The
+        # user-set '--delay' is the floor that is never undercut
+        now = time.time()
+        if threadData.retriesCount == 0 and now >= (kb.get("rateLimitUntil") or 0):
+            if kb.get("rateLimitFloor") is None:
+                kb.rateLimitFloor = conf.delay or 0
+            conf.delay = min(RATE_LIMIT_MAX_DELAY, max(2 * (conf.delay or 0), RATE_LIMIT_INITIAL_DELAY))
+
+        # shared cool-off window, so the other threads hold off too (instead of hammering the target in the meantime)
+        kb.rateLimitUntil = max(kb.get("rateLimitUntil") or 0, now + backoff)
+
+        singleTimeWarnMessage("target appears to be rate-limiting requests. sqlmap is backing off accordingly (consider raising the value of option '--delay' or lowering the value of option '--threads')")
         logger.debug("rate-limited (HTTP %d)%s; sleeping %.1f second(s), inter-request delay now %.1f second(s)" % (code, " honoring 'Retry-After'" if retryAfter is not None else "", backoff, conf.delay))
 
-        time.sleep(backoff)
+        _ = time.time()
+        time.sleep(max(0, kb.rateLimitUntil - time.time()))
+        threadData.excludedTime += calculateDeltaSeconds(_)
         return Connect._retryProxy(**kwargs)
+
+    @staticmethod
+    def _failureType(page, code, incomplete=False):
+        """
+        Returns the kind of a response that could be a result of a temporary problem (e.g. overloaded server)
+        """
+
+        retVal = None
+
+        if (kb.originalPage is None or code != kb.originalCode) and ((code or 0) >= _http_client.INTERNAL_SERVER_ERROR or code == _http_client.REQUEST_TIMEOUT):
+            retVal = code
+        elif incomplete:
+            retVal = "incomplete"
+        elif not page and (code == kb.originalCode if kb.originalPage else kb.originalPage is None and code == _http_client.OK):
+            retVal = "empty"
+
+        return retVal
+
+    @staticmethod
+    def checkInband(payload=None):
+        """
+        Makes sure (after a failed retrieval) that the first successful in-band (i.e. error-based or UNION query) payload,
+        being remembered by the previous calls, still works. Returns False if the retrieval should be repeated
+        """
+
+        technique = getTechnique()
+
+        if kb.testMode or kb.bruteMode:
+            return True
+        elif payload is not None:
+            kb.knownAnswers.setdefault(technique, payload)
+            return True
+        elif technique not in kb.knownAnswers:
+            return True
+
+        def check():
+            threadData = getCurrentThreadData()
+            page, headers, _ = Connect.queryPage(kb.knownAnswers[technique], content=True, raise404=False)
+            incrementCounter(technique)
+
+            candidates = [page, listToStrValue(headers.values()) if headers else None]
+            candidates.extend(_[-1] for _ in (threadData.lastHTTPError, threadData.lastRedirectMsg) if _ and _[0] == threadData.lastRequestUID)
+
+            return any(kb.chars.start.lower() in getUnicode(_ or "").lower() for _ in candidates)
+
+        return Connect.checkTarget(check)
+
+    @staticmethod
+    def checkTarget(check):
+        """
+        Makes sure that the target still gives a known answer. Returns False if it had to be waited for (i.e. results
+        obtained in the meantime can't be trusted), while an exception is being raised if it didn't recover at all
+        """
+
+        if check():
+            kb.targetLost = False
+            return True
+
+        if not kb.targetLost:
+            singleTimeWarnMessage("target stopped giving the expected answers (e.g. outage or expired session). sqlmap is going to wait for it to recover")
+
+            for delay in TARGET_RECOVERY_DELAYS:
+                time.sleep(delay)
+                if not kb.threadContinue:
+                    break
+                elif check():
+                    kb.reproducedFailures.clear()
+                    return False
+
+        kb.targetLost = True
+        raise SqlmapConnectionException("target does not give the expected answers any more (e.g. expired session or blocked access). Please check it and rerun to continue")
 
     @staticmethod
     def _connReadProxy(conn):
@@ -313,7 +446,7 @@ class Connect(object):
                         break
 
                     if sum(len(_) for _ in parts) > MAX_CONNECTION_TOTAL_SIZE:
-                        warnMsg = "too large response detected. Automatically trimming it"
+                        warnMsg = "response too large. Automatically trimming it"
                         singleTimeWarnMessage(warnMsg)
                         kb.respTruncated = True
                         break
@@ -359,12 +492,18 @@ class Connect(object):
         finalCode = kwargs.get("finalCode", False)
         chunked = kwargs.get("chunked", False) or conf.chunked
 
+        threadData = getCurrentThreadData()
+        start = time.time()
+
         if isinstance(conf.delay, (int, float)) and conf.delay > 0:
             time.sleep(conf.delay)
 
-        start = time.time()
+        if (kb.get("rateLimitUntil") or 0) > time.time():  # i.e. another thread hit the rate limit
+            time.sleep(max(0, kb.rateLimitUntil - time.time()))
 
-        threadData = getCurrentThreadData()
+        threadData.excludedTime += calculateDeltaSeconds(start)     # Note: (inter-request) waiting is not a response time (e.g. for time-based SQLi)
+        start, excludedTime = time.time(), threadData.excludedTime
+
         with kb.locks.request:
             kb.requestCounter += 1
             threadData.lastRequestUID = requestUID = kb.requestCounter
@@ -421,7 +560,7 @@ class Connect(object):
                     dataToStdout("\n")
 
                     if not valid:
-                        errMsg = "problem occurred while loading cookies from file '%s'" % conf.liveCookies
+                        errMsg = "live cookies file '%s' is still empty or non-existent after %d seconds" % (conf.liveCookies, LIVE_COOKIES_TIMEOUT)
                         raise SqlmapValueException(errMsg)
 
                 with openFile(conf.liveCookies) as f:
@@ -445,7 +584,6 @@ class Connect(object):
                 chunked = False
 
             elif chunked:
-                post = _urllib.parse.unquote(post)
                 post = chunkSplitPostData(post)
 
         webSocket = url.lower().startswith("ws")
@@ -454,20 +592,21 @@ class Connect(object):
             url = _urllib.parse.urljoin(conf.url, url)
 
         # flag to know if we are dealing with the same target host
-        target = checkSameHost(url, conf.url)
+        target = checkSameHost(url, conf.url) and not kwargs.get("downgraded", False)
 
         if not retrying:
             # Reset the number of connection retries
             threadData.retriesCount = 0
 
         # fix for known issue when urllib2 just skips the other part of provided
-        # url splitted with space char while urlencoding it in the later phase
+        # url split with space char while urlencoding it in the later phase
         url = url.replace(" ", "%20")
 
         if "://" not in url:
             url = "http://%s" % url
 
         conn = None
+        threadData.lastIncomplete = False
         page = None
         code = None
         status = None
@@ -513,6 +652,9 @@ class Connect(object):
                         get = urlencode(get, safe="%%&=-_%s" % (conf.paramDel or ""), limit=True)
 
                 if get:
+                    if conf.skipUrlEncode:  # Note: (raw) spaces, control and non-ASCII characters can't be a part of the request line
+                        get = _urllib.parse.quote(getBytes(get), safe=string.punctuation)
+
                     if '?' in url:
                         url = "%s%s%s" % (url, DEFAULT_GET_POST_DELIMITER, get)
                         requestMsg += "%s%s" % (DEFAULT_GET_POST_DELIMITER, get)
@@ -530,14 +672,14 @@ class Connect(object):
             requestMsg += " %s" % _http_client.HTTPConnection._http_vsn_str
 
             # Prepare HTTP headers
-            headers = forgeHeaders({HTTP_HEADER.COOKIE: cookie, HTTP_HEADER.USER_AGENT: ua, HTTP_HEADER.REFERER: referer, HTTP_HEADER.HOST: host or getHeader(dict(conf.httpHeaders), HTTP_HEADER.HOST) or getHostHeader(url)}, base=None if target else {})
+            headers = forgeHeaders({HTTP_HEADER.COOKIE: cookie, HTTP_HEADER.USER_AGENT: ua, HTTP_HEADER.REFERER: referer, HTTP_HEADER.HOST: target and (host or getHeader(dict(conf.httpHeaders), HTTP_HEADER.HOST)) or getHostHeader(url)}, base=None if target else {})
             # WebSocket builds its own default Host, but must preserve explicit overrides.
             customWsHost = webSocket and bool(host or getHeader(dict(conf.httpHeaders), HTTP_HEADER.HOST) or getHeader(auxHeaders, HTTP_HEADER.HOST) is not None)
 
             if HTTP_HEADER.COOKIE in headers:
                 cookie = headers[HTTP_HEADER.COOKIE]
 
-            if kb.authHeader:
+            if kb.authHeader and target:
                 headers[HTTP_HEADER.AUTHORIZATION] = kb.authHeader
 
             if kb.proxyAuthHeader:
@@ -560,7 +702,7 @@ class Connect(object):
                 headers[HTTP_HEADER.CONTENT_TYPE] = POST_HINT_CONTENT_TYPES.get(kb.postHint, DEFAULT_CONTENT_TYPE if unArrayizeValue(conf.base64Parameter) != HTTPMETHOD.POST else PLAIN_TEXT_CONTENT_TYPE)
 
             if headers.get(HTTP_HEADER.CONTENT_TYPE) == POST_HINT_CONTENT_TYPES[POST_HINT.MULTIPART]:
-                warnMsg = "missing 'boundary parameter' in '%s' header. " % HTTP_HEADER.CONTENT_TYPE
+                warnMsg = "missing 'boundary' parameter in '%s' header. " % HTTP_HEADER.CONTENT_TYPE
                 warnMsg += "Will try to reconstruct"
                 singleTimeWarnMessage(warnMsg)
 
@@ -612,12 +754,14 @@ class Connect(object):
                 url = getBytes(url)  # Note: Python3 requires text while Python2 has problems when mixing text with binary POST
 
             if webSocket:
+                from lib.request.http2 import proxy_tuple
+
                 ws = websocket.WebSocket()
                 try:
                     ws.settimeout(WEBSOCKET_INITIAL_TIMEOUT if kb.webSocketRecvCount is None else timeout)
                     wsHeaders = tuple("%s: %s" % (getUnicode(key), getUnicode(value)) for key, value in headers.items() if getUnicode(key).upper() != HTTP_HEADER.HOST.upper())
-                    ws.connect(url, header=wsHeaders, cookie=cookie, hostHeader=getHeader(headers, HTTP_HEADER.HOST) if customWsHost else None)
-                    ws.send(urldecode(post or ""))
+                    ws.connect(url, header=wsHeaders, cookie=cookie, hostHeader=getHeader(headers, HTTP_HEADER.HOST) if customWsHost else None, proxy=proxy_tuple(conf.proxy, conf.proxyCred) if not (conf.proxy or "").lower().startswith("socks") else None)  # Note: SOCKS proxy is being used through the (patched) socket module
+                    ws.send((post or "") if kb.postHint else urldecode(post or ""))    # Note: (e.g.) JSON message is not URL encoded (i.e. '+' and '%41' have to be sent as is)
 
                     _page = []
 
@@ -626,7 +770,7 @@ class Connect(object):
                             try:
                                 _page.append(ws.recv())
                                 if sum(len(_) for _ in _page) > MAX_CONNECTION_TOTAL_SIZE:
-                                    warnMsg = "too large websocket response detected. Automatically trimming it"
+                                    warnMsg = "WebSocket response too large. Automatically trimming it"
                                     singleTimeWarnMessage(warnMsg)
                                     break
                             except (websocket.WebSocketTimeoutException, websocket.WebSocketNormalClosureException):
@@ -684,7 +828,7 @@ class Connect(object):
                         post = urldecode(post, convall=True)
                         post = encodeBase64(post, safe=conf.base64Safe)
 
-                if target and cmdLineOptions.method or method and method not in (HTTPMETHOD.GET, HTTPMETHOD.POST):
+                if target and cmdLineOptions.method or method and (method not in (HTTPMETHOD.GET, HTTPMETHOD.POST) or method == HTTPMETHOD.GET and post is not None):  # Note: e.g. GET with a body (would be turned into POST)
                     req = MethodRequest(url, post, headers)
                     req.set_method(cmdLineOptions.method or method)
                 elif url is not None:
@@ -746,6 +890,9 @@ class Connect(object):
                     from lib.request.http2 import open_url as http2OpenUrl
                     from lib.request.http2 import proxy_tuple
 
+                    if not url.lower().startswith("https://"):
+                        raise SqlmapGenericException("switch '--http2' supports only HTTPS targets (URL '%s')" % url)
+
                     # Note: (preemptive) Basic authentication, as urllib's handlers are bypassed
                     if (conf.authType or "").lower() == AUTH_TYPE.BASIC and conf.authUsername is not None and HTTP_HEADER.AUTHORIZATION not in headers:
                         headers[HTTP_HEADER.AUTHORIZATION] = "Basic %s" % encodeBase64("%s:%s" % (conf.authUsername, conf.authPassword or ""), binary=False)
@@ -753,7 +900,7 @@ class Connect(object):
                     try:
                         h2proxy = proxy_tuple(conf.proxy, conf.proxyCred)
                     except ValueError:
-                        raise SqlmapMissingDependence("native HTTP/2 client does not support SOCKS proxies (omit '--http2' or use an HTTP proxy)")
+                        raise SqlmapMissingDependence("native HTTP/2 client does not support SOCKS proxies (omit switch '--http2' or use an HTTP proxy)")
 
                     # Note: cookie jar handling (i.e. Set-Cookie), as urllib's HTTPCookieProcessor is bypassed
                     if conf.cj is not None and HTTP_HEADER.COOKIE not in headers:
@@ -771,7 +918,8 @@ class Connect(object):
                     else:
                         if conf.cj is not None:
                             try:
-                                conf.cj.extract_cookies(conn, req)
+                                for _ in conn.history + [conn]:
+                                    conf.cj.extract_cookies(_, _urllib.request.Request(_.geturl()))
                             except Exception as ex:
                                 logger.debug("problem occurred while storing HTTP/2 cookies ('%s')" % getSafeExString(ex))
 
@@ -824,16 +972,19 @@ class Connect(object):
                     code = None
                     responseHeaders = {}
 
+                length = getUnicode(responseHeaders.get(HTTP_HEADER.CONTENT_LENGTH) or "")
+                threadData.lastIncomplete = bool(page) and not hasattr(conn, "redurl") and method != HTTPMETHOD.HEAD and isDigit(length) and len(page) < min(int(length), MAX_CONNECTION_READ_SIZE)
+
                 page = decodePage(page, responseHeaders.get(HTTP_HEADER.CONTENT_ENCODING), responseHeaders.get(HTTP_HEADER.CONTENT_TYPE), percentDecode=not crawling)
                 status = getUnicode(conn.msg) if conn and getattr(conn, "msg", None) else None
 
             kb.connErrorCounter = 0
 
             if not refreshing:
-                refresh = responseHeaders.get(HTTP_HEADER.REFRESH, "").split("url=")[-1].strip()
+                refresh = re.sub(r"(?i)\A[\s\d.]*[;,]?\s*(url\s*=\s*)?", "", responseHeaders.get(HTTP_HEADER.REFRESH, "")).strip("'\" ")
 
                 if extractRegexResult(META_REFRESH_REGEX, page):
-                    refresh = extractRegexResult(META_REFRESH_REGEX, page)
+                    refresh = htmlUnescape(extractRegexResult(META_REFRESH_REGEX, page))
 
                     debugMsg = "got HTML meta refresh header"
                     logger.debug(debugMsg)
@@ -842,28 +993,47 @@ class Connect(object):
                     refresh = extractRegexResult(JAVASCRIPT_HREF_REGEX, page)
 
                     if refresh:
-                        debugMsg = "got Javascript redirect logic"
+                        debugMsg = "got JavaScript redirect logic"
                         logger.debug(debugMsg)
+
+                if refresh:
+                    try:
+                        _urllib.parse.urljoin(url, refresh)
+                    except ValueError:  # e.g. 'http://['
+                        refresh = None
 
                 if refresh:
                     if kb.alwaysRefresh is None:
                         msg = "got a refresh intent "
-                        msg += "(redirect like response common to login pages) to '%s'. " % refresh
-                        msg += "Do you want to apply it from now on? [Y/n]"
+                        msg += "(redirect-like response common to login pages) to '%s'. " % refresh
+                        msg += "Do you want to apply it from now on? [Y/n] "
 
                         kb.alwaysRefresh = readInput(msg, default='Y', boolean=True)
 
                     if kb.alwaysRefresh:
+                        origin = url
+
                         if re.search(r"\Ahttps?://", refresh, re.I):
                             url = refresh
                         else:
                             url = _urllib.parse.urljoin(url, refresh)
+
+                        # Note: honoring the announced delay (e.g. 'content="3; url=..."'), as some anti-bot challenges (e.g. Anubis) reject the premature follow-ups
+                        delay = re.search(r"(?i)\A\s*(\d+)\s*[;,]", responseHeaders.get(HTTP_HEADER.REFRESH, "")) or re.search(r'(?i)<meta http-equiv="?refresh"?[^>]+content="?\s*(\d+)\s*[;,]', page or "")
+                        if delay:
+                            time.sleep(min(int(delay.group(1)), MAX_REFRESH_DELAY))
+                            threadData.excludedTime += min(int(delay.group(1)), MAX_REFRESH_DELAY)
 
                         threadData.lastRedirectMsg = (threadData.lastRequestUID, page)
                         kwargs["refreshing"] = True
                         kwargs["url"] = url
                         kwargs["get"] = None
                         kwargs["post"] = None
+
+                        # Note: same rule as for HTTP redirects (credentials are not to be forwarded to a different host or over a downgraded connection)
+                        kwargs["downgraded"] = url.lower().startswith("http://") and (origin.lower().startswith("https://") or kwargs.get("downgraded", False))
+                        if not checkSameHost(origin, url) or kwargs["downgraded"]:
+                            kwargs["cookie"] = kwargs["host"] = kwargs["auxHeaders"] = None
 
                         try:
                             return Connect._getPageProxy(**kwargs)
@@ -908,7 +1078,7 @@ class Connect(object):
                 return None, None, None
 
             try:
-                page = ex.read() if not skipRead else None
+                page = ex.read(MAX_CONNECTION_READ_SIZE) if not skipRead else None  # Note: older Python 3 versions (e.g. 3.9) allocate the whole requested size for each response
                 responseHeaders = ex.info()
                 responseHeaders[URI_HTTP_HEADER] = ex.geturl()
                 responseHeaders = patchHeaders(responseHeaders)
@@ -924,6 +1094,11 @@ class Connect(object):
                 pass
             finally:
                 page = getUnicode(page)
+
+                try:
+                    ex.close()
+                except Exception:
+                    pass
 
             code = ex.code
             status = getUnicode(getattr(ex, "reason", None) or getSafeExString(ex).split(": ", 1)[-1])
@@ -964,14 +1139,14 @@ class Connect(object):
                 authrefresh.refresh(authVersion)
                 authRetry = True
             elif ex.code not in (conf.ignoreCode or []):
-                if ex.code == TOO_MANY_REQUESTS_HTTP_CODE or (ex.code == _http_client.SERVICE_UNAVAILABLE and Connect._parseRetryAfter(responseHeaders) is not None):
+                if ex.code == TOO_MANY_REQUESTS_HTTP_CODE or (ex.code == _http_client.SERVICE_UNAVAILABLE and Connect._parseRetryAfter(responseHeaders) is not None) or (ex.code in (_http_client.FORBIDDEN, _http_client.SERVICE_UNAVAILABLE) and Connect._isCoolOffPage(page)):
                     retried = Connect._rateLimitRetry(responseHeaders, ex.code, **kwargs)
                     if retried is not None:
                         return retried
-                    debugMsg = "target kept rate-limiting after %d retries (%d)" % (conf.retries, code)
-                    logger.debug(debugMsg)
-                elif ex.code == _http_client.UNAUTHORIZED:
-                    errMsg = "not authorized, try to provide right HTTP "
+                    warnMsg = "target kept rate-limiting despite the backing off (%d)" % code
+                    singleTimeWarnMessage(warnMsg)
+                elif ex.code == _http_client.UNAUTHORIZED and not antibot.isAnubisChallenge(page):
+                    errMsg = "not authorized. Try to provide the right HTTP "
                     errMsg += "authentication type and valid credentials (%d). " % code
                     errMsg += "If this is intended, try to rerun by providing "
                     errMsg += "a valid value for option '--ignore-code'"
@@ -984,7 +1159,7 @@ class Connect(object):
                     return Connect.getPage(**kwargs)
                 elif ex.code == _http_client.REQUEST_URI_TOO_LONG:
                     warnMsg = "request URI is marked as too long by the target. "
-                    warnMsg += "you are advised to try a switch '--no-cast' and/or '--no-escape'"
+                    warnMsg += "You are advised to try switches '--no-cast' and/or '--no-escape'"
                     singleTimeWarnMessage(warnMsg)
                 elif ex.code == _http_client.NOT_FOUND:
                     if raise404:
@@ -1011,7 +1186,7 @@ class Connect(object):
                     debugMsg = "got HTTP error code: %d ('%s')" % (code, status)
                     logger.debug(debugMsg)
 
-        except (_urllib.error.URLError, socket.error, socket.timeout, _http_client.HTTPException, struct.error, binascii.Error, ProxyError, SqlmapCompressionException, WebSocketException, TypeError, ValueError, OverflowError, AttributeError, OSError, AssertionError, KeyError):
+        except (_urllib.error.URLError, socket.error, socket.timeout, _http_client.HTTPException, struct.error, binascii.Error, ProxyError, SqlmapCompressionException, WebSocketException, TypeError, ValueError, OverflowError, AttributeError, OSError, AssertionError, KeyError, IndexError):  # Note: IndexError in case of an empty Digest challenge value (e.g. 'opaque=')
             tbMsg = traceback.format_exc()
 
             if conf.debug:
@@ -1068,7 +1243,7 @@ class Connect(object):
                 warnMsg += "from the target URL"
             elif "Handshake status" in tbMsg:
                 status = re.search(r"Handshake status ([\d]{3})", tbMsg)
-                errMsg = "websocket handshake status %s" % status.group(1) if status else "unknown"
+                errMsg = "WebSocket handshake status %s" % (status.group(1) if status else "unknown")
                 raise SqlmapConnectionException(errMsg)
             elif "SqlmapCompressionException" in tbMsg:
                 warnMsg = "problems with response (de)compression"
@@ -1106,6 +1281,13 @@ class Connect(object):
                     logger.critical(warnMsg)
                 else:
                     logger.debug(warnMsg)
+
+                # Note: giving some time to the target to recover (e.g. restart of a web server), except where payloads themselves could be the reason (e.g. WAF)
+                if threadData.retriesCount and kb.originalPage and not any((kb.testMode, kb.bruteMode, "timed out" in tbMsg)):
+                    _ = time.time()
+                    time.sleep(2 ** threadData.retriesCount)
+                    threadData.excludedTime += calculateDeltaSeconds(_)
+
                 return Connect._retryProxy(**kwargs)
             elif kb.testMode or kb.multiThreadMode:
                 logger.critical(warnMsg)
@@ -1153,17 +1335,67 @@ class Connect(object):
 
         if authRetry:
             # Authentication latency is not evidence of a time-based SQL injection.
-            threadData.authRefreshTime += calculateDeltaSeconds(start)
+            threadData.excludedTime += calculateDeltaSeconds(start)
             kwargs["authRetried"] = True
             return Connect.getPage(**kwargs)
 
         # Dirty patch for Python3.11.0a7 (e.g. https://github.com/sqlmapproject/sqlmap/issues/5091)
-        if not sys.version.startswith("3.11."):
+        if not (sys.version_info[:2] == (3, 11) and sys.version_info.releaselevel != "final"):
             if conf.retryOn and re.search(conf.retryOn, page or "", re.I):
                 if threadData.retriesCount < conf.retries:
                     warnMsg = "forced retry of the request because of undesired page content"
                     logger.warning(warnMsg)
                     return Connect._retryProxy(**kwargs)
+
+        # Note: failed response is being repeated to distinguish a temporary problem from the regular behavior (e.g. HTTP 500 for each invalid SQL)
+        failure = Connect._failureType(page, code, threadData.lastIncomplete) if not any((skipRead, checking, crawling, refreshing, method == HTTPMETHOD.HEAD, kwargs.get("repeating"))) and target else None
+        if failure and kb.reproducedFailures.get(failure, 0) < MAX_REPRODUCED_FAILURES and not kb.threadException:
+            kwargs["repeating"] = kwargs["retrying"] = True
+            for _ in xrange(conf.retries if failure in kb.temporaryFailures or kb.originalPage is None else 1):
+                if kb.originalPage is None:
+                    kb.originalCode = None
+
+                threadData.excludedTime = excludedTime + calculateDeltaSeconds(start)     # Note: only the last response is the relevant one (e.g. for time-based SQLi), while everything before is excluded once (e.g. delay of the previous repeated request)
+                start, excludedTime = time.time(), threadData.excludedTime
+                page, responseHeaders, code = Connect._getPageProxy(**kwargs)
+                if Connect._failureType(page, code, threadData.lastIncomplete) != failure:
+                    logger.debug("temporary problem detected (%s)" % ("HTTP code %d" % failure if isinstance(failure, int) else "%s response" % failure))
+                    kb.temporaryFailures.add(failure)
+                    kb.reproducedFailures[failure] = 0
+                    break
+            else:
+                kb.reproducedFailures[failure] = kb.reproducedFailures.get(failure, 0) + 1
+            return page, responseHeaders, code
+
+        if not kwargs.get("challenged"):
+            agent = conf.parameters.get(PLACE.USER_AGENT)
+            if antibot.solveAnubis(page, url) or antibot.solveBrowser(page, responseHeaders, url):
+                threadData.excludedTime = excludedTime + calculateDeltaSeconds(start)    # Note: challenge (round-trip and solving) is not a response time (e.g. for time-based SQLi)
+                kwargs["challenged"] = True
+                if kwargs.get("ua") == agent:  # Note: User-Agent might have been changed (i.e. browser's one), while it is not the one being tested
+                    kwargs["ua"] = conf.parameters.get(PLACE.USER_AGENT)
+                return Connect.getPage(**kwargs)
+        elif kb.browserSolved and antibot.isBrowserChallenge(page, responseHeaders):
+            kb.browserFailed = True
+            singleTimeWarnMessage("target did not accept the clearance obtained by the browser (e.g. bound to its TLS fingerprint)")
+
+        # Note: without the original page (e.g. first request or crawling) it could be the regular content too (e.g. '<h1>Rate limiting</h1>'), hence, not insisting for minutes (nor changing proxies, as that resets the counter)
+        if Connect._isCoolOffPage(page) and (kb.originalPage is not None or threadData.retriesCount < conf.retries - bool(conf.proxyList)):
+            retried = Connect._rateLimitRetry(responseHeaders, code, **kwargs)
+            if retried is not None:
+                return retried
+            warnMsg = "target kept serving a rate-limiting page despite the backing off"
+            singleTimeWarnMessage(warnMsg)
+        else:
+            if kb.get("rateLimitFloor") is not None and (conf.delay or 0) > kb.rateLimitFloor:
+                conf.delay = max(kb.rateLimitFloor, conf.delay * RATE_LIMIT_DELAY_DECAY)
+
+            if responseHeaders and (responseHeaders.get("RateLimit-Remaining") or responseHeaders.get("X-RateLimit-Remaining") or "").strip() == "0":
+                # proactively waiting out (all threads) the announced window instead of running into the rate limit
+                reset = Connect._parseRateLimitReset(responseHeaders)
+                if reset:
+                    singleTimeWarnMessage("target announced that the rate-limit quota got exhausted. sqlmap is going to wait it out accordingly")
+                    kb.rateLimitUntil = max(kb.get("rateLimitUntil") or 0, time.time() + min(reset, RATE_LIMIT_MAX_DELAY))
 
         processResponse(page, responseHeaders, code, status)
 
@@ -1174,9 +1406,9 @@ class Connect(object):
                 requestMsg = re.sub(r"(\n[A-Z]+ ).+?( HTTP/\d)", r"\g<1>%s\g<2>" % getUnicode(_).replace("\\", "\\\\"), requestMsg, count=1)
 
                 if kb.resendPostOnRedirect is False:
-                    requestMsg = re.sub(r"(\[#\d+\]:\n)POST ", r"\g<1>GET ", requestMsg)
-                    requestMsg = re.sub(r"(?i)Content-length: \d+\n", "", requestMsg)
-                    requestMsg = re.sub(r"(?s)\n\n.+", "\n", requestMsg)
+                    requestMsg = re.sub(r"(\[#\d+\]:\r?\n)POST ", r"\g<1>GET ", requestMsg)
+                    requestMsg = re.sub(r"(?i)Content-length: \d+(\r?\n|\Z)", "", requestMsg)
+                    requestMsg = re.sub(r"(?s)\r?\n\r?\n.+", "\r\n", requestMsg)
 
                 responseMsg += "[#%d] (%s %s):\r\n" % (threadData.lastRequestUID, conn.code, status)
             elif "\n" not in responseMsg:
@@ -1246,6 +1478,9 @@ class Connect(object):
 
         postUrlEncode = kb.postUrlEncode
 
+        # Note: e.g. '%Ad' inside of a SQL identificator (e.g. `%Admin`) must not be mistaken for an (already) URL encoded character
+        percents = set(re.findall(r"%s([0-9a-fA-F]{2})" % (IDENTIFICATOR_CHAR_MARKER % ord('%')), value or ""))
+
         value = agent.adjustLateValues(value)
         payload = agent.extractPayload(value)
         threadData = getCurrentThreadData()
@@ -1306,21 +1541,13 @@ class Connect(object):
                         else:
                             value = "%s%s%s" % (hints[HINT.PREPEND], delimiter, value)
 
+                    if HINT.PADDING in hints and place in (PLACE.POST, PLACE.CUSTOM_POST):
+                        value = padPostBody(value, hints[HINT.PADDING], delimiter)
+
             logger.log(CUSTOM_LOGGING.PAYLOAD, safecharencode(payload.replace('\\', BOUNDARY_BACKSLASH_MARKER)).replace(BOUNDARY_BACKSLASH_MARKER, '\\'))
 
             if place == PLACE.CUSTOM_POST and kb.postHint:
-                if kb.postHint in (POST_HINT.SOAP, POST_HINT.XML) and not conf.skipXmlEncode:
-                    # payloads in SOAP/XML should have chars > and < replaced
-                    # with their HTML encoded counterparts
-                    payload = payload.replace("&#", SAFE_HEX_MARKER)
-                    payload = payload.replace('&', "&amp;").replace('>', "&gt;").replace('<', "&lt;").replace('"', "&quot;").replace("'", "&apos;")  # Reference: https://stackoverflow.com/a/1091953
-                    payload = payload.replace(SAFE_HEX_MARKER, "&#")
-                elif kb.postHint in (POST_HINT.JSON, POST_HINT.GRPC_WEB):
-                    payload = escapeJsonValue(payload)
-                elif kb.postHint == POST_HINT.JSON_LIKE:
-                    payload = payload.replace("'", REPLACEMENT_MARKER).replace('"', "'").replace(REPLACEMENT_MARKER, '"')
-                    payload = escapeJsonValue(payload)
-                    payload = payload.replace("'", REPLACEMENT_MARKER).replace('"', "'").replace(REPLACEMENT_MARKER, '"')
+                payload = escapePostHintValue(payload)
                 value = agent.replacePayload(value, payload)
             else:
                 # GET, POST, URI and Cookie payload needs to be thoroughly URL encoded
@@ -1328,15 +1555,36 @@ class Connect(object):
                     skip = False
 
                     if place == PLACE.COOKIE or place == PLACE.CUSTOM_HEADER and value.split(',')[0].upper() == HTTP_HEADER.COOKIE.upper():
+                        encode = not conf.url.endswith(".aspx") if kb.choices.cookieEncode is None else kb.choices.cookieEncode  # Reference: https://support.microsoft.com/en-us/kb/313282
+
+                        # Note: lots of platforms (e.g. Flask, Django, Java and Go) don't decode cookie values, hence encoded payloads can't work there
+                        match = re.search(r"([^=;\s]+)=%s" % re.escape(PAYLOAD_DELIMITER), value)
+                        origValue = conf.paramDict.get(place, {}).get(match.group(1)) if match else None
+                        if encode and origValue and match.group(1) not in kb.checkedCookies and re.search(r"\A[\w.-]+\Z", origValue):
+                            kb.checkedCookies.add(match.group(1))
+                            choice, kb.choices.cookieEncode = kb.choices.cookieEncode, False
+                            try:
+                                encode = Connect.queryPage(agent.replacePayload(value, "".join("%%%02x" % ord(_) for _ in origValue)), place, raise404=False, disableTampering=True) or not Connect.queryPage(agent.replacePayload(value, origValue), place, raise404=False, disableTampering=True)
+                            finally:
+                                kb.choices.cookieEncode = choice
+
+                            if choice and not encode:
+                                logger.info("turning off URL encoding of cookie values as the target does not decode them")
+                                kb.choices.cookieEncode = False
+
                         if kb.choices.cookieEncode is None:
-                            msg = "do you want to URL encode cookie values (implementation specific)? %s" % ("[Y/n]" if not conf.url.endswith(".aspx") else "[y/N]")  # Reference: https://support.microsoft.com/en-us/kb/313282
-                            kb.choices.cookieEncode = readInput(msg, default='Y' if not conf.url.endswith(".aspx") else 'N', boolean=True)
+                            msg = "do you want to URL encode cookie values (implementation specific)? %s" % ("[Y/n]" if encode else "[y/N]")
+                            kb.choices.cookieEncode = readInput(msg, default='Y' if encode else 'N', boolean=True)
                         if not kb.choices.cookieEncode:
                             skip = True
 
                     if not skip:
                         if place in (PLACE.POST, PLACE.CUSTOM_POST):  # potential problems in other cases (e.g. URL encoding of whole URI - including path)
                             value = urlencode(value, safe="%%&=-_%s" % (conf.paramDel or ""), spaceplus=kb.postSpaceToPlus)
+                        if not kb.tamperFunctions:
+                            for _ in percents:
+                                payload = payload.replace("%%%s" % _, "%%25%s" % _)
+
                         payload = urlencode(payload, safe='%', spaceplus=kb.postSpaceToPlus)
                         value = agent.replacePayload(value, payload)
                         postUrlEncode = False
@@ -1420,14 +1668,17 @@ class Connect(object):
                 if urlencode(parameter) in paramString:
                     parameter = urlencode(parameter)
 
-                # Note: anchor to a real parameter boundary (start or right after '&'/a quote) so that
-                # adjusting e.g. 'token' does not match inside a longer name like 'csrf_token'/'user_token'
-                # and rewrite the wrong parameter (which broke anti-CSRF token injection)
-                match = re.search(r"(?i)(?:\A|(?<=&))%s=[^&]*" % re.escape(parameter), paramString)
+                # Note: anchor to a real parameter boundary (start or right after the active parameter
+                # delimiter - '&' by default, option '--param-del' otherwise) so that adjusting e.g.
+                # 'token' does not match inside a longer name like 'csrf_token'/'user_token' and rewrite
+                # the wrong parameter (which broke anti-CSRF token injection); the value span has to
+                # stop at that same delimiter or a following parameter gets swallowed and dropped
+                delimiter = conf.paramDel or DEFAULT_GET_POST_DELIMITER
+                match = re.search(r"(?is)(?:\A|(?<=%s))%s=.*?(?=%s|\Z)" % (re.escape(delimiter), re.escape(parameter), re.escape(delimiter)), paramString)
                 if match:
                     retVal = "%s%s=%s%s" % (paramString[:match.start()], parameter, newValue, paramString[match.end():])
                 else:
-                    match = re.search(r"(?i)[\"']%s[\"']\s*:\s*[\"'](?P<value>[^\"']*)" % re.escape(parameter), paramString)
+                    match = re.search(r"(?i)[\"']%s[\"']\s*:\s*[\"'](?P<value>[^\"']*)" % re.escape(parameter), paramString) or kb.postHint == POST_HINT.MULTIPART and re.search(r"(?is)\bname=\"?%s\"?[ \t]*(?=[\r\n;])[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n(?P<value>.*?)(?=\r?\n--)" % re.escape(parameter), paramString)
                     if match:
                         retVal = "%s%s%s" % (paramString[:match.start("value")], newValue, paramString[match.end("value"):])
 
@@ -1467,19 +1718,19 @@ class Connect(object):
 
                     match = re.search(r"String\.fromCharCode\(([\d+, ]+)\)", token.value)
                     if match:
-                        token.value = "".join(_unichr(int(_)) for _ in match.group(1).replace(' ', "").split(','))
+                        token.value = "".join(_unichr(int(_) & 0xffff) for _ in re.findall(r"\d+", match.group(1)))  # Note: same as in JavaScript (UTF-16 code units)
 
                 if not token:
                     if conf.csrfUrl and conf.csrfToken and conf.csrfUrl != conf.url and code == _http_client.OK:
                         if headers and PLAIN_TEXT_CONTENT_TYPE in headers.get(HTTP_HEADER.CONTENT_TYPE, ""):
                             token.name = conf.csrfToken
-                            token.value = page
+                            token.value = (page or "").strip()
 
                     if not token and conf.cj and any(re.search(conf.csrfToken, _.name, re.I) for _ in conf.cj):
                         for _ in conf.cj:
                             if re.search(conf.csrfToken, _.name, re.I):
-                                token.name, token.value = _.name, _.value
-                                if not any(re.search(conf.csrfToken, ' '.join(_), re.I) for _ in (conf.paramDict.get(PLACE.GET, {}), conf.paramDict.get(PLACE.POST, {}))):
+                                token.name, token.value = _.name, _.value or ""  # Note: 'Set-Cookie: foo' (i.e. without '=') has a value of None
+                                if not any(re.search(conf.csrfToken, ' '.join(_), re.I) for _ in (conf.paramDict.get(PLACE.GET, {}), conf.paramDict.get(PLACE.POST, {}))) and not any(isCsrfHeader(_[0], token.name) for _ in conf.httpHeaders):
                                     if post:
                                         post = "%s%s%s=%s" % (post, conf.paramDel or DEFAULT_GET_POST_DELIMITER, token.name, token.value)
                                     elif get:
@@ -1504,27 +1755,31 @@ class Connect(object):
                 for candidate in (PLACE.GET, PLACE.POST, PLACE.CUSTOM_POST, PLACE.URI):
                     if candidate in conf.parameters:
                         if candidate == PLACE.URI and uri:
-                            uri = _adjustParameter(uri, token.name, encoded)
+                            base, _, query = uri.partition('?')     # Note: adjusting (only) the query part, as the token can be right after the '?'
+                            uri = "%s?%s" % (base, _adjustParameter(query, token.name, encoded)) if query else uri
                         elif candidate == PLACE.GET and get:
                             get = _adjustParameter(get, token.name, encoded)
                         elif candidate in (PLACE.POST, PLACE.CUSTOM_POST) and post:
-                            post = _adjustParameter(post, token.name, encoded if candidate == PLACE.POST else token.value)
+                            post = _adjustParameter(post, token.name, encoded if candidate == PLACE.POST or kb.postUrlEncode and not kb.postHint else token.value)
 
                 for i in xrange(len(conf.httpHeaders)):
                     if conf.httpHeaders[i][0].lower() == token.name.lower():
                         conf.httpHeaders[i] = (conf.httpHeaders[i][0], token.value)
+                    elif isCsrfHeader(conf.httpHeaders[i][0], token.name):
+                        conf.httpHeaders[i] = (conf.httpHeaders[i][0], re.sub(r"[\r\n]+", "", urldecode(token.value, convall=True, spaceplus=False)))  # Note: same as in JavaScript frameworks (decoded value of the cookie)
 
         if conf.rParam:
-            def _randomizeParameter(paramString, randomParameter):
+            def _randomizeParameter(paramString, randomParameter, delimiter=conf.paramDel):
                 retVal = paramString
-                # Note: anchor to a real parameter boundary (start, or the '&'/';' delimiter with any
+                delimiter = re.escape(delimiter or "&;")
+                # Note: anchor to a real parameter boundary (start, or the ('&'/';' by default) delimiter with any
                 # following space), like _adjustParameter, so randomizing 'id' does not match inside a
                 # longer name such as 'user-id'/'session-id'; the captured prefix is kept on replace
-                match = re.search(r"(?:\A|[&;]\s*)%s=(?P<value>[^&;]*)" % re.escape(randomParameter), paramString)
+                match = re.search(r"(?:\A|[%s]\s*)%s=(?P<value>[^%s]*)" % (delimiter, re.escape(randomParameter), delimiter), paramString)
                 if match:
                     origValue = match.group("value")
                     newValue = randomizeParameterValue(origValue) if randomParameter not in kb.randomPool else random.sample(kb.randomPool[randomParameter], 1)[0]
-                    retVal = re.sub(r"(\A|[&;]\s*)%s=[^&;]*" % re.escape(randomParameter), lambda m: "%s%s=%s" % (m.group(1), randomParameter, newValue), paramString)
+                    retVal = re.sub(r"(\A|[%s]\s*)%s=[^%s]*" % (delimiter, re.escape(randomParameter), delimiter), lambda m: "%s%s=%s" % (m.group(1), randomParameter, newValue), paramString)
                 else:
                     match = re.search(r"(\A|\b)(%s\b[^\w]+)(?P<value>\w+)" % re.escape(randomParameter), paramString)
                     if match:
@@ -1541,7 +1796,7 @@ class Connect(object):
                         elif item in (PLACE.POST, PLACE.CUSTOM_POST) and post:
                             post = _randomizeParameter(post, randomParameter)
                         elif item == PLACE.COOKIE and cookie:
-                            cookie = _randomizeParameter(cookie, randomParameter)
+                            cookie = _randomizeParameter(cookie, randomParameter, conf.cookieDel)
                         elif item == PLACE.URI and uri:
                             uri = _randomizeParameter(uri, randomParameter)
 
@@ -1622,23 +1877,34 @@ class Connect(object):
                     del variables[variable]
                     variables[unsafeVariableNaming(variable)] = entry
 
-            uri = variables["uri"]
-            cookie = variables["cookie"]
+            # Note: (HTTP) parameters could have the same names, while provided code can delete those or reuse the names for something else (e.g. imported Cookie class)
+            skip = ["__builtins__"]
+
+            if originals["uri"] is uri:
+                skip.append("uri")
+                uri = variables.get("uri") if isinstance(variables.get("uri"), (six.string_types, type(None))) else uri
+
+            if originals["cookie"] is cookie:
+                skip.append("cookie")
+                cookie = variables.get("cookie") if isinstance(variables.get("cookie"), (six.string_types, type(None))) else cookie
 
             for name, entry in variables.items():
-                if name != "__builtins__" and originals.get(name, "") != entry:
+                if name not in skip and originals.get(name, "") != entry:
                     if isinstance(entry, (int, float, six.string_types, six.binary_type)):
                         found = False
+                        unquoted = isinstance(entry, (int, float))
                         entry = getUnicode(entry, UNICODE_ENCODING)
+                        entry = entry.lower() if isinstance(variables[name], bool) and kb.postHint in (POST_HINT.JSON, POST_HINT.JSON_LIKE, POST_HINT.GRPC_WEB) else entry
 
                         if kb.postHint == POST_HINT.MULTIPART:
-                            boundary = "--%s" % re.search(r"boundary=([^\s]+)", contentType).group(1)
+                            boundary = extractRegexResult(r"boundary=\"?(?P<result>[^\s;\"]+)", contentType) or findMultipartPostBoundary(post)
                             if boundary:
+                                boundary = "--%s" % boundary
                                 parts = post.split(boundary)
                                 match = re.search(r'\bname="%s"' % re.escape(name), post)
-                                if not match and parts:
+                                if not match and len(parts) > 1:
                                     parts.insert(2, parts[1])
-                                    parts[2] = re.sub(r'\bname="[^"]+".*', 'name="%s"' % re.escape(name), parts[2])
+                                    parts[2] = re.sub(r'\bname="[^"]+"[^\r\n]*', lambda _: 'name="%s"' % name, parts[2])
                                 for i in xrange(len(parts)):
                                     part = parts[i]
                                     if re.search(r'\bname="%s"' % re.escape(name), part):
@@ -1647,7 +1913,7 @@ class Connect(object):
                                             found = True
                                             first = match.group(0)
                                             second = part[len(first):]
-                                            second = re.sub(r"(?s).+?(\r?\n?\-*\Z)", r"%s\g<1>" % re.escape(entry), second)
+                                            second = re.sub(r"(?s).+?(\r?\n?\-*\Z)", lambda _: "%s%s" % (entry, _.group(1)), second)
                                             parts[i] = "%s%s" % (first, second)
                                 post = boundary.join(parts)
 
@@ -1665,10 +1931,10 @@ class Connect(object):
                                 if match:
                                     quote = match.group(0)[0]
                                     post = post.replace("\\%s" % quote, BOUNDARY_BACKSLASH_MARKER)
-                                    match = re.search(r"(%s%s%s:\s*)(\d+|%s[^%s]*%s)" % (quote, re.escape(name), quote, quote, quote, quote), post)
+                                    match = re.search(r"(%s%s%s:\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|%s[^%s]*%s)" % (quote, re.escape(name), quote, quote, quote, quote), post)
                                     if match:
                                         found = True
-                                        post = post.replace(match.group(0), "%s%s" % (match.group(1), entry if entry.isdigit() else "%s%s%s" % (match.group(0)[0], entry, match.group(0)[0])))
+                                        post = post.replace(match.group(0), "%s%s" % (match.group(1), entry if unquoted or entry.isdigit() and match.group(2)[0] != quote else "%s%s%s" % (quote, escapePostHintValue(entry), quote)))
                                     post = post.replace(BOUNDARY_BACKSLASH_MARKER, "\\%s" % quote)
 
                             regex = r"\b(%s)\b([^\w]+)(\w+)" % re.escape(name)
@@ -1700,7 +1966,7 @@ class Connect(object):
                                     match = re.search(r"['\"]", post)
                                     if match:
                                         quote = match.group(0)
-                                        post = re.sub(r"\}\Z", "%s%s}" % (',' if re.search(r"\w", post) else "", "%s%s%s:%s" % (quote, name, quote, entry if entry.isdigit() else "%s%s%s" % (quote, entry.replace('\\', r'\\'), quote))), post)
+                                        post = re.sub(r"\}\Z", "%s%s}" % (',' if re.search(r"\w", post) else "", "%s%s%s:%s" % (quote, name, quote, entry if unquoted or entry.isdigit() else "%s%s%s" % (quote, escapePostHintValue(entry).replace('\\', r'\\'), quote))), post)
                                 else:
                                     post += "%s%s=%s" % (delimiter, name, entry)
                             elif get is not None:
@@ -1715,7 +1981,7 @@ class Connect(object):
             if place not in (PLACE.POST, PLACE.CUSTOM_POST) and hasattr(post, UNENCODED_ORIGINAL_VALUE):
                 post = getattr(post, UNENCODED_ORIGINAL_VALUE)
             elif postUrlEncode:
-                post = urlencode(post, spaceplus=kb.postSpaceToPlus)
+                post = urlencode(post, safe="%%&=-_%s" % (conf.paramDel or ""), spaceplus=kb.postSpaceToPlus)
 
         # The timeless path returns before the ordinary send, so run the '--safe-url'/'--safe-req' keep-alive
         # for it too - a long extraction otherwise loses the session it depends on. Not under buildOnly:
@@ -1795,7 +2061,7 @@ class Connect(object):
             elif not kb.testMode:
                 warnMsg = "it is very important to not stress the network connection "
                 warnMsg += "during usage of time-based payloads to prevent potential "
-                warnMsg += "disruptions "
+                warnMsg += "disruptions"
                 singleTimeWarnMessage(warnMsg)
 
             if not kb.laggingChecked:
@@ -1814,7 +2080,7 @@ class Connect(object):
 
         start = time.time()
 
-        authRefreshTime = threadData.authRefreshTime
+        excludedTime = threadData.excludedTime
 
         if kb.nullConnection and not content and not response and not timeBasedCompare:
             noteResponseTime = False
@@ -1852,7 +2118,7 @@ class Connect(object):
                 page, headers, code = Connect.getPage(url=uri, get=get, post=post, method=method, cookie=cookie, ua=ua, referer=referer, host=host, silent=silent, auxHeaders=auxHeaders, response=response, raise404=raise404, ignoreTimeout=timeBasedCompare)
             except MemoryError:
                 page, headers, code = None, None, None
-                warnMsg = "site returned insanely large response"
+                warnMsg = "site returned an insanely large response"
                 if kb.testMode:
                     warnMsg += " in testing phase. This is a common "
                     warnMsg += "behavior in custom WAF/IPS solutions"
@@ -1861,7 +2127,7 @@ class Connect(object):
         if not ignoreSecondOrder:
             if conf.secondUrl:
                 page, headers, code = Connect.getPage(url=conf.secondUrl, cookie=cookie, ua=ua, silent=silent, auxHeaders=auxHeaders, response=response, raise404=False, ignoreTimeout=timeBasedCompare, refreshing=True)
-            elif kb.secondReq and IPS_WAF_CHECK_PAYLOAD not in _urllib.parse.unquote(value or ""):
+            elif kb.secondReq:
                 def _(value):
                     if kb.customInjectionMark in (value or ""):
                         if payload is None:
@@ -1871,7 +2137,7 @@ class Connect(object):
                     return value
                 page, headers, code = Connect.getPage(url=_(kb.secondReq[0]), post=_(kb.secondReq[2]), method=kb.secondReq[1], cookie=kb.secondReq[3], silent=silent, auxHeaders=dict(auxHeaders, **dict(kb.secondReq[4])), response=response, raise404=False, ignoreTimeout=timeBasedCompare, refreshing=True)
 
-        threadData.lastQueryDuration = max(0, calculateDeltaSeconds(start) - (threadData.authRefreshTime - authRefreshTime))
+        threadData.lastQueryDuration = max(0, calculateDeltaSeconds(start) - (threadData.excludedTime - excludedTime))
 
         kb.originalCode = code if kb.originalCode is None else kb.originalCode
         kb.originalPage = page if kb.originalPage is None else kb.originalPage
@@ -1880,7 +2146,9 @@ class Connect(object):
             kb.testQueryCount += 1
 
         if timeBasedCompare:
-            return wasLastResponseDelayed()
+            retVal = wasLastResponseDelayed()
+            kb.trueAnswers = kb.trueAnswers + 1 if retVal else 0
+            return retVal
         elif noteResponseTime:
             kb.responseTimes.setdefault(kb.responseTimeMode, [])
             kb.responseTimes[kb.responseTimeMode].append(threadData.lastQueryDuration)
@@ -1890,9 +2158,11 @@ class Connect(object):
         if not response and removeReflection:
             page = removeReflectiveValues(page, payload)
 
-        kb.maxConnectionsFlag = re.search(MAX_CONNECTIONS_REGEX, page or "", re.I) is not None
+        lowered = (page or "").lower()  # Note: used for (much faster) prefiltering, as (case-insensitive) regular expressions are slow on large pages
 
-        message = extractRegexResult(PERMISSION_DENIED_REGEX, page or "", re.I)
+        kb.maxConnectionsFlag = "connection" in lowered and re.search(MAX_CONNECTIONS_REGEX, page, re.I) is not None
+
+        message = extractRegexResult(PERMISSION_DENIED_REGEX, page, re.I) if any(_ in lowered for _ in ("denied", "forbidden", "unauthorized", "rejected", "not allowed")) else None
         if message:
             kb.permissionFlag = True
             singleTimeWarnMessage("potential permission problems detected ('%s')" % message)
@@ -1905,7 +2175,9 @@ class Connect(object):
         if getRatioValue:
             return comparison(page, headers, code, getRatioValue=False, pageLength=pageLength), comparison(page, headers, code, getRatioValue=True, pageLength=pageLength)
         else:
-            return comparison(page, headers, code, getRatioValue, pageLength)
+            retVal = comparison(page, headers, code, getRatioValue, pageLength)
+            kb.trueAnswers = kb.trueAnswers + 1 if retVal else 0
+            return retVal
 
 def setHTTPHandlers():  # Cross-referenced function
     raise NotImplementedError

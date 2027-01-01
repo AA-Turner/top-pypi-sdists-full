@@ -257,11 +257,13 @@ def _try_fallbacks(exc: Exception, kw: dict, client: Any, *, reinit_mode: str, c
             )
         return None
     if _falls_back_offline(exc) and not is_recording_required.get():
-        run = _fall_back_offline(kw, sent, settings, reinit_mode=reinit_mode, capture=capture)
+        line = errors.get_retired_line(exc)
+        run = _fall_back_offline(kw, sent, settings, reinit_mode=reinit_mode, capture=capture,
+                                 why=line and f"{line} (PROBE_INIT_FALLBACK=offline)")
         if run is not None:
             return run
     elif _should_defer_create(exc, client):
-        run = _defer_create(kw, client, reinit_mode=reinit_mode, capture=capture)
+        run = _defer_create(kw, client, reinit_mode=reinit_mode, capture=capture, failure=exc)
         if run is not None:
             return run
     if is_strict() or is_recording_required.get():
@@ -332,7 +334,8 @@ def _should_defer_create(exc: BaseException, client: Any) -> bool:
     return is_deferrable(exc, client)
 
 
-def _defer_create(kw: dict, client: "Client", *, reinit_mode: str, capture: dict) -> "Run | None":
+def _defer_create(kw: dict, client: "Client", *, reinit_mode: str, capture: dict,
+                  failure: BaseException) -> "Run | None":
     """Open the run init could not create, in the outbox, for its drain to create once Probe answers. None (init
     raises its own failure) when the create LANDED (a second run would be wrong) or the run cannot wait for Probe
     (an `on_conflict` only the server settles, an argument a queued create cannot carry)."""
@@ -341,10 +344,11 @@ def _defer_create(kw: dict, client: "Client", *, reinit_mode: str, capture: dict
     sent_create = getattr(client, "_last_run_create", None)
     try:
         return _init_offline(
-            kw, sent=sent_create, reinit_mode=reinit_mode, capture=capture, deferred_client=client
+            kw, sent=sent_create, reinit_mode=reinit_mode, capture=capture, deferred_client=client,
+            cause=failure,
         )
     except errors.ValidationError as why:
-        safe_warn.warn(f"probe: Probe could not be reached and this run cannot wait for it ({why}); raising the failure")
+        safe_warn.warn(f"probe: {errors.describe_unreachable(failure)}, and this run cannot wait for it ({why}); raising the failure")
         return None
 
 

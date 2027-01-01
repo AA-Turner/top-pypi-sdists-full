@@ -12,6 +12,7 @@ __all__ = [
     "AuthConfigAPIKeyAuthConfigRequest",
     "AuthConfigBasicAuthConfigRequest",
     "CRMConfig",
+    "CRMConfigContactTable",
     "CRMConfigInboundSyncMapping",
     "CRMConfigOutboundSyncMapping",
 ]
@@ -69,6 +70,18 @@ AuthConfig: TypeAlias = Union[
 ]
 
 
+class CRMConfigContactTable(TypedDict, total=False):
+    """Table used for contact sync, for CRMs without a built-in contacts object.
+
+    The type must match the app's provider. Configure after OAuth. Once phone mappings are saved, use a new connection to change the table or primary phone column.
+    """
+
+    board_id: Required[str]
+    """Monday.com board that holds the contacts."""
+
+    type: Required[Literal["monday"]]
+
+
 class CRMConfigInboundSyncMapping(TypedDict, total=False):
     external_field_name: Required[str]
     """Field on the CRM's contact object to map to.
@@ -100,11 +113,12 @@ class CRMConfigOutboundSyncMapping(TypedDict, total=False):
 
 
 class CRMConfig(TypedDict, total=False):
-    contact_board_id: str
-    """Monday.com board used for contact sync.
+    contact_table: CRMConfigContactTable
+    """Table used for contact sync, for CRMs without a built-in contacts object.
 
-    Configure after OAuth. Once phone mappings are saved, use a new connection to
-    change the board or primary phone column. Not accepted by other providers.
+    The type must match the app's provider. Configure after OAuth. Once phone
+    mappings are saved, use a new connection to change the table or primary phone
+    column.
     """
 
     inbound_sync_mappings: Iterable[CRMConfigInboundSyncMapping]

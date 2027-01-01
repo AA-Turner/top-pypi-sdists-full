@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -15,7 +15,7 @@ from lib.core.enums import PRIORITY
 __priority__ = PRIORITY.HIGH
 
 def dependencies():
-    singleTimeWarnMessage("tamper script '%s' is only meant to be run against %s" % (os.path.basename(__file__).split(".")[0], DBMS.MYSQL))
+    singleTimeWarnMessage("tamper script '%s' is only meant to be run against %s and %s" % (os.path.basename(__file__).split(".")[0], DBMS.MYSQL, DBMS.SQLITE))
 
 def tamper(payload, **kwargs):
     """

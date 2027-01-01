@@ -559,6 +559,20 @@ def test_the_state_says_whether_what_reads_it_has_caught_up(desk):
     assert all(s["updating"] or s["status"] != "applied" or s["published"] == 3 for s in seen[1:])
 
 
+def test_what_follows_is_being_updated_before_its_run_is_recorded(desk, monkeypatch):
+    real = Workspace.run
+
+    async def run(self, *args, **kw):
+        if kw.get("trigger") == "cascade":
+            await asyncio.sleep(0.3)  # a slow database
+        return await real(self, *args, **kw)
+
+    monkeypatch.setattr(Workspace, "run", run)
+    desk.put("ai", note="x")
+    until(lambda: (s := desk.page()["state"])["status"] == "applied" and not s["updating"])
+    assert desk.sql("select note from joined where theme_id = 'ai'") == [["x"]]
+
+
 def test_changes_to_one_row_are_undone_one_after_another(desk):
     for base, note in ((0, "a"), (1, "b"), (2, "c")):
         desk.put("ai", base=base, note=note)
@@ -607,7 +621,8 @@ def test_rows_outlive_refreshes_retention_and_the_node_itself(desk):
     desk.applied()
     desk.run("themes", force=True)
     ok(desk.c.put("/api/storage/retention", json={"keep_versions": 0}))
-    ok(desk.c.post("/api/storage/retention/apply", json={}))
+    # 409 while a run is under way: the one of `joined` that follows from `themes`.
+    until(lambda: desk.c.post("/api/storage/retention/apply", json={}).status_code == 200)
     assert desk.sql("select note from notes order by 1") == [["keep me"], ["unmatched"]]
     ok(desk.c.delete("/api/nodes/notes"))
     assert desk.c.get("/api/tables/notes").status_code == 404

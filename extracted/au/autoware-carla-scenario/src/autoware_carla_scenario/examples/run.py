@@ -690,13 +690,21 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
     the poses a run hands the ego (``scenario-odd route``, docs/odd.md).
 
     A scenario may derive its goal and waypoints in ``setup()``, which needs
-    CARLA.  The one way a built-in scenario does -- the goal from
+    CARLA.  The one way a built-in scenario does -- both from
     ``scenario.expected_route_lanelet_ids``, with
-    :meth:`~autoware_carla_scenario.BaseScenario.derive_goal_from_route` --
-    is followed here with the same rule (a configured goal wins, and a route
-    that ends on the spawn lanelet, coming nowhere else to it, is refused:
-    its goal would be behind the spawn).  Any other is not known before the
-    run: the route then has no goal.
+    :meth:`~autoware_carla_scenario.BaseScenario.derive_goal_from_route` and
+    :meth:`~autoware_carla_scenario.BaseScenario.derive_waypoints_from_route`
+    -- is followed here with the same rules (a configured goal or waypoints
+    win; a route that ends on the spawn lanelet, coming nowhere else to it,
+    is refused: its goal would be behind the spawn; the waypoints are the
+    route's lanelets after the spawn's, less the goal's).  Any other is not
+    known before the run: the route then has no goal.
+
+    These rules are assumed for *every* scenario whose config has
+    ``scenario.expected_route_lanelet_ids``, not only ``intersection_passing``:
+    a scenario that reads that key some other way in ``setup()`` (as a check
+    alone, or with waypoints of its own) is checked here along a route it does
+    not drive.
     """
     ego_cfg = cfg.get("ego") or {}
     if ego_cfg.get("spawn_lanelet_id") is None:
@@ -727,6 +735,18 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
                 "behind the spawn (derive_goal_from_route() refuses it)"
             )
     via = build_waypoint_poses(cfg)
+    if not via and expected:
+        # derive_waypoints_from_route()'s rule: the route's lanelets after the
+        # spawn's, the last dropped when it is the goal (#4617).
+        route = [
+            _lanelet_id(f"scenario.expected_route_lanelet_ids[{i}]", lanelet_id)
+            for i, lanelet_id in enumerate(expected)
+        ]
+        if start.lanelet_id in route:
+            route = route[route.index(start.lanelet_id) + 1 :]
+        if route and (goal is None or goal.lanelet_id == route[-1]):
+            route = route[:-1]
+        via = [Lanelet2Pose(lanelet_id=lanelet_id, s=0.0) for lanelet_id in route]
     return PlannedRoute(start=start, goal=goal, via=tuple(via), name=name)
 
 
@@ -2883,6 +2903,7 @@ def _expand_batch(
     config value's, instead.  *documents* are the scenario documents already
     loaded, by name (:func:`check_scenario_maps`), filled here;
     *build_scenario_fn* the one the cases are built with, if any."""
+    from ..coordinate.map_cache import loaded_maps  # noqa: PLC0415
     from ..odd.controls import ControlsError, format_diagnostics  # noqa: PLC0415
     from ..odd.sampler import OddDraws  # noqa: PLC0415
     from ..sweeper.expand import (  # noqa: PLC0415 -- loads Lanelet2
@@ -2939,6 +2960,9 @@ def _expand_batch(
         if not expanded:
             errors.append(f"Error: {name}: {EMPTY_SWEEP_MESSAGE}")
         cases.extend((name, case) for case in expanded)
+    # The runs load their map themselves (MapManager): the gigabytes the
+    # expansion shared between the scenarios are not held through them.
+    loaded_maps.clear()
     if errors:
         for line in errors:
             print(line, file=sys.stderr)  # noqa: T201
@@ -3325,8 +3349,8 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
     :func:`check_run_extras` asks for.  And every case's switches
     (``rerun.enabled``, ``.strict``, ``.lidar``, ``.cameras`` and
     ``.traffic_light_labels``,
-    ``t4.enabled``, ``t4scene.enabled``): true or false, or a spelling of
-    either (:func:`_switch`), so that ``rerun.enabled=ture`` is refused in
+    ``t4.enabled``, ``t4.mcap``, ``t4scene.enabled``): true or false, or a
+    spelling of either (:func:`_switch`), so that ``rerun.enabled=ture`` is refused in
     one line before anything runs, whichever case of the batch sets it
     (#1753).
 
@@ -3341,6 +3365,7 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
         _switch(cfg, "rerun", "cameras")
         _switch(cfg, "rerun", "traffic_light_labels")
         _switch(cfg, "t4", "enabled")
+        _switch(cfg, "t4", "mcap")
         for key in ("enabled", "lidar", "cameras"):
             _switch(cfg, "t4scene", key)
     # The first case's, as the queue reads them (none with no case).
@@ -3376,6 +3401,7 @@ _BATCH_MAP_KEYS = (
     "xodr_path",
     "projector_type",
     "overwrite_xodr",
+    "generate_xodr",
     "pack",
     "pack_sha256",
 )
@@ -3386,14 +3412,14 @@ def _map_setting(cfg: DictConfig, key: str) -> str | bool | None:
     stripped, ``None`` when unset or empty, and a boolean or a value that is
     neither text nor a number refused
     (:func:`~autoware_carla_scenario.maps.config.map_setting`, #2165);
-    ``overwrite_xodr`` a flag, off when unset and otherwise checked
+    ``overwrite_xodr`` and ``generate_xodr`` flags, off when unset and otherwise checked
     (``check_flag``, #2143).
 
     Raises:
         ValueError: naming ``map.<key>``, when the value is refused.
     """
     map_cfg = cfg.get("map") or {}
-    if key == "overwrite_xodr":
+    if key in ("overwrite_xodr", "generate_xodr"):
         value = map_cfg.get(key)
         return value is not None and check_flag(f"map.{key}", value)
     return map_setting(map_cfg, key)

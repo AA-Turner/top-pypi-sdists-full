@@ -1,0 +1,228 @@
+"""Turning a library response into something a context window can hold.
+
+This is the one place the MCP layer is allowed to differ from the library. The library's rule is that
+nothing is thrown away -- full page bodies, and the backend's untouched payload under ``raw``. Inside a
+model's context that rule stops being a virtue: a single deep search can be larger than the window it is
+being read in.
+
+So a shaped result keeps the fields a reader acts on, marks web text as untrusted,
+cuts long text at a word boundary with a visible marker, never inlines ``raw``,
+and says in the result itself that it was shortened and which handle gets the
+rest. Nothing is lost -- the whole payload stays in the session's
+:class:`~web_router.mcp.handles.HandleStore` until it is evicted, and ``fetch_raw`` hands it back verbatim.
+
+Browse is the one exception to "verbatim". A task payload can carry the URL of the session the agent
+ran in, and some backends put a key in it, so a browse result -- shaped or raw -- goes through
+:func:`redact` before it leaves.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Any
+
+from web_router.constants import (
+    ENV_MCP_MAX_CHARS,
+    MCP_ANSWER_SHARE,
+    MCP_MAX_RESPONSE_CHARS,
+)
+from web_router.constants_mcp_context import MCP_BUDGET_FACTOR_BY_TOOL, MCP_RESEARCH_ANSWER_SHARE
+from web_router.mcp.handles import HandleStore as HandleStore  # both re-exported: callers import them from here
+from web_router.mcp.handles import Record as Record
+from web_router.mcp.redaction import redact as redact  # re-exported: callers import it from here
+from web_router.mcp.redaction import redaction_note as redaction_note
+from web_router.mcp.shaping_cost import cost_fields
+from web_router.mcp.shaping_extract import shape_extract as shape_extract  # re-exported: callers import it from here
+from web_router.mcp.shaping_fit import _fit as _fit
+from web_router.mcp.shaping_fit import compact as compact
+from web_router.mcp.shaping_fit import render as render
+from web_router.mcp.shaping_fit import truncate as truncate
+from web_router.mcp.shaping_fit import vendor_fields as vendor_fields
+from web_router.providers.base import BrowseJob, ResearchJob
+from web_router.types import (
+    BrowseResponse,
+    Citation,
+    ResearchProgress,
+    ResearchResponse,
+    SearchResponse,
+)
+from web_router.types_browse import BrowseProgress
+
+
+def max_response_chars() -> int:
+    """How large one shaped result may be: the environment's value, or the default if it is unparseable or below 1.
+
+    It never raises: a server that refuses to start over a typo in a client config is worse than one using its default.
+    """
+    try:
+        chars = int(os.environ[ENV_MCP_MAX_CHARS])
+    except (KeyError, ValueError):
+        chars = 0
+    return chars if chars > 0 else MCP_MAX_RESPONSE_CHARS
+
+
+def result_budget(tool: str) -> int:
+    """How large one shaped result of ``tool`` may be: :func:`max_response_chars`, times the tool's factor."""
+    return max_response_chars() * MCP_BUDGET_FACTOR_BY_TOOL.get(tool, 1)
+
+
+@dataclass
+class ToolOutput:
+    """A result that is more than one JSON object: a snapshot's tree as its own text, or a screenshot.
+
+    ``payload`` is rendered as every other result is; ``text`` follows as an unescaped text block, ``png`` as an image.
+    """
+
+    payload: dict[str, Any]
+    text: str | None = None
+    png: bytes | None = None
+
+
+def shape_search(response: SearchResponse, handle: str, *, budget: int) -> dict[str, Any]:
+    """A search response, cut to fit.
+
+    ``description`` is dropped on purpose: the library defines ``content`` as
+    the fullest text available and falls back to the description when there is
+    no body, so carrying both would spend half the budget saying the same thing
+    twice. Each result's text is the part a cut trims, marked where it was cut;
+    ``truncated`` says only that the answer was cut or a result left out.
+    Matching data APIs ride along only when there are some, each cut to a few short fields.
+    """
+    results = [
+        compact(
+            {
+                "url": result.url,
+                "title": result.title,
+                "content": result.content,
+                "score": result.score,
+                "published_date": result.published_date,
+            }
+        )
+        for result in response.results
+    ]
+    # A synthesized answer is worth more per character than any one result, so
+    # it gets its own share rather than competing with them for the budget.
+    answer = _cut_answer(response.answer, budget)
+    payload = compact(
+        {
+            **vendor_fields(response.provider),
+            "query": response.query,
+            "answer": answer,
+            "index": response.index,
+            "result_count": len(response.results),
+            "results": results,
+            "data_apis": [match.brief() for match in response.data_apis],
+            **cost_fields(response),
+        }
+    )
+    shortened = answer != response.answer
+    return _fit(payload, results, ("content",), handle=handle, budget=budget, shortened=shortened, main=False)
+
+
+def _cut_answer(text: str | None, budget: int, share: float = MCP_ANSWER_SHARE) -> str | None:
+    """A written answer cut to its share of the budget; ``None`` or ``""`` as it came."""
+    return truncate(text, int(budget * share)) if text else text
+
+
+def _citation_rows(citations: list[Citation]) -> list[dict[str, Any]]:
+    """The citations a research run carries, as the rows a cut trims the snippets of."""
+    return [
+        compact({"url": citation.url, "title": citation.title, "field": citation.field, "snippet": citation.snippet})
+        for citation in citations
+    ]
+
+
+def shape_research(response: ResearchResponse, handle: str, *, budget: int) -> dict[str, Any]:
+    """A finished research run, cut to fit.
+
+    ``structured`` is left alone: it is the object the caller's own schema
+    asked for, and trimming it would hand back something that no longer
+    validates against the schema they supplied. The report takes most of
+    the budget: it is what the run was paid for, and its citations' snippets
+    are cut first.
+    """
+    answer = _cut_answer(response.answer, budget, MCP_RESEARCH_ANSWER_SHARE)
+    citations = _citation_rows(response.citations)
+    payload = compact(
+        {
+            **vendor_fields(response.provider),
+            "query": response.query,
+            "state": "completed",
+            "outcome": response.outcome,
+            "answer": answer,
+            "structured": response.structured,
+            "citations": citations,
+            **cost_fields(response),
+        },
+        whole=("structured",),
+    )
+    shortened = answer != response.answer
+    return _fit(payload, citations, ("snippet",), handle=handle, budget=budget, shortened=shortened, main=False)
+
+
+def shape_browse(response: BrowseResponse, handle: str, *, budget: int) -> dict[str, Any]:
+    """A finished browse task, cut to fit and redacted.
+
+    Shaped as a research run is, with the agent's steps where the citations
+    would be: each step's ``detail`` is the text that gets cut, and a step's
+    ``extra`` is left behind the handle with the rest of the payload.
+    ``request_id`` is left out as research leaves it out -- the progress shape
+    already carries the job id.
+    """
+    answer = _cut_answer(response.answer, budget)
+    steps = [
+        compact({"action": step.action, "url": step.url, "detail": step.detail, "screenshot_url": step.screenshot_url})
+        for step in response.steps
+    ]
+    payload = compact(
+        {
+            **vendor_fields(response.provider),
+            "task": response.task,
+            "state": "completed",
+            "outcome": response.outcome,
+            "answer": answer,
+            "structured": response.structured,
+            "recording_url": response.recording_url,
+            "step_count": len(response.steps),
+            "steps": steps,
+            **cost_fields(response),
+        },
+        whole=("structured",),
+    )
+    # Redacted before fitting, so the budget is measured on what is sent.
+    payload, count = redact(payload)
+    shortened = answer != response.answer
+    return _fit(
+        payload,
+        payload.get("steps", []),
+        ("detail",),
+        handle=handle,
+        budget=budget,
+        shortened=shortened,
+        extra_note=redaction_note(count),
+        main=False,
+    )
+
+
+def shape_progress(progress: ResearchProgress | BrowseProgress, handle: str) -> dict[str, Any]:
+    """A job that has not answered yet -- or one that stopped without answering."""
+    return {
+        "handle": handle,
+        "job_id": progress.job_id,
+        "state": progress.state,
+        "detail": progress.detail,
+        "truncated": False,
+    }
+
+
+def shape_pending(job: ResearchJob | BrowseJob, handle: str, *, wait: float, note: str) -> dict[str, Any]:
+    """A job still going when the tool's wait ran out. ``note`` says which tool polls it."""
+    return {
+        "handle": handle,
+        "job_id": job.job_id,
+        **vendor_fields(job.provider),
+        "state": job.state,
+        "truncated": False,
+        "note": note.format(wait=wait, handle=handle),
+    }

@@ -1,0 +1,159 @@
+/*
+ * // Copyright (c) Radzivon Bartoshyk 10/2025. All rights reserved.
+ * //
+ * // Redistribution and use in source and binary forms, with or without modification,
+ * // are permitted provided that the following conditions are met:
+ * //
+ * // 1.  Redistributions of source code must retain the above copyright notice, this
+ * // list of conditions and the following disclaimer.
+ * //
+ * // 2.  Redistributions in binary form must reproduce the above copyright notice,
+ * // this list of conditions and the following disclaimer in the documentation
+ * // and/or other materials provided with the distribution.
+ * //
+ * // 3.  Neither the name of the copyright holder nor the names of its
+ * // contributors may be used to endorse or promote products derived from
+ * // this software without specific prior written permission.
+ * //
+ * // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * // AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * // IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * // DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * // FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * // DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * // SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * // CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+use crate::butterflies::rotate_90;
+use crate::butterflies::util::boring_scalar_butterfly;
+use crate::store::BidirectionalStore;
+use crate::{FftDirection, FftExecutor, FftSample, R2CFftExecutor, ZaftError};
+use num_complex::Complex;
+use num_traits::AsPrimitive;
+
+#[allow(unused)]
+pub(crate) struct Butterfly4<T> {
+    direction: FftDirection,
+    twiddle: Complex<T>,
+}
+
+#[allow(unused)]
+impl<T: FftSample> Butterfly4<T>
+where
+    f64: AsPrimitive<T>,
+{
+    pub(crate) fn new(fft_direction: FftDirection) -> Self {
+        Self {
+            direction: fft_direction,
+            twiddle: match fft_direction {
+                FftDirection::Inverse => Complex::new(T::zero(), -T::one()),
+                FftDirection::Forward => Complex::new(T::zero(), T::one()),
+            },
+        }
+    }
+}
+
+impl<T: FftSample> Butterfly4<T>
+where
+    f64: AsPrimitive<T>,
+{
+    #[inline(always)]
+    pub(crate) fn run<S: BidirectionalStore<Complex<T>>>(&self, chunk: &mut S) {
+        let a = chunk[0];
+        let b = chunk[1];
+        let c = chunk[2];
+        let d = chunk[3];
+
+        let t0 = a + c;
+        let t1 = a - c;
+        let t2 = b + d;
+        let z3 = b - d;
+        let t3 = rotate_90(z3, self.direction);
+
+        chunk[0] = t0 + t2;
+        chunk[1] = t1 + t3;
+        chunk[2] = t0 - t2;
+        chunk[3] = t1 - t3;
+    }
+}
+
+boring_scalar_butterfly!(Butterfly4, 4);
+
+impl<T: FftSample> R2CFftExecutor<T> for Butterfly4<T>
+where
+    f64: AsPrimitive<T>,
+{
+    fn execute(&self, input: &[T], output: &mut [Complex<T>]) -> Result<(), ZaftError> {
+        crate::util::validate_oof_block_sizes(
+            input.len(),
+            self.real_length(),
+            output.len(),
+            self.complex_length(),
+        )?;
+
+        for (real, complex) in input
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(output.as_chunks_mut::<3>().0.iter_mut())
+        {
+            let a = real[0];
+            let b = real[1];
+            let c = real[2];
+            let d = real[3];
+
+            let t0 = a + c;
+            let t1 = a - c;
+            let t2 = b + d;
+            let z3 = b - d;
+
+            let q0 = t2 + t0;
+            let q2 = t0 - t2;
+
+            complex[0] = Complex::new(q0, T::zero());
+            complex[1] = Complex::new(t1, -z3);
+            complex[2] = Complex::new(q2, T::zero());
+        }
+        Ok(())
+    }
+
+    fn execute_with_scratch(
+        &self,
+        input: &[T],
+        output: &mut [Complex<T>],
+        _: &mut [Complex<T>],
+    ) -> Result<(), ZaftError> {
+        crate::util::validate_oof_block_sizes(
+            input.len(),
+            self.real_length(),
+            output.len(),
+            self.complex_length(),
+        )?;
+        R2CFftExecutor::execute(self, input, output)
+    }
+
+    fn real_length(&self) -> usize {
+        4
+    }
+
+    fn complex_length(&self) -> usize {
+        3
+    }
+
+    fn complex_scratch_length(&self) -> usize {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::butterflies::{test_butterfly, test_oof_butterfly};
+    use crate::r2c::test_r2c_butterfly;
+
+    test_r2c_butterfly!(test_r2c_butterfly4, f32, Butterfly4, 4, 1e-5);
+    test_butterfly!(test_butterfly4, f32, Butterfly4, 4, 1e-5);
+    test_oof_butterfly!(test_oof_butterfly4, f32, Butterfly4, 4, 1e-5);
+}

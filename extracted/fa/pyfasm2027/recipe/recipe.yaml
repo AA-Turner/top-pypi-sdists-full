@@ -1,0 +1,57 @@
+context:
+  name: pyfasm2027
+  version: "0.199.0"
+
+package:
+  name: ${{ name }}
+  version: ${{ version }}
+
+source:
+  path: ..
+
+build:
+  number: 0
+  noarch: python
+  script: ${{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv
+  python:
+    entry_points:
+      - pyfasmc = pyfasmc.cli:main
+      - pyfasm2027 = pyfasmc.cli:main
+
+requirements:
+  host:
+    - python >=3.11
+    - pip
+    - hatchling
+  run:
+    - python >=3.11
+
+tests:
+  - python:
+      imports:
+        - pyfasmc
+        - pyfasm2027
+      pip_check: true
+  - script:
+      - pyfasmc --help
+      - pyfasm2027 --help
+      - pyfasmc --version
+      - pyfasm2027 --version
+
+about:
+  homepage: https://github.com/eminsk/pyfasm2027
+  repository: https://github.com/eminsk/pyfasm2027
+  documentation: https://github.com/eminsk/pyfasm2027#readme
+  license: MIT
+  license_file: LICENSE
+  summary: Strict typed Python subset compiler targeting pure standalone FASM 1.73 (x86-64)
+  description: |
+    pyfasm2027 (pyfasmc) compiles a statically typed Python 3.11+ subset and
+    pure-FASM stdlib/GUI/web/scientific kernels (numpy, pygame, matplotlib,
+    customtkinter, PyQt6, PySide6, fastapi, uvicorn, pydantic) directly into
+    minimal standalone FASM 1.73 x86-64 PE64/ELF64 executables with runtime
+    tree-shaking and zero CPython/CRT dependency.
+
+extra:
+  recipe-maintainers:
+    - eminsk

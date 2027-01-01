@@ -6,6 +6,7 @@ from click.testing import CliRunner
 from xsdata.cli import cli
 from xsdata.codegen.resolver import DependenciesResolver
 from xsdata.formats.dataclass.generator import DataclassGenerator
+from xsdata.formats.dataclass.serializers.config import SerializerConfig
 from xsdata.models.config import ExtensionType, GeneratorConfig, GeneratorExtension
 from xsdata.utils.testing import (
     AttrFactory,
@@ -13,8 +14,11 @@ from xsdata.utils.testing import (
     ClassFactory,
     ExtensionFactory,
     FactoryTestCase,
+    load_class,
 )
+from xsdata.utils.text import original_case
 
+from xsdata_pydantic.bindings import XmlParser, XmlSerializer
 from xsdata_pydantic.generator import (
     PydanticFilters,
     PydanticGenerator,
@@ -52,6 +56,13 @@ class PydanticGeneratorTests(FactoryTestCase):
 
         self.assertIsNone(result.exception)
 
+        clazz = load_class(result.output, "PurchaseOrder")
+        sample = schema.with_suffix(".xml").read_text()
+        serializer = XmlSerializer(config=SerializerConfig(indent="  "))
+        obj = XmlParser().from_string(sample, clazz)
+
+        self.assertEqual(sample, serializer.render(obj, ns_map={None: "foo"}))
+
     @mock.patch.object(DataclassGenerator, "render_module", return_value="output\n")
     def test_render_module(self, *args):
         resolver = DependenciesResolver({})
@@ -65,7 +76,7 @@ class PydanticGeneratorTests(FactoryTestCase):
 
         result = self.generator.render_module(resolver, classes)
 
-        self.assertEqual("output\n\n\nA.model_rebuild()\n", result)
+        self.assertEqual("output\n\n\nA.resolve_fields()\n", result)
         self.assertEqual(
             "output\n", self.generator.render_module(resolver, classes[1:])
         )
@@ -113,6 +124,8 @@ class PydanticFiltersTests(FactoryTestCase):
     def test_class_name(self):
         self.assertEqual("ConfigType", self.filters.class_name("config"))
         self.assertEqual("Configs", self.filters.class_name("configs"))
+        self.assertEqual("BaseModelType", self.filters.class_name("BaseModel"))
+        self.assertEqual("ConfigDictType", self.filters.class_name("ConfigDict"))
 
     def test_field_name(self):
         self.assertEqual("register_value", self.filters.field_name("register", "A"))
@@ -120,6 +133,22 @@ class PydanticFiltersTests(FactoryTestCase):
         self.assertEqual("validate_value", self.filters.field_name("validate", "A"))
         self.assertEqual("model", self.filters.field_name("model", "A"))
         self.assertEqual("for_value", self.filters.field_name("for", "A"))
+
+        self.filters.field_case = original_case
+        self.assertEqual("BaseModel_value", self.filters.field_name("BaseModel", "A"))
+
+    def test_post_meta_hook(self):
+        obj = ClassFactory.create()
+        self.assertEqual(
+            "model_config = ConfigDict(defer_build=True)",
+            self.filters.post_meta_hook(obj),
+        )
+
+        self.filters.format.frozen = True
+        self.assertEqual(
+            "model_config = ConfigDict(defer_build=True, frozen=True)",
+            self.filters.post_meta_hook(obj),
+        )
 
     def test_class_bases(self):
         etp = ExtensionType.CLASS

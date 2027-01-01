@@ -214,46 +214,55 @@ def _drop_session_home(create: dict) -> None:
         body["metadata"] = {key: value for key, value in metadata.items() if key not in HOME_MARK_KEYS}
 
 
-def bind_offline_waiting_runs(session_id: str) -> None:
+def bind_offline_waiting_runs(session_id: str) -> list[dict]:
     """Fix the chat's project, if one is set now, into each of its offline waiting runs' queued creates
     (`bind_waiting_create`) and take each bound one off the chat's waiting list: it waits for `probe sync` now, not
     for the chat. `probe session project set` calls it, and the producer after listing a new one (a project set between
-    its queued create and its listing). Never raises."""
+    its queued create and its listing). The entries it bound. Never raises."""
     from ... import session_marker
 
+    bound: list[dict] = []
     try:
         record = session_marker.read_run_home(session_id)
         if record is None:
-            return
+            return bound
         for entry in session_marker.read_waiting_runs(session_id):
-            if entry.get("offline") and bind_waiting_create(entry["queue"], entry["op"], record):
+            if entry.get("offline") and bind_waiting_create(
+                    entry["queue"], entry["op"], record, is_same_account=_is_recorded_for(entry["queue"], record)):
+                bound.append(entry)
                 session_marker.remove_waiting_run(session_id, entry["ref"])
     except Exception:  # noqa: BLE001 -- `probe sync` binds it at delivery instead
         pass
+    return bound
 
 
 #: How long `bind_waiting_create` waits for a `probe sync` holding the queue's drain lock before leaving the run to it.
 BIND_LOCK_WAIT_S = 2.0
 
 
-def bind_waiting_create(directory: str | os.PathLike, op_name: str, record: dict) -> bool:
-    """`probe session project set` for an offline run waiting for its chat's project (daemon-files-runs B4, D19): the
-    chat's project ``record`` is fixed into its queued create (``op_name`` in ``ops/``), written and fsynced, and
-    nothing is sent: `probe sync` sends it there later, as an online run's first send binds the project set first.
-    Only a project set on the server and team the run was recorded for (its manifest), and only a create no project
-    is fixed in yet. Under the queue's drain lock (waiting up to BIND_LOCK_WAIT_S for a `probe sync`, which binds it
-    itself if it holds on longer) and the append lock `amend` rewrites under; the run's own writer only appends and
-    never rewrites its create. True when bound; never raises."""
+def _is_recorded_for(directory: str | os.PathLike, record: dict) -> bool:
+    """Was the offline run in ``directory`` recorded for the server and team (its manifest) of a chat's project ``record``?"""
     from ...settings.hosted import is_same_service
+
+    manifest, team = read_manifest(directory) or {}, record.get("customer_id")
+    return bool(manifest.get("base_url")) and is_same_service(record["base_url"], manifest["base_url"]) and (
+        not team or manifest.get("customer_id") in (None, team))
+
+
+def bind_waiting_create(directory: str | os.PathLike, op_name: str, record: dict, *, is_same_account: bool = True) -> bool:
+    """`probe session project set` for a run waiting for its chat's project (daemon-files-runs B4, D19): the project
+    ``record`` is fixed into its queued create (``op_name`` in ``ops/``), written and fsynced, and nothing is sent:
+    `probe sync` sends an offline run's there later, a drain an online run's (`set --session`, which names no record
+    for two accounts' runs). Only a project of the account the run was recorded with: for another one the create only
+    notes that it was tried (`HOME_TRIED_KEY`, as the drain notes it). Only a create no project is fixed in yet.
+    Under the queue's drain lock (waiting up to BIND_LOCK_WAIT_S for a drain or `probe sync`) and the append lock
+    `amend` rewrites under; the run's own writer only appends and never rewrites its create, and a drain reads a
+    changed create again once it has the lock back. True when bound; never raises."""
+    from ... import session_marker
     from ..ops.waiting_creates import fix_session_home
     from ..ops.ops import HOME_OF_SESSION_KEY, WAITING_CREATE_KIND
 
     try:
-        manifest = read_manifest(directory) or {}
-        team = record.get("customer_id")
-        if not manifest.get("base_url") or not is_same_service(record["base_url"], manifest["base_url"]) or (
-                team and manifest.get("customer_id") not in (None, team)):
-            return False
         journal = Journal(directory)
         path = journal.ops_dir / os.path.basename(op_name)
         # A `probe sync` holding the drain lock past BIND_LOCK_WAIT_S raises `AppendLockBusy`: it sends the run and
@@ -264,8 +273,12 @@ def bind_waiting_create(directory: str | os.PathLike, op_name: str, record: dict
             if op.get("kind") != WAITING_CREATE_KIND or not isinstance(create, dict) or create.get("project") \
                     or not create.get(HOME_OF_SESSION_KEY):
                 return False
-            fix_session_home(op, record, path)
-            return True
+            if is_same_account:
+                fix_session_home(op, record, path)
+            else:
+                op[session_marker.HOME_TRIED_KEY] = session_marker.get_session_home_mark(record)
+                write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+            return is_same_account
     except Exception:  # noqa: BLE001 -- `probe sync` binds it at delivery instead
         return False
 

@@ -245,29 +245,33 @@ class Event(StrEnum):
     #: (PR38), so full.md and runs-only.md ask about it. Its every end, refusals included, is
     #: `wizard.signed_in`.
     AGENT_INSTALL_APPROVED = "agent_install.approved"
-    #: `install --attempt` (or `--profile`) ended, however it ended: `outcome` (`AgentRunOutcome`),
-    #: `reason` (null when it finished; an `AgentInstallReason` otherwise, setup_busy at the lock
-    #: included), `duration_seconds`, `profile` (full|runs) and `previous_profile`, `settings`
+    #: `install --attempt` (or `--profile`, or `--found-via`, which is agents.md's command and has
+    #: no `install_attempt`) ended, however it ended: `outcome` (`AgentRunOutcome`), `reason` (null
+    #: when it finished; an `AgentInstallReason` otherwise, setup_busy at the lock included),
+    #: `duration_seconds`, `profile` (full|runs) and `previous_profile`, `settings`
     #: (`InstallSettings`: recommended, picked, kept) beside `recommended`, `fresh`,
     #: `daemon_offered`, and what it applied: `who_records` and `session_default`, with
     #: `who_records_before` and `session_default_before` (the re-paste menu's Change settings,
     #: PR34), `agent_feedback` (on|off|unset|unreadable: whether this computer shares product
-    #: feedback once the install ended; unset is never chosen, which reads as on), the agents Probe
-    #: is set up in, `agents_before` and `agents`, and this chat's recording, `chat_recording`
-    #: (bool) and `chat_recording_reason` (`this_chat`'s word), so one event says the whole install
-    #: (#probe-usage, PR41). `stage_seconds` says what each stage took (`plugin_downloads`,
-    #: `agents`, `who_records`, `this_chat`, and `past_work`, where a Full install from the page
-    #: ends: its past-chats review queued), `plugin_prefetch` where the sign-in's plugin downloads
-    #: were when the install came to them (`none`, `running` (waited for), `done`, `stopped`,
-    #: `stale`), `plugin_prefetch_ready` the parts that arrived (`mirror`, `tarball`) and
-    #: `plugin_prefetch_seconds` what they took (plan I-F3), `stage` the last stage it started
-    #: (recorded as each starts, so a run the launcher stopped still names it; a `run_again` between
-    #: stages names the one it stopped before), `stopped_by_sigterm` that a SIGTERM ended it (most
-    #: often the launcher's at the agent's time limit), `daemon_libraries_seconds` what building the
-    #: daemon's AI libraries took, `wall_seconds` the wall clock beside `duration_seconds` (more is
-    #: time the computer slept), and `unapplied` names each setting it read back otherwise
-    #: (`incomplete_settings`, fixes-1108b). The agents installed and added are on
-    #: `wizard.install_settled`, each agent's plugins, MCP and hooks on
+    #: feedback once the install ended; unset is never chosen, which reads as on), `found_via` (how
+    #: the person found Probe, as the agent that installs says it: a `SignupSource` word, sent only
+    #: with a Yes to product feedback in the same command; `not_shared` with a No, `not_answered`
+    #: with no answer, `not_said` without a word; absent on a settings change, a switch and an older
+    #: CLI), the agents Probe is set up in, `agents_before` and `agents`, and this chat's recording,
+    #: `chat_recording` (bool) and `chat_recording_reason` (`this_chat`'s word), so one event says
+    #: the whole install (#probe-usage, PR41). `stage_seconds` says what each stage took
+    #: (`plugin_downloads`, `agents`, `who_records`, `this_chat`, and `past_work`, where a Full
+    #: install from the page ends: its past-chats review queued), `plugin_prefetch` where the
+    #: sign-in's plugin downloads were when the install came to them (`none`, `running` (waited
+    #: for), `done`, `stopped`, `stale`), `plugin_prefetch_ready` the parts that arrived (`mirror`,
+    #: `tarball`) and `plugin_prefetch_seconds` what they took (plan I-F3), `stage` the last stage
+    #: it started (recorded as each starts, so a run the launcher stopped still names it; a
+    #: `run_again` between stages names the one it stopped before), `stopped_by_sigterm` that a
+    #: SIGTERM ended it (most often the launcher's at the agent's time limit),
+    #: `daemon_libraries_seconds` what building the daemon's AI libraries took, `wall_seconds` the
+    #: wall clock beside `duration_seconds` (more is time the computer slept), and `unapplied` names
+    #: each setting it read back otherwise (`incomplete_settings`, fixes-1108b). The agents
+    #: installed and added are on `wizard.install_settled`, each agent's plugins, MCP and hooks on
     #: `wizard.configure_completed`, all in its `session_id`.
     AGENT_INSTALL_CONFIGURED = "agent_install.configured"
     #: The install started recording the chat it ran in (`ok`), or why not (`reason`, `this_chat`'s

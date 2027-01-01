@@ -1,0 +1,7 @@
+# The modules listed here came over from the old tools. They are not reformatted or relinted: that would hide a
+# real change from review.
+# wire.py, names.py, resume_ci.py and moved_map.py are checked normally.
+line-length = 160
+
+[lint.per-file-ignores]
+"train.py" = ["ALL"]

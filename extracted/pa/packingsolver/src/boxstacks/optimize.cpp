@@ -10,11 +10,13 @@
 #include "box/dual_feasible_functions.hpp"
 #include "packingsolver/onedimensional/instance_builder.hpp"
 #include "packingsolver/onedimensional/optimize.hpp"
+#include "onedimensional/scaled_relaxation.hpp"
 #include "onedimensional/trivial_bound.hpp"
 
 #include "algorithms/dichotomic_search.hpp"
 #include "algorithms/sequential_value_correction.hpp"
 #include "algorithms/equivalent_objective.hpp"
+#include "algorithms/thread_pool.hpp"
 
 using namespace packingsolver;
 using namespace packingsolver::boxstacks;
@@ -74,10 +76,12 @@ void optimize_onedimensional_bound(
     onedim_trivial_bound_parameters.optimization_mode = onedim_parameters.optimization_mode;
     // With many item types, solving the onedimensional instance may take a
     // long time (e.g. column generation), so only its trivial bound is
-    // computed.
+    // computed. With large lengths, it is solved after scaling them (see
+    // 'onedimensional/scaled_relaxation.hpp').
     onedimensional::Output onedim_output = (box_instance.number_of_item_types() < 100)?
-        onedimensional::optimize(onedim_instance, onedim_parameters):
+        onedimensional::optimize_scaled_relaxation(onedim_instance, onedim_parameters):
         onedimensional::trivial_bound(onedim_instance, onedim_trivial_bound_parameters);
+    algorithm_formatter.add_algorithm_output("OnedimensionalBound", onedim_output);
 
     // The one-dimensional instance is a relaxation: if it is infeasible, so
     // is the instance.
@@ -168,6 +172,7 @@ void optimize_box_bound(
     box::TrivialBoundsOutput trivial_bounds_output = box::trivial_bounds(
             box_instance,
             trivial_bounds_parameters);
+    algorithm_formatter.add_algorithm_output("TrivialBound", trivial_bounds_output);
     switch (instance.objective()) {
     case Objective::Knapsack:
         algorithm_formatter.update_knapsack_bound(
@@ -201,6 +206,7 @@ void optimize_box_bound(
         box::DualFeasibleFunctionsOutput dff_output = box::dual_feasible_functions(
                 box_instance,
                 dff_parameters);
+        algorithm_formatter.add_algorithm_output("DualFeasibleFunctions", dff_output);
         switch (instance.objective()) {
         case Objective::Knapsack:
             algorithm_formatter.update_knapsack_bound(
@@ -251,6 +257,7 @@ void optimize_sequential_onedimensional_rectangle(
             algorithm_formatter.update_bounds(sor_output, "SOR");
         };
     auto sor_output = sequential_onedimensional_rectangle(instance, sor_parameters);
+    algorithm_formatter.add_algorithm_output("SequentialOnedimensionalRectangle", sor_output);
 
     auto sor_end = std::chrono::steady_clock::now();
     output.sequential_onedimensional_rectangle_number_of_items = std::max(
@@ -378,8 +385,10 @@ void optimize_sequential_value_correction(
             ss << "SVC q " << tree_search_queue_size << " it " << pssvc_output.number_of_iterations;
             algorithm_formatter.update_solution(pssvc_output.solution_pool.best(), ss.str());
         };
-    sequential_value_correction<Instance, InstanceBuilder, Solution, AlgorithmFormatter, boxstacks::Output>(
-            instance, kp_solve, svc_parameters);
+    algorithm_formatter.add_algorithm_output(
+            "SequentialValueCorrection",
+            sequential_value_correction<Instance, InstanceBuilder, Solution, AlgorithmFormatter, boxstacks::Output>(
+                    instance, kp_solve, svc_parameters));
 }
 
 /**
@@ -548,6 +557,8 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
         // 'update_solution'/'update_bounds' are themselves no-ops for
         // anything that doesn't improve on what is already recorded.
         report_reduced_output(reduced_output);
+        algorithm_formatter.add_algorithm_output("Reduction", reduced_output);
+        algorithm_formatter.update_maximum_memory(reduced_output.maximum_memory_megabytes);
 
         // Copy the statistics of the algorithms, which all ran on the
         // reduced instance.
@@ -602,46 +613,55 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
                 instance,
                 parameters,
                 algorithm_formatter,
-                [](const Instance& equivalent_instance, const OptimizeParameters& equivalent_parameters)
+                [&algorithm_formatter](const Instance& equivalent_instance, const OptimizeParameters& equivalent_parameters)
                 {
-                    return packingsolver::boxstacks::optimize(equivalent_instance, equivalent_parameters);
+                    Output equivalent_output = packingsolver::boxstacks::optimize(equivalent_instance, equivalent_parameters);
+                    algorithm_formatter.add_algorithm_output("EquivalentObjective", equivalent_output);
+                    algorithm_formatter.update_maximum_memory(equivalent_output.maximum_memory_megabytes);
+                    return equivalent_output;
                 })) {
         algorithm_formatter.end();
         return output;
     }
 
-    if (instance.number_of_bins() == 1) {
+    // A single task, run in this thread: 'run' monitors the memory usage.
+    std::vector<std::function<void()>> tasks;
+    tasks.push_back([&instance, &parameters, &algorithm_formatter, &output]()
+    {
+        if (instance.number_of_bins() == 1) {
 
-        optimize_sequential_onedimensional_rectangle(
+            optimize_sequential_onedimensional_rectangle(
+                    instance,
+                    parameters,
+                    algorithm_formatter,
+                    output);
+
+        } else {
+
+            optimize_sequential_value_correction(
+                    instance,
+                    parameters,
+                    algorithm_formatter,
+                    output);
+
+        }
+
+        // Last bin post-process, on the best solution. The best solution is
+        // copied since the post-process may replace it.
+        optimize_last_bin_post_process(
                 instance,
                 parameters,
-                algorithm_formatter,
-                output);
+                Solution(output.solution_pool.best()),
+                algorithm_formatter);
 
-    } else {
-
-        optimize_sequential_value_correction(
+        // Other bins post-process, on the best solution.
+        optimize_other_bins_post_process(
                 instance,
                 parameters,
-                algorithm_formatter,
-                output);
-
-    }
-
-    // Last bin post-process, on the best solution. The best solution is
-    // copied since the post-process may replace it.
-    optimize_last_bin_post_process(
-            instance,
-            parameters,
-            Solution(output.solution_pool.best()),
-            algorithm_formatter);
-
-    // Other bins post-process, on the best solution.
-    optimize_other_bins_post_process(
-            instance,
-            parameters,
-            Solution(output.solution_pool.best()),
-            algorithm_formatter);
+                Solution(output.solution_pool.best()),
+                algorithm_formatter);
+    });
+    run(tasks, algorithm_formatter, parameters);
 
     algorithm_formatter.end();
     return output;

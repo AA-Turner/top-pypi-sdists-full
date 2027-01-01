@@ -63,7 +63,7 @@ def _contract_safe(report: dict) -> dict:
     """The report minus every free-text field (the METADATA ONLY contract, DESIGN.md
     (analytics.py)), scrubbed messages included: they go to a VENDOR. Kept: exception
     TYPES, our frames, HTTP statuses, durations, booleans. The message stays in the
-    diagnostic span on the customer's own run."""
+    diagnostic event on the customer's own run."""
     safe: dict = {"schema": report.get("schema"), "environment": report.get("environment", {})}
     chain = []
     for link in report.get("exception") or []:

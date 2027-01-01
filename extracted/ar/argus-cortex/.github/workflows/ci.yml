@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+# Both reusable workflows below declare contents: read; this caps the token at that whatever the repo default is.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@0c81df89e7b32c9f5f852e0219a509ff81d7998f # v1.6.0
+    with:
+      python-versions: '["3.12", "3.13"]'
+      test-workers: 4
+      # Total coverage of src/ was 96% when this floor was set; raise it as coverage grows.
+      cov-fail-under: 95
+      ruff-version: "0.15.16"
+      test-extras: "dev"
+      lint-paths: "src/ tests/ consumers/"
+      # mypy on src/ ([tool.mypy] in pyproject.toml); files in .typecheck-baseline.txt may only leave it.
+      typecheck: true
+      # Installs cortex with no extras and imports it: an extra that isn't imported lazily fails.
+      base-import: "argus_cortex"
+
+  suite-rules:
+    # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
+    # existing ones are in .suite-rules-baseline.json, which may only shrink.
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@0c81df89e7b32c9f5f852e0219a509ff81d7998f # v1.6.0
+
+  web:
+    # web/: the npm package @dragonhound/argus-cortex. Tests run on the compiled output, then on the packed tarball, installed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: ./smoke.sh
+
+  suite-check:
+    # The suite map row, ADR format and decisions, SHA-pinned actions, Dependabot cooldowns.
+    uses: smk762/argus-ci/.github/workflows/suite-check.yml@0c81df89e7b32c9f5f852e0219a509ff81d7998f # v1.6.0

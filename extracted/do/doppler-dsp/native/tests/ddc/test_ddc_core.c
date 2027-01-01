@@ -11,6 +11,7 @@
 #include "doppler/dp_complex.h"
 #include "doppler/lo/lo_core.h"
 #include "doppler/resample/resample_core.h"
+#include "dp_chunk_inv.h"
 #include "dp_mf_test.h"
 #include "dp_rng_test.h"
 #include "dp_round_test.h"
@@ -965,6 +966,130 @@ test_telemetry_changes_nothing (void)
   return 0;
 }
 
+/* ── the output does not depend on how the input is cut (#1896) ──────────
+ * Byte for byte, on each kind of plan: halfbands, a Resampler, a compensated
+ * CIC, and the matched cascade, and at and above rate 1.  The control forgets
+ * its past at each call, which is what a DDC that dropped its state would do,
+ * and has to fail.  Every call gets exactly the room dp_ddc_execute_max_out()
+ * asks for, and the whole call's count is held to the rate, so a call that
+ * stops early is seen: rate 4 owes 80,044 samples in one call. */
+typedef struct
+{
+  double rate;
+  int    compensate, matched;
+} ci_cfg_t;
+
+static void *
+ci_create (void *arg)
+{
+  const ci_cfg_t *c = arg;
+  return c->matched ? dp_ddc_create_matched (-0.1, c->rate, DP_RC_PULSE_RRC,
+                                             0.35, 8, 2.0, 1024)
+                    : dp_ddc_create (-0.1, c->rate, c->compensate);
+}
+
+static void
+ci_destroy (void *d)
+{
+  dp_ddc_destroy (d);
+}
+
+static size_t
+ci_process (void *d, const void *in, size_t n, void *out, size_t cap)
+{
+  const size_t room = dp_ddc_execute_max_out (d, n);
+  return dp_ddc_execute (d, in, n, out, room < cap ? room : cap);
+}
+
+static size_t
+ci_process_forgets (void *d, const void *in, size_t n, void *out, size_t cap)
+{
+  dp_ddc_reset (d);
+  return ci_process (d, in, n, out, cap);
+}
+
+static int
+test_output_does_not_depend_on_the_cut (void)
+{
+  enum
+  {
+    N   = 20011,
+    CAP = 4 * N + 64
+  };
+  static ci_cfg_t cs[]
+      = { { 0.25, 0, 0 },  { 0.37, 0, 0 },  { 1.0 / 64, 1, 0 }, { 0.25, 0, 1 },
+          { 1.0, 0, 0 },   { 1.711, 0, 0 }, { 4.0, 0, 0 },      { 1.0, 0, 1 },
+          { 1.711, 0, 1 }, { 4.0, 0, 1 } };
+  static float _Complex y[CAP];
+  float _Complex *x = malloc (N * sizeof *x);
+  DP_REQUIRE (x);
+  uint32_t st = 1;
+  for (size_t i = 0; i < N; i++)
+    {
+      const float re = (float)(dp_uni (&st) - 0.5);
+      const float im = (float)(dp_uni (&st) - 0.5);
+      x[i]           = CMPLXF (re, im);
+    }
+  for (size_t c = 0; c < sizeof cs / sizeof *cs; c++)
+    {
+      dp_ddc_state_t *d = ci_create (&cs[c]);
+      DP_REQUIRE (d);
+      DP_CHECK (dp_ddc_execute_max_out (d, 0) == 0);
+      const size_t whole = ci_process (d, x, N, y, CAP);
+      DP_CHECK (fabs ((double)whole - cs[c].rate * N) <= 2.0);
+      dp_ddc_destroy (d);
+
+      dp_ci_spec_t spec = {
+        .name     = "ddc",
+        .create   = ci_create,
+        .destroy  = ci_destroy,
+        .process  = ci_process,
+        .arg      = &cs[c],
+        .in_size  = sizeof *x,
+        .out_size = sizeof *x,
+        .out_cap  = CAP,
+      };
+      DP_CHECK (dp_chunk_invariance (&spec, x, N) == 0);
+
+      dp_ci_spec_t control = spec;
+      control.process      = ci_process_forgets;
+      control.quiet        = 1;
+      DP_CHECK (dp_chunk_invariance (&control, x, N) > 0);
+    }
+  free (x);
+  return 0;
+}
+
+/* Rate 2 and a control of 2: four outputs an input, and the
+ * room the size call asks for holds them all. Two blocks, so that the second
+ * is asked for in midstream (#2660).
+ *
+ * Sabotage: leave the control out of dp_ddc_execute_ctrl_max_out() -> red. */
+static int
+test_a_steered_block_comes_out_whole (void)
+{
+  enum
+  {
+    N = 1000
+  };
+  dp_ddc_state_t *s = dp_ddc_create (0.1, 2.0, 0);
+  DP_REQUIRE (s != NULL);
+  float _Complex *x = calloc (N, sizeof *x);
+  DP_REQUIRE (x != NULL);
+  for (int k = 0; k < 2; k++)
+    {
+      const size_t    room = dp_ddc_execute_ctrl_max_out (s, N, 2.0);
+      float _Complex *out  = malloc ((room + 1) * sizeof *out);
+      DP_REQUIRE (out != NULL);
+      const size_t wrote = dp_ddc_execute_ctrl (s, x, N, 2.0, 0.0, out, room);
+      DP_CHECK (wrote + 1 >= 4 * N && wrote <= 4 * N + 1);
+      free (out);
+    }
+  free (x);
+  dp_ddc_destroy (s);
+  return 0;
+}
+
 int
 main (void)
 {
@@ -990,6 +1115,8 @@ main (void)
   DP_CHECK (test_compensate_is_a_reject_key () == 0);
   DP_CHECK (test_pair_is_the_converters_pair () == 0);
   DP_CHECK (test_compensate_off_is_its_stages () == 0);
+  DP_CHECK (test_output_does_not_depend_on_the_cut () == 0);
+  DP_CHECK (test_a_steered_block_comes_out_whole () == 0);
 
   DP_TEST_END ("test_ddc_core");
 }

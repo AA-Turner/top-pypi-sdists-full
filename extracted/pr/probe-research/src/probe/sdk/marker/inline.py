@@ -243,7 +243,7 @@ def switch_to_inline(session_id: str, now: "float | None" = None, *, is_agent: b
         if moved and not is_own and not _keep_inline(session_id):
             return False
         if moved and is_agent:
-            save_agent_move(session_id, MOVED_TO_INLINE, is_auto=is_auto)
+            save_agent_move(session_id, MOVED_TO_INLINE, is_auto=is_auto, is_directed=is_directed)
         elif moved:
             _hand_switch_to_researcher(session_id)
     return moved
@@ -462,7 +462,8 @@ def inline_on_budget(session_id: str, expected_state: str, now: "float | None" =
             return False
         if not was_default and move is not None and move["auto"]:
             # The agent's `read` stays its `read`; its daemon `on` is now its chat, inline.
-            save_agent_move(session_id, move["state"] if target == expected_state else MOVED_TO_INLINE, is_auto=True)
+            save_agent_move(session_id, move["state"] if target == expected_state else MOVED_TO_INLINE, is_auto=True,
+                            is_directed=move["directed"])
         return True
 
 

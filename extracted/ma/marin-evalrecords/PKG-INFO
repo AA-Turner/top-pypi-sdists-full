@@ -1,0 +1,10 @@
+Metadata-Version: 2.5
+Name: marin-evalrecords
+Version: 0.2.590.dev53147639098
+Summary: Evaluation run records, result readers, and the statistics computed from them.
+Requires-Python: <3.14,>=3.12
+Requires-Dist: marin-finestore==0.2.590.dev53147639098
+Requires-Dist: marin-rigging==0.2.590.dev53147639098
+Requires-Dist: marin-taskcompendium==0.2.590.dev53147639098
+Requires-Dist: pydantic>=2.0
+Requires-Dist: pyyaml>=6

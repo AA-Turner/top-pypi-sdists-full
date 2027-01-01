@@ -41,7 +41,8 @@ logger = logging.getLogger(__name__)
 # Pre-compiled regex patterns for performance
 _QUARTER_PATTERN = re.compile(r'(Dec|Sep|Jun|Mar)\w*\s*\d+,?\s*(\d{4})')
 _YEAR_PATTERN = re.compile(r'\b(19|20)\d{2}\b')
-_CHANGE_COLUMN = re.compile(r'%|\bchange\b|\bchg\b|\bpercent\b|\bvs\b\.?', re.IGNORECASE)
+_CHANGE_COLUMN = re.compile(r'%|\bchange\b|\bchg\b|\bpercent\b|\bvs\b\.?|\binc\s*/\s*\(?\s*dec\s*\)?',
+                            re.IGNORECASE)
 
 
 def _is_change_column(label: str) -> bool:
@@ -363,6 +364,12 @@ def _row_type_from_cells(row_type: RowType, marks: Optional[str]) -> RowType:
 
 # ── Period header parsing ──────────────────────────────────────────────────
 
+# A month written out or cut short, the full names first so "June" is not read as "Jun"
+_MONTH_NAME = (
+    r'(?:January|February|March|April|May|June|July|August|September|October|November|December'
+    r'|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)'
+)
+
 # A period-end date: "June 30, 2025", "Dec 27, 2025" or "11/30/2024"
 _DATE = (
     r'(?:(?P<month>[A-Za-z]+)\.?\s+(?P<day>\d{1,2}),?\s*(?P<year>\d{4})'
@@ -378,10 +385,9 @@ _DURATION_HEADER = re.compile(
     re.IGNORECASE,
 )
 
-# Regex for bare date headers like "December 31, 2024" or "11/30/2024"
+# Regex for bare date headers like "December 31, 2024", "Oct 3, 2026" or "11/30/2024"
 _BARE_DATE = re.compile(
-    r'^(?:(?P<month>January|February|March|April|May|June|July|August|September|'
-    r'October|November|December)\s+(?P<day>\d{1,2}),?\s*(?P<year>\d{4})'
+    r'^(?:(?P<month>' + _MONTH_NAME + r')\.?\s+(?P<day>\d{1,2}),?\s*(?P<year>\d{4})'
     r'|(?P<mm>\d{1,2})/(?P<dd>\d{1,2})/(?P<yyyy>\d{4}))$',
     re.IGNORECASE,
 )
@@ -406,6 +412,10 @@ _FISCAL_LABELS = [
     re.compile(r'^(?:Full[\s-]+Year|Fiscal\s+Year)\s*-?\s*(?P<y>\d{4})$', re.IGNORECASE),
     re.compile(r'^FY\s*-?\s*(?P<y>\d{4}|\d{2})$', re.IGNORECASE),
 ]
+
+# The word under the quarter where each period has an amount and a change column, with its
+# footnote letter: TSMC's "3Q26" over "Amount" and a raised "a" reads "3Q26 Amounta".
+_AMOUNT_SUBHEADER = re.compile(r'\s+(?:-\s+)?Amounts?[a-z]?$')
 
 _MONTH_NUMBERS = {
     'january': 1, 'february': 2, 'march': 3, 'april': 4,
@@ -448,6 +458,7 @@ def _parse_fiscal_label(header: str) -> Optional[Dict[str, object]]:
     Turning "Q4 - 2024" into dates needs the company's fiscal calendar (GH #2074), so
     period_start and period_end stay None.
     """
+    header = _AMOUNT_SUBHEADER.sub('', header)
     for pattern in _FISCAL_LABELS:
         m = pattern.match(header)
         if not m:
@@ -501,6 +512,10 @@ def _align_duration_start(header: str, period_info: Dict[str, object],
     return {**period_info, 'period_start': None}
 
 
+# Statements whose amounts cover a period, so a date alone does not say what they cover
+_FLOW_STATEMENTS = (StatementType.INCOME_STATEMENT, StatementType.CASH_FLOW)
+
+
 def _parse_period_header(header: str) -> Dict[str, object]:
     """Parse a column header into period components.
 
@@ -521,6 +536,9 @@ def _parse_period_header(header: str) -> Dict[str, object]:
     # A header built from stacked rows joins them with " - ": "September 30, - 2025"
     # (the day must start a word, or "Q4 - 2024" would read as "Q4, 2024")
     header = re.sub(r'\b(\d{1,2}),?\s*-\s*((?:19|20)\d{2})\b', r'\1, \2', header)
+    # A banner over the date row ("(Unaudited)", "As of") is joined the same way and says
+    # nothing about the period: "(Unaudited) - October 4, 2026" is October 4, 2026 (GH #2195)
+    header = re.sub(r'^(?:\(\s*unaudited\s*\)|unaudited|as of)\s*-\s*', '', header, flags=re.IGNORECASE)
 
     # Try duration pattern first
     m = _DURATION_HEADER.search(header)
@@ -961,7 +979,17 @@ def _table_context(table_node, title=None):
             content = getter() if callable(getter) else ''
         return content.strip() if isinstance(content, str) else ''
 
-    before = [text(s) for s in siblings[max(0, position - 3):position]]
+    # The three blocks above the table. Empty spacer paragraphs among them don't use up the
+    # window: it reaches further up for the blocks they displaced, as far as the previous
+    # table, whose unit line is its own (GH #2250).
+    start = max(0, position - 3)
+    before = [text(s) for s in siblings[start:position]]
+    if not any(_contains_table(s) for s in siblings[start:position]):
+        while start > 0 and sum(bool(b) for b in before) < 3:
+            start -= 1
+            if _contains_table(siblings[start]):
+                break
+            before.insert(0, text(siblings[start]))
     after = [text(s) for s in siblings[position + 1:position + 5]]
     return [title or '', *before], [s for s in after if s]
 
@@ -972,9 +1000,9 @@ def _declared_table_units(context):
         for match in _UNIT_DECLARATION.finditer(text):
             declaration, lead = match[0], match['lead']
             if lead and not (re.fullmatch(r'amounts?|dollars?', lead, re.I)
-                             or _names_currency(lead) or _OTHER_CURRENCY.search(lead)):
+                             or lead == '$' or _names_currency(lead) or _OTHER_CURRENCY.search(lead)):
                 continue  # '(Shares in thousands)', '(Decrease in ...)' declare no amount unit.
-            scale = Scale.detect(declaration)
+            scale = _amount_scale(declaration)
             scale = scale if scale != Scale.UNITS else None
             if not _names_currency(declaration) and scale is None and not match[0].lstrip('( ').lower().startswith('unit'):
                 continue  # E.g. '(in constant currency)' is not an amount unit declaration.
@@ -983,6 +1011,30 @@ def _declared_table_units(context):
 
 
 _SHARE_UNIT = re.compile(r'\bshares\s+in\s+(billions|millions|thousands)\b', re.I)
+_UNIT_WITHOUT_SHARES = re.compile(r'\bin\s+(billions|millions|thousands)\b', re.I)
+_AMOUNT_WORD = re.compile(r'\$|\bdollars?\b|\bamounts?\b', re.I)
+
+
+def _states_only_share_unit(text):
+    """A line like "(unaudited, shares in millions)": a share unit and no amount unit beside it."""
+    if not _SHARE_UNIT.search(text):
+        return False
+    rest = _SHARE_UNIT.sub('', text)
+    return not (_UNIT_WITHOUT_SHARES.search(rest) or _AMOUNT_WORD.search(rest))
+
+
+def _without_share_unit(text):
+    """The text without its share unit, so '($ in thousands, shares in millions)' reads as thousands (GH #2226).
+
+    When no other unit is left ('Dollars and shares in millions'), the text is returned whole.
+    """
+    rest = _SHARE_UNIT.sub(' ', text)
+    return rest if Scale.detect(rest) != Scale.UNITS else text
+
+
+def _amount_scale(text):
+    """The scale a text gives for amounts, ignoring a separate share unit."""
+    return Scale.detect(_without_share_unit(text))
 
 
 def _node_text(node, depth=0):
@@ -1001,19 +1053,28 @@ def _preceding_text(table_node, limit=3000):
     A statement's unit line ("dollars and shares in thousands") often sits in a page
     header several containers above the table, outside the sibling window of
     ``_table_context``.
+
+    A line that states only a share unit ("shares in millions") is left out when both a nearer
+    line stating the table's own unit and another table come between it and this one: it belongs
+    to that other table (GH #2225). With no table between, the two lines are one caption
+    ("(Shares in thousands)" over "(In millions, except per share data)") and it is kept.
     """
     collected, total, node = [], 0, table_node
+    passed_unit = passed_table = False
     while node is not None and total < limit:
         parent = getattr(node, 'parent', None)
         siblings = list(getattr(parent, 'children', None) or []) if parent is not None else []
         position = next((i for i, sibling in enumerate(siblings) if sibling is node), None)
         for sibling in reversed(siblings[:position] if position else []):
             text = _node_text(sibling)
-            if text:
+            if text and not (passed_unit and passed_table and _states_only_share_unit(text)):
                 collected.append(text)
                 total += len(text)
                 if total >= limit:
                     break
+                if _UNIT_WITHOUT_SHARES.search(text) and not re.search(r'\bshares\b', text, re.I):
+                    passed_unit = True
+            passed_table = passed_table or _contains_table(sibling)
         node = parent
     return collected
 
@@ -1620,6 +1681,9 @@ class FinancialTable:
         Raises:
             ValidationError: if fiscal_year_end is not a "MMDD" string.
 
+        In an income or cash flow statement, a column headed by a date alone ("Sep 27, 2026") has
+        no period: its amounts cover a span the header does not give (GH #2215).
+
         A 52/53-week column with no week count in its own header gets no start here unless
         ``instant_dates`` is passed: the release-level method supplies the balance-sheet dates.
         """
@@ -1637,22 +1701,38 @@ class FinancialTable:
             period_concepts = [_change_concept(str(label)) if change else concept
                                for label, change, concept in zip(df.index, changes, concepts, strict=True)]
 
+        def read_period(header: str) -> Dict[str, object]:
+            info = _align_duration_start(header, _parse_period_header(header), instant_dates)
+            if info['period_type'] == 'instant' and self.statement_type in _FLOW_STATEMENTS:
+                # "Sep 27, 2026" over revenue ends a period whose length the header lost ("Quarter
+                # Ended" became the title). It is not a balance on that day (GH #2215)
+                info = _parse_period_header('')
+            if info['period_end'] is not None:
+                # The header's calendar month says nothing about the fiscal quarter (GH #2074)
+                fiscal_year, fiscal_period = _fiscal_labels(
+                    info['period_end'], info['duration_months'], fiscal_year_end)
+                info = {**info, 'fiscal_year': fiscal_year, 'fiscal_period': fiscal_period}
+            return info
+
+        # The period of each row's block ("Q4" over the first rows, "Full Year" over the rest),
+        # which a bare year column takes instead of one period for the whole column (GH #2183)
+        block_periods = df.attrs.get('_row_block_periods') or []
+        if len(block_periods) != len(df):
+            block_periods = [None] * len(df)
+
         # Columns are read by position: two periods may share a label ("September 30,")
         for col_pos, col in enumerate(df.columns):
-            period_info = _parse_period_header(str(col))
-            if period_info['period_type'] is None and str(col) in caption_periods:
-                period_info = _parse_period_header(caption_periods[str(col)])
             # A "% Change" column holds percentages, not amounts for a period (GH #1780)
             if _is_change_column(col):
                 continue
-            period_info = _align_duration_start(str(col), period_info, instant_dates)
-            if period_info['period_end'] is not None:
-                # The header's calendar month says nothing about the fiscal quarter (GH #2074)
-                fiscal_year, fiscal_period = _fiscal_labels(
-                    period_info['period_end'], period_info['duration_months'], fiscal_year_end)
-                period_info = {**period_info, 'fiscal_year': fiscal_year, 'fiscal_period': fiscal_period}
+            column_period = read_period(str(col))
+            if column_period['period_type'] is None and str(col) in caption_periods:
+                column_period = read_period(caption_periods[str(col)])
+            by_block = {block: read_period(f'{block} - {col}') for block in set(block_periods)
+                        if block and _is_bare_year(str(col))}
 
             for pos, idx_label in enumerate(df.index):
+                period_info = by_block.get(block_periods[pos], column_period)
                 label = str(idx_label)
                 row_type = self.get_row_type(label, pos)
 
@@ -1890,6 +1970,8 @@ def _revenue_label_rank(label_lower: str) -> int:
 
 
 _RECONCILIATION_LABEL = re.compile(r'adjusted|non-gaap|ebitda|^gaap\b')
+# "Total liabilities under U.S. GAAP": a balance sheet restated from one GAAP to another
+_GAAP_LABEL = re.compile(r'\bgaap\b')
 
 
 def _income_statement_rank(table: 'FinancialTable') -> tuple:
@@ -1917,6 +1999,26 @@ def _income_statement_rank(table: 'FinancialTable') -> tuple:
             parsed.append((info['period_end'], info['duration_months']))
     split_by_segment = len(parsed) >= 2 and len(set(parsed)) == 1
     return (has_revenue + has_net_income, not reconciliation, not split_by_segment, df.shape[0])
+
+
+def _balance_sheet_rank(table: 'FinancialTable') -> tuple:
+    """
+    Rank a balance-sheet candidate; the highest rank is the primary statement.
+
+    A release can have other tables typed as balance sheets before the statement (a
+    working-capital "Cash Cycle Days" table; a reconciliation of tangible assets). In order:
+    is not a reconciliation (the test in ``_income_statement_rank``, plus labels that say GAAP
+    anywhere, as in a U.K. to U.S. GAAP reconciliation's "Total liabilities under U.S. GAAP");
+    has a total assets row and a total liabilities row. Tables that rank the same keep their
+    order, so the first one is still returned (#2216).
+    """
+    df = table.dataframe
+    labels = [str(label).lower().strip() for label in df.index]
+    reconciling = sum(bool(_RECONCILIATION_LABEL.search(label) or _GAAP_LABEL.search(label)) for label in labels)
+    reconciliation = reconciling >= 0.25 * max(len(labels), 1)
+    has_total_assets = any(label.startswith('total assets') for label in labels)
+    has_total_liabilities = any(label.startswith('total liabilities') for label in labels)
+    return (not reconciliation, has_total_assets + has_total_liabilities)
 
 
 def _filing_fiscal_year_end(filing) -> Optional[str]:
@@ -2093,10 +2195,10 @@ class EarningsRelease:
 
     @property
     def balance_sheet(self) -> Optional[FinancialTable]:
-        """Get the balance sheet table."""
-        for t in self.tables:
-            if t.statement_type == StatementType.BALANCE_SHEET:
-                return t
+        """Get the primary balance sheet table (see ``_balance_sheet_rank``)."""
+        candidates = [t for t in self.tables if t.statement_type == StatementType.BALANCE_SHEET]
+        if candidates:
+            return max(candidates, key=_balance_sheet_rank)
         return None
 
     @property
@@ -2607,7 +2709,7 @@ def _detect_table_scale(table_node, df: pd.DataFrame, default_scale: Scale,
     """Detect scale from table caption, headers, early content, footer, or index labels."""
     # 1. Check caption
     if table_node.caption:
-        scale = Scale.detect(table_node.caption)
+        scale = _amount_scale(table_node.caption)
         if scale != Scale.UNITS:
             return scale
 
@@ -2615,7 +2717,7 @@ def _detect_table_scale(table_node, df: pd.DataFrame, default_scale: Scale,
     if table_node.headers:
         for header_row in table_node.headers:
             for cell in header_row:
-                content = cell.content.lower()
+                content = _without_share_unit(cell.content).lower()
                 if 'million' in content:
                     return Scale.MILLIONS
                 elif 'thousand' in content:
@@ -2628,7 +2730,7 @@ def _detect_table_scale(table_node, df: pd.DataFrame, default_scale: Scale,
     # GH #1779). Scanning only the first 3 rows missed it.
     for row in _title_rows(table_node):
         for cell in row.cells:
-            content = cell.content.lower()
+            content = _without_share_unit(cell.content).lower()
             if 'in millions' in content or '(millions)' in content:
                 return Scale.MILLIONS
             elif 'in thousands' in content or '(thousands)' in content:
@@ -2640,7 +2742,7 @@ def _detect_table_scale(table_node, df: pd.DataFrame, default_scale: Scale,
     if table_node.footer:
         for row in table_node.footer:
             for cell in row.cells:
-                content = cell.content.lower()
+                content = _without_share_unit(cell.content).lower()
                 if 'million' in content:
                     return Scale.MILLIONS
                 elif 'thousand' in content:
@@ -2652,7 +2754,7 @@ def _detect_table_scale(table_node, df: pd.DataFrame, default_scale: Scale,
     # labels of repeated header rows that were left out of the index (GH #2177)
     if hasattr(df, 'index'):
         for label in df.attrs.get('_scale_labels', df.index)[:5]:
-            label_lower = str(label).lower()
+            label_lower = _without_share_unit(str(label)).lower()
             if 'in millions' in label_lower or '(millions)' in label_lower:
                 return Scale.MILLIONS
             elif 'in thousands' in label_lower or '(thousands)' in label_lower:
@@ -2667,7 +2769,7 @@ def _detect_table_scale(table_node, df: pd.DataFrame, default_scale: Scale,
         declaration = _declared_table_units([text])
         if declaration and declaration[2] is not None:
             return declaration[2]
-        lower = text.lower()
+        lower = _without_share_unit(text).lower()
         if 'in thousands' in lower or '(thousands)' in lower:
             return Scale.THOUSANDS
         elif 'in millions' in lower or '(millions)' in lower:
@@ -2748,11 +2850,8 @@ def _find_date_header_rows(table_node, fiscal_rows: bool = True) -> Tuple[List[s
     return fiscal or ([], [])
 
 
-# A cell that starts with a month and day but has no year: "October 26,"
-_PARTIAL_DATE = re.compile(
-    r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d+',
-    re.IGNORECASE
-)
+# A cell that starts with a month and day but has no year: "October 26,", "Oct 3,", "Sept. 27,"
+_PARTIAL_DATE = re.compile(r'^' + _MONTH_NAME + r'\.?\s+\d+', re.IGNORECASE)
 
 
 def _scan_date_row(texts: List[str]) -> Tuple[List[str], List[str], bool]:
@@ -2853,6 +2952,7 @@ def _align_by_position(header_rows, value_rows, label_end: int):
     keep = sorted(used)
     if not keep:
         return None
+    cells = _widen_change_heading(cells, leaves, label_end, value_rows)
     labels = [_leaf_label(cells, leaves[k]) for k in keep]
     return labels, [[_joined_value(row.get(k)) for k in keep] for row in rows]
 
@@ -2979,12 +3079,6 @@ def _dated_phrase(text: str) -> Optional[str]:
     return text if period_end is not None else None
 
 
-_MONTH_DAY = re.compile(
-    r'^(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d',
-    re.IGNORECASE,
-)
-
-
 # A month and day anywhere in a cell, the month written out or cut short: "Jun. 30,",
 # "As of December 31,", "Sept. 30, 2024"
 _ANY_MONTH_DAY = re.compile(
@@ -3072,6 +3166,51 @@ def _is_dash(text: str) -> bool:
     return bool(text) and all(ch in '—–-' for ch in text.strip())
 
 
+# A cell of footnote markers only: "1", "2, 3, 4", "1,5". A number in parentheses is not one,
+# since "(2)" in a value column is a negative amount.
+_MARKER_CELL = re.compile(r'^\d{1,2}(?:\s*,\s*\d{1,2})*$')
+
+
+def _footnote_marker_column(table_node) -> Optional[int]:
+    """The grid column of a trailing cell of footnote markers that sits after the value columns
+    (GH #2165), else None. Caterpillar's statements put "1" or "1,5" in a cell of its own after
+    the last segment column, and it was read as one more value column.
+
+    The column counts as markers only when it is the right-most column where a value cell
+    starts, no header cell is over it, every cell there holds only markers, and fewer than half
+    of the rows with values have one: a real value column is filled on most rows."""
+    columns = {}
+    rows_with_values = 0
+    for row in table_node.rows:
+        col = 0
+        label_seen = False
+        has_value = False
+        for cell in row.cells:
+            content = cell.content.strip()
+            start, col = col, col + max(cell.colspan or 1, 1)
+            if not content:
+                continue
+            if not label_seen and not _is_numeric_or_currency(content):
+                label_seen = True
+                continue
+            columns.setdefault(start, []).append(content)
+            has_value = True
+        rows_with_values += has_value
+    if len(columns) < 2:
+        return None
+    last = max(columns)
+    cells = columns[last]
+    if not all(_MARKER_CELL.match(c) for c in cells) or len(cells) * 2 >= rows_with_values:
+        return None
+    for header in table_node.headers or []:
+        col = 0
+        for cell in header:
+            start, col = col, col + max(cell.colspan or 1, 1)
+            if cell.content.strip() and start <= last < col:
+                return None
+    return last
+
+
 def _header_text(text: str) -> str:
     return re.sub(r'\s+', ' ', text).strip()
 
@@ -3106,6 +3245,66 @@ def _repeats_header_row(label: str, values: List[str], header_texts: List[List[s
             # "Q4 | % Change" heads the second block of J&J's sales tables
             return True
     return False
+
+
+def _block_period(text: str) -> Optional[str]:
+    """The fiscal period a heading gives the rows below it, as header text that takes a year
+    after it ("Q4", "Full Year"), else None (GH #2183). A dated heading ("Year Ended December
+    31,") is not read here: a table that stacks those has no period (GH #2176)."""
+    text = _header_text(_FOOTNOTE_MARKER.sub('', text)).rstrip(':').strip()
+    return text if _parse_fiscal_label(f'{text} - 2024') else None
+
+
+def _is_block_heading(label: str, values) -> bool:
+    """Whether a body row heads a block of rows with a period: its label names one, and any
+    cells after the label are column headings ("Full Year | % Change"). A period that
+    _block_period does not read ("Nine Months") counts too: the block above ends there, and its
+    period must not run on into the rows below."""
+    if values and (_has_figure(values) or not any(_is_heading_text(text) for (_s, _e, text) in values)):
+        return False
+    return not _is_scale_caption(label) and _names_period_word(label)
+
+
+def _corner_period(header_rows, body_cells) -> Optional[str]:
+    """The period that the header rows name in the label column, over the first block of rows:
+    J&J's "Q4" to the left of "% Change" (GH #2183)."""
+    starts = [start for (label, _end, values) in body_cells if label for (start, _e, _text) in values]
+    if not starts:
+        return None
+    period = None
+    for row in _place_header_cells(header_rows):
+        for (_start, end, text) in row:
+            if text and end <= min(starts) and not _is_scale_caption(text) and _names_period_word(text):
+                period = _block_period(text)
+    return period
+
+
+def _widen_change_heading(cells, leaves, label_end: int, value_rows):
+    """Header cells with a "% Change" heading stretched over the columns it is centred on.
+
+    J&J prints "% Change" over the middle two of four percent columns ("Reported | Operational |
+    Currency | Adjusted Operational"), so by grid position the outer two were not change columns
+    and 5.3% became $5,300,000 (GH #2183). The heading is stretched only when it is alone in its
+    row beside a period in the label column ("Q4"), the columns after the years extend equally
+    far on both sides of it, and the ones it does not cover show a "%" and no currency symbol.
+    A column of amounts beside a heading that is not centred ("Currency impact") is left alone."""
+    years = [leaf for leaf in leaves if _is_bare_year(leaf[3])]
+    group = [leaf for leaf in leaves if not _is_bare_year(leaf[3])]
+    if not years or not group or max(y[2] for y in years) > min(g[1] for g in group):
+        return cells
+    lo, hi = min(g[1] for g in group), max(g[2] for g in group)
+    for i, (r, s, e, text) in enumerate(cells):
+        if (r, s, e, text) in leaves or s < label_end or not (_is_change_column(text) and _is_heading_text(text)):
+            continue
+        beside = [c for c in cells if c[0] == r and c[1:] != (s, e, text)]
+        if not beside or not all(c[2] <= label_end and _block_period(c[3]) for c in beside):
+            continue
+        if s - lo != hi - e or s <= lo:
+            continue
+        outside = [t for row in value_rows for (vs, _ve, t) in row if lo <= vs < s or e <= vs < hi]
+        if any('%' in t for t in outside) and not any(sym in t for t in outside for sym in _CURRENCY_SYMBOLS):
+            return cells[:i] + [(r, lo, hi, text)] + cells[i + 1:]
+    return cells
 
 
 def _header_rows_in_body(table_node, label_end: int) -> list:
@@ -3374,11 +3573,16 @@ def _extract_clean_dataframe(table_node, fiscal_rows: bool = True) -> pd.DataFra
     # Skip later rows that hold only dates, once the header was read from such a row. A header
     # of fiscal labels ("1Q24 | 2Q24 | FY24") holds no date or year, so a data row whose
     # values look like years (a target or maturity row) stays (GH #2082).
-    skip_date_rows = any(_YEAR_PATTERN.search(h) or _MONTH_DAY.match(h) for h in date_headers_from_rows)
+    skip_date_rows = any(_YEAR_PATTERN.search(h) or _PARTIAL_DATE.match(h) for h in date_headers_from_rows)
 
     header_texts = [[_header_text(c.content) for c in h if c.content.strip()]
                     for h in (table_node.headers or [])]
     body_cells = _body_cells(table_node.rows)
+    # The period named in the label column over the current block of rows, and each data row's
+    block_period = _corner_period(table_node.headers or [], body_cells)
+    row_block_periods = []
+    # A trailing cell of footnote markers is not a value column (GH #2165)
+    marker_column = _footnote_marker_column(table_node)
     for row_idx, row in enumerate(table_node.rows):
         cells = row.cells
         non_empty = [c for c in cells if c.content.strip()]
@@ -3389,24 +3593,19 @@ def _extract_clean_dataframe(table_node, fiscal_rows: bool = True) -> pd.DataFra
         if skip_date_rows:
             non_empty_contents = [c.content.strip() for c in cells if c.content.strip()]
 
-            # Pattern for partial dates (month + day)
-            month_pattern = re.compile(
-                r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d+',
-                re.IGNORECASE
-            )
             # Pattern for year-only cells
             year_only_pattern = re.compile(r'^(19|20)\d{2}$')
 
             is_date_only_row = (
                 all(
                     _YEAR_PATTERN.search(c) or
-                    month_pattern.match(c) or
+                    _PARTIAL_DATE.match(c) or
                     year_only_pattern.match(c) or
                     _is_scale_caption(c)
                     for c in non_empty_contents
                 )
                 and any(
-                    _YEAR_PATTERN.search(c) or month_pattern.match(c) or year_only_pattern.match(c)
+                    _YEAR_PATTERN.search(c) or _PARTIAL_DATE.match(c) or year_only_pattern.match(c)
                     for c in non_empty_contents
                 )
             )
@@ -3415,7 +3614,11 @@ def _extract_clean_dataframe(table_node, fiscal_rows: bool = True) -> pd.DataFra
 
         # (grid start, grid end, text) of each value cell, placed as _value_columns places them
         label_cell, label_cell_end, positioned_cells = body_cells[row_idx]
+        if marker_column is not None and label_cell is not None:
+            positioned_cells = [c for c in positioned_cells if c[0] != marker_column]
         data_cells = [text for (_s, _e, text) in positioned_cells]
+        if label_cell and _is_block_heading(label_cell, positioned_cells):
+            block_period = _block_period(label_cell)
 
         if label_cell and data_cells and _repeats_header_row(label_cell, data_cells, header_texts):
             # The header printed again partway down (J&J's "Q4 | Full Year" and "2024 | 2023 |
@@ -3428,6 +3631,7 @@ def _extract_clean_dataframe(table_node, fiscal_rows: bool = True) -> pd.DataFra
             scale_labels.append(label_cell)
             # Track parent context for this row (used for row type classification)
             row_parent_contexts.append(current_parent_context)
+            row_block_periods.append(block_period)
             merged_data = _merge_currency_symbols(data_cells)
             row_data.append(merged_data)
             row_positions.append(positioned_cells)
@@ -3460,7 +3664,7 @@ def _extract_clean_dataframe(table_node, fiscal_rows: bool = True) -> pd.DataFra
     if aligned is not None:
         columns, padded_data = aligned
         df = pd.DataFrame(padded_data, columns=columns)
-        return _finish_dataframe(df, row_labels, row_parent_contexts, scale_labels)
+        return _finish_dataframe(df, row_labels, row_parent_contexts, scale_labels, row_block_periods)
 
     # A row of fiscal labels (they carry no four-digit year) is a header only when its labels
     # line up with the values under them. The left-to-right fallback below would zip "FY24 |
@@ -3494,11 +3698,11 @@ def _extract_clean_dataframe(table_node, fiscal_rows: bool = True) -> pd.DataFra
         columns.extend([f"Col_{i}" for i in range(len(columns), len(padded_data[0]))])
 
     df = pd.DataFrame(padded_data, columns=columns[:len(padded_data[0])] if padded_data else columns)
-    return _finish_dataframe(df, row_labels, row_parent_contexts, scale_labels)
+    return _finish_dataframe(df, row_labels, row_parent_contexts, scale_labels, row_block_periods)
 
 
 def _finish_dataframe(df: pd.DataFrame, row_labels: List[str], row_parent_contexts: List[str],
-                      scale_labels: List[str]) -> pd.DataFrame:
+                      scale_labels: List[str], row_block_periods: List[Optional[str]]) -> pd.DataFrame:
     """Set row labels, object dtype and parsed numbers on an extracted table."""
     if row_labels and len(row_labels) >= len(df):
         df.index = row_labels[:len(df)]
@@ -3524,6 +3728,10 @@ def _finish_dataframe(df: pd.DataFrame, row_labels: List[str], row_parent_contex
     df.attrs['_row_parent_contexts'] = row_parent_contexts[:len(df)]
     # The labels to read a scale from, a skipped repeated header's included (GH #2177)
     df.attrs['_scale_labels'] = scale_labels
+    # The period of each row's block, when the table stacks blocks of different periods over the
+    # same year columns (GH #2183)
+    if len({period for period in row_block_periods if period}) > 1:
+        df.attrs['_row_block_periods'] = row_block_periods[:len(df)]
 
     return df
 

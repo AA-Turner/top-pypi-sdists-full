@@ -7,6 +7,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .grid_column_out import GridColumnOut
 from .grid_counts_out import GridCountsOut
 from .grid_criterion_out import GridCriterionOut
+from .grid_from_grid_out import GridFromGridOut
 from .grid_out_row_kind import GridOutRowKind
 from .grid_run_out import GridRunOut
 
@@ -42,9 +43,19 @@ class GridOut(UniversalBaseModel):
     What each row is checked against, in order.
     """
 
+    download_off_because: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Why you may not take a copy of this Grid, in a sentence for the person: the drive it is in may keep downloads to people who can edit. An app that makes a file of the rows itself asks this first. Null when you may.
+    """
+
     exclude_grids: typing.List[str] = pydantic.Field()
     """
     Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each.
+    """
+
+    from_grid: typing.Optional[GridFromGridOut] = pydantic.Field(default=None)
+    """
+    The Grid whose rows this one starts from: a run that looks for rows then finds so many for each of them, such as the people who work at each company. Null when it looks on its own.
     """
 
     question: str = pydantic.Field()

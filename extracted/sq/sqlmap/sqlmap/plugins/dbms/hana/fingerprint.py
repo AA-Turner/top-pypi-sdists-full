@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -85,6 +85,17 @@ class Fingerprint(GenericFingerprint):
             setDbms(DBMS.HANA)
 
             self.getBanner()
+
+            if not conf.extensiveFp:
+                return True
+
+            infoMsg = "actively fingerprinting %s" % DBMS.HANA
+            logger.info(infoMsg)
+
+            for version in ("4", "2", "1"):
+                if inject.checkBooleanExpression("(SELECT VERSION FROM SYS.M_DATABASE) LIKE '%s.%%'" % version):
+                    Backend.setVersion(version)
+                    break
 
             return True
         else:

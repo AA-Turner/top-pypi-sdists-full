@@ -4,7 +4,8 @@ The geometry-shapes counterpart of ``ada.cadit.step.read.native_reader`` for IFC
 per-product ``IfcNgeomStream`` (blob + meta = guid/color/transforms/instance_paths) and build the
 Assembly's Part/ShapeProxy tree directly — lazy ShapeStore blobs, colour + spatial hierarchy resolved
 in C++. Beams and plates the native member scan reads fully (``native_members``) come back as the
-typed ``Beam`` / ``Plate`` the ifcopenshell reader would build; every other product is a shape.
+typed ``Beam`` / ``Plate`` the ifcopenshell reader would build; every other product is a shape. A product the
+stream leaves out for a profile it does not know is read with ifcopenshell (``left_out_products``).
 """
 
 from __future__ import annotations
@@ -49,7 +50,8 @@ def _native_ifc_products(
     scale = float(getattr(stream, "unit_scale", 1.0) or 1.0) if as_read else 1.0
     s = np.diag([scale, scale, scale, 1.0]) if abs(scale - 1.0) > 1e-12 else None
     for nbytes, meta in stream:
-        name, color, mats, paths = decode_step_root_meta(meta)
+        # str: this reader gives names as text, and decoding one again changes what looks like a directive
+        name, color, mats, paths = decode_step_root_meta(meta, str)
         if not as_read:
             yield nbytes, name, (meta.guid or ""), color, mats, paths
             continue
@@ -164,6 +166,7 @@ def native_read_ifc_into(
     # member left as a shape from a product that is a shape in any reader.
     assembly._native_ifc_classes = classes
     materials: dict = {}
+    places: dict = {}
 
     # Lazy store retains each product's NGEOM blob (the zero-copy ndarray view the C++ IfcNgeomStream
     # yields — no memcpy) and, when cad_shape_store_compress is on, zlib-compresses it in place to cut
@@ -194,18 +197,22 @@ def native_read_ifc_into(
         return parent
 
     n = 0
+    in_stream: set[str] = set()
     stream_stats: dict = {}
     undecodable: list[str] = []
     for i, (blob, pname, guid, color, mats, paths) in enumerate(_native_ifc_products(ifc_path, stats=stream_stats)):
         parent = _tree_parent(paths) if product_tree else assembly
+        in_stream.add(guid)
         rec = by_guid.pop(guid, None) if guid else None
         if rec is not None:
             try:
-                obj = member_object(rec, materials)
+                obj = member_object(rec, materials, places)
             except Exception as exc:  # noqa: BLE001 - not rebuildable: keep the product as its shape
                 logger.debug(f"native IFC reader: member {rec.get('name')!r} kept as a shape ({exc})")
                 obj = None
             if obj is not None:
+                if color is not None:
+                    obj.color = color
                 parent.add_object(obj)
                 n += 1
                 continue
@@ -239,6 +246,15 @@ def native_read_ifc_into(
             )
         parent.add_shape(shp)
         n += 1
+    if stream_stats.get("products_skipped", 0):
+        from ada.cadit.ifc.read.left_out_products import add_left_out
+
+        added, unreadable = add_left_out(
+            ifc_path, in_stream, lambda path: _tree_parent([("", *path, "")]) if product_tree else assembly
+        )
+        n += added
+        if added or unreadable:
+            stream_stats["read_otherwise"] = added + unreadable
     _report_left_out(assembly, ifc_path, stream_stats, undecodable)
     return n
 
@@ -251,7 +267,7 @@ def _report_left_out(assembly, ifc_path, stream_stats: dict, undecodable: list[s
     collected by ``ada convert`` or a ``report_file``)."""
     from ada.fem.formats import conversion_report
 
-    skipped = stream_stats.get("products_skipped", 0)
+    skipped = max(stream_stats.get("products_skipped", 0) - stream_stats.get("read_otherwise", 0), 0)
     assembly._native_ifc_read_stats = {**stream_stats, "undecodable": len(undecodable)}
     report = conversion_report.current()
     source = pathlib.Path(ifc_path).name

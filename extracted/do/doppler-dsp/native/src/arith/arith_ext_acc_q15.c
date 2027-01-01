@@ -50,6 +50,8 @@ AccQ15_init (AccQ15Object *self, PyObject *args, PyObject *kwds)
   self->handle = dp_acc_q15_create (acc);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_MemoryError, "dp_acc_q15_create returned NULL");
       return -1;
     }
@@ -61,7 +63,7 @@ AccQ15_reset (AccQ15Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   dp_acc_q15_reset (self->handle);
@@ -73,7 +75,7 @@ AccQ15_step (AccQ15Object *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   int x_raw = 0;
@@ -90,7 +92,7 @@ AccQ15_step (AccQ15Object *self, PyObject *args)
   int16_t x = (int16_t)x_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   dp_acc_q15_step (self->handle, x);
@@ -102,7 +104,7 @@ AccQ15_steps (AccQ15Object *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   static char *kwlist[] = { "x", NULL };
@@ -118,7 +120,7 @@ AccQ15_steps (AccQ15Object *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   dp_acc_q15_steps (self->handle, (const int16_t *)PyArray_DATA (in_arr),
@@ -132,7 +134,7 @@ AccQ15_get_acc (AccQ15Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   return PyLong_FromLongLong ((long long)dp_acc_q15_get_acc (self->handle));
@@ -143,7 +145,7 @@ AccQ15_set_acc (AccQ15Object *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   long long v_raw = 0LL;
@@ -152,7 +154,7 @@ AccQ15_set_acc (AccQ15Object *self, PyObject *args)
   int64_t v = (int64_t)v_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   dp_acc_q15_set_acc (self->handle, v);
@@ -163,12 +165,12 @@ AccQ15_get (AccQ15Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   int64_t y = dp_acc_q15_get (self->handle);
@@ -180,12 +182,12 @@ AccQ15_dump (AccQ15Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   int64_t y = dp_acc_q15_dump (self->handle);
@@ -197,7 +199,7 @@ AccQ15_madd (AccQ15Object *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "a", "b", NULL };
@@ -226,7 +228,7 @@ AccQ15_madd (AccQ15Object *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (a_arr);
       Py_DECREF (b_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   dp_acc_q15_madd (self->handle, a, a_len, b, b_len);
@@ -240,7 +242,7 @@ AccQ15_state_bytes (AccQ15Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_acc_q15_state_bytes (self->handle));
@@ -251,7 +253,7 @@ AccQ15_get_state (AccQ15Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   size_t    _n = dp_acc_q15_state_bytes (self->handle);
@@ -267,7 +269,7 @@ AccQ15_set_state (AccQ15Object *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccQ15 is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -275,9 +277,14 @@ AccQ15_set_state (AccQ15Object *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_acc_q15_state_bytes (self->handle))
+  size_t _need = dp_acc_q15_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_acc_q15_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)

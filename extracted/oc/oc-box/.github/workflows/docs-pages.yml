@@ -1,0 +1,92 @@
+name: Deploy Documentation Site to GitHub Pages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'CONTRIBUTING.md'
+      - 'docs/**'
+      # LinkedIn-only docs still appear at the next deploy, but never trigger one.
+      - '!docs/release-announcements.md'
+      - '!docs/linkedin-editorial.md'
+      - 'website/**'
+      - 'src/oc_box/oc-box-mark.svg'
+      - 'src/oc_box/oc-box-mark.png'
+      - '.github/workflows/docs-pages.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Public release to verify before deploying the changelog
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  codeql:
+    if: github.repository == 'groopcd/oc-box' && github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/security-codeql.yml
+
+  build:
+    if: github.repository == 'groopcd/oc-box' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: 'website/package-lock.json'
+      - id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Install site dependencies (no lifecycle scripts)
+        working-directory: website
+        run: npm ci --ignore-scripts
+      - name: Audit site dependencies
+        working-directory: website
+        run: npm audit --audit-level=moderate
+      - name: Test release changelog selection
+        working-directory: website
+        run: node --test tests/release-notes.test.mjs
+      - name: Build Astro + Starlight site
+        working-directory: website
+        env:
+          SITE_URL: ${{ steps.pages.outputs.origin }}
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}
+          OC_BOX_BUILD_CHANGELOG: '1'
+          OC_BOX_CHANGELOG_RELEASE: ${{ inputs.release_tag }}
+        run: npm run build
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: website/dist
+          include-hidden-files: 'true'
+      - name: Verify required files in the Pages artifact
+        run: |
+          tar -tf "$RUNNER_TEMP/artifact.tar" > "$RUNNER_TEMP/pages-artifact-files"
+          grep -Fxq './.well-known/security.txt' "$RUNNER_TEMP/pages-artifact-files"
+          grep -Fxq './.nojekyll' "$RUNNER_TEMP/pages-artifact-files"
+
+  deploy:
+    needs: [build, codeql]
+    if: github.repository == 'groopcd/oc-box'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

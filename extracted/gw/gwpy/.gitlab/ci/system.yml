@@ -1,0 +1,25 @@
+spec:
+  description: |
+    Install system packages on a Debian-based system using Apt.
+
+    The defaults list install tools and library packages needed to compile
+    Python packages when no binary wheels available from PyPI for the current
+    platform or Python version.
+  inputs:
+    template_name:
+      default: ".system_install"
+      description: "The name of the template to use for the system package installation"
+      type: string
+    packages:
+      default: >-
+        build-essential
+        libhdf5-dev
+        pkg-config
+      description: "Space-separated list of packages to install"
+      type: string
+
+---
+
+$[[ inputs.template_name ]]:
+  before_script:
+    - apt-get -yqq update && apt-get -yqq install $[[ inputs.packages ]]

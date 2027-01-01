@@ -58,11 +58,14 @@ class WildcardNode(XmlNode):
         children = self.fetch_any_children(self.position, objects)
         attributes = ParserUtils.parse_any_attributes(self.attrs, self.ns_map)
         derived = qname != self.var.qname
-        text = ParserUtils.normalize_content(text) if children else text
-        text = "" if text is None and not self.var.nillable else text
-        tail = ParserUtils.normalize_content(tail)
+        generic = derived or self.var.is_wildcard
+        text = ParserUtils.normalize_content(text, mixed=True) if children else text
+        if text is None and not ParserUtils.xsi_nil(self.attrs):
+            text = ""
 
-        if tail or attributes or children or self.var.is_wildcard or derived:
+        tail = ParserUtils.normalize_content(tail, mixed=generic)
+
+        if tail or attributes or children or generic:
             obj = self.factory(
                 qname=qname,
                 text=text,

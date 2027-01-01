@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -26,6 +26,7 @@ from lib.core.common import openFile
 from lib.core.common import readInput
 from lib.core.common import safeCSValue
 from lib.core.common import urldecode
+from lib.core.compat import RecursionError
 from lib.core.compat import xrange
 from lib.core.convert import htmlUnescape
 from lib.core.data import conf
@@ -47,14 +48,19 @@ from lib.core.threads import runThreads
 from lib.parse.sitemap import parseSitemap
 from lib.request.connect import Connect as Request
 from thirdparty import six
-from thirdparty.beautifulsoup.beautifulsoup import BeautifulSoup
 from thirdparty.six.moves import http_client as _http_client
 from thirdparty.six.moves import urllib as _urllib
 
 def _inScope(url, target):
     """Single predicate governing every crawler request/result: honor --scope if set, else same-host."""
 
-    return (re.search(conf.scope, url, re.I) is not None) if conf.scope else checkSameHost(url, target)
+    if conf.crawlExclude and re.search(conf.crawlExclude, url):            # Note: otherwise it would be still tested, although never crawled
+        return False
+
+    try:
+        return (re.search(conf.scope, url, re.I) is not None) if conf.scope else checkSameHost(url, target)
+    except ValueError:                                     # for non-valid links (e.g. 'http://[')
+        return False
 
 def _mineJavaScript(content, base):
     """Extract candidate API endpoints referenced inside a JavaScript bundle - the fetch/axios/XHR
@@ -113,7 +119,10 @@ def _mineJavaScript(content, base):
         if any(_ in candidate for _ in ("\\", "^", "*", " ")):     # regex/glob fragments, not endpoints
             continue
         candidate = re.sub(_template, "1", candidate)              # concrete, crawlable path segment
-        url = _urllib.parse.urljoin(base, candidate)
+        try:
+            url = _urllib.parse.urljoin(base, candidate)
+        except ValueError:                                         # for non-valid links
+            continue
         if not re.search(r"(?i)\Ahttps?://[^/]+/", url):          # must resolve to an absolute http(s) URL
             continue
         if (extractRegexResult(r"\A[^?#]+\.(?P<result>\w+)([?#]|\Z)", url) or "").lower() in CRAWL_EXCLUDE_EXTENSIONS:
@@ -139,7 +148,7 @@ def _sourceMapEndpoints(mapContent, base):
         return []
     try:
         data = json.loads(mapContent)
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     sources = data.get("sourcesContent") if isinstance(data, dict) else None
     if not isinstance(sources, (list, tuple)):             # a valid JSON map may carry a non-array here
@@ -160,6 +169,7 @@ def crawl(target, post=None, cookie=None):
 
     try:
         visited = set()
+        scraped = set()
         threadData = getCurrentThreadData()
         threadData.shared.value = OrderedSet()
         threadData.shared.formsFound = False
@@ -209,14 +219,14 @@ def crawl(target, post=None, cookie=None):
                     if current:
                         content = Request.getPage(url=current, post=post, cookie=None, crawling=True, raise404=False)[0]
                 except SqlmapConnectionException as ex:
-                    errMsg = "connection exception detected ('%s'). skipping " % getSafeExString(ex)
+                    errMsg = "connection exception detected ('%s'), skipping " % getSafeExString(ex)
                     errMsg += "URL '%s'" % current
                     logger.critical(errMsg)
                 except SqlmapSyntaxException:
-                    errMsg = "invalid URL detected. skipping '%s'" % current
+                    errMsg = "invalid URL detected, skipping '%s'" % current
                     logger.critical(errMsg)
                 except _http_client.InvalidURL as ex:
-                    errMsg = "invalid URL detected ('%s'). skipping " % getSafeExString(ex)
+                    errMsg = "invalid URL detected ('%s'), skipping " % getSafeExString(ex)
                     errMsg += "URL '%s'" % current
                     logger.critical(errMsg)
 
@@ -250,20 +260,15 @@ def crawl(target, post=None, cookie=None):
                     except ValueError:
                         pass
                 elif isinstance(content, six.text_type):
-                    # base for resolving links AND forms: the redirect target (if any), refined by <base href>
-                    # below; defined before the try so the 'finally' can rely on it even if parsing fails
-                    linkBase = current
+                    # base for resolving links: the redirect target (if any), refined by <base href> below
+                    # Note: findPageForms() needs the URL of the page itself, as it deals with <base href> on its own
+                    pageUrl = current
                     if threadData.lastRedirectURL and threadData.lastRedirectURL[0] == threadData.lastRequestUID:
-                        linkBase = threadData.lastRedirectURL[1]
+                        pageUrl = threadData.lastRedirectURL[1]
+                    linkBase = pageUrl
                     try:
-                        match = re.search(r"(?si)<html[^>]*>(.+)</html>", content)
-                        if match:
-                            content = "<html>%s</html>" % match.group(1)
-
-                        soup = BeautifulSoup(content)
-                        tags = soup('a')
-
-                        tags += re.finditer(r'(?i)\s(href|src)=["\'](?P<href>[^>"\']+)', content)
+                        tags = list(re.finditer(r'(?i)\s(?:href|src)\s*=\s*(["\'])(?P<href>(?:(?!\1)[^<>])+)', content))     # Note: the other quote can be a regular part of the value (e.g. "?name=O'Reilly&id=1")
+                        tags += re.finditer(r'(?i)\s(?:href|src)\s*=\s*(?P<href>[^\s>"\']+)', content)     # Note: unquoted attribute values
                         tags += re.finditer(r'(?i)window\.open\(["\'](?P<href>[^)"\']+)["\']', content)
                         # URL-bearing data-* attributes and navigational sinks that mature crawlers also follow.
                         # Note: <form action>/formaction are intentionally NOT scraped here - they need method +
@@ -274,18 +279,29 @@ def crawl(target, post=None, cookie=None):
                         tags += re.finditer(r'(?i)<object\b[^>]*?\sdata=["\'](?P<href>[^>"\']+)', content)
 
                         # honor <base href> for correct relative-URL resolution, but only if it stays in scope -
-                        # a cross-origin <base> must not become the resolution base for links or (via linkBase) forms
+                        # a cross-origin <base> must not become the resolution base for links
                         baseTag = re.search(r'(?i)<base[^>]+?href=["\'](?P<href>[^"\'>]+)', content)
                         if baseTag:
-                            rebased = _urllib.parse.urljoin(linkBase, htmlUnescape(baseTag.group("href")))
-                            if (re.search(conf.scope, rebased, re.I) if conf.scope else checkSameHost(rebased, target)):
-                                linkBase = rebased
+                            try:
+                                rebased = _urllib.parse.urljoin(linkBase, htmlUnescape(baseTag.group("href")))
+                                if _inScope(rebased, target):
+                                    linkBase = rebased
+                            except ValueError:                      # for non-valid links
+                                pass
 
                         for tag in tags:
-                            href = tag.get("href") if hasattr(tag, "get") else tag.group("href")
+                            href = tag.group("href")
 
                             if href:
-                                url = _urllib.parse.urldefrag(_urllib.parse.urljoin(linkBase, htmlUnescape(href)))[0]
+                                try:
+                                    url = _urllib.parse.urldefrag(_urllib.parse.urljoin(linkBase, htmlUnescape(href)))[0]
+                                except ValueError:                  # for non-valid links
+                                    continue
+
+                                if url in scraped:                  # Note: same (e.g. menu) links are usually repeated on each page
+                                    continue
+
+                                scraped.add(url)
 
                                 if not _inScope(url, target):
                                     continue
@@ -318,11 +334,9 @@ def crawl(target, post=None, cookie=None):
                         pass
                     except ValueError:          # for non-valid links
                         pass
-                    except AssertionError:      # for invalid HTML
-                        pass
                     finally:
                         if conf.forms:
-                            threadData.shared.formsFound |= len(findPageForms(content, linkBase, False, True)) > 0
+                            threadData.shared.formsFound |= len(findPageForms(content, pageUrl, False, True)) > 0
 
                 if conf.verbose in (1, 2):
                     threadData.shared.count += 1
@@ -354,6 +368,7 @@ def crawl(target, post=None, cookie=None):
         # limits into ~100k fetches, and a sitemap listed twice is fetched once
         sitemapItems = OrderedSet()
         sitemapVisited = set()
+        sitemapState = {"aborted": False}
 
         # robots.txt Disallow/Allow entries expose unlinked paths (admin panels, API roots) that crawlers
         # (Burp, Acunetix) routinely harvest as seeds; the file itself must be in scope before it is fetched
@@ -371,7 +386,10 @@ def crawl(target, post=None, cookie=None):
                 path = match.group(1)
                 if any(_ in path for _ in "*$"):                  # a pattern, not a concrete path
                     continue
-                url = _urllib.parse.urljoin(target, path)
+                try:
+                    url = _urllib.parse.urljoin(target, path)
+                except ValueError:                                # for non-valid links
+                    continue
                 if _inScope(url, target) and (extractRegexResult(r"\A[^?#]+\.(?P<result>\w+)([?#]|\Z)", url) or "").lower() not in CRAWL_EXCLUDE_EXTENSIONS:
                     threadData.shared.unprocessed.add(url)
                     if re.search(r"\?.*\b\w+=", url):
@@ -384,7 +402,7 @@ def crawl(target, post=None, cookie=None):
                 if not _inScope(sitemapUrl, target):
                     continue
                 try:
-                    parseSitemap(sitemapUrl, retVal=sitemapItems, visited=sitemapVisited, urlFilter=lambda _: _inScope(_, target))
+                    parseSitemap(sitemapUrl, retVal=sitemapItems, visited=sitemapVisited, urlFilter=lambda _: _inScope(_, target), state=sitemapState)
                 except Exception:
                     pass
 
@@ -409,13 +427,13 @@ def crawl(target, post=None, cookie=None):
 
         if kb.checkSitemap is None:
             message = "do you want to check for the existence of "
-            message += "site's sitemap(.xml) [y/N] "
+            message += "site's sitemap(.xml)? [y/N] "
             kb.checkSitemap = readInput(message, default='N', boolean=True)
 
         url = _urllib.parse.urljoin(target, "/sitemap.xml")
         if kb.checkSitemap and _inScope(url, target):
             try:                                                  # into the same shared budget/visited as the robots sitemaps
-                parseSitemap(url, retVal=sitemapItems, visited=sitemapVisited, urlFilter=lambda _: _inScope(_, target))
+                parseSitemap(url, retVal=sitemapItems, visited=sitemapVisited, urlFilter=lambda _: _inScope(_, target), state=sitemapState)
             except SqlmapConnectionException as ex:
                 if "page not found" in getSafeExString(ex):
                     logger.warning("'sitemap.xml' not found")
@@ -447,14 +465,13 @@ def crawl(target, post=None, cookie=None):
             runThreads(numThreads, crawlThread, threadChoice=(i > 0))
             clearConsoleLine(True)
 
-            if threadData.shared.deeper:
-                threadData.shared.unprocessed = set(threadData.shared.deeper)
-            else:
+            threadData.shared.unprocessed = set(threadData.shared.deeper) - visited
+            if not threadData.shared.unprocessed:
                 break
 
     except KeyboardInterrupt:
         warnMsg = "user aborted during crawling. sqlmap "
-        warnMsg += "will use partial list"
+        warnMsg += "will use a partial list"
         logger.warning(warnMsg)
 
     finally:
@@ -474,7 +491,7 @@ def crawl(target, post=None, cookie=None):
         if kb.targets:
             if kb.normalizeCrawlingChoice is None:
                 message = "do you want to normalize "
-                message += "crawling results [Y/n] "
+                message += "crawling results? [Y/n] "
 
                 kb.normalizeCrawlingChoice = readInput(message, default='Y', boolean=True)
 
@@ -514,7 +531,7 @@ def storeResultsToFile(results):
 
     if kb.storeCrawlingChoice is None:
         message = "do you want to store crawling results to a temporary file "
-        message += "for eventual further processing with other tools [y/N] "
+        message += "for further processing with other tools? [y/N] "
 
         kb.storeCrawlingChoice = readInput(message, default='N', boolean=True)
 

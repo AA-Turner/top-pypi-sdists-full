@@ -1,0 +1,631 @@
+# -- build ---------------------------
+
+[build-system]
+requires = [
+  "setuptools >=77.0.3",
+  "setuptools_scm[toml] >=8.3.1",
+  "wheel",
+]
+build-backend = "setuptools.build_meta"
+
+# -- project -------------------------
+
+[project]
+name = "gwpy"
+description = "A python package for gravitational-wave astrophysics"
+readme = "README.md"
+authors = [
+  { name = "Duncan Macleod", email = "duncan.macleod@ligo.org" },
+]
+license = "GPL-3.0-or-later"
+license-files = [
+  "LICENSE",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Science/Research",
+  "Natural Language :: English",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Scientific/Engineering :: Astronomy",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+keywords = [
+  "gravitational waves",
+  "igwn",
+  "ligo",
+  "virgo",
+]
+
+# requirements
+requires-python = ">=3.11"
+dependencies = [
+  "astropy >=7.0.0",
+  "dateparser >=1.2.0",
+  "dqsegdb2 >=1.3.0",
+  "gwdatafind >=2.1.0",
+  "gwosc >=0.7.1",
+  "h5py >=3.11.0",
+  "igwn-segments >=2.0.0",
+  "ligotimegps >=2.1.0",
+  "matplotlib >=3.8.0",
+  "numpy >=2.0.0",
+  "packaging >=24.2",
+  "python-dateutil >=2.9.0",
+  "requests >=2.32.3",
+  "scipy >=1.12.0",
+  "tqdm >=4.67.0",
+]
+
+# dynamic properties set by tools
+dynamic = [
+  "version",
+]
+
+[project.scripts]
+gwpy-plot = "gwpy.cli.gwpy_plot:main"
+gwpy-rds = "gwpy.tools.rds:main"
+gwpy-tconvert = "gwpy.time.__main__:main"
+
+[project.urls]
+"Bug Tracker" = "https://gitlab.com/gwpy/gwpy/-/issues"
+"Discussion Forum" = "https://gwpy.slack.com"
+"Documentation" = "https://gwpy.github.io/docs/"
+"Source Code" = "https://gitlab.com/gwpy/gwpy"
+
+[project.optional-dependencies]
+# arrakis I/O
+arrakis = [
+  "arrakis >=0.14.0",
+]
+
+# astronomy/cosmology calculations
+astro = [
+  "inspiral-range >=0.9.3",
+]
+
+# auth
+auth = [
+  "gssapi >=1.9.0",
+  "htgettoken >=2.1 ; sys_platform != 'win32'",
+  "igwn-auth-utils >=1.2.0",
+  "requests-scitokens",
+  "scitokens >=1.9.7",
+]
+
+# GWF I/O
+gwf = [
+  "lalsuite >=7.23 ; sys_platform != 'win32'",
+]
+
+# GravitySpy
+gravityspy = [
+  "pandas >=2.3.3",
+  "sqlalchemy >=2.0.45",
+]
+
+# HACR
+hacr = [
+  "pandas >=2.3.3",
+  "PyMySQL >=1.1.2",
+  "sqlalchemy >=2.0.45",
+]
+
+# Kerberos authentication
+kerberos = [
+  "gssapi",
+]
+
+# Pelican federation data access
+pelican = [
+  "requests-pelican[scitokens] >=0.2.0",
+]
+
+# PyCBC integration
+pycbc = [
+  "PyCBC >=2.10.0",
+]
+
+# SciTokens
+scitokens = [
+  "htgettoken >=2.1 ; sys_platform != 'win32'",
+  "igwn-auth-utils >=1.2.0",
+  "requests-scitokens",
+  "scitokens >=1.9.7",
+]
+
+# SQL
+sql = [
+  "pandas >=2.3.3",
+  "sqlalchemy >=2.0.45",
+]
+
+# Type checking
+typing = [
+  "optype[numpy]",
+]
+
+[dependency-groups]
+# development environments
+# NOTE: this should include everything in all of the other groups,
+#       but may contain more
+dev = [
+  # Other dependency-groups
+  { "include-group" = "ci" },
+  { "include-group" = "constraints" },
+  { "include-group" = "docs" },
+  { "include-group" = "qa" },
+  { "include-group" = "test" },
+  # Optional dependencies (should match [project.optional-dependencies])
+  # Note: python_version markers are used to pin dependencies to versions
+  #       for which binary wheels are available on PyPI
+  "argparse-manpage >=1.6.0",
+  "arrakis >=0.14.0",
+  "ciecplib >=0.7.0",
+  "gssapi >=1.9.0",
+  "htgettoken >=2.1 ; sys_platform != 'win32'",
+  "igwn-auth-utils >=1.2.0",
+  "igwn-ligolw ; sys_platform != 'win32'",
+  "inspiral-range >=0.9.3",
+  "lalsuite >=7.23 ; sys_platform != 'win32' and python_version < '3.16'",
+  "lscsoft-glue >=4.0.0 ; sys_platform != 'win32'",
+  "pandas >=2.3.3",
+  "pyarrow >=13.0.0",  # for arrakis-0.14.0
+  "PyCBC >=2.10.0 ; sys_platform == 'linux' and python_version < '3.14'",
+  "PyMySQL >=1.1.2",
+  "requests-pelican",
+  "requests-scitokens",
+  "scitokens >=1.9.7",
+  "sqlalchemy >=2.0.45",
+  "uproot >=4.1.5",
+  # Extra dev dependencies
+  "ipython >=9.19.1",
+]
+
+# CI/CD environments
+ci = [
+  # Unknown conda issue on Windows with jupyterlab_widgets 3.0.16
+  "jupyterlab_widgets !=3.0.16 ; sys_platform == 'win32'",
+]
+
+# Misc constraints for development and testing
+constraints = [
+  # PyArrow 24.0.0 crashes on Windows via pytest
+  "pyarrow <24.0.0 ; sys_platform == 'win32'",
+]
+
+# sphinx documentation
+docs = [
+  "furo >=2024.8.6",
+  "matplotlib >=3.8.0",
+  "myst-parser >=4.0.1",
+  "numpydoc >=0.8.0",
+  "pydata-sphinx-theme >=0.16.1",
+  "Sphinx >=4.4.0",
+  "sphinx-argparse >=0.5.2",
+  "sphinx-automodapi",
+  "sphinx-copybutton >=0.5.2",
+  "sphinx-design >=0.6.1",
+  "sphinx-gallery >=0.19.0",
+  "sphinx-github-style >=1.2.2",
+  "sphinxcontrib-programoutput",
+]
+
+# quality assurance
+qa = [
+  "optype[numpy]",
+  "rstcheck >=6.2.5",
+  "ruff >=0.14.11",
+  "scipy-stubs",
+  "ty >=0.0.11",
+]
+
+# test suite
+test = [
+  "pytest >=9.0.3",
+  "pytest-cov >=5.0.0",
+  "pytest-freezer >=0.4.9",
+  "pytest-gitlab-code-quality >=0.3.1",
+  "pytest-requires >=0.1.0",
+  "pytest-rerunfailures >=15.1",
+  "pytest-socket >=0.7.0",
+  "pytest-timeout >=2.0.1",
+  "pytest-xdist >=3.8.0",
+  "requests-mock >=1.12.1",
+]
+
+# -- tools ---------------------------
+
+# -- argparse-manpage
+
+[tool.build_manpages]
+manpages = [
+  "man/gwpy-rds.1:prog=gwpy-rds:function=create_parser:module=gwpy.tools.rds",
+  "man/gwpy-tconvert.1:prog=gwpy-tconvert:function=create_parser:module=gwpy.time.__main__",
+]
+
+# -- coverage.py
+
+[tool.coverage.paths]
+source = [
+  "gwpy/",
+  "*/gwpy/",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+  # ignore when asked
+  "pragma: no( |-)cover",
+  # don't complain about typing blocks
+  "if (typing\\.)?TYPE_CHECKING",
+  # don't complain about __main__ blocks
+  "if __name__ == '__main__'",
+]
+omit = [
+  # don't report coverage for _version.py
+  # (generated automatically by setuptools-scm)
+  "*/_version.py",
+]
+# print report with one decimal point
+precision = 1
+
+# -- Pixi
+#
+# Pixi installs the [project] dependencies, extras, and dependency groups
+# from PyPI (so those remain the single source of truth for names and versions),
+# but skips any PyPI requirement already satisfied by a conda package in the
+# same environment.
+# The conda dependencies below are therefore only those that can't come from
+# PyPI on a given platform;
+# version constraints are only given for packages that aren't on PyPI,
+# as pixi refuses to lock if a conda package doesn't satisfy the
+# equivalent PyPI requirement.
+#
+# Conda dependencies can't use PEP 508 markers, so platform markers are
+# expressed as `target` tables and python_version markers by including
+# (or not) the relevant feature in each per-Python environment.
+#
+
+[tool.pixi.workspace]
+channels = [
+  "conda-forge",
+]
+platforms = [
+  "linux-64",
+  "osx-arm64",
+  "win-64",
+]
+preview = ["pixi-build"]
+
+# GWpy itself is built (editable) as a local conda package,
+# rather than installed from PyPI,
+# so that it satisfies the conda-forge packages that depend on gwpy
+# (e.g. python-lalsimulation),
+# which would otherwise pull in the conda-forge gwpy package alongside it.
+# The backend only uses the PyPI metadata for the build; the [project]
+# dependencies are still installed from PyPI as above.
+[tool.pixi.package]
+name = "gwpy"
+# pixi-build doesn't support dynamic versions (setuptools-scm), so this is
+# only a placeholder for the conda package; the installed Python
+# distribution metadata still uses the real version
+version = "0.0.0"
+
+[tool.pixi.package.build]
+backend = { name = "pixi-build-python", version = "*" }
+
+# the backend builds without isolation, so it doesn't install
+# [build-system].requires itself (versions are left to that table)
+[tool.pixi.package.host-dependencies]
+setuptools = "*"
+setuptools-scm = "*"
+
+[tool.pixi.dependencies]
+gwpy = { path = "." }
+
+# packages not on PyPI
+[tool.pixi.feature.conda.dependencies]
+python-nds2-client = ">=0.16"
+
+# packages without Linux wheels on PyPI
+[tool.pixi.feature.conda.target.linux-64.dependencies]
+python-gssapi = ">=1.9.0"
+
+[tool.pixi.feature.conda.target.unix.dependencies]
+lalsuite = ">=7.23"
+python-framel = ">=8.40.1,!=8.46.0"
+python-ldas-tools-framecpp = ">=2.6.12"
+
+# Python versions
+[tool.pixi.feature.py311.dependencies]
+python = "3.11.*"
+
+[tool.pixi.feature.py312.dependencies]
+python = "3.12.*"
+
+[tool.pixi.feature.py313.dependencies]
+python = "3.13.*"
+
+[tool.pixi.feature.py314.dependencies]
+python = "3.14.*"
+
+[tool.pixi.feature.py315.dependencies]
+python = "3.15.*"
+
+# developer tasks, e.g. `pixi run test`
+[tool.pixi.feature.dev.tasks]
+test = { cmd = "python -m pytest", description = "Run the test suite" }
+examples = { cmd = "python -m pytest examples/", description = "Run the examples" }
+lint = { cmd = "ruff check .", description = "Run the ruff linter" }
+typecheck = { cmd = "ty check", description = "Run the ty type checker" }
+docs = { cmd = "python -m sphinx -b dirhtml docs/ docs/_build/dirhtml", description = "Build the documentation" }
+
+# CI/CD tasks, defined for all environments
+# (including the basic-* environments without the dev feature),
+# so that a CI job can be reproduced locally with `pixi run -e <environment> ci-test`
+[tool.pixi.tasks]
+ci-test = "python -m pytest --gitlab-code-quality-report=pytest-warnings.json --junit-xml=junit.xml --color=yes --cov=gwpy --numprocesses=auto -ra --timeout=1800 gwpy/"
+ci-examples = "python -m pytest --junit-xml=junit.xml --color=yes --cov=gwpy --numprocesses=auto -ra --timeout=1800 --durations=50 examples/"
+ci-coverage = "python -m coverage xml -o coverage.xml"
+
+# Restrict environments that are only used on Linux CI runners, so that
+# they aren't solved for other platforms
+[tool.pixi.feature.linux]
+platforms = ["linux-64"]
+
+# Build requirements for PyPI packages without Linux wheels (gssapi),
+# so that the pypi-* environments don't rely on system packages
+[tool.pixi.feature.pypi.target.linux-64.dependencies]
+c-compiler = "*"
+krb5 = "*"
+
+# Environments: the default is the full development environment on the
+# preferred Python version, with one environment per supported version.
+#
+# pixi.lock always covers every environment on every platform, so
+# environments that are identical share a solve-group (to be solved once).
+[tool.pixi.environments]
+default = { features = ["dev", "conda", "py313"], solve-group = "py313" }
+
+# Python versions (with conda dependencies)
+py311 = { features = ["dev", "conda", "py311"], solve-group = "py311" }
+py312 = { features = ["dev", "conda", "py312"], solve-group = "py312" }
+py313 = { features = ["dev", "conda", "py313"], solve-group = "py313" }
+py314 = { features = ["dev", "conda", "py314"], solve-group = "py314" }
+
+# CI/CD environments, named <flavour>-<python> so that CI jobs can select
+# them from a matrix (see .gitlab/ci/test.yml):
+# - basic: the minimal test requirements only (Linux only),
+basic-py311 = { features = ["test", "py311", "linux"] }
+basic-py312 = { features = ["test", "py312", "linux"] }
+basic-py313 = { features = ["test", "py313", "linux"] }
+basic-py314 = { features = ["test", "py314", "linux"] }
+basic-py315 = { features = ["test", "py315", "linux"] }
+# - pypi: the full development requirements, all from PyPI (bar Python),
+pypi-py311 = { features = ["dev", "py311", "pypi"] }
+pypi-py312 = { features = ["dev", "py312", "pypi"] }
+pypi-py313 = { features = ["dev", "py313", "pypi"] }
+pypi-py314 = { features = ["dev", "py314", "pypi"] }
+pypi-py315 = { features = ["dev", "py315", "pypi"] }
+# - conda: the full development environment (as above).
+conda-py311 = { features = ["dev", "py311", "conda"], solve-group = "py311" }
+conda-py312 = { features = ["dev", "py312", "conda"], solve-group = "py312" }
+conda-py313 = { features = ["dev", "py313", "conda"], solve-group = "py313" }
+conda-py314 = { features = ["dev", "py314", "conda"], solve-group = "py314" }
+
+# -- pytest
+
+[tool.pytest.ini_options]
+addopts = "-r a"
+minversion = "8.1"
+filterwarnings = [
+  # ignore pkg_resources deprecation warnings
+  "ignore:pkg_resources is deprecated",
+  "ignore:Deprecated call to `pkg_resources",
+  # ignore ResourceWarning for unclosed closed socket
+  "ignore:unclosed.*SSLSocket.*closed",
+  # https://git.ligo.org/lscsoft/glue/-/merge_requests/69
+  "ignore:PY_SSIZE_T_CLEAN will be required",
+  # https://github.com/pyreadline/pyreadline/issues/65
+  "ignore:Using or importing the ABCs::pyreadline",
+  # ignore numpy ndarray size warnings
+  "ignore:numpy.ndarray size changed, may indicate binary incompatibility",
+  # ignore warnings from distutils.version
+  "ignore:distutils Version::matplotlib",
+  "ignore:distutils Version::distutils",  # actually setuptools._distutils
+  # ignore trapz warnings
+  "ignore:`trapz` is deprecated::inspiral_range",
+  # ignore astropy.cosmology warnings
+  "ignore:The module `astropy.cosmology.core` is deprecated::astropy",
+  # ignore false-positive warnings from dateparser
+  "ignore:Parsing dates involving a day::dateparser",
+  # ignore pyparsing deprecation warning from old matplotlib
+  "ignore:'enablePackrat' deprecated::matplotlib",
+  "ignore:'leaveWhitespace' deprecated::matplotlib",
+  "ignore:'oneOf' deprecated::matplotlib",
+  "ignore:'parseString' deprecated::matplotlib",
+  "ignore:'resetCache' deprecated::matplotlib",
+  # ignore invalid escape sequence warnings from all packages
+  # (if they came from gwpy, they would be exposed by ruff)
+  "ignore:invalid escape sequence",
+]
+xfail_strict = true
+
+# -- rstcheck
+
+[tool.rstcheck]
+report_level = "warning"
+ignore_directives = [
+  # matplotlib
+  "plot",
+  # sphinx
+  "include",
+  # sphinx.ext.autosummary
+  "autoclass",
+  "autofunction",
+  "automethod",
+  "automodule",
+  "autosummary",
+  # sphinx.ext.ifconfig
+  "ifconfig",
+  # sphinx-argparse
+  "argparse",
+  # sphinx-automodapi
+  "automodapi",
+  "automodsumm",
+  # sphinx-design
+  "button-ref",
+  "grid",
+  "tab-set",
+  # sphinx-gallery
+  "image-sg",
+  # sphinxcontrib-programoutput
+  "command-output",
+]
+ignore_roles = [
+  # extlinks
+  "dcc",
+  "doi",
+  "ghu",
+  "glu",
+  "issue",
+  "mr",
+  "release",
+  # doxylink
+  "lal",
+  "lalframe",
+]
+ignore_messages = [
+  # rstcheck doesn't know about _references.txt
+  "Unknown target name:.*",
+  "Undefined substitution referenced: .*",
+  # rstcheck doesn't understand transitions (----) and directives
+  "Document .*may not (begin|end) with a transition",
+]
+
+# -- ruff
+
+[tool.ruff]
+namespace-packages = [
+  ".gitlab/ci",
+  "examples",
+]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+  "ANN003",  # type annotations for **kwargs
+  "D203",  # blank line before class docstring
+  "D213",  # docstring summary on second line
+  "D413",  # blank line after last section
+  "ICN001",  # unconventional import alias
+  "PLC0415",  # import outside top level
+  "PLR0913",  # too many arguments
+  "SIM108",  # if-else instead of ternary if
+  "TID252",  # relative imports
+]
+# allow 'mock_...' variables to go unused in tests
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?)|mock_.*)$"
+# allow adding __future__ annotations
+future-annotations = true
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+force-wrap-aliases = true
+# packages that we provide typings for:
+known-first-party = [
+  "gwpy",
+]
+known-third-party = [
+  "lal",
+  "lalframe",
+  "nds2",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = [
+  "F401",  # unused-import
+  "F403",  # undefined-local-with-import-star
+  "I001",  # import order
+]
+"*/tests/*" = [
+  "ANN",  # type annotations
+  "B904",  # raise from
+  "EM101",  # string literal in exception
+  "FBT001",  # boolean-typed positional argument
+  "PLR2004",  # magic value used in comparison
+  "S101",  # assert
+  "SLF001",  # private member accessed
+]
+"docs/*" = [
+  "A",  # builtins
+  "ANN",  # type annotations
+  "D",  # docstrings
+  "INP001",  # implicit namespace package
+]
+"examples/**.py" = [
+  "ANN",  # type annotations
+  "D",  # docstrings
+  "E402",  # import location
+  "I001",  # import order
+  "N999",  # invalid module name
+  "T201",  # print()
+]
+# ignore unused imoports in typing.py helper module
+"gwpy/typing.py" = [
+  "F401",  # unused-import
+]
+# ignore some docstring rules in connect.py modules
+"gwpy/*/connect.py" = [
+  "D209",  # docstring closing quotes on separate line
+  "D414",  # section has no content ("Notes")
+]
+
+# -- setuptools
+
+[tool.setuptools.packages.find]
+# note: this is only required in CI, which otherwise fails because
+#       GHA is creating a temporary directory that setuptools
+#       discovers as another top-level package
+include = [
+  "gwpy*",
+]
+
+[tool.setuptools_scm]
+write_to = "gwpy/_version.py"
+version_scheme = "release-branch-semver"
+
+# -- ty
+
+[tool.ty.environment]
+extra-paths = [
+  "./typings",
+]
+
+[tool.ty.src]
+exclude = [
+  "docs/",
+  "examples/",
+  "worktrees/",
+]
+
+# -- uv
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple/"
+publish-url = "https://upload.pypi.org/legacy/"
+
+[[tool.uv.index]]
+name = "testpypi"
+url = "https://test.pypi.org/simple/"
+publish-url = "https://test.pypi.org/legacy/"

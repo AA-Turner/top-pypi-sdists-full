@@ -1,0 +1,619 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Tests only need a correct build; the release profile's LTO would add minutes
+# to every release build here.
+env:
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+# A new push to a PR branch supersedes the run already in flight for it. Without
+# this, every push queued another full run behind the old one, and the account's
+# concurrent-job limit (not job run time, which is ~6 min end to end) was what
+# kept PRs waiting 20-50 min. main/release pushes are never cancelled: each push
+# gets its own group (keyed by commit), because GitHub keeps only one *pending*
+# run per group and cancels the older one even with cancel-in-progress off. Two
+# merges close together used to cancel the first merge's run, and the README CI
+# badge then showed "failing".
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tabular-interchange:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        python: ["3.9", "3.14"]
+        # GitHub is short of macOS runners: a macOS job often waits 30-90 min and
+        # is then cancelled unstarted, so each extra one makes a PR more likely
+        # to stall. PRs run one; pushes to main and release/** run both.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python":"3.9"}]' || '[]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and install wheel
+        run: |
+          python -m pip wheel . --no-deps --wheel-dir dist
+          python -m pip install --no-deps dist/*.whl
+          python -c 'import elixcee, elixcee.jsonl, elixcee.parquet'
+      - name: Verify optional dependency guidance
+        run: |
+          python -c '
+          import builtins
+          from elixcee.parquet import xlsx_to_parquet
+          original = builtins.__import__
+          def without_arrow(name, *args, **kwargs):
+              if name == "pyarrow" or name.startswith("pyarrow."):
+                  raise ImportError("simulated missing pyarrow")
+              return original(name, *args, **kwargs)
+          builtins.__import__ = without_arrow
+          try:
+              xlsx_to_parquet("unused.xlsx", "unused.parquet", sheet="Sheet1", cell_range="A1:A1", schema={"a": "string"})
+          except ImportError as error:
+              assert "elixcee[parquet]" in str(error), str(error)
+          else:
+              raise AssertionError("missing PyArrow did not produce an ImportError")
+          '
+      - name: Install interoperability test dependencies
+        run: |
+          python -c 'import glob, subprocess, sys; wheel, = glob.glob("dist/*.whl"); subprocess.check_call([sys.executable, "-m", "pip", "install", wheel + "[parquet]", "openpyxl", "duckdb"])'
+      - name: Verify interchange and existing APIs
+        run: |
+          python -I tests/python/test_jsonl_import.py
+          python -I tests/python/test_parquet_import.py
+          python -I tests/python/test_tabular_read_paths.py
+          python -I tests/python/test_stub_parity.py
+          python -I tests/python/test_csv.py
+          python -I tests/python/test_decrypt.py
+          python -I tests/python/test_stream_reader_termination.py
+          python -I tests/python/test_stream_writer_limits.py
+
+  # Fast stdlib-Python repository checks (version claims, oracle/feature-matrix
+  # evidence, measurement artifacts). Each finishes in seconds; they share one job
+  # so they take one runner slot instead of three.
+  #
+  # compat/oracle-excel-com/mechanical_check.py's own self-test (--self-test) -- a
+  # checker that can't fail is worthless (see the module's own docstring), so this is
+  # the calibration every real-fixture check in this file depends on. Pure Python
+  # stdlib (zipfile, xml.etree, no third-party packages, no elixcee binary, no Node).
+  repo-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: ./scripts/check-versions.sh
+      # Every README/docs/matrix/packaging version claim must name the root
+      # Cargo.toml version, and @elixcee/xlsx must agree with its lockfile and
+      # CHANGELOG. Local files only; registry checks run in verify-published.yml.
+      - run: python3 scripts/check-published.py --self-test
+      - run: python3 scripts/check-published.py local
+      # The documentation site must build, with no broken links.
+      - run: python3 -m pip install markdown==3.10
+      - run: python3 scripts/build-site.py "$RUNNER_TEMP/site"
+
+      - name: mechanical_check.py --self-test
+        working-directory: compat/oracle-excel-com
+        run: python3 mechanical_check.py --self-test
+
+      # The Excel for Mac runner against a fake Excel. Without the elixcee
+      # module only the plumbing runs here; the test job repeats it end to end.
+      - name: Excel for Mac oracle runner self-test
+        run: python3 -I compat/oracle-excel-mac/test_runner.py
+
+      - name: committed Excel oracle results
+        run: python3 scripts/check-excel-oracle-results.py
+
+      - name: OOXML feature matrix and its reopen evidence
+        run: python3 scripts/check-ooxml-feature-matrix.py
+
+      - name: validate checked-in reader measurement artifacts
+        run: >-
+          python3 scripts/check-reader-measurements.py
+          docs/measurements/reader-large-2026-09-03.json
+          docs/measurements/reader-mixed-2026-09-03.json
+          docs/measurements/reader-density-sheets-2026-09-03.json
+          docs/measurements/reader-inprocess-soak-2026-09-03.json
+          docs/measurements/reader-reclamation-2026-09-03.json
+          docs/measurements/reader-release-2026-09-03.json
+          docs/measurements/reader-write-release-soak-2026-09-03.json
+
+      - name: validate reader measurement validator
+        run: python3 scripts/check-reader-measurements.py --self-test
+
+      - name: validate measurement package boundary
+        run: bash scripts/check-measurement-boundary.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # Reuses ~/.cargo registry and target/ across runs, keyed on Cargo.lock
+      # and the toolchain; saved only from main so PRs can't evict each other.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Explicit so pyo3's build script always finds a real interpreter
+      # from this job's own PATH — never an inherited/ambient $PYO3_PYTHON
+      # or $VIRTUAL_ENV from whatever happened to run before it.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Export PYO3_PYTHON
+        run: echo "PYO3_PYTHON=$(python3 -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
+
+      - name: cargo test legacy-formats (code-page decoding)
+        run: cargo test --features legacy-formats --lib legacy_format
+      - name: cargo test decrypt (password-protected workbooks)
+        run: cargo test --features decrypt --test decrypt
+
+      - name: cargo test host (public host API)
+        run: cargo test --features host --test host_api --test visio_host && cargo test --features host --doc && cargo run --features host --example host_app
+
+      - name: cargo build --release --workspace
+        run: cargo build --release --workspace
+
+      # --lib, not the full crate: the "python" feature enables pyo3's
+      # extension-module (no libpython linked in, by design — see
+      # pyproject.toml/maturin), which can fail to *link* the `elixcee`
+      # binary target even though the library itself is fine. --lib checks
+      # what maturin actually builds.
+      - name: cargo check --features python --lib
+        run: cargo check --features python --lib
+
+      - name: install Python package and run Python regression tests
+        run: |
+          python -m pip install .
+          # The tests below also compare against openpyxl when it is installed.
+          python -m pip install openpyxl==3.1.5 pandas pillow
+          python -I tests/python/test_stream_writer_limits.py
+          python -I tests/python/test_stream_reader_termination.py
+          python -I tests/python/test_multibyte_inline_strings.py
+          python -I tests/python/test_implicit_intersection.py
+          python -I tests/python/test_formula_parity.py --min-matches 5384
+          python -I tests/python/test_formula_parity.py --locale ja-JP --min-matches 5414
+          python compat/oracle-excel-mac/vba_acceptance.py
+          python compat/oracle-excel-mac/vba_business.py
+          python -I tests/python/test_stub_parity.py
+          python -I tests/python/test_formula_locale.py
+          python -I tests/python/test_sheet_authoring.py
+          python -I tests/python/test_sort_range.py
+          python -I tests/python/test_openpyxl_compat.py
+          python -I tests/python/test_openpyxl_styles.py
+          python -I tests/python/test_openpyxl_charts.py
+          python -I tests/python/test_openpyxl_utils.py
+          python -I tests/python/test_comments.py
+          python -I tests/python/test_conditional_formats.py
+          python -I tests/python/test_pandas_io.py
+          python -I tests/python/test_images.py
+          python -I tests/python/test_read_values.py
+          python -I tests/python/test_validate.py
+          python -I tests/python/test_repair.py
+          python -I tests/python/test_legacy_formats.py
+          python -I tests/python/test_csv.py
+          python -I tests/python/test_nonfinite_numbers.py
+          python -I tests/python/test_skipped.py
+          python -I tests/python/test_workbooks.py
+          python -I tests/python/test_print_settings.py
+          python -I tests/python/test_protection.py
+          python -I tests/python/test_outline.py
+          python -I tests/python/test_doc_properties.py
+          python -I tests/python/test_sheet_view.py
+          python -I tests/python/test_rich_text.py
+          python -I tests/python/test_python_dates.py
+          python -I compat/oracle-excel-mac/test_runner.py --require-elixcee
+
+      # compat/corpus/ (581 scenarios) and compat/vba-semantics/ (387 cases) need a
+      # release elixcee binary, which the step above already built -- so they run
+      # here instead of in a separate job that rebuilt it. scenarios.json /
+      # expected-outcomes.json / cases.json are committed, deterministic inputs.
+      # Both gate scripts exit non-zero on UNEXPLAINED/MISMATCH (corpus) or
+      # BUG/UNCLASSIFIED (vba-semantics).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: compat/vba-workflows — validate contract
+        run: python3 -B scripts/check-vba-workflow-manifest.py
+
+      - name: compat/vba-workflows — verify XLSM provenance boundary
+        run: python3 -B scripts/test-xlsm-vba-provenance.py
+
+      - name: compat/vba-workflows — run local headless self-check
+        run: python3 -B scripts/run-vba-workflow-local.py --binary target/release/elixcee
+
+      - name: compat — npm ci
+        working-directory: compat
+        run: npm ci
+
+      - name: compat/corpus — run 581 scenarios against the elixcee CLI binary
+        working-directory: compat
+        run: npm run corpus:run
+
+      - name: compat/corpus — classify outcomes (0 UNEXPLAINED, 0 MISMATCH expected)
+        working-directory: compat
+        run: npm run corpus:outcomes
+
+      - name: compat/vba-semantics — run 387 cases against the elixcee CLI binary
+        working-directory: compat
+        run: npm run semantics:run
+
+      - name: compat/vba-semantics — report (0 BUG, 0 UNCLASSIFIED expected)
+        working-directory: compat
+        run: npm run semantics:report
+
+      - name: compat — compatibility metrics (parse / run / Excel match / reopen)
+        run: python3 -B scripts/compat-metrics.py
+
+
+      # elixcee-types only, matching the standing policy that root crate's
+      # pre-existing clippy warnings aren't a release blocker (tracked
+      # separately in tasks/todo.md) — this crate is held to -D warnings
+      # because it started clean and should stay that way.
+      - name: cargo clippy -p elixcee-types
+        run: cargo clippy -p elixcee-types --all-targets -- -D warnings
+
+  # Line coverage for the README's Codecov badge. Runs the same `cargo test
+  # --workspace` as `test` under cargo-llvm-cov and uploads lcov to Codecov.
+  # Upload failures (e.g. CODECOV_TOKEN missing on a fork PR) never fail CI —
+  # coverage is informational, not a merge gate.
+  #
+  # Runs on main pushes only: it repeats the whole test suite under
+  # instrumentation, the badge tracks main, and it never gated a merge.
+  coverage:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      # Reuses ~/.cargo registry and target/ across runs, keyed on Cargo.lock
+      # and the toolchain; saved only from main so PRs can't evict each other.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Same reasoning as the `test` job: an explicit, job-local interpreter.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Export PYO3_PYTHON
+        run: echo "PYO3_PYTHON=$(python3 -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: cargo llvm-cov --workspace --features host,legacy-formats
+        run: cargo llvm-cov --workspace --features host,legacy-formats --lcov --output-path lcov.info
+
+      - uses: codecov/codecov-action@v5
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+  # Heavy, evidence-producing G5 measurements are manual so ordinary CI remains
+  # bounded. The matrix deliberately uses the same child-process harness on all
+  # three hosted OS families; the script selects ru_maxrss or Win32 peak working
+  # set as appropriate. Results stay in the workflow log until a checked-in,
+  # version-pinned run is promoted to docs/measurements/.
+  stream-writer-measurement:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and install development wheel
+        run: python -m pip install .
+
+      - name: Measure append scaling
+        run: >-
+          python scripts/measure-stream-writer-memory.py
+          --mode append
+          --rows 100000 250000 1000000
+          --columns 3
+          --repetitions 3
+          --value-profile plain
+          --output g5-${{ runner.os }}-scaling.json
+
+      - name: Measure XML escape calibration
+        run: >-
+          python scripts/measure-stream-writer-memory.py
+          --mode append
+          --rows 1000
+          --columns 2
+          --repetitions 3
+          --value-profile escape
+          --output g5-${{ runner.os }}-escape.json
+
+      - name: Measure giant-string calibration
+        run: >-
+          python scripts/measure-stream-writer-memory.py
+          --mode append
+          --rows 10
+          --columns 2
+          --repetitions 3
+          --value-profile giant
+          --output g5-${{ runner.os }}-giant.json
+
+      - name: Validate G5 measurement reports
+        run: >-
+          python scripts/check-stream-writer-measurements.py
+          g5-${{ runner.os }}-scaling.json
+          g5-${{ runner.os }}-escape.json
+          g5-${{ runner.os }}-giant.json
+
+      - name: Validate measurement validator
+        run: python scripts/check-stream-writer-measurements.py --self-test
+
+      - name: Upload G5 measurement reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: g5-stream-writer-${{ runner.os }}
+          path: g5-${{ runner.os }}-*.json
+          if-no-files-found: error
+
+  # Format/lint/doc checks that were, until now, only ever run by hand — and only
+  # sometimes: `test`'s own clippy step is scoped to `-p elixcee-types --all-targets`
+  # deliberately (the root crate's pre-existing clippy warnings weren't a release
+  # blocker, tracked separately in tasks/todo.md), which meant NEITHER `cargo fmt
+  # --check` NOR any clippy/doc pass over the root crate's own `--all-targets` (test/
+  # bench/example code, invisible to a bare `--lib` check) NOR `cargo doc` had any CI
+  # signal at all. All four gaps found real, fixable issues the first time each was
+  # actually run: 8 clippy::approx_constant false positives in test code (arbitrary
+  # `3.14` literals unrelated to π, silenced narrowly per test function — see
+  # CHANGELOG.md/tasks/todo.md), and 3 rustdoc::invalid_html_tags warnings (bare
+  # `<label>`/`Vec<Variant>`/`Vec<bool>` in doc comments, misparsed as literal HTML).
+  # No `--all-features`/`continue-on-error`/broad `#[allow]` shortcuts — every check
+  # here runs both without and with the `python` feature, at the same `-D warnings`
+  # strictness `test`'s own `elixcee-types` clippy step already uses.
+  rust-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      # Reuses ~/.cargo registry and target/ across runs, keyed on Cargo.lock
+      # and the toolchain; saved only from main so PRs can't evict each other.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Same reasoning as the `test` job's identical block: an explicit, job-local
+      # interpreter so pyo3's build script never picks up an inherited/ambient
+      # $PYO3_PYTHON or $VIRTUAL_ENV.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Export PYO3_PYTHON
+        run: echo "PYO3_PYTHON=$(python3 -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+
+      - name: cargo fmt --all --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo clippy --workspace --all-targets --features python -- -D warnings
+        run: cargo clippy --workspace --all-targets --features python -- -D warnings
+
+      # --document-private-items: most of this codebase's own doc comments are on
+      # private items (it's an application, not primarily a public library), so the
+      # default public-only doc build would miss most of what rustdoc actually
+      # parses here.
+      - name: cargo doc --workspace --no-deps --features python --document-private-items
+        run: cargo doc --workspace --no-deps --features python --document-private-items
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      # `cargo audit` (RustSec advisory-db scan of Cargo.lock) had no CI signal at all
+      # before this — the first-ever local run found 3 real advisories (crossbeam-epoch,
+      # and two HIGH-severity quick-xml DoS advisories via the calamine dev-dependency),
+      # all fixed; see CHANGELOG.md. The exact version is pinned; install-action
+      # fetches that release's prebuilt binary (checksum-verified) instead of
+      # compiling it from source, which took ~2 min per run.
+      # No ignore-list: Cargo.lock is clean as of this commit, so a bare `cargo audit`
+      # is the plain, unqualified check — add an `audit.toml` ignore entry only if a
+      # future advisory genuinely has no upgrade path and is accepted as a known risk.
+      - name: install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.22.1,cargo-deny@0.19.9
+
+      - name: cargo audit
+        run: cargo audit
+
+      # Keep the dependency policy in deny.toml executable in CI as well as in
+      # the offline local gate. The version is pinned so a toolchain update does
+      # not silently change license/source interpretation.
+      - name: cargo deny
+        run: cargo deny check
+
+  # Public Rust API changes in this pull request (docs/rust-api.md). Compared
+  # with the base commit, so an earlier, intended break is not reported again.
+  semver:
+    if: >-
+      github.event_name == 'pull_request' &&
+      !contains(github.event.pull_request.labels.*.name, 'breaking-change')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks@0.52.0
+
+      - name: cargo semver-checks
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          cargo semver-checks --baseline-rev "$BASE" --release-type minor
+          -p elixcee -p elixcee-types -p elixcee-vba
+
+  # The oldest Rust the published crates claim to build on. The versions come
+  # from `rust-version` in Cargo.toml, so the claim and this check can't drift.
+  minimum-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: read rust-version
+        id: msrv
+        run: |
+          read_msrv() { sed -nE 's/^rust-version = "(.*)"$/\1/p' "$1"; }
+          elixcee=$(read_msrv Cargo.toml)
+          types=$(read_msrv crates/elixcee-types/Cargo.toml)
+          test -n "$elixcee" && test -n "$types"
+          for crate in elixcee-vba elixcee-wasm elixcee-mcp; do
+            test "$(read_msrv crates/$crate/Cargo.toml)" = "$elixcee"
+          done
+          rustup toolchain install "$elixcee" "$types" --profile minimal
+          echo "elixcee=$elixcee" >> "$GITHUB_OUTPUT"
+          echo "types=$types" >> "$GITHUB_OUTPUT"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ steps.msrv.outputs.elixcee }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: cargo check --workspace --all-features
+        run: cargo +${{ steps.msrv.outputs.elixcee }} check --locked --workspace --all-features
+
+      - name: cargo check -p elixcee-types
+        run: cargo +${{ steps.msrv.outputs.types }} check --locked -p elixcee-types
+
+  # fuzz/ (7 libFuzzer targets: the formula parser and evaluator, the VBA parser, and
+  # the .xlsx, .xls, .xlsb and .ods readers) had no CI signal at all before this job existed — fuzz/Cargo.lock
+  # had gone stale since the elixcee v0.1.2 release with nothing to catch it. The first
+  # time these targets were run this session, one of them
+  # (fuzz_vba_parser) found a real panic within 30 seconds: an integer literal too wide
+  # for i64 crashed the tokenizer via an unguarded .unwrap() on a real, non-adversarial
+  # parse path — see CHANGELOG.md/tasks/todo.md. That result alone is the justification
+  # for wiring this in, not a hypothetical. Runs each target for a short, fixed time
+  # budget rather than to convergence, matching this job's role as a fast regression
+  # smoke check, not a fuzzing campaign — cargo fuzz run's own exit code (non-zero on any
+  # crash) is what fails this job, no extra handling needed. Deliberately doesn't persist
+  # a corpus across runs (each run starts from libFuzzer's own generated seed corpus,
+  # discarded when the job ends) — a persisted, cross-run corpus would find deeper bugs
+  # over time but means deciding where that corpus lives and how it's curated, which is a
+  # real design question left for later, not assumed here.
+  #
+  # Runs on main/release pushes, not on PRs: a 2-minute random smoke check is a
+  # regression net, not a merge gate, and it held a runner slot for ~6 min per PR run.
+  fuzz:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # cargo-fuzz needs nightly (it passes -Z sanitizer flags to rustc, stable rejects
+      # those outright) — this action makes nightly the default toolchain for the rest of
+      # this job, unlike a bare `rustup toolchain install nightly` alongside a `stable`
+      # default, which still requires every invocation below to say `cargo +nightly`.
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Version-pinned and installed via cargo itself. cargo-fuzz 0.13.1's published
+      # dependency graph selected rustix 0.36.5, which no longer compiles on current
+      # nightly. 0.13.2 is the current upstream release and carries an updated lockfile.
+      # Built from source (~20s), not install-action's prebuilt binary: that one
+      # is a musl build, and cargo-fuzz then defaults to the musl target, where
+      # the sanitizer can't link ("incompatible with statically linked libc").
+      - name: install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      # 30s per target — the same budget that found the fuzz_vba_parser crash above on
+      # this job's very first real run, kept here as a fast regression smoke check
+      # not a from-scratch fuzzing campaign.
+      # -timeout: report an input that hangs after 2 minutes, not libFuzzer's
+      # default 20 (one held this job for 34 minutes).
+      - name: fuzz_formula_eval (30s)
+        run: cargo fuzz run fuzz_formula_eval -- -max_total_time=30 -timeout=120
+
+      - name: fuzz_formula_parser (30s)
+        run: cargo fuzz run fuzz_formula_parser -- -max_total_time=30 -timeout=120
+
+      - name: fuzz_vba_parser (30s)
+        run: cargo fuzz run fuzz_vba_parser -- -max_total_time=30 -timeout=120
+
+      - name: fuzz_xlsx_reader (30s)
+        run: cargo fuzz run fuzz_xlsx_reader -- -max_total_time=30 -timeout=120
+
+      # Seeded from the test workbooks (new inputs go to the first directory),
+      # and run side by side to keep the job short. -max_len: libFuzzer's
+      # default is the largest seed, too small for a repacked .xlsb.
+      - name: fuzz_xls_reader, fuzz_xlsb_reader, fuzz_ods_reader (30s)
+        run: |
+          fuzz() {
+            mkdir -p "fuzz/corpus/$1"
+            cargo fuzz run "$1" "fuzz/corpus/$1" "${@:2}" -- \
+              -max_total_time=30 -timeout=120 -max_len=262144 > "$1.log" 2>&1
+          }
+          fuzz fuzz_xls_reader tests/fixtures/xls fuzz/seeds/xls & xls=$!
+          fuzz fuzz_xlsb_reader tests/fixtures/xlsb & xlsb=$!
+          fuzz fuzz_ods_reader tests/fixtures/e2e & ods=$!
+          failed=0
+          wait $xls || { failed=1; tail -n 80 fuzz_xls_reader.log; }
+          wait $xlsb || { failed=1; tail -n 80 fuzz_xlsb_reader.log; }
+          wait $ods || { failed=1; tail -n 80 fuzz_ods_reader.log; }
+          grep -H '^Done' fuzz_*_reader.log || true
+          exit $failed

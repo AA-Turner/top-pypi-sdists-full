@@ -98,6 +98,21 @@ class TestAtomic3D(unittest.TestCase):
             pmg_struc = struc.to_pymatgen()
             assert sm.StructureMatcher().fit(pmg_struc, pmg1)
 
+    def test_read_cif_symbol(self):
+        # the space group symbol of a CIF file is text, it must not be evaluated
+        struc = pyxtal()
+        struc.from_seed(seed=cif_path + "PVO.cif")
+        cif = struc.to_file()
+        symbol = f"'{struc.group.symbol}'"
+        assert symbol in cif
+        for new_symbol in [symbol, struc.group.symbol, "print('evaluated')"]:
+            with open("tmp-symbol.cif", "w") as f:
+                f.write(cif.replace(symbol, new_symbol))
+            struc1 = pyxtal()
+            struc1.from_seed(seed="tmp-symbol.cif", backend="pyxtal")
+            os.remove("tmp-symbol.cif")
+            assert sm.StructureMatcher().fit(struc.to_pymatgen(), struc1.to_pymatgen())
+
     def test_read_spglib(self):
         # test reading xtal from cif
         for name in ["FAU"]:
@@ -188,6 +203,13 @@ class TestDistanceTolerance(unittest.TestCase):
                          for a, b in zip(first, second)])
         return float(np.min(dist / tols))
 
+    def test_vdw_radii_from_palladium_to_antimony(self):
+        # Bondi (1964) for Pd, Ag, Cd; Mantina et al. (2009), Table 12, for In, Sn, Sb
+        tm = Tol_matrix(prototype="vdW")
+        radii = {"Pd": 1.63, "Ag": 1.72, "Cd": 1.58, "In": 1.93, "Sn": 2.17, "Sb": 2.06}
+        for specie, radius in radii.items():
+            assert abs(tm.get_tol(specie, specie) - 2 * radius) < 1e-6
+
     def test_check_wp_rejects_a_contact_below_the_pair_tolerance(self):
         # Cs-O has to clear 2.04 A, O-O only 0.91 A. A Cs-O contact of 1.5 A
         # sits between the two: legal under O's like-like tolerance, illegal
@@ -227,6 +249,16 @@ class TestDistanceTolerance(unittest.TestCase):
                     f"{species}, seed {seed}: closest contact is {ratio:.3f} "
                     f"of the tolerance it was generated under"
                 )
+
+    def test_remove_species(self):
+        struc = pyxtal()
+        struc.from_prototype("rocksalt")
+        for removed, kept in (("Na", "Cl"), ("Cl", "Na")):
+            new = struc.remove_species([removed])
+            assert new.formula == f"{kept}4"
+            assert new.species == [kept]
+            assert list(new.numIons) == [4]
+            assert struc.formula == "Na4Cl4"
 
 
 class TestAtomic2D(unittest.TestCase):

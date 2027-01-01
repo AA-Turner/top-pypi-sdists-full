@@ -1,3 +1,4 @@
+import itertools
 import logging
 import re
 from collections.abc import Iterator
@@ -6,7 +7,7 @@ from toposort import toposort_flatten
 
 from xsdata.codegen.exceptions import CodegenError
 from xsdata.codegen.models import Class, Import, get_slug
-from xsdata.utils import collections
+from xsdata.utils import collections, text
 
 logger = logging.getLogger(__name__)
 
@@ -136,10 +137,44 @@ class DependenciesResolver:
             for index, cur in enumerate(group):
                 cmp = group[index + 1] if index == 0 else group[index - 1]
                 parts = re.split("[_.]", cur.source)
-                diff = set(parts) - set(re.split("[_.]", cmp.source))
+                cmp_parts = re.split("[_.]", cmp.source)
+                diff = set(parts) - set(cmp_parts)
 
                 add = "_".join(part for part in parts if part in diff)
+                if not add:
+                    # Every part also occurs in the other source, e.g.
+                    # pkg_a.pkg_a and pkg_a.pkg_b, compare by position.
+                    pairs = itertools.zip_longest(parts, cmp_parts)
+                    add = "_".join(
+                        part for part, other in pairs if part and part != other
+                    )
+                if not add:
+                    add = cur.source.split(".")[-1]
+
                 cur.alias = f"{add}:{cur.name}"
+
+        cls.resolve_alias_conflicts(imports, protected)
+
+    @classmethod
+    def resolve_alias_conflicts(cls, imports: list[Import], protected: set[str]):
+        """Add a numeric suffix to the aliases that match another name.
+
+        Args:
+            imports: The list of class import instances
+            protected: The set of protected class names from the module
+        """
+        reserved = protected | {imp.slug for imp in imports if not imp.alias}
+        for imp in imports:
+            if not imp.alias:
+                continue
+
+            alias = imp.alias
+            index = 0
+            while text.alnum(imp.alias) in reserved:
+                index += 1
+                imp.alias = f"{alias}_{index}"
+
+            reserved.add(text.alnum(imp.alias))
 
     def get_class_module(self, qname: str) -> str:
         """Return the module for the given qualified class name.
@@ -160,8 +195,19 @@ class DependenciesResolver:
 
     @staticmethod
     def create_class_list(classes: list[Class]) -> list[str]:
-        """Use topology sort to return a flat list for all the dependencies."""
-        return toposort_flatten({obj.qname: set(obj.dependencies()) for obj in classes})
+        """Use topology sort to return a flat list for all the dependencies.
+
+        Circular references are only safe to skip inside the module, the
+        rest need an import, even if it fails the imports validation.
+        """
+        qnames = {obj.qname for obj in classes}
+        return toposort_flatten(
+            {
+                obj.qname: set(obj.dependencies())
+                | (set(obj.dependencies(allow_circular=True)) - qnames)
+                for obj in classes
+            }
+        )
 
     @staticmethod
     def create_class_map(classes: list[Class]) -> dict[str, Class]:

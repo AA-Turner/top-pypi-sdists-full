@@ -346,6 +346,10 @@ def _stubs() -> dict[str, Stub]:
         for node in ast.parse(path.read_text("utf-8")).body:
             if not isinstance(node, ast.ClassDef):
                 continue
+            # A record is a tuple: it has no mutator. Two modules may each
+            # have a class for one C record.
+            if any(ast.unparse(b).startswith("tuple[") for b in node.bases):
+                continue
             methods: dict[str, tuple[tuple[Param, ...], tuple[Param, ...]]]
             methods = {}
             getters: dict[str, str] = {}
@@ -471,6 +475,15 @@ def _is_accessor(d: Declared, name: str) -> bool:
     return bool(base and base.get("variable_output"))
 
 
+def _takes_sizes(d: Declared, name: str, required: Iterable[Param]) -> bool:
+    """Whether capacity query ``<m>_max_out`` takes only lengths and the
+    arguments of ``m`` that the manifest hands on to it (``max_out_args``):
+    a steered call's control decides how much the call writes."""
+    base = d.method(name[: -len("_max_out")]) or {}
+    handed_on = base.get("max_out_args", [])
+    return all(_bare(q.ann) == "int" or q.name in handed_on for q in required)
+
+
 def _outs(d: Declared, name: str) -> tuple[str, ...]:
     """The parameters the manifest declares ``out = true`` for this method.
 
@@ -593,12 +606,13 @@ def discover() -> list[Mutator]:
                     optional=sig[1] if sig else (),
                     # Each rule is the manifest's key AND the stub's shape:
                     # a stream call takes its input as a required argument,
-                    # and a capacity query takes only lengths.
+                    # and a capacity query takes only lengths and the
+                    # arguments its manifest key max_out_args hands on.
                     stream=_is_stream(d, m) and bool(sig and sig[0]),
                     handle=_is_handle(d, m),
                     accessor=_is_accessor(d, m)
                     and sig is not None
-                    and all(_bare(q.ann) == "int" for q in sig[0]),
+                    and _takes_sizes(d, m, sig[0]),
                     pure=_pure(d, m),
                     outs=_outs(d, m),
                 )
@@ -690,7 +704,10 @@ def _scalar_candidates(t: str, current: Any = None) -> list[Any]:
         x = int(current) if current is not None else 0
         base = [x + 1, 2 * x if x else 2, x + 3, 1, 2, 3, 4, 8]
         base += [16, 32, 64, 128]  # a width in bits, or a window in samples
-        return [v for v in dict.fromkeys(base) if v != x and v >= 0]
+        out = [v for v in dict.fromkeys(base) if v != x and v >= 0]
+        # A call's argument has no value yet, and 0 is the first of anything
+        # numbered: a pool of one has no other receiver to ask.
+        return out if current is not None else [*out, 0]
     return []
 
 
@@ -947,7 +964,9 @@ def _accepted(
     refs: list[tuple] = []
     returned = True
     seen_rb: set[bytes] = set()
-    # Every value tried was refused with the declared D3 refusal: true only
+    # Every value tried was refused with the declared D3 refusal, or by a call
+    # that takes its state const, which a refusal cannot have changed (a
+    # frame's number where the row holds no frame): true only
     # once at least one was tried, so a row with no candidate is not left
     # out of the aggregate as one its object does not serve.
     refused_any = False
@@ -960,7 +979,9 @@ def _accepted(
             got = _apply(o, mut, v)
         except Exception as e:  # the mutator refused this value: try the next
             refused_any = True
-            flavor_only = flavor_only and _is_flavor_refusal(mut.name, e)
+            flavor_only = flavor_only and (
+                mut.pure or _is_flavor_refusal(mut.name, e)
+            )
             continue
         if mut.kind == "property":
             rb = _own(o, mut)
@@ -1241,7 +1262,8 @@ def _aggregate(seen: list[Verdict]) -> Verdict:
     REFUSAL (_is_flavor_refusal) is not one the member is served on (a
     Correlator flavor refuses what it does not honor, #2752 section 18), so
     it is left out while another row took a value: it observed nothing, and
-    cannot make a reader a writer or a pass a fail. A row that refused any
+    cannot make a reader a writer or a pass a fail. So is a row in which a
+    call that takes its state const refused them all. A row that refused any
     value some other way stays in. When every row refused, that is the
     verdict."""
     took = [v for v in seen if v.detail != _REFUSES_EVERY_VALUE]
@@ -1494,6 +1516,30 @@ def test_an_out_parameter_is_out_only_when_the_manifest_declares_it():
     assert _outs(d, "absent") == ()
 
 
+def test_a_capacity_query_takes_only_sizes_and_what_is_handed_on():
+    """An argument that is no length is a value the query may keep, unless
+    the manifest's ``max_out_args`` names it."""
+    declared = {
+        "methods": [
+            {"name": "go", "max_out_args": ["ctrl"]},
+            {"name": "plain"},
+        ]
+    }
+    d = Declared("X", "x", declared, None)
+
+    def takes(name: str, stub: str) -> bool:
+        f = ast.parse(stub).body[0]
+        assert isinstance(f, ast.FunctionDef)
+        return _takes_sizes(d, name, _signature(f.args)[0])
+
+    steered = "def q(self, x_len: int, ctrl: float) -> int: ..."
+    assert takes("go_max_out", steered)
+    assert not takes("plain_max_out", steered)
+    other = "def q(self, x_len: int, ctrl: float, gain: float) -> int: ..."
+    assert not takes("go_max_out", other)
+    assert takes("plain_max_out", "def q(self, x_len: int) -> int: ...")
+
+
 @pytest.mark.parametrize(
     ("stub", "required", "defaulted"),
     [
@@ -1596,6 +1642,35 @@ def test_a_row_with_no_candidate_is_not_left_out() -> None:
         mut, Obj, lambda o, n: None, [Call(args=(1,)), Call(args=(2,))]
     )
     assert flavor_only is True
+
+
+def test_a_const_call_that_refuses_leaves_the_row_out() -> None:
+    """A call that takes its state const and has nothing to read in a row
+    (a frame's number, with no frame there) says nothing against the row in
+    which it reads. Without the const the same refusal keeps the row."""
+
+    class Obj:
+        def go(self, v):
+            raise ValueError("go: there is no such row")
+
+    for pure in (True, False):
+        mut = Mutator(
+            cls="Obj", comp="obj", name="go", kind="method", pure=pure
+        )
+        verdict, _ = _judge(
+            mut,
+            Obj,
+            lambda o, n: None,
+            [Call(args=(0,))],
+            valued=True,
+            may_read=False,
+            pure=pure,
+        )
+        assert (_aggregate([verdict, Verdict("READS")]).name == "READS") is (
+            pure
+        )
+        # Where no row reads, it stays unprobed either way.
+        assert _aggregate([verdict]).name == "UNPROBED"
 
 
 def test_a_value_refusal_on_a_served_flavor_keeps_the_row() -> None:

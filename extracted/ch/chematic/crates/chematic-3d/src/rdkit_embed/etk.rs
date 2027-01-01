@@ -1,0 +1,1149 @@
+//! ETKDG's experimental-torsion stage: `CrystalFF::getExperimentalTorsions`,
+//! `DistGeom::construct3DForceField` (torsion M6, UFF inversion, distance
+//! and angle constraints), `EmbeddingOps::minimizeWithExpTorsions` and the
+//! planarity check (`construct3DImproperForceField`).
+
+mod distance_scan;
+mod k_checks;
+mod torsion_table;
+use distance_scan::DistanceScan;
+pub(super) use k_checks::basic_knowledge_accepted;
+use torsion_table::{AtomRows, params};
+
+pub(super) use crate::vector3::{cross_rdkit as cross, dot_rdkit as dot, sub};
+use chematic_ff::rdkit_fp::fmadd;
+
+use chematic_smiles::RdkitMolView;
+
+use super::bounds::{BondsAndAngles, ForcedTorsion};
+use super::dg::BoundsMatrix;
+use super::substruct::{Target, substruct_match_with};
+
+const MIN_MACROCYCLE_SIZE: usize = 9;
+const KNOWN_DIST_TOL: f64 = 0.01;
+const KNOWN_DIST_FORCE_CONSTANT: f64 = 100.0;
+const ERROR_TOL: f64 = 0.00001;
+
+/// `CrystalFFDetails` (the parts used without coordMap / CPCI).
+#[derive(Clone, Debug, Default)]
+pub struct CrystalFfDetails {
+    pub exp_torsion_atoms: Vec<[usize; 4]>,
+    /// (signs, force constants)
+    pub exp_torsion_angles: Vec<([i32; 6], [f64; 6])>,
+    /// [nbr0, centre, nbr1, nbr2, atomic number of centre, bound to sp2 O]
+    pub improper_atoms: Vec<[usize; 6]>,
+    pub bonds_angles: BondsAndAngles,
+    pub bounds_mat_force_scaling: f64,
+}
+
+pub(super) fn excluded_fused_ring_bonds(view: &RdkitMolView) -> Vec<bool> {
+    let mut excluded = vec![false; view.num_bonds()];
+    for (i, first_ring) in view.bond_rings.iter().enumerate() {
+        let mut first_membership = vec![false; view.num_bonds()];
+        for &bond in first_ring {
+            first_membership[bond] = true;
+        }
+        for second_ring in &view.bond_rings[i + 1..] {
+            if first_ring.len() >= MIN_MACROCYCLE_SIZE && second_ring.len() >= MIN_MACROCYCLE_SIZE {
+                continue;
+            }
+            let common = second_ring
+                .iter()
+                .filter(|&&bond| first_membership[bond])
+                .take(2)
+                .count();
+            if common > 1 {
+                mark_small_ring_bonds(first_ring, &mut excluded);
+                mark_small_ring_bonds(second_ring, &mut excluded);
+            }
+        }
+    }
+    excluded
+}
+
+fn mark_small_ring_bonds(ring: &[usize], excluded: &mut [bool]) {
+    if ring.len() < MIN_MACROCYCLE_SIZE {
+        for &bond in ring {
+            excluded[bond] = true;
+        }
+    }
+}
+
+pub(super) fn bond_ring_counts(view: &RdkitMolView) -> Vec<usize> {
+    let mut counts = vec![0; view.num_bonds()];
+    for ring in &view.bond_rings {
+        for &bond in ring {
+            counts[bond] += 1;
+        }
+    }
+    counts
+}
+
+/// RDKit 2026.09.1 applies forced cis/trans amide and ester configurations
+/// before matching the regular experimental torsion table.
+/// `details.constrainedAtoms[i] && ... [l]` (an empty set constrains nothing).
+fn all_constrained(constrained: &[bool], atoms: &[usize; 4]) -> bool {
+    !constrained.is_empty() && atoms.iter().all(|&atom| constrained[atom])
+}
+
+fn add_forced_torsions(
+    view: &RdkitMolView,
+    details: &mut CrystalFfDetails,
+    done_bonds: &mut [bool],
+    excluded: &[bool],
+    ring_counts: &[usize],
+    forced_torsions: &[ForcedTorsion],
+    constrained: &[bool],
+) {
+    for forced in forced_torsions {
+        let [aid1, aid2, aid3, aid4] = forced.atoms;
+        let central = view
+            .bond_between(aid2, aid3)
+            .expect("forced torsion central bond");
+        if excluded[central] || ring_counts[central] > 3 {
+            done_bonds[central] = true;
+        }
+        if done_bonds[central] || all_constrained(constrained, &forced.atoms) {
+            continue;
+        }
+        done_bonds[central] = true;
+        details.exp_torsion_atoms.push([aid1, aid2, aid3, aid4]);
+        let mut signs = [1; 6];
+        if forced.cis {
+            signs[0] = -1;
+        }
+        let mut force_constants = [0.0; 6];
+        force_constants[0] = 75.0;
+        details.exp_torsion_angles.push((signs, force_constants));
+    }
+}
+
+fn add_experimental_torsions(
+    view: &RdkitMolView,
+    details: &mut CrystalFfDetails,
+    done_bonds: &mut [bool],
+    excluded: &[bool],
+    ring_counts: &[usize],
+    use_small_ring_torsions: bool,
+    use_macrocycle_torsions: bool,
+    version: u32,
+    constrained: &[bool],
+) {
+    let target = Target::new(view);
+    let table = params(version, use_small_ring_torsions, use_macrocycle_torsions);
+    let rows = AtomRows::new(&target, table);
+    // Bonds that can still get a term: a match on any other changes nothing.
+    let mut open: Vec<_> = (0..view.num_bonds())
+        .filter(|&b| !done_bonds[b] && !excluded[b] && ring_counts[b] <= 3)
+        .map(|b| (b, view.bonds[b].begin, view.bonds[b].end))
+        .filter(|&(_, a, b)| view.degree(a) > 1 && view.degree(b) > 1)
+        .collect();
+    for parameter in &table.angles {
+        if open.is_empty() {
+            break;
+        }
+        if !rows.may_match(parameter, &open) {
+            continue;
+        }
+        let matches = substruct_match_with(&target, &parameter.pattern, &parameter.adj, |q, a| {
+            rows.row(parameter.atom_ids[q])[a]
+        });
+        for matched in matches {
+            let atoms = parameter.idx.map(|index| matched[index]);
+            let central = view
+                .bond_between(atoms[1], atoms[2])
+                .expect("bond between central atoms");
+            if excluded[central] || ring_counts[central] > 3 {
+                done_bonds[central] = true;
+            }
+            // No ET term between atoms that are all fixed by a coordMap.
+            if !done_bonds[central] && !all_constrained(constrained, &atoms) {
+                done_bonds[central] = true;
+                details.exp_torsion_atoms.push(atoms);
+                details
+                    .exp_torsion_angles
+                    .push((parameter.signs, parameter.v));
+            }
+        }
+        open.retain(|&(bond, _, _)| !done_bonds[bond]);
+        let _ = &parameter.smarts;
+    }
+}
+
+pub(super) fn add_basic_impropers(view: &RdkitMolView, details: &mut CrystalFfDetails) {
+    for center in 0..view.num_atoms() {
+        let atom = &view.atoms[center];
+        let z = atom.atomic_num;
+        if !matches!(z, 6..=8) || atom.hybridization != 3 || view.degree(center) != 3 {
+            continue;
+        }
+        let mut atoms = [usize::MAX; 4];
+        atoms[1] = center;
+        let mut position = 0;
+        let mut bound_sp2_o = false;
+        for neighbor in view.neighbors(center) {
+            atoms[position] = neighbor;
+            bound_sp2_o |= z == 6
+                && view.atoms[neighbor].atomic_num == 8
+                && view.atoms[neighbor].hybridization == 3;
+            if position == 0 {
+                position += 1;
+            }
+            position += 1;
+        }
+        details.improper_atoms.push([
+            atoms[0],
+            atoms[1],
+            atoms[2],
+            atoms[3],
+            z as usize,
+            usize::from(bound_sp2_o),
+        ]);
+    }
+}
+
+fn add_basic_ring_torsions(
+    view: &RdkitMolView,
+    details: &mut CrystalFfDetails,
+    done_bonds: &mut [bool],
+) {
+    for ring in &view.atom_rings {
+        if !(4..=6).contains(&ring.len()) {
+            continue;
+        }
+        for position in 0..ring.len() {
+            let atoms = std::array::from_fn(|offset| ring[(position + offset) % ring.len()]);
+            let central = view.bond_between(atoms[1], atoms[2]).expect("ring bond");
+            if done_bonds[central]
+                || !atoms
+                    .iter()
+                    .all(|&atom| view.atoms[atom].hybridization == 3)
+            {
+                continue;
+            }
+            done_bonds[central] = true;
+            details.exp_torsion_atoms.push(atoms);
+            let mut signs = [1; 6];
+            signs[1] = -1;
+            let mut force_constants = [0.0; 6];
+            force_constants[1] = 100.0;
+            details.exp_torsion_angles.push((signs, force_constants));
+        }
+    }
+}
+
+#[path = "etk/gaussian_v4_terms.rs"]
+mod gaussian_v4_terms;
+pub(super) use gaussian_v4_terms::{prepare_gaussian_v4_aio_terms, prepare_gaussian_v4_terms};
+mod gradients;
+pub(super) use chematic_ff::rdkit_fp::calc_torsion_grad as torsion_grad;
+pub(super) use gradients::linear_angle_value;
+use gradients::*;
+
+/// An experimental torsion parameter table is unavailable in this port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnsupportedTorsionVersion(pub u32);
+
+impl std::fmt::Display for UnsupportedTorsionVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ETversion {} is not supported; use 1 or 2", self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedTorsionVersion {}
+
+/// Return experimental torsions only when the requested table is implemented.
+///
+/// RDKit version 4 uses Gaussian terms and is not implemented by this port.
+pub fn try_get_experimental_torsions(
+    v: &RdkitMolView,
+    use_exp_torsions: bool,
+    use_small_ring_torsions: bool,
+    use_macrocycle_torsions: bool,
+    use_basic_knowledge: bool,
+    version: u32,
+) -> Result<CrystalFfDetails, UnsupportedTorsionVersion> {
+    if !matches!(version, 1 | 2) {
+        return Err(UnsupportedTorsionVersion(version));
+    }
+    Ok(get_experimental_torsions(
+        v,
+        use_exp_torsions,
+        use_small_ring_torsions,
+        use_macrocycle_torsions,
+        use_basic_knowledge,
+        version,
+    ))
+}
+
+/// `CrystalFF::getExperimentalTorsions` (no constrained atoms).
+///
+/// For backward compatibility this legacy helper maps every version except 1
+/// to table 2. Use [`try_get_experimental_torsions`] to reject unsupported
+/// versions; the molecule embedding APIs also reject them.
+pub fn get_experimental_torsions(
+    v: &RdkitMolView,
+    use_exp_torsions: bool,
+    use_small_ring_torsions: bool,
+    use_macrocycle_torsions: bool,
+    use_basic_knowledge: bool,
+    version: u32,
+) -> CrystalFfDetails {
+    get_experimental_torsions_with_forced(
+        v,
+        use_exp_torsions,
+        use_small_ring_torsions,
+        use_macrocycle_torsions,
+        use_basic_knowledge,
+        version,
+        &[],
+        &[],
+    )
+}
+
+pub(crate) fn get_experimental_torsions_with_forced(
+    v: &RdkitMolView,
+    use_exp_torsions: bool,
+    use_small_ring_torsions: bool,
+    use_macrocycle_torsions: bool,
+    use_basic_knowledge: bool,
+    version: u32,
+    forced_torsions: &[ForcedTorsion],
+    constrained: &[bool],
+) -> CrystalFfDetails {
+    let mut d = CrystalFfDetails {
+        bounds_mat_force_scaling: 1.0,
+        ..Default::default()
+    };
+    let excluded = excluded_fused_ring_bonds(v);
+    let ring_counts = bond_ring_counts(v);
+    let mut done_bonds = vec![false; v.num_bonds()];
+    if use_basic_knowledge {
+        add_forced_torsions(
+            v,
+            &mut d,
+            &mut done_bonds,
+            &excluded,
+            &ring_counts,
+            forced_torsions,
+            constrained,
+        );
+    }
+    if use_exp_torsions {
+        add_experimental_torsions(
+            v,
+            &mut d,
+            &mut done_bonds,
+            &excluded,
+            &ring_counts,
+            use_small_ring_torsions,
+            use_macrocycle_torsions,
+            version,
+            constrained,
+        );
+    }
+    if use_basic_knowledge {
+        add_basic_impropers(v, &mut d);
+        add_basic_ring_torsions(v, &mut d, &mut done_bonds);
+    }
+    d
+}
+
+// ---- force-field terms ------------------------------------------------------
+
+pub(super) type P3 = [f64; 3];
+
+#[inline]
+fn pt(pos: &[f64], i: usize) -> P3 {
+    pos.as_chunks::<3>().0[i]
+}
+#[inline]
+fn len_sq(a: P3) -> f64 {
+    // `Point3D::lengthSq` as clang contracts it on RDKit's arm64 wheels.
+    fmadd(a[2], a[2], fmadd(a[0], a[0], a[1] * a[1]))
+}
+#[inline]
+pub(super) fn length(a: P3) -> f64 {
+    len_sq(a).sqrt()
+}
+#[inline]
+pub(super) fn div(a: P3, s: f64) -> P3 {
+    [a[0] / s, a[1] / s, a[2] / s]
+}
+#[inline]
+fn is_double_zero(x: f64) -> bool {
+    x < 1.0e-10 && x > -1.0e-10
+}
+
+struct Torsion {
+    idx: [usize; 4],
+    fc: [f64; 6],
+    signs: [i32; 6],
+}
+
+struct Inversion {
+    idx: [usize; 4],
+    c0: f64,
+    c1: f64,
+    c2: f64,
+    force_constant: f64,
+}
+
+struct DistC {
+    i: usize,
+    j: usize,
+    min_len: f64,
+    max_len: f64,
+    fc: f64,
+}
+
+struct AngleC {
+    idx: [usize; 3],
+    min_angle: f64,
+    max_angle: f64,
+    fc: f64,
+}
+
+/// An MMFF `EleContrib` term as RDKit adds for `EmbedParameters::CPCI`:
+/// `dielModel` 1, which is MMFF's CONSTANT dielectric (DISTANCE is 2).
+struct EleC {
+    i: usize,
+    j: usize,
+    charge_term: f64,
+}
+
+enum Contrib {
+    Torsions(Vec<Torsion>),
+    Inversions(Vec<Inversion>),
+    Distances(Vec<DistC>),
+    Angles(Vec<AngleC>),
+    Electrostatics(Vec<EleC>),
+}
+
+/// A 3D `ForceFields::ForceField` with the ETKDG contribution kinds.
+pub(crate) struct Etk3dField {
+    contribs: Vec<Contrib>,
+}
+
+pub(super) fn torsion_cos_phi(i: P3, j: P3, k: P3, l: P3) -> f64 {
+    let r1 = sub(i, j);
+    let r2 = sub(k, j);
+    let r3 = sub(j, k);
+    let r4 = sub(l, k);
+    let t1 = cross(r1, r2);
+    let t2 = cross(r3, r4);
+    let t1_len = length(t1);
+    let t2_len = length(t2);
+    if is_double_zero(t1_len) || is_double_zero(t2_len) {
+        return 0.0;
+    }
+    (dot(t1, t2) / (t1_len * t2_len)).clamp(-1.0, 1.0)
+}
+
+fn torsion_energy_m6(fc: &[f64; 6], s: &[i32; 6], cos_phi: f64) -> f64 {
+    let c2 = cos_phi * cos_phi;
+    let c3 = cos_phi * c2;
+    let c4 = cos_phi * c3;
+    let c5 = cos_phi * c4;
+    let c6 = cos_phi * c5;
+    let cos2 = fmadd(2.0, c2, -1.0);
+    let cos3 = fmadd(4.0, c3, -(3.0 * cos_phi));
+    let cos4 = fmadd(8.0, c4, -(8.0 * c2)) + 1.0;
+    let cos5 = fmadd(5.0, cos_phi, fmadd(16.0, c5, -(20.0 * c3)));
+    let cos6 = fmadd(18.0, c2, fmadd(32.0, c6, -(48.0 * c4))) - 1.0;
+    let term = |k: usize, cos_k: f64| fmadd(f64::from(s[k]), cos_k, 1.0);
+    let mut e = fmadd(fc[0], term(0, cos_phi), fc[1] * term(1, cos2));
+    e = fmadd(fc[2], term(2, cos3), e);
+    e = fmadd(fc[3], term(3, cos4), e);
+    e = fmadd(fc[4], term(4, cos5), e);
+    fmadd(fc[5], term(5, cos6), e)
+}
+
+/// `UFF::Utils::calculateCosY`.
+fn calculate_cos_y(i: P3, j: P3, k: P3, l: P3) -> f64 {
+    const ZERO_TOL: f64 = 1.0e-16;
+    let rji = sub(i, j);
+    let rjk = sub(k, j);
+    let rjl = sub(l, j);
+    let l2ji = len_sq(rji);
+    let l2jk = len_sq(rjk);
+    let l2jl = len_sq(rjl);
+    if l2ji < ZERO_TOL || l2jk < ZERO_TOL || l2jl < ZERO_TOL {
+        return 0.0;
+    }
+    let n = div(cross(rji, rjk), l2ji.sqrt() * l2jk.sqrt());
+    let l2n = len_sq(n);
+    if l2n < ZERO_TOL {
+        return 0.0;
+    }
+    dot(n, rjl) / (l2jl.sqrt() * l2n.sqrt())
+}
+
+fn normalize(a: P3) -> P3 {
+    let l = length(a);
+    // RDKit throws below 1e-16; callers guard against zero lengths.
+    div(a, l)
+}
+
+const RAD2DEG: f64 = 180.0 / std::f64::consts::PI;
+
+impl Etk3dField {
+    pub(crate) fn energy(&self, pos: &[f64]) -> f64 {
+        self.energy_with_scan(pos, None)
+    }
+
+    /// The energy at `pos`, taking the distance terms outside their range
+    /// from `scan` when it was set to `pos`.
+    fn energy_with_scan(&self, pos: &[f64], scan: Option<&DistanceScan>) -> f64 {
+        let mut res = 0.0;
+        for (index, c) in self.contribs.iter().enumerate() {
+            res += match c {
+                Contrib::Torsions(v) => {
+                    let mut acc = 0.0;
+                    for t in v {
+                        let [a, b, cc, dd] = t.idx.map(|i| pt(pos, i));
+                        acc += torsion_energy_m6(&t.fc, &t.signs, torsion_cos_phi(a, b, cc, dd));
+                    }
+                    acc
+                }
+                Contrib::Inversions(v) => {
+                    let mut acc = 0.0;
+                    for t in v {
+                        let [p1, p2, p3, p4] = t.idx.map(|i| pt(pos, i));
+                        let cos_y = calculate_cos_y(p1, p2, p3, p4);
+                        let sin_y_sq = fmadd(-cos_y, cos_y, 1.0);
+                        let sin_y = if sin_y_sq > 0.0 { sin_y_sq.sqrt() } else { 0.0 };
+                        let cos2w = fmadd(2.0 * sin_y, sin_y, -1.0);
+                        acc += t.force_constant * fmadd(t.c2, cos2w, fmadd(t.c1, sin_y, t.c0));
+                    }
+                    acc
+                }
+                Contrib::Distances(v) => {
+                    let mut acc = 0.0;
+                    let mut add = |c: &DistC, d2: f64| {
+                        let diff = if d2 < c.min_len * c.min_len {
+                            c.min_len - d2.sqrt()
+                        } else if d2 > c.max_len * c.max_len {
+                            d2.sqrt() - c.max_len
+                        } else {
+                            return;
+                        };
+                        acc = fmadd(0.5 * c.fc * diff, diff, acc);
+                    };
+                    match scan {
+                        Some(scan) => {
+                            for found in scan.outside(index) {
+                                add(&v[found.term], found.squared_distance);
+                            }
+                        }
+                        None => {
+                            for c in v {
+                                add(c, ff_distance2(pos, c.i, c.j));
+                            }
+                        }
+                    }
+                    acc
+                }
+                Contrib::Angles(v) => {
+                    let mut acc = 0.0;
+                    for c in v {
+                        let angle = angle_deg(pos, c.idx);
+                        let term = angle_term(angle, c);
+                        acc += c.fc * term * term;
+                    }
+                    acc
+                }
+                Contrib::Electrostatics(v) => {
+                    let mut acc = 0.0;
+                    for c in v {
+                        let corr_dist = ff_distance(pos, c.i, c.j) + 0.05;
+                        acc += 332.0716 * c.charge_term / corr_dist;
+                    }
+                    acc
+                }
+            };
+        }
+        res
+    }
+
+    #[cfg(test)]
+    pub(crate) fn grad(&self, pos: &[f64], grad: &mut [f64]) {
+        self.grad_with_torsion_mode(pos, grad, TorsionGradientMode::Rdkit2026_09);
+    }
+
+    #[cfg(test)]
+    fn grad_corrected(&self, pos: &[f64], grad: &mut [f64]) {
+        self.grad_with_torsion_mode(pos, grad, TorsionGradientMode::Corrected);
+    }
+
+    fn grad_with_torsion_mode(
+        &self,
+        pos: &[f64],
+        grad: &mut [f64],
+        torsion_mode: TorsionGradientMode,
+    ) {
+        self.grad_with_scan(pos, grad, torsion_mode, None);
+    }
+
+    fn grad_with_scan(
+        &self,
+        pos: &[f64],
+        grad: &mut [f64],
+        torsion_mode: TorsionGradientMode,
+        scan: Option<&DistanceScan>,
+    ) {
+        for (index, contribution) in self.contribs.iter().enumerate() {
+            match contribution {
+                Contrib::Torsions(terms) => {
+                    torsion_gradients_with_mode(terms, pos, grad, torsion_mode)
+                }
+                Contrib::Inversions(terms) => inversion_gradients(
+                    terms,
+                    pos,
+                    grad,
+                    matches!(torsion_mode, TorsionGradientMode::Corrected),
+                ),
+                Contrib::Distances(terms) => match scan {
+                    Some(scan) => {
+                        for found in scan.outside(index) {
+                            let term = &terms[found.term];
+                            distance_gradient(term, found.squared_distance, pos, grad);
+                        }
+                    }
+                    None => {
+                        for term in terms {
+                            let squared_distance = ff_distance2(pos, term.i, term.j);
+                            distance_gradient(term, squared_distance, pos, grad);
+                        }
+                    }
+                },
+                Contrib::Angles(terms) => angle_gradients(terms, pos, grad),
+                Contrib::Electrostatics(terms) => electrostatic_gradients(terms, pos, grad),
+            }
+        }
+    }
+
+    pub(crate) fn minimize(&self, pos: &mut [f64], max_its: u32, force_tol: f64) -> i32 {
+        self.minimize_with_torsion_mode(pos, max_its, force_tol, TorsionGradientMode::Rdkit2026_09)
+    }
+
+    fn minimize_corrected(&self, pos: &mut [f64], max_its: u32, force_tol: f64) -> i32 {
+        self.minimize_with_torsion_mode(pos, max_its, force_tol, TorsionGradientMode::Corrected)
+    }
+
+    fn minimize_with_torsion_mode(
+        &self,
+        pos: &mut [f64],
+        max_its: u32,
+        force_tol: f64,
+        torsion_mode: TorsionGradientMode,
+    ) -> i32 {
+        if self.contribs.is_empty() {
+            return 0;
+        }
+        let scan = std::cell::RefCell::new(DistanceScan::new(self));
+        chematic_ff::rdkit_bfgs::bfgs_minimize(
+            pos,
+            force_tol,
+            max_its,
+            |p| {
+                let mut scan = scan.borrow_mut();
+                scan.set_point(p);
+                self.energy_with_scan(p, Some(&scan))
+            },
+            |p, g| {
+                g.fill(0.0);
+                let mut scan = scan.borrow_mut();
+                scan.set_point(p);
+                self.grad_with_scan(p, g, torsion_mode, Some(&scan));
+                chematic_ff::rdkit_bfgs::scale_gradient(g)
+            },
+        )
+    }
+}
+
+/// UFF `calcInversionCoefficientsAndForceConstant` for C/N/O centres.
+fn inversion(idx: [usize; 4], z: usize, c_bound_to_o: bool, scale: f64) -> Inversion {
+    debug_assert!(matches!(z, 6..=8));
+    let res = (if c_bound_to_o { 50.0 } else { 6.0 }) / 3.0;
+    Inversion {
+        idx,
+        c0: 1.0,
+        c1: -1.0,
+        c2: 0.0,
+        force_constant: res * scale,
+    }
+}
+
+/// `addImproperTorsionTerms`.
+fn improper_terms(improper: &[[usize; 6]], scale: f64, constrained: &mut [bool]) -> Vec<Inversion> {
+    let mut out = Vec::new();
+    for ia in improper {
+        for i in 0..3 {
+            let n = match i {
+                0 => [0, 1, 2, 3],
+                1 => [0, 1, 3, 2],
+                _ => [2, 1, 3, 0],
+            };
+            out.push(inversion(
+                [ia[n[0]], ia[n[1]], ia[n[2]], ia[n[3]]],
+                ia[4],
+                ia[5] != 0,
+                scale,
+            ));
+            constrained[ia[n[1]]] = true;
+        }
+    }
+    out
+}
+
+/// `DistGeom::construct3DForceField` (no CPCI). `constrained` is
+/// `CrystalFFDetails::constrainedAtoms` (coordMap atoms; empty for none).
+pub(crate) fn construct_3d_force_field(
+    m: &BoundsMatrix,
+    pos: &[f64],
+    d: &CrystalFfDetails,
+    constrained: &[bool],
+    use_basic_knowledge: bool,
+) -> Etk3dField {
+    construct_3d_force_field_with_exclusions(m, pos, d, constrained, use_basic_knowledge, &[], &[])
+}
+
+fn construct_3d_force_field_with_exclusions(
+    m: &BoundsMatrix,
+    pos: &[f64],
+    d: &CrystalFfDetails,
+    constrained: &[bool],
+    use_basic_knowledge: bool,
+    torsion_exclusions: &[[usize; 4]],
+    internal_pairs: &[(usize, usize)],
+) -> Etk3dField {
+    let n = m.num_rows();
+    let mut atom_pairs = vec![false; n * n];
+    let mut improper_constrained = vec![false; n];
+    let mut contribs = Vec::new();
+    let mut internal_handled = vec![false; internal_pairs.len()];
+
+    let mut tors = Vec::new();
+    for (t, a) in d.exp_torsion_atoms.iter().enumerate() {
+        let (i, l) = (a[0], a[3]);
+        atom_pairs[i.min(l) * n + i.max(l)] = true;
+        let (signs, fc) = d.exp_torsion_angles[t];
+        tors.push(Torsion { idx: *a, fc, signs });
+    }
+    for atoms in torsion_exclusions {
+        let (i, l) = (atoms[0], atoms[3]);
+        atom_pairs[i.min(l) * n + i.max(l)] = true;
+    }
+    if !tors.is_empty() {
+        contribs.push(Contrib::Torsions(tors));
+    }
+    if use_basic_knowledge {
+        let inv = improper_terms(&d.improper_atoms, 10.0, &mut improper_constrained);
+        if !inv.is_empty() {
+            contribs.push(Contrib::Inversions(inv));
+        }
+    }
+    let mut d12 = Vec::new();
+    for &(i, j) in &d.bonds_angles.bonds {
+        atom_pairs[i.min(j) * n + i.max(j)] = true;
+        let internal = internal_pairs.binary_search(&(i.min(j), i.max(j))).ok();
+        if let Some(index) = internal {
+            internal_handled[index] = true;
+        }
+        let dd = length(sub(pt(pos, i), pt(pos, j)));
+        d12.push(DistC {
+            i,
+            j,
+            min_len: internal.map_or(dd - KNOWN_DIST_TOL, |_| m.lower(i, j)),
+            max_len: internal.map_or(dd + KNOWN_DIST_TOL, |_| m.upper(i, j)),
+            fc: KNOWN_DIST_FORCE_CONSTANT,
+        });
+    }
+    if !d12.is_empty() {
+        contribs.push(Contrib::Distances(d12));
+    }
+    let mut d13 = Vec::new();
+    let mut a13 = Vec::new();
+    for a in &d.bonds_angles.angles {
+        let (i, j, k) = (a[0], a[1], a[2]);
+        atom_pairs[i.min(k) * n + i.max(k)] = true;
+        let internal = internal_pairs.binary_search(&(i.min(k), i.max(k))).ok();
+        if let Some(index) = internal {
+            internal_handled[index] = true;
+        }
+        if internal.is_some() {
+            d13.push(DistC {
+                i,
+                j: k,
+                min_len: m.lower(i, k),
+                max_len: m.upper(i, k),
+                fc: KNOWN_DIST_FORCE_CONSTANT,
+            });
+        } else if use_basic_knowledge && a[3] != 0 {
+            a13.push(AngleC {
+                idx: [i, j, k],
+                min_angle: 179.0,
+                max_angle: 180.0,
+                fc: 1.0,
+            });
+        } else if improper_constrained[j] {
+            d13.push(DistC {
+                i,
+                j: k,
+                min_len: m.lower(i, k),
+                max_len: m.upper(i, k),
+                fc: KNOWN_DIST_FORCE_CONSTANT,
+            });
+        } else {
+            let dd = length(sub(pt(pos, i), pt(pos, k)));
+            d13.push(DistC {
+                i,
+                j: k,
+                min_len: dd - KNOWN_DIST_TOL,
+                max_len: dd + KNOWN_DIST_TOL,
+                fc: KNOWN_DIST_FORCE_CONSTANT,
+            });
+        }
+    }
+    if !a13.is_empty() {
+        contribs.push(Contrib::Angles(a13));
+    }
+    if !d13.is_empty() {
+        contribs.push(Contrib::Distances(d13));
+    }
+    add_remaining_distance_terms(
+        m,
+        pos,
+        d,
+        constrained,
+        internal_pairs,
+        &internal_handled,
+        &mut atom_pairs,
+        &mut contribs,
+    );
+    Etk3dField { contribs }
+}
+
+// Add user-supplied terminal-pair restraints and the remaining distance terms.
+fn add_remaining_distance_terms(
+    m: &BoundsMatrix,
+    pos: &[f64],
+    d: &CrystalFfDetails,
+    constrained: &[bool],
+    internal_pairs: &[(usize, usize)],
+    internal_handled: &[bool],
+    atom_pairs: &mut [bool],
+    contribs: &mut Vec<Contrib>,
+) {
+    let n = m.num_rows();
+    let mut internal_extra = Vec::new();
+    for (&(i, j), &handled) in internal_pairs.iter().zip(internal_handled) {
+        if !handled {
+            atom_pairs[i * n + j] = true;
+            internal_extra.push(DistC {
+                i,
+                j,
+                min_len: m.lower(i, j),
+                max_len: m.upper(i, j),
+                fc: KNOWN_DIST_FORCE_CONSTANT,
+            });
+        }
+    }
+    if !internal_extra.is_empty() {
+        contribs.push(Contrib::Distances(internal_extra));
+    }
+    let mut lr = Vec::new();
+    for i in 1..n {
+        for j in 0..i {
+            if !atom_pairs[j * n + i] {
+                let mut c = DistC {
+                    i,
+                    j,
+                    min_len: m.lower(i, j),
+                    max_len: m.upper(i, j),
+                    fc: d.bounds_mat_force_scaling * 10.0,
+                };
+                if !constrained.is_empty() && constrained[i] && constrained[j] {
+                    // Constrained pair: hold the current distance tightly.
+                    let dd = length(sub(pt(pos, i), pt(pos, j)));
+                    c.min_len = dd - KNOWN_DIST_TOL;
+                    c.max_len = dd + KNOWN_DIST_TOL;
+                    c.fc = KNOWN_DIST_FORCE_CONSTANT;
+                }
+                lr.push(c);
+            }
+        }
+    }
+    if !lr.is_empty() {
+        contribs.push(Contrib::Distances(lr));
+    }
+}
+
+/// Sequential ETDG minimization of Gaussian, distance and optional basic
+/// knowledge terms. Explicit internal-coordinate distance bounds remain soft
+/// restraints during this stage; coordinate maps are not supported.
+pub(crate) fn minimize_gaussian_etdg(
+    pos3: &mut [f64],
+    bounds: &BoundsMatrix,
+    details: &CrystalFfDetails,
+    exclusions: &[[usize; 4]],
+    internal_pairs: &[(usize, usize)],
+    gaussian: &super::gaussian_torsion_field::GaussianTorsionField,
+    force_tol: f64,
+    use_basic_knowledge: bool,
+    corrected_gradient: bool,
+) -> Option<bool> {
+    use std::cell::Cell;
+    let field = construct_3d_force_field_with_exclusions(
+        bounds,
+        pos3,
+        details,
+        &[],
+        use_basic_knowledge,
+        exclusions,
+        internal_pairs,
+    );
+    let failed = Cell::new(false);
+    let evaluate = |pos: &[f64]| {
+        let (coords, remainder) = pos.as_chunks::<3>();
+        if !remainder.is_empty() {
+            return Err(
+                super::gaussian_torsion_field::GaussianTorsionFieldError::CoordinateCount {
+                    expected: bounds.num_rows(),
+                    actual: coords.len() + 1,
+                },
+            );
+        }
+        gaussian.evaluate(coords)
+    };
+    let initial = field.energy(pos3) + evaluate(pos3).ok()?.energy;
+    if !initial.is_finite() {
+        return None;
+    }
+    if initial > ERROR_TOL {
+        let status = chematic_ff::rdkit_bfgs::bfgs_minimize(
+            pos3,
+            force_tol,
+            300,
+            |pos| match evaluate(pos) {
+                Ok(gaussian) => {
+                    let value = field.energy(pos) + gaussian.energy;
+                    if value.is_finite() {
+                        value
+                    } else {
+                        failed.set(true);
+                        1e100
+                    }
+                }
+                Err(_) => {
+                    failed.set(true);
+                    1e100
+                }
+            },
+            |pos, gradient| {
+                gradient.fill(0.0);
+                field.grad_with_torsion_mode(
+                    pos,
+                    gradient,
+                    if corrected_gradient {
+                        TorsionGradientMode::Corrected
+                    } else {
+                        TorsionGradientMode::Rdkit2026_09
+                    },
+                );
+                match evaluate(pos) {
+                    Ok(gaussian) => {
+                        for (dst, src) in
+                            gradient.iter_mut().zip(gaussian.gradient.iter().flatten())
+                        {
+                            *dst += src;
+                        }
+                        if !gradient.iter().all(|v| v.is_finite()) {
+                            failed.set(true);
+                            gradient.fill(0.0);
+                        }
+                    }
+                    Err(_) => {
+                        failed.set(true);
+                        gradient.fill(0.0);
+                    }
+                }
+                chematic_ff::rdkit_bfgs::scale_gradient(gradient)
+            },
+        );
+        if failed.get() || status < 0 || !pos3.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+    }
+    if use_basic_knowledge {
+        let improper = construct_3d_improper_force_field(bounds.num_rows(), details);
+        Some(improper.energy(pos3) <= details.improper_atoms.len() as f64 * 0.7)
+    } else {
+        Some(true)
+    }
+}
+
+/// `DistGeom::construct3DImproperForceField`.
+pub(crate) fn construct_3d_improper_force_field(n: usize, d: &CrystalFfDetails) -> Etk3dField {
+    let mut constrained = vec![false; n];
+    let mut contribs = Vec::new();
+    let inv = improper_terms(&d.improper_atoms, 10.0, &mut constrained);
+    if !inv.is_empty() {
+        contribs.push(Contrib::Inversions(inv));
+    }
+    let mut ang = Vec::new();
+    for a in &d.bonds_angles.angles {
+        if a[3] != 0 {
+            ang.push(AngleC {
+                idx: [a[0], a[1], a[2]],
+                min_angle: 179.0,
+                max_angle: 180.0,
+                fc: 10.0,
+            });
+        }
+    }
+    if !ang.is_empty() {
+        contribs.push(Contrib::Angles(ang));
+    }
+    Etk3dField { contribs }
+}
+
+/// `EmbeddingOps::minimizeWithExpTorsions` (ETKDG: useBasicKnowledge).
+/// Returns RDKit's planarity verdict, or `None` when RDKit's minimizer throws.
+pub(crate) fn minimize_with_exp_torsions(
+    pos3: &mut [f64],
+    m: &BoundsMatrix,
+    d: &CrystalFfDetails,
+    force_tol: f64,
+    use_basic_knowledge: bool,
+    constrained: &[bool],
+) -> Option<bool> {
+    minimize_with_exp_torsions_mode(
+        pos3,
+        m,
+        d,
+        force_tol,
+        use_basic_knowledge,
+        constrained,
+        TorsionGradientMode::Rdkit2026_09,
+    )
+}
+
+/// ETKDG minimization with the mathematically exact sixth-order torsion
+/// gradient. RDKit issue #8715 tracks the legacy expression retained by
+/// [`minimize_with_exp_torsions`] for compatibility.
+pub(crate) fn minimize_with_exp_torsions_corrected(
+    pos3: &mut [f64],
+    m: &BoundsMatrix,
+    d: &CrystalFfDetails,
+    force_tol: f64,
+    use_basic_knowledge: bool,
+    constrained: &[bool],
+) -> Option<bool> {
+    minimize_with_exp_torsions_mode(
+        pos3,
+        m,
+        d,
+        force_tol,
+        use_basic_knowledge,
+        constrained,
+        TorsionGradientMode::Corrected,
+    )
+}
+
+/// [`minimize_with_exp_torsions`] with RDKit's `EmbedParameters::CPCI`
+/// pairwise charge interactions (`(i, j, charge product)`, sorted by pair as
+/// RDKit's `std::map` iterates them). Like RDKit, the charges only enter the
+/// ETKDG/KDG stage (`useBasicKnowledge`).
+pub(crate) fn minimize_with_exp_torsions_cpci(
+    pos3: &mut [f64],
+    m: &BoundsMatrix,
+    d: &CrystalFfDetails,
+    force_tol: f64,
+    use_basic_knowledge: bool,
+    constrained: &[bool],
+    cpci: &[(usize, usize, f64)],
+    corrected: bool,
+) -> Option<bool> {
+    minimize_with_exp_torsions_full(
+        pos3,
+        m,
+        d,
+        force_tol,
+        use_basic_knowledge,
+        constrained,
+        if corrected {
+            TorsionGradientMode::Corrected
+        } else {
+            TorsionGradientMode::Rdkit2026_09
+        },
+        cpci,
+    )
+}
+
+fn minimize_with_exp_torsions_mode(
+    pos3: &mut [f64],
+    m: &BoundsMatrix,
+    d: &CrystalFfDetails,
+    force_tol: f64,
+    use_basic_knowledge: bool,
+    constrained: &[bool],
+    mode: TorsionGradientMode,
+) -> Option<bool> {
+    minimize_with_exp_torsions_full(
+        pos3,
+        m,
+        d,
+        force_tol,
+        use_basic_knowledge,
+        constrained,
+        mode,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn minimize_with_exp_torsions_full(
+    pos3: &mut [f64],
+    m: &BoundsMatrix,
+    d: &CrystalFfDetails,
+    force_tol: f64,
+    use_basic_knowledge: bool,
+    constrained: &[bool],
+    mode: TorsionGradientMode,
+    cpci: &[(usize, usize, f64)],
+) -> Option<bool> {
+    let mut field = construct_3d_force_field(m, pos3, d, constrained, use_basic_knowledge);
+    // Plain ETDG (`constructPlain3DForceField`) ignores CPCI, as in RDKit.
+    if use_basic_knowledge && !cpci.is_empty() {
+        field.contribs.push(Contrib::Electrostatics(
+            cpci.iter()
+                .map(|&(i, j, charge_term)| EleC { i, j, charge_term })
+                .collect(),
+        ));
+    }
+    if field.energy(pos3) > ERROR_TOL {
+        let status = match mode {
+            TorsionGradientMode::Rdkit2026_09 => field.minimize(pos3, 300, force_tol),
+            TorsionGradientMode::Corrected => field.minimize_corrected(pos3, 300, force_tol),
+        };
+        if status < 0 {
+            return None;
+        }
+    }
+    if !use_basic_knowledge {
+        return Some(true);
+    }
+    let field2 = construct_3d_improper_force_field(m.num_rows(), d);
+    let planarity_tolerance = 0.7;
+    Some(field2.energy(pos3) <= d.improper_atoms.len() as f64 * planarity_tolerance)
+}
+
+#[cfg(test)]
+#[path = "etk/numerical_contract_tests.rs"]
+mod numerical_contract_tests;
+
+#[cfg(test)]
+#[path = "etk/wheel_torsion_probe.rs"]
+mod wheel_torsion_probe;

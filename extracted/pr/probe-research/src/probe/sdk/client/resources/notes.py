@@ -14,7 +14,7 @@ from probe.generated.api_paths import (
     SUB_NOTE,
     TEAM_NOTE,
     TEAM_NOTE_APPLY_PARAGRAPH,
-    TEAM_NOTE_APPLY_SPAN,
+    TEAM_NOTE_APPLY_EDIT,
     TEAM_NOTE_BRIEF,
     TEAM_NOTE_SYNC,
     TEAM_NOTE_VERSION,
@@ -503,7 +503,7 @@ class NotesMixin:
         """
         return self.send(
             "POST",
-            TEAM_NOTE_APPLY_SPAN,
+            TEAM_NOTE_APPLY_EDIT,
             {"old_text": old_text, "new_text": new_text},
             strict=True,
             raise_permanent=True,

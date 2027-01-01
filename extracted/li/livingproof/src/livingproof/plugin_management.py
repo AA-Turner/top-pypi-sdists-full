@@ -1,0 +1,507 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Explicit, checksum-verified installation from known release repositories."""
+from dataclasses import dataclass
+import email
+import hashlib
+from importlib import metadata
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+import zipfile
+
+import click
+from packaging.requirements import Requirement
+from packaging.tags import sys_tags
+from packaging.utils import canonicalize_name, parse_wheel_filename
+from packaging.version import Version, InvalidVersion
+
+REPORTER = 'livingproof-reporter'
+VERIFIER = 'livingproof-verifier'
+RESULTS = 'livingproof-results'
+RESULTS_GITHUB_ACTIONS = 'livingproof-results-github-actions'
+ROBOT = 'livingproof-robot'
+SIM = 'livingproof-sim'
+COMMON = 'livingproof-common'
+REGISTRY = {REPORTER: 'Living-Proof-Labs/livingproof-reporter',
+            VERIFIER: 'Living-Proof-Labs/livingproof-verifier',
+            RESULTS: 'Living-Proof-Labs/livingproof-results',
+            RESULTS_GITHUB_ACTIONS: 'Living-Proof-Labs/livingproof-results-github-actions',
+            ROBOT: 'Living-Proof-Labs/livingproof-robot',
+            SIM: 'Living-Proof-Labs/livingproof-sim',
+            COMMON: 'Living-Proof-Labs/livingproof-common'}
+# Recognized CLI plugins and their expected entry-point name; excludes non-plugin
+# downloadable dependencies such as livingproof-common.
+RECOGNIZED_PLUGINS = {
+    REPORTER: 'report',
+    VERIFIER: 'verifier',
+    RESULTS: 'results',
+    RESULTS_GITHUB_ACTIONS: 'results-github-actions',
+    ROBOT: 'robot',
+    SIM: 'sim',
+}
+# Gateway responses and dropped connections only. Four attempts; delays double
+# from the base, each delay is capped, and the waits stay under the total cap.
+TRANSIENT_STATUS = frozenset({502, 503, 504})
+RELEASE_ATTEMPTS = 4
+RELEASE_RETRY_BASE_SECONDS = 0.5
+RELEASE_RETRY_MAX_DELAY_SECONDS = 1.0
+RELEASE_RETRY_TOTAL_CAP_SECONDS = 3.0
+
+
+def fail(message):
+    raise click.ClickException(message)
+
+
+class NoAuthenticatedRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        fail('Authenticated release API request redirected unexpectedly; no credentials forwarded.')
+
+
+def pause(seconds):
+    time.sleep(seconds)
+
+
+def transient_release_failure(exc):
+    """HTTP 502/503/504, connection resets, and those failures wrapped by URLError."""
+    if isinstance(exc, HTTPError):
+        return exc.code in TRANSIENT_STATUS
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    return isinstance(reason, (ConnectionError, TimeoutError))
+
+
+def retry_delay(index, elapsed):
+    proposed = min(RELEASE_RETRY_BASE_SECONDS * (2 ** index), RELEASE_RETRY_MAX_DELAY_SECONDS)
+    remaining = RELEASE_RETRY_TOTAL_CAP_SECONDS - elapsed
+    if proposed < remaining:
+        return proposed
+    return max(0.0, remaining)
+
+
+def report_release_failure(exc):
+    if isinstance(exc, HTTPError):
+        if exc.code in (403, 429):
+            fail('GitHub API rate limit or access restriction. Retry later; no installation performed.')
+        if exc.code == 404:
+            fail('Release or asset not found. Use livingproof plugins versions ' + REPORTER + '.')
+        fail(f'Release request failed (HTTP {exc.code}). Retry when the service is available.')
+    fail(f'Cannot download release data (offline, timeout or network failure): {exc}. Retry online.')
+
+
+def request(url):
+    headers = {'User-Agent': 'livingproof-plugin-manager',
+               'Accept': 'application/vnd.github+json'}
+    # Optional existing CI token is scoped to the API host, never release downloads.
+    token = os.environ.get('LIVINGPROOF_GITHUB_TOKEN')
+    open_request = urlopen
+    parsed = urlparse(url)
+    if token and (parsed.scheme, parsed.netloc) == ('https', 'api.github.com'):
+        headers['Authorization'] = 'Bearer ' + token
+        open_request = build_opener(NoAuthenticatedRedirect()).open
+    elapsed = 0.0
+    for attempt in range(RELEASE_ATTEMPTS):
+        try:
+            with open_request(Request(url, headers=headers), timeout=30) as response:
+                data = response.read(128 * 1024 * 1024 + 1)
+                if len(data) > 128 * 1024 * 1024:
+                    fail('Release response exceeds the 128 MiB safety limit.')
+                return data
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            if attempt + 1 == RELEASE_ATTEMPTS or not transient_release_failure(exc):
+                report_release_failure(exc)
+            delay = retry_delay(attempt, elapsed)
+            pause(delay)
+            elapsed += delay
+
+
+def api(name, suffix):
+    try:
+        return json.loads(request(f'https://api.github.com/repos/{REGISTRY[name]}/releases{suffix}'))
+    except (ValueError, TypeError):
+        fail('GitHub returned invalid release metadata. Retry later.')
+
+
+def release(name, version):
+    if version:
+        version = version.removeprefix('v')
+        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:[a-zA-Z0-9.+-]*)', version):
+            fail('Version must be a release version such as 3.0.1, not a URL or repository name.')
+        result = api(name, '/tags/' + quote('v' + version, safe=''))
+    else:
+        result = api(name, '/latest')
+    if not isinstance(result, dict) or result.get('draft') or not result.get('tag_name'):
+        fail('No published release found. Select a published version explicitly.')
+    return result
+
+
+def asset_url(name, asset):
+    url = asset.get('browser_download_url', '')
+    parsed = urlparse(url)
+    prefix = '/' + REGISTRY[name] + '/releases/download/'
+    if parsed.scheme != 'https' or parsed.netloc != 'github.com' or not parsed.path.startswith(prefix):
+        fail('Release asset URL is outside the trusted repository.')
+    filename = asset.get('name', '')
+    if not filename or Path(filename).name != filename or '\\' in filename:
+        fail('Release asset has an unsafe filename.')
+    return url
+
+
+def verified_asset(name, rel, asset, directory):
+    sums = [a for a in rel.get('assets', []) if a.get('name') == 'SHA256SUMS']
+    if len(sums) != 1:
+        fail(f"Release {rel['tag_name']} must publish exactly one SHA256SUMS asset.")
+    try:
+        lines = request(asset_url(name, sums[0])).decode('utf-8').splitlines()
+    except UnicodeError:
+        fail('Published SHA256SUMS is not valid UTF-8.')
+    expected = [parts[0].lower() for line in lines if len(parts := line.split()) == 2
+                and parts[1].lstrip('*') == asset['name']]
+    if len(expected) != 1 or not re.fullmatch('[0-9a-f]{64}', expected[0]):
+        fail(f"Missing or ambiguous SHA256SUMS entry for {asset['name']}.")
+    content = request(asset_url(name, asset))
+    if hashlib.sha256(content).hexdigest() != expected[0]:
+        fail(f"Checksum mismatch for {asset['name']}; nothing installed. Retry from a trusted release.")
+    path = directory / asset['name']
+    path.write_bytes(content)
+    path.chmod(0o644)
+    return path
+
+
+def run(args):
+    try:
+        return subprocess.check_output(args, text=True, stderr=subprocess.PIPE).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        fail(f"Cannot run {shlex.join(args)}: {getattr(exc, 'stderr', '') or exc}")
+
+
+def require_virtualenv():
+    """Plugins install only into the root's virtual environment; no plugin ships a .deb."""
+    root = metadata.distribution('livingproof')
+    if sys.prefix != sys.base_prefix:
+        return
+    origin = Path(root.locate_file('livingproof/cli.py')).resolve()
+    if shutil.which('dpkg-query'):
+        owned = subprocess.run(['dpkg-query', '-S', str(origin)], capture_output=True, text=True)
+        state = subprocess.run(['dpkg-query', '-W', '-f=${Status}', 'livingproof'],
+                               capture_output=True, text=True)
+        if (owned.returncode == 0 and owned.stdout.startswith('livingproof: ')
+                and state.stdout == 'install ok installed'):
+            fail('No plugin publishes a Debian package. Install livingproof in a virtual '
+                 'environment, then run livingproof plugins install there.')
+    if Path(sysconfig.get_path('stdlib'), 'EXTERNALLY-MANAGED').exists():
+        fail('This Python is externally managed (PEP 668). Install livingproof in a virtual '
+             'environment. System pip overrides are not supported.')
+    # A non-venv wheel install can be ambiguous (user site, prefix, multiple interpreters).
+    fail('Unsupported root installation context. Install livingproof in a virtual environment '
+         'with python3 -m venv ENV and use ENV/bin/livingproof.')
+
+
+def select(name, rel):
+    candidates = []
+    for asset in rel.get('assets', []):
+        filename = asset.get('name', '')
+        if filename.endswith('.whl'):
+            try:
+                dist, _, _, tags = parse_wheel_filename(filename)
+            except ValueError:
+                continue
+            if dist == canonicalize_name(name) and tags.intersection(sys_tags()):
+                candidates.append(asset)
+    if len(candidates) != 1:
+        fail(f'{name} {rel["tag_name"]}: expected one compatible wheel asset; found '
+             f'{len(candidates)}. Choose another published version or supported environment.')
+    return candidates[0]
+
+
+def inspect(path, name, rel):
+    try:
+        with zipfile.ZipFile(path) as archive:
+            files = [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')]
+            if len(files) != 1:
+                fail('Wheel must contain one distribution metadata record.')
+            info = email.message_from_bytes(archive.read(files[0]))
+        if canonicalize_name(info['Name']) != canonicalize_name(name):
+            fail('Wheel distribution does not match the requested plugin.')
+        version = info['Version']
+        from packaging.specifiers import SpecifierSet
+        if info['Requires-Python'] and Version('.'.join(map(str, sys.version_info[:3]))) not in SpecifierSet(info['Requires-Python']):
+            fail('Release does not support this Python version. Select a compatible release.')
+        dependencies = [Requirement(r) for r in info.get_all('Requires-Dist', [])]
+        common = [r for r in dependencies if r.name == COMMON and
+                  (r.marker is None or r.marker.evaluate())]
+        pin = None
+        if common:
+            specs = list(common[0].specifier)
+            if len(common) != 1 or common[0].url or len(specs) != 1 or specs[0].operator != '==':
+                fail('Common dependency must declare one exact version.')
+            pin = specs[0].version
+    except (zipfile.BadZipFile, ValueError, TypeError, KeyError) as exc:
+        fail(f'Invalid wheel metadata: {exc}')
+    try:
+        if Version(version) != Version(rel['tag_name'].removeprefix('v')):
+            fail('Artifact version differs from its published release tag.')
+    except InvalidVersion:
+        fail('Release has an unsupported version format.')
+    return version, pin
+
+
+@dataclass(frozen=True)
+class PluginStatus:
+    name: str
+    state: str
+    version: str | None = None
+    detail: str | None = None
+
+
+def _distribution_version(dist):
+    try:
+        version = dist.version
+    except Exception:
+        return None
+    if not isinstance(version, str) or not version.strip():
+        return None
+    return version.strip()
+
+
+def inspect_plugin(name):
+    entry_name = RECOGNIZED_PLUGINS.get(name)
+    if not entry_name:
+        return PluginStatus(
+            name=name,
+            state='error',
+            detail=f'{name} is not a recognized plugin.',
+        )
+    try:
+        dist = metadata.distribution(name)
+    except metadata.PackageNotFoundError:
+        return PluginStatus(
+            name=name,
+            state='not_installed',
+            detail=f'{name} is not installed. Run: livingproof plugins install {name}',
+        )
+    except Exception as exc:
+        return PluginStatus(
+            name=name,
+            state='error',
+            detail=f'Cannot inspect {name} package metadata: {type(exc).__name__}: {exc}',
+        )
+    version = _distribution_version(dist)
+    version_text = version if version is not None else 'version unavailable'
+    try:
+        all_entries = metadata.entry_points(group='livingproof.commands')
+        entries = [e for e in all_entries if e.name == entry_name]
+        owner = entries[0].dist if len(entries) == 1 else None
+        owner_name = None
+        if owner:
+            owner_name = owner.name
+            if not isinstance(owner_name, str) or not owner_name.strip():
+                raise ValueError(f'{entry_name} entry point owner has missing or invalid Name metadata')
+            owner_name = canonicalize_name(owner_name)
+        valid_owner = len(entries) == 1 and bool(owner) and owner_name == name
+    except Exception as exc:
+        return PluginStatus(
+            name=name,
+            state='error',
+            version=version,
+            detail=f'Cannot inspect entry points for {name}: {type(exc).__name__}: {exc}',
+        )
+    if not valid_owner:
+        return PluginStatus(
+            name=name,
+            state='unusable',
+            version=version,
+            detail=f'{name} ({version_text}) exists but its {entry_name} entry point is missing or ambiguous.',
+        )
+    try:
+        if not isinstance(entries[0].load(), click.Command):
+            raise TypeError('entry point is not a Click command')
+    except Exception as exc:
+        return PluginStatus(
+            name=name,
+            state='unusable',
+            version=version,
+            detail=f'{name} ({version_text}) is installed but unusable: {exc}',
+        )
+    return PluginStatus(name=name, state='installed', version=version)
+
+
+def format_status_row(status):
+    version_text = status.version if status.version is not None else 'version unavailable'
+    if status.state == 'installed':
+        return f'{status.name}: installed ({version_text})'
+    if status.state == 'not_installed':
+        return f'{status.name}: not installed'
+    if status.state == 'unusable':
+        return f'{status.name}: unusable ({version_text}) - {status.detail}'
+    return f'{status.name}: inspection error - {status.detail}'
+
+
+def status_overview():
+    if not RECOGNIZED_PLUGINS:
+        click.echo('No recognized plugins are configured.')
+        return
+    statuses = [inspect_plugin(name) for name in sorted(RECOGNIZED_PLUGINS)]
+    for item in statuses:
+        click.echo(format_status_row(item))
+    problems = [item for item in statuses if item.state in ('unusable', 'error')]
+    if problems:
+        names = ', '.join(item.name for item in problems)
+        fail(f'Plugin inspection failed or found unusable plugins: {names}. '
+             'Inspect the environment or reinstall the affected plugin.')
+
+
+def installed(name):
+    status = inspect_plugin(name)
+    if status.state != 'installed':
+        fail(status.detail)
+    return status.version if status.version is not None else 'version unavailable'
+
+
+def wheel_installer():
+    """The target Python's pip, or uv when that environment was created without pip."""
+    pip = subprocess.run([sys.executable, '-m', 'pip', '--version'], capture_output=True)
+    if pip.returncode == 0:
+        return [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+                '--no-input', '--only-binary=:all:']
+    uv = shutil.which('uv')
+    if not uv:
+        fail(f'Neither pip nor uv is available for {sys.executable}. Install pip into this '
+             'environment, or install uv, then retry.')
+    return [uv, 'pip', 'install', '--python', sys.executable, '--only-binary=:all:']
+
+
+def install(name, version, dry_run=False):
+    require_virtualenv()
+    with tempfile.TemporaryDirectory(prefix='livingproof-plugin-') as temporary:
+        directory = Path(temporary)
+        rel = release(name, version)
+        plugin = verified_asset(name, rel, select(name, rel), directory)
+        selected, pin = inspect(plugin, name, rel)
+        paths = []
+        if pin:
+            # Do not let a plugin downgrade/replace common incompatibly with the root.
+            for requirement in metadata.requires('livingproof') or []:
+                req = Requirement(requirement)
+                if req.name == COMMON and Version(pin) not in req.specifier:
+                    fail(f'Plugin needs common {pin}, incompatible with root requirement {req}. '
+                         'Choose a compatible plugin or upgrade livingproof first.')
+            common_release = release(COMMON, pin)
+            common = verified_asset(COMMON, common_release,
+                                    select(COMMON, common_release), directory)
+            inspect(common, COMMON, common_release)
+            paths.append(common)
+        paths.append(plugin)
+        try:
+            command = [*wheel_installer(), *map(str, paths)]
+        except click.ClickException as exc:
+            if not dry_run:
+                raise
+            # A dry run still shows the verified plan; it only warns that installing would fail.
+            command, missing = None, exc.message
+        click.echo(f'Install {name} {selected} into Python environment {sys.prefix} '
+                   '(current user; no elevation).')
+        for path in paths:
+            click.echo(f'  Verified SHA256SUMS: {path.name}')
+        if command is None:
+            click.echo(f'Warning: {missing} Installing would fail.', err=True)
+        else:
+            click.echo('Operation: ' + shlex.join(command))
+        if dry_run:
+            click.echo('Dry run: verified plan only; no packages installed.')
+            return
+        try:
+            subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            fail(f'Package installation failed: {exc}. Package manager may have made partial '
+                 'changes; inspect livingproof plugins status and retry the explicit install.')
+        # Probe in a fresh interpreter so metadata/import caches cannot claim stale success.
+        result = run([sys.executable, '-c',
+                      'from livingproof.plugin_management import installed; '
+                      f'print(installed({name!r}))'])
+        if result != selected:
+            fail(f'Installed version {result} differs from requested {selected}. Check environment paths.')
+        click.echo(f'Installed {name} {result}. Try: livingproof {RECOGNIZED_PLUGINS[name]} --help')
+
+
+@click.group()
+def plugins():
+    """Explicitly manage known plugins. Help/status never install packages.
+
+    Exit codes: 0 success; 1 absent/broken plugin, download or installation failure;
+    2 invalid command/options. Install never prompts or elevates privileges.
+    """
+
+
+@plugins.command('install')
+@click.argument('name', type=click.Choice(tuple(RECOGNIZED_PLUGINS)))
+@click.option('--version', help='Exact published version (optional v prefix); default: latest stable.')
+@click.option('--dry-run', is_flag=True, help='Download and verify the full plan without installing.')
+def install_command(name, version, dry_run):
+    """Install verified official release artifacts and their exact common dependency.
+
+    Installs into the root's virtual environment with that Python's pip, or uv when
+    the environment has no pip. No plugin publishes a Debian package.
+    Requires network access. HTTP 502, 503 and 504 and connection resets are
+    retried with bounded backoff; other request errors fail immediately.
+    An explicit version may upgrade or downgrade a plugin.
+    Repeating an installed version lets the package manager reconcile dependencies.
+    No automatic sudo, passwords, system pip override, or interactive prompt.
+    """
+    install(name, version, dry_run)
+
+
+@plugins.command()
+@click.argument('name', required=False, type=click.Choice(tuple(RECOGNIZED_PLUGINS)))
+def status(name):
+    """Show local status for all recognized plugins, or one named plugin.
+
+    Without NAME, lists every recognized plugin with its local installation
+    status and installed version (exits 0 even when plugins are not installed;
+    exits 1 if a plugin is unusable or inspection fails).
+
+    With NAME, prints the usable installed package version for that plugin
+    and exits 1 when it is absent or unusable.
+
+    Local and read-only; never installs packages or queries the network.
+    """
+    if name is None:
+        status_overview()
+        return
+    click.echo(f'{name} {installed(name)}')
+
+
+@plugins.command()
+@click.argument('name', type=click.Choice(tuple(RECOGNIZED_PLUGINS)))
+@click.option('--limit', default=20, show_default=True, type=click.IntRange(min=1),
+              help='Maximum releases; automatically traverse API pages.')
+def versions(name, limit):
+    """List published tags and titles, including prereleases, newest API entries first.
+
+    Read-only; requires network. Installation defaults to GitHub's latest stable
+    release. Pin a listed version explicitly to select an older release/prerelease.
+    """
+    count, page = 0, 1
+    while count < limit:
+        records = api(name, f'?per_page=100&page={page}')
+        if not isinstance(records, list):
+            fail('GitHub returned invalid release-list metadata.')
+        for record in records:
+            if record.get('draft'):
+                continue
+            click.echo(f"{record['tag_name']}\t{record.get('name') or '(untitled)'}")
+            count += 1
+            if count == limit:
+                return
+        if len(records) < 100:
+            return
+        page += 1

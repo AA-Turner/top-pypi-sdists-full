@@ -1,0 +1,45 @@
+Metadata-Version: 2.4
+Name: django-core-micha
+Version: 5.20.0
+Summary: Core utilities and settings for Django Apps
+Author-email: Micha Bigler <micha.bigler2@gmail.com>
+Project-URL: Homepage, https://github.com/bigler-webapps/django-core-micha
+Requires-Python: >=3.10
+Requires-Dist: Django<7.0,>=6.1.4
+Requires-Dist: psycopg[binary]
+Requires-Dist: filetype<2.0,>=1.2
+Requires-Dist: django-anymail>=15.3
+Requires-Dist: django-environ
+Requires-Dist: django-cors-headers
+Requires-Dist: djangorestframework
+Requires-Dist: channels
+Requires-Dist: channels_redis
+Requires-Dist: cryptography>=42.0.8
+Requires-Dist: django-allauth[mfa,socialaccount]
+Requires-Dist: redis
+Requires-Dist: whitenoise
+Provides-Extra: test
+Requires-Dist: pytest>=9.2.0; extra == "test"
+Requires-Dist: pytest-django>=4.14.0; extra == "test"
+Requires-Dist: pytest-asyncio>=1.5.0; extra == "test"
+Provides-Extra: ai
+Requires-Dist: openai>=2.54.0; extra == "ai"
+Requires-Dist: anthropic; extra == "ai"
+Provides-Extra: extraction
+Requires-Dist: pypdf>=6.21.3; extra == "extraction"
+Requires-Dist: Pillow>=12.3.0; extra == "extraction"
+Provides-Extra: push
+Requires-Dist: pywebpush; extra == "push"
+Provides-Extra: scripts
+Requires-Dist: PyYAML; extra == "scripts"
+Provides-Extra: billing
+Requires-Dist: stripe>=17.1.0; extra == "billing"
+Requires-Dist: PyYAML; extra == "billing"
+Provides-Extra: receipts
+Requires-Dist: pillow-heif>=1.9.0; extra == "receipts"
+Provides-Extra: reimbursements
+Requires-Dist: openpyxl>=3.1.5; extra == "reimbursements"
+Requires-Dist: reportlab>=4.5.1; extra == "reimbursements"
+Requires-Dist: pypdf>=7.3.1; extra == "reimbursements"
+Requires-Dist: Pillow>=12.3.0; extra == "reimbursements"
+Requires-Dist: pypdfium2>=5.15.2; extra == "reimbursements"

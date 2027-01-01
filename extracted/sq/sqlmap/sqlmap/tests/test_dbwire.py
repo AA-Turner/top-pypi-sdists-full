@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Protocol-transcript coverage for the dependency-free wire clients in extra/dbwire: PostgreSQL SCRAM
@@ -17,6 +17,7 @@ stdlib unittest only (no pytest / no pip); works on Python 2.7 and 3.x.
 """
 
 import base64
+import datetime
 import hashlib
 import hmac
 import os
@@ -220,6 +221,13 @@ class MysqlCapabilityTest(unittest.TestCase):
             self.fail("a pre-4.1 server was accepted")
         except dbwire.OperationalError as ex:
             self.assertIn("4.1 protocol", str(ex))
+
+    def test_multiple_statements_are_requested(self):
+        try:
+            self._connect_with(_mysql._CLIENT_PROTOCOL_41 | _mysql._CLIENT_MULTI_STATEMENTS)
+        except dbwire.Error:
+            pass
+        self.assertTrue(struct.unpack("<I", bytes(self._last_sock.sent)[4:8])[0] & _mysql._CLIENT_MULTI_STATEMENTS)
 
     def test_client_flags_never_exceed_the_server_capabilities(self):
         caps = (_mysql._CLIENT_PROTOCOL_41 | _mysql._CLIENT_SECURE_CONNECTION | _mysql._CLIENT_LONG_PASSWORD)
@@ -664,6 +672,583 @@ class DecoderTest(unittest.TestCase):
             self.assertRaises(expected, _cubrid.Connection._raise, -494, message)
 
 
+class MysqlAuthAndResultsTest(unittest.TestCase):
+    # 1024-bit test key: MySQL ships a 2048-bit one, the padding and DER layout are the same
+    _PEM = (b"-----BEGIN PUBLIC KEY-----\n"
+            b"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCgeB4leYOnsK7ZQjpQuPD6cIHw\n"
+            b"PDNgaj/MBOTGkYEwv+DBVeiuNlpsmvrN0Ut+09+PPHjVkVU6O+2Jm0C8TEnkqTmH\n"
+            b"Gd1864+K8CkVg4mWXodUzaofZwFcYpy2WdZDM7l67NgPsneyHqZnPjCn8MRPTRli\n"
+            b"/Lbe8bgZ514JY3FGAwIDAQAB\n"
+            b"-----END PUBLIC KEY-----\n")
+    _D = int("3f25254fbfd263e16ddc8668262db07e0c59c56c1b177c97e033a8c6cea914c2dcb19799b93c20370e81550e5ff3e771d8"
+             "8e864a1c277a83ec8432b8b5a01b8f24cef05c5e5e9fca56ed4bd758c27d16ba5b3dad657c99d9308331f0f0b542e198eb66"
+             "2230b163618bcb02dce33f4c5d22f72cca159863950761395ee2886829", 16)
+
+    def test_full_auth_password_is_oaep_encrypted_with_the_servers_key(self):
+        """caching_sha2_password full auth over plaintext (a cold server cache, e.g. right after a restart,
+        and the only way in on MySQL 9 where mysql_native_password is gone) - RSAES-OAEP with SHA-1."""
+
+        der = base64.b64decode(b"".join(self._PEM.splitlines()[1:-1]))
+        n = int(base64.b16encode(der[29:29 + 128]), 16)
+        message = b"secret\x00"
+        cipher = _mysql._rsa_encrypt(self._PEM, message)
+        self.assertEqual(len(cipher), 128)
+        em = bytearray(base64.b16decode(("%0256x" % pow(int(base64.b16encode(cipher), 16), self._D, n)).upper()))
+
+        def mgf1(seed, length):
+            return bytearray(b"".join(hashlib.sha1(bytes(seed) + struct.pack(">I", i)).digest() for i in range(length // 20 + 1))[:length])
+
+        self.assertEqual(em[0], 0)
+        masked_seed, masked_db = em[1:21], em[21:]
+        seed = bytearray(a ^ b for a, b in zip(masked_seed, mgf1(masked_db, 20)))
+        db = bytes(bytearray(a ^ b for a, b in zip(masked_db, mgf1(seed, len(masked_db)))))
+        self.assertTrue(db.startswith(hashlib.sha1(b"").digest()))
+        self.assertTrue(db.endswith(b"\x01" + message))
+
+    @staticmethod
+    def _packet(payload, seq):
+        return struct.pack("<I", len(payload))[:3] + struct.pack("<B", seq) + payload
+
+    def test_call_result_sets_are_all_read(self):
+        """A CALL answers with a result set per SELECT plus a closing OK, chained by SERVER_MORE_RESULTS_EXISTS.
+        Whatever is left unread would be taken as the next query's answer."""
+
+        lenc = lambda _: struct.pack("<B", len(_)) + _
+        column = b"".join(lenc(_) for _ in (b"def", b"", b"", b"", b"x", b"")) + b"\x0c" + struct.pack("<HIBHB", 33, 11, 253, 0, 0) + b"\x00\x00"
+        eof = lambda status: b"\xfe\x00\x00" + struct.pack("<H", status)
+        result = [b"\x01", column, eof(0x0a), lenc(b"1"), eof(0x0a)]           # SELECT 1 inside the procedure
+        result += [b"\x01", column, eof(0x0a), lenc(b"2"), eof(0x0a)]          # SELECT 2 inside the procedure
+        result += [b"\x00\x00\x00" + struct.pack("<H", 0x02) + b"\x00\x00"]     # the CALL's own OK
+        result += [b"\x01", column, eof(0x02), lenc(b"3"), eof(0x02)]          # the next query
+        sock = FakeSocket(b"".join(self._packet(_, i + 1) for i, _ in enumerate(result)))
+        cursor = _mysql.Connection(sock).cursor()
+        cursor.execute("CALL p()")
+        self.assertEqual(cursor.fetchall(), [("1",)])
+        cursor.execute("SELECT 3")
+        self.assertEqual(cursor.fetchall(), [("3",)])
+
+
+class QueryTranscriptTest(unittest.TestCase):
+    """A whole statement per client, from the bytes of the server's answer to the rows of the cursor."""
+
+    def _patched(self, module, *replies):
+        """Makes module's HTTP opener answer with the given bodies (exceptions are raised), recording the requests"""
+
+        class Response(object):
+            def __init__(self, body):
+                self.read = lambda: body
+
+            def info(self):
+                return {}
+
+        requests, replies = [], list(replies)
+
+        def urlopen(request, timeout=None):
+            requests.append(request)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return Response(reply)
+
+        self.addCleanup(setattr, module, "_urlopen", module._urlopen)
+        module._urlopen = urlopen
+        return requests
+
+    def test_mysql(self):
+        lenc = lambda _: b"\xfb" if _ is None else (struct.pack("<B", len(_)) if len(_) < 251 else b"\xfc" + struct.pack("<H", len(_))) + _
+        column = lambda name, kind, charset: b"".join(lenc(_) for _ in (b"def", b"", b"", b"", name, b"")) + b"\x0c" + struct.pack("<HIBHB", charset, 11, kind, 0, 0) + b"\x00\x00"
+        eof = b"\xfe\x00\x00\x02\x00"
+        rows = ((u"\u0107".encode("utf8"), b"\x01\x02", b"\x00\xff", b"\x31"), (None, None, None, None), (b"x" * 300, b"\x00", b"", b""))
+        payloads = [b"\x04", column(b"t", 253, 33), column(b"b", 16, 63), column(b"x", 252, 63), column(b"i", 3, 63), eof]
+        payloads += [b"".join(lenc(_) for _ in row) for row in rows] + [eof]
+        payloads += [b"\x00\xfc\x2c\x01\x00\x02\x00\x00\x00"]                               # OK, 300 affected rows
+        payloads += [b"\xff" + struct.pack("<H", 1064) + b"#42000bad syntax"]
+        sock = FakeSocket(b"".join(struct.pack("<I", len(_))[:3] + b"\x01" + _ for _ in payloads))
+        cursor = _mysql.Connection(sock).cursor()
+        cursor.execute("SELECT 1")
+        self.assertEqual([(_[0], _[1]) for _ in cursor.description], [("t", 253), ("b", 16), ("x", 252), ("i", 3)])
+        self.assertEqual(cursor.rowcount, 3)
+        self.assertEqual(cursor.fetchone(), (u"\u0107", "258", b"\x00\xff", "1"))
+        self.assertEqual(cursor.fetchall(), [(None, None, None, None), (u"x" * 300, "0", b"", "")])
+        self.assertIsNone(cursor.fetchone())
+        cursor.execute("UPDATE t SET a=1")
+        self.assertEqual((cursor.description, cursor.fetchall(), cursor.rowcount), (None, [], 300))
+        try:
+            cursor.execute("SELEC")
+            self.fail("server error was ignored")
+        except dbwire.ProgrammingError as ex:
+            self.assertIn("bad syntax", str(ex))
+        self.assertEqual(_mysql_packets(sock.sent), [b"\x03SELECT 1", b"\x03UPDATE t SET a=1", b"\x03SELEC"])
+
+    def test_mysql_sha2_scramble(self):
+        """The server undoes it: XOR with SHA256(stored + salt) gives SHA256(password), whose digest is 'stored'"""
+
+        sha256 = lambda _: hashlib.sha256(_).digest()
+        salt = b"01234567890123456789"
+        stored = sha256(sha256(b"secret"))
+        token = _mysql._scramble_sha2("secret", salt)
+        self.assertEqual(sha256(bytes(bytearray(a ^ b for a, b in zip(bytearray(token), bytearray(sha256(stored + salt)))))), stored)
+        self.assertEqual(_mysql._scramble_sha2("", salt), b"")
+
+    def test_postgres(self):
+        column = lambda name, oid: name + b"\x00" + struct.pack("!IHIhih", 0, 0, oid, -1, -1, 0)
+        value = lambda _: struct.pack("!i", -1) if _ is None else struct.pack("!i", len(_)) + _
+        row = lambda *args: _pg(b"D", struct.pack("!H", len(args)) + b"".join(value(_) for _ in args))
+        ready = lambda status=b"I": _pg(b"Z", status)
+        rowset = _pg(b"T", struct.pack("!H", 2) + column(b"t", 25) + column(b"b", 17))
+
+        sock = FakeSocket()
+        connection = _postgres.Connection(sock)
+        cursor = connection.cursor()
+
+        sock.feed(_pg(b"S", b"a\x00b\x00") + rowset + row(u"\u0107".encode("utf8"), b"\\x00ff") + row(None, None) + row(b"\xff\xfe", b"") + _pg(b"C", b"SELECT 3\x00") + ready())
+        cursor.execute("SELECT 1")
+        self.assertEqual([(_[0], _[1]) for _ in cursor.description], [("t", 25), ("b", 17)])
+        self.assertEqual(cursor.rowcount, 3)
+        self.assertEqual(cursor.fetchone(), (u"\u0107", b"\x00\xff"))
+        self.assertEqual(cursor.fetchall(), [(None, None), (b"\xff\xfe", b"")])
+        self.assertIsNone(cursor.fetchone())
+
+        # only the last result set counts
+        sock.feed(rowset + row(b"old", None) + _pg(b"C", b"SELECT 1\x00") + rowset + row(b"new", None) + _pg(b"C", b"SELECT 1\x00") + ready())
+        cursor.execute("SELECT 1; SELECT 2")
+        self.assertEqual(cursor.fetchall(), [("new", None)])
+
+        sock.feed(_pg(b"C", b"INSERT 0 7\x00") + ready())
+        cursor.execute("INSERT")
+        self.assertEqual((cursor.description, cursor.fetchall(), cursor.rowcount), (None, [], 7))
+
+        # an aborted transaction is rolled back prior to the next statement
+        del sock.sent[:]
+        for state, expected in ((b"23505", dbwire.IntegrityError), (b"22012", dbwire.DataError), (b"57014", dbwire.OperationalError), (b"42601", dbwire.ProgrammingError)):
+            sock.feed(_pg(b"E", b"SERROR\x00C" + state + b"\x00Mthe message\x00\x00") + ready(b"E") + _pg(b"C", b"ROLLBACK\x00") + ready())
+            try:
+                cursor.execute("BROKEN")
+                self.fail("server error was ignored")
+            except dbwire.Error as ex:
+                self.assertIs(type(ex), expected)
+                self.assertIn("the message", str(ex))
+            sock.feed(_pg(b"I", b"") + ready())
+            cursor.execute("")
+            self.assertEqual(bytes(sock.sent), _pg(b"Q", b"BROKEN\x00") + _pg(b"Q", b"ROLLBACK\x00") + _pg(b"Q", b"\x00"))
+            del sock.sent[:]
+
+        # a COPY has to be refused, otherwise both sides wait forever
+        sock.feed(_pg(b"G", b"\x00\x00\x00") + _pg(b"E", b"C57014\x00Mrefused\x00\x00") + ready())
+        self.assertRaises(dbwire.OperationalError, cursor.execute, "COPY t FROM STDIN")
+        self.assertIn(_pg(b"f", b"COPY FROM STDIN is not supported\x00"), bytes(sock.sent))
+
+        sock.feed(rowset + _pg(b"D", struct.pack("!Hi", 1, 9) + b"short") + ready())
+        self.assertRaises(dbwire.InterfaceError, cursor.execute, "SELECT 1")
+
+    def test_postgres_passwords(self):
+        md5 = lambda _: hashlib.md5(_).hexdigest().encode("ascii")
+        for request, expected in ((struct.pack("!I", 3), b"secret\x00"), (struct.pack("!I", 5) + b"salt", b"md5" + md5(md5(b"secretadmin") + b"salt") + b"\x00")):
+            sock = FakeSocket(_pg(b"N", b"\x00") + _pg(b"R", request) + _pg(b"R", struct.pack("!I", 0)))
+            _postgres._authenticate(sock, "admin", "secret")
+            self.assertEqual(bytes(sock.sent), _pg(b"p", expected))
+        self.assertRaises(dbwire.OperationalError, _postgres._authenticate, FakeSocket(_pg(b"E", b"C28P01\x00Mno\x00\x00")), "admin", "secret")
+
+    def test_clickhouse(self):
+        error = _clickhouse.HTTPError("http://h", 500, "x", {}, None)
+        error.read = lambda: b"Code: 62. DB::Exception\n"
+        requests = self._patched(_clickhouse, b"a\tb\n\\N\t\xc4\x87\n\xff\tx\\ty\n\t\n", b"", error, socket.timeout("timed out"), b"1\n1\n")
+        connection = _clickhouse.Connection("h", 8123, "u", "p", "d&b", None)
+        cursor = connection.cursor()
+        cursor.execute("SELECT 1")
+        self.assertEqual(cursor.rowcount, 3)
+        self.assertEqual([_[0] for _ in cursor.description], ["a", "b"])
+        self.assertEqual(cursor.fetchone(), (None, u"\u0107"))
+        self.assertEqual(cursor.fetchall(), [(b"\xff", "x\ty"), ("", "")])
+        self.assertIsNone(cursor.fetchone())
+        cursor.execute("CREATE")
+        self.assertEqual((cursor.description, cursor.fetchall()), (None, []))
+        self.assertRaises(dbwire.ProgrammingError, cursor.execute, "BROKEN")
+        self.assertRaises(dbwire.OperationalError, cursor.execute, "SELECT SLEEP")
+        self.assertIn("database=d%26b&", requests[0].get_full_url())
+        self.assertEqual(requests[0].get_header("Authorization"), "Basic dTpw")
+        self.assertIsNotNone(_clickhouse.connect("h"))
+
+    def test_presto(self):
+        def http_error(code):
+            retVal = _presto.HTTPError("http://h", code, "x", {}, None)
+            retVal.read = lambda: b"reason"
+            return retVal
+
+        self.addCleanup(setattr, _presto, "time", _presto.time)
+        _presto.time = type("time", (object,), {"sleep": staticmethod(lambda seconds: None)})
+
+        requests = self._patched(_presto,
+            b'{"nextUri": "http://h/2"}',
+            http_error(503),
+            b'{"columns": [{"name": "a", "type": "varbinary"}, {"name": "b", "type": "array(integer)"}, {"name": "c", "type": "varchar(3)"}], "data": [["AP8=", [1, 2], "x"]], "nextUri": "http://h/3"}',
+            b'{"columns": [{"name": "a", "type": "varbinary"}], "data": [[null, null, null]]}',
+            b'{"error": {"message": "line 1:1: mismatched input"}}',
+            http_error(401),
+            b"<html>")
+        connection = _presto.Connection("h", 8080, "u", "p", None, None, None)
+        cursor = connection.cursor()
+        cursor.execute("SELECT 1")
+        self.assertEqual([(_.get_full_url(), _.data) for _ in requests], [("http://h:8080/v1/statement", b"SELECT 1"), ("http://h/2", None), ("http://h/2", None), ("http://h/3", None)])
+        self.assertEqual(requests[0].get_header("Authorization"), "Basic dTpw")
+        self.assertEqual([_[0] for _ in cursor.description], ["a", "b", "c"])
+        self.assertEqual(cursor.rowcount, 2)
+        self.assertEqual(cursor.fetchone(), (b"\x00\xff", "[1, 2]", "x"))
+        self.assertEqual(cursor.fetchall(), [(None, None, None)])
+        self.assertIsNone(cursor.fetchone())
+        for expected in (dbwire.ProgrammingError, dbwire.ProgrammingError, dbwire.InterfaceError):
+            self.assertRaises(expected, cursor.execute, "BROKEN")
+
+        requests = self._patched(_presto, *(http_error(503) for _ in range(10)))
+        self.assertRaises(dbwire.ProgrammingError, cursor.execute, "SELECT 1")
+        self.assertEqual(len(requests), 5)
+
+    def test_tds(self):
+        """A column of each type: as sent within a row, along with NULL where the type can hold it"""
+
+        utf16 = lambda _: _.encode("utf-16-le")
+        size = lambda _, width="<H": struct.pack(width, len(_)) + _
+        plp = lambda _: struct.pack("<Q", len(_)) + size(_[:3], "<I") + (size(_[3:], "<I") if _[3:] else b"") + struct.pack("<I", 0)
+        days = lambda y, m, d: struct.pack("<I", (datetime.date(y, m, d) - datetime.date(1, 1, 1)).days)[:3]
+        dt = struct.pack("<iI", (datetime.date(2024, 1, 2) - datetime.date(1900, 1, 1)).days, 3600 * 300)
+        sdt = struct.pack("<HH", (datetime.date(2024, 1, 2) - datetime.date(1900, 1, 1)).days, 61)
+        guid = b"\xff\x19\x96\x6f\x86\x8b\x11\xd0\xb4\x2d\x00\xc0\x4f\xc9\x64\xff"
+        latin, cyrillic = b"\x09\x04\xd0\x00\x34", b"\x19\x04\xd0\x00\x00"
+        null = b"\x00"
+        lnull = b"\xff\xff"
+        plpnull = b"\xff" * 8
+        variant = lambda base, properties, value: struct.pack("<iBB", len(properties) + len(value) + 2, base, len(properties)) + properties + value
+
+        columns = (
+            (b"\x30", b"\xff", "255", None),
+            (b"\x32", b"\x01", "1", None),
+            (b"\x32", b"\x00", "0", None),
+            (b"\x34", struct.pack("<h", -2), "-2", None),
+            (b"\x38", struct.pack("<i", -3), "-3", None),
+            (b"\x7f", struct.pack("<q", -2 ** 62), str(-2 ** 62), None),
+            (b"\x3b", struct.pack("<f", 0.5), "0.5", None),
+            (b"\x3e", struct.pack("<d", 0.1), "0.1", None),
+            (b"\x7a", struct.pack("<i", -5), "-0.0005", None),
+            (b"\x3c", struct.pack("<iI", -1, 0xffffffff - 12344), "-1.2345", None),
+            (b"\x3c", struct.pack("<iI", 1, 0), "429496.7296", None),
+            (b"\x3d", dt, "2024-01-02 01:00:00", None),
+            (b"\x3a", sdt, "2024-01-02 01:01:00", None),
+            (b"\x26\x01", b"\x01\xc8", "200", null),
+            (b"\x26\x02", b"\x02\xff\xff", "-1", null),
+            (b"\x26\x08", b"\x08" + struct.pack("<q", 2 ** 40), str(2 ** 40), null),
+            (b"\x68\x01", b"\x01\x01", "1", null),
+            (b"\x68\x01", b"\x01\x00", "0", null),
+            (b"\x6d\x04", b"\x04" + struct.pack("<f", 1.5), "1.5", null),
+            (b"\x6d\x08", b"\x08" + struct.pack("<d", 0.1), "0.1", null),
+            (b"\x6e\x04", b"\x04" + struct.pack("<i", 12345), "1.2345", null),
+            (b"\x6f\x08", b"\x08" + dt, "2024-01-02 01:00:00", null),
+            (b"\x6f\x04", b"\x04" + sdt, "2024-01-02 01:01:00", null),
+            (b"\x24\x10", b"\x10" + guid, "6F9619FF-8B86-D011-B42D-00C04FC964FF", null),
+            (b"\x6c\x05\x05\x02", b"\x05\x00" + struct.pack("<I", 12345), "-123.45", null),
+            (b"\x6a\x09\x12\x03", b"\x09\x01" + struct.pack("<Q", 5), "0.005", null),
+            (b"\x6a\x05\x05\x00", b"\x05\x01" + struct.pack("<I", 300), "300", null),
+            (b"\xa7\x05\x00" + latin, size(b"\x80"), u"\u20ac", lnull),
+            (b"\xaf\x05\x00" + cyrillic, size(b"\xc6"), u"\u0416", lnull),
+            (b"\xa7\xff\xff" + latin, plp(b"abcde"), "abcde", plpnull),
+            (b"\xe7\x0a\x00" + latin, size(utf16(u"\u0107\u20ac")), u"\u0107\u20ac", lnull),
+            (b"\xe7\xff\xff" + latin, plp(utf16(u"\u0107\u20ac")), u"\u0107\u20ac", plpnull),
+            (b"\xa5\x05\x00", size(b"\x00\xff"), b"\x00\xff", lnull),
+            (b"\xad\xff\xff", plp(b"\x00\xff"), b"\x00\xff", plpnull),
+            (b"\x28", b"\x03" + days(2024, 1, 2), "2024-01-02", null),
+            (b"\x29\x07", b"\x05" + struct.pack("<Q", 3661 * 10 ** 7 + 1)[:5], "01:01:01.0000001", null),
+            (b"\x2a\x00", b"\x06" + struct.pack("<I", 3661)[:3] + days(2024, 1, 2), "2024-01-02 01:01:01", null),
+            (b"\x2b\x03", b"\x09" + struct.pack("<I", 3661005) + days(2024, 1, 2) + struct.pack("<h", -90), "2024-01-01 23:31:01.005 -01:30", null),
+            (b"\x2b\x00", b"\x08" + struct.pack("<I", 0)[:3] + days(2024, 1, 2) + struct.pack("<h", 330), "2024-01-02 05:30:00 +05:30", null),
+            (b"\x23" + struct.pack("<i", 9) + latin + b"\x01" + size(b"t\x00").replace(b"\x02", b"\x01", 1), b"\x10" + b"p" * 24 + size(b"\x80", "<i"), u"\u20ac", null),
+            (b"\x63" + struct.pack("<i", 9) + latin + b"\x00", b"\x10" + b"p" * 24 + size(utf16(u"\u0107"), "<i"), u"\u0107", null),
+            (b"\x22" + struct.pack("<i", 9) + b"\x00", b"\x10" + b"p" * 24 + size(b"\x00\xff", "<i"), b"\x00\xff", null),
+            (b"\xf1\x00", plp(utf16(u"<a/>")), "<a/>", plpnull),
+            (b"\xf1\x01\x01d\x00\x01o\x00\x01\x00c\x00", plp(utf16(u"<a/>")), "<a/>", plpnull),
+            (b"\xf0\xff\xff\x01d\x00\x01s\x00\x01t\x00\x01\x00a\x00", plp(b"\x00\xff"), b"\x00\xff", plpnull),
+            (b"\x62" + struct.pack("<i", 8009), variant(0x38, b"", struct.pack("<i", -7)), "-7", struct.pack("<i", 0)),
+            (b"\x62" + struct.pack("<i", 8009), variant(0xe7, latin + b"\x10\x00", utf16(u"\u0107")), u"\u0107", struct.pack("<i", 0)),
+        )
+
+        body = b"\x81" + struct.pack("<H", len(columns))
+        for i, (info, _, _, _) in enumerate(columns):
+            body += b"\x00" * 6 + info + size(b"", "<B") if not i else b"\x00" * 6 + info + b"\x02" + utf16(u"%02d" % i)
+        nullable = [_[3] is not None for _ in columns]
+        rows = b"\xd1" + b"".join(_[1] for _ in columns)
+        rows += b"\xd1" + b"".join(_[3] if _[3] is not None else _[1] for _ in columns)
+        bitmap = bytearray((len(columns) + 7) // 8)
+        for i, _ in enumerate(nullable):
+            if _:
+                bitmap[i // 8] |= 1 << (i % 8)
+        rows += b"\xd2" + bytes(bitmap) + b"".join(_[1] for _ in columns if _[3] is None)
+        info = b"\xab" + size(b"whatever") + b"\xe3" + size(b"change") + b"\xa9" + size(b"\x01\x00")
+        done = lambda status, count: b"\xfd" + struct.pack("<HHq", status, 0, count)
+
+        packet = lambda _: struct.pack(">BBHHBB", 4, 1, len(_) + 8, 0, 0, 0) + _
+        sock = FakeSocket(packet(info + body + rows + b"\x79" + struct.pack("<i", 0) + done(0x10, 3)))
+        cursor = _tds.Connection(sock).cursor()
+        cursor.execute("SELECT 1")
+        self.assertEqual([_[0] for _ in cursor.description], [""] + ["%02d" % i for i in range(1, len(columns))])
+        full, nulls, compressed = cursor.fetchall()
+        for i, (info, _, expected, _) in enumerate(columns):
+            self.assertEqual(full[i], expected, (info, full[i], expected))
+        self.assertEqual(nulls, tuple(None if nullable[i] else _[2] for i, _ in enumerate(columns)))
+        self.assertEqual(compressed, nulls)
+
+        error = lambda _: b"\xaa" + size(struct.pack("<iBB", 208, 1, 16) + struct.pack("<H", len(_)) + utf16(_) + b"\x00\x00")
+        sock.feed(packet(done(0x11, 2) + done(0x01, 9) + done(0x10, 3)) + packet(error(u"Invalid object name") + done(0x02, 0)))
+        cursor.execute("UPDATE")
+        self.assertEqual((cursor.fetchall(), cursor.rowcount), ([], 5))
+        try:
+            cursor.execute("BROKEN")
+            self.fail("server error was ignored")
+        except dbwire.ProgrammingError as ex:
+            self.assertIn("Invalid object name", str(ex))
+
+    def test_tds_variants(self):
+        dt = struct.pack("<iI", 0, 300)
+        for body, expected in ((b"\x30\x00\xff", "255"), (b"\x32\x00\x01", "1"), (b"\x32\x00\x00", "0"),
+            (b"\x34\x00" + struct.pack("<h", -2), "-2"), (b"\x7f\x00" + struct.pack("<q", -2 ** 40), str(-2 ** 40)),
+            (b"\x3b\x00" + struct.pack("<f", 0.5), "0.5"), (b"\x3e\x00" + struct.pack("<d", 0.1), "0.1"),
+            (b"\x7a\x00" + struct.pack("<i", 5), "0.0005"), (b"\x3c\x00" + struct.pack("<iI", 0, 12345), "1.2345"),
+            (b"\x3d\x00" + dt, "1900-01-01 00:00:01"), (b"\x3a\x00" + struct.pack("<HH", 1, 1), "1900-01-02 00:01:00"),
+            (b"\x24\x00" + b"\x01\x00\x00\x00\x02\x00\x03\x00" + b"\x04" * 8, "00000001-0002-0003-0404-040404040404"),
+            (b"\x6c\x02\x05\x02\x00" + struct.pack("<I", 12345), "-123.45"),
+            (b"\xa5\x02\x05\x00\x00\xff", b"\x00\xff"), (b"\xa7\x07\x19\x04\xd0\x00\x00\x05\x00\xc6", u"\u0416"),
+            (b"\x28\x00\x01\x00\x00", "0001-01-02"), (b"\x29\x01\x01" + struct.pack("<I", 15)[:3], "00:00:01.5"),
+            (b"\x99\x00\x01\xff", "01ff")):
+            self.assertEqual(_tds._decode_variant(body), expected)
+
+
+class LoginTranscriptTest(unittest.TestCase):
+    """connect() of the clients: what is sent, that a refusal is an error and that the socket is not left open then"""
+
+    def _connect(self, module, inbound, **kwargs):
+        sock, addresses = FakeSocket(inbound), []
+
+        def create_connection(address, timeout=None):
+            addresses.append(address)
+            return sock
+
+        saved = socket.create_connection
+        socket.create_connection = create_connection
+        try:
+            connection, error = module.connect(connect_timeout=7, **kwargs), None
+        except dbwire.Error as ex:
+            connection, error = None, ex
+        finally:
+            socket.create_connection = saved
+
+        self.assertEqual(sock.closed, error is not None)
+        return sock, addresses, connection, error
+
+    def test_mysql(self):
+        packet = lambda payload, seq: struct.pack("<I", len(payload))[:3] + struct.pack("<B", seq) + payload
+        sha1, sha256 = lambda _: hashlib.sha1(_).digest(), lambda _: hashlib.sha256(_).digest()
+        xor = lambda a, b: bytes(bytearray(x ^ y for x, y in zip(bytearray(a), bytearray(b))))
+        native = lambda salt: xor(sha1(b"secret"), sha1(salt + sha1(sha1(b"secret"))))
+        sha2 = lambda salt: xor(sha256(b"secret"), sha256(sha256(sha256(b"secret")) + salt))
+        salt, other = b"12345678123456789012", b"abcdefghijklmnopqrst"
+        ok, err = b"\x00\x00\x00\x02\x00\x00\x00", b"\xff" + struct.pack("<H", 1045) + b"#28000Access denied"
+        caps = _mysql._CLIENT_PROTOCOL_41 | _mysql._CLIENT_SECURE_CONNECTION | _mysql._CLIENT_PLUGIN_AUTH | _mysql._CLIENT_CONNECT_WITH_DB
+        ready = packet(ok, 1) * 2       # SET NAMES and SET autocommit
+
+        for plugin, token, exchange, expected in (
+            (b"mysql_native_password", native(salt), packet(ok, 2), []),
+            (b"caching_sha2_password", sha2(salt), packet(b"\x01\x03", 2) + packet(ok, 3), []),                                                # cached by the server
+            (b"caching_sha2_password", sha2(salt), packet(b"\xfemysql_native_password\x00" + other + b"\x00", 2) + packet(ok, 4), [native(other)]),
+            (b"mysql_native_password", native(salt), packet(b"\xfecaching_sha2_password\x00" + other + b"\x00", 2) + packet(b"\x01\x03", 4) + packet(ok, 5), [sha2(other)]),
+        ):
+            handshake = _mysql_handshake(caps).replace(b"mysql_native_password", plugin)
+            sock, addresses, _, error = self._connect(_mysql, packet(handshake, 0) + exchange + ready, host="h", port="3307", user="admin", password="secret", database="shop")
+            self.assertIsNone(error)
+            self.assertEqual(addresses, [("h", 3307)])
+            packets = _mysql_packets(sock.sent)
+            self.assertEqual(packets[0][32:], b"admin\x00" + struct.pack("<B", len(token)) + token + b"shop\x00" + plugin + b"\x00")
+            self.assertEqual(packets[1:-2], expected)
+            if expected:
+                self.assertEqual(bytearray(sock.sent)[4 + len(packets[0]) + 3], 3)      # sequence number
+
+        for exchange in (packet(err, 2), packet(b"\xfesha256_password\x00" + other, 2), packet(b"\x01\x05", 2), packet(b"\x07", 2), packet(b"\x01\x04", 2) + packet(err, 4)):
+            _, _, _, error = self._connect(_mysql, packet(_mysql_handshake(caps), 0) + exchange + ready, user="admin", password="secret")
+            self.assertIsNotNone(error, exchange)
+        _, addresses, _, error = self._connect(_mysql, packet(b"\xff" + struct.pack("<H", 1130) + b"Host is not allowed", 0))
+        self.assertEqual(addresses, [("localhost", 3306)])
+        self.assertIn("Host is not allowed", str(error))
+        _, _, _, error = self._connect(_mysql, packet(_mysql_handshake(caps & ~_mysql._CLIENT_CONNECT_WITH_DB), 0) + packet(ok, 2) + ready, database="shop")
+        self.assertIsInstance(error, dbwire.OperationalError)      # Note: otherwise queries would be run without the database
+
+    def test_postgres(self):
+        accepted = _pg(b"R", struct.pack("!I", 0)) + _pg(b"S", b"a\x00b\x00") + _pg(b"Z", b"I")
+        sock, addresses, _, error = self._connect(_postgres, accepted, user="admin", database="shop")
+        self.assertIsNone(error)
+        self.assertEqual(addresses, [("localhost", 5432)])
+        self.assertEqual(bytes(sock.sent[4:]), struct.pack("!I", 196608) + b"user\x00admin\x00database\x00shop\x00client_encoding\x00UTF8\x00\x00")
+        self.assertEqual(struct.unpack("!I", bytes(sock.sent[:4]))[0], len(sock.sent))
+        self.assertIn(b"database\x00admin\x00", bytes(self._connect(_postgres, accepted, user="admin")[0].sent))
+
+        refusal = _pg(b"E", b"C53300\x00Mtoo many connections\x00\x00")
+        for inbound in (refusal, _pg(b"R", struct.pack("!I", 0)) + refusal, _pg(b"R", struct.pack("!I", 7)), _pg(b"Z", b"I"), b""):
+            self.assertIsInstance(self._connect(_postgres, inbound)[3], dbwire.Error)
+
+    def test_tds(self):
+        packet = lambda _: struct.pack(">BBHHBB", 4, 1, len(_) + 8, 0, 0, 0) + _
+        prelogin = lambda encryption: packet(b"\x00" + struct.pack(">HH", 11, 6) + b"\x01" + struct.pack(">HH", 17, 1) + b"\xff" + b"\x10\x00\x00\x00\x00\x00" + encryption)
+        done = b"\xfd" + struct.pack("<HHq", 0, 0, 0)
+        accepted = packet(b"\xad" + struct.pack("<H", 4) + b"\x01\x74\x00\x00" + done)
+        message = u"Login failed".encode("utf-16-le")
+        refused = packet(b"\xaa" + struct.pack("<HiBBH", len(message) + 8, 18456, 1, 14, 12) + message + done)
+
+        sock, addresses, _, error = self._connect(_tds, prelogin(b"\x02") + accepted, user="sa", password=u"p\u0107", database="shop")
+        self.assertIsNone(error)
+        self.assertEqual(addresses, [("localhost", 1433)])
+        login = bytes(sock.sent[8 + 18:])
+        self.assertEqual(bytes(sock.sent[8:8 + 18]), b"\x00\x00\x0b\x00\x06\x01\x00\x11\x00\x01\xff\x11\x00\x00\x00\x00\x00\x02")
+        self.assertEqual(struct.unpack(">BB", login[:2]), (0x10, 1))
+        login = login[8:]
+        self.assertEqual(struct.unpack("<II", login[:8]), (len(login), 0x74000004))
+
+        def field(index):
+            offset, count = struct.unpack("<HH", login[36 + index * 4:36 + index * 4 + 4])
+            return login[offset:offset + 2 * count]
+
+        self.assertEqual([field(_).decode("utf-16-le") for _ in (1, 6, 8)], ["sa", "dbwire", "shop"])
+        swapped = bytearray(_ ^ 0xa5 for _ in bytearray(field(2)))
+        self.assertEqual(bytes(bytearray(((_ << 4) & 0xff) | (_ >> 4) for _ in swapped)), b"p\x00\x07\x01")
+
+        self.assertIn("encryption", str(self._connect(_tds, prelogin(b"\x03") + accepted)[3]))
+        error = self._connect(_tds, prelogin(b"\x02") + refused)[3]
+        self.assertIsInstance(error, dbwire.OperationalError)
+        self.assertIn("Login failed", str(error))
+
+    def test_tds_code_pages(self):
+        for sort_id, codec in ((30, "cp437"), (41, "cp850"), (49, "cp850"), (55, "cp850"), (52, "cp1252"), (183, "cp1252"), (80, "cp1250"), (105, "cp1251"), (113, "cp1253"), (129, "cp1254"), (137, "cp1255"), (145, "cp1256"), (153, "cp1257"), (1, "cp1252")):
+            self.assertEqual(_tds._collation_codec(struct.pack("<IB", 0x409, sort_id)), codec)
+        self.assertEqual(_tds._collation_codec(b""), "cp1252")
+
+
+class StaleResultTest(unittest.TestCase):
+    """A response that cannot be read to its end leaves its remainder on the socket - the adapter must not
+    keep using that connection, or the next query returns the previous one's rows."""
+
+    def _connector(self, error):
+        from lib.utils.dbwire import Connector
+
+        class Cursor(object):
+            def execute(self, query):
+                raise error
+
+        class Connection(object):
+            def commit(self):
+                pass
+
+        connector = Connector("mysql")
+        connector.cursor, connector.connector = Cursor(), Connection()
+        return connector
+
+    def test_unusable_connection_is_reported_for_a_reconnect(self):
+        from lib.core.exception import SqlmapConnectionException
+
+        for error in (dbwire.InterfaceError("malformed server response"), connection_lost(socket.error("reset"))):
+            self.assertRaises(SqlmapConnectionException, self._connector(error).execute, "SELECT 1")
+
+    def test_malformed_handshake_is_a_connection_error(self):
+        from lib.core.data import conf
+        from lib.core.exception import SqlmapConnectionException
+        from lib.utils.dbwire import Connector
+
+        options = dict((_, conf.get(_)) for _ in ("hostname", "port", "dbmsUser", "dbmsPass", "dbmsDb"))
+        conf.update({"hostname": "h", "port": 1, "dbmsUser": "u", "dbmsPass": "p", "dbmsDb": "d"})
+
+        try:
+            for module, reply in (("postgres", _pg(b"R", b"\x00")), ("monetdb", b"\x35\x00salt:x:9:SHA1:LIT:shake_128:")):
+                connector = Connector(module)
+                original = connector._driver.socket.create_connection
+                connector._driver.socket.create_connection = lambda *args, **kwargs: FakeSocket(reply)
+                try:
+                    self.assertRaises(SqlmapConnectionException, connector.connect)
+                finally:
+                    connector._driver.socket.create_connection = original
+        finally:
+            conf.update(options)
+
+    def test_firebird_number_of_columns_is_bounded(self):
+        connection = _firebird.Connection(_firebird._Wire(FakeSocket()), b"db", "u", "p")
+        self.assertRaises(dbwire.InterfaceError, connection._parse_describe, 1, b"\x04\x07\x04\x00\xff\xff\xff\x7f")
+
+    def test_server_reported_error_keeps_the_connection(self):
+        self._connector(dbwire.ProgrammingError("(remote) no such table")).execute("SELECT 1")
+
+    def test_clickhouse_error_midway_is_not_streamed_as_a_row(self):
+        """Streamed, an error hit after the first block arrives (status line already 200) as a final 'row'."""
+
+        self.assertIn("wait_end_of_query=1", _clickhouse.Connection("h", 8123, "u", "p", "db", 1)._url)
+
+    def test_firebird_status_vector_skips_unknown_arguments(self):
+        """isc_arg_warning (and any other tag) carries one int; leaving it unread shifts the whole stream."""
+
+        wire = _firebird._Wire(FakeSocket(struct.pack(">7i", 1, 335544434, 18, 4, 0, 77, 0)))  # 4 would be read as a tag
+        _firebird._check_status(wire)
+        self.assertEqual(wire.recv_int(), 77)
+
+    def test_firebird_error_after_some_of_the_rows(self):
+        """Server sends the good rows first (e.g. SELECT 1/(id-2) FROM ...), then op_response with an error."""
+
+        column = _firebird._Column()
+        column.name, column.sqltype, column.subtype, column.scale, column.length = "x", _firebird._SQL_LONG, 0, 0, 4
+        rows = struct.pack(">3i", 66, 0, 1) + b"\0\0\0\0" + struct.pack(">i", -1)
+        error = struct.pack(">11i", 9, 0, 0, 0, 0, 1, 335544321, 1, 335544778, 0, 77)
+        wire = _firebird._Wire(FakeSocket(rows + error))
+        self.assertRaises(dbwire.DataError, _firebird.Connection(wire, b"db", "u", "p")._fetch, 1, [column])
+        self.assertEqual(wire.recv_int(), 77)   # whole response is consumed
+
+
+class DecoderFixTest(unittest.TestCase):
+    def test_tds_datetime_is_rounded_like_the_server(self):
+        """DATETIME counts 1/300 s: .678 is stored as tick 203 and shown by the server as .677, not .676667."""
+
+        days = (__import__("datetime").date(2024, 1, 2) - __import__("datetime").date(1900, 1, 1)).days
+        for ticks, expected in ((11045 * 300 + 203, "03:04:05.677000"), (86399 * 300 + 299, "23:59:59.997000"), (11045 * 300 + 1, "03:04:05.003000")):
+            self.assertEqual(_tds._decode_datetime(struct.pack("<iI", days, ticks)), "2024-01-02 %s" % expected)
+
+    def test_tds_login_lengths_are_utf16_code_units(self):
+        """A non-BMP character is two UTF-16 units - counted as one, the password got cut short."""
+
+        sock = FakeSocket()
+        try:
+            _tds._login7(sock, u"u", u"p\U0001f600", None)
+        except dbwire.Error:
+            pass  # no server reply in the transcript, only the sent LOGIN7 matters
+        self.assertEqual(struct.unpack("<H", bytes(sock.sent[8 + 36 + 8 + 2:8 + 36 + 8 + 4]))[0], 3)
+
+    def test_hostile_values_stay_inside_the_dbapi_hierarchy(self):
+        """An out-of-range date (timedelta) or odd bytea hex (Python 2 TypeError) escaped as a raw exception."""
+
+        def overflow(*args):
+            _tds._decode_datetime(struct.pack("<iI", 0x7fffffff, 0))
+
+        for module, cls, name in ((_tds, _tds.Connection, "_parse_tokens"), (_sybase, _sybase.Connection, "_read_response")):
+            connection = cls.__new__(cls)
+            connection._sock, connection._chunk, connection._codec = FakeSocket(), 4096, "utf-8"
+            owner = module if name == "_parse_tokens" else connection
+            self.addCleanup(setattr, owner, name, getattr(owner, name))
+            setattr(owner, name, overflow)
+            self.assertRaises(dbwire.InterfaceError, connection._query, "SELECT 1")
+        self.assertEqual(_postgres._decode_bytea(b"\\xzz"), u"\\xzz")
+
+    def test_cubrid_collections_and_zero_dates(self):
+        ints = b"\x08" + struct.pack(">i", 3) + b"".join(struct.pack(">ii", 4, _) for _ in (1, 2, 3))
+        self.assertEqual(_cubrid._decode_collection(_cubrid._Reader(ints)), "{1, 2, 3}")
+        strings = b"\x02" + struct.pack(">ii", 2, -1) + struct.pack(">i", 2) + b"a\x00"
+        self.assertEqual(_cubrid._decode_collection(_cubrid._Reader(strings)), "{NULL, 'a'}")
+        self.assertEqual(_cubrid._decode_value(_cubrid._Reader(struct.pack(">3h", 0, 0, 0)), _cubrid._T_DATE, 6), "0000-00-00")
+
+    def test_monetdb_keeps_one_result_set(self):
+        """'SELECT 1, 'x'; SELECT 2' used to come back as one list mixing both result sets' rows."""
+
+        description, rows = _monetdb._parse_result(u'&1 0 1 2 1\n% a,\tb # name\n[ 1,\t"x"\t]\n&1 1 1 1 1\n% c # name\n[ 2\t]\n')
+        self.assertEqual(([_[0] for _ in description], rows), (["c"], [("2",)]))
+
+
 class HelperTest(unittest.TestCase):
     def test_socket_failure_maps_into_the_dbapi_hierarchy(self):
         """Callers of a PEP 249 driver only catch Error and its subclasses."""
@@ -690,6 +1275,115 @@ class HelperTest(unittest.TestCase):
         for name in ("postgres", "mysql", "tds", "sybase", "firebird", "cubrid", "monetdb", "clickhouse", "presto"):
             module = __import__("extra.dbwire.%s" % name, fromlist=["connect"])
             self.assertTrue(callable(getattr(module, "connect", None)), name)
+
+
+class TestNativeConnectorErrors(unittest.TestCase):
+    def test_mysql_data_and_integrity_errors(self):
+        # (remote) errors like duplicate entry must be reported, instead of being handled as a broken connection
+        import plugins.dbms.mysql.connector as module
+
+        class _Cursor(object):
+            def execute(self, query):
+                raise self.error("foobar")
+
+        class _Connection(object):
+            def commit(self):
+                raise dbwire.ProgrammingError("foobar")
+
+        saved = getattr(module, "pymysql", None)
+        module.pymysql = dbwire
+        try:
+            connector = module.Connector()
+            connector.cursor, connector.connector = _Cursor(), _Connection()
+            for error in (dbwire.OperationalError, dbwire.ProgrammingError, dbwire.DataError, dbwire.IntegrityError):
+                connector.cursor.error = error
+                self.assertFalse(connector.execute("INSERT INTO foo VALUES (1)"))
+
+            connector.cursor.execute = lambda query: None   # Note: error of the following statement
+            self.assertFalse(connector.execute("INSERT INTO foo VALUES (1); INSERT INTO bar VALUES (1)"))
+        finally:
+            if saved is None:
+                del module.pymysql
+            else:
+                module.pymysql = saved
+class TestNativeConnectorsRemoteErrors(unittest.TestCase):
+    def test_data_and_integrity_errors(self):
+        # (remote) errors like duplicate key must be reported, instead of crashing or being handled as a broken connection
+        import importlib
+
+        class _Cursor(object):
+            def execute(self, query, *args):
+                raise self.error("foobar")
+
+        class _Connection(object):
+            def commit(self):
+                pass
+
+        for name, driver in (("cratedb", "psycopg2"), ("db2", "ibm_db_dbi"), ("firebird", "firebirdsql"), ("informix", "ibm_db_dbi"), ("monetdb", "pymonetdb"), ("mssqlserver", "pymssql"), ("sybase", "pymssql"), ("vertica", "vertica_python")):
+            module = importlib.import_module("plugins.dbms.%s.connector" % name)
+            missing = object()
+            saved = getattr(module, driver, missing)
+            setattr(module, driver, dbwire)
+            try:
+                connector = module.Connector()
+                connector.cursor, connector.connector = _Cursor(), _Connection()
+                for error in (dbwire.OperationalError, dbwire.DataError, dbwire.IntegrityError):
+                    connector.cursor.error = error
+                    self.assertFalse(connector.execute("INSERT INTO foo VALUES (1)"), name)
+            finally:
+                if saved is missing:
+                    delattr(module, driver)
+                else:
+                    setattr(module, driver, saved)
+
+    def test_sqlite_integrity_error(self):
+        import sqlite3
+
+        from plugins.dbms.sqlite.connector import Connector
+
+        connector = Connector()
+        connector._Connector__sqlite = sqlite3
+        connector.connector = sqlite3.connect(":memory:")
+        connector.cursor = connector.connector.cursor()
+        connector.execute("CREATE TABLE foo(id INTEGER PRIMARY KEY)")
+        for _ in range(2):
+            connector.execute("INSERT INTO foo VALUES (1)")
+        connector.connector.close()
+
+    def test_connect_errors_of_drivers(self):
+        # errors which are not derived from DB-API's one (e.g. pymysql without 'cryptography', localized message of a server in psycopg2)
+        import importlib
+
+        from lib.core.data import conf
+        from lib.core.exception import SqlmapConnectionException
+
+        self.addCleanup(setattr, conf, "timeout", conf.timeout)
+        conf.timeout = 7.0
+
+        for name, driver, error in (("mysql", "pymysql", RuntimeError("'cryptography' package is required")), ("cratedb", "psycopg2", UnicodeDecodeError("utf8", b"\xe9", 0, 1, "foobar")), ("postgresql", "psycopg2", UnicodeDecodeError("utf8", b"\xe9", 0, 1, "foobar"))):
+            module = importlib.import_module("plugins.dbms.%s.connector" % name)
+
+            class _Driver(object):
+                OperationalError, InternalError, ProgrammingError = dbwire.OperationalError, dbwire.InternalError, dbwire.ProgrammingError
+
+                @staticmethod
+                def connect(**kwargs):
+                    self.assertEqual(kwargs.get("connect_timeout"), 7)     # Note: driver would otherwise wait forever for a silent service
+                    raise error
+
+            missing = object()
+            saved = getattr(module, driver, missing)
+            setattr(module, driver, _Driver)
+            try:
+                connector = module.Connector()
+                connector.initConnection = lambda: None
+                connector.hostname = connector.port = connector.user = connector.password = connector.db = None
+                self.assertRaises(SqlmapConnectionException, connector.connect)
+            finally:
+                if saved is missing:
+                    delattr(module, driver)
+                else:
+                    setattr(module, driver, saved)
 
 
 if __name__ == "__main__":

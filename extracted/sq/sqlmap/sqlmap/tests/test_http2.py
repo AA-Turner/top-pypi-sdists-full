@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Coverage for the native HTTP/2 client in lib/request/http2.py: frame and HPACK
@@ -909,6 +909,84 @@ class TestConstants(unittest.TestCase):
     def test_static_table_length(self):
         self.assertEqual(STATIC_LEN, len(STATIC_TABLE))
         self.assertEqual(STATIC_LEN, 61)           # RFC 7541 Appendix A
+
+
+class TestHostHeader(unittest.TestCase):
+    def test_host_header_is_authority(self):
+        calls = []
+        original = _http2._pooledExchange
+
+        def fake(host, port, proxy, method, path, authority, headers, body, timeout, verify=False, ssl_context=None):
+            _request_header_list(method, path, authority, headers, body or b"")
+            calls.append((host, authority))
+            return (302, [(b"location", b"/next")], b"") if len(calls) == 1 else (200, [], b"ok")
+
+        _http2._pooledExchange = fake
+        try:
+            _http2.open_url("https://example.test/", headers={"Host": "vhost' AND 1=1"})
+        finally:
+            _http2._pooledExchange = original
+
+        self.assertEqual(calls, [("example.test", b"vhost' AND 1=1"), ("example.test", "example.test")])
+
+
+class TestHeaderWhitespace(unittest.TestCase):
+    def test_surrounding_whitespace_is_stripped(self):
+        headers = _request_header_list("GET", "/", "example.test", [("X-Foo", " bar "), ("X-Bar", "a b\t")], b"")
+        self.assertEqual(headers[-2:], [(b"x-foo", b"bar"), (b"x-bar", b"a b")])
+
+
+class TestProxyCredentials(unittest.TestCase):
+    def test_url_credentials(self):
+        self.assertEqual(_http2.proxy_tuple("http://foo:b%40r@127.0.0.1:8080"), ("127.0.0.1", 8080, "foo:b@r"))
+        self.assertEqual(_http2.proxy_tuple("http://foo@127.0.0.1:8080"), ("127.0.0.1", 8080, "foo:"))
+        self.assertEqual(_http2.proxy_tuple("http://foo:bar@127.0.0.1:8080", "a:b"), ("127.0.0.1", 8080, "a:b"))
+        self.assertEqual(_http2.proxy_tuple("http://127.0.0.1:8080"), ("127.0.0.1", 8080, None))
+
+
+class TestRedirectCookies(unittest.TestCase):
+    def _run(self, location):
+        calls = []
+        original = _http2._pooledExchange
+
+        def fake(host, port, proxy, method, path, authority, headers, body, timeout, verify=False, ssl_context=None):
+            calls.append([_http2._as_bytes(value) for key, value in _http2._iter_header_items(headers) if _http2._as_bytes(key).lower() == b"cookie"])
+            return (302, [(b"location", location), (b"set-cookie", b"sid=NEW; Path=/"), (b"set-cookie", b"csrf=1; HttpOnly")], b"") if len(calls) == 1 else (200, [], b"ok")
+
+        _http2._pooledExchange = fake
+        try:
+            return _http2.open_url("https://example.test/login", method="POST", headers={"Cookie": "sid=OLD; a=b"}, body=b"x"), calls
+        finally:
+            _http2._pooledExchange = original
+
+    def test_cookies_are_sent_to_same_origin_only(self):
+        response, calls = self._run(b"/home")
+        self.assertEqual(calls[1], [b"sid=NEW; a=b; csrf=1"])
+        self.assertEqual([_.info().get_all("Set-Cookie") for _ in response.history], [["sid=NEW; Path=/", "csrf=1; HttpOnly"]])
+        self.assertEqual(self._run(b"https://other.test/")[1][1], [])
+
+    def test_cookies_are_stored(self):
+        import test_authrefresh
+        from lib.core.data import conf
+        from lib.request.connect import Connect
+        from thirdparty.six.moves import http_cookiejar as _http_cookiejar
+
+        env = test_authrefresh.TestAuthRefresh("setUp")
+        env.setUp()
+        original = _http2.open_url
+        try:
+            conf.authRefresh = None
+            conf.http2 = True
+            conf.proxy = conf.proxyCred = None
+            conf.cj = _http_cookiejar.CookieJar()
+            conf.hostname, conf.url = "example.test", "https://example.test/login"
+            response = self._run(b"/home")[0]
+            _http2.open_url = lambda *args, **kwargs: response
+            Connect.getPage(url=conf.url)
+            self.assertEqual(sorted((_.name, _.value) for _ in conf.cj), [("csrf", "1"), ("sid", "NEW")])
+        finally:
+            _http2.open_url = original
+            env.tearDown()
 
 
 if __name__ == "__main__":

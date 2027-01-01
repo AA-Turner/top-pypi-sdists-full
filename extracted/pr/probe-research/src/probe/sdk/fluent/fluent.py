@@ -519,7 +519,7 @@ def log_artifact(name: str, **kw: Any):
 
 @guard_function("probe.timeline_event", fallback=lambda *_args, **_kw: _make_disabled_event(), run_of=lambda *_args, **_kw: _get_bound_run())
 def timeline_event(event_type: str, **kw: Any) -> "TimelineEventHandle":
-    """Open a span on the active run. See :meth:`probe.sdk.run.run.Run.timeline_event` — the
+    """Open a timeline event on the active run. See :meth:`probe.sdk.run.run.Run.timeline_event` — the
     returned handle is a context manager."""
     return _binding().run.timeline_event(event_type, **kw)
 

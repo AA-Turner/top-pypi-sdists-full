@@ -11,12 +11,11 @@ from typing import TypeVar
 
 from ... import metric_names
 from ...records.field_facts import Unit
-from ...records.metric.vocabulary import MetricAgg
+from ...records.metric.vocabulary import HARDWARE_KEY_PREFIX, MetricAgg
 from ...units import SECONDS_PER_MINUTE
 from .reading import HardwareReading, HardwareReadings, ReadingScope, ReadingWriter, RunPageSet
 
 HARDWARE_READINGS_PATH = Path(__file__).with_name("hardware_readings.json")
-HARDWARE_PREFIX = "hw/"
 MINUTE_RULES = frozenset({MetricAgg.MEAN, MetricAgg.MAX, MetricAgg.MIN})
 JOIN_RULES = MINUTE_RULES | {MetricAgg.SUM}
 REQUIRED_FIELDS = frozenset({"key", "title", "short_title", "unit", "scope", "minute", "join"})
@@ -79,7 +78,7 @@ def _read_word(words: type[Word], value: object, where: str) -> Word:
 
 def _check_list(found: HardwareReadings) -> None:
     """Each `hw/` name of `metric_names.py` has one entry, each scope its labels, and a stand-in stands in for an entry."""
-    names = {name for name in vars(metric_names).values() if isinstance(name, str) and name.startswith(HARDWARE_PREFIX)}
+    names = {name for name in vars(metric_names).values() if isinstance(name, str) and name.startswith(HARDWARE_KEY_PREFIX)}
     counts = Counter(reading.key for reading in found.readings)
     problems = {
         "listed twice": [key for key, count in counts.items() if count > 1],

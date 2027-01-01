@@ -1,7 +1,9 @@
 """Build navigable HTML and standalone Markdown from the same API inventory."""
 
 import ast
+import csv
 import inspect
+from io import StringIO
 from pathlib import Path
 from typing import get_args, get_type_hints
 
@@ -11,11 +13,12 @@ from packaging.version import Version
 
 from yahooquery import AsyncClient, Client, HistoryResult, Result, __version__
 from yahooquery.constants import COUNTRIES, INTERVALS, MODULES_DICT, PERIODS, SCREENERS
-from yahooquery.discovery import Market
-from yahooquery.fields import FINANCIAL_FIELDS
+from yahooquery.discovery import Market, ScreenType
+from yahooquery.fields import FINANCIAL_FIELDS, METRICS, TEMPLATES
 from yahooquery.financials import Frequency, Statement, frequencies
 from yahooquery.history import HistoryEvent
 from yahooquery.result import Layout
+from yahooquery.screening import screen_fields
 
 VERSION = Version(__version__).base_version
 REFERENCE = yaml.safe_load(Path(__file__).with_name("reference.yml").read_text())
@@ -32,8 +35,7 @@ OPTIONS = {
     "interval": choices(INTERVALS),
     "events": choices(get_args(HistoryEvent)),
     "asset_type": choices(get_args(get_type_hints(Client.lookup)["asset_type"])),
-    "screen.asset_type": choices(get_args(get_type_hints(Client.screen)["asset_type"])),
-    "sort_by": choices(get_args(get_type_hints(Client.screen)["sort_by"])),
+    "screen.asset_type": choices(get_args(ScreenType)),
     "market_status.market": choices(sorted(c["region"] for c in COUNTRIES.values())),
     "market_summary.market": choices(get_args(Market)),
     "field": choices(get_args(get_type_hints(HistoryResult.prices)["field"])),
@@ -56,7 +58,7 @@ OPTIONS = {
 
 EXAMPLES = {
     "shares_outstanding": '"AAPL", start="2025-01-01"',
-    "screen": '("region", "eq", "us"), limit=5',
+    "screen": 'yq.Equity.region == "us", yq.Equity.market_cap > 1e10, limit=5',
     "market_status": 'market="GB"',
     "market_summary": 'market="EUROPE"',
     "resolve_isin": '"US0378331005"',
@@ -64,6 +66,7 @@ EXAMPLES = {
     "history": '["AAPL", "MSFT"], period="1mo", events=["dividends"]',
     "dividends": '"AAPL", start="2025-01-01"',
     "summary": '"AAPL", modules=["price", "assetProfile"]',
+    "financial_templates": '["AAPL", "JPM", "MET"]',
     "financials": '"AAPL", metrics=["TotalRevenue", "TotalAssets"]',
     "calendar": '"earnings", start="2025-01-01", end="2025-02-01"',
     "screeners": '["day_gainers", "most_actives"], limit=5',
@@ -110,6 +113,14 @@ def display_type(annotation):
     return kind.replace(" | ", " or ")
 
 
+def _default(param):
+    if param.kind == inspect.Parameter.VAR_POSITIONAL:
+        return "Optional"
+    if param.default is inspect.Parameter.empty:
+        return "Required"
+    return f"`{param.default!r}`"
+
+
 def argument_table(method, signature):
     if not signature.parameters:
         return "No arguments."
@@ -146,11 +157,7 @@ def argument_table(method, signature):
                 options += " Use a comma- or space-separated string or an iterable."
         elif name.endswith("_count"):
             options = "Non-negative integer."
-        default = (
-            "Required"
-            if param.default is inspect.Parameter.empty
-            else f"`{param.default!r}`"
-        )
+        default = _default(param)
         variable = getattr(param.default, "variable", None)
         if variable:
             default += f" (env `{variable}`)"
@@ -247,6 +254,22 @@ def on_config(config):
         config.site_url += f"{version.major}.{version.minor}/"
 
 
+def statement_group(row):
+    labels: dict[str, list[str]] = {}
+    for layout in TEMPLATES:
+        parent = row[layout]
+        if not parent:
+            continue
+        label = f"`{parent}`" if parent in METRICS else parent
+        labels.setdefault(label, []).append(layout)
+    return (
+        " • ".join(
+            f"{parent} ({', '.join(layouts)})" for parent, layouts in labels.items()
+        )
+        or "Outside statements"
+    )
+
+
 def on_files(files, config):
     if config.extra.get("archive"):
         return
@@ -301,6 +324,9 @@ def on_files(files, config):
         "Different fields use AND.",
         "## Results",
         "Symbol requests return `yq.Result` with `data` and `errors` keyed by symbol. "
+        "Use [result.coverage](errors.md#check-coverage) for an immutable "
+        "`yq.Coverage` snapshot with `requested`, `with_data`, `empty` and `failed` "
+        "tuples. Unkeyed results return `None`. "
         "Saved screens use the requested screen key. Custom screens, calendars, "
         "search and market listings return "
         "one payload in `data`. See [errors and retries](errors.md). "
@@ -309,9 +335,12 @@ def on_files(files, config):
         "[with_trade_dates](api/with_trade_dates.md). "
         "All results support [local conversion](guide/frames.md).",
         "## Local catalogs",
-        "Use `yq.financial_metrics()`, `yq.summary_modules()`, `yq.quote_fields()`, "
-        "`yq.predefined_screeners()`, `yq.screener_fields()` and "
-        "`yq.screener_schema()` without a client. "
+        "Use `yq.financial_metrics()`, `yq.metric_info()`, `yq.metric_parents()`, "
+        "`yq.metric_children()`, `yq.summary_modules()`, `yq.quote_fields()`, "
+        "`yq.predefined_screeners()`, `yq.screener_fields()`, "
+        "`yq.screener_schema()`, `yq.screen_fields()` and `yq.screen_values()` "
+        "without a client. "
+        "See [typed fields](api/screen-fields.md). "
         "See [catalog reference](guide/discovery.md#explore-names-offline).",
         "## Summary modules",
         choices(sorted(MODULES_DICT)),
@@ -332,22 +361,51 @@ def on_files(files, config):
         navigation.append({group: pages})
         index.extend([f"## {group}", "\n".join(links)])
     add("api.md", "\n\n".join(index))
+    # Preserve the existing seven-column download for CSV consumers.
+    output = StringIO()
+    columns = ("statement", "metric", "yahoo_id", *TEMPLATES)
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(columns)
+    writer.writerows([row[key] for key in columns] for row in METRICS.values())
+    files.append(
+        File.generated(config, "api/statement-groups.csv", content=output.getvalue())
+    )
     metrics = [
         "# Financial metric names",
+        f"The catalog contains {len(METRICS):,} metric names and Yahoo IDs. "
+        "[Download the catalog with statement groups (CSV)](statement-groups.csv).",
         "Pass a metric name to `metrics` without a period prefix. "
         "Yahoo IDs identify the underlying series. Availability varies by instrument. "
-        "See [financial statements](../guide/financials.md).",
+        "See [financial statements](../guide/financials.md) or "
+        "[match metrics to company filings](../guide/filings.md).",
+        "Inspect a row offline with `yq.metric_info('StaffCosts')`. "
+        "[Search by template or navigate the groups]"
+        "(../guide/discovery.md#inspect-a-financial-metric). "
+        "Unit describes the type of amount. Check currency and scale separately.",
+        "**Shown under** gives the immediate parent in Yahoo's statement layout. "
+        "The letters in parentheses identify which layouts use that parent.",
+        "**Layout key**  \n"
+        "`N` = Normal (general corporate), `B` = Bank, "
+        "`I` = Insurance company, `V` = Investment company.",
+        "Top level means no parent. Section means a heading without its own metric. "
+        "Valuation measures sit outside the statements. "
+        "A group can include overlapping or alternative rows. "
+        "[Find your layout](../guide/filings.md#find-a-metrics-group).",
     ]
     for statement, fields in FINANCIAL_FIELDS.items():
         metrics.extend(
             [
                 f"## {statement}",
+                f"{len(fields)} metrics. "
                 "Allowed frequencies include "
                 + choices(frequencies(next(iter(fields))))
                 + ".",
-                "| Metric | Yahoo ID |\n| --- | --- |\n"
+                "| Metric | Yahoo ID | Unit | Shown under |\n"
+                "| --- | --- | --- | --- |\n"
                 + "\n".join(
-                    f"| `{key}` | `{value}` |" for key, value in sorted(fields.items())
+                    f"| `{key}` | `{value}` | {METRICS[key]['unit']} | "
+                    f"{statement_group(METRICS[key])} |"
+                    for key, value in sorted(fields.items())
                 ),
             ]
         )
@@ -361,9 +419,44 @@ def on_files(files, config):
             for name, screen in sorted(SCREENERS.items())
         ),
     )
+    catalog = [
+        "# Custom screen fields",
+        "Use a public field in [screen()](screen.md) by attribute or in MCP "
+        "filters by name. Percent values use 15 for 15%. TTM means trailing "
+        "12 months. A blank period means the catalog does not assign one. "
+        "Listing units may differ across exchanges. See [discovery and "
+        "verification](../guide/screening.md). Only public fields can be selected. "
+        "An empty operator list means projection only for public fields.",
+    ]
+    for asset, namespace in (
+        ("equity", "Equity"),
+        ("etf", "ETF"),
+        ("mutualfund", "MutualFund"),
+    ):
+        catalog.append(f"## yq.{namespace} (`{asset}`)")
+        rows = [
+            "| Field | Category | Type | Unit | Period | Operators "
+            "| Sort | Access | Example value |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for item in sorted(
+            screen_fields(asset, include_unavailable=True), key=lambda x: x["field"]
+        ):
+            example = item["example"]
+            value = f"`{example['value']!r}`" if example else ""
+            rows.append(
+                f"| `{item['field']}` | {item['category']} | {item['kind']} | "
+                f"{item['unit']} | {item['period'] or ''} | "
+                f"{choices(item['operators'])} | "
+                f"{'yes' if item['sortable'] else 'no'} | "
+                f"{item['availability']} | {value} |"
+            )
+        catalog.append("\n".join(rows))
+    add("api/screen-fields.md", "\n\n".join(catalog))
     navigation.extend(
         [
             {"Financial metrics": "api/metrics.md"},
+            {"Custom screen fields": "api/screen-fields.md"},
             {"Predefined screens": "api/screens.md"},
         ]
     )
@@ -398,6 +491,11 @@ def on_nav(nav, config, files):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(source, encoding="utf-8")
         title = page.title or target.stem.replace("_", " ").title()
+        if uri == "guide/mcp-observability/index.md":
+            # Keep the original Markdown URL and its relative links for existing agents.
+            target.parent.with_suffix(".md").write_text(
+                source.replace("](../", "]("), encoding="utf-8"
+            )
         if uri == "guide/index.md" and not page.title:
             title = "Ticker, Screener and Research"
         if uri == "index.md":

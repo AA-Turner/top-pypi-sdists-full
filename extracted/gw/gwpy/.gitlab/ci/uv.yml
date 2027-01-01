@@ -1,0 +1,30 @@
+spec:
+  inputs:
+    template_name:
+      type: string
+      description: "The name of the job template."
+      default: ".uv"
+    image:
+      type: string
+      description: "The Docker image to use for the job."
+      default: "ghcr.io/astral-sh/uv:debian"
+    cache_dir:
+      type: string
+      description: "The directory to use for caching."
+      default: ".cache/uv"
+---
+
+# Jobs using uv, in the uv image,
+# with the uv cache preserved between pipelines
+# (and pruned of anything that's quicker to rebuild than cache)
+
+$[[ inputs.template_name ]]:
+  image: $[[ inputs.image ]]
+  variables:
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/$[[ inputs.cache_dir ]]"
+  after_script:
+    - uv cache prune --ci
+  cache:
+    key: "uv-${CI_JOB_NAME_SLUG}"
+    paths:
+      - $[[ inputs.cache_dir ]]

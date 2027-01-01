@@ -236,14 +236,14 @@ def torch_strict_load(model: Any, written: WrittenPackage) -> CheckFinding:
 
 def pickle_strict_load(model: Any, written: WrittenPackage) -> tuple[Any, CheckFinding]:
     """The shipped fitted model unpickles to the class ``MyModel()`` builds."""
-    from tracebloc.raw_mode.fitted_model import load_beside
+    from tracebloc.utils.pickled_weights import load_fitted_weights
 
     if written.weights is None:
         return None, CheckFinding(
             "strict_load", True, "no fitted model shipped: training fits it"
         )
     try:
-        fitted = load_beside(str(written.model_file))(str(written.weights))
+        fitted = load_fitted_weights(written.weights)
     except Exception as error:  # noqa: BLE001 - the check reports, never raises
         return None, CheckFinding("strict_load", False, _one_line(error))
     if type(fitted) is not type(model):

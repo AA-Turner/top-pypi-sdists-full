@@ -2773,6 +2773,23 @@ def test_rank_smoke_machines_returns_every_capable_machine_best_first(
     assert "server" not in [c.machine.name for c in ranked]
 
 
+def test_rank_smoke_machines_excludes_named_machines(
+    three_gtk_config: Config,
+) -> None:
+    """#4532: `exclude_machines` drops a candidate regardless of
+    capability/idle state — it's what routes a baseline-red-inconclusive
+    re-dispatch (`dispatch_pending_smoke`) away from the host whose own
+    merge-base just read red, since running the identical suite there
+    again would answer nothing new."""
+    from coord.smoke import rank_smoke_machines
+
+    ranked = rank_smoke_machines(
+        ["gtk"], "api", "server", Board(), three_gtk_config,
+        exclude_machines=frozenset({"desktop-a"}),
+    )
+    assert [c.machine.name for c in ranked] == ["desktop-b", "desktop-c"]
+
+
 def test_rank_smoke_machines_head_is_exactly_pick_smoke_machine(
     three_gtk_config: Config, gtk_and_server_config: Config,
 ) -> None:
@@ -5427,6 +5444,70 @@ def test_dispatch_pending_smoke_redispatches_stale_passed_verdict(
         result = dispatch_pending_smoke(board, gtk_and_server_config, gh_ops=gh)
     assert mock_dispatch.called
     assert mock_dispatch.call_args[0][0] is row
+    assert result == [sentinel]
+
+
+def test_dispatch_pending_smoke_redispatches_baseline_red_excluding_red_host(
+    gtk_and_server_config: Config, monkeypatch, coord_db,
+) -> None:
+    """#4532 acceptance: a LONE baseline-red (#2170) Test verdict leaves the
+    gate inconclusive (never a pass — see `evaluate_smoke_verdict`'s
+    `SMOKE_BASELINE_RED_INCONCLUSIVE`) and must trigger a re-dispatch,
+    routed away from the machine whose own merge-base just read red —
+    re-running the identical suite there again would answer nothing new.
+
+    `completed.test_confirmation` is not part of `dispatch_pending_smoke`'s
+    top-of-loop refresh (only `test_state`/`test_reason`/the #1479 anchors
+    are), so the exclusion logic reads it fresh from the DB — seed a real
+    row via `record_test_verdict` rather than relying on the in-memory
+    `Assignment` alone.
+    """
+    from unittest.mock import patch as _patch
+
+    from coord.state import (  # noqa: PLC0415
+        _record_dispatched_assignment_local,
+        record_test_verdict,
+    )
+
+    monkeypatch.setattr("coord.state.get_issue_test_mode", lambda *a, **k: None)
+
+    row = replace(
+        _completed(), test_state="skipped",
+        test_reason=(
+            "baseline-red (#2170): every failure reproduces identically "
+            "on the merge-base"
+        ),
+        test_confirmation="baseline_red",
+        test_head_sha="branchsha", test_base_sha="basesha", test_patch_id="patchid",
+    )
+    _record_dispatched_assignment_local(assignment=row, repo_github="acme/api")
+    record_test_verdict(
+        assignment_id=row.assignment_id,
+        test_state="skipped",
+        test_reason=row.test_reason,
+        test_confirmation="baseline_red",
+    )
+    # The Test leg that actually produced the red verdict — a separate
+    # `type="smoke"` child row, on a DIFFERENT machine than the work row's
+    # own `machine_name` (#4532's `_baseline_red_verdict_host` docstring:
+    # this split is the routine case, not an edge case).
+    red_leg = replace(
+        _completed(), type="smoke", assignment_id="redleg-1",
+        machine_name="server", review_of_assignment_id=row.assignment_id,
+        test_state="skipped", test_confirmation="baseline_red",
+        dispatched_at=5.0, finished_at=6.0,
+    )
+
+    board = Board(completed=[row, red_leg])
+    sentinel = object()
+    gh = _FakeGh(branch_sha="branchsha", base_sha="basesha", patch_id="patchid")
+    with _patch(
+        "coord.smoke._dispatch_smoke_legs", return_value=[sentinel],
+    ) as mock_dispatch:
+        result = dispatch_pending_smoke(board, gtk_and_server_config, gh_ops=gh)
+
+    assert mock_dispatch.called
+    assert mock_dispatch.call_args.kwargs["exclude_machines"] == frozenset({"server"})
     assert result == [sentinel]
 
 
@@ -8762,6 +8843,83 @@ def test_walk_candidates_and_dispatch_skips_overloaded_machine_then_tries_next(
     # test_dispatch_smoke_all_overloaded_candidates_leaves_row_redispatchable
     # below) is not mistaken for one that needs a manual `--reset`.
     assert all(a.transient for a in attempts)
+
+
+def test_walk_candidates_and_dispatch_carries_worker_plugins_opt_in() -> None:
+    """#4531: a repo's `worker_plugins: true` opt-in must reach the Test
+    stage's own `/assign` payload too — an opted-in repo's LSP plugins are
+    just as wanted on a Test leg as on a Work leg."""
+    from coord.smoke import SmokeMachineChoice, _walk_candidates_and_dispatch
+
+    machine = _machine("desktop-a", "desktop-a.tail", caps=["python"])
+    candidates = [SmokeMachineChoice(machine=machine, is_worker=False, rationale="r1")]
+
+    class _PostCapturingClient:
+        def __init__(self) -> None:
+            self.posted_json: dict | None = None
+
+        def get(self, url, *, timeout):
+            return _FakeResp({"load": {"load1": 0.1, "cpu_count": 4}})
+
+        def post(self, url, *, json, timeout):
+            self.posted_json = json
+            return _FakeResp({"id": "assigned"})
+
+    client = _PostCapturingClient()
+    dispatched, _attempts = _walk_candidates_and_dispatch(
+        candidates,
+        completed=_completed(),
+        repo=Repo(name="api", github="acme/api", worker_plugins=True),
+        required_caps=[],
+        issue_title="t",
+        build_briefing=lambda is_worker, native_unverified: "briefing",
+        smoke_model_wire="sonnet",
+        http_client=client,
+        smoke_timeout_s=600,
+    )
+
+    assert dispatched is not None
+    assert client.posted_json is not None
+    assert client.posted_json["worker_plugins"] is True
+
+
+def test_walk_candidates_and_dispatch_omits_worker_plugins_by_default() -> None:
+    """The opposite: a repo that never set `worker_plugins` sends no such
+    key — relying on `AssignmentSpec.worker_plugins`'s own `False` default
+    to suppress this Test leg's plugins, same as every other optional wire
+    field's "don't 400 an older agent" discipline."""
+    from coord.smoke import SmokeMachineChoice, _walk_candidates_and_dispatch
+
+    machine = _machine("desktop-a", "desktop-a.tail", caps=["python"])
+    candidates = [SmokeMachineChoice(machine=machine, is_worker=False, rationale="r1")]
+
+    class _PostCapturingClient:
+        def __init__(self) -> None:
+            self.posted_json: dict | None = None
+
+        def get(self, url, *, timeout):
+            return _FakeResp({"load": {"load1": 0.1, "cpu_count": 4}})
+
+        def post(self, url, *, json, timeout):
+            self.posted_json = json
+            return _FakeResp({"id": "assigned"})
+
+    client = _PostCapturingClient()
+    dispatched, _attempts = _walk_candidates_and_dispatch(
+        candidates,
+        completed=_completed(),
+        repo=Repo(name="api", github="acme/api"),  # no worker_plugins
+        required_caps=[],
+        issue_title="t",
+        build_briefing=lambda is_worker, native_unverified: "briefing",
+        smoke_model_wire="sonnet",
+        http_client=client,
+        smoke_timeout_s=600,
+    )
+
+    assert dispatched is not None
+    assert client.posted_json is not None
+    assert "worker_plugins" not in client.posted_json
 
 
 def test_dispatch_smoke_all_overloaded_candidates_leaves_row_redispatchable(

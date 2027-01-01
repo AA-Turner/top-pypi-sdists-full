@@ -105,6 +105,6 @@ def keep_stored_keys_home(
     if not (settings.token or settings.ingest_token):
         raise errors.AuthError(
             f"the login stored for context {context_name or '<default>'} is {stored_base}'s, never sent to "
-            f"{settings.base_url}; set PROBE_TOKEN for that address ({SIGN_IN_HINT})"
+            f"{settings.base_url}; to sign in, {SIGN_IN_HINT}; or set PROBE_TOKEN for that address"
         )
     return settings

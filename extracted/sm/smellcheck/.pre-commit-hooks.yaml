@@ -1,0 +1,7 @@
+- id: smellcheck
+  name: smellcheck
+  description: 'Python code smell detector (56 AST checks, 83 refactoring patterns)'
+  entry: smellcheck
+  language: python
+  types: [python]
+  require_serial: false

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -16,7 +16,9 @@ import time
 from lib.core.common import Backend
 from lib.core.common import getSafeExString
 from lib.core.common import hashDBRetrieve
+from lib.core.common import hashDBWrite
 from lib.core.common import intersect
+from lib.core.common import isCsrfHeader
 from lib.core.common import isNumPosStrValue
 from lib.core.common import normalizeUnicode
 from lib.core.common import openFile
@@ -25,7 +27,6 @@ from lib.core.common import randomStr
 from lib.core.common import readInput
 from lib.core.common import removePostHintPrefix
 from lib.core.common import resetCookieJar
-from lib.core.common import safeStringFormat
 from lib.core.common import unArrayizeValue
 from lib.core.common import urldecode
 from lib.core.compat import xrange
@@ -45,6 +46,7 @@ from lib.core.enums import HTTPMETHOD
 from lib.core.enums import MKSTEMP_PREFIX
 from lib.core.enums import PLACE
 from lib.core.enums import POST_HINT
+from lib.core.exception import SqlmapConnectionException
 from lib.core.exception import SqlmapFilePathException
 from lib.core.exception import SqlmapGenericException
 from lib.core.exception import SqlmapMissingPrivileges
@@ -63,6 +65,7 @@ from lib.core.settings import HOST_ALIASES
 from lib.core.settings import INJECT_HERE_REGEX
 from lib.core.settings import JSON_LIKE_RECOGNITION_REGEX
 from lib.core.settings import JSON_RECOGNITION_REGEX
+from lib.core.settings import KB_CHARS_BOUNDARY_CHAR
 from lib.core.settings import MULTIPART_RECOGNITION_REGEX
 from lib.core.settings import PROBLEMATIC_CUSTOM_INJECTION_PATTERNS
 from lib.core.settings import REFERER_ALIASES
@@ -128,16 +131,16 @@ def _setRequestParams():
             retVal = match.group(0)
 
             if not (conf.testParameter and match.group("name") not in (removePostHintPrefix(_) for _ in conf.testParameter)) and match.group("name") == match.group("name").strip('\\'):
-                retVal = repl
-                while True:
-                    _ = re.search(r"\\g<([^>]+)>", retVal)
-                    if _:
-                        try:
-                            retVal = retVal.replace(_.group(0), match.group(int(_.group(1)) if _.group(1).isdigit() else _.group(1)))
-                        except IndexError:
-                            break
-                    else:
-                        break
+                # Note: expand group references with a single re.sub pass - replacing them one at a
+                # time in a loop re-matches a reference contained in an inserted group value itself
+                # (e.g. a JSON string holding the literal text '\g<1>') and never terminates
+                def _expand(m):
+                    try:
+                        _ = match.group(int(m.group(1)) if m.group(1).isdigit() else m.group(1))
+                        return _ if _ is not None else m.group(0)
+                    except IndexError:
+                        return m.group(0)
+                retVal = re.sub(r"\\g<([^>]+)>", _expand, repl)
                 if kb.customInjectionMark in retVal:
                     hintNames.append((retVal.split(kb.customInjectionMark)[0], match.group("name").strip('"\'') if kb.postHint == POST_HINT.JSON_LIKE else match.group("name")))
 
@@ -177,20 +180,20 @@ def _setRequestParams():
                             break
                     else:
                         conf.httpHeaders.append((HTTP_HEADER.ACCEPT, grpcWebContentType))
+                conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                 if not (kb.processUserMarks and kb.customInjectionMark in conf.data):
-                    conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                     conf.data = conf.data.replace(kb.customInjectionMark, ASTERISK_MARKER)
                     # Note: proper JSON string matching (e.g. "x\\" ends with an escaped backslash, not with an escaped quote)
                     conf.data = re.sub(r'("(?P<name>[^"]+)"\s*:\s*"(?:[^"\\]|\\.)*)"', functools.partial(process, repl=r'\g<1>%s"' % kb.customInjectionMark), conf.data)
                     conf.data = re.sub(r'("(?P<name>[^"]+)"\s*:\s*")"', functools.partial(process, repl=r'\g<1>%s"' % kb.customInjectionMark), conf.data)
-                    conf.data = re.sub(r'("(?P<name>[^"]+)"\s*:\s*)(-?\d[\d\.]*)\b', functools.partial(process, repl=r'\g<1>\g<3>%s' % kb.customInjectionMark), conf.data)
+                    conf.data = re.sub(r'("(?P<name>[^"]+)"\s*:\s*)(-?\d[\d\.]*(?:[eE][+-]?\d+)?)\b', functools.partial(process, repl=r'\g<1>\g<3>%s' % kb.customInjectionMark), conf.data)
                     conf.data = re.sub(r'("(?P<name>[^"]+)"\s*:\s*)((true|false|null))\b', functools.partial(process, repl=r'\g<1>\g<3>%s' % kb.customInjectionMark), conf.data)
                     for match in re.finditer(r'(?P<name>[^"]+)"\s*:\s*\[([^\]]+)\]', conf.data):
                         if not (conf.testParameter and match.group("name") not in conf.testParameter):
                             _ = match.group(2)
                             if kb.customInjectionMark not in _:  # Note: only for unprocessed (simple) forms - i.e. non-associative arrays (e.g. [1,2,3])
                                 _ = re.sub(r'("[^"]+)"', r'\g<1>%s"' % kb.customInjectionMark, _)
-                                _ = re.sub(r'(\A|,|\s+)(-?\d[\d\.]*\b)', r'\g<0>%s' % kb.customInjectionMark, _)
+                                _ = re.sub(r'(\A|,|\s+)(-?\d[\d\.]*(?:[eE][+-]?\d+)?\b)', r'\g<0>%s' % kb.customInjectionMark, _)
                                 conf.data = conf.data.replace(match.group(0), match.group(0).replace(match.group(2), _))
 
         elif re.search(JSON_LIKE_RECOGNITION_REGEX, conf.data):
@@ -202,8 +205,8 @@ def _setRequestParams():
                 raise SqlmapUserQuitException
             elif choice == 'Y':
                 kb.postHint = POST_HINT.JSON_LIKE
+                conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                 if not (kb.processUserMarks and kb.customInjectionMark in conf.data):
-                    conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                     conf.data = conf.data.replace(kb.customInjectionMark, ASTERISK_MARKER)
                     if '"' in conf.data:
                         conf.data = re.sub(r'((?P<name>"[^"]+"|\w+)\s*:\s*"[^"]+)"', functools.partial(process, repl=r'\g<1>%s"' % kb.customInjectionMark), conf.data)
@@ -234,8 +237,8 @@ def _setRequestParams():
                 raise SqlmapUserQuitException
             elif choice == 'Y':
                 kb.postHint = POST_HINT.SOAP if "soap" in conf.data.lower() else POST_HINT.XML
+                conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                 if not (kb.processUserMarks and kb.customInjectionMark in conf.data):
-                    conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                     conf.data = conf.data.replace(kb.customInjectionMark, ASTERISK_MARKER)
                     conf.data = re.sub(r"(<(?P<name>[^>]+)( [^<]*)?>)([^<]+)(</\2)", functools.partial(process, repl=r"\g<1>\g<4>%s\g<5>" % kb.customInjectionMark), conf.data)
 
@@ -264,10 +267,12 @@ def _setRequestParams():
                 raise SqlmapUserQuitException
             elif choice == 'Y':
                 kb.postHint = POST_HINT.MULTIPART
+                conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
+                if "\r\n" not in conf.data:                                # Note: mandatory for such body (e.g. Tomcat and Node.js refuse it otherwise), while being lost in configuration files and user interfaces
+                    conf.data = conf.data.replace('\n', "\r\n")
                 if not (kb.processUserMarks and kb.customInjectionMark in conf.data):
-                    conf.data = getattr(conf.data, UNENCODED_ORIGINAL_VALUE, conf.data)
                     conf.data = conf.data.replace(kb.customInjectionMark, ASTERISK_MARKER)
-                    conf.data = re.sub(r"(?si)(Content-Disposition:[^\n]+\s+name=\"(?P<name>[^\"]+)\"(?:[^fb]|f(?!ilename=)|b(?!oundary=))*?)((%s)--)" % ("\r\n" if "\r\n" in conf.data else '\n'),
+                    conf.data = re.sub(r"(?si)(Content-Disposition:[^\n]+\s+name=\"?(?P<name>(?<=\")[^\"]+|(?<==)[^\"\s;]+)\"?(?:[^fb]|f(?!ilename=)|b(?!oundary=))*?)((%s)--)" % ("\r\n" if "\r\n" in conf.data else '\n'),
                                        functools.partial(process, repl=r"\g<1>%s\g<3>" % kb.customInjectionMark), conf.data)
 
         # a gRPC-Web body that was NOT accepted as GRPC_WEB (declined prompt) must be sent verbatim,
@@ -293,7 +298,7 @@ def _setRequestParams():
 
     kb.processUserMarks = True if (kb.postHint and kb.customInjectionMark in (conf.data or "")) else kb.processUserMarks
 
-    if re.search(URI_INJECTABLE_REGEX, conf.url, re.I) and not any(place in conf.parameters for place in (PLACE.GET, PLACE.POST)) and not kb.postHint and kb.customInjectionMark not in (conf.data or "") and conf.url.startswith("http"):
+    if re.search(URI_INJECTABLE_REGEX, conf.url, re.I) and not any(place in conf.parameters for place in (PLACE.GET, PLACE.POST)) and not kb.postHint and kb.customInjectionMark not in (conf.data or "") and conf.url.startswith("http") and not conf.testParameter:
         warnMsg = "you've provided target URL without any GET "
         warnMsg += "parameters (e.g. 'http://www.site.com/article.php?id=1') "
         warnMsg += "and without providing any POST parameters "
@@ -336,8 +341,8 @@ def _setRequestParams():
 
                         if "=%s" % kb.customInjectionMark in _:
                             warnMsg = "it seems that you've provided empty parameter value(s) "
-                            warnMsg += "for testing. Please, always use only valid parameter values "
-                            warnMsg += "so sqlmap could be able to run properly"
+                            warnMsg += "for testing. Please always use only valid parameter values "
+                            warnMsg += "so that sqlmap can run properly"
                             logger.warning(warnMsg)
 
             if not kb.processUserMarks:
@@ -383,6 +388,8 @@ def _setRequestParams():
                             for ending, _ in hintNames:
                                 if parts[i].endswith(ending):
                                     name = "%s %s" % (kb.postHint, _)
+                                    if name in conf.paramDict[place]:  # Note: same name can be found multiple times (e.g. {"a": {"id": 1}, "b": {"id": 2}})
+                                        name = "%s #%d %s" % (kb.postHint, i + 1, _)
                                     break
                         if name is None:
                             name = "%s#%s%s" % (("%s " % kb.postHint) if kb.postHint else "", i + 1, kb.customInjectionMark)
@@ -413,7 +420,7 @@ def _setRequestParams():
     if conf.httpHeaders:
         for httpHeader, headerValue in list(conf.httpHeaders):
             # Url encoding of the header values should be avoided
-            # Reference: http://stackoverflow.com/questions/5085904/is-ok-to-urlencode-the-value-in-headerlocation-value
+            # Reference: https://stackoverflow.com/questions/5085904/is-ok-to-urlencode-the-value-in-headerlocation-value
 
             if httpHeader.upper() == HTTP_HEADER.USER_AGENT.upper():
                 conf.parameters[PLACE.USER_AGENT] = urldecode(headerValue)
@@ -453,17 +460,27 @@ def _setRequestParams():
                     testableParameters = True
 
     if not conf.parameters:
-        errMsg = "you did not provide any GET, POST and Cookie "
-        errMsg += "parameter, neither an User-Agent, Referer or Host header value"
+        errMsg = "you did not provide any GET, POST or Cookie "
+        errMsg += "parameter, nor a User-Agent, Referer or Host header value"
         raise SqlmapGenericException(errMsg)
 
     elif not testableParameters:
-        errMsg = "all testable parameters you provided are not present "
+        errMsg = "none of the testable parameters you provided are present "
         errMsg += "within the given request data"
         raise SqlmapGenericException(errMsg)
 
+    elif conf.testParameter and not conf.multipleTargets:
+        known = set(USER_AGENT_ALIASES + REFERER_ALIASES + HOST_ALIASES)
+        known.update(_.lower() for place in conf.paramDict for name in conf.paramDict[place] for _ in (place, name, removePostHintPrefix(name)))
+        missing = [_ for _ in conf.testParameter if _.lower() not in known]
+
+        if missing:
+            warnMsg = "provided parameter(s) '%s' not found " % ','.join(missing)
+            warnMsg += "within the given request data"
+            logger.warning(warnMsg)
+
     if conf.csrfToken:
-        if not any(re.search(conf.csrfToken, ' '.join(_), re.I) for _ in (conf.paramDict.get(PLACE.GET, {}), conf.paramDict.get(PLACE.POST, {}), conf.paramDict.get(PLACE.COOKIE, {}))) and not re.search(r"\b%s\b" % conf.csrfToken, "%s %s" % (conf.data or "", conf.parameters.get(PLACE.GET) or "")) and not any(re.search(r"\A%s\Z" % conf.csrfToken, _[0], re.I) for _ in conf.httpHeaders) and conf.csrfToken not in conf.paramDict.get(PLACE.COOKIE, {}) and not any(re.search(conf.csrfToken, _, re.I) for _ in conf.paramDict.get(PLACE.URI, {}).values()):
+        if not any(re.search(conf.csrfToken, ' '.join(_), re.I) for _ in (conf.paramDict.get(PLACE.GET, {}), conf.paramDict.get(PLACE.POST, {}), conf.paramDict.get(PLACE.COOKIE, {}))) and not re.search(r"\b%s\b" % conf.csrfToken, "%s %s" % (conf.data or "", conf.parameters.get(PLACE.GET) or "")) and not any(re.search(r"\A%s\Z" % conf.csrfToken, _[0], re.I) or isCsrfHeader(_[0], conf.csrfToken._original) for _ in conf.httpHeaders) and conf.csrfToken not in conf.paramDict.get(PLACE.COOKIE, {}) and not any(re.search(conf.csrfToken, _, re.I) for _ in conf.paramDict.get(PLACE.URI, {}).values()):
             errMsg = "anti-CSRF token parameter '%s' not " % conf.csrfToken._original
             errMsg += "found in provided GET, POST, Cookie or header values"
             raise SqlmapGenericException(errMsg)
@@ -474,7 +491,7 @@ def _setRequestParams():
 
             for parameter in conf.paramDict.get(place, {}):
                 if any(parameter.lower().count(_) for _ in CSRF_TOKEN_PARAMETER_INFIXES):
-                    message = "%sparameter '%s' appears to hold anti-CSRF token. " % ("%s " % place if place != parameter else "", parameter)
+                    message = "%sparameter '%s' appears to hold an anti-CSRF token. " % ("%s " % place if place != parameter else "", parameter)
                     message += "Do you want sqlmap to automatically update it in further requests? [y/N] "
 
                     if readInput(message, default='N', boolean=True):
@@ -496,7 +513,28 @@ def _setHashDB():
         errMsg = "directory of the provided session file '%s' does not exist" % conf.sessionFile
         raise SqlmapFilePathException(errMsg)
 
-    if conf.flushSession:
+    if conf.flushSession and conf.api:                                      # Note: session file is shared between all targets from the same host, hence only data of the current one gets abandoned
+        conf.hashDB = HashDB(conf.hashDBFile)
+        target = (conf.hashDBFile, conf.hostname, conf.path, conf.port, conf.get("dbmsDb"))
+        kb.milestone = None
+
+        try:
+            if target not in kb.flushed:
+                logger.info("flushing session data of the current target")
+                hashDBRetrieve(HASHDB_KEYS.MILESTONE)                       # Note: check for an unusable session file
+                kb.flushed.add(target)
+                conf.hashDB.milestone = kb.milestone = getUnicode(randomStr())   # Note: same type as when read back (as it is a part of the hashed keys)
+                if conf.direct:
+                    storeMilestone()
+            else:
+                conf.hashDB.milestone = hashDBRetrieve(HASHDB_KEYS.MILESTONE)
+            return
+        except SqlmapConnectionException:                                   # Note: unusable session file
+            conf.hashDB = None
+
+    if conf.flushSession and conf.hashDBFile not in kb.flushed:
+        kb.flushed.add(conf.hashDBFile)
+
         if os.path.exists(conf.hashDBFile):
             if conf.hashDB:
                 conf.hashDB.closeAll()
@@ -517,6 +555,18 @@ def _setHashDB():
                     pass
 
     conf.hashDB = HashDB(conf.hashDBFile)
+    conf.hashDB.milestone = hashDBRetrieve(HASHDB_KEYS.MILESTONE)
+
+def storeMilestone():
+    """
+    Abandons the old session data of the current target (Note: only once the target responds, as otherwise it would be lost for nothing)
+    """
+
+    if kb.milestone:
+        conf.hashDB.milestone = None                                        # Note: that one itself has to be found without knowing it
+        hashDBWrite(HASHDB_KEYS.MILESTONE, kb.milestone)
+        conf.hashDB.flush()
+        conf.hashDB.milestone, kb.milestone = kb.milestone, None
 
 def _resumeHashDBValues():
     """
@@ -526,8 +576,11 @@ def _resumeHashDBValues():
     kb.absFilePaths = hashDBRetrieve(HASHDB_KEYS.KB_ABS_FILE_PATHS, True) or kb.absFilePaths
     kb.brute.tables = hashDBRetrieve(HASHDB_KEYS.KB_BRUTE_TABLES, True) or kb.brute.tables
     kb.brute.columns = hashDBRetrieve(HASHDB_KEYS.KB_BRUTE_COLUMNS, True) or kb.brute.columns
-    kb.chars = hashDBRetrieve(HASHDB_KEYS.KB_CHARS, True) or kb.chars
+    chars, kb.chars = kb.chars, hashDBRetrieve(HASHDB_KEYS.KB_CHARS, True) or kb.chars
+    for key in set(chars or ()) - set(kb.chars or ()):  # Note: older sessions can lack some of the markers (while they have to be mutually distinct)
+        kb.chars[key] = next(_ for _ in [chars[key]] + ["%s%s%s" % (KB_CHARS_BOUNDARY_CHAR, _, KB_CHARS_BOUNDARY_CHAR) for _ in "abcdef"] if _ not in kb.chars.values())
     kb.dynamicMarkings = hashDBRetrieve(HASHDB_KEYS.KB_DYNAMIC_MARKINGS, True) or kb.dynamicMarkings
+    kb.dynamicStructure, kb.pageStructurallyStable, kb.heavilyDynamic = hashDBRetrieve(HASHDB_KEYS.KB_DYNAMIC_STRUCTURE, True) or (kb.dynamicStructure, kb.pageStructurallyStable, kb.heavilyDynamic)
     # Note: the value is stored as text ("True"/"False"); coerce back to bool, otherwise a resumed
     # "False" is a truthy string and would wrongly mark xp_cmdshell as available
     kb.xpCmdshellAvailable = (hashDBRetrieve(HASHDB_KEYS.KB_XP_CMDSHELL_AVAILABLE) == str(True)) or kb.xpCmdshellAvailable
@@ -548,6 +601,16 @@ def _resumeHashDBValues():
                 if injection not in kb.injections:
                     kb.injections.append(injection)
                     kb.vulnHosts.add(conf.hostname)
+
+    if kb.injections and not conf.tamper:
+        from lib.utils.wafbypass import loadTamper
+
+        names = hashDBRetrieve(HASHDB_KEYS.KB_TAMPER_FUNCTIONS, True)
+        if names:
+            infoMsg = "resuming automatically chosen tamper script%s '%s'" % ('s' if len(names) > 1 else "", ','.join(names))
+            logger.info(infoMsg)
+
+            kb.tamperFunctions = [_ for _ in (loadTamper(name) for name in names) if _ is not None]
 
     _resumeDBMS()
     _resumeOS()
@@ -590,7 +653,7 @@ def _resumeDBMS():
 
         if not check:
             message = "you provided '%s' as a back-end DBMS, " % conf.dbms
-            message += "but from a past scan information on the target URL "
+            message += "but based on past scan information on the target URL "
             message += "sqlmap assumes the back-end DBMS is '%s'. " % dbms
             message += "Do you really want to force the back-end "
             message += "DBMS value? [y/N] "
@@ -620,14 +683,14 @@ def _resumeOS():
     os = value
 
     if os and os != 'None':
-        infoMsg = "resuming back-end DBMS operating system '%s' " % os
+        infoMsg = "resuming back-end DBMS operating system '%s'" % os
         logger.info(infoMsg)
 
         if conf.os and conf.os.lower() != os.lower():
             message = "you provided '%s' as back-end DBMS operating " % conf.os
-            message += "system, but from a past scan information on the "
+            message += "system, but based on past scan information on the "
             message += "target URL sqlmap assumes the back-end DBMS "
-            message += "operating system is %s. " % os
+            message += "operating system is '%s'. " % os
             message += "Do you really want to force the back-end DBMS "
             message += "OS value? [y/N] "
 
@@ -669,7 +732,7 @@ def _setResultsFile():
                 raise SqlmapSystemException(errMsg)
 
         if not found:
-            conf.resultsFP.writelines("Target URL,Place,Parameter,Technique(s),Note(s)%s" % os.linesep)
+            conf.resultsFP.writelines("%s%s" % ((conf.csvDel or ',').join(("Target URL", "Place", "Parameter", "Technique(s)", "Note(s)")), os.linesep))
 
         logger.info("using '%s' as the CSV results file in multiple targets mode" % conf.resultsFile)
 
@@ -681,12 +744,9 @@ def _createFilesDir():
     if not any((conf.fileRead, conf.commonFiles, conf.xxe)):
         return
 
-    # Note: normalize the hostname consistently with conf.outputPath / conf.dumpPath (see _createDumpDir).
-    # safeStringFormat() (not raw '%') because SQLMAP_FILES_PATH embeds SQLMAP_OUTPUT_PATH, which comes
-    # straight from --output-dir - a literal '%' anywhere in that user-supplied path (e.g. an unexpanded
-    # '$(date +%Y%m%d)' on a shell that doesn't support command substitution) would otherwise make the
-    # '%' operator try to parse it as a format directive and crash
-    conf.filePath = safeStringFormat(paths.SQLMAP_FILES_PATH, normalizeUnicode(getUnicode(conf.hostname)))
+    # Note: normalize the hostname consistently with conf.outputPath / conf.dumpPath (see _createDumpDir); no
+    # string formatting is involved, as --output-dir can contain '%' (e.g. an unexpanded '$(date +%Y%m%d)')
+    conf.filePath = os.path.join(paths.SQLMAP_OUTPUT_PATH, normalizeUnicode(getUnicode(conf.hostname)), "files")
 
     if not os.path.isdir(conf.filePath):
         try:
@@ -710,7 +770,7 @@ def _createDumpDir():
 
     # Note: normalize the hostname the same way _createTargetDirs() builds conf.outputPath, so a
     # non-ASCII (IDN) target keeps its dump under the same per-host tree as the session/log/target.txt
-    conf.dumpPath = safeStringFormat(paths.SQLMAP_DUMP_PATH, normalizeUnicode(getUnicode(conf.hostname)))
+    conf.dumpPath = os.path.join(paths.SQLMAP_OUTPUT_PATH, normalizeUnicode(getUnicode(conf.hostname)), "dump")
 
     if not os.path.isdir(conf.dumpPath):
         try:
@@ -749,10 +809,13 @@ def _createTargetDirs():
 
     conf.outputPath = getUnicode(conf.outputPath)
 
+    if conf.get("dumper"):
+        conf.dumper.flush()                                                 # Note: findings of the previous target have to be older than the 'target.txt' of the current one
+
     try:
         with openFile(os.path.join(conf.outputPath, "target.txt"), "w+") as f:
             f.write(getUnicode(kb.originalUrls.get(conf.url) or conf.url or conf.hostname))
-            f.write(" (%s)" % (HTTPMETHOD.POST if conf.data else HTTPMETHOD.GET))
+            f.write(" (%s)" % (conf.method or (HTTPMETHOD.POST if conf.data else HTTPMETHOD.GET)))
             f.write("  # %s" % getUnicode(subprocess.list2cmdline(sys.argv), encoding=sys.stdin.encoding))
             if conf.data:
                 f.write("\n\n%s" % getUnicode(conf.data))
@@ -777,7 +840,7 @@ def _setAuxOptions():
     Setup auxiliary (host-dependent) options
     """
 
-    kb.aliasName = randomStr(seed=hash(conf.hostname or ""))
+    kb.aliasName = randomStr(seed=HashDB.hashKey(conf.hostname or ""))  # Note: hash() of a string differs between the (Python 3) runs, while it is a part of the session keys
 
 def _restoreMergedOptions():
     """
@@ -807,6 +870,9 @@ def initTargetEnv():
         conf.parameters = {}
         conf.hashDBFile = None
 
+        if not conf.tamper:     # Note: automatically chosen one(s) are valid only for the previous target
+            kb.tamperFunctions = []
+
         _setKnowledgeBaseAttributes(False)
         _restoreMergedOptions()
         _setDBMS()
@@ -819,7 +885,7 @@ def initTargetEnv():
 
         for key, value in conf.httpHeaders:
             if key.upper() == HTTP_HEADER.CONTENT_TYPE.upper():
-                kb.postUrlEncode = "urlencoded" in value
+                kb.postUrlEncode = "urlencoded" in value.lower()
                 break
 
         if kb.postUrlEncode:

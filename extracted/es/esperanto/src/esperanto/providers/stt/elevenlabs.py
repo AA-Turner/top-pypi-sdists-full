@@ -1,0 +1,167 @@
+"""ElevenLabs speech-to-text provider."""
+
+import os
+from dataclasses import dataclass
+from typing import Any, BinaryIO, Dict, List, Optional, Union
+
+from esperanto.common_types import TranscriptionResponse
+from esperanto.providers.stt.base import (
+    Model,
+    SpeechToTextModel,
+    _audio_filename,
+    _guess_audio_content_type,
+)
+
+
+@dataclass
+class ElevenLabsSpeechToTextModel(SpeechToTextModel):
+    """ElevenLabs speech-to-text model implementation."""
+
+    _ERROR_PREFIX = "ElevenLabs API error"
+
+    def __post_init__(self):
+        """Initialize HTTP clients."""
+        # Call parent's post_init to handle config initialization
+        super().__post_init__()
+
+        # Get API key
+        self.api_key = self.api_key or os.getenv("ELEVENLABS_API_KEY")
+        if not self.api_key:
+            raise ValueError("ElevenLabs API key not found")
+
+        # Set base URL
+        self.base_url = (self.base_url or "https://api.elevenlabs.io/v1").rstrip("/")
+
+        # Initialize HTTP clients with configurable timeout
+        self._create_http_clients()
+
+    def _get_headers(self) -> Dict[str, str]:
+        """Get headers for ElevenLabs API requests."""
+        return {
+            "xi-api-key": self.api_key or "",
+        }
+
+    def _get_default_model(self) -> str:
+        """Get the default model name."""
+        return "scribe_v2"
+
+    @property
+    def provider(self) -> str:
+        """Get the provider name."""
+        return "elevenlabs"
+
+    def _get_models(self) -> List[Model]:
+        """List all available models for this provider."""
+        return [
+            Model(
+                id="scribe_v2",
+                owned_by="ElevenLabs",
+                context_window=None,  # Audio models don't have context windows
+            ),
+            Model(
+                id="scribe_v1",
+                owned_by="ElevenLabs",
+                context_window=None,  # Audio models don't have context windows
+            ),
+            Model(
+                id="scribe_v1_experimental",
+                owned_by="ElevenLabs",
+                context_window=None,  # Audio models don't have context windows
+            ),
+        ]
+
+    def _get_api_kwargs(
+        self, language: Optional[str] = None, prompt: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Get kwargs for API calls."""
+        kwargs = {
+            "model_id": self.get_model_name(),
+        }
+
+        if language:
+            kwargs["language_code"] = language
+
+        # Leave prompt unsent because ElevenLabs keyterms require a list.
+        return kwargs
+
+    def transcribe(
+        self,
+        audio_file: Union[str, BinaryIO],
+        language: Optional[str] = None,
+        prompt: Optional[str] = None,
+    ) -> TranscriptionResponse:
+        """Transcribe audio to text using ElevenLabs' model."""
+        kwargs = self._get_api_kwargs(language, prompt)
+
+        # Handle file input
+        filename = _audio_filename(audio_file)
+        if isinstance(audio_file, str):
+            # For file path, open and send as multipart form data
+            with open(audio_file, "rb") as f:
+                files: Dict[str, Any] = {"file": (filename, f, _guess_audio_content_type(filename))}
+                response = self.client.post(
+                    f"{self.base_url}/speech-to-text",
+                    headers=self._get_headers(),
+                    files=files,
+                    data=kwargs
+                )
+        else:
+            # For BinaryIO, send the file object directly
+            files = {"file": (filename, audio_file, _guess_audio_content_type(filename))}
+            response = self.client.post(
+                f"{self.base_url}/speech-to-text",
+                headers=self._get_headers(),
+                files=files,
+                data=kwargs
+            )
+
+        self._handle_error(response)
+        response_data = response.json()
+
+        return TranscriptionResponse(
+            text=response_data["text"],
+            language=response_data.get("language_code") or language,
+            model=self.get_model_name(),
+            provider=self.provider,
+        )
+
+    async def atranscribe(
+        self,
+        audio_file: Union[str, BinaryIO],
+        language: Optional[str] = None,
+        prompt: Optional[str] = None,
+    ) -> TranscriptionResponse:
+        """Async transcribe audio to text using ElevenLabs' model."""
+        kwargs = self._get_api_kwargs(language, prompt)
+
+        # Handle file input
+        filename = _audio_filename(audio_file)
+        if isinstance(audio_file, str):
+            # For file path, open and send as multipart form data
+            with open(audio_file, "rb") as f:
+                files: Dict[str, Any] = {"file": (filename, f, _guess_audio_content_type(filename))}
+                response = await self.async_client.post(
+                    f"{self.base_url}/speech-to-text",
+                    headers=self._get_headers(),
+                    files=files,
+                    data=kwargs
+                )
+        else:
+            # For BinaryIO, send the file object directly
+            files = {"file": (filename, audio_file, _guess_audio_content_type(filename))}
+            response = await self.async_client.post(
+                f"{self.base_url}/speech-to-text",
+                headers=self._get_headers(),
+                files=files,
+                data=kwargs
+            )
+
+        self._handle_error(response)
+        response_data = response.json()
+
+        return TranscriptionResponse(
+            text=response_data["text"],
+            language=response_data.get("language_code") or language,
+            model=self.get_model_name(),
+            provider=self.provider,
+        )

@@ -1,4 +1,3 @@
-from collections.abc import Generator, Iterator
 from unittest import TestCase
 
 from xsdata.codegen.exceptions import CodegenError
@@ -8,6 +7,13 @@ from xsdata.models.xsd import Alternative, ComplexType, Element, SimpleType
 
 
 class ElementBaseTests(TestCase):
+    def test_property_uid(self) -> None:
+        element = ElementBase()
+
+        self.assertEqual(element.uid, element.uid)
+        # The first element is garbage collected before the second is created
+        self.assertNotEqual(ElementBase().uid, ElementBase().uid)
+
     def test_property_class_name(self) -> None:
         class Foo(ElementBase):
             pass
@@ -45,18 +51,7 @@ class ElementBaseTests(TestCase):
 
     def test_property_bases(self) -> None:
         element = ElementBase()
-        self.assertIsInstance(element.bases, Iterator)
         self.assertEqual([], list(element.bases))
-
-    def test_property_has_children(self) -> None:
-        element = ElementBase()
-        self.assertFalse(element.has_children)
-
-        element = Element()
-        self.assertFalse(element.has_children)
-
-        element.complex_type = ComplexType()
-        self.assertTrue(element.has_children)
 
     def test_property_has_form(self) -> None:
         element = ElementBase()
@@ -121,10 +116,6 @@ class ElementBaseTests(TestCase):
         element.ref = "foo"
         self.assertTrue(element.is_qualified)
 
-    def test_property_is_wildcard(self) -> None:
-        element = ElementBase()
-        self.assertFalse(element.is_wildcard)
-
     def test_property_prefix(self) -> None:
         element = ElementBase()
         self.assertIsNone(element.prefix)
@@ -156,7 +147,6 @@ class ElementBaseTests(TestCase):
 
     def test_property_attr(self) -> None:
         element = ElementBase()
-        self.assertIsInstance(element.attr_types, Iterator)
         self.assertEqual([], list(element.attr_types))
 
     def test_property_substitutions(self) -> None:
@@ -183,10 +173,10 @@ class ElementBaseTests(TestCase):
             alternatives=[three, four],
         )
 
-        children = element.children()
+        # Reading the uid must not change the element during the loop
+        children = [child for child in element.children() if element.uid]
 
-        self.assertIsInstance(children, Generator)
-        self.assertEqual([one, two, three, four], list(children))
+        self.assertEqual([one, two, three, four], children)
 
         children = list(element.children(lambda x: x.id == "10"))
         self.assertEqual([two], children)

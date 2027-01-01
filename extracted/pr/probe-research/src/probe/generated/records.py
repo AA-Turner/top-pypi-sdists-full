@@ -382,7 +382,7 @@ class Artifact(BaseModel):
     meta: dict = Field(default_factory=dict)
     status: str = "complete"
     credential_findings: list[str] | None = None
-    redacted_spans: int | None = None
+    secrets_removed: int | None = None
     redacted_at: datetime | None = None
     created_at: datetime
     source_level: str | None = None

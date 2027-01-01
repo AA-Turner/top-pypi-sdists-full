@@ -279,7 +279,7 @@ def lease_write_epoch(run_id: str, *, must_be_confirmed: bool = False) -> int | 
     tier itself).
 
     ``must_be_confirmed``: None too for a lease revived with no answer from Probe
-    (``is_unconfirmed``). A write the server fences (metrics, logs, spans) can
+    (``is_unconfirmed``). A write the server fences (metrics, logs, timeline events) can
     carry a revived pin: a reopen elsewhere refuses it. A sample is filed under
     its epoch unfenced, so an offline `trial add` asks for this."""
     try:

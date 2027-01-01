@@ -64,7 +64,7 @@ def in_out_quart(t):
     if t < .5:
         return 8 * t * t * t * t
     else:
-        1 - 8 * t1 * t1 * t1 * t1
+        return 1 - 8 * t1 * t1 * t1 * t1
 
 
 def in_quint(t):
@@ -236,7 +236,7 @@ def combine(curve_a, curve_b, split_at):
         if t < split_at:
             return curve_a(t / split_at)
         else:
-            return curve_b(min((t / (1-split_at)) - split_at, 1))
+            return curve_b(min((t - split_at) / (1-split_at), 1))
     return _new_curve_func
 
 def reverse(curve_function):
@@ -244,6 +244,13 @@ def reverse(curve_function):
         return curve_function(1-t)
     return _new_curve_func
 
+def boomerang(curve_function):
+    def _new_curve_func(t):
+        if t < .5:
+            return curve_function(t*2)
+        else:
+            return curve_function(1-((t-.5)*2))
+    return _new_curve_func
 
 # generate boomeranged versions of all the functions
 import sys

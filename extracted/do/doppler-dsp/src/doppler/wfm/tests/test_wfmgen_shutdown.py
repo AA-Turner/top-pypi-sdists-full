@@ -263,3 +263,40 @@ def _elapsed_enough(proc: subprocess.Popen[str]) -> bool:
     """
     first = _STARTED_AT.setdefault(proc.pid, time.monotonic())
     return (time.monotonic() - first) > 0.5
+
+
+@pytest.mark.skipif(
+    not os.path.exists("/dev/full"), reason="Linux's always-full device"
+)
+@pytest.mark.parametrize("length", [["--count", "100000"], ["--continuous"]])
+def test_a_full_disk_is_a_failure(length):
+    """Every write is refused. The exit said 0, or never came."""
+    _require_binary()
+    run = subprocess.run(
+        [str(WFMGEN), "--type", "tone", *length, "-o", "/dev/full"],
+        capture_output=True,
+        text=True,
+        timeout=STARTUP_DEADLINE_S,
+    )
+    assert run.returncode == 1
+    assert "cut short" in run.stderr
+
+
+@pytest.mark.skipif(WINDOWS, reason="its stdout is not waited for in slices")
+def test_a_slow_reader_of_stdout_gets_it_all(tmp_path):
+    """And the pipe still blocks for the programs that share it."""
+    _require_binary()
+    command = [str(WFMGEN), "--type", "tone", "--count", "300000", "-o"]
+    subprocess.run([*command, tmp_path / "x"], check=True)
+    r, w = os.pipe()
+    with open(r, "rb") as pipe, open(w, "wb") as shared:
+        p = subprocess.Popen([*command, "-"], stdout=shared)
+        got = pipe.read(1)
+        time.sleep(0.3)  # it waits for room now
+        assert os.get_blocking(shared.fileno())
+        shared.close()
+        while part := pipe.read1(10_000):
+            got += part
+            time.sleep(0.0005)
+        assert p.wait(STARTUP_DEADLINE_S) == 0
+    assert got == (tmp_path / "x").read_bytes()

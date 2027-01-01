@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: momwire
-Version: 0.111.0
+Version: 0.112.0
 Summary: A pure-Python method-of-moments antenna simulator with optional C++ accelerators
 Author-email: "Steven M. Burns" <smburns47@gmail.com>
 Project-URL: Homepage, https://github.com/stevenmburns/momwire
@@ -465,17 +465,61 @@ so the engine inherits it: `MOMWIRE_TIMES=1 <the command that starts
 SimNEC>`. The keys are described in the docs site's
 [momwire.dev/reference/standalone/](https://momwire.dev/reference/standalone/#where-the-time-goes).
 
-### The ill-conditioning check (`MOMWIRE_CONDITION_CHECK=1`)
+### The ill-conditioning check (`MOMWIRE_CONDITION_CHECK=0` turns it off)
 
-The sinusoidal and pulse solves warn, with scipy's `LinAlgWarning`, when a
-matrix is so close to singular that the currents are numerical noise. That
-needs LAPACK's condition estimate (gecon). It costs about five single-threaded
-passes over the factors, about 1 s of the ELT whip's 13 frequencies at 4,392
-segments, so it does not run on every solve. A free screen on the
-factorization's pivots runs instead, and the estimate is taken only when the
-pivots look near-singular. Set `MOMWIRE_CONDITION_CHECK=1` to take the
-estimate on every solve. Neither changes a result. The B-spline and
-Sinusoidal-Galerkin solves never run it.
+Every dense solve takes LAPACK's condition estimate (gecon) and, from it,
+may warn one of two advisories. Neither changes a result: the answer is the
+same bits with or without them, and nothing is remeshed or refused.
+
+- `IllConditioned` (momwire#2182): the condition number is high enough
+  (above about 4.5e8) that rounding may move the last printed digits. The
+  bound is often pessimistic for the answer at the feed.
+- `NumericallySingular` (momwire#2473): the condition number is above
+  1/epsilon (about 4.5e15), so the matrix is numerically singular. The
+  answer at the feed may still hold, because a near-null direction that the
+  drive does not excite leaves it intact. It is a `LinAlgWarning`, and takes
+  the place of scipy's bare "ill-conditioned matrix" warning.
+
+Both say how to check the answer: refine the mesh, or lengthen or remove the
+short segment, and see that the answer holds. The usual cause is a segment
+much shorter than its wire radius, or a near-static deck. The launchers show
+them on stderr when `MOMWIRE_ADVISORIES` asks, never in the printout. The
+sinusoidal printout's native route takes no estimate, so it shows neither.
+
+The estimate costs about five single-threaded passes over the factors
+(0.09 s a frequency on the ELT whip at 4,392 segments, against 0.56 s for
+the factorization). `MOMWIRE_CONDITION_CHECK=0` skips it, and with it both
+advisories: the B-spline, Sinusoidal-Galerkin and razor2p solves then warn
+neither, while the sinusoidal and pulse solves still take the estimate when
+a free screen on the factorization's pivots says they look near-singular.
+
+### A point-gap feed on thick wire (`PointGapConvention`)
+
+A source of zero width (a delta gap or node gap, which is what an `EX` card
+or a `feeds` entry is) has a gap capacitance that grows without limit as
+the segments at it shrink, in every thin-wire engine: about 4·ωε₀a of
+susceptance for each e-fold, 8·ωε₀a for a base feed on a perfect ground
+(the gap and its image), and 4·ωεa with the soil's permittivity when
+buried. On thick wire that moves the answer: the point-gap impedance never
+converges with mesh, and engines whose gaps differ only in convention
+disagree at the same mesh: on a 1 cm dipole at 300 MHz, nec5-bs2's node gap
+reads about 10 % from razor2p, whose gap NEC-5 agrees with (momwire#2496).
+
+After each solve, momwire estimates the effect at every driven point gap as
+|Z|·κωεa, the relative change of Z for an e-fold of segment length, and
+warns `PointGapConvention` when the largest reaches 2 %: the 1 cm dipole
+reads 8 %, the same dipole of 1 mm wire 0.8 %. The text names the port, the
+estimate and the remedy: draw a finite gap (sources on several adjacent
+segments across a gap of fixed width, each with its share of the voltage),
+with which every engine converges to the same answer, or compare engines
+at the same drawn gap. A drawn gap's sources each read a fraction of its
+impedance, so a gap of enough segments is silent. It is one warning per
+solve, sweep or deck, an advisory only: nothing is changed or refused, and
+the answer is the same bits. The launchers show it on stderr when
+`MOMWIRE_ADVISORIES` asks, never in the printout, and so do the programs
+that need no Python, with the same line (momwire#2539). That holds for the
+NEC-2 commands' plain stdin form too, whose host may never read stderr
+(momwire#2551).
 
 ### The same answer with or without AVX-512
 
@@ -486,7 +530,9 @@ servers they start, the plain `momwire-nec2c` and `momwire-nec2c-<basis>`
 commands, the Windows drop-in, the Linux razor2p program and the test suite)
 turn it off on such a processor, by setting
 `NPY_DISABLE_CPU_FEATURES` and `OPENBLAS_CORETYPE=Haswell` before numpy
-loads, so the printout doesn't change with the processor. A value you set
+loads, so the printout doesn't change with the processor. On Windows only
+`OPENBLAS_CORETYPE` is set: numpy's Windows builds have no AVX-512 code to
+turn off. A value you set
 yourself is left alone, and on a processor without AVX-512 nothing is set.
 This doesn't cover everything. `python -m momwire...` run by
 hand, a resident server one of those started, and a program that imports

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -148,7 +148,7 @@ class Fingerprint(GenericFingerprint):
             elif inject.checkBooleanExpression("GREATEST(NULL,NULL) IS NULL"):
                 Backend.setVersion(">= 0.70")
             else:
-                Backend.setVersion("< 0.100")
+                Backend.setVersion("< 0.70")
 
             return True
         else:

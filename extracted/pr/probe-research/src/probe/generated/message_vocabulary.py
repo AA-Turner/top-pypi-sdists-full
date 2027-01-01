@@ -23,8 +23,21 @@ class SenderKind(StrEnum):
 class MessageState(StrEnum):
     """A message as its sender sees it."""
 
-    QUEUED = "queued"  # waiting, and a daemon polled within DAEMON_SEEN_WINDOW
-    UNREACHABLE = "unreachable"  # waiting, and no daemon polled within it
+    QUEUED = "queued"  # waiting, and its chat is listening (`check_in.LISTENING_SECONDS`)
+    UNREACHABLE = "unreachable"  # waiting, and its chat is not listening
     RECEIVED = "received"  # the daemon put it in the agent's mailbox
     DELIVERED = "delivered"  # the agent was shown it
-    EXPIRED = "expired"  # not shown to the agent within MESSAGE_TTL (received or not)
+    EXPIRED = "expired"  # not shown to the agent while it could wait (received or not)
+
+
+class MessageRefusal(StrEnum):
+    """Why a request about a chat's messages was refused: its `code`, and a chat's `refusal` in a check-in."""
+
+    SESSION_NOT_FOUND = "SESSION_NOT_FOUND"
+    SESSION_HAS_NO_OWNER = "SESSION_HAS_NO_OWNER"
+    NOT_YOUR_SESSION = "NOT_YOUR_SESSION"
+    WRONG_CREDENTIAL = "WRONG_CREDENTIAL"
+    MESSAGE_NOT_FOUND = "MESSAGE_NOT_FOUND"
+    DAEMON_INSTANCE_REQUIRED = "DAEMON_INSTANCE_REQUIRED"
+    LEASE_LOST = "LEASE_LOST"
+    ALREADY_ANSWERED = "ALREADY_ANSWERED"

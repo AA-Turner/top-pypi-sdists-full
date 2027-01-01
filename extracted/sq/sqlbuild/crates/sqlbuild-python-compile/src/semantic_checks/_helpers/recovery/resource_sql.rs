@@ -1,5 +1,6 @@
 //! Native audit, SQL test and SQL hook SQL checks against the closed model shapes.
 
+use sqlbuild_python_project::compiled_views::main::compiled_models::config_values::config_values;
 use std::sync::Arc;
 
 use pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyErr, PyRef, PyResult, Python};
@@ -10,19 +11,20 @@ use sqlbuild_analysis::semantic_checks::models::{
     ResourceSqlFailure, ResourceSqlKind, ResourceSqlRequest, SqlTestSqlInput,
 };
 
+use crate::semantic_checks::_helpers::session::metadata::{ReferenceCheck, ShapeRows};
 use sqlbuild_project::models::ReferenceRow;
 use sqlbuild_python_base::boundary::main::compiler_error::compiler_error;
 use sqlbuild_python_base::records::main::construct::error_class::error_class;
 use sqlbuild_python_base::records::main::construct::record_class::record_class;
 use sqlbuild_python_base::records::main::fields::field::field as native_field;
 use sqlbuild_python_base::records::main::fields::mapping_get::mapping_get;
-use sqlbuild_python_base::records::main::fields::mapping_items::mapping_items;
 use sqlbuild_python_base::records::types::ErrorId;
 use sqlbuild_python_base::records::types::RecordId;
 use sqlbuild_python_base::types::CompilerDetach;
 use sqlbuild_python_project::analysis::models::ProjectCatalog;
 use sqlbuild_python_project::compiled_views::models::NativeCompiledModel;
 use sqlbuild_python_project::resource_views::main::audit_views::audit_reference_rows::audit_reference_rows;
+use sqlbuild_python_project::resource_views::models::NativeCompiledAudit;
 
 const SQL_ANALYSIS_CONFIG_KEY: &str = "sql_analysis";
 const MODEL_HOOK_KEYS: [&str; 2] = ["pre_hooks", "post_hooks"];
@@ -41,16 +43,27 @@ struct DiagnosticClasses<'py> {
 /// Bind the project's audit, SQL test and SQL hook bodies on `catalog` against `shapes`.
 pub(crate) fn resource_sql_diagnostics_of<'py>(
     catalog: PyRef<'_, ProjectCatalog>,
-    project: &Bound<'py, PyAny>,
-    shapes: &Bound<'py, PyDict>,
-    profile: &Bound<'py, PyAny>,
+    (project, profile): (&Bound<'py, PyAny>, &Bound<'py, PyAny>),
+    shapes: ShapeRows,
+    references: ReferenceCheck<'_, 'py>,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let py: Python<'py> = project.py();
     let request: ResourceSqlRequest = request(project, shapes, profile)?;
     let catalog = &catalog.inner;
-    let outcome = py
-        .compiler_detach(|| Ok(resource_sql_diagnostics(&request, catalog)))
-        .map_err(compiler_error)?;
+    let bind = || resource_sql_diagnostics(&request, catalog);
+    let outcome = std::thread::scope(|scope| {
+        if let Some(report) = references
+            && let Ok(job) = std::thread::Builder::new().spawn_scoped(scope, bind)
+        {
+            report(project);
+            return py.compiler_detach(|| match job.join() {
+                Ok(result) => Ok(result),
+                Err(panic) => std::panic::resume_unwind(panic),
+            });
+        }
+        py.compiler_detach(|| Ok(bind()))
+    })
+    .map_err(compiler_error)?;
     let diagnostics: Vec<ResourceSqlDiagnostic> = match outcome {
         Ok(diagnostics) => diagnostics,
         Err(failure) => return Err(failure_error(py, failure)?),
@@ -69,7 +82,7 @@ pub(crate) fn resource_sql_diagnostics_of<'py>(
 
 fn request(
     project: &Bound<'_, PyAny>,
-    shapes: &Bound<'_, PyDict>,
+    shapes: ShapeRows,
     profile: &Bound<'_, PyAny>,
 ) -> PyResult<ResourceSqlRequest> {
     let py: Python<'_> = project.py();
@@ -102,10 +115,7 @@ fn request(
             "require_sql_analysis",
         )?
         .extract()?,
-        shapes: shapes
-            .iter()
-            .map(|(name, columns)| shape(&name, &columns))
-            .collect::<PyResult<_>>()?,
+        shapes,
         audits,
         sql_tests,
         models,
@@ -113,22 +123,41 @@ fn request(
     })
 }
 
-/// One closed relation shape: its name and `(column, type)` pairs in order.
-fn shape(
-    name: &Bound<'_, PyAny>,
-    columns: &Bound<'_, PyAny>,
-) -> PyResult<(String, Vec<(String, String)>)> {
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    for pair in mapping_items(columns)?.try_iter()? {
-        pairs.push(pair?.extract()?);
-    }
-    Ok((name.extract()?, pairs))
-}
-
 fn audit_input(
     audit: &Bound<'_, PyAny>,
     reference_class: &Bound<'_, PyAny>,
 ) -> PyResult<AuditSqlInput> {
+    if let Ok(view) = audit.cast::<NativeCompiledAudit>() {
+        return view.get().read(audit.py(), |record, py| {
+            let attached = &record.attached;
+            let file = attached.host.audit_file.bind(py);
+            let block = attached.host.audit_block.bind(py);
+            let target = attached.target.as_ref();
+            let bodies = [
+                ("sql_body", Some(attached.sql_body.clone())),
+                (
+                    "measure_sql",
+                    attached.measurement.then(|| attached.sql_body.clone()),
+                ),
+                ("evidence_sql", attached.evidence_sql.clone()),
+            ]
+            .into_iter()
+            .map(|(key, sql)| Ok((sql, native_field(block, key)?.extract()?)))
+            .collect::<PyResult<_>>()?;
+            Ok(AuditSqlInput {
+                name: attached.compiled_name().to_owned(),
+                definition_name: attached.definition_name.clone(),
+                attached_target: target.map(|t| (t.kind.clone(), t.name.clone())),
+                attached_column: target.and_then(|t| t.column.clone()),
+                built_in: built_in_audit(file)?,
+                path: native_field(file, "relative_path")?.str()?.extract()?,
+                contents: Arc::from(native_field(file, "contents")?.extract::<String>()?),
+                bodies,
+                opts_out: opts_out(&native_field(block, "header_values")?)?,
+                relations: row_relations(&attached.references),
+            })
+        });
+    }
     let file: Bound<'_, PyAny> = native_field(audit, "audit_file")?;
     let block: Bound<'_, PyAny> = native_field(audit, "audit_block")?;
     let target_name: Bound<'_, PyAny> = native_field(audit, "attached_target_name")?;
@@ -142,12 +171,7 @@ fn audit_input(
             target_name.extract()?,
         ))
     };
-    let first_part: Option<String> = native_field(&native_field(&file, "file_path")?, "parts")?
-        .try_iter()?
-        .next()
-        .transpose()?
-        .map(|part| part.extract())
-        .transpose()?;
+    let built_in = built_in_audit(&file)?;
     let mut bodies: Vec<(Option<String>, Option<String>)> = Vec::new();
     for attribute in ["sql_body", "measure_sql", "evidence_sql"] {
         bodies.push((
@@ -160,16 +184,26 @@ fn audit_input(
         definition_name: native_field(audit, "definition_name")?.extract()?,
         attached_target,
         attached_column: native_field(audit, "attached_column_name")?.extract()?,
-        built_in: first_part.as_deref() == Some(BUILT_IN_AUDIT_ROOT),
+        built_in,
         path: native_field(&file, "relative_path")?.str()?.extract()?,
         contents: Arc::from(native_field(&file, "contents")?.extract::<String>()?),
         bodies,
         opts_out: opts_out(&native_field(&block, "header_values")?)?,
         relations: match audit_reference_rows(audit)? {
-            Some(rows) => row_relations(rows),
+            Some(rows) => row_relations(&rows),
             None => relations(&native_field(audit, "references")?, reference_class)?,
         },
     })
+}
+
+fn built_in_audit(file: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let first_part: Option<String> = native_field(&native_field(file, "file_path")?, "parts")?
+        .try_iter()?
+        .next()
+        .transpose()?
+        .map(|part| part.extract())
+        .transpose()?;
+    Ok(first_part.as_deref() == Some(BUILT_IN_AUDIT_ROOT))
 }
 
 fn sql_test_input(test: &Bound<'_, PyAny>) -> PyResult<SqlTestSqlInput> {
@@ -193,7 +227,7 @@ fn model_input(
     model: &Bound<'_, PyAny>,
     reference_class: &Bound<'_, PyAny>,
 ) -> PyResult<HookModelInput> {
-    let values: Bound<'_, PyAny> = native_field(&native_field(model, "config")?, "values")?;
+    let values: Bound<'_, PyAny> = config_values(model)?;
     let mut hooks: Vec<HookSqlInput> = Vec::new();
     for key in MODEL_HOOK_KEYS {
         let entries: Bound<'_, PyAny> = mapping_get(&values, key)?;
@@ -266,10 +300,10 @@ fn opts_out(values: &Bound<'_, PyAny>) -> PyResult<bool> {
 }
 
 /// `sorted(binding_relation_names(...))` of a native view's reference rows.
-fn row_relations(rows: Vec<ReferenceRow>) -> Vec<String> {
+fn row_relations(rows: &[ReferenceRow]) -> Vec<String> {
     let mut names: Vec<String> = rows
-        .into_iter()
-        .filter_map(|ReferenceRow { kind, name, .. }| relation_name(&kind, name))
+        .iter()
+        .filter_map(|ReferenceRow { kind, name, .. }| relation_name(kind, name.clone()))
         .collect();
     names.sort_unstable();
     names.dedup();

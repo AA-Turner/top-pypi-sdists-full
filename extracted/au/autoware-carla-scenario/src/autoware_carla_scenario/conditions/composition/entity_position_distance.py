@@ -105,9 +105,23 @@ class EntityPositionDistanceCondition(CompositionCondition):
             is left out of both.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         label: Human-readable identifier for this condition.
+        signed: Along the place's lane only: how far the place is ahead of
+            the entity, the way the lane runs, negative once the entity is
+            past it, rather than how far apart -- so ``value=0`` with
+            ``GREATER_THAN`` reads "not yet at the place".  Off by default.
+        edge_to_edge: Measure from the entity's bounding box rather than
+            from its origin (OpenSCENARIO's ``freespace``): the straight
+            line to the nearest point of its box on the ground, ``0`` with
+            the place inside it; along or across the lane, what is left of
+            the separation beyond the box's reach that way, ``0`` within it
+            -- signed, as ssv2 measures it, the front's distance to a place
+            ahead of the entity's origin and the rear's to one behind it,
+            negative once the front is past it.  An entity with no box is
+            measured from its origin.  Off by default.
 
     Raises:
-        ValueError: If *tolerance* is negative.
+        ValueError: If *tolerance* is negative, or *signed* is asked of a
+            distance that is not along the place's lane.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -123,6 +137,8 @@ class EntityPositionDistanceCondition(CompositionCondition):
     _placed_on_build: bool
     _vertical: bool
     _distance_type: RelativeDistanceType
+    _signed: bool
+    _edge_to_edge: bool
     # The way the place's lane runs there, CARLA yaw (degrees); ``None`` until
     # placed, or for a place with no heading.
     _heading_deg: Optional[float]
@@ -150,14 +166,24 @@ class EntityPositionDistanceCondition(CompositionCondition):
         distance_type: RelativeDistanceType = RelativeDistanceType.EUCLIDEAN,
         *,
         label: str,
+        signed: bool = False,
+        edge_to_edge: bool = False,
     ) -> None:
         super().__init__(entity_name=entity_name, label=label)
+        signed = bool_setting("signed", signed)
+        self._edge_to_edge = bool_setting("edge_to_edge", edge_to_edge)
         # First, so a bad tolerance is refused before the place is looked up.
         self._comparison = ScalarComparisonRule(
             field="distance", rule=rule, value=value, tolerance=tolerance
         )
         self._at = TrajectoryVertex(position)
         self._distance_type = RelativeDistanceType(distance_type)
+        if signed and self._distance_type is not RelativeDistanceType.LONGITUDINAL:
+            raise ValueError(
+                "signed is a distance along the place's lane (ahead of the "
+                "entity, or past it); measure distance_type=LONGITUDINAL"
+            )
+        self._signed = signed
         self._heading_deg = None
         self._target = None
         self._height_known = True
@@ -204,6 +230,8 @@ class EntityPositionDistanceCondition(CompositionCondition):
             {
                 "vertical": self._vertical,
                 "distance_type": self._distance_type.name,
+                "signed": self._signed,
+                "edge_to_edge": self._edge_to_edge,
                 "value": self._comparison.value,
                 "rule": self._comparison.rule.name,
             }
@@ -298,6 +326,8 @@ class EntityPositionDistanceCondition(CompositionCondition):
         if target is None:
             return None
 
+        if self._edge_to_edge:
+            return self._edge_to_edge_gap(entity, target, feet)
         dx, dy = target.x - location.x, target.y - location.y
         if self._directional:
             heading = self._heading_deg
@@ -308,7 +338,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
             across = -dx * math.sin(yaw) + dy * math.cos(yaw)
             if self._distance_type is RelativeDistanceType.LATERAL:
                 return abs(across)
-            return abs(along)
+            return along if self._signed else abs(along)
         dz = 0.0
         if self._vertical and self._height_known:
             dz = target.z - feet
@@ -318,6 +348,54 @@ class EntityPositionDistanceCondition(CompositionCondition):
             dz,
         )
         return offset.magnitude()
+
+    def _edge_to_edge_gap(
+        self, entity: "carla.Actor", target: Vector3, feet: float
+    ) -> Optional[float]:
+        """The distance from *entity*'s bounding box to *target*
+        (*edge_to_edge*), measured as :meth:`_measure` measures from its
+        origin otherwise."""
+        from ...utils.polygon import polygon_distance  # noqa: PLC0415
+        from .distance_measure import (  # noqa: PLC0415
+            _box_centre,
+            _ground_corners,
+            half_extent_along,
+        )
+
+        centre = _box_centre(entity)
+        dx, dy = target.x - centre.x, target.y - centre.y
+        if self._directional:
+            heading = self._heading_deg
+            if heading is None:
+                return None
+            yaw = math.radians(heading)
+            way = Vector3(math.cos(yaw), math.sin(yaw), 0.0)
+            side = Vector3(-math.sin(yaw), math.cos(yaw), 0.0)
+            if self._distance_type is RelativeDistanceType.LATERAL:
+                across = abs(-dx * math.sin(yaw) + dy * math.cos(yaw))
+                return max(0.0, across - half_extent_along(entity, side))
+            along = dx * math.cos(yaw) + dy * math.sin(yaw)
+            reach = half_extent_along(entity, way)
+            if self._signed:
+                # As ssv2 measures free space along the lane: from the front
+                # to a place ahead of the entity's origin, and from the rear
+                # to one behind it -- negative once the front is past it.
+                origin = entity.get_location()
+                ahead = (target.x - origin.x) * math.cos(yaw) + (
+                    target.y - origin.y
+                ) * math.sin(yaw)
+                return along - reach if ahead >= 0.0 else along + reach
+            return max(0.0, abs(along) - reach)
+        ground = polygon_distance(
+            _ground_corners(entity, centre), [(target.x, target.y)]
+        )
+        if not (self._vertical and self._height_known):
+            return ground
+        # Above or below the box, beyond its height, the other leg.
+        height = target.z - feet
+        top = 2.0 * half_extent_along(entity, Vector3(0.0, 0.0, 1.0))
+        over = max(0.0, height - top, -height)
+        return math.hypot(ground, over)
 
     @property
     def _component(self) -> str:

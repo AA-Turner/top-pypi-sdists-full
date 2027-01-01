@@ -1,0 +1,188 @@
+/*
+ * // Copyright (c) Radzivon Bartoshyk 11/2025. All rights reserved.
+ * //
+ * // Redistribution and use in source and binary forms, with or without modification,
+ * // are permitted provided that the following conditions are met:
+ * //
+ * // 1.  Redistributions of source code must retain the above copyright notice, this
+ * // list of conditions and the following disclaimer.
+ * //
+ * // 2.  Redistributions in binary form must reproduce the above copyright notice,
+ * // this list of conditions and the following disclaimer in the documentation
+ * // and/or other materials provided with the distribution.
+ * //
+ * // 3.  Neither the name of the copyright holder nor the names of its
+ * // contributors may be used to endorse or promote products derived from
+ * // this software without specific prior written permission.
+ * //
+ * // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * // AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * // IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * // DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * // FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * // DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * // SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * // CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+#![allow(clippy::needless_range_loop)]
+
+use crate::neon::butterflies::shared::{boring_neon_butterfly, gen_butterfly_twiddles_f32};
+use crate::neon::mixed::NeonStoreF;
+use crate::neon::transpose::{neon_transpose_f32x2_2x2_impl, transpose_6x5};
+use crate::store::BidirectionalStore;
+use crate::util::inline_array;
+use crate::{FftDirection, FftExecutor, ZaftError};
+use num_complex::Complex;
+use std::arch::aarch64::{float32x4x2_t, vdupq_n_f32};
+use std::mem::MaybeUninit;
+
+macro_rules! gen_bf35f {
+    ($name: ident, $features: literal, $internal_bf5: ident, $internal_bf7: ident, $mul: ident) => {
+        use crate::neon::mixed::{$internal_bf5, $internal_bf7};
+        pub(crate) struct $name {
+            direction: FftDirection,
+            bf5: $internal_bf5,
+            bf7: $internal_bf7,
+            twiddles: [NeonStoreF; 16],
+        }
+
+        impl $name {
+            pub(crate) fn new(fft_direction: FftDirection) -> Self {
+                Self {
+                    direction: fft_direction,
+                    twiddles: inline_array(gen_butterfly_twiddles_f32(7, 5, fft_direction, 35)),
+                    bf7: $internal_bf7::new(fft_direction),
+                    bf5: $internal_bf5::new(fft_direction),
+                }
+            }
+        }
+
+        boring_neon_butterfly!($name, $features, f32, 35);
+
+        impl $name {
+            #[inline]
+            #[target_feature(enable = $features)]
+            pub(crate) fn run<S: BidirectionalStore<Complex<f32>>>(&self, chunk: &mut S) {
+                let mut rows0: [NeonStoreF; 5] = [NeonStoreF::default(); 5];
+                let mut rows1: [NeonStoreF; 5] = [NeonStoreF::default(); 5];
+                let mut rows2: [NeonStoreF; 5] = [NeonStoreF::default(); 5];
+                let mut rows7: [NeonStoreF; 7] = [NeonStoreF::default(); 7];
+
+                let mut scratch = [MaybeUninit::<Complex<f32>>::uninit(); 35];
+
+                unsafe {
+                    {
+                        let k = 0;
+                        for i in 0..5 {
+                            rows0[i] =
+                                NeonStoreF::from_complex_ref(chunk.slice_from(i * 7 + k * 6..));
+                            rows1[i] =
+                                NeonStoreF::from_complex_ref(chunk.slice_from(i * 7 + k * 6 + 2..));
+                            rows2[i] =
+                                NeonStoreF::from_complex_ref(chunk.slice_from(i * 7 + k * 6 + 4..));
+                        }
+
+                        rows0 = self.bf5.exec(rows0);
+                        rows1 = self.bf5.exec(rows1);
+                        rows2 = self.bf5.exec(rows2);
+
+                        for i in 1..5 {
+                            rows0[i] = NeonStoreF::$mul(rows0[i], self.twiddles[i - 1]);
+                            rows1[i] = NeonStoreF::$mul(rows1[i], self.twiddles[i - 1 + 4]);
+                            rows2[i] = NeonStoreF::$mul(rows2[i], self.twiddles[i - 1 + 8]);
+                        }
+
+                        let transposed = transpose_6x5(rows0, rows1, rows2);
+
+                        for i in 0..6 {
+                            transposed[i].write_uninit(scratch.get_unchecked_mut(i * 5..));
+                            transposed[i + 6].write_uninit(scratch.get_unchecked_mut(i * 5 + 2..));
+                            transposed[i + 12].write_lo_u(scratch.get_unchecked_mut(i * 5 + 4..));
+                        }
+                    }
+
+                    {
+                        let k = 6;
+                        for i in 0..5 {
+                            rows0[i] = NeonStoreF::load_complex(chunk.index(i * 7 + k));
+                        }
+
+                        rows0 = self.bf5.exec(rows0);
+
+                        for i in 1..5 {
+                            rows0[i] = NeonStoreF::$mul(rows0[i], self.twiddles[i - 1 + 12]);
+                        }
+
+                        let a0 =
+                            neon_transpose_f32x2_2x2_impl(float32x4x2_t(rows0[0].v, rows0[1].v));
+                        let d0 =
+                            neon_transpose_f32x2_2x2_impl(float32x4x2_t(rows0[2].v, rows0[3].v));
+                        let g0 = neon_transpose_f32x2_2x2_impl(float32x4x2_t(
+                            rows0[4].v,
+                            vdupq_n_f32(0.),
+                        ));
+                        NeonStoreF::raw(a0.0).write_uninit(scratch.get_unchecked_mut(6 * 5..));
+                        NeonStoreF::raw(d0.0).write_uninit(scratch.get_unchecked_mut(6 * 5 + 2..));
+                        NeonStoreF::raw(g0.0).write_lo_u(scratch.get_unchecked_mut(6 * 5 + 4..));
+                    }
+
+                    // rows
+
+                    for k in 0..2 {
+                        for i in 0..7 {
+                            rows7[i] = NeonStoreF::from_complex_refu(
+                                scratch.get_unchecked(i * 5 + k * 2..),
+                            );
+                        }
+                        rows7 = self.bf7.exec(rows7);
+                        for i in 0..7 {
+                            rows7[i].write(chunk.slice_from_mut(i * 5 + k * 2..));
+                        }
+                    }
+                    {
+                        let k = 2;
+                        for i in 0..7 {
+                            rows7[i] =
+                                NeonStoreF::from_complexu(scratch.get_unchecked(i * 5 + k * 2));
+                        }
+                        rows7 = self.bf7.exec(rows7);
+                        for i in 0..7 {
+                            rows7[i].write_lo(chunk.slice_from_mut(i * 5 + k * 2..));
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+gen_bf35f!(
+    NeonButterfly35f,
+    "neon",
+    ColumnButterfly5f,
+    ColumnButterfly7f,
+    mul_by_complex
+);
+#[cfg(feature = "fcma")]
+gen_bf35f!(
+    NeonFcmaButterfly35f,
+    "fcma",
+    ColumnFcmaButterfly5f,
+    ColumnFcmaButterfly7f,
+    fcmul_fcma
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::butterflies::test_butterfly;
+    #[cfg(feature = "fcma")]
+    use crate::neon::butterflies::test_fcma_butterfly;
+
+    test_butterfly!(test_neon_butterfly35, f32, NeonButterfly35f, 35, 1e-3);
+
+    #[cfg(feature = "fcma")]
+    test_fcma_butterfly!(test_fcma_butterfly35, f32, NeonFcmaButterfly35f, 35, 1e-3);
+}

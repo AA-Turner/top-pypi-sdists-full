@@ -36,7 +36,7 @@ class ProgressLine:
             self._samples.popleft()
         first_at, first_count = self._samples[0]
         rate = (view.delivered_total - first_count) / (now - first_at) if now > first_at else 0.0
-        # Its best-effort writes (the exit span, captured output) are waited for too: left, never someone else's.
+        # Its best-effort writes (the exit event, captured output) are waited for too: left, never someone else's.
         left = view.pending + view.best_effort
         parts = [f"probe: run {self.run_ref}: {left:,} write(s)"]
         if view.pending_bytes:

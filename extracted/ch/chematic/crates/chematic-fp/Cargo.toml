@@ -1,0 +1,97 @@
+[package]
+autotests = false
+name = "chematic-fp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ECFP4/6, MACCS and topological path fingerprints for chematic. Similarity search pruning is tested against Lean 4 proofs. Pure Rust"
+keywords = ["fingerprints", "ecfp", "morgan", "tanimoto", "cheminformatics"]
+categories = ["science", "science::computational-chemistry::cheminformatics", "algorithms"]
+readme = "README.md"
+homepage.workspace = true
+documentation = "https://docs.rs/chematic-fp"
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["snapshot"]
+# Saving, loading and scanning fingerprint indexes on disk: snapshots, dynamic
+# index deltas and segment manifests. Their checksums need `sha2`. Without this
+# feature the fingerprints and the in-memory indexes stay available.
+snapshot = ["dep:sha2", "dep:tempfile"]
+# Diagnostic/reference-only APIs not meant for production use, e.g. the
+# Morgan RDKit-environment-parity trace (see
+# scripts/validation/ecfp_rdkit_environment_parity.py).
+diagnostics = []
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+sha2 = { version = "0.11", optional = true }
+rayon = "1"
+chematic-core = { path = "../chematic-core", version = "1.4.2" }
+chematic-cip = { path = "../chematic-cip", version = "1.4.2" }
+rustc-hash = "2"
+smallvec = "1"
+chematic-perception = { path = "../chematic-perception", version = "1.4.2" }
+chematic-rxn = { path = "../chematic-rxn", version = "1.4.2" }
+chematic-smarts = { path = "../chematic-smarts", version = "1.4.2" }
+chematic-smiles = { path = "../chematic-smiles", version = "1.4.2" }
+
+# Runs the hot loops with AVX2 where the CPU has it (0.6 needs Rust 1.89).
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+fearless_simd = "0.5"
+
+[dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+serde_json = "1.0"
+
+[[bench]]
+name = "ecfp_bench"
+harness = false
+
+[[example]]
+name = "morgan_rdkit_environment_trace"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "morgan_suppression_dump"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "rdkit_morgan_hash_dump"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "rdkit_morgan_hash_dump_aromaticity_variant"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "rdkit_ecfp4_bitexact_matrix_dump"
+required-features = ["diagnostics"]
+
+[[example]]
+name = "migrate_fingerprint_snapshot"
+required-features = ["snapshot"]
+
+[[example]]
+name = "migrate_fingerprint_snapshot_verified"
+required-features = ["snapshot"]
+
+[[example]]
+name = "legacy_snapshot_receipt"
+required-features = ["snapshot"]
+
+[[example]]
+name = "verified_snapshot_access_bench"
+required-features = ["snapshot"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = { version = "3", optional = true }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

@@ -1,0 +1,175 @@
+name: pr-ci
+
+# Consolidated PR-only CI gate. Runs the per-PR validation suite as a
+# single workflow so the cancel-in-progress concurrency group and uv
+# cache apply uniformly. Post-merge validation lives
+# in release-ci.yml.
+#
+# L1 concurrency — cancel superseded PR runs.
+# L3 NO path filters. Branch protection requires the
+#    `pytest-matrix-on-ubuntu-py3.*` contexts, and a path-filtered workflow
+#    publishes nothing, so a docs-only PR waited forever on checks that never
+#    ran. Every PR runs the gate, docs-only PRs included (org doctrine: a
+#    skipped workflow reports nothing).
+# L4 conditional matrix — full ["3.11", "3.12", "3.13"] on PR (this trigger).
+# L5a uv-managed Python (`uv python install` + `uv venv --python`) so the
+#     matrix leg is not bound to the runner's system Python.
+# L5b .venv/bin on PATH (and explicit `.venv/bin/python` for clarity) so
+#     console scripts resolve without needing `uv run`.
+
+on:
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  import-smoke:
+    name: import-smoke-on-ubuntu-py3-12
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Set up Python 3.12 (uv-managed)
+        run: .github/ci/native-job.sh uv python install 3.12
+      - name: Install (no extras) in uv venv
+        run: |
+          .github/ci/native-job.sh uv venv --python 3.12 .venv
+          .github/ci/native-job.sh uv pip install --python .venv/bin/python -e .
+      - name: Import smoke
+        run: .github/ci/native-job.sh .venv/bin/python -c "import scitex_clew; print(getattr(scitex_clew, '__version__', 'unversioned'))"
+      - name: smoke clew --help
+        run: .github/ci/native-job.sh .venv/bin/clew --help
+      - name: smoke scitex-clew --help
+        run: .github/ci/native-job.sh .venv/bin/scitex-clew --help
+  dep-hygiene-smoke:
+    name: dep-hygiene-smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Set up Python 3.11 (uv-managed)
+        run: .github/ci/native-job.sh uv python install 3.11
+      - name: Bare install (no extras) in uv venv
+        run: |
+          .github/ci/native-job.sh uv venv --python 3.11 .venv
+          .github/ci/native-job.sh uv pip install --python .venv/bin/python .
+      - name: Import package
+        run: .github/ci/native-job.sh .venv/bin/python -c "import scitex_clew; print(scitex_clew.__name__)"
+
+  tests:
+    # Disposable PostgreSQL in a service container; no managed store fallback.
+    name: pytest-matrix-on-ubuntu-py${{ matrix.python-version }}
+    # CI_CHECKS_RUNS_ON names the machines for the checks of public repositories.
+    # The fallback has Docker too, which this job needs.
+    runs-on: ${{ fromJSON(vars.CI_CHECKS_RUNS_ON || '["ubuntu-24.04"]') }}
+    # Bound a hung leg instead of letting it run to GitHub's 6 h default.
+    # Measured 2026-12-03 over 88 successful pytest-matrix legs (30 runs of
+    # pr-ci.yml + release-ci.yml, 2026-11-27..12-03, started_at->completed_at):
+    # median 19.3 min, p90 46.9 min, slowest 74.9 min (contended self-hosted
+    # runner; "Run tests" alone was 72 min). 150 = 2x the slowest green leg.
+    timeout-minutes: 150
+    # clew's stores are Postgres-backed and its tests run against a REAL
+    # database — no mocks, no in-memory stand-in. tests/conftest.py gives
+    # each test its own throwaway schema on this service and treats an
+    # unreachable or read-only cluster as a FAILURE, not a skip: a skipped
+    # store suite is indistinguishable from a passing one.
+    services:
+      postgres:
+        image: postgres:16@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scitex
+        ports:
+          - '127.0.0.1::5432'
+        # tmpfs: the data directory lives in memory. This database is created
+        # and dropped inside the job, so durability buys nothing, while fsync
+        # to a loaded shared runner host stalled every DDL (2026-12-06,
+        # IO/DataFileImmediateSync on CREATE INDEX). The step "Make the CI
+        # database non-durable" also turns fsync etc. off and verifies it.
+        options: >-
+          --tmpfs /var/lib/postgresql/data
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ github.event_name == 'pull_request' && fromJson('["3.11", "3.12", "3.13"]') || fromJson('["3.12"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Set up Python ${{ matrix.python-version }} (uv-managed)
+        run: .github/ci/native-job.sh uv python install ${{ matrix.python-version }}
+      - name: Create uv venv on this matrix Python
+        run: .github/ci/native-job.sh uv venv --python ${{ matrix.python-version }} .venv
+      - name: Install dependencies
+        # Every package-owned feature must resolve before the suite runs.
+        # Do not fall back to an incomplete environment on resolver failure.
+        run: |
+          .github/ci/native-job.sh uv pip install --python .venv/bin/python -e ".[all,dev]"
+      - name: Confirm the driver is installed
+        # conftest SKIPS when psycopg is missing (a property of the
+        # interpreter, not of the code). In CI a skip here would hide the
+        # entire store suite, so fail the job instead if it is absent.
+        run: .github/ci/native-job.sh .venv/bin/python -c "import psycopg; print('psycopg', psycopg.__version__)"
+      - name: Make the CI database non-durable
+        env:
+          SCITEX_CLEW_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/scitex
+        run: .github/ci/native-job.sh --service-tests .venv/bin/python .github/ci/postgres_nondurable.py
+      - name: Run tests
+        # PATH prepend so any test that subprocess-calls a console script
+        # finds it in .venv/bin/.
+        env:
+          RUN_E2E: '1'
+          SCITEX_CLEW_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/scitex
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          .github/ci/native-job.sh --service-tests .venv/bin/pytest tests/ --cov=src/scitex_clew --cov-report=xml --cov-report=term
+      - name: Upload coverage to Codecov
+        if: always() && matrix.python-version == '3.12'
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+          fail_ci_if_error: false
+
+  audit:
+    name: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Set up Python 3.12 (uv-managed)
+        run: .github/ci/native-job.sh uv python install 3.12
+      - name: Install package + audit tooling
+        run: |
+          .github/ci/native-job.sh uv venv --python 3.12 .venv
+          .github/ci/native-job.sh uv pip install --python .venv/bin/python -e ".[dev]"
+          .github/ci/native-job.sh uv pip install --python .venv/bin/python "scitex-dev[cli-audit]"
+      - name: Run scitex-dev ecosystem audit-all
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          .github/ci/native-job.sh .venv/bin/scitex-dev ecosystem audit-all scitex-clew --no-version-check

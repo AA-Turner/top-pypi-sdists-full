@@ -1,0 +1,609 @@
+Metadata-Version: 2.4
+Name: webiq
+Version: 1.2.1
+Summary: Web IQ API Python SDK
+Author-email: Microsoft <webiqsdk@microsoft.com>
+License: MIT
+Keywords: webiq,webiq sdk
+Classifier: Development Status :: 5 - Production/Stable
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Typing :: Typed
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: httpx>=0.25
+Requires-Dist: pydantic>=2.6
+Provides-Extra: entra
+Requires-Dist: azure-identity>=1.12; extra == "entra"
+Provides-Extra: dev
+Requires-Dist: pytest>=7.4; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.23; extra == "dev"
+Requires-Dist: pytest-httpx>=0.30; extra == "dev"
+Requires-Dist: respx>=0.21; extra == "dev"
+Requires-Dist: ruff>=0.4; extra == "dev"
+Requires-Dist: mypy>=1.8; extra == "dev"
+Requires-Dist: azure-identity>=1.12; extra == "dev"
+Provides-Extra: codegen
+Requires-Dist: datamodel-codegen>=0.25; extra == "codegen"
+Provides-Extra: examples
+Requires-Dist: rich>=13.0; extra == "examples"
+Dynamic: license-file
+
+# Web IQ Python SDK
+
+Official Python SDK for Web IQ APIs.
+
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
+
+For product guides and API documentation, see
+[Microsoft Web IQ documentation](https://learn.microsoft.com/en-us/web-iq/).
+
+## Installation
+
+```bash
+pip install webiq
+```
+
+## Quick Start
+
+```python
+import os
+from webiq import WebIQClient
+from webiq.types import BrowseContentFormat, ContentFormat
+
+with WebIQClient(api_key="your-api-key") as client:
+    # Web search with content format
+    response = client.web.search(
+        "Python programming",
+        max_results=5,
+        content_format=ContentFormat.html,
+    )
+    for result in response.webResults or []:
+        print(f"{result.title}: {result.url}")
+
+    # News search
+    news = client.news.search("technology", max_results=5)
+    for item in news.newsResults or []:
+        print(f"{item.title} - {item.source}")
+
+    # Video search
+    videos = client.videos.search("machine learning tutorial", max_results=5)
+    for video in videos.videoResults or []:
+        print(f"{video.title} ({video.length})")
+
+    # Browse a URL in markdown format
+    page = client.browse.fetch("https://www.microsoft.com", content_format=BrowseContentFormat.markdown)
+    print(page.content)
+
+```
+
+## Authentication
+
+For Web IQ authentication, see
+[Authenticate with Microsoft Web IQ](https://learn.microsoft.com/en-us/web-iq/get-started/authentication).
+
+The SDK supports API key and Microsoft Entra ID authentication.
+
+### API Key
+
+```python
+import os
+from webiq import WebIQClient
+
+client = WebIQClient(api_key=os.environ["WEBIQ_API_KEY"])
+```
+
+### Microsoft Entra ID
+
+Install the optional Entra ID dependency, then pass an `azure-identity` `TokenCredential`:
+
+```bash
+pip install "webiq[entra]"
+```
+
+```python
+from azure.identity import DefaultAzureCredential
+from webiq import WebIQClient
+
+client = WebIQClient(credential=DefaultAzureCredential())
+```
+
+### Calling more than one AppID
+
+```python
+from azure.identity import DefaultAzureCredential
+from webiq import WebIQClient
+
+with WebIQClient(
+    credential=DefaultAzureCredential(),
+    app_id="your-app-id",
+) as client:
+    response = client.web.search("Python programming")
+```
+
+## Async Support
+
+```python
+import asyncio
+from webiq import WebIQAsyncClient
+
+async def main():
+    async with WebIQAsyncClient(api_key="your-api-key") as client:
+        web, news = await asyncio.gather(
+            client.web.search("async Python"),
+            client.news.search("programming"),
+        )
+        for result in web.webResults or []:
+            print(result.title)
+
+asyncio.run(main())
+```
+
+## API Reference
+
+### Auto Search
+
+```python
+from webiq.types import AutoMode
+
+response = client.auto.search(
+    "weather in Seattle",
+    mode=AutoMode.lite,
+    response_filter=["weather", "web"],
+    max_response_length=30000,
+    max_citations=5,
+)
+for result in response.results or []:
+    print(result.evidence)
+    for citation in result.citations or []:
+        print(citation.title, citation.url)
+```
+
+Auto search returns typed evidence with citations scoped to each result. The same
+options are available through `WebIQAsyncClient.auto.search`.
+
+### Web Search
+
+```python
+from webiq.types import ContentFormat, SafeSearch
+
+response = client.web.search(
+    query="search query",         # Required (1-1000 chars)
+    max_results=10,               # 1-50, default 10
+    language="en",                # ISO 639-1 code
+    region="US",                  # Country/region code
+    location="lat:40.7;long:-74.0",  # Optional
+    content_format=ContentFormat.html,
+    max_length=10000,             # Max content chars (1-500000)
+    safe_search=SafeSearch.strict,  # off, strict
+    include_sites=["microsoft.com"],
+    exclude_sites=["wikipedia.org"],
+)
+# response.webResults → list of {title, url, content, lastUpdatedAt, contentTier, ...}
+```
+
+### News Search
+
+```python
+response = client.news.search(
+    query="search query",         # Required (1-1000 chars)
+    max_results=10,               # 1-20, default 10
+    language="en",
+    region="US",
+    location="lat:40.7;long:-74.0",  # Optional
+    content_format=ContentFormat.text,
+    max_length=10000,
+    freshness="day",              # Discovery date, not publication date
+)
+# response.newsResults → list of {title, url, content, source, ...}
+```
+
+### Places Search
+
+```python
+response = client.places.search(
+    "coffee in Seattle",
+    max_results=5,  # 1-10, default 10
+    language="en",
+    region="US",
+    location="lat:47.6;long:-122.3",
+)
+for place in response.placeResults or []:
+    print(place.name, place.phone, place.location)
+```
+
+### Commerce
+
+```python
+response = client.commerce.search(
+    "wireless headphones",
+    max_results=5,  # 1-50, default 10
+    language="en",
+    region="US",
+)
+for product in response.products or []:
+    if product.id:
+        offers = client.commerce.fetch_offers(product_id=product.id)
+        details = client.commerce.fetch_details(product_id=product.id)
+        for offer in offers.offers or []:
+            print(offer.name, offer.price, offer.clickUrl)
+        for detail in details.products or []:
+            print(detail.name, detail.description, detail.rating)
+```
+
+`fetch_offers` requires at least one of `product_id`, `sku_id`, or `offer_id`.
+`fetch_details` requires a non-whitespace `product_id` or `sku_id` and returns
+zero or one product, not a batch. Both accept `language`, `region`, and `timeout`;
+offers also accept `location`. The same methods are available with `await`
+on `WebIQAsyncClient`.
+
+### Video Search
+
+```python
+response = client.videos.search(
+    query="search query",         # Required (1-1000 chars)
+    max_results=30,               # 1-30, default 30
+    language="en",
+    region="US",
+    enable_playlist=True,
+    freshness="month",            # week, month, year
+)
+# response.videoResults → list of {title, url, length, viewCount, moments, ...}
+# response.playlists → list of {title, videos, ...}
+```
+
+### Browse
+
+```python
+from webiq.types import BrowseContentFormat, LiveCrawlMode
+
+response = client.browse.fetch(
+    url="https://www.microsoft.com",    # Required
+    max_length=10000,                   # Max content chars (1-500000)
+    live_crawl=LiveCrawlMode.fallback,  # none (default) | fallback | force
+    include_web_links=True,
+    include_image_links=True,
+    render_dynamic_pages=False,
+    content_format=BrowseContentFormat.markdown,
+)
+# response → {url, title, content, isAdult, retryAfter, traceId, ...}
+```
+
+### Image Search
+
+```python
+from webiq.types import ImageAspectRatio, ImageSize, SafeSearch
+
+response = client.images.search(
+    query="search query",         # Required (1-1000 chars)
+    max_results=30,               # 1-30, default 30
+    language="en",
+    region="US",
+    aspect_ratio=ImageAspectRatio.wide,  # square, wide, tall
+    image_size=ImageSize.large,          # small, medium, large, extraLarge
+    safe_search=SafeSearch.strict,       # off, strict
+    watermark_free=True,
+)
+# response.imageResults → list of {title, url, hostPageUrl, caption, width, height, thumbnailUrl, ...}
+```
+
+### Enum Types
+
+Use the exported enums for parameters such as content format. Import them from `webiq.types`:
+
+```python
+from webiq.types import BrowseContentFormat, ContentFormat
+
+# ContentFormat: format of returned content for web and news search
+ContentFormat.passage    # Selected passages only (plain text)
+ContentFormat.text       # Full page text (plain text)
+ContentFormat.html       # HTML format (default for web search)
+ContentFormat.markdown   # Markdown format
+
+# BrowseContentFormat: format for browse
+BrowseContentFormat.text       # Full page text
+BrowseContentFormat.html       # HTML format (default)
+BrowseContentFormat.markdown   # Markdown format
+BrowseContentFormat.passage    # Selected passages; supply query
+
+# Usage in web search
+response = client.web.search("query", content_format=ContentFormat.markdown)
+
+# Usage in browse
+page = client.browse.fetch("https://www.microsoft.com", content_format=BrowseContentFormat.html)
+```
+
+### Configuration
+
+#### Timeout and Retry
+
+The client accepts `timeout` (seconds) and `retry` (a `RetryPolicy`) as
+top-level keyword arguments. Per-call `timeout` on each resource method
+overrides the client-level default.
+
+```python
+from webiq import WebIQClient, RetryPolicy
+
+client = WebIQClient(
+    api_key="your-api-key",
+    timeout=10.0,                  # seconds (default: 10.0)
+    retry=RetryPolicy(
+        max_retries=2,             # defaults shown
+        base_delay_s=0.25,
+        max_delay_s=4.0,
+    ),
+)
+
+# Per-call overrides
+response = client.web.search("query", language="de", region="DE", timeout=30.0)
+```
+
+#### Customized HTTP client (proxy, TLS, ...)
+
+For advanced HTTP settings — proxy, custom TLS, connection pooling, etc. — pass a pre-configured `httpx.Client` via `http_client`.
+Note: the SDK does **not** close caller-owned clients.
+
+```python
+import httpx
+from webiq import WebIQClient, WebIQAsyncClient
+
+# sync:
+http_client = httpx.Client(
+    base_url="https://api.microsoft.ai/v3",
+    proxy="http://proxy:8080",
+)
+client = WebIQClient(api_key="your-api-key", http_client=http_client)
+http_client = httpx.AsyncClient(
+    base_url="https://api.microsoft.ai/v3",
+    proxy="http://proxy:8080",
+)
+client = WebIQAsyncClient(api_key="your-api-key", http_client=http_client)
+```
+
+#### Telemetry
+
+Set `telemetry_hook` to observe each HTTP request attempt:
+
+```python
+import os
+from webiq import WebIQClient, TelemetryEvent
+
+def on_request(event: TelemetryEvent) -> None:
+    print(
+        f"{event.method} {event.path}: "
+        f"status={event.status_code}, attempt={event.attempt}, "
+        f"elapsed={event.elapsed_ms}ms"
+    )
+
+with WebIQClient(
+    api_key=os.environ["WEBIQ_API_KEY"],
+    telemetry_hook=on_request,
+) as client:
+    response = client.web.search("Python programming")
+```
+
+Each `TelemetryEvent` carries `method`, `path`, `transport`, `attempt` (1-based; increments on every retry), `status_code`, `request_id`, `trace_id`, `retry_after`, `elapsed_ms` (per-attempt duration), `response_size_bytes` (response body size in bytes, set whenever a response is received), `error`, and `error_body`.
+
+### API Guides
+
+#### Click and citation feedback
+
+For instrumentation setup and behavior, see [Instrument Microsoft Web IQ usage](https://learn.microsoft.com/en-us/web-iq/guides/instrumentation)
+
+These snippets use an open `client`, the original search `response`, and a
+`result` from that response.
+
+Call `on_result_clicked` when the user clicks the result, and `on_result_cited`
+when the generated answer actually cites it. Use the click handler's returned
+URL in your application's router or redirect response.
+
+```python
+from webiq import CitationFeedbackEvent, ClickFeedbackEvent
+
+def on_result_clicked(client, response, result):
+    click = client.feedback.push_events(
+        response=response,
+        type="click",
+        events=[ClickFeedbackEvent(result)],
+        navigation="manual",
+        failure_mode="throw",
+    )
+    return click.outcomes[0].navigation_url
+
+def on_result_cited(client, response, result):
+    if response.instrumentationCitationBase:
+        client.feedback.push_events(
+            response=response,
+            type="citation",
+            events=[CitationFeedbackEvent([result])],
+            failure_mode="throw",
+        )
+```
+
+#### Scopes
+
+For Scopes setup and behavior, see [Filter results with Scopes](https://learn.microsoft.com/en-us/web-iq/guides/create-scopes)
+
+This example uses an open `client`; replace `your-scope-name` with your configured scope name.
+
+```python
+response = client.web.search(
+    "Microsoft cloud services",
+    scope_name="your-scope-name",
+)
+```
+
+## Error Handling
+
+For detailed error definition, see [Microsoft Web IQ error handling](https://learn.microsoft.com/en-us/web-iq/reference/error-handling)
+
+The SDK's HTTP and connection exceptions inherit from `WebIQError`. Client-side request validation raises `pydantic.ValidationError`, and invalid client configuration (such as missing credentials or an empty API key) raises `ValueError`; these do not inherit from `WebIQError`.
+
+### Exception Hierarchy
+
+| Exception               | HTTP Status | When                                                |
+| ----------------------- | ----------- | --------------------------------------------------- |
+| `BadRequestError`       | 400         | Invalid request                                     |
+| `AuthenticationError`   | 401         | Invalid or missing API key                          |
+| `PermissionDeniedError` | 403         | Authenticated but not authorized for the resource   |
+| `NotFoundError`         | 404         | Requested resource or Browse document was not found |
+| `RateLimitError`        | 429, 430    | Rate limit / concurrent-request limit exceeded      |
+| `APIStatusError`        | 500, ...    | Other HTTP errors                                   |
+| `APIConnectionError`    | —           | Network issues, DNS failures, timeouts              |
+| `WebIQError`            | —           | Base class for SDK HTTP and connection errors       |
+
+`BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, and `RateLimitError` are subclasses of `APIStatusError`, so a broader `except APIStatusError` clause still catches them.
+
+### Retries and Browse responses
+
+Only HTTP `500` responses are retried by default.
+A valid body `retryAfter`
+is honored in full; `max_delay_s` caps only generated exponential backoff.
+Timeouts apply per attempt, not to server-directed waits, which can be long.
+Set `max_retries=0` to manage retry deadlines in your application.
+
+HTTP 400 and 404 are not retried by default, but explicit selections in
+`RetryPolicy.retry_on_status` are honored. `BadRequestError` and `NotFoundError`
+are raised after the configured retry budget is exhausted.
+
+Browse `202 Accepted` returns a normal response without automatic polling.
+Use its `url` and service-provided `retryAfter` guidance to poll later.
+Unknown response fields are ignored; `truncationReason` is no longer part of
+the typed Browse response.
+
+Commerce and Places use the same status-specific exceptions, direct API error
+properties, retry policy, and telemetry as the other resources. Server failures
+raise `APIStatusError` after any configured retries are exhausted.
+
+### Rate limits are never auto-retried
+
+The SDK does **not** automatically retry `429` (rate limit) or `430` (concurrent-request limit) responses. As soon as the API returns one, the transport raises `RateLimitError` so your application can decide what to do — back off, queue the request, surface it to the user, etc. Generic retry settings (`RetryPolicy.retry_on_status`, `max_retries`) do **not** apply to rate limits.
+
+The server reports the back-off hint in the response **body** as the optional `retryAfter` field: a duration with an `s` suffix (e.g. `"30s"`, `"60s"`) or an ISO8601 UTC timestamp. The SDK surfaces that value unchanged on `error.retry_after`.
+
+```python
+import time
+from webiq import WebIQClient, RateLimitError
+
+client = WebIQClient(api_key="your-api-key")
+
+try:
+    response = client.web.search("test")
+except RateLimitError as e:
+    # e.retry_after is the server-provided value from the response body
+    # (e.g. "60s"). The SDK does not parse or normalize it for you.
+    print(f"Rate limited. Retry after: {e.retry_after}")
+    # Your retry strategy lives here — the SDK will not retry for you.
+```
+
+### Basic Error Handling
+
+```python
+from webiq import (
+    WebIQClient,
+    WebIQError,
+    APIConnectionError,
+    APIStatusError,
+    AuthenticationError,
+    BadRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+    RateLimitError,
+)
+
+client = WebIQClient(api_key="your-api-key")
+
+try:
+    response = client.web.search("test")
+except BadRequestError as e:
+    # 400 — invalid request, such as a required missing appid
+    print(f"Bad request (HTTP {e.status_code}): {e}")
+except PermissionDeniedError as e:
+    # 403 — authenticated, but not allowed to call this resource
+    print(f"Forbidden (HTTP {e.status_code}): {e}")
+except AuthenticationError as e:
+    # 401 — invalid or missing API key
+    print(f"Auth failed (HTTP {e.status_code}): {e}")
+except NotFoundError as e:
+    # 404 — the requested resource or Browse document was not found
+    print(f"Not found (HTTP {e.status_code}): {e}")
+except RateLimitError as e:
+    # 429 or 430 — rate limit / concurrent-request limit (never auto-retried)
+    print(f"Rate limited. Retry after: {e.retry_after}")
+except APIStatusError as e:
+    # Other HTTP errors (500, etc.)
+    print(f"API error (HTTP {e.status_code}): {e}")
+except APIConnectionError as e:
+    # Network issues
+    print(f"Connection failed: {e}")
+except WebIQError as e:
+    # Other errors derived from WebIQError
+    print(f"SDK error: {e}")
+```
+
+### Inspecting Error Details
+
+All `APIStatusError` exceptions expose `errorCategory`, `errorCode`, `userMessage`, `technicalDetails`, `retryAfter`, `requestId`, and `traceId` directly. These optional attributes do not invoke Pydantic validation; missing or non-string fields return `None`. Unexpected field types are logged, and the original values remain available in `body`. `traceId` prefers HTTP trace metadata when present. The generated `ApiErrorResponse` view remains available through `error`.
+
+Client-side request validation still raises `pydantic.ValidationError` before a request is sent. The following example uses an invalid API key to demonstrate a 401 authentication error.
+
+```python
+from webiq import AuthenticationError, WebIQClient
+
+client = WebIQClient(api_key="invalid-api-key")
+
+try:
+    response = client.web.search("Microsoft Web IQ")
+except AuthenticationError as error:
+    print(error.status_code)  # 401
+    print(error.errorCategory)
+    print(error.errorCode)
+    print(error.userMessage)
+    print(error.traceId)
+```
+
+## License
+
+MIT
+
+## Release History
+
+### 1.2.1
+
+#### Breaking Changes
+
+- Renamed the Auto search mode enum from `SonicMode` to `AutoMode`.
+
+### 1.2.0
+
+#### Features Added
+
+- Added synchronous and asynchronous Auto search with typed evidence and citations.
+
+### 1.1.0
+
+#### Features Added
+
+- Places search and Commerce product search, offers, and details in sync and async clients.
+- Web and News scope/site filtering, News freshness filtering, and Browse passage selection.
+- Typed Places and Commerce response models and News content-tier metadata.
+
+#### Other Changes
+
+- Default HTTP status retries now cover 500 only. Other statuses can still
+  be selected explicitly, except authentication, permission, and rate-limit errors.
+
+### 1.0.0
+
+#### Features Added
+
+- Web, news, video, and image search, plus page browsing.
+- API key and Microsoft Entra ID authentication.
+- Click and citation feedback.
+- Error handling and telemetry support

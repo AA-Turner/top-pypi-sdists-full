@@ -204,7 +204,7 @@ class RunsMixin:
         # -- `_run_impl` splats run_kw straight into `create_run` -- but appeared in
         # no signature, so the only way to learn the door existed was to read
         # `create_run`. Fleet-wide that showed up as one organic hand-declared
-        # lineage edge in the whole history, and six runs that wrote
+        # lineage relation in the whole history, and six runs that wrote
         # `parent_run_id` into `foreign_keys` instead, where no query can follow it.
         parent_run_id: str | None = None,
         parent_relation: str | None = None,
@@ -268,8 +268,8 @@ class RunsMixin:
         agent) files, it opens at once and waits in the outbox for the chat's project; else it asks
         the person at a terminal, or raises ``ProjectRequired`` with the fix before any request. ``intent`` is free
         text saying what the run is meant to show; it rides in the run's
-        ``metadata.intent`` (the run schema has no field for it), and the daemon
-        files and describes the run by it.
+        ``metadata.intent``, and the daemon files and describes the run by it. Joining ``PROBE_RUN_ID``,
+        ``intent`` and ``description`` fill a run that has none; another text stays, with a warning.
 
         ``ignore`` adds gitignore-style patterns to the ``.probeignore`` file at
         the git toplevel and to ``PROBE_IGNORE`` (plan (n)): matching files are
@@ -624,7 +624,8 @@ class RunsResource(Resource):
         step_to: int | None = None,
         limit: int | None = None,
     ) -> builtins.list[TimelineEventOut]:
-        """A run's timeline events (`Client.run_timeline_events`)."""
+        """A run's timeline (`Client.run_timeline_events`): what it sent, then the `run`, `machine` and `checkpoint` events
+        the server adds."""
         rows = self._client.run_timeline_events(
             run_id, event_type=event_type, parent_event_id=parent_event_id, step_from=step_from,
             step_to=step_to, limit=limit,

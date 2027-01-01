@@ -10,7 +10,7 @@ from .file import File
 class Artifact(File.project(
     "id", "customer_id", "project_id", "experiment_id", "run_id", "workspace_id", "shared_folder_id", "paper_id",
     "timeline_event_id", "step_index", "dims_hash", "kind", "name", "path", "display_name", "file_path", "uri", "content_hash",
-    "content_type", "size_bytes", "is_reference", "meta", "status", "credential_findings", "redacted_spans",
+    "content_type", "size_bytes", "is_reference", "meta", "status", "credential_findings", "secrets_removed",
     "redacted_at", "created_at", "source_level", "kept_by",
 )):  # fmt: skip
     """A file as every surface reads it."""

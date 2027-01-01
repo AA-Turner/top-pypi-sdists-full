@@ -497,19 +497,26 @@ class Message(Container):
         To process this correctly, the full set of separators (MSH.1/MSH.2) needs to be known.
 
         Pass through the message. Replace recognised characters with their escaped
-        version. Return an ascii encoded string.
+        version. Return an ascii encoded string, unless the field has characters
+        above U+00FF.
 
         Functionality:
 
         *   Replace separator characters (2.10.4)
         *   replace application defined characters (2.10.7)
-        *   Replace non-ascii values with hex versions using HL7 conventions.
+        *   Replace non-ascii values up to U+00FF with hex versions using HL7
+            conventions (2.10.5). A hex escape holds one byte per pair of digits,
+            so characters above U+00FF are kept as they are.
 
         Incomplete:
 
         *   replace highlight characters (2.10.3)
         *   How to handle the rich text substitutions.
         *   Merge contiguous hex values
+
+        .. versionchanged:: 0.6.2
+           Characters above U+00FF are kept instead of written as their code
+           point in hex, which ``unescape()`` read back as other characters.
         """
         return escape(self, field, app_map)
 
@@ -539,11 +546,20 @@ class Message(Container):
 
         *   switch code pages / ISO IR character sets
 
+        A formatting command whose repeat count is not a number, or would bring
+        the text added by repeat counts above 64 KiB (or 16 times the length of the
+        value, if that is more), is removed.
+
         An escape character without a closing escape character is kept as
         text, together with the characters after it.
 
         .. versionchanged:: 0.6.1
            An unterminated escape sequence is kept instead of removed.
+
+        .. versionchanged:: 0.6.2
+           Limited the text that repeat counts can add, and a count that is not a
+           number no longer raises ValueError. Sequences that can't be decoded are
+           logged once per value, without the value.
         """
         return unescape(self, field, app_map)
 
@@ -795,7 +811,9 @@ class Segment(Container):
                 return ""  # Assume non-present optional value
             raise IndexError(f"Field not present: {accessor.key}")
 
-        rep = field(repeat_num)
+        # assign_field() pads skipped fields with an empty Field, which has no
+        # repetition; read it like the empty field it is serialized to
+        rep = field(repeat_num) if field or repeat_num > 1 else ""
 
         if not isinstance(rep, Repetition):
             # leaf

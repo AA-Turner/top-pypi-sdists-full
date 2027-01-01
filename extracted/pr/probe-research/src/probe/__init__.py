@@ -32,10 +32,21 @@ The explicit API has no ambient state and is the implementation underneath:
 from __future__ import annotations
 
 import importlib
+import os as _os
 import sys as _sys
 from typing import TYPE_CHECKING
 
-from . import errors
+# A pytest run loads that module, and a program that only imports pytest does not. Its children inherit the variables.
+# The guard itself asks whether the run is still going.
+if "_pytest.helpconfig" in _sys.modules or "PYTEST_VERSION" in _os.environ or "PYTEST_CURRENT_TEST" in _os.environ:
+    try:
+        _guard = importlib.import_module("._checkout_guard", __name__)
+    except ModuleNotFoundError:  # only a checkout has it: a customer's own tests run as they like
+        pass
+    else:
+        _guard.refuse_real_home()
+
+from . import errors  # noqa: E402 -- the guard runs before any of Probe does
 
 # SDK names load lazily (PEP 562): `import probe` -- or, crucially, `import
 # probe.sdk.<leaf>` for a stdlib-only module like probe.foundation.durable.durable -- must not

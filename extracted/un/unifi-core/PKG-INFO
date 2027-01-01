@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: unifi-core
-Version: 0.4.145
+Version: 0.4.153
 Summary: UniFi controller connectivity: auth, detection, retry, exceptions
 Requires-Python: >=3.13
 Requires-Dist: aiohttp>=3.14.5
@@ -11,6 +11,8 @@ Provides-Extra: access
 Requires-Dist: py-unifi-access>=1.6.1; extra == 'access'
 Provides-Extra: network
 Requires-Dist: aiounifi>=92; extra == 'network'
+Provides-Extra: onepassword
+Requires-Dist: onepassword-sdk<0.6,>=0.5.0; (platform_machine == 'x86_64' or platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'arm64') and extra == 'onepassword'
 Provides-Extra: protect
 Requires-Dist: pyjwt>=2.15.0; extra == 'protect'
 Requires-Dist: uiprotect<17,>=16.16.1; extra == 'protect'

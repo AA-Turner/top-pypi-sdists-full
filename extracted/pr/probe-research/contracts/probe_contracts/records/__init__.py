@@ -79,7 +79,7 @@ from .field_facts import (
 from .file import AnchorLevel, Artifact, ArtifactKind, ArtifactStatus, File, FileDisk, FileStorage
 from .gpu import GPU_STATUS_WORDS, Gpu, GpuStatus
 from .integration import Integration, MirrorSource
-from .job import Job, JobPhase
+from .job import Job, JobEndKind, JobPhase
 from .machine import Machine
 from .member import TEAM_ROLE_LABELS, Member, TeamRole
 from .message import Message, MessageState, SenderKind
@@ -222,6 +222,7 @@ __all__ = [
     "IdentityStrength",
     "Integration",
     "Job",
+    "JobEndKind",
     "JobPhase",
     "Key",
     "LineageEntityType",

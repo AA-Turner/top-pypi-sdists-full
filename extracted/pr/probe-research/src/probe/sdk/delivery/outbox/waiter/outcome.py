@@ -28,6 +28,8 @@ class WaitOutcome(StrEnum):
     #: The server refused the credential, or the outbox is paused: nothing moves until a person acts.
     LOGIN_REFUSED = "login_refused"
     PAUSED = "paused"
+    #: This computer's own switch stops them (Probe off here, or its login refused for good) until a sign-in.
+    RETIRED_HERE = "retired_here"
     #: The rest landed; writes that kept failing were set aside in held/ (R12), or nothing of
     #: the run moved for twice the stall window.
     STALLED = "stalled"
@@ -96,6 +98,8 @@ class WaitResult:
     refusals: list = field(default_factory=list)
     #: For `NO_SENDER`: why no Probe service took the drain (`detached.get_why_not_taken`), None when unknown (T2b).
     no_sender_why: str | None = None
+    #: For `RETIRED_HERE`: the line that says so and what turns Probe on.
+    retired_here: str | None = None
 
     @property
     def is_delivered(self) -> bool:

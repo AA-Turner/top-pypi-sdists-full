@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import itertools
 import operator
 import sys
@@ -11,8 +12,6 @@ from xsdata.formats.converter import converter
 from xsdata.models.enums import NamespaceType
 from xsdata.utils import collections
 from xsdata.utils.namespaces import build_qname, target_uri
-
-NoneType = type(None)
 
 
 class XmlType:
@@ -39,11 +38,16 @@ class MetaMixin:
     def __iter__(self) -> Iterator:
         """Implement iteration."""
         for name in self.__slots__:
-            yield getattr(self, name)
+            if not name.startswith("_"):
+                yield getattr(self, name)
 
     def __repr__(self) -> str:
         """Implement representation."""
-        params = (f"{name}={getattr(self, name)!r}" for name in self.__slots__)
+        params = (
+            f"{name}={getattr(self, name)!r}"
+            for name in self.__slots__
+            if not name.startswith("_")
+        )
         return f"{self.__class__.__qualname__}({', '.join(params)})"
 
 
@@ -91,6 +95,8 @@ class XmlVar(MetaMixin):
         namespaces: List of supported namespaces
         elements: Mapping of qualified name-repeatable elements
         wildcards: List of repeatable wildcards
+        id: Indicates if the value, or the text of a compound field, is an xs:ID
+        idref: Same as id, for xs:IDREF and xs:IDREFS
 
     Attributes:
         qname: Namespace-qualified name of the variable
@@ -108,6 +114,8 @@ class XmlVar(MetaMixin):
     """
 
     __slots__ = (
+        # Lazy caches
+        "_choices_by_type",
         "any_type",
         "clazz",
         "default",
@@ -115,6 +123,8 @@ class XmlVar(MetaMixin):
         "empty_value",
         "factory",
         "format",
+        "id",
+        "idref",
         "index",
         "init",
         "is_attribute",
@@ -144,6 +154,8 @@ class XmlVar(MetaMixin):
         "wrapper_qname",
     )
 
+    _choices_by_type: dict[type, XmlVar]
+
     def __init__(
         self,
         index: int,
@@ -168,7 +180,8 @@ class XmlVar(MetaMixin):
         namespaces: Sequence[str],
         elements: Mapping[str, XmlVar],
         wildcards: Sequence[XmlVar],
-        **kwargs: Any,
+        id: bool,
+        idref: bool,
     ):
         """Initialize the xml var."""
         self.index = index
@@ -192,7 +205,6 @@ class XmlVar(MetaMixin):
         self.namespaces = namespaces
         self.elements = elements
         self.wildcards = wildcards
-        self.wrapper = wrapper
         self.factory = factory
         self.tokens_factory = tokens_factory
 
@@ -213,8 +225,14 @@ class XmlVar(MetaMixin):
         self.is_attribute = False
         self.is_attributes = False
 
+        self.id = id
+        self.idref = idref
+
         if xml_type == XmlType.ELEMENTS:
             self.is_elements = True
+            # Only one of the choices can be plain text
+            self.id = any(choice.id for choice in elements.values())
+            self.idref = any(choice.idref for choice in elements.values())
         elif xml_type == XmlType.ELEMENT or self.clazz:
             self.is_element = True
         elif xml_type == XmlType.ATTRIBUTE:
@@ -227,9 +245,13 @@ class XmlVar(MetaMixin):
             self.is_text = True
 
     @property
-    def element_types(self) -> set[type]:
-        """Return the unique element types."""
-        return {tp for element in self.elements.values() for tp in element.types}
+    def element_types(self) -> tuple[type, ...]:
+        """Return the unique element types, in declaration order."""
+        return tuple(
+            dict.fromkeys(
+                tp for element in self.elements.values() for tp in element.types
+            )
+        )
 
     def find_choice(self, qname: str) -> XmlVar | None:
         """Match and return a choice field by its qualified name.
@@ -247,7 +269,9 @@ class XmlVar(MetaMixin):
         """Match and return a choice field that matches the given value.
 
         Cases:
-            - value is none or empty tokens list: look for a nillable choice
+            - value is none: look for a nillable choice
+            - value is an empty tokens list: look for a nillable tokens choice,
+              or the only tokens choice, the list doesn't tell which one it is
             - value is a dataclass: look for exact type or a subclass
             - value is primitive: look for exact type, test value against
               the converter, or look for a base type
@@ -261,12 +285,45 @@ class XmlVar(MetaMixin):
         """
         is_tokens = collections.is_array(value)
         if value is None or (not value and is_tokens):
-            return self.find_nillable_choice(is_tokens)
+            choice = self.find_nillable_choice(is_tokens)
+            if choice or not is_tokens:
+                return choice
+
+            tokens = [x for x in self.elements.values() if x.tokens]
+            return tokens[0] if len(tokens) == 1 else None
 
         if is_class:
             return self.find_clazz_choice(type(value))
 
         return self.find_primitive_choice(value, is_tokens)
+
+    def find_type_choice(self, value: Any) -> XmlVar | None:
+        """Match and return the choice field with the type of the value.
+
+        The exact type or the base class of a model is first, a choice that
+        supports any type is next, before any type conversions.
+
+        Args:
+            value: A primitive value, a list of tokens or a model instance
+
+        Returns:
+            The choice xml var instance or None if there are no matches.
+        """
+        is_tokens = collections.is_array(value)
+        if is_tokens and not value:
+            return None
+
+        tp = type(value[0]) if is_tokens else type(value)
+        fallback = None
+        for element in self.elements.values():
+            if element.tokens == is_tokens:
+                if tp in element.types:
+                    return element
+
+                if element.any_type and value is not None:
+                    fallback = element
+
+        return self.find_clazz_choice(tp) or fallback
 
     def find_nillable_choice(self, is_tokens: bool) -> XmlVar | None:
         """Find the first nillable choice.
@@ -296,18 +353,26 @@ class XmlVar(MetaMixin):
         Returns:
             The choice xml var instance or None if there are no matches.
         """
-        derived = None
-        for element in self.elements.values():
-            if not element.clazz:
-                continue
+        try:
+            choices_by_type = self._choices_by_type
+        except AttributeError:
+            choices_by_type = {}
+            for element in self.elements.values():
+                if element.clazz:
+                    for tp in element.types:
+                        choices_by_type.setdefault(tp, element)
 
-            if clazz in element.types:
+            self._choices_by_type = choices_by_type
+
+        exact = choices_by_type.get(clazz)
+        if exact is not None:
+            return exact
+
+        for element in self.elements.values():
+            if element.clazz and any(issubclass(clazz, t) for t in element.types):
                 return element
 
-            if derived is None and any(issubclass(clazz, t) for t in element.types):
-                derived = element
-
-        return derived
+        return None
 
     def find_primitive_choice(self, value: Any, is_tokens: bool) -> XmlVar | None:
         """Match and return a choice field that matches the given primitive value.
@@ -320,7 +385,7 @@ class XmlVar(MetaMixin):
             The choice xml var instance or None if there are no matches.
         """
         tp = type(value) if not is_tokens else type(value[0])
-        derived = None
+        fallback = None
         for element in self.elements.values():
             if (element.any_type or element.clazz) or element.tokens != is_tokens:
                 continue
@@ -341,13 +406,25 @@ class XmlVar(MetaMixin):
             # A subclass, e.g. of XmlDateTime, matches its base type when
             # nothing else does. A bool is an int, but isn't written as one.
             if (
-                derived is None
+                fallback is None
                 and tp is not bool
                 and any(issubclass(tp, t) for t in element.types)
             ):
-                derived = element
+                fallback = element
 
-        return derived
+            # Almost any text is also valid base64, a choice with a format
+            # matches a string when nothing else does.
+            if (
+                fallback is None
+                and element.format
+                and all(
+                    converter.test(val, element.types, format=element.format)
+                    for val in (value if is_tokens else (value,))
+                )
+            ):
+                fallback = element
+
+        return fallback
 
     def is_optional(self, value: Any) -> bool:
         """Verify this var is optional and the value matches the default one.
@@ -393,7 +470,7 @@ class XmlVar(MetaMixin):
             if (
                 (not check and uri is None)
                 or check in (uri, NamespaceType.ANY_NS)
-                or (check and check[0] == "!" and check[1:] != uri)
+                or (uri and check.startswith("!") and check[1:] != uri)
             ):
                 return True
 
@@ -425,6 +502,14 @@ class XmlMeta(MetaMixin):
     """
 
     __slots__ = (
+        # Lazy caches
+        "_all_vars",
+        "_attribute_vars",
+        "_children",
+        "_element_vars",
+        "_field_names",
+        "_field_owners",
+        "_vars_by_name",
         "any_attributes",
         "attributes",
         "choices",
@@ -441,6 +526,14 @@ class XmlMeta(MetaMixin):
         "wrappers",
     )
 
+    _all_vars: tuple[XmlVar, ...]
+    _attribute_vars: tuple[XmlVar, ...]
+    _children: dict[str, tuple[XmlVar, ...]]
+    _element_vars: tuple[XmlVar, ...]
+    _field_names: frozenset[str]
+    _field_owners: tuple[type, ...]
+    _vars_by_name: dict[str, tuple[XmlVar, ...]]
+
     def __init__(
         self,
         clazz: type,
@@ -454,7 +547,6 @@ class XmlMeta(MetaMixin):
         attributes: Mapping[str, XmlVar],
         any_attributes: Sequence[XmlVar],
         wrappers: Mapping[str, str],
-        **kwargs: Any,
     ):
         """Initialize the xml meta."""
         self.clazz = clazz
@@ -472,45 +564,92 @@ class XmlMeta(MetaMixin):
         self.wrappers = wrappers
 
     @property
-    def element_types(self) -> set[type]:
-        """Return a unique list of all elements types."""
-        return {
-            tp
-            for elements in self.elements.values()
-            for element in elements
-            for tp in element.types
-        }
-
-    def get_element_vars(self) -> list[XmlVar]:
-        """Return a sorted list of the class element variables."""
-        result = list(
-            itertools.chain(self.wildcards, self.choices, *self.elements.values())
-        )
-        if self.text:
-            result.append(self.text)
-
-        return sorted(result, key=get_index)
-
-    def get_attribute_vars(self) -> list[XmlVar]:
-        """Return a sorted list of the class attribute variables."""
-        result = itertools.chain(self.any_attributes, self.attributes.values())
-        return sorted(result, key=get_index)
-
-    def get_all_vars(self) -> list[XmlVar]:
-        """Return a sorted list of all the class variables."""
-        result = list(
-            itertools.chain(
-                self.wildcards,
-                self.choices,
-                self.any_attributes,
-                self.attributes.values(),
-                *self.elements.values(),
+    def element_types(self) -> tuple[type, ...]:
+        """Return the unique types of all elements, in declaration order."""
+        return tuple(
+            dict.fromkeys(
+                tp
+                for elements in self.elements.values()
+                for element in elements
+                for tp in element.types
             )
         )
-        if self.text:
-            result.append(self.text)
 
-        return sorted(result, key=get_index)
+    def get_element_vars(self) -> tuple[XmlVar, ...]:
+        """Return a sorted tuple of the class element variables."""
+        try:
+            return self._element_vars
+        except AttributeError:
+            text_vars = (self.text,) if self.text else ()
+            result = itertools.chain(
+                self.wildcards, self.choices, *self.elements.values(), text_vars
+            )
+            self._element_vars = tuple(sorted(result, key=get_index))
+            return self._element_vars
+
+    def get_attribute_vars(self) -> tuple[XmlVar, ...]:
+        """Return a sorted tuple of the class attribute variables."""
+        try:
+            return self._attribute_vars
+        except AttributeError:
+            result = itertools.chain(self.any_attributes, self.attributes.values())
+            self._attribute_vars = tuple(sorted(result, key=get_index))
+            return self._attribute_vars
+
+    def get_all_vars(self) -> tuple[XmlVar, ...]:
+        """Return a sorted tuple of all the class variables."""
+        try:
+            return self._all_vars
+        except AttributeError:
+            result = itertools.chain(self.get_element_vars(), self.get_attribute_vars())
+            self._all_vars = tuple(sorted(result, key=get_index))
+            return self._all_vars
+
+    def get_field_names(self) -> frozenset[str]:
+        """Return the names of the class fields in the json/dict documents."""
+        try:
+            return self._field_names
+        except AttributeError:
+            self._field_names = frozenset(
+                var.wrapper or var.local_name for var in self.get_all_vars()
+            )
+            return self._field_names
+
+    def get_field_owners(self) -> tuple[type, ...]:
+        """Return the classes of the mro that declare fields.
+
+        Classes with the same owners have the same fields.
+        """
+        try:
+            return self._field_owners
+        except AttributeError:
+            self._field_owners = tuple(
+                filter(inspect.get_annotations, self.clazz.__mro__)
+            )
+            return self._field_owners
+
+    def find_vars(self, name: str) -> tuple[XmlVar, ...]:
+        """Find all class vars with the given local or wrapper name.
+
+        Args:
+            name: The local or wrapper name
+
+        Returns:
+            A sorted tuple of the matching class vars.
+        """
+        try:
+            return self._vars_by_name.get(name, ())
+        except AttributeError:
+            vars_by_name: dict[str, list[XmlVar]] = {}
+            for var in self.get_all_vars():
+                for key in dict.fromkeys((var.local_name, var.wrapper)):
+                    if key:
+                        vars_by_name.setdefault(key, []).append(var)
+
+            self._vars_by_name = {
+                key: tuple(named_vars) for key, named_vars in vars_by_name.items()
+            }
+            return self._vars_by_name.get(name, ())
 
     def find_attribute(self, qname: str) -> XmlVar | None:
         """Find an attribute var with the given qname.
@@ -565,6 +704,31 @@ class XmlMeta(MetaMixin):
 
     def find_children(self, qname: str) -> Iterator[XmlVar]:
         """Find all class vars that match the given qname.
+
+        Declared element qnames are resolved once, when the meta
+        is built. Any other qname can only match a wildcard.
+
+        Args:
+            qname: The namespace qualified name
+
+        Returns:
+            An iterator of all the class vars that match the given qname.
+        """
+        try:
+            children = self._children.get(qname)
+        except AttributeError:
+            qnames = itertools.chain(
+                self.elements, *(choice.elements for choice in self.choices)
+            )
+            self._children = {name: tuple(self.match_children(name)) for name in qnames}
+            children = self._children.get(qname)
+        if children is None:
+            return self.match_children(qname)
+
+        return iter(children)
+
+    def match_children(self, qname: str) -> Iterator[XmlVar]:
+        """Match all class vars to the given qname.
 
         Go through the elements, choices and wildcards. Sometimes
         a class might contain more than one var with the same

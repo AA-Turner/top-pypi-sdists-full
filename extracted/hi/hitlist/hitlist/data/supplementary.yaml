@@ -1,0 +1,945 @@
+# Supplementary peptide data not in IEDB/CEDAR.
+#
+# Each entry specifies a PMID (linking to pmid_overrides.yaml curation)
+# and a CSV file in the supplementary/ directory.  The 'defaults' dict
+# supplies IEDB-equivalent column values for source classification.
+#
+# Required CSV columns: peptide, mhc_class
+# Optional CSV columns: mhc_restriction (per-peptide allele assignment),
+#     is_potential_contaminant (bool, MS-observed but no binding prediction)
+#
+# When mhc_restriction is absent, the alleles from ms_samples are used
+# during the observations join (but individual peptide→allele assignment
+# is unknown).
+
+# ── Gomez-Zepeda 2024 (PMID 38480730) ─────────────────────────────────
+# Thunder-DDA-PASEF on timsTOF Pro-2.  Per-peptide allele assignments
+# from NetMHCpan 4.1 (SB or WB binders).  Peptides without a predicted
+# binder allele are flagged is_potential_contaminant=True.
+#
+# Source: Nature Comms Supplementary Data S4-S7,
+#         jPOSTrepo JPST002044 / PXD040385
+
+# ── Abelin 2019 MAPTAC (PMID 31495665) ──────────────────────────────
+# NOT in IEDB.  Peptides from Immunity 2019 Supplementary Table S1B.
+# MAPTAC: mono-allelic transfected-antigen presentation (tagged HLA).
+# Class I: 8 alleles, 9,954 peptide-allele pairs (9,424 unique peptides).
+# Class II: 10 alleles (DRB1, DRB3, DPB1, DQB1), 43,503 peptide-allele pairs.
+# DR tissue/PBMC: multi-allelic HLA-DR IP from 2 tissues + 4 PBMC donors.
+# Raw MS: MassIVE MSV000083991.
+#
+# Source: https://ars.els-cdn.com/content/image/1-s2.0-S1074761319303632-mmc2.xlsx
+
+- pmid: 31495665
+  file: abelin_2019_maptac_class1.csv
+  study_label: "Abelin 2019 — MAPTAC class I (8 alleles)"
+  source: "Immunity 2019 Table S1B, sheet DataS1B"
+  note: >
+    8 mono-allelic MAPTAC class I samples. Each allele expressed via tagged
+    HLA in a CELL-LINE MIXTURE (A375 melanoma + Expi293 + HEK293 + HeLa
+    epithelial); mono-allelic pulldowns pool peptides across all hosts, so the
+    source is the mixture, not a single line. (A gene-specific peptide derives
+    from whichever host expresses it — e.g. PRAME from the A375 melanoma.)
+    Per-peptide allele assignment is direct (one allele per IP).
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    cell_name: "cell-line mixture"
+    source_tissue: ""
+    process_type: "No immunization"
+    disease: "healthy"
+
+- pmid: 31495665
+  file: abelin_2019_maptac_class2_dm_arms.csv.gz
+  sha256: 68f05349c5d765ac5cfd508388f5b0fd511e46dbc3c78831e324848514683951
+  size_bytes: 419578
+  study_label: "Abelin 2019 — MAPTAC class II (10 alleles, condition-resolved ±HLA-DM)"
+  source: "Immunity 2019 Table S1B, sheet DataS1B (1-s2.0-S1074761319303632-mmc2.xlsx; SHA-256 78b551cecd395d8650c9696ebdb34f78066f351b83f27d043e0e57880420adbe)"
+  note: >
+    10 mono-allelic MAPTAC class II alleles (6 DRB1, 1 DRB3, 1 DPB1/DPA1, 1 DQB1/DQA1)
+    recovered directly from DataS1B with per-condition attributed_sample_label and exact
+    source_column/source_row locators (#853). Preserves separate dm- (no added HLA-DM
+    co-transfection; endogenous host DM status unmeasured) and dm+ (HLA-DM co-transfection)
+    arms for all four paired alleles (45,636 rows total including 2,133 peptides shared
+    across dm-/dm+, replacing the superseded 43,503-row merged CSV without double counting)
+    and retains complete DP/DQ heterodimer pairs (HLA-DPA1*01:03/DPB1*06:01 and
+    HLA-DQA1*01:02/DQB1*06:04). See abelin_2019_maptac_class2_source.yaml.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    cell_name: "cell-line mixture"
+    source_tissue: ""
+    process_type: "No immunization"
+    disease: "healthy"
+
+- pmid: 31495665
+  file: abelin_2019_dr_tissue.csv
+  sha256: f95bb24097fc26a3272b3fb9942ae7dc8e4800b5a6cea2d9a6d92530d33b073c
+  size_bytes: 210368
+  # DataS1B AA is A375. The adjacent PBMC and tissue columns alone
+  # account for the 6,156 parent identities, including short rows.
+  source_memberships:
+    file: abelin_2019_dr_memberships.csv.gz
+    sha256: 5a439b35f4d34708db9e4f8f65c80a1f7d1ce2e68ad9ce88e1c1b6493dc3ed10
+    size_bytes: 40799
+    workbook_url: https://ars.els-cdn.com/content/image/1-s2.0-S1074761319303632-mmc2.xlsx
+    workbook_sha256: 78b551cecd395d8650c9696ebdb34f78066f351b83f27d043e0e57880420adbe
+    sheet: DataS1B
+    columns:
+      W: {sample_label: PBMC_RG1248, source_tissue: blood, cell_name: PBMC}
+      X: {sample_label: PBMC_RG1104, source_tissue: blood, cell_name: PBMC}
+      Y: {sample_label: PBMC_RG1095, source_tissue: blood, cell_name: PBMC}
+      Z: {sample_label: PBMC_HDSC, source_tissue: blood, cell_name: PBMC}
+      AB: {sample_label: lung tissue (HLA-DR), source_tissue: lung}
+      AC: {sample_label: spleen tissue (HLA-DR), source_tissue: spleen}
+  study_label: "Abelin 2019 — HLA-DR tissue & PBMC"
+  source: "Immunity 2019 Table S1B, sheet DataS1B"
+  note: >
+    Identity rows are one-based data rows of the pinned parent CSV.
+    Each workbook cell links to a sample typed in DataS1A rows 318–325.
+    The DR candidates belong to the preparation. The reported restriction
+    remains class II. Use distinct assay IRIs for the parent count.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Direct Ex Vivo"
+    cell_name: ""
+    source_tissue: ""
+    process_type: "No immunization"
+    disease: "healthy"
+
+# ── Stražar 2023 HLA-II mono-allelic (PMID 37301199) ────────────────
+# Table S2 (mmc3.zip) is a compiled mono-allelic dataset containing
+# rows from this work, IEDB, and Abelin 2019.  To avoid duplicating
+# public sources already present elsewhere in hitlist, we ingest only
+# the current-study subset: dataset == "internal_aff_clean1and2".
+#
+# Source: Immunity 2023 Table S2 / ST_ligands_merged.csv in mmc3.zip
+#         (filtered to the Stražar current-study subset)
+
+- pmid: 37301199
+  file: strazar_2023_hla2.csv.gz
+  study_label: "Stražar 2023 — mono-allelic HLA-II ligands"
+  source: "Immunity 2023 Table S2 / ST_ligands_merged.csv (mmc3.zip)"
+  note: >
+    42 mono-allelic HLA-II heterodimers in Expi293F cells with HLA-DM
+    co-expression and Strep-tag II / Strep-Tactin purification. The
+    published Table S2 merges this work with IEDB and Abelin 2019, so
+    hitlist ingests only the current-study rows (dataset
+    internal_aff_clean1and2): 308,418 peptide-allele pairs across 42
+    alleles.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    cell_name: "Expi293F"
+    source_tissue: "Kidney"
+    process_type: "No immunization"
+    disease: "healthy"
+
+# ── Gomez-Zepeda 2024 (PMID 38480730) ─────────────────────────────────
+# Thunder-DDA-PASEF on timsTOF Pro-2.  Per-peptide allele assignments
+# from NetMHCpan 4.1 (SB or WB binders).  Peptides without a predicted
+# binder allele are flagged is_potential_contaminant=True.
+#
+# Source: Nature Comms Supplementary Data S4-S7,
+#         jPOSTrepo JPST002044 / PXD040385
+
+- pmid: 38480730
+  file: gomez_zepeda_2024_jy.csv
+  study_label: "Gomez-Zepeda 2024 — JY HLA-I peptides"
+  source: "Nature Comms S5+S6 (deep profiling) + S3+S4 (method comparison)"
+  note: >
+    20,983 unique 8-15aa HLA-I peptides from JY EBV-LCL, merged across
+    deep-profiling (S5, 3 bio-reps × WT/S1-spike/S2-spike) and method-
+    comparison (S3, Thunder-DDA-PASEF 300ms) experiments.  15,110 have
+    NetMHCpan allele assignments; 5,873 are potential contaminants.
+    JY alleles: A*02:01, B*07:02, C*07:02.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone (EBV transformed, B-LCL)"
+    cell_name: "JY"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "healthy"
+
+- pmid: 38480730
+  file: gomez_zepeda_2024_hela.csv
+  study_label: "Gomez-Zepeda 2024 — HeLa HLA-I peptides"
+  source: "Nature Comms S3+S4 (method comparison)"
+  note: >
+    10,356 unique 8-15aa HLA-I peptides from HeLa cervical carcinoma,
+    Thunder-DDA-PASEF 300ms.  8,459 have NetMHCpan allele assignments.
+    HeLa alleles: A*68:02, B*15:03, C*12:03.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    cell_name: "HeLa"
+    source_tissue: "Cervix"
+    process_type: "Occurrence of cancer"
+    disease: "cervical cancer"
+
+- pmid: 38480730
+  file: gomez_zepeda_2024_skmel37.csv
+  study_label: "Gomez-Zepeda 2024 — SK-MEL-37 HLA-I peptides"
+  source: "Nature Comms S3+S4 (method comparison)"
+  note: >
+    11,491 unique 8-15aa HLA-I peptides from SK-MEL-37 melanoma,
+    Thunder-DDA-PASEF 300ms.  8,891 have NetMHCpan allele assignments.
+    SK-MEL-37 alleles: A*02:01, A*11:01, B*15:01, B*56:01, C*01:02.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    cell_name: "SK-MEL-37"
+    source_tissue: "Skin"
+    process_type: "Occurrence of cancer"
+    disease: "melanoma"
+
+- pmid: 38480730
+  file: gomez_zepeda_2024_raji.csv
+  study_label: "Gomez-Zepeda 2024 — Raji HLA-I peptides"
+  source: "Nature Comms S5+S6 (deep profiling)"
+  note: >
+    24,325 unique 8-15aa HLA-I peptides from Raji Burkitt's lymphoma
+    EBV-LCL, 3 bio-reps × WT/S1-spike/S2-spike.  17,328 have NetMHCpan
+    allele assignments.  Raji alleles: A*03:01, B*15:10, C*03:04, C*04:01.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone (EBV transformed, B-LCL)"
+    cell_name: "Raji"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "Burkitt's lymphoma"
+
+- pmid: 38480730
+  file: gomez_zepeda_2024_plasma.csv
+  study_label: "Gomez-Zepeda 2024 — Plasma HLA-I peptides"
+  source: "Nature Comms S3+S4 (method comparison)"
+  note: >
+    1,397 unique 8-15aa HLA-I peptides from 5mL commercial human plasma,
+    Thunder-DDA-PASEF 300ms.  973 have NetMHCpan allele assignments.
+    Donor HLA typing unknown.
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Direct Ex Vivo"
+    cell_name: ""
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "healthy"
+
+# ── Shapiro 2025 HAP1 HLA-I APM CRISPR KO panel (PMID 40113210) ─────
+# Per-sample peptide tables from MCP supplementary mmc6.csv (Europe
+# PMC PMC12090245).  Each CSV here is the union of peptides observed
+# in ≥1 of 3 biological replicates for that condition.  Per-peptide
+# allele attribution is not provided in mmc6 (the table is sample x
+# peptide sampling density); the YAML ms_samples entries provide the
+# multi-allelic context (HLA-A*02:01 + HLA-B*40:01 + HLA-C*03:04).
+# Issues #54.
+#
+# Source: MCP 2025, doi:10.1016/j.mcpro.2025.100951
+#         Europe PMC supplementary bundle for PMC12090245
+
+# Per-CSV ``cell_name`` carries the KO label (e.g. "HAP1 B2M KO")
+# rather than just "HAP1".  This lets the v1.30.30 sample resolver's
+# cell_name tie-break route each CSV's peptides to the matching
+# ms_sample in the Shapiro 2025 PMID 40113210 entry: all 12 samples
+# share the same allele set (HLA-A*02:01 + HLA-B*40:01 + HLA-C*03:04)
+# and supplementary rows carry no per-peptide allele attribution, so
+# cell_name is the only discriminator between samples.
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_wildtype.csv
+  study_label: "Shapiro 2025 — HAP1 wildtype"
+  typed_ms_sample: "HAP1 wildtype"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 wildtype"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_b2m_ko.csv
+  study_label: "Shapiro 2025 — HAP1 B2M KO"
+  # B2M knockout is the study background control; retain detections without candidate presenters.
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 B2M KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_calr_ko.csv
+  study_label: "Shapiro 2025 — HAP1 CALR KO"
+  typed_ms_sample: "HAP1 CALR KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 CALR KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_canx_ko.csv
+  study_label: "Shapiro 2025 — HAP1 CANX KO"
+  typed_ms_sample: "HAP1 CANX KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 CANX KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_erap1_ko.csv
+  study_label: "Shapiro 2025 — HAP1 ERAP1 KO"
+  typed_ms_sample: "HAP1 ERAP1 KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 ERAP1 KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_ganab_ko.csv
+  study_label: "Shapiro 2025 — HAP1 GANAB KO"
+  typed_ms_sample: "HAP1 GANAB KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 GANAB KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_irf2_ko.csv
+  study_label: "Shapiro 2025 — HAP1 IRF2 KO"
+  typed_ms_sample: "HAP1 IRF2 KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 IRF2 KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_pdia3_ko.csv
+  study_label: "Shapiro 2025 — HAP1 PDIA3 KO"
+  typed_ms_sample: "HAP1 PDIA3 KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 PDIA3 KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_sppl3_ko.csv
+  study_label: "Shapiro 2025 — HAP1 SPPL3 KO"
+  typed_ms_sample: "HAP1 SPPL3 KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 SPPL3 KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_tap1_ko.csv
+  study_label: "Shapiro 2025 — HAP1 TAP1 KO"
+  typed_ms_sample: "HAP1 TAP1 KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 TAP1 KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_tap2_ko.csv
+  study_label: "Shapiro 2025 — HAP1 TAP2 KO"
+  typed_ms_sample: "HAP1 TAP2 KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 TAP2 KO"
+
+- pmid: 40113210
+  file: shapiro_2025_hap1_tapbp_ko.csv
+  study_label: "Shapiro 2025 — HAP1 TAPBP KO"
+  typed_ms_sample: "HAP1 TAPBP KO"
+  source: "MCP supplementary mmc6.csv (PMC12090245)"
+  defaults:
+    host: "Homo sapiens (human)"
+    species: "Homo sapiens"
+    source_organism: "Homo sapiens"
+    culture_condition: "Cell Line / Clone"
+    source_tissue: "Blood"
+    process_type: "No immunization"
+    disease: "chronic myelogenous leukemia"
+    cell_name: "HAP1 TAPBP KO"
+
+# Meurer 2021 — PXD017154 native HLA-DP/DM source recovery (#895).
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp10_a.csv.gz
+  sha256: f75037be9c7720ab395a9cd621c99e8cc818a97088c057a9929bc2c6ec0d308e
+  size_bytes: 225481
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP10_A
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP10_A
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp10_b.csv.gz
+  sha256: 426cf772fc1bd55760d450853fd5236c18f5425964cdadaeda097eb1c8ba8bed
+  size_bytes: 257922
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP10_B
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP10_B
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp10_dm_a.csv.gz
+  sha256: 9eb5768e1e49adeeb04b61161b47a9fb0965489bf37eb657e05fc2167fad9f56
+  size_bytes: 116050
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP10_DM_A
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP10_DM_A
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp10_dm_b.csv.gz
+  sha256: 8acf7269bca17a7340b6aec0708723785ed8a522e969d97ac802f4b61d32ac1d
+  size_bytes: 118150
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP10_DM_B
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP10_DM_B
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp401_dm_a.csv.gz
+  sha256: 430507001d7390e4873a67852316418749d1f916c7af2a18d8a192518162be89
+  size_bytes: 117790
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP401_DM_A
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP401_DM_A
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp401_dm_b.csv.gz
+  sha256: 4a031ff2cff92e62e2f73a6d9dd5d93c6c45b515ff80684d49eb3e78479d81e9
+  size_bytes: 139870
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP401_DM_B
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP401_DM_B
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp402_a.csv.gz
+  sha256: 89f3761fce8d419bb6d68570be24e5dc8f977c641900e55a97cf233a0a1c2da2
+  size_bytes: 223025
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP402_A
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP402_A
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp402_b.csv.gz
+  sha256: 426431316bec44860ad88514015ba50d04e95dbd5144d621ccecdec76dc36b23
+  size_bytes: 213085
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP402_B
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP402_B
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp402_dm_a.csv.gz
+  sha256: f09c09fd026ff32bddcc0641042d5ce4238292991d5f34b058cd122468f5cdb5
+  size_bytes: 108650
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP402_DM_A
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP402_DM_A
+- pmid: 33025005
+  file: meurer_2021_dp_dm_dp402_dm_b.csv.gz
+  sha256: abf2c29e2df994f6590b04ff232aeca3882469798bf703cf9ce4626ebf82523b
+  size_bytes: 82981
+  study_label: Meurer 2021 — HLA-DP/DM HeLa DP402_DM_B
+  source: PXD017154 original MSF native high-confidence PSMs; https://github.com/pirl-unc/presto/tree/e21d6dbf135400b5d8a598fca4016a8cbc217f53/experiments/2026-11-10_1454_codex_dp-dm-source-recovery
+  note: Biological-sample peptide detections, technical acquisitions collapsed with native PSM/file/form
+    lineage retained. Conservative unmodified, unique visible rank-1, protein-mapped subset; no-DP controls
+    and control-overlap sequences excluded. No affinity, abundance, or nondetection-negative labels.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: HeLa
+    source_tissue: Cervix
+    disease: cervical cancer
+    attributed_sample_label: DP402_DM_B
+- pmid: 29115832
+  file: nielsen_2018_bola_class1.csv.gz
+  sha256: 3fb60f3e917c0c26964f09a217d590415820fc4e0afa7e1207b57fd55d9efb36
+  size_bytes: 378684
+  study_label: Nielsen 2018 — BoLA class I cellular immunopeptidome (A18/A10/A14, PXD008151)
+  source: PRIDE PXD008151 original PEAKS mzIdentML files (5 bovine cell lines); J Proteome Res 2018 (doi:10.1021/acs.jproteome.7b00675)
+  note: >
+    First non-human cellular MS immunopeptidome supplement in hitlist (#980).
+    36,943 peptide-sample detections (27,314 distinct peptides) from 5 bovine lymphoblast
+    cell lines spanning BoLA class I haplotypes A18 (641_A18_Tpm, monoallelic BoLA-6*013:01),
+    A10 (1011_A10_Tpm, 500004_A10; BoLA-2*012:01;BoLA-3*002:01), and A14 (104003_A14,
+    2229_A14_Tpm; BoLA-1*023:01;BoLA-4*024:01;BoLA-2*025:01). Derived deterministically
+    from passThreshold="true" non-decoy PSMs in all 5 PRIDE PXD008151 mzid files;
+    per-sample measured haplotype alleles preserved in host_mhc_types without predicted
+    deconvolution. See nielsen_2018_bola_class1_source.yaml.
+  defaults:
+    host: Bos taurus (cattle)
+    species: Bos taurus
+    source_organism: Bos taurus
+    culture_condition: Cell Line / Clone
+    cell_name: Lymphoblast
+    source_tissue: Blood
+    process_type: No immunization
+    disease: healthy
+- pmid: 33901176
+  file: halabi_2021_chicken_blb_class2.csv.gz
+  sha256: 84e2b960c2cffbf407f7d9fe77ee31ffc27172e82bdda2cd88f2b7aacef6fb2b
+  size_bytes: 339170
+  study_label: Halabi 2021 — chicken MHC class II (M11 B2/B2 bursal B cells, PXD023954)
+  source: PLOS Biology 2021 S1-S6 Data (PMC8101999, CC-BY 4.0) & PRIDE PXD023954; doi:10.1371/journal.pbio.3001057
+  note: >
+    First chicken (Gallus gallus) MHC class II cellular MS immunopeptidome supplement (#980).
+    18,433 peptidoform-sample detections (17,785 with length >= 12 aa; 8,680 distinct peptides)
+    from primary ex vivo bursal B cells of homozygous M11 (B2/B2) chickens across 6 experiments
+    (2018 RB-1B, 2019 uninfected, 2019 RB-1B, 2019 CVI988, 2020 RB-1B, 2020 CVI988; mAb 2G11).
+    Preserves measured B2 genotype (Gaga-BLB1*02:01;Gaga-BLB2*02:01) in host_mhc_types without
+    substituting Gibbs-cluster motif predictions, per-row methionine oxidation PTMs (OX(M*)),
+    and per-row Gallus gallus vs Gallid alphaherpesvirus 2 (MDV) source_organism.
+    See halabi_2021_chicken_blb_class2_source.yaml.
+  defaults:
+    host: Gallus gallus (chicken)
+    species: Gallus gallus
+    source_organism: Gallus gallus
+    culture_condition: Primary Cells
+    cell_name: Bursal B cell
+    source_tissue: Bursa of Fabricius
+    process_type: No immunization
+    disease: healthy
+- pmid: 42970346
+  file: harrison_2026_chicken_bf2_2101_class1.csv.gz
+  sha256: a9571c7abb6ea8a928403a09998d2991aa00ff606e6a38dbe18c67881498135f
+  size_bytes: 54703
+  study_label: Harrison 2026 — chicken AVOL-1 (B21/B21) MHC class I cellular immunopeptidome
+  source: eLife 2026 Figure 17-source data 1 (PMC13727077, CC-BY 4.0); doi:10.7554/eLife.111098
+  note: >
+    3,818 distinct cellular MHC class I peptides eluted from chicken AVOL-1 (B21/B21) cells
+    using pan-class-I mAb F21-2 (PEAKS Studio, TripleTOF + Q Exactive; #980). Retains measured
+    diploid B21 genotype (Gaga-BF2*21:01;Gaga-BF1*21:01; dominant BF2*21:01 + trace BF1*21:01)
+    in host_mhc_types and per-row source_organism (3,807 Gallus gallus, 9 Reticuloendotheliosis
+    virus, 2 unresolved #N/A accessions). Excludes Figure 11 in-vitro double-substitution
+    library data. See harrison_2026_chicken_bf2_2101_class1_source.yaml.
+  defaults:
+    host: Gallus gallus (chicken)
+    species: Gallus gallus
+    source_organism: Gallus gallus
+    culture_condition: Cell Line / Clone
+    cell_name: AVOL-1
+    source_tissue: Blood
+    process_type: No immunization
+    disease: healthy
+- pmid: 36146698
+  file: motz_2022_pig_sla_class1.csv.gz
+  sha256: f1a32c3b489016708bf057d815dbf96e62b8aa10d95f9d80e4973363dc190dd5
+  size_bytes: 7300
+  study_label: Mötz 2022 — porcine alveolar macrophage SLA class I immunopeptidome (PXD035499)
+  source: PRIDE PXD035499 PeptideShaker mzIdentML files (PMC9502253, CC-BY 4.0); doi:10.3390/vaccines10091454
+  note: >
+    First porcine (Sus scrofa) cellular self-immunopeptidome supplement in hitlist (#980).
+    362 arm-level peptidoform detections (354 distinct peptides: 355 Sus scrofa self rows /
+    347 distinct self peptides across 4 mock-infected primary PAM replicates B01-B04 +
+    7 Betaarterivirus suid 1 [PRRSV-1 AUT15-33] peptides across 4 infected PAM replicates
+    B05-B08; mAb PT85A, PeptideShaker v2.2.5 rank=1 passThreshold="true" excluding decoys).
+    Preserves exact mzIdentML modifications, replicate_runs / n_replicates support, exact
+    arm attributed_sample_label, and honest low-resolution SLA-I haplotype typing
+    (Lr-Hp 35.0 / 24.0 mod) as 'SLA class I'.
+    See motz_2022_pig_sla_class1_source.yaml.
+  defaults:
+    host: Sus scrofa (pig)
+    species: Sus scrofa
+    source_organism: Sus scrofa
+    culture_condition: Primary Cells
+    cell_name: Alveolar macrophage
+    source_tissue: Lung
+    process_type: No immunization
+    disease: healthy
+- pmid: 39452141
+  file: celis_giraldo_2024_pig_sla_class2.csv.gz
+  sha256: 9af0e44a49f4c23c8b07b55ec81c35ae85726fa137abcba18b3ed3900c90e397
+  size_bytes: 1494
+  study_label: Celis-Giraldo 2024 — porcine macrophage SLA class II immunopeptidome (PMC11505383)
+  source: Biology (Basel) 2024 Tables 2 & 4 + Supplementary Table S22 (PMC11505383, CC-BY 4.0); doi:10.3390/biology13100832
+  note: >
+    First porcine (Sus scrofa) MHC class II (SLA-DR/SLA-DQ) cellular MS supplement in hitlist (#980).
+    99 published eluted MHC-II peptides (89 with length >= 12 aa: 68 Sus scrofa self nested sets
+    across 3 homozygous SLA-II genotyped pigs [Lr-0.23, Lr-0.12, Lr-0.21] + 31 Salmonella enterica
+    serovar Typhimurium bacterial peptides; PEAKS Studio 12 XPRO, 1% FDR). Preserves measured
+    homozygous SLA-DRB1/SLA-DQB1 genotypes in host_mhc_types and per-row source_organism.
+    See celis_giraldo_2024_pig_sla_class2_source.yaml.
+  defaults:
+    host: Sus scrofa (pig)
+    species: Sus scrofa
+    source_organism: Sus scrofa
+    culture_condition: Primary Cells
+    cell_name: Macrophage
+    source_tissue: Blood
+    process_type: No immunization
+    disease: healthy
+- pmid: 41227428
+  file: gao_2025_pig_pk15_fmdv_sla_class1.csv.gz
+  sha256: d503b9908dd34c2ffd04b9739f929cf0c3719340dc8b813801a8dbc2809816d1
+  size_bytes: 1173
+  study_label: Gao 2025 — porcine PK15 SLA class I FMDV O-VP1 eluted peptides (PMC12606743)
+  source: Animals (Basel) 2025 Table 2 (PMC12606743, CC-BY 4.0); doi:10.3390/ani15213097
+  note: >
+    33 cellular acid-eluted peptidoforms (from 37 Table 2 entries; 30 distinct peptides) derived
+    from FMDV O-serotype VP1 in stably transfected pEGFP-N1-VP1/PK15 porcine kidney cells
+    (Orbitrap Fusion Lumos, Proteome Discoverer 2.1; #980). Retains measured PK15 SLA-I genotype
+    (SLA-1*04:01;SLA-2*04:02:01;SLA-3*xd) in host_mhc_types and Table 2 PTM annotations.
+    See gao_2025_pig_pk15_fmdv_sla_class1_source.yaml.
+  defaults:
+    host: Sus scrofa (pig)
+    species: Sus scrofa
+    source_organism: Foot-and-mouth disease virus
+    culture_condition: Cell Line / Clone
+    cell_name: PK15
+    source_tissue: Kidney
+    process_type: No immunization
+    disease: healthy
+- pmid: 33858848
+  file: marcu_2021_hla_ligand_atlas_iedb_gap.csv.gz
+  sha256: c52502412254a64008eade6303626092ab50d64f3f32a290a79a839da54e5652
+  size_bytes: 166596
+  study_label: "Marcu 2021 — HLA Ligand Atlas 2020.12 (peptides absent from IEDB mirror)"
+  source: "HLA Ligand Atlas release 2020.12 (https://hla-ligand-atlas.org/data; PXD019643; CC BY 4.0); doi:10.1136/jitc-2020-002071"
+  note: >
+    18,444 donor x tissue x HLA-class observations (10,306 unique valid 20-AA peptides:
+    545 HLA-I + 17,899 HLA-II) from HLA Ligand Atlas 2020.12 whose peptide sequences
+    are completely absent from IEDB's PMID 33858848 mirror (zero peptide overlap,
+    preventing double-counting). Every row carries exact 4-digit donor HLA-I or
+    paired HLA-II alleles from donors.tsv.gz and organ/donor provenance (#705).
+    See marcu_2021_hla_ligand_atlas_iedb_gap_source.yaml.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Direct Ex Vivo
+    cell_name: cell found in tissue
+    source_tissue: ""
+    process_type: No immunization
+    disease: healthy
+- pmid: 27869121
+  file: bassani_sternberg_2016_melanoma.csv.gz
+  sha256: bce90b1dbed68d58d797d1528324106e7f75226e49ef963b140f0a9bb6259014
+  size_bytes: 3996896
+  study_label: "Bassani-Sternberg 2016 — 25 melanoma patients HLA-I & HLA-II immunopeptidomes (PMC5121339)"
+  source: "Nature Communications 2016 Supplementary Data 2 (ncomms13404-s3.xlsx / MOESM1318_ESM.xlsx; PMC5121339; PXD004894; CC BY 4.0; SHA-256 ea40af6e865fe9f501e826a5ba4080b8ad507f75a4659b8986f3135dab877f16)"
+  note: >
+    173,626 patient x HLA-class positive observations (148,990 HLA-I across 25 snap-frozen
+    melanoma resections + 24,636 sequential HLA-II across 21 resections) from Supplementary
+    Data 2 (#1169). Preserves per-patient attributed_sample_label, verbatim MaxQuant
+    Modifications (distinguishing unmodified vs PTM forms), PEP, log2 intensity, 1-based Excel
+    source_row/source_column locators, and an explicit in_class_ii_pulldown flag so MHCflurry's
+    historical 44,150-row / 35,969-peptide Mel-8/12/15/16 class-II overlap filter stays 100%
+    reproducible without discarding valid source observations. Retains verified Supplementary
+    Table 2 NGS 4-digit typing for Mel-8, Mel-12, Mel-15, and Mel-16, 2-digit HLAminer typing
+    for Mel-5 (HLA-A*01;HLA-A*25;HLA-B*08;HLA-B*18), and leaves untyped patients and HLA-II
+    pulldowns honestly untyped (never collapsing multiallelic samples to a single allele).
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Direct Ex Vivo
+    cell_name: cell found in tissue
+    source_tissue: Skin
+    process_type: No immunization
+    disease: Melanoma
+- pmid: 27841757
+  file: pearson_2016_bs2017_s2.csv.gz
+  sha256: f6f248a85f088a2d17289e0c9620d027edeac56ae252d8cb841d4f7577b61c72
+  size_bytes: 1287964
+  study_label: "Pearson 2016 — 18 B-LCL donors unfiltered MaxQuant reanalysis (Bassani-Sternberg 2017 S2; PXD004023)"
+  source: "PLoS Comput Biol 2017 S2 Dataset (PMC5584980.1/pcbi.1005725.s003.zip Dataset2/Dataset2.txt; CC BY 4.0; SHA-256 718ae55af60b6d472d3aa94f2d7f96cdcc71c818e28de7ffaa0e9ae1a96b69c8) reanalyzing Pearson 2016 PXD004023 (PMID 27841757)"
+  note: >
+    47,050 donor x peptide positive observations (22,302 distinct peptides) across all 18
+    Pearson 2016 EBV-LCL donors (pat_AC2..pat_ST) from Bassani-Sternberg et al. 2017 S2
+    Dataset (PMID 28832583), which reprocessed PRIDE PXD004023 raw MS files with MaxQuant
+    1.5.3.2 without affinity-prediction filtering (#1170). Preserves original PMID 27841757
+    and PXD004023 provenance alongside reanalysis_pmid=28832583, linear raw intensity, PEP,
+    Andromeda score, and 1-based row/column locators. Retains verified 4-digit donor HLA-A/B
+    (and HLA-C where typed in Pearson 2016 Table S1 / Bassani-Sternberg 2017 Table S1A),
+    explicitly omitting HLA-C for the 10 donors without HLA-C typing and never collapsing
+    multiallelic donors to single-allele restrictions. Kept strictly separate from S1
+    Dataset (PXD005231 / PMID 28832583).
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: B-LCL
+    source_tissue: Blood
+    process_type: No immunization
+    disease: healthy
+- pmid: 24616531
+  file: mommen_2014_gr_ethcd.csv.gz
+  sha256: a5d9d982002905373fb4f9b5b698357fbdfc92382399e78d9b2102f628db2e28
+  size_bytes: 344708
+  study_label: "Mommen 2014 — GR EBV-LCL HLA-I ligands across EThcD & 6 paired fragmentation methods (PMC3970485)"
+  source: "PNAS 2014 Dataset S1 (sd01.xlsx; PMC3970485; SHA-256 fcea3b02eb78425245eb246d2b506233207592eb0abc94db913d5f96f34b88e6; archived in openvax/mhcflurry pre-1.7.0 data_published.20200501.tar.bz2)"
+  note: >
+    13,074 unique (peptide, peptide_modifications) observations (12,202 distinct sequences,
+    including 100% of the 3,306 legacy EThcD-sheet sequences flagged via in_ethcd_sheet=true)
+    aggregated across all 7 fragmentation/fractionation acquisition sheets (CID-FT, HCD,
+    ETD-FT, Sequential CIDHCD, EThcD, SCX sequential CIDHCD, SCX EThcD; 33,768 total PSMs)
+    from the single GR EBV-LCL specimen (#1171). Repeated detections across fragmentation
+    methods are collapsed per peptidoform on GR (EBV-LCL) with fragmentation_methods and
+    n_psm_detections preserved so methods are never treated as independent specimens.
+    Preserves the paper's reported low-resolution 2-digit HLA genotype verbatim
+    (HLA-A*01;HLA-A*03;HLA-B*07;HLA-B*27;HLA-C*02;HLA-C*07) without guessing 4-digit alleles.
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: GR
+    source_tissue: Blood
+    process_type: No immunization
+    disease: healthy
+- pmid: 25576301
+  file: bassani_sternberg_2015_iedb_gap.csv.gz
+  sha256: c3b8ad19a6d1e205069bfaef1a3f1271bea49e943145ea4f54a0cf508c70386a
+  size_bytes: 353
+  study_label: "Bassani-Sternberg 2015 — 3 confirmed replicate-supported IEDB gap peptides (PMC4349985)"
+  source: "Mol Cell Proteomics 2015 Table S4 (PMC4349985.1/supp_M114.042812_mcp.M114.042812-4.xlsx; CC BY 4.0; SHA-256 31e24575ad8c2ba84cc1535ec34af1a07134fdff7f84f1534ea9bb235e810917)"
+  note: >
+    Recovers the 3 replicate-supported (>=2 positive biological replicates) peptides present
+    in Bassani-Sternberg 2015 Table S4 but omitted from the IEDB PMID 25576301 mirror (#1173):
+    FLDITNPKA (JY, 2/3 replicates, row 5258), GSHSMRYFH (HCT116, 3/3 replicates, row 6487),
+    and TWAGSHSMRY (HCT116, 3/3 replicates, row 20413).
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: ""
+    source_tissue: ""
+    process_type: No immunization
+    disease: ""
+- pmid: 27600516
+  file: gloger_2016_iedb_gap.csv.gz
+  sha256: d531136a3b6163749f7e606b8df32235146d211b7190a136f9771f0cc5dd0ec2
+  size_bytes: 296
+  study_label: "Gloger 2016 — SK-Mel-5 confirmed IEDB gap peptide VLAPEGSVPNK (PMC5509013)"
+  source: "Gloger et al., Cancer Immunol Immunother 2016 supplemental list (27600516.peptides.csv; SHA-256 7e980ba1ccfe5106ef0d3d12e4cef631befe6092dffff5f4b54bbdba9d573e3d)"
+  note: >
+    Recovers the single missing SK-Mel-5 peptide VLAPEGSVPNK (line 12022; canonical human
+    HLA-A*11:01/A*03:01 ligand confirmed in >50 human MS cohorts; IEDB PMID 27600516 mirror
+    carries single-letter variant VLAPEGSVANK; #1173).
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: SK-Mel-5
+    source_tissue: Skin
+    process_type: No immunization
+    disease: Melanoma
+- pmid: 32157095
+  file: chong_2020_noncanonical.csv.gz
+  sha256: 922c863cd42afe333deaaf391a585f9f99239fa93539a67ce700807ad6073d76
+  size_bytes: 18455
+  study_label: "Chong 2020 — proteogenomic non-canonical HLA ligands (lncRNA, TE, ribo-seq ORFs; PMC7064602)"
+  source: "Nat Commun 2020 Supplementary Data 3/5/6 (PMC7064602.1/41467_2020_14968_MOESM5_ESM.xlsx, MOESM7, MOESM8; CC BY 4.0; MOESM5 SHA-256 9594abe26345ed103ff40bc22067b10e89d3cefcb5214bcc80ccaf1684636d26)"
+  note: >
+    575 sample-resolved non-canonical HLA ligand observations (511 unique peptides, recovering
+    50 absent from IEDB PMID 32157095; 1 decoy excluded) across 7 melanoma lines and 2 lung
+    tumor/matched-normal patients (lncRNA, transposable elements, and ribo-seq uORF/dORF/
+    N-extension/novel ORFs), preserving exact 4-digit sample HLA-A/B/C genotypes, DAC vs
+    untreated/normal conditions, PRM validation status (MOESM8), and deamidation ambiguity
+    flags (MOESM7) (#42).
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Cell Line / Clone
+    cell_name: ""
+    source_tissue: ""
+    process_type: No immunization
+    disease: ""
+- pmid: 35239002
+  file: nelde_2022_uorf_ligands.csv.gz
+  sha256: 0b68160a026673d74613494cd6d04e363619f840b99fa63dfc4b474c21c668d2
+  size_bytes: 6919
+  study_label: "Nelde 2022 — uORF-derived HLA class I ligands across AML, CLL, melanoma, OvCa, and benign cohorts (PMC8894207)"
+  source: "Cell Mol Life Sci 2022 Supplementary Table 2 (PMC8894207.2/18_2022_4145_MOESM2_ESM.xlsx; CC BY 4.0; SHA-256 9630d22ec4a5520d67b23d545ab56603a2c8f7a44f4dc27c09f90454aebdedd2)"
+  note: >
+    204 cohort-resolved uORF-derived HLA-I ligand observations (125 unique uORF peptides,
+    recovering 42 absent from IEDB PMID 35239002) across AML (n=15), CLL (n=15), melanoma
+    (n=5), ovarian carcinoma (n=10), and benign (n=45) cohorts, preserving source uORF gene,
+    RefSeq transcript, start codon (AUG/CUG/UUG), tumor-specificity group, and honest 2-digit
+    or class-level HLA restrictions (#42).
+  defaults:
+    host: Homo sapiens (human)
+    species: Homo sapiens
+    source_organism: Homo sapiens
+    culture_condition: Direct Ex Vivo
+    cell_name: ""
+    source_tissue: Blood
+    process_type: No immunization
+    disease: ""

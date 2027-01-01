@@ -313,6 +313,8 @@ class SubscriptionsResource(SyncAPIResource):
         metadata: Optional[MetadataParam] | Omit = omit,
         next_billing_date: Union[str, datetime, None] | Omit = omit,
         pause: Optional[bool] | Omit = omit,
+        pause_at_next_billing_date: Optional[bool] | Omit = omit,
+        resumes_at: Union[str, datetime, None] | Omit = omit,
         status: Optional[SubscriptionStatus] | Omit = omit,
         subscription_period_count: Optional[int] | Omit = omit,
         subscription_period_interval: Optional[TimeInterval] | Omit = omit,
@@ -330,6 +332,11 @@ class SubscriptionsResource(SyncAPIResource):
         """
         Args:
           cancel_at_next_billing_date: When set, the subscription will remain active until the end of billing period
+
+              An on-demand subscription has no next billing date. For it, `true` fails with
+              400, unless the same request sends `disable_on_demand`. `false` removes a
+              scheduled cancel. To cancel an on-demand subscription now, send
+              `status: cancelled`.
 
           cancellation_comment: Free-text cancellation comment (only valid when cancelling or scheduling
               cancellation).
@@ -349,6 +356,17 @@ class SubscriptionsResource(SyncAPIResource):
           pause: Removed. Use `status: paused` to pause and `status: active` to resume. This
               field always fails with 422, so a caller still on it gets a loud error instead
               of a silent no-op.
+
+          pause_at_next_billing_date: `true` pauses the subscription at `next_billing_date`, the end of the paid
+              period. `false` removes the scheduled pause and its resume date. Send it alone,
+              or with `resumes_at`.
+
+          resumes_at: The date of the automatic resume. On the resume date, the subscription becomes
+              `active` again and starts a new period. `null` removes the date. No field keeps
+              the current value.
+
+              Send it with `pause_at_next_billing_date: true`, with `status: paused`, or alone
+              for a subscription that is paused or has a scheduled pause.
 
           status: Set to `cancelled` to cancel the subscription. See `cancel_reason`,
               `cancellation_feedback`, `cancellation_comment`, and
@@ -406,6 +424,8 @@ class SubscriptionsResource(SyncAPIResource):
                     "metadata": metadata,
                     "next_billing_date": next_billing_date,
                     "pause": pause,
+                    "pause_at_next_billing_date": pause_at_next_billing_date,
+                    "resumes_at": resumes_at,
                     "status": status,
                     "subscription_period_count": subscription_period_count,
                     "subscription_period_interval": subscription_period_interval,
@@ -835,6 +855,7 @@ class SubscriptionsResource(SyncAPIResource):
         ]
         | Omit = omit,
         customer_id: str | Omit = omit,
+        in_trial: bool | Omit = omit,
         locale: str | Omit = omit,
         next_billing_date_gte: Union[str, datetime] | Omit = omit,
         next_billing_date_lte: Union[str, datetime] | Omit = omit,
@@ -874,6 +895,13 @@ class SubscriptionsResource(SyncAPIResource):
           currency: Filter by currency
 
           customer_id: Filter by customer id
+
+          in_trial:
+              Filter by the trial. `true` gives the subscriptions with a trial that runs now:
+              `status` is `active` and `trial_end` is after the current time. `false` gives
+              all other subscriptions. For a business with a very large number of
+              subscriptions, `false` can use all of the time of a list query. Then add a
+              filter, for example `created_at_gte`.
 
           locale: Shows the translated name, description and unit of the catalog entities in this
               locale. The value must be a code from `GET /locales`, for example `fr`. A field
@@ -942,6 +970,7 @@ class SubscriptionsResource(SyncAPIResource):
                         "created_at_lte": created_at_lte,
                         "currency": currency,
                         "customer_id": customer_id,
+                        "in_trial": in_trial,
                         "locale": locale,
                         "next_billing_date_gte": next_billing_date_gte,
                         "next_billing_date_lte": next_billing_date_lte,
@@ -1969,6 +1998,8 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
         metadata: Optional[MetadataParam] | Omit = omit,
         next_billing_date: Union[str, datetime, None] | Omit = omit,
         pause: Optional[bool] | Omit = omit,
+        pause_at_next_billing_date: Optional[bool] | Omit = omit,
+        resumes_at: Union[str, datetime, None] | Omit = omit,
         status: Optional[SubscriptionStatus] | Omit = omit,
         subscription_period_count: Optional[int] | Omit = omit,
         subscription_period_interval: Optional[TimeInterval] | Omit = omit,
@@ -1986,6 +2017,11 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
         """
         Args:
           cancel_at_next_billing_date: When set, the subscription will remain active until the end of billing period
+
+              An on-demand subscription has no next billing date. For it, `true` fails with
+              400, unless the same request sends `disable_on_demand`. `false` removes a
+              scheduled cancel. To cancel an on-demand subscription now, send
+              `status: cancelled`.
 
           cancellation_comment: Free-text cancellation comment (only valid when cancelling or scheduling
               cancellation).
@@ -2005,6 +2041,17 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
           pause: Removed. Use `status: paused` to pause and `status: active` to resume. This
               field always fails with 422, so a caller still on it gets a loud error instead
               of a silent no-op.
+
+          pause_at_next_billing_date: `true` pauses the subscription at `next_billing_date`, the end of the paid
+              period. `false` removes the scheduled pause and its resume date. Send it alone,
+              or with `resumes_at`.
+
+          resumes_at: The date of the automatic resume. On the resume date, the subscription becomes
+              `active` again and starts a new period. `null` removes the date. No field keeps
+              the current value.
+
+              Send it with `pause_at_next_billing_date: true`, with `status: paused`, or alone
+              for a subscription that is paused or has a scheduled pause.
 
           status: Set to `cancelled` to cancel the subscription. See `cancel_reason`,
               `cancellation_feedback`, `cancellation_comment`, and
@@ -2062,6 +2109,8 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
                     "metadata": metadata,
                     "next_billing_date": next_billing_date,
                     "pause": pause,
+                    "pause_at_next_billing_date": pause_at_next_billing_date,
+                    "resumes_at": resumes_at,
                     "status": status,
                     "subscription_period_count": subscription_period_count,
                     "subscription_period_interval": subscription_period_interval,
@@ -2491,6 +2540,7 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
         ]
         | Omit = omit,
         customer_id: str | Omit = omit,
+        in_trial: bool | Omit = omit,
         locale: str | Omit = omit,
         next_billing_date_gte: Union[str, datetime] | Omit = omit,
         next_billing_date_lte: Union[str, datetime] | Omit = omit,
@@ -2530,6 +2580,13 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
           currency: Filter by currency
 
           customer_id: Filter by customer id
+
+          in_trial:
+              Filter by the trial. `true` gives the subscriptions with a trial that runs now:
+              `status` is `active` and `trial_end` is after the current time. `false` gives
+              all other subscriptions. For a business with a very large number of
+              subscriptions, `false` can use all of the time of a list query. Then add a
+              filter, for example `created_at_gte`.
 
           locale: Shows the translated name, description and unit of the catalog entities in this
               locale. The value must be a code from `GET /locales`, for example `fr`. A field
@@ -2598,6 +2655,7 @@ class AsyncSubscriptionsResource(AsyncAPIResource):
                         "created_at_lte": created_at_lte,
                         "currency": currency,
                         "customer_id": customer_id,
+                        "in_trial": in_trial,
                         "locale": locale,
                         "next_billing_date_gte": next_billing_date_gte,
                         "next_billing_date_lte": next_billing_date_lte,

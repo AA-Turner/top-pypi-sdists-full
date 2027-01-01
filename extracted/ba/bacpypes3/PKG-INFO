@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: bacpypes3
-Version: 0.2.2
+Version: 0.3.0
 Summary: BACnet Communications Library
 Project-URL: Homepage, https://github.com/JoelBender/bacpypes3
 Project-URL: Repository, https://github.com/JoelBender/bacpypes3
@@ -11,22 +11,20 @@ Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.8
+Requires-Python: >=3.10
 Provides-Extra: cryptography
 Requires-Dist: cryptography>=42; extra == 'cryptography'
 Requires-Dist: pywin32; (sys_platform == 'win32') and extra == 'cryptography'
 Provides-Extra: ifaddr
 Requires-Dist: ifaddr; extra == 'ifaddr'
 Provides-Extra: mcp
-Requires-Dist: mcp>=2; (python_version >= '3.10') and extra == 'mcp'
-Requires-Dist: pydantic; (python_version >= '3.10') and extra == 'mcp'
+Requires-Dist: mcp>=2; extra == 'mcp'
+Requires-Dist: pydantic; extra == 'mcp'
 Provides-Extra: pylibpcap
 Requires-Dist: python-libpcap; extra == 'pylibpcap'
 Provides-Extra: rdflib
@@ -41,7 +39,7 @@ Description-Content-Type: text/markdown
 
 BACpypes provides a BACnet application layer and network layer written in
 Python for daemons, scripting, and graphical interfaces.  This version is the
-next generation for Python3.8+, completely overhauled from the Python2.5+
+next generation for Python 3.10+, completely overhauled from the Python2.5+
 version using async/await methods and asyncio for communications.
 
 ## MCP (Model Context Protocol) integration

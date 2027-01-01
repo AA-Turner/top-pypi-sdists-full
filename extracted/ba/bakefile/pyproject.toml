@@ -1,0 +1,188 @@
+[project]
+name = "bakefile"
+version = "0.0.161"
+description = "An OOP task runner. Write tasks once, reuse everywhere. Like a Makefile, but reusable and in Python."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+keywords = [
+    "automation",
+    "build-tool",
+    "cli",
+    "makefile",
+    "task-runner",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Build Tools",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "beautysh>=6.4.2",
+    "filelock>=4.3.2",
+    "loguru>=0.7.3",
+    "pydantic-settings>=2.0.0",
+    "pydantic>=2.12.5",
+    "python-dotenv>=1.2.1",
+    "pyyaml>=6.0.3",
+    "rich>=14.2.0",
+    "typer>=0.33.0",
+    "typing-extensions>=4.12.0",
+    "uv>=0.9.20",
+]
+
+[[project.authors]]
+name = "Wisaroot Lertthaweedech"
+email = "l.wisaroot@gmail.com"
+
+[project.optional-dependencies]
+locked = [
+    "beautysh==6.4.3",
+    "filelock==4.7.0",
+    "loguru==0.8.0",
+    "pydantic-settings==2.16.4",
+    "pydantic==2.14.4",
+    "python-dotenv==1.2.5",
+    "pyyaml==6.0.5",
+    "rich==15.0.0",
+    "typer==0.35.0",
+    "typing-extensions==4.16.0",
+    "uv==0.14.0",
+]
+lib = [
+    "keyring>=25.7.0",
+    "pathspec>=1.0.3",
+    "tenacity>=9.1.2",
+    "tomlkit>=0.15.1",
+    "zerv-version>=0.8.49",
+]
+
+[project.scripts]
+bake = "_bake_launcher.cli:bake"
+bakefile = "_bake_launcher.cli:bakefile"
+bf = "_bake_launcher.cli:bakefile"
+
+[project.urls]
+Changelog = "https://github.com/wislertt/bakefile/releases"
+Documentation = "https://bakefile.wisl.dev"
+Homepage = "https://bakefile.wisl.dev"
+Issues = "https://github.com/wislertt/bakefile/issues"
+Repository = "https://github.com/wislertt/bakefile"
+
+[dependency-groups]
+dev = [
+    "complexipy>=9.0.0",
+    "coverage-conditional-plugin>=0.9.0",
+    "deptry>=0.24.0",
+    "packaging>=26.3",
+    "pandas>=2.3.3",
+    "pillow>=12.1.0",
+    "pre-commit>=4.5.1",
+    "pytest-cov>=7.0.0",
+    "pytest-xdist>=3.8.0",
+    "pytest>=9.0.2",
+    "python-package",
+    "ruff>=0.17.6",
+    "toml-sort>=0.24.3",
+    "ty>=1.2.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.complexipy]
+max-complexity-allowed = 15
+
+[tool.coverage.coverage_conditional_plugin.rules]
+py-gte-315 = "sys_version_info >= (3, 15)"
+py-lt-315 = "sys_version_info < (3, 15)"
+
+[tool.coverage.run]
+plugins = ["coverage_conditional_plugin"]
+patch = ["subprocess"]
+
+[tool.deptry]
+known_first_party = [
+    "_bake_launcher",
+    "bake",
+    "bakelib",
+    "python_package",
+    "scripts",
+]
+extend_exclude = [
+    "docs",
+    "scripts",
+]
+
+[tool.deptry.package_module_name_map]
+pydantic = [
+    "pydantic",
+    "pydantic_core",
+]
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib -p tests.plain_output"
+pythonpath = ["."]
+faulthandler_timeout = 120
+markers = ["slow: left out of the quick run"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "ARG",
+    "B",
+    "C4",
+    "E",
+    "F",
+    "I",
+    "N",
+    "PGH",
+    "PIE",
+    "PYI",
+    "RUF",
+    "SIM",
+    "UP",
+]
+
+[tool.ty.src]
+exclude = [
+    "docs",
+    "scripts",
+]
+
+[tool.uv]
+exclude-newer = "1 day"
+
+[tool.uv.build-backend]
+module-name = [
+    "_bake_launcher",
+    "bake",
+    "bakelib",
+]
+module-root = "src"
+wheel-exclude = [
+    "**/README.md",
+    "**/_docs/**",
+]
+
+[[tool.uv.index]]
+name = "test-pypi"
+url = "https://test.pypi.org/simple/"
+publish-url = "https://test.pypi.org/legacy/"
+explicit = true
+
+[tool.uv.sources.python-package]
+path = "examples/python-package"
+editable = true

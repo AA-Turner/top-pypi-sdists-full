@@ -5,23 +5,25 @@ from __future__ import unicode_literals
 
 import os
 
-from cli_helpers.utils import filter_dict_by_key, version_as_tuple
+import tabulate
+
 from cli_helpers.compat import (
+    StringIO,
     Terminal256Formatter,
     TerminalTrueColorFormatter,
     Token,
-    StringIO,
 )
+from cli_helpers.utils import filter_dict_by_key, version_as_tuple
+
 from .preprocessors import (
+    HAS_PYGMENTS,
     convert_to_string,
-    truncate_string,
+    escape_newlines,
+    escape_pipes,
     override_missing_value,
     style_output,
-    HAS_PYGMENTS,
-    escape_newlines,
+    truncate_string,
 )
-
-import tabulate
 
 tabulate.MIN_PADDING = 0
 
@@ -151,6 +153,9 @@ default_kwargs = {
 }
 headless_formats = ("minimal",)
 
+# In Markdown, a table row is a single line and "|" always ends a cell.
+markdown_formats = ("pipe", "github")
+
 # The unstyled table formats, saved before a style is applied to them.
 _unstyled_table_formats = {}
 
@@ -167,6 +172,12 @@ def get_preprocessors(format_name):
         style_output,
     )
 
+    if format_name in markdown_formats:
+        return common_formatters + (
+            escape_pipes,
+            escape_newlines,
+            style_output_table(format_name),
+        )
     if tabulate.multiline_formats.get(format_name):
         return common_formatters + (style_output_table(format_name),)
     else:
@@ -181,7 +192,7 @@ def style_output_table(format_name=""):
         table_separator_token=Token.Output.TableSeparator,
         **_,
     ):
-        """Style the *table* a(e.g. bold, italic, and colors)
+        """Style the *table* (e.g. bold, italic, and colors)
 
         .. NOTE::
             This requires the `Pygments <http://pygments.org/>`_ library to
@@ -192,28 +203,35 @@ def style_output_table(format_name=""):
         Example usage::
 
             from cli_helpers.tabular_output import tabulate_adapter
+            from cli_helpers.tabular_output.preprocessors import style_output
             from pygments.style import Style
             from pygments.token import Token
 
             class YourStyle(Style):
                 default_style = ""
                 styles = {
-                    Token.Output.TableSeparator: '#ansigray'
+                    Token.Output.TableSeparator: 'ansigray'
                 }
 
             headers = ('First Name', 'Last Name')
             data = [['Fred', 'Roberts'], ['George', 'Smith']]
-            style_output_table = tabulate_adapter.style_output_table('psql')
-            style_output_table(data, headers, style=CliStyle)
+            style_table = tabulate_adapter.style_output_table('psql')
+            data, headers = style_table(data, headers, style=YourStyle)
 
             data, headers = style_output(data, headers, style=YourStyle)
-            output = tabulate_adapter.adapter(data, headers, style=YourStyle)
+            output = tabulate_adapter.adapter(
+                data, headers, table_format='psql', style=YourStyle
+            )
+            print("\\n".join(output))
+            style_table([], headers, style=None)
 
         :param iterable data: An :term:`iterable` (e.g. list) of rows.
         :param iterable headers: The column headers.
         :param str/pygments.style.Style style: A Pygments style. You can `create
-        your own styles <https://pygments.org/docs/styles#creating-own-styles>`_.
-        :param str table_separator_token: The token type to be used for the table separator.
+            your own styles <https://pygments.org/docs/styles#creating-own-styles>`_.
+        :param pygments.token.Token/str table_separator_token: The Pygments
+            token type (e.g. ``Token.Output.TableSeparator``) or token name
+            string to use for the table separator.
         :return: data and headers.
         :rtype: tuple
 

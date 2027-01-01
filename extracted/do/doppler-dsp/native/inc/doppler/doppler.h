@@ -60,6 +60,8 @@
 
 #include "doppler/rs_codec/rs_codec_core.h"
 
+#include "doppler/bch_codec/bch_codec_core.h"
+
 #include "doppler/interleaver/interleaver_core.h"
 
 #include "doppler/correlator/correlator_core.h"
@@ -203,6 +205,8 @@
 #include "doppler/gold/gold_core.h"
 
 #include "doppler/frame/frame_core.h"
+
+#include "doppler/frame_reader/frame_reader_core.h"
 
 #include "doppler/wfm_reader/wfm_reader_core.h"
 

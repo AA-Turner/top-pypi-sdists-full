@@ -10,7 +10,7 @@ import json
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -94,6 +94,8 @@ class Setting:
     claim: Claim | None = None
     applied: Applied | None = None
     error: ApplyError | None = None
+    #: The record this choice took the place of, for `restore`: on what `publish` returned only, never in the file.
+    replaced: Setting | None = field(default=None, repr=False, compare=False)
 
     @property
     def is_pending(self) -> bool:
@@ -184,6 +186,7 @@ class SettingsFile:
         names only the agents it changes, merged into the newest value under the lock. Returns the record."""
         with self._hold_document() as doc:
             record = doc.get(key)
+            record.replaced = replace(record, log=list(record.log))
             record.revision += 1
             record.value = {**(record.value or {}), **value} if is_merged and isinstance(value, dict) else value
             record.by = SetBy(by).value
@@ -251,6 +254,22 @@ class SettingsFile:
                 record.claim = None
                 doc.settings[key] = record
                 self._write(doc)
+
+    def restore(self, refused: Setting) -> None:
+        """Take a published choice back, refused before anything was applied: the record it replaced is the newest
+        again (who and when included). Chosen for the first time: no record. A choice made since stands."""
+        before = refused.replaced
+        with self._hold_document() as doc:
+            if doc.get(refused.key).revision != refused.revision:
+                return
+            doc.settings.pop(refused.key, None)
+            if before.revision:
+                revision = refused.revision + 1  # never one a reader has seen with another value
+                doc.settings[refused.key] = replace(
+                    before, revision=revision, claim=None,
+                    applied=before.applied if before.is_pending else replace(before.applied, revision=revision),
+                    error=before.error and replace(before.error, revision=revision))
+            self._write(doc)
 
     def adopt(self, key: SettingKey, value: Any) -> Setting:
         """A live home an older Probe copy changed directly: its value becomes the newest choice, already applied."""

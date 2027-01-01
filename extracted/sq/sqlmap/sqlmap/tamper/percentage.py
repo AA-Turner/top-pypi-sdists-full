@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -18,7 +18,7 @@ def dependencies():
 
 def tamper(payload, **kwargs):
     """
-    Adds a percentage sign ('%') infront of each character (e.g. SELECT -> %S%E%L%E%C%T)
+    Adds a percentage sign ('%') in front of each character (e.g. SELECT -> %S%E%L%E%C%T)
 
     Requirement:
         * ASP

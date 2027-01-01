@@ -1,0 +1,77 @@
+[project]
+name = "sandcovery"
+version = "0.55.2"
+description = "Unified sandbox API and OpenRouter for sandboxes (ComputeSDK alternative): one Python API for E2B, Daytona and Modal with failover."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = [
+    "ai-agents",
+    "code-execution",
+    "daytona",
+    "e2b",
+    "modal",
+    "sandbox",
+    "sandbox-router",
+    "sandbox-routing",
+    "sandcovery",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Framework :: Pydantic :: 2",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
+]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx2[ws]>=2.12.0",
+    "pydantic>=2.12.0",
+    "typing-extensions>=4.15.0",
+]
+
+[[project.authors]]
+name = "Sandcovery"
+email = "team@sandcovery.com"
+
+[project.optional-dependencies]
+agent-framework = ["agent-framework-core>=1.0.0"]
+harbor = [
+    "dockerfile-parse>=2.0.1",
+    "harbor>=0.28.0",
+]
+inspect-ai = ["inspect-ai>=0.3.297"]
+openai-agents = ["openai-agents>=0.22.1"]
+pydantic-ai = ["pydantic-ai-slim>=2.52.0"]
+strands-agents = [
+    "anyio>=4.10.0",
+    "strands-agents>=1.66.0",
+]
+
+[project.entry-points.inspect_ai]
+sandcovery = "sandcovery.inspect_ai"
+
+[project.urls]
+Homepage = "https://www.sandcovery.com"
+Documentation = "https://www.sandcovery.com/docs/sdks"
+Changelog = "https://www.sandcovery.com/docs/python-changelog"
+
+[dependency-groups]
+lint = [
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+exclude-newer = "24 hours"

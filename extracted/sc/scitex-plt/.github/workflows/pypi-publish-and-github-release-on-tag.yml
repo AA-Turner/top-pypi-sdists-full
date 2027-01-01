@@ -1,0 +1,177 @@
+name: release
+
+# Tag-driven release: push vX.Y.Z (cut on develop after it has been promoted
+# to main) and this workflow tests, builds, publishes to PyPI and creates the
+# GitHub Release.
+#
+#   preflight  hosted: the tag names a vX.Y.Z commit that is already on main,
+#              pyproject's version equals the tag, and PyPI does not have it
+#   test       the org pytest-matrix reusable at the SAME pin as ci.yml, on the
+#              tagged commit, through the shared runner admission (Organization
+#              compute pool for members, ubuntu-latest otherwise)
+#   build      hosted: wheel + sdist, exactly two artifacts for this version
+#   publish    hosted, environment `pypi`, PyPI trusted publishing (OIDC)
+#   release    hosted: GitHub Release with the CHANGELOG section + artifacts
+#
+# WHY THIS SHAPE (2026-11-29). The previous body ran every job through a
+# vendored .github/ci/exec-in-sif.sh that hard-codes Spartan paths
+# (mkdir under /data/gpfs, an ~/.env-3.11 apptainer shim) and defaulted to a
+# runner label set no current Organization runner satisfies. Tags v0.24.9
+# sat queued for 24 h and were cancelled without a runner, so PyPI never got
+# them. Tests now use the same reusable that gates every PR (one CI SSOT);
+# build/publish/release need no project code execution beyond `python -m
+# build`, so they run on GitHub-hosted runners, where the Docker-based
+# pypa/gh-action-pypi-publish works. Publishing stays in THIS file: PyPI
+# trusted publishing cannot be delegated to a cross-repo reusable, and the
+# trusted publisher (this workflow filename, environment `pypi`) is unchanged.
+#
+# Re-run: `gh workflow run pypi-publish-and-github-release-on-tag.yml --ref vX.Y.Z`
+# (workflow_dispatch must be started ON the tag ref).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# Distinct from the group pytest-matrix declares for itself
+# (`<workflow>-<ref>` = `release-refs/tags/...`): a caller holding the same
+# group as its reusable callee deadlocks and GitHub cancels the run.
+concurrency:
+  group: pypi-publish-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      commit: ${{ steps.identity.outputs.commit }}
+      version: ${{ steps.identity.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve and verify the release identity
+        id: identity
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [ "$REF_TYPE" = tag ] || { echo "::error::run this workflow on a vX.Y.Z tag ref (got $REF_TYPE '$TAG')"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag '$TAG' is not vX.Y.Z"; exit 1; }
+          version="${TAG#v}"
+          commit="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          declared="$(python3 -I -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+          [ "$declared" = "$version" ] || { echo "::error::pyproject.toml version $declared != tag $TAG"; exit 1; }
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
+            echo "::error::$TAG ($commit) is not on main. Promote develop to main first; never move a pushed tag."; exit 1; }
+          status="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/scitex-plt/$version/json")"
+          [ "$status" = 404 ] || { echo "::error::PyPI already answers $status for scitex-plt $version"; exit 1; }
+          {
+            echo "tag=$TAG"
+            echo "commit=$commit"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: preflight
+    uses: scitex-ai/.github/.github/workflows/pytest-matrix.yml@cd4e545a20a1e35385ffe88f4a963ae3c500819b
+    with:
+      runs_on: ${{ vars.CI_RUNS_ON || '["ubuntu-latest"]' }}
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  build:
+    needs: [preflight, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      RELEASE_COMMIT: ${{ needs.preflight.outputs.commit }}
+      RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build wheel + sdist
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade build
+          python -m build --outdir dist
+          ls -l dist
+          [ "$(find dist -mindepth 1 | wc -l)" -eq 2 ]
+          test -f "dist/scitex_plt-$RELEASE_VERSION.tar.gz"
+          test -f "dist/scitex_plt-$RELEASE_VERSION-py3-none-any.whl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ needs.preflight.outputs.commit }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/p/scitex-plt
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ needs.preflight.outputs.commit }}
+          path: dist
+      - name: Publish to PyPI (trusted publishing)
+        # v1.14.2+ bundles Twine 7, which accepts core metadata 2.5 (current
+        # hatchling); v1.13.0 rejects it.
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+
+  release:
+    needs: [preflight, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ needs.preflight.outputs.commit }}
+          path: dist
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          awk -v v="$RELEASE_VERSION" '
+            index($0, "## [" v "]") == 1 {p=1; next}
+            p && /^## \[/ {exit}
+            p
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md" || { echo "::error::CHANGELOG.md has no [$RELEASE_VERSION] section"; exit 1; }
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" dist/*

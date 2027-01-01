@@ -1,19 +1,28 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
+import atexit
+import copy
+import logging
 import os
+import shutil
+import tempfile
 import time
+from itertools import count
 from unittest import TestCase, IsolatedAsyncioTestCase
 
 import casbin
@@ -23,6 +32,23 @@ from casbin import util
 def get_examples(path):
     examples_path = os.path.split(os.path.realpath(__file__))[0] + "/../examples/"
     return os.path.abspath(examples_path + path)
+
+
+_scratch_dir = tempfile.mkdtemp(prefix="pycasbin-tests-")
+atexit.register(shutil.rmtree, _scratch_dir, ignore_errors=True)
+_scratch_counter = count()
+
+
+def get_examples_copy(path):
+    """Returns the path of a throwaway copy of an example file.
+
+    Tests that call save_policy() must use this instead of get_examples(), so that
+    they do not rewrite the checked-in examples (which, on Windows, also flips their
+    line endings to CRLF and leaves the working tree dirty).
+    """
+    destination = os.path.join(_scratch_dir, "{}-{}".format(next(_scratch_counter), os.path.basename(path)))
+    shutil.copyfile(get_examples(path), destination)
+    return destination
 
 
 class MockSub:
@@ -265,7 +291,7 @@ class TestConfig(TestCaseBase):
         self.assertTrue(e.enforce("bob", "data2", "write"))
         self.assertTrue(e.enforce("alice", "data2", "read"))
         self.assertTrue(e.enforce("alice", "data2", "write"))
-        self.assertFalse(e.enforce("bogus", "data2", "write"))  # test non-existant subject
+        self.assertFalse(e.enforce("bogus", "data2", "write"))  # test non-existent subject
 
     def test_enforce_rbac_empty_policy(self):
         e = self.get_enforcer(get_examples("rbac_model.conf"), get_examples("empty_policy.csv"))
@@ -397,6 +423,21 @@ class TestConfig(TestCaseBase):
         self.assertFalse(e.enforce(sub3, "/data2", "read"))
         self.assertFalse(e.enforce(sub3, "/data1", "write"))
         self.assertFalse(e.enforce(sub3, "/data2", "write"))
+
+    def test_abac_with_updated_sub_rule(self):
+        e = self.get_enforcer(get_examples("abac_rule_model.conf"), get_examples("abac_rule_policy.csv"))
+        e.enable_auto_save(False)
+
+        sub = MockSub("alice", 16)
+        self.assertFalse(e.enforce(sub, "/data1", "read"))
+
+        e.remove_policy("r.sub.age > 18", "/data1", "read")
+        e.add_policy("r.sub.age > 10", "/data1", "read")
+        self.assertTrue(e.enforce(sub, "/data1", "read"))
+
+        e.remove_policy("r.sub.age > 10", "/data1", "read")
+        e.add_policy("r.sub.age > 18", "/data1", "read")
+        self.assertFalse(e.enforce(sub, "/data1", "read"))
 
     def test_abac_with_multiple_sub_rules(self):
         e = self.get_enforcer(
@@ -861,7 +902,7 @@ class TestConfigAsync(IsolatedAsyncioTestCase):
         self.assertTrue(e.enforce("bob", "data2", "write"))
         self.assertTrue(e.enforce("alice", "data2", "read"))
         self.assertTrue(e.enforce("alice", "data2", "write"))
-        self.assertFalse(e.enforce("bogus", "data2", "write"))  # test non-existant subject
+        self.assertFalse(e.enforce("bogus", "data2", "write"))  # test non-existent subject
 
     async def test_enforce_rbac_empty_policy(self):
         e = self.get_enforcer(get_examples("rbac_model.conf"), get_examples("empty_policy.csv"))
@@ -1041,3 +1082,92 @@ class TestConfigAsync(IsolatedAsyncioTestCase):
         self.assertTrue(e.enforce("alice", "data2", "read"))
         self.assertTrue(e.enforce("alice", "data3", "scribble"))
         self.assertFalse(e.enforce("alice", "data4", "scribble"))
+
+    async def test_load_policy_rebuilds_conditional_role_links(self):
+        e = self.get_enforcer(
+            get_examples("rbac_with_temporal_roles_model.conf"),
+            get_examples("rbac_with_temporal_roles_policy.csv"),
+        )
+        await e.load_policy()
+
+        ast = e.model.model["g"]["g"]
+        self.assertIsNotNone(ast.cond_rm)
+        self.assertIs(ast.cond_rm, e.cond_rm_map["g"])
+
+        e.add_named_link_condition_func("g", "alice", "data2_admin", util.time_match_func)
+        self.assertTrue(e.enforce("alice", "data1", "read"))
+        self.assertFalse(e.enforce("alice", "data2", "read"))
+
+
+class TestModelDeepCopy(TestCase):
+    """Assertion.__deepcopy__ must not clone the live role managers.
+
+    They are shared, cyclic object graphs; deep-copying them races with concurrent
+    add_link() calls and the copy would be thrown away by build_role_links() anyway.
+    """
+
+    def test_deepcopy_shares_role_managers(self):
+        e = casbin.Enforcer(
+            get_examples("rbac_model.conf"),
+            get_examples("rbac_policy.csv"),
+        )
+        ast = e.model.model["g"]["g"]
+
+        new_model = copy.deepcopy(e.model)
+        new_ast = new_model.model["g"]["g"]
+
+        self.assertIs(new_ast.rm, ast.rm)
+        self.assertIs(new_ast.cond_rm, ast.cond_rm)
+        # policy data is still copied, not shared
+        self.assertIsNot(new_ast.policy, ast.policy)
+        self.assertEqual(new_ast.policy, ast.policy)
+
+    def test_load_policy_keeps_role_manager(self):
+        e = casbin.Enforcer(
+            get_examples("rbac_model.conf"),
+            get_examples("rbac_policy.csv"),
+        )
+        e.load_policy()
+
+        self.assertIs(e.model.model["g"]["g"].rm, e.rm_map["g"])
+        self.assertTrue(e.enforce("alice", "data2", "read"))
+
+    def test_load_policy_without_auto_build_role_links(self):
+        e = casbin.Enforcer(
+            get_examples("rbac_model.conf"),
+            get_examples("rbac_policy.csv"),
+        )
+        e.enable_auto_build_role_links(False)
+        e.load_policy()
+
+        # the role manager must still be usable even though nothing rebuilt the links
+        self.assertIsNotNone(e.model.model["g"]["g"].rm)
+        self.assertTrue(e.enforce("alice", "data2", "read"))
+
+
+class TestLogging(TestCaseBase):
+    def test_load_policy_logs_rules_at_debug(self):
+        e = self.get_enforcer(
+            get_examples("rbac_model.conf"),
+            get_examples("rbac_policy.csv"),
+        )
+        policy_logger = logging.getLogger("casbin.policy")
+        role_logger = logging.getLogger("casbin.role")
+        policy_disabled = policy_logger.disabled
+        role_disabled = role_logger.disabled
+        policy_logger.disabled = False
+        role_logger.disabled = False
+
+        try:
+            with self.assertLogs("casbin.policy", level="DEBUG") as captured:
+                e.load_policy()
+            self.assertFalse(any(record.levelno >= logging.INFO for record in captured.records))
+            self.assertTrue(any("alice" in record.getMessage() for record in captured.records))
+
+            with self.assertLogs("casbin.role", level="DEBUG") as captured:
+                e.load_policy()
+            self.assertFalse(any(record.levelno >= logging.INFO for record in captured.records))
+            self.assertTrue(any("alice" in record.getMessage() for record in captured.records))
+        finally:
+            policy_logger.disabled = policy_disabled
+            role_logger.disabled = role_disabled

@@ -1,12 +1,17 @@
 from collections import defaultdict
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
-from xsdata.codegen.mixins import ContainerInterface, RelativeHandlerInterface
+from xsdata.codegen.mixins import RelativeHandlerInterface
 from xsdata.codegen.models import Attr, AttrType, Class, Extension, Restrictions, Status
-from xsdata.models.enums import DataType, Tag
+from xsdata.codegen.utils import ClassUtils
+from xsdata.models.enums import DataType, NamespaceType, Tag
 from xsdata.utils import collections, text
 from xsdata.utils.constants import DEFAULT_ATTR_NAME
 from xsdata.utils.namespaces import build_qname
+
+if TYPE_CHECKING:
+    from xsdata.codegen.container import ClassContainer
 
 
 class DisambiguateChoices(RelativeHandlerInterface):
@@ -26,7 +31,7 @@ class DisambiguateChoices(RelativeHandlerInterface):
 
     __slots__ = "unnest_classes"
 
-    def __init__(self, container: ContainerInterface):
+    def __init__(self, container: "ClassContainer"):
         """Initialize the class."""
         super().__init__(container)
         self.unnest_classes = container.config.output.unnest_classes
@@ -107,7 +112,7 @@ class DisambiguateChoices(RelativeHandlerInterface):
 
     @classmethod
     def find_ambiguous_choices(cls, attr: Attr) -> Iterator[Attr]:
-        """Find choices with the same types.
+        """Find choices with the same types, or more than one list.
 
         Args:
             attr: The attr instance with the choices.
@@ -117,6 +122,10 @@ class DisambiguateChoices(RelativeHandlerInterface):
         """
         groups = defaultdict(list)
         for index, choice in enumerate(attr.choices):
+            # An empty list doesn't tell its item type
+            if choice.restrictions.tokens:
+                groups["xs:list"].append(index)
+
             for tp in choice.types:
                 dt = tp.datatype
                 if dt:
@@ -151,7 +160,7 @@ class DisambiguateChoices(RelativeHandlerInterface):
         ref_class = self.create_ref_class(target, choice, inner=inner)
 
         if choice.is_any_type:
-            self.add_any_type_value(ref_class, choice)
+            self.add_any_type_value(ref_class)
         elif self.is_simple_type(choice):
             self.add_simple_type_value(ref_class, choice)
         else:
@@ -164,11 +173,12 @@ class DisambiguateChoices(RelativeHandlerInterface):
 
         ref_type = AttrType(
             qname=ref_class.qname,
-            reference=id(ref_class),
+            reference=ref_class.ref,
             forward=inner,
             circular=is_circular,
         )
         choice.types = [ref_type]
+        choice.default = None
         if not inner:
             self.container.add(ref_class)
         else:
@@ -196,7 +206,8 @@ class DisambiguateChoices(RelativeHandlerInterface):
         """
         name = choice.name
         if inner:
-            name = self.next_available_name(source, name)
+            reserved = {text.alnum(item.name) for item in source.inner}
+            name = ClassUtils.unique_name(name, reserved)
 
         return Class(
             qname=build_qname(choice.namespace, name),
@@ -209,44 +220,26 @@ class DisambiguateChoices(RelativeHandlerInterface):
         )
 
     @classmethod
-    def next_available_name(cls, parent: Class, name: str) -> str:
-        """Find the next available name for an inner class.
-
-        Args:
-            parent: The parent class instance
-            name: The name of the inner class
-
-        Returns:
-            The next available class name by adding a integer suffix.
-        """
-        reserved = {text.alnum(inner.name) for inner in parent.inner}
-        index = 0
-        new_name = name
-        while True:
-            cmp = text.alnum(new_name)
-
-            if cmp not in reserved:
-                return new_name
-
-            index += 1
-            new_name = f"{name}_{index}"
-
-    @classmethod
-    def add_any_type_value(cls, reference: Class, choice: Attr):
-        """Add a simple any type content value attr to the reference class.
+    def add_any_type_value(cls, reference: Class):
+        """Add the attrs for any content and any attributes to the reference class.
 
         Args:
             reference: The reference class instance
-            choice: The source choice attr instance
         """
         attr = Attr(
             name="content",
             types=[AttrType(qname=str(DataType.ANY_TYPE), native=True)],
             tag=Tag.ANY,
-            namespace=choice.namespace,
+            namespace=NamespaceType.ANY_NS,
             restrictions=Restrictions(min_occurs=0, max_occurs=1),
         )
-        reference.attrs.append(attr)
+        any_attributes = Attr(
+            name="any_attributes",
+            types=[AttrType(qname=str(DataType.ANY_TYPE), native=True)],
+            tag=Tag.ANY_ATTRIBUTE,
+            namespace=NamespaceType.ANY_NS,
+        )
+        reference.attrs.extend((attr, any_attributes))
 
     @classmethod
     def add_simple_type_value(cls, reference: Class, choice: Attr):
@@ -260,6 +253,7 @@ class DisambiguateChoices(RelativeHandlerInterface):
             tag=Tag.EXTENSION,
             name=DEFAULT_ATTR_NAME,
             namespace=None,
+            default=choice.default,
             restrictions=choice.restrictions.clone(
                 min_occurs=1,
                 max_occurs=1,

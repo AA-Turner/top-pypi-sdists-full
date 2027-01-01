@@ -2,6 +2,7 @@
 
 Capture these with `make goldens`; see specs/decoder-goldens.md.
 """
+
 from __future__ import annotations
 
 import gzip
@@ -9,13 +10,12 @@ import json
 import unittest
 from pathlib import Path
 from typing import List, Optional, Tuple
-from unittest import mock
 
 from PIL import Image
 
+from tests.unit.utils import make_client
 from vncdotool import imagematch, pixelformat
 from vncdotool.client import VNCDoToolClient
-from vncdotool.cursor import CursorMode
 
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "goldens"
 SCENES_DIR = Path(__file__).resolve().parents[1] / "goldens" / "scenes"
@@ -35,7 +35,7 @@ class Fixture:
         return red, green, blue
 
     @property
-    def fuzz(self) -> float:
+    def fuzz(self) -> int:
         return self.conditions["fuzz"]
 
     @property
@@ -62,20 +62,13 @@ class Fixture:
         return sorted(self.path.glob("step-*.bin.gz"))
 
     def client(self) -> VNCDoToolClient:
-        client = VNCDoToolClient()
-        client.transport = mock.Mock()
-        client.factory = mock.Mock()
-        client.factory.shared = 0
-        client.factory.password = None
-        client.factory.cursor = CursorMode.OMIT
-        client.factory.pseudodesktop = False
-        client.factory.last_rect = False
-        client.factory.qemu_extended_key = False
-        client.requested_pixel_format = pixelformat.PIXEL_FORMATS[self.conditions["pixel_format"]]
         # The replay runs the handshake, so it offers what it is configured to
         # offer. A lossy fixture was captured by a client asking for JPEG, and
         # the decoder refuses a JPEG rectangle nobody asked for.
-        client.requested_jpeg_quality = self.conditions.get("jpeg_quality")
+        client = make_client(
+            pixel_format=self.conditions["pixel_format"],
+            jpeg_quality=self.conditions.get("jpeg_quality"),
+        )
         client.dataReceived(gzip.decompress((self.path / "init.bin.gz").read_bytes()))
         return client
 
@@ -101,7 +94,7 @@ def first_difference(
         raise AssertionError(f"decoded {actual.size}, expected {expected.size}")
     width, _ = actual.size
     for offset in range(0, len(left), 3):
-        got, want = left[offset:offset + 3], right[offset:offset + 3]
+        got, want = left[offset : offset + 3], right[offset : offset + 3]
         if any(abs(a - b) > bound for a, b, bound in zip(got, want, tolerance)):
             pixel = offset // 3
             return pixel % width, pixel // width, tuple(got), tuple(want)
@@ -110,7 +103,9 @@ def first_difference(
 
 class TestGoldens(unittest.TestCase):
     def test_at_least_one_fixture_is_committed(self) -> None:
-        self.assertTrue(fixtures(), f"no golden fixtures under {FIXTURE_ROOT}; capture one with `make goldens`")
+        self.assertTrue(
+            fixtures(), f"no golden fixtures under {FIXTURE_ROOT}; capture one with `make goldens`"
+        )
 
 
 class GoldenReplay:
@@ -118,14 +113,15 @@ class GoldenReplay:
 
     def test_says_which_kind_of_tolerance_it_carries(self) -> None:
         fixture = self.fixture
-        self.assertIn(  # type: ignore[attr-defined]
-            fixture.tolerance_kind, TOLERANCE_KINDS,
+        self.assertIn(
+            fixture.tolerance_kind,
+            TOLERANCE_KINDS,
             "a fixture must say whether its tolerance bounds the format's "
             "quantization or a lossy encoding's error; the two are unrelated "
             "numbers and only one of them falls out of the pixel format",
         )
         if fixture.tolerance_kind == "format-quantization":
-            self.assertEqual(  # type: ignore[attr-defined]
+            self.assertEqual(
                 fixture.tolerance,
                 pixelformat.channel_tolerance(
                     pixelformat.PIXEL_FORMATS[fixture.conditions["pixel_format"]]
@@ -133,8 +129,8 @@ class GoldenReplay:
                 "a format-quantization tolerance is the format's own, never a chosen number",
             )
         else:
-            self.assertIsInstance(fixture.fuzz, (int, float))  # type: ignore[attr-defined]
-            self.assertIsInstance(fixture.blur, int)  # type: ignore[attr-defined]
+            self.assertIsInstance(fixture.fuzz, (int, float))
+            self.assertIsInstance(fixture.blur, int)
 
     def test_decodes_to_its_oracle(self) -> None:
         fixture = self.fixture
@@ -149,7 +145,9 @@ class GoldenReplay:
                 self.fail(f"{fixture.name} {step.name}: {mismatch}")
 
 
-def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object) -> unittest.TestSuite:
+def load_tests(
+    loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object
+) -> unittest.TestSuite:
     suite = unittest.TestSuite()
     suite.addTests(loader.loadTestsFromTestCase(TestGoldens))
     for fixture in fixtures():

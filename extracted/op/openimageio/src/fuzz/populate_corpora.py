@@ -100,6 +100,7 @@ FORMAT_SOURCES = {
     ],
     "fits": [
         ("testsuite/fits/src",       ["fits", "fit"]),
+        ("testsuite/texture-texture3d-manychan/src", ["fits"]),
         ("../fits-images/ftt4b",     ["fits", "fit"]),
         ("../fits-images/pg93",      ["fits", "fit"]),
     ],
@@ -131,7 +132,7 @@ FORMAT_SOURCES = {
     ],
     "jpeg2000": [
         ("testsuite/htj2k/src",      ["j2c"]),
-        ("testsuite/jpeg2000/src",   ["jp2"]),
+        ("testsuite/jpeg2000/src",   ["jp2", "j2c"]),
         ("../oiio-images/jpeg2000",  ["jp2", "j2k"]),
         ("../j2kp4files_v1_5/codestreams_profile0", ["j2k"]),
     ],
@@ -184,6 +185,7 @@ FORMAT_SOURCES = {
         ("../oiio-images",           ["tif", "tiff"]),
         ("../oiio-images/libtiffpic",["tif", "tiff"]),
         ("testsuite/tiff-suite/src", ["tif", "tiff"]),
+        ("testsuite/texture-mixed-tiling/src", ["tif"]),
     ],
     "webp": [
         ("testsuite/webp/src",       ["webp"]),

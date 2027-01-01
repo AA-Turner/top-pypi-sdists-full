@@ -1,0 +1,110 @@
+//! Bounded WKT and cell lists. Check the expansion before calling native H3.
+
+use serde_json::Value;
+use sqlbabel_blocks::raises::main::raised::raised;
+use sqlbabel_blocks::steps::constants::CELL_STEPS;
+use sqlbabel_blocks::steps::main::marked::marked;
+use sqlbabel_diagnostics::refusals::models::Refusal;
+use sqlbabel_semantics::snowflake::typing::models::SnowflakeType;
+
+use crate::snowflake::conversion::_helpers::expressions::casts::data_type_name;
+use crate::snowflake::conversion::_helpers::expressions::h3_native::unsupported;
+use crate::snowflake::conversion::_helpers::expressions::scalar::convert_expression;
+use crate::snowflake::conversion::_helpers::expressions::temporal_functions::builtin;
+use crate::snowflake::conversion::_helpers::support::scope::Emitted;
+use crate::snowflake::conversion::_helpers::support::site::Site;
+use crate::snowflake::conversion::_helpers::support::tree::integer_literal;
+use crate::snowflake::conversion::_helpers::support::tree::unexpected_fields;
+
+use sqlbabel_blocks::spatial::constants::H3_WKT_COORD as COORD;
+
+fn geography(node: &Value, site: Site<'_>) -> Result<(String, bool), Refusal> {
+    let (wkt, allow) = match builtin(node, "TO_GEOGRAPHY", site) {
+        Some([wkt]) => (wkt, false),
+        Some([wkt, flag]) if flag.pointer("/boolean/value") == Some(&Value::Bool(true)) => {
+            (wkt, true)
+        }
+        _ => return Err(unsupported("TO_GEOGRAPHY")),
+    };
+    let value = convert_expression(wkt, site)?;
+    if value.data_type != SnowflakeType::Varchar {
+        return Err(unsupported("TO_GEOGRAPHY"));
+    }
+    Ok((value.sql, allow))
+}
+
+pub(super) fn coordinates(node: &Value, site: Site<'_>) -> Result<String, Refusal> {
+    let (wkt, _) = geography(node, site)?;
+    let guard = raised("Expected a longitude and latitude WKT point");
+    Ok(format!(
+        r"list_transform([{wkt}],lambda w: CASE WHEN w IS NULL THEN NULL WHEN regexp_full_match(w,'POINT\({COORD} {COORD}\)') THEN list_reverse(regexp_extract_all(w,'{COORD}')::DOUBLE[]) ELSE {guard} END)[1]"
+    ))
+}
+
+pub(super) fn compact(name: &str, args: &[Value], site: Site<'_>) -> Result<Emitted, Refusal> {
+    let refuse = || unsupported(name);
+    let (input, target) = match args {
+        [a] if name.starts_with("H3_COMPACT_") => (a, None),
+        [a, r] if name.starts_with("H3_UNCOMPACT_") => (
+            a,
+            Some(
+                integer_literal(r)
+                    .filter(|n| *n <= i32::MAX as u64)
+                    .ok_or_else(refuse)?,
+            ),
+        ),
+        _ => return Err(refuse()),
+    };
+    let cast = input
+        .get("cast")
+        .and_then(Value::as_object)
+        .ok_or_else(refuse)?;
+    if !unexpected_fields(cast, &["this", "to"]).is_empty()
+        || cast.get("to").and_then(data_type_name).as_deref() != Some("ARRAY")
+    {
+        return Err(refuse());
+    }
+    let Some([json]) = builtin(cast.get("this").ok_or_else(refuse)?, "PARSE_JSON", site) else {
+        return Err(refuse());
+    };
+    let value = convert_expression(json, site.order_free(false))?;
+    if value.data_type != SnowflakeType::Varchar {
+        return Err(refuse());
+    }
+    let [compact, ordered, uncompact] = CELL_STEPS[usize::from(name.ends_with("_STRINGS"))];
+    let log = site.context.log;
+    let sql = match target {
+        Some(level) => marked(uncompact, &[&value.sql, &level.to_string()], &[], log),
+        None => marked(
+            if site.placement.order_free {
+                compact
+            } else {
+                ordered
+            },
+            &[&value.sql],
+            &[],
+            log,
+        ),
+    }
+    .map_err(|_| refuse())?;
+    Ok(Emitted::new(sql, SnowflakeType::SemiStructured))
+}
+
+pub(super) fn polygon(name: &str, args: &[Value], site: Site<'_>) -> Result<Emitted, Refusal> {
+    let [geo, res] = args else {
+        return Err(unsupported(name));
+    };
+    let level = integer_literal(res)
+        .filter(|n| *n <= i32::MAX as u64)
+        .ok_or_else(|| unsupported(name))?;
+    let (wkt, allow) = geography(geo, site)?;
+    let id = format!("snowflake.{}", name.to_ascii_lowercase());
+    let sql = marked(
+        &id,
+        &[&wkt, &level.to_string(), &allow.to_string()],
+        &[],
+        site.context.log,
+    )
+    .map_err(|_| unsupported(name))?;
+    Ok(Emitted::new(sql, SnowflakeType::SemiStructured))
+}

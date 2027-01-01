@@ -1,0 +1,21 @@
+[package]
+name = "sqlbabel-syntax-sqlite"
+version.workspace = true
+description = "SQLBabel's SQLite 3.53 scanner and parser into the shared sqlbabel-syntax tree."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+sqlbabel-syntax.workspace = true
+stacker.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

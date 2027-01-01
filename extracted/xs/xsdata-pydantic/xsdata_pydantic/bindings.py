@@ -1,8 +1,16 @@
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from xsdata.formats.dataclass import context, parsers, serializers
+from xsdata.formats.dataclass.parsers.config import ParserConfig as ParserConfig
+from xsdata.formats.dataclass.serializers.config import (
+    SerializerConfig as SerializerConfig,
+)
 from xsdata.utils.constants import return_input
+
+from xsdata_pydantic.compat import AnyElement as AnyElement
+from xsdata_pydantic.compat import DerivedElement as DerivedElement
 
 
 class XmlContext(context.XmlContext):
@@ -35,7 +43,7 @@ class XmlContext(context.XmlContext):
 
 @dataclass
 class XmlParser(parsers.XmlParser):
-    """Default Xml parser for attrs.
+    """Default Xml parser for pydantic models.
 
     Args:
         config: The parser config instance
@@ -51,7 +59,7 @@ class XmlParser(parsers.XmlParser):
 
 @dataclass
 class XmlSerializer(serializers.XmlSerializer):
-    """Xml serializer for attrs.
+    """Xml serializer for pydantic models.
 
     Args:
         config: The serializer config instance
@@ -64,7 +72,7 @@ class XmlSerializer(serializers.XmlSerializer):
 
 @dataclass
 class JsonParser(parsers.JsonParser):
-    """Json parser for attrs.
+    """Json parser for pydantic models.
 
     Args:
         config: Parser configuration
@@ -77,7 +85,7 @@ class JsonParser(parsers.JsonParser):
 
 @dataclass
 class DictDecoder(parsers.DictDecoder):
-    """Bind a dictionary or a list of dictionaries to attrs.
+    """Bind a dictionary or a list of dictionaries to pydantic models.
 
     Args:
         config: Parser configuration
@@ -89,7 +97,7 @@ class DictDecoder(parsers.DictDecoder):
 
 @dataclass
 class DictEncoder(serializers.DictEncoder):
-    """Bind a dictionary or a list of dictionaries to attrs.
+    """Bind a dictionary or a list of dictionaries to pydantic models.
 
     Args:
         config: Parser configuration
@@ -101,7 +109,7 @@ class DictEncoder(serializers.DictEncoder):
 
 @dataclass
 class JsonSerializer(serializers.JsonSerializer):
-    """Json serializer for attrs.
+    """Json serializer for pydantic models.
 
     Args:
         config: The serializer config instance
@@ -113,9 +121,25 @@ class JsonSerializer(serializers.JsonSerializer):
     context: XmlContext = field(default_factory=XmlContext)
 
 
+# The tree serializer requires lxml
+with suppress(ImportError):
+    from xsdata.formats.dataclass.serializers import tree
+
+    @dataclass
+    class TreeSerializer(tree.TreeSerializer):
+        """Lxml tree serializer for pydantic.
+
+        Args:
+            config: The serializer config instance
+            context: The models context instance
+        """
+
+        context: XmlContext = field(default_factory=XmlContext)
+
+
 @dataclass
 class UserXmlParser(parsers.UserXmlParser):
-    """Xml parser for attrs with hooks to events.
+    """Xml parser for pydantic models with hooks to events.
 
     The event hooks allow custom parsers to inject custom
     logic between the start/end element events.

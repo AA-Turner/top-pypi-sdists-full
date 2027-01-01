@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 class _Getch(object):
     """
     Gets a single character from standard input.  Does not echo to
-    the screen (reference: http://code.activestate.com/recipes/134892/)
+    the screen (reference: https://web.archive.org/web/20260509174314/https://code.activestate.com/recipes/134892/)
     """
     def __init__(self):
         try:
@@ -52,7 +52,7 @@ class _GetchMacCarbon(object):
     """
     A function which returns the current ASCII key that is down;
     if no ASCII key is down, the null string is returned.  The
-    page http://www.mactech.com/macintosh-c/chap02-1.html was
+    page https://www.mactech.com/macintosh-c/chap02-1.html was
     very helpful in figuring out how to do this.
     """
     def __init__(self):

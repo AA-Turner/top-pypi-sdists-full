@@ -8,9 +8,10 @@ from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
-from probe.generated.api_paths import PROJECT_PIN, PROJECT_PINS
+from probe.generated.api_paths import PINNED_PROJECTS, PROJECT_PIN, PROJECT_PINS
+from probe.generated.metric_vocabulary import MetricKind
 
-from probe.generated.pins import MAX_METRIC_KIND_CHARS, PinAnchorKind, PinKind, PinMetricKind
+from probe.generated.pins import MAX_METRIC_KIND_CHARS, PinAnchorKind, PinKind
 
 from .... import errors
 from ....errors import CapabilityUnavailable
@@ -78,11 +79,11 @@ class PaneView(PinnedView):
 @dataclass(frozen=True)
 class ChartView(PinnedView):
     """One metric's line chart over the scope's runs. `kind` is the metric's, as it was logged:
-    `model` (what your code logs), `hardware` (Probe's `hw/`), `system` (a W&B system rail) or your
+    `model` (what your code logs), `hardware` (a machine reading) or your
     own (sent lowercase, as the server keys it). The server checks a run there draws it."""
 
     metric: str
-    kind: str = PinMetricKind.MODEL.value
+    kind: str = MetricKind.MODEL.value
 
     def __post_init__(self) -> None:
         if not str(self.metric).strip():
@@ -280,6 +281,17 @@ class PinsMixin:
         answer = self.transport.post(PROJECT_PINS.format(project_id=found.project_id), {"ref": ref}, idempotent=True)
         return Pin.from_answer(answer)
 
+    def list_pinned_projects(self, *, workspace_id: str | None = None) -> list[str]:
+        """IDs of team-pinned projects visible to you, optionally filtered to one workspace."""
+        query = {"workspace_id": workspace_id} if workspace_id else None
+        return self.transport.get(PINNED_PROJECTS, params=query)["project_ids"]
+
+    def set_project_pins(self, project_ids: list[str], *, is_pinned: bool, workspace_id: str | None = None) -> None:
+        """Pin or unpin projects for the team. Requires edit access to every selected project."""
+        self.transport.put(PINNED_PROJECTS, {
+            "project_ids": project_ids, "is_pinned": is_pinned, "workspace_id": workspace_id,
+        })
+
     def list_pins(self, project: str) -> list[Pin]:
         """``GET /v1/projects/{P}/pins``: the project's pins, oldest first (an experiment names its
         project's; a run its own page's, ``?run_id=``)."""
@@ -287,6 +299,22 @@ class PinsMixin:
         found = self._resolve_pin_scope(project)
         answer = self.transport.get(PROJECT_PINS.format(project_id=found.project_id), params=found.to_page_query() or None)
         return [Pin.from_answer(row) for row in (answer or {}).get("pins") or []]
+
+    def set_inherited_pane_pin(self, run: str, pane_id: str, *, is_pinned: bool) -> None:
+        """Show or hide an inherited pane on one run's Overview for the team. The pane stays in Metrics."""
+        self._require_pins()
+        scope = self._resolve_pin_scope(run)
+        if scope.anchor_kind is not PinAnchorKind.RUN:
+            raise errors.ValidationError("name a run to change its inherited pane pin")
+        try:
+            self.transport.put(
+                PROJECT_PINS.format(project_id=scope.project_id),
+                {"run_id": scope.anchor_id, "pane_id": pane_id, "is_pinned": is_pinned},
+            )
+        except errors.RosError as exc:
+            if exc.status == 405:
+                raise CapabilityUnavailable("inherited pane pins", "This Probe server can't pin inherited panes yet.") from None
+            raise
 
     def remove_pin(self, project: str, pin_id: str) -> None:
         """``DELETE /v1/projects/{P}/pins/{pin_id}``: unpin; the view itself stays. ``NotFoundError``

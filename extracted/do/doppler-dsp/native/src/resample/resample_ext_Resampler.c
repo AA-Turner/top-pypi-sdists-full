@@ -124,6 +124,8 @@ ResamplerObj_init (ResamplerObject *self, PyObject *args, PyObject *kwds)
   Py_XDECREF (dbank_arr);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "Resampler: invalid parameter (need rate finite and > "
                        "0; a bank of num_phases a power of two <= 2^32, "
@@ -134,15 +136,23 @@ ResamplerObj_init (ResamplerObject *self, PyObject *args, PyObject *kwds)
 }
 
 static PyObject *
-ResamplerObj_execute_max_out (ResamplerObject *self,
-                              PyObject        *Py_UNUSED (ignored))
+ResamplerObj_execute_max_out (ResamplerObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
-  return PyLong_FromSize_t (dp_Resampler_execute_max_out (self->handle));
+  Py_ssize_t x_len = 0;
+  if (!PyArg_ParseTuple (args, "n", &x_len))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
+      return NULL;
+    }
+  return PyLong_FromSize_t (
+      dp_Resampler_execute_max_out (self->handle, (size_t)x_len));
 }
 
 static PyObject *
@@ -150,7 +160,7 @@ ResamplerObj_execute (ResamplerObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -195,13 +205,12 @@ ResamplerObj_execute (ResamplerObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
           return NULL;
         }
-      size_t _omax    = dp_Resampler_execute_max_out (self->handle);
-      size_t _min_cap = _omax > (size_t)PyArray_SIZE (x_arr)
-                            ? _omax
-                            : ((size_t)PyArray_SIZE (x_arr));
+      size_t _omax = dp_Resampler_execute_max_out (
+          self->handle, (size_t)PyArray_SIZE (x_arr));
+      size_t _min_cap = _omax;
       if (_cap < _min_cap)
         {
           PyErr_Format (PyExc_ValueError, "out has %zu elements, need >= %zu",
@@ -214,7 +223,7 @@ ResamplerObj_execute (ResamplerObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
           return NULL;
         }
       size_t n_out = dp_Resampler_execute (
@@ -250,13 +259,13 @@ ResamplerObj_execute (ResamplerObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
-  size_t _cap  = dp_Resampler_execute_max_out (self->handle);
-  if (!_cap || _cap < _need)
-    _cap = _need;
+  size_t _cap  = dp_Resampler_execute_max_out (self->handle,
+                                               (size_t)PyArray_SIZE (x_arr));
+  (void)_need;
   size_t _adim_need = (size_t)(_cap);
   if (_adim_need > (size_t)NPY_MAX_INTP)
     {
@@ -278,7 +287,7 @@ ResamplerObj_execute (ResamplerObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   size_t n_out = dp_Resampler_execute (self->handle, x, x_len, _d0, _cap);
@@ -309,24 +318,12 @@ ResamplerObj_execute (ResamplerObject *self, PyObject *args, PyObject *kwds)
 }
 
 static PyObject *
-ResamplerObj_execute_ctrl_max_out (ResamplerObject *self,
-                                   PyObject        *Py_UNUSED (ignored))
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  return PyLong_FromSize_t (dp_Resampler_execute_ctrl_max_out (self->handle));
-}
-
-static PyObject *
 ResamplerObj_execute_ctrl (ResamplerObject *self, PyObject *args,
                            PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "ctrl", "out", NULL };
@@ -384,13 +381,12 @@ ResamplerObj_execute_ctrl (ResamplerObject *self, PyObject *args,
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
           Py_DECREF (ctrl_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
           return NULL;
         }
-      size_t _omax    = dp_Resampler_execute_ctrl_max_out (self->handle);
-      size_t _min_cap = _omax > (size_t)PyArray_SIZE (x_arr)
-                            ? _omax
-                            : ((size_t)PyArray_SIZE (x_arr));
+      size_t _omax = dp_Resampler_execute_ctrl_max_out (
+          self->handle, (size_t)PyArray_SIZE (x_arr), ctrl, ctrl_len);
+      size_t _min_cap = _omax;
       if (_cap < _min_cap)
         {
           PyErr_Format (PyExc_ValueError, "out has %zu elements, need >= %zu",
@@ -405,7 +401,7 @@ ResamplerObj_execute_ctrl (ResamplerObject *self, PyObject *args,
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
           Py_DECREF (ctrl_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
           return NULL;
         }
       int64_t _rc = dp_Resampler_execute_ctrl (
@@ -451,13 +447,13 @@ ResamplerObj_execute_ctrl (ResamplerObject *self, PyObject *args,
     {
       Py_DECREF (x_arr);
       Py_DECREF (ctrl_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
-  size_t _cap  = dp_Resampler_execute_ctrl_max_out (self->handle);
-  if (!_cap || _cap < _need)
-    _cap = _need;
+  size_t _cap  = dp_Resampler_execute_ctrl_max_out (
+      self->handle, (size_t)PyArray_SIZE (x_arr), ctrl, ctrl_len);
+  (void)_need;
   size_t _adim_need = (size_t)(_cap);
   if (_adim_need > (size_t)NPY_MAX_INTP)
     {
@@ -483,7 +479,7 @@ ResamplerObj_execute_ctrl (ResamplerObject *self, PyObject *args,
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
       Py_DECREF (ctrl_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   int64_t _rc = dp_Resampler_execute_ctrl (self->handle, x, x_len, ctrl,
@@ -524,12 +520,68 @@ ResamplerObj_execute_ctrl (ResamplerObject *self, PyObject *args,
 }
 
 static PyObject *
+ResamplerObj_execute_ctrl_max_out (ResamplerObject *self, PyObject *args,
+                                   PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
+      return NULL;
+    }
+  static char       *_kwlist[] = { "x_len", "ctrl", NULL };
+  PyObject          *x_len_obj = NULL;
+  unsigned long long x_len_raw = 0ULL;
+  PyObject          *ctrl_obj  = NULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "OO", _kwlist, &x_len_obj,
+                                    &ctrl_obj))
+    return NULL;
+  if (x_len_obj != NULL)
+    {
+      PyObject *_ix = PyNumber_Index (x_len_obj);
+      if (_ix == NULL)
+        {
+          return NULL;
+        }
+      x_len_raw = PyLong_AsUnsignedLongLong (_ix);
+      if ((x_len_raw == (unsigned long long)-1 && PyErr_Occurred ())
+          || x_len_raw > (unsigned long long)SIZE_MAX)
+        {
+          PyErr_Format (PyExc_OverflowError,
+                        "x_len: %S is out of range for size_t [0, %llu]", _ix,
+                        (unsigned long long)SIZE_MAX);
+          Py_DECREF (_ix);
+          return NULL;
+        }
+      Py_DECREF (_ix);
+    }
+  size_t         x_len = (size_t)x_len_raw;
+  PyArrayObject *ctrl_arr
+      = jm_array_arg (ctrl_obj, NPY_DOUBLE, NPY_ARRAY_C_CONTIGUOUS, "ctrl");
+  if (!ctrl_arr)
+    {
+      return NULL;
+    }
+  const double *ctrl     = (const double *)PyArray_DATA (ctrl_arr);
+  size_t        ctrl_len = (size_t)PyArray_SIZE (ctrl_arr);
+  if (!self->handle)
+    {
+      Py_DECREF (ctrl_arr);
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
+      return NULL;
+    }
+  size_t _mo_n = dp_Resampler_execute_ctrl_max_out (self->handle, x_len, ctrl,
+                                                    ctrl_len);
+  Py_DECREF (ctrl_arr);
+  return PyLong_FromSize_t (_mo_n);
+}
+
+static PyObject *
 ResamplerObj_execute_ctrl_pair (ResamplerObject *self, PyObject *args,
                                 PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "ctrl", NULL };
@@ -559,13 +611,13 @@ ResamplerObj_execute_ctrl_pair (ResamplerObject *self, PyObject *args,
     {
       Py_DECREF (x_arr);
       Py_DECREF (ctrl_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
-  size_t _cap  = dp_Resampler_execute_ctrl_pair_max_out (self->handle);
-  if (!_cap || _cap < _need)
-    _cap = _need;
+  size_t _cap  = dp_Resampler_execute_ctrl_pair_max_out (
+      self->handle, (size_t)PyArray_SIZE (x_arr), ctrl, ctrl_len);
+  (void)_need;
   size_t _adim_need = (size_t)(_cap);
   if (_adim_need > (size_t)NPY_MAX_INTP)
     {
@@ -600,7 +652,7 @@ ResamplerObj_execute_ctrl_pair (ResamplerObject *self, PyObject *args,
       Py_DECREF (arr2);
       Py_DECREF (x_arr);
       Py_DECREF (ctrl_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   int64_t _rc = dp_Resampler_execute_ctrl_pair (self->handle, x, x_len, ctrl,
@@ -679,12 +731,12 @@ ResamplerObj_reset (ResamplerObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   dp_Resampler_reset (self->handle);
@@ -696,7 +748,7 @@ ResamplerObj_state_bytes (ResamplerObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_Resampler_state_bytes (self->handle));
@@ -707,7 +759,7 @@ ResamplerObj_get_state (ResamplerObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   size_t    _n = dp_Resampler_state_bytes (self->handle);
@@ -723,7 +775,7 @@ ResamplerObj_set_state (ResamplerObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -731,10 +783,14 @@ ResamplerObj_set_state (ResamplerObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_Resampler_state_bytes (self->handle))
+  size_t _need = dp_Resampler_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_Resampler_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -749,7 +805,7 @@ Resampler_getprop_rate (ResamplerObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_Resampler_get_rate (self->handle));
@@ -760,7 +816,7 @@ Resampler_setprop_rate (ResamplerObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -768,7 +824,7 @@ Resampler_setprop_rate (ResamplerObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return -1;
     }
   int _rc = dp_Resampler_set_rate (self->handle, v);
@@ -785,7 +841,7 @@ Resampler_getprop_ctrl_acc (ResamplerObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_Resampler_get_ctrl_acc (self->handle));
@@ -795,7 +851,7 @@ Resampler_getprop_consumed (ResamplerObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -806,7 +862,7 @@ Resampler_getprop_num_phases (ResamplerObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -817,7 +873,7 @@ Resampler_getprop_num_taps (ResamplerObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -829,7 +885,7 @@ Resampler_getprop_actual_rate (ResamplerObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_Resampler_get_actual_rate (self->handle));
@@ -839,7 +895,7 @@ Resampler_getprop_delay (ResamplerObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_Resampler_get_delay (self->handle));
@@ -850,7 +906,7 @@ Resampler_getprop_execute_delay (ResamplerObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Resampler is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_Resampler_get_execute_delay (self->handle));
@@ -950,7 +1006,8 @@ static PyMethodDef ResamplerObj_methods[] = {
     "x : npt.NDArray[np.complex64]\n"
     "    CF32 input samples.\n"
     "out : npt.NDArray[np.complex64] | None\n"
-    "    Output buffer; must hold at least DP_RESAMPLER_MAX_OUT samples.\n"
+    "    Output buffer; dp_Resampler_execute_max_out() samples hold the\n"
+    "    whole block's output.\n"
     "\n"
     "Returns\n"
     "-------\n"
@@ -968,15 +1025,31 @@ static PyMethodDef ResamplerObj_methods[] = {
     ">>> y = r.execute(np.zeros(128, dtype=np.complex64))\n"
     ">>> y.shape, y.dtype\n"
     "((256,), dtype('complex64'))\n" },
-  { "execute_max_out", (PyCFunction)ResamplerObj_execute_max_out, METH_NOARGS,
-    "execute_max_out() -> int\n"
+  { "execute_max_out", (PyCFunction)ResamplerObj_execute_max_out, METH_VARARGS,
+    "execute_max_out(x_len) -> int\n"
     "\n"
-    "Output-capacity hint for dp_Resampler_execute().\n"
+    "Samples to allocate for one execute() of x_len inputs.\n"
+    "\n"
+    "With this much room a call takes the whole block. A buffer sized once\n"
+    "serves every block up to that length, whatever came before it, until\n"
+    "the rate changes.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "x_len : int\n"
+    "    Input samples of the longest block.\n"
     "\n"
     "Returns\n"
     "-------\n"
     "int\n"
-    "    Always DP_RESAMPLER_MAX_OUT.\n" },
+    "    Output capacity in samples, at most one more than a block can\n"
+    "    write; 0 for an empty block.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.resample import Resampler\n"
+    ">>> Resampler(rate=2.0).execute_max_out(1000)\n"
+    "2000\n" },
   { "execute_ctrl", (PyCFunction)(void *)ResamplerObj_execute_ctrl,
     METH_VARARGS | METH_KEYWORDS,
     "execute_ctrl(x, ctrl, out) -> ndarray\n"
@@ -996,7 +1069,8 @@ static PyMethodDef ResamplerObj_methods[] = {
     "    Anything numpy can safely widen to float64 is accepted (float32, a\n"
     "    plain list); a complex array is refused rather than truncated.\n"
     "out : npt.NDArray[np.complex64] | None\n"
-    "    Output buffer; must hold at least DP_RESAMPLER_MAX_OUT samples.\n"
+    "    Output buffer of max_out samples;\n"
+    "    dp_Resampler_execute_ctrl_max_out() holds the block.\n"
     "\n"
     "Returns\n"
     "-------\n"
@@ -1026,16 +1100,30 @@ static PyMethodDef ResamplerObj_methods[] = {
     ">>> y = r.execute_ctrl(x, ctrl)\n"
     ">>> y.shape, y.dtype\n"
     "((64,), dtype('complex64'))\n" },
-  { "execute_ctrl_max_out", (PyCFunction)ResamplerObj_execute_ctrl_max_out,
-    METH_NOARGS,
-    "execute_ctrl_max_out() -> int\n"
+  { "execute_ctrl_max_out",
+    (PyCFunction)(void *)ResamplerObj_execute_ctrl_max_out,
+    METH_VARARGS | METH_KEYWORDS,
+    "execute_ctrl_max_out(x_len, ctrl) -> int\n"
     "\n"
-    "Output-capacity hint for dp_Resampler_execute_ctrl().\n"
+    "Output samples dp_Resampler_execute_ctrl() needs room for to take\n"
+    "this block.\n"
+    "\n"
+    "Enough, not the count: it is the room for x_len samples that all have\n"
+    "the block's largest control. One high control in a block asks for room\n"
+    "at that rate for the whole of it, and an output buffer has to be that\n"
+    "long. Ask again for each block.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "x_len : int\n"
+    "    Input samples of the block.\n"
+    "ctrl : npt.NDArray[np.float64]\n"
+    "    The block's rate deviations, one a sample.\n"
     "\n"
     "Returns\n"
     "-------\n"
     "int\n"
-    "    Always DP_RESAMPLER_MAX_OUT.\n" },
+    "    Output capacity in samples; 0 for an empty block.\n" },
   { "execute_ctrl_pair", (PyCFunction)(void *)ResamplerObj_execute_ctrl_pair,
     METH_VARARGS | METH_KEYWORDS,
     "execute_ctrl_pair(x, ctrl) -> tuple[ndarray, ndarray, ndarray]\n"

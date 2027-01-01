@@ -1,4 +1,4 @@
-"""LineageResource (client.lineage, typed reads) and LineageMixin, Client's methods: edges, inputs,
+"""LineageResource (client.lineage, typed reads) and LineageMixin, Client's methods: relations, inputs,
 outputs, upstream, by-hash, branches, records, versions
 (twins: app/projects/lineage, app/runs/execution)."""
 
@@ -10,7 +10,7 @@ from ....generated.sdk_models import (
     ExperimentManifestOut,
     HashLookupOut,
     IntentOut,
-    LineageEdgeOut,
+    LineageRelationOut,
     ProjectLineageOut,
     RunInputsOut,
     RunOutputsOut,
@@ -23,8 +23,8 @@ from typing import Any
 from probe.generated.api_paths import (
     ARTIFACTS_BY_HASH_BY_CONTENT_HASH,
     ARTIFACT_LINEAGE,
-    EDGE,
-    EDGES,
+    RELATION,
+    RELATIONS,
     EXECUTION_RECORD,
     EXECUTION_RECORDS,
     INTENT_BY_ENTITY_TYPE_BY_ENTITY_ID,
@@ -34,28 +34,28 @@ from probe.generated.api_paths import (
     PROJECT_EXPERIMENT_VERSION,
     PROJECT_EXPERIMENT_VERSIONS,
     PROJECT_LINEAGE,
-    PROJECT_PAPER_EDGES,
-    RUN_EDGES,
+    PROJECT_PAPER_RELATIONS,
+    RUN_RELATIONS,
     RUN_INPUTS,
     RUN_OUTPUTS,
     RUN_UPSTREAM,
     WORKSPACE_BRANCHES,
 )
 from ....models import (
-    EdgeCreate,
+    RelationCreate,
     ExecutionRecordCreate,
     ExperimentVersionMint)
 
 
-#: What an unread end (`add_edge(unread_ends=...)`) is checked as: two, so a stand-in pair is never a self-edge.
+#: What an unread end (`add_relation(unread_ends=...)`) is checked as: two, so a stand-in pair is never a self-relation.
 _STAND_IN_IDS = {"source": "00000000-0000-4000-8000-000000000001", "target": "00000000-0000-4000-8000-000000000002"}
 
 
 class LineageMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
-    # -- lineage edges (fold #2) -------------------------------------------
-    def add_edge(
+    # -- lineage relations (fold #2) -------------------------------------------
+    def add_relation(
         self,
         *,
         source_type: str,
@@ -69,36 +69,36 @@ class LineageMixin:
         strict: bool | None = None,
         unread_ends: frozenset[str] = frozenset(),
     ) -> dict | None:
-        """POST /v1/edges. Closed vocab for types
+        """POST /v1/relations. Closed vocab for types
         (run/artifact/artifact_version/paper/project -- `project` is a project
         or an experiment) and relation
         (consumes/produces/evaluates_on/discovered_via/supersedes/informed_by/...);
-        the generated EdgeCreate enforces it. A project end takes
+        the generated RelationCreate enforces it. A project end takes
         derived_from, supersedes or informed_by (-> a paper) only.
 
-        ``provenance`` is REQUIRED on a paper edge and optional on a run or
-        artifact edge, where it is stored and shown: ``observed_call`` (a tool
+        ``provenance`` is REQUIRED on a paper relation and optional on a run or
+        artifact relation, where it is stored and shown: ``observed_call`` (a tool
         was watched making it), ``human`` or ``inferred``. ``provider_citation``
         (you found the paper in a reference list) is paper-only and refused
         elsewhere; the literature fact "A's bibliography names B" is a
-        ``cites`` link (:meth:`paper_citations`), not an edge.
+        ``cites`` link (:meth:`paper_citations`), not a relation.
 
         ``part_of`` between two projects was removed: it raises ``ValueError``
-        before any request, as does an edge from one end to itself (the server's own rule).
+        before any request, as does a relation from one end to itself (the server's own rule).
 
         ``unread_ends``: the ends (``"source"``, ``"target"``) named by a slug or petname Probe did not look up
         (`probe lineage add` while Probe is down, outbox T9.12 D4). Checked with a stand-in id and sent as typed:
-        the route refuses them and the outbox drain names them by id (`_resolve_queued_edge_ends`).
+        the route refuses them and the outbox drain names them by id (`_resolve_queued_relation_ends`).
         """
         if source_type == target_type == "project":
             refuse_part_of(relation)
         typed = {"source": source_id, "target": target_id}
         if source_type == target_type and source_id == target_id:
-            # The server's own rule (`EdgeCreate._no_self_edge`), checked here so an end queued as typed is refused
+            # The server's own rule (`RelationCreate._no_self_relation`), checked here so an end queued as typed is refused
             # now rather than dead-lettered at drain.
-            raise ValueError("a lineage edge cannot connect an entity to itself")
+            raise ValueError("a lineage relation cannot connect an entity to itself")
         checked = {side: _STAND_IN_IDS[side] if side in unread_ends else ref for side, ref in typed.items()}
-        model = EdgeCreate(
+        model = RelationCreate(
             source_type=source_type,
             source_id=checked["source"],
             relation=relation,
@@ -109,10 +109,10 @@ class LineageMixin:
             reason=reason,
         )
         body = {**model.model_dump(mode="json", exclude_none=True), **{f"{side}_id": typed[side] for side in unread_ends}}
-        return self.write("POST", EDGES, body, strict=strict)
+        return self.write("POST", RELATIONS, body, strict=strict)
 
-    def run_edges(self, run_id: str) -> list[dict]:
-        return self.transport.get(RUN_EDGES.format(run_ref=run_id))
+    def run_relations(self, run_id: str) -> list[dict]:
+        return self.transport.get(RUN_RELATIONS.format(run_ref=run_id))
 
     # -- what runs READ (lineage, server 0255) -------------------------------
     def record_run_inputs(
@@ -175,7 +175,7 @@ class LineageMixin:
         runs used, ``derived: true``), its ``origin``, and its direct children as
         ``nodes``, each with an origin (at most ``limit``, 1-1000; the server's
         default 200). The graph AMONG its runs and files is
-        :meth:`experiment_edges`; an experiment's own lineage is
+        :meth:`experiment_relations`; an experiment's own lineage is
         :meth:`experiment_lineage`."""
         params = {"limit": limit} if limit is not None else None
         return self.transport.get(PROJECT_LINEAGE.format(project_ref=project_id), params=params)
@@ -219,24 +219,24 @@ class LineageMixin:
         """Every stored copy of these bytes, its writer, and its readers."""
         return self.transport.get(ARTIFACTS_BY_HASH_BY_CONTENT_HASH.format(content_hash=content_hash))
 
-    def paper_edges(self, project_id: str) -> list[dict]:
-        """Every discovery edge among one project's papers, in one call.
+    def paper_relations(self, project_id: str) -> list[dict]:
+        """Every discovery relation among one project's papers, in one call.
 
         The whole chain, not one paper's parents: reading it per paper would be
         a request per card, and the shape a reader wants is the graph anyway.
         """
-        return self.transport.get(PROJECT_PAPER_EDGES.format(project_id=project_id))
+        return self.transport.get(PROJECT_PAPER_RELATIONS.format(project_id=project_id))
 
-    def remove_edge(self, edge_id: str, *, strict: bool | None = None) -> dict | None:
-        """DELETE /v1/edges/{id} — take back an edge that was wrong.
+    def remove_relation(self, relation_id: str, *, strict: bool | None = None) -> dict | None:
+        """DELETE /v1/relations/{id} — take back a relation that was wrong.
 
-        Discovery edges are somebody's recollection of how they got somewhere,
+        Discovery relations are somebody's recollection of how they got somewhere,
         so being wrong is a normal outcome rather than an exceptional one, and a
         graph nobody can correct is one people stop trusting.
         """
-        return self.write("DELETE", EDGE.format(edge_id=edge_id), None, strict=strict)
+        return self.write("DELETE", RELATION.format(relation_id=relation_id), None, strict=strict)
 
-    def remove_edge_by_ends(
+    def remove_relation_by_ends(
         self,
         *,
         source_type: str,
@@ -245,12 +245,12 @@ class LineageMixin:
         target_type: str,
         target_id: str,
     ) -> None:
-        """DELETE /v1/edges?... -- the edge named as :meth:`add_edge` names it (ends by id), for an edge whose id
-        no read shows, such as a run's parent (F15). 404 when no such edge. Never queued, nor resent once it may
-        have reached Probe: a later send would remove whatever edge holds that name by then (D9: deletes never queue)."""
+        """DELETE /v1/relations?... -- the relation named as :meth:`add_relation` names it (ends by id), for a relation whose id
+        no read shows, such as a run's parent (F15). 404 when no such relation. Never queued, nor resent once it may
+        have reached Probe: a later send would remove whatever relation holds that name by then (D9: deletes never queue)."""
         ends = {"source_type": source_type, "source_id": source_id, "relation": relation,
                 "target_type": target_type, "target_id": target_id}
-        self.transport.request("DELETE", EDGES, params=ends, idempotent=False)
+        self.transport.request("DELETE", RELATIONS, params=ends, idempotent=False)
 
     # -- execution records (fold #7) ---------------------------------------
     def execution_record(
@@ -325,9 +325,9 @@ class LineageMixin:
             project_id,
         )
 
-    def get_edge(self, edge_id: str) -> dict:
-        """``GET /v1/edges/{id}``: one lineage edge (what fed what, and who said so)."""
-        return self.transport.get(EDGE.format(edge_id=edge_id))
+    def get_relation(self, relation_id: str) -> dict:
+        """``GET /v1/relations/{id}``: one lineage relation (what fed what, and who said so)."""
+        return self.transport.get(RELATION.format(relation_id=relation_id))
 
     def get_intent(self, entity_type: str, entity_id: str) -> dict:
         """``GET /v1/intent/{type}/{id}``: why a project, experiment or run exists, from the sessions that made it."""
@@ -339,17 +339,17 @@ class LineageResource(Resource):
 
     __slots__ = ()
 
-    def get_edge(self, edge_id: str) -> LineageEdgeOut:
-        """`Client.get_edge` as a `LineageEdgeOut`."""
-        return self._to_model(LineageEdgeOut, self._client.get_edge(edge_id))
+    def get_relation(self, relation_id: str) -> LineageRelationOut:
+        """`Client.get_relation` as a `LineageRelationOut`."""
+        return self._to_model(LineageRelationOut, self._client.get_relation(relation_id))
 
     def get_intent(self, entity_type: str, entity_id: str) -> IntentOut:
         """`Client.get_intent` as an `IntentOut`."""
         return self._to_model(IntentOut, self._client.get_intent(entity_type, entity_id))
 
-    def list_run_edges(self, run_id: str) -> list[LineageEdgeOut]:
-        """`Client.run_edges` as `LineageEdgeOut`s."""
-        return self._to_models(LineageEdgeOut, self._client.run_edges(run_id))
+    def list_run_relations(self, run_id: str) -> list[LineageRelationOut]:
+        """`Client.run_relations` as `LineageRelationOut`s."""
+        return self._to_models(LineageRelationOut, self._client.run_relations(run_id))
 
     def get_run_inputs(self, run_id: str) -> RunInputsOut:
         """`Client.run_inputs` as a `RunInputsOut`."""
@@ -406,9 +406,9 @@ class LineageResource(Resource):
         """`Client.artifacts_by_hash` as a `HashLookupOut`."""
         return self._to_model(HashLookupOut, self._client.artifacts_by_hash(content_hash))
 
-    def list_paper_edges(self, project_id: str) -> list[LineageEdgeOut]:
-        """`Client.paper_edges` as `LineageEdgeOut`s."""
-        return self._to_models(LineageEdgeOut, self._client.paper_edges(project_id))
+    def list_paper_relations(self, project_id: str) -> list[LineageRelationOut]:
+        """`Client.paper_relations` as `LineageRelationOut`s."""
+        return self._to_models(LineageRelationOut, self._client.paper_relations(project_id))
 
     def get_execution_record(self, content_hash: str) -> ExecutionRecordOut:
         """`Client.get_execution_record` as an `ExecutionRecordOut`."""

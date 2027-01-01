@@ -1,16 +1,20 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
 import re
 
 from casbin import util, config
@@ -126,23 +130,34 @@ class Model(Policy):
 
             assertion.policy = sorted(
                 assertion.policy,
-                key=lambda x: int(x[assertion.priority_index])
-                if x[assertion.priority_index].isdigit()
-                else x[assertion.priority_index],
+                key=lambda x: (
+                    int(x[assertion.priority_index])
+                    if x[assertion.priority_index].isdigit()
+                    else x[assertion.priority_index]
+                ),
             )
 
             for i, policy in enumerate(assertion.policy):
                 assertion.policy_map[",".join(policy)] = i
+            assertion.policy_version += 1
 
         return None
 
-    def sort_policies_by_subject_hierarchy(self):
-        if self["e"]["e"].value != "subjectPriority(p_eft) || deny":
-            return
+    def _effect_for_policy_type(self, ptype):
+        effects = self["e"] if "e" in self.keys() else {}
+        etype = "e" + ptype[1:]
+        if etype in effects:
+            return effects[etype].value
+        if "e" in effects:
+            return effects["e"].value
+        return ""
 
+    def sort_policies_by_subject_hierarchy(self):
         sub_index = 0
         domain_index = -1
         for ptype, assertion in self["p"].items():
+            if self._effect_for_policy_type(ptype) != "subjectPriority(p_eft) || deny":
+                continue
             for index, token in enumerate(assertion.tokens):
                 if token == "{}_dom".format(ptype):
                     domain_index = index
@@ -160,6 +175,7 @@ class Model(Policy):
             assertion.policy = sorted(assertion.policy, key=compare_policy)
             for i, policy in enumerate(assertion.policy):
                 assertion.policy_map[",".join(policy)] = i
+            assertion.policy_version += 1
 
     def get_subject_hierarchy_map(self, policies):
         """

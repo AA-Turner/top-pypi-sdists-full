@@ -1,0 +1,157 @@
+"""Caching-capability resolution and the optional-parameter gate.
+
+* A group's caching capability is that of its PRIMARY, never an ``any()`` over
+  the fallback chain, which would send Anthropic ``cache_control`` markers to
+  a provider that rejects them.
+* ``LLMClient.complete()`` never drops ``cache_system`` silently: the argument
+  means the same on every transport.
+"""
+from __future__ import annotations
+
+import pytest
+
+from krepis.router import caching_flags
+
+
+EXPLICIT = {"capabilities": {"prompt_caching": True, "automatic_prefix_caching": False}}
+AUTOMATIC = {"capabilities": {"prompt_caching": False, "automatic_prefix_caching": True}}
+NEITHER = {"capabilities": {"prompt_caching": False, "automatic_prefix_caching": False}}
+
+
+class TestCachingFlags:
+    def test_explicit_breakpoints(self):
+        assert caching_flags(EXPLICIT) == (True, False)
+
+    def test_automatic_prefix(self):
+        assert caching_flags(AUTOMATIC) == (False, True)
+
+    def test_neither(self):
+        assert caching_flags(NEITHER) == (False, False)
+
+    def test_missing_capabilities_block_is_no_caching(self):
+        assert caching_flags({}) == (False, False)
+        assert caching_flags({"capabilities": None}) == (False, False)
+
+    def test_both_true_resolves_to_automatic_not_explicit(self):
+        """The invalid state must never yield "send markers".
+
+        A provider that caches transparently loses nothing by receiving no
+        markers; sending markers to one that rejects unknown fields is an
+        outage. So the ambiguous case resolves the non-breaking way.
+        """
+        both = {"id": "kimi-k3-direct",
+                "capabilities": {"prompt_caching": True,
+                                 "automatic_prefix_caching": True}}
+        assert caching_flags(both) == (False, True)
+
+    def test_both_true_warns(self, caplog):
+        both = {"id": "glm-5.2-direct",
+                "capabilities": {"prompt_caching": True,
+                                 "automatic_prefix_caching": True}}
+        with caplog.at_level("WARNING"):
+            caching_flags(both)
+        assert "mutually exclusive" in caplog.text
+        assert "glm-5.2-direct" in caplog.text
+
+
+class TestCachingMechanismEnum:
+    """Forward-compat with the registry's move to a single enum, which makes
+    the invalid both-true state unrepresentable rather than merely forbidden."""
+
+    @pytest.mark.parametrize("mechanism,expected", [
+        ("explicit_breakpoint", (True, False)),
+        ("automatic_prefix", (False, True)),
+        ("none", (False, False)),
+    ])
+    def test_enum_is_honored(self, mechanism, expected):
+        assert caching_flags({"capabilities": {"caching_mechanism": mechanism}}) == expected
+
+    def test_enum_wins_over_contradicting_legacy_booleans(self):
+        entry = {"capabilities": {
+            "caching_mechanism": "automatic_prefix",
+            "prompt_caching": True,
+            "automatic_prefix_caching": False,
+        }}
+        assert caching_flags(entry) == (False, True)
+
+    def test_legacy_booleans_used_when_enum_absent(self):
+        assert caching_flags(EXPLICIT) == (True, False)
+
+
+class TestGroupCapabilityComesFromPrimary:
+    """A fallback's capability must not become the group's."""
+
+    def test_a_fallback_with_explicit_caching_does_not_infect_the_group(self):
+        """Primary does automatic prefix caching; a later fallback honors
+        explicit breakpoints. The GROUP must not claim explicit support: the
+        primary would get markers it does not accept.
+        """
+        chain = [AUTOMATIC, NEITHER, EXPLICIT, NEITHER]
+        primary_explicit, primary_automatic = caching_flags(chain[0])
+        assert primary_explicit is False, "primary must not inherit a fallback's capability"
+        assert primary_automatic is True
+
+        # The old behaviour, kept here as the thing we must NOT do:
+        any_explicit = any(caching_flags(e)[0] for e in chain)
+        assert any_explicit is True
+        assert any_explicit != primary_explicit, (
+            "this asymmetry IS the bug — any() over the chain disagrees with "
+            "what the primary can actually honor"
+        )
+
+    def test_primary_with_explicit_caching_is_reported(self):
+        assert caching_flags([EXPLICIT, AUTOMATIC][0]) == (True, False)
+
+
+class TestCapabilityGate:
+    """LLMClient._capability_gate — raise by default, drop only on request."""
+
+    def _client(self):
+        from krepis.llm import LLMClient
+        from krepis.llm_config import ModelSpec
+        # transport is DERIVED from provider on ModelSpec, not passed.
+        spec = ModelSpec(provider="deepseek", model="med", max_tokens=1024)
+        return LLMClient(spec, callsite_id="krepis-test")
+
+    def test_supported_param_passes_through(self):
+        c = self._client()
+        assert c._capability_gate("cache_system", True, on_unsupported="raise") is True
+        assert c.dropped_params == []
+
+    def test_unsupported_raises_by_default(self):
+        from krepis.llm_config import LLMConfigError
+        c = self._client()
+        with pytest.raises(LLMConfigError, match="cache_system"):
+            c._capability_gate("cache_system", False, on_unsupported="raise")
+
+    def test_raise_message_names_the_escape_hatch(self):
+        from krepis.llm_config import LLMConfigError
+        c = self._client()
+        with pytest.raises(LLMConfigError, match="on_unsupported='drop'"):
+            c._capability_gate("cache_system", False, on_unsupported="raise")
+
+    def test_drop_records_the_param_and_returns_false(self):
+        c = self._client()
+        assert c._capability_gate("cache_system", False, on_unsupported="drop") is False
+        assert c.dropped_params == ["cache_system"]
+
+    def test_drops_accumulate(self):
+        c = self._client()
+        c._capability_gate("cache_system", False, on_unsupported="drop")
+        c._capability_gate("reasoning", False, on_unsupported="drop")
+        assert c.dropped_params == ["cache_system", "reasoning"]
+
+    def test_supported_param_is_never_recorded_as_dropped(self):
+        c = self._client()
+        c._capability_gate("cache_system", True, on_unsupported="drop")
+        assert c.dropped_params == []
+
+
+class TestLLMResultCarriesDrops:
+    def test_dropped_params_defaults_empty_and_is_not_shared(self):
+        from krepis.llm import LLMResult, LLMUsage
+        a = LLMResult(text="", model="m", provider="p", usage=LLMUsage(), raw_request={})
+        b = LLMResult(text="", model="m", provider="p", usage=LLMUsage(), raw_request={})
+        assert a.dropped_params == [] and b.dropped_params == []
+        a.dropped_params.append("cache_system")
+        assert b.dropped_params == [], "default_factory must not share one list"

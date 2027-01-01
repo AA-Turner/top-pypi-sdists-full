@@ -326,7 +326,7 @@ class ModelChecker:
             from mflux.models.krea2.weights.krea2_weight_definition import Krea2WeightDefinition
 
             return Krea2WeightDefinition
-        if key == "ming-image-design":
+        if key in {"ming-image-design", "ming-image-0.2-design"}:
             from mflux.models.ming_image.weights.ming_image_weight_definition import MingImageWeightDefinition
 
             return MingImageWeightDefinition
@@ -349,6 +349,17 @@ class ModelChecker:
             from mflux.models.sensenova.weights.sensenova_weight_definition import SenseNovaUpstreamWeightDefinition
 
             return SenseNovaUpstreamWeightDefinition
+        if key in {"kandinsky-imagesr-2.0", "kandinsky-imagesr-2.0-flash"}:
+            from mflux.models.kandinsky_imagesr.weights.kandinsky_imagesr_weight_definition import (
+                KandinskyImageSRFlashWeightDefinition,
+                KandinskyImageSRWeightDefinition,
+            )
+
+            return (
+                KandinskyImageSRFlashWeightDefinition
+                if key == "kandinsky-imagesr-2.0-flash"
+                else KandinskyImageSRWeightDefinition
+            )
         return None
 
     @staticmethod

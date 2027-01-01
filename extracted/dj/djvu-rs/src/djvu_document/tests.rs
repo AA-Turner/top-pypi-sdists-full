@@ -74,7 +74,7 @@ fn indirect_named_resolver_attaches_shared_dict() {
             files
                 .get(name)
                 .cloned()
-                .ok_or_else(|| DocError::IndirectResolve(name.to_string()))
+                .ok_or_else(|| DocError::Io(std::io::ErrorKind::NotFound.into()))
         }),
     )
     .unwrap();
@@ -131,7 +131,7 @@ fn page_before_its_shared_dict_in_dirm_gets_it() {
             files
                 .get(name)
                 .cloned()
-                .ok_or_else(|| DocError::IndirectResolve(name.to_string()))
+                .ok_or_else(|| DocError::Io(std::io::ErrorKind::NotFound.into()))
         }),
     )
     .unwrap();
@@ -216,7 +216,7 @@ fn shared_annotation_is_listed_and_supplies_metadata() {
                 .iter()
                 .find(|(id, _)| id == name)
                 .map(|(_, bytes)| bytes.clone())
-                .ok_or(DocError::IndirectResolve(name.to_string()))
+                .ok_or(DocError::Io(std::io::ErrorKind::NotFound.into()))
         }),
     )
     .unwrap();
@@ -585,7 +585,7 @@ fn indirect_document_with_resolver() {
         if name == "chicken.djvu" {
             Ok(chicken_data.clone())
         } else {
-            Err(DocError::IndirectResolve(name.to_string()))
+            Err(DocError::Io(std::io::ErrorKind::NotFound.into()))
         }
     };
 
@@ -596,6 +596,45 @@ fn indirect_document_with_resolver() {
     let page = doc.page(0).unwrap();
     assert_eq!(page.width(), 181);
     assert_eq!(page.height(), 240);
+}
+
+/// A failed page resolver keeps the component name and the resolver's own
+/// error as the `source` of `IndirectResolve`.
+#[test]
+fn indirect_resolve_failure_keeps_name_and_source() {
+    use std::error::Error as _;
+
+    let djvm_data = build_indirect_djvm_bytes("chicken.djvu");
+    let resolver = |_name: &str| -> Result<Vec<u8>, DocError> {
+        Err(DocError::Io(std::io::ErrorKind::NotFound.into()))
+    };
+    let err = DjVuDocument::parse_with_resolver(&djvm_data, Some(resolver)).unwrap_err();
+    match &err {
+        DocError::IndirectResolve { name, source } => {
+            assert_eq!(name, "chicken.djvu");
+            assert!(matches!(**source, DocError::Io(_)), "got {source:?}");
+        }
+        other => panic!("expected IndirectResolve, got {other:?}"),
+    }
+    assert!(err.source().is_some());
+}
+
+/// `ComponentResolveError::Failed` carries the resolver's error as `source`.
+#[test]
+fn component_resolve_failed_carries_source() {
+    use std::error::Error as _;
+
+    let err = ComponentResolveError::Failed {
+        component: ComponentId::new("p.djvu", ComponentKind::Page),
+        source: Box::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+    };
+    let source = err.source().expect("source");
+    assert!(source.downcast_ref::<std::io::Error>().is_some());
+    let from_message = ComponentResolveError::Failed {
+        component: ComponentId::new("p.djvu", ComponentKind::Page),
+        source: "network down".into(),
+    };
+    assert!(from_message.to_string().contains("network down"));
 }
 
 /// Indirect document without resolver must return NoResolver error.
@@ -1120,12 +1159,21 @@ fn page_byte_range_out_of_range() {
     assert!(doc.page_byte_range(99).is_none());
 }
 
+/// Map a checked-in test asset.
+#[cfg(feature = "mmap")]
+fn open_mmap(path: &std::path::Path) -> MmapDocument {
+    // SAFETY: the test assets are checked-in files; no test writes to them.
+    #[allow(unsafe_code)]
+    let doc = unsafe { MmapDocument::open(path) };
+    doc.expect("mmap open should succeed")
+}
+
 /// MmapDocument opens a file and parses identically to in-memory parse.
 #[test]
 #[cfg(feature = "mmap")]
 fn mmap_document_matches_parse() {
     let path = assets_path().join("chicken.djvu");
-    let mmap_doc = MmapDocument::open(&path).expect("mmap open should succeed");
+    let mmap_doc = open_mmap(&path);
     let data = std::fs::read(&path).expect("read should succeed");
     let mem_doc = DjVuDocument::parse(&data).expect("parse should succeed");
 
@@ -1181,7 +1229,10 @@ fn chunk_ids_returns_nonempty_for_djvu() {
 #[cfg(feature = "mmap")]
 fn mmap_open_indirect_on_bundled_doc_succeeds() {
     let path = assets_path().join("chicken.djvu");
-    let doc = MmapDocument::open_indirect(&path).expect("open_indirect should work on bundled");
+    // SAFETY: a checked-in test asset; no test writes to it.
+    #[allow(unsafe_code)]
+    let doc = unsafe { MmapDocument::open_indirect(&path) }
+        .expect("open_indirect should work on bundled");
     assert!(doc.page_count() > 0);
 }
 
@@ -1189,7 +1240,7 @@ fn mmap_open_indirect_on_bundled_doc_succeeds() {
 #[cfg(feature = "mmap")]
 fn mmap_document_method_and_deref_are_reachable() {
     let path = assets_path().join("chicken.djvu");
-    let mmap_doc = MmapDocument::open(&path).expect("mmap open should succeed");
+    let mmap_doc = open_mmap(&path);
     // document() accessor (line 1128-1129)
     assert!(mmap_doc.document().page_count() > 0);
     // Deref to &DjVuDocument (lines 1146-1147)
@@ -1204,7 +1255,7 @@ fn mmap_document_method_and_deref_are_reachable() {
 #[cfg(all(feature = "mmap", unix))]
 fn mmap_advise_page_willneed_in_range_and_out_of_range() {
     let path = assets_path().join("chicken.djvu");
-    let mmap_doc = MmapDocument::open(&path).expect("mmap open should succeed");
+    let mmap_doc = open_mmap(&path);
     mmap_doc
         .advise_page_willneed(0)
         .expect("advise on page 0 should not error");
@@ -1223,7 +1274,7 @@ fn mmap_advise_page_willneed_in_range_and_out_of_range() {
 #[cfg(feature = "mmap")]
 fn mmap_into_document_pages_still_render_after_wrapper_dropped() {
     let path = assets_path().join("chicken.djvu");
-    let mmap_doc = MmapDocument::open(&path).expect("mmap open should succeed");
+    let mmap_doc = open_mmap(&path);
     let doc = mmap_doc.into_document();
     let page = doc.page(0).expect("page 0 should exist");
     let pm = crate::djvu_render::render_pixmap(
@@ -1248,7 +1299,7 @@ fn mmap_into_document_pages_still_render_after_wrapper_dropped() {
 #[cfg(all(feature = "mmap", feature = "parallel"))]
 fn prefetch_page_warms_cache_and_ignores_out_of_range() {
     let path = assets_path().join("chicken.djvu");
-    let mmap_doc = MmapDocument::open(&path).expect("mmap open should succeed");
+    let mmap_doc = open_mmap(&path);
     let doc = Arc::new(mmap_doc.into_document());
 
     doc.prefetch_page(9_999); // out of range: must not panic
@@ -1468,7 +1519,7 @@ fn indirect_djvm_with_shared_djvi_entry_skips_to_page() {
         if name == "page.djvu" {
             Ok(chicken_data.clone())
         } else {
-            Err(DocError::IndirectResolve(name.to_string()))
+            Err(DocError::Io(std::io::ErrorKind::NotFound.into()))
         }
     };
 
@@ -1722,4 +1773,31 @@ fn legacy_bm44_rejects_color_bitstream() {
         crate::iff::partial_emit(*b"BM44", &[EmitPart::Chunk(&chunk)]).expect("fits within u32");
     let err = DjVuDocument::parse(&data).expect_err("color BM44 must fail");
     assert!(matches!(err, DocError::Malformed(_)), "got {err:?}");
+}
+
+/// `component_directory` gives an entry its DIRM title (flag 0x40), and the
+/// id when the entry has none or an empty one.
+#[test]
+fn component_directory_title_defaults_to_id() {
+    use crate::dirm::DirmPayload;
+    let chicken = std::fs::read(assets_path().join("chicken.djvu")).unwrap();
+    let mut meta = vec![0u8; 9];
+    meta.extend_from_slice(&[0x41, 0x01, 0x41]);
+    meta.extend_from_slice(b"p1.djvu\0xv\0p2.djvu\0p3.djvu\0\0");
+    let dirm = DirmPayload {
+        flags: 0x01,
+        nfiles: 3,
+        offsets: Vec::new(),
+        metadata: crate::bzz_encode::bzz_encode(&meta),
+    };
+    let djvm = build_djvm_with_dirm(&dirm.encode());
+    let doc = DjVuDocument::parse_with_resolver(
+        &djvm,
+        Some(|_: &str| Ok::<_, DocError>(chicken.clone())),
+    )
+    .unwrap();
+    let titles: Vec<_> = (doc.component_directory().unwrap().into_iter())
+        .map(|entry| entry.title)
+        .collect();
+    assert_eq!(titles, ["xv", "p2.djvu", "p3.djvu"]);
 }

@@ -1,6 +1,6 @@
 """Entry point for the Mendeleev package for instantiating elements and isotopes."""
 
-from typing import List, Union
+from numbers import Integral
 
 import sqlalchemy
 from sqlalchemy.orm import Session
@@ -17,7 +17,7 @@ __all__ = [
 ]
 
 
-def element(ids: Union[int, str]) -> Element:
+def element(ids: int | str) -> Element:
     """
     Based on the type of the `ids` identifier return either an
     :py:class:`Element <mendeleev.models.Element>` object from the
@@ -62,15 +62,15 @@ def element(ids: Union[int, str]) -> Element:
     """
     if isinstance(ids, (list, tuple)):
         return [_get_element(i) for i in ids]
-    elif isinstance(ids, (str, int)):
+    elif isinstance(ids, (str, Integral)):
         return _get_element(ids)
     else:
         raise ValueError(
-            "Expected a <list>, <tuple>, <str> or <int>, got: {0!r}".format(type(ids))
+            f"Expected a <list>, <tuple>, <str> or <int>, got: {type(ids)!r}"
         )
 
 
-def _get_element(ids) -> Union[Element, List[Element]]:
+def _get_element(ids) -> Element | list[Element]:
     """
     Return an element from the database based on the `ids` identifier passed.
     Valid identifiers for an element are: *name*, *symbol*, *atomic number*.
@@ -85,21 +85,25 @@ def _get_element(ids) -> Union[Element, List[Element]]:
                     )
                 else:
                     return session.query(Element).filter(Element.name == str(ids)).one()
-            elif isinstance(ids, int):
-                return session.query(Element).filter(Element.atomic_number == ids).one()
-            raise ValueError("Expecting a <str> or <int>, got: {0!r}".format(type(ids)))
+            elif isinstance(ids, Integral):
+                return (
+                    session.query(Element)
+                    .filter(Element.atomic_number == int(ids))
+                    .one()
+                )
+            raise ValueError(f"Expecting a <str> or <int>, got: {type(ids)!r}")
         except sqlalchemy.exc.NoResultFound:
             raise ValueError(f"Element not found: {ids}")
 
 
-def get_all_elements() -> List[Element]:
+def get_all_elements() -> list[Element]:
     "Get all elements as a list"
 
     with get_session() as session:
         return session.query(Element).all()
 
 
-def isotope(symbol_or_atn: Union[str, int], mass_number: int) -> Isotope:
+def isotope(symbol_or_atn: str | int, mass_number: int) -> Isotope:
     """
     Get an Isotope based on the element symbol and mass number or atomic number
     and mass number.
@@ -111,11 +115,15 @@ def isotope(symbol_or_atn: Union[str, int], mass_number: int) -> Isotope:
     Returns:
         isotope (Isotope): isotope instance
     """
+    if isinstance(mass_number, Integral):
+        # sqlite3 cannot compare numpy integers with INTEGER columns
+        mass_number = int(mass_number)
+
     with get_session() as session:
-        if isinstance(symbol_or_atn, int):
+        if isinstance(symbol_or_atn, Integral):
             return (
                 session.query(Isotope)
-                .filter_by(atomic_number=symbol_or_atn, mass_number=mass_number)
+                .filter_by(atomic_number=int(symbol_or_atn), mass_number=mass_number)
                 .one()
             )
         elif isinstance(symbol_or_atn, str):
@@ -129,7 +137,7 @@ def isotope(symbol_or_atn: Union[str, int], mass_number: int) -> Isotope:
             )
         else:
             raise ValueError(
-                "Expecting a <str> or <int>, got: {0!r}".format(type(symbol_or_atn))
+                f"Expecting a <str> or <int>, got: {type(symbol_or_atn)!r}"
             )
 
 
@@ -157,12 +165,12 @@ def ids_to_attr(ids, attr: str = "atomic_number"):
 
 
 def deltaN(
-    id1: Union[str, int],
-    id2: Union[str, int],
+    id1: str | int,
+    id2: str | int,
     charge1: int = 0,
     charge2: int = 0,
     missingIsZero: bool = True,
-) -> Union[float, None]:
+) -> float | None:
     r"""
     Calculate the approximate fraction of transferred electrons between
     elements or ions `id1` and `id2` with charges `charge1` and `charge2`
@@ -214,7 +222,7 @@ def deltaN(
         return None
 
 
-def get_attribute_for_all_elements(attribute: str) -> List:
+def get_attribute_for_all_elements(attribute: str) -> list:
     """
     Get a list of from a single attribute of all elements in the database.
     """

@@ -10,7 +10,6 @@
 //! example pulls this file in via `#[path = "support/mod.rs"] mod support;`,
 //! so it is compiled once per binary and unused items would otherwise warn.
 #![allow(dead_code)]
-#![allow(deprecated)] // `RenderOptions::scale` — retained-for-compat, see the field's own doc comment
 
 use djvu_rs::djvu_render::{RenderOptions, Resampling, UserRotation};
 
@@ -18,17 +17,13 @@ use djvu_rs::djvu_render::{RenderOptions, Resampling, UserRotation};
 /// the configuration both interop harnesses compare against `ddjvu`'s default
 /// output.
 pub fn native_opts(w: u32, h: u32) -> RenderOptions {
-    RenderOptions {
-        width: w,
-        height: h,
-        scale: 1.0,
-        bold: 0,
-        aa: false,
-        rotation: UserRotation::None,
-        permissive: false,
-        resampling: Resampling::Bilinear,
-        mask_aa: false,
-    }
+    RenderOptions::new(w, h)
+        .with_bold(0)
+        .with_aa(false)
+        .with_rotation(UserRotation::None)
+        .with_permissive(false)
+        .with_resampling(Resampling::Bilinear)
+        .with_mask_aa(false)
 }
 
 /// Parse a binary PPM (P6). Returns `(width, height, rgb_bytes)`.

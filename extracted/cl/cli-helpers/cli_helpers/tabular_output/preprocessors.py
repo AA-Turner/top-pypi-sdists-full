@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """These preprocessor functions are used to process data prior to output."""
 
+import re
 import string
 from collections.abc import Sequence
 from datetime import date, datetime, time
 
 from cli_helpers import utils
-from cli_helpers.compat import text_type, int_types, float_types, HAS_PYGMENTS, Token
+from cli_helpers.compat import HAS_PYGMENTS, Token, float_types, int_types, text_type
 
 
 def truncate_string(
@@ -82,6 +83,7 @@ def override_missing_value(
     style=None,
     missing_value_token=Token.Output.Null,
     missing_value="",
+    max_field_width=None,
     **_,
 ):
     """Override missing values in the *data* with *missing_value*.
@@ -93,10 +95,14 @@ def override_missing_value(
     :param style: Style for missing_value.
     :param missing_value_token: The Pygments token used for missing data.
     :param missing_value: The default value to use for missing data.
+    :param int max_field_width: Width to truncate a styled missing value, since
+        it can't be truncated after adding the style.
     :return: The processed data and headers.
     :rtype: tuple
 
     """
+    if style and HAS_PYGMENTS:
+        missing_value = utils.truncate_string(missing_value, max_field_width)
 
     def fields():
         for row in data:
@@ -136,7 +142,7 @@ def override_tab_value(data, headers, new_value="    ", **_):
 
 
 def escape_newlines(data, headers, **_):
-    """Escape newline characters (\n -> \\n, \r -> \\r) in *data* and *headers*
+    r"""Escape newline characters (``\n`` -> ``\\n``, ``\r`` -> ``\\r``) in *data* and *headers*
 
     :param iterable data: An :term:`iterable` (e.g. list) of rows.
     :param iterable headers: The column headers.
@@ -148,6 +154,30 @@ def escape_newlines(data, headers, **_):
     def escape(value):
         if isinstance(value, text_type):
             return value.replace("\r", r"\r").replace("\n", r"\n")
+        return value
+
+    return (
+        ([escape(v) for v in row] for row in data),
+        [escape(h) for h in headers],
+    )
+
+
+def escape_pipes(data, headers, **_):
+    """Escape pipe characters (| -> \\|) in *data* and *headers*
+
+    Backslashes right before a pipe are doubled, so that Markdown shows a value
+    that already contains ``\\|`` unchanged.
+
+    :param iterable data: An :term:`iterable` (e.g. list) of rows.
+    :param iterable headers: The column headers.
+    :return: The processed data and headers.
+    :rtype: tuple
+
+    """
+
+    def escape(value):
+        if isinstance(value, text_type):
+            return re.sub(r"(\\*)\|", r"\1\1\\|", value)
         return value
 
     return (
@@ -235,7 +265,8 @@ def quote_whitespaces(data, headers, quotestyle="'", **_):
     When outputing data with leading or trailing whitespace, it can be useful
     to put quotation marks around the value so the whitespace is more
     apparent. If one value in a column needs quoted, then all values in that
-    column are quoted to keep things consistent.
+    column are quoted to keep things consistent. Missing values and the columns
+    that don't need quotes are left as they are.
 
     .. NOTE::
        :data:`string.whitespace` is used to determine which characters are
@@ -264,12 +295,11 @@ def quote_whitespaces(data, headers, quotestyle="'", **_):
         for row in data:
             result = []
             for i, v in enumerate(row):
-                quotation = quotestyle if i in quoted_columns else ""
-                result.append(
-                    "{quotestyle}{value}{quotestyle}".format(
-                        quotestyle=quotation, value=v
+                if i in quoted_columns and v is not None:
+                    v = "{quotestyle}{value}{quotestyle}".format(
+                        quotestyle=quotestyle, value=v
                     )
-                )
+                result.append(v)
             yield result
 
     return results(data), headers
@@ -313,11 +343,16 @@ def style_output(
 
     :param iterable data: An :term:`iterable` (e.g. list) of rows.
     :param iterable headers: The column headers.
-    :param str/pygments.style.Style style: A Pygments style. You can `create
-        your own styles <https://pygments.org/docs/styles#creating-own-styles>`_.
-    :param str header_token: The token type to be used for the headers.
-    :param str odd_row_token: The token type to be used for odd rows.
-    :param str even_row_token: The token type to be used for even rows.
+    :param pygments.style.Style style: A Pygments ``Style`` subclass (style
+        name strings are ignored). You can `create your own styles
+        <https://pygments.org/docs/styles#creating-own-styles>`_.
+    :param pygments.token.Token header_token: The Pygments token type to be
+        used for the headers (e.g. ``Token.Output.Header``; string token
+        names are ignored).
+    :param pygments.token.Token odd_row_token: The Pygments token type to be
+        used for odd rows (e.g. ``Token.Output.OddRow``).
+    :param pygments.token.Token even_row_token: The Pygments token type to be
+        used for even rows (e.g. ``Token.Output.EvenRow``).
     :return: The styled data and headers.
     :rtype: tuple
 
@@ -392,17 +427,25 @@ def format_numbers(
 def format_timestamps(data, headers, column_date_formats=None, **_):
     """Format timestamps according to user preference.
 
-    This allows for per-column formatting for date, time, or datetime like data.
+    This allows for per-column formatting of :class:`~datetime.date`,
+    :class:`~datetime.time`, :class:`~datetime.datetime`, or ISO-formatted
+    timestamp strings using standard Python ``strftime`` format strings.
 
-    Add a `column_date_formats` section to your config file with separate lines for each column
-    that you'd like to specify a format using `name=format`. Use standard Python strftime
-    formatting strings
+    Example usage::
 
-    Example: `signup_date = "%Y-%m-%d"`
+        from datetime import date
+        from cli_helpers.tabular_output.preprocessors import format_timestamps
+
+        headers = ('name', 'signup_date')
+        data = [('Alice', date(2026, 1, 15)), ('Bob', '2026-02-20T08:30:00')]
+        formatted, headers = format_timestamps(
+            data, headers, column_date_formats={'signup_date': '%Y-%m-%d'}
+        )
 
     :param iterable data: An :term:`iterable` (e.g. list) of rows.
     :param iterable headers: The column headers.
-    :param str column_date_format: The format strings to use for specific columns.
+    :param dict column_date_formats: A mapping of column names to ``strftime``
+        format strings (e.g. ``{'signup_date': '%Y-%m-%d'}``).
     :return: The processed data and headers.
     :rtype: tuple
 
@@ -417,17 +460,29 @@ def format_timestamps(data, headers, column_date_formats=None, **_):
         if name not in column_date_formats:
             return value
         try:
+            if isinstance(value, str):
+                clock = value.removeprefix("T")
+                # Require extended ISO time to avoid changing numeric strings.
+                if clock[2:3] == ":":
+                    # Preserve 24:00 and its seconds, fraction, and timezone forms.
+                    if clock.startswith("24:"):
+                        return value
+                    value = time.fromisoformat(value)
+                else:
+                    value = datetime.fromisoformat(value)
             # datetime is a subclass of date, so this also preserves its time and timezone.
-            if not isinstance(value, (date, time)):
-                value = datetime.fromisoformat(value)
-            return value.strftime(column_date_formats[name])
+            if isinstance(value, (date, time)):
+                return value.strftime(column_date_formats[name])
         except (ValueError, TypeError):
             # not a date
             return value
+        return value
 
     data = (
         [
             _format_timestamp(v, headers[i], column_date_formats)
+            if i < len(headers)
+            else v
             for i, v in enumerate(row)
         ]
         for row in data

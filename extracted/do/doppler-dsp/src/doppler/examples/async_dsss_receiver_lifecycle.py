@@ -57,7 +57,12 @@ from doppler.examples._extra import require
 from doppler.impairment import DopplerChannel
 from doppler.resample import RateConverter
 from doppler.source import AWGN
-from doppler.wfm import PN, Gold, Synth, wfm_awgn_amplitude
+from doppler.wfm import (
+    PN,
+    Gold,
+    Synth,
+    wfm_awgn_amplitude,
+)
 
 # ── Setup: the 415.1-B-1 forward link ──────────────────────────────────────
 # The point's numbers are the library's (doppler/ccsds/ccsds_415.h), at the
@@ -198,7 +203,8 @@ def receive(pushes) -> dict:
 
     :class:`~doppler.dsss.Ccsds415Receiver` takes the code and the carrier;
     the rates, the Doppler search and the detectors' sizes are the point's.
-    ``fade_hold_s`` is how long it holds on when the signal disappears.
+    ``fade_hold_s`` is how long it holds on when the signal disappears, made
+    shorter here than the 0.3 s it comes with.
 
     ``set_telemetry(tlm, "rx")`` registers every probe the receiver and its
     loops publish, under ``rx.``. The memory capture keeps every record, and
@@ -216,8 +222,8 @@ def receive(pushes) -> dict:
     rx = Ccsds415Receiver(
         GOLD,
         carrier_freq_hz=POINT.carrier_freq_hz,
-        fade_hold_s=FADE_HOLD_S,
     )
+    rx.fade_hold_s = FADE_HOLD_S
     tlm = Telemetry()
     rx.set_telemetry(tlm, "rx")
     emitted = 0

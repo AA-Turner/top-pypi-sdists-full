@@ -1,0 +1,22 @@
+# Substrate symptom catalog — see spec.health-probe-generator~1f7aeba2.
+#
+# Each entry under `symptoms:` declares one runtime-symptom class that
+# the S3gp generator phase observes. When the symptom fires, the
+# generator opens an acceptance-bearing scoped deliverable on the
+# declared owning_track. See the spec's FR1 + FR1.deliverable_template
+# sub-schema for the entry shape.
+#
+# The catalog is reload-aware: edits land within one dispatcher tick of
+# the file's mtime change. A malformed reload is rejected loudly and the
+# prior valid catalog stays in effect (INV-4).
+#
+# v0.1.0 supports two observation kinds (http-status, log-pattern) and
+# two probe kinds (shell, https). Adding observation/probe kinds is a
+# spec-revision task, not a catalog-edit task.
+#
+# Initial contents: empty. A follow-up directive populates the catalog
+# with the symptoms named in design.goal-pursuit-mechanism~7b7ea392 §1.
+# An empty catalog is a no-op generator (per FR1 "A catalog with zero
+# entries is permitted").
+
+symptoms: []

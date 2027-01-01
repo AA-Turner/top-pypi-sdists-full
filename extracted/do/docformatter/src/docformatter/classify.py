@@ -27,6 +27,8 @@
 """This module provides docformatter's classification functions."""
 
 # Standard Library Imports
+import ast
+import keyword
 import re
 import sys
 import tokenize
@@ -60,22 +62,21 @@ def do_find_docstring_blocks(tokens: list[TokenInfo]) -> list[tuple[int, int, st
     docstring_blocks = []
 
     for i, token in enumerate(tokens):
-        if (
-            token.type != tokenize.STRING
-            or not (
-                token.string.startswith('"""')
-                or token.string.startswith('r"""')
-                or token.string.startswith('R"""')
-                or token.string.startswith('u"""')
-                or token.string.startswith('U"""')
-                or token.string.startswith("'''")
-                or token.string.startswith("r'''")
-                or token.string.startswith("R'''")
-                or token.string.startswith("u'''")
-                or token.string.startswith("U'''")
-            )
-            or " = " in token.line
+        if token.type != tokenize.STRING or not (
+            token.string.startswith('"""')
+            or token.string.startswith('r"""')
+            or token.string.startswith('R"""')
+            or token.string.startswith('u"""')
+            or token.string.startswith('U"""')
+            or token.string.startswith("'''")
+            or token.string.startswith("r'''")
+            or token.string.startswith("R'''")
+            or token.string.startswith("u'''")
+            or token.string.startswith("U'''")
         ):
+            continue
+
+        if not _is_standalone_string(tokens, i):
             continue
 
         if is_module_docstring(tokens, i):
@@ -109,6 +110,35 @@ def do_find_docstring_blocks(tokens: list[TokenInfo]) -> list[tuple[int, int, st
         i += 1
 
     return docstring_blocks
+
+
+def _is_standalone_string(tokens: list[TokenInfo], index: int) -> bool:
+    """Check that a string is the entire logical statement, not a value expression.
+
+    This is a conservative formatting guard, not a docstring-position classifier. Leave
+    inline, parenthesized, and concatenated strings unchanged because the docstring
+    rewriter expects a single string on its own logical line.
+    """
+    for position in range(index - 1, -1, -1):
+        previous = tokens[position]
+        if previous.type in (tokenize.ENCODING, tokenize.NEWLINE):
+            break
+        if previous.type not in (
+            tokenize.COMMENT,
+            tokenize.NL,
+            tokenize.INDENT,
+            tokenize.DEDENT,
+        ):
+            return False
+
+    for position in range(index + 1, len(tokens)):
+        following = tokens[position]
+        if following.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+            return True
+        if following.type != tokenize.COMMENT:
+            return False
+
+    return True
 
 
 def _do_find_anchor_index(
@@ -182,24 +212,81 @@ def is_attribute_docstring(
     if index < 2:  # noqa: PLR2004
         return False
 
-    # Step 1: Find the previous NEWLINE before the docstring
-    k = index - 1
-    while k > 0 and tokens[k].type != tokenize.NEWLINE:
-        k -= 1
+    # NEWLINE ends a logical statement. NL may be inside a multiline
+    # annotation, or on a blank or comment-only line.
+    end = index - 1
+    while end > 0 and tokens[end].type != tokenize.NEWLINE:
+        if tokens[end].type == tokenize.DEDENT:
+            return False
+        end -= 1
+    start = end
+    while start > 0 and tokens[start - 1].type != tokenize.NEWLINE:
+        start -= 1
 
-    # Step 2: Check for '=' or ':' on the line *before* the docstring
-    seen_equal_or_colon = False
+    ignored = (
+        tokenize.ENCODING,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.COMMENT,
+        tokenize.NL,
+    )
+    statement = [tok for tok in tokens[start:end] if tok.type not in ignored]
+    return _ends_with_assignment(statement) and not _is_inside_brackets(tokens, index)
+
+
+def _ends_with_assignment(statement: list[TokenInfo]) -> bool:
+    """Check the last statement on a logical line for a field declaration."""
+    if any(tok.exact_type == tokenize.SEMI for tok in statement):
+        # A final semicolon is optional. An assignment after a semicolon
+        # can also belong to an inline suite, as in "if x: pass; y: int".
+        source = tokenize.untokenize((tok.type, tok.string) for tok in statement)
+        try:
+            last = ast.parse(source).body[-1]
+        except (SyntaxError, ValueError):
+            return False
+        return isinstance(last, (ast.Assign, ast.AnnAssign))
+
+    # An annotated field need not have a default. Only a leading 'name: type'
+    # counts, since colons also appear in slices and block headers.
+    annotated = (
+        len(statement) > 2  # noqa: PLR2004
+        and statement[0].type == tokenize.NAME
+        and not keyword.iskeyword(statement[0].string)
+        and statement[1].string == ":"
+    )
+    assigned = any(
+        tok.type == tokenize.OP and tok.string == "=" and '"""' not in tok.line
+        for tok in statement
+    )
+    return annotated or assigned
+
+
+def _is_inside_brackets(
+    tokens: list[tokenize.TokenInfo],
+    index: int,
+) -> bool:
+    """Return True if the token at index sits inside an unclosed bracket.
+
+    Parameters
+    ----------
+    tokens : list[TokenInfo]
+        A list of tokenized Python source code.
+    index : int
+        Index of the token to check.
+
+    Returns
+    -------
+        True if the token is nested inside brackets, False otherwise.
+    """
+    depth = 0
     for tok in tokens[0:index]:
-        if tok.type == tokenize.OP and tok.string == "=" and '"""' not in tok.line:
-            seen_equal_or_colon = True
-            break
-        else:
-            seen_equal_or_colon = False
+        if tok.type == tokenize.OP:
+            if tok.string in ("(", "[", "{"):
+                depth += 1
+            elif tok.string in (")", "]", "}"):
+                depth -= 1
 
-    if not seen_equal_or_colon:
-        return False
-
-    return True
+    return depth > 0
 
 
 def is_class_docstring(
@@ -313,19 +400,23 @@ def is_f_string(token: tokenize.TokenInfo, prev_token: tokenize.TokenInfo) -> bo
     bool
         True if the token is an f-string, False otherwise.
     """
+    # On Python 3.12+, PEP 701 tokenizes an f-string as a FSTRING_START /
+    # FSTRING_MIDDLE / FSTRING_END sequence, so adjacent tokens must be
+    # stitched back together onto the same row.
     if PY312:
         if tokenize.FSTRING_MIDDLE in [token.type, prev_token.type]:
             return True
-    elif any(
-        [
-            token.string.startswith('f"""'),
-            prev_token.string.startswith('f"""'),
-            token.string.startswith("f'''"),
-            prev_token.string.startswith("f'''"),
-        ]
-    ):
-        return True
 
+        return False
+
+    # Before Python 3.12, an f-string is always tokenized as a single STRING
+    # token, so there is nothing to stitch together and this function should
+    # never fire.  Naively checking the string prefix here (regardless of
+    # bracket/assignment context) used to misclassify *any* f\"\"\"/f''' token
+    # -- e.g. one nested inside a parenthesized expression or tuple -- as
+    # needing row-continuation treatment, corrupting the row bookkeeping in
+    # ``_get_unmatched_start_end_indices`` and causing
+    # ``tokenize.untokenize`` to raise ``ValueError`` (see issue #367).
     return False
 
 
@@ -416,7 +507,12 @@ def is_nested_definition_line(token: tokenize.TokenInfo) -> bool:
     bool
         True if the token is a nested definition line, False otherwise.
     """
-    return re.match(r"^ {4,}(async|class|def) ", token.line) is not None
+    # The NEWLINE after a docstring carries the docstring's last line, which is prose
+    # and may start with one of these words.
+    return (
+        token.type == tokenize.NAME
+        and re.match(r"^[ \t]+(?:async def|class|def) ", token.line) is not None
+    )
 
 
 def is_newline_continuation(
@@ -439,12 +535,33 @@ def is_newline_continuation(
     """
     if (
         token.type in (tokenize.NEWLINE, tokenize.NL)
+        and not _is_blank_line(token.line)
         and token.line.strip() in prev_token.line.strip()
-        and token.line not in {"\n", "\r\n"}
     ):
         return True
 
     return False
+
+
+def _is_blank_line(line: str) -> bool:
+    r"""Determine if a physical line is blank.
+
+    A blank line is a non-empty line that holds nothing but whitespace, e.g.
+    "\n" or "    \n".  The empty string is *not* a blank line; tokenize uses
+    it as the line of the NEWLINE token it synthesizes for source that has no
+    trailing newline, as well as for DEDENT and ENDMARKER tokens.
+
+    Parameters
+    ----------
+    line : str
+        The physical line the token was read from; tokenize.TokenInfo.line.
+
+    Returns
+    -------
+    bool
+        True if the line holds only whitespace and is not empty.
+    """
+    return bool(line) and not line.strip()
 
 
 def is_string_variable(

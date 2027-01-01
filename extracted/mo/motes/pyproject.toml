@@ -1,0 +1,68 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "motes"
+description = "Agent-based modelling: one primitive for agents and environment, in any number of dimensions, deterministic to the last bit on every platform."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Joseph Mearman", email = "joseph@mearman.co.uk" }]
+keywords = ["agent-based", "simulation", "deterministic", "modelling", "lattice"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering",
+  "Typing :: Typed",
+]
+# motes.types reads NotRequired from the standard library where it is there, from Python 3.11, so only an older Python needs the backport.
+dependencies = ["typing_extensions>=4.0.0; python_version < '3.11'"]
+# The version is the crate's, which the release stamps from the git tag.
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://mearman.uk/motes/"
+Repository = "https://github.com/Mearman/motes"
+Issues = "https://github.com/Mearman/motes/issues"
+Source = "https://github.com/Mearman/motes/tree/main/crates/motes-py"
+
+[dependency-groups]
+dev = ["mypy==2.4.1", "pytest==9.2.0", "ruff==0.17.7"]
+
+[tool.maturin]
+# The compiled module is motes._motes; python/motes re-exports it with the stubs and py.typed.
+module-name = "motes._motes"
+bindings = "pyo3"
+manifest-path = "crates/motes-py/Cargo.toml"
+python-source = "python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+
+[tool.mypy]
+strict = true
+files = ["python", "tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Every rule family ruff ships, selected by name rather than by `ALL`: D203 and D211, and D212 and D213, are contradictory docstring layouts, and `ALL` would select both of each pair and make ruff drop one with a warning. The docstrings put a multi-line summary on the first line (D212) and no blank line before a class docstring (D211), so the D rules are listed without D203 and D213. COM812 is the formatter's own job and ruff warns when it is selected beside `ruff format`, so the comma rules are listed without it. DOC is left out because it exists only in preview. A family ruff adds later is added here.
+select = [
+  "AIR", "ERA", "FAST", "YTT", "ANN", "ASYNC", "S", "BLE", "FBT", "B", "A", "COM818", "COM819", "C4", "CPY",
+  "DTZ", "T10", "DJ", "EM", "EXE", "FIX", "FA", "INT", "ISC", "ICN", "LOG", "G", "INP", "PIE",
+  "T20", "PYI", "PT", "Q", "RSE", "RET", "SLF", "SIM", "SLOT", "TID", "TD", "TC", "ARG", "PTH",
+  "FLY", "I", "C90", "NPY", "PD", "N", "PERF", "E", "W", "F", "PGH", "PL", "UP", "FURB",
+  "RUF", "TRY",
+  "D1", "D200", "D201", "D202", "D204", "D205", "D206", "D207", "D208", "D209", "D210", "D211",
+  "D212", "D214", "D215", "D3", "D4",
+]

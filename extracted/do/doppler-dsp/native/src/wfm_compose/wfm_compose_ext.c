@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "doppler/dp_interrupt.h"
 #include "doppler/timing/timing_core.h"
 #include "doppler/wfm/wfm_compose.h"
 #include "doppler/wfm_compose/wfm_compose_bridge.h"
@@ -4399,9 +4400,9 @@ static PyGetSetDef Synth_getset[] = {
     "For type=dsss: > 0 selects CONTINUOUS asynchronous mode. The spreading "
     "code repeats endlessly and data rides on it at this symbol rate (Hz), "
     "independent of the code-epoch rate (chips/symbol = fs/sps/symbol_rate, "
-    "non-integer). No preamble/sync/CRC frame; data comes from the payload "
-    "when supplied, else a seeded PN a receiver regenerates. Absent/0 = "
-    "burst.\n",
+    "non-integer). No preamble/sync/CRC frame of its own: a carried `frame` "
+    "is sent over and over. Data comes from the payload when supplied, else a "
+    "seeded PN a receiver regenerates. Absent/0 = burst.\n",
     NULL },
   { "dsss_code_only", (getter)Synth_get_dsss_code_only,
     (setter)Synth_set_dsss_code_only,
@@ -4443,24 +4444,26 @@ static PyGetSetDef Synth_getset[] = {
     "and in a scene, a bit array in Python. The source is split into "
     "data_len-bit frames, one chunk per frame, and its last chunk is padded "
     "from fill. For type=bits, bpsk/qpsk/pn framed, a dsss burst (one burst "
-    "per frame), and continuous dsss (one bit per data symbol, no frame); not "
-    "with data_from_file. A type=ofdm source given neither takes pn:768:15, "
-    "96 octets of the PN15 m-sequence from its default seed, which with the "
-    "default mac's FCS is a 100-octet PSDU.\n",
+    "per frame), and continuous dsss (one bit per data symbol, or, with a "
+    "carried frame, one frame after another); not with data_from_file. A "
+    "type=ofdm source given neither takes pn:768:15, 96 octets of the PN15 "
+    "m-sequence from its default seed, which with the default mac's FCS is a "
+    "100-octet PSDU.\n",
     NULL },
   { "data_len", (getter)Synth_get_data_len, (setter)Synth_set_data_len,
     "Bits of the data source per frame: the data:LEN field of the common "
     "frame (preamble x reps, sync, data:LEN, crc). 0 takes a finite source "
     "whole, as one frame. A carried frame names its own data field, and this "
-    "is then 0 or that field's LEN. Continuous dsss has no frame, and refuses "
-    "it.\n",
+    "is then 0 or that field's LEN. Continuous dsss has no common frame, and "
+    "refuses it unless a frame is carried.\n",
     NULL },
   { "fill", (getter)Synth_get_fill, (setter)Synth_set_fill,
     "The bits that pad a data source's last frame when it does not divide "
     "into data_len-bit frames, tiled from their first bit; stdin on a framed "
     "source always needs them. Without them such a source is refused before "
     "the first sample. A Field on the command line and in a scene, a bit "
-    "array in Python. Continuous dsss has no frame to pad, and refuses it.\n",
+    "array in Python. Continuous dsss with no carried frame has none to pad, "
+    "and refuses it.\n",
     NULL },
   { "code_only_symbols", (getter)Synth_get_code_only_symbols,
     (setter)Synth_set_code_only_symbols,
@@ -4612,6 +4615,8 @@ Synth_ensure_gen (SynthObject *self)
       self->_gen = dp_wfm_source_to_synth (&self->src, self->fs);
       if (!self->_gen)
         {
+          if (PyErr_Occurred () || PyErr_CheckSignals ())
+            return -1;
           const char *why
               = dp_wfm_source_to_synth_error (&self->src, self->fs);
           if (why)
@@ -4648,6 +4653,11 @@ Synth_steps (SynthObject *self, PyObject *args)
     dp_wfm_synth_steps (self->_gen, out, (size_t)n);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr);
+      return NULL;
+    }
   return arr;
 }
 
@@ -4747,6 +4757,12 @@ Synth_gen_prod (SynthObject *self, PyObject *args, PyObject *kwds)
         dp_wfm_synth_prod (self->_gen, _ng0, (size_t)n, _ng1);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (in_arr);
+          return NULL;
+        }
       Py_DECREF (in_arr);
       return (PyObject *)out_arr;
     }
@@ -4767,6 +4783,12 @@ Synth_gen_prod (SynthObject *self, PyObject *args, PyObject *kwds)
     dp_wfm_synth_prod (self->_gen, _ng0, (size_t)n, _ng1);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (out);
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   return out;
 }
@@ -5127,11 +5149,11 @@ static PyTypeObject SynthType = {
       "(Hz),\n"
       "    independent of the code-epoch rate (chips/symbol = "
       "fs/sps/symbol_rate,\n"
-      "    non-integer). No preamble/sync/CRC frame; data comes from the "
-      "payload\n"
-      "    when supplied, else a seeded PN a receiver regenerates. Absent/0 "
-      "=\n"
-      "    burst.\n"
+      "    non-integer). No preamble/sync/CRC frame of its own: a carried "
+      "`frame`\n"
+      "    is sent over and over. Data comes from the payload when supplied, "
+      "else\n"
+      "    a seeded PN a receiver regenerates. Absent/0 = burst.\n"
       "dsss_code_only : int, default 0\n"
       "    Continuous dsss data source: 1 = code-only (the pure spreading "
       "code, no\n"
@@ -5192,12 +5214,15 @@ static PyTypeObject SynthType = {
       "padded\n"
       "    from fill. For type=bits, bpsk/qpsk/pn framed, a dsss burst (one "
       "burst\n"
-      "    per frame), and continuous dsss (one bit per data symbol, no "
-      "frame);\n"
-      "    not with data_from_file. A type=ofdm source given neither takes\n"
-      "    pn:768:15, 96 octets of the PN15 m-sequence from its default "
-      "seed,\n"
-      "    which with the default mac's FCS is a 100-octet PSDU.\n"
+      "    per frame), and continuous dsss (one bit per data symbol, or, with "
+      "a\n"
+      "    carried frame, one frame after another); not with data_from_file. "
+      "A\n"
+      "    type=ofdm source given neither takes pn:768:15, 96 octets of the "
+      "PN15\n"
+      "    m-sequence from its default seed, which with the default mac's FCS "
+      "is a\n"
+      "    100-octet PSDU.\n"
       "data_len : int, default 0\n"
       "    Bits of the data source per frame: the data:LEN field of the "
       "common\n"
@@ -5205,8 +5230,9 @@ static PyTypeObject SynthType = {
       "source\n"
       "    whole, as one frame. A carried frame names its own data field, and "
       "this\n"
-      "    is then 0 or that field's LEN. Continuous dsss has no frame, and\n"
-      "    refuses it.\n"
+      "    is then 0 or that field's LEN. Continuous dsss has no common "
+      "frame, and\n"
+      "    refuses it unless a frame is carried.\n"
       "fill : bytes | None, default None\n"
       "    The bits that pad a data source's last frame when it does not "
       "divide\n"
@@ -5216,8 +5242,9 @@ static PyTypeObject SynthType = {
       "before\n"
       "    the first sample. A Field on the command line and in a scene, a "
       "bit\n"
-      "    array in Python. Continuous dsss has no frame to pad, and refuses "
-      "it.\n"
+      "    array in Python. Continuous dsss with no carried frame has none to "
+      "pad,\n"
+      "    and refuses it.\n"
       "code_only_symbols : int, default 0\n"
       "    Continuous dsss: pure-code symbols opening each frame of "
       "frame_symbols\n"
@@ -7538,9 +7565,9 @@ static PyGetSetDef Segment_getset[] = {
     "For type=dsss: > 0 selects CONTINUOUS asynchronous mode. The spreading "
     "code repeats endlessly and data rides on it at this symbol rate (Hz), "
     "independent of the code-epoch rate (chips/symbol = fs/sps/symbol_rate, "
-    "non-integer). No preamble/sync/CRC frame; data comes from the payload "
-    "when supplied, else a seeded PN a receiver regenerates. Absent/0 = "
-    "burst.\n",
+    "non-integer). No preamble/sync/CRC frame of its own: a carried `frame` "
+    "is sent over and over. Data comes from the payload when supplied, else a "
+    "seeded PN a receiver regenerates. Absent/0 = burst.\n",
     NULL },
   { "dsss_code_only", (getter)Segment_flat_dsss_code_only, NULL,
     "Continuous dsss data source: 1 = code-only (the pure spreading code, no "
@@ -7581,24 +7608,26 @@ static PyGetSetDef Segment_getset[] = {
     "and in a scene, a bit array in Python. The source is split into "
     "data_len-bit frames, one chunk per frame, and its last chunk is padded "
     "from fill. For type=bits, bpsk/qpsk/pn framed, a dsss burst (one burst "
-    "per frame), and continuous dsss (one bit per data symbol, no frame); not "
-    "with data_from_file. A type=ofdm source given neither takes pn:768:15, "
-    "96 octets of the PN15 m-sequence from its default seed, which with the "
-    "default mac's FCS is a 100-octet PSDU.\n",
+    "per frame), and continuous dsss (one bit per data symbol, or, with a "
+    "carried frame, one frame after another); not with data_from_file. A "
+    "type=ofdm source given neither takes pn:768:15, 96 octets of the PN15 "
+    "m-sequence from its default seed, which with the default mac's FCS is a "
+    "100-octet PSDU.\n",
     NULL },
   { "data_len", (getter)Segment_flat_data_len, NULL,
     "Bits of the data source per frame: the data:LEN field of the common "
     "frame (preamble x reps, sync, data:LEN, crc). 0 takes a finite source "
     "whole, as one frame. A carried frame names its own data field, and this "
-    "is then 0 or that field's LEN. Continuous dsss has no frame, and refuses "
-    "it.\n",
+    "is then 0 or that field's LEN. Continuous dsss has no common frame, and "
+    "refuses it unless a frame is carried.\n",
     NULL },
   { "fill", (getter)Segment_flat_fill, NULL,
     "The bits that pad a data source's last frame when it does not divide "
     "into data_len-bit frames, tiled from their first bit; stdin on a framed "
     "source always needs them. Without them such a source is refused before "
     "the first sample. A Field on the command line and in a scene, a bit "
-    "array in Python. Continuous dsss has no frame to pad, and refuses it.\n",
+    "array in Python. Continuous dsss with no carried frame has none to pad, "
+    "and refuses it.\n",
     NULL },
   { "code_only_symbols", (getter)Segment_flat_code_only_symbols, NULL,
     "Continuous dsss: pure-code symbols opening each frame of frame_symbols "
@@ -7979,11 +8008,11 @@ static PyTypeObject SegmentType = {
       "(Hz),\n"
       "    independent of the code-epoch rate (chips/symbol = "
       "fs/sps/symbol_rate,\n"
-      "    non-integer). No preamble/sync/CRC frame; data comes from the "
-      "payload\n"
-      "    when supplied, else a seeded PN a receiver regenerates. Absent/0 "
-      "=\n"
-      "    burst.\n"
+      "    non-integer). No preamble/sync/CRC frame of its own: a carried "
+      "`frame`\n"
+      "    is sent over and over. Data comes from the payload when supplied, "
+      "else\n"
+      "    a seeded PN a receiver regenerates. Absent/0 = burst.\n"
       "dsss_code_only : int, default 0\n"
       "    Continuous dsss data source: 1 = code-only (the pure spreading "
       "code, no\n"
@@ -8044,12 +8073,15 @@ static PyTypeObject SegmentType = {
       "padded\n"
       "    from fill. For type=bits, bpsk/qpsk/pn framed, a dsss burst (one "
       "burst\n"
-      "    per frame), and continuous dsss (one bit per data symbol, no "
-      "frame);\n"
-      "    not with data_from_file. A type=ofdm source given neither takes\n"
-      "    pn:768:15, 96 octets of the PN15 m-sequence from its default "
-      "seed,\n"
-      "    which with the default mac's FCS is a 100-octet PSDU.\n"
+      "    per frame), and continuous dsss (one bit per data symbol, or, with "
+      "a\n"
+      "    carried frame, one frame after another); not with data_from_file. "
+      "A\n"
+      "    type=ofdm source given neither takes pn:768:15, 96 octets of the "
+      "PN15\n"
+      "    m-sequence from its default seed, which with the default mac's FCS "
+      "is a\n"
+      "    100-octet PSDU.\n"
       "data_len : int, default 0\n"
       "    Bits of the data source per frame: the data:LEN field of the "
       "common\n"
@@ -8057,8 +8089,9 @@ static PyTypeObject SegmentType = {
       "source\n"
       "    whole, as one frame. A carried frame names its own data field, and "
       "this\n"
-      "    is then 0 or that field's LEN. Continuous dsss has no frame, and\n"
-      "    refuses it.\n"
+      "    is then 0 or that field's LEN. Continuous dsss has no common "
+      "frame, and\n"
+      "    refuses it unless a frame is carried.\n"
       "fill : bytes | None, default None\n"
       "    The bits that pad a data source's last frame when it does not "
       "divide\n"
@@ -8068,8 +8101,9 @@ static PyTypeObject SegmentType = {
       "before\n"
       "    the first sample. A Field on the command line and in a scene, a "
       "bit\n"
-      "    array in Python. Continuous dsss has no frame to pad, and refuses "
-      "it.\n"
+      "    array in Python. Continuous dsss with no carried frame has none to "
+      "pad,\n"
+      "    and refuses it.\n"
       "code_only_symbols : int, default 0\n"
       "    Continuous dsss: pure-code symbols opening each frame of "
       "frame_symbols\n"
@@ -8903,6 +8937,8 @@ Composer_init (ComposerObject *self, PyObject *args, PyObject *kwds)
   Py_DECREF (seglist);
   if (!_jm_new)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       if (_why)
         PyErr_SetString (PyExc_ValueError, _why);
       else
@@ -8965,6 +9001,11 @@ Composer_execute (ComposerObject *self, PyObject *args)
     got = dp_wfm_compose_execute (self->state, out, (size_t)max);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr);
+      return NULL;
+    }
   if ((size_t)(got) > (size_t)(max))
     {
       Py_DECREF (arr);
@@ -9026,6 +9067,12 @@ Composer_compose (ComposerObject *self, PyObject *args, PyObject *kwds)
         got = dp_wfm_compose_execute (self->state, out, (size_t)block);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (arr);
+          Py_DECREF (chunks);
+          return NULL;
+        }
       if (got == 0)
         {
           Py_DECREF (arr);
@@ -9173,6 +9220,8 @@ Composer_from_json (PyObject *cls, PyObject *args)
   dp_wfm_compose_state_t *st   = dp_wfm_compose_from_json_why (json, &_why);
   if (!st)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return NULL;
       if (_why)
         PyErr_SetString (PyExc_ValueError, _why);
       else
@@ -9222,6 +9271,8 @@ Composer_from_file (PyObject *cls, PyObject *args)
   Py_DECREF (pathobj);
   if (!st)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return NULL;
       if (_why)
         PyErr_SetString (PyExc_ValueError, _why);
       else
@@ -9308,6 +9359,11 @@ static PyGetSetDef Composer_getset[]
           NULL },
         { NULL, NULL, NULL, NULL, NULL } };
 
+_Static_assert ((DP_STREAM_BLOCK) == 65536,
+                "DP_STREAM_BLOCK is not 65536, the value the manifest gives");
+_Static_assert (
+    (DP_STREAM_LATENCY_S) == 0.1,
+    "DP_STREAM_LATENCY_S is not 0.1, the value the manifest gives");
 /* Iterator returned by Composer.stream(): drains execute() into blocks. */
 typedef struct
 {
@@ -9364,6 +9420,16 @@ ComposerStream_next (ComposerStreamObject *self)
         dp_sample_clock_pace (self->clk, (size_t)n);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (blk);
+          return NULL;
+        }
+      if (dp_interrupted ())
+        { /* stopped: the iteration ends */
+          Py_DECREF (blk);
+          return NULL;
+        }
     }
   return blk;
 }
@@ -9382,11 +9448,23 @@ static PyObject *
 Composer_stream (ComposerObject *self, PyObject *args, PyObject *kwds)
 {
   static char *kwlist[] = { "block", "realtime", NULL };
-  Py_ssize_t   block    = 4096;
+  Py_ssize_t   block    = PY_SSIZE_T_MIN;
   double       realtime = 0.0;
   if (!PyArg_ParseTupleAndKeywords (args, kwds, "|nd", kwlist, &block,
                                     &realtime))
     return NULL;
+  int _derived = 0; /* block is the latency, not a number given */
+  if (block == PY_SSIZE_T_MIN)
+    { /* left out */
+      block = 65536;
+      if (realtime > 0.0 && (double)block > realtime * 0.1)
+        {
+          block = (Py_ssize_t)(realtime * 0.1 + 0.5);
+          if (block < 1)
+            block = 1;
+          _derived = 1;
+        }
+    }
   if (block <= 0)
     {
       PyErr_SetString (PyExc_ValueError, "block must be > 0");
@@ -9400,7 +9478,19 @@ Composer_stream (ComposerObject *self, PyObject *args, PyObject *kwds)
           "against; 0 streams as fast as possible)");
       return NULL;
     }
-  if (realtime > 0.0 && (double)block / realtime > 60.0)
+  if (_derived && realtime * 0.1 < 1.0)
+    {
+      char _rtmsg[256];
+      snprintf (
+          _rtmsg, sizeof _rtmsg,
+          "stream(realtime=%g): one sample would take %.3g s. realtime is "
+          "the SAMPLE RATE in Hz -- pass your fs (e.g. realtime=10e6), not "
+          "a speed multiplier; 0 streams as fast as possible.",
+          realtime, 1.0 / realtime);
+      if (PyErr_WarnEx (PyExc_RuntimeWarning, _rtmsg, 1) < 0)
+        return NULL;
+    }
+  else if (realtime > 0.0 && (double)block / realtime > 60.0)
     {
       /* snprintf, not PyErr_WarnFormat: PyUnicode_FromFormat has no
          floating-point conversion, and these numbers are the message. */
@@ -9692,28 +9782,76 @@ static PyMethodDef Composer_methods[] = {
     "close() -> None\n"
     "\n"
     "Release native resources.\n" },
-  { "__enter__", (PyCFunction)Composer_enter, METH_NOARGS, NULL },
-  { "__exit__", (PyCFunction)Composer_exit, METH_VARARGS, NULL },
+  { "__enter__", (PyCFunction)Composer_enter, METH_NOARGS,
+    "Enter a context manager, returning this object.\n"
+    "\n"
+    "Lets a Composer be used in a `with` statement so its C resources are\n"
+    "released deterministically on exit rather than at collection time.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "Composer\n"
+    "    This same object, not a copy.\n" },
+  { "__exit__", (PyCFunction)Composer_exit, METH_VARARGS,
+    "Exit a context manager, releasing the Composer.\n"
+    "\n"
+    "Equivalent to calling `close()`. Returns ``None``, so an exception\n"
+    "raised inside the `with` body propagates normally; this never\n"
+    "suppresses one.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "exc_type : object | None\n"
+    "    Exception class, or None. Ignored.\n"
+    "exc : object | None\n"
+    "    Exception instance, or None. Ignored.\n"
+    "tb : object | None\n"
+    "    Traceback object, or None. Ignored.\n" },
   { "stream", (PyCFunction)(void (*) (void))Composer_stream,
     METH_VARARGS | METH_KEYWORDS,
-    "stream(block=4096, realtime=0.0) -> iterator\n"
+    "stream(block=65536, realtime=0.0) -> iterator\n"
     "\n"
-    "Iterate the sequence in blocks.\n"
+    "Hand out the scene in chunks, one after another, for a scene of any "
+    "length.\n"
     "\n"
-    "Reads the Composer's one cursor, shared with ``execute()`` and\n"
-    "``compose()``: it continues where the last read stopped, and a drained\n"
-    "Composer yields nothing. Build a new Composer to start over. Two live\n"
-    "iterators interleave over one sequence.\n"
+    "It goes on where the last read stopped, and shares that position with\n"
+    "`execute()` and `compose()`; once the scene is over it gives nothing, "
+    "and a\n"
+    "new Composer starts it again. Every chunk has `block` samples, except "
+    "the\n"
+    "last, which holds what is left. Leaving the loop early needs nothing, "
+    "and\n"
+    "the next `stream()` goes on from there.\n"
+    "\n"
+    "With `realtime`, a stop ends the wait before the next chunk, and that "
+    "chunk\n"
+    "is lost. Ctrl-C raises KeyboardInterrupt. After a stop from code,\n"
+    "`Interrupt.interrupt()`, the loop ends as at the end of the scene, and\n"
+    "`Interrupt.interrupted()` tells which it was. Call `Interrupt.resume()`\n"
+    "before the next stream with `realtime`, or it ends at its first chunk.\n"
     "\n"
     "Parameters\n"
     "----------\n"
     "block : int\n"
-    "    Samples per yielded array.\n"
+    "    Samples in a chunk, 65,536 by default. Below 1 is refused. If you "
+    "set\n"
+    "    `realtime` and leave this out, a chunk lasts 0.1 s, and has 65,536\n"
+    "    samples at most.\n"
     "realtime : float\n"
-    "    Sample rate in **Hz** to pace against — pass\n"
-    "    your ``fs`` (e.g. ``realtime=10e6``), not a\n"
-    "    speed multiplier. ``0`` (the default) streams\n"
-    "    as fast as possible.\n" },
+    "    The sample rate, in Hz, at which to hand the chunks out: your `fs`,\n"
+    "    not a factor. 0, the default, hands them out as fast as it can.\n"
+    "\n"
+    "Yields\n"
+    "------\n"
+    "NDArray[np.complex64]\n"
+    "    The next chunk, yours to keep.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.wfm import Composer\n"
+    ">>> with Composer(type=\"tone\", fs=1e6, num_samples=100_000) as scene:\n"
+    "...     [len(x) for x in scene.stream()]\n"
+    "[65536, 34464]\n" },
   { "to_dict", (PyCFunction)Composer_to_dict, METH_NOARGS,
     "to_dict() -> dict\n"
     "\n"

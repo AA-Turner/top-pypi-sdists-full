@@ -1,14 +1,16 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import re
 
+from lib.core.common import decodeIdentificator
 from lib.core.common import filterPairValues
 from lib.core.common import isListLike
+from lib.core.common import isNumPosStrValue
 from lib.core.common import isTechniqueAvailable
 from lib.core.common import readInput
 from lib.core.common import safeSQLIdentificatorNaming
@@ -20,12 +22,16 @@ from lib.core.data import logger
 from lib.core.data import paths
 from lib.core.data import queries
 from lib.core.dicts import SYBASE_TYPES
+from lib.core.enums import CHARSET_TYPE
 from lib.core.enums import DBMS
+from lib.core.enums import EXPECTED
 from lib.core.enums import PAYLOAD
 from lib.core.exception import SqlmapMissingMandatoryOptionException
 from lib.core.exception import SqlmapNoneDataException
 from lib.core.exception import SqlmapUserQuitException
 from lib.core.settings import CURRENT_DB
+from lib.core.settings import CURRENT_USER
+from lib.request import inject
 from lib.utils.brute import columnExists
 from lib.utils.pivotdumptable import pivotDumpTable
 from plugins.generic.enumeration import Enumeration as GenericEnumeration
@@ -64,8 +70,11 @@ class Enumeration(GenericEnumeration):
         users = []
         areAdmins = set()
 
+        if conf.user == CURRENT_USER:
+            conf.user = self.getCurrentUser()
+
         if conf.user:
-            users = [conf.user]
+            users = conf.user.split(',')
         elif not len(kb.data.cachedUsers):
             users = self.getUsers()
         else:
@@ -132,8 +141,13 @@ class Enumeration(GenericEnumeration):
 
         dbs = [_ for _ in dbs if _]
 
+        if conf.excludeSysDbs:
+            infoMsg = "skipping system database%s '%s'" % ("s" if len(self.excludeDbsList) > 1 else "", ", ".join(self.excludeDbsList))
+            logger.info(infoMsg)
+            dbs = [_ for _ in dbs if unsafeSQLIdentificatorNaming(_) not in self.excludeDbsList]
+
         infoMsg = "fetching tables for database"
-        infoMsg += "%s: %s" % ("s" if len(dbs) > 1 else "", ", ".join(db if isinstance(db, six.string_types) else db[0] for db in sorted(dbs)))
+        infoMsg += "%s: '%s'" % ("s" if len(dbs) > 1 else "", ", ".join(db if isinstance(db, six.string_types) else db[0] for db in sorted(dbs)))
         logger.info(infoMsg)
 
         if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
@@ -157,7 +171,7 @@ class Enumeration(GenericEnumeration):
                     break
 
         for db, tables in kb.data.cachedTables.items():
-            kb.data.cachedTables[db] = sorted(tables) if tables else tables
+            kb.data.cachedTables[db] = sorted(_ for _ in tables if not conf.exclude or re.search(conf.exclude, unsafeSQLIdentificatorNaming(_), re.I) is None) if tables else tables
 
         return kb.data.cachedTables
 
@@ -198,13 +212,15 @@ class Enumeration(GenericEnumeration):
             self.getTables()
 
             if len(kb.data.cachedTables) > 0:
-                tblList = list(six.itervalues(kb.data.cachedTables))
+                tblList = kb.data.cachedTables.get(conf.db) or list(six.itervalues(kb.data.cachedTables))
 
                 if tblList and isListLike(tblList[0]):
                     tblList = tblList[0]
+
+                tblList = list(tblList)
             else:
                 errMsg = "unable to retrieve the tables "
-                errMsg += "on database '%s'" % unsafeSQLIdentificatorNaming(conf.db)
+                errMsg += "in database '%s'" % unsafeSQLIdentificatorNaming(conf.db)
                 raise SqlmapNoneDataException(errMsg)
 
         for tbl in tblList:
@@ -258,25 +274,40 @@ class Enumeration(GenericEnumeration):
             if conf.db is not None and len(kb.data.cachedColumns) > 0 \
                and conf.db in kb.data.cachedColumns and tbl in \
                kb.data.cachedColumns[conf.db]:
-                infoMsg = "fetched tables' columns on "
+                infoMsg = "fetched table columns from "
                 infoMsg += "database '%s'" % unsafeSQLIdentificatorNaming(conf.db)
                 logger.info(infoMsg)
 
                 return {conf.db: kb.data.cachedColumns[conf.db]}
 
+            # Note: argument of object_id() is a string, where quoted names (e.g. dbo.[order]) can't be resolved
+            name = "%s.%s" % (unsafeSQLIdentificatorNaming(conf.db), decodeIdentificator(re.sub(r"\[([^\[\]]*)\]", r"\1", safeSQLIdentificatorNaming(tbl, True)), ']'))
+
             if dumpMode and colList:
+                # Note: types are needed for a proper dumping (e.g. of the binary columns)
+                columns = {}
+                for column in colList:
+                    type_ = unArrayizeValue(inject.getValue(rootQuery.blind.query2 % (conf.db, name.replace("'", "''"), unsafeSQLIdentificatorNaming(column).replace("'", "''")), expected=EXPECTED.INT, charsetType=CHARSET_TYPE.DIGITS))
+                    columns[column] = SYBASE_TYPES.get(int(type_) if isNumPosStrValue(type_) else type_, type_)
+
+                missing = [unsafeSQLIdentificatorNaming(_) for _ in colList if not columns[_]]
+                if missing and len(missing) < len(colList):
+                    warnMsg = "unable to find column(s) '%s' in the definition " % ", ".join(missing)
+                    warnMsg += "of table '%s' (please check the spelling)" % unsafeSQLIdentificatorNaming(tbl)
+                    logger.warning(warnMsg)
+
                 if safeSQLIdentificatorNaming(conf.db) not in kb.data.cachedColumns:
                     kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)] = {}
-                kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)][safeSQLIdentificatorNaming(tbl, True)] = dict((_, None) for _ in colList)
+                kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)][safeSQLIdentificatorNaming(tbl, True)] = columns
                 continue
 
             infoMsg = "fetching columns "
             infoMsg += "for table '%s' " % unsafeSQLIdentificatorNaming(tbl)
-            infoMsg += "on database '%s'" % unsafeSQLIdentificatorNaming(conf.db)
+            infoMsg += "in database '%s'" % unsafeSQLIdentificatorNaming(conf.db)
             logger.info(infoMsg)
 
             for blind in blinds:
-                query = rootQuery.inband.query % (conf.db, conf.db, conf.db, conf.db, conf.db, safeSQLIdentificatorNaming(tbl, True))
+                query = rootQuery.inband.query % (conf.db, conf.db, conf.db, conf.db, name.replace("'", "''"))
                 retVal = pivotDumpTable("(%s) AS %s" % (query, kb.aliasName), ['%s.name' % kb.aliasName, '%s.usertype' % kb.aliasName], blind=blind, alias=kb.aliasName)
 
                 if retVal:
@@ -284,7 +315,7 @@ class Enumeration(GenericEnumeration):
                     columns = {}
 
                     for name, type_ in filterPairValues(_zip(retVal[0]["%s.name" % kb.aliasName], retVal[0]["%s.usertype" % kb.aliasName])):
-                        columns[name] = SYBASE_TYPES.get(int(type_) if hasattr(type_, "isdigit") and type_.isdigit() else type_, type_)
+                        columns[safeSQLIdentificatorNaming(name)] = SYBASE_TYPES.get(int(type_) if hasattr(type_, "isdigit") and type_.isdigit() else type_, type_)
 
                     if safeSQLIdentificatorNaming(conf.db) not in kb.data.cachedColumns:
                         kb.data.cachedColumns[safeSQLIdentificatorNaming(conf.db)] = {}

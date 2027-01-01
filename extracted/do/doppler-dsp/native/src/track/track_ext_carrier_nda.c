@@ -87,6 +87,8 @@ CarrierNdaObj_init (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_carrier_nda_create (bn, zeta, init_norm_freq, sps, n, m);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "CarrierNda: invalid parameter (need m in {2,4,8}, "
                        "sps a whole multiple of n with sps / n <= 64, and bn "
@@ -103,7 +105,7 @@ CarrierNdaObj_steps_max_out (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_carrier_nda_steps_max_out (self->handle));
@@ -114,7 +116,7 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -159,7 +161,7 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
           return NULL;
         }
       size_t _omax    = dp_carrier_nda_steps_max_out (self->handle);
@@ -178,7 +180,7 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -192,6 +194,12 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_carrier_nda_steps (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -222,7 +230,7 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -250,7 +258,7 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -263,6 +271,12 @@ CarrierNdaObj_steps (CarrierNdaObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_carrier_nda_steps (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -295,7 +309,7 @@ CarrierNdaObj_set_telemetry (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "tlm", "prefix", "decim", NULL };
@@ -343,7 +357,7 @@ CarrierNdaObj_set_telemetry (CarrierNdaObject *self, PyObject *args,
   uint32_t decim = (uint32_t)decim_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   int _rc = dp_carrier_nda_set_telemetry (self->handle, tlm, prefix, decim);
@@ -368,7 +382,7 @@ CarrierNdaObj_configure_lock (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -399,7 +413,7 @@ CarrierNdaObj_configure_lock (CarrierNdaObject *self, PyObject *args,
   uint32_t n_down = (uint32_t)n_down_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   dp_carrier_nda_configure_lock (self->handle, up_thresh, down_thresh, n_up,
@@ -413,7 +427,7 @@ CarrierNdaObj_set_update_period (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "t_upd", NULL };
@@ -422,7 +436,7 @@ CarrierNdaObj_set_update_period (CarrierNdaObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   int _rc = dp_carrier_nda_set_update_period (self->handle, t_upd);
@@ -443,7 +457,7 @@ CarrierNdaObj_set_denominator (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "alpha", "gamma_d", NULL };
@@ -454,7 +468,7 @@ CarrierNdaObj_set_denominator (CarrierNdaObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   int _rc = dp_carrier_nda_set_denominator (self->handle, alpha, gamma_d);
@@ -476,7 +490,7 @@ CarrierNdaObj_set_block_lock (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[]  = { "len", "pfa", "n_up", "n_down", NULL };
@@ -514,7 +528,7 @@ CarrierNdaObj_set_block_lock (CarrierNdaObject *self, PyObject *args,
   uint32_t n_down = (uint32_t)n_down_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   int _rc
@@ -535,12 +549,12 @@ CarrierNdaObj_hold_here (CarrierNdaObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   dp_carrier_nda_hold_here (self->handle);
@@ -553,7 +567,7 @@ CarrierNdaObj_set_coast (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "coast", NULL };
@@ -563,7 +577,7 @@ CarrierNdaObj_set_coast (CarrierNdaObject *self, PyObject *args,
   bool coast = (int)coast_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   dp_carrier_nda_set_coast (self->handle, coast);
@@ -576,7 +590,7 @@ CarrierNdaObj_set_order (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "order", "bn", NULL };
@@ -586,7 +600,7 @@ CarrierNdaObj_set_order (CarrierNdaObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   int _rc = dp_carrier_nda_set_order (self->handle, order, bn);
@@ -608,7 +622,7 @@ CarrierNdaObj_set_rate_average (CarrierNdaObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "t_avg", NULL };
@@ -617,7 +631,7 @@ CarrierNdaObj_set_rate_average (CarrierNdaObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   int _rc = dp_carrier_nda_set_rate_average (self->handle, t_avg);
@@ -637,12 +651,12 @@ CarrierNdaObj_reset (CarrierNdaObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   dp_carrier_nda_reset (self->handle);
@@ -655,7 +669,7 @@ CarrierNdaObj_state_bytes (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_carrier_nda_state_bytes (self->handle));
@@ -666,7 +680,7 @@ CarrierNdaObj_get_state (CarrierNdaObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   size_t    _n = dp_carrier_nda_state_bytes (self->handle);
@@ -682,7 +696,7 @@ CarrierNdaObj_set_state (CarrierNdaObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -690,10 +704,14 @@ CarrierNdaObj_set_state (CarrierNdaObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_carrier_nda_state_bytes (self->handle))
+  size_t _need = dp_carrier_nda_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_carrier_nda_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -709,7 +727,7 @@ CarrierNda_getprop_norm_freq (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_norm_freq (self->handle));
@@ -720,7 +738,7 @@ CarrierNda_setprop_norm_freq (CarrierNdaObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -728,7 +746,7 @@ CarrierNda_setprop_norm_freq (CarrierNdaObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return -1;
     }
   dp_carrier_nda_set_norm_freq (self->handle, v);
@@ -739,7 +757,7 @@ CarrierNda_getprop_lock (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_lock (self->handle));
@@ -749,7 +767,7 @@ CarrierNda_getprop_locked (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_carrier_nda_get_locked (self->handle)));
@@ -760,7 +778,7 @@ CarrierNda_getprop_last_error (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_last_error (self->handle));
@@ -770,7 +788,7 @@ CarrierNda_getprop_bn (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_bn (self->handle));
@@ -781,7 +799,7 @@ CarrierNda_setprop_bn (CarrierNdaObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -789,7 +807,7 @@ CarrierNda_setprop_bn (CarrierNdaObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return -1;
     }
   int _rc = dp_carrier_nda_set_bn (self->handle, v);
@@ -809,7 +827,7 @@ CarrierNda_getprop_order (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_carrier_nda_get_order (self->handle));
@@ -820,7 +838,7 @@ CarrierNda_getprop_norm_rate (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_norm_rate (self->handle));
@@ -831,7 +849,7 @@ CarrierNda_setprop_norm_rate (CarrierNdaObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -839,7 +857,7 @@ CarrierNda_setprop_norm_rate (CarrierNdaObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return -1;
     }
   int _rc = dp_carrier_nda_set_norm_rate (self->handle, v);
@@ -859,7 +877,7 @@ CarrierNda_getprop_block_thresh (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_block_thresh (self->handle));
@@ -870,7 +888,7 @@ CarrierNda_getprop_lock_interval (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_lock_interval (self->handle));
@@ -881,7 +899,7 @@ CarrierNda_getprop_settle_time (CarrierNdaObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_carrier_nda_get_settle_time (self->handle));
@@ -891,7 +909,7 @@ CarrierNda_getprop_m (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_carrier_nda_get_m (self->handle));
@@ -901,7 +919,7 @@ CarrierNda_getprop_n (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_carrier_nda_get_n (self->handle));
@@ -911,7 +929,7 @@ CarrierNda_getprop_sps (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -922,7 +940,7 @@ CarrierNda_getprop__capsule (CarrierNdaObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CarrierNda is destroyed");
       return NULL;
     }
   /* Lent, not owned: the capsule never frees the pointer, and

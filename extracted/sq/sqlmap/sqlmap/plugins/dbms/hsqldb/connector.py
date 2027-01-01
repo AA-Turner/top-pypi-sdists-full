@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -23,8 +23,8 @@ from plugins.generic.connector import Connector as GenericConnector
 
 class Connector(GenericConnector):
     """
-    Homepage: https://pypi.python.org/pypi/JayDeBeApi/ & http://jpype.sourceforge.net/
-    User guide: https://pypi.python.org/pypi/JayDeBeApi/#usage & http://jpype.sourceforge.net/doc/user-guide/userguide.html
+    Homepage: https://pypi.org/project/JayDeBeApi/ & https://github.com/jpype-project/jpype
+    User guide: https://pypi.org/project/JayDeBeApi/#usage & https://jpype.readthedocs.io/en/latest/userguide.html
     API: -
     Debian package: -
     License: LGPL & Apache License 2.0
@@ -33,7 +33,7 @@ class Connector(GenericConnector):
     def connect(self):
         self.initConnection()
         try:
-            msg = "please enter the location of 'hsqldb.jar'? "
+            msg = "please enter the location of 'hsqldb.jar': "
             jar = readInput(msg)
             checkFile(jar)
             args = "-Djava.class.path=%s" % jar
@@ -74,8 +74,6 @@ class Connector(GenericConnector):
         return retVal
 
     def select(self, query):
-        retVal = None
-
         upper_query = query.upper()
 
         if query and not (upper_query.startswith("SELECT ") or upper_query.startswith("VALUES ")):
@@ -84,7 +82,5 @@ class Connector(GenericConnector):
         if query and upper_query.startswith("SELECT ") and " FROM " not in upper_query:
             query = "%s FROM (VALUES(0))" % query
 
-        self.cursor.execute(query)
-        retVal = self.cursor.fetchall()
-
-        return retVal
+        self.execute(query)
+        return self.fetchall()

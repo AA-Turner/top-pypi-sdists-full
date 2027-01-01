@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: abx-dl
-Version: 1.14.231
+Version: 1.14.244
 Summary: All-in-one CLI tool to download and extract content from URLs
 Keywords: scraping,crawling,downloading,internet archiving,web archiving,digipres,warc,preservation,backups,archiving,web,bookmarks,puppeteer,browser,download
 Author: Nick Sweeting, ArchiveBox
@@ -43,7 +43,7 @@ Requires-Dist: rich-click>=1.8.0
 Requires-Dist: rich>=13.0.0
 Requires-Dist: abxbus==2.5.117
 Requires-Dist: abxpkg==1.13.263
-Requires-Dist: abx-plugins==1.14.564
+Requires-Dist: abx-plugins==1.14.586
 Requires-Dist: pydantic>=2.0.0
 Requires-Dist: pydantic-settings>=2.0.0
 Requires-Dist: platformdirs>=4.0.0
@@ -219,7 +219,7 @@ exit status.
 
 `parse_input(source_text, catalog, output_dir)` is the framework-free import
 path for pasted text and bookmark/feed exports. It writes
-`staticfile/stdin.txt`, runs only plugins declaring
+the `stdin` file declared in `canonical_outputs`, runs only plugins declaring
 `x-accepts-internal-input`, and returns metadata-preserving `Snapshot` facts at
 depth zero. It does not create a crawl, database row, or synthetic URL.
 

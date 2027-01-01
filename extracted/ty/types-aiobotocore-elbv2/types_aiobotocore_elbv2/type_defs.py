@@ -3,7 +3,7 @@ Type annotations for elbv2 service type definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elbv2/type_defs/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -28,6 +28,8 @@ from .literals import (
     AuthenticateCognitoActionConditionalBehaviorEnumType,
     AuthenticateOidcActionConditionalBehaviorEnumType,
     CapacityReservationStateEnumType,
+    ClientCertificateIdentityFilterFieldType,
+    ClientCertificateIdentityFilterMatchTypeType,
     DescribeTargetHealthInputIncludeEnumType,
     EnablePrefixForIpv6SourceNatEnumType,
     EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnumType,
@@ -38,6 +40,8 @@ from .literals import (
     LoadBalancerTypeEnumType,
     MitigationInEffectEnumType,
     ProtocolEnumType,
+    QuicCidEncryptionSecretReasonEnumType,
+    QuicCidEncryptionSecretStatusEnumType,
     RedirectActionStatusCodeEnumType,
     SourceIpAddressTypeEnumType,
     TargetAdministrativeOverrideReasonEnumType,
@@ -78,6 +82,7 @@ __all__ = (
     "CapacityReservationStatusTypeDef",
     "CertificateTypeDef",
     "CipherTypeDef",
+    "ClientCertificateIdentityFilterTypeDef",
     "CreateListenerInputTypeDef",
     "CreateListenerOutputTypeDef",
     "CreateLoadBalancerInputTypeDef",
@@ -199,7 +204,9 @@ __all__ = (
     "ModifyTargetGroupOutputTypeDef",
     "ModifyTrustStoreInputTypeDef",
     "ModifyTrustStoreOutputTypeDef",
+    "MutualAuthenticationAttributesOutputTypeDef",
     "MutualAuthenticationAttributesTypeDef",
+    "MutualAuthenticationAttributesUnionTypeDef",
     "PaginatorConfigTypeDef",
     "PathPatternConditionConfigOutputTypeDef",
     "PathPatternConditionConfigTypeDef",
@@ -208,6 +215,7 @@ __all__ = (
     "QueryStringConditionConfigTypeDef",
     "QueryStringConditionConfigUnionTypeDef",
     "QueryStringKeyValuePairTypeDef",
+    "QuicCidEncryptionTypeDef",
     "RedirectActionConfigTypeDef",
     "RegisterTargetsInputTypeDef",
     "RemoveListenerCertificatesInputTypeDef",
@@ -388,12 +396,11 @@ class CipherTypeDef(TypedDict):
     Priority: NotRequired[int]
 
 
-class MutualAuthenticationAttributesTypeDef(TypedDict):
-    Mode: NotRequired[str]
-    TrustStoreArn: NotRequired[str]
-    IgnoreClientCertificateExpiry: NotRequired[bool]
-    TrustStoreAssociationStatus: NotRequired[TrustStoreAssociationStatusEnumType]
-    AdvertiseTrustStoreCaNames: NotRequired[AdvertiseTrustStoreCaNamesEnumType]
+class ClientCertificateIdentityFilterTypeDef(TypedDict):
+    Field: ClientCertificateIdentityFilterFieldType
+    Action: Literal["accept"]
+    MatchType: ClientCertificateIdentityFilterMatchTypeType
+    Value: str
 
 
 class IpamPoolsTypeDef(TypedDict):
@@ -683,6 +690,12 @@ class QueryStringKeyValuePairTypeDef(TypedDict):
     Value: NotRequired[str]
 
 
+class QuicCidEncryptionTypeDef(TypedDict):
+    SecretArn: NotRequired[str]
+    SecretStatus: NotRequired[QuicCidEncryptionSecretStatusEnumType]
+    Reason: NotRequired[QuicCidEncryptionSecretReasonEnumType]
+
+
 class RemoveTagsInputTypeDef(TypedDict):
     ResourceArns: Sequence[str]
     TagKeys: Sequence[str]
@@ -833,6 +846,24 @@ class SslPolicyTypeDef(TypedDict):
     SupportedLoadBalancerTypes: NotRequired[list[str]]
 
 
+class MutualAuthenticationAttributesOutputTypeDef(TypedDict):
+    Mode: NotRequired[str]
+    TrustStoreArn: NotRequired[str]
+    IgnoreClientCertificateExpiry: NotRequired[bool]
+    TrustStoreAssociationStatus: NotRequired[TrustStoreAssociationStatusEnumType]
+    AdvertiseTrustStoreCaNames: NotRequired[AdvertiseTrustStoreCaNamesEnumType]
+    ClientCertificateIdentityFilters: NotRequired[list[ClientCertificateIdentityFilterTypeDef]]
+
+
+class MutualAuthenticationAttributesTypeDef(TypedDict):
+    Mode: NotRequired[str]
+    TrustStoreArn: NotRequired[str]
+    IgnoreClientCertificateExpiry: NotRequired[bool]
+    TrustStoreAssociationStatus: NotRequired[TrustStoreAssociationStatusEnumType]
+    AdvertiseTrustStoreCaNames: NotRequired[AdvertiseTrustStoreCaNamesEnumType]
+    ClientCertificateIdentityFilters: NotRequired[Sequence[ClientCertificateIdentityFilterTypeDef]]
+
+
 class ModifyIpPoolsInputTypeDef(TypedDict):
     LoadBalancerArn: str
     IpamPools: NotRequired[IpamPoolsTypeDef]
@@ -891,6 +922,7 @@ CreateTargetGroupInputTypeDef = TypedDict(
         "Tags": NotRequired[Sequence[TagTypeDef]],
         "IpAddressType": NotRequired[TargetGroupIpAddressTypeEnumType],
         "TargetControlPort": NotRequired[int],
+        "QuicCidEncryptionEnabled": NotRequired[bool],
     },
 )
 
@@ -906,32 +938,6 @@ class ModifyTargetGroupInputTypeDef(TypedDict):
     HealthyThresholdCount: NotRequired[int]
     UnhealthyThresholdCount: NotRequired[int]
     Matcher: NotRequired[MatcherTypeDef]
-
-
-TargetGroupTypeDef = TypedDict(
-    "TargetGroupTypeDef",
-    {
-        "TargetGroupArn": NotRequired[str],
-        "TargetGroupName": NotRequired[str],
-        "Protocol": NotRequired[ProtocolEnumType],
-        "Port": NotRequired[int],
-        "VpcId": NotRequired[str],
-        "HealthCheckProtocol": NotRequired[ProtocolEnumType],
-        "HealthCheckPort": NotRequired[str],
-        "HealthCheckEnabled": NotRequired[bool],
-        "HealthCheckIntervalSeconds": NotRequired[int],
-        "HealthCheckTimeoutSeconds": NotRequired[int],
-        "HealthyThresholdCount": NotRequired[int],
-        "UnhealthyThresholdCount": NotRequired[int],
-        "HealthCheckPath": NotRequired[str],
-        "Matcher": NotRequired[MatcherTypeDef],
-        "LoadBalancerArns": NotRequired[list[str]],
-        "TargetType": NotRequired[TargetTypeEnumType],
-        "ProtocolVersion": NotRequired[str],
-        "IpAddressType": NotRequired[TargetGroupIpAddressTypeEnumType],
-        "TargetControlPort": NotRequired[int],
-    },
-)
 
 
 class CreateTrustStoreOutputTypeDef(TypedDict):
@@ -1191,6 +1197,33 @@ class QueryStringConditionConfigTypeDef(TypedDict):
     Values: NotRequired[Sequence[QueryStringKeyValuePairTypeDef]]
 
 
+TargetGroupTypeDef = TypedDict(
+    "TargetGroupTypeDef",
+    {
+        "TargetGroupArn": NotRequired[str],
+        "TargetGroupName": NotRequired[str],
+        "Protocol": NotRequired[ProtocolEnumType],
+        "Port": NotRequired[int],
+        "VpcId": NotRequired[str],
+        "HealthCheckProtocol": NotRequired[ProtocolEnumType],
+        "HealthCheckPort": NotRequired[str],
+        "HealthCheckEnabled": NotRequired[bool],
+        "HealthCheckIntervalSeconds": NotRequired[int],
+        "HealthCheckTimeoutSeconds": NotRequired[int],
+        "HealthyThresholdCount": NotRequired[int],
+        "UnhealthyThresholdCount": NotRequired[int],
+        "HealthCheckPath": NotRequired[str],
+        "Matcher": NotRequired[MatcherTypeDef],
+        "LoadBalancerArns": NotRequired[list[str]],
+        "TargetType": NotRequired[TargetTypeEnumType],
+        "ProtocolVersion": NotRequired[str],
+        "IpAddressType": NotRequired[TargetGroupIpAddressTypeEnumType],
+        "TargetControlPort": NotRequired[int],
+        "QuicCidEncryption": NotRequired[QuicCidEncryptionTypeDef],
+    },
+)
+
+
 class SetRulePrioritiesInputTypeDef(TypedDict):
     RulePriorities: Sequence[RulePriorityPairTypeDef]
 
@@ -1265,22 +1298,9 @@ class DescribeSSLPoliciesOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class CreateTargetGroupOutputTypeDef(TypedDict):
-    TargetGroups: list[TargetGroupTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class DescribeTargetGroupsOutputTypeDef(TypedDict):
-    TargetGroups: list[TargetGroupTypeDef]
-    NextMarker: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ModifyTargetGroupOutputTypeDef(TypedDict):
-    TargetGroups: list[TargetGroupTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
+MutualAuthenticationAttributesUnionTypeDef = Union[
+    MutualAuthenticationAttributesTypeDef, MutualAuthenticationAttributesOutputTypeDef
+]
 ForwardActionConfigUnionTypeDef = Union[
     ForwardActionConfigTypeDef, ForwardActionConfigOutputTypeDef
 ]
@@ -1335,6 +1355,22 @@ QueryStringConditionConfigUnionTypeDef = Union[
 ]
 
 
+class CreateTargetGroupOutputTypeDef(TypedDict):
+    TargetGroups: list[TargetGroupTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DescribeTargetGroupsOutputTypeDef(TypedDict):
+    TargetGroups: list[TargetGroupTypeDef]
+    NextMarker: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ModifyTargetGroupOutputTypeDef(TypedDict):
+    TargetGroups: list[TargetGroupTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DescribeTargetHealthOutputTypeDef(TypedDict):
     TargetHealthDescriptions: list[TargetHealthDescriptionTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1370,7 +1406,7 @@ ListenerTypeDef = TypedDict(
         "SslPolicy": NotRequired[str],
         "DefaultActions": NotRequired[list[ActionOutputTypeDef]],
         "AlpnPolicy": NotRequired[list[str]],
-        "MutualAuthentication": NotRequired[MutualAuthenticationAttributesTypeDef],
+        "MutualAuthentication": NotRequired[MutualAuthenticationAttributesOutputTypeDef],
     },
 )
 JwtValidationActionConfigUnionTypeDef = Union[
@@ -1468,7 +1504,7 @@ CreateListenerInputTypeDef = TypedDict(
         "Certificates": NotRequired[Sequence[CertificateTypeDef]],
         "AlpnPolicy": NotRequired[Sequence[str]],
         "Tags": NotRequired[Sequence[TagTypeDef]],
-        "MutualAuthentication": NotRequired[MutualAuthenticationAttributesTypeDef],
+        "MutualAuthentication": NotRequired[MutualAuthenticationAttributesUnionTypeDef],
     },
 )
 
@@ -1492,7 +1528,7 @@ ModifyListenerInputTypeDef = TypedDict(
         "Certificates": NotRequired[Sequence[CertificateTypeDef]],
         "DefaultActions": NotRequired[Sequence[ActionUnionTypeDef]],
         "AlpnPolicy": NotRequired[Sequence[str]],
-        "MutualAuthentication": NotRequired[MutualAuthenticationAttributesTypeDef],
+        "MutualAuthentication": NotRequired[MutualAuthenticationAttributesUnionTypeDef],
     },
 )
 

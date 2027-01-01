@@ -1,0 +1,23 @@
+Metadata-Version: 2.4
+Name: surrealdb-embedded
+Version: 3.0.0
+Classifier: Development Status :: 5 - Production/Stable
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Rust
+Classifier: Topic :: Database
+Classifier: Topic :: Database :: Database Engines/Servers
+Summary: SurrealDB embedded database extension for the surrealdb Python SDK
+Keywords: SurrealDB,Database,Embedded
+Author: SurrealDB
+License-Expression: Apache-2.0
+Requires-Python: >=3.10
+Project-URL: documentation, https://surrealdb.com/docs/sdk/python
+Project-URL: homepage, https://github.com/surrealdb/surrealdb.py
+Project-URL: repository, https://github.com/surrealdb/surrealdb.py

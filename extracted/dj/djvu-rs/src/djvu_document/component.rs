@@ -1,11 +1,16 @@
 //! Indirect-document components: kinds, ids and the typed resolver.
 
 #[cfg(not(feature = "std"))]
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 /// The kind of an external component listed by an indirect `FORM:DJVM`.
+///
+/// The enum is `#[non_exhaustive]`: DIRM has a fourth kind, the shared
+/// annotation component, which is reported as [`ComponentKind::Shared`] today
+/// and may get its own variant in a later release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum ComponentKind {
     /// A renderable `FORM:DJVU` page.
     Page,
@@ -36,7 +41,7 @@ impl ComponentId {
 }
 
 /// Typed failures returned by a [`ComponentResolver`].
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ComponentResolveError {
     /// The requested component is not available to the resolver.
@@ -47,12 +52,16 @@ pub enum ComponentResolveError {
     },
 
     /// The resolver could not read or construct the requested component.
-    #[error("failed to resolve indirect component {component:?}: {reason}")]
+    ///
+    /// `source` is the resolver's own error. Any error type converts into it
+    /// with `.into()` (or `Box::new`); so does a message (`String` or
+    /// `&str`).
+    #[error("failed to resolve indirect component {component:?}: {source}")]
     Failed {
         /// Identity of the component that could not be resolved.
         component: ComponentId,
-        /// Human-readable resolver detail.
-        reason: String,
+        /// The underlying resolver error.
+        source: Box<dyn core::error::Error + Send + Sync>,
     },
 }
 
@@ -82,9 +91,14 @@ where
 /// `T` thumbnail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ComponentDirectoryEntry {
     /// Component classification letter (`P`, `I`, or `T`).
     pub kind: char,
     /// Resolver / directory id string.
     pub id: String,
+    /// Title: the page name a viewer shows, often the printed page number
+    /// (`xv`, `1`); `#<title>` links refer to the page by it. The id when the
+    /// directory gives no title.
+    pub title: String,
 }

@@ -1,7 +1,7 @@
-from xsdata.exceptions import XmlContextError
 from xsdata.formats.dataclass.models.elements import XmlMeta, XmlVar
 from xsdata.formats.dataclass.parsers.config import ParserConfig
 from xsdata.formats.dataclass.parsers.mixins import XmlNode
+from xsdata.formats.dataclass.parsers.nodes.skip import SkipNode
 from xsdata.formats.dataclass.parsers.utils import ParserUtils
 from xsdata.models.enums import DataType
 
@@ -17,6 +17,7 @@ class StandardNode(XmlNode):
         config: The parser config instance
         nillable: Specifies whether nil content is allowed
         derived_factory: The derived element factory
+        qname: The element qualified name
     """
 
     __slots__ = (
@@ -26,6 +27,7 @@ class StandardNode(XmlNode):
         "meta",
         "nillable",
         "ns_map",
+        "qname",
         "var",
     )
 
@@ -38,6 +40,7 @@ class StandardNode(XmlNode):
         config: ParserConfig,
         nillable: bool,
         derived_factory: type | None,
+        qname: str,
     ):
         """Initialize the xml node."""
         self.meta = meta
@@ -47,6 +50,7 @@ class StandardNode(XmlNode):
         self.config = config
         self.nillable = nillable
         self.derived_factory = derived_factory
+        self.qname = qname
 
     def bind(
         self,
@@ -70,28 +74,38 @@ class StandardNode(XmlNode):
             Always true, it's not possible to fail during parsing
             for this node.
         """
-        obj = ParserUtils.parse_var(
-            meta=self.meta,
-            var=self.var,
-            config=self.config,
-            value=text,
-            types=[self.datatype.type],
-            ns_map=self.ns_map,
-            format=self.datatype.format,
-        )
+        if not text and self.nillable and self.var.init:
+            obj = None
+        else:
+            obj = ParserUtils.parse_var(
+                meta=self.meta,
+                var=self.var,
+                config=self.config,
+                value=text,
+                types=[self.datatype.type],
+                ns_map=self.ns_map,
+                format=self.datatype.format,
+            )
 
         if obj is None and not self.nillable:
-            obj = ""
+            obj = b"" if self.datatype.type is bytes else ""
 
-        if self.datatype.wrapper:
+        if self.datatype.wrapper and obj is not None:
             obj = self.datatype.wrapper(obj)
 
         if self.derived_factory:
-            obj = self.derived_factory(qname=qname, value=obj)
+            obj = self.derived_factory(qname=qname, value=obj, type=str(self.datatype))
 
         objects.append((qname, obj))
+
+        if self.meta.mixed_content:
+            tail = ParserUtils.normalize_content(tail, mixed=True)
+            if tail:
+                objects.append((None, tail))
+
         return True
 
     def child(self, qname: str, attrs: dict, ns_map: dict, position: int) -> XmlNode:
-        """Raise an exception if there is a child element inside this node."""
-        raise XmlContextError("StandardNode node doesn't support child nodes!")
+        """Skip the unknown child element, or fail if the config is strict."""
+        ParserUtils.reject_child(self.config, self.meta.clazz, self.qname, qname)
+        return SkipNode()

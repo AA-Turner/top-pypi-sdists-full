@@ -553,7 +553,7 @@ dp_host_rep (void)
 const char *
 dp_ctx_last_error (const dp_pub_t *ctx)
 {
-  return (ctx && ctx->last_error[0]) ? ctx->last_error : "";
+  return (ctx && atomic_load (&ctx->failed)) ? ctx->last_error : "";
 }
 
 int
@@ -625,6 +625,8 @@ dp_strerror (int err)
       return "Context is draining or closed";
     case DP_ERR_EOF:
       return "End of stream: the sender has finished";
+    case DP_ERR_NO_REPLIER:
+      return "Nobody replies on this subject: start the Replier first";
     default:
       return "Unknown error";
     }

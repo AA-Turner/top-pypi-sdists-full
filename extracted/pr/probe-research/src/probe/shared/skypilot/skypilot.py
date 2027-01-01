@@ -398,7 +398,7 @@ def _build_reporter_setup(
         view.setup,
         settings.base_url if settings.is_base_url_set else None,
         ca_value=settings.ca_value if settings.is_base_url_set else None,
-        should_report_activity=settings.should_report_node_activity,
+        should_report_activity=settings.should_report_machine_activity,
         is_spot=view.is_spot,
     )
     if setup is not None:

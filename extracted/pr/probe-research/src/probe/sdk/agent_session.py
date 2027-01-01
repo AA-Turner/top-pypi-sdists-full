@@ -393,6 +393,35 @@ def detect_agent(env: Mapping[str, str] | None = None) -> AgentSpec | None:
     return None
 
 
+def is_agent_command(env: Mapping[str, str] | None = None) -> bool:
+    """Does a coding agent run this command: its marker in the environment, or a chat's id?"""
+    return session_id_from_env(env) is not None or detect_agent(env) is not None
+
+
+def is_terminal(stream: object) -> bool:
+    try:
+        return stream is not None and stream.isatty()
+    except (AttributeError, OSError, ValueError):  # a closed stream, or a stand-in that cannot say
+        return False
+
+
+def is_person(stream: object) -> bool:
+    """Is `stream` a terminal a person reads? Anyone nobody can place (a coding agent's shell, a job, a Probe service
+    child) gets the plain text. The terminal is asked first: a pipe costs one call and imports nothing."""
+    return is_terminal(stream) and not is_known_program()
+
+
+def is_known_program() -> bool:
+    """Does a coding agent, a run's job or the Probe daemon run this command?"""
+    from .settings.settings import RUN_ID_ENV
+
+    # Inside a run: `probe exec` gives the job a terminal of its own (`sdk/capture/logs/tee.py`), so a `probe` call in it
+    # looks typed by a person and is not.
+    if os.environ.get(RUN_ID_ENV) or os.environ.get(DAEMON_SESSION_ENV):
+        return True
+    return is_agent_command()
+
+
 def parse_version(raw: object) -> tuple[int, int, int] | None:
     """Leading ``major.minor.patch`` from a version string, tolerating a suffix."""
     if not isinstance(raw, str):

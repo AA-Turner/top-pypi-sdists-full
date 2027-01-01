@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -33,8 +33,8 @@ from lib.core.enums import PAYLOAD
 from lib.core.exception import SqlmapMissingMandatoryOptionException
 from lib.core.exception import SqlmapUserQuitException
 from lib.core.settings import CURRENT_DB
+from lib.core.settings import MAX_EXCLUDED_DBS
 from lib.core.settings import METADB_SUFFIX
-from lib.core.settings import UPPER_CASE_DBMSES
 from lib.request import inject
 from lib.utils.brute import columnExists
 from lib.utils.brute import tableExists
@@ -48,9 +48,21 @@ class Search(object):
     def __init__(self):
         pass
 
+    def getExcludedDbs(self):
+        """
+        Returns names of system databases to be excluded (Note: long list would make requests too long, hence only the existing ones are used)
+        """
+
+        if len(self.excludeDbsList) > MAX_EXCLUDED_DBS:
+            dbs = [unsafeSQLIdentificatorNaming(_) for _ in self.getDbs()]
+            return [_ for _ in self.excludeDbsList if _ in dbs]
+
+        return self.excludeDbsList
+
     def searchDb(self):
         foundDbs = []
         rootQuery = queries[Backend.getIdentifiedDbms()].search_db
+        notEqual = "<>" if Backend.isDbms(DBMS.MONETDB) else "!="  # Note: MonetDB does not support '!='
         dbList = conf.db.split(',')
 
         if Backend.isDbms(DBMS.MYSQL) and not kb.data.has_information_schema:
@@ -64,9 +76,6 @@ class Search(object):
             values = []
             db = safeSQLIdentificatorNaming(db)
 
-            if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                db = db.upper()
-
             infoMsg = "searching database"
             if dbConsider == "1":
                 infoMsg += "s LIKE"
@@ -74,14 +83,15 @@ class Search(object):
             logger.info(infoMsg)
 
             if conf.excludeSysDbs:
-                exclDbsQuery = "".join(" AND '%s' != %s" % (unsafeSQLIdentificatorNaming(db), dbCond) for db in self.excludeDbsList)
-                infoMsg = "skipping system database%s '%s'" % ("s" if len(self.excludeDbsList) > 1 else "", ", ".join(db for db in self.excludeDbsList))
+                excludeDbsList = self.getExcludedDbs()
+                exclDbsQuery = "".join(" AND '%s' %s %s" % (unsafeSQLIdentificatorNaming(db), notEqual, dbCond) for db in excludeDbsList)
+                infoMsg = "skipping system database%s '%s'" % ("s" if len(excludeDbsList) > 1 else "", ", ".join(db for db in excludeDbsList))
                 logger.info(infoMsg)
             else:
                 exclDbsQuery = ""
 
             dbQuery = "%s%s" % (dbCond, dbCondParam)
-            dbQuery = dbQuery % unsafeSQLIdentificatorNaming(db)
+            dbQuery = dbQuery % unsafeSQLIdentificatorNaming(db).replace("'", "''")
 
             if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
                 if Backend.isDbms(DBMS.MYSQL) and not kb.data.has_information_schema:
@@ -132,7 +142,7 @@ class Search(object):
                         query = rootQuery.blind.query
 
                     query = query % (dbQuery + exclDbsQuery)
-                    query = agent.limitQuery(index, query, dbCond)
+                    query = agent.limitQuery(index, query, dbCond, dbCond)
 
                     value = unArrayizeValue(inject.getValue(query, union=False, error=False))
                     if not isNoneValue(value):  # guard (mirrors searchTable) so a failed retrieval can't push a None/garbage name
@@ -164,6 +174,7 @@ class Search(object):
         foundTbls = {}
         tblList = conf.tbl.split(',')
         rootQuery = queries[Backend.getIdentifiedDbms()].search_table
+        notEqual = "<>" if Backend.isDbms(DBMS.MONETDB) else "!="  # Note: MonetDB does not support '!='
         tblCond = rootQuery.inband.condition
         dbCond = rootQuery.inband.condition2
         tblConsider, tblCondParam = self.likeOrExact("table")
@@ -171,10 +182,6 @@ class Search(object):
         for tbl in tblList:
             values = []
             tbl = safeSQLIdentificatorNaming(tbl, True)
-
-            if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                tbl = tbl.upper()
-                conf.db = conf.db.upper() if conf.db else conf.db
 
             infoMsg = "searching table"
             if tblConsider == '1':
@@ -186,22 +193,23 @@ class Search(object):
 
             if dbCond and conf.db:
                 _ = conf.db.split(',')
-                whereDbsQuery = " AND (" + " OR ".join("%s = '%s'" % (dbCond, unsafeSQLIdentificatorNaming(db)) for db in _) + ")"
+                whereDbsQuery = " AND (" + " OR ".join("%s = '%s'" % (dbCond, unsafeSQLIdentificatorNaming(db).replace("'", "''")) for db in _) + ")"
                 infoMsg += " for database%s '%s'" % ("s" if len(_) > 1 else "", ", ".join(db for db in _))
             elif conf.excludeSysDbs:
-                whereDbsQuery = "".join(" AND '%s' != %s" % (unsafeSQLIdentificatorNaming(db), dbCond) for db in self.excludeDbsList)
-                msg = "skipping system database%s '%s'" % ("s" if len(self.excludeDbsList) > 1 else "", ", ".join(db for db in self.excludeDbsList))
+                excludeDbsList = self.getExcludedDbs()
+                whereDbsQuery = "".join(" AND '%s' %s %s" % (unsafeSQLIdentificatorNaming(db), notEqual, dbCond) for db in excludeDbsList)
+                msg = "skipping system database%s '%s'" % ("s" if len(excludeDbsList) > 1 else "", ", ".join(db for db in excludeDbsList))
                 logger.info(msg)
             else:
                 whereDbsQuery = ""
 
             if dbCond and conf.exclude:
-                whereDbsQuery += " AND %s NOT LIKE '%s'" % (dbCond, re.sub(r"\.[*+]", '%', conf.exclude._original))
+                whereDbsQuery += "".join(" AND %s NOT LIKE '%s'" % (dbCond, re.sub(r"\.[*+]", '%', _.strip())) for _ in conf.exclude._original.split(','))
 
             logger.info(infoMsg)
 
             tblQuery = "%s%s" % (tblCond, tblCondParam)
-            tblQuery = tblQuery % unsafeSQLIdentificatorNaming(tbl)
+            tblQuery = tblQuery % unsafeSQLIdentificatorNaming(tbl).replace("'", "''")
 
             if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
                 query = rootQuery.inband.query
@@ -234,7 +242,7 @@ class Search(object):
 
             if not values and isInferenceAvailable() and not conf.direct:
                 if Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.FIREBIRD):
-                    if len(whereDbsQuery) == 0:
+                    if not conf.db:
                         infoMsg = "fetching number of databases with table"
                         if tblConsider == "1":
                             infoMsg += "s LIKE"
@@ -262,6 +270,9 @@ class Search(object):
                             query = agent.limitQuery(index, query)
 
                             foundDb = unArrayizeValue(inject.getValue(query, union=False, error=False))
+                            if isNoneValue(foundDb):
+                                continue
+
                             foundDb = safeSQLIdentificatorNaming(foundDb)
 
                             if foundDb not in foundTbls:
@@ -273,7 +284,7 @@ class Search(object):
                         if tblConsider == "2":
                             continue
                     else:
-                        for db in conf.db.split(',') if conf.db else (self.getCurrentDb(),):
+                        for db in conf.db.split(','):
                             db = safeSQLIdentificatorNaming(db)
                             if db not in foundTbls:
                                 foundTbls[db] = []
@@ -292,7 +303,7 @@ class Search(object):
 
                     query = rootQuery.blind.count2
                     if Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.FIREBIRD):
-                        query = query % unsafeSQLIdentificatorNaming(db)
+                        query = query % unsafeSQLIdentificatorNaming(db).replace("'", "''")
                     query += " AND %s" % tblQuery
 
                     count = inject.getValue(query, union=False, error=False, expected=EXPECTED.INT, charsetType=CHARSET_TYPE.DIGITS)
@@ -323,7 +334,7 @@ class Search(object):
                             query = safeStringFormat(query, index)
 
                         if Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.FIREBIRD):
-                            query = safeStringFormat(query, unsafeSQLIdentificatorNaming(db))
+                            query = safeStringFormat(query, unsafeSQLIdentificatorNaming(db).replace("'", "''"))
 
                         if not Backend.isDbms(DBMS.FIREBIRD):
                             query = agent.limitQuery(index, query)
@@ -376,6 +387,7 @@ class Search(object):
                 return
 
         rootQuery = queries[Backend.getIdentifiedDbms()].search_column
+        notEqual = "<>" if Backend.isDbms(DBMS.MONETDB) else "!="  # Note: MonetDB does not support '!='
         foundCols = {}
         dbs = {}
         whereDbsQuery = ""
@@ -400,11 +412,6 @@ class Search(object):
             conf.db = origDb
             conf.tbl = origTbl
 
-            if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-                column = column.upper()
-                conf.db = conf.db.upper() if conf.db else conf.db
-                conf.tbl = conf.tbl.upper() if conf.tbl else conf.tbl
-
             infoMsg = "searching column"
             if colConsider == "1":
                 infoMsg += "s LIKE"
@@ -417,7 +424,7 @@ class Search(object):
                     tbls = conf.tbl.split(',')
                     if conf.exclude:
                         tbls = [_ for _ in tbls if re.search(conf.exclude, _, re.I) is None]
-                    whereTblsQuery = " AND (" + " OR ".join("%s = '%s'" % (tblCond, unsafeSQLIdentificatorNaming(tbl)) for tbl in tbls) + ")"
+                    whereTblsQuery = " AND (" + " OR ".join("%s = '%s'" % (tblCond, unsafeSQLIdentificatorNaming(tbl).replace("'", "''")) for tbl in tbls) + ")"
                     infoMsgTbl = " for table%s '%s'" % ("s" if len(tbls) > 1 else "", ", ".join(unsafeSQLIdentificatorNaming(tbl) for tbl in tbls))
 
             if conf.db == CURRENT_DB:
@@ -426,22 +433,23 @@ class Search(object):
             if dbCond:
                 if conf.db:
                     _ = conf.db.split(',')
-                    whereDbsQuery = " AND (" + " OR ".join("%s = '%s'" % (dbCond, unsafeSQLIdentificatorNaming(db)) for db in _) + ")"
+                    whereDbsQuery = " AND (" + " OR ".join("%s = '%s'" % (dbCond, unsafeSQLIdentificatorNaming(db).replace("'", "''")) for db in _) + ")"
                     infoMsgDb = " in database%s '%s'" % ("s" if len(_) > 1 else "", ", ".join(unsafeSQLIdentificatorNaming(db) for db in _))
                 elif conf.excludeSysDbs:
-                    whereDbsQuery = "".join(" AND %s != '%s'" % (dbCond, unsafeSQLIdentificatorNaming(db)) for db in self.excludeDbsList)
-                    msg = "skipping system database%s '%s'" % ("s" if len(self.excludeDbsList) > 1 else "", ", ".join(unsafeSQLIdentificatorNaming(db) for db in self.excludeDbsList))
+                    excludeDbsList = self.getExcludedDbs()
+                    whereDbsQuery = "".join(" AND %s %s '%s'" % (dbCond, notEqual, unsafeSQLIdentificatorNaming(db)) for db in excludeDbsList)
+                    msg = "skipping system database%s '%s'" % ("s" if len(excludeDbsList) > 1 else "", ", ".join(unsafeSQLIdentificatorNaming(db) for db in excludeDbsList))
                     logger.info(msg)
                 else:
                     infoMsgDb = " across all databases"
 
                 if conf.exclude:
-                    whereDbsQuery += " AND %s NOT LIKE '%s'" % (dbCond, re.sub(r"\.[*+]", '%', conf.exclude._original))
+                    whereDbsQuery += "".join(" AND %s NOT LIKE '%s'" % (dbCond, re.sub(r"\.[*+]", '%', _.strip())) for _ in conf.exclude._original.split(','))
 
             logger.info("%s%s%s" % (infoMsg, infoMsgTbl, infoMsgDb))
 
             colQuery = "%s%s" % (colCond, colCondParam)
-            colQuery = colQuery % unsafeSQLIdentificatorNaming(column)
+            colQuery = colQuery % unsafeSQLIdentificatorNaming(column).replace("'", "''")
 
             if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
                 if not all((conf.db, conf.tbl)):
@@ -450,6 +458,9 @@ class Search(object):
                     query = rootQuery.inband.query
                     query = query % (colQuery + whereDbsQuery + whereTblsQuery)
                     values = inject.getValue(query, blind=False, time=False)
+
+                    if values and Backend.isDbms(DBMS.FIREBIRD):
+                        values = [[conf.db, unArrayizeValue(value)] for value in arrayizeValue(values)]
                 else:
                     # Assume provided databases' tables contain the
                     # column(s) provided
@@ -520,6 +531,9 @@ class Search(object):
                         query = agent.limitQuery(index, query)
 
                         db = unArrayizeValue(inject.getValue(query, union=False, error=False))
+                        if isNoneValue(db):
+                            continue
+
                         db = safeSQLIdentificatorNaming(db)
 
                         if db not in dbs:
@@ -541,7 +555,7 @@ class Search(object):
                 # (O(n^2) blind requests) and duplicated their found tables
                 for column, dbData in ((column, foundCols[column]),):
                     colQuery = "%s%s" % (colCond, colCondParam)
-                    colQuery = colQuery % unsafeSQLIdentificatorNaming(column)
+                    colQuery = colQuery % unsafeSQLIdentificatorNaming(column).replace("'", "''")
 
                     for db in dbData:
                         conf.db = origDb
@@ -555,7 +569,7 @@ class Search(object):
 
                         query = rootQuery.blind.count2
                         if not re.search(r"(?i)%s\Z" % METADB_SUFFIX, db or ""):
-                            query = query % unsafeSQLIdentificatorNaming(db)
+                            query = query % unsafeSQLIdentificatorNaming(db).replace("'", "''")
                             query += " AND %s" % colQuery
                         else:
                             query = query % colQuery
@@ -581,18 +595,21 @@ class Search(object):
 
                             if re.search(r"(?i)%s\Z" % METADB_SUFFIX, db or ""):
                                 query = query % (colQuery + whereTblsQuery)
-                            elif query.endswith("'%s')"):
-                                query = query[:-1] + " AND %s)" % (colQuery + whereTblsQuery)
+                            elif "'%s')" in query:
+                                query = query.replace("'%s')", "'%s' AND " + colQuery + whereTblsQuery + ")")
                             elif " ORDER BY " in query:
                                 query = query.replace(" ORDER BY ", " AND %s ORDER BY " % (colQuery + whereTblsQuery))
                             else:
                                 query += " AND %s" % (colQuery + whereTblsQuery)
 
-                            query = safeStringFormat(query, unsafeSQLIdentificatorNaming(db))
+                            query = safeStringFormat(query, unsafeSQLIdentificatorNaming(db).replace("'", "''"))
                             query = agent.limitQuery(index, query)
 
                             tbl = unArrayizeValue(inject.getValue(query, union=False, error=False))
                             kb.hintValue = tbl
+
+                            if isNoneValue(tbl):
+                                continue
 
                             tbl = safeSQLIdentificatorNaming(tbl, True)
 
@@ -627,11 +644,6 @@ class Search(object):
             logger.warning(warnMsg)
 
     def search(self):
-        if Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-            for item in ('db', 'tbl', 'col'):
-                if getattr(conf, item, None):
-                    setattr(conf, item, getattr(conf, item).upper())
-
         if conf.col:
             self.searchColumn()
         elif conf.tbl:
@@ -639,6 +651,6 @@ class Search(object):
         elif conf.db:
             self.searchDb()
         else:
-            errMsg = "missing parameter, provide -D, -T or -C along "
-            errMsg += "with --search"
+            errMsg = "missing parameter, provide '-D', '-T' or '-C' along "
+            errMsg += "with '--search'"
             raise SqlmapMissingMandatoryOptionException(errMsg)

@@ -183,9 +183,61 @@ check_period (size_t octets)
   return 0;
 }
 
+/* The shared description is dp_ccsds_415_frame_desc()'s own with the
+   defaults: the same fields, stages and cover, and the same bits on the wire
+   at every length a receiver resizes it to. It is one object, and a copy of
+   it that is resized leaves it alone. Rejects: another header value or gap in
+   it, and a call that builds a second one. */
+static int
+check_default (void)
+{
+  static uint8_t             data[8 * DP_CCSDS_415_DATA_MAX];
+  static uint8_t             a[8 * 1100], b[8 * 1100];
+  const dp_wfm_frame_desc_t *shared = dp_ccsds_415_frame_default ();
+  DP_REQUIRE (shared != NULL);
+  DP_CHECK (shared == dp_ccsds_415_frame_default ());
+  uint32_t seed = 415;
+  for (size_t i = 0; i < sizeof data; i++)
+    data[i] = dp_bit (&seed) < 0;
+
+  static const size_t octets[]
+      = { DP_CCSDS_415_DATA_MIN, 17, DP_CCSDS_415_DATA_MAX };
+  for (size_t i = 0; i < sizeof octets / sizeof *octets; i++)
+    {
+      dp_wfm_frame_desc_t d = *shared;
+      DP_REQUIRE (dp_wfm_frame_desc_resize (&d, (unsigned)octets[i] + 6u, NULL)
+                  == 0);
+      const size_t n = dp_ccsds_415_period (NULL, data, octets[i], a, sizeof a,
+                                            NULL, NULL);
+      DP_REQUIRE (n > 0);
+      DP_CHECK (dp_wfm_frame_assemble_data (&d, NULL, data, b, sizeof b) == n
+                && memcmp (a, b, n) == 0);
+
+      dp_ccsds_415_frame_t own;
+      DP_REQUIRE (dp_ccsds_415_frame_desc (&own, NULL, octets[i], NULL) == 0);
+      DP_REQUIRE (d.n_fields == own.desc.n_fields
+                  && d.n_stages == own.desc.n_stages);
+      for (unsigned k = 0; k < d.n_fields; k++)
+        DP_CHECK (strcmp (d.field[k].name, own.desc.field[k].name) == 0
+                  && d.field[k].fixed == own.desc.field[k].fixed
+                  && d.field[k].reps == own.desc.field[k].reps
+                  && d.field[k].seq.kind == own.desc.field[k].seq.kind
+                  && d.field[k].seq.len == own.desc.field[k].seq.len);
+    }
+
+  /* the control: another spacecraft's header is not the shared one's */
+  dp_ccsds_415_frame_cfg_t c = DP_CCSDS_415_FRAME_CFG_DEFAULTS;
+  c.scid++;
+  const size_t n = dp_ccsds_415_period (&c, data, 1, a, sizeof a, NULL, NULL);
+  DP_CHECK (dp_wfm_frame_assemble_data (shared, NULL, data, b, sizeof b) == n
+            && memcmp (a, b, n) != 0);
+  return 0;
+}
+
 int
 main (void)
 {
+  DP_CHECK (check_default () == 0);
   DP_CHECK (check_period (DP_CCSDS_415_DATA_MIN) == 0);
   DP_CHECK (check_period (17) == 0);
   DP_CHECK (check_period (DP_CCSDS_415_DATA_MAX) == 0);
@@ -221,6 +273,53 @@ main (void)
   DP_CHECK (dp_wfm_frame_desc_rx (&f.desc, w, sizeof w, &n, &syms, &why)
             == -1);
   DP_CHECK (why != NULL);
+
+  /* The marker is the start sequence, behind the gap and acq; the longest
+     frame is the 1,024 octets ten bits count; and any length read sizes the
+     frame. */
+  uint8_t mk[16];
+  size_t  at = 0, gap = 0;
+  DP_CHECK (
+      dp_wfm_frame_desc_marker (&f.desc, mk, sizeof mk, &n, &at, &gap, NULL)
+          == 0
+      && n == 16 && gap == DP_CCSDS_415_CODE_ONLY_SYM && at == gap + 128);
+  DP_CHECK (bits_value (mk, 16) == DP_CCSDS_415_START_SEQ);
+  DP_CHECK (dp_wfm_frame_desc_max_bits (&f.desc) == gap + 144 + 8 * 1024);
+  DP_CHECK (dp_wfm_frame_desc_min_bits (&f.desc) == gap + 144 + 8 * 8);
+  DP_CHECK (dp_wfm_frame_desc_gap (&f.desc) == DP_CCSDS_415_CODE_ONLY_SYM);
+  /* the same in every frame: the version and the spare bits, nothing else */
+  for (unsigned i = 0; i < f.desc.n_fields; i++)
+    {
+      const char *nm = f.desc.field[i].name;
+      DP_CHECK ((f.desc.field[i].fixed != 0)
+                == (!strcmp (nm, "version") || !strcmp (nm, "spare")));
+    }
+  /* without its gap, and the transfer frame alone, which opens with version
+     00 under the FECF: neither has one */
+  for (unsigned drop = 1; drop <= 3; drop += 2)
+    {
+      dp_wfm_frame_desc_t part = f.desc;
+      part.n_fields -= drop;
+      memmove (part.field, part.field + drop,
+               part.n_fields * sizeof part.field[0]);
+      part.stage[0].first_field -= drop;
+      for (unsigned i = 0; i < part.n_fields; i++)
+        if (part.field[i].count_fields)
+          part.field[i].count_first -= drop;
+      dp_wfm_frame_desc_layout_t pl;
+      DP_CHECK (dp_wfm_frame_desc_layout (&part, &pl) == 0
+                && pl.frame_bits != 0);
+      DP_CHECK (dp_wfm_frame_desc_gap (&part) == 0);
+    }
+  const int kd = dp_wfm_frame_field_index (&f.desc, "data");
+  DP_REQUIRE (kd >= 0);
+  for (unsigned v = 0; v < 1024; v++)
+    {
+      const int ok = dp_wfm_frame_desc_resize (&f.desc, v, NULL) == 0;
+      DP_CHECK (ok == (v >= 7));
+      if (ok)
+        DP_CHECK (f.desc.field[kd].seq.len == 8 * (size_t)(v + 1 - 7));
+    }
 
   /* refusals, each with its sentence */
   dp_ccsds_415_frame_cfg_t c = DP_CCSDS_415_FRAME_CFG_DEFAULTS;

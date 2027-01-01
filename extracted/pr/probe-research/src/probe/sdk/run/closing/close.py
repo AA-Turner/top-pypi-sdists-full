@@ -95,7 +95,7 @@ class CloseMixin:
             # exactly the false alarm this whole design exists to avoid. A run whose
             # outputs are still to be swept keeps it until they are (`_end_watch`).
             if self._capture is None:
-                self._deregister_with_node_agent()
+                self._deregister_with_machine_agent()
             # The resume guard's final counts (plan 2.4), queued before the drain.
             self._close_resume_event()
             # RL samples still held for their step's bundles, and the bundles (never raises).
@@ -320,7 +320,7 @@ class CloseMixin:
             raise errors.RosError(
                 f"run {self.id} not closed: {undelivered} outbox op(s) are "
                 + (
-                    f"undelivered: the server refused the credential ({SIGN_IN_HINT})"
+                    f"undelivered: the server refused the credential: {SIGN_IN_HINT}"
                     if auth_blocked
                     else f"undelivered after {timeout:g}s"
                 )

@@ -12,10 +12,10 @@ import re
 import stat
 import traceback
 from urllib.parse import urlsplit
-from inspect import isawaitable
 from pathlib import Path
 from typing import ClassVar
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 
 from abxbus import BaseEvent, EventBus
 from abx_plugins.plugins.base.utils import matches_url
@@ -46,12 +46,11 @@ from ..output_files import remove_empty_output_dirs
 from .base import (
     BaseService,
     ProcessExitedBeforeReadyError,
-    run_event_now,
     wait_for_crawl_resume,
     wait_for_process_completed,
     wait_for_process_ready,
     wait_for_process_start,
-    wait_for_stopped_process,
+    stop_process,
 )
 from .binary_service import build_plugin_process_env
 
@@ -136,7 +135,7 @@ class _SnapshotURLs:
 class SnapshotService(BaseService):
     """Orchestrates the snapshot phase: extraction hooks, cleanup, completion.
 
-    The SnapshotEvent is emitted by CrawlLifecycleService after the
+    The scheduler emits SnapshotEvent after the
     install and crawl-setup phases have already completed::
 
         CrawlEvent
@@ -211,7 +210,6 @@ class SnapshotService(BaseService):
         config: RuntimeConfig,
         snapshot_phase_timeout: float = 300.0,
         snapshot_cleanup_phase_timeout: float = 300.0,
-        abort_requested: Callable[[], bool | Awaitable[bool]] | None = None,
         selected_hooks_by_plugin: dict[str, set[str] | None] | None = None,
         emit_jsonl: bool = False,
         subscribe: bool = True,
@@ -252,13 +250,9 @@ class SnapshotService(BaseService):
         self._readers: dict[str, asyncio.Task[None]] = {}
         self._pending_hooks = {hook.id for _, hook in self.hooks}
         self._input_context: tuple[SnapshotEvent, _SnapshotURLs, asyncio.Event] | None = None
-        self.snapshot_phase_timeout = snapshot_phase_timeout
         self.snapshot_cleanup_phase_timeout = snapshot_cleanup_phase_timeout
-        self.abort_requested = False
-        self._crawl_resource_failed = False
         self._abort_signal = asyncio.Event()
         self.abort_error = ""
-        self.abort_requested_callback = abort_requested
         self.snapshot_max_size = max(0, parse_filesize_to_bytes(config.user.model_dump(mode="json").get("SNAPSHOT_MAX_SIZE") or 0))
         # A retry must get a fresh budget, without a hidden ledger in the output
         # directory blocking it. Hook metadata already supplies file sizes;
@@ -271,7 +265,15 @@ class SnapshotService(BaseService):
         self._snapshot_by_process: dict[str, SnapshotEvent] = {}
         self._active_snapshot_event_ids: set[str] = set()
         self._completed_snapshot_event_ids: set[str] = set()
-        self._execution_interrupted = False
+        self._abort: CrawlAbortEvent | None = None
+        self.request = SnapshotEvent(
+            url=self.url,
+            snapshot_id=self.snapshot.id,
+            output_dir=str(self.output_dir),
+            depth=self.snapshot.depth,
+            event_timeout=snapshot_phase_timeout,
+            event_handler_slow_timeout=slow_warning_timeout(snapshot_phase_timeout),
+        )
         super().__init__(bus)
         self.completion: SnapshotCompletedEvent | None = None
         self._handler_registrations = (
@@ -293,24 +295,39 @@ class SnapshotService(BaseService):
         self._handler_registrations.clear()
         self._snapshot_by_process.clear()
 
+    @property
+    def abort_requested(self) -> bool:
+        return bool(self._abort and (self._abort.user_initiated or not self._abort.error))
+
     async def should_abort(self) -> bool:
         # The crawl gate stays closed after a shared resource failure. Already
         # admitted snapshots can still finish their saved-file hooks, unless
         # the owner is displaced or the user subsequently aborts.
-        if self._crawl_resource_failed:
+        if self._abort and self._abort.error:
             return self.abort_requested
-        if self.abort_requested or await wait_for_crawl_resume(self.bus):
-            return True
-        if self.abort_requested_callback is None:
-            return False
-        callback_result = self.abort_requested_callback()
-        if isawaitable(callback_result):
-            callback_result = await callback_result
-        if bool(callback_result):
-            self.abort_requested = True
-            self._abort_signal.set()
-            return True
-        return False
+        return self.abort_requested or await wait_for_crawl_resume(self.bus)
+
+    async def on_CrawlStartEvent(self, event: CrawlStartEvent) -> None:
+        if event.snapshot_id != self.snapshot.id or event.output_dir != str(self.output_dir) or await self.should_abort():
+            return
+        async with self.capture():
+            await event.emit(self.request).now()
+            await self.request.event_results_list()
+
+    @asynccontextmanager
+    async def capture(self) -> AsyncGenerator[None, None]:
+        # The crawl aggregates preparation failures from terminal reports.
+        # A failure writing the report itself must still escape to the owner.
+        try:
+            yield
+        except Exception:
+            if self.completion is None or not self.completion.error:
+                raise
+            await self.completion.event_results_list()
+        if self._abort and self._abort.interrupted:
+            return
+        if self.completion is None:
+            raise RuntimeError(f"Snapshot {self.snapshot.id} did not complete")
 
     def _capture_stopped(self) -> bool:
         return bool(self.abort_error or (self.snapshot_max_size and sum(self._output_sizes.values()) >= self.snapshot_max_size))
@@ -459,19 +476,7 @@ class SnapshotService(BaseService):
                 # An existing interrupt choice may have started a replacement
                 # in the same attempt. Observe its real start before continuing.
 
-        producer_wait = asyncio.create_task(wait_for_producers())
-        abort_wait = asyncio.create_task(self._abort_signal.wait())
-        force_stop_wait = asyncio.create_task(event._force_stop_signal.wait())
-        waiters = (producer_wait, abort_wait, force_stop_wait)
-        try:
-            done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-            if producer_wait in done:
-                producer_wait.result()
-        finally:
-            for waiter in waiters:
-                if not waiter.done():
-                    waiter.cancel()
-            await asyncio.gather(*waiters, return_exceptions=True)
+        await event.wait_for(wait_for_producers(), self._abort_signal)
 
     async def _prepare_input_url_outputs(
         self,
@@ -528,7 +533,7 @@ class SnapshotService(BaseService):
                 # A required resource can disappear while a dependent daemon is
                 # starting. Release its readiness wait so cleanup can stop it,
                 # while still allowing consumers of settled files to run.
-                return event._force_stop_signal.is_set() or (not settled and self._capture_stopped()) or await self.should_abort()
+                return event.force_stop_requested or (not settled and self._capture_stopped()) or await self.should_abort()
 
             if await should_stop():
                 return
@@ -547,7 +552,8 @@ class SnapshotService(BaseService):
                     finalize_snapshot=False,
                     event_timeout=self.snapshot_cleanup_phase_timeout,
                 )
-                await run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
+                await event.emit(cleanup_event).now()
+                await cleanup_event.event_results_list()
                 event._background_cleaned = True
             if settled and self._readers:
                 await self._finish_readers()
@@ -573,20 +579,19 @@ class SnapshotService(BaseService):
                 )
                 if await asyncio.to_thread(_write_unrelated_input_result, self.output_dir, ar, also_print=self.emit_jsonl):
                     now = datetime.now(UTC).isoformat()
-                    await run_event_now(
-                        event.emit(
-                            ArchiveResultEvent(
-                                snapshot_id=ar.snapshot_id,
-                                plugin=ar.plugin,
-                                id=ar.id,
-                                hook_name=ar.hook_name,
-                                status=ar.status,
-                                output_str=ar.output_str,
-                                start_ts=now,
-                                end_ts=now,
-                            ),
+                    result = await event.emit(
+                        ArchiveResultEvent(
+                            snapshot_id=ar.snapshot_id,
+                            plugin=ar.plugin,
+                            id=ar.id,
+                            hook_name=ar.hook_name,
+                            status=ar.status,
+                            output_str=ar.output_str,
+                            start_ts=now,
+                            end_ts=now,
                         ),
-                    )
+                    ).now()
+                    await result.event_results_list()
                     return
             runtime_env = plugin_config.to_env()
             env = await build_plugin_process_env(
@@ -651,18 +656,7 @@ class SnapshotService(BaseService):
             if hook.is_background:
                 event._background_cleaned = False
                 background_process = event.emit(process_event)
-                started = asyncio.create_task(wait_for_process_start(self.bus, background_process, started_wait_timeout))
-                force_stopped = asyncio.create_task(event._force_stop_signal.wait())
-                try:
-                    # A stopped command can finish without starting an OS process.
-                    # Keep the waiter tied to the attempt, not the hook timeout.
-                    done, _ = await asyncio.wait((started, force_stopped), return_when=asyncio.FIRST_COMPLETED)
-                    started_process = started.result() if started in done else None
-                finally:
-                    for waiter in (started, force_stopped):
-                        if not waiter.done():
-                            waiter.cancel()
-                    await asyncio.gather(started, force_stopped, return_exceptions=True)
+                started_process = await event.wait_for(wait_for_process_start(self.bus, background_process, started_wait_timeout))
                 if await should_stop():
                     return
                 if started_process is None:
@@ -674,7 +668,9 @@ class SnapshotService(BaseService):
                     await wait_for_process_ready(
                         started_process,
                         started_wait_timeout,
-                        should_stop,
+                        process_event,
+                        bus=self.bus,
+                        stop=None if settled else self._abort_signal,
                     )
                 except ProcessExitedBeforeReadyError:
                     # Process completion retains the actual failed result. An
@@ -683,7 +679,8 @@ class SnapshotService(BaseService):
             else:
                 foreground_process = event.emit(process_event)
                 try:
-                    await run_event_now(foreground_process, handler_timeout)
+                    await foreground_process.now()
+                    await foreground_process.event_results_list()
                 except Exception as error:
                     # A foreground hook can also finish successfully on disk
                     # while one of its completion listeners fails. Only defer
@@ -1001,7 +998,8 @@ class SnapshotService(BaseService):
                 event_handler_slow_timeout=slow_warning_timeout(self.snapshot_cleanup_phase_timeout),
             )
             try:
-                await run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
+                await event.emit(cleanup_event).now()
+                await cleanup_event.event_results_list()
             except BaseException as error:
                 if snapshot_error is None or not isinstance(error, Exception):
                     if snapshot_error is not None:
@@ -1015,7 +1013,7 @@ class SnapshotService(BaseService):
             snapshot_error = RuntimeError(self.abort_error)
         if snapshot_error is not None and not isinstance(snapshot_error, Exception):
             raise snapshot_error
-        if self._execution_interrupted:
+        if self._abort and self._abort.interrupted:
             return
         started_processes = await self.bus.filter(ProcessStartedEvent, child_of=event, past=True, future=False)
         if any(started.subprocess.returncode is None for started in started_processes):
@@ -1044,7 +1042,8 @@ class SnapshotService(BaseService):
                 event_handler_slow_timeout=slow_warning_timeout(self.snapshot_cleanup_phase_timeout),
             ),
         )
-        await run_event_now(self.completion, self.snapshot_cleanup_phase_timeout)
+        await self.completion.now()
+        await self.completion.event_results_list()
 
     async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
         """SIGTERM all background snapshot hooks so they can flush and exit.
@@ -1173,53 +1172,30 @@ class SnapshotService(BaseService):
                 shutdown_order.add(dependency.lower(), plugin.name.lower())
         shutdown_order.prepare()
 
-        async def stop_plugin(processes: list[tuple[ProcessEvent, ProcessStartedEvent]]) -> None:
+        async def stop_plugin(name: str, processes: list[tuple[ProcessEvent, ProcessStartedEvent]]) -> None:
             # bus.filter returns newest first: unwind each plugin's acquisition
             # stack before releasing the resources that plugin depends on.
             for process_event, started_process in processes:
                 grace = grace_by_hook[(process_event.plugin_name, process_event.hook_name)]
-                try:
-                    pending_kill = event.emit(
-                        ProcessKillEvent(
-                            plugin_name=started_process.plugin_name,
-                            hook_name=started_process.hook_name,
-                            pid=started_process.pid,
-                            grace_period=grace,
-                            event_timeout=grace + 10.0,
-                        ),
-                    )
-                    await run_event_now(pending_kill, pending_kill.event_timeout)
-                except Exception as error:
-                    cleanup_errors.append(error)
-                try:
-                    await wait_for_stopped_process(self.bus, started_process, grace + 10.0)
-                except Exception as error:
-                    cleanup_errors.append(error)
+                cleanup_errors.extend(await stop_process(event, started_process, grace))
+            shutdown_order.done(name)
+            stop_ready_plugins()
 
-        pending_tasks: dict[asyncio.Task[None], str] = {}
-        try:
-            while shutdown_order.is_active():
-                # Empty nodes preserve transitive edges, but must release them
-                # immediately instead of waiting for unrelated finite downloads.
-                while ready := shutdown_order.get_ready():
-                    for name in ready:
-                        processes = [(process, started) for process, started in started_processes if process.plugin_name.lower() == name]
-                        if processes:
-                            pending_tasks[asyncio.create_task(stop_plugin(processes))] = name
-                        else:
-                            shutdown_order.done(name)
-                if pending_tasks:
-                    finished, _ = await asyncio.wait(pending_tasks, return_when=asyncio.FIRST_COMPLETED)
-                    for task in finished:
-                        name = pending_tasks.pop(task)
-                        task.result()
+        def stop_ready_plugins() -> None:
+            # No await between get_ready and done. Each completion can release
+            # its dependencies immediately, including through empty nodes.
+            while ready := shutdown_order.get_ready():
+                for name in ready:
+                    processes = [(process, started) for process, started in started_processes if process.plugin_name.lower() == name]
+                    if processes:
+                        group.create_task(stop_plugin(name, processes))
+                    else:
                         shutdown_order.done(name)
-        finally:
-            # Cancellation/takeover must not leave detached cleanup coroutines
-            # delivering late process facts after this owner has been drained.
-            for task in pending_tasks:
-                task.cancel()
-            await asyncio.gather(*pending_tasks, return_exceptions=True)
+
+        # TaskGroup joins children added by earlier children and drains all of
+        # them on takeover, before the next owner can publish process facts.
+        async with asyncio.TaskGroup() as group:
+            stop_ready_plugins()
         try:
             await self._finish_readers()
         except Exception as error:
@@ -1260,60 +1236,38 @@ class SnapshotService(BaseService):
 
     async def on_CrawlAbortEvent(self, event: CrawlAbortEvent) -> None:
         """Stop snapshot work, retaining handled failure versus owner loss."""
-        if event.error and not event.user_initiated:
-            self._crawl_resource_failed = True
-        else:
-            self.abort_requested = True
         self._abort_signal.set()
         self.abort_error = self.abort_error or event.error
-        self._execution_interrupted = self._execution_interrupted or (not event.user_initiated and not event.error)
+        if self._abort is None or event.interrupted or (event.user_initiated and not self._abort.interrupted):
+            self._abort = event
 
 
 class SnapshotServices(BaseService):
     """Run independent snapshots concurrently on one crawl bus."""
 
-    def __init__(
-        self,
-        bus: EventBus,
-        *,
-        cleanup: Callable[[SnapshotCleanupEvent], Awaitable[None]] | None = None,
-        output: Callable[[str, ArchiveResultEvent | ProcessCompletedEvent], Awaitable[None]] | None = None,
-        interrupted: Callable[[], bool] | None = None,
-        retryable: Callable[[BaseException | None], bool] | None = None,
-    ):
+    def __init__(self, bus: EventBus):
         super().__init__(bus)
         self.active: dict[str, SnapshotService] = {}
-        self.events: dict[str, SnapshotEvent] = {}
         self._by_dir: dict[Path, SnapshotService] = {}
-        self._prepare: dict[str, Callable[[SnapshotService], Awaitable[None]]] = {}
-        self.cleanup = cleanup
-        self.output = output
-        self.interrupted = interrupted
-        self.retryable = retryable
         self._listening = False
 
-    def _listen(self) -> None:
+    def for_output(self, output_dir: str) -> SnapshotService | None:
+        return self._by_dir.get(Path(output_dir).parent)
+
+    def listen(self) -> None:
         # Register once, after startup consumers. Preparation must be a separate
         # serial handler so its error reaches normal cleanup and completion.
-        self.bus.on(SnapshotEvent, self.prepare)
+        if self._listening:
+            return
         self.bus.on(SnapshotEvent, self.start)
         self.bus.on(SnapshotCleanupEvent, self.finish)
         self.bus.on(ArchiveResultEvent, self.result)
         self.bus.on(ProcessCompletedEvent, self.completed)
         self.bus.on(ProcessStdoutEvent, self.stdout)
         self.bus.on(CrawlAbortEvent, self.abort)
-        if self.cleanup:
-            self.bus.on(SnapshotCleanupEvent, self.cleanup)
         self._listening = True
 
-    async def prepare(self, event: SnapshotEvent) -> None:
-        if prepare := self._prepare.get(event.snapshot_id):
-            await prepare(self.active[event.snapshot_id])
-
     async def start(self, event: SnapshotEvent) -> None:
-        # A transient failure before execution leaves the attempt for retry.
-        if self.retryable and any(self.retryable(result.error) for result in event.event_results.values()):
-            return
         if service := self.active.get(event.snapshot_id):
             await service.on_SnapshotEvent(event)
 
@@ -1323,28 +1277,25 @@ class SnapshotServices(BaseService):
 
     async def result(self, event: ArchiveResultEvent) -> None:
         if service := self.active.get(event.snapshot_id):
-            if self.output:
-                await self.output(event.snapshot_id, event)
             await service.on_ArchiveResultEvent(event)
 
     async def completed(self, event: ProcessCompletedEvent) -> None:
         # Process events identify the plugin directory instead of a snapshot ID.
-        if service := self._by_dir.get(Path(event.output_dir).parent):
-            if self.output:
-                await self.output(service.snapshot.id, event)
+        if service := self.for_output(event.output_dir):
             await service.on_ProcessCompletedEvent(event)
 
     async def stdout(self, event: ProcessStdoutEvent) -> None:
-        if service := self._by_dir.get(Path(event.output_dir).parent):
+        if service := self.for_output(event.output_dir):
             await service.on_ProcessStdoutEvent(event)
 
     async def abort(self, event: CrawlAbortEvent) -> None:
         for service in tuple(self.active.values()):
             await service.on_CrawlAbortEvent(event)
 
-    async def run(
+    @asynccontextmanager
+    async def capture(
         self,
-        parent: CrawlStartEvent,
+        parent: BaseEvent | None,
         *,
         snapshot: Snapshot,
         output_dir: Path,
@@ -1353,18 +1304,13 @@ class SnapshotServices(BaseService):
         derived: dict,
         timeout: float,
         factory: Callable[..., SnapshotService] = SnapshotService,
-        prepare: Callable[[SnapshotService], Awaitable[None]] | None = None,
         publish_config: bool = True,
-        abort_requested: Callable[[], Awaitable[bool]] | None = None,
         defer_output_scan: bool = False,
-        stopped: Callable[[], bool] | None = None,
-    ) -> SnapshotCompletedEvent | None:
+    ) -> AsyncGenerator[SnapshotService, None]:
         from ..orchestrator import publish_config_events
 
         key = snapshot.id
         configs = await publish_config_events(self.bus, config, derived, parent=parent) if publish_config else []
-        if stopped and stopped():
-            return None
         service = factory(
             self.bus,
             url=snapshot.url,
@@ -1374,51 +1320,22 @@ class SnapshotServices(BaseService):
             config=RuntimeConfig(user=GlobalConfig(**config), derived=derived),
             snapshot_phase_timeout=timeout,
             snapshot_cleanup_phase_timeout=timeout,
-            abort_requested=abort_requested,
             subscribe=False,
         )
         service.defer_output_scan = defer_output_scan
-        if not self._listening:
-            self._listen()
-        event = SnapshotEvent(
-            url=snapshot.url,
-            snapshot_id=key,
-            output_dir=str(output_dir),
-            depth=snapshot.depth,
-            event_parent_id=parent.event_id,
-            event_timeout=timeout,
-            event_handler_slow_timeout=slow_warning_timeout(timeout),
-        )
+        self.listen()
         # The snapshot ID identifies reports, while the output directory
         # identifies subprocesses. Neither may refer to two active attempts.
         if key in self.active or output_dir in self._by_dir:
             raise ValueError(f"Snapshot {key} or output directory {output_dir} is already active")
-        self.events[key] = event
         self.active[key] = self._by_dir[output_dir] = service
-        if prepare:
-            self._prepare[key] = prepare
         try:
-            emitted = self.bus.emit(event)
-            await emitted.now(timeout=timeout)
-            await emitted.wait(timeout=timeout)
-            # A displaced owner has no completion. Never wait out a phase
-            # timeout or turn interrupted work into a successful attempt.
-            if service._execution_interrupted or (self.interrupted and self.interrupted()):
-                return None
-            completed = service.completion
-            if completed is None:
-                await emitted.event_results_list()
-                raise RuntimeError(f"Snapshot {key} did not complete")
-            await completed.wait(timeout=timeout)
-            await completed.event_results_list()
-            # Preparation errors already reported in the terminal event
-            # belong to the crawl's aggregate outcome.
-            if not completed.error:
-                await emitted.event_results_list()
-            for item in [event, *configs, *await self.bus.filter("*", child_of=event, past=True, future=False)]:
-                item.event_ttl = 0
-            return None if self.interrupted and self.interrupted() else completed
+            async with service.capture():
+                yield service
+            if service.completion is not None:
+                # Retire history only after all terminal projections have read it.
+                for item in [service.request, *configs, *await self.bus.filter("*", child_of=service.request, past=True, future=False)]:
+                    item.event_ttl = 0
         finally:
-            self._prepare.pop(key, None)
-            del self.events[key], self.active[key], self._by_dir[output_dir]
+            del self.active[key], self._by_dir[output_dir]
             service.close()

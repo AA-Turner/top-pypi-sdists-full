@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ....generated.timeline_event_kinds import TimelineEventType
+from ....generated.timeline_event_status import TimelineEventStatus
 from ...routes import WriteOp, path_for
 
-#: The event type phases are stored as.
-PHASE_EVENT_TYPE = "phase"
 #: Events per POST: the server's cap (`MAX_TIMELINE_EVENTS_PER_REQUEST`).
 EVENTS_MAX = 10_000
 
@@ -25,7 +25,7 @@ class Phase:
     ended_at: datetime | str
     role: str | None = None  # trainer | rollout | engine | ...
     rank: int | None = None
-    node: str | None = None
+    machine: str | None = None
     gpus: tuple[int, ...] = ()
     attributes: Mapping[str, Any] = field(default_factory=dict)
 
@@ -57,17 +57,17 @@ def build_phase_events(
             "phase": phase.name,
             "role": phase.role,
             "rank": phase.rank,
-            "node": phase.node,
+            "machine": phase.machine,
             "gpus": list(phase.gpus),
         }
         timeline_events.append(
             {
                 "id": make_id(key),
-                "event_type": PHASE_EVENT_TYPE,
+                "event_type": TimelineEventType.PHASE,
                 "name": phase.name,
                 "step_index": step,
                 "external_key": key,
-                "status": "completed",
+                "status": TimelineEventStatus.COMPLETED,
                 "started_at": _to_iso(phase.started_at),
                 "ended_at": _to_iso(phase.ended_at),
                 "attributes": {name: value for name, value in attributes.items() if value is not None},

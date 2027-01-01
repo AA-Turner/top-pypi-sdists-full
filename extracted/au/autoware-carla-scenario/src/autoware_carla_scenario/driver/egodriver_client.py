@@ -57,6 +57,7 @@ from carla_driver_interface.protocol import (
     egodriver_pb2_grpc,
     sensorsim_pb2,
     unpack_debug_info,
+    warn_newer_fields,
 )
 from carla_driver_interface.server import build_server
 from carla_driver_interface.service import EgodriverServicer
@@ -258,6 +259,11 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         (:func:`_lend_session_timing`), before :meth:`start_session` opens it."""
         _lend_session_timing(self._config, session_uuid, replan_period_s, tick_s)
 
+    def lend_actor_range(self, session_uuid: str, range_m: float) -> None:
+        """Lend the policy session *session_uuid*'s actor range
+        (:func:`_lend_actor_range`), before :meth:`start_session` opens it."""
+        _lend_actor_range(self._config, session_uuid, range_m)
+
     def _open_session(
         self,
         stub: egodriver_pb2_grpc.EgodriverServiceStub,
@@ -420,6 +426,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             return self._drive_carla(request)
 
         response = stub.drive(request, timeout=self._config.timeout_s)
+        warn_newer_fields(response, "the policy")
         raw_debug = bytes(response.debug_info.unstructured_debug_info)
         outcome = DriveOutcome(
             trajectory=self._plan_from_proto(response.trajectory),
@@ -436,6 +443,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         vehicle = self._vehicle
         assert vehicle is not None  # noqa: S101 - established by the open session
         response = vehicle.drive_carla(request, timeout=self._config.timeout_s)
+        warn_newer_fields(response, "the policy")
         outcome = DriveOutcome(
             trajectory=Trajectory.empty(),
             planning_output=response.planning_output,
@@ -690,6 +698,21 @@ def _lend_session_timing(
     serves the policy and it takes it (``lend_session_timing``, stl_driver's,
     which reckons the ego's response time from it and the vehicle's lag)."""
     _lend(config, "lend_session_timing", session_uuid, replan_period_s, tick_s)
+
+
+def _lend_actor_range(
+    config: DriverClientConfig,
+    session_uuid: str,
+    range_m: float,
+) -> None:
+    """Lend the policy session *session_uuid*'s actor range, how far ahead of
+    the ego road users are reported (:attr:`~.DriverClientConfig.actor_range_m`),
+    as :func:`_lend_session_timing` lends its timing: when this run serves the
+    policy and it takes it (``lend_actor_range``, stl_driver's, which holds a
+    pass while the way round needs to see farther; #3721).  A policy served
+    elsewhere, or one that takes none, gets none, and counts road no reported
+    road user covers as empty."""
+    _lend(config, "lend_actor_range", session_uuid, range_m)
 
 
 def _lend(

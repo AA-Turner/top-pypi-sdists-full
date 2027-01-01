@@ -8,9 +8,7 @@ runner's google-chrome), and the chart script the UI build writes
 
 import contextlib
 import http.server
-import os
 import re
-import shutil
 import struct
 import subprocess
 import sys
@@ -172,15 +170,10 @@ def running(cmd: list[str], start: float = START, load: float = START):
             proc.wait(10)
 
 
-@pytest.fixture(scope="module")
-def chrome():
+@pytest.fixture(scope="session")
+def chrome(_shared_chrome):
     """A headless Chrome with its DevTools on a free port, as EXUVIA_RENDER_URL."""
-    exe = os.environ.get("EXUVIA_TEST_CHROME", "")
-    exe = shutil.which(exe) or exe if exe else ""
-    if not exe or not Path(exe).exists():
-        pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
-    with running([exe]) as url:
-        yield url
+    return _shared_chrome
 
 
 @pytest.mark.parametrize(("does", "waits", "message"), [
@@ -199,13 +192,18 @@ def test_a_browser_that_does_not_work_is_named(does, waits, message):
 
 
 def test_ci_gives_a_browser_to_every_test_that_drives_one():
-    """One left out of ci.yml's step is only skipped there, and nobody sees it."""
-    ci = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    step = ci.partition("EXUVIA_TEST_CHROME: google-chrome")[2].partition("- name:")[0]
+    """One left out of ci.yml's or platform-tests.yml's step is only skipped there, and nobody sees it."""
+    workflows = Path(__file__).parents[1] / ".github" / "workflows"
     drive = {p.name for p in Path(__file__).parent.glob("test_*.py")
              if re.search(r"^def \w+\((?:.*, )?(?:chrome|browser)\b", p.read_text(encoding="utf-8"), re.M)}
     assert {"test_render.py", "test_view_publish.py"} <= drive
-    assert drive == set(re.findall(r"tests/(test_\w+\.py)", step))
+    for filename, marker in (
+        ("ci.yml", "EXUVIA_TEST_CHROME: google-chrome"),
+        ("platform-tests.yml", "EXUVIA_TEST_CHROME: ${{ matrix.platform.chrome }}"),
+    ):
+        text = (workflows / filename).read_text(encoding="utf-8")
+        step = text.partition(marker)[2].partition("- name:")[0]
+        assert drive == set(re.findall(r"tests/(test_\w+\.py)", step)), filename
 
 
 @pytest.fixture
@@ -711,13 +709,10 @@ def test_the_browser_address_forms():
 
 
 @pytest.fixture
-def tls_proxy(chrome, tmp_path, monkeypatch):
-    """A TLS proxy in front of Chrome's DevTools port, with a certificate
-    this process trusts for its address only (not for localhost, as a
-    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+def tls(tmp_path, monkeypatch):
+    """A server's TLS, with a certificate this process trusts, for 127.0.0.1."""
     import datetime
     import ipaddress
-    import socket
     import ssl
 
     from cryptography import x509
@@ -742,8 +737,55 @@ def tls_proxy(chrome, tmp_path, monkeypatch):
     key_pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                           serialization.NoEncryption()))
     monkeypatch.setenv("SSL_CERT_FILE", str(pem))  # httpx and the WebSocket's TLS trust it
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(pem, key_pem)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem, key_pem)
+    return context
+
+
+def test_a_browser_that_never_answers_over_tls_does_not_hold_the_render(tls, monkeypatch):
+    """Many at once: a reader that outlives its connection would take the
+    bytes of another one, which then ends in some other error."""
+    import socket
+
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", 0.5)
+    listener = socket.create_server(("127.0.0.1", 0), backlog=64)
+    held, ended = [], []
+
+    def serve():
+        with contextlib.suppress(OSError):  # closed, at the end
+            while True:
+                raw = listener.accept()[0]
+                threading.Thread(target=answer_tls_only, args=(raw,), daemon=True).start()
+
+    def answer_tls_only(raw):
+        with contextlib.suppress(OSError):  # gave up before this was done
+            held.append(tls.wrap_socket(raw, server_side=True))
+
+    def ask():
+        for _ in range(4):
+            try:
+                render._Browser(f"wss://127.0.0.1:{listener.getsockname()[1]}/devtools/browser/x")
+            except Exception as e:  # noqa: BLE001 - which one it is, is the test
+                ended.append(type(e).__name__)
+
+    threading.Thread(target=serve, daemon=True).start()
+    asking = [threading.Thread(target=ask, daemon=True) for _ in range(12)]
+    for t in asking:
+        t.start()
+    for t in asking:
+        t.join(30)
+    assert ended == ["TimeoutError"] * 48
+    for s in (*held, listener):
+        s.close()
+
+
+@pytest.fixture
+def tls_proxy(chrome, tls):
+    """A TLS proxy in front of Chrome's DevTools port, with a certificate
+    this process trusts for its address only (not for localhost, as a
+    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+    import socket
+
     upstream = int(chrome.rsplit(":", 1)[1])
     listener = socket.create_server(("127.0.0.1", 0))
     stop = threading.Event()

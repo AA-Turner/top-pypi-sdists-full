@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.1075.0
+Version: 0.1092.0
 Summary: Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
@@ -36,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<3,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.1075.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.1092.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.15,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -45,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.1075.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.1092.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.1075.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.1092.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -76,7 +76,7 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.28,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.1075.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.1092.0; extra == 'harbor'
 Requires-Dist: semver>=3.1.3; (python_version >= '3.12') and extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
@@ -130,7 +130,7 @@ Implemented experiment calls map onto real endpoints.
 
 Probe tracks the team's ML work — experiments and training runs, but also surveys, design decisions and data processing, with a short note when setup such as provisioning trips you up — through two separate surfaces over the same backend, for two different workflows:
 
-- **`probe` — SDK + CLI (non-agent).** A Python library (`import probe`) and the `probe` command-line tool for integrating with existing setups and manual experimentation. Drop it into a training script or pipeline to record runs, metrics, spans, and artifacts. No agent required.
+- **`probe` — SDK + CLI (non-agent).** A Python library (`import probe`) and the `probe` command-line tool for integrating with existing setups and manual experimentation. Drop it into a training script or pipeline to record runs, metrics, timeline events, and files. No agent required.
 - **`probe-research` — plugin: skills + MCP (agent-centric).** Installed into a coding agent (Claude Code, Codex, pi or Kimi Code). Its skills teach the agent the experiment workflow, its read-only MCP server lets the agent query experiment state, and writes flow through the `probe` CLI. This is the surface for agent-driven research loops such as Anthrogen.
 
 Same backend, two entry points: humans-in-code reach for the SDK/CLI; agents-in-the-loop use the plugin.
@@ -159,8 +159,8 @@ documented in [src/probe/shared/harness/harnesses/codex/codex-integration.md](sr
 
 | Surface | SDK | CLI | Intended caller |
 |---|---|---|---|
-| Experiment upload | `Client.run`, `Run.log/span/log_artifact/snapshot/link/execute`, `Client.events`, `Client.promote` | `run`, `log`, `span`, `artifact`, `code save`, `run outside-ids`, `exec`, `notes`, `promote` | Researchers, agents, notebooks, training/platform code |
-| Ambient upload | `probe.init/log/log_hw/log_artifact/span/context/finish`, `probe.active_run` | n/a (a CLI call has no ambient run) | Training scripts, and library code with no handle to pass |
+| Experiment upload | `Client.run`, `Run.log/timeline_event/log_artifact/snapshot/link/execute`, `Client.events`, `Client.promote` | `run`, `log`, `timeline`, `artifact`, `code save`, `run outside-ids`, `exec`, `notes`, `promote` | Researchers, agents, notebooks, training/platform code |
+| Ambient upload | `probe.init/log/log_hw/log_artifact/timeline_event/context/finish`, `probe.active_run` | n/a (a CLI call has no ambient run) | Training scripts, and library code with no handle to pass |
 | Session adapter | `Client.sessions.attach/checkpoint/detach` | `probe hook session ...` | **Future deterministic hooks/broker only** |
 | Artifact reuse check | `Client.list_anchored(Anchor.SHARED, prefix=…)` + `list_artifact_versions`, normally behind MCP | `probe artifact versions` | Agent through read-only MCP |
 | Passive ingestion | `Client.ingest` | No convenience command yet | Install-once platform integration |
@@ -315,7 +315,7 @@ client = probe.Client()  # resolves creds from env / the stored login
 # run() resolves by default. `question=` is the one opt-in to creation, so the
 # FIRST run in a new experiment says what you expect to see:
 run = client.run(experiment="dockq-sweep", question="does a lower sampling temperature improve DockQ?",
-                 name="run-1", project="folding",
+                 name="Default sampling temperature", project="folding",
                  description="DockQ baseline at the default sampling temperature",
                  source="runpod", external_id="rp-9931")
 
@@ -371,8 +371,8 @@ with run.unit(coords={"rank": 0}, labels={"sample": 3}):
 with run.context(batch_id=17, epoch=3):
     run.log({"loss": 0.4}, step=12)      # same series as outside the block
 
-with run.timeline_event("rollout", name="rollout-0", step_index=1) as span:  # trajectory span
-    span.attributes["reward"] = 0.8      # closes with ended_at + a terminal status,
+with run.timeline_event("rollout", name="rollout-0", step_index=1) as event:  # trajectory event
+    event.attributes["reward"] = 0.8      # closes with ended_at + a terminal status,
     ...                                  # `failed` if the body raises; nests inside
 run.log_artifact("final.sif", uri="r2://bucket/final.sif", kind="artifact")
 run.finish()                                     # flushes spool, sets status+ended_at
@@ -521,7 +521,7 @@ transport does not need the split, so this is a shaping layer on `Client`.
 ```bash
 probe project create folding --kind training --group "Protein folding"
 probe experiment create dockq --question "does a lower sampling temperature improve DockQ?" --project folding
-RUN=$(probe run start --experiment dockq --name run-1 \
+RUN=$(probe run start --experiment dockq --name "Default sampling temperature" \
         --project folding --source runpod --external-id rp-9931 \
         --description "DockQ baseline at the default sampling temperature")
 probe project set folding --name "Protein folding" --description "DockQ studies"
@@ -649,9 +649,9 @@ the sandbox↔step join (see `src/probe/connectors/design/harbor-native-ownershi
 for status: what's shipped vs parked):
 
 ```bash
-# rollout span + reward metric + labeled CAS file uploads + kind=harbor_trial
+# rollout event + reward metric + labeled CAS file uploads + kind=harbor_trial
 # manifest; a recognized trajectory format (ATIF v1.x built in) also expands
-# into turn/tool_call spans under the rollout span
+# into turn/tool_call events under the rollout event
 probe trial add $RUN jobs/my-job/trials/swe-fix__x1 --step 600 --env-type skypilot-fork
 probe trial add $RUN <dir> --step 601 --no-expand      # raw-only capture
 # Copy/checksum a host trial tree onto a durable volume without touching the network.
@@ -664,9 +664,9 @@ probe trial watch /shared/probe/captures --interval 5
 # Bind descriptors produced during an offline run initialization:
 probe trial drain /shared/probe/captures --run "$PROBE_RUN_ID"
 # retroactively expand a stored trajectory (e.g. after a fork's parser ships);
-# deterministic span ids make this idempotent — re-runs upsert, never duplicate
-probe trial expand $RUN <manifest-artifact-id> --max-spans 0
-# every stored trial again: spans, and each trial's sample its turns (a `reread` part) and, where it has none,
+# deterministic event ids make this idempotent — re-runs upsert, never duplicate
+probe trial expand $RUN <manifest-artifact-id> --max-events 0
+# every stored trial again: timeline events, and each trial's sample its turns (a `reread` part) and, where it has none,
 # its trial files; samples found by result.json's id in the epoch that wrote them; --dry-run prints the counts
 probe trial expand $RUN --all --dry-run
 ```
@@ -680,7 +680,7 @@ unknown formats are captured raw (never rejected) and expanded later.
 `.probe-capture.json` beside the durable trial bytes. Its collection status is
 separate from remote-upload status, so an exporter outage leaves a precise,
 retryable list of unconfirmed files instead of losing their paths. Stable
-external keys and span IDs make retries update the same rollout; arbitrary
+external keys and event IDs make retries update the same rollout; arbitrary
 Miles/Osmosis correlation fields are preserved under the `harbor_trial`
 manifest's `source.context`. The exporter additionally promotes `sample_id`
 and `group_id` to the Probe point labels `sample` and `group`, respectively,
@@ -692,13 +692,13 @@ Probe through Harbor's on-disk contract: ATIF-supporting agents write
 `trajectory.json` into their logs dir, the harness delivers it at
 `<trial_dir>/agent/trajectory.json` (the location Harbor's own viewer reads),
 and `parse_trial`/`capture_trial` pick it up from there — raw bytes always
-stored, recognized formats expanded into turn/tool_call spans, unknown formats
+stored, recognized formats expanded into turn/tool_call events, unknown formats
 expandable retroactively via `probe trial expand`. Emission is per-agent
 opt-in upstream (`SUPPORTS_ATIF`; e.g. the oracle agent emits nothing), so
 absence is a normal, captured state. "Traditional" trajectory tracking — live
 SDK/OTel-style span streaming from instrumented agent code, the W&B
 Weave/MLflow-Tracing model, with no file contract at all — is planned as the
-second door: the server-side turn/tool_call span rails it needs already exist,
+second door: the server-side turn/tool_call events it needs already exist,
 so it is an SDK-instrumentation arc, not a schema change. For now the scope is
 deliberately the Harbor framework.
 
@@ -932,7 +932,7 @@ An `artifact:<uuid>` also resolves: versions work for any anchor, while a non-sh
 ID has limited by-ID metadata. Its card reports `shared:false`, a resolution note,
 and the versions detail door; `record` cannot supply fields the source did not return.
 
-`trajectory` reads a run's spans (the run bundle carries span_type *counts* only). `metrics`
+`trajectory` reads a run’s timeline events (the run bundle carries event type *counts* only). `metrics`
 returns series summaries, and `view_options={"key": "<key>"}` drills to raw points. `reproduce`
 resolves `env_ref` through its execution record. These reads all use the complete
 response budget above; a large reproduction manifest remains reconstructable
@@ -1032,7 +1032,7 @@ Most earlier gaps are closed by Probe v0.4 (PR #13). Now wired:
   of immutable versions, which is what an asset was.
 - **Experiment versions.** `client.experiment_version()` mints the immutable manifest
   (fold #6). This replaces the removed run-level `promote`.
-- **Lineage edges.** `client.add_edge()` / `run.edges()` (fold #2).
+- **Lineage relations.** `client.add_relation()` / `run.edges()` (fold #2).
 - **foreign_keys.** first-class on the ingest path (`run['foreign_keys']`, fold #8) and
   surfaced on reads (`run.foreign_keys`, `run.short_id`).
 - **Events read.** `client.events.list()` / `for_run()` (server-emitted lifecycle log).
@@ -1053,7 +1053,7 @@ asset `materialize`, upload `kind`/`meta`, and server-side artifact list filters
 
 Request/response models are generated from the backend's OpenAPI schema, not
 hand-written, so the client cannot silently drift from the contract. The write
-paths (`log`/`span`/`log_artifact`/`ingest`/`edges`/`execution-records`)
+paths (`log`/`timeline`/`log_artifact`/`ingest`/`edges`/`execution-records`)
 build their payloads through the generated models, so a renamed or removed field
 fails client-side instead of as a server 422. `/ingest/v1/runs` is now declared in
 the schema too (Probe PR #12), so the passive push is generated and validated

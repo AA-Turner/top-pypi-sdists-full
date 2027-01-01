@@ -1,0 +1,55 @@
+[build-system]
+requires = [
+    "setuptools==80.9.0",
+    "wheel==0.45.1",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+description = "Stable Agent Server and Model Proxy for agentic rollout execution."
+requires-python = ">=3.11"
+dependencies = [
+    "agent-client-protocol>=0.8.0,<1.0.0",
+    "anyio>=4.0.0,<5.0.0",
+    "certifi>=2024.2.2",
+    "fastapi>=0.115.0,<1.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "httpx2>=2.17.0,<3.0.0",
+    "json5>=0.9.0,<1.0.0",
+    "jsonschema>=4.23.0,<5.0.0",
+    "openai>=2.0.0,<3.0.0",
+    "packaging>=24.0,<27.0",
+    "pydantic>=2.8.0,<3.0.0",
+    "PyYAML>=6.0.0,<7.0.0",
+    "tomli-w>=1.0.0,<2.0.0",
+    "uvicorn>=0.30.0,<1.0.0",
+    "websockets>=15.0.1,<16.0.0",
+]
+name = "accio-stable"
+version = "0.3.0"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = [
+    "LICENSE",
+]
+
+[project.scripts]
+stable-agent-server = "agent_server.__main__:main"
+model-proxy = "model_proxy.__main__:main"
+
+[tool.setuptools.packages.find]
+where = [
+    "src",
+]
+namespaces = false
+include = [
+    "agent_server",
+    "model_proxy",
+    "agent_server.*",
+    "model_proxy.*",
+]
+
+[tool.setuptools.package-data]
+"agent_server.harnesses.opencode" = [
+    "attribution.mjs",
+]

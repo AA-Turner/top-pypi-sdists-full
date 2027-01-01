@@ -1,13 +1,13 @@
 # Setup script for types-aiobotocore-iot-jobs-data.
 
-# Copyright 2026 Vlad Emelianov
+# Copyright 2027 Vlad Emelianov
 
 [project]
 name = "types-aiobotocore-iot-jobs-data"
-version = "3.10.0"
+version = "3.11.0"
 license = "MIT"
 authors = [{ name = "Vlad Emelianov", email = "vlad.emelianov.nz@gmail.com" }]
-description = "Type annotations for aiobotocore IoTJobsDataPlane 3.10.0 service generated with mypy-boto3-builder 8.12.0"
+description = "Type annotations for aiobotocore IoTJobsDataPlane 3.11.0 service generated with mypy-boto3-builder 8.12.0"
 readme = "README.md"
 classifiers = [
     "Development Status :: 5 - Production/Stable",

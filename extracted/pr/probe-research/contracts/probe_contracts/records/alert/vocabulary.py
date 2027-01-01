@@ -26,7 +26,7 @@ class AlertKind(StrEnum):
     GPU_COLD = "gpu_cold"
     GPU_MEMORY_CREEP = "gpu_memory_creep"
     HOST_MEMORY_PRESSURE = "host_memory_pressure"
-    GPU_IDLE = "gpu_idle"  # every GPU of one run; a machine's are NODE_IDLE and GPUS_IDLE
+    GPU_IDLE = "gpu_idle"  # every GPU of one run; a machine's are MACHINE_IDLE and GPUS_IDLE
     MEMORY_LIMIT = "memory_limit"
     OOM_KILL = "oom_kill"
     DISK_FILLING = "disk_filling"
@@ -41,16 +41,16 @@ class AlertKind(StrEnum):
     FILES_WITHHELD = "files_withheld"
     CODE_NOT_TRACKED = "code_not_tracked"
     # A machine.
-    NODE_SILENT = "node_silent"
-    NODE_RESTARTED = "node_restarted"
-    NODE_STOPPED = "node_stopped"  # it said goodbye: only on record, told in a run's email
-    NODE_GPU_LOST = "node_gpu_lost"
-    NODE_DISK_LOW = "node_disk_low"
-    NODE_OOM_KILL = "node_oom_kill"
-    NODE_JOB_ENDED = "node_job_ended"  # its scheduler ended a job: evicted, preempted, out of time
-    NODE_IDLE = "node_idle"
+    MACHINE_SILENT = "machine_silent"
+    MACHINE_RESTARTED = "machine_restarted"
+    MACHINE_STOPPED = "machine_stopped"  # it said goodbye: only on record, told in a run's email
+    MACHINE_GPU_LOST = "machine_gpu_lost"
+    MACHINE_DISK_LOW = "machine_disk_low"
+    MACHINE_OOM_KILL = "machine_oom_kill"
+    MACHINE_JOB_ENDED = "machine_job_ended"  # its scheduler ended a job: evicted, preempted, out of time
+    MACHINE_IDLE = "machine_idle"
     GPUS_IDLE = "gpus_idle"
-    BURST_NODE_IDLE = "burst_node_idle"
+    BURST_MACHINE_IDLE = "burst_machine_idle"
     GPUS_STALLED = "gpus_stalled"
     # A coding-agent session.
     SESSION_IDLE = "session_idle"
@@ -70,8 +70,31 @@ class SubjectKind(StrEnum):
     """What an alert is about; it decides who may read it."""
 
     RUN = "run"
-    NODE = "node"
+    MACHINE = "machine"
     SESSION = "session"
     PROJECT = "project"
     TEAM = "team"
     THREAD = "thread"  # a project's research thread
+
+
+class Severity(StrEnum):
+    INFO = "info"
+    WARN = "warn"
+    ALERT = "alert"
+
+
+class AlertSourceKind(StrEnum):
+    """The table whose row holds the fact. Its numbers are read there, never copied."""
+
+    RUN_FINDING = "run_finding"
+    RUN_INTERRUPTION = "run_interruption"
+    MACHINE_EVENT = "machine_event"
+    MACHINE_IDLE_ALERT = "machine_idle_alert"
+    MACHINE_PROBLEM = "machine_problem"
+    USAGE_NOTICE = "usage_notice"  # in the control database
+    THREAD_EVENT = "thread_event"  # a line of a thread's history
+
+
+class ResolvedReason(StrEnum):
+    RESOLVED = "resolved"  # the condition went away
+    EXPIRED = "expired"  # its time ran out: proves nothing

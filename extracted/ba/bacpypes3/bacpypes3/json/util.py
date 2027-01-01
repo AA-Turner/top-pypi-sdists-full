@@ -124,8 +124,9 @@ def real_encode(value):
 
 
 def real_decode(value, class_):
-    assert isinstance(value, float)
-    return class_(value)
+    # a whole number doesn't need a decimal point in JSON
+    assert isinstance(value, (float, int)) and not isinstance(value, bool)
+    return class_(float(value))
 
 
 def double_encode(value):
@@ -133,8 +134,8 @@ def double_encode(value):
 
 
 def double_decode(value, class_):
-    assert isinstance(value, float)
-    return class_(value)
+    assert isinstance(value, (float, int)) and not isinstance(value, bool)
+    return class_(float(value))
 
 
 def octetstring_encode(value):
@@ -183,6 +184,19 @@ def characterstring_decode(value, class_):
 
 
 def bitstring_encode(value):
+    """
+    Encode a bit string.  The default form (``_bitstring_as_list``) is a list
+    of the bits that are set, not the bits themselves: a named bit is its
+    name and an unnamed bit is its integer position, so the Python value
+    ``StatusFlags([1, 0, 1, 0])`` is ``["in-alarm", "overridden"]``.
+    ``_bitstring_as_bits`` gives a string of 0's and 1's like ``"1010"`` and
+    ``_bitstring_as_str`` gives the names joined with semicolons like
+    ``"in-alarm;overridden"``.
+
+    The list form does not keep the length of the value, trailing 0's are
+    lost.  Decoding pads to the length of the named bits, so this only
+    matters for bits past the last named one, such as a plain BitString.
+    """
     if _bitstring_as_bits:
         return "".join(str(bit) for bit in value)
 
@@ -208,6 +222,13 @@ def bitstring_encode(value):
 
 
 def bitstring_decode(value, class_):
+    """
+    Decode a bit string from the form ``bitstring_encode()`` produces.  In
+    the list form every element names a bit that is set, a name of the class
+    or an integer position, and the two can be mixed: ``["in-alarm", 2]``
+    and ``[0, 2]`` are both bits 0 and 2.  Integer positions are positions
+    even when they are only 0's and 1's, ``[1]`` is bit 1.
+    """
     if _bitstring_as_bits:
         assert isinstance(value, str)
         bit_string = [int(c) for c in str(value) if c in ("0", "1")]
@@ -218,6 +239,10 @@ def bitstring_decode(value, class_):
 
     if _bitstring_as_list:
         assert isinstance(value, list)
+        # JSON lists name the set bits.  BitString treats a list of integer
+        # zeros and ones as raw bits, so pass positions as strings.
+        if all(type(bit) is int for bit in value):
+            value = [str(bit) for bit in value]
         return class_(value)
 
     raise NotImplementedError("bitstring_decode")
@@ -406,22 +431,24 @@ def sequence_to_json(seq: Sequence) -> JSONDict:
 
 
 @bacpypes_debugging
-def json_to_sequence(json: JSONDict, seq_class: type) -> Sequence:
-    """Decode a sequence from a graph."""
+def json_to_element_values(json: JSONDict, seq_class: type) -> Dict[str, _Any]:
+    """Decode the element values of a sequence from a JSON object and return
+    them as a dictionary of attribute names and values, suitable for passing
+    to the class as keyword arguments.  This is useful for objects that need
+    values when they are created, like a local Schedule Object.  The values
+    that are decoded are removed from the JSON object, what is left over can
+    be used by the object, e.g., the data of a File Object."""
     if _debug:
-        json_to_sequence._debug("json_to_sequence %r %r", json, seq_class)
+        json_to_element_values._debug("json_to_element_values %r %r", json, seq_class)
 
-    # create an instance of the class
-    seq = seq_class()
-
-    # look for the elements in order
-    for attr, element in seq._elements.items():
+    values: Dict[str, _Any] = {}
+    for attr, element in seq_class._elements.items():
         if _debug:
-            json_to_sequence._debug("    - attr, element: %r, %r", attr, element)
+            json_to_element_values._debug("    - attr, element: %r, %r", attr, element)
 
-        value = json.pop(seq._element_names.get(attr) or attr_to_asn1(attr), None)
+        value = json.pop(seq_class._element_names.get(attr) or attr_to_asn1(attr), None)
         if _debug:
-            json_to_sequence._debug("    - value: %r", value)
+            json_to_element_values._debug("    - value: %r", value)
         if value is None:
             continue
 
@@ -435,6 +462,25 @@ def json_to_sequence(json: JSONDict, seq_class: type) -> Sequence:
             value = json_list_to_taglist(value)
         else:
             raise TypeError(element)
+
+        values[attr] = value
+
+    return values
+
+
+@bacpypes_debugging
+def json_to_sequence(json: JSONDict, seq_class: type) -> Sequence:
+    """Decode a sequence from a JSON object."""
+    if _debug:
+        json_to_sequence._debug("json_to_sequence %r %r", json, seq_class)
+
+    values = json_to_element_values(json, seq_class)
+
+    # create an instance of the class
+    seq = seq_class()
+
+    for attr, value in values.items():
+        element = seq._elements[attr]
 
         # ask the element to set the value
         getattr_fn = partial(seq.__getattribute__, attr)
@@ -468,6 +514,8 @@ def extendedlist_to_json_list(
             value = atomic_encode(value)
         elif isinstance(value, Sequence):
             value = sequence_to_json(value)
+        elif isinstance(value, ExtendedList):
+            value = extendedlist_to_json_list(value)
         else:
             raise TypeError(value)
 
@@ -494,6 +542,8 @@ def json_list_to_extendedlist(
             value = atomic_decode(value, xlist_class_subtype)
         elif issubclass(xlist_class_subtype, Sequence):
             value = json_to_sequence(value, xlist_class_subtype)
+        elif issubclass(xlist_class_subtype, ExtendedList):
+            value = json_list_to_extendedlist(value, xlist_class_subtype)
         else:
             raise TypeError(xlist_class_subtype)
 
@@ -564,7 +614,7 @@ def json_list_to_taglist(json_list: _List[Dict[str, _Any]]) -> Any:
 
         else:
             tag_name, tag_data = list(tag_dict.items())[0]
-            tag_number = tag._app_tag_name.index(tag_name)
+            tag_number = Tag._app_tag_name.index(tag_name)
 
             if tag_number == TagNumber.boolean:
                 tag = Tag(
@@ -622,7 +672,7 @@ def json_to_apdu(json_blob: JSONDict) -> APDU:
     # extract the type and service to find the appropriate class
     apdu_type = json_blob.pop("apduType", None)
     apdu_service = json_blob.pop("apduService", None)
-    if not apdu_type:
+    if apdu_type is None:
         raise DecodingError("apduType expected")
 
     try:
@@ -653,6 +703,7 @@ def json_to_apdu(json_blob: JSONDict) -> APDU:
         apdu = json_to_sequence(json_blob, apdu_class)
     else:
         apdu = apdu_class()
+        apdu.apduService = apdu_service
 
     for attr in PCI._debug_contents:
         attr_value = json_blob.pop(attr, None)

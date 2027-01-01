@@ -310,24 +310,13 @@ class SpecialistMissionWorkflow:
                 "handshake_status": handshake_status
             }
 
-            discord_payload = {
-                "username": "Sutram Orchestrator",
-                "embeds": [{
-                    "title": f"Gate Update: {gate}",
-                    "description": f"Gate {gate} updated to {status} by {actor or 'System'}",
-                    "color": 0x3498db,
-                    "footer": {"text": f"Session: {session_id} | YantramOps"}
-                }]
-            }
-
             await workflow.execute_activity(
                 "transmit_proposal_ready_notification",
                 arg={
                     "session_id": session_id,
                     "callback_url": agent_url,
                     "tenant_id": self.tenant_id,
-                    "callback_payload": payload_data,
-                    "discord_payload": discord_payload
+                    "callback_payload": payload_data
                 },
                 start_to_close_timeout=timedelta(seconds=45)
             )

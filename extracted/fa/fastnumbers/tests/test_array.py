@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import array
 import ctypes
-from typing import TYPE_CHECKING, Any, Callable, NoReturn, TypedDict
+from typing import TYPE_CHECKING, Any, NoReturn, TypedDict
 
 import numpy as np
 import pytest
@@ -19,7 +19,7 @@ from hypothesis.strategies import (
 import fastnumbers
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 # Map supported data types to the Python array internal format designator
 formats = {
@@ -108,11 +108,18 @@ def test_invalid_argument_raises_type_error() -> None:
         fastnumbers.STRING_ONLY,
     ],
 )
-def test_selectors_are_rejected_when_invalid_for_inf_and_nan(selector: object) -> None:
-    with pytest.raises(ValueError, match="values for 'inf' and 'nan'"):
-        fastnumbers.try_array(["5"], inf=selector)
-    with pytest.raises(ValueError, match="values for 'inf' and 'nan'"):
-        fastnumbers.try_array(["5"], nan=selector)
+def test_selectors_are_rejected_when_invalid_for_float_actions(
+    selector: object,
+) -> None:
+    message = "values for 'inf', 'nan', 'overflow', and 'underflow'"
+    with pytest.raises(ValueError, match=message):
+        fastnumbers.try_array(["5"], inf=selector)  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match=message):
+        fastnumbers.try_array(["5"], nan=selector)  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match=message):
+        fastnumbers.try_array(["5"], overflow=selector)  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match=message):
+        fastnumbers.try_array(["5"], underflow=selector)  # type: ignore[call-overload]
 
 
 @pytest.mark.parametrize(
@@ -130,11 +137,11 @@ def test_selectors_are_rejected_when_invalid_for_on_fail_and_friends(
 ) -> None:
     msg = "values for 'on_fail', 'on_overflow', and 'on_type_error'"
     with pytest.raises(ValueError, match=msg):
-        fastnumbers.try_array(["5"], on_fail=selector)
+        fastnumbers.try_array(["5"], on_fail=selector)  # type: ignore[call-overload]
     with pytest.raises(ValueError, match=msg):
-        fastnumbers.try_array(["5"], on_overflow=selector)
+        fastnumbers.try_array(["5"], on_overflow=selector)  # type: ignore[call-overload]
     with pytest.raises(ValueError, match=msg):
-        fastnumbers.try_array(["5"], on_type_error=selector)
+        fastnumbers.try_array(["5"], on_type_error=selector)  # type: ignore[call-overload]
 
 
 def test_invalid_input_type_gives_type_error() -> None:
@@ -186,11 +193,11 @@ other_dtypes = [
 
 @pytest.mark.parametrize("dtype", other_dtypes)
 def test_invalid_numpy_dtypes_raises_correct_type_error(
-    dtype: np.dtype[Any],
+    dtype: type[np.generic],
 ) -> None:
     """Numpy arrays as output with invalid dtypes give an error"""
     given = [0, 1]
-    output = np.array([0, 0], dtype=dtype)
+    output: Any = np.array([0, 0], dtype=dtype)
     expected = "The only supported numpy dtypes for output are: "
     with pytest.raises(TypeError, match=expected):
         fastnumbers.try_array(given, output)
@@ -219,12 +226,22 @@ class TestCPPProtections:
             fastnumbers._array(given, output)  # type: ignore[attr-defined] # noqa: SLF001
 
 
-kwargs = ["inf", "nan", "on_fail", "on_overflow", "on_type_error"]
+kwargs = [
+    "inf",
+    "nan",
+    "overflow",
+    "underflow",
+    "on_fail",
+    "on_overflow",
+    "on_type_error",
+]
 
 
 class KwargsType(TypedDict, total=False):
     inf: int
     nan: int
+    overflow: int
+    underflow: int
     on_fail: int
     on_overflow: int
     on_type_error: int
@@ -232,6 +249,31 @@ class KwargsType(TypedDict, total=False):
 
 class TestReplacements:
     """Test that the replacement mechanism works and raises intelligent exceptions"""
+
+    def test_signed_float_replacements_follow_input_sign(self) -> None:
+        given = [
+            "inf",
+            "-inf",
+            float("inf"),
+            float("-inf"),
+            "nan",
+            "-nan",
+            float("nan"),
+            -float("nan"),
+            "1e1000",
+            "-1e1000",
+            "1e-1000",
+            "-1e-1000",
+        ]
+        kwargs = {
+            "inf": 10,
+            "nan": 10,
+            "overflow": 10,
+            "underflow": 10,
+            "apply_sign_on_replace": True,
+        }
+        result = fastnumbers.try_array(given, dtype=np.float64, **kwargs)  # type: ignore[call-overload]
+        assert list(result) == [10.0, -10.0] * 6
 
     @pytest.mark.parametrize("data_type", data_types)
     @pytest.mark.parametrize("kwarg", kwargs)
@@ -279,19 +321,21 @@ class TestReplacements:
 
     @pytest.mark.parametrize("data_type", int_data_types)
     @pytest.mark.parametrize("kwarg", kwargs)
+    @pytest.mark.parametrize("replacement_kind", ["below", "above"])
     def test_extreme_replacement_type_for_int_gives_overflow_error(
-        self, data_type: str, kwarg: str
+        self, data_type: str, kwarg: str, replacement_kind: str
     ) -> None:
         given = [0, 1]
         result = array.array(formats[data_type], [0, 0])
         expected = rf"The default value of \S+ given to option '{kwarg}' "
         expected += f"cannot be converted to C type '{data_type}' without overflowing"
-        kwargs: KwargsType = {kwarg: extremes[data_type][0] - 1}  # type: ignore[misc]
+        if replacement_kind.endswith("below"):
+            replacement = extremes[data_type][0] - 1
+        else:
+            replacement = extremes[data_type][1] + 1
+
         with pytest.raises(OverflowError, match=expected):
-            fastnumbers.try_array(given, result, **kwargs)
-        kwargs = {kwarg: extremes[data_type][1] + 1}  # type: ignore[misc]
-        with pytest.raises(OverflowError, match=expected):
-            fastnumbers.try_array(given, result, **kwargs)
+            fastnumbers.try_array(given, result, **{kwarg: replacement})  # type: ignore[call-overload]
 
     @pytest.mark.parametrize("data_type", data_types)
     def test_replacement_callables_with_invalid_type_gives_type_error(
@@ -303,7 +347,7 @@ class TestReplacements:
         expected += "the value '3' that has type 'str' which cannot be converted "
         expected += "to a numeric value"
         with pytest.raises(TypeError, match=expected):
-            fastnumbers.try_array(given, result, on_fail=lambda _: "3")
+            fastnumbers.try_array(given, result, on_fail=lambda _: "3")  # type: ignore[arg-type, return-value]
 
     @pytest.mark.parametrize("data_type", int_data_types)
     def test_replacement_callables_with_bad_number_gives_value_error(
@@ -314,7 +358,7 @@ class TestReplacements:
         expected = "Callable passed to 'on_fail' with input 'invalid' returned "
         expected += f"the value 3.4 that cannot be converted to C type '{data_type}'"
         with pytest.raises(ValueError, match=expected):
-            fastnumbers.try_array(given, result, on_fail=lambda _: 3.4)
+            fastnumbers.try_array(given, result, on_fail=lambda _: 3.4)  # type: ignore[arg-type, return-value]
 
     @pytest.mark.parametrize("data_type", int_data_types)
     def test_replacement_callables_with_extreme_gives_overflow_error(
@@ -358,6 +402,74 @@ class TestReplacements:
         result = array.array(formats[data_type], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         expected = array.array(formats[data_type], [2.0, 3.0, 5.0, 4.0, 5.0, 4.0, 7.0])
         fastnumbers.try_array(given, result, inf=5, nan=4, on_fail=2, on_type_error=3)
+        assert result == expected
+
+    @pytest.mark.parametrize("data_type", float_data_types)
+    def test_overflow_and_underflow_replacements_are_independent_of_inf_and_nan(
+        self, data_type: str
+    ) -> None:
+        given = [
+            "inf",
+            "-inf",
+            "nan",
+            "-nan",
+            "1e1000",
+            "-1e1000",
+            "1e-1000",
+            "-1e-1000",
+        ]
+        result = array.array(formats[data_type], [0.0] * len(given))
+        expected = array.array(
+            formats[data_type], [5.0, 5.0, 4.0, 4.0, 12.0, 12.0, 13.0, 13.0]
+        )
+
+        fastnumbers.try_array(
+            given,
+            result,
+            inf=5,
+            nan=4,
+            overflow=12,
+            underflow=13,
+        )
+
+        assert result == expected
+
+    def test_signed_zero_replacement_follows_input_sign(self) -> None:
+        given = ["1e-1000", "-1e-1000"]
+        kwargs = {"underflow": 0.0, "apply_sign_on_replace": True}
+        result = fastnumbers.try_array(given, dtype=np.float64, **kwargs)  # type: ignore[call-overload]
+        assert [bool(np.signbit(value)) for value in result] == [False, True]
+
+    @pytest.mark.parametrize(
+        "input_value, option",
+        [
+            ("-inf", "inf"),
+            ("-nan", "nan"),
+            ("-1e1000", "overflow"),
+            ("-1e-1000", "underflow"),
+        ],
+    )
+    def test_callable_replacements_ignore_apply_sign_on_replace(
+        self, input_value: str, option: str
+    ) -> None:
+        given = [input_value]
+        kwargs = {option: lambda _: 10, "apply_sign_on_replace": True}
+        result = fastnumbers.try_array(given, dtype=np.float64, **kwargs)  # type: ignore[call-overload]
+        assert list(result) == [10.0]
+
+    @pytest.mark.parametrize("data_type", float_data_types)
+    def test_overflow_and_underflow_replacement_callables(self, data_type: str) -> None:
+        given = ["1e1000", "-1e1000", "1e-1000", "-1e-1000"]
+        result = array.array(formats[data_type], [0.0] * len(given))
+        expected = array.array(formats[data_type], [6.0, 7.0, 8.0, 9.0])
+
+        fastnumbers.try_array(
+            given,
+            result,
+            overflow=len,
+            underflow=lambda value: len(value) + 1,
+        )
+
         assert result == expected
 
     @pytest.mark.parametrize("data_type", int_data_types)
@@ -628,6 +740,25 @@ class TestSuccess:
         fastnumbers.try_array(given, result, base=0, allow_underscores=True)
         assert result == expected
 
+    @pytest.mark.parametrize("data_type", data_types)
+    def test_unicode_chars_ok(self, data_type: str) -> None:
+        given = ["⑦", "⑧"]
+        result = array.array(formats[data_type], [0, 0])
+        expected = array.array(formats[data_type], [7, 8])
+        fastnumbers.try_array(given, result, allow_unicode_chars=True)
+        assert result == expected
+
+    @pytest.mark.parametrize("data_type", data_types)
+    def test_unicode_chars_disallowed(self, data_type: str) -> None:
+        given = ["⑦", "⑧"]
+        result = array.array(formats[data_type], [0, 0])
+        with pytest.raises(ValueError, match=r"Cannot convert '\w+' to C type"):
+            fastnumbers.try_array(given, result, allow_unicode_chars=False)
+
+        expected = array.array(formats[data_type], [1, 1])
+        fastnumbers.try_array(given, result, allow_unicode_chars=False, on_fail=1)
+        assert result == expected
+
 
 # Create shortcuts to collections of dtypes to test
 signed_dtypes: list[Any] = [
@@ -679,9 +810,7 @@ class TestNumpy:
         assert np.array_equal(result, expected, equal_nan=True)
 
     @pytest.mark.parametrize("dtype", dtypes)
-    def test_supported_dtypes(
-        self, dtype: np.dtype[np.int_] | np.dtype[np.float64]
-    ) -> None:
+    def test_supported_integer_dtypes(self, dtype: np.integer | np.floating) -> None:
         given = [4, "5", "⑦"]
         expected = np.array([4, 5, 7], dtype=dtype)
         result = fastnumbers.try_array(given, dtype=dtype)
@@ -689,7 +818,7 @@ class TestNumpy:
         assert np.array_equal(result, expected)
 
     @pytest.mark.parametrize("dtype", int_dtypes)
-    def test_integer_extremes(self, dtype: np.dtype[np.int_]) -> None:
+    def test_integer_extremes(self, dtype: np.integer) -> None:
         given = [
             dtype_extremes[dtype][0],
             str(dtype_extremes[dtype][0]),
@@ -717,7 +846,7 @@ class TestNumpy:
         assert np.array_equal(result, expected)
 
     @pytest.mark.parametrize("dtype", float_dtypes)
-    def test_float_extremes(self, dtype: np.dtype[np.float64]) -> None:
+    def test_float_extremes(self, dtype: np.floating) -> None:
         given = [
             dtype_float_extremes[dtype][0],
             str(dtype_float_extremes[dtype][0]),
@@ -744,10 +873,16 @@ class TestNumpy:
         result = fastnumbers.try_array(given, dtype=dtype)
         assert np.array_equal(result, expected)
 
-    @pytest.mark.parametrize("dtype", dtypes)
-    def test_accepts_output_array(
-        self, dtype: np.dtype[np.int_] | np.dtype[np.float64]
-    ) -> None:
+    @pytest.mark.parametrize("dtype", int_dtypes)
+    def test_accepts_output_array_integer(self, dtype: np.integer) -> None:
+        given = [4, "5", "⑦"]
+        result = np.array([0, 0, 0], dtype=dtype)
+        expected = np.array([4, 5, 7], dtype=dtype)
+        fastnumbers.try_array(given, result)
+        assert np.array_equal(result, expected)
+
+    @pytest.mark.parametrize("dtype", float_dtypes)
+    def test_accepts_output_array_float(self, dtype: np.floating) -> None:
         given = [4, "5", "⑦"]
         result = np.array([0, 0, 0], dtype=dtype)
         expected = np.array([4, 5, 7], dtype=dtype)
@@ -824,7 +959,7 @@ class TestNumpy:
     )
 )
 @pytest.mark.parametrize("dtype", int_dtypes)
-def test_all_the_things_for_ints(dtype: np.dtype[np.int_], x: list[Any]) -> None:
+def test_all_the_things_for_ints(dtype: np.integer, x: list[Any]) -> None:
     # Using try_array should give the same results
     # as try_int with map=list then converted to an array.
     # Under-the-hood, the on_fail, etc. replacements use a different code path
@@ -856,7 +991,7 @@ def test_all_the_things_for_ints(dtype: np.dtype[np.int_], x: list[Any]) -> None
 )
 @pytest.mark.parametrize("dtype", float_dtypes)
 @pytest.mark.filterwarnings("ignore:overflow encountered in cast")
-def test_all_the_things_for_floats(dtype: np.dtype[np.float64], x: list[Any]) -> None:
+def test_all_the_things_for_floats(dtype: np.floating, x: list[Any]) -> None:
     # Using try_array should give the same results
     # as try_float with map=list then converted to an array.
     # Under-the-hood, the on_fail, etc. replacements use a different code path
@@ -886,7 +1021,7 @@ def test_all_the_things_for_floats(dtype: np.dtype[np.float64], x: list[Any]) ->
 @pytest.mark.parametrize("dtype", float_dtypes)
 @pytest.mark.filterwarnings("ignore:overflow encountered in cast")
 def test_all_the_things_for_floats_with_nan_inf_replacement(
-    dtype: np.dtype[np.float64], x: list[Any]
+    dtype: np.floating, x: list[Any]
 ) -> None:
     # Using try_array should give the same results
     # as try_float with map=list then converted to an array.
@@ -910,17 +1045,3 @@ def test_all_the_things_for_floats_with_nan_inf_replacement(
         on_type_error=7.0,
     )
     np.array_equal(result, expected)
-
-
-def test_sanity() -> None:
-    """Make sure explictly passing dtypes makes mypy happy"""
-    fastnumbers.try_array([0, 1], dtype=np.int8)
-    fastnumbers.try_array([0, 1], dtype=np.int16)
-    fastnumbers.try_array([0, 1], dtype=np.int32)
-    fastnumbers.try_array([0, 1], dtype=np.int64)
-    fastnumbers.try_array([0, 1], dtype=np.uint8)
-    fastnumbers.try_array([0, 1], dtype=np.uint16)
-    fastnumbers.try_array([0, 1], dtype=np.uint32)
-    fastnumbers.try_array([0, 1], dtype=np.uint64)
-    fastnumbers.try_array([0, 1], dtype=np.float32)
-    fastnumbers.try_array([0, 1], dtype=np.float64)

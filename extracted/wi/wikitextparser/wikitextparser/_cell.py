@@ -7,7 +7,7 @@ from regex import DOTALL, VERBOSE, Match
 from wikitextparser._spans import SpanData
 
 from ._spans import ATTRS_MATCH, TypeToSpans
-from ._tag import SubWikiTextWithAttrs
+from ._tag import SubWikiTextWithAttrs, attr_value_edit
 from ._wikitext import rc
 
 # https://regex101.com/r/hB4dX2/17
@@ -194,7 +194,7 @@ class Cell(SubWikiTextWithAttrs):
         if shadow[0] in b'\n\r':
             # pyrefly: ignore[bad-assignment]
             m: Match[bytes] = NEWLINE_CELL_MATCH(shadow)
-            self._header = m['sep'] == 33  # ord('!')
+            self._header = m['sep'] == b'!'
         elif self._header:
             # pyrefly: ignore[bad-assignment]
             m = INLINE_HAEDER_CELL_MATCH(shadow)
@@ -256,11 +256,11 @@ class Cell(SubWikiTextWithAttrs):
             encoded_attr_name = attr_name.encode()
             # pyrefly: ignore[bad-assignment]
             attrs_m: Match[bytes] = ATTRS_MATCH(shadow, attrs_start, attrs_end)
-            for i, n in enumerate(reversed(attrs_m.captures('attr_name'))):
-                if n == encoded_attr_name:
-                    vs, ve = attrs_m.spans('attr_value')[-i - 1]
-                    q = 1 if attrs_m.string[ve] in b'"\'' else 0
-                    self[vs - q - offset : ve + q - offset] = f'"{attr_value}"'
+            names = attrs_m.captures('attr_name')
+            for i in reversed(range(len(names))):
+                if names[i] == encoded_attr_name:
+                    start, stop, text = attr_value_edit(attrs_m, i, attr_value)
+                    self[start - offset : stop - offset] = text
                     return
             # We have some attributes, but none of them is attr_name
             attr_end = cell_match.end('attrs')
@@ -282,4 +282,7 @@ class Cell(SubWikiTextWithAttrs):
     @property
     def is_header(self) -> bool:
         """Return True if this is a header cell."""
+        if not len(self):
+            return False
+        self._match  # refresh _header if the string has changed  # noqa: B018
         return self._header

@@ -34,8 +34,18 @@ from pathlib import Path
 import numpy as np
 
 from doppler.dsss import DsssBurstReceiver
-from doppler.tests._validation_common import Report, cli
-from doppler.wfm import PN, Frame, crc16, mls_poly
+from doppler.impairment import DopplerChannel
+from doppler.tests._validation_common import Report, cli, wilson
+from doppler.wfm import (
+    PN,
+    STAGE_CRC16,
+    STAGE_RANDOMISE,
+    STAGE_RS,
+    Frame,
+    FrameDesc,
+    crc16,
+    mls_poly,
+)
 
 HERE = Path(__file__).resolve().parent
 R = Report()
@@ -190,6 +200,10 @@ class Data:
     """Everything §3 and §4 read, measured once in §2."""
 
     decoded: bool = False
+    #: (frame, symbols hit, frame_valid, agrees with check(), its symbols)
+    verdicts: list[tuple[str, int, int, bool, int]] = field(
+        default_factory=list
+    )
     bits_exact: bool = False
     start_exact: bool = False
     epoch_rows: list[list[str]] = field(default_factory=list)
@@ -198,6 +212,10 @@ class Data:
     amp_rows: list[list[str]] = field(default_factory=list)
     amp_invariant: bool = False
     amp_span_db: float = 0.0
+    #: (level, samples a chip, only without a carrier, only with it)
+    moving: list[tuple[str, int, int, int]] = field(default_factory=list)
+    #: (samples a chip, lost, gained, lower bound on the share lost)
+    moving_low: list[tuple[int, int, int, float]] = field(default_factory=list)
     pd_rows: list[list[str]] = field(default_factory=list)
     pd_high: float = 0.0
     pd_low: float = 1.0
@@ -336,6 +354,8 @@ def characterise() -> Data:
     _sec_state(d)
     _sec_decoy(d)
     _sec_blocks(d)
+    _sec_moving(d)
+    _sec_verdict(d)
     return d
 
 
@@ -952,6 +972,188 @@ def _sec_blocks(d: Data) -> None:
 # ── 3. review ─────────────────────────────────────────────────────────
 
 
+def _sec_moving(d: Data) -> None:
+    """The chip clock runs with the carrier: both ends of the range."""
+    R.md("### 2.11 A moving emitter, with the carrier known")
+    R.md()
+    draws, fc = 40, 2.2e9
+    rows = []
+    # The noise a rail at SPC samples a chip: a level every burst decodes at,
+    # and the lowest one §2.5 decodes any burst at.
+    for name, sigma in (("high", 1.0), ("lowest", 2.2)):
+        esn0_db = 10 * np.log10(DATA_SF * SPC / (2 * sigma**2))
+        for spc in (2, 3, 4):
+            clean = np.repeat(BURST[::SPC], spc)
+            pad = np.zeros(40 * ACQ_SF * spc, np.complex64)
+            for ppm in (-25.0, 0.0, 25.0):
+                rng = np.random.default_rng(4225)
+                heard = DopplerChannel(
+                    fs=CHIP_RATE * spc, carrier_hz=fc, doppler_ppm=ppm
+                ).execute(np.concatenate([pad[:777], clean, pad]))
+                got = np.zeros((draws, 2), bool)
+                for k in range(draws):
+                    z = rng.standard_normal((heard.size, 2)) @ [1.0, 1j]
+                    x = heard + sigma * np.sqrt(spc / SPC) * z
+                    for j, carrier in enumerate((0.0, fc)):
+                        rx = DsssBurstReceiver(
+                            acq_code=ACQ_CODE,
+                            data_code=DATA_CODE,
+                            frame=FRAME,
+                            reps=REPS,
+                            spc=spc,
+                            chip_rate=CHIP_RATE,
+                            cn0_dbhz=55.0,
+                            doppler_uncertainty=abs(ppm) * 1e-6 * fc,
+                            carrier_hz=carrier,
+                        )
+                        rx.push(x.astype(np.complex64))
+                        got[k, j] = rx.events()["frame_valid"].any()
+                only_without = int((got[:, 0] & ~got[:, 1]).sum())
+                only_with = int((got[:, 1] & ~got[:, 0]).sum())
+                d.moving.append((name, spc, only_without, only_with))
+                rows.append(
+                    [
+                        f"{esn0_db:.1f}",
+                        str(spc),
+                        f"{ppm:+.0f}",
+                        *(str(n) for n in got.sum(axis=0)[::-1]),
+                    ]
+                )
+    R.md(
+        f"Through `DopplerChannel` at a {fc / 1e9:.1f} GHz carrier, {draws} "
+        "noise draws a row. This frame is short: its end moves by less than "
+        "a sample, so a receiver that is not told the carrier is a fair "
+        "control. Both get the same samples."
+    )
+    R.md()
+    R.table(
+        [
+            "Es/N0, dB",
+            "samples a chip",
+            "Doppler, ppm",
+            "decoded",
+            "decoded, no carrier",
+        ],
+        rows,
+    )
+    R.md()
+    # Paired, a sample rate at a time: were the two equally good, each burst
+    # that only one of them decodes would fall to either side with chance a
+    # half. The limit fails when the interval on the share lost lies wholly
+    # above a half; three intervals share a false-alarm chance of 1 in 40.
+    for spc in (2, 3, 4):
+        low = [m for m in d.moving if m[:2] == ("lowest", spc)]
+        lost, gained = sum(m[2] for m in low), sum(m[3] for m in low)
+        lo = wilson(lost, lost + gained, 1 - 0.05 / 3)[0]
+        d.moving_low.append((spc, lost, gained, lo))
+    R.md(
+        "At the lower level, bursts that decode only without the carrier, "
+        "and only with it: "
+        + "; ".join(
+            f"{lost} and {gained} at {spc} samples a chip"
+            for spc, lost, gained, _ in d.moving_low
+        )
+        + "."
+    )
+    R.md()
+
+
+def _sec_verdict(d: Data) -> None:
+    """`frame_valid` and its counts, for frames with different stages."""
+    R.md("### 2.12 The verdict, for frames of each kind")
+    R.md()
+    rows = []
+    rng = np.random.default_rng(4226)
+    for crc, rs, rand, hits in (
+        (1, 0, 0, 0),
+        (1, 0, 0, 1),
+        (1, 0, 1, 0),
+        (1, 0, 1, 1),
+        (0, 1, 0, 0),
+        (0, 1, 0, 1),
+        (0, 1, 0, 16),
+        (0, 1, 0, 17),
+        (1, 1, 1, 16),
+        (1, 1, 1, 17),
+        (0, 0, 1, 0),
+        (0, 0, 0, 0),
+    ):
+        f = FrameDesc()
+        f.add_field("sync", SYNC)
+        n_pay = 223 * 8 - 16 * crc if rs else PAYLOAD
+        f.add_field("payload", rng.integers(0, 2, n_pay).astype(np.uint8))
+        last, name = "payload", []
+        if crc:
+            last = "crc"
+            f.add_derived(last, 16)
+            f.add_stage_over(STAGE_CRC16, "payload", last)
+            name.append("CRC")
+        if rs:
+            last = "parity"
+            f.add_derived(last, 32 * 8)
+            f.add_stage_over(STAGE_RS, "payload", last, depth=1)
+            name.append("Reed-Solomon")
+        if rand:
+            f.add_stage_over(STAGE_RANDOMISE, "payload", last, depth=1)
+            name.append("randomizer")
+        f.build()
+        sent = f.bits().copy()
+        # One bit in each of `hits` octets behind the sync word.
+        sent[SYNC_LEN : SYNC_LEN + 8 * hits : 8] ^= 1
+        chips = np.concatenate(
+            [
+                np.tile(_sgn(ACQ_CODE), REPS),
+                np.kron(_sgn(sent), _sgn(DATA_CODE)),
+            ]
+        )
+        burst = np.repeat(chips, SPC).astype(np.complex64)
+        rx = DsssBurstReceiver(ACQ_CODE, DATA_CODE, f, reps=REPS, spc=SPC)
+        noise = rng.standard_normal(
+            (5000 + burst.size + rx.retain_span, 2)
+        ) @ [1.0, 1j]
+        x = (0.02 * noise).astype(np.complex64)
+        x[5000 : 5000 + burst.size] += burst
+        got = rx.push(x)
+        ev = rx.events()
+        first = int(np.flatnonzero(ev["preamble_start"] == 5000)[0])
+        e = ev[first]
+        want = f.check(got[first * f.nbits : (first + 1) * f.nbits])
+        same = int(e["frame_valid"]) == want.passed and all(
+            int(e[k]) == getattr(want, k)
+            for k in ("checked", "units", "ok", "corrected", "symbols")
+        )
+        label = " + ".join(name) or "nothing"
+        d.verdicts.append(
+            (label, hits, int(e["frame_valid"]), same, int(e["symbols"]))
+        )
+        rows.append(
+            [
+                label,
+                str(hits),
+                str(e["frame_valid"]),
+                f"{e['ok']} of {e['units']}",
+                str(e["symbols"]),
+            ]
+        )
+    R.md(
+        "One burst a row, with one bit inverted in each of the given number "
+        "of octets. Every stage is undone on a copy of the bits before the "
+        "frame is judged."
+    )
+    R.md()
+    R.table(
+        [
+            "the frame's stages",
+            "octets hit",
+            "`frame_valid`",
+            "checks good",
+            "`symbols`",
+        ],
+        rows,
+    )
+    R.md()
+
+
 def review(d: Data) -> None:
     R.md("## 3. Review — findings")
     R.md()
@@ -1237,6 +1439,42 @@ def limits(d: Data) -> None:
     R.limit(
         len(d.epoch_rows) == 5,
         "the epoch check spans five positions, not one",
+    )
+    R.limit(
+        sum(m[0] == "high" for m in d.moving) == 9
+        and not any(m[2] for m in d.moving if m[0] == "high"),
+        "with `carrier_hz` set, every burst of a receding, a still and an "
+        "approaching emitter that decodes without it decodes, at 2, 3 and 4 "
+        "samples a chip",
+    )
+    R.limit(
+        len(d.moving_low) == 3
+        and all(a + b > 0 and lo <= 0.5 for _, a, b, lo in d.moving_low),
+        "and at the lowest level this report decodes at, `carrier_hz` loses "
+        "no more bursts than it gains, at each of those sample rates (a "
+        "paired interval, 1 false alarm in 40)",
+    )
+    R.limit(
+        len(d.verdicts) == 12 and all(v[3] for v in d.verdicts),
+        "`frame_valid`, `checked`, `units`, `ok`, `corrected` and `symbols` "
+        "are what the frame's own `check()` says of the same bits, for a "
+        "frame with a CRC, a Reed-Solomon code, a randomizer, any of them "
+        "together, or none",
+    )
+    R.limit(
+        {(name, hits) for name, hits, valid, _, _ in d.verdicts if valid}
+        == {
+            ("CRC", 0),
+            ("CRC + randomizer", 0),
+            ("Reed-Solomon", 0),
+            ("Reed-Solomon", 1),
+            ("Reed-Solomon", 16),
+            ("CRC + Reed-Solomon + randomizer", 16),
+        }
+        and all(v[4] == v[1] for v in d.verdicts if v[2]),
+        "a randomized frame is valid when its CRC passes, a codeword with "
+        "up to 16 wrong octets is valid and `symbols` counts them, one with "
+        "17 is not, and a frame that nothing checks never is",
     )
     R.limit(
         len(d.code_rows) == 2,

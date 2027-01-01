@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import ntpath
 import re
 
+from lib.core.agent import agent
 from lib.core.common import Backend
 from lib.core.common import hashDBWrite
 from lib.core.common import isStackingAvailable
@@ -101,11 +102,24 @@ class Miscellaneous(object):
 
         if Backend.isOs(OS.WINDOWS):
             filename = posixToNtSlashes(filename)
-            cmd = "del /F /Q %s" % filename
+            cmd = "del /F /Q \"%s\"" % filename
         else:
-            cmd = "rm -f %s" % filename
+            cmd = "rm -f \"%s\"" % filename
 
         self.execCmd(cmd, silent=True)
+
+    def getFullTblName(self, tblName):
+        """
+        Returns name of the support table usable inside of a statement run as another DBMS user
+        """
+
+        # Note: provided user (with --dbms-cred) can have a different default database and/or schema
+        if conf.dbmsCred and Backend.isDbms(DBMS.MSSQL):
+            prefix = unArrayizeValue(inject.getValue("QUOTENAME(DB_NAME())+'.'+QUOTENAME(SCHEMA_NAME())", safeCharEncode=False))
+            if prefix:
+                tblName = "%s.%s" % (prefix, tblName)
+
+        return tblName
 
     def createSupportTbl(self, tblName, tblField, tblType):
         inject.goStacked("DROP TABLE %s" % tblName, silent=True)
@@ -127,7 +141,12 @@ class Miscellaneous(object):
             self.delRemoteFile(self.webStagerFilePath)
             self.delRemoteFile(self.webBackdoorFilePath)
 
-        if (not isStackingAvailable() or kb.udfFail) and not conf.direct:
+            if self.webRunCmdFilePath:  # Note: can't be deleted by itself while being run
+                warnMsg = "remember that the file '%s' can only be " % self.webRunCmdFilePath
+                warnMsg += "deleted manually"
+                logger.warning(warnMsg)
+
+        if (not isStackingAvailable() or kb.udfFail) and not conf.direct and not kb.get("gadget"):
             return
 
         if any((conf.osCmd, conf.osShell)) and Backend.isDbms(DBMS.PGSQL) and kb.copyExecTest:
@@ -153,6 +172,12 @@ class Miscellaneous(object):
 
         if not onlyFileTbl:
             inject.goStacked("DROP TABLE %s" % self.cmdTblName, silent=True)
+            self.envInitialized = False  # Note: support table has to be recreated for a next command (e.g. --os-cmd with --reg-read)
+            self.createdUdf, self.udfToCreate = set(), set()  # Note: same goes for the removed UDFs
+
+            if kb.get("plExecFunc"):
+                inject.goStacked("DROP FUNCTION %s(text)" % kb.plExecFunc, silent=True)
+                kb.plExecFunc = None
 
             if Backend.isDbms(DBMS.MSSQL):
                 udfDict = {"master..new_xp_cmdshell": {}}
@@ -170,8 +195,14 @@ class Miscellaneous(object):
                         inp = ", ".join(i for i in inpRet["input"])
                         dropStr += "(%s)" % inp
 
+                    elif Backend.isDbms(DBMS.MSSQL):    # Note: created as a stored procedure, while DROP doesn't support name of the database
+                        dropStr = "EXEC master..sp_executesql N'DROP PROCEDURE %s'" % udf.split('.')[-1]
+
                     logger.debug("removing UDF '%s'" % udf)
-                    inject.goStacked(dropStr, silent=True)
+                    inject.goStacked(agent.runAsDBMSUser(dropStr) if Backend.isDbms(DBMS.MSSQL) else dropStr, silent=True)
+
+                    if Backend.isDbms(DBMS.MSSQL) and getattr(self, "xpCmdshellStr", "").endswith("new_xp_cmdshell"):
+                        self.xpCmdshellStr, kb.xpCmdshellAvailable = "master..xp_cmdshell", False  # Note: has to be created again
 
             logger.info("database management system cleanup finished")
 
@@ -194,7 +225,8 @@ class Miscellaneous(object):
 
         if not choice or choice == '1':
             choice = '1'
-            condParam = " LIKE '%%%s%%'"
+            # Note: names are being compared in a case-sensitive manner on others too, though those are regularly in an upper case (i.e. already folded)
+            condParam = " %s '%%%%%%s%%%%'" % ("ILIKE" if Backend.getIdentifiedDbms() in (DBMS.PGSQL, DBMS.CLICKHOUSE, DBMS.CRATEDB, DBMS.MONETDB, DBMS.VERTICA) else "LIKE")
         elif choice == '2':
             condParam = "='%s'"
         else:

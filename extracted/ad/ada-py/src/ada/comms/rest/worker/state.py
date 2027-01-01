@@ -28,6 +28,8 @@ def _scope_of(job: Job) -> Scope:
         return Scope.user(job.scope_id)
     if job.scope_kind == "corpus" and job.scope_id:
         return Scope.corpus(job.scope_id)
+    if job.scope_kind == "report" and job.scope_id:
+        return Scope(kind="report", id=job.scope_id)
     if job.scope_kind == "providers":
         return Scope.providers()
     return Scope.shared()
@@ -47,17 +49,6 @@ def _touch_liveness() -> None:
             fh.write(str(time.time()))
     except OSError:
         logger.debug("worker: liveness touch failed", exc_info=True)
-
-
-# Per-source-suffix sidecar files that the worker co-downloads next to
-# the main payload so format-specific readers find them by basename.
-# Keep this conservative — a 404 on an absent sibling is silent, but
-# we still pay one S3 HEAD per attempt. Add entries here as readers
-# grow new sidecar needs; ``.adapy_fem.json`` is the code_aster
-# lineage + per-element tessellation companion.
-_SIDECAR_SIBLINGS: dict[str, tuple[str, ...]] = {
-    ".rmed": (".adapy_fem.json",),
-}
 
 
 # Set once at worker startup from ``ADA_IMAGE_TAG`` (helm chart

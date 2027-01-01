@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 from pydantic.fields import FieldInfo
 
-from .component import ComponentModel
+from .component import ATTR_ORDER, ComponentModel
 from .parsing.component import ParsedComponent
 from .parsing.property import ParsedProperty
-from .types import ExtraProperty, Geo
-from .types.data_types import _split_unescaped
+from .types import ExtraProperty, Geo, Link, StructuredData
+from .types.data_types import PropertySpec, _split_unescaped
+from .types.uri import StrictUri
 
 __all__ = ["Location"]
 
@@ -40,8 +41,27 @@ class Location(ComponentModel):
     single `LOCATION-TYPE` property, and §7.2 forbids repeating the property.
     """
 
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the location (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the location (RFC 9253 Section 8.2)."""
+
+    structured_data: list[StructuredData] = Field(
+        alias="structured-data", default_factory=list
+    )
+    """Machine-readable structured data for the location (RFC 9073 Section 6.6)."""
+
     extras: list[ExtraProperty] = Field(default_factory=list)
-    """Additional properties such as `STRUCTURED-DATA`, `X-*`, or IANA extensions."""
+    """Additional properties such as `X-*` or IANA extensions."""
 
     @classmethod
     def _parse_property(
@@ -51,6 +71,12 @@ class Location(ComponentModel):
         if field_type.alias == _LOCATION_TYPE:
             if len(props) > 1:
                 raise ValueError(f"Expected one value for field: {name}")
+            # RFC 9073 §5.1 / §7.2: LOCATION-TYPE is single-instance on the wire
+            # even though its comma-separated values are stored as list[str].
+            if props[0].get_parameter_value(ATTR_ORDER) is not None:
+                raise ValueError(
+                    "Parameter 'ORDER' must not be applied to single-instance property 'LOCATION-TYPE'"
+                )
             sub_props = [
                 ParsedProperty(name=name, value=part, params=props[0].params)
                 for part in _split_unescaped(props[0].value, ",")

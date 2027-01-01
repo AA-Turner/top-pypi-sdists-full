@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -20,7 +20,7 @@ def tamper(payload, **kwargs):
 
     Requirement:
         * MySQL
-        * MsSQL
+        * Microsoft SQL Server
 
     Notes:
         * Reference: https://media.blackhat.com/us-13/US-13-Salgado-SQLi-Optimization-and-Obfuscation-Techniques-Slides.pdf
@@ -29,4 +29,4 @@ def tamper(payload, **kwargs):
     '1e0UNION ALL SELECT'
     """
 
-    return re.sub(r"(?i)(\d+)\s+(UNION )", r"\g<1>e0\g<2>", payload) if payload else payload
+    return re.sub(r"(?i)\b(\d+)\s+(UNION )", r"\g<1>e0\g<2>", payload) if payload else payload

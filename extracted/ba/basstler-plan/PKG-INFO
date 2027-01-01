@@ -1,0 +1,19 @@
+Metadata-Version: 2.5
+Name: basstler-plan
+Version: 7.33.3
+Summary: Plans and their items, kept on the personal-notes branch.
+Project-URL: Source, https://github.com/KAOS-public/basstler
+Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues
+Author-email: Abdelrhman Bassiouny <bido.bassuny@gmail.com>
+License-Expression: Apache-2.0
+Requires-Python: >=3.12
+Requires-Dist: basstler-core==7.33.3
+Requires-Dist: basstler-git==7.33.3
+Requires-Dist: basstler-github==7.33.3
+Requires-Dist: basstler-notes==7.33.3
+Requires-Dist: basstler-reviews==7.33.3
+Requires-Dist: basstler-stack==7.33.3
+Requires-Dist: cyclopts>=5.3
+Requires-Dist: pydantic>=2.12
+Requires-Dist: pyyaml>=6.0.1
+Requires-Dist: rustworkx>=0.15

@@ -1,0 +1,259 @@
+/**
+ * @file pulseg_math.c
+ * @brief Numeric helpers shared across the library.
+ *
+ * Integration, slew, interpolation, rotation and FFT convolution. Nothing
+ * here knows about sequences; keep it that way, since the vendor PNS plug-ins
+ * link against these directly.
+ */
+
+#include <math.h>
+#include <string.h>
+
+#include "pulseg_internal.h"
+
+/* ================================================================== */
+/*  Array statistics                                                  */
+/* ================================================================== */
+
+float pulseg__get_max_abs_real(const float *samples, int n)
+{
+    int i;
+    float max_abs = 0.0f;
+    float abs_val;
+
+    if (!samples || n <= 0)
+        return 0.0f;
+
+    for (i = 0; i < n; ++i)
+    {
+        abs_val = (float)fabs(samples[i]);
+        if (abs_val > max_abs)
+            max_abs = abs_val;
+    }
+    return max_abs;
+}
+
+/* ================================================================== */
+/*  Trapezoidal integration                                           */
+/* ================================================================== */
+
+float pulseg__trapz_real_uniform(const float *s, int n, float dt)
+{
+    int i;
+    float sum = 0.0f;
+
+    if (!s || n < 2 || dt <= 0.0f)
+        return 0.0f;
+
+    for (i = 1; i < n; ++i)
+        sum += 0.5f * (s[i - 1] + s[i]) * dt;
+
+    return sum;
+}
+
+float pulseg__trapz_real_nonuniform(const float *s, const float *t, int n)
+{
+    int i;
+    float sum = 0.0f;
+    float dt;
+
+    if (!s || !t || n < 2)
+        return 0.0f;
+
+    for (i = 1; i < n; ++i)
+    {
+        dt = t[i] - t[i - 1];
+        if (dt > 0.0f)
+            sum += 0.5f * (s[i - 1] + s[i]) * dt;
+    }
+    return sum;
+}
+
+/* ================================================================== */
+/*  Slew rate                                                         */
+/* ================================================================== */
+
+float pulseg__max_slew_real_uniform(const float *s, int n, float dt)
+{
+    int i;
+    float max_slew = 0.0f;
+    float slew;
+
+    if (!s || n < 2 || dt <= 0.0f)
+        return 0.0f;
+
+    for (i = 1; i < n; ++i)
+    {
+        slew = (float)fabs((s[i] - s[i - 1]) / dt);
+        if (slew > max_slew)
+            max_slew = slew;
+    }
+    return max_slew;
+}
+
+float pulseg__max_slew_real_nonuniform(const float *s, const float *t, int n)
+{
+    int i;
+    float max_slew = 0.0f;
+    float dt, slew;
+
+    if (!s || !t || n < 2)
+        return 0.0f;
+
+    for (i = 1; i < n; ++i)
+    {
+        dt = t[i] - t[i - 1];
+        if (dt > 0.0f)
+        {
+            slew = (float)fabs((s[i] - s[i - 1]) / dt);
+            if (slew > max_slew)
+                max_slew = slew;
+        }
+    }
+    return max_slew;
+}
+
+/* ================================================================== */
+/*  Quaternion to rotation matrix                                     */
+/* ================================================================== */
+
+void pulseg__quaternion_to_matrix(float *matrix, const float *quat)
+{
+    float w = quat[0];
+    float x = quat[1];
+    float y = quat[2];
+    float z = quat[3];
+    float norm, inv_norm;
+    float xx, yy, zz, xy, xz, yz, wx, wy, wz;
+
+    norm = (float)sqrt(w * w + x * x + y * y + z * z);
+    if (norm > 1e-9f)
+    {
+        inv_norm = 1.0f / norm;
+        w *= inv_norm;
+        x *= inv_norm;
+        y *= inv_norm;
+        z *= inv_norm;
+    }
+    else
+    {
+        /* degenerate quaternion -- return identity */
+        matrix[0] = 1.0f;
+        matrix[1] = 0.0f;
+        matrix[2] = 0.0f;
+        matrix[3] = 0.0f;
+        matrix[4] = 1.0f;
+        matrix[5] = 0.0f;
+        matrix[6] = 0.0f;
+        matrix[7] = 0.0f;
+        matrix[8] = 1.0f;
+        return;
+    }
+
+    xx = x * x;
+    yy = y * y;
+    zz = z * z;
+    xy = x * y;
+    xz = x * z;
+    yz = y * z;
+    wx = w * x;
+    wy = w * y;
+    wz = w * z;
+
+    matrix[0] = 1.0f - 2.0f * (yy + zz);
+    matrix[1] = 2.0f * (xy - wz);
+    matrix[2] = 2.0f * (xz + wy);
+    matrix[3] = 2.0f * (xy + wz);
+    matrix[4] = 1.0f - 2.0f * (xx + zz);
+    matrix[5] = 2.0f * (yz - wx);
+    matrix[6] = 2.0f * (xz - wy);
+    matrix[7] = 2.0f * (yz + wx);
+    matrix[8] = 1.0f - 2.0f * (xx + yy);
+}
+
+/* ================================================================== */
+/*  Identity check for a 3x3 rotation matrix                          */
+/* ================================================================== */
+
+int pulseg__is_identity3(const float *matrix)
+{
+    static const float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    int i;
+    for (i = 0; i < 9; ++i)
+        if ((float)fabs(matrix[i] - I[i]) > 1e-7f)
+            return 0;
+    return 1;
+}
+
+/* ================================================================== */
+/*  1-D linear interpolation                                          */
+/* ================================================================== */
+
+void pulseg__interp1_linear(
+    float *out,
+    const float *x,
+    int nx,
+    const float *xp,
+    const float *fp,
+    int nxp)
+{
+    int i, j;
+    float t;
+
+    if (!x || !xp || !fp || !out || nx <= 0 || nxp <= 0)
+        return;
+
+    if (nxp == 1)
+    {
+        for (i = 0; i < nx; ++i)
+            out[i] = fp[0];
+        return;
+    }
+
+    j = 0;
+    for (i = 0; i < nx; ++i)
+    {
+        if (x[i] <= xp[0])
+        {
+            out[i] = fp[0];
+            continue;
+        }
+        if (x[i] >= xp[nxp - 1])
+        {
+            out[i] = fp[nxp - 1];
+            continue;
+        }
+        while (j < nxp - 2 && xp[j + 1] < x[i])
+            ++j;
+
+        t = (x[i] - xp[j]) / (xp[j + 1] - xp[j]);
+        out[i] = fp[j] + t * (fp[j + 1] - fp[j]);
+    }
+}
+
+void pulseg__interp1_linear_complex(
+    float *out_re,
+    float *out_im,
+    const float *x,
+    int nx,
+    const float *xp,
+    const float *fp_re,
+    const float *fp_im,
+    int nxp)
+{
+    pulseg__interp1_linear(out_re, x, nx, xp, fp_re, nxp);
+    pulseg__interp1_linear(out_im, x, nx, xp, fp_im, nxp);
+}
+
+/* ================================================================== */
+/*  Next power of two                                                 */
+/* ================================================================== */
+
+size_t pulseg__next_pow2(size_t x)
+{
+    size_t v = 1;
+    while (v < x)
+        v <<= 1;
+    return v;
+}

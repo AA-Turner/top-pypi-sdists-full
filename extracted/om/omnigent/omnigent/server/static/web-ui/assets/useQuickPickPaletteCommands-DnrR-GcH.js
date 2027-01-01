@@ -1,0 +1,1 @@
+import{s as e}from"./capabilities-DTCwIQwb.js";import{n as t}from"./CapabilitiesContext-Bmm07QUw.js";import{s as n}from"./paletteCommands-uL4NvlcP.js";var r=[];function i(){return e(t(),`quick_pick_palette`)}function a(e,t,a){n(e,t,i()?a:r)}export{i as n,a as t};

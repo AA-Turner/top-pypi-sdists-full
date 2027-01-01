@@ -99,6 +99,7 @@ GENERATE_TYPES: tuple[str, ...] = (
     "audio",
     "video",
     "cinematic-video",
+    "comic",
     "slide-deck",
     "quiz",
     "flashcards",
@@ -135,12 +136,17 @@ class ArtifactGenerate(BaseModel):
     language: str | None = None
     report_format: str | None = None
     audio_format: str | None = None
+    duration_minutes: int | None = None
+    archetype: str | None = None
     audio_length: str | None = None
     quantity: str | None = None
     difficulty: str | None = None
     video_format: str | None = None
     style: str | None = None
     style_prompt: str | None = None
+    comic_style: str | None = None
+    comic_length: str | None = None
+    comic_orientation: str | None = None
     deck_format: str | None = None
     deck_length: str | None = None
     orientation: str | None = None
@@ -205,6 +211,8 @@ async def generate(
         # quiz/flashcards omit the language slot unless one is given.
         language=body.language or (UNSET if body.type in ("quiz", "flashcards") else "en"),
         instructions=instructions,
+        duration_minutes=body.duration_minutes,
+        archetype=body.archetype,
         option_values={
             "report_format": body.report_format,
             "audio_format": body.audio_format,
@@ -214,6 +222,9 @@ async def generate(
             "video_format": body.video_format,
             "style": body.style,
             "style_prompt": body.style_prompt,
+            "comic_style": body.comic_style,
+            "comic_length": body.comic_length,
+            "comic_orientation": body.comic_orientation,
             "deck_format": body.deck_format,
             "deck_length": body.deck_length,
             "orientation": body.orientation,

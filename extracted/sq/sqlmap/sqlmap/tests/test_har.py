@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Tests for lib/utils/har.py -- HAR (HTTP Archive) collector and HTTP
@@ -9,7 +9,11 @@ request/response parsing used by sqlmap's --har-file feature.
 """
 
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -68,6 +72,42 @@ class TestHTTPCollectorFactory(unittest.TestCase):
         self.assertIsInstance(c, H.HTTPCollector)
 
 
+class TestEarlyExit(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp()  # Note: user's own (session, history, etc.) files must stay as they are
+        self.env = dict(os.environ, HOME=self.home, XDG_DATA_HOME=self.home, LOCALAPPDATA=self.home)
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_no_collector(self):
+        # an error in the (early) initialization phase, i.e. before the collector gets created
+        handle, path = tempfile.mkstemp(suffix=".har")
+        os.close(handle)
+        try:
+            process = subprocess.Popen([sys.executable, "-B", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sqlmap.py"), "-u", "http://127.0.0.1:1/?id=1", "--batch", "--har=%s" % path, "--tamper=nonexisting"], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            output = process.communicate(b"")[0]
+        finally:
+            os.remove(path)
+        self.assertIn(b"does not exist", output)
+        self.assertNotIn(b"Traceback", output)
+
+    def test_full_disk(self):
+        if not os.path.exists("/dev/full"):
+            self.skipTest("/dev/full needed")
+        process = subprocess.Popen([sys.executable, "-B", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sqlmap.py"), "-u", "http://127.0.0.1:1/?id=1", "--batch", "--retries=0", "--har=/dev/full"], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = process.communicate(b"")[0]
+        self.assertIn(b"unable to write HAR file", output)
+        self.assertNotIn(b"Traceback", output)
+
+
+class TestHTTP2(unittest.TestCase):
+    def test_request(self):
+        for version in (b"HTTP/2.0", b"HTTP/2", b"HTTP/1.1"):
+            request = H.HTTPRequest(b"GET /a?b=HTTP/2.0 " + version + b"\r\nHost: x\r\n\r\n")
+            self.assertEqual((request.command, request.path, request.headers["Host"]), ("GET", "/a?b=HTTP/2.0", "x"))
+
+
 class TestEntry(unittest.TestCase):
     def test_toDict(self):
         req = H.Request("GET", "/path", "HTTP/1.1",
@@ -80,7 +120,7 @@ class TestEntry(unittest.TestCase):
         self.assertEqual(d["request"]["method"], "GET")
         self.assertEqual(d["response"]["status"], 200)
         self.assertEqual(d["time"], 1000000)
-        self.assertIn("startedDateTime", d)
+        self.assertTrue(re.search(r"T\d\d:\d\d:\d\d(\.\d+)?[+-]\d\d:\d\d\Z", d["startedDateTime"]), d["startedDateTime"])
 
 
 class TestRequest(unittest.TestCase):
@@ -203,6 +243,13 @@ class TestResponse(unittest.TestCase):
                           {"Content-Type": "text/plain"}, b"plain text")
         d = resp.toDict()
         self.assertEqual(d["content"]["text"], "plain text")
+
+
+class TestChunkedResponse(unittest.TestCase):
+    def test_body_is_kept(self):
+        for body in (b"0", b"00", b"3\r\nabcdef", b"<html></html>"):
+            response = H.Response.parse(b"HTTP response [#1] (200 OK):\r\nTransfer-Encoding: chunked\r\n\r\n" + body)
+            self.assertEqual(response.content, body)
 
 
 if __name__ == "__main__":

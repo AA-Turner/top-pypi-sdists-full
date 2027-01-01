@@ -5,6 +5,7 @@ from collections import Counter as _Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import groupby
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 
@@ -12,9 +13,13 @@ import numpy as np
 
 from ada.base.physical_objects import BackendGeom
 from ada.base.types import GeomRepr
-from ada.cad import active_backend, is_shape_handle
+from ada.cad import active_backend, backend_for_body, edge_polylines, is_shape_handle
 from ada.cad.exceptions import UnableToCreateTesselationFromSolidOCCGeom
+from ada.cad.mesh import OCC_MESHING_NAMES, TriangleMesh
+from ada.cad.mesh import vertex_normals as _vertex_normals
+from ada.cad.no_kernel import NoCadKernelError
 from ada.config import logger
+from ada.deprecation import lazy_reexport
 from ada.geom import Geometry
 from ada.geom.curves import CURVE_GEOM_TUPLE as _CURVE_GEOM_TUPLE
 from ada.visit.colors import Color
@@ -26,11 +31,15 @@ from ada.visit.render_params import RenderParams
 
 if TYPE_CHECKING:
     import trimesh
-    from OCC.Core.TopoDS import TopoDS_Edge, TopoDS_Shape
 
     from ada.api.spatial import Part
+    from ada.cad import ShapeHandle
     from ada.cad.tess_settings import TessSettings
     from ada.cadit.ifc.store import IfcStore
+
+
+# The names that moved to the OCC adapter, still importable from here.
+__getattr__, __dir__ = lazy_reexport(__name__, "ada.cad.mesh", OCC_MESHING_NAMES, warn=False)
 
 
 def _is_topods_shape(shape) -> bool:
@@ -323,33 +332,10 @@ def _shapefix_for_mesh(occ_geom):
 
 
 @dataclass
-class TriangleMesh:
-    positions: np.ndarray
-    faces: np.ndarray
-    edges: np.ndarray = None
-    normals: np.ndarray = None
-
-
-@dataclass
 class LineMesh:
     positions: np.ndarray
     indices: np.ndarray
     normals: np.ndarray = None
-
-
-def _vertex_normals(positions: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """Per-vertex normals (flat float32, len == len(positions)) from triangle
-    faces by area-weighted accumulation + normalization. Used for backend
-    tessellators that return positions + indices but no normals."""
-    verts = positions.reshape(-1, 3)
-    tris = faces.reshape(-1, 3).astype(np.int64)
-    normals = np.zeros_like(verts)
-    fn = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]], verts[tris[:, 2]] - verts[tris[:, 0]])
-    for k in range(3):
-        np.add.at(normals, tris[:, k], fn)
-    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-    lengths[lengths == 0] = 1.0
-    return (normals / lengths).reshape(-1).astype("float32")
 
 
 def _emit_with_geom_transforms(ms: "MeshStore", ada_obj):
@@ -422,29 +408,21 @@ def _thicken_face_mesh(positions: np.ndarray, faces: np.ndarray, thickness: floa
     return pos2, idx2
 
 
-def tessellate_edges(shape: TopoDS_Edge, deflection=0.01) -> LineMesh:
-    """Discretize an edge / wire (or any shape's edges) into a GL_LINES mesh.
+def _has_faces(shape: ShapeHandle) -> bool:
+    return bool((backend_for_body(shape) or active_backend()).faces(shape))
+
+
+def tessellate_edges(shape: ShapeHandle, deflection=0.01) -> LineMesh:
+    """Discretize an edge / wire (or any shape's edges) into a GL_LINES mesh, on any CAD backend.
+
+    Raises ``ada.cad.exceptions.UnableToSampleEdges`` when the backend cannot sample the edges.
 
     Indices are emitted as endpoint PAIRS (``i0,i1, i1,i2, ...``) — the glTF store reshapes
     them to ``(n/2, 2)`` segments — not a sequential strip, so a wire of several edges renders
     as one connected polyline rather than disjoint hops."""
-    from OCC.Core.TopAbs import TopAbs_EDGE
-    from OCC.Extend.TopologyUtils import TopologyExplorer, discretize_edge
-
-    if shape.ShapeType() == TopAbs_EDGE:
-        edges = [shape]
-    else:
-        # A shape with no edges at all (e.g. an empty compound from a
-        # geometry-less STEP product) has nothing to discretize — passing the
-        # shape itself would trip discretize_edge's TopoDS_Edge assert.
-        edges = list(TopologyExplorer(shape).edges())
-
     verts: list = []
     indices: list = []
-    for edge in edges:
-        pts = discretize_edge(edge, deflection=deflection)
-        if len(pts) < 2:
-            continue
+    for pts in edge_polylines(shape, deflection):
         base = len(verts) // 3
         verts.extend(c for p in pts for c in (float(p[0]), float(p[1]), float(p[2])))
         for i in range(len(pts) - 1):
@@ -454,312 +432,40 @@ def tessellate_edges(shape: TopoDS_Edge, deflection=0.01) -> LineMesh:
     return LineMesh(np.array(verts, dtype=np.float32), np.array(indices, dtype=np.uint32))
 
 
-def _tessellate_brepmesh(shape, linear_deflection: float, angular_deflection: float, relative: bool) -> "TriangleMesh":
-    """Tessellate via BRepMesh with an EXPLICIT linear + angular deflection and extract
-    the per-face triangles (unwelded, 3 verts/tri, with area-weighted vertex normals).
+@lru_cache(maxsize=None)
+def _warn_once(message: str) -> None:
+    logger.warning(message)
 
-    Unlike ShapeTesselator — which only exposes a single relative ``mesh_quality`` and no
-    angular control — this gives curvature-adaptive smoothness: the angular deflection
-    sets a minimum facet count around any curve regardless of size, and an *absolute*
-    linear deflection adds facets in proportion to a curve's radius (matching step2glb's
-    1 mm + 25° model). Used when ADA_TESS_LINEAR_DEFLECTION is configured."""
-    from OCC.Core.Bnd import Bnd_Box
-    from OCC.Core.BRep import BRep_Tool
-    from OCC.Core.BRepBndLib import brepbndlib
-    from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
-    from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_REVERSED
-    from OCC.Core.TopExp import TopExp_Explorer
-    from OCC.Core.TopLoc import TopLoc_Location
-    from OCC.Core.TopoDS import topods
 
-    # Runaway clip reference: the shape's TIGHT geometric bbox, taken BEFORE meshing (the
-    # shape arrives unmeshed; useTriangulation=True then yields the true extent). At a fine
-    # absolute deflection an over-covered B-spline face — a param-extent / natural-bound
-    # rebuild that spans more UV than its true trim — meshes well outside the real solid
-    # and "explodes" the part. Triangle vertices on a healthy face sit on the surface, so
-    # they cannot leave the tight bbox by more than a small margin; anything past 10% of
-    # the diagonal is a phantom and is dropped. NB: must use the tight bbox, not an edge
-    # hull — brepbndlib over-estimates B-spline EDGE bounds 5-6x (control polygon), which
-    # silently defeats any edge-based guard.
-    ref = Bnd_Box()
+def tessellate_shape(shape: ShapeHandle, quality=1.0, render_edges=False, parallel=True) -> TriangleMesh:
+    """Mesh a CAD body at its backend's default density, with normals, on the backend that made it.
+
+    ``quality`` and ``render_edges`` are ``quality`` and ``edges`` of ``CadBackend.tessellate``. A
+    backend that has neither (adacpp) meshes without them, and a warning says so once per process.
+    ``parallel`` lets the kernel use several threads. A body with nothing to mesh gives an empty mesh.
+
+    Raises what the backend raises when it cannot mesh the body: pythonocc's
+    ``UnableToCreateTesselationFromSolidOCCGeom``, adacpp's ``RuntimeError``."""
+    # A body no backend knows as its own is the active one's to accept or refuse.
+    backend = backend_for_body(shape) or active_backend()
     try:
-        brepbndlib.Add(shape, ref, True)
-    except Exception:  # noqa: BLE001
-        pass
-    clip_lo = clip_hi = None
-    if not ref.IsVoid():
-        rx0, ry0, rz0, rx1, ry1, rz1 = ref.Get()
-        pad = 0.1 * ((rx1 - rx0) ** 2 + (ry1 - ry0) ** 2 + (rz1 - rz0) ** 2) ** 0.5 + 1e-6
-        clip_lo = (rx0 - pad, ry0 - pad, rz0 - pad)
-        clip_hi = (rx1 + pad, ry1 + pad, rz1 + pad)
-
-    BRepMesh_IncrementalMesh(shape, linear_deflection, relative, angular_deflection, True)
-    verts: list = []
-    exp = TopExp_Explorer(shape, TopAbs_FACE)
-    while exp.More():
-        face = topods.Face(exp.Current())
-        loc = TopLoc_Location()
-        tri = BRep_Tool.Triangulation(face, loc)
-        if tri is not None:
-            trsf = loc.Transformation()
-            rev = face.Orientation() == TopAbs_REVERSED
-            for i in range(1, tri.NbTriangles() + 1):
-                a, b, c = tri.Triangle(i).Get()
-                if rev:
-                    a, c = c, a
-                pts = [tri.Node(ni).Transformed(trsf) for ni in (a, b, c)]
-                if clip_lo is not None and any(
-                    p.X() < clip_lo[0]
-                    or p.X() > clip_hi[0]
-                    or p.Y() < clip_lo[1]
-                    or p.Y() > clip_hi[1]
-                    or p.Z() < clip_lo[2]
-                    or p.Z() > clip_hi[2]
-                    for p in pts
-                ):
-                    continue  # phantom triangle outside the real solid — drop it
-                for p in pts:
-                    verts.extend((p.X(), p.Y(), p.Z()))
-        exp.Next()
-    positions = np.asarray(verts, dtype="float32")
-    if not positions.size:
-        return TriangleMesh(positions, np.arange(0, dtype="uint32"), None, positions)
-    faces = np.arange(positions.size // 3, dtype="uint32")
-    normals = _vertex_normals(positions, faces)
+        mesh = backend.tessellate(shape, quality=quality, edges=render_edges, parallel=parallel, empty_ok=True)
+    except NotImplementedError as e:
+        if quality == 1.0 and not render_edges:
+            raise
+        _warn_once(f"tessellation: meshing without quality={quality}, render_edges={render_edges}: {e}")
+        mesh = backend.tessellate(shape, parallel=parallel, empty_ok=True)
+    if isinstance(mesh, TriangleMesh):
+        return mesh
+    positions = np.ascontiguousarray(mesh.positions, dtype="float32")
+    faces = np.ascontiguousarray(mesh.indices, dtype="uint32")
+    normals = getattr(mesh, "normals", None)
+    if normals is None or len(normals) != len(positions):
+        normals = _vertex_normals(positions, faces)
     return TriangleMesh(positions, faces, None, normals)
 
 
-def tessellate_advanced_face(face: TopoDS_Shape, linear_deflection=0.1, angular_deflection=0.1, relative=True) -> None:
-    from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
-
-    # Perform tessellation using BRepMesh_IncrementalMesh
-    mesh = BRepMesh_IncrementalMesh(face, linear_deflection, relative, angular_deflection)
-    if not mesh.IsDone():
-        raise RuntimeError("Tessellation failed")
-
-    mesh.Perform()
-
-
-def _edge_hull_box(shape):
-    """Union bbox of the shape's edge curves plus its bounded closed surfaces
-    (sphere/torus). Face interiors are excluded on purpose: a face whose wire
-    failed to trim an infinite surface (cylinder/cone) poisons any face-inclusive
-    bbox, while its boundary edges remain finite. Returns (xmin..zmax) or None."""
-    from OCC.Core.Bnd import Bnd_Box
-    from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
-    from OCC.Core.BRepBndLib import brepbndlib
-    from OCC.Core.GeomAbs import GeomAbs_Sphere, GeomAbs_Torus
-    from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE
-    from OCC.Core.TopExp import TopExp_Explorer
-
-    box = Bnd_Box()
-    exp = TopExp_Explorer(shape, TopAbs_EDGE)
-    while exp.More():
-        try:
-            brepbndlib.Add(exp.Current(), box, False)
-        except Exception:  # noqa: BLE001 - one bad edge must not void the hull
-            pass
-        exp.Next()
-    fexp = TopExp_Explorer(shape, TopAbs_FACE)
-    while fexp.More():
-        try:
-            ad = BRepAdaptor_Surface(fexp.Current())
-            t = ad.GetType()
-            if t in (GeomAbs_Sphere, GeomAbs_Torus):
-                if t == GeomAbs_Sphere:
-                    s = ad.Sphere()
-                    c, r = s.Location(), s.Radius()
-                else:
-                    s = ad.Torus()
-                    c, r = s.Location(), s.MajorRadius() + s.MinorRadius()
-                box.Update(c.X() - r, c.Y() - r, c.Z() - r, c.X() + r, c.Y() + r, c.Z() + r)
-        except Exception:  # noqa: BLE001
-            pass
-        fexp.Next()
-    if box.IsVoid():
-        return None
-    return box.Get()
-
-
-def _drop_runaway_triangles(shape, np_vertices, np_normals):
-    """ShapeTesselator output is an unindexed triangle soup. A face whose wire
-    failed to trim an infinite surface can mesh with interior vertices flying
-    kilometres out (worst on sewn solids, where ShapeFix/sewing rebuilds pcurves) —
-    a single such face explodes the converted model's bounding box. Drop every
-    triangle with a vertex outside the shape's edge hull inflated by 10x its
-    diagonal; legitimate surface bulge between edges is well under 1x."""
-    hull = _edge_hull_box(shape)
-    if hull is None:
-        return np_vertices, np_normals
-    xmin, ymin, zmin, xmax, ymax, zmax = hull
-    lo = np.array([xmin, ymin, zmin], dtype="float64")
-    hi = np.array([xmax, ymax, zmax], dtype="float64")
-    pad = 10.0 * max(float(np.linalg.norm(hi - lo)), 1e-6)
-    tri = np_vertices.reshape(-1, 3, 3)
-    ok = ((tri >= (lo - pad)) & (tri <= (hi + pad))).all(axis=(1, 2))
-    if bool(ok.all()):
-        return np_vertices, np_normals
-    np_vertices = np.ascontiguousarray(tri[ok].reshape(-1))
-    if np_normals is not None and np_normals.size:
-        np_normals = np.ascontiguousarray(np_normals.reshape(-1, 3, 3)[ok].reshape(-1))
-    return np_vertices, np_normals
-
-
-def _empty_triangle_mesh() -> TriangleMesh:
-    e = np.empty(0, dtype="float32")
-    return TriangleMesh(e, np.empty(0, dtype="uint32"), None, e)
-
-
-def _has_meshable_extent(shape: TopoDS_Shape) -> bool:
-    """False when ``shape`` has nothing to triangulate — an empty body or a
-    void / zero-extent bounding box.
-
-    ``ShapeTesselator.Compute`` derives a *relative* linear deflection from the
-    shape's bounding box, so a void/zero-extent box yields deflection 0 and OCC
-    raises ``std::invalid_argument("The deviation must be greater than 0")``.
-    That's a plain C++ exception (not a ``Standard_Failure``), so pythonocc
-    doesn't translate it to a Python ``RuntimeError`` — it escapes the
-    try/except in :func:`tessellate_shape` and ``std::terminate``\\s the whole
-    process. Empty bodies turn up from round-trips that drop geometry (e.g. a
-    FEM deck whose elements don't convert exports an empty STEP compound), so
-    guard rather than crash."""
-    from OCC.Core.Bnd import Bnd_Box
-
-    try:
-        from OCC.Core.BRepBndLib import brepbndlib
-
-        _add = brepbndlib.Add
-    except (ImportError, AttributeError):
-        from OCC.Core.BRepBndLib import brepbndlib_Add as _add
-
-    box = Bnd_Box()
-    try:
-        _add(shape, box)
-    except Exception:
-        return False
-    if box.IsVoid():
-        return False
-    xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
-    diag2 = (xmax - xmin) ** 2 + (ymax - ymin) ** 2 + (zmax - zmin) ** 2
-    return diag2 > 1e-18  # ~1 nm extent floor
-
-
-def _backend_has_meshable_extent(shape) -> bool:
-    """Backend-agnostic mirror of :func:`_has_meshable_extent` for a non-OCC
-    handle. An empty body crashes adacpp's native tessellator the same way it
-    crashes OCC's (the C++ exception can't cross nanobind), so probe the
-    backend's bbox first — it raises / reports a void box for a geometry-less
-    shape."""
-    from ada.cad import active_backend
-
-    try:
-        # optimal=False: we only need "does it have non-zero extent", not a tight
-        # box. AddOptimal samples every BSpline/B-rep face (~ms each) — on a model
-        # with thousands of curved faces that empty-probe alone dominated the
-        # conversion (e.g. a hull skin: ~29s of bbox just to confirm non-empty).
-        xmin, ymin, zmin, xmax, ymax, zmax = active_backend().bbox(shape, optimal=False)
-    except Exception:
-        return False  # "empty bounding box (shape has no geometry)" etc.
-    diag2 = (xmax - xmin) ** 2 + (ymax - ymin) ** 2 + (zmax - zmin) ** 2
-    return diag2 > 1e-18  # ~1 nm extent floor
-
-
-def tessellate_shape(shape: TopoDS_Shape, quality=1.0, render_edges=False, parallel=True) -> TriangleMesh:
-    # Backend dispatch: a pythonocc TopoDS uses the rich ShapeTesselator
-    # (normals + edges). Any other handle (e.g. an adacpp ShapeHandle) is
-    # tessellated through the active backend's tessellate verb (adacpp's native
-    # ShapeTesselator port) and adapted to a TriangleMesh with computed normals.
-    if not _is_topods_shape(shape):
-        # Empty / void-bbox shape: adacpp's native tessellate crashes on it the
-        # same way OCC's does, so guard here too (see _has_meshable_extent).
-        if not _backend_has_meshable_extent(shape):
-            return _empty_triangle_mesh()
-        from ada.cad import active_backend
-
-        mesh = active_backend().tessellate(shape)
-        positions = np.ascontiguousarray(mesh.positions, dtype="float32")
-        faces = np.ascontiguousarray(mesh.indices, dtype="uint32")
-        return TriangleMesh(positions, faces, None, _vertex_normals(positions, faces))
-
-    # Nothing to mesh (empty body / void bbox) → return empty rather than let
-    # OCC SIGABRT on a zero relative deflection. See _has_meshable_extent.
-    if not _has_meshable_extent(shape):
-        return _empty_triangle_mesh()
-
-    # Configurable quality (Config ``occ_tess`` section / env ADA_OCC_TESS_*): when
-    # linear_deflection > 0, tessellate with an explicit chordal + angular deflection via
-    # BRepMesh — curvature-adaptive smoothness, à la step2glb (1 mm + ~25°). Default
-    # (0) keeps the lean ShapeTesselator(quality) path so production GLB size / mobile
-    # perf are unchanged unless a caller opts in. Read fresh from the singleton so a
-    # spawned tessellation worker honours the per-job env the orchestrator set.
-    import math as _math
-    import os as _os_tess
-
-    from ada.config import Config as _Config
-
-    # Per-job env (set by the worker / orchestrator, inherited by spawned workers) wins;
-    # the Config singleton supplies the startup/config-file default.
-    _cfg = _Config()
-
-    def _opt(env_name, attr, cast):
-        raw = _os_tess.environ.get(env_name)
-        if raw is not None and raw.strip() != "":
-            return cast(raw)
-        return cast(getattr(_cfg, attr, None))
-
-    try:
-        ld = float(_opt("ADA_OCC_TESS_LINEAR_DEFLECTION", "occ_tess_linear_deflection", float) or 0.0)
-    except (ValueError, TypeError):
-        ld = 0.0
-    if ld > 0:
-        try:
-            ang = _math.radians(float(_opt("ADA_OCC_TESS_ANGULAR_DEG", "occ_tess_angular_deg", float)))
-            rel_raw = _os_tess.environ.get("ADA_OCC_TESS_RELATIVE")
-            relative = (
-                rel_raw.strip().lower() in {"1", "true", "yes", "on"}
-                if rel_raw is not None and rel_raw.strip() != ""
-                else bool(getattr(_cfg, "occ_tess_relative", False))
-            )
-            return _tessellate_brepmesh(shape, ld, ang, relative)
-        except (ValueError, TypeError):
-            pass
-
-    from OCC.Core.Tesselator import ShapeTesselator
-
-    # first, compute the tesselation
-    try:
-        tess = ShapeTesselator(shape)
-        tess.Compute(compute_edges=render_edges, mesh_quality=quality, parallel=parallel)
-    except RuntimeError as e:
-        raise UnableToCreateTesselationFromSolidOCCGeom(f'Failed to tessellate OCC geometry due to "{e}"')
-
-    # get vertices and normals
-    vertices_position = tess.GetVerticesPositionAsTuple()
-    number_of_triangles = tess.ObjGetTriangleCount()
-    number_of_vertices = len(vertices_position)
-
-    # number of vertices should be a multiple of 3
-    if number_of_vertices % 3 != 0:
-        raise AssertionError("Wrong number of vertices")
-    if number_of_triangles * 9 != number_of_vertices:
-        raise AssertionError("Wrong number of triangles")
-
-    # then we build the vertex and faces collections as numpy ndarrays
-    np_vertices = np.array(vertices_position, dtype="float32")
-    np_normals = np.array(tess.GetNormalsAsTuple(), dtype="float32")
-    np_vertices, np_normals = _drop_runaway_triangles(shape, np_vertices, np_normals)
-    np_faces = np.arange(np_vertices.size // 3, dtype="uint32")
-    edges = np.array(
-        map(
-            lambda i_edge: [tess.GetEdgeVertex(i_edge, i_vert) for i_vert in range(tess.ObjEdgeGetVertexCount(i_edge))],
-            range(tess.ObjGetEdgeCount()),
-        )
-    )
-
-    return TriangleMesh(np_vertices, np_faces, edges, np_normals)
-
-
-def shape_to_tri_mesh(shape: TopoDS_Shape, rgba_color: Iterable[float, float, float, float] = None) -> trimesh.Trimesh:
+def shape_to_tri_mesh(shape: ShapeHandle, rgba_color: Iterable[float, float, float, float] = None) -> trimesh.Trimesh:
     import trimesh.visual
 
     tm = tessellate_shape(shape)
@@ -805,7 +511,7 @@ class BatchTessellator:
 
     def tessellate_occ_geom(
         self,
-        occ_geom: TopoDS_Shape,
+        occ_geom: ShapeHandle,
         geom_ref: GraphNode | int | str,
         geom_color,
         mesh_type: MeshType = MeshType.TRIANGLES,
@@ -836,17 +542,14 @@ class BatchTessellator:
                 if fixed is not None:
                     tess_shape = tessellate_shape(fixed, self.quality, self.render_edges, self.parallel)
                     indices = tess_shape.faces
-            if len(indices) == 0:
+            if len(indices) == 0 and not _has_faces(occ_geom):
                 # Wire-only body (e.g. a GEOMETRIC_CURVE_SET STEP wireframe read
                 # back through the OCC fallback reader): there is no face to
                 # mesh, but the edges are real geometry — downgrade to line
-                # rendering instead of returning an empty mesh. Guarded so a
-                # non-OCC handle just keeps the empty result.
-                try:
-                    edge_tess = tessellate_edges(occ_geom)
-                except Exception:  # noqa: BLE001
-                    edge_tess = None
-                if edge_tess is not None and len(edge_tess.positions):
+                # rendering instead of returning an empty mesh. A body with faces
+                # that mesh to nothing stays empty: the caller recovers or reports it.
+                edge_tess = tessellate_edges(occ_geom)
+                if len(edge_tess.positions):
                     tess_shape = edge_tess
                     indices = edge_tess.indices
                     mesh_type = MeshType.LINES
@@ -1249,13 +952,14 @@ class BatchTessellator:
 
         An object whose geometry cannot be built or meshed is skipped and recorded
         (:func:`record_tessellation_failure`), so one bad profile never sinks the rest of the model.
-        Strict mode's :class:`TessellationFallbackError` still fails the whole conversion."""
+        Strict mode's :class:`TessellationFallbackError` still fails the whole conversion, and so does
+        :class:`~ada.cad.no_kernel.NoCadKernelError`: without a CAD kernel no object can be built."""
         for obj in objects:
             try:
                 matrix = obj.world_matrix() if isinstance(obj, BackendGeom) else None
                 # Whole object or nothing: a failure part-way leaves none of its meshes behind.
                 meshes = list(self._batch_tessellate_local([obj], render_override, graph_store))
-            except TessellationFallbackError:
+            except (TessellationFallbackError, NoCadKernelError):
                 raise
             except Exception as e:  # noqa: BLE001 - recorded with the object's identity, then skipped
                 record_tessellation_failure(obj, "geometry", e)
@@ -1373,6 +1077,8 @@ class BatchTessellator:
                             if thick_geom is not None:
                                 try:
                                     shape = active_backend().build(thick_geom)
+                                except NoCadKernelError:
+                                    raise
                                 except Exception as e:  # noqa: BLE001 - backend can't build this shell
                                     logger.debug(
                                         "PlateCurved %r: thick-shell build failed (%s); using prism fallback",
@@ -1384,6 +1090,8 @@ class BatchTessellator:
                         ms_curved = self.tessellate_occ_geom(shape, node_ref, obj.color)
                     except UnableToCreateTesselationFromSolidOCCGeom as e:
                         logger.error(e)
+                    except NoCadKernelError:
+                        raise
                     except Exception as e:
                         # A backend that can't build this curved face's wire
                         # (e.g. adacpp ``build_advanced_face: wire build failed``)
@@ -1522,7 +1230,9 @@ class BatchTessellator:
                     # still stuffs a backend body into ``_geom`` keeps
                     # working.
                     legacy = getattr(obj, "_geom", None)
-                    if is_shape_handle(legacy):
+                    # No kernel is asked about a parametric geometry (or none): meshes and lines
+                    # are drawn without one.
+                    if legacy is not None and not isinstance(legacy, Geometry) and is_shape_handle(legacy):
                         raw = legacy
                 # STEP/SAT-imported bodies are raw OCC TopoDS_Shapes from the
                 # OCC DocBackend reader. Under a non-OCC active backend (adacpp)
@@ -1533,7 +1243,7 @@ class BatchTessellator:
                         raw = active_backend().adopt_occ_shape(raw)
                     except (NotImplementedError, AttributeError):
                         raw = None
-                if geom_repr == GeomRepr.SOLID and is_shape_handle(raw):
+                if geom_repr == GeomRepr.SOLID and raw is not None and is_shape_handle(raw):
                     # NGEOM pipeline requested: prefer serializing the object's ada.geom +
                     # streaming it through the selected kernel — the raw OCC body (_occ_cache,
                     # set by primitives + raw-OCC imports) alone can't drive a non-OCC kernel.
@@ -1564,21 +1274,18 @@ class BatchTessellator:
                     # A face-less raw body (wire/edge-only — e.g. a SAT wire body or a STEP
                     # GEOMETRIC_CURVE_SET reload) has nothing to triangulate; render its
                     # edges as GL_LINES instead of yielding an empty triangle mesh (which
-                    # downstream treats as a crash-y zero-vertex Trimesh). isinstance-free
-                    # sniff guarded for non-OCC handles.
-                    raw_mesh_type = MeshType.TRIANGLES
+                    # downstream treats as a crash-y zero-vertex Trimesh).
+                    raw_mesh_type = MeshType.TRIANGLES if _has_faces(raw) else MeshType.LINES
                     try:
-                        from OCC.Core.TopAbs import TopAbs_FACE
-                        from OCC.Core.TopExp import TopExp_Explorer
-
-                        if not TopExp_Explorer(raw, TopAbs_FACE).More():
-                            raw_mesh_type = MeshType.LINES
-                    except Exception:  # noqa: BLE001 - opaque non-OCC handle: keep triangles
-                        pass
-                    try:
-                        yield self.tessellate_occ_geom(raw, node_ref, obj.color, raw_mesh_type)
+                        ms_raw = self.tessellate_occ_geom(raw, node_ref, obj.color, raw_mesh_type)
                     except UnableToCreateTesselationFromSolidOCCGeom as e:
                         record_tessellation_failure(obj, "tessellate", e)
+                        continue
+                    if len(ms_raw.indices) == 0:
+                        empty = ValueError("tessellation produced an empty mesh")
+                        record_tessellation_failure(obj, "tessellate", empty)
+                        continue
+                    yield ms_raw
                     continue
                 try:
                     if geom_repr == GeomRepr.SOLID:
@@ -1611,6 +1318,8 @@ class BatchTessellator:
                 ms = self.tessellate_geom(geom, ada_obj, graph_store=graph_store, mesh_type=mesh_type)
             except TessellationFallbackError:
                 raise  # strict mode: a kernel fallback must fail the conversion, not skip a shape
+            except NoCadKernelError:
+                raise  # nothing can be built without a kernel: not a fault of this shape
             except Exception as e:  # noqa: BLE001
                 # A single unbuildable shape (e.g. a B-rep face whose trim wire
                 # won't reconstruct) must not sink the whole export — record it

@@ -1,9 +1,11 @@
+from collections.abc import Callable
 from typing import assert_never
 
 from uncountable.core import AuthDetailsApiKey, Client
 from uncountable.core.client import ClientConfig
 from uncountable.core.types import AuthDetailsAll, AuthDetailsOAuth
 from uncountable.integration.secret_retrieval.basic_secret import (
+    clear_basic_secret_retrieval_cache,
     preload_basic_secret_retrieval,
     retrieve_basic_secret,
 )
@@ -52,6 +54,27 @@ def preload_auth_secret_retrievals(*, profile_meta: ProfileMetadata) -> None:
             assert_never(profile_meta.auth_retrieval)
 
 
+def _construct_auth_details_refresh(
+    *,
+    profile_meta: ProfileMetadata,
+) -> Callable[[], AuthDetailsAll] | None:
+    match profile_meta.auth_retrieval:
+        case auth_retrieval_t.AuthRetrievalBasic() as auth_retrieval:
+
+            def refresh_auth_details() -> AuthDetailsAll:
+                clear_basic_secret_retrieval_cache(
+                    auth_retrieval.api_id_secret,
+                    auth_retrieval.api_key_secret,
+                )
+                return _construct_auth_details(profile_meta)
+
+            return refresh_auth_details
+        case auth_retrieval_t.AuthRetrievalOAuth():
+            return None
+        case _:
+            assert_never(profile_meta.auth_retrieval)
+
+
 def construct_uncountable_client(
     profile_meta: ProfileMetadata,
     logger: Logger,
@@ -77,6 +100,9 @@ def construct_uncountable_client(
             logger=logger,
             request_context=request_context,
             read_attempt_timeout_secs=read_attempt_timeout_secs,
+            auth_details_refresh=_construct_auth_details_refresh(
+                profile_meta=profile_meta
+            ),
         ),
         app_base_url=profile_meta.app_base_url,
     )

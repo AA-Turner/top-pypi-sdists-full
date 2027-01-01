@@ -49,7 +49,13 @@ from doppler.examples._extra import require
 from doppler.impairment import DopplerChannel
 from doppler.resample import RateConverter
 from doppler.source import AWGN
-from doppler.wfm import PN, Gold, Synth, wfm_awgn_amplitude
+from doppler.wfm import (
+    PN,
+    Ccsds415Frame,
+    Gold,
+    Synth,
+    wfm_awgn_amplitude,
+)
 
 # ── Setup: the 415.1-B-1 forward link ──────────────────────────────────────
 # The point's numbers are the library's (doppler/ccsds/ccsds_415.h), at the
@@ -60,7 +66,8 @@ FS = POINT.sample_rate  # the capture's sample rate
 # The demo's own choices.
 FADE_HOLD_S = 0.1  # the symbol lock down this long before a release
 N_RECEIVERS = 3
-DATA_STEP = 3000  # symbols between the starts of two emitters' data
+OCTETS = 16  # data octets in each frame, which is then 0.2 s long
+LOSS_DB = 1.0  # about what the receiver loses against the theory
 SEED_NOISE = 5
 TX_SPC = 2  # an emitter's samples per chip
 CHUNK = 8192  # emitter samples a pass through the rate converter
@@ -92,9 +99,10 @@ N_PUSHES = 760  # 3.9 s
 class Emitter:
     """One emitter as it arrives, clean, a block at a time.
 
-    :class:`~doppler.wfm.Synth` in continuous DSSS mode spreads its own
-    payload on the Gold code at two samples a chip, framed as the link frames
-    it: each frame opens with its symbols of code alone.
+    :class:`~doppler.wfm.Synth` in continuous DSSS mode spreads one
+    :class:`~doppler.wfm.Ccsds415Frame` after another on the Gold code at two
+    samples a chip, each with its own data and this emitter's spacecraft
+    number.
     :class:`~doppler.resample.RateConverter` takes it to the capture's rate.
     :class:`~doppler.impairment.DopplerChannel` applies its motion, which
     shifts the carrier and stretches the code together.
@@ -105,27 +113,31 @@ class Emitter:
         The Doppler on arrival and its rate, in ppm of the carrier.
     start : int
         The sample of the stream it arrives at.
+    end : int
+        The sample it leaves at.
     k : int
-        Which emitter it is. Each sends its own data, a stretch of one PN
-        that starts ``k * DATA_STEP`` symbols in: seeds one apart would give
-        them the same bits, shifted by a few symbols.
-    n_sym : int
-        Symbols of payload, enough to outlast its time on the air.
+        Which emitter it is: its spacecraft number, and the seed of its data.
+    esn0_db : float
+        Its level.
     """
 
-    def __init__(self, ppm, ppm_s, start, k, n_sym):
+    def __init__(self, ppm, ppm_s, start, end, k, esn0_db):
         self.ppm, self.ppm_s, self.start = ppm, ppm_s, start
-        skip = k * DATA_STEP
-        bits = PN(seed=1, length=15).generate(skip + n_sym)[skip:]
-        code_only = np.arange(n_sym) % POINT.frame_sym < POINT.code_only_sym
-        self.sent = np.where(code_only, 0, bits)
+        self.end, self.esn0_db = end, esn0_db
+        frame = Ccsds415Frame(OCTETS, scid=k)
+        self.frame_s = frame.nbits / POINT.symbol_rate
+        # One row of data bits for each frame, and one frame to spare.
+        n = int((end - start) / FS / self.frame_s) + 2
+        bits = PN(seed=k + 1, length=15).generate(n * 8 * OCTETS)
+        self.sent = bits.reshape(n, -1)
         self.synth = Synth(
             type="dsss",
             fs=TX_SPC * POINT.chip_rate,
             sps=TX_SPC,
-            data_code=GOLD.tobytes(),
+            data_code=GOLD,
             symbol_rate=POINT.symbol_rate,
-            data=self.sent.tobytes(),
+            frame=frame,
+            data=self.sent.ravel(),
         )
         self.converter = RateConverter(rate=POINT.samples_per_chip / TX_SPC)
         self.channel = DopplerChannel(
@@ -144,8 +156,8 @@ class Emitter:
         """Its next ``n`` samples."""
         while len(self.ready) < n:
             clean = self.synth.steps(CHUNK)
-            # The synth sends its payload once, then silence.
-            assert np.mean(np.abs(clean) ** 2) > 0.5, "the payload ran out"
+            # The synth sends its frames once, then silence.
+            assert np.mean(np.abs(clean) ** 2) > 0.5, "the frames ran out"
             more = self.channel.execute(self.converter.execute(clean))
             self.ready = np.concatenate((self.ready, more))
         out, self.ready = self.ready[:n], self.ready[n:]
@@ -169,16 +181,16 @@ def make_emitters():
     """:data:`EMITTERS`, each with its Doppler climbing at the fastest the
     point allows."""
     out = []
-    for k, (_, hz, offset, (a, b)) in enumerate(EMITTERS):
+    for k, (name, hz, offset, (a, b)) in enumerate(EMITTERS):
         scene = ccsds415_scene(POINT.carrier_freq_hz, TX_SPC, hz)
-        n_sym = int((b - a) * PUSH_S * POINT.symbol_rate) + 64
         out.append(
             Emitter(
                 scene.start_ppm,
                 scene.rate_ppm_s,
                 a * PUSH + offset,
+                b * PUSH,
                 k,
-                n_sym,
+                ESN0_DB[name],
             )
         )
     return out
@@ -191,10 +203,10 @@ def stream(emitters, seed: int = SEED_NOISE):
     noise = AWGN(seed=seed, amplitude=float(wfm_awgn_amplitude(snr_db, 1.0)))
     for e in range(N_PUSHES):
         x = np.zeros(PUSH, np.complex64)
-        for em, (name, _, _, (a, b)) in zip(emitters, EMITTERS):
+        for em, (_, _, _, (a, b)) in zip(emitters, EMITTERS):
             if a <= e < b:
                 at = max(em.start - e * PUSH, 0)
-                level = np.float32(10 ** (ESN0_DB[name] / 20))
+                level = np.float32(10 ** (em.esn0_db / 20))
                 x[at:] += level * em.take(PUSH - at)
         yield x + noise.generate(PUSH)
 
@@ -207,37 +219,51 @@ STATES = {0: "searching", 1: "refining", 2: "tracking", 4: "lost"}
 
 
 # --8<-- [start:pool]
+def frames_of(pool) -> list:
+    """The good frames of the last push: the receiver, the sample the frame's
+    marker began at, the spacecraft number it carries, and its data."""
+    read = Ccsds415Frame().read_field
+    return [
+        (
+            i,
+            f["at"],
+            read(pool.frame_bits(i, j), "scid"),
+            pool.frame_data(i, j),
+        )
+        for i in range(pool.n_receivers)
+        for j, f in enumerate(pool.frames(i))
+    ]
+
+
 def run(pushes) -> dict:
     """Push the capture one group at a time and record every receiver's
     status after each push.
 
     The pool is built like one :class:`~doppler.dsss.Ccsds415Receiver`, plus
     ``n_receivers``: it takes the code and the carrier, and the rest is the
-    point's. ``fade_hold_s`` arms each receiver's release rule, which is
-    what frees a receiver whose emitter left.
+    point's. ``fade_hold_s`` is how long a receiver holds on once its emitter
+    has left, made shorter here than the 0.3 s it comes with.
 
     Returns
     -------
     rec : dict
-        ``state``, ``phase``, ``locked`` (symbol lock) and ``usable``
-        (``status().locked``, all locks up, and ``polarity_known``, so the
-        symbols are not inverted), each ``(pushes, receivers)``;
-        ``symbols``, every symbol each receiver emitted, and ``sym_push``,
-        the push that emitted each; and the pool's ``released_lost`` and
+        ``state``, ``phase`` and ``locked`` (symbol lock), each ``(pushes,
+        receivers)``; ``symbols``, every symbol each receiver emitted, and
+        ``sym_push``, the push that emitted each; ``frames``, from
+        :func:`frames_of`; and the pool's ``released_lost`` and
         ``released_duplicate`` counts.
     """
     pool = Ccsds415Pool(
         GOLD,
         n_receivers=N_RECEIVERS,
         carrier_freq_hz=POINT.carrier_freq_hz,
-        fade_hold_s=FADE_HOLD_S,
     )
+    pool.fade_hold_s = FADE_HOLD_S
     shape = (N_PUSHES, N_RECEIVERS)
     state = np.zeros(shape, int)
     phase = np.zeros(shape)
     locked = np.zeros(shape, int)
-    usable = np.zeros(shape, int)
-    symbols = [[] for _ in range(N_RECEIVERS)]
+    symbols, frames = [[] for _ in range(N_RECEIVERS)], []
     for e, x in enumerate(pushes):
         pool.push(x)
         if e == 0:  # the search is fed whole groups, all of this push
@@ -249,13 +275,13 @@ def run(pushes) -> dict:
                 st.chip_phase,
                 st.symbol_locked,
             )
-            usable[e, i] = st.locked and st.polarity_known
-            symbols[i].append(np.array(pool.symbols(i)))
+            symbols[i].append(pool.symbols(i))
+        frames += frames_of(pool)
     return {
         "state": state,
         "phase": phase,
         "locked": locked,
-        "usable": usable,
+        "frames": frames,
         "symbols": [np.concatenate(s) for s in symbols],
         "sym_push": [
             np.repeat(np.arange(N_PUSHES), [len(p) for p in s])
@@ -270,7 +296,7 @@ def run(pushes) -> dict:
 
 
 # --8<-- [start:validate]
-from doppler.ber import BerMeter
+from doppler.ber import ber_confidence, ber_theory_ber
 from doppler.correlation import correlator_same_code_phase
 
 
@@ -294,89 +320,43 @@ def holder_of(rec: dict, emitters) -> np.ndarray:
     return out
 
 
-#: The marker the BER meter detects: this many of an emitter's data symbols.
-#: At 128 the meter refuses some, where the data resembles itself nearby.
-MARKER = 256
-#: How far the push a symbol came from may misplace it, in symbols: a push is
-#: 15 long, and the receiver's delay is a few more.
-SLACK = 32
-#: The bit error rate a receiver's data may not be shown to exceed. A wrong
-#: sign reads every bit wrong, another emitter's data half of them.
-MAX_BER = 0.05
+def check_frames(frames, held, had, emitters) -> list:
+    """How many frames were read from each emitter, and out of how many: those
+    it sent whole after a receiver first ``had`` its signal.
 
-
-def own_symbols(rec: dict, held: np.ndarray, k: int, end: int):
-    """Give emitter ``k``'s symbols, and the push each came from.
-
-    They are those of the first receiver to hold it, from the first push that
-    starts with ``status().locked`` up and the sign known until the emitter
-    leaves at push ``end``: the push that finds the sign still holds symbols
-    from before. Symbol lock comes up sooner, while the timing is still
-    settling. From there nothing is left out, even where a flag drops: a
-    missing piece would read as lost symbols.
+    Each frame read holds the data that emitter sent at that time, all came
+    through one receiver, none twice, and no more are missing than the noise
+    takes.
     """
-    i = int(np.flatnonzero((held == k).any(axis=0))[0])
-    up = rec["usable"][:, i] == 1
-    first = int(np.argmax(up & (held[:, i] == k))) + 1
-    push = rec["sym_push"][i]
-    on = (push >= first) & (push < end)
-    return rec["symbols"][i][on], push[on]
-
-
-def read_data(sym, push, em):
-    """Measure an emitter's data with the library's BER meter.
-
-    :class:`~doppler.ber.BerMeter` finds where the symbols lie in what the
-    emitter sent by detecting a marker, a stretch of its data, against a
-    false-alarm limit, or it refuses. The pushes the symbols came in say
-    where to look. The marker's phase says whether the symbols are inverted,
-    and the pool has settled that, so an inverted one is refused. The errors
-    choose neither the place nor the sign.
-
-    One marker is near the stream's start and one near its end. A symbol lost
-    or repeated between them moves the second, so both must give one lag.
-
-    Returns
-    -------
-    ber : BerInterval
-        The bit error rate over the data symbols, the code-only ones left
-        out and the first marker too, with its confidence interval.
-    """
-    frame, only = POINT.frame_sym, POINT.code_only_sym
-    # The symbol sent at the middle of the first push and of the last.
-    t = ((push[[0, -1]] + 0.5) * PUSH - em.start) / FS
-    first, last = (int(x) for x in t * POINT.symbol_rate)
-    # The first marker that is all data and surely read, and the last one.
-    lo = first + SLACK
-    if lo % frame < only:
-        lo += only - lo % frame
-    elif lo % frame + MARKER > frame:
-        lo += frame - lo % frame + only
-    hi = last - SLACK - MARKER
-    if hi % frame < only:
-        hi -= hi % frame + MARKER
-    elif hi % frame + MARKER > frame:
-        hi -= hi % frame + MARKER - frame
-    assert lo + MARKER <= hi, "too short for two markers"
-    # The meter looks for a lag near none, so its truth starts near the
-    # stream's first symbol.
-    base = max(first - SLACK, 0)
-    meter = BerMeter(m=2)
-    meter.set_truth(em.sent[base:])
-    at = []
-    for t0 in (hi, lo):  # the first marker last: score() uses the latest
-        assert meter.align(
-            sym, t0=t0 - base, n_marker=MARKER, lag_span=2 * SLACK
-        ), "its data was not found in the symbols"
-        assert np.cos(meter.phase) > 0, "its symbols are inverted"
-        at.append(meter.lag)
-    assert at[0] == at[1], "a symbol was lost or repeated"
-    sent = base + at[1]  # the symbol sent, for the first one read
-    for f in range(sent // frame * frame, sent + len(sym), frame):
-        meter.score(sym, max(f + only - sent, 0), max(f + frame - sent, 0))
-    ber = meter.ber()
-    assert ber.lo < MAX_BER, f"{ber.errors} of {ber.symbols} bits wrong"
-    return ber
+    by, read = [set() for _ in emitters], [[] for _ in emitters]
+    for i, at, k, data in frames:
+        em = emitters[k]
+        nth = int((int(at) - em.start) / FS / em.frame_s)
+        assert np.array_equal(data, em.sent[nth]), f"emitter {k}, frame {nth}"
+        by[k].add(i)
+        read[k].append(nth)
+    out = []
+    for k, em in enumerate(emitters):
+        assert len(by[k]) <= 1, f"emitter {k}: read by receivers {by[k]}"
+        assert len(set(read[k])) == len(read[k]), f"emitter {k}: a frame twice"
+        push = np.flatnonzero(((held == k) & (had == 1)).any(axis=1))[0]
+        first, last = (
+            (at - em.start) / FS / em.frame_s
+            for at in ((push + 1) * PUSH, em.end)
+        )
+        sent = range(int(np.ceil(first)), int(last))
+        good = len(set(sent) & set(read[k]))
+        # One wrong bit in a frame's header, its data or their check fails it.
+        # Too many are lost when the whole interval of that count lies above
+        # the share that the bit error rate gives.
+        ber = ber_theory_ber(2, 10 ** ((em.esn0_db - LOSS_DB) / 10))
+        fails = 1 - (1 - ber) ** (8 * (5 + OCTETS + 2))
+        lost = len(sent) - good
+        assert ber_confidence(lost, len(sent), 0.999).lo <= fails, (
+            f"emitter {k}: {lost} of {len(sent)} frames lost, not {fails:.1%}"
+        )
+        out.append((good, len(sent)))
+    return out
 
 
 def check(rec: dict, held: np.ndarray, emitters) -> dict:
@@ -411,18 +391,11 @@ def check(rec: dict, held: np.ndarray, emitters) -> dict:
     # Every receiver holding a signal at the end has symbol lock.
     for i in range(N_RECEIVERS):
         assert rec["locked"][-1, i] == 1, f"receiver {i} not symbol-locked"
-    # Each emitter's data is its own, and not inverted.
-    data = {}
-    for k, (name, _, _, (_, b)) in enumerate(EMITTERS):
-        try:
-            data[name] = read_data(*own_symbols(rec, held, k, b), emitters[k])
-        except AssertionError as e:
-            raise AssertionError(f"{name}: {e}") from None
     return {
         "arrive_ms": arrive_ms,
         "b_rx": b_rx,
         "release_ms": release_ms,
-        "data": data,
+        "frames": check_frames(rec["frames"], held, rec["locked"], emitters),
     }
 
 
@@ -449,11 +422,8 @@ def main(out_path: str = "async_dsss_pool_demo.png") -> None:
         f"{rec['released_duplicate']} duplicate(s)) and took D, "
         f"{ESN0_DB['A'] - ESN0_DB['D']:.0f} dB below A"
     )
-    for name, ber in t["data"].items():
-        print(
-            f"{name}: {ber.errors} of {ber.symbols} data bits wrong, "
-            f"a rate of at most {ber.hi:.1e}"
-        )
+    for (name, *_), (good, sent) in zip(EMITTERS, t["frames"]):
+        print(f"{name}: {good} of {sent} frames read")
 
     colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"]
     t_s = np.arange(N_PUSHES) * PUSH_S

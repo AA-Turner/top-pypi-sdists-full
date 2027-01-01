@@ -1,0 +1,25 @@
+[package]
+name = "pyo3-extra"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Shared CPython construction and protocol primitives"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/Zaczero/pkgs/tree/main/pyo3-extra"
+include = ["/Cargo.toml", "/build.rs", "/src/**", "/tests/**"]
+readme = "README.md"
+
+[package.metadata.cargo-machete]
+ignored = ["pyo3-build-config"]
+
+[dependencies]
+pyo3 = { workspace = true, default-features = false }
+
+[build-dependencies]
+pyo3-build-config.workspace = true
+
+[dev-dependencies]
+pyo3 = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

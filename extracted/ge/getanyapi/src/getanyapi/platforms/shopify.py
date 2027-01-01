@@ -160,7 +160,7 @@ class ShopifyProductItem(BaseModel):
     )
     options: list[ShopifyProductOption] | None = Field(
         default=None,
-        description="Options a buyer chooses between, e.g. Size or Color, each with its values; empty when the product has none.",
+        description='Options a buyer chooses between, e.g. Size or Color, each with its values. A product without a choice has an empty list, or the one option Shopify fills in by itself: "Title" with the value "Default Title", in the shop\'s language.',
     )
     price: float = Field(
         description="Lowest variant price in the store's currency. Populated whenever the provider has data for the entity."
@@ -299,7 +299,7 @@ class ShopifyProductsItem(BaseModel):
     )
     options: list[ShopifyProductsOption] | None = Field(
         default=None,
-        description="Options a buyer chooses between, e.g. Size or Color, each with its values; empty when the product has none.",
+        description='Options a buyer chooses between, e.g. Size or Color, each with its values. A product without a choice has an empty list, or the one option Shopify fills in by itself: "Title" with the value "Default Title", in the shop\'s language.',
     )
     price: float = Field(
         description="Lowest variant price in the store's currency. Populated whenever the provider has data for the entity."

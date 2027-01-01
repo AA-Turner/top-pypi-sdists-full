@@ -1,9 +1,0 @@
-from enum import StrEnum
-
-
-class ContainerFreeDatabaseLastChangeType1(StrEnum):
-    DONE = "done"
-    FAILED = "failed"
-
-    def __str__(self) -> str:
-        return str(self.value)

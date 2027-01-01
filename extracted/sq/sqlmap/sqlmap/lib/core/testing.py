@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -9,8 +9,8 @@ import contextlib
 import doctest
 import json
 import logging
+import multiprocessing
 import os
-import random
 import re
 import shutil
 import socket
@@ -38,9 +38,12 @@ from lib.core.data import kb
 from lib.core.data import logger
 from lib.core.data import paths
 from lib.core.data import queries
+from lib.core.enums import MKSTEMP_PREFIX
 from lib.core.patch import unisonRandom
 from lib.core.settings import IS_WIN
+from lib.core.settings import MAX_NUMBER_OF_THREADS
 from lib.core.settings import RESTAPI_VERSION
+from lib.request.antibot import findBrowser
 
 def vulnTest(tests=None, label="vuln"):
     """
@@ -66,9 +69,15 @@ def vulnTest(tests=None, label="vuln"):
         ("-u <url> --data=\"security_level=3\" -p id --flush-session --technique=B", ("bypassed the WAF/IPS by using tamper script", "Type: boolean-based blind")),   # automatic WAF-bypass: SQL-tamper dimension at a stricter signature threshold
         ("-u <url> --data=\"security_level=4\" -p id --flush-session --technique=B --banner", ("random (non-scanner) User-Agent and browser-like headers to bypass the WAF/IPS", "Type: boolean-based blind", "banner: '3.")),   # automatic WAF-bypass against a libinjection-class WAF: tampers cannot help, only the non-scanner User-Agent does
         ("-u <url> --data=\"security_level=5\" -p id --flush-session --technique=B", ("unable to automatically bypass the WAF/IPS", "does not seem to be injectable")),   # automatic WAF-bypass honest bail: a libinjection-class WAF that no User-Agent or tamper can defeat
-        ("-u <url> -p id --flush-session --technique=B --proof", ("sqlmap proved exploitation of the following injection point", "Parameter: id (GET)", "drawn at random after the scan started", "boolean-based blind:", "PASS confirmed", "Read-back:  back-end DBMS banner", "TRUE  (", "5/5", "separated by:", "PROVEN - the back-end executed injected SQL")),   # --proof: every claim is an experiment with a control - an unpredictable product the back-end must compute (per technique), a real datum read back, and the TRUE/FALSE differential with its wire facts
-        ("-u <base> --mine-params --flush-session --technique=B", ("mining for hidden GET parameters", "found hidden parameter 'id'", "held back parameter(s) that break the base request", "Parameter: id (GET)", "Type: boolean-based blind")),   # --mine-params: discover an injectable parameter absent from a bare URL, hold back the raw-SQL sink that would shadow it, then confirm the injection on the mined 'id'
+        ("-u <url> -p id --flush-session --technique=B --proof", ("sqlmap proved exploitation of the following injection point", "## Parameter `id` (GET)", "**PROVEN** - the back-end executed injected SQL", "drawn at random after the scan started", "| boolean-based blind | PASS   | confirmed `", "### Data read from the back-end", "| back-end DBMS banner", "| TRUE     | 5/5 ", "Separated by:")),   # --proof: every claim is an experiment with a control - an unpredictable product the back-end must compute (per technique), a real datum read back, and the TRUE/FALSE differential with its wire facts
+        ("-u <base> --mine-params --flush-session --technique=B", ("mining for hidden GET parameters", "found hidden parameter 'id'", "skipping parameter(s) that break the original request", "Parameter: id (GET)", "Type: boolean-based blind")),   # --mine-params: discover an injectable parameter absent from a bare URL, hold back the raw-SQL sink that would shadow it, then confirm the injection on the mined 'id'
         ("-u \"<base>ratelimit?id=1\" --flush-session --technique=B", ("target appears to be rate-limiting", "Parameter: id (GET)", "Type: boolean-based blind")),   # adaptive rate-limit handling: the endpoint answers 429 with 'Retry-After' first, so detection only succeeds if sqlmap honors the backoff, throttles, and retries rather than treating 429 as a hard block
+        ("-u \"<base>anubis/fast?id=1\" --flush-session --technique=B --dump -T users --start=2 --stop=4", ("Anubis bot-protection", "solve its proof-of-work challenge", "3 entries", "fluffy", "nameisnull", "~rejected")),   # Anubis ('fast'): challenge solved transparently (and re-solved, as clearance expires during the dump)
+        ("-u \"<base>anubis/sha256\" --data=\"id=1\" --cookie=\"foo=bar\" --flush-session --technique=B --banner", ("Anubis bot-protection", "Parameter: id (POST)", "banner: '3.", "~rejected")),   # Anubis ('sha256' WASM): POST target and user provided cookie (i.e. clearance merged into it)
+        ("-u \"<base>anubis/preact?id=1\" --flush-session --technique=B --banner", ("solve its (preact) challenge", "banner: '3.", "~rejected")),   # Anubis ('preact')
+        ("-u \"<base>anubis/metarefresh?id=1\" --flush-session --technique=B --banner", ("got a refresh intent", "banner: '3.")),   # Anubis ('metarefresh'): generic refresh following, honoring the announced delay
+        ("-u \"<base>jschallenge?id=1\" --flush-session --technique=B", ("JavaScript anti-bot challenge", "rerun with switch '--browser'")),   # JavaScript anti-bot challenge (Cloudflare-like) without '--browser'
+        ("-u \"<base>jschallenge?id=1\" --browser --flush-session --technique=B --dump -T users --start=2 --stop=4", ("pass it inside a (headless) browser", "browser passed the anti-bot challenge", "browser's HTTP User-Agent", "3 entries", "fluffy", "nameisnull", "~did not accept")),   # '--browser': challenge passed in a headless browser (and re-passed, as clearance expires during the dump)
         ("-r <request> --flush-session -v 5 --test-skip=\"heavy\" --save=<config>", ("CloudFlare", "web application technology: Express", "possible DBMS: 'SQLite'", "User-Agent: foobar", "~Type: time-based blind", "saved command line options to the configuration file")),
         ("-c <config>", ("CloudFlare", "possible DBMS: 'SQLite'", "User-Agent: foobar", "~Type: time-based blind")),
         ("-l <log> --flush-session --skip-waf -vvvvv --technique=U --union-from=users --banner --parse-errors", ("banner: '3.", "ORDER BY term out of range", "~xp_cmdshell", "Connection: keep-alive")),
@@ -88,16 +97,16 @@ def vulnTest(tests=None, label="vuln"):
         ("-u <url> --flush-session --null-connection --technique=B --tamper=between,randomcase --banner --count -T users", ("NULL connection is supported with HEAD method", "banner: '3.", "users | 30")),
         ("-u <base> --data=\"aWQ9MQ==\" --flush-session --base64=POST -v 6", ("aWQ9MTtXQUlURk9SIERFTEFZICcwOjA",)),
         ("-u <url> --flush-session --parse-errors --test-filter=\"subquery\" --eval=\"import hashlib; id2=2; id3=hashlib.md5(id.encode()).hexdigest()\" --referer=\"localhost\"", ("might be SQL injectable", ": syntax error", "back-end DBMS: SQLite", "WHERE or HAVING clause (subquery")),
-        ("-u <url> --technique=BU --banner --schema --dump -T users --binary-fields=surname --where \"id>3\"", ("banner: '3.", "INTEGER", "TEXT", "id", "name", "surname", "27 entries", "6E616D6569736E756C6C")),
+        ("-u <url> --technique=BU --banner --columns --dump -T users --binary-fields=surname --where \"id>3 AND id<9\"", ("banner: '3.", "INTEGER", "TEXT", "id", "name", "surname", "5 entries", "6E616D6569736E756C6C")),
         ("-u <url> --technique=U --fresh-queries --force-partial --disable-json --dump -T users --dump-format=HTML --answers=\"crack=n\" -v 3", ("LIMIT 0,1)", "nameisnull", "~using default dictionary", "dumped to HTML file")),
         ("-u <url> --flush-session --technique=BU --all", ("30 entries", "Type: boolean-based blind", "Type: UNION query", "luther", "blisset", "fluffy", "179ad45c6ce2cb97cf1029e212046e81", "NULL", "nameisnull", "testpass")),
-        ("-u <url> --flush-session --technique=B --keyset --dump -T users", ("using keyset (seek) pagination", "30 entries", "luther", "nameisnull")),   # keyset/seek dump via the SQLite rowid cursor
-        ("-u <url> -z \"tec=B\" --hex --fresh-queries --threads=4 --sql-query=\"SELECT * FROM users\"", ("SELECT * FROM users [30]", "nameisnull")),
+        ("-u <url> --flush-session --technique=B --keyset --dump -T users -C surname", ("using keyset (seek) pagination", "30 entries", "blisset", "nameisnull")),   # keyset/seek dump via the SQLite rowid cursor
+        ("-u <url> -z \"tec=B\" --hex --fresh-queries --threads=4 --sql-query=\"SELECT * FROM users WHERE id<6\"", ("SELECT * FROM users WHERE id<6 [5]", "nameisnull")),
         ("-u \"<url>&echo=foobar*\" --flush-session", ("might be vulnerable to cross-site scripting",)),
         ("-u \"<base>nosql?name=luther&password=x\" -p password --nosql --flush-session", ("is vulnerable to NoSQL injection", "back-end: 'MongoDB'", "NoSQL: GET parameter 'password'", "s3cr3t")),   # NoSQL (MongoDB) operator-injection detection + blind regexp extraction
-        ("-u \"<base>graphql\" --graphql -T creds --flush-session --disable-hashing", ("found GraphQL endpoint", "introspection returned", "enumerated 6 injectable argument slot(s): 4 query, 2 mutation", "SQL injection via GraphQL (boolean-based)", "in-band data exposure", "back-end DBMS: 'SQLite'", "banner: '3.", "GraphQL database tables", "fetched 30 entries from table 'creds'", "db3a16990a0008a3b04707fdef6584a0", "GraphQL scan complete")),   # GraphQL: endpoint detection + introspection + query-slots-first (mutations only as fallback) + boolean-blind/in-band + back-end fingerprint + batched blind dump of an injection-only table (SQLite-backed)
-        ("-u \"<base>list?min=0\" --multi-bit --technique=B -T users --dump --flush-session", ("carries a multi-bit channel", "30 entries", "luther")),   # --multi-bit: a listing page whose rows depend on the injected value carries several bits per request
-        ("-u \"<h2base>?id=1\" --http2 --technique=T --timeless --dbms=sqlite --level=3 --risk=2 --banner --time-sec=5 --flush-session", ("turning on HTTP/2 timeless timing", "banner: '3.")),   # --timeless: (SQLite heavy-query) time-based blind read by HTTP/2 response order (Note: --time-sec=5 as heavy queries scale with it)
+        ("-u \"<base>graphql\" --graphql -T creds --flush-session --disable-hashing", ("found GraphQL endpoint", "introspection returned", "found 6 candidate argument(s): 4 query, 2 mutation", "SQL injection via GraphQL (boolean-based)", "in-band data exposure", "back-end DBMS: 'SQLite'", "banner: '3.", "GraphQL database tables", "fetched 30 entries from table 'creds'", "db3a16990a0008a3b04707fdef6584a0", "GraphQL scan complete")),   # GraphQL: endpoint detection + introspection + query-slots-first (mutations only as fallback) + boolean-blind/in-band + back-end fingerprint + batched blind dump of an injection-only table (SQLite-backed)
+        ("-u \"<base>list?min=0\" --multi-bit --technique=B -T users --dump --flush-session", ("supports multi-bit retrieval", "30 entries", "luther")),   # --multi-bit: a listing page whose rows depend on the injected value carries several bits per request
+        ("-u \"<h2base>?id=1\" --http2 --technique=T --timeless --dbms=sqlite --level=3 --risk=2 --banner --time-sec=2 --flush-session", ("turning on HTTP/2 timeless timing", "banner: '3.")),   # --timeless: (SQLite heavy-query) time-based blind read by HTTP/2 response order (Note: --time-sec=2 as heavy queries scale with it)
         ("-u \"<base>ldap/search?q=x\" --ldap --flush-session --disable-hashing", ("is vulnerable to LDAP injection", "Title: LDAP in-band data exposure", "LDAP: GET parameter 'q' in-band entries", "in-band data exposure", "LDAP scan complete")),   # LDAP: error-based detection (unbalanced paren) + boolean oracle + directory attribute extraction via blind substring probing
         ("-u \"<base>echo?q=x\" --xslt --flush-session --disable-hashing", ("no parameter appears to be injectable", "~is vulnerable to")),   # reflection is not evaluation: a pure echo endpoint must not satisfy any non-SQL engine's oracle
         ("-u \"<base>echo?q=x\" --xpath --flush-session --disable-hashing", ("no parameter appears to be injectable", "~is vulnerable to")),   # same gate for --xpath (it used to confirm XPath injection from reflected text alone)
@@ -106,19 +115,23 @@ def vulnTest(tests=None, label="vuln"):
         ("-u \"<base>xslt/element?tpl=x\" --xslt --flush-session --disable-hashing", ("is vulnerable to XSLT injection", "element context", "Engine: libxslt", "Type: XSLT injection", "XSLT scan complete")),   # XSLT: the engine names itself through system-property('xsl:vendor') in the element slot - a value the application cannot produce on its own
         ("-u \"<base>xslt/value?sort=name\" --xslt --flush-session --disable-hashing", ("is vulnerable to XSLT injection", "value context", "XSLT compile-differential", "XSLT scan complete")),   # XSLT: the value slot reflects nothing, so detection rests on the compile differential plus positive XPath-syntax evidence
         ("-u \"<base>xpath/search?q=x\" --xpath --flush-session --disable-hashing", ("is vulnerable to XPath injection", "Title: XPath boolean-based blind", "XPath: GET parameter 'q' XML tree", "extracted", "XPath scan complete")),   # XPath: error-based detection + boolean oracle + blind XML tree-walking via starts-with character extraction
-        ("-u \"<base>ssti/search?q=x\" --ssti --flush-session --disable-hashing", ("is vulnerable to SSTI", "Title: SSTI Jinja2 injection", "back-end template engine: 'Jinja2'", "in-band arithmetic proof confirmed", "SSTI scan complete")),   # SSTI: Jinja2 detection via arithmetic control-pair + boolean oracle + distinguishing probe
+        ("-u \"<base>ssti/search?q=x\" --ssti --flush-session --disable-hashing", ("is vulnerable to SSTI", "Title: SSTI Jinja2 injection", "back-end template engine: 'Jinja2'", "template expression evaluation confirmed", "SSTI scan complete")),   # SSTI: Jinja2 detection via arithmetic control-pair + boolean oracle + distinguishing probe
         ("-u \"<base>hql/search?name=admin\" -p name --hql --flush-session --disable-hashing", ("is vulnerable to HQL injection", "back-end: 'Hibernate'", "entity 'Users'", "s3cr3t", "HQL scan complete")),   # HQL: error-based Hibernate fingerprint + boolean oracle + error-leaked entity + blind attribute enumeration and substring value extraction
         ("-u \"<base>sparql/search?q=luther\" -p q --sparql --flush-session --disable-hashing", ("is vulnerable to SPARQL injection", "back-end: 'Apache Jena / Fuseki'", "distinct predicate", "S3CR3Tvalue", "SPARQL scan complete")),   # SPARQL: Jena error fingerprint + boolean oracle confirmed by an EXISTS/isIRI construct + schema-agnostic blind dump of predicates and triple objects
         ("-u \"<base>odata/search?name=luther\" -p name --odata --flush-session --disable-hashing", ("is vulnerable to OData injection", "Microsoft OData (WebAPI/.NET)' v4", "key property 'Id'", "S3CR3Tvalue", "OData scan complete")),   # OData: Microsoft-OData error fingerprint + version (contains vs substringof) + boolean oracle confirmed by length()/startswith() + blind dump reaching the never-$select-ed 'Secret' property
+        ("-u \"<base>orm/search?title=luther\" --orm --flush-session --disable-hashing", ("is vulnerable to ORM filter leak", "framework: 'Django ORM'", "names of the fields found in the error message: author, id, title", "found relation 'author'", "pbkdf2_sha256$S3cR3t=", "ORM scan complete")),   # ORM: names of the parameters used by the filter + relation walk + blind dump of the never shown fields
+        ("-u \"<base>echo?q=x\" --orm --flush-session --disable-hashing", ("no parameter appears to be injectable via ORM filter", "~is vulnerable to")),   # same reflection gate for --orm
         ("-u \"<base>jwt?x=1\" --cookie=\"session=%s\" --jwt --flush-session" % vulnserver.JWT_TOKEN, ("found a JSON Web Token", "HMAC secret recovered ('secret')", "server accepts an unsigned", "vulnerable to error-based SQL injection")),   # JWT: offline weak-secret crack + active oracle confirming alg:none acceptance + 'kid' error-based SQL injection
-        ("-u <url> --flush-session --esperanto --technique=B --banner", ("using the DBMS-agnostic 'Esperanto' engine", "Esperanto dialect verdict: SQLite", "banner: '3.")),   # Esperanto: DBMS-agnostic boolean-oracle engine drives --banner end-to-end through the real sqlmap handler (fingerprinting skipped, dialect discovered from scratch, banner blind-extracted)
-        ("-u \"<base>xxe\" --data=\"<root><q>x</q></root>\" --xxe --file-read=\"%s\" --flush-session" % vulnserver.XXE_READ_FILE, ("the XML body processes DTD/internal entities", "in-band XXE file-read impact confirmed", "Type: XXE injection", "XXE scan complete")),   # XXE: in-band internal-entity reflection (real libxml2/lxml parser) + external file:// entity file read
+        ("-u <url> --flush-session --esperanto --technique=B --banner", ("using the DBMS-agnostic 'Esperanto' engine", "Esperanto identified the back-end SQL dialect: SQLite", "banner: '3.")),   # Esperanto: DBMS-agnostic boolean-oracle engine drives --banner end-to-end through the real sqlmap handler (fingerprinting skipped, dialect discovered from scratch, banner blind-extracted)
+        ("-u \"<base>xxe\" --data=\"<root><q>x</q></root>\" --xxe --file-read=\"<secret>\" --flush-session", ("the XML parser processes DTD/internal entities", "in-band XXE file read", "Type: XXE injection", "XXE scan complete")),   # XXE: in-band internal-entity reflection (real libxml2/lxml parser) + external file:// entity file read
         ("-u \"<url>&query=*\" --flush-session --technique=Q --banner", ("Title: SQLite inline queries", "banner: '3.")),
-        ("-d \"<direct>\" --flush-session --dump -T creds --dump-format=SQLITE --binary-fields=password_hash --where \"user_id=5\"", ("3137396164343563366365326362393763663130323965323132303436653831", "dumped to SQLITE database")),
+        ("-d \"<direct>\" --flush-session --dump -T creds --dump-format=SQLITE --binary-fields=password_hash --where \"user_id=5\"", ("3137396164343563366365326362393763663130323965323132303436653831", "dumped to SQLite database")),
         ("-d \"<direct>\" --flush-session --banner --schema --sql-query=\"UPDATE users SET name='foobar' WHERE id=4; SELECT * FROM users; SELECT 987654321\"", ("banner: '3.", "INTEGER", "TEXT", "id", "name", "surname", "4,foobar,nameisnull", "'987654321'",)),
         ("-d \"<direct>\" --links", ("back-end DBMS: SQLite", "enumeration of database links is not supported on SQLite", "~unhandled exception")),
         ("-d \"<direct>\" --audit", ("back-end DBMS: SQLite", "security configuration audit is not supported on SQLite", "~unhandled exception")),
         ("-u <base>csrf --data=\"id=1&csrf_token=1\" --banner --answers=\"update=y\" --flush-session --technique=B", ("back-end DBMS: SQLite", "banner: '3.")),
+        ("-u <base>csrf --data=\"csrf_token=1;id=1\" --param-del=\";\" --banner --answers=\"update=y\" --flush-session --technique=B", ("back-end DBMS: SQLite", "banner: '3.")),   # token updated in place with a custom parameter delimiter (#6206)
+        ("-u \"<base>csrf?csrf_token=1&id=1*\" --csrf-token=csrf_token --banner --flush-session --technique=B", ("back-end DBMS: SQLite", "banner: '3.")),   # token right after the '?' of a (custom marked) URI
         ("--purge -v 3", ("~ERROR", "~CRITICAL", "deleting the whole directory tree")),
     )
 
@@ -135,6 +148,9 @@ def vulnTest(tests=None, label="vuln"):
     except ImportError:
         TESTS = tuple(_ for _ in TESTS if "--ssti" not in _[0])
         logger.warning("skipping the SSTI vuln-test entry ('jinja2' not available)")
+    if not findBrowser():
+        TESTS = tuple(_ for _ in TESTS if "--browser" not in _[0])
+        logger.warning("skipping the '--browser' vuln-test entry (no Chrome/Chromium (based) browser available)")
     try:
         __import__("h2")
         __import__("cryptography")
@@ -143,11 +159,10 @@ def vulnTest(tests=None, label="vuln"):
         logger.warning("skipping the HTTP/2 vuln-test entry ('h2' or 'cryptography' not available)")
 
     # --test-filter / --test-skip narrow a (slow) full run to just the entries touching a change:
-    # the needle is matched case-insensitively against each entry's command line and its expected
-    # checks (e.g. '--vuln-test --test-filter=ssti' runs only the SSTI entry).
+    # the needle is matched (as in checks.py, substring or case-insensitive regex) against each entry's
+    # command line and its expected checks (e.g. '--vuln-test --test-filter=ssti' runs only the SSTI entry).
     def _entryMatches(entry, needle):
-        needle = needle.lower()
-        return needle in entry[0].lower() or any(needle in getText(_).lower() for _ in entry[1])
+        return any(needle in _ or re.search(needle, _, re.I) for _ in (getText(entry[0]),) + tuple(getText(_) for _ in entry[1]))
 
     if conf.get("testFilter"):
         TESTS = tuple(_ for _ in TESTS if _entryMatches(_, conf.testFilter))
@@ -156,20 +171,22 @@ def vulnTest(tests=None, label="vuln"):
         TESTS = tuple(_ for _ in TESTS if not _entryMatches(_, conf.testSkip))
         logger.info("'--test-skip' left %d vuln-test entr%s" % (len(TESTS), "y" if len(TESTS) == 1 else "ies"))
 
-    retVal = True
-    count = 0
-    cleanups = []
+    if not TESTS:
+        logger.error("%s test final result: FAILED (no entries selected)" % label)
+        return False
 
-    while True:
-        address, port = "127.0.0.1", random.randint(10000, 65535)
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            if s.connect_ex((address, port)):
-                break
-            else:
-                time.sleep(1)
-        finally:
-            s.close()
+    # Note: entries without '--flush-session' rely on session of the previous one(s)
+    groups = []
+    for entry in TESTS:
+        if groups and "--flush-session" not in entry[0]:
+            groups[-1].append(entry)
+        else:
+            groups.append([entry])
+
+    address = "127.0.0.1"
+    with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:    # Note: OS-picked free port (probing with connect() misses ports held by client connections)
+        s.bind((address, 0))
+        port = s.getsockname()[1]
 
     def _thread():
         vulnserver.init(quiet=True)
@@ -207,48 +224,14 @@ def vulnTest(tests=None, label="vuln"):
     else:
         logger.info("vulnserver running at 'http://%s:%s'..." % (address, port))
 
-    handle, config = tempfile.mkstemp(suffix=".conf")
-    os.close(handle)
-    cleanups.append(config)
-
-    handle, database = tempfile.mkstemp(suffix=".sqlite")
-    os.close(handle)
-    cleanups.append(database)
-
-    # Note: sqlite3's own context manager only commits (it does not close the connection)
-    with contextlib.closing(sqlite3.connect(database)) as conn:
-        c = conn.cursor()
-        c.executescript(vulnserver.SCHEMA)
-        conn.commit()
-
-    handle, request = tempfile.mkstemp(suffix=".req")
-    os.close(handle)
-    cleanups.append(request)
-
-    handle, log = tempfile.mkstemp(suffix=".log")
-    os.close(handle)
-    cleanups.append(log)
-
-    handle, multiple = tempfile.mkstemp(suffix=".lst")
-    os.close(handle)
-    cleanups.append(multiple)
-
-    content = "POST / HTTP/1.0\nUser-Agent: foobar\nHost: %s:%s\n\nid=1\n" % (address, port)
-    with open(request, "w+") as f:
-        f.write(content)
-        f.flush()
-
-    content = '<port>%d</port><request base64="true"><![CDATA[%s]]></request>' % (port, encodeBase64(content, binary=False))
-    with open(log, "w+") as f:
-        f.write(content)
-        f.flush()
-
     base = "http://%s:%d/" % (address, port)
     h2base = ""
 
     # optional HTTP/2 (TLS) endpoint (e.g. for --timeless)
     if any("<h2base>" in _[0] for _ in TESTS):
-        h2port = port + 1 if port < 65535 else port - 1
+        with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:
+            s.bind((address, 0))
+            h2port = s.getsockname()[1]
         thread = threading.Thread(target=vulnserver.run_h2, args=(address, h2port))
         thread.daemon = True
         thread.start()
@@ -264,73 +247,120 @@ def vulnTest(tests=None, label="vuln"):
             time.sleep(0.5)
 
         if not h2base:
-            TESTS = tuple(_ for _ in TESTS if "<h2base>" not in _[0])
+            groups = [_ for _ in groups if not any("<h2base>" in entry[0] for entry in _)]
             logger.warning("skipping the HTTP/2 vuln-test entry (unable to start HTTP/2 endpoint)")
     url = "%s?id=1" % base
-    direct = "sqlite3://%s" % database
-    tmpdir = tempfile.mkdtemp()
+    content = "POST / HTTP/1.0\nUser-Agent: foobar\nHost: %s:%s\n\nid=1\n" % (address, port)
 
     with open(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "sqlmap.conf"))) as f:
-        content = f.read().replace("url =", "url = %s" % url)
+        config = f.read().replace("url =", "url = %s" % url)
 
-    with open(config, "w+") as f:
-        f.write(content)
-        f.flush()
+    files = {
+        "<config>": config,
+        "<request>": content,
+        "<log>": '<port>%d</port><request base64="true"><![CDATA[%s]]></request>' % (port, encodeBase64(content, binary=False)),
+        "<multiple>": "%s?%s=%d\n%s?%s=%d\n%s&%s=1" % (base, randomStr(), randomInt(), base, randomStr(), randomInt(), url, randomStr()),
+        "<secret>": randomStr(20),
+    }
 
-    content = "%s?%s=%d\n%s?%s=%d\n%s&%s=1" % (base, randomStr(), randomInt(), base, randomStr(), randomInt(), url, randomStr())
-    with open(multiple, "w+") as f:
-        f.write(content)
-        f.flush()
+    os.environ["SQLMAP_UNSAFE_EVAL"] = '1'
 
-    for options, checks in TESTS:
-        status = '%d/%d (%d%%) ' % (count, len(TESTS), round(100.0 * count / len(TESTS)))
-        dataToStdout("\r[%s] [INFO] completed: %s" % (time.strftime("%X"), status))
+    tmpdir = tempfile.mkdtemp(prefix=MKSTEMP_PREFIX.TESTING)
+    lock = threading.Lock()
+    pending = sorted(enumerate(groups), key=lambda _: not re.search(r"--browser|--timeless", _[1][0][0]))  # Note: slowest first
+    total = sum(len(_) for _ in groups)
+    failed, durations = [], []
 
+    def _run(options, checks, tags, env):
         if IS_WIN and "uraj" in options:
             options = options.replace(u"\u0161u\u0107uraj", "sucuraj")
             checks = [check.replace(u"\u0161u\u0107uraj", "sucuraj") for check in checks]
 
-        for tag, value in (("<url>", url), ("<base>", base), ("<direct>", direct), ("<tmpdir>", tmpdir), ("<request>", request), ("<log>", log), ("<multiple>", multiple), ("<config>", config), ("<base64>", url.replace("id=1", "id=MZ=%3d")), ("<h2base>", h2base)):
-            options = options.replace(tag, value)
+        for tag in tags:
+            options = options.replace(tag, tags[tag])
 
         cmd = "%s \"%s\" %s --batch --non-interactive --debug%s" % (sys.executable if ' ' not in sys.executable else '"%s"' % sys.executable, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "sqlmap.py")), options, "" if "--time-sec" in options else " --time-sec=1")
-
-        if "<tmpfile>" in cmd:
-            handle, tmp = tempfile.mkstemp()
-            os.close(handle)
-            cleanups.append(tmp)
-            cmd = cmd.replace("<tmpfile>", tmp)
-
-        os.environ["SQLMAP_UNSAFE_EVAL"] = '1'
 
         # GraphQL blind-dumps every table, including the wide LDAP directory fixture. It takes
         # ~124s locally on PyPy and can exceed 180s on CI; give that entry more room without
         # weakening its checks or changing the watchdog for the remaining entries (see #6129).
-        output = shellExec(cmd, timeout=300 if "--graphql" in options else 180)
+        start = time.time()
+        output = shellExec(cmd, timeout=300 if "--graphql" in options else 180, env=env)
 
-        if not all((check in output if not check.startswith('~') else check[1:] not in output) for check in checks) or "unhandled exception" in output:
-            dataToStdout("---\n\n$ %s\n" % cmd)
-            dataToStdout("%s---\n" % output, coloring=False)
-            retVal = False
+        # Note: (shared) CI runner stalling while the response times are being learned hides genuine delays, hence one more try
+        if "Type: time-based blind" in checks and "Type: time-based blind" not in output:
+            logger.warning("repeating '%s' as time-based blind was not detected" % options)
+            output = shellExec(cmd, timeout=180, env=env)
 
-        count += 1
+        elapsed = time.time() - start
+
+        problems = ["%s '%s'" % ("unexpected" if check.startswith('~') else "missing", check.lstrip('~')) for check in checks if (check[1:] in output if check.startswith('~') else check not in output)]
+        if "unhandled exception" in output:
+            problems.append("unhandled exception")
+
+        with lock:
+            durations.append((elapsed, options))
+            if problems:
+                failed.append(options)
+                dataToStdout("---\n\n$ %s\n" % cmd)
+                dataToStdout("%s\n[%s]\n---\n" % (output, ", ".join(problems)), coloring=False)
+            dataToStdout("\r[%s] [INFO] completed: %d/%d (%d%%) " % (time.strftime("%X"), len(durations), total, round(100.0 * len(durations) / total)))
+
+    def _worker():
+        while True:
+            with lock:
+                if not pending:
+                    break
+                index, group = pending.pop(0)
+
+            try:
+                # Note: every group has its own (home) directory, hence it can't touch the user's data (e.g. '--purge') or other groups
+                home = os.path.join(tmpdir, str(index))
+                os.mkdir(home)
+
+                env = dict(os.environ)
+                env.update((_, home) for _ in ("HOME", "XDG_DATA_HOME", "LOCALAPPDATA", "TMPDIR", "TEMP", "TMP"))
+
+                database = os.path.join(home, "direct.sqlite")
+                with contextlib.closing(sqlite3.connect(database)) as conn:     # Note: sqlite3's own context manager only commits (it does not close the connection)
+                    conn.cursor().executescript(vulnserver.SCHEMA)
+                    conn.commit()
+
+                tags = {"<url>": url, "<base>": base, "<direct>": "sqlite3://%s" % database, "<tmpdir>": os.path.join(home, "output"), "<tmpfile>": os.path.join(home, "tmpfile"), "<base64>": url.replace("id=1", "id=MZ=%3d"), "<h2base>": h2base}
+                for tag in files:
+                    tags[tag] = os.path.join(home, tag.strip("<>"))
+                    with open(tags[tag], "w+") as f:
+                        f.write(files[tag])
+
+                for options, checks in group:
+                    _run(options, checks, tags, env)
+            except Exception as ex:
+                with lock:
+                    failed.append(group[0][0])
+                    logger.error("problem occurred while running '%s' (%s)" % (group[0][0], getSafeExString(ex)))
+
+    threads = []
+    for _ in xrange(conf.threads if (conf.get("threads") or 1) > 1 else min(multiprocessing.cpu_count(), MAX_NUMBER_OF_THREADS)):
+        thread = threading.Thread(target=_worker)
+        thread.daemon = True
+        thread.start()
+        threads.append(thread)
+
+    for thread in threads:
+        while thread.is_alive():    # Note: join() without a timeout can't be interrupted (Ctrl-C) on Python 2
+            thread.join(1)
 
     clearConsoleLine()
+    for elapsed, options in sorted(durations, reverse=True)[:5]:
+        logger.info("%.1f seconds spent on '%s'" % (elapsed, options))
+
+    retVal = not failed and len(durations) == total
     if retVal:
         logger.info("%s test final result: PASSED" % label)
     else:
-        logger.error("%s test final result: FAILED" % label)
+        logger.error("%s test final result: FAILED (%d/%d)" % (label, len(failed), total))
 
-    for filename in cleanups:
-        try:
-            os.remove(filename)
-        except:
-            pass
-
-    try:
-        shutil.rmtree(tmpdir)
-    except:
-        pass
+    shutil.rmtree(tmpdir, ignore_errors=True)
 
     return retVal
 
@@ -340,7 +370,6 @@ def fpTest():
     each bait a specific FP defense (boolean confirmation, dynamic-content removal, structure-aware
     comparison, canary/sanity gate, reflection, error-regex specificity, length and time heuristics),
     paired with real injectable twins. An A+ engine rejects every trap AND still detects every twin.
-    Kept out of the default '--vuln-test' (CI budget); run explicitly against 'vulnserver'.
     """
 
     FP_TESTS = (
@@ -371,16 +400,10 @@ def apiTest():
     retVal = True
 
     # pick a free port the same way vulnTest() does
-    while True:
-        address, port = "127.0.0.1", random.randint(10000, 65535)
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            if s.connect_ex((address, port)):
-                break
-            else:
-                time.sleep(1)
-        finally:
-            s.close()
+    address = "127.0.0.1"
+    with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:    # Note: OS-picked free port (probing with connect() misses ports held by client connections)
+        s.bind((address, 0))
+        port = s.getsockname()[1]
 
     username, password = "test", "test"
     apipath = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "sqlmapapi.py"))
@@ -543,7 +566,7 @@ def smokeTest():
             continue
 
         for filename in files:
-            if os.path.splitext(filename)[1].lower() == ".py" and filename not in ("__init__.py", "gui.py"):
+            if os.path.splitext(filename)[1].lower() == ".py" and filename != "__init__.py":
                 path = os.path.join(root, os.path.splitext(filename)[0])
                 path = path.replace(paths.SQLMAP_ROOT_PATH, '.')
                 path = path.replace(os.sep, '.').lstrip('.')

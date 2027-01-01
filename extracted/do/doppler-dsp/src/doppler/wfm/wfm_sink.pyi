@@ -4,7 +4,7 @@
 # class over an opaque dp_wfm_stream_sink_t resource handle.
 from __future__ import annotations
 
-from typing import Any, Literal, final
+from typing import Literal, final
 
 import numpy as np
 import numpy.typing as npt
@@ -57,10 +57,13 @@ class StreamSink:
 
         Raises
         ------
+        KeyboardInterrupt
+            If the C call returns ``DP_ERR_INTERRUPTED``. The exception message
+            is ``interrupted``.
         OSError
-            If the C call returns a non-zero status. The exception message is
-            ``the stream refused the block; it never left this process``, with
-            the return code appended (gh-869).
+            If the C call returns any other non-zero status. The exception
+            message is ``the stream refused the block; it never left this
+            process``, with the return code appended (gh-869).
         """
     def send_eos(self) -> None:
         """Tell subscribers this stream has ended.
@@ -72,10 +75,13 @@ class StreamSink:
 
         Raises
         ------
+        KeyboardInterrupt
+            If the C call returns ``DP_ERR_INTERRUPTED``. The exception message
+            is ``interrupted``.
         OSError
-            If the C call returns a non-zero status. The exception message is
-            ``dp_wfm_stream_sink_send_eos failed``, with the return code
-            appended (gh-869).
+            If the C call returns any other non-zero status. The exception
+            message is ``dp_wfm_stream_sink_send_eos failed``, with the return
+            code appended (gh-869).
         """
     def drain(self, timeout_ms: int = ...) -> None:
         """Let everything already sent reach the server, then stop.
@@ -97,10 +103,13 @@ class StreamSink:
 
         Raises
         ------
+        KeyboardInterrupt
+            If the C call returns ``DP_ERR_INTERRUPTED``. The exception message
+            is ``interrupted``.
         OSError
-            If the C call returns a non-zero status. The exception message is
-            ``dp_wfm_stream_sink_drain failed``, with the return code appended
-            (gh-869).
+            If the C call returns any other non-zero status. The exception
+            message is ``dp_wfm_stream_sink_drain failed``, with the return
+            code appended (gh-869).
         """
     def track_clipping(self, on: int = ...) -> None:
         """Enable or disable the per-component clip counter.
@@ -127,6 +136,35 @@ class StreamSink:
     def close(self) -> None:
         """Release the handle and free resources."""
     def __enter__(self) -> StreamSink:
-        """Enter context; return self."""
-    def __exit__(self, *exc: Any) -> None:
-        """Exit context and close the handle."""
+        """Enter a context manager, returning this object.
+
+        Lets a StreamSink be used in a `with` statement so its C resources are
+        released deterministically on exit rather than at collection time.
+
+        Returns
+        -------
+        StreamSink
+            This same object, not a copy.
+        """
+    def __exit__(
+        self,
+        exc_type: object | None = ...,
+        exc: object | None = ...,
+        tb: object | None = ...,
+        /,
+    ) -> None:
+        """Exit a context manager, releasing the StreamSink.
+
+        Equivalent to calling `close()`. Returns ``None``, so an exception
+        raised inside the `with` body propagates normally; this never
+        suppresses one.
+
+        Parameters
+        ----------
+        exc_type : object | None
+            Exception class, or None. Ignored.
+        exc : object | None
+            Exception instance, or None. Ignored.
+        tb : object | None
+            Traceback object, or None. Ignored.
+        """

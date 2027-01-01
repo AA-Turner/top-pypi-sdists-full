@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+from contextlib import nullcontext
+from typing import Any
+
+import pytest
+import torch
+
+from sdm import TableTensor
+from sdm.models import KumoForecast
+from sdm.models.kumo.timeseries.forecast import model as kumo_forecast
+from sdm.testing import withCUDA
+
+
+@withCUDA
+@pytest.mark.parametrize(
+    ("context_size", "horizon"),
+    [(512, 120), (513, 600), (1200, 600)],
+)
+@pytest.mark.parametrize("cross_channel", [False, True])
+@pytest.mark.parametrize("alpha", [0.0, 0.5, 1.0])
+def test_forward(
+    monkeypatch: pytest.MonkeyPatch,
+    context_size: int,
+    horizon: int,
+    cross_channel: bool,
+    alpha: float,
+    device: torch.device,
+) -> None:
+
+    class _KumoForecast(kumo_forecast._KumoForecast):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(
+                channels=32,
+                hidden_channels=48,
+                num_layers=2,
+                num_heads=4,
+                cross_channel_heads=4,
+                **kwargs,
+            )
+
+    monkeypatch.setattr(kumo_forecast, "_KumoForecast", _KumoForecast)
+    model = KumoForecast(cross_channel, pretrained=False, device=device)
+
+    # Past and past-and-future covariates:
+    x_context = TableTensor.from_tensor(
+        torch.randn(context_size, 2, device=device),
+        columns=["x1", "x2"],
+    )
+    x_query = TableTensor.from_tensor(torch.randn(horizon, 0, device=device))
+
+    # Target variates:
+    y_context = TableTensor.from_tensor(
+        torch.randn(context_size, 3, device=device),
+        columns=["y1", "y2", "y3"],
+    )
+
+    with (
+        nullcontext()
+        if cross_channel or (alpha < 1 and context_size >= 512 + horizon)
+        else pytest.warns(RuntimeWarning, match="Historical covariates")
+    ):
+        out = model(x_context, y_context, x_query, alpha=alpha)
+    assert out.size() == (horizon, 3)
+    assert out.device == device
+    assert out.numerical.isfinite().all()
+    assert "y1" in out.numerical_columns
+    assert "y2" in out.numerical_columns
+    assert "y3" in out.numerical_columns
+
+
+@withCUDA
+@pytest.mark.parametrize(
+    ("num_columns", "horizon"),
+    [(1, 24), (3, 49), (13, 49)],
+)
+def test_missingness(
+    monkeypatch: pytest.MonkeyPatch,
+    num_columns: int,
+    horizon: int,
+    device: torch.device,
+) -> None:
+
+    class _KumoForecastMissingness(kumo_forecast._KumoForecastMissingness):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(
+                channels=32,
+                hidden_channels=48,
+                num_layers=2,
+                num_heads=4,
+                cross_channel_heads=4,
+                **kwargs,
+            )
+
+    monkeypatch.setattr(
+        kumo_forecast,
+        "_KumoForecastMissingness",
+        _KumoForecastMissingness,
+    )
+    model = KumoForecast(missingness=True, pretrained=False, device=device)
+    data = torch.randn(180, num_columns, device=device)
+    data[::3] = torch.nan
+    data[70:100, -1] = torch.inf
+    if num_columns > 1:
+        data[:, 1] = torch.nan
+    x, y = data[..., 2:], data[..., :2]
+    if num_columns == 3:
+        x = TableTensor.from_tensor(x, columns=["HUFL"])
+        y = TableTensor.from_tensor(y, columns=["target", "MULL"])
+
+    out = model(x, y, x_query=torch.empty(horizon, 0, device=device))
+    assert out.size() == (horizon, min(num_columns, 2))
+    assert out.device == device
+    assert out.numerical.isfinite().all()
+    if num_columns == 3:
+        assert tuple(out.numerical_columns) == ("target", "MULL")
+    if horizon > 24:
+        short = model(x, y, x_query=torch.empty(24, 0, device=device))
+        torch.testing.assert_close(out.numerical[:24], short.numerical)

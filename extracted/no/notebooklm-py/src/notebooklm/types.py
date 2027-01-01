@@ -86,6 +86,8 @@ from ._types.enums import (
     AudioLength,
     ChatGoal,
     ChatResponseLength,
+    ComicLength,
+    ComicStyle,
     DiscoveryMode,
     DriveMimeType,
     DriveSourceStatus,
@@ -124,6 +126,7 @@ from ._types.enums import (
 from ._types.enums import (
     normalize_rpc_code as _normalize_rpc_code,
 )
+from ._types.immersive import ImmersivePreview, ImmersiveShow
 from ._types.labels import Label
 from ._types.mind_maps import MindMap, MindMapKind
 from ._types.notebooks import (
@@ -352,6 +355,10 @@ __all__ = [
     "ArtifactStatus",
     # Note: ArtifactTypeCode is internal - not exported here
     "AudioFormat",
+    "ComicLength",
+    "ComicStyle",
+    "ImmersiveShow",
+    "ImmersivePreview",
     "AudioLength",
     "VideoFormat",
     "VideoStyle",

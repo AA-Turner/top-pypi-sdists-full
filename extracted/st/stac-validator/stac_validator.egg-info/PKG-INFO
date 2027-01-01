@@ -1,0 +1,23 @@
+Metadata-Version: 2.4
+Name: stac-validator
+Version: 4.9.1
+Summary: Alias package: this project has been renamed to stac-valid. Installing it installs stac-valid.
+Author-email: Jonathan Healy <jon@healy-hyperspatial.dev>
+Maintainer: Healy Hyperspatial
+Maintainer-email: Jonathan Healy <jon@healy-hyperspatial.dev>
+License: Apache-2.0
+Project-URL: Homepage, https://github.com/StacLabs/stac-validator
+Project-URL: Repository, https://github.com/StacLabs/stac-validator
+Requires-Python: >=3.8
+Description-Content-Type: text/markdown
+Requires-Dist: stac-valid==4.9.1
+
+# stac-validator → stac-valid
+
+**This package has been renamed to [`stac-valid`](https://pypi.org/project/stac-valid/).**
+
+`pip install stac-validator` now installs `stac-valid` automatically —
+this package is only a migration alias and contains no code. Please update
+your dependencies to `stac-valid` directly.
+
+Source code: <https://github.com/StacLabs/stac-validator>

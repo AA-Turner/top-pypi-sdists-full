@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -38,13 +38,16 @@ class HashDB(object):
         self._write_cache = {}
         self._read_cache = LRUDict(capacity=100)
         self._cache_lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self._connections = []
         self._last_flush_time = time.time()
+        self._flush_failed = False
 
     def _get_cursor(self):
         threadData = getCurrentThreadData()
 
         if threadData.hashDBCursor is None:
+            connection = None
             try:
                 connection = sqlite3.connect(self.filepath, timeout=10, isolation_level=None, check_same_thread=False)
                 if not IS_PYPY:
@@ -56,8 +59,13 @@ class HashDB(object):
                 threadData.hashDBCursor.execute("CREATE TABLE IF NOT EXISTS storage (id INTEGER PRIMARY KEY, value TEXT)")
                 connection.commit()
             except Exception as ex:
+                if connection is not None:
+                    connection.close()
+                    threadData.hashDBCursor = None
+
                 errMsg = "error occurred while opening a session "
-                errMsg += "file '%s' ('%s')" % (self.filepath, getSafeExString(ex))
+                errMsg += "file '%s' ('%s'). " % (self.filepath, getSafeExString(ex))
+                errMsg += "If the problem persists please rerun with '--flush-session'"
                 raise SqlmapConnectionException(errMsg)
 
         return threadData.hashDBCursor
@@ -135,7 +143,7 @@ class HashDB(object):
                 retVal = unserializeObject(retVal)
             except:
                 retVal = None
-                warnMsg = "error occurred while unserializing value for session key '%s'. " % key
+                warnMsg = "error occurred while deserializing value for session key '%s'. " % key
                 warnMsg += "If the problem persists please rerun with '--flush-session'"
                 logger.warning(warnMsg)
 
@@ -153,10 +161,17 @@ class HashDB(object):
                     cache_size = len(self._write_cache)
                     time_since_flush = time.time() - self._last_flush_time
 
-            if cache_size >= HASHDB_FLUSH_THRESHOLD_ITEMS or time_since_flush >= HASHDB_FLUSH_THRESHOLD_TIME:
+            if (cache_size >= HASHDB_FLUSH_THRESHOLD_ITEMS and not self._flush_failed) or time_since_flush >= HASHDB_FLUSH_THRESHOLD_TIME:
                 self.flush()
 
     def flush(self):
+        if getCurrentThreadData().inTransaction:    # Note: owner of an (outer) transaction must not wait for those waiting for it
+            self._flush()
+        else:
+            with self._flush_lock:                  # Note: overlapping writers prevent the reuse of WAL file (i.e. it can grow to gigabytes)
+                self._flush()
+
+    def _flush(self):
         with self._cache_lock:
             if not self._write_cache:
                 return
@@ -165,7 +180,7 @@ class HashDB(object):
             self._write_cache = {}
             self._last_flush_time = time.time()
 
-        began = False
+        began = success = False
         try:
             began = self.beginTransaction()
             for hash_, value in flush_cache.items():
@@ -197,12 +212,24 @@ class HashDB(object):
                             time.sleep(1)
                     else:
                         break
+            success = True
         finally:
             # Only close a transaction we actually opened; when flush() runs nested inside an
             # outer batch (e.g. lib/utils/hash.py wrapping cracked-password writes) beginTransaction()
             # returns False and the outer owner keeps ownership - ending it here would commit it early
-            if began:
-                self.endTransaction()
+            try:
+                if began and not self.endTransaction():
+                    success = False
+            except:
+                success = False
+                raise
+            finally:
+                self._flush_failed = not success
+                if not success:  # Note: e.g. Ctrl-C, locked session file or full disk (values are kept for the next flush)
+                    with self._cache_lock:
+                        flush_cache.update(self._write_cache)
+                        self._write_cache = flush_cache
+                        self._last_flush_time = time.time()
 
     def beginTransaction(self):
         threadData = getCurrentThreadData()
@@ -213,7 +240,7 @@ class HashDB(object):
             self.cursor.execute("BEGIN TRANSACTION")
         except Exception:  # Note: deliberately not bare - a KeyboardInterrupt here must propagate
             try:
-                # Reference: http://stackoverflow.com/a/25245731
+                # Reference: https://stackoverflow.com/a/25245731
                 self.cursor.close()
             except sqlite3.ProgrammingError:
                 pass
@@ -224,6 +251,10 @@ class HashDB(object):
         return True
 
     def endTransaction(self):
+        """
+        Returns False if the changes were not stored
+        """
+
         threadData = getCurrentThreadData()
         if threadData.inTransaction:
             retries = 0
@@ -236,9 +267,9 @@ class HashDB(object):
                 except sqlite3.ProgrammingError:
                     self.cursor = None
                     threadData.inTransaction = False
-                    return
+                    return False
                 else:
-                    return
+                    return True
 
                 retries += 1
                 time.sleep(1)
@@ -250,3 +281,7 @@ class HashDB(object):
                 self.cursor = None
             finally:
                 threadData.inTransaction = False
+
+            return False
+
+        return True

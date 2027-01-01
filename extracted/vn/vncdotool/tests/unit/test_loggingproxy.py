@@ -7,7 +7,9 @@ scripted handshake, so the observer client runs for real without a reactor.
 from __future__ import annotations
 
 import dataclasses
+import io
 import logging
+import socket
 import unittest
 from struct import pack
 from unittest import TestCase, mock
@@ -18,18 +20,29 @@ from twisted.python.failure import Failure
 from vncdotool import pixelformat, websocket
 from vncdotool.const import AuthTypes, Encoding, MsgC2S, MsgS2C, QemuClientMessage
 from vncdotool.loggingproxy import (
-    TYPE_LEN,
     VNCLoggingClientProxy,
     VNCLoggingServerFactory,
     VNCLoggingServerProxy,
 )
 
+VERSION_33 = b"RFB 003.003\n"
 VERSION_38 = b"RFB 003.008\n"
 NATIVE = pixelformat.PIXEL_FORMATS["bgrx8888"]
 RGB565 = pixelformat.PIXEL_FORMATS["rgb565"]
 
 RED_565 = b"\x00\xf8"
 BLUE_565 = b"\x1f\x00"
+
+AUTH_OK = bytes(4)
+SERVER_INIT = pack("!HH16sI", 2, 1, NATIVE.to_bytes(), 4) + b"test"
+
+KEY_A_DOWN = pack("!BBxxI", MsgC2S.KEY_EVENT, 1, ord("a"))
+KEY_S_DOWN = pack("!BBxxI", MsgC2S.KEY_EVENT, 1, ord("s"))
+QEMU_SHIFT_DOWN = pack(
+    "!BBHII", MsgC2S.QEMU_CLIENT_MESSAGE, QemuClientMessage.EXTENDED_KEY_EVENT, 1, 0xFFE1, 42
+)
+SET_ENCODINGS = pack("!BxHii", MsgC2S.SET_ENCODING, 2, Encoding.TIGHT, Encoding.PSEUDO_CURSOR)
+SET_DESKTOP_SIZE = pack("!BxHHBxIHHHHI", MsgC2S.SET_DESKTOP_SIZE, 800, 600, 1, 1, 0, 0, 800, 600, 0)
 
 
 def raw_update(x: int, y: int, w: int, h: int, pixels: bytes) -> bytes:
@@ -40,10 +53,10 @@ def raw_update(x: int, y: int, w: int, h: int, pixels: bytes) -> bytes:
     )
 
 
-class ProxyPair(TestCase):
+class LoginPair(TestCase):
     def setUp(self) -> None:
         self.factory = VNCLoggingServerFactory("localhost", 5900)
-        self.factory.password_required = False
+        self.vdo = self.factory.output = io.StringIO()
 
         self.server_proxy = VNCLoggingServerProxy()
         self.server_proxy.transport = mock.Mock()
@@ -54,20 +67,133 @@ class ProxyPair(TestCase):
         self.client_proxy.peer = self.server_proxy
 
         self.server_proxy.connectionMade()
-        self.server_proxy.recorder = mock.Mock()
 
+    def exchange(self, *steps: tuple[str, bytes]) -> None:
+        proxies = {"s2c": self.client_proxy, "c2s": self.server_proxy}
+        for direction, data in steps:
+            proxies[direction].dataReceived(data)
+
+    def recorded_keys(self) -> list[str]:
+        words = self.vdo.getvalue().split()
+        return [key for action, key in zip(words, words[1:]) if action == "keydown"]
+
+
+class TestLogin(LoginPair):
+    def assert_only_the_session_is_recorded(
+        self, security_type: AuthTypes, *login: tuple[str, bytes]
+    ) -> None:
+        with self.assertLogs("vncdotool.loggingproxy", level=logging.DEBUG) as logged:
+            self.exchange(*login)
+            self.exchange(("c2s", b"\x01"), ("s2c", SERVER_INIT), ("c2s", KEY_A_DOWN))
+
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [f"Client selected {security_type}", "Client shares: 1"],
+        )
+        self.assertEqual(self.recorded_keys(), ["a"])
+        assert self.client_proxy.vnclog is not None
+        self.assertEqual(self.client_proxy.vnclog.name, b"test")
+
+    def test_ard_credentials_are_not_read_as_messages(self) -> None:
+        key_len = 8
+        self.assert_only_the_session_is_recorded(
+            AuthTypes.DIFFIE_HELLMAN,
+            ("s2c", VERSION_38),
+            ("c2s", VERSION_38),
+            ("s2c", bytes([1, AuthTypes.DIFFIE_HELLMAN])),
+            ("c2s", bytes([AuthTypes.DIFFIE_HELLMAN])),
+            ("s2c", pack("!HH", 2, key_len) + bytes(2 * key_len)),
+            ("c2s", b"\x01" + KEY_S_DOWN * 16 + bytes(7)),
+            ("s2c", AUTH_OK),
+        )
+
+    def test_a_33_vnc_auth_response_needs_no_option(self) -> None:
+        self.assert_only_the_session_is_recorded(
+            AuthTypes.VNC_AUTHENTICATION,
+            ("s2c", VERSION_33),
+            ("c2s", VERSION_33),
+            ("s2c", pack("!I", AuthTypes.VNC_AUTHENTICATION) + bytes(16)),
+            ("c2s", b"\x01" + KEY_S_DOWN + bytes(7)),
+            ("s2c", AUTH_OK),
+        )
+
+    def test_a_33_login_without_a_password_is_recorded(self) -> None:
+        self.assert_only_the_session_is_recorded(
+            AuthTypes.NONE,
+            ("s2c", VERSION_33),
+            ("c2s", VERSION_33),
+            ("s2c", pack("!I", AuthTypes.NONE)),
+        )
+
+    def test_a_38_vnc_auth_login_is_recorded(self) -> None:
+        self.assert_only_the_session_is_recorded(
+            AuthTypes.VNC_AUTHENTICATION,
+            ("s2c", VERSION_38),
+            ("c2s", VERSION_38),
+            ("s2c", bytes([1, AuthTypes.VNC_AUTHENTICATION])),
+            ("c2s", bytes([AuthTypes.VNC_AUTHENTICATION])),
+            ("s2c", bytes(16)),
+            ("c2s", b"\x01" + KEY_S_DOWN + bytes(7)),
+            ("s2c", AUTH_OK),
+        )
+
+    def test_a_mac_viewer_version_is_followed(self) -> None:
+        version = b"RFB 003.889\n"
+        self.assert_only_the_session_is_recorded(
+            AuthTypes.NONE,
+            ("s2c", version),
+            ("c2s", version),
+            ("s2c", bytes([1, AuthTypes.NONE])),
+            ("c2s", bytes([AuthTypes.NONE])),
+            ("s2c", AUTH_OK),
+        )
+
+    def test_both_streams_split_where_client_init_was_sent_early(self) -> None:
+        self.exchange(
+            ("s2c", VERSION_38),
+            ("c2s", VERSION_38 + bytes([AuthTypes.NONE]) + b"\x01" + KEY_A_DOWN),
+            ("s2c", bytes([1, AuthTypes.NONE]) + AUTH_OK + SERVER_INIT),
+        )
+
+        self.assertEqual(self.recorded_keys(), ["a"])
+        assert self.client_proxy.vnclog is not None
+        self.assertEqual(self.client_proxy.vnclog.name, b"test")
+
+    def test_a_login_it_cannot_follow_is_reported_once_and_records_nothing(self) -> None:
+        response = b"\x01" + KEY_S_DOWN * 3
+        with self.assertLogs("vncdotool.loggingproxy", level=logging.WARNING) as logged:
+            self.exchange(
+                ("s2c", VERSION_38),
+                ("c2s", VERSION_38),
+                ("s2c", bytes([1, AuthTypes.TIGHT])),
+                ("c2s", bytes([AuthTypes.TIGHT])),
+                ("s2c", bytes(8)),
+                ("c2s", response),
+                ("c2s", KEY_A_DOWN),
+            )
+
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn("tight(16)", logged.output[0])
+        self.assertEqual(self.vdo.getvalue(), "")
+        self.client_proxy.transport.write.assert_any_call(response)
+
+
+class ProxyPair(LoginPair):
+    def setUp(self) -> None:
+        super().setUp()
         self.client_proxy.dataReceived(VERSION_38)
         self.server_proxy.dataReceived(VERSION_38)
         self.client_proxy.dataReceived(bytes([1, AuthTypes.NONE]))
         self.server_proxy.dataReceived(bytes([AuthTypes.NONE]))
         self.client_proxy.dataReceived(b"\x00\x00\x00\x00")
         self.server_proxy.dataReceived(b"\x01")  # ClientInit: starts the observer
-        self.client_proxy.dataReceived(
-            pack("!HH16sI", 2, 1, NATIVE.to_bytes(), 4) + b"test"
-        )
+        self.client_proxy.dataReceived(SERVER_INIT)
 
         self.observer = self.client_proxy.vnclog
         assert self.observer is not None
+
+    def recorded(self) -> str:
+        return self.vdo.getvalue()
 
     def setPixelFormat(self, pixel_format: pixelformat.PixelFormat) -> None:
         self.server_proxy.dataReceived(
@@ -76,7 +202,6 @@ class ProxyPair(TestCase):
 
 
 class TestObserverPixelFormat(ProxyPair):
-
     def test_observer_starts_at_the_format_serverinit_announced(self) -> None:
         self.assertEqual(self.observer.pixel_format, NATIVE)
 
@@ -114,7 +239,6 @@ class TestObserverPixelFormat(ProxyPair):
 
 
 class TestObserverEncodingsOffered(ProxyPair):
-
     def setEncodings(self, *encodings: int) -> None:
         self.server_proxy.dataReceived(
             pack("!BxH", MsgC2S.SET_ENCODING, len(encodings))
@@ -140,17 +264,22 @@ class TestObserverEncodingsOffered(ProxyPair):
         """A client may offer a vendor encoding this enum has never heard of."""
         self.setEncodings(Encoding.RAW, 0x12345678)
 
-        self.observer.encodingsOffered.assert_called_once_with(
-            frozenset({Encoding.RAW})
-        )
+        self.observer.encodingsOffered.assert_called_once_with(frozenset({Encoding.RAW}))
+
+
+class TestObserverPerViewer(ProxyPair):
+    def test_a_later_viewer_gets_an_observer_of_its_own(self) -> None:
+        with self.assertNoLogs("vncdotool.loggingproxy", level=logging.WARNING):
+            self.client_proxy.startLogging(self.server_proxy)
+            self.client_proxy.dataReceived(SERVER_INIT[:-4] + b"next")
+
+        assert self.client_proxy.vnclog is not None
+        self.assertEqual(self.client_proxy.vnclog.name, b"next")
+        self.assertIsNot(self.client_proxy.vnclog.factory, self.observer.factory)
 
 
 class TestObserverFailureIsReported(ProxyPair):
-
     def test_an_unreadable_server_message_is_reported_not_raised(self) -> None:
-        """VNCDoToolClient reports a protocol error to its factory, and the
-        observer's factory is the proxy's own.
-        """
         unknown_message = bytes([250])
 
         with self.assertLogs("vncdotool.loggingproxy", level=logging.ERROR) as logged:
@@ -167,16 +296,10 @@ class TestObserverFailureIsReported(ProxyPair):
 
 class TestClientCutText(ProxyPair):
     def test_parses_and_delivers_its_text(self) -> None:
-        """A missing TYPE_LEN entry used to consume zero bytes and spin
-        _handle_protocol forever on this message; this must drain the
-        buffer and reach the handler instead.
-        """
         self.server_proxy.handle_clientCutText = mock.Mock()
         text = b"hello clipboard"
 
-        self.server_proxy.dataReceived(
-            pack("!BxxxI", MsgC2S.CLIENT_CUT_TEXT, len(text)) + text
-        )
+        self.server_proxy.dataReceived(pack("!BxxxI", MsgC2S.CLIENT_CUT_TEXT, len(text)) + text)
 
         self.server_proxy.handle_clientCutText.assert_called_once_with(text)
         self.assertEqual(self.server_proxy.buffer, bytearray())
@@ -194,22 +317,20 @@ class TestClientCutText(ProxyPair):
 
 class TestQemuClientMessage(ProxyPair):
     def test_extended_key_event_parses_without_raising(self) -> None:
-        """QEMU_CLIENT_MESSAGE is 2 bytes (type + subtype); a TYPE_LEN of 1
-        starved unpack() of the subtype byte and raised struct.error."""
         self.server_proxy.handle_keyEventExtended = mock.Mock()
 
-        self.server_proxy.dataReceived(
-            pack("!BB", MsgC2S.QEMU_CLIENT_MESSAGE, QemuClientMessage.EXTENDED_KEY_EVENT)
-            + pack("!HII", 1, 0xFFE1, 42)
-        )
+        self.server_proxy.dataReceived(QEMU_SHIFT_DOWN)
 
         self.server_proxy.handle_keyEventExtended.assert_called_once_with(0xFFE1, 1, 42)
+
+    def test_a_key_in_the_same_read_as_an_extended_key_event_is_recorded(self) -> None:
+        self.server_proxy.dataReceived(QEMU_SHIFT_DOWN + KEY_A_DOWN)
+
+        self.assertIn("keydown a", self.recorded())
 
 
 class TestMessageSplitAcrossReads(ProxyPair):
     def test_a_message_split_across_two_reads_is_not_stalled_on_an_extra_byte(self) -> None:
-        """_handle_protocol staged nbytes + 1 for a short read, so a message
-        that arrived complete still waited for one more, unrelated byte."""
         self.server_proxy.handle_keyEvent = mock.Mock()
         message = pack("!BBxxI", MsgC2S.KEY_EVENT, 1, 65)  # 8 bytes total
 
@@ -218,6 +339,52 @@ class TestMessageSplitAcrossReads(ProxyPair):
         self.server_proxy.dataReceived(message[7:])
 
         self.server_proxy.handle_keyEvent.assert_called_once_with(65, 1)
+
+    def test_a_key_after_a_split_set_encodings_is_recorded(self) -> None:
+        self.server_proxy.dataReceived(SET_ENCODINGS[:6])
+        self.server_proxy.dataReceived(SET_ENCODINGS[6:] + KEY_A_DOWN)
+
+        self.assertIn("keydown a", self.recorded())
+
+    def test_messages_arriving_a_byte_at_a_time_are_each_delivered_once(self) -> None:
+        self.server_proxy.handle_setEncodings = mock.Mock()
+        self.server_proxy.handle_clientFence = mock.Mock()
+        fence = pack("!BxxxIB", MsgC2S.CLIENT_FENCE, 1, 3) + b"abc"
+
+        for byte in SET_ENCODINGS + fence + SET_DESKTOP_SIZE + QEMU_SHIFT_DOWN + KEY_A_DOWN:
+            self.server_proxy.dataReceived(bytes([byte]))
+
+        self.server_proxy.handle_setEncodings.assert_called_once_with(
+            (Encoding.TIGHT, Encoding.PSEUDO_CURSOR)
+        )
+        self.server_proxy.handle_clientFence.assert_called_once_with(1, b"abc")
+        self.assertEqual(self.recorded().count("keydown"), 2)
+        self.assertEqual(self.server_proxy.buffer, bytearray())
+
+
+class TestKeyAfterAnUnrecordedMessage(ProxyPair):
+    def assertKeyRecordedAfter(self, message: bytes) -> None:
+        self.server_proxy.dataReceived(message)
+        self.server_proxy.dataReceived(KEY_A_DOWN)
+
+        self.assertIn("keydown a", self.recorded())
+
+    def test_resize(self) -> None:
+        self.assertKeyRecordedAfter(SET_DESKTOP_SIZE)
+
+    def test_enable_continuous_updates(self) -> None:
+        self.assertKeyRecordedAfter(
+            pack("!BBHHHH", MsgC2S.ENABLE_CONTINUOUS_UPDATES, 1, 0, 0, 800, 600)
+        )
+
+    def test_extended_clipboard(self) -> None:
+        self.assertKeyRecordedAfter(pack("!BxxxiI", MsgC2S.CLIENT_CUT_TEXT, -4, 1 << 25))
+
+    def test_qemu_audio_format_then_enable(self) -> None:
+        header = MsgC2S.QEMU_CLIENT_MESSAGE, QemuClientMessage.AUDIO
+        self.assertKeyRecordedAfter(
+            pack("!BBHBBI", *header, 2, 3, 2, 44100) + pack("!BBH", *header, 0)
+        )
 
 
 class TestOutboundConnectDispatch(TestCase):
@@ -236,12 +403,50 @@ class TestOutboundConnectDispatch(TestCase):
         self.assertEqual((host, port), ("localhost", 5900))
         self.assertIs(client.server, self.server_proxy)
 
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs AF_UNIX")
+    def test_a_unix_socket_path_dials_through_a_unix_endpoint(self) -> None:
+        self.factory.address_family = socket.AF_UNIX
+        self.factory.host = "/tmp/vnc.sock"
+
+        with (
+            mock.patch("vncdotool.loggingproxy.reactor") as mock_reactor,
+            mock.patch("vncdotool.loggingproxy.UNIXClientEndpoint") as mock_endpoint,
+        ):
+            self.server_proxy._connectOutbound()
+
+        mock_reactor.connectTCP.assert_not_called()
+        mock_endpoint.assert_called_once_with(mock_reactor, "/tmp/vnc.sock")
+        (client,) = mock_endpoint.return_value.connect.call_args.args
+        self.assertIs(client.server, self.server_proxy)
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs AF_UNIX")
+    def test_a_unix_socket_connect_failure_reaches_clientConnectionFailed(self) -> None:
+        self.factory.address_family = socket.AF_UNIX
+        self.factory.host = "/tmp/vnc.sock"
+
+        with (
+            mock.patch("vncdotool.loggingproxy.reactor"),
+            mock.patch("vncdotool.loggingproxy.UNIXClientEndpoint") as mock_endpoint,
+        ):
+            deferred: Deferred[None] = Deferred()
+            mock_endpoint.return_value.connect.return_value = deferred
+            self.server_proxy._connectOutbound()
+
+            client = mock_endpoint.return_value.connect.call_args.args[0]
+            client.clientConnectionFailed = mock.Mock()
+            failure = Failure(FileNotFoundError("/tmp/vnc.sock"))
+            deferred.errback(failure)
+
+        client.clientConnectionFailed.assert_called_once_with(None, failure)
+
     def test_a_websocket_url_dials_through_websocket_connect(self) -> None:
         self.factory.address_family = websocket.WEBSOCKET
         self.factory.host = "ws://example.com/vnc"
 
-        with mock.patch("vncdotool.loggingproxy.reactor") as mock_reactor, \
-                mock.patch("vncdotool.loggingproxy.websocket.connect") as mock_connect:
+        with (
+            mock.patch("vncdotool.loggingproxy.reactor") as mock_reactor,
+            mock.patch("vncdotool.loggingproxy.websocket.connect") as mock_connect,
+        ):
             self.server_proxy._connectOutbound()
 
         mock_reactor.connectTCP.assert_not_called()
@@ -251,13 +456,27 @@ class TestOutboundConnectDispatch(TestCase):
         self.assertEqual(url, "ws://example.com/vnc")
         self.assertIs(client.server, self.server_proxy)
 
+    def test_the_capture_hides_the_login_and_query_of_its_server(self) -> None:
+        self.factory.server_address = "ws://al:pw@h:1/x?password=y"
+        self.factory.capture_path = "capture.zip"
+
+        with mock.patch.object(self.server_proxy, "_connectOutbound"):
+            self.server_proxy.connectionMade()
+
+        assert self.server_proxy.capture is not None
+        self.assertEqual(
+            self.server_proxy.capture.meta("")["server"], "ws://<redacted>@h:1/x?<redacted>"
+        )
+
     def test_a_websocket_connect_failure_reaches_clientConnectionFailed(self) -> None:
         self.factory.address_family = websocket.WEBSOCKET
         self.factory.host = "ws://example.com/vnc"
 
-        with mock.patch("vncdotool.loggingproxy.reactor"), \
-                mock.patch("vncdotool.loggingproxy.websocket.connect") as mock_connect:
-            deferred = Deferred()
+        with (
+            mock.patch("vncdotool.loggingproxy.reactor"),
+            mock.patch("vncdotool.loggingproxy.websocket.connect") as mock_connect,
+        ):
+            deferred: Deferred[None] = Deferred()
             mock_connect.return_value = deferred
             self.server_proxy._connectOutbound()
 
@@ -267,65 +486,3 @@ class TestOutboundConnectDispatch(TestCase):
             deferred.errback(failure)
 
         client.clientConnectionFailed.assert_called_once_with(None, failure)
-
-
-# Messages the proxy deliberately does not decode: they fall to the `else:
-# raise ProtocolError` branch in _handle_protocol and are reported, not
-# parsed. Listed explicitly so a real gap in TYPE_LEN (like the two bugs
-# above) fails test_every_message_type_is_sized_or_documented below instead
-# of silently corrupting the parse of every message that follows it.
-UNSUPPORTED_C2S = {
-    MsgC2S.FILE_TRANSFER,
-    MsgC2S.SET_SCALE,
-    MsgC2S.SET_SERVER_INPUT,
-    MsgC2S.SET_SW,
-    MsgC2S.TEXT_CHAT,
-    MsgC2S.KEY_FRAME_REquest,
-    MsgC2S.KEEP_ALIVE,
-    MsgC2S.ULTRA_14,
-    MsgC2S.SET_SCALE_FACTOR,
-    MsgC2S.ULTRA_16,
-    MsgC2S.ULTRA_17,
-    MsgC2S.ULTRA_18,
-    MsgC2S.ULTRA_19,
-    MsgC2S.REQUEST_SESSION,
-    MsgC2S.SET_SESSION,
-    MsgC2S.NOTIFY_PLUGIN_STREAMING,
-    MsgC2S.VMWARE_127,
-    MsgC2S.CAR_CONNECTIVITY,
-    MsgC2S.ENABLE_CONTINUOUS_UPDATES,
-    MsgC2S.OLIVE_CALL_CONTROL,
-    MsgC2S.XVP_CLIENT_MESSAGE,
-    MsgC2S.SET_DESKTOP_SIZE,
-    MsgC2S.TIGHT,
-    MsgC2S.GII_CLIENT_MESSAGE,
-    MsgC2S.VMWARE_254,
-}
-
-
-class MsgC2STypeLenCheck:
-    member: MsgC2S
-
-    def test_type_len_entry_matches_support_status(self) -> None:
-        if self.member in UNSUPPORTED_C2S:
-            self.assertNotIn(  # type: ignore[attr-defined]
-                self.member, TYPE_LEN,
-                f"{self.member!r} is listed as unsupported but also has a "
-                "TYPE_LEN entry; drop it from UNSUPPORTED_C2S",
-            )
-        else:
-            self.assertIn(  # type: ignore[attr-defined]
-                self.member, TYPE_LEN,
-                f"{self.member!r} has no TYPE_LEN entry and is not listed in "
-                "UNSUPPORTED_C2S -- give it a length or document why not",
-            )
-
-
-def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object) -> unittest.TestSuite:
-    suite = unittest.TestSuite()
-    suite.addTests(tests)
-    for member in MsgC2S:
-        name = f"TestTypeLen_{member.name}"
-        case = type(name, (MsgC2STypeLenCheck, unittest.TestCase), {"member": member})
-        suite.addTest(case("test_type_len_entry_matches_support_status"))
-    return suite

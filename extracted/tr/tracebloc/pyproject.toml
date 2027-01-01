@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracebloc"
-version = "7.4.2"
+version = "7.5.3"
 description = "Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace."
 license = "MIT"
 license-files = ["license.txt"]
@@ -177,7 +177,7 @@ dev = [
     # `make typecheck` runs it under [tool.pyright] below.
     "pyright==1.1.414",
     # `make lint` checks the layers contract under [tool.importlinter] below.
-    "import-linter==2.17",
+    "import-linter==2.18",
     # tests/convert/test_convert_tokenizers.py converts a SentencePiece .model and
     # checks its ids against sentencepiece itself; transformers reads the
     # .model through protobuf. Those tests fail, not skip, when CI lacks them.
@@ -210,8 +210,12 @@ include = ["tracebloc", "tracebloc.*"]
 # tests/test_convert_training_versions.py holds the txt line.
 # py.typed is the PEP 561 marker that has type checkers read the SDK's own
 # annotations; tests/test_py_typed.py builds the wheel and holds it.
+# BUILD_REVISION is the commit a published wheel was built from, which the
+# stamp-version action writes before the build (never committed: .gitignore);
+# contracts/install_extras.v1.json publishes it, tests/test_build_revision.py
+# builds the wheel and holds it.
 [tool.setuptools.package-data]
-tracebloc = ["contracts/*.json", "contracts/*.txt", "py.typed"]
+tracebloc = ["contracts/*.json", "contracts/*.txt", "py.typed", "BUILD_REVISION"]
 # The per-family notebook templates tracebloc.notebook renders; without them
 # notebook.render cannot render anything. tests/test_notebook_render.py
 # holds this line.

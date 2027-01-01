@@ -1,0 +1,75 @@
+Metadata-Version: 2.5
+Name: healthcloud-sdk
+Version: 10.1.1
+Summary: Python SDK for HealthCloud APIs.
+Project-URL: Issues, https://github.com/healthcloudservices/healthcloud-services/issues
+Project-URL: Repository, https://github.com/healthcloudservices/healthcloud-services
+Author: Healthcheck Systems Inc
+License-Expression: MIT
+Keywords: api,health-cloud,healthcare,healthcloud,sdk
+Requires-Python: >=3.14
+Requires-Dist: httpx>=0.27.0
+Requires-Dist: pydantic>=2.0
+Requires-Dist: pyjwt[crypto]<3,>=2.14
+Requires-Dist: typing-extensions>=4.7
+Requires-Dist: websockets<18,>=17.3
+Provides-Extra: dev
+Requires-Dist: pytest>=9.0.3; extra == 'dev'
+Requires-Dist: respx>=0.21; extra == 'dev'
+Requires-Dist: ruff==0.15.8; extra == 'dev'
+Provides-Extra: live
+Requires-Dist: playwright>=1.62.0; extra == 'live'
+Description-Content-Type: text/markdown
+
+# HealthCloud SDK for Python
+
+Typed access to HealthCloud platform APIs and connector clients from Python applications.
+
+Requires **Python 3.13 or newer**. Python 3.9–3.12 are no longer supported.
+
+## Installation
+
+```powershell
+python -m pip install healthcloud-sdk
+```
+
+## Quick start
+
+```python
+from healthcloud import HCSDK
+
+with HCSDK(
+    environment="dev",
+    tenant_id="<TENANT_ID>",
+) as sdk:
+    # Select a service client from sdk.
+    pass
+```
+
+## Authentication
+
+HealthCloud APIs accept access tokens from your OIDC identity provider only. Sign in with `healthcloud.oidc.OidcSignIn` (standard OIDC, no password grant):
+
+```python
+from healthcloud.oidc import OidcSignIn, oidc_issuer
+
+oidc = OidcSignIn(oidc_issuer("dev"), "healthcloud-cli")
+tokens = oidc.sign_in_with_browser(organization="your-tenant")  # PKCE on a loopback redirect
+sdk.set_access_token(tokens.access_token)
+tokens = oidc.refresh(tokens.refresh_token)  # before expiry
+oidc.sign_out(tokens.refresh_token)
+```
+
+Web apps build the URL with `authorization_request(redirect_uri, organization=...)` and finish with `exchange_code(request, callback_url)`. Headless tools use `start_device_authorization()` and `poll_device_token()` where the client allows the device grant. Confidential service clients use `client_credentials(secret)`. Patients use the public client `patient-native`. The SDK has no password sign-in, sign-up, email-verification or password-reset methods: those happen on the identity provider's hosted pages.
+
+For authenticated APIs on `HCSDK`, initialize with `access_token` or call `sdk.set_access_token(token)`.
+
+For Core patient identity, push, communications, and Photon prescription operations, import `HealthCloudApiClient` from `healthcloud` and construct it with `base_url` and `access_token_provider`. The origin comes from your Core environment and the callable returns the app's current OIDC access token for each request. Models are available from `healthcloud.core.models`. Never commit tokens or credentials.
+
+## Detailed documentation
+
+See [docs/index.md](docs/index.md) for method-centric API, model, configuration, authentication, and example documentation. Detailed pages are generated from the shared structured docs data; this README intentionally remains package-level.
+
+## Package overview
+
+The SDK exposes service clients from one `HCSDK` instance. The generated docs index lists operations only when stable contract metadata is available.

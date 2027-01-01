@@ -12,7 +12,7 @@ under each question are the Connections page's own (the owner, 2026-10-15: "Don'
 connections but just show them/tell what to do next") - this file says which step, and the one line on top.
 """
 import json, re, threading, time, weakref
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from . import buttons, redact, sandboxsetup
 from loguru import logger
@@ -142,7 +142,7 @@ def _confirmed(store, brain) -> bool:
 
 def state(store) -> dict:
     """{step, brain, ais, keys, mail, connected, sorting, sorted, next}. `step` is ai -> email (the main source: any email, chat or task system) -> reading -> done."""
-    from . import clis, setup as setup_mod, capabilities
+    from . import acpadapter, clis, setup as setup_mod, capabilities
     # an AI and a mailbox are asked the way every offer asks them (capabilities.py), so setup and the chips never disagree
     brain, inbound, items = capabilities.ai_brain(store), capabilities.mail_cards(store), setup_mod._first_items(store)
     # the CLIs, not the profiles that run them: detect also lists every worker on claude, and the first run showed eight
@@ -160,7 +160,7 @@ def state(store) -> dict:
     # AI" and was lit, on a fresh install with no Claude Code (the owner, 2026-10-20: "stop assuming that")
     none = no_cli_here()                      # ...where no CLI can run, none is offered to install
     ais = [{'name': k['name'], 'title': PLAIN.get(k['name'], (k['label'], ''))[0], 'sub': PLAIN.get(k['name'], ('', 'Already on this computer'))[1],
-            'runs': not none, 'installed': k['installed'], 'install': k['install'] if k.get('installable') and not none else '', 'setup': k.get('setup') or '',
+            'runs': not none, 'installed': k['installed'], 'install': k['install'] if k.get('installable') and not none else '', 'setup': k.get('setup') or '', 'connects': bool(acpadapter.row(k['name'])),
             'why_not': k.get('why_not') or '', 'more': k['name'] not in OFFERED,
             'connected': k['name'] in linked and bool(k['installed']) and k['name'] not in failed,
             'failed': k['name'] in failed} for k in ais]
@@ -210,7 +210,7 @@ def state(store) -> dict:
                          f"email is the usual one: {(store.get_connector_by_type('outlook') or {}).get('Name') or 'Outlook mail'} takes a one-time Microsoft set-up, "
                          "then one sign-in.",
            'reading': (f"{name or 'Your AI'} isn't sorting what comes in - {ai_error}. Change AI picks one that does." if ai_error
-                       else "Connected - nothing new to sort yet. Any other connection you'd like to set up?" if empty
+                       else "Connected. New messages are sorted as they arrive. Any other connection you'd like to set up?" if empty
                        else f"Sorting {plural(sorting, 'item')} now. Any other connection you'd like to set up while it reads?"
                        if sorting else "Reading what came in now. Any other connection you'd like to set up while it reads?"),
            'done': "You're set up. Anything else you connect is optional."}[step]
@@ -235,7 +235,7 @@ def state(store) -> dict:
 
 def wall() -> dict:
     """THE AGENT SANDBOX IS A STEP OF SETUP (the owner, 2026-12-07: "Sandbox should be part of setup and nothing should work until setup no?"):
-    the wall's one line and its press (sandboxsetup.card) where a wall can be built - {} where none can (Linux: every agent start is refused,
+    the wall's one line and its press (sandboxsetup.card) where a wall can be built - {} where none can (a closed container: every agent start is refused,
     sandbox.NoWall), and the step is not drawn. Done once the wall is up, by the installer's Set up or his press on the step."""
     from . import sandbox
     if not sandbox.on(): return {}
@@ -291,7 +291,7 @@ def rail(st: dict) -> dict:
     # your main source" on the top bar - the same fact said two ways. Put away early, the way out is the sidebar; Finish waits for the three
     opens = {**{k: k not in PREV or done[PREV[k]] for k in done}, 'finish': ready}
     sub = {'ai': (st.get('brain') or {}).get('name') or '' if ai else '',
-           'mail': ('connected - nothing new yet' if st.get('empty') else 'connected - sorting what came in') if step == 'reading' else 'connected' if mail else '',
+           'mail': ('connected - sorts new messages as they arrive' if st.get('empty') else 'connected - sorting what came in') if step == 'reading' else 'connected' if mail else '',
            'about': 'saved' if about_done else '', 'wall': wall.get('line') or '', 'dev': 'on' if dev else 'off - every job goes to a general agent',
            'github': 'connected' if gh else 'optional - a coding agent runs without it', 'other': f'{more} connected' if more else 'optional',
            'finish': 'ready' if ready else ('after AI, your main source, your answers and the agent sandbox' if wall
@@ -562,7 +562,7 @@ def strong_to_hard(store, cfg=None) -> dict:
 
 
 def no_cli_here() -> str:
-    "Why no AI CLI can run on this computer at all (Linux: sandbox.NoWall), '' where one can."
+    "Why no AI CLI can run on this computer at all (a closed container: sandbox.NoWall), '' where one can."
     from . import sandbox, spawn
     if sandbox.on(): return ''
     try: spawn.agent_ready(); return ''
@@ -588,9 +588,10 @@ def _walled_off(label: str, e) -> dict:
     from . import sandbox
     if (going := _going()):
         return {'ok': False, 'fix': 'check', 'detail': '', 'why': f"{label} is on this computer, but {going}. Press {buttons.label('try_again')} in a minute."}
-    ask = " - Windows asks for your permission once" if sandbox.platform() == 'win' else ''
+    # ...on Linux nothing of ours can put it up: the line he runs is the detail (sandbox_linux.why_not), and Set up looks again
+    ask = {'win': " - Windows asks for your permission once", 'linux': " after the step below"}.get(sandbox.platform(), '')
     return {'ok': False, 'fix': 'wall', 'detail': '' if str(e) == sandbox.NOT_YET else str(e),
-            'why': f"{label} is on this computer. One thing first: it gets its own locked-down account, so it can't reach your passwords. "
+            'why': f"{label} is on this computer. One thing first: it gets its own locked-down {'sandbox' if sandbox.platform() == 'linux' else 'account'}, so it can't reach your passwords. "
                    f"Press {WALL_PRESS}{ask}."}          # ...never "or pick an API key": every AI's agents run in it
 
 
@@ -629,10 +630,10 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
     def failed(out):
         _mark_failed(store, name, True)
         store.set_setting(FIX, json.dumps({'name': name, 'title': label, 'fix': out['fix'], 'setup': k.get('setup') or '', 'why': out['why'],
-                                           'detail': out.get('detail') or '', 'install': k['install'] if k.get('installable') else ''}), 'owner')
+                                           'detail': out.get('detail') or '', 'install': k['install'] if k.get('installable') else '', 'wrong': bool(out.get('wrong'))}), 'owner')
         return out
     if (none := no_cli_here()):
-        return failed({'ok': False, 'fix': '', 'detail': none, 'why': f"{label} can't run on Linux yet - pick ChatGPT or an API key instead."})
+        return failed({'ok': False, 'fix': '', 'detail': none, 'why': f"{label} can't run here - pick ChatGPT or an API key instead."})
     if not k['installed']:
         # one that cannot install here says what to pick instead: the installer's own words (npm, WSL2) are the detail, not the line
         if not k.get('installable'):
@@ -672,7 +673,7 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
         # ...ONE THAT DOES NOT EVEN START IS NOT ONE THAT NEEDS A SIGN-IN (a fresh install, 2026-12-21: Windows refused to start Claude, and the
         # card said "installed but needs you to sign in once" - its Sign in then failed the same way): asked to start, it says why not
         if (why := cliinstall.broken(name, cliinstall.find(name) or name)):
-            return failed({'ok': False, 'fix': 'install' if k.get('installable') else 'retry', 'detail': why[:400],
+            return failed({'ok': False, 'fix': 'install' if k.get('installable') else 'retry', 'detail': why[:400], 'wrong': True,
                 'why': f"{label} is on this computer but doesn't start - {say.plain(why, 'any').rstrip('.')}."
                        + (f' Press Install {label} to put it in again, or pick another AI.' if k.get('installable') else ' Pick another AI.')})
         # ...and one that starts for him and is refused in the agents' own account said the same untrue thing (a new machine, 2026-12-30)
@@ -686,8 +687,10 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
                        + (f' What it said is below - press Update {label}, or {buttons.label("try_again")}.' if k.get('installable')
                           else f' Press {buttons.label("try_again")}, or pick another AI.'),
                 'detail': str(e)[:400]})
-        return failed({'ok': False, 'fix': 'signin' if k.get('setup') else '',
-                'why': (f"{label}'s sign-in didn't finish." if clisetup.refused(name) else f"{label} is installed but needs you to sign in once."
+        # ...a first sign-in is the next step, never a fault; one he began that did not finish is (`wrong`)
+        stopped = clisetup.refused(name)
+        return failed({'ok': False, 'fix': 'signin' if k.get('setup') else '', 'wrong': bool(stopped),
+                'why': (f"{label}'s sign-in didn't finish." if stopped else f"{label} is installed. Next, sign in to it once."
                         # ...his terminal's own sign-in is not the agents' (clisetup.agent_env): one signed in there read this as wrong
                         + (f" Taskuary's {label} keeps its own sign-in, even if you use {label} elsewhere." if clisetup.own_sign_in(name) else ''))
                        + (f" Press Sign in to {label} - Taskuary checks it by itself when you're done." if k.get('setup') else
@@ -846,7 +849,8 @@ def mailbox_seen(store, cid: int, account: str, counts: dict):
     empty = not counts.get('error') and not counts.get('inbox') and not counts.get('sent')
     again = empty and was.get('empty') and (was.get('account') or '').lower() == (account or '').lower()
     logger.info(f"mailbox {account[:1]}***@{account.rpartition('@')[2]}: " + (f"not read - {counts['error']}" if counts.get('error') else f"{counts['inbox']} in its inbox, {counts['sent']} sent"))
-    store.set_setting(MAILBOX, json.dumps({'cid': cid, 'account': account, 'empty': empty, 'kept': again, 'error': counts.get('error') or ''}), 'system')
+    store.set_setting(MAILBOX, json.dumps({'cid': cid, 'account': account, 'empty': empty, 'kept': again, 'error': counts.get('error') or '',
+                                          'no_send': was.get('no_send') or ''}), 'system')
 
 
 def _mailbox(store) -> dict:
@@ -870,34 +874,40 @@ def _mail_why(store) -> str:
     return whys[0] if whys else ''
 
 
-def connect_mail(store, typ: str, address: str, secret: str, host: str = '', cid: int = None) -> dict:
+def connect_mail(store, typ: str, address: str, secret: str, host: str = '', cid: int = None, **servers) -> dict:
     """Gmail or any IMAP mailbox: address + password, switched on, tested, read. Microsoft 365 signs in instead (ms/signin).
     `cid` is the card that was pressed: a second Gmail card's Connect wrote its password over the first card's."""
-    out = _connect_mail(store, typ, address, secret, host, cid)
+    out = _connect_mail(store, typ, address, secret, host, cid, **servers)
     # EVERY ANSWER IS THE LINE'S: a missing "@" returned early, and the line kept the last address's "turned the connection away"
     # under the card's "Type your full email address" (a live walk, 2026-10-17)
     store.set_setting(MAIL_ERR, '' if out['ok'] else out['why'], 'owner')
     return out
 
 
-def _connect_mail(store, typ: str, address: str, secret: str, host: str = '', cid: int = None) -> dict:
+def _connect_mail(store, typ: str, address: str, secret: str, host: str = '', cid: int = None, port: str = '', out_host: str = '', out_port: str = '') -> dict:
     from .channels import test_connector
     if typ not in ('gmail', 'imap'): return {'ok': False, 'why': 'Microsoft 365 signs in with its own button.'}
     c = store.get_connector(int(cid)) if cid else store.get_connector_by_type(typ)
     if c and c['Type'] != typ: c = None
-    address, secret, host = str(address or '').strip(), str(secret or '').strip(), str(host or '').strip()
+    address, secret, host, port, out_host, out_port = (str(x or '').strip() for x in (address, secret, host, port, out_host, out_port))
     if not c: return {'ok': False, 'why': f'There is no {typ} card here.'}
     if '@' not in address: return {'ok': False, 'why': 'Type your full email address, like you@example.com.'}
-    if typ == 'imap' and '@' in host:             # ...his address in the server's box was tried as a server, and came back as a wrong password
+    if typ == 'imap' and '@' in host + out_host:             # ...his address in the server's box was tried as a server, and came back as a wrong password
         return {'ok': False, 'why': f"The mail server box has an email address in it. A mail server looks like imap.{address.split('@', 1)[1]} - leave the box empty and Taskuary tries that one, "
                                     'or ask your provider or IT person for its name.'}
     if not secret: return {'ok': False, 'why': 'Paste the password' + (' - for Gmail, the 16-letter App Password.' if typ == 'gmail' else '.')}
     try: conf = json.loads(store.get_connector(c['ConnectorId']).get('ConfigJson') or '{}')
     except ValueError: conf = {}
     conf['address'] = address
-    # the server as IT gives it, "mail.northwind.example:993" - first run has one box for it, no port field
-    if typ == 'imap' and (m := re.fullmatch(r'(.+?):(\d{2,5})', host)): host, conf['imap_port'] = m.group(1), int(m.group(2))
-    if typ == 'imap': conf['imap_host'] = host or f"imap.{address.split('@', 1)[1]}"
+    if typ == 'imap':
+        # ...a server as IT gives it, "mail.northwind.example:993", is its name and its port
+        (host, port), (out_host, out_port) = [(m[1], m[2]) if (m := re.fullmatch(r'(.+?):(\d{2,5})', h)) else (h, p) for h, p in ((host, port), (out_host, out_port))]
+        if bad := next((p for p in (port, out_port) if p and not (p.isdigit() and 0 < int(p) < 65536)), ''):
+            return {'ok': False, 'why': f'"{bad}" is not a port. A port is a number: usually 993 for incoming mail, and 587 or 465 for outgoing.'}
+        conf['imap_host'] = host or f"imap.{address.split('@', 1)[1]}"
+        for k, v in (('imap_port', port), ('smtp_host', out_host), ('smtp_port', out_port)):
+            if v: conf[k] = int(v) if k.endswith('port') else v
+            else: conf.pop(k, None)
     store.save_connector({'ConnectorId': c['ConnectorId'], 'ConfigJson': json.dumps(conf), 'Secret': secret.replace(' ', '') if typ == 'gmail' else secret,
                           'Active': 1}, 'owner')
     out = test_connector(store, c['ConnectorId'])
@@ -910,6 +920,20 @@ def _connect_mail(store, typ: str, address: str, secret: str, host: str = '', ci
                 else ' Type the password again. If it is right, ask your IT person for the name of the mail server.')
         if typ == 'imap' and not host: hint += f" Taskuary tried {conf['imap_host']} as the mail server; if yours has another name, type it in the mail server box."
         return {'ok': False, 'why': f"Couldn't sign in to {address}: {said}.{hint}"}
+    # THE MAILBOX IS SOLID BEFORE SETUP GOES ON (the owner, 2026-12-31: "SHouldn't the mailbox page spin ensuring the connection is solid thne go to next
+    # page?"): signed in was all it asked. Its mail is opened and its way out is tried, while Connect still says it is connecting - and a wrong outgoing
+    # server is heard of here, never when a reply he approved does not go. The same press again is his answer: he goes on with what works
+    from . import imapmail
+    full = store.get_connector(c['ConnectorId'], with_secret=True)
+    def held(why): store.save_connector({'ConnectorId': c['ConnectorId'], 'Active': 0}, 'owner'); return {'ok': False, 'why': why}
+    had = imapmail.mail_counts(full); mailbox_seen(store, c['ConnectorId'], address, had); m = _mailbox(store)
+    if had.get('error'): return held(f"Signed in to {address}, but its mail could not be read: {had['error'].rstrip('.')}. Press Connect to try again.")
+    if m['empty'] and not m['kept']: return held(f'Signed in to {address}, but there is no mail in it. Check the address. If it is right, press Connect again.')
+    out_at = f"{address}|{conf.get('smtp_host') or ''}|{conf.get('smtp_port') or ''}".lower()
+    if m.get('no_send') != out_at and (no := imapmail.sends(full)):
+        store.set_setting(MAILBOX, json.dumps({**m, 'no_send': out_at}), 'system')
+        return held(f"Your incoming mail works, but sending does not: {no}. {'Check the outgoing server and its port, then press Connect.' if typ == 'imap' else 'Press Connect to try again.'} "
+                    'To go on with reading only, press Connect again without changing anything.')
     for s in store.list_sources(active_only=False):                 # the test claimed the mailbox; make sure it is ON
         if s['Channel'] == 'email' and (s['Address'] or '').lower() == address.lower() and not s.get('Active'):
             store.save_source({**s, 'Active': 1, 'ConnectorId': c['ConnectorId']}, 'owner')
@@ -918,7 +942,7 @@ def _connect_mail(store, typ: str, address: str, secret: str, host: str = '', ci
         guess = ' '.join(w.capitalize() for w in address.split('@')[0].replace('.', ' ').replace('_', ' ').split()) or address
         from . import store as store_mod
         store_mod.set_owner(store, guess, address, 'owner')    # through the one door, or the docs keep saying John Smith
-    return {'ok': True, 'why': f'Connected {address} - reading it now.'}
+    return {'ok': True, 'why': f"Connected {address}: {had['inbox']:,} in the inbox, {had['sent']:,} sent. Reading it now."}
 
 # ABOUT YOUR WORK (the owner, 2026-10-15: "a few short question on setup screen to fill out soul.md and job.md (though you can generate
 # as much as possible from history) ... we only have repo's in the soul.md not what other corporate system connectors they have for
@@ -1003,7 +1027,7 @@ def about(store) -> dict:
     said = lambda k, kept: kept or ('' if k in a else str(g.get(k) or ''))
     return {'name': _name(store), 'org': said('org', has('owner_company')), 'role': said('role', has('owner_title')),
             'signature': said('signature', has('email_signature')), 'systems': list(a['systems'] if 'systems' in a else g.get('systems') or []),
-            'reading': _reading(store), 'drafts': drafts(store), 'done': bool(a.get('done')), 'offered': _offered()}
+            'reading': _reading(store), 'progress': _progress(store), 'drafts': drafts(store), 'done': bool(a.get('done')), 'offered': _offered()}
 
 
 def _name(store) -> str:
@@ -1015,12 +1039,28 @@ def _name(store) -> str:
 def guess(store) -> dict:
     "What the mail says of him - name, organisation, title, signature, systems - until he says it is right: kept apart, never as his answer."
     a = _saved(store)
-    return {} if a.get('done') else a.get('guess') or {}
+    return {} if a.get('done') else a.get('guess') or ((_JOB.get(store) or {}).get('you') or {}).get('so_far') or {}
 
 
 def _reading(store) -> dict:
     st = (_JOB.get(store) or {}).get('you') or {}
     return {'state': st.get('state') or 'none', 'why': st.get('why') or ''}
+
+
+# ONE LINE THAT COUNTS (the owner, 2026-12-31: "on top show reading x emails .... out of x instead of each page spinning")
+def _progress(store) -> dict:
+    "What is being read or written for the page now: {text, n, of} - `of` 0 where the server does not say how many, {} with nothing under way."
+    from . import histgen, imapmail
+    ds = _drafts(store); over = sum(ds[d]['state'] in ('ready', 'empty', 'failed') for d in DRAFTS)
+    if ds['you']['state'] != 'running' and not any(ds[d]['state'] == 'running' for d in DRAFTS): return {}
+    say = lambda what, n, of: {'text': f'{what}: {n} of {of}', 'n': n, 'of': of}
+    if of := histgen.SENT_READ.get('of'): return say('Reading your sent emails', histgen.SENT_READ.get('n') or 0, of)
+    if not first_read_done(store):
+        got = [list(x) for x in list(imapmail.READING.values())]
+        if of := sum(x[1] for x in got): return say('Reading the emails you received', min(of, sum(x[0] for x in got)), of)
+        n = len(store.scan_messages(include_body=False))
+        return {'text': f'Reading the emails you received: {n} so far' if n else 'Reading your mail', 'n': n, 'of': 0}
+    return say('Writing what Taskuary learned, parts ready', over, len(DRAFTS))
 
 
 # IS THIS YOU?, READ BEHIND THE PAGE (the owner, 2026-12-24, over one question a screen: everything Taskuary worked out on one page, one press). One read
@@ -1034,7 +1074,7 @@ def read_me(store, ans: dict = None) -> dict:
     ds, here = _drafts(store), sorted(str(x.get('id') or x.get('address') or '').lower() for x in sources(store))
     with _LOCK:
         if ds['you']['state'] == 'running': return about(store)
-        g = guess(store); fresh = bool(g) and bool(set(here) - set(g.get('read') or [])); ask = fresh or not g
+        g = _saved(store).get('guess') or {}; fresh = bool(g) and bool(set(here) - set(g.get('read') or [])); ask = fresh or not g
         now = {d: job_state(store, d)['state'] for d in DRAFTS}
         docs = [d for d in DRAFTS if ds[d]['state'] == 'none' and now[d] == 'none' or ask and now[d] == 'failed'
                 or fresh and now[d] != 'running' and HIS not in (store.get_doc(d) or '')]
@@ -1042,10 +1082,24 @@ def read_me(store, ans: dict = None) -> dict:
     def go():
         out = {}
         try:
-            _await_first_read(store)
-            out = suggest_about(store)
+            # ...from his Sent folder and the first mail in, not the whole mailbox (the owner, 2026-12-31: "the about you page took 3 minutes"). The systems he
+            # works in are read off who writes to him, so they are asked for again once all of it is in
+            # ...and HIS OWN LAST FEW MAILS FIRST: they hold how he signs, and with it his name, title and organisation (the owner, 2026-12-31: "It spins for 4 minutes")
+            from . import histgen, responder
+            if last := histgen.newest_sent(store) if ask else []:
+                with _LOCK: ds['you']['so_far'] = {'signature': responder.learn_signature(store, sent=last)}
+                out = suggest_about(store, sent=last)
+                if out.get('error'): last = []
+                else:
+                    with _LOCK: ds['you']['so_far'] = out
+            if not last: _await_first_read(store, some=True)
+            whole = first_read_done(store) and not last
+            if not last: out = suggest_about(store)
             if not out.get('error'): _keep(store, guess={**out, 'read': here})
             if docs: learn(store, {}, docs=docs, replace_edits=False)
+            if not whole:
+                _await_first_read(store); more = suggest_about(store)
+                if not more.get('error'): out = {**more, **{k: v for k, v in out.items() if v and k != 'systems'}}; out.pop('error', None); _keep(store, guess={**out, 'read': here})
         except Exception as e: out = {'error': str(e)[:240]}
         # ...last, once the drafts say they are being written: read before that, the page saw nothing under way and stopped looking
         finally:
@@ -1055,12 +1109,12 @@ def read_me(store, ans: dict = None) -> dict:
     return about(store)
 
 
-def about_evidence(store) -> str:
+def about_evidence(store, sent: list = None) -> str:
     """What the prefill reads: the owner's address, the ENDS of their sent mail (the signature), and who writes in - by name - with
     the start of what they wrote. Counts and subject lines alone gave "exact job title not shown in the mail" (2026-10-16)."""
     from . import histgen
     from .channels import _body
-    sent = histgen.sent_mail(store, histgen.DAYS)[0]
+    if sent is None: sent = histgen.sent_mail(store, histgen.DAYS)[0]
     # each section is cut to its own size: one 16K cut after 39K of sent-mail endings left the vendors unread (2026-10-16)
     ends = ['\n'.join(l[:160] for l in histgen.cut_quoted(_body(m)).strip().splitlines()[-8:])[-320:] for m in sent[-SIG_MAILS:]]
     from collections import Counter
@@ -1086,16 +1140,16 @@ def about_evidence(store) -> str:
                                    cut('THE NEWEST MAIL THEY RECEIVED (sender, subject: how it starts):', got, 4000)) if x)
 
 
-def suggest_about(store) -> dict:
-    """The mail's own answer to name, organisation, title and systems - {'error'} when it cannot, and the questions still work."""
+def suggest_about(store, sent: list = None) -> dict:
+    """The mail's own answer to name, organisation, title and systems - {'error'} when it cannot, and the questions still work. `sent`: from these alone."""
     from . import llm as llm_mod
     try:
-        ans = llm_mod.ask_json(llm_mod.build_llm(store, job='summary'), ABOUT_SYSTEM, f"SYSTEMS OFFERED: {', '.join(_offered())}\n\n{about_evidence(store)}",
+        ans = llm_mod.ask_json(llm_mod.build_llm(store, job='summary'), ABOUT_SYSTEM, f"SYSTEMS OFFERED: {', '.join(_offered())}\n\n{about_evidence(store, sent)}",
                                want=ABOUT_WANT, max_tokens=1200)
         d = ans.data if isinstance(ans.data, dict) else None
         if not d: return {'error': f"couldn't read a suggestion from your mail ({ans.error or 'no answer'})"}
         from .responder import learn_signature
-        try: sig = learn_signature(store)
+        try: sig = learn_signature(store, sent=sent)
         except Exception: sig = ''
         return {**{k: str(d.get(k) or '').strip() for k in ('name', 'org', 'role')}, 'signature': sig,
                 'systems': list(dict.fromkeys(str(x).strip() for x in (d.get('systems') or []) if str(x).strip()))[:12]}
@@ -1170,10 +1224,6 @@ def learn(store, ans: dict, wait: bool = False, docs=DRAFTS, *, replace_edits=Tr
         n = max(0, 1 - ds['_on'] if wait else min(LANES - ds['_on'], len(ds['_q']))); ds['_on'] += n
     def go():
         from . import histgen
-        try:
-            _await_first_read(store)
-        except Exception:
-            logger.warning('Setup could not check sync status. Using available history.')
         while True:
             with _LOCK:
                 # ...but who you are reads the job, so it is taken once that is written: by the lane that wrote it, which looks again as it ends
@@ -1181,6 +1231,11 @@ def learn(store, ans: dict, wait: bool = False, docs=DRAFTS, *, replace_edits=Tr
                 if d is None: ds['_on'] -= 1; return
                 ds['_q'].remove(d)
             st = ds[d]
+            # ...how he writes is read from his Sent folder alone: the others wait for what he received
+            # ...and his job from the first of it: his Sent folder says most of that
+            if d != 'style':
+                try: _await_first_read(store, some=d in ('job', 'soul'))
+                except Exception: logger.warning('Setup could not check sync status. Using available history.')
 
             def write(st_store, name, body, actor):
                 with _LOCK:
@@ -1224,9 +1279,15 @@ def first_read_done(store) -> bool:
     return all(c.get('LastError') or not channels.reads_back(store, c) for c in cards)
 
 
-def _await_first_read(store):
+def _some_read(store) -> bool:
+    "Enough has come in to say who he is and who writes to him: IN_MAILS received."
+    since = (datetime.now() - timedelta(days=90)).strftime('%Y-%m-%d %H:%M:%S')
+    return sum(m.get('Status') != 'context' for m in store.scan_messages(since=since, include_body=False)) >= IN_MAILS
+
+
+def _await_first_read(store, some: bool = False):
     t0 = time.monotonic()
-    while not first_read_done(store) and time.monotonic() - t0 < FIRST_WAIT: time.sleep(FIRST_TICK)
+    while not first_read_done(store) and not (some and _some_read(store)) and time.monotonic() - t0 < FIRST_WAIT: time.sleep(FIRST_TICK)
 
 
 # A MAILBOX CONNECTED BUT NOT READ is not "connect a mailbox" (the setup sweep, 2026-10-28): histgen finds no history until the first sync

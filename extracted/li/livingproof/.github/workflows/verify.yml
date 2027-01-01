@@ -1,0 +1,983 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Verify, package and release
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    permissions:
+      contents: read
+      checks: write
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: '0.0.0'
+  development:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: '0.13.15'
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e
+        with:
+          version: '3.54.0'
+      - run: npm install --prefix "$RUNNER_TEMP/devcontainer" @devcontainers/cli@0.89.0
+      - run: task setup
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: packages-0.0.0-amd64
+          path: dist
+      - name: Load the tested development image without rebuilding
+        run: python tools/development_image.py load amd64 .devcontainer/ci.json
+      - run: task test:devcontainer
+        env:
+          DEVCONTAINER_CONFIG: .devcontainer/ci.json
+          DEVCONTAINER_CLI: ${{ runner.temp }}/devcontainer/node_modules/.bin/devcontainer
+      - uses: ./.github/actions/test-results
+        if: ${{ !cancelled() }}
+        with:
+          name: devcontainer-tests
+          path: artifacts/devcontainer-tests.xml
+  integration:
+    needs: verify
+    uses: ./.github/workflows/system-test.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      image-artifact: packages-0.0.0-amd64
+      summary-label: Integration run
+      artifact-prefix: integration
+  verifier-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Name the candidate artifact for this run, not this attempt
+        id: artifact
+        run: python3 tools/run_artifacts.py verifier-candidate-dist
+      - name: Download latest released livingproof-verifier wheel and SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p candidate-dist
+          gh release download -R Living-Proof-Labs/livingproof-verifier \
+            --pattern '*.whl' --pattern 'SHA256SUMS' --dir candidate-dist
+          (cd candidate-dist && sha256sum --ignore-missing -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: candidate-dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+  system-test-verifier:
+    name: system-test (verifier candidate, not required)
+    needs: [verify, verifier-candidate]
+    uses: ./.github/workflows/system-test.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      image-artifact: packages-0.0.0-amd64
+      candidate-artifact: ${{ needs.verifier-candidate.outputs.artifact }}
+      summary-label: Verifier candidate
+      artifact-prefix: verifier-candidate
+  sync-raised-floor:
+    name: System-test sync raises a candidate floor
+    # A stand-in candidate needs livingproof-sim>=5.1.1 against an older lock (sim 5.0.0); the
+    # tested image's sync-candidate fails unless the lock missed that floor and the sync met it.
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-0.0.0-amd64
+          path: dist
+      - name: Load the tested runtime image
+        run: python3 .github/actions/system-test/system_test.py load-image --image-artifact packages-0.0.0-amd64
+      - name: Sync a candidate that raises a floor and require the upgrade
+        run: >-
+          uv run --no-project --with 'click>=8.5.1' --with 'packaging>=25.0'
+          python -I src/livingproof/system_test.py raised-floor-check
+  default-image:
+    name: System-test default image resolves
+    # Callers of system-test.yml without image-artifact or image-ref pull DEFAULT_IMAGE_REF (#313).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Resolve the default runtime image digest on ghcr
+        run: python3 .github/actions/system-test/system_test.py check-default-image
+  system-test-overlay:
+    name: System-test wheel overlay cases
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-0.0.0-amd64
+          path: dist
+      - name: Load the tested runtime image
+        id: base-image
+        uses: ./.github/actions/system-test
+        with:
+          step: load-image
+          image-artifact: packages-0.0.0-amd64
+      - name: Prepare T1, G1, Go1, and Run Integrity wheel directories
+        run: python3 tools/overlay_test_cases.py prepare "${{ runner.temp }}/overlay-cases"
+      - name: Overlay T1 wheel with env, asset fetch, and writable cache
+        id: overlay-t1
+        uses: ./.github/actions/system-test
+        with:
+          step: prepare-image
+          base-image: ${{ steps.base-image.outputs.image }}
+          wheel-dir: ${{ runner.temp }}/overlay-cases/t1
+          env: |
+            LIVINGPROOF_BOOSTER_T1_ROOT=/opt/livingproof-booster-t1
+          post-install: env -u LIVINGPROOF_BOOSTER_T1_ROOT python -m lpl_t1.runtime /opt/livingproof-booster-t1 --fetch --group playground --group menagerie
+          writable-dirs: /opt/livingproof-booster-t1/.cache/t1-model
+      - name: Put T1 overlaid image on PATH
+        uses: ./.github/actions/system-test
+        with:
+          step: setup-shim
+          image: ${{ steps.overlay-t1.outputs.image }}
+      - name: Verify T1 overlay case offline
+        run: python3 tools/overlay_test_cases.py verify t1 --image "${{ steps.overlay-t1.outputs.image }}" --base-image "${{ steps.base-image.outputs.image }}"
+      - name: Overlay G1 wheel with bundled runtime data and writable cache
+        id: overlay-g1
+        uses: ./.github/actions/system-test
+        with:
+          step: prepare-image
+          base-image: ${{ steps.base-image.outputs.image }}
+          wheel-dir: ${{ runner.temp }}/overlay-cases/g1
+          post-install: |
+            env -u LIVINGPROOF_UNITREE_G1_ROOT python -c 'import shutil, sys; from pathlib import Path; import lpl_g1; root = Path(sys.argv[1]); bundle = Path(lpl_g1.__file__).resolve().parent / "_runtime_data"; files = [p for p in bundle.rglob("*") if p.is_file()]; assert files; [d.parent.mkdir(parents=True, exist_ok=True) or shutil.copyfile(a, d) for a in files for d in [root / a.relative_to(bundle)]]' "$LIVINGPROOF_UNITREE_G1_ROOT"
+          writable-dirs: /opt/livingproof-g1/.cache/g1-model
+      - name: Put G1 overlaid image on PATH
+        uses: ./.github/actions/system-test
+        with:
+          step: setup-shim
+          image: ${{ steps.overlay-g1.outputs.image }}
+      - name: Verify G1 overlay case offline
+        run: python3 tools/overlay_test_cases.py verify g1 --image "${{ steps.overlay-g1.outputs.image }}" --base-image "${{ steps.base-image.outputs.image }}"
+      - name: Overlay Go1 wheel with data root env, prepare, and writable cache
+        id: overlay-go1
+        uses: ./.github/actions/system-test
+        with:
+          step: prepare-image
+          base-image: ${{ steps.base-image.outputs.image }}
+          wheel-dir: ${{ runner.temp }}/overlay-cases/go1
+          env: |
+            LIVINGPROOF_GO1_DATA_ROOT=/opt/livingproof-go1
+          post-install: python -m lpl_go1.prepare
+          writable-dirs: /opt/livingproof-go1/.cache/go1-model
+      - name: Put Go1 overlaid image on PATH
+        uses: ./.github/actions/system-test
+        with:
+          step: setup-shim
+          image: ${{ steps.overlay-go1.outputs.image }}
+      - name: Verify Go1 overlay case offline
+        run: python3 tools/overlay_test_cases.py verify go1 --image "${{ steps.overlay-go1.outputs.image }}" --base-image "${{ steps.base-image.outputs.image }}"
+      - name: Overlay Run Integrity wheel+sdist bundle with pip check
+        id: overlay-run-integrity
+        uses: ./.github/actions/system-test
+        with:
+          step: prepare-image
+          base-image: ${{ steps.base-image.outputs.image }}
+          wheel-dir: ${{ runner.temp }}/overlay-cases/run-integrity
+          post-install: python -m pip check && touch /tmp/run-integrity-post-install-ok
+      - name: Put Run Integrity overlaid image on PATH
+        uses: ./.github/actions/system-test
+        with:
+          step: setup-shim
+          image: ${{ steps.overlay-run-integrity.outputs.image }}
+      - name: Verify Run Integrity overlay case offline
+        run: python3 tools/overlay_test_cases.py verify run-integrity --image "${{ steps.overlay-run-integrity.outputs.image }}" --base-image "${{ steps.base-image.outputs.image }}"
+  verification-gate:
+    name: Repository verification gate
+    # Always runs, so a failed or cancelled job still reports this required check.
+    # Only the skips listed per event in ALLOWED_SKIPS pass; every other job must succeed.
+    # Adding a verification job to this workflow requires adding it to `needs` here.
+    if: always()
+    needs: [verify, development, integration, default-image, sync-raised-floor, system-test-overlay]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      NEEDS_JSON: ${{ toJSON(needs) }}
+      ALLOWED_SKIPS: '{}'
+    steps:
+      - name: Require complete successful verification evidence
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          event = os.environ["GITHUB_EVENT_NAME"]
+          if event not in {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule"}:
+              sys.exit("Unsupported verification event: " + event)
+          allowed = set(json.loads(os.environ["ALLOWED_SKIPS"]).get(event, []))
+          problems = []
+          for job, data in sorted(needs.items()):
+              result = data.get("result")
+              if result == "success" or (result == "skipped" and job in allowed):
+                  continue
+              problems.append(job + ": " + str(result))
+          if not needs:
+              problems.append("no verification jobs")
+          if problems:
+              sys.exit("Incomplete verification: " + ", ".join(problems))
+          print("All verification jobs passed: " + ", ".join(sorted(needs)))
+          PYTHON
+  stable-manual:
+    needs: [release, assets, publish, consume-public, integration]
+    if: needs.release.outputs.draft-created == 'true' && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.pages.outputs.artifact-id }}
+      artifact-name: ${{ steps.package.outputs.artifact-name }}
+      artifact-attempt: ${{ steps.package.outputs.artifact-attempt }}
+      tar-sha256: ${{ steps.package.outputs.tar-sha256 }}
+      release-tag: ${{ steps.package.outputs.release-tag }}
+    env:
+      RELEASE_TAG: ${{ needs.release.outputs.git-tag }}
+      RELEASE_VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.release.outputs.git-tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Require the published immutable release at the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/released_manual.py published
+      # Same run/commit as the successful release jobs; never a PR or 0.0.0 candidate artifact.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: documentation-${{ needs.release.outputs.version }}-amd64
+          path: downloaded/documentation
+      # actions/download-artifact can end without an error after a partial extraction
+      # (actions/download-artifact#454, release run 49141119053). Check, fetch again, check again.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        continue-on-error: true
+        with:
+          name: packages-${{ needs.release.outputs.version }}-amd64
+          path: dist
+      - name: Check the download holds every saved file
+        id: first-check
+        continue-on-error: true
+        run: python3 tools/artifact_integrity.py dist SHA256SUMS-amd64
+      - name: Download again after an incomplete download
+        if: steps.first-check.outcome != 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-${{ needs.release.outputs.version }}-amd64
+          path: dist
+      - name: Require every saved file before the manual is rebuilt
+        if: steps.first-check.outcome != 'success'
+        run: python3 tools/artifact_integrity.py dist SHA256SUMS-amd64
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: '0.13.15'
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e
+        with:
+          version: '3.54.0'
+      - name: Read the locked Playwright version for browser caching
+        id: playwright
+        run: python3 tools/docs_browser.py cache-key --github-output "$GITHUB_OUTPUT"
+      - name: Cache the Playwright Chromium browser
+        if: steps.playwright.outcome == 'success' && steps.playwright.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Rebuild the released manual from checked source and tested packages
+        env:
+          MANUAL_CHANNEL: release
+          GH_TOKEN: ${{ github.token }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+        run: |
+          docker load -i dist/image-amd64.tar
+          mkdir -p artifacts
+          cp downloaded/documentation/feature-tests.xml artifacts/feature-tests.xml
+          task docs:test:setup
+          task docs
+          task docs:test:browser
+          task test:docs
+      - name: Download the integration report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.integration.outputs.report-name }}
+          path: ${{ runner.temp }}/integration-report
+      - name: Copy the integration report into the manual
+        env:
+          EXPECTED_VERDICT: ${{ needs.integration.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/integration-report"
+          dest="artifacts/docs/html/verification-report"
+          test -s "$src/index.html"
+          test -s "$src/index.json"
+          test -f "$src/.nojekyll"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          cp -a "$src"/. "$dest"/
+          test -s "$dest/index.html"
+          test -s "$dest/index.json"
+          test -f "$dest/.nojekyll"
+          shopt -s nullglob
+          runs=("$dest"/runs/*/run.json)
+          test "${#runs[@]}" -ge 1
+          for run_json in "${runs[@]}"; do
+            test -s "$run_json"
+          done
+          python - "$EXPECTED_VERDICT" "${runs[@]}" <<'PY'
+          import json
+          import sys
+
+          expected = sys.argv[1]
+          if not expected:
+              raise SystemExit("integration recorded no verdict")
+          for path in sys.argv[2:]:
+              document = json.load(open(path))
+              verdict = document.get("verdict")
+              if verdict != expected:
+                  raise SystemExit(
+                      f"{path} verdict {verdict!r} is not the integration verdict {expected!r}"
+                  )
+          print(f"verification report verdict {expected} matches the integration run")
+          PY
+      - name: Check the verification report in the manual
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+        run: uv run --locked --no-sync --group docs-test pytest tests/docs -m verification_report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: released-manual-${{ needs.release.outputs.version }}-amd64
+          overwrite: true
+          path: |
+            artifacts/docs/html/
+            artifacts/docs/screenshots/
+            artifacts/docs-tests.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package the verified HTML for Pages
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f artifacts/docs/html/index.html
+          test -f artifacts/docs/html/build.json
+          test -f artifacts/docs/html/feature-results.json
+          python - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          site = Path('artifacts/docs/html')
+          provenance = json.loads((site / 'build.json').read_text())
+          assert provenance['source_commit'] == os.environ['GITHUB_SHA']
+          assert provenance['source_dirty'] is False
+          assert provenance['channel'] == 'release'
+          assert provenance['edition'] == 'release'
+          assert provenance['version'] == os.environ['RELEASE_VERSION']
+          assert provenance['release_tag'] == os.environ['RELEASE_TAG']
+          assert provenance['root_wheel_sha256'] == provenance['release_wheel_sha256']
+          outcomes = json.loads((site / 'feature-results.json').read_text())
+          assert outcomes and all(row['status'] == 'PASS' for row in outcomes)
+          PYTHON
+          tar --dereference --hard-dereference -C artifacts/docs/html -cf "$RUNNER_TEMP/artifact.tar" .
+          digest=$(sha256sum "$RUNNER_TEMP/artifact.tar")
+          echo "tar-sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+          echo "artifact-name=github-pages-${RELEASE_TAG}-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "artifact-attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "release-tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: pages
+        with:
+          name: ${{ steps.package.outputs.artifact-name }}
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 90
+          if-no-files-found: error
+  documentation:
+    needs: stable-manual
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: repository-manual-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      MANUAL_ID: ${{ needs.stable-manual.outputs.artifact-id }}
+      MANUAL_NAME: ${{ needs.stable-manual.outputs.artifact-name }}
+      MANUAL_ATTEMPT: ${{ needs.stable-manual.outputs.artifact-attempt }}
+      MANUAL_DIGEST: ${{ needs.stable-manual.outputs.tar-sha256 }}
+      MANUAL_TAG: ${{ needs.stable-manual.outputs.release-tag }}
+    steps:
+      - name: Require the successful builder's same-run artifact identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MANUAL_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$MANUAL_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$MANUAL_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$MANUAL_NAME" == "github-pages-${MANUAL_TAG}-${GITHUB_SHA}-${GITHUB_RUN_ID}-${MANUAL_ATTEMPT}" ]]
+          (( MANUAL_ATTEMPT <= GITHUB_RUN_ATTEMPT ))
+      - name: Read Pages artifact by id
+        id: read_id
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.stable-manual.outputs.artifact-id }}
+          path: ${{ runner.temp }}/released-manual-id
+          merge-multiple: true
+      - name: Read Pages artifact by id once more after failure
+        id: read_id_retry
+        if: steps.read_id.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.stable-manual.outputs.artifact-id }}
+          path: ${{ runner.temp }}/released-manual-id-retry
+          merge-multiple: true
+      - name: Read Pages artifact by name
+        id: read_name
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.stable-manual.outputs.artifact-name }}
+          path: ${{ runner.temp }}/released-manual-name
+      - name: Read Pages artifact by name once more after failure
+        id: read_name_retry
+        if: steps.read_name.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.stable-manual.outputs.artifact-name }}
+          path: ${{ runner.temp }}/released-manual-name-retry
+      - name: Verify both native readbacks without executing or extracting the tar
+        shell: bash
+        env:
+          ID_OUTCOME: ${{ steps.read_id.outcome }}
+          ID_RETRY_OUTCOME: ${{ steps.read_id_retry.outcome }}
+          NAME_OUTCOME: ${{ steps.read_name.outcome }}
+          NAME_RETRY_OUTCOME: ${{ steps.read_name_retry.outcome }}
+        run: |
+          set -euo pipefail
+          verify_readback() {
+            local kind="$1" outcome="$2" retry_outcome="$3" directory
+            if [[ "$outcome" == success ]]; then
+              directory="$RUNNER_TEMP/released-manual-$kind"
+            elif [[ "$outcome" == failure && "$retry_outcome" == success ]]; then
+              directory="$RUNNER_TEMP/released-manual-$kind-retry"
+            else
+              echo "::error::Pages artifact readback by $kind failed after at most one retry."
+              return 1
+            fi
+            printf '%s  %s\n' "$MANUAL_DIGEST" "$directory/artifact.tar" | sha256sum -c -
+          }
+          verify_readback id "$ID_OUTCOME" "$ID_RETRY_OUTCOME"
+          verify_readback name "$NAME_OUTCOME" "$NAME_RETRY_OUTCOME"
+      - name: Extract release manual
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/release-manual"
+          tar -xf "${{ steps.read_id.outcome == 'success' && steps.read_id.outputs.download-path || steps.read_id_retry.outputs.download-path }}/artifact.tar" -C "${{ runner.temp }}/release-manual"
+          test -f "${{ runner.temp }}/release-manual/index.html"
+      - name: Assemble open PR previews
+        id: assemble
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@804a7e16ac458d5003abd7231dd1b29f16463624 # v2.14.0
+        with:
+          main-dir: ${{ runner.temp }}/release-manual
+          preview-workflow: verify.yml
+          output-dir: ${{ runner.temp }}/combined-site
+          artifact-name: github-pages-${{ github.run_attempt }}
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      # The live manual must show the latest release, not the tip of main: a non-releasing
+      # commit (a Renovate devcontainer pin bump, #204) can land while this run builds, and a
+      # main-tip check then skipped the deploy with no later run to publish it (v4.8.1, v4.8.2).
+      - name: Check this run's release is the latest release immediately before deployment
+        id: freshness
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          if [[ ! "$MANUAL_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::This run has no release tag; refusing publication."
+            exit 1
+          fi
+          tags=$(timeout 30s git -c credential.helper= ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*')
+          latest=$(printf '%s\n' "$tags" | sed -nE 's#^[0-9a-f]{40}[[:space:]]+refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
+          tag_commit=$(printf '%s\n' "$tags" | awk -v ref="refs/tags/${MANUAL_TAG}^{}" '$2 == ref {print $1}')
+          if [[ -z "$tag_commit" ]]; then
+            tag_commit=$(printf '%s\n' "$tags" | awk -v ref="refs/tags/${MANUAL_TAG}" '$2 == ref {print $1}')
+          fi
+          if [[ -z "$latest" || ! "$tag_commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Cannot determine the latest release or this run's tag commit; refusing publication."
+            exit 1
+          fi
+          if [[ "$latest" == "$MANUAL_TAG" && "$tag_commit" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping stale documentation run $GITHUB_SHA ($MANUAL_TAG at $tag_commit); the latest release is $latest." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Deploy the verified documentation
+        if: steps.freshness.outputs.current == 'true' && steps.assemble.outputs.published == 'true'
+        id: deployment
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@804a7e16ac458d5003abd7231dd1b29f16463624 # v2.14.0
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+  release-boundary:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      release-needed: ${{ steps.classify.outputs.release-needed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Classify unreleased development-container pin bumps
+        id: classify
+        run: python3 tools/release_boundary.py
+  release:
+    needs: [verify, development, release-boundary]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-boundary.outputs.release-needed == 'true'
+    permissions:
+      contents: write
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@v1.5.36
+    with:
+      draft-release: true
+  assets:
+    needs: release
+    if: needs.release.outputs.draft-created == 'true'
+    permissions:
+      contents: read
+      checks: write
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+      release-tag: ${{ needs.release.outputs.git-tag }}
+  publish:
+    needs: [release, assets, registry-consumption]
+    if: needs.release.outputs.draft-created == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.release.outputs.git-tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-${{ needs.release.outputs.version }}-amd64
+          path: release-assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-${{ needs.release.outputs.version }}-arm64
+          path: arm
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: consumed-${{ needs.release.outputs.version }}-amd64
+          path: release-assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: consumed-${{ needs.release.outputs.version }}-arm64
+          path: release-assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: registry-evidence-*
+          path: release-assets
+          merge-multiple: true
+      - name: Name the optional Debian artifacts for this run, not this attempt
+        id: debian-names
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          python3 tools/run_artifacts.py "debian-candidate-$VERSION" --key candidate
+          python3 tools/run_artifacts.py "debian-tested-$VERSION" --key tested
+      - name: Read optional Debian candidate
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ steps.debian-names.outputs.candidate }}
+          path: ${{ runner.temp }}/debian-release
+      - name: Read optional native Debian proof
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ${{ steps.debian-names.outputs.tested }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/debian-release
+      - name: Assemble exact proven public packages and evidence
+        id: public-assets
+        run: python tools/release_assets.py release-assets --debian-input "$RUNNER_TEMP/debian-release" --github-output "$GITHUB_OUTPUT"
+      - name: Prepare digest-pinned container instructions
+        run: cat release-assets/registry-*.md > registry-notes.md
+      - name: Attach assets, publish draft release, and verify public downloads
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@v1.5.36
+        with:
+          tag: ${{ needs.release.outputs.git-tag }}
+          notes-append-file: registry-notes.md
+          asset-policy: strict
+          assets: ${{ steps.public-assets.outputs.assets }}
+  consume-public:
+    needs: [release, publish]
+    if: needs.release.outputs.draft-created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      checks: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      RELEASE_TAG: ${{ needs.release.outputs.git-tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: '0.13.15'
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e
+        with:
+          version: '3.54.0'
+      - name: Download public assets anonymously
+        run: |
+          mkdir dist
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+          for name in SHA256SUMS "livingproof-${VERSION}-py3-none-any.whl" "livingproof-${VERSION}.tar.gz" "registry-${{ matrix.architecture }}.json"; do
+            curl --retry 3 -fsSL "$base/$name" -o "dist/$name"
+          done
+          (cd dist && sha256sum --ignore-missing -c SHA256SUMS)
+      - run: task setup
+      - run: task test:installed
+        env:
+          REGISTRY_IMAGES: "true"
+          LIVINGPROOF_GITHUB_TOKEN: ${{ github.token }}
+      - uses: ./.github/actions/test-results
+        if: ${{ !cancelled() }}
+        with:
+          name: public-consumer-tests-${{ matrix.architecture }}
+          path: artifacts/installed-tests.xml
+  consume-public-debian:
+    name: Optional public Debian consumption
+    needs: [release, publish]
+    if: needs.release.outputs.draft-created == 'true'
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      RELEASE_TAG: ${{ needs.release.outputs.git-tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify optional Debian public download when its manifest includes it
+        id: public-debian
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          candidate="livingproof_${VERSION}_all.deb"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+          curl --retry 3 -fsSL "$base/SHA256SUMS" -o dist/SHA256SUMS
+          digest=$(awk -v name="$candidate" '$2 == name {print $1}' dist/SHA256SUMS)
+          if [[ -z "$digest" ]]; then
+            echo "::warning::This release did not include a verified Debian package."
+            exit 0
+          fi
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          curl --retry 3 -fsSL "$base/$candidate" -o "dist/$candidate"
+          printf '%s  %s\n' "$digest" "dist/$candidate" | sha256sum -c -
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        if: steps.public-debian.outputs.available == 'true'
+        with:
+          version: '0.13.15'
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e
+        if: steps.public-debian.outputs.available == 'true'
+        with:
+          version: '3.54.0'
+      - name: Test optional public Debian compatibility
+        if: steps.public-debian.outputs.available == 'true'
+        timeout-minutes: 9
+        env:
+          LIVINGPROOF_GITHUB_TOKEN: ${{ github.token }}
+        run: task setup && task test:debian
+      - name: Warn if public Debian compatibility did not pass
+        if: failure()
+        run: echo "::warning::Optional Debian public download or install did not pass; required Python and image checks are independent."
+  registry:
+    needs: [release, assets, integration]
+    if: needs.release.outputs.draft-created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # actions/download-artifact can end without an error after a partial extraction
+      # (actions/download-artifact#454, release run 49141119053). Check, fetch again, check again.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: packages-${{ needs.release.outputs.version }}-${{ matrix.architecture }}
+          path: dist
+      - name: Check the download holds every saved file
+        id: first-check
+        continue-on-error: true
+        run: python3 tools/artifact_integrity.py dist SHA256SUMS-${{ matrix.architecture }}
+      - name: Download again after an incomplete download
+        if: steps.first-check.outcome != 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-${{ needs.release.outputs.version }}-${{ matrix.architecture }}
+          path: dist
+      - name: Require every saved file before anything is pushed
+        if: steps.first-check.outcome != 'success'
+        run: python3 tools/artifact_integrity.py dist SHA256SUMS-${{ matrix.architecture }}
+      - name: Publish exact saved images using existing workflow token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          retry_push() {
+            local attempt=1 max_attempts=3 delay=10 rc
+            while true; do
+              rc=0
+              "$@" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                return "$rc"
+              fi
+              echo "Push failed with exit $rc (attempt $attempt/$max_attempts); retrying in ${delay}s..." >&2
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+          docker load -i "dist/image-${{ matrix.architecture }}.tar"
+          docker load -i "dist/development-image-${{ matrix.architecture }}.tar"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          retry_push docker push "ghcr.io/living-proof-labs/livingproof:$VERSION-${{ matrix.architecture }}"
+          retry_push docker push "ghcr.io/living-proof-labs/livingproof:$VERSION-development-${{ matrix.architecture }}"
+  manifest:
+    needs: [release, registry]
+    if: needs.release.outputs.draft-created == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish versioned native manifests
+        run: |
+          set -euo pipefail
+          retry_push() {
+            local attempt=1 max_attempts=3 delay=10 rc
+            while true; do
+              rc=0
+              "$@" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                return "$rc"
+              fi
+              echo "Push failed with exit $rc (attempt $attempt/$max_attempts); retrying in ${delay}s..." >&2
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          image=ghcr.io/living-proof-labs/livingproof
+          docker manifest create "$image:$VERSION" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          retry_push docker manifest push "$image:$VERSION"
+          docker manifest create "$image:$VERSION-development" "$image:$VERSION-development-amd64" "$image:$VERSION-development-arm64"
+          retry_push docker manifest push "$image:$VERSION-development"
+  registry-consumption:
+    needs: [release, manifest]
+    if: needs.release.outputs.draft-created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      checks: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: '0.13.15'
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e
+        with:
+          version: '3.54.0'
+      # actions/download-artifact can end without an error after a partial extraction
+      # (actions/download-artifact#454, release run 52911034953). Check, fetch again, check again.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: packages-${{ needs.release.outputs.version }}-${{ matrix.architecture }}
+          path: dist
+      - name: Check the download holds every saved file
+        id: first-check
+        continue-on-error: true
+        run: python3 tools/artifact_integrity.py dist SHA256SUMS-${{ matrix.architecture }}
+      - name: Download again after an incomplete download
+        if: steps.first-check.outcome != 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-${{ needs.release.outputs.version }}-${{ matrix.architecture }}
+          path: dist
+      - name: Require every saved file before registry tests run
+        if: steps.first-check.outcome != 'success'
+        run: python3 tools/artifact_integrity.py dist SHA256SUMS-${{ matrix.architecture }}
+      - run: task setup
+      - run: uv run --locked --no-sync pytest tests/registry --junitxml=artifacts/registry-tests.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: registry-evidence-${{ matrix.runner }}
+          path: artifacts/registry-*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: ./.github/actions/test-results
+        if: ${{ !cancelled() }}
+        with:
+          name: registry-tests-${{ matrix.runner }}
+          path: artifacts/registry-tests.xml
+  manual-preview-proof:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download branch PR preview archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pr-preview-site
+          path: ${{ runner.temp }}/preview-tar
+      - name: Extract branch manual as base fixture
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release-manual"
+          tar -xf "${RUNNER_TEMP}/preview-tar/pr-preview.tar" -C "${RUNNER_TEMP}/release-manual"
+          test -f "${RUNNER_TEMP}/release-manual/index.html"
+          test -f "${RUNNER_TEMP}/release-manual/build.json"
+      - name: Assemble open PR previews over branch manual without deploying
+        id: assemble
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@804a7e16ac458d5003abd7231dd1b29f16463624 # v2.14.0
+        with:
+          main-dir: ${{ runner.temp }}/release-manual
+          preview-workflow: verify.yml
+          output-dir: ${{ runner.temp }}/combined-site
+          artifact-name: manual-preview-proof
+      - name: Verify assembled root bytes and PR preview index without deploying
+        run: |
+          set -euo pipefail
+          test "${{ steps.assemble.outputs.published }}" = "true"
+          cmp -s "${RUNNER_TEMP}/release-manual/index.html" "${RUNNER_TEMP}/combined-site/index.html"
+          test -f "${RUNNER_TEMP}/combined-site/pr/index.html"

@@ -50,8 +50,8 @@ from ._store_recur import (
     parse_rid_with_default_tz,
     prune_invalid_exdates,
     rdate_start,
+    realign_dtstart_update,
     realign_schedule_for_dtstart,
-    reanchor_first_instance_dtstart,
     recurrence_id_matches,
     remaining_rrule_count,
     shift_end_or_due,
@@ -68,7 +68,7 @@ from .timezone import Timezone
 from .todo import Todo, TodoStatus
 from .types import Range, Recur, RecurrenceId, RelationshipType
 from .util import comparable_in_series
-from .util import dtstamp_factory, local_timezone
+from .util import dtstamp_factory, local_timezone, resolve_dst_gap
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,11 +135,11 @@ class _StoreMutation(Generic[_T]):
     remove_indices: set[int] = field(default_factory=set)
     """Pre-mutation `self._items` indices to drop (disjoint from `replacements`; e.g., invalidated or split future overrides)."""
 
-    insert: tuple[int, _T] | None = None
-    """Optional `(orig_index, new_item)` inserted after removals, adjusted for any indices removed ahead of `orig_index`."""
+    added: tuple[_T, str] | None = None
+    """Optional `(new_item, after_uid)` to insert after replacements and removals."""
 
     new_timezones: list[Timezone] = field(default_factory=list)
-    """`VTIMEZONE` blocks required by the replacement and inserted items."""
+    """`VTIMEZONE` blocks required by the replacement and added items."""
 
 
 class _DeleteAction(Enum):
@@ -395,7 +395,9 @@ class GenericStore(Generic[_T]):
             update["sequence"] = 0
         if self._synthesize_dtstart and isinstance(item, Todo) and not item.dtstart:
             if item.due:
-                update["dtstart"] = item.due - datetime.timedelta(days=1)
+                update["dtstart"] = resolve_dst_gap(
+                    item.due - datetime.timedelta(days=1)
+                )
             else:
                 # local_timezone() returns a fixed-offset datetime.timezone;
                 # normalize fixed offsets to UTC so the store's synthesized
@@ -413,13 +415,17 @@ class GenericStore(Generic[_T]):
         ):
             update["completed"] = item.dtstamp
         new_item = item.copy_and_validate(update=update)
+        self._check_rscale_override_conflict(new_item)
 
         _LOGGER.debug("Adding item: %s", new_item)
         new_timezones = collect_missing_timezones(
             new_item, self._calendar.timezones, self._exc
         )
         self._add_timezones(new_timezones)
-        self._items.append(new_item)
+        if new_item.recurrence_id is not None:
+            self._insert_item(new_item, new_item.uid)
+        else:
+            self._items.append(new_item)
         return new_item
 
     def delete(
@@ -523,6 +529,33 @@ class GenericStore(Generic[_T]):
             for idx, store_item, update in pending_updates
         ]
         return updated_removes, updated_pending
+
+    def _check_rscale_override_conflict(self, new_item: _T) -> None:
+        """Reject pairing an unexpandable RSCALE master with a same-UID override (RFC 7529 §6)."""
+        if new_item.recurrence_id is not None and new_item.uid:
+            master = self._find_master(new_item.uid)
+            if (
+                master is not None
+                and (rule := master.rrule) is not None
+                and not rule_is_expandable(rule)
+            ):
+                raise self._exc(
+                    f"Cannot add override for {new_item.uid!r}: cannot expand its "
+                    f"RSCALE={rule.rscale} rule"
+                )
+        if (
+            new_item.uid
+            and (rule := new_item.rrule) is not None
+            and not rule_is_expandable(rule)
+            and any(
+                other.uid == new_item.uid and other.recurrence_id is not None
+                for other in self._items
+            )
+        ):
+            raise self._exc(
+                f"Cannot add unexpandable RSCALE={rule.rscale} master for "
+                f"{new_item.uid!r} while RECURRENCE-ID overrides exist"
+            )
 
     def _check_instances_editable(self, uid: str, recurrence_id: str | None) -> None:
         """Reject instance-level changes to a series that can't be expanded."""
@@ -793,6 +826,20 @@ class GenericStore(Generic[_T]):
             )
         self._commit_mutation(mutation)
 
+    def _insert_item(self, new_item: _T, after_uid: str) -> None:
+        """Insert `new_item` after the last item matching `after_uid`, or append.
+
+        RFC 5545 does not require any component ordering, so this placement is
+        not required by the spec, but it is harmless and improves compatibility
+        with broken CalDAV servers that assume a series master appears before
+        its overrides while keeping related components grouped together.
+        """
+        for idx in range(len(self._items) - 1, -1, -1):
+            if self._items[idx].uid == after_uid:
+                self._items.insert(idx + 1, new_item)
+                return
+        self._items.append(new_item)
+
     def _commit_mutation(self, mutation: _StoreMutation[_T]) -> None:
         """Apply a validated mutation plan to self._items and sync calendar timezones."""
         dropped_tzids: set[str] = set()
@@ -802,8 +849,8 @@ class GenericStore(Generic[_T]):
             dropped_tzids.update(item_tzids(self._items[idx]))
         for new_item in mutation.replacements.values():
             dropped_tzids -= item_tzids(new_item)
-        if mutation.insert is not None:
-            dropped_tzids -= item_tzids(mutation.insert[1])
+        if mutation.added is not None:
+            dropped_tzids -= item_tzids(mutation.added[0])
 
         self._add_timezones(mutation.new_timezones)
         self._items[:] = [
@@ -811,12 +858,9 @@ class GenericStore(Generic[_T]):
             for idx, item in enumerate(self._items)
             if idx not in mutation.remove_indices
         ]
-        if mutation.insert is not None:
-            orig_index, new_item = mutation.insert
-            insert_index = orig_index - sum(
-                1 for idx in mutation.remove_indices if idx < orig_index
-            )
-            self._items.insert(insert_index, new_item)
+        if mutation.added is not None:
+            new_item, after_uid = mutation.added
+            self._insert_item(new_item, after_uid)
         self._prune_timezones(dropped_tzids)
 
     def _plan_whole_series_edit(
@@ -848,29 +892,15 @@ class GenericStore(Generic[_T]):
                     split_norm,
                     store_item.exdate,
                 )
-            if "dtstart" in partial_update and partial_update["dtstart"] is not None:
-                new_dtstart = partial_update["dtstart"]
-                if (
-                    first_instance_rid is not None
-                    and store_item.dtstart is not None
-                    and "rrule" not in partial_update
-                ):
-                    new_dtstart = reanchor_first_instance_dtstart(
-                        first_instance_rid, store_item.dtstart, new_dtstart
+            if partial_update.get("dtstart") is not None:
+                update.update(
+                    realign_dtstart_update(
+                        store_item,
+                        partial_update,
+                        update,
+                        first_instance_rid=first_instance_rid,
                     )
-                    update["dtstart"] = new_dtstart
-                update.update(shift_end_or_due(store_item, new_dtstart, partial_update))
-                if store_item.dtstart is not None:
-                    update.update(
-                        realign_schedule_for_dtstart(
-                            store_item.dtstart,
-                            new_dtstart,
-                            store_item,
-                            partial_update,
-                            update,
-                            shift_same_class=first_instance_rid is not None,
-                        )
-                    )
+                )
 
             new_item, new_timezones = self._validate_and_finalize(store_item, update)
             replacements[store_index] = new_item
@@ -978,7 +1008,6 @@ class GenericStore(Generic[_T]):
         # (UID, RECURRENCE-ID) (RFC 5545 / I-K-001).
         if target.taf_at_boundary is not None and target.slot is not None:
             return self._plan_advance_this_and_future_override(
-                store_index,
                 store_item,
                 target.taf_at_boundary,
                 target.taf_shift_fn,
@@ -994,13 +1023,12 @@ class GenericStore(Generic[_T]):
             )
         # Forking from a recurring master uses RFC_OVERRIDE_ONLY (no EXDATE).
         return _StoreMutation(
-            insert=(store_index, new_item),
+            added=(new_item, new_item.uid),
             new_timezones=new_timezones,
         )
 
     def _plan_advance_this_and_future_override(
         self,
-        store_index: int,
         store_item: _T,
         taf_override: _T,
         taf_shift_fn: ShiftFn | None,
@@ -1051,7 +1079,7 @@ class GenericStore(Generic[_T]):
         )
         return _StoreMutation(
             replacements={taf_idx: advanced_taf},
-            insert=(store_index, new_item),
+            added=(new_item, new_item.uid),
             new_timezones=[*new_timezones, *adv_timezones],
         )
 
@@ -1197,7 +1225,7 @@ class GenericStore(Generic[_T]):
         return _StoreMutation(
             replacements={store_index: truncated_master},
             remove_indices=future_indices,
-            insert=(store_index, new_item),
+            added=(new_item, store_item.uid),
             new_timezones=[*new_timezones, *trunc_timezones],
         )
 
@@ -1311,10 +1339,11 @@ class TodoStore(GenericStore[Todo]):
     ):
         """Initialize the TodoStore.
 
-        `tzinfo` is used when synthesizing a missing `dtstart` for an undated
-        todo (defaulting to the host local timezone). Fixed-offset
-        `datetime.timezone` values are normalized to `datetime.UTC` so the
-        synthesized `dtstart` can be encoded without a `VTIMEZONE`.
+        `tzinfo` (defaulting to the host local timezone) is used when
+        synthesizing a missing `dtstart` for an undated todo and by
+        `todo_list()` when `dtstart` is omitted or naive. Fixed-offset
+        `datetime.timezone` values are normalized to `datetime.UTC` when
+        synthesizing `dtstart` so it can be encoded without a `VTIMEZONE`.
 
         Set `synthesize_dtstart=False` to preserve undated and `DUE`-only
         todos without automatically filling in `dtstart`.
@@ -1331,6 +1360,7 @@ class TodoStore(GenericStore[Todo]):
     def todo_list(self, dtstart: datetime.datetime | None = None) -> Iterable[Todo]:
         """Return a list of all todos on the calendar.
 
-        This view accounts for recurring todos.
+        This view accounts for recurring todos. When `dtstart` is omitted or
+        naive, the store's `tzinfo` is used to determine the reference time.
         """
-        return todo_list_view(self._calendar.todos, dtstart)
+        return todo_list_view(self._calendar.todos, dtstart, tzinfo=self._tzinfo)

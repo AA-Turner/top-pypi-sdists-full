@@ -1,0 +1,33 @@
+[package]
+name = "benchbox-datagen-core"
+description = "Deterministic benchmark data generators for BenchBox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+arrow.workspace = true
+parquet.workspace = true
+benchbox-datagen-writers.workspace = true
+itoa.workspace = true
+libm.workspace = true
+rand_chacha.workspace = true
+serde_json = "1"
+sha2.workspace = true
+tempfile.workspace = true
+tpcdsgen.workspace = true
+tpcdsgen-arrow.workspace = true
+thiserror.workspace = true
+tpchgen.workspace = true
+tpchgen-arrow.workspace = true
+fs4 = "1.1.1"
+getrandom = "0.4.3"
+
+[dev-dependencies]
+flate2 = "1"
+zstd = "0.14"
+
+[lints]
+workspace = true

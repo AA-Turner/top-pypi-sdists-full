@@ -1,0 +1,318 @@
+[build-system]
+requires = ["setuptools>=77.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hitlist"
+dynamic = ["version"]
+description = "Curated, harmonized, ML-training-ready antigen presentation, immunopeptidomics, and T-cell/TCR recognition dataset"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    {name = "Alex Rubinsteyn", email = "alex.rubinsteyn@unc.edu"}
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+requires-python = ">=3.11"
+dependencies = [
+    "pandas[pyarrow]>=3",
+    "pyarrow",
+    # Fast Rust Aho-Corasick multi-pattern peptide-to-proteome mapping (#1740).
+    "ahocorasick-rs>=1.0.0",
+    # Imported directly by builder, export, predict and proteome — until #602
+    # only transitively present via pandas' own pin, which is a dependency we
+    # do not control and could narrow.  Everything we call (`np.searchsorted`,
+    # `np.frombuffer`, `np.unique`, `np.empty`/`zeros`/`full`, the fixed-width
+    # scalar types) has been stable since numpy 1.x, so the floor is set by our
+    # supported Python baseline rather than by any feature: 1.22 predates
+    # that baseline and leaves compatible current NumPy releases available.
+    "numpy>=1.22",
+    "PyYAML",
+    "tqdm",
+    # Shared downloads/registry and transactional materialization generations (#645).
+    "datacache>=1.27.1",
+    # Explicit shared canine protein/reference acquisition; imports stay lazy.
+    "orfdata>=0.40.0",
+    "packaging>=21",
+    "filelock>=3.13",
+    # Ensembl gene/transcript annotation: proteome indexing + ENSG→HGNC symbol
+    # fill for line_expression. Release data is installed separately
+    # (`pyensembl install --release 112 --species homo_sapiens`); the build
+    # degrades gracefully when it isn't present.
+    "pyensembl",
+    # Core curation imports mhcgnomes unconditionally (#504).
+    # Pin to >=3.31.0 to match the serotype/allele normalization forms
+    # the test suite asserts.  Earlier versions parsed some strings
+    # differently (e.g. "SahaI*35"), which silently broke CI.
+    # >=3.39.0: needs Species.compatible_with and species_source, and the
+    # species-inference fixes (mhcgnomes #102/#105/#106/#107).  An older
+    # floor let CI install a newer mhcgnomes than a developer had locally,
+    # which is how a green local run shipped a red CI.
+    # 3.54.0 added HLA-Cw16 to the serotype table (mhcgnomes#153; the tag
+    # points at exactly that commit, and 3.53.0's serotypes.yaml has no Cw16).
+    # The suite already required it: test_curation asserts
+    # allele_to_all_serotypes("HLA-C*16:01") == ("HLA-Cw16",), which fails on
+    # 3.41-3.53. So the floor was de facto 3.54.0 and only pyproject
+    # disagreed; this makes the declared floor match the tested one.
+    # 3.64.4 preserves chain mutation selectors in complete pairs (#528).
+    # 3.64.6 catalogs source-backed, gene-specific non-roster alleles (#606).
+    # 3.70.2 expands WMDA broad/split serotype memberships, makes colon field
+    # boundaries significant in allele-alias lookup (keeping B*15:112 distinct
+    # from B*15:11), adds Gaga-BF2*13:01 -> Gaga-BF2*004:01, and renames
+    # Allele.annotation_cystosolic -> annotation_cytosolic (#897).
+    # 3.91.0 adds alpha/beta Pair ordering, WHO XX-code allele groups, exact
+    # RT1-Dn/Du/Dl class II pairs, ELA-A1 class I haplotype rosters, and
+    # expanded non-model vertebrate allele/haplotype resolution (#980).
+    # 3.106.0 adds Carassius gibelio (CaraGibe-DDA/DFA), H2-Ab shorthand,
+    # prefix provenance, and combined SLA Class I + Class II haplotypes (Hp/Lr-X.Y).
+    # 3.107.2 (#1738) speeds up cold scalar parsing and shares compact HLA /
+    # extended numeric Class I parses.
+    "mhcgnomes>=3.107.2",
+    # Non-model vertebrate MHC groove sequences and allele/accession
+    # normalization across 223+ vertebrate species (#980); imported lazily.
+    # >=2.49.0 (pirl-unc/mhcseqs#245-#256) adds RT1-A*a, H2-EB*u, H2-EA*r/EB*r,
+    # rat longest-sequence selection, O(1) AlleleCatalog.get() alias/genus
+    # resolution, and strict wild-type residue validation on mutations (#1077, #1078).
+    # >=2.56.3 adds Saha-I, Carassius gibelio II/B2M, shifted Class II alpha
+    # recovery, and 288-species B2M coverage.
+    # >=2.63.0 (#1738) adds binding_groove/groove_surface pseudoseq kinds
+    # (introduced in 2.62.0) and the 56,696-representative verified catalog.
+    "mhcseqs>=2.63.0",
+    # Screened multi-species antigen catalogs (oncoref.antigens: human, dog, mouse;
+    # CTA, sex/origin subsets, CA, RA); imported lazily (#1274).
+    "oncoref>=1.67.15,<2.0.0",
+]
+
+[project.optional-dependencies]
+curation = ["openpyxl>=3.1.5"]
+dev = [
+    "openpyxl>=3.1.5",
+    "pandas-stubs",
+    "pytest",
+    "pytest-cov",
+    "pytest-xdist",
+    # Pinned to a minor range: ruff enables new rules in the default set
+    # on minor releases, so an unpinned spec makes ./lint.sh start
+    # failing on an unchanged main whenever a developer happens to
+    # upgrade.  That gate also guards ./deploy.sh, so a ruff release
+    # could block a deploy with no source change.  Bump this
+    # deliberately, in a PR that fixes whatever the new rules flag.
+    "ruff>=0.16,<0.17",
+    "ty>=1.1,<2",
+]
+
+[project.scripts]
+hitlist = "hitlist.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/pirl-unc/hitlist"
+Repository = "https://github.com/pirl-unc/hitlist"
+
+[tool.setuptools.dynamic]
+version = {attr = "hitlist.version.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["hitlist*"]
+
+[tool.setuptools.package-data]
+hitlist = [
+    "data/*.yaml",
+    "data/*.csv.gz",
+    "data/evidence_revisions/*.yaml",
+    "data/evidence_revisions/*.json",
+    "data/supplementary/*.yaml",
+    "data/supplementary/*.csv",
+    "data/supplementary/*.csv.gz",
+    "data/bulk_proteomics/*.csv.gz",
+    "data/bulk_proteomics/*.yaml",
+    "data/line_expression/*.yaml",
+    "data/line_expression/*.csv",
+    "data/line_expression/*.csv.gz",
+    # #347: without this glob setuptools drops peptide_attributions/ from
+    # both the wheel and the sdist, so a clean install raises
+    # FileNotFoundError on every peptide-level call touching PMID
+    # 31844290.  It is ~1.0 MB and marked ``bundled: true`` in
+    # data_assets.yaml, so the omission was an oversight rather than one
+    # of the deliberate size exclusions below.
+    "data/peptide_attributions/*.csv",
+    "data/peptide_attributions/*.csv.gz",
+]
+
+# Large paper-derived data files (#303, #1788) are NOT shipped in the wheel —
+# together they blew the PyPI project size quota.  They are hosted on the GitHub
+# "data-assets-v1" release and fetched on demand via datacache (see
+# hitlist.downloads.EXTERNAL_DATA_ASSETS).  Kept in the git tree for development;
+# the matching MANIFEST.in `exclude` lines drop them from the sdist too.
+[tool.setuptools.exclude-package-data]
+hitlist = [
+    "data/bulk_proteomics/bekker_jensen_2017_peptides.csv.gz",
+    "data/bulk_proteomics/bekker_jensen_2017_protein_abundance.csv.gz",
+    "data/bulk_proteomics/ccle_nusinow_2020.csv.gz",
+    "data/line_expression/b721_221_gse228188_sgnt_gene_tpm.csv.gz",
+    "data/line_expression/c1r_srp142649_gene_tpm.csv.gz",
+    "data/line_expression/gm12878_encode_rnaseq_tpm.csv.gz",
+    "data/line_expression/hap1_depmap24q4_gene_tpm.csv.gz",
+    "data/line_expression/hek293_hpa_gene_tpm.csv.gz",
+    "data/peptide_attributions/bassani_sternberg_2015_cell_lines.csv.gz",
+    "data/peptide_attributions/bassani_sternberg_2017_pxd005231.csv.gz",
+    "data/peptide_attributions/chong_2018_pxd006939.csv.gz",
+    "data/peptide_attributions/gloger_2016_melanoma_lines.csv.gz",
+    "data/peptide_attributions/hassan_2013_jy_hhc.csv.gz",
+    "data/peptide_attributions/nelde_2022_pxd025716.csv.gz",
+    "data/peptide_attributions/sarkizova_2020_patient_cohort.csv.gz",
+    "data/peptide_attributions/shraibman_2019_pxd008127.csv.gz",
+    "data/supplementary/abelin_2019_dr_tissue.csv",
+    "data/supplementary/abelin_2019_maptac_class1.csv",
+    "data/supplementary/abelin_2019_maptac_class2.csv.gz",
+    "data/supplementary/abelin_2019_maptac_class2_dm_arms.csv.gz",
+    "data/supplementary/bassani_sternberg_2016_melanoma.csv.gz",
+    "data/supplementary/gomez_zepeda_2024_hela.csv",
+    "data/supplementary/gomez_zepeda_2024_jy.csv",
+    "data/supplementary/gomez_zepeda_2024_plasma.csv",
+    "data/supplementary/gomez_zepeda_2024_raji.csv",
+    "data/supplementary/gomez_zepeda_2024_skmel37.csv",
+    "data/supplementary/halabi_2021_chicken_blb_class2.csv.gz",
+    "data/supplementary/harrison_2026_chicken_bf2_2101_class1.csv.gz",
+    "data/supplementary/marcu_2021_hla_ligand_atlas_iedb_gap.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp10_a.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp10_b.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp10_dm_a.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp10_dm_b.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp401_dm_a.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp401_dm_b.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp402_a.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp402_b.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp402_dm_a.csv.gz",
+    "data/supplementary/meurer_2021_dp_dm_dp402_dm_b.csv.gz",
+    "data/supplementary/mommen_2014_gr_ethcd.csv.gz",
+    "data/supplementary/ms_capture_32387766.csv.gz",
+    "data/supplementary/ms_prediction_assays_35494241.csv.gz",
+    "data/supplementary/ms_reanalysis_forms_35494241.csv.gz",
+    "data/supplementary/nielsen_2018_bola_class1.csv.gz",
+    "data/supplementary/pearson_2016_bs2017_s2.csv.gz",
+    "data/supplementary/shapiro_2025_hap1_b2m_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_calr_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_canx_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_erap1_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_ganab_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_irf2_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_pdia3_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_sppl3_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_tap1_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_tap2_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_tapbp_ko.csv",
+    "data/supplementary/shapiro_2025_hap1_wildtype.csv",
+    "data/supplementary/strazar_2023_hla2.csv.gz",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["hitlist", "tests"]
+# The one list of files ./lint.sh, ./format.sh and CI check; they pass no paths.
+include = [
+    "hitlist/**/*.py",
+    "tests/**/*.py",
+    "scripts/ci_corpus.py",
+    "scripts/species_context_inventory.py",
+    "scripts/allele_candidate_audit.py",
+    "scripts/curate_ms_experiments.py",
+    "scripts/curate_ms_predictions.py",
+    "scripts/release_artifacts.py",
+    "scripts/release_diagnostics.py",
+    "scripts/profile_build.py",
+    "scripts/compare_reliability_outputs.py",
+    "scripts/profile_scan.py",
+    "scripts/profile_mapping_workers.py",
+    "scripts/reliability_benchmark.py",
+    "scripts/reliability_modal.py",
+    "scripts/profile_csv_serialization.py",
+    "scripts/paired_build_benchmark.py",
+    "scripts/source_scan_benchmark.py",
+    "scripts/profile_memory_tree.py",
+    "scripts/benchmark_site/sitecustomize.py",
+    "scripts/check_dev_install.py",
+    "scripts/build_uniprot_reference.py",
+    "scripts/benchmark_provenance.py",
+    "scripts/qualify_corpus.py",
+    "scripts/compare_corpus_generations.py",
+    "scripts/qualification_modal.py",
+    "scripts/qualification_transport.py",
+    "scripts/qualify_human_cohort.py",
+    "scripts/recover_human_cohort.py",
+    "scripts/human_cohort_modal.py",
+    "scripts/ingest_bekker_jensen_2017.py",
+    "scripts/audit_bulk_fractionation.py",
+    "scripts/audit_bulk_replicates.py",
+    "scripts/audit_atlas_lineage.py",
+    "scripts/audit_atlas_lineage_v2.py",
+    "scripts/audit_atlas_crosswalk.py",
+    "scripts/audit_tcell_availability.py",
+    "scripts/verify_atlas_lineage.py",
+    "scripts/verify_atlas_crosswalk.py",
+    "scripts/publish_atlas_lineage.py",
+    "scripts/verify_bulk_replicates.py",
+    "scripts/publish_bulk_replicates.py",
+    "scripts/verify_bulk_fractionation.py",
+    "scripts/verify_mapp_controlled_contrast.py",
+    "scripts/verify_digestion_roundtrip.py",
+    "scripts/verify_digestion_arithmetic.py",
+    "scripts/verify_digestion_timecourses.py",
+    "scripts/verify_binding_assay_context.py",
+    "scripts/verify_canine_peptide_evidence.py",
+    "scripts/verify_gomez_source_lineage.py",
+    "scripts/curate_meurer_dp_dm.py",
+    "scripts/build_structural_pmhc_registers.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "SIM", "RUF"]
+# Keep the existing explicit timezone.utc spelling when raising the runtime floor.
+ignore = ["E501", "B008", "B905", "SIM108", "UP007", "UP017"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "RUF012"]
+"__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hitlist"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["hitlist"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# No -v: the verbose per-test line listing adds noise (and a little I/O) to
+# every local + CI run without aiding triage — --tb=short already gives
+# concise failure context.  Use `pytest -v` ad hoc when bisecting.
+addopts = "--tb=short"
+# Pandas4Warning subclasses DeprecationWarning, not FutureWarning. Use standard
+# categories so the rules also work on pandas 3.0, before that class existed.
+filterwarnings = [
+    'error::FutureWarning:(hitlist|tests)\..*',
+    'error::DeprecationWarning:(hitlist|tests)\..*',
+]
+markers = [
+    "integration: tests that exercise the built observations.parquet corpus (skipped by default in ./test.sh; included by ./test.sh --all and ./deploy.sh)",
+]
+
+[tool.coverage.run]
+source = ["hitlist"]

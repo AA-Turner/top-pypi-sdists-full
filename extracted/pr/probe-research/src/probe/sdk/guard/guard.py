@@ -108,9 +108,13 @@ def find_critical(exc: BaseException, *, is_creating: bool) -> Critical | None:
 
 
 def stop_run(exc: BaseException) -> BaseException:
-    """Mark ``exc`` as stopping the run, so every guard it passes through on the way out re-raises it."""
+    """Mark ``exc`` as stopping the run, so every guard it passes through on the way out re-raises it. This computer's
+    own refused login says how to sign in again: the script ends on this message."""
     with contextlib.suppress(Exception):
         setattr(exc, _STOPS_ATTR, True)
+        line = getattr(exc, "sign_in_again", None)
+        if line and line not in str(exc):
+            exc.args = (f"{str(exc).rstrip('. ')}. {line}", *exc.args[1:])
     return exc
 
 

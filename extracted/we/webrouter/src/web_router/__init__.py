@@ -1,0 +1,346 @@
+"""web-router: one interface over many web search, extraction, answer, research and browser APIs.
+
+Point the router at a provider and call it; swapping backends is a one-word change rather than a rewrite.
+
+    >>> from web_router import WebRouter
+    >>> router = WebRouter("nimble")
+    >>> response = router.search("what is retrieval augmented generation", max_results=5)
+    >>> pages = router.extract(response.urls[:3], format="markdown")
+
+:meth:`~web_router.WebRouter.live_data` runs a vendor's ready-made scraper for
+one site -- Nimble's Extract Templates, Apify's Actors, Bright Data's scrapers,
+Oxylabs' sources -- and returns structured records fetched for this call, with
+:meth:`~web_router.WebRouter.live_data_sources` and
+:meth:`~web_router.WebRouter.live_data_source` to find one and read its inputs:
+
+    >>> records = router.live_data("books_pdp", {"url": "https://books.example/..."}, provider="nimble").records
+
+:meth:`~web_router.WebRouter.answer` asks one question and returns the
+backend's written answer with the sources it rests on, in a single call:
+
+    >>> reply = router.answer("who won the 2022 world cup final", provider="linkup")
+
+:meth:`~web_router.WebRouter.research` runs an agentic backend
+over several turns and answers in minutes rather than milliseconds:
+
+    >>> answer = router.research("how did nvidia's datacenter revenue mix shift in 2025")
+
+:meth:`~web_router.WebRouter.browse` is the same shape with a hosted browser
+agent doing the work -- Browser Use, Anchor, Skyvern or Browserbase:
+
+    >>> response = router.browse("find the top story", start_url="https://news.ycombinator.com")
+
+And :meth:`~web_router.WebRouter.open_browser` hands back a browser session --
+a cloud vendor's, or a Chromium on this machine through ``local`` -- to drive
+over CDP or through the handle's own page actions, released when the block
+holding it ends:
+
+    >>> with router.open_browser() as browser:
+    ...     browser.goto("https://example.com")
+    ...     tree = browser.snapshot().tree
+"""
+
+from web_router import _exports_registry, _exports_vendor
+from web_router import _logging as _logging  # installs the package logger's NullHandler; see docs/production.mdx
+from web_router import live_data_compat as _live_data_compat
+from web_router._exports_registry import *  # noqa: F403  (the registry's names, in its __all__)
+from web_router._exports_vendor import *  # noqa: F403
+from web_router._version import __version__
+from web_router.cache.key import cache_key
+from web_router.client import AsyncWebRouter, WebRouter
+from web_router.client_scope import AsyncBudgetScope, BudgetScope, SharedBudget
+from web_router.constants import DEFAULT_PROVIDER
+from web_router.exceptions import (
+    BenchmarkTimeoutError,
+    BrowserActionError,
+    BrowserActionTimeoutError,
+    BrowseTimeoutError,
+    ConfigurationError,
+    DeadlineExceededError,
+    ElementNotFoundError,
+    LiveDataBackendChoiceError,
+    MissingParameterError,
+    NavigationError,
+    NoAnswerProviderError,
+    PageClosedError,
+    ProviderError,
+    ProviderNotFoundError,
+    ProviderNotInstalledError,
+    ResearchTimeoutError,
+    RouterError,
+    StaleElementError,
+    UnsupportedFormatError,
+    UnsupportedParameterError,
+    WebRouterError,
+)
+from web_router.exceptions_budget import BudgetExceededError
+from web_router.exceptions_gateway import GatewayError, GatewayVendorError
+from web_router.exceptions_governance import GovernanceError, GovernanceUnavailable, GovernanceViolation
+from web_router.exceptions_live_data import LiveDataJobError, LiveDataSourceNotFoundError
+from web_router.exceptions_merchant import MerchantNotValidatedError, MerchantRouteError
+from web_router.exceptions_policy import PolicyError, PolicyUnavailableError
+from web_router.exceptions_reattach import ReattachUnsupportedError
+from web_router.exceptions_typed import (
+    AllProvidersFailedError,
+    ExtractFailedError,
+    InvalidParameterError,
+    UnsupportedIndexError,
+)
+from web_router.exceptions_vendors import DataApiNotFoundError, VendorNotFoundError, VendorWriteRefusedError
+from web_router.github_read import GitHubReadResponse
+from web_router.live_data_search import NativeSourceSearch
+from web_router.providers.answer import AnswerProvider
+from web_router.providers.base import (
+    AsyncBrowserHandle,
+    BrowseJob,
+    BrowseProvider,
+    BrowserHandle,
+    BrowserProvider,
+    ExtractProvider,
+    LiveDataProvider,
+    ResearchJob,
+    ResearchProvider,
+    SearchProvider,
+)
+from web_router.routing import (
+    Budget,
+    Candidate,
+    CompositeDecision,
+    Plan,
+    RouteDecision,
+    RouteRequest,
+    RouterLike,
+    ToolName,
+)
+from web_router.routing.cheapest import cheapest_first
+from web_router.routing.decider import Decider, DeciderQuestion, DeciderReply
+from web_router.routing.decider_router import DeciderRouter
+from web_router.routing.optimize_for import OptimizeForRouter
+from web_router.routing.pool_status import BudgetStatus
+from web_router.routing.preferred import PreferredRouter
+from web_router.routing.registry import available_routers, register_router, unregister_router
+from web_router.spend import SpendEntry, SpendLog, SpendRow, SpendSink, spend_report
+from web_router.types import (
+    BROWSE_PARAMETERS,
+    BROWSER_PARAMETERS,
+    EXTRACT_PARAMETERS,
+    NORMALIZED_PARAMETERS,
+    RESEARCH_PARAMETERS,
+    BrowseOutcome,
+    BrowseRequest,
+    BrowseResponse,
+    BrowserRequest,
+    BrowserSession,
+    BrowserState,
+    BrowseStep,
+    Citation,
+    ExtractedDocument,
+    ExtractFailure,
+    ExtractFormat,
+    ExtractRequest,
+    ExtractResponse,
+    Provider,
+    ResearchEffort,
+    ResearchOutcome,
+    ResearchProgress,
+    ResearchRequest,
+    ResearchResponse,
+    ResearchState,
+    SearchDepth,
+    SearchIndex,
+    SearchRequest,
+    SearchResponse,
+    SearchResult,
+    StealthLevel,
+    Viewport,
+)
+from web_router.types_answer import ANSWER_PARAMETERS, AnswerRequest, AnswerResponse, Recency
+from web_router.types_benchmark import BenchmarkReport, BenchmarkRun, ExtractBenchmarkReport, ExtractBenchmarkRun
+from web_router.types_browse import BrowseProgress
+from web_router.types_cache import CacheEntry, CacheInfo, CachePointer, ExtractCacheEntry, SearchCacheEntry
+from web_router.types_captcha import CaptchaSolver
+from web_router.types_cost import CostSource
+from web_router.types_data_api import DataApiMatch
+from web_router.types_decision import DecisionAttempt, DecisionHop, DecisionMember, DecisionRecord
+from web_router.types_live_data import (
+    LIVE_DATA_PARAMETERS,
+    LiveDataRequest,
+    LiveDataResponse,
+    LiveDataSample,
+    LiveDataSource,
+    LiveDataSourcePage,
+)
+from web_router.types_options import SafeSearch, SafeSearchRecord
+from web_router.types_page import PageFormat, PageLoadState, PageSnapshot, PageState, Screenshot
+from web_router.vendors import Vendor, VendorEndpoint, VendorResponse, VendorSummary
+
+__all__ = [
+    "ANSWER_PARAMETERS",
+    "BROWSER_PARAMETERS",
+    "BROWSE_PARAMETERS",
+    "DEFAULT_PROVIDER",
+    "EXTRACT_PARAMETERS",
+    "LIVE_DATA_PARAMETERS",
+    "NORMALIZED_PARAMETERS",
+    "RESEARCH_PARAMETERS",
+    "AllProvidersFailedError",
+    "AnswerProvider",
+    "AnswerRequest",
+    "AnswerResponse",
+    "AsyncBrowserHandle",
+    "AsyncBudgetScope",
+    "AsyncWebRouter",
+    "BenchmarkReport",
+    "BenchmarkRun",
+    "BenchmarkTimeoutError",
+    "BrowseJob",
+    "BrowseOutcome",
+    "BrowseProgress",
+    "BrowseProvider",
+    "BrowseRequest",
+    "BrowseResponse",
+    "BrowseStep",
+    "BrowseTimeoutError",
+    "BrowserActionError",
+    "BrowserActionTimeoutError",
+    "BrowserHandle",
+    "BrowserProvider",
+    "BrowserRequest",
+    "BrowserSession",
+    "BrowserState",
+    "Budget",
+    "BudgetExceededError",
+    "BudgetScope",
+    "BudgetStatus",
+    "CacheEntry",
+    "CacheInfo",
+    "CachePointer",
+    "Candidate",
+    "CaptchaSolver",
+    "Citation",
+    "CompositeDecision",
+    "ConfigurationError",
+    "CostSource",
+    "DataApiMatch",
+    "DataApiNotFoundError",
+    "DeadlineExceededError",
+    "Decider",
+    "DeciderQuestion",
+    "DeciderReply",
+    "DeciderRouter",
+    "DecisionAttempt",
+    "DecisionHop",
+    "DecisionMember",
+    "DecisionRecord",
+    "ElementNotFoundError",
+    "ExtractBenchmarkReport",
+    "ExtractBenchmarkRun",
+    "ExtractCacheEntry",
+    "ExtractFailedError",
+    "ExtractFailure",
+    "ExtractFormat",
+    "ExtractProvider",
+    "ExtractRequest",
+    "ExtractResponse",
+    "ExtractedDocument",
+    "GatewayError",
+    "GatewayVendorError",
+    "GitHubReadResponse",
+    "GovernanceError",
+    "GovernanceUnavailable",
+    "GovernanceViolation",
+    "InvalidParameterError",
+    "LiveDataBackendChoiceError",
+    "LiveDataJobError",
+    "LiveDataProvider",
+    "LiveDataRequest",
+    "LiveDataResponse",
+    "LiveDataSample",
+    "LiveDataSource",
+    "LiveDataSourceNotFoundError",
+    "LiveDataSourcePage",
+    "MerchantNotValidatedError",
+    "MerchantRouteError",
+    "MissingParameterError",
+    "NativeSourceSearch",
+    "NavigationError",
+    "NoAnswerProviderError",
+    "OptimizeForRouter",
+    "PageClosedError",
+    "PageFormat",
+    "PageLoadState",
+    "PageSnapshot",
+    "PageState",
+    "Plan",
+    "PolicyError",
+    "PolicyUnavailableError",
+    "PreferredRouter",
+    "Provider",
+    "ProviderError",
+    "ProviderNotFoundError",
+    "ProviderNotInstalledError",
+    "ReattachUnsupportedError",
+    "Recency",
+    "ResearchEffort",
+    "ResearchJob",
+    "ResearchOutcome",
+    "ResearchProgress",
+    "ResearchProvider",
+    "ResearchRequest",
+    "ResearchResponse",
+    "ResearchState",
+    "ResearchTimeoutError",
+    "RouteDecision",
+    "RouteRequest",
+    "RouterError",
+    "RouterLike",
+    "SafeSearch",
+    "SafeSearchRecord",
+    "Screenshot",
+    "SearchCacheEntry",
+    "SearchDepth",
+    "SearchIndex",
+    "SearchProvider",
+    "SearchRequest",
+    "SearchResponse",
+    "SearchResult",
+    "SharedBudget",
+    "SpendEntry",
+    "SpendLog",
+    "SpendRow",
+    "SpendSink",
+    "StaleElementError",
+    "StealthLevel",
+    "ToolName",
+    "UnsupportedFormatError",
+    "UnsupportedIndexError",
+    "UnsupportedParameterError",
+    "Vendor",
+    "VendorEndpoint",
+    "VendorNotFoundError",
+    "VendorResponse",
+    "VendorSummary",
+    "VendorWriteRefusedError",
+    "Viewport",
+    "WebRouter",
+    "WebRouterError",
+    "__version__",
+    "available_routers",
+    "cache_key",
+    "cheapest_first",
+    "register_router",
+    "spend_report",
+    "unregister_router",
+]
+__all__ += _exports_registry.__all__
+__all__ += _exports_vendor.__all__
+
+
+_live_data_compat.install()
+
+
+def __getattr__(name: str) -> object:
+    """The names live data had as "templates" -- ``TemplateResponse`` and the rest -- with a warning."""
+    from web_router.live_data_compat import resolve
+
+    return resolve(name)

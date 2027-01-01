@@ -1,0 +1,398 @@
+"""The MCP tools, and the session state they share.
+
+Everything here is a thin projection of :class:`~web_router.AsyncWebRouter`:
+each tool's arguments are the library's own keyword names, passed through
+untranslated, and a failure is the library's own message. The two things this
+layer decides for itself are which providers a tool will admit -- generated per
+install from what is actually configured -- and how much of a response fits in
+a context window, which is :mod:`web_router.mcp.shaping`'s job. The one tool
+that is not a method, ``load_env``, changes what is configured: it loads keys
+from a file the user names, through :mod:`web_router.mcp.env`.
+
+The router is asynchronous so that ``research`` and ``browse`` can wait out
+their budgets without holding up the pipe the client is pinging on, and so the
+``browser_*`` tools drive :class:`~web_router.AsyncBrowserHandle` s -- Playwright's
+sync API refuses to run inside the server's event loop. Those tools keep their
+sessions in :mod:`web_router.mcp.browsers`, and address them by an id minted
+there.
+"""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AsyncExitStack
+from functools import partial
+from types import MappingProxyType
+from typing import Any
+
+from mcp_types import Tool
+
+from web_router.client import AsyncWebRouter
+from web_router.constants import (
+    ENV_MCP_ENV_FILE,
+    MCP_ARG_HANDLE,
+    MCP_BROWSE_WAIT,
+    MCP_BROWSER_SNAPSHOT_MAX_CHARS,
+    MCP_MSG_BROWSE_PENDING,
+    MCP_MSG_MISSING_ARGUMENT,
+    MCP_MSG_NO_BACKEND,
+    MCP_MSG_NOT_A_JOB,
+    MCP_MSG_RESEARCH_PENDING,
+    MCP_MSG_UNKNOWN_HANDLE,
+    MCP_MSG_UNKNOWN_TOOL,
+    MCP_RESEARCH_WAIT,
+    MCP_TOOL_ANSWER,
+    MCP_TOOL_BROWSE,
+    MCP_TOOL_BROWSE_STATUS,
+    MCP_TOOL_BROWSER_OPEN,
+    MCP_TOOL_BROWSER_SNAPSHOT,
+    MCP_TOOL_EXTRACT,
+    MCP_TOOL_FETCH_RAW,
+    MCP_TOOL_REQUIRED,
+    MCP_TOOL_RESEARCH,
+    MCP_TOOL_RESEARCH_STATUS,
+    MCP_TOOL_SEARCH,
+)
+from web_router.constants_live_data import MCP_TOOL_LIVE_DATA, MCP_TOOL_LIVE_DATA_SOURCE, MCP_TOOL_LIVE_DATA_SOURCES
+from web_router.constants_mcp_args import MCP_ARG_VENDOR
+from web_router.constants_mcp_context import MCP_OUTPUT_SCHEMAS
+from web_router.constants_mcp_hints import MCP_TOOL_HINTS
+from web_router.constants_mcp_profiles import MSG_PROFILE_ALIAS_DESCRIPTION, PROFILE_ALIAS
+from web_router.exceptions import BrowseTimeoutError, ResearchTimeoutError
+from web_router.mcp import allowlist, key_maps, methods, profile_report, schema, web_run_text
+from web_router.mcp.answer_tool import answer_tool
+from web_router.mcp.browser_actions import BrowserActions
+from web_router.mcp.browser_open import noted, open_browser_tool
+from web_router.mcp.browsers import BrowserSessions, playwright_installed
+from web_router.mcp.budget import ConnectionBudget, wait_left
+from web_router.mcp.env import EnvSources, user_config_dir
+from web_router.mcp.env_tool import load_env_entry
+from web_router.mcp.handles import HandleStore, Record
+from web_router.mcp.jobs import settle, shape_waited, tool_waits
+from web_router.mcp.key_text import env_hint, no_backend_hint, nothing_configured, server_instructions
+from web_router.mcp.live_data_tools import live_data_source_tool, live_data_sources_tool, live_data_tool
+from web_router.mcp.methods import METHODS
+from web_router.mcp.page_read import shape_read
+from web_router.mcp.raw_tool import fetch_raw_tool
+from web_router.mcp.routing_config import McpRouting
+from web_router.mcp.session_tools import SESSION_TOOLS
+from web_router.mcp.shaping import (
+    ToolOutput,
+    redact,
+    redaction_note,
+    result_budget,
+    shape_browse,
+    shape_pending,
+    shape_research,
+    shape_search,
+)
+from web_router.mcp.urls import ascreen
+from web_router.providers.base import BrowseJob, ResearchJob
+
+_Handler = Callable[[Mapping[str, Any]], Awaitable["dict[str, Any] | ToolOutput"]]
+
+
+class WebRouterTools:
+    """One MCP session's tools: a router, and the handles its calls left behind."""
+
+    def __init__(
+        self,
+        router: AsyncWebRouter | None = None,
+        *,
+        store: HandleStore | None = None,
+        research_wait: float = MCP_RESEARCH_WAIT,
+        browse_wait: float = MCP_BROWSE_WAIT,
+        browsers: BrowserSessions | None = None,
+        env: EnvSources | None = None,
+        router_factory: Callable[[], AsyncWebRouter] | None = None,
+        routing: McpRouting | None = None,
+        browser_profiles: Mapping[str, str] | None = None,
+    ) -> None:
+        """
+        Args:
+            router: The router to serve calls with. Built by ``router_factory`` when omitted, which
+                is what reads the user's own environment for their own keys.
+            store: Where handles are kept. Bounded; a fresh one per session.
+            research_wait: Seconds ``research`` waits before handing back a handle instead of an answer.
+            browse_wait: The same, for ``browse``.
+            browsers: The session table the ``browser_*`` tools share. A fresh one per session, with the idle
+                limit and cap from constants.
+            env: Where the process's credentials came from, reported by the capabilities resource and added to by
+                ``load_env``. The entry point passes what its startup lookup found.
+            router_factory: Builds the router that takes over once ``load_env`` has configured a backend, with a cache
+                if it is to have one. By default the package's, with ``routing``'s router and this session's cache.
+            routing: The operator's router and ceiling (:mod:`web_router.mcp.routing_config`), read from the
+                process environment when omitted: only the ceiling for a ``router`` that does not read it, which
+                plans with no router. The ceiling bounds :attr:`budget`.
+        """
+        self.routing = routing if routing is not None else McpRouting.from_environ()
+        if routing is None and router is not None and not router.use_environment:  # a caller's: the ceiling only
+            self.routing = McpRouting(ceiling=self.routing.ceiling)
+        self.budget = ConnectionBudget(self.routing.ceiling)
+        self._router_factory = router_factory or (lambda: self.routing.build(cache=self.router.cache))
+        self.router = router if router is not None else (router_factory or self.routing.build)()
+        # Routers load_env replaced: still serving the sessions and jobs they started; closed in aclose().
+        self._retired: list[AsyncWebRouter] = []
+        self._tools_changed = False
+        self.store = store if store is not None else HandleStore()
+        self.research_wait = research_wait
+        self.browse_wait = browse_wait
+        self.browser_profiles = MappingProxyType(dict(browser_profiles or {}))
+        self.browsers = browsers if browsers is not None else BrowserSessions()
+        self.env = env if env is not None else EnvSources()
+        self._waits = tool_waits(research_wait, browse_wait)
+        every: dict[str, _Handler] = {
+            MCP_TOOL_SEARCH: self._search,
+            MCP_TOOL_EXTRACT: self._extract,
+            MCP_TOOL_LIVE_DATA_SOURCES: partial(live_data_sources_tool, self),
+            MCP_TOOL_LIVE_DATA_SOURCE: partial(live_data_source_tool, self),
+            MCP_TOOL_LIVE_DATA: partial(live_data_tool, self),
+            MCP_TOOL_ANSWER: partial(answer_tool, self),
+            MCP_TOOL_RESEARCH: self._research,
+            MCP_TOOL_RESEARCH_STATUS: self._research_status,
+            MCP_TOOL_BROWSE: self._browse,
+            MCP_TOOL_BROWSE_STATUS: self._browse_status,
+            MCP_TOOL_FETCH_RAW: partial(fetch_raw_tool, self),
+            **load_env_entry(self),  # none when the operator turned load_env off
+            **{name: functools.partial(handler, self) for name, handler in SESSION_TOOLS.items()},
+            MCP_TOOL_BROWSER_OPEN: partial(open_browser_tool, self),
+            **BrowserActions(self.browsers, self.store.add, self.arguments).handlers(),
+        }
+        self._handlers = allowlist.allowed(every)
+        self.served = frozenset(self._handlers)  # the tools listed and callable here: the allowlist's or profile's
+        self._every = tuple(every)
+
+    def list_tools(self) -> list[Tool]:
+        """Every tool this install can serve, with an input schema built from what it is configured for.
+
+        The ``vendor`` enum names only backends that have their credentials
+        here, so the model cannot pick one that is certain to throw, and a user
+        holding one key is not shown thirteen they do not have. For the same
+        reason a tool with no backend here is left out -- the ``browser_*`` tools without Playwright too.
+        """
+        hidden = allowlist.unrunnable(self._handlers, browser=playwright_installed(), keys=self.router.use_environment)
+        return [
+            Tool(
+                name=name,
+                title=MCP_TOOL_HINTS[name][0],
+                description=self._description(name),
+                input_schema=self._schema(name),
+                annotations=schema.tool_annotations(name),
+                output_schema=MCP_OUTPUT_SCHEMAS.get(name),
+            )
+            for name in self._handlers
+            if name not in hidden
+        ]
+
+    def capabilities(self) -> dict[str, Any]:
+        """What this install can serve, per method, and where its keys came from -- the body of the one resource.
+
+        With no key at all, ``env`` also carries a hint saying how to add one,
+        since a model reading an all-keyless list cannot otherwise tell a user
+        with no keys from one whose keys did not reach the server.
+        """
+        env = self.env.report()
+        if not self.keyed():
+            env["hint"] = env_hint(ENV_MCP_ENV_FILE, user_config_dir())
+        return {
+            **methods.configured(),
+            "default_provider": self.router.default_provider,
+            "env": env,
+            **key_maps.key_maps(),
+            "tools": profile_report.report(self._every, self.served),
+            "routing": self.capabilities_routing(),
+        }
+
+    def capabilities_routing(self) -> dict[str, Any]:
+        """The resource's ``routing`` section: the router, where prompts go, ``url_policy``, ceiling and budget."""
+        return self.routing.capabilities(self.budget.status())
+
+    def keyed(self) -> bool:
+        return any(methods.keyed(method) for method in methods.EACH_METHOD)
+
+    def instructions(self, *, remote: bool = False, caller: bool = False) -> str:
+        """The server's instructions, saying what to do when no key reached it; a ``caller``'s name no key."""
+        browser = MCP_TOOL_BROWSER_OPEN in self.served and playwright_installed()
+        hidden = () if caller else allowlist.unrunnable(self.served, browser=playwright_installed())
+        web_run, keyed = web_run_text.chooses(self.routing, self.served), caller or self.keyed()
+        text = server_instructions(keyed=keyed, remote=remote, browser=browser, hidden=hidden, web_run=web_run)
+        return text if caller else self.env.noted(text)
+
+    def tools_changed(self) -> bool:
+        """Whether the tool list changed since this was last asked -- true once, so the client is told once."""
+        changed, self._tools_changed = self._tools_changed, False
+        return changed
+
+    async def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any] | ToolOutput:
+        """Run one tool and return its shaped result -- a :class:`ToolOutput` for a snapshot or screenshot.
+
+        Raises:
+            ValueError: for a tool, argument or handle this server cannot make
+                sense of.
+            WebRouterError: whatever the library raised, message untouched.
+        """
+        handler = self._handlers.get(name)
+        if handler is None:
+            raise ValueError(MCP_MSG_UNKNOWN_TOOL.format(name=name, tools=", ".join(self._handlers)))
+        extra = (PROFILE_ALIAS,) if name == MCP_TOOL_BROWSER_OPEN and self.browser_profiles else ()
+        arguments = schema.library_arguments(name, arguments, extra, cached=self.router.cache is not None)
+        with self.budget.bound():
+            return await handler(arguments)
+
+    async def aclose(self) -> None:
+        """Release every browser session still open, then close every provider every router built."""
+        async with AsyncExitStack() as stack:
+            # Pushed first, so they unwind after the table: each router releases,
+            # again, any handle the table never took -- one whose open was
+            # cancelled half way -- before the providers it needs are closed.
+            for router in (self.router, *self._retired):
+                stack.push_async_callback(router.aclose)
+            stack.push_async_callback(self.browsers.aclose)
+
+    async def _search(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        response = await self.router.search(**self.arguments(MCP_TOOL_SEARCH, arguments))
+        record = self.store.keep(MCP_TOOL_SEARCH, response)
+        return shape_search(response, record.handle, budget=result_budget(MCP_TOOL_SEARCH))
+
+    async def _extract(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        kwargs = self.arguments(MCP_TOOL_EXTRACT, arguments)
+        kwargs["urls"] = await ascreen(MCP_TOOL_EXTRACT, kwargs["urls"])
+        return shape_read(self.store.add, MCP_TOOL_EXTRACT, await self.router.extract(**kwargs))
+
+    async def _research(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        job = await self.router.submit_research(**self.arguments(MCP_TOOL_RESEARCH, arguments))
+        try:
+            response = await job.aresult(timeout=(waited := wait_left(self.research_wait)))
+        except ResearchTimeoutError:
+            # Not a failure: the run is still going, and a stdio session cannot
+            # be held open for the ten minutes it may take.
+            handle = self.store.add(MCP_TOOL_RESEARCH, job=job).handle
+            return shape_pending(job, handle, wait=waited, note=MCP_MSG_RESEARCH_PENDING)
+        record = self.store.add(MCP_TOOL_RESEARCH, raw=response.raw, job=job)
+        return shape_research(response, record.handle, budget=result_budget(MCP_TOOL_RESEARCH))
+
+    async def _research_status(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        record = self.record(MCP_TOOL_RESEARCH_STATUS, arguments)
+        if not isinstance(record.job, ResearchJob):
+            raise self._not_a_job(record, MCP_TOOL_RESEARCH_STATUS, MCP_TOOL_RESEARCH)
+        progress = await settle(record.job, waited := wait_left(self.research_wait))
+        if progress.response is None:
+            return shape_waited(progress, record.handle, waited, MCP_TOOL_RESEARCH_STATUS, self.budget)
+        record.raw = progress.response.raw
+        return shape_research(progress.response, record.handle, budget=result_budget(MCP_TOOL_RESEARCH))
+
+    async def _browse(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        kwargs = self.arguments(MCP_TOOL_BROWSE, arguments)
+        await ascreen(MCP_TOOL_BROWSE, [kwargs["start_url"]] if "start_url" in kwargs else [])
+        job = await self.router.submit_browse(**kwargs)
+        try:
+            response = await job.aresult(timeout=(waited := wait_left(self.browse_wait)))
+        except BrowseTimeoutError:
+            # As for research: the task is still going, and is polled rather than waited on.
+            handle = self.store.add(MCP_TOOL_BROWSE, job=job).handle
+            return shape_pending(job, handle, wait=waited, note=MCP_MSG_BROWSE_PENDING)
+        record = self.store.add(MCP_TOOL_BROWSE, raw=response.raw, job=job)
+        return shape_browse(response, record.handle, budget=result_budget(MCP_TOOL_BROWSE))
+
+    async def _browse_status(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        record = self.record(MCP_TOOL_BROWSE_STATUS, arguments)
+        if not isinstance(record.job, BrowseJob):
+            raise self._not_a_job(record, MCP_TOOL_BROWSE_STATUS, MCP_TOOL_BROWSE)
+        progress = await settle(record.job, waited := wait_left(self.browse_wait))
+        if progress.response is None:
+            # A failed task's detail is the backend's own message, which can quote a session URL.
+            shaped, count = redact(shape_waited(progress, record.handle, waited, MCP_TOOL_BROWSE_STATUS, self.budget))
+            if count:
+                shaped["note"] = noted(shaped.get("note", ""), [redaction_note(count).strip()])
+            return dict(shaped)
+        record.raw = progress.response.raw
+        return shape_browse(progress.response, record.handle, budget=result_budget(MCP_TOOL_BROWSE))
+
+    def rebuild(self) -> None:
+        """Hand every later call to a router built from the environment as it is now.
+
+        A router resolves each ``auto`` chain once, when it first builds it, and
+        keeps every provider it built -- a keyless ``jina`` would never see a key
+        loaded after it -- so a key loaded at runtime needs a new one. The old
+        one is kept, not closed: its browser sessions, the jobs still being
+        polled and the cache, which the new router looks up too, are its own.
+        """
+        replaced, self.router = self.router, self._router_factory().keeping_vendor_credentials_of(self.router)
+        self._retired.append(replaced)  # after the build, so one that fails leaves the session as it was
+        self._tools_changed = True
+
+    @staticmethod
+    def _not_a_job(record: Record, poller: str, job_tool: str) -> ValueError:
+        return ValueError(
+            MCP_MSG_NOT_A_JOB.format(handle=record.handle, tool=record.tool, poller=poller, job_tool=job_tool)
+        )
+
+    def record(self, tool: str, arguments: Mapping[str, Any]) -> Record:
+        handle = str(self.arguments(tool, arguments)[MCP_ARG_HANDLE])
+        record = self.store.get(handle)
+        if record is None:
+            raise ValueError(MCP_MSG_UNKNOWN_HANDLE.format(handle=handle, limit=self.store.limit))
+        return record
+
+    def arguments(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """The library call's keyword arguments, taken straight from the tool's own.
+
+        The tool's parameter names *are* the library's, so there is no mapping
+        table to drift. :meth:`call` has already refused a name the tool does not
+        declare, and read ``vendor`` as ``provider``; one left unset stays unset
+        rather than being sent as a default of ours.
+        """
+        names = schema.argument_names(tool, cached=self.router.cache is not None)
+        missing = [name for name in MCP_TOOL_REQUIRED[tool] if arguments.get(name) is None]
+        method = methods.unconfigured_live_data(tool, arguments) if self.router.use_environment else None
+        if method is not None:  # a router given its keys in code finds its own backends, or says it has none
+            raise ValueError(nothing_configured(tool, ", ".join(methods.env_vars(method))))
+        if missing:
+            raise ValueError(MCP_MSG_MISSING_ARGUMENT.format(tool=tool, name=missing[0]))
+        return {name: arguments[name] for name in names if arguments.get(name) is not None}
+
+    def _description(self, tool: str) -> str:
+        """The tool's description, plus a warning when nothing can serve it here."""
+        description = web_run_text.description(tool, self.routing, self.served)
+        if tool in self._waits:
+            description = description.format(wait=self._waits[tool])
+        elif tool == MCP_TOOL_BROWSER_OPEN:
+            description = description.format(idle=self.browsers.idle_timeout, max_sessions=self.browsers.max_sessions)
+        elif tool == MCP_TOOL_BROWSER_SNAPSHOT:
+            description = description.format(max_chars=MCP_BROWSER_SNAPSHOT_MAX_CHARS)
+        method = METHODS.get(tool)
+        if method is not None and not methods.usable(method):
+            description += MCP_MSG_NO_BACKEND
+            if names := methods.env_vars(method):
+                description += no_backend_hint(names)
+        return description
+
+    def _schema(self, tool: str) -> dict[str, Any]:
+        """The tool's input schema, offering only what some backend reachable from here maps.
+
+        An option no configured backend and not the router's default declares would fail on every route the model
+        can pick, so it is left out rather than advertised; so is a stealth or depth level none of them serves. A
+        search, extract or browser ``auto`` counts as the members it would try, because it declares what any member
+        maps. A model that sends one anyway still reaches the library and its
+        :class:`~web_router.exceptions.UnsupportedParameterError`, never a silent drop.
+        """
+        properties = web_run_text.properties(tool, self.routing, cached=self.router.cache is not None)
+        method = METHODS.get(tool)
+        providers = method.configured() if method is not None else []
+        if method is not None:
+            serving = schema.serving(tool, [*providers, self.router.default_provider], self.router)
+            mapped = frozenset().union(*(cls.supported_parameters for cls in serving))
+            properties = {name: spec for name, spec in properties.items() if name not in method.options - mapped}
+            schema.narrow(tool, properties, serving)
+        if providers:
+            properties[MCP_ARG_VENDOR] = {"type": "string", "enum": providers}  # explained once, in the instructions
+        if tool == MCP_TOOL_BROWSER_OPEN and self.browser_profiles:
+            properties[PROFILE_ALIAS] = {
+                "type": "string",
+                "enum": sorted(self.browser_profiles),
+                "description": MSG_PROFILE_ALIAS_DESCRIPTION,
+            }
+        # A required `vendor` is listed only when there is one to offer; with none the tool is dead anyway.
+        required = [name for name in MCP_TOOL_REQUIRED[tool] if name in properties]
+        return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}

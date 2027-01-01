@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Core utility helpers: constant-time compare, numeric checks, safe formatting,
@@ -28,6 +28,19 @@ class TestSafeCompareStrings(unittest.TestCase):
         self.assertFalse(safeCompareStrings("test", None))
         self.assertTrue(safeCompareStrings(None, None))
         self.assertFalse(safeCompareStrings("a", "ab"))   # different length
+
+    def test_fallback(self):
+        # Note: older Python versions don't have hmac.compare_digest()
+        import lib.core.common as common
+
+        original = common.hmac
+        try:
+            common.hmac = object()
+            self.assertTrue(safeCompareStrings("abc", "abc"))
+            for value in ("abd", "bbc", "ab", ""):
+                self.assertFalse(safeCompareStrings("abc", value))
+        finally:
+            common.hmac = original
 
     def test_property(self):
         for s in ["", "a", "secret", "p@ss w0rd", "x" * 100]:

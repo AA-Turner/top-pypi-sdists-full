@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit coverage for lib/utils/brute.py.
@@ -202,6 +202,29 @@ class TestBrute(DbmsStateMixin, unittest.TestCase):
         result = brute.columnExists("/nonexistent/columns.txt")
         self.assertEqual(len(result[None]), 2)
         self.assertTrue(all(cols for cols in result[None].values()))
+
+    def test_column_exists_caches_unqualified_table_key_with_db(self):
+        set_dbms(DBMS.MYSQL)
+        conf.db = "testdb"
+        conf.tbl = "users"
+        brute.getFileItems = lambda *a, **k: ["id"]
+        queries = []
+
+        def _cbe(expression, expectingNone=True):
+            queries.append(expression)
+            if "EXISTS(SELECT t.id FROM testdb.users t)" in expression:
+                return True
+            if "REGEXP" in expression:
+                return False                              # id is numeric
+            return False                                  # sanity probe
+
+        brute.inject.checkBooleanExpression = _cbe
+        result = brute.columnExists("/nonexistent/columns.txt")
+        self.assertIn("users", result["testdb"])
+        self.assertNotIn("testdb.users", result["testdb"])
+        self.assertIn(("testdb", "users", "id", "numeric"), kb.brute.columns)
+        # the existence query itself must still target the db-qualified table
+        self.assertTrue(any("EXISTS(SELECT t.id FROM testdb.users t)" in _ for _ in queries))
 
     def test_add_page_text_words_filters(self):
         # restore the real getPageWordSet for this one and drive it directly

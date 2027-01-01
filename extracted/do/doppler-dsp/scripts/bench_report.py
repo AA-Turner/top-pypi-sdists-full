@@ -1693,6 +1693,7 @@ MODULE_FAMILY = {
 #: whatever matched first.
 COMPONENT_MODULE = {
     "ccsds_tm": "ccsds",
+    "ccsds_tc": "ccsds",
     "conv": "coding",
     # The worker pool the threaded objects run on: plumbing, as buffers are.
     "dp_parallel": "buffer",
@@ -1700,6 +1701,7 @@ COMPONENT_MODULE = {
     "dp_simd": "dft",
     "resamp": "resample",
     "rs": "coding",
+    "bch": "coding",
     "timing": "sample_clock",
     # Deleted with the old pool; its rows remain in the published runs.
     "async_dsss_pool": "dsss",
@@ -3040,11 +3042,12 @@ def pr_row_problems(root: str, rows_files: list) -> tuple:
 
     Per suite the run measured, two more checks (#3807, #3766): a label
     in that suite for a row the run did not emit names a row no bench
-    has, and each group's count of that suite's rows must equal
-    ``benchmarks/groups.toml`` (`bench_groups.count_problems`), so a
-    stale count is found in the pull request that adds the rows, not
-    after a group run has measured a pass. A tree with no groups.toml
-    (a test's synthetic tree) has no counts to hold.
+    has, unless the label is marked ``retired``, and each group's count of
+    that suite's rows must equal ``benchmarks/groups.toml``
+    (`bench_groups.count_problems`), so a stale count is found in the pull
+    request that adds the rows, not after a group run has measured a pass.
+    A tree with no groups.toml (a test's synthetic tree) has no counts to
+    hold.
 
     A rows file with no row is a problem, not a pass: a check of nothing
     has checked nothing.
@@ -3110,9 +3113,19 @@ def pr_row_problems(root: str, rows_files: list) -> tuple:
     for suite, rids in sorted(listed.items()):
         # A label in the suite this run measured, for a row it did not
         # emit, names a row no bench has any more (#3807: 29 at v0.91.0).
+        # A label marked retired is for such a row: it stays until a release
+        # is published without it, and is wrong on a row that was measured.
         prefix = row_id(suite, {"name": ""})
         for rid in sorted(labels):
-            if rid.startswith(prefix) and rid not in seen:
+            if not rid.startswith(prefix):
+                continue
+            retired = bool(labels[rid].get("retired"))
+            if retired and rid in seen:
+                bad.append(
+                    f"{LABELS}: `{rid}` is marked retired, and this run "
+                    "measured it -- remove the mark"
+                )
+            elif not retired and rid not in seen:
                 bad.append(
                     f"{LABELS}: `{rid}` is no row this run measured -- "
                     "remove the label, or correct its ID"
@@ -3289,6 +3302,20 @@ def _fmt_row(row: dict, secs) -> str:
     return f"{fmt_time(secs * row['cnt'])} / call"
 
 
+def release_notes(root: str, version: str) -> list:
+    """A set's own ``notes.md``, as page lines: what the numbers cannot say.
+
+    For the one release whose rows moved for a reason outside the library, a
+    new kernel or a changed benchmark program. The page shows the newest
+    set's, so a note leaves it with the next release and needs no clearing.
+    """
+    path = os.path.join(root, PUBLISHED, version, "notes.md")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [*fh.read().strip().splitlines(), ""]
+
+
 def render_page(root: str = ".") -> str:
     """The whole of docs/benchmarks.md, as text."""
     data = page_data(root)
@@ -3330,6 +3357,7 @@ def render_page(root: str = ".") -> str:
         " releases measured in it have the same compiler and libraries, but"
         " the kernel can differ, and rows that use files depend on it most.",
         "",
+        *release_notes(root, latest),
         '<div class="dp-bench" id="dp-bench-rate"></div>',
         "",
         "## At a glance",

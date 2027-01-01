@@ -58,6 +58,7 @@ class Text(Entity):
         self.text_nodes = []
         self.images = []
         self.origin = (-.5, .5)
+        self.raw_text = text
 
         self.font = Text.default_font
         self.shader = text_shader
@@ -216,6 +217,10 @@ class Text(Entity):
                 rgb_values = (float(e.strip()) for e in tag.split(','))
                 self.current_color = color.rgba(*rgb_values)
 
+            elif tag.startswith('hex('):   # set color based on hex code
+                hex_color = tag[4:-1].strip().strip("'\"")
+                self.current_color = color.hex(hex_color)
+
             if tag.startswith('scale:'):
                 scale = tag.split(':')[1]
                 self.scale_override = float(scale)
@@ -270,7 +275,7 @@ class Text(Entity):
 
         if not font_file_path:
             print_warning('missing font:', value)
-
+            return
         # font = FontPool.load_font(str(font_file_path))
         # since FontPool can't import fonts from path on Windows, add the directory to the "model path" and load by name
         from panda3d.core import getModelPath
@@ -299,13 +304,18 @@ class Text(Entity):
 
     def shader_setter(self, value):
         self._shader = value
-        if not hasattr(self, 'text_nodes'): # trying to set shader before init has finish, for example by using Entity.default_shader
+        if not hasattr(self, 'text_nodes'): # trying to set shader before init has finished, for example by using Entity.default_shader
             return
 
         for tn in self.text_nodes:
             tn.setShader(value._shader)
             for key, shader_input in value.default_input.items():
                 tn.setShaderInput(key, shader_input)
+
+    # def shader_input_setter(self, value):
+    #     for tn in self.text_nodes:
+    #         for key, shader_input in value.items():
+    #             tn.setShaderInput(key, shader_input)
 
 
     def line_height_getter(self):
@@ -322,7 +332,7 @@ class Text(Entity):
 
     @property
     def width(self): # gets the width of the widest line.
-        if not hasattr(self, 'text'):
+        if not hasattr(self, 'text') or not self.text:
             return 0
 
         temp_text_node = TextNode('temp')
@@ -344,6 +354,8 @@ class Text(Entity):
 
     @property
     def lines(self):
+        if not self.text:
+            return []
         return self.text.splitlines()
 
     def resolution_getter(self):
@@ -397,7 +409,9 @@ class Text(Entity):
 
     def align(self):
         value = self.origin
-
+        lines = self.lines
+        if not lines:
+            return
         linewidths = [self.text_nodes[0].node().calcWidth(line) for line in self.lines]
         for tn in self.text_nodes:
             # center text horizontally
@@ -427,7 +441,7 @@ class Text(Entity):
         if self.background_entity:
             destroy(self.background_entity)
 
-        self.background_entity = Entity(parent=self, z=.01)
+        self.background_entity = Entity(parent=self, z=.01, add_to_scene_entities=False)
 
         if isinstance(padding, (int, float, complex)):
             padding = (padding, padding)
@@ -487,7 +501,7 @@ if __name__ == '__main__':
     descr = dedent('''
         <red>Rainstorm<default> <red>Rainstorm<default>
         Summon a rain storm to deal 5 <blue>water<default> damage to everyone, test including yourself.
-        1234 1234 1234 1234 1234 1234 2134 1234 1234 1234 1234 1234 2134 2134 1234 1234 1234 1234
+        1234 1234 1234 1234 1234 <hex('#3d966e')> 1234<default> 2134 1234 1234 1234 1234 1234 2134 2134 1234 1234 1234 1234
         Lasts for 4 rounds.''').strip()
 
     # Text.default_font = 'VeraMono.ttf'

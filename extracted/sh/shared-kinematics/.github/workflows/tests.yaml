@@ -1,0 +1,342 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Check the Python style
+        run: |
+          uvx ruff check .
+          uvx ruff format --check .
+
+  # The tests include Eigen as a system header (-isystem). -Werror then applies to the code of this repository,
+  # not to the warnings in the Eigen headers.
+  cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Eigen
+        run: .github/scripts/install-eigen.sh
+
+      - name: Run the guard tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_guard.cpp -o test_guard
+          ./test_guard
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_hull_offsets.cpp -o test_hull_offsets
+          ./test_hull_offsets
+
+      - name: Run the rate limiter and the stream tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_rate_limiter.cpp -o test_rate_limiter
+          ./test_rate_limiter
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_rate_limiter_heap.cpp -o test_rate_limiter_heap
+          ./test_rate_limiter_heap
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_joint_stream.cpp -o test_joint_stream
+          ./test_joint_stream
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_guarded_stream.cpp -o test_guarded_stream
+          ./test_guarded_stream
+
+      # A build with fused multiply-add rounds the steps of the limiter in another way. The aarch64 wheels use it.
+      - name: Run the rate limiter tests with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_rate_limiter.cpp -o test_rate_limiter_fma
+          ./test_rate_limiter_fma
+
+      - name: Run the joint speed limit tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_speed_limits.cpp -o test_speed_limits
+          ./test_speed_limits
+
+      # The FR3 brake test checks the steps against the joint speed limit of libfranka 0.15.3, pinned to its commit.
+      - name: Fetch the libfranka joint speed limit header
+        run: .github/scripts/fetch-libfranka-header.sh
+
+      - name: Run the FR3 brake tests, also with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            -isystem libfranka/include tests/test_fr3_brake.cpp -o test_fr3_brake
+          ./test_fr3_brake
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 -isystem libfranka/include tests/test_fr3_brake.cpp -o test_fr3_brake_fma
+          ./test_fr3_brake_fma
+
+      - name: Run the reach solver tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_reach.cpp -o test_reach
+          ./test_reach
+
+      # A build that fuses multiply and add rounds each step of the solve in another way.
+      - name: Run the reach solver tests with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_reach.cpp -o test_reach_fma
+          ./test_reach_fma
+
+      - name: Run the tracker tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_tracker.cpp -o test_tracker
+          ./test_tracker
+
+      # The tracker joins the solver and the limiter, so a build with fused multiply-add rounds each tick in another way.
+      - name: Run the tracker tests with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_tracker.cpp -o test_tracker_fma
+          ./test_tracker_fma
+
+      - name: Run the obstacle check tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_obstacle_check.cpp -o test_obstacle_check
+          ./test_obstacle_check
+
+      - name: Run the geometry tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wmissing-braces -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_geometry.cpp -o test_geometry
+          ./test_geometry
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -Wmissing-braces -I include \
+            -I tests -isystem /usr/include/eigen3 tests/test_geometry.cpp -o test_geometry_fma
+          ./test_geometry_fma
+
+      - name: Run the hold count tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_hold_count.cpp -o test_hold_count
+          ./test_hold_count
+
+      - name: Run the press cap tests, also with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_press_cap.cpp -o test_press_cap
+          ./test_press_cap
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_press_cap.cpp -o test_press_cap_fma
+          ./test_press_cap_fma
+
+      - name: Run the press limit tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_press_limit.cpp -o test_press_limit
+          ./test_press_limit
+
+      - name: Run the nearest step tests, also with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_nearest_step.cpp -o test_nearest_step
+          ./test_nearest_step
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_nearest_step.cpp -o test_nearest_step_fma
+          ./test_nearest_step_fma
+
+      - name: Run the side step tests, also with fused multiply-add
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_slide_step.cpp -o test_slide_step
+          ./test_slide_step
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=fast -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_slide_step.cpp -o test_slide_step_fma
+          ./test_slide_step_fma
+
+      - name: Run the rest wait tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_rest.cpp -o test_rest
+          ./test_rest
+
+      - name: Run the gripper report tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_gripper_report.cpp -o test_gripper_report
+          ./test_gripper_report
+
+      # The wheels build with -ffp-contract=off, so that a CPU with fused multiply-add gives the same bits as one with none.
+      # The g++ of the runner targets x86-64-v3 by default, so the build with no fused multiply-add names -march=x86-64.
+      - name: Check the bits of the obstacle check with fused multiply-add and no contraction
+        run: |
+          g++ -std=c++17 -O2 -march=x86-64 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/test_obstacle_check.cpp -o test_obstacle_check_x86_64
+          g++ -std=c++17 -O2 -march=x86-64-v3 -ffp-contract=off -Wall -Wextra -Werror -I include -I tests \
+            -isystem /usr/include/eigen3 tests/test_obstacle_check.cpp -o test_obstacle_check_fma
+          ./test_obstacle_check_fma
+          cmp <(./test_obstacle_check_x86_64 --steps) <(./test_obstacle_check_fma --steps)
+
+      - name: Run the oracle tests and the named cases of the clip fuzz target
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            -DSK_FUZZ_URDF="\"$PWD/data/fr3.urdf\"" tests/test_fuzz_cases.cpp -o test_fuzz_cases
+          ./test_fuzz_cases
+
+      - name: Run the property tests of the scale fuzz target
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            -DSK_FUZZ_URDF="\"$PWD/data/fr3.urdf\"" tests/test_fuzz_scale.cpp -o test_fuzz_scale
+          ./test_fuzz_scale
+
+      - name: Replay the committed corpus of each fuzz target
+        run: |
+          for target in clip scale; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+              -DSK_FUZZ_URDF="\"$PWD/data/fr3.urdf\"" tests/fuzz/fuzz_$target.cpp tests/fuzz/replay_main.cpp \
+              -o replay_$target
+            ./replay_$target tests/fuzz/corpus/$target/*
+          done
+
+      - name: Time clip and speed_scale
+        run: |
+          g++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/bench_guard.cpp -o bench_guard
+          ./bench_guard
+
+      - name: Time the reach solver
+        run: |
+          g++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/bench_reach.cpp -o bench_reach
+          ./bench_reach
+
+      - name: Time the tracker
+        run: |
+          g++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/bench_tracker.cpp -o bench_tracker
+          ./bench_tracker
+
+  # libFuzzer needs clang. Each target (T1 clip, T2 scale) runs for 90 s on 4 workers, under ASan and UBSan and
+  # with no sanitizer. It saves no cache: only main grows the cached corpus.
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [clip, scale]
+        sanitize: ["fuzzer,address,undefined", "fuzzer"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Eigen
+        run: .github/scripts/install-eigen.sh
+
+      - name: Build the fuzz target and the seed writer
+        run: |
+          clang++ --version
+          clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            -DSK_FUZZ_URDF="\"$PWD/data/fr3.urdf\"" -fsanitize=${{ matrix.sanitize }} \
+            -fno-sanitize-recover=all tests/fuzz/fuzz_${{ matrix.target }}.cpp -o fuzz_target
+          clang++ -std=c++17 -O2 -Wall -Wextra -Werror -I include -I tests -isystem /usr/include/eigen3 \
+            tests/fuzz/make_seeds.cpp -o make_seeds
+
+      - name: Restore the cached corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: cached-corpus
+          key: ${{ matrix.target }}-corpus-${{ github.sha }}
+          restore-keys: ${{ matrix.target }}-corpus-
+
+      # A cache restores only into the path that it was saved from: the nightly run saves `cached-corpus`.
+      # The fuzzer runs each start input first, and one clip input takes up to about 11 s under ASan (0.6 s at -O2). So the
+      # ASan job starts from the seeds and SAMPLE corpus inputs at random, and the plain job from the full corpus.
+      - name: Fuzz the target for 90 s
+        shell: bash
+        env:
+          FUZZ_TIMEOUT: ${{ contains(matrix.sanitize, 'address') && 120 || 30 }}
+          COMMITTED: tests/fuzz/corpus/${{ matrix.target }}
+          SAMPLE: ${{ contains(matrix.sanitize, 'address') && 50 || 0 }}
+        run: |
+          mkdir -p cached-corpus seeds artifacts pool sample
+          ./make_seeds seeds
+          echo "start corpus: $(ls cached-corpus | wc -l) cached, $(ls "$COMMITTED" | wc -l) committed"
+          start=(cached-corpus "$COMMITTED" seeds)
+          if [ "$SAMPLE" -gt 0 ]; then
+            # A corpus file is named by its content hash, so an input in both the cache and the commit has one name.
+            # Plain cp exits 1 on the second copy of a name; --update=none skips it.
+            find cached-corpus "$COMMITTED" -type f -exec cp --update=none -t pool {} +
+            find pool -type f | shuf -n "$SAMPLE" | xargs -r mv -t sample
+            start=(sample seeds)
+            echo "fuzz from: $(ls sample | wc -l) corpus inputs at random, $(ls seeds | wc -l) seeds"
+          fi
+          ./fuzz_target -fork=4 -max_total_time=90 -max_len=2048 -timeout=$FUZZ_TIMEOUT \
+            -rss_limit_mb=2048 -artifact_prefix=artifacts/ "${start[@]}" 2> fuzz.log \
+            || { tail -n 60 fuzz.log; exit 1; }
+          { grep -E '^known' fuzz.log || true; } | sort -u
+          { grep -E '^#[0-9]+: cov' fuzz.log || true; } | tail -n 1
+          tail -n 2 fuzz.log
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ${{ matrix.target }}-fuzz-artifacts-${{ strategy.job-index }}
+          path: |
+            artifacts/
+            fuzz.log
+
+  # No system Eigen here: CMake fetches the Eigen release archive.
+  cmake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run the C++ tests with CMake
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSHARED_KINEMATICS_PYTHON=OFF -DSHARED_KINEMATICS_TESTS=ON
+          cmake --build build -j 4
+          ctest --test-dir build --output-on-failure
+
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Eigen
+        run: .github/scripts/install-eigen.sh
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Build the module
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install --python .venv/bin/python . pytest pytest-xdist trimesh scipy
+
+      - name: Run the Python tests
+        run: .venv/bin/python -m pytest -n 4 python
+
+  # The macOS wheels build this module with Apple clang. CMake fetches Eigen here.
+  python-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Build the module
+        run: |
+          uv venv --python 3.13
+          uv pip install --python .venv/bin/python . pytest pytest-xdist trimesh scipy
+
+      - name: Run the Python tests
+        run: .venv/bin/python -m pytest -n 4 python

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -81,7 +81,7 @@ class Entry(object):
                 "receive": -1,
             },
             "time": int(1000 * (self.endTime - self.startTime)),
-            "startedDateTime": "%s%s" % (datetime.datetime.fromtimestamp(self.startTime).isoformat(), time.strftime("%z")) if self.startTime else None
+            "startedDateTime": "%s%s" % (datetime.datetime.fromtimestamp(self.startTime).isoformat(), re.sub(r"(\d\d)\Z", r":\g<1>", time.strftime("%z"))) if self.startTime else None
         }
         out.update(self.extendedArguments)
         return out
@@ -175,6 +175,7 @@ class Response(object):
         response.begin()
 
         # NOTE: https://github.com/sqlmapproject/sqlmap/issues/5942
+        response.chunked = False  # Note: logged body is already de-chunked
         response.length = len(raw[raw.find(b"\r\n\r\n") + 4:])
 
         try:
@@ -246,6 +247,7 @@ class HTTPRequest(_BaseHTTPServer.BaseHTTPRequestHandler):
             self.comment = self.raw_requestline
             self.raw_requestline = self.rfile.readline()
 
+        self.raw_requestline = re.sub(br"HTTP/2(\.0)?(?=\s*\Z)", b"HTTP/1.1", self.raw_requestline)  # Note: not supported by the parser
         self.error_code = self.error_message = None
         self.parse_request()
 

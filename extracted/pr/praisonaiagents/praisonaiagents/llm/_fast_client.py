@@ -1,6 +1,6 @@
-"""Opt-in fast path for OpenAI chat completions and responses (``PRAISONAI_NATIVE=1``).
+"""Fast path for OpenAI chat completions and responses (``PRAISONAI_NATIVE=0`` turns it off).
 
-With the flag set, ``OpenAIClient.sync_client``/``async_client`` return a
+Unless it is turned off, ``OpenAIClient.sync_client``/``async_client`` return a
 :class:`FastOpenAIClient` over the registered :class:`LLMTransportProtocol`
 (the built-in ``_fast_transport`` unless another one is registered).
 Eligible non-streaming ``chat.completions.create`` and ``responses.create``
@@ -10,7 +10,7 @@ Eligibility is decided before any byte is sent, and a request the transport
 started is never re-sent through the SDK. Errors, retry rules and printed
 responses come from the installed openai SDK, imported only when needed.
 
-Differences a caller can see when the flag is on:
+Differences a caller can see from the SDK:
 
 * Responses are ``FastView`` objects. Attribute access, ``str``/``repr``,
   ``model_dump``, ``==``, copy and pickle match the SDK's ``ChatCompletion`` or
@@ -61,6 +61,7 @@ _SDK_ONLY_ENV = frozenset(("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
 _HTTPX_ERRORS = {"connect": "ConnectError", "connect_timeout": "ConnectTimeout", "read_timeout": "ReadTimeout",
                  "write_timeout": "WriteTimeout", "pool_timeout": "PoolTimeout", "read": "ReadError",
                  "write": "WriteError", "protocol": "RemoteProtocolError"}
+_DEFAULT_BASE_URL = "https://api.openai.com/v1"  # as in the SDK, when no base URL is set
 _SDK_DEFAULT_MAX_RETRIES = 2
 _SDK_DEFAULT_TIMEOUT = (5.0, 600.0)  # openai's Timeout(600, connect=5), per phase
 
@@ -79,20 +80,20 @@ if hasattr(os, "register_at_fork"):
 
 
 def register_llm_transport(transport):
-    """Install the transport used when ``PRAISONAI_NATIVE=1`` (``None`` removes it)."""
+    """Install the transport of the fast path (``None`` removes it)."""
     global _transport
     with _transport_lock:
         _transport = transport
 
 
 def native_flag_on(value=None):
-    """Whether ``PRAISONAI_NATIVE`` (or ``value``) turns the fast path on: 1, true, yes or on."""
+    """Whether the fast path is on: ``PRAISONAI_NATIVE`` (or ``value``) is unset, empty, 1, true, yes or on."""
     raw = os.environ.get("PRAISONAI_NATIVE", "") if value is None else value
-    return raw.strip().lower() in ("1", "true", "yes", "on")
+    return raw.strip().lower() in ("", "1", "true", "yes", "on")
 
 
 def get_llm_transport():
-    """The registered transport when ``PRAISONAI_NATIVE`` is on, else ``None``."""
+    """The registered transport, or ``None`` when ``PRAISONAI_NATIVE`` turns the fast path off."""
     global _transport
     if not native_flag_on():
         return None
@@ -103,7 +104,7 @@ def get_llm_transport():
 
 
 def _load_default_transport():
-    """The built-in transport, or ``None`` (one warning) when it cannot load."""
+    """The built-in transport, or ``None`` when it cannot load (a warning if the user asked for it)."""
     try:
         import importlib.util
         if importlib.util.find_spec("aiohttp") is None:
@@ -111,8 +112,9 @@ def _load_default_transport():
         from ._fast_transport import FastTransport
         return FastTransport()
     except Exception as e:  # noqa: BLE001 - any failure means "use the SDK"
-        logger.warning("PRAISONAI_NATIVE is set but the fast LLM transport could not load (%s); "
-                       "using the openai SDK.", e)
+        asked = os.environ.get("PRAISONAI_NATIVE", "").strip()
+        logger.log(logging.WARNING if asked else logging.DEBUG,
+                   "The fast LLM transport could not load (%s); using the openai SDK.", e)
         return None
 
 
@@ -133,6 +135,7 @@ _PATCH_POINTS = {
     "openai": ("OpenAI", "AsyncOpenAI"),
     "openai.resources.chat.completions": ("Completions", "AsyncCompletions"),
     "openai.resources.responses.responses": ("Responses", "AsyncResponses"),
+    "openai._streaming": ("Stream", "AsyncStream"),
     "openai._base_client": ("SyncHttpxClientWrapper", "AsyncHttpxClientWrapper"),
     **dict.fromkeys(("httpx", "httpx2"), ("Client", "AsyncClient", "HTTPTransport", "AsyncHTTPTransport")),
     **dict.fromkeys(("httpcore", "httpcore2"), (
@@ -302,12 +305,44 @@ def _foreign_function(layer, homes, functions):
     return True
 
 
-def _env_reason(transport):
-    honours_env = hasattr(transport, "env_reason")  # it reads proxy/CA variables itself
-    for name in os.environ:
+_env_reason_cache = (None, None, None)  # (frozenset(os.environ._data.keys()), reason_honouring, reason_sdk_only)
+
+
+def _scan_env_reasons(names):
+    reason_honouring = None
+    reason_not_honouring = None
+    for name in names:
         upper = name.upper()
-        if (upper.startswith("OPENAI_") and upper not in _OPENAI_ENV) or (upper in _SDK_ONLY_ENV and not honours_env):
-            return name
+        if upper.startswith("OPENAI_") and upper not in _OPENAI_ENV:
+            if reason_honouring is None:
+                reason_honouring = name
+            if reason_not_honouring is None:
+                reason_not_honouring = name
+            break
+        if upper in _SDK_ONLY_ENV and reason_not_honouring is None:
+            reason_not_honouring = name
+    return reason_honouring, reason_not_honouring
+
+
+def _env_reason(transport):
+    global _env_reason_cache
+    honours_env = hasattr(transport, "env_reason")  # it reads proxy/CA variables itself
+    raw = getattr(os.environ, "_data", None) if isinstance(os.environ, os._Environ) else None
+    if raw is not None:
+        raw_keys, reason_honouring, reason_not_honouring = _env_reason_cache
+        if raw_keys is None or raw.keys() != raw_keys:
+            snapshot = tuple(raw)
+            raw_keys = frozenset(snapshot)
+            reason_honouring, reason_not_honouring = _scan_env_reasons(
+                map(os.environ.decodekey, snapshot)
+            )
+            _env_reason_cache = (raw_keys, reason_honouring, reason_not_honouring)
+        reason = reason_honouring if honours_env else reason_not_honouring
+    else:
+        reason_honouring, reason_not_honouring = _scan_env_reasons(os.environ)
+        reason = reason_honouring if honours_env else reason_not_honouring
+    if reason is not None:
+        return reason
     for name in ("openai", "httpx", "httpx2"):
         if logging.getLogger(name).isEnabledFor(logging.INFO):  # the SDK logs each request there
             return f"{name} logging"
@@ -327,7 +362,7 @@ def _wire(value):
     elif isinstance(value, (list, tuple)):
         return [_wire(v) for v in value]
     elif isinstance(value, FastView):
-        value._tree.flush()  # in-place list edits (e.g. tool_calls.clear()) must be sent
+        value._flush()  # in-place list edits (e.g. tool_calls.clear()) must be sent
         return _wire(value._raw)
     raise _Ineligible(type(value).__name__)
 
@@ -492,7 +527,14 @@ class _Chat:
 
 
 # Options the SDK stores unchanged; base_url and timeout come back normalised, so they read from it.
-_LOCAL_TYPES = {"api_key": str, "max_retries": int}
+_SCOPE_FIELDS = (
+    ("organization", "OPENAI_ORG_ID", "OpenAI-Organization"),
+    ("project", "OPENAI_PROJECT_ID", "OpenAI-Project"),
+)
+_LOCAL_TYPES = {
+    "api_key": (str,), "max_retries": (int,),
+    "organization": (str, type(None)), "project": (str, type(None)),
+}
 
 
 def _option(name):
@@ -500,7 +542,7 @@ def _option(name):
     def get(self):
         with self._sdk_lock:
             client, value = self._sdk_client, self._options[name]
-        if client is None and name in _LOCAL_TYPES and type(value) is _LOCAL_TYPES[name]:
+        if client is None and type(value) in _LOCAL_TYPES.get(name, ()):
             return value  # same value and type the SDK client would give; no need to build it
         return getattr(self._sdk() if client is None else client, name)
 
@@ -527,12 +569,15 @@ class _FastClientBase:
     """What :class:`FastOpenAIClient` and :class:`AsyncFastOpenAIClient` share."""
 
     api_key, base_url, timeout, max_retries = (_option(n) for n in ("api_key", "base_url", "timeout", "max_retries"))
+    organization = _option("organization")
+    project = _option("project")
 
     def __init__(self, api_key, base_url, max_retries, timeout, sdk_factory):
         self._sdk_factory = sdk_factory
         self._options = {"api_key": api_key, "base_url": base_url,
                          "max_retries": _SDK_DEFAULT_MAX_RETRIES if max_retries is None else max_retries,
                          "timeout": _DEFAULT if timeout is None else timeout}
+        self._options.update((name, os.environ.get(env)) for name, env, _ in _SCOPE_FIELDS)
         self._assigned = {}  # options set after construction; applied to the SDK client too
         self._sdk_client = None
         self._closed = False
@@ -545,7 +590,9 @@ class _FastClientBase:
             if self._sdk_client is None:
                 logger.debug("Fast LLM path: building the openai SDK client")
                 client = self._sdk_factory()
-                for name, value in self._assigned.items():
+                options = {name: self._options[name] for name, _, _ in _SCOPE_FIELDS}
+                options.update(self._assigned)
+                for name, value in options.items():
                     setattr(client, name, value)
                 if self._closed and not isinstance(self, AsyncFastOpenAIClient):
                     client.close()  # used after close(): fail as a closed SDK client does
@@ -580,14 +627,17 @@ class _FastClientBase:
         transport = get_llm_transport()  # re-read: the flag or the registration may have changed
         if transport is None or self._closed:
             raise _Ineligible("flag off or no transport" if transport is None else "client closed")
-        if kwargs.get("stream") or not endpoint.required <= kwargs.keys():
-            raise _Ineligible("stream or missing args")
+        if not endpoint.required <= kwargs.keys():
+            raise _Ineligible("missing args")
+        stream = kwargs.get("stream")
+        if stream and (endpoint is not _CHAT or not hasattr(transport, self._opens_stream)):
+            raise _Ineligible("stream")
         options = dict(self._options)
         body = dict(kwargs)
         timeout = _timeout_pair(body.pop("timeout") if "timeout" in body else options["timeout"])
         if not body.keys() <= endpoint.fields:
             raise _Ineligible("unknown kwarg")
-        api_key, base, max_retries = options["api_key"], options["base_url"] or "https://api.openai.com/v1", \
+        api_key, base, max_retries = options["api_key"], options["base_url"] or _DEFAULT_BASE_URL, \
             options["max_retries"]
         if not isinstance(api_key, str) or not isinstance(base, str) \
                 or not base.startswith(("http://", "https://")) or "?" in base or "#" in base:
@@ -602,9 +652,12 @@ class _FastClientBase:
         data = json.dumps(_wire(body), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
                    "Accept": "application/json"}
-        for env, header in (("OPENAI_ORG_ID", "OpenAI-Organization"), ("OPENAI_PROJECT_ID", "OpenAI-Project")):
-            if os.environ.get(env):
-                headers[header] = os.environ[env]
+        for name, _, header in _SCOPE_FIELDS:
+            value = options[name]
+            if value is not None:
+                if not isinstance(value, str):
+                    raise _Ineligible(f"{name} type")
+                headers[header] = value
         return transport, (url, headers, data, timeout, max_retries)
 
     @staticmethod
@@ -625,6 +678,8 @@ class _FastClientBase:
             raise err_cls(request=request) from cause
         status, headers, body = outcome
         if 200 <= status < 300:
+            if not isinstance(body, (bytes, bytearray)):
+                return body  # a stream, already wrapped
             result = _parse(headers, body, endpoint.parse)
             if isinstance(result, FastView) or hasattr(type(result), "model_fields"):  # not plain JSON or text
                 result._request_id = _header(headers, "x-request-id")  # as the SDK does
@@ -638,8 +693,43 @@ class _FastClientBase:
         raise tools.status_error(response) from None
 
 
+def _sync_outcome(url, answer):
+    """A streamed answer as ``_step`` takes it: the stream for a 2xx, else the whole error body."""
+    status, headers, body = answer
+    if 200 <= status < 300:
+        from ._fast_stream import FastStream
+        return status, headers, FastStream(url, status, headers, body)
+    parts = []
+    try:
+        while True:
+            part = body.read_chunk()
+            if not part:
+                return status, headers, b"".join(parts)
+            parts.append(part)
+    finally:
+        body.close()
+
+
+async def _async_outcome(url, answer):
+    status, headers, body = answer
+    if 200 <= status < 300:
+        from ._fast_stream import AsyncFastStream
+        return status, headers, AsyncFastStream(url, status, headers, body)
+    parts = []
+    try:
+        while True:
+            part = await body.read_chunk()
+            if not part:
+                return status, headers, b"".join(parts)
+            parts.append(part)
+    finally:
+        body.close()
+
+
 class FastOpenAIClient(_FastClientBase):
     """Stands in for ``openai.OpenAI``; see the module docstring."""
+
+    _opens_stream = "open_stream"
 
     def close(self):
         """Close like the SDK client: later calls fail as they would on a closed SDK client.
@@ -665,9 +755,13 @@ class FastOpenAIClient(_FastClientBase):
         except _Ineligible as why:
             logger.debug("Fast LLM path not used: %s", why)
             return endpoint.sdk_resource(self._sdk()).create(**to_sdk(kwargs))
+        stream = kwargs.get("stream")
         for attempt in range(max_retries + 1):
             try:
-                outcome = transport.send("POST", url, headers, data, timeout)
+                if stream:
+                    outcome = _sync_outcome(url, transport.open_stream("POST", url, headers, data, timeout))
+                else:
+                    outcome = transport.send("POST", url, headers, data, timeout)
             except Exception as err:  # noqa: BLE001 - mapped to the SDK's error by _step
                 outcome = err
             result = self._step(attempt, url, max_retries, outcome, endpoint)
@@ -680,6 +774,8 @@ class FastOpenAIClient(_FastClientBase):
 
 class AsyncFastOpenAIClient(_FastClientBase):
     """Stands in for ``openai.AsyncOpenAI``."""
+
+    _opens_stream = "aopen_stream"
 
     def close(self):
         """Async twin of :meth:`FastOpenAIClient.close`; returns a coroutine, as ``AsyncOpenAI.close()`` does."""
@@ -705,9 +801,14 @@ class AsyncFastOpenAIClient(_FastClientBase):
             if self._closed and not client.is_closed():
                 await client.close()  # used after close(): fail as a closed SDK client does
             return await endpoint.sdk_resource(client).create(**to_sdk(kwargs))
+        stream = kwargs.get("stream")
         for attempt in range(max_retries + 1):
             try:
-                outcome = await transport.asend("POST", url, headers, data, timeout)
+                if stream:
+                    outcome = await _async_outcome(url, await transport.aopen_stream(
+                        "POST", url, headers, data, timeout))
+                else:
+                    outcome = await transport.asend("POST", url, headers, data, timeout)
             except Exception as err:  # noqa: BLE001 - mapped to the SDK's error by _step
                 outcome = err
             result = self._step(attempt, url, max_retries, outcome, endpoint)

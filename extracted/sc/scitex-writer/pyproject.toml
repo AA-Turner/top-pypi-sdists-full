@@ -1,0 +1,398 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scitex-writer"
+version = "2.66.0"
+description = "LaTeX manuscript compilation system for scientific documents with MCP server"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+authors = [
+    { name = "Yusuke Watanabe", email = "ywatanabe@scitex.ai" },
+]
+keywords = [
+    "latex",
+    "manuscript",
+    "scientific-writing",
+    "compilation",
+    "bibliography",
+    "bibtex",
+    "academic",
+    "paper",
+    "mcp",
+    "mcp-server",
+    "scitex",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Text Processing :: Markup :: LaTeX",
+]
+dependencies = [
+    # Plugin discovery imports SDK metadata even in a base install.
+    # SDK 0.5.0 supplies the operation `exposure` ceiling, priority classes
+    # and the public limits profiles the /api/v1/writer compile API uses.
+    # SDK 0.3.17 supplies the public PDF page surfaces/text/link layers used
+    # through LivePaper's public provider.
+    "scitex-sdk>=0.5.40",
+    "click>=8.0",
+    "fastmcp>=2.0.0",
+    # FLOOR IS 0.67.0: an unset SCITEX_STORE_DSN resolves to the per-user
+    # local store, not a fleet host (scitex-writer#516 / scitex-dev#1111);
+    # below it a compile wrote claims to `scitex-primary` without being told.
+    # (0.48.0 was the earlier floor: compile diagnostics publish a
+    # `scitex_dev.status` Check/Report.)
+    # (0.30.0 was the earlier floor for the public `scitex_dev.cli`
+    # `attach_shell_completion` import.) The imports are deliberately
+    # UNGUARDED — scitex-dev is a hard dependency, so a guard would swallow a
+    # real breakage rather than cover a missing optional.
+    "scitex-dev>=0.67.0",
+    # The compile event log (_compile/_event_log.py) emits every attempt /
+    # refusal / failure / success through scitex_logging.getLogger so the
+    # records join whatever sink the host configured, in addition to the
+    # per-workspace JSONL. The import is deliberately unguarded: a compile
+    # whose outcome cannot be logged is the silent-failure shape this log
+    # was created to end (operator, Telegram 4901, 2026-09-05).
+    "scitex-logging>=0.2.1",
+    "django>=4.2",
+    # bibtexparser is used by the compile scripts (merge_bibliographies.py,
+    # explore_bibtex.py). 2.0 is a non-compatible rewrite (no `loads`,
+    # `bibdatabase`, `bwriter`); the scripts reach it only through
+    # scripts/python/_bibtex_compat.py, which supports 1.x and 2.x, so either
+    # works. (The <2.0 cap did not hold in practice: a shared environment that
+    # another package had moved to 2.x broke the Bibliography Merge stage.)
+    "bibtexparser>=1.4",
+    # SDK owns the shared Django shell and assets under scitex_sdk.ui.
+    # Pillow powers the thumbnail service for figure/table previews in the
+    # editor's insert panel. Core — removing it breaks `api/thumbnail` and
+    # the fig/table grid renders empty rectangles.
+    "pillow>=9.0",
+    # The public PDF figure tools rasterize pages with PDFium.
+    "pypdfium2>=5.16.0,<6",
+    # pandas is a HARD core dep, not an optional extra: the CSV <-> LaTeX
+    # table pipeline calls pd.* unconditionally (escape_latex/pd.isna,
+    # _render_cell/pd.notna, csv2latex/latex2csv/render_csv_table, the MCP
+    # table handlers, thumbnails). Only long-stable API is used (read_csv,
+    # read_excel, to_numeric, isna, notna, DataFrame, concat), so >=2.0.
+    "pandas>=2.0",
+    # _core/_gui_runtime.py resolves the GUI state path through
+    # scitex_config._ecosystem.local_state at runtime. Floor 0.3.6: the
+    # installed tree exposing that module. (Private module — scitex_config
+    # 0.3.x exposes no public runtime_path; migrate when one lands, card
+    # writer-migrate-runtime-db-path-to-public-scitex-config-api.)
+    "scitex-config>=0.3.6",
+    "scitex-os>=0.1.10",
+    # The claim value-vs-source check (_mcp/handlers/_claim_source.py) reads a
+    # claim's .yaml/.yml source to compare the manuscript value with it.
+    "pyyaml>=6.0",
+    # The anchors file says where each citation mark is printed
+    # (scripts/python/_citation_anchors.py reads hyperref's cite.<key> link
+    # annotations back from the compiled PDF). Pure Python.
+    "pypdf>=4.0",
+    # The article bundle (magazine/) is validated against its JSON Schema
+    # (magazine/schema/article-bundle.v1.schema.json, draft 2020-12).
+    "jsonschema>=4.18",
+]
+
+[project.optional-dependencies]
+# ALL OR NOTHING — one feature extra, deliberately.
+#
+# There used to be three fine-grained extras (`desktop`, `editor`, `scholar`).
+# They asked the user to predict, at install time, which of writer's features
+# they would eventually want — and got it wrong in the worst way: `editor` was
+# declared EMPTY while the code told anyone missing scitex-app to run
+# `pip install scitex-writer[editor]`. That remedy installed NOTHING. The user
+# ran the fix we handed them, stayed exactly as broken, and the editor kept
+# serving degraded. An install instruction that resolves to a no-op is worse
+# than none, because they believe they have already tried it.
+#
+# The fleet rule (operator, 2026-07-13) is now: a user decides ALL or NOTHING.
+# `pip install scitex-writer` gives the compile engine; `[all]` gives every
+# feature. No menu of half-states to get wrong. `dev` / `docs` remain, because
+# those are for people building writer, not using it.
+all = [
+    # PS-221 §3: every public extra must be a subset of `all`, so the
+    # documented "give me everything" install can never silently
+    # under-install. The canonical shape (spec's own example:
+    # `all = ["figrecipe[scitex]", "figrecipe[dev]"]`) is SELF-REFERENCE, not
+    # duplicated pins — `dev`/`docs` stay the single source of truth for
+    # their contents. (An underscore rename was tried first and rejected:
+    # PS-210 §2 requires a PUBLIC `[dev]` that runs the full suite.)
+    "scitex-writer[dev]",
+    "scitex-writer[docs]",
+    # Desktop window for `gui open --desktop`.
+    "pywebview>=4.0.0",
+    # The shared workspace shell is supplied by the base SDK dependency.
+    # >=1.5.0 was a HARD floor, not a preference: before 1.5.0 a metadata-nesting
+    # bug in scitex-scholar meant `verify_cites` could never return VERIFIED for
+    # ANY citation, so the `citation_trust` check could only ever emit warnings.
+    #
+    # 1.5.2 raises it again, and this floor is about CORRECTNESS, not features.
+    # Before it, a citation with no identifier could resolve by a fuzzy TITLE
+    # SEARCH against a live index — so the SAME .bib entry could classify
+    # VERIFIED on one run and UNVERIFIED on the next, silently, with nothing in
+    # the output admitting it had guessed. A non-deterministic verifier is not a
+    # verifier. 1.5.2 requires VERIFIED to be backed by a real identifier
+    # (doi / arXiv id / corpus id); a title-only match caps at UNVERIFIED with a
+    # reason. Live-verified across all four forms (doi, bare eprint, title-only,
+    # fabricated).
+    # 1.30.0: verify_cites(title_similarity=) -- the trust check scores titles
+    # with scitex-clew's shared normaliser instead of scholar's own.
+    "scitex-scholar>=1.30.0",
+    # Claims (sw.claim / writer_claim_*) are STORED in scitex-clew -- the one
+    # claim store, so every \vclaim back-traces through clew's DAG. No local
+    # fallback exists: without clew, claim calls fail loudly. 0.35.0: native
+    # value/source_keys/tolerance/metadata columns, project_root= (no chdir),
+    # and "p < 0.001" read as a bound by clew's value check.
+    # 0.46.0: clew_rendered.tex carries the status wording (\clew@meaning@<status>)
+    # that the Provenance marks box prints.
+    # 0.54.0: claims_batch() (sw.claim.add_many registers with one clew export)
+    # and an add_claim whose claims.json update no longer grows with the store.
+    # 0.54.1: re-verifying every claim (each compile) no longer re-reads the
+    # provenance-gap ledger per claim.
+    # 0.56.0: claim supports (add_claim(supports=...), SUPPORT_FAILED), which
+    # \sclaim sentence claims and writer_claim_add(supports=...) rely on.
+    # 0.56.2: escapes a plain-text claim value (sentence claims) in TeX.
+    # 0.59.0: title_similarity(), the one citation-title normaliser the trust
+    # check shares with clew's citation check.
+    "scitex-clew>=0.59.0",
+    # PS-221 closure: every public extra is a subset of `all`, so
+    # `pip install scitex-writer[all]` pulls everything public.
+    "scitex-writer[dev]",
+    "scitex-writer[docs]",
+]
+dev = [
+    # Public private-cluster testing helper and corrected canonical auditors.
+    "scitex-dev>=0.67.0",
+    "build>=1.0",
+    # Contributor builds use LivePaper's public wheel-contained frontend package.
+    "scitex-rich-pdf>=0.1.5",
+    "pytest>=7.0.0",
+    "coverage[toml]>=7.13.0",
+    "pytest-cov>=7.0.0",
+    "pytest-xdist>=3.0.0",
+    # The canonical pre-push gate runs pytest with --testmon.
+    "pytest-testmon>=2.2.0",
+    "pre-commit>=3.5.0",
+    # Feature deps whose tests live in the suite, so a fresh
+    # `pip install -e .[dev]` runs the FULL suite. Production users get these
+    # via `[all]`. See _skills/general/
+    # 01_ecosystem_02_dependency-and-version-pinning.md `[dev]` extras
+    # completeness.
+    #
+    # Same >=1.5.2 floor as `[all]`: a fresh `pip install -e .[dev]` in CI must
+    # get a scholar whose verify_cites can actually return VERIFIED.
+    # 1.30.0: verify_cites(title_similarity=) -- the trust check scores titles
+    # with scitex-clew's shared normaliser instead of scholar's own.
+    "scitex-scholar>=1.30.0",
+    "openpyxl",           # writes the .xlsx fixture for the tables xlsx stage
+    # scitex-sdk's assert_contract validates the generated OpenAPI document
+    # (API-O002) for the /api/v1/writer plugin test.
+    "openapi-spec-validator>=0.7",
+    # Claims (sw.claim / writer_claim_*) are STORED in scitex-clew -- the one
+    # claim store, so every \vclaim back-traces through clew's DAG. No local
+    # fallback exists: without clew, claim calls fail loudly. Same floor as
+    # `[all]` (0.35.0: native claim columns, project_root=, bound-aware check).
+    # 0.46.0: clew_rendered.tex carries the status wording (\clew@meaning@<status>)
+    # that the Provenance marks box prints.
+    # 0.54.0: claims_batch() (sw.claim.add_many registers with one clew export)
+    # and an add_claim whose claims.json update no longer grows with the store.
+    # 0.54.1: re-verifying every claim (each compile) no longer re-reads the
+    # provenance-gap ledger per claim.
+    # 0.56.0: claim supports (add_claim(supports=...), SUPPORT_FAILED), which
+    # \sclaim sentence claims and writer_claim_add(supports=...) rely on.
+    # 0.56.2: escapes a plain-text claim value (sentence claims) in TeX.
+    # 0.59.0: title_similarity(), the one citation-title normaliser the trust
+    # check shares with clew's citation check.
+    "scitex-clew>=0.59.0",
+]
+docs = [
+    "sphinx>=7.0",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=2.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-autodoc-typehints>=1.25",
+]
+[project.scripts]
+scitex-writer = "scitex_writer._cli:main"
+
+[project.entry-points."scitex.apps"]
+# Generic hub mount (thin-hub rule): `pip install` is the whole install.
+# The group name contains a dot, so it MUST stay QUOTED: the unquoted form
+# `[project.entry-points.scitex.apps]` parses as group "scitex" holding a
+# nested sub-table and declares nothing anyone reads (verified with tomllib;
+# mirrors scitex-agent-container 4d222b87).
+# The host mounts `scitex_writer._django.urls` at the manifest route
+# (apps/writer/) and lists the launcher tile from `_django/manifest.json`.
+writer = "scitex_writer._django.apps:WriterEditorConfig"
+
+[project.entry-points."scitex.apis"]
+# The /api/v1/writer REST API + MCP tools (scitex-sdk operation contract).
+writer = "scitex_writer._rest:PLUGIN"
+
+[project.entry-points."scitex_dev.docs"]
+scitex-writer = "scitex_writer"
+
+[project.entry-points."scitex_dev.skills"]
+scitex-writer = "scitex_writer"
+
+[project.entry-points."scitex_dev.system_deps"]
+scitex-writer = "scitex_writer._core._system_deps:provide"
+
+[project.urls]
+Homepage = "https://github.com/scitex-ai/scitex-writer"
+Documentation = "https://scitex-writer.readthedocs.io"
+Repository = "https://github.com/scitex-ai/scitex-writer.git"
+Issues = "https://github.com/scitex-ai/scitex-writer/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scitex_writer"]
+# JavaScript source maps are development diagnostics.
+exclude = [
+    "/src/scitex_writer/_django/frontend/node_modules",
+    "/src/scitex_writer/_django/static/writer/assets/*.js.map",
+]
+# The vendored-script refresh reads the INSTALLED package's scripts/
+# (`workspace_layout.package_scripts_dir`), so a wheel that does not carry them
+# cannot heal an existing workspace at all: `package_scripts_dir()` finds
+# neither `<pkg>/scripts` nor the repo root's `scripts/` in site-packages, and
+# the refresh silently no-ops. Measured on the published 2.43.2 wheel: 0 files
+# under `scitex_writer/scripts/`. Every wheel install — which is what the hub and
+# every user installs — therefore kept its stale vendored scripts; the editable
+# dev container masked it, because there the repo-root `scripts/` resolves.
+#
+# The package IS the engine (2026-12): projects carry no scripts. Compiles run
+# `<pkg>/compile.sh` + `<pkg>/scripts/` + `<pkg>/config/load_config.sh` from the
+# installed wheel (`workspace_layout.engine_root`), so upgrading Writer is
+# `pip install -U scitex-writer` and nothing else.
+#
+# The workspace template ships the same way, under `<pkg>/_template/`: a new
+# project is a copy of it, without a network (`_project/_template.py`). A wheel
+# holds no links; `_project/template_files.list` names them, and the modes.
+[tool.hatch.build.targets.wheel.force-include]
+"scripts" = "scitex_writer/scripts"
+"compile.sh" = "scitex_writer/compile.sh"
+"config/load_config.sh" = "scitex_writer/config/load_config.sh"
+"00_shared" = "scitex_writer/_template/00_shared"
+"01_manuscript" = "scitex_writer/_template/01_manuscript"
+"02_supplementary" = "scitex_writer/_template/02_supplementary"
+"03_revision" = "scitex_writer/_template/03_revision"
+"config" = "scitex_writer/_template/config"
+"README.md" = "scitex_writer/_template/README.md"
+
+[tool.scitex_dev]
+# §6a (env-var namespacing): the exemption for a bare `PROJECT_ROOT` is GONE,
+# because the read is gone. `scripts/python/_project_root.py` now resolves
+# `SCITEX_WRITER_PROJECT_ROOT`, and the retired unprefixed spelling lives there
+# as a CONSTANT (honoured for one migration cycle, with a warning that names
+# the replacement) rather than as a literal at the two read sites. That was
+# the point of the previous entry's "tracked separately": the scripts are
+# vendored into user workspaces, so the rename needed a compatibility story
+# and a refresh path, and the `force-include` above is what makes the refresh
+# possible. Nothing here needs an exemption now.
+
+[tool.hatch.build.targets.sdist]
+# Ship only the Python package, the workspace template and the project metadata
+# in the sdist.
+include = [
+    "src/scitex_writer",
+    # ANCHORED, and load-bearing: `python -m build` builds the WHEEL FROM THE
+    # SDIST, so whatever the sdist leaves out, the wheel cannot force-include.
+    # Without this, `scripts/` was only present to the depth of its READMEs
+    # (the unanchored "README.md" above matches at ANY depth) and the published
+    # 2.43.3 wheel carried 4 script files instead of 122 — the force-include
+    # found a source tree that had already been emptied. Measured on that
+    # artifact, 2026-09-17. The `tests/scripts/` tree is deliberately NOT
+    # shipped: `/scripts` is anchored to the repo root.
+    "/scripts",
+    "/compile.sh",
+    "/config/load_config.sh",
+    # The workspace template. Its links are excluded below (a release holds
+    # none); `_project/template_files.list` names every one.
+    "/config",
+    "/00_shared",
+    "/01_manuscript",
+    "/02_supplementary",
+    "/03_revision",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+# Anchor every pattern to the repo root with a leading "/". Hatchling
+# treats an UNANCHORED name as gitignore-style "match at ANY depth", so a
+# bare "config" also excluded src/scitex_writer/_dataclasses/config/ — which
+# shipped every wheel 2.18.0–2.26.0 without WriterConfig and broke
+# `import scitex_writer.writer` on clean installs (prod outage 2026-07-08).
+exclude = [
+    "/src/scitex_writer/_django/frontend/node_modules",
+    "/src/scitex_writer/_django/static/writer/assets/*.js.map",
+    "/01_manuscript/contents/bibliography.bib",
+    "/01_manuscript/contents/latex_styles",
+    "/02_supplementary/contents/bibliography.bib",
+    "/02_supplementary/contents/latex_styles",
+    "/03_revision/contents/bibliography.bib",
+    "/03_revision/contents/latex_styles/bibliography.tex",
+    "/03_revision/contents/latex_styles/columns.tex",
+    "/03_revision/contents/latex_styles/formatting.tex",
+    "/03_revision/contents/latex_styles/linker.tex",
+    "/03_revision/contents/latex_styles/packages.tex",
+    "/.scitex",
+    "/scripts/shell/.compile_manuscript.sh.log",
+    "/scripts/shell/.compile_revision.sh.log",
+    "/scripts/shell/.compile_supplementary.sh.log",
+]
+# Tracked template files that .gitignore matches: hatch would leave them out.
+artifacts = [
+    "/01_manuscript/contents/figures/compiled/FINAL.tex",
+    "/01_manuscript/contents/tables/compiled/FINAL.tex",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-v --tb=short"
+markers = [
+    "smoke: fast (<60s) subprocess-driven CLI happy-path tests",
+    "e2e: end-to-end workflows against real subsystems (gate: RUN_E2E=1)",
+]
+
+[tool.coverage.run]
+parallel = true
+patch = ["subprocess"]
+source = ["scitex_writer"]
+concurrency = ["multiprocessing", "thread"]
+omit = [
+    "src/scitex_writer/_django/*",
+    "src/scitex_writer/_mcp/handlers/*",
+    "src/scitex_writer/_mcp/tools/*",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
+[tool.scitex-linter]
+library_dirs = ["src", "tests", "examples"]
+
+[tool.ruff.lint.per-file-ignores]
+# Legacy scripts - more lenient
+"scripts/python/*.py" = [
+    "E402",  # module level import not at top (scripts have docstrings)
+    "E722",  # bare except (legacy code)
+    "F401",  # unused import (PIL check pattern)
+]

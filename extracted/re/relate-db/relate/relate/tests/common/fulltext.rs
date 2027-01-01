@@ -1,0 +1,243 @@
+//! The fulltext test family's shared scaffolding, used by the fulltext
+//! integration-test modules (`fulltext_search_semantics.rs`,
+//! `fulltext_folding.rs`, `fulltext_query_strictness.rs`, and
+//! `fulltext_phrases.rs`): the one spelling of each entry-point statement
+//! (the SEARCH-clause prefix and the `queryNodes` call), the two
+//! entry-point wrappers over them, the entry-point agreement helper, the
+//! ranked-hit extractors, and the shared query-syntax rejection checks.
+
+use super::rows::{assert_syntax_error, run};
+
+/// Every result row as a `(String, f64)` score pair — the ranked-hit
+/// shape the fulltext test crates assert on (name plus score, best
+/// first).
+pub fn scored(result: &relate::QueryResult) -> Vec<(String, f64)> {
+    result
+        .rows
+        .iter()
+        .map(|row| match (&row[0], &row[1]) {
+            (relate::Value::String(name), relate::Value::Float(score)) => {
+                (name.to_string(), *score)
+            }
+            other => panic!("expected (STRING, FLOAT), got {other:?}"),
+        })
+        .collect()
+}
+
+/// The names of scored hits in ranked order.
+pub fn scored_names(hits: &[(String, f64)]) -> Vec<String> {
+    hits.iter().map(|(name, _)| name.clone()).collect()
+}
+
+/// The names of scored hits, sorted — the order-free equality the
+/// fulltext entry-point agreement checks use.
+pub fn sorted_names(hits: &[(String, f64)]) -> Vec<String> {
+    let mut names = scored_names(hits);
+    names.sort();
+    names
+}
+
+/// The `WITH ANALYZER` slot of a SEARCH clause in its three forms. A
+/// NULL value is no override — the query follows the index's own
+/// analyzer (ADR-0636) — but it is its own expression form, so it is a
+/// variant beside the absent clause, not a spelling of it.
+#[derive(Clone, Copy)]
+pub enum AnalyzerOverride<'a> {
+    /// No `WITH ANALYZER` clause.
+    Absent,
+    /// `WITH ANALYZER null`.
+    Null,
+    /// `WITH ANALYZER '<name>'`.
+    Named(&'a str),
+}
+
+impl AnalyzerOverride<'_> {
+    fn clause(self) -> String {
+        match self {
+            Self::Absent => String::new(),
+            Self::Null => " WITH ANALYZER null".to_string(),
+            Self::Named(name) => format!(" WITH ANALYZER '{name}'"),
+        }
+    }
+}
+
+/// The SEARCH-clause statement prefix for one fulltext query — the one
+/// spelling of the clause the family issues; the caller appends its own
+/// projection. `analyzer` is the `WITH ANALYZER` slot; `Absent` omits the
+/// clause, so the query follows the index's own analyzer (ADR-0636).
+pub fn search_statement(
+    label: &str,
+    index: &str,
+    query: &str,
+    analyzer: AnalyzerOverride<'_>,
+    limit: u32,
+) -> String {
+    let analyzer = analyzer.clause();
+    format!(
+        "MATCH (n:{label}) \
+         SEARCH n IN (FULLTEXT INDEX {index} FOR '{query}'{analyzer} LIMIT {limit})"
+    )
+}
+
+/// The `db.index.fulltext.queryNodes` statement prefix — the one spelling
+/// of the procedure call; the caller appends its own projection. The
+/// procedure has no analyzer form: the index's own analyzer always
+/// analyzes its query.
+pub fn procedure_statement(index: &str, query: &str) -> String {
+    format!("CALL db.index.fulltext.queryNodes('{index}', '{query}')")
+}
+
+/// The SEARCH-clause scan of one fulltext query over `(label, index,
+/// property)`: ranked `(name, score)` pairs, best first, name-ascending
+/// within a score. `analyzer` is the `WITH ANALYZER` override; `None`
+/// runs the index's own analyzer.
+pub fn fulltext_search(
+    c: &mut relate::Connection,
+    label: &str,
+    index: &str,
+    property: &str,
+    limit: u32,
+    query: &str,
+    analyzer: AnalyzerOverride<'_>,
+) -> Vec<(String, f64)> {
+    let result = run(
+        c,
+        &format!(
+            "{} \
+             SCORE AS score RETURN n.{property} AS name, score ORDER BY score DESC, name ASC",
+            search_statement(label, index, query, analyzer, limit)
+        ),
+    );
+    scored(&result)
+}
+
+/// The `db.index.fulltext.queryNodes` scan of the same query: every hit,
+/// ranked the same way — no analyzer form exists on this side.
+pub fn fulltext_procedure(
+    c: &mut relate::Connection,
+    index: &str,
+    property: &str,
+    query: &str,
+) -> Vec<(String, f64)> {
+    let result = run(
+        c,
+        &format!(
+            "{} \
+             YIELD node, score RETURN node.{property} AS name, score ORDER BY score DESC, name ASC",
+            procedure_statement(index, query)
+        ),
+    );
+    scored(&result)
+}
+
+/// The one entry-point-agreement policy of the fulltext test family: both
+/// entry points must answer the same ranked `(name, score)` pairs. The
+/// clause's `limit` is a paging window that must cover the query's whole
+/// answer here — the procedure returns every hit — so a window too small
+/// fails loudly instead of truncating the comparison. No analyzer slot:
+/// the procedure has no `WITH ANALYZER` form, so an override cannot
+/// agree. Returns the hits so a caller can read the scores; name-only
+/// checks derive through [`scored_names`] (ranked) or [`sorted_names`]
+/// (order-free).
+pub fn fulltext_agree(
+    c: &mut relate::Connection,
+    label: &str,
+    index: &str,
+    property: &str,
+    limit: u32,
+    query: &str,
+) -> Vec<(String, f64)> {
+    let clause = fulltext_search(
+        c,
+        label,
+        index,
+        property,
+        limit,
+        query,
+        AnalyzerOverride::Absent,
+    );
+    let procedure = fulltext_procedure(c, index, property, query);
+    assert!(
+        procedure.len() <= limit as usize,
+        "{label} {index} {query}: LIMIT {limit} truncates the {} procedure hits",
+        procedure.len()
+    );
+    assert_eq!(clause, procedure, "{label} {index} {query}");
+    clause
+}
+
+/// Assert each `(query, expected)` pair returns the same sorted `property`
+/// names through both the SEARCH clause and `queryNodes` on `(label, index)`.
+pub fn assert_agree_on_both_paths(
+    c: &mut relate::Connection,
+    (label, index): (&str, &str),
+    property: &str,
+    limit: u32,
+    cases: &[(&str, &[&str])],
+) {
+    for &(query, expected) in cases {
+        assert_eq!(
+            sorted_names(&fulltext_agree(c, label, index, property, limit, query)),
+            expected,
+            "{query}"
+        );
+    }
+}
+
+/// Run one rejected query through both the SEARCH clause and `queryNodes`,
+/// asserting both fail with a typed syntax error, and return their errors.
+fn syntax_errors_on_both_paths(
+    c: &mut relate::Connection,
+    (label, index): (&str, &str),
+    query: &str,
+) -> (relate::Error, relate::Error) {
+    let search_err = c
+        .query(&format!(
+            "{} RETURN n.name",
+            search_statement(label, index, query, AnalyzerOverride::Absent, 5)
+        ))
+        .expect_err(query);
+    assert_syntax_error(&search_err);
+    let proc_err = c
+        .query(&format!(
+            "{} YIELD node RETURN node.name",
+            procedure_statement(index, query)
+        ))
+        .expect_err(query);
+    assert_syntax_error(&proc_err);
+    (search_err, proc_err)
+}
+
+/// Each query is a syntax error through the SEARCH clause and through
+/// `queryNodes` on `(label, index)` — the shared rejection check of the
+/// fulltext query-syntax test crates, over the same statement builders.
+pub fn assert_syntax_error_on_both_paths(
+    c: &mut relate::Connection,
+    target: (&str, &str),
+    queries: &[&str],
+) {
+    for query in queries {
+        syntax_errors_on_both_paths(c, target, query);
+    }
+}
+
+/// Each `(query, offending)` pair fails with a typed syntax error naming
+/// `` `{offending}` `` on both the SEARCH clause and `queryNodes` (ADR-0805).
+pub fn assert_syntax_error_naming_char_on_both_paths(
+    c: &mut relate::Connection,
+    target: (&str, &str),
+    cases: &[(&str, char)],
+) {
+    for &(query, offending) in cases {
+        let needle = format!("`{offending}`");
+        let (search_err, proc_err) = syntax_errors_on_both_paths(c, target, query);
+        assert!(
+            search_err.to_string().contains(&needle),
+            "{query} via SEARCH missing {needle}: {search_err}"
+        );
+        assert!(
+            proc_err.to_string().contains(&needle),
+            "{query} via queryNodes missing {needle}: {proc_err}"
+        );
+    }
+}

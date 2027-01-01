@@ -1,0 +1,18 @@
+[package]
+name = "sgl-deepseek-recipe-macros"
+version.workspace = true
+edition.workspace = true
+description = "Procedural macros for deepseek-recipe: the `prompt!` template macro and the `UntaggedDeserialize` derive."
+readme = "README.md"
+documentation = "https://docs.rs/sgl-deepseek-recipe-macros"
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "deepseek_recipe_macros"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true }

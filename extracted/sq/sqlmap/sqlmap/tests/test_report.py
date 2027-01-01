@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 JSON scan report collector/assembler (lib/utils/api.py), shared by the REST API
@@ -95,10 +95,77 @@ class TestMergeSemantics(_CollectorCase):
         self.assertEqual(data[0]["value"], "foobar")        # appended
 
 
+class TestFingerprint(_CollectorCase):
+    def test_action_continues_without_data(self):
+        # failed enumeration step (e.g. missing rights for '--statements') must not stop the following ones
+        from lib.controller import action
+        from lib.core.exception import SqlmapNoneDataException
+
+        steps = []
+
+        def failing(name):
+            def _():
+                steps.append(name)
+                raise SqlmapNoneDataException("no rights")
+            return _
+
+        class Handler(object):
+            getUsers, getStatements, getProcedures = staticmethod(failing("users")), staticmethod(failing("statements")), staticmethod(failing("procs"))
+
+            def getFingerprint(self):
+                return "MySQL"
+
+            def getLinks(self):
+                raise StopIteration     # Note: rest of action() is not of interest here
+
+        names = ("dbmsHandler", "dumper", "getUsers", "getStatements", "getProcs", "getLinks")
+        saved = dict((_, conf.get(_)) for _ in names)
+        saved_handler, saved_dbms, saved_bypass = action.setHandler, kb.get("dbms"), kb.get("wafBypass")
+        try:
+            action.setHandler = lambda: None
+            kb.dbms, kb.wafBypass = "MySQL", None
+            conf.dbmsHandler = Handler()
+            conf.dumper = type("Dumper", (object,), dict((_, lambda *args: None) for _ in ("singleString", "users", "statements", "procedures", "links")))()
+            conf.getUsers = conf.getStatements = conf.getProcs = conf.getLinks = True
+            self.assertRaises(StopIteration, action.action)
+            self.assertEqual(steps, ["users", "statements", "procs"])
+        finally:
+            action.setHandler, kb.dbms, kb.wafBypass = saved_handler, saved_dbms, saved_bypass
+            for _ in names:
+                conf[_] = saved[_]
+
+    def test_action_reports_fingerprint(self):
+        # back-end DBMS was missing in the REST API results and --report-json
+        from lib.controller import action
+        from lib.core.dump import Dump
+
+        class _Dump(Dump):
+            def _write(self, *args, **kwargs):
+                raise StopIteration     # Note: rest of action() is not of interest here
+
+        class _Handler(object):
+            getFingerprint = lambda self: "back-end DBMS: SQLite"
+
+        saved = dict((_, conf.get(_)) for _ in ("dumper", "dbmsHandler", "reportCollector"))
+        saved_handler, saved_bypass, saved_dbms = action.setHandler, kb.get("wafBypass"), kb.get("dbms")
+        try:
+            action.setHandler = lambda: None
+            conf.dumper, conf.dbmsHandler, conf.reportCollector = _Dump(), _Handler(), self.c
+            kb.partRun = kb.wafBypass = None
+            kb.dbms = "SQLite"
+            self.assertRaises(StopIteration, action.action)
+        finally:
+            action.setHandler, kb.wafBypass, kb.dbms = saved_handler, saved_bypass, saved_dbms
+            for name, value in saved.items():
+                conf[name] = value
+
+        data = api._assembleData(self.c, api.REPORT_TASKID)["data"]
+        self.assertEqual([(_["type_name"], _["value"]) for _ in data], [("DBMS_FINGERPRINT", "back-end DBMS: SQLite")])
+
+
 class TestPartRunFallback(_CollectorCase):
     def test_untyped_output_tagged_via_partrun(self):
-        # untyped output during a part-run (e.g. the fingerprint line) is tagged by kb.partRun -
-        # this is how DBMS_FINGERPRINT is captured with no explicit content_type
+        # untyped output during a part-run is tagged by kb.partRun
         kb.partRun = "getFingerprint"
         self._store("back-end DBMS: MySQL >= 5.1", None)    # content_type=None
         data = api._assembleData(self.c, api.REPORT_TASKID)["data"]
@@ -124,7 +191,7 @@ class TestSanitize(unittest.TestCase):
             "conf": {"string": "x", "regexp": None},          # internal -> must be dropped
             "data": {"1": {"title": "boolean", "payload": "id=1 AND 1=1", "vector": "AND [INFERENCE]",
                            "comment": "", "where": 1, "matchRatio": 0.74, "trueCode": 200,
-                           "falseCode": 200, "templatePayload": None},
+                           "falseCode": 200, "trueLength": None, "templatePayload": None},
                      "6": {"title": "union", "payload": "id=1 UNION ...", "vector": "...", "comment": ""}},
         }
         injection["ptype"] = 1
@@ -182,6 +249,8 @@ class TestSanitize(unittest.TestCase):
         self.assertEqual(api._cleanIdentifier("`tbl`"), "tbl")     # MySQL
         self.assertEqual(api._cleanIdentifier('"tbl"'), "tbl")     # PostgreSQL/Oracle
         self.assertEqual(api._cleanIdentifier("[tbl]"), "tbl")     # MSSQL
+        self.assertEqual(api._cleanIdentifier('"Price __ORD_28__USD__ORD_29__"'), "Price (USD)")
+        self.assertEqual(api._cleanIdentifier('"c__ORD_22____ORD_22__d"'), 'c"d')
         self.assertEqual(api._cleanIdentifier("plain"), "plain")
 
     def test_other_types_pass_through(self):
@@ -269,6 +338,37 @@ class TestMultiTargetTaskId(_CollectorCase):
         second = api._assembleData(self.c, 2)["data"]
         self.assertEqual(first[0]["value"]["url"], "http://host1/?id=1")    # not clobbered by target #2
         self.assertEqual(second[0]["value"]["url"], "http://host2/?id=1")
+
+    def test_structured_body_is_reported(self):
+        from lib.controller.controller import _targetInfo
+        kb.reportTaskId = 1
+        from lib.core.settings import ASTERISK_MARKER
+        saved = conf.parameters, conf.data, conf.url, kb.customInjectionMark
+        try:
+            kb.customInjectionMark = '*'
+            conf.url = "http://host/?id=1"
+            conf.parameters, conf.data = {"GET": "id=1"}, '{"a": "x%sy*"}' % ASTERISK_MARKER
+            self.assertEqual(_targetInfo(), {"url": "http://host/?id=1", "query": "id=1", "data": '{"a": "x*y"}'})
+            conf.parameters, conf.data = {"POST": "a=1"}, "a=1"
+            self.assertEqual(_targetInfo()["data"], "a=1")
+            conf.parameters, conf.data = {"GET": "id=1"}, None
+            self.assertIsNone(_targetInfo()["data"])
+        finally:
+            conf.parameters, conf.data, conf.url, kb.customInjectionMark = saved
+
+    def test_all_results_of_the_same_run_are_kept(self):
+        kb.reportTaskId = 1
+        for table in ("users", "cards"):
+            conf.dumper._reportData({"__infos__": {"table": table}}, CONTENT_TYPE.DUMP_TABLE)
+        conf.dumper.sqlQuery("SELECT 1", ["1"])
+        conf.dumper.sqlQuery("SELECT name FROM users", ["b", "a", "a"])
+        for user in ("first", "second"):
+            conf.dumper.currentUser(user)
+
+        data = api._assembleData(self.c, 1)["data"]
+        self.assertEqual([_["value"]["table"] for _ in data if _["type"] == CONTENT_TYPE.DUMP_TABLE], ["users", "cards"])
+        self.assertEqual([_["value"] for _ in data if _["type"] == CONTENT_TYPE.SQL_QUERY], [["1"], ["b", "a", "a"]])
+        self.assertEqual([_["value"] for _ in data if _["type"] == CONTENT_TYPE.CURRENT_USER], ["second"])
 
     def test_write_report_json_wraps_multiple_targets(self):
         kb.reportTaskId = 1

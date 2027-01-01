@@ -184,7 +184,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.SUMMARY: "the dashboard's Summary tab as text (Markdown; charts as placeholders)",
     View.SUMMARY_HISTORY: "the summary's versions, newest first; view_options.version=N reads one's markdown",
     View.THREADS: "open questions, problems and ideas, and what was tried: a project's, or those linking to this",
-    View.TRAJECTORY: "the spans themselves",
+    View.TRAJECTORY: "the recorded timeline events",
     View.TRANSCRIPT: "a captured session's conversation, commands folded; view_options.grep or view_options.start_line",
     View.VERSIONS: "an artifact's or dataset's versions (a checkpoint: its run's saves); the reuse check",
     View.VIEWS: "saved metric views on this entity",

@@ -1,0 +1,72 @@
+# Named gene sets for hitlist (e.g. `pmhc --gene-set CTA`).
+#
+# Each set either lists `genes:` statically (current HGNC symbols) OR names a
+# `provider:` that computes the membership from another package (single source
+# of truth).  The resolver (hitlist.genes.load_gene_set) expands the name into a
+# symbol list, which then flows through the normal --gene path (HGNC aliases /
+# Ensembl IDs still resolve).  Symbols absent from the corpus contribute zero rows.
+
+gene_sets:
+  # Screened antigen catalogs — NOT hand-maintained here: sourced directly from
+  # `oncoref.antigens` across human, dog, and mouse (#1274). To change screening
+  # criteria or tissue-restriction thresholds, edit `oncoref`, not this file.
+  CTA:
+    description: >
+      Cancer-testis antigens — germline/reproductive-restricted genes re-expressed
+      in cancer. Sourced from oncoref.antigens (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA', species=...)"
+    provider: oncoref
+  CTA-M:
+    description: >
+      Male-restricted cancer-testis antigens (testis-only normal expression).
+      Sourced from oncoref.antigens (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-M', species=...)"
+    provider: oncoref
+  CTA-F:
+    description: >
+      Female-restricted cancer-testis antigens (ovary/female reproductive normal
+      expression). Sourced from oncoref.antigens (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-F', species=...)"
+    provider: oncoref
+  CTA-MF:
+    description: >
+      Bisexual germline cancer-testis antigens expressed in both male and female
+      reproductive tissues. Sourced from oncoref.antigens (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-MF', species=...)"
+    provider: oncoref
+  CTA-P:
+    description: >
+      Placenta-restricted cancer-testis antigens. Sourced from oncoref.antigens
+      (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-P', species=...)"
+    provider: oncoref
+  CTA-G:
+    description: >
+      Germline-origin cancer-testis antigens. Sourced from oncoref.antigens
+      (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-G', species=...)"
+    provider: oncoref
+  CTA-Pl:
+    description: >
+      Placental-origin cancer-testis antigens. Sourced from oncoref.antigens
+      (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-Pl', species=...)"
+    provider: oncoref
+  CTA-Dev:
+    description: >
+      Developmental-origin cancer-testis antigens. Sourced from oncoref.antigens
+      (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CTA-Dev', species=...)"
+    provider: oncoref
+  CA:
+    description: >
+      Cancer antigens — tumor-activated genes passing OncoRef normal-tissue
+      safety screening. Sourced from oncoref.antigens (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('CA', species=...)"
+    provider: oncoref
+  RA:
+    description: >
+      Reproductive antigens — normal germline/reproductive-restricted genes.
+      Sourced from oncoref.antigens (human, dog, mouse).
+    source: "oncoref.antigens.gene_ids('RA', species=...)"
+    provider: oncoref

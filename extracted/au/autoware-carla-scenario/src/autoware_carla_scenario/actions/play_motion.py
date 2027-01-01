@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import logging
-import math
 from pathlib import Path
-from typing import Optional, Union
+from typing import ClassVar, Optional, Protocol, Union
 
 import typesafe_carla.carla as carla
 
@@ -21,15 +20,38 @@ from ..kinematics.walker_motion import WalkerVelocities, world_seconds
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..pedestrian.contract import MAX_MOTION_FPS
 from ..pedestrian.poser import WalkerPoser, motion_frame
-from ..pedestrian.soma import SomaMotion, load_soma_motion
+from ..pedestrian.skeleton import Vector
+from ..pedestrian.soma import load_soma_motion
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["STANDING_SPEED_MS", "PlayMotionAction"]
+__all__ = ["STANDING_SPEED_MS", "MotionFrames", "PlayMotionAction"]
 
 #: The speed (m/s) at or under which a pedestrian stands, and may play a motion.
 STANDING_SPEED_MS: float = 0.1
+
+
+class MotionFrames(Protocol):
+    """What :class:`PlayMotionAction` plays: a SOMA motion
+    (:class:`~autoware_carla_scenario.pedestrian.soma.SomaMotion`) or a held
+    posture (:class:`~autoware_carla_scenario.pedestrian.posture.Posture`)."""
+
+    @property
+    def fps(self) -> float:
+        """Frames per second."""
+        ...
+
+    @property
+    def frame_count(self) -> int:
+        """How many frames it has."""
+        ...
+
+    def frame(self, index: int) -> dict[str, Vector]:
+        """Frame *index*'s bone directions, by SOMA joint."""
+        ...
 
 
 class PlayMotionAction(BaseAction):
@@ -99,7 +121,7 @@ class PlayMotionAction(BaseAction):
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
     _motion_path: str
-    _motion: SomaMotion
+    _motion: MotionFrames
     _loop: bool
     _duration_s: Optional[float]
     _upper_body_only: bool
@@ -108,6 +130,11 @@ class PlayMotionAction(BaseAction):
     _playing: bool
 
     REISSUES_BY_DEFAULT = True
+
+    #: Whether the trigger waits for the pedestrian to stand, so the action
+    #: fires (and takes its control domains) only then.  ``HoldPostureAction``
+    #: fires on its trigger alone and waits to stand while it runs.
+    TRIGGER_WAITS_TO_STAND: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -129,29 +156,29 @@ class PlayMotionAction(BaseAction):
         # One past MAX_MOTION_FPS overflows its frame numbers mid-run (#4092).
         if fps is not None and (
             isinstance(fps, bool)
-            or not math.isfinite(fps)
+            or not is_finite(fps)
             or fps <= 0
             or fps > MAX_MOTION_FPS
         ):
             raise ValueError(
                 f"fps must be finite, positive and at most {MAX_MOTION_FPS:g}, "
-                f"not {fps!r}"
+                f"not {shown(fps)}"
             )
         if duration_s is not None and (
-            isinstance(duration_s, bool)
-            or not math.isfinite(duration_s)
-            or duration_s <= 0
+            isinstance(duration_s, bool) or not is_finite(duration_s) or duration_s <= 0
         ):
             raise ValueError(
-                f"duration_s must be finite and positive, not {duration_s!r}"
+                f"duration_s must be finite and positive, not {shown(duration_s)}"
             )
         finished: BaseCondition = _MotionPlayed(self, label)
-        standing: BaseCondition = _Standing(str(entity_name), label)
-        trigger = standing
-        if condition is not None:
-            given: BaseCondition = condition
-            both: BaseCondition = AndCondition([given, standing], label=given.label)
-            trigger = both
+        trigger: Optional[BaseCondition] = condition
+        if self.TRIGGER_WAITS_TO_STAND:
+            standing: BaseCondition = _Standing(str(entity_name), label)
+            trigger = standing
+            if condition is not None:
+                given: BaseCondition = condition
+                both: BaseCondition = AndCondition([given, standing], label=given.label)
+                trigger = both
         super().__init__(
             label=label,
             condition=trigger,
@@ -162,17 +189,27 @@ class PlayMotionAction(BaseAction):
         )
         self._entity_name = str(entity_name)
         self._motion_path = str(motion_path)
-        self._motion = load_soma_motion(motion_path, fps)
+        self._motion = self._load_motion(motion_path, fps)
         self._loop = bool_setting("loop", loop)
         self._duration_s = duration_s
         self._upper_body_only = bool_setting("upper_body_only", upper_body_only)
-        self._poser = WalkerPoser(self._entity_name, "PlayMotionAction")
+        self._poser = WalkerPoser(self._entity_name, type(self).__name__)
         self._started_at = 0.0
         self._playing = False
+
+    def _load_motion(
+        self, motion_path: Union[str, Path], fps: Optional[float]
+    ) -> MotionFrames:
+        """The motion *motion_path* names: a SOMA ``.npz``."""
+        return load_soma_motion(motion_path, fps)
 
     @property
     def playing(self) -> bool:
         """Whether the motion is showing on the walker."""
+        return self._playing
+
+    def _in_progress(self) -> bool:
+        """Whether the run is not over: the motion showing."""
         return self._playing
 
     @property
@@ -217,7 +254,8 @@ class PlayMotionAction(BaseAction):
         self._playing = False
         if not self._poser.begin(self._upper_body_only):
             logger.warning(
-                "PlayMotionAction: not playing %s on '%s'",
+                "%s: not playing %s on '%s'",
+                type(self).__name__,
                 self._motion_path,
                 self._entity_name,
             )
@@ -225,7 +263,8 @@ class PlayMotionAction(BaseAction):
         self._started_at = world_seconds(world)
         self._playing = True
         logger.info(
-            "PlayMotionAction: '%s' plays %s (%d frames at %.1f fps)",
+            "%s: '%s' plays %s (%d frames at %.1f fps)",
+            type(self).__name__,
             self._entity_name,
             self._motion_path,
             self._motion.frame_count,
@@ -262,7 +301,9 @@ class PlayMotionAction(BaseAction):
         """Hand the walker back to its animation."""
         self._playing = False
         if self._poser.end():
-            logger.info("PlayMotionAction: '%s' finished its motion", self._entity_name)
+            logger.info(
+                "%s: '%s' finished its motion", type(self).__name__, self._entity_name
+            )
 
 
 class _MotionPlayed(BaseCondition):
@@ -275,7 +316,7 @@ class _MotionPlayed(BaseCondition):
         self._action = action
 
     def check(self, world: carla.World, elapsed: float) -> Optional[ScenarioResult]:
-        if self._action.playing:
+        if self._action._in_progress():
             return None
         return ScenarioResult(
             passed=True, message="the motion has played", elapsed_seconds=elapsed
@@ -290,9 +331,11 @@ class _Standing(BaseCondition):
     Read as the other conditions read an entity, present only: a pedestrian
     parked under the map (below
     :data:`~..utils.clearance.HIDDEN_BELOW_M`) does not stand, and
-    nor does one whose speed is not known yet -- the first read, or the first
-    after it is brought in -- since CARLA reports a walker on its controller
-    standing even while it walks.
+    nor does one whose speed is not known yet -- the first read, the first
+    after it is brought in, or the first after ticks it was not checked on (a
+    repeating action's runs, which check no trigger, or the pedestrian not
+    there) -- since CARLA reports a walker on its controller standing even
+    while it walks, and its move over the gap is not its speed now (#4600).
     """
 
     _entity_name: str
@@ -302,8 +345,9 @@ class _Standing(BaseCondition):
         super().__init__(label=f"{label}_standing")
         self._entity_name = entity_name
         # The pedestrian's velocity, measured from where it stood when last
-        # checked.
-        self._velocities = WalkerVelocities()
+        # checked -- on the tick before: not across ticks the trigger was not
+        # checked on, such as a repeating action's runs (#4600).
+        self._velocities = WalkerVelocities(consecutive=True)
 
     def close(self) -> None:
         """Forget the pedestrian measured (the run is over)."""

@@ -1,17 +1,24 @@
+import copy
 import sys
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin
 
 from xsdata.formats.dataclass.parsers.bases import Parsed
+from xsdata.formats.dataclass.parsers.config import ParserConfig
 from xsdata.formats.dataclass.parsers.mixins import XmlNode
 from xsdata.formats.dataclass.parsers.xml import UserXmlParser
 from xsdata.formats.types import T
 from xsdata.models import xsd
 from xsdata.models.enums import FormType, Mode, Namespace
 from xsdata.models.mixins import ElementBase
+from xsdata.utils import text
+from xsdata.utils.namespaces import build_qname
 
-OPEN_CONTENT_ELEMENT = xsd.ComplexType | xsd.Restriction | xsd.Extension
+DEFERRED = (
+    build_qname(Namespace.XS.uri, "redefine"),
+    build_qname(Namespace.XS.uri, "override"),
+)
 
 
 @dataclass
@@ -31,9 +38,14 @@ class SchemaParser(UserXmlParser):
         element_form: The schema element form
         attribute_form: The schema attribute form
         default_attributes: The schema default attributes
+        default_ns_map: The prefix of the default attributes, if they
+            come from another schema
+        deferred: Whether the defaults don't apply yet
         default_open_content: The schema default open content
     """
 
+    # Published schemas can have small mistakes that users can't fix
+    config: ParserConfig = field(default_factory=lambda: ParserConfig(recover=True))
     location: str | None = field(default=None)
     target_namespace: str | None = field(default=None)
     index: int = field(default_factory=int, init=False)
@@ -41,6 +53,8 @@ class SchemaParser(UserXmlParser):
     element_form: str | None = field(default=None, init=False)
     attribute_form: str | None = field(default=None, init=False)
     default_attributes: str | None = field(default=None, init=False)
+    default_ns_map: dict = field(default_factory=dict, init=False)
+    deferred: bool = field(default=False, init=False)
     default_open_content: xsd.DefaultOpenContent | None = field(
         default=None, init=False
     )
@@ -56,8 +70,8 @@ class SchemaParser(UserXmlParser):
     ) -> None:
         """Build and queue the XmlNode for the starting element.
 
-        Override to set the current element index and append it in
-        child element indices.
+        Override to set the current element index, append it in
+        child element indices and store the schema defaults.
 
         Args:
             clazz: The target class type, auto locate if omitted
@@ -70,6 +84,12 @@ class SchemaParser(UserXmlParser):
         self.index += 1
         self.indices.append(self.index)
         super().start(clazz, queue, objects, qname, attrs, ns_map)
+        if qname == build_qname(Namespace.XS.uri, "schema"):
+            self.element_form = attrs.get("elementFormDefault")
+            self.attribute_form = attrs.get("attributeFormDefault")
+            self.default_attributes = attrs.get("defaultAttributes")
+        elif qname in DEFERRED:
+            self.deferred = True
 
     def end(
         self,
@@ -95,6 +115,8 @@ class SchemaParser(UserXmlParser):
         """
         item = queue[-1]
         super().end(queue, objects, qname, text, tail)
+        if qname in DEFERRED:
+            self.deferred = False
 
         obj = objects[-1][1]
         self.set_index(obj, self.indices.pop())
@@ -102,19 +124,10 @@ class SchemaParser(UserXmlParser):
 
         return obj
 
-    def start_schema(self, attrs: dict[str, str]) -> None:
-        """Start schema element entrypoint.
-
-        Store the element/attribute default forms and the
-        default attributes, for later processing.
-
-        Args:
-            attrs: The element attributes
-
-        """
-        self.element_form = attrs.get("elementFormDefault")
-        self.attribute_form = attrs.get("attributeFormDefault")
-        self.default_attributes = attrs.get("defaultAttributes")
+    def emit_event(self, event: str, name: str, **kwargs: Any) -> None:
+        """Propagate event to the hooks, unless the defaults are deferred."""
+        if not self.deferred:
+            super().emit_event(event, name, **kwargs)
 
     def end_schema(self, obj: T) -> None:
         """End schema element entrypoint.
@@ -129,6 +142,42 @@ class SchemaParser(UserXmlParser):
             self.set_schema_namespaces(obj)
             self.add_default_imports(obj)
             self.resolve_schemas_locations(obj)
+            for redefine in obj.redefines:
+                self.apply_defaults(redefine)
+
+    @classmethod
+    def from_schema(cls, schema: xsd.Schema) -> "SchemaParser":
+        """Create a parser with the defaults of a parsed schema."""
+        parser = cls()
+        parser.element_form = schema.element_form_default.value
+        parser.attribute_form = schema.attribute_form_default.value
+        parser.default_open_content = schema.default_open_content
+        if schema.default_attributes:
+            # The class shares one ns map, no schema can use this prefix
+            prefix, name = text.split(schema.default_attributes)
+            uri = schema.ns_map.get(prefix, schema.target_namespace or "")
+            parser.default_attributes = f"@defaults:{name}"
+            parser.default_ns_map = {"@defaults": uri}
+        return parser
+
+    def apply_defaults(self, obj: ElementBase) -> None:
+        """Apply the schema defaults to a component and everything in it.
+
+        The defaults of xs:redefine and xs:override are deferred: the default
+        open content comes after them, and overrides belong to the schema
+        they override.
+
+        Args:
+            obj: The xsd element instance
+        """
+        for child in obj.children():
+            self.apply_defaults(child)
+
+        self.end_attribute(obj)
+        self.end_element(obj)
+        self.end_open_content(obj)
+        self.end_complex_content(obj)
+        self.end_complex_type(obj)
 
     def end_attribute(self, obj: T) -> None:
         """End attribute element entrypoint.
@@ -161,6 +210,7 @@ class SchemaParser(UserXmlParser):
 
         if obj.default_attributes_apply and self.default_attributes:
             attribute_group = xsd.AttributeGroup(ref=self.default_attributes)
+            attribute_group.ns_map.update(self.default_ns_map)
             obj.attribute_groups.insert(0, attribute_group)
 
         if (
@@ -177,9 +227,10 @@ class SchemaParser(UserXmlParser):
     def end_default_open_content(self, obj: T) -> None:
         """End default open content element entrypoint.
 
-        If the open content element mode is suffix, adjust
-        the index to trick later processors into putting attrs
-        derived from this open content last in the generated classes.
+        Adjust the index to trick later processors into putting attrs
+        derived from this open content last in the generated classes, if
+        the mode is suffix, otherwise first. The types can be in another
+        schema, or before it.
 
         Store the obj for later processing.
 
@@ -188,8 +239,8 @@ class SchemaParser(UserXmlParser):
         .
         """
         if isinstance(obj, xsd.DefaultOpenContent):
-            if obj.any and obj.mode == Mode.SUFFIX:
-                obj.any.index = sys.maxsize
+            if obj.any:
+                obj.any.index = sys.maxsize if obj.mode == Mode.SUFFIX else 1
 
             self.default_open_content = obj
 
@@ -205,17 +256,29 @@ class SchemaParser(UserXmlParser):
         if isinstance(obj, xsd.Element) and obj.form is None and self.element_form:
             obj.form = FormType(self.element_form)
 
-    def end_extension(self, obj: T) -> None:
-        """End extension element entrypoint.
+    def end_complex_content(self, obj: T) -> None:
+        """End complex content element entrypoint.
 
-        Assign the schema's default open content in the extension instance,
-        if it doesn't define its own.
+        Assign the schema's default open content in the extension or
+        restriction instance, if it doesn't define its own.
+
+        An extension without elements has the content of its base type, which
+        can be in another schema, so the wildcard is only marked.
 
         Args:
-            obj: The xsd extension instance
+            obj: The xsd complex content instance
         """
-        if isinstance(obj, xsd.Extension) and not obj.open_content:
-            obj.open_content = self.default_open_content
+        if isinstance(obj, xsd.ComplexContent):
+            child = obj.extension or obj.restriction
+            default = self.default_open_content
+            if not child or child.open_content or not default:
+                return
+
+            if default.applies_to_empty or self.has_elements(child):
+                child.open_content = default
+            elif obj.extension:
+                child.open_content = copy.deepcopy(default)
+                child.open_content.any.needs_content = True
 
     @classmethod
     def end_open_content(cls, obj: T):
@@ -232,44 +295,39 @@ class SchemaParser(UserXmlParser):
         if isinstance(obj, xsd.OpenContent) and obj.any and obj.mode == Mode.SUFFIX:
             obj.any.index = sys.maxsize
 
-    def end_restriction(self, obj: T) -> None:
-        """End restriction element entrypoint.
-
-        Assign the schema's default open content in the restriction instance,
-        if it doesn't define its own.
-
-        Args:
-            obj: The xsd restriction instance
-        """
-        if isinstance(obj, xsd.Restriction) and not obj.open_content:
-            obj.open_content = self.default_open_content
-
     def set_schema_forms(self, obj: xsd.Schema) -> None:
         """Cascade schema forms to elements and attributes.
 
         Args:
             obj: The xsd schema instance
         """
-        if self.element_form:
-            obj.element_form_default = FormType(self.element_form)
-        if self.attribute_form:
-            obj.attribute_form_default = FormType(self.attribute_form)
+        containers: list[xsd.Schema | xsd.Override] = [obj, *obj.overrides]
+        for container in containers:
+            for child_element in container.elements:
+                child_element.form = FormType.QUALIFIED
 
-        for child_element in obj.elements:
-            child_element.form = FormType.QUALIFIED
-
-        for child_attribute in obj.attributes:
-            child_attribute.form = FormType.QUALIFIED
+            for child_attribute in container.attributes:
+                child_attribute.form = FormType.QUALIFIED
 
     def set_schema_namespaces(self, obj: xsd.Schema) -> None:
         """Set the schema target namespace.
 
-        If the schema was imported and doesn't have a target namespace,
-        it automatically inherits the parent schema target namespace.
+        Includes inherit the parent target namespace. In a schema importing
+        the absent namespace, unprefixed QNames with no default namespace
+        must instead resolve to that import.
 
         Args:
             obj: The xsd schema instance
         """
+        if self.target_namespace == "" or (
+            obj.target_namespace and any(not imp.namespace for imp in obj.imports)
+        ):
+            pending: list[ElementBase] = [obj]
+            while pending:
+                child = pending.pop()
+                child.ns_map.setdefault(None, "")
+                pending.extend(child.children())
+
         obj.target_namespace = obj.target_namespace or self.target_namespace
 
     def resolve_schemas_locations(self, obj: xsd.Schema) -> None:

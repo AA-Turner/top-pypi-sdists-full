@@ -56,6 +56,7 @@ __all__ = [
     "build_temporary_stop_at_stop_lines_condition",
     "build_turn_indicator_condition",
     "build_adversity_active_condition",
+    "build_relative_clearance_condition",
     "build_entity_distance_condition",
     "build_distance_condition",
     "build_area_distance_condition",
@@ -110,6 +111,8 @@ __all__ = [
     "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
+    "build_lane_offset_action",
+    "build_reverse_action",
     "build_routing_action",
     "build_set_relative_speed_action",
     "build_set_speed_action",
@@ -117,6 +120,7 @@ __all__ = [
     "build_speed_cap_action",
     "build_teleport_action",
     "build_turn_action",
+    "build_u_turn_action",
     "build_vehicle_parameters_action",
 ]
 
@@ -142,11 +146,13 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "turn_indicator",
         "vehicle_lights",
         "lane_change",
+        "reverse",
         "routing",
         "set_relative_speed",
         "set_speed",
         "speed_cap",
         "turn",
+        "u_turn",
     }
 )
 
@@ -184,6 +190,8 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "follow_speed",
         "despawn",
         "lane_change",
+        "lane_offset",
+        "reverse",
         "routing",
         "set_relative_speed",
         "set_speed",
@@ -191,6 +199,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "speed_cap",
         "teleport",
         "turn",
+        "u_turn",
         "vehicle_parameters",
     }
 )
@@ -745,6 +754,25 @@ def build_adversity_active_condition(
     )
 
 
+def build_relative_clearance_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`RelativeClearanceCondition`."""
+    from ..conditions import RelativeClearanceCondition  # noqa: PLC0415
+
+    params = compiled.params
+    return RelativeClearanceCondition(
+        entity_name=str(params["entity"]),
+        targets=params["targets"],
+        forward=params["forward"],
+        backward=params["backward"],
+        free_space=params["free_space"],
+        label=compiled.label,
+    )
+
+
 def build_entity_distance_condition(
     compiled: "CompiledCondition",
     children: "list[BaseCondition]",
@@ -786,6 +814,7 @@ def build_distance_condition(
     position = authored_place(
         lanelet_id=params["lanelet_id"],
         s=params["s"],
+        t=params["t"],
         route_vertex=params["route_pose"],
     )
     return EntityPositionDistanceCondition(
@@ -796,6 +825,8 @@ def build_distance_condition(
         tolerance=params["tolerance"],
         distance_type=RelativeDistanceType[str(params["distance_type"])],
         label=compiled.label,
+        signed=params["signed"],
+        edge_to_edge=params["edge_to_edge"],
     )
 
 
@@ -824,6 +855,7 @@ def build_area_distance_condition(
         tolerance=params["tolerance"],
         label=compiled.label,
         levels=str(params["levels"]),
+        side=(str(params["side"]) if params["side"] is not None else None),
     )
 
 
@@ -1675,6 +1707,7 @@ def build_traffic_signal_action(
         route_junction=params["route_junction"],
         route_approach=str(params["route_approach"]),
         route_turn=str(params["route_turn"]),
+        green_arrows=params["green_arrows"],
     )
 
 
@@ -2207,6 +2240,57 @@ def build_lane_change_action(
         start_after_m=params["start_after_m"],
         lane_change_length_m=params["lane_change_length_m"],
         lanelets_ahead=params["lanelets_ahead"],
+        target_lane_offset_m=params["target_lane_offset_m"],
+    )
+
+
+def build_lane_offset_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`LaneOffsetAction`."""
+    from ..actions import LaneOffsetAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return LaneOffsetAction(
+        entity_name=compiled.actor_role,
+        offset_m=params["offset_m"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+    )
+
+
+def build_reverse_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`ReverseAction`."""
+    from ..actions import ReverseAction  # noqa: PLC0415
+    from ..actions.reverse import reverse_path  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    path = reverse_path(
+        path_source=str(params["path_source"]),
+        vertices=params["vertices"],
+    )
+    return ReverseAction(
+        entity_name=compiled.actor_role,
+        distance=params["distance_m"],
+        speed=params["speed_ms"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+        path=path,
     )
 
 
@@ -2275,6 +2359,7 @@ def build_routing_action(
         initial_speed=params["initial_speed_ms"],
         acceleration=params["acceleration_mps2"],
         stop_for_walkers=params["stop_for_walkers"],
+        lane_offset_m=params["lane_offset_m"],
     )
 
 
@@ -2416,6 +2501,7 @@ def build_teleport_action(
         label=compiled.label,
         once=compiled.node.once,
         keep_speed=params["keep_speed"],
+        lane_offset_m=params["lane_offset_m"],
     )
 
 
@@ -2440,6 +2526,30 @@ def build_turn_action(
         once=compiled.node.once,
         overrides=compiled.node.overrides,
         search_distance=params["search_distance"],
+    )
+
+
+def build_u_turn_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build an :class:`UTurnAction`."""
+    from ..actions import UTurnAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return UTurnAction(
+        entity_name=compiled.actor_role,
+        speed=params["speed_ms"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+        radius=params["radius_m"],
+        distance_after=params["distance_after_m"],
     )
 
 

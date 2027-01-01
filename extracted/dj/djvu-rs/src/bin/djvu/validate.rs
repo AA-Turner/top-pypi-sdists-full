@@ -18,11 +18,9 @@ pub(super) fn cmd_validate(
         Some(limits_path) => Some(load_limits(limits_path)?),
         None => None,
     };
-    let options = ValidateOptions {
-        strict,
-        decode_pages,
-        limits,
-    };
+    let options = ValidateOptions::default()
+        .with_decode_pages(decode_pages)
+        .with_limits(limits);
     let report = djvu_rs::validate::validate(&data, &options);
     let summary = report.summary();
 
@@ -88,22 +86,21 @@ pub(super) fn load_limits(path: &Path) -> Result<ResourceLimits, Box<dyn std::er
         }
     };
 
-    Ok(ResourceLimits {
-        max_file_bytes: read("max_file_bytes")?,
-        max_pages: read("max_pages")?,
-        max_components: read("max_components")?,
-        max_page_pixels: read("max_page_pixels")?,
-        max_total_pixels: read("max_total_pixels")?,
-        max_decoded_bytes: read("max_decoded_bytes")?,
-        max_render_pixels: read("max_render_pixels")?,
-    })
+    Ok(ResourceLimits::default()
+        .with_max_file_bytes(read("max_file_bytes")?)
+        .with_max_pages(read("max_pages")?)
+        .with_max_components(read("max_components")?)
+        .with_max_page_pixels(read("max_page_pixels")?)
+        .with_max_total_pixels(read("max_total_pixels")?)
+        .with_max_decoded_bytes(read("max_decoded_bytes")?)
+        .with_max_render_pixels(read("max_render_pixels")?))
 }
 
 pub(super) fn cmd_diff(
     a: &Path,
     b: &Path,
     json: bool,
-    planes: &[String],
+    planes: &[djvu_rs::semantic_diff::Plane],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let read = |path: &Path| {
         std::fs::read(path).map_err(|error| ValidateExit {
@@ -114,9 +111,10 @@ pub(super) fn cmd_diff(
     };
     let bytes_a = read(a)?;
     let bytes_b = read(b)?;
-    let filter = (!planes.is_empty()).then_some(planes);
+    let options = djvu_rs::semantic_diff::SemanticDiffOptions::default()
+        .with_planes((!planes.is_empty()).then(|| planes.to_vec()));
     let diff =
-        djvu_rs::semantic_diff::semantic_diff(&bytes_a, &bytes_b, filter).map_err(|error| {
+        djvu_rs::semantic_diff::semantic_diff(&bytes_a, &bytes_b, &options).map_err(|error| {
             ValidateExit {
                 code: 2,
                 silent: false,
@@ -130,10 +128,11 @@ pub(super) fn cmd_diff(
             .iter()
             .map(|plane| {
                 serde_json::json!({
-                    "plane": plane.plane,
+                    "plane": plane.plane.as_str(),
                     "status": match plane.status {
                         djvu_rs::semantic_diff::PlaneStatus::Match => "match",
                         djvu_rs::semantic_diff::PlaneStatus::Diverge => "diverge",
+                        _ => "unknown",
                     },
                     "details": plane.details,
                 })
@@ -156,6 +155,12 @@ pub(super) fn cmd_diff(
                 }
                 djvu_rs::semantic_diff::PlaneStatus::Diverge => {
                     println!("{}: diverge", plane.plane);
+                    for detail in &plane.details {
+                        println!("  {detail}");
+                    }
+                }
+                _ => {
+                    println!("{}: unknown", plane.plane);
                     for detail in &plane.details {
                         println!("  {detail}");
                     }

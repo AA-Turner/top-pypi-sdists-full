@@ -1,10 +1,8 @@
 """Plugin crawl-hook execution and cleanup listeners."""
 
 import asyncio
-from inspect import isawaitable
 from pathlib import Path
 from typing import ClassVar
-from collections.abc import Awaitable, Callable
 
 from abxbus import BaseEvent, EventBus
 
@@ -27,12 +25,11 @@ from ..models import Hook, Plugin
 from ..output_files import remove_empty_output_dirs
 from .base import (
     BaseService,
-    run_event_now,
     wait_for_crawl_resume,
     wait_for_process_completed,
     wait_for_process_ready,
     wait_for_process_start,
-    wait_for_stopped_process,
+    stop_process,
 )
 from .binary_service import PluginBinariesService, build_plugin_process_env, run_install_event
 
@@ -66,11 +63,9 @@ class CrawlService(BaseService):
         snapshot: Snapshot,
         output_dir: Path,
         catalog: PluginCatalog,
-        abort_requested: Callable[[], bool | Awaitable[bool]] | None = None,
         binaries: PluginBinariesService | None = None,
         install_timeout: float = 300.0,
         setup_timeout: float | None = None,
-        prepare: Callable[[], Awaitable[None]] | None = None,
     ):
         self.url = url
         self.snapshot = snapshot
@@ -79,14 +74,12 @@ class CrawlService(BaseService):
         self.binaries = binaries
         self.install_timeout = install_timeout
         self.setup_timeout = setup_timeout
-        self.prepare = prepare
         self.crawl_setup_hooks: list[tuple[Plugin, Hook]] = []
         for plugin in catalog.values():
             for hook in plugin.filter_hooks("CrawlSetup"):
                 self.crawl_setup_hooks.append((plugin, hook))
         self.crawl_setup_hooks.sort(key=lambda item: item[1].sort_key)
-        self.abort_requested = False
-        self.abort_requested_callback = abort_requested
+        self._abort: CrawlAbortEvent | None = None
         super().__init__(bus)
         self.bus.on(CrawlSetupEvent, self.on_CrawlSetupEvent)
         self.bus.on(CrawlAbortEvent, self.on_CrawlAbortEvent)
@@ -94,7 +87,7 @@ class CrawlService(BaseService):
         self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent)
 
     async def on_ProcessCompletedEvent(self, event: ProcessCompletedEvent) -> None:
-        if self.abort_requested or not event.is_background or event.status != "failed" or event.cancelled or not event.reported_ready:
+        if self._abort is not None or not event.is_background or event.status != "failed" or event.cancelled or not event.reported_ready:
             return
         # Snapshot background downloads may fail independently. Here only a
         # required crawl-scoped resource, already handed to capture work, can
@@ -123,17 +116,7 @@ class CrawlService(BaseService):
         ).now()
 
     async def should_abort(self) -> bool:
-        if self.abort_requested or await wait_for_crawl_resume(self.bus):
-            return True
-        if self.abort_requested_callback is None:
-            return False
-        callback_result = self.abort_requested_callback()
-        if isawaitable(callback_result):
-            callback_result = await callback_result
-        if bool(callback_result):
-            self.abort_requested = True
-            return True
-        return False
+        return self._abort is not None or await wait_for_crawl_resume(self.bus)
 
     def on_CrawlSetupEvent__for_hook(self, plugin: Plugin, hook: Hook):
         """Create the concrete CrawlSetupEvent handler for one crawl hook."""
@@ -203,11 +186,13 @@ class CrawlService(BaseService):
                 await wait_for_process_ready(
                     started_process,
                     started_wait_timeout,
-                    self.should_abort,
+                    background_process,
+                    bus=self.bus,
                 )
             else:
                 foreground_process = event.emit(process_event)
-                await run_event_now(foreground_process, handler_timeout)
+                await foreground_process.now()
+                await foreground_process.event_results_list()
                 if await self.should_abort():
                     return
                 completed_process = await self.bus.find(
@@ -245,8 +230,6 @@ class CrawlService(BaseService):
         # A concurrent scheduler can finish these hooks after the setup event
         # returns. Keep their own deadline independent of installation time.
         async with asyncio.timeout(self.setup_timeout):
-            if self.prepare is not None:
-                await self.prepare()
             for plugin, hook in self.crawl_setup_hooks:
                 if await self.should_abort():
                     return
@@ -328,42 +311,12 @@ class CrawlService(BaseService):
                     cleanup_errors.append(error)
                 continue
             started_processes.append((process_event, started_process))
-        pending_kills = [
-            event.emit(
-                ProcessKillEvent(
-                    plugin_name=started_process.plugin_name,
-                    hook_name=started_process.hook_name,
-                    pid=started_process.pid,
-                    grace_period=float(process_event.timeout),
-                    event_timeout=float(process_event.timeout) + 10.0,
-                ),
-            )
-            for process_event, started_process in started_processes
-        ]
-
-        # await the killing of any setup hooks that should still be running
-        if pending_kills:
-            kill_results = await asyncio.gather(
-                *(run_event_now(pending_kill, pending_kill.event_timeout) for pending_kill in pending_kills),
-                return_exceptions=True,
-            )
-            for result in kill_results:
-                if isinstance(result, Exception):
-                    cleanup_errors.append(result)
-                elif isinstance(result, BaseException):
-                    raise result
-
-        # await the final handling of any ProcessCompletedEvent listeners
-        if started_processes:
-            completion_waiters = [
-                wait_for_stopped_process(self.bus, started, float(process.timeout) + 10.0) for process, started in started_processes
-            ]
-            completion_results = await asyncio.gather(*completion_waiters, return_exceptions=True)
-            for result in completion_results:
-                if isinstance(result, Exception):
-                    cleanup_errors.append(result)
-                elif isinstance(result, BaseException):
-                    raise result
+        # Each setup hook can flush as soon as it exits. A slower sibling
+        # must not delay its completion listeners or hide their errors.
+        async with asyncio.TaskGroup() as group:
+            stops = [group.create_task(stop_process(event, started, float(process.timeout))) for process, started in started_processes]
+        for stop in stops:
+            cleanup_errors.extend(stop.result())
 
         try:
             await asyncio.to_thread(remove_empty_output_dirs, [self.output_dir / plugin.name for plugin, _hook in self.crawl_setup_hooks])
@@ -377,4 +330,4 @@ class CrawlService(BaseService):
 
     async def on_CrawlAbortEvent(self, event: CrawlAbortEvent) -> None:
         """Stop scheduling crawl work on user abort, failure, or owner loss."""
-        self.abort_requested = True
+        self._abort = event

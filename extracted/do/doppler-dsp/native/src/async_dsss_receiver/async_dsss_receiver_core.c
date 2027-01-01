@@ -7,6 +7,7 @@
 #include "doppler/dp_parallel.h"
 #include "doppler/dsss_receiver/bpsk_only_private.h"
 #include "doppler/dsss_receiver/sym_hold_private.h"
+#include "doppler/frame_reader/frame_reader_private.h"
 #include "doppler/lock_combine/lock_combine_core.h"
 #include "doppler/loop_filter/loop_filter_core.h"
 #include "doppler/mpsk_receiver/mpsk_receiver_private.h"
@@ -14,6 +15,7 @@
 #include "doppler/util/util_core.h"
 #include <assert.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +39,71 @@ adr_partials_per_symbol (size_t segments, double chip_rate, size_t code_len,
   return (double)segments * chip_rate / ((double)code_len * symbol_rate);
 }
 
+/* @p x to the four digits a limit is printed with (%.4g), never above it. */
+static double
+adr_round_down (double x)
+{
+  if (!(x > 0.0) || !isfinite (x))
+    return x;
+  const double step = pow (10.0, floor (log10 (x)) - 3.0);
+  return floor (x / step) * step;
+}
+
+/* Refuse an argument: put the sentence at @p why, when the caller gave one,
+   and return 0. Good until this thread's next refusal. */
+__attribute__ ((format (printf, 2, 3))) static int
+adr_refused (const char **why, const char *fmt, ...)
+{
+  static _Thread_local char buf[320];
+  if (why)
+    {
+      va_list ap;
+      va_start (ap, fmt);
+      (void)vsnprintf (buf, sizeof buf, fmt, ap);
+      va_end (ap);
+      *why = buf;
+    }
+  return 0;
+}
+
+/* symbol_rate is outside what a symbol of this code may last: at least one
+   code period, and at most DP_DLL_AID_MAX_PERIOD segments. The upper limit is
+   rounded down, so that it is taken. The lower one gets no number: a rate
+   that slow is far below what the search or the carrier can be sized for. */
+static int
+adr_symbol_rate_refused (double symbol_rate, double chip_rate, size_t code_len,
+                         const char **why)
+{
+  const double most = chip_rate / (double)code_len;
+  if (symbol_rate > most)
+    return adr_refused (why,
+                        "symbol_rate is %.6g symbols/s and must be at most "
+                        "%.6g with this code and chip rate: a symbol lasts "
+                        "at least one code period",
+                        symbol_rate, adr_round_down (most));
+  return adr_refused (why,
+                      "symbol_rate is %.6g symbols/s, too low for this code "
+                      "and chip rate: raise it",
+                      symbol_rate);
+}
+
+/* Does the Dll take this code and this split of its period? It is asked once
+   more, for one segment, to say which of the two it refused. */
+static int
+adr_code_loop_ok (size_t code_len, double spc, double spacing, size_t segments,
+                  const char **why)
+{
+  if (dp_dll_params_ok (code_len, spc, 0.0, DP_ASYNC_DSSS_RX_DLL_BN,
+                        DP_ASYNC_DSSS_RX_DLL_ZETA, spacing, segments))
+    return 1;
+  if (dp_dll_params_ok (code_len, spc, 0.0, DP_ASYNC_DSSS_RX_DLL_BN,
+                        DP_ASYNC_DSSS_RX_DLL_ZETA, spacing, 1))
+    return adr_refused (why, "segments is %zu and must be at least 1",
+                        segments);
+  return adr_refused (why, "code has %zu chip%s and must have at least 2",
+                      code_len, code_len == 1 ? "" : "s");
+}
+
 /* Whether a tracker chain at `segments` partials and `sps` samples a symbol
    can be built. Its Dll's arguments are inside dp_dll_params_ok(). sps >= 2,
    since sps = 1 carries no m_out (dsss_receiver_core.c, gh-782). The symbol
@@ -50,24 +117,37 @@ adr_partials_per_symbol (size_t segments, double chip_rate, size_t code_len,
    refusal (doppler#2103). */
 static int
 adr_track_chain_ok (size_t code_len, double chip_rate, double symbol_rate,
-                    size_t segments, size_t sps, double spc)
+                    size_t segments, size_t sps, double spc, const char **why)
 {
+  if (sps < 2)
+    return adr_refused (why,
+                        "sps is %zu and must be at least 2, the samples "
+                        "a symbol its last stage works on",
+                        sps);
+  if (!adr_code_loop_ok (code_len, spc, DP_ASYNC_DSSS_RX_DLL_SPACING, segments,
+                         why))
+    return 0;
   const double partials
       = adr_partials_per_symbol (segments, chip_rate, code_len, symbol_rate);
-  return sps >= 2
-         /* the Dll's samples a chip, not the SymbolSync's sps a symbol */
-         && dp_dll_params_ok (code_len, spc, 0.0, DP_ASYNC_DSSS_RX_DLL_BN,
-                              DP_ASYNC_DSSS_RX_DLL_ZETA,
-                              DP_ASYNC_DSSS_RX_DLL_SPACING, segments)
-         && symbol_rate <= chip_rate && partials <= DP_DLL_AID_MAX_PERIOD
-         && (segments < 2 || partials < 2.0
-             || (dp_dll_symbol_period_ok (segments, partials)
-                 /* set_symbol_period() also refuses a bandwidth whose gains
-                    overflow at the period's interval: the same check here,
-                    so the hand-off's set can never be refused (#2103). */
-                 && dp_loop_filter_params_ok (DP_ASYNC_DSSS_RX_DLL_BN,
-                                              DP_ASYNC_DSSS_RX_DLL_ZETA,
-                                              partials / (double)segments)));
+  if (symbol_rate <= chip_rate && partials <= DP_DLL_AID_MAX_PERIOD
+      && (segments < 2 || partials < 2.0
+          || (dp_dll_symbol_period_ok (segments, partials)
+              /* set_symbol_period() also refuses a bandwidth whose gains
+                 overflow at the period's interval: the same check here,
+                 so the hand-off's set can never be refused (#2103). */
+              && dp_loop_filter_params_ok (DP_ASYNC_DSSS_RX_DLL_BN,
+                                           DP_ASYNC_DSSS_RX_DLL_ZETA,
+                                           partials / (double)segments))))
+    return 1;
+  /* The most segments a symbol this long can be cut into, if any. */
+  const double most
+      = floor (DP_DLL_AID_MAX_PERIOD * (double)segments / partials);
+  if (most >= 1.0 && most < (double)segments)
+    return adr_refused (why,
+                        "segments is %zu, too many for a symbol of %.6g "
+                        "code periods: at most %.0f",
+                        segments, partials / (double)segments, most);
+  return adr_symbol_rate_refused (symbol_rate, chip_rate, code_len, why);
 }
 
 /* MpskReceiver's terminal outputs per symbol (`m_out`) for a chain at
@@ -176,9 +256,15 @@ adr_live_chip_phase (const dp_async_dsss_receiver_state_t *s)
 /* Every state transition goes through here so the two running clocks stay
  * honest: `state_samples` counts from the entry, and the release clock
  * (`both_down_samples`) only ever runs inside tracking. */
+static void adr_frames_lost (dp_async_dsss_receiver_state_t *s);
+
 static void
 adr_enter (dp_async_dsss_receiver_state_t *s, int state)
 {
+  /* The signal was let go: a frame under way never ends. */
+  if (s->state == DP_ASYNC_DSSS_RX_TRACKING
+      && state != DP_ASYNC_DSSS_RX_TRACKING)
+    adr_frames_lost (s);
   s->state         = state;
   s->state_samples = 0;
   /* Lost KEEPS the release clock and goes on counting it (the status
@@ -348,23 +434,61 @@ adr_size_ratio_locks (double cn0_dbhz, double chip_rate, size_t code_len,
                                &r->sym_blk, &r->sym_up, &r->sym_down);
 }
 
+/* The last sentence adr_rate_why() wrote, and the limit it names: adr_create()
+   reads both. */
+static _Thread_local char   adr_rate_text[288];
+static _Thread_local double adr_rate_most;
+
 /* Why a second-order receiver refuses a rate, with the steepest it takes. */
 static const char *
-adr_rate_why (double most_hz_s, bool pooled, bool refine)
+adr_rate_why (double rate_hz_s, double most_hz_s, bool pooled, bool refine)
 {
-  static _Thread_local char buf[288];
+  adr_rate_most = most_hz_s;
   (void)snprintf (
-      buf, sizeof buf,
-      "doppler_rate is steeper than this receiver can hold at this cn0_dbhz: "
-      "at most %.0f Hz/s. %s",
-      floor (most_hz_s),
+      adr_rate_text, sizeof adr_rate_text,
+      "doppler_rate is %.6g Hz/s, steeper than this receiver can hold at this "
+      "cn0_dbhz: at most %.0f Hz/s. %s",
+      rate_hz_s, floor (most_hz_s),
       pooled   ? "Pre-compensate the signals, or run an AsyncDsssReceiver "
                  "with refine on for each."
       : refine ? "Pre-compensate the signal: a steeper rate needs the fine "
                  "estimate, which this design has none of."
                : "Pre-compensate the signal, or turn refine on.");
-  return buf;
+  return adr_rate_text;
 }
+
+/* Why it refuses a C/N0. */
+#define ADR_CN0_WHY                                                           \
+  "cn0_dbhz is %g dB-Hz, at which the carrier lock cannot be sized: raise it"
+/* The same when the caller gave none, and the rate chose it. */
+#define ADR_FLOOR_WHY                                                         \
+  "symbol_rate is %.6g symbols/s, too low for the carrier lock at its CCSDS " \
+  "415 floor of %.1f dB-Hz: give a higher cn0_dbhz, or raise it"
+#define ADR_FLOOR_FINE_WHY                                                    \
+  "symbol_rate is %.6g symbols/s, too low for the fine estimate at its "      \
+  "CCSDS 415 floor of %.1f dB-Hz: give a higher cn0_dbhz, or raise it"
+#define ADR_FLOOR_RATE_WHY                                                    \
+  "symbol_rate is %.6g symbols/s, too low for a doppler_rate of %.6g Hz/s "   \
+  "at its CCSDS 415 floor of %.1f dB-Hz: give a higher cn0_dbhz, or raise it"
+#define ADR_CN0_NAN "cn0_dbhz is %g and must be a finite number of dB-Hz"
+
+/* A design C/N0 any of these receivers can be tried at: the CCSDS 415 floor
+   for the symbol rate, what a cn0_dbhz of 0 takes, up to the next tenth. */
+static double
+adr_floor_cn0 (double symbol_rate)
+{
+  return ceil (10.0
+               * dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, symbol_rate))
+         / 10.0;
+}
+
+static const char adr_no_memory[] = "out of memory";
+
+/* Why it refuses one its loop holds: the locks, at the angle it rests at. */
+static const char adr_rest_why[]
+    = "doppler_rate is steeper than this receiver can hold at this cn0_dbhz: "
+      "off the signal's phase by what the rate leaves, its locks have no "
+      "length that detects it. Lower doppler_rate or raise cn0_dbhz.";
 
 /* The sums the receiver buffers for a dwell of d blocks, and the length its
    estimator is built at: the dwell's and one spare period's. */
@@ -505,6 +629,32 @@ adr_fine_start_share (const dp_async_dsss_receiver_fine_t *f, double rate_hz_s,
   return dp_carrier_nda_start_share (bn, rate_hz_s * T * T, off * T);
 }
 
+/* The parts of a period the estimate sums over: the fewest that divide its
+   @p segments and cover a seed error of @p e_hz. 0 where none does. All a
+   design takes from the segments, and so from refine_max_error_db. */
+static int
+adr_fine_parts (size_t segments, int m, double T, double e_hz)
+{
+  for (size_t d = 1; d <= segments; d++)
+    if (segments % d == 0 && (double)d / (2.0 * m * T) > e_hz)
+      return (int)d;
+  return 0;
+}
+
+/* The longest dwell, in sums, tried for the value a refusal names. A try
+   costs a window as long as the dwell, so this is what keeps a refusal
+   quick; where only a longer one would do, the sentence says which way to go
+   and no value. */
+#define ADR_WHY_SUMS 262144.0
+
+/* That dwell in blocks of @p block_s, at @p k parts a period of @p T. */
+static size_t
+adr_why_blocks (int k, double T, double block_s, size_t max_blocks)
+{
+  const double d = ADR_WHY_SUMS * T / ((double)k * block_s);
+  return d < (double)max_blocks ? (size_t)d : max_blocks;
+}
+
 int
 dp_async_dsss_receiver_fine_design (
     double cn0_dbhz, double chip_rate, size_t code_len, double p_flip,
@@ -520,13 +670,7 @@ dp_async_dsss_receiver_fine_design (
       || !(pfa > 0.0 && pfa < 1.0) || !(p_ho > 0.0 && p_ho < 1.0))
     return DP_ERR_INVALID;
   const double T = (double)code_len / chip_rate;
-  int          k = 0;
-  for (size_t d = 1; d <= refine_segments; d++)
-    if (refine_segments % d == 0 && (double)d / (2.0 * m * T) > e_hz)
-      {
-        k = (int)d;
-        break;
-      }
+  const int    k = adr_fine_parts (refine_segments, m, T, e_hz);
   if (!k)
     return DP_ERR_INVALID;
   const double gamma = pow (10.0, cn0_dbhz / 10.0) * T;
@@ -639,6 +783,19 @@ adr_second_order_loop (double cn0_dbhz, double chip_rate, size_t code_len)
       &car, dp_async_dsss_receiver_carrier_bn (cn0_dbhz, chip_rate, code_len),
       0.707, 0.0, 8, 1, 2);
   return car;
+}
+
+/* The angle a second-order loop rests at under @p doppler_rate, off the
+ * signal's phase: what its locks are sized for. */
+static double
+adr_rest_phase (double cn0_dbhz, double chip_rate, size_t code_len,
+                double doppler_rate)
+{
+  const double                 T = (double)code_len / chip_rate;
+  const dp_carrier_nda_state_t car
+      = adr_second_order_loop (cn0_dbhz, chip_rate, code_len);
+  return dp_carrier_nda_rest_phase (&car, doppler_rate * T * T,
+                                    DP_ASYNC_DSSS_RX_CAR_SLOPE);
 }
 
 double
@@ -969,7 +1126,7 @@ adr_build_track_chain (dp_async_dsss_receiver_state_t *s, size_t segments,
   /* DP_ASYNC_DSSS_RX_DEMOD_BN_TIMING: 0.005 was chosen with Gardner
      (dsss_receiver_core.c's own dsss_rx_build_chain). What the in-phase
      DTTL does at it over the 415.1-B-1 frame is measured by
-     validate_mpsk_receiver_dttl --frames
+     validate_mpsk_receiver_dttl --gaps
      (docs/design/async-dsss-receiver.md, "The demodulator's loops"). */
   /* `n` is inside dp_ratesync_m_ok(): create() derives it
      (dp_mpsk_rx_derive_m_out) and configure_chain_raw() refuses outside it, so
@@ -1226,8 +1383,6 @@ adr_tlm_attach (dp_async_dsss_receiver_state_t *s)
   return r;
 }
 
-static void adr_strobe_lost (dp_async_dsss_receiver_state_t *s);
-
 /* Detach every loop. The request itself is the caller's to clear. */
 static void
 adr_tlm_detach (dp_async_dsss_receiver_state_t *s)
@@ -1252,7 +1407,6 @@ adr_tlm_detach (dp_async_dsss_receiver_state_t *s)
   s->tlm_epoch_n = s->tlm_acq_fill = -1;
   s->tlm_pol_known                 = -1;
   s->tlm_desp_i = s->tlm_desp_q = -1;
-  adr_strobe_lost (s);
 }
 
 /* Input sample @p at, by the receiver's own count, on the context's index. One
@@ -1524,8 +1678,8 @@ adr_size_track_scratch (dp_async_dsss_receiver_state_t *s)
 /* ── Where a strobe sits inside its symbol (doppler#3177) ──────────────────
  *
  * Each symbol's strobe on the receiver's INPUT clock: where in the pushed
- * samples the decided symbol's energy sits. For the library's own measurements
- * (dp__async_dsss_receiver_keep_strobes()); a symbol's record says only which
+ * samples the decided symbol's energy sits. Read through
+ * dp__async_dsss_receiver_get_strobes(); a symbol's record says only which
  * partial it came out on. The demodulator places its strobe on its own input,
  * which leaves out the code loop and the stream between them, so
  * three maps are composed here, each the one its stage owns:
@@ -1534,7 +1688,8 @@ adr_size_track_scratch (dp_async_dsss_receiver_state_t *s)
  *    the terminal resampler's tick, less its cascade's group delay;
  * 2. the rate converter between the Dll and the demodulator, which nothing
  *    steers, so its output k carries partial k / rate - G (its own
- *    contract, dp_RateConverter_get_group_delay());
+ *    contract, dp_RateConverter_get_group_delay()), at the rate its stages
+ *    really run at (adr_rc_rate()), since k counts from the hand-over;
  * 3. the Dll's partials on the input clock. Partial j of an epoch spans
  *    chips j to j + 1 segments of the code period that ends at the code
  *    NCO's wrap, so its centre sits (j + 0.5) / w of the way from the wrap
@@ -1557,11 +1712,27 @@ struct dp__adr_strobes
   double   wrap_t; /* the code NCO's last wrap, an input-sample time: where
                       the epoch in progress began; NaN until one is seen     */
   double  rc_gd;   /* the rate converter's group delay, partials             */
-  int     valid;   /* the counts are of the chain that runs                  */
+  double  rc_rate; /* the rate it really runs at: adr_rc_rate()              */
   double *at;      /* the call's strobes, from its first sample              */
   size_t  at_cap;  /* grow-only                                              */
   size_t  at_n;    /* symbols the call has demodulated                       */
 };
+
+/* The outputs an input the rate converter really makes, which is not quite the
+   rate it was asked for: its resampler steps by a word cut to 32 bits, and a
+   residual rate within 1e-6 of 1 gets no resampler at all. Nothing in a
+   block, and it grows with the count. Its other stages only divide, by a whole
+   number that is what the two asked rates leave between them. */
+static double
+adr_rc_rate (const dp_RateConverter_state_t *rc)
+{
+  const int last = rc->n_stages - 1;
+  if (rc->stage_types[last] != DP_RC_STAGE_RESAMP)
+    return 1.0 / round (1.0 / rc->rate);
+  const dp_resamp_state_t *r = rc->stage_ptrs[last];
+  return dp_resamp_get_actual_rate (r)
+         / round (dp_resamp_get_rate (r) / rc->rate);
+}
 
 /* Size the ring and start the maps for the chain just built. The ring must
    reach back as far as a strobe's content can lie behind the newest
@@ -1572,11 +1743,9 @@ struct dp__adr_strobes
 static void
 adr_strobe_build (dp_async_dsss_receiver_state_t *s)
 {
-  struct dp__adr_strobes *p = s->strobes;
-  if (!p)
-    return;
-  const double rate  = s->rc->rate;
-  const double rc_gd = dp_RateConverter_get_group_delay (s->rc);
+  struct dp__adr_strobes *p     = s->strobes;
+  const double            rate  = s->rc->rate;
+  const double            rc_gd = dp_RateConverter_get_group_delay (s->rc);
   const double rx_gd = dp_RateConverter_get_group_delay (s->rx->fe.c->rc);
   const double need  = rc_gd + dp_RateConverter_get_count_lag (s->rc)
                        + (rx_gd + 2.0 * (double)s->sps) / rate
@@ -1590,11 +1759,11 @@ adr_strobe_build (dp_async_dsss_receiver_state_t *s)
       p->ring = dp_xmallocn (cap, sizeof *p->ring);
       p->cap  = cap;
     }
-  p->n      = 0;
-  p->rc_out = 0;
-  p->wrap_t = NAN;
-  p->rc_gd  = rc_gd;
-  p->valid  = 1;
+  p->n       = 0;
+  p->rc_out  = 0;
+  p->wrap_t  = NAN;
+  p->rc_gd   = rc_gd;
+  p->rc_rate = adr_rc_rate (s->rc);
 }
 
 /* Where one period's Dll call closed its epochs. @p t0 is the period's
@@ -1625,8 +1794,6 @@ adr_strobe_partials (dp_async_dsss_receiver_state_t *s, const adr_epochs_t *ep,
 {
   struct dp__adr_strobes *p = s->strobes;
   const size_t            w = s->segments;
-  if (!p)
-    return;
   if (ep->placed)
     for (size_t e = 0; e < ep->n_wraps; e++)
       {
@@ -1649,68 +1816,163 @@ adr_strobe_partials (dp_async_dsss_receiver_state_t *s, const adr_epochs_t *ep,
    demodulator's input (the converter's output count since the build,
    fractional): back through the converter (map 2), then between the
    partials (map 3). NaN when the partials it falls between are not in the
-   ring, or were placed as NaN. It counts from the hand-over at the
-   converter's ideal rate, and the converter steps by a word cut to 32 bits, so
-   in one tenure of 10 minutes the time drifts by up to 1.5 input samples. */
+   ring, or were placed as NaN. It counts from the hand-over at the rate the
+   converter really runs at, so the time does not drift however long the lock
+   and whatever the symbol rate. */
 static double
 adr_strobe_time (const dp_async_dsss_receiver_state_t *s, double m)
 {
   const struct dp__adr_strobes *p = s->strobes;
-  if (!p->valid || !isfinite (m))
+  if (!isfinite (m))
     return NAN;
-  const double q = m / s->rc->rate - p->rc_gd;
+  const double q = m / p->rc_rate - p->rc_gd;
   if (!(q >= 0.0))
     return NAN;
-  const double   f  = floor (q);
+  const double f = floor (q);
+  if (f + 1.0 >= (double)p->n)
+    return NAN;
   const uint64_t j0 = (uint64_t)f;
-  if (j0 + 1 >= p->n || p->n - j0 > p->cap)
+  if (p->n - j0 > p->cap)
     return NAN;
   const double a = p->ring[j0 & (p->cap - 1)];
   const double b = p->ring[(j0 + 1) & (p->cap - 1)];
   return a + (q - f) * (b - a);
 }
 
-/* The counts no longer name the chain that runs: NaN until the next seed. */
-static void
-adr_strobe_lost (dp_async_dsss_receiver_state_t *s)
-{
-  if (s->strobes)
-    s->strobes->valid = 0;
-}
-
-void
-dp__async_dsss_receiver_keep_strobes (dp_async_dsss_receiver_state_t *state,
-                                      int                             on)
-{
-  if (on && !state->strobes)
-    {
-      state->strobes = dp_xmallocn (1, sizeof *state->strobes);
-      memset (state->strobes, 0, sizeof *state->strobes);
-    }
-  if (on || !state->strobes)
-    return;
-  free (state->strobes->ring);
-  free (state->strobes->at);
-  free (state->strobes);
-  state->strobes = NULL;
-}
-
 const double *
 dp__async_dsss_receiver_get_strobes (
     const dp_async_dsss_receiver_state_t *state, size_t *n)
 {
-  *n = state->strobes ? state->strobes->at_n : 0;
-  return state->strobes ? state->strobes->at : NULL;
+  *n = state->strobes->at_n;
+  return state->strobes->at;
 }
 
-/* Room for the strobes of up to @p more symbols, after the call's so far;
-   NULL when none are kept. */
+/* ── The frames in the symbols (doppler#4214) ──────────────────────────────
+ *
+ * A FrameReader fed with every symbol's sign, as demodulated: before the
+ * code-only reference's flip, which may turn over inside a frame, since the
+ * reader finds the sign of each frame from its marker. */
+struct dp__adr_frames
+{
+  dp_frame_reader_state_t *reader;
+  /* The newest symbol's centre on the input clock. A frame's start is counted
+     back from its last symbol, not read at its first: the first frame of a
+     signal can begin while the timing loop is still pulling in. */
+  double place;
+  bool   gather; /* the owner drops the rows, not each steps() */
+};
+
+/* One code period's symbols, places absolute. One at a time: a frame is given
+   out with its last symbol, whose place is then the newest. A symbol centred
+   at or past `end` was not sent: it and what follows are left out, and the
+   answer is 1. */
+static int
+adr_frames_push (dp_async_dsss_receiver_state_t *s, const float _Complex *sym,
+                 const double *at, size_t n, double end)
+{
+  struct dp__adr_frames *f = s->frames;
+  if (!f)
+    return 0;
+  /* A symbol as long as it arrives: the Doppler changes it by as much as it
+     does a chip, whose rate the code loop has (adr_live_chip_phase()). Not
+     compensated, 20 parts in a million are a fifth of a symbol over the
+     longest frame. */
+  const double span = s->spc * s->chip_rate / s->symbol_rate
+                      / (dp_dll_get_code_rate (s->dll) + s->dll->rate_aid);
+  for (size_t k = 0; k < n; k++)
+    {
+      const uint8_t bit = crealf (sym[k]) < 0.0f;
+      f->place          = isfinite (at[k]) ? at[k] : f->place + span;
+      if (f->place >= end)
+        return 1;
+      const size_t got  = dp__frame_reader_push_on (f->reader, &bit, 1);
+      const size_t rows = f->reader->n_row;
+      for (size_t i = rows - got; i < rows; i++)
+        {
+          uint64_t    *start = &f->reader->row[i].at;
+          const double t
+              = f->place - ((double)(f->reader->at - *start) - 0.5) * span;
+          *start = t > 0.0 ? (uint64_t)llround (t) : 0u;
+        }
+    }
+  return 0;
+}
+
+static void
+adr_frames_lost (dp_async_dsss_receiver_state_t *s)
+{
+  if (s->frames)
+    dp__frame_reader_lost (s->frames->reader);
+}
+
+void
+dp__async_dsss_receiver_gather_frames (dp_async_dsss_receiver_state_t *state)
+{
+  if (!state->frames)
+    return;
+  state->frames->gather = true;
+  dp__frame_reader_drop_rows (state->frames->reader);
+}
+
+static void
+adr_frames_destroy (struct dp__adr_frames *f)
+{
+  if (!f)
+    return;
+  dp_frame_reader_destroy (f->reader);
+  free (f);
+}
+
+int
+dp__async_dsss_receiver_set_frame (dp_async_dsss_receiver_state_t *state,
+                                   const dp_wfm_frame_desc_t      *frame,
+                                   int max_errors, size_t target_errors,
+                                   double conf, const char **why)
+{
+  struct dp__adr_frames *f = NULL;
+  if (why)
+    *why = NULL;
+  if (frame)
+    {
+      /* It covers the marker too, so there is nothing to find here. */
+      if (frame->n_stages && frame->stage[frame->n_stages - 1u].emit_num)
+        {
+          if (why)
+            *why = "frame: it ends in a convolutional code, which hides its "
+                   "marker: build the receiver with no frame (frame=None), "
+                   "undo the code with a Viterbi, and give what comes out to "
+                   "a FrameReader";
+          return DP_ERR_INVALID;
+        }
+      dp_frame_reader_state_t *reader = dp_frame_reader_create (
+          frame, max_errors, target_errors, conf, why);
+      if (!reader)
+        {
+          /* The reader's sentence is on the setting it opens with, or on the
+             frame. */
+          const char *no = why && *why ? *why : "";
+          if (strncmp (no, "max_errors", 10) == 0)
+            (void)adr_refused (why, "max_errors is %d, and %s", max_errors,
+                               no);
+          else if (strncmp (no, "conf", 4) == 0)
+            (void)adr_refused (why, "conf is %g, and %s", conf, no);
+          else
+            (void)adr_refused (why, "frame: %s", no);
+          return DP_ERR_INVALID;
+        }
+      f         = dp_xcalloc (1, sizeof *f);
+      f->reader = reader;
+    }
+  adr_frames_destroy (state->frames);
+  state->frames = f;
+  return DP_OK;
+}
+
+/* Room for the strobes of up to @p more symbols, after the call's so far. */
 static double *
 adr_strobe_room (dp_async_dsss_receiver_state_t *s, size_t more)
 {
   struct dp__adr_strobes *p = s->strobes;
-  if (!s->tlm || !p)
-    return NULL;
   if (p->at_cap < p->at_n + more)
     {
       double *at = dp_xmallocn (p->at_n + more, sizeof *at);
@@ -1788,6 +2050,8 @@ adr_rebuild_track_chain (dp_async_dsss_receiver_state_t *s, double chip_phase,
   dp_dll_state_t           *dll = NULL;
   dp_RateConverter_state_t *rc  = NULL;
   dp_mpsk_receiver_state_t *rx  = NULL;
+  adr_frames_lost (
+      s); /* the new chain's symbols do not follow the old one's */
   adr_build_track_chain (s, segments, sps, n, &dll, &rc, &rx);
   adr_free_track_chain (s);
   s->dll = dll;
@@ -2172,8 +2436,7 @@ adr_track_period (dp_async_dsss_receiver_state_t *s,
       dp_tlm_event_take (s->car.tlm.ctx, &s->car.tlm.update, 1);
     }
   *ep = adr_epochs (s->dll, t0, n_out);
-  if (s->tlm)
-    adr_strobe_partials (s, ep, n_out);
+  adr_strobe_partials (s, ep, n_out);
   /* The Dll emits nothing until an epoch closes, then that epoch's dumps
      (or, with one segment, one output), so n_out > 0 is exactly "a new
      window sum exists" (dll_core.c's epoch close). A block that closes two
@@ -2331,14 +2594,13 @@ adr_track_period_chain (dp_async_dsss_receiver_state_t *s,
           s->track_place[j] = adr_tlm_place (s, t0 + (double)s->track_at[i]);
       n_rc = to;
     }
-  const uint64_t m0 = at ? s->strobes->rc_out : 0;
-  if (at)
-    s->strobes->rc_out += n_rc;
+  const uint64_t m0 = s->strobes->rc_out;
+  s->strobes->rc_out += n_rc;
   /* The whole period at once, or, watched, what each partial made of it: the
      same calls on the same samples, so the same symbols, and the lock's
-     records are read where the symbol came out. Where the strobes are kept,
-     each one's place on the demodulator's input (map 1), carried onto the
-     receiver's below (maps 2 and 3). */
+     records are read where the symbol came out. Each one's place is on the
+     demodulator's input (map 1), carried onto the receiver's below (maps 2
+     and 3). */
   size_t n = 0;
   for (size_t k = 0, to; k < n_rc; k = to)
     {
@@ -2348,13 +2610,10 @@ adr_track_period_chain (dp_async_dsss_receiver_state_t *s,
       if (s->tlm)
         dp_tlm_event_block (s->rx->l.tlm.ctx, &s->rx->l.tlm.symbol, 0,
                             s->track_place + k);
-      const float _Complex *in = s->track_rc_out_buf + k;
-      const size_t          got
-          = at ? dp__mpsk_receiver_steps_at (s->rx, in, to - k, out + n,
-                                             at + n, max_out - n)
-               : dp_mpsk_receiver_steps (s->rx, in, to - k, out + n,
-                                         max_out - n);
-      for (size_t q = 0; at && q < got; q++)
+      const float _Complex *in  = s->track_rc_out_buf + k;
+      const size_t          got = dp__mpsk_receiver_steps_at (
+          s->rx, in, to - k, out + n, at + n, max_out - n);
+      for (size_t q = 0; q < got; q++)
         at[n + q] += (double)k;
       adr_sym_records (s, got);
       n += got;
@@ -2365,8 +2624,6 @@ adr_track_period_chain (dp_async_dsss_receiver_state_t *s,
     for (size_t e = 0; e < ep.n_closed; e++)
       adr_epoch_report (s, &ep, e,
                         t0 + (double)s->track_at[(e + 1) * s->segments - 1]);
-  if (!at)
-    return n;
   for (size_t k = 0; k < n; k++)
     at[k] = adr_strobe_time (s, (double)m0 + at[k]);
   return n;
@@ -2429,6 +2686,7 @@ adr_track_chain (dp_async_dsss_receiver_state_t *s, const float _Complex *x,
       const int held = s->rx->l.car_lock.locked;
       emitted
           = adr_track_period_chain (s, s->car_carry_buf, t0, out, at, max_out);
+      (void)adr_frames_push (s, out, at, emitted, INFINITY);
       adr_ref_period (s, out, emitted, held);
       s->car_carry_len = 0;
       *gone            = adr_release_clock (s);
@@ -2437,9 +2695,10 @@ adr_track_chain (dp_async_dsss_receiver_state_t *s, const float _Complex *x,
   while (!*gone && pos + s->tsamps <= x_len)
     {
       const int    held = s->rx->l.car_lock.locked;
-      const size_t n    = adr_track_period_chain (
-          s, x + pos, x0 + (double)pos, out + emitted,
-          at ? at + emitted : NULL, max_out - emitted);
+      const size_t n    = adr_track_period_chain (s, x + pos, x0 + (double)pos,
+                                                  out + emitted, at + emitted,
+                                                  max_out - emitted);
+      (void)adr_frames_push (s, out + emitted, at + emitted, n, INFINITY);
       adr_ref_period (s, out + emitted, n, held);
       emitted += n;
       pos += s->tsamps;
@@ -2453,11 +2712,44 @@ adr_track_chain (dp_async_dsss_receiver_state_t *s, const float _Complex *x,
   s->car_carry_len = leftover;
   *used            = pos + leftover;
 
-  for (size_t i = 0; at && i < emitted; i++)
+  for (size_t i = 0; i < emitted; i++)
     at[i] -= (double)s->call_in0;
-  if (at)
-    s->strobes->at_n += emitted;
+  s->strobes->at_n += emitted;
   return emitted;
+}
+
+static size_t adr_chain_bound (const dp_async_dsss_receiver_state_t *s,
+                               size_t                                x_len);
+
+/* The symbols the chain still holds, into the frames: zeros go in behind the
+ * input until a symbol comes out that lies past its end. They are no input,
+ * so samples_in stands, and the release clock and the reference do not run.
+ *
+ * A chain fed NaN may give no symbol at all. No strobe's content lies further
+ * back than the ring reaches (adr_strobe_build()), so that many partials
+ * bring out all there is. */
+static void
+adr_drain (dp_async_dsss_receiver_state_t *s)
+{
+  const double    end  = (double)s->samples_in;
+  const size_t    room = adr_chain_bound (s, s->tsamps);
+  float _Complex *out  = dp_xmallocn (room, sizeof *out);
+  double         *at   = adr_strobe_room (s, room);
+  float _Complex *in   = s->car_carry_buf; /* what of a period has come */
+  memset (in + s->car_carry_len, 0,
+          (s->tsamps - s->car_carry_len) * sizeof *in);
+  double t0   = end - (double)s->car_carry_len;
+  int    past = 0;
+  for (size_t fed = 0; !past && fed <= s->strobes->cap; fed += s->segments)
+    {
+      const size_t n = adr_track_period_chain (s, in, t0, out, at, room);
+      past           = adr_frames_push (s, out, at, n, end);
+      t0 += (double)s->tsamps;
+      memset (in, 0, s->tsamps * sizeof *in);
+    }
+  s->car_carry_len   = 0;
+  s->strobes->wrap_t = NAN; /* the last one lies past the input's end */
+  free (out);
 }
 
 /* Restart the search: drain the engine, and owe its next dwell a start on
@@ -2527,8 +2819,8 @@ adr_search_to_input (const dp_async_dsss_receiver_state_t *s, uint64_t n)
  * code_bins` search samples, counted in the search timebase
  * (adr_search_index()). All of them while the boundary is
  * past the tail; the debt is paid when it is reached. */
-static size_t
-adr_align_skip (dp_async_dsss_receiver_state_t *s, size_t x_len)
+static uint64_t
+adr_align_owed (const dp_async_dsss_receiver_state_t *s)
 {
   const uint64_t block
       = (uint64_t)s->acq->search->coherent_bins * s->acq->search->code_bins;
@@ -2541,7 +2833,13 @@ adr_align_skip (dp_async_dsss_receiver_state_t *s, size_t x_len)
   const uint64_t ready  = adr_search_index (s, s->srch_warm);
   const uint64_t from   = ready > pos ? ready : pos;
   const uint64_t target = (from + block - 1) / block * block;
-  const uint64_t owed   = target - pos;
+  return target - pos;
+}
+
+static size_t
+adr_align_skip (dp_async_dsss_receiver_state_t *s, size_t x_len)
+{
+  const uint64_t owed = adr_align_owed (s);
   if (owed > (uint64_t)x_len)
     return x_len;
   s->align_pending = false;
@@ -2608,14 +2906,41 @@ adr_same_code_phase (double a, double b, size_t code_len)
  * below the strongest of six untaken (both on doppler#2554), so the
  * strongest alone bounds it. */
 static double
-adr_sidelobe_bound (const dp_async_dsss_receiver_state_t *s,
-                    const dp_correlator_hit_t            *cand,
-                    const dp_correlator_hit_t *const *em, const double *stat,
-                    size_t n)
+adr_sidelobe_bound (const double *stat, const double *ratio, const bool *row,
+                    size_t n, bool deep)
+{
+  double strongest = 0.0, on_row = 0.0;
+  for (size_t j = 0; j < n; j++)
+    {
+      /* what emitter j's sidelobe can read at this cell */
+      const double v = stat[j] * ratio[j];
+      strongest      = fmax (strongest, v);
+      if (row[j])
+        on_row += v;
+    }
+  return deep ? fmax (strongest, on_row) : strongest;
+}
+
+/* The bound only grows with a ratio, and that is what this rests on. An
+ * emitter's exact ratio (dp_correlator_sidelobe_ratio()) costs a row of
+ * transforms when its cell has moved since it was last read, and the verdict
+ * seldom turns on one. So each ratio starts as an interval, from the floor to
+ * its ceiling (dp__search_sidelobe_ceiling()): the bound only grows with a
+ * ratio, so a candidate dropped at every floor, or kept at every ceiling, has
+ * its verdict. Between the two, the interval that weighs most is made exact
+ * and the question asked again; with every one exact it is the rule itself,
+ * so the verdict is always the rule's. */
+bool
+dp__async_dsss_receiver_is_sidelobe (const dp_async_dsss_receiver_state_t *s,
+                                     const dp_correlator_hit_t        *cand,
+                                     const dp_correlator_hit_t *const *em,
+                                     const double *stat, size_t n, double gate)
 {
   const double fe    = s->acq->search->chip_rate / (double)s->code_len;
   const double reach = 1.5 * s->acq->search->doppler_res_hz;
   const double f_c   = dp_correlator_bin_doppler_hz (s->acq, cand->row);
+  const double test  = (double)cand->test_stat;
+  const bool   deep  = s->acq->search->coherent_bins > 1;
   /* On a deep block the per-cell ambiguity is not yet the whole story: with
      data inside the block, a strong emitter's own data splatter adds to a
      cell, and a cell was measured at 0.134 of the emitter's peak where its
@@ -2623,26 +2948,41 @@ adr_sidelobe_bound (const dp_async_dsss_receiver_state_t *s,
      code's worst sidelobe (dsl, 0.142 there) covers it, so a deep block
      keeps it as a floor until the splatter is modelled (doppler#2730). */
   const double floor_ratio
-      = s->acq->search->coherent_bins > 1
-            ? pow (10.0, dp_correlator_dsl_db (s->acq) / 20.0)
-            : 0.0;
-  double strongest = 0.0, on_row = 0.0;
+      = deep ? pow (10.0, dp_correlator_dsl_db (s->acq) / 20.0) : 0.0;
+  double lo[DP_ASYNC_DSSS_RX_MAX_PEAKS], hi[DP_ASYNC_DSSS_RX_MAX_PEAKS];
+  bool   row[DP_ASYNC_DSSS_RX_MAX_PEAKS];
   for (size_t j = 0; j < n; j++)
     {
-      /* what emitter j's sidelobe can read at this cell */
-      const double v
-          = stat[j]
-            * fmax (floor_ratio,
-                    dp_correlator_sidelobe_ratio (s->acq, em[j], cand));
-      strongest = fmax (strongest, v);
       double d
           = fmod (f_c - dp_correlator_bin_doppler_hz (s->acq, em[j]->row), fe);
-      d = d < 0.0 ? d + fe : d;
-      if (fmin (d, fe - d) <= reach)
-        on_row += v;
+      d      = d < 0.0 ? d + fe : d;
+      row[j] = fmin (d, fe - d) <= reach;
+      lo[j]  = floor_ratio;
     }
-  return s->acq->search->coherent_bins > 1 ? fmax (strongest, on_row)
-                                           : strongest;
+  if (test - adr_sidelobe_bound (stat, lo, row, n, deep) <= gate)
+    return true;
+  for (size_t j = 0; j < n; j++)
+    hi[j] = fmax (floor_ratio,
+                  dp__search_sidelobe_ceiling (s->acq, em[j], cand));
+  for (;;)
+    {
+      if (!(test - adr_sidelobe_bound (stat, hi, row, n, deep) <= gate))
+        return false;
+      size_t open = n;
+      double most = 0.0;
+      for (size_t j = 0; j < n; j++)
+        if (stat[j] * (hi[j] - lo[j]) > most)
+          {
+            most = stat[j] * (hi[j] - lo[j]);
+            open = j;
+          }
+      if (open == n)
+        return true; /* every ratio is exact */
+      lo[open] = hi[open] = fmax (
+          floor_ratio, dp_correlator_sidelobe_ratio (s->acq, em[open], cand));
+      if (test - adr_sidelobe_bound (stat, lo, row, n, deep) <= gate)
+        return true;
+    }
 }
 
 static int
@@ -2676,9 +3016,8 @@ adr_pick (const dp_async_dsss_receiver_state_t *s,
         drop = adr_same_code_phase (ho.chip_phase, seen[j], s->code_len);
       seen[n_seen++] = ho.chip_phase;
       if (drop
-          || (double)hits[i].test_stat
-                     - adr_sidelobe_bound (s, &hits[i], em_hit, em_stat, n_em)
-                 <= gate)
+          || dp__async_dsss_receiver_is_sidelobe (s, &hits[i], em_hit, em_stat,
+                                                  n_em, gate))
         continue;
       /* An emitter's sidelobes keep their level when its own peak falls
          between two lag columns, so the bound they set is its statistic
@@ -2700,26 +3039,88 @@ adr_pick (const dp_async_dsss_receiver_state_t *s,
   return 0;
 }
 
-/* Both creates. `pooled` is a pool's receiver: it never searches, so the
-   search's memory is not used here (dp__search_warm()), and its carrier loop
-   is second order whatever its rate. */
+/* The release rule's time in input samples: it is a time, and the input rate
+   is the one clock every state of this object is fed at. Reacquire's release
+   is its only way back to searching, so one that never fires would leave the
+   receiver tracking a signal long gone; checked in samples because a time that
+   rounds to none of them (1e-9 s) is the clock turned off
+   (adr_release_clock()). */
+static bool
+adr_fade_hold_ok (double fade_hold_s, double sample_rate, bool reacquire,
+                  uint64_t *samples)
+{
+  if (!(fade_hold_s >= 0.0) || !(fade_hold_s * sample_rate < 0x1p53))
+    return false;
+  *samples = (uint64_t)llround (fade_hold_s * sample_rate);
+  return !(reacquire && *samples == 0);
+}
+
+/* One receiver, or NULL with the refusing rule's sentence at @p why. Both
+   creates come here through adr_create(). With `asking` it is only asked
+   whether there would be one: it has no estimator, whose first run can take
+   seconds, and is for adr_create() to destroy. `pooled` is a pool's receiver:
+   it never searches, so the search's memory is not used here
+   (dp__search_warm()), and its carrier loop is second order whatever its rate.
+ */
 static dp_async_dsss_receiver_state_t *
-adr_create (const uint8_t *code, size_t code_len, double chip_rate,
-            double symbol_rate, double sample_rate, int m, double cn0_dbhz,
-            double pfa, double pd, double doppler_uncertainty, size_t segments,
-            size_t sps, int differential, double refine_max_error_db,
-            size_t refine_samples_per_symbol, double refine_design_margin_db,
-            size_t refine_n_fft, size_t refine_zero_pad,
-            bool refine_sequential, size_t refine_max_n_blocks,
-            double carrier_freq_hz, double fade_hold_s, bool reacquire,
-            double code_only_s, double doppler_rate, bool refine, bool pooled,
-            const char **why)
+adr_build (const uint8_t *code, size_t code_len, double chip_rate,
+           double symbol_rate, double sample_rate, int m, double cn0_dbhz,
+           double pfa, double pd, double doppler_uncertainty, size_t segments,
+           size_t sps, int differential, double refine_max_error_db,
+           size_t refine_samples_per_symbol, double refine_design_margin_db,
+           size_t refine_n_fft, size_t refine_zero_pad, bool refine_sequential,
+           size_t refine_max_n_blocks, double carrier_freq_hz,
+           double fade_hold_s, bool reacquire,
+           const dp_wfm_frame_desc_t *frame, double doppler_rate, bool refine,
+           int max_errors, size_t target_errors, double conf, bool pooled,
+           bool asking, const char **why)
 {
   const char *order = dp_bpsk_only_why (m);
   if (why)
     *why = order;
   if (order)
     return NULL;
+  /* With no frame there is nothing these could mean. */
+  if (!frame
+      && (max_errors >= 0
+          || (target_errors != 0 && target_errors != DP_BER_TARGET_ERRORS)
+          || (conf != 0.0 && conf != DP_BER_CONF)))
+    {
+      if (why)
+        *why = "max_errors, target_errors and conf are for reading frames, "
+               "and there is no frame (frame=None): leave them alone, or give "
+               "the frame";
+      return NULL;
+    }
+  /* What a caller leaves at 0 is worked out from what they gave. */
+  if (sample_rate == 0.0 && chip_rate == 0.0)
+    sample_rate = DP_CCSDS_415_FS;
+  if (chip_rate == 0.0)
+    {
+      if (carrier_freq_hz == 0.0)
+        {
+          if (why)
+            *why = "chip_rate 0 takes the CCSDS 415 one, 31/21216 of the "
+                   "carrier: give carrier_freq_hz, or the chip rate";
+          return NULL;
+        }
+      if (!(carrier_freq_hz > 0.0 && isfinite (carrier_freq_hz)))
+        {
+          (void)adr_refused (why,
+                             "carrier_freq_hz is %g Hz and must be the "
+                             "carrier's frequency, above 0: the chip "
+                             "rate comes from it",
+                             carrier_freq_hz);
+          return NULL;
+        }
+      chip_rate = dp_ccsds_415_chip_rate (carrier_freq_hz);
+    }
+  const bool cn0_given = cn0_dbhz != 0.0;
+  if (!cn0_given && symbol_rate > 0.0)
+    cn0_dbhz = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, symbol_rate);
+  /* The frame's gap is the code-only window. */
+  const size_t gap         = frame ? dp_wfm_frame_desc_gap (frame) : 0;
+  const double code_only_s = gap ? (double)gap / symbol_rate : 0.0;
   /* symbol_rate becomes the carrier estimator's sample rate, which PSD
      refuses unless finite: refused here, at create, because that estimator
      is built under dp_xnn mid-stream (adr_new_carrier_acq), where a NULL
@@ -2732,51 +3133,119 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
      search runs at its own, smooth rate (below). */
   if (sample_rate == 0.0 && chip_rate > 0.0 && isfinite (chip_rate))
     sample_rate = 2.0 * chip_rate; /* the default: two samples a chip */
-  if (!(sample_rate > 0.0 && isfinite (sample_rate)) || !(chip_rate > 0.0))
-    return NULL;
+  if (!(chip_rate > 0.0 && isfinite (chip_rate)))
+    {
+      (void)adr_refused (why,
+                         "chip_rate is %g chips/s and must be above 0, or "
+                         "0 for the CCSDS 415 one",
+                         chip_rate);
+      return NULL;
+    }
+  if (!(sample_rate > 0.0 && isfinite (sample_rate)))
+    {
+      (void)adr_refused (why,
+                         "sample_rate is %g samples/s and must be above "
+                         "0, or 0 for the default",
+                         sample_rate);
+      return NULL;
+    }
   const double spc = sample_rate / chip_rate;
-  if (!code || code_len < 1 || !(chip_rate > 0.0 && isfinite (chip_rate))
-      || !(symbol_rate > 0.0 && isfinite (symbol_rate)) || !(spc >= 1.0)
-      || refine_samples_per_symbol < 1 || refine_n_fft < 1
-      || refine_zero_pad < 1
-      || !dp_correlator_carrier_freq_ok (carrier_freq_hz,
-                                         chip_rate * (double)spc)
-      || !(fade_hold_s >= 0.0))
-    return NULL;
-  /* Reacquire's release is its only way back to searching, so a release
-     that never fires would leave it tracking a signal long gone: refused
-     rather than accepted as a silent no-op. Checked in the clock's own
-     unit, input samples, because a confirm time that rounds to zero of
-     them (1e-9 s) IS the disabled clock (adr_release_clock returns at
-     fade_hold_samples == 0). */
-  /* The release clock in input samples: the rule is a time, and the input
-   * rate is the one clock every state of this object is fed at. Computed
-   * once, here, refused on, and stored below. */
-  const uint64_t fade_hold_samples
-      = (uint64_t)llround (fade_hold_s * chip_rate * (double)spc);
-  if (reacquire && fade_hold_samples == 0)
-    return NULL;
+  if (!(spc >= 1.0))
+    {
+      (void)adr_refused (why,
+                         "sample_rate is %.6g samples/s, below the "
+                         "chip_rate of %.6g chips/s: it needs at least "
+                         "one sample a chip",
+                         sample_rate, chip_rate);
+      return NULL;
+    }
+  if (!code || code_len < 1)
+    {
+      (void)adr_refused (why, "code is empty and must have at least 2 chips");
+      return NULL;
+    }
+  if (!(symbol_rate > 0.0 && isfinite (symbol_rate)))
+    {
+      (void)adr_refused (why,
+                         "symbol_rate is %g symbols/s and must be above "
+                         "0",
+                         symbol_rate);
+      return NULL;
+    }
+  {
+    const struct
+    {
+      const char *name;
+      size_t      given;
+    } counts[] = { { "refine_samples_per_symbol", refine_samples_per_symbol },
+                   { "refine_n_fft", refine_n_fft },
+                   { "refine_zero_pad", refine_zero_pad } };
+    for (size_t i = 0; i < sizeof counts / sizeof *counts; i++)
+      if (counts[i].given < 1)
+        {
+          (void)adr_refused (why, "%s is 0 and must be at least 1",
+                             counts[i].name);
+          return NULL;
+        }
+  }
+  if (!dp_correlator_carrier_freq_ok (carrier_freq_hz,
+                                      chip_rate * (double)spc))
+    {
+      (void)adr_refused (why,
+                         "carrier_freq_hz is %g Hz and must be 0 for "
+                         "none, or above half the sample rate, %.6g Hz",
+                         carrier_freq_hz, 0.5 * chip_rate * (double)spc);
+      return NULL;
+    }
+  uint64_t fade_hold_samples = 0;
+  if (!adr_fade_hold_ok (fade_hold_s, sample_rate, reacquire,
+                         &fade_hold_samples))
+    {
+      if (fade_hold_s >= 0.0 && fade_hold_s * sample_rate < 1.0)
+        (void)adr_refused (why,
+                           "fade_hold_s is %g s and must be at least one "
+                           "sample long with reacquire on: a receiver "
+                           "that never lets go never searches again. "
+                           "Give reacquire=False for one that holds "
+                           "on for ever",
+                           fade_hold_s);
+      else
+        (void)adr_refused (why,
+                           "fade_hold_s is %g s and must be from 0 to "
+                           "%.4g",
+                           fade_hold_s, adr_round_down (0x1p53 / sample_rate));
+      return NULL;
+    }
   /* The carrier estimator built mid-stream under dp_xnn
      (adr_new_carrier_acq) refuses a pfa or pd outside (0, 1), so they are
      refused here, at create (doppler#2103). */
   if (!(pfa > 0.0 && pfa < 1.0) || !(pd > 0.0 && pd < 1.0))
-    return NULL;
+    {
+      const int is_pfa = !(pfa > 0.0 && pfa < 1.0);
+      (void)adr_refused (why, "%s is %g and must be above 0 and below 1",
+                         is_pfa ? "pfa" : "pd", is_pfa ? pfa : pd);
+      return NULL;
+    }
   /* The carrier error's code-period window holds only while a symbol is at
      least a code period: then some window of one period is free of
      transitions, which the look-back finds (dp_dll_get_window_sum()). */
   if (!(symbol_rate * (double)code_len <= chip_rate))
-    return NULL;
+    {
+      (void)adr_symbol_rate_refused (symbol_rate, chip_rate, code_len, why);
+      return NULL;
+    }
   /* The code-only window in whole epochs, design async-dsss-receiver.md §2.3:
      floor(W * chip_rate / sf) - 1 epochs fit at ANY chip phase, and under
      two (no window, or less than two epochs of one) is the epoch-by-epoch
      search. The engine refuses a bad doppler_rate itself; a window too
      long to count in epochs is refused here, before the cast. */
-  if (!(code_only_s >= 0.0 && isfinite (code_only_s)))
-    return NULL;
   const double window_epochs
       = floor (code_only_s * chip_rate / (double)code_len) - 1.0;
   if (!(window_epochs < 0x1p52))
-    return NULL;
+    {
+      (void)adr_symbol_rate_refused (symbol_rate, chip_rate, code_len, why);
+      return NULL;
+    }
   const size_t code_only_epochs
       = window_epochs > 1.0 ? (size_t)window_epochs : 1;
   /* Each Dll this receiver builds -- the refine collector and the tracker,
@@ -2788,12 +3257,10 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
   {
     const size_t refine_segments = dp_dll_lookback_segments (
         (size_t)floor ((double)code_len * spc + 1e-9), refine_max_error_db);
-    if (!dp_dll_params_ok (code_len, spc, 0.0, DP_ASYNC_DSSS_RX_DLL_BN,
-                           DP_ASYNC_DSSS_RX_DLL_ZETA,
-                           DP_ASYNC_DSSS_RX_REFINE_DLL_SPACING,
-                           refine_segments)
+    if (!adr_code_loop_ok (code_len, spc, DP_ASYNC_DSSS_RX_REFINE_DLL_SPACING,
+                           refine_segments, why)
         || !adr_track_chain_ok (code_len, chip_rate, symbol_rate, segments,
-                                sps, spc))
+                                sps, spc, why))
       return NULL;
   }
 
@@ -2813,15 +3280,42 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
   const double car_bn
       = dp_async_dsss_receiver_carrier_bn (cn0_dbhz, chip_rate, code_len);
   const double car_gamma = adr_carrier_gamma (cn0_dbhz, chip_rate, code_len);
-  /* At second order, whose phase noise is the larger: what it can size, a
-     third-order loop can. The order is settled with the refine's design,
-     below. */
-  adr_ratio_locks_t locks;
   if (!(isfinite (car_gamma) && car_gamma > 0.0)
-      || !dp_loop_filter_params_ok (car_bn, 0.707, 1.0)
-      || !adr_size_ratio_locks (cn0_dbhz, chip_rate, code_len, segments,
-                                symbol_rate, spc, 2, 0.0, &locks))
-    return NULL;
+      || !dp_loop_filter_params_ok (car_bn, 0.707, 1.0))
+    {
+      if (cn0_given)
+        (void)adr_refused (
+            why, isfinite (cn0_dbhz) ? ADR_CN0_WHY : ADR_CN0_NAN, cn0_dbhz);
+      else
+        (void)adr_refused (why, ADR_FLOOR_WHY, symbol_rate, cn0_dbhz);
+      return NULL;
+    }
+  /* The carrier loop's order (docs/design/async-dsss-receiver.md, "The
+     carrier loop's order"): third where a rate is named and there is a fine
+     estimate to start it from, second otherwise and in a pool. The locks are
+     sized for it here, once: it is most of what a create costs. Only a refine
+     that turns out to have no design changes the order, below. */
+  int          car_order = !pooled && refine && doppler_rate > 0.0 ? 3 : 2;
+  const double most      = dp_async_dsss_receiver_max_doppler_rate (
+      cn0_dbhz, chip_rate, code_len, refine);
+  /* A rate past the most this loop could hold is refused below, with its
+     reason: no angle to size for. */
+  const double rest
+      = car_order == 2 && doppler_rate > 0.0 && doppler_rate <= most
+            ? adr_rest_phase (cn0_dbhz, chip_rate, code_len, doppler_rate)
+            : 0.0;
+  adr_ratio_locks_t locks;
+  if (!adr_size_ratio_locks (cn0_dbhz, chip_rate, code_len, segments,
+                             symbol_rate, spc, car_order, rest, &locks))
+    {
+      if (rest == 0.0 && cn0_given)
+        (void)adr_refused (why, ADR_CN0_WHY, cn0_dbhz);
+      else if (rest == 0.0)
+        (void)adr_refused (why, ADR_FLOOR_WHY, symbol_rate, cn0_dbhz);
+      else if (why)
+        *why = adr_rest_why;
+      return NULL;
+    }
 
   dp_async_dsss_receiver_state_t *obj = dp_xcalloc (1, sizeof (*obj));
   obj->tlm_sym_lock = obj->tlm_sym_locked = -1; /* detached */
@@ -2851,12 +3345,12 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
       = dp_correlator_search_period (code_len, sample_rate, chip_rate);
   const double search_rate = chip_rate * (double)n_period / (double)code_len;
   obj->srch_ratio          = search_rate / sample_rate;
-  obj->acq                 = n_period
-                                 ? dp_correlator_create_continuous (
-                                       obj->code, code_len, search_rate, chip_rate,
-                                       symbol_rate, cn0_dbhz, doppler_uncertainty, pfa, pd,
-                                       0 /* noise_mode=mean */, code_only_epochs, doppler_rate)
-                                 : NULL;
+  obj->acq                 = n_period ? dp__search_create_continuous (
+                                            obj->code, code_len, search_rate, chip_rate,
+                                            symbol_rate, cn0_dbhz, doppler_uncertainty, pfa,
+                                            pd, 0 /* noise_mode=mean */, code_only_epochs,
+                                            doppler_rate, why)
+                                      : NULL;
   if (obj->acq && fabs (obj->srch_ratio - 1.0) > 1e-12)
     {
       obj->srch_rs = dp_resamp_create (obj->srch_ratio);
@@ -2884,6 +3378,17 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
     }
   if (!obj->acq)
     {
+      /* The searcher's sentence names the argument; it says "Correlator". */
+      static const char own[] = "Correlator: ";
+      if (n_period == 0)
+        (void)adr_refused (why,
+                           "sample_rate is %.6g samples/s, too high for "
+                           "a search over one code period: lower it",
+                           sample_rate);
+      else if (why && *why && strncmp (*why, own, sizeof own - 1) == 0)
+        *why += sizeof own - 1;
+      else if (why)
+        *why = adr_no_memory;
       free (obj->code);
       free (obj);
       return NULL;
@@ -2906,6 +3411,8 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
       /* The search resampler and its history may be built by now; destroy
          frees whatever the zeroed object holds. */
       dp_async_dsss_receiver_destroy (obj);
+      if (why)
+        *why = adr_no_memory;
       return NULL;
     }
   /* A dwell's whole peak list, for adr_pick() to rank. Its first entry is
@@ -2931,8 +3438,8 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
       dp_async_dsss_receiver_destroy (obj);
       if (why)
         *why = "with refine off the search has to be deeper than this design "
-               "gives: turn refine on, or give it a longer code_only_s or a "
-               "lower doppler_rate";
+               "gives: turn refine on, or give it a frame with a longer gap "
+               "or a lower doppler_rate";
       return NULL;
     }
   (void)dp_correlator_set_max_peaks (obj->acq, DP_ASYNC_DSSS_RX_MAX_PEAKS,
@@ -2952,7 +3459,8 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
   (void)dp_correlator_set_peak_zone (
       obj->acq, 1, DP_CORRELATOR_SAME_PHASE_CHIPS / 2.0, NULL);
   /* A deep block bounds rule 2 with the code's worst sidelobe as a floor
-     (adr_sidelobe_bound()), which the searcher computes on the first read.
+     (dp__async_dsss_receiver_is_sidelobe()), which the searcher computes on
+     the first read.
      Read it here, so that sweep is this create's cost and never a stall
      inside push(); a one-epoch search never reads it. */
   if (obj->acq->search->coherent_bins > 1)
@@ -2971,6 +3479,7 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
   obj->reacquire         = reacquire;
   obj->refine            = refine;
   obj->fade_hold_samples = fade_hold_samples;
+  obj->sample_rate       = sample_rate;
   obj->code_only_s       = code_only_s;
   obj->doppler_rate      = doppler_rate;
   /* Sample 0 is on every block boundary: at the search rate the first
@@ -3003,6 +3512,8 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
   obj->car_wiped_buf = dp_xmallocn (obj->tsamps, sizeof (*obj->car_wiped_buf));
   obj->car_carry_buf = dp_xmallocn (obj->tsamps, sizeof (*obj->car_carry_buf));
   obj->car_carry_len = 0;
+  obj->strobes       = dp_xmallocn (1, sizeof *obj->strobes);
+  memset (obj->strobes, 0, sizeof *obj->strobes);
 
   /* The fine hand-over, designed at the design point: the code's share of
      sign-changing boundaries (the replica's loss), the seed's error bound
@@ -3033,20 +3544,113 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
     double row = 0.0;
     (void)dp_correlator_get_doppler_res_hz (obj->acq, &row);
     const double e_seed = fmin (2.0 * doppler_uncertainty, symbol_rate + row);
+    const double p_flip = (double)flips / (double)code_len;
+    const double eps    = 0.5 / (spc * (obj->srch_rs ? obj->srch_ratio : 1.0));
+    const double T_c    = (double)code_len / chip_rate;
+    const int parts0 = adr_fine_parts (obj->refine_segments, m, T_c, e_seed);
+    const size_t longest
+        = asking && parts0
+              ? adr_why_blocks (parts0, T_c, block_s, refine_max_n_blocks)
+              : refine_max_n_blocks;
     obj->fine_on
         = dp_async_dsss_receiver_fine_design (
-              cn0_dbhz, chip_rate, code_len, (double)flips / (double)code_len,
-              symbol_rate, m, obj->refine_segments, e_seed, doppler_rate,
-              0.5 / (spc * (obj->srch_rs ? obj->srch_ratio : 1.0)), block_s,
-              pfa, DP_ASYNC_DSSS_RX_FINE_P_HO, refine_max_n_blocks, &obj->fine)
+              cn0_dbhz, chip_rate, code_len, p_flip, symbol_rate, m,
+              obj->refine_segments, e_seed, doppler_rate, eps, block_s, pfa,
+              DP_ASYNC_DSSS_RX_FINE_P_HO, longest, &obj->fine)
           == DP_OK;
-    obj->fine_hz = obj->fine_snr_db = NAN;
-    if (!obj->fine_on && obj->fine.too_costly && refine)
+    if (asking && refine && !obj->fine_on)
       {
+        /* Too long to look for, or it has none: not a value to name. */
         dp_async_dsss_receiver_destroy (obj);
         return NULL;
       }
-    if (obj->fine_on)
+    obj->fine_hz = obj->fine_snr_db = NAN;
+    if (!obj->fine_on && obj->fine.too_costly && refine)
+      {
+        const int at_floor = cn0_dbhz >= adr_floor_cn0 (symbol_rate) - 0.1;
+        /* A design that costs too much at one block is refused for the
+           block's length, which is refine_n_fft's alone. Halved until one is
+           taken. */
+        dp_async_dsss_receiver_fine_t one = { .too_costly = 0 };
+        if (why)
+          (void)dp_async_dsss_receiver_fine_design (
+              cn0_dbhz, chip_rate, code_len, p_flip, symbol_rate, m,
+              obj->refine_segments, e_seed, doppler_rate, eps, block_s, pfa,
+              DP_ASYNC_DSSS_RX_FINE_P_HO, 1, &one);
+        if (one.too_costly)
+          {
+            size_t n = refine_n_fft / 2;
+            for (; at_floor && n; n /= 2)
+              {
+                const double b = block_s * (double)n / (double)refine_n_fft;
+                const size_t most
+                    = adr_why_blocks (parts0, T_c, b, refine_max_n_blocks);
+                if (most
+                    && dp_async_dsss_receiver_fine_design (
+                           cn0_dbhz, chip_rate, code_len, p_flip, symbol_rate,
+                           m, obj->refine_segments, e_seed, doppler_rate, eps,
+                           b, pfa, DP_ASYNC_DSSS_RX_FINE_P_HO, most, &one)
+                           == DP_OK)
+                  break;
+              }
+            if (at_floor && n)
+              (void)adr_refused (why,
+                                 "refine_n_fft is %zu, a block so long that "
+                                 "the fine estimate costs too much at each "
+                                 "hand-over: %zu does not",
+                                 refine_n_fft, n);
+            else
+              (void)adr_refused (why,
+                                 "refine_n_fft is %zu, a block so long that "
+                                 "the fine estimate costs too much at each "
+                                 "hand-over: lower it",
+                                 refine_n_fft);
+            dp_async_dsss_receiver_destroy (obj);
+            return NULL;
+          }
+        /* Which tolerance would do is not a matter of size: the cost goes by
+           the parts of a period, and those by the count's divisors (#3980).
+           So the next ones are tried, up to 3 dB, half the power, but only
+           where the parts are fewer than any refused, and the first taken is
+           named. Not under the floor, where one try can take seconds. */
+        double takes = 0.0;
+        int    parts = parts0;
+        for (int i = (int)floor (fmax (refine_max_error_db, 0.0) * 100.0) + 1;
+             why && at_floor && takes == 0.0 && i <= 300; i++)
+          {
+            const size_t n
+                = dp_dll_lookback_segments (obj->tsamps, (double)i / 100.0);
+            const int k = adr_fine_parts (n, m, T_c, e_seed);
+            if (k == 0 || k >= parts)
+              continue;
+            parts                           = k;
+            dp_async_dsss_receiver_fine_t f = { .too_costly = 0 };
+            if (dp_async_dsss_receiver_fine_design (
+                    cn0_dbhz, chip_rate, code_len, p_flip, symbol_rate, m, n,
+                    e_seed, doppler_rate, eps, block_s, pfa,
+                    DP_ASYNC_DSSS_RX_FINE_P_HO,
+                    adr_why_blocks (k, T_c, block_s, refine_max_n_blocks), &f)
+                == DP_OK)
+              takes = (double)i / 100.0;
+          }
+        if (takes > 0.0)
+          (void)adr_refused (why,
+                             "refine_max_error_db is %g dB, and the fine "
+                             "estimate it asks for costs too much at "
+                             "each hand-over: %.2f does not",
+                             refine_max_error_db, takes);
+        else if (!cn0_given)
+          (void)adr_refused (why, ADR_FLOOR_FINE_WHY, symbol_rate, cn0_dbhz);
+        else
+          (void)adr_refused (why,
+                             "refine_max_error_db is %g dB, and the fine "
+                             "estimate costs too much at each hand-over "
+                             "for this design: raise cn0_dbhz",
+                             refine_max_error_db);
+        dp_async_dsss_receiver_destroy (obj);
+        return NULL;
+      }
+    if (obj->fine_on && !asking)
       {
         const double T = (double)code_len / chip_rate;
         /* The dwell's sums and a period's spare. A refine that runs
@@ -3070,35 +3674,31 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
         (void)dp_ppe_estimate (obj->fine_ppe, obj->fine_buf, obj->fine_cap);
       }
   }
-  /* The carrier loop's order (docs/design/async-dsss-receiver.md, "The
-     carrier loop's order"): third where a rate is named and there is a fine
-     estimate to start it from, second otherwise and in a pool. */
-  obj->car_order
-      = !pooled && refine && obj->fine_on && doppler_rate > 0.0 ? 3 : 2;
-  if (obj->car_order == 3
-      && !adr_size_ratio_locks (cn0_dbhz, chip_rate, code_len, segments,
-                                symbol_rate, spc, 3, 0.0, &locks))
-    abort (); /* less phase noise than the order-2 loop sized above */
-  if (obj->car_order == 2 && doppler_rate > 0.0)
+  const int no_fine = car_order == 3 && !obj->fine_on;
+  if (no_fine)
+    car_order = 2;
+  obj->car_order = car_order;
+  if (car_order == 2 && doppler_rate > 0.0)
     {
       /* A second-order loop rests off the signal's phase under a rate. The
          loop says where, and the locks are sized for that angle. */
-      const double                 T = (double)code_len / chip_rate;
-      const dp_carrier_nda_state_t car
-          = adr_second_order_loop (cn0_dbhz, chip_rate, code_len);
-      const double most = dp_async_dsss_receiver_max_doppler_rate (
+      const double top = dp_async_dsss_receiver_max_doppler_rate (
           cn0_dbhz, chip_rate, code_len, refine && obj->fine_on);
-      const int held = doppler_rate <= most;
+      const int held = doppler_rate <= top;
       if (!held
-          || !adr_size_ratio_locks (
-              cn0_dbhz, chip_rate, code_len, segments, symbol_rate, spc, 2,
-              dp_carrier_nda_rest_phase (&car, doppler_rate * T * T,
-                                         DP_ASYNC_DSSS_RX_CAR_SLOPE),
-              &locks))
+          || (no_fine
+              && !adr_size_ratio_locks (
+                  cn0_dbhz, chip_rate, code_len, segments, symbol_rate, spc, 2,
+                  adr_rest_phase (cn0_dbhz, chip_rate, code_len, doppler_rate),
+                  &locks)))
         {
           dp_async_dsss_receiver_destroy (obj);
-          if (why && !held)
-            *why = adr_rate_why (most, pooled, refine);
+          if (!held && !cn0_given && top < DP_CCSDS_415_R_ENV_HZ_S)
+            (void)adr_refused (why, ADR_FLOOR_RATE_WHY, symbol_rate,
+                               doppler_rate, cn0_dbhz);
+          else if (why)
+            *why = held ? adr_rest_why
+                        : adr_rate_why (doppler_rate, top, pooled, refine);
           return NULL;
         }
     }
@@ -3155,9 +3755,70 @@ adr_create (const uint8_t *code, size_t code_len, double chip_rate,
   obj->steps_buf = NULL;
   obj->steps_cap = 0;
   obj->consumed  = 0;
+  if (dp__async_dsss_receiver_set_frame (obj, frame, max_errors, target_errors,
+                                         conf, why)
+      != DP_OK)
+    {
+      dp_async_dsss_receiver_destroy (obj);
+      return NULL;
+    }
+  /* Too short a gap says nothing about the symbols' sign, and is refused:
+     they then come as they are demodulated, as with no gap. */
+  if (gap)
+    (void)dp_async_dsss_receiver_configure_reference (obj, gap);
   if (!pooled)
     dp__search_warm (obj->acq);
   return obj;
+}
+
+/* Both creates: adr_build(), and for a refusal with a sentence one more
+   question. Too low a cn0_dbhz fails by whichever rule meets it first, the
+   lock, the rate or the fine estimate's cost, so its sentence can name an
+   argument the caller never gave. Where the same design is built at the
+   CCSDS 415 floor, cn0_dbhz is what was wrong, and that is a value that
+   works. Not for a doppler_rate past a limit that holds the 415 link's own:
+   there the rate is what was asked too much of. */
+static dp_async_dsss_receiver_state_t *
+adr_create (const uint8_t *code, size_t code_len, double chip_rate,
+            double symbol_rate, double sample_rate, int m, double cn0_dbhz,
+            double pfa, double pd, double doppler_uncertainty, size_t segments,
+            size_t sps, int differential, double refine_max_error_db,
+            size_t refine_samples_per_symbol, double refine_design_margin_db,
+            size_t refine_n_fft, size_t refine_zero_pad,
+            bool refine_sequential, size_t refine_max_n_blocks,
+            double carrier_freq_hz, double fade_hold_s, bool reacquire,
+            const dp_wfm_frame_desc_t *frame, double doppler_rate, bool refine,
+            int max_errors, size_t target_errors, double conf, bool pooled,
+            const char **why)
+{
+#define ADR_BUILD(cn0, asking, reason)                                        \
+  adr_build (code, code_len, chip_rate, symbol_rate, sample_rate, m, cn0,     \
+             pfa, pd, doppler_uncertainty, segments, sps, differential,       \
+             refine_max_error_db, refine_samples_per_symbol,                  \
+             refine_design_margin_db, refine_n_fft, refine_zero_pad,          \
+             refine_sequential, refine_max_n_blocks, carrier_freq_hz,         \
+             fade_hold_s, reacquire, frame, doppler_rate, refine, max_errors, \
+             target_errors, conf, pooled, asking, reason)
+  dp_async_dsss_receiver_state_t *s = ADR_BUILD (cn0_dbhz, false, why);
+  if (s || !why || *why == adr_no_memory || cn0_dbhz == 0.0
+      || !isfinite (cn0_dbhz) || !(symbol_rate > 0.0))
+    return s;
+  if (*why == adr_rate_text && adr_rate_most >= DP_CCSDS_415_R_ENV_HZ_S)
+    return NULL;
+  const double floor_cn0 = adr_floor_cn0 (symbol_rate);
+  if (fabs (cn0_dbhz - floor_cn0) <= 0.1)
+    return NULL;
+  s = ADR_BUILD (floor_cn0, true, NULL);
+#undef ADR_BUILD
+  if (s)
+    (void)adr_refused (why,
+                       "cn0_dbhz is %g dB-Hz, too %s to build this receiver "
+                       "for: %.1f works, or 0 for the CCSDS 415 floor at this "
+                       "symbol rate",
+                       cn0_dbhz, cn0_dbhz < floor_cn0 ? "low" : "high",
+                       floor_cn0);
+  dp_async_dsss_receiver_destroy (s);
+  return NULL;
 }
 
 dp_async_dsss_receiver_state_t *
@@ -3169,15 +3830,16 @@ dp_async_dsss_receiver_create_why (
     double refine_design_margin_db, size_t refine_n_fft,
     size_t refine_zero_pad, bool refine_sequential, size_t refine_max_n_blocks,
     double carrier_freq_hz, double fade_hold_s, bool reacquire,
-    double code_only_s, double doppler_rate, bool refine, const char **why)
+    const dp_wfm_frame_desc_t *frame, double doppler_rate, bool refine,
+    int max_errors, size_t target_errors, double conf, const char **why)
 {
-  return adr_create (code, code_len, chip_rate, symbol_rate, sample_rate, m,
-                     cn0_dbhz, pfa, pd, doppler_uncertainty, segments, sps,
-                     differential, refine_max_error_db,
-                     refine_samples_per_symbol, refine_design_margin_db,
-                     refine_n_fft, refine_zero_pad, refine_sequential,
-                     refine_max_n_blocks, carrier_freq_hz, fade_hold_s,
-                     reacquire, code_only_s, doppler_rate, refine, false, why);
+  return adr_create (
+      code, code_len, chip_rate, symbol_rate, sample_rate, m, cn0_dbhz, pfa,
+      pd, doppler_uncertainty, segments, sps, differential,
+      refine_max_error_db, refine_samples_per_symbol, refine_design_margin_db,
+      refine_n_fft, refine_zero_pad, refine_sequential, refine_max_n_blocks,
+      carrier_freq_hz, fade_hold_s, reacquire, frame, doppler_rate, refine,
+      max_errors, target_errors, conf, false, why);
 }
 
 dp_async_dsss_receiver_state_t *
@@ -3189,15 +3851,16 @@ dp_async_dsss_receiver_create (
     double refine_design_margin_db, size_t refine_n_fft,
     size_t refine_zero_pad, bool refine_sequential, size_t refine_max_n_blocks,
     double carrier_freq_hz, double fade_hold_s, bool reacquire,
-    double code_only_s, double doppler_rate, bool refine)
+    const dp_wfm_frame_desc_t *frame, double doppler_rate, bool refine,
+    int max_errors, size_t target_errors, double conf)
 {
   return dp_async_dsss_receiver_create_why (
       code, code_len, chip_rate, symbol_rate, sample_rate, m, cn0_dbhz, pfa,
       pd, doppler_uncertainty, segments, sps, differential,
       refine_max_error_db, refine_samples_per_symbol, refine_design_margin_db,
       refine_n_fft, refine_zero_pad, refine_sequential, refine_max_n_blocks,
-      carrier_freq_hz, fade_hold_s, reacquire, code_only_s, doppler_rate,
-      refine, NULL);
+      carrier_freq_hz, fade_hold_s, reacquire, frame, doppler_rate, refine,
+      max_errors, target_errors, conf, NULL);
 }
 
 dp_async_dsss_receiver_state_t *
@@ -3209,15 +3872,16 @@ dp__async_dsss_receiver_create_cold (
     double refine_design_margin_db, size_t refine_n_fft,
     size_t refine_zero_pad, bool refine_sequential, size_t refine_max_n_blocks,
     double carrier_freq_hz, double fade_hold_s, bool reacquire,
-    double code_only_s, double doppler_rate, bool refine, const char **why)
+    const dp_wfm_frame_desc_t *frame, double doppler_rate, bool refine,
+    int max_errors, size_t target_errors, double conf, const char **why)
 {
-  return adr_create (code, code_len, chip_rate, symbol_rate, sample_rate, m,
-                     cn0_dbhz, pfa, pd, doppler_uncertainty, segments, sps,
-                     differential, refine_max_error_db,
-                     refine_samples_per_symbol, refine_design_margin_db,
-                     refine_n_fft, refine_zero_pad, refine_sequential,
-                     refine_max_n_blocks, carrier_freq_hz, fade_hold_s,
-                     reacquire, code_only_s, doppler_rate, refine, true, why);
+  return adr_create (
+      code, code_len, chip_rate, symbol_rate, sample_rate, m, cn0_dbhz, pfa,
+      pd, doppler_uncertainty, segments, sps, differential,
+      refine_max_error_db, refine_samples_per_symbol, refine_design_margin_db,
+      refine_n_fft, refine_zero_pad, refine_sequential, refine_max_n_blocks,
+      carrier_freq_hz, fade_hold_s, reacquire, frame, doppler_rate, refine,
+      max_errors, target_errors, conf, true, why);
 }
 
 /* The receiver at the 415.1-B-1 point: its arguments are
@@ -3226,39 +3890,63 @@ dp__async_dsss_receiver_create_cold (
 dp_async_dsss_receiver_state_t *
 dp_async_dsss_receiver_create_ccsds415 (const uint8_t *code, size_t code_len,
                                         double carrier_freq_hz,
-                                        double fade_hold_s, bool refine,
-                                        double sample_rate,
+                                        double sample_rate, double symbol_rate,
                                         bool precompensated, const char **why)
 {
   dp_ccsds_415_rx_t a;
-  if (dp_ccsds_415_rx (&a, code_len, carrier_freq_hz, fade_hold_s, refine,
-                       sample_rate, precompensated, why)
+  if (dp_ccsds_415_rx (&a, code_len, carrier_freq_hz, sample_rate, symbol_rate,
+                       precompensated, why)
       != 0)
     return NULL;
-  dp_async_dsss_receiver_state_t *s = dp_async_dsss_receiver_create_why (
+  return dp_async_dsss_receiver_create_why (
       code, code_len, a.chip_rate, a.symbol_rate, a.sample_rate, a.m,
       a.cn0_dbhz, a.pfa, a.pd, a.doppler_uncertainty, a.segments, a.sps,
       a.differential, a.refine_max_error_db, a.refine_samples_per_symbol,
       a.refine_design_margin_db, a.refine_n_fft, a.refine_zero_pad,
       a.refine_sequential, a.refine_max_n_blocks, a.carrier_freq_hz,
-      a.fade_hold_s, a.reacquire, a.code_only_s, a.doppler_rate, a.refine,
-      why);
-  if (!s && why && !*why)
-    *why = "dp_async_dsss_receiver_create() refused the point's arguments";
-  /* The 415 view knows its own code-only window, so it resolves the pi
-     ambiguity by default (owner ruling #2664); the knob stays for callers
-     that build a receiver directly. */
-  if (s
-      && dp_async_dsss_receiver_configure_reference (
-             s, DP_CCSDS_415_CODE_ONLY_SYM)
-             != DP_OK)
-    {
-      dp_async_dsss_receiver_destroy (s);
-      if (why)
-        *why = "configure_reference() refused the 415 window";
-      return NULL;
-    }
-  return s;
+      a.fade_hold_s, a.reacquire, dp_ccsds_415_frame_default (),
+      a.doppler_rate, a.refine, -1, DP_BER_TARGET_ERRORS, DP_BER_CONF, why);
+}
+
+int
+dp_async_dsss_receiver_set_fade_hold_s (dp_async_dsss_receiver_state_t *state,
+                                        double fade_hold_s)
+{
+  uint64_t samples = 0;
+  if (!adr_fade_hold_ok (fade_hold_s, state->sample_rate, state->reacquire,
+                         &samples))
+    return DP_ERR_INVALID;
+  state->fade_hold_s       = fade_hold_s;
+  state->fade_hold_samples = samples;
+  return DP_OK;
+}
+
+double
+dp_async_dsss_receiver_get_fade_hold_s (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->fade_hold_s;
+}
+
+int
+dp_async_dsss_receiver_get_max_errors (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? dp_frame_reader_get_max_errors (state->frames->reader)
+                       : -1;
+}
+
+size_t
+dp_async_dsss_receiver_get_target_errors (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? state->frames->reader->meter->target_errors : 0;
+}
+
+double
+dp_async_dsss_receiver_get_conf (const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? state->frames->reader->meter->conf : 0.0;
 }
 
 void
@@ -3283,14 +3971,31 @@ dp_async_dsss_receiver_destroy (dp_async_dsss_receiver_state_t *state)
   free (state->srch_buf);
   free (state->srch_hist);
   free (state->refine_hist);
-  dp__async_dsss_receiver_keep_strobes (state, 0);
+  if (state->strobes) /* a create that refuses comes here before it is */
+    {
+      free (state->strobes->ring);
+      free (state->strobes->at);
+    }
+  free (state->strobes);
   free (state->fine_buf);
   dp_ppe_destroy (state->fine_ppe);
+  adr_frames_destroy (state->frames);
   free (state->code);
   free (state);
 }
 
 static int adr_unheld (const dp_async_dsss_receiver_state_t *s);
+
+/* No pick is left; the blob writes the whole table. */
+static void
+adr_drop_picks (dp_async_dsss_receiver_state_t *s)
+{
+  s->n_picks = 0;
+  memset (s->pick_phase, 0, sizeof s->pick_phase);
+  memset (s->pick_doppler, 0, sizeof s->pick_doppler);
+  memset (s->pick_cn0, 0, sizeof s->pick_cn0);
+  memset (s->pick_at, 0, sizeof s->pick_at);
+}
 
 /* reset(), with the search's next sample at `at`: a release inside a call
  * leaves the rest of the call to it. */
@@ -3298,6 +4003,7 @@ static void
 adr_reset_at (dp_async_dsss_receiver_state_t *state, uint64_t at)
 {
   adr_restart_search (state, at);
+  adr_drop_picks (state); /* what the old search found and nobody took */
   adr_epoch_restart (state, at);
   adr_seed_refine_chain (state, 0.0, 0.0);
   adr_seed_track_chain (state, 0.0, 0.0, 0.0);
@@ -3320,10 +4026,27 @@ adr_reset_at (dp_async_dsss_receiver_state_t *state, uint64_t at)
   state->ref_trans = 0;
 }
 
+/* The signal is gone; the next sample is `at`: search again, or wait in lost
+   for a reset(). */
+static void
+adr_let_go (dp_async_dsss_receiver_state_t *state, uint64_t at)
+{
+  if (state->reacquire)
+    adr_reset_at (state, at);
+  else
+    adr_enter (state, DP_ASYNC_DSSS_RX_LOST);
+}
+
 void
 dp_async_dsss_receiver_reset (dp_async_dsss_receiver_state_t *state)
 {
   adr_reset_at (state, state->samples_in);
+  /* A new stream: no frame of the old one is left, and no count. */
+  if (state->frames)
+    {
+      dp_frame_reader_reset (state->frames->reader);
+      state->frames->place = 0.0;
+    }
 }
 
 int
@@ -3633,6 +4356,20 @@ adr_search_places (dp_async_dsss_receiver_state_t *s, size_t n)
   for (size_t j = 0; j < n; j++)
     s->srch_place[j] = adr_tlm_place (
         s, ceil (adr_search_to_input (s, s->srch_n + j + 1) - 1e-9) - 1.0);
+}
+
+int
+dp__async_dsss_receiver_dwell_ends_in (const dp_async_dsss_receiver_state_t *s,
+                                       size_t x_len)
+{
+  if (s->state != DP_ASYNC_DSSS_RX_SEARCHING)
+    return 0;
+  /* What the call adds to the search: the samples made of its input, less
+     those a restarted search still runs out to the block grid. */
+  const double made = adr_input_to_search (s, (double)(s->samples_in + x_len))
+                      - (double)s->srch_n
+                      - (s->align_pending ? (double)adr_align_owed (s) : 0.0);
+  return made > 0.0 && dp__search_dwell_ends_in (s->acq, (size_t)made);
 }
 
 /* steps()'s body. A hit, a refused hand-over, a decided refine or a release
@@ -4004,10 +4741,7 @@ adr_steps (dp_async_dsss_receiver_state_t *state, const float _Complex *x,
   /* What is due before it, then the release on its period's last sample. */
   const uint64_t end = state->samples_in - (x_len - used);
   adr_status_upto (state, (double)end, (double)end, 0);
-  if (state->reacquire)
-    adr_reset_at (state, end);
-  else
-    adr_enter (state, DP_ASYNC_DSSS_RX_LOST);
+  adr_let_go (state, end);
   if (state->tlm)
     adr_status (state, (double)end - 1.0, (double)end, state->srch_n);
   /* The same call goes on in the state the release left. */
@@ -4025,9 +4759,8 @@ adr_steps_call (dp_async_dsss_receiver_state_t *state, const float _Complex *x,
   /* Counted up front: every tail adr_steps() recurses on ends where this
      call's input ends, so a tail of t samples starts at samples_in - t. */
   state->samples_in += x_len;
-  state->call_in0 = state->samples_in - x_len;
-  if (state->strobes)
-    state->strobes->at_n = 0;
+  state->call_in0      = state->samples_in - x_len;
+  state->strobes->at_n = 0;
   if (state->tlm)
     {
       dp_tlm_event_take (state->tlm, &state->tlm_call, x_len);
@@ -4223,11 +4956,174 @@ dp_async_dsss_receiver_configure_reference (
   return DP_OK;
 }
 
+void
+dp__async_dsss_receiver_release (dp_async_dsss_receiver_state_t *state)
+{
+  adr_reset_at (state, state->samples_in);
+}
+
+void
+dp__async_dsss_receiver_end_after (dp_async_dsss_receiver_state_t *state,
+                                   const float _Complex *x, size_t x_len)
+{
+  /* No loop writes a record of what follows: it runs past the input's end.
+     The names stay in the context, so taking them up again needs no room
+     (set_telemetry() puts back a request the same way). */
+  dp_tlm_t *const tlm = state->tlm;
+  if (tlm)
+    {
+      adr_tlm_detach (state);
+      state->tlm = NULL;
+    }
+  if (x_len)
+    {
+      size_t room;
+      if (!dp_size_add (adr_steps_bound (state, x_len), 1, &room))
+        abort (); /* as a count that does not fit does in dp_xmallocn() */
+      float _Complex *out = dp_xmallocn (room, sizeof *out);
+      (void)adr_steps_call (state, x, x_len, out, room);
+      free (out);
+    }
+  if (state->state == DP_ASYNC_DSSS_RX_TRACKING && state->frames)
+    {
+      adr_drain (state);
+      /* Before the signal is let go, which would count a frame under way. */
+      dp_frame_reader_end (state->frames->reader);
+    }
+  if (state->state == DP_ASYNC_DSSS_RX_TRACKING
+      || state->state == DP_ASYNC_DSSS_RX_REFINING
+      || state->state == DP_ASYNC_DSSS_RX_SEARCHING)
+    {
+      /* A search has heard the signal that is over, and would find it in what
+         comes next. What steps() has to say of its last call stays. */
+      const size_t held = state->hold_len, consumed = state->consumed;
+      if (state->state == DP_ASYNC_DSSS_RX_TRACKING)
+        adr_let_go (state, state->samples_in);
+      else
+        adr_reset_at (state, state->samples_in);
+      state->hold_len = held;
+      state->consumed = consumed;
+    }
+  if (tlm)
+    {
+      state->tlm = tlm;
+      (void)adr_tlm_attach (state);
+    }
+}
+
+void
+dp_async_dsss_receiver_end (dp_async_dsss_receiver_state_t *state)
+{
+  if (state->frames && !state->frames->gather)
+    dp__frame_reader_drop_rows (state->frames->reader);
+  dp__async_dsss_receiver_end_after (state, NULL, 0);
+}
+
+/* ── the frames, which are the reader's ───────────────────────────────── */
+
+size_t
+dp_async_dsss_receiver_frames_max_out (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? dp_frame_reader_frames_max_out (state->frames->reader)
+                       : 0;
+}
+
+size_t
+dp_async_dsss_receiver_frames (const dp_async_dsss_receiver_state_t *state,
+                               size_t n, dp_frame_reader_row_t *out,
+                               size_t max_out)
+{
+  return state->frames
+             ? dp_frame_reader_frames (state->frames->reader, n, out, max_out)
+             : 0;
+}
+
+static const char adr_no_frame[]
+    = "this receiver was built with no frame (frame=None), so it reads none";
+
+size_t
+dp_async_dsss_receiver_frame_data_max_out (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames
+             ? dp_frame_reader_frame_data_max_out (state->frames->reader)
+             : 0;
+}
+
+size_t
+dp_async_dsss_receiver_frame_data (const dp_async_dsss_receiver_state_t *state,
+                                   size_t i, uint8_t *out, size_t max_out,
+                                   const char **why)
+{
+  if (state->frames)
+    return dp_frame_reader_frame_data (state->frames->reader, i, out, max_out,
+                                       why);
+  if (why)
+    *why = adr_no_frame;
+  return 0;
+}
+
+size_t
+dp_async_dsss_receiver_frame_bits_max_out (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames
+             ? dp_frame_reader_frame_bits_max_out (state->frames->reader)
+             : 0;
+}
+
+size_t
+dp_async_dsss_receiver_frame_bits (const dp_async_dsss_receiver_state_t *state,
+                                   size_t i, uint8_t *out, size_t max_out,
+                                   const char **why)
+{
+  if (state->frames)
+    return dp_frame_reader_frame_bits (state->frames->reader, i, out, max_out,
+                                       why);
+  if (why)
+    *why = adr_no_frame;
+  return 0;
+}
+
+dp_rate_interval_t
+dp_async_dsss_receiver_fer (const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? dp_frame_reader_fer (state->frames->reader)
+                       : dp_ber_confidence (0, 0, DP_BER_CONF);
+}
+
+size_t
+dp_async_dsss_receiver_get_good_frames (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames
+             ? dp_frame_reader_get_good_frames (state->frames->reader)
+             : 0;
+}
+
+size_t
+dp_async_dsss_receiver_get_bad_frames (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? dp_frame_reader_get_bad_frames (state->frames->reader)
+                       : 0;
+}
+
+int
+dp_async_dsss_receiver_get_enough (const dp_async_dsss_receiver_state_t *state)
+{
+  return state->frames ? dp_frame_reader_get_enough (state->frames->reader)
+                       : 0;
+}
+
 size_t
 dp_async_dsss_receiver_steps (dp_async_dsss_receiver_state_t *state,
                               const float _Complex *x, size_t x_len,
                               float _Complex *out, size_t max_out)
 {
+  if (state->frames && !state->frames->gather)
+    dp__frame_reader_drop_rows (state->frames->reader);
   return dp_sym_hold_steps (state->hold_buf, &state->hold_len, state->hold_cap,
                             &state->steps_buf, &state->steps_cap,
                             &state->consumed, adr_steps_bound (state, x_len),
@@ -4279,6 +5175,13 @@ dp_async_dsss_receiver_set_search_only (dp_async_dsss_receiver_state_t *state,
   state->pick_want = n_picks;
   if (n_picks == 0)
     state->n_picks = 0;
+  else
+    {
+      /* A list of picks is held to rule 2, which reads this table: make it
+         now, not inside a push. */
+      const dp_correlator_hit_t cell = { 0 };
+      (void)dp__search_sidelobe_ceiling (state->acq, &cell, &cell);
+    }
   return DP_OK;
 }
 
@@ -4296,11 +5199,7 @@ dp_async_dsss_receiver_take_picks (dp_async_dsss_receiver_state_t *state,
       doppler_hz[k] = state->pick_doppler[k];
       cn0_dbhz[k]   = state->pick_cn0[k];
     }
-  state->n_picks = 0;
-  memset (state->pick_phase, 0, sizeof state->pick_phase);
-  memset (state->pick_doppler, 0, sizeof state->pick_doppler);
-  memset (state->pick_cn0, 0, sizeof state->pick_cn0);
-  memset (state->pick_at, 0, sizeof state->pick_at);
+  adr_drop_picks (state);
   return n;
 }
 
@@ -4411,7 +5310,8 @@ dp_async_dsss_receiver_configure_chain_raw (
   if (state->hold_len || n < 0
       || !dp_mpsk_rx_m_out_ok ((double)sps, (size_t)n, 0)
       || !adr_track_chain_ok (state->code_len, state->chip_rate,
-                              state->symbol_rate, segments, sps, state->spc))
+                              state->symbol_rate, segments, sps, state->spc,
+                              NULL))
     return -1;
 
   /* Read before the rebuild: the carrier the loop holds (#2414). The phase is
@@ -4686,7 +5586,9 @@ dp_async_dsss_receiver_state_bytes (const dp_async_dsss_receiver_state_t *s)
          + s->refine_hist_cap * sizeof (float _Complex)
          + s->fine_cap * sizeof (float _Complex)
          + s->hold_cap * sizeof (float _Complex)
-         + s->ref_span * sizeof (float _Complex);
+         + s->ref_span * sizeof (float _Complex)
+         + s->strobes->cap * sizeof (double)
+         + (s->frames ? dp_frame_reader_state_bytes (s->frames->reader) : 0);
 }
 
 void
@@ -4730,6 +5632,7 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
     .fine_n              = (uint64_t)s->fine_n,
     .hold_cap            = (uint64_t)s->hold_cap,
     .hold_len            = (uint64_t)s->hold_len,
+    .fade_hold_s         = s->fade_hold_s,
   };
   memcpy (extra.pick_at, s->pick_at, sizeof extra.pick_at);
   memcpy (extra.excl, s->excl, sizeof extra.excl); /* tail kept zeroed */
@@ -4743,7 +5646,18 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
   extra.ref_known            = (uint64_t)(s->ref_known != 0);
   extra.refine_periods       = s->refine_periods;
   extra.refine_dwell_periods = s->refine_dwell_periods;
+  extra.place_n              = s->strobes->n;
+  extra.place_rc_out         = s->strobes->rc_out;
+  extra.place_wrap_t         = s->strobes->wrap_t;
   dp_w_bytes (&_w, &extra, sizeof extra);
+  /* The partials' places, positionally, as their count indexes them; what
+     this chain has not written yet as zeros. */
+  {
+    const struct dp__adr_strobes *p    = s->strobes;
+    const size_t                  live = p->n < p->cap ? (size_t)p->n : p->cap;
+    dp_w_bytes (&_w, p->ring, live * sizeof *p->ring);
+    dp_w_zeros (&_w, (p->cap - live) * sizeof *p->ring);
+  }
   DP_W_CHILD (&_w, dp_correlator, s->acq);
   DP_W_CHILD (&_w, dp_lo, &s->refine_lo);
   DP_W_CHILD (&_w, dp_dll, s->refine_dll);
@@ -4789,6 +5703,9 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
   /* The reference ring, positionally, as its head indexes it. */
   if (s->ref_span)
     dp_w_cf32 (&_w, s->ref_buf, s->ref_span);
+  /* Not the newest symbol's place: the next symbol sets it anew. */
+  if (s->frames)
+    DP_W_CHILD (&_w, dp_frame_reader, s->frames->reader);
 }
 
 /* Is c the carrier loop create() builds for s (adr_build_track_chain)? The
@@ -4833,6 +5750,8 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
                dp_async_dsss_receiver_state_bytes (s));
   dp_async_dsss_receiver_extra_t extra;
   dp_r_bytes (&_r, &extra, sizeof extra);
+  const size_t place_bytes = s->strobes->cap * sizeof *s->strobes->ring;
+  const void  *place       = dp_r_reserve (&_r, place_bytes);
   if (extra.segments != (uint64_t)s->segments || extra.sps != (uint64_t)s->sps
       || extra.n != (uint64_t)s->n
       || extra.refine_segments != (uint64_t)s->refine_segments
@@ -4883,6 +5802,18 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
       && extra.refine_periods < extra.refine_dwell_periods
       && extra.refine_samples_fed
              != extra.refine_periods * s->tsamps + extra.car_carry_len)
+    return DP_ERR_INVALID;
+  /* The places' counts are of this chain: a partial takes at least one
+     sample, the rate converter makes at most ceil (rate n) + 1 of n of them
+     at the rate it really runs at (the asked one is short of that after some
+     hours, or minutes at a slow symbol rate), and a wrap lies in what was fed,
+     or none has been seen (NaN). */
+  if (extra.place_n > extra.samples_in
+      || (double)extra.place_rc_out
+             > ceil (s->strobes->rc_rate * (double)extra.place_n) + 1.0
+      || (!isnan (extra.place_wrap_t)
+          && !(isfinite (extra.place_wrap_t)
+               && extra.place_wrap_t <= (double)extra.samples_in)))
     return DP_ERR_INVALID;
   /* The samples the exclusions and picks name are ones already fed, and an
      untaken slot's is zero, as take_picks() leaves it. */
@@ -4937,6 +5868,10 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
      is refused with the receiver as it was. A child whose envelope passes
      and whose own payload check refuses still commits the children ahead
      of it: the composite case, doppler#2104. */
+  uint64_t fade_hold_samples = 0;
+  if (!adr_fade_hold_ok (extra.fade_hold_s, s->sample_rate, s->reacquire,
+                         &fade_hold_samples))
+    return DP_ERR_INVALID;
   dp_carrier_nda_state_t car = s->car;
   {
     dp_reader_t pk = _r;
@@ -4971,6 +5906,17 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
                                 DP_RESAMP_STATE_VERSION)))
       return DP_ERR_INVALID;
   }
+  /* The frames, at the blob's end, before all else: the reader refuses
+     another description before it changes anything. */
+  if (s->frames)
+    {
+      if (dp_frame_reader_set_state (
+              s->frames->reader,
+              (const char *)blob + dp_async_dsss_receiver_state_bytes (s)
+                  - dp_frame_reader_state_bytes (s->frames->reader))
+          != DP_OK)
+        return DP_ERR_INVALID;
+    }
   DP_R_CHILD (&_r, dp_correlator, s->acq);
   /* The LO's blob is its phase alone: its frequency is the seed's, checked
      above, and set before the phase it restores. */
@@ -5000,12 +5946,19 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
   dp_r_cf32 (&_r, s->hold_buf, s->hold_cap);
   if (s->ref_span)
     dp_r_cf32 (&_r, s->ref_buf, s->ref_span);
+  memcpy (s->strobes->ring, place, place_bytes);
+  s->strobes->n           = extra.place_n;
+  s->strobes->rc_out      = extra.place_rc_out;
+  s->strobes->wrap_t      = extra.place_wrap_t;
+  s->strobes->at_n        = 0;
   s->ref_len              = (size_t)extra.ref_len;
   s->ref_head             = (size_t)extra.ref_head;
   s->ref_pol              = (int)extra.ref_pol;
   s->ref_known            = (int)extra.ref_known;
   s->ref_trans            = adr_ref_trans_of (s);
   s->hold_len             = (size_t)extra.hold_len;
+  s->fade_hold_s          = extra.fade_hold_s;
+  s->fade_hold_samples    = fade_hold_samples;
   s->fine_n               = (size_t)extra.fine_n;
   s->refine_hist_len      = (size_t)extra.refine_hist_len;
   s->refine_hist_head     = s->refine_hist_len % s->refine_hist_cap;
@@ -5040,10 +5993,7 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
   memcpy (s->pick_at, extra.pick_at, sizeof s->pick_at);
   s->excl_at = extra.excl_at;
   s->ho_src  = (int)extra.ho_src;
-  /* The strobes' maps count from the chain's build, which the blob does not
-     carry: NaN until the next seed starts it again. */
-  adr_strobe_lost (s);
-  /* Nor does it carry the epoch count, which starts over here. */
+  /* The blob does not carry the epoch count, which starts over here. */
   adr_epoch_restart (s, s->samples_in);
   s->cn0_seen = dp_dll_get_lock_decisions (s->dll);
   adr_status_resume (s);

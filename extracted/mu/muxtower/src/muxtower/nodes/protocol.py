@@ -67,9 +67,20 @@ METHOD_SINCE = {
     "thinking": 12,
     "restricted_approve": 13, "restricted_input": 13,
     "linked_file": 14,
+    "owner_wrote": 16,
 }  # fmt: skip
-PROTOCOL = 14
-assert PROTOCOL == max(METHOD_SINCE.values())
+# What a node's agent gives `create_trigger` and `change_trigger` for a timer: a hub from before drops the fields
+# unsaid and would make a trigger for outside events, so the node refuses them itself (`nodes/client.py`).
+TIMERS_SINCE = 15
+TIMER_ARGS = frozenset({"at", "every", "daily", "until", "fresh"})
+TIMER_ACTIONS = frozenset({"nothing_new", "done"})
+# What a node's agent gives `create_trigger` for a timer that does not simply go into its own session: a hub from before
+# drops them unsaid and would make a plain one of it. It also reads none of the words such timers are told with
+# (`triggers/routes.py` leaves them out for an older node).
+PLACES_SINCE = 16
+PLACE_ARGS = frozenset({"new_session", "only_push"})  # `fresh` and `to` it refuses itself
+PROTOCOL = 16
+assert PROTOCOL == max(*METHOD_SINCE.values(), TIMERS_SINCE, PLACES_SINCE)
 OLDEST = 1  # the oldest it still speaks
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 CLOSE_REVOKED = 4401  # the hub no longer knows this node: it should stop trying
@@ -85,7 +96,7 @@ METHODS = frozenset({
     "send_if_no_dialog", "account_logins", "start_account_login", "account_login_screen", "account_login_input",
     "resolve_unsent", "interrupt", "session_usage", "fresh_start", "side_chat", "send_held_input",
     "box_state", "list_folders", "thinking", "restricted_approve", "restricted_input",
-    "linked_file",
+    "linked_file", "owner_wrote",
 })  # fmt: skip
 
 
@@ -104,6 +115,8 @@ def supports(version: int, method: str) -> bool:
 # thinking: a thought of one of its sessions' conversations, whole (`sessions/thoughts.py`); read only.
 # linked_file: a file one of its sessions' agents linked in a reply (`nodes/linked_file.py`): `stat`, or `read` a piece
 # of at most 700 KB; read only. An older node's sessions have no `Capabilities.linked_files`.
+# owner_wrote: the owner just handed a Todo item to one of its sessions: their words (`sessions/owner_words.py`), by the
+# node's own clock. An older node is not told: it keeps no such time.
 # claude_conversation: a Remote Control session's conversation there, before it is continued in a terminal
 # (`continuing/place.py`); read only.
 

@@ -107,7 +107,7 @@ class RunCreateMixin:
                     "branch. They mean different things and a guess is stored as a "
                     "claim. If this run CONSUMED the parent's output rather than "
                     "re-attempting it (an eval of its checkpoint, training on its "
-                    "rollouts), that is a lineage edge, not parentage: use "
+                    "rollouts), that is a lineage relation, not parentage: use "
                     "`probe lineage add --relation consumes`."
                 )
             body["parent_run_id"] = parent_run_id

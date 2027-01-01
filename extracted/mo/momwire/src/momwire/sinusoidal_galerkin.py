@@ -357,6 +357,7 @@ import warnings
 
 import numpy as np
 
+from . import _point_gap
 from . import _below_interface, _crossing_fill, _field_ground, _ground_mirror
 from . import _medium_spec, _schedule, _sinusoidal_mp, _sommerfeld, _sommerfeld_below
 from . import _wire_loading, _wire_spec
@@ -6835,7 +6836,9 @@ class SinusoidalGalerkinSolver(SinusoidalSolver):
         # whose current reads exactly zero has no V/I, and is refused by name.
         z_per_port = port_impedances(voltages, currents)
         Z_drive = z_per_port[0] if self.n_ports == 1 else z_per_port
-        return Z_drive, alpha
+        return _point_gap.advised(
+            self, (Z_drive, alpha), ("feeds", "junction_ports", "node_ports")
+        )
 
     def compute_y_matrix(self) -> np.ndarray:
         """Short-circuit admittance matrix over [gap feeds…, junction ports…].
@@ -6939,4 +6942,9 @@ class SinusoidalGalerkinSolver(SinusoidalSolver):
         # Up front, so an undriven deck refuses even at an empty sweep.
         refuse_undriven(self._port_voltages())
         k_array = np.asarray(k_array, dtype=float)
-        return self._impedances_per_k(k_array, self._swept_z_out(k_array, self.n_ports))
+        return _point_gap.advised_swept(
+            self,
+            self._impedances_per_k(k_array, self._swept_z_out(k_array, self.n_ports)),
+            k_array,
+            ("feeds", "junction_ports", "node_ports"),
+        )

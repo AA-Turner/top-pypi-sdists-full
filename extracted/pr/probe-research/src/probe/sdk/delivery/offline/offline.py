@@ -467,7 +467,7 @@ def open_offline_run(
         say_waiting(waiting_session, ref, body.get("name"), directory, sent_when="`probe sync` runs")
     if skipped or not fallback:
         _diagnostics.warn(
-            "probe: an offline run records metrics, spans, artifacts, config updates, what "
+            "probe: an offline run records metrics, timeline events, files, config updates, what "
             "it reads and writes, and its close; code snapshot, output capture (file "
             "uploads) and hardware metrics are skipped offline"
             + (f" (ignored: {', '.join(skipped)})" if skipped else "")
@@ -699,6 +699,7 @@ def _open_offline_handle(
         "id": ref,
         "slug": None,
         "name": body.get("name") or f"offline-{key[:8]}",
+        "description": body.get("description"),
         "status": "running",
         "config": body.get("config") or {},
         "tags": body.get("tags") or [],
@@ -712,11 +713,20 @@ def _open_offline_handle(
         "liveness_mode": liveness_mode,
     }
     run = run_class(client, data)
+    run._is_description_kept = is_description_kept(body)
     run._hold_run_lock(process_bound=True)
     from ...run.launch import open_runs as _open_runs
 
     _open_runs.opened(run)  # counted like an online run (F5 binding)
     return run
+
+
+def is_description_kept(body: dict) -> bool:
+    """Whether the create ``body`` says somebody wrote the run's description, so the server keeps it over a joining
+    script's. Undeclared words are somebody's; Probe's own (`composed`) are a placeholder."""
+    from ... import agent_session
+
+    return bool(str(body.get("description") or "").strip()) and body.get("authored_by") != agent_session.AUTHORSHIP_COMPOSED
 
 
 def _offline_body(body: dict, *, started_at: str, owner: str) -> dict:

@@ -1,0 +1,65 @@
+[package]
+autotests = false
+name = "chematic-mol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "MOL/SDF V2000 and V3000 parser and writer for chematic, and other chemical file formats. Pure Rust"
+keywords = ["sdf", "mol", "ctfile", "cheminformatics", "chemistry"]
+categories = ["science", "science::computational-chemistry::cheminformatics", "parser-implementations", "encoding"]
+readme = "README.md"
+homepage.workspace = true
+documentation = "https://docs.rs/chematic-mol"
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# Adapter connecting the existing CIF reader/writer to chematic-crystal's
+# PeriodicStructure. Off by default -- chematic-mol has no `[features]`
+# table until this crate; this is its first optional dependency. See
+# docs/rfcs/chematic_crystal_foundation.md's "CIF migration" section for
+# why this was deferred and the sketch this implements.
+crystal = ["dep:chematic-crystal"]
+# Standard IUPAC InChI and InChIKey output in the conversion hub (builds the
+# vendored InChI C library; not for WASM). Without it the hub still reads InChI.
+native-inchi = ["chematic-inchi/native-inchi"]
+
+[dependencies]
+chematic-core        = { path = "../chematic-core",        version = "1.4.2" }
+chematic-3d           = { path = "../chematic-3d",           version = "1.4.2" }
+chematic-rxn         = { path = "../chematic-rxn",         version = "1.4.2" }
+chematic-perception  = { path = "../chematic-perception",  version = "1.4.2" }
+chematic-smiles      = { path = "../chematic-smiles",      version = "1.4.2" }
+chematic-depict      = { path = "../chematic-depict",      version = "1.4.2" }
+chematic-chem        = { path = "../chematic-chem",        version = "1.4.2" }
+chematic-inchi       = { path = "../chematic-inchi",       version = "1.4.2" }
+chematic-fp          = { path = "../chematic-fp",          version = "1.4.2", default-features = false }
+chematic-crystal     = { path = "../chematic-crystal",     version = "1.4.2", optional = true }
+serde_json           = { version = "1.0", features = ["float_roundtrip"] }
+serde                = { version = "1.0", features = ["derive"] }
+memchr               = "2.8"
+roxmltree            = "0.21.2"
+flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Path-only (no `version`): see chematic-smiles/Cargo.toml's dev-dependencies
+# comment -- a version-pinned dev-dependency must resolve against the
+# registry at `cargo publish` time, which a forward reference can't satisfy.
+chematic-smarts = { path = "../chematic-smarts" }
+
+[[example]]
+name = "cif_molecules_dump"
+required-features = ["crystal"]
+
+[[example]]
+name = "space_group_cod_check"
+required-features = ["crystal"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

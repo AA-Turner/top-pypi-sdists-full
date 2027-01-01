@@ -183,7 +183,7 @@ def _get_write_op(op: dict) -> WriteOp | None:
 def _run_window(entries, client_for, limit, run_ref, skips, already) -> list:
     """The uploads of a run's outbox that may move ahead of the serial pass. Per run, the
     uploads at the head of its queue, passing only metric and sample writes (`_passes_uploads`; at most
-    `UPLOADS_PAST_SAMPLES` uploads past a sample write), each file name once. Anything else ends that run's window: a span its upload cites, a reference row
+    `UPLOADS_PAST_SAMPLES` uploads past a sample write), each file name once. Anything else ends that run's window: an event its upload cites, a reference row
     of the same name, another version of the same file, an op that failed before (it goes alone,
     its successors wait), an op the serial pass would not attempt now, the run's close. So an
     upload never lands before an op it could depend on and two versions of a file land in queue

@@ -1,10 +1,14 @@
-from xsdata.codegen.mixins import ContainerInterface
+from typing import TYPE_CHECKING
+
 from xsdata.codegen.models import Attr, Class, Extension, get_tag
 from xsdata.codegen.utils import ClassUtils
 from xsdata.logger import logger
-from xsdata.models.enums import Tag
+from xsdata.models.enums import COMMON_SCHEMA_DIR, Tag
 from xsdata.utils import collections
 from xsdata.utils.collections import group_by
+
+if TYPE_CHECKING:
+    from xsdata.codegen.container import ClassContainer
 
 
 class ClassValidator:
@@ -16,7 +20,7 @@ class ClassValidator:
 
     __slots__ = "container"
 
-    def __init__(self, container: ContainerInterface):
+    def __init__(self, container: "ClassContainer"):
         """Initialize the class validator."""
         self.container = container
 
@@ -63,7 +67,8 @@ class ClassValidator:
         If a class is defined more than once, keep either
         the one that was in redefines or overrides, or the
         last definition. If a class was redefined merge
-        circular group attrs and extensions.
+        circular group attrs and extensions, starting from
+        the definition closest to the winner.
 
         In order for two classes to be duplicated they must
         have the same qualified name and be derived from the
@@ -78,7 +83,7 @@ class ClassValidator:
 
             index = cls.select_winner(items.copy())
 
-            if index == -1:
+            if index == -1 and cls.is_conflict(items):
                 logger.warning(
                     "Duplicate type %s, will keep the last defined",
                     items[0].qname,
@@ -86,11 +91,30 @@ class ClassValidator:
 
             winner = items.pop(index)
 
-            for item in items:
+            for item in reversed(items):
                 classes.remove(item)
 
                 if winner.container == Tag.REDEFINE:
                     cls.merge_redefined_type(item, winner)
+
+    @classmethod
+    def is_conflict(cls, classes: list[Class]) -> bool:
+        """Return whether the duplicate classes come from unrelated schemas.
+
+        Schemas often bring their own copy of a bundled schema, and wsdl
+        operations can share a message.
+
+        Args:
+            classes: A list of classes with the same qualified name
+
+        Returns:
+            The bool result.
+        """
+        bundled = COMMON_SCHEMA_DIR.as_uri()
+        locations = {item.location for item in classes}
+        return len(locations) > 1 and not any(
+            location.startswith(bundled) for location in locations
+        )
 
     @classmethod
     def merge_redefined_type(cls, source: Class, target: Class):
@@ -119,6 +143,7 @@ class ClassValidator:
 
         Classes that were extracted from in xs:override/xs:redefined
         containers have priority, otherwise pick the last in the list.
+        Included schemas come first, so the last container is the outermost.
 
         Args:
             candidates: A list of duplicate class instances
@@ -126,8 +151,8 @@ class ClassValidator:
         Returns:
             The index of winner class or -1 if there is no clear winner.
         """
-        for index, item in enumerate(candidates):
-            if item.container in (Tag.OVERRIDE, Tag.REDEFINE):
+        for index in reversed(range(len(candidates))):
+            if candidates[index].container in (Tag.OVERRIDE, Tag.REDEFINE):
                 return index
 
         return -1

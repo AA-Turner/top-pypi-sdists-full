@@ -12,15 +12,12 @@ import os
 import sys
 import threading
 import warnings
-from probe.foundation.agent_command import AGENT_COMMAND
+from probe.foundation.agent_command import SIGN_IN_HINT, to_person_commands
 from probe.foundation.signal_safe import post_to_caller
 
 #: Never swallowed: Ctrl-C and a deliberate exit. Anything else (a warnings-as-errors filter, a
 #: broken hook, a torn-down interpreter) is ours to absorb.
 _STOPS = (KeyboardInterrupt, SystemExit)
-#: How a missing or rejected credential is fixed from the chat. A copy of `probe.sdk.session_marker.SIGN_IN_HINT`,
-#: which the hooks vendor stdlib-only; tests/test_sign_in_hint_sync.py keeps the two equal.
-SIGN_IN_HINT = f"run `{AGENT_COMMAND} sign-in --json`"
 
 #: How long a warning waits for the source of the line it names (`_hold_source_line`), then prints without it.
 SOURCE_WAIT_S = 0.2
@@ -67,6 +64,16 @@ def print_messages_only():
         warnings.formatwarning = before
 
 
+def to_reader_words(text: str) -> str:
+    """A line written for an agent, as whoever reads this process's stderr needs it: a person at their own terminal gets
+    the command they type (`to_person_commands`). The rule is the SDK's, never imported from here: a signal may warn."""
+    said = to_person_commands(text)
+    if said == text:
+        return text
+    rule = sys.modules.get("probe.sdk.agent_session")
+    return said if rule is not None and rule.is_person(sys.stderr) else text
+
+
 def warn(message: str, *, stacklevel: int = 2) -> None:
     """Emit a warning that cannot raise, whatever the warning filters say.
 
@@ -79,6 +86,7 @@ def warn(message: str, *, stacklevel: int = 2) -> None:
     if post_to_caller(lambda: warn(message, stacklevel=get_user_stacklevel())):
         return
     try:
+        message = to_reader_words(message)
         stacklevel = _skip_wrapper_frames(stacklevel)
         if not streams_allowed():
             _write_fd2(message, stacklevel + 1)

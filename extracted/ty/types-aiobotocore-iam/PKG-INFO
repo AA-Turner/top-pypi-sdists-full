@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: types-aiobotocore-iam
-Version: 3.10.0
-Summary: Type annotations for aiobotocore IAM 3.10.0 service generated with mypy-boto3-builder 8.12.0
+Version: 3.11.0
+Summary: Type annotations for aiobotocore IAM 3.11.0 service generated with mypy-boto3-builder 8.12.0
 Author-email: Vlad Emelianov <vlad.emelianov.nz@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/youtype/mypy_boto3_builder
@@ -43,7 +43,7 @@ Dynamic: license-file
 ![boto3.typed](https://github.com/youtype/mypy_boto3_builder/raw/main/logo.png)
 
 Type annotations for
-[aiobotocore IAM 3.10.0](https://pypi.org/project/aiobotocore/) compatible with
+[aiobotocore IAM 3.11.0](https://pypi.org/project/aiobotocore/) compatible with
 [VSCode](https://code.visualstudio.com/),
 [PyCharm](https://www.jetbrains.com/pycharm/),
 [Emacs](https://www.gnu.org/software/emacs/),
@@ -108,7 +108,7 @@ You can generate type annotations for `aiobotocore` package locally with
 isolation.
 
 1. Run mypy-boto3-builder in your package root directory:
-   `uvx --with 'aiobotocore==3.10.0' mypy-boto3-builder`
+   `uvx --with 'aiobotocore==3.11.0' mypy-boto3-builder`
 2. Select `aiobotocore` AWS SDK.
 3. Add `IAM` service.
 4. Use provided commands to install generated packages.
@@ -367,6 +367,11 @@ from types_aiobotocore_iam.paginator import (
     ListUserTagsPaginator,
     ListUsersPaginator,
     ListVirtualMFADevicesPaginator,
+    ListWorkloadIdentityProviderOutboundSignersPaginator,
+    ListWorkloadIdentityProviderTagsPaginator,
+    ListWorkloadIdentityProvidersPaginator,
+    ListWorkloadIdentityTemplateTagsPaginator,
+    ListWorkloadIdentityTemplatesPaginator,
     SimulateCustomPolicyPaginator,
     SimulatePrincipalPolicyPaginator,
 )
@@ -452,6 +457,21 @@ async with session.create_client("iam") as client:
     list_users_paginator: ListUsersPaginator = client.get_paginator("list_users")
     list_virtual_mfa_devices_paginator: ListVirtualMFADevicesPaginator = client.get_paginator(
         "list_virtual_mfa_devices"
+    )
+    list_workload_identity_provider_outbound_signers_paginator: ListWorkloadIdentityProviderOutboundSignersPaginator = client.get_paginator(
+        "list_workload_identity_provider_outbound_signers"
+    )
+    list_workload_identity_provider_tags_paginator: ListWorkloadIdentityProviderTagsPaginator = (
+        client.get_paginator("list_workload_identity_provider_tags")
+    )
+    list_workload_identity_providers_paginator: ListWorkloadIdentityProvidersPaginator = (
+        client.get_paginator("list_workload_identity_providers")
+    )
+    list_workload_identity_template_tags_paginator: ListWorkloadIdentityTemplateTagsPaginator = (
+        client.get_paginator("list_workload_identity_template_tags")
+    )
+    list_workload_identity_templates_paginator: ListWorkloadIdentityTemplatesPaginator = (
+        client.get_paginator("list_workload_identity_templates")
     )
     simulate_custom_policy_paginator: SimulateCustomPolicyPaginator = client.get_paginator(
         "simulate_custom_policy"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -9,6 +9,7 @@ import json
 import re
 
 from lib.core.common import getSafeExString
+from lib.core.compat import RecursionError
 from lib.core.data import logger
 from lib.core.enums import HTTP_HEADER
 from lib.core.settings import CUSTOM_INJECTION_MARK_CHAR
@@ -30,7 +31,7 @@ MAX_REF_DEPTH = 25
 def _loadSpec(content):
     try:
         return json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         if yaml is None:
             errMsg = "the provided OpenAPI/Swagger specification is not JSON and the optional "
             errMsg += "'pyyaml' module (needed for YAML specifications) is not available"
@@ -38,7 +39,7 @@ def _loadSpec(content):
         try:
             return yaml.safe_load(content)
         except Exception as ex:
-            raise ValueError("not valid JSON nor YAML (%s)" % getSafeExString(ex))
+            raise ValueError("neither valid JSON nor YAML (%s)" % getSafeExString(ex))
 
 def _resolve(spec, node, seen=None, depth=0):
     seen = seen or set()
@@ -65,9 +66,10 @@ def _resolve(spec, node, seen=None, depth=0):
 EXAMPLE_MAX_DEPTH = 8   # request examples do not need deep nesting; caps runaway synthesis on large specs
 
 def _example(spec, schema, seen=None, depth=0, cache=None):
-    # 'cache' memoizes the synthesized example per $ref across the whole run - big real-world specs
-    # (Stripe/GitHub/k8s) reuse the same large schemas across thousands of operations, so without this
-    # the extraction is exponential. 'depth' caps recursion for deeply nested / self-referential schemas.
+    # 'cache' memoizes the synthesized example per $ref inside a single request - without it schemas referring
+    # to each other are expanded exponentially. It is not shared between requests, as an example cut short (at
+    # a $ref cycle or by the 'depth' cap) is only good for the place where it was cut. 'seen' holds the $refs
+    # being expanded, so a self-referential schema stops at its first repetition.
     seen = seen or set()
     if cache is None:
         cache = {}
@@ -76,10 +78,15 @@ def _example(spec, schema, seen=None, depth=0, cache=None):
     ref = schema.get("$ref") if isinstance(schema, dict) else None
     if not isinstance(ref, six.string_types):             # only a string $ref is a valid (hashable) cache key
         ref = None
-    if ref is not None and ref in cache:
-        return cache[ref]
+    if ref is not None:
+        if ref in seen:
+            return "1"
+        if ref in cache:
+            return cache[ref]
 
     schema = _resolve(spec, schema or {}, seen, depth)
+    if ref is not None:
+        seen = seen | set([ref])
     if not isinstance(schema, dict):
         return "1"
 
@@ -95,24 +102,27 @@ def _example(spec, schema, seen=None, depth=0, cache=None):
     elif isinstance(schema.get("enum"), list) and schema["enum"]:
         value = schema["enum"][0]
     else:
-        combinator = next((_ for _ in ("allOf", "oneOf", "anyOf") if schema.get(_)), None)
-        if combinator:
-            if combinator == "allOf":
-                merged = {}
-                for sub in schema[combinator]:
-                    part = _example(spec, sub, seen, depth + 1, cache)
-                    if isinstance(part, dict):
-                        merged.update(part)
-                value = merged if merged else _example(spec, schema[combinator][0], seen, depth + 1, cache)
-            else:
-                value = _example(spec, schema[combinator][0], seen, depth + 1, cache)
+        properties = schema.get("properties")
+        fields = dict((name, _example(spec, sub, seen, depth + 1, cache)) for name, sub in (properties if isinstance(properties, dict) else {}).items())
+
+        # Note: combinators can stand next to each other and next to 'properties', where all of them describe the same
+        # object - from the most general ("allOf", e.g. a base schema) to the most specific (picked "oneOf"/"anyOf")
+        subs = lambda combinator: schema[combinator] if isinstance(schema.get(combinator), list) else []
+        bases = [_example(spec, sub, seen, depth + 1, cache) for sub in subs("allOf")]
+        picked = [_example(spec, sub, seen, depth + 1, cache) for sub in subs("oneOf")[:1] + subs("anyOf")[:1]]
+
+        if bases or picked:
+            merged = {}
+            for part in bases + [fields] + picked:
+                if isinstance(part, dict):
+                    merged.update(part)
+            value = merged if merged else (bases + picked)[0]
         else:
             _type = schema.get("type")
             if isinstance(_type, list):                    # OpenAPI 3.1 allows a list of types (e.g. ["string", "null"])
                 _type = next((_ for _ in _type if _ != "null"), None)
             if _type == "object" or ("properties" in schema and not _type):
-                properties = schema.get("properties")
-                value = dict((name, _example(spec, sub, seen, depth + 1, cache)) for name, sub in (properties if isinstance(properties, dict) else {}).items())
+                value = fields
             elif _type == "array":
                 value = [_example(spec, schema.get("items") or {}, seen, depth + 1, cache)]
             elif _type in ("integer", "number"):
@@ -233,7 +243,6 @@ def openApiTargets(content, origin=None, tags=None):
         rootBase = origin.rstrip('/') if isinstance(origin, six.string_types) else ""
     isV2 = "swagger" in spec and "openapi" not in spec
     retVal = []
-    cache = {}   # $ref -> synthesized example, shared across all operations (large specs reuse schemas)
 
     for path, item in (spec.get("paths") or {}).items():
         item = _resolve(spec, item)                       # a Path Item object may itself be a $ref
@@ -243,7 +252,8 @@ def openApiTargets(content, origin=None, tags=None):
         for method, operation in item.items():
             if str(method).lower() not in _METHODS or not isinstance(operation, dict):   # str(): YAML keys can be non-string (e.g. 404, 'on'->bool)
                 continue
-            if tagSet is not None and not (tagSet & set(_ for _ in (operation.get("tags") or []) if isinstance(_, six.string_types))):
+            declared = operation.get("tags")
+            if tagSet is not None and not (tagSet & set(_ for _ in (declared if isinstance(declared, list) else [declared]) if isinstance(_, six.string_types))):
                 continue                                  # '--openapi-tags' filter: operation carries none of the requested tags
             try:
                 # effective base URL with OpenAPI precedence: operation 'servers' > path-item 'servers' > root
@@ -282,8 +292,8 @@ def openApiTargets(content, origin=None, tags=None):
                     if explicit is not _NO_EXAMPLE:
                         value = _scalar(explicit)
                     else:
-                        schema = param.get("schema") or {"type": param.get("type", "string")}
-                        value = _scalar(_example(spec, schema, cache=cache))
+                        schema = param.get("schema") or param   # OpenAPI 2.0: type/enum/default/format live on the parameter itself
+                        value = _scalar(_example(spec, schema))
                     if location == "path":
                         # mark the filled path segment as a (custom) URI injection point - path parameters are
                         # prime REST injection targets; the value is encoded first so its own chars add no mark
@@ -324,7 +334,7 @@ def openApiTargets(content, origin=None, tags=None):
                 url = re.sub(r"\{[^}]+\}", "1", url)                # any leftover template var (undefined path OR server variable) -> "1"
 
                 if not re.match(r"(?i)[a-z][a-z0-9+.-]*://", url):   # no scheme/host -> unscannable relative URL
-                    logger.warning("skipping OpenAPI operation '%s %s' (unable to resolve an absolute target URL; provide the specification by URL or add a 'servers'/'host' entry)" % (str(method).upper(), path))
+                    logger.warning("skipping OpenAPI operation '%s %s' (unable to resolve an absolute target URL, rerun with option '--openapi-base')" % (str(method).upper(), path))
                     continue
 
                 data = None
@@ -339,7 +349,7 @@ def openApiTargets(content, origin=None, tags=None):
                         mediaType = content_[picked] if isinstance(content_[picked], dict) else {}
                         example = _explicitExample(spec, mediaType)   # media-type-level example/examples wins over schema synthesis
                         if example is _NO_EXAMPLE:
-                            example = _example(spec, mediaType.get("schema") or {}, cache=cache)
+                            example = _example(spec, mediaType.get("schema") or {})
                         if "json" in picked:
                             data = _noMark(json.dumps(example, default=str))
                             headers.append((HTTP_HEADER.CONTENT_TYPE, "application/json"))
@@ -355,7 +365,7 @@ def openApiTargets(content, origin=None, tags=None):
                 elif isinstance(operation.get("parameters"), list) or isV2:
                     for param in params:                   # Swagger v2 in:"body"
                         if isinstance(param, dict) and param.get("in") == "body":
-                            example = _example(spec, param.get("schema") or {}, cache=cache)
+                            example = _example(spec, param.get("schema") or {})
                             data = _noMark(json.dumps(example, default=str))
                             headers.append((HTTP_HEADER.CONTENT_TYPE, "application/json"))
 

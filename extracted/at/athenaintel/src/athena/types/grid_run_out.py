@@ -4,6 +4,7 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .grid_run_from_grid_out import GridRunFromGridOut
 from .grid_run_monitor_out import GridRunMonitorOut
 from .grid_run_out_depth import GridRunOutDepth
 from .grid_run_out_kind import GridRunOutKind
@@ -34,6 +35,11 @@ class GridRunOut(UniversalBaseModel):
     finished_at: typing.Optional[str] = pydantic.Field(default=None)
     """
     When it ended (ISO 8601).
+    """
+
+    from_grid: typing.Optional[GridRunFromGridOut] = pydantic.Field(default=None)
+    """
+    With `find`: the rows of another Grid it looks for something for. Null when it looks on its own.
     """
 
     id: str = pydantic.Field()

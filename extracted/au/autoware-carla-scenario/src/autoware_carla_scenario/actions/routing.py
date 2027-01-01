@@ -69,6 +69,8 @@ from ._trajectory_run import (
 )
 from ..control_domain import ControlDomain, movement_of
 from .base import TickTiming
+from ..number_settings import finite_number_setting, is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -414,6 +416,17 @@ class RoutingAction(TrajectoryRun):
             :class:`~.follow_speed.FollowSpeedAction` changes the pace of
             such a run later (see :class:`~._trajectory_run.TrajectoryRun`,
             **Speed profile**).
+        lane_offset_m: In ``driver`` mode, the lateral offset (m, left of the
+            lane centre: acs's ``t``, positive left) the entity's driver keeps
+            while it drives the route, as a scenario_simulator_v2 NPC spawned
+            with a lane offset keeps it along its route (a bicycle near the
+            road's edge).  Given to the backend
+            (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.set_lane_offset`)
+            just before the route, and kept after the route ends, as
+            scenario_simulator_v2 keeps it.  ``None`` (default) leaves the
+            driver's offset as it is.  Not for an externally driven ego, whose
+            stack keeps its own place in the lane, nor a pedestrian, which
+            walks its own way (both warned of and left as they are).
 
     Raises:
         ValueError: Without a goal or a trajectory, with both, with
@@ -422,12 +435,15 @@ class RoutingAction(TrajectoryRun):
             speed that is a boolean or not finite and positive, a *speed* or
             turn-back threshold that is negative or not finite (or, a
             turn-back one, a boolean), an *acceleration* or *initial_speed*
-            in ``driver`` mode, a *cross_factor* that is a boolean or outside
-            0..1, a *mode* that names no :class:`RoutingMode`, or what
+            in ``driver`` mode, a *lane_offset_m* that is not a finite number
+            (a boolean included), or given in a mode other than ``driver``, a
+            *cross_factor* that is a boolean or outside 0..1, a *mode* that
+            names no :class:`RoutingMode`, or what
             :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
     _stop_at_goal: bool
+    _lane_offset_m: Optional[float]
     _finishing: bool
     _finish_m: Optional[float]
     _goal: Optional[Lanelet2Pose]
@@ -488,6 +504,7 @@ class RoutingAction(TrajectoryRun):
         initial_speed: Optional[float] = None,
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
+        lane_offset_m: Optional[float] = None,
     ) -> None:
         # A name as text ("POSITION") is not DRIVER and matched no mode (#3296).
         mode = enum_setting("mode", RoutingMode, mode)
@@ -496,39 +513,39 @@ class RoutingAction(TrajectoryRun):
         # be read as 1 m/s (#2532).
         if (
             isinstance(walking_speed, bool)
-            or not math.isfinite(walking_speed)
+            or not is_finite(walking_speed)
             or walking_speed <= 0.0
         ):
             raise ValueError(
-                f"walking_speed must be finite and positive, not {walking_speed!r}"
+                f"walking_speed must be finite and positive, not {shown(walking_speed)}"
             )
         # A boolean turn-back threshold would read as 0 or 1, too (#2597).
         if turn_back_ttc_s is not None and (
             isinstance(turn_back_ttc_s, bool)
-            or not math.isfinite(turn_back_ttc_s)
+            or not is_finite(turn_back_ttc_s)
             or turn_back_ttc_s < 0.0
         ):
             raise ValueError(
                 "turn_back_ttc_s must be finite and not negative, "
-                f"not {turn_back_ttc_s!r}"
+                f"not {shown(turn_back_ttc_s)}"
             )
         if turn_back_distance_m is not None and (
             isinstance(turn_back_distance_m, bool)
-            or not math.isfinite(turn_back_distance_m)
+            or not is_finite(turn_back_distance_m)
             or turn_back_distance_m < 0.0
         ):
             raise ValueError(
                 "turn_back_distance_m must be finite and not negative, "
-                f"not {turn_back_distance_m!r}"
+                f"not {shown(turn_back_distance_m)}"
             )
         if (
             isinstance(turn_back_within_m, bool)
-            or not math.isfinite(turn_back_within_m)
+            or not is_finite(turn_back_within_m)
             or turn_back_within_m < 0.0
         ):
             raise ValueError(
                 "turn_back_within_m must be finite and not negative, "
-                f"not {turn_back_within_m!r}"
+                f"not {shown(turn_back_within_m)}"
             )
         if cross_factor is not None:
             share: float = cross_factor
@@ -566,6 +583,18 @@ class RoutingAction(TrajectoryRun):
                 "followed in follow or position mode; driver mode sets its "
                 "driver's target speed only"
             )
+        kept_offset: Optional[float] = None
+        if lane_offset_m is not None:
+            # A boolean, a string or a NaN would be kept as no offset meant.
+            kept_offset = finite_number_setting("lane_offset_m", lane_offset_m)
+            if mode is not RoutingMode.DRIVER:
+                # follow/position put the entity on the trajectory itself:
+                # its offset is the trajectory's to say.
+                raise ValueError(
+                    f"{label}: lane_offset_m is kept by the entity's driver "
+                    "(driver mode); in follow or position mode the trajectory "
+                    "itself says where in the lane it goes"
+                )
         stops = tuple(waypoints)
         route: Trajectory = _goal_route(label, stops, goal, trajectory)
         if trajectory is not None and stops:
@@ -597,6 +626,7 @@ class RoutingAction(TrajectoryRun):
         )
         self._goal = goal
         self._stop_at_goal = bool_setting("stop_at_goal", stop_at_goal)
+        self._lane_offset_m = kept_offset
         self._until_given = until is not None
         self._finishing = False
         self._finish_m = None
@@ -1026,6 +1056,8 @@ class RoutingAction(TrajectoryRun):
         if initial is None and self._resolved is not None:
             initial = self._start_pose
         route_start = self._route_start
+        if stops:
+            self._keep_lane_offset(world, entity, external)
         if stops and route_start is not None:
             begin: Lanelet2Pose = route_start
             logger.info(
@@ -1078,6 +1110,24 @@ class RoutingAction(TrajectoryRun):
         # handed over untimed is ended by its backend, where the vehicle uses
         # its path up (the TrafficManager's _end_route_at_path_end).
         self._route_held = True
+
+    def _keep_lane_offset(
+        self, world: "carla.World", entity: BackendDriven, external: bool
+    ) -> None:
+        """Give *entity*'s backend the lane offset to keep (*lane_offset_m*),
+        just before its route; an external stack's ego keeps its own."""
+        if self._lane_offset_m is None:
+            return
+        if external:
+            logger.warning(
+                "%s: '%s' is driven by an external stack, which keeps its own "
+                "place in the lane: lane_offset_m %.2f is not kept",
+                self.label,
+                str(self._entity_name),
+                self._lane_offset_m,
+            )
+            return
+        entity.set_lane_offset(world, self._lane_offset_m)
 
     def _hand_route(
         self,
@@ -1321,6 +1371,14 @@ class RoutingAction(TrajectoryRun):
             if not stops:
                 self._finished = True
                 return
+            if self._lane_offset_m is not None:
+                logger.warning(
+                    "%s: '%s' is a pedestrian, which walks its own way: "
+                    "lane_offset_m %.2f is not kept",
+                    self.label,
+                    str(self._entity_name),
+                    self._lane_offset_m,
+                )
             initial = self._initial_pose
             if initial is None and self._resolved is not None:
                 initial = self._start_pose

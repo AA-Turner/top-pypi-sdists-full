@@ -35,7 +35,6 @@ __all__ = [
     "PinAnchorKind",
     "PinErrorCode",
     "PinKind",
-    "PinMetricKind",
     "build_ref_key",
 ]
 
@@ -43,11 +42,13 @@ __all__ = [
 class PinKind(StrEnum):
     """What a pin shows: one view kind, the `kind` of its ref."""
 
+    #: A project pinned on the team's Projects list. The row's project_id is the target.
+    PROJECT = "project"
     #: An agent-written pane: {kind, pane_id}.
     PANE = "pane"
     #: One metric's line chart for an anchor's runs: {kind, anchor, metric_kind, metric_key}.
-    #: metric_kind is any kind a run logs (lowercase, 1-64 characters; the known ones are listed
-    #: below).
+    #: metric_kind is any kind a run logs (lowercase, 1-64 characters; `MetricKind` names Probe's
+    #: own).
     METRIC_CHART = "metric_chart"
     #: An anchor's whole Key metrics block: {kind, anchor}.
     KEY_METRICS = "key_metrics"
@@ -80,17 +81,6 @@ class PinAnchorKind(StrEnum):
     RUN = "run"
 
 
-class PinMetricKind(StrEnum):
-    """The metric kinds Probe names; a chart pin takes any kind a run logs."""
-
-    #: What a person's own code logs.
-    MODEL = "model"
-    #: Probe's machine telemetry rail (hw/).
-    HARDWARE = "hardware"
-    #: A mirrored W&B system rail (system/).
-    SYSTEM = "system"
-
-
 class PinErrorCode(StrEnum):
     """A refused pin call's `detail.code`."""
 
@@ -108,8 +98,8 @@ class PinErrorCode(StrEnum):
     NOT_A_PROJECT = "not_a_project"
 
 
-#: Views (every kind but run, experiment, task and dataset) a project can reach by adding: a new
-#: view past this many is refused. A restore or a move back can list more.
+#: Maximum number of views a person can pin inside a project. Projects, runs, experiments, tasks and
+#: datasets do not count toward this limit. A restore or a move back can list more.
 MAX_PINS_PER_PROJECT = 24
 #: Runs and experiments a project can reach by pinning (hidden ones included), counted apart from
 #: views. A restore or a move back can list more.

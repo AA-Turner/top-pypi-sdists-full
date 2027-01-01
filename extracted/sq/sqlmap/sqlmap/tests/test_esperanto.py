@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Regression suite for the DBMS-agnostic engine (extra/esperanto/), in two parts:
@@ -223,6 +223,26 @@ class TestEsperanto(unittest.TestCase):
         self.assertEqual(esp._splitRow("V3:414243", 1), (None, False))    # no terminator -> invalid
         self.assertEqual(esp._splitRow("V3:414243;", 1), (["ABC"], True))  # terminated -> valid
         self.assertEqual(esp._splitRow("V4:414243;", 1), (None, False))    # declared 4 != decoded 3
+
+    def test_long_literal(self):
+        # used as a paging bound (e.g. dump of a table without a key), while back-ends limit the depth and number of arguments
+        esp = Esperanto(_oracle())
+        esp.discover()
+        for length in (1, 99, 100, 101, 1500):
+            value = "ab" * length
+            self.assertEqual(sqlite3.connect(":memory:").execute("SELECT %s" % esp.buildLiteral(value)).fetchone()[0], value)
+        esp.dialect.concat = Cap("concat", "CONCAT({a},{b})", variadic="CONCAT")
+        self.assertTrue(all(_.count(",") < 254 for _ in re.findall(r"CONCAT\(((?:CHAR\(\d+\),?)+)\)", esp.buildLiteral("x" * 1500))))
+
+    def test_framing_length_of_non_bmp(self):
+        # U+1F600 + 'x' is 3 characters long for LEN() on SQL Server (UTF-16 code units), while 2 for the others
+        esp = Esperanto(lambda c: False)
+        esp._rowLenFramed = True
+        esp.dialect.charset = "utf-16-le"
+        value = b"\x3d\xd8\x00\xde\x78\x00".decode("utf-16-le")
+        self.assertEqual(esp._splitRow("V3:3DD800DE7800;", 1), ([value], True))
+        self.assertEqual(esp._splitRow("V2:3DD800DE7800;", 1), ([value], True))
+        self.assertEqual(esp._splitRow("V4:3DD800DE7800;", 1), (None, False))
 
     def test_host_native_integrity_parity(self):
         # hostExtract must mirror the native EXACT/AMBIGUOUS verdict: in a mode with no byte-exact
@@ -687,6 +707,13 @@ class TestEsperanto(unittest.TestCase):
         tabs = set(esp.enumerate("table", limit=10) or [])
         self.assertTrue(set(["alpha", "beta"]).issubset(tabs), "enumerate tables: %r" % tabs)
 
+        # a listing cut by the limit is flagged; one that ends exactly at the limit is not
+        self.assertEqual(len(esp.enumerate("table", limit=1)), 1)
+        self.assertTrue(any("capped at 1 entries" in _ for _ in esp.dialect.notes), esp.dialect.notes)
+        del esp.dialect.notes[:]
+        self.assertEqual(len(esp.enumerate("table", limit=2)), 2)
+        self.assertFalse(any("capped" in _ for _ in esp.dialect.notes), esp.dialect.notes)
+
     def test_dump(self):
         # row DATA byte-exact, including commas / quotes / unicode (hex framing keeps intact)
         con = sqlite3.connect(":memory:")
@@ -789,6 +816,28 @@ class TestEsperanto(unittest.TestCase):
         want = set([frozenset({"id": "1", "order": "a'b", "group by": "x,y"}.items())])
         self.assertTrue(dq["complete"] and got == want and esp.dialect.identQuote,
                         "quoted-identifier dump failed: %r" % dq["rows"])
+
+    def test_dump_with_binary_cell(self):
+        # an unreadable (binary) cell must not hide the other cells and rows of the table
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.execute("CREATE TABLE f (id INTEGER PRIMARY KEY, name TEXT, data BLOB)")
+        con.execute("INSERT INTO f VALUES (1, 'first', X'00FF41')")
+        con.execute("INSERT INTO f VALUES (2, 'second', 'text')")
+        con.commit()
+
+        def ask(cond):
+            try:
+                return con.execute("SELECT CASE WHEN (%s) THEN 1 ELSE 0 END" % cond).fetchone()[0] == 1
+            except sqlite3.DatabaseError:
+                return False
+        esp = Esperanto(ask)
+        esp.discover()
+        result = esp.dump("f", columns=["id", "name", "data"])
+        self.assertEqual([row[:2] for row in result["rows"]], [["1", "first"], ["2", "second"]])
+        self.assertEqual(result["rows"][1][2], "text")
+        self.assertIn(u"\uFFFD", result["rows"][0][2])
+        self.assertFalse(result["complete"])
 
     def test_strategy_handoff(self):
         # the frozen InferenceStrategy is a *sufficient* host interface, and immutable
@@ -991,6 +1040,67 @@ class TestEsperanto(unittest.TestCase):
         rows = (esp.dump("users") or {}).get("rows")
         self.assertEqual(rows, [["1", "luther", "a@b.c"], ["2", "admin", "p@w.n"], ["3", "wu", None]])
 
+    def test_disguise_catalog_stores_uppercase(self):
+        # Firebird/Oracle/DB2 catalogs hold unquoted names upper-cased, so the user-typed 'users' matches
+        # nothing there - the 'USERS' spelling must be tried before falling back to brute-forcing columns
+        esp = Esperanto(_disguisedOracle(blocked=r"pragma_table_info\(\W*CHAR\(117\)"))
+        esp.discover()
+        self.assertEqual(esp.columns("users"), ["id", "name", "email"])
+        self.assertFalse(any("brute" in _ for _ in esp.dialect.notes), esp.dialect.notes)
+
+    def test_banner_not_cut_short(self):
+        # identify() peeks only at the head of the version string; the --banner action must read it whole
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        long_banner = "SQLite 3.99.0 " + "x" * 136
+        con.create_function("sqlite_version", 0, lambda: long_banner)
+
+        def ask(cond):
+            try:
+                return con.execute("SELECT CASE WHEN (%s) THEN 1 ELSE 0 END" % cond).fetchone()[0] == 1
+            except Exception:
+                return False
+        esp = Esperanto(ask)
+        esp.discover()
+        esp.identify()
+        self.assertEqual(esp.banner(), long_banner)
+
+    def test_value_walk_completeness_by_count(self):
+        # no key, no row-id: the value walk can only LOSE rows (duplicates collapse), so a row count
+        # matching COUNT(*) proves it complete, while a collapse is reported (never silently "complete")
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.execute("CREATE TABLE d (a TEXT, b TEXT)")
+        con.execute("CREATE TABLE u (a TEXT, b TEXT)")
+        con.executemany("INSERT INTO d VALUES (?,?)", [("x", "1"), ("x", "1"), ("y", None)])
+        con.executemany("INSERT INTO u VALUES (?,?)", [("x", "1"), ("y", None)])
+        con.commit()
+
+        def ask(cond):
+            if re.search(r"\browid\b|_rowid_", cond, re.I):
+                return False                        # as if the back-end had no physical row-id
+            try:
+                return con.execute("SELECT CASE WHEN (%s) THEN 1 ELSE 0 END" % cond).fetchone()[0] == 1
+            except Exception:
+                return False
+        esp = Esperanto(ask)
+        esp.discover()
+        result = esp.dump("u", limit=10)
+        self.assertEqual((result["keyed_by"], result["complete"]), ("value", True))
+        self.assertFalse(any("value-keyset" in _ for _ in esp.dialect.notes), esp.dialect.notes)
+        result = esp.dump("d", limit=10)
+        self.assertEqual((result["keyed_by"], result["complete"], len(result["rows"])), ("value", False, 2))
+        self.assertTrue(any("identical rows collapse" in _ for _ in esp.dialect.notes), esp.dialect.notes)
+
+    def test_disguise_textcast_keeps_null(self):
+        # ClickHouse: CAST(NULL AS String) errors (and its CASE evaluates every branch), so a text cast
+        # failing on NULL would break every framed row holding a NULL cell - such a cast must be skipped
+        esp = Esperanto(_disguisedOracle(blocked=r"CAST\(\(NULL\) AS TEXT\)"))
+        esp.discover()
+        self.assertNotEqual(esp.dialect.textcast[0], "cast_text")
+        rows = (esp.dump("users") or {}).get("rows")
+        self.assertEqual(rows, [["1", "luther", "a@b.c"], ["2", "admin", "p@w.n"], ["3", "wu", None]])
+
     def test_disguise_gt_blocked_falls_to_between(self):
         # a WAF that strips '<'/'>' must not break bisection - retry via BETWEEN
         esp = Esperanto(_disguisedOracle(blocked=r">|<"))
@@ -1005,7 +1115,7 @@ class TestEsperanto(unittest.TestCase):
         # operator - keeping efficient log2 bisection alive.
         esp = Esperanto(_disguisedOracle(blocked=r">|<|BETWEEN"))
         esp.discover()
-        self.assertEqual(esp._comparator, "sign")
+        self.assertIn(esp._comparator, ("sign", "abs"))     # Note: SIGN() is not available in SQLite < 3.35
         self.assertEqual(esp.extract(_SECRET_EXPR), "admin")
         self.assertEqual(len((esp.dump("users") or {}).get("rows") or []), 3)   # ordered rung still pages all
 
@@ -1132,6 +1242,65 @@ def tearDownModule():
             _OPEN_CONNECTIONS.pop().close()
         except Exception:
             pass
+
+
+class EsperantoHandlerTest(unittest.TestCase):
+    def test_multiple_tables(self):
+        # -T users,creds
+        from _testutils import bootstrap
+        bootstrap()
+
+        from extra.esperanto import buildHandler
+        from lib.core.data import conf
+        from lib.core.data import kb
+
+        class _Engine(object):
+            class dialect:
+                notes = []
+
+            def columns(self, table, schema=None):
+                return {"users": ["id", "name"], "creds": ["hash"]}.get(table)
+
+            def dump(self, table, columns=None, schema=None, limit=None):
+                columns = self.columns(table) or []
+                return {"columns": columns, "rows": [["x"] * len(columns)], "complete": True, "exact": True}
+
+        class _Dumper(object):
+            tables = []
+
+            def dbTableValues(self, value):
+                self.tables.append(value["__infos__"]["table"])
+
+        old = dict((_, conf.get(_)) for _ in ("tbl", "db", "col", "dumper", "limitStop", "limitStart", "dumpWhere"))
+        handler = buildHandler()
+        handler._esp = _Engine()
+        handler._scopeFor = lambda table: None
+        try:
+            conf.tbl, conf.db, conf.col, conf.dumper, conf.limitStop, conf.limitStart, conf.dumpWhere = "users, creds", None, None, _Dumper(), 5, None, None
+            self.assertEqual(sorted(list(handler.getColumns().values())[0]), ["creds", "users"])
+            handler.dumpTable()
+            self.assertEqual(_Dumper.tables, ["users", "creds"])
+            self.assertEqual(conf.tbl, "users, creds")
+        finally:
+            kb.data.cachedColumns = {}
+            kb.data.dumpedTable = {}
+            for _ in old:
+                conf[_] = old[_]
+
+    def test_custom_queries_unsupported(self):
+        # --sql-query, --sql-shell and --sql-file used to reach the generic (DBMS-aware) code
+        from _testutils import bootstrap
+        bootstrap()
+
+        from extra.esperanto import buildHandler
+
+        handler = buildHandler()
+        messages = []
+        handler._unsupported = lambda what, retVal=None: messages.append(what)
+        self.assertIsNone(handler.sqlQuery("SELECT COUNT(*) FROM users"))
+        self.assertIsNone(handler.sqlShell())
+        self.assertIsNone(handler.sqlFile())
+        self.assertEqual(messages, ["run custom SQL queries"] * 3)
 
 
 if __name__ == "__main__":

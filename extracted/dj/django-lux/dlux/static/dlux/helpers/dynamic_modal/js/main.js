@@ -1,0 +1,937 @@
+/**
+ * Dlux Universal Dynamic Modals
+ * Handles loading combined tables and forms into a generic bootstrap modal.
+ */
+
+// Starts as soon as the document is parsed. This script is deferred, and deferred
+// scripts run before DOMContentLoaded, so the modal listens before any page
+// script's DOMContentLoaded handler asks for it (a project's ?modal= deep link
+// did, and its request was lost). Requests made even earlier wait in
+// window.DluxModalRequests (base_head.js) and are replayed below.
+(function (start) {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', start);
+    } else {
+        start();
+    }
+})(function initDynamicModals() {
+    if (window.__dluxDynamicModalsInitialized) return;
+    window.__dluxDynamicModalsInitialized = true;
+
+    const MODAL_STATE_KEY = 'dlux.dynamicModalState';
+    const modalEl = document.getElementById('universalDynamicModal');
+    if (!modalEl) return;
+
+    const modalBody = document.getElementById('universalDynamicModalBody');
+    const titleText = document.getElementById('dynamicModalTitleText');
+    const footer = document.getElementById('universalDynamicModalFooter');
+    const DEFAULT_LOADING_MIN_HEIGHT = 320;
+    const RELOCATED_FORM_ID = 'universalDynamicModalForm';
+
+    // Scripts that bind global events; markup carrying them never runs them twice.
+    function isCoreScript(script) {
+        return !!script.src && (
+            script.src.includes('dynamic_modals.js') ||
+            script.src.includes('context_menu/js/main.js') ||
+            script.src.includes('context_menu/js/section_manager.js')
+        );
+    }
+
+    function directModalChild(className) {
+        return Array.from(modalBody.children).find(child => child.classList.contains(className)) || null;
+    }
+
+    // Bootstrap fires `shown.bs.modal` when the dialog finishes opening, and
+    // `show()` is called before the fetch that fills it even goes out. So on a slow
+    // link — or with a large payload — the modal counts as "shown" long before the
+    // content lands, and anything that scanned on that event finds an empty body and
+    // never runs again. A refused form submit re-injects the body with no `shown`
+    // event at all. Announce the content instead of the dialog.
+    function notifyContentLoaded() {
+        modalBody.dispatchEvent(new CustomEvent('dlux:modal-content-loaded', { bubbles: true }));
+    }
+
+    // Custom/legacy AJAX fragments may still return their own Bootstrap modal
+    // header, body, and footer. Fold that chrome into the universal shell so the
+    // viewer sees one title, one scrolling body, and one persistent action footer.
+    function normalizeModalChrome() {
+        modalBody.removeAttribute('data-dlux-wizard-bound');
+        const embeddedHeader = directModalChild('modal-header');
+        const embeddedBody = directModalChild('modal-body');
+        const embeddedFooter = directModalChild('modal-footer');
+
+        if (embeddedHeader) {
+            const embeddedTitle = embeddedHeader.querySelector('.modal-title');
+            const normalizedTitle = embeddedTitle
+                ? embeddedTitle.textContent.replace(/\s+/g, ' ').trim()
+                : '';
+            if (normalizedTitle && titleText) {
+                titleText.textContent = normalizedTitle;
+            }
+            if (embeddedTitle) embeddedTitle.remove();
+            embeddedHeader.querySelectorAll('.btn-close, [data-bs-dismiss="modal"]').forEach(control => {
+                control.remove();
+            });
+
+            const hasContext = embeddedHeader.textContent.trim()
+                || embeddedHeader.querySelector('img, svg, .badge');
+            if (hasContext) {
+                embeddedHeader.classList.remove('modal-header', 'border-0', 'pb-0');
+                embeddedHeader.classList.add('dlux-modal-header-context', 'mb-3');
+                if (embeddedBody) embeddedBody.prepend(embeddedHeader);
+            } else {
+                embeddedHeader.remove();
+            }
+        }
+
+        if (embeddedFooter) {
+            embeddedFooter.setAttribute('data-dlux-modal-footer', '');
+        }
+
+        if (embeddedBody) {
+            embeddedBody.replaceWith(...Array.from(embeddedBody.childNodes));
+        }
+    }
+
+    // Footer starts hidden; syncModalFooter() reveals it only when the loaded
+    // content has a standard action bar to pin.
+    function resetModalFooter() {
+        if (!footer) return;
+        footer.innerHTML = '';
+        footer.style.display = 'none';
+    }
+
+    // Built-in action bars auto-detected for relocation:
+    //  - .dlux-form-actions  → auto-form template + crispy auto-helper
+    //  - .dlux-setup-wizard-actions → System Settings wizard FormActions
+    //  - .dlux-modal-form-actions   → _build_submit_actions / _build_wizard_actions
+    const BUILTIN_ACTION_SELECTOR =
+        '.dlux-form-actions, .dlux-setup-wizard-actions, .dlux-modal-form-actions';
+
+    // Dev opt-in: put `data-dlux-modal-footer` on ANY container in a custom modal
+    // template / options view to have it pinned into the sticky footer. It takes
+    // priority over the built-in bars. For custom buttons that need their own JS,
+    // bind via document-level delegation (the element is moved out of the modal body)
+    // or rely on the `form=` association added below for submit buttons.
+    const DEV_FOOTER_SELECTOR = '[data-dlux-modal-footer]';
+
+    // The records list a section-manager modal renders beneath its form.
+    const MODAL_LIST_SELECTOR = '[data-dlux-modal-list]';
+
+    // Relocate an action bar into the sticky modal footer so it stays on screen while
+    // the body scrolls. Every control in it is re-associated to the form via the
+    // `form=` attribute: submit buttons still fire the form's submit event the JS
+    // intercepts, and footer fields (the `is_active` toggle) stay in its FormData;
+    // left unassociated, a checked toggle was dropped and saved as False. The
+    // cancel/back button keeps the click listener attached earlier in
+    // attachListeners() (moving a node preserves its listeners).
+    //
+    // Resolution order:
+    //  1. an explicit [data-dlux-modal-footer] container (dev opt-in), else
+    //  2. the first built-in action bar.
+    // If nothing matches (tables / detail / dev-custom with no marker), the
+    // footer stays hidden.
+    function syncModalFooter() {
+        if (!footer) return;
+        resetModalFooter();
+
+        // A form shown above a records list keeps its own action bar: pinned to the
+        // footer it would read as the submit for the table it sits under.
+        if (modalBody.querySelector(MODAL_LIST_SELECTOR)) return;
+
+        const actions = modalBody.querySelector(DEV_FOOTER_SELECTOR)
+            || modalBody.querySelector(BUILTIN_ACTION_SELECTOR);
+        if (!actions) return;
+
+        const form = actions.closest('form') || modalBody.querySelector('form');
+        if (form) {
+            if (!form.id) form.id = RELOCATED_FORM_ID;
+            actions.querySelectorAll('button, input, select, textarea').forEach(control => {
+                if (!control.hasAttribute('form')) control.setAttribute('form', form.id);
+            });
+        }
+
+        if (actions.classList.contains('modal-footer')) {
+            footer.append(...Array.from(actions.childNodes));
+            actions.remove();
+        } else {
+            footer.appendChild(actions);
+        }
+        footer.style.display = '';
+    }
+
+    resetModalFooter();
+
+    let currentBaseUrl = '';
+    // What the modal is actually showing. Equal to currentBaseUrl until the
+    // modal navigates deeper (a section-manager table -> one of its records).
+    let currentLoadedUrl = '';
+    let activeLoadToken = 0;
+
+    // Views opened from inside the modal stack up, so Back steps out one view at
+    // a time (an entry -> its PDF history -> Back -> the entry) instead of
+    // closing the modal. The stack empties when the modal returns to the view it
+    // was opened on, and when it closes.
+    let navStack = [];
+    const headerBack = document.getElementById('dynamicModalBack');
+
+    // A view without a Back of its own gets the header one while it was reached
+    // from another view in the modal.
+    function syncHeaderBack() {
+        if (!headerBack) return;
+        headerBack.hidden = navStack.length === 0 || !!modalBody.querySelector('.dynamic-back-btn');
+    }
+
+    // Moving to another view keeps the modal open, so hide.bs.modal never fires
+    // and the unsaved-work guards behind it (forms, the PDF editor) would be
+    // skipped. They get a cancelable leave event instead; a listener that cancels
+    // it calls detail.proceed() once the user chooses to leave.
+    function leaveCurrentView(proceed) {
+        const event = new CustomEvent('dlux:dynamic_modal:leave', {
+            cancelable: true,
+            detail: { proceed: proceed },
+        });
+        if (modalEl.dispatchEvent(event)) proceed();
+    }
+
+    function navigateWithin(url, title, trigger = null) {
+        leaveCurrentView(function () {
+            if (currentLoadedUrl && currentLoadedUrl !== url) {
+                navStack.push({ url: currentLoadedUrl, title: titleText ? titleText.textContent : '' });
+            }
+            if (title && titleText) titleText.textContent = title;
+            openModalAndLoad(url, trigger);
+        });
+    }
+
+    // Back: the previous view in the modal, else the view the modal was opened
+    // on (a record list), else `fallbackUrl`. A modal opened straight at one
+    // record -- a row action firing dlux:dynamic_modal:open with that record's
+    // URL, which is how a modal-first project opens every view -- has nothing
+    // behind it, and reloading it just redrew the same view, so Back closes.
+    function goBack(fallbackUrl) {
+        const atBase = !currentBaseUrl || currentLoadedUrl === currentBaseUrl;
+        if (!navStack.length && atBase && !fallbackUrl) {
+            dynamicModal.hide();
+            return;
+        }
+        leaveCurrentView(function () {
+            const previous = navStack.pop();
+            if (previous) {
+                if (titleText && previous.title) titleText.textContent = previous.title;
+                openModalAndLoad(previous.url);
+                return;
+            }
+            openModalAndLoad(atBase ? fallbackUrl : currentBaseUrl);
+        });
+    }
+
+    function persistModalState() {
+        if (!currentBaseUrl) {
+            return;
+        }
+        try {
+            sessionStorage.setItem(MODAL_STATE_KEY, JSON.stringify({
+                url: currentBaseUrl,
+                title: titleText ? titleText.textContent : '',
+            }));
+        } catch (error) {
+            console.warn('Failed to persist dynamic modal state:', error);
+        }
+    }
+
+    function clearModalState() {
+        try {
+            sessionStorage.removeItem(MODAL_STATE_KEY);
+        } catch (error) {
+            console.warn('Failed to clear dynamic modal state:', error);
+        }
+    }
+
+    window.persistCurrentDynamicModalState = function() {
+        persistModalState();
+    };
+
+    function hasUsablePreviousFallback() {
+        return Array.from(modalBody.childNodes).some(node => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                return node.textContent.trim().length > 0;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) {
+                return false;
+            }
+            return !node.classList.contains('dynamic-modal-overlay')
+                && !node.classList.contains('dynamic-modal-loading-shell');
+        });
+    }
+
+    // Placeholder bars carry their size in data-* and get it through the CSSOM
+    // (applySkeletonSizes), so the markup holds no style attribute.
+    function skeletonBlock(width, height = '1rem') {
+        return `<span aria-hidden="true" class="d-block rounded dynamic-modal-skeleton" data-skeleton-width="${width}" data-skeleton-height="${height}"></span>`;
+    }
+
+    function applySkeletonSizes(root) {
+        root.querySelectorAll('.dynamic-modal-skeleton').forEach(block => {
+            block.style.width = block.dataset.skeletonWidth || '';
+            block.style.height = block.dataset.skeletonHeight || '';
+        });
+    }
+
+    function loadingLabel() {
+        return window.DLUX_STRINGS?.loading || 'Loading...';
+    }
+
+    // Initialize modal instance safely
+    const dynamicModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+
+    // Explicitly handle all close buttons within this modal to ensure backdrop cleanup
+    modalEl.addEventListener('click', function(e) {
+        if (e.target.closest('[data-bs-dismiss="modal"]')) {
+            e.preventDefault();
+            dynamicModal.hide();
+        }
+    });
+
+    // Cleanup backdrop and body classes on hide just in case
+    modalEl.addEventListener('hide.bs.modal', function() {
+        // Fix for "Blocked aria-hidden on an element because its descendant retained focus"
+        // If the active element is inside the modal, blur it before the modal hides.
+        if (modalEl.contains(document.activeElement)) {
+            document.activeElement.blur();
+        }
+    });
+
+    modalEl.addEventListener('hidden.bs.modal', function () {
+        activeLoadToken += 1;
+        // Remove any lingering backdrops
+        document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+        // Ensure body scrolling is restored
+        document.body.classList.remove('modal-open');
+        document.body.style.overflow = '';
+        document.body.style.paddingRight = '';
+        modalBody.style.minHeight = '';
+        navStack = [];
+        if (headerBack) headerBack.hidden = true;
+        resetModalFooter();
+        clearModalState();
+    });
+
+    if (headerBack) {
+        headerBack.addEventListener('click', function(e) {
+            e.preventDefault();
+            goBack();
+        });
+    }
+
+    // A trigger inside the open modal navigates *deeper* — a manager's list to one
+    // of its records — so it must not become the surface Back and a save return to.
+    // Only a trigger on the page behind the modal opens a new base. One moved into
+    // the pinned footer says so itself, with data-dlux-modal-within.
+    function isInModalTrigger(trigger) {
+        return !!(trigger && (modalBody.contains(trigger)
+            || (footer && footer.contains(trigger) && trigger.hasAttribute('data-dlux-modal-within'))));
+    }
+
+    // 1. Listen for clicks on buttons with data-dynamic-modal attribute
+    document.addEventListener('click', function(e) {
+        const trigger = e.target.closest('[data-dynamic-modal]');
+        if (!trigger) return;
+
+        e.preventDefault();
+
+        const url = trigger.getAttribute('data-dynamic-modal');
+        if (isInModalTrigger(trigger)) {
+            navigateWithin(url, trigger.getAttribute('data-modal-title'), trigger);
+            return;
+        }
+
+        currentBaseUrl = url;
+        if (titleText) titleText.textContent = trigger.getAttribute('data-modal-title') || 'Manage Records';
+        openModalAndLoad(url, trigger);
+    }, true);
+
+    // Programmatic trigger (Context Menu / global search / external integrations).
+    // Bound to `document` in the CAPTURE phase. Bubble-phase on `document` looked
+    // strictly more permissive than the older body-bound listener, and is not: a
+    // caller that dispatches a CustomEvent without `bubbles: true` on
+    // `document.body` — the default, and what a host project naturally writes —
+    // used to be caught at target and afterwards reached nothing at all. No error,
+    // no request, no modal. Capture runs window → document → target on every
+    // dispatch regardless of `bubbles`, so it catches element-dispatched bubbling
+    // events, non-bubbling body dispatches, and `document` itself, once each.
+    function openFromRequest(e) {
+        const detail = e.detail || {};
+        const url = detail.data?.url || detail.action?.url;
+        const title = detail.data?.title || detail.action?.title
+            || window.DLUX_STRINGS?.modal_default_title || 'Details';
+        const trigger = detail.trigger || detail.originalTarget || null;
+
+        if (!url) return;
+        if (isInModalTrigger(trigger)) {
+            navigateWithin(url, detail.data?.title || detail.action?.title, detail.trigger || null);
+            return;
+        }
+
+        currentBaseUrl = url;
+        if (titleText) titleText.textContent = title;
+        openModalAndLoad(url, detail.trigger || null);
+    }
+    document.addEventListener('dlux:dynamic_modal:open', openFromRequest, true);
+
+    // In-modal navigation: a container of links marked [data-dlux-modal-nav], or a
+    // single link/button carrying the marker itself with an href or data-url.
+    modalBody.addEventListener('click', function(e) {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const marked = e.target.closest('[data-dlux-modal-nav]');
+        const link = e.target.closest('[data-dlux-modal-nav] a[href]');
+        const target = link || marked;
+        if (!target) return;
+        const url = target.getAttribute('href') || target.dataset.url;
+        if (!url) return;
+        e.preventDefault();
+        openModalAndLoad(url);
+    });
+
+    // 2. Load Content via AJAX
+    function openModalAndLoad(url, trigger = null) {
+        const loadToken = activeLoadToken + 1;
+        activeLoadToken = loadToken;
+        currentLoadedUrl = url;
+        if (url === currentBaseUrl) navStack = [];
+        if (headerBack) headerBack.hidden = true;
+
+        // New content is coming — clear any pinned footer from the previous view.
+        resetModalFooter();
+
+        const hasPreviousFallback = hasUsablePreviousFallback();
+
+        if (hasPreviousFallback) {
+            const overlay = document.createElement('div');
+            overlay.className = 'dynamic-modal-overlay position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center';
+            overlay.style.zIndex = '1055';
+            overlay.style.background = 'var(--bs-body-bg, #fff)';
+            overlay.style.opacity = '0.96';
+            overlay.innerHTML = `
+                <div class="spinner-border text-primary dynamic-modal-spinner-lg" role="status">
+                    <span class="visually-hidden"></span>
+                </div>
+            `;
+            overlay.querySelector('.visually-hidden').textContent = loadingLabel();
+            modalBody.style.position = 'relative';
+            modalBody.appendChild(overlay);
+        } else {
+            modalBody.style.position = '';
+            modalBody.style.minHeight = `${DEFAULT_LOADING_MIN_HEIGHT}px`;
+            modalBody.innerHTML = `
+                <div class="dynamic-modal-loading-shell w-100 p-4">
+                    <div class="d-flex justify-content-between align-items-center mb-4">
+                        ${skeletonBlock('42%', '1.4rem')}
+                        ${skeletonBlock('18%', '1.1rem')}
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-12 col-md-6 d-grid gap-2">${skeletonBlock('34%', '0.75rem')}${skeletonBlock('100%', '2.4rem')}</div>
+                        <div class="col-12 col-md-6 d-grid gap-2">${skeletonBlock('36%', '0.75rem')}${skeletonBlock('100%', '2.4rem')}</div>
+                        <div class="col-12 col-md-6 d-grid gap-2">${skeletonBlock('28%', '0.75rem')}${skeletonBlock('86%', '2.4rem')}</div>
+                        <div class="col-12 col-md-6 d-grid gap-2">${skeletonBlock('26%', '0.75rem')}${skeletonBlock('72%', '2.4rem')}</div>
+                    </div>
+                    <div class="d-flex align-items-center justify-content-center mt-4">
+                        <div class="spinner-border text-primary" role="status">
+                            <span class="visually-hidden"></span>
+                        </div>
+                    </div>
+                </div>
+            `;
+            const shell = modalBody.querySelector('.dynamic-modal-loading-shell');
+            shell.style.minHeight = `${DEFAULT_LOADING_MIN_HEIGHT}px`;
+            shell.querySelector('.visually-hidden').textContent = loadingLabel();
+            applySkeletonSizes(shell);
+        }
+        
+        // Open at the viewer's active modal-size preference so the dialog is the
+        // correct width from the first frame — never inheriting a stale
+        // `data-dlux-modal-size` left on <body> by a settings-form live preview or
+        // a previously opened modal. Width is driven by the body attribute + CSS.
+        if (window.USER_PREFS && window.USER_PREFS.modal_size) {
+            document.body.dataset.dluxModalSize = window.USER_PREFS.modal_size;
+        }
+
+        dynamicModal.show(trigger);
+
+        let loadResponse = null;
+        fetch(url, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        })
+        .then(response => {
+            if (!response.ok) throw new Error('Network response was not ok');
+            loadResponse = response;
+            return response.json();
+        })
+        // What the content uses is there before it is shown.
+        .then(data => (window.DluxAssets ? window.DluxAssets.forMarkup(data.html).then(() => data) : data))
+        .then(data => {
+            if (loadToken !== activeLoadToken) return;
+            if (data.html) {
+                modalBody.style.minHeight = '';
+                renderContent(data.html, loadResponse);
+            } else if (data.error) {
+                showError(data.error);
+            }
+        })
+        .catch(err => {
+            if (loadToken !== activeLoadToken) return;
+            console.error('Error loading modal content:', err);
+            showError('Failed to load content. Please try again.');
+        });
+    }
+
+    // Every view the modal shows (a load, or the form re-rendered after a refused
+    // submit) goes through here, so its scripts run under the page nonce each time.
+    // The body is replaced whole, so listeners bind to fresh nodes only.
+    function renderContent(html, response) {
+        modalBody.innerHTML = html;
+        normalizeModalChrome();
+        attachListeners();
+        syncHeaderBack();
+        if (window.DluxDom) window.DluxDom.runScripts(modalBody, response, isCoreScript);
+        notifyContentLoaded();
+    }
+
+    // 3. Attach Listeners to Table Rows (Edit & Delete) and Form Submit
+    function attachListeners() {
+        // Form interceptor
+        const form = modalBody.querySelector('form');
+        if (form) {
+            form.addEventListener('submit', function(e) {
+                e.preventDefault();
+                submitForm(form, e.submitter);
+            });
+        }
+
+        // Edit buttons
+        const editBtns = modalBody.querySelectorAll('.dynamic-edit-btn');
+        editBtns.forEach(btn => {
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                const pk = this.getAttribute('data-pk');
+                if (pk) {
+                    const editUrl = currentBaseUrl.endsWith('/') ? 
+                        currentBaseUrl + pk + '/' : 
+                        currentBaseUrl + '/' + pk + '/';
+                    navigateWithin(editUrl);
+                }
+            });
+        });
+
+        // Delete buttons
+        const delBtns = modalBody.querySelectorAll('.dynamic-delete-btn');
+        delBtns.forEach(btn => {
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                const pk = this.getAttribute('data-pk');
+                if (pk && confirm(window.dluxDeleteQuestion())) {
+                    deleteRecord(pk);
+                }
+            });
+        });
+
+        // Back buttons: see goBack(). `data-dlux-back-url` names where Back goes
+        // when the modal was opened on this view.
+        const backBtns = modalBody.querySelectorAll('.dynamic-back-btn');
+        backBtns.forEach(btn => {
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                goBack(btn.dataset.dluxBackUrl || '');
+            });
+        });
+
+        if (window.initDluxDatepickers) window.initDluxDatepickers(modalBody);
+
+        // Pin the standard action bar to the sticky footer (must run last, after the
+        // back/edit/delete listeners are attached so moving the bar keeps them).
+        syncModalFooter();
+        window.DluxEntryClipboard?.init(modalBody);
+    }
+
+    // Show a save on the page behind the modal: its tables of the saved model are
+    // redrawn in place (tables/js/refresh.js), then `stay` runs. When the page has
+    // none, or shows more of the record than they do, it is shown anew: in place where
+    // base/js/inplace.js runs, with a page load otherwise.
+    function showSaved(model, token, stay, beforeReload) {
+        const redraw = model && window.DluxTables ? window.DluxTables.refresh(model) : Promise.resolve(false);
+        redraw.then(redrawn => {
+            const current = token === activeLoadToken;
+            if (redrawn) {
+                if (current) stay();
+                return;
+            }
+            // Meanwhile the viewer opened something else in the modal: leave it be.
+            if (!current && modalEl.classList.contains('show')) return;
+            // Closing the first setup of a profile records it as skipped.
+            if (current && !beforeReload && window.DluxInplace && !modalEl.querySelector('[data-dlux-skip-setup]')) {
+                modalEl.addEventListener('hidden.bs.modal', () => window.DluxInplace.refresh(), { once: true });
+                stay();
+                return;
+            }
+            if (current && beforeReload) beforeReload();
+            window.location.reload();
+        });
+    }
+
+    // Close the modal after its save. What was typed is stored, so the unsaved-changes
+    // guard is told to let it go.
+    function closeSaved(model) {
+        let asked = false;
+        const onHide = () => { asked = true; };
+        modalEl.addEventListener('hide.bs.modal', onHide, { capture: true, once: true });
+        modalEl.dataset.dluxUnsavedRelease = 'true';
+        dynamicModal.hide();
+        delete modalEl.dataset.dluxUnsavedRelease;
+        if (!asked) {
+            // Bootstrap ignores hide() while the modal is still opening, or closing already.
+            modalEl.removeEventListener('hide.bs.modal', onHide, { capture: true });
+            if (modalEl.classList.contains('show')) {
+                modalEl.addEventListener('shown.bs.modal', () => closeSaved(model), { once: true });
+            }
+            return;
+        }
+        modalEl.addEventListener('hidden.bs.modal', () => {
+            const table = Array.from(document.querySelectorAll('[data-dlux-table-model]'))
+                .find(shell => shell.dataset.dluxTableModel === model);
+            if (!table || (document.activeElement && document.activeElement !== document.body)) return;
+            table.tabIndex = -1;
+            table.focus({ preventScroll: true });
+        }, { once: true });
+    }
+
+    // 4. Form Submission Logic
+    function submitForm(form, submitter) {
+        const submittedAction = submitter && submitter.name && !submitter.disabled
+            ? { name: submitter.name, value: submitter.value || '' } : null;
+        // The submit button may have been relocated into the sticky footer
+        // (associated back via the form= attribute), so look there too.
+        const submitBtn = submitter || form.querySelector('[type="submit"]')
+            || (footer && footer.querySelector('[type="submit"]'));
+        // Shared loading-button spinner for the lifetime of the POST. Falls back
+        // to a plain disable if the helper somehow isn't loaded.
+        const loadingButton = window.DluxLoadingButton;
+        const submitHandle = (submitBtn && loadingButton)
+            ? loadingButton.start(submitBtn, { keepText: true })
+            : null;
+        if (submitBtn && !submitHandle) submitBtn.disabled = true;
+        const releaseSubmit = () => {
+            if (submitHandle) submitHandle.stop();
+            else if (submitBtn) submitBtn.disabled = false;
+        };
+
+        const submitLoadToken = activeLoadToken;
+        const formData = new FormData(form);
+        if (submittedAction) {
+            formData.append(submittedAction.name, submittedAction.value);
+        }
+        const actionUrl = form.getAttribute('action') || currentBaseUrl;
+
+        // Resolve absolute URL for action
+        const fetchUrl = new URL(actionUrl, window.location.origin);
+
+        let submitResponse = null;
+        const send = password => {
+            if (password) formData.set('current_password', password);
+            return fetch(fetchUrl, {
+                method: 'POST',
+                body: formData,
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            }).then(readAnswer);
+        };
+        const readAnswer = res => res.text().then(text => {
+            submitResponse = res;
+            let data = null;
+            try {
+                data = text ? JSON.parse(text) : {};
+            } catch (err) {
+                data = {
+                    success: false,
+                    error: res.ok ? 'Invalid server response.' : `Request failed with HTTP ${res.status}.`
+                };
+            }
+            if (!res.ok && data && !data.error) {
+                data.error = `Request failed with HTTP ${res.status}.`;
+            }
+            return data;
+        });
+        // Some saves need the current password; the form stays as it was typed meanwhile.
+        const whenAsked = window.dluxConfirmPassword && window.dluxConfirmPassword.whenAsked;
+        (whenAsked ? whenAsked(send) : send(''))
+        .then(data => {
+            if (!data && window.dluxUnsavedGuard) window.dluxUnsavedGuard.submitCalledOff(form);
+            if (!data || submitLoadToken !== activeLoadToken) { releaseSubmit(); return; }
+            if (data.success) {
+                // A save that goes on elsewhere on this site.
+                const next = typeof data.redirect_url === 'string' ? new URL(data.redirect_url, window.location.href) : null;
+                if (next && next.origin === window.location.origin) {
+                    clearModalState();
+                    window.location.assign(next.href);
+                    return;
+                }
+                // A save that goes on at another view of the same window.
+                if (typeof data.show_url === 'string') {
+                    navStack = [];
+                    currentBaseUrl = data.show_url;
+                    if (data.show_title && titleText) titleText.textContent = data.show_title;
+                    openModalAndLoad(currentBaseUrl);
+                    return;
+                }
+                if (Array.isArray(data.assets) && data.assets.length) {
+                    document.dispatchEvent(new CustomEvent('dlux:managed-assets-uploaded', {
+                        detail: { assets: data.assets },
+                    }));
+                }
+                if (data.add_more) {
+                    if (data.add_more_url) currentBaseUrl = data.add_more_url;
+                    // "Save and add more": show the new record in the page's table, then
+                    // a fresh form. A page that has to load again (preserving the current
+                    // URL/query) reopens this modal from the persisted modal state.
+                    showSaved(data.saved_model, submitLoadToken, () => openModalAndLoad(currentBaseUrl), persistModalState);
+                    return;
+                }
+                // A save made deeper in a stacked modal returns to the surface the
+                // modal was opened on, never to the page behind it: the record was
+                // reached from that list, and the list is what has to be redrawn.
+                if (data.refresh_parent && (data.close_modal || currentLoadedUrl === currentBaseUrl)) {
+                    clearModalState();
+                    showSaved(data.saved_model, submitLoadToken, () => {
+                        releaseSubmit();
+                        closeSaved(data.saved_model);
+                    });
+                    return;
+                }
+                if (data.reload_current) {
+                    openModalAndLoad(currentLoadedUrl);
+                    return;
+                }
+                // Refresh the list and clear the form by reloading the base URL
+                openModalAndLoad(currentBaseUrl);
+            } else if (data.html) {
+                // Form validation failed: render the new HTML form with errors.
+                // syncModalFooter()/resetModalFooter() rebuild the footer from the
+                // fresh markup, discarding this (busy) button — no restore needed.
+                renderContent(data.html, submitResponse);
+            } else {
+                releaseSubmit();
+                showError(data.error || 'Failed to save record.');
+            }
+        })
+        .catch(err => {
+            releaseSubmit();
+            console.error('Error saving form:', err);
+            showError('A network error occurred.');
+        });
+    }
+    
+    // 5. Delete Logic
+    function buildRelatedText(related) {
+        if (!related || typeof related !== 'object') return '';
+        const lines = [];
+        Object.keys(related).forEach(function (group) {
+            const items = Array.isArray(related[group]) ? related[group] : [];
+            if (!items.length) return;
+            lines.push(group + ': ' + items.join(', '));
+        });
+        return lines.length ? '\n\n' + lines.join('\n') : '';
+    }
+
+    window.dluxRelatedText = buildRelatedText;
+
+    function deleteRecord(pk, explicitDeleteUrl) {
+        const deleteUrl = explicitDeleteUrl || (currentBaseUrl.endsWith('/') ?
+            currentBaseUrl + 'delete/' + pk + '/' : 
+            currentBaseUrl + '/delete/' + pk + '/');
+            
+        // Must send CSRF token!
+        let csrfToken = '';
+        const csrfInput = modalBody.querySelector('input[name="csrfmiddlewaretoken"]');
+        if (csrfInput) {
+            csrfToken = csrfInput.value;
+        } else {
+            // Fallback to meta tag if present
+            const metaCsrf = document.querySelector('meta[name="csrf-token"]');
+            if (metaCsrf) csrfToken = metaCsrf.getAttribute('content');
+            // Or try document cookie
+            else {
+                const name = 'csrftoken=';
+                const decodedCookie = decodeURIComponent(document.cookie);
+                const ca = decodedCookie.split(';');
+                for(let i = 0; i <ca.length; i++) {
+                    let c = ca[i];
+                    while (c.charAt(0) == ' ') { c = c.substring(1); }
+                    if (c.indexOf(name) == 0) { csrfToken = c.substring(name.length, c.length); break; }
+                }
+            }
+        }
+
+        fetch(deleteUrl, {
+            method: 'POST',
+            headers: { 
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': csrfToken
+            }
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                openModalAndLoad(currentBaseUrl);
+            } else {
+                alert((data.error || window.dluxString('delete_blocked_title', 'This cannot be deleted.')) + buildRelatedText(data.related));
+            }
+        })
+        .catch(err => {
+            console.error('Error deleting record:', err);
+            alert(window.dluxString('request_failed', 'The server could not be reached. Try again.'));
+        });
+    }
+
+    function showError(msg) {
+        modalBody.style.minHeight = '';
+        modalBody.innerHTML = `
+            <div class="text-center p-5 text-danger">
+                <i class="bi bi-exclamation-circle display-1 mb-3"></i>
+                <p></p>
+            </div>`;
+        modalBody.querySelector('p').textContent = msg;
+        syncHeaderBack();
+    }
+
+    // 6. Context Menu Integration (Catch events fired by auto-generated tables)
+    modalEl.addEventListener('dlux:record:edit', function(e) {
+        if (!modalEl.classList.contains('show')) return;
+        e.stopPropagation();
+        
+        const data = e.detail.data;
+        if (!data || !data.id) return;
+        
+        const editUrl = currentBaseUrl.endsWith('/') ? 
+            currentBaseUrl + data.id + '/' : 
+            currentBaseUrl + '/' + data.id + '/';
+        openModalAndLoad(editUrl);
+    });
+
+    modalEl.addEventListener('dlux:record:delete', function(e) {
+        if (!modalEl.classList.contains('show')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        
+        const data = e.detail.data;
+        if (!data || !data.id) return;
+        
+        if (confirm(window.dluxDeleteQuestion(data.name))) {
+            deleteRecord(data.id, data.delete_url);
+        }
+    });
+
+    modalEl.addEventListener('dlux:record:view', function(e) {
+        if (!modalEl.classList.contains('show')) return;
+        e.stopPropagation();
+        
+        const data = e.detail.data;
+        if (!data || !data.id) return;
+        
+        const viewUrl = currentBaseUrl.endsWith('/') ? 
+            currentBaseUrl + data.id + '/?action=view' : 
+            currentBaseUrl + '/' + data.id + '/?action=view';
+        navigateWithin(viewUrl);
+    });
+
+    try {
+        const savedState = JSON.parse(sessionStorage.getItem(MODAL_STATE_KEY) || 'null');
+        if (savedState && savedState.url) {
+            currentBaseUrl = savedState.url;
+            if (titleText && savedState.title) {
+                titleText.textContent = savedState.title;
+            }
+            openModalAndLoad(savedState.url);
+        }
+    } catch (error) {
+        clearModalState();
+    }
+
+    // First-login Initial User Setup: auto-open its dynamic modal once (unless another
+    // modal is being restored from saved state).
+    try {
+        const autoTrigger = document.querySelector('[data-dynamic-modal][data-dlux-auto-open]');
+        let hasSavedModal = false;
+        try {
+            const st = JSON.parse(sessionStorage.getItem(MODAL_STATE_KEY) || 'null');
+            hasSavedModal = !!(st && st.url);
+        } catch (e) { hasSavedModal = false; }
+        if (autoTrigger && !hasSavedModal) {
+            autoTrigger.click();
+        }
+    } catch (e) { /* no-op */ }
+
+    // Initial User Setup: "Skip for now", and closing the modal without saving (X, Escape,
+    // the backdrop), POST skip=1, which marks the profile configured so onboarding does not
+    // come back on the next page. syncModalFooter() has moved the button out of its <form>
+    // into the footer, so the token is read through the button's form owner (the form=
+    // association), with the page's csrf-token meta as the fallback. A save reloads the
+    // page instead of hiding the modal, so it never reaches the close handler.
+    let onboardingSkipSent = false;
+
+    function recordOnboardingSkip(skipBtn) {
+        onboardingSkipSent = true;
+        const url = skipBtn.getAttribute('data-url');
+        const form = skipBtn.form || skipBtn.closest('form');
+        const csrfInput = form ? form.querySelector('[name=csrfmiddlewaretoken]') : null;
+        const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+        const csrf = (csrfInput && csrfInput.value) || (csrfMeta && csrfMeta.content) || '';
+        const body = new FormData();
+        body.append('skip', '1');
+        if (csrf) body.append('csrfmiddlewaretoken', csrf);
+        return fetch(url, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json', 'X-CSRFToken': csrf },
+            body: body,
+            // A close followed at once by a click elsewhere must not cancel the request.
+            keepalive: true,
+        }).then(function (response) {
+            if (!response.ok) {
+                throw new Error('Skip request failed (HTTP ' + response.status + ').');
+            }
+        });
+    }
+
+    document.body.addEventListener('click', function(e) {
+        const skipBtn = e.target.closest('[data-dlux-skip-setup]');
+        if (!skipBtn) return;
+        e.preventDefault();
+        skipBtn.disabled = true;
+        recordOnboardingSkip(skipBtn)
+            .then(function () {
+                // The profile is now marked configured server-side. Clear any persisted
+                // modal state so the reloaded page does not re-open onboarding.
+                clearModalState();
+                window.location.reload();
+            })
+            .catch(function () {
+                // Not recorded, so a reload would only re-open onboarding. Close it for
+                // this page instead; the next page offers it again.
+                skipBtn.disabled = false;
+                dynamicModal.hide();
+            });
+    });
+
+    modalEl.addEventListener('hide.bs.modal', function () {
+        const skipBtn = modalEl.querySelector('[data-dlux-skip-setup]');
+        if (!skipBtn || onboardingSkipSent) return;
+        // Closed without saving: the same as "Skip for now", without the reload. If it is
+        // refused, the next page offers onboarding again.
+        recordOnboardingSkip(skipBtn).catch(function () { /* not recorded */ });
+    });
+
+    // Requests made before this script ran (base_head.js kept them), oldest first.
+    const earlyRequests = window.DluxModalRequests;
+    window.DluxModalRequests = null;
+    if (Array.isArray(earlyRequests)) earlyRequests.forEach(openFromRequest);
+});

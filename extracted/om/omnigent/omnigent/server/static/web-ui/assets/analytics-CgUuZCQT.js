@@ -1,0 +1,1 @@
+import{a as e}from"./rolldown-runtime-CNC7AqOf.js";import{Y as t}from"./streamdown-DRnEDi2q.js";import{n}from"./analyticsEmit-v68HDBnJ.js";import{i as r}from"./routing-uGcrjGR5.js";var i=e(t(),1);function a(e){let{pathname:t}=r(),a=(0,i.useRef)(null);(0,i.useEffect)(()=>{let r=`${e} ${t}`;a.current!==r&&(a.current=r,n({type:`page_view`,pageId:e}))},[e,t])}export{a as t};

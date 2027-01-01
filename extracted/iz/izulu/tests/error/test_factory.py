@@ -1,5 +1,5 @@
 import uuid
-from unittest import mock  # noqa: RUF100
+from unittest import mock
 
 import pytest
 

@@ -1,0 +1,1 @@
+import{s as e}from"./capabilities-DTCwIQwb.js";import{n as t}from"./CapabilitiesContext-Bmm07QUw.js";import{t as n}from"./useTouchClient-CIR13YGd.js";import{n as r,t as i}from"./useTabsSidebar-ClhOtHtC.js";function a(){let n=t();return r()&&e(n,`pull_requests_v2`)}function o(t){return i(t,n())&&e(t,`pull_requests_v2`)}export{a as n,o as t};

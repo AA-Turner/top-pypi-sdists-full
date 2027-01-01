@@ -145,10 +145,11 @@ class BackendDriven(DrivenEntity):
         direction: LaneChangeDirection,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
-        """Move one lane in *direction*."""
+    ) -> bool:
+        """Move one lane in *direction*; whether the backend took the request
+        up (:meth:`TrafficBackend.change_lane`)."""
         entity: DrivenEntity = self
-        self._resolve_backend().change_lane(
+        return self._resolve_backend().change_lane(
             entity, world, direction, start_after_m, lane_change_length_m
         )
 
@@ -156,6 +157,12 @@ class BackendDriven(DrivenEntity):
         """Whether the manoeuvre has settled."""
         entity: DrivenEntity = self
         return self._resolve_backend().lane_change_finished(entity, world)
+
+    def lane_change_dropped(self, world: "carla.World") -> bool:
+        """Whether the backend dropped the lane change it took up
+        (:meth:`TrafficBackend.lane_change_dropped`)."""
+        entity: DrivenEntity = self
+        return self._resolve_backend().lane_change_dropped(entity, world)
 
     def cancel_lane_change(self, world: "carla.World") -> None:
         """Drop a lane change :meth:`change_lane` asked for that is still
@@ -185,6 +192,20 @@ class BackendDriven(DrivenEntity):
         """Drive along the route through *stops* (where it is, waypoints, goal)."""
         entity: DrivenEntity = self
         self._resolve_backend().follow_route(entity, world, stops)
+
+    def set_lane_offset(
+        self,
+        world: "carla.World",
+        offset_m: float,
+        *,
+        ending_lane_change: bool = False,
+    ) -> None:
+        """Keep *offset_m* metres left of the lane's centre from now on
+        (:meth:`TrafficBackend.set_lane_offset`)."""
+        entity: DrivenEntity = self
+        self._resolve_backend().set_lane_offset(
+            entity, world, offset_m, ending_lane_change=ending_lane_change
+        )
 
     def end_route(self, world: "carla.World") -> None:
         """The route :meth:`follow_route` gave is over: back to driving as the

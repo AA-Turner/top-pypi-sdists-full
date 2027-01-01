@@ -1,0 +1,418 @@
+"""Measurements of a designed repetition that an evaluation reports: bandwidths, RF and gradient layouts, scan counts."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pypulseqpp as pp
+from pypulseqpp import sequences
+
+from ..design import RfLayout
+from ..host import _memo
+
+_log = logging.getLogger("pulserver.design")
+
+
+def imaging_readout(main: pp.Sequence) -> tuple[int, float]:
+    """Return the samples and the dwell time of the first ADC event of ``main`` outside a navigator.
+
+    Parameters
+    ----------
+    main : pypulseqpp.Sequence
+        The designed main sequence.
+
+    Returns
+    -------
+    n_samples : int
+        Samples of the readout.
+    dwell : float
+        Dwell time in seconds.
+
+    Examples
+    --------
+    >>> import pypulseqpp as pp
+    >>> from pypulseqpp import sequences
+    >>> from pulserver.tools import imaging_readout
+    >>> system = pp.Opts()
+    >>> main = pp.Sequence(system)
+    >>> _ = main.add_block(pp.make_adc(num_samples=128, dwell=4e-6, system=system))
+    >>> n_samples, dwell = imaging_readout(main)
+    >>> noise = sequences.noise_scan(system, dwell=dwell, n_samples=n_samples)
+    >>> n_samples, dwell
+    (128, 4e-06)
+    """
+    tables = main.libraries()
+    played = tables.blocks[:, 4]
+    adcs = played[played > 0]
+    navigator = main.evaluate_labels(evolution="adc").get("NAV")
+    if navigator is not None:
+        adcs = adcs[np.asarray(navigator) == 0]
+    row = tables.adc[adcs[0] - 1]
+    return int(row[0]), float(row[1])
+
+
+def pixel_bandwidth(main: pp.Sequence) -> float:
+    """Return bandwidth per pixel (Hz) from the first non-navigator ADC event.
+
+    Parameters
+    ----------
+    main : pypulseqpp.Sequence
+        The designed main sequence.
+
+    Returns
+    -------
+    float
+        Receive bandwidth across one readout pixel, in Hz.
+
+    Examples
+    --------
+    >>> import pypulseqpp as pp
+    >>> from pulserver.tools import pixel_bandwidth
+    >>> system = pp.Opts()
+    >>> seq = pp.Sequence(system)
+    >>> _ = seq.add_block(pp.make_adc(num_samples=128, dwell=4e-6, system=system))
+    >>> round(pixel_bandwidth(seq), 2)
+    1953.12
+    """
+    samples, dwell = imaging_readout(main)
+    return 1.0 / (samples * dwell)
+
+
+def readout_bandwidth(main: pp.Sequence) -> float:
+    """Return receiver bandwidth (Hz) from the first non-navigator ADC event.
+
+    Parameters
+    ----------
+    main : pypulseqpp.Sequence
+        The designed main sequence.
+
+    Returns
+    -------
+    float
+        Receiver bandwidth, in Hz, as the console shows it.
+
+    Examples
+    --------
+    >>> import pypulseqpp as pp
+    >>> from pulserver.tools import readout_bandwidth
+    >>> system = pp.Opts()
+    >>> seq = pp.Sequence(system)
+    >>> _ = seq.add_block(pp.make_adc(num_samples=128, dwell=4e-6, system=system))
+    >>> readout_bandwidth(seq)
+    250000.0
+    """
+    return 1.0 / imaging_readout(main)[1]
+
+
+def rf_power(layout: RfLayout) -> float:
+    """Return the mean RF power of a layout over its period, in Hz².
+
+    Each instance plays its peak, ``amplitude * peak_hz``, squared, times the
+    integral of the squared magnitude of its definition's unit-peak waveform
+    over its channels, by the trapezoidal rule over the sample times.
+    """
+    instances = layout.instances
+    energy = np.array(
+        [
+            definition.peak_hz**2
+            * sum(
+                np.trapezoid(np.abs(channel) ** 2, definition.time)
+                for channel in definition.waveform
+            )
+            for definition in instances.definitions
+        ]
+    )
+    played = instances.amplitude**2 * energy[instances.definition]
+    return float(np.sum(played) / layout.period)
+
+
+def heaviest_encoding(
+    repetition: pp.Sequence,
+    views: Callable[[], list[list[tuple[int, int] | None]]],
+    n_y: int,
+    n_z: int,
+    encodes: tuple[int, ...],
+    units_from: tuple[pp.Sequence, ...] = (),
+    key: str | None = None,
+) -> pp.Sequence:
+    """Construct a copy of a train with the highest-energy phase encodings.
+
+    A train contains one ADC block per echo. For each train from ``views``,
+    the phase-encoding gradient energy is the sum, over both encoding axes,
+    of the unit gradient energy multiplied by the sum of squared normalized
+    encodings. Rescale the designed train to the encodings maximizing this
+    quantity without changing its timing or RF.
+
+    Parameters
+    ----------
+    repetition : pypulseqpp.Sequence
+        Designed train with one ADC block per echo.
+    views : callable
+        Returns all scan views, one list per train.
+    n_y, n_z : int
+        Matrix sizes of the two phase-encoding axes; encodings are normalized
+        to ``[-1, 1)`` relative to ``n // 2``.
+    encodes : tuple of int
+        Block offsets relative to each ADC block containing phase encoding.
+    units_from : tuple of pypulseqpp.Sequence, default=()
+        Additional designs of the same sequence function; their ``LIN`` and
+        ``PAR`` labels identify further encoding gradient shapes.
+    key : str, default=None
+        Warm-server cache key covering all train dependencies. ``None``
+        disables caching.
+
+    Returns
+    -------
+    pypulseqpp.Sequence
+        Rescaled train with the original sequence definitions.
+
+    Raises
+    ------
+    ValueError
+        If a train has more views than the designed train has echoes.
+
+    Notes
+    -----
+    - For a view ``(line, partition)``, the normalized encoding is
+      ``ky = (line - n_y // 2) / (n_y / 2)``, with the analogous expression
+      for ``kz``. A ``None`` view represents the centre of k-space.
+    - Identify phase-encoding gradients on y and z at the specified block
+      offsets using matching gradient shapes and the ``LIN`` and ``PAR`` labels
+      in ``repetition`` and ``units_from``. Matching gradients have consistent
+      amplitude per unit encoding, or zero amplitude. A matching shape on
+      the opposite side of the ADC (e.g. the last echo's rewinder) uses the
+      negated unit gradient. All other gradients are unchanged.
+    - The warm server caches the highest-energy train using ``key`` together
+      with the unit gradient energies.
+
+    Examples
+    --------
+    >>> import pypulseqpp as pp
+    >>> from pulserver.tools import heaviest_encoding
+    >>> system = pp.Opts()
+    >>> n_y = 8
+    >>> train = pp.Sequence(system)
+    >>> for line in (5, 6):
+    ...     ky = (line - n_y // 2) / (n_y / 2)
+    ...     encode = pp.make_trapezoid(
+    ...         channel="y", amplitude=ky * 1e5, flat_time=1e-3, rise_time=1e-4, system=system
+    ...     )
+    ...     _ = train.add_block(encode)
+    ...     _ = train.add_block(
+    ...         pp.make_adc(num_samples=64, dwell=4e-6, system=system),
+    ...         pp.make_label("LIN", "SET", line),
+    ...     )
+    >>> views = lambda: [[(5, 0), (6, 0)], [(0, 0), (1, 0)]]
+    >>> heaviest = heaviest_encoding(train, views, n_y=n_y, n_z=1, encodes=(-1,))
+    >>> [round(heaviest.get_block(i).gy.amplitude) for i in (1, 3)]
+    [-100000, -75000]
+    """
+    read: dict[tuple, list[tuple[Any, float]]] = {}
+    for designed in (repetition, *units_from):
+        for _k, _adc, offset, axis, event, scale in _encode_events(
+            designed, n_y, n_z, encodes
+        ):
+            if scale != 0.0 and event.amplitude != 0.0:
+                read.setdefault((offset, axis, _shape_key(event)), []).append(
+                    (event, scale)
+                )
+    units = {key_: _unit(found) for key_, found in read.items()}
+    energy = {"gy": 0.0, "gz": 0.0}
+    for (_, axis, _), unit in units.items():
+        energy[axis] += _grad_energy(unit)
+
+    memo = (
+        None
+        if key is None
+        else json.dumps([key, f"{energy['gy']:.6e}", f"{energy['gz']:.6e}"])
+    )
+    found_memo, kept = (False, None) if memo is None else _memo.read(_HEAVIEST, memo)
+    if found_memo:
+        heaviest = [None if view is None else tuple(view) for view in kept]
+    else:
+        heaviest = _heaviest(views(), n_y, n_z, energy["gy"], energy["gz"])
+        if memo is not None:
+            _memo.write(_HEAVIEST, memo, heaviest)
+    adcs = _adc_blocks(repetition)
+    if len(heaviest) > len(adcs):
+        raise ValueError(
+            f"a train of {len(heaviest)} views is longer than the {len(adcs)} echoes designed"
+        )
+    targets = [_view_encode(view, n_y, n_z) for view in heaviest]
+    targets += [(0.0, 0.0)] * (len(adcs) - len(heaviest))
+    replaced: dict[int, dict[str, Any]] = {}
+    for k, adc, offset, axis, event, scale in _encode_events(
+        repetition, n_y, n_z, encodes
+    ):
+        unit = _unit_at(units, offset, axis, _shape_key(event))
+        if unit is None or not (
+            event.amplitude == 0.0 or _same(event.amplitude, unit.amplitude * scale)
+        ):
+            continue
+        target = targets[k][0 if axis == "gy" else 1]
+        replaced.setdefault(adc + offset, {})[axis] = pp.scale_grad(unit, target)
+    heaviest_train = pp.Sequence(repetition.system)
+    for index in range(1, repetition.libraries().blocks.shape[0] + 1):
+        block = repetition.get_block(index)
+        if index in replaced:
+            heaviest_train.add_block(*_block_events(block, replaced[index]))
+        else:
+            heaviest_train.add_block(block)
+    heaviest_train.copy_definitions(repetition)
+    return heaviest_train
+
+
+def _encode_events(sequence, n_y, n_z, encodes):
+    """Yield the echo, ADC block, offset, axis, y or z event and the echo's encode on that axis, of each block at ``encodes``."""
+    labels = sequence.evaluate_labels(evolution="adc")
+    lines, partitions = labels.get("LIN"), labels.get("PAR")
+    for k, adc in enumerate(_adc_blocks(sequence)):
+        scales = (
+            _encode(lines, k, n_y) if lines is not None else 0.0,
+            _encode(partitions, k, n_z) if partitions is not None else 0.0,
+        )
+        for offset in encodes:
+            block = sequence.get_block(adc + offset)
+            for axis, scale in zip(("gy", "gz"), scales, strict=True):
+                event = getattr(block, axis)
+                if event is not None:
+                    yield k, adc, offset, axis, event, scale
+
+
+def _unit(found: list[tuple[Any, float]]) -> Any:
+    """Return the event of one unit encode that most of ``found`` play at their encode."""
+    ratios = np.array([event.amplitude / scale for event, scale in found])
+    agreeing = max(
+        ([i for i, r in enumerate(ratios) if _same(r, ratio)] for ratio in ratios),
+        key=len,
+    )
+    event, scale = max((found[i] for i in agreeing), key=lambda f: abs(f[1]))
+    return pp.scale_grad(event, 1.0 / scale)
+
+
+def _unit_at(units: dict[tuple, Any], offset: int, axis: str, shape: tuple) -> Any:
+    """Return the unit encode of ``axis`` of ``shape`` at ``offset`` from the ADC, else that at another offset.
+
+    An encode after the echo rewinds the one before it: a unit read on the
+    other side of the ADC is negated. ``None`` where no offset has one.
+    """
+    if (offset, axis, shape) in units:
+        return units[(offset, axis, shape)]
+    for (other, other_axis, other_shape), unit in sorted(
+        units.items(), key=lambda item: (item[0][0] * offset < 0, abs(item[0][0]))
+    ):
+        if other_axis == axis and other_shape == shape:
+            return unit if other * offset > 0 else pp.scale_grad(unit, -1.0)
+    return None
+
+
+def _same(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-6 * max(abs(a), abs(b))
+
+
+def _heaviest(trains, n_y, n_z, unit_y, unit_z) -> list[tuple[int, int] | None]:
+    """Return the train of ``trains`` of most encode energy at the unit energies given."""
+    length = max(len(views) for views in trains)
+    encode = np.zeros((len(trains), length, 2))
+    for t, views in enumerate(trains):
+        for k, view in enumerate(views):
+            encode[t, k] = _view_encode(view, n_y, n_z)
+    energy = unit_y * np.sum(encode[..., 0] ** 2, 1) + unit_z * np.sum(
+        encode[..., 1] ** 2, 1
+    )
+    return [
+        None if v is None else tuple(int(i) for i in v)
+        for v in trains[int(np.argmax(energy))]
+    ]
+
+
+#: The entries of ``_memo`` the heaviest trains are.
+_HEAVIEST = "heaviest-train"
+
+
+def _adc_blocks(sequence: pp.Sequence) -> list[int]:
+    return [int(b) + 1 for b in np.nonzero(sequence.libraries().blocks[:, 4] > 0)[0]]
+
+
+def _encode(values, k: int, n: int) -> float:
+    return (int(values[k]) - n // 2) / (n / 2)
+
+
+def _view_encode(
+    view: tuple[int, int] | None, n_y: int, n_z: int
+) -> tuple[float, float]:
+    if view is None:
+        return 0.0, 0.0
+    return (view[0] - n_y // 2) / (n_y / 2), (view[1] - n_z // 2) / (n_z / 2)
+
+
+def _shape_key(event) -> tuple:
+    if event.type == "trap":
+        times = (event.delay, event.rise_time, event.flat_time, event.fall_time)
+        return ("trap", *np.round(np.asarray(times) * 1e7).astype(int).tolist())
+    return (
+        "grad",
+        event.delay,
+        tuple(np.round(np.asarray(event.tt) * 1e7).astype(int)),
+    )
+
+
+def _grad_energy(event) -> float:
+    """Return the integral of the squared gradient of one event, in (Hz/m)² s."""
+    if event.type == "trap":
+        return event.amplitude**2 * (
+            event.flat_time + (event.rise_time + event.fall_time) / 3.0
+        )
+    t, g = np.asarray(event.tt, float), np.asarray(event.waveform, float)
+    a, b = g[:-1], g[1:]
+    return float(np.sum(np.diff(t) * (a * a + a * b + b * b) / 3.0))
+
+
+def _block_events(block, replaced: dict[str, Any]) -> list[Any]:
+    events = [
+        replaced.get(name, getattr(block, name))
+        for name in ("rf", "gx", "gy", "gz", "adc", "soft_delay", "rotation", "rf_shim")
+    ]
+    events = [event for event in events if event is not None]
+    events += list(block.label or [])
+    events.append(pp.make_delay(block.block_duration))
+    return events
+
+
+def dummy_count(args: dict[str, Any], repetition_s: float) -> int:
+    """Return the number of dummy repetitions preceding data acquisition.
+
+    Uses ``n_dummy`` if specified. If ``None``, calculates the number that
+    approaches steady state within 1% at the specified repetition time and
+    flip angle (90 degrees for a spin echo if omitted), using
+    :func:`pypulseqpp.sequences.steady_state_dummies`.
+
+    Parameters
+    ----------
+    args : dict
+        Sequence-function arguments including ``n_dummy`` and ``flip_angle_deg``.
+    repetition_s : float
+        Repetition time in seconds.
+
+    Returns
+    -------
+    int
+        Number of dummy repetitions.
+
+    Examples
+    --------
+    >>> from pulserver.tools import dummy_count
+    >>> dummy_count({"n_dummy": 4}, 10e-3)
+    4
+    >>> dummy_count({"n_dummy": None, "flip_angle_deg": 15.0}, 5e-3) > 0
+    True
+    """
+    if args.get("n_dummy") is not None:
+        return int(args["n_dummy"])
+    return sequences.steady_state_dummies(
+        repetition_s, float(args.get("flip_angle_deg", 90.0))
+    )

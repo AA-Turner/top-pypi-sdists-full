@@ -41,6 +41,10 @@
  * probe on, thinned by a count or on a cadence, the records read after each
  * round and that in the time. steps[track,...] is what they compare with.
  *
+ * FRAMES is the same tracking on a signal that carries CCSDS 415.1-B-1 frames
+ * of 64 octets, which the receiver finds, decodes and checks
+ * (run_spec_frames()). The rows above carry random data and no frame.
+ *
  * PUSH times single calls of PUSH_N samples, the ones that do far more work
  * than the rest (doppler#3972): the push that finds a signal, the push that
  * starts tracking, and the push that ends a dwell of a search that finds
@@ -56,6 +60,7 @@
  * those thread counts, and stops (`make bench-rx-threads`, doppler#4024).
  */
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
+#include "doppler/ccsds/ccsds_415_frame.h"
 #include "doppler/dp_complex.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
 #include "doppler/gold/gold_core.h"
@@ -63,6 +68,7 @@
 #include "dp_air_test.h"
 #include "dp_bench.h"
 #include "dp_host.h"
+#include "dp_rng_test.h"
 #include "dp_s415_test.h"
 #include "jm_bench.h"
 #include <math.h>
@@ -279,7 +285,8 @@ run_spec_search (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
 {
   const double fs_in = DP_CCSDS_415_FS,
                chip  = dp_ccsds_415_chip_rate (pt->carrier_hz);
-  const double cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   dp_async_dsss_receiver_state_t *rx = spec_rx (code, pt);
   if (!rx)
     return 1;
@@ -339,7 +346,8 @@ static int
 run_spec_refine (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
 {
   const double fs_in = DP_CCSDS_415_FS;
-  const double cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   dp_async_dsss_receiver_state_t *rx  = spec_rx (code, pt);
   float _Complex                 *x   = malloc ((size_t)BLOCK * sizeof *x);
   float _Complex                 *out = malloc ((size_t)BLOCK * sizeof *out);
@@ -469,8 +477,9 @@ static int
 run_spec_track (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
 {
   const double fs_in = DP_CCSDS_415_FS;
-  const double cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const size_t maxb  = (size_t)(SPEC_MAX_LOCK_S * fs_in) / BLOCK;
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const size_t maxb = (size_t)(SPEC_MAX_LOCK_S * fs_in) / BLOCK;
   dp_async_dsss_receiver_state_t *rx  = spec_rx (code, pt);
   float _Complex                 *x   = malloc ((size_t)BLOCK * sizeof *x);
   float _Complex                 *out = malloc ((size_t)BLOCK * sizeof *out);
@@ -561,6 +570,95 @@ run_spec_track (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
   return bad;
 }
 
+/* ── Tracking a signal with frames ────────────────────────────────────────
+ * A round lasts as long as one frame with the run ahead of it, a third of a
+ * second. A shorter round has no frame's end in it most of the time, and the
+ * tools that compare two builds keep a row's fastest round. 10 dB Es/N0, where
+ * a frame of 64 octets nearly always arrives whole; a round that gives out no
+ * good frame is refused. */
+#define FRAME_OCTETS 64u
+/* The emitter sends its bits once: 6.6 s, for up to 3 s of lead-in and
+ * ITERATIONS rounds. */
+#define FRAME_PERIODS 20u
+#define FRAME_ESN0_DB 10.0
+
+static int
+run_spec_frames (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
+{
+  static uint8_t bits[FRAME_PERIODS * 1024u], data[8u * FRAME_OCTETS];
+  static float _Complex x[BLOCK], out[BLOCK];
+  const double cn0  = dp_ccsds_415_cn0 (FRAME_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  uint32_t     seed = 415u;
+  size_t       n    = 0;
+  for (size_t k = 0; k < FRAME_PERIODS; k++)
+    {
+      for (size_t i = 0; i < sizeof data; i++)
+        data[i] = dp_bit (&seed) < 0;
+      n += dp_ccsds_415_period (NULL, data, FRAME_OCTETS, bits + n,
+                                sizeof bits - n, NULL, NULL);
+    }
+  dp_air_emitter_t e = dp_s415_emitter (code, pt->carrier_hz, -1000.0, 0.0,
+                                        cn0, DP_S415_START_ON_EDGE, 100u);
+  e.code_only_sym = e.frame_sym = 0; /* the gap is in the bits */
+  e.bits                        = bits;
+  e.n_bits                      = n;
+  const double period_s = (double)n / FRAME_PERIODS / DP_CCSDS_415_SYM_TEST;
+  const size_t blocks   = (size_t)ceil (period_s * DP_CCSDS_415_FS / BLOCK);
+  const size_t lead     = (size_t)(SPEC_MAX_LOCK_S * DP_CCSDS_415_FS) / BLOCK;
+  dp_air_t     air;
+  dp_async_dsss_receiver_state_t *rx = spec_rx (code, pt);
+  if (!rx || !dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, cn0, 7919u, BLOCK))
+    {
+      (void)fprintf (stderr,
+                     "bench_async_dsss_receiver[frames %s]: setup "
+                     "failed\n",
+                     pt->tag);
+      return 1;
+    }
+  volatile size_t sink = 0;
+  size_t          b    = 0;
+  while (b++ < lead && !dp_async_dsss_receiver_get_good_frames (rx))
+    {
+      (void)dp_air_next (&air, x, BLOCK);
+      sink += dp_async_dsss_receiver_steps (rx, x, BLOCK, out, BLOCK);
+    }
+  double times[ITERATIONS];
+  int    ok = tracking (rx, "after its first frame");
+  for (int r = 0; ok && r < ITERATIONS; r++)
+    {
+      const size_t had = dp_async_dsss_receiver_get_good_frames (rx);
+      times[r]         = 0.0;
+      for (size_t k = 0; k < blocks; k++)
+        {
+          (void)dp_air_next (&air, x, BLOCK);
+          const uint64_t t0 = jm_bench_now_ns ();
+          sink += dp_async_dsss_receiver_steps (rx, x, BLOCK, out, BLOCK);
+          times[r] += jm_bench_elapsed_sec (t0, jm_bench_now_ns ());
+        }
+      ok = dp_async_dsss_receiver_get_good_frames (rx) > had;
+    }
+  (void)sink;
+  ok = ok && tracking (rx, "after the timed frames");
+  if (ok)
+    {
+      char name[64];
+      (void)snprintf (name, sizeof name, "steps[track,415.1,%s,frames]",
+                      pt->tag);
+      jm_bench_add_unit (bench, name, times, ITERATIONS, blocks * BLOCK,
+                         JM_BENCH_SAMPLE);
+      spec_print (name, min_sec (times, ITERATIONS), blocks * BLOCK,
+                  DP_CCSDS_415_FS);
+    }
+  else
+    (void)fprintf (stderr,
+                   "bench_async_dsss_receiver[frames %s]: a round "
+                   "gave out no good frame\n",
+                   pt->tag);
+  dp_air_free (&air);
+  dp_async_dsss_receiver_destroy (rx);
+  return !ok;
+}
+
 /* ── The slow pushes (doppler#3972) ───────────────────────────────────────
  * A caller feeding PUSH_N samples at a time has that much signal's time,
  * PUSH_N / 11 MSa/s = 372 us, before the next push is due. A push that takes
@@ -622,9 +720,10 @@ push_failed (const char *tag, const char *what)
 static int
 run_push_life (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
 {
-  const double    fs_in = DP_CCSDS_415_FS;
-  const double    cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const size_t    maxp  = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
+  const double fs_in = DP_CCSDS_415_FS;
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const size_t    maxp = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
   double          find[PUSH_ITERS * LIVES], start[PUSH_ITERS * LIVES];
   double          other = 0.0; /* the slowest push of no recorded kind */
   size_t          kept  = 0;   /* pushes x holds */
@@ -717,8 +816,9 @@ run_push_life (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
 static int
 run_push_dwell (jm_bench_t *bench, const uint8_t *code, const spec_pt_t *pt)
 {
-  const double    fs_in = DP_CCSDS_415_FS;
-  const double    cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  const double fs_in = DP_CCSDS_415_FS;
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
   double          ends[PUSH_ITERS * DWELLS];
   const size_t    maxp = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
   float _Complex *x    = malloc (maxp * PUSH_N * sizeof *x);
@@ -984,9 +1084,10 @@ static int
 run_sweep_carrier (const uint8_t *code, spec_pt_t pt, const sweep_n_t *v,
                    int n, int rounds)
 {
-  const double    fs_in = DP_CCSDS_415_FS;
-  const double    cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const size_t    maxp  = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
+  const double fs_in = DP_CCSDS_415_FS;
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const size_t    maxp = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
   sweep_cell_t    cell[2][SWEEP_MAX] = { 0 };
   float _Complex *x                  = malloc (maxp * PUSH_N * sizeof *x);
   float _Complex *out                = malloc (maxp * PUSH_N * sizeof *out);
@@ -1130,11 +1231,12 @@ static int
 fresh_round (const uint8_t *code, const spec_pt_t *pt, bool track,
              double sec[2])
 {
-  const double    fs_in = DP_CCSDS_415_FS;
-  const double    cn0   = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
-  const size_t    maxp  = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
-  float _Complex *x     = malloc ((size_t)PUSH_N * sizeof *x);
-  float _Complex *out   = malloc ((size_t)PUSH_N * sizeof *out);
+  const double fs_in = DP_CCSDS_415_FS;
+  const double cn0
+      = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB, DP_CCSDS_415_SYM_TEST);
+  const size_t    maxp = (size_t)(SPEC_MAX_LOCK_S * fs_in) / PUSH_N;
+  float _Complex *x    = malloc ((size_t)PUSH_N * sizeof *x);
+  float _Complex *out  = malloc ((size_t)PUSH_N * sizeof *out);
   spec_src_t      src;
   if (!x || !out
       || !spec_src_init (&src, code, pt->carrier_hz, cn0, fs_in,
@@ -1230,7 +1332,10 @@ main (void)
                                    { "2.8GHz", DP_CCSDS_415_FC_HI, 0 } };
   /* The CCSDS default Gold code, as wfm.Gold() makes it. */
   static uint8_t   gold[1023];
-  dp_gold_state_t *gs = dp_gold_create (934, 350, 567, 73, 10);
+  dp_gold_state_t *gs = dp_gold_create (
+      DP_CCSDS_415_GOLD_TAPS_A, DP_CCSDS_415_GOLD_SEED_A_TEST,
+      DP_CCSDS_415_GOLD_TAPS_B, DP_CCSDS_415_GOLD_SEED_B,
+      DP_CCSDS_415_GOLD_STAGES);
   if (!gs || dp_gold_generate (gs, 1023, gold, 1023) != 1023)
     return 1;
   dp_gold_destroy (gs);
@@ -1252,6 +1357,8 @@ main (void)
         || (pts[i].threads == 1
             && (run_spec_refine (&_bench, gold, &pts[i]) != 0
                 || run_spec_track (&_bench, gold, &pts[i]) != 0))
+        /* one row for what a frame costs: it is the same at each carrier */
+        || (i == 0 && run_spec_frames (&_bench, gold, &pts[i]) != 0)
         || run_push_life (&_bench, gold, &pts[i]) != 0
         || run_push_dwell (&_bench, gold, &pts[i]) != 0)
       return 1;

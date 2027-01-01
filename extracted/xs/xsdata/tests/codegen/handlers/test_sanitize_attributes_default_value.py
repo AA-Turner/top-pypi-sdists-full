@@ -110,6 +110,19 @@ class SanitizeAttributesDefaultValueTests(FactoryTestCase):
         self.assertIsNone(attr.default)
         self.assertIsNone(attr.empty_value)
 
+    def test_process_attribute_with_complex_type(self) -> None:
+        source = ClassFactory.create(tag=Tag.COMPLEX_TYPE)
+        self.processor.container.add(source)
+        tp = AttrTypeFactory.create(source.qname, reference=source.ref)
+        attr = AttrFactory.element(types=[tp], default="abc", fixed=True)
+
+        self.processor.process_attribute(ClassFactory.create(), attr)
+
+        self.assertIsNone(attr.default)
+        self.assertFalse(attr.fixed)
+        self.assertEqual("abc", attr.empty_value)
+        self.assertEqual(source.qname, attr.types[0].qname)
+
     def test_should_reset_required(self) -> None:
         attr = AttrFactory.create()
         self.assertFalse(self.processor.should_reset_required(attr))
@@ -177,7 +190,7 @@ class SanitizeAttributesDefaultValueTests(FactoryTestCase):
         self.processor.process_types(target, attr)
         self.assertEqual(1, mock_reset_attribute_types.call_count)
         mock_warning.assert_called_once_with(
-            "Failed to match %s.%s default value `%s` to one of %s",
+            "Failed to match %s.%s value `%s` to one of %s, will use a string",
             target.name,
             attr.local_name,
             attr.default,
@@ -205,12 +218,12 @@ class SanitizeAttributesDefaultValueTests(FactoryTestCase):
         attr.types.append(AttrTypeFactory.native(DataType.STRING))
         self.assertTrue(self.processor.is_valid_native_value(target, attr))
 
-        # Successful: not strict
-        attr = AttrFactory.native(DataType.FLOAT, default="2.00")
+        # Successful: another spelling of the same value
+        attr = AttrFactory.native(DataType.FLOAT, default="2.00", fixed=True)
         self.assertTrue(self.processor.is_valid_native_value(target, attr))
 
-        # Failed: strict
-        attr.fixed = True
+        # Failed: the text decides the type of a union
+        attr.types.append(AttrTypeFactory.native(DataType.INT))
         self.assertFalse(self.processor.is_valid_native_value(target, attr))
 
         # Successful qname
@@ -236,14 +249,14 @@ class SanitizeAttributesDefaultValueTests(FactoryTestCase):
         mock_is_valid_inner_type.side_effect = [False, False, False, True]
         mock_is_valid_enum_type.side_effect = [False, False, True]
 
-        attr = AttrFactory.create()
-        attr.types = [
-            AttrTypeFactory.create("foo"),
-            AttrTypeFactory.create("bar"),
-        ]
         target = ClassFactory.create()
         foo = ClassFactory.create(qname="foo")
         bar = ClassFactory.create(qname="bar")
+        attr = AttrFactory.create()
+        attr.types = [
+            AttrTypeFactory.create("foo", reference=foo.ref),
+            AttrTypeFactory.create("bar", reference=bar.ref),
+        ]
         self.processor.container.add(foo)
         self.processor.container.add(bar)
 
@@ -283,26 +296,73 @@ class SanitizeAttributesDefaultValueTests(FactoryTestCase):
         self.assertTrue(self.processor.is_valid_enum_type(enumeration, attr))
         self.assertEqual("@enum@{a}root::one", attr.default)
 
-        attr = AttrFactory.create(default="  1  2")
+        attr = AttrFactory.create(default="  1 ")
         self.assertTrue(self.processor.is_valid_enum_type(enumeration, attr))
-        self.assertEqual("@enum@{a}root::one@two", attr.default)
+        self.assertEqual("@enum@{a}root::one", attr.default)
 
-        attr = AttrFactory.create(default="3")
+        enumeration.attrs[0].types = [AttrTypeFactory.native(DataType.BYTE)]
+        attr = AttrFactory.create(default="01")
+        self.assertTrue(self.processor.is_valid_enum_type(enumeration, attr))
+        self.assertEqual("@enum@{a}root::one", attr.default)
+
+        for default in ("3", "1 2", "1 a"):
+            attr = AttrFactory.create(default=default)
+            self.assertFalse(self.processor.is_valid_enum_type(enumeration, attr))
+            self.assertEqual(default, attr.default)
+
+        # The text decides the type of a union
+        enumeration.attrs[0].types.append(AttrTypeFactory.native(DataType.BOOLEAN))
+        attr = AttrFactory.create(default="01")
         self.assertFalse(self.processor.is_valid_enum_type(enumeration, attr))
-        self.assertEqual("3", attr.default)
 
-    def test_find_inner_type(self) -> None:
+        complex_type = ClassFactory.create(attrs=[AttrFactory.attribute(default="1")])
+        attr = AttrFactory.create(default="1")
+        self.assertFalse(self.processor.is_valid_enum_type(complex_type, attr))
+
+    def test_is_valid_enum_tokens(self) -> None:
+        first = ClassFactory.enumeration(2, qname="{a}first")
+        first.attrs[0].default = "1"
+        first.attrs[0].name = "one"
+        first.attrs[1].default = "2"
+        first.attrs[1].name = "two"
+        second = ClassFactory.enumeration(1, qname="{a}second")
+        second.attrs[0].default = "x"
+        second.attrs[0].name = "ex"
+        self.processor.container.extend([first, second])
+
         target = ClassFactory.create()
-        attr_type = AttrTypeFactory.create("foo")
-        foo = ClassFactory.create(qname="foo")
-        self.processor.container.add(foo)
+        types = [
+            AttrTypeFactory.create(first.qname, reference=first.ref),
+            AttrTypeFactory.create(second.qname, reference=second.ref),
+        ]
+        restrictions = Restrictions(tokens=True)
 
-        self.assertIs(foo, self.processor.find_inner_type(target, attr_type))
+        attr = AttrFactory.create(
+            types=types, default="  2  x 1", restrictions=restrictions
+        )
+        self.assertTrue(self.processor.is_valid_external_value(target, attr))
+        self.assertEqual(
+            "@enum@{a}first::two @enum@{a}second::ex @enum@{a}first::one",
+            attr.default,
+        )
 
-        attr_type = AttrTypeFactory.create("bar", forward=True)
-        bar = ClassFactory.create(qname="bar")
-        target.inner.append(bar)
-        self.assertIs(bar, self.processor.find_inner_type(target, attr_type))
+        # No type for the 5
+        attr.default = "1 5"
+        self.assertFalse(self.processor.is_valid_external_value(target, attr))
+        self.assertEqual("1 5", attr.default)
+
+        attr.types = [*types, AttrTypeFactory.native(DataType.INT)]
+        self.assertTrue(self.processor.is_valid_external_value(target, attr))
+        self.assertEqual("@enum@{a}first::one 5", attr.default)
+
+        # An empty list
+        attr.default = ""
+        self.assertTrue(self.processor.is_valid_external_value(target, attr))
+
+        # No enumeration members
+        attr.default = "5 6"
+        self.assertFalse(self.processor.is_valid_external_value(target, attr))
+        self.assertEqual("5 6", attr.default)
 
     def test_reset_attribute_types(self) -> None:
         attr = AttrFactory.create(

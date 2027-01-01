@@ -1,0 +1,204 @@
+Metadata-Version: 2.1
+Name: dbterd
+Version: 1.39.0
+Summary: Generate the ERD-as-a-code from dbt artifacts
+Keywords: dbt,erd,entity-relationship-diagram,dbml,mermaid,plantuml,graphviz,d2,drawdb,drawio,json,data-modeling,data-documentation,dbt-cloud
+Author-Email: Dat Nguyen <datnguye.it09@gmail.com>
+Maintainer-Email: Dat Nguyen <datnguye.it09@gmail.com>
+License: MIT License
+         
+         Copyright (c) 2022 Dat Nguyen
+         
+         Permission is hereby granted, free of charge, to any person obtaining a copy
+         of this software and associated documentation files (the "Software"), to deal
+         in the Software without restriction, including without limitation the rights
+         to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+         copies of the Software, and to permit persons to whom the Software is
+         furnished to do so, subject to the following conditions:
+         
+         The above copyright notice and this permission notice shall be included in all
+         copies or substantial portions of the Software.
+         
+         THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+         IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+         FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+         AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+         LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+         OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+         SOFTWARE.
+         
+Classifier: Development Status :: 5 - Production/Stable
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: Intended Audience :: Information Technology
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Documentation
+Classifier: Topic :: Software Development :: Documentation
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Classifier: Topic :: Software Development :: Quality Assurance
+Project-URL: Homepage, https://github.com/datnguye/dbterd
+Project-URL: Repository, https://github.com/datnguye/dbterd
+Project-URL: Documentation, https://dbterd.datnguye.me/
+Project-URL: Issues, https://github.com/datnguye/dbterd/issues
+Requires-Python: >=3.11
+Requires-Dist: click>=8.1.7
+Requires-Dist: artifact-parser[dbt]>=2.0.0
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: requests>=2.32.3
+Provides-Extra: info-schema
+Requires-Dist: artifact-parser[info-schema]>=2.0.0; extra == "info-schema"
+Requires-Dist: pyarrow>=26.0.1; extra == "info-schema"
+Provides-Extra: dev
+Requires-Dist: dbt-core<2,>=1.7.11; extra == "dev"
+Requires-Dist: dbt-postgres>=1.7.11; extra == "dev"
+Requires-Dist: pytest>=6.2.5; extra == "dev"
+Requires-Dist: pytest-sugar>=0.9.6; extra == "dev"
+Requires-Dist: coverage[toml]>=6.5.0; extra == "dev"
+Requires-Dist: jsonschema>=4.0.0; extra == "dev"
+Requires-Dist: ruff>=0.2.0; extra == "dev"
+Requires-Dist: pre-commit>=2.20.0; extra == "dev"
+Requires-Dist: poethepoet>=0.16.4; extra == "dev"
+Requires-Dist: mkdocs<2.0.0,>=1.4.2; extra == "dev"
+Requires-Dist: mkdocs-minify-plugin>=0.6.4; extra == "dev"
+Requires-Dist: mkdocs-material>=9.1.5; extra == "dev"
+Requires-Dist: mike>=1.1.2; extra == "dev"
+Requires-Dist: pdoc>=14.4.0; extra == "dev"
+Requires-Dist: pdm-backend; extra == "dev"
+Provides-Extra: test
+Requires-Dist: pytest>=6.2.5; extra == "test"
+Requires-Dist: pytest-sugar>=0.9.6; extra == "test"
+Requires-Dist: coverage[toml]>=6.5.0; extra == "test"
+Requires-Dist: jsonschema>=4.0.0; extra == "test"
+Provides-Extra: docs
+Requires-Dist: mkdocs<2.0.0,>=1.4.2; extra == "docs"
+Requires-Dist: pdoc>=14.4.0; extra == "docs"
+Requires-Dist: mkdocs-minify-plugin>=0.6.4; extra == "docs"
+Requires-Dist: mkdocs-material>=9.1.5; extra == "docs"
+Requires-Dist: mike>=1.1.2; extra == "docs"
+Provides-Extra: ui
+Requires-Dist: pytest-playwright>=0.7.0; extra == "ui"
+Description-Content-Type: text/markdown
+
+<div style="display: flex; align-items: center; justify-content: space-between;">
+  <div>
+    <h1 style="margin: 0;">dbterd</h1>
+    <p style="margin: 0; font-weight: bold;">Generate ERD-as-a-code from your dbt projects</p>
+  </div>
+  <img src="docs/assets/logo.svg" alt="dbterd logo" width="200" height="80">
+</div>
+
+Transform your dbt artifact files or metadata into stunning Entity Relationship Diagrams using multiple formats: DBML, Mermaid, PlantUML, GraphViz, D2, DrawDB, Draw.io, Excalidraw, and a canonical JSON payload
+
+[![docs](https://img.shields.io/badge/docs-visit%20site-blue?style=flat&logo=gitbook&logoColor=white)](https://dbterd.datnguye.me/)
+[![PyPI version](https://badge.fury.io/py/dbterd.svg)](https://pypi.org/project/dbterd/)
+![python-cli](https://img.shields.io/badge/CLI-Python-FFCE3E?labelColor=14354C&logo=python&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![python](https://img.shields.io/badge/Python-3.11|3.12|3.13-3776AB.svg?style=flat&logo=python&logoColor=white)](https://www.python.org)
+[![codecov](https://codecov.io/gh/datnguye/dbterd/graph/badge.svg?token=N7DMQBLH4P)](https://codecov.io/gh/datnguye/dbterd)
+
+[![dbterd stars](https://img.shields.io/github/stars/datnguye/dbterd.svg?logo=github&style=for-the-badge&label=Star%20this%20repo)](https://github.com/datnguye/dbterd)
+
+![dbt parse, dbterd run, then the ERD of a 900-model project in Excalidraw](docs/assets/images/demo.gif)
+
+## 🚀 Quick Start
+
+```bash
+pip install dbterd --upgrade
+dbterd run -ad samples/dbtresto
+```
+
+That's the whole ritual. Prefer clicking? The **[dbterd for VS Code](https://github.com/datnguye/dbterd-vscode)** extension draws interactive ERDs right in your editor.
+
+> Requires Python 3.11+ (on 3.10, pin `dbterd==1.38.*`; on 3.9, `dbterd==1.25.*`). Keep [`artifact-parser`](https://github.com/datnguye/artifact-parser) current so new dbt versions parse: `pip install "artifact-parser[dbt]" --upgrade`.
+
+## 🎯 Relationship Detection
+
+- **[Test relationships](https://docs.getdbt.com/reference/resource-properties/data-tests#relationships)** *(default)*: dbt `relationships` data tests
+- **[Semantic entities](https://docs.getdbt.com/docs/build/entities)** (`-a semantic`): dbt Semantic Layer entities
+- **[Model contracts](https://docs.getdbt.com/docs/collaborate/govern/model-contracts)** (`-a model_contract`): `foreign_key` constraints (dbt 1.9+)
+
+Reads `manifest.json`/`catalog.json`, or the dbt 2.0 info schema with `--info-schema`. See [Choose the Parser](https://dbterd.datnguye.me/latest/nav/guide/choose-algo.html).
+
+## 🎨 Supported Output Formats
+
+| Format | Description | Use Case |
+|--------|-------------|----------|
+| **[DBML](https://dbdiagram.io/d)** | Database Markup Language | Interactive web diagrams |
+| **[Mermaid](https://mermaid-js.github.io/mermaid-live-editor/)** | Markdown-friendly diagrams | Documentation, GitHub |
+| **[PlantUML](https://plantuml.com/ie-diagram)** | Text-based UML | Technical documentation |
+| **[GraphViz](https://graphviz.org/)** | DOT graph description | Complex relationship visualization |
+| **[D2](https://d2lang.com/)** | Modern diagram scripting | Beautiful, customizable diagrams |
+| **[DrawDB](https://drawdb.vercel.app/)** | Web-based database designer | Interactive database design |
+| **[Draw.io](https://app.diagrams.net/)** | diagrams.net XML | Polished, hand-tweakable diagrams; exports to Visio, imports into Lucidchart |
+| **[Excalidraw](https://excalidraw.com/)** | Hand-drawn-style whiteboard scene | Sketching and annotating around the model |
+| **[JSON](https://dbterd.datnguye.me/latest/nav/guide/targets/generate-json.html)** | Canonical, schema-validated ERD payload | Tooling & integrations (VS Code extension, custom apps) |
+
+## 💡 Usage
+
+```bash
+dbterd init                                    # save your options to .dbterd.yml, then just `dbterd run`
+dbterd run -ad samples/dbtresto -t mermaid -s schema:mart -ns model.dbt_resto.staging
+dbterd run -ad samples/dbtresto -t excalidraw -enf table
+```
+
+```python
+from dbterd.api import DbtErd
+
+erd = DbtErd(target="mermaid").get_erd()  # the whole project
+dim_prize = DbtErd(target="mermaid").get_model_erd(node_unique_id="model.dbt_resto.dim_prize")  # one model and its neighbours
+```
+
+Every flag is in the [CLI reference](https://dbterd.datnguye.me/latest/nav/guide/cli-references.html); config files in the [configuration guide](https://dbterd.datnguye.me/latest/nav/guide/configuration-file.html).
+
+## 🌟 Ecosystem
+
+Companion projects that build on `dbterd`:
+
+| Project                  | What it does |
+|--------------------------|--------------|
+| [<img src="https://github.com/datnguye/dbterd-vscode/raw/main/extension/icon.png" alt="dbterd-vscode" width="40" height="40">](https://github.com/datnguye/dbterd-vscode) | **[dbterd-vscode](https://github.com/datnguye/dbterd-vscode)** — a VS Code extension that turns your dbt project into interactive ERDs without ever leaving your editor, powered by `dbterd` under the hood. |
+| [<img src="https://dbdocs.datnguye.me/latest/assets/logo.svg" alt="dbdocs" height="40">](https://dbdocs.datnguye.me/latest/) | **[`dbdocs`](https://dbdocs.datnguye.me/latest/)** — an alternative dbt docs site — catalog, ERD, and column-level lineage baked into a single self-contained HTML file. |
+| [<img src="https://raw.githubusercontent.com/datnguye/dbterd-diff/main/docs/assets/logo.svg" alt="dbterd-diff" height="40">](https://github.com/datnguye/dbterd-diff) | **[`dbterd-diff`](https://github.com/datnguye/dbterd-diff)** — shows what a pull request changes in your ERD, as an HTML page and a PR comment. See a [sample run](https://github.com/datnguye/dbterd-diff/actions/runs/47073626255) and [its HTML diff](https://dbterd.datnguye.me/latest/assets/erd-diff/jaffle-shop.html). |
+| [<img src="https://raw.githubusercontent.com/datnguye/artifact-parser/main/docs/assets/logo.svg" alt="artifact-parser" height="40">](https://github.com/datnguye/artifact-parser) | **[`artifact-parser`](https://github.com/datnguye/artifact-parser)** — a pluggable framework that converts JSON artifacts into typed, validated Python objects |
+
+## 🤝 Contributing
+
+Bugs, ideas, typo fixes: all welcome. Start with the **[Contributing Guide](https://dbterd.datnguye.me/latest/nav/development/contributing-guide.html)**, ask in [Discussions](https://github.com/datnguye/dbterd/discussions), or [report an issue](https://github.com/datnguye/dbterd/issues). Enjoying it? ⭐ the repo or [buy me a coffee](https://www.buymeacoffee.com/datnguye).
+
+[![buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg?logo=buy-me-a-coffee&logoColor=white&labelColor=ff813f&style=for-the-badge)](https://www.buymeacoffee.com/datnguye)
+
+## 👥 Contributors
+
+Thanks to everyone who turned "wouldn't it be nice if..." into working code. 🙏
+
+<a href="https://github.com/datnguye/dbterd/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=datnguye/dbterd" />
+</a>
+
+<a href="https://star-history.dera.page/#datnguye/dbterd&type=date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=datnguye/dbterd&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=datnguye/dbterd&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=datnguye/dbterd&type=date&legend=top-left" />
+ </picture>
+</a>
+
+---
+
+<div align="center">
+
+**Made with ❤️ by the dbterd community**
+
+---
+
+### Sponsored by GitAds
+[![Sponsored by GitAds](https://gitads.dev/v1/ad-serve?source=datnguye/dbterd@github)](https://gitads.dev/v1/ad-track?source=datnguye/dbterd@github)
+
+<!-- GitAds-Verify: KHY1BVKH7W6UIGSKX7AOWMA6LBQH9FVS -->
+
+</div>

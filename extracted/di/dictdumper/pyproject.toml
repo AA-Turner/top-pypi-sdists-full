@@ -1,0 +1,147 @@
+[build-system]
+requires = [
+    # The first release past every setuptools advisory in the GitHub Advisory
+    # Database: GHSA-xmj3-9gf7-h52w is fixed in 84.1.0, CVE-2026-59890 in 83.0.0
+    # and CVE-2025-47273 in 78.1.1 (#557). It also reads an SPDX ``license``
+    # string and ``license-files`` (PEP 639), as every release since 77.0.1 does.
+    "setuptools>=84.1.0",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dictdumper"
+dynamic = [ "version" ]
+authors = [
+    { name="Jarry Shaw", email="jarryshaw@icloud.com" },
+]
+maintainers = [
+    { name="Jarry Shaw" },
+]
+license = "BSD-3-Clause"
+license-files = [ "LICENSE" ]
+# 1.0.0 supports CPython 3.11-3.15 and PyPy 3.12 only (#126); an older
+# interpreter pins ``dictdumper<1``. No upper bound: a cap here is copied into
+# the metadata of every project that depends on this one.
+requires-python = ">=3.11"
+description = "DictDumper: stream formatted output dumper"
+readme = "README.md"
+keywords = [ "formatting", "dumper", "stream" ]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Environment :: MacOS X",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: Unix",
+    "Programming Language :: Python :: 3",
+    # The supported tier only: a version classifier is a claim of support.
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+homepage = "https://jarryshaw.github.io/DictDumper/"
+documentation = "https://jarryshaw.github.io/DictDumper/"
+repository = "https://github.com/JarryShaw/DictDumper"
+changelog = "https://jarryshaw.github.io/DictDumper/changelog.html"
+
+# Every built-in format, so the group lists them all; ``get_dumper`` resolves
+# these names without reading the group.
+[project.entry-points."dictdumper.formats"]
+json = "dictdumper.formats.json:JSON"
+jsonl = "dictdumper.formats.jsonl:JSONL"
+plist = "dictdumper.formats.plist:PLIST"
+toml = "dictdumper.formats.toml:TOML"
+tree = "dictdumper.formats.tree:Tree"
+yaml = "dictdumper.formats.yaml:YAML"
+
+[project.optional-dependencies]
+docs = [
+    # docs/requirements.txt pins the build, whose Sphinx needs Python 3.13 or
+    # later; these bounds also resolve on 3.11 and 3.12. Sphinx 9.0 is the first
+    # to register the version directives' aliases, such as ``version-added``.
+    "Sphinx>=9.0", "furo", "sphinx-autodoc-typehints", "sphinxext-opengraph", "sphinx-copybutton",
+    "sphinxcontrib-mermaid",
+]
+test = [
+    "pytest",
+    # A per-test backstop: a hung test ends with every thread's stack, its own
+    # among them, where the job's ``timeout-minutes`` would cancel it with
+    # nothing in the log. The value and method are in [tool.pytest.ini_options].
+    "pytest-timeout",
+    "coverage",
+    "isort",
+    # The tests that parse YAML skip without it: the workflows, the
+    # repository's other YAML files and the YAML format's output.
+    "PyYAML",
+    # ``util/bump_version.py`` parses versions with it, and its tests import it.
+    "packaging",
+    # ``util/wheel_rename.py`` retags through ``python -m wheel tags``, and its
+    # tests run it.
+    "wheel",
+    # Windows has no time zone database, and the tests build zones by key, which
+    # ``zoneinfo`` then reads from this package.
+    "tzdata; sys_platform == 'win32'",
+]
+
+# setuptools specific
+
+[tool.setuptools.packages.find]
+include = [
+    "dictdumper*",
+]
+
+[tool.setuptools.dynamic]
+version = { attr="dictdumper.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests",
+]
+python_files = [
+    "test_*.py",
+]
+# pytest-timeout. 300s per test is a hang backstop, not a speed limit: the
+# slowest test, test_dependency_gates'
+# test_a_flag_gated_where_it_is_not_defined_resolves_through_the_import, reads
+# the gates of every test module and takes over a minute, and each cap over a
+# pytest run, a job's or a step's, is at least twice the timeout, leaving half
+# that cap or more for the rest of the run.
+# ``thread``, not the POSIX default ``signal``: a hang always ends with every
+# thread's stack dumped, which a signal cannot promise while a C call blocks,
+# and ``signal`` errors every test where there is no SIGALRM, as on Windows.
+# docs/source/contributing/testing.rst says what a timeout looks like.
+timeout = 300
+timeout_method = "thread"
+
+[tool.coverage.run]
+source = [
+    "dictdumper",
+]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+# The floor (#150): every line and branch of dictdumper/ covered.
+# A pull request is also held to its base's total.
+fail_under = 100
+
+[tool.isort]
+# The package ``__init__`` keeps its imports in role blocks under headings,
+# which isort would merge.
+extend_skip_glob = [
+    "dictdumper/__init__.py",
+]
+filter_files = true

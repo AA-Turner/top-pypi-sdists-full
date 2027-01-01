@@ -940,8 +940,15 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
         // Should we re-enable it by default in the future?
         std::vector<char> iptc;
         encode_iptc_iim(m_spec, iptc);
-        if (iptc.size()) {
-            TIFFSetField(m_tif, TIFFTAG_RICHTIFFIPTC, iptc.size(), &iptc[0]);
+        // The count is in units of the tag's type, which libtiff < 4.2
+        // defines as LONG and later versions as UNDEFINED. The reader
+        // handles only those two element widths.
+        const TIFFField* field = TIFFFieldWithTag(m_tif, TIFFTAG_RICHTIFFIPTC);
+        int width = field ? TIFFDataWidth(TIFFFieldDataType(field)) : 0;
+        if (iptc.size() && (width == 1 || width == 4)) {
+            iptc.resize(round_to_multiple(iptc.size(), size_t(width)), 0);
+            TIFFSetField(m_tif, TIFFTAG_RICHTIFFIPTC,
+                         uint32_t(iptc.size() / width), iptc.data());
         }
     }
 
@@ -1182,8 +1189,10 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
 {
     using TagLookupFunc       = bool (*)(string_view, int&, int&, int&);
     TagLookupFunc lookup_func = nullptr;
+    bool pass_doubles         = false;
     if (tag_set_name == "GPS") {
-        lookup_func = gps_tag_lookup;
+        lookup_func  = gps_tag_lookup;
+        pass_doubles = true;
     } else {
         lookup_func = exif_tag_lookup;
     }
@@ -1248,7 +1257,8 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                 handled = true;
             } else if ((tifftype == TIFF_RATIONAL || tifftype == TIFF_SRATIONAL
                         || tifftype == TIFF_FLOAT || tifftype == TIFF_DOUBLE)
-                       && (p.type().is_floating_point()
+                       && ((p.type().is_floating_point()
+                            && p.type().aggregate == TypeDesc::SCALAR)
                            || p.type().elementtype() == TypeUInt16
                            || p.type().elementtype() == TypeUInt32
                            || p.type().elementtype() == TypeInt16
@@ -1257,16 +1267,27 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                            || p.type().elementtype() == TypeURational)) {
                 // If the tag is a rational or floats, there are a number of types
                 // we can force into that form by converting to and then passing
-                // floats. But actually, libtiff uses C conventions, so we actually
-                // pass doubles.
+                // floats. A scalar float is promoted to double when passed to
+                // TIFFSetField.
                 if (count == 1) {
                     ok      = TIFFSetField(m_tif, tag, p.get_float());
                     handled = true;
                 } else if (count > 1) {
-                    auto vals = OIIO_ALLOCA_SPAN(double, count);
-                    for (int i = 0; i < count; ++i)
-                        vals[i] = p.get_float_indexed(i);
-                    ok      = TIFFSetField(m_tif, tag, vals.data());
+                    if (p.type().numelements() != size_t(count))
+                        continue;
+
+                    const auto write_array = [&](auto scalar) {
+                        using Scalar = decltype(scalar);
+                        auto vals    = OIIO_ALLOCA_SPAN(Scalar, count);
+                        for (int i = 0; i < count; ++i)
+                            vals[i] = p.get_float_indexed(i
+                                                          * p.type().aggregate);
+                        return TIFFSetField(m_tif, tag, vals.data());
+                    };
+                    // LibTIFF expects double* for GPS arrays and float*
+                    // for Exif arrays.
+                    ok      = pass_doubles ? write_array(double {})
+                                           : write_array(float {});
                     handled = true;
                 }
             }
@@ -1374,6 +1395,10 @@ bool
 TIFFOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                            stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
     m_spec.auto_stride(xstride, format, spec().nchannels);
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);
 
@@ -1470,6 +1495,11 @@ TIFFOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
                             stride_t ystride)
 {
     pvt::LoggedTimer logger("TIFFOutput::write_scanlines");
+    if (ybegin < m_spec.y || yend > m_spec.y + m_spec.height
+        || ybegin >= yend) {
+        errorfmt("Attempt to write out-of-range scanlines {}-{}", ybegin, yend);
+        return false;
+    }
     // If the stars all align properly, try to write strips, and use the
     // thread pool to parallelize the compression. This can give a large
     // speedup (5x or more!) because the zip compression dwarfs the

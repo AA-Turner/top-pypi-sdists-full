@@ -8,7 +8,8 @@
  *   - DC gain approximately 1.0 across all rate regimes
  *   - set_rate() rebuilds cascade and changes output length
  *   - reset() yields reproducible output
- *   - execute_max_out() sanity bound
+ *   - execute_max_out() holds every block's output, and little more
+ *   - how the input is cut into calls does not matter, for each kind of stage
  *   - compensate flag: CIC+FIR compound stage label
  *   - matched-filter terminal bank: always-append rule, bank sizing,
  *     droop fold, symbol recovery, push==block, state, set_rate
@@ -20,6 +21,7 @@
 #include "doppler/dp_thread.h"
 #include "doppler/fir/fir_core.h"
 #include "doppler/hbdecim/hbdecim_core.h"
+#include "dp_chunk_inv.h"
 #include "dp_rc_phase_test.h"
 #include "dp_rng_test.h"
 #include "dp_test.h"
@@ -467,27 +469,216 @@ test_reset_reproducible (void)
 
 /* ------------------------------------------------------------------ */
 
+/* ── How the input is cut into calls does not matter (dp_chunk_inv.h) ─────
+ *
+ * One case for each kind of stage, alone and in a cascade, plain and matched,
+ * below and above rate 1. The stages are named and checked, so a change of
+ * plan that leaves a kind out fails here. Every call gets exactly the room
+ * dp_RateConverter_execute_max_out() asks for: a size call that is short
+ * loses samples in the long calls and not in the short ones. The input is
+ * long enough that rate 1.711 owes more than 65,536 samples in one call. */
+typedef struct
+{
+  double      rate;
+  int         compensate;
+  int         pulse;
+  const char *stages;
+} ci_rc_case_t;
+
+static void *
+ci_rc_create (void *arg)
+{
+  const ci_rc_case_t *c = arg;
+  if (c->pulse == DP_RC_PULSE_NONE)
+    return dp_RateConverter_create (c->rate, c->compensate);
+  return dp_RateConverter_create_matched (c->rate, c->compensate, c->pulse,
+                                          0.35, 8, 4.0, 64);
+}
+
 static void
+ci_rc_destroy (void *o)
+{
+  dp_RateConverter_destroy (o);
+}
+
+static size_t
+ci_rc_execute (void *o, const void *in, size_t n, void *out, size_t out_cap)
+{
+  const size_t room = dp_RateConverter_execute_max_out (o, n);
+  return dp_RateConverter_execute (o, in, n, out,
+                                   room < out_cap ? room : out_cap);
+}
+
+static int
+test_chunk_invariance (void)
+{
+  static const ci_rc_case_t cases[] = {
+    { 0.5, 0, DP_RC_PULSE_NONE, "HalfbandDecimator" },
+    { 0.25, 0, DP_RC_PULSE_NONE, "HalfbandDecimator HalfbandDecimator" },
+    { 0.125, 0, DP_RC_PULSE_NONE, "CIC(8)" },
+    { 0.125, 1, DP_RC_PULSE_NONE, "CIC(8)+FIR" },
+    { 0.1, 0, DP_RC_PULSE_NONE, "CIC(8) Resampler(0.8)" },
+    { 0.1, 1, DP_RC_PULSE_NONE, "CIC(8)+FIR Resampler(0.8)" },
+    { 0.37, 0, DP_RC_PULSE_NONE, "Resampler(0.37)" },
+    { 0.9, 0, DP_RC_PULSE_NONE, "Resampler(0.9)" },
+    { 1.0, 0, DP_RC_PULSE_NONE, "Resampler(1)" },
+    { 1.711, 0, DP_RC_PULSE_NONE, "Resampler(1.711)" },
+    { 4.0, 0, DP_RC_PULSE_NONE, "Resampler(4)" },
+    { 0.5, 1, DP_RC_PULSE_IANDD, "HalfbandDecimator Resampler(1,iandd)" },
+    { 0.1, 1, DP_RC_PULSE_RRC, "CIC(8) Resampler(0.8,rrc)" },
+    { 0.37, 1, DP_RC_PULSE_IANDD, "Resampler(0.37,iandd)" },
+    { 1.711, 1, DP_RC_PULSE_RRC, "Resampler(1.711,rrc)" },
+  };
+  enum
+  {
+    L = 40000
+  };
+  float _Complex *in = dp_mallocn (L, sizeof *in);
+  DP_REQUIRE (in != NULL);
+  uint32_t rng = 0x2660u;
+  for (size_t i = 0; i < L; i++)
+    in[i] = dp_cgauss (&rng);
+  for (size_t k = 0; k < sizeof cases / sizeof *cases; k++)
+    {
+      dp_RateConverter_state_t *rc = ci_rc_create ((void *)&cases[k]);
+      DP_REQUIRE (rc != NULL);
+      char   plan[256] = "", one[64];
+      size_t at        = 0;
+      for (size_t i = 0; dp_RateConverter_stage_label (rc, i, one, sizeof one);
+           i++)
+        at += (size_t)snprintf (plan + at, sizeof plan - at, "%s%s",
+                                i ? " " : "", one);
+      if (strcmp (plan, cases[k].stages) != 0)
+        {
+          printf ("rate %g plans \"%s\", not \"%s\"\n", cases[k].rate, plan,
+                  cases[k].stages);
+          DP_CHECK (0);
+        }
+      dp_ci_spec_t spec = {
+        .name     = plan,
+        .create   = ci_rc_create,
+        .destroy  = ci_rc_destroy,
+        .process  = ci_rc_execute,
+        .arg      = (void *)&cases[k],
+        .in_size  = sizeof (float _Complex),
+        .out_size = sizeof (float _Complex),
+        .out_cap  = dp_RateConverter_execute_max_out (rc, L) + 64,
+      };
+      dp_RateConverter_destroy (rc);
+      DP_CHECK (dp_chunk_invariance (&spec, in, L) == 0);
+    }
+  free (in);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+
+static int
 test_execute_max_out (void)
 {
-  /* Decimation: max_out should bound 65536-sample block output. */
+  /* Every kind of plan, plain and matched, below and above rate 1. Just over
+     1/5, a matched 1,001 from a fresh converter needs one place more than the
+     plain path does: the two step their phase by different words there. */
+  static const double rates[]
+      = { 1.0 / 8192, 1.0 / 200, 0.1, 0.125, 0.2 + 1e-12, 0.25, 0.37,
+          0.5,        0.9,       1.0, 1.3,   1.711,       2.0,  4.0 };
+  enum
   {
-    dp_RateConverter_state_t *rc = dp_RateConverter_create (0.125, 0);
-    DP_CHECK (rc != NULL);
-    size_t m = dp_RateConverter_execute_max_out (rc);
-    DP_CHECK (m >= 2);
-    DP_CHECK (m <= 65536 + 2);
-    dp_RateConverter_destroy (rc);
-  }
+    LONG = 200000
+  };
+  for (size_t k = 0; k < sizeof rates / sizeof *rates; k++)
+    for (int pulse = 0; pulse < 3; pulse++)
+      {
+        static const int kind[]
+            = { DP_RC_PULSE_NONE, DP_RC_PULSE_RRC, DP_RC_PULSE_IANDD };
+        dp_RateConverter_state_t *a, *b;
+        if (pulse)
+          {
+            a = dp_RateConverter_create_matched (rates[k], 1, kind[pulse],
+                                                 0.35, 8, 4.0, 64);
+            b = dp_RateConverter_create_matched (rates[k], 1, kind[pulse],
+                                                 0.35, 8, 4.0, 64);
+          }
+        else
+          {
+            a = dp_RateConverter_create (rates[k], 1);
+            b = dp_RateConverter_create (rates[k], 1);
+          }
+        DP_REQUIRE (a && b);
+        DP_CHECK (dp_RateConverter_execute_max_out (a, 0) == 0);
+        /* sized before the first block, for the longest */
+        const size_t    cap  = dp_RateConverter_execute_max_out (a, LONG);
+        const size_t    room = cap + 64;
+        float _Complex *in   = dp_mallocn (LONG, sizeof *in);
+        float _Complex *ya   = dp_mallocn (cap + 1, sizeof *ya);
+        float _Complex *yb   = dp_mallocn (room, sizeof *yb);
+        DP_REQUIRE (in && ya && yb);
+        for (size_t i = 0; i < LONG; i++)
+          in[i] = CMPLXF ((float)cos (0.013 * (double)i),
+                          (float)sin (0.0071 * (double)i));
+        static const size_t n[]
+            = { 1001, LONG, 1, 0, 1, 2, 3, 7, 64, LONG - 1, LONG, LONG };
+        size_t most = 0;
+        for (size_t j = 0; j < sizeof n / sizeof *n; j++)
+          {
+            /* the block's own size, never more than the longest one's */
+            const size_t c = dp_RateConverter_execute_max_out (a, n[j]);
+            DP_CHECK (c <= cap);
+            const size_t ga = dp_RateConverter_execute (a, in, n[j], ya, c);
+            const size_t gb = dp_RateConverter_execute (b, in, n[j], yb, room);
+            DP_CHECK (ga == gb);
+            DP_CHECK (memcmp (ya, yb, (ga < gb ? ga : gb) * sizeof *ya) == 0);
+            if (n[j] == LONG && gb > most)
+              most = gb;
+          }
+        /* A count, not a guess: two over at most. A matched terminal stage
+           below rate 1 is bounded by its input instead. */
+        if (!pulse || rates[k] >= 1.0)
+          DP_CHECK (cap <= most + 2);
+        else
+          DP_CHECK (cap <= LONG);
+        free (in);
+        free (ya);
+        free (yb);
+        dp_RateConverter_destroy (a);
+        dp_RateConverter_destroy (b);
+      }
 
-  /* Interpolation: max_out must be >= n_in * rate. */
-  {
-    dp_RateConverter_state_t *rc = dp_RateConverter_create (4.0, 0);
-    DP_CHECK (rc != NULL);
-    size_t m = dp_RateConverter_execute_max_out (rc);
-    DP_CHECK (m >= (size_t)(65536 * 4));
-    dp_RateConverter_destroy (rc);
-  }
+  /* It follows the rate. */
+  dp_RateConverter_state_t *rc = dp_RateConverter_create (2.0, 0);
+  DP_REQUIRE (rc != NULL);
+  DP_CHECK (dp_RateConverter_execute_max_out (rc, 1000) == 2000);
+  dp_RateConverter_set_rate (rc, 4.0);
+  DP_CHECK (dp_RateConverter_execute_max_out (rc, 1000) == 4000);
+  dp_RateConverter_destroy (rc);
+
+  /* A push whose room ran out took its sample ahead: the next block still
+     owes that sample's output, and there is room for it. */
+  dp_RateConverter_state_t *p[2];
+  float _Complex y[2][64];
+  static const float _Complex x[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
+  size_t got[2];
+  for (int i = 0; i < 2; i++)
+    {
+      p[i] = dp_RateConverter_create_matched (4.0, 0, DP_RC_PULSE_RRC, 0.35, 8,
+                                              4.0, 64);
+      DP_REQUIRE (p[i] != NULL);
+      DP_CHECK (dp_RateConverter_execute_ctrl_push (p[i], 1.0f, 0.0, y[i], 1)
+                == 1);
+      const size_t cap = i ? 64 : dp_RateConverter_execute_max_out (p[i], 4);
+      DP_REQUIRE (cap <= 64);
+      got[i] = dp_RateConverter_execute (p[i], x, 4, y[i], cap);
+    }
+  DP_CHECK (got[0] == got[1] && got[0] > 16);
+  /* and every input went in: the next output is the same */
+  for (int i = 0; i < 2; i++)
+    {
+      got[i] = dp_RateConverter_execute (p[i], x, 4, y[i], 64);
+      dp_RateConverter_destroy (p[i]);
+    }
+  DP_CHECK (got[0] == got[1]);
+  DP_CHECK (memcmp (y[0], y[1], got[0] * sizeof y[0][0]) == 0);
+  return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4535,6 +4726,38 @@ tt_rc_body (size_t i, void *vctx)
   free (x);
 }
 
+/* Rate 2 and a control of 2: four outputs an input, and the
+ * room the size call asks for holds them all. Two blocks, so that the second
+ * is asked for in midstream (#2660).
+ *
+ * Sabotage: leave the control out of dp_RateConverter_execute_ctrl_max_out()
+ * -> red. */
+static int
+test_a_steered_block_comes_out_whole (void)
+{
+  enum
+  {
+    N = 1000
+  };
+  dp_RateConverter_state_t *s = dp_RateConverter_create (2.0, 0);
+  DP_REQUIRE (s != NULL);
+  float _Complex *x = calloc (N, sizeof *x);
+  DP_REQUIRE (x != NULL);
+  for (int k = 0; k < 2; k++)
+    {
+      const size_t    room = dp_RateConverter_execute_ctrl_max_out (s, N, 2.0);
+      float _Complex *out  = malloc ((room + 1) * sizeof *out);
+      DP_REQUIRE (out != NULL);
+      const size_t wrote
+          = dp_RateConverter_execute_ctrl (s, x, N, 2.0, out, room);
+      DP_CHECK (wrote + 1 >= 4 * N && wrote <= 4 * N + 1);
+      free (out);
+    }
+  free (x);
+  dp_RateConverter_destroy (s);
+  return 0;
+}
+
 int
 main (void)
 {
@@ -4560,7 +4783,8 @@ main (void)
   test_plain_cascade_is_unity_gain ();
   test_set_rate ();
   test_reset_reproducible ();
-  test_execute_max_out ();
+  DP_CHECK (test_execute_max_out () == 0);
+  DP_CHECK (test_chunk_invariance () == 0);
   test_convert ();
   test_state_roundtrip ();
   test_cross_rate_restore_is_refused ();
@@ -4603,6 +4827,7 @@ main (void)
   DP_CHECK_MSG (dp_thread_test_mismatches (8, tt_rc_body, NULL, TT_SLOT, 4)
                     == 0,
                 "8 RateConverters on 4 threads give the serial bytes");
+  DP_CHECK (test_a_steered_block_comes_out_whole () == 0);
 
   DP_TEST_END ("test_RateConverter_core");
 }

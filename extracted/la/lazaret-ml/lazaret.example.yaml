@@ -1,0 +1,189 @@
+# Copy to lazaret.yaml and edit. Secrets never go here: put them in the
+# environment or .env (see .env.example). A key or value that looks like a
+# secret makes Lazaret refuse the file.
+
+storage:
+  # Where promoted models go: s3://, or file:///path for local use (then set
+  # require_object_lock: false). An AWS S3 bucket needs versioning and the
+  # write-once policy in docs/promotion.md. If require_object_lock is true,
+  # the bucket also needs object lock with a default retention rule.
+  trusted_bucket: s3://your-bucket/models/
+  # quarantine_bucket is no longer used: quarantine is a folder under runs_dir. Older
+  # configs that set it still load.
+  region: us-west-2
+  # aws (S3, the default) or digitalocean (Spaces: then region is a Spaces region such
+  # as nyc3, require_object_lock must be false, and there is no promote_role_arn).
+  provider: aws
+  promote_role_arn: arn:aws:iam::123456789012:role/lazaret-promote
+  require_object_lock: true
+  # AWS S3 only. After a successful promotion, abort other uploads idle this
+  # many days. Leave commented to keep them. Preview with lazaret cleanup-uploads --days 14.
+  # multipart_cleanup_days: 14
+
+policy:
+  # Add onnx to keep ONNX models (and their external data) and promote them rebuilt;
+  # otherwise they are left out like other runtimes' copies.
+  allowed_formats: [safetensors, gguf, pytorch-pickle]
+  allowed_licenses: [apache-2.0, mit, llama3, gemma]
+  # Other licenses common among open chat models, to add once you have read them:
+  # llama3.1, llama3.2, llama3.3, qwen, deepseek, glm-4, nvidia-open-model-license.
+  # Accounts, namespaces and repos younger than this many days get a warning.
+  recent_days: 30
+  # Base models trusted as a reference by the template, tokenizer and weight diff checks:
+  # any repo of these Hub users or orgs, or these exact repos (for example ones you have
+  # promoted). A base the model card names that is in neither is never compared with.
+  trusted_base_orgs: [meta-llama, mistralai, Qwen, google, microsoft, HuggingFaceTB]
+  # Other publishers of base models: deepseek-ai, zai-org, THUDM, nvidia, ibm-granite,
+  # allenai, tiiuae, moonshotai, MiniMaxAI.
+  trusted_bases: []
+  # With onnx allowed: which ONNX models to keep, as file name patterns. Repos often ship
+  # one model in many precisions (model_fp16.onnx, model_q4.onnx, ...); the rest are left
+  # out. ["*"] keeps them all.
+  onnx_models: [model.onnx]
+
+scan:
+  # Also download and scan other runtimes' copies of the weights (ONNX, Keras, ...).
+  # They are never promoted; a finding in one fails the run.
+  left_out_files: true
+  # Larger left-out files are not downloaded and are marked "not scanned".
+  left_out_max_gb: 20
+  # Load every pickle for real in a container and fail on anything it does. Runs the
+  # payload on purpose, so it needs a remote sandbox (sandbox.provider below).
+  detonate_pickles: false
+  detonate_seconds: 60
+
+weight_diff:
+  # The weight diff downloads the base model a fine-tune names. Bases larger than this are not
+  # downloaded, and the diff is "not applicable" (a note).
+  max_base_gb: 80
+  # What the diff finds is a note, except signs of a targeted edit and weights that do
+  # not come from the named base. true makes every finding a warning that needs sign-off.
+  warnings: false
+  # The base of a model whose card does not name it, such as a distilled model that
+  # names it only in its README. It replaces the card's base_model.
+  bases: {}
+  #   deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B: Qwen/Qwen2.5-Math-1.5B
+
+gpu_test:
+  # Where it runs: none (wait; run `lazaret gpu-test <run-id>` later), local, digitalocean,
+  # lambda or aws. Each rental is fresh and cleaned up after the attempt.
+  provider: none
+  # Local GPU only. Explicitly trusted revisions in org/model@<40-character commit SHA> form.
+  trusted_local_revisions: []
+  # Rented GPU only. Confirm the provider guarantees exclusive whole GPUs and cleanup before reuse.
+  dedicated_gpu: false
+  engine: vllm          # or sglang; the image is pinned by digest unless you set image
+  max_minutes: 90       # the machine shuts itself down after this
+  # Never rent a machine that would cost more than this for max_minutes, in US dollars. Only
+  # digitalocean's prices are looked up; with a limit set, the others are never rented.
+  # max_cost_usd: 10
+  # auto: probe feed-forward units one at a time (shard) for families whose serving
+  # recipe needs several GPUs, serve the whole model (full) otherwise.
+  detonation_tier: auto
+  # Remote GPU nodes only. Restrict egress after the serving image is pulled.
+  restrict_node_egress: false
+  # Optional synthetic gateway on an isolated Docker network. Requires restricted node egress.
+  canary_gateway: false
+  # Exercise model-supplied Python on a dedicated GPU rental with restricted egress and a baseline.
+  detonate_remote_code: false
+  # Optional native tool-call probe. Select the parser for the pinned image and model.
+  agent_probes: false
+  # Capture before/after GPU settings and NVIDIA core-device ioctl requests on a dedicated rental.
+  capture_device_evidence: false
+  # A rented machine fetches public, unchanged files from the Hub at the pinned commit
+  # instead of an upload. Each must match its pinned hash or it is uploaded.
+  fetch_from_hub: true
+  # agent_tool_parser: hermes
+  # GGUF models are served by llama.cpp beside a Python harness container. Unset: the
+  # pinned defaults. Overrides must be pinned by digest.
+  # gguf_image: ghcr.io/ggml-org/llama.cpp:server-cuda-<build>@sha256:<digest>
+  # harness_image: python:3.12-slim@sha256:<digest>
+  # serve_gguf: true   # false: GGUF-only models are "not applicable" (needs sign-off)
+  # Optional known-good executable baseline for the exact digest-pinned image.
+  # program_baseline:
+  #   image: registry.example.org/serving@sha256:<image-digest>
+  #   programs:
+  #     /usr/local/bin/python3: <executable-sha256>
+  digitalocean:
+    # auto: the cheapest NVIDIA size the model fits on, in any region that has one free.
+    # Or name both, for example size: gpu-h100x1-80gb and region: tor1.
+    size: auto
+  lambda_cloud:
+    region: us-east-1
+    instance_type: gpu_1x_h100_pcie
+    # ssh_key_name: my-key       # required for lambda: a key registered with Lambda
+  aws:
+    region: us-east-1
+    instance_type: g6e.xlarge
+    # security_group_id: sg-...  # required for aws: allows SSH in
+
+templates:
+  # A file of approved chat template hashes, one sha256 per line ('#' starts a
+  # comment), for example template-allowlist.txt. null: no approved templates yet.
+  allowlist: null
+
+sandbox:
+  # Leave unset to use the image this release published to ghcr.io (pinned by digest;
+  # `lazaret sandbox pull`), or from a source checkout the local build
+  # (`lazaret sandbox build`). Set it only to an image pinned by digest.
+  # image: ghcr.io/you/lazaret-worker@sha256:<digest>
+  memory_gb: 4
+  cpus: 2
+  timeout_minutes: 120
+  # local (this machine's Docker and gVisor), or a fresh machine on digitalocean or aws
+  # for each command, destroyed when it ends. A remote sandbox needs a pinned image.
+  # Prefer a remote one for models you do not trust yet: a gVisor escape then lands on
+  # a throwaway machine with no secrets, not this one.
+  provider: local
+  max_minutes: 240      # a remote machine shuts itself down after this
+  digitalocean:
+    region: nyc3
+    size: s-4vcpu-8gb
+  aws:
+    region: us-east-1
+    instance_type: m7i.xlarge
+    # security_group_id: sg-...  # required for aws: allows SSH in
+
+signing:
+  # key: an elliptic-curve private key in PEM, kept outside the repo. An encrypted
+  # key reads its password from LAZARET_SIGNING_KEY_PASSWORD.
+  # sigstore: keyless signing with ambient OIDC credentials, for example in CI.
+  method: key
+  key_file: /etc/lazaret/signing.pem
+  # Checked before upload. Unset with method key: derived from key_file.
+  # Also what `lazaret verify` checks against.
+  # public_key_file: /etc/lazaret/signing.pub.pem
+  # Required with sigstore: the expected signer, to check the signature before upload.
+  # identity: you@example.com
+  # oidc_issuer: https://token.actions.githubusercontent.com
+
+approvals:
+  # Warnings need this many distinct people from `approvers` to sign off. An approval
+  # covers the warnings as they were when it was given; if they change, it no longer
+  # counts. With no approvers listed, no warning can be signed off.
+  #
+  # Single-operator mode (no keys): the approver's name is whatever is typed with --by,
+  # not checked, so `required` must be 1. Team mode: give every approver's public key
+  # (from `lazaret approver-key`); an approval then counts only when signed with that
+  # person's private key, given in LAZARET_APPROVER_KEY when they approve.
+  required: 1
+  approvers: [you@example.com]
+  # keys:
+  #   you@example.com: ed25519:...
+  #   colleague@example.com: ed25519:...
+
+download:
+  # The download step refuses a run whose files add up to more than this before fetching anything,
+  # and one with less free disk than disk_factor times that (download and rebuild).
+  max_total_gb: 200
+  disk_factor: 2.2
+
+# Model for the advisory review of a repo's .py files, as <provider>/<model>. Supported
+# providers: anthropic (install lazaret-ml[review]), openai (for example openai/gpt-5.5)
+# and digitalocean (serverless inference, with a model access key). The key is
+# REVIEW_MODEL_API_KEY.
+# With .py files in the repo and no model or key, the code-review check fails.
+review_model: anthropic/claude-opus-5-5
+
+# Where run state is kept, one folder per run.
+runs_dir: runs

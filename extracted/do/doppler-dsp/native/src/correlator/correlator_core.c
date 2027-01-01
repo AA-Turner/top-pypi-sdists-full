@@ -13,6 +13,24 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The power surface, `mag_buf`: n floats on a vector's boundary, NULL when
+   refused. The search writes and scans all of it at every dwell. A plain heap
+   block this large starts 16 bytes into a page, and then half of a native
+   build's 32-byte loads and stores straddle two cache lines (#4202). Every
+   path that lets a surface go calls surface_free(): the block is not one the
+   C library's own free can take. */
+static float *
+surface_alloc (size_t n)
+{
+  return (float *)dp_mallocn_aligned (n, sizeof (float));
+}
+
+static void
+surface_free (float *surface)
+{
+  dp_free_aligned (surface);
+}
+
 /* The detector flavors: the stream and detection layers on top of the map
    (docs/design/correlator.md section 2). They take frames through push
    alone, so every execute, batch and bank call refuses them. */
@@ -211,6 +229,15 @@ corr2d_build_fast (dp_correlator_state_t *state, const float _Complex *code,
       if (why)                                                                \
         *why = (msg);                                                         \
       return NULL;                                                            \
+    }                                                                         \
+  while (0)
+/* The same with the value given in it, good until the thread's next one. */
+#define CORR_WHY_HZ(fmt, value)                                               \
+  do                                                                          \
+    {                                                                         \
+      static _Thread_local char buf[192];                                     \
+      (void)snprintf (buf, sizeof buf, fmt, value);                           \
+      CORR_WHY (buf);                                                         \
     }                                                                         \
   while (0)
 
@@ -455,7 +482,7 @@ corr2d_detection_build (dp_correlator_state_t *s, size_t noise_lo,
   /* Sized from the map's own n, already built: only genuine OOM fails
      here, so these abort through the helpers (clib_common.h). */
   s->det_out       = dp_xmallocn (n, sizeof *s->det_out);
-  s->mag_buf       = dp_xmallocn (n, sizeof *s->mag_buf);
+  s->mag_buf       = dp_xnn (surface_alloc (n));
   s->noise_scratch = dp_xmallocn ((s->noise_hi - s->noise_lo + 1),
                                   sizeof *s->noise_scratch);
   return 0;
@@ -647,7 +674,7 @@ dp_correlator_destroy (dp_correlator_state_t *state)
   if (state->ring)
     dp_f32_destroy (state->ring);
   free (state->det_out);
-  free (state->mag_buf);
+  surface_free (state->mag_buf);
   free (state->noise_scratch);
   free (state);
 }
@@ -5524,7 +5551,7 @@ dp_correlator_regrid (dp_correlator_state_t *st, size_t new_db, size_t new_nc,
       if (!strips) /* decided in strips, no complex surface is kept */
         new_out = (float _Complex *)dp_mallocn (new_n_surf,
                                                 sizeof (float _Complex));
-      new_mag     = (float *)dp_mallocn (new_n_surf, sizeof (float));
+      new_mag     = surface_alloc (new_n_surf);
       new_scratch = (float *)dp_mallocn (new_n_surf, sizeof (float));
       /* The masks are surface-sized, like the buffers above, and this
          function has an unwind: a grid too large to allocate is refused
@@ -5589,7 +5616,7 @@ dp_correlator_regrid (dp_correlator_state_t *st, size_t new_db, size_t new_nc,
     {
       free (srch->ref);
       free (srch->out_buf);
-      free (st->mag_buf);
+      surface_free (st->mag_buf);
       free (st->noise_scratch);
       free (st->band_mask);
       free (st->peak_mask);
@@ -5669,7 +5696,7 @@ dp_correlator_regrid (dp_correlator_state_t *st, size_t new_db, size_t new_nc,
 fail:
   free (new_ref);
   free (new_out);
-  free (new_mag);
+  surface_free (new_mag);
   free (new_scratch);
   free (new_band);
   free (new_pmask);
@@ -6061,7 +6088,9 @@ search_acq_create_impl (const float _Complex *replica, size_t sf,
   if (!(pd > 0.0 && pd < 1.0))
     CORR_WHY ("Correlator: pd must lie strictly between 0 and 1");
   if (!(doppler_uncertainty >= 0.0 && isfinite (doppler_uncertainty)))
-    CORR_WHY ("Correlator: doppler_uncertainty must be finite and >= 0");
+    CORR_WHY_HZ ("Correlator: doppler_uncertainty must be finite and >= 0, "
+                 "not %g Hz",
+                 doppler_uncertainty);
   if (code_only_epochs < 1)
     CORR_WHY ("Correlator: code_only_epochs must be at least 1");
   /* A grid whose samples cannot even be counted in a size_t: refused
@@ -6074,13 +6103,16 @@ search_acq_create_impl (const float _Complex *replica, size_t sf,
   const size_t period_bytes = n_period * sizeof (float _Complex);
   if (!dp_size_mul (search_cover_window_bins (doppler_uncertainty, span),
                     period_bytes, &held))
-    CORR_WHY ("Correlator: doppler_uncertainty asks for more Doppler tiles "
-              "than any search grid can hold");
+    CORR_WHY_HZ ("Correlator: doppler_uncertainty asks for more Doppler tiles "
+                 "than any search grid can hold, at %g Hz: lower it",
+                 doppler_uncertainty);
   if (!dp_size_mul (reps, period_bytes, &held))
     CORR_WHY ("Correlator: reps asks for more periods than any search grid "
               "can hold");
   if (!(doppler_rate >= 0.0) || !isfinite (doppler_rate))
-    CORR_WHY ("Correlator: doppler_rate must be finite and >= 0");
+    CORR_WHY_HZ ("Correlator: doppler_rate must be finite and >= 0, not %g "
+                 "Hz/s",
+                 doppler_rate);
   if (rate_hypotheses > DP_CORRELATOR_RATE_HYPS_MAX)
     CORR_WHY ("Correlator: rate_hypotheses must be at most 64 (0 = auto)");
   if (rate_hypotheses != 1 && !(doppler_rate > 0.0))
@@ -6166,8 +6198,10 @@ search_acq_create_impl (const float _Complex *replica, size_t sf,
          grid with neither stays the generic out-of-memory refusal. */
       dp__search_destroy (st);
       if (best_window_bins > 1 && best_window_bins >= best_d)
-        CORR_WHY ("Correlator: doppler_uncertainty asks for more Doppler "
-                  "tiles than the search grid can allocate");
+        CORR_WHY_HZ ("Correlator: doppler_uncertainty asks for more Doppler "
+                     "tiles than the search grid can allocate, at %g Hz: "
+                     "lower it",
+                     doppler_uncertainty);
       if (!continuous && best_d > 1)
         CORR_WHY ("Correlator: reps asks for a coherent depth whose search "
                   "grid cannot be allocated");
@@ -6292,13 +6326,14 @@ dp_correlator_search_period (size_t code_len, double sample_rate,
              : 0;
 }
 
-static dp_correlator_state_t *
-search_continuous_create (const uint8_t *code, size_t code_len,
-                          double sample_rate, double chip_rate,
-                          double symbol_rate, double cn0_dbhz,
-                          double doppler_uncertainty, double pfa, double pd,
-                          int noise_mode, size_t code_only_epochs,
-                          double doppler_rate, const char **why)
+dp_correlator_state_t *
+dp__search_create_continuous (const uint8_t *code, size_t code_len,
+                              double sample_rate, double chip_rate,
+                              double symbol_rate, double cn0_dbhz,
+                              double doppler_uncertainty, double pfa,
+                              double pd, int noise_mode,
+                              size_t code_only_epochs, double doppler_rate,
+                              const char **why)
 {
   /* Each rate on its own first, so the period sentence below is only ever
      about their ratio. */
@@ -6330,10 +6365,10 @@ dp_correlator_create_continuous (const uint8_t *code, size_t code_len,
                                  double pd, int noise_mode,
                                  size_t code_only_epochs, double doppler_rate)
 {
-  return search_continuous_create (code, code_len, sample_rate, chip_rate,
-                                   symbol_rate, cn0_dbhz, doppler_uncertainty,
-                                   pfa, pd, noise_mode, code_only_epochs,
-                                   doppler_rate, NULL);
+  return dp__search_create_continuous (
+      code, code_len, sample_rate, chip_rate, symbol_rate, cn0_dbhz,
+      doppler_uncertainty, pfa, pd, noise_mode, code_only_epochs, doppler_rate,
+      NULL);
 }
 
 static dp_correlator_state_t *
@@ -6586,10 +6621,10 @@ dp_correlator_create (const float _Complex *ref, size_t ny, size_t nx,
       if (!chips)
         CORR_WHY ("Correlator: the continuous search's ref is NRZ "
                   "chips, each exactly +1 or -1");
-      s = search_continuous_create (chips, nx, sample_rate, chip_rate,
-                                    symbol_rate, cn0_dbhz, doppler_uncertainty,
-                                    pfa, pd, noise_mode, code_only_epochs,
-                                    doppler_rate, why);
+      s = dp__search_create_continuous (
+          chips, nx, sample_rate, chip_rate, symbol_rate, cn0_dbhz,
+          doppler_uncertainty, pfa, pd, noise_mode, code_only_epochs,
+          doppler_rate, why);
       free (chips);
       return s;
     }
@@ -6713,6 +6748,7 @@ dp__search_destroy (dp_correlator_state_t *st)
   dp__dd_map_destroy (st->search->sl_map_cb);
   free (st->search->sl_scratch);
   free (st->search->sl_cmax);
+  free (st->search->sl_amb);
   if (st->ring)
     dp_f32_destroy (st->ring);
   free (st->search->ref);
@@ -6720,7 +6756,7 @@ dp__search_destroy (dp_correlator_state_t *st)
   free (st->search->out_buf);
   free (st->search->rate_chirp);
   free (st->search->rate_best);
-  free (st->mag_buf);
+  surface_free (st->mag_buf);
   free (st->noise_scratch);
   free (st->search->nc_surface);
   free (st->band_mask);
@@ -6763,6 +6799,24 @@ dp__search_warm (dp_correlator_state_t *st)
   free (zeros);
   srch->threads = planned;
   dp__search_reset (st);
+}
+
+dp_pool_t *
+dp__search_take_workers (dp_correlator_state_t *st, int *planned)
+{
+  dp_pool_t *const workers = st->pool;
+  *planned                 = st->search->threads;
+  st->pool                 = NULL;
+  st->search->threads      = 1;
+  return workers;
+}
+
+void
+dp__search_give_workers (dp_correlator_state_t *st, dp_pool_t *workers,
+                         int planned)
+{
+  st->pool            = workers;
+  st->search->threads = planned;
 }
 
 int
@@ -7118,21 +7172,30 @@ search_make_surface (dp_correlator_state_t *st, const float _Complex *raw)
   return srch->n_surf;
 }
 
-/* Would the NEXT frame end a dwell -- report a list? The twin of
-   dp__search_push's frame loop, below, and it must stay one: the correlator
-   dumps on every frame (its dwell is 1, dp_correlator_regrid) except mid-block
-   in wideband mode, where a block of D = coherent_bins epochs dumps on its
-   D-th; and a dump decides unless non-coherent looks are still
-   accumulating. test_correlator_search's resume checks go red if either clause
-   is wrong. */
-static int
-search_next_frame_decides (const dp_correlator_state_t *st)
+/* How many frames from here end the dwell: 1 when the next one does. The
+   twin of dp__search_push's frame loop, below, and it must stay one: the
+   correlator dumps on every frame (its dwell is 1, dp_correlator_regrid)
+   except mid-block in wideband mode, where a block of D = coherent_bins
+   epochs dumps on its D-th; and a dump decides unless non-coherent looks are
+   still accumulating. test_correlator_search's resume checks and its walk of
+   whole dwells go red if either clause is wrong. */
+static size_t
+search_frames_to_decision (const dp_correlator_state_t *st)
 {
-  dp_correlator_search_t *const srch = st->search;
-  const int dumps = srch->window_bins <= 1 || srch->coherent_bins <= 1
-                    || srch->blk_epoch + 1 >= srch->coherent_bins;
-  return dumps
-         && (srch->n_noncoh <= 1 || srch->nc_count + 1 >= srch->n_noncoh);
+  const dp_correlator_search_t *const srch = st->search;
+  const size_t looks = srch->nc_count + 1 >= srch->n_noncoh
+                           ? 1
+                           : srch->n_noncoh - srch->nc_count;
+  if (srch->window_bins <= 1 || srch->coherent_bins <= 1)
+    return looks;
+  return looks * srch->coherent_bins - srch->blk_epoch;
+}
+
+int
+dp__search_dwell_ends_in (const dp_correlator_state_t *st, size_t n)
+{
+  return dp_f32_framer_frames_in (&st->framer, n)
+         >= search_frames_to_decision (st);
 }
 
 size_t
@@ -7179,7 +7242,8 @@ dp__search_push (dp_correlator_state_t *st, const float _Complex *x,
     {
       const size_t rest = n_in - off;
       if (ndet == max_results
-          || (search_next_frame_decides (st) && max_results - ndet < need))
+          || (search_frames_to_decision (st) == 1
+              && max_results - ndet < need))
         {
           off += dp_f32_framer_feed_carry_view (&st->framer, x + off, rest);
           break;
@@ -7454,7 +7518,8 @@ search_sidelobe_fill (dp_correlator_state_t     *st,
      e^{j w n}| in the best tile it can have been read in */
   double own[DP_CORRELATOR_SIDELOBE_DOPPLER_PTS],
       fpt[DP_CORRELATOR_SIDELOBE_DOPPLER_PTS];
-  double t_from[DP_CORRELATOR_SIDELOBE_TILES_MAX];
+  double       t_from[DP_CORRELATOR_SIDELOBE_TILES_MAX];
+  const double axis = (double)srch->window_bins * srch->fs / (double)cb;
   for (int p = 0; p < DP_CORRELATOR_SIDELOBE_DOPPLER_PTS; p++)
     {
       fpt[p] = f_from
@@ -7462,6 +7527,10 @@ search_sidelobe_fill (dp_correlator_state_t     *st,
                      * ((double)p
                             / (double)(DP_CORRELATOR_SIDELOBE_DOPPLER_PTS - 1)
                         - 0.5);
+      /* The row at the axis's wrap holds emitters from both its ends: a
+         point past one end is an emitter just inside the other. */
+      if (fabs (fpt[p]) > 0.5 * axis + 1e-9 * srch->fs)
+        fpt[p] = dp_fmod_pos (fpt[p] + 0.5 * axis, axis) - 0.5 * axis;
       const size_t n_from
           = search_tiles_of (st, fpt[p], 1e-9 * srch->fs, t_from);
       own[p] = 0.0;
@@ -7513,14 +7582,11 @@ search_sidelobe_fill (dp_correlator_state_t     *st,
     }
 }
 
-double
-dp_correlator_sidelobe_ratio (dp_correlator_state_t     *state,
-                              const dp_correlator_hit_t *from,
-                              const dp_correlator_hit_t *to)
+/* The buffers, plans and spectra the sidelobe reads share, on first use. */
+static void
+search_sidelobe_ready (dp_correlator_search_t *srch)
 {
-  dp_correlator_state_t        *st   = state;
-  dp_correlator_search_t *const srch = st->search;
-  const size_t                  cb = srch->code_bins, lb = srch->lag_bins;
+  const size_t cb = srch->code_bins, lb = srch->lag_bins;
   if (!srch->sl_scratch)
     {
       const dp__dd_geom_t g  = { .n = cb, .l = lb, .d = 1, .di = 1, .f = 1 };
@@ -7540,6 +7606,190 @@ dp_correlator_sidelobe_ratio (dp_correlator_state_t     *state,
           C[5 * cb + b] = 1.0f;         /* the plain inverse's */
         }
     }
+}
+
+/* Epoch rates the ceiling's table keeps each side of a tile's own. Beyond them
+   the bound is one number, falling as their root: 32 leave 0.025 of the peak
+   at a tenth of an epoch rate off the tile and 0.08 to 0.13 at its edge. */
+#define SEARCH_AMB_RATES 32
+
+/* dp__search_sidelobe_ceiling()'s table. One row of the ratio is a replica
+ * delayed by tau, mixed over one period by e^{j w n}, w = 2 pi x / N for an
+ * offset of x epoch rates, and correlated with the replica at lag column c.
+ * Over the N samples the mixing is exactly a sum of N whole-rate tones,
+ *
+ *   e^{j w n} = sum_k E_k(x) e^{j 2 pi k n / N},
+ *   |E_k(x)|  = |sin (pi x)| / (N |sin (pi (x - k) / N)|),
+ *
+ * so the cell is sum_k E_k chi_k, and at most sum_k |E_k| |chi_k|. A whole
+ * rate is periodic, so |chi_k| depends on the lag between the two alone, not
+ * on where the code wraps: one row of transforms a rate and a quarter column
+ * holds every pair. (The delay's phase ramp jumps at the spectrum's edge,
+ * where a mix by k carries |k| bins across; what those bins hold is added.)
+ * The emitter's lag is read at five quarter columns about its own
+ * (DP_CORRELATOR_SIDELOBE_LAG_PTS), and the table keeps the largest.
+ *
+ * The rates past the table, by Cauchy-Schwarz: at most the root of
+ * sum |E_k|^2 over them times the root of sum_k |chi_k|^2 over all, which by
+ * Parseval is the mean of |replica at one delay|^2 |replica at another|^2,
+ * at most the largest over a delay of the mean fourth power. That mean, as a
+ * function of the delay, holds the harmonics 0, 1 and 2 of one sample, so
+ * four quarter-sample delays give its bound. */
+static void
+search_ambiguity_fill (dp_correlator_search_t *srch)
+{
+  const size_t cb = srch->code_bins, lb = srch->lag_bins;
+  const size_t K = SEARCH_AMB_RATES + srch->window_bins, cols = 2 * K + 1;
+  srch->sl_amb   = dp_xcalloc (dp_size_mul_sat (lb, cols), sizeof (float));
+  srch->sl_amb_k = 0;
+  double r0 = 0.0, lo = INFINITY, hi = 0.0;
+  for (size_t n = 0; n < cb; n++)
+    {
+      const double p = (double)crealf (srch->ref[n]) * crealf (srch->ref[n])
+                       + (double)cimagf (srch->ref[n]) * cimagf (srch->ref[n]);
+      r0 += p;
+      lo = fmin (lo, p);
+      hi = fmax (hi, p);
+    }
+  /* The emitter's own peak is |E_0| only for a constant magnitude, and the
+     table's rates have to be few beside the period's bins. */
+  if (cb < 8 * K || !(lo > 0.0) || hi > lo * (1.0 + 1e-6))
+    return;
+  float _Complex *C = srch->sl_scratch, *spec = C + 2 * cb, *refd = C + 3 * cb;
+  float _Complex *Cc = C + 4 * cb, *ones = C + 5 * cb, *row = C + 6 * cb;
+  const double    norm = (double)cb * r0; /* the inverse is unnormalised */
+  double          m4[4];
+  for (int q = 0; q < 4; q++)
+    {
+      search_ramp (C, cb, -2.0 * M_PI * 0.25 * q / (double)cb, 1, spec);
+      dp__dd_map_row1 (srch->sl_map_cb, 0, spec, 0, ones, refd);
+      m4[q] = 0.0;
+      for (size_t n = 0; n < cb; n++)
+        {
+          const double a = cabsf (refd[n]) / (double)cb;
+          m4[q] += a * a * a * a / (double)cb;
+        }
+    }
+  const double mean = r0 / (double)cb;
+  srch->sl_amb_tail = sqrt (0.25 * (m4[0] + m4[1] + m4[2] + m4[3])
+                            + 0.5 * hypot (m4[0] - m4[2], m4[1] - m4[3])
+                            + 0.25 * fabs (m4[0] - m4[1] + m4[2] - m4[3]))
+                      / mean;
+  const double s    = (double)cb / (double)lb;
+  for (int q = 0; q < DP_CORRELATOR_SIDELOBE_LAG_PTS; q++)
+    {
+      const double tau
+          = ((double)q / (double)(DP_CORRELATOR_SIDELOBE_LAG_PTS - 1) - 0.5)
+            * s;
+      search_ramp (C, cb, -2.0 * M_PI * tau / (double)cb, 1, spec);
+      for (size_t c = 0; c < cols; c++)
+        {
+          const long   k    = (long)c - (long)K;
+          const size_t roll = (size_t)((k > 0 ? (long)cb : 0L) - k);
+          dp__dd_map_row1 (srch->sl_map, 0, spec, roll, Cc, row);
+          double       edge = 0.0;
+          const size_t half = (cb + 1) / 2;
+          for (long b = 0; b < labs (k); b++)
+            {
+              /* the bins the mix carries across the spectrum's edge */
+              const size_t to
+                  = k > 0 ? half + (size_t)b : half - 1 - (size_t)b;
+              edge += (double)cabsf (C[to]) * cabsf (C[(to + roll) % cb]);
+            }
+          for (size_t l = 0; l < lb; l++)
+            {
+              float *const at = &srch->sl_amb[l * cols + c];
+              *at = fmaxf (*at, (float)((cabsf (row[l]) + 2.0 * edge) / norm));
+            }
+        }
+    }
+  srch->sl_amb_k = K;
+}
+
+/* sin (pi u) / (N sin (pi u / N)) for |u| < 1, from its own two sines. */
+static double
+search_tone_own (double u, double N)
+{
+  return u > 1e-9 ? sin (M_PI * u) / (N * sin (M_PI * u / N)) : 1.0;
+}
+
+double
+dp__search_sidelobe_ceiling (dp_correlator_state_t     *st,
+                             const dp_correlator_hit_t *from,
+                             const dp_correlator_hit_t *to)
+{
+  dp_correlator_search_t *const srch = st->search;
+  if (!srch->sl_amb)
+    {
+      search_sidelobe_ready (srch);
+      search_ambiguity_fill (srch);
+    }
+  if (!srch->sl_amb_k)
+    return 1.0;
+  const double N    = (double)srch->code_bins;
+  const long   K    = (long)srch->sl_amb_k;
+  const double fe   = srch->fs / N;
+  const double half = 0.5 * srch->doppler_res_hz / fe; /* its row's half */
+  const double x0   = dp_correlator_bin_doppler_hz (st, from->row) / fe;
+  /* |sin (pi x)| over the row, and the emitter's own peak, at its smallest */
+  const double off = fabs (x0 - rint (x0)) + half;
+  const double top = sin (M_PI * fmin (off, 0.5));
+  if (off >= 0.75)
+    return 1.0; /* a row as wide as a tile: its own peak has no floor */
+  const double own = search_tone_own (off, N);
+  const float *amb = srch->sl_amb
+                     + ((to->col + srch->lag_bins - from->col % srch->lag_bins)
+                        % srch->lag_bins)
+                           * (size_t)(2 * K + 1);
+  double       t_to[DP_CORRELATOR_SIDELOBE_TILES_MAX];
+  const size_t n_to = search_tiles_of (
+      st, dp_correlator_bin_doppler_hz (st, to->row), 1e-9 * srch->fs, t_to);
+  /* The row at the axis's wrap holds emitters from both its ends, as
+     search_sidelobe_fill() reads it. */
+  const double W     = (double)srch->window_bins;
+  const size_t ends  = fabs (x0) + half > 0.5 * W + 1e-9 * N ? 2 : 1;
+  double       worst = 0.0;
+  for (size_t t = 0; t < n_to * ends; t++)
+    {
+      const double x
+          = x0 - (t < n_to ? 0.0 : copysign (W, x0)) - t_to[t % n_to] / fe;
+      const double J = (double)K + 0.5 - fabs (x) - half; /* past the table */
+      if (J < 1.0)
+        return 1.0;
+      /* sum over j >= 0 of 1 / (N sin (pi (J + 1/2 + j) / N))^2, each side: a
+         convex term is at most its integral over the unit about it. */
+      double sum = srch->sl_amb_tail * top
+                   * sqrt (2.0 / (M_PI * N * tan (M_PI * J / N)));
+      for (long k = -K; k <= K; k++)
+        {
+          const double u = fmax (0.0, fabs (x - (double)k) - half);
+          const double z = M_PI * u / N;
+          /* N sin z >= pi u (1 - z^2 / 6) */
+          const double past
+              = top / (M_PI * fmax (u, 1.0) * (1.0 - z * z / 6.0));
+          /* the tone's main lobe falls to 0 at 1 and rises again past it,
+             where a row reaching across reads the second */
+          const double e = u >= 1.0 ? past
+                           : u + 2.0 * half <= 1.0
+                               ? search_tone_own (u, N)
+                               : fmax (past, search_tone_own (u, N));
+          sum += e * (double)amb[k + K];
+        }
+      worst = fmax (worst, sum);
+    }
+  /* 1e-5: the rows are single precision, good to about 1e-7 of the peak. */
+  return fmin (1.0, worst / own + 1e-5);
+}
+
+double
+dp_correlator_sidelobe_ratio (dp_correlator_state_t     *state,
+                              const dp_correlator_hit_t *from,
+                              const dp_correlator_hit_t *to)
+{
+  dp_correlator_state_t        *st   = state;
+  dp_correlator_search_t *const srch = st->search;
+  const size_t                  lb   = srch->lag_bins;
+  search_sidelobe_ready (srch);
   /* A pick reads many cells against its few stronger hits, dwell after
      dwell, and each read costs 45 to 90 row transforms uncached; a slot
      keeps one hit's whole row as read in one tile. dp_correlator_regrid()

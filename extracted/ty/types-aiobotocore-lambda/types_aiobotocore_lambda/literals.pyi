@@ -3,7 +3,7 @@ Type annotations for lambda service literal definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/literals/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -49,11 +49,18 @@ __all__ = (
     "GetDurableExecutionStatePaginatorName",
     "InvocationTypeType",
     "InvokeModeType",
+    "KafkaEventSourceMappingConsumptionModeType",
     "KafkaSchemaRegistryAuthTypeType",
     "KafkaSchemaValidationAttributeType",
     "LambdaServiceName",
     "LastUpdateStatusReasonCodeType",
     "LastUpdateStatusType",
+    "LayerActiveWaiterName",
+    "LayerLastUpdateStatusReasonCodeType",
+    "LayerStateFilterType",
+    "LayerStateReasonCodeType",
+    "LayerStateType",
+    "LayerUpdatedWaiterName",
     "ListAliasesPaginatorName",
     "ListCapacityProvidersPaginatorName",
     "ListCodeSigningConfigsPaginatorName",
@@ -100,7 +107,9 @@ __all__ = (
 
 ApplicationLogLevelType = Literal["DEBUG", "ERROR", "FATAL", "INFO", "TRACE", "WARN"]
 ArchitectureType = Literal["arm64", "x86_64"]
-CapacityProviderPredefinedMetricTypeType = Literal["LambdaCapacityProviderAverageCPUUtilization"]
+CapacityProviderPredefinedMetricTypeType = Literal[
+    "LambdaCapacityProviderAverageCPUUtilization", "LambdaCapacityProviderAverageGPUUtilization"
+]
 CapacityProviderScalingModeType = Literal["Auto", "Manual"]
 CapacityProviderStateType = Literal["Active", "Deleting", "Failed", "Pending"]
 CodeSigningPolicyType = Literal["Enforce", "Warn"]
@@ -123,6 +132,8 @@ EventTypeType = Literal[
     "ContextStarted",
     "ContextSucceeded",
     "ExecutionFailed",
+    "ExecutionPaused",
+    "ExecutionResumed",
     "ExecutionStarted",
     "ExecutionStopped",
     "ExecutionSucceeded",
@@ -135,7 +146,9 @@ EventTypeType = Literal[
     "WaitStarted",
     "WaitSucceeded",
 ]
-ExecutionStatusType = Literal["FAILED", "RUNNING", "STOPPED", "SUCCEEDED", "TIMED_OUT"]
+ExecutionStatusType = Literal[
+    "DELETING", "FAILED", "PAUSED", "PAUSING", "RUNNING", "STOPPED", "SUCCEEDED", "TIMED_OUT"
+]
 FullDocumentType = Literal["Default", "UpdateLookup"]
 FunctionActiveV2WaiterName = Literal["function_active_v2"]
 FunctionActiveWaiterName = Literal["function_active"]
@@ -150,6 +163,7 @@ GetDurableExecutionHistoryPaginatorName = Literal["get_durable_execution_history
 GetDurableExecutionStatePaginatorName = Literal["get_durable_execution_state"]
 InvocationTypeType = Literal["DryRun", "Event", "RequestResponse"]
 InvokeModeType = Literal["BUFFERED", "RESPONSE_STREAM"]
+KafkaEventSourceMappingConsumptionModeType = Literal["Queue", "Stream"]
 KafkaSchemaRegistryAuthTypeType = Literal[
     "BASIC_AUTH", "CLIENT_CERTIFICATE_TLS_AUTH", "OAUTHBEARER_AUTH", "SERVER_ROOT_CA_CERTIFICATE"
 ]
@@ -176,6 +190,7 @@ LastUpdateStatusReasonCodeType = Literal[
     "FunctionError.TooManyExtensions",
     "ImageAccessDenied",
     "ImageDeleted",
+    "IncompatibleAcceleratorInstanceTypes",
     "InsufficientCapacity",
     "InsufficientRolePermissions",
     "InternalError",
@@ -193,6 +208,12 @@ LastUpdateStatusReasonCodeType = Literal[
     "VcpuLimitExceeded",
 ]
 LastUpdateStatusType = Literal["Failed", "InProgress", "Successful"]
+LayerActiveWaiterName = Literal["layer_active"]
+LayerLastUpdateStatusReasonCodeType = Literal["InternalError"]
+LayerStateFilterType = Literal["Active", "Deleting", "Failed", "None", "Pending"]
+LayerStateReasonCodeType = Literal["InternalError"]
+LayerStateType = Literal["Active", "Deleting", "Failed", "Pending"]
+LayerUpdatedWaiterName = Literal["layer_updated"]
 ListAliasesPaginatorName = Literal["list_aliases"]
 ListCapacityProvidersPaginatorName = Literal["list_capacity_providers"]
 ListCodeSigningConfigsPaginatorName = Literal["list_code_signing_configs"]
@@ -223,6 +244,7 @@ PublishedVersionActiveWaiterName = Literal["published_version_active"]
 RecursiveLoopType = Literal["Allow", "Terminate"]
 ResponseStreamingInvocationTypeType = Literal["DryRun", "RequestResponse"]
 RuntimeType = Literal[
+    "custom",
     "dotnet10",
     "dotnet6",
     "dotnet8",
@@ -321,6 +343,7 @@ StateReasonCodeType = Literal[
     "Idle",
     "ImageAccessDenied",
     "ImageDeleted",
+    "IncompatibleAcceleratorInstanceTypes",
     "InsufficientCapacity",
     "InsufficientRolePermissions",
     "InternalError",
@@ -354,22 +377,28 @@ TracingModeType = Literal["Active", "PassThrough"]
 UpdateRuntimeOnType = Literal["Auto", "FunctionUpdate", "Manual"]
 LambdaServiceName = Literal["lambda"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -379,18 +408,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -423,6 +455,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -461,9 +494,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -501,6 +539,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -644,17 +683,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -710,7 +753,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -750,6 +795,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -815,6 +861,8 @@ WaiterName = Literal[
     "function_exists",
     "function_updated",
     "function_updated_v2",
+    "layer_active",
+    "layer_updated",
     "published_version_active",
 ]
 RegionName = Literal[
@@ -848,6 +896,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

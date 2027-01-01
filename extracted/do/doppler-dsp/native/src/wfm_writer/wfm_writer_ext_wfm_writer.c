@@ -16,7 +16,8 @@
 typedef struct
 {
   PyObject_HEAD dp_wfm_writer_state_t *handle;
-  PyObject *_jm_retain_annotate_scene; /* keeps scene's owner alive */
+  jm_inflight_t _jm_inflight; /* gh-2272: GIL-free calls running */
+  PyObject     *_jm_retain_annotate_scene; /* keeps scene's owner alive */
 } WriterObject;
 
 static void
@@ -31,6 +32,7 @@ WriterObj_dealloc (WriterObject *self)
          __exit__ paths do report it. */
       (void)dp_wfm_writer_destroy (self->handle);
     }
+  jm_inflight_free (&self->_jm_inflight);
   Py_XDECREF (self->_jm_retain_annotate_scene);
   Py_TYPE (self)->tp_free ((PyObject *)self);
 }
@@ -164,6 +166,8 @@ WriterObj_init (WriterObject *self, PyObject *args, PyObject *kwds)
   Py_XDECREF (path);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_OSError,
                        "cannot open the capture for writing: check the path, "
                        "the directory, and permissions -- and note that "
@@ -181,7 +185,7 @@ WriterObj_write (WriterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   static char *_kwlist[] = { "x", NULL };
@@ -199,10 +203,32 @@ WriterObj_write (WriterObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
-  size_t y = dp_wfm_writer_write (self->handle, x, x_len);
+  /* nogil: GIL released across the pure-C kernel. Two calls on
+   * one object may run at once only if its kernel allows it; a
+   * teardown waits for a running call (gh-2272). */
+  size_t y;
+  void  *_jm_h = self->handle;
+  if (self->_jm_inflight.n > 0)
+    {
+      Py_DECREF (x_arr);
+      PyErr_SetString (PyExc_RuntimeError,
+                       "Writer is in use by another thread; "
+                       "use one instance per thread");
+      return NULL;
+    }
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    y = dp_wfm_writer_write (_jm_h, x, x_len);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   return PyLong_FromUnsignedLongLong ((unsigned long long)y);
 }
@@ -212,12 +238,12 @@ WriterObj_flush (WriterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   int _rc = dp_wfm_writer_flush (self->handle);
@@ -235,7 +261,7 @@ WriterObj_annotate (WriterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   static char *_kwlist[] = { "scene", NULL };
@@ -277,7 +303,7 @@ WriterObj_annotate (WriterObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   int _rc = dp_wfm_writer_annotate (self->handle, scene);
@@ -299,7 +325,7 @@ WriterObj_track_clipping (WriterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   static char *_kwlist[] = { "on", NULL };
@@ -308,7 +334,7 @@ WriterObj_track_clipping (WriterObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   dp_wfm_writer_track_clipping (self->handle, on);
@@ -320,7 +346,7 @@ WriterObj_add_keyword (WriterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   static char *_kwlist[] = { "tag", "type", "value", NULL };
@@ -380,7 +406,7 @@ WriterObj_add_keyword (WriterObject *self, PyObject *args, PyObject *kwds)
         return NULL;
       if (!self->handle)
         {
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
           return NULL;
         }
       int _rc = dp_wfm_writer_add_keyword (self->handle, tag, _type, _s,
@@ -493,7 +519,7 @@ WriterObj_add_keyword (WriterObject *self, PyObject *args, PyObject *kwds)
     {
       free (_buf);
       Py_XDECREF (_seq);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   int _rc = dp_wfm_writer_add_keyword (self->handle, tag, _type, _buf, _count);
@@ -512,7 +538,7 @@ Writer_getprop_clip_fraction (WriterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_wfm_writer_get_clip_fraction (self->handle));
@@ -522,7 +548,7 @@ Writer_getprop_peak_dbfs (WriterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_wfm_writer_get_peak_dbfs (self->handle));
@@ -532,7 +558,7 @@ Writer_getprop_clipped (WriterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Writer is closed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_wfm_writer_get_clipped (self->handle)));
@@ -568,11 +594,18 @@ WriterObj_destroy (WriterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (self->handle)
     {
-      int rc = dp_wfm_writer_destroy (self->handle);
-      /* gh-541: clear the handle before reporting, so a second
-         call is a no-op rather than a double free — the state is
-         released whatever the status says. */
+      void *_jm_st = self->handle;
       self->handle = NULL;
+      /* gh-2272: a GIL-free call may still be running on this
+         object; new ones are refused from here, so wait for those. */
+      if (jm_inflight_wait (&self->_jm_inflight) < 0)
+        {
+          self->handle = _jm_st;
+          return NULL;
+        }
+      int rc = dp_wfm_writer_destroy (_jm_st);
+      /* gh-541: the handle is already clear, so a second
+         call is a no-op rather than a double free. */
       if (rc != 0)
         {
           PyErr_SetString (PyExc_OSError,
@@ -597,11 +630,18 @@ WriterObj_exit (WriterObject *self, PyObject *args)
   (void)args;
   if (self->handle)
     {
-      int rc = dp_wfm_writer_destroy (self->handle);
-      /* gh-541: clear the handle before reporting, so a second
-         call is a no-op rather than a double free — the state is
-         released whatever the status says. */
+      void *_jm_st = self->handle;
       self->handle = NULL;
+      /* gh-2272: a GIL-free call may still be running on this
+         object; new ones are refused from here, so wait for those. */
+      if (jm_inflight_wait (&self->_jm_inflight) < 0)
+        {
+          self->handle = _jm_st;
+          return NULL;
+        }
+      int rc = dp_wfm_writer_destroy (_jm_st);
+      /* gh-541: the handle is already clear, so a second
+         call is a no-op rather than a double free. */
       if (rc != 0)
         {
           PyErr_SetString (PyExc_OSError,

@@ -112,6 +112,10 @@ class RuntimesRefused(RuntimeError):
     """What was refused, in a sentence."""
 
 
+class RuntimeNotThere(RuntimesRefused):
+    """Runtimes answered that it has no runtime under the uid asked (404)."""
+
+
 @app.callback()
 def runtimes_callback(ctx: typer.Context) -> None:
     """Agent runtimes on Datalayer: create, list, drive, pause, resume and delete them."""
@@ -197,16 +201,16 @@ def record_of(client: Any, uid: str) -> Dict[str, Any]:
     Raises
     ------
     RuntimesRefused
-        When it is not the caller's, or Runtimes did not answer.
+        When it is not the caller's, or Runtimes did not answer;
+        `RuntimeNotThere` when Runtimes has no runtime under that uid.
     """
     answer = client.runtimes.get(uid)
     if not isinstance(answer, Mapping) or not answer.get("success", True):
         message = (
             (answer or {}).get("message") if isinstance(answer, Mapping) else answer
         )
-        raise RuntimesRefused(
-            f"Runtime {uid} could not be read: {message or 'no answer'}."
-        )
+        refusal = RuntimeNotThere if "HTTP 404" in str(message) else RuntimesRefused
+        raise refusal(f"Runtime {uid} could not be read: {message or 'no answer'}.")
     record = answer.get("runtime")
     if not isinstance(record, Mapping):
         raise RuntimesRefused(
@@ -283,6 +287,9 @@ def row_of(record: Mapping[str, Any]) -> Dict[str, Any]:
         "kind": str(record.get("kind") or ""),
         # Always on, as the Operator says it: an attribute of the agent, never a kind.
         "always_on": record.get("always_on") is True,
+        # Why it does not run yet: its keeper's words while an always-on agent waits
+        # (its spend limit for today, a back-off), the scheduler's for a pod with no node.
+        "waiting": str(record.get("waiting") or ""),
         "agent_spec_id": str(record.get("agent_spec_id") or ""),
         "environment": environment_of(record),
         "sessions": sessions_count_of(record),
@@ -291,6 +298,15 @@ def row_of(record: Mapping[str, Any]) -> Dict[str, Any]:
         # No expiry at all: the platform's own launches (`unmetered`), never culled for time.
         "unmetered": record.get("unmetered") is True,
     }
+
+
+def phase_said(row: Mapping[str, Any]) -> str:
+    """The phase as a person reads it: an always-on agent's runtime held by
+    its keeper is ``waiting``, where its object says ``pending``.
+    """
+    if row["phase"] == "pending" and row["always_on"] and row["waiting"]:
+        return "waiting"
+    return str(row["phase"])
 
 
 def _markdown_table(names: Sequence[str], rows: Sequence[Sequence[str]]) -> List[str]:
@@ -338,6 +354,7 @@ def wait_for_phase(
     timeout: float = WAIT_SECONDS,
     say: Any = _say,
     said: str = "",
+    accepted: bool = False,
 ) -> Dict[str, Any]:
     """Read the runtime's phase until it is ``wanted``, a sentence per change.
 
@@ -347,6 +364,11 @@ def wait_for_phase(
     runtime that is ``stopping`` or ``ended`` meanwhile is a refusal too.
     ``said`` is the phase already said to the person (a 202's), not repeated.
 
+    ``accepted`` says Runtimes just took a transition of this runtime: it is
+    there. A resume moves it to a new pod, and for a moment Runtimes answers
+    no runtime under the uid asked (its object names the new pod before the
+    pod is listed): such a read is read again, not taken for the runtime gone.
+
     Raises
     ------
     RuntimesRefused
@@ -355,7 +377,19 @@ def wait_for_phase(
     started = time.monotonic()
     last = said
     while True:
-        record = record_of(client, uid)
+        try:
+            record = record_of(client, uid)
+        except RuntimeNotThere:
+            if not accepted:
+                raise
+            if time.monotonic() - started >= timeout:
+                raise RuntimesRefused(
+                    f"Runtime {uid} was not read for {int(timeout)} s after it was "
+                    f"{last or 'asked'}: Runtimes answers no runtime under that uid. "
+                    "`agent runtimes ls` lists it under the uid it runs as now."
+                ) from None
+            _sleep(POLL_SECONDS)
+            continue
         phase = phase_of(record)
         if phase != last:
             say(f"Runtime {uid} is {phase}.")
@@ -571,7 +605,7 @@ def ls(
         (
             row["uid"],
             row["name"],
-            row["phase"],
+            phase_said(row),
             row["kind"],
             "yes" if row["always_on"] else "",
             row["agent_spec_id"],
@@ -759,7 +793,8 @@ def get(
         f"uid          {row['uid']}"
         + (f"  (resumed from {uid}, which still names it)" if moved else ""),
         f"name         {row['name'] or '(none)'}",
-        f"phase        {row['phase']}",
+        f"phase        {phase_said(row)}"
+        + (f": {row['waiting']}" if row["waiting"] else ""),
         f"kind         {row['kind'] or '(unsaid)'}",
         f"always on    {'yes' if row['always_on'] else 'no'}",
         f"agentspec    {row['agent_spec_id'] or '(none)'}",
@@ -843,7 +878,13 @@ def _transition(
         record: Dict[str, Any] = {}
         if wait:
             record = wait_for_phase(
-                client, uid, wanted, undone=undone, timeout=timeout, said=phase
+                client,
+                uid,
+                wanted,
+                undone=undone,
+                timeout=timeout,
+                said=phase,
+                accepted=True,
             )
             phase = phase_of(record)
     except RuntimesRefused as refused:

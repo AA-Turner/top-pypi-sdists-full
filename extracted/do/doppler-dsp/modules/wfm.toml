@@ -10,7 +10,7 @@ Examples
 [0, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1]
 
 """
-objects = ["pn", "wfm_synth", "gold", "frame"]
+objects = ["pn", "wfm_synth", "gold", "frame", "frame_reader"]
 # wfm_synth.toml's depends_on link=true (gh-225) links lo/awgn/fir _core into the
 # wfm .so; pn is in-module (linked via objects). Replaces extra_link_libs.
 # wfm_dsp_core (the rrc/dsss kernels in wfm_dsp.c) backs the rrc_taps/dsss_spread
@@ -31,7 +31,7 @@ wfm_writer = ["Writer", "write_blue_header"]
 wfm_reader = ["Reader"]
 wfm_sink = ["StreamSink"]
 sample_clock = ["SampleClock"]
-stage_kinds = ["STAGE_CRC16", "STAGE_RS", "STAGE_RANDOMISE", "STAGE_CONV", "STAGE_INTERLEAVE", "STAGE_USER"]
+stage_kinds = ["STAGE_CRC16", "STAGE_RS", "STAGE_RANDOMISE", "STAGE_CONV", "STAGE_INTERLEAVE", "STAGE_BCH", "STAGE_USER"]
 
 [[module.wfm.functions]]
 name = "bpsk_map"
@@ -127,7 +127,7 @@ type = "double"
 
 [[module.wfm.functions]]
 name = "field_bits"
-doc = "A Field's bits from its text form: `0101`, `0x1ACFFC1D`, `pn:LEN:REG[:SEED[:POLY]][:galois|fibonacci]`, `gold:LEN:REG:TA:SA:TB:SB`, `dotted:LEN`, each optionally `*REPS`. The one door from text to the bits every frame object takes, over the one C parser (docs/design/frame-description.md §F.1). Text outside the grammar raises."
+doc = "A Field's bits from its text form: `0101`, `0x1ACFFC1D`, `pn:LEN:REG[:SEED[:POLY]][:galois|fibonacci]`, `gold:LEN:REG:TA:SA:TB:SB`, `dotted:LEN`, each optionally `*REPS`. The one door from text to the bits every frame object takes, over the one C parser (docs/design/frames.md, \"Bits as text\"). Text outside the grammar raises."
 return_type = "size_t"
 out_type = "uint8_t"
 variable_output = true

@@ -9,11 +9,13 @@ from datetime import UTC, datetime
 from itertools import count
 from typing import Any, Literal, cast, get_args
 
-from muxtower.infra.bus import EventBus
-from muxtower.notify.models import MAX_PUSH_BYTES, PushPayload, Subscribe, Subscription
+from muxtower.errors import Unauthorized
+from muxtower.infra.bus import OF_RUN, EventBus
+from muxtower.notify.models import MAX_PUSH_BYTES, MAX_PUSHED, PushPayload, Subscribe, Subscription
 from muxtower.notify.ports import PushSender, ShownStore, StoredSubscription, SubscriptionRepository
 from muxtower.notify.text import attention_text, done_text, interrupted_text, login_expired_text
 from muxtower.runtimes.models import AgentState
+from muxtower.security.models import FailureKind
 from muxtower.sessions.directory import SessionDirectory
 from muxtower.sessions.failures import episode
 from muxtower.sessions.fresh_failures import Failed
@@ -79,6 +81,7 @@ class PushService:
         self.repo = repo
         self.sender = sender
         self.sessions = sessions
+        self.runs_fresh_failed: Callable[[str, Failed], bool] = lambda _sid, _failed: False  # a timer run's own
         self.fresh_failed: Callable[[str, Failed], None] = lambda _sid, _failed: None  # tells whoever asked
         self.fresh_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
         self.daemon_name = daemon_name
@@ -103,9 +106,11 @@ class PushService:
         self._parked: set[str] = set()
         self._failed: dict[str, str] = {}  # the failure last told of a session, until a turn ends well (`episode`)
 
-    def subscribe(self, body: Subscribe, device: str) -> Subscription:
+    def subscribe(self, body: Subscribe, device: str, still: Callable[[], bool]) -> Subscription:
+        """`still`: whether the token that asks is there yet. Unauthorized once it is not, as its token is told."""
         sub_id = hashlib.sha256(body.endpoint.encode()).hexdigest()[:24]
-        self.repo.upsert(sub_id, body, device)
+        if not self.repo.upsert(sub_id, body, device, still):
+            raise Unauthorized("missing or invalid bearer token", FailureKind.DEVICE_TOKEN)
         return Subscription(id=sub_id, client_ref=body.client_ref, states=body.states, done=body.done, muted=body.muted)
 
     def unsubscribe(self, sub_id: str) -> bool:
@@ -156,26 +161,37 @@ class PushService:
         title, body = attention_text(view)
         return self._send(view, "attention", title, body, lambda sub: view.state in sub.states)
 
-    def notify_done(self, session_id: str) -> int:
+    def notify_done(self, session_id: str, of_run: bool = False) -> int:
         """A session finished a turn: to devices that take finished turns (`done`), for a session set to all.
                 Not for one set to notify only when it needs the owner: it does that through its prompts (approvals,
                 questions, plans, trust, a message to deliver), never a finished turn. A turn's summary cannot say
                 whom it asks (a teammate's report ends with a question too). Nor for one whose turns are read as they
-        end (`auto_read`: its turn is settled already), the assistant (its replies are
-                the conversation itself), a session someone is watching, or one the owner hid."""
+        end (`auto_read`: its turn is settled already), the assistant (its replies are the conversation itself; not so
+        a timer's run there, `of_run`: nobody asked just then), a session someone is watching, or one the owner hid."""
         view = self.sessions.find(session_id)
         if view is None or view.state != AgentState.ERROR:
             with self._lock:
                 self._failed.pop(session_id, None)
-        if view is None or view.needs_attention or view.state == AgentState.BUSY or view.role == SessionRole.CONCIERGE:
-            return 0
-        if view.notify != NotifyLevel.ALL or view.auto_read:
-            return 0
-        marks = self.sessions.marks
-        if view.hidden or (marks and marks.seen_within(session_id, WATCHING_SECONDS)):
+        if view is None or view.needs_attention or view.state == AgentState.BUSY or not self._tells_done(view, of_run):
             return 0
         title, body = done_text(view)
         return self._send(view, "done", title, body, lambda sub: sub.done)
+
+    def _tells_done(self, view: Session, of_run: bool) -> bool:
+        if view.role == SessionRole.CONCIERGE and not of_run:
+            return False
+        if view.notify != NotifyLevel.ALL or view.auto_read or view.hidden:
+            return False
+        marks = self.sessions.marks
+        return not (marks and marks.seen_within(view.id, WATCHING_SECONDS))
+
+    def notify_runs(self, session_id: str, body: str) -> int:
+        """A timer's runs that finished in this session and were held back (`triggers/results.py`): as its finished
+        turns, whatever it does now."""
+        view = self.sessions.find(session_id)
+        if view is None or not self._tells_done(view, of_run=True):
+            return 0
+        return self._send(view, "done", view.name, body, lambda sub: sub.done)
 
     def notify_interrupted(self, count: int) -> int:
         """A restart interrupted sessions here (`recovery/`): to every device, once per restart."""
@@ -184,7 +200,7 @@ class PushService:
 
     def notify_trigger(self, name: str, body: str) -> int:
         """A trigger's news (its event, or trouble with it): to every device; its newest replaces its last."""
-        return self._to_all("trigger", f"Trigger {name}"[:80], body[:300], trigger=name)
+        return self._to_all("trigger", f"Trigger {name}"[:80], body[:MAX_PUSHED], trigger=name)
 
     def notify_trigger_approval(self, name: str, title: str, body: str, session_id: str | None = None) -> int:
         """An agent made a trigger that waits for the owner's approval: to every device, one per trigger, opening
@@ -234,7 +250,10 @@ class PushService:
 
     def notify_fresh_start_failed(self, session_id: str, failed: Failed) -> int:
         """A fresh start of a session did not get as far as its handover (`sessions/fresh_start.py`): to every
-        device, opening that session; one per session (`notices.fresh_start`)."""
+        device, opening that session; one per session (`notices.fresh_start`). Not one before a timer's run: that goes
+        in all the same and says so itself (`triggers/fresh_runs.py`)."""
+        if self.runs_fresh_failed(session_id, failed):
+            return 0
         try:
             if not failed.requester_told:
                 self.fresh_failed(session_id, failed)
@@ -438,9 +457,9 @@ class PushService:
         view = self.sessions.find(key)
         return view is None or not (view.unread or view.needs_attention)
 
-    async def _finished(self, session_id: str) -> None:
+    async def _finished(self, session_id: str, of_run: bool = False) -> None:
         try:
-            await asyncio.to_thread(self.notify_done, session_id)
+            await asyncio.to_thread(self.notify_done, session_id, of_run)
         except Exception:
             logger.exception("push dispatch failed")
 
@@ -501,7 +520,7 @@ class PushService:
                     logger.exception("push dispatch failed")
                 continue
             if kind == "done":
-                task = asyncio.create_task(self._finished(session_id))
+                task = asyncio.create_task(self._finished(session_id, payload == OF_RUN))
                 waiting.add(task)
                 task.add_done_callback(waiting.discard)
                 continue

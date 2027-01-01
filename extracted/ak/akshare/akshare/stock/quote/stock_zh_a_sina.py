@@ -92,28 +92,24 @@ def stock_zh_a_spot_sina() -> pd.DataFrame:
             "turnoverratio": "float",
         }
     )
-    big_df.columns = [
-        "代码",
-        "_",
-        "名称",
-        "最新价",
-        "涨跌额",
-        "涨跌幅",
-        "买入",
-        "卖出",
-        "昨收",
-        "今开",
-        "最高",
-        "最低",
-        "成交量",
-        "成交额",
-        "时间戳",
-        "_",
-        "_",
-        "_",
-        "_",
-        "_",
-    ]
+    big_df = big_df.rename(
+        columns={
+            "symbol": "代码",
+            "name": "名称",
+            "trade": "最新价",
+            "pricechange": "涨跌额",
+            "changepercent": "涨跌幅",
+            "buy": "买入",
+            "sell": "卖出",
+            "settlement": "昨收",
+            "open": "今开",
+            "high": "最高",
+            "low": "最低",
+            "volume": "成交量",
+            "amount": "成交额",
+            "ticktime": "时间戳",
+        }
+    )
     big_df = big_df[
         [
             "代码",
@@ -184,7 +180,10 @@ def _stock_zh_a_daily_sina(
             if hfq_factor_df.shape[0] == 0:
                 raise ValueError("sina hfq factor not available")
             if not _is_fund_fq_factor(hfq_factor_df):
-                hfq_factor_df.columns = ["date", "hfq_factor"]
+                hfq_factor_df = hfq_factor_df.rename(
+                    columns={"d": "date", "f": "hfq_factor"}
+                )
+                hfq_factor_df = hfq_factor_df[["date", "hfq_factor"]]
             hfq_factor_df.index = pd.to_datetime(hfq_factor_df.date)
             del hfq_factor_df["date"]
             hfq_factor_df = hfq_factor_df.reset_index()
@@ -195,7 +194,10 @@ def _stock_zh_a_daily_sina(
             if qfq_factor_df.shape[0] == 0:
                 raise ValueError("sina qfq factor not available")
             if not _is_fund_fq_factor(qfq_factor_df):
-                qfq_factor_df.columns = ["date", "qfq_factor"]
+                qfq_factor_df = qfq_factor_df.rename(
+                    columns={"d": "date", "f": "qfq_factor"}
+                )
+                qfq_factor_df = qfq_factor_df[["date", "qfq_factor"]]
             qfq_factor_df.index = pd.to_datetime(qfq_factor_df.date)
             del qfq_factor_df["date"]
             qfq_factor_df = qfq_factor_df.reset_index()
@@ -270,16 +272,6 @@ def _stock_zh_a_daily_sina(
         "outstanding_share",
         "turnover",
     ]
-    if adjust == "":
-        temp_df = temp_df[start_date:end_date]
-        temp_df["open"] = round(temp_df["open"], 2)
-        temp_df["high"] = round(temp_df["high"], 2)
-        temp_df["low"] = round(temp_df["low"], 2)
-        temp_df["close"] = round(temp_df["close"], 2)
-        temp_df = temp_df.dropna(subset=price_columns)
-        temp_df = temp_df.reset_index()
-        temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
-        return temp_df
     if adjust == "hfq":
         res = http.get(zh_sina_a_stock_hfq_url.format(symbol))
         hfq_factor_df = _sina_fq_factor_df(res.text)
@@ -291,7 +283,10 @@ def _stock_zh_a_daily_sina(
                     {"date": ["1900-01-01"], "hfq_factor": [1.0]}
                 )
             else:
-                hfq_factor_df.columns = ["date", "hfq_factor"]
+                hfq_factor_df = hfq_factor_df.rename(
+                    columns={"d": "date", "f": "hfq_factor"}
+                )
+                hfq_factor_df = hfq_factor_df[["date", "hfq_factor"]]
         hfq_factor_df.index = pd.to_datetime(hfq_factor_df.date)
         del hfq_factor_df["date"]
         temp_df = temp_df.join(ffill_to_index(hfq_factor_df, temp_df.index))
@@ -312,17 +307,7 @@ def _stock_zh_a_daily_sina(
             temp_df["close"] = temp_df["close"] * temp_df["hfq_factor"]
             temp_df["low"] = temp_df["low"] * temp_df["hfq_factor"]
             temp_df = temp_df.iloc[:, :-1]
-        temp_df = temp_df[start_date:end_date]
-        temp_df["open"] = round(temp_df["open"], 2)
-        temp_df["high"] = round(temp_df["high"], 2)
-        temp_df["low"] = round(temp_df["low"], 2)
-        temp_df["close"] = round(temp_df["close"], 2)
-        temp_df = temp_df.dropna(subset=price_columns)
-        temp_df = temp_df.reset_index()
-        temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
-        return temp_df
-
-    if adjust == "qfq":
+    elif adjust == "qfq":
         res = http.get(zh_sina_a_stock_qfq_url.format(symbol))
         qfq_factor_df = _sina_fq_factor_df(res.text)
         fund_factor = _is_fund_fq_factor(qfq_factor_df)
@@ -333,7 +318,10 @@ def _stock_zh_a_daily_sina(
                     {"date": ["1900-01-01"], "qfq_factor": [1.0]}
                 )
             else:
-                qfq_factor_df.columns = ["date", "qfq_factor"]
+                qfq_factor_df = qfq_factor_df.rename(
+                    columns={"d": "date", "f": "qfq_factor"}
+                )
+                qfq_factor_df = qfq_factor_df[["date", "qfq_factor"]]
         qfq_factor_df.index = pd.to_datetime(qfq_factor_df.date)
         del qfq_factor_df["date"]
         temp_df = temp_df.join(ffill_to_index(qfq_factor_df, temp_df.index))
@@ -354,16 +342,18 @@ def _stock_zh_a_daily_sina(
             temp_df["close"] = temp_df["close"] / temp_df["qfq_factor"]
             temp_df["low"] = temp_df["low"] / temp_df["qfq_factor"]
             temp_df = temp_df.iloc[:, :-1]
-        temp_df = temp_df[start_date:end_date]
-        temp_df["open"] = round(temp_df["open"], 2)
-        temp_df["high"] = round(temp_df["high"], 2)
-        temp_df["low"] = round(temp_df["low"], 2)
-        temp_df["close"] = round(temp_df["close"], 2)
-        temp_df = temp_df.dropna(subset=price_columns)
-        temp_df = temp_df.reset_index()
-        temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
-        return temp_df
-    return pd.DataFrame()
+    elif adjust != "":
+        return pd.DataFrame()
+
+    # 基金（ETF、LOF、REITs 等）报价精确到 0.001 元。不复权或基金尚未分红时没有因子可供判断。
+    # 沪市基金以 sh5 开头；深市基金为 sz15（ETF）、sz16（LOF）、sz17 与 sz18（REITs、封闭式基金）
+    is_fund = symbol.lower().startswith(("sh5", "sz15", "sz16", "sz17", "sz18"))
+    decimals = 3 if is_fund else 2
+    temp_df = temp_df[start_date:end_date].dropna(subset=price_columns).reset_index()
+    for col in ["open", "high", "low", "close"]:
+        temp_df[col] = temp_df[col].round(decimals)
+    temp_df["date"] = pd.to_datetime(temp_df["date"], errors="coerce").dt.date
+    return temp_df
 
 
 def stock_zh_a_hist_sina(

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the GraphQL injection engine. Mock oracles stand in for the
@@ -17,6 +17,7 @@ from _testutils import bootstrap
 bootstrap()
 
 import lib.techniques.graphql.inject as gi
+from lib.utils.nonsql import grid
 
 # --- Mock helpers -----------------------------------------------------------
 
@@ -255,12 +256,24 @@ class TestGraphqlBooleanDetection(unittest.TestCase):
                 return pages["true"], 200
             if "'1'='2" in query:
                 return pages["false"], 200
+            match = re.search(r"OR '(\d+)'>'(\d+)", query)
+            if match and match.group(1) > match.group(2):
+                return pages["true"], 200
             return NOMATCH, 200
         gi._gqlSend = fakeSend
 
     def tearDown(self):
         gi._gqlSend = self._gql
         gi.conf = self._conf
+
+    def test_argument_dependent_result_is_not_an_oracle(self):
+        # resolvers returning something made of the argument, without any SQL
+        slot = _slot("query", "Query", "hello", "name", "string")
+        for resolver in (lambda _: "Hello %s" % _, lambda _: re.sub(r"[^a-z0-9]+", "-", _.lower()), len, lambda _: "1=1" in re.sub("'", "", _)):
+            def fakeSend(endpoint, query, variables=None, **kwargs):
+                return json.dumps({"data": {"hello": resolver(re.search(r'name:"(.*)"', query).group(1))}}), 200
+            gi._gqlSend = fakeSend
+            self.assertIsNone(gi._detectBoolean(slot, "http://test/graphql")[0])
 
     def test_boolean_detected(self):
         slot = _slot("query", "Query", "user", "username", "string")
@@ -402,7 +415,7 @@ class TestGraphqlGrid(unittest.TestCase):
     """ASCII table rendering"""
 
     def test_grid(self):
-        output = gi._grid(["id", "name"], [["1", "luther"], ["2", "fluffy"]])
+        output = grid(["id", "name"], [["1", "luther"], ["2", "fluffy"]])
         self.assertIn("id", output)
         self.assertIn("luther", output)
         self.assertIn("fluffy", output)
@@ -532,7 +545,21 @@ class TestGraphqlDialects(unittest.TestCase):
 
     def test_mysql_uses_sleep_delay(self):
         d = gi.DIALECTS["MySQL"]
-        self.assertEqual(d.delay("1=1", 5), "IF((1=1),SLEEP(5),0)")
+        self.assertIn("IF((1=1),SLEEP(5),0)", d.delay("1=1", 5))
+
+    def test_postgresql_delay_is_boolean(self):
+        # "argument of OR must be type boolean, not type integer"
+        self.assertTrue(gi.DIALECTS["PostgreSQL"].delay("1=1", 5).endswith("END)=1"))
+
+    def test_count_is_textual(self):
+        # PostgreSQL and Microsoft SQL Server refuse SUBSTRING()/LEN() on a number
+        exprs = []
+        gi._inferCount(lambda expr: exprs.append(expr) or "1", "FROM users", "x")
+        self.assertIn("CAST(COUNT(*) AS CHAR", exprs[0])
+
+    def test_non_ascii_ordinal(self):
+        self.assertNotIn("ASCII(", gi.DIALECTS["MySQL"].ordinal("x", 3))
+        self.assertIn("NVARCHAR", gi.DIALECTS["Microsoft SQL Server"].row(["a"], "dbo.t", 0))
 
     def test_sqlite_has_no_delay(self):
         self.assertIsNone(gi.DIALECTS["SQLite"].delay)
@@ -709,10 +736,10 @@ class TestGraphqlDumpTable(unittest.TestCase):
         colFrom = d.columnFrom("users")
         responses = {
             # columns are enumerated by ordinal position (COUNT + per-index), like rows
-            "(SELECT COUNT(*) %s)" % colFrom: "2",
+            "(SELECT CAST(COUNT(*) AS CHAR(10)) %s)" % colFrom: "2",
             "(SELECT %s %s %s)" % (d.columnCol, colFrom, d.paginate(d.columnCol, 0)): "id",
             "(SELECT %s %s %s)" % (d.columnCol, colFrom, d.paginate(d.columnCol, 1)): "name",
-            "(SELECT COUNT(*) FROM %s)" % d.fromIdent("users"): "2",
+            "(SELECT CAST(COUNT(*) AS CHAR(10)) FROM %s)" % d.fromIdent("users"): "2",
             d.row(["id", "name"], "users", 0): "1~~~null",
             d.row(["id", "name"], "users", 1): "2~~~luther",
         }
@@ -759,6 +786,22 @@ class TestGraphqlMakeOracle(unittest.TestCase):
         slot = _slot("query", "Query", "user", "username", "string")
         _, truthBatch = gi._makeOracle(slot, "http://test/graphql")
         self.assertEqual(truthBatch(["1=1", "1=2", "1=1"]), [True, False, True])
+
+
+class TestGraphqlSelection(unittest.TestCase):
+    def test_field_with_required_argument_is_not_selected(self):
+        string, obj = {"kind": "SCALAR", "name": "String"}, {"kind": "OBJECT", "name": "User"}
+        size = [{"name": "size", "defaultValue": None, "type": {"kind": "NON_NULL", "name": None, "ofType": {"kind": "SCALAR", "name": "Int"}}}]
+        optional = [{"name": "size", "defaultValue": None, "type": {"kind": "SCALAR", "name": "Int"}}]
+        schema = {"queryType": {"name": "Query"}, "types": [
+            {"kind": "OBJECT", "name": "Query", "fields": [{"name": "user", "type": obj, "args": [{"name": "name", "type": string}]}]},
+            {"kind": "OBJECT", "name": "User", "fields": [{"name": "nick", "type": string, "args": []}, {"name": "icon", "type": string, "args": optional}, {"name": "avatar", "type": string, "args": size}, {"name": "friend", "type": obj, "args": size}]}]}
+        self.assertEqual(gi._extractSlots(schema)[0].returnSel, "{ nick icon }")
+
+    def test_introspection_reaches_nested_list_type(self):
+        # [String!]! consists of 4 levels
+        from lib.core.settings import GRAPHQL_INTROSPECTION_QUERY
+        self.assertTrue(all(_.count("kind name") == 4 for _ in re.findall(r"(?m)^ {8}type \{.+", GRAPHQL_INTROSPECTION_QUERY)))
 
 
 class TestVulnserverGraphqlParser(unittest.TestCase):

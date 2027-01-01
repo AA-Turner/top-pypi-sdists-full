@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -13,6 +13,7 @@ __import__("lib.utils.versioncheck")  # this has to be the first non-standard im
 
 import logging
 import os
+import signal
 import warnings
 
 warnings.filterwarnings(action="ignore", category=UserWarning)
@@ -109,12 +110,17 @@ def main():
         apiparser.error("--username and --password are mandatory for REST API server/client usage")
 
     # Start the client or the server
+    result = None
     if args.server:
-        server(args.host, args.port, adapter=args.adapter, username=args.username, password=args.password, database=args.database)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit())    # Note: (temporary) IPC database has to be removed
+        result = server(args.host, args.port, adapter=args.adapter, username=args.username, password=args.password, database=args.database)
     elif args.client:
-        client(args.host, args.port, username=args.username, password=args.password)
+        result = client(args.host, args.port, username=args.username, password=args.password)
     else:
         apiparser.print_help()
+
+    if result is False:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

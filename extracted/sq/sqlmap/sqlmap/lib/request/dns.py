@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -98,7 +98,7 @@ class DNSServer(object):
     raw request
 
     Reference(s):
-        https://code.activestate.com/recipes/491264-mini-fake-dns-server/
+        https://web.archive.org/web/20260308235604/https://code.activestate.com/recipes/491264-mini-fake-dns-server/
         https://web.archive.org/web/20150418152405/https://code.google.com/p/marlon-tools/source/browse/tools/dnsproxy/dnsproxy.py
     """
 
@@ -154,7 +154,7 @@ class DNSServer(object):
             for _ in self._requests:
                 if prefix is None and suffix is None or re.search(b"%s\\..+\\.%s" % (re.escape(prefix), re.escape(suffix)), _, re.I):
                     self._requests.remove(_)
-                    retVal = _.decode()
+                    retVal = _.decode("utf8", "replace")  # Note: name is provided by the (untrusted) remote side
                     break
 
         return retVal

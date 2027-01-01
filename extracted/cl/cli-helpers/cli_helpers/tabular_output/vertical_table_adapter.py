@@ -8,6 +8,7 @@ from itertools import chain
 from wcwidth import wcswidth
 
 from cli_helpers.utils import filter_dict_by_key, strip_ansi
+
 from .preprocessors import convert_to_string, override_missing_value, style_output
 
 supported_formats = ("vertical",)
@@ -52,8 +53,8 @@ def vertical_table(
                                  appear on each side of the *sep_title*. Use
                                  a tuple to specify the left and right values
                                  separately.
-    :return: The formatted data.
-    :rtype: str
+    :return: An iterator yielding each formatted row as a string.
+    :rtype: iterator of str
 
     """
     headers = list(headers) if headers is not None else []

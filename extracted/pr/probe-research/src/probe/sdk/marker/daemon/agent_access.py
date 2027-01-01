@@ -34,7 +34,7 @@ def is_agent_recording(session_id: str, state: "str | None" = None, profile: "st
 #: `probe session status`'s `next_step` for a daemon-profile `full` with no open inline stretch (anthrogen
 #: T15 D7b): no daemon records it and the agent may not, until inline opens. `_AUTO`: the chat is in auto.
 INLINE_NOT_OPEN = ("No daemon records this chat and inline was never opened, so your Probe writes are refused. "
-                   "Ask the researcher to type `/probe inline`.")
+                   "Ask, then run `probe session state inline --manual`.")
 INLINE_NOT_OPEN_AUTO = ("No daemon records this chat and inline was never opened, so your Probe writes are "
                         "refused. Run `probe session state inline`.")
 

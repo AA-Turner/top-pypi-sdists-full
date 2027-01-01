@@ -1,28 +1,44 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 import copy
 import logging
 import re
+from functools import lru_cache
 
-from casbin.effect import Effector, get_effector, effect_to_bool
+from casbin.effect import (
+    AllowAndDenyEffector,
+    AllowOverrideEffector,
+    DenyOverrideEffector,
+    Effector,
+    PriorityEffector,
+    effect_to_bool,
+    get_effector,
+)
+from casbin.matcher_index import MatcherIndex, MIN_INDEXED_POLICY_SIZE
 from casbin.model import Model, FunctionMap
 from casbin.persist import Adapter
 from casbin.persist.adapters import FileAdapter
+from casbin.policy_index import PolicyIndex, policy_matches_bucket
 from casbin.rbac import default_role_manager
-from casbin.util import generate_g_function, SimpleEval, util, generate_conditional_g_function
+from casbin.util import generate_g_function, SimpleEval, util, generate_conditional_g_function, key_match
 from casbin.util.log import configure_logging, disabled_logging
+
+_DEFAULT_EFFECTORS = (AllowOverrideEffector, DenyOverrideEffector, AllowAndDenyEffector, PriorityEffector)
 
 
 class EnforceContext:
@@ -35,6 +51,10 @@ class EnforceContext:
         self.ptype: str = ptype
         self.etype: str = etype
         self.mtype: str = mtype
+
+    def get_cache_key(self):
+        """lets CachedEnforcer key a request that carries an EnforceContext."""
+        return self.rtype, self.ptype, self.etype, self.mtype
 
 
 class CoreEnforcer:
@@ -56,7 +76,16 @@ class CoreEnforcer:
     auto_notify_watcher = False
 
     def __init__(self, model=None, adapter=None, enable_log=False, logging_config: dict = None):
+        if enable_log:
+            configure_logging(logging_config)
+        else:
+            disabled_logging()
+
         self.logger = logging.getLogger("casbin.enforcer")
+        self._policy_indexes = {}
+        self._policy_deny_cache = {}
+        self._matcher_index = MatcherIndex()
+        self._matcher_index_disabled = False
         if isinstance(model, str):
             if isinstance(adapter, str):
                 self.init_with_file(model, adapter)
@@ -68,11 +97,6 @@ class CoreEnforcer:
                 raise RuntimeError("Invalid parameters for enforcer.")
             else:
                 self.init_with_model_and_adapter(model, adapter)
-
-        if enable_log:
-            configure_logging(logging_config)
-        else:
-            disabled_logging()
 
     def init_with_file(self, model_path, policy_path):
         """initializes an enforcer with a model file and a policy file."""
@@ -108,6 +132,7 @@ class CoreEnforcer:
         self.rm_map = dict()
         self.cond_rm_map = dict()
         self.eft = get_effector(self.model["e"]["e"].value)
+        self._effectors = dict()
         self.watcher = None
 
         self.enabled = True
@@ -115,6 +140,7 @@ class CoreEnforcer:
         self.auto_build_role_links = True
         self.auto_notify_watcher = True
 
+        self._reset_policy_caches()
         self.init_rm_map()
 
     @staticmethod
@@ -138,6 +164,7 @@ class CoreEnforcer:
         self.model.load_model(self.model_path)
         self.model.print_model()
         self.fm = FunctionMap.load_function_map()
+        self._reset_policy_caches()
 
     def get_model(self):
         """gets the current model."""
@@ -149,6 +176,7 @@ class CoreEnforcer:
 
         self.model = m
         self.fm = FunctionMap.load_function_map()
+        self._reset_policy_caches()
 
     def get_adapter(self):
         """gets the current adapter."""
@@ -170,6 +198,56 @@ class CoreEnforcer:
         """gets the current role manager."""
         return self.rm_map["g"]
 
+    def _implicit_users_for_resource_by_domain(self, resource, domain, subject_index, object_index, dom_index):
+        if subject_index == -1 or object_index == -1 or dom_index == -1:
+            raise ValueError("the policy definition should have sub, obj and dom fields")
+        rm = self.get_role_manager()
+
+        def match_domain(pattern):
+            if domain == pattern:
+                return True
+            domain_matching_func = getattr(rm, "domain_matching_func", None)
+            if domain_matching_func is None:
+                return False
+            try:
+                return bool(domain_matching_func(domain, pattern))
+            except Exception:
+                return False
+
+        def get_implicit_users(name):
+            users = []
+            visited = {name}
+            queue = [name]
+            while queue:
+                for user in rm.get_users(queue.pop(0), domain):
+                    if user not in visited:
+                        visited.add(user)
+                        users.append(user)
+                        queue.append(user)
+            return users
+
+        permissions = dict()
+        for rule in self.get_policy():
+            if rule[object_index] != resource or not match_domain(rule[dom_index]):
+                continue
+
+            users = get_implicit_users(rule[subject_index])
+            if len(users) == 0:
+                direct_rule = list(rule)
+                direct_rule[dom_index] = domain
+                permissions[tuple(direct_rule)] = True
+                continue
+
+            for user in users:
+                if len(rm.get_users(user, domain)) > 0:
+                    continue
+                implicit_rule = list(rule)
+                implicit_rule[subject_index] = user
+                implicit_rule[dom_index] = domain
+                permissions[tuple(implicit_rule)] = True
+
+        return [list(key) for key in permissions.keys()]
+
     def get_named_role_manager(self, ptype):
         if ptype in self.rm_map.keys():
             return self.rm_map.get(ptype)
@@ -186,10 +264,110 @@ class CoreEnforcer:
         """sets the current effector."""
         self.eft = eft
 
+    def _get_effector(self, etype):
+        if etype == "e" or "e" not in self.model["e"]:
+            return self.eft
+        value = self.model["e"][etype].value
+        if value == self.model["e"]["e"].value:
+            return self.eft
+        eft = self._effectors.get(value)
+        if eft is None:
+            eft = get_effector(value)
+            self._effectors[value] = eft
+        return eft
+
+    def set_policy_index(self, ptype, index):
+        """partitions the policy rules of ptype with a PolicyIndex."""
+        if not isinstance(index, PolicyIndex):
+            raise TypeError("index must be a PolicyIndex")
+        if "p" not in self.model.keys() or ptype not in self.model["p"]:
+            raise ValueError(f"policy type {ptype!r} does not exist")
+        self._policy_indexes[ptype] = index
+
+    def set_policy_index_by_token(self, ptype, request_token, policy_token):
+        """partitions ptype's rules by the string value of two tokens.
+
+        It applies only to requests of the default request type "r"; requests
+        of other types evaluate every rule. Use set_policy_index with a custom
+        function when enforcing through an EnforceContext.
+        """
+        if "r" not in self.model.keys() or "r" not in self.model["r"]:
+            raise ValueError('request type "r" does not exist')
+        request_tokens = self.model["r"]["r"].tokens
+        if request_token not in request_tokens:
+            raise ValueError(f"request token {request_token!r} does not exist")
+        request_index = request_tokens.index(request_token)
+
+        if "p" not in self.model.keys() or ptype not in self.model["p"]:
+            raise ValueError(f"policy type {ptype!r} does not exist")
+        policy_tokens = self.model["p"][ptype].tokens
+        if policy_token not in policy_tokens:
+            raise ValueError(f"policy token {policy_token!r} does not exist")
+        policy_index = policy_tokens.index(policy_token)
+
+        def request_key(rvals, index=request_index):
+            if index >= len(rvals):
+                return "", False
+            value = rvals[index]
+            if isinstance(value, str):
+                return value, True
+            return "", False
+
+        def policy_key(rule, index=policy_index):
+            if index >= len(rule):
+                return ""
+            return rule[index]
+
+        index = PolicyIndex(request_key, policy_key)
+        index.rtype = "r"
+        self.set_policy_index(ptype, index)
+
+    def remove_policy_index(self, ptype):
+        """removes the policy partition for ptype."""
+        self._policy_indexes.pop(ptype, None)
+
+    def _reset_policy_caches(self):
+        for index in self._policy_indexes.values():
+            index.reset()
+        self._policy_deny_cache.clear()
+        self._matcher_index.reset()
+
+    def _policy_has_deny(self, ptype, p_tokens):
+        assertion = self.model["p"][ptype]
+        cached = self._policy_deny_cache.get(ptype)
+        if cached is not None and cached[0] == assertion.policy_version and cached[1] == len(assertion.policy):
+            return cached[2], cached[3]
+
+        eft_token = ptype + "_eft"
+        eft_index = p_tokens.index(eft_token) if eft_token in p_tokens else -1
+        has_deny = False
+        all_valid = True
+        for rule in assertion.policy:
+            if len(rule) != len(p_tokens):
+                all_valid = False
+            if eft_index != -1 and eft_index < len(rule) and rule[eft_index] == "deny":
+                has_deny = True
+
+        self._policy_deny_cache[ptype] = (
+            assertion.policy_version,
+            len(assertion.policy),
+            has_deny,
+            all_valid,
+        )
+        return has_deny, all_valid
+
     def clear_policy(self):
         """clears all policy."""
 
         self.model.clear_policy()
+        if self.auto_build_role_links:
+            self._clear_role_links()
+
+    def _clear_role_links(self):
+        for rm in self.rm_map.values():
+            rm.clear()
+        for crm in self.cond_rm_map.values():
+            crm.clear()
 
     def init_rm_map(self):
         if "g" in self.model.keys():
@@ -215,20 +393,51 @@ class CoreEnforcer:
                     else:
                         assertion.cond_rm = default_role_manager.ConditionalDomainManager(10)
                         self.cond_rm_map[ptype] = assertion.cond_rm
+                    self._register_domain_matching_func(ptype)
+
+    def _get_domain_tokens(self):
+        r_domain_token = ""
+        p_domain_token = ""
+        r_assertion = (self.model["r"] or {}).get("r")
+        if r_assertion is not None and len(r_assertion.tokens) > 1:
+            r_domain_token = r_assertion.tokens[1]
+        p_assertion = (self.model["p"] or {}).get("p")
+        if p_assertion is not None and len(p_assertion.tokens) > 1:
+            p_domain_token = p_assertion.tokens[1]
+        return r_domain_token, p_domain_token
+
+    def _register_domain_matching_func(self, ptype):
+        r_domain_token, p_domain_token = self._get_domain_tokens()
+        m_assertion = (self.model["m"] or {}).get("m")
+        if r_domain_token == "" or p_domain_token == "" or m_assertion is None:
+            return
+
+        match_fun = "keyMatch({}, {})".format(r_domain_token, p_domain_token)
+        if match_fun in m_assertion.value:
+            self.add_named_domain_matching_func(ptype, key_match)
 
     def load_policy(self):
         """reloads the policy from file/database."""
-        need_to_rebuild = False
+        self._apply_loaded_model(self._load_policy_from_adapter())
+
+    def _load_policy_from_adapter(self):
+        """reads the policy into a copy of the model, leaving the enforcer untouched."""
         new_model = copy.deepcopy(self.model)
         new_model.clear_policy()
 
+        self.adapter.load_policy(new_model)
+
+        new_model.sort_policies_by_subject_hierarchy()
+
+        new_model.sort_policies_by_priority()
+
+        return new_model
+
+    def _apply_loaded_model(self, new_model):
+        """installs a model returned by _load_policy_from_adapter."""
+        need_to_rebuild = False
+
         try:
-            self.adapter.load_policy(new_model)
-
-            new_model.sort_policies_by_subject_hierarchy()
-
-            new_model.sort_policies_by_priority()
-
             new_model.print_policy()
 
             if self.auto_build_role_links:
@@ -244,6 +453,7 @@ class CoreEnforcer:
                     new_model.build_conditional_role_links(self.cond_rm_map)
 
             self.model = new_model
+            self._reset_policy_caches()
 
         except Exception as e:
             if self.auto_build_role_links and need_to_rebuild:
@@ -334,6 +544,9 @@ class CoreEnforcer:
         if ptype in self.rm_map.keys():
             self.rm_map[ptype].add_domain_matching_func(fn)
             return True
+        if ptype in self.cond_rm_map.keys():
+            self.cond_rm_map[ptype].add_domain_matching_func(fn)
+            return True
 
         return False
 
@@ -406,7 +619,7 @@ class CoreEnforcer:
             for key, ast in self.model["g"].items():
                 if len(self.rm_map) != 0:
                     functions[key] = generate_g_function(ast.rm)
-                if len(self.cond_rm_map) != 0:
+                if ast.cond_rm is not None:
                     functions[key] = generate_conditional_g_function(ast.cond_rm)
 
         if len(rvals) != 0:
@@ -432,8 +645,9 @@ class CoreEnforcer:
 
         exp_string = self.model["m"][mtype].value
         exp_has_eval = util.has_eval(exp_string)
-        if not exp_has_eval:
-            expression = self._get_expression(exp_string, functions)
+        expression = self._get_expression("" if exp_has_eval else exp_string, functions)
+        if exp_has_eval:
+            rule_names = util.get_eval_value(exp_string)
 
         policy_effects = set()
 
@@ -441,20 +655,56 @@ class CoreEnforcer:
 
         policy_len = len(self.model["p"][ptype].policy)
 
+        policy_index = self._policy_indexes.get(ptype)
+        if policy_index is not None and policy_index.rtype not in (None, rtype):
+            policy_index = None
+        bucket_ids = None
+        request_bucket = 0
+        use_policy_index = False
+        if policy_index is not None:
+            bucket_ids = policy_index.ensure_built(self.model["p"][ptype])
+            request_bucket, use_policy_index = policy_index.request_bucket(rvals)
+
+        effector = self._get_effector(etype)
+
+        candidates = None
+        if (
+            policy_index is None
+            and policy_len >= MIN_INDEXED_POLICY_SIZE
+            and not self._matcher_index_disabled
+            and type(effector) in _DEFAULT_EFFECTORS
+        ):
+            candidates = self._matcher_index.candidates(self.model, exp_string, rtype, ptype, rvals)
+
+        shortcut_allow_and_deny = False
+        if policy_len != 0 and type(effector) is AllowAndDenyEffector:
+            has_deny, all_valid = self._policy_has_deny(ptype, p_tokens)
+            shortcut_allow_and_deny = all_valid and not has_deny
+
         explain_index = -1
+        allow_index = -1
         if not 0 == policy_len:
-            for i, pvals in enumerate(self.model["p"][ptype].policy):
+            policy = self.model["p"][ptype].policy
+            if candidates is None:
+                rules = enumerate(policy)
+            else:
+                rules = [(i, policy[i]) for i in candidates]
+                if not rules:
+                    policy_effects.add(Effector.INDETERMINATE)
+
+            for i, pvals in rules:
                 if len(p_tokens) != len(pvals):
                     raise RuntimeError("invalid policy size")
+
+                if use_policy_index and not policy_matches_bucket(bucket_ids, i, request_bucket):
+                    continue
 
                 p_parameters = dict(zip(p_tokens, pvals))
                 parameters = dict(r_parameters, **p_parameters)
 
                 if exp_has_eval:
-                    rule_names = util.get_eval_value(exp_string)
-                    rules = [util.escape_assertion(p_parameters[rule_name]) for rule_name in rule_names]
-                    exp_with_rule = util.replace_eval(exp_string, rules)
-                    expression = self._get_expression(exp_with_rule, functions)
+                    rules = tuple(p_parameters[rule_name] for rule_name in rule_names)
+                    expression.set_expr(self._get_eval_expression(exp_string, rules))
 
                 result = expression.eval(parameters)
 
@@ -481,11 +731,15 @@ class CoreEnforcer:
                 else:
                     policy_effects.add(Effector.ALLOW)
 
-                # Update explain_index for any matching policy before checking early break condition
-                # to ensure explanations are captured for allow rules in deny models
-                explain_index = i
+                if allow_index == -1 and Effector.ALLOW in policy_effects:
+                    allow_index = i
 
-                if self.eft.intermediate_effect(policy_effects) != Effector.INDETERMINATE:
+                if shortcut_allow_and_deny and Effector.ALLOW in policy_effects:
+                    explain_index = i
+                    break
+
+                if effector.intermediate_effect(policy_effects) != Effector.INDETERMINATE:
+                    explain_index = i
                     break
 
         else:
@@ -504,8 +758,10 @@ class CoreEnforcer:
             else:
                 policy_effects.add(Effector.INDETERMINATE)
 
-        final_effect = self.eft.final_effect(policy_effects)
+        final_effect = effector.final_effect(policy_effects)
         result = effect_to_bool(final_effect)
+        if explain_index == -1 and final_effect == Effector.ALLOW and isinstance(effector, AllowAndDenyEffector):
+            explain_index = allow_index
 
         # Log request.
         if (result and self.logger.isEnabledFor(logging.INFO)) or (
@@ -523,7 +779,7 @@ class CoreEnforcer:
 
         explain_rule = []
         if explain_index != -1 and explain_index < policy_len:
-            explain_rule = self.model["p"][ptype].policy[explain_index]
+            explain_rule = list(self.model["p"][ptype].policy[explain_index])
 
         return result, explain_rule
 
@@ -542,8 +798,35 @@ class CoreEnforcer:
 
     @staticmethod
     def _get_expression(expr, functions=None):
+        return SimpleEval(CoreEnforcer._normalize_expression(expr), functions)
+
+    @staticmethod
+    @lru_cache(maxsize=8192)
+    def _normalize_expression(expr):
+        """rewrites &&, || and ! as Python operators, keeping quoted string literals as they are."""
+        res = []
+        start = 0
+        i = 0
+        while i < len(expr):
+            if expr[i] not in "\"'":
+                i += 1
+                continue
+            end = util.string_literal_end(expr, i)
+            res.append(CoreEnforcer._normalize_operators(expr[start:i]))
+            res.append(expr[i:end])
+            start = end
+            i = end
+        res.append(CoreEnforcer._normalize_operators(expr[start:]))
+        return "".join(res)
+
+    @staticmethod
+    def _normalize_operators(expr):
         expr = expr.replace("&&", "and")
         expr = expr.replace("||", "or")
-        expr = re.sub(r"!(?!=)", "not ", expr)
+        return re.sub(r"!(?!=)", "not ", expr)
 
-        return SimpleEval(expr, functions)
+    @staticmethod
+    @lru_cache(maxsize=8192)
+    def _get_eval_expression(expr, rules):
+        rules = [util.escape_assertion(rule) for rule in rules]
+        return CoreEnforcer._normalize_expression(util.replace_eval(expr, rules))

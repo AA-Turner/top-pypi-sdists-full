@@ -1,0 +1,66 @@
+# @scry.entry
+# id: internal.model-ladder-default~451c4024
+# kind: internal
+# status: active
+# weight: 0.8
+# tags: ["topic:model-ladder", "model-ladder", "topic:wake-model", "wake-model",
+#        "topic:planner", "planner", "scope:all-tracks", "all-tracks",
+#        "topic:config", "config"]
+# summary: >
+#   The box-wide default model ladder the planner picks a wake's model
+#   from: Haiku 4.5, then Sonnet 5.5, then Opus 5.5, starting on Sonnet
+#   5.5. Each rung carries a use_when note the planner reads. A track
+#   overrides it with a model_ladder: block in its own config.yaml
+#   (rungs, floor, ceiling, start). Fable 5.2 and every non-Claude model
+#   are left out of the default on purpose. Haiku 5.5 never appears
+#   because it answers 429 on every call through the box's Claude login.
+#   Also: model ladder, default ladder, wake model rungs, model-ladder.yaml,
+#   haiku sonnet opus order, planner-wake-model, floor ceiling start rung,
+#   use_when, per-track model_ladder override.
+# rationale: >
+#   One file holds the default order and the guidance for each model, so
+#   changing which models the planner may step through is one edit, and
+#   a track that needs a different order overrides only what differs.
+# applies: >
+#   changing which models a wake may run on, adding a model to the
+#   default ladder, writing a model_ladder block in a track config,
+#   reading what the planner picks from
+# seeded_questions:
+#   - "Which models may the planner pick for a wake?"
+#   - "Where is the default model ladder?"
+#   - "model-ladder.yaml format"
+#   - "How do I let one track use Fable?"
+# @scry.entry.end
+#
+# Format (agent/lib/model_ladder.py parses it):
+#
+#   start: <model id>        # the rung a track begins on, default sonnet
+#   rungs:                   # cheapest first; the planner moves one step
+#     - model: <model id>    #   per wake, along this order
+#       use_when: <text>     # what the planner reads to choose the rung
+#       provider: anthropic  # optional; anything else is a non-Claude rung
+#
+# A track override is the same keys under `model_ladder:` in the track's
+# config.yaml, plus `floor:` and `ceiling:` (model ids) that bound the
+# picks. A rung list in a track override replaces this one whole.
+#
+# Do not add claude-haiku-5-5 (HTTP 429 on every call through the box's
+# Claude login), Fable, or any non-Claude rung here. Non-Claude rungs
+# wait for a separate test with a spend cap (originator, 2026-12-20).
+
+start: claude-sonnet-5-5
+rungs:
+  - model: claude-haiku-4-5
+    use_when: >-
+      Informational or mechanical work: a lookup, a status check, a short
+      reply, reading and summarising, filing a message, closing a
+      followup whose work is already done. Little or no code is written.
+  - model: claude-sonnet-5-5
+    use_when: >-
+      Ordinary build and fix work: a bounded code change, a test, a
+      report, a directive of a known shape. The default when unsure.
+  - model: claude-opus-5-5
+    use_when: >-
+      Hard or wide work: a design with trade-offs, a bug with no known
+      cause, a change across many files, or work a lighter model carried
+      over from wake to wake without finishing.

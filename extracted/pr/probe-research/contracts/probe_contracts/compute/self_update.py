@@ -4,34 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..compat import StrEnum
-
-
-class SelfUpdateBlock(StrEnum):
-    """Why this install does not update itself. The first five last until its service restarts."""
-
-    PINNED = "pinned"
-    OFF = "off"
-    #: Not running as the systemd service `probe-node install` wrote.
-    NO_SERVICE = "no_service"
-    #: A development build.
-    NO_RELEASE = "no_release"
-    #: It cannot write its own file, the unit folder or its state.
-    NOT_WRITABLE = "not_writable"
-    DISK_FULL = "disk_full"
-    DOWNLOAD_FAILED = "download_failed"
-    WRONG_DIGEST = "wrong_digest"
-    #: The version it runs now fails the same checks.
-    MACHINE_CHECK_FAILED = "machine_check_failed"
-
-
-class SelfUpdateFailure(StrEnum):
-    """How a version failed on a machine. It stops that version for every team."""
-
-    DID_NOT_START = "did_not_start"
-    SELFTEST_FAILED = "selftest_failed"
-    #: No report was accepted in time; the old file is back.
-    NO_REPORT = "no_report"
+from ..records.machine.vocabulary import SelfUpdateBlock, SelfUpdateFailure
 
 
 class SelfUpdate(BaseModel):

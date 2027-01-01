@@ -4,7 +4,7 @@ import asyncio
 import logging
 import socket
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -66,7 +66,7 @@ from muxtower.continuing.ports import Place
 from muxtower.continuing.repository import SqliteJobStore
 from muxtower.continuing.service import Continuer
 from muxtower.diagnostics.service import DiagnosticsService
-from muxtower.errors import Conflict, Unavailable
+from muxtower.errors import Conflict, Invalid, Unavailable
 from muxtower.hooks.file_events import HOOK_NOTES
 from muxtower.inbox.firing import InboxWork
 from muxtower.inbox.models import NewInboxItem
@@ -76,7 +76,7 @@ from muxtower.inbox.store import InboxStore
 from muxtower.inbox.todo import todo_tool
 from muxtower.inbox.tools import InboxTools
 from muxtower.infra.audit import AuditLog
-from muxtower.infra.bus import EventBus
+from muxtower.infra.bus import OF_RUN, EventBus
 from muxtower.infra.db import Database
 from muxtower.infra.install_key import InstallKey
 from muxtower.infra.login_tmux import LoginTmux
@@ -86,6 +86,7 @@ from muxtower.infra.tmux import TmuxCli
 from muxtower.infra.watchdog import LoopWatchdog
 from muxtower.lan.service import LanService
 from muxtower.listen.service import ListenService
+from muxtower.mcp.caller import Caller
 from muxtower.mcp.flag_tools import FlagTools
 from muxtower.mcp.service import McpTools
 from muxtower.net import ClientAddress
@@ -93,13 +94,15 @@ from muxtower.nodes import protocol as node_protocol
 from muxtower.nodes.api import NodeApi
 from muxtower.nodes.client import HubClient
 from muxtower.nodes.direct import DirectAccess, app_origins, tailscale_url, usable
+from muxtower.nodes.direct_keys import DirectKeys
 from muxtower.nodes.directory import HubDirectory
 from muxtower.nodes.failures import FailuresTaken
 from muxtower.nodes.hub import Nodes
 from muxtower.nodes.labels import MachineLabels
 from muxtower.nodes.processes import NodeProcesses
+from muxtower.nodes.protocol import TIMERS_SINCE
 from muxtower.nodes.repository import SqliteNodeRepository
-from muxtower.nodes.source import NodeSource
+from muxtower.nodes.source import SEPARATOR, NodeSource
 from muxtower.nodes.store import HubStore
 from muxtower.nodes.update import Updater
 from muxtower.notify import notices
@@ -142,9 +145,9 @@ from muxtower.sessions.models import Session
 from muxtower.sessions.monitor import Monitor
 from muxtower.sessions.names import SessionNames
 from muxtower.sessions.placement import Placements
-from muxtower.sessions.ports import ErrorReadingSource, HeadlessStarter, LoopedSource, SessionSourcePort
+from muxtower.sessions.ports import ErrorReadingSource, HeadlessStarter, LoopedSource, SessionSource, SessionSourcePort
 from muxtower.sessions.repository import SqliteSessionRepository
-from muxtower.sessions.service import SessionConfig, SessionService
+from muxtower.sessions.service import SessionConfig, SessionService, brings_mcp
 from muxtower.sessions.stopping import StopEscalation
 from muxtower.sessions.titles import Titles
 from muxtower.sessions.transcripts import Transcripts
@@ -177,10 +180,13 @@ from muxtower.terminal.service import TerminalService
 from muxtower.terminal.session_frames import SessionFrames
 from muxtower.terminal.typed_repository import SqliteTypedInputs
 from muxtower.tokens.wiring import LocalTokens
-from muxtower.triggers.models import Trigger
+from muxtower.triggers.aim import started
+from muxtower.triggers.engine import TimerEngine
+from muxtower.triggers.models import StartAction, Trigger
 from muxtower.triggers.modes import StartModes, shipped_start_modes
 from muxtower.triggers.service import TriggerService
 from muxtower.triggers.store import TriggerStore
+from muxtower.triggers.timer_loop import TimerLoop
 from muxtower.triggers.tools import TriggerTools
 from muxtower.tts.service import TtsService
 from muxtower.updates.versions import newer
@@ -374,7 +380,7 @@ def create_app(
     node_api.recover = recovery.recover
     node_api.resume_archived = recovery.resume
     node_api.settings = feature_settings
-    node_api.tokens = tokens
+    node_api.keys = DirectKeys(db, hub_store, tokens, audit)  # those of its hub's devices, for one joining
     direct_url = usable(settings.public_url) or tailscale_url(settings.port)  # where the app reaches it itself
     updater = Updater(settings.hub.update)
     hub = HubClient(
@@ -389,6 +395,7 @@ def create_app(
             create_cwd=True,
             install=updater.facts(),
         ),
+        node_api.keys,
         updater,
     )  # fmt: skip
     # Each project's colour: given on the hub as it lists a project's session the first time; a node asks it.
@@ -418,6 +425,8 @@ def create_app(
     push = PushService(
         SqliteSubscriptionRepository(db), sender, directory, daemon_name, tokens.exists, SqliteShownStore(db)
     )
+    # They end with their device (`SqliteTokenRepository.remove`); those of no device go at a start.
+    push.repo.keep_only(lambda name: tokens.exists(name) or tokens.known(name))
     plan_reader, plan_book = wire_plan_usage(
         settings, daemon_name, hub, nodes, node_api, feature_settings, push, remote_control, accounts, specs
     )
@@ -507,6 +516,10 @@ def create_app(
             await asyncio.to_thread(sessions.finish_endings)
         except Exception:  # kept: tried again at the next start; the daemon still starts
             logger.exception("agents still being stopped")
+        try:
+            await asyncio.to_thread(archiver.undo_cut_off, continuer.continuing)
+        except Exception:
+            logger.exception("archives that stopped halfway")
         if run_loops:
             try:  # live panes linked before a restart link again (`sessions/linking.py`)
                 await asyncio.to_thread(linker.relink)
@@ -516,7 +529,7 @@ def create_app(
             loops = {
                 "monitor": monitor.run_loop(bus, settings.tick_seconds),
                 "push": push.run_loop(bus),
-                "turns": TurnWatcher(directory.turn_finished).run_loop(bus, directory.list),
+                "turns": turn_watcher.run_loop(bus, directory.list),
                 "transcripts": transcripts.run_loop(bus, directory.transcript_paths),
                 "auto-approve": AutoApprover(approvals, audit).run_loop(bus),
                 "team-trust": team_trust.run_loop(bus),
@@ -537,6 +550,7 @@ def create_app(
                 "attachments": attachments.run_loop(),
                 "shared": shared.run_loop(),
                 "inbox": inbox_schedule.run_loop(),
+                "timers": timer_loop.run_loop(bus),
                 "plan-usage": plan_reader.run_loop(),
                 "update-check": update_check.run_loop(),
                 "update-runs": hub_installer.run_loop(),
@@ -614,6 +628,9 @@ def create_app(
     terminal.submits.stuck = lambda sid: bus.publish(f"undelivered:{sid}", stuck_text(sid))
     if concierge is not None:  # events it was never told, dropped past KEEP_UNTOLD: the owner told, once an episode
         concierge.overflowed = lambda sid, dropped: bus.publish(f"undelivered:{sid or ''}", overflow_text(dropped))
+        concierge.starts.not_started = lambda sid, text: bus.publish(
+            f"undelivered:{sid}", ("Concierge not restarted", text)
+        )
     mcp = McpTools(
         directory, launcher, concierge, daemon_name, lambda: list(nodes.all()), teams, team_tasks, archiver,
         forward=hub.team_tool, watches=watches,
@@ -656,7 +673,12 @@ def create_app(
     triggers = TriggerStore(db)  # outside events that reach an agent (`triggers/`): kept on the hub
     # A session whose agent's trigger waits for the owner's approval needs them: listed so, until it is decided.
     directory.trigger_asks = triggers.asks
-    triggers.changed = lambda: bus.publish("sessions", None)
+
+    def triggers_changed() -> None:
+        bus.publish("sessions", None)
+        timer_loop.wake()
+
+    triggers.changed = triggers_changed
     chip_groups, project_order = ChipGroupStore(db), ProjectOrderStore(db)
     # The owner's Inbox: kept on the hub, its due dates acted on by the hub's own loop (`inbox/`).
     inbox_store = InboxStore(db)
@@ -820,6 +842,82 @@ def create_app(
         lambda runtime: settings.launch.of(runtime)[0], lambda: settings.launch.agents_may_escalate,
     )  # fmt: skip
     trigger_service.modes = start_modes
+    # Timers: triggers that go off by the clock, by the hub's own loop (`triggers/engine.py`).
+    trigger_service.keeps_timers = lambda: hub_store.load() is None
+    trigger_service.planner.setting = lambda: settings.inbox.timezone
+    timer_engine = TimerEngine(trigger_service, team_tasks)
+
+    def goes_on(session_id: str) -> bool:
+        """Archived or gone, but another session takes its place: its triggers go on there."""
+        return continuer.continuing(session_id) or (concierge is not None and concierge.goes_on(session_id))
+
+    timer_engine.continuing = goes_on
+
+    def hand_on(old: str, new: str) -> None:
+        """Another concierge in its place, with a new conversation: what is typed into the old one stays there."""
+        for t in triggers.reaim(old, new, typed=False):
+            audit.record("concierge", "trigger_reaim", t.id, f"{t.name} {old} → {new}")
+        timer_engine.left_behind(old)
+
+    if concierge is not None:
+        concierge.starts.carry = hand_on
+
+    def has_tools(session: Session) -> bool:
+        """Whether its agent can call muxtower's tools, timers' words among them. On a node, which alone knows the
+        options it was started with: started by muxtower there, and new enough."""
+        record = sessions.repo.get(session.id)
+        if record is not None:
+            return fresh_starts.team_tools(record)
+        name, _, its_own = session.id.partition(SEPARATOR)
+        node = nodes.all().get(name) if its_own else None
+        link = node.link if node is not None else None
+        return link is not None and link.protocol_version >= TIMERS_SINCE and session.source == SessionSource.LAUNCHED
+
+    timer_engine.has_tools = has_tools
+
+    def new_has_tools(action: StartAction) -> bool:
+        """The same of a session that a run is about to start."""
+        node = mcp.session_tools.machine_node(action.machine)
+        if node is not None:
+            link = nodes.node(node).link
+            return link is not None and link.protocol_version >= TIMERS_SINCE
+        runtime = sessions.resolve_runtime(action.runtime)
+        wired = bool(runtime.config.hooks or runtime.config.mcp_env)
+        return wired and not brings_mcp(sessions.launch_defaults(runtime.name)[1])
+
+    def is_online(machine: str | None) -> bool:
+        try:
+            node = mcp.session_tools.machine_node(machine)
+        except Invalid:
+            return True  # there is none of that name: its start says so
+        return node is None or node_sessions.online(node)
+
+    trigger_service.started = lambda action: started(
+        action, start_modes, mcp.session_tools.machine_node, daemon_name, settings.sessions.folder,
+        mcp.session_tools.lacks_mode,
+    )  # fmt: skip
+    timer_engine.new.start, timer_engine.new.has_tools = mcp.session_tools.start_approved, new_has_tools
+    timer_engine.new.online, timer_engine.new.lacks_mode = is_online, mcp.session_tools.lacks_mode
+
+    def archive_made(session_id: str, still: Callable[[], bool], actor: str) -> None:
+        archiver.archive(session_id, by_agent=True, still=still)
+        audit.record(actor, "archive", session_id)
+
+    timer_engine.new.archive = archive_made
+    timer_engine.new.box = directory.box_state
+    timer_engine.fresh.clear = lambda sid: directory.fresh_start(sid, check_only=False)
+    push.runs_fresh_failed = timer_engine.fresh.failed
+    team_tasks.runs = timer_engine.metre
+    results = timer_engine.results  # how a run ends, and what is told of it
+    results.finished, results.quiet = directory.turn_finished, directory.turn_quiet
+    directory.quieting = results.quieting
+    results.pass_on_read, results.push_held = directory.pass_on_read, push.notify_runs
+    results.announce = lambda sid: bus.publish(f"done:{sid}", None)
+    results.announce_run = lambda sid: bus.publish(f"done:{sid}", OF_RUN)
+    results.seen_at = lambda sid: directory.marks.get(sid).seen_at if directory.marks else None
+    turn_watcher = TurnWatcher(directory.turn_finished, results)
+    timer_engine.settling = turn_watcher.settling
+    timer_loop = TimerLoop(timer_engine, lambda: hub_store.load() is None)
 
     # An agent's own triggers, kept on the hub (a node's are asked of it), each waiting for the owner's approval.
     def ask_owner(trigger: Trigger, who: str) -> None:
@@ -829,9 +927,13 @@ def create_app(
 
     def settle_triggers(session_id: str) -> None:
         """A session archived: the triggers its agent made that still wait are rejected, which settles their
-        notices too. Its approved ones stay: a firing then fails to deliver, logged."""
+        notices too. Its approved ones stay: a firing then fails to deliver, logged. Not those of a concierge that
+        another takes the place of: they go on with it."""
+        if goes_on(session_id):
+            return
         for t in triggers.settle_archived(session_id):
             audit.record("archive", "trigger_reject", t.id, f"{t.name} (its session was archived)")
+        timer_loop.wake()  # a timer aimed at it ends, or pauses
 
     archiver.archived = settle_triggers
     told_of_list = directory.listed
@@ -844,11 +946,17 @@ def create_app(
         if told_of_list is not None:
             told_of_list(found)
         for s in found:
-            if s.archived_at is not None and triggers.asks(s.id) and not continuer.continuing(s.id):
+            if s.archived_at is not None and triggers.asks(s.id) and not goes_on(s.id):
                 settle_triggers(s.id)
 
     directory.listed = listed
-    trigger_tools = TriggerTools(triggers, team_tasks, audit, ask_owner, hub.team_tool)
+    trigger_tools = TriggerTools(
+        triggers, team_tasks, audit, ask_owner, trigger_service.planner, results, hub.team_tool
+    )
+    trigger_tools.refuse_prompt = mcp.session_tools.refuse_prompt
+    trigger_tools.is_concierge = lambda sid: mcp.is_concierge(Caller("session", sid))
+    mcp.concierge_tools["set_timer_for"] = trigger_tools.for_concierge()
+    mcp.concierge_sees["create_trigger"] = trigger_tools.concierges_create()
     mcp.tools.update({t.name: t for t in trigger_tools.tools()})
     if (team_tools := getattr(mcp, "team_tools", None)) is not None:
         team_tools.playbook = playbook
@@ -888,7 +996,7 @@ def create_app(
             SlashCommandStore(db), InstallKey(settings.state_dir / "slash_command_key", "the slash commands' key")
         ),
         search=search, indexer=indexer, listen=listen, tts=tts,
-        triggers=triggers, trigger_service=trigger_service,
+        triggers=triggers, trigger_service=trigger_service, timer_engine=timer_engine, turn_watcher=turn_watcher,
         fresh_failures=fresh_failures,
         account_logins=account_logins, node_sessions=node_sessions, mcp=mcp, asr=asr, asr_dictionary=dictionary_store,
         diagnostics=DiagnosticsService(settings.state_dir / "diagnostics"),

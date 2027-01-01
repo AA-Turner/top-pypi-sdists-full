@@ -21,7 +21,7 @@ class DatastoreSqlite(DatastoreSqlBase):
                     text(
                         "select exists (select 1 from pragma_table_info('queued_jobs') where name='status');"
                     )
-                ).scalar()
+                ).scalar_one()
             ):
                 connection.execute(
                     text("alter table queued_jobs add column status VARCHAR")

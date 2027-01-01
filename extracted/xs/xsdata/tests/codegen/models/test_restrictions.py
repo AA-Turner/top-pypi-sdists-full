@@ -1,5 +1,5 @@
 import sys
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from xsdata.codegen.models import Restrictions
 
@@ -23,6 +23,7 @@ class RestrictionsTests(TestCase):
             explicit_timezone="+1",
             nillable=True,
             path=[("s", 0, 1, 1)],
+            places=[(("c", 1, 1, 1), ("e", 0, 1, 1))],
             process_contents="skip",
         )
 
@@ -41,7 +42,9 @@ class RestrictionsTests(TestCase):
         self.assertTrue(Restrictions(max_occurs=0).is_prohibited)
 
     def test_merge(self) -> None:
-        source = Restrictions(min_length=2, max_length=10, format="base16")
+        source = Restrictions(
+            min_length=2, max_length=10, format="base16", id=True, idref=True
+        )
         target = Restrictions(min_length=1, pattern=r"[A-Z]")
 
         target.merge(source)
@@ -50,6 +53,8 @@ class RestrictionsTests(TestCase):
         self.assertEqual(10, target.max_length)
         self.assertEqual(r"[A-Z]", target.pattern)
         self.assertEqual("base16", target.format)
+        self.assertTrue(target.id)
+        self.assertTrue(target.idref)
 
     def test_merge_ignore_nillable(self) -> None:
         parent = Restrictions(nillable=True)
@@ -73,9 +78,15 @@ class RestrictionsTests(TestCase):
 
         b.min_occurs = 0
         b.max_occurs = 1
+        b.places = [(("e", 0, 0, 1),)]
         a.merge(b)
         self.assertEqual(0, a.min_occurs)
         self.assertEqual(1, a.max_occurs)
+        self.assertEqual([(("e", 0, 0, 1),)], a.places)
+
+        b.places = [(("e", 1, 1, 1),)]
+        a.merge(b)
+        self.assertEqual([(("e", 0, 0, 1),)], a.places)
 
     def test_asdict(self) -> None:
         expected = {
@@ -89,7 +100,7 @@ class RestrictionsTests(TestCase):
             "min_inclusive": "1",
             "min_length": 1,
             "nillable": True,
-            "pattern": "[A-Z]",
+            "pattern": "^(?:[A-Z])$",
             "process_contents": "skip",
             "total_digits": 333,
             "white_space": "collapse",
@@ -114,7 +125,7 @@ class RestrictionsTests(TestCase):
             "min_inclusive": 1.0,  # str -> float
             "min_length": 1,
             "nillable": True,
-            "pattern": "[A-Z]",
+            "pattern": "^(?:[A-Z])$",
             "process_contents": "skip",
             "total_digits": 333,
             "white_space": "collapse",
@@ -130,6 +141,13 @@ class RestrictionsTests(TestCase):
 
         restrictions.max_occurs = sys.maxsize
         self.assertEqual({}, restrictions.asdict())
+
+    @mock.patch("xsdata.codegen.models.logger.warning")
+    def test_asdict_with_invalid_pattern(self, mock_warning) -> None:
+        self.assertEqual({}, Restrictions(pattern="a*?").asdict())
+        mock_warning.assert_called_once_with(
+            "Skipping invalid pattern %r: %s", "a*?", mock.ANY
+        )
 
     def test_asdict_with_process_contents(self) -> None:
         restrictions = Restrictions(process_contents="skip")

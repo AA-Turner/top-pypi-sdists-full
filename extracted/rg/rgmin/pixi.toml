@@ -1,0 +1,47 @@
+[workspace]
+name = "rgmin"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[environments]
+docs = { features = ["docs"], no-default-feature = true }
+gate = { features = ["gate"], no-default-feature = true }
+
+[feature.docs]
+platforms = ["linux-64"]
+
+[feature.docs.dependencies]
+doxygen = ">=1.13.2,<2"
+emacs = ">=30.2,<31"
+pandoc = ">=3.1,<4"
+python = ">=3.12"
+
+[feature.docs.pypi-dependencies]
+meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat.git", rev = "35ad3c2105af23c9180aa40904c38bb6c639c4ac", extras = ["site"] }
+sphinxcontrib-bibtex = ">=2.6, <3"
+
+[feature.docs.tasks]
+docs-readme = { cmd = "pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md" }
+render-performance = "python docs/render_performance.py"
+docs-inventory = "python scripts/generate_docs_inventory.py --build"
+docbld = { cmd = "sphinx-build -b html -n -W --keep-going docs/source docs/build", depends-on = ["render-performance", "docs-inventory"] }
+docs-build = { depends-on = ["docbld"] }
+
+[feature.gate]
+platforms = ["linux-64"]
+
+[feature.gate.dependencies]
+python = ">=3.11,<3.13"
+
+[feature.gate.pypi-dependencies]
+numpy = "==2.2.6"
+scipy = "==1.15.3"
+pytest = "==8.3.5"
+rggate = { path = "bench/gate", editable = true }
+
+[feature.gate.tasks]
+gate = "python -m rggate"
+gate-test = { cmd = "pytest", cwd = "bench/gate" }
+
+[tasks]
+fortran-abi = "ci/fortran_abi.sh"

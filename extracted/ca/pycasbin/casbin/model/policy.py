@@ -1,16 +1,19 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 import logging
 from casbin.util import util
@@ -68,15 +71,15 @@ class Policy:
                 ast.build_conditional_role_links(cond_rm)
 
     def print_policy(self):
-        """Log using info"""
+        """Logs the policy at debug level."""
 
-        self.logger.info("Policy:")
+        self.logger.debug("Policy:")
         for sec in ["p", "g"]:
             if sec not in self.keys():
                 continue
 
             for key, ast in self[sec].items():
-                self.logger.info("{} : {} : {}".format(key, ast.value, ast.policy))
+                self.logger.debug(f"{key} : {ast.value} : {ast.policy}")
 
     def clear_policy(self):
         """clears all current policy."""
@@ -87,16 +90,25 @@ class Policy:
 
             for key in self[sec].keys():
                 self[sec][key].policy = []
+                self[sec][key].policy_version += 1
 
     def get_policy(self, sec, ptype):
-        """gets all rules in a policy."""
+        """gets all rules in a policy.
 
-        return self[sec][ptype].policy
+        The returned rules are shallow copies, so that mutating them does not
+        corrupt the internal policy storage.
+        """
+
+        return [rule[:] for rule in self[sec][ptype].policy]
 
     def get_filtered_policy(self, sec, ptype, field_index, *field_values):
-        """gets rules based on field filters from a policy."""
+        """gets rules based on field filters from a policy.
+
+        The returned rules are shallow copies, so that mutating them does not
+        corrupt the internal policy storage.
+        """
         return [
-            rule
+            rule[:]
             for rule in self[sec][ptype].policy
             if all(
                 (callable(value) and value(rule[field_index + i])) or (value == "" or rule[field_index + i] == value)
@@ -111,15 +123,17 @@ class Policy:
         if ptype not in self[sec]:
             return False
 
-        return rule in self[sec][ptype].policy
+        return self[sec][ptype].has_rule(rule)
 
     def add_policy(self, sec, ptype, rule):
         """adds a policy rule to the model."""
         assertion = self[sec][ptype]
-        if not self.has_policy(sec, ptype, rule):
-            assertion.policy.append(rule)
-        else:
+        if self.has_policy(sec, ptype, rule):
             return False
+        counts = assertion.rule_counts()
+        assertion.policy.append(rule)
+        if counts is not None:
+            counts.add(rule)
 
         if sec == "p" and assertion.priority_index >= 0:
             try:
@@ -145,18 +159,29 @@ class Policy:
                 print(e)
 
         assertion.policy_map[DEFAULT_SEP.join(rule)] = len(assertion.policy) - 1
+        assertion.policy_version += 1
+        assertion.commit_rule_counts(counts)
         return True
 
     def add_policies(self, sec, ptype, rules):
-        """adds policy rules to the model."""
+        """adds policy rules to the model in one pass.
+
+        Adapters loading many rules should use this instead of calling add_policy in a loop.
+        """
+        assertion = self[sec][ptype]
+        rules = list(rules)
+        policy_keys = self._policy_keys(assertion)
 
         for rule in rules:
-            if self.has_policy(sec, ptype, rule):
+            if tuple(rule) in policy_keys:
                 return False
 
-        for rule in rules:
-            self.add_policy(sec, ptype, rule)
+        if sec == "p" and assertion.priority_index >= 0:
+            for rule in rules:
+                self.add_policy(sec, ptype, rule)
+            return True
 
+        self._append_policies(assertion, rules, policy_keys)
         return True
 
     def add_policies_ex(self, sec, ptype, rules):
@@ -165,12 +190,50 @@ class Policy:
         If the rule already exists, the rule will not be added.
         But unlike add_policies, other non-existent rules are added instead of returning false directly.
         """
+        assertion = self[sec][ptype]
+        rules = list(rules)
+
+        if sec == "p" and assertion.priority_index >= 0:
+            policy_keys = {tuple(rule) for rule in assertion.policy}
+            rules_added = False
+            for rule in rules:
+                key = tuple(rule)
+                if key in policy_keys:
+                    continue
+                self.add_policy(sec, ptype, rule)
+                policy_keys.add(key)
+                rules_added = True
+            return rules_added
+
+        policy_keys = self._policy_keys(assertion)
+
+        return self._append_policies(assertion, rules, policy_keys)
+
+    @staticmethod
+    def _policy_keys(assertion):
+        counts = assertion.rule_counts()
+        if counts is None:
+            return {tuple(rule) for rule in assertion.policy}
+        return counts
+
+    @staticmethod
+    def _append_policies(assertion, rules, policy_keys):
+        counts = policy_keys if isinstance(policy_keys, dict) else None
         rules_added = False
         for rule in rules:
-            if self.has_policy(sec, ptype, rule):
+            key = tuple(rule)
+            if key in policy_keys:
                 continue
-            self.add_policy(sec, ptype, rule)
+            if counts is not None:
+                counts.add(rule)
+            else:
+                policy_keys.add(key)
+            assertion.policy.append(rule)
+            assertion.policy_map[DEFAULT_SEP.join(rule)] = len(assertion.policy) - 1
             rules_added = True
+        if rules_added:
+            assertion.policy_version += 1
+            assertion.commit_rule_counts(counts)
         return rules_added
 
     def update_policy(self, sec, ptype, old_rule, new_rule):
@@ -183,20 +246,22 @@ class Policy:
 
         ast = self[sec][ptype]
 
-        if old_rule in ast.policy:
-            rule_index = ast.policy.index(old_rule)
-        else:
+        if not ast.has_rule(old_rule):
             return False
+        rule_index = ast.policy.index(old_rule)
 
         if "p_priority" in ast.tokens:
             priority_index = ast.tokens.index("p_priority")
-            if old_rule[priority_index] == new_rule[priority_index]:
-                ast.policy[rule_index] = new_rule
-            else:
+            if old_rule[priority_index] != new_rule[priority_index]:
                 raise Exception("New rule should have the same priority with old rule.")
-        else:
-            ast.policy[rule_index] = new_rule
 
+        counts = ast.rule_counts()
+        ast.policy[rule_index] = new_rule
+        if counts is not None:
+            counts.discard(old_rule)
+            counts.add(new_rule)
+        ast.policy_version += 1
+        ast.commit_rule_counts(counts)
         return True
 
     def update_policies(self, sec, ptype, old_rules, new_rules):
@@ -212,23 +277,25 @@ class Policy:
         ast = self[sec][ptype]
         old_rules_index = []
 
+        # resolve and check all rules before writing, since new_rules may reuse old_rules
         for old_rule in old_rules:
-            if old_rule in ast.policy:
-                old_rules_index.append(ast.policy.index(old_rule))
-            else:
+            if old_rule not in ast.policy:
                 return False
+            index = ast.policy.index(old_rule)
+            if index in old_rules_index:
+                return False
+            old_rules_index.append(index)
 
         if "p_priority" in ast.tokens:
             priority_index = ast.tokens.index("p_priority")
-            for idx, old_rule, new_rule in zip(old_rules_index, old_rules, new_rules):
-                if old_rule[priority_index] == new_rule[priority_index]:
-                    ast.policy[idx] = new_rule
-                else:
+            for old_rule, new_rule in zip(old_rules, new_rules):
+                if old_rule[priority_index] != new_rule[priority_index]:
                     raise Exception("New rule should have the same priority with old rule.")
-        else:
-            for idx, old_rule, new_rule in zip(old_rules_index, old_rules, new_rules):
-                ast.policy[idx] = new_rule
 
+        for idx, new_rule in zip(old_rules_index, new_rules):
+            ast.policy[idx] = new_rule
+
+        ast.policy_version += 1
         return True
 
     def remove_policy(self, sec, ptype, rule):
@@ -236,20 +303,70 @@ class Policy:
         if not self.has_policy(sec, ptype, rule):
             return False
 
-        self[sec][ptype].policy.remove(rule)
+        assertion = self[sec][ptype]
+        counts = assertion.rule_counts()
+        assertion.policy.remove(rule)
+        if counts is not None:
+            counts.discard(rule)
+        assertion.policy_version += 1
+        assertion.commit_rule_counts(counts)
 
-        return rule not in self[sec][ptype].policy
+        return not assertion.has_rule(rule)
 
     def remove_policies(self, sec, ptype, rules):
         """RemovePolicies removes policy rules from the model."""
 
+        if sec not in self.keys() or ptype not in self[sec]:
+            return False
+        assertion = self[sec][ptype]
+        counts = assertion.rule_counts()
+        rules = list(rules)
+        if self._remove_unique_rules(assertion, counts, rules):
+            return True
         for rule in rules:
             if not self.has_policy(sec, ptype, rule):
                 return False
-            self[sec][ptype].policy.remove(rule)
-            if rule in self[sec][ptype].policy:
+            assertion.policy.remove(rule)
+            if counts is not None:
+                counts.discard(rule)
+                assertion.commit_rule_counts(counts)
+            if assertion.has_rule(rule):
                 return False
 
+        assertion.policy_version += 1
+        assertion.commit_rule_counts(counts)
+        return True
+
+    @staticmethod
+    def _remove_unique_rules(assertion, counts, rules):
+        """removes rules in one pass when that ends exactly as the one-by-one loop in remove_policies would:
+        every rule is a list that is requested once and stored once. Returns False, changing nothing, otherwise.
+        """
+        if counts is None or counts.non_lists or not all(isinstance(rule, list) for rule in rules):
+            return False
+        try:
+            keys = {tuple(rule) for rule in rules}
+            if len(keys) != len(rules) or any(counts.get(key) != 1 for key in keys):
+                return False
+            # check the list itself too: the index goes stale when a stored rule is edited in place
+            kept, found = [], set()
+            for rule in assertion.policy:
+                key = tuple(rule)
+                if key not in keys:
+                    kept.append(rule)
+                elif key in found or not isinstance(rule, list):
+                    return False
+                else:
+                    found.add(key)
+        except TypeError:  # an unhashable field: the index cannot answer
+            return False
+        if len(found) != len(keys):
+            return False
+        assertion.policy[:] = kept
+        for rule in rules:
+            counts.discard(rule)
+        assertion.policy_version += 1
+        assertion.commit_rule_counts(counts)
         return True
 
     def remove_policies_with_effected(self, sec, ptype, rules):
@@ -282,6 +399,8 @@ class Policy:
                 tmp.append(rule)
 
         self[sec][ptype].policy = tmp
+        if effects:
+            self[sec][ptype].policy_version += 1
 
         return effects
 
@@ -302,6 +421,8 @@ class Policy:
                 tmp.append(rule)
 
         self[sec][ptype].policy = tmp
+        if res:
+            self[sec][ptype].policy_version += 1
 
         return res
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -40,6 +40,7 @@ from lib.core.common import decodeIntToUnicode
 from lib.core.common import filterControlChars
 from lib.core.common import getTechnique
 from lib.core.common import incrementCounter
+from lib.core.common import isDBMSVersionAtLeast
 from lib.core.common import isTechniqueAvailable
 from lib.core.common import randomInt
 from lib.core.common import setTechnique
@@ -171,10 +172,27 @@ def _stable(expression, mode, samples=MULTIBIT_SAMPLES):
 
     return retVal or set()
 
+def _atom(name):
+    """Returns the active query for a bit atom, honoring optional dbms_version/query2 gating."""
+
+    root = queries[Backend.getIdentifiedDbms()]
+
+    if name not in root:
+        return ""
+
+    atom = getattr(root, name)
+
+    if "dbms_version" in atom:
+        # an unknown version (e.g. CrateDB is never versioned) gets the atom: the channel is calibrated
+        # and cross-checked anyway, so one the back-end cannot run just leaves it unusable
+        return atom.query if isDBMSVersionAtLeast(atom.dbms_version) is not False else getattr(atom, "query2", "")
+
+    return getattr(atom, "query", "")
+
 def _bitcol(column, base, bit):
     """Predicate 'bit `bit` of (column - base) is set', used to address rows in bulk."""
 
-    return queries[Backend.getIdentifiedDbms()].bitcol.query % ("(%s-%d)" % (column, base), bit)
+    return _atom("bitcol") % ("(%s-%d)" % (column, base), bit)
 
 def _join(*expressions):
     return " AND ".join("(%s)" % _ for _ in expressions if _)
@@ -264,7 +282,7 @@ def _discover(mode):
          identifiers one at a time would cost one request each.
     """
 
-    if not queries[Backend.getIdentifiedDbms()].bitcol.query:
+    if not _atom("bitcol"):
         _debug("no <bitcol> atom for %s" % Backend.getIdentifiedDbms())
         return None
 
@@ -492,10 +510,12 @@ def _calibrate(profile):
     # real row rather than shared markup that merely follows "some row was rendered"
     rounds = [(everything, set(keys)), ("%s AND NOT (%s)" % (_bitcol(column, base, 0), _bitcol(column, base, 0)), set())]
 
+    # windowed like every real read - past the keys a bigger table repeats their markers ("users" in
+    # two schemas), and rows the reader never selects must not fail the channel
     for _ in range(MULTIBIT_CALIBRATION_ROUNDS):
         i, j = randomInt() % planes, randomInt() % planes
         negate = bool(randomInt() % 2)
-        expression = "%s AND %s(%s)" % (_bitcol(column, base, i), "NOT " if negate else "", _bitcol(column, base, j))
+        expression = "%s AND %s AND %s(%s)" % (_window(column, keys[0], keys[-1]), _bitcol(column, base, i), "NOT " if negate else "", _bitcol(column, base, j))
         expected = set(_ for _ in keys if ((_ - base) >> i) & 1 and (bool(((_ - base) >> j) & 1) != negate))
         rounds.append((expression, expected))
 
@@ -519,7 +539,7 @@ def _read(profile, expression, position, count):
         return _readWide(profile, expression, position, count)
 
     column, keys = profile["column"], profile["keys"]
-    bitchar = queries[Backend.getIdentifiedDbms()].bitchar.query
+    bitchar = _atom("bitchar")
 
     # the row identifiers need not be consecutive here, so a CASE maps each one to the bit it carries
     # - the value expression itself still appears exactly once
@@ -546,7 +566,7 @@ def _readWide(profile, expression, position, count):
     # 1+FLOOR((id-shifted)/bits) == position+FLOOR((id-base)/bits); parenthesized because it goes
     # negative past the first window (and "id--40" would start a comment)
     shifted = "(%d)" % (base - bits * (position - 1))
-    bitmap = queries[Backend.getIdentifiedDbms()].bitmap.query % (expression, column, shifted, bits, column, shifted, bits)
+    bitmap = _atom("bitmap") % (expression, column, shifted, bits, column, shifted, bits)
     observed = _selected(profile, _join(_window(column, base, top), bitmap))
 
     if observed is None:
@@ -593,8 +613,10 @@ def _confirm(profile, expression, value, length):
         if _ask(profile, "%s=%d" % (queries[dbms].length.query % ("(%s)" % expression), len(value))) is not True:
             # a NULL value has no length, so the comparison above is NULL (i.e. not selected) no matter
             # what was read - exactly how a channel that drops rows fails it. One extra probe tells the
-            # two apart, so a column with NULLs in it does not retire an otherwise working channel
-            if _ask(profile, "(%s) IS NULL" % expression) is True:
+            # two apart, so a column with NULLs in it does not retire an otherwise working channel. Read
+            # through the NULL replacement (' ') it is blank instead, which a trimming length query
+            # (e.g. Firebird's) measures as 0
+            if not value.strip() or _ask(profile, "(%s) IS NULL" % expression) is True:
                 _debug("value is NULL, so its length cannot be confirmed")
                 return None
 
@@ -608,9 +630,10 @@ def _confirm(profile, expression, value, length):
         chunk = value[offset:offset + MULTIBIT_CONFIRM_CHUNK]
         escaped = unescaper.escape("'%s'" % chunk.replace("'", "''"))
 
-        if "'" in escaped and not conf.noEscape:
+        if "'" in escaped and not conf.noEscape and unescaper.escape("'a'") != "'a'":
             # the DBMS-specific escaper stood down (e.g. EXCLUDE_UNESCAPE matched the data itself), so
-            # the literal would enter the payload quoted and could break the boundary
+            # the literal would enter the payload quoted and could break the boundary (a back-end that
+            # never escapes, e.g. CrateDB, takes quoted literals everywhere anyway)
             _debug("chunk at offset %d could not be escaped" % offset)
             return None
 
@@ -641,7 +664,7 @@ def _atoms():
     """Whether the fingerprinted back-end has the bit arithmetic the channel is built from."""
 
     try:
-        return bool(queries[Backend.getIdentifiedDbms()].bitchar.query and queries[Backend.getIdentifiedDbms()].bitcol.query)
+        return bool(_atom("bitchar") and _atom("bitcol"))
     except Exception:
         return False
 
@@ -661,7 +684,7 @@ def _finish(profile, key):
     else:
         width = "%d bits" % len(profile["keys"])
 
-    logger.info("parameter '%s' carries a multi-bit channel (%s, %d rows, %s per request)" % (kb.injection.parameter, profile["mode"], len(profile["rows"]), width))
+    logger.info("parameter '%s' supports multi-bit retrieval (%s, %d rows, %s per request)" % (kb.injection.parameter, profile["mode"], len(profile["rows"]), width))
 
     return profile
 
@@ -695,9 +718,9 @@ def hint():
         rows = max([len(_) for _ in _identifiers(kb.originalPage).values()] or [0])
 
         if rows > MULTIBIT_MIN_BITS and _atoms():
-            singleTimeLogMessage("target renders %d rows that a single response could carry data in. You can try switch "
-                                  "'--multi-bit' to read several characters per request instead of one bit. Though "
-                                  "it widens the result set with OR payloads, as '--risk=%d' does" % (rows, MULTIBIT_WIDEN_RISK), level=logging.INFO)
+            singleTimeLogMessage("target response contains %d rows, so switch '--multi-bit' could retrieve "
+                                  "several bits per request instead of one (note: it uses OR payloads, "
+                                  "like '--risk=%d')" % (rows, MULTIBIT_WIDEN_RISK), level=logging.INFO)
     except Exception:
         pass
 
@@ -745,6 +768,9 @@ def _profile(expression, bisectChar):
         # The switch is the permission, so the whole table is fair game: the wide channel reads several
         # characters per request, the page's own rows only as many bits as it renders.
         for mode in (MULTIBIT_WIDEN, MULTIBIT_NARROW):
+            if mode == MULTIBIT_WIDEN and not _atom("bitmap"):
+                continue
+
             profile = _discover(mode)
 
             if profile and _calibrate(profile):
@@ -929,7 +955,7 @@ def attempt(expression, bisectChar, length=None, charsetType=None, partial=False
         if _verbose():
             dataToStdout("\r[%s] [INFO] retrieved: %s\r[%s] [INFO] retrieved: " % (time.strftime("%X"), " " * len(retVal), time.strftime("%X")))
 
-        singleTimeWarnMessage("multi-bit inference could not confirm a value, falling back to single-bit")
+        singleTimeWarnMessage("multi-bit inference could not confirm a value, falling back to single-bit inference")
 
         # a value the channel cannot carry (non-ASCII, or data the unescaper stands down on) is
         # nobody's fault; a channel that keeps disagreeing costs a full read plus a confirmation on

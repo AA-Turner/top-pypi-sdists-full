@@ -1,3 +1,0 @@
-echo:
-  _target_: supervisor_pydantic.ProgramConfiguration
-  command: echo

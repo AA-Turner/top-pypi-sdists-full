@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Authentication refresh hook loading and replay against a local HTTP server.
@@ -164,6 +164,20 @@ class TestAuthRefresh(unittest.TestCase):
         getCurrentThreadData().__dict__.clear()
         getCurrentThreadData().__dict__.update(self.threadData)
 
+    def test_chunked_preserves_urlencoding(self):
+        # switch '--chunked' sent decoded POST data (e.g. 'CHAR(65)%2BCHAR(66)' as 'CHAR(65)+CHAR(66)', being 'CHAR(65) CHAR(66)' to the target)
+        from lib.request import connect
+
+        self.server.token = 'expired'
+        chunkSplitPostData, posts = connect.chunkSplitPostData, []
+        try:
+            connect.chunkSplitPostData = lambda data: posts.append(data) or chunkSplitPostData(data)
+            conf.chunked = True
+            Connect.getPage(post='id=1%20AND%20%27a%25%26%27%3DCHAR(65)%2BCHAR(66)')
+        finally:
+            connect.chunkSplitPostData = chunkSplitPostData
+        self.assertEqual(posts, ['id=1%20AND%20%27a%25%26%27%3DCHAR(65)%2BCHAR(66)'])
+
     def test_expiry_mid_scan_preserves_payload_and_reuses_headers(self):
         self.server.token = 'expired'
         self.assertEqual(Connect.getPage()[2], 200)
@@ -197,6 +211,19 @@ class TestAuthRefresh(unittest.TestCase):
         with self.assertRaises(SqlmapConnectionException):
             Connect.getPage()
         self.assertEqual(self.server.refreshes, 0)
+
+    def test_empty_digest_challenge_value(self):
+        # e.g. 'WWW-Authenticate: Digest realm="foo", nonce="bar", opaque=' ended with an unhandled IndexError
+        class _Opener(_urllib.request.HTTPDigestAuthHandler):
+            def http_error_401(self, req, fp, code, msg, headers):
+                headers["WWW-Authenticate"] = 'Digest realm="foo", nonce="bar", opaque='
+                return _urllib.request.HTTPDigestAuthHandler.http_error_401(self, req, fp, code, msg, headers)
+
+        _urllib.request.urlopen = _urllib.request.build_opener(_urllib.request.ProxyHandler({}), _Opener()).open
+        conf.authRefresh = None
+        conf.retries = 0
+        with self.assertRaises(SqlmapConnectionException):
+            Connect.getPage()
 
     def test_concurrent_401s_share_one_refresh(self):
         self.server.syncExpired = True
@@ -295,10 +322,10 @@ class TestAuthRefresh(unittest.TestCase):
 
     def test_auth_refresh_latency_is_excluded_from_query_timing(self):
         import lib.request.connect as connect
-        originalPage, originalDelta = Connect.getPage, connect.calculateDeltaSeconds
+        originalPage, originalDelta = Connect.__dict__["getPage"], connect.calculateDeltaSeconds
 
         def getPage(**kwargs):
-            getCurrentThreadData().authRefreshTime += 12
+            getCurrentThreadData().excludedTime += 12
             return 'ok', None, 200
 
         Connect.getPage = staticmethod(getPage)
@@ -307,7 +334,7 @@ class TestAuthRefresh(unittest.TestCase):
             Connect.queryPage(content=True)
             self.assertEqual(getCurrentThreadData().lastQueryDuration, 3)
         finally:
-            Connect.getPage = staticmethod(originalPage)
+            Connect.getPage = originalPage
             connect.calculateDeltaSeconds = originalDelta
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -45,6 +45,7 @@ class Fingerprint(GenericFingerprint):
         # Reference: https://dev.mysql.com/doc/relnotes/mysql/<major>.<minor>/en/
 
         versions = (
+            (90700, 90720),  # MySQL 9.7
             (90600, 90601),  # MySQL 9.6
             (90500, 90501),  # MySQL 9.5
             (90400, 90401),  # MySQL 9.4
@@ -52,11 +53,11 @@ class Fingerprint(GenericFingerprint):
             (90200, 90201),  # MySQL 9.2
             (90100, 90101),  # MySQL 9.1
             (90000, 90002),  # MySQL 9.0
-            (80400, 80409),  # MySQL 8.4
+            (80400, 80420),  # MySQL 8.4
             (80300, 80301),  # MySQL 8.3
             (80200, 80201),  # MySQL 8.2
             (80100, 80101),  # MySQL 8.1
-            (80000, 80043),  # MySQL 8.0
+            (80000, 80050),  # MySQL 8.0
             (60000, 60014),  # MySQL 6.0
             (50700, 50745),  # MySQL 5.7
             (50600, 50652),  # MySQL 5.6
@@ -90,7 +91,7 @@ class Fingerprint(GenericFingerprint):
                     else:
                         midVer = version[2]
 
-                    trueVer = "%s.%s.%s" % (version[0], midVer, version[3:])
+                    trueVer = "%s.%s.%d" % (version[0], midVer, int(version[3:]))
 
                     return trueVer
 
@@ -120,9 +121,9 @@ class Fingerprint(GenericFingerprint):
                 fork = FORK.DORIS
             elif inject.checkBooleanExpression("@@VERSION_COMMENT LIKE '%StarRocks%'"):
                 fork = FORK.STARROCKS
-            elif inject.checkBooleanExpression("GEOGRAPHY_AREA(NULL) IS NULL"):         # Note: GEOGRAPHY_AREA() is MemSQL specific
+            elif inject.checkBooleanExpression("GEOGRAPHY_AREA(NULL) IS NULL") and not inject.checkBooleanExpression("GEOGRAPHY_AREA(NULL) IS NOT NULL"):         # Note: GEOGRAPHY_AREA() is MemSQL specific
                 fork = FORK.MEMSQL
-            elif inject.checkBooleanExpression("AURORA_VERSION() LIKE '%'"):            # Reference: https://aws.amazon.com/premiumsupport/knowledge-center/aurora-version-number/
+            elif inject.checkBooleanExpression("AURORA_VERSION() LIKE '%'") and not inject.checkBooleanExpression("AURORA_VERSION() IS NULL"):            # Reference: https://aws.amazon.com/premiumsupport/knowledge-center/aurora-version-number/
                 fork = FORK.AURORA
             else:
                 fork = ""
@@ -134,13 +135,13 @@ class Fingerprint(GenericFingerprint):
         value = ""
         wsOsFp = Format.getOs("web server", kb.headersFp)
 
-        if wsOsFp and not conf.api:
+        if wsOsFp:
             value += "%s\n" % wsOsFp
 
         if kb.data.banner:
             dbmsOsFp = Format.getOs("back-end DBMS", kb.bannerFp)
 
-            if dbmsOsFp and not conf.api:
+            if dbmsOsFp:
                 value += "%s\n" % dbmsOsFp
 
         value += "back-end DBMS: "
@@ -184,11 +185,11 @@ class Fingerprint(GenericFingerprint):
         """
         References for fingerprint:
 
-        * http://dev.mysql.com/doc/refman/5.0/en/news-5-0-x.html (up to 5.0.89)
-        * http://dev.mysql.com/doc/refman/5.1/en/news-5-1-x.html (up to 5.1.42)
-        * http://dev.mysql.com/doc/refman/5.4/en/news-5-4-x.html (up to 5.4.4)
-        * http://dev.mysql.com/doc/refman/5.5/en/news-5-5-x.html (up to 5.5.0)
-        * http://dev.mysql.com/doc/refman/6.0/en/news-6-0-x.html (manual has been withdrawn)
+        * https://dev.mysql.com/doc/refman/5.0/en/news-5-0-x.html (up to 5.0.89)
+        * https://dev.mysql.com/doc/refman/5.1/en/news-5-1-x.html (up to 5.1.42)
+        * https://dev.mysql.com/doc/refman/5.4/en/news-5-4-x.html (up to 5.4.4)
+        * https://dev.mysql.com/doc/refman/5.5/en/news-5-5-x.html (up to 5.5.0)
+        * https://dev.mysql.com/doc/refman/6.0/en/news-6-0-x.html (manual has been withdrawn)
         """
 
         if not conf.extensiveFp and Backend.isDbmsWithin(MYSQL_ALIASES):
@@ -219,7 +220,7 @@ class Fingerprint(GenericFingerprint):
                 return False
 
             # reading information_schema on some platforms is causing annoying timeout exits
-            # Reference: http://bugs.mysql.com/bug.php?id=15855
+            # Reference: https://bugs.mysql.com/bug.php?id=15855
 
             kb.data.has_information_schema = True
 

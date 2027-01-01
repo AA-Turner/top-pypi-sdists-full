@@ -64,7 +64,13 @@ from ..hydra_override import (
     refuse_interpolation,
 )
 from .models import ScenarioDocument
-from .road_user_bounds import bounds_of_document
+from .road_user_bounds import (
+    EGO_ACCEL_PARAMETER,
+    EGO_DECEL_PARAMETER,
+    EGO_PACE_ACCEL_PARAMETER,
+    EGO_PACE_DECEL_PARAMETER,
+    bounds_of_document,
+)
 
 if TYPE_CHECKING:
     from ..coordinate import GroundProjectionConfig, Lanelet2Pose
@@ -124,6 +130,15 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
     for a campaign.) The ego's steering is not here: it is the run's
     vehicle's, lent as the session starts.
 
+    The hardest the ego plans to brake, ``limits.max_decel_mps2``, where the
+    document gives it: the max of its ``ego_decel_max_mps2`` parameter (an
+    ego standing in for a stack that brakes no harder); else the driver's own.
+    And how hard it brakes for an ordinary slow-down, ``limits.pace_decel_mps2``:
+    the value of its ``ego_pace_decel_mps2`` parameter, where given. Likewise
+    up: ``limits.max_accel_mps2`` from the max of ``ego_accel_max_mps2``, and
+    ``limits.pace_accel_mps2`` (how hard it pulls away to its pace) from the
+    value of ``ego_pace_accel_mps2``.
+
     And what other road users may do, ``road_users``: the bounds the
     document's parameters give, by kind (:mod:`.road_user_bounds`).
 
@@ -175,6 +190,25 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
             "<kind>_lateral_accel_max_mps2, and <kind>_decel_max_mps2"
         )
     config: dict[str, Any] = {"limits": {"max_curvature_per_m": curvature}}
+    given = {p.name: p for p in document.parameters}
+    for name, setting, end in (
+        (EGO_DECEL_PARAMETER, "max_decel_mps2", "max"),
+        (EGO_PACE_DECEL_PARAMETER, "pace_decel_mps2", "default"),
+        (EGO_ACCEL_PARAMETER, "max_accel_mps2", "max"),
+        (EGO_PACE_ACCEL_PARAMETER, "pace_accel_mps2", "default"),
+    ):
+        parameter = given.get(name)
+        if parameter is None:
+            continue
+        value = getattr(parameter, end)
+        if value is None:
+            value = parameter.default
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value > 0
+        ):
+            config["limits"][setting] = float(value)
     if bounds["road_users"]:
         config["road_users"] = bounds["road_users"]
     return {"config": config}
@@ -564,7 +598,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--xodr", default=None, help="the OpenDRIVE map to run on")
     parser.add_argument("--osm", default=None, help="the Lanelet2 map to run on")
     parser.add_argument("overrides", nargs="*", help="more key=value overrides")
-    args = parser.parse_args(argv)
+    # Intermixed, so the overrides may come after the options: parse_args
+    # refuses them there on Python 3.10 and the earlier 3.12 releases.
+    args = parser.parse_intermixed_args(argv)
     # The client the backend speaks, selected before anything imports
     # typesafe_carla (carla_release): importing this package selected CARLA
     # 1.0's, which mini-carla does not speak. Once typesafe_carla is loaded

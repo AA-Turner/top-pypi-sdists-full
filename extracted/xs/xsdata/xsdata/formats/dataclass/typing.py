@@ -1,7 +1,16 @@
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import UnionType
-from typing import Any, NamedTuple, TypeVar, Union, get_args, get_origin
+from typing import (
+    Any,
+    ForwardRef,
+    NamedTuple,
+    NewType,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+)
 
 if sys.version_info[:2] >= (3, 13):
     # python 3.13+ requires type_params argument
@@ -19,9 +28,47 @@ ITERABLE_TYPES = (list, tuple, Iterable, Sequence)
 LIST_CONTAINERS = (Iterable, Sequence)
 
 
-def evaluate(tp: Any, globalns: Any, localns: Any = None) -> Any:
-    """Analyze/Validate the typing annotation."""
-    result = _eval_type(tp, globalns, localns)
+def _resolve_newtypes(
+    annotation: Any, globalns: Any, seen: tuple[Any, ...] = ()
+) -> Any:
+    """Resolve nominal aliases and their supertypes in the field's namespace."""
+    while isinstance(annotation, NewType):
+        if annotation in seen:
+            raise TypeError("Recursive NewType annotations are not supported")
+        seen = (*seen, annotation)
+        annotation = annotation.__supertype__
+        if isinstance(annotation, str):
+            annotation = ForwardRef(annotation)
+        annotation = evaluate(annotation, globalns)
+
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if not args or origin not in UNION_TYPES + ITERABLE_TYPES + (dict, Mapping, type):
+        return annotation
+
+    resolved = tuple(
+        arg if type(arg) is type else _resolve_newtypes(arg, globalns, seen)
+        for arg in args
+    )
+    if resolved == args:
+        return annotation
+
+    if origin in UNION_TYPES:
+        # Rebuilding the union flattens any union exposed by an alias.
+        return Union[resolved]  # noqa: UP007
+    if hasattr(annotation, "copy_with"):
+        return annotation.copy_with(resolved)
+    return origin[resolved]
+
+
+def evaluate(tp: Any, globalns: Any) -> Any:
+    """Evaluate the forward references of a typing annotation."""
+    return _eval_type(tp, globalns, None)
+
+
+def resolve(tp: Any, globalns: Any) -> Any:
+    """Resolve the nominal aliases of an evaluated annotation."""
+    result = _resolve_newtypes(tp, globalns)
 
     # Ugly hack for the Type["str"]
     # Let's switch to ForwardRef("str")
@@ -103,21 +150,13 @@ def filter_ellipsis(args: tuple[Any, ...]) -> tuple[Any]:
 
 
 def evaluate_text(annotation: Any, tokens: bool = False) -> Result:
-    """Run exactly the same validations with attribute."""
-    return evaluate_attribute(annotation, tokens)
-
-
-def evaluate_attribute(annotation: Any, tokens: bool = False) -> Result:
-    """Validate annotations for an XML attribute."""
+    """Validate annotations for an XML text or attribute."""
     types = (annotation,)
     origin = get_origin(annotation)
     args = get_args(annotation)
     tokens_factory = None
 
-    if origin in UNION_TYPES:
-        optional = NONE_TYPE in args
-    else:
-        optional = False
+    optional = origin in UNION_TYPES and NONE_TYPE in args
 
     if tokens:
         origin, args, types = analyze_optional_origin(origin, args, types)
@@ -176,11 +215,7 @@ def evaluate_element(annotation: Any, tokens: bool = False) -> Result:
     args = get_args(annotation)
     tokens_factory = factory = None
 
-    # Compute optional status from original annotation before any processing
-    if origin in UNION_TYPES:
-        optional = NONE_TYPE in args
-    else:
-        optional = False
+    optional = origin in UNION_TYPES and NONE_TYPE in args
 
     origin, args, types = analyze_optional_origin(origin, args, types)
 
@@ -188,14 +223,12 @@ def evaluate_element(annotation: Any, tokens: bool = False) -> Result:
         args = analyze_token_args(origin, args)
 
         tokens_factory = origin
-        origin = get_origin(args[0])
-        types = args
-        args = get_args(args[0])
+        origin, args, types = analyze_optional_origin(
+            get_origin(args[0]), get_args(args[0]), args
+        )
 
     if origin in ITERABLE_TYPES:
-        args = tuple(arg for arg in args if arg is not Ellipsis)
-        if len(args) != 1:
-            raise TypeError
+        args = analyze_token_args(origin, args)
 
         if tokens_factory:
             factory = tokens_factory
@@ -239,20 +272,15 @@ def evaluate_elements(annotation: Any, **_: Any) -> Result:
 def evaluate_wildcard(annotation: Any, **_: Any) -> Result:
     """Validate annotations for an XML wildcard."""
     origin = get_origin(annotation)
+    args = get_args(annotation)
+    optional = origin in UNION_TYPES and NONE_TYPE in args
     factory = None
-
-    # Compute optional status from original annotation
-    if origin in UNION_TYPES:
-        args = get_args(annotation)
-        optional = NONE_TYPE in args
-    else:
-        optional = False
 
     if origin in UNION_TYPES:
         types = filter_none_type(args)
     elif origin in ITERABLE_TYPES:
         factory = list if origin in LIST_CONTAINERS else origin
-        types = filter_ellipsis(get_args(annotation))
+        types = filter_ellipsis(args)
     elif origin is None:
         types = (annotation,)
     else:

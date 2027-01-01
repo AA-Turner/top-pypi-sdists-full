@@ -1,0 +1,508 @@
+# SQLBabel evidence policy for cases recorded on PostgreSQL: how they replay on DuckDB and compare,
+# and the session they were recorded in. It follows `policy.toml`'s schema and rules; the
+# `snowflake` keys name the recording server's side, whichever engine that is.
+#
+# Read by the evidence commands with `--evidence crates/sqlbabel-policy/policy-postgres.toml`.
+
+schema_version = 2
+source_dialect = "postgres"
+
+[comparator]
+# PostgreSQL keeps a result column's name as the query folds it, which the conversion writes quoted.
+column_names = "exact"
+# PostgreSQL sorts NULLs as larger than every value: last ascending, first descending.
+null_order = "nulls_last_on_asc_first_on_desc"
+timestamp_tz = "instant"
+
+[comparator.float_ulps]
+float32 = 0
+float64 = 0
+
+[[comparator.type_equality]]
+snowflake = "INT2"
+duckdb = "SMALLINT"
+reason = "Both are 16-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "INT4"
+duckdb = "INTEGER"
+reason = "Both are 32-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "INT8"
+duckdb = "BIGINT"
+reason = "Both are 64-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "NUMERIC(p,s)"
+duckdb = "DECIMAL(p,s)"
+reason = "Fixed-point numbers with the same precision and scale hold the same values. A declared numeric's scale is part of its type, so it must be equal."
+
+[[comparator.type_equality]]
+snowflake = "UNCONSTRAINED NUMERIC(38,s)"
+duckdb = "DECIMAL(38,s)"
+wider = ["s"]
+reason = "An unconstrained numeric column carries each value at the scale PostgreSQL gave it and is recorded as UNCONSTRAINED NUMERIC(38,s), s its widest value's scale. A DuckDB DECIMAL(38,t) with t at least s holds every recorded value exactly, padded with trailing zeros, and values compare exactly; a narrower scale would round, so it is not admitted."
+
+[[comparator.type_equality]]
+snowflake = "FLOAT4"
+duckdb = "FLOAT"
+reason = "Both are 32-bit IEEE 754 floats."
+
+[[comparator.type_equality]]
+snowflake = "FLOAT8"
+duckdb = "DOUBLE"
+reason = "Both are 64-bit IEEE 754 doubles."
+
+[[comparator.type_equality]]
+snowflake = "TEXT"
+duckdb = "VARCHAR"
+reason = "Text values compare bytewise, as the C collation the recordings use orders them."
+
+[[comparator.type_equality]]
+snowflake = "VARCHAR"
+duckdb = "VARCHAR"
+reason = "Text values compare bytewise, as the C collation the recordings use orders them."
+
+[[comparator.type_equality]]
+snowflake = "NAME"
+duckdb = "VARCHAR"
+reason = "Text values compare bytewise, as the C collation the recordings use orders them."
+
+[[comparator.type_equality]]
+snowflake = "BPCHAR(n)"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, padded with spaces to the declared length as the conversion pads it."
+
+[[comparator.type_equality]]
+snowflake = "BPCHAR"
+duckdb = "VARCHAR"
+reason = "A character constant such as N'ab ' is bpchar with no declared length; compared by its text with the spaces it is written with, as the conversion keeps them."
+
+[[comparator.type_equality]]
+snowflake = "BYTEA"
+duckdb = "BLOB"
+reason = "Both are byte strings, compared bytewise."
+
+[[comparator.type_equality]]
+snowflake = "BOOL"
+duckdb = "BOOLEAN"
+reason = "Same type."
+
+[[comparator.type_equality]]
+snowflake = "DATE"
+duckdb = "DATE"
+reason = "Same type."
+
+[[comparator.type_equality]]
+snowflake = "TIMESTAMP"
+duckdb = "TIMESTAMP"
+reason = "Same type: microseconds, with the infinities as DuckDB's largest and negated largest value."
+
+[[comparator.type_equality]]
+snowflake = "TIMESTAMPTZ"
+duckdb = "TIMESTAMPTZ"
+reason = "Both are instants in microseconds, recorded in UTC, with the infinities as DuckDB's largest and negated largest value."
+
+[[comparator.type_equality]]
+snowflake = "TIME"
+duckdb = "TIME"
+reason = "Same type, both holding the end of the day 24:00:00."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text in the postgres style, such as 1 year 2 mons -3 days +04:05:06, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TIMETZ"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, such as 10:00:00.5+05:30, which DuckDB also writes; the text keeps the offset DuckDB's Arrow output drops, so the time and the offset must both match."
+
+[[comparator.type_equality]]
+snowflake = "UUID"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, the lower-case hyphenated form DuckDB also writes."
+
+[[comparator.type_equality]]
+snowflake = "BIT"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, the binary digits DuckDB writes for BIT."
+
+[[comparator.type_equality]]
+snowflake = "BIT(n)"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, the binary digits DuckDB writes for BIT."
+
+[[comparator.type_equality]]
+snowflake = "VARBIT"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, the binary digits DuckDB writes for BIT."
+
+[[comparator.type_equality]]
+snowflake = "VARBIT(n)"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text, the binary digits DuckDB writes for BIT."
+
+[[comparator.type_equality]]
+snowflake = "REGTYPE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text output of the type's name."
+
+[[comparator.type_equality]]
+snowflake = "_INT4"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a one-dimensional integer[], such as {1,NULL,3}, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "_TEXT"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a one-dimensional text[], elements quoted and escaped as array_out does, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "RECORD"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a record. The conversion gives a record only where json_to_record or jsonb_to_record of NULL is NULL; every other value raises."
+
+[[comparator.type_equality]]
+snowflake = "_NAME"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a one-dimensional name[], such as {pg_catalog,public}, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "JSON"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of json, the input as written, which the conversion keeps or writes."
+
+[[comparator.type_equality]]
+snowflake = "JSONB"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of jsonb, keys in its order with a space after each , and :, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "VOID"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of void, empty for a value, which the conversion writes after DuckDB's call returns."
+
+[[comparator.type_equality]]
+snowflake = "CHAR"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of \"char\", its one byte, a byte past ASCII written as a \\ooo octal escape, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "POINT"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a point, (x,y), each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "LSEG"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a line segment, [(x1,y1),(x2,y2)], each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "LINE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a line, {A,B,C}, each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "BOX"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a box, its upper right corner first, each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "PATH"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a path, [...] when open and (...) when closed, each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "POLYGON"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a polygon, ((x1,y1),...), each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "CIRCLE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a circle, <(x,y),r>, each number as float8out writes it with extra_float_digits 1, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "MONEY"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of money under lc_monetary C, such as -$1,234.56, which the conversion writes from whole cents."
+
+[[comparator.type_equality]]
+snowflake = "PG_LSN"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a WAL location, two upper-case hexadecimal halves without leading zeros as pg_lsn_out writes them, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "XID8"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a full transaction ID, its unsigned decimal digits, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "PG_SNAPSHOT"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a snapshot, xmin:xmax: and the in-progress IDs ascending, comma-separated, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TXID_SNAPSHOT"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a txid_snapshot, written as a pg_snapshot is, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TSVECTOR"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a tsvector, each lexeme quoted with its positions and weights as tsvectorout writes them, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TSQUERY"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of a tsquery, its operands quoted and operators spaced and parenthesised as tsqueryout writes them, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "XML"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of an xml value, which the conversion builds as xml.c does and holds as that text."
+
+[[comparator.type_equality]]
+snowflake = "INET"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of inet, the address with its prefix unless it covers the whole address, IPv6 compressed as inet_out writes it, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "CIDR"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of cidr, the network address always with its prefix, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "MACADDR"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of macaddr, six lower-case hex bytes separated by colons, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "MACADDR8"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of macaddr8, eight lower-case hex bytes separated by colons, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "INT4RANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of int4range, canonical [lower,upper) or empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "INT8RANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of int8range, canonical [lower,upper) or empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "NUMRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of numrange, each bound as numeric_out writes it with its bracket, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "DATERANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of daterange, canonical [lower,upper) in ISO dates, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TSRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of tsrange, each bound a quoted ISO timestamp with its bracket, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TSTZRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of tstzrange in the UTC session, each bound a quoted ISO timestamp with its +00 offset, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "INT4MULTIRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of int4multirange, its sorted, merged canonical ranges in braces, {} when empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "INT8MULTIRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of int8multirange, its sorted, merged canonical ranges in braces, {} when empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "NUMMULTIRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of nummultirange, its sorted, merged ranges in braces, {} when empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "DATEMULTIRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of datemultirange, its sorted, merged canonical ranges in braces, {} when empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TSMULTIRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of tsmultirange, its sorted, merged ranges in braces, {} when empty, which the conversion writes."
+
+[[comparator.type_equality]]
+snowflake = "TSTZMULTIRANGE"
+duckdb = "VARCHAR"
+reason = "Compared by PostgreSQL's text of tstzmultirange in the UTC session, its sorted, merged ranges in braces, {} when empty, which the conversion writes."
+
+[session_profiles.pg-default-v1]
+description = "PostgreSQL defaults in a UTF8 database created with the C collation, the session in UTC."
+duckdb_time_zone = "UTC"
+
+# A case sets no parameter, so its hash names only its SQL.
+[session_profiles.pg-default-v1.snowflake]
+
+# The settings a result depends on. A result proves them only through the server defaults recorded
+# in session_defaults.json, read from a fresh session of the recording database.
+[session_profiles.pg-default-v1.pinned]
+TIMEZONE = "UTC"
+LC_COLLATE = "C"
+LC_CTYPE = "C"
+DATESTYLE = "ISO, MDY"
+INTERVALSTYLE = "postgres"
+EXTRA_FLOAT_DIGITS = "1"
+BYTEA_OUTPUT = "hex"
+STANDARD_CONFORMING_STRINGS = "on"
+SERVER_ENCODING = "UTF8"
+# money's text: `$`, `,` between thousands and two places, as lc_monetary C writes it.
+LC_MONETARY = "C"
+
+[divergences.empty_bit_string]
+constructs = ["cast:VARBIT", "fn:SUBSTRING"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL reads empty text cast to bit varying, or to bit without a length, as a bit string of zero bits, and substring of a bit string gives zero bits when it starts past the end or takes none. DuckDB's BIT holds at least one bit, so the converted SQL raises for either, and conversion refuses an empty bit string literal. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: empty_bit_string: *"]
+
+[divergences.numeric_infinity]
+constructs = ["fn:EXTRACT"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL's extract gives a numeric infinity for the year, decade, century, millennium, isoyear and epoch of an infinite timestamp. No DuckDB DECIMAL holds an infinity, so the converted SQL raises for an infinite timestamp. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: numeric_infinity: *"]
+
+[divergences.numeric_digits]
+constructs = ["fn:AVG", "fn:VAR_POP", "fn:VAR_SAMP", "fn:VARIANCE", "fn:STDDEV", "fn:STDDEV_POP", "fn:STDDEV_SAMP", "fn:SQRT", "node:div"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL rounds a numeric quotient, average, variance or square root at a scale it picks for each value, at least 16 significant digits. The converted SQL holds each result exactly as a DuckDB DECIMAL(38,20), so a result needing more than 20 digits after the point or 18 before it raises rather than round again, as does a variance over a million rows or of a value of 10^12 or more in its last digit's units, whose exact sums could pass 128 bits. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: numeric_digits: *"]
+
+[divergences.numeric_text]
+constructs = ["cast:DECIMAL"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL reads text as a numeric that keeps every digit written, NaN and the infinities included. The converted SQL holds plain numeric read from text as a DuckDB DECIMAL(38,18), which holds every value of at most 20 digits before the point and 18 after it exactly; text whose value needs more, or that reads as NaN or an infinity, raises rather than round. A numeric(p, s) keeps its own precision and scale and raises only for NaN. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: numeric_text: *"]
+
+[divergences.size_exponent]
+constructs = ["fn:PG_SIZE_BYTES"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL's pg_size_bytes reads a size written with an exponent, such as '1e3 kB', through its numeric input, which shifts the decimal point by up to a billion places. The converted SQL of a size held in a column reads sizes without an exponent exactly, digit by digit, and raises for one with an exponent rather than shift its digits at run time. The failure is loud, never a wrong value; a literal size folds exactly, exponent included."
+native_errors = ["Invalid Input Error: size_exponent: *"]
+
+[divergences.infinite_interval]
+constructs = ["syntax:datetime_star"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL 17 and later hold infinite intervals: an interval times an infinite double is +infinity or -infinity by the signs, and a zero interval times one raises interval out of range. DuckDB's INTERVAL holds no infinity, so the converted SQL raises for an infinite factor held in a column. The failure is loud, never a wrong value; a literal infinite factor is refused."
+native_errors = ["Invalid Input Error: infinite_interval: *"]
+
+[divergences.postgres_session_zone_utc]
+constructs = ["node:at_time_zone", "node:cast", "node:column", "node:literal", "fn:CURRENT_DATE", "fn:CURRENT_SETTING", "fn:CURRENT_TIME", "fn:CURRENT_TIMESTAMP", "fn:AGE", "fn:DATE_ADD", "fn:DATE_SUBTRACT", "fn:LOCALTIME", "fn:LOCALTIMESTAMP", "fn:LOWER", "fn:MAKE_TIMESTAMPTZ", "fn:NOW", "fn:PG_CATALOG.TIMEZONE", "fn:SET_CONFIG", "fn:TO_TIMESTAMP", "fn:TRANSACTION_TIMESTAMP", "fn:TSTZRANGE", "fn:UPPER", "fn:UUID_EXTRACT_TIMESTAMP", "syntax:set_statement", "syntax:show", "syntax:stmt_discard"]
+assumption = true
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "Converted SQL is proven only in sessions whose time zone is UTC: PostgreSQL's TimeZone and DuckDB's TimeZone both 'UTC'. A statement whose result depends on the session time zone relies on that: a timestamp with time zone or time with time zone, or a range of them, read, written or compared beside a date or a timestamp without a time zone; timestamp text without an offset read as one; AT LOCAL; the clock functions now, current_date, current_time, current_timestamp, localtime and localtimestamp; current_setting('TimeZone'); and SET, RESET, SHOW and set_config of the time zone, RESET ALL and DISCARD ALL, which return to the UTC default. In any other session such a statement gives a wrong value silently. Strict mode refuses it unless the caller confirms DuckDB runs in UTC with --session TIMEZONE=UTC."
+
+[divergences.postgres_session_zone_set]
+constructs = ["syntax:set_statement", "fn:SET_CONFIG"]
+assumption = true
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "A script that sets PostgreSQL's time zone to a zone other than UTC, with SET TIME ZONE or set_config, converts to the same SET of DuckDB's TimeZone, but the conversions that read a timestamp with time zone's fields, such as extract, date_part and to_char, read them in UTC. After such a SET they give a different value silently. No session setting confirms it, so strict mode refuses such a script."
+
+[edge_cases.translation]
+description = "Per-form translation obligations: each documented form's cases, measured against PostgreSQL's recorded results."
+required = ["type-combination"]
+
+[edge_cases.effect]
+description = "Per-form effect obligations: each DDL, DML, transaction, session and prepared-statement form's cases, their statements' outcomes and the state their probes read before and after, measured against PostgreSQL's recorded receipts."
+required = ["effect"]
+
+[edge_cases.retained]
+description = "Cases kept because evidence is append-only, which measure no form: recorded cases later found not to exercise the form their file names. They carry no tag, so they cite no obligation, and credit only the constructs their statements use."
+required = []
+tagless = true
+
+[divergences.float_sum_order]
+constructs = ["fn:SUM", "fn:AVG", "fn:REGR_AVGX", "fn:REGR_AVGY", "fn:VAR_POP", "fn:VAR_SAMP", "fn:VARIANCE", "fn:STDDEV", "fn:STDDEV_POP", "fn:STDDEV_SAMP", "fn:CORR", "fn:COVAR_POP", "fn:COVAR_SAMP", "fn:REGR_SXX", "fn:REGR_SYY", "fn:REGR_SXY", "fn:REGR_SLOPE", "fn:REGR_INTERCEPT", "fn:REGR_R2"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "PostgreSQL adds a group's double precision values, and for its statistics their running sums of squared deviations, in the order it reads them, which a parallel plan changes and DuckDB need not share. The converted SQL sums only where every order of addition gives one value: at most two values, whole multiples of one power of two with a small enough total, or one value dominating the rest; the statistics only where every finite value is whole and below 2^24 and there are at most two rows or every finite value is the same. It raises otherwise. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: float_sum_order: *"]
+
+[divergences.window_row_order]
+constructs = ["node:window"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "row_number, ntile, lag, lead, first_value, last_value and nth_value, and an aggregate over a ROWS frame, read a window's rows in order, and rows tied on every ORDER BY key come in an order neither PostgreSQL nor DuckDB fixes. The converted SQL computes them where the partition holds no such ties, and raises otherwise. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: window_row_order: *"]
+
+[divergences.aggregate_row_order]
+constructs = ["fn:ARRAY_AGG", "fn:ANY_VALUE", "fn:STRING_AGG", "fn:JSON_AGG", "fn:JSONB_AGG", "fn:JSON_AGG_STRICT", "fn:JSONB_AGG_STRICT", "fn:JSON_OBJECT_AGG", "fn:JSONB_OBJECT_AGG", "fn:JSON_OBJECT_AGG_STRICT", "fn:JSONB_OBJECT_AGG_STRICT", "fn:JSON_OBJECT_AGG_UNIQUE", "fn:JSONB_OBJECT_AGG_UNIQUE", "fn:JSON_OBJECT_AGG_UNIQUE_STRICT", "fn:JSONB_OBJECT_AGG_UNIQUE_STRICT", "fn:XMLAGG", "fn:PERCENTILE_CONT"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "array_agg, any_value, string_agg and the JSON aggregates return their rows' values in the order they read them, which PostgreSQL leaves open without an ORDER BY in the call, and among rows tied on every ORDER BY key. The converted SQL computes them where those rows hold one value, or for jsonb objects one value per key, and raises otherwise. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: aggregate_row_order: *"]
+
+# Effect statements PostgreSQL reports no affected-row count for, where DuckDB reports one.
+[uncounted_statements]
+"TRUNCATE TABLE" = "PostgreSQL's TRUNCATE command tag carries no row count; DuckDB reports the rows it removed. The table probes compare the rows left."
+"REFRESH MATERIALIZED VIEW" = "PostgreSQL's REFRESH MATERIALIZED VIEW command tag carries no row count; DuckDB's CREATE OR REPLACE TABLE ... AS standing for it reports the rows it wrote. The probes compare the rows the view then holds."
+"DECLARE CURSOR" = "PostgreSQL's DECLARE CURSOR command tag carries no row count; DuckDB's CREATE TEMP TABLE ... AS standing for it reports the rows it took. FETCH and MOVE then delete the rows they pass, whose count DuckDB reports as PostgreSQL's command tag does."
+
+# Generated cases recorded before conversion guarded row order: their rows hold different values with no
+# ORDER BY, so PostgreSQL's result follows an order neither engine fixes, for the float statistics the order it adds them in. The evidence is append-only, so
+# the expected divergence is named here; coverage leaves these cases uncredited.
+[expected_divergences]
+"translation/functions/aggregate.any-value.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.json-agg-strict.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.json-object-agg-strict.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.json-object-agg-unique-strict.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.json-object-agg-unique.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.jsonb-agg-strict.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.string-agg.toml#t001_types_1" = "aggregate_row_order"
+"translation/functions/aggregate.corr.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.covar-pop.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.covar-samp.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.regr-intercept.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.regr-r2.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.regr-slope.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.regr-sxx.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.regr-sxy.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.regr-syy.toml#t001_types_1" = "float_sum_order"
+"translation/functions/aggregate.stddev-pop.toml#t003_types_3" = "float_sum_order"
+"translation/functions/aggregate.stddev-samp.toml#t003_types_3" = "float_sum_order"
+"translation/functions/aggregate.stddev.toml#t003_types_3" = "float_sum_order"
+"translation/functions/aggregate.var-pop.toml#t003_types_3" = "float_sum_order"
+"translation/functions/aggregate.var-samp.toml#t003_types_3" = "float_sum_order"
+"translation/functions/aggregate.variance.toml#t003_types_3" = "float_sum_order"
+"translation/functions/datetime.extract.toml#t006_boundary_2" = "numeric_infinity"
+"translation/expressions/datetime.op-star.toml#t007_boundary_4" = "infinite_interval"
+"translation/expressions/datatype.numeric.toml#t002_boundary_1" = "numeric_text"
+"translation/expressions/datatype.numeric.toml#t003_boundary_2" = "numeric_text"
+"translation/expressions/datatype.numeric.hand.toml#h007" = "numeric_text"
+"translation/expressions/datatype.numeric.hand.toml#h008" = "numeric_text"
+"translation/expressions/datatype.numeric.hand.toml#h009" = "numeric_text"

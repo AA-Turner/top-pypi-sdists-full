@@ -1,0 +1,77 @@
+name: Rust Coverage
+
+# Coverage is a trend signal uploaded to Codecov. Keep it out of PR merge
+# gates unless the repository adds an explicit coverage threshold.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "crates/**"
+      - "!crates/**/README.md"
+      - "python/dcc_mcp_core/schemas/**"
+      - "python/dcc_mcp_core/host/qt_dispatcher.py"
+      - "tests/**/*.rs"
+      - "Cargo.*"
+      - "build.rs"
+      - ".cargo/**"
+      - "rust-toolchain.toml"
+      - "justfile"
+      - "vx.toml"
+      - "vx.lock"
+      - "scripts/release/prebuild_admin_ui.sh"
+      - ".github/workflows/rust-coverage.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "41 3 * * 1"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-coverage:
+    name: Rust coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: vx-org/vx@v0.9.40
+        with:
+          version: "0.9.40"
+          cache: "false"
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: llvm-cov
+          cache-targets: false
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      # `dcc-mcp-server` enables `dcc-mcp-gateway/admin` by default, so
+      # `cargo llvm-cov --workspace` triggers `crates/dcc-mcp-gateway-admin/build.rs`
+      # which runs `npm ci --ignore-scripts` inside `admin-ui/`. Concurrent
+      # cargo + npm in coverage mode hits a known npm bug (`Exit handler
+      # never called!`) that crashes the build script. Pre-build the admin
+      # UI bundle once on the host so the build script reuses it via
+      # `DCC_MCP_ADMIN_UI_PREBUILT=1` and never invokes npm during coverage.
+      - name: Pre-build admin UI bundle
+        shell: bash
+        run: scripts/release/prebuild_admin_ui.sh
+      - name: Run Rust coverage
+        run: vx just rust-cov
+      - name: Upload Rust coverage to Codecov
+        uses: codecov/codecov-action@v6
+        with:
+          files: coverage/lcov.info
+          flags: rust
+          name: rust-coverage
+          use_oidc: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

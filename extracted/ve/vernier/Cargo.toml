@@ -1,0 +1,196 @@
+[workspace]
+resolver = "2"
+members = ["crates/vernier-core", "crates/vernier-ffi", "crates/vernier-mask", "crates/vernier-panoptic", "crates/vernier-partial", "crates/vernier-semantic"]
+
+[workspace.package]
+version = "0.6.3"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/NoeFontana/vernier"
+authors = ["The vernier authors"]
+homepage = "https://github.com/NoeFontana/vernier"
+keywords = ["evaluation", "metrics", "computer-vision", "detection", "coco"]
+categories = ["science", "computer-vision"]
+
+# ---------------------------------------------------------------------------
+# Workspace-wide lints. Per the project blueprint, we deny common footguns
+# in clippy. unsafe_code is not denied workspace-wide because the FFI crate
+# may need carefully-audited unsafe for DLPack interop; each crate states
+# its own unsafe policy in its lib.rs.
+# ---------------------------------------------------------------------------
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+# Pedantic lints we opt into selectively rather than wholesale.
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+# Raising MSRV to 1.88 unlocks these style lints on Rust 1.100+ across
+# existing hot-path kernels; keep them allowed to avoid unbenchmarked churn.
+chunks_exact_to_as_chunks = "allow"
+manual_is_multiple_of = "allow"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_must_use = "deny"
+
+# ---------------------------------------------------------------------------
+# Shared dependency versions. Crates inherit via `dep.workspace = true`.
+# Pin minor versions; bumps go through an ADR if they ripple through the FFI.
+# ---------------------------------------------------------------------------
+[workspace.dependencies]
+ndarray = "0.17"
+thiserror = "2"
+pyo3 = { version = "0.30", default-features = false, features = ["macros", "abi3-py310"] }
+numpy = "0.30"
+# No stub generator: `python/vernier/_core.pyi` is hand-written on purpose.
+# See docs/engineering/python-type-stubs.md for the rationale and for the
+# conformance test that keeps it honest.
+# Stable-Rust SIMD with runtime CPU-feature dispatch (per ADR-0003).
+pulp = "0.22"
+# JSON serialization for COCO dataset round-tripping (Phase 1+).
+serde = { version = "1", features = ["derive"] }
+memchr = "2"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# CLI argument parsing for `vernier-cli` (per ADR-0015). Pinned by
+# minor version so the binary's flag surface evolves on a single
+# clap version across the workspace.
+clap = { version = "4", features = ["derive"] }
+# Property-based testing for index invariants and parity fuzz. Dev-dep
+# in consumer crates; pinned here so crates inherit a single version.
+proptest = "1"
+# CLI integration testing for `vernier-cli` (per ADR-0015). Dev-dep only.
+assert_cmd = "2"
+predicates = "3"
+# Arrow columnar buffers for the result-tables FFI (ADR-0019). The
+# subset is deliberate: `arrow-array` / `arrow-buffer` / `arrow-schema`
+# carry the column types and the C-Data-Interface schema we need for
+# the PyCapsule export. We skip the umbrella `arrow` crate, `arrow-ipc`,
+# `arrow-csv`, and `arrow-pyarrow` — each is an order of magnitude more
+# code, compile time, and wheel weight, for capabilities the table
+# surface deliberately does not expose (per ADR-0019 §"Crate
+# dependency"). `default-features = false` drops Apache Arrow's
+# JSON/CSV/Prettyprint helpers we have no use for.
+arrow-array = { version = "60", default-features = false, features = ["ffi"] }
+arrow-buffer = { version = "60", default-features = false }
+arrow-data = { version = "60", default-features = false, features = ["ffi"] }
+arrow-schema = { version = "60", default-features = false, features = ["ffi"] }
+# PNG decoder used by `vernier-panoptic::dataset::from_files` (ADR-0025
+# axis E2). Single-format decoder (~150 KB), no umbrella `image` crate.
+png = "0.18"
+# Builds raw PNG streams in vernier-mask's `label_png` tests; png 0.18 inflates with it.
+fdeflate = "0.3"
+# Zero-copy archive format for the partial wire format (ADR-0031). The
+# default features include `bytecheck` so `rkyv::access` performs full
+# structural validation on deserialize — load-bearing for cross-process
+# input. We do not use `alloc`-only mode; std is fine here.
+#
+# Floor is patch-level, not the usual minor-level pin: 0.8.17 is the
+# first release fixing RUSTSEC-2026-0233 / -0234 / -0235, where that
+# validator accepted malformed archives and let crafted input reach a
+# use-after-free or an out-of-bounds read. Since partials are
+# cross-process input by design, the floor has to bind for downstream
+# consumers of the published crates, not just for our lockfile.
+rkyv = "0.8.17"
+# BLAKE3 hashing for the dataset and params fingerprints carried in the
+# partial header (ADR-0031). MIT/Apache, SIMD-accelerated.
+blake3 = "1"
+# CRC32 (IEEE) for the partial wire-format footer (ADR-0031). Catches
+# truncation and bit-flips that would slip past `rkyv`'s archive
+# validation; the two checks are complementary, not redundant.
+crc32fast = "1"
+# Faster non-cryptographic hash for internal HashMaps with integer
+# keys. The std `HashMap` uses SipHash (DoS-resistant) which is
+# overkill for hot-path histograms over `(u32, u32)` keys that never
+# touch user-controlled input.
+rustc-hash = "2"
+# Seeded (per-map random) fast hash for indexes keyed by ids that *do*
+# come from user input — detection/annotation `image_id` / `category_id`
+# in `CsrIndex`. Unkeyed FxHash there would let a crafted results file
+# collide every key and make index construction quadratic. Already in
+# the lock through hashbrown; Zlib-licensed.
+foldhash = "0.2"
+# CSV parser used by the manifest CSV adapter (ADR-0046 §D2). Spreadsheet-
+# native attribute tables are the primary input for the robotics user;
+# the parser converts to the canonical JSON-records shape at parse time
+# so the validation path is shared.
+csv = "1"
+# Shell-style glob expansion for `vernier aggregate --results 'runs/*.json'`
+# (ADR-0046 §B2 / §"`vernier aggregate`"). Pure-Rust, single-purpose.
+glob = "0.3"
+# Data-parallel iterator pool for the opt-in `num_threads` parallelism
+# path (ADR-0047). Always linked, never entered at runtime on the
+# `num_threads ∈ {None, 1}` default — the FFI boundary routes those
+# cases to the unchanged sequential path before any rayon symbol is
+# touched. Used as a scoped per-call pool for batch eval and a per-
+# worker-lifetime pool for `BackgroundEvaluator`; never the global pool.
+rayon = "1.10"
+# Per-thread lazily-initialised storage for the segm / boundary
+# kernels' compute scratches (ADR-0047). The kernels are shared by
+# reference across rayon workers, so the pre-ADR-0047
+# `Mutex<Scratch>` shape serialised every per-cell `compute()` call —
+# fatal for scaling. `ThreadLocal<RefCell<Scratch>>` gives each worker
+# its own scratch on first call, keeping the trait surface unchanged
+# and the single-threaded path bit-identical.
+thread_local = "1.1"
+
+# ---------------------------------------------------------------------------
+# Release profile tuned for FFI workloads: thin LTO + single codegen unit
+# gives ~10-20% speedup on the IoU/accumulate inner loops without exploding
+# compile times the way fat LTO does.
+# ---------------------------------------------------------------------------
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# Faster local dev: skip LTO, more codegen units, right-sized line debuginfo, and unpacked DWARF.
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+# Pre-optimize third-party dependencies so heavy routines (SIMD, Arrow, rkyv, proptest)
+# execute fast in tests without slowing down workspace crate compilation.
+# No debuginfo for them: nobody steps into a dependency, and it was the
+# bulk of `target/debug/deps`.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.build-override]
+opt-level = 0
+
+# Test profile inherits from dev with line debuginfo and unpacked DWARF
+[profile.test]
+inherits = "dev"
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+# The Python extension a dev checkout tests against (`uv run`, `just
+# develop`). Optimized, so parity tests don't crawl through opt-level 0,
+# but without release's thin LTO + single codegen unit, which dominate
+# its link time. Never used for wheels or benches: those build
+# `--release`, the profile users get.
+[profile.pyext]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# bench profile mirrors release; divan and criterion both use it.
+[profile.bench]
+lto = "thin"
+codegen-units = 1
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

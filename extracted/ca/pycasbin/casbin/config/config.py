@@ -1,18 +1,23 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 from io import StringIO
+
+from casbin.util.util import string_literal_end
 
 
 class Config:
@@ -93,7 +98,19 @@ class Config:
                 else:
                     p = line
                     can_write = True
-                buf.append(p)
+
+                # a comment marker inside a quoted string is part of the value
+                end = len(p)
+                i = 0
+                while i < len(p):
+                    if p[i] in "\"'":
+                        i = string_literal_end(p, i)
+                    elif p[i] == self.DEFAULT_COMMENT or p[i] == self.DEFAULT_COMMENT_SEM:
+                        end = i
+                        break
+                    else:
+                        i += 1
+                buf.append(p[:end])
 
     def _write(self, section, line_num, b):
         buf = "".join(b)
@@ -112,23 +129,23 @@ class Config:
         del b[:]
 
     def get_bool(self, key):
-        """lookups up the value using the provided key and converts the value to a bool."""
+        """looks up the value using the provided key and converts the value to a bool."""
         return self.get(key).capitalize() == "True"
 
     def get_int(self, key):
-        """lookups up the value using the provided key and converts the value to a int"""
+        """looks up the value using the provided key and converts the value to an int."""
         return int(self.get(key))
 
     def get_float(self, key):
-        """lookups up the value using the provided key and converts the value to a float"""
+        """looks up the value using the provided key and converts the value to a float."""
         return float(self.get(key))
 
     def get_string(self, key):
-        """lookups up the value using the provided key and converts the value to a string"""
+        """looks up the value using the provided key and converts the value to a string."""
         return self.get(key)
 
     def get_strings(self, key):
-        """lookups up the value using the provided key and converts the value to an array of string"""
+        """looks up the value using the provided key and converts the value to an array of strings."""
         value = self.get(key)
         if value == "":
             return None

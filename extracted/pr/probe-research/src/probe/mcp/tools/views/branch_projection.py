@@ -65,7 +65,7 @@ def _minute(value: Any) -> Any:
 minute = _minute
 
 
-def _span(pair: Any) -> list | None:
+def _read_time_range(pair: Any) -> list | None:
     if not isinstance(pair, (list, tuple)) or len(pair) != 2:
         return None
     return [_minute(pair[0]), _minute(pair[1])]
@@ -250,9 +250,9 @@ def pick_history(
 def _effort(effort: Any, *, full: bool = True) -> dict:
     effort = effort if isinstance(effort, dict) else {}
     out: dict[str, Any] = {}
-    span = _span(effort.get("span"))
-    if span is not None:
-        out["span"] = span
+    activity_range = _read_time_range(effort.get("activity_range"))
+    if activity_range is not None:
+        out["activity_range"] = activity_range
     for key in ("busy_h", "run_h", "agent_h", "agent_wall_h"):
         if effort.get(key) is not None:
             out[key] = effort[key]
@@ -399,7 +399,7 @@ def detail_branch(branch: dict, refs: _Refs) -> tuple[dict, list[dict]]:
         if branch.get(key) is not None:
             out[key] = branch[key]
     out["effort"] = _effort(branch.get("effort"))
-    busy = [_span(pair) for pair in branch.get("busy") or []]
+    busy = [_read_time_range(pair) for pair in branch.get("busy") or []]
     if busy:
         out["busy"] = [pair for pair in busy if pair is not None]
         if (branch.get("busy_total") or 0) > len(busy):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 The DNS-exfiltration extraction engine (lib/techniques/dns/use.py dnsUse) and the
@@ -114,7 +114,7 @@ class _DnsCase(unittest.TestCase):
     def setUp(self):
         self._saved_conf = {k: conf.get(k) for k in _CONF}
         self._saved_kb = {k: kb.get(k) for k in _KB}
-        self._saved_qp = Connect.queryPage
+        self._saved_qp = Connect.__dict__["queryPage"]
         self._saved_randomStr = dnsmod.randomStr
         self._saved_randomInt = dnstestmod.randomInt
         self._saved_dnsServer = conf.get("dnsServer")
@@ -230,6 +230,18 @@ class TestDnsExfilEngine(_DnsCase):
         secret = "p@ss W0rd!#%&"
         self.assertEqual(self._extract(secret), secret)
 
+    def test_lost_lookup(self):
+        secret = "The quick brown fox jumps over the lazy dog 0123456789 abcdef"
+        self._install_oracle(secret)
+        oracle, calls = dnsmod.Request.queryPage, []
+
+        def lossy(*args, **kwargs):
+            calls.append(args)
+            return oracle(*args, **kwargs) if len(calls) != 2 else None
+
+        dnsmod.Request.queryPage = staticmethod(lossy)
+        self.assertEqual(dnsmod.dnsUse("%s AND %d=%d", "user()"), secret)
+
     def test_domain_label_colliding_with_suffix(self):
         # adversarial: --dns-domain's leading label equals the random suffix. A greedy
         # extraction regex would run past the real boundary into the domain and corrupt the
@@ -241,7 +253,7 @@ class TestDnsExfilEngine(_DnsCase):
 
 class TestDnsExfilEngineOracle(TestDnsExfilEngine):
     # Oracle: different dns_request snippet (UTL_INADDR.GET_HOST_ADDRESS, '||' concat) and
-    # SUBSTRC substring template - re-runs the whole battery through the Oracle dialect.
+    # SUBSTR4 substring template - re-runs the whole battery through the Oracle dialect.
     DBMS_NAME = "Oracle"
 
 

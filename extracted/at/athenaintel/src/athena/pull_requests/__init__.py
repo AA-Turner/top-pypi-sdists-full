@@ -6,8 +6,12 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
-    from .types import PullRequestReviewInVerdict
-_dynamic_imports: typing.Dict[str, str] = {"PullRequestReviewInVerdict": ".types"}
+    from .types import PullRequestReviewInVerdict, SearchPullRequestsRequestIncludeItem, SuggestPullRequestsRequestKind
+_dynamic_imports: typing.Dict[str, str] = {
+    "PullRequestReviewInVerdict": ".types",
+    "SearchPullRequestsRequestIncludeItem": ".types",
+    "SuggestPullRequestsRequestKind": ".types",
+}
 
 
 def __getattr__(attr_name: str) -> typing.Any:
@@ -31,4 +35,4 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["PullRequestReviewInVerdict"]
+__all__ = ["PullRequestReviewInVerdict", "SearchPullRequestsRequestIncludeItem", "SuggestPullRequestsRequestKind"]

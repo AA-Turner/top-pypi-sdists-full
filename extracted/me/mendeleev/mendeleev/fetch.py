@@ -1,6 +1,6 @@
 """Utility functions to fetch data from the database in bulk"""
 
-from typing import List, Optional, Union
+from numbers import Integral
 
 import pandas as pd
 from sqlalchemy import text
@@ -65,7 +65,7 @@ def fetch_table(table: str, **kwargs) -> pd.DataFrame:
         return pd.read_sql_query(sql=text(query), con=conn, **kwargs)
 
 
-def fetch_electronegativities(scales: Optional[List[str]] = None) -> pd.DataFrame:
+def fetch_electronegativities(scales: list[str] | None = None) -> pd.DataFrame:
     """
     Fetch electronegativity scales for all elements as :py:class:`pandas.DataFrame`
 
@@ -121,7 +121,7 @@ def fetch_electronegativities(scales: Optional[List[str]] = None) -> pd.DataFram
     return df.set_index("atomic_number")
 
 
-def fetch_ionization_energies(degree: Union[List[int], int] = 1) -> pd.DataFrame:
+def fetch_ionization_energies(degree: list[int] | int = 1) -> pd.DataFrame:
     """
     Fetch a :py:class:`pandas.DataFrame` with ionization energies for all elements
     indexed by atomic number.
@@ -137,9 +137,11 @@ def fetch_ionization_energies(degree: Union[List[int], int] = 1) -> pd.DataFrame
 
     # validate degree
     if isinstance(degree, (list, tuple, set)):
-        if not all(isinstance(d, int) for d in degree) or any(d <= 0 for d in degree):
+        if not all(isinstance(d, Integral) for d in degree) or any(
+            d <= 0 for d in degree
+        ):
             raise ValueError("degree should be a list of positive ints")
-    elif isinstance(degree, int):
+    elif isinstance(degree, Integral):
         if degree <= 0:
             raise ValueError("degree should be positive")
         degree = [degree]
@@ -165,7 +167,7 @@ def fetch_ionization_energies(degree: Union[List[int], int] = 1) -> pd.DataFrame
         df = pd.merge(
             df,
             energies.loc[:, ["atomic_number", "ionization_energy"]].rename(
-                columns={"ionization_energy": "IE{0:d}".format(d)}
+                columns={"ionization_energy": f"IE{d:d}"}
             ),
             on="atomic_number",
             how="left",
@@ -231,7 +233,7 @@ def fetch_ionic_radii(radius: str = "ionic_radius") -> pd.DataFrame:
     """
     if radius not in ["ionic_radius", "crystal_radius"]:
         raise ValueError(
-            "radius '{radius}', not found, available radii are: 'ionic_radius', 'crystal_radius'"
+            f"radius '{radius}', not found, available radii are: 'ionic_radius', 'crystal_radius'"
         )
 
     ir = fetch_table("ionicradii")

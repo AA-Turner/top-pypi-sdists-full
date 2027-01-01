@@ -16,7 +16,7 @@ pub enum RenderError {
     #[error("JB2 decode error: {0}")]
     Jb2(#[from] crate::error::Jb2Error),
 
-    /// The output buffer provided to `render_into` is too small.
+    /// The output buffer provided to [`RenderRequest::write_rgba`] is too small.
     #[error("buffer too small: need {need} bytes, got {got}")]
     BufTooSmall { need: usize, got: usize },
 
@@ -35,7 +35,7 @@ pub enum RenderError {
     /// JPEG decode error (for BGjp/FGjp chunks).
     #[cfg(feature = "std")]
     #[error("JPEG decode error: {0}")]
-    Jpeg(String),
+    Jpeg(#[source] JpegError),
 
     /// Document-level error (e.g. page index out of range).
     #[error("document error: {0}")]
@@ -47,7 +47,8 @@ pub enum RenderError {
 
     /// A render option is incompatible with the chosen entry point.
     ///
-    /// Returned by [`render_streaming`] when an option requires post-processing
+    /// Returned by [`RenderRequest::rows`] and [`RenderRequest::write_rgba`]
+    /// when an option requires post-processing
     /// of a fully-allocated pixmap (anti-aliasing, Lanczos resampling at a
     /// scaled output, or rotation).
     #[error("unsupported render option: {0}")]
@@ -61,6 +62,58 @@ pub enum RenderError {
     /// layer.
     #[error("page has no background layer for a coarse render")]
     NoBackground,
+}
+
+/// A BGjp/FGjp chunk could not be decoded as JPEG.
+///
+/// Carried by [`RenderError::Jpeg`]. The type is opaque so that the JPEG
+/// decoder the crate uses stays out of the public API: its
+/// [`Display`](core::fmt::Display) gives the decoder's message, and
+/// [`source`](std::error::Error::source) returns the decoder's own error when
+/// there is one.
+#[cfg(feature = "std")]
+#[derive(Debug)]
+pub struct JpegError {
+    message: String,
+    source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+}
+
+#[cfg(feature = "std")]
+impl JpegError {
+    /// A failure reported by the JPEG decoder.
+    pub(crate) fn decoder<E>(error: E) -> Self
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        Self {
+            message: error.to_string(),
+            source: Some(Box::new(error)),
+        }
+    }
+
+    /// A failure detected by this crate, with no underlying error.
+    pub(crate) fn msg(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            source: None,
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl core::fmt::Display for JpegError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for JpegError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|e| e as &(dyn std::error::Error + 'static))
+    }
 }
 
 /// A refused output pixmap is a render-output limit.
@@ -121,6 +174,7 @@ pub enum UserRotation {
 ///
 /// Applied after full-resolution decode and compositing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Resampling {
     /// Bilinear interpolation (default — fast, acceptable quality).
     #[default]
@@ -134,7 +188,7 @@ pub enum Resampling {
     Lanczos3,
 }
 
-/// Rendering parameters passed to `render_into` and related functions.
+/// Rendering parameters passed to [`RenderRequest::new`] and [`render_pixmap`].
 ///
 /// # Example
 ///
@@ -142,14 +196,10 @@ pub enum Resampling {
 /// use djvu_rs::djvu_render::RenderOptions;
 ///
 /// // Set the output size; the pipeline derives the decode scale from `width`.
-/// let opts = RenderOptions {
-///     width: 800,
-///     height: 600,
-///     aa: true,
-///     ..Default::default()
-/// };
+/// let opts = RenderOptions::new(800, 600).with_aa(true);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct RenderOptions {
     /// Compositor width in pixels, in the page's native (pre-rotation)
     /// orientation. The returned pixmap is this size after the page's INFO
@@ -159,22 +209,6 @@ pub struct RenderOptions {
     /// Compositor height in pixels, in the page's native orientation (see
     /// [`width`](Self::width)).
     pub height: u32,
-    /// Deprecated and **ignored by the render pipeline**.
-    ///
-    /// Rendering now derives its decode scale from `width` and the page's
-    /// native width (see the internal `decode_scale`), so this field no longer
-    /// controls anything. It is retained for backward compatibility — the
-    /// `fit_to_*` constructors still populate it — but setting it by hand has no
-    /// effect. Build options via
-    /// [`RenderOptions::fit_to_width`] / [`fit_to_box`](RenderOptions::fit_to_box)
-    /// instead of assembling the `(width, height, scale)` triple yourself.
-    #[deprecated(
-        since = "0.20.1",
-        note = "scale is derived from `width` by the render pipeline and is no longer read; \
-                build options via `RenderOptions::fit_to_width`/`fit_to_box`. \
-                This field is ignored and will be removed in a future release."
-    )]
-    pub scale: f32,
     /// Bold level: number of dilation passes on the JB2 mask (0 = no dilation).
     pub bold: u8,
     /// Whether to apply anti-aliasing downscale pass: the page is composited
@@ -218,13 +252,80 @@ pub struct RenderOptions {
     pub mask_aa: bool,
 }
 
+impl RenderOptions {
+    /// Options for an output of `width` × `height` pixels, with every other
+    /// field at its default.
+    #[must_use]
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            ..Self::default()
+        }
+    }
+
+    /// Sets [`width`](Self::width).
+    #[must_use]
+    pub fn with_width(mut self, width: u32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Sets [`height`](Self::height).
+    #[must_use]
+    pub fn with_height(mut self, height: u32) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Sets [`bold`](Self::bold).
+    #[must_use]
+    pub fn with_bold(mut self, bold: u8) -> Self {
+        self.bold = bold;
+        self
+    }
+
+    /// Sets [`aa`](Self::aa).
+    #[must_use]
+    pub fn with_aa(mut self, aa: bool) -> Self {
+        self.aa = aa;
+        self
+    }
+
+    /// Sets [`rotation`](Self::rotation).
+    #[must_use]
+    pub fn with_rotation(mut self, rotation: UserRotation) -> Self {
+        self.rotation = rotation;
+        self
+    }
+
+    /// Sets [`permissive`](Self::permissive).
+    #[must_use]
+    pub fn with_permissive(mut self, permissive: bool) -> Self {
+        self.permissive = permissive;
+        self
+    }
+
+    /// Sets [`resampling`](Self::resampling).
+    #[must_use]
+    pub fn with_resampling(mut self, resampling: Resampling) -> Self {
+        self.resampling = resampling;
+        self
+    }
+
+    /// Sets [`mask_aa`](Self::mask_aa).
+    #[must_use]
+    pub fn with_mask_aa(mut self, mask_aa: bool) -> Self {
+        self.mask_aa = mask_aa;
+        self
+    }
+}
+
 impl Default for RenderOptions {
-    #[allow(deprecated)] // still sets the retained-for-compat `scale` field
     fn default() -> Self {
         RenderOptions {
             width: 0,
             height: 0,
-            scale: 1.0,
             bold: 0,
             aa: false,
             rotation: UserRotation::None,
@@ -275,8 +376,45 @@ pub(super) fn check_output_pixels(
     Ok(())
 }
 
+/// Refuse a `width x height` output that [`Pixmap`] cannot hold.
+///
+/// [`check_output_pixels`] bounds the configurable render limit (512 MP by
+/// default), but a pixmap is capped lower, at [`Pixmap::MAX_PIXELS`]. A render
+/// that builds a pixmap checks that ceiling up front, so an over-size request
+/// fails before any layer is decoded. The error is the one the allocation
+/// itself reports ([`RenderError::from`] a [`PixmapError`]), here with the
+/// caller's operation and page. The streaming outputs (`rows`, `write_rgba`)
+/// build no pixmap and do not call this.
+///
+/// [`PixmapError`]: crate::pixmap::PixmapError
+pub(super) fn check_pixmap_pixels(
+    operation: &'static str,
+    page: &crate::djvu_document::DjVuPage,
+    width: u32,
+    height: u32,
+) -> Result<(), RenderError> {
+    let Some(pixels) = (width as usize).checked_mul(height as usize) else {
+        return Err(RenderError::InvalidDimensions { width, height });
+    };
+    if pixels > Pixmap::MAX_PIXELS {
+        return Err(RenderError::ResourceLimit(
+            crate::resource_limits::ResourceLimitExceeded {
+                operation,
+                axis: crate::resource_limits::ResourceLimitAxis::RenderOutputPixels,
+                found: pixels as u64,
+                limit: Pixmap::MAX_PIXELS as u64,
+                page_number: Some(page.index() + 1),
+                width: Some(width),
+                height: Some(height),
+            },
+        ));
+    }
+    Ok(())
+}
+
 /// A document layer a permissive render skipped or fell back on (#696).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecoveredLayer {
     /// The IW44 background (`BG44`), possibly truncated at a corrupt chunk.
     Background,
@@ -290,6 +428,7 @@ pub enum RecoveredLayer {
 
 /// One recovery action a permissive render took to keep going (#696).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RenderRecovery {
     /// Which layer was affected.
     pub layer: RecoveredLayer,
@@ -299,9 +438,10 @@ pub struct RenderRecovery {
 
 /// Structured record of what a permissive render skipped or recovered (#696).
 ///
-/// Returned alongside the pixmap by [`render_pixmap_with_report`]. An empty
+/// Returned alongside the pixmap by [`RenderRequest::pixmap_with_report`]. An empty
 /// report (`is_clean`) means the page decoded fully with no fallbacks.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct RenderReport {
     /// Recovery actions in the order the renderer took them.
     pub recoveries: Vec<RenderRecovery>,
@@ -316,7 +456,7 @@ impl RenderReport {
 
 #[cfg(feature = "std")]
 thread_local! {
-    /// Active recovery sink. `Some` only while [`render_pixmap_with_report`] is
+    /// Active recovery sink. `Some` only while [`RenderRequest::pixmap_with_report`] is
     /// on the stack; otherwise `record_recovery` is a no-op, so the ordinary
     /// [`render_pixmap`] hot path is untouched.
     pub(super) static RECOVERY_SINK: core::cell::RefCell<Option<Vec<RenderRecovery>>> =
@@ -364,30 +504,19 @@ pub(super) fn permissive_layer<T>(
     }
 }
 
-#[allow(deprecated)] // the `fit_to_*` constructors still populate `scale` for back-compat
 impl RenderOptions {
     /// Create render options that scale the page to fit the given width,
     /// preserving aspect ratio. Respects page rotation from the INFO chunk:
     /// `width` is the width of the rendered (rotated) pixmap.
     pub fn fit_to_width(page: &crate::djvu_document::DjVuPage, width: u32) -> Self {
-        let size = RenderSize::fit_width(page, width);
-        let scale = size.display.0 as f32 / display_dimensions(page).0.max(1) as f32;
-        RenderOptions {
-            scale,
-            ..size.options()
-        }
+        RenderSize::fit_width(page, width).options()
     }
 
     /// Create render options that scale the page to fit the given height,
     /// preserving aspect ratio. Respects page rotation from the INFO chunk:
     /// `height` is the height of the rendered (rotated) pixmap.
     pub fn fit_to_height(page: &crate::djvu_document::DjVuPage, height: u32) -> Self {
-        let size = RenderSize::fit_height(page, height);
-        let scale = size.display.1 as f32 / display_dimensions(page).1.max(1) as f32;
-        RenderOptions {
-            scale,
-            ..size.options()
-        }
+        RenderSize::fit_height(page, height).options()
     }
 
     /// Create render options that scale the page to fit within a bounding box,
@@ -398,20 +527,10 @@ impl RenderOptions {
         max_width: u32,
         max_height: u32,
     ) -> Self {
-        let size = RenderSize::fit_box(page, max_width, max_height);
-        let (dw, dh) = display_dimensions(page);
-        let scale = if dw == 0 || dh == 0 {
-            1.0
-        } else {
-            (max_width as f64 / dw as f64).min(max_height as f64 / dh as f64) as f32
-        };
-        RenderOptions {
-            scale,
-            ..size.options()
-        }
+        RenderSize::fit_box(page, max_width, max_height).options()
     }
 
-    /// Whether `page` can be rendered with [`render_streaming`] under these
+    /// Whether `page` can be rendered with [`RenderRequest::rows`] under these
     /// options, producing pixels identical to [`render_pixmap`].
     ///
     /// The streaming path emits the page row-by-row without buffering a full
@@ -425,7 +544,7 @@ impl RenderOptions {
     /// cancels the page's INFO rotation streams too.
     ///
     /// This is the single source of truth for streaming eligibility; export
-    /// paths call it instead of re-deriving the rule, and [`render_streaming`]
+    /// paths call it instead of re-deriving the rule, and [`RenderRequest::rows`]
     /// refuses exactly the options it rejects.
     pub fn can_stream(&self, page: &crate::djvu_document::DjVuPage) -> bool {
         self.whole_pixmap_reason(page).is_none()
@@ -436,7 +555,7 @@ impl RenderOptions {
     ///
     /// The three whole-image post-passes are the anti-aliasing halving,
     /// Lanczos-3 rescaling, and the combined rotation. The reason doubles as
-    /// the [`render_streaming`] error message.
+    /// the streaming error message.
     pub(crate) fn whole_pixmap_reason(
         &self,
         page: &crate::djvu_document::DjVuPage,
@@ -476,9 +595,8 @@ impl RenderOptions {
     /// This is the single home of the `scale ≈ width / page-width` invariant that
     /// every caller used to maintain by hand — and that the PDF exporter got
     /// wrong, leaving `scale = 1.0` and silently over-decoding at every DPI.
-    /// Rendering reads *this*, never the deprecated public [`scale`](Self::scale)
-    /// field, so a caller can no longer cause a silent over- or under-decode by
-    /// building the size triple inconsistently.
+    /// Rendering reads *this*. Until 1.0 the options also had a public `scale`
+    /// field that a caller could set inconsistently with the size.
     pub(crate) fn decode_scale(&self, page: &crate::djvu_document::DjVuPage) -> f32 {
         self.width as f32 / (page.width() as u32).max(1) as f32
     }

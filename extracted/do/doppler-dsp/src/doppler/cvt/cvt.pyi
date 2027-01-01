@@ -2446,6 +2446,12 @@ class ADC:
         0 = no dither (default); positive = TPDF dither before rounding. A
         negative value is rejected (NULL).
 
+    Raises
+    ------
+    ValueError
+        If construction fails. The exception message is ``ADC: bits must be 1
+        to 64 (16 is the default), and dithering False or True``.
+
     Examples
     --------
     Create with defaults:
@@ -2785,9 +2791,9 @@ def bytes_to_bin(
     The door for PACKED data: a binary file, a byte stream, a network
     buffer. Every frame field takes UNPACKED bits (one per byte, each 0 or
     1), so packed data is converted here, by name, and never passed as
-    bytes and hoped about (docs/design/frame-description.md §F.4). Each
-    octet gives 8 bits; under DP_BITORDER_BIG its most significant bit
-    comes first, which is how a file's bits are read on the wire.
+    bytes and hoped about (docs/design/frames.md, "Fields"). Each octet
+    gives 8 bits; under DP_BITORDER_BIG its most significant bit comes
+    first, which is how a file's bits are read on the wire.
 
     Parameters
     ----------

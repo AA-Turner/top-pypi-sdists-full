@@ -14,7 +14,12 @@ from ical.freebusy import FreeBusy
 from ical.journal import Journal
 from ical.location import Location
 from ical.todo import Todo
-from ical.types import ExtraProperty, ExtraPropertyParameter, Geo
+from ical.types import (
+    ExtraProperty,
+    Geo,
+    StructuredData,
+    StructuredDataValueType,
+)
 
 
 def _event_with_vlocation(*vlocation_lines: str) -> str:
@@ -176,7 +181,7 @@ def test_location_type_roundtrip(raw_line: str, expected_parsed: list[str]) -> N
 
 
 def test_location_structured_data_and_unknown_props_in_extras() -> None:
-    """STRUCTURED-DATA and unknown properties are captured in extras and round-trip."""
+    """STRUCTURED-DATA is parsed into structured_data and unknown properties stay in extras."""
     ics = _event_with_vlocation(
         "UID:loc-1",
         'STRUCTURED-DATA;VALUE=URI;SCHEMA="https://schema.org/Place":'
@@ -185,17 +190,14 @@ def test_location_structured_data_and_unknown_props_in_extras() -> None:
     )
     calendar = IcsCalendarStream.calendar_from_ics(ics)
     location = calendar.events[0].locations[0]
-    assert location.extras == [
-        ExtraProperty(
-            name="structured-data",
+    assert location.structured_data == [
+        StructuredData(
             value="https://example.com/venue.jsonld",
-            params=[
-                ExtraPropertyParameter(name="VALUE", values=["URI"]),
-                ExtraPropertyParameter(
-                    name="SCHEMA", values=["https://schema.org/Place"]
-                ),
-            ],
-        ),
+            value_type=StructuredDataValueType.URI,
+            schema_uri="https://schema.org/Place",
+        )
+    ]
+    assert location.extras == [
         ExtraProperty(name="x-room-number", value="402", params=None),
     ]
 
@@ -253,3 +255,10 @@ def test_programmatic_locations_on_all_components() -> None:
     assert reparsed.todos[0].locations == [loc]
     assert reparsed.journal[0].locations == [loc]
     assert reparsed.freebusy[0].locations == [loc]
+
+
+def test_location_type_rejects_order_param() -> None:
+    """ORDER on single-instance VLOCATION LOCATION-TYPE is rejected."""
+    ics = _event_with_vlocation("UID:loc-1", "LOCATION-TYPE;ORDER=1:hotel")
+    with pytest.raises(CalendarParseError, match="single-instance property"):
+        IcsCalendarStream.calendar_from_ics(ics)

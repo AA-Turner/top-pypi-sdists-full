@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -23,7 +23,7 @@ def tamper(payload, **kwargs):
         * Useful for bypassing magic_quotes/addslashes feature
 
     Reference:
-        * http://shiflett.org/blog/2006/jan/addslashes-versus-mysql-real-escape-string
+        * https://web.archive.org/web/20171121193144/http://shiflett.org/blog/2006/jan/addslashes-versus-mysql-real-escape-string
 
     >>> tamper("1' AND 1=1")
     '1%bf%27-- -'

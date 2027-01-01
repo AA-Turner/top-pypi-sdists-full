@@ -1,0 +1,360 @@
+"""Web update facts describe the running profile and frontend without checking the network or changing a pin."""
+
+import hashlib
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from heinzel import HeinzelError, Settings, __version__
+from heinzel.heads import web
+from heinzel.heads.web import _updates
+from heinzel.kernel import CorePin, Installation, Kernel, ReleaseCache
+from heinzel.kernel._desktop_app import DesktopApp
+
+pytestmark = [pytest.mark.integration, pytest.mark.real_system]
+TOKEN = "t" * 43
+ANSWERED = datetime(2026, 1, 2, 12, tzinfo=UTC)
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+class Receipt(Installation):
+    def __init__(self, pin, prefix):
+        self.pin = pin
+        self.prefix = prefix
+
+    def core_pin(self):
+        return self.pin
+
+    def installed_core_version(self):
+        msg = "This fixture has no installed core metadata."
+        raise HeinzelError(msg)
+
+
+@pytest.fixture(autouse=True)
+def no_desktop_app(monkeypatch):
+    """No case reads this machine's /Applications: the desktop app is what a case sets."""
+    monkeypatch.setattr(_updates, "desktop_app_here", lambda: None)
+
+
+def client(make_kernel, tmp_path, **options):
+    kind, ref = options.get("kind", "release"), options.get("ref", "v0.1.0")
+    checking, restart, unsafe = options.get("checking", True), options.get("restart", True), options.get("unsafe")
+    static = tmp_path / "static"
+    static.mkdir(exist_ok=True)
+    (static / "assets").mkdir(exist_ok=True)
+    (static / "index.html").write_text(
+        '<script type="module" src="/assets/app-a.js"></script>'
+        "<script>window.splashReady = true;</script>"
+        '<link rel="stylesheet" href="/assets/app-a.css">'
+    )
+    (static / "assets" / "app-a.js").write_text("export const ready = true;")
+    (static / "assets" / "app-a.css").write_text("body { color: black; }")
+    if unsafe == "remote":
+        (static / "index.html").write_text('<script src="https://example.test/app.js"></script>')
+    elif unsafe in {"missing", "symlink"}:
+        (static / "assets" / "app-a.js").unlink()
+        if unsafe == "symlink":
+            outside = tmp_path / "outside.js"
+            outside.write_text("not an installed asset")
+            (static / "assets" / "app-a.js").symlink_to(outside)
+    settings = Settings(
+        cache_dir=tmp_path / "cache", update_check=checking, auto_update=options.get("automatic", False)
+    )
+    kernel = make_kernel(builtins=True, settings_=settings)
+    kernel.bind(
+        Installation,
+        options.get("installation")
+        or Receipt(CorePin(kind, "heinzel", ref=ref) if kind else None, options.get("prefix", tmp_path)),
+    )
+    ReleaseCache(settings.cache_dir).remember("99.0.0", checked_at=ANSWERED)
+    return TestClient(
+        web.build(kernel, port=8000, token=TOKEN, static=static, restart=(lambda: None) if restart else None),
+        base_url="http://127.0.0.1:8000",
+    )
+
+
+def test_update_facts_are_authenticated_cache_only_and_keep_source_intent(make_kernel, tmp_path):
+    app = client(make_kernel, tmp_path)
+    assert app.get("/api/update-status").status_code == 401
+    response = app.get("/api/update-status", headers=AUTH)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "current": __version__,
+        "latest": "99.0.0",
+        "installed_at": None,
+        "available": True,
+        "supported": True,
+        "checked_at": "2026-01-02T12:00:00Z",
+        "last_ok_at": "2026-01-02T12:00:00Z",
+        "check_failed": False,
+        "check_error": None,
+        "reason": None,
+        "installed": None,
+        "idle": True,
+        "desktop": None,
+    }
+
+
+def test_a_failed_check_is_reported_and_keeps_the_last_answer(make_kernel, tmp_path):
+    app = client(make_kernel, tmp_path)
+    ReleaseCache(tmp_path / "cache").stamp(error="offline", checked_at=datetime(2026, 1, 3, 8, tzinfo=UTC))
+    status = app.get("/api/update-status", headers=AUTH).json()
+    assert status["check_failed"]
+    assert status["check_error"] == "offline"
+    assert status["checked_at"] == "2026-01-03T08:00:00Z"
+    assert status["last_ok_at"] == "2026-01-02T12:00:00Z"
+    assert status["latest"] == "99.0.0"
+
+
+@pytest.mark.parametrize(
+    ("kind", "ref"), [(None, None), ("commit", "a" * 40), ("ref", "work"), ("local", "/example/hz")]
+)
+def test_deliberate_pins_and_development_installs_have_no_one_click_override(make_kernel, tmp_path, kind, ref):
+    result = client(make_kernel, tmp_path, kind=kind, ref=ref).get("/api/update-status", headers=AUTH).json()
+    assert result["available"]
+    assert not result["supported"]
+    assert result["reason"]
+    assert "/example/hz" not in str(result)
+
+
+def test_check_opt_out_hides_the_hint_and_non_restartable_server_is_honest(make_kernel, tmp_path):
+    result = client(make_kernel, tmp_path, checking=False, restart=False).get("/api/update-status", headers=AUTH).json()
+    assert result["latest"] is None
+    assert result["checked_at"] is None
+    assert result["last_ok_at"] is None
+    assert not result["check_failed"]
+    assert not result["available"]
+    assert not result["supported"]
+
+
+def test_frontend_descriptor_hashes_only_installed_assets_and_entrypoints(make_kernel, tmp_path):
+    app = client(make_kernel, tmp_path)
+    assert app.get("/api/frontend").status_code == 401
+    response = app.get("/api/frontend", headers=AUTH)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    result = response.json()
+    assert result["entrypoints"] == ["/assets/app-a.css", "/assets/app-a.js"]
+    assert result["files"] == {
+        "/assets/app-a.css": hashlib.sha256(b"body { color: black; }").hexdigest(),
+        "/assets/app-a.js": hashlib.sha256(b"export const ready = true;").hexdigest(),
+    }
+    assert len(result["identity"]) == 64
+    assert result["version"] == __version__
+
+
+@pytest.mark.parametrize("unsafe", ["remote", "missing", "symlink"])
+def test_unsafe_or_missing_frontend_cannot_enable_one_click(make_kernel, tmp_path, unsafe):
+    app = client(make_kernel, tmp_path, unsafe=unsafe)
+    assert app.get("/api/frontend", headers=AUTH).status_code == 409
+    status = app.get("/api/update-status", headers=AUTH).json()
+    assert not status["supported"]
+    assert "Frontend assets are incomplete" in status["reason"]
+    assert "uv tool upgrade heinzel" in status["reason"]
+
+
+def test_installation_date_uses_uv_core_marker_not_release_or_receipt(make_kernel, tmp_path, monkeypatch):
+    import os
+    from importlib.metadata import PackagePath
+
+    prefix = tmp_path / "tool"
+    prefix.mkdir()
+    (prefix / "uv-receipt.toml").write_text("receipt")
+    marker = prefix / f"heinzel-{__version__}.dist-info" / "INSTALLER"
+    marker.parent.mkdir()
+    marker.write_text("uv\n")
+    timestamp = datetime(2026, 1, 2, 12, tzinfo=UTC).timestamp()
+    os.utime(marker, (timestamp, timestamp))
+
+    class Distribution:
+        version = __version__
+
+        def __init__(self):
+            self.files = [PackagePath(marker.relative_to(prefix).as_posix())]
+
+        def locate_file(self, path):
+            return prefix / path
+
+    dist = Distribution()
+    dist.files[0].dist = dist
+    monkeypatch.setattr(_updates.metadata, "distribution", lambda _: dist)
+    monkeypatch.setattr(_updates, "_now", lambda: datetime(2026, 1, 3, tzinfo=UTC))
+    app = client(make_kernel, tmp_path, prefix=prefix)
+    assert app.get("/api/update-status", headers=AUTH).json()["installed_at"] == "2026-01-02T12:00:00Z"
+    installation = Receipt(CorePin("release", "heinzel", ref="v0.1.0"), prefix)
+    dist.version = "999.0.0"
+    assert _updates._installed_at(installation) is None
+    dist.version = __version__
+    outside = tmp_path / "outside" / f"heinzel-{__version__}.dist-info" / "INSTALLER"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("uv\n")
+    dist.files = [PackagePath(f"../outside/{outside.parent.name}/INSTALLER")]
+    dist.files[0].dist = dist
+    assert _updates._installed_at(installation) is None
+    dist.files = [PackagePath(marker.relative_to(prefix).as_posix())]
+    dist.files[0].dist = dist
+    os.utime(marker, (timestamp + 172800, timestamp + 172800))
+    assert _updates._installed_at(installation) is None
+    marker.write_text("pip\n")
+    os.utime(marker, (timestamp, timestamp))
+    assert _updates._installed_at(installation) is None
+    marker.unlink()
+    assert _updates._installed_at(installation) is None
+
+
+def test_update_status_follows_a_saved_setting_without_a_restart(make_kernel, tmp_path, monkeypatch):
+    """update_check and update_channel are saved live in Settings: the running server reads them again."""
+    from heinzel import Config
+    from heinzel.kernel import ConfigFile
+
+    monkeypatch.delenv("HZ_UPDATE_CHECK")  # the test isolation turns it off; the file is what is tested
+    path = tmp_path / "hz.toml"
+    path.write_text("[hz]\nupdate_check = true\n")
+    settings = Settings(cache_dir=tmp_path / "cache")
+    kernel = make_kernel(builtins=True, settings_=settings, config=Config._read((ConfigFile("user", path),)))
+    kernel.bind(Installation, Receipt(CorePin("release", "heinzel", ref="v0.1.0"), tmp_path))
+    ReleaseCache(settings.cache_dir).remember("99.0.0", checked_at=ANSWERED)
+    app = TestClient(
+        web.build(kernel, port=8000, token=TOKEN, static=None, restart=lambda: None),
+        base_url="http://127.0.0.1:8000",
+    )
+    assert app.get("/api/update-status", headers=AUTH).json()["latest"] == "99.0.0"
+    path.write_text("[hz]\nupdate_check = false\n")
+    off = app.get("/api/update-status", headers=AUTH).json()
+    assert (off["latest"], off["available"], off["checked_at"]) == (None, False, None)
+    path.write_text("[hz]\nupdate_check = true\n")
+    assert app.get("/api/update-status", headers=AUTH).json()["latest"] == "99.0.0"
+
+
+class Upgraded(Receipt):
+    """A uv tool whose installed core metadata answers `installed` (or raises it) without starting any code."""
+
+    def __init__(self, prefix, installed):
+        super().__init__(CorePin("release", "heinzel", ref="v0.1.0"), prefix)
+        self.installed = installed
+
+    @property
+    def is_tool(self):
+        return True
+
+    def installed_core_version(self):
+        if isinstance(self.installed, Exception):
+            raise self.installed
+        return self.installed
+
+
+def _installed(make_kernel, tmp_path, installed, *, restart=True):
+    app = client(make_kernel, tmp_path, restart=restart, installation=Upgraded(tmp_path, installed))
+    return app.get("/api/update-status", headers=AUTH).json()["installed"]
+
+
+@pytest.mark.parametrize(
+    ("installed", "expected"),
+    [
+        ("999.0.0", "999.0.0"),
+        (__version__, None),
+        (HeinzelError("The installed tool changed during version inspection"), None),
+        ("not a version", None),
+    ],
+)
+def test_a_newer_installed_core_is_reported_only_when_verified(make_kernel, tmp_path, installed, expected):
+    assert _installed(make_kernel, tmp_path, installed) == expected
+
+
+def test_a_server_that_cannot_restart_reports_no_installed_core(make_kernel, tmp_path):
+    assert _installed(make_kernel, tmp_path, "999.0.0", restart=False) is None
+
+
+def test_the_status_says_when_server_work_holds_an_automatic_restart(make_kernel, tmp_path):
+    app = client(make_kernel, tmp_path, installation=Upgraded(tmp_path, "999.0.0"))
+    activity = app.app.state.auto_update._activity
+    activity.enter("POST /api/chat")
+    try:
+        held = app.get("/api/update-status", headers=AUTH).json()
+    finally:
+        activity.leave("POST /api/chat")
+    assert (held["installed"], held["idle"]) == ("999.0.0", False)
+    assert app.get("/api/update-status", headers=AUTH).json()["idle"] is True
+
+
+@pytest.mark.parametrize("step", ["applying", "restarting_to"])
+def test_an_automatic_update_in_progress_holds_an_automatic_restart(make_kernel, tmp_path, step):
+    app = client(make_kernel, tmp_path, installation=Upgraded(tmp_path, "999.0.0"))
+    plan = app.app.state.auto_update.plan
+    setattr(plan, step, True if step == "applying" else "999.0.0")
+    held = app.get("/api/update-status", headers=AUTH).json()
+    assert (held["installed"], held["idle"]) == ("999.0.0", False)
+    setattr(plan, step, False if step == "applying" else None)
+    assert app.get("/api/update-status", headers=AUTH).json()["idle"] is True
+
+
+def _app_here(monkeypatch, version, variant="electron"):
+    found = DesktopApp(path="/Applications/Heinzelmaennchen.app", variant=variant, bundle_id=None, version=version)
+    monkeypatch.setattr(_updates, "desktop_app_here", lambda: found)
+
+
+@pytest.mark.parametrize(
+    ("version", "behind"), [("0.0.1", True), (__version__, False), ("999.0.0", False), ("not-a-version", False)]
+)
+def test_the_status_says_when_the_desktop_app_is_older_than_this_server(
+    make_kernel, tmp_path, monkeypatch, version, behind
+):
+    _app_here(monkeypatch, version)
+    desktop = client(make_kernel, tmp_path).get("/api/update-status", headers=AUTH).json()["desktop"]
+    assert desktop == {"version": version, "variant": "electron", "behind": behind}
+
+
+def test_update_desktop_app_starts_the_restart_install_in_its_own_session(make_kernel, tmp_path, monkeypatch):
+    _app_here(monkeypatch, "0.0.1", "native")
+    started = []
+    monkeypatch.setattr(_updates.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(_updates.SYSTEM_RUNNER, "spawn", lambda command, **kwargs: started.append((command, kwargs)))
+    app = client(make_kernel, tmp_path)
+    assert app.post("/api/update-status/desktop").status_code == 401
+    response = app.post("/api/update-status/desktop", headers=AUTH)
+    assert response.status_code == 202
+    assert response.json() == {"started": True, "command": "hz app install --restart"}
+    [(command, kwargs)] = started
+    assert command[-4:] == ["heinzel", "app", "install", "--restart"]
+    assert kwargs["detached"] is True  # it outlives the app it quits and the server that app may stop
+
+
+def test_automatic_desktop_restart_checks_enabled_local_policy_and_coalesces_requests(
+    make_kernel, tmp_path, monkeypatch
+):
+    _app_here(monkeypatch, "0.0.1", "native")
+    monkeypatch.setattr(_updates.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(Kernel, "fresh_settings", lambda self: self.settings)
+    started = []
+    process = SimpleNamespace(poll=lambda: None)
+
+    def spawn(*args, **kwargs):
+        started.append((args, kwargs))
+        return process
+
+    monkeypatch.setattr(_updates.SYSTEM_RUNNER, "spawn", spawn)
+    route = "/api/update-status/desktop?automatic=true"
+    disabled = client(make_kernel, tmp_path)
+    assert disabled.post(route, headers=AUTH).status_code == 409
+    enabled = client(make_kernel, tmp_path, automatic=True)
+    remote = enabled.post(f"http://remote.example{route}", headers=AUTH)
+    assert remote.status_code >= 400
+    assert not started
+    assert enabled.post(route, headers=AUTH).status_code == 202
+    assert enabled.post(route, headers=AUTH).status_code == 202
+    assert len(started) == 1
+
+
+@pytest.mark.parametrize("version", [__version__, None])
+def test_update_desktop_app_refuses_without_an_out_of_date_app(make_kernel, tmp_path, monkeypatch, version):
+    if version is not None:
+        _app_here(monkeypatch, version)
+    started = []
+    monkeypatch.setattr(_updates.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(_updates.SYSTEM_RUNNER, "spawn", lambda command, **kwargs: started.append(command))
+    response = client(make_kernel, tmp_path).post("/api/update-status/desktop", headers=AUTH)
+    assert response.status_code == 409
+    assert started == []

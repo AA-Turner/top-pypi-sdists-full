@@ -1,5 +1,5 @@
-"""Join keys: where this process runs (its GPUs, node, pod, container, SLURM job, pid namespace), sent with the
-lease a create or reopen registers and on the writer lease beat, so the server ties a node daemon's GPU occupants,
+"""Join keys: where this process runs (its GPUs, machine, pod, container, SLURM job, pid namespace), sent with the
+lease a create or reopen registers and on the writer lease beat, so the server ties a machine daemon's GPU occupants,
 and a Kubernetes pod's end (D9, D10), to this run (probe-node P0)."""
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from probe.sdk.hardware.join_keys.cgroup import parse_cgroup
 #: `PROBE_JOIN_KEYS=0` (or false/off) sends none and asks no metadata server; `PROBE_HW=0` drops gpu_uuids.
 OFF_ENV = "PROBE_JOIN_KEYS"
 #: Every field a beat may carry (the server's WriterBeat), each omitted when unknown.
-FIELDS = ("gpu_uuids", "node_key", "instance_id", "pod_uid", "container_id", "k8s_node", "slurm_job_id", "pidns",
+FIELDS = ("gpu_uuids", "machine_key", "instance_id", "pod_uid", "container_id", "k8s_node", "slurm_job_id", "pidns",
           "k8s_namespace", "pod_name")
 #: The beat's lease sessions whose last sent keys are remembered; past this the oldest are forgotten.
 _MAX_SESSIONS = 256
@@ -74,8 +74,8 @@ def read_gpu_uuids(env: Mapping[str, str] | None = None, nvml: Any = None, root:
         resource.close()
 
 
-def resolve_node_key(cloud_key: str | None, env: Mapping[str, str] | None = None) -> str | None:
-    """The node daemon's order: the cloud's node key, then NODE_NAME, else none."""
+def resolve_machine_key(cloud_key: str | None, env: Mapping[str, str] | None = None) -> str | None:
+    """The machine daemon's order: the cloud's machine key, then NODE_NAME, else none."""
     env = os.environ if env is None else env
     return cloud_key or (env.get("NODE_NAME") or "").strip() or None
 
@@ -85,7 +85,7 @@ def collect_join_keys(
     root: Path | str = "/",
     *,
     nvml: Any = None,
-    fetch_node_key=None,
+    fetch_machine_key=None,
 ) -> dict[str, Any]:
     """Every key at once, blocking (the metadata ask included): the background collector's whole job."""
     env = os.environ if env is None else env
@@ -96,15 +96,15 @@ def collect_join_keys(
         keys["gpu_uuids"] = uuids
     from probe.sdk.hardware.join_keys import cloud  # lazy: urllib is no cost to a process that never beats
 
-    fetch = fetch_node_key or _fetch_node_key
+    fetch = fetch_machine_key or _fetch_machine_key
     try:
-        cloud_key = cloud.clean_node_key(fetch())
+        cloud_key = cloud.clean_machine_key(fetch())
     except Exception:  # noqa: BLE001
         cloud_key = None
     if instance_id := cloud.get_instance_id(cloud_key):
         keys["instance_id"] = instance_id
-    if node_key := resolve_node_key(cloud_key, env):
-        keys["node_key"] = node_key
+    if machine_key := resolve_machine_key(cloud_key, env):
+        keys["machine_key"] = machine_key
     return keys
 
 
@@ -130,9 +130,9 @@ class _Collector:
         self._keys = read_local_keys() if is_enabled() else {}
         if not is_enabled():
             return
-        node_key = resolve_node_key(None)
-        if node_key:
-            self._keys["node_key"] = node_key
+        machine_key = resolve_machine_key(None)
+        if machine_key:
+            self._keys["machine_key"] = machine_key
         threading.Thread(target=self._collect_slow, args=(self._pid,), name="probe-join-keys", daemon=True).start()
 
     def _collect_slow(self, pid: int) -> None:
@@ -204,8 +204,8 @@ def forget_join_keys() -> None:
     _COLLECTOR.forget()
 
 
-def _fetch_node_key() -> str | None:
+def _fetch_machine_key() -> str | None:
     """The metadata ask (tests replace this: no test reaches a metadata server or reads cloud-init)."""
     from probe.sdk.hardware.join_keys import cloud
 
-    return cloud.fetch_node_key()
+    return cloud.fetch_machine_key()

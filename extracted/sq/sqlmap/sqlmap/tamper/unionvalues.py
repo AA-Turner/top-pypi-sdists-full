@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -38,6 +38,8 @@ def tamper(payload, **kwargs):
         * MySQL requires the row constructor to be spelled 'VALUES ROW(...)' and rejects this form
           (see tamper script 'unionvaluesrow'), while Oracle and Microsoft SQL Server have no
           standalone VALUES query at all
+        * PostgreSQL treats NULL inside of the table value constructor as text. Hence, there it is
+          usable only if all other columns of the original query are textual
         * A table value constructor takes no FROM clause, hence payloads carrying one (e.g. those
           produced by --union-from) are deliberately left untouched
 
@@ -52,9 +54,9 @@ def tamper(payload, **kwargs):
     def _(match):
         columns = match.group("columns").rstrip()
 
-        if re.search(r"(?i)\bFROM\b", columns):
+        if re.search(r"(?i)\bFROM\b", columns) or columns.count('(') != columns.count(')'):
             return match.group(0)
 
         return "%s%s VALUES (%s)" % (match.group("union"), match.group("all") or "", columns)
 
-    return re.sub(r"(?i)(?P<union>UNION)(?P<all>\s+ALL)?\s+SELECT\s+(?P<columns>.+?)(?=(?:--|#|/\*)|$)", _, payload) if payload else payload
+    return re.sub(r"(?i)(?P<union>UNION)(?P<all>\s+ALL)?\s+SELECT\s+(?P<columns>.+?)(?=(?:--|#|/\*|\s+UNION\b)|$)", _, payload) if payload else payload

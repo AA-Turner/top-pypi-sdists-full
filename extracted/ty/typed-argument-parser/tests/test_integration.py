@@ -1,15 +1,21 @@
-from argparse import ArgumentTypeError
-from copy import deepcopy
+import builtins
+import importlib.util
+import json
 import os
-from pathlib import Path
 import pickle
 import sys
-from tempfile import TemporaryDirectory
-from typing import Any, Iterable, List, Literal, Optional, Set, Tuple, Union
 import unittest
+from argparse import ArgumentTypeError
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, Iterable, List, Literal, LiteralString, Optional, Set, Tuple, Union
 from unittest import TestCase
 
-from tap import Tap
+from tap import Positional, Tap, TapIgnore
+
+if sys.version_info >= (3, 15):
+    UNSET = builtins.sentinel("UNSET")
 
 
 # Suppress prints from SystemExit
@@ -92,6 +98,169 @@ class EdgeCaseTests(TestCase):
         with self.assertRaises(ValueError):
             ParseTwiceTap().parse_args(["--a", "6"]).parse_args(["--a", "7"])
 
+    def test_comment_with_percent(self) -> None:
+        # A '%' in a class-variable comment must not crash argparse's '%' formatting of the help string (#183).
+        class PercentCommentTap(Tap):
+            percent: int = 100  # The % chance this will break
+
+        # On Python <3.14 the crash surfaces when argparse %-formats the help; on 3.14 it
+        # surfaces eagerly during construction. Either way this must not raise.
+        help_text = PercentCommentTap().format_help()
+        percent_help = next(line.strip() for line in help_text.splitlines() if line.strip().startswith("--percent "))
+        self.assertEqual(percent_help, "--percent PERCENT  (int, default=100) The % chance this will break")
+
+    def test_percent_in_generated_help(self) -> None:
+        class ReportTap(Tap):
+            date_format: str = "%Y-%m-%d"
+            zoom: Literal["50%", "100%"]
+
+        help_text = " ".join(ReportTap().format_help().split())
+        self.assertIn("default=%Y-%m-%d", help_text)
+        self.assertIn("Literal['50%', '100%']", help_text)
+
+    def test_explicit_help_keeps_argparse_placeholders(self) -> None:
+        class ReportTap(Tap):
+            def configure(self) -> None:
+                self.add_argument("--limit", type=int, default=10, help="Limit: %(default)s%%")
+
+        self.assertIn("Limit: 10%", ReportTap().format_help())
+
+    def test_argparse_percent_formatting_on_class_variables(self) -> None:
+        class FormattedHelpTap(Tap):
+            date_format: str = "%Y-%m-%d"  # Ignored when explicit help is set (50%)
+            zoom: Literal["50%", "100%"] = "100%"
+            auto_format: str = "%Y/%m/%d"  # Auto-generated help with 100% literal %
+
+            def configure(self) -> None:
+                self.add_argument(
+                    "--date_format",
+                    metavar="FMT",
+                    help="%(prog)s format for %(dest)s (type=%(type)s, metavar=%(metavar)s, default=%(default)s)",
+                )
+                self.add_argument(
+                    "--zoom",
+                    help="Zoom choices=[%(choices)s], default=%(default)s, literal=100%%",
+                )
+
+        help_text = " ".join(FormattedHelpTap(prog="report", usage="%(prog)s [options]").format_help().split())
+        self.assertIn("usage: report [options]", help_text)
+        self.assertIn(
+            "--date_format FMT report format for date_format (type=str, metavar=FMT, default=%Y-%m-%d)",
+            help_text,
+        )
+        self.assertIn(
+            "--zoom {50%,100%} Zoom choices=[50%, 100%], default=100%, literal=100%",
+            help_text,
+        )
+        self.assertIn(
+            "--auto_format AUTO_FORMAT (str, default=%Y/%m/%d) Auto-generated help with 100% literal %",
+            help_text,
+        )
+
+        default_args = FormattedHelpTap().parse_args([])
+        self.assertEqual(default_args.date_format, "%Y-%m-%d")
+        self.assertEqual(default_args.zoom, "100%")
+        self.assertEqual(default_args.auto_format, "%Y/%m/%d")
+
+        parsed_args = FormattedHelpTap().parse_args(
+            ["--date_format", "%d/%m/%Y", "--zoom", "50%", "--auto_format", "%H:%M"]
+        )
+        self.assertEqual(parsed_args.date_format, "%d/%m/%Y")
+        self.assertEqual(parsed_args.zoom, "50%")
+        self.assertEqual(parsed_args.auto_format, "%H:%M")
+
+    def test_percent_in_hash_comment_help(self) -> None:
+        class HashCommentPercentTap(Tap):
+            date_format: str = "%Y-%m-%d"  # Date format like %Y-%m-%d (100% literal)
+            zoom: Literal["50%", "100%"] = "100%"  # Zoom % level, e.g. %s or %(default)s
+
+        help_text = " ".join(HashCommentPercentTap().format_help().split())
+        self.assertIn(
+            "--date_format DATE_FORMAT (str, default=%Y-%m-%d) Date format like %Y-%m-%d (100% literal)",
+            help_text,
+        )
+        self.assertIn(
+            "--zoom {50%,100%} (Literal['50%', '100%'], default=100%) Zoom % level, e.g. %s or %(default)s",
+            help_text,
+        )
+
+    def test_percent_in_triple_quote_comment_help(self) -> None:
+        class TripleQuoteCommentPercentTap(Tap):
+            discount: float = 0.25
+            """Discount rate in % (e.g. 25% off, %s literal)."""
+
+            schedule: str = "%Y-%m-%d"
+            """
+            Schedule format using %Y-%m-%d.
+            Must preserve 100% of % signs and %(default)s.
+            """
+
+            threshold: int = 90  # Minimum % threshold
+            """Must be between 0% and 100% (not %(default)s)."""
+
+        help_text = " ".join(TripleQuoteCommentPercentTap().format_help().split())
+        self.assertIn(
+            "--discount DISCOUNT (float, default=0.25) Discount rate in % (e.g. 25% off, %s literal).",
+            help_text,
+        )
+        self.assertIn(
+            "--schedule SCHEDULE (str, default=%Y-%m-%d) Schedule format using %Y-%m-%d. "
+            "Must preserve 100% of % signs and %(default)s.",
+            help_text,
+        )
+        self.assertIn(
+            "--threshold THRESHOLD (int, default=90) Minimum % threshold Must be between 0% and 100% (not %(default)s).",
+            help_text,
+        )
+
+    def test_percent_edge_cases_in_generated_help(self) -> None:
+        class BasePercentTap(Tap):
+            parent_fmt: str = "%Y-%m-%d"  # Parent %Y comment
+
+        class ChildPercentTap(BasePercentTap):
+            """Run report at 100% accuracy (%Y-%m-%d)."""
+
+            pos: Positional[str] = "%Y-%m-%d"  # Positional % comment
+            ratio: str = "100%%"  # Literal %% sign
+            ratios: list[str] = [
+                "50%",
+                "100%",
+            ]  # Multiline % comment
+            opt_lit: Optional[Literal["50%", "100%"]] = "50%"  # Optional % literal
+            pair: tuple[Literal["50%", "100%"], int] = ("50%", 1)  # Tuple % literal
+
+            def configure(self) -> None:
+                self.add_argument("-p", "--parent_fmt")
+
+        help_text = " ".join(ChildPercentTap().format_help().split())
+        self.assertIn("Run report at 100% accuracy (%Y-%m-%d).", help_text)
+        self.assertIn("pos (str, default=%Y-%m-%d) Positional % comment", help_text)
+        parent_flag = (
+            "-p, --parent_fmt PARENT_FMT" if sys.version_info >= (3, 13) else "-p PARENT_FMT, --parent_fmt PARENT_FMT"
+        )
+        opt_lit_type = (
+            "Literal['50%', '100%'] | None" if sys.version_info >= (3, 14) else "Optional[Literal['50%', '100%']]"
+        )
+        self.assertIn(f"{parent_flag} (str, default=%Y-%m-%d) Parent %Y comment", help_text)
+        self.assertIn("--ratio RATIO (str, default=100%%) Literal %% sign", help_text)
+        self.assertIn("--ratios [RATIOS ...] (list[str], default=['50%', '100%']) Multiline % comment", help_text)
+        self.assertIn(
+            f"--opt_lit {{50%,100%}} ({opt_lit_type}, default=50%) Optional % literal",
+            help_text,
+        )
+        self.assertIn(
+            "--pair PAIR PAIR (tuple[Literal['50%', '100%'], int], default=('50%', 1)) Tuple % literal",
+            help_text,
+        )
+
+        args = ChildPercentTap().parse_args(["%d/%m/%Y"])
+        self.assertEqual(args.pos, "%d/%m/%Y")
+        self.assertEqual(args.parent_fmt, "%Y-%m-%d")
+        self.assertEqual(args.ratio, "100%%")
+        self.assertEqual(args.ratios, ["50%", "100%"])
+        self.assertEqual(args.opt_lit, "50%")
+        self.assertEqual(args.pair, ("50%", 1))
+
 
 class RequiredClassVariableTests(TestCase):
     def setUp(self) -> None:
@@ -103,18 +272,14 @@ class RequiredClassVariableTests(TestCase):
 
     def test_arg_str_required(self):
         with self.assertRaises(SystemExit):
-            self.tap.parse_args(
-                ["--arg_str_required", "tappy",]
-            )
+            self.tap.parse_args(["--arg_str_required", "tappy"])
 
     def test_arg_list_str_required(self):
         with self.assertRaises(SystemExit):
-            self.tap.parse_args(
-                ["--arg_list_str_required", "hi", "there",]
-            )
+            self.tap.parse_args(["--arg_list_str_required", "hi", "there"])
 
     def test_both_assigned_okay(self):
-        args = self.tap.parse_args(["--arg_str_required", "tappy", "--arg_list_str_required", "hi", "there",])
+        args = self.tap.parse_args(["--arg_str_required", "tappy", "--arg_list_str_required", "hi", "there"])
         self.assertEqual(args.arg_str_required, "tappy")
         self.assertEqual(args.arg_list_str_required, ["hi", "there"])
 
@@ -261,6 +426,24 @@ class NestedOptionalTypeTests(TestCase):
         self.assertEqual(args.tuple_arbitrary_len_int, tuple_arbitrary_len_int)
         self.assertEqual(args.tuple_arbitrary_len_str, tuple_arbitrary_len_str)
 
+    def test_pipe_none_types(self):
+        class PipeNoneTap(Tap):
+            list_int: list[int] | None = None
+            set_str: set[str] | None = None
+            tuple_pair: tuple[bool, int] | None = None
+            tuple_arbitrary_len_int: tuple[int, ...] | None = None
+
+        args = PipeNoneTap().parse_args(
+            "--list_int 1 2 --set_str a b a --tuple_pair False 1 --tuple_arbitrary_len_int 1 2 3".split()
+        )
+
+        self.assertEqual(args.list_int, [1, 2])
+        self.assertEqual(args.set_str, {"a", "b"})
+        self.assertEqual(args.tuple_pair, (False, 1))
+        self.assertEqual(args.tuple_arbitrary_len_int, (1, 2, 3))
+
+        self.assertIsNone(PipeNoneTap().parse_args([]).tuple_pair)
+
 
 class ComplexTypeTap(Tap):
     path: Path
@@ -321,21 +504,21 @@ class IntegrationDefaultTap(Tap):
     # arg_bool_untyped_false = False
     arg_bool_true: bool = True
     arg_bool_false: bool = False
-    arg_literal: Literal["english", "A", True, 88.9, 100] = "A"
+    arg_literal: Literal["english", "A", True, 88.9, 100] = "A"  # pyright: ignore[reportInvalidTypeForm]
 
-    arg_optional: Optional = None
+    arg_optional: Optional = None  # pyright: ignore[reportInvalidTypeForm]
     arg_optional_str: Optional[str] = None
     arg_optional_int: Optional[int] = None
     arg_optional_float: Optional[float] = None
     arg_optional_bool: Optional[bool] = None
-    arg_optional_literal: Optional[Literal["english", "A", True, 88.9, 100]] = None
+    arg_optional_literal: Optional[Literal["english", "A", True, 88.9, 100]] = None  # type: ignore
 
     arg_list: List = ["these", "are", "strings"]
     arg_list_str: List[str] = ["hello", "how are you"]
     arg_list_int: List[int] = [10, -11]
     arg_list_float: List[float] = [3.14, 6.28]
     arg_list_bool: List[bool] = [True, False]
-    arg_list_literal: List[Literal["H", 1, 1.00784, False]] = ["H", False]
+    arg_list_literal: List[Literal["H", 1, 1.00784, False]] = ["H", False]  # pyright: ignore[reportInvalidTypeForm]
     arg_list_str_empty: List[str] = []
 
     arg_set: Set = {"these", "are", "strings"}
@@ -343,7 +526,7 @@ class IntegrationDefaultTap(Tap):
     arg_set_int: Set[int] = {10, -11}
     arg_set_float: Set[float] = {3.14, 6.28}
     arg_set_bool: Set[bool] = {True, False}
-    arg_set_literal: Set[Literal["H", 1, 1.00784, False]] = {"H", False}
+    arg_set_literal: Set[Literal["H", 1, 1.00784, False]] = {"H", False}  # pyright: ignore[reportInvalidTypeForm]
     arg_set_str_empty: Set[str] = set()
 
     arg_tuple: Tuple = ("these", "are", "strings")
@@ -645,8 +828,8 @@ def convert_many_types(input_str: str) -> Union[int, float, Person, str]:
 
 # TODO: test crash if not specifying type function
 class UnionTypeTap(Tap):
-    union_zero_required_arg: Union
-    union_zero_default_arg: Union = "hi"
+    union_zero_required_arg: Union  # pyright: ignore[reportInvalidTypeForm]
+    union_zero_default_arg: Union = "hi"  # pyright: ignore[reportInvalidTypeForm]
     union_one_required_arg: Union[str]
     union_one_default_arg: Union[str] = "there"
     union_two_required_arg: Union[str, int]
@@ -810,6 +993,110 @@ class UnionTypeTests(TestCase):
         with self.assertRaises(ArgumentTypeError):
             UnionMissingTypeFunctionTap()
 
+    def test_none_first_union_types(self):
+        class NoneFirstTap(Tap):
+            num: None | int = None
+            tags: None | set[str] = None
+            pair: None | tuple[int, str] = None
+
+        args = NoneFirstTap().parse_args(["--num", "42", "--tags", "a", "b", "a", "--pair", "7", "ok"])
+        self.assertEqual(args.num, 42)
+        self.assertEqual(args.tags, {"a", "b"})
+        self.assertEqual(args.pair, (7, "ok"))
+
+        defaults = NoneFirstTap().parse_args([])
+        self.assertIsNone(defaults.num)
+        self.assertIsNone(defaults.tags)
+        self.assertIsNone(defaults.pair)
+
+
+@unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+ PEP 661 sentinel")
+class SentinelTests(TestCase):
+    def test_sentinel_unions_in_tap(self):
+        class SentinelTap(Tap):
+            num: int | UNSET = UNSET
+            rev: UNSET | int = UNSET
+            opt_num: int | None | UNSET = UNSET
+            flag: bool | UNSET = UNSET
+            items: list[int] | UNSET = UNSET
+            tags: set[str] | UNSET = UNSET
+            pair: tuple[int, str] | UNSET = UNSET
+            var_tuple: tuple[int, ...] | UNSET = UNSET
+            mode: Literal["a", "b"] | UNSET = UNSET
+
+        defaults = SentinelTap().parse_args([])
+        self.assertIs(defaults.num, UNSET)
+        self.assertIs(defaults.rev, UNSET)
+        self.assertIs(defaults.opt_num, UNSET)
+        self.assertIs(defaults.flag, UNSET)
+        self.assertIs(defaults.items, UNSET)
+        self.assertIs(defaults.tags, UNSET)
+        self.assertIs(defaults.pair, UNSET)
+        self.assertIs(defaults.var_tuple, UNSET)
+        self.assertIs(defaults.mode, UNSET)
+        self.assertIs(deepcopy(defaults).num, UNSET)
+
+        args = SentinelTap().parse_args(
+            [
+                "--num",
+                "10",
+                "--rev",
+                "20",
+                "--opt_num",
+                "30",
+                "--flag",
+                "True",
+                "--items",
+                "1",
+                "2",
+                "--tags",
+                "x",
+                "y",
+                "x",
+                "--pair",
+                "3",
+                "hi",
+                "--var_tuple",
+                "4",
+                "5",
+                "--mode",
+                "b",
+            ]
+        )
+        self.assertEqual(args.num, 10)
+        self.assertEqual(args.rev, 20)
+        self.assertEqual(args.opt_num, 30)
+        self.assertIs(args.flag, True)
+        self.assertEqual(args.items, [1, 2])
+        self.assertEqual(args.tags, {"x", "y"})
+        self.assertEqual(args.pair, (3, "hi"))
+        self.assertEqual(args.var_tuple, (4, 5))
+        self.assertEqual(args.mode, "b")
+
+    def test_sentinel_invalid_unions_raise(self):
+        class MultiTypeSentinelTap(Tap):
+            val: int | float | UNSET = UNSET
+
+        with self.assertRaises(ArgumentTypeError):
+            MultiTypeSentinelTap()
+
+        class OnlySentinelNoneTap(Tap):
+            val: UNSET | None = None
+
+        with self.assertRaises(ArgumentTypeError):
+            OnlySentinelNoneTap()
+
+    def test_sentinel_save_and_load_preserves_identity(self):
+        class SaveSentinelTap(Tap):
+            x: int | UNSET = UNSET
+
+        args = SaveSentinelTap().parse_args([])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "args.json"
+            args.save(path, with_reproducibility=False)
+            loaded = SaveSentinelTap().load(path)
+        self.assertIs(loaded.x, UNSET)
+
 
 class AddArgumentTests(TestCase):
     def test_positional(self) -> None:
@@ -900,7 +1187,7 @@ class AddArgumentTests(TestCase):
 
         arg_person_required = Person("hello, it's me")
 
-        args = AddArgumentComplexTypeTap().parse_args(["--arg_person_required", arg_person_required.name,])
+        args = AddArgumentComplexTypeTap().parse_args(["--arg_person_required", arg_person_required.name])
         self.assertEqual(args.arg_person, Person("tap"))
         self.assertEqual(args.arg_person_required, arg_person_required)
         self.assertEqual(args.arg_person_untyped, Person("tap untyped"))
@@ -1025,6 +1312,103 @@ class AddArgumentTests(TestCase):
         with self.assertRaises(ValueError):
             args.add_argument("--arg")
 
+    def test_explicit_choices_preserved_for_literals(self) -> None:
+        class ExplicitLiteralChoicesTap(Tap):
+            mode: Literal["a", "b", "c"] = "a"
+            level: Literal[1, 2, 3] = 1
+            opt_mode: Optional[Literal["x", "y", "z"]] = None
+            levels_list: list[Literal[1, 2, 3]] = [1]
+            tags_set: set[Literal["alpha", "beta", "gamma"]] = {"alpha"}
+            full_mode: Literal["a", "b", "c"] = "c"
+
+            def configure(self) -> None:
+                self.add_argument("--mode", choices=["a", "b"])
+                self.add_argument("--level", choices=[1, 2])
+                self.add_argument("--opt_mode", choices=["x", "y"])
+                self.add_argument("--levels_list", choices=[1, 2])
+                self.add_argument("--tags_set", choices=["alpha", "beta"])
+                self.add_argument("-m", "--full_mode")
+
+        help_text = " ".join(ExplicitLiteralChoicesTap().format_help().split())
+        self.assertIn("--mode {a,b}", help_text)
+        self.assertIn("--level {1,2}", help_text)
+        self.assertIn("--opt_mode {x,y}", help_text)
+        self.assertIn("--full_mode {a,b,c}", help_text)
+
+        args = ExplicitLiteralChoicesTap().parse_args(
+            [
+                "--mode",
+                "b",
+                "--level",
+                "2",
+                "--opt_mode",
+                "y",
+                "--levels_list",
+                "1",
+                "2",
+                "--tags_set",
+                "alpha",
+                "beta",
+                "-m",
+                "c",
+            ]
+        )
+        self.assertEqual(args.mode, "b")
+        self.assertEqual(args.level, 2)
+        self.assertEqual(args.opt_mode, "y")
+        self.assertEqual(args.levels_list, [1, 2])
+        self.assertEqual(args.tags_set, {"alpha", "beta"})
+        self.assertEqual(args.full_mode, "c")
+
+        for invalid_cli in (
+            ["--mode", "c"],
+            ["--level", "3"],
+            ["--opt_mode", "z"],
+            ["--levels_list", "1", "3"],
+            ["--tags_set", "gamma"],
+            ["--full_mode", "d"],
+        ):
+            with self.assertRaises(SystemExit):
+                ExplicitLiteralChoicesTap().parse_args(invalid_cli)
+
+    def test_explicit_choices_outside_literal_fails_without_explicit_type(self) -> None:
+        class OutOfLiteralChoicesTap(Tap):
+            x: Literal[1, 2, 3] = 1
+            s: Literal["a", "b", "c"] = "a"
+
+            def configure(self) -> None:
+                self.add_argument("--x", choices=[1, 5])
+                self.add_argument("--s", choices=["a", "e"])
+
+        self.assertEqual(OutOfLiteralChoicesTap().parse_args(["--x", "1"]).x, 1)
+        self.assertEqual(OutOfLiteralChoicesTap().parse_args(["--s", "a"]).s, "a")
+        with self.assertRaises(SystemExit):
+            OutOfLiteralChoicesTap().parse_args(["--x", "5"])
+        with self.assertRaises(SystemExit):
+            OutOfLiteralChoicesTap().parse_args(["--x", "2"])
+        with self.assertRaises(SystemExit):
+            OutOfLiteralChoicesTap().parse_args(["--s", "e"])
+        with self.assertRaises(SystemExit):
+            OutOfLiteralChoicesTap().parse_args(["--s", "b"])
+
+    def test_explicit_choices_outside_literal_succeeds_with_explicit_type(self) -> None:
+        class OutOfLiteralChoicesWithTypeTap(Tap):
+            x: Literal[1, 2, 3] = 1
+            s: Literal["a", "b", "c"] = "a"
+
+            def configure(self) -> None:
+                self.add_argument("--x", type=int, choices=[1, 5])
+                self.add_argument("--s", type=str, choices=["a", "e"])
+
+        self.assertEqual(OutOfLiteralChoicesWithTypeTap().parse_args(["--x", "1"]).x, 1)
+        self.assertEqual(OutOfLiteralChoicesWithTypeTap().parse_args(["--x", "5"]).x, 5)
+        self.assertEqual(OutOfLiteralChoicesWithTypeTap().parse_args(["--s", "a"]).s, "a")
+        self.assertEqual(OutOfLiteralChoicesWithTypeTap().parse_args(["--s", "e"]).s, "e")
+        with self.assertRaises(SystemExit):
+            OutOfLiteralChoicesWithTypeTap().parse_args(["--x", "2"])
+        with self.assertRaises(SystemExit):
+            OutOfLiteralChoicesWithTypeTap().parse_args(["--s", "b"])
+
 
 class KnownTap(Tap):
     arg_int: int = 2
@@ -1059,7 +1443,7 @@ class DashedArgumentsTests(TestCase):
             arg_you_mean_: int = 10
 
         args = DashedArgumentTap(underscores_to_dashes=True).parse_args(
-            ["--arg", "11", "--arg-u-ment", "12", "--arg-you-mean-", "13",]
+            ["--arg", "11", "--arg-u-ment", "12", "--arg-you-mean-", "13"]
         )
         self.assertEqual(args.arg, 11)
         self.assertEqual(args.arg_u_ment, 12)
@@ -1091,6 +1475,67 @@ class DashedArgumentsTests(TestCase):
 
         args = MismatchTap(underscores_to_dashes=True).parse_args("--arg-arg-arg aarg".split())
         self.assertEqual(args.arg_arg_arg, "aarg")
+
+    def test_dashed_flag_preserves_class_metadata_without_underscores_to_dashes(self) -> None:
+        class DebugOptionsTap(Tap):
+            aws_profile: str = "default"  # The AWS profile to use
+            debug_levels: list[Literal[1, 2]] = [1]  # Levels to print
+            max_retries: int  # Required retry count
+            other_arg: int = 7  # Unconfigured snake_case arg
+
+            def configure(self) -> None:
+                self.add_argument("-a", "--aws-profile")
+                self.add_argument("-d", "--debug-levels", nargs="+")
+                self.add_argument("-r", "--max-retries")
+
+        help_text = " ".join(DebugOptionsTap().format_help().split())
+        self.assertIn("--aws-profile AWS_PROFILE (str, default=default) The AWS profile to use", help_text)
+        self.assertIn("(list[Literal[1, 2]], default=[1]) Levels to print", help_text)
+        self.assertIn("--max-retries MAX_RETRIES (int, required) Required retry count", help_text)
+        self.assertIn("--other_arg OTHER_ARG (int, default=7) Unconfigured snake_case arg", help_text)
+
+        default_args = DebugOptionsTap().parse_args(["--max-retries", "3"])
+        self.assertEqual(default_args.aws_profile, "default")
+        self.assertEqual(default_args.debug_levels, [1])
+        self.assertEqual(default_args.max_retries, 3)
+        self.assertEqual(default_args.other_arg, 7)
+        self.assertEqual(
+            default_args.as_dict(),
+            {"aws_profile": "default", "debug_levels": [1], "max_retries": 3, "other_arg": 7},
+        )
+
+        short_args = DebugOptionsTap().parse_args(["-a", "prod", "-d", "2", "1", "-r", "5", "--other_arg", "9"])
+        self.assertEqual(short_args.aws_profile, "prod")
+        self.assertEqual(short_args.debug_levels, [2, 1])
+        self.assertEqual(short_args.max_retries, 5)
+        self.assertEqual(short_args.other_arg, 9)
+
+        long_args = DebugOptionsTap().parse_args(["--aws-profile", "dev", "--debug-levels", "2", "--max-retries", "1"])
+        self.assertEqual(long_args.aws_profile, "dev")
+        self.assertEqual(long_args.debug_levels, [2])
+        self.assertEqual(long_args.max_retries, 1)
+
+        for invalid_cli in (
+            [],  # missing required --max-retries
+            ["-r", "1", "-d", "3"],  # invalid Literal choice
+            ["-r", "1", "-d"],  # violates nargs="+"
+            ["-r", "1", "--debug_levels", "2"],  # underscore flag not registered
+        ):
+            with self.assertRaises(SystemExit):
+                DebugOptionsTap().parse_args(invalid_cli)
+
+    def test_mismatch_dash_underscore_without_underscores_to_dashes(self) -> None:
+        class MismatchNoFlagTap(Tap):
+            arg_arg_arg: int = 5  # Mixed dash/underscore comment
+
+            def configure(self) -> None:
+                self.add_argument("--arg-arg_arg", "-arg")
+
+        help_text = " ".join(MismatchNoFlagTap().format_help().split())
+        self.assertIn("(int, default=5) Mixed dash/underscore comment", help_text)
+        self.assertEqual(MismatchNoFlagTap().parse_args([]).arg_arg_arg, 5)
+        self.assertEqual(MismatchNoFlagTap().parse_args(["--arg-arg_arg", "12"]).arg_arg_arg, 12)
+        self.assertEqual(MismatchNoFlagTap().parse_args(["-arg", "13"]).arg_arg_arg, 13)
 
 
 class ParseExplicitBoolArgsTests(TestCase):
@@ -1315,7 +1760,7 @@ class TupleTests(TestCase):
 
         arg_str = ("hi there", "hello hi bye")
 
-        args = EmptyTupleTap().parse_args(["--tup_str", *arg_str,])
+        args = EmptyTupleTap().parse_args(["--tup_str", *arg_str])
 
         self.assertEqual(args.tup_str, arg_str)
 
@@ -1559,6 +2004,31 @@ class TestStoringTap(TestCase):
         output = {"a": "hello", "prop1": 1, "prop2": "bye"}
         self.assertEqual(output, new_args.as_dict())
 
+    @unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+ PEP 814 frozendict")
+    def test_save_load_frozendict(self):
+        fdict = builtins.frozendict
+
+        class FrozenDictTap(Tap):
+            mapping: fdict[str, int] = fdict({"a": 1})
+            ignored: TapIgnore[fdict[str, int]] = fdict({"b": 2})
+
+            def configure(self) -> None:
+                self.add_argument("--mapping", type=lambda s: fdict(json.loads(s)))
+
+        args = FrozenDictTap().parse_args(["--mapping", '{"x": 10}'])
+        self.assertIsInstance(args.mapping, fdict)
+        self.assertEqual(args.mapping, fdict({"x": 10}))
+        self.assertIsInstance(args.ignored, fdict)
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "args.json"
+            args.save(path, with_reproducibility=False)
+            loaded = FrozenDictTap().load(path)
+        self.assertIsInstance(loaded.mapping, fdict)
+        self.assertEqual(loaded.mapping, fdict({"x": 10}))
+        self.assertIsInstance(loaded.ignored, fdict)
+        self.assertEqual(loaded.ignored, fdict({"b": 2}))
+
 
 class TestDeepCopy(TestCase):
     def test_deep_copy(self):
@@ -1746,6 +2216,114 @@ class TestDefaultImmutability(TestCase):
 
         holy_hand_grenada[2] = 3
         self.assertEqual(args.array, [1, 2, 5])
+
+
+@unittest.skipIf(sys.version_info < (3, 15), "Requires Python 3.15+")
+class Python315CompatibilityTests(TestCase):
+    def test_explicit_lazy_imports_in_tap(self) -> None:
+        mod_name = "_tap_lazy_import_tap_test_mod"
+        source = """lazy import pathlib
+lazy from decimal import Decimal
+from tap import Tap, TapIgnore
+
+class LazyArgs(Tap):
+    p: pathlib.Path
+    d: Decimal = Decimal("1.5")
+    ign: TapIgnore[pathlib.Path] = None
+"""
+        with TemporaryDirectory() as tmp:
+            mod_path = Path(tmp) / f"{mod_name}.py"
+            mod_path.write_text(source, encoding="utf-8")
+            spec = importlib.util.spec_from_file_location(mod_name, mod_path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            self.addCleanup(lambda: sys.modules.pop(mod_name, None))
+            spec.loader.exec_module(mod)
+
+            parsed = mod.LazyArgs().parse_args(["--p", "/tmp/foo", "--d", "3.14"])
+            self.assertEqual(parsed.p, Path("/tmp/foo"))
+            self.assertEqual(str(parsed.d), "3.14")
+            self.assertIsNone(parsed.ign)
+
+    def test_type_form_and_typed_dict(self) -> None:
+        from typing import TypedDict, TypeForm
+
+        class ClosedTD(TypedDict, closed=True):
+            a: int
+
+        class ExtraTD(TypedDict, extra_items=str):
+            a: int
+
+        class ModernTypingTap(Tap):
+            tf: TypeForm[int | str] = int
+            tf_int: TypeForm[int] = int
+            ign_tf: TapIgnore[TypeForm[str]] = str
+            td: ClosedTD = {"a": 1}
+            ign_td: TapIgnore[ExtraTD] = {"a": 1, "b": "ok"}
+
+            def configure(self) -> None:
+                self.add_argument("--tf", type=lambda s: {"int": int, "str": str}[s])
+                self.add_argument("--tf_int", type=lambda s: {"int": int, "bool": bool}[s])
+                self.add_argument("--td", type=json.loads)
+
+        self.assertIn("--tf", ModernTypingTap().format_help())
+        args = ModernTypingTap().parse_args(["--tf", "str", "--tf_int", "bool", "--td", '{"a": 2}'])
+        self.assertIs(args.tf, str)
+        self.assertIs(args.tf_int, bool)
+        self.assertIs(args.ign_tf, str)
+        self.assertEqual(args.td, {"a": 2})
+        self.assertEqual(args.ign_td, {"a": 1, "b": "ok"})
+
+
+class ModernTypingTests(TestCase):
+    def test_literal_string(self):
+        class LiteralStringTap(Tap):
+            name: LiteralString
+            opt_name: Optional[LiteralString] = None
+            names: list[LiteralString] = ["a"]
+            pair: tuple[LiteralString, int] = ("b", 1)
+
+        args = LiteralStringTap().parse_args(
+            ["--name", "alice", "--opt_name", "bob", "--names", "c", "d", "--pair", "e", "2"]
+        )
+        self.assertEqual(args.name, "alice")
+        self.assertEqual(args.opt_name, "bob")
+        self.assertEqual(args.names, ["c", "d"])
+        self.assertEqual(args.pair, ("e", 2))
+
+    @unittest.skipIf(sys.version_info < (3, 12), "Requires Python 3.12+ PEP 695 TypeAliasType")
+    def test_type_alias_type(self):
+        from typing import TypeAliasType
+
+        MyInt = TypeAliasType("MyInt", int)
+        MyList = TypeAliasType("MyList", list[int])
+        MySet = TypeAliasType("MySet", set[str])
+        MyOpt = TypeAliasType("MyOpt", int | None)
+        MyLit = TypeAliasType("MyLit", Literal["a", "b"])
+        IgnoredInt = TypeAliasType("IgnoredInt", TapIgnore[int])
+        PosInt = TypeAliasType("PosInt", Positional[int])
+
+        class AliasTap(Tap):
+            pos: PosInt
+            a: MyInt = 1
+            b: MyList = [1, 2]
+            c: MySet = {"x"}
+            d: MyOpt = None
+            e: MyLit = "a"
+            ignored: IgnoredInt = 99
+
+        args = AliasTap().parse_args(["10", "--a", "5", "--b", "3", "4", "--c", "y", "z", "y", "--d", "7", "--e", "b"])
+        self.assertEqual(args.pos, 10)
+        self.assertEqual(args.a, 5)
+        self.assertEqual(args.b, [3, 4])
+        self.assertEqual(args.c, {"y", "z"})
+        self.assertEqual(args.d, 7)
+        self.assertEqual(args.e, "b")
+        self.assertEqual(args.ignored, 99)
+
+        with self.assertRaises(SystemExit):
+            AliasTap().parse_args(["10", "--ignored", "1"])
 
 
 if __name__ == "__main__":

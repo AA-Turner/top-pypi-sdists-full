@@ -172,9 +172,8 @@ class FlattenClassExtensions(RelativeHandlerInterface):
 
         Cases:
             1. If target is source: drop the extension.
-            2. If source is enumeration and target isn't create default value attribute.
-            3. If both source and target are enumerations copy all attributes.
-            4. If target is enumeration: drop the extension.
+            2. If source is enumeration: create default value attribute.
+            3. Otherwise copy all attributes.
 
         Args:
             source: The source class instance
@@ -183,12 +182,10 @@ class FlattenClassExtensions(RelativeHandlerInterface):
         """
         if source is target:
             target.extensions.remove(ext)
-        elif source.is_enumeration and not target.is_enumeration:
+        elif source.is_enumeration:
             cls.add_default_attribute(target, ext)
-        elif source.is_enumeration == target.is_enumeration:
+        else:
             ClassUtils.copy_attributes(source, target, ext)
-        else:  # this is an enumeration
-            target.extensions.remove(ext)
 
     @classmethod
     def process_complex_extension(cls, source: Class, target: Class, ext: Extension):
@@ -208,12 +205,12 @@ class FlattenClassExtensions(RelativeHandlerInterface):
         elif cls.should_flatten_extension(source, target):
             ClassUtils.copy_attributes(source, target, ext)
         else:
-            ext.type.reference = id(source)
+            ext.type.reference = source.ref
 
     def find_dependency(self, attr_type: AttrType) -> Class | None:
         """Find dependency for the given extension type with priority.
 
-        Search priority: xs:SimpleType >  xs:ComplexType
+        Search priority: xs:SimpleType > xs:ComplexType > xs:Element
 
         Args:
             attr_type: The attr type instance
@@ -224,6 +221,7 @@ class FlattenClassExtensions(RelativeHandlerInterface):
         conditions = (
             lambda x: x.tag == Tag.SIMPLE_TYPE,
             lambda x: x.tag == Tag.COMPLEX_TYPE,
+            lambda x: x.tag == Tag.ELEMENT,
         )
 
         for condition in conditions:
@@ -244,7 +242,6 @@ class FlattenClassExtensions(RelativeHandlerInterface):
 
         Violations:
             - Circular Reference
-            - Forward Reference
             - Unordered sequences
             - MRO Violation A(B), C(B) and extensions includes A, B, C
 
@@ -253,11 +250,7 @@ class FlattenClassExtensions(RelativeHandlerInterface):
             target: The target class instance
             extension: The extension class instance
         """
-        if (
-            source is target
-            or target in source.inner
-            or cls.have_unordered_sequences(source, target, extension)
-        ):
+        if source is target or cls.have_unordered_sequences(source, target, extension):
             return True
 
         # MRO Violation
@@ -270,9 +263,8 @@ class FlattenClassExtensions(RelativeHandlerInterface):
 
         Rules:
             1. Source doesn't have a parent class
-            2. Source class is a simple type
-            3. Source class has a suffix attr and target has its own attrs
-            4. Target class has a suffix attr
+            2. Source class has a suffix attr and target has its own attrs
+            3. Target class has a suffix attr
 
         Args:
             source: The source class instance
@@ -280,11 +272,7 @@ class FlattenClassExtensions(RelativeHandlerInterface):
         """
         return bool(
             not source.extensions
-            and (
-                not source.is_complex_type
-                or target.has_suffix_attr
-                or (source.has_suffix_attr and target.attrs)
-            )
+            and (target.has_suffix_attr or (source.has_suffix_attr and target.attrs))
         )
 
     @classmethod
@@ -344,7 +332,8 @@ class FlattenClassExtensions(RelativeHandlerInterface):
         """Convert extension to a value text attr.
 
         If the extension type is xs:anyType convert the
-        attr into a wildcard attr to match everything.
+        attr into a wildcard attr to match everything. Extending
+        xs:anyType, or an element of that type, also allows any attributes.
 
         Args:
             target: The target class instance
@@ -364,6 +353,19 @@ class FlattenClassExtensions(RelativeHandlerInterface):
         attr.restrictions.merge(extension.restrictions)
         attr.namespace = namespace
         target.extensions.remove(extension)
+
+        if (
+            extension.type.datatype == DataType.ANY_TYPE
+            and extension.tag in (Tag.ELEMENT, Tag.EXTENSION)
+            and not any(x.is_dict for x in target.attrs)
+        ):
+            any_attribute = Attr(
+                name="@any_attributes",
+                tag=Tag.ANY_ATTRIBUTE,
+                namespace=NamespaceType.ANY_NS,
+                types=[extension.type.clone()],
+            )
+            target.attrs.append(any_attribute)
 
     @classmethod
     def get_or_create_attribute(cls, target: Class, name: str, tag: str) -> Attr:

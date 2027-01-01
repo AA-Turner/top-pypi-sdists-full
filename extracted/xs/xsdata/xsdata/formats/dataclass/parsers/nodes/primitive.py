@@ -1,7 +1,7 @@
-from xsdata.exceptions import XmlContextError
 from xsdata.formats.dataclass.models.elements import XmlMeta, XmlVar
 from xsdata.formats.dataclass.parsers.config import ParserConfig
 from xsdata.formats.dataclass.parsers.mixins import XmlNode
+from xsdata.formats.dataclass.parsers.nodes.skip import SkipNode
 from xsdata.formats.dataclass.parsers.utils import ParserUtils
 
 
@@ -47,7 +47,8 @@ class PrimitiveNode(XmlNode):
         content.
 
         An element with empty content takes the value of the schema
-        default or fixed constraint, unless it's nil.
+        default or fixed constraint, unless it's nil. Without one, it's an
+        empty value if the types accept it, only a nil element is None.
 
         Args:
             qname: The element qualified name
@@ -61,26 +62,34 @@ class PrimitiveNode(XmlNode):
         if not text and not self.xsi_nil and self.var.empty_value is not None:
             text = self.var.empty_value
 
-        obj = ParserUtils.parse_var(
-            meta=self.meta,
-            var=self.var,
-            config=self.config,
-            value=text,
-            ns_map=self.ns_map,
-        )
+        if self.xsi_nil and not text and self.var.nillable and self.var.init:
+            tokens_factory = self.var.tokens_factory
+            obj = tokens_factory(()) if tokens_factory else None
+        else:
+            obj = ParserUtils.parse_var(
+                meta=self.meta,
+                var=self.var,
+                config=self.config,
+                value=text,
+                ns_map=self.ns_map,
+            )
 
-        if obj is None and not self.var.nillable:
-            obj = b"" if bytes in self.var.types else ""
+        if obj is None and (
+            not self.var.nillable
+            or (not self.xsi_nil and ParserUtils.accepts_empty_text(self.var))
+        ):
+            obj = ParserUtils.empty_value(self.var)
 
         objects.append((qname, obj))
 
         if self.meta.mixed_content:
-            tail = ParserUtils.normalize_content(tail)
+            tail = ParserUtils.normalize_content(tail, mixed=True)
             if tail:
                 objects.append((None, tail))
 
         return True
 
     def child(self, qname: str, attrs: dict, ns_map: dict, position: int) -> XmlNode:
-        """Raise an exception if there is a child element inside this node."""
-        raise XmlContextError("Primitive node doesn't support child nodes!")
+        """Skip the unknown child element, or fail if the config is strict."""
+        ParserUtils.reject_child(self.config, self.meta.clazz, self.var.qname, qname)
+        return SkipNode()

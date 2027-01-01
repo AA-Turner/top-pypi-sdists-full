@@ -15,6 +15,7 @@ from ...foundation.request_identity.surface import Surface
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from .. import errors
 from .journal.journal import Journal, take_folder_rebuilds
+from ..answer_records.patch_outcomes import warn_recorded_outcomes
 from ..artifact.kept_coordinates import warn_recorded_kept
 from ..keep_secrets import warn_recorded_hidden
 from .ops.ignored_points import warn_recorded_ignored
@@ -464,6 +465,8 @@ class DeliveryNoticesMixin:
             warn_recorded_kept(self.journal.dir, self._my_runs)
             # Text the drain recorded as hidden for looking like a key, once per field.
             warn_recorded_hidden(self.journal.dir, self._my_runs)
+            # What the drain recorded as not taken of this process's words about its run, or of a config update.
+            warn_recorded_outcomes(self)
             if not force and now - self._reported_at >= self.DELIVERY_REPORT_SECONDS:
                 self._report_delivery()
         except Exception:  # noqa: BLE001 -- a notice may never break a write

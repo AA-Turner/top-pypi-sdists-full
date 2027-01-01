@@ -14,7 +14,7 @@ from ..records import Record
 class Computer(Record):
     """A computer a person paired with Probe."""
 
-    table: ClassVar[str] = "client_devices"
+    table: ClassVar[str] = "computers"
 
     id: Annotated[UUID, FieldFacts("ID", ValueType.TEXT)]
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
@@ -25,7 +25,7 @@ class Computer(Record):
     skills_installed: Annotated[bool | None, FieldFacts("Skills installed", ValueType.YES_NO)] = None
     capture_installed: Annotated[bool | None, FieldFacts("Recording installed", ValueType.YES_NO)] = None
     auto_update_enabled: Annotated[bool | None, FieldFacts("Updates itself", ValueType.YES_NO)] = None
-    version: Annotated[str | None, FieldFacts("Version", ValueType.TEXT, home=Column("version", table="client_device_versions"))] = None
+    version: Annotated[str | None, FieldFacts("Version", ValueType.TEXT, home=Column("version", table="computer_versions"))] = None
     last_seen_at: Annotated[datetime | None, FieldFacts("Last heard", ValueType.TIME)] = None
     last_upload_at: Annotated[datetime | None, FieldFacts("Last upload", ValueType.TIME, home=Worked("app.capture.clients.installations.captures:fetch_last_uploads"))] = None
     # What its upload key says about it: `ingest_tokens.device_metadata`.

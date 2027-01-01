@@ -1,0 +1,93 @@
+"""Layer dock edit handlers: row selection, inline rename/visibility, opacity, blend, alpha lock."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QListWidgetItem
+
+from Imervue.paint.docks._helpers import strip_row_label
+
+
+class LayerEditHandlersMixin:
+    """Slots that write a ``LayerDock`` control change back to the document."""
+
+    def _on_search_changed(self, text: str) -> None:  # pragma: no cover - Qt UI
+        self._search_query = text
+        self.refresh()
+
+    def _on_row_changed(self, row: int) -> None:
+        if self._suspend or self._document is None or row < 0:
+            return
+        layer_idx = self._row_to_layer_index(row)
+        if 0 <= layer_idx < self._document.layer_count:
+            self._document.set_active_layer(layer_idx)
+
+    def _on_rows_moved(self, *_args) -> None:
+        """A row was dragged: restack once the drop has finished with the list.
+
+        Restacking rebuilds the list, which must not happen while the view is
+        still inside its drop handling.
+        """
+        if self._suspend or self._document is None:
+            return
+        from Imervue.system.qt_timers import call_later
+        call_later(0, self, self._apply_row_order)
+
+    def _apply_row_order(self) -> None:
+        """Restack the layers in the order the list shows; a filtered list is put back."""
+        if self._document is None:
+            return
+        from Imervue.paint.document_layer_order import stack_order_from_rows
+        rows = [int(self._list.item(row).data(Qt.ItemDataRole.UserRole))
+                for row in range(self._list.count())]
+        order = stack_order_from_rows(rows)
+        if order is not None and self._document.reorder_layers(order):
+            self.edit_committed.emit()
+        else:
+            self.refresh()
+
+    def _on_item_changed(self, item: QListWidgetItem) -> None:
+        if self._suspend or self._document is None:
+            return
+        layer_idx = int(item.data(Qt.ItemDataRole.UserRole))
+        new_visible = item.checkState() == Qt.CheckState.Checked
+        # Editing the row inline writes back the displayed text — strip the
+        # group prefix and colour-chip glyph (``layer_row_label``) so the
+        # persisted layer name doesn't accumulate them.
+        new_name = strip_row_label(item.text())
+        layer = self._document.layer_at(layer_idx)
+        if layer.name == new_name and layer.visible == new_visible:
+            return
+        self._document.set_layer_attribute(
+            layer_idx, visible=new_visible, name=new_name,
+        )
+        self.edit_committed.emit()
+
+    def _on_opacity_changed(self, value: int) -> None:
+        if self._suspend or self._document is None:
+            return
+        active_idx = self._document.active_layer_index()
+        if active_idx < 0:
+            return
+        # Compared as the slider's whole percentage: 0.07 * 100 is 7.000000000000001.
+        if round(self._document.active_layer().opacity * 100) != value:
+            self._document.set_layer_attribute(active_idx, opacity=value / 100.0)
+            self.edit_committed.emit()
+
+    def _on_blend_changed(self) -> None:
+        if self._suspend or self._document is None:
+            return
+        active_idx = self._document.active_layer_index()
+        if (active_idx >= 0
+                and self._document.active_layer().blend_mode != self._blend.currentData()):
+            self._document.set_layer_attribute(
+                active_idx, blend_mode=self._blend.currentData(),
+            )
+            self.edit_committed.emit()
+
+    def _on_lock_alpha_toggled(self, checked: bool) -> None:
+        if self._suspend or self._document is None:
+            return
+        active_idx = self._document.active_layer_index()
+        if (active_idx >= 0
+                and self._document.set_layer_lock_alpha(active_idx, lock_alpha=checked)):
+            self.edit_committed.emit()

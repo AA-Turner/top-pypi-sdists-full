@@ -1,0 +1,351 @@
+spec:
+  inputs:
+    minimum_python_version:
+      default: "3.11"
+      description: "Python version for minimum dependency compatibility check"
+      type: string
+    experimental_python_version:
+      default: "3.14"
+      description: "Python version for experimental dependency compatibility check"
+      type: string
+
+---
+
+# -- GWpy test pipeline
+#
+# Test environments are pixi environments defined in pyproject.toml,
+# named <flavour>-<python> (e.g. pypi-py312), and the test commands are
+# (hidden) pixi tasks, so any job can be reproduced locally with, e.g.:
+#
+#     pixi run --environment pypi-py312 ci-test
+#
+
+include:
+  # platform-specific job templates
+  - local: .gitlab/ci/platforms.yml
+
+  # retry script template
+  - local: .gitlab/ci/retry.yml
+
+  # pixi templates
+  - local: .gitlab/ci/pixi.yml
+    inputs:
+      template_name: ".pixi_test"
+
+  # linux system template
+  - local: .gitlab/ci/system.yml
+
+  # compatibility tests (these use uv for the dependency resolution
+  # strategies that pixi doesn't support)
+  - local: .gitlab/ci/compatibility.yml
+    inputs:
+      stage: test
+      minimum_python_version: $[[ inputs.minimum_python_version ]]
+      experimental_python_version: $[[ inputs.experimental_python_version ]]
+      pytest_options: "--color yes --cov gwpy --numprocesses auto gwpy/"
+
+  # measure coverage over all jobs
+  - local: .gitlab/ci/coverage.yml
+
+# -- Lock
+#
+# Solve all environments once, so that every test job uses the same
+# packages (and doesn't spend time re-solving everything)
+#
+
+pixi.lock:
+  extends: .pixi_test
+  stage: check
+  needs: []
+  before_script:
+    - apt-get -yqq update
+    - apt-get -yqq install --no-install-recommends git
+  script:
+    - pixi lock
+  artifacts:
+    paths:
+      - pixi.lock
+
+# -- Templates
+
+# Configure the shell: define the retry function, and set PIXI_ENV to the
+# pixi environment for this job, ${FLAVOUR}-pyXY, from PYTHON_VERSION=X.Y
+# (pixi environment names can't contain dots)
+.pixi_env_sh:
+  before_script:
+    - !reference [.retry_sh, script]
+    - export PIXI_ENV="${FLAVOUR}-py$(echo "${PYTHON_VERSION}" | tr -d .)"
+
+.pixi_env_psh:
+  before_script:
+    - !reference [.retry_psh, script]
+    - $env:PIXI_ENV = "${env:FLAVOUR}-py" + $env:PYTHON_VERSION.Replace('.', '')
+
+.test:
+  extends: .pixi_test
+  stage: test
+  needs:
+    - pixi.lock
+  variables:
+    # the pixi environment is ${FLAVOUR}-pyXY (see .pixi_env_sh), with
+    # PYTHON_VERSION=X.Y from the matrix
+    FLAVOUR: "pypi"
+    # the pixi task to run
+    TEST_TASK: "ci-test"
+    # store coverage in a file named for this job (to be combined later)
+    COVERAGE_FILE: ".coverage-${CI_JOB_NAME_SLUG}"
+    # cache downloaded data
+    GWPY_CACHE: "1"
+    # store caches in .cache
+    XDG_CACHE_HOME: "$CI_PROJECT_DIR/.cache"
+    # ignore X.509 warnings from igwn-auth-utils
+    IGWN_AUTH_UTILS_FIND_X509: "false"
+  script:
+    # Create the cache directory (so that astropy will actually use it)
+    - mkdir -p "${XDG_CACHE_HOME}/astropy"
+    # Install the environment
+    - echo "Installing pixi environment ${PIXI_ENV}..."
+    - retry pixi install --frozen --environment "${PIXI_ENV}"
+    - pixi list --frozen --environment "${PIXI_ENV}"
+    # Run the tests
+    - pixi run --frozen --environment "${PIXI_ENV}" "${TEST_TASK}"
+    # Write the coverage report
+    - pixi run --frozen --environment "${PIXI_ENV}" python -m coverage xml -o coverage.xml
+  artifacts:
+    reports:
+      # warnings
+      codequality: pytest-warnings.json
+      # coverage report
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+      # test report
+      junit: junit.xml
+    paths:
+      - .coverage*
+  cache:
+    # cache GWpy downloaded files
+    - key: "gwpy-${CI_JOB_NAME_SLUG}"
+      paths:
+        - .cache/astropy/download
+
+# Linux (in the pixi image)
+.test_linux:
+  extends:
+    - .test
+    - .linux
+  variables:
+    DEBIAN_FRONTEND: noninteractive
+    # system packages to install (git is needed to version GWpy)
+    APT_PACKAGES: "git"
+  before_script:
+    - !reference [.pixi_env_sh, before_script]
+    - apt-get -yqq update
+    - apt-get -yqq install --no-install-recommends ${APT_PACKAGES}
+
+# macOS
+.test_macos:
+  extends:
+    - .test
+    - .pixi_test_install
+    - .macos
+  before_script:
+    - !reference [.pixi_test_install, before_script]
+    - !reference [.pixi_env_sh, before_script]
+
+# Windows (PowerShell)
+.test_windows:
+  extends:
+    - .test
+    - .pixi_test_install_win
+    - .windows
+  before_script:
+    - !reference [.pixi_test_install_win, before_script]
+    - !reference [.pixi_env_psh, before_script]
+  script:
+    # create the cache directory (so that astropy will actually use it)
+    - New-Item -ItemType Directory -Force -Path "${env:XDG_CACHE_HOME}\astropy" | Out-Null
+    # Install the environment
+    - retry pixi install --frozen --environment $env:PIXI_ENV
+    - pixi list --frozen --environment $env:PIXI_ENV
+    # Run the tests
+    - pixi run --frozen --environment $env:PIXI_ENV $env:TEST_TASK
+    # Write the coverage report
+    - pixi run --frozen --environment $env:PIXI_ENV python -m coverage xml -o coverage.xml
+
+# all development versions
+.dev_test:
+  parallel:
+    matrix:
+      - PYTHON_VERSION:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+          - "3.15"
+
+# only well-supported production versions
+.prod_test:
+  parallel:
+    matrix:
+      - PYTHON_VERSION:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+
+# -- basic tests for new branches without MRs
+#
+# This test matrix provides a sanity check for developers working
+# on new branches to ensure functionality before opening an MR and
+# running the full (expensive) pipeline. Features:
+#   - only runs on Linux on the well-supported Python versions,
+#   - doesn't run the examples
+#   - doesn't include the various dev dependencies
+#
+
+basic_test:
+  extends:
+    - .test_linux
+    - .prod_test
+  variables:
+    FLAVOUR: "basic"
+  rules:
+    - !reference [.linux, rules]
+    - !reference [.rules_basic_test, rules]
+
+# -- python tests
+#
+# Full automated test suite on all supported Python versions for
+# multiple platforms, with all dependencies from PyPI.
+#
+# On macOS and Windows, we only test the well-supported Python versions,
+# ignore the old versions dopped by NEP29, and the latest versions that
+# don't have full compatibility across the dependencies (yet).
+#
+
+python_test_linux:
+  extends:
+    - .test_linux
+    - .dev_test
+  before_script:
+    - !reference [.system_install, before_script]
+    - !reference [.test_linux, before_script]
+  rules:
+    - !reference [.linux, rules]
+    - !reference [.rules_full_test, rules]
+
+python_test_macos:
+  extends:
+    - .test_macos
+    - .prod_test
+  rules:
+    - !reference [.macos, rules]
+    - !reference [.rules_full_test, rules]
+
+python_test_windows:
+  extends:
+    - .test_windows
+    - .prod_test
+  rules:
+    - !reference [.windows, rules]
+    - !reference [.rules_full_test, rules]
+
+# -- conda tests
+#
+# Full test suite using conda packages to provide the widest possible set
+# of dependencies.
+#
+# Runs on the same platforms and Python versions as the full Python
+# tests defined above, after the matching python test has passed.
+#
+
+.conda_test:
+  # only the well-supported versions (overriding the python_test matrix)
+  extends: .prod_test
+  stage: conda
+  variables:
+    FLAVOUR: "conda"
+
+conda_test_linux:
+  extends:
+    - python_test_linux
+    - .conda_test
+  variables:
+    # extra system packages for the LaTeX tests
+    APT_PACKAGES: >-
+      cm-super-minimal
+      dvipng
+      git
+      texlive-fonts-recommended
+      texlive-latex-extra
+  needs:
+    - pixi.lock
+    - job: python_test_linux
+      artifacts: false
+      parallel:
+        matrix:
+          - PYTHON_VERSION: ['$[[ matrix.PYTHON_VERSION ]]']
+  before_script:
+    - !reference [.test_linux, before_script]
+    # initialise credentials
+    - pixi run --frozen --environment "${PIXI_ENV}"
+      bash -ex .gitlab/ci/init-creds.sh
+
+conda_test_macos:
+  extends:
+    - python_test_macos
+    - .conda_test
+  needs:
+    - pixi.lock
+    - job: python_test_macos
+      artifacts: false
+      parallel:
+        matrix:
+          - PYTHON_VERSION: ['$[[ matrix.PYTHON_VERSION ]]']
+
+conda_test_windows:
+  extends:
+    - python_test_windows
+    - .conda_test
+  # allow windows a bit more time for provisioning
+  timeout: 90m
+  needs:
+    - pixi.lock
+    - job: python_test_windows
+      artifacts: false
+      parallel:
+        matrix:
+          - PYTHON_VERSION: ['$[[ matrix.PYTHON_VERSION ]]']
+
+# -- examples tests
+#
+# Full development environment running the examples/ scripts
+#
+# These are allowed to fail, as they are not critical, and failures are
+# often due to transient network issues downloading data, or issues with
+# third-party services.
+#
+# However, they are used in the documentation, so we want to keep an eye
+# on them.
+#
+
+.examples:
+  variables:
+    TEST_TASK: "ci-examples"
+  allow_failure: true
+
+examples_test_linux:
+  extends:
+    - conda_test_linux
+    - .examples
+
+examples_test_macos:
+  extends:
+    - conda_test_macos
+    - .examples
+
+examples_test_windows:
+  extends:
+    - conda_test_windows
+    - .examples

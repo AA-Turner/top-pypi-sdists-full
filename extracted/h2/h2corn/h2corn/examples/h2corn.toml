@@ -1,0 +1,14 @@
+bind = ["127.0.0.1:8000"]
+workers = 4
+
+proxy_headers = true
+trusted_peers = ["127.0.0.1", "::1", "unix"]
+forwarded_fields = ["for", "proto"]
+
+# Rolling worker recycling: each worker retires after handling
+# 50_000–55_000 requests, so retirements stagger naturally.
+max_requests = 50000
+max_requests_jitter = 5000
+
+# Restart workers if they stop sending health-check heartbeats.
+timeout_worker_healthcheck = 30.0

@@ -1,7 +1,6 @@
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from contextlib import suppress
 from typing import Any
 
 from xsdata.exceptions import XmlContextError
@@ -53,7 +52,7 @@ class XmlContext:
         self.attribute_name_generator = attribute_name_generator
         self.class_type = class_types.get_type(class_type)
 
-        self.cache: dict[type, XmlMeta] = {}
+        self.cache: dict[type | tuple[type, str | None], XmlMeta] = {}
         self.xsi_cache: dict[str, list[type]] = defaultdict(list)
         self.models_package = models_package
         self.sys_modules = 0
@@ -81,6 +80,7 @@ class XmlContext:
         clazz: type,
         parent_ns: str | None = None,
         xsi_type: str | None = None,
+        globalns: dict[str, Callable] | None = None,
     ) -> XmlMeta:
         """Build the model metadata for the given class.
 
@@ -90,32 +90,41 @@ class XmlContext:
             xsi_type: if present it means that the given clazz is
                 derived and the lookup procedure needs to check and match a
                 dataclass model to the qualified name instead.
+            globalns: Override the global python namespace
 
         Returns:
             A xml meta instance
         """
-        meta = self.build(clazz, parent_ns)
+        meta = self.build(clazz, parent_ns, globalns)
         subclass = None
         if xsi_type and meta.target_qname != xsi_type:
             subclass = self.find_subclass(clazz, xsi_type)
 
-        return self.build(subclass, parent_ns) if subclass else meta
+        return self.build(subclass, parent_ns, globalns) if subclass else meta
 
     def build_xsi_cache(self) -> None:
         """Index all imported data classes by their xsi:type qualified name."""
-        if len(sys.modules) == self.sys_modules:
+        # Count before the walk, it can miss the classes of a module that another
+        # thread imports in the meantime, and the next call has to walk again.
+        total = len(sys.modules)
+        if total == self.sys_modules:
             return
 
-        self.xsi_cache.clear()
+        # Fill a new dict, other threads can be reading the current one. With a
+        # half-filled cache they fail to find the root class, or silently bind
+        # an xsi:type to its base class and a wildcard to a generic element.
+        xsi_cache: dict[str, list[type]] = defaultdict(list)
         builder = self.get_builder()
         for clazz in self.get_subclasses(object):
             if self.is_binding_model(clazz):
                 meta = builder.build_class_meta(clazz)
 
                 if meta.target_qname:
-                    self.xsi_cache[meta.target_qname].append(clazz)
+                    xsi_cache[meta.target_qname].append(clazz)
 
-        self.sys_modules = len(sys.modules)
+        # Set the count last, it tells other threads that the cache is ready
+        self.xsi_cache = xsi_cache
+        self.sys_modules = total
 
     def is_binding_model(self, clazz: type[T]) -> bool:
         """Return whether the clazz is a binding model.
@@ -141,8 +150,12 @@ class XmlContext:
         if not has_valid_module:
             return False
 
-        return not self.models_package or clazz.__module__.startswith(
-            self.models_package
+        if not self.models_package:
+            return True
+
+        module = clazz.__module__
+        return module == self.models_package or module.startswith(
+            f"{self.models_package}."
         )
 
     def find_types(self, qname: str) -> list[type[T]]:
@@ -176,11 +189,16 @@ class XmlContext:
         types: list[type] = self.find_types(qname)
         return types[-1] if types else None
 
-    def find_type_by_fields(self, field_names: set[str]) -> type[T] | None:
+    def find_type_by_fields(
+        self,
+        field_names: set[str],
+        globalns: dict[str, Callable] | None = None,
+    ) -> type[T] | None:
         """Find a data class that matches best the given list of field names.
 
         Args:
             field_names: A set of field names
+            globalns: Override the global python namespace
 
         Returns:
             The best matching class or None if no matches. The class must
@@ -189,16 +207,15 @@ class XmlContext:
         """
 
         def get_field_diff(clazz: type) -> int:
-            meta = self.cache[clazz]
-            local_names = {var.local_name for var in meta.get_all_vars()}
-            return len(local_names - field_names)
+            meta = self.build(clazz, globalns=globalns)
+            return len(meta.get_field_names() - field_names)
 
         self.build_xsi_cache()
         choices = [
             (clazz, get_field_diff(clazz))
             for types in self.xsi_cache.values()
             for clazz in types
-            if self.local_names_match(field_names, clazz)
+            if self.local_names_match(field_names, clazz, globalns)
         ]
 
         choices.sort(key=lambda x: (x[1], x[0].__name__))
@@ -248,10 +265,13 @@ class XmlContext:
         Returns:
             The class binding metadata instance.
         """
-        if clazz not in self.cache:
-            builder = self.get_builder(globalns)
-            self.cache[clazz] = builder.build(clazz, parent_ns)
-        return self.cache[clazz]
+        meta = self.cache.get(clazz) or self.cache.get((clazz, parent_ns))
+        if meta is None:
+            meta = self.get_builder(globalns).build(clazz, parent_ns)
+            # The parent namespace only matters to classes without their own
+            has_namespace = hasattr(clazz.__dict__.get("Meta"), "namespace")
+            self.cache[clazz if has_namespace else (clazz, parent_ns)] = meta
+        return meta
 
     def build_recursive(self, clazz: type, parent_ns: str | None = None) -> None:
         """Build the binding metadata for the given class and all of its dependencies.
@@ -262,7 +282,7 @@ class XmlContext:
             clazz: The class type
             parent_ns: The inherited parent namespace
         """
-        if clazz not in self.cache:
+        if clazz not in self.cache and (clazz, parent_ns) not in self.cache:
             meta = self.build(clazz, parent_ns)
             for var in meta.get_all_vars():
                 types = var.element_types if var.elements else var.types
@@ -270,7 +290,12 @@ class XmlContext:
                     if self.class_type.is_model(tp):
                         self.build_recursive(tp, meta.namespace)
 
-    def local_names_match(self, names: set[str], clazz: type) -> bool:
+    def local_names_match(
+        self,
+        names: set[str],
+        clazz: type,
+        globalns: dict[str, Callable] | None = None,
+    ) -> bool:
         """Check if the given field names match the given class type.
 
         Silently ignore, typing errors. These classes are from third
@@ -279,21 +304,25 @@ class XmlContext:
         Args:
             names: A set of field names
             clazz: The class type to inspect
+            globalns: Override the global python namespace
 
         Returns:
             Whether the class contains all the field names.
         """
         try:
-            meta = self.build(clazz)
-            local_names = {var.local_name for var in meta.get_all_vars()}
-            return not names.difference(local_names)
+            meta = self.build(clazz, globalns=globalns)
+            return names <= meta.get_field_names()
         except (XmlContextError, NameError, TypeError):
             # The dataclass includes unsupported typing annotations
-            # Let's remove it from xsi_cache
+            # Let's remove it from xsi_cache, with a new list, because this or
+            # another thread can be looping over the current one. Read the cache
+            # once, another thread can replace it in the meantime.
             builder = self.get_builder()
             target_qname = builder.build_class_meta(clazz).target_qname
-            if target_qname and target_qname in self.xsi_cache:
-                self.xsi_cache[target_qname].remove(clazz)
+            xsi_cache = self.xsi_cache
+            if target_qname and target_qname in xsi_cache:
+                types = xsi_cache[target_qname]
+                xsi_cache[target_qname] = [tp for tp in types if tp is not clazz]
 
             return False
 
@@ -310,9 +339,24 @@ class XmlContext:
 
     @classmethod
     def get_subclasses(cls, clazz: type) -> Iterator[type]:
-        """Return an iterator of the given class subclasses."""
-        subclass: type
-        with suppress(TypeError, AttributeError):
-            for subclass in clazz.__subclasses__():
-                yield from cls.get_subclasses(subclass)
-                yield subclass
+        """Return an iterator of the given class subclasses.
+
+        A dataclass with slots replaces the original class, which stays in the
+        subclasses of its parents until the next garbage collection. The two
+        share the mapping of the fields, and the replacement comes last.
+        """
+        try:
+            subclasses: list[type] = clazz.__subclasses__()
+        except (TypeError, AttributeError):
+            return
+
+        if not subclasses:
+            return
+
+        latest = {
+            id(subclass.__dict__.get("__dataclass_fields__", subclass)): subclass
+            for subclass in subclasses
+        }
+        for subclass in latest.values():
+            yield from cls.get_subclasses(subclass)
+            yield subclass

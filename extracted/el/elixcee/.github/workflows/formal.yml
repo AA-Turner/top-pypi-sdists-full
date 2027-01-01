@@ -1,0 +1,53 @@
+name: Formal models
+
+# Only when a model changes, so ordinary PRs do not wait for another runner.
+on:
+  pull_request:
+    paths:
+      - 'formal/**'
+      - 'src/**/*_table.tsv'
+      - '.github/workflows/formal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tla:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download TLC
+        run: curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+      - name: Model check
+        working-directory: formal/tla
+        run: |
+          for spec in EditHistory ParallelZip SafeSave ChangeLog RowReader Recalc; do
+            java -cp /tmp/tla2tools.jar tlc2.TLC -config "$spec.cfg" "$spec.tla"
+          done
+
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check proofs and the expected-value tables
+        working-directory: formal/lean
+        run: |
+          for model in Shift:formula/shift XString:xstring Rect:vm/rect; do
+            lean -DwarningAsError=true "${model%:*}.lean"
+            lean --run "${model%:*}.lean" | diff - "../../src/${model#*:}_table.tsv"
+          done

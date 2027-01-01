@@ -32,6 +32,7 @@ from pydantic import (
     PrivateAttr,
     SerializationInfo,
     ValidationError,
+    ValidationInfo,
     field_serializer,
     model_validator,
 )
@@ -41,7 +42,9 @@ from .parse_context import get_parse_context
 from .parsing.property import ParsedProperty, ParsedPropertyParameter
 from .parsing.component import ParsedComponent
 from .types.data_types import (
+    CROSS_PROPERTY_PARAMS,
     DATA_TYPE,
+    PropertyModel,
     expand_property_items,
     get_field_type_info,
     get_property_spec,
@@ -49,12 +52,17 @@ from .types.data_types import (
 )
 from .types.duration import Duration
 from .types.extra import ExtraComponent, encode_extra_component, parse_extra_component
-from .types.period import Period
+from .types.parsing import (
+    ATTR_ORDER,
+    sort_properties_by_order,
+    validate_standard_params,
+)
+from .types.period import Period, parse_period_fields
+from .types.uri import Uri
 from .util import (
     disambiguate_fall_back_end,
     parse_date_and_datetime,
     parse_date_and_datetime_list,
-    parse_rdate_list,
 )
 from .exceptions import CalendarParseError
 
@@ -75,16 +83,107 @@ _LOGGER = logging.getLogger(__name__)
 
 ATTR_VALUE = "VALUE"
 ATTR_LABEL = "LABEL"
+ATTR_DERIVED = "DERIVED"
+
+
 _EMPTY_RAW_PROPERTIES: Mapping[str, tuple[ParsedProperty, ...]] = MappingProxyType({})
+
+
+def _extract_preserved_params(
+    key: str,
+    props: list[ParsedProperty],
+    allowed: frozenset[str] | None,
+) -> list[list[ParsedPropertyParameter] | None] | None:
+    """Extract parameters to preserve for a wire property list.
+
+    When `allowed` is `None`, preserves all non-`VALUE` parameters (for TEXT/URI
+    fields). Otherwise preserves `X-*` extension parameters (RFC 5545 §3.2) and
+    names in `allowed` (cross-property parameters on non-`PropertyModel` fields).
+    """
+    if not any(prop.params for prop in props):
+        return None
+
+    def _keep(param: ParsedPropertyParameter) -> bool:
+        if allowed is None:
+            return param.name.upper() != ATTR_VALUE
+        return param.name.startswith(("X-", "x-")) or param.name.upper() in allowed
+
+    if not any(_keep(p) for prop in props if prop.params for p in prop.params):
+        return None
+    return [
+        [p for p in prop.params or () if _keep(p)] or None
+        for prop in expand_property_items(key, props)
+    ]
+
+
+def _drop_property_model_slots(
+    instance: ComponentModel,
+    property_params: dict[str, list[list[ParsedPropertyParameter] | None]],
+) -> dict[str, list[list[ParsedPropertyParameter] | None]]:
+    """Drop captured param slots for union items parsed as `PropertyModel`.
+
+    Union fields (e.g. `rdate: list[date | datetime | Period]`) can contain
+    `PropertyModel` items that already own their unmodeled parameters;
+    clearing those slots prevents duplicating parameters onto sibling items.
+    """
+    all_fields = type(instance)._all_fields()
+    result: dict[str, list[list[ParsedPropertyParameter] | None]] = {}
+    for key, slots in property_params.items():
+        field_val = getattr(instance, all_fields[key])
+        items = field_val if isinstance(field_val, list) else [field_val]
+        filtered = [
+            None if idx < len(items) and isinstance(items[idx], PropertyModel) else slot
+            for idx, slot in enumerate(slots)
+        ]
+        if any(filtered):
+            result[key] = filtered
+    return result
 
 
 DateOrDateTime = Annotated[
     datetime.date | datetime.datetime,
     BeforeValidator(parse_date_and_datetime),
 ]
+
+
+def _parse_rdate_list(values: Sequence[Any], info: ValidationInfo) -> list[Any]:
+    """Coerce RDATE values and anchor floating PERIODs to `dtstart.tzinfo`."""
+    dtstart = info.data.get("dtstart")
+    dtstart_tz = dtstart.tzinfo if isinstance(dtstart, datetime.datetime) else None
+    results: list[Any] = []
+    for val in values:
+        if isinstance(val, str) and "/" in val:
+            item: Any = {"value": val}
+        elif isinstance(val, dict) and "value" in val:
+            item = val
+        else:
+            results.append(parse_date_and_datetime(val))
+            continue
+        if dtstart_tz is not None:
+            # Anchor floating RDATE periods before Period._validate_period so DST
+            # fall-back ends can disambiguate to fold=1 prior to end > start checks.
+            parsed = parse_period_fields(item)
+            start = parsed.get("start")
+            end = parsed.get("end")
+            if (
+                isinstance(start, datetime.datetime)
+                and start.tzinfo is None
+                and (
+                    end is None
+                    or (isinstance(end, datetime.datetime) and end.tzinfo is None)
+                )
+            ):
+                parsed["start"] = start.replace(tzinfo=dtstart_tz)
+                if isinstance(end, datetime.datetime):
+                    parsed["end"] = end.replace(tzinfo=dtstart_tz)
+            item = parsed
+        results.append(item)
+    return results
+
+
 RDateList = Annotated[
     list[datetime.date | datetime.datetime | Period],
-    BeforeValidator(parse_rdate_list),
+    BeforeValidator(_parse_rdate_list),
 ]
 ExDateList = Annotated[
     list[datetime.date | datetime.datetime],
@@ -389,6 +488,7 @@ class ComponentModel(BaseModel):
     """Abstract class for rfc5545 component model."""
 
     _eq_ignored_private_attrs: ClassVar[frozenset[str]] = frozenset({"_raw_properties"})
+    _single_instance_order_allowed: ClassVar[frozenset[str]] = frozenset()
     _property_params: dict[str, list[list[ParsedPropertyParameter] | None]] = (
         PrivateAttr(default_factory=dict)
     )
@@ -465,8 +565,10 @@ class ComponentModel(BaseModel):
         # Make a deep copy since deletion may update this objects recurrence rules
         new_item_copy = self.model_copy(update=update, deep=True)
         # Create a new object using the constructor to ensure we're performing
-        # validation on the new object.
-        copied = self.__class__(**new_item_copy.model_dump())
+        # validation on the new object while preserving nested private attrs.
+        copied = self.__class__(
+            **{name: getattr(new_item_copy, name) for name in type(self).model_fields}
+        )
         # Carry forward preserved parameters for untouched fields, dropping any
         # whose value was replaced in `update` (keyed by ICS alias).
         if self._property_params or self._raw_properties:
@@ -525,6 +627,22 @@ class ComponentModel(BaseModel):
         return result
 
     @classmethod
+    @cache
+    def _component_field_names(cls) -> tuple[str, ...]:
+        """Return Python field names on `cls` whose values are child ComponentModel lists."""
+        return tuple(
+            name
+            for name, field in cls.model_fields.items()
+            if (type_info := get_field_type_info(field.annotation)).is_repeated
+            and isinstance(type_info.annotation, type)
+            and issubclass(type_info.annotation, ComponentModel)
+        )
+
+    @classmethod
+    def _sort_parsed_components(cls, items: list[Any]) -> None:
+        """Hook for subclasses that order sibling components on parse (e.g. PARTICIPANT)."""
+
+    @classmethod
     def _component_to_dict(cls, component: ParsedComponent) -> dict[str, Any]:
         """Convert a ParsedComponent tree into a Pydantic input dict for this model."""
         strict = not get_parse_context().compat.allow_lenient_stream
@@ -536,6 +654,8 @@ class ComponentModel(BaseModel):
                     f"The calendar is not valid: {prop.name.upper()} must be a component block"
                 )
             result.setdefault(prop.name, []).append(prop)
+        for prop_list in result.values():
+            sort_properties_by_order(prop_list)
 
         has_extra_components = "extra_components" in cls.model_fields
         extra_components: list[ExtraComponent] = []
@@ -550,6 +670,9 @@ class ComponentModel(BaseModel):
                 )
             elif has_extra_components:
                 extra_components.append(parse_extra_component(subcomponent))
+        for child_name, child_cls in child_models.items():
+            if (children := result.get(child_name)) and len(children) > 1:
+                child_cls._sort_parsed_components(children)
         if extra_components:
             result["extra_components"] = extra_components
         return result
@@ -557,88 +680,71 @@ class ComponentModel(BaseModel):
     @classmethod
     @cache
     def _text_field_keys(cls) -> frozenset[str]:
-        """Return property keys whose field type is TEXT (str / list[str])."""
+        """Return property keys whose field type is TEXT or URI (str / Uri)."""
         return frozenset(
             field.alias or name
             for name, field in cls.model_fields.items()
-            if get_field_type_info(field.annotation).annotation is str
+            if get_field_type_info(field.annotation).annotation in (str, Uri)
         )
 
     @classmethod
     @cache
-    def _label_capturable_keys(cls) -> frozenset[str]:
-        """Return non-TEXT model property keys that do not already model LABEL."""
+    def _cross_param_capturable(cls) -> dict[str, frozenset[str]]:
+        """Map non-TEXT, non-PropertyModel keys to cross-property params to preserve."""
         excluded = (
             cls._text_field_keys()
             | cls._component_fields().keys()
             | {"extras", "extra_components"}
         )
-        result: set[str] = set()
+        result: dict[str, frozenset[str]] = {}
         for name, field in cls.model_fields.items():
             key = field.alias or name
             if key in excluded:
                 continue
             ann = get_field_type_info(field.annotation).annotation
-            if (
-                isinstance(ann, type)
-                and issubclass(ann, BaseModel)
-                and any(
-                    (f.alias or fname).upper() == ATTR_LABEL
-                    for fname, f in ann.model_fields.items()
-                )
-            ):
+            if isinstance(ann, type) and issubclass(ann, PropertyModel):
                 continue
-            result.add(key)
-        return frozenset(result)
+            result[key] = CROSS_PROPERTY_PARAMS
+        return result
 
     @model_validator(mode="wrap")
     @classmethod
     def _capture_property_params(
         cls, values: Any, handler: ModelWrapValidatorHandler[Self]
     ) -> Self:
-        """Preserve TEXT field parameters and cross-property LABEL parameters for round-tripping."""
+        """Preserve TEXT/URI params, cross-property LABEL/ORDER/DERIVED, and X-* params."""
+        if not isinstance(values, dict):
+            return handler(values)
+
+        text_keys = cls._text_field_keys()
+        cross_capturable = cls._cross_param_capturable()
+        retain_raw = get_parse_context().retain_raw_properties
         property_params: dict[str, list[list[ParsedPropertyParameter] | None]] = {}
-        raw_properties: dict[str, tuple[ParsedProperty, ...]] | None = None
-        if isinstance(values, dict):
-            text_keys = cls._text_field_keys()
-            label_keys = cls._label_capturable_keys()
-            if get_parse_context().retain_raw_properties:
-                raw_properties = {}
-            for key, value in values.items():
-                if (
-                    raw_properties is None
-                    and key not in text_keys
-                    and key not in label_keys
-                ):
-                    continue
-                if not (
-                    isinstance(value, list)
-                    and value
-                    and isinstance(value[0], ParsedProperty)
-                ):
-                    continue
-                if key in text_keys:
-                    params_list = [
-                        [p for p in prop.params or () if p.name.upper() != ATTR_VALUE]
-                        or None
-                        for prop in expand_property_items(key, value)
-                    ]
-                    if any(params_list):
-                        property_params[key] = params_list
-                elif key in label_keys and any(
-                    prop.get_parameter(ATTR_LABEL) is not None for prop in value
-                ):
-                    # RFC 7986 §6.4: preserve LABEL across non-CONFERENCE typed properties.
-                    property_params[key] = [
-                        [p for p in prop.params or () if p.name.upper() == ATTR_LABEL]
-                        or None
-                        for prop in expand_property_items(key, value)
-                    ]
-                if raw_properties is not None:
-                    raw_properties[key.lower()] = tuple(value)
+        raw_properties: dict[str, tuple[ParsedProperty, ...]] = {}
+
+        for key, value in values.items():
+            if not (
+                isinstance(value, list)
+                and value
+                and isinstance(value[0], ParsedProperty)
+            ):
+                continue
+            if retain_raw:
+                raw_properties[key.lower()] = tuple(value)
+            if key in text_keys:
+                slots = _extract_preserved_params(key, value, None)
+            elif (allowed := cross_capturable.get(key)) is not None:
+                slots = _extract_preserved_params(key, value, allowed)
+            else:
+                continue
+            if slots:
+                property_params[key] = slots
+
         instance = handler(values)
         if property_params:
-            instance._property_params = property_params
+            property_params = _drop_property_model_slots(instance, property_params)
+            if property_params:
+                instance._property_params = property_params
         if raw_properties:
             instance._raw_properties = raw_properties
         return instance
@@ -656,6 +762,22 @@ class ComponentModel(BaseModel):
                 and value
                 and isinstance(value[0], ParsedProperty)
             ):
+                is_repeated = (
+                    field_name == "extras"
+                    or get_field_type_info(field.annotation).is_repeated
+                )
+                for prop in value:
+                    if not prop.params:
+                        continue
+                    validate_standard_params(prop)
+                    if (
+                        not is_repeated
+                        and key not in cls._single_instance_order_allowed
+                        and prop.get_parameter_value(ATTR_ORDER) is not None
+                    ):
+                        raise ValueError(
+                            f"Parameter 'ORDER' must not be applied to single-instance property '{key.upper()}'"
+                        )
                 parsed_properties = cls._parse_property(field, key, value)
                 if field_name == "extras":
                     key = "extras"
@@ -665,6 +787,31 @@ class ComponentModel(BaseModel):
                 new_values[key] = value
 
         return new_values
+
+    @classmethod
+    @cache
+    def _single_instance_order_fields(cls) -> tuple[str, ...]:
+        """Return single-instance field names whose BaseModel type declares `order`."""
+        return tuple(
+            name
+            for name, field in cls.model_fields.items()
+            if not (type_info := get_field_type_info(field.annotation)).is_repeated
+            and isinstance(type_info.annotation, type)
+            and issubclass(type_info.annotation, BaseModel)
+            and "order" in type_info.annotation.model_fields
+        )
+
+    @model_validator(mode="after")
+    def _validate_no_order_on_single_instance_models(self) -> Self:
+        """Reject `order` on single-instance BaseModel fields (e.g. `organizer`) per RFC 9073 §5.1."""
+        for name in type(self)._single_instance_order_fields():
+            val = getattr(self, name)
+            if val is not None and val.order is not None:
+                key = (type(self).model_fields[name].alias or name).upper()
+                raise ValueError(
+                    f"Parameter 'ORDER' must not be applied to single-instance property '{key}'"
+                )
+        return self
 
     def __encode_component_root__(self) -> ParsedComponent:
         """Encode the calendar stream as an rfc5545 iCalendar content."""

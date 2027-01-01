@@ -193,10 +193,15 @@ class EnumInstanceHook(ClassInstanceHookBase):
 			return dct
 		if '__enum__' not in dct:
 			return dct
+		from enum import Flag
 		cls_lookup_map = properties.get('cls_lookup_map', {})
 		mod, name = dct['__enum__']['__enum_instance_type__']
 		Cls = self.get_cls_from_instance_type(mod, name, cls_lookup_map=cls_lookup_map)
-		return Cls[dct['__enum__']['name']]
+		member_name = dct['__enum__']['name']
+		if 'value' in dct['__enum__'] and issubclass(Cls, Flag) and member_name not in Cls.__members__:
+			# A combination of flags, like `Perm.R | Perm.W`, is not a named member.
+			return Cls(dct['__enum__']['value'])
+		return Cls[member_name]
 
 
 class ClassInstanceHook(ClassInstanceHookBase):
@@ -270,6 +275,13 @@ def _pandas_column(data, type_name, categories=None):
 	return Series(data, dtype=dtype).array
 
 
+def _pandas_index(indx, meta):
+	if 'multiindex' in meta:
+		from pandas import MultiIndex
+		return MultiIndex.from_tuples([tuple(values) for values in indx], names=meta['multiindex'])
+	return indx
+
+
 def pandas_hook(dct):
 	if not isinstance(dct, dict):
 		return dct
@@ -291,7 +303,7 @@ def pandas_hook(dct):
 			data[name] = _pandas_column(dct[str(name)], tp, cats)
 		return DataFrame(
 			data=data,
-			index=indx,
+			index=_pandas_index(indx, meta),
 			columns=meta['column_order'],
 			# mixed `dtypes` argument not supported, so use duct of numpy arrays
 		)
@@ -303,7 +315,7 @@ def pandas_hook(dct):
 		data = _pandas_column(dct['data'], meta['type'], meta.get('categories'))
 		return Series(
 			data=data,
-			index=indx,
+			index=_pandas_index(indx, meta),
 			name=meta['name'],
 			dtype=data.dtype if 'categories' in meta else pandas_dtype(meta['type']),
 		)

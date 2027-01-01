@@ -10,6 +10,7 @@ from PIL import Image
 from ..const import JPEG_QUALITY_ENCODINGS, Encoding
 from ..pixelformat import TPIXEL_FORMAT, PixelFormat, tpixel_bytes
 from .base import WholeRectDecoder
+from .buffer import packed_index_tables
 from .errors import DecodeError
 
 STREAMS = 4
@@ -34,15 +35,6 @@ MAX_WIDTH = 2048
 
 # A palette entry is one TPIXEL, so bpp of 8/16/24/32 covers every width.
 _BAND_MODES = {2: "LA", 3: "RGB", 4: "RGBA"}
-
-
-@lru_cache(maxsize=64)
-def _mono_table(zero: bytes, one: bytes) -> Tuple[bytes, ...]:
-    """Each of the 256 bytes a 1-bit row can hold, as its 8 pixels, MSB first."""
-    return tuple(
-        b"".join(one if byte & (0x80 >> bit) else zero for bit in range(8))
-        for byte in range(256)
-    )
 
 
 @lru_cache(maxsize=64)
@@ -89,9 +81,7 @@ class TightDecoder(WholeRectDecoder):
             return bytes(pixel) * (width * height), _output_format(pixel_format)
 
         if width > MAX_WIDTH:
-            raise DecodeError(
-                f"Tight rectangle is {width} pixels wide, over the {MAX_WIDTH} limit"
-            )
+            raise DecodeError(f"Tight rectangle is {width} pixels wide, over the {MAX_WIDTH} limit")
 
         if comp_ctl == JPEG:
             if not self._jpeg_offered:
@@ -132,7 +122,7 @@ class TightDecoder(WholeRectDecoder):
             palette_size = (yield 1)[0] + 1
             raw = yield palette_size * tbytes
             # A tuple so the derived translation tables can be cached on it.
-            palette = tuple(raw[i * tbytes:(i + 1) * tbytes] for i in range(palette_size))
+            palette = tuple(raw[i * tbytes : (i + 1) * tbytes] for i in range(palette_size))
             # 2 colours pack 1 bit/pixel padded to a byte per row (section 5).
             row_size = (width + 7) // 8 if palette_size == 2 else width
         elif filter_id == FILTER_GRADIENT:
@@ -209,9 +199,7 @@ class TightDecoder(WholeRectDecoder):
             break
 
         if len(out) != size:
-            raise DecodeError(
-                f"Tight stream {stream_id} produced {len(out)} bytes, wanted {size}"
-            )
+            raise DecodeError(f"Tight stream {stream_id} produced {len(out)} bytes, wanted {size}")
         return bytes(out)
 
     @staticmethod
@@ -222,16 +210,14 @@ class TightDecoder(WholeRectDecoder):
             return b""
 
         if len(palette) == 2:
-            table = _mono_table(palette[0], palette[1])
+            table = packed_index_tables(palette, 1)[0]
             pixels = b"".join(map(table.__getitem__, data))
             stride = width * len(palette[0])
             padded = row_size * 8 * len(palette[0])
             if padded == stride:
                 return pixels
             # Expanding whole bytes overshoots each row's padding (section 5).
-            return b"".join(
-                pixels[row * padded:row * padded + stride] for row in range(height)
-            )
+            return b"".join(pixels[row * padded : row * padded + stride] for row in range(height))
 
         channels, defined = _palette_tables(palette)
         # translate() with no table deletes every defined index, so a

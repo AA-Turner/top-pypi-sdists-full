@@ -1,0 +1,1 @@
+import{t as e}from"./inert-qtIXYEDy.js";function t(t){return t===null||!t.isConnected||t.closest(`${e}, [hidden], [aria-hidden='true']`)!==null||t.disabled===!0?!1:t.checkVisibility?.()??!0}export{t};

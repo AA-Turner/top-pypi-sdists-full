@@ -12,7 +12,7 @@ from typing import List, Optional, Tuple, Union
 
 import pandas as pd
 
-from edgar.ownership.core import describe_ownership, safe_numeric
+from edgar.ownership.core import base_form, describe_ownership, safe_numeric
 from edgar.ownership.html_render import ownership_to_html
 from edgar.ownership.models import (
     Footnotes,
@@ -307,7 +307,7 @@ class Ownership:
 
     def get_ownership_summary(self) -> Union[InitialOwnershipSummary, TransactionSummary]:
         """Get the appropriate summary based on form type"""
-        if self.form == "3":
+        if base_form(self.form) == "3":
             # Form 3 - Initial ownership statement
             return InitialOwnershipSummary(
                 reporting_date=self.reporting_period,
@@ -397,7 +397,9 @@ class Ownership:
     @classmethod
     def from_xml(cls,
                  content: str):
-        return cls(**cls.parse_xml(content))
+        # Ownership parses to fields, while Form3, Form4 and Form5 already build the form.
+        parsed = cls.parse_xml(content)
+        return parsed if isinstance(parsed, cls) else cls(**parsed)
 
     @classmethod
     def parse_xml(cls,

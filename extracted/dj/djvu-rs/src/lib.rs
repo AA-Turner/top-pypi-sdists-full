@@ -1,13 +1,20 @@
 //! Pure-Rust DjVu decoder written from the DjVu v3 public specification.
 //!
-//! This crate implements the full DjVu v3 document format in safe Rust,
+//! This crate implements the full DjVu v3 document format,
 //! including IFF container parsing, JB2 bilevel decoding, IW44 wavelet
 //! decoding, BZZ decompression, text layer extraction, and annotation parsing.
 //! All algorithms are written from the public DjVu spec with no GPL code.
 //!
+//! `unsafe` code is denied by default (`#![deny(unsafe_code)]`). It is allowed
+//! only in a few places, each marked `#[allow(unsafe_code)]`:
+//! SIMD kernels and unchecked inner loops in the IW44 wavelet/colour code, the
+//! JB2 direct-bitmap encoder and the RGB-to-RGBA render helper; the optional
+//! `mmap` file mapping; the `wasm` zero-copy pixel view; and the optional `ffi`
+//! C ABI.
+//!
 //! # Key public types
 //!
-//! - [`DjVuError`] — top-level error enum (wraps [`IffError`], etc.)
+//! - [`Error`] — error type of the [`Document`]/[`Page`] facade (wraps [`DocError`] and [`djvu_render::RenderError`])
 //! - [`IffError`] — errors from the IFF container parser
 //! - [`PageInfo`] — page metadata parsed from the INFO chunk
 //! - [`Rotation`] — page rotation enum (None, Ccw90, Rot180, Cw90)
@@ -53,13 +60,17 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![deny(unsafe_code)]
+// Rust 1.101 resolves the links of a module's `//!` docs in the module itself,
+// older versions in the parent. A link that names its full path works in both,
+// but one of the two always calls that path redundant.
+#![allow(rustdoc::redundant_explicit_links)]
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 
 // Compile every ```rust block in README.md and docs/guide.md as a doctest, so
 // the docs cannot drift from the public API (the `from_mmap` class of
 // staleness). Gated on the feature union the examples need; exercised by
-// `cargo test --doc --features cli,tiff,async,serde,image,epub`
+// `cargo test --doc --features cli,tiff,async,serde,image-0_25,epub`
 // in scripts/check.sh and CI (nextest does not run doctests).
 #[cfg(all(
     doctest,
@@ -67,7 +78,7 @@ extern crate alloc;
     feature = "tiff",
     feature = "async",
     feature = "serde",
-    feature = "image",
+    feature = "image-0_25",
     feature = "epub"
 ))]
 #[doc = include_str!("../README.md")]
@@ -79,7 +90,7 @@ pub struct ReadmeDoctests;
     feature = "tiff",
     feature = "async",
     feature = "serde",
-    feature = "image",
+    feature = "image-0_25",
     feature = "epub"
 ))]
 #[doc = include_str!("../docs/guide.md")]
@@ -98,10 +109,8 @@ pub struct MigrationDoctests;
 /// IFF container parser (phase 1, written from spec).
 pub mod iff;
 
-/// Typed error hierarchy for the new implementation (phase 1).
-///
-/// Key types: `DjVuError`, `IffError`, `BzzError`, `Jb2Error`, `Iw44Error`,
-/// `LegacyError`. See also `text::TextError` and `annotation::AnnotationError`.
+/// Error types of the codec layers: `IffError`, `BzzError`, `Jb2Error`,
+/// `Iw44Error`. See also `text::TextError` and `annotation::AnnotationError`.
 pub mod error;
 
 /// INFO chunk parser (phase 1).
@@ -121,11 +130,6 @@ pub(crate) use djvu_zp as zp_impl;
 /// (DIRM, NAVM, ANTz chunks).
 #[allow(dead_code)]
 pub mod bzz;
-
-/// Compatibility alias for the former `bzz_new` module name. The `_new` suffix
-/// fossilised the codec-extraction migration (there was a pre-extraction
-/// `bzz.rs`); the module is now simply [`bzz`]. Prefer `bzz` in new code.
-pub use bzz as bzz_new;
 
 /// BZZ compressor — encoding counterpart to `bzz`.
 #[cfg(feature = "std")]
@@ -154,11 +158,6 @@ pub mod jb2;
 /// RGB conversion happens only in `iw44::Iw44Image::to_rgb`.
 pub mod iw44;
 
-/// Compatibility alias for the former `iw44_new` module name. The `_new` suffix
-/// fossilised the codec-extraction migration; the module is now simply
-/// [`iw44`]. Prefer `iw44` in new code.
-pub use iw44 as iw44_new;
-
 /// IW44 wavelet encoder — produces BG44/FG44/TH44 chunk payloads.
 ///
 /// Provides [`iw44_encode::encode_iw44_color`] and [`iw44_encode::encode_iw44_gray`].
@@ -178,8 +177,7 @@ pub mod jb2_encode;
 /// FGbz foreground-palette encoder — produces FGbz chunk payloads.
 ///
 /// Provides [`fgbz_encode::encode_fgbz`] (palette + optional per-blit
-/// index table) and [`fgbz_encode::decode_fgbz`] (inverse), plus the
-/// [`fgbz_encode::FgbzColor`] palette-entry type.
+/// index table) and the [`fgbz_encode::FgbzColor`] palette-entry type.
 #[cfg(feature = "std")]
 pub mod fgbz_encode;
 
@@ -255,9 +253,10 @@ pub mod component_graph;
 
 /// Layered, non-rendering DjVu document validation.
 ///
-/// Structural, dependency, and codec checks are available now. Semantic and
-/// resource layers are reserved for later validator slices so callers can rely
-/// on a stable finding schema from the first release.
+/// Structural, dependency, codec, and resource checks are available. The
+/// resource layer is header-only and enforces a [`resource_limits::ResourceLimits`]
+/// budget (the limit types live in [`resource_limits`]). The semantic layer is
+/// part of the finding schema but has no checks yet.
 #[cfg(feature = "std")]
 pub mod validate;
 
@@ -272,12 +271,10 @@ pub mod semantic_diff;
 /// render: whole page or region, full / progressive / coarse quality,
 /// resource limits, cancellation (`djvu_render::CancelToken`), and the
 /// composited-tile cache, written to a pixmap, a buffer, or a row sink.
-/// The `render_*` functions below are shorthands for common requests.
 ///
 /// Also provides `djvu_render::RenderOptions`, `djvu_render::RenderRect`,
-/// `djvu_render::render_into`, `djvu_render::render_pixmap`,
-/// `djvu_render::render_region`, `djvu_render::render_coarse`, and
-/// `djvu_render::render_progressive`.
+/// and `djvu_render::render_pixmap`, the shorthand for a whole page at full
+/// quality.
 pub mod djvu_render;
 
 /// Page render size in native and display orientation — the one translation
@@ -367,7 +364,20 @@ mod export_common;
 #[cfg(feature = "std")]
 pub mod export_control;
 
-/// Test-only sinks for exercising streaming exporter failure contracts.
+/// The export job (which pages, at what size, how the run ends) that the PDF,
+/// EPUB, CBZ, and TIFF writers run.
+#[cfg(all(
+    feature = "std",
+    any(feature = "pdf", feature = "epub", feature = "cbz", feature = "tiff")
+))]
+mod export_job;
+
+/// Which bookmarks a PDF or EPUB export keeps when it writes a page
+/// selection, or stops at a cancel, and where each one points.
+#[cfg(all(feature = "std", any(feature = "pdf", feature = "epub")))]
+mod export_outline;
+
+/// Test-only sinks and observers for the export tests.
 #[cfg(all(test, feature = "std"))]
 pub(crate) mod export_test_support;
 
@@ -432,7 +442,7 @@ pub mod export_async;
 /// first-class image sources in the `image` crate ecosystem.
 ///
 /// Key types: [`image_compat::DjVuDecoder`], [`image_compat::ImageCompatError`].
-#[cfg(feature = "image")]
+#[cfg(feature = "image-0_25")]
 pub mod image_compat;
 
 /// hOCR and ALTO XML serialization for the text layer.
@@ -457,7 +467,7 @@ pub mod ocr;
 #[cfg(feature = "ocr-tesseract")]
 pub mod ocr_tesseract;
 
-/// Experimental ONNX OCR helper via tract (requires `ocr-onnx` feature).
+/// **Experimental:** ONNX OCR helper via tract (requires the `ocr-onnx` feature).
 #[cfg(feature = "ocr-onnx")]
 pub mod ocr_onnx;
 
@@ -477,32 +487,36 @@ pub mod navm_encode;
 pub mod smmr;
 
 /// Chunk-encoder seam — one `(id, payload)` interface ([`chunk_encode::ChunkEncoder`])
-/// over the per-chunk encoders, with a single [`chunk_encode::EncodeError`]
+/// over the per-chunk encoders, with a single [`chunk_encode::ChunkEncodeError`]
 /// discipline (no panic, no silent truncation).
 #[cfg(feature = "std")]
 pub mod chunk_encode;
 
+// Binding tier, not part of the Rust API: see the module docs.
 #[cfg(feature = "wasm")]
+#[doc(hidden)]
 pub mod wasm;
 
 /// Shared core for the foreign-language bindings (`ffi` and `wasm`).
 ///
-/// Owns the open→size→render→text flow and the `DjVuError`→`(code, message)`
+/// Owns the open→size→render→text flow and the error→`(code, message)`
 /// taxonomy; `ffi` and `wasm` are thin target-specific caps over it.
-#[cfg(feature = "std")]
+#[cfg(any(feature = "ffi", feature = "wasm"))]
 mod foreign;
 
-/// C FFI bindings for foreign language integration.
+/// **Experimental:** C FFI bindings, behind the `ffi` feature.
 ///
 /// Provides `extern "C"` functions with no-panic guarantees.
 /// Key functions: `djvu_doc_open`, `djvu_doc_free`, `djvu_page_render`,
-/// `djvu_pixmap_free`, `djvu_page_text`.
-#[cfg(feature = "std")]
+/// `djvu_pixmap_free`, `djvu_page_text`. No C header is shipped yet; the
+/// functions, their error codes and `DjvuError`'s layout may change in any
+/// release until the C API is declared stable.
+#[cfg(feature = "ffi")]
 #[allow(unsafe_code)]
 pub mod ffi;
 
-// Re-export new phase-1 error types
-pub use error::{BzzError, DjVuError, IffError, Iw44Error, Jb2Error};
+// Re-export the codec error types
+pub use error::{BzzError, IffError, Iw44Error, Jb2Error};
 
 // Re-export new phase-3 document model
 pub use djvu_document::{
@@ -521,11 +535,16 @@ pub use editor::{
 // Re-export the bundled component-graph API for callers that do not need to
 // distinguish the module from the rest of the high-level document API.
 #[cfg(feature = "std")]
-pub use component_graph::{ComponentGraph, ComponentNode, ComponentNodeKind, GraphError};
+pub use component_graph::{
+    ComponentGraph, ComponentNode, ComponentNodeKind, GraphError, GraphIssue,
+};
 
 /// Re-export the semantic diff API for callers that prefer the crate root.
 #[cfg(feature = "std")]
-pub use semantic_diff::{PlaneDiff, PlaneStatus, SemanticDiff, semantic_diff};
+pub use semantic_diff::{
+    ParsePlaneError, Plane, PlaneDiff, PlaneStatus, SemanticDiff, SemanticDiffOptions,
+    semantic_diff,
+};
 
 pub use resource_limits::{
     DEFAULT_MAX_RENDER_PIXELS, ParseOptions, ResourceLimitAxis, ResourceLimitExceeded,
@@ -564,18 +583,75 @@ pub use pixmap::{GrayPixmap, Pixmap, PixmapError};
 #[cfg(feature = "std")]
 pub use text::{TextLayer, TextZone, TextZoneKind};
 
-// Bookmark type alias — same shape as DjVuBookmark
+/// A table-of-contents entry. Alias of [`DjVuBookmark`], the type returned by
+/// [`Document::bookmarks`].
 #[cfg(feature = "std")]
 pub type Bookmark = DjVuBookmark;
 
-// Legacy error type (re-exported from legacy_error module included via error.rs)
+/// Error type of the [`Document`] / [`Page`] facade.
+///
+/// Each variant carries the typed error of the layer that failed, so nothing
+/// is flattened into a string: match on [`Error::Doc`] / [`Error::Render`] to
+/// reach a [`DocError`] or a [`RenderError`](djvu_render::RenderError), or
+/// walk [`source()`](std::error::Error::source). A configured resource limit
+/// that was hit is also available directly through
+/// [`Error::resource_limit`].
+///
+/// `Doc` and `Render` are transparent: their `Display` and `source()` are
+/// those of the wrapped error.
 #[cfg(feature = "std")]
-pub use error::LegacyError as Error;
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// Reading the document bytes failed ([`Document::open`],
+    /// [`Document::from_reader`], …).
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// Parsing the document or decoding a page component failed.
+    #[error(transparent)]
+    Doc(#[from] DocError),
+
+    /// Rendering a page failed.
+    #[error(transparent)]
+    Render(#[from] djvu_render::RenderError),
+
+    /// [`ThumbnailStrategy::Th44Only`] was asked for a page without an
+    /// embedded `TH44` thumbnail.
+    #[error("page {page} has no embedded TH44 thumbnail (Th44Only strategy)")]
+    NoThumbnail {
+        /// Zero-based index of the page.
+        page: usize,
+    },
+}
+
+#[cfg(feature = "std")]
+impl Error {
+    /// The configured resource limit this error reports, if it is one.
+    ///
+    /// Looks through [`DocError::ResourceLimit`],
+    /// [`RenderError::ResourceLimit`](djvu_render::RenderError::ResourceLimit)
+    /// and a document error inside a render error.
+    pub fn resource_limit(&self) -> Option<&ResourceLimitExceeded> {
+        match self {
+            Error::Doc(DocError::ResourceLimit(e))
+            | Error::Render(djvu_render::RenderError::ResourceLimit(e))
+            | Error::Render(djvu_render::RenderError::Doc(DocError::ResourceLimit(e))) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 /// A parsed DjVu document. Owns the parsed structure.
 ///
 /// Parsing happens once at construction time. All subsequent `page()` and
 /// `render()` calls reuse the parsed chunk tree with zero re-parsing overhead.
+///
+/// `Document` is the simple facade for opening a file and rendering its pages;
+/// it reports errors as [`Error`]. [`DjVuDocument`] is the full interface:
+/// it gives access to every layer and chunk, and it is what the export,
+/// editing and async APIs take. [`Document::inner`] returns the
+/// `DjVuDocument` behind a `Document`. Both types are stable in 1.x.
 #[cfg(feature = "std")]
 pub struct Document {
     doc: DjVuDocument,
@@ -598,8 +674,7 @@ impl Document {
         path: impl AsRef<std::path::Path>,
         opts: &crate::resource_limits::ParseOptions,
     ) -> Result<Self, Error> {
-        let data = std::fs::read(path.as_ref())
-            .map_err(|e| Error::FormatError(format!("failed to read file: {}", e)))?;
+        let data = std::fs::read(path.as_ref())?;
         Self::from_bytes_with_options(data, opts)
     }
 
@@ -619,11 +694,9 @@ impl Document {
         opts: &crate::resource_limits::ParseOptions,
     ) -> Result<Self, Error> {
         let path = path.as_ref();
-        let data = std::fs::read(path)
-            .map_err(|e| Error::FormatError(format!("failed to read file: {}", e)))?;
+        let data = std::fs::read(path)?;
         let base_dir = path.parent().unwrap_or(std::path::Path::new("."));
-        let doc = DjVuDocument::parse_from_dir_with_options(&data, base_dir, opts)
-            .map_err(|e| Error::FormatError(e.to_string()))?;
+        let doc = DjVuDocument::parse_from_dir_with_options(&data, base_dir, opts)?;
         Ok(Document { doc })
     }
 
@@ -631,9 +704,7 @@ impl Document {
     pub fn from_reader(reader: impl std::io::Read) -> Result<Self, Error> {
         let mut reader = reader;
         let mut data = Vec::new();
-        reader
-            .read_to_end(&mut data)
-            .map_err(|e| Error::FormatError(format!("failed to read: {}", e)))?;
+        reader.read_to_end(&mut data)?;
         Self::from_bytes(data)
     }
 
@@ -652,14 +723,13 @@ impl Document {
         opts: &crate::resource_limits::ParseOptions,
     ) -> Result<Self, Error> {
         let backing: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(data);
-        let doc = DjVuDocument::parse_backed_with_options(backing, opts)
-            .map_err(|e| Error::FormatError(e.to_string()))?;
+        let doc = DjVuDocument::parse_backed_with_options(backing, opts)?;
         Ok(Document { doc })
     }
 
     /// The parsed document this handle owns.
     ///
-    /// The export entry points — [`crate::pdf::djvu_to_pdf_with_options`],
+    /// The export entry points — [`crate::pdf::djvu_to_pdf`],
     /// [`crate::epub::djvu_to_epub`], [`crate::cbz::djvu_to_cbz`],
     /// [`crate::tiff_export::djvu_to_tiff`] and their writer forms — all take a
     /// [`DjVuDocument`]. This hands them the one this `Document` already
@@ -685,10 +755,7 @@ impl Document {
 
     /// Access a page by 0-based index.
     pub fn page(&self, index: usize) -> Result<Page<'_>, Error> {
-        let page = self
-            .doc
-            .page(index)
-            .map_err(|e| Error::FormatError(e.to_string()))?;
+        let page = self.doc.page(index)?;
         Ok(Page { page, index })
     }
 
@@ -754,6 +821,7 @@ impl Document {
 /// Policy for [`Document::thumbnails_with_strategy`]: how to source each
 /// page's thumbnail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ThumbnailStrategy {
     /// Use the page's embedded `TH44` preview when present; otherwise fall
     /// back to a downscaled real render. Fastest and the default — see the
@@ -773,6 +841,9 @@ pub enum ThumbnailStrategy {
 }
 
 /// A page within a DjVu document.
+///
+/// `Page` is the facade type of [`Document`], as [`DjVuPage`] is the full
+/// interface of [`DjVuDocument`]. Both are stable in 1.x.
 #[cfg(feature = "std")]
 pub struct Page<'a> {
     page: &'a DjVuPage,
@@ -834,7 +905,7 @@ impl<'a> Page<'a> {
     /// # let _ = part;
     /// ```
     pub fn render_request(&self, request: &djvu_render::RenderRequest) -> Result<Pixmap, Error> {
-        request.pixmap(self.page).map_err(Self::render_err)
+        Ok(request.pixmap(self.page)?)
     }
 
     /// Render with caller-supplied [`RenderOptions`](djvu_render::RenderOptions) — the single entry point
@@ -846,20 +917,11 @@ impl<'a> Page<'a> {
     /// `bold` / `aa` / `resampling` as needed. This supersedes the bespoke
     /// `render_bold` / `render_aa` / `render_scaled*` methods.
     pub fn render_with(&self, opts: &djvu_render::RenderOptions) -> Result<Pixmap, Error> {
-        self.render_with_limits(opts, self.page.resource_limits())
-    }
-
-    /// Render with caller-supplied [`RenderOptions`](djvu_render::RenderOptions) and an optional limit override.
-    pub fn render_with_limits(
-        &self,
-        opts: &djvu_render::RenderOptions,
-        limits: Option<crate::resource_limits::ResourceLimits>,
-    ) -> Result<Pixmap, Error> {
         djvu_render::RenderRequest::new(opts.clone())
-            .limits(limits)
+            .limits(self.page.resource_limits())
             .operation("render_pixmap")
             .pixmap(self.page)
-            .map_err(Self::render_err)
+            .map_err(Error::Render)
     }
 
     /// Page resolution in dots per inch.
@@ -871,7 +933,8 @@ impl<'a> Page<'a> {
     /// after the INFO rotation, so a quarter-turned page has its sides swapped.
     ///
     /// Pass the result to [`render_to_size`](Self::render_to_size) to render
-    /// at that DPI. A `0`-DPI page is treated as 1 DPI so the scale stays
+    /// at that DPI. A `target_dpi` of `0` is the page's own resolution, as in
+    /// the exporters. A `0`-DPI page is treated as 1 DPI so the scale stays
     /// finite.
     pub fn size_at_dpi(&self, target_dpi: f32) -> (u32, u32) {
         render_size::RenderSize::at_dpi(self.page, target_dpi).display
@@ -887,17 +950,11 @@ impl<'a> Page<'a> {
         self.page.rotation()
     }
 
-    fn render_err(e: djvu_render::RenderError) -> Error {
-        Error::FormatError(e.to_string())
-    }
-
     /// Decode the JB2/G4 mask layer only (no compositing).
     ///
     /// Returns `None` when the page has no mask chunk (pure IW44 background page).
     pub fn decode_mask(&self) -> Result<Option<Bitmap>, Error> {
-        self.page
-            .extract_mask()
-            .map_err(|e| Error::FormatError(e.to_string()))
+        Ok(self.page.extract_mask()?)
     }
 
     /// Render the page to an RGBA pixmap at native resolution.
@@ -942,7 +999,7 @@ impl<'a> Page<'a> {
             .cached(true)
             .operation("render_region_tiled")
             .pixmap(self.page)
-            .map_err(Self::render_err)
+            .map_err(Error::Render)
     }
 
     /// Fast coarse render — decodes only the first BG44 chunk (a blurry but
@@ -955,7 +1012,7 @@ impl<'a> Page<'a> {
             .pixmap(self.page)
         {
             Err(djvu_render::RenderError::NoBackground) => Ok(None),
-            result => result.map(Some).map_err(Self::render_err),
+            result => result.map(Some).map_err(Error::Render),
         }
     }
 
@@ -975,7 +1032,7 @@ impl<'a> Page<'a> {
             .quality(djvu_render::Quality::Step(chunk_n))
             .operation("render_progressive")
             .pixmap(self.page)
-            .map_err(Self::render_err)
+            .map_err(Error::Render)
     }
 
     /// Number of BG44 refinement chunks on this page (0 for bilevel pages).
@@ -985,9 +1042,7 @@ impl<'a> Page<'a> {
 
     /// Decode the page thumbnail, if available.
     pub fn thumbnail(&self) -> Result<Option<Pixmap>, Error> {
-        self.page
-            .thumbnail()
-            .map_err(|e| Error::FormatError(e.to_string()))
+        Ok(self.page.thumbnail()?)
     }
 
     /// Build this page's thumbnail scaled to fit within `max_w × max_h`
@@ -1003,12 +1058,9 @@ impl<'a> Page<'a> {
         match strategy {
             ThumbnailStrategy::RenderOnly => self.render_fit_to_box(max_w, max_h),
             ThumbnailStrategy::Th44Only => {
-                let pm = self.thumbnail()?.ok_or_else(|| {
-                    Error::FormatError(format!(
-                        "page {} has no embedded TH44 thumbnail (Th44Only strategy)",
-                        self.index
-                    ))
-                })?;
+                let pm = self
+                    .thumbnail()?
+                    .ok_or(Error::NoThumbnail { page: self.index })?;
                 Self::fit_within(pm, max_w, max_h)
             }
             ThumbnailStrategy::Auto => match self.thumbnail()? {
@@ -1043,14 +1095,12 @@ impl<'a> Page<'a> {
         let tw = ((pm.width as f64 * scale).round() as u32).max(1);
         let th = ((pm.height as f64 * scale).round() as u32).max(1);
         crate::pixmap::scale_lanczos3(&pm, tw, th)
-            .map_err(|e| Self::render_err(djvu_render::RenderError::from(e)))
+            .map_err(|e| Error::Render(djvu_render::RenderError::from(e)))
     }
 
     /// Extract the text layer (TXTz/TXTa) with zone hierarchy.
     pub fn text_layer(&self) -> Result<Option<TextLayer>, Error> {
-        self.page
-            .text_layer()
-            .map_err(|e| Error::FormatError(e.to_string()))
+        Ok(self.page.text_layer()?)
     }
 
     /// Extract the plain text content of the page.
@@ -1262,8 +1312,47 @@ mod tests {
         };
         let err = page.render_with(&opts).unwrap_err();
         assert!(
-            matches!(err, Error::FormatError(_)),
-            "invalid dims must return FormatError, got {err:?}"
+            matches!(
+                err,
+                Error::Render(crate::djvu_render::RenderError::InvalidDimensions { .. })
+            ),
+            "invalid dims must return Render(InvalidDimensions), got {err:?}"
+        );
+    }
+
+    #[test]
+    fn missing_file_is_io_error() {
+        let err = Document::open("/nonexistent/djvu-rs/missing.djvu")
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::Io(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn parse_failure_is_typed_doc_error() {
+        let err = Document::from_bytes(b"not a djvu".to_vec()).err().unwrap();
+        assert!(matches!(err, Error::Doc(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn render_limit_is_reachable_through_resource_limit() {
+        let doc = Document::open(chicken()).unwrap();
+        let page = doc.page(0).unwrap();
+        let limits =
+            crate::resource_limits::ResourceLimits::default().with_max_render_pixels(Some(1));
+        let request = crate::djvu_render::RenderRequest::new(page.options_for_size(64, 64))
+            .limits(Some(limits));
+        let err = page.render_request(&request).unwrap_err();
+        let limit = err.resource_limit().expect("typed limit");
+        assert_eq!(
+            limit.axis,
+            crate::resource_limits::ResourceLimitAxis::RenderOutputPixels
+        );
+        let source = std::error::Error::source(&err).expect("source");
+        assert!(
+            source
+                .downcast_ref::<crate::resource_limits::ResourceLimitExceeded>()
+                .is_some()
         );
     }
 
@@ -1393,8 +1482,11 @@ mod tests {
         let doc = Document::open(chicken()).unwrap();
         let results = doc.thumbnails_with_strategy(128, 128, ThumbnailStrategy::Th44Only);
         assert_eq!(results.len(), doc.page_count());
-        for r in &results {
-            assert!(r.is_err(), "Th44Only must error when no TH44 chunk exists");
+        for (i, r) in results.iter().enumerate() {
+            assert!(
+                matches!(r, Err(Error::NoThumbnail { page }) if *page == i),
+                "Th44Only must error when no TH44 chunk exists, got {r:?}"
+            );
         }
     }
 

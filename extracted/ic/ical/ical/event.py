@@ -10,16 +10,14 @@ alone. Events may also span more than one day. Alternatively, an event
 can have a start and a duration.
 """
 
-# pylint: disable=unnecessary-lambda
-
 from __future__ import annotations
 
 import datetime
 import logging
 from collections.abc import Iterable
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from ical.parse_context import get_parse_context
 from ical.parsing.component import ParsedComponent
@@ -39,7 +37,9 @@ from .component import (
     validate_recurrence_dates,
 )
 from .location import Location
+from .participant import Participant
 from .recurrence import as_rrule
+from .resource import Resource
 from .timespan import Timespan
 from .types import (
     Attachment,
@@ -50,15 +50,20 @@ from .types import (
     ExtraProperty,
     Geo,
     Image,
+    Link,
     Priority,
     Recur,
     RecurrenceId,
     RequestStatus,
+    StructuredData,
     Uri,
     RelatedTo,
 )
 from . import util
+from .types.data_types import PropertySpec
 from .types.duration import add_duration
+from .types.styled_description import StyledDescriptionList
+from .types.uri import StrictUri
 from .util import (
     disambiguate_fall_back_end,
     dtstamp_factory,
@@ -166,6 +171,16 @@ class Event(ComponentModel):
     description: str | None = None
     """A more complete description of the event than provided by the summary."""
 
+    styled_description: StyledDescriptionList = Field(
+        alias="styled-description", default_factory=list
+    )
+    """Rich-text descriptions for the event (RFC 9073 Section 6.5)."""
+
+    structured_data: list[StructuredData] = Field(
+        alias="structured-data", default_factory=list
+    )
+    """Machine-readable structured data for the event (RFC 9073 Section 6.6)."""
+
     geo: Geo | None = None
     """Specifies a latitude and longitude global position for the event activity."""
 
@@ -181,7 +196,9 @@ class Event(ComponentModel):
     image: list[Image] = Field(default_factory=list)
     """Specifies one or more images associated with the event."""
 
-    conference: list[Conference] = Field(default_factory=list)
+    conference: Annotated[list[Conference], PropertySpec(explicit_value_type="URI")] = (
+        Field(default_factory=list)
+    )
     """Specifies one or more conferences associated with the event."""
 
     location: str | None = None
@@ -203,6 +220,20 @@ class Event(ComponentModel):
 
     related_to: list[RelatedTo] = Field(alias="related-to", default_factory=list)
     """Used to represent a relationship or reference between events."""
+
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the event (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the event (RFC 9253 Section 8.2)."""
 
     related: list[str] = Field(default_factory=list)
     """Unused and will be deleted in a future release"""
@@ -295,6 +326,17 @@ class Event(ComponentModel):
 
     locations: list[Location] = Field(alias="vlocation", default_factory=list)
     """Structured locations associated with the event (RFC 9073 §7.2)."""
+
+    structured_resources: list[Resource] = Field(
+        alias="vresource", default_factory=list
+    )
+    """Structured `VRESOURCE` subcomponents associated with the event (RFC 9073 §7.3).
+
+    Distinct from the plain-text RFC 5545 `RESOURCES` property (`Event.resources`).
+    """
+
+    participants: list[Participant] = Field(alias="participant", default_factory=list)
+    """Structured `PARTICIPANT` subcomponents associated with the event (RFC 9073 §7.1)."""
 
     def __init__(self, **data: Any) -> None:
         """Initialize a Calendar Event.

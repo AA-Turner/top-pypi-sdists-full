@@ -72,7 +72,7 @@ _exit_recorded = False
 #: behind was ``_exit_status``, which says THAT the run broke and never why.
 _exit_exception: BaseException | None = None
 #: The non-zero code the process is exiting with, and what reported it
-#: (``sys.exit`` or ``excepthook``). Written as the run's ``exit`` process span,
+#: (``sys.exit`` or ``excepthook``). Written as the run's ``exit`` process event,
 #: which is where the crash email reads an exit code from (`_EXIT_SQL`).
 _exit_code: int | None = None
 _exit_via: str | None = None

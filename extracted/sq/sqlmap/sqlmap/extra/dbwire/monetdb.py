@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -109,6 +109,8 @@ def _parse_result(text):
         marker = line[0]
         if marker == "!":  # error
             raise ProgrammingError("(remote) %s" % line[1:].strip())
+        elif line.startswith("&1"):  # a new result set ('SELECT 1; SELECT 2'): keep the last one, not a mix
+            description, rows = None, []
         elif marker == "%":  # metadata: "<values> # <kind>"
             payload, _, kind = line[1:].rpartition("#")
             if kind.strip() == "name":
@@ -212,7 +214,7 @@ def connect(host=None, port=50000, user=None, password=None, database=None, conn
                 raise OperationalError("(remote) %s" % block[1:].strip())
             _putblock(sock, _challenge_response(block, user, password, database))
         else:
-            raise OperationalError("MonetDB login did not converge")
+            raise OperationalError("MonetDB login failed (too many redirects or challenges)")
     except (OperationalError, NotSupportedError, InterfaceError):
         try:
             sock.close()

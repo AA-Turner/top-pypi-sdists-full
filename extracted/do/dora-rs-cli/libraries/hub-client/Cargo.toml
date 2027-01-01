@@ -1,0 +1,27 @@
+[package]
+name = "dora-hub-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+documentation.workspace = true
+description = "Dora Hub index client: package references, index resolution, and transport"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dora-core = { workspace = true }
+eyre = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+serde_yaml = { workspace = true }
+tracing = { workspace = true }
+toml = "1.1"
+dirs = "6"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Outside the 1.x guarantee (docs/api-rust.md, "Stability scope at 1.0"):
+# the Rust Semantic Review page shows its breaking changes as allowed.
+[package.metadata.rust-semantic-review]
+allow-breaking-changes = true

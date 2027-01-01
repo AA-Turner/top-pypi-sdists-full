@@ -195,7 +195,7 @@ _HOMES = {
     "_checkpoints": "probe.sdk.client.resources.catalog",
     "ArtifactRedactedWarning": "probe.sdk.client.resources.catalog",
     # probe.sdk.client.resources.lineage
-    "EdgeCreate": "probe.sdk.client.resources.lineage",
+    "RelationCreate": "probe.sdk.client.resources.lineage",
     "ExecutionRecordCreate": "probe.sdk.client.resources.lineage",
     "ExperimentVersionMint": "probe.sdk.client.resources.lineage",
     # probe.sdk.client.resources.reads

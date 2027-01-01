@@ -1,0 +1,116 @@
+"""Immutable context captures for private children and background inference."""
+
+import json
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Any
+
+from kohakuterrarium.core.conversation.conversation import Conversation
+from kohakuterrarium.core.conversation.sent_prompt import with_sent_prompt
+from kohakuterrarium.llm.message import saved_message
+
+
+@dataclass(frozen=True)
+class ContextSnapshot:
+    """Detached effective messages and their source provenance."""
+
+    messages_json: str
+    provenance_json: str = "{}"
+
+    @property
+    def messages(self) -> list[dict[str, Any]]:
+        return json.loads(self.messages_json)
+
+    @cached_property
+    def count(self) -> int:
+        """How many messages there are."""
+        return len(self.messages)
+
+    @property
+    def provenance(self) -> dict[str, Any]:
+        return json.loads(self.provenance_json)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"messages": self.messages, "provenance": self.provenance}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ContextSnapshot":
+        return cls(json.dumps(data["messages"]), json.dumps(data.get("provenance", {})))
+
+    def conversation(self) -> Conversation:
+        """Rehydrate a new conversation without sharing message containers."""
+        return Conversation.of([saved_message(row) for row in self.messages])
+
+
+def capture_context(
+    conversation: Conversation,
+    *,
+    provenance: dict | None = None,
+    before: int | None = None,
+    provider_safe: bool = True,
+) -> ContextSnapshot:
+    """Capture a provider-valid prefix, up to the first native call without an answer.
+
+    That a call runs in the background is an answer.
+    """
+    messages = [
+        {**message.to_dict(), "metadata": message.metadata}
+        for message in with_sent_prompt(conversation.get_messages(), conversation.sent)
+    ]
+    if before is not None:
+        messages = messages[:before]
+    if not provider_safe:
+        return ContextSnapshot(
+            json.dumps(messages, ensure_ascii=False),
+            json.dumps(provenance or {}, ensure_ascii=False),
+        )
+    for index, message in enumerate(messages):
+        calls = message.get("tool_calls") or []
+        if not calls:
+            continue
+        results = set()
+        for following in messages[index + 1 :]:
+            if following.get("role") != "tool":
+                break
+            results.add(following.get("tool_call_id"))
+        if any(call.get("id") not in results for call in calls):
+            messages = messages[:index]
+            break
+    return ContextSnapshot(
+        json.dumps(messages, ensure_ascii=False),
+        json.dumps(provenance or {}, ensure_ascii=False),
+    )
+
+
+def capture_agent_context(agent: Any) -> ContextSnapshot:
+    """Capture a creature's effective branch, pins included, without changing it."""
+    store = getattr(agent, "session_store", None)
+    snapshot = capture_context(
+        agent.controller.conversation,
+        provenance={
+            "agent": agent.config.name,
+            "branch_path": list(getattr(agent, "_parent_branch_path", None) or []),
+            "turn_index": getattr(agent, "_turn_index", 0),
+            "branch_id": getattr(agent, "_branch_id", 0),
+            "event_watermark": store.max_event_id(agent.config.name) if store else None,
+            "session_path": str(store.path) if store else None,
+            "conversation_id": store.meta.get("conversation_id") if store else None,
+            "model": getattr(agent.llm, "model", None),
+        },
+    )
+    pins = getattr(agent.controller, "pinned", None)
+    if not pins:
+        return snapshot
+    messages = snapshot.messages
+    start = next(
+        (i for i, m in enumerate(messages) if m.get("role") != "system"),
+        len(messages),
+    )
+    pinned = [
+        {**message.to_dict(), "metadata": dict(message.metadata)}
+        for _, message in pins.pinned()
+    ]
+    messages[start:start] = pinned
+    return ContextSnapshot(
+        json.dumps(messages, ensure_ascii=False), snapshot.provenance_json
+    )

@@ -1,0 +1,1235 @@
+//! 2D coordinates and wedge bonds that carry a molecule's stereo into a MOL
+//! block.
+//!
+//! MDL files express tetrahedral stereo as a wedge or hash bond on 2D
+//! coordinates and E/Z stereo by the coordinates alone. A molecule parsed
+//! from SMILES has neither, and writing it with zero coordinates dropped
+//! every tetrahedral centre (and wrote SMILES `/`/`\` markers as wedge codes
+//! that only chematic read back). [`stereo_depiction`] lays the molecule out,
+//! reflects substituents so each stereo double bond has its E/Z geometry,
+//! and picks one wedge or hash per tetrahedral centre, each checked by
+//! re-reading it the way the MOL reader does.
+
+use std::collections::HashMap;
+
+mod ez_marker;
+mod lone_pair;
+mod narrow_end;
+mod ring_ez;
+pub(crate) use ez_marker::marked_substituent;
+mod t_shape;
+mod unspecified;
+use unspecified::unspecified_double_bonds;
+
+use chematic_core::{AtomIdx, BondIdx, BondOrder, Molecule, MoleculeBuilder};
+
+/// A wedge (`Up`) or hash (`Down`) bond drawn from `start` (the stereocentre).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wedge {
+    pub start: AtomIdx,
+    pub order: BondOrder,
+}
+
+/// Coordinates (Å, y up) and wedges for writing `mol` with its stereo.
+#[derive(Debug, Clone, Default)]
+pub struct StereoDepiction {
+    pub coords: Vec<(f64, f64)>,
+    pub wedges: HashMap<BondIdx, Wedge>,
+    /// Tetrahedral centres no wedge on these coordinates could express.
+    pub unexpressed_centres: Vec<AtomIdx>,
+    /// Stereo double bonds whose geometry could not be set (ring bonds).
+    pub unexpressed_double_bonds: Vec<BondIdx>,
+    /// Double bonds that could carry E/Z but have none declared. Written as
+    /// "either" so a reader does not take the drawn geometry as stereo.
+    pub unspecified_double_bonds: Vec<BondIdx>,
+}
+
+/// `mol` without stereo markers on bonds: `Up`/`Down` become single bonds
+/// and no bond directions are kept; atoms and stereo neighbour orders are
+/// unchanged. Bond indices are preserved.
+fn without_bond_marks(mol: &Molecule, wedges: &HashMap<BondIdx, Wedge>) -> Molecule {
+    if wedges.is_empty()
+        && let Some(mut copy) = mol.atoms_bonds_and_stereo_copy()
+    {
+        for (idx, bond) in mol.bonds() {
+            if matches!(bond.order, BondOrder::Up | BondOrder::Down) {
+                copy.set_bond_order(idx, BondOrder::Single);
+            }
+        }
+        lone_pair::store_declared(mol, &mut copy);
+        return copy;
+    }
+    let mut b = MoleculeBuilder::new();
+    for (idx, atom) in mol.atoms() {
+        let mut atom = atom.clone();
+        atom.chirality = lone_pair::declared_chirality(mol, idx);
+        b.add_atom(atom);
+    }
+    for (idx, bond) in mol.bonds() {
+        let (a1, a2, order) = match wedges.get(&idx) {
+            Some(w) => {
+                let other = if bond.atom1 == w.start {
+                    bond.atom2
+                } else {
+                    bond.atom1
+                };
+                (w.start, other, w.order)
+            }
+            None => match bond.order {
+                BondOrder::Up | BondOrder::Down => (bond.atom1, bond.atom2, BondOrder::Single),
+                order => (bond.atom1, bond.atom2, order),
+            },
+        };
+        let _ = b.add_bond(a1, a2, order);
+    }
+    b.copy_stereo_from(mol);
+    b.copy_stereo_groups_from(mol);
+    b.build()
+}
+
+/// E/Z labels of `mol`'s stereo double bonds, keyed by bond.
+fn ez_labels(mol: &Molecule) -> HashMap<BondIdx, chematic_core::atom::CipCode> {
+    chematic_chem::assign_ez_bonds_with_mode(mol, chematic_chem::CipMode::LegacyFast)
+        .into_iter()
+        .collect()
+}
+
+/// Whether `coords` draw the stereo double bond `bond` with the geometry
+/// its markers in `mol` declare; `None` when there are no markers on both
+/// ends or a marked substituent lies on the double-bond axis. An end whose
+/// two substituents are drawn on one side of the axis is not as declared.
+fn ez_drawn_as_declared(mol: &Molecule, coords: &[(f64, f64)], bond: BondIdx) -> Option<bool> {
+    let (p, q) = (mol.bond(bond).atom1, mol.bond(bond).atom2);
+    let (s1, up1) = marked_substituent(mol, p, q)?;
+    let (s2, up2) = marked_substituent(mol, q, p)?;
+    let (pp, qq) = (coords[p.0 as usize], coords[q.0 as usize]);
+    let axis = (qq.0 - pp.0, qq.1 - pp.1);
+    let side = |end: AtomIdx, sub: AtomIdx| {
+        let (e, s) = (coords[end.0 as usize], coords[sub.0 as usize]);
+        let cross = axis.0 * (s.1 - e.1) - axis.1 * (s.0 - e.0);
+        (cross.abs() > 1e-6).then_some(cross > 0.0)
+    };
+    let (g1, g2) = (side(p, s1)?, side(q, s2)?);
+    // The other substituent of an end must sit across the axis from the
+    // marked one: drawn on the same side (or on the axis), a reader that
+    // takes it as the reference sees the opposite isomer.
+    let apart = |end: AtomIdx, partner: AtomIdx, marked: AtomIdx, g: bool| {
+        mol.neighbors(end).all(|(nb, bi)| {
+            nb == partner
+                || nb == marked
+                || mol.bond(bi).order == BondOrder::Dative
+                || side(end, nb) == Some(!g)
+        })
+    };
+    if !apart(p, q, s1, g1) || !apart(q, p, s2, g2) {
+        return Some(false);
+    }
+    Some((g1 == g2) == (up1 == up2))
+}
+
+/// Double bonds of a molecule without declared stereo that a reader would
+/// take as E/Z from drawn coordinates. Writers mark them "either" (V2000
+/// stereo 3 / V3000 `CFG=2`) whenever they write real coordinates, so a
+/// layout never invents a configuration the input did not have.
+pub(crate) fn undeclared_stereo_double_bonds(mol: &Molecule) -> Vec<BondIdx> {
+    unspecified_double_bonds(mol, &HashMap::new())
+}
+
+/// The double bonds to mark "either" when `mol` is written on caller
+/// coordinates. A stereo depiction marks its own; zero coordinates draw
+/// nothing.
+pub(crate) fn either_on_drawing(mol: &Molecule, coords: &[(f64, f64)]) -> Vec<BondIdx> {
+    if coords.is_empty() || needs_stereo_depiction(mol) {
+        Vec::new()
+    } else {
+        undeclared_stereo_double_bonds(mol)
+    }
+}
+
+/// Whether `bond` lies on a ring of fewer than `size` atoms, ignoring dative bonds.
+fn in_ring_smaller_than(mol: &Molecule, bond: BondIdx, size: usize) -> bool {
+    let (start, goal) = (mol.bond(bond).atom1, mol.bond(bond).atom2);
+    let mut seen = vec![false; mol.atom_count()];
+    seen[start.0 as usize] = true;
+    let mut frontier = vec![start];
+    for _ in 0..size.saturating_sub(2) {
+        let mut next = Vec::new();
+        for &a in &frontier {
+            for (nb, bi) in mol.neighbors(a) {
+                if bi == bond || mol.bond(bi).order == BondOrder::Dative {
+                    continue;
+                }
+                if nb == goal {
+                    return true;
+                }
+                if !seen[nb.0 as usize] {
+                    seen[nb.0 as usize] = true;
+                    next.push(nb);
+                }
+            }
+        }
+        frontier = next;
+    }
+    false
+}
+
+/// Atoms on `end`'s side of the double bond `end`=`other`, or `None` when
+/// the bond is in a ring (both sides connected).
+fn side(mol: &Molecule, end: AtomIdx, other: AtomIdx) -> Option<Vec<AtomIdx>> {
+    let mut seen = vec![false; mol.atom_count()];
+    seen[end.0 as usize] = true;
+    let mut stack = vec![end];
+    let mut out = vec![end];
+    while let Some(a) = stack.pop() {
+        for (nb, _) in mol.neighbors(a) {
+            if a == end && nb == other {
+                continue;
+            }
+            if nb == other {
+                return None;
+            }
+            if !seen[nb.0 as usize] {
+                seen[nb.0 as usize] = true;
+                out.push(nb);
+                stack.push(nb);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Ring double bonds (macrocycles: rings below eight atoms carry no E/Z)
+/// cannot be set by reflecting a side, and a ring drawn as a regular polygon
+/// makes every ring double bond cis. Move one end of a bond that needs to be
+/// trans, with its own substituents, across the line from its other ring
+/// neighbour to the far end of the double bond (both bond lengths kept),
+/// when that sets the bond, no bond already drawn as declared changes, and
+/// nothing lands on another atom.
+fn flip_ring_double_bonds(mol: &Molecule, coords: &mut [(f64, f64)], bonds: &[BondIdx]) {
+    let n = mol.atom_count();
+    for &bond in bonds {
+        if ez_drawn_as_declared(mol, coords, bond) != Some(false) {
+            continue;
+        }
+        let ok_before: Vec<BondIdx> = bonds
+            .iter()
+            .copied()
+            .filter(|&b| ez_drawn_as_declared(mol, coords, b) == Some(true))
+            .collect();
+        let e = mol.bond(bond);
+        for (end, far) in [(e.atom1, e.atom2), (e.atom2, e.atom1)] {
+            // `end`'s ring neighbour: the one still connected to `far` when
+            // `end` is removed.
+            let ring_nbs: Vec<AtomIdx> = mol
+                .neighbors(end)
+                .map(|(nb, _)| nb)
+                .filter(|&nb| nb != far && connected_without(mol, nb, far, end))
+                .collect();
+            let [pivot] = ring_nbs[..] else {
+                continue;
+            };
+            // `end` and its own substituents.
+            let mut group = vec![end];
+            let mut seen = vec![false; n];
+            for a in [end, pivot, far] {
+                seen[a.0 as usize] = true;
+            }
+            let mut stack = vec![end];
+            while let Some(a) = stack.pop() {
+                for (nb, _) in mol.neighbors(a) {
+                    if !seen[nb.0 as usize] {
+                        seen[nb.0 as usize] = true;
+                        group.push(nb);
+                        stack.push(nb);
+                    }
+                }
+            }
+            if group.len() * 2 > n {
+                continue;
+            }
+            let mut moved = coords.to_vec();
+            let (p, q) = (coords[pivot.0 as usize], coords[far.0 as usize]);
+            reflect(&mut moved, &group, p, q);
+            let in_group = |i: usize| group.iter().any(|g| g.0 as usize == i);
+            let clear = group.iter().all(|g| {
+                let (gx, gy) = moved[g.0 as usize];
+                (0..n).all(|i| {
+                    let (dx, dy) = (moved[i].0 - gx, moved[i].1 - gy);
+                    in_group(i) || dx * dx + dy * dy > 0.25
+                })
+            });
+            if clear
+                && ez_drawn_as_declared(mol, &moved, bond) == Some(true)
+                && ok_before
+                    .iter()
+                    .all(|&b| ez_drawn_as_declared(mol, &moved, b) == Some(true))
+            {
+                coords.copy_from_slice(&moved);
+                break;
+            }
+        }
+    }
+}
+
+/// Whether `from` reaches `to` without passing through `blocked`.
+fn connected_without(mol: &Molecule, from: AtomIdx, to: AtomIdx, blocked: AtomIdx) -> bool {
+    let mut seen = vec![false; mol.atom_count()];
+    seen[blocked.0 as usize] = true;
+    seen[from.0 as usize] = true;
+    let mut stack = vec![from];
+    while let Some(a) = stack.pop() {
+        if a == to {
+            return true;
+        }
+        for (nb, _) in mol.neighbors(a) {
+            if !seen[nb.0 as usize] {
+                seen[nb.0 as usize] = true;
+                stack.push(nb);
+            }
+        }
+    }
+    false
+}
+
+/// Non-bonded pairs closer than 0.45 bonds (0.675 Å) between `moved` and
+/// the other atoms.
+fn moved_clashes(mol: &Molecule, coords: &[(f64, f64)], moved: &[AtomIdx]) -> usize {
+    let mut in_moved = vec![false; coords.len()];
+    for a in moved {
+        in_moved[a.0 as usize] = true;
+    }
+    let limit = 0.675 * 0.675;
+    let mut count = 0;
+    for &a in moved {
+        let (x, y) = coords[a.0 as usize];
+        for (j, &(u, v)) in coords.iter().enumerate() {
+            if in_moved[j] {
+                continue;
+            }
+            let d2 = (x - u) * (x - u) + (y - v) * (y - v);
+            if d2 < limit && mol.bond_between(a, AtomIdx(j as u32)).is_none() {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn reflect(coords: &mut [(f64, f64)], atoms: &[AtomIdx], p: (f64, f64), q: (f64, f64)) {
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 == 0.0 {
+        return;
+    }
+    for a in atoms {
+        let (x, y) = coords[a.0 as usize];
+        let t = ((x - p.0) * dx + (y - p.1) * dy) / len2;
+        let (fx, fy) = (p.0 + t * dx, p.1 + t * dy);
+        coords[a.0 as usize] = (2.0 * fx - x, 2.0 * fy - y);
+    }
+}
+
+/// Whether the wedges in `drawn` (a copy of `mol` without its own bond
+/// marks, see [`place_wedges`]) give `centre` the configuration `mol`
+/// declares; `wedged` is the neighbour at the end of `centre`'s wedge.
+fn wedge_matches(
+    mol: &Molecule,
+    drawn: &Molecule,
+    coords: &[(f64, f64)],
+    centre: AtomIdx,
+    wedged: AtomIdx,
+) -> Option<bool> {
+    wedge_matches_with(mol, drawn, coords, centre, wedged, NEIGHBOUR_SEPARATION_DEG)
+}
+
+/// Neighbours of a wedged centre drawn closer than this (degrees) leave the
+/// parity to each reader's tie-breaking.
+const NEIGHBOUR_SEPARATION_DEG: f64 = 15.0;
+/// The separation accepted when no wedge passes [`NEIGHBOUR_SEPARATION_DEG`]
+/// (a bridgehead squeezed by the layout): RDKit reads such a drawing as
+/// declared, while without a wedge every reader loses the centre.
+const FALLBACK_NEIGHBOUR_SEPARATION_DEG: f64 = 5.0;
+
+fn wedge_matches_with(
+    mol: &Molecule,
+    drawn: &Molecule,
+    coords: &[(f64, f64)],
+    centre: AtomIdx,
+    wedged: AtomIdx,
+    min_separation_deg: f64,
+) -> Option<bool> {
+    // Neighbours drawn in (nearly) the same direction leave the parity to
+    // each reader's tie-breaking; do not rely on such a drawing.
+    let c = coords[centre.0 as usize];
+    let angles: Vec<f64> = mol
+        .neighbors(centre)
+        .map(|(nb, _)| {
+            let p = coords[nb.0 as usize];
+            (p.1 - c.1).atan2(p.0 - c.0)
+        })
+        .collect();
+    for (i, a) in angles.iter().enumerate() {
+        for b in &angles[i + 1..] {
+            let d = (a - b).rem_euclid(std::f64::consts::TAU);
+            if d.min(std::f64::consts::TAU - d) < min_separation_deg.to_radians() {
+                return None;
+            }
+        }
+    }
+    // Four bonds with the three plain ones inside a half-plane and the
+    // wedge between two of them is read differently by different toolkits.
+    if angles.len() == 4 {
+        let angle_of = |a: AtomIdx| {
+            let p = coords[a.0 as usize];
+            (p.1 - c.1)
+                .atan2(p.0 - c.0)
+                .rem_euclid(std::f64::consts::TAU)
+        };
+        let w = angle_of(wedged);
+        let mut plain: Vec<f64> = mol
+            .neighbors(centre)
+            .filter(|&(nb, _)| nb != wedged)
+            .map(|(nb, _)| angle_of(nb))
+            .collect();
+        plain.sort_by(f64::total_cmp);
+        for i in 0..3 {
+            let (lo, hi) = if i < 2 {
+                (plain[i], plain[i + 1])
+            } else {
+                (plain[2], plain[0] + std::f64::consts::TAU)
+            };
+            let in_gap = (lo..hi).contains(&w) || (lo..hi).contains(&(w + std::f64::consts::TAU));
+            if hi - lo > std::f64::consts::PI && !in_gap {
+                return None;
+            }
+        }
+    }
+    if t_shape::wedge_on_stem(mol, centre, wedged, &angles, min_separation_deg) {
+        return None;
+    }
+    // A lone-pair centre (three neighbours, no H) whose bonds all lie in
+    // one half-plane is read differently by different toolkits; only use a
+    // drawing that spreads them.
+    if angles.len() == 3 && chematic_core::implicit_hcount(mol, centre) == 0 {
+        let mut sorted: Vec<f64> = angles
+            .iter()
+            .map(|a| a.rem_euclid(std::f64::consts::TAU))
+            .collect();
+        sorted.sort_by(f64::total_cmp);
+        let gaps = [
+            sorted[1] - sorted[0],
+            sorted[2] - sorted[1],
+            sorted[0] + std::f64::consts::TAU - sorted[2],
+        ];
+        // Round-off (coordinates read back from a file) must not flip the
+        // decision for bonds drawn exactly opposite each other.
+        if gaps.iter().any(|&g| g >= std::f64::consts::PI + 1e-3) {
+            return None;
+        }
+    }
+    let (chirality, order) =
+        chematic_perception::stereo2d_local::local_parity_from_wedges_with_lone_pair(
+            drawn, coords, centre,
+        )?;
+    let declared = mol.stereo_neighbor_order(centre)?;
+    let (declared, order) = lone_pair::aligned_orders(declared, order);
+    let want = lone_pair::declared_chirality(mol, centre);
+    if !want.is_tetrahedral() || !chirality.is_tetrahedral() || declared.len() != order.len() {
+        return None;
+    }
+    let odd = match (
+        <[u32; 4]>::try_from(declared.as_slice()),
+        <[u32; 4]>::try_from(order.as_slice()),
+    ) {
+        (Ok(a), Ok(b)) => chematic_core::remap_tetrahedral_parity(a, b).ok()?,
+        _ => permutation_is_odd(&declared, &order)?,
+    };
+    Some((chirality == want) != odd)
+}
+
+fn permutation_is_odd(a: &[u32], b: &[u32]) -> Option<bool> {
+    let mut perm: Vec<usize> = b
+        .iter()
+        .map(|x| a.iter().position(|y| y == x))
+        .collect::<Option<_>>()?;
+    let mut swaps = 0;
+    for i in 0..perm.len() {
+        while perm[i] != i {
+            let j = perm[i];
+            if j >= perm.len() {
+                return None;
+            }
+            perm.swap(i, j);
+            swaps += 1;
+        }
+    }
+    Some(swaps % 2 == 1)
+}
+
+/// Lay `mol` out and choose wedges for its stereo; see the module docs.
+/// `coords`, when non-empty and not all zero, are used instead of a fresh
+/// layout (and are not modified).
+pub fn stereo_depiction(mol: &Molecule, coords: &[(f64, f64)]) -> StereoDepiction {
+    let mut out = depict_strictly(mol, coords);
+    // Last resort, after every layout retry: it must not change which layout
+    // is chosen, nor any drawing that already expresses every centre.
+    narrow_end::wedge_by_narrow_end(mol, &mut out);
+    let given =
+        coords.len() >= mol.atom_count() && coords.iter().any(|&(x, y)| x != 0.0 || y != 0.0);
+    if given {
+        keep_source_wedges(mol, &mut out);
+    }
+    out
+}
+
+/// A crowded centre no checked wedge expresses keeps the wedge its file
+/// drew from it: on the same coordinates the file's reader got the declared
+/// configuration from it.
+fn keep_source_wedges(mol: &Molecule, out: &mut StereoDepiction) {
+    let StereoDepiction {
+        wedges,
+        unexpressed_centres,
+        ..
+    } = out;
+    unexpressed_centres.retain(|&centre| {
+        let source = mol.neighbors(centre).find(|&(_, bond)| {
+            let drawn = mol.bond(bond);
+            drawn.atom1 == centre
+                && matches!(drawn.order, BondOrder::Up | BondOrder::Down)
+                && mol.bond_direction(bond).is_none()
+                && !wedges.contains_key(&bond)
+        });
+        let Some((_, bond)) = source else {
+            return true;
+        };
+        let order = mol.bond(bond).order;
+        wedges.insert(
+            bond,
+            Wedge {
+                start: centre,
+                order,
+            },
+        );
+        false
+    });
+}
+
+/// [`stereo_depiction`] with every wedge readable at both of its ends.
+fn depict_strictly(mol: &Molecule, coords: &[(f64, f64)]) -> StereoDepiction {
+    let n = mol.atom_count();
+    let given = coords.len() >= n && coords.iter().any(|&(x, y)| x != 0.0 || y != 0.0);
+    if given {
+        return depict_on(mol, coords[..n].to_vec(), true);
+    }
+    let first = depict_on(mol, layout_angstrom(mol, false), false);
+    let lost = |d: &StereoDepiction| d.unexpressed_centres.len() + d.unexpressed_double_bonds.len();
+    if first.unexpressed_centres.is_empty() && first.unexpressed_double_bonds.is_empty() {
+        return first;
+    }
+    // The layout of fused and bridged systems depends on atom order, and a
+    // stretched ring closure or two bonds in one direction can leave a
+    // centre undrawable, or a ring double bond that cannot be flipped to its
+    // declared geometry. Lay the atoms out in reverse order as well and
+    // keep whichever drawing loses less.
+    let second = depict_on(mol, layout_angstrom(mol, true), false);
+    let best = if lost(&second) < lost(&first) {
+        second
+    } else {
+        first
+    };
+    // Last resort for ring E/Z: relax all atoms together, and take the result
+    // only when it loses less and leaves the same bonds unspecified.
+    if best
+        .unexpressed_double_bonds
+        .iter()
+        .any(|&bond| side(mol, mol.bond(bond).atom1, mol.bond(bond).atom2).is_none())
+        && let Some(coords) =
+            ring_ez::layout(mol, &best.coords, &declared_bonds(mol, &ez_labels(mol)))
+    {
+        let relaxed = depict_on(mol, coords, true);
+        if lost(&relaxed) < lost(&best)
+            && relaxed.unspecified_double_bonds == best.unspecified_double_bonds
+        {
+            return relaxed;
+        }
+    }
+    best
+}
+
+/// `compute_layout` in Å with y up (depiction layouts are in pixels with y
+/// down; RDKit's 1.5 Å bond length), optionally laid out with the atoms in
+/// reverse order and mapped back.
+fn layout_angstrom(mol: &Molecule, reversed: bool) -> Vec<(f64, f64)> {
+    let scale = 1.5 / chematic_depict::layout::BOND_LEN;
+    let to_angstrom = |p: &chematic_depict::layout::Point| (p.x * scale, -p.y * scale);
+    if !reversed {
+        return chematic_depict::compute_layout(mol)
+            .coords
+            .iter()
+            .map(to_angstrom)
+            .collect();
+    }
+    let n = mol.atom_count();
+    let mut b = MoleculeBuilder::new();
+    for i in (0..n).rev() {
+        b.add_atom(mol.atom(AtomIdx(i as u32)).clone());
+    }
+    let flip = |a: AtomIdx| AtomIdx((n - 1 - a.0 as usize) as u32);
+    let mut bonds: Vec<_> = mol.bonds().map(|(_, bond)| bond.clone()).collect();
+    bonds.reverse();
+    for bond in bonds {
+        let order = match bond.order {
+            BondOrder::Up | BondOrder::Down => BondOrder::Single,
+            order => order,
+        };
+        let _ = b.add_bond(flip(bond.atom1), flip(bond.atom2), order);
+    }
+    let layout = chematic_depict::compute_layout(&b.build());
+    (0..n)
+        .map(|i| to_angstrom(&layout.coords[n - 1 - i]))
+        .collect()
+}
+
+/// [`chematic_depict::relieve_layout_clashes`] on Å coordinates (y up).
+fn relieve_after_reflection(mol: &Molecule, coords: &mut [(f64, f64)]) {
+    let scale = 1.5 / chematic_depict::layout::BOND_LEN;
+    let mut layout = chematic_depict::Layout {
+        coords: coords
+            .iter()
+            .map(|&(x, y)| chematic_depict::Point::new(x / scale, -y / scale))
+            .collect(),
+    };
+    chematic_depict::relieve_layout_clashes(mol, &mut layout);
+    for (c, p) in coords.iter_mut().zip(&layout.coords) {
+        *c = (p.x * scale, -p.y * scale);
+    }
+}
+
+/// The double bonds whose geometry a drawing has to show: those with a CIP
+/// label, and those declared by markers but without one (E/Z set only by a
+/// stereocentre across a ring).
+fn declared_bonds(
+    mol: &Molecule,
+    target: &HashMap<BondIdx, chematic_core::atom::CipCode>,
+) -> Vec<BondIdx> {
+    let mut bonds: Vec<BondIdx> = target.keys().copied().collect();
+    bonds.extend(mol.bonds().map(|(bi, _)| bi).filter(|&bi| {
+        mol.bond(bi).order == BondOrder::Double
+            && !target.contains_key(&bi)
+            && !in_ring_smaller_than(mol, bi, 8)
+            && unspecified::declared_by_markers(mol, bi)
+    }));
+    bonds.sort_by_key(|bond| bond.0);
+    bonds
+}
+
+fn depict_double_bonds(
+    mol: &Molecule,
+    out: &mut StereoDepiction,
+    given: bool,
+) -> (HashMap<BondIdx, chematic_core::atom::CipCode>, Vec<BondIdx>) {
+    let target = ez_labels(mol);
+    let bonds = declared_bonds(mol, &target);
+    for &bond in &bonds {
+        if given || ez_drawn_as_declared(mol, &out.coords, bond) != Some(false) {
+            continue;
+        }
+        let edge = mol.bond(bond);
+        if let (Some(a), Some(b)) = (
+            side(mol, edge.atom1, edge.atom2),
+            side(mol, edge.atom2, edge.atom1),
+        ) {
+            let (p, q) = (
+                out.coords[edge.atom1.0 as usize],
+                out.coords[edge.atom2.0 as usize],
+            );
+            let mut with_a = out.coords.clone();
+            reflect(&mut with_a, &a, p, q);
+            let mut with_b = out.coords.clone();
+            reflect(&mut with_b, &b, p, q);
+            let (ca, cb) = (
+                moved_clashes(mol, &with_a, &a),
+                moved_clashes(mol, &with_b, &b),
+            );
+            out.coords = if ca < cb || (ca == cb && a.len() <= b.len()) {
+                with_a
+            } else {
+                with_b
+            };
+        }
+    }
+    if !given && !bonds.is_empty() {
+        flip_ring_double_bonds(mol, &mut out.coords, &bonds);
+        relieve_after_reflection(mol, &mut out.coords);
+    }
+    out.unexpressed_double_bonds = bonds
+        .iter()
+        .copied()
+        .filter(|&bond| ez_drawn_as_declared(mol, &out.coords, bond) != Some(true))
+        .collect();
+    out.unspecified_double_bonds = unspecified_double_bonds(mol, &target);
+    if given
+        && out
+            .unspecified_double_bonds
+            .iter()
+            .any(|&b| unspecified::told_apart_only_by_branch_stereo(mol, b))
+        && !is_own_layout(mol, &out.coords)
+    {
+        // File coordinates are the only record of an E/Z that stereo in the
+        // branches alone defines (graph perception cannot see it): keep the
+        // drawing as it is, as readers that keep coordinates do. Our own
+        // layout (written back by the laid-out writers) records nothing, so
+        // such a bond stays "either" there.
+        out.unspecified_double_bonds
+            .retain(|&b| !unspecified::told_apart_only_by_branch_stereo(mol, b));
+    }
+    (target, bonds)
+}
+fn tetrahedral_centres(mol: &Molecule) -> Vec<AtomIdx> {
+    mol.atoms()
+        .filter(|(i, a)| a.chirality.is_tetrahedral() && mol.stereo_neighbor_order(*i).is_some())
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn place_initial_wedges(
+    mol: &Molecule,
+    out: &mut StereoDepiction,
+    centres: &[AtomIdx],
+    ez_bonds: &[BondIdx],
+    given: bool,
+) {
+    if !given {
+        place_terminal_neighbours(mol, &mut out.coords, centres);
+    }
+    (out.wedges, out.unexpressed_centres) = place_wedges(mol, &out.coords, centres, ez_bonds);
+}
+
+fn expressed_ez_still_valid(
+    mol: &Molecule,
+    coords: &[(f64, f64)],
+    target: &HashMap<BondIdx, chematic_core::atom::CipCode>,
+    unexpressed: &[BondIdx],
+) -> bool {
+    target
+        .keys()
+        .filter(|bond| !unexpressed.contains(bond))
+        .all(|&bond| ez_drawn_as_declared(mol, coords, bond) == Some(true))
+}
+
+fn retry_coincident_centres(
+    mol: &Molecule,
+    out: &mut StereoDepiction,
+    centres: &[AtomIdx],
+    ez_bonds: &[BondIdx],
+    target: &HashMap<BondIdx, chematic_core::atom::CipCode>,
+) {
+    if out.unexpressed_centres.is_empty() {
+        return;
+    }
+    let mut nudged = out.coords.clone();
+    if !separate_coincident_atoms(mol, &mut nudged) {
+        return;
+    }
+    let (wedges, unexpressed) = place_wedges(mol, &nudged, centres, ez_bonds);
+    if unexpressed.len() < out.unexpressed_centres.len()
+        && expressed_ez_still_valid(mol, &nudged, target, &out.unexpressed_double_bonds)
+    {
+        out.coords = nudged;
+        out.wedges = wedges;
+        out.unexpressed_centres = unexpressed;
+    }
+}
+
+fn improve_bridge_centres(
+    mol: &Molecule,
+    out: &mut StereoDepiction,
+    centres: &[AtomIdx],
+    ez_bonds: &[BondIdx],
+    target: &HashMap<BondIdx, chematic_core::atom::CipCode>,
+) {
+    let mut attempts = 0;
+    while !out.unexpressed_centres.is_empty() && attempts < 8 {
+        let mut improved = false;
+        for &centre in &out.unexpressed_centres.clone() {
+            let movable: Vec<AtomIdx> = mol
+                .neighbors(centre)
+                .map(|(nb, _)| nb)
+                .filter(|&nb| mol.degree(nb) == 2 && !centres.contains(&nb))
+                .collect();
+            for nb in movable {
+                attempts += 1;
+                let Some(dir) = widest_gap_direction(mol, &out.coords, centre, nb) else {
+                    continue;
+                };
+                let mut moved = out.coords.clone();
+                let c = moved[centre.0 as usize];
+                moved[nb.0 as usize] = (c.0 + 1.5 * dir.cos(), c.1 + 1.5 * dir.sin());
+                let clear = (0..moved.len()).all(|i| {
+                    let (dx, dy) = (
+                        moved[i].0 - moved[nb.0 as usize].0,
+                        moved[i].1 - moved[nb.0 as usize].1,
+                    );
+                    i == nb.0 as usize || dx * dx + dy * dy > 0.25
+                });
+                let ez_still_ok =
+                    expressed_ez_still_valid(mol, &moved, target, &out.unexpressed_double_bonds);
+                if !clear || !ez_still_ok {
+                    continue;
+                }
+                let (wedges, unexpressed) = place_wedges(mol, &moved, centres, ez_bonds);
+                if unexpressed.len() < out.unexpressed_centres.len() {
+                    out.coords = moved;
+                    out.wedges = wedges;
+                    out.unexpressed_centres = unexpressed;
+                    improved = true;
+                    break;
+                }
+            }
+            if improved {
+                break;
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+}
+
+// Widen forks only when every previously expressible stereocentre and
+// double bond remains expressible. Recompute wedges for the accepted layout.
+fn widen_after_stereo(
+    mol: &Molecule,
+    out: &mut StereoDepiction,
+    centres: &[AtomIdx],
+    ez_bonds: &[BondIdx],
+    target: &HashMap<BondIdx, chematic_core::atom::CipCode>,
+) {
+    let scale = 1.5 / chematic_depict::layout::BOND_LEN;
+    let mut layout = chematic_depict::Layout {
+        coords: out
+            .coords
+            .iter()
+            .map(|&(x, y)| chematic_depict::Point::new(x / scale, -y / scale))
+            .collect(),
+    };
+    if !chematic_depict::layout::widen_layout_narrow_forks(mol, &mut layout) {
+        return;
+    }
+    let candidate: Vec<(f64, f64)> = layout
+        .coords
+        .iter()
+        .map(|p| (p.x * scale, -p.y * scale))
+        .collect();
+    if !expressed_ez_still_valid(mol, &candidate, target, &out.unexpressed_double_bonds) {
+        return;
+    }
+    let (wedges, unexpressed) = place_wedges(mol, &candidate, centres, ez_bonds);
+    if unexpressed
+        .iter()
+        .any(|centre| !out.unexpressed_centres.contains(centre))
+    {
+        return;
+    }
+    out.unexpressed_double_bonds = ez_bonds
+        .iter()
+        .copied()
+        .filter(|&bond| ez_drawn_as_declared(mol, &candidate, bond) != Some(true))
+        .collect();
+    out.coords = candidate;
+    out.wedges = wedges;
+    out.unexpressed_centres = unexpressed;
+}
+
+fn depict_on(mol: &Molecule, layout: Vec<(f64, f64)>, given: bool) -> StereoDepiction {
+    let mut out = StereoDepiction {
+        coords: layout,
+        ..Default::default()
+    };
+    let (target, ez_bonds) = depict_double_bonds(mol, &mut out, given);
+    let centres = tetrahedral_centres(mol);
+    place_initial_wedges(mol, &mut out, &centres, &ez_bonds, given);
+    wedge_unexpressed_first(mol, &mut out, &centres, &ez_bonds);
+    if !given {
+        retry_coincident_centres(mol, &mut out, &centres, &ez_bonds, &target);
+        improve_bridge_centres(mol, &mut out, &centres, &ez_bonds, &target);
+        widen_after_stereo(mol, &mut out, &centres, &ez_bonds, &target);
+    }
+    out
+}
+
+/// A wedge placed earlier can end at a centre and leave it no consistent
+/// wedge of its own; place the centres left without one first.
+fn wedge_unexpressed_first(
+    mol: &Molecule,
+    out: &mut StereoDepiction,
+    centres: &[AtomIdx],
+    ez_bonds: &[BondIdx],
+) {
+    if out.unexpressed_centres.is_empty() {
+        return;
+    }
+    let mut order = out.unexpressed_centres.clone();
+    order.extend(
+        centres
+            .iter()
+            .filter(|c| !out.unexpressed_centres.contains(c)),
+    );
+    let (wedges, unexpressed) = place_wedges(mol, &out.coords, &order, ez_bonds);
+    if unexpressed.len() < out.unexpressed_centres.len() {
+        out.wedges = wedges;
+        out.unexpressed_centres = unexpressed;
+    }
+}
+
+fn widest_gap_direction(
+    mol: &Molecule,
+    coords: &[(f64, f64)],
+    centre: AtomIdx,
+    skip: AtomIdx,
+) -> Option<f64> {
+    gap_directions(mol, coords, centre, skip).into_iter().next()
+}
+
+fn gap_directions(
+    mol: &Molecule,
+    coords: &[(f64, f64)],
+    centre: AtomIdx,
+    skip: AtomIdx,
+) -> Vec<f64> {
+    use std::f64::consts::TAU;
+    let c = coords[centre.0 as usize];
+    let mut angles: Vec<f64> = mol
+        .neighbors(centre)
+        .filter(|&(nb, _)| nb != skip)
+        .map(|(nb, _)| {
+            let p = coords[nb.0 as usize];
+            (p.1 - c.1).atan2(p.0 - c.0).rem_euclid(TAU)
+        })
+        .collect();
+    if angles.is_empty() {
+        return Vec::new();
+    }
+    angles.sort_by(f64::total_cmp);
+    let mut gaps: Vec<(f64, f64)> = angles
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            let next = angles.get(i + 1).copied().unwrap_or(angles[0] + TAU);
+            (next - a, a + (next - a) / 2.0)
+        })
+        .collect();
+    // Stable: equal gaps keep their angular order, as the widest-gap scan did.
+    gaps.sort_by(|a, b| b.0.total_cmp(&a.0));
+    gaps.into_iter().map(|(_, mid)| mid).collect()
+}
+
+/// Whether segments `a`-`b` and `c`-`d` cross properly.
+fn segments_cross(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
+    let orient = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    let (d1, d2) = (orient(c, d, a), orient(c, d, b));
+    let (d3, d4) = (orient(a, b, c), orient(a, b, d));
+    d1 * d2 < -1e-9 && d3 * d4 < -1e-9
+}
+
+/// Clashes (non-bonded atoms closer than 0.45 bonds) and bond crossings the
+/// terminal atom `t` at `coords[t]`, bonded to `centre`, makes.
+fn terminal_defects(mol: &Molecule, coords: &[(f64, f64)], centre: AtomIdx, t: AtomIdx) -> usize {
+    let (c, p) = (coords[centre.0 as usize], coords[t.0 as usize]);
+    let clashes = moved_clashes(mol, coords, &[t]);
+    let crossings = mol
+        .bonds()
+        .filter(|(_, b)| ![b.atom1, b.atom2].iter().any(|&a| a == centre || a == t))
+        .filter(|(_, b)| {
+            segments_cross(c, p, coords[b.atom1.0 as usize], coords[b.atom2.0 as usize])
+        })
+        .count();
+    clashes + crossings
+}
+
+/// Put each one-bond neighbour of a stereocentre (a methyl, OH, halogen,
+/// explicit H) in the middle of the widest gap between the centre's other
+/// bonds, so a wedge to it reads unambiguously. When that spot lands on
+/// another atom or across a bond (a crowded fused ring), the next widest gap
+/// is tried, and the atom stays where the layout put it when no gap is
+/// clear and its own spot is.
+fn place_terminal_neighbours(mol: &Molecule, coords: &mut [(f64, f64)], centres: &[AtomIdx]) {
+    for &centre in centres {
+        let terminal: Vec<AtomIdx> = mol
+            .neighbors(centre)
+            .map(|(nb, _)| nb)
+            .filter(|&nb| mol.degree(nb) == 1)
+            .collect();
+        for t in terminal {
+            let c = coords[centre.0 as usize];
+            let original = coords[t.0 as usize];
+            let original_defects = terminal_defects(mol, coords, centre, t);
+            let mut best: Option<((f64, f64), usize)> = None;
+            for dir in gap_directions(mol, coords, centre, t) {
+                let spot = (c.0 + 1.5 * dir.cos(), c.1 + 1.5 * dir.sin());
+                coords[t.0 as usize] = spot;
+                let defects = terminal_defects(mol, coords, centre, t);
+                if best.is_none_or(|(_, d)| defects < d) {
+                    best = Some((spot, defects));
+                }
+                if defects == 0 {
+                    break;
+                }
+            }
+            coords[t.0 as usize] = match best {
+                Some((spot, defects)) if defects <= original_defects => spot,
+                _ => original,
+            };
+        }
+    }
+}
+
+/// Move every atom that sits on an earlier atom (closer than 0.05 Å)
+/// half a bond length towards the centroid of its neighbours, or off to
+/// one side when that centroid is the same point. Returns whether any atom
+/// moved.
+fn separate_coincident_atoms(mol: &Molecule, coords: &mut [(f64, f64)]) -> bool {
+    let mut moved = false;
+    for i in 0..coords.len() {
+        let clash = (0..i).any(|j| {
+            let (dx, dy) = (coords[i].0 - coords[j].0, coords[i].1 - coords[j].1);
+            dx * dx + dy * dy < 0.0025
+        });
+        if !clash {
+            continue;
+        }
+        let nbs: Vec<(f64, f64)> = mol
+            .neighbors(AtomIdx(i as u32))
+            .map(|(nb, _)| coords[nb.0 as usize])
+            .collect();
+        let (cx, cy) = if nbs.is_empty() {
+            coords[i]
+        } else {
+            let n = nbs.len() as f64;
+            (
+                nbs.iter().map(|p| p.0).sum::<f64>() / n,
+                nbs.iter().map(|p| p.1).sum::<f64>() / n,
+            )
+        };
+        let (dx, dy) = (cx - coords[i].0, cy - coords[i].1);
+        let len = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = if len > 1e-6 {
+            (dx / len, dy / len)
+        } else {
+            (0.6, 0.8)
+        };
+        coords[i] = (coords[i].0 + 0.75 * ux, coords[i].1 + 0.75 * uy);
+        moved = true;
+    }
+    moved
+}
+
+/// One wedge or hash per centre, each verified by re-reading; the centres
+/// no single wedge could express.
+fn place_wedges(
+    mol: &Molecule,
+    coords: &[(f64, f64)],
+    centres: &[AtomIdx],
+    ez_bonds: &[BondIdx],
+) -> (HashMap<BondIdx, Wedge>, Vec<AtomIdx>) {
+    let mut wedges: HashMap<BondIdx, Wedge> = HashMap::new();
+    let mut unexpressed = Vec::new();
+    // One unmarked copy with the accepted wedges set in place. The MOL
+    // reader takes a wedge's direction from its first atom, so a wedge from
+    // `centre` on a bond stored the other way round is the opposite order
+    // there (it reads the same at both ends).
+    let mut drawn = without_bond_marks(mol, &wedges);
+    // Centre -> the neighbour its wedge points at.
+    let mut wedge_ends: HashMap<AtomIdx, AtomIdx> = HashMap::new();
+    let stored_order = |bond: BondIdx, w: Wedge| {
+        if mol.bond(bond).atom1 == w.start {
+            w.order
+        } else if w.order == BondOrder::Up {
+            BondOrder::Down
+        } else {
+            BondOrder::Up
+        }
+    };
+    let is_centre = |a: AtomIdx| centres.contains(&a);
+    let in_ring = ring_bonds(mol);
+    for &centre in centres {
+        let candidates =
+            narrow_end::wedge_candidates(mol, centre, centres, &wedges, ez_bonds, &in_ring);
+        let mut placed = false;
+        for separation in [NEIGHBOUR_SEPARATION_DEG, FALLBACK_NEIGHBOUR_SEPARATION_DEG] {
+            for &(_, nb, bond) in &candidates {
+                for order in [BondOrder::Up, BondOrder::Down] {
+                    let wedge = Wedge {
+                        start: centre,
+                        order,
+                    };
+                    drawn.set_bond_order(bond, stored_order(bond, wedge));
+                    // A wedge also shows at its wide end, so a centre there
+                    // that already has its wedge must still read as declared.
+                    let other_ok = || {
+                        !is_centre(nb)
+                            || wedge_ends.get(&nb).is_none_or(|&end| {
+                                wedge_matches(mol, &drawn, coords, nb, end) == Some(true)
+                            })
+                    };
+                    if wedge_matches_with(mol, &drawn, coords, centre, nb, separation) == Some(true)
+                        && other_ok()
+                    {
+                        wedge_ends.insert(centre, nb);
+                        wedges.insert(bond, wedge);
+                        placed = true;
+                        break;
+                    }
+                    drawn.set_bond_order(bond, BondOrder::Single);
+                }
+                if placed {
+                    break;
+                }
+            }
+            if placed {
+                break;
+            }
+        }
+        if !placed {
+            unexpressed.push(centre);
+        }
+    }
+    (wedges, unexpressed)
+}
+
+/// Per bond, whether it lies in a ring (is not a bridge), by an iterative
+/// Tarjan low-link search.
+fn ring_bonds(mol: &Molecule) -> Vec<bool> {
+    let n = mol.atom_count();
+    let mut order = vec![usize::MAX; n];
+    let mut low = vec![0usize; n];
+    let mut in_ring = vec![true; mol.bond_count()];
+    let mut counter = 0;
+    for root in 0..n {
+        if order[root] != usize::MAX {
+            continue;
+        }
+        // (atom, parent bond, neighbour cursor)
+        let mut stack: Vec<(usize, Option<BondIdx>, usize)> = vec![(root, None, 0)];
+        order[root] = counter;
+        low[root] = counter;
+        counter += 1;
+        while let Some(&(v, parent, cursor)) = stack.last() {
+            if let Some((w, b)) = mol.neighbors(AtomIdx(v as u32)).nth(cursor) {
+                if let Some(top) = stack.last_mut() {
+                    top.2 += 1;
+                }
+                if Some(b) == parent {
+                    continue;
+                }
+                let w = w.0 as usize;
+                if order[w] == usize::MAX {
+                    order[w] = counter;
+                    low[w] = counter;
+                    counter += 1;
+                    stack.push((w, Some(b), 0));
+                } else {
+                    low[v] = low[v].min(order[w]);
+                }
+            } else {
+                stack.pop();
+                if let Some(&(u, _, _)) = stack.last() {
+                    low[u] = low[u].min(low[v]);
+                    if low[v] > order[u]
+                        && let Some(b) = parent
+                    {
+                        in_ring[b.0 as usize] = false;
+                    }
+                }
+            }
+        }
+    }
+    in_ring
+}
+
+/// Whether writing `mol` needs [`stereo_depiction`]: it has a tetrahedral
+/// centre, or SMILES-style `/`/`\\` markers next to a double bond that only
+/// coordinates can express. A wedge/hash on a molecule with neither (e.g. a
+/// MOL record whose wedges assign no centre) is written as read.
+/// What to draw for `mol`: a copy with the MOL writer's wedges (SMILES `/`
+/// `\` marks become plain bonds) and its stereo layout in depiction units
+/// (E/Z double bonds drawn with their declared geometry), or `mol` itself
+/// with the ordinary layout when it has no stereo.
+pub fn depiction_with_stereo(mol: &Molecule) -> (Option<Molecule>, chematic_depict::Layout) {
+    if !needs_stereo_depiction(mol) {
+        return (None, chematic_depict::compute_layout(mol));
+    }
+    let depiction = stereo_depiction(mol, &[]);
+    let scale = 1.5 / chematic_depict::layout::BOND_LEN;
+    let layout = chematic_depict::Layout {
+        coords: depiction
+            .coords
+            .iter()
+            .map(|&(x, y)| chematic_depict::Point::new(x / scale, -y / scale))
+            .collect(),
+    };
+    (Some(without_bond_marks(mol, &depiction.wedges)), layout)
+}
+
+mod drawn;
+pub(crate) use drawn::drawn;
+
+/// Runs `draw` on what [`depiction_with_stereo`] gives for `mol`.
+pub fn with_stereo_depiction<R>(
+    mol: &Molecule,
+    draw: impl FnOnce(&Molecule, &chematic_depict::Layout) -> R,
+) -> R {
+    let (copy, layout) = depiction_with_stereo(mol);
+    draw(copy.as_ref().unwrap_or(mol), &layout)
+}
+
+mod given_coordinates;
+pub use given_coordinates::with_stereo_depiction_on;
+
+/// 2D coordinates (Å, y up) for writing `mol` to a MOL block: its stereo
+/// depiction when it has stereo, the ordinary layout otherwise.
+/// Whether `coords` are this module's own layout of `mol` (as
+/// [`mol_block_coords`] gives it) rather than a drawing from elsewhere.
+fn is_own_layout(mol: &Molecule, coords: &[(f64, f64)]) -> bool {
+    let own = stereo_depiction(mol, &[]).coords;
+    own.len() == coords.len()
+        && own
+            .iter()
+            .zip(coords)
+            .all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6)
+}
+
+pub fn mol_block_coords(mol: &Molecule) -> Vec<(f64, f64)> {
+    if needs_stereo_depiction(mol) {
+        stereo_depiction(mol, &[]).coords
+    } else {
+        layout_angstrom(mol, false)
+    }
+}
+
+pub(crate) fn needs_stereo_depiction(mol: &Molecule) -> bool {
+    let next_to_double = |a: AtomIdx| {
+        mol.neighbors(a)
+            .any(|(_, bi)| mol.bond(bi).order == BondOrder::Double)
+    };
+    mol.atoms().any(|(_, a)| a.chirality.is_tetrahedral())
+        || mol.bonds().any(|(i, b)| {
+            mol.bond_direction(i).is_some()
+                || (matches!(b.order, BondOrder::Up | BondOrder::Down)
+                    && (next_to_double(b.atom1) || next_to_double(b.atom2)))
+        })
+}
+
+#[cfg(test)]
+#[path = "stereo_depiction_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "stereo_depiction/layout_boundary_contract_tests.rs"]
+mod layout_boundary_contract_tests;
+
+#[cfg(test)]
+#[path = "stereo_depiction/retry_tests.rs"]
+mod retry_tests;

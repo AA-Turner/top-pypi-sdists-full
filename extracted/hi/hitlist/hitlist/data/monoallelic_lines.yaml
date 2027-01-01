@@ -1,0 +1,63 @@
+# Known HLA class I-null / HLA-low cell line hosts used for mono-allelic
+# immunopeptidome experiments.
+#
+# When a row's cell_name matches one of these hosts AND the culture
+# condition indicates a cell line, the peptide-allele assignment is
+# flagged as mono-allelic (the reported HLA allele is the transfected allele).
+#
+# Fields:
+#   name:                 canonical name
+#   aliases:              lowercase substrings to match against IEDB cell_name
+#   hla_status:           endogenous HLA expression profile
+#   endogenous_alleles:   residual HLA alleles (if reported allele matches,
+#                         the assignment is NOT mono-allelic)
+#   ebv_lcl:              true if the host is an EBV-transformed B-lymphoblastoid
+#                         line (not a tumor).  Peptidomes on such a host classify
+#                         as ebv_lcl (never src_cancer), independent of IEDB's
+#                         culture-condition tagging — which is inconsistent for
+#                         these hosts (some 721.221/C1R rows tagged "EBV
+#                         transformed, B-LCL", others plain "Cell Line / Clone").
+#                         Omit / false for genuinely malignant hosts
+#                         (K562 = CML leukemia).
+
+- name: "721.221"
+  aliases:
+    - "721.221"
+    - "b721.221"
+    - ".221"
+  hla_status: "HLA class I null"
+  endogenous_alleles: []
+  # Cellosaurus CVCL_6263 — EBV-transformed B-LCL from normal blood.
+  ebv_lcl: true
+
+- name: "C1R"
+  aliases:
+    - "c1r"
+    - "hmy2.cir"
+  hla_status: "HLA-A/B low, retains weak HLA-B*35:03 and HLA-C*04:01"
+  endogenous_alleles:
+    - "HLA-B*35:03"
+    - "HLA-C*04:01"
+  # Cellosaurus CVCL_3714 (HMy2.C1R) — EBV-transformed B-LCL.
+  ebv_lcl: true
+
+- name: "K562"
+  aliases:
+    - "k562"
+  hla_status: "HLA class I null"
+  endogenous_alleles: []
+
+- name: "T2"
+  aliases:
+    - "174xcem.t2"
+  hla_status: "TAP-deficient, expresses HLA-A*02:01"
+  endogenous_alleles:
+    - "HLA-A*02:01"
+
+# PMID 42199926, Figure 1 and STAR Methods: engineered variant only.
+- name: HCT116 HLA-I KO
+  aliases:
+  - hct116 hla-i ko
+  hla_status: CRISPR knockout of HLA class I heavy chains, verified by flow cytometry, Western blot
+    and NGS
+  endogenous_alleles: []

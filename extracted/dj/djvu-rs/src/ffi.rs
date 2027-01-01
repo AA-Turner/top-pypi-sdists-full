@@ -1,6 +1,6 @@
-//! C FFI bindings for djvu-rs.
+//! **Experimental:** C FFI bindings for djvu-rs, behind the `ffi` feature.
 //!
-//! Exposes a stable C API for opening DjVu documents, querying metadata,
+//! Exposes a C API for opening DjVu documents, querying metadata,
 //! rendering pages, and extracting text. All functions are `extern "C"`
 //! with no-panic guarantees via `catch_unwind`.
 //!
@@ -229,7 +229,8 @@ pub unsafe extern "C" fn djvu_page_dpi(
     })
 }
 
-/// Render a page at the given DPI. Returns NULL on error.
+/// Render a page at the given DPI. `0` is the page's own resolution; a
+/// negative or NaN value is an error. Returns NULL on error.
 /// Caller must free with `djvu_pixmap_free`.
 ///
 /// # Safety

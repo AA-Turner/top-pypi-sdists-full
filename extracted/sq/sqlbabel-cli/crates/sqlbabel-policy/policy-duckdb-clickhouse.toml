@@ -1,0 +1,168 @@
+# DuckDB runs the source query. ClickHouse 26.1.12.23 runs its conversion.
+schema_version = 2
+source_dialect = "duckdb"
+duckdb_target = "clickhouse"
+
+[comparator]
+column_names = "exact"
+null_order = "nulls_last"
+timestamp_tz = "instant"
+
+[comparator.float_ulps]
+float32 = 0
+float64 = 0
+
+[[comparator.type_equality]]
+snowflake = "INT8"
+duckdb = "TINYINT"
+reason = "Both are signed 8-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "INT16"
+duckdb = "SMALLINT"
+reason = "Both are signed 16-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "INT32"
+duckdb = "INTEGER"
+reason = "Both are signed 32-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "INT64"
+duckdb = "BIGINT"
+reason = "Both are signed 64-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "UINT64"
+duckdb = "UBIGINT"
+reason = "Both are unsigned 64-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "UINT32"
+duckdb = "UINTEGER"
+reason = "Both are unsigned 32-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "UINT16"
+duckdb = "USMALLINT"
+reason = "Both are unsigned 16-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "UINT8"
+duckdb = "UTINYINT"
+reason = "Both are unsigned 8-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "UINT128"
+duckdb = "UHUGEINT"
+reason = "Both are unsigned 128-bit integers, read exactly from ClickHouse's text as the 39-digit decimal DuckDB replays."
+
+[[comparator.type_equality]]
+snowflake = "INT128"
+duckdb = "DECIMAL(38,0)"
+reason = "DuckDB exports HUGEINT sums as DECIMAL(38,0). The closed inputs keep every sum within the recorder's 38-digit range."
+
+[[comparator.type_equality]]
+snowflake = "FLOAT64"
+duckdb = "DOUBLE"
+reason = "Both are 64-bit IEEE 754 floats. Compare with zero ULP tolerance."
+
+[[comparator.type_equality]]
+snowflake = "BOOL"
+duckdb = "BOOLEAN"
+reason = "The same true and false values."
+
+[[comparator.type_equality]]
+snowflake = "STRING"
+duckdb = "VARCHAR"
+reason = "Compare UTF-8 text byte for byte."
+
+[[comparator.type_equality]]
+snowflake = "STRING"
+duckdb = "BLOB"
+reason = "A String holds a BLOB's bytes; the recording writes them in hex, read back as bytes and compared byte for byte."
+
+[[comparator.type_equality]]
+snowflake = "STRING"
+duckdb = "JSON"
+reason = "Compare JSON text byte for byte; the writer reads only documents both engines print alike."
+
+[[comparator.type_equality]]
+snowflake = "UUID"
+duckdb = "VARCHAR"
+reason = "DuckDB records a UUID as its lowercase hyphenated text, which is how ClickHouse prints a UUID."
+
+[[comparator.type_equality]]
+snowflake = "DECIMAL(p,s)"
+duckdb = "DECIMAL(p,s)"
+reason = "Compare exact unscaled integers with the same precision and scale."
+
+[[comparator.type_equality]]
+snowflake = "DATE32"
+duckdb = "DATE"
+reason = "Compare calendar days within the Date32 range."
+
+[[comparator.type_equality]]
+snowflake = "DATETIME64(6)"
+duckdb = "TIMESTAMP"
+reason = "The UTC session preserves all six digits of the local timestamp."
+
+[[comparator.type_equality]]
+snowflake = "TIME64(6)"
+duckdb = "TIME"
+reason = "Both hold a time of day in microseconds, through 24:00:00."
+
+[[comparator.type_equality]]
+snowflake = "DATETIME64(9)"
+duckdb = "TIMESTAMP_NS"
+reason = "The UTC session preserves all nine digits of the local timestamp."
+
+[[comparator.type_equality]]
+snowflake = "TIME64(9)"
+duckdb = "TIME_NS"
+reason = "Both hold a time of day in nanoseconds."
+
+[[comparator.type_equality]]
+snowflake = "TUPLE<MONTHS INT64, DAYS INT64, MICROS INT64>"
+duckdb = "INTERVAL"
+reason = "The writer holds an interval as its months, days and microseconds, compared field by field as DuckDB holds them."
+
+[[comparator.type_equality]]
+snowflake = "DATETIME64(6,'ETC/UTC')"
+duckdb = "TIMESTAMPTZ"
+reason = "Both hold an instant to the microsecond; the Etc/UTC zone marks the DateTime64 as one."
+
+[uncounted_statements]
+"ALTER TABLE UPDATE" = "ClickHouse reports no rows changed for a mutation; DuckDB counts the rows its UPDATE matched. The table probes compare every row before and after."
+"ALTER TABLE DELETE" = "ClickHouse reports no rows removed for a mutation; DuckDB counts the rows its DELETE matched. The table probes compare every row before and after."
+"TRUNCATE TABLE" = "ClickHouse reports no rows removed by TRUNCATE; DuckDB counts them. The table probes compare every row before and after."
+
+# The profile name comes from the shared DuckDB inputs.
+[session_profiles.bigquery-default-v1]
+description = "DuckDB and ClickHouse in UTC with explicit NULL ordering and binary text comparison."
+duckdb_time_zone = "UTC"
+
+[session_profiles.bigquery-default-v1.snowflake]
+TIMEZONE = "UTC"
+SESSION_TIMEZONE = "UTC"
+JOIN_USE_NULLS = 1
+TRANSFORM_NULL_IN = 0
+DECIMAL_CHECK_OVERFLOW = 1
+CAST_KEEP_NULLABLE = 1
+USE_QUERY_CACHE = 0
+UNION_DEFAULT_MODE = ""
+
+[divergences.unproven_step_class]
+constructs = ["fn:sqlbabel_step"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "Snowflake NUMBER arithmetic lowers by type class, and no step proof covers this site's class yet. The lowering keeps Snowflake's result type within the step's bounds, but it is unverified until a proof of the class is recorded."
+
+[edge_cases.translation]
+description = "Each DuckDB form has a typed input."
+required = ["type-combination"]
+
+[edge_cases.effect]
+description = "Keep effect cases visible when the target refuses them."
+required = ["effect"]

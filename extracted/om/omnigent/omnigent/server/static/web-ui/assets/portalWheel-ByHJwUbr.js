@@ -1,0 +1,1 @@
+function e(e){return t=>{e?.(t),t.stopPropagation()}}export{e as t};

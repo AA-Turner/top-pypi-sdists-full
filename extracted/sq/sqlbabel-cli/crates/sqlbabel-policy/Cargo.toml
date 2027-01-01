@@ -1,0 +1,36 @@
+[package]
+name = "sqlbabel-policy"
+version.workspace = true
+description = "The SQLBabel evidence policy (comparator settings, session profiles, edge-case minimums and known divergences with their built-in defaults) and the user configuration over it."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[features]
+default = []
+# The policy of cases recorded on BigQuery, compiled in.
+bigquery = []
+# The policy of cases recorded on ClickHouse, compiled in.
+clickhouse = []
+# The policy of DuckDB cases whose BigQuery conversion is recorded on BigQuery, compiled in.
+duckdb = []
+# The policy of cases recorded on Databricks SQL, compiled in, and its known differences.
+databricks = []
+# The policy of cases recorded on PostgreSQL, compiled in.
+postgres = []
+# The policy of cases recorded on SQLite, compiled in.
+sqlite = []
+
+[dev-dependencies]
+# The tests check every warehouse's known differences.
+sqlbabel-policy = { path = ".", features = ["databricks", "duckdb"] }
+
+[lints]
+workspace = true

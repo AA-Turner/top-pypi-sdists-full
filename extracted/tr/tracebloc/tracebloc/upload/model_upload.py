@@ -119,7 +119,7 @@ class Model(WeightsCheckMixin, TrainingStepMixin, LossConfigMixin):
         self.request_sent: bool = False
         self.progress_bar_2: Any = None
         self.model: Any = None
-        # Temp dir holding the SafeTensors file re-emitted by
+        # Temp dir holding the SafeTensors or pickle file re-emitted by
         # ``check_weights`` for upload; removed after the upload attempt.
         self._safetensors_emit_dir: str | None = None
         # The weights read as bfloat16, which the re-emit keeps (the engine reads them).
@@ -308,7 +308,7 @@ class Model(WeightsCheckMixin, TrainingStepMixin, LossConfigMixin):
         model_weights: IO[bytes] | None,
         tokenizer_file: IO[bytes] | None,
     ) -> None:
-        """Close the upload handles, then drop the re-emitted SafeTensors dir."""
+        """Close the upload handles, then drop the re-emitted weights' dir."""
         # Close every opened upload handle on all paths — including the
         # exception path (e.g. check_weights or _client.post raising) —
         # so a contributor tokenizer / model / weights file isn't leaked
@@ -319,7 +319,7 @@ class Model(WeightsCheckMixin, TrainingStepMixin, LossConfigMixin):
                     fh.close()
                 except OSError:
                     pass
-        # Drop the re-emitted SafeTensors temp dir (handles above are
+        # Drop the re-emitted weights' temp dir (handles above are
         # closed first — required for rmtree on Windows).
         emit_dir = getattr(self, "_safetensors_emit_dir", None)
         if emit_dir is not None:

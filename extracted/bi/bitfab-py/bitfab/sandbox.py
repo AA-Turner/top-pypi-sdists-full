@@ -257,6 +257,7 @@ class SandboxSession:
     trace_started_at: str | None = None
     store: SandboxStoreBinding | None = None
     keep_start_states: bool = False
+    chosen_by: Callable[[Sandbox], str] | None = None
     started: float = field(default_factory=time.monotonic)
     _states: dict[str, Any] = field(default_factory=dict)
     _start_states: dict[str, Any] = field(default_factory=dict)
@@ -570,6 +571,10 @@ class SandboxSession:
         }
         if self.store is not None and not live:
             report["startedFromSavedState"] = entry is not None
+            if entry is not None and entry.get("savedStateOf") is not None:
+                report["savedStateOf"] = entry["savedStateOf"]
+        if self.chosen_by is not None:
+            report["chosenBy"] = self.chosen_by(sandbox)
         if sandbox.mode is not None:
             report["mode"] = sandbox.mode
         started_from = _started_from(state)

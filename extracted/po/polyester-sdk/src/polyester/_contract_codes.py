@@ -1,0 +1,517 @@
+"""Which REST error codes the published contract defines."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol, cast
+
+from google.protobuf.message import DecodeError, Message
+
+from polyester.gen.ai.v1 import assistant_pb2
+from polyester.gen.alerts.v1 import price_alerts_pb2 as alerts_pb2
+from polyester.gen.auth.v1 import auth_pb2, profile_pb2
+from polyester.gen.chain.lifecycle.v1 import lifecycle_read_pb2
+from polyester.gen.chain.withdraw.v1 import withdraw_pb2
+from polyester.gen.claims.v1 import claims_pb2
+from polyester.gen.ledger.read.v1 import ledger_read_pb2
+from polyester.gen.marketoverview.v1 import marketoverview_pb2
+from polyester.gen.notifications.v1 import notifications_pb2
+from polyester.gen.orders.v1 import orders_pb2
+from polyester.gen.polyester.api.v1 import request_error_pb2
+from polyester.gen.polyester.ratelimit.v1 import types_pb2 as ratelimit_pb2
+from polyester.gen.strategies.v1 import strategies_pb2
+from polyester.gen.swap.quickswap.v1 import quickswap_pb2
+from polyester.gen.swap.v1 import swap_pb2
+from polyester.gen.transfer.v1 import internal_transfer_pb2 as transfer_pb2
+
+if TYPE_CHECKING:
+    from google._upb._message import EnumDescriptor as _UpbEnumDescriptor
+    from google.protobuf.descriptor import EnumDescriptor
+
+    # A generated enum's descriptor, from the pure-Python or the upb runtime.
+    CodeEnum = EnumDescriptor | _UpbEnumDescriptor
+
+
+class _CodedDetail(Protocol):
+    @property
+    def code(self) -> int: ...
+
+
+def code_enum(detail: Message | type[Message]) -> CodeEnum:
+    """The enum of a service or auth detail's ``code`` field, which every
+    coded detail has."""
+    enum = detail.DESCRIPTOR.fields_by_name["code"].enum_type
+    if enum is None:
+        raise TypeError(f"{detail.DESCRIPTOR.full_name}.code is not an enum")
+    return enum
+
+
+def detail_code(detail: Message) -> int:
+    """The ``code`` number of a service or auth detail, a field every coded
+    detail has."""
+    return cast(_CodedDetail, detail).code
+
+
+# Each published service's error detail, whose ``code`` is its service's
+# error enum.
+SERVICE_ERROR_DETAILS: tuple[type[Message], ...] = (
+    orders_pb2.ErrorDetail,
+    withdraw_pb2.ErrorDetail,
+    transfer_pb2.ErrorDetail,
+    ledger_read_pb2.ErrorDetail,
+    claims_pb2.ErrorDetail,
+    alerts_pb2.ErrorDetail,
+    assistant_pb2.ErrorDetail,
+    marketoverview_pb2.ErrorDetail,
+    notifications_pb2.ErrorDetail,
+    strategies_pb2.ErrorDetail,
+    swap_pb2.ErrorDetail,
+    quickswap_pb2.ErrorDetail,
+    profile_pb2.ProfileErrorDetail,
+    lifecycle_read_pb2.ErrorDetail,
+)
+
+_ENUM_CODES = frozenset(
+    name
+    for enum in (
+        auth_pb2.AuthErrorCode.DESCRIPTOR,
+        *(code_enum(d) for d in SERVICE_ERROR_DETAILS),
+    )
+    for name in enum.values_by_name
+)
+
+# Contract REST codes that no generated error enum names.
+_REST_ONLY_CODES = frozenset(
+    {
+        "API_KEY_POLICY_NOT_FOUND",
+        "INVALID_BEFORE_TS_NS",
+        "INVALID_DEPTH",
+        "INVALID_END_TIME",
+        "INVALID_LIMIT",
+        "INVALID_OFFSET",
+        "INVALID_ORDER_STATUS",
+        "INVALID_PAGE_TOKEN",
+        "INVALID_START_TIME",
+        "INVALID_SYMBOL",
+        "INVALID_TRIGGER_ID",
+        "INVALID_TRIGGER_STATUS",
+        "ORDER_ID_REQUIRED",
+        "PAGE_TOKEN_INVALID",
+        "PRICE_BAND_STALE",
+        "PRICE_BAND_UNKNOWN",
+        "REQUEST_TOO_LARGE",
+        "ROLE_SPOT_TRADE_DENY",
+        # Any service, before anything else: this SDK version is older than
+        # the environment accepts. The message says which to install.
+        "SDK_VERSION_UNSUPPORTED",
+        "SERVER_ERROR",
+        "TRAILING_STOP_ORDER_TYPE_UNSUPPORTED",
+        "TRIGGER_ID_REQUIRED",
+    }
+)
+
+# An enum's zero value: "no code was provided", never a code of its own.
+_PLACEHOLDER_CODES = frozenset({"UNSPECIFIED", "ERROR_CODE_UNSPECIFIED", "AUTH_UNSPECIFIED"})
+
+_CODED_DETAIL_TYPES: tuple[type[Message], ...] = (
+    auth_pb2.AuthErrorDetail,
+    *SERVICE_ERROR_DETAILS,
+    ratelimit_pb2.RateLimitDetail,
+    request_error_pb2.RequestErrorDetail,
+)
+_CODED_DETAILS: dict[str, type[Message]] = {
+    detail.DESCRIPTOR.full_name: detail for detail in _CODED_DETAIL_TYPES
+}
+
+
+# The orders final limits, without ``ERROR_CODE_``: answered by the orders
+# service (or the triggers service, which answers with its codes), a refusal
+# that is not retryable at any status. The contract marks each not retryable.
+FINAL_ORDER_CODES = frozenset(
+    {
+        "ORDER_SEQUENCE_EXHAUSTED",
+        "TRIGGER_FIRE_LIMIT_REACHED",
+        "QUICKSWAP_CAPACITY_REACHED",
+        "ACCOUNT_RESERVATION_LIMIT_REACHED",
+        "TRIGGER_LIMIT_EXCEEDED",
+    }
+)
+
+
+def final_order_code(detail_type: str, value: bytes) -> str:
+    """The name of an orders final limit an encoded orders detail carries
+    (``ERROR_CODE_ORDER_SEQUENCE_EXHAUSTED``), or ``""``."""
+    detail = decode_coded_detail(detail_type, value)
+    if not isinstance(detail, orders_pb2.ErrorDetail):
+        return ""
+    value_desc = orders_pb2.ErrorCode.DESCRIPTOR.values_by_number.get(detail.code)
+    if value_desc is None or value_desc.name.removeprefix("ERROR_CODE_") not in FINAL_ORDER_CODES:
+        return ""
+    return str(value_desc.name)
+
+
+# How a reply's typed error code is read. Every table below is the same in
+# each Polyester SDK: the generic set, the five final order codes, the codes
+# whose own contract status is unavailable, and the services that answer them.
+
+# Proto packages whose error enums name a service's codes. The triggers
+# service answers with the orders codes.
+_ORDERS = "orders.v1"
+_CLAIMS = "claims.v1"
+_PACKAGE_CODES: dict[str, frozenset[str]] = {
+    **{
+        d.DESCRIPTOR.file.package: frozenset(code_enum(d).values_by_name)
+        for d in SERVICE_ERROR_DETAILS
+        if d is not profile_pb2.ProfileErrorDetail
+    },
+    "auth.v1": frozenset(
+        {
+            *auth_pb2.AuthErrorCode.DESCRIPTOR.values_by_name,
+            *profile_pb2.ProfileErrorCode.DESCRIPTOR.values_by_name,
+        }
+    ),
+    # The price band read answers these over REST only; no ErrorDetail
+    # carries them.
+    "marketdata.v1": frozenset({"PRICE_BAND_STALE", "PRICE_BAND_UNKNOWN"}),
+}
+
+# The generic set: generic codes with which a service can answer a write it
+# may already have applied. From its own service such a code leaves the
+# outcome unknown under every status. Without ``ERROR_CODE_``.
+GENERIC_OUTCOME_UNKNOWN_CODES: dict[str, frozenset[str]] = {
+    _ORDERS: frozenset({"UPSTREAM_ERROR", "UNAVAILABLE", "INTERNAL_ERROR"}),
+    "chain.withdraw.v1": frozenset({"SERVICE_UNAVAILABLE", "INTERNAL_ERROR"}),
+    "transfer.v1": frozenset({"SERVICE_UNAVAILABLE", "INTERNAL_ERROR"}),
+    _CLAIMS: frozenset({"INTERNAL_ERROR"}),
+    "swap.v1": frozenset({"SERVICE_UNAVAILABLE"}),
+    "ai.v1": frozenset({"SERVICE_UNAVAILABLE"}),
+    "strategies.v1": frozenset({"SERVICE_UNAVAILABLE"}),
+    # The price alert service can answer it after its write committed.
+    "alerts.v1": frozenset({"SERVICE_UNAVAILABLE"}),
+}
+
+# The codes whose own contract status is unavailable (HTTP 503), without
+# ``ERROR_CODE_``.
+UNAVAILABLE_STATUS_CODES = frozenset(
+    {
+        "ACCOUNT_ROUTING_INVALID",
+        "ACCOUNT_SHARD_UNAVAILABLE",
+        "BATCH_OUTCOME_UNAVAILABLE",
+        "CAPITAL_VIEW_UNAVAILABLE",
+        "CELL_BOOK_FULL",
+        "CHAIN_METADATA_UNAVAILABLE",
+        "DESTINATION_VALIDATION_UNAVAILABLE",
+        "FEE_SCHEDULE_UNAVAILABLE",
+        "FEE_UNAVAILABLE",
+        "ORDER_MODIFY_IN_PROGRESS",
+        "ORDER_PLACEMENT_PENDING",
+        "PAIR_BACKLOGGED",
+        "POLICY_UNAVAILABLE",
+        "PRICE_BAND_STALE",
+        "PRICE_BAND_UNKNOWN",
+        "QUICKSWAP_ACCOUNT_OWNER_UNKNOWN",
+        "QUICKSWAP_BROKER_ACCOUNT_UNAVAILABLE",
+        "QUICKSWAP_BROKER_FEE_TERMS_UNAVAILABLE",
+        "RATE_LIMIT_POLICY_UNAVAILABLE",
+        "SERVICE_UNAVAILABLE",
+        "SETTLEMENT_BACKLOGGED",
+        "STEP_UP_UNAVAILABLE",
+        "SUPPLY_UNAVAILABLE",
+        "TRIGGER_CONTROLS_BUSY",
+        "TRIGGER_CONTROL_IN_PROGRESS",
+        "UNAVAILABLE",
+        "UPSTREAM_ERROR",
+        "WALLET_RESOLUTION_UNAVAILABLE",
+    }
+)
+
+# The services whose code, answered with its own unavailable status, is a
+# refusal that changed nothing: those whose codes the contract's code table
+# gives a status (orders and triggers, withdraw, internal transfers,
+# ledger, and market data's REST-only price band codes).
+UNAVAILABLE_REFUSAL_SERVICES = frozenset(
+    {_ORDERS, "chain.withdraw.v1", "transfer.v1", "ledger.read.v1", "marketdata.v1"}
+)
+
+# Refusals that changed nothing and may be retried, read so only from the
+# service that defines them.
+RETRYABLE_REFUSAL_CODES: dict[str, frozenset[str]] = {
+    _ORDERS: frozenset(
+        {"ACCOUNT_REPAIRING", "REQUEST_DEADLINE_EXCEEDED", "REQUEST_TIMESTAMP_AHEAD"}
+    ),
+    "transfer.v1": frozenset({"DUST_BUSY"}),
+}
+
+# Retryable rate and capacity refusals: retryable from any service.
+RETRYABLE_ADMISSION_CODES = frozenset(
+    {
+        "OVERLOADED",
+        "SYSTEM_RATE_LIMITED",
+        "RATE_LIMIT_EXCEEDED",
+        "PRICE_LEVELS_EXHAUSTED",
+        "CLIENT_ORDER_IDS_EXHAUSTED",
+        "CLIENT_ORDER_ID_CAPACITY_REACHED",
+        "MARKET_LADDER_LIMIT_EXCEEDED",
+        "MARKET_TRIGGER_LIMIT_EXCEEDED",
+        "MARKET_TWAP_LIMIT_EXCEEDED",
+        "NEW_ACCOUNT_CAPACITY_REACHED",
+        "REQUEST_RECEIPTS_EXHAUSTED",
+        "RESERVATION_CAPACITY_REACHED",
+        "TRIGGER_CAPACITY_REACHED",
+        "TRIGGER_CONTROL_SHARE_EXHAUSTED",
+        "TWAP_CAPACITY_REACHED",
+    }
+)
+
+# Orders admission refusals a ConnectRPC unavailable answer can name in its
+# message alone.
+SPECIFIC_ADMISSION_REFUSALS = frozenset(
+    {
+        "FEE_SCHEDULE_UNAVAILABLE",
+        "POLICY_UNAVAILABLE",
+        "RATE_LIMIT_POLICY_UNAVAILABLE",
+        "PAIR_BACKLOGGED",
+        "CELL_BOOK_FULL",
+        "SETTLEMENT_BACKLOGGED",
+        "ORDER_MODIFY_IN_PROGRESS",
+        "ORDER_PLACEMENT_PENDING",
+        "TRIGGER_CONTROLS_BUSY",
+        "TRIGGER_CONTROL_IN_PROGRESS",
+        "QUICKSWAP_ACCOUNT_OWNER_UNKNOWN",
+    }
+)
+
+# Status names a REST problem can carry as its code without naming any
+# service's code: the echo of its status.
+STATUS_ECHO_CODES = frozenset(
+    {"UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED", "INTERNAL", "UNKNOWN", "DATA_LOSS"}
+)
+
+# REST problem codes that no generated error enum names, as every SDK reads
+# them when it decides what a problem says.
+_CONTRACT_REST_ONLY_CODES = frozenset(
+    {
+        "API_KEY_ACTION_DENY",
+        "API_KEY_POLICY_NOT_FOUND",
+        "INVALID_BEFORE_TS_NS",
+        "INVALID_DEPTH",
+        "INVALID_END_TIME",
+        "INVALID_LIMIT",
+        "INVALID_OFFSET",
+        "INVALID_ORDER_STATUS",
+        "INVALID_PAGE_TOKEN",
+        "INVALID_START_TIME",
+        "INVALID_SYMBOL",
+        "INVALID_TRIGGER_ID",
+        "INVALID_TRIGGER_STATUS",
+        "ORDER_ID_REQUIRED",
+        "REQUEST_TOO_LARGE",
+        "ROLE_ACTION_DENY",
+        "ROLE_SPOT_TRADE_DENY",
+        # Any service, before anything else: this SDK version is older than
+        # the environment accepts. The message says which to install.
+        "SDK_VERSION_UNSUPPORTED",
+        "SERVER_ERROR",
+        "SUBACCOUNT_POLICY_DENY",
+        "TRAILING_STOP_ORDER_TYPE_UNSUPPORTED",
+        "TRIGGER_ID_REQUIRED",
+    }
+)
+_CONTRACT_REST_ENUMS = (
+    orders_pb2.ErrorCode.DESCRIPTOR,
+    withdraw_pb2.ErrorCode.DESCRIPTOR,
+    transfer_pb2.ErrorCode.DESCRIPTOR,
+    ledger_read_pb2.ErrorCode.DESCRIPTOR,
+)
+
+RETRY = "retry"
+UNKNOWN = "unknown"
+SERVICE_READING = "service"
+
+
+def bare_code(code: str) -> str:
+    """``code`` without its ``ERROR_CODE_`` prefix."""
+    return code.removeprefix("ERROR_CODE_")
+
+
+def is_generic_outcome_unknown(package: str, code: str) -> bool:
+    """Whether ``code`` is in the generic set of the service whose details
+    are in proto ``package``."""
+    return bare_code(code) in GENERIC_OUTCOME_UNKNOWN_CODES.get(package, frozenset())
+
+
+def is_final_order_code(package: str, code: str) -> bool:
+    """Whether ``code``, answered by the orders or triggers service, is one of
+    the five final order codes."""
+    return package == _ORDERS and bare_code(code) in FINAL_ORDER_CODES
+
+
+def classify_code(package: str, code: str, status: str | None) -> str:
+    """What a reply carrying ``code``, a code of the service whose details are
+    in proto ``package``, says where the code alone decides: ``UNKNOWN``,
+    ``RETRY``, or ``SERVICE_READING`` (its service's mapping decides).
+    ``status`` is the reply's ConnectRPC code (for REST, as
+    :func:`answer_code` names the HTTP status)."""
+    name = bare_code(code)
+    if name.endswith("_OUTCOME_UNKNOWN") or is_generic_outcome_unknown(package, name):
+        return UNKNOWN
+    if (
+        status == "unavailable"
+        and package in UNAVAILABLE_REFUSAL_SERVICES
+        and name in UNAVAILABLE_STATUS_CODES
+        and name != "ACCOUNT_ROUTING_INVALID"
+    ):
+        return RETRY
+    if package == _CLAIMS and (
+        name == "CLAIM_TEMPORARILY_UNAVAILABLE" or (name == "CONFLICT" and status == "aborted")
+    ):
+        return RETRY
+    if status != "unavailable" and name in RETRYABLE_REFUSAL_CODES.get(package, frozenset()):
+        return RETRY
+    return SERVICE_READING
+
+
+def answer_code(status: int) -> str | None:
+    """The ConnectRPC code :func:`classify_code` reads for an HTTP status."""
+    if status == 503:
+        return "unavailable"
+    if status == 409:
+        return "aborted"
+    if status >= 500:
+        return "internal"
+    return None
+
+
+def procedure_package(procedure: str) -> str:
+    """The proto package whose error details the service of ``procedure``
+    (a path ending ``/package.Service/Method``) answers with, or ``""`` for a
+    service with no typed error code. The triggers service answers with the
+    orders codes. The price band read's REST route,
+    ``/v1/spot/markets/{symbol}/price-band``, answers market data's REST-only
+    codes."""
+    parts = procedure.rstrip("/").split("/")
+    if len(parts) >= 5 and parts[-5:-2] == ["v1", "spot", "markets"] and parts[-1] == "price-band":
+        return "marketdata.v1" if parts[-2] else ""
+    if len(parts) < 2 or "." not in parts[-2]:
+        return ""
+    package = parts[-2].rsplit(".", 1)[0]
+    if package == "triggers.v1":
+        return _ORDERS
+    return package if package in _PACKAGE_CODES else ""
+
+
+def names_code(package: str, code: str) -> bool:
+    """Whether one of ``package``'s error enums names ``code``, with or without
+    its ``ERROR_CODE_`` or ``AUTH_`` prefix."""
+    name = bare_code(code)
+    names = _PACKAGE_CODES.get(package, frozenset())
+    return any(c in names for c in (name, "ERROR_CODE_" + name, "AUTH_" + name))
+
+
+def is_auth_code(code: str) -> bool:
+    """Whether ``code``, with or without ``AUTH_``, is an auth.v1 code: an
+    authentication answer any service can give."""
+    return "AUTH_" + code.removeprefix("AUTH_") in auth_pb2.AuthErrorCode.DESCRIPTOR.values_by_name
+
+
+def is_contract_rest_code(code: str) -> bool:
+    """Whether the contract defines this REST problem ``code``, as every SDK
+    reads it when it decides what a problem says."""
+    if not code or code in _PLACEHOLDER_CODES:
+        return False
+    if code in _CONTRACT_REST_ONLY_CODES or code.endswith("_OUTCOME_UNKNOWN"):
+        return True
+    for name in (code, "ERROR_CODE_" + code):
+        if any(name in enum.values_by_name for enum in _CONTRACT_REST_ENUMS):
+            return True
+    return any(
+        name in auth_pb2.AuthErrorCode.DESCRIPTOR.values_by_name for name in (code, "AUTH_" + code)
+    )
+
+
+def is_placeholder_code(code: object) -> bool:
+    """Whether a code is an enum's zero value, which names nothing."""
+    return isinstance(code, str) and code in _PLACEHOLDER_CODES
+
+
+def is_placeholder_detail(detail: Message) -> bool:
+    """Whether a decoded service detail says nothing: no code and no backoff."""
+    name = detail.DESCRIPTOR.full_name
+    if name not in _CODED_DETAILS:
+        return False
+    if name == "polyester.ratelimit.v1.RateLimitDetail":
+        return detail.ByteSize() == 0
+    if (
+        name == "orders.v1.ErrorDetail"
+        and cast(orders_pb2.ErrorDetail, detail).rate_limit.ByteSize() > 0
+    ):
+        return False
+    return detail_code(detail) == 0
+
+
+def has_future_code(detail: Message) -> bool:
+    """Whether a decoded service detail has a code this SDK's enum can't name.
+
+    Its type shows that a service sent it, not what the code means: it could be
+    a future refusal or a future unknown outcome.
+    """
+    field = detail.DESCRIPTOR.fields_by_name.get("code")
+    if detail.DESCRIPTOR.full_name not in _CODED_DETAILS or field is None:
+        return False
+    code = detail_code(detail)
+    return code != 0 and code not in code_enum(detail).values_by_number
+
+
+def future_code_label(detail: Message) -> str:
+    """The label a code from :func:`has_future_code` is reported under."""
+    return f"UNKNOWN_ERROR_CODE({detail_code(detail)})"
+
+
+def decode_coded_detail(detail_type: str, value: bytes) -> Message | None:
+    """An encoded service detail, or ``None`` for another type or bad bytes."""
+    message_type = _CODED_DETAILS.get(detail_type)
+    if message_type is None:
+        return None
+    detail = message_type()
+    try:
+        detail.ParseFromString(value)
+    except DecodeError:
+        return None
+    return detail
+
+
+def outcome_unknown_code(detail_type: str, value: bytes) -> str:
+    """The code of an encoded order or claim detail whose code ends in
+    ``_OUTCOME_UNKNOWN``, or ``""``."""
+    detail = decode_coded_detail(detail_type, value)
+    if not isinstance(detail, (orders_pb2.ErrorDetail, claims_pb2.ErrorDetail)):
+        return ""
+    names = code_enum(detail).values_by_number
+    if detail.code not in names:
+        return ""
+    name: str = names[detail.code].name
+    return name if name.endswith("_OUTCOME_UNKNOWN") else ""
+
+
+def carries_contract_code(detail_type: str, value: bytes) -> bool:
+    """Whether an encoded detail is a service detail with a code this SDK can name."""
+    detail = decode_coded_detail(detail_type, value)
+    if detail is None:
+        return False
+    return not is_placeholder_detail(detail) and not has_future_code(detail)
+
+
+def is_recognised_rest_code(code: str) -> bool:
+    """Whether the contract defines this REST problem ``code``.
+
+    A mutation's unknown outcome is recognised by its suffix, including one
+    added to the contract after this SDK was generated.
+    """
+    if code in _PLACEHOLDER_CODES:
+        return False
+    return (
+        code in _REST_ONLY_CODES
+        or code in _ENUM_CODES
+        or f"ERROR_CODE_{code}" in _ENUM_CODES
+        or f"AUTH_{code}" in _ENUM_CODES
+        or code.endswith("_OUTCOME_UNKNOWN")
+    )

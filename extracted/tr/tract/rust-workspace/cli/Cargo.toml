@@ -1,0 +1,160 @@
+[package]
+name = "tract-cli"
+version = "0.23.12"
+authors = [
+  "Romain Liautaud <romain.liautaud@snips.ai>",
+  "Mathieu Poumeyrol <kali@zoy.org>",
+]
+license = "MIT OR Apache-2.0"
+description = "Tiny, no-nonsense, self contained, TensorFlow and ONNX inference"
+repository = "https://github.com/sonos/tract"
+keywords = ["TensorFlow", "NeuralNetworks"]
+categories = ["science"]
+autobenches = false
+edition = "2024"
+default-run = "tract"
+include = [ "/Cargo.toml", "/LICENSE*", "/src/**/*.rs", "/cost-model-seeds/*.txt" ]
+
+[[bin]]
+name = "tract"
+path = "src/main.rs"
+
+[badges]
+maintenance = { status = "actively-developed" }
+
+[dependencies]
+box_drawing.workspace = true
+clap.workspace = true
+erased-serde.workspace = true
+colorous.workspace = true
+env_logger.workspace = true
+flate2.workspace = true
+fs-err.workspace = true
+icu_normalizer.workspace = true
+icu_normalizer_data.workspace = true
+icu_properties.workspace = true
+icu_properties_data.workspace = true
+idna_adapter.workspace = true
+inventory.workspace = true
+lazy_static.workspace = true
+litemap.workspace = true
+log.workspace = true
+nu-ansi-term.workspace = true
+num_cpus.workspace = true
+readings-probe.workspace = true
+ron.workspace = true
+scan_fmt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+minijinja = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+toml = { workspace = true, optional = true, features = ["preserve_order"] }
+tract-linalg = { workspace = true, features = ["hwbench"] }
+tract-core = { workspace = true, features = ["deploy"] }
+tract-data = { workspace = true, features = ["npz"] }
+tract-hir.workspace = true
+tract-nnef = { workspace = true, features = ["flate2", "unstable-safetensors"] }
+tract-nnef-resources.workspace = true
+tract-libcli.workspace = true
+tract-gpu = { workspace = true, optional = true }
+tract-extra = { workspace = true, optional = true }
+tract-pulse = { workspace = true, optional = true }
+tract-pulse-opl = { workspace = true, optional = true }
+tract-onnx = { workspace = true, optional = true }
+tract-tensorflow = { workspace = true, optional = true }
+tract-tflite = { workspace = true, optional = true }
+tract-transformers = { workspace = true, optional = true }
+zerofrom.workspace = true
+float-ord.workspace = true
+
+# Neither the criterion harness (rayon) nor reqwest's transport (tokio/socket2)
+# builds for wasm, so the `criterion` subcommand and HTTP model loading are
+# native-only.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+criterion.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
+tract-wgpu = { workspace = true, optional = true }
+libc.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+tract-metal = { workspace = true, optional = true }
+
+# Hosts we develop and benchmark on: there the CLI enumerates every architecture's kernels,
+# not just the ones it can run.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+tract-linalg = { workspace = true, features = ["foreign-inventory"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+tract-linalg = { workspace = true, features = ["foreign-inventory"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+cudarc = { workspace = true, optional = true }
+tract-cuda = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(not(any(target_family = "wasm", target_os = "windows", target_vendor = "apple")))'.dependencies]
+tikv-jemalloc-sys = { workspace = true, optional = true }
+tikv-jemallocator = { workspace = true, optional = true }
+
+[features]
+default = [
+  "onnx",
+  "tf",
+  "pulse",
+  "pulse-opl",
+  "tflite",
+  "transformers",
+  "extra",
+  "cuda-13000",
+  "metal",
+]
+apple-amx-ios = ["tract-linalg/apple-amx-ios"]
+# Gates the `extern crate tract_metal` that registers the Metal runtime, on the
+# Apple targets that have it. Enabled by default; without it `--metal` and
+# `--runtime metal` report the runtime as missing.
+metal = ["gpu", "dep:tract-metal", "tract-libcli/metal"]
+# Links the wgpu runtime (`--runtime wgpu`), for the GPU benches over Vulkan. Off by default.
+wgpu = ["gpu", "dep:tract-wgpu"]
+onnx = ["dep:tract-onnx", "tract-libcli/hir", "tract-libcli/onnx"]
+extra = ["dep:tract-extra"]
+pulse-opl = ["dep:tract-pulse-opl"]
+pulse = ["dep:tract-pulse", "pulse-opl", "tract-extra?/pulse"]
+tf = ["dep:tract-tensorflow", "tract-libcli/hir"]
+tflite = ["dep:tract-tflite"]
+transformers = ["dep:tract-transformers", "tract-libcli/transformers", "tract-onnx?/transformers"]
+multithread-mm = ["tract-linalg/multithread-mm"]
+bench-suite = ["dep:toml", "dep:tar", "dep:minijinja", "dep:time", "multithread-mm", "jemalloc"]
+jemalloc = ["dep:tikv-jemalloc-sys", "dep:tikv-jemallocator"]
+
+# Device tensor support shared by the GPU runtimes, enabled by each of them.
+gpu = ["dep:tract-gpu"]
+
+# Marker feature implicitly enabled by every cuda-XXXXX selector below.
+# Use to gate cudarc-specific code paths in tract-cli. Not meant to be
+# enabled directly — always pick a concrete cuda-XXXXX so cudarc has an
+# API version to bind against.
+cuda = ["gpu"]
+
+# CUDA driver-API selectors (linux/windows targets only). Picking one binds
+# cudarc against the matching CUDA enum/struct layout; the resulting binary
+# runs on any driver whose API is >= the chosen one. Exactly one must be
+# active. The default pulls cuda-13000 in; cross-compiles aimed at older
+# drivers (e.g. aarch64 with CUDA 12) override with `--no-default-features`
+# plus an explicit cuda-12XXX.
+cuda-12000 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12000"]
+cuda-12010 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12010"]
+cuda-12020 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12020"]
+cuda-12030 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12030"]
+cuda-12040 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12040"]
+cuda-12050 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12050"]
+cuda-12060 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12060"]
+cuda-12080 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12080"]
+cuda-12090 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-12090"]
+cuda-13000 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-13000"]
+cuda-13010 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-13010"]
+cuda-13020 = ["cuda", "dep:cudarc", "dep:tract-cuda", "tract-libcli/cuda", "tract-cuda/cuda-13020"]

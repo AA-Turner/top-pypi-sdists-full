@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from http import HTTPStatus
 from io import BytesIO
 from typing import override
 from urllib.parse import unquote, urljoin, urlparse
@@ -34,7 +35,13 @@ from uncountable.types.request_headers_t import (
     VersionHeaders,
 )
 
-from .file_upload import FileUpload, FileUploader, UploadedFile
+from .file_upload import (
+    FileUpload,
+    FileUploader,
+    UploadedFile,
+    UploadFailed,
+    UploadRejected,
+)
 from .transient_retries import (
     TRANSIENT_BACKOFF_BASE_SECONDS,
     RequestObserver,
@@ -89,6 +96,7 @@ class ClientConfig(ClientConfigOptions, kw_only=True):
     transient_retry_backoff_base_secs: int = TRANSIENT_BACKOFF_BASE_SECONDS
     parse_floats_as_decimal: bool = False
     request_observer: RequestObserver | None = None
+    auth_details_refresh: typing.Callable[[], AuthDetailsAll] | None = None
 
 
 OAUTH_REFRESH_WINDOW_SECONDS = 60 * 5
@@ -98,6 +106,7 @@ READ_POST_PATH_SUFFIX = f"/{fetch_listing_t.ENDPOINT_PATH}"
 
 REQUEST_METADATA_MAX_BYTES = 2048
 REQUEST_METADATA_TRUNCATED_KEY = "_truncated"
+_AUTHENTICATION_FAILURE_STATUS = HTTPStatus.FORBIDDEN
 
 
 def _is_repeatable_request(
@@ -300,10 +309,11 @@ class Client(ClientMethods):
             raise SDKError("unable to process response", request_id=request_id) from e
 
     def _send_request(
-        self, request: requests.Request, *, timeout: float | None = None
+        self,
+        request: requests.Request,
+        *,
+        timeout: float | None = None,
     ) -> requests.Response:
-        if self._cfg.request_observer is not None:
-            self._cfg.request_observer.logical_request_started()
         if self._cfg.extra_headers is not None:
             request.headers = {**request.headers, **self._cfg.extra_headers}
         if self._cfg.transform_request is not None:
@@ -328,12 +338,33 @@ class Client(ClientMethods):
             observer=self._cfg.request_observer,
         )
 
-    @override
-    def do_request(self, *, api_request: APIRequest, return_type: type[DT]) -> DT:
-        request_id = str(uuid4())
-        http_request = self._build_http_request(
-            api_request=api_request, request_id=request_id
+    def _refreshed_auth_details_for_rejection(
+        self, *, response_status: int | None
+    ) -> AuthDetailsAll | None:
+        if (
+            response_status != _AUTHENTICATION_FAILURE_STATUS
+            or self._cfg.auth_details_refresh is None
+        ):
+            return None
+        return self._cfg.auth_details_refresh()
+
+    def _send_request_with_auth_refresh(
+        self,
+        *,
+        request: requests.Request,
+        refreshed_request: typing.Callable[[], requests.Request],
+        timeout: float | None,
+    ) -> requests.Response:
+        response = self._send_request(request, timeout=timeout)
+        refreshed_auth_details = self._refreshed_auth_details_for_rejection(
+            response_status=response.status_code
         )
+        if refreshed_auth_details is None:
+            return response
+        self._auth_details = refreshed_auth_details
+        return self._send_request(refreshed_request(), timeout=timeout)
+
+    def _build_requests_request(self, http_request: HTTPRequest) -> requests.Request:
         match http_request:
             case HTTPGetRequest():
                 request = requests.Request("GET", http_request.url)
@@ -344,6 +375,15 @@ class Client(ClientMethods):
             case _:
                 typing.assert_never(http_request)
         request.headers = http_request.headers
+        return request
+
+    @override
+    def do_request(self, *, api_request: APIRequest, return_type: type[DT]) -> DT:
+        request_id = str(uuid4())
+        http_request = self._build_http_request(
+            api_request=api_request, request_id=request_id
+        )
+        request = self._build_requests_request(http_request)
         attributes: Attributes = {
             "method": http_request.method,
             "endpoint": api_request.endpoint,
@@ -357,7 +397,17 @@ class Client(ClientMethods):
                 if api_request.request_options is not None
                 else None
             )
-            response = self._send_request(request, timeout=timeout)
+            if self._cfg.request_observer is not None:
+                self._cfg.request_observer.logical_request_started()
+            response = self._send_request_with_auth_refresh(
+                request=request,
+                refreshed_request=lambda: self._build_requests_request(
+                    self._build_http_request(
+                        api_request=api_request, request_id=request_id
+                    )
+                ),
+                timeout=timeout,
+            )
             if self._cfg.logger is not None:
                 self._cfg.logger.set_span_attribute(
                     "http.status_code", response.status_code
@@ -390,6 +440,8 @@ class Client(ClientMethods):
                 "scope": oauth_details.scope,
                 "grant_type": "client_credentials",
             }
+            if self._cfg.request_observer is not None:
+                self._cfg.request_observer.logical_request_started()
             response = self._send_request(
                 request, timeout=OAUTH_TOKEN_REQUEST_TIMEOUT_SECONDS
             )
@@ -490,11 +542,16 @@ class Client(ClientMethods):
         http_request = self._build_http_request(
             api_request=api_request, request_id=request_id
         )
-        request = requests.Request(http_request.method.value, http_request.url)
-        request.headers = http_request.headers
         assert isinstance(http_request, HTTPGetRequest)
-        request.params = http_request.query_params
-        response = self._send_request(request)
+        if self._cfg.request_observer is not None:
+            self._cfg.request_observer.logical_request_started()
+        response = self._send_request_with_auth_refresh(
+            request=self._build_requests_request(http_request),
+            refreshed_request=lambda: self._build_requests_request(
+                self._build_http_request(api_request=api_request, request_id=request_id)
+            ),
+            timeout=None,
+        )
 
         if response.status_code == 404:
             return []
@@ -531,11 +588,32 @@ class Client(ClientMethods):
             )
         ]
 
+    def _upload_file_with_auth_refresh(
+        self, *, file_upload: FileUpload
+    ) -> UploadedFile:
+        result = self._file_uploader.upload_file(
+            file_upload=file_upload, auth_headers=self._build_auth_headers()
+        )
+        if isinstance(result, UploadRejected):
+            refreshed_auth_details = self._refreshed_auth_details_for_rejection(
+                response_status=result.response_status
+            )
+            if refreshed_auth_details is not None:
+                self._auth_details = refreshed_auth_details
+                result = self._file_uploader.upload_file(
+                    file_upload=file_upload, auth_headers=self._build_auth_headers()
+                )
+        match result:
+            case UploadedFile():
+                return result
+            case UploadRejected():
+                raise UploadFailed(result.message)
+            case _:
+                typing.assert_never(result)
+
     def upload_files(self, *, file_uploads: list[FileUpload]) -> list[UploadedFile]:
         """Upload files to uncountable, returning file ids that are usable with other SDK operations."""
         return [
-            self._file_uploader.upload_file(
-                file_upload=file_upload, auth_headers=self._build_auth_headers()
-            )
+            self._upload_file_with_auth_refresh(file_upload=file_upload)
             for file_upload in file_uploads
         ]

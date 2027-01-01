@@ -187,12 +187,29 @@ pub(super) fn decode_dictionary_with_pool(
                 dict.push(cbm.crop_and_recycle(pool));
             }
 
-            // 9 — required-dict-or-reset (ignored in dict streams)
-            9 => {}
+            // 9 — reset the numeric contexts, as in `decode_image_with_pool`
+            9 => {
+                for ctx in [
+                    &mut record_type_ctx,
+                    &mut symbol_width_ctx,
+                    &mut symbol_height_ctx,
+                    &mut symbol_index_ctx,
+                    &mut symbol_width_diff_ctx,
+                    &mut symbol_height_diff_ctx,
+                    &mut comment_length_ctx,
+                    &mut comment_octet_ctx,
+                ] {
+                    ctx.reset();
+                }
+            }
 
             // 10 — comment: skip bytes
             10 => {
                 let length = decode_num(&mut zp, &mut comment_length_ctx, 0, 262142) as usize;
+                record_count += length;
+                if record_count > MAX_RECORDS {
+                    return Err(Jb2Error::TooManyRecords);
+                }
                 // Consume ALL `length` octets: decode_num is ZP-stateful, so
                 // skipping any (e.g. capping the loop) desynchronizes the
                 // arithmetic coder for every following record — silent corruption.

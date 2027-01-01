@@ -1,0 +1,36 @@
+Metadata-Version: 2.5
+Name: steuermaschine-heinzel
+Version: 0.80.0
+Summary: steuermaschine plugin for the Heinzelmännchen project: focused admission, lane caps, release recipe, Mini verification.
+Project-URL: Homepage, https://github.com/helmut-hoffer-von-ankershoffen/steuermaschine
+Project-URL: Source, https://github.com/helmut-hoffer-von-ankershoffen/steuermaschine/tree/main/plugins/heinzel
+Project-URL: Changelog, https://github.com/helmut-hoffer-von-ankershoffen/steuermaschine/blob/main/CHANGELOG.md
+Project-URL: Issues, https://github.com/helmut-hoffer-von-ankershoffen/steuermaschine/issues
+License-Expression: MIT
+License-File: LICENSE
+Keywords: agents,ci,cli,heinzel,release
+Classifier: Development Status :: 3 - Alpha
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: MacOS
+Classifier: Operating System :: POSIX :: Linux
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Typing :: Typed
+Requires-Python: >=3.15
+Requires-Dist: packaging>=24
+Requires-Dist: pyjwt[crypto]
+Requires-Dist: steuermaschine==0.80.0
+Description-Content-Type: text/markdown
+
+# steuermaschine-heinzel
+
+The Heinzel plugin for [steuermaschine](https://pypi.org/project/steuermaschine/) (`sm`): focused admission, lane caps,
+the release recipe and the Mini verification. Install it beside `sm`:
+
+```sh
+uv tool install steuermaschine --with steuermaschine-heinzel
+```
+
+It registers itself through the `steuermaschine.plugins` entry point. Released together with `steuermaschine`: the same
+version, the same workflow, one trusted publisher per PyPI project.

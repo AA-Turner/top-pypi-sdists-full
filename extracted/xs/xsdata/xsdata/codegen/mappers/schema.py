@@ -1,4 +1,6 @@
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from types import MappingProxyType
+from typing import Any
 
 from xsdata.codegen.models import Attr, AttrType, Class, Extension, Restrictions
 from xsdata.models.enums import DataType, Tag
@@ -9,8 +11,11 @@ from xsdata.models.xsd import (
     ComplexType,
     Element,
     Group,
+    List,
+    Restriction,
     Schema,
     SimpleType,
+    Union,
 )
 from xsdata.utils import collections, text
 from xsdata.utils.namespaces import build_qname, is_default, prefix_exists
@@ -96,6 +101,10 @@ class SchemaMapper:
         Returns:
             The new class instance.
         """
+        help_text = obj.display_help
+        if not help_text and isinstance(obj, Element) and obj.complex_type:
+            help_text = obj.complex_type.display_help
+
         instance = Class(
             qname=build_qname(target_namespace, obj.real_name),
             abstract=obj.is_abstract,
@@ -104,7 +113,7 @@ class SchemaMapper:
             nillable=obj.is_nillable,
             tag=obj.class_name,
             container=container,
-            help=obj.display_help,
+            help=help_text,
             ns_map=obj.ns_map,
             location=location,
             default=obj.default_value,
@@ -172,6 +181,8 @@ class SchemaMapper:
         target: Class,
         name: str,
         forward: bool = False,
+        declaration: bool = False,
+        facets: Mapping[str, Any] = MappingProxyType({}),
     ) -> AttrType:
         """Create a reference attr type for the target class.
 
@@ -179,6 +190,8 @@ class SchemaMapper:
             target: The target class instance
             name: the qualified name of the attr
             forward: Whether the reference is for an inner class
+            declaration: Whether the name references an element or attribute
+            facets: The facets of an anonymous union member
 
         Returns:
             The new attr type instance.
@@ -192,6 +205,8 @@ class SchemaMapper:
             qname=qname,
             native=datatype is not None,
             forward=forward,
+            declaration=declaration,
+            facets=tuple(facets.items()),
         )
 
     @classmethod
@@ -244,8 +259,13 @@ class SchemaMapper:
             return raw_namespace
 
         prefix = obj.prefix
-        if prefix:
+        if prefix or (obj.is_ref and None in obj.ns_map):
             return obj.ns_map.get(prefix)
+
+        # Types from a no-namespace import need an explicit empty namespace,
+        # otherwise at runtime they inherit the namespace of their parent.
+        if target_namespace == "" and isinstance(obj, ComplexType):
+            return ""
 
         if obj.is_qualified and (
             not obj.is_ref
@@ -328,6 +348,8 @@ class SchemaMapper:
 
         if obj.class_name in (Tag.ELEMENT, Tag.ANY, Tag.GROUP):
             restrictions.merge(parent_restrictions)
+        elif obj.class_name in (Tag.ATTRIBUTE, Tag.ATTRIBUTE_GROUP):
+            restrictions.path = parent_restrictions.path
 
         name = obj.real_name
         target.attrs.append(
@@ -341,6 +363,7 @@ class SchemaMapper:
                 help=obj.display_help,
                 namespace=cls.element_namespace(obj, target.target_namespace),
                 restrictions=restrictions,
+                needs_content=getattr(obj, "needs_content", False),
             )
         )
 
@@ -355,7 +378,12 @@ class SchemaMapper:
         Returns:
             A list of attr type instances.
         """
-        types = [cls.build_attr_type(target, tp) for tp in obj.attr_types]
+        types = [
+            cls.build_attr_type(
+                target, tp.name, declaration=obj.is_ref, facets=tp.facets
+            )
+            for tp in obj.attr_types
+        ]
 
         location = target.location
         namespace = target.target_namespace
@@ -375,6 +403,7 @@ class SchemaMapper:
         obj: ElementBase,
         location: str,
         namespace: str | None,
+        name: str | None = None,
     ) -> Iterator[Class]:
         """Find and convert anonymous types to a class instances.
 
@@ -382,6 +411,8 @@ class SchemaMapper:
             obj: The element base instance
             location: The schema location
             namespace: The parent element namespace
+            name: The name of the outer element, if the element base
+                instance is an anonymous simple type or a part of it
 
         Yields:
             An iterator of class instances.
@@ -393,7 +424,12 @@ class SchemaMapper:
                 if isinstance(child, ComplexType) or (
                     isinstance(child, SimpleType) and child.is_enumeration
                 ):
-                    child.name = obj.real_name
+                    child.name = name or obj.real_name
                     yield cls.build_class(child, obj.class_name, location, namespace)
+                elif isinstance(child, (SimpleType, Restriction, List, Union)):
+                    outer = name or obj.real_name
+                    yield from cls.build_inner_classes(
+                        child, location, namespace, outer
+                    )
                 else:
                     yield from cls.build_inner_classes(child, location, namespace)

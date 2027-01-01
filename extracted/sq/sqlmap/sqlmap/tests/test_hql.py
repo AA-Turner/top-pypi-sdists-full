@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the HQL/JPQL (Hibernate ORM) injection engine. Mock
@@ -17,9 +17,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _testutils import bootstrap
+from _testutils import compared
 bootstrap()
 
 import lib.techniques.hql.inject as hql
+from lib.utils.nonsql import grid
 
 
 class TestHelpers(unittest.TestCase):
@@ -98,7 +100,7 @@ class TestDetection(unittest.TestCase):
     def test_boolean_detection(self):
         # TRUE payloads return rows, FALSE payloads return an empty (but stable) page
         def mock(place, parameter, value):
-            if "OR '1'='1" in value or "OR 1=1" in value:
+            if "OR '1'='1" in value or "OR 1=1" in value or compared(value):
                 return "<html><body><div>alice</div><div>bob</div></body></html>"
             return "<html><body></body></html>"
         hql._send = mock
@@ -144,6 +146,45 @@ class TestDetection(unittest.TestCase):
         hql._send = mock
         boundary = hql.Boundary("' OR ", " OR '1'='2", True)
         self.assertFalse(hql._confirmHql("GET", "name", boundary, "x"))   # ...but the battery no longer uses casts
+
+
+class TestHttpErrorBodies(unittest.TestCase):
+    """ORM parser diagnostics commonly arrive with HTTP 500; error/entity probes must inspect those
+    bodies even though the boolean oracle must still reject 5xx as a sample."""
+
+    def setUp(self):
+        self._saved = (hql.conf.get("parameters"), hql.conf.get("paramDict"), hql.conf.get("delay"), hql.conf.get("verbose"), hql.Request.__dict__["getPage"])
+        hql.conf.parameters = {"GET": "name=alice"}
+        hql.conf.paramDict = {"GET": {"name": "alice"}}
+        hql.conf.delay = 0
+        hql.conf.verbose = 0
+
+    def tearDown(self):
+        hql.conf.parameters, hql.conf.paramDict, hql.conf.delay, hql.conf.verbose, hql.Request.getPage = self._saved
+
+    def _installServer(self, normal="<html>ok</html>", error="org.hibernate.query.SyntaxException: unexpected token", errorCode=500):
+        def getPage(**kwargs):
+            raw = hql.conf.parameters.get("GET", "")
+            value = raw.split("=", 1)[1] if "=" in raw else raw
+            if value == "alice":
+                return (normal, {}, 200)
+            return (error, {}, errorCode)
+        hql.Request.getPage = staticmethod(getPage)
+
+    def test_default_send_rejects_5xx_error_body(self):
+        self._installServer()
+        self.assertIsNone(hql._send("GET", "name", "alice'"))
+
+    def test_probe_error_inspects_5xx_orm_diagnostic(self):
+        self._installServer()
+        backend, page = hql._probeError("GET", "name")
+        self.assertEqual(backend, "Hibernate")
+        self.assertIn("SyntaxException", page)
+
+    def test_leak_entity_inspects_5xx_diagnostic(self):
+        self._installServer(error="Could not resolve attribute 'xyz' of 'com.app.User'", errorCode=503)
+        boundary = hql.Boundary("' OR ", " OR '1'='2", True)
+        self.assertEqual(hql._leakEntity("GET", "name", boundary, "alice"), "com.app.User")
 
 
 def _recordOracle(record, entity="Member"):
@@ -289,9 +330,38 @@ class TestMultiRow(unittest.TestCase):
 
 class TestGrid(unittest.TestCase):
     def test_grid(self):
-        out = hql._grid(["id", "name"], [["1", "alice"]])
+        out = grid(["id", "name"], [["1", "alice"]])
         self.assertIn("alice", out)
         self.assertIn("+--", out)
+
+
+class TestConclusion(unittest.TestCase):
+    def test_no_contradiction_without_oracle(self):
+        # confirmed injection (without usable extraction) followed by "no parameter appears to be injectable"
+        messages = []
+
+        class _Logger(object):
+            def __getattr__(self, name):
+                return messages.append
+
+        names = ("_probeError", "_detectBoolean", "_leakEntity", "_makeOracle", "_originalValue", "skipParameter", "logger", "conf", "reportFinding")
+        old = dict((_, getattr(hql, _)) for _ in names)
+        try:
+            hql._probeError = lambda *args: ("Hibernate", "")
+            hql._detectBoolean = lambda *args: ("x", "' OR '1'='1", None)
+            hql._leakEntity = hql._makeOracle = lambda *args: None
+            hql._originalValue = lambda *args: "x"
+            hql.skipParameter = lambda *args: False
+            hql.logger = _Logger()
+            hql.conf = type("C", (), {"paramDict": {"GET": {"q": "x"}}, "beep": False})()
+            hql.reportFinding = lambda *args: None
+            hql.hqlScan()
+        finally:
+            for _ in old:
+                setattr(hql, _, old[_])
+
+        self.assertTrue(any("is vulnerable to HQL injection" in _ for _ in messages))
+        self.assertFalse(any("no parameter appears" in _ for _ in messages))
 
 
 if __name__ == "__main__":

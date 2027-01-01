@@ -228,11 +228,31 @@ nb::class_<OutputHandle<Instance, Output>> bind_output(
             },
             "Solutions of the solution pool, best first (see 'maximum_size_of_the_solution_pool').");
     cls.def_prop_ro("time", [](const Handle& handle) { return handle.output.time; });
+    cls.def_prop_ro(
+            "maximum_memory_megabytes",
+            [](const Handle& handle) { return handle.output.maximum_memory_megabytes; },
+            "Maximum memory used by the process during the optimization, in mebibytes: measured once per second while the main algorithms run, only if 'memory_limit_megabytes' is set (0 otherwise). The optimization has been stopped because of the memory limit iff this limit is set and this value is greater than or equal to it.");
     cls.def("is_proven_optimal", [](const Handle& handle) { return handle.output.is_proven_optimal(); });
     cls.def(
             "to_json",
             [](const Handle& handle) { return json_to_python(handle.output.to_json()); },
-            "Return the output as a dict (same content as the CLI '--output' file).");
+            "Return the final output (best solution and bounds) as a dict: same content as the 'Output' section of the CLI '--output' file.");
+    cls.def_prop_ro(
+            "json",
+            [](const Handle& handle) { return json_to_python(handle.output.json); },
+            "Full JSON output as a dict (same content as the CLI '--output' file), or None if the 'write_json_output' parameter was not set.");
+    cls.def(
+            "write_json_output",
+            [](const Handle& handle, nb::handle path) {
+                if (handle.output.json.is_null()) {
+                    throw nb::value_error(
+                            "no JSON output: set the 'write_json_output' parameter before calling 'optimize'.");
+                }
+                handle.output.write_json_output(
+                        nb::cast<std::string>(nb::module_::import_("os").attr("fspath")(path)));
+            },
+            nb::arg("path"),
+            "Write the full JSON output to a file, as the CLI '--output' option. Requires the 'write_json_output' parameter.");
     cls.def(
             "__repr__",
             [](const Handle& handle) {
@@ -308,6 +328,10 @@ nb::class_<OptimizeParameters> bind_parameters_base(nb::module_& m)
             [](const OptimizeParameters& p) { return p.timer.time_limit(); },
             [](OptimizeParameters& p, double time_limit) { p.timer.set_time_limit(time_limit); },
             "Time limit in seconds (default: infinite).");
+    cls.def_rw(
+            "write_json_output",
+            &OptimizeParameters::write_json_output,
+            "Record the full JSON output, available in 'Output.json' (default: False).");
     cls.def_rw("verbosity_level", &OptimizeParameters::verbosity_level);
     cls.def_rw("messages_to_stdout", &OptimizeParameters::messages_to_stdout);
     cls.def_rw("messages_path", &OptimizeParameters::messages_path);

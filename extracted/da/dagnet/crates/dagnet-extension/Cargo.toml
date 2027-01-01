@@ -1,0 +1,48 @@
+[package]
+name = "dagnet-extension"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+# `ui` embeds the built web UI for `dgn server`; without it the server serves the API only.
+[features]
+ui = []
+
+[build-dependencies]
+dagnet-ui-assets.workspace = true
+
+[dependencies]
+axum.workspace = true
+reqwest.workspace = true
+dagnet-api.workspace = true
+dagnet-auth.workspace = true
+dagnet-control.workspace = true
+dagnet-server.workspace = true
+dagnet-store.workspace = true
+chrono.workspace = true
+serde.workspace = true
+uuid.workspace = true
+dagnet-cli.workspace = true
+dagnet-commands.workspace = true
+dagnet-project.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+toml.workspace = true
+dagnet-discovery.workspace = true
+dagnet-engine.workspace = true
+dagnet-planner.workspace = true
+dagnet-selector-syntax.workspace = true
+dagnet-python.workspace = true
+dagnet-core.workspace = true
+pyo3.workspace = true
+dagnet-process.workspace = true
+
+[lints]
+workspace = true

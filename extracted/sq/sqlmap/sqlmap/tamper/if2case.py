@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
-See the file 'doc/COPYING' for copying permission
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
+See the file 'LICENSE' for copying permission
 """
 
 from lib.core.compat import xrange
@@ -56,7 +56,7 @@ def tamper(payload, **kwargs):
 
     Notes:
         * Useful to bypass very weak and bespoke web application firewalls
-          that filter the IF() functions
+          that filter the IF() function
         * The CASE replacement itself is standard SQL and runs anywhere, but the
           'IF(A, B, C)' input form is MySQL/MariaDB-only (SQLite, for one, has no
           IF() function), so there is nothing to rewrite on other engines

@@ -1,9 +1,0 @@
-defaultCategory: models
-workflows: [feature-engineering, modeling]
-categoryPrefixes:
-  lightgbm.callback: evaluation
-  lightgbm.plotting: visualization
-
-aliases: {}
-members: {}
-packages: []

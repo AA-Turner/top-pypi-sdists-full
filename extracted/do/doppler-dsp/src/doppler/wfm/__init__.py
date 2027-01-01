@@ -37,6 +37,7 @@ from .compose import (  # noqa: E402
 )
 from .sample_clock import SampleClock  # noqa: E402
 from .stage_kinds import (  # noqa: E402
+    STAGE_BCH,
     STAGE_CONV,
     STAGE_CRC16,
     STAGE_INTERLEAVE,
@@ -46,10 +47,13 @@ from .stage_kinds import (  # noqa: E402
 )
 from .wfm import (  # noqa: E402
     PN,
+    Ccsds415Frame,
     Frame,
     FrameCheck,
     FrameDesc,
+    FrameReader,
     Gold,
+    RateInterval,
     _sweep_ends,
     _SynthEngine,
     bpsk_map,
@@ -133,4 +137,8 @@ __all__ = [
     "STAGE_INTERLEAVE",
     "STAGE_USER",
     "zadoff_chu",
+    "Ccsds415Frame",
+    "FrameReader",
+    "STAGE_BCH",
+    "RateInterval",
 ]

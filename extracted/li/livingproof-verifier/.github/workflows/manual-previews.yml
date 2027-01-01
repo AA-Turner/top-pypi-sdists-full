@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Repository manual PR previews
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Verify
+      - Repository manual
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+jobs:
+  publish-previews:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: repository-manual-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Resolve latest released manual
+        id: release
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/resolve-latest-release@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+      - name: Check out verified release tag
+        if: steps.release.outputs.has-release == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release commit
+        if: steps.release.outputs.has-release == 'true'
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+      - name: Build released manual from verified tag
+        if: steps.release.outputs.has-release == 'true'
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        with:
+          mode: release
+          version: ${{ steps.release.outputs.version }}
+          release-tag: ${{ steps.release.outputs.tag }}
+          source-commit: ${{ steps.release.outputs.commit }}
+
+      - name: Preserve published versioned reports
+        if: steps.release.outputs.has-release == 'true'
+        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        with:
+          preserve-previous: 'true'
+          previous-site: https://docs.livingprooflabs.com/livingproof-verifier/
+          output: ${{ github.workspace }}/artifacts/manual/html/reports
+          upload-artifact: 'false'
+          image: ghcr.io/living-proof-labs/livingproof:17.9.39@sha256:b121121f1bec7bff111e8ca6fe28f76e4da9f4f77b2090c8d7a12212b8200de3
+
+      - name: Assemble open PR previews over latest release
+        id: assemble
+        if: steps.release.outputs.has-release == 'true'
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        with:
+          main-dir: artifacts/manual/html
+          preview-workflow: verify.yml
+          overlay-workflow: verify.yml
+          overlay-artifact: catalog-offline-report
+          overlay-subdir: docs/reports
+          overlay-default-branch: 'true'
+          overlay-missing-message: The offline catalog report is not published for this revision yet.
+          output-dir: ${{ runner.temp }}/combined-site
+          artifact-name: github-pages-${{ github.run_attempt }}
+
+      - name: Deploy Pages
+        if: steps.release.outputs.has-release == 'true' && steps.assemble.outputs.published == 'true'
+        id: deployment
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

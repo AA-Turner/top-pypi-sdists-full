@@ -30,7 +30,7 @@ RULE_WORDS = {
     "probe-token": "a Probe key",
     "probe-ingest-token": "a Probe ingest key",
     "probe-run-token": "a Probe run token",
-    "probe-node-credential": "a Probe node key",
+    "probe-machine-credential": "a Probe machine key",
     "openai-api-key": "an OpenAI key",
     "openai-api-key-classic": "an OpenAI key",
     "github-token": "a GitHub token",

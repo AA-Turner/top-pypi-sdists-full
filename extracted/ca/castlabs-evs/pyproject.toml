@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "castlabs-evs"
+dynamic = ["version"]
+description = "A client for EVS, Widevine/VMP signing service"
+readme = {file = "evs/README.md", content-type = "text/markdown"}
+license = {text = "Apache-2.0"}
+authors = [
+  {name = "Emil Pettersson", email = "emil.pettersson@castlabs.com"},
+]
+keywords = ["castlabs", "evs", "3pl", "widevine", "vmp", "drm", "electron", "wvvmp", "ecs"]
+requires-python = ">=3.7"
+dependencies = [
+  "boto3",
+  "cryptography",
+  "macholib",
+  "requests",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.7",
+  "Programming Language :: Python :: 3.8",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Utilities",
+]
+
+[project.urls]
+Homepage = "https://github.com/castlabs/electron-releases/wiki/EVS"
+
+[project.scripts]
+evs-account = "castlabs_evs.cli.account:main"
+evs-vmp = "castlabs_evs.cli.vmp:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "evs.__version__"}
+
+[tool.setuptools]
+packages = ["castlabs_evs", "castlabs_evs.cli", "castlabs_evs.core"]
+
+[tool.setuptools.package-dir]
+"castlabs_evs" = "evs"

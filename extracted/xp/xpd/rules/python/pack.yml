@@ -1,8 +1,0 @@
-defaultCategory: workflow
-
-everyFile: true
-members:
-  Counter: collections
-  defaultdict: collections
-  deprecated: warnings
-  NamedTuple: typing

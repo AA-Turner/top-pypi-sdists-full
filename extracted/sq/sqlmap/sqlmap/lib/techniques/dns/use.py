@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -54,6 +54,7 @@ def dnsUse(payload, expression):
 
         if output is None:
             kb.dnsMode = True
+            retried = False
 
             while True:
                 count += 1
@@ -67,7 +68,7 @@ def dnsUse(payload, expression):
                     fieldToCastStr = extendedField
                 nulledCastedField = queries[Backend.getIdentifiedDbms()].substring.query % (nulledCastedField, offset, chunk_length)
                 nulledCastedField = agent.hexConvertField(nulledCastedField)
-                expressionReplaced = expression.replace(fieldToCastStr, nulledCastedField, 1)
+                expressionReplaced = agent.replaceField(expression, fieldToCastStr, nulledCastedField)
 
                 expressionRequest = getSQLSnippet(Backend.getIdentifiedDbms(), "dns_request", PREFIX=prefix, QUERY=expressionReplaced, SUFFIX=suffix, DOMAIN=conf.dnsDomain)
                 expressionUnescaped = unescaper.escape(expressionRequest)
@@ -94,9 +95,12 @@ def dnsUse(payload, expression):
                     _ = decodeDbmsHexValue(_)
                     output = (output or "") + _
                     offset += len(_)
+                    retried = False
 
                     if len(_) < chunk_length:
                         break
+                elif output and not retried:  # Note: could be a lost packet instead of the end of value
+                    retried = True
                 else:
                     break
 

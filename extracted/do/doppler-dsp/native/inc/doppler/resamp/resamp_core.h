@@ -273,6 +273,39 @@ extern "C"
                          size_t num_in, float _Complex *out, size_t max_out);
 
   /**
+   * @brief Room dp_resamp_execute() needs to take a whole block.
+   *
+   * With this much room a call takes all of @p num_in, whatever the phase the
+   * calls before it left, so a buffer sized once serves every block up to
+   * @p num_in until the rate changes. It is counted from the step the phase
+   * really advances by, so it is at most one more than a block can write.
+   *
+   * @param state   Must be non-NULL.
+   * @param num_in  Input samples of the block.
+   * @return Capacity in samples: 0 for an empty block, SIZE_MAX where the
+   *         count does not fit a size_t.
+   */
+  size_t dp_resamp_execute_max_out (const dp_resamp_state_t *state,
+                                 size_t num_in);
+
+  /**
+   * @brief Room the next @p num_in dp_resamp_execute_ctrl_push() calls need
+   *        together, all at the one @p ctrl.
+   *
+   * Counted from phase 0, where the count is largest, so it serves any
+   * @p num_in calls at this rate and control. A sample an earlier call took
+   * with its @p out full counts as one more, so ask again after one.
+   *
+   * @param state   Must be non-NULL.
+   * @param num_in  How many samples are pushed.
+   * @param ctrl    The rate deviation each of them gets.
+   * @return Capacity in samples: 0 for no sample, SIZE_MAX where the count
+   *         does not fit a size_t.
+   */
+  size_t dp_resamp_execute_ctrl_push_max_out (const dp_resamp_state_t *state,
+                                           size_t num_in, double ctrl);
+
+  /**
    * @brief Resample with per-sample additive rate deviation.
    *
    * rate_i = base_rate + `ctrl[i]`.    The control is real-valued and

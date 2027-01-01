@@ -102,6 +102,10 @@ FieldKind = Literal[
     "bool",
     "select",
     "entity",
+    # Entities of the document, several of them: a list of ids, each checked,
+    # resolved and renamed as an ``entity`` field's is.  Picked in the
+    # inspector from the document's entities, as an ``entity`` field is.
+    "entity_list",
     # Ids of Lanelet2 primitives, singly or as a set.  They behave as an ``int``
     # and an ``int_list`` everywhere except the inspector, which replaces the
     # text box with the map: an id is not something anyone knows by heart, and
@@ -717,7 +721,7 @@ _TURN_DIRECTIONS: tuple[SelectOption, ...] = (
 )
 
 
-def _coordinate_system_field() -> FieldSpec:
+def _coordinate_system_field(route: bool = False) -> FieldSpec:
     """Return the frame select the three distance conditions share.
 
     Defaulting to ``entity`` keeps every document written before this existed
@@ -729,23 +733,37 @@ def _coordinate_system_field() -> FieldSpec:
     ``coordinate_system`` by each spec's ``argmap``, the way ``seconds`` maps
     to ``value``: the short name is what an author reads, and it is also what
     keeps the generated call inside the width the formatter wraps at.
+
+    *route* offers ``route`` as well, along or across the scenario's route:
+    an entity distance's only (a headway and a time to collision refuse it).
     """
+    help_text = (
+        "In a straight line between the two, or along the road they "
+        "share.  They agree on a straight road and differ on a curve, "
+        "where the straight line reads short.  Along the road needs a "
+        "loaded map, and has no answer while the two are on different "
+        "roads."
+    )
+    options: tuple[SelectOption, ...] = (
+        SelectOption("entity", "Straight line"),
+        SelectOption("lane", "Along the road"),
+    )
+    if route:
+        options += (SelectOption("route", "Along the route"),)
+        help_text += (
+            "  Along the route measures along the scenario's route or across "
+            "it (Component: longitudinal or lateral), following it through a "
+            "turn: whether a road user crossing the road the route turns into "
+            "is in the ego's way, and ahead of it.  It needs the scenario's "
+            "route."
+        )
     return FieldSpec(
         name="measure",
         label="Measured",
         kind="select",
         default="entity",
-        options=(
-            SelectOption("entity", "Straight line"),
-            SelectOption("lane", "Along the road"),
-        ),
-        help=(
-            "In a straight line between the two, or along the road they "
-            "share.  They agree on a straight road and differ on a curve, "
-            "where the straight line reads short.  Along the road needs a "
-            "loaded map, and has no answer while the two are on different "
-            "roads."
-        ),
+        options=options,
+        help=help_text,
     )
 
 
@@ -1321,11 +1339,54 @@ register_action_spec(
                 required=False,
                 help="How far to drive while crossing; 0: as far as the backend takes.",
             ),
+            FieldSpec(
+                name="target_lane_offset_m",
+                label="Target lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of the new lane's centre kept once across "
+                    "(negative is right), as OpenSCENARIO's targetLaneOffset. "
+                    "Empty: the lane offset it keeps already."
+                ),
+            ),
         ),
         description=(
             "Ask a vehicle to change one lane, through the traffic backend "
             "driving it (the TrafficManager by default, or SUMO); an ego "
             "driven by its own stack refuses."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="lane_offset",
+        title="Lane Offset",
+        category="Vehicle / Motion",
+        builder="build_lane_offset_action",
+        target="..actions:LaneOffsetAction",
+        actor_kinds=("vehicle",),
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="offset_m",
+                label="Offset",
+                kind="number",
+                default=0.0,
+                unit="m",
+                help=(
+                    "Metres left of its lane's centre kept from now on "
+                    "(negative is right); 0: on the centre."
+                ),
+            ),
+        ),
+        description=(
+            "Have a vehicle keep off its lane's centre from now on, whatever "
+            "it drives, through its traffic backend: OpenSCENARIO's "
+            "LaneOffsetAction, at once."
         ),
     )
 )
@@ -1628,6 +1689,169 @@ register_action_spec(
             ),
         ),
         description="Route the actor through the next junction in a direction.",
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="reverse",
+        title="Reverse",
+        category="Vehicle / Motion",
+        builder="build_reverse_action",
+        target="..actions:ReverseAction",
+        argmap=(("distance_m", "distance"), ("speed_ms", "speed")),
+        visual_kind="continuous",
+        builds=(
+            BuiltArgument(
+                kwarg="path",
+                target="..actions.reverse:reverse_path",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("path_source", "path_source"),
+                            ("vertices", "vertices"),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        fields=(
+            FieldSpec(
+                name="distance_m",
+                label="Distance",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=5.0,
+                unit="m",
+                help=(
+                    "How far to back up, along the path it takes (at its "
+                    "offset from the lane's centre); the card ends once it "
+                    "is covered."
+                ),
+            ),
+            FieldSpec(
+                name="speed_ms",
+                label="Speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=1.5,
+                unit="m/s",
+                help="How fast to back up.",
+            ),
+            FieldSpec(
+                name="path_source",
+                label="Path",
+                kind="select",
+                default="lane",
+                required=False,
+                options=(
+                    SelectOption("lane", "Back along its lane"),
+                    SelectOption("vertices", "Through vertices (map frame)"),
+                ),
+                help=(
+                    "Its lane: back along the lane it is on, keeping its "
+                    "offset from the centre and its heading to the lane (the "
+                    "way the lane goes, if it faces against it). "
+                    "Vertices: from where it stands through the points below "
+                    "-- out of a parking space or a driveway onto the road."
+                ),
+            ),
+            FieldSpec(
+                name="vertices",
+                label="Vertices",
+                kind="trajectory",
+                default=None,
+                required=False,
+                help=(
+                    "One point per line, x, y[, yaw] in the map frame (m, "
+                    "rad), backed through in order from where the vehicle "
+                    "stands; they lie behind it (one ahead turns it round).  A "
+                    "yaw is the way it faces there (the lane's, at the last "
+                    "point); empty faces away from the way it goes.  Ignored "
+                    "backing along the lane."
+                ),
+            ),
+        ),
+        description=(
+            "Back a vehicle up for a distance at a speed, in reverse gear "
+            "with its reverse lights on, from where it stands when the card "
+            "starts: along its lane, or through points written out.  It keeps "
+            "facing the way it faced, and is placed along the path (as a "
+            "Position route is) rather than driven on its own pedals.  The "
+            "card ends once the distance is covered, the vehicle stopped on "
+            "the brake there."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="u_turn",
+        title="U-Turn",
+        category="Vehicle / Motion",
+        builder="build_u_turn_action",
+        target="..actions:UTurnAction",
+        argmap=(
+            ("speed_ms", "speed"),
+            ("radius_m", "radius"),
+            ("distance_after_m", "distance_after"),
+        ),
+        actor_kinds=("vehicle",),
+        visual_kind="continuous",
+        fields=(
+            FieldSpec(
+                name="speed_ms",
+                label="Speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=3.0,
+                unit="m/s",
+                help="How fast it turns round, and goes on after.",
+            ),
+            FieldSpec(
+                name="radius_m",
+                label="Turn radius",
+                kind="number",
+                # actions.u_turn.MIN_RADIUS_M: the registry imports no action.
+                minimum=1.0,
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "The radius it turns at, 1 m at least: turning round "
+                    "takes twice it across, so one wider than half the "
+                    "distance to the opposite lane's centre is refused (no "
+                    "three-point turn).  Leave empty for the largest that "
+                    "fits: a half circle from where it stands to the "
+                    "opposite lane's centre (kinematic: tighter than a real "
+                    "car turns)."
+                ),
+            ),
+            FieldSpec(
+                name="distance_after_m",
+                label="Distance after",
+                kind="number",
+                minimum=0.0,
+                default=10.0,
+                required=False,
+                unit="m",
+                help=(
+                    "How far it goes on along the opposite lane after the "
+                    "turn before it stops; 0 stops it as the turn ends."
+                ),
+            ),
+        ),
+        description=(
+            "Turn a vehicle round mid-block, from where it stands when the "
+            "card starts: across the centre line into the lane running the "
+            "other way beside its road (on the left in right-hand traffic), "
+            "at a speed, its indicator on, then on along that lane for a "
+            "distance, where it stops.  Placed along the path (as a "
+            "Position route is).  Refused on a one-way road, in a junction, "
+            "where a barrier or a median parts the two directions, where "
+            "there is no room to turn round, and where the turn would leave "
+            "the road."
+        ),
     )
 )
 
@@ -2160,6 +2384,19 @@ register_action_spec(
                 default=True,
                 required=False,
                 help="A road user keeps its speed along its new heading.",
+            ),
+            FieldSpec(
+                name="lane_offset_m",
+                label="Lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of its lane's centre a vehicle keeps as it "
+                    "drives on from there (negative is right). Empty: the one "
+                    "it keeps already."
+                ),
             ),
         ),
         description=(
@@ -4298,6 +4535,20 @@ register_action_spec(
                 ),
             ),
             FieldSpec(
+                name="lane_offset_m",
+                label="Lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of the lane centre kept while the driver "
+                    "drives the route (driver mode): negative is right. Kept "
+                    "after the route ends. Empty: the driver's own place in "
+                    "the lane."
+                ),
+            ),
+            FieldSpec(
                 name="stop_for_walkers",
                 label="Stop for walkers",
                 kind="bool",
@@ -4498,6 +4749,28 @@ register_action_spec(
                 ),
                 help="Which way the path turns.",
             ),
+            FieldSpec(
+                name="green_arrows",
+                label="Green arrows",
+                kind="select",
+                default="none",
+                required=False,
+                options=(
+                    SelectOption("none", "None"),
+                    SelectOption("left", "Left"),
+                    SelectOption("right", "Right"),
+                    SelectOption("straight", "Straight"),
+                    SelectOption("left+straight", "Left and straight"),
+                    SelectOption("right+straight", "Right and straight"),
+                    SelectOption("left+right", "Left and right"),
+                    SelectOption("left+right+straight", "All three"),
+                ),
+                help=(
+                    "The arrow lamps lit green beside the state: a red with a "
+                    "green arrow lets that turn go. They go out when the light "
+                    "shows another state."
+                ),
+            ),
         ),
         description=(
             "Set traffic lights by Lanelet2 regulatory element ID, or those of "
@@ -4697,7 +4970,7 @@ register_condition_spec(
             FieldSpec(
                 name="distance", label="Distance", kind="number", default=20.0, unit="m"
             ),
-            _coordinate_system_field(),
+            _coordinate_system_field(route=True),
             FieldSpec(
                 name="distance_type",
                 label="Component",
@@ -4727,9 +5000,14 @@ register_condition_spec(
                 default=False,
                 required=False,
                 help=(
-                    "Along the road only: how far the target is ahead of the "
-                    "subject, the way the subject faces, negative behind it -- "
-                    "so -30 with at most reads at least 30 m behind."
+                    "Which side of the subject the target is on.  Along the "
+                    "road: how far the target is ahead of the subject, the way "
+                    "the subject faces, negative behind it -- so -30 with at "
+                    "most reads at least 30 m behind.  Along or across the "
+                    "subject, or along or across the route: ahead (or to its "
+                    "left) positive, behind (or to its right) negative; with "
+                    "the extents counted, a target wholly ahead of the "
+                    "subject's front is above 0."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
@@ -4738,6 +5016,70 @@ register_condition_spec(
             "Distance from the subject to the target.  Say which frame and "
             "component are meant and whether the vehicles' extents count; "
             "the defaults are a straight line between centres."
+        ),
+    )
+)
+
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="relative_clearance",
+        title="Clear ahead and behind",
+        category="Relative",
+        builder="build_relative_clearance_condition",
+        target="..conditions:RelativeClearanceCondition",
+        argmap=(("entity", "entity_name"),),
+        visual=ConditionVisual(
+            metric="Clear of",
+            subject="entity",
+            target="targets",
+            details=("forward", "backward", "free_space"),
+        ),
+        fields=(
+            _entity_field("entity", "Subject"),
+            FieldSpec(
+                name="targets",
+                label="Entities",
+                kind="entity_list",
+                default=[],
+                help="The entities that must keep clear.  One not in the scene is clear.",
+            ),
+            FieldSpec(
+                name="forward",
+                label="Ahead",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                unit="m",
+                required=False,
+                help="How far ahead of the subject must be clear; empty: all the way.",
+            ),
+            FieldSpec(
+                name="backward",
+                label="Behind",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                unit="m",
+                required=False,
+                help="How far behind the subject must be clear; empty: all the way.",
+            ),
+            FieldSpec(
+                name="free_space",
+                label="Between the boxes",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Measure between the vehicles' boxes along the road, not "
+                    "between their centres."
+                ),
+            ),
+        ),
+        description=(
+            "Holds while none of the entities is within the distance ahead of "
+            "the subject or behind it, along the road, in any of its lanes. "
+            "A target no road joins to the subject's is clear."
         ),
     )
 )
@@ -4965,6 +5307,7 @@ register_condition_spec(
                         args=(
                             ("lanelet_id", "lanelet_id"),
                             ("s", "s"),
+                            ("t", "t"),
                             ("route_vertex", "route_pose"),
                         )
                     ),
@@ -4979,7 +5322,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("s",),
+            details=("s", "t", "edge_to_edge"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -4990,9 +5333,8 @@ register_condition_spec(
                     "pose).  Unlike "
                     "Position (Lanelet2), which asks whether the entity is on "
                     "a lane, this measures to a point: say where along the "
-                    "lanelet with s."
+                    "lanelet with s, and how far off its centreline with t."
                 ),
-                lateral=False,
             ),
             _rule_field(),
             FieldSpec(
@@ -5016,10 +5358,36 @@ register_condition_spec(
                 help=(
                     "Which part of the separation is meant.  Across the "
                     "place's lane is how far the subject is from that lane's "
-                    "centreline at the place: whether it has left a lane, "
+                    "centreline at the place (from the line t off it, with a "
+                    "t): whether it has left a lane, "
                     "measured to a route pose on it, whatever how far ahead "
                     "or behind the pose falls where the lane and the route "
                     "do not run alike."
+                ),
+            ),
+            FieldSpec(
+                name="signed",
+                label="Ahead (+) or past (-)",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Along the place's lane only: how far the place is ahead "
+                    "of the subject, negative once the subject is past it -- "
+                    "so more than 0 reads not yet there."
+                ),
+            ),
+            FieldSpec(
+                name="edge_to_edge",
+                label="From its bounding box",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Measure from the subject's bounding box rather than its "
+                    "centre: 0 with the place inside it; along or across the "
+                    "lane, beyond the box's reach that way.  OpenSCENARIO's "
+                    "freespace."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
@@ -5187,7 +5555,8 @@ register_condition_spec(
 )
 
 #: The grounds of a Distance to an area card, as :class:`~..conditions.AreaGround`
-#: names them: lanelets by subtype first, then the polygon layer's types.
+#: names them: lanelets by subtype first, then the polygon layer's types, then
+#: the linestring layer.
 _AREA_GROUNDS = (
     SelectOption("CROSSWALK", "Crosswalks"),
     SelectOption("WALKWAY", "Walkways"),
@@ -5201,6 +5570,7 @@ _AREA_GROUNDS = (
     SelectOption("NO_PARKING_AREA", "No-parking areas (polygon)"),
     SelectOption("PARKING_LOT", "Parking lots (polygon)"),
     SelectOption("POLYGON", "Any polygon (filter)"),
+    SelectOption("LINESTRING", "Linestrings (filter by type=road_border, ...)"),
     SelectOption("SURFACE_RAISED", "Raised road surface (OpenCRG)"),
     SelectOption("SURFACE_GROOVED", "Grooved road surface (OpenCRG)"),
     SelectOption("SURFACE_RELIEF", "Raised or grooved road surface (OpenCRG)"),
@@ -5238,7 +5608,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("lanelet_ids", "attributes", "relief_m"),
+            details=("lanelet_ids", "attributes", "relief_m", "side"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -5250,8 +5620,11 @@ register_condition_spec(
                 options=_AREA_GROUNDS,
                 help=(
                     "What the area is: lanelets by their subtype, the lanes "
-                    "through a junction (tagged turn_direction), polygons "
-                    "of the map's polygon layer by their type, or the parts of "
+                    "through a junction (tagged turn_direction, but no turn "
+                    "pocket before it tagged for the blinker), polygons "
+                    "of the map's polygon layer by their type, linestrings "
+                    "(open lines: road borders, curbstones -- narrow them by "
+                    "type in Attributes), or the parts of "
                     "the roads' surface raised or grooved past a threshold, "
                     "from the OpenDRIVE map's OpenCRG grids."
                 ),
@@ -5265,7 +5638,7 @@ register_condition_spec(
                 help=(
                     "Narrows lanelet ground to the lanelets picked, each of "
                     "which must be of the ground.  Empty: every one on the "
-                    "map.  Not for polygons."
+                    "map.  Not for polygons or linestrings."
                 ),
             ),
             FieldSpec(
@@ -5305,7 +5678,8 @@ register_condition_spec(
                 minimum=0.0,
                 help=(
                     "From the subject's body (its bounding box) to the nearest "
-                    "outline of the area: 0 once it is over it."
+                    "outline of the area: 0 once it is over it.  To a "
+                    "linestring, 0 only once the body touches or crosses it."
                 ),
             ),
             _tolerance_field("m", "0.05 m"),
@@ -5328,6 +5702,26 @@ register_condition_spec(
                     "near as a plan of the map draws it.  Within a metre of "
                     "height, or within a road's grade, is the same level, so "
                     "on a map without stacked roads all three agree."
+                ),
+            ),
+            FieldSpec(
+                name="side",
+                label="Side",
+                kind="select",
+                default=None,
+                required=False,
+                options=(
+                    SelectOption("left", "Left of the subject"),
+                    SelectOption("right", "Right of the subject"),
+                ),
+                help=(
+                    "From one long side of the subject's body, as it heads, "
+                    "to the part of the area on that side: a segment touching "
+                    "a side is 0 from it, one touching neither counts for the "
+                    "nearer side only.  Meant for "
+                    "linestrings -- the road border left or right of the ego, "
+                    "as Autoware's left/right_uncrossable_boundary_distance "
+                    "reads it.  Empty: all of the area."
                 ),
             ),
         ),
@@ -7111,7 +7505,11 @@ register_constraint_spec(
         type_id="is_junction",
         title="Is junction",
         category="Topology",
-        description="The lanelet carries a turn_direction tag.",
+        description=(
+            "The lanelet is in a junction: it carries a turn_direction tag "
+            "and is no turn pocket before the junction, tagged for the "
+            "blinker beside an ordinary lane (nor the flare into one)."
+        ),
     )
 )
 register_constraint_spec(
@@ -7130,7 +7528,8 @@ register_constraint_spec(
         ),
         description=(
             "A junction lanelet whose turn_direction tag is this: the "
-            "movements of a junction, on any map."
+            "movements of a junction, on any map (a turn pocket before it, "
+            "tagged for the blinker, is none)."
         ),
     )
 )

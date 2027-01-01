@@ -79,6 +79,8 @@ I16BufferObj_init (I16BufferObject *self, PyObject *args, PyObject *kwds)
   self->handle    = dp_i16_create (capacity);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "capacity must be at least 1, and small enough to map");
       return -1;
@@ -97,6 +99,7 @@ I16BufferObj_write_x_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (I16BufferObj_write_x_dtype)
     {
@@ -120,9 +123,23 @@ I16BufferObj_write_x_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_iq16_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -140,7 +157,7 @@ I16BufferObj_write (I16BufferObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", NULL };
@@ -186,7 +203,7 @@ I16BufferObj_write (I16BufferObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   bool y = dp_i16_write_view (self->handle, x, x_len);
@@ -205,6 +222,7 @@ I16BufferObj_write_some_x_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (I16BufferObj_write_some_x_dtype)
     {
@@ -228,9 +246,23 @@ I16BufferObj_write_some_x_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_iq16_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -248,7 +280,7 @@ I16BufferObj_write_some (I16BufferObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", NULL };
@@ -294,7 +326,7 @@ I16BufferObj_write_some (I16BufferObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   size_t y = dp_i16_write_some_view (self->handle, x, x_len);
@@ -313,6 +345,7 @@ I16BufferObj_wait_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (I16BufferObj_wait_dtype)
     {
@@ -336,9 +369,23 @@ I16BufferObj_wait_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_iq16_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -356,7 +403,7 @@ I16BufferObj_wait (I16BufferObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", NULL };
@@ -386,7 +433,7 @@ I16BufferObj_wait (I16BufferObject *self, PyObject *args, PyObject *kwds)
   size_t n = (size_t)n_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -399,6 +446,10 @@ I16BufferObj_wait (I16BufferObject *self, PyObject *args, PyObject *kwds)
     _p = dp_i16_wait_view (_jm_h, n);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      return NULL;
+    }
   if (!_p)
     {
       if (PyErr_CheckSignals ())
@@ -463,6 +514,7 @@ I16BufferObj_peek_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (I16BufferObj_peek_dtype)
     {
@@ -486,9 +538,23 @@ I16BufferObj_peek_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_iq16_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -506,7 +572,7 @@ I16BufferObj_peek (I16BufferObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", NULL };
@@ -536,7 +602,7 @@ I16BufferObj_peek (I16BufferObject *self, PyObject *args, PyObject *kwds)
   size_t n = (size_t)n_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   dp_iq16_t *_p = dp_i16_peek_view (self->handle, n);
@@ -598,7 +664,7 @@ I16BufferObj_consume (I16BufferObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", NULL };
@@ -641,7 +707,7 @@ I16BufferObj_consume (I16BufferObject *self, PyObject *args, PyObject *kwds)
   self->_jm_borrowed = 0;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   int _rc = dp_i16_consume (self->handle, n);
@@ -661,12 +727,12 @@ I16BufferObj_close (I16BufferObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   dp_i16_close (self->handle);
@@ -678,13 +744,13 @@ I16BufferObj_reset (I16BufferObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   self->_jm_borrowed = 0;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   dp_i16_reset (self->handle);
@@ -695,7 +761,7 @@ I16Buffer_getprop_capacity (I16BufferObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -706,7 +772,7 @@ I16Buffer_getprop_available (I16BufferObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -717,7 +783,7 @@ I16Buffer_getprop_space (I16BufferObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -728,7 +794,7 @@ I16Buffer_getprop_dropped (I16BufferObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -739,7 +805,7 @@ I16Buffer_getprop_closed (I16BufferObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "I16Buffer is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(dp_i16_buffer_get_closed (self->handle)));
@@ -931,8 +997,8 @@ static PyMethodDef I16BufferObj_methods[] = {
     ">>> buf.write(np.array([10, 20, 30, 40], dtype=np.int16).view(IQ16))\n"
     "True\n"
     ">>> view = buf.wait(2)\n"
-    ">>> view.dtype\n"
-    "dtype([('i', '<i2'), ('q', '<i2')])\n"
+    ">>> view.dtype.names\n"
+    "('i', 'q')\n"
     ">>> view.shape\n"
     "(2,)\n"
     ">>> view.tolist()\n"

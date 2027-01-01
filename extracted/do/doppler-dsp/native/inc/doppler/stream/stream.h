@@ -436,7 +436,8 @@ extern "C"
    * @param sample_rate Sample rate in Hz.
    * @param center_freq Centre frequency in Hz.
    * @return DP_OK (0) on success, negative error code on failure;
-   *         DP_ERR_TOO_LARGE when the payload, num_samples times the
+   *         DP_ERR_INTERRUPTED when a stop came while it waited for a
+   *         server that had stopped reading; DP_ERR_TOO_LARGE when the payload, num_samples times the
    *         element size, would not fit the header's 32-bit
    *         payload_bytes. The limit is checked before multiplying, so
    *         a count whose byte size wraps is refused, not sent.
@@ -548,8 +549,9 @@ extern "C"
    *                    dp_req_t / dp_rep_t are the same underlying type).
    * @param timeout_ms  How long to wait; <= 0 uses 2000 ms.
    * @return DP_OK when the server has it, @ref DP_ERR_TIMEOUT if the
-   *         budget ran out with data still pending, DP_ERR_INVALID for a
-   *         NULL context.
+   *         budget ran out with data still pending, DP_ERR_INTERRUPTED at
+   *         a stop, DP_ERR_INVALID for a NULL context. With a stop already
+   *         pending it still tries, for 1 s at most.
    */
   DP_NODISCARD
   int dp_pub_flush (dp_pub_t *ctx, int timeout_ms);
@@ -627,7 +629,9 @@ extern "C"
    * @param timeout_ms How long to wait for CLOSED; <= 0 uses 5000 ms.
    * @return DP_OK once closed, @ref DP_ERR_TIMEOUT if the budget ran out
    *         with the drain still in progress (the context is still safe
-   *         to destroy), DP_ERR_INVALID for a NULL context.
+   *         to destroy), DP_ERR_INTERRUPTED at a stop, DP_ERR_INVALID for a
+   *         NULL context. With a stop already pending it still tries, for
+   *         1 s at most.
    */
   DP_NODISCARD
   int dp_stream_drain (dp_pub_t *ctx, int timeout_ms);
@@ -647,7 +651,8 @@ extern "C"
   /**
    * @brief Create a Subscriber and connect to @p endpoint.
    *
-   * Subscribes to all topics (empty topic filter).
+   * Subscribes to all topics (empty topic filter). When this returns the
+   * server knows the subscription, so what is sent from then on arrives.
    *
    * @param endpoint  NATS endpoint, e.g. `"nats://127.0.0.1:4222/iq"`.
    * @return Non-NULL context on success, NULL on failure.
@@ -846,6 +851,10 @@ extern "C"
 
   /**
    * @brief Create a Replier and connect to @p endpoint.
+   *
+   * When this returns the server knows it, so a request sent from then on
+   * arrives.
+   *
    * @param endpoint NATS endpoint, e.g. `"nats://127.0.0.1:4222/ctrl"`.
    * @return Non-NULL context on success, NULL on failure.
    */
@@ -872,7 +881,8 @@ extern "C"
    * @param ctx       Requester context.
    * @param[out] msg  Set to a zero-copy message handle.
    * @param[out] size Set to the reply byte count.
-   * @return DP_OK on success.
+   * @return DP_OK on success, DP_ERR_NO_REPLIER if nobody replies on the
+   *         subject, DP_ERR_TIMEOUT on timeout, negative on error.
    */
   int dp_req_recv (dp_req_t *ctx, dp_msg_t **msg, size_t *size);
 
@@ -968,7 +978,8 @@ extern "C"
    * @param ctx         Requester context.
    * @param[out] msg    Set to a zero-copy message handle.
    * @param[out] header Set to the frame metadata.
-   * @return DP_OK on success, DP_ERR_TIMEOUT on timeout, negative on error.
+   * @return DP_OK on success, DP_ERR_NO_REPLIER if nobody replies on the
+   *         subject, DP_ERR_TIMEOUT on timeout, negative on error.
    */
   int dp_req_recv_signal (dp_req_t *ctx, dp_msg_t **msg, dp_header_t *header);
 
@@ -1097,7 +1108,7 @@ extern "C"
    *  @{
    *
    * A blocking `*_recv` waits inside the NATS client, and a flag your
-   * signal handler sets is read by your loop — which the blocking call is
+   * program sets is read by your loop — which the blocking call is
    * keeping you out of. With traffic arriving that is invisible, because
    * every frame returns control to you; the moment a sender stops, Ctrl+C
    * stops working. That is not hypothetical: it shipped, in doppler's own
@@ -1113,17 +1124,10 @@ extern "C"
   /**
    * @brief Ask every blocking receive in this process to return now.
    *
-   * Async-signal-safe by construction — it assigns to a
-   * `volatile sig_atomic_t` and does nothing else — so the intended caller
-   * is a signal handler:
-   *
-   * @code
-   * static void on_sigint (int sig)
-   * {
-   *   (void)sig;
-   *   dp_stream_interrupt ();
-   * }
-   * @endcode
+   * For a stop from code: another thread, a timer, a button. For Ctrl+C and
+   * the other stop signals, dp_interrupt_on_signal() installs the one
+   * handler. It sets a lock-free atomic and does nothing else, so any
+   * thread may call it, and a signal handler.
    *
    * Every receive already blocked returns @ref DP_ERR_INTERRUPTED within
    * one internal wait slice (100 ms), and so does every one STARTED while

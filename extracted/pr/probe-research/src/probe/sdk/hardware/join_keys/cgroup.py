@@ -1,4 +1,4 @@
-"""The container, pod and SLURM job a /proc/<pid>/cgroup file names: the same rules as the node daemon's
+"""The container, pod and SLURM job a /proc/<pid>/cgroup file names: the same rules as the machine daemon's
 `internal/occupancy/cgroup.go`, so a writer and its GPU occupant read the same ids."""
 
 from __future__ import annotations

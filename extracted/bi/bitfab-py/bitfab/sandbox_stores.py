@@ -34,14 +34,17 @@ class SandboxStore(TypedDict):
 
 
 class ScenarioSandboxStore(TypedDict):
-    """One sandbox's starting state saved for one scenario.
+    """One sandbox's starting state for one scenario.
 
-    A scenario run of that scenario starts the sandbox from it, ahead of any state
-    saved for the scenario's trace.
+    It is the state saved on the scenario, else the state saved for the trace
+    the scenario was made from. A scenario run of that scenario starts the
+    sandbox from it.
 
     Attributes:
         sandbox: The sandbox's name, such as ``"Gmail"``.
         scenarioId: The scenario the state belongs to.
+        traceId: The trace the state comes from, or ``None`` when it was saved
+            on the scenario itself.
         state: The sandbox's state, in the shape its ``start`` returns.
         createdAt: When it was first saved (ISO 8601).
         updatedAt: When it last changed (ISO 8601).
@@ -49,6 +52,7 @@ class ScenarioSandboxStore(TypedDict):
 
     sandbox: str
     scenarioId: str
+    traceId: str | None
     state: Any
     createdAt: str
     updatedAt: str
@@ -132,10 +136,11 @@ class SandboxStoresClient:
     def get_for_scenario(
         self, sandbox: str, scenario_id: str
     ) -> ScenarioSandboxStore | None:
-        """The state saved for one sandbox and scenario, or ``None`` when there is none.
+        """The state one sandbox starts from when this scenario runs.
 
-        Only state saved for the scenario itself is returned, not state saved
-        for its trace (read that with ``get``).
+        It is the state saved on the scenario, else the state saved for the
+        trace the scenario was made from (``traceId`` then names that trace).
+        ``None`` when there is neither.
 
         Args:
             sandbox: The sandbox's name, such as ``"Gmail"``.
@@ -145,7 +150,11 @@ class SandboxStoresClient:
         return self._http_client.get(f"{SANDBOX_STORES_PATH}?{query}")["sandboxStore"]
 
     def list_for_scenario(self, scenario_id: str) -> list[ScenarioSandboxStore]:
-        """Every sandbox's state saved for a scenario, by sandbox name."""
+        """Every sandbox's starting state for a scenario, by sandbox name.
+
+        The ones saved on the scenario, and for every other sandbox the one
+        saved for the trace the scenario was made from.
+        """
         query = urlencode({"scenarioId": scenario_id})
         return self._http_client.get(f"{SANDBOX_STORES_PATH}?{query}")["sandboxStores"]
 
@@ -219,7 +228,15 @@ def read_sandbox_store_state(
                     "what was saved so far.",
                 )
             found = response.get("sandboxStore")
-            return None if found is None else {"state": found.get("state")}
+            if found is None:
+                return None
+            of_scenario = (
+                scenario_id is not None and found.get("scenarioId") is not None
+            )
+            return {
+                "state": found.get("state"),
+                "savedStateOf": "scenario" if of_scenario else "trace",
+            }
         time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
         poll = min(poll * 2, SAVING_POLL_MAX_SECONDS)
 

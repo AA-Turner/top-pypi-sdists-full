@@ -6,6 +6,8 @@ the neutral-geometry schema spec for the wire format and tag catalog.
 
 from __future__ import annotations
 
+import functools
+import re
 import struct
 from collections import Counter
 from typing import Iterable
@@ -870,14 +872,12 @@ class _Encoder:
         return self._add(_FIXED_REF_SWEPT_SOLID, body)
 
     def _swept_profile(self, profile, position, origins, dir_x, dir_y) -> int:
-        """One FIXED_REF_SWEPT_SOLID of ``profile`` over the stations -- or, for a profile with
-        voids (a tube, a box section), the void-free outline swept and each void swept and
-        subtracted (BOOLEAN_RESULT DIFFERENCE).
+        """One FIXED_REF_SWEPT_SOLID of ``profile`` over the stations. Voids in the profile (a tube, a box section)
+        become bores, open at both ends.
 
-        The kernel's sweep caps a holed profile correctly but never rings the void loops, so a
-        hollow profile came out as the outer skin plus annular end caps: no bore, not closed. The
-        difference is closed and open-ended. Each void is swept with the outline's winding so both
-        operands come out with the same orientation."""
+        A kernel older than 0.63.1 caps a holed profile correctly but gives its voids no walls: for one of those each
+        void is swept too and subtracted (BOOLEAN_RESULT DIFFERENCE). The mesh is as exact, but takes about 15
+        times as long."""
         if getattr(profile, "outer_curve", None) is None:
             try:
                 from ada.api.beams.geom_beams import parametric_profile_to_arbitrary
@@ -886,7 +886,7 @@ class _Encoder:
             except Exception:  # noqa: BLE001 - unconvertible profile -> reported by _profile_face
                 pass
         inners = list(getattr(profile, "inner_curves", None) or [])
-        if not inners:
+        if not inners or _kernel_walls_swept_voids():
             return self._sweep_record(self._profile_face(profile), position, origins, dir_x, dir_y)
 
         from ada.geom.sweep_frames import (
@@ -895,23 +895,24 @@ class _Encoder:
             reversed_loop,
         )
 
-        outer = profile.outer_curve
-        ptype = profile.profile_type
-        idx = self._sweep_record(
-            self._profile_face(su.ArbitraryProfileDef(ptype, outer, [])), position, origins, dir_x, dir_y
-        )
-        outer_area = loop_signed_area(outer)
-        outer_ccw = outer_area > 0.0
+        # Such a kernel sweeps a loop inside out unless it runs counter-clockwise seen against the path.
+        along = np.dot(np.cross(dir_x[0], dir_y[0]), np.subtract(origins[1], origins[0])) > 0.0
+
+        def swept(loop, *stations):
+            if (loop_signed_area(loop) > 0.0) != along:
+                turned = reversed_loop(loop)
+                if turned is loop:  # a conic (always CCW): sample it into a clockwise polygon
+                    turned = cu.PolyLine(list(reversed(_conic_loop_points(loop))))
+                loop = turned
+            face = self._profile_face(su.ArbitraryProfileDef(profile.profile_type, loop, []))
+            return self._sweep_record(face, position, *stations)
+
+        idx = swept(profile.outer_curve, origins, dir_x, dir_y)
         # The cutters run a little past both ends: with caps coplanar to the outline's, the
         # difference keeps the bore closed off at the ends (a sealed cavity, not a tube).
-        cut_frames = extend_stations(origins, dir_x, dir_y, 0.05 * abs(outer_area) ** 0.5)
-        for ic in inners:
-            if (loop_signed_area(ic) > 0.0) != outer_ccw:
-                flipped = reversed_loop(ic)
-                if flipped is ic:  # a conic (always CCW): sample it into a clockwise polygon
-                    flipped = cu.PolyLine(list(reversed(_conic_loop_points(ic))))
-                ic = flipped
-            cut = self._sweep_record(self._profile_face(su.ArbitraryProfileDef(ptype, ic, [])), position, *cut_frames)
+        past = extend_stations(origins, dir_x, dir_y, 0.05 * abs(loop_signed_area(profile.outer_curve)) ** 0.5)
+        for void in inners:
+            cut = swept(void, *past)
             idx = self._add(_BOOLEAN_RESULT, self.i32(0) + self.i32(idx) + self.i32(cut))  # 0 = DIFFERENCE
         return idx
 
@@ -1180,12 +1181,13 @@ class _Encoder:
         b = self._dispatch(br.second_operand)
         return self._add(_BOOLEAN_RESULT, self.i32(op) + self.i32(a) + self.i32(b))
 
-    def half_space_box(self, hs, ref_min, ref_max) -> int:
+    def half_space_box(self, hs, ref_min, ref_max, reach=()) -> int:
         """HalfSpaceSolid -> a finite box (EXTRUDED_AREA_SOLID) on the material side
         of the plane, sized to cover the reference bbox — the same lowering adacpp's
         native STEP/IFC readers apply (``mk_halfspace``), so the neutral buffer needs
         no half-space entity and the boolean evaluates identically everywhere.
-        ``agreement_flag=True`` keeps the material BELOW the plane (-normal side)."""
+        ``agreement_flag=True`` keeps the material BELOW the plane (-normal side).
+        ``reach``: corners the box has to reach as well, where the bbox is not all there is to cut."""
         import math
 
         pos = hs.base_surface.position
@@ -1199,6 +1201,9 @@ class _Encoder:
         # project the bbox centre onto the cutting plane -> box origin ON the plane
         d = sum(zc * (cc - oc) for zc, cc, oc in zip(z, c, o))
         cp = tuple(cc - zc * d for cc, zc in zip(c, z))
+        farthest = max((math.dist(cp, corner) for corner in reach), default=0.0)
+        if farthest > s:
+            s = farthest * 1.5
         # frame: local Z = material side; X from the plane frame, orthonormalised
         t = x_ref if abs(sum(a * b for a, b in zip(hd, x_ref))) < 0.9 else _perp_of(z, x_ref)
         dt = sum(a * b for a, b in zip(hd, t))
@@ -1217,25 +1222,28 @@ class _Encoder:
     def _fold_bool_ops(self, base_idx: int, base_geom, bool_ops) -> int:
         """Chain a base solid's ``Geometry.bool_operations`` into nested
         BOOLEAN_RESULT records (base as first operand, applied in order) so cuts
-        reach the neutral kernel instead of being dropped with the wrapper."""
+        reach the neutral kernel instead of being dropped with the wrapper.
+        An operand with operations of its own is a chain itself, made first."""
         idx = base_idx
         bbox = None
+        joined = [base_geom]  # what a half-space cuts: the base, and what is united with it before
         for op in bool_ops:
-            og = op.second_operand
-            while hasattr(og, "geometry") and hasattr(og, "bool_operations"):
-                og = og.geometry  # unwrap core.Geometry
-            import ada.geom.surfaces as _su
+            og, own = _unwrapped(op.second_operand)
 
-            if isinstance(og, _su.HalfSpaceSolid):
+            if isinstance(og, su.HalfSpaceSolid):
+                if own:
+                    raise _Unsupported("HalfSpaceSolid operand with operations of its own")
                 if bbox is None:
                     bbox = _loose_bbox(base_geom)
                 if bbox is None:
                     raise _Unsupported("HalfSpaceSolid operand without a boundable base solid")
-                op_idx = self.half_space_box(og, bbox[0], bbox[1])
+                op_idx = self.half_space_box(og, bbox[0], bbox[1], _corners_beyond(bbox, joined))
             else:
-                op_idx = self._dispatch(og)
+                op_idx = self.root(op.second_operand)
             op_name = getattr(op.operator, "value", op.operator)
             opi = {"DIFFERENCE": 0, "UNION": 1, "INTERSECTION": 2}.get(str(op_name).upper(), 0)
+            if opi == 1:
+                joined.append(op.second_operand)
             idx = self._add(_BOOLEAN_RESULT, self.i32(opi) + self.i32(idx) + self.i32(op_idx))
         return idx
 
@@ -1302,10 +1310,7 @@ class _Encoder:
         ``bool_operations`` are folded into a BOOLEAN_RESULT chain (previously every
         caller stripped the wrapper, silently dropping IFC clipping cuts and API
         booleans from the stream-tessellation/export paths)."""
-        ops = []
-        while hasattr(geom, "geometry") and hasattr(geom, "bool_operations"):
-            ops.extend(geom.bool_operations or [])
-            geom = geom.geometry
+        geom, ops = _unwrapped(geom)
         idx = self._dispatch(geom)
         if ops:
             idx = self._fold_bool_ops(idx, geom, ops)
@@ -1325,6 +1330,20 @@ class _Encoder:
 
 class _Unsupported(Exception):
     pass
+
+
+@functools.lru_cache(maxsize=1)
+def _kernel_walls_swept_voids() -> bool:
+    """True when the installed adacpp gives the voids of a swept profile their walls (from 0.63.1 on). adapy's own
+    environments pin such a build, but its packages set no floor, and an older one would leave them out without a word.
+    Told by the version, so that nothing here imports the kernel; without one (a source build) it is trusted."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        release = re.match(r"(\d+)\.(\d+)\.(\d+)", version("ada-cpp"))
+    except PackageNotFoundError:
+        return True
+    return release is None or tuple(int(n) for n in release.groups()) >= (0, 63, 1)
 
 
 def _conic_loop_points(curve, n: int = 48) -> list[tuple[float, float]]:
@@ -1415,6 +1434,46 @@ def _perp_of(z, seed) -> tuple:
     v = tuple(s - zc * d for s, zc in zip(seed, z))
     n = math.sqrt(sum(c * c for c in v)) or 1.0
     return tuple(c / n for c in v)
+
+
+def _unwrapped(geom) -> tuple[object, list]:
+    """The bare geometry in a ``core.Geometry``, or in one in another, and the operations on it in the order they
+    apply: those of the innermost first."""
+    operations = []
+    while hasattr(geom, "geometry") and hasattr(geom, "bool_operations"):
+        operations = [*(geom.bool_operations or []), *operations]
+        geom = geom.geometry
+    return geom, operations
+
+
+def _corners_beyond(bbox, solids) -> list[tuple]:
+    """The corners of the box round all ``solids``, or none where that is ``bbox``."""
+    boxes = [_whole_bbox(g) for g in solids]
+    if None in boxes:
+        raise _Unsupported("HalfSpaceSolid operand on a union with a solid that has no bounds")
+    low = tuple(min(b[0][i] for b in boxes) for i in range(3))
+    high = tuple(max(b[1][i] for b in boxes) for i in range(3))
+    return (
+        []
+        if (low, high) == bbox
+        else [(x, y, z) for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])]
+    )
+
+
+def _whole_bbox(geom) -> tuple[tuple, tuple] | None:
+    """:func:`_loose_bbox` of a solid with all that its own operations unite with it"""
+    import ada.geom.booleans as _bo
+
+    geom, operations = _unwrapped(geom)
+    parts = [op.second_operand for op in operations if op.operator == _bo.BoolOpEnum.UNION]
+    if isinstance(geom, _bo.BooleanResult):
+        parts += [geom.first_operand, *([geom.second_operand] if geom.operator == _bo.BoolOpEnum.UNION else [])]
+        boxes = [_whole_bbox(p) for p in parts]
+    else:
+        boxes = [_loose_bbox(geom), *(_whole_bbox(p) for p in parts)]
+    if None in boxes:
+        return None
+    return tuple(min(b[0][i] for b in boxes) for i in range(3)), tuple(max(b[1][i] for b in boxes) for i in range(3))
 
 
 def _loose_bbox(geom) -> tuple[tuple, tuple] | None:

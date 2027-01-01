@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -20,7 +20,7 @@ class Enumeration(GenericEnumeration):
         logger.warning(warnMsg)
 
     def getCurrentDb(self):
-        warnMsg = "on Microsoft Access it is not possible to get name of the current database"
+        warnMsg = "on Microsoft Access it is not possible to get the name of the current database"
         logger.warning(warnMsg)
 
     def isDba(self, user=None):

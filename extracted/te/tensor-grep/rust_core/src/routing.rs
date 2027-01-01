@@ -85,9 +85,7 @@ pub struct SearchRoutingConfig {
 /// Deliberately EXCLUDED, with the reason (each keeps spawning `rg`, i.e. zero behavior change):
 /// - `-N`/`--no-line-number`: listed in `SEARCH_PYTHON_PASSTHROUGH_FLAGS`, so it is claimed by the
 ///   Python sidecar before routing is reached; admitting it here would be dead policy at best.
-/// - `-c`/`--count`: `run_native_search_files_with_stream_state` calls `emit_count_output_from_matches` for EVERY
-///   searched file, including zero-match files; `rg -c` prints only files with >0 matches.
-/// - `-v`, `-o`, `-r`/`--replace`, `--column`, `--vimgrep`, `--passthru`, `-l`,
+/// - `-c`/`--count`, `-v`, `-o`, `-r`/`--replace`, `--column`, `--vimgrep`, `--passthru`, `-l`,
 ///   `--files-without-match`, `--count-matches`: alternate render shapes whose byte-level
 ///   agreement with `rg` is not established by any current test; unproven, therefore excluded.
 /// - `-A`/`-B`/`-C` (context): the codebase already knows these need `rg`
@@ -271,13 +269,10 @@ pub struct PlainTextNativeRequest {
 ///    (a) EXIT-CODE REGRESSION 2 -> 1. `rg` refuses a pattern that can match a line terminator
 ///    (`needle\n`, `\n`, `[\n]`, `needle\r\n`) with rc=2 and "the literal `\n` is not allowed
 ///    in a regex ... consider --multiline", and a `\x00` pattern with rc=2 and "pattern
-///    contains `\0` but it is impossible to match". The native matcher accepts both and
-///    SUCCEEDS with zero matches -> rc=1 and empty stderr. `allow_rg_fallback` never fires
-///    because nothing failed. An agent branching on 2-vs-1 would read "no matches" where the
-///    truth is "bad query", and lose the diagnostic. Root cause: `build_matcher` never calls
-///    `RegexMatcherBuilder::line_terminator`, which is what makes `rg` reject these -- fixing
-///    that would change the matcher shared with `--json`/`--ndjson`/`--cpu`, so this route
-///    refuses instead.
+///    contains `\0` but it is impossible to match". The native matcher refuses the first kind
+///    too, with an error text of its own, but accepts `\x00` and SUCCEEDS with zero matches ->
+///    rc=1 and empty stderr. An agent branching on 2-vs-1 would read "no matches" where the
+///    truth is "bad query". So this route leaves both kinds to `rg`.
 ///    (b) EXTRA STDERR. A pattern that fails to COMPILE (`[`, `(`, `\Qx\E`,
 ///    `a{500}{500}{500}`) still exits 2, but only after `allow_rg_fallback` prints
 ///    `warning: native CPU search failed, falling back to ripgrep: ...` -- the same

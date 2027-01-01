@@ -164,18 +164,21 @@ fn with_mask_rejects_invalid_combinations() {
         PageEncoder::from_pixmap(&pm)
             .with_mask(&wrong_size)
             .encode(),
-        Err(EncodeError::Unsupported(_))
+        Err(EncodeError::MaskSizeMismatch { page: 0, .. })
     ));
     assert!(matches!(
         PageEncoder::from_pixmap(&pm)
             .with_quality(EncodeQuality::Photo)
             .with_mask(&mask)
             .encode(),
-        Err(EncodeError::Unsupported(_))
+        Err(EncodeError::InvalidProfile {
+            quality: EncodeQuality::Photo,
+            ..
+        })
     ));
     assert!(matches!(
         PageEncoder::from_bitmap(&mask).with_mask(&mask).encode(),
-        Err(EncodeError::Unsupported(_))
+        Err(EncodeError::InvalidProfile { .. })
     ));
 }
 
@@ -218,10 +221,7 @@ fn with_iw44_options_is_threaded_into_background_codec() {
         .with_quality(EncodeQuality::Quality)
         .encode()
         .expect("default encode");
-    let trimmed = Iw44EncodeOptions {
-        total_slices: 20,
-        ..Iw44EncodeOptions::default()
-    };
+    let trimmed = Iw44EncodeOptions::default().with_total_slices(20);
     let trimmed_bytes = PageEncoder::from_pixmap(&pm)
         .with_quality(EncodeQuality::Quality)
         .with_iw44_options(trimmed)
@@ -243,19 +243,7 @@ fn with_jb2_options_lossy_threshold_round_trips() {
     // The JB2 knob is reachable through the builder and still produces a
     // decodable mask (lossy CC substitution stays within the format).
     let pm = mixed_lighting_fixture();
-    // Spell every field (cfg-gated like the Default impl) so this compiles
-    // cleanly whether or not the `experimental` feature is active — neither
-    // struct-update nor reassign-after-default triggers a clippy lint.
-    let jb2 = Jb2EncodeOptions {
-        lossy_threshold: 0.04,
-        despeckle: None,
-        #[cfg(feature = "experimental")]
-        cross_size_rec6_probe: None,
-        #[cfg(feature = "experimental")]
-        same_size_rec6: None,
-        #[cfg(feature = "experimental")]
-        aligned_refine: None,
-    };
+    let jb2 = Jb2EncodeOptions::default().with_lossy_threshold(0.04);
     let bytes = PageEncoder::from_pixmap(&pm)
         .with_quality(EncodeQuality::Quality)
         .with_jb2_options(jb2)
@@ -395,7 +383,7 @@ fn empty_bitmap_round_trips() {
 
 #[test]
 fn encode_rejects_pixmap_width_exceeding_u16() {
-    // width = 70000 > 65535: try_from fails → EncodeError::Unsupported
+    // width = 70000 > 65535: try_from fails → EncodeError::DimensionsTooLarge
     let pm = Pixmap {
         width: 70_000,
         height: 1,
@@ -405,6 +393,13 @@ fn encode_rejects_pixmap_width_exceeding_u16() {
         .with_quality(EncodeQuality::Quality)
         .encode()
         .unwrap_err();
+    assert!(matches!(
+        err,
+        EncodeError::DimensionsTooLarge {
+            width: 70_000,
+            height: 1
+        }
+    ));
     let msg = format!("{err}");
     assert!(
         msg.contains("width") || msg.contains("65"),
@@ -414,7 +409,7 @@ fn encode_rejects_pixmap_width_exceeding_u16() {
 
 #[test]
 fn encode_rejects_bitmap_height_exceeding_u16() {
-    // height = 70000 > 65535: try_from fails → EncodeError::Unsupported
+    // height = 70000 > 65535: try_from fails → EncodeError::DimensionsTooLarge
     let bm = Bitmap {
         width: 1,
         height: 70_000,
@@ -1438,7 +1433,7 @@ fn layered_shared_with_masks_rejects_invalid_combinations() {
             2,
             &[Some(&mask0)],
         ),
-        Err(EncodeError::Unsupported(_))
+        Err(EncodeError::MaskCountMismatch { masks: 1, pages: 2 })
     ));
 
     // Mismatched mask dimensions for page 1.
@@ -1451,7 +1446,7 @@ fn layered_shared_with_masks_rejects_invalid_combinations() {
             2,
             &[Some(&mask0), Some(&wrong_size)],
         ),
-        Err(EncodeError::Unsupported(_))
+        Err(EncodeError::MaskSizeMismatch { page: 1, .. })
     ));
 
     // `encode_djvm_layered_shared` only supports the layered colour
@@ -1465,7 +1460,10 @@ fn layered_shared_with_masks_rejects_invalid_combinations() {
             2,
             &[Some(&mask0), Some(&mask1)],
         ),
-        Err(EncodeError::Unsupported(_))
+        Err(EncodeError::InvalidProfile {
+            quality: EncodeQuality::Lossless,
+            ..
+        })
     ));
 
     // Valid combination still succeeds (sanity check the rejects above
@@ -1770,10 +1768,7 @@ fn layered_shared_bundle_fgbz_unaffected_by_precomputed_colour_table() {
 fn lossy_threshold_falls_back_to_decode_based_fgbz_sampling() {
     let pm = mixed_lighting_fixture();
     let opts = EncodeQuality::Quality.default_segment_options();
-    let lossy_jb2_options = Jb2EncodeOptions {
-        lossy_threshold: 0.05,
-        ..Jb2EncodeOptions::default()
-    };
+    let lossy_jb2_options = Jb2EncodeOptions::default().with_lossy_threshold(0.05);
 
     // Phase 1: the fallback signal is `None`, not a (possibly wrong) table.
     let prepared = prepare_page(&pm, None, &opts, false, &lossy_jb2_options);

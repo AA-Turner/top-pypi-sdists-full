@@ -1,25 +1,24 @@
 // run.hpp -- one run of the async DSSS receiver at the CCSDS 415.1-B-1
 // point, a chunk at a time: the loop both front ends drive.
 //
-// ccsds415 (main.cpp) runs it to the end and prints a summary; ccsds415-tui
-// (tui.cpp) runs it a chunk at a time and draws it as it goes. Neither
-// computes a measurement of its own: every number either shows comes from
-// here, and everything here comes from the library.
+// ccsds415 (main.cpp) runs it to the end and prints a table; ccsds415-tui
+// (tui.cpp) draws it as it goes. Every number either shows comes from here,
+// and everything here comes from the library.
 #pragma once
 
 #include <doppler/RateConverter/RateConverter_core.h>
 #include <doppler/async_dsss_receiver/async_dsss_receiver_core.h>
-#include <doppler/awgn/awgn_core.h>
-#include <doppler/ber_meter/ber_meter_core.h>
-#include <doppler/doppler_channel/doppler_channel_core.h>
+#include <doppler/ccsds/ccsds_415.h>
+#include <doppler/dp_own.hpp>
 #include <doppler/dp_tlm/dp_tlm_core.h>
 #include <doppler/dp_tlm_capture/dp_tlm_capture_core.h>
-#include <doppler/wfm_synth/wfm_synth_core.h>
+#include <doppler/wfm/wfm_compose.h>
 
-#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstdio>
+#include <exception>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,108 +28,125 @@ namespace ccsds415
 
 using cf32 = std::complex<float>;
 
-// Every doppler object is created by a function and freed by its destroy
-// function; a unique_ptr with that function as its deleter owns it.
-template <auto Destroy> struct Deleter
+// std::complex<float> is layout-compatible with float _Complex, so a
+// vector's storage crosses to the C API by pointer.
+inline float _Complex *
+c_ptr (std::vector<cf32> &v)
 {
-  template <class T>
-  void
-  operator() (T *p) const
-  {
-    Destroy (p);
-  }
-};
-template <class T, auto Destroy>
-using Owned = std::unique_ptr<T, Deleter<Destroy> >;
+  return reinterpret_cast<float _Complex *> (v.data ());
+}
 
-// The smallest chunk a run takes: any. The output is sized from the
-// receiver's own bound for the chunk (see the README, "Chunks").
-constexpr size_t MIN_CHUNK = 1;
-// The sample period, ns: the cost every chunk is held against.
-double sample_period_ns ();
-
-// What a run is. The defaults are the batch binary's; the TUI changes the
-// scene's length.
+// What a run is. The defaults are the batch binary's.
 struct Options
 {
-  std::vector<double> carriers;
-  double esn0_db = 10.0; // 6 dB above the point's Es/N0 4 dB
-  double seconds = 10.0; // signal after the lead-in: four whole frames
-  size_t chunk = 4096;   // samples a push into the receiver
-  std::string out = "."; // directory the captures go to
-  bool paced = false;    // the TUI's: hold each chunk to real time
+  std::vector<double> carriers = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
+  double              esn0_db  = 10.0;  // 6 dB above the point's 4 dB
+  double              seconds  = 10.0;  // of signal, after the lead-in
+  std::string         out      = ".";   // directory the captures go to
+  bool                paced    = false; // the TUI's: hold the run to real time
   bool snapshot = false; // the TUI's: no terminal, one frame at the end
-  bool errors = false;   // print where in the scored stream errors fall
-  // A forced whole-symbol slip, for testing: the decided symbol at this
-  // index dropped, or repeated (SIZE_MAX: none).
-  size_t drop_symbol = SIZE_MAX, repeat_symbol = SIZE_MAX;
 };
 
-// Parse argv into o (whose fields hold the defaults); exits on --help or a
-// bad option. `tui` adds the TUI's own options to the usage.
+// cli.cpp: the command line.
+//
+// Parse argv into o, whose fields hold the defaults; exits on --help or a bad
+// option. `tui` adds the TUI's own options.
 void parse (int argc, char **argv, Options &o, bool tui);
 
-// A failed check: the reason on stderr, exit 1.
-[[noreturn]] void fail (const std::string &why);
-void check (bool ok, const std::string &why);
+// Throws `what` unless ok, with the library's reason after it where there is
+// one. main() catches it, so that what is open is closed first, the TUI's
+// display above all, and returns failed ().
+void check (bool ok, const std::string &what, const char *why = nullptr);
+int  failed (const std::exception &e);
 
-// What the frame reader has read so far, from the receiver's decided
-// symbols alone: no truth. Every count is of whole frames.
-struct FrameStats
-{
-  size_t found = 0;      // frames read: a start sequence, then the length
-  size_t crc_ok = 0;     // of those, the FECF's CRC held
-  size_t crc_failed = 0; // and did not
-  size_t missed = 0;     // no start sequence where the last frame put it
-  size_t slips = 0;      // frames found a few symbols from where due
-  size_t slip_at = 0;    // the last such frame's start sequence, symbol
-  long slip_by = 0;      // and its shift, symbols
-  bool tracking = false; // the next start sequence's place is known
-  // The last frame read.
-  bool any = false;
-  unsigned octets = 0, scid = 0, vcid = 0, seq = 0, start_errors = 0;
-  bool inverted = false; // read from the complemented stream
-};
-
-// What a finished run measured.
+// What a run measured, and the checks it failed.
 struct Result
 {
-  double lock_s = NAN;   // arrival to the five lock flags sustained
-  double decl_s = NAN;   // arrival to the polarity declaration
-  double esn0_db = NAN;  // the Es/N0 run
-  double ber = NAN;      // over the locked stream
-  double ber_lo = NAN, ber_hi = NAN; // its exact interval (the meter's)
-  double conf = NAN;     // that interval's confidence level
-  size_t errors = 0;     // bit errors scored
-  size_t bits = 0;       // bits scored
-  double proc_ns = 0.0;  // processing time per sample, whole run
-  double worst_ns = 0.0; // the slowest chunk's
-  size_t chunks = 0;
-  // Frames in the locked stream: those sent whole inside it, those read,
-  // their CRC verdicts, and the verdicts the truth contradicts.
-  size_t frames_sent = 0, frames_read = 0, frames_ok = 0, frames_failed = 0;
-  size_t frames_wrong = 0;
-  // Frames the truth places a few symbols from the meter's lag: read after
-  // a whole-symbol slip. The first's symbol, and its shift.
-  size_t frames_shifted = 0, shift_at = 0;
-  long shift_by = 0;
-  size_t reader_slips = 0; // the slips the reader reported, with no truth
-  double frames_need_s = NAN; // with none sent: the --seconds one needs
+  double                   fc = 0.0;     // the carrier, Hz
+  std::vector<std::string> failed;       // one sentence a failed check
+  double                   lock_s = NAN; // arrival to lock, NAN for never
+  bool
+  locked () const
+  {
+    return !std::isnan (lock_s);
+  }
+  size_t frames_sent = 0;                  // whole after the lock
+  size_t frames_ok = 0, frames_failed = 0; // read, by their CRC
+  double proc_ns   = 0.0;                  // a sample's time, the mean
+  double stopped_s = NAN; // where the user stopped it, NAN for not
 };
 
-// The summary lines for one carrier, and whether its checks held.
-bool report (const std::string &name, const Result &r, size_t chunk);
-
-class Scene;
-class FrameReader;
-
-// The stimulus, every period of it, as the bits sent and where each period
-// sits in them.
-struct Stimulus
+// report.cpp: what the programs print.
+//
+// The results as a table, a column per carrier, then the checks; true when
+// every check held.
+bool report (const std::vector<Result> &results, const Options &o);
+// While one of these is there, a Windows console gives Ctrl-C as a key, which
+// a display reads itself, as on Linux. As an event it would reach FTXUI's
+// handler too, which raises it again when the display ends, and that ends the
+// program before its last table. Elsewhere it does nothing.
+class CtrlCKey
 {
-  std::vector<uint8_t> bits;
-  std::vector<size_t> at, len;   // a period's first bit, and its bits
-  std::vector<size_t> data_at, data_len; // its data field's
+public:
+  CtrlCKey ();
+  ~CtrlCKey ();
+  CtrlCKey (const CtrlCKey &)            = delete;
+  CtrlCKey &operator= (const CtrlCKey &) = delete;
+
+private:
+  unsigned long mode_ = 0; // the console's, to put back
+};
+
+// The checks: `passed` in one line, or on stderr a sentence for each that
+// failed.
+void        print_verdict (const std::vector<std::string> &failed,
+                           const char                     *passed);
+bool        is_terminal (std::FILE *f);
+std::string fmt (const char *f, double v);
+std::string grouped (size_t n); // 25089 as 25,089
+std::string ghz (double fc);
+
+// One line, written over as a run goes. Nothing when the output is a file.
+class Progress
+{
+public:
+  Progress ();
+  void show (const std::string &what, double done_s, double of_s);
+  void clear ();
+
+private:
+  bool tty_;
+};
+
+// The last frame read, for the display.
+struct LastFrame
+{
+  size_t   octets = 0; // 0: none yet
+  uint64_t scid = 0, vcid = 0;
+};
+
+// scene.cpp: the signal, in place of a radio's.
+class Scene
+{
+public:
+  static constexpr double LEAD_IN_S = 0.05; // noise alone before the signal
+
+  Scene (const Options &o, double fc, std::vector<uint8_t> &code);
+  // Fill x, which holds most () samples, with the next ones: how many.
+  size_t next (std::vector<cf32> &x);
+  size_t
+  most () const
+  {
+    return most_;
+  }
+  double frames_a_second () const;
+
+private:
+  DP_OWNED (wfm_compose) scene_;
+  DP_OWNED (RateConverter) converter_;
+  size_t            period_ = 0; // symbols from one frame to the next
+  size_t            most_   = 0;
+  std::vector<cf32> raw_;
 };
 
 // One carrier's run: the scene, the receiver, its telemetry and capture.
@@ -138,95 +154,61 @@ class Run
 {
 public:
   Run (const Options &o, double fc);
-  ~Run ();
-  Run (const Run &) = delete;
-  Run &operator= (const Run &) = delete;
 
-  // Process the next chunk; false once the scene has ended.
-  bool step ();
-  // Close the capture and score the run: the self-checks (a complete
-  // capture, every probe emitted, a sustained lock, the payload found, and
-  // every frame sent in the locked stream read, with CRC verdicts the
-  // truth agrees with).
-  Result finish ();
-  // A run stopped before its scene ended (the TUI's q): close the capture
-  // and check only what a partial run can answer. The capture closes
-  // complete and holds every record emitted so far; no call filled its
-  // capacity (step() checks that as it goes). Says why on stderr when a
-  // check fails, and prints the line saying which full-scene checks were
-  // not evaluated. True when the partial checks hold.
-  bool finish_partial ();
+  // Process the next chunk: the samples in it, 0 once the scene has ended.
+  size_t step ();
+  // Close the capture and score the run. A run the user stopped (the TUI's
+  // q) may end before a lock or a frame: that is then no failure.
+  Result finish (bool stopped = false);
 
-  const std::string &
-  name () const
+  const double fc; // the carrier, Hz
+  // What the receiver says of itself after the last chunk, the symbols it
+  // returned, and the time from the signal's arrival to its lock (NAN: none).
+  dp_async_dsss_receiver_status_t status{};
+  std::vector<cf32>               symbols;
+  double                          lock_s = NAN;
+  size_t    locked_from = 0; // the first symbol from the lock on
+  LastFrame last_frame;
+  // Its telemetry: a chunk's records are here until the next step ().
+  DP_OWNED (tlm) tlm;
+
+  size_t
+  good_frames () const
   {
-    return name_;
+    return dp_async_dsss_receiver_get_good_frames (rx_.get ());
   }
-  double
-  carrier_hz () const
+  size_t
+  bad_frames () const
   {
-    return fc_;
+    return dp_async_dsss_receiver_get_bad_frames (rx_.get ());
   }
-  // The receiver as status() reports it after the last chunk.
-  const dp_async_dsss_receiver_status_t &
-  status () const
-  {
-    return st_;
-  }
-  // The last chunk's processing time per sample, ns: the receiver call
-  // alone.
-  double
-  last_proc_ns () const
-  {
-    return last_ns_;
-  }
+  // The receiver's time per sample so far, ns.
   double
   mean_proc_ns () const
   {
-    return n_ ? static_cast<double> (total_ns_) / n_ : 0.0;
+    return n_ ? total_ns_ / static_cast<double> (n_) : 0.0;
   }
-  // Seconds of the scene processed, and its length.
+  // Seconds of the signal so far, and its length.
+  double elapsed_s () const;
   double
-  elapsed_s () const;
-  double
-  length_s () const;
-  size_t
-  symbols () const
+  length_s () const
   {
-    return syms_.size ();
+    return o_.seconds;
   }
-  // The frames read so far.
-  const FrameStats &frames () const;
 
 private:
-  const Options &o_;
-  double fc_;
-  std::string name_;
+  const Options       &o_;
   std::vector<uint8_t> code_;
-  Stimulus stim_;
-  std::unique_ptr<FrameReader> reader_;
-  Owned<dp_async_dsss_receiver_state_t, dp_async_dsss_receiver_destroy> rx_;
-  Owned<dp_tlm_t, dp_tlm_destroy> tlm_;
-  Owned<dp_tlm_capture_t, dp_tlm_capture_destroy> cap_;
+  Scene                scene_;
+  DP_OWNED (async_dsss_receiver) rx_;
+  DP_OWNED (tlm_capture) capture_;
   dp_sample_clock_t clock_{};
-  int proc_id_ = -1;
-  std::unique_ptr<Scene> scene_;
-  std::vector<cf32> x_, out_, syms_;
-  size_t rx_syms_ = 0; // symbols the receiver has emitted
-  // Per symbol, the status record's five lock flags, each up only while
-  // tracking: symbol, code, carrier, demodulator carrier, sync.
-  static constexpr size_t N_LOCK_FLAGS = 5;
-  std::array<std::vector<uint8_t>, N_LOCK_FLAGS> flags_;
-  std::vector<size_t> emitted_;
-  // The outputs of the step in which the receiver first reports its polarity
-  // known: the declaration lies in [decl_from_, decl_to_). Unset until then.
-  size_t decl_from_ = SIZE_MAX, decl_to_ = 0;
-  dp_async_dsss_receiver_status_t st_{};
-  uint64_t n_ = 0, total_ns_ = 0;
-  double last_ns_ = 0.0, worst_ns_ = 0.0;
-  bool refused_ = false; // a call did not take its chunk: the run stopped there
-  void print_errors (const dp_ber_meter_state_t *meter, size_t lo) const;
-  int64_t window_start () const;
+  int               proc_id_ = -1;
+  std::vector<cf32> x_, out_;
+  uint64_t          n_        = 0; // samples received
+  double            total_ns_ = 0.0;
+
+  void read_frames ();
 };
 
 } // namespace ccsds415

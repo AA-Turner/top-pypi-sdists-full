@@ -807,8 +807,12 @@ def request_came_from() -> Tuple[str, str]:
         The person's uid (``""`` for a caller that is no person) and the
         channel (`set_request_channel`, ``""`` for none said).
     """
+    from agent_runtimes.sessions.asked import CLIENT_CHANNEL
+
     poster = _REQUEST_POSTER.get()
     person = poster.uid if poster is not None and poster.kind == "person" else ""
+    if poster is not None and poster.through:
+        return person, CLIENT_CHANNEL
     return person, _REQUEST_CHANNEL.get()
 
 
@@ -936,6 +940,8 @@ class LiveSession:
         default=None, init=False, repr=False
     )
     _run_id: str = field(default="", init=False, repr=False)
+    #: Whether the turn under way goes on when its reader leaves (`turn_goes_on`).
+    _goes_on: bool = field(default=False, init=False, repr=False)
     _question: Optional[Question] = field(default=None, init=False, repr=False)
     _answer: Optional[asyncio.Future[Any]] = field(default=None, init=False, repr=False)
     _unasked: List[UploadedFile] = field(default_factory=list, init=False, repr=False)
@@ -1297,6 +1303,7 @@ class LiveSession:
         """What the store keeps of it besides its messages: enough to hold it again after a pause."""
         from agent_runtimes.agent.paused import holder
         from agent_runtimes.guardrails.session_rules import session_rules
+        from agent_runtimes.guardrails.session_use import session_uses
 
         return {
             "state": self.state,
@@ -1320,6 +1327,8 @@ class LiveSession:
             "profile": self.profile,
             "files": [dict(item) for item in self.files],
             "rules": session_rules().as_values(self.uid),
+            # What it used of its limits: a resume goes on from it.
+            "used": session_uses().carried(self.uid, self.agent_id),
             "runs_on": dict(self.runs_on),
             "remembered_turns": self.remembered_turns,
             "python": self.written_in_python,
@@ -1661,7 +1670,22 @@ class LiveSession:
         return caller.uid in self._joiners or self.turn_posted_by(caller)
 
     def _answered_by_whom_may(self) -> None:
-        """Refuse an answer from somebody who may not give it (`may_answer`)."""
+        """Refuse an answer from somebody who may not give it (`may_answer`),
+        and any that came through a client: what a turn waits on, an approval
+        among them, is its person's to answer in Datalayer (`sessions.asked`).
+        """
+        poster = _REQUEST_POSTER.get()
+        if poster is not None and poster.through:
+            from agent_runtimes.sessions.asked import ANSWERED_IN_DATALAYER
+
+            raise SessionRefused(
+                409,
+                ANSWERED_IN_DATALAYER.format(
+                    waits=self._waiting_for()
+                    if self._question is not None
+                    else "This session waits for its person."
+                ),
+            )
         if not self.may_answer(_REQUEST_POSTER.get()):
             raise SessionRefused(403, NOT_YOURS_TO_ANSWER)
 
@@ -1681,6 +1705,9 @@ class LiveSession:
         bearer : str
             The request's token, ``""`` for none.
         """
+        if caller.through:
+            # A question through a client holds no sign-in of the person's.
+            return
         if bearer and caller.kind == "person" and self.answers_to(caller):
             self._opener_token = bearer
 
@@ -1712,6 +1739,9 @@ class LiveSession:
         if poster is None:
             # A request that names no poster: the session's own (its opener's).
             return bearer
+        if poster.through:
+            # Its own token remembers nothing: the opener's, when one is held.
+            return self._opener_token
         if self.answers_to(poster):
             self.keep_opener_token(poster, bearer)
             return bearer
@@ -1766,6 +1796,25 @@ class LiveSession:
             self._queue.put_nowait(None)
             self._queue = None
 
+    def _platform_event(self, kind: str, *, bearer: str = "", **fields: Any) -> None:
+        """Send one event of this session to the platform, fire-and-forget
+        (`sessions.events.emit`), for the deployment it is of. Nothing is
+        sent for a session a team's turn started that the platform has no
+        object of (`sessions.platform.off_the_platform`): ai-agents would
+        answer each one that it is nobody's.
+        """
+        from agent_runtimes.sessions.platform import off_the_platform
+
+        if off_the_platform(self):
+            return
+        session_events.emit(
+            self.address,
+            kind,
+            bearer=bearer,
+            deployment_uid=self.deployment_uid,
+            **fields,
+        )
+
     def session_event(self) -> str:
         """The ``agent.session`` event: what the session is now."""
         from ag_ui.core import CustomEvent
@@ -1777,7 +1826,22 @@ class LiveSession:
         queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
         self._queue = queue
         self._run_id = run_id or _new_id()
+        self._goes_on = False
         return queue
+
+    def turn_goes_on(self) -> None:
+        """Let the turn just started go on when the request that reads it closes.
+
+        Asked by who posts a turn and may not stay to read it (a command that
+        posts one line, a channel whose request times out): the turn runs to
+        its end, or to what it waits for, its messages kept and told to
+        everybody in the session as any turn's are (`tell_said`). It is
+        stopped as a session is (``POST …/stop``). Never for a visitor's
+        session: a visitor gone stops what they asked for, which nobody else
+        pays to finish.
+        """
+        if self.opened_by.kind != "visitor":
+            self._goes_on = True
 
     async def _drain(
         self, queue: asyncio.Queue[Optional[str]], head: str = ""
@@ -1785,7 +1849,8 @@ class LiveSession:
         """What a request streams: the turn's events, until it ends or waits.
 
         A client gone before either stops the turn: what it asked for is not
-        wanted any more. The session stays open.
+        wanted any more. The session stays open. A turn its poster asked to
+        go on (`turn_goes_on`) is left running with nobody reading it.
         """
         ended = False
         try:
@@ -1799,7 +1864,12 @@ class LiveSession:
                 yield chunk
         finally:
             if not ended and self._queue is queue and self._task is not None:
-                self._task.cancel()
+                if self._goes_on:
+                    # Nobody reads it: its events are dropped, its messages
+                    # kept and told at its end.
+                    self._queue = None
+                else:
+                    self._task.cancel()
 
     def _may_be_acted_in(self) -> None:
         """Refuse what is done in a session that is paused or ended, or being paused."""
@@ -2063,29 +2133,23 @@ class LiveSession:
                 count_turn(via, VISITOR, opened=turns_before == 0)
             return
         if failed:
-            session_events.emit(
-                self.address,
+            self._platform_event(
                 "run.failed",
                 bearer=bearer,
-                deployment_uid=self.deployment_uid,
                 error=failed,
                 run=self._run_id,
                 via=via,
             )
             return
-        session_events.emit(
-            self.address,
+        self._platform_event(
             "run.finished",
             bearer=bearer,
-            deployment_uid=self.deployment_uid,
             run=self._run_id,
         )
         if self.turns > turns_before:
-            session_events.emit(
-                self.address,
+            self._platform_event(
                 "turn.completed",
                 bearer=bearer,
-                deployment_uid=self.deployment_uid,
                 turn=self.turns,
                 usage=dict(self.info.usage),
                 via=via,
@@ -2532,11 +2596,9 @@ class LiveSession:
         # it sees it needs their answer.
         self.recorder.start(self.uid)
         self.recorder.asked(self.uid, question_of(question).get("kind", ""))
-        session_events.emit(
-            self.address,
+        self._platform_event(
             "question.asked",
             bearer=get_request_user_jwt() or "",
-            deployment_uid=self.deployment_uid,
             question=question_of(question),
             run=self._run_id,
         )
@@ -2589,11 +2651,9 @@ class LiveSession:
         self._answer = None
         self.emit(RunStartedEvent(thread_id=self.uid, run_id=self._run_id))
         if question is not None:
-            session_events.emit(
-                self.address,
+            self._platform_event(
                 "question.answered",
                 bearer=get_request_user_jwt() or "",
-                deployment_uid=self.deployment_uid,
                 question=question_of(question),
                 run=self._run_id,
             )
@@ -3379,9 +3439,19 @@ class LiveSession:
         UI_HUB.forget(self.uid)
         UI_FILES.discard(self.uid)
         _forget_rules(self.uid)
+        await self._forget_use()
         _forget_attached(self.uid)
         self.recorder.forget(self.uid)
         return exported
+
+    async def _forget_use(self) -> None:
+        """What it used of its limits goes with it, and the harness's session that did it."""
+        from agent_runtimes.guardrails.session_use import session_uses
+
+        shield = self._shield()
+        if shield is not None:
+            await shield.forget_session(self.uid)
+        session_uses().forget(self.uid)
 
     async def _close(self) -> None:
         """Cancel the turn and the question waited on, and end the stream.
@@ -3841,6 +3911,7 @@ class LiveSession:
         reading the agent's documents (`record.own_token_for`).
         """
         from agent_runtimes.agents.record import persons_own_token
+        from agent_runtimes.sessions.asked import told
         from agent_runtimes.transports.agui import run_conversation, run_instructions
 
         app = agui_app_of(self.agent_id)
@@ -3956,7 +4027,13 @@ class LiveSession:
         # has, `history` is stale until the turn ends and loads it again.
         self._forwarded = True
         with (
-            run_instructions(instructions),
+            run_instructions(
+                "\n\n".join(
+                    part
+                    for part in (instructions, told(request_poster(self).through))
+                    if part
+                )
+            ),
             run_conversation(self.sessions.store, self.scope),
             saving_elsewhere(),
             persons_own_token(persons if bearer != persons else None),
@@ -4793,6 +4870,9 @@ def forget_sessions() -> None:
     from agent_runtimes.guardrails.session_rules import session_rules
 
     session_rules().clear()
+    from agent_runtimes.guardrails.session_use import session_uses
+
+    session_uses().clear()
     _SPENT.clear()
 
 
@@ -5112,6 +5192,9 @@ async def held_from_store(
     _with_code(live, agent_id, app, recorder)
     live.state = "paused"
     apply_rules(live, list(kept.get("rules") or []))
+    from agent_runtimes.guardrails.session_use import session_uses
+
+    session_uses().restore(uid, agent_id, dict(kept.get("used") or {}))
     if before_held is not None:
         await before_held(live)
         if uid in _SESSIONS:

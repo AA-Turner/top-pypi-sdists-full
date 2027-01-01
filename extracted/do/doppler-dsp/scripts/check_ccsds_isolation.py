@@ -60,14 +60,14 @@ GUARDED = (
 #: by quoted path everywhere today, but a gate that only saw one spelling
 #: would be one `<>` away from reporting a clean tree.
 INCLUDE = re.compile(
-    rf'^\s*#\s*include\s*[<"](?:{re.escape(PKG)}/)?ccsds_tm/', re.MULTILINE
+    rf'^\s*#\s*include\s*[<"](?:{re.escape(PKG)}/)?ccsds_t[cm]/', re.MULTILINE
 )
 
 #: The kernels the primitive must not call, even without including a header —
 #: a forward declaration reaches them just as well.
 # Either spelling: the library's calls are `dp_ccsds_tm_*` under
 # `[project] c_prefix` (#1565), a pre-prefix tree's are `ccsds_tm_*`.
-SYMBOL = re.compile(rf"\b(?:{re.escape(C_PREFIX)}_)?ccsds_tm_[a-z_]+\s*\(")
+SYMBOL = re.compile(rf"\b(?:{re.escape(C_PREFIX)}_)?ccsds_t[cm]_[a-z_]+\s*\(")
 
 
 def check(paths: list[Path]) -> tuple[list[str], int]:
@@ -89,7 +89,7 @@ def check(paths: list[Path]) -> tuple[list[str], int]:
         code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
         code = re.sub(r"//[^\n]*", "", code)
         if INCLUDE.search(code):
-            out.append(f"{path}: includes a ccsds_tm header")
+            out.append(f"{path}: includes a ccsds_tm or ccsds_tc header")
         for m in SYMBOL.finditer(code):
             out.append(f"{path}: calls {m.group(0)[:-1].strip()}()")
     return out, seen
@@ -123,7 +123,7 @@ def main(argv: list[str]) -> int:
     print()
     print("  A standard's kernels reach the assembler through the ops table")
     print("  a caller passes in — that is what `dp_wfm_frame_ops_t` is for.")
-    print("  See docs/design/frame-description.md.")
+    print("  See docs/design/frames.md.")
     return 1
 
 

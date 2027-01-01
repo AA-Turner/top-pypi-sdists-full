@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "peerhub"
+dynamic = ["version"]
+description = "Local transactional coordination for collaborating AI peers"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ai-agents", "cli", "coordination", "multi-agent", "orchestration"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Utilities",
+]
+requires-python = ">=3.14,<3.16"
+dependencies = [
+    "jsonschema>=4.18",
+    "psutil>=5.9.0",
+    "pydantic>=2.0",
+    "typing_extensions>=4.6.0",
+    "tzdata",
+]
+
+[project.urls]
+Homepage = "https://github.com/greatgc-flow/peerhub"
+Repository = "https://github.com/greatgc-flow/peerhub"
+Issues = "https://github.com/greatgc-flow/peerhub/issues"
+Changelog = "https://github.com/greatgc-flow/peerhub/releases"
+CI = "https://github.com/greatgc-flow/peerhub/actions"
+
+[project.scripts]
+peerhub = "peerhub.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-xdist>=3.0", "pytest-timeout>=2.3.0", "pyright>=1.1.370", "hypothesis>=6.0",
+    "build>=1.0", "setuptools>=77.0.3", "virtualenv>=20", "pyyaml>=6", "packaging>=23", "filelock>=3"]
+
+[tool.setuptools.dynamic]
+version = {attr = "peerhub._version.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["peerhub*"]
+
+[tool.setuptools.package-data]
+"peerhub.config_data" = ["model-defaults.toml", "lessons.toml", "orchestrator-settings.toml"]
+"peerhub.core" = ["schemas/*.json"]
+"peerhub.extensions" = ["schemas/*.json", "instruction_probes/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+addopts = "-ra -m 'not slow and not e2e and not live and not canary and not soak'"
+# Per-test hang guard. On Windows pytest-timeout ends the WHOLE session when it fires, and a loaded CI runner can stall a single
+# SQLite commit for tens of seconds, so 60 s turned one disk stall into a lost job. 180 s still catches a real deadlock.
+timeout = 180
+markers = [
+    "real_resources: exercise the OS resource reader instead of the default quiet sample",
+    "real_cli_version: exercise the cc gate's CLI version check instead of the default supported version",
+    "real_cx_cwd: exercise the cx Windows sandbox cwd probe instead of the default matching workspace",
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "e2e: marks tests as End-to-End tier (deselect with '-m \"not e2e\"')",
+    "canary: local opt-in provider measurements outside the release catalog",
+    "catalog_id(id): Frozen requirement catalog ID (traceability, see tools/traceability.py)",
+    "architecture", "schema", "property", "meta", "traceability", "unit", "sqlite", "concurrency",
+    "multiprocess", "fault", "migration", "bridge", "observation", "diag", "security", "package",
+    "release", "ci", "evidence", "matrix", "cutover", "compatibility", "claim", "certainty", "restart", "integration", "live", "soak", "provider", "cc", "cx", "ag", "ca", "oa", "ga", "isolation", "control", "context", "persistence", "immutability",
+    "platform_sensitive: tests that exercise OS/process/SQLite boundary behavior and must run on Windows",
+    "serial_timing: wall-clock checks run in a separate serial step when CI uses xdist",
+]

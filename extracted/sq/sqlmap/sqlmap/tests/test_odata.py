@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the OData '$filter' injection engine. A mock oracle mirrors the
@@ -77,6 +77,9 @@ def _atom(e, a):
     m = re.match(r"^'([^']*)' eq '([^']*)'$", a)
     if m:
         return m.group(1) == m.group(2)
+    m = re.match(r"^(\d+) gt (\d+)$", a)
+    if m:
+        return int(m.group(1)) > int(m.group(2))
     m = re.match(r"^(\d+) eq (\d+)$", a)
     if m:
         return m.group(1) == m.group(2)
@@ -177,7 +180,7 @@ class TestNoAmpersandInvariant(unittest.TestCase):
         and the resulting InconclusiveError aborts the WHOLE property (it dumped as '?')."""
         sent = []
         savedParams, odata.conf.parameters = odata.conf.parameters, {odata.PLACE.GET: "name=luther"}
-        savedGet = odata.Request.getPage
+        savedGet = odata.Request.__dict__["getPage"]
         odata.Request.getPage = staticmethod(
             lambda **kwargs: (sent.append(odata.conf.parameters[odata.PLACE.GET]), "", None, 200)[1:])
         try:
@@ -383,7 +386,7 @@ class TestCapsAreDisclosed(unittest.TestCase):
 
         self.assertEqual(key, "Id")
         self.assertEqual(keys, [1, 2])          # the third entity exists but is beyond the cap...
-        self.assertTrue(any("2-entity cap" in _ for _ in self.warnings), self.warnings)
+        self.assertTrue(any("limit of 2 entities" in _ for _ in self.warnings), self.warnings)
 
 
 _LITERAL = r"'(?:[^']|'')*'"

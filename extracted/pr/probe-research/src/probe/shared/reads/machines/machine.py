@@ -75,14 +75,14 @@ class MachineView:
     notes: list[str] = field(default_factory=list)
 
 
-def build_machine_view(node: Mapping[str, Any], format_time: FormatTime) -> MachineView:
-    """From `GET /v1/compute/nodes/{id}`. `format_time`: an ISO time as this reader shows it."""
-    hardware = node.get("hardware") or {}
+def build_machine_view(machine: Mapping[str, Any], format_time: FormatTime) -> MachineView:
+    """From `GET /v1/compute/machines/{id}`. `format_time`: an ISO time as this reader shows it."""
+    hardware = machine.get("hardware") or {}
     return MachineView(
-        free=_build_free(node),
-        running=_build_table(RUNNING_COLUMNS, node.get("running_jobs"), _build_running_row),
-        ended=_build_table(ENDED_COLUMNS, node.get("ended_jobs"), lambda job: _build_ended_row(job, format_time)),
-        events=_build_table(EVENT_COLUMNS, node.get("events"), lambda event: [format_time(event.get("at")), event.get("text")]),
+        free=_build_free(machine),
+        running=_build_table(RUNNING_COLUMNS, machine.get("running_jobs"), _build_running_row),
+        ended=_build_table(ENDED_COLUMNS, machine.get("ended_jobs"), lambda job: _build_ended_row(job, format_time)),
+        events=_build_table(EVENT_COLUMNS, machine.get("events"), lambda event: [format_time(event.get("at")), event.get("text")]),
         health={
             label: part["summary"]
             for key, label in (("gpus", "GPUs"), ("memory", "CPU and memory"), ("disks", "disks"), ("network", "network"))
@@ -91,7 +91,7 @@ def build_machine_view(node: Mapping[str, Any], format_time: FormatTime) -> Mach
         gpus=_build_table(GPU_COLUMNS, (hardware.get("gpus") or {}).get("gpus"), _build_gpu_row),
         disks=_build_table(DISK_COLUMNS, (hardware.get("disks") or {}).get("disks"), _build_disk_row),
         network_cards=_build_table(CARD_COLUMNS, (hardware.get("network") or {}).get("cards"), _build_card_row),
-        notes=_build_notes(node),
+        notes=_build_notes(machine),
     )
 
 
@@ -99,11 +99,11 @@ def _build_table(columns: list[str], items: Sequence[Mapping[str, Any]] | None, 
     return None if items is None else Table(columns, [build_row(item) for item in items])
 
 
-def _build_free(node: Mapping[str, Any]) -> list[tuple[str, str]]:
-    room = node.get("room")
+def _build_free(machine: Mapping[str, Any]) -> list[tuple[str, str]]:
+    room = machine.get("room")
     if not isinstance(room, Mapping):
         return []
-    lowest = get_number(node, "lowest_free_ram_bytes")
+    lowest = get_number(machine, "lowest_free_ram_bytes")
     return [
         ("free GPUs", format_free_gpus(room)),
         ("free VRAM", format_of(get_number(room, "free_vram_bytes"), get_number(room, "vram_bytes"))),
@@ -198,26 +198,26 @@ def format_count(value: float | None) -> int | str:
     return NO_READING if value is None else int(value)
 
 
-def is_quiet(node: Mapping[str, Any]) -> bool:
+def is_quiet(machine: Mapping[str, Any]) -> bool:
     """It does not report now, and the server says so (an older one leaves `room` out)."""
-    return "room" in node and node["room"] is None
+    return "room" in machine and machine["room"] is None
 
 
-def _build_notes(node: Mapping[str, Any]) -> list[str]:
-    notes = [note] if (note := (node.get("room") or {}).get("free_ram_note")) else []
-    if is_quiet(node):
+def _build_notes(machine: Mapping[str, Any]) -> list[str]:
+    notes = [note] if (note := (machine.get("room") or {}).get("free_ram_note")) else []
+    if is_quiet(machine):
         notes.append("It is not reporting, so what runs there and what is free are unknown.")
-    cannot_show = node.get("cannot_show")
-    if cannot_show and not node.get("daemon_update"):  # with an update, the update says it
+    cannot_show = machine.get("cannot_show")
+    if cannot_show and not machine.get("daemon_update"):  # with an update, the update says it
         notes.append(f"Probe is out of date here, so it {describe_missing(cannot_show)}.")
-    elif not cannot_show and "ended_jobs" in node and node["ended_jobs"] is None:
+    elif not cannot_show and "ended_jobs" in machine and machine["ended_jobs"] is None:
         notes.append("Probe on this machine doesn't send how jobs ended.")
     notes += [
         f"Probe may not read `{right.get('right')}` here, so {right.get('hides')} can't be shown: {right.get('fix') or 'update its Helm chart'}."
-        for right in node.get("missing_rights") or ()
+        for right in machine.get("missing_rights") or ()
     ]
     for key, count_key, noun in (("ended_jobs", "ended_job_count", "ended jobs"), ("events", "event_count", "events")):
-        shown, total = len(node.get(key) or ()), node.get(count_key) or 0
+        shown, total = len(machine.get(key) or ()), machine.get(count_key) or 0
         if total > shown:
             notes.append(f"The newest {shown} of {total}{'+' if total >= MAX_COUNT else ''} {noun}.")
     return notes

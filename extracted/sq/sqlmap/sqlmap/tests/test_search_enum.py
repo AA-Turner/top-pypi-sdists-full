@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit tests for plugins/generic/search.py (Search), exercising searchDb /
@@ -185,6 +185,15 @@ class _SearchEnumBase(unittest.TestCase):
 
 
 class TestSearch(_SearchEnumBase):
+    def test_excluded_dbs(self):
+        # long list of system databases (e.g. Oracle) would result in too long requests
+        s = _TestSearch()
+        s.getDbs = lambda: ["SYS", "APP"]
+        s.excludeDbsList = ("SYS", "SYSTEM")
+        self.assertEqual(s.getExcludedDbs(), ("SYS", "SYSTEM"))
+        s.excludeDbsList = tuple("DB%d" % _ for _ in range(50)) + ("SYS",)
+        self.assertEqual(s.getExcludedDbs(), ["SYS"])
+
     # --- searchDb -----------------------------------------------------------
 
     def test_search_db_found(self):
@@ -246,6 +255,25 @@ class TestSearch(_SearchEnumBase):
         self.assertIn("information_schema", seen["query"])
         self.assertEqual(conf.dumper.listed[-1][1], ["testdb"])
 
+    def test_search_exclude_sys_dbs_monetdb(self):
+        # MonetDB does not support '!='
+        set_dbms("MonetDB")
+        conf.excludeSysDbs = True
+        seen = []
+
+        def gv(query, *a, **k):
+            seen.append(query)
+            return None
+        smod.inject.getValue = gv
+
+        s = _TestSearch()
+        for option, method in (("db", s.searchDb), ("tbl", s.searchTable), ("col", s.searchColumn)):
+            conf.db = conf.tbl = conf.col = None
+            conf[option] = "foobar"
+            method()
+            self.assertIn("<>", seen[-1])
+            self.assertNotIn("!=", seen[-1])
+
     # --- searchTable --------------------------------------------------------
 
     def test_search_table_found_grouped_by_db(self):
@@ -259,6 +287,17 @@ class TestSearch(_SearchEnumBase):
         self.assertEqual(conf.dumper.dbTablesArg, {"testdb": ["users"], "otherdb": ["users"]})
         # dumpFoundTables is invoked with the same mapping.
         self.assertEqual(s.dumpFoundTablesCalls[-1], {"testdb": ["users"], "otherdb": ["users"]})
+
+    def test_search_table_exclude_list(self):
+        class _Exclude(str):
+            _original = "logs, temp.*"
+
+        s = _TestSearch()
+        conf.tbl, conf.db, conf.exclude = "users", None, _Exclude(r"\A(?:logs|temp.*)\Z")
+        queries = []
+        smod.inject.getValue = lambda query, *a, **k: queries.append(query)
+        s.searchTable()
+        self.assertTrue(queries[0].endswith(" AND table_schema NOT LIKE 'logs' AND table_schema NOT LIKE 'temp%'"), queries[0])
 
     def test_search_table_with_db_filter(self):
         s = _TestSearch()
@@ -325,6 +364,15 @@ class TestSearch(_SearchEnumBase):
         # db/table (getColumns populated kb.data.cachedColumns, which searchColumn
         # folds into dbs); db/table presence alone wouldn't prove that.
         self.assertIn("password", dbs["testdb"]["users"])
+
+    def test_search_column_firebird(self):
+        # single (table name) column in results
+        set_dbms("Firebird")
+        for values in ("USERS", ["USERS"], [["USERS"]]):
+            conf.db, conf.tbl, conf.col = "Firebird_masterdb", None, "SURNAME"
+            smod.inject.getValue = lambda *a, **k: values
+            _TestSearch().searchColumn()
+            self.assertEqual(conf.dumper.dbColumnsArg[0], {"SURNAME": {"Firebird_masterdb": ["USERS"]}})
 
     def test_search_column_none_found(self):
         s = _TestSearch()
@@ -452,6 +500,27 @@ class _SearchBase(unittest.TestCase):
 
 
 class TestSearchInference(_SearchBase):
+    def test_search_db_inference_mssql_order(self):
+        # rows have to be ordered by the value itself (i.e. not by '1'), as the same clause is being used in retrieval of its length
+        saved, seen = kb.dbmsVersion, []
+
+        def getValue(query, *args, **kwargs):
+            if kwargs.get("expected") == EXPECTED.INT:
+                return "2"
+            seen.append(query)
+            return "db%d" % len(seen)
+
+        try:
+            set_dbms("Microsoft SQL Server")
+            kb.dbmsVersion = ["2022"]
+            conf.db = "db"
+            smod.inject.getValue = getValue
+            _TestSearchInf().searchDb()
+            self.assertEqual(conf.dumper.listed[-1][1], ["db1", "db2"])
+            self.assertTrue(all(" ORDER BY name OFFSET " in _ for _ in seen), seen)
+        finally:
+            kb.dbmsVersion = saved
+
     def test_search_db_inference(self):
         # Blind searchDb: count of matching dbs, then one db name per index.
         s = _TestSearchInf()
@@ -468,6 +537,17 @@ class TestSearchInference(_SearchBase):
         smod.inject.getValue = lambda query, *a, **k: (None if k.get("expected") == EXPECTED.INT else self.fail("must not page when count fails"))
         s.searchDb()
         self.assertEqual(conf.dumper.listed[-1][1], [])
+
+    def test_failed_name_retrieval(self):
+        smod.inject.getValue = lambda query, *args, **kwargs: "1" if kwargs.get("expected") == EXPECTED.INT else None
+        for db in (None, "testdb"):
+            s = _TestSearchInf()
+            conf.db, conf.tbl, conf.col = db, "users", None
+            s.searchTable()
+            conf.db, conf.tbl, conf.col = db, None, "surname"
+            s.searchColumn()
+            self.assertNotIn(None, (conf.dumper.dbTablesArg or {}))
+            self.assertEqual(s.dumpFoundColumnCalls, [])
 
     def test_search_table_inference_grouped(self):
         # Blind searchTable, no conf.db: outer count of dbs holding the table, then
@@ -496,6 +576,27 @@ class TestSearchInference(_SearchBase):
         s.searchTable()
         self.assertEqual(conf.dumper.dbTablesArg, {"testdb": ["users"]})
         self.assertEqual(s.dumpFoundTablesCalls[-1], {"testdb": ["users"]})
+
+    def test_search_table_inference_exclude(self):
+        # (Not) providing '--exclude-sysdbs' / '--exclude' must not limit the search to the current database
+        for options in ({"excludeSysDbs": True}, {"exclude": "foobar"}):
+            s = _TestSearchInf()
+            conf.tbl, conf.db = "users", None
+            conf.excludeSysDbs = options.get("excludeSysDbs", False)
+            conf.exclude = None
+            if options.get("exclude"):
+                class _Exclude(str):
+                    _original = options["exclude"]
+                conf.exclude = _Exclude(options["exclude"])
+
+            def gv(query, *a, **k):
+                if k.get("expected") == EXPECTED.INT:
+                    return "1"
+                return ["otherdb" if "table_schema='" not in query else "users"]
+
+            smod.inject.getValue = gv
+            s.searchTable()
+            self.assertEqual(conf.dumper.dbTablesArg, {"otherdb": ["users"]})
 
     def test_search_table_mysql_lt5_bruteforce_decline(self):
         # MySQL < 5 forces the bruteforce path; declining the prompt returns None
@@ -564,6 +665,20 @@ class TestSearchInference(_SearchBase):
             for _tbls in _dbmap.values():
                 self.assertEqual(len(_tbls), len(set(_tbls)))
 
+    def test_search_column_db2(self):
+        # Note: ROW_NUMBER() is unique per row, hence DISTINCT has to be applied before the numbering of rows
+        set_dbms("IBM DB2")
+        conf.col, conf.db, conf.tbl = "mail", "SHOP", None
+        seen = []
+
+        def gv(query, *a, **k):
+            seen.append(query)
+            return "2" if k.get("expected") == EXPECTED.INT else "T%d" % len(seen)
+
+        smod.inject.getValue = gv
+        _TestSearchInf().searchColumn()
+        self.assertEqual(seen[-1], "SELECT tabname FROM (SELECT tabname,ROW_NUMBER() OVER () AS CAP FROM (SELECT DISTINCT(tabname) FROM syscat.columns WHERE tabschema='SHOP' AND colname='mail') AS q) AS qq WHERE CAP=2")
+
     def test_search_column_mysql_lt5_bruteforce_decline(self):
         s = _TestSearchInf()
         conf.col = "password"
@@ -575,6 +690,25 @@ class TestSearchInference(_SearchBase):
         # Declining returns None and never reaches dbColumns.
         self.assertIsNone(s.searchColumn())
         self.assertIsNone(conf.dumper.dbColumnsArg)
+
+
+class TestSearchSupport(unittest.TestCase):
+    def test_missing_queries_are_overridden(self):
+        # every DBMS either has the (in-band) search queries or it overrides the generic method (e.g. with "not possible" one)
+        import inspect
+        import re
+
+        from lib.controller import handler
+        from lib.core.data import queries
+        from lib.core.enums import DBMS
+        from plugins.generic.search import Search
+
+        for name, class_ in re.findall(r"\(DBMS\.(\w+), \w+, (\w+),", inspect.getsource(handler.setHandler)):
+            dbms, class_ = getattr(DBMS, name), getattr(handler, class_)
+            if next(_ for _ in class_.__mro__ if "search" in vars(_)) is Search:
+                for method, query in (("searchDb", "search_db"), ("searchTable", "search_table"), ("searchColumn", "search_column")):
+                    owner = next(_ for _ in class_.__mro__ if method in vars(_))
+                    self.assertTrue(owner is not Search or query in queries[dbms] and "inband" in getattr(queries[dbms], query), "%s (%s)" % (dbms, method))
 
 
 if __name__ == "__main__":

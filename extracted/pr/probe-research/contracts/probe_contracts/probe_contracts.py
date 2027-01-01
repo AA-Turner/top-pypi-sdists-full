@@ -26,10 +26,10 @@ from .compute import (
     IdleScanAck,
     IdleScanIn,
     MachineList,
-    NodeReportAck,
-    NodeReportIn,
-    NodeUninstalledAck,
-    NodeUninstalledIn,
+    MachineReportAck,
+    MachineReportIn,
+    MachineUninstalledAck,
+    MachineUninstalledIn,
     QueueReportAck,
     QueueReportIn,
 )
@@ -144,7 +144,7 @@ class Contracts:
     #: Which curve is each RL trainer's reward, and its look-alikes (trainer_metrics/).
     trainer_metrics: TrainerMetrics | None = None
     #: What probe-node sends and reads (compute/): its Go structs are compared with records.schema.json.
-    node_models: tuple[type[BaseModel], ...] = ()
+    machine_models: tuple[type[BaseModel], ...] = ()
 
 
 CONTRACTS = Contracts(
@@ -221,17 +221,17 @@ CONTRACTS = Contracts(
     pane_api=PaneApi.load(),
     pins=Pins.load(),
     trainer_metrics=TrainerMetrics.load(),
-    node_models=(
+    machine_models=(
         EnrollIn,
         EnrollOut,
         EnrollmentTokenStatus,
         EnrollmentTokenRenewed,
-        NodeReportIn,
-        NodeReportAck,
+        MachineReportIn,
+        MachineReportAck,
         IdleScanIn,
         IdleScanAck,
-        NodeUninstalledIn,
-        NodeUninstalledAck,
+        MachineUninstalledIn,
+        MachineUninstalledAck,
         QueueReportIn,
         QueueReportAck,
         MachineList,

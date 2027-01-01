@@ -35,6 +35,7 @@
 #include "doppler/wfm_synth/wfm_synth_core.h"
 #include "doppler/wfm/wfm_frame.h" /* dp_wfm_frame_desc_t — a source's frame, described */
 #include "doppler/wfm/wfm_data.h" /* a data:LEN payload's source */
+#include "doppler/wfm/wfm_stream.h" /* DP_STREAM_BLOCK */
 #include "doppler/doppler_channel/doppler_channel_core.h" /* a source's clock Doppler */
 
 #ifdef __cplusplus
@@ -371,9 +372,11 @@ typedef struct {
                               endlessly and data rides on it at this symbol
                               rate (Hz), independent of the code-epoch rate
                               (chips/symbol = fs/sps/symbol_rate,
-                              non-integer). No preamble/sync/CRC frame; data
-                              comes from the payload when supplied, else a
-                              seeded PN a receiver regenerates. Absent/0 =
+                              non-integer). No preamble/sync/CRC frame of
+                              its own: a carried `frame` is sent over and
+                              over. Data comes from the payload when
+                              supplied, else a seeded PN a receiver
+                              regenerates. Absent/0 =
                               burst. */
     int dsss_code_only;  /**< Continuous dsss data source: 1 = code-only (the
                               pure spreading code, no data modulation); 0 =
@@ -381,7 +384,7 @@ typedef struct {
                               the seeded PN). Ignored for burst dsss and
                               non-dsss types. */
     /* The data source a frame's payload is drawn from, `data_len` bits per
-       frame (docs/design/payload-data-source.md; wfm/wfm_data.h is the one
+       frame (docs/design/frames.md; wfm/wfm_data.h is the one
        table of what a source is). It is EITHER `data` (a Field, or a bit
        array in Python) OR `data_from_file` (a file, or `-` for stdin):
        one declaration makes the pair exclusive on every face. */
@@ -392,8 +395,9 @@ typedef struct {
                             frames, one chunk per frame, and its last chunk is
                             padded from fill. For type=bits, bpsk/qpsk/pn
                             framed, a dsss burst (one burst per frame), and
-                            continuous dsss (one bit per data symbol, no
-                            frame); not with data_from_file. A type=ofdm source
+                            continuous dsss (one bit per data symbol, or,
+                            with a carried frame, one frame after another);
+                            not with data_from_file. A type=ofdm source
                             given neither takes pn:768:15, 96 octets of the
                             PN15 m-sequence from its default seed, which with
                             the default mac's FCS is a 100-octet PSDU. */
@@ -403,20 +407,21 @@ typedef struct {
                           source whole, as one frame. A carried frame
                           names its own data field, and this is then 0
                           or that field's LEN.
-                          Continuous dsss has no frame, and refuses it. */
+                          Continuous dsss has no common frame, and
+                          refuses it unless a frame is carried. */
     dp_wfm_seq_t fill;  /**< The bits that pad a data source's last frame when
                           it does not divide into data_len-bit frames, tiled
                           from their first bit; stdin on a framed source
                           always needs them. Without them such a source is
                           refused before the first sample. A Field on the
                           command line and in a scene, a bit array in
-                          Python. Continuous dsss has no frame to pad, and
-                          refuses it. */
+                          Python. Continuous dsss with no carried frame
+                          has none to pad, and refuses it. */
     const char *data_from_file; /**< A data source read from a file of packed
                             octets, MSB first, or `-` for stdin, instead of
                             data. Not on the Python face: there a file is
                             cvt.bytes_to_bin of its bytes, passed as data
-                            (payload-data-source.md section 4.9). Borrowed,
+                            (docs/design/frames.md, "Sending"). Borrowed,
                             so it must outlive the source. */
     dp_wfm_seq_t retired_bits; /**< RETIRED (doppler#1718): nothing reads it
     but
@@ -441,7 +446,7 @@ typedef struct {
                             bits padding the last, its idle frames, the source
                             bits read and, for data_from_file, the dp_hash64
                             of the octets read. The truth --record and SigMF
-                            carry (payload-data-source.md section 4.8), kept
+                            carry (docs/design/frames.md, "Sending"), kept
                             by the composer, which clears it at create; zero
                             until an instance has sent a frame. Not an input:
                             no face sets it. */
@@ -1617,7 +1622,7 @@ int dp_wfm_source_attach_frame(dp_wfm_synth_state_t *syn, const dp_wfm_source_t 
 /**
  * @brief Drive a type=bits synth from a frame whose payload is a data source.
  *
- * The pull that replaces the cycle (docs/design/payload-data-source.md §7).
+ * The pull that replaces the cycle (docs/design/frames.md, "Sending").
  * Each frame is @p d assembled over the next chunk of @p src
  * (dp_wfm_frame_assemble_data): the first now, and each one after at the
  * previous frame's last bit, so every stage over the payload covers its own
@@ -1749,7 +1754,7 @@ extern const char dp_wfm_why_snr_and_level[];
  * @brief Whether a segment's sources SET its on-time, so its
  *        `num_samples` is derived and a count given beside them refused.
  *
- * Two kinds of source set a length (payload-data-source.md 4.6):
+ * Two kinds of source set a length (docs/design/frames.md, "Sending"):
  *
  * - **A finite data source** -- `data`, a finite file, or a carried frame
  *   of fixed bits -- is its frames (dp_wfm_source_data_frames()); the
@@ -1814,17 +1819,19 @@ int dp_wfm_source_data_is_stream(const dp_wfm_source_t *src);
  * - **A frame** (bits, bpsk/qpsk/pn): its output bits at the mapping's bits
  *   per symbol (rounded up), times `sps`, per frame.
  * - **A dsss burst**: its chips times `sps` (samples per chip), per burst.
- * - **Continuous dsss** has no frame: a "frame" is one data bit, one per
- *   data symbol, and the run is every chip up to the symbol after the
- *   @p frames-th data symbol, at `fs / sps / symbol_rate` chips per symbol
- *   -- not a whole number, so not a product -- times `sps`. Every symbol
+ * - **Continuous dsss**: a frame is the carried description's bits, and
+ *   with no description one data bit. Each bit is one data symbol, and the
+ *   run is every chip up to the symbol after the last of them, at
+ *   `fs / sps / symbol_rate` chips per symbol -- not a whole number, so not
+ *   a product -- times `sps`. Every symbol
  *   carries data unless a code-only window is set; then the data pauses
  *   through each frame's first `code_only_symbols`, and the run counts
  *   every window before the last data symbol (not one after it).
  *
  * @param src     the source.
  * @param fs      the segment's sample rate (only continuous dsss reads it).
- * @param frames  frames (data bits, for continuous dsss) sent.
+ * @param frames  frames (data bits, for continuous dsss with no
+ *                description) sent.
  * @return samples, in the segment's sample clock; 0 for a NULL source, a
  *         source with no data source and no carried frame, a frame that
  *         does not lay out, or a continuous dsss source under one chip per
@@ -1835,7 +1842,8 @@ uint64_t dp_wfm_source_data_samples(const dp_wfm_source_t *src, double fs,
 
 /**
  * @brief Frames a FINITE data source makes, `ceil(bits / LEN)`; 0 for a
- *        stream or none. On continuous dsss, which has no frame, its bits.
+ *        stream or none. On continuous dsss with no carried description,
+ *        its bits.
  *
  * Known before the first sample (a file's length from fstat), which is
  * what lets a finite run's length be derived rather than given (§4.6).
@@ -1857,7 +1865,8 @@ uint64_t dp_wfm_source_data_samples(const dp_wfm_source_t *src, double fs,
  * type that can carry a frame, counts as one frame, sent once.
  *
  * @param src  The source; NULL gives 0.
- * @return frames (bits, for continuous dsss); 0 for a stream, a source with
+ * @return frames (bits, for continuous dsss with no description); 0
+ *         for a stream, a source with
  *         no data, or a frame with no non-empty data field.
  */
 uint64_t dp_wfm_source_data_frames(const dp_wfm_source_t *src);
@@ -2732,8 +2741,8 @@ dp_wfm_compose_state_t *dp_wfm_compose_from_json_at(const char *json,
  *
  * A `--record` stores each data source's truth as `"data_sent"`: the
  * frames, the fill bits padding the last, the idle frames, and for a file
- * or stdin the bits read and their `dp_hash64` (payload-data-source.md
- * §4.8). A replay identifies a file by that content, not by its name:
+ * or stdin the bits read and their `dp_hash64` (docs/design/frames.md,
+ * "Sending"). A replay identifies a file by that content, not by its name:
  *
  * - a `"data_from_file"` whose `"data_sent"` carries a hash is refused
  *   unless the file's length in bits and hash are the record's. The reason

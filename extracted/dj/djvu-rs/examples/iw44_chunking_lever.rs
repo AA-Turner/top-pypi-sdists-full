@@ -28,7 +28,6 @@
 //! Usage:
 //!   cargo run --release --features cli --example iw44_chunking_lever -- \
 //!       tests/fixtures/colorbook.djvu tests/corpus/watchmaker.djvu
-#![allow(deprecated)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -149,10 +148,7 @@ fn process_file(path: &Path, tmp: &Path) {
     let mut baseline_pixels: Option<(usize, usize, Vec<u8>)> = None;
 
     for &n in &CANDIDATES {
-        let opts = Iw44EncodeOptions {
-            slices_per_chunk: n,
-            ..Default::default()
-        };
+        let opts = Iw44EncodeOptions::default().with_slices_per_chunk(n);
         let encoded = match PageEncoder::from_pixmap(&src)
             .with_quality(EncodeQuality::Quality)
             .with_iw44_options(opts)

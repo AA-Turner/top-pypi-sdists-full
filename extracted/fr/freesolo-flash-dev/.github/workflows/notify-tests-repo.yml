@@ -1,0 +1,39 @@
+name: Notify tests repo
+
+# Flash's cross-repo integration seams (flash<->backend auth, allocator, CLI flow)
+# live in the freesolo-co/tests repo, which carries flash as a pinned submodule.
+# On every push to dev/main, dispatch to that repo so its CI bumps the flash
+# submodule pin and runs the affected suites against the new sha. Mirrors the
+# freesolo-side notify-tests-repo.yml; the tests repo listens for `flash-merged`.
+
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    # Upstream only -- see publish.yml. A fork has no FREESOLO_GITHUB_PAT and nothing to notify,
+    # so it must not run this at all. Skipping the whole JOB (rather than exiting 0 inside the
+    # step) is what lets the step below treat an absent secret as the error it is: with the fork
+    # case handled here, the only way to reach that step without a PAT is a real upstream
+    # misconfiguration.
+    if: github.repository == 'freesolo-co/flash'
+    runs-on: ubuntu-latest
+    # A PAT's primary rate limit can take an hour to reset. The script bounds retries to
+    # 65 minutes; leave room for checkout and request timeouts before the runner cap.
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dispatch to freesolo-co/tests
+        env:
+          PAT: ${{ secrets.FREESOLO_GITHUB_PAT }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
+        run: python3 .github/scripts/notify_tests_repo.py

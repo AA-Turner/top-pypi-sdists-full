@@ -1,0 +1,1 @@
+import{Ca as e,Fi as t,Xi as n}from"./lucide-AFeJndpB.js";var r=Symbol(`edited-provider-name`);function i(){let t=e(``);return n(r,t),t}function a(){return t(r,e(``))}export{a as n,i as t};

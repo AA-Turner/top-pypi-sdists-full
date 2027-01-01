@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Consolidated unit coverage for lib/core/common.py.
@@ -14,25 +14,28 @@ file. Test logic is unchanged from those sources.
 Everything runs in isolation (no network, no DBMS, no persistent filesystem
 mutation of the project). Any function that reads/writes global conf/kb/Backend
 state has that state saved and restored around the call so test ordering stays
-irrelevant. Temp files go to the session scratchpad and are removed.
+irrelevant. Temp files go to the temporary directory and are removed.
 
 stdlib unittest only (no pytest / no pip); works on Python 2.7 and 3.x.
 """
 
 import atexit
 import base64
+import itertools
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _testutils import bootstrap, set_dbms, reset_dbms
 bootstrap()
 
-from lib.core.data import conf, kb, paths
+from lib.core.data import conf, kb, logger, paths
 from lib.core.defaults import defaults
 from lib.core.enums import (
     CHARSET_TYPE,
@@ -45,6 +48,7 @@ from lib.core.enums import (
 from lib.core.exception import (
     SqlmapSystemException,
 )
+from lib.core.threads import getCurrentThreadData
 from lib.core.settings import (
     NULL,
     PAYLOAD_DELIMITER,
@@ -63,9 +67,11 @@ from lib.core.common import (
     cleanReplaceUnicode,
     commonFinderOnly,
     enumValueToNameLookup,
+    expandAsteriskForColumns,
     extractErrorMessage,
     extractExpectedValue,
     extractRegexResult,
+    extractStructuralTokens,
     extractTextTagContent,
     filePathToSafeString,
     filterListValue,
@@ -110,8 +116,8 @@ from lib.core.common import (
     resetCookieJar,
     safeExpandUser,
     safeFilepathEncode,
-    safeStringFormat,
     safeSQLIdentificatorNaming,
+    safeStringFormat,
     saveConfig,
     serializeObject,
     setColor,
@@ -129,11 +135,11 @@ atexit.register(lambda: shutil.rmtree(SCRATCH, ignore_errors=True))
 
 
 def _write_temp(content, suffix):
-    """Write `content` (str) to a scratchpad temp file, return its path."""
+    """Write `content` (str) to a temporary file, return its path."""
     if not os.path.isdir(SCRATCH):
         os.makedirs(SCRATCH)
     handle, path = tempfile.mkstemp(suffix=suffix, dir=SCRATCH)
-    os.write(handle, content.encode("utf-8") if isinstance(content, str) else content)
+    os.write(handle, content if isinstance(content, bytes) else content.encode("utf-8"))
     os.close(handle)
     return path
 
@@ -168,10 +174,36 @@ class TestParamToDict(unittest.TestCase):
         self.assertEqual(result["user"], "admin")
         self.assertEqual(result["pass"], "secret")
 
+    def test_other_place_parameters_no_warning(self):
+        # parameters of '-p' present in some other place are no reason for a warning
+        messages = []
+        _, conf.testParameter = conf.testParameter, ["id", "sort"]
+        self.addCleanup(setattr, conf, "testParameter", _)
+        self.addCleanup(setattr, logger, "warning", logger.warning)
+        logger.warning = messages.append
+
+        self.assertFalse(paramToDict(PLACE.COOKIE, "session=1"))
+        self.assertEqual(messages, [])
+
     def test_empty_value(self):
         result = paramToDict(PLACE.GET, "id=&name=x")
         self.assertEqual(result["id"], "")
         self.assertEqual(result["name"], "x")
+
+    def test_tainted_values(self):
+        # ordinary values starting with 999 (e.g. ID, phone number or price) are not leftovers of a manual testing
+        from lib.core import common
+
+        messages = []
+        self.addCleanup(setattr, common, "readInput", common.readInput)
+        self.addCleanup(setattr, logger, "warning", logger.warning)
+        common.readInput = lambda *args, **kwargs: True
+        logger.warning = messages.append
+
+        for value, expected in (("99912", False), ("9995550100", False), ("999.99", False), ("999", True), ("9999", True), ("9999 OR 1=1", True), ("-1", True)):
+            del messages[:]
+            paramToDict(PLACE.GET, "id=%s" % value)
+            self.assertEqual(any("tainted" in _ for _ in messages), expected, msg=value)
 
     def test_value_with_equal_signs(self):
         # value is re-joined on '=' so embedded '=' survives
@@ -204,6 +236,99 @@ class TestParamToDict(unittest.TestCase):
         # "&nope;" is not a real entity, so '&' remains a genuine delimiter
         result = paramToDict(PLACE.GET, "a=1&nope=2")
         self.assertEqual(list(result.items()), [("a", "1"), ("nope", "2")])
+
+    def test_base64_value(self):
+        for name, value in (("base64Parameter", ["q"]), ("testParameter", None), ("multipleTargets", None), ("paramDel", None), ("csrfToken", None)):
+            self.addCleanup(conf.__setitem__, name, conf.get(name))
+            conf[name] = value
+        self.addCleanup(setattr, kb, "base64Originals", kb.base64Originals)
+        kb.base64Originals = {}
+
+        for value in ("YVxiKzE=", "YVxiKzE%3D"):    # Note: 'a\b+1'
+            self.assertEqual(list(paramToDict(PLACE.POST, "id=1&q=%s" % value).items()), [("id", "1"), ("q", "a\\b+1")])
+            self.assertEqual(kb.base64Originals, {"q": value})
+
+    def test_value_with_structure(self):
+        # injecting inside of the value, while the rest of it (and other parameters) stays the same
+        from lib.core import common
+        from lib.core.settings import BOUNDED_INJECTION_MARKER as MARKER
+
+        def _parse(value):
+            return json.loads(re.sub(r"\d{4,}(?=%s)" % re.escape(MARKER), "RAND", value))
+
+        self.addCleanup(setattr, common, "readInput", common.readInput)
+        for name in ("testParameter", "multipleTargets", "base64Parameter", "paramDel", "csrfToken"):
+            self.addCleanup(conf.__setitem__, name, conf.get(name))
+            conf[name] = None
+        common.readInput = lambda *args, **kwargs: True
+
+        for value, expected in (
+            ('{"a":1,"b":{"c":true,"d":null},"e":[]}', {"a": {"a": "1%s", "b": {"c": True, "d": None}, "e": []}, "c": {"a": 1, "b": {"c": "true%s", "d": None}, "e": []}, "d": {"a": 1, "b": {"c": True, "d": "RAND%s"}, "e": []}, "e": {"a": 1, "b": {"c": True, "d": None}, "e": ["RAND%s"]}}),
+            ('{"a": 1, "b": "x"}', {"a": {"a": "1%s", "b": "x"}, "b": {"a": 1, "b": "x%s"}}),
+            ('{"a":"1*","b":["2"]}', {"a": {"a": "1%s", "b": ["2"]}}),
+        ):
+            result = paramToDict(PLACE.GET, "x=0&q=%s&z=2" % value)
+            self.assertEqual(sorted(result), sorted(["x", "z"] + ["q (%s)" % key for key in expected]))
+            for key in expected:
+                actual = re.search(r"\Ax=0&q=(.+)&z=2\Z", result["q (%s)" % key]).group(1)
+                self.assertEqual(_parse(actual), json.loads(json.dumps(expected[key]).replace("%s", MARKER)))
+                self.assertEqual(", " in actual, ", " in value)      # Note: formatting stays the same too
+
+        for value, expected in (("<a><b>7</b></a>", "<a><b>7%s</b></a>"), ("(1)", "(1%s)")):
+            self.assertEqual(paramToDict(PLACE.GET, "x=0&q=%s&z=2" % value)["q"], "x=0&q=%s&z=2" % (expected % MARKER))
+
+    def test_json_deserializable_candidates_keep_json_escaping(self):
+        # The candidate value is spliced into the parameter string: backslashes/newlines inside JSON
+        # data must not be interpreted as re.sub replacement escapes (which corrupted the JSON).
+        import lib.core.common as common
+        from lib.core.settings import BOUNDED_INJECTION_MARKER
+
+        keys = ("testParameter", "multipleTargets", "base64Parameter", "paramDel", "cookieDel", "csrfToken")
+        existed = set(_ for _ in keys if _ in conf)
+        saved = dict((_, conf.get(_)) for _ in keys)
+        original_readInput = common.readInput
+        try:
+            conf.testParameter = conf.multipleTargets = conf.base64Parameter = None
+            conf.paramDel = conf.cookieDel = conf.csrfToken = None
+            common.readInput = lambda *a, **k: 'Y'
+            for body, expected in (
+                ('q={"name":"a\\\\b"}', 'a\\b'),
+                ('q={"name":"a\\nb"}', 'a\nb'),
+                ('q={"name":"a\\"b"}', 'a"b'),
+            ):
+                result = paramToDict(PLACE.GET, body)
+                self.assertEqual(len(result), 1)
+                candidate = list(result.values())[0]
+                parsed = json.loads(candidate.split("=", 1)[1])
+                self.assertEqual(parsed["name"], expected + BOUNDED_INJECTION_MARKER)
+        finally:
+            common.readInput = original_readInput
+            for key in keys:
+                if key in existed:
+                    conf[key] = saved[key]
+                else:
+                    conf.pop(key, None)
+
+
+class TestExpandMnemonics(unittest.TestCase):
+    def test_value_with_equal_sign(self):
+        from lib.core.common import expandMnemonics
+        try:
+            from optparse import OptionGroup, OptionParser
+        except ImportError:  # Note: deprecated
+            return
+
+        class _(object):
+            pass
+
+        parser = OptionParser()
+        group = OptionGroup(parser, "Target")
+        group.add_option("-u", "--url", dest="url")
+        group.add_option("--batch", dest="batch", action="store_true")
+        parser.add_option_group(group)
+
+        expandMnemonics("u=http://t/?id=1&x=2,bat", parser, _)
+        self.assertEqual((_.url, _.batch), ("http://t/?id=1&x=2", True))
 
 
 class TestGetCharset(unittest.TestCase):
@@ -444,10 +569,6 @@ class TestSafeSQLIdentificatorNaming(unittest.TestCase):
     def test_mysql_keyword_backticked(self):
         self.assertEqual(self._run(DBMS.MYSQL, "select"), "`select`")
 
-    def test_oracle_keyword_uppercased(self):
-        # Oracle quotes AND uppercases reserved words
-        self.assertEqual(self._run(DBMS.ORACLE, "table"), '"TABLE"')
-
     def test_unsafe_naming_passthrough(self):
         orig = conf.unsafeNaming
         try:
@@ -455,6 +576,16 @@ class TestSafeSQLIdentificatorNaming(unittest.TestCase):
             self.assertEqual(self._run(DBMS.MYSQL, "select"), "select")
         finally:
             conf.unsafeNaming = orig
+
+    def test_part_of_select_keyword_quoted(self):
+        # fields are replaced textually inside the query, where column 'S' would hit the "SELECT" itself
+        for dbms, expected in ((DBMS.SQLITE, "`S`"), (DBMS.PGSQL, '"S"'), (DBMS.MSSQL, "[S]")):
+            self.assertEqual(self._run(dbms, "S"), expected)
+            self.assertEqual(self._run(dbms, expected), expected)  # Note: already safe names can go through it again (e.g. -C "[S]")
+            self.assertEqual(self._run(dbms, "s"), "s")
+
+    def test_oracle_keyword_quoted(self):
+        self.assertEqual(self._run(DBMS.ORACLE, "TABLE"), '"TABLE"')
 
 
 class TestGetPartRun(unittest.TestCase):
@@ -465,10 +596,48 @@ class TestGetPartRun(unittest.TestCase):
     def test_non_alias_form_also_none(self):
         self.assertIsNone(getPartRun(alias=False))
 
+    def test_enumeration_method(self):
+        # e.g. type of the content inside of a REST API response
+        class _Handler(object):
+            def getTables(self):
+                return self._retrieve()
+
+            def getHostname(self):
+                return self._retrieve()
+
+            def getCurrentUser(self):
+                return self.getHostname()
+
+            def _retrieve(self):
+                return getPartRun(alias=False), getPartRun()
+
+        old, conf.dbmsHandler = conf.dbmsHandler, _Handler()
+        try:
+            self.assertEqual(conf.dbmsHandler.getTables(), ("getTables", "Tables"))
+            self.assertEqual(conf.dbmsHandler.getHostname(), ("getHostname", "getHostname"))
+            self.assertEqual(conf.dbmsHandler.getCurrentUser(), ("getHostname", "getHostname"))     # Note: the closest one
+        finally:
+            conf.dbmsHandler = old
+
 
 # =========================================================================== #
 # from tests/test_common_parsers.py
 # =========================================================================== #
+
+class TestOpenFileEncoding(unittest.TestCase):
+    def test_utf16(self):
+        from lib.core.common import openFile
+
+        for encoding in ("utf-16", "utf-8", "utf-8-sig"):
+            handle, path = tempfile.mkstemp()
+            try:
+                os.write(handle, u"http://h/?id=1\r\n\u0161\r\n".encode(encoding))
+                os.close(handle)
+                with openFile(path) as f:
+                    self.assertEqual(f.read(), u"http://h/?id=1\r\n\u0161\r\n")
+            finally:
+                os.unlink(path)
+
 
 class TestParseRequestFileBurp(unittest.TestCase):
     """_parseBurpLog via parseRequestFile (plain '=====' log + Burp XML history)."""
@@ -484,6 +653,15 @@ class TestParseRequestFileBurp(unittest.TestCase):
         conf.scope = self._scope
         conf.method = self._method
         conf.headers = self._headers
+
+    def test_absolute_uri_without_host(self):
+        path = _write_temp("GET http://www.target.com:8080/vuln.php?id=1 HTTP/1.0\r\nUser-Agent: foobar\r\n\r\n", ".txt")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual(targets, [("http://www.target.com:8080/vuln.php?id=1", HTTPMETHOD.GET, None, None, (("User-Agent", "foobar"),))])
 
     def test_plain_burp_log_get(self):
         content = (
@@ -506,6 +684,43 @@ class TestParseRequestFileBurp(unittest.TestCase):
         self.assertIsNone(data)
         self.assertEqual(cookie, "PHPSESSID=abc")
         self.assertIn(("Host", "www.target.com"), headers)
+
+    def test_conditional_headers_are_dropped(self):
+        for names in (("Host", "If-None-Match", "If-Modified-Since", "Connection"), ("host", "if-none-match", "if-modified-since", "connection")):
+            path = _write_temp("GET /vuln.php?id=1 HTTP/2\r\n%s: www.target.com\r\n%s: \"abc\"\r\n%s: x\r\n%s: keep-alive\r\n\r\n" % names, ".txt")
+            try:
+                targets = list(parseRequestFile(path))
+            finally:
+                os.unlink(path)
+
+            self.assertEqual(targets[0][4], ((names[0], "www.target.com"),))
+
+    def test_chunked_body(self):
+        for newline in ("\r\n", "\n"):
+            path = _write_temp(newline.join(("POST /vuln.php HTTP/1.1", "Host: www.target.com", "Transfer-Encoding: chunked", "", "5;x=y", "id=1&", "3", "z=2", "0", "", "")), ".txt")
+            try:
+                _, _, data, _, headers = list(parseRequestFile(path))[0]
+            finally:
+                os.unlink(path)
+
+            self.assertEqual((data, headers), ("id=1&z=2", (("Host", "www.target.com"),)))
+
+    def test_response_after_request(self):
+        path = _write_temp("GET /vuln.php?id=1 HTTP/1.1\r\nHost: www.target.com\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\nSet-Cookie: a=b\r\n\r\nhello", ".txt")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual(targets, [("http://www.target.com:80/vuln.php?id=1", HTTPMETHOD.GET, None, None, (("Host", "www.target.com"),))])
+
+        path = _write_temp("POST /vuln.php HTTP/1.1\r\nHost: www.target.com\r\n\r\nid=1&b=2\r\nHTTP/1.1 200 OK\r\nServer: foo\r\n\r\nhello", ".txt")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[2] for _ in targets], ["id=1&b=2"])
 
     def test_burp_xml_history_base64_request(self):
         req = "GET /vuln.php?id=1 HTTP/1.1\r\nHost: www.target.com\r\nCookie: SID=xyz\r\n\r\n"
@@ -575,6 +790,15 @@ class TestParseRequestFileBurp(unittest.TestCase):
         self.assertEqual(method, HTTPMETHOD.POST)
         self.assertEqual(data, "user=admin&pw=1")
 
+    def test_request_line_with_trailing_space(self):
+        path = _write_temp("GET /vuln.php?id=1 HTTP/1.1 \nHost: www.target.com\n\n", ".txt")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[:2] for _ in targets], [("http://www.target.com:80/vuln.php?id=1", HTTPMETHOD.GET)])
+
     def test_scope_filters_out_nonmatching(self):
         content = (
             "======================================================\n"
@@ -589,6 +813,92 @@ class TestParseRequestFileBurp(unittest.TestCase):
         finally:
             os.unlink(path)
         self.assertEqual(targets, [])
+
+    def test_har_with_params_only(self):
+        entry = {"request": {"method": "POST", "url": "http://www.target.com/vuln.php", "headers": [], "postData": {"mimeType": "application/x-www-form-urlencoded", "params": [{"name": "id", "value": "1"}, {"name": "n", "value": "a b&c"}, {"name": "e"}]}}}
+        path = _write_temp(json.dumps({"log": {"entries": [entry]}}), ".har")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[2] for _ in targets], ["id=1&n=a%20b%26c&e="])
+
+    def test_invalid_entries_skipped(self):
+        from lib.core.convert import getBytes
+
+        # Note: single broken entry must not prevent the usage of others
+        entries = [{"request": {"method": "GET", "url": url, "headers": []}} for url in ("http://[www.target.com/?id=1", "http://www.target.com/vuln.php?id=1")]
+        req = base64.b64encode(b"GET /vuln.php?id=1 HTTP/1.1\r\nHost: www.target.com\r\n\r\n").decode()
+        items = "".join('<item><port>80</port><request base64="true"><![CDATA[%s]]></request></item>' % _ for _ in (u"R0VU\u0161", req))
+        for content, suffix in ((json.dumps({"log": {"version": "1.2", "entries": entries}}), ".har"), ("<items>%s</items>" % items, ".xml")):
+            path = _write_temp(getBytes(content), suffix)
+            try:
+                targets = list(parseRequestFile(path))
+            finally:
+                os.unlink(path)
+            self.assertEqual([_[0].replace(":80/", "/") for _ in targets], ["http://www.target.com/vuln.php?id=1"])
+
+    def test_zap_log(self):
+        path = _write_temp("===1 ==========\r\nGET http://h/a?id=1 HTTP/1.1\r\nHost: h\r\n\r\n\r\n\r\n===2 ==========\r\nPOST http://h/b HTTP/1.1\r\nHost: h\r\nContent-Length: 8\r\n\r\nid=1&b=2\r\n", ".txt")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[:3] for _ in targets], [("http://h/a?id=1", HTTPMETHOD.GET, None), ("http://h/b", HTTPMETHOD.POST, "id=1&b=2")])
+
+    def test_large_burp_log(self):
+        # Note: search for the entry header line used to take a quadratic time (i.e. minutes for the content used here)
+        separator = "=" * 54
+        entry = separator + "\r\n12:00:00  %s://www.target.com:%d  [127.0.0.1]\r\n" + separator + "\r\nGET /?id=%d HTTP/1.1\r\nHost: www.target.com\r\n\r\n\r\n" + separator + "\r\nHTTP/1.1 200 OK\r\n\r\n" + "foobar " * 1500 + "\r\n" + separator + "\r\n\r\n\r\n\r\n"
+        expected, content = [], []
+
+        for i in range(1000):
+            scheme, port = ("http", 8000 + i) if i % 2 else ("https", 443)
+            content.append(entry % (scheme, port, i))
+            expected.append("%s://www.target.com:%d/?id=%d" % (scheme, port, i))
+
+        path = _write_temp("".join(content), ".log")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[0] for _ in targets], expected)
+
+    def test_urls_inside_body(self):
+        # Note: used to take a cubic time (i.e. minutes for the content used here)
+        body = json.dumps([{"url": "http://www.site.com/item/%d" % i, "price:": ":%d" % i} for i in range(2000)])
+        path = _write_temp("POST /import HTTP/1.1\nHost: www.target.com\nContent-Type: application/json\n\n%s\n" % body, ".req")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[:3] for _ in targets], [("http://www.target.com:80/import", HTTPMETHOD.POST, body)])
+
+    def test_scheme_and_port_from_header(self):
+        for body in ("", "\n\nhttp://www.site.com:81/"):
+            path = _write_temp("12:00:00  https://www.target.com:8443  [127.0.0.1]\n======================================================\nPOST /?id=1 HTTP/1.1\nHost: www.target.com%s\n" % body, ".req")
+            try:
+                targets = list(parseRequestFile(path))
+            finally:
+                os.unlink(path)
+
+            self.assertEqual([_[0] for _ in targets], ["https://www.target.com:8443/?id=1"])
+
+
+class TestParseRequestFileSeparator(unittest.TestCase):
+    def test_separator_inside_body(self):
+        body = '{"text": "http://foo.bar:80/ ============", "id": 1}'
+        path = _write_temp("POST /vuln.php HTTP/1.1\r\nHost: www.target.com\r\nContent-Type: application/json\r\n\r\n%s" % body, ".txt")
+        try:
+            targets = list(parseRequestFile(path))
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([_[2] for _ in targets], [body])
 
 
 class TestParseRequestFileWebScarab(unittest.TestCase):
@@ -724,6 +1034,18 @@ class TestFindPageForms(unittest.TestCase):
         forms = findPageForms(html, "http://www.site.com")
         self.assertEqual(forms, set([("http://www.site.com/input.php", "POST", "id=1", None, None)]))
 
+    def test_order_of_appearance(self):
+        html = "".join('<form action="/%d.php" method="POST"><input name="id" value="1"></form>' % _ for _ in range(10))
+        self.assertEqual([_[0] for _ in findPageForms(html, "http://www.site.com")], ["http://www.site.com/%d.php" % _ for _ in range(10)])
+
+    def test_base_href(self):
+        # <base> can be relative, also counts for requests made by scripts, but not for forms without an action
+        html = '<html><base href="%s"><form action="a.php" method="POST"><input name="id" value="1"></form><form method="POST"><input name="id" value="1"></form>'
+        html += "<script>$.post('b.php', {id: 1}); x.open('POST', 'c.php'); x.send('id=1')</script></html>"
+        for base, directory in (("/app/", "/app/"), ("sub/", "/dir/sub/"), ("/", "/"), ("http://www.site.com/app/", "/app/")):
+            self.assertEqual([_[0] for _ in findPageForms(html % base, "http://www.site.com/dir/page.php")],
+                             ["http://www.site.com" + _ for _ in (directory + "a.php", "/dir/page.php", directory + "b.php", directory + "c.php")])
+
     def test_get_form_discovered(self):
         html = ('<html><form action="/search" method="GET">'
                 '<input type="text" name="q" value="x">'
@@ -739,6 +1061,22 @@ class TestFindPageForms(unittest.TestCase):
         html = "<script>$.post('/api/save', {name: 'foo', id: '1'});</script>"
         forms = findPageForms(html, "http://www.site.com")
         self.assertTrue(any(m == HTTPMETHOD.POST and u.endswith("/api/save") for (u, m, d, c, e) in forms))
+
+    def test_inline_js_relative_and_invalid(self):
+        # relative URLs are relative to the page itself (not to the previously found form)
+        html = """<form action="/other/f.php" method="POST"><input name="q" value="1"></form>
+<script>$.post('a.php', {id: 1});
+x.open('POST', 'http://[bad/x'); x.send('id=1');
+y.open('POST', 'b.php'); y.send('id=1');</script>"""
+        forms = findPageForms(html, "http://www.site.com/dir/page")
+        self.assertEqual(set(_[0] for _ in forms), set(("http://www.site.com/other/f.php", "http://www.site.com/dir/a.php", "http://www.site.com/dir/b.php")))
+
+    def test_inline_js_out_of_scope(self):
+        # same filtering as for regular forms
+        html = """<script>$.post('/a.php?x=1&amp;y=2', {id: 1}); $.post('/logout.php', {id: 1}); $.post('http://other.com/b.php', {id: 1});</script>"""
+        a, logout = "http://www.site.com/a.php?x=1&y=2", "http://www.site.com/logout.php"
+        for conf.scope, conf.crawlExclude, expected in ((None, None, [a, logout]), (None, "logout", [a]), ("LOGOUT", None, [logout]), ("site", "a[.]php", [logout])):
+            self.assertEqual([_[0] for _ in findPageForms(html, "http://www.site.com")], expected)
 
     def test_blank_content_returns_empty_set(self):
         self.assertEqual(findPageForms("", "http://www.site.com"), set())
@@ -804,14 +1142,14 @@ class TestFormatGetOs(unittest.TestCase):
         self.assertIn("8.10", out)
         self.assertIn("web application technology:", out)
 
-    def test_api_mode_returns_dict(self):
+    def test_same_in_api_mode(self):
+        # dictionary used to end as a Python literal inside of the fingerprint (e.g. "{'web application technology': 'IIS'}")
         orig = conf.api
         try:
             conf.api = True
             info = {"type": set(["Windows"]), "technology": set(["IIS"])}
             out = Format.getOs("back-end DBMS", info)
-            self.assertIsInstance(out, dict)
-            self.assertIn("web application technology", out)
+            self.assertEqual(out, "back-end DBMS operating system: Windows\nweb application technology: IIS")
         finally:
             conf.api = orig
 
@@ -855,6 +1193,29 @@ class TestBackendSetters(unittest.TestCase):
         kb.dbmsVersion = []
         Backend.setVersionList(["8.0", "8.1"])
         self.assertEqual(Backend.getVersionList(), ["8.0", "8.1"])
+
+
+class TestIdentifiedDbms(unittest.TestCase):
+    def test_provided_over_error_parsed(self):
+        # content of the error page used to have precedence over the explicitly provided option '--dbms'
+        from lib.core.data import kb
+        from lib.core.enums import HEURISTIC_TEST
+        saved = dict((_, (_ in store, store.get(_), store)) for store, names in ((kb, ("htmlFp", "heuristicTest", "forcedDbms", "dbms", "injection", "stickyDBMS")), (conf, ("dbms", "dbmsHandler"))) for _ in names if not (store is conf and _ == "dbms"))
+        dbms = conf.get("dbms")
+        try:
+            kb.htmlFp, kb.heuristicTest = ["SAP MaxDB"], HEURISTIC_TEST.POSITIVE
+            kb.forcedDbms = kb.dbms = kb.injection = conf.dbmsHandler = None
+            conf.dbms = "SAP HANA"
+            self.assertEqual(Backend.getIdentifiedDbms(), "SAP HANA")
+            conf.dbms = None
+            self.assertEqual(Backend.getIdentifiedDbms(), "SAP MaxDB")
+        finally:
+            conf.dbms = dbms
+            for name, (present, value, store) in saved.items():
+                if present:
+                    store[name] = value
+                else:
+                    store.pop(name, None)
 
 
 class TestUrlencodeExtraBranches(unittest.TestCase):
@@ -1107,6 +1468,27 @@ class TestResetCookieJar(unittest.TestCase):
         self.assertIsNone(resetCookieJar(jar))
 
 
+    def test_empty_value_is_kept(self):
+        try:
+            from http.cookiejar import MozillaCookieJar
+        except ImportError:  # Python 2
+            from cookielib import MozillaCookieJar
+
+        handle, path = tempfile.mkstemp()
+        os.close(handle)
+        jar = MozillaCookieJar()
+        try:
+            with open(path, "w") as f:
+                f.write("a.test\tFALSE\t/\tFALSE\t0\tempty\t\na.test\tFALSE\t/\tFALSE\t0\tname\tvalue \n")
+            conf.loadCookies = path
+            resetCookieJar(jar)
+            self.assertEqual(dict((_.name, _.value) for _ in jar), {"empty": "", "name": "value"})
+        finally:
+            os.remove(path)
+            if jar.filename:
+                os.remove(jar.filename)
+
+
 # =========================================================================== #
 # from tests/test_core_extra.py (common.py classes)
 # =========================================================================== #
@@ -1214,6 +1596,10 @@ class TestCommonStringHelpers(unittest.TestCase):
         self.assertEqual(cleanQuery("select id from users"), "SELECT id FROM users")
         # already-uppercase keywords stay; identifiers untouched
         self.assertEqual(cleanQuery("SELECT a FROM t"), "SELECT a FROM t")
+        # quoted identifiers can be case sensitive
+        for query in ("SELECT `from` FROM testdb.`update`", "SELECT [from] FROM testdb.dbo.[update]", 'SELECT "from" FROM public."update"'):
+            self.assertEqual(cleanQuery(query), query)
+        self.assertEqual(cleanQuery("SELECT ARRAY[(select 1)]"), "SELECT ARRAY[(SELECT 1)]")
 
     def test_json_minimize_canonical(self):
         from lib.core.common import jsonMinimize
@@ -1438,6 +1824,12 @@ class TestCommonDecodeIntToUnicode(unittest.TestCase):
         # value > 255 on PGSQL takes the _unichr(value) branch
         self.assertEqual(decodeIntToUnicode(0x2122), u"\u2122")
 
+    def test_mssql_ascii_only_bytes(self):
+        from lib.core.common import decodeIntToUnicode
+        set_dbms(DBMS.MSSQL)
+        for value in (0x160, 0x10d, 0x416, 0x2122, 0xd83d):      # Note: both bytes of the first ones are ASCII
+            self.assertEqual(ord(decodeIntToUnicode(value)), value)
+
 
 class TestCommonDecodeDbmsHex(unittest.TestCase):
     def setUp(self):
@@ -1464,6 +1856,13 @@ class TestCommonDecodeDbmsHex(unittest.TestCase):
         from lib.core.common import decodeDbmsHexValue
         self.assertEqual(decodeDbmsHexValue("5.1.41"), u"5.1.41")
 
+    def test_mssql_binary_field(self):
+        # (last) binary column must not have an impact to values of others, while it is a (hexed) text itself
+        from lib.core.common import decodeDbmsHexValue
+        set_dbms(DBMS.MSSQL)
+        kb.binaryField = True
+        self.assertEqual(decodeDbmsHexValue(["0x61016200", "0x300078003000300046004600"]), [u"\u0161b", u"0x00FF"])
+
 
 class TestCommonUnsafeSQLIdentificator(unittest.TestCase):
     def tearDown(self):
@@ -1481,11 +1880,10 @@ class TestCommonUnsafeSQLIdentificator(unittest.TestCase):
         set_dbms(DBMS.MYSQL)
         self.assertEqual(getText(unsafeSQLIdentificatorNaming("`col`")), "col")
 
-    def test_oracle_uppercases(self):
+    def test_oracle_keeps_case(self):
         from lib.core.common import unsafeSQLIdentificatorNaming, getText
         set_dbms(DBMS.ORACLE)
-        # Oracle strips double quotes and uppercases
-        self.assertEqual(getText(unsafeSQLIdentificatorNaming('"name"')), "NAME")
+        self.assertEqual(getText(unsafeSQLIdentificatorNaming('"name"')), "name")
 
 
 class TestCommonParseSqliteSchema(unittest.TestCase):
@@ -1515,6 +1913,36 @@ class TestCommonParseSqliteSchema(unittest.TestCase):
             "CREATE TABLE suppliers(\n\tsupplier_id INTEGER PRIMARY KEY DESC,\n\tname TEXT NOT NULL\n);"))
         cols = kb.data.cachedColumns[conf.db][conf.tbl]
         self.assertEqual(tuple(cols.items()), (("supplier_id", "INTEGER"), ("name", "TEXT")))
+
+    def test_phantom_columns(self):
+        # neither comments, default values nor (nested) expressions hold columns
+        from lib.core.common import parseSqliteTableSchema
+        for schema in (
+            "CREATE TABLE t(a INTEGER, -- 0=new, 1=done (user's)\n b TEXT /* foo, bar) */, c TEXT)",
+            "CREATE TABLE t(a INTEGER, b TEXT DEFAULT 'x, y', c TEXT DEFAULT 'it''s, z')",
+            "CREATE TABLE t(a INTEGER, b TEXT CHECK (b IN (upper('u'), 'v')), c TEXT)",
+        ):
+            kb.data.cachedColumns = {}
+            self.assertTrue(parseSqliteTableSchema(schema))
+            self.assertEqual(tuple(kb.data.cachedColumns[conf.db][conf.tbl].items()), (("a", "INTEGER"), ("b", "TEXT"), ("c", "TEXT")))
+
+    def test_parentheses_in_table_name(self):
+        from lib.core.common import parseSqliteTableSchema
+        for name in ('"users (old)"', "`users (old)`", "[users (old)]", "'users (old)'", '"a""b (c)"'):
+            kb.data.cachedColumns = {}
+            self.assertTrue(parseSqliteTableSchema("CREATE TABLE %s(a INTEGER, b TEXT)" % name))
+            self.assertEqual(tuple(kb.data.cachedColumns[conf.db][conf.tbl].items()), (("a", "INTEGER"), ("b", "TEXT")))
+
+    def test_virtual_table_options(self):
+        from lib.core.common import parseSqliteTableSchema
+        self.assertTrue(parseSqliteTableSchema("CREATE VIRTUAL TABLE t USING fts5(title, body UNINDEXED, tokenize = 'porter ascii', prefix='2,3', content=\"\", detail=none)"))
+        self.assertEqual(list(kb.data.cachedColumns[conf.db][conf.tbl]), ["title", "body"])
+
+    def test_special_characters_in_names(self):
+        from lib.core.common import parseSqliteTableSchema, unsafeSQLIdentificatorNaming
+        set_dbms(DBMS.SQLITE)
+        self.assertTrue(parseSqliteTableSchema("CREATE TABLE t(id INTEGER, \"Price (USD)\" REAL DEFAULT 1, `foo,bar` INTEGER, [x) y] TEXT DEFAULT 'a, \"b', \"c\"\"d\" TEXT)"))
+        self.assertEqual([(unsafeSQLIdentificatorNaming(_), type_) for _, type_ in kb.data.cachedColumns[conf.db][conf.tbl].items()], [("id", "INTEGER"), ("Price (USD)", "REAL"), ("foo,bar", "INTEGER"), ("x) y", "TEXT"), ('c"d', "TEXT")])
 
 
 # =========================================================================== #
@@ -1642,6 +2070,15 @@ class TestCommonRegexAndPage(unittest.TestCase):
     def test_get_filtered_page_content_nonstring_passthrough(self):
         self.assertEqual(getFilteredPageContent(None), None)
 
+    def test_unclosed_markup_is_linear(self):
+        # Note: used to take a quadratic time (i.e. minutes for the content used here)
+        start = time.time()
+        for part in ("<!--", "<script ", "<style>", "<"):
+            page = u"<b>foo</b>%s" % (part * (500000 // len(part)))
+            self.assertTrue(getFilteredPageContent(page).startswith("foo"))
+            self.assertTrue("tag:b" in extractStructuralTokens(page))
+        self.assertTrue(time.time() - start < 30)
+
     def test_extract_error_message_oracle(self):
         page = (u"<html><title>Test</title>\n<b>Warning</b>: oci_parse() "
                 u"[function.oci-parse]: ORA-01756: quoted string not properly "
@@ -1663,6 +2100,25 @@ class TestCommonRegexAndPage(unittest.TestCase):
     def test_extract_error_message_generic_prose_still_rejected(self):
         # the generic '(fatal|error|warning): ...' path must still drop natural-language prose
         self.assertIsNone(extractErrorMessage("Error: everything is working fine and nothing is wrong here"))
+
+    def test_extract_error_message_unknown_sql(self):
+        threadData = getCurrentThreadData()
+        original = threadData.lastErrorPage
+
+        try:
+            threadData.lastErrorPage = (threadData.lastRequestUID, "")  # Note: response recognized as an DBMS error page
+
+            for parts in itertools.product(("SQL", "mysql ", ":", "<b>", "\n", "x"), repeat=5):
+                page = "".join(parts)
+                match = re.search(r"[^\n]*SQL[^\n:]*:[^\n]*", re.sub(r"<[^>]+>", "", page), re.I)
+                self.assertEqual(extractErrorMessage(page), match.group(0) if match else None, repr(page))
+
+            # Note: used to take a quadratic time (i.e. minutes for the content used here)
+            page = "<p>foo SQL bar</p>" * 10000
+            self.assertIsNone(extractErrorMessage(page))
+            self.assertEqual(extractErrorMessage("%s\nfoobar SQL problem: 1" % page), "foobar SQL problem: 1")
+        finally:
+            threadData.lastErrorPage = original
 
     def test_extract_error_message_non_string(self):
         self.assertIsNone(extractErrorMessage(None))
@@ -1856,6 +2312,127 @@ class TestSetColorHandlerMismatch(unittest.TestCase):
         result = setColor("[INFO] current status: abcde", istty=True)
         self.assertEqual(result, "COLORIZED")
         self.assertEqual(len(calls), 1)
+
+
+class TestReadInputSingleAnswer(unittest.TestCase):
+    """--answers=N (single answer for all questions) has to be a negative answer for boolean questions too"""
+
+    def test_boolean(self):
+        from lib.core.common import readInput
+
+        saved = conf.get("answers")
+        try:
+            for answer, expected in (("N", False), ("n", False), ("Y", True), ("y", True)):
+                conf.answers = answer
+                self.assertIs(readInput("do you want to continue? [Y/n]", default='Y', boolean=True), expected)
+            conf.answers = "3"
+            self.assertEqual(readInput("your choice", default="1"), "3")
+        finally:
+            conf.answers = saved
+class TestOpenFileStdin(unittest.TestCase):
+    """'-r -' (and alike) has to work on Python 2 too, where STDIN gives bytes"""
+
+    def test_dash(self):
+        from lib.core.common import openFile
+
+        class _Stdin(object):
+            def read(self):
+                return "GET /?id=1 HTTP/1.1\nHost: www.target.com\n"
+
+        saved, content = sys.stdin, kb.cache.content
+        try:
+            kb.cache.content = {}
+            sys.stdin = _Stdin()
+            with openFile("-") as f:
+                self.assertEqual(f.read(), u"GET /?id=1 HTTP/1.1\nHost: www.target.com\n")
+        finally:
+            sys.stdin, kb.cache.content = saved, content
+class TestChunkSplitNonAscii(unittest.TestCase):
+    """Chunk sizes have to be in bytes, not characters"""
+
+    def test_sizes(self):
+        from lib.core.common import chunkSplitPostData
+        from lib.core.convert import getBytes, getUnicode
+
+        value = u'{"id": "1", "name": "\u010d\u0107\u017e \u4f60\u597d"}'
+        data, result = getBytes(chunkSplitPostData(value)), b""
+        while data:
+            head, data = data.split(b"\r\n", 1)
+            size = int(head.split(b";")[0], 16)
+            result += data[:size]
+            self.assertEqual(data[size:size + 2], b"\r\n")
+            data = data[size + 2:]
+        self.assertEqual(getUnicode(result), value)
+class TestAsciifyUrlIPv6(unittest.TestCase):
+    def test_brackets_kept(self):
+        from lib.core.common import asciifyUrl
+
+        self.assertEqual(asciifyUrl(u"http://[::1]:8080/caf\u00e9?id=1"), "http://[::1]:8080/caf%C3%A9?id=1")
+        self.assertEqual(asciifyUrl(u"http://a.test/caf\u00e9?id=a+b"), "http://a.test/caf%C3%A9?id=a+b")
+class TestSafeCompareStringsNonAscii(unittest.TestCase):
+    """REST API credentials can be non-ASCII"""
+
+    def test_unicode(self):
+        from lib.core.common import safeCompareStrings
+
+        self.assertTrue(safeCompareStrings(u"p\u0161\u010d", u"p\u0161\u010d"))
+        self.assertFalse(safeCompareStrings(u"p\u0161\u010d", u"p\u0161c"))
+        self.assertFalse(safeCompareStrings("admin", u"\u0161"))
+        self.assertTrue(safeCompareStrings(b"abc", b"abc"))
+class TestParseSqliteTableSchemaDelimiters(unittest.TestCase):
+    """Commas inside of comments, literals and (multi-line) parentheses do not delimit columns"""
+
+    def test_against_sqlite(self):
+        import sqlite3
+
+        from lib.core.common import parseSqliteTableSchema
+
+        db, tbl, cached = conf.get("db"), conf.get("tbl"), kb.data.get("cachedColumns")
+        try:
+            conf.db, conf.tbl = "SQLite_masterdb", 't'
+            for schema in (
+                "CREATE TABLE t(id INTEGER, -- old, unused\n/* foo, bar */ body TEXT DEFAULT 'x, y', kind TEXT CHECK (kind IN (\n'a',\n'b')), size INT)",
+                "CREATE TABLE t(a INT, -- it's a\n b TEXT, c TEXT DEFAULT 'it''s, ok')",
+                "CREATE TABLE t(a TEXT CHECK (a IN ('x)','y(')), b DECIMAL(10,2) DEFAULT (abs(-1)), c TEXT, CONSTRAINT u UNIQUE (\na,\nb))",
+            ):
+                kb.data.cachedColumns = {}
+                parseSqliteTableSchema(schema)
+                connection = sqlite3.connect(":memory:")
+                connection.execute(schema)
+                self.assertEqual(list(kb.data.cachedColumns[conf.db]['t']), [_[1] for _ in connection.execute("PRAGMA table_info(t)")])
+        finally:
+            conf.db, conf.tbl, kb.data.cachedColumns = db, tbl, cached
+
+
+class TestExpandAsteriskForColumns(unittest.TestCase):
+    def test_table_names(self):
+        saved = conf.db, conf.tbl, conf.dbmsHandler, conf.batch, kb.forcedDbms
+        requested = []
+
+        class _Handler(object):
+            @staticmethod
+            def getColumns(onlyColNames=False):
+                requested.append((conf.db, conf.tbl))
+                return {conf.db: {conf.tbl: {"b": None, "a": None}}}
+
+        try:
+            conf.dbmsHandler, conf.batch = _Handler, True
+            for dbms, table, expected in (
+                (DBMS.MSSQL, "users", (None, "dbo.users")),
+                (DBMS.MSSQL, "dbo.users", (None, "dbo.users")),
+                (DBMS.MSSQL, "app.users", (None, "app.users")),
+                (DBMS.MSSQL, "testdb..users", ("testdb", "dbo.users")),
+                (DBMS.MSSQL, "testdb.dbo.users", ("testdb", "dbo.users")),
+                (DBMS.MSSQL, "testdb.app.users", ("testdb", "app.users")),
+                (DBMS.MYSQL, "testdb.users", ("testdb", "users")),
+                (DBMS.PGSQL, "Public.Users", ("public", "users")),
+            ):
+                set_dbms(dbms)
+                expression = expandAsteriskForColumns("SELECT * FROM %s WHERE a=1" % table)
+                self.assertEqual(requested.pop(), expected)
+                self.assertEqual(expression, "SELECT a, b FROM %s WHERE a=1" % table)
+        finally:
+            conf.db, conf.tbl, conf.dbmsHandler, conf.batch, kb.forcedDbms = saved
 
 
 if __name__ == "__main__":

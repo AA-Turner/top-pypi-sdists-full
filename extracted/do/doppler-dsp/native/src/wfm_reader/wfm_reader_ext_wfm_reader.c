@@ -106,6 +106,8 @@ ReaderObj_init (ReaderObject *self, PyObject *args, PyObject *kwds)
   Py_XDECREF (path);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "cannot open capture: no such file, unrecognised file "
                        "type, or an unsupported BLUE format mode (only S and "
@@ -120,7 +122,7 @@ ReaderObj_reset (ReaderObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   dp_wfm_reader_reset (self->handle);
@@ -176,7 +178,7 @@ ReaderObj_read_max_out (ReaderObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   Py_ssize_t n = 0;
@@ -184,7 +186,7 @@ ReaderObj_read_max_out (ReaderObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -196,7 +198,7 @@ ReaderObj_read (ReaderObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -229,7 +231,7 @@ ReaderObj_read (ReaderObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
           return NULL;
         }
       size_t _omax    = dp_wfm_reader_read_max_out (self->handle, (size_t)n);
@@ -244,7 +246,7 @@ ReaderObj_read (ReaderObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
           return NULL;
         }
       size_t n_out = dp_wfm_reader_read (
@@ -277,7 +279,7 @@ ReaderObj_read (ReaderObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -301,7 +303,7 @@ ReaderObj_read (ReaderObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   size_t n_out = dp_wfm_reader_read (self->handle, (size_t)n, _d0, _cap);
@@ -334,7 +336,7 @@ ReaderObj_read_follow_max_out (ReaderObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   Py_ssize_t n = 0;
@@ -342,7 +344,7 @@ ReaderObj_read_follow_max_out (ReaderObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -354,7 +356,7 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -387,7 +389,7 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
           return NULL;
         }
       size_t _omax
@@ -403,7 +405,7 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -417,6 +419,11 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_wfm_reader_read_follow (_jm_h, (size_t)n, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          return NULL;
+        }
       if ((size_t)(n_out) > (size_t)(_cap))
         {
           Py_DECREF (out_arr);
@@ -445,7 +452,7 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -469,7 +476,7 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -482,6 +489,11 @@ ReaderObj_read_follow (ReaderObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_wfm_reader_read_follow (_jm_h, (size_t)n, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      return NULL;
+    }
   if ((size_t)(n_out) > (size_t)(_cap))
     {
       Py_DECREF (arr0);
@@ -512,7 +524,7 @@ ReaderObj_seek (ReaderObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   static char *_kwlist[] = { "index", NULL };
@@ -522,7 +534,7 @@ ReaderObj_seek (ReaderObject *self, PyObject *args, PyObject *kwds)
   int64_t index = (int64_t)index_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   int _rc = dp_wfm_reader_seek (self->handle, index);
@@ -542,7 +554,7 @@ ReaderObj_seek_time (ReaderObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   static char *_kwlist[] = { "seconds", NULL };
@@ -551,7 +563,7 @@ ReaderObj_seek_time (ReaderObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   int _rc = dp_wfm_reader_seek_time (self->handle, seconds);
@@ -571,7 +583,7 @@ Reader_getprop_position (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -583,7 +595,7 @@ Reader_getprop_follow_timeout_ms (ReaderObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyLong_FromUnsignedLong (
@@ -595,7 +607,7 @@ Reader_setprop_follow_timeout_ms (ReaderObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return -1;
     }
   long long v_raw = 0LL;
@@ -612,50 +624,10 @@ Reader_setprop_follow_timeout_ms (ReaderObject *self, PyObject *value,
   uint32_t v = (uint32_t)v_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return -1;
     }
   dp_wfm_reader_set_follow_timeout_ms (self->handle, v);
-  return 0;
-}
-static PyObject *
-Reader_getprop_follow_grace_ms (ReaderObject *self, void *Py_UNUSED (closure))
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  return PyLong_FromUnsignedLong (
-      (unsigned long)dp_wfm_reader_get_follow_grace_ms (self->handle));
-}
-static int
-Reader_setprop_follow_grace_ms (ReaderObject *self, PyObject *value,
-                                void *Py_UNUSED (closure))
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return -1;
-    }
-  long long v_raw = 0LL;
-  if (!PyArg_Parse (value, "L", &v_raw))
-    return -1;
-  if (v_raw < 0 || v_raw > (long long)UINT32_MAX)
-    {
-      PyErr_Format (
-          PyExc_OverflowError,
-          "follow_grace_ms: %lld is out of range for uint32_t [%lld, %lld]",
-          (long long)v_raw, (long long)0, (long long)UINT32_MAX);
-      return -1;
-    }
-  uint32_t v = (uint32_t)v_raw;
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return -1;
-    }
-  dp_wfm_reader_set_follow_grace_ms (self->handle, v);
   return 0;
 }
 static PyObject *
@@ -663,7 +635,7 @@ Reader_getprop_ending (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_ending (self->handle));
@@ -682,7 +654,7 @@ Reader_getprop_file_type (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_file_type (self->handle));
@@ -701,7 +673,7 @@ Reader_getprop_sample_type (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_sample_type (self->handle));
@@ -720,7 +692,7 @@ Reader_getprop_mode (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_mode (self->handle));
@@ -739,7 +711,7 @@ Reader_getprop_endian (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_endian (self->handle));
@@ -758,7 +730,7 @@ Reader_getprop_fs (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_wfm_reader_get_fs (self->handle));
@@ -768,7 +740,7 @@ Reader_getprop_fc (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_wfm_reader_get_fc (self->handle));
@@ -778,7 +750,7 @@ Reader_getprop_fs_source (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_fs_source (self->handle));
@@ -797,7 +769,7 @@ Reader_getprop_t0 (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_wfm_reader_get_t0 (self->handle));
@@ -807,7 +779,7 @@ Reader_getprop_t0_source (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_t0_source (self->handle));
@@ -826,7 +798,7 @@ Reader_getprop_num_samples (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -837,7 +809,7 @@ Reader_getprop_fc_source (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   long _v = (long)(dp_wfm_reader_get_fc_source (self->handle));
@@ -856,7 +828,7 @@ Reader_getprop_trailing_bytes (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -867,7 +839,7 @@ Reader_getprop_annotations (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   char *_js = dp_wfm_reader_get_annotations (self->handle);
@@ -1042,7 +1014,7 @@ Reader_getprop_keywords (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   size_t    _n = dp_wfm_reader_num_keywords (self->handle);
@@ -1212,7 +1184,7 @@ Reader_getprop_header (ReaderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Reader is closed");
       return NULL;
     }
   size_t    _n = dp_wfm_reader_num_header_fields (self->handle);
@@ -1266,28 +1238,14 @@ static PyGetSetDef Reader_getset[] = {
     "caller has its own reason to give up. A bounded wait that expires leaves "
     "`ending` at `\"timeout\"`.\n",
     NULL },
-  { "follow_grace_ms", (getter)Reader_getprop_follow_grace_ms,
-    (setter)Reader_setprop_follow_grace_ms,
-    "How long `read_follow()` keeps waiting for the writer's end-of-capture "
-    "marker after a stop has been requested, in milliseconds; **0 (the "
-    "default) waits forever**. The writer needs a moment to flush and patch "
-    "its header, and expiring this budget before it does costs you the tail "
-    "-- so the default trades an unlikely hang against a certain loss. The "
-    "hang has an escape: a second stop request (a second Ctrl+C) ends the "
-    "wait at once. A bounded grace that expires, or a second stop, leaves "
-    "`ending` at `\"interrupted\"`.\n",
-    NULL },
   { "ending", (getter)Reader_getprop_ending, NULL,
-    "Why the last `read_follow()` came back empty -- `\"none\"` while the "
+    "Why the last `read_follow()` came back empty: `\"none\"` while the "
     "capture is still live, `\"eof\"` once the writer closed and said so, "
-    "`\"timeout\"` if a bounded `timeout_ms` expired, `\"interrupted\"` if a "
-    "stop was requested and a bounded `grace_ms` expired before the writer's "
-    "marker arrived, or a second stop ended the wait. With the default "
-    "unbounded budgets and a single stop, only `\"none\"` and `\"eof\"` are "
-    "reachable, which is why an empty result needs no check in the common "
-    "case. The values are doppler's own return codes (`DP_OK`, `DP_ERR_EOF`, "
-    "`DP_ERR_TIMEOUT`, `DP_ERR_INTERRUPTED`), so a C caller reads the same "
-    "vocabulary every other transport uses.\n",
+    "`\"timeout\"` when `follow_timeout_ms` ran out, `\"interrupted\"` after "
+    "a stop, whether Ctrl+C or `Interrupt.interrupt()`. The values are "
+    "doppler's own return codes (`DP_OK`, `DP_ERR_EOF`, `DP_ERR_TIMEOUT`, "
+    "`DP_ERR_INTERRUPTED`), so a C caller reads the same vocabulary every "
+    "other transport uses.\n",
     NULL },
   { "file_type", (getter)Reader_getprop_file_type, NULL,
     "Which file type the capture turned out to be -- `\"raw\"`, `\"csv\"`, "
@@ -1475,6 +1433,126 @@ ReaderObj_exit (ReaderObject *self, PyObject *args)
   Py_RETURN_NONE;
 }
 
+/* ---- Block iterator: stream() / __iter__ --------------- */
+_Static_assert ((DP_STREAM_BLOCK) == 65536,
+                "DP_STREAM_BLOCK is not 65536, the value the manifest gives");
+
+typedef struct
+{
+  PyObject_HEAD PyObject *src; /* the Reader instance (holds a reference) */
+  PyObject               *on_block; /* post-yield hook, or NULL */
+  PyObject               *prev;  /* last block, held for the post-yield hook */
+  Py_ssize_t              block; /* producer argument (block / sample count) */
+  Py_ssize_t              count; /* block cap, or -1 when unbounded */
+  Py_ssize_t              emitted; /* blocks yielded so far */
+  const char             *read;    /* the method this iterator drives */
+} ReaderStreamIter;
+
+static PyTypeObject ReaderStreamIterType;
+
+static void
+ReaderStreamIter_dealloc (ReaderStreamIter *it)
+{
+  Py_XDECREF (it->src);
+  Py_XDECREF (it->on_block);
+  Py_XDECREF (it->prev);
+  Py_TYPE (it)->tp_free ((PyObject *)it);
+}
+
+static PyObject *
+ReaderStreamIter_next (ReaderStreamIter *it)
+{
+  /* Fire on_block AFTER the consumer processed the previous block, so a
+     pacing hook can account for the consumer's own time. */
+  if (it->on_block && it->prev)
+    {
+      PyObject *r
+          = PyObject_CallFunctionObjArgs (it->on_block, it->prev, NULL);
+      Py_CLEAR (it->prev);
+      if (!r)
+        return NULL;
+      Py_DECREF (r);
+    }
+  if (it->count >= 0 && it->emitted >= it->count)
+    return NULL;
+  PyObject *blk = PyObject_CallMethod (it->src, it->read, "n", it->block);
+  if (!blk)
+    return NULL;
+  Py_ssize_t n = PySequence_Size (blk);
+  if (n < 0)
+    {
+      Py_DECREF (blk);
+      return NULL;
+    }
+  if (n == 0)
+    { /* producer drained — stop iteration */
+      Py_DECREF (blk);
+      return NULL;
+    }
+  it->emitted++;
+  if (it->on_block)
+    {
+      Py_INCREF (blk);
+      it->prev = blk;
+    }
+  return blk;
+}
+
+static PyTypeObject ReaderStreamIterType = {
+  PyVarObject_HEAD_INIT (NULL, 0).tp_name = "doppler.wfm.ReaderStreamIter",
+  .tp_basicsize                           = sizeof (ReaderStreamIter),
+  .tp_dealloc  = (destructor)ReaderStreamIter_dealloc,
+  .tp_flags    = Py_TPFLAGS_DEFAULT,
+  .tp_doc      = "Block iterator over Reader.",
+  .tp_iter     = PyObject_SelfIter,
+  .tp_iternext = (iternextfunc)ReaderStreamIter_next,
+};
+
+static PyObject *
+ReaderObj_make_iter (ReaderObject *self, Py_ssize_t block, Py_ssize_t count,
+                     PyObject *on_block, const char *read)
+{
+  /* tp_alloc zeroes the object: a field added to the iterator and not
+     named below starts empty, not as garbage (gh-2292). */
+  ReaderStreamIter *it = (ReaderStreamIter *)ReaderStreamIterType.tp_alloc (
+      &ReaderStreamIterType, 0);
+  if (!it)
+    return NULL;
+  Py_INCREF (self);
+  it->src = (PyObject *)self;
+  Py_XINCREF (on_block);
+  it->on_block = on_block;
+  it->prev     = NULL;
+  it->block    = block;
+  it->count    = count;
+  it->emitted  = 0;
+  it->read     = read;
+  return (PyObject *)it;
+}
+
+static PyObject *
+ReaderObj_stream (ReaderObject *self, PyObject *args, PyObject *kwds)
+{
+  static char *kwlist[] = { "block", "follow", NULL };
+  Py_ssize_t   block    = 65536;
+  int          _flag    = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "|np", kwlist, &block, &_flag))
+    return NULL;
+  if (block <= 0)
+    {
+      PyErr_SetString (PyExc_ValueError, "block must be > 0");
+      return NULL;
+    }
+  return ReaderObj_make_iter (self, block, -1, NULL,
+                              _flag ? "read_follow" : "read");
+}
+
+static PyObject *
+ReaderObj_getiter (ReaderObject *self)
+{
+  return ReaderObj_make_iter (self, 65536, -1, NULL, "read");
+}
+
 static PyMethodDef ReaderObj_methods[] = {
   { "reset", (PyCFunction)ReaderObj_reset, METH_NOARGS,
     "Rewind to the first sample of the capture.\n"
@@ -1560,22 +1638,21 @@ static PyMethodDef ReaderObj_methods[] = {
     "\n"
     "Read whatever whole samples have arrived in a capture that is still "
     "being written, blocking until at least one does. Unlike `read()`, a "
-    "short or empty result does not mean end-of-file: the reader waits. **0 "
-    "means wait forever** for both budgets, which is the default and the "
-    "right answer for a stream with no end -- any finite budget fires during "
-    "an ordinary quiet patch. An empty result therefore means the capture "
-    "ENDED; read `ending` for which way. `timeout_ms` bounds the wait for "
-    "data; `grace_ms` bounds how long to keep waiting for the writer's marker "
-    "after a stop has been requested, and expiring it may cost you the tail. "
-    "A second stop (a second Ctrl+C) ends that wait at once, bounded or not. "
-    "Never consumes a partial sample, so a writer flushing mid-sample cannot "
-    "desynchronise the stream.\n"
+    "short result does not mean end-of-file: the reader waits. By default it "
+    "waits as long as it takes, which is the right answer for a stream with "
+    "no end; `follow_timeout_ms` bounds the wait. An empty result means there "
+    "is no more to wait for; read `ending` for why. Ctrl+C ends the wait at "
+    "once with a KeyboardInterrupt, and `Interrupt.interrupt()` ends it with "
+    "an empty result; both leave `ending` at `\"interrupted\"`. Neither loses "
+    "a sample: what is in the file is returned first, and the next call goes "
+    "on from there. Never consumes a partial sample, so a writer flushing "
+    "mid-sample cannot desynchronise the stream.\n"
     "\n"
-    "Blocks until whole samples arrive. A short or empty result does not\n"
-    "mean end-of-file the way ::dp_wfm_reader_read's does -- the reader\n"
-    "waits. **Zero means the capture ENDED**, because with the default\n"
-    "unbounded budgets the call does not come back for \"not yet\";\n"
-    "::dp_wfm_reader_get_ending says which way it ended.\n"
+    "Blocks until whole samples arrive. A short result does not mean\n"
+    "end-of-file the way ::dp_wfm_reader_read's does -- the reader waits.\n"
+    "**Zero means there is no more to wait for**: the call does not come\n"
+    "back for \"not yet\". ::dp_wfm_reader_get_ending says why: the writer\n"
+    "closed, a stop was requested, or a bounded wait ran out.\n"
     "\n"
     "Polls the file once per interrupt slice. Data already on disk is\n"
     "returned before any stop is honored. Only whole samples are consumed,\n"
@@ -1793,6 +1870,46 @@ static PyMethodDef ReaderObj_methods[] = {
     "250\n"
     ">>> h.close()\n"
     ">>> tmp.cleanup()\n" },
+  { "stream", (PyCFunction)(void *)ReaderObj_stream,
+    METH_VARARGS | METH_KEYWORDS,
+    "stream(block=65536, follow=False) -> iterator.\n"
+    "\n"
+    "Read the capture in chunks, one after another, for a file of any "
+    "length.\n"
+    "\n"
+    "It goes on where the last read stopped, and shares that position with\n"
+    "`read()`; `reset()` goes back to the start. Every chunk has `block`\n"
+    "samples, except the last, which holds what is left. Leaving the loop "
+    "early\n"
+    "needs nothing, and the next `stream()` goes on from there.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "block : int\n"
+    "    Samples in a chunk, 65,536 by default. Below 1 is refused.\n"
+    "follow : bool\n"
+    "    For a file that is still being written: wait for more at its end. A\n"
+    "    chunk is then what has arrived, at most `block` samples. The loop "
+    "ends\n"
+    "    when the writer closes a BLUE file, or as `follow_timeout_ms` says;\n"
+    "    `ending` tells which.\n"
+    "\n"
+    "Yields\n"
+    "------\n"
+    "NDArray[np.complex64]\n"
+    "    The next chunk, yours to keep.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import os, tempfile\n"
+    ">>> import numpy as np\n"
+    ">>> from doppler.wfm import Reader, Writer\n"
+    ">>> path = os.path.join(tempfile.mkdtemp(), \"x.cf32\")\n"
+    ">>> with Writer(path, 1e6) as w:\n"
+    "...     _ = w.write(np.zeros(100_000, np.complex64))\n"
+    ">>> with Reader(path) as r:\n"
+    "...     [len(x) for x in r.stream()]\n"
+    "[65536, 34464]\n" },
   { "close", (PyCFunction)ReaderObj_destroy, METH_NOARGS,
     "Release the underlying C resources immediately.\n"
     "\n"
@@ -1850,15 +1967,17 @@ static PyTypeObject ReaderObjType = {
   = "Open a capture, auto-detecting its file type from its content.\n"
     "\n"
     "This is the constructor the Python `Reader` calls: it opens exactly as\n"
-    "::dp_wfm_reader_create does, then installs `dp_interrupted` as the stop\n"
+    "::dp_wfm_reader_create does, then installs dp_interrupt_poll() as the "
+    "stop\n"
     "predicate (::dp_wfm_reader_set_stop_fn), so Ctrl-C ends a following "
     "read.\n"
-    "Without a predicate a follow read has no escape at all, because both\n"
-    "budgets default to \"forever\" on purpose. A C consumer that wants a\n"
-    "different predicate, or none, keeps ::dp_wfm_reader_create. The link "
-    "cost\n"
-    "is nil: this object already links `dp_interrupt_guard_core`, and only a\n"
-    "caller of this function pulls `dp_interrupted` out of an archive.\n"
+    "Without a predicate a follow read has no escape at all, because the "
+    "wait\n"
+    "defaults to \"forever\" on purpose. A C consumer that wants a different\n"
+    "predicate, or none, keeps ::dp_wfm_reader_create. The link cost is nil:\n"
+    "this object already links `dp_interrupt_guard_core`, and only a caller "
+    "of\n"
+    "this function pulls `dp_interrupted` out of an archive.\n"
     "\n"
     "Detection order, first match wins: the BLUE magic at byte 0; a first "
     "line\n"
@@ -1962,6 +2081,7 @@ static PyTypeObject ReaderObjType = {
     ">>> tmp.cleanup()\n",
   .tp_methods = ReaderObj_methods,
   .tp_getset  = Reader_getset,
+  .tp_iter    = (getiterfunc)ReaderObj_getiter,
   .tp_new     = ReaderObj_new,
   .tp_init    = (initproc)ReaderObj_init,
 };

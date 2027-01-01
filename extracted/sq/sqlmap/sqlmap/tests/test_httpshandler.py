@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit tests for lib/request/httpshandler.py, exercising the SSL protocol
@@ -104,6 +104,92 @@ class TestProtocolSelection(unittest.TestCase):
 class _Socket(object):
     def close(self):
         pass
+
+
+class TestProxiedServerName(unittest.TestCase):
+    def setUp(self):
+        self._createConnection = hmod.socket.create_connection
+        self._sslContext = hmod.ssl.SSLContext
+        self._conf = (conf.host, conf.httpHeaders)
+        self.names = names = []
+
+        class _Context(object):
+            def __init__(self, protocol):
+                pass
+
+            def set_ciphers(self, _):
+                pass
+
+            def wrap_socket(self, sock, **kwargs):
+                names.append(kwargs["server_hostname"])
+                return sock
+
+        def connect(connection):
+            # Note: stubbed only after the instantiation, as that one resolves the default context through ssl itself
+            hmod.socket.create_connection = lambda *args, **kwargs: _Socket()
+            hmod.ssl.SSLContext = _Context
+            hmod._contexts.clear()
+            connection.connect()
+
+        self._connect = connect
+
+    def tearDown(self):
+        hmod.socket.create_connection = self._createConnection
+        hmod.ssl.SSLContext = self._sslContext
+        hmod._contexts.clear()
+        conf.host, conf.httpHeaders = self._conf
+
+    def test_tunnel_host_is_used(self):
+        conf.host = None
+        conf.httpHeaders = []
+
+        connection = hmod.HTTPSConnection("proxy.test", 8080)
+        connection.set_tunnel("example.com:443")
+        connection._tunnel = lambda: None
+        self._connect(connection)
+        self.assertEqual(self.names, ["example.com"])
+
+
+class TestHostOptionServerName(unittest.TestCase):
+    def setUp(self):
+        self._createConnection = hmod.socket.create_connection
+        self._sslContext = hmod.ssl.SSLContext
+        self._conf = (conf.host, conf.httpHeaders)
+        self.names = names = []
+
+        class _Context(object):
+            def __init__(self, protocol):
+                pass
+
+            def set_ciphers(self, _):
+                pass
+
+            def wrap_socket(self, sock, **kwargs):
+                names.append(kwargs["server_hostname"])
+                return sock
+
+        def connect(connection):
+            # Note: stubbed only after the instantiation, as that one resolves the default context through ssl itself
+            hmod.socket.create_connection = lambda *args, **kwargs: _Socket()
+            hmod.ssl.SSLContext = _Context
+            hmod._contexts.clear()
+            connection.connect()
+            hmod.ssl.SSLContext = self._sslContext
+
+        self._connect = connect
+
+    def tearDown(self):
+        hmod.socket.create_connection = self._createConnection
+        hmod.ssl.SSLContext = self._sslContext
+        hmod._contexts.clear()
+        conf.host, conf.httpHeaders = self._conf
+
+    def test_port_is_stripped(self):
+        conf.httpHeaders = []
+        for conf.host, expected in (("vhost.example", "vhost.example"), ("vhost.example:8443", "vhost.example"), ("[::1]:8443", "::1")):
+            self._connect(hmod.HTTPSConnection("127.0.0.1", 8443))
+            self.assertEqual(self.names.pop(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

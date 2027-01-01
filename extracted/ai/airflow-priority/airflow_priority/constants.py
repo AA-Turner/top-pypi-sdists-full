@@ -1,8 +1,0 @@
-AWSDefaultNamespace: str = "Airflow/Custom"
-AWSDefaultMetric: str = "priority_{tag}"
-DataDogDefaultMetric: str = "airflow.priority"
-LogfireDefaultMetric = "airflow.priority"
-NewRelicDefaultMetric: str = "airflow.priority"
-OpsGenieDefaultEntity: str = "airflow.priority"
-PagerDutyDefaultSource: str = "airflow.priority"
-SUPPRESS_XCOM_KEY: str = "airflow_priority_suppress"

@@ -1,4 +1,5 @@
 import sys
+from dataclasses import asdict
 
 from xsdata.codegen.models import Restrictions
 from xsdata.models.enums import DataType, Namespace, Tag
@@ -33,6 +34,20 @@ class AttrTests(FactoryTestCase):
 
         attr.namespace = __file__
         self.assertNotEqual(attr, clone)
+
+    def test_clone(self) -> None:
+        attr = AttrFactory.element(
+            types=[AttrTypeFactory.create("a")],
+            choices=[AttrFactory.element()],
+        )
+        clone = attr.clone()
+
+        self.assertEqual(asdict(attr), asdict(clone))
+        self.assertIsNot(attr.types[0], clone.types[0])
+        self.assertIsNot(attr.choices[0], clone.choices[0])
+        for name, value in vars(attr).items():
+            if value is not None and not isinstance(value, (str, int)):
+                self.assertIsNot(value, getattr(clone, name), name)
 
     def test_can_be_restricted(self) -> None:
         self.assertFalse(AttrFactory.create(tag=Tag.ATTRIBUTE).can_be_restricted())
@@ -85,8 +100,6 @@ class AttrTests(FactoryTestCase):
         attr.types.append(AttrTypeFactory.create("foo", forward=True))
         self.assertFalse(attr.is_circular_ref)
 
-        self.assertFalse(attr.is_circular_ref)
-
         attr.types.append(AttrTypeFactory.create("foo", circular=True))
         self.assertTrue(attr.is_circular_ref)
 
@@ -107,7 +120,7 @@ class AttrTests(FactoryTestCase):
         self.assertTrue(attr.is_prohibited)
 
         attr.restrictions.max_occurs = 1
-        self.assertFalse(attr.is_list)
+        self.assertFalse(attr.is_prohibited)
 
     def test_property_is_optional(self) -> None:
         attr = AttrFactory.create(restrictions=Restrictions(min_occurs=0))

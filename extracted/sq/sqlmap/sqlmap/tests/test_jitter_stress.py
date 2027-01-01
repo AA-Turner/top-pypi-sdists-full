@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Adversarial JITTER stress harness for time-based blind extraction.
@@ -71,7 +71,7 @@ class _JitterBase(unittest.TestCase):
         self._saved_conf = {k: conf.get(k) for k in self._CONF}
         self._saved_kb = {k: kb.get(k) for k in self._KB}
         self._saved_inj = kb.injection.data
-        self._saved_qp = Connect.queryPage
+        self._saved_qp = Connect.__dict__["queryPage"]
         self._saved_technique = getCurrentThreadData().technique
 
     def tearDown(self):
@@ -97,6 +97,7 @@ class _JitterBase(unittest.TestCase):
         kb.fileReadMode = False; kb.disableShiftTable = False; kb.prependFlag = False
         kb.originalTimeDelay = _TIMESEC; kb.counters = {}
         kb.injection.data = {PAYLOAD.TECHNIQUE.TIME: _timeVector()}
+        kb.knownAnswers = {PAYLOAD.TECHNIQUE.TIME: False}
         setTechnique(PAYLOAD.TECHNIQUE.TIME)
         # jitter is always ADDITIVE (network delays only slow a response, never speed it below base),
         # so the baseline is right-skewed with a floor at base - like real kb.responseTimes, and with

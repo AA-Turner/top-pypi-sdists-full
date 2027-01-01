@@ -1,0 +1,40 @@
+name: principles
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read # the last step reads the reviews and the owner's comments
+
+env:
+  HOLD: '["krepis", "nousergon-lib", "template-typescript"]'
+
+jobs:
+  principles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The event base SHA can lag behind the base used to build GitHub's test merge.
+      - name: Resolve the pull request base
+        if: github.event_name == 'pull_request'
+        id: pr-base
+        run: printf 'sha=%s\n' "$(git rev-parse "${GITHUB_SHA}^1")" >> "$GITHUB_OUTPUT"
+      - uses: nousergon/nousergon-lib/.github/actions/principles@1bac0d6515682d23d5e62428aa4508f9a2452d11
+        with:
+          base: ${{ steps.pr-base.outputs.sha || github.event.merge_group.base_sha }}
+          head: ${{ github.sha }}
+      # In the repositories of HOLD it fails while a change lacks the review or the owner's approval it needs. Elsewhere it
+      # only says so, and its own failure stops nothing.
+      - uses: nousergon/nousergon-lib/.github/actions/red-line@f02acafc1fd155996a19ec9c3841b2f40444c712
+        continue-on-error: ${{ !contains(fromJSON(env.HOLD), github.event.repository.name) }}
+        timeout-minutes: 5
+        with:
+          approver: cipher813
+          reviewer: nousergon-reviewer[bot]
+          hold: ${{ contains(fromJSON(env.HOLD), github.event.repository.name) }}
+          token: ${{ github.token }}

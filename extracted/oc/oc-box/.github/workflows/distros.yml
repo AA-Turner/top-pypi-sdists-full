@@ -1,0 +1,86 @@
+name: Distro dependency checks
+
+on:
+  push:
+    branches: [master, devel, 'feature/**', 'fix/**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: tumbleweed
+            image: registry.opensuse.org/opensuse/tumbleweed:latest
+          - distro: leap
+            image: registry.opensuse.org/opensuse/leap:latest
+          - distro: ubuntu
+            image: public.ecr.aws/docker/library/ubuntu:26.04
+            fallback: docker.io/library/ubuntu:26.04
+          - distro: debian
+            image: public.ecr.aws/docker/library/debian:stable
+            fallback: docker.io/library/debian:stable
+          - distro: fedora
+            image: registry.fedoraproject.org/fedora:latest
+          - distro: arch
+            image: quay.io/archlinux/archlinux:base
+          - distro: alpine
+            image: public.ecr.aws/docker/library/alpine:latest
+            fallback: docker.io/library/alpine:latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download the distro image
+        env:
+          IMAGE: ${{ matrix.image }}
+          FALLBACK: ${{ matrix.fallback }}
+        run: |
+          # A registry can refuse a download for a while, as public.ecr.aws does
+          # with "Data limit exceeded". The fallback is the same official image.
+          for source in "$IMAGE" ${FALLBACK:+"$FALLBACK"}; do
+            for attempt in 1 2 3; do
+              if docker pull --quiet "$source"; then
+                if [[ "$source" != "$IMAGE" ]]; then
+                  docker tag "$source" "$IMAGE"
+                  echo "::warning::Downloaded $source instead of $IMAGE"
+                fi
+                exit 0
+              fi
+              (( attempt == 3 )) || sleep $(( attempt * 20 ))
+            done
+          done
+          exit 1
+      - name: Install providers and exercise doctor in a disposable distro
+        env:
+          DISTRO: ${{ matrix.distro }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          extra=()
+          if [[ "$DISTRO" == ubuntu ]]; then
+            apt_root=$(mktemp -d /tmp/oc-box-ci-apt.XXXXXXXX)
+            chmod 755 "$apt_root"
+            apt_config=$(python3 tools/ci_ubuntu_apt.py --output "$apt_root/config" --codename resolute --mirror azure --force-ipv4)
+            extra=(--volume "$apt_root:$apt_root:ro" --env "APT_CONFIG=$apt_config")
+          fi
+          docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src \
+            "${extra[@]}" \
+            --env "DISTRO=$DISTRO" --env DEBIAN_FRONTEND=noninteractive \
+            --entrypoint /bin/sh "$IMAGE" -ec '
+              case "$DISTRO" in
+                tumbleweed|leap) zypper -n refresh; zypper -n install python3 ;;
+                ubuntu|debian) apt-get update; apt-get install -y --no-install-recommends python3 ;;
+                fedora) dnf install -y python3 ;;
+                arch) pacman -Syu --noconfirm --needed python ;;
+                alpine) apk add --no-cache python3 ;;
+              esac
+              python3 -B tools/test_dependency_distro.py --distro "$DISTRO" --install
+            '

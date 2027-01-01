@@ -1,0 +1,605 @@
+Metadata-Version: 2.4
+Name: sandcovery
+Version: 0.55.2
+Summary: Unified sandbox API and OpenRouter for sandboxes (ComputeSDK alternative): one Python API for E2B, Daytona and Modal with failover.
+Keywords: ai-agents,code-execution,daytona,e2b,modal,sandbox,sandbox-router,sandbox-routing,sandcovery
+Author: Sandcovery
+Author-email: Sandcovery <team@sandcovery.com>
+License-Expression: MIT
+License-File: LICENSE
+Classifier: Development Status :: 4 - Beta
+Classifier: Framework :: AsyncIO
+Classifier: Framework :: Pydantic :: 2
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Topic :: Software Development :: Libraries
+Classifier: Typing :: Typed
+Requires-Dist: httpx2[ws]>=2.12.0
+Requires-Dist: pydantic>=2.12.0
+Requires-Dist: typing-extensions>=4.15.0
+Requires-Dist: agent-framework-core>=1.0.0 ; extra == 'agent-framework'
+Requires-Dist: dockerfile-parse>=2.0.1 ; extra == 'harbor'
+Requires-Dist: harbor>=0.28.0 ; extra == 'harbor'
+Requires-Dist: inspect-ai>=0.3.297 ; extra == 'inspect-ai'
+Requires-Dist: openai-agents>=0.22.1 ; extra == 'openai-agents'
+Requires-Dist: pydantic-ai-slim>=2.52.0 ; extra == 'pydantic-ai'
+Requires-Dist: anyio>=4.10.0 ; extra == 'strands-agents'
+Requires-Dist: strands-agents>=1.66.0 ; extra == 'strands-agents'
+Requires-Python: >=3.12
+Project-URL: Homepage, https://www.sandcovery.com
+Project-URL: Documentation, https://www.sandcovery.com/docs/sdks
+Project-URL: Changelog, https://www.sandcovery.com/docs/python-changelog
+Provides-Extra: agent-framework
+Provides-Extra: harbor
+Provides-Extra: inspect-ai
+Provides-Extra: openai-agents
+Provides-Extra: pydantic-ai
+Provides-Extra: strands-agents
+Description-Content-Type: text/markdown
+
+<p align="center">
+  <img src="https://www.sandcovery.com/logo.svg" alt="Sandcovery" width="96" height="96">
+</p>
+
+# Sandcovery
+
+Python client for [Sandcovery](https://www.sandcovery.com), a unified sandbox API and an [OpenRouter for sandboxes](https://www.sandcovery.com/sandbox-routers) across E2B, Daytona, Modal and [many other providers](https://www.sandcovery.com/providers) — a ComputeSDK alternative. One API key runs E2B, Daytona and Modal on Sandcovery Credit with no provider accounts needed, or on your own keys where each provider bills you directly at 0% markup. A failed start can move on to another eligible provider.
+
+## Install
+
+```sh
+pip install sandcovery
+```
+
+In a uv project, run `uv add sandcovery` instead.
+
+Python 3.12 or later. On 3.11.4 and later 3.11 releases, pip installs 0.47.0 instead, the last release that ran there. On an older Python, such as Debian 12's 3.11.2, `pip install sandcovery` finds no release.
+
+## Run Sandboxes Across E2B, Daytona and Modal
+
+With an [API key](https://www.sandcovery.com/app/keys) in `SANDCOVERY_API_KEY`, one create call picks among E2B, Daytona and Modal, and this example runs a command and destroys the box. These three run on Sandcovery Credit or your own provider keys, which Sandcovery tries first at 0% markup by default. Free core-hours run on EC2 or Cloudflare Containers instead, so leave out `provider` to spend free core-hours on eligible providers.
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as client:
+    sandbox = client.sandboxes.create(
+        slug="sandcovery/2x4:fastest",
+        provider={"only": ["e2b", "daytona", "daytonav2", "modal"]},
+        ttl_seconds=300,
+    )
+    try:
+        run = client.sandboxes.exec(sandbox.id, "uname -a")
+        print(run.stdout)
+    finally:
+        client.sandboxes.destroy(sandbox.id)
+```
+
+Add your own keys for E2B, Daytona and Modal under [Providers](https://www.sandcovery.com/app/credentials). Without your own keys or Sandcovery Credit, these three can't start. Change `:fastest` to `:cheapest` to rank by hourly price or `:most-reliable` to rank by recent uptime.
+
+The [changelog](https://www.sandcovery.com/docs/python-changelog) lists the changes by version, and [PyPI](https://pypi.org/project/sandcovery/#history) lists the published versions.
+
+## Compare Providers Before You Start
+
+A sandbox router puts many sandbox providers behind one API, so one call can tell you which of them could run your sandbox, what each costs and who pays. This one needs an [API key](https://www.sandcovery.com/app/keys) in `SANDCOVERY_API_KEY` and starts nothing:
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as sandcovery:
+    estimates = sandcovery.usage.estimate(slug="sandcovery/2x4:cheapest", ttl_seconds=300)
+    for option in estimates.data:
+        print(option.slug, option.hourly_micro_usd / 1_000_000, option.payer)
+```
+
+Each line shows a provider and size, its estimated hourly list price in US dollars, and the possible payers in the order Sandcovery tries them.
+
+- `own` is your own machine or provider key. On your key, the provider bills you directly, with no markup. Add keys for E2B, Daytona, Modal and others under [Providers](https://www.sandcovery.com/app/credentials).
+- `vcpu_hours` is free or sponsored core-hours. The Free plan has 500 a month (about 21 core-days) once you save a card or buy credits, and needs no provider account.
+- `credits` is Sandcovery Credit.
+
+`sandboxes.create` takes the same slug. Change `:cheapest` to `:fastest` to rank by measured start time, or to `:most-reliable` to rank by recent uptime. If a provider is out of capacity or quota, offline, too slow or answers with a server error, the create can go on to the next one. [Routing](#routing) has the details.
+
+## Quick Start
+
+Create an API key in the dashboard at https://www.sandcovery.com/app and set `SANDCOVERY_API_KEY`. Unless your organization's credits, free core-hours, or sponsored core-hours pay for the sandbox, or [your machine](https://www.sandcovery.com/docs/providers/engine) runs it, add a provider credential at https://www.sandcovery.com/app/credentials first.
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as sandcovery:
+    sandbox = sandcovery.sandboxes.create(slug="sandcovery/2x4:cheapest", ttl_seconds=300)
+
+    result = sandcovery.sandboxes.exec(sandbox.id, "uname -a")
+    print(result.exit_code, result.stdout)
+
+    for event in sandcovery.sandboxes.exec_stream(sandbox.id, "for i in 1 2 3; do echo $i; sleep 1; done"):
+        if event.type == "stdout":
+            print(event.data, end="")
+
+    sandcovery.sandboxes.destroy(sandbox.id)
+```
+
+Sandcovery tries to destroy every sandbox at its `ttl_seconds`, even when your process exits first.
+
+You can pass `idempotency_key` to `sandcovery.sandboxes.create`. Generate and save one UUID per sandbox before the first call. Reuse it only for retries with the same API key and request body. If the first create failed before a sandbox started and the provider charged nothing, a retry tries again. If the provider had already charged you for one, use a new key to buy another.
+
+When a command ends, the last event of `exec_stream` is an `exit` with its `exit_code`. When the sandbox ends first, the loop doesn't raise, and the last event is an `error` with a `message`, or an `exit` with a code other than 0 on some providers, such as 137 on Cloudflare Containers.
+
+`AsyncSandcovery` takes the same options and has the same resources and methods for asyncio code. Await each call, and iterate `exec_stream` and `download_file` with `async for`. Await an attachment, as in `await attachment`, for the `ProcessExit` that `wait` returns. `wait` without a `timeout` would block the event loop for good, so until the process has ended, calling it there raises `RuntimeError`. Await its `write` and `end_stdin` too. They run in call order as tasks of their own on the event loop, even when not awaited, so a `write` of any size never holds the event loop.
+
+```python
+import asyncio
+
+from sandcovery import AsyncSandcovery
+
+async def main() -> None:
+    async with AsyncSandcovery() as sandcovery:
+        sandbox = await sandcovery.sandboxes.create(slug="sandcovery/2x4:cheapest", ttl_seconds=300)
+        async for event in sandcovery.sandboxes.exec_stream(sandbox.id, "uname -a"):
+            if event.type == "stdout":
+                print(event.data, end="")
+        await sandcovery.sandboxes.destroy(sandbox.id)
+
+asyncio.run(main())
+```
+
+In a Jupyter notebook an event loop is already running, so write `await main()` instead of `asyncio.run(main())`.
+
+One client works in every process your program forks, such as the workers of Celery or gunicorn, and one `AsyncSandcovery` works in several event loops. An attachment stays with the process that opened it, and on `AsyncSandcovery` with its event loop too.
+
+## Agent Tools
+
+Use `client.send_feedback("The size I picked was unavailable", path="/pricing")` to report a problem. Put related calls inside `with client.intent("compare sizes"):` to give them a task label for analytics. The OpenAI Agents tools accept `telemetry.intent` and include `send_feedback`. Leave out commands, file contents and secrets.
+
+`sandcovery.openai_agents.sandbox_tools` answers [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) function tools that create a sandbox, run commands in it, write and read its files, answer a port's preview URL and destroy it. The names, descriptions and input schemas are the ones the MCP server's tools use. It takes a `Sandcovery` or an `AsyncSandcovery` client. Install it with `pip install 'sandcovery[openai-agents]'`.
+
+```python
+from agents import Agent, Runner
+from sandcovery import Sandcovery
+from sandcovery.openai_agents import sandbox_tools
+
+with Sandcovery() as sandcovery:
+    agent = Agent(
+        name="Sandbox agent",
+        instructions="Create a sandcovery/2x4 sandbox with a ttl_seconds of 600, answer by running code in it, and destroy it before you answer.",
+        tools=sandbox_tools(sandcovery),
+    )
+    print(Runner.run_sync(agent, "Print the first 10 primes with a Python script.").final_output)
+```
+
+`run_sync` can't run in a notebook, so write `(await Runner.run(agent, "...")).final_output` there.
+
+`sandcovery.openai_agents.SandcoverySandboxClient` runs an OpenAI Agents SDK `SandboxAgent` in a Sandcovery sandbox. `SandcoverySandboxClientOptions` takes the fields of `sandboxes.create`, and each run creates one sandbox with them, works in `~/workspace` in it and destroys it when the run ends.
+
+```python
+import asyncio
+
+from agents import Runner
+from agents.run import RunConfig
+from agents.sandbox import SandboxAgent, SandboxRunConfig
+from sandcovery import AsyncSandcovery
+from sandcovery.openai_agents import SandcoverySandboxClient, SandcoverySandboxClientOptions
+
+
+async def main() -> None:
+    async with AsyncSandcovery() as sandcovery:
+        sandbox = SandboxRunConfig(
+            client=SandcoverySandboxClient(sandcovery),
+            options=SandcoverySandboxClientOptions(slug="sandcovery/2x4", ttl_seconds=600),
+        )
+        result = await Runner.run(
+            SandboxAgent(name="Sandbox agent"),
+            "Print the first 10 primes with a Python script.",
+            run_config=RunConfig(sandbox=sandbox),
+        )
+        print(result.final_output)
+
+
+asyncio.run(main())
+```
+
+`sandcovery.strands_agents.SandcoverySandbox` binds the `shell`, `read`, `write` and `edit` tools from [Strands Agents](https://strandsagents.com) to a Sandcovery sandbox. If you pass a tool with one of those names in `tools`, the agent uses yours instead. Install it with `pip install 'sandcovery[strands-agents]'`.
+
+`SandcoverySandbox` takes a sync `Sandcovery` client and the id of a sandbox you created with `sandboxes.create`. Destroy the sandbox when you're done. The example uses Strands' default model on Amazon Bedrock, so it needs AWS credentials. Pass `model=` to `Agent` to use another provider.
+
+```python
+from sandcovery import Sandcovery
+from sandcovery.strands_agents import SandcoverySandbox
+from strands import Agent
+
+with Sandcovery() as sandcovery:
+    sandbox = sandcovery.sandboxes.create(slug="sandcovery/2x4", ttl_seconds=600)
+    try:
+        agent = Agent(sandbox=SandcoverySandbox(sandcovery, sandbox.id))
+        agent("Print the first 10 primes with a Python script.")
+    finally:
+        sandcovery.sandboxes.destroy(sandbox.id)
+```
+
+## Pydantic AI
+
+Add `sandcovery.pydantic_ai.SandcoverySandbox` to a [Pydantic AI](https://pydantic.dev/docs/ai/overview/) agent's `capabilities` to use a Sandcovery sandbox as the run's workspace. [Pydantic AI Harness](https://pydantic.dev/docs/ai/harness/) capabilities such as `Coder`, `Shell` and `FileSystem` run commands and read and write files in the sandbox. Your own tools can do the same through `ctx.workspace`.
+
+Install the capability with `pip install 'sandcovery[pydantic-ai]'`. The extra installs `pydantic-ai-slim` 2.52.0 or later. The example also needs Pydantic AI Harness for `Coder`, the Anthropic model client and `ANTHROPIC_API_KEY`. `Coder` needs PyYAML, which the Harness `skills` extra installs:
+
+```sh
+pip install 'sandcovery[pydantic-ai]' 'pydantic-ai-harness[coder,skills,anthropic]'
+```
+
+```python
+import asyncio
+
+from pydantic_ai import Agent
+from pydantic_ai_harness.coder import Coder
+from sandcovery import AsyncSandcovery
+from sandcovery.pydantic_ai import SandcoverySandbox
+
+
+async def main() -> None:
+    async with AsyncSandcovery() as sandcovery:
+        agent = Agent(
+            "anthropic:claude-sonnet-5-5",
+            capabilities=[SandcoverySandbox(sandcovery, {"slug": "sandcovery/2x4", "ttl_seconds": 600}), Coder()],
+        )
+        result = await agent.run("Write fizzbuzz.py, run it, and show me the output.")
+        print(result.output)
+        await sandcovery.sandboxes.destroy(result.workspace.ref.id)
+
+
+asyncio.run(main())
+```
+
+`SandcoverySandbox(sandcovery, options)` takes an `AsyncSandcovery` client and an optional dict of `sandboxes.create` fields such as `slug` and `ttl_seconds`. Omit `options` to use Sandcovery's defaults. A run with no ref creates one sandbox the first time it uses the workspace. With `Coder`, that happens when the run starts.
+
+Pydantic AI does not destroy the sandbox when the run ends. The example passes the sandbox id, `result.workspace.ref.id`, to `sandboxes.destroy`. A sandbox you do not destroy, such as one from a run that raised, keeps running after your program exits.
+
+To keep working in the same sandbox, pass `message_history=result.all_messages()` or `workspace=result.workspace.ref` to the next run, and destroy the sandbox after the last one. A run given a paused or destroyed sandbox raises Pydantic AI's `WorkspaceUnavailableError` when it first uses the workspace. Resume a paused sandbox with `sandboxes.resume` first.
+
+To pick the sandbox per run without the capability, pass `sandcovery.pydantic_ai.SandcoverySandboxBackend(sandcovery, options, ref)` to `agent.run` as `workspace=`. With no `ref` it creates a sandbox from `options`. With a `ref` it ignores `options`, so pass `{}`.
+
+File reads and writes use the Sandcovery file API. Listing, checking and removing paths, making directories and resolving symlinks run shell commands in the sandbox. The image needs a POSIX `/bin/sh` with `find`, `base64`, `dd`, `wc`, `mkdir`, `rm` and `readlink`.
+
+Commands start in the provider's default working directory. A command with no `timeout` gets the `sandboxes.exec` default: up to 300 seconds, or less when the provider's limit is shorter. If the run cancels a command, the SDK asks Sandcovery to stop it and the processes under it. Some can keep running: a process that left the command before the stop, such as a server started with `(server &)`, or one the sandbox's user isn't allowed to signal, as with `sudo`. If the stop fails, as it can when `/tmp` in the sandbox is full, the command itself may keep running. On a sandbox that doesn't run Linux, and on a provider that runs one command at a time or whose commands don't share `/tmp`, the SDK can't stop the command, and it can keep running.
+
+## Microsoft Agent Framework
+
+Add `sandcovery.agent_framework.SandcoveryCodeActProvider` to a [Microsoft Agent Framework](https://learn.microsoft.com/en-us/agent-framework/) agent's `context_providers` to give it [CodeAct](https://learn.microsoft.com/en-us/agent-framework/agents/code-act) in a Sandcovery sandbox. Each run gets an `execute_code` tool that runs the Python the model writes in the sandbox and answers its `exit_code`, `stdout`, `stderr` and `duration_ms`.
+
+Install the provider with `pip install 'sandcovery[agent-framework]'`. The extra installs `agent-framework-core` 1.0.0 or later. Use a Linux or macOS sandbox whose image has `python3`: routing by slug alone selects the provider's default image and does not assure it, so the example passes `image="python:3.14"` to `sandboxes.create`. The example also needs the OpenAI client, whose `OpenAIChatCompletionClient` reads `OPENAI_API_KEY` and `OPENAI_MODEL`:
+
+```sh
+pip install 'sandcovery[agent-framework]' agent-framework-openai
+```
+
+```python
+import asyncio
+
+from agent_framework import Agent
+from agent_framework.openai import OpenAIChatCompletionClient
+from sandcovery import AsyncSandcovery
+from sandcovery.agent_framework import SandcoveryCodeActProvider
+
+
+async def main() -> None:
+    async with AsyncSandcovery() as sandcovery:
+        sandbox = await sandcovery.sandboxes.create(slug="sandcovery/2x4", image="python:3.14", ttl_seconds=600)
+        try:
+            async with Agent(
+                OpenAIChatCompletionClient(),
+                "Answer by running Python with execute_code.",
+                context_providers=[SandcoveryCodeActProvider(sandcovery, sandbox.id)],
+            ) as agent:
+                print(await agent.run("What are the first 10 primes?"))
+        finally:
+            await sandcovery.sandboxes.destroy(sandbox.id)
+
+
+asyncio.run(main())
+```
+
+`SandcoveryCodeActProvider(sandcovery, sandbox_id)` takes an `AsyncSandcovery` client and the id of a sandbox you created with `sandboxes.create`. Destroy the sandbox when you're done.
+
+Each `execute_code` call sends the code through a POSIX shell as `python3 -c`. When Python starts, it runs in a new process, so variables do not carry over between calls, and code containing a NUL character is rejected before Python starts. In the same uninterrupted running sandbox, files the code writes stay for later calls; retention after a pause and resume is not promised. A call gets the `sandboxes.exec` default timeout: up to 300 seconds, or less when the provider's limit is shorter.
+
+Unlike Agent Framework's Hyperlight provider, this one has no `call_tool`, so code in the sandbox can't call host tools. Pass those tools to `Agent` as `tools` so the model calls them directly.
+
+## Eval Frameworks
+
+### Harbor
+
+`sandcovery.harbor.SandcoveryEnvironment` runs each [Harbor](https://harborframework.com) trial in a Sandcovery sandbox.
+
+```sh
+pip install 'sandcovery[harbor]'
+harbor run -p <path> -a <agent> -e sandcovery.harbor:SandcoveryEnvironment
+```
+
+Each trial creates a sandbox and destroys it when the trial ends. A task that runs its verifier in a separate environment also creates one for verification. Commands run as the sandbox's user, so a task that asks for a user other than `root` fails. A task that asks for GPUs or limits network access fails too.
+
+A command Harbor sends without a timeout, such as the verifier's tests, gets the sandbox's `ttl_seconds` as its time limit. If the provider doesn't allow a command that long, it gets the provider's longest limit. A command too large for the provider with that limit gets 5 minutes instead, if it fits with those. It ends with the sandbox at the latest, and `ttl_seconds` count from the sandbox's creation. To give it longer, use `slug` to name a provider that allows a command as long as `ttl_seconds`.
+
+In the `[environment]` section of `task.toml`, `cpus` and `memory_mb` set the slug, so `cpus = 2` and `memory_mb = 4096` give `sandcovery/2x4`. A missing value becomes `n`, so `memory_mb = 4096` without `cpus` gives `sandcovery/nx4`. `docker_image` sets `image`.
+
+Environment kwargs (`--ek key=value`) take the fields of `sandboxes.create`, such as `slug`, `slugs`, `ttl_seconds` and `image`. `slug`, `slugs` and `image` replace what the task sets. Sandcovery doesn't build the task's Dockerfile, so a task without `docker_image` fails unless you pass `--ek image=null`, which starts the provider's default image. `ttl_seconds` is an hour by default, so set it above your longest trial.
+
+A file artifact downloads straight to disk with no limit in this package, but the API caps it for many providers, as [Files](#files) explains. A directory artifact can pack to at most 100 MiB, unless it sets `exclude`, because Harbor then downloads it as one file. Harbor shows no error for an artifact it couldn't download. It lists it as `failed` in the trial's `artifacts/manifest.json`.
+
+### Inspect AI
+
+`sandcovery.inspect_ai` adds a `sandcovery` sandbox type to [Inspect AI](https://inspect.aisi.org.uk). Install it with `pip install 'sandcovery[inspect-ai]'`, and Inspect AI finds the type without an import. A command that sets no timeout runs for up to 300 seconds, or for the longest command its provider runs when that is shorter.
+
+Set `sandbox="sandcovery"` on a `Task`, or pass a `SandboxEnvironmentSpec` with a `SandcoverySandboxConfig`, which takes the fields of `sandboxes.create`.
+
+```python
+from inspect_ai import Task, task
+from inspect_ai.dataset import Sample
+from inspect_ai.solver import generate, use_tools
+from inspect_ai.tool import bash
+from inspect_ai.util import SandboxEnvironmentSpec
+from sandcovery.inspect_ai import SandcoverySandboxConfig
+
+
+@task
+def shell_task(question: str) -> Task:
+    return Task(
+        dataset=[Sample(input=question)],
+        solver=[use_tools(bash()), generate()],
+        sandbox=SandboxEnvironmentSpec("sandcovery", SandcoverySandboxConfig(slug="sandcovery/2x4", ttl_seconds=900)),
+    )
+```
+
+Inspect AI creates one sandbox per sample, writes the sample's files and runs its setup there, then destroys the sandbox when the sample ends. Passing `user` to `exec`, `read_file` or `write_file` raises `SandboxUserUnsupportedError`.
+
+## Routing
+
+`sandcovery.providers.preview_route(os="macos", size="4x8")` previews a route without starting a sandbox. Choose `linux` (the default), `windows` or `macos`. If `started` is `None`, no provider matched. `refusal` gives a reason when available. For a match, use `request` to estimate the cost with your key.
+
+A slug names a provider and a size, written `<provider>/<vcpu>x<memory_gib>`. `boat/2x4` pins boat at 2 vCPU and 4 GiB, and `sandcovery/2x4` routes across eligible providers. Either number may be `n` for any value, so `sandcovery/nx16` selects each eligible provider's cheapest size with 16 GiB. Within a `sandcovery/` slug, the default ranking is by hourly price among providers that bill by use and publish a sandbox price. Add `:fastest` or `:most-reliable` to rank by measured start time or uptime instead. With neither `slug` nor `slugs`, a create uses `sandcovery/2x4`.
+
+A GPU goes where the size does. `sandcovery/h100` asks for one H100 from any provider that has it, and `modal/2xh100` for two on Modal. Each GPU comes with at least 4 vCPU and 15 GiB.
+
+```python
+sandbox = sandcovery.sandboxes.create(slug="ec2/2x4", slugs=["e2b/2x4"])
+```
+
+`slug` and `slugs` also take a machine, so your editor completes the names and a type checker catches a wrong one:
+
+```python
+from sandcovery import GpuMachine, GpuModel, Provider, Sort
+
+trainer = sandcovery.sandboxes.create(
+    slug=GpuMachine(gpu=GpuModel.H100, count=2, sort=Sort.FASTEST),
+    slugs=[GpuMachine(gpu=GpuModel.H100, count=2, provider=Provider.MODAL)],
+)
+```
+
+`CpuMachine` takes `vcpu` and `memory_gib`, each a number or `"any"`, and `DefaultMachine` leaves the size to Sandcovery. A wrong value raises `ValueError` before anything is sent. `str(machine)` gives the slug, for an integration that takes only text. `parse_machine("modal/2xh100")` turns a slug into a machine and raises `ValueError` for one it can't read.
+
+Sandcovery plans `slug` before the 1 to 8 entries you can supply in `slugs`. The initial route follows slug order within each group: your own machine first, then your other routed keys, the free pool and finally providers routed through Sandcovery Credit. In this example, if both candidates qualify and only E2B uses your own key, the plan puts E2B before EC2. If EC2 would use credits, Sandcovery can put those credits on hold before trying your E2B key.
+
+The `provider` settings apply to every slug: `order`, `only`, `ignore`, `sort` and `allow_fallbacks`. Setting `allow_fallbacks` to `False` limits each slug to at most one candidate. Another key or slug can still qualify.
+
+See [Routing](https://www.sandcovery.com/docs/routing#after-a-failed-attempt) for when a create can retry or stop. Read `sandbox.attempts` for the sandbox's attempts. `sandbox.slug` gives the provider and size, or `None` if no provider has been assigned.
+
+Provider, region, slug, and data location names are open strings, so a name the API adds later works with this version. The names known at release are `sandcovery.PROVIDERS`, `REGIONS`, `STANDARD_SIZES`, `SLUGS`, `EGRESS_MODES`, and `DATA_LOCATIONS`.
+
+## Processes
+
+`start_process` runs a command with no timeout, with each of its stdin, stdout, and stderr on a terminal or a pipe, and `attach_process` connects to it.
+
+```python
+import sys
+
+def show(data: bytes) -> None:
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+
+process = sandcovery.sandboxes.start_process(
+    sandbox.id,
+    "bash",
+    terminal={"cols": 80, "rows": 24, "stdin": True, "stdout": True, "stderr": True},
+)
+
+with sandcovery.sandboxes.attach_process(sandbox.id, process.id, stdout=show) as attachment:
+    attachment.write("echo hello; exit 3\n")
+    print(attachment.wait())  # ProcessExit(code=3, signal=None)
+```
+
+The attachment calls `stdout` and `stderr` with each chunk of new bytes, in order, on a thread of its own, or on the event loop for an `AsyncSandcovery` attachment. It acknowledges a chunk once its callback returns, so a slow callback holds the command back instead of buffering its output, and a callback that raises ends the attachment.
+
+`write` takes bytes or a string, and returns once no more than 8 MiB of stdin waits for the process to read it. `end_stdin` ends stdin, `resize` sets the terminal size, and `send_signal` sends a signal by name, such as `"SIGINT"`. It doesn't reach a command typed into a shell on a terminal: send Ctrl+C there with `write("\x03")`. While the connection is down, the attachment holds stdin and each of these and sends them once it reconnects, and it loses or repeats no byte in either direction.
+
+`wait` returns the `ProcessExit`, with its `code` and the `signal` that ended it or `None`. It raises `AttachError` when the sandbox ended or a pause ended the process before it reported an exit, when another client attached to the process, when no connection opened within about 30 seconds, as when a firewall blocks `attach.sandcovery.com`, in a child forked while it was open, when `asyncio.run` ended while it was open, when you call it after closing its event loop, or after `close`, and `SandcoveryError` when the API refuses the key or no longer has the process.
+
+`close`, or leaving the `with` block, first delivers the input, end of input and signals you already sent, then detaches without signaling the process. It gives up after 10 seconds without progress, as when the process stops reading its input. The same client can attach to the process again at once, because the new attachment waits for the closing one. Let `close` finish before a different client attaches, or one of the two can end with `AttachError`. Closing a client closes its attachments the same way. So does the end of the main thread on `Sandcovery`, so keep it running while another thread uses an attachment. On `AsyncSandcovery`, await `close`, or close the client, before the event loop ends. After 5 minutes with no client attached, the process gets SIGHUP, as closing a terminal does.
+
+## Files
+
+`read_file` answers a file's bytes. It raises `FileTooLargeError`, a `ValueError`, once it receives more than `max_bytes`, 100 MiB unless you pass another limit, and `truncate=True` answers the first `max_bytes` bytes instead, unless the API refuses the download before it starts. A download refused that way raises `SandcoveryError`, with or without `truncate=True`.
+
+The API also caps how much of one file it downloads from many providers, 100 MiB or the provider's smaller own limit. A file past the cap fails when the API refuses it, but `truncate=True` can still answer the first `max_bytes` bytes when that refusal arrives partway through the download, because the client stops at its own limit before it arrives. When the refusal is known before the download starts, the error's `code` can be `unsupported`, or `conflict` if the sandbox has ended. Otherwise the download stops partway: if the transport notices the incomplete body before `read_file` has its bytes, it raises `httpx2.RemoteProtocolError` (the SDK's HTTP library), and with `truncate=True` it can instead answer the requested prefix without ever seeing the break, which looks like a complete smaller file.
+
+`download_file` yields the file in chunks as they arrive, as the Node SDK's `downloadFile` streams it, so write each chunk out or join them with `b"".join(...)`. When the API answers a download with an error, `SandcoveryError` raises at the `download_file` call on `Sandcovery` and at the first chunk on `AsyncSandcovery`.
+
+```python
+data = sandcovery.sandboxes.read_file(sandbox.id, "/tmp/out.bin")
+
+with open("out.bin", "wb") as out:
+    for chunk in sandcovery.sandboxes.download_file(sandbox.id, "/tmp/out.bin"):
+        out.write(chunk)
+```
+
+`max_read_bytes` on the client sets the limit for every read that passes no `max_bytes`. The Strands Agents, Pydantic AI, OpenAI Agents and `langchain-sandcovery` integrations read files through the client you give them, so it raises their limit too. The API's cap still applies.
+
+```python
+sandcovery = Sandcovery(max_read_bytes=500 * 1024 * 1024)
+```
+
+It also covers the workspace the OpenAI Agents SDK saves when a sandbox agent's run ends. Restoring that workspace is an upload, which most providers cap at 100 MiB or less.
+
+## Directories
+
+`upload_dir` copies a local directory into the sandbox, and `download_dir` copies a sandbox directory to your machine. Both keep nested directories, empty directories, links and the executable bit, so an executable stays executable.
+
+```python
+sandcovery.sandboxes.upload_dir(sandbox.id, "./project", "/tmp/project")
+sandcovery.sandboxes.exec(sandbox.id, "cd /tmp/project && ./build.sh")
+sandcovery.sandboxes.download_dir(sandbox.id, "/tmp/project/out", "./out")
+```
+
+`upload_dir` creates the remote directory and copies into it, over any files of the same name.
+
+`download_dir` creates the local directory and raises `tarfile.FilterError` without writing a file when the sandbox directory holds an absolute path, a path with a `..` part, or anything else that is not a file, a directory or a link. It leaves out a symlink that could lead outside the directory, such as the absolute one in the `bin` folder of a virtual environment, writes everything else and names each one it left out in a `UserWarning`. On Windows, making a symlink takes Developer Mode or administrator rights: without them, downloading a directory that holds one raises `OSError` and nothing is written. It also raises `ValueError` without writing a file when the directory unpacks to more than 1 GiB or 100,000 entries.
+
+It unpacks into a private folder beside the local directory first, then moves each entry into place, so a local file of the same name is replaced by a new file and never written through. A file never replaces a local directory, nor a directory a local file: `download_dir` raises an `OSError` there and keeps yours, though entries it moved before that stay.
+
+`upload_dir` raises `ValueError` when the local directory packs to more than 100 MiB, the most one file write takes. The API refuses the rest with `SandcoveryError`: `invalid_request` when the sandbox directory packs to more than 100 MiB or `tar` fails there, `not_found` when `download_dir` finds nothing at the path, and `unsupported` in a Windows sandbox or when the archive is past the provider's file limit, though a download that reaches that limit partway raises an `httpx2.TransportError`.
+
+## Start Without an Account
+
+An agent can run sandboxes before a person signs up. `accountless.start(source=...)` needs no key: it starts a trial in a new Sandcovery organization and answers its `api_key`, its `claim_url`, and `expires_at`. Sandcovery shows the key and the link only once, so keep both. `source` names your agent in at most 100 characters, or is `None`.
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as anonymous:
+    trial = anonymous.accountless.start(source="my-agent")
+
+sandcovery = Sandcovery(trial.api_key)
+```
+
+Until a person claims the key, it runs one sandbox at a time, with a TTL of at most 600 seconds, on Sandcovery capacity and within its trial credit. A person who opens `claim_url` signs in or signs up and chooses **Claim Trial**, which moves the key to their Personal Account and lifts its trial limits. The trial's files, sandboxes and snapshots don't move, and the key can't reach them after the claim. `accountless.claim()` on a client with that key answers that person's Clerk user ID as `organization_id` once they have claimed it, and raises `SandcoveryError` with `code` `not_found` until then. Sandcovery deletes the trial and its files after `expires_at`, 7 days from its start, claimed or not. An unclaimed key stops working too. One network address starts at most 3 trials a day.
+
+## Check Health
+
+`health.check()` asks the Sandcovery API whether every store it cannot serve without answered within 5s, so a readiness probe or a deploy gate can wait on it. It needs no key and sends none. It answers `ok` `True` with one `True` per store in `checks`, and raises `SandcoveryError` with `status` 503 and `code` `unhealthy` when a store did not answer, with the failed store `False` in `body.checks`.
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as sandcovery:
+    print(sandcovery.health.check().checks.postgres)
+```
+
+## Monitor a Sandbox
+
+`sandboxes.monitor(sandbox_id)` reads a running sandbox live, like top and nvidia-smi, and answers `BoxMonitor`: `cpu`, `memory`, `disks`, `network`, the busiest `processes` and one entry in `gpus` per NVIDIA GPU. A sandbox Sandcovery cannot read raises `SandcoveryError` with `code` `unsupported`. `sandboxes.monitor_history(sandbox_id, since=...)` answers the stored readings in `data`, oldest first, since `since`, a UTC timestamp such as `"2026-12-01T00:00:00.000Z"`, or over the last hour without it.
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as sandcovery:
+    reading = sandcovery.sandboxes.monitor("sbx_...")
+    print(reading.cpu.usage_percent, reading.memory.used_bytes)
+    print(len(sandcovery.sandboxes.monitor_history("sbx_...").data))
+```
+
+## Egress
+
+`sandboxes.egress(sandbox_id)` answers `SandboxEgress`: what a sandbox holds against the free pool's monthly egress, which every account shares. `reserved_bytes` is what it holds from the moment it was admitted, and is `None` on your own key, on a pool provider whose egress is not metered, or with egress `deny_all`. `settled_bytes` is what it sent and received, metered a few minutes after it ends, and is `None` until then. Once set, it counts against the monthly egress in place of `reserved_bytes`.
+
+```python
+from sandcovery import Sandcovery
+
+with Sandcovery() as sandcovery:
+    egress = sandcovery.sandboxes.egress("sbx_...")
+    print(egress.reserved_bytes, egress.settled_bytes)
+```
+
+## Keys and Provider Credentials
+
+Every key is a Clerk API key secret starting with `ak_`. `keys`, `credentials` and `billing` need a management key, which an organization admin mints in the dashboard. An API key receives 403 there, except on `billing.redeem_sponsored_code()`, which redeems a code for sponsored core-hours. An admin's API key can also read `billing.balance()`, the credit balance, the free core-hours left and the plan, and `usage`; it can't list, create or revoke usage shares.
+
+```python
+import os
+
+from sandcovery import Sandcovery
+
+admin = Sandcovery(os.environ["SANDCOVERY_MANAGEMENT_KEY"])
+admin.credentials.set("e2b", api_key=os.environ["E2B_API_KEY"])
+```
+
+On Pro or the Team plan, an organization holds as many credentials per provider as it needs for a provider that takes pasted fields, and `credentials.add(provider, **fields)` adds another.
+
+On the initial pass, a create tries a provider's routed credentials in the order you added them. `credentials.delete_one(provider, credential_id)` deletes one. A snapshot restore uses only the original credential if it's in the route. Attempts on Sandcovery's account use none of your credentials. Sandcovery's account runs Long-living Boxes and sandboxes on free or sponsored core-hours or paid with credits.
+
+A provider that connects only by redirect sign-in, such as Railway Sandboxes, takes no pasted fields, so `credentials.add` answers 400 for it; connect it with its sign-in button on the dashboard. Your machine takes no pasted fields either: Sandcovery fills in the `organization_id` its `credential_fields` lists when you run `npx sandcovery engine` on it, so `credentials.add` answers 400 for it on every plan.
+
+A Free organization routes at most one of its own credentials per provider, so adding a second credential for a provider that takes pasted fields receives 403 once the credential passes its checks. When an organization moves to the Free plan, it keeps every credential, but new sandboxes use only the oldest one for each provider. The Free plan sets `paused` to `True` on each of the others until every older one for its provider is deleted or the organization is back on Pro or the Team plan. On every plan, `paused` is `True` on a credential for a provider Sandcovery doesn't route to.
+
+The fields each provider takes are its `credential_fields` on `sandcovery.providers.get(provider)`. `sandcovery.providers.uptime_history(provider)` reads its daily uptime and start time (when available) for the last 30 and 90 days. Only UTC days with at least one counted probe appear, oldest first. `sandcovery.providers.benchmark_history()` reads every published benchmark run's start time, Redis build time and cost, and every day of counted probes, for all providers at once. `sandcovery.providers.catalog()` lists every provider on the [provider board](https://www.sandcovery.com/providers), where `routed` is `False` for a provider Sandcovery does not route to.
+
+`credentials.offer()` reads the free core-hours your keys have earned. `credentials.sponsored_grants()` lists the sponsored core-hours Sandcovery gave the organization that have not expired, with what each grant gave, what is left and when it expires. `credentials.list_choices(provider, field, **fields)` answers the values a listed field, such as Blaxel's `workspace`, can take for the fields filled in so far, in `data`. `preselected` names the one to pick, or is `None` when there is no single choice and no provider default.
+
+Amazon EC2 and Cloud Run also connect by role grant, with no key stored. `credentials.aws_role_grant()` answers `AwsRoleGrant`: the external id, the role name, Sandcovery's AWS principal, and the AWS CloudFormation quick-create link that creates the role. Create the stack, then call `credentials.add("ec2", role_arn=..., instance_profile=..., region=...)` with its outputs.
+
+`credentials.google_role_grant()` answers `GoogleRoleGrant`: Sandcovery's Google service account, your provisioner's account id, and the gcloud commands that create it. Run them, then call `credentials.add("cloudrun", service_account=..., provisioner_service_account=..., region=...)` with no `service_account_key`. Both reads raise `SandcoveryError` with `code` `not_found` when the deployment has no cloud identity of its own, and a role-grant add there raises `code` `role_grant_unconfigured`.
+
+Azure Container Apps Sandboxes connects without a client secret only when `credentials.azure_role_grant()` answers `AzureRoleGrant`: Sandcovery's issuer, your organization's subject, and the az commands that create a managed identity only your organization can sign in as. Run them, then call `credentials.add("azuresandboxes", tenant_id=..., client_id=..., subscription_id=..., resource_group=..., sandbox_group=..., region=...)` with no `client_secret`. When that read raises `not_found`, pass a `client_secret` too.
+
+`billing.get()` reads the plan, the credit balance, whether credits are on sale, and auto top-up. `billing.start_subscription(plan=...)` answers the Stripe Checkout page that starts a Pro or Team subscription. Pro is for a Personal Account. Buying Team from a Personal Account opens a new, empty organization after payment and leaves Pro as it is. `billing.open_billing_portal()` answers the Stripe billing portal page where an admin manages the subscription, payment method, and invoices. `billing.buy_credits(amount_micro_usd=...)` answers the Stripe Checkout page that takes a credit payment.
+
+`billing.set_auto_top_up(amount_micro_usd=..., threshold_micro_usd=...)` sets the amount and balance threshold for automatic credit purchases. `limit=` caps the top-ups in each hour, day, week or month, as `{"interval": ..., "kind": "count", "max_top_ups": ...}` or `{"interval": ..., "kind": "amount", "max_charged_micro_usd": ...}`; `limit=None` removes it, and leaving it out keeps the current limit. With a saved card, auto top-up turns on at once. Otherwise, open the latest `url`, save a card in Stripe Checkout and let Stripe return you to Sandcovery. `billing.stop_auto_top_up()` turns auto top-up off. Earlier Checkout links cannot turn it back on. To change the card charged for top-ups, change the default card in the billing portal.
+
+`sandcovery.problems.report(message, path=...)` tells the Sandcovery team about a problem, and needs no key.
+
+`pricing.monthly(size=..., hours_per_day=...)` answers `MonthlyCostList`, the monthly price of one size across providers. It takes `os`, `arch`, and `region`. `arch` is `"x64"` or `"arm64"`. Leaving it out prices `"x64"`, and the API refuses `arch` with an `os` other than `"linux"`. A provider that does not run that architecture is left out. `region` is `"asia"`, `"eu"`, `"sa"` or `"us"`, and prices each provider in that region as a create with that `region` is charged.
+
+`usage.history(from_=..., to=...)` reads hourly usage and spend per API key. `usage.share(figures=..., period=...)` shares the chosen usage figures of one window at a new public URL. The URL names the admin who minted the management key by their Sandcovery username, so it works while that admin stays an admin and once they picked a username. `usage.list_shares()` lists the live shares, `usage.revoke_share(share_id)` revokes one, and `usage.get_shared(token)` reads what a share URL shows, with no key.
+
+## Every Page
+
+`sandboxes.list()`, `activity.list()` and `ci.list_jobs()` answer one page and its `next_cursor`. `sandboxes.list_all()`, `activity.list_all()` and `ci.list_all_jobs()` take the same filters without `cursor`, follow `next_cursor` as you iterate, and yield every item in order. On `AsyncSandcovery` they are async iterators. The sandbox and activity calls take `order`: `"desc"`, the default, lists newest first and `"asc"` oldest first, across every page.
+
+`activity.list()` and `activity.list_all()` also take `action` and `since`. `action` is one of `sandbox.create`, `sandbox.create_attempt`, `sandbox.destroy`, `sandbox.exec`, `sandbox.exec_detached`, `sandbox.expire`, `sandbox.extend`, `sandbox.pause`, `sandbox.resume` and `sandbox.snapshot`, and limits the list to that action. `since` is a UTC timestamp such as `"2026-12-01T00:00:00.000Z"` and limits the list to the activity at or after that time. `activity.summary(since=...)` answers `ActivitySummary`. It has `failed_creates`, the creates that failed, and `providers`, each provider's create `attempts`, `failed` and `succeeded`, in total and in `days` for each UTC day.
+
+```python
+for sandbox in sandcovery.sandboxes.list_all(status="running"):
+    print(sandbox.id)
+
+async for job in async_sandcovery.ci.list_all_jobs():
+    print(job.id, job.status)
+```
+
+## Webhooks
+
+`credentials.set_webhook(url)` answers the signing secret once. The endpoint gets `sandbox.running`, `sandbox.destroyed` and `sandbox.create_failed`; `events` replaces that default list, so to also get pauses and resumes pass `events=["sandbox.running", "sandbox.destroyed", "sandbox.create_failed", "sandbox.paused", "sandbox.resumed"]`. A receiver ignores an event `type` it does not know. `verify_webhook` takes the raw request body, the `sandcovery-webhook-signature` header and that secret, and returns the decoded `WebhookEvent`. It raises `WebhookVerificationError` when the secret is missing or empty, when the header is missing, carries another prefix than `sha256=`, or does not match the body.
+
+```python
+import os
+
+import sandcovery
+
+event = sandcovery.verify_webhook(
+    body=request.body,
+    signature=request.headers.get("sandcovery-webhook-signature"),
+    secret=os.environ["SANDCOVERY_WEBHOOK_SECRET"],
+)
+print(event.type, event.data.id)
+```
+
+On FastAPI and Starlette, `request.body` is a method, so pass `body=await request.body()`.
+
+Sandcovery can send one event more than once, so drop an `event.id` you have already handled.
+
+## Timeouts
+
+With no `timeout`, a call that takes as long as the provider needs, such as creating or pausing a sandbox, running a command or moving files, waits until Sandcovery answers. Any other call gives up after 300 seconds in which nothing arrives. If the connection goes silent, as when Wi-Fi drops it without closing it, a call raises an `httpx2.TransportError` after about 5 minutes. An upload that was still sending can take 15 minutes or more.
+
+To give up sooner, pass a number of seconds, as in `Sandcovery(timeout=10)`. A call on that client then raises `httpx2.ReadTimeout` after 10 seconds without an answer. That includes creates and commands, so pass at least as long as your longest command takes. `exec_stream` starts counting again whenever output arrives, but some providers send it only when the command ends. Connecting has the same limit. Sending a file has none, and once `attach_process` has connected, it keeps reconnecting instead of raising.
+
+Giving up doesn't always stop the work. The command can keep running, though some providers stop it. For a command you may need to stop, such as code behind a Stop button, pass `command_id=str(uuid.uuid4())`, a new one for each command, and call `sandboxes.stop_command` with it. It works on Linux, where the provider runs several commands at once and they share `/tmp`. Elsewhere it raises `unsupported`. It can also fail when `/tmp` in the sandbox is full. If the provider supports processes, use one and `send_signal` there. A create can still start a sandbox, which can run until its `ttl_seconds` unless you destroy it.
+
+## Errors
+
+When the SDK raises `SandcoveryError` for an HTTP error, `status` and `text` hold the response status and text, and `body` holds the decoded API error or `None` if decoding fails. `code` is the API error code if decoding succeeds or `http_<status>` otherwise. For a decoded `no_provider_available` error, `body.attempts` can be empty even after an earlier attempt if the reservation for a credit retry fails. For a decoded `provider_error`, `body.provider` names the provider. When `exec_stream` receives a failure event, `text` holds the event's data.
+
+## Reference
+
+The API reference and the OpenAPI document are at https://www.sandcovery.com/docs/api.

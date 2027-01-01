@@ -5,6 +5,8 @@ import numpy as np
 import numpy.typing as npt
 from numpy.typing import NDArray
 
+from doppler.ber import RateInterval as RateInterval
+
 @final
 class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, int, float, float, float, float, int, int, int, int, int]):
     """AsyncDsssReceiver's status record: state (0 searching, 1 refining, 2
@@ -26,7 +28,7 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
     code_locked : int
         Presence flag: the Dll's lock detector.
     locked : int
-        A guide to how reliable the delivered symbols are. It has latency: those after it rises are deemed reliable, some before it may be as well, and some just before it falls may not be. Tracking, with `code_locked`, `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a weaker one can decode with this at 0.
+        A guide to how reliable the delivered symbols are. It has latency: those after it rises are deemed reliable, some before it may be as well, and some just before it falls may not be. Tracking, with `code_locked`, `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a weaker one can decode with this at 0. With a frame that opens with a gap, take the bits once `polarity_known` is up as well, or take frames(), which needs neither.
     symbol_locked : int
         The symbol detector alone, on `lock_metric`: what the release and the coast act on, with `code_locked`.
     carrier_locked : int
@@ -96,7 +98,9 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
         well, and some just before it falls may not be. Tracking, with
         `code_locked`, `carrier_locked`, `demod_carrier_locked`,
         `symbol_locked` and `sync_locked` all up. It says so of a signal at or
-        above `cn0_dbhz`; a weaker one can decode with this at 0.
+        above `cn0_dbhz`; a weaker one can decode with this at 0. With a frame
+        that opens with a gap, take the bits once `polarity_known` is up as
+        well, or take frames(), which needs neither.
         """
 
     @property
@@ -212,7 +216,7 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
     code_locked : int
         Presence flag: the Dll's lock detector.
     locked : int
-        A guide to how reliable the delivered symbols are. It has latency: those after it rises are deemed reliable, some before it may be as well, and some just before it falls may not be. Tracking, with `code_locked`, `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a weaker one can decode with this at 0.
+        A guide to how reliable the delivered symbols are. It has latency: those after it rises are deemed reliable, some before it may be as well, and some just before it falls may not be. Tracking, with `code_locked`, `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a weaker one can decode with this at 0. With a frame that opens with a gap, take the bits once `polarity_known` is up as well, or take frames(), which needs neither.
     symbol_locked : int
         The symbol detector alone, on `lock_metric`: what the release and the coast act on, with `code_locked`.
     carrier_locked : int
@@ -282,7 +286,9 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
         well, and some just before it falls may not be. Tracking, with
         `code_locked`, `carrier_locked`, `demod_carrier_locked`,
         `symbol_locked` and `sync_locked` all up. It says so of a signal at or
-        above `cn0_dbhz`; a weaker one can decode with this at 0.
+        above `cn0_dbhz`; a weaker one can decode with this at 0. With a frame
+        that opens with a gap, take the bits once `polarity_known` is up as
+        well, or take frames(), which needs neither.
         """
 
     @property
@@ -939,6 +945,7 @@ class BurstDespreader:
     --------
     >>> import numpy as np
     >>> from doppler.dsss import BurstDespreader
+    >>> from doppler.mpsk import mpsk_demap
     >>> rng = np.random.default_rng(1)
     >>> code = rng.integers(0, 2, 31).astype(np.uint8)  # length-31 code
     >>> chips = np.where(code & 1, -1.0, 1.0)    # 0 -> +1, 1 -> -1
@@ -950,7 +957,7 @@ class BurstDespreader:
     >>> sym = b.steps(tx)                        # one prompt/symbol
     >>> sym.shape
     (30,)
-    >>> hard = (sym.real < 0).astype(np.uint8)            # BPSK decision
+    >>> hard = mpsk_demap(sym, m=2)               # BPSK decision
     >>> float(np.mean(hard != bits))             # payload recovered
     0.0
 
@@ -1001,6 +1008,7 @@ class BurstDespreader:
         --------
         >>> import numpy as np
         >>> from doppler.dsss import BurstDespreader
+        >>> from doppler.mpsk import mpsk_demap
         >>> rng = np.random.default_rng(1)
         >>> code = rng.integers(0, 2, 31).astype(np.uint8)  # length-31 code
         >>> bits = rng.integers(0, 2, 30).astype(np.uint8)   # payload bits
@@ -1012,7 +1020,7 @@ class BurstDespreader:
         >>> sym = d.steps(tx)                        # one prompt/symbol
         >>> sym.shape
         (30,)
-        >>> hard = (sym.real < 0).astype(np.uint8)            # BPSK decision
+        >>> hard = mpsk_demap(sym, m=2)               # BPSK decision
         >>> float(np.mean(hard != bits))             # payload recovered
         0.0
 
@@ -1350,12 +1358,12 @@ class BurstDemod:
     Give it the data spreading code and the frame description the transmitter
     spread; `demod(x)` then estimates the residual Doppler and Doppler rate
     from the preamble, dechirps the burst, despreads it to soft BPSK symbols,
-    frame-syncs against the description's first field and checks the frame's
-    check field (e.g. a CRC-16). It is one-shot per burst, seeded from
-    acquisition. A description or parameter it cannot use raises `ValueError`
-    naming the rules. C: this is dp_burst_demod_create_desc() without its `why`
-    out-parameter, so a refusal is a NULL return; call the `_desc` form to be
-    told why.
+    finds the frame by the description's first field and returns its bits.
+    Whether they are good is the description's to say, with its `check()`. It
+    is one-shot per burst, seeded from acquisition. A description or parameter
+    it cannot use raises `ValueError` naming the rules. C: this is
+    dp_burst_demod_create_desc() without its `why` out-parameter, so a refusal
+    is a NULL return; call the `_desc` form to be told why.
 
     Parameters
     ----------
@@ -2407,11 +2415,15 @@ class DsssReceiver:
 
 @final
 class AsyncDsssReceiver:
-    """Create an AsyncDsssReceiver in the searching state.
+    """Receive the CCSDS 415.1-B-1 link and read its frames:
+    `AsyncDsssReceiver(code)` is the whole call.
 
-    Only `code`/`chip_rate`/`symbol_rate` describe the signal itself. The
-    `refine_*` defaults are sized to close the specification's 4-5 dB, 500 Hz/s
-    combined scenario as they are; a power user can override each one.
+    Every other argument changes something about that link: its rates, its
+    carrier and Doppler, its frame, or how the receiver searches and lets go.
+    The receiver starts out searching.
+
+    The `refine_*` defaults are sized to close the specification's 4-5 dB, 500
+    Hz/s combined scenario as they are; a power user can override each one.
 
     Three of them, `refine_design_margin_db`, `refine_zero_pad` and
     `refine_sequential`, are CarrierAcquisition's alone, and act only where the
@@ -2434,32 +2446,35 @@ class AsyncDsssReceiver:
     code : NDArray[np.uint8]
         Spreading code, one 0/1 chip per element (0 -> +1, 1 -> -1 BPSK; only
         the low bit is used, so pass 0/1, not +/-1).
-    chip_rate : float, default 1000000.0
-        Chip rate, Hz.
-    symbol_rate : float, default 1000.0
+    chip_rate : float, default 0.0
+        Chip rate, Hz. 0 takes the CCSDS 415.1-B-1 one, 31/21216 of
+        carrier_freq_hz, and is refused without a carrier.
+    symbol_rate : float, default DP_CCSDS_415_SYM_TEST
         Data-symbol rate, Hz: finite, > 0, at most `chip_rate`, and at most
         2^20 Dll partials per symbol at `segments`.
     sample_rate : float, default 0.0
         The rate of the samples pushed, Hz: any ratio to chip_rate of at least
-        one, or 0 for two samples a chip (the default). Refine and tracking run
-        at this rate. The search runs at it too when one code period is a whole
-        number of samples (dp_correlator_search_period()); a fractional period
-        is resampled, for the search alone, to a power of two.
+        one. 0 is two samples a chip, or DP_CCSDS_415_FS where chip_rate is 0
+        too. Refine and tracking run at this rate. The search runs at it too
+        when one code period is a whole number of samples
+        (dp_correlator_search_period()); a fractional period is resampled, for
+        the search alone, to a power of two.
     m : int, default 2
         PSK order: 2 (BPSK). Any other is refused, and why names it: QPSK and
         8PSK are not supported yet (doppler#4159). For those, despread the
         signal and give the result to MpskReceiver, which decodes both.
-    cn0_dbhz : float, default 55.0
-        Design C/N0, dB-Hz; default 55.0 -- feeds BOTH the embedded search's
-        own sizing AND (derated by `refine_design_margin_db`)
-        CarrierAcquisition's `design_snr`, AND the fine estimate's dwell.
+    cn0_dbhz : float, default 0.0
+        Design C/N0, dB-Hz; 0 is an Es/N0 of 4 dB at symbol_rate. It feeds BOTH
+        the embedded search's own sizing AND (derated by
+        `refine_design_margin_db`) CarrierAcquisition's `design_snr`, AND the
+        fine estimate's dwell.
     pfa : float, default 1e-3
         Acquisition false-alarm target; default 1e-3. Also CarrierAcquisition's
         own `pfa`.
     pd : float, default 0.9
         Acquisition detection-probability target; default 0.9. Also
         CarrierAcquisition's own `pd`.
-    doppler_uncertainty : float, default 100.0
+    doppler_uncertainty : float, default DP_CCSDS_415_SPAN_HZ
         One-sided Doppler search half-range, Hz; default 100.0.
     segments : int, default 4
         Live-tracking Dll's own segments; default 4.
@@ -2498,7 +2513,7 @@ class AsyncDsssReceiver:
         Cap on the dwell, blocks, with either estimator (the fine estimate is
         off where its design needs more), and CarrierAcquisition's give-up cap
         in sequential mode; default 100000.
-    carrier_freq_hz : float, default 0.0
+    carrier_freq_hz : float, default DP_CCSDS_415_FC_LO
         Nominal RF carrier frequency, Hz, enabling carrier->code aiding; 0.0
         (default) = off. When > 0, the coupled code-rate Doppler
         (carrier_offset/carrier_freq) is fed to the tracking Dll via
@@ -2507,7 +2522,7 @@ class AsyncDsssReceiver:
         downlink RF frequency for a physically-coupled Doppler capture.
         Coupled, it is above half the sample rate
         (dp_correlator_carrier_freq_ok()).
-    fade_hold_s : float, default 0.0
+    fade_hold_s : float, default DP_CCSDS_415_FADE_HOLD_S
         Release rule: both lock flags down, continuously, for longer than this
         many seconds puts the receiver in the lost state (see get_lost()). Size
         it past the longest fade the link must ride. The clock also runs from
@@ -2517,7 +2532,7 @@ class AsyncDsssReceiver:
         (get_sym_lock_rule()'s run of blocks), so a short one still lets it,
         and a track that never locks is released that much later than this.
         Default 0.0 = never -- the exit is then reset().
-    reacquire : bool, default False
+    reacquire : bool, default True
         Release on symbol lock alone, and search again by itself. With it set,
         the release clock counts samples of tracking with the SYMBOL lock flag
         down (code lock is not consulted), and when it passes fade_hold_s the
@@ -2529,15 +2544,20 @@ class AsyncDsssReceiver:
         it comes. Requires a fade_hold_s of at least one input sample, since a
         release that never fires would never search again; a blob in the lost
         state is refused by set_state(). Default false: the release rule above.
-    code_only_s : float, default 0.0
-        Seconds of code-only signal the waveform holds at any chip phase (a
-        symbol-free window; design async-dsss-receiver.md §2.3), >= 0 and
-        finite. The receiver hands its searcher `code_only_epochs =
-        floor(code_only_s * chip_rate / code_len) - 1` (at least 1), and the
-        searcher's slow-time depth follows: `coherent_bins = D`, at most
-        `(code_only_epochs + 1)/2`, rounded down to a 7-smooth length
-        (dp_correlator_create_continuous()). Default 0: no window, D = 1.
-    doppler_rate : float, default 0.0
+    frame : Any, default dp_ccsds_415_frame_default ()
+        What a frame of the signal looks like, or NULL for symbols only. The
+        receiver copies it, and reads the frames out of its own symbols:
+        frames(), frame_data() and fer(). The gap a frame opens with is code
+        alone, and is used twice. It sets how deep the search goes:
+        `code_only_epochs = floor(gap / symbol_rate * chip_rate / code_len) -
+        1` (at least 1), and `coherent_bins = D`, at most `(code_only_epochs +
+        1)/2`, rounded down to a 7-smooth length
+        (dp_correlator_create_continuous()). And it gives the symbols their
+        sign, as dp_async_dsss_receiver_configure_reference() does, where it is
+        long enough to: they can turn over once, when the sign is decided, so
+        read `polarity_known`. NULL, or a frame with no gap: D = 1, and the
+        symbols' sign is not known.
+    doppler_rate : float, default DP_CCSDS_415_R_ENV_HZ_S
         Doppler rate in Hz/s, >= 0 and finite, that the slow-time depth is
         bounded against: at most `f_epoch / sqrt(2 * doppler_rate)` epochs
         (dp_correlator_create_continuous()). Default 0: the window is the only
@@ -2571,30 +2591,21 @@ class AsyncDsssReceiver:
         = 1, among them) is refused, and a blob in the refining state is
         refused by set_state(). The name is a placeholder
         (async-dsss-receiver.md §4.4).
+    max_errors : int, default -1
+        Leave it at -1. Most wrong bits a frame's marker may have and still be
+        found; -1 works it out from the frame. dp_frame_reader_create()'s.
+    target_errors : int, default DP_BER_TARGET_ERRORS
+        Leave it at 0. Bad frames after which `enough` reads true; 0 is
+        #DP_BER_TARGET_ERRORS.
+    conf : float, default DP_BER_CONF
+        Leave it at 0. Confidence of fer()'s interval; 0 is #DP_BER_CONF. With
+        frame NULL, a value given for any of these three is refused.
 
     Raises
     ------
     ValueError
         If construction fails. The exception message is the reason the
-        constructor gives, or ``AsyncDsssReceiver: refused: either the carrier
-        lock cannot be sized at this cn0_dbhz (the design's update SNR, C/N0 x
-        T, is too low for any count up to 10^7 updates to reach Pd 0.99 against
-        Pfa 1e-3): raise cn0_dbhz; or a parameter is invalid (need a code of at
-        least 2 chips, a finite chip_rate > 0, a finite symbol_rate > 0 and <=
-        chip_rate, sample_rate >= chip_rate, m = 2 (BPSK), segments >= 1, sps
-        >= 2, carrier_freq_hz 0 or finite and above sample_rate / 2,
-        fade_hold_s >= 0 (and at least one input sample with reacquire),
-        refine_samples_per_symbol >= 1, refine_n_fft >= 1, refine_zero_pad >=
-        1, a symbol of at most 2^20 Dll partials, segments * chip_rate /
-        (code_len * symbol_rate) <= 1048576; and for the searcher a finite
-        cn0_dbhz whose update SNR over a code period is finite and positive
-        with a carrier bandwidth the loop filter accepts, 0 < pfa < 1, 0 < pd <
-        1, a finite doppler_uncertainty >= 0; refine false needs a search at
-        least 1 / bn code periods deep, bn the carrier loop's (about 101 / 135
-        at the 415.1-B-1 floor); a symbol of at least a code period; with
-        refine, a fine hand-over whose estimate is within
-        DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger
-        refine_max_error_db gives it fewer sums a code period)`` when it gives
+        constructor gives, or ``AsyncDsssReceiver: refused`` when it gives
         none.
 
     Examples
@@ -2604,17 +2615,21 @@ class AsyncDsssReceiver:
     >>> from doppler.wfm import Gold
     >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
     >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-    ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+    ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+    ...                        frame=None)
     >>> (rx.tracking, rx.refining, rx.lost)       # searching
     (0, 0, 0)
 
     With `refine` false a seed goes straight to tracking; that needs a
     search at least 1 / bn code periods deep (bn the carrier loop's;
-    DP_ASYNC_DSSS_RX_NO_REFINE_MIN_BINS), here a 0.1 s code-only window:
+    DP_ASYNC_DSSS_RX_NO_REFINE_MIN_BINS), here from a frame that opens with
+    270 symbols, 0.1 s, of code alone:
 
+    >>> from doppler.wfm import Ccsds415Frame
     >>> fast = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
     ...                          sample_rate=6.138e6, doppler_uncertainty=500.0,
-    ...                          code_only_s=0.1, refine=False)
+    ...                          frame=Ccsds415Frame(gap_sym=270),
+    ...                          refine=False)
     >>> fast.coherent_bins
     150
     >>> fast.seed(chip_phase=512.25, doppler_hz_est=-150.0, cn0_dbhz_est=48.0)
@@ -2622,7 +2637,7 @@ class AsyncDsssReceiver:
     (1, 0, -150.0)
     >>> try:                                       # one epoch deep: refused
     ...     AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-    ...                       sample_rate=6.138e6, refine=False)
+    ...                       sample_rate=6.138e6, frame=None, refine=False)
     ... except ValueError:
     ...     print("refused")
     refused
@@ -2632,14 +2647,14 @@ class AsyncDsssReceiver:
     def __init__(
         self,
         code: npt.NDArray[np.uint8] | bytes | bytearray | memoryview,
-        chip_rate: float = 1000000.0,
-        symbol_rate: float = 1000.0,
+        chip_rate: float = 0.0,
+        symbol_rate: float = ...,
         sample_rate: float = 0.0,
         m: int = 2,
-        cn0_dbhz: float = 55.0,
+        cn0_dbhz: float = 0.0,
         pfa: float = 1e-3,
         pd: float = 0.9,
-        doppler_uncertainty: float = 100.0,
+        doppler_uncertainty: float = ...,
         segments: int = 4,
         sps: int = 8,
         differential: int = 0,
@@ -2650,12 +2665,15 @@ class AsyncDsssReceiver:
         refine_zero_pad: int = 8,
         refine_sequential: bool = False,
         refine_max_n_blocks: int = 100000,
-        carrier_freq_hz: float = 0.0,
-        fade_hold_s: float = 0.0,
-        reacquire: bool = False,
-        code_only_s: float = 0.0,
-        doppler_rate: float = 0.0,
+        carrier_freq_hz: float = ...,
+        fade_hold_s: float = ...,
+        reacquire: bool = True,
+        frame: object | None = ...,
+        doppler_rate: float = ...,
         refine: bool = True,
+        max_errors: int = -1,
+        target_errors: int = ...,
+        conf: float = ...,
     ) -> None: ...
     def steps(
         self,
@@ -2747,7 +2765,7 @@ class AsyncDsssReceiver:
         ...      + noise.astype(np.complex64))
         >>> rx = AsyncDsssReceiver(
         ...     code, chip_rate=chip, symbol_rate=sym, sample_rate=fs,
-        ...     cn0_dbhz=cn0, doppler_uncertainty=500.0)
+        ...     cn0_dbhz=cn0, doppler_uncertainty=500.0, frame=None)
         >>> syms = [rx.steps(x[p:p + te]) for p in range(0, len(x) - te, te)]
         >>> syms = np.concatenate([s for s in syms if len(s)])
         >>> rx.tracking                  # searched, refined, now tracking
@@ -2809,6 +2827,280 @@ class AsyncDsssReceiver:
         -------
         int
             Held symbols plus `P(x_len)`; SIZE_MAX if that overflows.
+        """
+
+    def frames(
+        self,
+        count: int = 1,
+        out: npt.NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """The good frames that ended in the last steps() call, one row each.
+
+        The rows are FrameReader's, with one difference: `at` is the input
+        sample the frame's marker begins at, counted from the first sample the
+        receiver was given. It is counted back from the frame's last symbol and
+        is as good as the timing loop: a small part of a symbol, more in a
+        frame that arrives while the loop is still pulling in.
+
+        A frame is given out by the call that brings its last symbol, whole and
+        checked, whatever the calls were cut into, and also when steps() still
+        holds that symbol because out was full. Frames are read from the first
+        tracked symbol on: `locked` does not have to be up.
+
+        Parameters
+        ----------
+        count : int
+            How many output samples to ask for. The call may return fewer; size
+            an `out=` buffer with the matching `_max_out()` when you need the
+            worst case.
+        out : npt.NDArray[Any] | None
+            Receives the rows.
+
+        Returns
+        -------
+        NDArray[Any]
+            Rows written, 0 for a receiver with no frame. They are valid until
+            the next steps(), reset() or set_state().
+
+            One row per `dp_frame_reader_row_t` record, with fields:
+
+            at : int
+                the marker's first bit, counted from creation or reset()
+            n_bits : int
+                bits in the frame as described, the fields ahead of the marker included
+            data_bits : int
+                bits in its data field, 0 without one
+            checked : int
+                stages undone, as FrameCheck has it
+            units : int
+                checks made: one a CRC, one a codeword; 0 when nothing in the frame can be checked
+            ok : int
+                checks that came out good
+            corrected : int
+                codewords that needed and received repair
+            symbols : int
+                symbol errors repaired: margin being spent
+            inverted : int
+                the stream was complemented there
+            passed : int
+                1 when its check passed; 0 when it has none
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> f = rx.frames()
+        >>> f["data_bits"].tolist()
+        [16, 16, 16]
+        >>> np.round(np.diff(f["at"]) * 3000 / fs).tolist()    # in symbols
+        [491.0, 491.0]
+
+        """
+
+    def frames_max_out(self) -> int:
+        """Rows dp_async_dsss_receiver_frames() has ready.
+
+        Returns
+        -------
+        int
+            The number of rows.
+        """
+
+    def frame_data(
+        self,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """A frame's payload: the bits of its data field, decoded.
+
+        Parameters
+        ----------
+        i : int
+            The frame's row in dp_async_dsss_receiver_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: the last steps() gave out no such
+            frame, the receiver has no frame or its frame no data field, or out
+            is too short.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_data
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> [np.packbits(rx.frame_data(i)).tobytes() for i in range(3)]
+        [b'CD', b'EF', b'GH']
+
+        """
+
+    def frame_data_max_out(self) -> int:
+        """Room for the data of any frame of the last steps(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def frame_bits(
+        self,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """The whole frame, decoded, in the description's own layout.
+
+        It is ready for the description's `read_field()`, and must not go
+        through its `check()` or `deframe()` again. The bits ahead of the
+        marker are the description's, not the signal's.
+
+        Parameters
+        ----------
+        i : int
+            The frame's row in dp_async_dsss_receiver_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: the last steps() gave out no such
+            frame, the receiver has no frame, or out is too short.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_bits
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> frame.read_field(rx.frame_bits(0), "scid")
+        42
+
+        """
+
+    def frame_bits_max_out(self) -> int:
+        """Room for any whole frame of the last steps(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def end(self) -> None:
+        """The recording is over: bring out what is still inside, and make
+        good_frames, bad_frames and fer() final.
+
+        A frame's last symbols are still in the receiver when its last sample
+        has gone in. This brings them out, so read frames() once more after it:
+        it has the frames that came out, as after steps(). A frame that failed
+        its check waits in no count until no good one can cover its start; it
+        counts as bad now. One the recording cut short is in no count: nobody
+        can say whether it would have been good.
+
+        The receiver then lets go of the signal, as when it is lost: it
+        searches again, or with `reacquire` off stays lost until reset(), and
+        the counts go on. The last symbols go to the frames only, not to the
+        caller, and nothing of this is in the telemetry. When no signal is held
+        there is nothing to bring out, and a search starts afresh.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> n = int(4 * frame.nbits / 3000 * fs)     # four frames, no more
+        >>> _ = rx.steps(tx.steps(n))
+        >>> len(rx.frames())
+        2
+        >>> rx.end()
+        >>> np.packbits(rx.frame_data(0)).tobytes()  # the last one
+        b'GH'
+        >>> rx.good_frames, rx.bad_frames
+        (3, 0)
+
+        """
+
+    def fer(self) -> RateInterval:
+        """Frame error rate of the frames found, with its exact interval.
+
+        dp_frame_reader_fer() over everything received since creation or the
+        last reset(), across losses of signal. Frames whose marker was missed
+        are not in it, so take it as a lower limit. A signal that is lost adds
+        to it: the frame under way counts as bad.
+
+        Returns
+        -------
+        RateInterval
+            The rate with its interval; 0 to 1 while no frame was counted.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> r = rx.fer()
+        >>> (r.errors, r.symbols)      # none bad of three
+        (0, 3)
+
         """
 
     def seed(
@@ -2881,7 +3173,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6,
-        ...                        symbol_rate=2700.0, sample_rate=6.138e6)
+        ...                        symbol_rate=2700.0, sample_rate=6.138e6,
+        ...                        frame=None)
         >>> rx.seed(chip_phase=512.25, doppler_hz_est=-1500.0,
         ...         cn0_dbhz_est=48.0)
         >>> (rx.refining, rx.doppler_hz, rx.cn0_dbhz_est)
@@ -2930,7 +3223,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6,
-        ...                        symbol_rate=2700.0, sample_rate=6.138e6)
+        ...                        symbol_rate=2700.0, sample_rate=6.138e6,
+        ...                        frame=None)
         >>> st = rx.status()
         >>> (st.state, st.doppler_hz, st.code_locked, st.locked)   # searching
         (0, 0.0, 0, 0)
@@ -2988,7 +3282,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_search_raw(doppler_bins=1, n_noncoh=16)  # pin it
         >>> rx.refining                # still searching, on the pinned grid
         0
@@ -3040,7 +3335,8 @@ class AsyncDsssReceiver:
         --------
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> rx.refine_min_blocks                     # the default floor
         7
         >>> rx.set_refine_min_blocks(12)
@@ -3112,7 +3408,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_reference(window_len=275)  # the 415 frame's window
         >>> rx.configure_reference(window_len=0)    # and off again
 
@@ -3172,7 +3469,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_lock_raw(up_thresh=0.4, down_thresh=0.2, n_looks=20,
         ...                       alpha=0.1, n_up=5, n_down=3)
         >>> rx.tracking                       # undone at the next hand-over
@@ -3226,7 +3524,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_chain_raw(segments=6, sps=8, n=8)  # re-pin the chain
         >>> rx.segments                       # tracking grid updated in place
         6
@@ -3247,7 +3546,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.reset()                 # abort any lock, hunt from scratch
         >>> (rx.tracking, rx.refining, rx.chip_phase)   # all cleared
         (0, 0, 0.0)
@@ -3485,7 +3785,8 @@ class AsyncDsssReceiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> tlm = Telemetry(1 << 12)
         >>> rx.set_telemetry(tlm, "rx")
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.car",
@@ -3546,7 +3847,8 @@ class AsyncDsssReceiver:
         --------
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> 1 <= rx.threads <= 4     # the default
         True
         >>> rx.set_threads(1)
@@ -3617,7 +3919,8 @@ class AsyncDsssReceiver:
         --------
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> rx.set_rank(1)
         >>> rx.rank
         1
@@ -3655,7 +3958,8 @@ class AsyncDsssReceiver:
         >>> import numpy as np
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> rx.set_exclusions(np.array([2.5, 9.0]))   # 9 folds to 2
         >>> rx.n_exclusions
         2
@@ -3719,6 +4023,22 @@ class AsyncDsssReceiver:
         ----------
         blob : bytes
             A `get_state()` blob from this type, exactly `state_bytes()` long.
+        """
+
+    @property
+    def good_frames(self) -> int:
+        """Frames given out whose check passed."""
+
+    @property
+    def bad_frames(self) -> int:
+        """Frames found whose check failed. One is counted once no good frame
+        can cover its start: at most one longest frame after it.
+        """
+
+    @property
+    def enough(self) -> int:
+        """Non-zero once `target_errors` bad frames have been counted, enough
+        for dp_async_dsss_receiver_fer() to be a good estimate.
         """
 
     @property
@@ -3931,6 +4251,116 @@ class AsyncDsssReceiver:
         steady-state measurement of a track's symbols may start.
         """
 
+    @property
+    def chip_rate(self) -> float:
+        """Chips a second the receiver was built for; worked out from the
+        carrier where 0 was given.
+        """
+
+    @property
+    def symbol_rate(self) -> float:
+        """The constructor's `symbol_rate`."""
+
+    @property
+    def sample_rate(self) -> float:
+        """Samples a second it is fed; worked out where 0 was given."""
+
+    @property
+    def m(self) -> int:
+        """The constructor's `m`."""
+
+    @property
+    def cn0_dbhz(self) -> float:
+        """Design C/N0, dB-Hz; worked out from symbol_rate where 0 was
+        given.
+        """
+
+    @property
+    def pfa(self) -> float:
+        """The constructor's `pfa`."""
+
+    @property
+    def pd(self) -> float:
+        """The constructor's `pd`."""
+
+    @property
+    def doppler_uncertainty(self) -> float:
+        """The constructor's `doppler_uncertainty`."""
+
+    @property
+    def differential(self) -> int:
+        """The constructor's `differential`."""
+
+    @property
+    def refine_max_error_db(self) -> float:
+        """The constructor's `refine_max_error_db`."""
+
+    @property
+    def refine_samples_per_symbol(self) -> int:
+        """The constructor's `refine_samples_per_symbol`."""
+
+    @property
+    def refine_design_margin_db(self) -> float:
+        """The constructor's `refine_design_margin_db`."""
+
+    @property
+    def refine_n_fft(self) -> int:
+        """The constructor's `refine_n_fft`."""
+
+    @property
+    def refine_zero_pad(self) -> int:
+        """The constructor's `refine_zero_pad`."""
+
+    @property
+    def refine_sequential(self) -> bool:
+        """The constructor's `refine_sequential`."""
+
+    @property
+    def refine_max_n_blocks(self) -> int:
+        """The constructor's `refine_max_n_blocks`."""
+
+    @property
+    def carrier_freq_hz(self) -> float:
+        """The constructor's `carrier_freq_hz`."""
+
+    @property
+    def reacquire(self) -> bool:
+        """The constructor's `reacquire`."""
+
+    @property
+    def doppler_rate(self) -> float:
+        """The constructor's `doppler_rate`."""
+
+    @property
+    def refine(self) -> bool:
+        """The constructor's `refine`."""
+
+    @property
+    def fade_hold_s(self) -> float:
+        """The hold time in force, seconds: `fade_hold_s`.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_async_dsss_receiver_set_fade_hold_s``
+            refuses the value by returning non-zero. The exception message is
+            ``fade_hold_s must be finite and >= 0, and at least one sample long
+            with reacquire on``, with the return code appended.
+        """
+    @fade_hold_s.setter
+    def fade_hold_s(self, value: float) -> None: ...
+    @property
+    def max_errors(self) -> int:
+        """Wrong bits a frame's marker may have and still be found."""
+
+    @property
+    def target_errors(self) -> int:
+        """Bad frames after which `enough` reads true."""
+
+    @property
+    def conf(self) -> float:
+        """Confidence of fer()'s interval."""
+
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
 
@@ -3981,19 +4411,22 @@ class AsyncDsssReceiver:
 
 @final
 class Ccsds415Receiver:
-    """The async DSSS receiver at the CCSDS 415.1-B-1 specification point:
-    3,000 symbols a second, a +/-1,500 Hz search, Doppler rate R_env, the
-    code-only opening of a frame as the gap, and the chip rate the carrier
-    sets. The carrier lock is designed at the Es/N0 4 dB floor whatever level
-    the signal arrives at, since a receiver is built once, for its weakest
-    signal. From when every lock flag is up and the polarity is declared, until
-    a cycle or symbol slip, the bit error rate of its data symbols is within 1
-    dB of the BPSK bound Q(sqrt(2 Es/N0)): at 99% confidence at each of 2.2 and
-    2.8 GHz and Es/N0 4, 5, 6 and 7 dB, with the carrier moving at R_env, in an
-    11 or 12 MSa/s capture; at another rate it is not measured. The code-only
-    opening of a frame, which reads closer to the bound, is not counted. How
-    often and how soon it locks, and how often it slips, are no part of that
-    figure. Every method is AsyncDsssReceiver's, and the numbers are
+    """Receive the CCSDS 415.1-B-1 link and read its frames, with only the
+    settings that link leaves open.
+
+    It is built for the specification point: 3,000 symbols a second by default,
+    a +/-1,500 Hz search, Doppler rate R_env, the code-only opening of a frame
+    as the gap, and the chip rate the carrier sets. The carrier lock is
+    designed at the Es/N0 4 dB floor whatever level the signal arrives at,
+    since a receiver is built once, for its weakest signal. From when every
+    lock flag is up and the polarity is declared, until a cycle or symbol slip,
+    the bit error rate of its data symbols is within 1 dB of the BPSK bound
+    Q(sqrt(2 Es/N0)): at 99% confidence at each of 2.2 and 2.8 GHz and Es/N0 4,
+    5, 6 and 7 dB, with the carrier moving at R_env, in an 11 or 12 MSa/s
+    capture; at another rate it is not measured. The code-only opening of a
+    frame, which reads closer to the bound, is not counted. How often and how
+    soon it locks, and how often it slips, are no part of that figure. Every
+    method is AsyncDsssReceiver's, and the numbers are
     doppler/ccsds/ccsds_415.h's.
 
     It is the `Ccsds415Receiver` view: dp_async_dsss_receiver_create() with the
@@ -4001,7 +4434,11 @@ class Ccsds415Receiver:
     dp_ccsds_415_chip_rate() at carrier_freq_hz. It is the receiver the
     harnesses measure at this point
     (docs/design/async-dsss-receiver-measurements.md), the loss by
-    `validate_async_dsss_receiver_ber`.
+    `validate_async_dsss_receiver_ber`. It reads the point's frame,
+    dp_ccsds_415_frame_default(), and holds on for #DP_CCSDS_415_FADE_HOLD_S
+    when the signal disappears, then searches again by itself;
+    dp_async_dsss_receiver_set_fade_hold_s() changes that time. For another
+    frame, or any other setting, build an AsyncDsssReceiver.
 
     Parameters
     ----------
@@ -4010,17 +4447,16 @@ class Ccsds415Receiver:
     carrier_freq_hz : float, default DP_CCSDS_415_FC_LO
         The carrier, F_fwd, Hz: 2.2e9 to 2.8e9 at the point. It sets the chip
         rate (F_fwd x 31 / 21216). Built from about 2.1004 GHz
-        (DP_CCSDS_415_RX_FC_MIN) to where the chip rate reaches sample_rate,
-        about 7.528 GHz at 11 MSa/s.
-    fade_hold_s : float, default DP_CCSDS_415_FADE_HOLD_S
-        How long to hold on when the signal disappears, in seconds: 0.3 by
-        default. After that the receiver lets go and searches again. 0 never
-        lets go.
-    refine : bool, default True
-        The refine stage on (true) or off.
+        (DP_CCSDS_415_RX_FC_MIN) at 3,000 symbols a second to where the chip
+        rate reaches sample_rate, about 7.528 GHz at 11 MSa/s.
     sample_rate : float, default DP_CCSDS_415_FS
         The rate of the samples steps() is fed, complex samples a second. The
         error rate is measured at 11 and 12 MSa/s.
+    symbol_rate : float, default DP_CCSDS_415_SYM_TEST
+        Data symbols a second: 3,000, the rate the point is tested at, by
+        default. It sets the design C/N0, 4 dB of Es/N0 at this rate. With a
+        pre-compensated signal it takes about 300 to 3,100 at 2.2 GHz and 350
+        to 3,950 at 2.8 GHz; without pre-compensation the least is higher.
     precompensated : bool, default True
         The transmitter takes the pass's Doppler out (true). False builds for
         the whole Doppler of a pass from 350 km up, 25.51 ppm of the carrier
@@ -4051,9 +4487,8 @@ class Ccsds415Receiver:
         self,
         code: npt.NDArray[np.uint8] | bytes | bytearray | memoryview,
         carrier_freq_hz: float = ...,
-        fade_hold_s: float = ...,
-        refine: bool = True,
         sample_rate: float = ...,
+        symbol_rate: float = ...,
         precompensated: bool = True,
     ) -> None: ...
     def steps(
@@ -4146,7 +4581,7 @@ class Ccsds415Receiver:
         ...      + noise.astype(np.complex64))
         >>> rx = AsyncDsssReceiver(
         ...     code, chip_rate=chip, symbol_rate=sym, sample_rate=fs,
-        ...     cn0_dbhz=cn0, doppler_uncertainty=500.0)
+        ...     cn0_dbhz=cn0, doppler_uncertainty=500.0, frame=None)
         >>> syms = [rx.steps(x[p:p + te]) for p in range(0, len(x) - te, te)]
         >>> syms = np.concatenate([s for s in syms if len(s)])
         >>> rx.tracking                  # searched, refined, now tracking
@@ -4208,6 +4643,280 @@ class Ccsds415Receiver:
         -------
         int
             Held symbols plus `P(x_len)`; SIZE_MAX if that overflows.
+        """
+
+    def frames(
+        self,
+        count: int = 1,
+        out: npt.NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """The good frames that ended in the last steps() call, one row each.
+
+        The rows are FrameReader's, with one difference: `at` is the input
+        sample the frame's marker begins at, counted from the first sample the
+        receiver was given. It is counted back from the frame's last symbol and
+        is as good as the timing loop: a small part of a symbol, more in a
+        frame that arrives while the loop is still pulling in.
+
+        A frame is given out by the call that brings its last symbol, whole and
+        checked, whatever the calls were cut into, and also when steps() still
+        holds that symbol because out was full. Frames are read from the first
+        tracked symbol on: `locked` does not have to be up.
+
+        Parameters
+        ----------
+        count : int
+            How many output samples to ask for. The call may return fewer; size
+            an `out=` buffer with the matching `_max_out()` when you need the
+            worst case.
+        out : npt.NDArray[Any] | None
+            Receives the rows.
+
+        Returns
+        -------
+        NDArray[Any]
+            Rows written, 0 for a receiver with no frame. They are valid until
+            the next steps(), reset() or set_state().
+
+            One row per `dp_frame_reader_row_t` record, with fields:
+
+            at : int
+                the marker's first bit, counted from creation or reset()
+            n_bits : int
+                bits in the frame as described, the fields ahead of the marker included
+            data_bits : int
+                bits in its data field, 0 without one
+            checked : int
+                stages undone, as FrameCheck has it
+            units : int
+                checks made: one a CRC, one a codeword; 0 when nothing in the frame can be checked
+            ok : int
+                checks that came out good
+            corrected : int
+                codewords that needed and received repair
+            symbols : int
+                symbol errors repaired: margin being spent
+            inverted : int
+                the stream was complemented there
+            passed : int
+                1 when its check passed; 0 when it has none
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> f = rx.frames()
+        >>> f["data_bits"].tolist()
+        [16, 16, 16]
+        >>> np.round(np.diff(f["at"]) * 3000 / fs).tolist()    # in symbols
+        [491.0, 491.0]
+
+        """
+
+    def frames_max_out(self) -> int:
+        """Rows dp_async_dsss_receiver_frames() has ready.
+
+        Returns
+        -------
+        int
+            The number of rows.
+        """
+
+    def frame_data(
+        self,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """A frame's payload: the bits of its data field, decoded.
+
+        Parameters
+        ----------
+        i : int
+            The frame's row in dp_async_dsss_receiver_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: the last steps() gave out no such
+            frame, the receiver has no frame or its frame no data field, or out
+            is too short.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_data
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> [np.packbits(rx.frame_data(i)).tobytes() for i in range(3)]
+        [b'CD', b'EF', b'GH']
+
+        """
+
+    def frame_data_max_out(self) -> int:
+        """Room for the data of any frame of the last steps(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def frame_bits(
+        self,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """The whole frame, decoded, in the description's own layout.
+
+        It is ready for the description's `read_field()`, and must not go
+        through its `check()` or `deframe()` again. The bits ahead of the
+        marker are the description's, not the signal's.
+
+        Parameters
+        ----------
+        i : int
+            The frame's row in dp_async_dsss_receiver_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: the last steps() gave out no such
+            frame, the receiver has no frame, or out is too short.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_bits
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> frame.read_field(rx.frame_bits(0), "scid")
+        42
+
+        """
+
+    def frame_bits_max_out(self) -> int:
+        """Room for any whole frame of the last steps(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def end(self) -> None:
+        """The recording is over: bring out what is still inside, and make
+        good_frames, bad_frames and fer() final.
+
+        A frame's last symbols are still in the receiver when its last sample
+        has gone in. This brings them out, so read frames() once more after it:
+        it has the frames that came out, as after steps(). A frame that failed
+        its check waits in no count until no good one can cover its start; it
+        counts as bad now. One the recording cut short is in no count: nobody
+        can say whether it would have been good.
+
+        The receiver then lets go of the signal, as when it is lost: it
+        searches again, or with `reacquire` off stays lost until reset(), and
+        the counts go on. The last symbols go to the frames only, not to the
+        caller, and nothing of this is in the telemetry. When no signal is held
+        there is nothing to bring out, and a search starts afresh.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> n = int(4 * frame.nbits / 3000 * fs)     # four frames, no more
+        >>> _ = rx.steps(tx.steps(n))
+        >>> len(rx.frames())
+        2
+        >>> rx.end()
+        >>> np.packbits(rx.frame_data(0)).tobytes()  # the last one
+        b'GH'
+        >>> rx.good_frames, rx.bad_frames
+        (3, 0)
+
+        """
+
+    def fer(self) -> RateInterval:
+        """Frame error rate of the frames found, with its exact interval.
+
+        dp_frame_reader_fer() over everything received since creation or the
+        last reset(), across losses of signal. Frames whose marker was missed
+        are not in it, so take it as a lower limit. A signal that is lost adds
+        to it: the frame under way counts as bad.
+
+        Returns
+        -------
+        RateInterval
+            The rate with its interval; 0 to 1 while no frame was counted.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssReceiver
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> rx = AsyncDsssReceiver(code, frame=frame, sample_rate=fs)
+        >>> _ = rx.steps(tx.steps(int(0.9 * fs)))    # the first frame passes
+        >>> r = rx.fer()
+        >>> (r.errors, r.symbols)      # none bad of three
+        (0, 3)
+
         """
 
     def seed(
@@ -4280,7 +4989,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6,
-        ...                        symbol_rate=2700.0, sample_rate=6.138e6)
+        ...                        symbol_rate=2700.0, sample_rate=6.138e6,
+        ...                        frame=None)
         >>> rx.seed(chip_phase=512.25, doppler_hz_est=-1500.0,
         ...         cn0_dbhz_est=48.0)
         >>> (rx.refining, rx.doppler_hz, rx.cn0_dbhz_est)
@@ -4329,7 +5039,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6,
-        ...                        symbol_rate=2700.0, sample_rate=6.138e6)
+        ...                        symbol_rate=2700.0, sample_rate=6.138e6,
+        ...                        frame=None)
         >>> st = rx.status()
         >>> (st.state, st.doppler_hz, st.code_locked, st.locked)   # searching
         (0, 0.0, 0, 0)
@@ -4387,7 +5098,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_search_raw(doppler_bins=1, n_noncoh=16)  # pin it
         >>> rx.refining                # still searching, on the pinned grid
         0
@@ -4439,7 +5151,8 @@ class Ccsds415Receiver:
         --------
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> rx.refine_min_blocks                     # the default floor
         7
         >>> rx.set_refine_min_blocks(12)
@@ -4511,7 +5224,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_reference(window_len=275)  # the 415 frame's window
         >>> rx.configure_reference(window_len=0)    # and off again
 
@@ -4571,7 +5285,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_lock_raw(up_thresh=0.4, down_thresh=0.2, n_looks=20,
         ...                       alpha=0.1, n_up=5, n_down=3)
         >>> rx.tracking                       # undone at the next hand-over
@@ -4625,7 +5340,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.configure_chain_raw(segments=6, sps=8, n=8)  # re-pin the chain
         >>> rx.segments                       # tracking grid updated in place
         6
@@ -4646,7 +5362,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> rx.reset()                 # abort any lock, hunt from scratch
         >>> (rx.tracking, rx.refining, rx.chip_phase)   # all cleared
         (0, 0, 0.0)
@@ -4884,7 +5601,8 @@ class Ccsds415Receiver:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> rx = AsyncDsssReceiver(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
+        ...                        sample_rate=6.138e6, doppler_uncertainty=500.0,
+        ...                        frame=None)
         >>> tlm = Telemetry(1 << 12)
         >>> rx.set_telemetry(tlm, "rx")
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.car",
@@ -4945,7 +5663,8 @@ class Ccsds415Receiver:
         --------
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> 1 <= rx.threads <= 4     # the default
         True
         >>> rx.set_threads(1)
@@ -5016,7 +5735,8 @@ class Ccsds415Receiver:
         --------
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> rx.set_rank(1)
         >>> rx.rank
         1
@@ -5054,7 +5774,8 @@ class Ccsds415Receiver:
         >>> import numpy as np
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
-        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0,
+        ...                        frame=None)
         >>> rx.set_exclusions(np.array([2.5, 9.0]))   # 9 folds to 2
         >>> rx.n_exclusions
         2
@@ -5118,6 +5839,22 @@ class Ccsds415Receiver:
         ----------
         blob : bytes
             A `get_state()` blob from this type, exactly `state_bytes()` long.
+        """
+
+    @property
+    def good_frames(self) -> int:
+        """Frames given out whose check passed."""
+
+    @property
+    def bad_frames(self) -> int:
+        """Frames found whose check failed. One is counted once no good frame
+        can cover its start: at most one longest frame after it.
+        """
+
+    @property
+    def enough(self) -> int:
+        """Non-zero once `target_errors` bad frames have been counted, enough
+        for dp_async_dsss_receiver_fer() to be a good estimate.
         """
 
     @property
@@ -5330,6 +6067,116 @@ class Ccsds415Receiver:
         steady-state measurement of a track's symbols may start.
         """
 
+    @property
+    def chip_rate(self) -> float:
+        """Chips a second the receiver was built for; worked out from the
+        carrier where 0 was given.
+        """
+
+    @property
+    def symbol_rate(self) -> float:
+        """The constructor's `symbol_rate`."""
+
+    @property
+    def sample_rate(self) -> float:
+        """Samples a second it is fed; worked out where 0 was given."""
+
+    @property
+    def m(self) -> int:
+        """The constructor's `m`."""
+
+    @property
+    def cn0_dbhz(self) -> float:
+        """Design C/N0, dB-Hz; worked out from symbol_rate where 0 was
+        given.
+        """
+
+    @property
+    def pfa(self) -> float:
+        """The constructor's `pfa`."""
+
+    @property
+    def pd(self) -> float:
+        """The constructor's `pd`."""
+
+    @property
+    def doppler_uncertainty(self) -> float:
+        """The constructor's `doppler_uncertainty`."""
+
+    @property
+    def differential(self) -> int:
+        """The constructor's `differential`."""
+
+    @property
+    def refine_max_error_db(self) -> float:
+        """The constructor's `refine_max_error_db`."""
+
+    @property
+    def refine_samples_per_symbol(self) -> int:
+        """The constructor's `refine_samples_per_symbol`."""
+
+    @property
+    def refine_design_margin_db(self) -> float:
+        """The constructor's `refine_design_margin_db`."""
+
+    @property
+    def refine_n_fft(self) -> int:
+        """The constructor's `refine_n_fft`."""
+
+    @property
+    def refine_zero_pad(self) -> int:
+        """The constructor's `refine_zero_pad`."""
+
+    @property
+    def refine_sequential(self) -> bool:
+        """The constructor's `refine_sequential`."""
+
+    @property
+    def refine_max_n_blocks(self) -> int:
+        """The constructor's `refine_max_n_blocks`."""
+
+    @property
+    def carrier_freq_hz(self) -> float:
+        """The constructor's `carrier_freq_hz`."""
+
+    @property
+    def reacquire(self) -> bool:
+        """The constructor's `reacquire`."""
+
+    @property
+    def doppler_rate(self) -> float:
+        """The constructor's `doppler_rate`."""
+
+    @property
+    def refine(self) -> bool:
+        """The constructor's `refine`."""
+
+    @property
+    def fade_hold_s(self) -> float:
+        """The hold time in force, seconds: `fade_hold_s`.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_async_dsss_receiver_set_fade_hold_s``
+            refuses the value by returning non-zero. The exception message is
+            ``fade_hold_s must be finite and >= 0, and at least one sample long
+            with reacquire on``, with the return code appended.
+        """
+    @fade_hold_s.setter
+    def fade_hold_s(self, value: float) -> None: ...
+    @property
+    def max_errors(self) -> int:
+        """Wrong bits a frame's marker may have and still be found."""
+
+    @property
+    def target_errors(self) -> int:
+        """Bad frames after which `enough` reads true."""
+
+    @property
+    def conf(self) -> float:
+        """Confidence of fer()'s interval."""
+
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
 
@@ -5380,7 +6227,11 @@ class Ccsds415Receiver:
 
 @final
 class AsyncDsssPool:
-    """Create a pool of n_receivers receivers built alike.
+    """Receive several satellites' CCSDS 415.1-B-1 links at once and read their
+    frames: `AsyncDsssPool(code)` is the whole call.
+
+    It has n_receivers receivers built alike, one for each satellite it can
+    hold. Every other argument changes something about the link.
 
     Every parameter after n_receivers and before threads is
     dp_async_dsss_receiver_create()'s, passed through to each receiver
@@ -5394,23 +6245,23 @@ class AsyncDsssPool:
     n_receivers : int, default 3
         Receivers, 1 to DP_ASYNC_DSSS_POOL_MAX_RECEIVERS; the most signals the
         pool holds at once (default 3).
-    chip_rate : float, default 1000000.0
-        Chip rate, Hz.
-    symbol_rate : float, default 1000.0
+    chip_rate : float, default 0.0
+        Chip rate, Hz; 0 takes it from carrier_freq_hz (AsyncDsssReceiver's).
+    symbol_rate : float, default DP_CCSDS_415_SYM_TEST
         Symbol rate, Hz.
     sample_rate : float, default 0.0
         The rate of the samples pushed, Hz: any ratio to chip_rate of at least
-        one, or 0 for two samples a chip (AsyncDsssReceiver's).
+        one. 0 is two samples a chip, or 11 MSa/s where chip_rate is 0 too.
     m : int, default 2
         PSK order: 2 (BPSK). Any other is refused, and why names it: QPSK and
         8PSK are not supported yet (doppler#4159).
-    cn0_dbhz : float, default 55.0
-        Design C/N0, dB-Hz.
+    cn0_dbhz : float, default 0.0
+        Design C/N0, dB-Hz; 0 is an Es/N0 of 4 dB at symbol_rate.
     pfa : float, default 1e-3
         Search false-alarm probability.
     pd : float, default 0.9
         Search detection probability.
-    doppler_uncertainty : float, default 100.0
+    doppler_uncertainty : float, default DP_CCSDS_415_SPAN_HZ
         Doppler search half-range, Hz.
     segments : int, default 4
         Dll segments per code period.
@@ -5433,16 +6284,18 @@ class AsyncDsssPool:
         Refine stage's sequential mode; acts only with the fine estimate off.
     refine_max_n_blocks : int, default 100000
         Refine stage's block cap.
-    carrier_freq_hz : float, default 0.0
+    carrier_freq_hz : float, default DP_CCSDS_415_FC_LO
         RF carrier for code aiding, Hz; 0 = none.
-    fade_hold_s : float, default 2.0
+    fade_hold_s : float, default DP_CCSDS_415_FADE_HOLD_S
         The release rule's hold time, s (default 2.0 here: a pool whose
         receivers never release never frees one). 0 = never lost.
-    reacquire : bool, default False
+    reacquire : bool, default True
         The receiver's own release-to-search.
-    code_only_s : float, default 0.0
-        Code-only window, s: sets the slow-time depth D.
-    doppler_rate : float, default 0.0
+    frame : Any, default dp_ccsds_415_frame_default ()
+        What a frame of the signals looks like, or NULL for symbols only: every
+        receiver reads its own frames, and the gap a frame opens with sets the
+        search's depth (AsyncDsssReceiver's).
+    doppler_rate : float, default DP_CCSDS_415_R_ENV_HZ_S
         Doppler rate bound, Hz/s. The receivers' carrier loops are second
         order. A rate steeper than dp_async_dsss_receiver_max_doppler_rate() is
         refused, and why gives the most they hold: 67 Hz/s at the 415.1-B-1
@@ -5451,38 +6304,31 @@ class AsyncDsssPool:
         refine on for each.
     threads : int, default 0
         Workers push() steps the receivers on, the calling thread included: 1 =
-        serial, 0 = the online cores (default). The receivers' step uses at
-        most n_receivers of them; the controller's search runs before them on
-        the same request, at most one worker a Doppler tile, with its
-        once-an-epoch stages inline and its once-a-block ones fanned when a
-        block is more than one epoch (async-dsss-receiver.md §5).
+        serial, 0 = the online cores (default). Beside the receivers at most
+        n_receivers + 1 run (one for one receiver): the controller's search is
+        one more task there. Where a dwell of the search ends it runs before
+        them instead, on the requested count. A search one epoch deep takes at
+        most one worker a Doppler tile; a deeper one fans its once-a-block
+        stages (async-dsss-receiver.md §5).
     refine : bool, default True
         The receivers' own refine: false hands a seed straight to tracking, and
         is refused, as the receiver refuses it, when the search's depth is
         under 25 (dp_async_dsss_receiver_create()). Default true.
+    max_errors : int, default -1
+        Leave them at -1, 0 and 0. Each receiver's frame reader's
+        (AsyncDsssReceiver's).
+    target_errors : int, default DP_BER_TARGET_ERRORS
+        Leave them at -1, 0 and 0. Each receiver's frame reader's
+        (AsyncDsssReceiver's).
+    conf : float, default DP_BER_CONF
+        Leave them at -1, 0 and 0. Each receiver's frame reader's
+        (AsyncDsssReceiver's).
 
     Raises
     ------
     ValueError
         If construction fails. The exception message is the reason the
-        constructor gives, or ``AsyncDsssPool: refused: either the receivers'
-        carrier lock cannot be sized at this cn0_dbhz (no count up to 10^7
-        updates detects at Pd 0.99 against Pfa 1e-3): raise cn0_dbhz; or a
-        parameter is invalid (need 1 <= n_receivers <= 16, threads >= 0, and
-        every parameter AsyncDsssReceiver takes: a code of at least 2 chips, a
-        finite chip_rate > 0, a finite symbol_rate > 0 and <= chip_rate,
-        sample_rate >= chip_rate, m = 2 (BPSK), segments >= 1, sps >= 2,
-        carrier_freq_hz 0 or finite and above sample_rate / 2, fade_hold_s >= 0
-        (and at least one input sample with reacquire),
-        refine_samples_per_symbol >= 1, refine_n_fft >= 1, refine_zero_pad >=
-        1; and for the searcher a finite cn0_dbhz, 0 < pfa < 1, 0 < pd < 1, a
-        finite doppler_uncertainty >= 0; refine false needs a search at least 1
-        / bn code periods deep, bn the carrier loop's (about 101 / 135 at the
-        415.1-B-1 floor); a symbol of at least a code period; with refine, a
-        fine hand-over whose estimate is within
-        DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger
-        refine_max_error_db gives it fewer sums a code period)`` when it gives
-        none.
+        constructor gives, or ``AsyncDsssPool: refused`` when it gives none.
 
     Examples
     --------
@@ -5492,13 +6338,15 @@ class AsyncDsssPool:
     >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
     >>> pool = AsyncDsssPool(code, n_receivers=3, chip_rate=3.069e6,
     ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-    ...                      doppler_uncertainty=500.0, threads=1)
+    ...                      doppler_uncertainty=500.0, threads=1,
+    ...                      frame=None)
     >>> (pool.n_receivers, pool.threads, pool.coherent_bins)
     (3, 1, 1)
-    >>> AsyncDsssPool(code, n_receivers=17)    # one rank per peak: 16 at most
+    >>> # one receiver for each peak of the search, and it gives 16
+    >>> AsyncDsssPool(code, n_receivers=17, frame=None)
     Traceback (most recent call last):
         ...
-    ValueError: AsyncDsssPool: refused: ...
+    ValueError: n_receivers is 17 and must be 1 to 16: ...
 
     """
 
@@ -5506,14 +6354,14 @@ class AsyncDsssPool:
         self,
         code: npt.NDArray[np.uint8] | bytes | bytearray | memoryview,
         n_receivers: int = 3,
-        chip_rate: float = 1000000.0,
-        symbol_rate: float = 1000.0,
+        chip_rate: float = 0.0,
+        symbol_rate: float = ...,
         sample_rate: float = 0.0,
         m: int = 2,
-        cn0_dbhz: float = 55.0,
+        cn0_dbhz: float = 0.0,
         pfa: float = 1e-3,
         pd: float = 0.9,
-        doppler_uncertainty: float = 100.0,
+        doppler_uncertainty: float = ...,
         segments: int = 4,
         sps: int = 8,
         differential: int = 0,
@@ -5524,13 +6372,16 @@ class AsyncDsssPool:
         refine_zero_pad: int = 8,
         refine_sequential: bool = False,
         refine_max_n_blocks: int = 100000,
-        carrier_freq_hz: float = 0.0,
-        fade_hold_s: float = 2.0,
-        reacquire: bool = False,
-        code_only_s: float = 0.0,
-        doppler_rate: float = 0.0,
+        carrier_freq_hz: float = ...,
+        fade_hold_s: float = ...,
+        reacquire: bool = True,
+        frame: object | None = ...,
+        doppler_rate: float = ...,
         threads: int = 0,
         refine: bool = True,
+        max_errors: int = -1,
+        target_errors: int = ...,
+        conf: float = ...,
     ) -> None: ...
     def push(self, x: npt.NDArray[np.complex64]) -> int:
         """Step every receiver on one block, running the controller at every
@@ -5564,7 +6415,7 @@ class AsyncDsssPool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> pool.push(np.zeros(2046, dtype=np.complex64))
         0
 
@@ -5596,7 +6447,7 @@ class AsyncDsssPool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> (pool.status(0).state, pool.status(2).state)  # 3 idle; 2 is past
         (3, -1)
 
@@ -5635,7 +6486,7 @@ class AsyncDsssPool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> _ = pool.push(np.zeros(2046, dtype=np.complex64))
         >>> pool.symbols(0).size                    # idle: nothing yet
         0
@@ -5653,6 +6504,371 @@ class AsyncDsssPool:
             before the first push and after reset() or set_state().
         """
 
+    def frames(
+        self,
+        receiver: int,
+        out: npt.NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """The good frames of one receiver that ended in the last push(), one
+        row each.
+
+        The rows are dp_async_dsss_receiver_frames()'s: `at` is the input
+        sample the frame's marker begins at, counted from the first sample the
+        pool was given, and alike for all receivers. A push replaces the rows,
+        and set_state() and reset() clear them.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+        out : npt.NDArray[Any] | None
+            Receives the rows.
+
+        Returns
+        -------
+        NDArray[Any]
+            Rows written; 0 for a receiver past the pool and for a pool with no
+            frame.
+
+            One row per `dp_frame_reader_row_t` record, with fields:
+
+            at : int
+                the marker's first bit, counted from creation or reset()
+            n_bits : int
+                bits in the frame as described, the fields ahead of the marker included
+            data_bits : int
+                bits in its data field, 0 without one
+            checked : int
+                stages undone, as FrameCheck has it
+            units : int
+                checks made: one a CRC, one a codeword; 0 when nothing in the frame can be checked
+            ok : int
+                checks that came out good
+            corrected : int
+                codewords that needed and received repair
+            symbols : int
+                symbol errors repaired: margin being spent
+            inverted : int
+                the stream was complemented there
+            passed : int
+                1 when its check passed; 0 when it has none
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> f = pool.frames(0)
+        >>> f["data_bits"].tolist()
+        [16, 16, 16]
+        >>> np.round(np.diff(f["at"]) * 3000 / fs).tolist()    # in symbols
+        [491.0, 491.0]
+
+        """
+
+    def frames_max_out(self) -> int:
+        """The most rows frames() can return: the largest count any receiver
+        has for the last push().
+
+        Returns
+        -------
+        int
+            The number of rows.
+        """
+
+    def frame_data(
+        self,
+        receiver: int,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """A frame's payload: the bits of its data field, decoded.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+        i : int
+            The frame's row in dp_async_dsss_pool_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: no such receiver, or what
+            dp_async_dsss_receiver_frame_data() refuses.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_data
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> [np.packbits(pool.frame_data(0, i)).tobytes() for i in range(3)]
+        [b'CD', b'EF', b'GH']
+
+        """
+
+    def frame_data_max_out(self) -> int:
+        """Room for the data of any frame of the last push(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def frame_bits(
+        self,
+        receiver: int,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """The whole frame, decoded, as dp_async_dsss_receiver_frame_bits()
+        gives it.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+        i : int
+            The frame's row in dp_async_dsss_pool_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: no such receiver, or what
+            dp_async_dsss_receiver_frame_bits() refuses.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_bits
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> frame.read_field(pool.frame_bits(0, 0), "scid")
+        42
+
+        """
+
+    def frame_bits_max_out(self) -> int:
+        """Room for any whole frame of the last push(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def end(self) -> None:
+        """The recording is over: bring out what is still inside, and make
+        every receiver's good_frames(), bad_frames() and fer() final.
+
+        dp_async_dsss_receiver_end() on each receiver that holds a signal,
+        after the samples push() was still holding back. Read frames() once
+        more after it. Every receiver is then free, and the counts go on;
+        `released_lost` counts each signal this let go. What is pushed next is
+        searched afresh, also when no receiver held a signal yet.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> n = int(4 * frame.nbits / 3000 * fs)      # four frames, no more
+        >>> _ = pool.push(tx.steps(n))
+        >>> len(pool.frames(0))
+        2
+        >>> pool.end()
+        >>> np.packbits(pool.frame_data(0, 0)).tobytes()  # the last one
+        b'GH'
+        >>> pool.good_frames(0), pool.bad_frames(0)
+        (3, 0)
+
+        """
+
+    def fer(self, receiver: int) -> RateInterval:
+        """One receiver's frame error rate, with its exact interval:
+        dp_async_dsss_receiver_fer(), a lower limit.
+
+        It runs from creation or the last reset() over every signal the
+        receiver has held, through the pool's releases. While two receivers
+        hold one signal, until the pool drops one, both count its frames.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        RateInterval
+            The rate with its interval; 0 to 1 while no frame was counted, and
+            for a receiver past the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> r = pool.fer(0)
+        >>> (r.errors, r.symbols)      # none bad of three
+        (0, 3)
+
+        """
+
+    def good_frames(self, receiver: int) -> int:
+        """Frames one receiver gave out whose check passed.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        int
+            The count since creation or the last reset(); 0 for a receiver past
+            the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> pool.good_frames(0)
+        3
+
+        """
+
+    def bad_frames(self, receiver: int) -> int:
+        """Frames one receiver found whose check failed.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        int
+            The count since creation or the last reset(); 0 for a receiver past
+            the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> pool.bad_frames(0)
+        0
+
+        """
+
+    def enough(self, receiver: int) -> int:
+        """Non-zero once one receiver has counted `target_errors` bad frames,
+        enough for its fer() to be a good estimate.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        int
+            0 or 1; 0 for a receiver past the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> pool.enough(0)          # it waits for 200 bad frames
+        0
+
+        """
+
     def reset(self) -> None:
         """Every receiver back to idle and the search to no exclusions; the
         clock, the release counts, the search's period count and the ghost
@@ -5665,7 +6881,8 @@ class AsyncDsssPool:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                      sample_rate=6.138e6, doppler_uncertainty=500.0, threads=1)
+        ...                      sample_rate=6.138e6, doppler_uncertainty=500.0, threads=1,
+        ...                      frame=None)
         >>> _ = pool.push(np.zeros(2046, dtype=np.complex64))
         >>> pool.samples
         2046
@@ -5685,7 +6902,9 @@ class AsyncDsssPool:
         Parameters
         ----------
         n : int
-            1 = serial, 0 = the online cores; at most n_receivers run.
+            1 = serial, 0 = the online cores. Beside the receivers at most
+            n_receivers + 1 run (1 for one receiver); where a dwell of the
+            search ends, the search uses the requested count.
 
         Raises
         ------
@@ -5703,7 +6922,7 @@ class AsyncDsssPool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0)
+        ...                      doppler_uncertainty=500.0, frame=None)
         >>> pool.set_threads(1)
         >>> pool.threads
         1
@@ -5764,7 +6983,7 @@ class AsyncDsssPool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> tlm = Telemetry(1 << 16)
         >>> pool.set_telemetry(tlm, "pool")
         >>> sorted(p for p in tlm.probe_names if p.endswith(".state"))
@@ -5834,8 +7053,9 @@ class AsyncDsssPool:
     @property
     def threads(self) -> int:
         """Workers push() steps the receivers on, the calling thread included:
-        what set_threads() asked for, at most n_receivers, and the online cores
-        for 0.
+        what set_threads() asked for, at most n_receivers + 1 (1 for one
+        receiver), and the online cores for 0. Where a dwell of the search
+        ends, the search uses the requested count instead.
         """
 
     @property
@@ -5850,7 +7070,7 @@ class AsyncDsssPool:
 
     @property
     def released_lost(self) -> int:
-        """Tracks that ended by the release rule."""
+        """Tracks that ended by the release rule, or by end()."""
 
     @property
     def released_duplicate(self) -> int:
@@ -5877,13 +7097,133 @@ class AsyncDsssPool:
         --------
         >>> import numpy as np
         >>> from doppler.dsss import Ccsds415Pool
-        >>> from doppler.wfm import Gold
+        >>> from doppler.wfm import Ccsds415Frame, Gold
         >>> pool = Ccsds415Pool(np.asarray(Gold().generate(1023), np.uint8),
         ...                     n_receivers=1, threads=1)
         >>> pool.search_periods
         0
 
         """
+
+    @property
+    def chip_rate(self) -> float:
+        """Chips a second the receiver was built for; worked out from the
+        carrier where 0 was given.
+        """
+
+    @property
+    def symbol_rate(self) -> float:
+        """The constructor's `symbol_rate`."""
+
+    @property
+    def sample_rate(self) -> float:
+        """Samples a second it is fed; worked out where 0 was given."""
+
+    @property
+    def m(self) -> int:
+        """The constructor's `m`."""
+
+    @property
+    def cn0_dbhz(self) -> float:
+        """Design C/N0, dB-Hz; worked out from symbol_rate where 0 was
+        given.
+        """
+
+    @property
+    def pfa(self) -> float:
+        """The constructor's `pfa`."""
+
+    @property
+    def pd(self) -> float:
+        """The constructor's `pd`."""
+
+    @property
+    def doppler_uncertainty(self) -> float:
+        """The constructor's `doppler_uncertainty`."""
+
+    @property
+    def segments(self) -> int:
+        """The constructor's `segments`."""
+
+    @property
+    def sps(self) -> int:
+        """The constructor's `sps`."""
+
+    @property
+    def differential(self) -> int:
+        """The constructor's `differential`."""
+
+    @property
+    def refine_max_error_db(self) -> float:
+        """The constructor's `refine_max_error_db`."""
+
+    @property
+    def refine_samples_per_symbol(self) -> int:
+        """The constructor's `refine_samples_per_symbol`."""
+
+    @property
+    def refine_design_margin_db(self) -> float:
+        """The constructor's `refine_design_margin_db`."""
+
+    @property
+    def refine_n_fft(self) -> int:
+        """The constructor's `refine_n_fft`."""
+
+    @property
+    def refine_zero_pad(self) -> int:
+        """The constructor's `refine_zero_pad`."""
+
+    @property
+    def refine_sequential(self) -> bool:
+        """The constructor's `refine_sequential`."""
+
+    @property
+    def refine_max_n_blocks(self) -> int:
+        """The constructor's `refine_max_n_blocks`."""
+
+    @property
+    def carrier_freq_hz(self) -> float:
+        """The constructor's `carrier_freq_hz`."""
+
+    @property
+    def reacquire(self) -> bool:
+        """The constructor's `reacquire`."""
+
+    @property
+    def doppler_rate(self) -> float:
+        """The constructor's `doppler_rate`."""
+
+    @property
+    def refine(self) -> bool:
+        """The constructor's `refine`."""
+
+    @property
+    def fade_hold_s(self) -> float:
+        """The hold time in force, seconds: `fade_hold_s`.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_async_dsss_pool_set_fade_hold_s`` refuses
+            the value by returning non-zero. The exception message is
+            ``fade_hold_s must be finite and >= 0, and at least one sample long
+            with reacquire on``, with the return code appended.
+        """
+    @fade_hold_s.setter
+    def fade_hold_s(self, value: float) -> None: ...
+    @property
+    def max_errors(self) -> int:
+        """Wrong bits a frame's marker may have and still be found, the same
+        for every receiver.
+        """
+
+    @property
+    def target_errors(self) -> int:
+        """Bad frames after which `enough` reads true."""
+
+    @property
+    def conf(self) -> float:
+        """Confidence of fer()'s interval."""
 
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
@@ -5934,9 +7274,10 @@ class AsyncDsssPool:
 
 @final
 class Ccsds415Pool:
-    """A pool of async DSSS receivers at the CCSDS 415.1-B-1 specification
-    point, each as Ccsds415Receiver builds one; the numbers are
-    doppler/ccsds/ccsds_415.h's. Every method is AsyncDsssPool's.
+    """Receive several satellites' CCSDS 415.1-B-1 links at once and read their
+    frames, with only the settings that link leaves open. Each receiver is as
+    Ccsds415Receiver builds one; the numbers are doppler/ccsds/ccsds_415.h's.
+    Every method is AsyncDsssPool's.
 
     dp_async_dsss_pool_create() with the arguments dp_ccsds_415_rx() fills, as
     dp_async_dsss_receiver_create_ccsds415() reads them for one receiver, and
@@ -5944,7 +7285,10 @@ class Ccsds415Pool:
     code-only window (dp_async_dsss_receiver_configure_reference()).
     status().polarity_known says when; until then its symbols may be inverted.
     A released receiver forgets the sign, so the next signal it takes starts
-    without one.
+    without one. One is released when its symbol lock has been down for
+    #DP_CCSDS_415_FADE_HOLD_S, whatever its code lock says;
+    dp_async_dsss_pool_set_fade_hold_s() changes that time. For another frame,
+    or any other setting, build an AsyncDsssPool.
 
     Parameters
     ----------
@@ -5954,17 +7298,15 @@ class Ccsds415Pool:
         Receivers in the pool.
     carrier_freq_hz : float, default DP_CCSDS_415_FC_LO
         The carrier, F_fwd, Hz: 2.2e9 to 2.8e9 at the point.
-    fade_hold_s : float, default DP_CCSDS_415_FADE_HOLD_S
-        How long a receiver holds on when its signal disappears, in seconds:
-        0.3 by default. After that it lets go and is free for another signal. 0
-        never lets go.
-    threads : int, default 0
-        Worker threads; 0 is the pool's own choice.
-    refine : bool, default True
-        The refine stage on (true) or off.
     sample_rate : float, default DP_CCSDS_415_FS
         The rate of the samples push() is fed, complex samples a second. The
         error rate is measured at 11 MSa/s only.
+    symbol_rate : float, default DP_CCSDS_415_SYM_TEST
+        Data symbols a second: 3,000, the rate the point is tested at, by
+        default. It sets the design C/N0, 4 dB of Es/N0 at this rate. It takes
+        about 1,450 to 3,100 at 2.2 GHz and 1,550 to 3,950 at 2.8 GHz.
+    threads : int, default 0
+        Worker threads; 0 is the pool's own choice.
 
     Raises
     ------
@@ -5990,10 +7332,9 @@ class Ccsds415Pool:
         code: npt.NDArray[np.uint8] | bytes | bytearray | memoryview,
         n_receivers: int = 3,
         carrier_freq_hz: float = ...,
-        fade_hold_s: float = ...,
-        threads: int = 0,
-        refine: bool = True,
         sample_rate: float = ...,
+        symbol_rate: float = ...,
+        threads: int = 0,
     ) -> None: ...
     def push(self, x: npt.NDArray[np.complex64]) -> int:
         """Step every receiver on one block, running the controller at every
@@ -6027,7 +7368,7 @@ class Ccsds415Pool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> pool.push(np.zeros(2046, dtype=np.complex64))
         0
 
@@ -6059,7 +7400,7 @@ class Ccsds415Pool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> (pool.status(0).state, pool.status(2).state)  # 3 idle; 2 is past
         (3, -1)
 
@@ -6098,7 +7439,7 @@ class Ccsds415Pool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> _ = pool.push(np.zeros(2046, dtype=np.complex64))
         >>> pool.symbols(0).size                    # idle: nothing yet
         0
@@ -6116,6 +7457,371 @@ class Ccsds415Pool:
             before the first push and after reset() or set_state().
         """
 
+    def frames(
+        self,
+        receiver: int,
+        out: npt.NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """The good frames of one receiver that ended in the last push(), one
+        row each.
+
+        The rows are dp_async_dsss_receiver_frames()'s: `at` is the input
+        sample the frame's marker begins at, counted from the first sample the
+        pool was given, and alike for all receivers. A push replaces the rows,
+        and set_state() and reset() clear them.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+        out : npt.NDArray[Any] | None
+            Receives the rows.
+
+        Returns
+        -------
+        NDArray[Any]
+            Rows written; 0 for a receiver past the pool and for a pool with no
+            frame.
+
+            One row per `dp_frame_reader_row_t` record, with fields:
+
+            at : int
+                the marker's first bit, counted from creation or reset()
+            n_bits : int
+                bits in the frame as described, the fields ahead of the marker included
+            data_bits : int
+                bits in its data field, 0 without one
+            checked : int
+                stages undone, as FrameCheck has it
+            units : int
+                checks made: one a CRC, one a codeword; 0 when nothing in the frame can be checked
+            ok : int
+                checks that came out good
+            corrected : int
+                codewords that needed and received repair
+            symbols : int
+                symbol errors repaired: margin being spent
+            inverted : int
+                the stream was complemented there
+            passed : int
+                1 when its check passed; 0 when it has none
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> f = pool.frames(0)
+        >>> f["data_bits"].tolist()
+        [16, 16, 16]
+        >>> np.round(np.diff(f["at"]) * 3000 / fs).tolist()    # in symbols
+        [491.0, 491.0]
+
+        """
+
+    def frames_max_out(self) -> int:
+        """The most rows frames() can return: the largest count any receiver
+        has for the last push().
+
+        Returns
+        -------
+        int
+            The number of rows.
+        """
+
+    def frame_data(
+        self,
+        receiver: int,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """A frame's payload: the bits of its data field, decoded.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+        i : int
+            The frame's row in dp_async_dsss_pool_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: no such receiver, or what
+            dp_async_dsss_receiver_frame_data() refuses.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_data
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> [np.packbits(pool.frame_data(0, i)).tobytes() for i in range(3)]
+        [b'CD', b'EF', b'GH']
+
+        """
+
+    def frame_data_max_out(self) -> int:
+        """Room for the data of any frame of the last push(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def frame_bits(
+        self,
+        receiver: int,
+        i: int,
+        out: npt.NDArray[np.uint8] | None = None,
+    ) -> NDArray[np.uint8]:
+        """The whole frame, decoded, as dp_async_dsss_receiver_frame_bits()
+        gives it.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+        i : int
+            The frame's row in dp_async_dsss_pool_frames().
+        out : npt.NDArray[np.uint8] | None
+            Receives the bits, one per byte.
+
+        Returns
+        -------
+        NDArray[np.uint8]
+            Bits written, or 0 with why set: no such receiver, or what
+            dp_async_dsss_receiver_frame_bits() refuses.
+
+        Raises
+        ------
+        ValueError
+            If the C call writes no output. Its return value is a count, so a
+            zero-length result is a REFUSAL rather than an empty answer. The
+            exception message is the reason the C call gives, or ``frame_bits
+            failed`` when it gives none.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> frame.read_field(pool.frame_bits(0, 0), "scid")
+        42
+
+        """
+
+    def frame_bits_max_out(self) -> int:
+        """Room for any whole frame of the last push(), in bits.
+
+        Returns
+        -------
+        int
+            The length of the longest.
+        """
+
+    def end(self) -> None:
+        """The recording is over: bring out what is still inside, and make
+        every receiver's good_frames(), bad_frames() and fer() final.
+
+        dp_async_dsss_receiver_end() on each receiver that holds a signal,
+        after the samples push() was still holding back. Read frames() once
+        more after it. Every receiver is then free, and the counts go on;
+        `released_lost` counts each signal this let go. What is pushed next is
+        searched afresh, also when no receiver held a signal yet.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> n = int(4 * frame.nbits / 3000 * fs)      # four frames, no more
+        >>> _ = pool.push(tx.steps(n))
+        >>> len(pool.frames(0))
+        2
+        >>> pool.end()
+        >>> np.packbits(pool.frame_data(0, 0)).tobytes()  # the last one
+        b'GH'
+        >>> pool.good_frames(0), pool.bad_frames(0)
+        (3, 0)
+
+        """
+
+    def fer(self, receiver: int) -> RateInterval:
+        """One receiver's frame error rate, with its exact interval:
+        dp_async_dsss_receiver_fer(), a lower limit.
+
+        It runs from creation or the last reset() over every signal the
+        receiver has held, through the pool's releases. While two receivers
+        hold one signal, until the pool drops one, both count its frames.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        RateInterval
+            The rate with its interval; 0 to 1 while no frame was counted, and
+            for a receiver past the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> r = pool.fer(0)
+        >>> (r.errors, r.symbols)      # none bad of three
+        (0, 3)
+
+        """
+
+    def good_frames(self, receiver: int) -> int:
+        """Frames one receiver gave out whose check passed.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        int
+            The count since creation or the last reset(); 0 for a receiver past
+            the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> pool.good_frames(0)
+        3
+
+        """
+
+    def bad_frames(self, receiver: int) -> int:
+        """Frames one receiver found whose check failed.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        int
+            The count since creation or the last reset(); 0 for a receiver past
+            the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> pool.bad_frames(0)
+        0
+
+        """
+
+    def enough(self, receiver: int) -> int:
+        """Non-zero once one receiver has counted `target_errors` bad frames,
+        enough for its fer() to be a good estimate.
+
+        Parameters
+        ----------
+        receiver : int
+            0 to n_receivers - 1.
+
+        Returns
+        -------
+        int
+            0 or 1; 0 for a receiver past the pool.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.ccsds import ccsds415_chip_rate
+        >>> from doppler.dsss import AsyncDsssPool
+        >>> from doppler.wfm import Ccsds415Frame, Gold, Synth
+        >>> code, frame = Gold().generate(1023), Ccsds415Frame(2)
+        >>> fs = 2 * ccsds415_chip_rate(2.2e9)
+        >>> data = np.unpackbits(np.frombuffer(b"ABCDEFGH", np.uint8))
+        >>> tx = Synth(type="dsss", fs=fs, sps=2, symbol_rate=3000.0,
+        ...            data_code=code, frame=frame, data=data)
+        >>> pool = AsyncDsssPool(code, frame=frame, sample_rate=fs)
+        >>> _ = pool.push(tx.steps(int(0.9 * fs)))   # the first frame passes
+        >>> pool.enough(0)          # it waits for 200 bad frames
+        0
+
+        """
+
     def reset(self) -> None:
         """Every receiver back to idle and the search to no exclusions; the
         clock, the release counts, the search's period count and the ghost
@@ -6128,7 +7834,8 @@ class Ccsds415Pool:
         >>> from doppler.wfm import Gold
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, chip_rate=3.069e6, symbol_rate=2700.0,
-        ...                      sample_rate=6.138e6, doppler_uncertainty=500.0, threads=1)
+        ...                      sample_rate=6.138e6, doppler_uncertainty=500.0, threads=1,
+        ...                      frame=None)
         >>> _ = pool.push(np.zeros(2046, dtype=np.complex64))
         >>> pool.samples
         2046
@@ -6148,7 +7855,9 @@ class Ccsds415Pool:
         Parameters
         ----------
         n : int
-            1 = serial, 0 = the online cores; at most n_receivers run.
+            1 = serial, 0 = the online cores. Beside the receivers at most
+            n_receivers + 1 run (1 for one receiver); where a dwell of the
+            search ends, the search uses the requested count.
 
         Raises
         ------
@@ -6166,7 +7875,7 @@ class Ccsds415Pool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0)
+        ...                      doppler_uncertainty=500.0, frame=None)
         >>> pool.set_threads(1)
         >>> pool.threads
         1
@@ -6227,7 +7936,7 @@ class Ccsds415Pool:
         >>> code = np.asarray(Gold().generate(1023)).astype(np.uint8)
         >>> pool = AsyncDsssPool(code, n_receivers=2, chip_rate=3.069e6,
         ...                      symbol_rate=2700.0, sample_rate=6.138e6,
-        ...                      doppler_uncertainty=500.0, threads=1)
+        ...                      doppler_uncertainty=500.0, threads=1, frame=None)
         >>> tlm = Telemetry(1 << 16)
         >>> pool.set_telemetry(tlm, "pool")
         >>> sorted(p for p in tlm.probe_names if p.endswith(".state"))
@@ -6295,8 +8004,9 @@ class Ccsds415Pool:
     @property
     def threads(self) -> int:
         """Workers push() steps the receivers on, the calling thread included:
-        what set_threads() asked for, at most n_receivers, and the online cores
-        for 0.
+        what set_threads() asked for, at most n_receivers + 1 (1 for one
+        receiver), and the online cores for 0. Where a dwell of the search
+        ends, the search uses the requested count instead.
         """
 
     @property
@@ -6311,7 +8021,7 @@ class Ccsds415Pool:
 
     @property
     def released_lost(self) -> int:
-        """Tracks that ended by the release rule."""
+        """Tracks that ended by the release rule, or by end()."""
 
     @property
     def released_duplicate(self) -> int:
@@ -6338,13 +8048,133 @@ class Ccsds415Pool:
         --------
         >>> import numpy as np
         >>> from doppler.dsss import Ccsds415Pool
-        >>> from doppler.wfm import Gold
+        >>> from doppler.wfm import Ccsds415Frame, Gold
         >>> pool = Ccsds415Pool(np.asarray(Gold().generate(1023), np.uint8),
         ...                     n_receivers=1, threads=1)
         >>> pool.search_periods
         0
 
         """
+
+    @property
+    def chip_rate(self) -> float:
+        """Chips a second the receiver was built for; worked out from the
+        carrier where 0 was given.
+        """
+
+    @property
+    def symbol_rate(self) -> float:
+        """The constructor's `symbol_rate`."""
+
+    @property
+    def sample_rate(self) -> float:
+        """Samples a second it is fed; worked out where 0 was given."""
+
+    @property
+    def m(self) -> int:
+        """The constructor's `m`."""
+
+    @property
+    def cn0_dbhz(self) -> float:
+        """Design C/N0, dB-Hz; worked out from symbol_rate where 0 was
+        given.
+        """
+
+    @property
+    def pfa(self) -> float:
+        """The constructor's `pfa`."""
+
+    @property
+    def pd(self) -> float:
+        """The constructor's `pd`."""
+
+    @property
+    def doppler_uncertainty(self) -> float:
+        """The constructor's `doppler_uncertainty`."""
+
+    @property
+    def segments(self) -> int:
+        """The constructor's `segments`."""
+
+    @property
+    def sps(self) -> int:
+        """The constructor's `sps`."""
+
+    @property
+    def differential(self) -> int:
+        """The constructor's `differential`."""
+
+    @property
+    def refine_max_error_db(self) -> float:
+        """The constructor's `refine_max_error_db`."""
+
+    @property
+    def refine_samples_per_symbol(self) -> int:
+        """The constructor's `refine_samples_per_symbol`."""
+
+    @property
+    def refine_design_margin_db(self) -> float:
+        """The constructor's `refine_design_margin_db`."""
+
+    @property
+    def refine_n_fft(self) -> int:
+        """The constructor's `refine_n_fft`."""
+
+    @property
+    def refine_zero_pad(self) -> int:
+        """The constructor's `refine_zero_pad`."""
+
+    @property
+    def refine_sequential(self) -> bool:
+        """The constructor's `refine_sequential`."""
+
+    @property
+    def refine_max_n_blocks(self) -> int:
+        """The constructor's `refine_max_n_blocks`."""
+
+    @property
+    def carrier_freq_hz(self) -> float:
+        """The constructor's `carrier_freq_hz`."""
+
+    @property
+    def reacquire(self) -> bool:
+        """The constructor's `reacquire`."""
+
+    @property
+    def doppler_rate(self) -> float:
+        """The constructor's `doppler_rate`."""
+
+    @property
+    def refine(self) -> bool:
+        """The constructor's `refine`."""
+
+    @property
+    def fade_hold_s(self) -> float:
+        """The hold time in force, seconds: `fade_hold_s`.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_async_dsss_pool_set_fade_hold_s`` refuses
+            the value by returning non-zero. The exception message is
+            ``fade_hold_s must be finite and >= 0, and at least one sample long
+            with reacquire on``, with the return code appended.
+        """
+    @fade_hold_s.setter
+    def fade_hold_s(self, value: float) -> None: ...
+    @property
+    def max_errors(self) -> int:
+        """Wrong bits a frame's marker may have and still be found, the same
+        for every receiver.
+        """
+
+    @property
+    def target_errors(self) -> int:
+        """Bad frames after which `enough` reads true."""
+
+    @property
+    def conf(self) -> float:
+        """Confidence of fer()'s interval."""
 
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
@@ -6427,13 +8257,17 @@ class DsssBurstReceiver:
     cn0_dbhz : float, default DP_CORRELATOR_CN0_NONE
         design C/N0 for the acquisition, dB-Hz (or NaN).
     doppler_uncertainty : float, default 0.0
-        the Doppler span to search, cycles/sample.
+        Doppler search half-range, Hz (0 = native, half a cycle a code period).
     pfa : float, default 1e-3
         false-alarm probability, in (0, 1).
     pd : float, default 0.9
         detection probability, in (0, 1).
     carrier_hz : float, default 0.0
-        the carrier the baseband is offset by, Hz.
+        the RF carrier, Hz: the chip clock then moves with the Doppler found,
+        and the window captured for a burst holds the longest one in the range
+        searched. 0 = the clock is taken as nominal. Any other value must be
+        above the Doppler range searched, which is doppler_uncertainty and at
+        least half a cycle a code period.
     max_rate : float, default 0.0
         the Doppler rate expected, cycles/sample^2.
     est_segments : int, default 10
@@ -6444,10 +8278,11 @@ class DsssBurstReceiver:
     ValueError
         If construction fails. The exception message is ``DsssBurstReceiver:
         invalid parameter (need non-empty acq_code/data_code, reps >= 1, spc >=
-        1, chip_rate > 0, cn0_dbhz finite or NaN, 0 < pfa < 1, 0 < pd < 1) or a
-        frame description whose first field is not known bits (empty, derived
-        by a stage, a data field, covered by a stage, or named "preamble"), or
-        whose stages emit a new stream (a convolutional code)``.
+        1, chip_rate > 0, cn0_dbhz finite or NaN, 0 < pfa < 1, 0 < pd < 1, and
+        carrier_hz 0 or above the Doppler range searched) or a frame
+        description whose first field is not known bits (empty, derived by a
+        stage, a data field, covered by a stage, or named "preamble"), or whose
+        stages emit a new stream (a convolutional code)``.
 
     Examples
     --------
@@ -6559,9 +8394,9 @@ class DsssBurstReceiver:
         """Max bits push() can write for an input of x_len samples.
 
         push() returns EVERY burst it completed, so the bound scales with the
-        input: distinct bursts cannot overlap, so they are at least `burst_len`
+        input: distinct bursts cannot overlap, so they are at least one window
         apart, and a push of x_len samples can complete at most
-        `x_len/burst_len + 1` of them -- plus every detection already queued
+        `x_len/window_len + 1` of them -- plus every detection already queued
         from an earlier call, which is `q_cap`.
 
         Parameters
@@ -6572,7 +8407,7 @@ class DsssBurstReceiver:
         Returns
         -------
         int
-            `(x_len/burst_len + 1 + q_cap) * frame_syms`.
+            `(x_len/window_len + 1 + q_cap) * frame_syms`.
         """
 
     def llrs(
@@ -6670,6 +8505,11 @@ class DsssBurstReceiver:
         and still describe the LAST burst, but they cannot speak for the
         others.
 
+        `checked`, `units`, `ok`, `corrected` and `symbols` are what the
+        frame's own `check()` counts. With an outer code, `symbols` rises
+        before frames are lost. The bits push() returned are as received, not
+        repaired: `deframe()` gives the repaired ones.
+
         Valid until the next push(), reset() or set_state(). Deliberately not
         serialized: it describes one call, and keeping it out of the blob is
         what holds state_bytes() to a pure function of configuration.
@@ -6707,7 +8547,17 @@ class DsssBurstReceiver:
             demod_timing_chips : float
                 Start error the demod measured, chips.
             frame_valid : int
-                The frame passed its error detection.
+                1 when every check in the frame came out good, a repaired codeword included. 0 when one did not, or the frame has none.
+            checked : int
+                stages undone, as FrameCheck has it
+            units : int
+                checks made: one a CRC, one a codeword; 0 when nothing in the frame can be checked
+            ok : int
+                checks that came out good
+            corrected : int
+                codewords that needed and received repair
+            symbols : int
+                symbol errors repaired: margin being spent
 
         Examples
         --------
@@ -6917,14 +8767,14 @@ class DsssBurstReceiver:
 
     @property
     def frame_valid(self) -> bool:
-        """Whether the most recent window's frame passed its error detection --
-        the frame description's CRC stage covered it. The verdict that decides
-        whether the window OWNS its span: a failed window is given back to the
-        capture (`release`), so a decoy ahead of a real burst cannot swallow it
-        (doppler#1181). The verdict is the frame description's own, so a frame
-        whose description has no CRC stage is never valid -- its bits are still
-        returned, and every window is released (doppler#1769). Per burst, read
-        `events()['frame_valid']`.
+        """Whether the most recent window's frame passed its check: the verdict
+        of the frame's own `check()`, with a randomizer undone and a codeword
+        repaired where it can be. The verdict that decides whether the window
+        OWNS its span: a failed window is given back to the capture
+        (`release`), so a decoy ahead of a real burst cannot swallow it
+        (doppler#1181). A frame with nothing to check is never valid: its bits
+        are still returned, and every window is released (doppler#1769). Per
+        burst, read `events()['frame_valid']`.
         """
 
     @property
@@ -6933,7 +8783,9 @@ class DsssBurstReceiver:
 
         The number a caller placing bursts actually wants, derived by the capture
         rather than left as a rule to apply: `refine_span + reps*code_period -
-        burst_len`, floored at zero. Bursts spaced by exactly this all decode:
+        burst_len`, floored at zero. With `carrier_hz` set a burst's length moves with
+        its Doppler, and the gap grows by the few samples between the longest and the
+        shortest burst in the range searched. Bursts spaced by exactly this all decode:
         measured at a 255-chip code, `reps=5`, `spc=2` over 40 lead offsets, every
         burst at its exact sample (doppler#1514). It is a guarantee, not the edge:
         at that geometry bursts an eighth of it apart decode too (doppler#1530).
@@ -6959,7 +8811,8 @@ class DsssBurstReceiver:
     def retain_span(self) -> int:
         """History kept per anchor, in samples -- the MINIMUM TRAILING CONTEXT.
 
-        `refine_span` plus one whole burst. A burst closer than this to the end of
+        `refine_span` plus one whole burst, the longest the Doppler search can find
+        when `carrier_hz` is set. A burst closer than this to the end of
         what has been pushed is held rather than emitted, because refine cannot yet
         see the samples it needs. Feed at least this many more, or the last burst of
         a capture never comes out. At the geometry above the boundary is sharp: 20500

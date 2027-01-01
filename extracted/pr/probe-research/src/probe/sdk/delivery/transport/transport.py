@@ -43,7 +43,7 @@ from ...settings.settings import Settings, stamp_token_device
 from ... import routes
 from ...values import unstorable
 from .protocols import observer
-from .relay import FILE_BODY_EXTENSION, pick_http_transport  # noqa: F401 -- blobs.py reads the extension name here
+from .relay import FILE_BODY_EXTENSION, RetiredHereError, pick_http_transport  # noqa: F401 -- blobs.py reads the extension name here
 
 #: SDK reliability 2.8: every request says this client speaks per-writer leases. The server
 #: flips a `leases` run to the legacy rules on the first heartbeat, status write or logged
@@ -403,8 +403,8 @@ class Transport(_TransportParts):
                     json_body["credentials"] = {"api_key": credentials["api_key"]}
             # A read-only SQL query is sent AS WRITTEN. Scrubbing rewrites a literal, so
             # `WHERE name = 'sk-baseline'` became `'<redacted>'` and counted the wrong thing
-            # (a silently wrong answer). The route executes and discards the text; nothing
-            # stores it, and the dashboard already sends it unscrubbed.
+            # (a silently wrong answer). The server keeps a copy of each query for its audit log and
+            # hides secrets in that copy only (app/accounts/security_audit/sql_queries.py).
             if (
                 method.upper() == "POST"
                 and path == "/v1/sql"
@@ -593,7 +593,9 @@ class Transport(_TransportParts):
                 # A connect-class failure never reached the server, so it is replayable
                 # whatever the method: one blip on a metrics POST is no hard error. Anything
                 # else is gated on `retry` (the request may have landed).
-                replayable = (retry and not is_costly) or isinstance(exc, _CONNECT_ERRORS)
+                # This computer's own switch (Probe off here) gives every try the same answer.
+                replayable = ((retry and not is_costly) or isinstance(exc, _CONNECT_ERRORS)
+                              ) and not isinstance(exc, RetiredHereError)
                 if replayable and self._may_retry(attempt, is_answered=False) and self._retry_pause(attempt):
                     was_sent_before = was_sent_before or not isinstance(exc, _CONNECT_ERRORS)
                     continue
@@ -645,6 +647,7 @@ class Transport(_TransportParts):
         # pass for every run (plan 1.6). A timeout AFTER sending may be this op's own,
         # and so may any earlier attempt that got past connect (E17).
         failure.unreachable = isinstance(exc, _CONNECT_ERRORS) and not was_sent_before
+        failure.retired_here = str(exc) if isinstance(exc, RetiredHereError) else None
         raise failure from exc
 
     def _settle_response(

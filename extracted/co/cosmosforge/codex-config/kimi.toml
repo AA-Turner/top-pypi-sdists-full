@@ -1,0 +1,10 @@
+model = "kimi-k3.1-pro"
+model_provider = "metto_kimi"
+
+[model_providers.metto_kimi]
+name = "Metto Kimi"
+base_url = "http://host.docker.internal:0/v1"
+env_key = "METTO_KIMI_API_KEY"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false

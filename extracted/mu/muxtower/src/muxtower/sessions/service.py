@@ -61,6 +61,7 @@ from muxtower.sessions.linking import Linker
 from muxtower.sessions.live import Effective, HookState, LiveSession, ScreenState, merge, news
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.names import MUXTOWER, SessionNames
+from muxtower.sessions.owner_words import OwnerWords
 from muxtower.sessions.ports import EndingAgent, SessionRecord, SessionRepository, SessionSource
 from muxtower.sessions.start_folder import StartFolder
 from muxtower.sessions.stopping import StopEscalation
@@ -154,6 +155,7 @@ class SessionService:
         self.vanished: Callable[[Session], None] = lambda _: None
         # Its record went (closed, lost, or not recovered): what else is kept of it goes unless archived (`tokens/`).
         self.forgotten: Callable[[str], None] = lambda _: None
+        self.owner_words = OwnerWords(repo)
         self.fresh_starts: FreshStarts | None = None  # set by the app (`sessions/fresh_start.py`)
         # Its pane gone: whether it was started again moments ago and is put back instead (`recovery/`).
         self.ended_early: Callable[[SessionRecord], bool] = lambda _: False
@@ -680,6 +682,12 @@ class SessionService:
         pane = self.tmux.pane_info(record.pane)
         return pane is not None and not pane.dead and record.server_id in (None, pane.server_id)
 
+    def runs_in_pane(self, record: SessionRecord) -> bool:
+        """Blocking. Its pane is there with its agent in it, looked at now: the very process noted there, on that tmux
+        server. Never by the pane's number alone, which another session may have by now; not known: no."""
+        same = record.server_id is not None and self.left is not None and self.left.runs(record) is not None
+        return same and self.has_pane(record)
+
     def require_pane(self, record: SessionRecord) -> None:
         """Blocking. AgentEnded unless `has_pane`: asked before anything is typed or pressed there, or read there to
         decide it. A pane lost between this and the keys is not noticed: tmux has no way to do both at once."""
@@ -808,6 +816,7 @@ class SessionService:
             self.linker.close(session_id)
         self.repo.delete(session_id)
         self.live.pop(session_id, None)
+        self.owner_words.forget(session_id)
         if self.left is not None:
             self.left.forget(session_id)
         self.gone(session_id)
@@ -979,6 +988,7 @@ class SessionService:
                     question.free_text = bool(runtime.free_text)
             errors = runtime.errors if runtime else None
             live.heard(event)
+            self.owner_words.heard(session_id, event)
             live.mode_word = event.mode_word or live.mode_word
             live.failure = after_event(live.failure, event, errors, time.monotonic())
             if live.hook is not None and live.hook.last_message:

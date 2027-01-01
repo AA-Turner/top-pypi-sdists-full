@@ -1,0 +1,102 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "openmaterica"
+version = "0.1.0.dev4"
+description = "Material records for simulation, and the reader of their specification"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+    "datamodel-code-generator==0.83.0",
+    "hypothesis>=6.140",
+    "jsonschema>=4.26",
+    "jsonschema-rs==0.58.4",
+    "mypy>=1.18",
+    "packaging>=24.0",
+    "pyright==1.1.414",
+    "pytest>=8.4",
+    "pytest-xdist>=3.8",
+    "pyyaml>=6.0",
+    "rfc8785>=0.1.4",
+    "ruff>=0.13",
+    "types-jsonschema>=4.26",
+    "types-pyyaml>=6.0",
+]
+fuzz = ["atheris==3.1.0; sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and python_version >= '3.12' and python_version < '3.15'"]
+
+[tool.uv.build-backend]
+module-name = "materica"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+]
+junit_family = "xunit1"
+xfail_strict = true
+markers = [
+    "features: the least share of a property's examples that must show each feature (tests/property/audits.py)",
+    "drawn: the features a property draws one of alike, each held to its draw floor (tests/property/audits.py)",
+    "chances: the chance that one draw of a property shows each feature, each held to its draw floor (tests/property/audits.py)",
+    "deep_chances: the chance that one draw of a property shows each feature, each held to its draw floor at the deep profile alone (tests/property/audits.py)",
+    "deep_controls: an audit control of a floor held at the deep profile alone, run at that profile alone (tests/conftest.py)",
+]
+filterwarnings = ["error"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = [
+    "src/materica",
+    "tests",
+    "scripts",
+]
+mypy_path = "typings"
+
+[tool.pyright]
+include = [
+    "src/materica",
+    "tests",
+    "scripts",
+]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+
+[tool.ruff]
+include = [
+    "*.py",
+    "*.pyi",
+]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "B",
+    "UP",
+    "RUF",
+    "PT",
+]

@@ -1,0 +1,220 @@
+"""``figrecipe compose`` with real panels: each keeps the size it was saved with."""
+
+import pytest
+from click.testing import CliRunner
+
+import figrecipe as fr
+from figrecipe._cli import main
+from figrecipe._utils._dimension_info import get_dimension_info
+
+
+@pytest.fixture
+def panels(tmp_path):
+    """Three saved panels with axes of 30 x 20, 45 x 20 and 30 x 25 mm."""
+    fr.load_style("SCITEX")
+    for name, width, height in (("a", 30, 20), ("b", 45, 20), ("c", 30, 25)):
+        fig, ax = fr.subplots(axes_width_mm=width, axes_height_mm=height)
+        ax.plot([1, 2, 3], [1, 4, 9], id=name)
+        fr.save(fig, tmp_path / f"{name}.png", validate=False, verbose=False)
+    return tmp_path
+
+
+def _compose(folder, names, *options):
+    """Run the command; the axes of the composed figure, drawn from its recipe."""
+    result = CliRunner().invoke(
+        main,
+        ["compose", *(str(folder / n) for n in names), "-o", str(folder / "o.png")]
+        + list(options),
+    )
+    assert result.exit_code == 0, result.output
+    fig, _ = fr.reproduce(folder / "o.yaml")
+    infos = [get_dimension_info(fig.fig, ax) for ax in fig.fig.axes]
+    return infos
+
+
+def test_each_panel_keeps_its_size(panels):
+    # Arrange
+    names = ["a.yaml", "b.yaml"]
+    # Act
+    sizes = [info["axes_size_mm"] for info in _compose(panels, names)]
+    # Assert
+    assert [v for size in sizes for v in size] == pytest.approx(
+        [30, 20, 45, 20], abs=0.2
+    )
+
+
+@pytest.mark.parametrize(
+    "options,columns,rows",
+    [
+        (("--layout", "horizontal"), 3, 1),
+        (("--layout", "vertical"), 1, 3),
+        (("--layout", "grid", "--cols", "2"), 2, 2),
+    ],
+)
+def test_the_layout_places_the_panels(panels, options, columns, rows):
+    # Arrange
+    names = ["a.yaml", "b.yaml", "c.yaml"]
+    # Act
+    boxes = [i["axes_bbox_px"] for i in _compose(panels, names, *options)]
+    places = (
+        len({round(b["x0"], -1) for b in boxes}),
+        len({round(b["y0"], -1) for b in boxes}),
+    )
+    # Assert
+    assert places == (columns, rows)
+
+
+def test_a_file_that_is_no_figure_is_an_error(panels):
+    # Arrange
+    (panels / "x.yaml").write_text("a: [1", encoding="utf-8")
+    # Act
+    result = CliRunner().invoke(
+        main,
+        [
+            "compose",
+            str(panels / "a.yaml"),
+            str(panels / "x.yaml"),
+            "-o",
+            str(panels / "o.png"),
+        ],
+    )
+    # Assert
+    assert (result.exit_code, "Composition failed" in result.output) == (1, True)
+
+
+@pytest.mark.parametrize("output_name", ["combined", "combined.png"])
+def test_reports_the_written_image_path(panels, output_name):
+    # Arrange
+    output = panels / output_name
+    image = panels / "combined.png"
+
+    # Act
+    result = CliRunner().invoke(
+        main,
+        ["compose", str(panels / "a.yaml"), str(panels / "b.yaml"), "-o", str(output)],
+    )
+
+    # Assert
+    assert (result.exit_code, image.is_file(), result.output.splitlines()[-1]) == (
+        0,
+        True,
+        f"Composed 2 figures: {image}",
+    )
+
+
+@pytest.mark.parametrize("output_name", ["a.png", "a.pdf"])
+def test_compose_keeps_its_input_image_and_recipe(panels, output_name):
+    # Arrange
+    sources = [panels / "a.png", panels / "a.yaml"]
+    before = [path.read_bytes() for path in sources]
+
+    # Act
+    result = CliRunner().invoke(
+        main,
+        [
+            "compose",
+            str(sources[0]),
+            str(panels / "b.yaml"),
+            "-o",
+            str(panels / output_name),
+        ],
+    )
+
+    # Assert
+    assert (
+        result.exit_code,
+        "overwrite a source file" in result.output,
+        [path.read_bytes() for path in sources] == before,
+    ) == (2, True, True)
+
+
+def test_compose_keeps_yml_source_data_separate(panels):
+    # Arrange
+    source = panels / "alternate.yml"
+    fig, ax = fr.subplots()
+    ax.plot([1, 2, 3], [1, 4, 9], id="b")
+    fr.save(fig, source, validate=False, verbose=False)
+    data_dir = panels / "alternate_data"
+    before = {path.name: path.read_bytes() for path in data_dir.iterdir()}
+
+    # Act
+    result = CliRunner().invoke(
+        main,
+        [
+            "compose",
+            str(source),
+            str(panels / "b.yaml"),
+            "-o",
+            str(panels / "alternate.svg"),
+        ],
+    )
+
+    # Assert
+    assert (
+        result.exit_code,
+        "source data directory" in result.output,
+        {path.name: path.read_bytes() for path in data_dir.iterdir()} == before,
+    ) == (2, True, True)
+
+
+@pytest.mark.parametrize("dpi", ["0", "-10"])
+def test_compose_rejects_non_positive_dpi(panels, dpi):
+    # Arrange
+    output = panels / "combined.png"
+
+    # Act
+    result = CliRunner().invoke(
+        main,
+        [
+            "compose",
+            str(panels / "a.yaml"),
+            str(panels / "b.yaml"),
+            "-o",
+            str(output),
+            "--dpi",
+            dpi,
+        ],
+    )
+
+    # Assert
+    assert (
+        result.exit_code,
+        "Invalid value for '--dpi'" in result.output,
+        output.exists(),
+    ) == (
+        2,
+        True,
+        False,
+    )
+
+
+def test_compose_rejects_an_incomplete_panel_replay(panels):
+    # Arrange
+    import matplotlib.pyplot as plt
+
+    source = panels / "b.yaml"
+    recipe = source.read_text(encoding="utf-8")
+    source.write_text(
+        recipe.replace("function: plot", "function: unavailable_plot_tool", 1),
+        encoding="utf-8",
+    )
+    output = panels / "combined.png"
+    open_figures = plt.get_fignums()
+
+    # Act
+    result = CliRunner().invoke(
+        main, ["compose", str(panels / "a.yaml"), str(source), "-o", str(output)]
+    )
+
+    # Assert
+    assert (
+        result.exit_code,
+        "Replay was incomplete" in result.output,
+        "unavailable_plot_tool" in result.output,
+        output.exists(),
+        output.with_suffix(".yaml").exists(),
+        plt.get_fignums(),
+    ) == (1, True, True, False, False, open_figures), result.output
+
+
+# EOF

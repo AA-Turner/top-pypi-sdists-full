@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from probe.foundation.agent_command import SIGN_IN_HINT
 from probe.generated.api_paths import RUN_TOKENS
 from probe.generated.units import SECONDS_PER_DAY
 
@@ -49,8 +50,8 @@ RENEW_SECONDS = 4 * 3600.0
 MINT_REFUSED = ("Probe could not mint a run token for the Ray workers (%s: %s); they will record nothing. "
                 "Set %s to a credential they may carry.")
 #: What a launcher says when its credential is refused (401) as it mints: it looks again for a new login.
-MINT_SIGNED_OUT = ("Probe refused this launcher's credential (%s) as it minted its Ray workers' run token: sign in "
-                   "again on this machine (`probe login`); the workers get their token then")
+MINT_SIGNED_OUT = ("Probe refused this launcher's credential (%s) as it minted its Ray workers' run token. To sign "
+                   f"in again, {SIGN_IN_HINT}; the workers get their token then")
 #: The same when that credential is this process's environment's: no login replaces it in a running job.
 MINT_ENV_REFUSED = ("Probe refused this launcher's %s (%s) as it minted its Ray workers' run token: a running job "
                     "cannot take a new one, so its workers keep what they log on their machines (the run's loss "
@@ -60,8 +61,8 @@ RENEW_REFUSED = ("Probe would not renew the Ray workers' run token of run %s (%s
                  "write after that stays queued on their machines")
 #: A 401 as it renews: the workers hold the token already, and it ends at its expiry unless a login comes first.
 RENEW_SIGNED_OUT = ("Probe refused this launcher's credential (%s) as it renewed the Ray workers' run token of run %s: "
-                    "it ends at %s unless this machine signs in again before then (`probe login`), and what they "
-                    "write after that stays queued on their machines")
+                    "it ends at %s, and what they write after that stays queued on their machines. To sign in again "
+                    f"before then, {SIGN_IN_HINT}")
 RENEW_ENV_REFUSED = ("Probe refused this launcher's %s (%s) as it renewed the Ray workers' run token of run %s: it "
                      "ends at %s, since a running job cannot take a fresh one, and what they write after that stays "
                      "queued on their machines")
@@ -711,13 +712,13 @@ def _get_left_line(wait: TokenWait, queued: int, unmovable: int) -> str:
     if wait.has_token and unmovable == queued:
         return (f"probe: run {wait.ref}: this Ray worker's {queued} big-file upload(s) are still in {note.root.dir} "
                 f"on this machine ({note.host}): the drain it started with the run's token sends them while this "
-                "machine runs. If that drain ends first, sign in on this machine (`probe login`, or set PROBE_TOKEN) "
-                f"and run `probe outbox drain`: each upload has {days} days from its first send to finish, then it "
+                f"machine runs. If that drain ends first, {SIGN_IN_HINT} (or set PROBE_TOKEN), "
+                f"and then `probe outbox drain`: each upload has {days} days from its first send to finish, then it "
                 "is dropped.")
     what = ("holds the run's token, but its move of them to it did not finish" if wait.has_token
             else "ends before Probe handed it the run's token")
     return (f"probe: run {wait.ref}: this Ray worker {what}, and this machine has no Probe credential, so {where} "
-            "and nothing here sends them. To send them, sign in on this machine (`probe login`, or set "
+            f"and nothing here sends them. To send them, {SIGN_IN_HINT} (or set "
             "PROBE_TOKEN), then run `probe outbox drain`"
             + (f": each of its {unmovable} big-file upload(s) has {days} days from its first send to finish, then "
                "it is dropped." if unmovable else "."))

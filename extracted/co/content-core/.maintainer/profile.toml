@@ -1,0 +1,82 @@
+schema_version = 1
+
+[project]
+name = "Content Core"
+repo = "lfnovo/content-core"
+artifact = "pypi-library"
+
+[commands.validator]
+run = "make test"
+cwd = "."
+timeout = "15m"
+
+[contributing]
+conventions = "CONTRIBUTING.md"
+
+[release]
+process_doc = ".maintainer/release/runbook.md"
+change_delivery = "pr"
+versioning = "repository"
+changelog = "CHANGELOG.md"
+version_files = ["pyproject.toml", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "uv.lock"]
+lock_command = "uv sync"
+distribution_trigger = "make release"
+publish_workflow = ".github/workflows/publish.yml"
+notes_source = "CHANGELOG.md"
+consumer_surfaces = ["public Python API", "CLI commands and flags", "MCP tools and parameters", "configuration keys and environment variables", "supported formats and engines"]
+
+[release.gates]
+mandatory = ["validator", "package-gate", "owner-checks", "notes-approved"]
+optional = ["security-alerts"]
+not_gates = ["ruff", "mypy", "test-e2e", "test-e2e-heavy"]
+merge_own_prs = "ask-once-per-session"
+alerts_policy = "Report alerts when accessible. Disabled or inaccessible alerts remain not-run; never report zero alerts from an API error. Report known unresolved vulnerabilities to the owner before GO."
+
+[artifacts.pypi]
+package = "content-core"
+# Only the build. The package-gate passes after everything under "Package gate" in the runbook.
+gate = "uv build"
+surfaces = ["library", "cli", "mcp"]
+identity = "sha256"
+
+[comms]
+owner_language = "pt-BR"
+public_language = "en"
+agent_attribution = "none"
+
+[channels]
+announce = []
+
+[labels]
+needs_triage = "needs-triage"
+needs_vision = "needs-vision"
+needs_design = "needs-design"
+awaiting_demand = "awaiting-demand"
+ready = "ready"
+released = "released"
+bug = "bug"
+low_risk = "low-risk"
+needs_judgment = "needs-judgment"
+breaks_decision = "breaks-decision"
+
+[triage]
+preset = "maturity-ladder"
+assignable = ["close", "needs-design", "ready"]
+rules = ".maintainer/triage.md"
+batch_approval = "one-at-a-time"
+
+[review]
+reviewers = ["cubic-dev-ai[bot]"]
+batch_approval = "one-at-a-time"
+
+[discussions]
+graduation = "pull"
+close_on = ["answer", "graduated-work-landed"]
+public_anchors = ["decisions/", "docs/", "CHANGELOG.md"]
+regenerate = "gh api graphql -f query='{repository(owner:\"lfnovo\",name:\"content-core\"){discussionCategories(first:20){nodes{id name}}}}'"
+batch_approval = "one-at-a-time"
+
+[discussions.categories]
+ideas = "DIC_kwDOOZkbL84DLQ_R"
+q-a = "DIC_kwDOOZkbL84DLQ_Q"
+general = "DIC_kwDOOZkbL84DLQ_P"

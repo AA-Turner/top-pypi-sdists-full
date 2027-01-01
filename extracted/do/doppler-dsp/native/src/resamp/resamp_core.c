@@ -865,6 +865,97 @@ dp_resamp_execute (dp_resamp_state_t *s, const float _Complex *in,
 }
 
 /* ------------------------------------------------------------------ */
+/* Room a block needs                                                  */
+/* ------------------------------------------------------------------ */
+
+size_t
+dp_resamp_execute_max_out (const dp_resamp_state_t *s, size_t num_in)
+{
+  if (num_in == 0u)
+    return 0u;
+  /* An increment of 0 is one whole period a tick (resamp_step_inc): one
+     output an input, on either path. */
+  const uint64_t inc = s->phase_inc;
+  if (inc == 0u)
+    return num_in;
+  if (s->upsample)
+    {
+      /* The ticks that load num_in inputs: ceil (num_in * 2^32 / inc), the
+         count from phase 0. A later phase is nearer its next load, so it
+         emits no more. Divided in two steps, to stay inside 64 bits. */
+      const uint64_t whole = num_in / inc;
+      const uint64_t part  = (num_in % inc) << 32;
+      if (whole >= UINT32_MAX)
+        return SIZE_MAX;
+      const uint64_t n
+          = (whole << 32) + part / inc + (uint64_t)(part % inc != 0u);
+      return n > SIZE_MAX ? SIZE_MAX : (size_t)n;
+    }
+  /* The decimator stops offering input once `out` is full, so the last input
+     needs a place free whether or not it emits: the most the inputs before it
+     can emit, which is from the last phase before a wrap, and one more. */
+  const uint64_t m   = (uint64_t)num_in - 1u;
+  const uint64_t top = UINT32_MAX;
+  return (size_t)((m >> 32) * inc + (((m & top) * inc + top) >> 32) + 1u);
+}
+
+/* The input time one steered output takes, in words of 2^-32 of an input: the
+   whole and fractional parts ctrl_push_impl() steps by, as one number. Its
+   whole part is at most 1 / DP_RESAMP_CTRL_RATE_MIN there and here. */
+static uint64_t
+ctrl_step_words (const dp_resamp_state_t *s, double ctrl)
+{
+  double delta = s->rate + ctrl;
+  if (!(delta > DP_RESAMP_CTRL_RATE_MIN))
+    delta = DP_RESAMP_CTRL_RATE_MIN;
+  const double t_in = 1.0 / delta;
+  return ((uint64_t)floor (t_in) << 32) + dp_nco_norm_phase_to_word (t_in);
+}
+
+/* Room for the ticks: the last load needs a place free too, whether or not a
+   tick comes with it, because the loop stops once `out` is full. */
+static size_t
+ctrl_room (uint64_t all, uint64_t before_last_load)
+{
+  const uint64_t n = all > before_last_load ? all : before_last_load + 1u;
+  return n > SIZE_MAX ? SIZE_MAX : (size_t)n;
+}
+
+/* The ticks that load `loads` samples from phase 0: ceil (loads * 2^32 /
+   step). A later phase is nearer its next load, so it emits no more.
+   UINT64_MAX where the count does not fit. */
+static uint64_t
+ctrl_ticks (uint64_t loads, uint64_t step)
+{
+  const uint64_t one = (uint64_t)1 << 32;
+  if (loads == 0u)
+    return 0u;
+  if (step == 0u)
+    return UINT64_MAX;
+  /* A tick loads one sample at least here. It also keeps the shift below,
+     whose operand is under `step`, inside 64 bits. */
+  if (step >= one && loads >= one)
+    return loads;
+  const uint64_t whole = loads / step, part = (loads % step) << 32;
+  if (whole >= UINT32_MAX)
+    return UINT64_MAX;
+  return (whole << 32) + part / step + (uint64_t)(part % step != 0u);
+}
+
+size_t
+dp_resamp_execute_ctrl_push_max_out (const dp_resamp_state_t *s, size_t num_in,
+                                     double ctrl)
+{
+  if (num_in == 0u)
+    return 0u;
+  const uint64_t step  = ctrl_step_words (s, ctrl);
+  const uint64_t loads = (uint64_t)num_in + s->ctrl_ahead;
+  const uint64_t all   = ctrl_ticks (loads, step);
+  return all == UINT64_MAX ? SIZE_MAX
+                           : ctrl_room (all, ctrl_ticks (loads - 1u, step));
+}
+
+/* ------------------------------------------------------------------ */
 /* execute_ctrl_push — the same rule, with the rate steered per input  */
 /* ------------------------------------------------------------------ */
 /*

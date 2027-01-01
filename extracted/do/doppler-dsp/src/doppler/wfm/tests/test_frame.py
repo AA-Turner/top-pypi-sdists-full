@@ -20,7 +20,7 @@ where the one implementation lives:
 
 A Frame takes BITS: each field is an unpacked array, omitted when absent, and
 every other form reaches it through ``field_bits`` (the Field text form) --
-see ``docs/design/frame-description.md`` §F.3 and ``docs/design/rx-test.md``
+see ``docs/design/frames.md`` and ``docs/design/rx-test.md``
 section 7.
 """
 
@@ -32,6 +32,7 @@ from doppler.ccsds import asm_bits
 from doppler.wfm import (
     STAGE_CONV,
     STAGE_CRC16,
+    STAGE_INTERLEAVE,
     STAGE_RANDOMISE,
     STAGE_RS,
     Composer,
@@ -306,7 +307,7 @@ def test_a_frame_is_a_description_read_by_name():
 
 def test_layout_is_gone():
     """The named layout view was a second reading of one frame; the
-    description is the only one now (docs/design/frame-description.md, R)."""
+    description is the only one now (docs/design/frames.md)."""
     import doppler.wfm as wfm
 
     assert not hasattr(Frame, "layout")
@@ -333,8 +334,8 @@ def test_a_ccsds_cadu_can_be_described_from_python():
     over the marker and neither of the other two does, which is the one thing
     no kernel can be wrong about alone.
 
-    The bits are checked byte-for-byte against `dp_ccsds_tm_frame_encode` in
-    `native/tests/frame/test_frame_core.c`, where both sides are reachable.
+    The bits are checked byte-for-byte against the frame coded in the
+    standard's order in `native/tests/frame/test_frame_core.c`.
     What is checked here is that the description survives the binding.
     """
     K, N, E2, DEPTH = 223, 255, 32, 2
@@ -401,6 +402,38 @@ def test_a_description_is_closed_once_built():
             refused()
 
 
+@pytest.mark.parametrize(
+    ("kind", "rate", "builds"),
+    [
+        (STAGE_RANDOMISE, (2, 1), False),
+        (STAGE_INTERLEAVE, (2, 1), False),
+        (STAGE_CONV, (0, 0), False),
+        (STAGE_RANDOMISE, (0, 0), True),
+        (STAGE_INTERLEAVE, (0, 0), True),
+        (STAGE_CONV, (2, 1), True),
+    ],
+)
+def test_a_rate_goes_with_a_code_and_with_nothing_else(kind, rate, builds):
+    """A rate on an in-place stage gave uninitialized memory as a frame."""
+    d = FrameDesc()
+    d.add_field("marker", field_bits("10110010"))
+    d.add_field("payload", field_bits("1101001110100101"))
+    d.add_stage(
+        kind,
+        first_field=0,
+        n_fields=2,
+        depth=1 if kind != STAGE_INTERLEAVE else 2,
+        emit_num=rate[0],
+        emit_den=rate[1],
+    )
+    if builds:
+        d.build()
+        assert set(np.unique(d.bits(1))) <= {0, 1}
+    else:
+        with pytest.raises(ValueError, match="cannot build"):
+            d.build()
+
+
 # ── the scoring path: what a coded frame reports, and why it beats a CRC ────
 
 
@@ -464,7 +497,7 @@ def test_the_outer_code_reports_the_margin_it_spent():
 def test_one_symbol_past_the_radius_fails_and_says_which():
     """E+1 in ONE column is past what that codeword can repair.
 
-    The frame fails and the count says how badly — one bad unit out of six,
+    The frame fails and the count says how badly — one bad unit out of five,
     not "the frame is wrong". That distinction is the whole reason this
     reports counts rather than a verdict.
     """
@@ -477,7 +510,28 @@ def test_one_symbol_past_the_radius_fails_and_says_which():
 
     r = d.check(rx)
     assert r.ok == r.units - 1, "exactly one unit bad"
-    assert r.units == DEPTH + 1, "five codewords plus the randomiser"
+    assert r.units == DEPTH, "five codewords; the randomizer verifies nothing"
+
+
+@pytest.mark.parametrize(
+    ("kind", "depth"), [(STAGE_RANDOMISE, 1), (STAGE_INTERLEAVE, 4)]
+)
+def test_a_frame_only_masked_or_rearranged_never_passes(kind, depth):
+    """Neither stage can find an error, so noise must not pass (#4223)."""
+    d = FrameDesc()
+    d.add_field("sync", SYNC)
+    d.add_field("data", np.zeros(64, np.uint8))
+    d.add_stage(kind, first_field=1, n_fields=1, depth=depth)
+    d.build()
+    noise = np.random.default_rng(4223).integers(
+        0, 2, int(d.nbits), dtype=np.uint8
+    )
+    for bits in (noise, d.bits(1)):
+        r = d.check(bits)
+        assert (r.passed, r.ok, r.units) == (0, 0, 0)
+        assert (r.stages, r.checked) == (1, 1), "it was undone, all the same"
+        d.deframe(bits)
+        assert (d.rx_ok, d.rx_units, d.rx_checked) == (0, 0, 1)
 
 
 def test_a_frame_with_no_reversible_stage_reports_nothing_checked():
@@ -567,3 +621,27 @@ def test_a_300000_bit_frame_builds_and_checks():
     b = f.bits()
     assert b.size == 300000 + 16
     assert f.crc_ok(b) == 1
+
+
+@pytest.mark.parametrize("mark", ["set_marker", "set_fixed"])
+def test_a_mark_for_the_receiver_changes_no_bit(mark: str) -> None:
+    """Both marks take a given field, refuse the rest, and send the same."""
+
+    def desc() -> FrameDesc:
+        d = FrameDesc()
+        d.add_field("sync", np.array([1, 1, 1, 0, 1, 0, 1, 1], np.uint8))
+        d.add_field("payload", np.ones(24, np.uint8))
+        d.add_derived("crc", 16)
+        d.add_stage_over(STAGE_CRC16, "payload", "crc")
+        return d
+
+    plain, marked = desc(), desc()
+    for name in ("nope", "crc"):
+        with pytest.raises(ValueError, match="bits are not given"):
+            getattr(marked, mark)(name)
+    getattr(marked, mark)("sync")
+    plain.build()
+    marked.build()
+    assert np.array_equal(plain.bits(), marked.bits())
+    with pytest.raises(ValueError, match="already built"):
+        getattr(marked, mark)("sync")

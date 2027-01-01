@@ -12,6 +12,7 @@ from ...compat import StrEnum
 from ..field_facts import PUBLIC_OPEN_FIELD, Column, FieldFacts, Key, Unit, ValueType, Worked
 from ..file import FileStorage
 from ..records import Record
+from .hardware_gap import HardwareGap
 from .silence import SilenceReason
 from .silence_facts import SilenceFacts
 from .status import RunStatus
@@ -122,12 +123,16 @@ class Run(Record):
     #: Unset (an older run, or nobody chose) reads `upload`.
     file_storage: Annotated[FileStorage | None, FieldFacts("Files kept in", ValueType.CHOICE)] = None
     sdk_version: Annotated[str | None, FieldFacts("Probe version", ValueType.TEXT)] = None
+    #: Null when nothing is missing, or nothing Probe keeps explains it.
+    hardware_gap: Annotated[HardwareGap | None, FieldFacts("Why it has no hardware readings", ValueType.CHOICE, home=Worked("app.runs.lifecycle.sdk_version:get_hardware_gap"))] = None
     env_ref: Annotated[str | None, FieldFacts("Environment", ValueType.LINK)] = None
     foreign_keys: Annotated[dict, FieldFacts("IDs in other tools", ValueType.MAP)] = Field(default_factory=dict)
     # Keys of `metadata` and `summary` our code reads. `metadata` still shows each as sent. The database copies three of
     # them into columns (0783): `imported_from`, `rewind_to_step`, `reopened_by_session`.
     imported_from: Annotated[str | None, FieldFacts("Imported from", ValueType.CHOICE, is_public=True)] = None
     launch: Annotated[dict | None, FieldFacts("Launched with", ValueType.BLOCK, is_public=True, public_cut="app.accounts.sharing.public.launch_facts:build_public_launch", home=Key("metadata", "launch"))] = None
+    #: What the run is meant to show, in its creator's words.
+    intent: Annotated[str | None, FieldFacts("Question", ValueType.TEXT, is_public=True, home=Key("metadata", "intent"))] = None
     reads: Annotated[dict | None, FieldFacts("Files read", ValueType.BLOCK, home=Key("metadata", "reads"))] = None
     rl_task_names: Annotated[dict | None, FieldFacts("Task names", ValueType.BLOCK, is_public=True, home=Key("metadata", "rl_task_names"))] = None
     rewind_to_step: Annotated[int | None, FieldFacts("Rewound to", ValueType.NUMBER, unit=Unit.STEP, is_public=True)] = None

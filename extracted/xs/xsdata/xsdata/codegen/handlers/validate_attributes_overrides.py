@@ -27,9 +27,48 @@ class ValidateAttributesOverrides(RelativeHandlerInterface):
         explicit_attrs = {
             attr.slug for attr in target.attrs if attr.can_be_restricted()
         }
+        self.merge_mixed_choices(target, base_attrs_map)
         self.validate_attrs(target, base_attrs_map)
         if target.is_restricted:
             self.prohibit_parent_attrs(target, explicit_attrs, base_attrs_map)
+
+    def merge_mixed_choices(
+        self, target: Class, base_attrs_map: dict[str, list[Attr]]
+    ) -> None:
+        """Prepend the parent choices to the mixed attrs with additional choices.
+
+        Args:
+            target: The target class instance
+            base_attrs_map: A mapping of qualified names to lists of parent attrs
+        """
+        for attr in target.attrs:
+            base_attrs = base_attrs_map.get(attr.slug)
+            if not attr.mixed or not base_attrs:
+                continue
+
+            base_attr = base_attrs[0]
+            if not base_attr.mixed or not self.adds_choices(attr, base_attr):
+                continue
+
+            assert base_attr.parent is not None
+            source = self.container.find(base_attr.parent)
+            assert source is not None
+
+            keys = {choice.key for choice in attr.choices}
+            choices = []
+            for choice in base_attr.choices:
+                if choice.key not in keys:
+                    clone = choice.clone()
+                    ClassUtils.copy_inner_classes(source, target, clone)
+                    choices.append(clone)
+
+            attr.choices = choices + attr.choices
+
+    @classmethod
+    def adds_choices(cls, child_attr: Attr, parent_attr: Attr) -> bool:
+        """Return whether the child attr has choices the parent attr doesn't."""
+        parent_keys = {choice.key for choice in parent_attr.choices}
+        return any(choice.key not in parent_keys for choice in child_attr.choices)
 
     @classmethod
     def prohibit_parent_attrs(
@@ -59,8 +98,9 @@ class ValidateAttributesOverrides(RelativeHandlerInterface):
                 attr_restricted.types.clear()
                 target.attrs.insert(0, attr_restricted)
 
-    @classmethod
-    def validate_attrs(cls, target: Class, base_attrs_map: dict[str, list[Attr]]):
+    def validate_attrs(
+        self, target: Class, base_attrs_map: dict[str, list[Attr]]
+    ) -> None:
         """Validate overriding attrs.
 
         Cases:
@@ -78,12 +118,56 @@ class ValidateAttributesOverrides(RelativeHandlerInterface):
 
             if base_attrs:
                 base_attr = base_attrs[0]
-                if cls.overrides(attr, base_attr):
-                    cls.validate_override(target, attr, base_attr)
+                if self.overrides(attr, base_attr):
+                    if self.breaks_order(target, attr, base_attrs_map):
+                        attr.restrictions.min_occurs = base_attr.restrictions.min_occurs
+
+                    self.validate_override(target, attr, base_attr)
                 else:
-                    cls.resolve_conflict(attr, base_attr)
+                    self.resolve_conflict(attr, base_attr)
             elif attr.is_prohibited:
-                cls.remove_attribute(target, attr)
+                self.remove_attribute(target, attr)
+
+    def breaks_order(
+        self,
+        target: Class,
+        attr: Attr,
+        base_attrs_map: dict[str, list[Attr]],
+    ) -> bool:
+        """Return whether overriding a choice of a compound field breaks the order.
+
+        The fields of the parent come first, the override would move after
+        the elements that follow the compound field.
+
+        Args:
+            target: The target class instance
+            attr: The attr that overrides one of the parent choices
+            base_attrs_map: A mapping of qualified names to lists of parent attrs
+
+        Returns:
+            The bool result.
+        """
+        choice = base_attrs_map[attr.slug][0].restrictions.choice
+        if (
+            choice is None
+            or not target.is_restricted
+            or not self.container.config.output.compound_fields.enabled
+        ):
+            return False
+
+        choices = {
+            slug: attrs[0].restrictions.choice
+            for slug, attrs in base_attrs_map.items()
+            if not attrs[0].is_attribute
+        }
+        if list(choices.values()).count(choice) == 1:
+            return False
+
+        pos = target.attrs.index(attr)
+        return any(
+            choices.get(sibling.slug, choice) != choice
+            for sibling in target.attrs[pos + 1 :]
+        )
 
     @classmethod
     def overrides(cls, a: Attr, b: Attr) -> bool:
@@ -110,13 +194,15 @@ class ValidateAttributesOverrides(RelativeHandlerInterface):
         base_attrs = self.base_attrs(target)
         return collections.group_by(base_attrs, key=get_slug)
 
-    @classmethod
-    def validate_override(cls, target: Class, child_attr: Attr, parent_attr: Attr):
+    def validate_override(
+        self, target: Class, child_attr: Attr, parent_attr: Attr
+    ) -> None:
         """Validate the override will not break mypy type checking.
 
         - Ignore wildcard attrs.
         - If child is a list and parent isn't convert parent to list
-        - If restrictions are the same we can safely remove override attr
+        - If restrictions are the same we can safely remove override attr,
+          unless its type is narrower
 
         Args:
             target: The target class instance
@@ -165,10 +251,37 @@ class ValidateAttributesOverrides(RelativeHandlerInterface):
             and _bool_eq(child_attr.mixed, parent_attr.mixed)
             and _bool_eq(child_attr.is_tokens, parent_attr.is_tokens)
             and _bool_eq(child_attr.is_nillable, parent_attr.is_nillable)
+            and _bool_eq(child_attr.accepts_none, parent_attr.accepts_none)
             and _bool_eq(child_attr.is_prohibited, parent_attr.is_prohibited)
             and _bool_eq(child_attr.is_optional, parent_attr.is_optional)
+            and not (child_attr.mixed and self.adds_choices(child_attr, parent_attr))
+            and not self.narrows_override(child_attr, parent_attr)
         ):
-            cls.remove_attribute(target, child_attr)
+            self.remove_attribute(target, child_attr)
+
+    def narrows_override(self, child_attr: Attr, parent_attr: Attr) -> bool:
+        """Return whether the child attr can override the parent with a narrower type.
+
+        Lists can't, and neither can the attrs that may end up in a compound list.
+        The parent may also become a wrapper field, but never the narrower attr.
+
+        Args:
+            child_attr: The child attr
+            parent_attr: The parent attr
+
+        Returns:
+            The bool result.
+        """
+        output = self.container.config.output
+        may_be_list = parent_attr.is_list or (
+            output.compound_fields.enabled
+            and parent_attr.restrictions.choice is not None
+        )
+        return (
+            not output.wrapper_fields
+            and (self.is_covariant or not may_be_list)
+            and self.narrows(child_attr, parent_attr)
+        )
 
     @classmethod
     def remove_attribute(cls, target: Class, attr: Attr):

@@ -19,6 +19,7 @@ from typing import Any
 from ...foundation.token_budget.token_budget import Budget, count_tokens, serialize
 from ...shared.reads.search_contract import EntityType, EnvelopeState, MissingMarker
 from .context import delivery_context
+from .notes_excerpt import LEAST_NOTE_CHARS, Size, fit_notes, get_notes, get_room, make_longer_notes
 
 PREFIX = "prb2_"
 _MAX_CURSOR = 4096
@@ -465,10 +466,14 @@ def page(
     # overflow marker is not a gap here), so defaults are dropped AFTER it.
     whole = _get_compact_unless_verbose(whole, args)
     if "offset" not in state and "row" not in state:
-        finished = wrap(whole)  # once: the answer sent is the one measured
+        # wrapped once: the answer sent is the one measured
+        finished = wrap(fit_notes(whole, lambda candidate: budget.fits(wrap(candidate))))
         if budget.fits(finished):
             return finished
 
+    longest_notes = get_notes(payload)
+    # A page sent in parts carries the shortest excerpt: a later part re-reads the same bytes under any budget.
+    payload = fit_notes(payload, lambda _candidate: False)
     stable = _get_stable_payload(payload)
     if "completeness" in stable:
         stable["completeness"] = _source_state(payload)
@@ -592,6 +597,21 @@ def page(
     # cursor already holding it) is dropped, and the walk is as without it (changed bytes end it as `source_changed`).
     if "source_pin" in state and not _fits(budget, candidate, offset + 1):
         state.pop("source_pin")
+
+    if context is not None and "notes" in context:
+        shortest = {"data": {"notes": context["notes"]}}
+
+        def fits_with(noted: dict, text_chars: int = 1) -> bool:
+            context["notes"] = get_notes(noted)
+            return budget.fits(candidate(min(len(content), offset + text_chars)))
+
+        if fits_with(shortest):
+            # What is left beside the shortest excerpt is shared equally by the note and the summary asked for.
+            room = Size(*(part // 2 for part in get_room(budget, candidate(offset + 1))))
+            if not fits_with(make_longer_notes([shortest], [longest_notes], room)[0]):
+                fits_with(shortest)
+        else:  # a note's end can cost more than its start: shorter still, before it is given up
+            fits_with(fit_notes(shortest, lambda noted: fits_with(noted, LEAST_NOTE_CHARS), at_least=LEAST_NOTE_CHARS))
 
     # Optional first-page orientation must not strand the requested document.
     # Reserve its exact wrapped cost once before sizing the text. A giant
@@ -877,6 +897,13 @@ def _batch(
     rows: list[dict] = []
     missing: list[dict] = []
     fitted: dict | None = None
+    longest_notes: list[Any] = []
+
+    def make_fuller_page(page_: dict) -> dict:
+        """The page with what its rows left of the budget shared among the notes cut to make them fit."""
+        longer = {**page_, "rows": make_longer_notes(page_["rows"], longest_notes, get_room(budget, page_))}
+        return longer if budget.fits(longer) else page_
+
     while index < len(refs):
         one = refs[index]
         one_args = {**native_args, "refs": [one]}
@@ -888,6 +915,8 @@ def _batch(
             serialize({"rows": [{"ref": one}], "missing": [], "next_cursor": next_ref})
         )
         result = _read(call, one_args, state, request, reserve=reserve, is_batch=True)
+        # The shortest note first, so a long one does not push later refs to another page (`make_fuller_page`).
+        source_page, result = result, fit_notes(result, lambda _candidate: False)
         is_missing = isinstance(result.get("missing"), list) and not result.get("rows")
         item_state = {**state, "index": index}
 
@@ -925,15 +954,16 @@ def _batch(
             whole["next_cursor"] = encode(_advance_state(item_state, _next(result)), request)
         combined = wrap(_get_compact_unless_verbose(whole, args))
         if budget.fits(combined) and "offset" not in item_state and "row" not in item_state:
+            longest_notes += [get_notes(source_page)] * (len(combined["rows"]) - len(rows))
             rows, missing = combined["rows"], combined.get("missing", [])
             fitted = combined
             if _next(result):
-                return combined
+                return make_fuller_page(combined)
             index += 1
             state = {"native": None, "source_budget": budget.token_limit}
             native_args = {**native_args, "cursor": None, "token_budget": budget.token_limit}
             if index == len(refs):
-                return combined
+                return make_fuller_page(combined)
             continue
         if fitted is not None:
             # This ref does not fit beside the rows already taken. Send the page
@@ -943,6 +973,6 @@ def _batch(
             # measured, so a short note then a long one at 512 went out over
             # budget, was refused at the boundary, and retried into the same
             # page. Nothing of this ref was sent, so it owes no pinned snapshot.
-            return fitted
-        return page(result, "entity", one_args, item_state, request, budget, finish=wrap)
+            return make_fuller_page(fitted)
+        return page(source_page, "entity", one_args, item_state, request, budget, finish=wrap)
     raise AssertionError("batch must return or advance")

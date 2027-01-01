@@ -1,0 +1,63 @@
+name: test
+
+on:
+    workflow_call:
+        {% hook workflow_call %}
+
+{% editable workflow_keys %}
+permissions:
+    contents: read
+{% endeditable %}
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: test
+        {% hook job_permissions %}
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [{% editable test_os %}ubuntu-26.04, windows-2025, macos-26{% endeditable %}]
+                {% hook test_matrix %}
+        runs-on: {% editable test_runs_on %}${{ matrix.os }}{% endeditable %}
+        timeout-minutes: {% editable test_timeout %}30{% endeditable %}
+
+        steps:
+            - name: checkout
+              uses: actions/checkout@{% editable pin_test_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            {% hook before_tools %}
+            - name: setup-mise
+              uses: jdx/mise-action@{% editable pin_test_jdx_mise_action %}52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0{% endeditable %}
+
+            - name: cache-deps
+              env:
+                  CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}{{ bakefile.ci_test_matrix_key }}
+                  CACHE_KEY_DEPS: ${{ hashFiles({{ bakefile.ci_cache_key_files }}) }}
+              uses: actions/cache@{% editable pin_test_actions_cache %}55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0{% endeditable %}
+              with:
+                  path: |
+                      {% hook cache_paths %}
+                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: |
+                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
+                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
+                      ${{ env.CACHE_KEY_PREFIX }}-
+
+            {% hook install %}
+            {% hook after_install %}
+            - name: run-tests
+              run: bake test --tier unit
+            {% hook after_test %}
+{% editable test_steps %}
+{% endeditable %}
+
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}

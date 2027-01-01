@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: patchy
-Version: 3.1.0
+Version: 4.0.0
 Summary: Patch the inner source of python functions at runtime.
 Keywords: patchy
 Author: Adam Johnson
@@ -12,7 +12,6 @@ Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -20,7 +19,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 Requires-Dist: unipatch
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Project-URL: Changelog, https://github.com/adamchainz/patchy/blob/main/CHANGELOG.rst
 Project-URL: Funding, https://adamj.eu/books/
 Project-URL: Repository, https://github.com/adamchainz/patchy
@@ -42,9 +41,9 @@ Patchy
 .. image:: https://img.shields.io/badge/code%20style-black-000000.svg?style=for-the-badge
    :target: https://github.com/psf/black
 
-.. image:: https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white&style=for-the-badge
-   :target: https://github.com/pre-commit/pre-commit
-   :alt: pre-commit
+.. image:: https://img.shields.io/badge/prek-enabled-brightgreen?style=for-the-badge
+   :target: https://github.com/j178/prek
+   :alt: prek
 
 .. figure:: https://raw.githubusercontent.com/adamchainz/patchy/main/pirate.png
    :alt: A patchy pirate.
@@ -93,7 +92,7 @@ Use **pip**:
 
     python -m pip install patchy
 
-Python 3.10 to 3.15 supported.
+Python 3.11 to 3.15 supported.
 
 Why?
 ====
@@ -117,7 +116,7 @@ Why not?
 There are of course a lot of reasons against:
 
 * If you have a patch file, why not just fork the library and apply it?
-* At least with monkey-patching you know what end up with, rather than having
+* At least with monkey-patching you know what you end up with, rather than having
   the changes being done at runtime to source that may have changed.
 
 All are valid arguments. However once in a while this might be the right
@@ -127,10 +126,42 @@ solution.
 How?
 ====
 
-The standard library function ``inspect.getsource()`` is used to retrieve the source code of the function, the patch is applied in-memory with `unipatch <https://pypi.org/project/unipatch/>`__, the code is recompiled, and the function’s code object is replaced the new one.
+The standard library function ``inspect.getsource()`` is used to retrieve the source code of the function, the patch is applied in-memory with `unipatch <https://pypi.org/project/unipatch/>`__, the code is recompiled, and the function’s code object is replaced with the new one.
 Because nothing tends to poke around at code objects apart from dodgy hacks like this, you don’t need to worry about chasing any references that may exist to the function, unlike ``mock.patch``.
 
 A little special treatment is given to ``instancemethod``, ``classmethod``, and ``staticmethod`` objects to make sure the underlying function is what gets patched and that you don't have to worry about the details.
+Similarly, for functions wrapped by decorators that use ``functools.wraps()``, the innermost function is patched and the decorators stay in place.
+
+
+Multi-line strings
+------------------
+
+The source of nested functions and methods is dedented before patching, so that it can be compiled on its own.
+The contents of multi-line strings are left unchanged, except for docstrings, which are dedented along with the code.
+Therefore, if a patch includes lines from inside a multi-line string, those lines need their original indentation.
+For example, to patch this method:
+
+.. code-block:: python
+
+    class Greeter:
+        def greet(self):
+            return """
+            Hello
+            """
+
+...the ``return`` line is dedented to four spaces, but the ``Hello`` line keeps its eight:
+
+.. code-block:: python
+
+    patchy.patch(
+        Greeter.greet,
+        """\
+        @@ -2,2 +2,2 @@
+             return \"""
+        -        Hello
+        +        Goodbye
+        """,
+    )
 
 
 API
@@ -144,8 +175,8 @@ be either a function, or a string providing the dotted path to import a
 function.
 
 If the patch is invalid, for example the context lines don’t match,
-``ValueError`` will be raised, with a message that includes all the output from
-the ``patch`` utility.
+``ValueError`` will be raised, with a message that explains why the patch failed
+to apply.
 
 Note that ``patch_text`` will be ``textwrap.dedent()``’ed, but leading
 whitespace will not be removed. Therefore the correct way to include the patch
@@ -186,7 +217,7 @@ An alias for ``patch``, so you can meme it up by calling
 -----------------------------
 
 Unapply the patch ``patch_text`` from the source of function ``func``. This is
-the reverse of ``patch()``\ing it, and calls ``patch --reverse``.
+the reverse of ``patch()``\ing it.
 
 The same error and formatting rules apply as in ``patch()``.
 
@@ -247,6 +278,17 @@ Decorator example, using the same ``sample`` and ``patch_text``:
 
     print(my_func())  # prints True
 
+The decorator also supports ``async`` functions, generators, and async
+generators. For generators, the patch is applied when iteration starts and
+unapplied when the generator finishes or is closed, so it stays applied while
+the generator is suspended.
+
+Uses of the same ``temp_patch`` object may overlap, such as when a decorated
+function is recursive, or is called concurrently from several threads or async
+tasks. The patch is applied when the first use starts and unapplied when the
+last one ends. In the meantime, all code in the process sees the patched
+function.
+
 
 ``replace(func, expected_source, new_source)``
 ----------------------------------------------
@@ -257,7 +299,7 @@ from ``new_source``. If the AST check fails, ``ValueError`` will be raised with
 current/expected source code in the message. In the author's opinion it's
 preferable to call ``patch()`` so your call makes it clear to see what is being
 changed about ``func``, but using ``replace()`` is simpler as you don't have to
-make a patch and there is no subprocess call to the ``patch`` utility.
+make a patch.
 
 Note both ``expected_source`` and ``new_source`` will be
 ``textwrap.dedent()``’ed, so the best way to include their source is with a

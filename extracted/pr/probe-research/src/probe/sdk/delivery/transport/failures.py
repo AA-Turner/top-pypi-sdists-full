@@ -14,7 +14,7 @@ from ... import errors, routes
 from ...settings.deployment import get_docs_prefix
 from ...settings.hosted import HOSTED_API_URLS, get_non_api_name, is_hosted_api
 from .team_key import explain_key_refusal
-from ...settings.key_refusal import record_ended_login
+from ...settings.key_refusal import get_sign_in_again_line, record_ended_login
 from ...settings.read_only_seat import record_refusal
 from ...settings.sign_in_here import read_other_machine_key, save_refused_key
 
@@ -293,6 +293,8 @@ class ErrorMappingMixin:
             error.other_machine_key = read_other_machine_key(resp.status_code, body, bearer)
             if error.other_machine_key is not None:
                 save_refused_key(error.other_machine_key)
+            else:
+                error.sign_in_again = get_sign_in_again_line(bearer, base_url)
         _add_refusal_cause(error, resp)
         if resp.status_code == 401 and resp.headers.get(RUN_TOKEN_ENDED_HEADER) == "ended":
             error.is_run_token_ended = True

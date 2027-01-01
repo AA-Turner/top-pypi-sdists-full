@@ -1,0 +1,1 @@
+import{Ai as e,Ju as t,O as n,Pc as r,Xo as i,cd as a,df as o}from"./index-1lMH_-H-.js";var s=o();function c(){let{p:o}=n.useSearch(),c=e(o);return c?(0,s.jsx)(r,{children:(0,s.jsx)(i,{src:c,title:`Preview`})}):(0,s.jsx)(`div`,{className:`p-4`,children:(0,s.jsx)(a,{children:(0,s.jsx)(t,{children:`This link cannot be shown here.`})})})}export{c as component};

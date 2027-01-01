@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -36,14 +36,9 @@ def tamper(payload, **kwargs):
     'SELECT CONCAT(CHAR(222),CHAR(173),CHAR(190),CHAR(239))'
     """
 
-    retVal = payload
+    def _(match):
+        value = match.group(1)
+        chars = ["CHAR(%d)" % _ for _ in getOrds(decodeHex(value.zfill(len(value) + len(value) % 2)))]
+        return "CONCAT(%s)" % ','.join(chars) if len(chars) > 1 else chars[0]
 
-    if payload:
-        for match in re.finditer(r"(?i)\b0x([0-9a-f]+)\b", retVal):
-            if len(match.group(1)) > 2:
-                result = "CONCAT(%s)" % ','.join("CHAR(%d)" % _ for _ in getOrds(decodeHex(match.group(1))))
-            else:
-                result = "CHAR(%d)" % ord(decodeHex(match.group(1)))
-            retVal = retVal.replace(match.group(0), result)
-
-    return retVal
+    return re.sub(r"(?i)\b0x([0-9a-f]+)\b", _, payload) if payload else payload

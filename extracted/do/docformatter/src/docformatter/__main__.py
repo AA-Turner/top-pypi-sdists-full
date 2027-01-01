@@ -42,12 +42,15 @@ def _help():
 usage: docformatter [-h] [-i | -c] [-d] [-r] [-e [EXCLUDE ...]]
                     [-n [NON-CAP ...]] [-s [style]] [--rest-section-adorns REGEX]
                     [--black] [--wrap-summaries length]
-                    [--wrap-descriptions length] [--force-wrap]
+                    [--wrap-descriptions length]
+                    [--preserve-description-line-breaks] [--force-wrap]
+                    [--break-on-hyphens | --no-break-on-hyphens]
+                    [--break-long-words | --no-break-long-words]
                     [--tab-width width] [--blank] [--pre-summary-newline]
                     [--pre-summary-space] [--make-summary-multi-line]
-                    [--close-quotes-on-newline] [--range line line]
-                    [--docstring-length length length] [--non-strict]
-                    [--config CONFIG] [--version] files [files ...]
+                    [--close-quotes-on-newline] [--preserve-module-docstrings]
+                    [--range line line] [--docstring-length length length]
+                    [--non-strict] [--config CONFIG] [--version] files [files ...]
 
 positional arguments:
   files                 files to format or '-' for standard in
@@ -80,11 +83,21 @@ options:
   --wrap-descriptions length
                         wrap descriptions at this length; set to 0 to disable
                         wrapping (default: 72, 88 with --black option)
+  --preserve-description-line-breaks
+                        wrap plain description lines individually, keeping
+                        existing line breaks (default: False)
   --force-wrap          force descriptions to be wrapped even if it may result
                         in a mess (default: False)
+  --break-on-hyphens, --no-break-on-hyphens
+                        let wrapping break a line after a hyphen in a word
+                        (default: True)
+  --break-long-words, --no-break-long-words
+                        let wrapping split a word longer than the wrap length
+                        (default: True)
   --tab-width width     tabs in indentation are this many characters when
                         wrapping lines (default: 1)
-  --blank               add blank line after description (default: False)
+  --blank               add a blank line between the description and the
+                        closing triple quotes (default: False)
   --pre-summary-newline
                         add a newline before the summary of a multi-line
                         docstring (default: False)
@@ -97,6 +110,9 @@ options:
                         place closing triple quotes on a new-line when a
                         one-line docstring wraps to two or more lines
                         (default: False)
+  --preserve-module-docstrings
+                        preserve module docstrings while formatting other
+                        docstrings
   --range line line     apply docformatter to docstrings between these lines;
                         line numbers are indexed at 1 (default: None)
   --docstring-length length length
@@ -113,7 +129,12 @@ def _main(argv, standard_out, standard_error, standard_in):
     """Run internal main entry point."""
     configurator = _configuration.Configurater(argv)
 
-    if "--help" in configurator.args_lst or "-h" in configurator.args_lst:
+    # Tokens after the "--" end-of-options marker are file names, not options.
+    _options = configurator.args_lst
+    if "--" in _options:
+        _options = _options[: _options.index("--")]
+
+    if "--help" in _options or "-h" in _options:
         _help()
         return 0
     else:
@@ -127,11 +148,9 @@ def _main(argv, standard_out, standard_error, standard_in):
     )
 
     if "-" in configurator.args.files:
-        formator.do_format_standard_in(
-            configurator.parser,
-        )
-    else:
-        return formator.do_format_files()
+        return formator.do_format_standard_in(configurator.parser)
+
+    return formator.do_format_files()
 
 
 def main():

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Option setup / normalization helpers in lib/core/option.py.
@@ -16,13 +16,18 @@ writes a conf/kb field saves and restores it via the _preserve() helper so the
 shared state stays pristine for the other test files in the suite.
 """
 
+import collections
 import contextlib
 import logging
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,25 +41,29 @@ from lib.core.common import Backend
 from lib.core.enums import AUTH_TYPE
 from lib.core.optiondict import optDict
 from lib.core.enums import HTTP_HEADER
+from lib.core.enums import MKSTEMP_PREFIX
 from lib.core.settings import DEFAULT_USER_AGENT
 from lib.core.settings import IGNORE_CODE_WILDCARD
 from lib.core.settings import MAX_CONNECT_RETRIES
 from lib.core.settings import NONSQL_TECHNIQUES
+from lib.core.settings import TEMP_DIR_STALE_DAYS
 from lib.core.exception import SqlmapFilePathException
 from lib.core.exception import SqlmapGenericException
+from lib.core.exception import SqlmapMissingDependence
 from lib.core.exception import SqlmapMissingMandatoryOptionException
 from lib.core.exception import SqlmapSyntaxException
 from lib.core.exception import SqlmapSystemException
 from lib.core.exception import SqlmapUnsupportedDBMSException
 from lib.core.exception import SqlmapValueException
+from thirdparty import six
 from thirdparty.six.moves import urllib as _urllib
 
 import lib.core.option as option
 
 _SENTINEL = object()
 
-# scratchpad for the preprocess/postprocess/safe-req fixture files
-_SCRATCH = os.environ.get("CLAUDE_SCRATCH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "_option_more_tmp")
+# temporary directory for the preprocess/postprocess/safe-req fixture files
+_SCRATCH = tempfile.mkdtemp(prefix="sqlmap-test-")
 
 # conf/kb fields that Backend.getIdentifiedDbms()/getOs() consult; any test that
 # might touch DBMS/OS forcing snapshots ALL of them so no fingerprint state leaks
@@ -337,6 +346,64 @@ class TestSetHostname(unittest.TestCase):
             self.assertEqual(conf.hostname, "preexisting")
 
 
+class TestSetRequestFromFile(unittest.TestCase):
+    def test_file_names(self):
+        directory = tempfile.mkdtemp()
+        try:
+            paths_ = [os.path.join(directory, _) for _ in ("a.txt", "b.txt", "c,d.txt")]
+            for i, path in enumerate(paths_):
+                with open(path, "w") as f:
+                    f.write("GET /%d?id=1 HTTP/1.1\nHost: h\n\n" % i)
+            for value, count in (("%s, %s" % tuple(paths_[:2]), 2), ('"%s"' % paths_[0], 1), (paths_[2], 1)):
+                with _preserve(conf, "requestFile", "secondReq", "data", "cookie", "multipleTargets", "scope", "headers", "method"), _preserve(kb, "targets"):
+                    for key in ("secondReq", "data", "cookie", "scope", "headers", "method"):
+                        conf[key] = None
+                    kb.targets = set()
+                    conf.requestFile = value
+                    option._setRequestFromFile()
+                    self.assertEqual(len(kb.targets), count)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_explicit_values(self):
+        # Note: options '--data', '--cookie' and '--method' are overriding the values from the request file
+        directory = tempfile.mkdtemp()
+        try:
+            for name, content in (("get", "GET /?id=1 HTTP/1.1\nHost: h\nCookie: a=1\n\n"), ("put", "PUT /?id=1 HTTP/1.1\nHost: h\nCookie: a=1\n\nb=1")):
+                with open(os.path.join(directory, "1-request-%s" % name), "w") as f:
+                    f.write(content)
+
+            keys = ("requestFile", "logFile", "secondReq", "data", "cookie", "multipleTargets", "scope", "headers", "method", "paramDel")
+            for name, data, cookie, method, expected in (
+                ("get", None, None, None, ("GET", None, "a=1")),
+                ("get", None, "c=2", None, ("GET", None, "c=2")),
+                ("get", "d=2", None, None, ("POST", "d=2", "a=1")),
+                ("get", "", None, None, ("POST", "", "a=1")),
+                ("get", "d=2", None, "GET", ("GET", "d=2", "a=1")),
+                ("put", None, "c=2", None, ("PUT", "b=1", "c=2")),
+                ("put", "d=2", None, None, ("PUT", "d=2", "a=1")),
+            ):
+                with _preserve(conf, *keys), _preserve(kb, "targets"):
+                    for key in keys:
+                        conf[key] = None
+                    kb.targets = set()
+                    conf.requestFile, conf.data, conf.cookie, conf.method = os.path.join(directory, "1-request-%s" % name), data, cookie, method
+                    option._setRequestFromFile()
+                    self.assertEqual([_[1:4] for _ in kb.targets], [expected])
+
+            for cookie in (None, "c=2"):
+                with _preserve(conf, *keys), _preserve(kb, "targets"):
+                    for key in keys:
+                        conf[key] = None
+                    kb.targets = set()
+                    conf.logFile, conf.cookie = directory, cookie
+                    option._setMultipleTargets()
+                    self.assertEqual(set(_[3] for _ in kb.targets), set([cookie or "a=1"]))
+                    self.assertEqual(len(kb.targets), 2)
+        finally:
+            shutil.rmtree(directory)
+
+
 class TestSetHTTPHeaderSetters(unittest.TestCase):
     def test_referer_appended(self):
         with _preserve(conf, "referer", "httpHeaders"):
@@ -397,6 +464,17 @@ class TestSetHTTPUserAgent(unittest.TestCase):
             self.assertEqual(uas, ["Already/1.0"])
 
 
+class TestSetStdinPipeTargets(unittest.TestCase):
+    def test_targets_without_scheme(self):
+        lines = ("www.site.com/index.php?id=1", "my-site.example.com:8080/x/a.pl?id=1", "127.0.0.1:81/a?id=1", "site.info?id=1", "# comment", "/index.php?id=1", "1,http://x.com/a.php?id=1")
+        with _preserve(conf, "url", "direct", "logFile", "bulkFile", "requestFile", "googleDork", "openApiFile", "stdinPipe", "method", "data", "cookie"), _preserve(kb, "targets"):
+            for key in ("url", "direct", "logFile", "bulkFile", "requestFile", "googleDork", "openApiFile"):
+                conf[key] = None
+            conf.stdinPipe = iter(["%s\n" % _ for _ in lines])
+            option._setStdinPipeTargets()
+            self.assertEqual([_[0] for _ in kb.targets], list(lines[:4]) + ["http://x.com/a.php?id=1"])
+
+
 class TestSetHTTPExtraHeaders(unittest.TestCase):
     def test_parses_newline_separated(self):
         with _preserve(conf, "headers", "httpHeaders", "requestFile", "encoding"):
@@ -413,6 +491,20 @@ class TestSetHTTPExtraHeaders(unittest.TestCase):
             option._setHTTPExtraHeaders()
             self.assertIn(("X-A", "1"), conf.httpHeaders)
             self.assertIn(("X-B", "2"), conf.httpHeaders)
+
+    def test_body_length_headers_are_ignored(self):
+        with _preserve(conf, "headers", "httpHeaders", "requestFile", "encoding"):
+            conf.httpHeaders = []
+            conf.headers = "content-length: 3\nX-A: 1\nTransfer-Encoding: chunked"
+            option._setHTTPExtraHeaders()
+            self.assertEqual(conf.httpHeaders, [("X-A", "1")])
+
+    def test_blank_parts_are_ignored(self):
+        with _preserve(conf, "headers", "httpHeaders", "requestFile", "encoding"):
+            conf.httpHeaders = []
+            conf.headers = "X-A: 1\nX-B:\n: 2\nTransfer-Encoding : chunked"
+            option._setHTTPExtraHeaders()
+            self.assertEqual(conf.httpHeaders, [("X-A", "1")])
 
     def test_invalid_header_raises(self):
         with _preserve(conf, "headers", "httpHeaders", "requestFile", "encoding"):
@@ -442,6 +534,13 @@ class TestNormalizeOptions(unittest.TestCase):
         opts = {"threads": "notanumber"}
         option._normalizeOptions(opts)
         self.assertEqual(opts["threads"], 0)
+
+    def test_boolean_coercion(self):
+        # e.g. SQLMAP_PURGE=0 must not purge
+        for value, expected in (("0", False), ("false", False), ("", False), ("no", False), ("1", True), ("True", True), (True, True), (False, False), (1, True)):
+            opts = {"purge": value}
+            option._normalizeOptions(opts)
+            self.assertIs(opts["purge"], expected, value)
 
     def test_none_left_alone(self):
         opts = {"threads": None}
@@ -536,6 +635,37 @@ class TestCleanupOptions(_BackendGuard):
             option._cleanupOptions()
             self.assertEqual(conf.testParameter, ["id", "name"])
 
+    def test_names_with_stray_commas(self):
+        with _preserve(conf, "db", "tbl", *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
+            kb.explicitSettings = set()
+            kb.randomPool = {}
+            self._base()
+            conf.db, conf.tbl, conf.col = " testdb", "users, creds,", "id,, user name , surname"
+            option._cleanupOptions()
+            self.assertEqual((conf.db, conf.tbl, conf.col), ("testdb", "users,creds", "id,user name,surname"))
+
+    def test_exclude_list(self):
+        with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
+            kb.explicitSettings = set()
+            kb.randomPool = {}
+            self._base()
+            conf.exclude = "users, logs,temp"
+            option._cleanupOptions()
+            self.assertEqual([_ for _ in ("users", "logs", "temp", "users_archive", "blogs", "mytemp") if re.search(conf.exclude, _) is None], ["users_archive", "blogs", "mytemp"])
+
+    def test_no_cast_keeps_null_marker(self):
+        original = dict(option.DUMP_REPLACEMENTS)
+        try:
+            with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
+                kb.explicitSettings = set()
+                kb.randomPool = {}
+                self._base()
+                conf.noCast = True
+                option._cleanupOptions()
+                self.assertEqual(option.DUMP_REPLACEMENTS, {" ": "NULL"})
+        finally:
+            option.DUMP_REPLACEMENTS.update(original)
+
     def test_empty_test_parameter_becomes_list(self):
         with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
             kb.explicitSettings = set()
@@ -608,6 +738,39 @@ class TestCleanupOptions(_BackendGuard):
             option._cleanupOptions()
             self.assertTrue(conf.url.startswith("http://"), msg=conf.url)
 
+    def test_url_credentials(self):
+        with _preserve(conf, "authType", "authCred", "authFile", *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
+            kb.explicitSettings = set()
+            kb.randomPool = {}
+            for authCred, authFile, expected in ((None, None, "user:p@ss"), ("a:b", None, "a:b"), (None, "key.pem", None)):    # Note: explicit options have precedence
+                self._base()
+                conf.authType, conf.authCred, conf.authFile = None, authCred, authFile
+                conf.url = "http://user:p%40ss@h/?id=1"
+                option._cleanupOptions()
+                self.assertEqual((conf.url, conf.authCred), ("http://h/?id=1", expected))
+
+    def test_unusable_encoding(self):
+        with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
+            for encoding in ("foobar", "hex", "rot_13", "zlib"):
+                self._base()
+                conf.encoding = encoding
+                self.assertRaises(SqlmapValueException, option._cleanupOptions)
+                self.assertIsNone(conf.encoding)    # Note: used while reporting the error itself
+
+    def test_url_quotes_and_scheme(self):
+        with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
+            kb.explicitSettings = set()
+            kb.randomPool = {}
+            for url, expected in (("'http://h/?id=1'", "http://h/?id=1"), ("'http://h/?id=1", "http://h/?id=1"), ('"h/?id=1"', "http://h/?id=1"), ("http://h/?id='1'", "http://h/?id='1'"), (" http://h/?id=1 ", "http://h/?id=1"), ("//h/?id=1", "http://h/?id=1")):
+                self._base()
+                conf.url = url
+                option._cleanupOptions()
+                self.assertEqual(conf.url, expected)
+            for url in ("ftp://h/?id=1", "http:/h/?id=1", "htp://h/?id=1"):
+                self._base()
+                conf.url = url
+                self.assertRaises(SqlmapSyntaxException, option._cleanupOptions)
+
     def test_url_credentials_extracted_to_basic_auth(self):
         with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"), \
                 _preserve(conf, "authType", "authCred"):
@@ -621,6 +784,23 @@ class TestCleanupOptions(_BackendGuard):
             self.assertNotIn("user:pass@", conf.url)
             self.assertEqual(conf.authCred, "user:pass")
 
+    def test_url_credentials_special(self):
+        for url, authType, authCred, expected in (
+            ("http://user:p%40s+s@example.com/?id=1", None, None, (AUTH_TYPE.BASIC, "user:p@s+s")),
+            ("http://john@corp.com:pass@example.com/?id=1", None, None, (AUTH_TYPE.BASIC, "john@corp.com:pass")),
+            ("http://user:pass@example.com/?id=1", "Digest", None, ("Digest", "user:pass")),
+            ("http://user:pass@example.com/?id=1", "Basic", "foo:bar", ("Basic", "foo:bar")),
+        ):
+            with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"), \
+                    _preserve(conf, "authType", "authCred", "authFile"):
+                kb.explicitSettings = set()
+                kb.randomPool = {}
+                self._base()
+                conf.url, conf.authType, conf.authCred, conf.authFile = url, authType, authCred, None
+                option._cleanupOptions()
+                self.assertEqual(conf.url, "http://example.com/?id=1")
+                self.assertEqual((conf.authType, conf.authCred), expected)
+
     def test_random_pool_from_rparam(self):
         with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
             kb.explicitSettings = set()
@@ -630,6 +810,16 @@ class TestCleanupOptions(_BackendGuard):
             option._cleanupOptions()
             self.assertEqual(conf.rParam, ["id"])
             self.assertEqual(kb.randomPool["id"], ["1", "2", "3"])
+
+    def test_pasted_header_names(self):
+        with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"), \
+                _preserve(conf, "referer", "host"):
+            kb.explicitSettings = set()
+            kb.randomPool = {}
+            self._base()
+            conf.cookie, conf.agent, conf.referer, conf.host = "Cookie: a=1; b=2", "user-agent: foo", "Referer: http://h/", "h:80"
+            option._cleanupOptions()
+            self.assertEqual((conf.cookie, conf.agent, conf.referer, conf.host), ("a=1; b=2", "foo", "http://h/", "h:80"))
 
     def test_code_cast_to_int(self):
         with _preserve(conf, *self._KEYS), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"):
@@ -677,6 +867,21 @@ class TestCleanupOptions(_BackendGuard):
             conf.proxy = "http://127.0.0.1:8080"
             option._cleanupOptions()
             self.assertTrue(conf.disablePrecon)
+
+    def test_restored_for_next_target(self):
+        from lib.core.data import mergedOptions
+        from lib.core.settings import RESTORE_MERGED_OPTIONS
+        from lib.core.target import _restoreMergedOptions
+        with _preserve(conf, *(set(self._KEYS) | set(RESTORE_MERGED_OPTIONS))), _preserve(kb, "explicitSettings", "randomPool", "dbmsFilter", "adjustTimeDelay"), _preserve(mergedOptions, *RESTORE_MERGED_OPTIONS):
+            kb.explicitSettings = set()
+            kb.randomPool = {}
+            self._base()
+            conf.code = conf.string = None
+            conf.notString = "not\\tfound"
+            option._cleanupOptions()
+            conf.code, conf.string, conf.notString = 200, "luther", "error"     # e.g. automatically chosen for the previous target
+            _restoreMergedOptions()
+            self.assertEqual((conf.code, conf.string, conf.notString), (None, None, "not\tfound"))
 
 
 class TestBasicOptionValidation(_BackendGuard):
@@ -753,6 +958,17 @@ class TestBasicOptionValidation(_BackendGuard):
             self._base()
             conf.level = 99
             self.assertRaises(SqlmapSyntaxException, option._basicOptionValidation)
+
+    def test_bad_values_raise(self):
+        """e.g. 'HTTPS' for Tor was silently ending as SOCKS4 (i.e. DNS leak)"""
+        keys = self._KEYS + ("search", "db", "tbl", "col", "uCols", "retries", "timeout")
+        for key, value, valid in (("torType", "HTTPS", "HTTP"), ("search", True, None), ("uCols", "a-b", "1-10"), ("uCols", "1-2-3", "5"), ("retries", -1, 0), ("timeout", -1, 30)):
+            with _preserve(conf, *keys):
+                self._base()
+                conf[key] = valid
+                option._basicOptionValidation()  # must not raise
+                conf[key] = value
+                self.assertRaises(SqlmapSyntaxException, option._basicOptionValidation)
 
     def test_bad_risk_raises(self):
         with _preserve(conf, *self._KEYS):
@@ -855,6 +1071,21 @@ class TestSetTamperingFunctions(_ImportSandboxMixin, unittest.TestCase):
             kb.tamperFunctions = []
             conf.tamper = "definitely_not_a_tamper_script_xyz"
             self.assertRaises(SqlmapFilePathException, option._setTamperingFunctions)
+
+    def test_tamper_warning_covers_all_nonsql_techniques(self):
+        with _preserve(conf, "tamper", *NONSQL_TECHNIQUES), _preserve(kb, "tamperFunctions"):
+            kb.tamperFunctions = []
+            for engine in NONSQL_TECHNIQUES:
+                conf[engine] = engine == "jwt"
+            conf.tamper = "space2comment"
+            warnings = []
+            saved = option.logger.warning
+            option.logger.warning = lambda message, *args: warnings.append(message % args if args else message)
+            try:
+                option._setTamperingFunctions()
+            finally:
+                option.logger.warning = saved
+            self.assertTrue(any("'--jwt'" in _ for _ in warnings), warnings)
 
 
 class TestSetPreprocessFunctions(_ImportSandboxMixin, unittest.TestCase):
@@ -1095,12 +1326,6 @@ class TestCleanupOptionsExtra(unittest.TestCase):
             conf.abortCode = "notanumber"
             self.assertRaises(SqlmapSyntaxException, option._cleanupOptions)
 
-    def test_user_spaces_stripped(self):
-        with self._ctx():
-            conf.user = "ad min"
-            option._cleanupOptions()
-            self.assertEqual(conf.user, "admin")
-
     def test_dummy_forces_batch(self):
         with self._ctx():
             conf.dummy = True
@@ -1122,8 +1347,17 @@ class TestCleanupOptionsExtra(unittest.TestCase):
 
     def test_unknown_encoding_raises(self):
         with self._ctx():
-            conf.encoding = "definitely-not-an-encoding"
-            self.assertRaises(SqlmapValueException, option._cleanupOptions)
+            for encoding in ("definitely-not-an-encoding", u"\xe4"):
+                conf.encoding = encoding
+                self.assertRaises(SqlmapValueException, option._cleanupOptions)
+
+    def test_user_spaces_around_commas_normalized(self):
+        with self._ctx():
+            # only whitespace *around* the list separators collapses; a space
+            # inside a single name is kept (e.g. 'NT AUTHORITY\\SYSTEM')
+            conf.user = "  NT AUTHORITY\\SYSTEM , low  "
+            option._cleanupOptions()
+            self.assertEqual(conf.user, "NT AUTHORITY\\SYSTEM,low")
 
 
 class TestBasicOptionValidationExtra(unittest.TestCase):
@@ -1176,6 +1410,57 @@ class TestBasicOptionValidationExtra(unittest.TestCase):
         with _preserve(conf, *self._KEYS):
             self._base()
             yield
+
+    def test_multi_character_delimiters(self):
+        # e.g. '--param-del="\\r\\n"' or '--csv-del="||"'
+        with self._ctx(), _preserve(conf, "paramDel", "csvDel"):
+            conf.paramDel, conf.csvDel = "\r\n", "||"
+            option._basicOptionValidation()
+
+            conf.csvDel = ""
+            self.assertRaises(SqlmapSyntaxException, option._basicOptionValidation)
+
+    def test_values(self):
+        for name, valid, invalid in (
+            ("limitStart", (None, 1), (0, -1, "1")),
+            ("limitStop", (None, 1), (0, -1, "1")),
+            ("firstChar", (None, 1), (0, -1, "1")),
+            ("lastChar", (None, 1), (0, -1, "1")),
+            ("delay", (None, 0, 0.5), (-1, float("nan"), float("inf"), 10 ** 9)),
+            ("timeLimit", (None, 0, 60), (-1, float("nan"), float("inf"), 10 ** 9)),
+            ("csrfRetries", (None, 0, 1), (-1,)),
+            ("crawlDepth", (None, 0, 1), (-1,)),
+        ):
+            with self._ctx(), _preserve(conf, name):
+                for conf[name] in valid:
+                    option._basicOptionValidation()
+                for conf[name] in invalid:
+                    self.assertRaises(SqlmapSyntaxException, option._basicOptionValidation)
+
+    def test_incompatible_pairs(self):
+        for first, second in (("smart", "skipHeuristics"), ("http2", "chunked")):
+            with self._ctx(), _preserve(conf, first, second):
+                conf.data = "id=1"
+                for conf[first], conf[second] in ((True, False), (False, True)):
+                    option._basicOptionValidation()
+                conf[first] = conf[second] = True
+                self.assertRaises(SqlmapSyntaxException, option._basicOptionValidation)
+
+    def test_browser(self):
+        original = option.findBrowser
+        with self._ctx(), _preserve(conf, "browser"), _preserve(kb, "browserPath"):
+            try:
+                conf.browser, kb.browserPath = True, None
+                option.findBrowser = lambda: "/usr/bin/chromium"
+                option._basicOptionValidation()
+                self.assertEqual(kb.browserPath, "/usr/bin/chromium")
+
+                option.findBrowser = lambda: None
+                self.assertRaises(SqlmapMissingDependence, option._basicOptionValidation)
+                conf.browser = False
+                option._basicOptionValidation()
+            finally:
+                option.findBrowser = original
 
     def test_bad_limit_start_raises(self):
         with self._ctx():
@@ -1545,6 +1830,15 @@ class TestOptionSetHTTPAuthentication(unittest.TestCase):
         option._setHTTPAuthentication()
         self.assertIn((HTTP_HEADER.AUTHORIZATION, "Bearer tok123"), conf.httpHeaders)
 
+    def test_bearer_prefix(self):
+        # e.g. copied value of the whole header
+        conf.authType = "bearer"
+        conf.authCred = " bearer  tok123 "
+        conf.authFile = None
+        conf.httpHeaders = []
+        option._setHTTPAuthentication()
+        self.assertEqual(conf.httpHeaders, [(HTTP_HEADER.AUTHORIZATION, "Bearer tok123")])
+
     def test_unsupported_type_raises(self):
         conf.authType = "wrongtype"
         conf.authCred = "a:b"
@@ -1656,12 +1950,12 @@ class TestSetHTTPHandlersProxyCredentials(unittest.TestCase):
     def setUp(self):
         from _testutils import save_attrs
 
-        self._socks = []
+        self._socks, self._socksAddress, self._socksType = [], [], []
         self._saved = save_attrs(option.socks, "setdefaultproxy", "wrapmodule", "unwrapmodule")
         self._saved += save_attrs(option.proxyHandler, "proxies", "http_open", "https_open")
         self._saved += save_attrs(option._urllib.request, "install_opener")
 
-        option.socks.setdefaultproxy = lambda *args, **kwargs: self._socks.append((kwargs.get("username"), kwargs.get("password")))
+        option.socks.setdefaultproxy = lambda *args, **kwargs: (self._socks.append((kwargs.get("username"), kwargs.get("password"))), self._socksAddress.append(args[1:3]), self._socksType.append(args[0]))
         option.socks.wrapmodule = option.socks.unwrapmodule = lambda *args: None
         option._urllib.request.install_opener = lambda *args: None
 
@@ -1689,6 +1983,375 @@ class TestSetHTTPHandlersProxyCredentials(unittest.TestCase):
     def test_socks_url_credentials_decoded(self):
         self._run("socks5://user:p%40ss@127.0.0.1:1080")
         self.assertEqual(self._socks, [("user", "p@ss")])
+
+    def test_socks_type(self):
+        self._run("socks4://127.0.0.1:1080")
+        self._run("socks5://127.0.0.1:1080")
+        self.assertEqual(self._socksType, [option.socks.PROXY_TYPE_SOCKS4, option.socks.PROXY_TYPE_SOCKS5])
+
+    def test_ipv6_http_address(self):
+        self.assertEqual(self._run("http://[::1]:8080"), "[::1]:8080")
+
+    def test_socks5_long_and_non_ascii_values(self):
+        # lengths over 127 were sent as two bytes, while non-ASCII credentials ended with an unhandled exception on Python 2
+        import io
+
+        from thirdparty.socks import socks
+
+        class _Connection(object):
+            sent = type("_", (io.BytesIO,), {"close": lambda self: None})()
+
+            def makefile(self, mode, *args):
+                if 'r' in mode:
+                    return io.BytesIO(b"\x05\x02\x01\x00\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x50")
+                return self.sent
+
+        saved = socks.socksocket.default_proxy
+        try:
+            socks.set_default_proxy(socks.PROXY_TYPE_SOCKS5, "127.0.0.1", 1080, username=u"k\xf6r", password="p" * 200)
+            sock = socks.socksocket()
+            sock.proxy = socks.socksocket.default_proxy
+        finally:
+            socks.socksocket.default_proxy = saved
+        host = ".".join(("a" * 60,) * 3)
+        connection = _Connection()
+        try:
+            sock._SOCKS5_request(connection, b"\x01", (host, 80))
+        finally:
+            sock.close()
+        sent = connection.sent.getvalue()
+        self.assertIn(b"\x01\x04k\xc3\xb6r\xc8" + b"p" * 200, sent)
+        self.assertIn(b"\x03\xb6" + host.encode("ascii") + b"\x00\x50", sent)
+
+    def test_ipv6_socks_address_unbracketed(self):
+        self._run("socks5://[::1]:1080")
+        self.assertEqual(self._socksAddress, [("::1", 1080)])
+
+    def test_invalid_port_rejected(self):
+        for port in ("0", "65536", "abc", ""):
+            with self.assertRaises(SqlmapSyntaxException):
+                self._run("http://127.0.0.1:%s" % port)
+
+    def test_non_ascii_proxy_cred(self):
+        self.assertEqual(self._run(u"http://127.0.0.1:8080", u"k\xf6r:p\u20ac"), "k%C3%B6r:p%E2%82%AC@127.0.0.1:8080")
+
+        request = option._urllib.request.Request("http://www.target.com/")
+        option.proxyHandler.proxy_open(request, option.proxyHandler.proxies["http"], "http")     # Note: ended with UnicodeEncodeError on Python 2
+        self.assertEqual(request.get_header("Proxy-authorization"), "Basic a8O2cjpw4oKs")
+
+    def test_socks_default_timeout(self):
+        # option '--timeout' (i.e. global default timeout) was ignored, hence silent proxy (or target behind it) resulted in a hang
+        from thirdparty.socks import socks
+
+        saved = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(7)
+        try:
+            sock = socks.socksocket()
+            self.assertEqual(sock.gettimeout(), 7)
+            sock.close()
+        finally:
+            socket.setdefaulttimeout(saved)
+
+
+
+
+
+class TestStandaloneModesIgnoreStdin(unittest.TestCase):
+    """Standalone modes must not treat a non-TTY STDIN pipe as targets."""
+
+    def test_standalone_modes_do_not_set_stdin_pipe(self):
+        from lib.parse.cmdline import cmdLineParser
+
+        for argv in (["--update"], ["--smoke-test"], ["--vuln-test"], ["--fp-test"], ["--payload-lint"], ["--api-test"], ["--wizard"], ["--dependencies"], ["--purge"], ["--list-tampers"], ["--crack=hash.txt"]):
+            args = cmdLineParser(argv)
+            self.assertFalse(args.stdinPipe, argv)
+
+
+
+class TestMistypedOption(unittest.TestCase):
+    def test_user_interfaces_are_started(self):
+        from lib.core.exception import SqlmapSilentQuitException
+        from lib.parse import cmdline
+        from lib.utils import gui
+
+        started = []
+        saved, gui.runGui = (gui.runGui, cmdline._input), lambda parser, command: started.append(command)
+        cmdline._input = lambda *args: ""   # Note: waiting for Enter on Windows
+        try:
+            for switch in ("--gui", "--gu", "-gui"):
+                self.assertRaises(SqlmapSilentQuitException, cmdline.cmdLineParser, ["sqlmap.py", "-u", "http://a/?b=1&c=2", switch])
+            self.assertEqual(started, ["sqlmap -u 'http://a/?b=1&c=2'"] * 3)
+
+            _, sys.stdout = sys.stdout, six.StringIO()
+            try:
+                self.assertRaises(SystemExit, cmdline.cmdLineParser, ["sqlmap.py", "--gui", "-h"])
+                self.assertIn("--gui", sys.stdout.getvalue())
+            finally:
+                sys.stdout = _
+            self.assertEqual(len(started), 3)
+        finally:
+            gui.runGui, cmdline._input = saved
+
+    def test_user_interfaces_are_offered(self):
+        """New user has to find them in the error about a missing target and in the basic help"""
+        from lib.parse import cmdline
+
+        class _Terminal(object):
+            encoding = "utf8"
+
+            def fileno(self):
+                return slave
+
+        master, slave = os.openpty() if hasattr(os, "openpty") else (None, None)
+        if master is None:
+            self.skipTest("no pseudo-terminal")
+
+        for argv in ([], ["-h"]):
+            saved = sys.stdin, sys.stdout, sys.stderr, cmdline._input
+            sys.stdin, sys.stdout, sys.stderr, cmdline._input = _Terminal(), six.StringIO(), six.StringIO(), lambda *args: ""
+            try:
+                self.assertRaises(SystemExit, cmdline.cmdLineParser, ["sqlmap.py"] + argv)
+                output = sys.stdout.getvalue() + sys.stderr.getvalue()
+            finally:
+                sys.stdin, sys.stdout, sys.stderr, cmdline._input = saved
+            for switch in ("--gui", "--tui", "--wizard", "--shell"):
+                self.assertIn(switch, output, argv)
+        os.close(master)
+        os.close(slave)
+
+    def test_stray_arguments_are_reported(self):
+        from lib.parse.cmdline import cmdLineParser
+
+        for argv, expected in ((["--dump", "users"], "ignoring argument 'users'"), (["-T", "--dump"], "option '-T' took '--dump'"), (["--tamper", "a", "--tamper", "b", "-v", "3", "-T", "users"], None)):
+            saved, sys.stdout = (sys.stdout, kb.wizardMode), six.StringIO()
+            kb.wizardMode = False
+            try:
+                args = cmdLineParser(["sqlmap.py", "-u", "http://a/?id=1"] + argv)
+                output = sys.stdout.getvalue()
+            finally:
+                sys.stdout, kb.wizardMode = saved
+            self.assertIn(expected, output) if expected else self.assertEqual(output, "")
+        self.assertEqual(args.tamper, "a,b")
+
+        for target in ("127.0.0.1:8080/?id=1", "localhost/?id=1", "HTTP://a/?id=1", "www.site.com/?id=1"):
+            self.assertEqual(cmdLineParser(["sqlmap.py", target]).url, target)
+
+    def test_closest_option_is_suggested(self):
+        from lib.parse import cmdline
+
+        for argv, expected in ((["-u", "http://a/?id=1", "--tabels"], "did you mean '--tables'?"), (["-u", "http://a/?id=1", "--qwxzy"], "--qwxzy\n")):
+            saved, sys.stderr = (sys.stderr, cmdline._input), six.StringIO()
+            cmdline._input = lambda *args: ""   # Note: waiting for Enter on Windows
+            try:
+                self.assertRaises(SystemExit, cmdline.cmdLineParser, ["sqlmap.py"] + argv)
+                self.assertIn(expected, sys.stderr.getvalue())
+            finally:
+                sys.stderr, cmdline._input = saved
+
+
+class TestAttachedShortOptions(unittest.TestCase):
+    def test_attached_header_and_mnemonics_are_not_dropped(self):
+        from lib.parse.cmdline import cmdLineParser
+
+        args = cmdLineParser(["sqlmap.py", "-u", "http://a/?id=1", "-HX-Foo: bar", "-H", "X-Baz: qux", "-zbat"])
+
+        self.assertIn("X-Foo: bar", args.headers)
+        self.assertIn("X-Baz: qux", args.headers)
+        self.assertTrue(args.batch)
+
+    def test_value_of_previous_option(self):
+        from lib.parse.cmdline import cmdLineParser
+
+        args = cmdLineParser(["sqlmap.py", "-u", "http://a/?id=1", "--prefix", "-Hello", "--suffix", "-zbat"])
+
+        self.assertEqual((args.prefix, args.suffix), ("-Hello", "-zbat"))
+        self.assertFalse(args.headers)
+        self.assertFalse(args.batch)
+
+
+class TestSocketPreConnect(unittest.TestCase):
+    def _start(self):
+        # Note: thread has to notice the 'kb.threadContinue' before it is restored, or it would stay running along with the other tests
+        threads = threading.enumerate()
+        option._setSocketPreConnect()
+        for thread in threading.enumerate():
+            if thread not in threads:
+                thread.join(10)
+                self.assertFalse(thread.is_alive())
+
+    def test_first_connection_goes_first(self):
+        # single-threaded server would otherwise wait for the idle one
+        create_connection, seen, connection = socket.create_connection, [], object()
+        with _preserve(conf, "disablePrecon"), _preserve(kb, "threadContinue"):
+            try:
+                conf.disablePrecon, kb.threadContinue = False, False
+                self._start()
+                socket._create_connection = lambda address: seen.append(list(socket._ready)) or connection
+                self.assertIs(socket.create_connection(("127.0.0.1", 1)), connection)
+                self.assertEqual((seen, len(socket._ready)), ([[]], 1))
+            finally:
+                socket.create_connection = create_connection
+                for _ in ("_create_connection", "_ready"):
+                    if hasattr(socket, _):
+                        delattr(socket, _)
+
+    def test_closed_connection_is_not_used(self):
+        # server can drop idle (i.e. made in advance) connections sooner than those get used
+        server = socket.socket()
+        accepted = []
+        create_connection = socket.create_connection
+        with _preserve(conf, "disablePrecon"), _preserve(kb, "threadContinue"):
+            try:
+                server.bind(("127.0.0.1", 0))
+                server.listen(5)
+                conf.disablePrecon, kb.threadContinue = False, False
+                self._start()
+                address = server.getsockname()
+                for closed in (True, False):
+                    ready = socket._create_connection(address)
+                    accepted.append(server.accept()[0])
+                    if closed:
+                        accepted[-1].close()
+                        time.sleep(0.1)
+                    socket._ready[((address,), frozenset())] = collections.deque([(ready, time.time())])
+                    used = socket.create_connection(address)
+                    self.assertEqual(used is ready, not closed)
+                    accepted.extend((ready, used))
+            finally:
+                for _ in accepted + [server]:
+                    _.close()
+                socket.create_connection = create_connection
+                for _ in ("_create_connection", "_ready"):
+                    if hasattr(socket, _):
+                        delattr(socket, _)
+
+
+class TestTemporaryDirectory(unittest.TestCase):
+    def test_user_directory_is_not_adopted(self):
+        # Note: directory used by sqlmap is being removed at the end, hence it must never be the one from (e.g.) TMPDIR
+        saved = tempfile.tempdir, conf.get("tmpDir"), conf.get("tempDirs"), kb.get("tempDir")
+        parent = tempfile.mkdtemp(prefix="sqlmap-work")
+        try:
+            tempfile.tempdir, conf.tmpDir, conf.tempDirs = parent, None, []
+            option._createTemporaryDirectory()
+            own = kb.tempDir
+            self.assertEqual(os.path.dirname(own), parent)
+            option._createTemporaryDirectory()      # e.g. repeated initialization
+            self.assertEqual(kb.tempDir, own)
+            self.assertNotIn(parent, conf.tempDirs)
+        finally:
+            tempfile.tempdir, conf.tmpDir, conf.tempDirs, kb.tempDir = saved
+            shutil.rmtree(parent, ignore_errors=True)
+
+    @unittest.skipIf(os.name == "nt", "stale directories are not being removed on Windows")
+    def test_directories_of_killed_processes_are_removed(self):
+        process = subprocess.Popen([sys.executable, "-c", ""])
+        process.wait()
+
+        def _make(name, content=None, age=2 * TEMP_DIR_STALE_DAYS):
+            directory = os.path.join(parent, name)
+            os.mkdir(directory)
+            if content:
+                open(os.path.join(directory, content), "w").close()
+            os.utime(directory, (time.time() - age * 24 * 60 * 60,) * 2)
+
+        saved = tempfile.tempdir
+        parent = tempfile.tempdir = tempfile.mkdtemp()
+        try:
+            _make("sqlmapabcdefgh-%d" % process.pid)
+            _make("sqlmapbigarray-%d" % process.pid, "%sfoo" % MKSTEMP_PREFIX.BIG_ARRAY)
+            _make("sqlmapui-abcdefgh-%d" % process.pid, "ipc.sqlite")
+            kept = ("sqlmaphijklmno-%d" % process.pid, "sqlmapuiabcdef-%d" % process.pid, "sqlmaprecently-%d" % process.pid, "sqlmaprunning_-%d" % os.getpid(), "sqlmap-work-%d" % process.pid)
+            _make(kept[0], "%sfoo.txt" % MKSTEMP_PREFIX.HASHES)
+            _make(kept[1], "%sfoo.txt" % MKSTEMP_PREFIX.HASHES)
+            _make(kept[2], age=0)
+            _make(kept[3])
+            _make(kept[4])
+            option._removeStaleTemporaryDirectories()
+            self.assertEqual(sorted(os.listdir(parent)), sorted(kept))
+        finally:
+            tempfile.tempdir = saved
+            shutil.rmtree(parent, ignore_errors=True)
+
+
+class TestChunkedContentLength(unittest.TestCase):
+    """With '--chunked' there must be no Content-Length, regardless of the source of POST data (e.g. '-r'),
+    and it has to be back once the chunked encoding is (automatically) turned off (e.g. 411)"""
+
+    def _send(self):
+        from thirdparty.six.moves import http_client as _http_client
+
+        class _Socket(object):
+            data = b""
+
+            def sendall(self, data):
+                self.data += data
+
+        connection = _http_client.HTTPConnection("127.0.0.1")
+        connection.sock = _Socket()
+        connection.request("POST", '/', b"id=1", {"Content-Length": "4"} if not conf.chunked else {})
+        return b"content-length" in connection.sock.data.lower()
+
+    def test_header(self):
+        from lib.core.option import _setHttpOptions
+        from thirdparty.six.moves import http_client as _http_client
+
+        connection = _http_client.HTTPConnection
+        attributes = dict(connection.__dict__)
+        saved = dict((_, conf.get(_)) for _ in ("chunked", "data", "http10"))
+        try:
+            conf.chunked, conf.data, conf.http10 = True, None, False
+            _setHttpOptions()
+            self.assertFalse(self._send())
+            conf.chunked = False
+            self.assertTrue(self._send())
+        finally:
+            conf.update(saved)
+            for name in ("_set_content_length", "putheader", "_putheader"):
+                if name in attributes:
+                    setattr(connection, name, attributes[name])
+                elif name in connection.__dict__:
+                    delattr(connection, name)
+
+
+class TestHttp2Chunked(_BackendGuard):
+    def test_combination_raises(self):
+        self._KEYS = TestBasicOptionValidation._KEYS
+        with _preserve(conf, "http2", "chunked", "data", *self._KEYS):
+            TestBasicOptionValidation.__dict__["_base"](self)
+            conf.data = "id=1"
+            conf.http2, conf.chunked = False, True
+            option._basicOptionValidation()  # must not raise
+            conf.http2 = True
+            self.assertRaises(SqlmapSyntaxException, option._basicOptionValidation)
+
+
+class TestCreateHomeDirectories(unittest.TestCase):
+    def test_unknown_home(self):
+        # neither HOME nor user account is known (i.e. expanduser('~') returns '~')
+        from lib.core.data import paths
+
+        savedPaths, savedPurge, savedLevel, savedCwd = dict(paths), conf.get("purge"), logger.level, os.getcwd()
+        savedMkdtemp, directory = option.tempfile.mkdtemp, tempfile.mkdtemp()
+        try:
+            logger.setLevel(logging.CRITICAL)
+            os.chdir(directory)
+            option.tempfile.mkdtemp = lambda prefix="": savedMkdtemp(prefix=prefix, dir=directory)
+            conf.purge = None
+            paths.SQLMAP_OUTPUT_PATH, paths.SQLMAP_HISTORY_PATH = "~/.local/share/sqlmap/output", "~/.local/share/sqlmap/history"
+            paths.SQL_SHELL_HISTORY = "~/.local/share/sqlmap/history/sql.hst"
+            option._createHomeDirectories()
+            self.assertFalse(os.path.exists("~"))
+            self.assertTrue(paths.SQLMAP_OUTPUT_PATH.startswith(directory))
+            self.assertEqual(paths.SQL_SHELL_HISTORY, os.path.join(paths.SQLMAP_HISTORY_PATH, "sql.hst"))
+        finally:
+            os.chdir(savedCwd)
+            option.tempfile.mkdtemp = savedMkdtemp
+            shutil.rmtree(directory)
+            conf.purge = savedPurge
+            logger.setLevel(savedLevel)
+            paths.clear()
+            paths.update(savedPaths)
 
 
 if __name__ == "__main__":

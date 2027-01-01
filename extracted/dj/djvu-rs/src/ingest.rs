@@ -1,12 +1,13 @@
 //! Encoder input normalization policy (#694).
 //!
-//! Ingest converts archival image files into the internal RGBA [`Pixmap`] used
-//! by segmentation and encoding. See `docs/encoder-ingestion.md` in the repo
-//! root for the supported input matrix.
+//! Ingest converts archival image files into the internal RGBA
+//! [`Pixmap`](crate::Pixmap) used by segmentation and encoding. See
+//! `docs/encoder-ingestion.md` in the repo root for the supported input matrix.
 
 /// How semi-transparent pixels are handled when an ingest path must produce
 /// opaque RGBA (CLI: `djvu encode --background <COLOR>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AlphaCompositing {
     /// Keep the alpha channel unchanged. Downstream segmentation/encoding sees
     /// partial transparency as-is; no background colour is applied silently.
@@ -23,7 +24,7 @@ impl AlphaCompositing {
     /// blends every non-opaque pixel onto the solid background with
     /// deterministic integer rounding and sets its alpha to 255:
     /// `out = (c·a + bg·(255 − a) + 127) / 255`.
-    pub fn apply(&self, rgba: &mut [u8]) {
+    pub(crate) fn apply(&self, rgba: &mut [u8]) {
         let Self::CompositeOnBackground { red, green, blue } = *self else {
             return;
         };
@@ -50,6 +51,7 @@ impl AlphaCompositing {
 /// an error naming the profile. A future `Transform` mode would need a
 /// colour-management engine and is out of scope (#694).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum IccHandling {
     /// Decode without colour management; the embedded profile is dropped.
     #[default]
@@ -60,6 +62,7 @@ pub enum IccHandling {
 
 /// Deterministic reduction of >8-bit samples to 8-bit channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum DepthDownconversion {
     /// Keep the high 8 bits of each big-endian 16-bit sample (`sample >> 8`).
     /// No dithering; repeatable across platforms.
@@ -68,7 +71,8 @@ pub enum DepthDownconversion {
 }
 
 /// Policy knobs applied while decoding raster inputs into [`Pixmap`](crate::Pixmap).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct IngestPolicy {
     pub alpha: AlphaCompositing,
     pub depth_downconversion: DepthDownconversion,
@@ -76,16 +80,40 @@ pub struct IngestPolicy {
 }
 
 impl IngestPolicy {
+    /// Sets [`alpha`](Self::alpha).
+    #[must_use]
+    pub fn with_alpha(mut self, alpha: AlphaCompositing) -> Self {
+        self.alpha = alpha;
+        self
+    }
+
+    /// Sets [`depth_downconversion`](Self::depth_downconversion).
+    #[must_use]
+    pub fn with_depth_downconversion(mut self, depth_downconversion: DepthDownconversion) -> Self {
+        self.depth_downconversion = depth_downconversion;
+        self
+    }
+
+    /// Sets [`icc`](Self::icc).
+    #[must_use]
+    pub fn with_icc(mut self, icc: IccHandling) -> Self {
+        self.icc = icc;
+        self
+    }
+}
+
+impl IngestPolicy {
     /// Reduce one big-endian 16-bit channel sample to 8 bits.
     #[inline]
-    pub fn downsample_u16_be(&self, hi: u8, lo: u8) -> u8 {
+    pub(crate) fn downsample_u16_be(&self, hi: u8, lo: u8) -> u8 {
         let _ = (self.depth_downconversion, lo);
         hi
     }
 
     /// Reduce one native-endian 16-bit channel sample to 8 bits.
     #[inline]
-    pub fn downsample_u16(&self, sample: u16) -> u8 {
+    #[cfg(feature = "tiff")]
+    pub(crate) fn downsample_u16(&self, sample: u16) -> u8 {
         let _ = self.depth_downconversion;
         (sample >> 8) as u8
     }

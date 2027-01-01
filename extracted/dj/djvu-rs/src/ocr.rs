@@ -38,25 +38,19 @@ pub enum OcrError {
     #[error("OCR model/language not found: {0}")]
     ModelNotFound(String),
 
-    /// Model bytes do not match their pinned manifest entry (#693).
+    /// A model file was found but failed the backend's integrity check, so it
+    /// was not loaded.
     ///
-    /// Raised by the `ocr-onnx` manifest loader when a model file's byte size
-    /// or SHA-256 differs from `docs/ocr-model-manifest.toml`. Unverified
-    /// weights are never loaded — this is a hard error, not a warning.
+    /// A backend that pins its model files (by size, checksum or signature)
+    /// returns this instead of running unverified weights. It is a hard error,
+    /// not a warning: fetch the model again rather than retrying.
     #[error("model verification failed for '{name}': {detail}")]
     ModelVerificationFailed {
-        /// Manifest entry name (e.g. "ppocr-v4-mobile-det").
+        /// Name of the model the backend tried to load.
         name: String,
-        /// What differed: size or SHA-256, with expected/actual values.
+        /// What did not match, with the expected and actual values.
         detail: String,
     },
-
-    /// The embedded model manifest is malformed (#693).
-    ///
-    /// Indicates a bug in `docs/ocr-model-manifest.toml` itself; guarded by
-    /// unit tests, so callers should never see this for the built-in manifest.
-    #[error("model manifest invalid: {0}")]
-    ManifestInvalid(String),
 
     /// I/O error (e.g. loading model file).
     #[error("I/O error: {0}")]
@@ -71,6 +65,7 @@ pub enum OcrError {
 /// model-neutral recast is deferred until a second CLI-live backend needs to be
 /// configured through the trait — see `docs/ocr-backend-seam.md`.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct OcrOptions {
     /// Languages to recognize (e.g. "eng", "rus+eng"). Advisory; ignored by
     /// backends whose model is not language-parameterized.
@@ -78,6 +73,22 @@ pub struct OcrOptions {
     /// Page DPI (helps OCR engines scale internally). Advisory; ignored by
     /// backends with a fixed input resolution.
     pub dpi: u32,
+}
+
+impl OcrOptions {
+    /// Sets [`languages`](Self::languages).
+    #[must_use]
+    pub fn with_languages(mut self, languages: String) -> Self {
+        self.languages = languages;
+        self
+    }
+
+    /// Sets [`dpi`](Self::dpi).
+    #[must_use]
+    pub fn with_dpi(mut self, dpi: u32) -> Self {
+        self.dpi = dpi;
+        self
+    }
 }
 
 impl Default for OcrOptions {
@@ -93,7 +104,14 @@ impl Default for OcrOptions {
 ///
 /// Implementations receive a rendered page pixmap and return a structured
 /// text layer that can be written back into the DjVu file as a TXTz chunk.
-pub trait OcrBackend {
+///
+/// A backend must be `Send + Sync`. A caller can then share one backend
+/// across threads, for example to recognize several pages in parallel, and
+/// box it as `Box<dyn OcrBackend>` inside a type that crosses threads. The
+/// bound is part of the trait now because adding it after 1.0 would break
+/// every implementor. A backend that holds a non-thread-safe handle must
+/// wrap it in a `Mutex`.
+pub trait OcrBackend: Send + Sync {
     /// Recognize text in the given page image.
     ///
     /// Returns a [`TextLayer`] whose bounding boxes are in the pixmap's

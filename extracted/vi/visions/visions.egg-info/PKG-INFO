@@ -1,18 +1,17 @@
 Metadata-Version: 2.4
 Name: visions
-Version: 0.8.2
+Version: 0.8.3
 Summary: Visions
 Author-email: Dylan Profiler <visions@ictopzee.nl>
 License-Expression: BSD-4-Clause
 Project-URL: Repository, https://github.com/dylan-profiler/visions
 Project-URL: Documentation, https://dylan-profiler.github.io/visions
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: numpy>=1.23.2

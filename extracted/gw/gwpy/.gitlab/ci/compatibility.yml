@@ -1,0 +1,110 @@
+# -- Check dependency compatibility
+#
+# These jobs check that the minimum versions are well specified,
+# and that this project is compatible with the new pre-relase
+# versions of anything we can find.
+#
+# These use uv (not pixi) for the dependency resolution strategies.
+#
+
+spec:
+  inputs:
+    stage:
+      default: test
+      description: "Pipeline stage in which to add jobs"
+      type: string
+    pytest_options:
+      default: ""
+      description: "Extra options to pass to pytest"
+      type: string
+    minimum_python_version:
+      default: "3.11"
+      description: "Python version for minimum dependency compatibility check"
+      type: string
+    experimental_python_version:
+      default: "3.12"
+      description: "Python version for experimental dependency compatibility check"
+      type: string
+
+---
+
+include:
+  - local: .gitlab/ci/uv.yml
+    inputs:
+      template_name: ".uv_compat"
+
+  - local: .gitlab/ci/system.yml
+
+.compat:
+  extends: .uv_compat
+  stage: $[[ inputs.stage ]]
+  needs: []
+  image: "ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-trixie"
+  rules:
+    - if: '$CI_COMMIT_MESSAGE =~ /\[skip compat\]/'
+      when: never
+    - !reference [.rules_nightly, rules]
+    - !reference [.rules_full_test, rules]
+  variables:
+    # dependency group to install (set per job)
+    DEPENDENCY_GROUP: "test"
+    # store coverage in a file named for this job (to be combined later)
+    COVERAGE_FILE: ".coverage-${CI_JOB_NAME_SLUG}"
+    # cache downloaded data
+    GWPY_CACHE: "1"
+    # store caches in .cache
+    XDG_CACHE_HOME: "$CI_PROJECT_DIR/.cache"
+    # ignore X.509 warnings from igwn-auth-utils
+    IGWN_AUTH_UTILS_FIND_X509: "false"
+  before_script:
+    # create and activate a virtual environment
+    # (the resolution strategy is configured via UV_* variables per job)
+    - uv venv --python "${PYTHON_VERSION}"
+    - source .venv/bin/activate
+    - uv pip install . --group "${DEPENDENCY_GROUP}"
+    - uv pip list
+    # create the cache directory (so that astropy will actually use it)
+    - mkdir -p "${XDG_CACHE_HOME}/astropy"
+  script:
+    - python -m pytest --junit-xml=junit.xml $[[ inputs.pytest_options ]]
+    - python -m coverage xml -o coverage.xml
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+      junit: junit.xml
+    paths:
+      - .coverage*
+  cache:
+    - !reference [.uv_compat, cache]
+    - key: "gwpy-${CI_JOB_NAME_SLUG}"
+      paths:
+        - .cache/astropy/download
+
+# test against the minimum specified requirements
+compat_minimum:
+  extends: .compat
+  variables:
+    PYTHON_VERSION: "$[[ inputs.minimum_python_version ]]"
+    UV_RESOLUTION: "lowest-direct"
+
+# test against latest/pre-release versions of our direct dependencies
+# (this is an early warning, so is allowed to fail)
+compat_experimental:
+  extends: .compat
+  allow_failure: true
+  variables:
+    PYTHON_VERSION: "$[[ inputs.experimental_python_version ]]"
+    DEPENDENCY_GROUP: "dev"
+    UV_RESOLUTION: "highest"
+  before_script:
+    # install system packages to build dependencies that don't have
+    # wheels for this Python version (yet)
+    - !reference [.system_install, before_script]
+    # install the latest stable releases
+    - !reference [.compat, before_script]
+    # then upgrade the direct dependencies to pre-releases (only), so that
+    # pre-releases of packages we don't use directly can't break things
+    - bash .gitlab/ci/prerelease-upgrade.sh "${DEPENDENCY_GROUP}"
+    - uv pip list

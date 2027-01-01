@@ -6,18 +6,19 @@ from xsdata.models.config import ExtensionType, GeneratorConfig, OutputFormat
 
 from xsdata_pydantic.models import BaseModel
 
-reserved_names = {
+imported_names = {"BaseModel", "ConfigDict"}
+reserved_names = imported_names.union(
     name
     for name in (*dir(BaseModel), *dir(type(BaseModel)))
     if not name.startswith("_")
-}
+)
 
 
 def circular_classes(classes: list[Class]) -> list[Class]:
     """Return the classes with circular references.
 
     Includes the classes that extend them in the same module, since
-    they copy the unresolved fields before the rebuild.
+    they copy the fields before they are resolved.
     """
     found = {obj.qname for obj in classes if has_circular_ref(obj)}
     pending = [obj for obj in classes if obj.qname not in found]
@@ -61,21 +62,21 @@ class PydanticGenerator(DataclassGenerator):
         resolver: DependenciesResolver,
         classes: list[Class],
     ) -> str:
-        """Render the module and rebuild the models with circular references.
+        """Render the module and resolve the fields with circular references.
 
         Pydantic can't resolve circular references until the module
         defines every class. Subclasses in other modules copy the
         unresolved fields and evaluate them in their own module, where
-        the referenced names don't exist. Rebuild the models at the end
-        of the module, before any other module subclasses them.
+        the referenced names don't exist. Resolve the fields at the end
+        of the module, before any other module subclasses the models.
         """
         output = super().render_module(resolver, classes)
         names = [self.filters.class_name(obj.name) for obj in circular_classes(classes)]
         if not names:
             return output
 
-        rebuilds = "\n".join(f"{name}.model_rebuild()" for name in names)
-        return f"{output.rstrip()}\n\n\n{rebuilds}\n"
+        resolves = "\n".join(f"{name}.resolve_fields()" for name in names)
+        return f"{output.rstrip()}\n\n\n{resolves}\n"
 
 
 class PydanticFilters(Filters):
@@ -87,11 +88,11 @@ class PydanticFilters(Filters):
     def class_name(self, name: str) -> str:
         """Class name filter.
 
-        Suffix the `Config` name, pydantic rejects inner classes named
-        `Config` next to the `model_config`.
+        Suffix the names that clash with the imports, and `Config`,
+        which pydantic rejects next to the `model_config`.
         """
         result = super().class_name(name)
-        if result == "Config":
+        if result == "Config" or result in imported_names:
             return super().class_name(f"{name}_{self.class_safe_prefix}")
 
         return result
@@ -99,8 +100,8 @@ class PydanticFilters(Filters):
     def field_name(self, name: str, class_name: str) -> str:
         """Field name filter.
 
-        Suffix names that clash with the BaseModel or its metaclass
-        attributes, e.g. `register` from ABCMeta. Subclasses resolve
+        Suffix names that clash with the imports, the BaseModel or its
+        metaclass attributes, e.g. `register` from ABCMeta. Subclasses resolve
         inherited fields with getattr, which returns the clashing
         attribute instead of the field.
         """
@@ -111,6 +112,9 @@ class PydanticFilters(Filters):
         return result
 
     def post_meta_hook(self, obj: Class) -> str | None:
+        if self.format.frozen:
+            return "model_config = ConfigDict(defer_build=True, frozen=True)"
+
         return "model_config = ConfigDict(defer_build=True)"
 
     def class_bases(self, obj: Class, class_name: str) -> list[str]:

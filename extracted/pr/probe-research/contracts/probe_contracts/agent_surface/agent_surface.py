@@ -57,9 +57,9 @@ class View(StrEnum):
     #: Explicit complete-record read on MCP; supports selecting one nested field.
     #: Delivery is bounded separately from the stored record's shape.
     RECORD = "record"
-    #: The spans themselves, not span-type COUNTS.
+    #: The recorded timeline events.
     TRAJECTORY = "trajectory"
-    #: Both relations on a run: the parent/child walk and artifact provenance edges (`_view_run_lineage`).
+    #: Both relations on a run: the parent/child walk and artifact provenance relations (`_view_run_lineage`).
     #: The walk alone said "no lineage" for a run that consumed a dataset and produced 3 artifacts.
     LINEAGE = "lineage"
     #: Everything needed to run it again, plus an honest completeness verdict.
@@ -284,7 +284,7 @@ VIEW_PURPOSE: dict[View, str] = {
         " and `reward_curves` (an RL trainer's reward key and the look-alikes it logged, with what each"
         " means); view_options.key drills to raw points"
     ),
-    View.TRAJECTORY: "the spans themselves",
+    View.TRAJECTORY: "the recorded timeline events",
     View.EVENTS: "the append-only lifecycle log; a thread's whole history, newest first",
     View.LINEAGE: "what it came from: parents, files read, and who wrote them",
     View.REPRODUCE: "everything needed to run it again, plus a completeness verdict",

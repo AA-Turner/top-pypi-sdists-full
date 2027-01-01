@@ -1,0 +1,286 @@
+# IEDB Source Tissue → category mappings.
+# Categories: reproductive, reproductive_female, reproductive_male,
+#             resting_mammary, thymus, somatic (default if not listed).
+# Tissue names are lowercased for matching.
+#
+# Reproductive tissue is split into three tiers by what actually makes a
+# cancer-testis-antigen target safe, aligned with OncoRef anatomy (#963):
+#
+#   reproductive          Immune-privileged / fetally tolerized tissue
+#                         (testis behind the blood-testis barrier, placenta via
+#                         HLA-G fetal tolerance). CTA-safe regardless of patient
+#                         sex — privilege, not sex, is the safety basis. testis
+#                         lives here (NOT in reproductive_male) for that reason.
+#   reproductive_female   Female-exclusive reproductive tract & lactating breast.
+#                         Presents antigen normally, so a safety signal only in
+#                         female patients (matches OncoRef female_sex_compartments).
+#   reproductive_male     Male-exclusive reproductive tract. Presents antigen
+#                         normally, so a safety signal only in male patients.
+#                         Default (sex unknown) = permissive, i.e. NOT counted as
+#                         a somatic safety signal (src_healthy_tissue).
+#   resting_mammary       Resting breast / mammary gland. Present in BOTH adult
+#                         females and adult males (matches OncoRef
+#                         male_adult_protected_compartments); therefore counted
+#                         as a somatic safety tissue (src_healthy_tissue=True)
+#                         rather than female-only (src_healthy_reproductive_female=False).
+
+reproductive:
+  - testis
+  - epididymis
+  - placenta
+  - embryo
+
+reproductive_female:
+  - lactating breast
+  - ovary
+  - uterus
+  - uterine cervix
+  - cervix
+  - endometrium
+  - fallopian tube
+  - vagina
+
+reproductive_male:
+  - prostate
+  - seminal vesicle
+
+resting_mammary:
+  - breast
+  - mammary gland
+
+thymus:
+  - thymus
+
+# Cell types that indicate activated APCs when source tissue is blood.
+activated_apc_cell_names:
+  - dendritic cell
+  - macrophage
+
+activated_apc_tissues:
+  - blood
+
+# Anatomical roll-up groups for the `pmhc --by-tissue` display (display-only,
+# not classification).  Specific organs (and the umbrella label itself) collapse
+# to the umbrella by DEFAULT; `--expand-tissues` keeps the organs and marks
+# umbrella-LABELED rows "(region unspecified)".  Matching is case-insensitive;
+# names are in the DISPLAY vocabulary (post-abbreviation, e.g. "GI tract", "CNS").
+# Note: Peripheral Nervous System (PNS) is deliberately NOT under CNS.
+tissue_groups:
+  "GI tract":
+    - Esophagus
+    - Stomach
+    - Small Intestine
+    - Large Intestine
+    - Colon
+    - Duodenum
+    - Jejunum
+    - Ileum
+    - Cecum
+    - Rectum
+  "CNS":
+    - Brain
+    - Cerebellum
+    - Cerebral Cortex
+    - Cerebrum
+    - Spinal Cord
+
+# Canonical organ-system normalization (#1016) — single YAML source of truth
+# shared across hitlist, tsarina, and vaxrank.  Exact lowercased names cover
+# every distinct `source_tissue` value in observations.parquet plus standard
+# GTEx/HPA/OncoRef tissue spellings.
+organ_systems:
+  brain_cns:
+    - brain
+    - central nervous system (cns)
+    - central nervous system
+    - cns
+    - cerebellum
+    - cerebrum
+    - cerebral cortex
+    - spinal cord
+    - retina
+    - hippocampus
+    - amygdala
+    - thalamus
+    - hypothalamus
+    - basal ganglia
+    - choroid plexus
+    - medulla oblongata
+    - pons
+    - white matter
+    - brainstem
+    - midbrain
+    - olfactory bulb
+  peripheral_nervous:
+    - peripheral nervous system
+    - peripheral nerve
+    - tibial nerve
+  heart:
+    - heart
+    - heart muscle
+    - myocardium
+    - left ventricle
+    - right ventricle
+    - atrium
+  vascular:
+    - aorta
+    - blood vessel
+    - artery
+    - coronary artery
+    - vein
+  lung:
+    - lung
+  liver:
+    - liver
+  pancreas:
+    - pancreas
+    - pancreatic islet
+    - islets of langerhans
+  kidney:
+    - kidney
+    - renal cortex
+    - kidney cortex
+    - renal medulla
+  gi_tract:
+    - gastrointestinal tract
+    - esophagus
+    - stomach
+    - small intestine
+    - large intestine
+    - colon
+    - duodenum
+    - jejunum
+    - ileum
+    - cecum
+    - rectum
+    - gallbladder
+    - appendix
+  blood_immune:
+    - blood
+    - whole blood
+    - pbmc
+    - umbilical cord blood
+    - bone marrow
+    - spleen
+    - lymph node
+    - lymphoid
+    - bursa of fabricius
+    - tonsil
+  thymus:
+    - thymus
+  skin:
+    - skin
+  muscle:
+    - muscle
+    - skeletal muscle
+    - smooth muscle
+  bone_connective:
+    - bone
+    - adipose tissue
+    - connective tissue
+    - cartilage
+  endocrine:
+    - adrenal gland
+    - adrenal cortex
+    - adrenal medulla
+    - thyroid
+    - thyroid gland
+    - pituitary gland
+    - parathyroid gland
+  bladder:
+    - bladder
+    - urinary bladder
+  breast:
+    - breast
+    - mammary gland
+    - lactating breast
+  reproductive_privileged:
+    - testis
+    - epididymis
+    - placenta
+    - embryo
+  reproductive_female:
+    - ovary
+    - uterus
+    - uterine cervix
+    - cervix
+    - endometrium
+    - fallopian tube
+    - vagina
+  reproductive_male:
+    - prostate
+    - seminal vesicle
+  upper_aerodigestive:
+    - tongue
+    - trachea
+    - mouth
+    - oropharynx
+    - nasopharynx
+    - salivary gland
+  effusion_fluid:
+    - pleural effusion
+    - peritoneal fluid
+    - ascitic fluid
+    - bronchial aveolar lavage (bal)
+    - bronchoalveolar lavage (bal)
+    - synovial fluid
+  other:
+    - other
+    - metastatic site
+
+# Vital-organ safety set aligned with OncoRef SAFETY_TISSUE_GROUPS (#1016):
+# brain/CNS, heart, lung, liver, pancreas.
+vital_organs:
+  - brain_cns
+  - heart
+  - lung
+  - liver
+  - pancreas
+
+# Fallback substring / word-boundary stems for novel free-text tissue labels
+# (e.g. "frontal cortex", "myocardial biopsy", "pulmonary epithelium",
+# "hepatic tissue", "pancreatic islet") that are not in the exact map above.
+vital_organ_stems:
+  brain_cns:
+    - brain
+    - cerebr
+    - cerebell
+    - central nervous system
+    - spinal cord
+    - hippocamp
+    - amygdala
+    - thalam
+    - basal ganglia
+    - choroid plexus
+    - medulla oblongata
+    - white matter
+    - retina
+  heart:
+    - heart
+    - cardiac
+    - myocard
+  lung:
+    - lung
+    - pulmonar
+  liver:
+    - hepat
+  pancreas:
+    - pancrea
+    - islet
+
+vital_organ_word_bounded:
+  brain_cns:
+    - cns
+    - pons
+  liver:
+    - liver
+
+# Qualifiers that make "... cortex" non-CNS (and therefore NOT brain_cns).
+non_cns_cortex_qualifiers:
+  - adrenal
+  - renal
+  - kidney
+  - ovar
+  - thym
+  - lymph
+  - nodal

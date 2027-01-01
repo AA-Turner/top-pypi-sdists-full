@@ -16,12 +16,18 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ..agent_command import SIGN_IN_HINT, TURN_ON_HINT
 from ..durable.durable import file_lock, write_json_atomic
 from ..service_api import paths
 
 #: A this-computer uninstall (F1 N-D7): off until `probe login` on this computer. No key's fingerprint matches its
 #: own, so no accepted call, stale-key look or later refusal clears or replaces it.
 UNINSTALLED_HERE = "uninstalled_here"
+#: What every surface says while Probe is off here by its own uninstall: the key may still work, so never "refused".
+OFF_HERE_NOTICE = f"Probe is switched off on this computer. To turn it on, {TURN_ON_HINT}."
+#: The mark's other cause.
+LOGIN_REFUSED_NOTICE = ("Probe refused this computer's login for good (its key was revoked, the computer removed, or its "
+                        f"team or account deleted). To record here again, {SIGN_IN_HINT}")
 #: A folder that cannot be locked at all (no lock daemon on a network folder): the mark is looked at and changed
 #: unlocked, as `transcripts.capture_gate._lock` does, rather than every login failing and every refusal dropped.
 UNLOCKABLE_ERRNOS = frozenset({errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP})
@@ -136,6 +142,32 @@ def is_uninstalled_here() -> bool:
     """Is Probe off on this computer by its own uninstall (`UNINSTALLED_HERE`)?"""
     mark = load_retired_mark()
     return mark is not None and mark.is_uninstalled_here
+
+
+def get_off_here_notice() -> str | None:
+    """`OFF_HERE_NOTICE` while Probe is off on this computer by its own uninstall, else None. Never raises."""
+    try:
+        return OFF_HERE_NOTICE if is_uninstalled_here() else None
+    except Exception:  # noqa: BLE001 -- a status line never breaks the command
+        return None
+
+
+def get_retired_notice() -> str:
+    """Why a retired computer records nothing, and what turns it on. Never raises."""
+    return get_off_here_notice() or LOGIN_REFUSED_NOTICE
+
+
+def explain_no_service() -> str:
+    """Why no service was started on a retired computer, for the SDK's line. Never raises."""
+    return get_off_here_notice() or (f"Probe refused this machine's login for good, so none is started. To sign in again, "
+                                     f"{SIGN_IN_HINT}")
+
+
+def describe_retired(is_off_here: bool | None = None) -> str:
+    """Why this computer is retired, for a log line: its own switch, or a refused login. Never raises."""
+    is_off = bool(get_off_here_notice()) if is_off_here is None else is_off_here
+    return ("Probe is switched off on this computer" if is_off
+            else "Probe refused this machine's login for good")
 
 
 def clear_retired_mark(fingerprint: str | None = None) -> None:

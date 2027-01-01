@@ -1,0 +1,139 @@
+[build-system]
+requires = [
+    "scikit-build-core>=1.0.0",
+    "nanobind>=2.0.0",
+    "polybind>=0.11.0",   # resolves the native dependencies below (installs the build-time ones into the build environment) and writes novasvg/polybind_runtime
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "novasvg"
+dynamic = ["version", "dependencies"]
+description = "NovaSVG is a C++17 SVG library with Python bindings"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [
+    {name = "Mohammad Raziei", email = "mohammadraziei1375@gmail.com"}
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+# dependencies come from [tool.polybind.deps] (libstb, which the wheel loads as a shared library). NumPy is only needed
+# if you call Image.numpy(), which raises a clear ImportError when it is missing.
+# One launcher (src/bindings/python/novasvg_cli.py, a module next to the package): runs the native executable, and has the Python half (`novasvg py ...`).
+scripts.novasvg = "novasvg_cli:main"
+
+[project.optional-dependencies]
+numpy = ["numpy"]
+pillow = ["pillow"]
+# polybind: tests/python/test_examples.py configures novasvg from this source tree (as the install page says), and that configure
+# resolves libstb with polybind (same floor as [build-system].requires), which the built wheel itself does not need at run time.
+test = ["pytest-xdist", "fonttools", "pillow", "numpy>=1.20.0", "pypdfium2", "polybind>=0.11.0"]
+
+
+[project.urls]
+Homepage = "https://github.com/mohammadraziei/novasvg"
+Repository = "https://github.com/mohammadraziei/novasvg"
+Documentation = "https://mohammadraziei.github.io/novasvg"
+
+[tool.scikit-build.sdist]
+include = ["polybind.lock"]   # the sdist builds against the tag that passed the tests
+
+[tool.scikit-build.cmake]
+args = ["-DCMAKE_BUILD_TYPE=Release", "--no-warn-unused-cli"]
+build-type = "Release"
+define.CMAKE_BUILD_PARALLEL_LEVEL = "8"
+define.NOVA_BUILD_PYTHON = "ON"
+define.NOVA_BUILD_TESTS = "OFF"
+define.NOVA_BUILD_EXAMPLES = "OFF"
+define.NOVA_SANITIZE = "OFF"
+
+
+[[tool.dynamic-metadata]]
+provider = "polybind.metadata"
+
+[tool.polybind]
+schema = 1
+
+# libstb: images, zlib and fonts. A shared library: the wheel depends on the libstb wheel (runtime), and the build uses
+# the very same one (buildtime), so what novasvg is compiled against is what it loads. 0.x: a minor version may break the
+# API, hence the range. `fetch` builds it from git when there is no wheel (and for NOVA_SANITIZE builds).
+[tool.polybind.deps.libstb]
+description  = "images, zlib and fonts (shared library)"
+version-spec = "~=0.12.3"
+targets      = ["libstb::libstb"]
+runtime      = true
+buildtime    = true
+python.package = "libstb"
+fetch.url    = "https://github.com/mohammadraziei/libstb.git"
+fetch.build-options = { STB_BUILD_SHARED = "ON", STB_BUILD_TESTS = "OFF", STB_BUILD_PYTHON = "OFF", STB_BUILD_EXAMPLES = "OFF", STB_BUILD_DOCS = "OFF" }
+
+[[tool.dynamic-metadata]]
+field = "version"
+provider = "scikit_build_core.metadata.regex"
+input = "include/nova/svg/svg.h"
+regex = '''(?sx)
+\#define \s+ NOVA_VERSION_MAJOR \s+ (?P<major>\d+) .*?
+\#define \s+ NOVA_VERSION_MINOR \s+ (?P<minor>\d+) .*?
+\#define \s+ NOVA_VERSION_PATCH \s+ (?P<patch>\d+) .*?
+'''
+result = "{major}.{minor}.{patch}"
+
+
+[tool.cibuildwheel]
+test-command = "pytest {project}"
+test-extras = ["test"]
+test-skip = ["*universal2:arm64"]
+
+# nanobind only supports the stable ABI from 3.12 up. Build cp312 once as
+# cp312-abi3 so that single wheel covers every newer interpreter as well.
+[[tool.cibuildwheel.overrides]]
+select = "cp312-*"
+# "append": keep the platform environment (e.g. MACOSX_DEPLOYMENT_TARGET below)
+# instead of replacing it with just this variable.
+inherit.environment = "append"
+environment = { SKBUILD_WHEEL_PY_API = "cp312" }
+
+[tool.cibuildwheel.linux]
+# libstb.so comes from the libstb wheel (the module's runpath points at it): auditwheel must neither look for it nor copy it
+# in, or the repair fails with "required library libstb.so could not be located".
+repair-wheel-command = "auditwheel repair --exclude libstb.so -w {dest_dir} {wheel}"
+
+[tool.cibuildwheel.windows]
+# stb.dll comes from the libstb wheel, not from this one: delvewheel must neither look for it nor copy it in, or the repair fails
+# with "Unable to find library: stb.dll". `import novasvg` finds it because novasvg/polybind_runtime imports libstb first, which
+# registers the wheel's DLL directory (a Windows wheel has no rpath).
+repair-wheel-command = "delvewheel repair --exclude stb.dll -w {dest_dir} -v {wheel}"
+
+[tool.cibuildwheel.macos]
+# novasvg_cli.cpp uses std::filesystem, unavailable in libc++ below 10.15.
+# Without this, cibuildwheel's default (10.13 for the universal2 x86_64
+# slice) tags the wheel as macosx_10_9/10_13 while the compiled binary
+# actually needs 10.15, and delocate-wheel refuses to repair the mismatch.
+environment = { MACOSX_DEPLOYMENT_TARGET = "10.15" }
+# libstb.dylib comes from the libstb wheel (the module's rpath points at it), so delocate must not copy it in. --exclude alone
+# is not enough: it only filters libraries delocate has located, and libstb is not beside the unpacked wheel, so the repair
+# fails with "@rpath/libstb.dylib not found". --ignore-missing-dependencies lets it carry on.
+repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} --exclude libstb --ignore-missing-dependencies -w {dest_dir} -v {wheel}"
+
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = ["-ra", "--showlocals", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = [
+    "error",
+    "ignore:(ast.Str|Attribute s|ast.NameConstant|ast.Num) is deprecated:DeprecationWarning:_pytest",  # Python 3.12
+]
+testpaths = ["tests/python"]
+

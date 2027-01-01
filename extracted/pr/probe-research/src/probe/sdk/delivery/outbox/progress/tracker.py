@@ -66,6 +66,8 @@ class ProgressTracker:
                     reported=list(progress.reported),
                 )
         self.unreachable_since: float | None = None
+        #: The last pass was stopped by this computer's own switch: its line (`DrainReport.retired_here`). No outage.
+        self.retired_here: str | None = None
         self.priority: list[str] = []
         #: run_ref -> (its failing head's file, its lane).
         self._failing_paths: dict[str | None, tuple[Path, Any]] = {}
@@ -79,8 +81,10 @@ class ProgressTracker:
         """Fold one pass's `DrainReport` in."""
         now = self.clock()
         self.priority = list(priority or ())
-        if getattr(report, "unreachable", False):
-            self.unreachable_since = self.unreachable_since or now
+        self.retired_here = getattr(report, "retired_here", None) or (
+            None if report.delivered or getattr(report, "unreachable", False) else self.retired_here)
+        if self.retired_here or getattr(report, "unreachable", False):
+            self.unreachable_since = None if self.retired_here else self.unreachable_since or now
             # An outage is not a poison write: nothing was tried, so no stall clock runs on.
             for run in self.runs.values():
                 run.failing_since = None
@@ -231,6 +235,7 @@ class ProgressTracker:
             version=worker_version(),
             updated_at=now,
             unreachable_since=self.unreachable_since,
+            retired_here=self.retired_here,
             paused=bool(getattr(self.journal, "paused", False)),
             priority=self.priority,
             runs={ref: run for ref, run in self.runs.items() if ref is not None},
@@ -272,6 +277,8 @@ def _kind_of(stall: Any) -> str | None:
         return None  # a run waiting for its chat's project waits by design: not held elsewhere, not an error
     if getattr(stall, "needs_newer", False):
         return DeliveryErrorKind.NEEDS_NEWER
+    if getattr(stall, "is_key_refused", False):
+        return DeliveryErrorKind.LOGIN_REFUSED  # as for the run whose write was refused
     if getattr(stall, "held", False):
         return DeliveryErrorKind.HELD_ELSEWHERE
     if status in (401, 403):

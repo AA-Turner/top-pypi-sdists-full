@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -25,6 +25,10 @@ class Enumeration(GenericEnumeration):
         warnMsg = "on Snowflake it is not possible to search databases"
         logger.warning(warnMsg)
         return []
+
+    def searchTable(self):
+        errMsg = "on Snowflake it is not possible to search tables"
+        raise SqlmapUnsupportedFeatureException(errMsg)
 
     def searchColumn(self):
         errMsg = "on Snowflake it is not possible to search columns"

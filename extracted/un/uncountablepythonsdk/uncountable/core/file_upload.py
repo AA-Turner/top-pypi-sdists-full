@@ -10,6 +10,7 @@ from typing import Literal, assert_never
 
 import aiohttp
 import aiotus
+import msgspec
 import simplejson as json
 
 from pkgs.serialization_util import serialize_for_storage
@@ -120,6 +121,11 @@ class UploadFailed(Exception):
     pass
 
 
+class UploadRejected(msgspec.Struct, kw_only=True, frozen=True):
+    message: str
+    response_status: int | None
+
+
 @dataclass(kw_only=True)
 class _SentRequest:
     method: str
@@ -183,7 +189,7 @@ class FileUploader:
 
     async def _upload_file(
         self, *, file_upload: FileUpload, auth_headers: dict[str, str]
-    ) -> UploadedFile:
+    ) -> UploadedFile | UploadRejected:
         creation_url = f"{self._app_base_url}/api/external/file_upload/files"
         tls_verification = resolve_aiohttp_verification(
             allow_insecure_tls=self._allow_insecure_tls
@@ -211,6 +217,7 @@ class FileUploader:
                 if self._logger is not None:
                     self._logger.log_debug("Uploading file", attributes=attributes)
                 with file_upload_data(file_upload) as file_bytes:
+                    file_bytes.bytes_data.seek(0)
                     if file_bytes.bytes_data.read(1) == b"":
                         raise UploadFailed(
                             f"Failed to upload empty file: {file_bytes.name}"
@@ -228,11 +235,15 @@ class FileUploader:
                         chunksize=_CHUNK_SIZE,
                     )
                     if location is None:
-                        raise UploadFailed(
-                            _upload_failed_message(
+                        last_sent_request = last_sent_request_recorder.last_sent_request
+                        return UploadRejected(
+                            message=_upload_failed_message(
                                 file_name=file_bytes.name,
-                                last_sent_request=last_sent_request_recorder.last_sent_request,
-                            )
+                                last_sent_request=last_sent_request,
+                            ),
+                            response_status=None
+                            if last_sent_request is None
+                            else last_sent_request.response_status,
                         )
                     return UploadedFile(
                         name=file_bytes.name, file_id=int(location.path.split("/")[-1])
@@ -240,7 +251,7 @@ class FileUploader:
 
     def upload_file(
         self, *, file_upload: FileUpload, auth_headers: dict[str, str]
-    ) -> UploadedFile:
+    ) -> UploadedFile | UploadRejected:
         return asyncio.run(
             self._upload_file(file_upload=file_upload, auth_headers=auth_headers)
         )

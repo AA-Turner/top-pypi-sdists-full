@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kite-sa"
+version = "1.15.3"
+description = "Official Python client for the Kite API: Saudi real-estate listings and market data."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["kite", "real-estate", "saudi-arabia", "api", "listings"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+
+[project.urls]
+# The source repository is private, so no Source or Issues link: both returned 404 on PyPI.
+Homepage = "https://platform.kite.sa"
+Documentation = "https://platform.kite.sa/docs/guides/quickstart"
+"API reference" = "https://platform.kite.sa/docs"
+Changelog = "https://platform.kite.sa/changelog"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kite_sa"]

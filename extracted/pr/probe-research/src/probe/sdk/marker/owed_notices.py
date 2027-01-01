@@ -270,7 +270,7 @@ DAEMON_REASON_FIXES = {
     "expired": "see probe doctor",
     "gateway": "check the network, then see probe doctor",
     "budget": "see probe doctor",
-    "unauthorized": DAEMON_HINT,
+    "unauthorized": "ask your agent to sign in to Probe",
     "error": "see probe doctor",
     "disk_full": "free some disk space",
     DAEMON_SERVICE_DOWN: "run probe service start",

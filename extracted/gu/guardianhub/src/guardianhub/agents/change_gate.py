@@ -56,10 +56,10 @@ def target_of(step: Dict[str, Any]) -> Dict[str, Any]:
 
 def request_of(tool: str, step: Dict[str, Any], abilities: Iterable[str], level: Optional[str] = None,
                meta: Optional[Dict[str, Any]] = None, used_before: bool = False,
-               gate: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+               gate: Optional[Dict[str, Any]] = None, what: Optional[str] = None) -> Dict[str, Any]:
     meta, target = _dict(meta), target_of(step)
     return {"step_id": str(step.get("step_id")), "tool": tool, "fingerprint": fingerprint(tool, step),
-            "action": str(step.get("step_name") or meta.get("action_directive") or tool).replace("_", " ")[:160],
+            "action": what[:400] if what else str(step.get("step_name") or meta.get("action_directive") or tool).replace("_", " ")[:160],
             "abilities": list(abilities), "set_by": level, "target": target["shown"], "not_shown": target["hidden"],
             "undo": meta.get("undo"), "used_before": used_before, "gate": gate}
 
@@ -75,6 +75,29 @@ def standing(record: Any, session_id: str, tool: str, step: Dict[str, Any]) -> s
     if record.get("decision") != APPROVED or not record.get("approved_by") or not record.get("approval_id"):
         return "none"
     return "used" if record.get("claimed_at") else "approved"
+
+
+def given_before(record: Any, session_id: str, tool: str, step: Dict[str, Any], together: Any = None) -> bool:
+    """Whether an administrator's "Apply fix" (Sutram, security/approvals.py) started this run for this very change, so nobody
+    has to be asked again. It names the run, one action and one target. A decision at a gate is no such approval: it names
+    the step it was for. `together`: {action: [tools]}, the steps that finish the approved action (agent_gates)."""
+    record, args = _dict(record), _args(step)
+    action, target = record.get("action"), _dict(record.get("target"))
+    if (not record.get("approval_id") or not record.get("approved_by") or record.get("session_id") != session_id
+            or record.get("step_id") or record.get("fingerprint") or not target):
+        return False
+    if not (tool == action and not record.get("used_at")) and tool not in (_dict(together).get(action) or ()):
+        return False
+    named = {**args, "namespace": args.get("namespace") or args.get("target_ci")}
+    return all(value and named.get(key) == value for key, value in target.items())
+
+
+def record_given(given: Dict[str, Any], session_id: str, tool: str, step: Dict[str, Any]) -> Dict[str, Any]:
+    """The step's own record of such an approval, so that it is used once like any other."""
+    return {"approval_id": given["approval_id"], "session_id": session_id, "step_id": str(step.get("step_id")), "decision": APPROVED,
+            "action": tool, "target": target_of(step)["shown"], "fingerprint": fingerprint(tool, step),
+            "approved_by": given["approved_by"], "reason": given.get("note"), "decided_at": given.get("approved_at"),
+            "given_with": "apply_fix"}
 
 
 def waiting(result: Any) -> Optional[Dict[str, Any]]:

@@ -1242,6 +1242,7 @@ class HttpClient:
         payload: dict[str, Any] = {
             "traceFunctionKey": trace_function_key,
             "scenarioInputLanguage": SCENARIO_INPUT_LANGUAGE,
+            "setsScenarioSandboxModes": True,
         }
         if not skip_experiment_group:
             payload["requireExperimentGroup"] = True
@@ -1335,6 +1336,7 @@ class HttpClient:
             "traceFunctionKey": trace_function_key,
             "lazyDbBranchLease": True,
             "scenarioInputLanguage": SCENARIO_INPUT_LANGUAGE,
+            "setsScenarioSandboxModes": True,
         }
         if code_change_files is not None:
             payload["codeChangeFiles"] = code_change_files

@@ -1,0 +1,39 @@
+version: 2
+updates:
+  - package-ecosystem: uv
+    # Grouped, or every transitive bump is its own pull request.
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      major:
+        update-types: [major]
+    # Version updates cover direct dependencies only by default, which
+    # leaves the transitive ones to age until an advisory names them.
+    allow:
+      - dependency-type: all
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      # Ships in the published package - a bump here is a change to what
+      # ships whether or not it's security-relevant, so fix: cuts a patch
+      # the same way any other fix does (rules/releases.md).
+      prefix: fix
+      # Development dependencies never ship, so their bumps must not release.
+      prefix-development: chore
+
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      # Nothing here is JavaScript that ships - package.json exists for
+      # commitlint tooling only, same reasoning as the sibling go/node SDKs.
+      prefix: chore
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

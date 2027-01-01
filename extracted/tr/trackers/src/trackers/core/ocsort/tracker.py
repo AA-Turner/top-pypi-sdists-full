@@ -4,7 +4,6 @@
 # Licensed under the Apache License, Version 2.0 [see LICENSE for details]
 # ------------------------------------------------------------------------
 
-import warnings
 from collections.abc import Callable
 from typing import ClassVar, cast
 
@@ -85,6 +84,10 @@ class OCSORTTracker(BaseTracker):
             the frame that created it.
         minimum_iou_threshold: `float` specifying IoU threshold for associating
             detections to existing tracks. Higher values require more overlap.
+            The second pass compares the remaining detections with the last
+            matched box of each remaining track. It always scores standard IoU
+            and also requires overlap, so a zero or negative threshold, as used
+            with GIoU, DIoU or CIoU, does not match disjoint boxes there.
         direction_consistency_weight: `float` specifying weight for direction
             consistency in the association cost. Higher values prioritize angle
             alignment between motion and association direction.
@@ -102,6 +105,7 @@ class OCSORTTracker(BaseTracker):
             The OC-SORT noise tuning is specific to `XCYCSRStateEstimator`;
             the other two only get its state-covariance and velocity
             process-noise scaling.
+            A non-class factory is first called when a track is created.
         iou: IoU similarity metric instance to use for data association.
             Defaults to standard `IoU`. Can be replaced with any `BaseIoU`
             subclass (e.g. GIoU, DIoU, CIoU) to change how bounding-box
@@ -117,10 +121,18 @@ class OCSORTTracker(BaseTracker):
         cmc_method: CMC method string passed into `CMCConfig(method=...)`.
             Supported values: "orb", "sift", "sparseOptFlow", "ecc". See CMCConfig.
         cmc_downscale: Downscale factor used inside CMC for speed/robustness.
+
+    Raises:
+        TypeError: If ``state_estimator_class`` cannot be called with a box or
+            an estimator class returns an invalid sample estimator, or if ``iou`` is not an IoU metric instance.
+
+    Warns:
+        FutureWarning: If an estimator class accepts a box but raises when given the constructor sample.
+        UserWarning: If a confidence threshold is outside 0 to 1, an IoU threshold is
+            above 1, or ``minimum_consecutive_frames`` is below 1. The value is still used.
     """
 
     tracker_id = "ocsort"
-
     search_space: ClassVar[dict[str, dict]] = {
         "lost_track_buffer": {"type": "randint", "range": [10, 61]},
         "minimum_iou_threshold": {"type": "uniform", "range": [0.1, 0.5]},
@@ -161,11 +173,11 @@ class OCSORTTracker(BaseTracker):
         self.frame_count = 0
         self.state_estimator_class = state_estimator_class
         self.iou = iou if iou is not None else IoU()
+        self._validate_settings()
         self._reset_id_allocator()
 
         self.enable_cmc = enable_cmc
         self.cmc = CMC(CMCConfig(method=cmc_method, downscale=cmc_downscale)) if enable_cmc else None
-        self._warned_cmc_without_frame = False
 
         self._init_timestamp_state(frame_rate)
 
@@ -173,6 +185,8 @@ class OCSORTTracker(BaseTracker):
         self,
         iou_matrix: np.ndarray,
         direction_consistency_matrix: np.ndarray | None,
+        *,
+        require_overlap: bool = False,
     ) -> tuple[list[tuple[int, int]], list[int], list[int]]:
         """Associate detections to tracks based on IOU.
 
@@ -181,6 +195,8 @@ class OCSORTTracker(BaseTracker):
             direction_consistency_matrix: Direction of the tracklet consistency
                 cost matrix, or ``None`` when ``direction_consistency_weight`` is
                 0 (IoU-only association).
+            require_overlap: Also reject pairs that score 0. Use it with standard
+                IoU, where 0 means that the boxes do not overlap.
 
         Returns:
             matched: List of ``(track_index, detection_index)`` tuples for
@@ -218,7 +234,8 @@ class OCSORTTracker(BaseTracker):
                 cost_matrix = iou_matrix + self.direction_consistency_weight * direction_consistency_matrix
             row_indices, col_indices = linear_sum_assignment(cost_matrix, maximize=True)
             for row, col in zip(row_indices, col_indices):
-                if iou_matrix[row, col] >= self.minimum_iou_threshold:
+                similarity = iou_matrix[row, col]
+                if similarity >= self.minimum_iou_threshold and (similarity > 0 or not require_overlap):
                     matched_indices.append((row, col))
                     unmatched_tracks.remove(row)
                     unmatched_detections.remove(col)
@@ -288,6 +305,8 @@ class OCSORTTracker(BaseTracker):
         self._validate_detections(detections)
         if not self.enable_cmc or self.cmc is None:
             self._warn_if_frame_unused(frame)
+        else:
+            self._warn_if_cmc_without_frame(frame)
         timing = self._predict_timing(timestamp)
         if timing.skip_update:
             return self._detections_for_skipped_update(detections)
@@ -379,6 +398,7 @@ class OCSORTTracker(BaseTracker):
         # 2nd chance association (OCR)
         if len(unmatched_detections) > 0 and len(unmatched_tracks) > 0:
             # OCR uses standard IoU per the OC-SORT paper (configured variant applies to the primary OCM pass only).
+            # The threshold belongs to that variant and can be negative, so overlap is required separately.
             unmatched_boxes = high_boxes[unmatched_detections]
             ocr_iou_matrix = _score_by_box_dtype(
                 [self.tracks[t].last_observation for t in unmatched_tracks],
@@ -386,7 +406,7 @@ class OCSORTTracker(BaseTracker):
                 lambda boxes, _: IoU().compute(boxes, unmatched_boxes),
             )
             ocr_matched, ocr_unmatched_tracks, ocr_unmatched_dets = self._get_associated_indices(
-                ocr_iou_matrix, np.zeros_like(ocr_iou_matrix)
+                ocr_iou_matrix, np.zeros_like(ocr_iou_matrix), require_overlap=True
             )
 
             for ocr_row, ocr_col in ocr_matched:
@@ -464,18 +484,7 @@ class OCSORTTracker(BaseTracker):
                 invalidates boxes decoded before the warp); ``False`` if CMC is
                 disabled, no frame was given, or the estimate is the identity.
         """
-        if not self.enable_cmc or self.cmc is None:
-            return False
-        if frame is None:
-            if not self._warned_cmc_without_frame:
-                warnings.warn(
-                    f"{type(self).__name__} has enable_cmc=True but update() received frame=None; "
-                    "camera motion compensation is skipped for that step. Pass the current video "
-                    "frame as update(frame=...). This warning is shown once per tracker instance.",
-                    UserWarning,
-                    stacklevel=3,
-                )
-                self._warned_cmc_without_frame = True
+        if not self.enable_cmc or self.cmc is None or frame is None:
             return False
         affine_mtx = self.cmc.estimate(frame, detection_boxes if len(detection_boxes) > 0 else None)
         # ``CMC.estimate`` returns an exact identity on the first frame and when

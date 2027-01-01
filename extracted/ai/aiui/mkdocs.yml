@@ -1,0 +1,178 @@
+site_name: PraisonAIUI
+site_description: One YAML file, one docs folder, one command — ship a beautiful documentation site
+site_url: https://ui.praison.ai
+repo_url: https://github.com/MervinPraison/PraisonAIUI
+repo_name: MervinPraison/PraisonAIUI
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+  features:
+    - navigation.instant
+    - navigation.instant.progress
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+    logo: material/lightning-bolt
+
+extra_css:
+  - stylesheets/extra.css
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            show_source: true
+
+hooks:
+  - scripts/docs_hooks.py
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - admonition
+  - pymdownx.details
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/MervinPraison/PraisonAIUI
+
+nav:
+  - Home: index.md
+  - Getting Started:
+    - Installation: getting-started/installation.md
+    - Quick Start: getting-started/quickstart.md
+    - CLI Usage: getting-started/cli.md
+    - GitHub Pages: getting-started/github-pages.md
+  - Core Concepts:
+    - Architecture: concepts/architecture.md
+    - YAML Configuration: concepts/configuration.md
+    - Templates & Layouts: concepts/templates.md
+    - Slots & Components: concepts/slots.md
+    - Providers: concepts/providers.md
+  - Frontend:
+    - BeautifulUI Adapter: frontend/beautifului-adapter-architecture.md
+    - BeautifulUI Upstream Pin: frontend/BEAUTIFULUI_UPSTREAM.md
+  - Features:
+    - Dashboard: features/dashboard.md
+    - Replay: features/replay.md
+    - Gateway Chat: features/gateway-chat.md
+    - Attachments: features/attachments.md
+    - Theme System: features/theme-system.md
+    - Plugins: features/plugins.md
+    - MCP Servers: features/mcp.md
+    - React App Shell: features/react-shell.md
+    - Layouts:
+      - Overview: features/layouts.md
+      - Chat and Canvas: features/layouts/chat-canvas.md
+      - Quiet Workbench: features/layouts/workbench.md
+      - Command Deck: features/layouts/command.md
+      - Guided Studio: features/layouts/guided.md
+      - Mission Control: features/layouts/mission.md
+    - CSS Architecture: features/css-architecture.md
+    - Model Fallback: features/model-fallback.md
+    - Subagent Tree: features/subagent-tree.md
+    - Config Hot-Reload: features/config-hot-reload.md
+    - Browser Automation: features/browser-automation.md
+    - Protocol Versioning: features/protocol-versioning.md
+    - UI Styles: features/styles.md
+    - Protocols: features/protocols.md
+    - Sessions: features/sessions.md
+    - Handler Context: features/handler-context.md
+    - Content Sources: features/content-sources.md
+    - Navigation: features/navigation.md
+    - Theming: features/theming.md
+    - Dark Mode: features/dark-mode.md
+    - SEO: features/seo.md
+    - Redirects: features/redirects.md
+    - Content Security Policy: features/content-security-policy.md
+    - Analytics and consent: features/analytics.md
+    - AI-ready docs: features/ai-ready-docs.md
+    - Docs sign-in: features/docs-auth.md
+    - Hot Reload: features/hot-reload.md
+    - Widget Zones: features/widget-zones.md
+    - Code Execution: features/code-execution.md
+    - i18n: features/i18n.md
+    - Marketplace: features/marketplace.md
+    - Media Analysis: features/media-analysis.md
+    - PWA: features/pwa.md
+    - TTS: features/tts.md
+    - Device Pairing: features/device-pairing.md
+    - Channel Bridge: features/channel-chat-bridge.md
+    - Deployment: features/deployment.md
+    - Protocol Architecture: features/protocol-architecture.md
+    - Feature Inventory: features/feature-inventory.md
+    - Gap Analysis: features/gap-analysis.md
+    - Integration Analysis: features/integration-analysis.md
+    - BeautifulUI Integration: features/beautifului-integration.md
+    - Standardization: features/standardization-verification.md
+    - Comparison (OpenClaw): features/comparison-openclaw.md
+    - What Makes It Different: features/differentiation.md
+    - How to Add a Feature: features/how-to-add-a-feature.md
+    - Message Elements: features/message-elements.md
+    - Steps: features/steps.md
+  - Frontend:
+    - BeautifulUI Playbook: frontend/beautifului.md
+  - API Reference:
+    - Python CLI: api/cli.md
+    - Python API: api/python.md
+    - Component API: api/components.md
+    - TypeScript SDK: api/typescript.md
+    - Features API: api/features-api.md
+    - API Reference page: features/api-reference.md
+    - Sessions: api/sessions.md
+    - Testing: api/testing.md
+  - TypeScript SDK:
+    - Overview: typescript/index.md
+    - Runtime: typescript/runtime.md
+    - Next.js Adapter: typescript/nextjs.md
+    - Components: typescript/components.md
+  - Examples:
+    - Basic Examples: examples/basic.md
+    - Advanced Examples: examples/advanced.md
+  - Testing: testing.md

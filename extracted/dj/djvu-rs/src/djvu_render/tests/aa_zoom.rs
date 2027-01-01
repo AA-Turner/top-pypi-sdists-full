@@ -38,10 +38,10 @@ fn composite_bilevel_one_mask_aa_disabled_matches_nearest_at_upscale() {
     let lut = identity_lut();
     let ctx = synth_ctx(&opts, 4, 1, None, Some(&mask), &lut, 8, 2);
 
-    let fx_step = FRAC / 2; // 2× upscale
-    let fy_step = FRAC / 2;
+    let fx_step = Step::new(1, 2); // 2× upscale
+    let fy_step = Step::new(1, 2);
     let mut row = vec![0u8; 8 * 4];
-    composite_rows_bilevel_one(&ctx, 0, fx_step, fy_step, &mut row);
+    composite_rows_bilevel_one(&ctx, 0, fx_step, fy_step, &mut row, None);
 
     // Nearest-neighbour duplication of source pixels [0,0,1,1,2,2,3,3];
     // only source pixel 0 is foreground (black), rest background (white).
@@ -71,10 +71,10 @@ fn composite_bilevel_one_mask_aa_enabled_smooths_edge_at_upscale() {
     let lut = identity_lut();
     let ctx = synth_ctx(&opts, 4, 1, None, Some(&mask), &lut, 8, 2);
 
-    let fx_step = FRAC / 2;
-    let fy_step = FRAC / 2;
+    let fx_step = Step::new(1, 2);
+    let fy_step = Step::new(1, 2);
     let mut row = vec![0u8; 8 * 4];
-    composite_rows_bilevel_one(&ctx, 0, fx_step, fy_step, &mut row);
+    composite_rows_bilevel_one(&ctx, 0, fx_step, fy_step, &mut row, None);
 
     // x=0 lands exactly on the set bit → still pure black.
     assert_eq!(&row[0..4], [0, 0, 0, 255], "x=0 exact sample stays black");
@@ -101,7 +101,14 @@ fn composite_bilevel_one_mask_aa_is_noop_at_native_scale() {
     let opts_off = RenderOptions::default();
     let ctx_off = synth_ctx(&opts_off, 4, 1, None, Some(&mask), &lut, 4, 1);
     let mut row_off = vec![0u8; 4 * 4];
-    composite_rows_bilevel_one(&ctx_off, 0, FRAC, FRAC, &mut row_off);
+    composite_rows_bilevel_one(
+        &ctx_off,
+        0,
+        Step::new(1, 1),
+        Step::new(1, 1),
+        &mut row_off,
+        None,
+    );
 
     let opts_on = RenderOptions {
         mask_aa: true,
@@ -109,7 +116,14 @@ fn composite_bilevel_one_mask_aa_is_noop_at_native_scale() {
     };
     let ctx_on = synth_ctx(&opts_on, 4, 1, None, Some(&mask), &lut, 4, 1);
     let mut row_on = vec![0u8; 4 * 4];
-    composite_rows_bilevel_one(&ctx_on, 0, FRAC, FRAC, &mut row_on);
+    composite_rows_bilevel_one(
+        &ctx_on,
+        0,
+        Step::new(1, 1),
+        Step::new(1, 1),
+        &mut row_on,
+        None,
+    );
 
     assert_eq!(row_off, row_on, "mask_aa must not affect native 1:1 scale");
 }
@@ -125,13 +139,13 @@ fn composite_bilevel_one_mask_aa_is_noop_at_downscale() {
     mask.set(3, 0, true);
     let lut = identity_lut();
 
-    let fx_step = 4 * FRAC; // 4× downscale
-    let fy_step = FRAC;
+    let fx_step = Step::new(4, 1); // 4× downscale
+    let fy_step = Step::new(1, 1);
 
     let opts_off = RenderOptions::default();
     let ctx_off = synth_ctx(&opts_off, 4, 1, None, Some(&mask), &lut, 1, 1);
     let mut row_off = vec![0u8; 4];
-    composite_rows_bilevel_one(&ctx_off, 0, fx_step, fy_step, &mut row_off);
+    composite_rows_bilevel_one(&ctx_off, 0, fx_step, fy_step, &mut row_off, None);
 
     let opts_on = RenderOptions {
         mask_aa: true,
@@ -139,7 +153,7 @@ fn composite_bilevel_one_mask_aa_is_noop_at_downscale() {
     };
     let ctx_on = synth_ctx(&opts_on, 4, 1, None, Some(&mask), &lut, 1, 1);
     let mut row_on = vec![0u8; 4];
-    composite_rows_bilevel_one(&ctx_on, 0, fx_step, fy_step, &mut row_on);
+    composite_rows_bilevel_one(&ctx_on, 0, fx_step, fy_step, &mut row_on, None);
 
     assert_eq!(row_off, row_on, "mask_aa must not affect downscale");
 }
@@ -157,8 +171,8 @@ fn composite_bilinear_one_mask_aa_disabled_matches_nearest_at_upscale() {
     let lut = identity_lut();
     let ctx = synth_ctx(&opts, 8, 1, Some(&bg), Some(&mask), &lut, 4, 1);
 
-    let fx_step = FRAC / 2; // 2× upscale
-    let fy_step = FRAC / 2;
+    let fx_step = Step::new(1, 2); // 2× upscale
+    let fy_step = Step::new(1, 2);
     let mut row = vec![0u8; 4 * 4];
     composite_rows_bilinear_one(&ctx, 0, fx_step, fy_step, &mut row, None, &mut Vec::new());
 
@@ -185,8 +199,8 @@ fn composite_bilinear_one_mask_aa_enabled_blends_fg_bg_at_upscale() {
     let lut = identity_lut();
     let ctx = synth_ctx(&opts, 8, 1, Some(&bg), Some(&mask), &lut, 4, 1);
 
-    let fx_step = FRAC / 2;
-    let fy_step = FRAC / 2;
+    let fx_step = Step::new(1, 2);
+    let fy_step = Step::new(1, 2);
     let mut row = vec![0u8; 4 * 4];
     composite_rows_bilinear_one(&ctx, 0, fx_step, fy_step, &mut row, None, &mut Vec::new());
 
@@ -207,8 +221,8 @@ fn composite_bilinear_one_mask_aa_enabled_blends_fg_bg_at_upscale() {
     assert_eq!(&row[12..16], [200, 150, 100, 255], "ox=3 background");
 }
 
-/// Subtle no-op case: an exact page-level 1:1 render (`fx_step == fy_step
-/// == FRAC`) whose *background* plane is internally subsampled still falls
+/// Subtle no-op case: an exact page-level 1:1 render (both steps the
+/// identity) whose *background* plane is internally subsampled still falls
 /// through to the general B-series loop (the "extra-tight" 1:1 fast path
 /// requires `bg_x_q24 == 1<<24`, which fails here) — but `mask_aa` must
 /// still be a no-op there because there is no genuine axis upscale.
@@ -227,7 +241,8 @@ fn composite_bilinear_one_mask_aa_is_noop_when_bg_subsampled_at_native_scale() {
         "test must exercise subsampled bg"
     );
     let mut row_off = vec![0u8; 8 * 4];
-    composite_rows_bilinear_one(&ctx_off, 0, FRAC, FRAC, &mut row_off, None, &mut Vec::new());
+    let one = Step::new(1, 1);
+    composite_rows_bilinear_one(&ctx_off, 0, one, one, &mut row_off, None, &mut Vec::new());
 
     let opts_on = RenderOptions {
         mask_aa: true,
@@ -235,7 +250,7 @@ fn composite_bilinear_one_mask_aa_is_noop_when_bg_subsampled_at_native_scale() {
     };
     let ctx_on = synth_ctx(&opts_on, 8, 1, Some(&bg), Some(&mask), &lut, 8, 1);
     let mut row_on = vec![0u8; 8 * 4];
-    composite_rows_bilinear_one(&ctx_on, 0, FRAC, FRAC, &mut row_on, None, &mut Vec::new());
+    composite_rows_bilinear_one(&ctx_on, 0, one, one, &mut row_on, None, &mut Vec::new());
 
     assert_eq!(
         row_off, row_on,
@@ -262,8 +277,8 @@ fn composite_bilinear_one_column_table_matches_fallback() {
     let mut ctx = synth_ctx(&opts, 8, 2, Some(&bg), Some(&mask), &lut, 16, 4);
     ctx.offset_x = 3;
 
-    let fx_step = FRAC / 2; // 2× upscale
-    let fy_step = FRAC / 2;
+    let fx_step = Step::new(1, 2); // 2× upscale
+    let fy_step = Step::new(1, 2);
     let table = precompute_bilinear_x(&ctx, fx_step).expect("bg present");
 
     for oy in 0..4 {
@@ -425,7 +440,7 @@ fn render_options_construction() {
 }
 
 /// The incremental `render_progressive_all` fast path (B5) must be
-/// byte-identical to the per-frame `render_progressive_step` loop it
+/// byte-identical to the per-frame `Quality::Step` loop it
 /// replaces, on a real multi-BG44-chunk page.
 #[test]
 fn render_progressive_all_matches_per_frame() {
@@ -449,7 +464,7 @@ fn render_progressive_all_matches_per_frame() {
     let steps = progressive_steps(page);
     assert_eq!(all.len(), steps);
     for (step, frame) in all.iter().enumerate() {
-        let per_frame = render_progressive_step(page, &opts, step).expect("progressive_step");
+        let per_frame = progressive_frame(page, &opts, step).expect("progressive_step");
         assert_eq!(
             (frame.width, frame.height),
             (per_frame.width, per_frame.height),
@@ -498,7 +513,7 @@ fn progressive_decoder_streams_frames_matching_batch() {
 }
 
 /// The streaming `ProgressiveDecoder`, fed one BG44 chunk at a time, must
-/// reproduce `render_progressive_step`'s frames byte-for-byte — the
+/// reproduce the `Quality::Step` frames byte-for-byte — the
 /// byte-identical requirement checked directly against the per-frame API
 /// (not only via the `render_progressive_all` batch path already covered
 /// above), on both the small 3-chunk `chicken.djvu` and the larger
@@ -523,7 +538,7 @@ pub(super) fn assert_progressive_decoder_matches_step(filename: &str) {
     let steps = progressive_steps(page);
     for (i, chunk) in chunks.iter().take(steps).enumerate() {
         let streamed = dec.push_bg44_chunk(chunk).expect("push");
-        let stepped = render_progressive_step(page, &opts, i).expect("progressive_step");
+        let stepped = progressive_frame(page, &opts, i).expect("progressive_step");
         assert_eq!(
             (streamed.width, streamed.height),
             (stepped.width, stepped.height),
@@ -531,7 +546,7 @@ pub(super) fn assert_progressive_decoder_matches_step(filename: &str) {
         );
         assert!(
             streamed.data == stepped.data,
-            "{filename}: streamed frame {i} pixels differ from render_progressive_step"
+            "{filename}: streamed frame {i} pixels differ from the Quality::Step frame"
         );
     }
 }
@@ -548,7 +563,7 @@ fn progressive_decoder_matches_render_progressive_step_colorbook() {
 
 /// Structural proof of the B5 claim (primary evidence per the design doc,
 /// since wall-clock is noisy on a shared machine): a naive session that
-/// calls `render_progressive_step(0..N)` re-decodes BG44 chunks
+/// calls `progressive_frame(0..N)` re-decodes BG44 chunks
 /// `1+2+...+N` times — O(N²) — while a `ProgressiveDecoder` session over
 /// the same N frames decodes each chunk exactly once — O(N). Counted via
 /// the `#[cfg(test)]`-only `BG44_CHUNK_DECODES` counter at the two real
@@ -590,11 +605,11 @@ fn progressive_decoder_chunk_decodes_are_on_not_on_squared() {
                 ..Default::default()
             };
 
-            // Naive per-frame session: render_progressive_step(0..N), each call
+            // Naive per-frame session: progressive_frame(0..N), each call
             // re-decoding the chunk prefix from scratch (the pre-B5 behaviour).
             BG44_CHUNK_DECODES.with(|c| c.set(0));
             for step in 0..n {
-                render_progressive_step(page, &opts, step).expect("progressive_step");
+                progressive_frame(page, &opts, step).expect("progressive_step");
             }
             let naive = BG44_CHUNK_DECODES.with(|c| c.get());
             let expected_naive: usize = (1..=n).sum(); // 1+2+...+N
@@ -683,7 +698,7 @@ fn render_progressive_all_matches_per_frame_bold() {
     let steps = progressive_steps(page);
     assert_eq!(all.len(), steps);
     for (step, frame) in all.iter().enumerate() {
-        let per_frame = render_progressive_step(page, &opts, step).expect("progressive_step");
+        let per_frame = progressive_frame(page, &opts, step).expect("progressive_step");
         assert_eq!(
             (frame.width, frame.height),
             (per_frame.width, per_frame.height),
@@ -808,10 +823,10 @@ fn downgrade_render_cache_keeps_downscaled_tier_warm() {
         height: h,
         ..Default::default()
     };
-    // sub=2 request: half-resolution output.
+    // sub=2 request: colorbook's background is stored at a third, so a sixth-size render is sub=2.
     let opts_s2 = RenderOptions {
-        width: w / 2,
-        height: h / 2,
+        width: w / 6,
+        height: h / 6,
         ..Default::default()
     };
 
@@ -848,10 +863,10 @@ fn full_decode_resumed_from_partial_is_byte_identical() {
         let p = doc_a.page(0).unwrap();
         (p.width() as u32, p.height() as u32)
     };
-    // Warm the partial tier via a sub=4 render, then full render.
+    // Warm the partial tier via a sub=4 render (a twelfth: the background is a third).
     let opts_s4 = RenderOptions {
-        width: w / 4,
-        height: h / 4,
+        width: w / 12,
+        height: h / 12,
         ..Default::default()
     };
     let opts_s1 = RenderOptions {
@@ -1199,7 +1214,7 @@ fn fit_to_width_preserves_aspect() {
     let expected_h = ((ph as f64 * 800.0) / pw as f64).round() as u32;
     assert_eq!(opts.height, expected_h);
     // The pipeline's decode scale is derived from width; it matches the
-    // width/page-width ratio the deprecated `scale` field used to carry.
+    // width/page-width ratio.
     assert!((opts.decode_scale(page) - 800.0 / pw as f32).abs() < 0.01);
 }
 
@@ -1455,7 +1470,7 @@ fn render_progressive_each_chunk() {
 /// `watchmaker.djvu` page 0, BG44 chunk 2 of 4 is a legitimate two-byte
 /// `[serial, slices]` header with a **zero-length** ZP payload (the encoder
 /// had nothing left to encode for that refinement round). The strict
-/// progressive path (`render_progressive_step` / `ProgressiveDecoder`)
+/// progressive path (`Quality::Step` / `ProgressiveDecoder`)
 /// used to hard-fail on it with `Iw44(ZpTooShort)`, while the permissive
 /// full-page cache (`PageLayers::bg44`) silently swallowed the error and
 /// dropped that chunk *and every chunk after it* — so the full render
@@ -1492,7 +1507,7 @@ fn render_progressive_step_handles_zero_length_bg44_chunk() {
     };
 
     for step in 0..progressive_steps(page) {
-        render_progressive_step(page, &opts, step)
+        progressive_frame(page, &opts, step)
             .unwrap_or_else(|e| panic!("step {step} should succeed, got {e}"));
     }
     render_progressive_all(page, &opts).expect("progressive_all should succeed");
@@ -1530,8 +1545,8 @@ fn render_progressive_all_seals_chunk_loop() {
         full.data,
         "final progressive frame must equal the full render"
     );
-    // `render_progressive_step(0)` is also a valid (coarse) frame.
-    let first = render_progressive_step(page, &opts, 0).expect("step 0 must succeed");
+    // `progressive_frame(0)` is also a valid (coarse) frame.
+    let first = progressive_frame(page, &opts, 0).expect("step 0 must succeed");
     assert_eq!(first.data, frames[0].data);
 }
 
@@ -1554,7 +1569,7 @@ fn render_progressive_ignores_mask_sub4_warmth() {
     let cold = {
         let doc = load_doc("colorbook.djvu");
         let page = doc.page(0).unwrap();
-        render_progressive_step(page, &opts, 1).unwrap()
+        progressive_frame(page, &opts, 1).unwrap()
     };
     let doc = load_doc("colorbook.djvu");
     let page = doc.page(0).unwrap();
@@ -1565,7 +1580,7 @@ fn render_progressive_ignores_mask_sub4_warmth() {
         page.render_layers().mask_sub4_cached().is_some(),
         "precondition: the full render must have retained the sub4 mask"
     );
-    let warm = render_progressive_step(page, &opts, 1).unwrap();
+    let warm = progressive_frame(page, &opts, 1).unwrap();
     assert_eq!(
         cold.data, warm.data,
         "progressive frame changed with cache warmth"

@@ -47,6 +47,18 @@ function(expect_exit code)
     endif()
 endfunction()
 
+# A refusal (exit 2) by the check that owns it: stderr matches the regex
+# `why`. For an option that a later check refuses too, where the exit code
+# alone would not say which one spoke.
+function(expect_refusal why)
+    execute_process(COMMAND ${EXE} ${ARGN}
+                    RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
+    if(NOT rc EQUAL 2 OR NOT err MATCHES "${why}")
+        message(FATAL_ERROR
+                "wfmgen ${ARGN}: rc=${rc}, want 2 and '${why}':\n${err}")
+    endif()
+endfunction()
+
 sweep_scratch()
 
 # 1. raw cf32: 8 samples * 8 bytes = 64
@@ -210,7 +222,14 @@ expect_contains(wg_cono_cap.sigmf-meta "\"wfmgen:data\":\"none\"")
 #     --data with a payload, missing --data-code, non-positive --symbol-rate,
 #     and --continuous with SigMF (the sidecar can't be written for an unbounded
 #     stream).
-expect_exit(2 --type dsss --data-code ${DC} --symbol-rate 2700 --acq-code ${DC})
+expect_refusal("burst-frame flags, meaningless with"
+    --type dsss --data-code ${DC} --symbol-rate 2700 --acq-code ${DC})
+expect_refusal("burst-frame flags, meaningless with"
+    --type dsss --data-code ${DC} --symbol-rate 2700 --data 1011
+    --sync 1011)
+expect_refusal("burst-frame flags, meaningless with"
+    --type dsss --data-code ${DC} --symbol-rate 2700 --data 1011
+    --crc crc16)
 expect_exit(2 --type dsss --data-code ${DC} --symbol-rate 2700 --code-only --data 1011)
 expect_exit(2 --type dsss --symbol-rate 2700 --sps 2)   # no --data-code
 expect_exit(2 --type dsss --data-code ${DC} --symbol-rate 0)
@@ -369,8 +388,8 @@ endif()
 run(--from-file wg_mixed.json -o wg_mixed.cf32)
 expect_size(wg_mixed.cf32 8000)
 
-# 22. Step 7 of the payload data source (#1619, payload-data-source.md
-#     4.8): a record carries what each data source SENT -- frames, fill,
+# 22. Step 7 of the payload data source (#1619, docs/design/frames.md,
+#     "Sending"): a record carries what each data source SENT -- frames, fill,
 #     idle frames, the bits read and a file's hash -- and a replay identifies a file by that content. A file
 #     edited in place (same length) is refused, naming both hashes; a
 #     record of stdin replays only with --data-from-file given again.

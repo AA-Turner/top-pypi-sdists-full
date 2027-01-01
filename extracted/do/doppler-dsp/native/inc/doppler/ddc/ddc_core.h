@@ -699,13 +699,15 @@ bool dp_ddc_get_clipped(const dp_ddc_state_t *state);
   /**
    * @brief Maximum output samples one execute() of x_len inputs can produce.
    *
-   * A DDC decimates (or passes at unity), so the output never exceeds the
-   * input length: returns x_len. The binding sizes the output buffer to this
-   * per-call bound and resizes down to the actual count (gh-607).
+   * The mix gives one sample for each it takes, so this is what the cascade
+   * answers, dp_RateConverter_execute_max_out(), below, at and above rate 1.
+   * A buffer sized once serves every block up to that length. On a matched
+   * DDC, ask again after a steered call: it can leave a sample whose output
+   * the next block gives.
    *
    * @param state  Must be non-NULL.
    * @param x_len  Number of input samples the matching execute() call sees.
-   * @return       x_len (a safe upper bound on the produced samples).
+   * @return       Room for that call's output, in samples; 0 for 0.
    */
 size_t dp_ddc_execute_max_out(dp_ddc_state_t *state, size_t x_len);
 
@@ -768,24 +770,26 @@ size_t dp_ddc_execute_max_out(dp_ddc_state_t *state, size_t x_len);
    * @brief Maximum output samples one execute_ctrl() of x_len inputs can
    *        produce.
    *
-   * Same bound as dp_ddc_execute_max_out(): the binding sizes its output
-   * buffer from it and resizes down to the actual count.
+   * It serves every block up to that length at this control. On a matched
+   * DDC, ask again after a call with another control: it can leave a sample
+   * whose output the next block gives.
    *
-   * @param state  Unused; may be any instance.
-   * @param x_len  Number of input samples the matching call sees.
-   * @return       x_len.
+   * @param state      Must be non-NULL.
+   * @param x_len      Number of input samples the matching call sees.
+   * @param rate_ctrl  The rate deviation it gets. The frequency control does
+   *                   not change how many samples come out.
+   * @return       Output capacity in samples; 0 for an empty block.
    */
-size_t dp_ddc_execute_ctrl_max_out(dp_ddc_state_t *state, size_t x_len);
+size_t dp_ddc_execute_ctrl_max_out(dp_ddc_state_t *state, size_t x_len, double rate_ctrl);
+
   /**
    * @brief Output-buffer capacity for one execute_ctrl_push() call.
    *
-   * A single input completes at most `ceil(rate) + 1` output periods; the
-   * binding has no input block to size from, so it uses this fixed bound.
-   *
-   * @param state  Must be non-NULL.
-   * @return `(size_t)max(rate, 1.0) + 2` samples.
+   * @param state      Must be non-NULL.
+   * @param rate_ctrl  The rate deviation the input gets.
+   * @return       Output capacity in samples.
    */
-size_t dp_ddc_execute_ctrl_push_max_out(dp_ddc_state_t *state);
+size_t dp_ddc_execute_ctrl_push_max_out(dp_ddc_state_t *state, double rate_ctrl);
 #ifdef __cplusplus
 }
 #endif

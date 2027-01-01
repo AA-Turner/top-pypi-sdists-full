@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -25,6 +25,10 @@ from .records import Cap
 from .records import ExtractResult
 from .records import NumericOutOfRange
 from .records import OracleUndecided
+
+
+# back-ends limit the number of function arguments (e.g. 254 for CONCAT() on SQL Server, 100 on PostgreSQL)
+_CONCAT_MAX_ARGS = 100
 
 
 class _Extraction(object):
@@ -490,12 +494,10 @@ class _Extraction(object):
         if len(parts) == 1:
             return parts[0]
         func = self.dialect.concat.get("variadic") if self.dialect.concat else None
-        if func:                                     # flat CONCAT(a,b,c,...) when variadic
+        if func and len(parts) <= _CONCAT_MAX_ARGS:  # flat CONCAT(a,b,c,...) when variadic
             return "%s(%s)" % (func, ",".join(parts))
-        out = parts[0]
-        for p in parts[1:]:
-            out = self.dialect.concat[1].format(a=out, b=p)
-        return out
+        half = len(parts) // 2                       # halves, as back-ends also limit the depth of an expression
+        return self.dialect.concat[1].format(a=self._concatMany(parts[:half]), b=self._concatMany(parts[half:]))
 
     def buildLiteral(self, value):
         """Build a SQL string literal for `value`. Prefers CHAR(code)||... from the

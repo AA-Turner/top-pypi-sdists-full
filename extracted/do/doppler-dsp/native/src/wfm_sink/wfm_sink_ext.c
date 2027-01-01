@@ -218,6 +218,21 @@ typedef struct
   jm_inflight_t _jm_inflight; /* gh-2272: GIL-free calls running */
 } StreamSinkObject;
 
+/* An instance whose __init__ has not succeeded is closed: every method and
+   getter already refuses a closed handle, where a zeroed one passed a NULL
+   to C. `tp_init` opens it. */
+static PyObject *
+StreamSink_new (PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+  (void)args;
+  (void)kwds;
+  StreamSinkObject *self = (StreamSinkObject *)type->tp_alloc (type, 0);
+  if (!self)
+    return NULL;
+  self->closed = 1;
+  return (PyObject *)self;
+}
+
 static int
 StreamSink_init (StreamSinkObject *self, PyObject *args, PyObject *kwds)
 {
@@ -255,6 +270,8 @@ StreamSink_init (StreamSinkObject *self, PyObject *args, PyObject *kwds)
   self->h = dp_wfm_stream_sink_open (endpoint, _arg_sample_type);
   if (!self->h)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_RuntimeError, "dp_wfm_stream_sink_open failed");
       return -1;
     }
@@ -297,9 +314,22 @@ StreamSink_send (StreamSinkObject *self, PyObject *args, PyObject *kwds)
     _rc = dp_wfm_stream_sink_send (self->h, in_data, n_in, fs, fc);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if (_rc != 0)
     {
+      switch (_rc)
+        {
+        case DP_ERR_INTERRUPTED:
+          PyErr_SetString (PyExc_KeyboardInterrupt, "interrupted");
+          return NULL;
+        default:
+          break;
+        }
       PyErr_Format (PyExc_OSError, "%s (rc=%lld)",
                     "the stream refused the block; it never left this "
                     "process",
@@ -319,9 +349,25 @@ StreamSink_send_eos (StreamSinkObject *self, PyObject *args)
       return NULL;
     }
   int _rc;
-  _rc = dp_wfm_stream_sink_send_eos (self->h);
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    _rc = dp_wfm_stream_sink_send_eos (self->h);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      return NULL;
+    }
   if (_rc != 0)
     {
+      switch (_rc)
+        {
+        case DP_ERR_INTERRUPTED:
+          PyErr_SetString (PyExc_KeyboardInterrupt, "interrupted");
+          return NULL;
+        default:
+          break;
+        }
       PyErr_Format (PyExc_OSError, "%s (rc=%lld)",
                     "dp_wfm_stream_sink_send_eos failed", (long long)_rc);
       return NULL;
@@ -342,9 +388,25 @@ StreamSink_drain (StreamSinkObject *self, PyObject *args, PyObject *kwds)
       return NULL;
     }
   int _rc;
-  _rc = dp_wfm_stream_sink_drain (self->h, timeout_ms);
+  jm_inflight_enter (&self->_jm_inflight);
+  Py_BEGIN_ALLOW_THREADS
+    _rc = dp_wfm_stream_sink_drain (self->h, timeout_ms);
+  Py_END_ALLOW_THREADS
+  jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      return NULL;
+    }
   if (_rc != 0)
     {
+      switch (_rc)
+        {
+        case DP_ERR_INTERRUPTED:
+          PyErr_SetString (PyExc_KeyboardInterrupt, "interrupted");
+          return NULL;
+        default:
+          break;
+        }
       PyErr_Format (PyExc_OSError, "%s (rc=%lld)",
                     "dp_wfm_stream_sink_drain failed", (long long)_rc);
       return NULL;
@@ -483,10 +545,13 @@ static PyMethodDef StreamSink_methods[] = {
     "\n"
     "Raises\n"
     "------\n"
+    "KeyboardInterrupt\n"
+    "    If the C call returns ``DP_ERR_INTERRUPTED``. The exception message\n"
+    "    is ``interrupted``.\n"
     "OSError\n"
-    "    If the C call returns a non-zero status. The exception message is\n"
-    "    ``the stream refused the block; it never left this process``, with\n"
-    "    the return code appended (gh-869).\n" },
+    "    If the C call returns any other non-zero status. The exception\n"
+    "    message is ``the stream refused the block; it never left this\n"
+    "    process``, with the return code appended (gh-869).\n" },
   { "send_eos", (PyCFunction)StreamSink_send_eos, METH_VARARGS,
     "Tell subscribers this stream has ended.\n"
     "\n"
@@ -497,10 +562,13 @@ static PyMethodDef StreamSink_methods[] = {
     "\n"
     "Raises\n"
     "------\n"
+    "KeyboardInterrupt\n"
+    "    If the C call returns ``DP_ERR_INTERRUPTED``. The exception message\n"
+    "    is ``interrupted``.\n"
     "OSError\n"
-    "    If the C call returns a non-zero status. The exception message is\n"
-    "    ``dp_wfm_stream_sink_send_eos failed``, with the return code\n"
-    "    appended (gh-869).\n" },
+    "    If the C call returns any other non-zero status. The exception\n"
+    "    message is ``dp_wfm_stream_sink_send_eos failed``, with the return\n"
+    "    code appended (gh-869).\n" },
   { "drain", (PyCFunction)(void (*) (void))StreamSink_drain,
     METH_VARARGS | METH_KEYWORDS,
     "Let everything already sent reach the server, then stop.\n"
@@ -523,10 +591,13 @@ static PyMethodDef StreamSink_methods[] = {
     "\n"
     "Raises\n"
     "------\n"
+    "KeyboardInterrupt\n"
+    "    If the C call returns ``DP_ERR_INTERRUPTED``. The exception message\n"
+    "    is ``interrupted``.\n"
     "OSError\n"
-    "    If the C call returns a non-zero status. The exception message is\n"
-    "    ``dp_wfm_stream_sink_drain failed``, with the return code appended\n"
-    "    (gh-869).\n" },
+    "    If the C call returns any other non-zero status. The exception\n"
+    "    message is ``dp_wfm_stream_sink_drain failed``, with the return\n"
+    "    code appended (gh-869).\n" },
   { "track_clipping", (PyCFunction)(void (*) (void))StreamSink_track_clipping,
     METH_VARARGS | METH_KEYWORDS,
     "Enable or disable the per-component clip counter.\n"
@@ -542,8 +613,31 @@ static PyMethodDef StreamSink_methods[] = {
     "    Non-zero to count clips, 0 to stop counting.\n" },
   { "close", (PyCFunction)StreamSink_close, METH_NOARGS,
     "Release the handle and free resources." },
-  { "__enter__", (PyCFunction)StreamSink_enter, METH_NOARGS, NULL },
-  { "__exit__", (PyCFunction)StreamSink_exit, METH_VARARGS, NULL },
+  { "__enter__", (PyCFunction)StreamSink_enter, METH_NOARGS,
+    "Enter a context manager, returning this object.\n"
+    "\n"
+    "Lets a StreamSink be used in a `with` statement so its C resources are\n"
+    "released deterministically on exit rather than at collection time.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "StreamSink\n"
+    "    This same object, not a copy.\n" },
+  { "__exit__", (PyCFunction)StreamSink_exit, METH_VARARGS,
+    "Exit a context manager, releasing the StreamSink.\n"
+    "\n"
+    "Equivalent to calling `close()`. Returns ``None``, so an exception\n"
+    "raised inside the `with` body propagates normally; this never\n"
+    "suppresses one.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "exc_type : object | None\n"
+    "    Exception class, or None. Ignored.\n"
+    "exc : object | None\n"
+    "    Exception instance, or None. Ignored.\n"
+    "tb : object | None\n"
+    "    Traceback object, or None. Ignored.\n" },
   { NULL, NULL, 0, NULL }
 };
 
@@ -551,7 +645,7 @@ static PyTypeObject StreamSinkType = {
   PyVarObject_HEAD_INIT (NULL, 0).tp_name = "doppler.wfm.StreamSink",
   .tp_basicsize                           = sizeof (StreamSinkObject),
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
-  .tp_new                                 = PyType_GenericNew,
+  .tp_new                                 = StreamSink_new,
   .tp_init                                = (initproc)StreamSink_init,
   .tp_dealloc                             = (destructor)StreamSink_dealloc,
   .tp_getset                              = StreamSink_getset,

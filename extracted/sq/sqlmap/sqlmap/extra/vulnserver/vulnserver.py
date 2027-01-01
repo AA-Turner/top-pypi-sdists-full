@@ -3,13 +3,14 @@
 """
 vulnserver.py - Trivial SQLi vulnerable HTTP server (Note: for testing purposes)
 
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 from __future__ import print_function
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -18,6 +19,7 @@ import random
 import re
 import sqlite3
 import string
+import struct
 import sys
 import tempfile
 import threading
@@ -27,18 +29,6 @@ import traceback
 PY3 = sys.version_info >= (3, 0)
 UNICODE_ENCODING = "utf-8"
 DEBUG = False
-
-# A benign file with random content/name that the XXE endpoint can disclose via a file://
-# external entity, so '--xxe --file-read' has a target in the vuln-test. Randomized (never a
-# static literal) to match sqlmap's below-the-radar convention, so nothing here becomes a
-# blacklistable signature. In-process server, so callers read these same values.
-XXE_READ_MARKER = "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(20))
-XXE_READ_FILE = os.path.join(tempfile.gettempdir(), "%s.txt" % "".join(random.choice(string.ascii_lowercase) for _ in range(12)))
-try:
-    with open(XXE_READ_FILE, "w") as _f:
-        _f.write(XXE_READ_MARKER + "\n")
-except (IOError, OSError):
-    pass
 
 # Self-contained JSON Web Token forge/parse for the '/jwt' endpoint, so '--jwt' has a live target in the
 # vuln-test. The signing secret is a common one (crackable from the shipped wordlist), the endpoint accepts
@@ -74,6 +64,7 @@ if PY3:
     from http.server import HTTPServer
     from socketserver import ThreadingMixIn
     from urllib.parse import parse_qs
+    from urllib.parse import quote as urlquote
     from urllib.parse import unquote_plus
 else:
     from BaseHTTPServer import BaseHTTPRequestHandler
@@ -85,6 +76,7 @@ else:
     from httplib import OK
     from SocketServer import ThreadingMixIn
     from urlparse import parse_qs
+    from urllib import quote as urlquote
     from urllib import unquote_plus
 
 SCHEMA = """
@@ -251,7 +243,7 @@ def nosql_match(params):
 
     if record is None:
         return False
-    elif op == "$ne":
+    elif op in ("$ne", "$nin"):
         return record != value
     elif op == "$gt":
         return record > (value or "")
@@ -294,9 +286,10 @@ def _hql_atom(atom):
     if match:
         return match.group(1) == match.group(2)
 
-    match = re.match(r"^(\d+)\s*=\s*(\d+)$", atom)                               # numeric literal 1=1 / 1=2
+    match = re.match(r"^(\d+)\s*([=>])\s*(\d+)$", atom)                           # numeric literal 1=1 / 1=2 / 9>3
     if match:
-        return match.group(1) == match.group(2)
+        first, second = int(match.group(1)), int(match.group(3))
+        return first == second if match.group(2) == "=" else first > second
 
     match = re.match(r"^\w+\s*=\s*'([^']*)'$", atom)                             # outer: name = 'X'
     if match:
@@ -408,6 +401,9 @@ def _sparql_predicate(pred):
         return True
     if pred in ("1=2", "(1=2)"):
         return False
+    match = re.match(r"^\(?(\d+)>(\d+)\)?$", pred)
+    if match:
+        return int(match.group(1)) > int(match.group(2))
     if "FILTER(!isIRI(?zo))" in pred:               # the confirm contradiction (two FILTERs)
         return False
     if pred == "EXISTS { ?zs ?zp ?zo }":            # the confirm positive
@@ -445,6 +441,46 @@ def sparql_evaluate(value):
         raise _SparqlError("Parse error: Lexical error at line 1, column %d.  Encountered: <EOF>" % (len(value) + 40))
     # the untouched original value simply matches its row
     return any(o == value for _s, p, o in SPARQL_TRIPLES if p.endswith("name"))
+
+# --- ORM endpoint (names of the parameters are used by the filter, as in Django's filter(**request.GET.dict())) ---
+
+ORM_AUTHORS = (
+    {"id": 1, "username": "luther", "password": "pbkdf2_sha256$S3cR3t=", "is_superuser": "1"},
+    {"id": 2, "username": "fluffy", "password": "hunter2", "is_superuser": "0"},
+)
+ORM_ARTICLES = (
+    {"id": 1, "title": "luther blisset", "author": ORM_AUTHORS[0]},
+    {"id": 2, "title": "fluffy bunny", "author": ORM_AUTHORS[1]},
+)
+
+def orm_filter(params):
+    """Articles that fit all of the 'name__lookup=value' conditions. Error lists valid names, just as the one from Django"""
+
+    retVal = []
+    for article in ORM_ARTICLES:
+        for name, value in params.items():
+            current, parts = article, name.split("__")
+            while isinstance(current, dict):
+                part = parts.pop(0) if parts else "id"
+                part = "id" if part == "pk" else part
+                if part not in current:
+                    raise ValueError("FieldError: Cannot resolve keyword '%s' into field. Choices are: %s" % (part, ", ".join(sorted(ORM_ARTICLES[0]))) if current is article else "FieldError: Unsupported lookup '%s' for ForeignKey or join on the field not permitted." % part)
+                current = current[part]
+            lookup = "__".join(parts) or "exact"
+            value = int(value) if isinstance(current, int) and lookup in ("exact", "gt", "gte", "lt", "lte") else value
+            text = str(current)
+            lookups = {
+                "exact": lambda: current == value, "contains": lambda: value in text, "startswith": lambda: text.startswith(value),
+                "regex": lambda: re.search(value, text), "iregex": lambda: re.search(value, text, re.I),
+                "gt": lambda: current > value, "gte": lambda: current >= value, "lt": lambda: current < value, "lte": lambda: current <= value,
+            }
+            if lookup not in lookups:
+                raise ValueError("FieldError: Unsupported lookup '%s' for CharField or join on the field not permitted." % lookup)
+            if not lookups[lookup]():
+                break
+        else:
+            retVal.append(article)
+    return retVal
 
 # --- OData endpoint (vulnerable $filter over a tiny in-memory entity set) --------------------------
 
@@ -549,9 +585,10 @@ def _odata_atom(entity, atom):
     match = re.match(r"^'([^']*)' eq '([^']*)'$", atom)
     if match:
         return match.group(1) == match.group(2)
-    match = re.match(r"^(\d+) eq (\d+)$", atom)
+    match = re.match(r"^(\d+) (eq|gt) (\d+)$", atom)
     if match:
-        return match.group(1) == match.group(2)
+        first, second = int(match.group(1)), int(match.group(3))
+        return first == second if match.group(2) == "eq" else first > second
     match = re.match(r"^(\w+) eq '([^']*)'$", atom)                      # <strprop> eq '<lit>'
     if match:
         if match.group(1) not in _ODATA_FIELDS:
@@ -640,15 +677,6 @@ XPATH_XML = """<?xml version="1.0" encoding="UTF-8"?>
       <location>Amsterdam</location>
       <phone>+1 555 0102</phone>
     </user>
-    <user id="3">
-      <username>wu</username>
-      <realname>Wu Ming</realname>
-      <email>wu@example.com</email>
-      <password>f5a2950eaa10f9e99896800eacbe8275</password>
-      <role>Network Administrator</role>
-      <location>Shanghai</location>
-      <phone>+86 21 555 0103</phone>
-    </user>
   </department>
   <department name="Engineering">
     <user id="4">
@@ -660,28 +688,14 @@ XPATH_XML = """<?xml version="1.0" encoding="UTF-8"?>
       <location>Portland</location>
       <phone>+1 555 0200</phone>
     </user>
-    <user id="5">
-      <username>ada</username>
-      <realname>Ada Lovelace</realname>
-      <email>ada@example.com</email>
-      <password>1a2b3c4d5e6f7081920a1b2c3d4e5f60</password>
-      <role>Algorithm Designer</role>
-      <location>London</location>
-      <phone>+44 20 555 0201</phone>
-    </user>
-  </department>
-  <department name="Management">
-    <user id="6">
-      <username>grace</username>
-      <realname>Grace Hopper</realname>
-      <email>grace@example.com</email>
-      <password>9e8d7c6b5a493827160e9d8c7b6a5948</password>
-      <role>CTO</role>
-      <location>New York</location>
-      <phone>+1 555 0300</phone>
-    </user>
   </department>
 </directory>"""
+
+def _quiet_etree():
+    """lxml's etree with libxml2's own messages kept off stderr (lxml does that by itself only for the thread that imported it)."""
+    from lxml import etree
+    etree.RelaxNG(etree.XML('<element name="_" xmlns="http://relaxng.org/ns/structure/1.0"><empty/></element>'))   # NOTE: side effect needed - turns the messages off for the current thread
+    return etree
 
 def _xpath_element_to_dict(el):
     """Convert an lxml element to a dict for JSON serialization."""
@@ -705,6 +719,16 @@ _ratelimit_hits = 0
 
 # number of initial hits to '/ratelimit' answered with 429 before it behaves normally
 RATELIMIT_INITIAL_429 = 1
+
+# anti-bot challenge emulators: Anubis ('/anubis/<algorithm>', mimicking TecharoHQ/anubis) and a Cloudflare-like
+# JavaScript one ('/jschallenge'). Clearance cookies are valid for a fixed number of requests (so the challenge
+# deterministically re-appears in the middle of a longer run) and bound to the User-Agent of the solving client
+ANTIBOT_DIFFICULTY = {"fast": 4, "slow": 4, "sha256": 16, "preact": 1, "metarefresh": 1}
+ANTIBOT_CLEARANCE_USES = 100
+ANUBIS_PASS_PATH = "/.within.website/x/cmd/anubis/api/pass-challenge"
+_antibot_lock = threading.Lock()
+_antibot_challenges = {}
+_antibot_clearances = {}
 
 def init(quiet=False):
     global _conn
@@ -1204,6 +1228,89 @@ def _resolver_updateUser(id_, email):
     return {"id": row[0], "name": row[1], "surname": row[2]} if row else None
 
 
+def _antibot_json(id_, value):
+    return '<script id="%s" type="application/json">%s</script>' % (id_, json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+
+def _antibot_cleared(handler, name):
+    """
+    Returns True (and consumes one use) if the request carries a valid clearance cookie (for the same User-Agent)
+    """
+
+    token, ua = handler.params.get(name), handler.params.get("user-agent") or ""
+    with _antibot_lock:
+        entry = _antibot_clearances.get(token)
+        if entry and entry[0] == ua and entry[1] > 0 and "HeadlessChrome" not in ua:
+            _antibot_clearances[token] = (entry[0], entry[1] - 1)
+            return True
+    return False
+
+def _antibot_issue(ua):
+    token = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(32))
+    with _antibot_lock:
+        _antibot_clearances[token] = (ua, ANTIBOT_CLEARANCE_USES)
+    return token
+
+def _antibot_send(handler, code, body, headers=()):
+    handler.send_response(code)
+    for key, value in headers:
+        handler.send_header(key, value)
+    handler.send_header("Content-type", "text/html; charset=%s" % UNICODE_ENCODING)
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    handler.wfile.write(body.encode(UNICODE_ENCODING))
+
+def _anubis_challenge(handler, algorithm):
+    challengeId = "".join(random.choice(string.hexdigits.lower()) for _ in range(32))
+    randomData = "".join(random.choice("0123456789abcdef") for _ in range(64))
+    difficulty = ANTIBOT_DIFFICULTY[algorithm]
+    redir = handler.path
+    with _antibot_lock:
+        _antibot_challenges[challengeId] = (algorithm, randomData, time.time())
+
+    body = ["<!doctype html><html><head><title>Making sure you&#39;re not a bot!</title>", _antibot_json("anubis_version", "v1.28.3"), _antibot_json("anubis_challenge", {"rules": {"algorithm": algorithm, "difficulty": difficulty}, "challenge": {"id": challengeId, "randomData": randomData, "difficulty": difficulty}}), _antibot_json("anubis_base_prefix", ""), "</head><body><h1>Making sure you&#39;re not a bot!</h1>"]
+    headers = []
+    if algorithm == "preact":
+        body.append(_antibot_json("preact_info", {"redir": "%s?redir=%s&id=%s" % (ANUBIS_PASS_PATH, urlquote(redir, safe=""), challengeId), "challenge": randomData, "difficulty": difficulty}))
+    elif algorithm == "metarefresh":
+        url = "%s?redir=%s&challenge=%s&id=%s" % (ANUBIS_PASS_PATH, urlquote(redir, safe=""), randomData, challengeId)
+        if int(randomData[:2], 16) % 2 == 0:
+            body.append('<meta http-equiv="refresh" content="%d; url=%s"/>' % (difficulty + 1, url.replace("&", "&amp;")))
+        else:
+            headers.append(("Refresh", "%d; url=%s" % (difficulty + 1, url)))
+    body.append("<p id=\"status\">Loading...</p></body></html>")
+    _antibot_send(handler, OK, "".join(body), headers)
+
+def _anubis_pass(handler):
+    params = handler.params
+    with _antibot_lock:
+        algorithm, randomData, issued = _antibot_challenges.pop(params.get("id"), (None, None, None))
+
+    valid = False
+    if algorithm in ("fast", "slow", "sha256") and re.match(r"\A\d+\Z", params.get("nonce") or "") and "elapsedTime" in params:
+        nonce = int(params["nonce"])
+        if algorithm == "sha256":
+            data = bytearray(binascii.unhexlify(randomData))
+            digest = hashlib.sha256(bytes(data) + struct.pack("<I" if data[-1] >= 128 else ">I", nonce)).hexdigest()
+            valid = params.get("response") == digest and int(digest, 16) < 1 << (256 - ANTIBOT_DIFFICULTY[algorithm])
+        else:
+            digest = hashlib.sha256(("%s%d" % (randomData, nonce)).encode(UNICODE_ENCODING)).hexdigest()
+            valid = params.get("response") == digest and digest.startswith("0" * ANTIBOT_DIFFICULTY[algorithm])
+    elif algorithm == "preact":
+        valid = time.time() >= issued + ANTIBOT_DIFFICULTY[algorithm] * 0.08 and params.get("result") == hashlib.sha256(randomData.encode(UNICODE_ENCODING)).hexdigest()
+    elif algorithm == "metarefresh":
+        valid = time.time() >= issued + ANTIBOT_DIFFICULTY[algorithm] * 0.8 and params.get("challenge") == randomData
+
+    if not valid:
+        _antibot_send(handler, FORBIDDEN, "<html><body><h1>Oh noes!</h1>invalid response</body></html>")
+    else:
+        token = _antibot_issue(params.get("user-agent") or "")
+        _antibot_send(handler, 302, "", (("Location", params.get("redir") or "/"), ("Set-Cookie", "techaro.lol-anubis-auth=%s; Path=/; HttpOnly; SameSite=Lax" % token)))
+
+def _jschallenge(handler):
+    token = _antibot_issue(handler.params.get("user-agent") or "")      # Note: activated only by the JavaScript below (i.e. bound to the challenged User-Agent)
+    script = "" if "HeadlessChrome" in (handler.params.get("user-agent") or "") else "setTimeout(function(){document.cookie='cf_clearance=%s; path=/';location.reload();},500);" % token
+    _antibot_send(handler, FORBIDDEN, "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><noscript>Enable JavaScript and cookies to continue</noscript><script>(function(){window._cf_chl_opt={cType:'managed'};%s})();</script></body></html>" % script, (("cf-mitigated", "challenge"),))
+
 class ReqHandler(BaseHTTPRequestHandler):
     def do_REQUEST(self):
         path, query = self.path.split('?', 1) if '?' in self.path else (self.path, "")
@@ -1278,6 +1385,22 @@ class ReqHandler(BaseHTTPRequestHandler):
                 return
             self.url = "/"
 
+        if self.url == ANUBIS_PASS_PATH:
+            _anubis_pass(self)
+            return
+
+        if self.url.startswith("/anubis/") and self.url[len("/anubis/"):] in ANTIBOT_DIFFICULTY:
+            if not _antibot_cleared(self, "techaro.lol-anubis-auth"):
+                _anubis_challenge(self, self.url[len("/anubis/"):])
+                return
+            self.url = "/"
+
+        if self.url == "/jschallenge":
+            if not _antibot_cleared(self, "cf_clearance"):
+                _jschallenge(self)
+                return
+            self.url = "/"
+
         if self.url == "/xxe":
             self.send_response(OK)
             self.send_header("Content-type", "application/xml; charset=%s" % UNICODE_ENCODING)
@@ -1286,7 +1409,7 @@ class ReqHandler(BaseHTTPRequestHandler):
 
             body = getattr(self, "data", "") or ""
             try:
-                from lxml import etree
+                etree = _quiet_etree()
                 # VULNERABLE: a parser configured to load DTDs and resolve entities (incl.
                 # external file:// general entities) - the textbook XXE misconfiguration.
                 parser = etree.XMLParser(resolve_entities=True, load_dtd=True, no_network=True)
@@ -1492,6 +1615,19 @@ class ReqHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"error": {"message": str(ex)}}).encode(UNICODE_ENCODING))
             return
 
+        if self.url == "/orm/search":
+            # VULNERABLE: filter is made out of the names of the parameters (values are used in a safe way)
+            try:
+                code, content = OK, "<ul>%s</ul>" % "".join("<li>%s: %s</li>" % (_["id"], _["title"]) for _ in orm_filter(dict((name, value[-1]) for name, value in parse_qs(query).items())))
+            except ValueError as ex:
+                code, content = INTERNAL_SERVER_ERROR, "<pre>%s</pre>" % ex
+            self.send_response(code)
+            self.send_header("Content-type", "text/html; charset=%s" % UNICODE_ENCODING)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(("<html><body>%s</body></html>" % content).encode(UNICODE_ENCODING))
+            return
+
         if self.url == "/list":
             # VULNERABLE: listing page whose (number of) rows depends on the injected 'min' value (e.g. for --multi-bit)
             try:
@@ -1525,7 +1661,7 @@ class ReqHandler(BaseHTTPRequestHandler):
             element = self.url.endswith("element")
             source = self.params.get("tpl" if element else "sort", "" if element else "name")
             try:
-                from lxml import etree
+                etree = _quiet_etree()
                 sheet = (XSLT_ELEMENT_SHEET if element else XSLT_VALUE_SHEET) % source
                 transform = etree.XSLT(etree.fromstring(sheet.encode("utf-8")))
                 output = str(transform(etree.fromstring(XSLT_DOC.encode("utf-8"))))
@@ -1553,7 +1689,7 @@ class ReqHandler(BaseHTTPRequestHandler):
 
             if q:
                 try:
-                    from lxml import etree
+                    etree = _quiet_etree()
                     root = etree.fromstring(XPATH_XML.encode("utf-8"))
                     # VULNERABLE: unsanitized user input directly interpolated into XPath
                     xpath_expr = "/directory/department/user[contains(username,'%s') or contains(realname,'%s')]" % (q, q)
@@ -1579,7 +1715,7 @@ class ReqHandler(BaseHTTPRequestHandler):
 
             if username and password:
                 try:
-                    from lxml import etree
+                    etree = _quiet_etree()
                     root = etree.fromstring(XPATH_XML.encode("utf-8"))
                     # VULNERABLE: unsanitized interpolation into XPath login expression
                     xpath_expr = "/directory/department/user[username='%s' and password='%s']" % (username, password)
@@ -1823,8 +1959,9 @@ def run_h2(address=LISTEN_ADDRESS, port=LISTEN_PORT + 1):
         f.write(cert.public_bytes(serialization.Encoding.PEM))
         f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
 
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context = ssl.SSLContext(getattr(ssl, "PROTOCOL_TLS_SERVER", ssl.PROTOCOL_SSLv23))   # Note: not available in Python 2
     context.load_cert_chain(certFile)
+    os.remove(certFile)
     context.set_alpn_protocols(["h2"])
     local = threading.local()
 
@@ -1848,6 +1985,15 @@ def run_h2(address=LISTEN_ADDRESS, port=LISTEN_PORT + 1):
             sock.sendall(conn.data_to_send())
 
     def _serve(sock):
+        # Note: TLS handshake here (bounded), not in the accept loop - a client that never completes one (e.g. a bare readiness probe) would otherwise stall every later connection
+        try:
+            sock.settimeout(10)
+            sock = context.wrap_socket(sock, server_side=True)
+            sock.settimeout(None)
+        except Exception:
+            sock.close()
+            return
+
         conn = h2.connection.H2Connection(config=h2.config.H2Configuration(client_side=False))
         lock = threading.Lock()
         paths = {}
@@ -1887,13 +2033,6 @@ def run_h2(address=LISTEN_ADDRESS, port=LISTEN_PORT + 1):
         try:
             client, _ = server.accept()
         except socket.error:
-            continue
-
-        try:
-            client.settimeout(None)
-            client = context.wrap_socket(client, server_side=True)
-        except Exception:
-            client.close()
             continue
 
         thread = threading.Thread(target=_serve, args=(client,))

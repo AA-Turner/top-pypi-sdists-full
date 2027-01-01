@@ -1,16 +1,15 @@
 Metadata-Version: 2.4
 Name: xsdata_pydantic
-Version: 26.12
-Summary: xsdata pydantic plugin
+Version: 27.1
+Summary: Generate pydantic models from XML schemas, and read and write XML and JSON with them
 Author-email: Christodoulos Tsoulloftas <chris@komposta.net>
-License: MIT
+License-Expression: MIT
 Project-URL: Homepage, https://github.com/tefra/xsdata-pydantic
 Project-URL: Source, https://github.com/tefra/xsdata-pydantic
 Project-URL: Documentation, https://xsdata-pydantic.readthedocs.io/
-Project-URL: Changelog, https://xsdata-pydantic.readthedocs.io/en/latest/changelog.html
+Project-URL: Changelog, https://xsdata-pydantic.readthedocs.io/en/latest/changelog/
 Keywords: xsd,wsdl,schema,dtd,binding,xml,json,dataclasses,generator,cli,pydantic
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
@@ -27,107 +26,140 @@ Classifier: Topic :: Text Processing :: Markup :: XML
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: pydantic>=2.6
+Requires-Dist: pydantic>=2.11.0
 Requires-Dist: xsdata>=26.11
 Provides-Extra: cli
 Requires-Dist: xsdata[cli]>=26.11; extra == "cli"
 Provides-Extra: docs
-Requires-Dist: mkdocs; extra == "docs"
-Requires-Dist: mkdocs-gen-files; extra == "docs"
-Requires-Dist: mkdocs-literate-nav; extra == "docs"
+Requires-Dist: mkdocs<2; extra == "docs"
 Requires-Dist: mkdocs-material; extra == "docs"
 Requires-Dist: mkdocs-minify-plugin; extra == "docs"
 Requires-Dist: mkdocstrings[python]; extra == "docs"
-Requires-Dist: markdown-exec[ansi]; extra == "docs"
-Requires-Dist: pymdownx-superfence-filter-lines; extra == "docs"
 Provides-Extra: lxml
-Requires-Dist: lxml>=4.4.1; extra == "lxml"
+Requires-Dist: xsdata[lxml]>=26.11; extra == "lxml"
 Provides-Extra: soap
-Requires-Dist: requests; extra == "soap"
+Requires-Dist: xsdata[soap]>=26.11; extra == "soap"
 Provides-Extra: test
-Requires-Dist: codecov; extra == "test"
 Requires-Dist: lxml; extra == "test"
 Requires-Dist: pre-commit; extra == "test"
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: pytest-cov; extra == "test"
 Dynamic: license-file
 
-[![image](https://github.com/tefra/xsdata-pydantic/raw/main/docs/logo.svg)](https://xsdata-pydantic.readthedocs.io/)
+# xsdata-pydantic: pydantic models for your XML
 
-# xsdata powered by pydantic!
+[![Tests](https://github.com/tefra/xsdata-pydantic/workflows/tests/badge.svg)](https://github.com/tefra/xsdata-pydantic/actions)
+[![Coverage](https://codecov.io/gh/tefra/xsdata-pydantic/branch/main/graph/badge.svg)](https://codecov.io/gh/tefra/xsdata-pydantic)
+[![PyPI](https://img.shields.io/pypi/v/xsdata-pydantic.svg)](https://pypi.org/project/xsdata-pydantic/)
+[![Python versions](https://img.shields.io/pypi/pyversions/xsdata-pydantic.svg)](https://pypi.org/project/xsdata-pydantic/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/tefra/xsdata-pydantic/blob/main/LICENSE)
 
-[![image](https://github.com/tefra/xsdata-pydantic/workflows/tests/badge.svg)](https://github.com/tefra/xsdata-pydantic/actions)
-[![image](https://readthedocs.org/projects/xsdata-pydantic/badge)](https://xsdata-pydantic.readthedocs.io/)
-[![image](https://codecov.io/gh/tefra/xsdata-pydantic/branch/main/graph/badge.svg)](https://codecov.io/gh/tefra/xsdata-pydantic)
-[![image](https://www.codefactor.io/repository/github/tefra/xsdata-pydantic/badge)](https://www.codefactor.io/repository/github/tefra/xsdata-pydantic)
-[![image](https://img.shields.io/pypi/pyversions/xsdata-pydantic.svg)](https://pypi.org/pypi/xsdata-pydantic/)
-[![image](https://img.shields.io/pypi/v/xsdata-pydantic.svg)](https://pypi.org/pypi/xsdata-pydantic/)
+Generate [pydantic](https://docs.pydantic.dev/) models from XML schemas, and read and
+write XML and JSON with them.
 
----
+This is a plugin for [xsdata](https://github.com/tefra/xsdata). It also generates the
+models from WSDL and DTD files, or from your XML and JSON documents.
 
-xsData is a complete data binding library for python allowing developers to access and
-use XML and JSON documents as simple objects rather than using DOM.
+## Getting started
 
-Now powered by pydantic!
+Install the plugin and generate the models of a schema, from a file or a URL:
 
 ```console
-$ xsdata generate http://rss.cnn.com/rss/edition.rss --output pydantic
-Parsing document edition.rss
-Analyzer input: 9 main and 0 inner classes
-Analyzer output: 9 main and 0 inner classes
-Generating package: init
-Generating package: generated.rss
+$ pip install "xsdata-pydantic[cli,lxml]"
+$ xsdata generate https://raw.githubusercontent.com/tefra/xsdata/main/tests/fixtures/xsd/books/schema.xsd --package books --output pydantic
 ```
+
+You get pydantic models, shortened here:
 
 ```python
-class Rss(BaseModel):
-    class Meta:
-        name = "rss"
-
-    model_config = ConfigDict(defer_build=True)
-    version: float = field(
-        metadata={
-            "type": "Attribute",
-        }
-    )
-    channel: Channel = field(
-        metadata={
-            "type": "Element",
-        }
-    )
+class BookForm(BaseModel):
+    author: str = field(...)
+    title: str = field(...)
+    genre: str = field(...)
+    price: float = field(...)
+    pub_date: XmlDate = field(...)
+    review: str = field(...)
+    id: str | None = field(...)
+    lang: str = field(...)
 ```
 
-```console
+Read a document, change it and write it again:
 
->>> from xsdata_pydantic.bindings import XmlParser
->>> from urllib.request import urlopen
->>> from generated.rss import Rss
->>>
->>> parser = XmlParser()
->>> with urlopen("http://rss.cnn.com/rss/edition.rss") as rq:
-...     result = parser.parse(rq, Rss)
-...
->>> result.channel.item[2].title
-'Vatican indicts 10 people, including a Cardinal, over an international financial scandal'
->>> result.channel.item[2].pub_date
-'Sat, 03 Jul 2021 16:37:14 GMT'
->>> result.channel.item[2].link
-'https://www.cnn.com/2021/07/03/europe/vatican-financial-scandal-intl/index.html'
+```python
+from books import Books
+from xsdata_pydantic.bindings import XmlParser, XmlSerializer
 
+xml = """
+<b:books xmlns:b="urn:books">
+  <book id="bk001">
+    <author>Hightower, Kim</author>
+    <title>The First Book</title>
+    <genre>Fiction</genre>
+    <price>44.95</price>
+    <pub_date>2000-10-01</pub_date>
+    <review>An amazing story of nothing.</review>
+  </book>
+</b:books>"""
+
+books = XmlParser().from_string(xml.strip(), Books)
+print(books.book[0].title, books.book[0].price)
+# The First Book 44.95
+
+books.book[0].price = 39.95
+print(XmlSerializer().render(books, ns_map={"b": "urn:books"}))
 ```
 
-## Changelog: 26.12 (2026-12-13)
+Pydantic checks the types, so a wrong value stops the parser:
 
-- Support xsdata 26.11 and drop support for Python < 3.11
-- Fix fixed and prohibited fields, they are now excluded from init
-- Fix fields named after BaseModel attributes, e.g. `register`, `validate`
-- Fix subclasses of models with circular references in other modules
-- Fix circular import when importing `xsdata_pydantic.compat` first
-- Generated models extend `xsdata_pydantic.models.BaseModel`, which accepts derived
-  elements with an xsi:type that is not a subclass of the field type
-- Register the xsdata data types on any `xsdata_pydantic` import
-- Fix prepended class extensions, they now come before the BaseModel
-- Fix JSON schema generation for the xsdata data types, e.g. `XmlDateTime`
-- Fix classes named `Config`, they are now suffixed, e.g. `ConfigType`
-- Fix pydantic 2.11 deprecation warning for `model_fields` on serialization
-- Run the samples and W3C suites in CI
+```python
+XmlParser().from_string(xml.strip().replace("44.95", "free"), Books)
+# ValidationError: 1 validation error for function-wrap[accept_derived_element()]
+# price
+#   Input should be a valid number, unable to parse string as a number
+```
+
+## Next steps
+
+- [All the ways to generate models](https://xsdata.readthedocs.io/en/latest/codegen/intro/),
+  and the
+  [options for the generated code](https://xsdata.readthedocs.io/en/latest/codegen/config/)
+- [Parsers, serializers and the SOAP client](https://xsdata-pydantic.readthedocs.io/en/latest/bindings/)
+- [What is different with pydantic](https://xsdata-pydantic.readthedocs.io/en/latest/issues/)
+- [Convert XML to JSON](https://xsdata.readthedocs.io/en/latest/guides/xml_to_json/) and
+  [other guides](https://xsdata.readthedocs.io/en/latest/guides/model_methods/)
+
+## Tested with real standards
+
+Every commit is checked against the
+[W3C XML Schema 1.1 test suite](https://github.com/tefra/xsdata-w3c-tests) and against
+[real-world standards](https://xsdata.readthedocs.io/en/latest/samples/) like NeTEx,
+SIRI, UBL, HL7 CDA, AUTOSAR and BPMN.
+
+## Changelog: 27.1 (2027-01-01)
+
+**Breaking changes**
+
+- Reject values that differ from the fixed value of a field
+  ([#58](https://github.com/tefra/xsdata-pydantic/pull/58))
+- Require pydantic 2.11 ([#64](https://github.com/tefra/xsdata-pydantic/pull/64))
+- Let type checkers recognize the xsdata fields, they may report new errors, and the new
+  metaclass conflicts with models like SQLModel
+  ([#59](https://github.com/tefra/xsdata-pydantic/pull/59))
+
+**Features**
+
+- Add the `TreeSerializer` shortcut
+  ([#62](https://github.com/tefra/xsdata-pydantic/pull/62))
+- Add the configs, `AnyElement` and `DerivedElement` to `xsdata_pydantic.bindings`
+  ([#68](https://github.com/tefra/xsdata-pydantic/pull/68))
+
+**Fixes**
+
+- Fix running out of memory with big schemas like NeTEx, generate the models again to
+  import them with less memory ([#64](https://github.com/tefra/xsdata-pydantic/pull/64))
+- Generate frozen models with the frozen option
+  ([#58](https://github.com/tefra/xsdata-pydantic/pull/58))
+- Accept strings for the xsdata data types, e.g. `XmlDateTime`
+  ([#58](https://github.com/tefra/xsdata-pydantic/pull/58))
+- Rename classes named `BaseModel` and `ConfigDict`, the generated code failed
+  ([#67](https://github.com/tefra/xsdata-pydantic/pull/67))

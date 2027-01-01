@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -10,6 +10,8 @@ import re
 from lib.core.common import Backend
 from lib.core.common import Format
 from lib.core.common import getCurrentThreadData
+from lib.core.common import popValue
+from lib.core.common import pushValue
 from lib.core.common import randomStr
 from lib.core.common import wasLastResponseDBMSError
 from lib.core.data import conf
@@ -27,20 +29,8 @@ class Fingerprint(GenericFingerprint):
         GenericFingerprint.__init__(self, DBMS.ACCESS)
 
     def _sandBoxCheck(self):
-        # Reference: http://milw0rm.com/papers/198
-        retVal = None
-        table = None
-
-        if Backend.isVersionWithin(("97", "2000")):
-            table = "MSysAccessObjects"
-        elif Backend.isVersionWithin(("2002-2003", "2007")):
-            table = "MSysAccessStorage"
-
-        if table is not None:
-            result = inject.checkBooleanExpression("EXISTS(SELECT CURDIR() FROM %s)" % table)
-            retVal = "not sandboxed" if result else "sandboxed"
-
-        return retVal
+        # Reference: https://web.archive.org/web/20100205143906/http://milw0rm.com/papers/198
+        return "not sandboxed" if inject.checkBooleanExpression("LEN(CURDIR())>0") else "sandboxed"
 
     def _sysTablesCheck(self):
         infoMsg = "executing system table(s) existence fingerprint"
@@ -91,17 +81,20 @@ class Fingerprint(GenericFingerprint):
         logger.info(infoMsg)
 
         randStr = randomStr()
-        inject.checkBooleanExpression("EXISTS(SELECT * FROM %s.%s WHERE [RANDNUM]=[RANDNUM])" % (randStr, randStr))
+
+        pushValue(kb.bruteMode)
+        kb.bruteMode = True     # Note: otherwise, (error) response would be followed by the one of a control request (cf. Request.checkInband())
+        try:
+            inject.checkBooleanExpression("EXISTS(SELECT * FROM %s.%s WHERE [RANDNUM]=[RANDNUM])" % (randStr, randStr))
+        finally:
+            kb.bruteMode = popValue()
 
         if wasLastResponseDBMSError():
             threadData = getCurrentThreadData()
             match = re.search(r"Could not find file\s+'([^']+?)'", threadData.lastErrorPage[1])
 
             if match:
-                retVal = match.group(1).rstrip("%s.mdb" % randStr)
-
-                if retVal.endswith('\\'):
-                    retVal = retVal[:-1]
+                retVal = re.sub(r"(?i)\\?%s\.\w+\Z" % randStr, "", match.group(1))
 
         return retVal
 
@@ -143,7 +136,10 @@ class Fingerprint(GenericFingerprint):
         if htmlErrorFp:
             value += "\n%shtml error message fingerprint: %s" % (blank, htmlErrorFp)
 
-        value += "\ndatabase directory: '%s'" % self._getDatabaseDir()
+        directory = self._getDatabaseDir()
+
+        if directory:
+            value += "\ndatabase directory: '%s'" % directory
 
         return value
 

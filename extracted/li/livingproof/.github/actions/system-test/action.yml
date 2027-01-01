@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: Apache-2.0
+name: System test helpers
+description: >-
+  Run Living Proof end-to-end mock system-test steps from the reusable workflow's
+  own commit without checking out Living-Proof-Labs/livingproof in the caller workspace.
+inputs:
+  step:
+    description: >-
+      Helper step to run (plan, stage-inputs, load-image, prepare-image, setup-shim,
+      check-image, stage-config, verify-verdict, verify-run, verify-report, record).
+      In prepare-image, pass wheel-dir (with SHA256SUMS) to overlay wheels onto base-image
+      via docker commit instead of syncing candidate-artifact against uv.lock.
+    required: true
+  image-artifact:
+    required: false
+    default: ''
+  image-ref:
+    required: false
+    default: ''
+  candidate-artifact:
+    required: false
+    default: ''
+  base-image:
+    required: false
+    default: ''
+  wheel-dir:
+    description: Directory holding candidate wheel(s) and SHA256SUMS to overlay onto base-image.
+    required: false
+    default: ''
+  post-install:
+    description: Optional shell command run inside the container after installing wheels from wheel-dir.
+    required: false
+    default: ''
+  writable-dirs:
+    description: Optional whitespace-separated literal absolute paths created with mode 1777 after post-install.
+    required: false
+    default: ''
+  env:
+    description: Optional newline-separated KEY=VALUE variables set for post-install and persisted in the committed image.
+    required: false
+    default: ''
+  target-image:
+    description: Optional Docker image tag for the committed overlay image.
+    required: false
+    default: ''
+  image:
+    required: false
+    default: ''
+  mock:
+    required: false
+    default: 'pass'
+  sim:
+    description: Simulator the run must have used.
+    required: false
+    default: 'mock'
+  config:
+    description: Config path inside the inputs folder.
+    required: false
+    default: ''
+  evaluators:
+    description: Space-separated evaluator descriptor paths inside the inputs folder.
+    required: false
+    default: ''
+  inputs-dir:
+    description: Folder the caller's inputs artifact was downloaded to.
+    required: false
+    default: ''
+  verdict:
+    required: false
+    default: ''
+  expected:
+    required: false
+    default: ''
+  run-id:
+    required: false
+    default: ''
+  run-json:
+    required: false
+    default: ''
+  expected-verifier:
+    required: false
+    default: ''
+  wheel-name:
+    required: false
+    default: ''
+  wheel-sha256:
+    required: false
+    default: ''
+  results-artifact:
+    required: false
+    default: ''
+  label:
+    required: false
+    default: 'System test'
+  prefix:
+    required: false
+    default: 'integration'
+  job-status:
+    required: false
+    default: 'success'
+outputs:
+  matrix:
+    value: ${{ steps.run.outputs.matrix }}
+  config:
+    value: ${{ steps.run.outputs.config }}
+  evaluators:
+    value: ${{ steps.run.outputs.evaluators }}
+  image:
+    value: ${{ steps.run.outputs.image }}
+  verifier-version:
+    value: ${{ steps.run.outputs.verifier-version }}
+  wheel-name:
+    value: ${{ steps.run.outputs.wheel-name }}
+  wheel-sha256:
+    value: ${{ steps.run.outputs.wheel-sha256 }}
+  lock-sha256:
+    value: ${{ steps.run.outputs.lock-sha256 }}
+  path:
+    value: ${{ steps.run.outputs.path }}
+  config-path:
+    value: ${{ steps.run.outputs.config-path }}
+  verdict:
+    value: ${{ steps.run.outputs.verdict }}
+  run-id:
+    value: ${{ steps.run.outputs.run-id }}
+  report-name:
+    value: ${{ steps.run.outputs.report-name }}
+runs:
+  using: composite
+  steps:
+    - name: Run system-test helper step
+      id: run
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_STEP: ${{ inputs.step }}
+        IMAGE_ARTIFACT: ${{ inputs.image-artifact }}
+        IMAGE_REF: ${{ inputs.image-ref }}
+        CANDIDATE_ARTIFACT: ${{ inputs.candidate-artifact }}
+        BASE_IMAGE: ${{ inputs.base-image }}
+        WHEEL_DIR: ${{ inputs.wheel-dir }}
+        POST_INSTALL: ${{ inputs.post-install }}
+        WRITABLE_DIRS: ${{ inputs.writable-dirs }}
+        OVERLAY_ENV: ${{ inputs.env }}
+        TARGET_IMAGE: ${{ inputs.target-image }}
+        IMAGE: ${{ inputs.image }}
+        MOCK: ${{ inputs.mock }}
+        SIM: ${{ inputs.sim }}
+        CONFIG: ${{ inputs.config }}
+        EVALUATORS: ${{ inputs.evaluators }}
+        INPUTS_DIR: ${{ inputs.inputs-dir }}
+        VERDICT: ${{ inputs.verdict }}
+        EXPECTED: ${{ inputs.expected }}
+        RUN_ID: ${{ inputs.run-id }}
+        RUN_JSON: ${{ inputs.run-json }}
+        EXPECTED_VERIFIER: ${{ inputs.expected-verifier }}
+        WHEEL_NAME: ${{ inputs.wheel-name }}
+        WHEEL_SHA256: ${{ inputs.wheel-sha256 }}
+        RESULTS_ARTIFACT: ${{ inputs.results-artifact }}
+        LABEL: ${{ inputs.label }}
+        PREFIX: ${{ inputs.prefix }}
+        JOB_STATUS: ${{ inputs.job-status }}
+      run: bash "$ACTION_PATH/run.sh"

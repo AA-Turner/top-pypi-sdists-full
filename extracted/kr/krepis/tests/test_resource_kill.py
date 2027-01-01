@@ -1,0 +1,254 @@
+"""Contract tests for the single resource-kill classifier.
+
+A resource kill must be named as OOM or TIMEOUT, with the stage, the limit and
+the observed value, in the failure cause the operator reads.
+"""
+
+from __future__ import annotations
+
+
+import pytest
+
+from krepis import resource_kill
+
+
+class TestClassifyFromReturnCode:
+    @pytest.mark.parametrize("rc", [137, -9])
+    def test_sigkill_codes_are_oom(self, rc):
+        assert resource_kill.classify(returncode=rc) == resource_kill.OOM
+
+    @pytest.mark.parametrize("rc", [124, 143, -14, -15])
+    def test_timeout_codes_are_timeout(self, rc):
+        assert resource_kill.classify(returncode=rc) == resource_kill.TIMEOUT
+
+    @pytest.mark.parametrize("rc", [0, 1, 2, 127])
+    def test_ordinary_failure_codes_are_not_resource_kills(self, rc):
+        assert resource_kill.classify(returncode=rc) is None
+
+
+class TestClassifyFromText:
+    def test_bash_job_control_kill_line_is_oom(self):
+        """The usual shape of an OOM kill."""
+        text = (
+            "2026-08-15 12:42:50,552 INFO [backtest] feature_maps: loaded\n"
+            "bash: line 16: 26748 Killed                  python -u backtest.py\n"
+        )
+        assert resource_kill.classify(text=text) == resource_kill.OOM
+
+    def test_kill_line_wins_over_a_laundered_exit_code(self):
+        """The exit code is laundered to 1, but the kill line survives.
+
+        A launcher's `if ! cmd; then echo "ERROR: X failed"; exit 1; fi`
+        destroys the 137. Without the text signal the run classifies as an
+        ordinary failure.
+        """
+        text = "ERROR: backtest.py failed\nbash: line 16: 26748 Killed  python\n"
+        assert resource_kill.classify(returncode=1, text=text) == resource_kill.OOM
+
+    def test_oom_killer_banner_is_oom(self):
+        assert (
+            resource_kill.classify(text="kernel: Out of memory: Killed process 1")
+            == resource_kill.OOM
+        )
+
+    def test_watchdog_unit_is_timeout(self):
+        assert (
+            resource_kill.classify(text="Starting alpha-engine-watchdog ...")
+            == resource_kill.TIMEOUT
+        )
+
+    def test_a_retried_http_timeout_is_not_a_resource_kill(self):
+        """A false resource kill suppresses a legitimate relaunch."""
+        text = (
+            "WARNING [http_retry] GET https://example/x timed out; retrying (1/3)\n"
+            "INFO [http_retry] GET https://example/x ok\n"
+            "ERROR: collector failed: no rows returned\n"
+        )
+        assert resource_kill.classify(returncode=1, text=text) is None
+
+    def test_kill_line_is_taken_from_the_tail_not_the_head(self):
+        text = "bash: line 3: 11 Killed  early\nlater noise\nbash: line 9: 22 Killed  late\n"
+        assert "late" in resource_kill.find_kill_line(text)
+
+    def test_no_text_and_no_code_classifies_nothing(self):
+        assert resource_kill.classify() is None
+        assert resource_kill.find_kill_line("") is None
+        assert resource_kill.find_kill_line(None) is None
+
+
+class TestStructuredLogLineIsNotAKillLine:
+    """A killer never writes through the victim's own logging handler, so a
+    structured INFO/DEBUG record containing a kill token is never selected as
+    the kill line, even when it is the only line matching a kill pattern at
+    all."""
+
+    def test_the_9_5_shape_is_not_a_resource_kill(self):
+        """rc=1, the workload's own INFO diagnostic contains the bare token
+        'OOM', and a Python traceback follows. This is an ordinary exception
+        exit, not a resource kill."""
+        text = (
+            "2026-09-05 16:01:48,855 INFO [predictor-training] RSS after "
+            "Step 4b macro-array build (OOM hotspot): 2588 MB\n"
+            "Traceback (most recent call last):\n"
+            "  File \"train.py\", line 42, in <module>\n"
+            "    raise ArmValidityError('invalid arm')\n"
+            "training.arm_validity.ArmValidityError: invalid arm\n"
+        )
+        assert resource_kill.classify(returncode=1, text=text) is None
+
+    def test_rc_137_with_no_line_is_still_oom(self):
+        """The returncode alone is authoritative — no line required."""
+        assert resource_kill.classify(returncode=137, text="") == resource_kill.OOM
+
+    def test_rc_none_with_a_real_kernel_kill_line_is_oom(self):
+        """A raw (non-structured) kernel banner is still admissible."""
+        text = "kernel: Out of memory: Killed process 1234 (python)\n"
+        assert resource_kill.classify(returncode=None, text=text) == resource_kill.OOM
+
+    def test_an_info_line_containing_oom_is_not_selected_as_the_kill_line(self):
+        """Unit-level check on the selection primitive itself: an
+        INFO-level structured record is disqualified regardless of what
+        kill token it contains, even when it is the ONLY matching line."""
+        text = (
+            "2026-09-05 16:01:48,855 INFO [predictor-training] "
+            "RSS (OOM hotspot): 2588 MB\n"
+        )
+        assert resource_kill.find_kill_line(text) is None
+
+
+class TestOomCorroborationGate:
+    """A text-only OOM match is vetoed when a measured RSS reading contradicts
+    it: a launcher's own exit banner can contain the word ``OOM`` in prose on
+    an ordinary ``rc=1``.
+    """
+
+    def test_the_launchers_own_oom_diagnostic_banner_with_rc_1_is_not_a_kill(self):
+        """The exact `_spot_common.sh:297` string, verbatim, with the real
+        rc=1 exception traceback the run actually failed with."""
+        text = (
+            "ssm_log_capture: ERROR: [spot-model-zoo-select] failed (rc=1) "
+            "— raise ArenaSlotUnservable('no servable arm')\n"
+            "    (spot logs above are the FULL workload stdout/stderr — "
+            "primary diagnostic on RC=-1/OOM)\n"
+            "Instance terminated.\n"
+        )
+        assert resource_kill.classify(returncode=1, text=text) is None
+
+    def test_rc_1_with_a_killed_line_but_high_measured_headroom_is_not_oom(self):
+        """A genuine ``Killed`` line, but the harness's own RSS sentinel
+        measured 277MB peak on a 16GB box (98.3% headroom). Text alone would
+        say OOM; the measurement says there was no memory pressure to kill
+        over."""
+        text = "bash: line 16: 26748 Killed                  python -u backtest.py\n"
+        assert (
+            resource_kill.classify(
+                returncode=1,
+                text=text,
+                peak_rss_kb=277396,
+                mem_total_kb=16167860,
+            )
+            is None
+        )
+
+    def test_rc_137_with_the_same_low_measured_peak_is_still_oom(self):
+        """The veto NEVER applies to an authoritative SIGKILL returncode —
+        a real kill can carry a stale or short-lived low sampled peak (the
+        allocation spike that caused it may not have been captured by the
+        harness's own periodic sampling), and the returncode wins."""
+        text = "bash: line 16: 26748 Killed                  python -u backtest.py\n"
+        assert (
+            resource_kill.classify(
+                returncode=137,
+                text=text,
+                peak_rss_kb=277396,
+                mem_total_kb=16167860,
+            )
+            == resource_kill.OOM
+        )
+
+
+class TestClassifyFromSsmStatus:
+    def test_ssm_timedout_status_is_timeout(self):
+        assert (
+            resource_kill.classify(status="TimedOut", returncode=None)
+            == resource_kill.TIMEOUT
+        )
+
+    def test_oom_wins_a_tie_with_a_timeout_signal(self):
+        assert (
+            resource_kill.classify(
+                status="TimedOut", text="bash: line 1: 5 Killed  python"
+            )
+            == resource_kill.OOM
+        )
+
+
+class TestFormatCause:
+    """The operator-readable form."""
+
+    def test_names_classification_stage_limit_and_observed(self):
+        cause = resource_kill.format_cause(
+            classification=resource_kill.OOM,
+            stage="predictor-backtest",
+            returncode=137,
+            kill_line="bash: line 16: 26748 Killed  python -u backtest.py",
+            limit="instance-type=c5.large, executionTimeout=14400s",
+        )
+        assert cause.startswith("RESOURCE KILL (OOM)")
+        assert "stage=predictor-backtest" in cause
+        assert "limit=instance-type=c5.large" in cause
+        assert "observed=" in cause
+        assert "Killed" in cause
+
+    def test_absent_values_are_rendered_not_omitted(self):
+        """A missing field reads as a satisfied obligation; 'unknown' does not."""
+        cause = resource_kill.format_cause(
+            classification=resource_kill.TIMEOUT, stage="evaluator"
+        )
+        assert "limit=unknown" in cause
+        assert "observed=unknown" in cause
+        assert "rc=unknown" in cause
+
+    def test_oom_observed_states_why_it_is_unavailable(self):
+        cause = resource_kill.format_cause(
+            classification=resource_kill.OOM, stage="s", returncode=137
+        )
+        assert "reports no peak RSS" in cause
+
+    def test_missing_kill_line_says_so(self):
+        cause = resource_kill.format_cause(
+            classification=resource_kill.OOM, stage="s", returncode=137
+        )
+        assert "no kill line survived" in cause
+
+    def test_a_runaway_kill_line_cannot_evict_the_fields_beside_it(self):
+        cause = resource_kill.format_cause(
+            classification=resource_kill.OOM,
+            stage="s",
+            returncode=137,
+            kill_line="x" * 5000,
+        )
+        assert len(cause) < 1000
+        assert "stage=s" in cause
+
+
+class TestNoSecondDefinition:
+    """One definition, and the call sites delegate."""
+
+    def test_ssm_log_capture_delegates(self):
+        from krepis import ssm_log_capture
+
+        assert ssm_log_capture._OOM_RETURNCODES is resource_kill.OOM_RETURNCODES
+        assert ssm_log_capture._RESOURCE_KILL_RE is resource_kill.KILL_LINE_RE
+
+    def test_ssm_dispatcher_delegates(self):
+        from krepis import ssm_dispatcher
+
+        assert (
+            ssm_dispatcher._classify_terminal_failure("Failed", 137)
+            == resource_kill.OOM
+        )
+        assert (
+            ssm_dispatcher._classify_terminal_failure("TimedOut", None)
+            == resource_kill.TIMEOUT
+        )

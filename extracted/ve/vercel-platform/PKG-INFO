@@ -1,0 +1,57 @@
+Metadata-Version: 2.5
+Name: vercel-platform
+Version: 0.1.1
+Summary: Vercel REST API clients for deployments, projects, and project routes
+License-Expression: MIT
+License-File: LICENSE
+Requires-Python: >=3.11
+Requires-Dist: httpx2>=2
+Requires-Dist: pydantic<3,>=2.7.0
+Requires-Dist: vercel-internal-core<0.4.0,>=0.3.4
+Requires-Dist: vercel-internal-telemetry>=0.9.2
+Description-Content-Type: text/markdown
+
+# Vercel Platform
+
+Python clients for the Vercel REST API, available sync and async.
+
+```sh
+pip install vercel-platform
+```
+
+## Modules
+
+- `vercel.deployments` - deployment creation and deployment file upload helpers
+- `vercel.projects` - project list, create, update, and delete helpers
+- `vercel.project_routes` - project-level routing rule staging, publishing, and history
+- `vercel.client` - grouped `Vercel` / `AsyncVercel` clients for the modules above
+
+## Usage
+
+```python
+import asyncio
+
+from vercel.client import AsyncVercel
+
+
+async def main() -> None:
+    vercel = AsyncVercel()  # reads VERCEL_TOKEN
+    deployment = await vercel.deployments.create_deployment(
+        body={
+            "name": "hello-python",
+            "project": "hello-python",
+            "target": "preview",
+            "files": [
+                {
+                    "file": "index.html",
+                    "data": "<h1>Hello from Python</h1>",
+                }
+            ],
+        }
+    )
+
+    print(f"Deployment created: https://{deployment['url']}")
+
+
+asyncio.run(main())
+```

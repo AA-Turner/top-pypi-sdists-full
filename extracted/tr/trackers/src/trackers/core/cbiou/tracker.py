@@ -61,6 +61,7 @@ class CBIoUTracker(BoTSORTTracker):
         instant_first_frame_activation: If ``True``, first-frame tracks receive
             a real ID immediately.
         state_estimator_class: Kalman state representation for tracklets.
+            A non-class factory is first called when a track is created.
         buffer_ratio_first: Buffer scale ``b1`` for the first BIoU pass. It is suggested to
             be **less than** ``buffer_ratio_second`` (``b1 < b2``) per the paper.
         buffer_ratio_second: Buffer scale ``b2`` for the second BIoU pass. It is suggested to
@@ -70,6 +71,13 @@ class CBIoUTracker(BoTSORTTracker):
         ValueError: If ``lost_track_buffer`` is negative or ``frame_rate`` is not a
             finite positive value (inherited from ``BoTSORTTracker``).
         ValueError: If ``buffer_ratio_first`` or ``buffer_ratio_second`` is negative.
+        TypeError: If ``state_estimator_class`` cannot be called with a box or
+            an estimator class returns an invalid sample estimator.
+
+    Warns:
+        FutureWarning: If an estimator class accepts a box but raises when given the constructor sample.
+        UserWarning: If a confidence threshold is outside 0 to 1, an IoU threshold is
+            above 1, or ``minimum_consecutive_frames`` is below 1. The value is still used.
 
     Note:
         Unmatched low-confidence detections (confidence in ``(0.1, high_conf_det_threshold)``)
@@ -310,7 +318,9 @@ class CBIoUTracker(BoTSORTTracker):
 
         # Step 2: associate low-confidence detections to remaining *tracked* tracks
         # only (excluding lost tracks). Paper b2 (large buffer); no score fusion.
-        remaining_tracked = [strack_pool[i] for i in unmatched_pool if strack_pool[i].time_since_update == 1]
+        # A duplicate timestamp skips predict(), so active tracks have not aged.
+        active_age = 0 if timing.skip_predict else 1
+        remaining_tracked = [strack_pool[i] for i in unmatched_pool if strack_pool[i].time_since_update == active_age]
         iou_matrix = self._biou_matrix(remaining_tracked, low_boxes, self.iou_second, predicted_state_boxes)
         matched, _, unmatched_low = self._get_associated_indices(iou_matrix, self.minimum_iou_threshold_second_assoc)
 

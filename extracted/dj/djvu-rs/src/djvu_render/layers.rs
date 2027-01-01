@@ -36,6 +36,25 @@ pub(super) fn best_iw44_subsample(scale: f32) -> u32 {
     s.min(8)
 }
 
+/// A reduced plane needs that much less subsampling, or the render upscales it and blurs.
+pub(super) fn background_subsample(page: &DjVuPage, scale: f32) -> u32 {
+    best_iw44_subsample(scale * background_reduction(page) as f32)
+}
+
+/// Page pixels per stored background pixel, from the first BG44's size; 1 if none fits.
+fn background_reduction(page: &DjVuPage) -> u32 {
+    let chunks = page.bg44_chunks();
+    let Some(&[w0, w1, h0, h1]) = chunks.first().and_then(|chunk| chunk.get(4..8)) else {
+        return 1;
+    };
+    let plane_w = u32::from(u16::from_be_bytes([w0, w1]));
+    let plane_h = u32::from(u16::from_be_bytes([h0, h1]));
+    let (page_w, page_h) = (page.width() as u32, page.height() as u32);
+    (1..=12u32)
+        .find(|&red| page_w.div_ceil(red) == plane_w && page_h.div_ceil(red) == plane_h)
+        .unwrap_or(1)
+}
+
 /// Max-pool 4× downsample of a bilevel mask.
 ///
 /// Each output pixel is 1 if any bit in the corresponding 4×4 block of `src`
@@ -100,6 +119,29 @@ pub(super) fn iw44_reduction_is_legal(
     (1..=12u32).any(|red| page_w.div_ceil(red) == plane_w && page_h.div_ceil(red) == plane_h)
 }
 
+/// Why the layer cache holds no BG44 image for a page that has BG44 chunks.
+///
+/// The cache keeps no error, so this decodes the first chunk again: it is the
+/// one that declares the size. A failure of a later chunk is `Invalid`.
+fn bg44_error(page: &DjVuPage) -> RenderError {
+    let first = page
+        .bg44_chunks()
+        .first()
+        .map(|chunk| Iw44Image::new().decode_chunk(chunk));
+    match first {
+        Some(Err(e)) => RenderError::Iw44(e),
+        _ => RenderError::Iw44(crate::Iw44Error::Invalid),
+    }
+}
+
+/// A whole RGB conversion from the layer cache. The caller holds the wavelet
+/// image, so a missing pixmap is a failed conversion and not a page without
+/// a background, and must not become a blank page.
+fn converted(rgb: Option<Arc<Pixmap>>) -> Result<Background, RenderError> {
+    rgb.map(Background::Whole)
+        .ok_or(RenderError::Iw44(crate::Iw44Error::ImageTooLarge))
+}
+
 /// Decode background from BG44 chunks up to `max_chunks`.
 ///
 /// `subsample` controls IW44 decode resolution: 1 = full, 2 = half, 4 = quarter.
@@ -127,9 +169,7 @@ pub(super) fn decode_background_chunks(
             if subsample == 1 {
                 // Strict-mode error propagation: if BG44 failed to decode,
                 // decoded_bg44() returns None; treat that as a hard error.
-                let img = page
-                    .decoded_bg44()
-                    .ok_or(RenderError::Iw44(crate::Iw44Error::Invalid))?;
+                let img = page.decoded_bg44().ok_or_else(|| bg44_error(page))?;
                 // #811: a very large page is composited from bands of the
                 // wavelet image; its whole RGB pixmap is never built (and
                 // `bg_rgb_s1` never caches one).
@@ -139,7 +179,7 @@ pub(super) fn decode_background_chunks(
                         band_rows,
                     });
                 }
-                return Ok(Background::from(page.decoded_bg_rgb_s1()));
+                return converted(page.decoded_bg_rgb_s1());
             }
             if subsample == 2 {
                 // C5_COMPRESS: `PageLayers::downgrade` can clear `bg44` while
@@ -155,10 +195,8 @@ pub(super) fn decode_background_chunks(
                 // Same memoization as sub=1 for the common 150-from-300-DPI render.
                 // Strict-mode error propagation: if BG44 failed to decode,
                 // decoded_bg44() returns None; treat that as a hard error.
-                let _ = page
-                    .decoded_bg44()
-                    .ok_or(RenderError::Iw44(crate::Iw44Error::Invalid))?;
-                return Ok(Background::from(page.decoded_bg_rgb_s2()));
+                let _ = page.decoded_bg44().ok_or_else(|| bg44_error(page))?;
+                return converted(page.decoded_bg_rgb_s2());
             }
             if subsample == 4 {
                 // C5_COMPRESS: mirrors the subsample==2 short-circuit above for
@@ -171,8 +209,8 @@ pub(super) fn decode_background_chunks(
                 // renders skip the IDWT + YCbCr->RGB conversion.
                 let _ = page
                     .decoded_bg44_partial()
-                    .ok_or(RenderError::Iw44(crate::Iw44Error::Invalid))?;
-                return Ok(Background::from(page.decoded_bg_rgb_s4()));
+                    .ok_or_else(|| bg44_error(page))?;
+                return converted(page.decoded_bg_rgb_s4());
             }
             // subsample > 4 (subsample == 4 returned above). THUMB_PARTIAL_MEMO:
             // reuse an already-cached partial image, but do not *populate* the
@@ -203,7 +241,7 @@ pub(super) fn decode_background_chunks(
             } else {
                 page.decoded_bg44()
             };
-            let img = img.ok_or(RenderError::Iw44(crate::Iw44Error::Invalid))?;
+            let img = img.ok_or_else(|| bg44_error(page))?;
             let rgb = Arc::new(img.to_rgb_subsample(subsample)?);
             #[cfg(feature = "std")]
             if subsample > 4 {
@@ -225,8 +263,8 @@ pub(super) fn decode_background_chunks(
             if !iw44_reduction_is_legal(
                 page.width() as u32,
                 page.height() as u32,
-                img.width,
-                img.height,
+                img.width(),
+                img.height(),
             ) {
                 return Err(RenderError::Iw44(crate::Iw44Error::Invalid));
             }
@@ -536,8 +574,8 @@ impl<'a> PlaneView<'a> {
     }
 }
 
-/// Decode every layer needed for a full composite at `bg_subsample` — the one
-/// home for the permissive-vs-strict decode decision.
+/// Decode every layer needed for a full composite — the one home for the
+/// permissive-vs-strict decode decision; the background decodes at [`background_subsample`].
 ///
 /// In permissive mode each step swallows errors (`.ok().flatten()`) and the
 /// background stops at the first corrupt chunk; in strict mode any decode error
@@ -550,7 +588,7 @@ impl<'a> PlaneView<'a> {
 pub(super) fn decode_layers(
     page: &DjVuPage,
     opts: &RenderOptions,
-    bg_subsample: u32,
+    #[cfg_attr(not(feature = "std"), allow(unused_variables))] bg_subsample: u32,
     bg_chunk_limit: usize,
 ) -> Result<DecodedLayers, RenderError> {
     // #607 (round 89 follow-up): an eligible sub>=4 render skips the full JB2
@@ -571,9 +609,10 @@ pub(super) fn decode_layers(
     // Restricted to full-background decodes (`bg_chunk_limit == usize::MAX`):
     // the progressive path composites with the mask returned *here* (it never
     // consults `sub4_mask`), so handing it a maskless layer set made
-    // `render_progressive` frames silently drop the text layer whenever this
+    // progressive frames silently drop the text layer whenever this
     // cache happened to be warm — output depended on cache warmth (#691
     // slice 3 regression test `render_progressive_ignores_mask_sub4_warmth`).
+    let plane_subsample = background_subsample(page, opts.decode_scale(page));
     #[cfg(feature = "std")]
     if bg_chunk_limit == usize::MAX
         && bg_subsample >= 4
@@ -583,12 +622,12 @@ pub(super) fn decode_layers(
     {
         let (bg, fg44) = if opts.permissive {
             (
-                decode_background_chunks_permissive(page, bg_chunk_limit, bg_subsample),
+                decode_background_chunks_permissive(page, bg_chunk_limit, plane_subsample),
                 permissive_layer(decode_fg44(page), RecoveredLayer::Foreground),
             )
         } else {
             (
-                decode_background_chunks(page, bg_chunk_limit, bg_subsample)?,
+                decode_background_chunks(page, bg_chunk_limit, plane_subsample)?,
                 decode_fg44(page)?,
             )
         };
@@ -608,7 +647,7 @@ pub(super) fn decode_layers(
     let fg44;
 
     if opts.permissive {
-        bg = decode_background_chunks_permissive(page, bg_chunk_limit, bg_subsample);
+        bg = decode_background_chunks_permissive(page, bg_chunk_limit, plane_subsample);
         fg_palette = permissive_layer(
             decode_fg_palette_full(page),
             RecoveredLayer::ForegroundPalette,
@@ -634,12 +673,12 @@ pub(super) fn decode_layers(
         // the caches and return immediately, so the join is paid only when cold.
         #[cfg(feature = "parallel")]
         let (bg_res, fg_res) = rayon::join(
-            || decode_background_chunks(page, bg_chunk_limit, bg_subsample),
+            || decode_background_chunks(page, bg_chunk_limit, plane_subsample),
             || decode_foreground_strict(page),
         );
         #[cfg(not(feature = "parallel"))]
         let (bg_res, fg_res) = (
-            decode_background_chunks(page, bg_chunk_limit, bg_subsample),
+            decode_background_chunks(page, bg_chunk_limit, plane_subsample),
             decode_foreground_strict(page),
         );
         bg = bg_res?;
@@ -675,7 +714,7 @@ pub(super) struct ForegroundLayers {
 }
 
 /// Strict-mode decode of a page's foreground layers, shared by the full
-/// [`decode_layers`] path and [`render_progressive`] (which decodes a partial
+/// [`decode_layers`] path and the progressive path (which decodes a partial
 /// background but the same foreground).
 ///
 /// Owns the "indexed mask when an FGbz palette is present, plain mask
@@ -740,15 +779,15 @@ pub(super) fn decode_jpeg_to_pixmap(data: &[u8]) -> Result<Pixmap, RenderError> 
     let mut decoder = JpegDecoder::new(cursor);
     decoder
         .decode_headers()
-        .map_err(|e| RenderError::Jpeg(format!("{e:?}")))?;
-    let info = decoder
-        .info()
-        .ok_or_else(|| RenderError::Jpeg("missing image info after decode_headers".to_owned()))?;
+        .map_err(|e| RenderError::Jpeg(JpegError::decoder(e)))?;
+    let info = decoder.info().ok_or_else(|| {
+        RenderError::Jpeg(JpegError::msg("missing image info after decode_headers"))
+    })?;
     let w = info.width as usize;
     let h = info.height as usize;
     let rgb = decoder
         .decode()
-        .map_err(|e| RenderError::Jpeg(format!("{e:?}")))?;
+        .map_err(|e| RenderError::Jpeg(JpegError::decoder(e)))?;
 
     // zune-jpeg returns packed RGB; convert to RGBA with alpha = 255.
     let pixel_count = w * h;

@@ -3,7 +3,7 @@ Type annotations for elbv2 service literal definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_elbv2/literals/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -29,6 +29,9 @@ __all__ = (
     "AuthenticateCognitoActionConditionalBehaviorEnumType",
     "AuthenticateOidcActionConditionalBehaviorEnumType",
     "CapacityReservationStateEnumType",
+    "ClientCertificateIdentityFilterActionType",
+    "ClientCertificateIdentityFilterFieldType",
+    "ClientCertificateIdentityFilterMatchTypeType",
     "DescribeAccountLimitsPaginatorName",
     "DescribeListenerCertificatesPaginatorName",
     "DescribeListenersPaginatorName",
@@ -54,6 +57,8 @@ __all__ = (
     "MitigationInEffectEnumType",
     "PaginatorName",
     "ProtocolEnumType",
+    "QuicCidEncryptionSecretReasonEnumType",
+    "QuicCidEncryptionSecretStatusEnumType",
     "RedirectActionStatusCodeEnumType",
     "RegionName",
     "RemoveIpamPoolEnumType",
@@ -89,6 +94,9 @@ AnomalyResultEnumType = Literal["anomalous", "normal"]
 AuthenticateCognitoActionConditionalBehaviorEnumType = Literal["allow", "authenticate", "deny"]
 AuthenticateOidcActionConditionalBehaviorEnumType = Literal["allow", "authenticate", "deny"]
 CapacityReservationStateEnumType = Literal["failed", "pending", "provisioned", "rebalancing"]
+ClientCertificateIdentityFilterActionType = Literal["accept"]
+ClientCertificateIdentityFilterFieldType = Literal["san-dns", "san-uri", "subject-cn", "subject-ou"]
+ClientCertificateIdentityFilterMatchTypeType = Literal["exact", "prefix"]
 DescribeAccountLimitsPaginatorName = Literal["describe_account_limits"]
 DescribeListenerCertificatesPaginatorName = Literal["describe_listener_certificates"]
 DescribeListenersPaginatorName = Literal["describe_listeners"]
@@ -116,6 +124,8 @@ MitigationInEffectEnumType = Literal["no", "yes"]
 ProtocolEnumType = Literal[
     "GENEVE", "HTTP", "HTTPS", "QUIC", "TCP", "TCP_QUIC", "TCP_UDP", "TLS", "UDP"
 ]
+QuicCidEncryptionSecretReasonEnumType = Literal["Secret.AccessDenied", "Secret.Deleted"]
+QuicCidEncryptionSecretStatusEnumType = Literal["active", "impaired"]
 RedirectActionStatusCodeEnumType = Literal["HTTP_301", "HTTP_302"]
 RemoveIpamPoolEnumType = Literal["ipv4"]
 RevocationTypeType = Literal["CRL"]
@@ -155,22 +165,28 @@ TrustStoreAssociationStatusEnumType = Literal["active", "removed"]
 TrustStoreStatusType = Literal["ACTIVE", "CREATING"]
 ElasticLoadBalancingv2ServiceName = Literal["elbv2"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -180,18 +196,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -224,6 +243,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -262,9 +282,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -302,6 +327,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -445,17 +471,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -511,7 +541,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -551,6 +583,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -642,6 +675,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

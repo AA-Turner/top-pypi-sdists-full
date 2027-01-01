@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import enum
 import logging
-import math
 from typing import TYPE_CHECKING, Optional, Union
 
 from ..action_state import ActionState
@@ -17,6 +16,8 @@ from ..entity_role import EntityRole
 from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -61,6 +62,10 @@ class LaneChangeAction(BaseAction):
       * a backend that cannot change lane (the ``none`` backend, or SUMO for a
         vehicle it does not drive) logs a warning and does nothing.
 
+      Each answers whether it took the request up
+      (:meth:`~autoware_carla_scenario.traffic.TrafficBackend.change_lane`);
+      one refused ends the run on its trigger's tick (below).
+
     * An ego driven by a stack of its own (an
       :class:`~autoware_carla_scenario.entity.externally_driven.ExternallyDrivenEgo`:
       Autoware, an external driver policy, ROS 2 nodes) refuses: the stack
@@ -73,10 +78,18 @@ class LaneChangeAction(BaseAction):
     actor can react to; ``done`` would fire while the car is still straddling
     the line.  With no such vehicle in the world there is nothing to settle:
     a run on the default *until* ends, holding the vehicle's lateral domain
-    for its trigger's tick alone, not for the rest of the run (#2898).  A
+    for its trigger's tick alone, not for the rest of the run (#2898).  So
+    does a lane change the vehicle refuses (``change_lane`` answers
+    ``False``: an ego driven by its own stack, a backend that cannot change
+    lane, a vehicle SUMO simulates mesoscopically, one with no lane that way
+    when it is to cross at once), which nothing would settle either.  A
     vehicle whose actor was destroyed (a traffic backend removed it) is gone,
     and the same: one warning and no command when it fires, and a run on the
     default *until* that it is destroyed during ends on the next tick (#4405).
+    So does a run on the default *until* whose lane change the backend took
+    up and then dropped (:meth:`LaneChangeSettledCondition.dropped`: one to
+    start after some driving with no lane that way by then, a SUMO vehicle
+    that jumped in a jam teleport), asked each tick (#2898).
 
     The waiting is a :class:`LaneChangeSettledCondition` supplied as the run's
     *until*, so the end of the manoeuvre is written in the same vocabulary as
@@ -114,6 +127,14 @@ class LaneChangeAction(BaseAction):
             cross, m.  ``0.0`` (default): at once.
         lane_change_length_m: How far to drive while crossing, m.  ``0.0``
             (default): as far as the backend takes.
+        target_lane_offset_m: Metres left of the new lane's centre the vehicle
+            keeps once across (negative is right), through its backend's
+            ``set_lane_offset``, as OpenSCENARIO's ``targetLaneOffset``:
+            a TrafficManager vehicle's stretched crossing ends there, and it
+            drives on there.  ``None`` (default): the lane offset it keeps
+            already (none unless a route or an earlier change set one).  An
+            ego driven by a policy or its own stack keeps its own place in
+            the lane.
         lanelets_ahead: Cross onto the lane beside the lanelet this many
             lanelets on from the one the vehicle is on when the action fires
             (straight on at each fork,
@@ -134,6 +155,7 @@ class LaneChangeAction(BaseAction):
     _lanelets_ahead: int
     _start_after_m: float
     _lane_change_length_m: float
+    _target_lane_offset_m: Optional[float]
     _settled: LaneChangeSettledCondition
     _awaits: Optional[BaseCondition]
 
@@ -151,26 +173,35 @@ class LaneChangeAction(BaseAction):
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
         lanelets_ahead: int = 0,
+        target_lane_offset_m: Optional[float] = None,
     ) -> None:
         # #2077: NaN passed `< 0` and changed lanes at once; infinity held
         # the vehicle (and its lateral domain) for the rest of the run.
         # A boolean would read as 0 or 1 m (#2273).
         if (
             isinstance(start_after_m, bool)
-            or not math.isfinite(start_after_m)
+            or not is_finite(start_after_m)
             or start_after_m < 0.0
         ):
             raise ValueError(
-                f"start_after_m must be finite and not negative, not {start_after_m!r}"
+                f"start_after_m must be finite and not negative, not {shown(start_after_m)}"
             )
         if (
             isinstance(lane_change_length_m, bool)
-            or not math.isfinite(lane_change_length_m)
+            or not is_finite(lane_change_length_m)
             or lane_change_length_m < 0.0
         ):
             raise ValueError(
                 "lane_change_length_m must be finite and not negative, "
-                f"not {lane_change_length_m!r}"
+                f"not {shown(lane_change_length_m)}"
+            )
+        if target_lane_offset_m is not None and (
+            isinstance(target_lane_offset_m, bool)
+            or not is_finite(target_lane_offset_m)
+        ):
+            raise ValueError(
+                "target_lane_offset_m must be a finite number, not "
+                f"{shown(target_lane_offset_m)}"
             )
         if (
             isinstance(lanelets_ahead, bool)
@@ -218,6 +249,9 @@ class LaneChangeAction(BaseAction):
         self._lanelets_ahead = lanelets_ahead
         self._start_after_m = start_after_m
         self._lane_change_length_m = lane_change_length_m
+        self._target_lane_offset_m = (
+            None if target_lane_offset_m is None else float(target_lane_offset_m)
+        )
         # Whether the vehicle has settled, asked as a run ends: one its
         # *until* ended before then is stopped (:meth:`tick`).
         self._settled = LaneChangeSettledCondition(
@@ -250,6 +284,21 @@ class LaneChangeAction(BaseAction):
                     "LaneChangeAction: entity '%s' is gone; its lane change ends",
                     str(self._entity_name),
                 )
+            self._until = None
+        elif (
+            self.state in (ActionState.START_TRANSITION, ActionState.RUNNING)
+            and self._awaits is not None
+            and self._until is self._awaits
+            and self._settled.dropped(world)
+        ):
+            # Taken up, then dropped by the backend: it never settles, as a
+            # refused one does not (#2898).  The run ends on this tick, as a
+            # destroyed vehicle's does; not _no_lane_change(), which is for
+            # the trigger's tick.
+            logger.warning(
+                "LaneChangeAction: the lane change of '%s' was dropped; it ends",
+                str(self._entity_name),
+            )
             self._until = None
         super().tick(world, elapsed)
         if (
@@ -307,9 +356,29 @@ class LaneChangeAction(BaseAction):
         if start_after_m > 0.0 and self._lane_ends_before(world, start_after_m):
             self._no_lane_change()
             return
-        entity.change_lane(
+        accepted = entity.change_lane(
             world, self._direction, start_after_m, self._lane_change_length_m
         )
+        if accepted is False:
+            # Refused (warned of where it was refused): an ego driven by its
+            # own stack, a backend that cannot change lane, a vehicle with no
+            # lane that way.  Nothing will settle, as with no vehicle (#2898).
+            # Anything but False (an entity that reports nothing) waits.
+            self._no_lane_change()
+            return
+        if self._target_lane_offset_m is not None:
+            keep = getattr(entity, "set_lane_offset", None)
+            if callable(keep):
+                # Asked with the lane change under way or to come: the
+                # crossing ends on it, rather than the vehicle moving there
+                # in its old lane first.
+                keep(world, self._target_lane_offset_m, ending_lane_change=True)
+            else:
+                logger.warning(
+                    "LaneChangeAction: '%s' has no lane offset to keep; its "
+                    "target lane offset is not carried out",
+                    self._entity_name,
+                )
 
     def _no_lane_change(self) -> None:
         """No lane change to settle: the run ends rather than wait for ever,

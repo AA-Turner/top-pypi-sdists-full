@@ -55,6 +55,7 @@ from .generation_requests import (
     UNSET,
     AudioGenerationRequest,
     CinematicVideoGenerationRequest,
+    ComicGenerationRequest,
     DataTableGenerationRequest,
     FlashcardsGenerationRequest,
     GenerationKind,
@@ -63,6 +64,7 @@ from .generation_requests import (
     MindMapGenerationRequest,
     QuizGenerationRequest,
     ReportGenerationRequest,
+    ReviseComicGenerationRequest,
     ReviseSlideGenerationRequest,
     SlideDeckGenerationRequest,
     VideoGenerationRequest,
@@ -80,6 +82,7 @@ class GenerationExecutionResult:
     """Typed generation executor result for command-layer rendering."""
 
     kind: GenerationKind
+    notebook_id: str
     generation: GenerationOutcome | None = None
     mind_map: MindMap | MindMapResult | None = None
 
@@ -93,6 +96,8 @@ _KIND_TO_METHOD: Mapping[str, str] = {
     "audio": "generate_audio",
     "video": "generate_video",
     "cinematic-video": "generate_cinematic_video",
+    "comic": "generate_comic",
+    "revise-comic": "revise_comic",
     "slide-deck": "generate_slide_deck",
     "revise-slide": "revise_slide",
     "quiz": "generate_quiz",
@@ -112,6 +117,12 @@ def _set_optional(kwargs: dict[str, Any], name: str, value: object) -> None:
 def _build_call_kwargs(request: GenerationRequest, *, sources: list[str] | None) -> dict[str, Any]:
     """Build call kwargs by narrowing the frozen discriminated union."""
 
+    if isinstance(request, ReviseComicGenerationRequest):
+        return {
+            "artifact_id": request.artifact_id,
+            "page_index": request.page_index,
+            "prompt": request.prompt,
+        }
     if isinstance(request, ReviseSlideGenerationRequest):
         return {
             "artifact_id": request.artifact_id,
@@ -124,6 +135,10 @@ def _build_call_kwargs(request: GenerationRequest, *, sources: list[str] | None)
         _set_optional(base, "instructions", request.instructions)
         base["audio_format"] = request.audio_format
         base["audio_length"] = request.audio_length
+        if request.duration_minutes is not None:
+            base["duration_minutes"] = request.duration_minutes
+        if request.archetype is not None:
+            base["archetype"] = request.archetype
     elif isinstance(request, VideoGenerationRequest):
         _set_optional(base, "language", request.language)
         _set_optional(base, "instructions", request.instructions)
@@ -133,6 +148,10 @@ def _build_call_kwargs(request: GenerationRequest, *, sources: list[str] | None)
     elif isinstance(request, CinematicVideoGenerationRequest):
         _set_optional(base, "language", request.language)
         _set_optional(base, "instructions", request.instructions)
+    elif isinstance(request, ComicGenerationRequest):
+        _set_optional(base, "language", request.language)
+        _set_optional(base, "instructions", request.instructions)
+        base.update(style=request.style, length=request.length, portrait=request.portrait)
     elif isinstance(request, SlideDeckGenerationRequest):
         _set_optional(base, "language", request.language)
         _set_optional(base, "instructions", request.instructions)
@@ -191,6 +210,7 @@ async def execute_generation(
     *,
     notebook_resolver: NotebookResolver,
     source_resolver: SourceResolver,
+    artifact_resolver: Callable[[NotebookLMClient, str, str], Awaitable[str]] | None = None,
     retry_sink: Callable[[Any], None] | None = None,
     wait_context: (
         Callable[[GenerationWaitStarted], AbstractAsyncContextManager[None]] | None
@@ -211,7 +231,7 @@ async def execute_generation(
     async with client.operation(timeout=USE_DEFAULT):
         nb_id_resolved = await notebook_resolver(client, request.notebook_id)
 
-        if isinstance(request, ReviseSlideGenerationRequest):
+        if isinstance(request, (ReviseSlideGenerationRequest, ReviseComicGenerationRequest)):
             sources: list[str] | None = None
         else:
             source_ids = request.source_ids
@@ -225,6 +245,11 @@ async def execute_generation(
         method_name = _KIND_TO_METHOD[request.kind]
         api_method = getattr(client.artifacts, method_name)
         call_kwargs = _build_call_kwargs(request, sources=sources)
+
+        if isinstance(request, ReviseComicGenerationRequest) and artifact_resolver is not None:
+            call_kwargs["artifact_id"] = await artifact_resolver(
+                client, nb_id_resolved, request.artifact_id
+            )
 
         async def _generate() -> Any:
             return await api_method(nb_id_resolved, **call_kwargs)
@@ -249,6 +274,7 @@ async def execute_generation(
                 result = await _generate_mind_map()
             return GenerationExecutionResult(
                 kind=request.kind,
+                notebook_id=nb_id_resolved,
                 mind_map=result,
             )
 
@@ -270,6 +296,7 @@ async def execute_generation(
         )
         return GenerationExecutionResult(
             kind=request.kind,
+            notebook_id=nb_id_resolved,
             generation=outcome,
         )
 

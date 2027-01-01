@@ -8,8 +8,10 @@ name: Security audit
 #   Monday and turns the run red.
 # - `zizmor`: static analysis of the workflow files themselves (template
 #   injection, over-broad tokens, unpinned actions). Findings go to the
-#   repository's code-scanning alerts (Security tab) instead of failing the
-#   run, so the existing backlog does not block anything.
+#   repository's code-scanning alerts (Security tab), and since #1033 any
+#   finding also turns the run red. Accepted findings are listed, each with
+#   its reason, in `.github/zizmor.yml`. The job also runs on pull requests
+#   that change a workflow, so a new finding shows up before the merge.
 
 on:
   schedule:
@@ -19,6 +21,12 @@ on:
     paths:
       - '.github/workflows/**'
       - '.github/dependabot.yml'
+      - '.github/zizmor.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - '.github/dependabot.yml'
+      - '.github/zizmor.yml'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +35,7 @@ permissions:
 jobs:
   advisories:
     name: RustSec advisories
-    if: github.event_name != 'push'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,12 +44,12 @@ jobs:
           persist-credentials: false
 
       - name: Advisories (cargo deny)
-        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-audit
 
@@ -60,5 +68,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run zizmor
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      # The SARIF upload needs `security-events: write`, which a pull request
+      # from Dependabot or a fork does not get. On pull requests the check
+      # step below reports the findings instead.
+      # Both steps pin the zizmor release. The action's default is the latest
+      # one, and a new release with new rules could turn the job red with no
+      # change on our side. Dependabot does not bump this input: raise it by
+      # hand and clear the new findings in the same PR.
+      - name: Report zizmor findings to code scanning
+        if: github.event_name != 'pull_request'
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+
+      # In SARIF mode zizmor always exits 0. This second pass prints the
+      # findings as annotations and fails the job on any of them.
+      - name: Fail on zizmor findings
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true
+          version: 1.33.1

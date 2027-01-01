@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: BSD-3-Clause
+
+[build-system]
+# >=77.0.3 for stable PEP 639 `license-files` support (bumped from >=68 to
+# ship LICENSE in wheel/sdist; see `license-files` below).
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-action-capsule"
+version = "0.30.0"
+description = "Reference verifier for the Agent Action Capsule SCITT profile (draft-mih-scitt-agent-action-capsule), with the typed Capsule carriers and their sealing boundary Capsule.seal(), and the anchor client."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "BSD-3-Clause AND Apache-2.0"
+license-files = ["LICENSE", "LICENSE-APACHE-2.0"]
+authors = [{ name = "Action State Group" }]
+keywords = ["scitt", "cose", "agent", "capsule", "verification", "transparency"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Security :: Cryptography",
+    "Development Status :: 3 - Alpha",
+]
+# Runtime deps intentionally minimal (stdlib only): JCS/SHA-256 are implemented
+# here; the COSE_Sign1 envelope is verified by the SCITT/COSE substrate
+# (scitt-cose), not re-implemented in this package.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/action-state-group/agent-action-capsule"
+Source = "https://github.com/action-state-group/agent-action-capsule"
+Draft = "https://datatracker.ietf.org/doc/draft-mih-scitt-agent-action-capsule/"
+
+[project.optional-dependencies]
+# rfc8785 pinned to 0.1.4: the exact PyPI release TRACE's own spec (trace-v0.2.md
+# §3.2.2) names as its reference RFC 8785 implementation, used only by the
+# TRACE digest-agreement interop test to cross-check AAC's in-repo JCS against
+# an independent implementation. Not a runtime dependency.
+dev = ["pytest>=7.0", "ruff>=0.4,<0.16", "scitt-cose>=0.6.0", "rfc8785==0.1.4", "cryptography>=48"]
+# cryptography>=48 verifies the ML-DSA Producer Envelopes (-49, -50): 47.0.0 has the
+# mldsa module but no ML-DSA backend in its standard wheels. Without it those
+# envelopes are reported as not checked, never as failed.
+envelope = ["scitt-cose>=0.1.1", "cryptography>=48"]
+# OPTIONAL two-layer verification: the SCITT/COSE substrate verifier. The
+# payload-only core stays stdlib-only; this extra is needed only for
+# `verify --transparent`. scitt-cose is the public action-state-group/scitt-cose
+# package (deps: cbor2 + cryptography); it drags in nothing private.
+transparent = ["scitt-cose>=0.6.0"]
+# OPTIONAL anchor client (rung 6): async, digest-only TS submission. Depends on
+# scitt-cose (for COSE Signed Statement construction + receipt embedding) which
+# in turn pulls in cbor2 + cryptography. No private packages are introduced.
+anchor = ["scitt-cose>=0.6.0"]
+# OPTIONAL Evidence Bundle completeness proofs: verify_bundle checks interval
+# coverage and per-record membership against real CLL MMR proofs. Without this
+# extra those two claims fail closed as `completeness_verifier_unavailable`
+# (never pass, and never reported as an invalid certificate). 0.19.1 is the first published release that computes the
+# `mmr-profile-01` leaf a Bundle may name (scripts/check_released_cll.py tests the floor); 0.16.0 was the first release that returns the claims of a checkpoint refused only for claims out of key order. Not a core
+# dependency: checkpointed-local-log itself depends on this package.
+# >=0.23.0: the named read of a draft -01 checkpoint, without which this package cannot label one.
+# >=0.24.0: below it one Bundle could get two verdicts by installed version.
+# <0.25: a later minor may change what a verifier reports.
+bundle = ["checkpointed-local-log>=0.24.0,<0.25"]
+
+[project.scripts]
+agent-action-capsule = "agent_action_capsule.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["agent_action_capsule*"]
+
+[tool.setuptools.package-data]
+"agent_action_capsule.data" = ["REGISTRY.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

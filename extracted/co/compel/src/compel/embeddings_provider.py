@@ -5,13 +5,15 @@ from typing import Callable, Union, Optional, Any
 
 import torch
 from transformers import CLIPTokenizer, CLIPTextModel, CLIPTextModelWithProjection, T5TokenizerFast, T5EncoderModel, \
-    Gemma2PreTrainedModel, GemmaTokenizer, GemmaTokenizerFast
+    Gemma2PreTrainedModel, GemmaTokenizer, GemmaTokenizerFast, \
+    Qwen3PreTrainedModel, Qwen2Tokenizer, Qwen2TokenizerFast
 from typing import List, Tuple
 
 __all__ = ["EmbeddingsProvider", "DownweightMode", "ReturnedEmbeddingsType", "SplitLongTextMode"]
 
-CompatibleTokenizer = Union[CLIPTokenizer, T5TokenizerFast, GemmaTokenizer, GemmaTokenizerFast]
-CompatibleTextEncoder = Union[CLIPTextModel, CLIPTextModelWithProjection, T5EncoderModel, Gemma2PreTrainedModel]
+CompatibleTokenizer = Union[CLIPTokenizer, T5TokenizerFast, GemmaTokenizer, GemmaTokenizerFast, Qwen2Tokenizer, Qwen2TokenizerFast]
+CompatibleTextEncoder = Union[CLIPTextModel, CLIPTextModelWithProjection, T5EncoderModel, Gemma2PreTrainedModel, Qwen3PreTrainedModel]
+_FragmentTokenRange = Union[Tuple[int, int], Tuple[None, None]]
 
 
 class DownweightMode(Enum):
@@ -99,7 +101,7 @@ class EmbeddingsProvider:
             empty_token_ids = torch.tensor(self.bos_sequence +
                                            self.eos_sequence +
                                            [self.tokenizer.pad_token_id] * (self.max_token_count - len(self.bos_sequence) - len(self.eos_sequence)),
-                                           dtype=torch.int, device=self.device).unsqueeze(0)
+                                           dtype=torch.long, device=self.device).unsqueeze(0)
             self._empty_z = self._encode_token_ids_to_embeddings(empty_token_ids)
         return self._empty_z
 
@@ -193,8 +195,10 @@ class EmbeddingsProvider:
             for index in range(len(fragment_token_index_ranges)):
                 fragment_weight = weights[index]
                 if fragment_weight < 1:
+                    fragment_start_token_id, fragment_end_token_id = fragment_token_index_ranges[index]
+                    if fragment_start_token_id is None or fragment_end_token_id is None:
+                        continue
                     if self.downweight_mode == DownweightMode.MASK:
-                        fragment_start_token_id, fragment_end_token_id = fragment_token_index_ranges[index]
                         # mask out this fragment
                         mask_without_fragment = mask.clone()
                         mask_without_fragment[fragment_start_token_id:fragment_end_token_id+1] = 0
@@ -306,7 +310,7 @@ class EmbeddingsProvider:
         result = []
         for token_ids in token_ids_list:
             # trim eos/bos
-            if token_ids[0] == self.tokenizer.bos_token_id:
+            if len(token_ids) > 0 and token_ids[0] == self.tokenizer.bos_token_id:
                 token_ids = token_ids[1:]
             if len(token_ids) > 0 and token_ids[-1] == self.tokenizer.eos_token_id:
                 token_ids = token_ids[:-1]
@@ -568,18 +572,18 @@ class EmbeddingsProvider:
             return _get_pooled_output_from_text_encoder_output(text_encoder_output)
         assert False, f"unrecognized ReturnEmbeddingsType: {self.returned_embeddings_type}"
 
-    def _get_token_ranges_for_fragments(self, chunked_and_padded_token_ids: List[int], fragments: List[str]) -> List[Tuple[int, int]]:
+    def _get_token_ranges_for_fragments(self, chunked_and_padded_token_ids: List[int], fragments: List[str]) -> List[_FragmentTokenRange]:
         """
         Match token id sequences for the strings in `fragments` with token id sequences in `chunked_and_padded_token_ids`,
          taking into account any eos and bos markers that indicate `self.tokenizer.max_model_length`-sized chunks.
 
         :return: a list of tuples indicating start and end indices of each fragment's corresponding token id sequence in
-         `chunked_and_padded_token_ids`.
+         `chunked_and_padded_token_ids`. A fragment with no tokens has range `(None, None)`.
         """
         per_fragment_token_ids = self.get_token_ids(fragments, include_start_and_end_markers=False)
         fragment_start = 0
 
-        corresponding_indices = []
+        corresponding_indices: List[_FragmentTokenRange] = []
         for fragment_index, fragment_token_ids in enumerate(per_fragment_token_ids):
             if len(fragment_token_ids) == 0:
                 corresponding_indices.append((None, None))

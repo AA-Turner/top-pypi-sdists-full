@@ -2,6 +2,7 @@
 app/runs/metrics/expressions)."""
 
 from __future__ import annotations
+from dataclasses import dataclass
 from typing import Any
 
 from probe.generated.api_paths import (
@@ -16,6 +17,24 @@ from .....models import (
     MetricViewCreate,
     MetricViewPatch,
     MetricViewPreviewRequest)
+
+
+#: On every timeline answer, whose body is a bare list: "true" when that part of it is cut, else "false".
+_EVENTS_CUT_HEADER = "X-Timeline-Events-Truncated"
+_BUILT_EVENTS_CUT_HEADER = "X-Timeline-Built-Events-Truncated"
+#: The route's own `limit` when none is asked for.
+_DEFAULT_TIMELINE_LIMIT = 1000
+
+
+@dataclass(frozen=True)
+class RunTimeline:
+    """A run's timeline as one read answers it: what the run sent, then what the server adds (`is_built`)."""
+
+    events: list[dict]
+    #: Sent events that matched are left out: read on with a larger `limit`, or a step range.
+    is_cut: bool
+    #: Older events the server adds are left out: a checkpoint is found by its step range.
+    is_built_cut: bool
 
 
 def _view_spec(spec: Any) -> dict:
@@ -144,6 +163,16 @@ class RunViewsMixin:
             body.model_dump(mode="json", exclude_none=True),
         )
 
+    def read_run_timeline(self, run_id: str, **filters: Any) -> RunTimeline:
+        """A run's timeline events (the write path is ``Run.timeline_event``) and whether any are left out, by
+        `run_timeline_events`'s filters."""
+        params = {name: value for name, value in filters.items() if value is not None}
+        page = self.transport.get_page(RUN_TIMELINE_EVENTS.format(run_ref=run_id), params=params or None)
+        said = page.headers.get(_EVENTS_CUT_HEADER)
+        # A server from before the header: a full answer may be cut.
+        is_cut = len(page.items) >= params.get("limit", _DEFAULT_TIMELINE_LIMIT) if said is None else said == "true"
+        return RunTimeline(page.items, is_cut=is_cut, is_built_cut=page.headers.get(_BUILT_EVENTS_CUT_HEADER) == "true")
+
     def run_timeline_events(
         self,
         run_id: str,
@@ -155,21 +184,12 @@ class RunViewsMixin:
         rollout: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        """Read a run's timeline events back (the write path is ``Run.timeline_event``). `rollout` (a rollout
-        event id) answers that rollout's whole tree and takes no other filter."""
-        params = {
-            k: v
-            for k, v in {
-                "event_type": event_type,
-                "parent_event_id": parent_event_id,
-                "step_from": step_from,
-                "step_to": step_to,
-                "rollout": rollout,
-                "limit": limit,
-            }.items()
-            if v is not None
-        }
-        return self.transport.get(RUN_TIMELINE_EVENTS.format(run_ref=run_id), params=params or None)
+        """`read_run_timeline`'s events alone. `rollout` (a rollout event id) answers that rollout's whole tree and takes
+        no other filter."""
+        return self.read_run_timeline(
+            run_id, event_type=event_type, parent_event_id=parent_event_id, step_from=step_from, step_to=step_to,
+            rollout=rollout, limit=limit,
+        ).events
 
     def get_timeline_event(self, event_id: str) -> dict:
         return self.transport.get(TIMELINE_EVENT.format(event_id=event_id))

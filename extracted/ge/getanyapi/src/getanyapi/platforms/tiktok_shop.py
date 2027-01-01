@@ -685,7 +685,7 @@ class TiktokShopProductData(BaseModel):
     price_before_coupons: float | None = Field(
         default=None,
         alias="priceBeforeCoupons",
-        description="What the product costs without any coupon, in `currency`: the price a returning customer without a coupon pays. A running flash sale is included, because everyone gets it. Equal to `price` when no coupon was taken off. For a product with variants it is the lowest of their prices without coupons, which can be another variant than the one `price` belongs to; `variants` has each. Null means unknown, never that there is no coupon: some sources for the US, the UK and Southeast Asia do not report it. Name it in `requireFields` to be served only by a source that does.",
+        description="What the product costs without any coupon, in `currency`: the price a returning customer without a coupon pays. A running flash sale is included, because everyone gets it. Equal to `price` when no coupon was taken off. For a product with variants it is the lowest price without coupons among those in stock, which can be another variant than the one `price` belongs to; `variants` has each. Null means unknown, never that there is no coupon: some sources for the US, the UK and Southeast Asia do not report it. Name it in `requireFields` to be served only by a source that does.",
     )
     product_id: str = Field(
         alias="productId",
@@ -748,7 +748,7 @@ class TiktokShopProductCoupon(BaseModel):
     new_customers_only: bool | None = Field(
         default=None,
         alias="newCustomersOnly",
-        description="True when only first-time TikTok Shop customers can use it, false when everyone can.",
+        description="True when only first-time customers can use it, of TikTok Shop or of this shop. False when everyone can.",
     )
     percent_off: float | None = Field(
         default=None,
@@ -758,7 +758,7 @@ class TiktokShopProductCoupon(BaseModel):
     taken_off_price: bool | None = Field(
         default=None,
         alias="takenOffPrice",
-        description="True when this coupon is already taken off `price`, false when it was only offered, for example because the order is below its minimum.",
+        description="True when this coupon is already taken off `price`. False when `price` is still without it, for example because the order is below its minimum; in the US that is the usual case. Left out when unknown.",
     )
 
 
@@ -1043,7 +1043,10 @@ class TiktokShopSearchItem(BaseModel):
         alias="originalPrice",
         description="Pre-discount list price. Omitted when the product is not on sale.",
     )
-    price: float | None = Field(default=None, description="Current sale price.")
+    price: float | None = Field(
+        default=None,
+        description="The price TikTok Shop showed one visitor. It can have a coupon already taken off, often one for first-time customers, so it can be well below what others see and can change from call to call. For the price without coupons, ask `tiktok_shop.product` for the product and read `priceBeforeCoupons`.",
+    )
     product_id: str = Field(
         alias="productId",
         description="TikTok Shop product id. Populated whenever the provider has data for the entity.",
@@ -1282,7 +1285,9 @@ class TiktokShopShopProductsProduct(BaseModel):
         alias="originalPrice",
         description="Pre-discount list price, or null when the product is not on sale.",
     )
-    price: float
+    price: float = Field(
+        description="The price TikTok Shop showed one visitor. It can have a coupon already taken off, often one for first-time customers, so it can be well below what others see and can change from call to call. For the price without coupons, ask `tiktok_shop.product` for the product and read `priceBeforeCoupons`."
+    )
     product_id: str = Field(
         alias="productId",
         description="Populated whenever the provider has data for the entity.",

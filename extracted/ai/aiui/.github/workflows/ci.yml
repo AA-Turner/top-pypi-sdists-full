@@ -1,0 +1,396 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on pull requests to avoid burning runners on rapid
+# pushes; never cancel main pushes so the release gate always gets a verdict.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: pip install -e .[dev]
+
+      - name: Lint with ruff
+        run: ruff check src/praisonaiui tests/
+
+      - name: Validate docs configuration
+        run: aiui validate
+
+      - name: Test with pytest
+        # Unit and integration suites (the integration ones drive the CLI
+        # build pipeline, the package smoke checklist, attachments and the
+        # feature APIs through the real app). Tests marked `live` call a real
+        # LLM and skip unless PRAISONAI_LIVE_TESTS=1; tests/integration/conftest.py
+        # clears provider keys, so nothing here reaches the network.
+        run: pytest tests/unit tests/integration -v --no-cov --timeout=120
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A pull_request run checks out the merge commit; its first parent is
+          # the base branch, which is what "did this PR touch the frontend" needs.
+          fetch-depth: 2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Pinned: chunk file names are content hashes, and the bundle-sync
+          # check compares them with the committed bundle.
+          node-version-file: src/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: src/frontend
+
+      - name: Type-check (app, then the Playwright specs)
+        run: |
+          npx tsc -b
+          npm run typecheck:e2e
+        working-directory: src/frontend
+
+      - name: Unit tests
+        run: |
+          npm test
+          npm run test:scripts
+        working-directory: src/frontend
+
+      # The pipeline's own logic (release gate, merge gate, review chain).
+      - name: Pipeline script self-tests
+        run: for t in .github/scripts/*-selftest.js; do node "$t"; done
+
+      # Every TypeScript file under src/frontend (eslint.config.js ignores only
+      # dist, the shadcn primitives in src/components/ui, src/spike and dev).
+      - name: Lint the frontend
+        run: npm run lint
+        working-directory: src/frontend
+
+      # `npm run build` is the ship path: dist/ is synced to
+      # src/praisonaiui/templates/frontend/ (see src/frontend/README.md).
+      - name: Build frontend
+        run: npm run build
+        working-directory: src/frontend
+
+      - name: Size budgets
+        run: npm run size
+        working-directory: src/frontend
+
+      - name: Heavy libraries stay out of the first screen
+        run: npm run check:closure
+        working-directory: src/frontend
+
+      # Only for pull requests that change the frontend source or the committed
+      # bundle. Other PRs cannot make the two disagree, and must not fail
+      # because an earlier merge did (the bundle-sync job below repairs that).
+      - name: Does this pull request touch the frontend?
+        id: touched
+        if: github.event_name == 'pull_request'
+        # The built-file list is shared with `npm run sync` and check:bundle
+        # (scripts/lib/bundle-files.mjs; cases in scripts/gates.test.mjs).
+        # `shell: bash` adds pipefail: a failed git diff fails the step instead
+        # of reading as "frontend=false" and skipping check:bundle.
+        shell: bash
+        run: git diff --name-only HEAD^1 HEAD | node src/frontend/scripts/touches-frontend.mjs >> "$GITHUB_OUTPUT"
+
+      - name: Committed bundle matches the build
+        if: steps.touched.outputs.frontend == 'true'
+        run: npm run check:bundle
+        working-directory: src/frontend
+
+  # Playwright in four parallel shards (playwright.config.ts: fullyParallel and
+  # blob reports when CI is set), so the slowest job is about a quarter of the
+  # serial run. e2e-report merges the shards' blob reports into one HTML report.
+  e2e:
+    name: e2e (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: src/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install the package
+        run: pip install -e .[dev]
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: src/frontend
+
+      # The browser build is keyed by the lockfile (it pins @playwright/test).
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('src/frontend/package-lock.json') }}
+
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+        working-directory: src/frontend
+
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+        working-directory: src/frontend
+
+      - name: Build frontend
+        run: npm run build
+        working-directory: src/frontend
+
+      # The suites serve dist/ (never the committed bundle) from real servers
+      # with a scripted provider. Legacy-parity and page-types screenshots
+      # compare against e2e/__baseline__/<platform>/ and report skipped on a
+      # platform with no baseline: only macOS baselines are committed so far,
+      # so on this runner the screenshot comparison is not enforced yet (the
+      # DOM checks are). See src/frontend/e2e/README.md for how to add the
+      # Linux baselines.
+      - name: Playwright suites (shard ${{ matrix.shard }}/4)
+        run: npx playwright test -c e2e/playwright.config.ts --shard=${{ matrix.shard }}/4
+        working-directory: src/frontend
+        env:
+          AIUI_E2E_PYTHON: python
+
+      - name: Upload the blob report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: src/frontend/e2e/.blob
+          retention-days: 3
+          # dot-folder: upload-artifact v4 skips hidden paths unless told otherwise
+          include-hidden-files: true
+
+      - name: Upload traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-${{ matrix.shard }}
+          path: src/frontend/e2e/.results
+          retention-days: 7
+          # dot-folder: upload-artifact v4 skips hidden paths unless told otherwise
+          include-hidden-files: true
+
+  # Python checks the python job has to skip because they need Node 22.15+,
+  # src/frontend/node_modules or Chromium: the runtime leak probe of the
+  # legacy views (WP5's gate), the React-export coverage of the import-map
+  # shims, dashboard view resolution and host runtime, page reload in
+  # Chromium and the mkdocs preprocess contract. Runs in parallel with e2e
+  # instead of serializing behind shard 1, cutting CI wall-clock time in half.
+  # --fail-on-skip (tests/conftest.py): a missing tool fails the step
+  # instead of turning these suites into green skips.
+  python-browser:
+    name: python-browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: src/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install package and Python Playwright
+        id: pw-ver
+        run: |
+          pip install -e .[dev] playwright
+          python -c 'from importlib.metadata import version; print("version=" + version("playwright"))' >> "$GITHUB_OUTPUT"
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: src/frontend
+
+      - name: Cache Python Playwright browser
+        id: py-pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: py-playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+
+      - name: Install Chromium headless shell
+        if: steps.py-pw-cache.outputs.cache-hit != 'true'
+        run: python -m playwright install --with-deps chromium-headless-shell
+
+      - name: Install Chromium system dependencies
+        if: steps.py-pw-cache.outputs.cache-hit == 'true'
+        run: python -m playwright install-deps chromium-headless-shell
+
+      - name: Python suites that need Node and a browser (pytest)
+        run: |
+          pytest tests/unit/test_legacy_view_hygiene.py tests/unit/test_app_shell.py \
+            tests/unit/test_dashboard_view_resolution.py tests/unit/test_dashboard_host_runtime.py \
+            tests/unit/test_page_navigation_browser.py tests/unit/test_mkdocs_preprocess.py \
+            -q --no-cov --timeout=300 -rs --fail-on-skip
+        env:
+          RUN_BROWSER_TESTS: "1"
+
+  # Merge Playwright shard blobs into an HTML report when any shard fails
+  # (or on manual workflow_dispatch), avoiding a 49 s serial wait on green runs.
+  e2e-report:
+    name: e2e report
+    if: ${{ !cancelled() && (failure() || github.event_name == 'workflow_dispatch') }}
+    needs: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: src/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: src/frontend
+
+      - name: Download the shard reports
+        uses: actions/download-artifact@v4
+        with:
+          path: src/frontend/e2e/all-blob-reports
+          pattern: blob-report-*
+          merge-multiple: true
+
+      - name: Merge into one HTML report
+        run: npx playwright merge-reports --reporter html,list ./e2e/all-blob-reports
+        working-directory: src/frontend
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: e2e/.report
+          PLAYWRIGHT_HTML_OPEN: never
+
+      - name: Upload the Playwright report
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: src/frontend/e2e/.report
+          retention-days: 7
+          # dot-folder: upload-artifact v4 skips hidden paths unless told otherwise
+          include-hidden-files: true
+
+  # Safety net after a merge: rebuild the bundle on the CI image and, when the
+  # committed copy differs, open a pull request with the synced files, then
+  # fail. Pull requests that do not touch the frontend never have to carry a
+  # bundle, but main with a stale bundle must not conclude `success`: the
+  # release gate (nightly-release-gate.yml) publishes only a SHA whose CI is
+  # green, and the wheel ships the committed bundle as is.
+  bundle-sync:
+    name: bundle-sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: bundle-sync
+      cancel-in-progress: true
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: src/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Build and sync
+        run: |
+          npm ci
+          npm run build
+          npm run sync
+        working-directory: src/frontend
+
+      - name: Open a pull request when the committed bundle is stale
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$(git status --porcelain -- src/praisonaiui/templates/frontend)" ]; then
+            echo "The committed bundle matches the build."
+            exit 0
+          fi
+          branch="bot/frontend-bundle-sync"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add -A -- src/praisonaiui/templates/frontend
+          git commit -m "chore: sync the frontend bundle with src/frontend"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" \
+              --title "chore: sync the frontend bundle" \
+              --body "Rebuilt from src/frontend at ${GITHUB_SHA} with \`npm run build && npm run sync\`. No source changes."
+          fi
+          echo "::error title=Stale frontend bundle::src/praisonaiui/templates/frontend does not match a fresh build of src/frontend at ${GITHUB_SHA}. Merge the ${branch} pull request; no release ships until CI on main is green."
+          git diff --stat HEAD^ HEAD -- src/praisonaiui/templates/frontend | tail -20
+          exit 1
+
+  # Docs are built and deployed to GitHub Pages only by deploy-pages.yml (one
+  # deployer, with a concurrency guard). A second deployer here raced it on
+  # every merge to main and failed CI with a rejected push to gh-pages.

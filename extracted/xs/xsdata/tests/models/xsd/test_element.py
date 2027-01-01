@@ -3,10 +3,13 @@ from unittest import TestCase
 
 from xsdata.codegen.exceptions import CodegenError
 from xsdata.models.enums import Namespace
+from xsdata.models.mixins import TypeRef
 from xsdata.models.xsd import (
     Alternative,
+    Annotation,
     ComplexType,
     Element,
+    Key,
     Length,
     Restriction,
     SimpleType,
@@ -43,10 +46,21 @@ class ElementTests(TestCase):
         obj.ns_map["xs"] = Namespace.XS.uri
         self.assertEqual(["xs:anyType"], list(obj.bases))
 
+        obj.annotations.append(Annotation())
+        obj.keys.append(Key())
+        self.assertEqual(["xs:anyType"], list(obj.bases))
+
+        obj.substitution_group = "a b"
+        self.assertEqual(["a"], list(obj.bases))
+
         obj.type = "foo"
         self.assertEqual(["foo"], list(obj.bases))
 
         obj.type = None
+        obj.alternatives.append(Alternative())
+        self.assertEqual([], list(obj.bases))
+
+        obj.alternatives.clear()
         obj.complex_type = ComplexType()
         self.assertEqual([], list(obj.bases))
 
@@ -71,18 +85,21 @@ class ElementTests(TestCase):
 
         restriction = Restriction(base="xs:int")
         obj.simple_type = SimpleType(restriction=restriction)
-        self.assertEqual([restriction.base], list(obj.attr_types))
+        self.assertEqual([TypeRef(restriction.base)], list(obj.attr_types))
 
         obj.ref = "foo"
-        self.assertEqual([obj.ref], list(obj.attr_types))
+        self.assertEqual([TypeRef(obj.ref)], list(obj.attr_types))
 
         obj.type = "bar"
-        self.assertEqual([obj.type], list(obj.attr_types))
+        self.assertEqual([TypeRef(obj.type)], list(obj.attr_types))
 
         obj.alternatives.append(Alternative(type="foo"))
         obj.alternatives.append(Alternative(type="bar"))
         obj.alternatives.append(Alternative(type="thug"))
-        self.assertEqual(["bar", "foo", "bar", "thug"], list(obj.attr_types))
+        self.assertEqual(
+            [TypeRef("bar"), TypeRef("foo"), TypeRef("bar"), TypeRef("thug")],
+            list(obj.attr_types),
+        )
 
     def test_property_is_mixed(self) -> None:
         obj = Element()

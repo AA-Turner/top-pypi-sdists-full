@@ -7,7 +7,13 @@ from importlib import import_module
 
 if typing.TYPE_CHECKING:
     from .pull_request_review_in_verdict import PullRequestReviewInVerdict
-_dynamic_imports: typing.Dict[str, str] = {"PullRequestReviewInVerdict": ".pull_request_review_in_verdict"}
+    from .search_pull_requests_request_include_item import SearchPullRequestsRequestIncludeItem
+    from .suggest_pull_requests_request_kind import SuggestPullRequestsRequestKind
+_dynamic_imports: typing.Dict[str, str] = {
+    "PullRequestReviewInVerdict": ".pull_request_review_in_verdict",
+    "SearchPullRequestsRequestIncludeItem": ".search_pull_requests_request_include_item",
+    "SuggestPullRequestsRequestKind": ".suggest_pull_requests_request_kind",
+}
 
 
 def __getattr__(attr_name: str) -> typing.Any:
@@ -31,4 +37,4 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["PullRequestReviewInVerdict"]
+__all__ = ["PullRequestReviewInVerdict", "SearchPullRequestsRequestIncludeItem", "SuggestPullRequestsRequestKind"]

@@ -1,0 +1,19 @@
+name: Branch rules
+
+# CLAUDE.md "Branches": dev is the base of every PR; only the release PR from dev targets main; main is never ahead of
+# dev; a branch is brought up to date from dev, never main. The checks are argus-ci's reusable workflow, which runs its
+# script from the pinned commit, so a PR can't edit the checker that judges it. It can still edit this file: .github/
+# needs owner review.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited] # edited: a PR retargeted to main is re-checked
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  branch-rules:
+    uses: smk762/argus-ci/.github/workflows/branch-rules.yml@0c81df89e7b32c9f5f852e0219a509ff81d7998f # v1.6.0

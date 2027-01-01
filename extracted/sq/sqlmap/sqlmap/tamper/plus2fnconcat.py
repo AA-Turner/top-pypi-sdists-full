@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -9,6 +9,7 @@ import os
 import re
 
 from lib.core.common import singleTimeWarnMessage
+from lib.core.common import maskNested
 from lib.core.common import zeroDepthSearch
 from lib.core.compat import xrange
 from lib.core.enums import DBMS
@@ -26,7 +27,7 @@ def tamper(payload, **kwargs):
     Tested against:
         * Microsoft SQL Server 2008
 
-    Requirements:
+    Requirement:
         * Microsoft SQL Server 2008+
 
     Notes:
@@ -43,22 +44,38 @@ def tamper(payload, **kwargs):
     retVal = payload
 
     if payload:
-        match = re.search(r"('[^']+'|CHAR\(\d+\))\+.*(?<=\+)('[^']+'|CHAR\(\d+\))", retVal)
-        if match:
-            old = match.group(0)
+        pos = 0
+
+        while True:
+            match = re.compile(r"(?:'[^']+'|CHAR\(\d+\))\+").search(retVal, pos)
+
+            if not match:
+                break
+
+            # Note: longest concatenation that is a complete expression (e.g. payload can have multiple of those)
+            masked = re.sub(r"\(_*\)", lambda match: "%s_" % ('?' * (len(match.group(0)) - 1)), maskNested(retVal[match.start():]))
+            limit = match.start() + len(re.search(r"\A[^(), ]*", masked).group(0))
+            ends = [_.end() for _ in re.compile(r"(?<=\+)(?:'[^']+'|CHAR\(\d+\))").finditer(retVal, match.end(), limit) if masked[_.end() - match.start() - 1] != '?']
+
+            if ends:
+                part = retVal[match.start():ends[-1]]
+            else:
+                pos = match.end()
+                continue
+
             parts = []
             last = 0
 
-            for index in zeroDepthSearch(old, '+'):
-                parts.append(old[last:index].strip('+'))
+            for index in zeroDepthSearch(part, '+'):
+                parts.append(part[last:index].strip('+'))
                 last = index
 
-            parts.append(old[last:].strip('+'))
+            parts.append(part[last:].strip('+'))
             replacement = parts[0]
 
             for i in xrange(1, len(parts)):
                 replacement = "{fn CONCAT(%s,%s)}" % (replacement, parts[i])
 
-            retVal = retVal.replace(old, replacement)
+            retVal = "%s%s%s" % (retVal[:match.start()], replacement, retVal[ends[-1]:])
 
     return retVal

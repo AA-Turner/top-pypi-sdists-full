@@ -1,0 +1,322 @@
+"""The CI an app's pipeline runs on: the organization's CI servers, the app's link to a job, its runs, starting, stopping and rerunning one and the brief to fix a failed one."""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Annotated, Any, Literal
+
+from pydantic import Field
+
+from action_platform.core.exception import ActionPlatformError
+from action_platform.core.operations import operation
+from action_platform.mcp import params, schemas
+from action_platform.mcp.annotations import DESTRUCTIVE, REACHES_OUT, READ_ONLY, tool
+from action_platform.mcp.tools.remote.common import AppId, OrgId, app_in_project, org_of
+from action_platform.remote.ci_runs import (
+    Client,
+    latest_failed,
+    pipeline_queue,
+    pipeline_run,
+    run_log,
+)
+
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+CiHostId = Annotated[str, Field(description="CI server id from list_ci_hosts")]
+RunNumber = Annotated[
+    int,
+    Field(
+        ge=1,
+        description=f"The run's number from pipelines_runs ({params.RUN_ID_NOTE})",
+    ),
+]
+RunJob = Annotated[
+    str,
+    Field(
+        description="The job the run belongs to, from pipelines_list: its path or the last part of it; empty is the app's only pipeline"
+    ),
+]
+
+
+def token_from(variable: str) -> str:
+    if not ENV_NAME.match(variable):
+        raise ActionPlatformError(f"{variable!r} is not an environment variable name")
+
+    token = os.environ.get(variable, "").strip()
+
+    if not token:
+        raise ActionPlatformError(
+            f"{variable} is not set where this MCP server runs: export it and restart the server"
+        )
+
+    return token
+
+
+def failed_run(
+    remote: Client, id: str, number: int | None = None, job: str = ""
+) -> str:
+    """The fix brief of one failed run; the latest failed run's when `number` is None."""
+    project, app = app_in_project(remote, id)
+    organization = org_of(project)
+
+    if number is None:
+        number, job = latest_failed(remote, id, job, "fix")
+
+    return remote.ci_fix_prompt(project.id, app.id, number, job, organization)
+
+
+def register(mcp: Any, remote: Client) -> None:
+    @tool(mcp, operation("pipelines", "list"), aliases=(), annotations=READ_ONLY)
+    def pipelines_list(id: AppId) -> list[schemas.CiJob]:
+        """The pipelines of the app as the platform knows them from its CI (GitHub Actions workflows, GitLab CI, Jenkins jobs): name, kind and label. The CI server is resolved from the app; nothing to choose."""
+        project, app = app_in_project(remote, id)
+
+        return remote.ci_pipelines(
+            project.id, app.id, None, None, 1, org_of(project)
+        ).jobs
+
+    @tool(mcp, operation("pipelines", "runs"), aliases=(), annotations=READ_ONLY)
+    def pipelines_runs(
+        id: AppId,
+        status: Annotated[
+            str | None,
+            Field(
+                description="Only runs with this status, e.g. failure; every run when empty"
+            ),
+        ] = None,
+        pipeline: Annotated[
+            str | None,
+            Field(description="One pipeline from pipelines_list; every one when empty"),
+        ] = None,
+        limit: params.Limit = 20,
+    ) -> schemas.CiPipelines:
+        """The app's runs read live from its CI, newest first: pipeline (`job`), number, status, branch, commit and who started it, with `errors` for a pipeline the CI could not read. Pass a run's number and `job` to pipelines_get or pipelines_logs."""
+        project, app = app_in_project(remote, id)
+
+        return remote.ci_pipelines(
+            project.id, app.id, pipeline or None, status or None, limit, org_of(project)
+        )
+
+    @tool(
+        mcp,
+        operation("pipelines", "link"),
+        annotations=READ_ONLY,
+    )
+    def get_app_ci(
+        id: AppId,
+        sync: Annotated[
+            bool,
+            Field(description="true asks the CI for new runs first (needs app.sync)"),
+        ] = False,
+        source: Annotated[
+            str | None,
+            Field(
+                description="Only runs of this CI, e.g. jenkins or github_actions; every one when empty"
+            ),
+        ] = None,
+    ) -> schemas.CiRuns:
+        """The app's CI: `link` says which runner it reads (jenkins with ci_host_id and job, github_actions or gitlab_ci from the code host, none) and `runs` the latest runs imported from it, newest first: the linked job's, else every job its deploy targets run on the CI server, with the code host's own CI next to it; `job` names a run's job. `error` is what a CI answered when a sync failed."""
+        project, app = app_in_project(remote, id)
+        organization = org_of(project)
+
+        if sync:
+            return remote.sync_app_ci(project.id, app.id, organization, source or None)
+
+        return remote.app_ci(project.id, app.id, organization, source or None)
+
+    @tool(
+        mcp,
+        operation("pipelines", "checks"),
+        annotations=READ_ONLY,
+    )
+    def pipelines_checks(
+        id: AppId,
+        ref: Annotated[
+            str | None,
+            Field(
+                description="A branch, a commit sha or a pull request number; the app's default branch when empty"
+            ),
+        ] = None,
+    ) -> schemas.CiChecks:
+        """The checks of a branch, commit or pull request read live from the app's CI (GitHub Actions and the other checks of the commit): name, status, `elapsed_ms` for a check still queued or running, and the `run` and `job` to pass to pipelines_logs (`job` is the node) when one failed; `problems` names each check that is queued, running or failed, with how long it has waited when the CI gave a start time."""
+        project, app = app_in_project(remote, id)
+
+        return remote.ci_checks(project.id, app.id, ref, org_of(project))
+
+    @tool(
+        mcp,
+        operation("pipelines", "logs"),
+        aliases=("get_ci_run_log",),
+        annotations=READ_ONLY,
+    )
+    def pipelines_logs(
+        id: AppId,
+        number: Annotated[
+            int | None,
+            Field(
+                description=f"The run's number from pipelines_runs ({params.RUN_ID_NOTE}); null reads the latest failed run"
+            ),
+        ] = None,
+        job: Annotated[
+            str,
+            Field(
+                description="The job the run belongs to, from pipelines_list: its path or the last part of it; empty is the app's only pipeline, or the failed run's own job when number is null"
+            ),
+        ] = "",
+        start: params.LogStart = 0,
+        node: params.LogNode = None,
+        tail: params.LogTail = False,
+        limit: params.LogLimit = None,
+    ) -> schemas.CiLogChunk:
+        """A CI run's log, read live from the app's CI with the credentials the platform holds: the Jenkins console, a GitHub Actions or GitLab CI job. Without `number` it is the latest failed run's. Capped per answer, console annotations stripped; `tail` reads the end; `more` says the log goes on from `next_start`; `waiting` says why a running job has no log yet, `steps` how it goes; secrets are redacted."""
+        return run_log(remote, id, number, job, start, node, tail, limit)
+
+    @tool(
+        mcp,
+        operation("pipelines", "get"),
+        aliases=("get_ci_run",),
+        annotations=READ_ONLY,
+    )
+    def pipelines_get(
+        id: AppId,
+        number: params.RunNumber = None,
+        job: Annotated[
+            str,
+            Field(
+                description="The job the run belongs to, from pipelines_list: its path or the last part of it; empty is the app's only pipeline, or the latest run's own job when number is null"
+            ),
+        ] = "",
+    ) -> schemas.CiRunDetail:
+        """One CI run read live from the app's CI with the credentials the platform holds: status, stages, masked parameters, causes, changes, pending inputs and `waiting`, why a queued run has not started."""
+        return pipeline_run(remote, id, number, job)
+
+    @tool(
+        mcp,
+        operation("pipelines", "queue"),
+        aliases=("get_ci_queue",),
+        annotations=READ_ONLY,
+    )
+    def pipelines_queue(id: AppId) -> schemas.CiHostActivity:
+        """The queue and executors of the CI server the app is linked to, read live with the credentials the platform holds; a job of an app outside your reach stays anonymous. An app on the code host's own CI has none: `linked` is false."""
+        return pipeline_queue(remote, id)
+
+    @tool(
+        mcp,
+        operation("pipelines", "prompt"),
+        annotations=READ_ONLY,
+    )
+    def ci_fix_prompt(
+        id: AppId,
+        number: Annotated[
+            int | None,
+            Field(
+                description=f"The failed run's number from pipelines_runs ({params.RUN_ID_NOTE}); null is the latest failed run"
+            ),
+        ] = None,
+        job: Annotated[
+            str,
+            Field(
+                description="The job the run belongs to, from pipelines_list: its path or the last part of it; empty is the app's only pipeline, or the failed run's own job when number is null"
+            ),
+        ] = "",
+    ) -> str:
+        """The Markdown brief that makes any coding agent fix one failed CI run: runner, job, run number and link, ref and commit, the failed stages and tests, the tail of its log (secrets masked), how to reproduce it from the commands the log and the CI configuration name, and how to ship the fix through the platform's git-flow. Same data as the run's page in Pipelines; paste it into any agent terminal or follow it yourself."""
+        return failed_run(remote, id, number, job)
+
+    @tool(mcp, annotations=REACHES_OUT)
+    def set_app_ci(
+        id: AppId,
+        job: Annotated[
+            str,
+            Field(
+                description="The job's path on the CI server: folder/name, or folder/name/branch for a multibranch job"
+            ),
+        ] = "",
+        ci_host: Annotated[
+            str | None,
+            Field(
+                description="CI server id from list_ci_hosts; null reads the code host's own CI (GitHub Actions, GitLab CI)"
+            ),
+        ] = None,
+    ) -> schemas.CiLink:
+        """Point the app at the pipeline that already builds it, so pipelines_link and pipelines_run read and start it (needs app.release)."""
+        project, app = app_in_project(remote, id)
+
+        return remote.link_app_ci(project.id, app.id, ci_host, job, org_of(project))
+
+    @tool(mcp, operation("pipelines", "run"), annotations=REACHES_OUT)
+    def pipelines_run(
+        id: AppId,
+        ref: Annotated[str, Field(min_length=1, description="Branch or tag to build")],
+        workflow: Annotated[
+            str,
+            Field(
+                description="The workflow [checks] names, to check the open pull request whose head is `ref`; empty starts the app's linked pipeline"
+            ),
+        ] = "",
+        inputs: Annotated[
+            dict[str, str] | None,
+            Field(description="Inputs of the run (needs app.release)"),
+        ] = None,
+    ) -> schemas.CiStarted:
+        """Start the app's linked pipeline on a branch or tag, or the `[checks]` workflow of another repository, whose statuses count as checks of the pull request's commit (needs app.flow; app.release when the job deploys or the ref is not a work branch or an open pull request's head). Whatever the pipeline does — tests, a deploy — runs; ask first. Follow it with pipelines_runs, or pipelines_checks for a `[checks]` workflow."""
+        project, app = app_in_project(remote, id)
+
+        return remote.run_ci(project.id, app.id, ref, org_of(project), workflow, inputs)
+
+    @tool(mcp, operation("pipelines", "cancel"), annotations=DESTRUCTIVE)
+    def pipelines_cancel(
+        id: AppId,
+        number: RunNumber,
+        job: RunJob = "",
+    ) -> schemas.CiRunAction:
+        """Ask the app's CI to stop a run (needs app.flow). The CI server is resolved from the app; one that cannot stop runs refuses with the reason. The run ends when the CI has stopped it: read it with pipelines_get."""
+        project, app = app_in_project(remote, id)
+
+        return remote.cancel_ci_run(project.id, app.id, number, job, org_of(project))
+
+    @tool(mcp, operation("pipelines", "retry"), annotations=REACHES_OUT)
+    def pipelines_retry(
+        id: AppId,
+        number: RunNumber,
+        job: RunJob = "",
+    ) -> schemas.CiRunAction:
+        """Run a CI run again (needs app.flow; app.release when the job deploys or the run was not on a work branch or an open pull request's head). Whatever the pipeline does — tests, a deploy — runs again; ask first. The CI server is resolved from the app; one that cannot rerun refuses with the reason. Read it with pipelines_get."""
+        project, app = app_in_project(remote, id)
+
+        return remote.retry_ci_run(project.id, app.id, number, job, org_of(project))
+
+    @tool(mcp, annotations=READ_ONLY)
+    def list_ci_hosts(organization: OrgId = None) -> list[schemas.CiHostRow]:
+        """CI servers connected to the organization (never their tokens)."""
+        return remote.ci_hosts(organization)
+
+    @tool(mcp, annotations=REACHES_OUT)
+    def add_ci_host(
+        base_url: Annotated[
+            str, Field(description="The server's URL: https://ci.example.com")
+        ],
+        token_env: Annotated[
+            str,
+            Field(
+                description="Name of the environment variable, where this MCP server runs, that holds the API token; never the token itself"
+            ),
+        ],
+        username: Annotated[
+            str, Field(description="The account the token belongs to")
+        ] = "",
+        name: Annotated[str, Field(description="A label; default Jenkins")] = "",
+        kind: Annotated[
+            Literal["jenkins"], Field(description="CI server kind, such as jenkins")
+        ] = "jenkins",
+        organization: OrgId = None,
+    ) -> schemas.CiHostRow:
+        """Connect a CI server to the organization (needs connect.manage and an admin-scoped token). The token is read from `token_env` on this machine and sealed on the platform; ask the user to export it rather than typing it into the chat. test_ci_host checks it afterwards."""
+        return remote.add_ci_host(
+            kind, base_url, token_from(token_env), username, name, organization
+        )
+
+    @tool(mcp, annotations=READ_ONLY)
+    def test_ci_host(id: CiHostId, organization: OrgId = None) -> schemas.CiHostTest:
+        """Reach a connected CI server with its stored token: ok, or the error it answered."""
+        return remote.test_ci_host(id, organization)

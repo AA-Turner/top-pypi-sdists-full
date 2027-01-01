@@ -1,10 +1,14 @@
 Metadata-Version: 2.4
 Name: cli_helpers
-Version: 3.1.0
+Version: 3.2.0
 Summary: Helpers for building command-line apps
 Author-email: dbcli <thomas@roten.us>
 License-Expression: BSD-3-Clause
 Project-URL: Homepage, https://github.com/dbcli/cli_helpers
+Project-URL: Documentation, https://cli-helpers.readthedocs.io/en/latest/
+Project-URL: Source, https://github.com/dbcli/cli_helpers
+Project-URL: Issues, https://github.com/dbcli/cli_helpers/issues
+Project-URL: Changelog, https://github.com/dbcli/cli_helpers/blob/main/CHANGELOG
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: MacOS
 Classifier: Operating System :: Microsoft :: Windows
@@ -25,6 +29,7 @@ License-File: LICENSE
 License-File: AUTHORS
 Requires-Dist: configobj>=5.0.5
 Requires-Dist: tabulate[widechars]~=0.10.0
+Requires-Dist: wcwidth>=0.3.0
 Provides-Extra: styles
 Requires-Dist: Pygments>=1.6; extra == "styles"
 Dynamic: license-file

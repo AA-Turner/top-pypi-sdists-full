@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -36,7 +37,7 @@ def test_custom_screen(session):
         [reply(text="test"), screen_page(2, "A", "B"), screen_page(4, "B")],
     )
     assert [row["rank"] for row in result.data] == [3, 4, 5]
-    payload = session.request.call_args.kwargs["json"]
+    payload = json.loads(session.request.call_args.kwargs["data"])
     assert (payload["offset"], payload["size"], payload["sortType"]) == (4, 1, "ASC")
     assert payload["query"]["operands"][1] == {
         "operator": "BTWN",
@@ -256,7 +257,7 @@ def test_calendar_filter(session, kind, options, field, key):
         [reply(text="test"), envelope("finance", [page])],
     )
     assert r.data == []
-    operands = session.request.call_args.kwargs["json"]["query"]["operands"]
+    operands = json.loads(session.request.call_args.kwargs["data"])["query"]["operands"]
     assert {"operator": "eq", "operands": [field, key]} in operands
     assert "region" not in str(operands)
 
@@ -398,6 +399,9 @@ def test_equity_paging_and_asset_check(client, session):
     for asset in ("etf", "mutualfund"):
         with pytest.raises(ValueError):
             client.screen(expr, asset_type=asset)
+        for sort in ("dayvolume", "intradaymarketcap"):
+            with pytest.raises(ValueError):
+                client.screen(("region", "eq", "us"), asset_type=asset, sort_by=sort)
     session.request.assert_not_called()
 
     def page(pos, kind):

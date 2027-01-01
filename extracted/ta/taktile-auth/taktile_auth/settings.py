@@ -64,6 +64,9 @@ defaults = {
     "CACHE_PUBLIC_KEY_SPEEDUP_TIME_MINUTES": 24 * 60,
     "CACHE_PUBLIC_KEY_FALLBACK_TIME_MINUTES": 10 * 24 * 60,
     "AUTH_SERVER_TIMEOUT_SECONDS": 4,
+    # Floats: an env override is cast to the type of the default.
+    "API_KEY_USE_REPORT_BUDGET_SECONDS": 0.5,
+    "API_KEY_USE_REPORT_TIMEOUT_SECONDS": 2.0,
     # PEP-295 recursion accounting. Default ``warn`` is safe (no abort);
     # opting in / out of the mechanism itself is controlled by the
     # ``recursion_check_enabled`` flag on ``AuthClient``.

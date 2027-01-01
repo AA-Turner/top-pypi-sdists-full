@@ -1,0 +1,29 @@
+Metadata-Version: 2.4
+Name: quality-graph-core
+Version: 0.2.28
+Summary: Platform-independent Quality Graph contracts and decision logic
+Project-URL: Homepage, https://quality-graph.xyz/
+Project-URL: Source, https://github.com/alchemmist/quality-graph
+Project-URL: Changelog, https://github.com/alchemmist/quality-graph/releases
+Project-URL: Documentation, https://quality-graph.xyz/
+License-Expression: MIT
+Requires-Python: >=3.12
+Requires-Dist: anyio>=4.9
+Requires-Dist: defusedxml>=0.7.1
+Requires-Dist: lupa<3,>=2.6
+Requires-Dist: pyyaml>=6.0.2
+Description-Content-Type: text/markdown
+
+# Quality Graph Core
+
+Platform-independent graph, result protocol, policy, and provider contracts for Quality Graph.
+
+```python
+from quality_graph_core import Graph, Result
+
+graph = Graph.from_yaml(source)
+result = Result.from_json(payload)
+```
+
+Providers implement the runtime-checkable `Provider` interface and return a deterministic
+`GeneratedProject`. Core never imports a provider or the CLI.

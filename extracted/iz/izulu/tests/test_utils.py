@@ -1,4 +1,4 @@
-import datetime
+import datetime as dtm
 import typing as t
 
 import pytest
@@ -9,7 +9,7 @@ from tests import helpers as h
 
 count = 42
 owner = "somebody"
-dt = datetime.datetime.now(datetime.timezone.utc)
+dt = dtm.datetime.now(dtm.UTC)
 
 
 @pytest.mark.parametrize(
@@ -196,7 +196,7 @@ def test_iterate_field_specs(tpl, expected):
         (
             errors.MixedError,
             dict(entity=t.ClassVar[str]),
-            dict(name=str, age=int, my_type=str, timestamp=datetime.datetime),
+            dict(name=str, age=int, my_type=str, timestamp=dtm.datetime),
         ),
         (
             errors.DerivedError,
@@ -207,8 +207,8 @@ def test_iterate_field_specs(tpl, expected):
                 full_name=str,
                 age=int,
                 my_type=str,
-                timestamp=datetime.datetime,
-                updated_at=datetime.datetime,
+                timestamp=dtm.datetime,
+                updated_at=dtm.datetime,
                 box=dict,
                 location=t.Tuple[float, float],
             ),

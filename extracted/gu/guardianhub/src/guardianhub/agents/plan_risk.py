@@ -63,15 +63,14 @@ def _args(step: Dict[str, Any]) -> Dict[str, Any]:
 def reads_only(steps: Optional[Iterable[Any]]) -> Optional[str]:
     """Why this plan needs no model to judge it, or None. One undeclared step, one that does more than read, or one fixed
     rule is enough for the model to look at the whole plan."""
-    from guardianhub.agents.abilities import READING, needs_of
+    from guardianhub.agents.abilities import only_reads
     plan = _steps(steps)
     if not plan or rule_hits(plan):
         return None
     tools = []
     for step in plan:
         tool = str(step.get("tool_name") or step.get("action_name") or "")
-        needs = needs_of(tool)
-        if needs is None or not set(needs) <= READING:
+        if not only_reads(tool):
             return None
         tools.append(tool)
     return f"Every step only reads, as its tool declares: {', '.join(sorted(set(tools)))}. No model was asked."

@@ -9,7 +9,7 @@ from .....foundation.transcripts.credential_scan.credential_scan import Finding
 #: Shared rules this pass runs. Every name in `_RULES` is in exactly one of these two sets
 #: (`test_source_rules.py`), so a new rule cannot reach or skip source files by accident.
 VENDOR_RULE_NAMES = frozenset({
-    "aws-access-key-id", "anthropic-api-key", "probe-token", "probe-ingest-token", "probe-node-credential",
+    "aws-access-key-id", "anthropic-api-key", "probe-token", "probe-ingest-token", "probe-machine-credential",
     "probe-run-token", "openai-api-key", "openai-api-key-classic", "github-token", "github-fine-grained-pat",
     "huggingface-token", "capy-api-key", "slack-token", "slack-webhook", "gcp-api-key", "stripe-live-key",
     "gitlab-pat", "npm-token", "wandb-key", "private-key-block",

@@ -1,1 +1,0 @@
-"""Extract Apple iWork documents."""

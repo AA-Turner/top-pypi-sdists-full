@@ -275,7 +275,7 @@ class CheckpointLineage(BaseModel):
     commit: str | None = None
     is_dirty: bool | None = None
     parent_run_id: UUID | None = None
-    #: `derived_from` edges, those the samples wrote (a teacher, an RFT sampling run) included.
+    #: `derived_from` relations, those the samples wrote (a teacher, an RFT sampling run) included.
     derived_from: list[UUID] = Field(default_factory=list)
 
 

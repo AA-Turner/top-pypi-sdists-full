@@ -1,0 +1,221 @@
+Metadata-Version: 2.5
+Name: scitex-browser
+Version: 0.2.0
+Summary: Browser automation for scholarly paper access in the SciTeX ecosystem
+Project-URL: Homepage, https://github.com/ywatanabe1989/scitex-browser
+Project-URL: Repository, https://github.com/ywatanabe1989/scitex-browser
+Project-URL: Issues, https://github.com/ywatanabe1989/scitex-browser/issues
+Project-URL: Documentation, https://scitex-browser.readthedocs.io
+Author-email: Yusuke Watanabe <ywatanabe@scitex.ai>
+License-Expression: AGPL-3.0-only
+License-File: LICENSE
+Requires-Python: >=3.10
+Requires-Dist: aiohttp
+Requires-Dist: matplotlib
+Requires-Dist: playwright>=1.40.0
+Requires-Dist: pytest
+Requires-Dist: scitex-config>=0.3.0
+Requires-Dist: scitex-logging>=0.3.0
+Requires-Dist: websockets>=13
+Provides-Extra: all
+Requires-Dist: coverage[toml]>=7.13.0; extra == 'all'
+Requires-Dist: myst-parser>=2.0; extra == 'all'
+Requires-Dist: pytest; extra == 'all'
+Requires-Dist: pytest-asyncio>=0.23.0; extra == 'all'
+Requires-Dist: pytest-cov>=7.0.0; extra == 'all'
+Requires-Dist: scitex-capture>=0.1.4; extra == 'all'
+Requires-Dist: scitex-dev>=0.11.7; extra == 'all'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'all'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'all'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'all'
+Requires-Dist: sphinx>=7.0; extra == 'all'
+Requires-Dist: websockets>=13; extra == 'all'
+Provides-Extra: capture
+Requires-Dist: scitex-capture>=0.1.4; extra == 'capture'
+Provides-Extra: dev
+Requires-Dist: coverage[toml]>=7.13.0; extra == 'dev'
+Requires-Dist: pytest; extra == 'dev'
+Requires-Dist: pytest-asyncio>=0.23.0; extra == 'dev'
+Requires-Dist: pytest-cov>=7.0.0; extra == 'dev'
+Requires-Dist: scitex-capture>=0.1.4; extra == 'dev'
+Requires-Dist: scitex-dev>=0.11.7; extra == 'dev'
+Requires-Dist: websockets>=13; extra == 'dev'
+Provides-Extra: docs
+Requires-Dist: myst-parser>=2.0; extra == 'docs'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'docs'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'docs'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'docs'
+Requires-Dist: sphinx>=7.0; extra == 'docs'
+Description-Content-Type: text/markdown
+
+# scitex-browser
+
+<p align="center">
+  <a href="https://scitex.ai">
+    <img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="80">
+  </a>
+</p>
+
+<p align="center"><b>Playwright wrappers for scholarly paper access — popup handling, PDF capture, failure-replay screenshots, stealth browsing.</b></p>
+
+<p align="center">
+  <a href="https://scitex-browser.readthedocs.io/">Full Documentation</a> · <code>uv pip install scitex-browser[all]</code>
+</p>
+
+<!-- scitex-badges:start -->
+<p align="center">
+  <a href="https://pypi.org/project/scitex-browser/"><img src="https://img.shields.io/pypi/v/scitex-browser.svg" alt="PyPI"></a>
+  <a href="https://pypi.org/project/scitex-browser/"><img src="https://img.shields.io/pypi/pyversions/scitex-browser.svg" alt="Python"></a>
+  <a href="https://github.com/ywatanabe1989/scitex-browser/actions/workflows/test.yml"><img src="https://github.com/ywatanabe1989/scitex-browser/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+  <a href="https://codecov.io/gh/ywatanabe1989/scitex-browser"><img src="https://codecov.io/gh/ywatanabe1989/scitex-browser/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://scitex-browser.readthedocs.io/en/latest/"><img src="https://readthedocs.org/projects/scitex-browser/badge/?version=latest" alt="Docs"></a>
+  <a href="https://www.gnu.org/licenses/agpl-3.0"><img src="https://img.shields.io/badge/license-AGPL_v3-blue.svg" alt="License: AGPL v3"></a>
+</p>
+<!-- scitex-badges:end -->
+
+---
+
+## Problem and Solution
+
+| # | Problem | Solution |
+|---|---------|----------|
+| 1 | **Playwright is great but verbose** -- every scraping script reinvents popup dismissal, retry logic, Chrome-PDF-viewer workaround | **Helpers**: `click_with_fallbacks_async(page, "#accept")`, `save_as_pdf_async`, `close_popups_async`, `inject_visual_effects` — focused wrappers around Playwright |
+| 2 | **Tests fail silently with no artifact** -- `pytest-playwright` doesn't auto-capture screen + DOM on failure | **`TestMonitor` + `create_failure_capture_fixture`** -- captures screenshot + page HTML + console log on every failure |
+
+## Features
+
+- **Debugging**: Visual cursor feedback, popup logging, failure capture, test monitoring
+- **PDF**: Chrome PDF viewer detection, save-as-PDF automation
+- **Content**: Rendered HTML/text capture and chat thread extraction
+- **Interaction**: Click/fill with fallbacks, popup handling
+- **Stealth**: Human-like behavior simulation, stealth browser management
+- **Remote**: ZenRows API integration, CAPTCHA handling
+- **Collaboration**: Shared browser sessions, credential management
+- **Auth**: Google authentication helpers
+
+## Installation
+
+```bash
+pip install scitex-browser
+```
+
+## Capture rendered content
+
+Install the browser binary with `python -m playwright install chromium`, then:
+
+```python
+from scitex_browser import get_text, save_as_html
+
+text = get_text("https://example.com")
+save_as_html("https://example.com", "example.html")
+```
+
+The async equivalents are `get_text_async` and `save_as_html_async`. For pages
+that require an existing login, pass `cdp_url` for a browser session you own.
+
+## Architecture
+
+```
+scitex-browser/
+├── src/scitex_browser/
+│   ├── __init__.py              # save_as_pdf, click_with_fallbacks_async, ...
+│   ├── _compat.py               # Standalone fallback when scitex_config absent
+│   ├── _state.py                # Local-state path helpers (runtime/ layout)
+│   ├── auth/                    # Google OAuth helpers
+│   ├── automation/              # CookieAutoAcceptor
+│   ├── collaboration/           # SharedBrowserSession, CredentialManager
+│   ├── core/                    # BrowserMixin, ChromeProfileManager
+│   ├── debugging/               # TestMonitor, capture_debug, visual overlays
+│   ├── interaction/             # Click/fill with fallbacks, popup handling
+│   ├── pdf/                     # Chrome-PDF-viewer detection, save_as_pdf
+│   ├── remote/                  # ZenRows API + CAPTCHA handling
+│   └── stealth/                 # StealthManager + HumanBehavior
+└── tests/                       # pytest-playwright suite
+```
+
+### Optional extras
+
+```bash
+pip install scitex-browser[capture]  # TestMonitor: periodic screenshots
+pip install scitex-browser[dev]   # pytest + scitex-dev for local development
+pip install scitex-browser[docs]  # Sphinx + RTD theme for doc building
+pip install scitex-browser[all]   # capture + dev + docs
+```
+
+## Quick start
+
+```python
+from scitex_browser import save_as_pdf, browser_logger
+from scitex_browser.stealth import StealthManager
+```
+
+## 1 Interfaces
+
+<details open>
+<summary><strong>Python API</strong></summary>
+
+<br>
+
+```python
+from scitex_browser import (
+    save_as_pdf, save_as_pdf_async,
+    click_with_fallbacks_async, close_popups_async,
+    inject_visual_effects, browser_logger,
+)
+from scitex_browser.stealth import StealthManager
+from scitex_browser.debugging import (
+    TestMonitor, create_failure_capture_fixture,
+    capture_debug_artifacts_async,        # screenshot + HTML (via .debugging)
+)
+```
+
+`click_with_fallbacks_async` and `fill_with_fallbacks_async` capture
+screenshot + HTML before/after every call by default
+(`capture_debug=True`). Drop `capture_debug=False` only in tight
+loops. See `_skills/scitex-browser/11_debugging-visuals.md` for the
+full pattern.
+
+</details>
+
+## Demo
+
+```mermaid
+sequenceDiagram
+    participant T as pytest test
+    participant H as click_with_fallbacks_async
+    participant P as Playwright Page
+    participant C as capture_debug_artifacts_async
+    T->>H: click(page, "#accept")
+    H->>C: snapshot before
+    H->>P: normal click
+    P-->>H: failed
+    H->>P: forced click
+    P-->>H: done
+    H->>C: snapshot after
+    C-->>T: screenshot.png + page.html
+```
+
+## Part of SciTeX
+
+`scitex-browser` is part of [**SciTeX**](https://scitex.ai). Install via
+the umbrella with `pip install scitex[browser]` to use as
+`scitex.browser` (Python) or `scitex browser ...` (CLI).
+
+>Four Freedoms for Scientific Research
+>
+>0. The freedom to **run** your research anywhere — your machine, your terms.
+>1. The freedom to **study** how every step works — from raw data to final manuscript.
+>2. The freedom to **redistribute** your workflows, not just your papers.
+>3. The freedom to **modify** any module and share improvements with the community.
+>
+>AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
+
+## License
+
+AGPL-3.0. See [LICENSE](LICENSE) for details.
+
+---
+
+<p align="center">
+  <a href="https://scitex.ai" target="_blank"><img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="40"/></a>
+</p>

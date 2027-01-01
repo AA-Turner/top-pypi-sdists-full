@@ -7439,10 +7439,29 @@ def bulk_review_eligibility_blockers(
             "interactive work (provider claude-pty) — review is human-attended "
             "(#555); request one with coord review"
         )
+    from coord.state import is_baseline_red_confirmed_skip  # noqa: PLC0415
+
     if gate_test and c.test_state not in ("passed", "skipped"):
         reasons.append(
             f"Test precedes Review and test_state={c.test_state or 'none'!r} "
             "is not passed/skipped"
+        )
+    elif gate_test and is_baseline_red_confirmed_skip(c.test_state, c.test_confirmation):
+        # #4532: a baseline-red (#2170) classification is a statement about
+        # the TEST MACHINE's own merge-base, not the branch — it must not
+        # satisfy "Test precedes Review" any more than it satisfies the
+        # merge gate (`coord.merge_queue.evaluate_smoke_verdict`'s identical
+        # SMOKE_BASELINE_RED_INCONCLUSIVE refusal). Before this, the two
+        # gates disagreed: the merge gate eventually refused a chronic
+        # baseline-red streak (#3386), but this bulk pass read the row's
+        # bare `test_state="skipped"` and dispatched Review on a branch
+        # whose Test stage had learned nothing about it
+        # (claude-coordinator#4511/#4523).
+        reasons.append(
+            f"Test precedes Review and test_state={c.test_state!r} is a "
+            "baseline-red (#2170) classification, not genuine evidence "
+            "about the branch (#4532) — waiting for a Test re-dispatch on "
+            "a healthy-baseline machine"
         )
     # *c* must be the NEWEST done work-like leg on its issue, or dispatching
     # a review for it targets the wrong head entirely. A stale
@@ -9460,9 +9479,23 @@ def _intervening_legs_pass_test_gate(
     if pipeline is None or not pipeline.test_precedes_review():
         return True
     from coord import merge_queue as mq  # noqa: PLC0415
+    from coord.state import is_baseline_red_confirmed_skip  # noqa: PLC0415
+
+    def _leg_passes(leg) -> bool:
+        test_state = getattr(leg, "test_state", None)
+        if test_state not in ("passed", "skipped"):
+            return False
+        # #4532: a baseline-red (#2170) "skipped" verdict is a statement
+        # about the TEST MACHINE's own merge-base, not the branch — this
+        # sweep runs on its own schedule, independent of and ungated by the
+        # bulk pass (`bulk_review_eligibility_blockers`), and must not
+        # treat it as "Test cleared" either (claude-coordinator#4511/#4523).
+        return not is_baseline_red_confirmed_skip(
+            test_state, getattr(leg, "test_confirmation", None),
+        )
 
     return all(
-        getattr(leg, "test_state", None) in ("passed", "skipped")
+        _leg_passes(leg)
         for leg in mq.intervening_work_since_review(entry, board, prior_review)
     )
 

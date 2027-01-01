@@ -1,0 +1,65 @@
+# The findings each plant must produce (file relative to the plant directory, rule, line), and no others.
+broken-refs:
+  - {file: equipment.yaml, rule: pac.provenance-missing, line: 5}
+  - {file: design-basis.yaml, rule: pac.unit-legacy, line: 7}
+  - {file: plant.yaml, rule: pac.document-missing, line: 6}
+  - {file: design-basis.yaml, rule: pac.ref-downstream, line: 5}
+  - {file: equipment.yaml, rule: pac.ref-unresolved, line: 7}
+  - {file: equipment.yaml, rule: pac.ref-unresolved, line: 8}
+unknown-component:
+  - {file: design-basis.yaml, rule: pac.component-unknown, line: 7}
+layout-checks:
+  - {file: layout-concept.yaml, rule: pac.tag-invalid, line: 21}
+  - {file: layout-concept.yaml, rule: pac.layout-clash, line: 11}
+  - {file: layout-concept.yaml, rule: pac.layout-clearance, line: 13}
+  - {file: layout-concept.yaml, rule: pac.layout-keep-clear, line: 23}
+  - {file: layout-requirements.yaml, rule: pac.id-unresolved, line: 7}
+  - {file: layout-requirements.yaml, rule: pac.layout-requirement-unmet, line: 5}
+  - {file: routing.yaml, rule: pac.id-unresolved, line: 5}
+lifecycle:
+  - {file: recipe.batchml.yaml, rule: pac.id-unresolved, line: 8}
+  - {file: recipe.batchml.yaml, rule: pac.id-unresolved, line: 16}
+  - {file: review.yaml, rule: pac.id-unresolved, line: 12}
+  - {file: review.yaml, rule: pac.object-unresolved, line: 13}
+  - {file: review-actions.yaml, rule: pac.topic-unresolved, line: 4}
+  - {file: issues.yaml, rule: pac.hold-open, line: 4}
+safety-links:
+  - {file: hazop.yaml, rule: pac.tag-invalid, line: 3}
+  - {file: hazop.yaml, rule: pac.sif-mismatch, line: 5}
+  - {file: hazop.yaml, rule: pac.sif-mismatch, line: 9}
+  - {file: hazardous-areas.yaml, rule: pac.component-unknown, line: 4}
+lists-crossfile:
+  - {file: equipment-list.yaml, rule: pac.tag-class, line: 5}
+  - {file: ds-p101.yaml, rule: pac.value-conflict, line: 6}
+  - {file: ds-p101.yaml, rule: pac.value-conflict, line: 7}
+  - {file: equipment-list.yaml, rule: pac.tag-invalid, line: 6}
+  - {file: line-list.yaml, rule: pac.id-unresolved, line: 4}
+  - {file: line-list.yaml, rule: pac.fluid-code, line: 5}
+  - {file: line-list.yaml, rule: pac.id-unresolved, line: 5}
+  - {file: line-list.yaml, rule: pac.id-unresolved, line: 5}
+  - {file: line-list.yaml, rule: pac.tag-duplicate, line: 6}
+  - {file: line-list.yaml, rule: pac.tag-invalid, line: 6}
+  - {file: instrument-list.yaml, rule: pac.id-unresolved, line: 4}
+  - {file: pipe-classes.yaml, rule: pac.fluid-code, line: 3}
+  - {file: ds-p101.yaml, rule: pac.ref-type, line: 7}
+  - {file: ds-p101-again.yaml, rule: pac.id-duplicate, line: 2}
+  - {file: ds-p101-again.yaml, rule: pac.id-unresolved, line: 5}
+  - {file: ds-x999.yaml, rule: pac.id-unresolved, line: 2}
+lists-0.2:
+  - {file: line-list.yaml, rule: pac.id-unresolved, line: 5}
+  - {file: line-list.yaml, rule: pac.value-conflict, line: 6}
+  - {file: special-item-list.yaml, rule: pac.id-unresolved, line: 5}
+  - {file: instrument-list.yaml, rule: pac.id-unresolved, line: 2}
+  - {file: special-item-list-p02.yaml, rule: pac.id-unresolved, line: 2}
+  - {file: special-item-list-p02.yaml, rule: pac.id-unresolved, line: 2}
+  - {file: equipment-list.yaml, rule: pac.value-conflict, line: 9}
+  - {file: equipment-list.yaml, rule: pac.value-conflict, line: 11}
+safety-extensions:
+  - {file: hazop.yaml, rule: pac.tag-unknown, line: 3}
+review-extensions:
+  - {file: review.yaml, rule: pac.object-unresolved, line: 7}
+crosswalk:
+  - {file: equipment-list.yaml, rule: pac.value-conflict, line: 8}
+  - {file: equipment-list.yaml, rule: pac.value-conflict, line: 10}
+  - {file: equipment-list.yaml, rule: pac.value-conflict, line: 19}
+  - {file: ds-v102.yaml, rule: pac.value-conflict, line: 7}

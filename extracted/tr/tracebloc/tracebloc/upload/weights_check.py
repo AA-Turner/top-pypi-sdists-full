@@ -4,8 +4,8 @@
 ``check_weights`` is the template: it opens the user's weights file and
 hands it to the framework's load hook (``_load_torch_weights`` or
 ``_load_pickled_weights``), then re-emits PyTorch weights as SafeTensors
-for the upload. ``copy_weights_if_enabled`` stages the same file as the
-pretrained weights for the local averaging round-trip.
+and a ``.joblib`` file as a pickle for the upload. ``copy_weights_if_enabled``
+stages the same file as the pretrained weights for the local averaging round-trip.
 ``check_weights_without_upload`` runs the check for a model that is checked
 but not uploaded (a stored link).
 """
@@ -21,12 +21,12 @@ from termcolor import colored
 from tracebloc.console.logger import say, show_rich
 from tracebloc.exceptions import ModelValidationError
 from tracebloc.raw_mode.declaration import declares_raw_mode
-from tracebloc.raw_mode.fitted_model import load_beside
 from tracebloc.upload.fitted_weights import weights_mismatch
 from tracebloc.utils.errors import (
     format_exception,
     print_error,
 )
+from tracebloc.utils.pickled_weights import WeightsRefusedError, load_fitted_weights
 from tracebloc.utils.safetensors_io import (
     FORMAT_SAFETENSORS,
     LAYOUT_NAMED,
@@ -126,6 +126,15 @@ class WeightsCheckMixin:
                         f"Failed to convert weights to SafeTensors: "
                         f"{format_exception(error)}"
                     ) from error
+            elif os.path.splitext(self.weights_path)[1].lower() == ".joblib":
+                # Training reads these frameworks' weights as a plain pickle.
+                try:
+                    self.weights_path = self._emit_pickle_for_upload()
+                except Exception as error:
+                    raise ModelValidationError(
+                        f"Failed to convert .joblib weights to a pickle: "
+                        f"{format_exception(error)}"
+                    ) from error
         finally:
             try:
                 weights_file.close()
@@ -174,10 +183,8 @@ class WeightsCheckMixin:
     def _pickled_weights_mismatch(self) -> str | None:
         """Unpickle the weights file and say why it is not the declared model,
         fitted; ``None`` when it is. Raises what the unpickle raises."""
-        # The load is scoped to the model file's folder (fitted_model.load_beside).
-        model_path = getattr(self, "_Model__model_path", "")
-        fitted = load_beside(model_path)(self.weights_path)
-        if declares_raw_mode(model_path):
+        fitted = load_fitted_weights(self.weights_path)
+        if declares_raw_mode(getattr(self, "_Model__model_path", "")):
             return None  # its fitted weights are what runs: the link checks them
         return weights_mismatch(
             fitted, self.model, self.framework, getattr(self, "num_feature_points", None)
@@ -246,6 +253,16 @@ class WeightsCheckMixin:
             f.write(blob)
         return st_path
 
+    def _emit_pickle_for_upload(self) -> str:
+        """Write the checked ``.joblib`` weights as the pickle the local check
+        stages, and return the path to upload. Same temp dir, for the same
+        reasons, as ``_emit_safetensors_for_upload``."""
+        base_name = os.path.splitext(os.path.basename(self.weights_path))[0]
+        self._safetensors_emit_dir = tempfile.mkdtemp(prefix="tracebloc_weights_")
+        pickle_path = os.path.join(self._safetensors_emit_dir, f"{base_name}.pkl")
+        stage_pretrained_weights(self.weights_path, pickle_path, self.framework)
+        return pickle_path
+
     def _weights_display_name(self) -> str:
         """User-facing weights filename for error messages — the basename of the
         path the user gave, or a framework-correct default when none was given.
@@ -299,10 +316,10 @@ class WeightsCheckMixin:
                 docs="For more information check the [link=https://docs.tracebloc.io/user-uploadModel]docs[/link]",
             )
         except Exception as e:  # noqa: BLE001 - reads and converts the user's weights file
-            self.failure_reason = (
-                f"staging pretrained weights to {destination_path!r} raised: "
-                f"{format_exception(e)}"
-            )
+            step = f"staging pretrained weights to {destination_path!r} raised: "
+            if isinstance(e, WeightsRefusedError):
+                step = ""  # the reason is the file's, not the staging's
+            self.failure_reason = step + format_exception(e)
             print_error(
                 text=f"\nUpload failed. Could not stage pretrained weights file "
                 f"'{self.weights_path}': {format_exception(e)}",
@@ -318,7 +335,7 @@ def check_weights_without_upload(model: Any) -> bool:
     model that is checked but not uploaded (``validate_model_file(upload=False)``).
 
     True when there are no weights or they load; False -- with the reason on
-    ``model.failure_reason`` -- when they do not. The SafeTensors file
+    ``model.failure_reason`` -- when they do not. The file
     ``check_weights`` may re-emit for an upload is not needed, so its temp dir
     is removed on every path.
     """

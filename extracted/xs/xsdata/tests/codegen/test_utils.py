@@ -1,5 +1,4 @@
 import sys
-from collections.abc import Generator
 from unittest import mock
 
 from xsdata.codegen.exceptions import CodegenError
@@ -68,6 +67,44 @@ class ClassUtilsTests(FactoryTestCase):
 
         self.assertFalse(ClassUtils.is_orphan_inner(target, inner))
 
+        compound = AttrFactory.any()
+        compound.choices.append(target.attrs[0])
+        target.attrs = [compound]
+        self.assertFalse(ClassUtils.is_orphan_inner(target, inner))
+
+    def test_find_forward_types_with_attr_choices(self) -> None:
+        choices = [
+            AttrFactory.create(
+                types=[
+                    AttrTypeFactory.create("bar", forward=True),
+                    AttrTypeFactory.create("foo", forward=True),
+                ]
+            ),
+            AttrFactory.reference("foo"),
+            AttrFactory.reference("foo", forward=True),
+            AttrFactory.reference("bar", forward=True),
+        ]
+        choice = AttrFactory.create(
+            name="attr_B_Or_attr_C",
+            tag="Choice",
+            index=0,
+            types=[AttrTypeFactory.native(DataType.ANY_TYPE)],
+            choices=choices,
+        )
+        target = ClassFactory.create()
+        target.attrs.append(choice)
+
+        result = ClassUtils.find_forward_types(target, "foo")
+
+        self.assertEqual(choices[0].types[1], next(result))
+        self.assertEqual(choices[2].types[0], next(result))
+        self.assertIsNone(next(result, None))
+
+        result = ClassUtils.find_forward_types(target, "bar")
+        self.assertEqual(choices[0].types[0], next(result))
+        self.assertEqual(choices[3].types[0], next(result))
+        self.assertIsNone(next(result, None))
+
     @mock.patch.object(ClassUtils, "copy_inner_classes")
     @mock.patch.object(ClassUtils, "clone_attribute")
     def test_copy_attributes(
@@ -105,14 +142,18 @@ class ClassUtilsTests(FactoryTestCase):
             ]
         )
 
-    @mock.patch.object(ClassUtils, "copy_inner_classes")
     @mock.patch.object(ClassUtils, "clone_attribute")
-    def test_copy_group_attributes(
-        self, mock_clone_attribute, mock_copy_inner_classes
-    ) -> None:
+    def test_copy_group_attributes(self, mock_clone_attribute) -> None:
         mock_clone_attribute.side_effect = lambda x, y: x.clone()
-        source = ClassFactory.elements(2)
-        source.inner.append(ClassFactory.create())
+        prohibited = Restrictions(max_occurs=0)
+        source = ClassFactory.create(
+            attrs=[
+                AttrFactory.reference(qname="inner", forward=True),
+                AttrFactory.element(restrictions=prohibited),
+                AttrFactory.attribute(restrictions=prohibited),
+            ]
+        )
+        source.inner.append(ClassFactory.create(qname="inner"))
         target = ClassFactory.elements(3)
         attrs = target.attrs.copy()
         attrs[1].name = "bar"
@@ -123,19 +164,32 @@ class ClassUtilsTests(FactoryTestCase):
         self.assertEqual(4, len(target.attrs))
         self.assertEqual(source.attrs[0], target.attrs[1])
         self.assertEqual(source.attrs[1], target.attrs[2])
+        self.assertEqual(["inner"], [inner.name for inner in target.inner])
 
-        mock_copy_inner_classes.assert_has_calls(
-            [
-                mock.call(source, target, source.attrs[0]),
-                mock.call(source, target, source.attrs[1]),
-            ]
-        )
         mock_clone_attribute.assert_has_calls(
             [
                 mock.call(source.attrs[0], attrs[1].restrictions),
                 mock.call(source.attrs[1], attrs[1].restrictions),
             ]
         )
+
+    def test_pin_namespace(self) -> None:
+        wildcard = "##other ##targetNamespace"
+        cases = {"{y}a": "!y y", "a": "!##local ##local", "{x}a": wildcard}
+        for qname, expected in cases.items():
+            attr = AttrFactory.any(namespace=wildcard)
+            source = ClassFactory.create(qname=qname, attrs=[attr])
+            group_attr = AttrFactory.reference(qname=qname, tag=Tag.GROUP)
+            extension = ExtensionFactory.create()
+            group_user = ClassFactory.create(qname="{x}b", attrs=[group_attr])
+            child = ClassFactory.create(qname="{x}b", extensions=[extension])
+
+            ClassUtils.copy_group_attributes(source, group_user, group_attr)
+            ClassUtils.copy_attributes(source, child, extension)
+
+            for target in (group_user, child):
+                with self.subTest(source=qname, target=target):
+                    self.assertEqual(expected, target.attrs[0].namespace)
 
     def test_copy_extensions(self) -> None:
         target = ClassFactory.create(extensions=ExtensionFactory.list(1))
@@ -164,22 +218,6 @@ class ClassUtilsTests(FactoryTestCase):
 
         self.assertEqual(2, clone.restrictions.length)
         self.assertIsNot(attr, clone)
-
-    @mock.patch.object(ClassUtils, "copy_inner_class")
-    def test_copy_inner_classes(self, mock_copy_inner_class) -> None:
-        source = ClassFactory.create()
-        target = ClassFactory.create()
-        attr = AttrFactory.create(types=AttrTypeFactory.list(3))
-
-        ClassUtils.copy_inner_classes(source, target, attr)
-
-        mock_copy_inner_class.assert_has_calls(
-            [
-                mock.call(source, target, attr.types[0]),
-                mock.call(source, target, attr.types[1]),
-                mock.call(source, target, attr.types[2]),
-            ]
-        )
 
     def test_copy_inner_class(self) -> None:
         source = ClassFactory.create()
@@ -231,7 +269,6 @@ class ClassUtilsTests(FactoryTestCase):
         result = ClassUtils.flatten(target, "xsdata")
         actual = list(result)
 
-        self.assertIsInstance(result, Generator)
         self.assertEqual(3, len(actual))
 
         for obj in actual:
@@ -245,6 +282,7 @@ class ClassUtilsTests(FactoryTestCase):
         class_a = ClassFactory.elements(3)
         class_a_clone = class_a.clone()
         class_a_clone.mixed = True
+        class_a_clone.nillable = True
         class_a.attrs.pop()
         class_b = ClassFactory.elements(2)
 
@@ -252,11 +290,27 @@ class ClassUtilsTests(FactoryTestCase):
 
         self.assertEqual(2, len(result))
         self.assertTrue(result[0].mixed)
+        self.assertTrue(result[0].nillable)
+        self.assertFalse(result[1].nillable)
 
         self.assertEqual(
             ["attr_B", "attr_C", "attr_D"], [x.name for x in result[0].attrs]
         )
         self.assertEqual(["attr_E", "attr_F"], [x.name for x in result[1].attrs])
+
+    def test_reduce_classes_keeps_strings(self) -> None:
+        number = AttrTypeFactory.native(DataType.INT)
+        string = AttrTypeFactory.native(DataType.STRING)
+        reference = AttrTypeFactory.create("a")
+        attrs = [
+            AttrFactory.create(types=[number, string]),
+            AttrFactory.create(types=[reference, number, string]),
+            AttrFactory.create(types=[reference, number]),
+        ]
+
+        result = ClassUtils.reduce_classes([ClassFactory.create(attrs=attrs)])
+        expected = [[string], [reference, string], [reference, number]]
+        self.assertEqual(expected, [attr.types for attr in result[0].attrs])
 
     def test_reduce_attributes(self) -> None:
         restrictions = Restrictions(min_occurs=1, max_occurs=1)
@@ -400,18 +454,21 @@ class ClassUtilsTests(FactoryTestCase):
         b.inner.append(c)
         c.parent = b
         b.parent = a
+        tp_a = AttrFactory.reference(qname="a", forward=True).types[0]
+        tp_b = AttrFactory.reference(qname="b", forward=True).types[0]
 
-        self.assertEqual(a, ClassUtils.find_nested(a, "a"))
-        self.assertEqual(b, ClassUtils.find_nested(a, "b"))
-        self.assertEqual(b, ClassUtils.find_nested(c, "b"))
-        self.assertEqual(a, ClassUtils.find_nested(c, "a"))
+        self.assertEqual(a, ClassUtils.find_nested(a, tp_a))
+        self.assertEqual(b, ClassUtils.find_nested(a, tp_b))
+        self.assertEqual(b, ClassUtils.find_nested(c, tp_b))
+        self.assertEqual(a, ClassUtils.find_nested(c, tp_a))
 
         a2 = ClassFactory.create(qname="a")
         c.inner.append(a2)
         a2.parent = c
 
         # Breadth-first search
-        self.assertEqual(a2, ClassUtils.find_nested(c, "a"))
+        self.assertEqual(a2, ClassUtils.find_nested(c, tp_a))
 
+        tp_a.qname = "nope"
         with self.assertRaises(CodegenError):
-            ClassUtils.find_nested(a, "nope")
+            ClassUtils.find_nested(a, tp_a)

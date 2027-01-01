@@ -5,6 +5,7 @@ The offline half is in tests/unit/test_goldens.py and compares committed
 captures. This half needs no fixture: it drives one server at each format
 in turn and compares what comes back.
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -15,6 +16,7 @@ from unittest import TestCase
 
 from PIL import Image
 
+from tests import TestCaseMixin
 from vncdotool import pixelformat
 
 from .imagediff import assert_images_match
@@ -44,7 +46,7 @@ def capture(
         result = run_vncdo(
             server, "-v", "--pixel-format", pixel_format,
             "key", key, *awaiting(key), "capture", str(path),
-        )
+        )  # fmt: skip
         if result.returncode != 0:
             test.fail(
                 f"{server.name}: vncdo --pixel-format {pixel_format} failed "
@@ -53,13 +55,14 @@ def capture(
         return Image.open(path).convert("RGB").copy(), result.stderr
 
 
-class RendersTheScene:
+class RendersTheScene(TestCaseMixin):
     """One format against one image the server was shown.
 
     Not a TestCase itself, so the loader collects it only through the
     subclasses load_tests builds.
     """
 
+    server: VNCServer
     pixel_format: str
     scene: str
 
@@ -67,14 +70,17 @@ class RendersTheScene:
         screen, _ = capture(self, self.server, self.pixel_format, self.scene)
         oracle = Image.open(SCENES_DIR / f"{self.scene}.png").convert("RGB")
         assert_images_match(
-            self, screen, oracle,
+            self,
+            screen,
+            oracle,
             f"{self.server.name}-{self.pixel_format}-scene-{self.scene}",
             message=f"{self.server.name}: {self.pixel_format} does not "
-                    "render the image the server was shown",
+            "render the image the server was shown",
         )
 
 
-class Negotiation:
+class Negotiation(TestCaseMixin):
+    server: VNCServer
     pixel_format: str
 
     def test_the_server_sends_the_format_it_is_asked_for(self) -> None:
@@ -90,22 +96,27 @@ class Negotiation:
         self.assertIn(f"Requesting {fmt}", log)
         oracle = Image.open(SCENES_DIR / "s.png").convert("RGB")
         assert_images_match(
-            self, screen, oracle,
+            self,
+            screen,
+            oracle,
             f"{self.server.name}-{self.pixel_format}-scene-s",
             tolerance=tolerance,
             message=f"{self.server.name}: {self.pixel_format} differs by more "
-                    "than its own quantization allows",
+            "than its own quantization allows",
         )
 
 
-def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object) -> unittest.TestSuite:
+def load_tests(
+    loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object
+) -> unittest.TestSuite:
     suite = unittest.TestSuite()
     for server in SCENE_SERVERS:
         label = server.name.replace("-", "_")
         for pixel_format in sorted(pixelformat.PIXEL_FORMATS):
             name = f"TestNegotiation_{label}_{pixel_format}"
             case = type(
-                name, (Negotiation, FleetTestCase),
+                name,
+                (Negotiation, FleetTestCase),
                 {"server": server, "pixel_format": pixel_format},
             )
             suite.addTest(case("test_the_server_sends_the_format_it_is_asked_for"))
@@ -113,7 +124,8 @@ def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: 
             for scene in SCENES:
                 name = f"TestRenders_{label}_{pixel_format}_scene_{scene}"
                 case = type(
-                    name, (RendersTheScene, FleetTestCase),
+                    name,
+                    (RendersTheScene, FleetTestCase),
                     {"server": server, "pixel_format": pixel_format, "scene": scene},
                 )
                 suite.addTest(case("test_renders_the_scene"))

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.4.2
+Version: 7.5.3
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -86,7 +86,7 @@ Requires-Dist: setuptools>=77.0.0; extra == "dev"
 Requires-Dist: mypy>=1.5; extra == "dev"
 Requires-Dist: ruff==0.16.0; extra == "dev"
 Requires-Dist: pyright==1.1.414; extra == "dev"
-Requires-Dist: import-linter==2.17; extra == "dev"
+Requires-Dist: import-linter==2.18; extra == "dev"
 Requires-Dist: sentencepiece>=0.2.0; extra == "dev"
 Requires-Dist: protobuf>=5.29.1; extra == "dev"
 Requires-Dist: einops==0.8.2; extra == "dev"
@@ -241,7 +241,8 @@ model trained on tracebloc may hold only the libraries' own classes. Training
 loads it with a loader that admits nothing else, so the upload refuses a model
 that holds a function or class its model file defines, such as
 `FunctionTransformer(add)` with your own `add`, and names it. Build the model
-from the libraries' estimators and transformers instead.
+from the libraries' estimators and transformers instead. A weights file is loaded
+with the same rules, and one that holds anything else is refused without running it.
 
 Your file may still define an estimator class when the fitted model is saved
 without it: give the class a `__reduce_ex__` that returns the fitted library

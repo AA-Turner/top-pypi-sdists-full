@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.33.0", "hatch-vcs>=0.5.0", "livingproof-common>=1.0.79"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livingproof-sim-gazebo"
+dynamic = ["version"]
+description = "Bounded native Gazebo physics evidence"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = [
+    "livingproof-common>=1.0.79",
+    # EndTrial first shipped in livingproof-sim 5.0.0 and setup.config["start"]
+    # (used for elevated livingproof-world/0.4 start places) in 5.1.0.
+    # Keep this a floor matching livingproof-sim-mujoco, not an exact pin.
+    "livingproof-sim>=5.1.0",
+]
+
+[project.optional-dependencies]
+# PyAV encodes the optional trial screencast (setup config media_dir). 12.0.0 is the
+# first release with CPython 3.12 wheels, matching livingproof-sim-mujoco[media].
+media = ["av>=12.0.0"]
+
+[project.scripts]
+livingproof-sim-gazebo = "livingproof_sim_gazebo.cli:main"
+
+[project.entry-points."livingproof.sims"]
+gazebo = "livingproof_sim_gazebo.simulator:GazeboSimulator"
+
+[dependency-groups]
+dev = ["av>=12.0.0", "pytest>=8.4.2", "ruff>=0.14.2", "pillow>=13.0.0", "zensical>=0.0.73"]
+
+[tool.hatch.version]
+source = "vcs"
+[tool.hatch.version.raw-options]
+fallback_version = "0.0.0"
+local_scheme = "no-local-version"
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tavern
-Version: 4.1.0
+Version: 4.2.0
 Summary: Simple testing of RESTful APIs
 Keywords: testing,pytest
 Author: Michael Boulton

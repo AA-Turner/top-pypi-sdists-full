@@ -1,0 +1,13 @@
+"""Names for built-in speech model providers."""
+
+SPEECH_MODEL_OPENAI_LIVE = "openai_live"
+SPEECH_MODEL_OPENAI_REALTIME = "openai_realtime"
+SPEECH_MODEL_POLYAI_DIALOG_RSN_1 = "polyai_dialog_rsn_1"
+SPEECH_MODEL_RIME_PRISM = "rime_prism"
+
+BUILT_IN_SPEECH_MODEL_NAMES = (
+    SPEECH_MODEL_OPENAI_LIVE,
+    SPEECH_MODEL_OPENAI_REALTIME,
+    SPEECH_MODEL_POLYAI_DIALOG_RSN_1,
+    SPEECH_MODEL_RIME_PRISM,
+)

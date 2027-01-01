@@ -12357,6 +12357,7 @@ class SettingsConfig(NativeRecord):
     allow_missing_secrets: bool
     allow_warehouse_round_trips: bool
     auto_widen: bool
+    on_sub_millisecond: str
     ignore_audit_failures: bool
     run_tests: bool | None
     build_functions: bool | None
@@ -12387,6 +12388,7 @@ class SettingsConfig(NativeRecord):
         allow_missing_secrets: bool = ...,
         allow_warehouse_round_trips: bool = ...,
         auto_widen: bool = ...,
+        on_sub_millisecond: str = ...,
         ignore_audit_failures: bool = ...,
         run_tests: bool | None = ...,
         build_functions: bool | None = ...,
@@ -15170,13 +15172,18 @@ class ConstantDeclaration(NativeRecord):
     def scalar_type(self) -> str: ...
 
 class DiscoveredLoad(NativeRecord):
-    """A sources file's load: a SQLLoad source under SQLBuild's name, settings as authored."""
+    """A sources file's load: a SQLLoad source under SQLBuild's name, with its file's defaults."""
 
     name: str
     settings: dict[str, object]
+    position: int | None
     depends_on: tuple[str, ...]
     def __init__(
-        self, name: str, settings: dict[str, object], depends_on: tuple[str, ...] = ()
+        self,
+        name: str,
+        settings: dict[str, object],
+        position: int | None = None,
+        depends_on: tuple[str, ...] = (),
     ) -> None: ...
 
 class CompiledLoad(NativeRecord):
@@ -15211,14 +15218,14 @@ class DiscoveredSourceFile(NativeRecord):
     relative_path: Path
     contents: str
     source_entries: tuple[SourceEntry, ...]
-    load: DiscoveredLoad | None
+    loads: tuple[DiscoveredLoad, ...]
     def __init__(
         self,
         file_path: Path,
         relative_path: Path,
         contents: str,
         source_entries: tuple[SourceEntry, ...],
-        load: DiscoveredLoad | None = ...,
+        loads: tuple[DiscoveredLoad, ...] = ...,
     ) -> None: ...
 
 class DiscoveredSqlTestFile(NativeRecord):
@@ -15747,6 +15754,7 @@ class CompilePipelineResult(NativeRecord):
     node_warehouses: dict[CompiledObjectKey, str]
     node_query_tags: dict[CompiledObjectKey, str]
     python_node_warehouses: dict[str, str]
+    python_node_retries: dict[str, tuple[int, int]]
     compile_seconds: float | None
     planning_seconds: float | None
     def __init__(
@@ -15762,6 +15770,7 @@ class CompilePipelineResult(NativeRecord):
         node_warehouses: dict[CompiledObjectKey, str] = ...,
         node_query_tags: dict[CompiledObjectKey, str] = ...,
         python_node_warehouses: dict[str, str] = ...,
+        python_node_retries: dict[str, tuple[int, int]] = ...,
         compile_seconds: float | None = ...,
         planning_seconds: float | None = ...,
     ) -> None: ...

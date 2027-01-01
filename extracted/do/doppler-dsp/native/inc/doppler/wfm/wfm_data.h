@@ -4,7 +4,7 @@
  *
  * A frame declares how many bits its payload carries, `data:LEN`, and a data
  * source supplies them, `LEN` at a time, one chunk per frame
- * (docs/design/payload-data-source.md). The source is one of:
+ * (docs/design/frames.md, "Sending"). The source is one of:
  *
  * | built from                        | is a     | frames                    |
  * | --------------------------------- | -------- | ------------------------- |
@@ -238,11 +238,32 @@ extern "C"
   void dp_wfm_data_destroy (dp_wfm_data_src_t *s);
 
   /**
+   * @brief Tell a source how to learn that a stop was requested.
+   *
+   * A wait for a pipe asks @p fn between two slices, on the caller's thread,
+   * and ends when it returns non-zero. It is the caller's to give, as for
+   * dp_wfm_reader_set_stop_fn(). The composer installs one that Ctrl+C and
+   * dp_interrupt() set off.
+   *
+   * @param s   the source.
+   * @param fn  the question; NULL, the default, never stops a wait.
+   *
+   * @code
+   * #include "doppler/dp_interrupt.h"
+   * const char        *why;
+   * dp_wfm_data_src_t *s = dp_wfm_data_create ("0xABCD", NULL, 8, NULL, &why);
+   * dp_wfm_data_set_stop_fn (s, dp_interrupted);
+   * dp_wfm_data_destroy (s);
+   * @endcode
+   */
+  void dp_wfm_data_set_stop_fn (dp_wfm_data_src_t *s, int (*fn) (void));
+
+  /**
    * @brief Write the next frame's data field: ONE chunk of `LEN` bits,
    * written @p reps times.
    *
    * A repeated data field (`data:LEN*REPS`) is one draw sent again, never
-   * fresh draws (frame-description.md §F.1), so the source advances by
+   * fresh draws (docs/design/frames.md), so the source advances by
    * `LEN` bits per frame whatever @p reps is. The last chunk of a finite
    * source, or of a pipe that closes mid-chunk, is padded with the fill.
    *
@@ -251,7 +272,8 @@ extern "C"
    * @param out         receives `LEN * reps` bits, one per byte.
    * @param max_out     capacity of @p out in bits.
    * @param timeout_ms  how long to wait for a pipe: -1 waits for as long as
-   *                    it takes (unpaced), 0 does not wait at all.
+   *                    it takes (unpaced), 0 does not wait at all. A stop ends the
+   *                    wait: dp_wfm_data_set_stop_fn().
    * @return @ref DP_WFM_DATA_FRAME, or @ref DP_WFM_DATA_NOT_YET (nothing
    *         written; the bits already read are kept), @ref DP_WFM_DATA_END
    *         (nothing written), or @ref DP_WFM_DATA_ERROR (a read failed, or @p
@@ -294,7 +316,8 @@ extern "C"
    * @param s        the source.
    * @param pacing   @ref DP_WFM_DATA_PACED asks with a timeout of 0 and turns
    *                 *nothing yet* into an idle frame;
-   *                 @ref DP_WFM_DATA_UNPACED waits (timeout -1).
+   *                 @ref DP_WFM_DATA_UNPACED waits (timeout -1), and says
+   *                 *nothing yet* only when a stop ended the wait.
    * @param reps     the field's repetitions; 0 means one.
    * @param out      receives `LEN * reps` bits, one per byte.
    * @param max_out  capacity of @p out in bits.
@@ -338,7 +361,7 @@ extern "C"
    * What a source over the same file reports in its stats once it has read
    * to the end (`bits` and `hash`), computed here without building one. A
    * replay compares it with the record's and refuses a file that differs
-   * (payload-data-source.md §4.8), before the first sample.
+   * (docs/design/frames.md, "Sending"), before the first sample.
    *
    * @param path  a regular file; `-` and anything that is not a regular
    *              file (a pipe, a FIFO) have no identity to read up front.

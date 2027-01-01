@@ -418,7 +418,7 @@ def resolve_run(client, ref: str) -> Ref:
     ``run delete``.
 
     The ref goes into the URL path, so it must be ONE segment and the row that
-    comes back must be the run it names: `x/edges` answered a list (a crash
+    comes back must be the run it names: `x/relations` answered a list (a crash
     further on) and `A/../B` answered run B while the command named A.
     """
     bare, how = split_selector(strip_run_prefix(ref))

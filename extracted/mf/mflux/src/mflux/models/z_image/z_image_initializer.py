@@ -6,6 +6,7 @@ from mflux.callbacks.callback_registry import CallbackRegistry
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 from mflux.models.common.ssd_stream.streamer import Streamer
@@ -109,7 +110,7 @@ class ZImageInitializer:
         )
         if not model.small_text_encoder:
             layers = model.text_encoder.layers
-            Streamer(cycle=False, stop=max(len(layers) - 1, 0)).wrap(layers, root / "text_encoder", "layers.")
+            Streamer(cycle=False, active_blocks=max(len(layers) - 1, 0)).wrap(layers, root / "text_encoder", "layers.")
         # The order the transformer runs the groups in.
         transformer_streamer = Streamer(cycle=True)
         for group in ("noise_refiner", "context_refiner", "layers"):
@@ -127,7 +128,7 @@ class ZImageInitializer:
 
     @staticmethod
     def _init_config(model, model_config: ModelConfig) -> None:
-        model.prompt_cache = {}
+        model.prompt_cache = PromptCache()
         model.model_config = model_config
         model.callbacks = CallbackRegistry()
         model.tiling_config = None

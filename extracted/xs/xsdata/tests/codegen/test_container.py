@@ -34,7 +34,9 @@ class ClassContainerTests(FactoryTestCase):
 
         expected = {
             10: [
+                "MergeUnionEnumerations",
                 "FlattenAttributeGroups",
+                "FlattenAlternatives",
             ],
             20: [
                 "CalculateAttributePaths",
@@ -45,13 +47,14 @@ class ClassContainerTests(FactoryTestCase):
                 "AddAttributeSubstitutions",
                 "ProcessAttributeTypes",
                 "MergeAttributes",
+                "CalculateAttributeOccurrences",
                 "ProcessMixedContentClass",
             ],
             30: [
                 "ResetAttributeSequences",
                 "RenameDuplicateAttributes",
             ],
-            40: ["AddNillableTextOverrides", "ValidateAttributesOverrides"],
+            40: ["AddNillableContentOverrides", "ValidateAttributesOverrides"],
             50: ["VacuumInnerClasses"],
             60: [
                 "DetectCircularReferences",
@@ -91,6 +94,8 @@ class ClassContainerTests(FactoryTestCase):
         first = ClassFactory.create(qname="{a}a")
         second = ClassFactory.create(qname="{a}b", status=Status.FLATTENED)
         obj.inner.extend((first, second))
+        first_type = AttrFactory.reference(qname="{a}a", forward=True).types[0]
+        second_type = AttrFactory.reference(qname="{a}b", forward=True).types[0]
 
         def process_class(x: Class, step: int) -> None:
             x.status = Status.FLATTENED
@@ -98,8 +103,8 @@ class ClassContainerTests(FactoryTestCase):
         mock_process_class.side_effect = process_class
         self.container.step = Steps.FLATTEN
 
-        self.assertEqual(first, self.container.find_inner(obj, "{a}a"))
-        self.assertEqual(second, self.container.find_inner(obj, "{a}b"))
+        self.assertEqual(first, self.container.find_inner(obj, first_type))
+        self.assertEqual(second, self.container.find_inner(obj, second_type))
         mock_process_class.assert_called_once_with(first, Steps.FLATTEN)
 
     def test_first(self) -> None:
@@ -107,8 +112,16 @@ class ClassContainerTests(FactoryTestCase):
         self.container.add(obj)
         self.assertEqual(obj, self.container.first(obj.qname))
 
+        other = obj.clone()
+        self.container.add(other)
+        actual = self.container.first(obj.qname, condition=lambda x: x is other)
+        self.assertEqual(other, actual)
+
         with self.assertRaises(KeyError):
             self.container.first("aa")
+
+        with self.assertRaises(KeyError):
+            self.container.first(obj.qname, condition=lambda x: False)
 
     def test_process_class(self) -> None:
         target = ClassFactory.create(
@@ -138,6 +151,19 @@ class ClassContainerTests(FactoryTestCase):
 
         for obj in self.container:
             self.assertEqual(Status.FLATTENED, obj.status)
+
+    def test_process_classes_added_by_processors(self) -> None:
+        added = ClassFactory.create()
+        processor = mock.Mock()
+        processor.process.side_effect = lambda target: (
+            None if target is added else self.container.add(added)
+        )
+        self.container.processors = {Steps.FINALIZE: [processor]}
+        self.container.add(ClassFactory.create())
+        self.container.process_classes(Steps.FINALIZE)
+
+        self.assertEqual(2, processor.process.call_count)
+        self.assertEqual(Status.FINALIZED, added.status)
 
     def test_filter_classes(self) -> None:
         complex_type = ClassFactory.elements(1)

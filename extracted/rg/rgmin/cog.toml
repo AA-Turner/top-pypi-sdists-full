@@ -1,0 +1,48 @@
+# Release bumps: cocogitto picks the version from the commits since the
+# last v* tag (or takes `cog bump --version X.Y.Z`), these hooks write
+# every copy and CHANGELOG.md, and cocogitto then commits and tags.
+# Nothing here is edited by hand.
+from_latest_tag = true
+ignore_merge_commits = true
+ignore_fixup_commits = true
+disable_changelog = true
+disable_bump_commit = false
+tag_prefix = "v"
+branch_whitelist = ["main"]
+
+pre_bump_hooks = [
+  "uv run -q https://raw.githubusercontent.com/stackhands/.github/77b2459c70fae932514bb7d581046b78b79a94bc/tools/release/prepare.py {{version}}",
+  "python3 scripts/sync_header_version.py",
+  "pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md",
+  "python3 scripts/generate_docs_inventory.py --write",
+]
+post_bump_hooks = [
+  "python3 scripts/sync_header_version.py --check",
+  "python3 scripts/check_lock_versions.py",
+  "python3 scripts/check_changelog.py",
+  "python3 scripts/generate_docs_inventory.py --check",
+]
+
+[commit_types]
+feat = { changelog_title = "Added" }
+fix = { changelog_title = "Fixed" }
+perf = { changelog_title = "Changed" }
+refactor = { changelog_title = "Changed" }
+docs = { changelog_title = "Changed" }
+test = { changelog_title = "Changed" }
+build = { changelog_title = "Changed" }
+ci = { changelog_title = "Changed" }
+chore = { changelog_title = "Changed" }
+style = { changelog_title = "Changed" }
+revert = { changelog_title = "Changed" }
+release = { changelog_title = "Changed" }
+
+[changelog]
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"
+repository = "rgmin"
+owner = "OmniPotentRPC"
+authors = [
+  { signature = "Rohit Goswami", username = "HaoZeke" },
+]

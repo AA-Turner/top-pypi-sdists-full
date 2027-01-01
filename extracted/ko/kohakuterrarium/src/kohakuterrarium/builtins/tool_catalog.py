@@ -1,0 +1,231 @@
+"""Register and locate tools, loading default implementations on demand.
+
+Deferred loaders register extension tools on a catalog miss. Full discovery
+loads every default tool; individual queries load only their implementation.
+"""
+
+import threading
+from typing import TYPE_CHECKING, Callable, TypeVar
+
+from kohakuterrarium.builtins.tool_manifest import TOOL_MODULES
+from kohakuterrarium.utils.deferred import import_module
+from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.tool_names import IMPLIED_OPTIONS, current_tool_name
+
+if TYPE_CHECKING:
+    from kohakuterrarium.modules.tool.base import BaseTool, ToolConfig
+
+logger = get_logger(__name__)
+
+
+# Global registry of built-in tool classes, populated by @register_builtin
+_BUILTIN_TOOLS: dict[str, type["BaseTool"]] = {}
+
+# Deferred loaders: callables that, when invoked, import additional tool
+# modules and trigger their @register_builtin decorators. Each loader is
+# called at most once (on first catalog miss), then removed.
+_DEFERRED_LOADERS: list[Callable[[], None]] = []
+_DEFAULT_TOOLS_LOADED = False
+_DEFAULT_TOOLS_LOCK = threading.Lock()
+
+T = TypeVar("T", bound="BaseTool")
+
+
+def register_builtin(name: str) -> Callable[[type[T]], type[T]]:
+    """Decorator to register a built-in tool class.
+
+    Usage::
+
+        @register_builtin("bash")
+        class BashTool(BaseTool):
+            ...
+    """
+
+    def decorator(cls: type[T]) -> type[T]:
+        target = TOOL_MODULES.get(name)
+        if target is not None and cls.__module__ != "kohakuterrarium." + target[0]:
+            _load_default_tool(name)
+        cls.builtin_name = name
+        _BUILTIN_TOOLS[name] = cls
+        logger.debug("Registered builtin tool", tool_name=name)
+        return cls
+
+    return decorator
+
+
+def register_deferred_loader(loader: Callable[[], None]) -> None:
+    """Register a callable that loads additional tool modules on demand.
+
+    The loader is invoked the first time ``get_builtin_tool`` encounters
+    a name not yet in the catalog. After all deferred loaders have fired,
+    they are cleared so they never run again.
+
+    Example::
+
+        register_deferred_loader(ensure_terrarium_tools_registered)
+    """
+    _DEFERRED_LOADERS.append(loader)
+
+
+def _ensure_default_tools_loaded() -> None:
+    global _DEFAULT_TOOLS_LOADED
+    if _DEFAULT_TOOLS_LOADED:
+        return
+    with _DEFAULT_TOOLS_LOCK:
+        if _DEFAULT_TOOLS_LOADED:
+            return
+        for name in TOOL_MODULES:
+            _load_default_tool(name)
+        _DEFAULT_TOOLS_LOADED = True
+
+
+def _load_default_tool(name: str) -> None:
+    target = TOOL_MODULES.get(name)
+    if target is not None:
+        module, exported = target
+        tool_cls = getattr(import_module("kohakuterrarium." + module), exported)
+        _BUILTIN_TOOLS.setdefault(name, tool_cls)
+
+
+def _lookup_tool(name: str) -> type["BaseTool"] | None:
+    tool_cls = _BUILTIN_TOOLS.get(name)
+    if tool_cls is None:
+        _load_default_tool(name)
+        _run_deferred_loaders()
+        tool_cls = _BUILTIN_TOOLS.get(name)
+    if tool_cls is None and (current := current_tool_name(name)) != name:
+        return _lookup_tool(current)
+    return tool_cls
+
+
+def _run_deferred_loaders() -> None:
+    """Invoke and clear all deferred loaders."""
+    if not _DEFERRED_LOADERS:
+        return
+    # Copy + clear before calling to avoid re-entrance
+    loaders = list(_DEFERRED_LOADERS)
+    _DEFERRED_LOADERS.clear()
+    for loader in loaders:
+        loader()
+
+
+def get_builtin_tool(
+    name: str, config: "ToolConfig | None" = None
+) -> "BaseTool | None":
+    """Get an instance of a built-in tool by name.
+
+    On first miss, invokes any registered deferred loaders (which may
+    populate the catalog with additional tools) and retries.
+    Returns None if still not found after all loaders have run.
+    """
+    tool_cls = _lookup_tool(name)
+    if tool_cls is None:
+        return None
+    tool = tool_cls(config=config)
+    if name not in _BUILTIN_TOOLS and (implied := IMPLIED_OPTIONS.get(name)):
+        tool.config.extra = {**implied, **tool.config.extra}
+        tool.refresh_runtime_options(dict(tool.config.extra))
+    return tool
+
+
+def list_builtin_tools() -> list[str]:
+    """List all registered built-in tool names."""
+    _ensure_default_tools_loaded()
+    _run_deferred_loaders()
+    return list(_BUILTIN_TOOLS.keys())
+
+
+def is_builtin_tool(name: str) -> bool:
+    """Check if a tool name is a registered built-in."""
+    return _lookup_tool(name) is not None
+
+
+def list_provider_native_tools() -> list[dict[str, object]]:
+    """Return metadata for every registered provider-native tool.
+
+    Used by ``kt config``, the rich CLI, and the frontend settings page
+    to render the "which native tools does this backend expose?"
+    checkbox list. Each entry carries the canonical tool name, the
+    declared ``provider_support`` set, and a one-line description so
+    the UI can show "image_gen — Codex-only, generate/edit images".
+
+    Fires deferred loaders first so terrarium-registered tools (and any
+    other lazy additions) show up too.
+    """
+    _ensure_default_tools_loaded()
+    _run_deferred_loaders()
+    out: list[dict[str, object]] = []
+    for name, tool_cls in _BUILTIN_TOOLS.items():
+        if not getattr(tool_cls, "is_provider_native", False):
+            continue
+        support = getattr(tool_cls, "provider_support", frozenset()) or frozenset()
+        try:
+            instance = tool_cls()
+            description = getattr(instance, "description", "") or ""
+        except Exception:
+            description = ""
+        schema_fn = getattr(tool_cls, "provider_native_option_schema", None)
+        try:
+            option_schema = schema_fn() if callable(schema_fn) else {}
+        except Exception:
+            option_schema = {}
+        out.append(
+            {
+                "name": name,
+                "provider_support": sorted(support),
+                "description": description,
+                "option_schema": option_schema,
+            }
+        )
+    out.sort(key=lambda entry: entry["name"])
+    return out
+
+
+def list_configurable_tools() -> list[dict]:
+    """Return schemas and initial values for configurable built-in tools."""
+    _ensure_default_tools_loaded()
+    _run_deferred_loaders()
+    out = []
+    for name, cls in sorted(_BUILTIN_TOOLS.items()):
+        native = getattr(cls, "is_provider_native", False)
+        schema_method = (
+            "provider_native_option_schema" if native else "runtime_option_schema"
+        )
+        method = getattr(cls, schema_method, None)
+        if method is None or method.__qualname__.startswith("BaseTool."):
+            continue
+        tool = cls()
+        schema = getattr(tool, schema_method)()
+        if schema:
+            out.append(
+                {
+                    "type": "native_tool" if native else "tool",
+                    "name": name,
+                    "description": tool.description,
+                    "schema": schema,
+                    "options": {
+                        key: spec.get("default") for key, spec in schema.items()
+                    },
+                    "enabled": None,
+                }
+            )
+    return out
+
+
+def get_provider_native_option_schema(name: str) -> dict[str, dict[str, object]]:
+    """Return the option schema for a single provider-native tool.
+
+    Returns an empty dict if the tool is unknown or not provider-native.
+    Used by the bootstrap merge step and the slash-command/CLI/TUI
+    flows when they need to validate or render a single tool's form.
+    """
+    tool_cls = _lookup_tool(name)
+    if tool_cls is None or not getattr(tool_cls, "is_provider_native", False):
+        return {}
+    schema_fn = getattr(tool_cls, "provider_native_option_schema", None)
+    if not callable(schema_fn):
+        return {}
+    try:
+        return schema_fn() or {}
+    except Exception:
+        return {}

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-from regex import DOTALL, IGNORECASE, REVERSE, Match, compile as rc
+from regex import DOTALL, IGNORECASE, REVERSE, VERBOSE, Match, compile as rc
 
 from ._config import (
     _HTML_TAG_NAME,
@@ -16,6 +16,12 @@ from ._config import (
     _unparsable_tag_extensions,
     regex_pattern,
 )
+
+# Deeper templates are left unparsed to avoid quadratic run time.
+# MediaWiki has a similar limit, see:
+# https://www.mediawiki.org/wiki/Manual:$wgMaxPPExpandDepth
+# https://www.mediawiki.org/wiki/Manual:$wgMaxTemplateDepth
+MAX_NESTING_DEPTH = 100
 
 
 @dataclass
@@ -40,26 +46,31 @@ VALID_TITLE_CHARS = rb'[^\|\{\}\[\2\]\3<>\r\n]*+'
 # https://translatewiki.net/wiki/MediaWiki:Sp-translate-data-MagicWords/fa
 ARGS = rb'(?:\|(?>[^{}]++|{(?!{)|}(?!}))*+)?+'
 PF_TL_FINDITER = rc(
-    rb'\{\{(?>'
-    rb'[\s\0]*+'
-    rb'(?>'
-    rb'\#[^{}\s:|]++'  # parser function
-    rb'|'
-    + regex_pattern(_parser_functions)[3:]  # )
-    +
-    # should not have any arguments or the arg should start with a :
-    rb'(?:'
-    rb':(?>[^{}]*+|}(?!})|{(?!{))*+'
-    rb')?+'
-    rb'\}\}()'
-    rb'|'  # invalid template name
-    rb'[\s\0_]*+' + ARGS + rb'\}\}()'
-    rb'|'  # template
-    rb'[\s\0]*+'
-    + VALID_TITLE_CHARS
-    + rb'[\s\0]*+'  # template name
-    + ARGS
-    + rb'\}\})'
+    rb"""
+    \{\{(?>
+        # parser function
+        [\s\0]*+
+        (?>
+            \#[^{}\s:|]++
+            | %(parser_functions)b
+        )
+        # no arguments, or the first one starts with a colon
+        (?: : (?>[^{}]*+|}(?!})|{(?!{))*+ )?+
+        \}\}()
+
+        |  # invalid template name
+        [\s\0_]*+ %(args)b \}\}()
+
+        |  # template
+        [\s\0]*+ %(title)b [\s\0]*+ %(args)b \}\}
+    )
+    """
+    % {
+        b'parser_functions': regex_pattern(_parser_functions),
+        b'args': ARGS,
+        b'title': VALID_TITLE_CHARS,
+    },
+    VERBOSE,
 ).finditer
 # External links
 INVALID_URL_CHARS = rb' \t\r\n"<>\[\]'
@@ -76,39 +87,67 @@ BARE_EXTERNAL_LINK_SCHEMES = rb'\b' + regex_pattern(
 EXTERNAL_LINK_URL_TAIL = (
     rb'(?>' + LITERAL_IPV6_AND_TAIL + rb'|' + VALID_URL_CHARS + rb')'
 )
-BARE_EXTERNAL_LINK = BARE_EXTERNAL_LINK_SCHEMES + EXTERNAL_LINK_URL_TAIL
+# Like MediaWiki, a bare URL cannot end in punctuation, except for the
+# semicolon of an HTML entity. `)` is punctuation only if there is no `(`.
+URL_END = rb'(?>(?<![,;.:!?%s])|(?<=&(?>[a-z]++|\#x[\da-f]++|\#\d++);))'
+BARE_URL_CHAR = rb'[^' + INVALID_URL_CHARS + rb']'
+
+
+def _bare_url_tail(end: bytes) -> bytes:
+    return (
+        rb'(?>\[[0-9a-fA-F:.]++\](?>' + BARE_URL_CHAR + rb'*' + end + rb')?+'
+        rb'|' + BARE_URL_CHAR + rb'+' + end + rb')'
+    )
+
+
+BARE_EXTERNAL_LINK_URL_TAIL = (
+    rb'(?(?=[^('
+    + INVALID_URL_CHARS
+    + rb']*+\()'
+    + _bare_url_tail(URL_END % b'')
+    + rb'|'
+    + _bare_url_tail(URL_END % b')')
+    + rb')'
+)
+BARE_EXTERNAL_LINK = BARE_EXTERNAL_LINK_SCHEMES + BARE_EXTERNAL_LINK_URL_TAIL
 # Wikilinks
 # https://www.mediawiki.org/wiki/Help:Links#Internal_links
+# Matched with REVERSE, i.e. from right to left.
 WIKILINK_PARAM_FINDITER = rc(
-    rb'(?<!(?>\A|[^\[\0])(?:(?>\[\0*+){2})*+\[\0*+)'  # != 2N + 1
-    rb'\[\0*\['
-    rb'(?![\ \0]*+' + BARE_EXTERNAL_LINK + rb')' + VALID_TITLE_CHARS + rb'(?>'
-    rb'\|'
-    rb'(?>'
-    rb'(?<!\[\0*+)'
-    rb'\['
-    rb')?+'
-    rb'(?>'
-    rb'(?<!\]\0*+)'
-    rb'\]'
-    rb')?+'
-    # single matching brackets are allowed in text e.g. [[a|[b]]]
-    rb'(?>'
-    rb'[^\[\]\|]*+'
-    rb'\['
-    rb'[^\[\]\|]*+'
-    rb'\]'
-    rb'(?!(?:\0*+\]){3})'
-    rb')?+'
-    rb'[^\[\]\|]*+'
-    rb')*+'
-    rb'\]\0*+\]'
-    rb'|\{\{\{('
-    rb'[^{}]++'
-    rb'|(?<!})}(?!})'
-    rb'|(?<!{){'
-    rb')++\}\}\}',
-    REVERSE,
+    rb"""
+    # wikilink
+    (?<!  # the opening brackets must not be preceded by an odd number of [
+        (?>\A|[^\[\0]) (?:(?>\[\0*+){2})*+ \[\0*+
+    )
+    \[\0*\[
+    (?![\ \0]*+ %(bare_external_link)b)
+    %(title)b
+    (?>
+        \|
+        (?> (?<!\[\0*+) \[ )?+
+        (?> (?<!\]\0*+) \] )?+
+        # single matching brackets are allowed in text, e.g. [[a|[b]]]
+        (?>
+            [^\[\]\|]*+
+            \[
+            [^\[\]\|]*+
+            \]
+            (?!(?:\0*+\]){3})
+        )?+
+        [^\[\]\|]*+
+    )*+
+    \]\0*+\]
+
+    |  # parameter
+    \{\{\{
+    ( [^{}]++ | (?<!})}(?!}) | (?<!{){ )++
+    \}\}\}
+    """
+    % {
+        b'bare_external_link': BARE_EXTERNAL_LINK,
+        b'title': VALID_TITLE_CHARS,
+    },
+    REVERSE | VERBOSE,
 ).finditer
 MARKUP = b''.maketrans(b"=|[]'{}", b'\1_\2\3___')
 BRACES_PIPE_NEWLINE = b''.maketrans(b'|{}\r\n', b'_____')
@@ -133,23 +172,27 @@ CONTENT_AND_END = (
     rb')'
 )
 EXTENSION_TAGS_FINDITER = rc(
-    rb'<(?>'
-    # group m captures comments
-    rb'(?<m>!--[\s\S]*?(?>-->|(?=</\g<n>\s*+>)|\Z))'
-    # u captures unparsable tag extensions and n captures the name
-    rb'|(?<u>(?<n>'
-    + UNPARSABLE_TAG_EXTENSION_NAME
-    + rb')'
-    + CONTENT_AND_END
-    + rb')'
-    # p captures parsable tag extensions and n captures the name
-    rb'|(?<p>(?<n>'
-    + PARSABLE_TAG_EXTENSION_NAME
-    + rb')'
-    + CONTENT_AND_END
-    + rb')'
-    rb')',
-    DOTALL | IGNORECASE,
+    rb"""
+    <(?>
+        (?<m>  # comment
+            !--[\s\S]*?(?>-->|(?=</\g<n>\s*+>)|\Z)
+        )
+        | (?<u>  # unparsable tag extension
+            (?<n>%(unparsable)b)
+            %(content_and_end)b
+        )
+        | (?<p>  # parsable tag extension
+            (?<n>%(parsable)b)
+            %(content_and_end)b
+        )
+    )
+    """
+    % {
+        b'unparsable': UNPARSABLE_TAG_EXTENSION_NAME,
+        b'parsable': PARSABLE_TAG_EXTENSION_NAME,
+        b'content_and_end': CONTENT_AND_END,
+    },
+    DOTALL | IGNORECASE | VERBOSE,
 ).finditer
 
 # HTML tags
@@ -227,11 +270,13 @@ ATTRS_MATCH = rc(ATTRS_PATTERN).match
 # note that end tags do not accept attributes, but MW currently cleans up and
 # ignores such attributes
 END_TAG_PATTERN = rb'(?<end_tag></{name}(?:>|[' + SPACE_CHARS + rb'][^>]*+>))'
-START_TAG_PATTERN = (
-    rb'(?<start_tag>'
-    rb'<{name}(?=[^>]*+>)' + ATTRS_PATTERN + rb'[' + SPACE_CHARS + rb']*+>'
-    rb')'
-)
+START_TAG_PATTERN = rb"""(?x:
+    (?<start_tag>
+        <{name} (?=[^>]*+>)
+        %(attrs)b
+        [%(space)b]*+ >
+    )
+    )""" % {b'attrs': ATTRS_PATTERN, b'space': SPACE_CHARS}
 HTML_START_TAG_FINDITER = rc(
     START_TAG_PATTERN.replace(b'{name}', _HTML_TAG_NAME, 1)
 ).finditer
@@ -372,7 +417,7 @@ def _parse_sub_spans(
     for match in start_and_end_tags:
         ms, me = match.span()
         byte_array[ms:me] = byte_array[ms:me].translate(BRACKETS)
-    while True:
+    for _ in range(MAX_NESTING_DEPTH):
         while True:
             match: Match | None = None
             for match in WIKILINK_PARAM_FINDITER(byte_array, start, end):

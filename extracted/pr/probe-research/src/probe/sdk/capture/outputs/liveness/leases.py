@@ -120,4 +120,4 @@ class LeaseBook:
 def _is_network_down(exc: Exception) -> bool:
     from .... import errors
 
-    return isinstance(exc, errors.TransportError) and getattr(exc, "status", None) is None
+    return isinstance(exc, errors.TransportError) and getattr(exc, "status", None) is None and not exc.retired_here

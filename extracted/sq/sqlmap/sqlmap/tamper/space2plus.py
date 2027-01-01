@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
+from lib.core.common import splitOriginalValue
 from lib.core.compat import xrange
 from lib.core.enums import PRIORITY
 
@@ -18,18 +19,22 @@ def tamper(payload, **kwargs):
     Replaces space character (' ') with plus ('+')
 
     Notes:
-        * Is this any useful? The plus get's url-encoded by sqlmap engine invalidating the query afterwards
+        * Is this of any use? The plus gets URL-encoded by sqlmap engine invalidating the query afterwards
         * This tamper script works against all databases
 
     >>> tamper('SELECT id FROM users')
     'SELECT+id+FROM+users'
     """
 
+    prefix, payload = splitOriginalValue(payload)
+    if prefix:
+        return prefix + tamper(payload, **kwargs)
+
     retVal = payload
 
     if payload:
         retVal = ""
-        quote, doublequote, firstspace = False, False, False
+        quote, doublequote, firstspace = False, None, False
 
         for i in xrange(len(payload)):
             if not firstspace:
@@ -38,11 +43,11 @@ def tamper(payload, **kwargs):
                     retVal += "+"
                     continue
 
-            elif payload[i] == '\'' and (i == 0 or payload[i - 1] != '\\'):
+            elif payload[i] == '\'' and not doublequote and (i == 0 or payload[i - 1] != '\\'):
                 quote = not quote
 
-            elif payload[i] == '"' and (i == 0 or payload[i - 1] != '\\'):
-                doublequote = not doublequote
+            elif payload[i] in (doublequote or "\"`[") and not quote and (i == 0 or payload[i - 1] != '\\'):
+                doublequote = None if doublequote else payload[i].replace('[', ']')
 
             elif payload[i] == " " and not doublequote and not quote:
                 retVal += "+"

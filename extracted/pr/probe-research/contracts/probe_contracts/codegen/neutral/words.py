@@ -14,16 +14,6 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from ...compute.compute import (
-    Capacity,
-    ClusterKind,
-    InstallMode,
-    MatchRule,
-    NodeState,
-    Pricing,
-    WorkloadKind,
-)
-from ...compute.queue import SchedulerKind
 from ...probe_contracts import Contracts
 from ...records.command.command import CommandWriter
 from ...records.message.vocabulary import MAX_MESSAGE_CHARS
@@ -53,7 +43,6 @@ COPIED_APART = frozenset({"samples"})
 PAGE_LISTS = (
     EpisodeOutcome, EpisodeStatus, EpisodeState, EpisodeGrouping, EpisodeTrendAxis, EpisodeClock, GradeStatus,
     VerdictSource, TurnState, TurnFailureKind, BranchCause, CommandWriter,
-    NodeState, InstallMode, Capacity, Pricing, ClusterKind, WorkloadKind, MatchRule, SchedulerKind,
     threads.ThreadStatus, threads.ThreadOwner, threads.ThreadEventType,
     TranscriptState, SwitchedBy,
 )

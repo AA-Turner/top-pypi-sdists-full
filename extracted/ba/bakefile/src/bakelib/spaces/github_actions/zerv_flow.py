@@ -1,0 +1,695 @@
+import copy
+import json
+import re
+from collections.abc import Iterable, Iterator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, field, fields, replace
+from functools import partial
+from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
+from typing import ClassVar, Literal, get_args
+
+from bake.utils.exceptions import ContextNotAvailableError
+from bakelib.managed_content import (
+    ManagedContent,
+    ManagedContentError,
+    ManagedFile,
+    exit_on_error,
+)
+from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
+from bakelib.spaces.base.steps import OWN_REPO, BuildTarget, CiWorkflow, DeployJob
+from bakelib.spaces.github_settings import GitHubLabel
+from bakelib.spaces.github_settings._declarations import (
+    _GitHubDeclarationsSpace,
+    describe_entry,
+    find_clash,
+)
+from bakelib.utils import Fetch
+from bakelib.utils.deploy_units import deploy_unit_problem
+
+from ._deploy_jobs import (
+    BUILD_JOB,
+    VERSIONING_JOB,
+    by_workflow,
+    deploy_jobs,
+    deploy_workflow,
+    downloading_dist,
+    workflow_path,
+)
+from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
+from .shared_ci import (
+    BUILD,
+    SHARED_WORKFLOWS,
+    CallerNeeds,
+    StackCi,
+    fill_shared_workflows,
+    install_step,
+    permissions_key,
+)
+from .space import GitHubActionsSpace
+
+CI = ".github/workflows/ci.yml"
+CD = ".github/workflows/cd.yml"
+DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
+WORKFLOW_PATHS = {"ci": CI, "cd": CD}
+REGRESSED_IN = ".github/workflows/regressed-in.yml"
+SECTIONS_HOOK = "zerv_flow_sections"
+RULE = "# ===================================================="
+JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
+# a job key as a repo may write it in a section's block: bare or quoted, a space before the colon
+BLOCK_JOB_KEY = re.compile(
+    rf"""^ {{4}}(?P<quote>["']?)(?P<name>{JOB_NAME})(?P=quote)[ \t]*:""", re.MULTILINE
+)
+JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
+# read as a package resource, since a zipped install has no folder next to this module
+JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
+# fixed text above each block for a repo's own jobs, so a job ending on its pin never touches it
+ADDITIONAL_JOBS = "# additional jobs"
+ONCE_PER_WORKFLOW = "a job name appears once per workflow, remove one of the two"
+# each deploy section and whether its deploys have an Env
+DEPLOY_SECTIONS = {"deploy_with_env": True, "deploy_without_env": False}
+SECTION_TITLES = {
+    "versioning": "Versioning",
+    "checks": "Checks",
+    "deploy_with_env": "Deployment with environment",
+    "deploy_without_env": "Deployment without environment",
+    "extra": "Extra",
+}
+
+
+@dataclass(frozen=True)
+class ZervFlowJob:
+    name: str
+    text: str
+    labels: tuple[GitHubLabel, ...] = ()
+
+
+@dataclass
+class ZervFlowSection:
+    jobs: list[ZervFlowJob] = field(default_factory=list)
+    shown: bool = False
+    # set by the workflow that holds the section, for the errors that name it
+    name: str = field(default="", init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # a copy, so a list two sections were built from is not shared between them
+        self.jobs = list(self.jobs)
+
+    def index(self, name: str) -> int:
+        for position, job in enumerate(self.jobs):
+            if job.name == name:
+                return position
+        raise ManagedContentError(
+            f"zerv flow: section {self.name!r} has no job {name!r}; it holds "
+            f"{[job.name for job in self.jobs]}"
+        )
+
+
+ZervFlowSectionContent = ZervFlowSection | Iterable[ZervFlowJob]
+
+
+def _as_section(content: ZervFlowSectionContent | None, name: str) -> ZervFlowSection:
+    if isinstance(content, ZervFlowSection):
+        section = ZervFlowSection(content.jobs, content.shown)
+    else:
+        section = ZervFlowSection(list(content or ()), shown=name == "versioning")
+    section.name = name
+    return section
+
+
+@dataclass(init=False)
+class ZervFlowWorkflow:
+    versioning: ZervFlowSection
+    checks: ZervFlowSection
+    deploy_with_env: ZervFlowSection
+    deploy_without_env: ZervFlowSection
+    extra: ZervFlowSection
+
+    def __init__(
+        self,
+        versioning: ZervFlowSectionContent | None = None,
+        checks: ZervFlowSectionContent | None = None,
+        deploy_with_env: ZervFlowSectionContent | None = None,
+        deploy_without_env: ZervFlowSectionContent | None = None,
+        extra: ZervFlowSectionContent | None = None,
+    ) -> None:
+        contents = (versioning, checks, deploy_with_env, deploy_without_env, extra)
+        for section_field, content in zip(fields(self), contents, strict=True):
+            setattr(self, section_field.name, content)
+
+    def __setattr__(self, name: str, content: ZervFlowSectionContent | None) -> None:
+        # always a new section, so one assigned to two places is neither shared nor renamed
+        super().__setattr__(name, _as_section(content, name))
+
+
+def _sections_of(workflow: ZervFlowWorkflow) -> Iterator[ZervFlowSection]:
+    return (getattr(workflow, section_field.name) for section_field in fields(workflow))
+
+
+@dataclass
+class ZervFlowJobs:
+    ci: ZervFlowWorkflow = field(default_factory=ZervFlowWorkflow)
+    cd: ZervFlowWorkflow = field(default_factory=ZervFlowWorkflow)
+    workflows: dict[str, ManagedFile] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # a copy, so a dict two kinds were built from is not shared between them
+        self.workflows = dict(self.workflows)
+
+
+def _job_file_bodies(path: Path | Traversable) -> dict[str, list[str]]:
+    bodies: dict[str, list[str]] = {}
+    body: list[str] | None = None
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(keepends=True), 1):
+        if not line.strip():
+            if body is not None:
+                body.append("\n")
+        elif key := JOB_FILE_KEY.fullmatch(line.rstrip()):
+            if key["name"] in bodies:
+                raise ManagedContentError(
+                    f"zerv flow jobs file {path}: line {number} is job {key['name']!r} a "
+                    f"second time; a job name appears once per file"
+                )
+            body = bodies[key["name"]] = []
+        elif body is not None and line.startswith(JOB_BODY_INDENT):
+            body.append(line.removeprefix(JOB_BODY_INDENT))
+        else:
+            raise ManagedContentError(
+                f"zerv flow jobs file {path}: line {number} is neither a job key at column 0 "
+                f"(`name:` alone on its line) nor a line of a job's body, indented four spaces "
+                f"or more under its key"
+            )
+    return bodies
+
+
+def read_zerv_flow_jobs(path: Path | Traversable) -> tuple[ZervFlowJob, ...]:
+    bodies = _job_file_bodies(path)
+    if not bodies:
+        raise ManagedContentError(
+            f"zerv flow jobs file {path}: no job found; write each job's key at column 0 with "
+            f"its body indented four spaces below it"
+        )
+    jobs = [ZervFlowJob(name, "".join(lines).rstrip() + "\n") for name, lines in bodies.items()]
+    for job in jobs:
+        if not job.text.strip():
+            raise ManagedContentError(
+                f"zerv flow jobs file {path}: job {job.name!r} has no body; indent it four "
+                f"spaces under the job's key"
+            )
+    return tuple(jobs)
+
+
+def _with_labels(
+    jobs: tuple[ZervFlowJob, ...], job_name: str, *labels: GitHubLabel
+) -> tuple[ZervFlowJob, ...]:
+    names = [job.name for job in jobs]
+    if job_name not in names:
+        raise ManagedContentError(
+            f"zerv flow: no job {job_name!r} to carry labels {[label.name for label in labels]}; "
+            f"the set holds {names}"
+        )
+    return tuple(replace(job, labels=labels) if job.name == job_name else job for job in jobs)
+
+
+PRE_RELEASE_LABEL = GitHubLabel(
+    "pre-release",
+    "fbca04",
+    "Version this pull request as a pre-release and run its pre-release deploy jobs",
+)
+DEPLOY_LABEL = GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label")
+RELEASED_LABEL = GitHubLabel(
+    "released",
+    "ededed",
+    "Added by semantic-release to each issue and pull request in a release",
+)
+SEMANTIC_RELEASE_LABEL = GitHubLabel(
+    "semantic-release", "ededed", "Added by semantic-release to its failed release issue"
+)
+ZERV_CI_VERSIONING = _with_labels(
+    read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml"), "check-pre-release", PRE_RELEASE_LABEL
+)
+ZERV_CI_VERSIONING_MINIMAL = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning-minimal.yml")
+ZERV_CD_VERSIONING = _with_labels(
+    read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml"),
+    "semantic-release",
+    RELEASED_LABEL,
+    SEMANTIC_RELEASE_LABEL,
+)
+_GATES = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "ci-gates.yml")}
+ZERV_CHECK_DEPLOY_ENV_LABELS = _GATES["check-deploy-env-labels"]
+ZERV_CHECK_DEPLOY_LABEL = replace(_GATES["check-deploy-label"], labels=(DEPLOY_LABEL,))
+ZERV_FLOW_BASE = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
+)
+_CHECKS = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "checks.yml")}
+ZERV_TEST = _CHECKS["test"]
+ZERV_LINT = _CHECKS["lint"]
+_CHECK_JOBS = (ZERV_TEST, ZERV_LINT)
+SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
+    "test": ZERV_TEST,
+    "lint": ZERV_LINT,
+}
+ZERV_WORKFLOWS = {shared.path: shared.template for shared in SHARED_WORKFLOWS.values()}
+ZERV_PYTHON_LIB_WORKFLOWS = {
+    **ZERV_WORKFLOWS,
+    BUILD.path: BUILD.template,
+}
+ZERV_FLOW = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
+    workflows=ZERV_WORKFLOWS,
+)
+ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
+    workflows=ZERV_PYTHON_LIB_WORKFLOWS,
+)
+TAKE_OVER_SECRETS = (
+    "# repository secrets; to use an environment, take this job over in the section's block "
+    "and drop the ignore\n# arbitre ignore=secrets-outside-env\n"
+)
+
+
+def build_targets_json(targets: list[BuildTarget]) -> str:
+    if not targets:
+        raise ManagedContentError("_get_build_targets() returns no build leg; give at least one")
+    artifacts: set[str | None] = set()
+    for leg in targets:
+        if leg.target in artifacts:
+            raise ManagedContentError(
+                f"_get_build_targets() lists target {leg.target or 'none'!r} twice; each leg "
+                f"uploads dist-<target> (dist-default with no target), so give each a target"
+            )
+        artifacts.add(leg.target)
+    if None in artifacts and len(artifacts) > 1:
+        raise ManagedContentError(
+            "_get_build_targets() mixes legs with and without a target; build.yml passes "
+            "--target on every leg once one has a target, so give each leg a target"
+        )
+    legs = [
+        json.dumps({"os": leg.os} | ({"target": leg.target} if leg.target else {}))
+        for leg in targets
+    ]
+    return "[\n" + ",\n".join(f"    {leg}" for leg in legs) + "\n]"
+
+
+def _with_pin_blocks(workflow_name: str, job: ZervFlowJob, block_jobs: dict[str, str]) -> str:
+    out: list[str] = []
+    for line, block in pin_blocks(job.name, job.text, set()):
+        if block in block_jobs:
+            raise ManagedContentError(
+                f"zerv flow {workflow_name}: jobs {block_jobs[block]!r} and {job.name!r} both "
+                f"give the pin block {block!r}; rename one of the two jobs"
+            )
+        if block:
+            block_jobs[block] = job.name
+        out.append(line)
+    return "".join(out)
+
+
+def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
+    text = permissions_key(needs.permissions) + job.text
+    if needs.secrets:
+        passed = as_lines(
+            f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(needs.secrets)
+        )
+        text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
+    return ZervFlowJob(job.name, text, job.labels)
+
+
+def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
+    declared: dict[str, str] = {}
+    for section in _sections_of(workflow):
+        for job in section.jobs:
+            if declared.get(job.name) == section.name:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job.name!r} is twice in section "
+                    f"{section.name!r}; a job name appears once per workflow"
+                )
+            if job.name in declared:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job.name!r} is declared in both sections "
+                    f"{declared[job.name]!r} and {section.name!r}; {ONCE_PER_WORKFLOW}"
+                )
+            declared[job.name] = section.name
+    return declared
+
+
+def _label_clash(
+    first: tuple[tuple[str, str], GitHubLabel], second: tuple[tuple[str, str], GitHubLabel]
+) -> ManagedContentError:
+    (first_workflow, first_job), first_label = first
+    (workflow, job), label = second
+    where = (
+        f"zerv flow {workflow}: jobs {first_job!r} and {job!r}"
+        if first_workflow == workflow
+        else f"zerv flow: {first_workflow} job {first_job!r} and {workflow} job {job!r}"
+    )
+    return ManagedContentError(
+        f"{where} declare one label differently, as {describe_entry(first_label)} and as "
+        f"{describe_entry(label)}; give both jobs one value, or drop the label from one in "
+        f"`_get_zerv_flow_jobs()`"
+    )
+
+
+def _job_labels(jobs: ZervFlowJobs) -> list[tuple[tuple[str, str], GitHubLabel]]:
+    return [
+        ((workflow_name, job.name), label)
+        for workflow_name in WORKFLOW_PATHS
+        for section in _sections_of(getattr(jobs, workflow_name))
+        for job in section.jobs
+        for label in job.labels
+    ]
+
+
+def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
+    out: list[str] = []
+    block_jobs: dict[str, str] = {}
+    for section in _sections_of(workflow):
+        if not (section.jobs or section.shown):
+            continue
+        jobs = "".join(
+            f"{job.name}:\n{indent(_with_pin_blocks(workflow_name, job, block_jobs)).rstrip()}\n\n"
+            for job in section.jobs
+        )
+        out.append(
+            f"{RULE}\n# {SECTION_TITLES[section.name]}\n{RULE}\n{jobs}{ADDITIONAL_JOBS}\n"
+            f"{{% editable {section.name} %}}\n{{% endeditable %}}\n"
+        )
+    return "\n".join(out)
+
+
+def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
+    if any(section == block for job, section in declared.items() if job != dropped):
+        return ""
+    return f" and set `shown = True` on section {block!r}, which has no other job,"
+
+
+def _check_block_jobs(
+    workflow_name: str,
+    declared: Mapping[str, str],
+    generated_way_out: Mapping[str, str],
+    blocks: Mapping[str, str],
+    _text: str,
+) -> None:
+    seen: dict[str, str] = {}
+    # only the section blocks hold jobs; the others are pins
+    for block in SECTION_TITLES:
+        for match in BLOCK_JOB_KEY.finditer(blocks.get(block, "")):
+            job = match["name"]
+            if job in generated_way_out:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
+                    f"{block!r} and also generated; {ONCE_PER_WORKFLOW} "
+                    f"({generated_way_out[job]})"
+                )
+            if job in declared:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
+                    f"{block!r} and declared in section {declared[job]!r}; {ONCE_PER_WORKFLOW} "
+                    f"(drop the declared job in `_get_zerv_flow_jobs()`"
+                    f"{_show(block, job, declared)} to keep the written one)"
+                )
+            if job in seen:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job!r} is written in the editable blocks "
+                    f"{seen[job]!r} and {block!r}; {ONCE_PER_WORKFLOW}"
+                )
+            seen[job] = block
+
+
+def _already_managed(path: str) -> ManagedContentError:
+    return ManagedContentError(
+        f"zerv flow: ZervFlowJobs.workflows declares {path!r}, which a Space already manages; "
+        f"to replace a shared workflow's template, replace its entry in "
+        f"ZervFlowJobs.workflows (in `zerv_flow` or `_get_zerv_flow_jobs()`), not in "
+        f"`_get_managed_files()`; otherwise give the reusable workflow another path"
+    )
+
+
+def _template_source(managed_file: ManagedFile) -> tuple[str | None, str, str | None]:
+    return managed_file.package, managed_file.name, managed_file.text
+
+
+@dataclass(frozen=True)
+class _Flow:
+    jobs: ZervFlowJobs
+    # per workflow, the section of each declared job
+    declared: Mapping[str, Mapping[str, str]]
+
+
+# the Space whose sync is running and its flow, so the render and the block check read one value
+_FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
+    "zerv_flow_of_sync", default=None
+)
+
+CiBuild = Literal["with-cd", "with-deploys", "always"]
+
+
+class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
+    files_only: ClassVar[bool] = True
+    repo_root_only: ClassVar[bool] = True
+    zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
+    release_branch: ClassVar[str] = "main"
+    ci_build: ClassVar[CiBuild] = "with-cd"
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        # a copy, so no Space or bakebook changes the value another one picked
+        jobs = copy.deepcopy(self.zerv_flow)
+        self._fill_shared_workflows(jobs)
+        self._add_deploy_jobs(jobs)
+        return jobs
+
+    def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
+        install_commands = self._get_ci_install_commands()
+        registry_jobs = self._get_registry_jobs()
+        has_build_workflow = BUILD.path in jobs.workflows
+        if self.ci_build not in get_args(CiBuild):
+            raise ManagedContentError(
+                f"ci_build is {self.ci_build!r}; give one of {list(get_args(CiBuild))}"
+            )
+        if self.ci_build == "always" and not has_build_workflow:
+            raise ManagedContentError(
+                f"ci_build: 'always' renders the build job, which calls {BUILD.path}, and the "
+                f"picked zerv_flow has no {BUILD.path}; pick a kind with it, such as "
+                f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
+            )
+        deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
+        event_unit = self._deploy_job_unit()
+        deploys_of = by_workflow(deploys)
+        cd_builds = bool(downloading_dist(deploys_of["cd"], registry_jobs))
+        for name, workflow_deploys in deploys_of.items():
+            workflow: ZervFlowWorkflow = getattr(jobs, name)
+            declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
+            # with-cd skips a ci that computes no version, where always fails sync
+            build_always = self.ci_build == "always" or (
+                self.ci_build == "with-cd" and cd_builds and VERSIONING_JOB in declared
+            )
+            workflow.deploy_without_env.jobs += [
+                ZervFlowJob(job_name, text)
+                for job_name, text in deploy_jobs(
+                    name,
+                    workflow_deploys,
+                    declared,
+                    install_commands,
+                    registry_jobs,
+                    build_always=name == "ci" and build_always,
+                    event_unit=event_unit,
+                )
+            ]
+            for deploy in workflow_deploys:
+                registry_job = registry_jobs[deploy.registry]
+                if registry_job.reusable:
+                    jobs.workflows[workflow_path(deploy.registry)] = deploy_workflow(
+                        deploy.registry,
+                        registry_job,
+                        install_commands,
+                        event_unit=event_unit,
+                    )
+
+    def _deploy_job_unit(self) -> str | None:
+        if not self._records_deploy_events():
+            return None
+        # a Registry job deploys with no Env, under the Root bakebook's own unit
+        unit = self._get_deploy_unit() if isinstance(self, _DeployableSpace) else DEFAULT_UNIT
+        if (problem := deploy_unit_problem(unit)) is not None:
+            raise ManagedContentError(problem)
+        return unit
+
+    def _get_flow_deploy_units(self) -> set[str]:
+        jobs = self._flow().jobs
+        service_name = getattr(self, "service_name", None)
+        return {
+            deploy_unit(service_name, has_env=has_env)
+            for workflow in (jobs.ci, jobs.cd)
+            for name, has_env in DEPLOY_SECTIONS.items()
+            if (section := getattr(workflow, name)).jobs or section.shown
+        }
+
+    def _rendered_deploy_jobs(self, *, has_build_workflow: bool) -> list[DeployJob]:
+        deploys = self._get_deploy_jobs()
+        if has_build_workflow:
+            return deploys
+        registry_jobs = self._get_registry_jobs()
+        # a kind without build.yml skips the deploys that download what it builds
+        return [
+            deploy
+            for deploy in deploys
+            if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
+        ]
+
+    def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
+        stack = StackCi(
+            install_commands=self._get_ci_install_commands(),
+            cache_paths=self._get_ci_cache_paths(),
+            steps=self._get_ci_steps(),
+            test_matrix=self._get_ci_test_matrix(),
+            test_inputs=self._get_ci_test_inputs(),
+        )
+        for workflow, needs in fill_shared_workflows(jobs.workflows, stack).items():
+            caller = SHARED_CI_CALLERS[workflow]
+            for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
+                section.jobs = [
+                    _caller_job(job, needs)
+                    if (job.name, job.text) == (caller.name, caller.text)
+                    else job
+                    for job in section.jobs
+                ]
+
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        declared = _job_labels(self._flow().jobs)
+        return [*super()._get_github_labels(), *(label for _, label in declared)]
+
+    def _check_github_declarations(self) -> None:
+        if clash := find_clash(_job_labels(self._flow().jobs)):
+            raise _label_clash(*clash)
+        super()._check_github_declarations()
+
+    def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
+        key_files = sorted(self._get_ci_cache_key_files())
+        targets = self._get_build_targets()
+        has_target = any(leg.target for leg in targets)
+        return {
+            **super()._get_managed_values(fetch),
+            "release_branch": self.release_branch,
+            "own_repo": OWN_REPO,
+            # an empty pattern keeps hashFiles() well formed for a project with no lockfile
+            "ci_cache_key_files": ", ".join(f"'{name}'" for name in key_files) or "''",
+            # one part per axis: an expression cannot join the matrix
+            "ci_test_matrix_key": "".join(
+                f"-${{{{ matrix.{axis} }}}}" for axis in self._get_ci_test_matrix()
+            ),
+            "build_targets": build_targets_json(targets),
+            "build_target_env": "TARGET: ${{ matrix.target }}" if has_target else "",
+            "build_target_option": ' --target "$TARGET"' if has_target else "",
+        }
+
+    def _flow(self) -> _Flow:
+        running = _FLOW_OF_SYNC.get()
+        if running is not None and running[0] is self:
+            return running[1]
+        jobs = self._get_zerv_flow_jobs()
+        declared = {name: _declared_jobs(name, getattr(jobs, name)) for name in WORKFLOW_PATHS}
+        return _Flow(jobs, declared)
+
+    def _generated_way_out(self, workflow: str, jobs: ZervFlowJobs) -> dict[str, str]:
+        generated = any(
+            job.name == BUILD_JOB and f"uses: $/{BUILD.path}\n" in job.text
+            for section in _sections_of(getattr(jobs, workflow))
+            for job in section.jobs
+        )
+        if not generated:
+            return {}
+        way_out = "delete the written job"
+        deploys = [deploy for deploy in self._get_deploy_jobs() if deploy.workflow == workflow]
+        # with-deploys still renders build for a ci deploy that downloads dist
+        if workflow == "ci" and not downloading_dist(deploys, self._get_registry_jobs()):
+            way_out += ', or set `ci_build = "with-deploys"`'
+        return {BUILD_JOB: way_out}
+
+    def _declared_zerv_flow_jobs(self, workflow: str) -> Mapping[str, str]:
+        return self._flow().declared[workflow]
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        flow_jobs = self._flow().jobs
+        files = {
+            **super()._get_managed_files(),
+            ".releaserc.mjs": ManagedFile(__package__, "releaserc.mjs"),
+            ".github/workflows/semantic-pull-request.yml": ManagedFile(
+                __package__, "semantic-pull-request.yml"
+            ),
+        }
+        if self._records_deploy_events():
+            files[REGRESSED_IN] = self._bake_only_workflow("regressed-in.yml")
+        for path, managed_file in flow_jobs.workflows.items():
+            if path in files or path in WORKFLOW_PATHS.values():
+                raise _already_managed(path)
+            files[path] = managed_file
+        for name, path in WORKFLOW_PATHS.items():
+            files[path] = ManagedFile(__package__, f"{name}.yml")
+        if self._records_deploy_events():
+            files[DEPLOY_REPORT] = self._bake_only_workflow("deploy-report.yml")
+        return files
+
+    def _bake_only_workflow(self, template: str) -> ManagedFile:
+        managed_file = ManagedFile(__package__, template)
+        # a PEP 723 bakebook syncs its own environment from bakefile.py.lock when bake starts
+        if self._is_standalone_bakefile():
+            return managed_file
+        if install := install_step(self._get_ci_install_commands()):
+            managed_file = managed_file.insert("install", install)
+        return managed_file
+
+    def _is_standalone_bakefile(self) -> bool:
+        try:
+            return self.ctx.obj.is_standalone_bakefile
+        except ContextNotAvailableError:
+            # the managed-content TemplateSuite renders a Space outside any bake command
+            return False
+
+    def _assembled_managed_files(self) -> dict[str, ManagedFile]:
+        # after the hook, so a template a bakebook replaced there still gets the sections
+        files = super()._assembled_managed_files()
+        flow_jobs = self._flow().jobs
+        for name, path in WORKFLOW_PATHS.items():
+            managed_file = files.get(path)
+            if managed_file is None or managed_file.detached:
+                continue
+            if sections := _render_sections(name, getattr(flow_jobs, name)):
+                if f"{{% hook {SECTIONS_HOOK} %}}" not in managed_file.read_template():
+                    raise ManagedContentError(
+                        f"zerv flow: {path} has no template hook {SECTIONS_HOOK!r}, where the "
+                        f"flow's sections go; keep `{{% hook {SECTIONS_HOOK} %}}` under `jobs:` "
+                        f"in a replaced template"
+                    )
+                files[path] = managed_file.insert(SECTIONS_HOOK, sections)
+        return files
+
+    def _managed_content(self, fetch: Fetch) -> ManagedContent:
+        with exit_on_error():
+            flow = self._flow()
+        token = _FLOW_OF_SYNC.set((self, flow))
+        try:
+            content = super()._managed_content(fetch)
+        finally:
+            _FLOW_OF_SYNC.reset(token)
+        with exit_on_error():
+            for path, declared_file in flow.jobs.workflows.items():
+                written = content.managed_files.get(path)
+                # another template means a Space ahead of the flow in the bases replaced the file
+                if written and _template_source(written) != _template_source(declared_file):
+                    raise _already_managed(path)
+        # two declared jobs of one name raised above; one written in a block shows in the plan
+        with exit_on_error():
+            checks = {
+                path: partial(
+                    _check_block_jobs,
+                    name,
+                    flow.declared[name],
+                    self._generated_way_out(name, flow.jobs),
+                )
+                for name, path in WORKFLOW_PATHS.items()
+            }
+        return replace(content, checks={**content.checks, **checks})

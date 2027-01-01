@@ -23,20 +23,22 @@
  *     pushes one group at a time, the pool's `group` samples, so that every
  *     status it reads is the push's end.
  *   - status() is one receiver's status as of the last whole group fed;
- *     symbols() copies the symbols one receiver emitted during the last
- *     push into a buffer the CALLER owns, sized by symbols_max_out().
+ *     frames() copies one row for each good frame that ended in the last
+ *     push into a buffer the CALLER owns, and frame_bits() and frame_data()
+ *     a frame's bits.
  *   - the release counters (released_lost, released_duplicate,
  *     released_ghost) are fields of the pool's state, read directly.
  *   - destroy() frees the pool and every receiver in it; the buffers are
  *     freed here.
  *
- * The waveform is not built here: each emitter is doppler's PN, framed as the
- * link frames it, spread by the shipped `wfm_synth` continuous DSSS, taken to
- * the capture's rate by `RateConverter` and moved by `doppler_channel`; the
- * noise is the shipped awgn at the sigma dp_wfm_awgn_amplitude() gives for an
- * Es/N0 of 0 dB, and each emitter's level is over it. The stream is summed in
- * the Python twin's order (emitters A to D, then the noise), so the two
- * captures are the same float32 samples.
+ * The waveform is not built here: each emitter is one CCSDS 415 frame after
+ * another (dp_ccsds_415_period()) with doppler's PN as their data, spread by
+ * the shipped `wfm_synth` continuous DSSS, taken to the capture's rate by
+ * `RateConverter` and moved by `doppler_channel`; the noise is the shipped
+ * awgn at the sigma dp_wfm_awgn_amplitude() gives for an Es/N0 of 0 dB, and
+ * each emitter's level is over it. The stream is summed in the Python twin's
+ * order (emitters A to D, then the noise), so the two captures are the same
+ * float32 samples.
  *
  * The checks read only what the pool reports, after every push. An emitter
  * is identified by its code phase, which this file knows because it placed
@@ -48,10 +50,9 @@
  *   - a departure freed a receiver (released_lost), and the newcomer D was
  *     taken by the receiver B freed;
  *   - every receiver has symbol lock at the end;
- *   - each emitter's data is what it sent, measured by the library's BER
- *     meter, and not inverted. The pool settles the half turn of a carrier
- *     lock from the frame's code-only opening (status().polarity_known), and
- *     the phase of the marker the meter detects checks it.
+ *   - every good frame holds the data its emitter sent at that time, each
+ *     emitter's all came through one receiver, none twice, and no more are
+ *     missing than the noise takes.
  *
  * The design is docs/design/async-dsss-receiver.md, sections 5 to 9.
  *
@@ -74,7 +75,7 @@
  * fastest. */
 #define SF DP_CCSDS_415_SF
 #define FS DP_CCSDS_415_FS
-#define SYM_RATE DP_CCSDS_415_SYM
+#define SYM_RATE DP_CCSDS_415_SYM_TEST
 #define CARRIER_HZ DP_CCSDS_415_FC_LO
 #define FADE_HOLD_S 0.1
 #define N_RECEIVERS 3u
@@ -105,28 +106,21 @@ static const struct emitter EMITTERS[] = {
 };
 #define N_EM (sizeof EMITTERS / sizeof EMITTERS[0])
 
-/* Symbols between the starts of two emitters' data. */
-#define DATA_STEP 3000
-/* The marker the BER meter detects: this many of an emitter's data symbols.
-   At 128 the meter refuses some, where the data resembles itself nearby. */
-#define MARKER 256
-/* How far the push a symbol came from may misplace it, in symbols: a push is
-   15 long, and the receiver's delay is a few more. */
-#define SLACK 32
-/* The bit error rate a receiver's data may not be shown to exceed. A wrong
-   sign reads every bit wrong, another emitter's data half of them. */
-#define MAX_BER 0.05
+#define OCTETS 16u  /* data octets in each frame, which is then 0.2 s long */
+#define LOSS_DB 1.0 /* about what the receiver loses against theory, dB */
+#define MAX_FRAMES 32u /* more than any emitter sends */
 
-/** @brief One emitter as it arrives, clean, streamed: its payload spread at
+/** @brief One emitter as it arrives, clean, streamed: its frames spread at
  *  two samples a chip, the converter to the capture's rate, and its motion,
  *  which shifts the carrier and stretches the code together. */
 struct source
 {
   dp_ccsds_415_scene_t        s;
-  size_t                      start;   /* the stream sample it arrives at */
-  double                      late;    /* the chain's delay, chips */
-  uint8_t                    *payload; /* lent to the synth, which borrows */
-  size_t                      n_sym;   /* its length */
+  size_t                      start;  /* the stream sample it arrives at */
+  double                      late;   /* the chain's delay, chips */
+  uint8_t                    *sent;   /* its frames, a period after another */
+  size_t                      period; /* one frame's symbols, gap included */
+  size_t                      data_off; /* where its data starts in them */
   dp_wfm_synth_state_t       *syn;
   dp_RateConverter_state_t   *rc;
   dp_doppler_channel_state_t *ch;
@@ -144,51 +138,55 @@ source_close (struct source *e)
   dp_wfm_synth_destroy (e->syn);
   dp_RateConverter_destroy (e->rc);
   dp_doppler_channel_destroy (e->ch);
-  free (e->payload);
+  free (e->sent);
   free (e);
 }
 
 /** @brief Open emitter @p k on a stream pushed @p push samples at a time. Its
- *  payload is its own stretch of one PN, starting k * DATA_STEP symbols in:
- *  seeds one apart would give the emitters the same bits, shifted by a few
- *  symbols. Each frame's first symbols are zeroed, the code alone. It outlasts
- * its time on the air: the synth sends it once. NULL if a stage fails. */
+ *  frames carry its number as their spacecraft number, and its own PN as
+ *  their data. They outlast its time on the air: the synth sends them once.
+ *  NULL if a stage fails. */
 static struct source *
 source_open (const uint8_t *code, size_t k, size_t push)
 {
-  const struct emitter *em = &EMITTERS[k];
-  const size_t          n_sym
-      = (size_t)((double)((em->end - em->first) * push) / FS * SYM_RATE) + 64;
-  struct source *e = calloc (1, sizeof *e);
+  const struct emitter    *em  = &EMITTERS[k];
+  dp_ccsds_415_frame_cfg_t cfg = DP_CCSDS_415_FRAME_CFG_DEFAULTS;
+  cfg.scid                     = (unsigned)k;
+  struct source *e             = calloc (1, sizeof *e);
   if (!e)
     return NULL;
-  e->s              = dp_ccsds_415_scene (CARRIER_HZ, TX_SPC, em->hz, FS);
-  e->start          = em->first * push + em->offset;
-  e->n_sym          = n_sym;
-  const size_t skip = k * DATA_STEP;
-  e->payload        = malloc (skip + n_sym);
-  dp_pn_state_t *pn = dp_pn_create_mls (0, 1, 15, DP_PN_GALOIS);
+  e->s     = dp_ccsds_415_scene (CARRIER_HZ, TX_SPC, em->hz, FS);
+  e->start = em->first * push + em->offset;
+  e->period
+      = dp_ccsds_415_period (&cfg, NULL, OCTETS, NULL, 0, &e->data_off, NULL);
+  const double air_s = (double)((em->end - em->first) * push) / FS;
+  const size_t n
+      = (size_t)(air_s / ((double)e->period / SYM_RATE)) + 2; /* frames */
+  e->sent           = malloc (n * e->period);
+  dp_pn_state_t *pn = dp_pn_create_mls (0, k + 1, 15, DP_PN_GALOIS);
   e->syn = dp_wfm_synth_create (DP_WFM_SYNTH_DSSS, TX_SPC * e->s.chip_rate,
                                 0.0, DP_WFM_SYNTH_SNR_CLEAN, 0, 0, TX_SPC, 15,
                                 0, DP_PN_GALOIS, 0.0);
   e->rc  = dp_RateConverter_create (e->s.ratio, 0);
   e->ch  = dp_doppler_channel_create (FS, CARRIER_HZ, e->s.start_ppm,
                                       e->s.rate_ppm_s);
-  int ok = e->payload && pn && e->syn && e->rc && e->ch;
+  int ok = e->sent && pn && e->syn && e->rc && e->ch;
   if (ok)
     {
-      dp_pn_generate (pn, skip + n_sym, e->payload, skip + n_sym);
-      memmove (e->payload, e->payload + skip, n_sym);
-      for (size_t i = 0; i < n_sym; i++)
-        if (i % DP_CCSDS_415_FRAME_SYM < DP_CCSDS_415_CODE_ONLY_SYM)
-          e->payload[i] = 0;
+      for (size_t i = 0; i < n; i++)
+        {
+          uint8_t data[8 * OCTETS];
+          dp_pn_generate (pn, sizeof data, data, sizeof data);
+          dp_ccsds_415_period (&cfg, data, OCTETS, e->sent + i * e->period,
+                               e->period, NULL, NULL);
+        }
       /* The converter's delay is in its own input samples. */
       e->late = dp_RateConverter_get_group_delay (e->rc) / TX_SPC
                 + dp_doppler_channel_get_delay_samples (e->ch) * e->s.chip_rate
                       / FS;
       ok      = dp_wfm_synth_set_dsss_cont (
                     e->syn, code, SF, e->s.chip_rate / SYM_RATE,
-                    DP_WFM_DSSS_DATA_BITS, e->payload, n_sym)
+                    DP_WFM_DSSS_DATA_BITS, e->sent, n * e->period)
                 == 0;
     }
   dp_pn_destroy (pn);
@@ -265,107 +263,88 @@ holder_of (const dp_async_dsss_receiver_status_t *st,
   return out;
 }
 
-/** @brief Measure an emitter's data with the library's BER meter, from the
- *  @p n symbols its receiver gave, @p at the push each came from.
- *
- *  The meter finds where the symbols lie in what the emitter sent by
- *  detecting a marker, a stretch of its data, against a false-alarm limit, or
- *  it refuses. The pushes the symbols came in say where to look. The marker's
- *  phase says whether the symbols are inverted, and the pool has settled
- *  that, so an inverted one is refused. The errors choose neither the place
- *  nor the sign.
- *
- *  One marker is near the stream's start and one near its end. A symbol lost
- *  or repeated between them moves the second, so both must give one lag.
- *
- *  @param ber   The bit error rate over the data symbols, the code-only ones
- *               left out and the first marker too, with its interval.
- *  @return NULL, or what is wrong. */
-static const char *
-read_data (const float complex *sym, const size_t *at, size_t n,
-           const struct source *em, size_t push, dp_ber_interval_t *ber)
+/** @brief The good frames read from one emitter. */
+struct reading
 {
-  const long frame = DP_CCSDS_415_FRAME_SYM;
-  const long only  = DP_CCSDS_415_CODE_ONLY_SYM;
-  if (!n)
-    return "it gave no symbols";
-  /* The symbol sent at the middle of the first push and of the last. */
-  long ends[2];
-  for (int i = 0; i < 2; i++)
-    ends[i] = (long)((((double)at[i ? n - 1 : 0] + 0.5) * (double)push
-                      - (double)em->start)
-                     / FS * SYM_RATE);
-  /* The first marker that is all data and surely read, and the last one. */
-  long lo = ends[0] + SLACK, hi = ends[1] - SLACK - MARKER;
-  if (lo % frame < only)
-    lo += only - lo % frame;
-  else if (lo % frame + MARKER > frame)
-    lo += frame - lo % frame + only;
-  if (hi % frame < only)
-    hi -= hi % frame + MARKER;
-  else if (hi % frame + MARKER > frame)
-    hi -= hi % frame + MARKER - frame;
-  if (lo + MARKER > hi)
-    return "too short for two markers";
-  /* The meter looks for a lag near none, so its truth starts near the
-     stream's first symbol. */
-  const long            base  = ends[0] > SLACK ? ends[0] - SLACK : 0;
-  dp_ber_meter_state_t *meter = dp_ber_meter_create (2, 0, 0.0);
-  const char           *why   = NULL;
-  int                   lag[2];
-  if (!meter
-      || dp_ber_meter_set_truth (meter, em->payload + base,
-                                 em->n_sym - (size_t)base)
-             != DP_OK)
-    why = "the meter takes no truth";
-  /* The first marker last: score() uses the latest. */
-  for (int i = 0; !why && i < 2; i++)
+  size_t receiver; /* the one they came through */
+  size_t count;
+  bool   good[MAX_FRAMES]; /* of the frames it sent */
+};
+
+/** @brief Take in receiver @p i's good frames of the last push: say from the
+ *  spacecraft number whose each is, and hold its data to what that emitter
+ *  sent at that time. 0, or 1 when a check fails. */
+static int
+read_frames (const dp_async_dsss_pool_state_t *pool, size_t i,
+             struct source *const *src, struct reading *got)
+{
+  enum
+  {
+    ROWS = 4
+  };
+  dp_frame_reader_row_t row[ROWS];
+  uint8_t               bits[1024], data[8 * OCTETS];
+  const size_t          n = dp_async_dsss_pool_frames (pool, i, row, ROWS);
+  DP_REQUIRE_FMT (dp_async_dsss_pool_frames_max_out (pool) <= ROWS
+                      && dp_async_dsss_pool_frame_bits_max_out (pool)
+                             <= sizeof bits,
+                  "the frames of a push fit");
+  for (size_t j = 0; j < n; j++)
     {
-      const long t0 = (i ? lo : hi) - base;
-      if (!dp_ber_meter_align (meter, sym, n, (size_t)t0, MARKER, 0, 2 * SLACK,
-                               0.0))
-        why = "its data was not found in the symbols";
-      else if (cos (dp_ber_meter_get_phase (meter)) < 0.0)
-        why = "its symbols are inverted";
-      lag[i] = dp_ber_meter_get_lag (meter);
+      const char  *why = NULL;
+      uint64_t     k   = N_EM;
+      const size_t len = dp_async_dsss_pool_frame_bits (pool, i, j, bits,
+                                                        sizeof bits, &why);
+      DP_REQUIRE_FMT (
+          len
+              && dp_wfm_frame_desc_field (dp_ccsds_415_frame_default (), bits,
+                                          len, "scid", &k, &why)
+                     == 0
+              && k < N_EM,
+          "a frame of no emitter: %s", why ? why : "its number");
+      const struct source *e = src[k];
+      const size_t nth = (size_t)(((double)row[j].at - (double)e->start) / FS
+                                  / ((double)e->period / SYM_RATE));
+      DP_REQUIRE_FMT (
+          dp_async_dsss_pool_frame_data (pool, i, j, data, sizeof data, &why)
+                  == sizeof data
+              && !memcmp (data, e->sent + nth * e->period + e->data_off,
+                          sizeof data),
+          "%s, frame %zu: not the data it sent", EMITTERS[k].name, nth);
+      struct reading *r = &got[k];
+      if (!r->count++)
+        r->receiver = i;
+      DP_REQUIRE_FMT (r->receiver == i, "%s was read by two receivers",
+                      EMITTERS[k].name);
+      DP_REQUIRE_FMT (nth < MAX_FRAMES && !r->good[nth],
+                      "%s, frame %zu: read twice", EMITTERS[k].name, nth);
+      r->good[nth] = true;
     }
-  if (!why && lag[0] != lag[1])
-    why = "a symbol was lost or repeated";
-  if (!why)
-    {
-      const long sent = base + lag[1]; /* sent, for the first one read */
-      for (long f = sent / frame * frame; f < sent + (long)n; f += frame)
-        {
-          const long from = f + only - sent, to = f + frame - sent;
-          dp_ber_meter_score (meter, sym, n, from > 0 ? (size_t)from : 0,
-                              to > 0 ? (size_t)to : 0);
-        }
-      *ber = dp_ber_meter_ber (meter);
-      if (ber->lo >= MAX_BER)
-        why = "too many of its bits are wrong";
-    }
-  dp_ber_meter_destroy (meter);
-  return why;
+  return 0;
 }
 
 int
 main (void)
 {
   uint8_t          code[SF];
-  dp_gold_state_t *gd = dp_gold_create (934, 350, 567, 73, 10);
+  dp_gold_state_t *gd = dp_gold_create (
+      DP_CCSDS_415_GOLD_TAPS_A, DP_CCSDS_415_GOLD_SEED_A_TEST,
+      DP_CCSDS_415_GOLD_TAPS_B, DP_CCSDS_415_GOLD_SEED_B,
+      DP_CCSDS_415_GOLD_STAGES);
   DP_REQUIRE_FMT (gd != NULL, "the Gold generator opens");
   dp_gold_generate (gd, SF, code, SF);
   dp_gold_destroy (gd);
 
-  /* The pool. fade_hold_s arms each receiver's release rule, which is what
-     frees a receiver whose emitter left; the refine stage is on, as it is by
-     default in Python. threads 0 is the pool's own choice: the result does not
-     depend on it. */
+  /* The pool. A receiver whose emitter left is freed once its symbol lock
+     has been down for the hold time, which this demo makes shorter than the
+     0.3 s it comes with. threads 0 is the pool's own choice: the result does
+     not depend on it. */
   const char                 *why  = NULL;
   dp_async_dsss_pool_state_t *pool = dp_async_dsss_pool_create_ccsds415 (
-      code, SF, N_RECEIVERS, CARRIER_HZ, FADE_HOLD_S, 0, true, FS, &why);
-  DP_REQUIRE_FMT (pool != NULL, "the pool opens: %s",
-                  why ? why : "no reason given");
+      code, SF, N_RECEIVERS, CARRIER_HZ, FS, DP_CCSDS_415_SYM_TEST, 0, &why);
+  DP_REQUIRE_FMT (
+      pool && dp_async_dsss_pool_set_fade_hold_s (pool, FADE_HOLD_S) == DP_OK,
+      "the pool opens: %s", why ? why : "no reason given");
   const size_t push   = pool->group; /* 56,000 samples, 5.1 ms */
   const double push_s = (double)push / FS;
 
@@ -383,32 +362,14 @@ main (void)
       dp_wfm_awgn_amplitude ((float)(-10.0 * log10 (FS / SYM_RATE)), 1.0f));
   DP_REQUIRE_FMT (awg != NULL, "the noise opens");
 
-  /* The caller's buffers: one push, its noise, one
-     receiver's symbols (grown to symbols_max_out() when a push needs
-     more), and one row a push of what each receiver holds and its lock. */
-  float complex *x       = malloc (push * sizeof *x);
-  float complex *noise   = malloc (push * sizeof *noise);
-  size_t         sym_cap = 64;
-  float complex *sym     = malloc (sym_cap * sizeof *sym);
+  /* The caller's buffers: one push, its noise, and one row a push of what
+     each receiver holds and its lock. */
+  float complex *x     = malloc (push * sizeof *x);
+  float complex *noise = malloc (push * sizeof *noise);
   int           *held = malloc ((size_t)N_PUSHES * N_RECEIVERS * sizeof *held);
   int *locked = malloc ((size_t)N_PUSHES * N_RECEIVERS * sizeof *locked);
-  DP_REQUIRE_FMT (x && noise && sym && held && locked, "the buffers allocate");
-  /* What each emitter's holder gave while it was on the air, from when the
-     receiver was locked and knew the sign, and the push each symbol came
-     from: at most a symbol and a bit for each it sent. */
-  float complex *own[N_EM];
-  size_t        *own_at[N_EM], own_n[N_EM] = { 0 }, own_cap[N_EM];
-  size_t         own_rx[N_EM] = { 0 }; /* the receiver, from 1; 0 is none */
-  int            ready[N_RECEIVERS] = { 0 }; /* locked and the sign known, as
-                                                the last push left it */
-  for (size_t k = 0; k < N_EM; k++)
-    {
-      own_cap[k] = src[k]->n_sym;
-      own[k]     = malloc (own_cap[k] * sizeof *own[k]);
-      own_at[k]  = malloc (own_cap[k] * sizeof *own_at[k]);
-      DP_REQUIRE_FMT (own[k] && own_at[k], "%s's symbols allocate",
-                      EMITTERS[k].name);
-    }
+  DP_REQUIRE_FMT (x && noise && held && locked, "the buffers allocate");
+  struct reading got[N_EM] = { 0 };
 
   /* ── stream the capture, one group per push ───────────────────────────── */
   for (size_t e = 0; e < N_PUSHES; e++)
@@ -427,52 +388,20 @@ main (void)
 
       (void)dp_async_dsss_pool_push (pool, x, push);
 
-      /* The caller's size for symbols(): the most any receiver emitted. */
-      const size_t need = dp_async_dsss_pool_symbols_max_out (pool);
-      if (need > sym_cap)
-        {
-          float complex *grown = realloc (sym, need * sizeof *sym);
-          DP_REQUIRE_FMT (grown != NULL, "the symbol buffer grows");
-          sym     = grown;
-          sym_cap = need;
-        }
       for (size_t i = 0; i < N_RECEIVERS; i++)
         {
           const dp_async_dsss_receiver_status_t st
               = dp_async_dsss_pool_status (pool, i);
-          const int k                 = holder_of (&st, src, e, push);
-          held[e * N_RECEIVERS + i]   = k;
+          held[e * N_RECEIVERS + i]   = holder_of (&st, src, e, push);
           locked[e * N_RECEIVERS + i] = st.symbol_locked;
-          const size_t n = dp_async_dsss_pool_symbols (pool, i, sym, sym_cap);
-          DP_REQUIRE_FMT (n <= need,
-                          "receiver %zu gave %zu symbols past the bound %zu",
-                          i, n, need);
-          /* An emitter's symbols are those of the first receiver to hold it,
-             from the first push that starts with `locked` up and the sign
-             known until it leaves: the push that finds the sign still holds
-             symbols from before. Nothing is left out after that, even where
-             a flag drops: a missing piece would read as lost symbols. */
-          if (k >= 0 && !own_rx[k] && ready[i])
-            own_rx[k] = i + 1;
-          ready[i] = k >= 0 && st.locked && st.polarity_known;
-          for (size_t m = 0; m < N_EM; m++)
-            {
-              if (own_rx[m] != i + 1 || e >= EMITTERS[m].end)
-                continue;
-              DP_REQUIRE_FMT (own_n[m] + n <= own_cap[m],
-                              "%s gave more than it sent", EMITTERS[m].name);
-              for (size_t j = 0; j < n; j++)
-                {
-                  own[m][own_n[m]]      = sym[j];
-                  own_at[m][own_n[m]++] = e;
-                }
-            }
+          if (read_frames (pool, i, src, got) != 0)
+            return 1;
         }
     }
 
   for (size_t k = 0; k < N_EM; k++)
     DP_REQUIRE_FMT (!dp_wfm_synth_data_ended (src[k]->syn),
-                    "%s's payload ran out before it left", EMITTERS[k].name);
+                    "%s's frames ran out before it left", EMITTERS[k].name);
 
   /* ── the checks, on the rows ──────────────────────────────────────────── */
   const size_t settle = (size_t)(0.5 / push_s);
@@ -515,16 +444,34 @@ main (void)
         }
     }
 
-  /* Each emitter's data is its own, and not inverted. It counts from when the
-     receiver is locked and has settled the sign: symbol lock comes up sooner,
-     while the timing is still settling. */
-  dp_ber_interval_t ber[N_EM] = { 0 };
+  /* The frames read, out of those sent whole after a receiver first had
+     the emitter's symbol lock. One wrong bit in a frame's header, its data
+     or their check fails it. Too many are lost when the whole interval of
+     that count lies above the share that the bit error rate gives. */
+  size_t good[N_EM] = { 0 }, sent[N_EM] = { 0 };
   for (size_t k = 0; k < N_EM; k++)
     {
-      const char *name = EMITTERS[k].name;
-      const char *why
-          = read_data (own[k], own_at[k], own_n[k], src[k], push, &ber[k]);
-      DP_REQUIRE_FMT (why == NULL, "%s: %s", name, why);
+      const struct emitter *em  = &EMITTERS[k];
+      size_t                had = N_PUSHES;
+      for (size_t e = N_PUSHES; e-- > 0;)
+        for (size_t i = 0; i < N_RECEIVERS; i++)
+          if (held[e * N_RECEIVERS + i] == (int)k
+              && locked[e * N_RECEIVERS + i])
+            had = e;
+      const double frame = (double)src[k]->period / SYM_RATE * FS;
+      const double start = (double)src[k]->start;
+      const size_t first
+          = (size_t)ceil (((double)((had + 1) * push) - start) / frame);
+      const size_t last = (size_t)(((double)(em->end * push) - start) / frame);
+      for (size_t n = first; n < last; n++, sent[k]++)
+        good[k] += got[k].good[n];
+      const double ber
+          = dp_ber_theory_ber (2, pow (10.0, (em->esn0_db - LOSS_DB) / 10.0));
+      const double fails = 1.0 - pow (1.0 - ber, 8.0 * (5 + OCTETS + 2));
+      const size_t lost  = sent[k] - good[k];
+      DP_REQUIRE_FMT (dp_ber_confidence (lost, sent[k], 0.999).lo <= fails,
+                      "%s: %zu of %zu frames lost, not %.1f%%", em->name, lost,
+                      sent[k], 100.0 * fails);
     }
 
   /* A departure freed a receiver, and the newcomer took it: the first
@@ -556,22 +503,19 @@ main (void)
           (unsigned long long)pool->released_duplicate,
           EMITTERS[0].esn0_db - EMITTERS[3].esn0_db);
   for (size_t k = 0; k < N_EM; k++)
-    printf ("%s: %zu of %zu data bits wrong, a rate of at most %.1e\n",
-            EMITTERS[k].name, ber[k].errors, ber[k].symbols, ber[k].hi);
+    printf ("%s: %zu of %zu frames read\n", EMITTERS[k].name, good[k],
+            sent[k]);
 
   /* The pool owns its receivers and its search; destroy() frees them all.
      The buffers and the sources are the caller's. */
   dp_async_dsss_pool_destroy (pool);
   free (locked);
   free (held);
-  free (sym);
   free (noise);
   free (x);
   dp_awgn_destroy (awg);
   for (size_t k = 0; k < N_EM; k++)
     {
-      free (own_at[k]);
-      free (own[k]);
       source_close (src[k]);
     }
   printf ("OK\n");

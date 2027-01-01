@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin==1.17.1"]
+build-backend = "maturin"
+
+[project]
+name = "inference-engine"
+dynamic = ["version"]
+description = "Native Rust RDF inference engine with a shared command-line interface"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-APACHE", "LICENSE-MIT"]
+authors = [{name = "DataRoad Inc, Delaware, USA, trading as Legra"}]
+classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
+
+[project.scripts]
+inference-engine = "inference_engine.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/legra-ai/inference-engine"
+Issues = "https://github.com/legra-ai/inference-engine/issues"
+
+[tool.maturin]
+sdist-generator = "git"
+manifest-path = "bindings/python/Cargo.toml"
+python-source = "python"
+module-name = "inference_engine._native"
+features = ["pyo3/extension-module"]
+include = [
+  {path = "tests/**/*", format = "sdist"},
+  {path = "scripts/**/*", format = "sdist"},
+  {path = "Cargo.lock", format = "sdist"},
+  {path = "build.rs", format = "sdist"},
+  {path = "rust-toolchain.toml", format = "sdist"},
+]
+exclude = ["target/**/*", "**/__pycache__/**/*", ".cargo/**/*"]

@@ -60,7 +60,10 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   "lights": {id: "Red"|"Yellow"|"Green"|"Off"|"Unknown"}}`` -- ``t`` is the
   scenario's simulated time (the clock pass/fail conditions report);
   ``control`` only for the ego; ``lights`` only the lights whose state changed
-  since the last written tick (all of them in the first).  A walker's
+  since the last written tick (all of them in the first); ``light_arrows``
+  (``{id: ["left"|"right"|"straight", ...]}``) only those whose arrow lamps lit
+  green changed -- ``[]`` when they went out -- and none lit before the first
+  (:mod:`~autoware_carla_scenario.coordinate.traffic_light_arrows`).  A walker's
   ``vx, vy, vz`` is measured from where it stood the tick before (one
   walking on CARLA's walker controller reports 0), every other actor's is
   what CARLA reports.  An ego's tick
@@ -117,7 +120,9 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
 * ``{"type": "walker_fallen", "frame", "t", "id", "role", "drop", "tilt"}``
   -- a walker was seen fallen over, once per walker.
 * ``{"type": "spawn", "frame", "t", "label", "entity", "id"}`` -- a
-  ``SpawnAction`` brought an entity spawned hidden into the scene.
+  ``SpawnAction`` brought an entity spawned hidden into the scene, or a
+  ``ReplayTrafficAction`` a recorded road user: then with ``track``, its
+  track id in the recording.
 * ``{"type": "despawn", "frame", "t", "label", "entity", "id", "reason"}``
   -- a ``DespawnAction`` (``reason: "action"``), or the run for a walker
   lying fallen (``"fallen"``), took an entity out of the world.
@@ -170,6 +175,7 @@ from .ego_route import EgoRoute
 from .maps.source import redacted_url
 from .kinematics.angle import normalize_angle_deg
 from .kinematics.walker_motion import WalkerVelocities, is_walker
+from .coordinate.traffic_light_arrows import green_arrows
 from .utils.traffic_light import traffic_light_state_name
 from .utils.turn_indicator import turn_indicator_state
 from .waypoint_arrival import WaypointArrival
@@ -461,6 +467,8 @@ class TrajectoryRecorder:
         self._egos: dict[int, Any] = {}
         self._lights: list[Any] = []
         self._shown: dict[int, str] = {}
+        #: The arrows each light was last written with (none until then).
+        self._shown_arrows: dict[int, tuple[str, ...]] = {}
         # Each recorded vehicle's turn indicators as last written; None once
         # the world could not say (its light states are then left out).
         self._indicators: Optional[dict[int, str]] = {}
@@ -897,10 +905,12 @@ class TrajectoryRecorder:
             ),
         )
 
-    def record_spawn(self, label: str, entity: str, actor_id: int) -> None:
+    def record_spawn(
+        self, label: str, entity: str, actor_id: int, track: Optional[str] = None
+    ) -> None:
         """Write that the ``SpawnAction`` labelled *label* brought *entity*
         (its actor *actor_id*, ``-1`` if unknown) into the scene, on the tick
-        last recorded."""
+        last recorded; *track* is the recorded track it replays, if any."""
         if self._out is None:
             return
         self._guarded(
@@ -913,6 +923,7 @@ class TrajectoryRecorder:
                     "label": label,
                     "entity": entity,
                     "id": None if actor_id < 0 else int(actor_id),
+                    **({} if track is None else {"track": track}),
                 }
             ),
         )
@@ -1179,13 +1190,18 @@ class TrajectoryRecorder:
                 continue
             control[str(actor_id)] = [_r(c.throttle), _r(c.steer), _r(c.brake), c.gear]
         changed = {}
+        changed_arrows: dict[str, list[str]] = {}
         for tl in self._lights:
             try:
                 state = _light_state(tl)
+                arrows = green_arrows(tl, tl.state)
             except RuntimeError:
                 continue
             if self._shown.get(tl.id) != state:
                 self._shown[tl.id] = changed[str(tl.id)] = state
+            if self._shown_arrows.get(tl.id, ()) != arrows:
+                self._shown_arrows[tl.id] = arrows
+                changed_arrows[str(tl.id)] = list(arrows)
         record: dict[str, Any] = {
             "type": "tick",
             "frame": snapshot.frame,
@@ -1199,6 +1215,8 @@ class TrajectoryRecorder:
             record["acceleration"] = accelerations
         if changed:
             record["lights"] = changed
+        if changed_arrows:
+            record["light_arrows"] = changed_arrows
         self._emit(record)
         self._record_turn_indicators(world, present, elapsed)
 

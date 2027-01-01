@@ -10,11 +10,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ada.cad import Containment, StepShapeData, check_similarity_matrix
+from ada.cad.mesh import check_density_options
 
 if TYPE_CHECKING:
     import numpy as np
 
     from ada.cad import Mesh, PlanarImprint, ShapeHandle
+    from ada.cad.lines_on_face import FaceWithLines
     from ada.geom import Geometry
     from ada.geom.booleans import BoolOpEnum
     from ada.geom.direction import Direction
@@ -97,7 +99,13 @@ class OccBackend:
         # Import lazily so this class can be referenced (e.g. by tests
         # checking `name`) in environments where pythonocc-core isn't
         # installable. Raise on first instantiation if unavailable.
-        from OCC.Core.Bnd import Bnd_Box
+        try:
+            from OCC.Core.Bnd import Bnd_Box
+        except ImportError:
+            from ada.cad.adacpp_backend import AdacppBackend
+
+            AdacppBackend()  # raises NoCadKernelError where there is no kernel at all
+            raise
         from OCC.Core.BRep import BRep_Tool
         from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
         from OCC.Core.BRepAlgoAPI import (
@@ -127,10 +135,10 @@ class OccBackend:
         from OCC.Core.XCAFDoc import XCAFDoc_DocumentTool
         from OCC.Extend.TopologyUtils import TopologyExplorer
 
+        from ada.occ.meshing import _tessellate_brepmesh, tessellate_default
         from ada.occ.utils import make_box_by_points
         from ada.occ.utils import make_cylinder as _occ_make_cylinder
         from ada.occ.utils import make_sphere as _occ_make_sphere
-        from ada.visit.tessellate import tessellate_shape
 
         self._Bnd_Box = Bnd_Box
         self._brepbndlib = brepbndlib
@@ -158,7 +166,8 @@ class OccBackend:
         self._TColStd_IndexedDataMapOfStringString = TColStd_IndexedDataMapOfStringString
         self._TDocStd_Document = TDocStd_Document
         self._XCAFDoc_DocumentTool = XCAFDoc_DocumentTool
-        self._tessellate_shape = tessellate_shape
+        self._tessellate_default = tessellate_default
+        self._tessellate_brepmesh = _tessellate_brepmesh
         self._make_box_by_points = make_box_by_points
         self._make_cylinder = _occ_make_cylinder
         self._make_sphere = _occ_make_sphere
@@ -269,16 +278,33 @@ class OccBackend:
     def make_sphere(self, radius: float) -> ShapeHandle:
         return self._make_sphere((0, 0, 0), radius)
 
-    def tessellate(self, shape: ShapeHandle, linear_deflection: float = -1.0) -> Mesh:
+    def tessellate(
+        self,
+        shape: ShapeHandle,
+        linear_deflection: float = -1.0,
+        *,
+        angular_deflection: float | None = None,
+        relative: bool = False,
+        quality: float = 1.0,
+        edges: bool = False,
+        parallel: bool = True,
+        empty_ok: bool = False,
+    ) -> Mesh:
         # <= 0: the default tessellation. > 0: an ABSOLUTE chordal deflection in the model's units,
         # as adacpp and this backend's other mesh verbs (write_glb_bytes, ...) read it. It used to be
         # handed to ShapeTesselator as its relative `mesh_quality`, where 0.001 asks for a mesh a
         # thousand times finer than the default -- one call grew a process to ~100 GB.
+        check_density_options(linear_deflection, angular_deflection, relative, quality)
         if linear_deflection <= 0.0:
-            return self._tessellate_shape(shape)
-        from ada.visit.tessellate import _tessellate_brepmesh
-
-        return _tessellate_brepmesh(shape, _deflection_floor(self, shape, linear_deflection), TESS_ANGULAR_RAD, False)
+            return self._tessellate_default(shape, quality, edges, parallel)
+        if edges:
+            raise NotImplementedError("the OCC backend gives edges at the default density only")
+        if relative:
+            floor = max(linear_deflection, TESS_MIN_DEFLECTION_OF_DIAGONAL)
+        else:
+            floor = _deflection_floor(self, shape, linear_deflection)
+        angle = TESS_ANGULAR_RAD if angular_deflection is None else angular_deflection
+        return self._tessellate_brepmesh(shape, floor, angle, relative, parallel)
 
     def tessellate_batch(self, shapes: "list", linear_deflection: float = -1.0):
         # No native batch path under pythonocc; concatenate per-shape meshes into
@@ -1187,6 +1213,12 @@ class OccBackend:
         from ada.occ.imprint_faces_occ import imprint_advanced_faces_occ
 
         return imprint_advanced_faces_occ(advanced_faces, imprint_curves, tolerance)
+
+    def add_lines_to_face(self, face, lines: list, tolerance: float = 1e-5) -> "FaceWithLines":
+        # geometry on the face's surface: the same for both kernels
+        from ada.cad.lines_on_face import add_lines_to_face
+
+        return add_lines_to_face(face, lines, tolerance)
 
     def imprint_planar_faces(
         self,

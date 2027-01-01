@@ -1,2 +1,0 @@
-message: str
-OrderedDict = dict

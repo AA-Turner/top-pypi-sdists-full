@@ -172,3 +172,124 @@ def get_waiting_names(session_id: str) -> "list[str]":
     return [str(entry.get("name") or entry["ref"]) for entry in read_waiting_runs(session_id)]
 
 
+#: Nobody files a chat's waiting runs once its switch is off or read. Its own agent can, in an auto chat (it moves the
+#: switch); else the person, from a terminal.
+LEFT_WAITING = ("{count} of this chat still {wait} on this computer for its project: {names}. Nobody files {them} while "
+                "Probe is {word}. ")
+LEFT_WAITING_AUTO = (
+    LEFT_WAITING + "Don't ask: file {them} yourself before you go on. Run `probe session state inline`, pick the project "
+    "that fits best from `probe project list` (create one only if none fits), run `probe session project set <project>`, "
+    "then `probe session state {back}`.")
+LEFT_WAITING_MANUAL = LEFT_WAITING + "To send {them}, run in a terminal: `{command}`."
+LEFT_WAITING_AGENT_MANUAL = (
+    "Runs of this chat are left waiting. Don't ask and don't switch: the switch is the researcher's. End your reply to "
+    "the researcher with this line, as written: \"{line}\""
+)
+
+
+def make_filing_command(session_id: str) -> str:
+    """What sends this chat's waiting runs, from any terminal, open or closed."""
+    return "probe session project set <project> --session " + session_id
+
+
+def should_agent_file(session_id: str) -> bool:
+    """Are the runs this chat's switch leaves waiting its agent's to file? In an auto chat, unless the person asked for
+    the move (`--manual`): then the switch is theirs, and so is the line. Nor once the chat has a project: what still
+    waits then is another account's (`is_op_unfiled`), which no command of this agent's files."""
+    move = load_agent_move(session_id)
+    return is_auto_chat(session_id) and not (move is not None and move["directed"]) and read_run_home(session_id) is None
+
+
+#: On a run's queued create: the chat's project (`get_session_home_mark`) found set for another Probe server or team.
+HOME_TRIED_KEY = "home_tried"
+
+
+def get_session_home_mark(record: "dict | None") -> "str | None":
+    """A chat's project record (`read_run_home`) as one comparable string, or None while unset: a drain that held a run
+    for it, and the rescue sweep, look again only once it changed (a project set for another server or team stays as
+    unusable as it was)."""
+    return None if record is None else json.dumps(record, sort_keys=True, default=str)
+
+
+def is_op_unfiled(op: dict, record: "dict | None") -> bool:
+    """Does a waiting run's queued create (`op`) have no project, and none coming: its chat has none (`record`), or one
+    found set for another Probe server or team? Any other run is on its way."""
+    if (op.get("create") or {}).get("project"):
+        return False
+    return record is None or op.get(HOME_TRIED_KEY) == get_session_home_mark(record)
+
+
+def find_unfiled_runs(session_id: str) -> "list[dict]":
+    """This chat's waiting runs that nothing sends until someone files them (`is_op_unfiled`)."""
+    record, unfiled = read_run_home(session_id), []
+    for entry in read_waiting_runs(session_id):
+        try:
+            is_unfiled = is_op_unfiled(json.loads(Path(entry["queue"], "ops", entry["op"]).read_text("utf-8")), record)
+        except (OSError, ValueError, AttributeError):  # unreadable: it waits as its chat does
+            is_unfiled = record is None
+        if is_unfiled:
+            unfiled.append(entry)
+    return unfiled
+
+
+def make_left_waiting_line(session_id: str, state: "str | None") -> "str | None":
+    """THE line for a chat whose switch is now `state` (off or read) while runs of it still wait for its project: its
+    agent's where the agent files them (`should_agent_file`), else the person's. None when none wait, all are on their
+    way (`find_unfiled_runs`) or the list can't be read. Never raises: the switch has moved."""
+    try:
+        if state not in (STATE_OFF, STATE_READ_ONLY):
+            return None
+        names = [str(entry.get("name") or entry["ref"]) for entry in find_unfiled_runs(session_id)]
+        if not names:
+            return None
+        is_one = len(names) == 1
+        text = LEFT_WAITING_AUTO if should_agent_file(session_id) else LEFT_WAITING_MANUAL
+        return text.format(count="1 run" if is_one else "%d runs" % len(names), wait="waits" if is_one else "wait",
+                           them="it" if is_one else "them", names=quote_run_names(names),
+                           word="off" if state == STATE_OFF else "read-only", back=state_label(state),
+                           command=make_filing_command(session_id))
+    except Exception:  # noqa: BLE001 -- a line never costs the move
+        return None
+
+
+def make_left_waiting_agent_text(session_id: str, line: str) -> str:
+    """`line` (`make_left_waiting_line`) as the chat's agent hears it: its own, or the person's to pass on."""
+    return line if should_agent_file(session_id) else LEFT_WAITING_AGENT_MANUAL.format(line=line)
+
+
+def _get_changed_at(session_id: str) -> "float | None":
+    """When the switch came to the state it holds: the same state written again (one typed `/probe off` seen in two
+    shapes) is no change."""
+    changed = None
+    for at, state in reversed(load_state_moves(session_id)):
+        if changed is not None and state != changed[1]:
+            break
+        changed = (at, state)
+    return changed[0] if changed else None
+
+
+def claim_left_waiting(session_id: str) -> "bool | None":
+    """Mark the line said for this change of the switch, and of whose it is; True for the first to say it, None when it
+    can't be marked."""
+    key = "left|%s|%s" % (_get_changed_at(session_id), "agent" if should_agent_file(session_id) else "person")
+    last = swap_waiting_told(session_id, key)
+    return None if last is None else last != key
+
+
+def take_left_waiting_text(session_id: str) -> "str | None":
+    """For a hook, when the switch may have moved with nobody told (the agent's own command, whose answer it reads as
+    data; its inline that ended; Probe staff lowered it): the agent's text once per switch change, "" when it was said, None
+    when no run is left waiting."""
+    line = make_left_waiting_line(session_id, session_state(session_id))
+    if line is None:
+        return None
+    return make_left_waiting_agent_text(session_id, line) if claim_left_waiting(session_id) else ""
+
+
+def is_chat_recording(session_id: str) -> bool:
+    """Does Probe still record this chat, as far as this computer can tell, so its waiting runs get a project by
+    themselves? On with its Probe daemon up, or inline and recorded now. False for off, read, closed or unknown."""
+    state = session_state(session_id)
+    if state == STATE_DAEMON:
+        return not is_read_only_seat() and get_daemon_outage(session_id, state) is None
+    return state == STATE_FULL and is_inline(session_id, state) and _is_recorded_now(session_id)

@@ -1,16 +1,20 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
 from unittest import IsolatedAsyncioTestCase
 
 import casbin
@@ -37,6 +41,15 @@ class TestRbacApi(TestCaseBase):
 
         self.assertTrue(e.has_role_for_user("alice", "data2_admin"))
         self.assertFalse(e.has_role_for_user("alice", "data1_admin"))
+
+    def test_clear_policy_clears_role_links(self):
+        e = self.get_enforcer(get_examples("rbac_model.conf"), get_examples("rbac_policy.csv"))
+        self.assertTrue(e.has_role_for_user("alice", "data2_admin"))
+
+        e.clear_policy()
+        e.add_policy("data2_admin", "data2", "read")
+        self.assertFalse(e.has_role_for_user("alice", "data2_admin"))
+        self.assertFalse(e.enforce("alice", "data2", "read"))
 
     def test_add_role_for_user(self):
         e = self.get_enforcer(get_examples("rbac_model.conf"), get_examples("rbac_policy.csv"))
@@ -205,6 +218,29 @@ class TestRbacApi(TestCaseBase):
             sorted(e.get_implicit_permissions_for_user("bob")),
             sorted([["bob", "data2", "write"]]),
         )
+
+    def test_implicit_permissions_api_does_not_expose_internal_rules(self):
+        e = self.get_enforcer(
+            get_examples("rbac_model.conf"),
+            get_examples("rbac_policy.csv"),
+        )
+
+        permissions = e.get_implicit_permissions_for_user("alice")
+        for permission in permissions:
+            permission[0] = "alice"
+
+        self.assertEqual(
+            sorted(e.get_policy()),
+            sorted(
+                [
+                    ["alice", "data1", "read"],
+                    ["bob", "data2", "write"],
+                    ["data2_admin", "data2", "read"],
+                    ["data2_admin", "data2", "write"],
+                ]
+            ),
+        )
+        self.assertTrue(e.enforce("alice", "data2", "read"))
 
     def test_enforce_implicit_permissions_api_with_multiple_policy(self):
         e = self.get_enforcer(
@@ -450,6 +486,48 @@ class TestRbacApi(TestCaseBase):
             e.get_implicit_users_for_resource_by_domain("data2", "domain2"),
         )
 
+        e.add_policy("carol", "domain2", "data1", "read")
+        e.add_policy("manager", "domain2", "data1", "write")
+        e.add_grouping_policy("dave", "manager", "domain2")
+        self.assertEqual(
+            [["alice", "domain1", "data1", "read"], ["alice", "domain1", "data1", "write"]],
+            e.get_implicit_users_for_resource_by_domain("data1", "domain1"),
+        )
+        self.assertEqual(
+            [["carol", "domain2", "data1", "read"], ["dave", "domain2", "data1", "write"]],
+            e.get_implicit_users_for_resource_by_domain("data1", "domain2"),
+        )
+
+        e.add_grouping_policy("leader", "manager", "domain2")
+        e.add_grouping_policy("erin", "leader", "domain2")
+        self.assertEqual(
+            [
+                ["carol", "domain2", "data1", "read"],
+                ["dave", "domain2", "data1", "write"],
+                ["erin", "domain2", "data1", "write"],
+            ],
+            sorted(e.get_implicit_users_for_resource_by_domain("data1", "domain2")),
+        )
+
+        e = self.get_enforcer(
+            get_examples("rbac_with_domain_pattern_model.conf"),
+            get_examples("rbac_with_domain_pattern_policy.csv"),
+        )
+        e.add_named_domain_matching_func("g", casbin.util.key_match)
+        e.add_policy("admin", "*", "data3", "read")
+        self.assertEqual(
+            [["alice", "domain1", "data1", "read"], ["alice", "domain1", "data1", "write"]],
+            e.get_implicit_users_for_resource_by_domain("data1", "domain1"),
+        )
+        self.assertEqual(
+            [["alice", "domain2", "data3", "read"], ["bob", "domain2", "data3", "read"]],
+            sorted(e.get_implicit_users_for_resource_by_domain("data3", "domain2")),
+        )
+
+        e = self.get_enforcer(get_examples("rbac_model.conf"), get_examples("rbac_policy.csv"))
+        with self.assertRaises(ValueError):
+            e.get_implicit_users_for_resource_by_domain("data1", "domain1")
+
     def test_domain_match_model(self):
         e = self.get_enforcer(
             get_examples("rbac_with_domain_pattern_model.conf"),
@@ -467,6 +545,24 @@ class TestRbacApi(TestCaseBase):
         self.assertFalse(e.enforce("bob", "domain2", "data1", "write"))
         self.assertTrue(e.enforce("bob", "domain2", "data2", "read"))
         self.assertTrue(e.enforce("bob", "domain2", "data2", "write"))
+
+    def test_remove_grouping_policy_with_domain_pattern(self):
+        e = self.get_enforcer(
+            get_examples("rbac_with_domain_pattern_model.conf"),
+            get_examples("rbac_with_domain_pattern_policy.csv"),
+        )
+        e.add_named_domain_matching_func("g", casbin.util.key_match)
+        self.assertTrue(e.enforce("alice", "domain1", "data1", "read"))
+        self.assertTrue(e.enforce("bob", "domain2", "data2", "read"))
+
+        e.add_grouping_policy("alice", "admin", "domain1")
+        e.remove_grouping_policy("alice", "admin", "domain1")
+        e.add_grouping_policy("bob", "admin", "*")
+        e.remove_grouping_policy("bob", "admin", "*")
+
+        self.assertTrue(e.enforce("alice", "domain1", "data1", "read"))
+        self.assertTrue(e.enforce("bob", "domain2", "data2", "read"))
+        self.assertFalse(e.enforce("bob", "domain1", "data1", "read"))
 
     def test_set_field_index(self):
         e = self.get_enforcer(

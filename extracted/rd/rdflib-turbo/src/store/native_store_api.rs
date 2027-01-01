@@ -205,10 +205,15 @@ impl NativeStore {
     }
 
     #[new]
-    #[pyo3(signature = (path=None, *, conformance="current"))]
-    pub(super) fn new(py: Python<'_>, path: Option<String>, conformance: &str) -> PyResult<Self> {
+    #[pyo3(signature = (path=None, *, conformance="current", read_only=false))]
+    pub(super) fn new(
+        py: Python<'_>,
+        path: Option<String>,
+        conformance: &str,
+        read_only: bool,
+    ) -> PyResult<Self> {
         let policy = Arc::new(crate::conformance::Policy::resolve(conformance)?);
-        py.detach(|| Self::open_with_policy(path, policy))
+        py.detach(|| Self::open_with_policy(path, read_only, policy))
             .map_err(error)
     }
 
@@ -400,6 +405,10 @@ impl NativeStore {
         let format = format(rdf_format)?;
         py.detach(|| output::dump(self.snapshot()?.iter(), format))
             .map_err(error)
+    }
+
+    fn rdf12_terms(&self, py: Python<'_>, graph: Option<&str>) -> PyResult<output::Rdf12Terms> {
+        py.detach(|| self.first_rdf12_terms(graph)).map_err(error)
     }
 
     #[pyo3(signature = (graph, as_bytes=false))]

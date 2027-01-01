@@ -72,15 +72,16 @@ def MeshCollider(mesh):
     return BulletTriangleMeshShape(output, dynamic=False)
 
 
-
 _line_model = Mesh(vertices=[Vec3(0,0,0), Vec3(0,0,1)], mode='line')
 from ursina.hit_info import HitInfo
 
 def raycast(origin, direction: Vec3 = Vec3(0, 0, 1), distance=9999,
-            traverse_target=None, ignore: list = None, debug=False, color=color.white):
+            traverse_target=scene, ignore: list = None, debug=False, color=color.white, return_hit_only=False):
     world = physics_handler.world
     from_pos = origin
     to_pos = origin + (direction * distance)
+    if traverse_target != scene:
+        raise Exception('ursina.physics.raycast: traverse_target not implemented.')
 
     if not ignore:
         result = world.rayTestClosest(from_pos, to_pos)
@@ -99,6 +100,8 @@ def raycast(origin, direction: Vec3 = Vec3(0, 0, 1), distance=9999,
         valid_hits = [h for h in all_results.getHits() if h.getNode() not in ignored_nodes]
 
         if not valid_hits:
+            if return_hit_only:
+                return False
             return HitInfo()  # no valid hits
 
         valid_hits.sort(key=lambda h: h.getHitFraction())
@@ -106,21 +109,28 @@ def raycast(origin, direction: Vec3 = Vec3(0, 0, 1), distance=9999,
         hit = True
 
     if debug or physics_handler.show_debug:
-        temp = Entity(position=origin, model=copy(_line_model), scale=Vec3(1, 1, min(distance, 9999)), color=color, add_to_scene_entities=1)
+        temp = Entity(position=origin, model=copy(_line_model), scale=Vec3(1, 1, min(distance, 9999)), color=color, add_to_scene_entities=False)
         temp.look_at(to_pos)
         destroy(temp, delay=1/30)
+
+    if return_hit_only:
+        return hit
 
     if not hit:
         return HitInfo(hit=False)
 
+    from panda3d.core import NodePath
+    node = result.getNode()
+    node_path = NodePath(node)
+    normal = result.getHitNormal()
     return HitInfo(
         hit=True,
-        entity=result.getNode(),
-        point=result.getHitPos(),
-        world_point=result.getHitPos(),
+        entity=node_path,
+        point=Vec3(*result.getHitPos()),
+        world_point=Vec3(*result.getHitPos()),
         distance=result.getHitFraction() * distance,
-        normal=result.getHitNormal(),
-        world_normal=result.getHitNormal(),
+        normal=Vec3(*normal),
+        world_normal=Vec3(*node_path.getNetTransform().getMat().xformVec(normal)).normalized(),
         hits=None,
         entities=None
     )
@@ -130,7 +140,7 @@ def raycast(origin, direction: Vec3 = Vec3(0, 0, 1), distance=9999,
 from ursina import Vec2, Default
 @generate_properties_for_class()
 class PhysicsEntity:
-    rb_reserved_args = ('mass', 'kinematic', 'friction', 'mask', 'world', 'lock_axis', 'lock_rotation', 'velocity',
+    rb_reserved_args = ('mass', 'kinematic', 'friction', 'mask', 'world', 'lock_axis', 'lock_rotation', 'velocity', 'gravity',
                 # 'rotation', 'rotation_x', 'rotation_y', 'rotation_z',  # for some reason setting the rigidbody's rotation makes it choppy, so only do it for kinematic bodies..
                 )
     # Copy animation functions from Entity
@@ -159,8 +169,12 @@ class PhysicsEntity:
     look_in_direction = Entity.look_in_direction
     look_at = Entity.look_at
     _list_to_vec = Entity._list_to_vec
+    enable = Entity.enable
+    disable = Entity.disable
+    add_script = Entity.add_script
+    get_descendants = Entity.get_descendants
 
-    def __init__(self, mass=0, kinematic=None, friction=.5, mask=0x1, collider=None, world=physics_handler.world, lock_axis=Vec3.zero, lock_rotation=Vec3.zero,
+    def __init__(self, mass=0, gravity=None, kinematic=None, friction=.5, mask=0x1, collider=None, world=physics_handler.world, lock_axis=Vec3.zero, lock_rotation=Vec3.zero,
             enabled=True,
             # parent=scene,
             **kwargs):
@@ -168,7 +182,7 @@ class PhysicsEntity:
         self.world = world
 
         entity_kwargs = {key : value for key, value in kwargs.items() if key not in __class__.rb_reserved_args}
-        self.entity = Entity(add_to_scene_entities=False, **entity_kwargs)
+        self.entity = Entity(**entity_kwargs)
         # self.entity.wireframe = True
 
         # create an rb node next to the entity and reparent the entity to the rb node, since the rb node should control it.
@@ -182,8 +196,8 @@ class PhysicsEntity:
             self.rb = scene.attachNewNode(self.node) # node path
 
 
-        self.rb.setPythonTag('Entity', self.entity)
-        self.hasPythonTag = self.rb.hasPythonTag
+        # self.rb.setPythonTag('Entity', self.entity)
+        # self.hasPythonTag = self.rb.hasPythonTag
 
         self.collider = collider # set collider before resetting entity, since we need to get scale. we can't scale rb nodes
         if kinematic:
@@ -210,13 +224,20 @@ class PhysicsEntity:
         self.lock_axis = lock_axis
 
         self.enabled = enabled
+
+        # Per-body gravity must be set AFTER the body is attached to the world
+        # (self.enabled = enabled attaches it), otherwise the world gravity
+        # overrides it. See gravity_setter for the scalar/Vec3 handling.
+        if gravity is not None:
+            self.gravity = gravity
+
         self.ignore = False
         self.ignore_input = False
         self.collision = True
         self.eternal = False
         self.ignore_paused = False
+        self.scripts = []
         self.animations = []
-        self.animate = self.entity.animate
         scene.entities.append(self)
         self.forward = self.entity.forward
         self.back = self.entity.back
@@ -237,8 +258,27 @@ class PhysicsEntity:
                 setattr(self, key, value)
 
     def removeNode(self):   # for destroy() compatibility
-        self.world.removeRigidBody(self.node)
-        self.rb.removeNode()
+        if self.node:
+            self.world.removeRigidBody(self.node)
+
+        # detach nodepath
+        if self.rb and not self.rb.isEmpty():
+            self.rb.detachNode()
+
+        # remove all collision shapes (correct way)
+        for i in reversed(range(self.node.getNumShapes())):
+            self.node.removeShape(self.node.getShape(i))
+        # self.node.clearShapes()
+        # destroy visual entity
+        if self.entity:
+            destroy(self.entity)
+        if self in scene.entities:
+            scene.entities.remove(self)
+
+        self.children.clear()
+        self.scripts.clear()
+        self.animations.clear()
+
 
     def parent_target_getter(self):
         return self.entity
@@ -253,6 +293,7 @@ class PhysicsEntity:
     def parent_setter(self, value):
         self._parent = value
         self.rb.reparentTo(value)
+        self.entity.children.append(self) # to make sure that self gets destroyed when parent gets destroyed
 
     def model_getter(self):
         return self.entity.model
@@ -270,7 +311,8 @@ class PhysicsEntity:
     def set_shader_input(self, key, value):
         self.entity.set_shader_input(key, value)
 
-
+    def _ensure_is_not_destroyed(self):
+        return self.entity._ensure_is_not_destroyed()
 
     # for rigidbody
     def position_getter(self):
@@ -309,6 +351,13 @@ class PhysicsEntity:
     def quaternion_setter(self, value):
         self.rb.setQuat(value)
 
+    def world_quaternion_getter(self):
+        return self.entity.world_quaternion
+    def world_quaternion_setter(self, value):
+        self.entity.world_quaternion = value
+
+    def rotation_x_getter(self):
+        return self.rotation.x
     def rotation_x_setter(self, value):
         new_value = self.rotation
         new_value[0] = value
@@ -319,6 +368,8 @@ class PhysicsEntity:
         new_value = self.rotation
         new_value[1] = value
         self.rotation = new_value
+    def rotation_z_getter(self):
+        return self.rotation.z
     def rotation_z_setter(self, value):
         new_value = self.rotation
         new_value[2] = value
@@ -367,11 +418,14 @@ class PhysicsEntity:
     def scale_y_setter(self, value):
         self.scale = Vec3(self.scale.x, value, self.scale.z)
 
+    def _has_enabled_ancestor_getter(self):
+        return self.entity._has_enabled_ancestor
 
     def mass_getter(self):
         return self.node.getMass()
     def mass_setter(self, value):
         self.node.setMass(value)
+        self.node.setActive(True)  # wake the body so a runtime mass change takes effect
 
     def friction_getter(self):
         return self.node.getFriction()
@@ -380,6 +434,16 @@ class PhysicsEntity:
 
     def rotational_friction_setter(self, value):
         self.node.setAngularDamping(value)
+
+    def gravity_getter(self): # Get this body's gravity.
+        return Vec3(*self.node.getGravity())
+
+    def gravity_setter(self, value): # Set gravity using a scalar or Vec3.
+        if isinstance(value, (float, int)):
+            value = Vec3.down * value
+        self._gravity = value
+        self.node.setGravity(value)
+        self.node.setActive(True)  # wake the body so a runtime gravity change takes effect
 
     def lock_axis_setter(self, value:Vec3):
         self._lock_axis = value
@@ -439,8 +503,11 @@ class PhysicsEntity:
             self._collider = MeshCollider(self.entity.model)
 
         elif value == 'sphere':
-            _bounds = self.entity.model_bounds
-            self._collider = SphereCollider(center=_bounds.center-(_bounds.size), radius=_bounds.size.x/2)
+            if self.model:
+                _bounds = self.entity.model_bounds
+                self._collider = SphereCollider(center=_bounds.center-(_bounds.size), radius=_bounds.size.x/2)
+            else:
+                self._collider = SphereCollider()
 
         if self._collider:
             self.node.addShape(self._collider)
@@ -450,6 +517,10 @@ class PhysicsEntity:
     def kinematic_setter(self, value):
         self._kinematic = value
         self.node.setKinematic(value)
+
+    def static_setter(self, value):
+        self._static = value
+        self.node.setStatic(value)
 
     def enabled_getter(self):
         return getattr(self, '_enabled', True)
@@ -464,17 +535,26 @@ class PhysicsEntity:
                 self.world.removeRigidBody(self.node)
 
 
-    # def intersects(self, other):
-    #     result = self.world.contactTest(self.node)
+    def intersects(self, other=None, ignore=None):
+        if not other:
+            result = self.world.contactTest(self.node)
+        else:
+            result = self.world.contactTestPair(self.node, other)
+        # print(result.getNumContacts())
+        if not ignore:
+            return result.getNumContacts() > 0
 
-    #     if not result.getNumContacts():
-    #         return HitInfo()
+        contacts = [result.getContact(i).getNode0() for i in range(result.getNumContacts())]
+        contacts = [e for e in contacts if e not in ignore]
+        return contacts
+        # if not result.getNumContacts():
+        #     return HitInfo()
 
-    #     for i in range(result.getNumContacts()):
-    #         contact = result.getContact(i)
-    #         node0 = contact.getNode0()
-    #         node1 = contact.getNode1()
-    #         if node
+        # for i in range(result.getNumContacts()):
+        #     contact = result.getContact(i)
+        #     node0 = contact.getNode0()
+        #     node1 = contact.getNode1()
+        #     if node
 
 
 
@@ -555,26 +635,28 @@ if __name__ == '__main__':
 
     player = Player(x=10, z=-10)
 
-    Entity = PhysicsEntity
     # Entity(model='cube', color=color.red, collider='box', mass=1)
 
-    ground = Entity(model='cube', origin_y=.5, texture='grass', scale=Vec3(30,1,30), collider='box')
-    cube = Entity(model='cube', texture='white_cube', x=2, y=3, collider='box', color=color.lime, mass=0)
-    cube_with_origin = Entity(model='icosphere', origin=(0,-.5,0), scale=2, x=-1, y=3, z=-3, collider='sphere', color=color.orange, mass=0)
+    ground = PhysicsEntity(model='cube', origin_y=.5, texture='grass', scale=Vec3(30,1,30), collider='box')
+    cube = PhysicsEntity(model='cube', texture='white_cube', x=2, y=3, collider='box', color=color.lime, mass=0)
+    cube_with_origin = PhysicsEntity(model='icosphere', origin=(0,-.5,0), scale=2, x=-1, y=3, z=-3, collider='sphere', color=color.orange, mass=0)
 
-    slope = Entity(model='plane', collider='box', scale=10, x=-8, z=10, rotation_x=-30, y=2, color=color.red)
+    slope = PhysicsEntity(model='plane', collider='box', scale=10, x=-8, z=10, rotation_x=-30, y=2, color=color.red)
 
-    icosphere = Entity(model='icosphere', collider='mesh', scale=4, x=10, z=0, y=2, color=color.violet)
-    icosphere_2 = Entity(model='icosphere', collider='mesh', scale=.5, color=color.green)
+    icosphere = PhysicsEntity(model='icosphere', collider='mesh', scale=4, x=10, z=0, y=2, color=color.violet)
+    icosphere_2 = PhysicsEntity(model='icosphere', collider='mesh', scale=.5, color=color.green)
 
-    e = Entity(z=-2)
-    sphere = Entity(parent=e, model='icosphere', collider='sphere', x=-4, scale=3, color=color.blue, )
-    ground = Entity(model='cube', scale=10, collider='box', x=-8, z=-10, rotation_x=-10, y=-5, color=color.gray, name='ground')
+    e = PhysicsEntity(z=-2)
+    sphere = PhysicsEntity(parent=e, model='icosphere', collider='sphere', x=-4, scale=3, color=color.blue, )
+    moving_platform = PhysicsEntity(model='cube', scale=10, collider='box', x=-8, z=-10, rotation_x=-10, y=-5, color=color.gray, name='ground', kinematic=False, static=False)
+
+    PhysicsEntity.animate_y = Entity.animate_y
+    moving_platform.animate_y(.2, duration=2, curve=curve.in_out_expo_boomerang, loop=True)
 
     camera.fov = 100
 
-    mover = Entity(model='cube', color=color.red)
-    child = Entity(parent=mover, model='cube', origin_y=-.5, scale=2, collider='box', color=color.pink, x=-1)
+    mover = PhysicsEntity(model='cube', color=color.red)
+    child = PhysicsEntity(parent=mover, model='cube', origin_y=-.5, scale=2, collider='box', color=color.pink, x=-1)
 
     def input(key):
         if key == 't':
@@ -602,5 +684,9 @@ if __name__ == '__main__':
     physics_handler.gravity = 50
     physics_handler.show_debug = True
     print('----------------------------', physics_handler.show_debug)
+
+    # Compare bodies with different gravity.
+    PhysicsEntity(model='cube', x=-2, y=8, color=color.orange, mass=1, collider='box', gravity=9.81)
+    PhysicsEntity(model='cube', x=2, y=8, color=color.azure, mass=1, collider='box', gravity=2)
 
     app.run()

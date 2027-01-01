@@ -406,8 +406,25 @@ def document_sweep_dict(document: ScenarioDocument) -> dict[str, Any]:
 
 def _sweep_defaults(document: ScenarioDocument) -> dict[str, Any]:
     """The parameters' defaults as ``sweep.defaults`` holds them, each under
-    its config key: what a case that sets no value reads (#4459)."""
-    return {_param_key(p.name): p.default for p in document.parameters}
+    its config key: what a case that sets no value reads (#4459).
+
+    When a relation reads ``scenario.timeout_seconds``, with the document's
+    own ``timeout_seconds`` (a number) under that key: the run's timeout
+    where the case sets none (a route search's ``timeout`` sets it per
+    match), so a case whose road user takes longer to clear than the run
+    may last is no case."""
+    from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
+
+    defaults: dict[str, Any] = {
+        _param_key(p.name): p.default for p in document.parameters
+    }
+    timeout = document.timeout_seconds
+    reads = document.sweep is not None and any(
+        TIMEOUT_KEY in text for text in document.sweep.relations
+    )
+    if reads and isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
+        defaults[TIMEOUT_KEY] = timeout
+    return defaults
 
 
 def _escaped(tree: Any) -> Any:
@@ -981,7 +998,7 @@ def build_map_group_config(document: ScenarioDocument) -> dict[str, Any] | None:
 
     ``None`` for a document on a built-in group (:func:`own_map_group`).
     Otherwise every key a ``map`` group can set is written, the ones the
-    document leaves empty as ``null`` (``overwrite_xodr`` as ``false``):
+    document leaves empty as ``null`` (the switches as ``false``):
     selecting this group replaces the built-in one, and a key it left out would
     fall back to the base config, not to anything about this map.
     """
@@ -1002,6 +1019,7 @@ def build_map_group_config(document: ScenarioDocument) -> dict[str, Any] | None:
             # document's xodr_path is what the run reads geometry from; a run
             # that does want it installed asks with map.overwrite_xodr=true.
             "overwrite_xodr": False,
+            "generate_xodr": map_ref.generate_xodr,
             "no_3d_model_lanelet_ids": list(map_ref.no_3d_model_lanelet_ids),
         }
     }

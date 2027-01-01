@@ -3,7 +3,7 @@ Type annotations for lambda service Client.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -65,10 +65,14 @@ from .type_defs import (
     CreateFunctionRequestTypeDef,
     CreateFunctionUrlConfigRequestTypeDef,
     CreateFunctionUrlConfigResponseTypeDef,
+    CreateLayerRequestTypeDef,
+    CreateLayerResponseTypeDef,
     DeleteAliasRequestTypeDef,
     DeleteCapacityProviderRequestTypeDef,
     DeleteCapacityProviderResponseTypeDef,
     DeleteCodeSigningConfigRequestTypeDef,
+    DeleteDurableExecutionRequestTypeDef,
+    DeleteDurableExecutionResponseTypeDef,
     DeleteEventSourceMappingRequestTypeDef,
     DeleteFunctionCodeSigningConfigRequestTypeDef,
     DeleteFunctionConcurrencyRequestTypeDef,
@@ -76,6 +80,8 @@ from .type_defs import (
     DeleteFunctionRequestTypeDef,
     DeleteFunctionResponseTypeDef,
     DeleteFunctionUrlConfigRequestTypeDef,
+    DeleteLayerRequestTypeDef,
+    DeleteLayerResponseTypeDef,
     DeleteLayerVersionRequestTypeDef,
     DeleteProvisionedConcurrencyConfigRequestTypeDef,
     DeleteResourcePolicyRequestTypeDef,
@@ -110,6 +116,8 @@ from .type_defs import (
     GetFunctionScalingConfigResponseTypeDef,
     GetFunctionUrlConfigRequestTypeDef,
     GetFunctionUrlConfigResponseTypeDef,
+    GetLayerRequestTypeDef,
+    GetLayerResponseTypeDef,
     GetLayerVersionByArnRequestTypeDef,
     GetLayerVersionPolicyRequestTypeDef,
     GetLayerVersionPolicyResponseTypeDef,
@@ -159,6 +167,7 @@ from .type_defs import (
     ListTagsResponseTypeDef,
     ListVersionsByFunctionRequestTypeDef,
     ListVersionsByFunctionResponseTypeDef,
+    PauseDurableExecutionRequestTypeDef,
     PublishLayerVersionRequestTypeDef,
     PublishLayerVersionResponseTypeDef,
     PublishVersionRequestTypeDef,
@@ -178,6 +187,7 @@ from .type_defs import (
     PutRuntimeManagementConfigResponseTypeDef,
     RemoveLayerVersionPermissionRequestTypeDef,
     RemovePermissionRequestTypeDef,
+    ResumeDurableExecutionRequestTypeDef,
     SendDurableExecutionCallbackFailureRequestTypeDef,
     SendDurableExecutionCallbackHeartbeatRequestTypeDef,
     SendDurableExecutionCallbackSuccessRequestTypeDef,
@@ -196,6 +206,8 @@ from .type_defs import (
     UpdateFunctionEventInvokeConfigRequestTypeDef,
     UpdateFunctionUrlConfigRequestTypeDef,
     UpdateFunctionUrlConfigResponseTypeDef,
+    UpdateLayerRequestTypeDef,
+    UpdateLayerResponseTypeDef,
 )
 from .waiter import (
     FunctionActiveV2Waiter,
@@ -203,6 +215,8 @@ from .waiter import (
     FunctionExistsWaiter,
     FunctionUpdatedV2Waiter,
     FunctionUpdatedWaiter,
+    LayerActiveWaiter,
+    LayerUpdatedWaiter,
     PublishedVersionActiveWaiter,
 )
 
@@ -258,6 +272,8 @@ class Exceptions(BaseClientExceptions):
     ResourceInUseException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ResourceNotReadyException: type[BotocoreClientError]
+    RuntimeAliasDeletedException: type[BotocoreClientError]
+    RuntimeVersionDeletedException: type[BotocoreClientError]
     S3FilesMountConnectivityException: type[BotocoreClientError]
     S3FilesMountFailureException: type[BotocoreClientError]
     S3FilesMountTimeoutException: type[BotocoreClientError]
@@ -406,6 +422,18 @@ class LambdaClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#create_function_url_config)
         """
 
+    async def create_layer(
+        self, **kwargs: Unpack[CreateLayerRequestTypeDef]
+    ) -> CreateLayerResponseTypeDef:
+        """
+        Creates an <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/configuration-layers.html">Lambda
+        layer</a> resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/create_layer.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#create_layer)
+        """
+
     async def delete_alias(
         self, **kwargs: Unpack[DeleteAliasRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -435,6 +463,18 @@ class LambdaClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/delete_code_signing_config.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#delete_code_signing_config)
+        """
+
+    async def delete_durable_execution(
+        self, **kwargs: Unpack[DeleteDurableExecutionRequestTypeDef]
+    ) -> DeleteDurableExecutionResponseTypeDef:
+        """
+        Deletes a completed Lambda <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html">durable
+        execution</a> and its data.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/delete_durable_execution.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#delete_durable_execution)
         """
 
     async def delete_event_source_mapping(
@@ -473,7 +513,7 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[DeleteFunctionConcurrencyRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Removes a concurrent execution limit from a function.
+        Removes a concurrent execution limit from a Lambda Event Function.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/delete_function_concurrency.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#delete_function_concurrency)
@@ -498,6 +538,18 @@ class LambdaClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/delete_function_url_config.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#delete_function_url_config)
+        """
+
+    async def delete_layer(
+        self, **kwargs: Unpack[DeleteLayerRequestTypeDef]
+    ) -> DeleteLayerResponseTypeDef:
+        """
+        Deletes an <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/configuration-layers.html">Lambda
+        layer</a> resource and all of its versions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/delete_layer.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#delete_layer)
         """
 
     async def delete_layer_version(
@@ -628,8 +680,8 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[GetFunctionRequestTypeDef]
     ) -> GetFunctionResponseTypeDef:
         """
-        Returns information about the function or function version, with a link to
-        download the deployment package that's valid for 10 minutes.
+        Returns information about a Lambda Event Function or function version, with a
+        link to download the deployment package that's valid for 10 minutes.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/get_function.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#get_function)
@@ -706,6 +758,16 @@ class LambdaClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/get_function_url_config.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#get_function_url_config)
+        """
+
+    async def get_layer(self, **kwargs: Unpack[GetLayerRequestTypeDef]) -> GetLayerResponseTypeDef:
+        """
+        Gets information about an <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/configuration-layers.html">Lambda
+        layer</a> resource, including its state and description.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/get_layer.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#get_layer)
         """
 
     async def get_layer_version(
@@ -880,7 +942,8 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[ListFunctionEventInvokeConfigsRequestTypeDef]
     ) -> ListFunctionEventInvokeConfigsResponseTypeDef:
         """
-        Retrieves a list of configurations for asynchronous invocation for a function.
+        Retrieves a list of configurations for asynchronous invocation for a Lambda
+        Event Function.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/list_function_event_invoke_configs.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#list_function_event_invoke_configs)
@@ -964,8 +1027,10 @@ class LambdaClient(AioBaseClient):
 
     async def list_tags(self, **kwargs: Unpack[ListTagsRequestTypeDef]) -> ListTagsResponseTypeDef:
         """
-        Returns a function, event source mapping, or code signing configuration's <a
-        href="https://docs.aws.amazon.com/lambda/latest/dg/tagging.html">tags</a>.
+        Returns the <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/tagging.html">tags</a> of a
+        function, event source mapping, code signing configuration, capacity provider,
+        network connector, customer-managed runtime, or layer.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/list_tags.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#list_tags)
@@ -976,11 +1041,23 @@ class LambdaClient(AioBaseClient):
     ) -> ListVersionsByFunctionResponseTypeDef:
         """
         Returns a list of <a
-        href="https://docs.aws.amazon.com/lambda/latest/dg/versioning-aliases.html">versions</a>,
-        with the version-specific configuration of each.
+        href="https://docs.aws.amazon.com/lambda/latest/dg/versioning-aliases.html">versions</a>
+        of a Lambda Event Function, with the version-specific configuration of each.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/list_versions_by_function.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#list_versions_by_function)
+        """
+
+    async def pause_durable_execution(
+        self, **kwargs: Unpack[PauseDurableExecutionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Pauses a running <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html">durable
+        execution</a>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/pause_durable_execution.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#pause_durable_execution)
         """
 
     async def publish_layer_version(
@@ -1001,7 +1078,7 @@ class LambdaClient(AioBaseClient):
         """
         Creates a <a
         href="https://docs.aws.amazon.com/lambda/latest/dg/versioning-aliases.html">version</a>
-        from the current code and configuration of a function.
+        from the current code and configuration of a Lambda Event Function.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/publish_version.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#publish_version)
@@ -1021,8 +1098,8 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[PutFunctionConcurrencyRequestTypeDef]
     ) -> ConcurrencyResponseTypeDef:
         """
-        Sets the maximum number of simultaneous executions for a function, and reserves
-        capacity for that concurrency level.
+        Sets the maximum number of simultaneous executions for a Lambda Event Function,
+        and reserves capacity for that concurrency level.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/put_function_concurrency.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#put_function_concurrency)
@@ -1044,9 +1121,9 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[PutFunctionRecursionConfigRequestTypeDef]
     ) -> PutFunctionRecursionConfigResponseTypeDef:
         """
-        Sets your function's <a
+        Sets the <a
         href="https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html">recursive
-        loop detection</a> configuration.
+        loop detection</a> configuration for a Lambda Event Function.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/put_function_recursion_config.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#put_function_recursion_config)
@@ -1117,6 +1194,18 @@ class LambdaClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#remove_permission)
         """
 
+    async def resume_durable_execution(
+        self, **kwargs: Unpack[ResumeDurableExecutionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Resumes a paused <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html">durable
+        execution</a>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/resume_durable_execution.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#resume_durable_execution)
+        """
+
     async def send_durable_execution_callback_failure(
         self, **kwargs: Unpack[SendDurableExecutionCallbackFailureRequestTypeDef]
     ) -> dict[str, Any]:
@@ -1153,7 +1242,7 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[StopDurableExecutionRequestTypeDef]
     ) -> StopDurableExecutionResponseTypeDef:
         """
-        Stops a running <a
+        Stops a running or paused <a
         href="https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html">durable
         execution</a>.
 
@@ -1167,7 +1256,8 @@ class LambdaClient(AioBaseClient):
         """
         Adds <a
         href="https://docs.aws.amazon.com/lambda/latest/dg/tagging.html">tags</a> to a
-        function, event source mapping, or code signing configuration.
+        function, event source mapping, code signing configuration, capacity provider,
+        network connector, customer-managed runtime, or layer.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/tag_resource.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#tag_resource)
@@ -1179,7 +1269,8 @@ class LambdaClient(AioBaseClient):
         """
         Removes <a
         href="https://docs.aws.amazon.com/lambda/latest/dg/tagging.html">tags</a> from
-        a function, event source mapping, or code signing configuration.
+        a function, event source mapping, code signing configuration, capacity
+        provider, network connector, customer-managed runtime, or layer.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/untag_resource.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#untag_resource)
@@ -1261,10 +1352,22 @@ class LambdaClient(AioBaseClient):
         self, **kwargs: Unpack[UpdateFunctionUrlConfigRequestTypeDef]
     ) -> UpdateFunctionUrlConfigResponseTypeDef:
         """
-        Updates the configuration for a Lambda function URL.
+        Updates the configuration for a function URL of a Lambda Event Function.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/update_function_url_config.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#update_function_url_config)
+        """
+
+    async def update_layer(
+        self, **kwargs: Unpack[UpdateLayerRequestTypeDef]
+    ) -> UpdateLayerResponseTypeDef:
+        """
+        Updates the description of an <a
+        href="https://docs.aws.amazon.com/lambda/latest/dg/configuration-layers.html">Lambda
+        layer</a> resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/update_layer.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#update_layer)
         """
 
     @overload  # type: ignore[override]
@@ -1491,6 +1594,28 @@ class LambdaClient(AioBaseClient):
     def get_waiter(  # type: ignore[override]
         self, waiter_name: Literal["function_updated"]
     ) -> FunctionUpdatedWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/get_waiter.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["layer_active"]
+    ) -> LayerActiveWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lambda/client/get_waiter.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_lambda/client/#get_waiter)
+        """
+
+    @overload  # type: ignore[override]
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["layer_updated"]
+    ) -> LayerUpdatedWaiter:
         """
         Returns an object that can wait for some condition.
 

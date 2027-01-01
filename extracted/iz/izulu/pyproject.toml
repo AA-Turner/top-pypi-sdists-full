@@ -3,13 +3,13 @@ name = "izulu"
 dynamic = ["version"]
 description = "The exceptional library"
 authors = [{ name = "Dima Burmistrov", email = "pyctrl.dev@gmail.com" }]
+license = "X11"
 license-files = ["LICENSE"]
 readme = "README.rst"
 
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 classifiers = [
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -26,17 +26,12 @@ documentation = "https://izulu.readthedocs.io/en/latest/"
 issues = "https://github.com/pyctrl/izulu/issues"
 
 
-[project.optional-dependencies]
-compatibility = ["typing-extensions>=4.5.0"]
-
-
 [dependency-groups]
 dev = [
   "ipython",
   "ruff",
   "mypy",
   "gitlint",
-  "typing-extensions",
   { include-group = "docs" },
   { include-group = "tests" },
 ]
@@ -49,7 +44,6 @@ tests = [
 #rst = ["restructuredtext_lint", "Pygments"]
 ## readme:
 ##   rst
-##   rst-include = `rst_include include <in> <out>`
 ##   docutils = `docutils README.rst README.html`
 
 docs = [
@@ -63,24 +57,22 @@ docs = [
   "sphinx-design",
   "sphinx-favicon",
   "sphinx-togglebutton",
-  # project
-  "setuptools-scm",
 ]
 
 ## release
-build = ["rst-include", "build", "twine"]
+build = ["build", "twine"]
 upload = ["twine"]
 
 
 [build-system]
-requires = ["setuptools>=61.2", "setuptools-scm", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27", "hatch-vcs"]
+build-backend = "hatchling.build"
 
-[tool.setuptools_scm]
+[tool.hatch.version]
+source = "vcs"
 
 
 [tool.ruff]
-target-version = "py39"
 line-length = 79
 extend-exclude = [".git", ".venv", "docs"]
 
@@ -88,53 +80,54 @@ extend-exclude = [".git", ".venv", "docs"]
 preview = true
 extend-select = ["ALL"]
 extend-ignore = [
-  "D10",   # missing documentation
-  "D203",  # 1 of conflicting code-styles
-  "D212",  # 1 of conflicting code-styles
-  "C408",  # allow `dict()` instead of literal
-  "TD003", # don't require issue link
+  "D10",                                          # missing documentation
+  "incorrect-blank-line-before-class-docstring",  # 1 of conflicting code-styles
+  "multiline-docstring-summary-on-separate-line", # 1 of conflicting code-styles
+  "unnecessary-collection-call",                  # allow `dict()` instead of literal
+  "missing-todo-link",
   # Completely disable
   "FIX",
   "CPY",
   # formatter conflict rules
-  "W191",
-  "E111",
-  "E114",
-  "E117",
-  "EM101",
-  "EM102",
-  "D206",
-  "D300",
-  "DOC201",
-  "DOC402",
-  "Q000",
-  "Q001",
-  "Q002",
-  "Q003",
-  "COM812",
-  "COM819",
-  "ISC001",
-  "ISC002",
-  "TRY003",
-  "UP006",
-  "UP007",
-  "UP035",
-  "UP045",
-  "FA100",
+  "tab-indentation",
+  "indentation-with-invalid-multiple",
+  "indentation-with-invalid-multiple-comment",
+  "over-indented",
+  "string-literal-in-exception",
+  "f-string-in-exception",
+  "docstring-tab-indentation",
+  "unconventional-docstring-quotes",
+  "missing-docstring-returns-section",
+  "missing-docstring-yields-section",
+  "bad-quotes-inline-string",
+  "bad-quotes-multiline-string",
+  "bad-quotes-docstring",
+  "avoidable-escaped-quote",
+  "missing-trailing-comma",
+  "unnecessary-trailing-comma",
+  "single-line-implicit-string-concatenation",
+  "multi-line-implicit-string-concatenation",
+  "raise-exception-with-message",
+  "non-pep585-annotation",
+  "non-pep604-annotation-union",
+  "deprecated-import",
+  "non-pep604-annotation-optional",
+  "future-rewritable-type-annotation",
 ]
 
 [tool.ruff.lint.extend-per-file-ignores]
 "**/tests/*" = [
-  "S101",    # allow assert
-  "SLF001",  # allow private member access
-  "ANN",     # annotations not required in tests
-  "PLR0913", # Too many arguments in function definition
-  "PLR0917", # Too many positional arguments
-  "PLC2701", # Private name import
+  "assert",
+  "private-member-access",
+  "ANN",                            # annotations not required in tests
+  "too-many-parameters",
+  "too-many-positional-parameters",
+  "import-private-name",
 ]
-"tests/error/test_dumping.py" = ["S301", "S403"]
+"tests/error/test_dumping.py" = ["suspicious-pickle-usage", "suspicious-pickle-import"]
 
 [tool.ruff.lint.flake8-import-conventions.extend-aliases]
+"datetime" = "dtm"
 "typing" = "t"
 
 [tool.ruff.lint.flake8-import-conventions]
@@ -204,12 +197,6 @@ exclude = ["docs", "tests", ".venv"]
 skip_install = true
 dependency_groups = ["build"]
 commands = [
-  # [
-  #   "rst_include",
-  #   "include",
-  #   "README.tpl.rst",
-  #   "README.rst",
-  # ],
   [
     "python3",
     "-m",
@@ -243,27 +230,29 @@ commands = [
 ]
 
 [tool.tox.env.upload_prod]
-base = ["tool.tox.env.upload_test"]
+base = ["upload_test"]
 set_env.PYPI_REPOSITORY = "pypi"
 
 
 # Tox config
 [tool.tox]
-requires = ["tox>=4.23", "tox-uv>=1.13"]
+requires = ["tox>=4.39", "tox-uv>=1.13"]
 runner = "uv-venv-lock-runner"
 skip_missing_interpreters = true
 env_list = [
-  "py39",
-  "py310",
   "py311",
   "py312",
   "py313",
+  "py314",
+  "py315",
   "fmt-py",
   "fmt-toml",
+  "fmt-readme",
   "lint-py",
   "lint-mypy",
   "lint-toml",
   "lint-yaml",
+  "lint-readme",
   "lint-git",
   "coverage",
 ]
@@ -272,12 +261,14 @@ env_list = [
 fmt = [
   "fmt-py",
   "fmt-toml",
+  "fmt-readme",
 ]
 lint = [
   "lint-py",
   "lint-mypy",
   "lint-toml",
   "lint-yaml",
+  "lint-readme",
   "lint-git",
 ]
 
@@ -333,6 +324,17 @@ deps = ["yamllint"]
 skip_install = true
 commands = [["yamllint", "--strict", { replace = "posargs", default = ["{tox_root}"], extend = true }]]
 
+[tool.tox.env.lint-readme]
+description = "Check README file is up to date"
+dependency_groups = []
+deps = ["hatch-fancy-pypi-readme"]
+skip_install = true
+allowlist_externals = ["diff"]
+commands = [
+  ["python", "-m", "hatch_fancy_pypi_readme", "{tox_root}/readme.toml", "-o", "{env_tmp_dir}/README.rst"],
+  ["diff", "-u", "{tox_root}/README.rst", "{env_tmp_dir}/README.rst"],
+]
+
 [tool.tox.env.lint-git]
 description = "Lint git branch commits"
 skip_install = true
@@ -375,6 +377,13 @@ allowlist_externals = ["taplo"]
 skip_install = true
 commands = [["taplo", "format", { replace = "posargs", extend = true }]]
 
+[tool.tox.env.fmt-readme]
+description = "Render README file"
+dependency_groups = []
+deps = ["hatch-fancy-pypi-readme"]
+skip_install = true
+commands = [["python", "-m", "hatch_fancy_pypi_readme", "{tox_root}/readme.toml", "-o", "{tox_root}/README.rst"]]
+
 [tool.tox.env.docs]
 dependency_groups = ["docs"]
 commands = [
@@ -413,6 +422,5 @@ commands = [
     "{tox_root}/coverage.xml",
     "{tox_root}/dist/",
     "{tox_root}/docs/build/",
-    "{tox_root}/{[project]name}.egg-info/",
   ],
 ]

@@ -1,10 +1,19 @@
-"""Whether a span failed. Its `status` says only that it is over; a tool call can be `completed` and have failed.
+"""Whether an event failed. Its `status` says only that it is over; a tool call can be `completed` and have failed.
 
 Standard library only."""
 
 from __future__ import annotations
 
 from ...compat import StrEnum
+
+
+class TimelineImportSource(StrEnum):
+    """The framework whose raw events a batch carries."""
+
+    #: Mastra's exported events (`@mastra/observability`), sent as the exporter receives them.
+    MASTRA = "mastra"
+    #: Events already shaped as rollout / turn / tool_call (`GenericTimelineEvent`).
+    GENERIC = "generic"
 
 
 class TimelineEventStatus(StrEnum):
@@ -18,7 +27,7 @@ class TimelineEventStatus(StrEnum):
 
 
 class TimelineEventOutcome(StrEnum):
-    """`attributes.outcome`: whether the span's work succeeded, as its producer recorded it."""
+    """`attributes.outcome`: whether the event's work succeeded, as its producer recorded it."""
 
     SUCCEEDED = "succeeded"
     FAILED = "failed"

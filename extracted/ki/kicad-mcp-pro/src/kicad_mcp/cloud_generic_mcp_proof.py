@@ -1,0 +1,137 @@
+"""Check the single-use ticket that must come with every remote MCP mutation.
+
+The ticket arrives over the device-authenticated Connector session. It binds one
+tool call: device, project, session, exact arguments, a short deadline and a
+single use. The local worker's tool surface and the local project stay the
+authority on what may run.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Callable
+from typing import Any
+
+from kicad_mcp.cloud_generic_mcp_bridge import is_generic_cloud_tool_safe, remote_tool_mode
+from kicad_mcp.cloud_readonly_boundary import OperatorProject, VerifiedLocalBinding
+from kicad_mcp.operating_modes import OperatingMode
+from kicad_mcp.tools.router import tools_for_profile
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.I)
+_TOOL = re.compile(r"[a-z][a-z0-9_]{0,127}", re.ASCII)
+_HASH = re.compile(r"[a-f0-9]{64}")
+_KEYS = frozenset(
+    {
+        "kind",
+        "version",
+        "requestId",
+        "deviceId",
+        "projectId",
+        "sessionId",
+        "deadlineUnixMs",
+        "toolName",
+        "argumentsSha256",
+    }
+)
+_DENIED = "mcp_write_ticket_denied"
+
+
+class GenericMcpProofDeniedError(ValueError):
+    """The write ticket or the requested operation cannot be accepted."""
+
+
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    if len(pairs) != len(dict(pairs)):
+        raise GenericMcpProofDeniedError(_DENIED)
+    return dict(pairs)
+
+
+def _reject_nonfinite(_value: str) -> None:
+    raise GenericMcpProofDeniedError(_DENIED)
+
+
+def _strict_json(value: bytes) -> dict[str, Any]:
+    try:
+        parsed = json.loads(
+            value.decode("utf8"),
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_nonfinite,
+        )
+    except (ValueError, TypeError) as exc:
+        raise GenericMcpProofDeniedError(_DENIED) from exc
+    if not isinstance(parsed, dict):
+        raise GenericMcpProofDeniedError(_DENIED)
+    return parsed
+
+
+def verify_generic_mcp_write_ticket(
+    ticket: bytes,
+    *,
+    arguments_json: str,
+    verified: VerifiedLocalBinding,
+    operator_project: OperatorProject,
+    now_unix_ms: int,
+    consume_once: Callable[[str, str], bool],
+) -> dict[str, Any]:
+    """Match exact serialized args, local binding, TTL and replay."""
+    if (
+        not isinstance(ticket, bytes)
+        or not 1 <= len(ticket) <= 2048
+        or not isinstance(arguments_json, str)
+        or not 0 < len(arguments_json.encode("utf8")) <= 32768
+        or type(now_unix_ms) is not int
+        or not callable(consume_once)
+    ):
+        raise GenericMcpProofDeniedError(_DENIED)
+    cmd = _strict_json(ticket)
+    if set(cmd) != _KEYS:
+        raise GenericMcpProofDeniedError(_DENIED)
+    request_id = cmd.get("requestId")
+    tool = cmd.get("toolName")
+    deadline = cmd.get("deadlineUnixMs")
+    args_sha = cmd.get("argumentsSha256")
+    if (
+        cmd.get("kind") != "connector.mcp_tool_write"
+        or type(cmd.get("version")) is not int
+        or cmd.get("version") != 2
+        or any(
+            not isinstance(cmd.get(k), str) or _UUID.fullmatch(cmd[k]) is None
+            for k in ("requestId", "deviceId", "projectId", "sessionId")
+        )
+        or verified.operations != frozenset({"mcp_bridge"})
+        or verified.device_id != operator_project.device_id
+        or verified.project_id != operator_project.project_id
+        or cmd.get("deviceId") != verified.device_id
+        or cmd.get("projectId") != verified.project_id
+        or cmd.get("sessionId") != verified.session_id
+        or type(deadline) is not int
+        or not now_unix_ms < deadline <= now_unix_ms + 10_000
+        or deadline > verified.session_expires_unix_ms
+        or not isinstance(tool, str)
+        or _TOOL.fullmatch(tool) is None
+        or tool not in tools_for_profile("expert")
+        or not is_generic_cloud_tool_safe(tool)
+        or remote_tool_mode(tool) != OperatingMode.WRITE
+        or not isinstance(args_sha, str)
+        or _HASH.fullmatch(args_sha) is None
+        or hashlib.sha256(arguments_json.encode("utf8")).hexdigest() != args_sha
+    ):
+        raise GenericMcpProofDeniedError(_DENIED)
+    args = _strict_json(arguments_json.encode("utf8"))
+    if not isinstance(args, dict):
+        raise GenericMcpProofDeniedError(_DENIED)
+    try:
+        once = consume_once(str(verified.session_id), str(request_id))
+    except Exception as exc:
+        raise GenericMcpProofDeniedError(_DENIED) from exc
+    if once is not True:
+        raise GenericMcpProofDeniedError(_DENIED)
+    return {
+        "toolName": tool,
+        "arguments": args,
+        "requestId": request_id,
+        "projectId": cmd.get("projectId"),
+        "deadlineUnixMs": deadline,
+    }

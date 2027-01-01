@@ -3,7 +3,7 @@ Type annotations for kms service type definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kms/type_defs/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -47,6 +47,7 @@ from .literals import (
     MessageTypeType,
     MultiRegionKeyTypeType,
     OriginTypeType,
+    ResourceOwnerTypeType,
     RotationTypeType,
     SigningAlgorithmSpecType,
     WrappingKeySpecType,
@@ -72,6 +73,8 @@ __all__ = (
     "CreateKeyRequestTypeDef",
     "CreateKeyResponseTypeDef",
     "CustomKeyStoresListEntryTypeDef",
+    "DecapsulateRequestTypeDef",
+    "DecapsulateResponseTypeDef",
     "DecryptRequestTypeDef",
     "DecryptResponseTypeDef",
     "DeleteAliasRequestTypeDef",
@@ -91,6 +94,8 @@ __all__ = (
     "EmptyResponseMetadataTypeDef",
     "EnableKeyRequestTypeDef",
     "EnableKeyRotationRequestTypeDef",
+    "EncapsulateRequestTypeDef",
+    "EncapsulateResponseTypeDef",
     "EncryptRequestTypeDef",
     "EncryptResponseTypeDef",
     "GenerateDataKeyPairRequestTypeDef",
@@ -263,6 +268,12 @@ class EnableKeyRotationRequestTypeDef(TypedDict):
     KeyId: str
     RotationPeriodInDays: NotRequired[int]
 
+class EncapsulateRequestTypeDef(TypedDict):
+    KeyId: str
+    EncapsulationAlgorithm: Literal["ML_KEM"]
+    GrantTokens: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
+
 class GenerateDataKeyPairWithoutPlaintextRequestTypeDef(TypedDict):
     KeyId: str
     KeyPairSpec: DataKeyPairSpecType
@@ -360,6 +371,7 @@ class RotationsListEntryTypeDef(TypedDict):
 class ListKeysRequestTypeDef(TypedDict):
     Limit: NotRequired[int]
     Marker: NotRequired[str]
+    ResourceOwners: NotRequired[Sequence[ResourceOwnerTypeType]]
 
 class ListResourceTagsRequestTypeDef(TypedDict):
     KeyId: str
@@ -415,6 +427,13 @@ class UpdateKeyDescriptionRequestTypeDef(TypedDict):
 class UpdatePrimaryRegionRequestTypeDef(TypedDict):
     KeyId: str
     PrimaryRegion: str
+
+class DecapsulateRequestTypeDef(TypedDict):
+    KeyId: str
+    SharedSecretCiphertextBlob: BlobTypeDef
+    EncapsulationAlgorithm: Literal["ML_KEM"]
+    GrantTokens: NotRequired[Sequence[str]]
+    DryRun: NotRequired[bool]
 
 class EncryptRequestTypeDef(TypedDict):
     KeyId: str
@@ -485,6 +504,12 @@ class CreateGrantResponseTypeDef(TypedDict):
     GrantId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DecapsulateResponseTypeDef(TypedDict):
+    KeyId: str
+    SharedSecret: bytes
+    EncapsulationAlgorithm: Literal["ML_KEM"]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DecryptResponseTypeDef(TypedDict):
     KeyId: str
     Plaintext: bytes
@@ -507,6 +532,13 @@ class DeriveSharedSecretResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 class EmptyResponseMetadataTypeDef(TypedDict):
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class EncapsulateResponseTypeDef(TypedDict):
+    KeyId: str
+    SharedSecret: bytes
+    SharedSecretCiphertextBlob: bytes
+    EncapsulationAlgorithm: Literal["ML_KEM"]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class EncryptResponseTypeDef(TypedDict):
@@ -587,6 +619,7 @@ class GetPublicKeyResponseTypeDef(TypedDict):
     EncryptionAlgorithms: list[EncryptionAlgorithmSpecType]
     SigningAlgorithms: list[SigningAlgorithmSpecType]
     KeyAgreementAlgorithms: list[Literal["ECDH"]]
+    EncapsulationAlgorithms: list[Literal["ML_KEM"]]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class ImportKeyMaterialResponseTypeDef(TypedDict):
@@ -738,6 +771,7 @@ class ListKeyRotationsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListKeysRequestPaginateTypeDef(TypedDict):
+    ResourceOwners: NotRequired[Sequence[ResourceOwnerTypeType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListResourceTagsRequestPaginateTypeDef(TypedDict):
@@ -883,6 +917,7 @@ class KeyMetadataTypeDef(TypedDict):
     EncryptionAlgorithms: NotRequired[list[EncryptionAlgorithmSpecType]]
     SigningAlgorithms: NotRequired[list[SigningAlgorithmSpecType]]
     KeyAgreementAlgorithms: NotRequired[list[Literal["ECDH"]]]
+    EncapsulationAlgorithms: NotRequired[list[Literal["ML_KEM"]]]
     MultiRegion: NotRequired[bool]
     MultiRegionConfiguration: NotRequired[MultiRegionConfigurationTypeDef]
     PendingDeletionWindowInDays: NotRequired[int]

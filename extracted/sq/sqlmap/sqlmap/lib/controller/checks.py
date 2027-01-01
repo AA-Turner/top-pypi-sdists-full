@@ -1,16 +1,18 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import copy
 import logging
+import os
 import random
 import re
 import socket
 import time
+import zlib
 
 from extra.beep.beep import beep
 from lib.core.agent import agent
@@ -24,6 +26,7 @@ from lib.core.common import findDynamicContent
 from lib.core.common import Format
 from lib.core.common import getFilteredPageContent
 from lib.core.common import getLastRequestHTTPError
+from lib.core.common import getPageWordSet
 from lib.core.common import getPublicTypeMembers
 from lib.core.common import getSafeExString
 from lib.core.common import getSortedInjectionTests
@@ -31,6 +34,7 @@ from lib.core.common import hashDBRetrieve
 from lib.core.common import hashDBWrite
 from lib.core.common import intersect
 from lib.core.common import isDigit
+from lib.core.common import isJsonMarking
 from lib.core.common import joinValue
 from lib.core.common import listToStrValue
 from lib.core.common import parseFilePaths
@@ -39,6 +43,7 @@ from lib.core.common import pushValue
 from lib.core.common import randomInt
 from lib.core.common import randomStr
 from lib.core.common import readInput
+from lib.core.common import removeDynamicContent
 from lib.core.common import showStaticWords
 from lib.core.common import singleTimeLogMessage
 from lib.core.common import singleTimeWarnMessage
@@ -46,6 +51,7 @@ from lib.core.common import unArrayizeValue
 from lib.core.common import wasLastResponseDBMSError
 from lib.core.common import wasLastResponseHTTPError
 from lib.core.compat import xrange
+from lib.core.convert import getBytes
 from lib.core.convert import getUnicode
 from lib.core.data import conf
 from lib.core.data import kb
@@ -55,6 +61,7 @@ from lib.core.datatype import InjectionDict
 from lib.core.decorators import stackedmethod
 from lib.core.dicts import FROM_DUMMY_TABLE
 from lib.core.dicts import HEURISTIC_NULL_EVAL
+from lib.core.enums import CONTENT_TYPE
 from lib.core.enums import DBMS
 from lib.core.enums import HASHDB_KEYS
 from lib.core.enums import HEURISTIC_TEST
@@ -77,6 +84,7 @@ from lib.core.settings import BOUNDED_INJECTION_MARKER
 from lib.core.settings import CANDIDATE_SENTENCE_MIN_LENGTH
 from lib.core.settings import CHECK_INTERNET_ADDRESS
 from lib.core.settings import CHECK_INTERNET_CODE
+from lib.core.settings import CONSOLE_LOG_ENV
 from lib.core.settings import DEFAULT_COOKIE_DELIMITER
 from lib.core.settings import DEFAULT_GET_POST_DELIMITER
 from lib.core.settings import DUMMY_NON_SQLI_CHECK_APPENDIX
@@ -88,6 +96,7 @@ from lib.core.settings import HQL_ERROR_REGEX
 from lib.core.settings import INFERENCE_EQUALS_CHAR
 from lib.core.settings import LDAP_ERROR_REGEX
 from lib.core.settings import ODATA_ERROR_REGEX
+from lib.core.settings import ORM_ERROR_REGEX
 from lib.core.settings import SPARQL_ERROR_REGEX
 from lib.core.settings import SSTI_ERROR_REGEX
 from lib.core.settings import XPATH_ERROR_REGEX
@@ -97,13 +106,18 @@ from lib.core.settings import IPS_WAF_CHECK_PAYLOAD
 from lib.core.settings import IPS_WAF_CHECK_RATIO
 from lib.core.settings import IPS_WAF_CHECK_TIMEOUT
 from lib.core.settings import MAX_DIFFLIB_SEQUENCE_LENGTH
+from lib.core.settings import MAX_DYNAMIC_MARKINGS_CHECK
+from lib.core.settings import MAX_TOLERABLE_DYNAMICITY_LENGTH
+from lib.core.settings import MAX_PAGE_WORDS
 from lib.core.settings import MAX_STABILITY_DELAY
+from lib.core.settings import MIN_UNCHANGED_SIMILARITY
 from lib.core.settings import NON_SQLI_CHECK_PREFIX_SUFFIX_LENGTH
 from lib.core.settings import NOSQL_ERROR_REGEX
 from lib.core.settings import NULL_CONNECTION_LENGTH_TOLERANCE_HIGH
 from lib.core.settings import NULL_CONNECTION_LENGTH_TOLERANCE_LOW
 from lib.core.settings import NULL_CONNECTION_SKIP_READ_MIN_LENGTH
 from lib.core.settings import PRECONNECT_INCOMPATIBLE_SERVERS
+from lib.core.settings import REFLECTED_VALUE_MARKER
 from lib.core.settings import SINGLE_QUOTE_MARKER
 from lib.core.settings import SLEEP_TIME_MARKER
 from lib.core.settings import SUHOSIN_MAX_VALUE_LENGTH
@@ -118,15 +132,60 @@ from lib.request.comparison import comparison
 from lib.request.inject import checkBooleanExpression
 from lib.request.templates import getPageTemplate
 from lib.utils.dialect import dialectCheckDbms
+from lib.utils.nonsql import blockedStatus
 from lib.techniques.union.test import unionTest
 from lib.techniques.union.use import configUnion
 from thirdparty import six
 from thirdparty.six.moves import http_client as _http_client
 
+def chooseMatchString(candidates):
+    """
+    Chooses the most reliable option '--string' value from the given candidates
+
+    Note: value of length 1 (e.g. --string=5) could cause trouble, especially in error message pages with partially
+    reflected payload content, while short ones and numbers (e.g. --string=37) are occasionally found in response
+    headers (e.g. Date) and make a False response look like a True one
+
+    >>> chooseMatchString(["37", "in", "1998", "luther", "blisset", "x"]) == "luther"
+    True
+    >>> chooseMatchString(["37", "x", "a-b"]) == "37"
+    True
+    """
+
+    candidates = sorted(candidates, key=len)
+
+    for regex in (r"\A[^\W\d]{4,}\Z", r"\A\w{2,}\Z"):
+        for candidate in candidates:
+            if re.match(regex, candidate):
+                return candidate
+
+    return candidates[-1]
+
+def preferMatchStrings(candidates, value=None):
+    """
+    Returns candidates for option '--string' without those being a part of the page for an invalid statement or of the parameter's
+    value (if any left), as such (e.g. default or reflected) content would make a False response look like a True one
+
+    >>> kb.heuristicPage = "<b>luther</b>"; preferMatchStrings(["luther", "blisset"]) == ["blisset"]
+    True
+    >>> preferMatchStrings(["luther"]) == ["luther"]
+    True
+    >>> preferMatchStrings(["wu", "ming"], "ming") == ["wu"]
+    True
+    >>> kb.heuristicPage = None
+    """
+
+    retVal = [_ for _ in candidates if _ not in (kb.heuristicPage or "")] or list(candidates)
+
+    return [_ for _ in retVal if _ not in (value or "")] or retVal
+
 def checkSqlInjection(place, parameter, value):
     # Store here the details about boundaries and payload used to
     # successfully inject
     injection = InjectionDict()
+
+    # Values to be restored at the end (Note: automatically chosen ones are related only to this parameter and stored inside of injection.conf)
+    switches = (conf.string, conf.notString, conf.code)
 
     # Localized thread data needed for some methods
     threadData = getCurrentThreadData()
@@ -147,6 +206,7 @@ def checkSqlInjection(place, parameter, value):
     paramType = conf.method if conf.method not in (None, HTTPMETHOD.GET, HTTPMETHOD.POST) else place
     tests = getSortedInjectionTests()
     seenPayload = set()
+    checkedDbms = False
 
     kb.data.setdefault("randomInt", str(randomInt(10)))
     kb.data.setdefault("randomStr", str(randomStr(10)))
@@ -163,7 +223,9 @@ def checkSqlInjection(place, parameter, value):
                 # or via DBMS-specific payload) and boolean-based blind has been identified
                 # then attempt to identify with a simple DBMS specific boolean-based
                 # test what the DBMS may be
-                if not injection.dbms and PAYLOAD.TECHNIQUE.BOOLEAN in injection.data:
+                if not checkedDbms and not injection.dbms and PAYLOAD.TECHNIQUE.BOOLEAN in injection.data:
+                    checkedDbms = True  # Note: only once per injection as (inconclusive) checks are not worth repeating before each of the remaining tests
+
                     if not Backend.getIdentifiedDbms() and kb.heuristicDbms is None and not kb.droppingRequests:
                         kb.heuristicDbms = heuristicCheckDbms(injection)
 
@@ -201,7 +263,7 @@ def checkSqlInjection(place, parameter, value):
                 msg += " and " if conf.level < 5 and conf.risk < 3 else ""
                 msg += "risk (%d)" % conf.risk if conf.risk < 3 else ""
                 msg += " values? [Y/n]" if conf.level < 5 and conf.risk < 3 else " value? [Y/n]"
-                kb.extendTests = (Backend.getErrorParsedDBMSes() or [kb.heuristicDbms]) if readInput(msg, default='Y', boolean=True) else []
+                kb.extendTests = (Backend.getErrorParsedDBMSes() or ([kb.heuristicDbms] if kb.heuristicDbms else arrayizeValue(injection.dbms))) if readInput(msg, default='Y', boolean=True) else []
 
             title = test.title
             kb.testType = stype = test.stype
@@ -260,7 +322,7 @@ def checkSqlInjection(place, parameter, value):
             # Skip test if the user's wants to test only for a specific
             # technique
             if conf.technique and isinstance(conf.technique, list) and stype not in conf.technique:
-                debugMsg = "skipping test '%s' because user " % title
+                debugMsg = "skipping test '%s' because the user " % title
                 debugMsg += "specified testing of only "
                 debugMsg += "%s techniques" % " & ".join(PAYLOAD.SQLINJECTION[_] for _ in conf.technique)
                 logger.debug(debugMsg)
@@ -335,7 +397,7 @@ def checkSqlInjection(place, parameter, value):
             # If the user did not decide to extend the tests to all
             # DBMS-specific or the test payloads is not specific to the
             # identified DBMS, then only test for it if both level and risk
-            # are below the corrisponding configuration's level and risk
+            # are below the corresponding configuration's level and risk
             # values
             if not conf.testFilter and not (kb.extendTests and intersect(payloadDbms, kb.extendTests, True)):
                 # Skip test if the risk is higher than the provided (or default)
@@ -411,7 +473,9 @@ def checkSqlInjection(place, parameter, value):
                 # Skip boundary if the level is higher than the provided (or
                 # default) value
                 # Parse boundary's <level>
-                if boundary.level > conf.level and not (kb.extendTests and intersect(payloadDbms, kb.extendTests, True)):
+                # Note: already identified boundary has to be used for the rest of the tests (e.g. generic UNION ones),
+                # regardless of its level (e.g. when found with DBMS-specific payload because of extended tests)
+                if boundary.level > conf.level and not (kb.extendTests and intersect(payloadDbms, kb.extendTests, True)) and (injection.prefix, injection.suffix, injection.ptype) != (boundary.prefix or "", boundary.suffix or "", boundary.ptype):
                     continue
 
                 # Skip boundary if it does not match against test's <clause>
@@ -555,7 +619,7 @@ def checkSqlInjection(place, parameter, value):
                                         seqMatcher.set_seq2(falsePage or "")
                                         ratio *= seqMatcher.quick_ratio()
 
-                                    if ratio == 1.0:
+                                    if ratio == 1.0 and falseCode in (kb.originalCode, None):
                                         continue
                                 except:
                                     pass
@@ -570,7 +634,7 @@ def checkSqlInjection(place, parameter, value):
                                 kb.trueLength = threadData.lastComparisonPageLength if kb.nullConnection else len(truePage)
                                 trueResult = True
 
-                            if trueResult and not (truePage == falsePage and not any((kb.nullConnection, conf.code))):
+                            if trueResult and not (truePage == falsePage and trueCode == falseCode and not any((kb.nullConnection, conf.code, conf.string, conf.notString, conf.regexp))):
                                 # Perform the test's False request
                                 falseResult = Request.queryPage(genCmpPayload(), place, raise404=False)
 
@@ -596,22 +660,35 @@ def checkSqlInjection(place, parameter, value):
                                     injectable = True
 
                                 elif (threadData.lastComparisonRatio or 0) > UPPER_RATIO_BOUND and not any((conf.string, conf.notString, conf.regexp, conf.code, conf.lengths, conf.titles, kb.nullConnection)):
-                                    originalSet = set(getFilteredPageContent(kb.pageTemplate, True, "\n").split("\n"))
-                                    trueSet = set(getFilteredPageContent(truePage, True, "\n").split("\n"))
-                                    falseSet = set(getFilteredPageContent(falsePage, True, "\n").split("\n"))
+                                    originalSet, trueSet, falseSet = (set(getFilteredPageContent(removeDynamicContent(_), True, "\n").split("\n")) for _ in (kb.pageTemplate, truePage, falsePage))
 
                                     if threadData.lastErrorPage and threadData.lastErrorPage[1]:
                                         errorSet = set(getFilteredPageContent(threadData.lastErrorPage[1], True, "\n").split("\n"))
                                     else:
                                         errorSet = set()
 
+                                    # Note: original value being reflected (e.g. "ID: 1") is the only difference in case of reflected payload
+                                    if originalSet != trueSet and where == PAYLOAD.WHERE.ORIGINAL and value and REFLECTED_VALUE_MARKER in truePage:
+                                        _ = set(getFilteredPageContent(removeDynamicContent(truePage.replace(REFLECTED_VALUE_MARKER, value)), True, "\n").split("\n"))
+                                        if _ == originalSet:
+                                            trueSet = _
+
+                                    # Note: changing numbers (e.g. counters or time) which were not possible to be marked as a dynamic content
+                                    numeric = originalSet != trueSet
+                                    if numeric:
+                                        originalSet, trueSet, falseSet, errorSet = (set(re.sub(r"\d+", "0", _) for _ in current) for current in (originalSet, trueSet, falseSet, errorSet))
+
+                                    # Note: difference can be found inside of HTML tags only (e.g. value of a form field)
+                                    if originalSet == trueSet == falseSet:
+                                        originalSet, trueSet, falseSet = (set(re.findall(r"[^\W\d_]{4,}", removeDynamicContent(_) or "")) for _ in (kb.pageTemplate, truePage, falsePage))
+
                                     if originalSet == trueSet != falseSet:
                                         candidates = trueSet - falseSet - errorSet
 
                                         if candidates:
-                                            candidates = sorted(candidates, key=len)
+                                            candidates = sorted(preferMatchStrings(candidates, value), key=len)
                                             for candidate in candidates:
-                                                if re.match(r"\A[\w.,! ]+\Z", candidate) and ' ' in candidate and candidate.strip() and len(candidate) > CANDIDATE_SENTENCE_MIN_LENGTH:
+                                                if re.match(r"\A[\w.,! ]+\Z", candidate) and ' ' in candidate and candidate.strip() and len(candidate) > CANDIDATE_SENTENCE_MIN_LENGTH and candidate in trueRawResponse:
                                                     suggestion = conf.string = candidate
                                                     injectable = True
 
@@ -620,6 +697,65 @@ def checkSqlInjection(place, parameter, value):
 
                                                     break
 
+                                        # Note: small difference (e.g. single table cell) inside of a large page is below the sensitivity of the comparison engine
+                                        if not injectable and (kb.pageStable or kb.dynamicMarkings or numeric):
+                                            for positive in (True, False):
+                                                present, missing = (trueRawResponse,), (falseRawResponse, threadData.lastComparisonPage or "")
+                                                if not positive:
+                                                    present, missing = missing, present
+
+                                                candidates = " ".join((trueSet - falseSet - errorSet) if positive else (falseSet - trueSet)).split()
+                                                candidates = [_ for _ in candidates if re.match(r"\A[^\W\d]{4,}\Z", _) and all(_ in __ for __ in present) and not any(_ in __ for __ in missing)]
+
+                                                if candidates:
+                                                    suggestion = chooseMatchString(preferMatchStrings(candidates, value) if positive else candidates)
+                                                    injectable = True
+
+                                                    if positive:
+                                                        conf.string = suggestion
+                                                    else:
+                                                        conf.notString = suggestion
+
+                                                    infoMsg = "%sparameter '%s' appears to be '%s' injectable (with --%s=\"%s\")" % ("%s " % paramType if paramType != parameter else "", parameter, title, "string" if positive else "not-string", repr(suggestion).lstrip('u').strip("'"))
+                                                    logger.info(infoMsg)
+
+                                                    break
+
+                            # Note: random content (e.g. advertisements) makes the similarity of pages unreliable, contrary to a text specific for a True one
+                            if not (kb.pageStable if injectable else kb.negativeLogic) and not any((conf.string, conf.notString, conf.regexp, conf.code, conf.lengths, conf.titles, kb.nullConnection)):
+                                candidates = [_ for _ in preferMatchStrings(set(getFilteredPageContent(kb.originalPage or "", True, "\n").split("\n")), value) if re.search(r"[^\W\d]{4,}", _)]
+
+                                if not injectable:
+                                    candidates = [_ for _ in candidates if _ in truePage and _ not in falsePage]
+
+                                for positive in (True, False):
+                                    # Note: text specific for a False one (e.g. "no results") has to be a part of the page for an invalid statement too, as it would look like a True one otherwise
+                                    if not positive:
+                                        candidates = [_ for _ in set(getFilteredPageContent(falsePage, True, "\n").split("\n")) if re.search(r"[^\W\d]{4,}", _) and _ not in truePage and _ in (kb.heuristicPage or "")]
+
+                                    for i in xrange(6 if positive else 10):
+                                        if candidates:
+                                            page = Request.queryPage(genCmpPayload() if i % 2 else reqPayload, place, content=True, raise404=False)[0] or ""
+                                            candidates = [_ for _ in candidates if (_ in page) == ((i % 2 == 0) == positive)]
+
+                                    if candidates:
+                                        break
+
+                                if candidates:
+                                    suggestion = max(candidates, key=len)
+                                    injectable = True
+
+                                    if positive:
+                                        conf.string = suggestion
+                                    else:
+                                        conf.notString = suggestion
+
+                                    infoMsg = "%sparameter '%s' appears to be '%s' injectable (with --%s=\"%s\")" % ("%s " % paramType if paramType != parameter else "", parameter, title, "string" if positive else "not-string", repr(suggestion).lstrip('u').strip("'"))
+                                    logger.info(infoMsg)
+                                elif injectable and not all(bool(Request.queryPage(genCmpPayload() if i % 2 else reqPayload, place, raise404=False)) == (i % 2 == 0) for i in xrange(4)):
+                                    injectable = False      # Note: accidental match, where other boundaries could be the right ones
+                                    continue
+
                             if injectable:
                                 # WAF/IPS block-artifact guard: a TRUE condition (the always-true payload that
                                 # mimics a legitimate request) coming back with a blocked HTTP status (e.g. 403)
@@ -627,10 +763,11 @@ def checkSqlInjection(place, parameter, value):
                                 # A real boolean injection's TRUE condition reproduces the normal page, so this
                                 # status-code asymmetry is the classic false positive - refuse it here.
                                 if not kb.negativeLogic and trueCode in WAF_BLOCK_HTTP_CODES and (falseCode or 0) < 400 and (kb.heuristicCode or 200) < 400:
-                                    warnMsg = "%sparameter '%s' TRUE/FALSE responses differ only by a blocked HTTP %d vs %s status, " % ("%s " % paramType if paramType != parameter else "", parameter, trueCode, falseCode)
-                                    warnMsg += "which is characteristic of a WAF/IPS block rather than a SQL injection; skipping as a likely false positive"
+                                    warnMsg = "%sparameter '%s' True/False responses differ only by HTTP status code (%d vs %s), " % ("%s " % paramType if paramType != parameter else "", parameter, trueCode, falseCode)
+                                    warnMsg += "skipping as a likely WAF/IPS false positive"
                                     logger.warning(warnMsg)
                                     injectable = False
+                                    conf.string, conf.notString, conf.code = switches
                                     continue
 
                                 if kb.pageStable and not any((conf.string, conf.notString, conf.regexp, conf.code, conf.lengths, conf.titles, kb.nullConnection)):
@@ -654,13 +791,14 @@ def checkSqlInjection(place, parameter, value):
 
                                         candidates = filterNone(_.strip() if _.strip() in trueRawResponse and _.strip() not in falseRawResponse else None for _ in (trueSet - falseSet - errorSet))
 
-                                        if candidates:
-                                            candidates = sorted(candidates, key=len)
-                                            for candidate in candidates:
-                                                if re.match(r"\A\w{2,}\Z", candidate):  # Note: length of 1 (e.g. --string=5) could cause trouble, especially in error message pages with partially reflected payload content
-                                                    break
+                                        # Note: random value returned by the payload itself (e.g. ;SELECT (CASE WHEN ... THEN 1051 ...)) is different in each of them
+                                        candidates = [_ for _ in candidates if _ in (value or "") or _ not in re.findall(r"\w+", fstPayload)]
 
-                                            suggestion = conf.string = candidate
+                                        # Note: single character (e.g. --string=5) is easily found in other pages too (e.g. error message for an invalid statement)
+                                        candidates = [_ for _ in candidates if len(_) > 1]
+
+                                        if candidates:
+                                            suggestion = conf.string = chooseMatchString(preferMatchStrings(candidates, value))
 
                                             infoMsg = "%sparameter '%s' appears to be '%s' injectable (with --string=\"%s\")" % ("%s " % paramType if paramType != parameter else "", parameter, title, repr(conf.string).lstrip('u').strip("'"))
                                             logger.info(infoMsg)
@@ -887,6 +1025,7 @@ def checkSqlInjection(place, parameter, value):
                     delattr(test.request, "_columns")
                 tests.insert(0, test)
             elif choice == 'N':
+                conf.string, conf.notString, conf.code = switches
                 return None
             elif choice == 'E':
                 kb.endDetection = True
@@ -918,6 +1057,8 @@ def checkSqlInjection(place, parameter, value):
     if injection and NOTE.FALSE_POSITIVE_OR_UNEXPLOITABLE not in injection.notes:
         checkSuhosinPatch(injection)
         checkFilteredChars(injection)
+
+    conf.string, conf.notString, conf.code = switches
 
     return injection
 
@@ -954,7 +1095,8 @@ def heuristicCheckDbms(injection):
 
         if result:
             if not checkBooleanExpression("(SELECT '%s'%s)=%s%s%s" % (randStr1, FROM_DUMMY_TABLE.get(dbms, ""), SINGLE_QUOTE_MARKER, randStr2, SINGLE_QUOTE_MARKER)):
-                retVal = dbms
+                if not checkBooleanExpression("%d %d" % (randomInt(), randomInt())):  # Note: otherwise, invalid statements are evaluated to True (i.e. nothing can be concluded)
+                    retVal = dbms
                 break
 
     Backend.flushForcedDbms()
@@ -976,8 +1118,9 @@ def checkFalsePositives(injection):
     """
 
     retVal = True
+    invalidRatio = None
 
-    if all(_ in (PAYLOAD.TECHNIQUE.BOOLEAN, PAYLOAD.TECHNIQUE.TIME, PAYLOAD.TECHNIQUE.STACKED) for _ in injection.data) or (len(injection.data) == 1 and PAYLOAD.TECHNIQUE.UNION in injection.data and "Generic" in injection.data[PAYLOAD.TECHNIQUE.UNION].title):
+    if all(_ in (PAYLOAD.TECHNIQUE.BOOLEAN, PAYLOAD.TECHNIQUE.TIME, PAYLOAD.TECHNIQUE.STACKED) or (_ == PAYLOAD.TECHNIQUE.UNION and "Generic" in injection.data[_].title) for _ in injection.data):
         pushValue(kb.injection)
 
         infoMsg = "checking if the injection point on %s " % injection.place
@@ -989,7 +1132,12 @@ def checkFalsePositives(injection):
 
         kb.injection = injection
 
-        for level in xrange(conf.level):
+        # Note: same as in detection (i.e. UNION query made for a wrong DBMS would fail)
+        if PAYLOAD.TECHNIQUE.UNION in injection.data and not Backend.getIdentifiedDbms():
+            Backend.forceDbms(kb.heuristicDbms or kb.heuristicExtendedDbms)
+
+        # Note: page with a random content (e.g. A/B testing) passes a single round in 1 out of 64 cases
+        for level in xrange(max(conf.level, 2 if PAYLOAD.TECHNIQUE.BOOLEAN in injection.data else 1)):
             while True:
                 randInt1, randInt2, randInt3 = (_() for j in xrange(3))
 
@@ -1020,19 +1168,47 @@ def checkFalsePositives(injection):
                 retVal = False
                 break
 
+            elif checkBooleanExpression("%d-%d%s%d" % (randInt1, randInt1, INFERENCE_EQUALS_CHAR, randInt1)):    # this must not be evaluated to True (e.g. full-text search ignoring repeated words)
+                retVal = False
+                break
+
             elif not checkBooleanExpression("%d%s%d" % (randInt2, INFERENCE_EQUALS_CHAR, randInt2)):    # this must be evaluated to True
                 retVal = False
                 break
 
             elif checkBooleanExpression("%d %d" % (randInt3, randInt2)):                                # this must not be evaluated to True (invalid statement)
                 retVal = False
+                invalidRatio = getCurrentThreadData().lastComparisonRatio
                 break
 
+        kb.injection = popValue()
+        Backend.flushForcedDbms()
+
         if not retVal:
+            if PAYLOAD.TECHNIQUE.UNION in injection.data and len(injection.data) > 1:
+                debugMsg = "UNION query is not usable. Rechecking without it"
+                logger.debug(debugMsg)
+
+                del injection.data[PAYLOAD.TECHNIQUE.UNION]
+                return checkFalsePositives(injection)
+
+            data = injection.data.get(PAYLOAD.TECHNIQUE.BOOLEAN)
+
+            # Note: match ratio comes from a page for some other error (i.e. of random length), hence, page for an invalid statement can be a bit more similar to the original one (while still being different)
+            if data and data.get("matchRatio") is not None and data.matchRatio < (invalidRatio or 0) <= UPPER_RATIO_BOUND and data.where != PAYLOAD.WHERE.NEGATIVE and not any((conf.string, conf.notString, conf.regexp, conf.code, conf.lengths, kb.nullConnection)):
+                data.matchRatio = invalidRatio
+                logger.debug("adjusting match ratio for current parameter to %.3f" % data.matchRatio)
+                return checkFalsePositives(injection)
+
+            if PAYLOAD.TECHNIQUE.BOOLEAN in injection.data and len(injection.data) > 1:
+                debugMsg = "boolean-based blind is not usable. Rechecking without it"
+                logger.debug(debugMsg)
+
+                del injection.data[PAYLOAD.TECHNIQUE.BOOLEAN]  # Note: e.g. page for an invalid statement being the same as for a True one
+                return checkFalsePositives(injection)
+
             warnMsg = "false positive or unexploitable injection point detected"
             logger.warning(warnMsg)
-
-        kb.injection = popValue()
 
     return retVal
 
@@ -1081,7 +1257,8 @@ def checkFilteredChars(injection):
 
     # inference techniques depend on character '>'
     if not any(_ in injection.data for _ in (PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.QUERY)):
-        if not checkBooleanExpression("%d>%d" % (randInt + 1, randInt)):
+        # Note: if the character is just removed, what remains (e.g. 43214320) is a valid (always True) expression on some DBMSes
+        if not checkBooleanExpression("%d>%d" % (randInt + 1, randInt)) or checkBooleanExpression("%d>%d" % (randInt, randInt + 1)):
             # '>' is filtered - blind inference (bisection and the count/length integer retrievals
             # all rely on '>') would silently retrieve nothing. Cascade through the '>'-free
             # comparison rewrites and adopt the first that RE-VERIFIES working, so the run adapts in
@@ -1108,13 +1285,13 @@ def checkFilteredChars(injection):
                         kb.tamperFunctions.remove(function)
 
             if adapted:
-                infoMsg = "the character '>' appears to be filtered by the back-end server; "
+                infoMsg = "the character '>' appears to be filtered by the back-end server. "
                 infoMsg += "sqlmap automatically applied the '%s' tamper script to adapt" % adapted
                 logger.info(infoMsg)
             else:
                 warnMsg = "it appears that the character '>' is "
                 warnMsg += "filtered by the back-end server. You are strongly "
-                warnMsg += "advised to rerun with the '--tamper=between'"
+                warnMsg += "advised to rerun with option '--tamper' (e.g. '--tamper=between')"
                 logger.warning(warnMsg)
 
     kb.injection = popValue()
@@ -1171,6 +1348,11 @@ def heuristicCheckSqlInjection(place, parameter):
             payload = "%s%s%s" % (prefix, "%s.%d%s" % (origValue, random.randint(1, 9), randStr), suffix)
             payload = agent.payload(place, parameter, newValue=payload, where=PAYLOAD.WHERE.REPLACE)
             casting = Request.queryPage(payload, place, raise404=False)
+        else:
+            # Note: target which only reflects the value or falls back to the default one (e.g. page=1) responds the same to any expression
+            payload = "%s%s%s" % (prefix, "%d-%d" % (int(origValue) + 2 * randInt, randInt), suffix)
+            payload = agent.payload(place, parameter, newValue=payload, where=PAYLOAD.WHERE.REPLACE)
+            result = not Request.queryPage(payload, place, raise404=False)
 
     kb.heuristicTest = HEURISTIC_TEST.CASTED if casting else HEURISTIC_TEST.NEGATIVE if not result else HEURISTIC_TEST.POSITIVE
 
@@ -1198,7 +1380,7 @@ def heuristicCheckSqlInjection(place, parameter):
         logger.error(errMsg)
 
         if kb.ignoreCasted is None:
-            message = "do you want to skip those kind of cases (and save scanning time)? %s " % ("[Y/n]" if conf.multipleTargets else "[y/N]")
+            message = "do you want to skip these kinds of cases (and save scanning time)? %s " % ("[Y/n]" if conf.multipleTargets else "[y/N]")
             kb.ignoreCasted = readInput(message, default='Y' if conf.multipleTargets else 'N', boolean=True)
 
     elif result:
@@ -1239,7 +1421,7 @@ def heuristicCheckSqlInjection(place, parameter):
             logger.debug("skipping heuristic check because of a regex engine failure ('%s')" % getSafeExString(ex))
 
     try:
-        for match in re.finditer(FI_ERROR_REGEX, page or ""):
+        for match in re.finditer(FI_ERROR_REGEX, page if randStr1.lower() in (page or "").lower() else ""):  # Note: regular expression is slow on large pages
             if randStr1.lower() in match.group(0).lower():
                 infoMsg = "heuristic (FI) test shows that %sparameter '%s' might be vulnerable to file inclusion (FI) attacks" % ("%s " % paramType if paramType != parameter else "", parameter)
                 logger.info(infoMsg)
@@ -1308,6 +1490,13 @@ def heuristicCheckSqlInjection(place, parameter):
 
     if not conf.odata and _search(ODATA_ERROR_REGEX):
         infoMsg = "heuristic (OData) test shows that %sparameter '%s' might be vulnerable to OData $filter injection (rerun with switch '--odata')" % ("%s " % paramType if paramType != parameter else "", parameter)
+        logger.info(infoMsg)
+
+        if conf.beep:
+            beep()
+
+    if not conf.orm and _search(ORM_ERROR_REGEX):
+        infoMsg = "heuristic (ORM) test shows that %sparameter '%s' might be prone to ORM filter leak (rerun with switch '--orm')" % ("%s " % paramType if paramType != parameter else "", parameter)
         logger.info(infoMsg)
 
         if conf.beep:
@@ -1423,10 +1612,29 @@ def checkDynamicContent(firstPage, secondPage):
     if ratio is None:
         kb.skipSeqMatcher = True
 
-    # In case of an intolerable difference turn on dynamicity removal engine
-    elif ratio <= UPPER_RATIO_BOUND:
+    # Note: dynamic content is being removed in case of a tolerable difference too, as it otherwise makes the comparison
+    # unreliable (e.g. True responses randomly getting to the wrong side of the ratio bound because of anti-CSRF tokens)
+    elif ratio <= UPPER_RATIO_BOUND or max(len(firstPage), len(secondPage)) <= MAX_TOLERABLE_DYNAMICITY_LENGTH:
         findDynamicContent(firstPage, secondPage)
 
+        # Note: (short) stable text between dynamic values has to stay, as it could be the only difference between True and False responses
+        if ratio > UPPER_RATIO_BOUND:
+            words = lambda page: set(re.findall(r"[^\W\d_]{4,}", getFilteredPageContent(page)))
+            stable, markings = words(firstPage) & words(secondPage), kb.dynamicMarkings
+            if stable - words(removeDynamicContent(firstPage)):
+                retained = []
+                for marking in markings[:MAX_DYNAMIC_MARKINGS_CHECK]:
+                    kb.dynamicMarkings = [marking]
+                    if not stable - words(removeDynamicContent(firstPage)):
+                        retained.append(marking)
+                kb.dynamicMarkings = retained + [_ for _ in markings[MAX_DYNAMIC_MARKINGS_CHECK:] if isJsonMarking(_)]
+
+        # Note: (stable) structure can be removed together with the dynamic content (e.g. table with random values)
+        skeleton = extractStructuralTokens(firstPage)
+        kb.dynamicStructure = skeleton == extractStructuralTokens(secondPage) and skeleton != extractStructuralTokens(removeDynamicContent(firstPage))
+
+    # In case of an intolerable difference turn on dynamicity removal engine
+    if ratio is not None and ratio <= UPPER_RATIO_BOUND:
         count = 0
         while not Request.queryPage():
             count += 1
@@ -1448,7 +1656,7 @@ def checkDynamicContent(firstPage, secondPage):
                         logger.debug(debugMsg)
                         kb.nullConnection = None
 
-                    infoMsg = "target URL content is not byte-stable but structurally stable; sqlmap "
+                    infoMsg = "target URL content is not byte-stable but structurally stable, so sqlmap "
                     infoMsg += "will base the page comparison on the page structure"
                     logger.info(infoMsg)
                     return
@@ -1537,7 +1745,7 @@ def checkStability():
 
                     kb.nullConnection = None
             else:
-                errMsg = "Empty value supplied"
+                errMsg = "empty value supplied"
                 raise SqlmapNoneDataException(errMsg)
 
         elif choice == 'R':
@@ -1545,7 +1753,7 @@ def checkStability():
             regex = readInput(message)
 
             if regex:
-                conf.regex = regex
+                conf.regexp = regex
 
                 if kb.nullConnection:
                     debugMsg = "turning off NULL connection "
@@ -1554,7 +1762,7 @@ def checkStability():
 
                     kb.nullConnection = None
             else:
-                errMsg = "Empty value supplied"
+                errMsg = "empty value supplied"
                 raise SqlmapNoneDataException(errMsg)
 
         else:
@@ -1562,13 +1770,41 @@ def checkStability():
 
     return kb.pageStable
 
+def _isDefaultAgentBlocked():
+    """
+    Checks if the original request is blocked only because of the default (scanner) User-Agent. In such
+    case everything is being blocked, hence, there is no difference which checkWaf() could recognize
+    """
+
+    if kb.originalCode not in (_http_client.FORBIDDEN, _http_client.NOT_ACCEPTABLE) or any((conf.agent, conf.randomAgent, conf.mobile)):
+        return False
+
+    from lib.utils.wafbypass import neutralizeFingerprint
+
+    agent_, headers, parameter = neutralizeFingerprint()
+
+    try:
+        code = Request.queryPage(content=True, noteResponseTime=False, silent=True, raise404=False, disableTampering=True)[2]
+    finally:
+        conf.agent, conf.httpHeaders = agent_, headers
+        if parameter is not None:
+            conf.parameters[PLACE.USER_AGENT] = parameter
+
+    retVal = (code or _http_client.BAD_REQUEST) < _http_client.BAD_REQUEST
+
+    if retVal:
+        warnMsg = "the target blocks (%d) requests having the default sqlmap's User-Agent" % kb.originalCode
+        logger.warning(warnMsg)
+
+    return retVal
+
 @stackedmethod
 def checkWaf():
     """
-    Reference: http://seclists.org/nmap-dev/2011/q2/att-1005/http-waf-detect.nse
+    Reference: https://seclists.org/nmap-dev/2011/q2/att-1005/http-waf-detect.nse
     """
 
-    if any((conf.string, conf.notString, conf.regexp, conf.dummy, conf.offline, conf.skipWaf)):
+    if any((conf.string, conf.notString, conf.regexp, conf.code, conf.lengths, conf.dummy, conf.offline, conf.skipWaf)):
         return None
 
     if kb.originalCode == _http_client.NOT_FOUND:
@@ -1584,6 +1820,8 @@ def checkWaf():
                 from lib.utils.wafbypass import neutralizeFingerprint
                 kb.wafBypass = True
                 neutralizeFingerprint()
+                if kb.originalCode in WAF_BLOCK_HTTP_CODES:     # Note: original response was the blocked one
+                    checkConnection(suppressOutput=True)
         return _
 
     if not kb.originalPage:
@@ -1613,7 +1851,28 @@ def checkWaf():
     kb.checkWafMode = True
 
     try:
-        retVal = (Request.queryPage(place=place, value=value, getRatioValue=True, noteResponseTime=False, silent=True, raise404=False, disableTampering=True)[1] or 0) < IPS_WAF_CHECK_RATIO
+        def _differs(value):
+            return (Request.queryPage(place=place, value=value, getRatioValue=True, noteResponseTime=False, silent=True, raise404=False, disableTampering=True)[1] or 0) < IPS_WAF_CHECK_RATIO
+
+        retVal = _isDefaultAgentBlocked()
+
+        if not retVal and _differs(value):
+            code = getCurrentThreadData().lastCode
+
+            # Note: target can differ for a harmless value too (e.g. API refusing any unknown parameter or a repeated change request) or only by accident (e.g. HTTP 500 under a load)
+            if kb.identifiedWafs:
+                retVal = True
+            elif re.search(ORM_ERROR_REGEX, getUnicode(getCurrentThreadData().lastPage or "")):                   # Note: name of the used (random) parameter was taken as a field
+                infoMsg = "heuristic (ORM) test shows that the target might be prone to ORM filter leak (rerun with switch '--orm')"
+                logger.info(infoMsg)
+
+                if conf.beep:
+                    beep()
+            elif _differs(value.replace(payload, str(randomInt()))):
+                lastCode = getCurrentThreadData().lastCode
+                retVal = blockedStatus(lastCode) or (code in WAF_BLOCK_HTTP_CODES and code != lastCode)   # Note: refused in a different way (e.g. WAF/IPS in front of such API)
+            else:
+                retVal = _differs(value)
     except SqlmapConnectionException:
         retVal = True
     finally:
@@ -1651,15 +1910,42 @@ def checkWaf():
                     from lib.utils.wafbypass import neutralizeFingerprint
                     neutralizeFingerprint()
                     logger.info("using a random (non-scanner) User-Agent and browser-like headers to bypass the WAF/IPS")
+                    if kb.originalCode in WAF_BLOCK_HTTP_CODES:     # Note: original response was the blocked one
+                        checkConnection(suppressOutput=True)
                 else:
                     singleTimeWarnMessage("please consider manual usage of tamper scripts (option '--tamper')")
 
     return retVal
 
 @stackedmethod
+def checkUnchanged():
+    """
+    Checks that the target page is still the same one as at the beginning, as otherwise (e.g. expired session or blocked
+    access) a negative result says nothing
+    """
+
+    if conf.dummy or conf.offline or not kb.originalPage or kb.heavilyDynamic:
+        return True
+
+    retVal = True
+
+    try:
+        page, _, code = Request.queryPage(content=True, noteResponseTime=False)
+        first, second = (getPageWordSet(removeDynamicContent(_ or "")) for _ in (kb.originalPage, page))
+        retVal = code == kb.originalCode and len(first & second) >= MIN_UNCHANGED_SIMILARITY * len(first | second)
+    except SqlmapConnectionException:
+        retVal = False
+
+    if not retVal:
+        warnMsg = "the target page is not the same any more as at the beginning (e.g. expired "
+        warnMsg += "session or blocked access), so this result can not be trusted"
+        logger.warning(warnMsg)
+
+    return retVal
+
 def checkNullConnection():
     """
-    Reference: http://www.wisec.it/sectou.php?id=472f952d79293
+    Reference: https://www.wisec.it/sectou.php?id=472f952d79293
     """
 
     if conf.data:
@@ -1778,11 +2064,11 @@ def checkConnection(suppressOutput=False):
                 raise SqlmapConnectionException(errMsg)
             except socket.error as ex:
                 errMsg = "problem occurred while "
-                errMsg += "resolving a host name '%s' ('%s')" % (conf.hostname, getSafeExString(ex))
+                errMsg += "resolving hostname '%s' ('%s')" % (conf.hostname, getSafeExString(ex))
                 raise SqlmapConnectionException(errMsg)
             except UnicodeError as ex:
                 errMsg = "problem occurred while "
-                errMsg += "handling a host name '%s' ('%s')" % (conf.hostname, getSafeExString(ex))
+                errMsg += "handling hostname '%s' ('%s')" % (conf.hostname, getSafeExString(ex))
                 raise SqlmapDataException(errMsg)
 
     if not suppressOutput and not conf.dummy and not conf.offline:
@@ -1803,7 +2089,7 @@ def checkConnection(suppressOutput=False):
             if conf.string not in rawResponse:
                 warnMsg = "you provided '%s' as the string to " % conf.string
                 warnMsg += "match, but such a string is not within the target "
-                warnMsg += "URL raw response, sqlmap will carry on anyway"
+                warnMsg += "URL raw response. sqlmap will carry on anyway"
                 logger.warning(warnMsg)
 
         if conf.regexp:
@@ -1839,6 +2125,14 @@ def checkConnection(suppressOutput=False):
         else:
             kb.errorIsNone = True
 
+        if not suppressOutput and not conf.data and re.search(r"(?i)<input[^>]+\btype\s*=\s*[\"']?password\b", getUnicode(page or "")):
+            warnMsg = "the page asks for a login. If it should be tested as a logged in "
+            warnMsg += "user, provide the (valid) cookie(s) with option '--cookie'"
+            logger.warning(warnMsg)
+
+        if conf.api and os.environ.get(CONSOLE_LOG_ENV):                   # Note: for telling if the page is still the same one (e.g. when checking if the flaw is fixed)
+            conf.dumper._sendData({"url": conf.url, "words": sorted(set(zlib.crc32(getBytes(_)) & 0xffffffff for _ in getPageWordSet(page)))[:MAX_PAGE_WORDS]}, CONTENT_TYPE.PAGE)
+
         if kb.choices.redirect == REDIRECTION.YES and threadData.lastRedirectURL and threadData.lastRedirectURL[0] == threadData.lastRequestUID:
             if (threadData.lastRedirectURL[1] or "").startswith("https://") and conf.hostname in getUnicode(threadData.lastRedirectURL[1]):
                 conf.url = re.sub(r"https?://", "https://", conf.url)
@@ -1862,7 +2156,7 @@ def checkConnection(suppressOutput=False):
             if conf.multipleTargets:
                 return False
 
-            msg = "it is not recommended to continue in this kind of cases. Do you want to quit and make sure that everything is set up properly? [Y/n] "
+            msg = "it is not recommended to continue in such cases. Do you want to quit and make sure that everything is set up properly? [Y/n] "
             if readInput(msg, default='Y', boolean=True):
                 raise SqlmapSilentQuitException
             else:
@@ -1878,7 +2172,7 @@ def checkConnection(suppressOutput=False):
 
         message = "you have not declared cookie(s), while "
         message += "server wants to set its own ('%s'). " % re.sub(r"(=[^=;]{10}[^=;])[^=;]+([^=;]{10})", r"\g<1>...\g<2>", candidate)
-        message += "Do you want to use those [Y/n] "
+        message += "Do you want to use those? [Y/n] "
         if readInput(message, default='Y', boolean=True):
             kb.mergeCookies = True
             conf.httpHeaders.append((HTTP_HEADER.COOKIE, candidate))

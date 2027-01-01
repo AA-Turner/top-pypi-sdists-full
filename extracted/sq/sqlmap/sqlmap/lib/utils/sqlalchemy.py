@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -13,27 +13,51 @@ import sys
 import traceback
 import warnings
 
-_path = list(sys.path)
 _sqlalchemy = None
-try:
-    sys.path = sys.path[1:]
-    module = importlib.import_module("sqlalchemy")
-    if hasattr(module, "dialects"):
-        _sqlalchemy = module
-        warnings.simplefilter(action="ignore", category=_sqlalchemy.exc.SAWarning)
-except:
-    pass
-finally:
-    sys.path = _path
+_sqlalchemyLoaded = False
 
-try:
-    import MySQLdb  # used by SQLAlchemy in case of MySQL
-    warnings.filterwarnings("error", category=MySQLdb.Warning)
-except (ImportError, AttributeError):
-    pass
+def getSqlalchemy():
+    """
+    Lazily imports the optional SQLAlchemy package (the import itself is ~100ms, so it must not run on
+    every sqlmap startup; it is only needed for '-d' connections or the missing-driver hint)
+    """
+
+    global _sqlalchemy, _sqlalchemyLoaded
+
+    if not _sqlalchemyLoaded:
+        _sqlalchemyLoaded = True
+
+        try:
+            import MySQLdb  # used by SQLAlchemy in case of MySQL
+            warnings.filterwarnings("error", category=MySQLdb.Warning)
+        except (ImportError, AttributeError):
+            pass
+
+        # Reference: https://github.com/sqlmapproject/sqlmap/issues/5727
+        # Reference: https://stackoverflow.com/a/14076841
+        try:
+            import pymysql
+            pymysql.install_as_MySQLdb()
+        except (ImportError, AttributeError):
+            pass
+
+        _path = list(sys.path)
+        try:
+            sys.path = sys.path[1:]
+            module = importlib.import_module("sqlalchemy")
+            if hasattr(module, "dialects"):
+                _sqlalchemy = module
+                warnings.simplefilter(action="ignore", category=_sqlalchemy.exc.SAWarning)
+        except:
+            pass
+        finally:
+            sys.path = _path
+
+    return _sqlalchemy
 
 from lib.core.data import conf
 from lib.core.data import logger
+from lib.core.dicts import MYSQL_CONNECT_ARGS
 from lib.core.exception import SqlmapConnectionException
 from lib.core.exception import SqlmapFilePathException
 from lib.core.exception import SqlmapMissingDependence
@@ -64,6 +88,8 @@ class SQLAlchemy(GenericConnector):
             self.address = re.sub(r"\A.+://", "%s://" % self.dialect, self.address)
 
     def connect(self):
+        _sqlalchemy = getSqlalchemy()
+
         if _sqlalchemy:
             self.initConnection()
 
@@ -82,11 +108,18 @@ class SQLAlchemy(GenericConnector):
                     engine = _sqlalchemy.create_engine(self.address, connect_args={"check_same_thread": False})
                 elif self.dialect == "oracle":
                     engine = _sqlalchemy.create_engine(self.address)
+                elif self.dialect == "postgresql":
+                    engine = _sqlalchemy.create_engine(self.address, connect_args={"connect_timeout": int(conf.timeout)})
+                elif self.dialect == "mysql":
+                    engine = _sqlalchemy.create_engine(self.address, connect_args=dict(MYSQL_CONNECT_ARGS, connect_timeout=int(conf.timeout), read_timeout=int(conf.timeout)))
                 else:
                     engine = _sqlalchemy.create_engine(self.address, connect_args={})
 
                 self.engine = engine
                 self.connector = engine.connect()
+
+                if self.dialect == "mysql":     # Note: needed only for services not responding with a greeting, while queries can last longer
+                    self.connector.connection.connection._read_timeout = None
             except (TypeError, ValueError) as ex:
                 if "_get_server_version_info" in traceback.format_exc():
                     try:
@@ -112,6 +145,9 @@ class SQLAlchemy(GenericConnector):
         else:
             raise SqlmapMissingDependence("SQLAlchemy not available (e.g. 'pip%s install SQLAlchemy')" % ('3' if six.PY3 else ""))
 
+    def cancel(self, connection=None):
+        GenericConnector.cancel(self, connection or self.connector.connection.connection)
+
     def close(self):
         try:
             GenericConnector.close(self)
@@ -126,6 +162,8 @@ class SQLAlchemy(GenericConnector):
                 self.engine = None
 
     def fetchall(self):
+        _sqlalchemy = getSqlalchemy()
+
         try:
             retVal = []
             for row in self.cursor.fetchall():
@@ -136,11 +174,27 @@ class SQLAlchemy(GenericConnector):
             return None
 
     def execute(self, query, commit=True):
+        _sqlalchemy = getSqlalchemy()
         retVal = False
+
+        if commit and self.dialect == "mysql":  # Note: SQLAlchemy hides (i.e. dumps to the stderr) errors of all statements after the first one
+            cursor = self.connector.connection.cursor()
+
+            try:
+                cursor.execute(query)
+                while cursor.nextset():
+                    pass
+                retVal = True
+            except Exception as ex:
+                logger.log(logging.WARN if conf.dbmsHandler else logging.DEBUG, "(remote) %s" % getSafeExString(ex))
+            finally:
+                cursor.close()
+
+            return retVal
 
         # Reference: https://stackoverflow.com/a/69491015
         if hasattr(_sqlalchemy, "text"):
-            query = _sqlalchemy.text(query)
+            query = _sqlalchemy.text(query.replace(':', "\\:"))  # Note: otherwise, ':name' (e.g. inside a string literal) is treated as a bind parameter
 
         try:
             self.cursor = self.connector.execute(query)

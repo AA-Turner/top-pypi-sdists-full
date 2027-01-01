@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -63,7 +63,7 @@ class Takeover(GenericTakeover):
         if not addrs:
             errMsg = "sqlmap cannot exploit the stored procedure buffer "
             errMsg += "overflow because it does not have a valid return "
-            errMsg += "code for the underlying operating system (Windows "
+            errMsg += "address for the underlying operating system (Windows "
             errMsg += "%s Service Pack %d)" % (Backend.getOsVersion(), Backend.getOsServicePack())
             raise SqlmapUnsupportedFeatureException(errMsg)
 

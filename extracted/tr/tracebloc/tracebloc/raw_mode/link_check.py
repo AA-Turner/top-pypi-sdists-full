@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 
 from .classes import link_dataset_classes
 from .declaration import declares_raw_mode
-from .fitted_model import LinkUser, load_beside, load_or_refuse, require_fitted_weights
+from .fitted_model import LinkUser, load_or_refuse, require_fitted_weights
 from .pairs import RAW_MODE_CHECKED, SURVIVAL, TORCH_SERIES, TORCH_TABULAR
 from .schema import dataset_columns
 from .sklearn_check import check_raw_model
@@ -50,7 +50,7 @@ def raw_mode_input_contract(
 
         return RawModeCheck(*survival_input_contract(user, dataset_id))
     weights_path = require_fitted_weights(user)
-    model = load_or_refuse(load_beside(user._User__model_file_path), weights_path)
+    model = load_or_refuse(weights_path)
     contract = check_raw_model(
         model,
         columns=dataset_columns(user._User__client, dataset_id),

@@ -245,7 +245,6 @@ _HOMES = {
     "_INT4_MAX": "probe.mcp.tools.views.overview",
     "_summary_version_number": "probe.mcp.tools.views.overview",
     # probe.mcp.tools.shaping.cards
-    "_NOTES_CARD_EXCERPT": "probe.mcp.tools.shaping.cards",
     "_ENTITY_IDENTITY_FIELDS": "probe.mcp.tools.shaping.cards",
     "_ENTITY_REF_FIELDS": "probe.mcp.tools.shaping.cards",
     "_UNKNOWN_COUNT_FIELDS": "probe.mcp.tools.shaping.cards",
@@ -259,7 +258,6 @@ _HOMES = {
     "_card_summary": "probe.mcp.tools.shaping.cards",
     "_entity_projection": "probe.mcp.tools.shaping.cards",
     "_record_field": "probe.mcp.tools.shaping.cards",
-    "_notes_excerpt": "probe.mcp.tools.shaping.cards",
 }
 #: `from <old path> import *` takes what the old module's did.
 __all__ = [name for name in _HOMES if not name.startswith("_")]

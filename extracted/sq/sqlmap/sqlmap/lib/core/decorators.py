@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -10,8 +10,10 @@ import threading
 
 from lib.core.datatype import LRUDict
 from lib.core.datatype import cacheLock
+from lib.core.settings import MAX_CACHE_ITEM_SIZE
 from lib.core.settings import MAX_CACHE_ITEMS
 from lib.core.threads import getCurrentThreadData
+from thirdparty import six
 
 _cache = {}
 _method_locks = {}
@@ -37,7 +39,7 @@ def cachedmethod(f):
     >>> __(foobar=3)
     3
 
-    Reference: http://code.activestate.com/recipes/325205-cache-decorator-in-python-24/
+    Reference: https://web.archive.org/web/20240723174007/https://code.activestate.com/recipes/325205-cache-decorator-in-python-24/
     """
 
     _cache[f] = LRUDict(capacity=MAX_CACHE_ITEMS)
@@ -52,6 +54,9 @@ def cachedmethod(f):
 
     @functools.wraps(f)
     def _f(*args, **kwargs):
+        if any(isinstance(_, (six.string_types, six.binary_type)) and len(_) > MAX_CACHE_ITEM_SIZE for _ in args):    # Note: don't keep whole (e.g. response) pages alive as cache keys
+            return f(*args, **kwargs)
+
         lock, cache = _method_locks[f], _cache[f]
 
         try:

@@ -4,6 +4,8 @@ got to, key by key, and keep the resume event's counts."""
 from __future__ import annotations
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....generated.metric_vocabulary import is_hardware_kind
+from ....generated.timeline_event_kinds import TimelineEventType
 from ... import errors
 from ..context import context as unit_context
 from ..losses import LossKind
@@ -208,7 +210,7 @@ class ResumeGuardMixin:
         try:
             with unit_context.detached():
                 self.timeline_event(
-                    "diagnostic",
+                    TimelineEventType.DIAGNOSTIC,
                     external_key="resume_guard" if rank is None else f"resume_guard/rank-{rank}",
                     name="resume_guard",
                     parent_event_id=None,
@@ -252,7 +254,7 @@ def read_key_floors(client, run_id: str) -> dict[tuple[str, str], int] | None:
     floors: dict[tuple[str, str], int] = {}
     for row in rows or []:
         kind, key, last = row.get("kind") or "model", row.get("key"), row.get("last_step_index")
-        if kind == "hardware" or not isinstance(key, str) or not isinstance(last, int):
+        if is_hardware_kind(kind) or not isinstance(key, str) or not isinstance(last, int):
             continue
         floors[(kind, key)] = max(last, floors.get((kind, key), last))
     return floors

@@ -1,8 +1,9 @@
 /*
  * wfm_ext.c — Python extension module wfm
  *
- * Objects: PN, _SynthEngine, Gold, Frame, FrameDesc
- * GENERATED — do not hand-edit. Patches belong in the _ext_<obj>.c fragments.
+ * Objects: PN, _SynthEngine, Gold, Frame, FrameReader, FrameDesc,
+ * Ccsds415Frame GENERATED — do not hand-edit. Patches belong in the
+ * _ext_<obj>.c fragments.
  */
 
 #define PY_SSIZE_T_CLEAN
@@ -200,7 +201,9 @@ static PyObject *_SynthEngine_set_dsss_cont (PyObject *, PyObject *,
 static PyObject *_SynthEngine_set_dsss_window (PyObject *, PyObject *,
                                                PyObject *);
 static PyObject *_SynthEngine_set_symbols (PyObject *, PyObject *);
+#include "wfm_ext_ccsds415frame.c"
 #include "wfm_ext_frame.c"
+#include "wfm_ext_frame_reader.c"
 #include "wfm_ext_framedesc.c"
 #include "wfm_ext_gold.c"
 #include "wfm_ext_wfm_synth.c"
@@ -872,10 +875,10 @@ static PyMethodDef wfm_module_methods[] = {
     "`pn:LEN:REG[:SEED[:POLY]][:galois|fibonacci]`, "
     "`gold:LEN:REG:TA:SA:TB:SB`, `dotted:LEN`, each optionally `*REPS`. The "
     "one door from text to the bits every frame object takes, over the one C "
-    "parser (docs/design/frame-description.md §F.1). Text outside the grammar "
-    "raises.\n"
+    "parser (docs/design/frames.md, \"Bits as text\"). Text outside the "
+    "grammar raises.\n"
     "\n"
-    "The grammar is docs/design/frame-description.md §F.1, read once by\n"
+    "The grammar is docs/design/frames.md, \"Bits as text\", read once by\n"
     "dp_wfm_field_parse and rendered once by dp_wfm_field_render, both\n"
     "inside dp_wfm_field_bits; this is that call with the output sized to\n"
     "fit. `0101` and `0x1ACFFC1D` are literals, `pn:LEN:REG[:SEED\n"
@@ -1086,9 +1089,40 @@ PyInit_wfm (void)
       if (!FrameObj_check_type)
         return NULL;
     }
+  if (PyType_Ready (&FrameReaderObjType) < 0)
+    return NULL;
+  if (!FrameReaderObj_fer_type)
+    {
+      /* RateInterval: defined by doppler.ber.ber, shared by this module */
+      PyObject *_mod = PyImport_ImportModule ("doppler.ber.ber");
+      PyObject *_typ
+          = _mod ? PyObject_GetAttrString (_mod, "RateInterval") : NULL;
+      Py_XDECREF (_mod);
+      if (!_typ)
+        return NULL;
+      PyObject *_num = PyObject_GetAttrString (_typ, "n_fields");
+      long      _n   = _num ? PyLong_AsLong (_num) : -1;
+      Py_XDECREF (_num);
+      PyErr_Clear ();
+      if (_n != 7 || !PyType_Check (_typ)
+          || !PyType_IsSubtype ((PyTypeObject *)_typ, &PyTuple_Type))
+        {
+          Py_DECREF (_typ);
+          PyErr_SetString (PyExc_ImportError,
+                           "doppler.ber.ber.RateInterval is not the record of"
+                           " 7 field(s) this module was built for;"
+                           " rebuild both");
+          return NULL;
+        }
+      FrameReaderObj_fer_type = (PyTypeObject *)_typ;
+    }
   if (PyType_Ready (&FrameDescObjType) < 0)
     return NULL;
   FrameDescObj_check_type
+      = FrameObj_check_type; /* FrameCheck: one public name, one type */
+  if (PyType_Ready (&Ccsds415FrameObjType) < 0)
+    return NULL;
+  Ccsds415FrameObj_check_type
       = FrameObj_check_type; /* FrameCheck: one public name, one type */
   PyObject *m = PyModule_Create (&wfm_moduledef);
   if (!m)
@@ -1129,10 +1163,35 @@ PyInit_wfm (void)
       Py_DECREF (m);
       return NULL;
     }
+  Py_INCREF (&FrameReaderObjType);
+  if (PyModule_AddObject (m, "FrameReader", (PyObject *)&FrameReaderObjType)
+      < 0)
+    {
+      Py_DECREF (&FrameReaderObjType);
+      Py_DECREF (m);
+      return NULL;
+    }
+  if (PyModule_AddObject (m, "RateInterval",
+                          (PyObject *)FrameReaderObj_fer_type)
+      < 0)
+    {
+      Py_DECREF (FrameReaderObj_fer_type);
+      Py_DECREF (m);
+      return NULL;
+    }
   Py_INCREF (&FrameDescObjType);
   if (PyModule_AddObject (m, "FrameDesc", (PyObject *)&FrameDescObjType) < 0)
     {
       Py_DECREF (&FrameDescObjType);
+      Py_DECREF (m);
+      return NULL;
+    }
+  Py_INCREF (&Ccsds415FrameObjType);
+  if (PyModule_AddObject (m, "Ccsds415Frame",
+                          (PyObject *)&Ccsds415FrameObjType)
+      < 0)
+    {
+      Py_DECREF (&Ccsds415FrameObjType);
       Py_DECREF (m);
       return NULL;
     }

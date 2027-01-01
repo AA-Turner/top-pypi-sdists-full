@@ -53,7 +53,7 @@ from .enums import (  # noqa: F401 - re-exported
     BundleKind,
     CanvasEndType,
     CanvasInclude,
-    CanvasPaperEdgeType,
+    CanvasPaperRelationType,
     Capacity,
     Source,
     CaptureField,
@@ -177,6 +177,7 @@ from .enums import (  # noqa: F401 - re-exported
     GraphState,
     Grouping,
     GuardRule,
+    HardwareGap,
     HardwareRead,
     HierarchyEntityKind,
     HintReason,
@@ -223,7 +224,10 @@ from .enums import (  # noqa: F401 - re-exported
     LogSource,
     LogSourceKind,
     LossRole,
+    MachineEventKind,
+    MachineKeySource,
     MachineSource,
+    MachineState,
     MachineStatus,
     MaskEvidence,
     MatchRule,
@@ -231,6 +235,7 @@ from .enums import (  # noqa: F401 - re-exported
     MessageAnswer,
     MessageCode,
     MessageLevel,
+    MessageRefusal,
     MessageSource,
     MessageState,
     ArgumentsType,
@@ -247,10 +252,7 @@ from .enums import (  # noqa: F401 - re-exported
     MirrorSource,
     NetworkCardKind,
     NextStep,
-    NodeEventKind,
-    NodeKeySource,
     NodeKind,
-    NodeState,
     NoteCarrier,
     NoteKind,
     NoteOrder,
@@ -267,6 +269,7 @@ from .enums import (  # noqa: F401 - re-exported
     Content,
     Job,
     Source1,
+    PagePinKind,
     PageSection,
     PaneAnchorKind,
     PaneChange,
@@ -332,7 +335,6 @@ from .enums import (  # noqa: F401 - re-exported
     Reducer,
     RefType,
     ReferenceDirection,
-    Refusal,
     Registered,
     Relation,
     Relayout,
@@ -360,8 +362,8 @@ from .enums import (  # noqa: F401 - re-exported
     RunListOrder,
     RunListView,
     RunStatus,
+    RunTextOutcome,
     RunType,
-    ObservedBy,
     SQLSource,
     SampleErrorReason,
     SampleEventKind,
@@ -421,10 +423,10 @@ from .enums import (  # noqa: F401 - re-exported
     ThreadStatus,
     ThreadSurface,
     Tier,
+    TimelineImportSource,
     TimelineState,
     TokenCount,
     TokenEndResult,
-    TraceSourceName,
     TranscriptState,
     TriggerInput,
     TriggerOutput,
@@ -456,6 +458,7 @@ from .enums import (  # noqa: F401 - re-exported
     WorkspaceKind,
     WriteMode,
     Lease,
+    WriterObserver,
     WriterRoleModel,
     AppBranchesScopeScopeType,
     AppCatalogProvenanceDirection,
@@ -498,8 +501,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     DirectionOut,
     DocsSectionOut,
     DownloadResponse,
-    Reason4,
-    Span1,
+    ActivityRange1,
     EffortOut,
     EffortTruncatedOut,
     InstanceId,
@@ -541,7 +543,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     LatestScalarsRequest,
     LeaderChangeOut,
     LineOut,
-    LineageEdgeOut,
+    LineageRelationOut,
     LinkedCommitRow,
     LinkedSessionsOut,
     LiveRefs,
@@ -578,6 +580,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     OverviewVersionsOut,
     PaneRef,
     Paper,
+    Reason5,
     PaperListOut,
     PaperOut,
     PaperPassage,
@@ -616,6 +619,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     ProjectWorkspacesOut,
     PullRow,
     RLViews,
+    RelationCreate,
     ReleaseRow,
     ReplacedLink,
     ReproduceCompleteness,
@@ -649,6 +653,9 @@ from .sdk_models import (  # noqa: F401 - re-exported
     WriteEpoch2,
     RunPinRef,
     RunRedactedField,
+    Description5,
+    Intent,
+    RunTextFill,
     Pid,
     DatasetName,
     SandboxDiffCounts,
@@ -733,7 +740,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     K8sNamespace,
     K8sNode,
     LocalRank,
-    NodeKey,
+    MachineKey,
     Pidns,
     PodName,
     PodUid1,
@@ -763,7 +770,6 @@ from .sdk_models import (  # noqa: F401 - re-exported
     DirectionNode,
     DirectionTree,
     DocsOut,
-    EdgeCreate,
     ExactHit,
     ExactSection,
     ExperimentCodeWindow,
@@ -772,8 +778,8 @@ from .sdk_models import (  # noqa: F401 - re-exported
     ExperimentTrashPreviewOut,
     ExperimentTrashedOut,
     ExperimentValueOut,
-    GraphEdge,
     GraphNode,
+    GraphRelation,
     ImportedFile,
     IngestRun,
     IngestRunRequest,
@@ -1140,8 +1146,8 @@ class Artifact(BaseModel):
     path: str | None = Field('', title='Path')
     project_id: UUID | None = Field(None, title='Project Id')
     redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
-    redacted_spans: int | None = Field(None, title='Redacted Spans')
     run_id: UUID | None = Field(None, title='Run Id')
+    secrets_removed: int | None = Field(None, title='Secrets Removed')
     shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
     size_bytes: int | None = Field(None, title='Size Bytes')
     source_level: str | None = Field(None, title='Source Level')
@@ -1457,7 +1463,7 @@ class CandidateProject(BaseModel):
     workspace_id: UUID = Field(..., title='Workspace Id')
 
 
-class Span(RootModel[tuple[AwareDatetime, AwareDatetime]]):
+class ActivityRange(RootModel[tuple[AwareDatetime, AwareDatetime]]):
     root: tuple[AwareDatetime, AwareDatetime] = Field(..., max_length=2, min_length=2)
 
 
@@ -1520,10 +1526,24 @@ class CanvasReference(BaseModel):
     via: str | None = Field(None, title='Via')
 
 
+class CanvasRelation(BaseModel):
+    backfill: str | None = Field(None, title='Backfill')
+    by: str | None = Field(None, title='By')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    evidence: list[dict[str, Any]] | None = Field(None, title='Evidence')
+    id: UUID = Field(..., title='Id')
+    provenance: str | None = Field(None, title='Provenance')
+    reason: str | None = Field(None, title='Reason')
+    relation: str = Field(..., title='Relation')
+    source: CanvasRef
+    target: CanvasRef
+    via: str | None = Field(None, title='Via')
+
+
 class CanvasRunLink(BaseModel):
     """
     Stored run-to-run links whose two runs sit at two different nodes,
-    added up per pair of nodes. Same direction as an edge: `source` holds the
+    added up per pair of nodes. Same direction as a relation: `source` holds the
     newer runs, `target` the runs they came from.
     """
 
@@ -1693,6 +1713,26 @@ class ChartSettingsPut(BaseModel):
     project_id: UUID | None = Field(None, title='Project Id')
     run_id: UUID | None = Field(None, title='Run Id')
     settings: dict[str, Any] | None = Field(None, title='Settings')
+
+
+class ProcessAgeS(RootModel[float]):
+    root: float = Field(..., ge=0.0, title='Process Age S')
+
+
+class ChatCheckInIn(BaseModel):
+    """
+    One chat of this machine. An id Probe could never have stored is answered as unknown, like any other.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    active_at: str | None = Field(None, title='Active At')
+    held: list[UUID] | None = Field([], max_length=200, title='Held')
+    process_age_s: ProcessAgeS | None = Field(None, title='Process Age S')
+    session_id: str = Field(..., title='Session Id')
+    switch: str | None = Field(None, title='Switch')
+    wants_run_alerts: bool | None = Field(False, title='Wants Run Alerts')
 
 
 class MaxCompletionTokens(RootModel[int]):
@@ -2196,8 +2236,8 @@ class ComputeStintOut(BaseModel):
     id: int = Field(..., title='Id')
     last_saved_at: AwareDatetime | None = Field(None, title='Last Saved At')
     last_saved_seconds_ago: int | None = Field(None, title='Last Saved Seconds Ago')
-    node_activity: dict[str, Any] | None = Field(None, title='Node Activity')
-    node_reported_at: AwareDatetime | None = Field(None, title='Node Reported At')
+    machine_activity: dict[str, Any] | None = Field(None, title='Machine Activity')
+    machine_reported_at: AwareDatetime | None = Field(None, title='Machine Reported At')
     pid: int | None = Field(..., title='Pid')
     pod_uid: str | None = Field(..., title='Pod Uid')
     proc_start_ticks: int | None = Field(..., title='Proc Start Ticks')
@@ -2854,7 +2894,7 @@ class EmailChoiceUpdate(BaseModel):
 class EndedMachine(BaseModel):
     """
     A machine the scheduler lists as ended (Ray: a node `DEAD` in its state API), with the scheduler's own word
-    for why (Ray's `NodeDeathInfo.Reason`). The server's scheduler variant reads which words are a release on purpose
+    for why (Ray's `MachineDeathInfo.Reason`). The server's scheduler variant reads which words are a release on purpose
     (an autoscaler scale-down, a drain): such a machine's node reads `released` when it goes quiet, not `silent`.
     """
 
@@ -2909,22 +2949,22 @@ class Zone(RootModel[str]):
 
 class EnrollOut(BaseModel):
     """
-    The node's id and its own credential (shown once), plus what the server expects of it.
+    The machine's id and its own credential (shown once), plus what the server expects of it.
     """
 
     model_config = ConfigDict(
         extra='forbid',
     )
     evidence_salt: str = Field(..., title='Evidence Salt')
+    machine_credential: str = Field(..., title='Machine Credential')
+    machine_id: UUID = Field(..., title='Machine Id')
     min_daemon_version: str = Field(..., title='Min Daemon Version')
-    node_credential: str = Field(..., title='Node Credential')
-    node_id: UUID = Field(..., title='Node Id')
     report_interval_seconds: int = Field(..., title='Report Interval Seconds')
     server_time: AwareDatetime = Field(..., title='Server Time')
 
 
-class MaxNodes(RootModel[int]):
-    root: int = Field(..., ge=1, title='Max Nodes')
+class MaxMachines(RootModel[int]):
+    root: int = Field(..., ge=1, title='Max Machines')
 
 
 class EnrollmentTokenOut(BaseModel):
@@ -2937,11 +2977,11 @@ class EnrollmentTokenOut(BaseModel):
     kind: EnrollmentTokenKind
     labels: dict[str, str] = Field(..., title='Labels')
     last_used_at: AwareDatetime | None = Field(..., title='Last Used At')
-    max_nodes: int | None = Field(..., title='Max Nodes')
+    machines_enrolled: int = Field(..., title='Machines Enrolled')
+    max_machines: int | None = Field(..., title='Max Machines')
     name: str = Field(..., title='Name')
-    nodes_enrolled: int = Field(..., title='Nodes Enrolled')
     redeemed_at: AwareDatetime | None = Field(..., title='Redeemed At')
-    redeemed_node_id: UUID | None = Field(..., title='Redeemed Node Id')
+    redeemed_machine_id: UUID | None = Field(..., title='Redeemed Machine Id')
     renewed_from_id: UUID | None = Field(None, title='Renewed From Id')
     revoked_at: AwareDatetime | None = Field(..., title='Revoked At')
     token_prefix: str = Field(..., title='Token Prefix')
@@ -2949,8 +2989,8 @@ class EnrollmentTokenOut(BaseModel):
 
 class EnrollmentTokenRenewed(BaseModel):
     """
-    `POST /v1/nodes/enrollment-token/renew`: the install's next token (the secret shown once). The old one is
-    revoked once a node enrolls with this one.
+    `POST /v1/machines/enrollment-token/renew`: the install's next token (the secret shown once). The old one is
+    revoked once a machine enrolls with this one.
     """
 
     model_config = ConfigDict(
@@ -2966,7 +3006,7 @@ class EnrollmentTokenRenewed(BaseModel):
 
 class EnrollmentTokenStatus(BaseModel):
     """
-    `GET /v1/nodes/enrollment-token`: the enrollment token in the Authorization header, never its secret.
+    `GET /v1/machines/enrollment-token`: the enrollment token in the Authorization header, never its secret.
     """
 
     model_config = ConfigDict(
@@ -3612,9 +3652,6 @@ class ExperimentForkedOut(BaseModel):
     """
 
     chart_settings: int = Field(..., title='Chart Settings')
-    edge_id: UUID = Field(
-        ..., description='The `forked_from` link (fork -> source).', title='Edge Id'
-    )
     files: int = Field(
         ...,
         description='Experiment-level files copied (pointer rows, no bytes).',
@@ -3624,6 +3661,9 @@ class ExperimentForkedOut(BaseModel):
         ...,
         description="Whether the copied note opens with the line naming the source; false when the source's note had no room left for it (or was empty).",
         title='Note Header',
+    )
+    relation_id: UUID = Field(
+        ..., description='The `forked_from` link (fork -> source).', title='Relation Id'
     )
     source_id: UUID = Field(..., title='Source Id')
     source_slug: str = Field(..., title='Source Slug')
@@ -4135,7 +4175,7 @@ class IdleScanAck(BaseModel):
 
 class IdleScanRequest(BaseModel):
     """
-    The ack asks the node to run `probe-node spindown-scan` once (read-only) and attach the result to this
+    The ack asks the machine to run `probe-node spindown-scan` once (read-only) and attach the result to this
     idle alert. Sent once, on the ack of the report that fired the alert; an older daemon ignores it.
     """
 
@@ -4207,6 +4247,19 @@ class ImportFailureIn(BaseModel):
 
 class ImportFailureOut(BaseModel):
     notified: bool = Field(..., title='Notified')
+
+
+class InheritedPanePin(BaseModel):
+    """
+    Whether this run shows an inherited pane in Pinned metrics.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    is_pinned: bool = Field(..., title='Is Pinned')
+    pane_id: UUID = Field(..., title='Pane Id')
+    run_id: UUID = Field(..., title='Run Id')
 
 
 class InsightBucketOut(BaseModel):
@@ -4559,8 +4612,8 @@ class LiveMachine(BaseModel):
 
     gpu_indexes: list[int] = Field(..., title='Gpu Indexes')
     is_open: bool = Field(..., title='Is Open')
+    machine_id: UUID = Field(..., title='Machine Id')
     name: str = Field(..., title='Name')
-    node_id: UUID = Field(..., title='Node Id')
 
 
 class ElapsedS(RootModel[float]):
@@ -4665,11 +4718,26 @@ class LossAtSave(BaseModel):
     value: float = Field(..., title='Value')
 
 
+class MachineEventOut(BaseModel):
+    """
+    One thing that happened to a machine.
+    """
+
+    at: AwareDatetime = Field(..., title='At')
+    detail: dict[str, Any] = Field(..., title='Detail')
+    gpu_uuid: str | None = Field(..., title='Gpu Uuid')
+    id: int = Field(..., title='Id')
+    job_key: str | None = Field(..., title='Job Key')
+    kind: MachineEventKind
+    received_at: AwareDatetime = Field(..., title='Received At')
+    text: str = Field(..., title='Text')
+
+
 class By(RootModel[str]):
     root: str = Field(..., max_length=128, title='By')
 
 
-class Reason5(RootModel[str]):
+class Reason4(RootModel[str]):
     root: str = Field(..., max_length=128, title='Reason')
 
 
@@ -4686,8 +4754,39 @@ class MachineHold(BaseModel):
     )
     by: By | None = Field(None, title='By')
     is_probe: bool = Field(..., title='Is Probe')
-    reason: Reason5 | None = Field(None, title='Reason')
+    reason: Reason4 | None = Field(None, title='Reason')
     since: AwareDatetime | None = Field(None, title='Since')
+
+
+class MissingRight(RootModel[str]):
+    root: str = Field(..., max_length=64, min_length=1)
+
+
+class SwapBytes(RootModel[int]):
+    root: int = Field(..., ge=0, title='Swap Bytes')
+
+
+class MachineInventory(BaseModel):
+    """
+    Machine facts that change rarely; resent only when they change.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cpu_count: int | None = Field(None, title='Cpu Count')
+    cuda_driver_version: str | None = Field(None, title='Cuda Driver Version')
+    disks: list[DiskFact] | None = Field(None, max_length=16, title='Disks')
+    driver_version: str | None = Field(None, title='Driver Version')
+    ip_addresses: list[str] | None = Field(None, max_length=32, title='Ip Addresses')
+    kernel: str | None = Field(None, title='Kernel')
+    memory_bytes: int | None = Field(None, title='Memory Bytes')
+    missing_rights: list[MissingRight] | None = Field(
+        None, max_length=16, title='Missing Rights'
+    )
+    nvlink_pairs: list[str] | None = Field(None, title='Nvlink Pairs')
+    os: str | None = Field(None, title='Os')
+    swap_bytes: SwapBytes | None = Field(None, title='Swap Bytes')
 
 
 class MachineListAck(BaseModel):
@@ -4712,6 +4811,34 @@ class MachineRoomOut(BaseModel):
     largest_free_vram_bytes: int | None = Field(..., title='Largest Free Vram Bytes')
     ram_bytes: int | None = Field(..., title='Ram Bytes')
     vram_bytes: int | None = Field(..., title='Vram Bytes')
+
+
+class MachineSeriesPoint(BaseModel):
+    at: AwareDatetime = Field(..., title='At')
+    value: float = Field(..., title='Value')
+
+
+class MachineUninstalledAck(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    machine_state: MachineState
+
+
+class Error1(RootModel[str]):
+    root: str = Field(..., max_length=1024, title='Error')
+
+
+class MachineUninstalledIn(BaseModel):
+    """
+    `POST /v1/machines/{machine_id}/uninstalled`: the machine removed Probe and is about to stop. `error` names what
+    it could not remove (the rest is gone); its credential is revoked either way.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    error: Error1 | None = Field(None, title='Error')
 
 
 class Member(BaseModel):
@@ -4936,80 +5063,6 @@ class NetworkPartOut(BaseModel):
 class NextToOut(BaseModel):
     next_to: str = Field(..., title='Next To')
     score: float = Field(..., title='Score')
-
-
-class NodeEventOut(BaseModel):
-    """
-    One thing that happened to a machine.
-    """
-
-    at: AwareDatetime = Field(..., title='At')
-    detail: dict[str, Any] = Field(..., title='Detail')
-    gpu_uuid: str | None = Field(..., title='Gpu Uuid')
-    id: int = Field(..., title='Id')
-    job_key: str | None = Field(..., title='Job Key')
-    kind: NodeEventKind
-    received_at: AwareDatetime = Field(..., title='Received At')
-    text: str = Field(..., title='Text')
-
-
-class MissingRight(RootModel[str]):
-    root: str = Field(..., max_length=64, min_length=1)
-
-
-class SwapBytes(RootModel[int]):
-    root: int = Field(..., ge=0, title='Swap Bytes')
-
-
-class NodeInventory(BaseModel):
-    """
-    Machine facts that change rarely; resent only when they change.
-    """
-
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    cpu_count: int | None = Field(None, title='Cpu Count')
-    cuda_driver_version: str | None = Field(None, title='Cuda Driver Version')
-    disks: list[DiskFact] | None = Field(None, max_length=16, title='Disks')
-    driver_version: str | None = Field(None, title='Driver Version')
-    ip_addresses: list[str] | None = Field(None, max_length=32, title='Ip Addresses')
-    kernel: str | None = Field(None, title='Kernel')
-    memory_bytes: int | None = Field(None, title='Memory Bytes')
-    missing_rights: list[MissingRight] | None = Field(
-        None, max_length=16, title='Missing Rights'
-    )
-    nvlink_pairs: list[str] | None = Field(None, title='Nvlink Pairs')
-    os: str | None = Field(None, title='Os')
-    swap_bytes: SwapBytes | None = Field(None, title='Swap Bytes')
-
-
-class NodeSeriesPoint(BaseModel):
-    at: AwareDatetime = Field(..., title='At')
-    value: float = Field(..., title='Value')
-
-
-class NodeUninstalledAck(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    node_state: NodeState
-
-
-class Error1(RootModel[str]):
-    root: str = Field(..., max_length=1024, title='Error')
-
-
-class NodeUninstalledIn(BaseModel):
-    """
-    `POST /v1/nodes/{node_id}/uninstalled`: the node removed Probe and is about to stop. `error` names what
-    it could not remove (the rest is gone); its credential is revoked either way.
-    """
-
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    error: Error1 | None = Field(None, title='Error')
 
 
 class NoteLink(BaseModel):
@@ -5500,10 +5553,6 @@ class Title3(RootModel[str]):
     root: str = Field(..., max_length=500, min_length=1, title='Title')
 
 
-class Reason6(RootModel[str]):
-    root: str = Field(..., max_length=500, title='Reason')
-
-
 class PaperLink(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -5561,7 +5610,7 @@ class PaperRelatesToIn(BaseModel):
 
     paper: UUID | None = Field(None, title='Paper')
     provenance: PaperProvenance | None = None
-    reason: Reason6 | None = Field(None, title='Reason')
+    reason: Reason5 | None = Field(None, title='Reason')
 
 
 class Authors2(RootModel[str]):
@@ -5732,6 +5781,14 @@ class PingOut(BaseModel):
         description="`asked` only: send it back with the ask's ending.",
         title='Thread',
     )
+
+
+class PinnedProjects(BaseModel):
+    """
+    The team's pinned projects visible through one workspace filter.
+    """
+
+    project_ids: list[UUID] = Field(..., title='Project Ids')
 
 
 class PlanBlock(BaseModel):
@@ -6192,13 +6249,28 @@ class ProjectPatch(BaseModel):
     workspace_id: UUID | None = Field(None, title='Workspace Id')
 
 
+class ProjectPinChange(BaseModel):
+    """
+    Apply the same choice to all selected projects or leave all unchanged.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    is_pinned: bool = Field(..., title='Is Pinned')
+    project_ids: list[UUID] = Field(
+        ..., max_length=2000, min_length=1, title='Project Ids'
+    )
+    workspace_id: UUID | None = Field(None, title='Workspace Id')
+
+
 class ProjectReferenceCreate(BaseModel):
     """
     The other end of the edge. Direction comes from the ROUTE: the project
     in the path references the one named here.
     """
 
-    reason: Reason6 | None = Field(None, title='Reason')
+    reason: Reason5 | None = Field(None, title='Reason')
     relation: Relation1 | None = Field('references', title='Relation')
     to_project_id: UUID = Field(..., title='To Project Id')
 
@@ -6580,6 +6652,11 @@ class PublicTimelineEventOut(BaseModel):
     ended_at: AwareDatetime | None = Field(None, title='Ended At')
     event_type: str = Field(..., title='Event Type')
     id: UUID = Field(..., title='Id')
+    is_built: bool | None = Field(
+        False,
+        description='Probe added it from what it holds: nobody sent it.',
+        title='Is Built',
+    )
     is_failed: bool | None = Field(
         False,
         description='The call finished and did not work, or did not finish.',
@@ -7162,8 +7239,8 @@ class RunMachineFact(BaseModel):
     gpu_uuid: str | None = Field(None, title='Gpu Uuid')
     id: str = Field(..., title='Id')
     kind: str = Field(..., title='Kind')
-    node_id: UUID = Field(..., title='Node Id')
-    node_name: str = Field(..., title='Node Name')
+    machine_id: UUID = Field(..., title='Machine Id')
+    machine_name: str = Field(..., title='Machine Name')
     role: FactRole
     text: str = Field(..., title='Text')
 
@@ -7261,6 +7338,15 @@ class RunSparklinesOut(BaseModel):
     runs: list[RunSparklineOut] = Field(..., title='Runs')
 
 
+class RunTextOutcomes(BaseModel):
+    """
+    What became of each text `text_if_absent` offered; null for one it did not.
+    """
+
+    description: RunTextOutcome | None = None
+    intent: RunTextOutcome | None = None
+
+
 class RunTokenEndIn(BaseModel):
     session_id: UUID = Field(..., title='Session Id')
     write_epoch: int = Field(..., ge=1, title='Write Epoch')
@@ -7305,21 +7391,6 @@ class RunWriterExit(BaseModel):
 
     code: int | None = Field(None, title='Code')
     signal: Signal | None = Field(None, title='Signal')
-
-
-class RunWriterGone(BaseModel):
-    """
-    Body of `POST /v1/runs/{id}/writer-gone` (SDK reliability 2.2): something that OUTLIVES the writer (the SDK's
-    output helper, the node agent) saw it gone. A hint, never a verdict: the route says when it applies.
-    """
-
-    exit: RunWriterExit | None = None
-    host: Host1 | None = Field(None, title='Host')
-    observed_by: ObservedBy = Field(..., title='Observed By')
-    pid: Pid | None = Field(None, title='Pid')
-    session_id: UUID = Field(..., title='Session Id')
-    sole_writer: bool = Field(..., title='Sole Writer')
-    write_epoch: int = Field(..., ge=1, title='Write Epoch')
 
 
 class RunWriterGoneOut(BaseModel):
@@ -7910,7 +7981,7 @@ class SeriesOut(BaseModel):
     dims: dict[str, str] = Field(..., title='Dims')
     gpu_uuid: str = Field(..., title='Gpu Uuid')
     key: str = Field(..., title='Key')
-    points: list[NodeSeriesPoint] = Field(..., title='Points')
+    points: list[MachineSeriesPoint] = Field(..., title='Points')
 
 
 class Keys1(RootModel[list[str]]):
@@ -7986,6 +8057,13 @@ class SessionAnchorIn(BaseModel):
     level: Literal['project'] = Field('project', title='Level')
 
 
+class SessionCheckInIn(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    chats: list[ChatCheckInIn] = Field(..., max_length=50, min_length=1, title='Chats')
+
+
 class SessionDeletionOut(BaseModel):
     """
     One session's deletion request, or (a dry run) the one it would be.
@@ -8003,6 +8081,7 @@ class SessionDeletionOut(BaseModel):
     requested_at: AwareDatetime | None = Field(None, title='Requested At')
     session_id: str = Field(..., title='Session Id')
     state: DeletionState | None
+    title: str | None = Field(None, title='Title')
 
 
 class SessionGoodbyeIn(BaseModel):
@@ -8013,6 +8092,7 @@ class SessionGoodbyeIn(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    process_age_s: ProcessAgeS | None = Field(None, title='Process Age S')
     reason: GoodbyeReason
 
 
@@ -8166,7 +8246,7 @@ class SessionMessagesSentOut(BaseModel):
     daemon_polled_at: AwareDatetime | None = Field(None, title='Daemon Polled At')
     messages: list[SessionMessageOut] = Field(..., title='Messages')
     reachable: bool = Field(..., title='Reachable')
-    reason: Refusal | None = None
+    reason: MessageRefusal | None = None
     session_id: str = Field(..., title='Session Id')
 
 
@@ -8239,7 +8319,7 @@ class Citation(RootModel[str]):
     root: str = Field(..., max_length=4000, title='Citation')
 
 
-class Description5(RootModel[str]):
+class Description6(RootModel[str]):
     root: str = Field(..., max_length=4000, title='Description')
 
 
@@ -8330,14 +8410,15 @@ class StintGpu(BaseModel):
     uuid: str = Field(..., title='Uuid')
 
 
-class StintNode(BaseModel):
+class StintMachine(BaseModel):
     cluster_id: UUID | None = Field(..., title='Cluster Id')
+    has_page: bool = Field(..., title='Has Page')
     hostname: str | None = Field(..., title='Hostname')
     id: UUID = Field(..., title='Id')
     instance_type: str | None = Field(..., title='Instance Type')
-    node_key: str = Field(..., title='Node Key')
+    machine_key: str = Field(..., title='Machine Key')
     provider: str | None = Field(..., title='Provider')
-    state: NodeState
+    state: MachineState
 
 
 class StorageAllowanceOut(BaseModel):
@@ -8611,7 +8692,7 @@ class TaskIn(BaseModel):
     """
 
     dataset: DatasetRow | None = None
-    description: Description5 | None = Field(None, title='Description')
+    description: Description6 | None = Field(None, title='Description')
     family: Family | None = Field(None, title='Family')
     label: Any = None
     name: Name19 | None = Field(None, title='Name')
@@ -8781,6 +8862,17 @@ class TeamMessageLevelOut(BaseModel):
     system_default: MessageLevel | None = 'consider'
 
 
+class TeamNoteEdit(BaseModel):
+    """
+    The assistant's exact text replacement. `new_text` may be empty: that is how a
+    match is deleted, and refusing it would make the assistant unable to remove a
+    stale line it can see.
+    """
+
+    new_text: str | None = Field('', max_length=150000, title='New Text')
+    old_text: str = Field(..., max_length=150000, min_length=1, title='Old Text')
+
+
 class TeamNoteParagraph(BaseModel):
     """
     The assistant's append. Bounded well below the document cap: a paragraph is
@@ -8807,17 +8899,6 @@ class TeamNoteReplace(BaseModel):
 
     body: str = Field(..., max_length=150000, title='Body')
     version: Version3 | None = Field(None, title='Version')
-
-
-class TeamNoteSpan(BaseModel):
-    """
-    The assistant's exact-span replace. `new_text` may be empty: that is how a
-    span is deleted, and refusing it would make the assistant unable to remove a
-    stale line it can see.
-    """
-
-    new_text: str | None = Field('', max_length=150000, title='New Text')
-    old_text: str = Field(..., max_length=150000, min_length=1, title='Old Text')
 
 
 class TeamNoteSync(BaseModel):
@@ -9017,6 +9098,15 @@ class TimelineEventUpsertResult(BaseModel):
     upserted: int = Field(..., title='Upserted')
 
 
+class SourceVersion(RootModel[str]):
+    root: str = Field(None, max_length=64, title='Source Version')
+
+
+class TimelineImportResult(BaseModel):
+    rollout_event_ids: list[UUID] = Field(..., title='Rollout Event Ids')
+    upserted: int = Field(..., title='Upserted')
+
+
 class EnvironmentS(RootModel[float]):
     root: float = Field(..., ge=0.0, title='Environment S')
 
@@ -9049,7 +9139,7 @@ class Timing(BaseModel):
 
 class TokenCreatorOut(BaseModel):
     """
-    Who made the enrollment token a node joined with (not always who installed it: a helm update keeps the
+    Who made the enrollment token a machine joined with (not always who installed it: a helm update keeps the
     release's token). A name only for current members; anyone else shows no name and no id (MRG D7).
     """
 
@@ -9097,7 +9187,7 @@ class ToolCall(BaseModel):
     type: Literal['function'] = Field('function', title='Type')
 
 
-class Description8(RootModel[str]):
+class Description9(RootModel[str]):
     root: str = Field(..., max_length=4096, title='Description')
 
 
@@ -9107,7 +9197,7 @@ class ToolDefinition(BaseModel):
     arguments' JSON schema.
     """
 
-    description: Description8 | None = Field(None, title='Description')
+    description: Description9 | None = Field(None, title='Description')
     name: str = Field(..., max_length=256, title='Name')
     parameters: dict[str, Any] | None = Field(None, title='Parameters')
 
@@ -9123,15 +9213,6 @@ class TopReason(BaseModel):
     failed: int = Field(..., title='Failed')
     kind: FailureKind
     reason: str = Field(..., title='Reason')
-
-
-class SourceVersion(RootModel[str]):
-    root: str = Field(None, max_length=64, title='Source Version')
-
-
-class TraceBatchResult(BaseModel):
-    rollout_event_ids: list[UUID] = Field(..., title='Rollout Event Ids')
-    upserted: int = Field(..., title='Upserted')
 
 
 class TracesOut(BaseModel):
@@ -9204,7 +9285,7 @@ class TurnUsage(BaseModel):
 
 class UninstallIn(BaseModel):
     """
-    Body of `POST /v1/compute/clusters/{id}/uninstall` and `POST /v1/compute/nodes/{id}/uninstall`.
+    Body of `POST /v1/compute/clusters/{id}/uninstall` and `POST /v1/compute/machines/{id}/uninstall`.
     """
 
     model_config = ConfigDict(
@@ -9213,16 +9294,16 @@ class UninstallIn(BaseModel):
     include_skypilot: bool | None = Field(False, title='Include Skypilot')
 
 
-class UninstallNodeOut(BaseModel):
+class UninstallMachineOut(BaseModel):
     hostname: str | None = Field(..., title='Hostname')
     id: UUID = Field(..., title='Id')
     install_mode: InstallMode
-    state: NodeState
+    state: MachineState
 
 
 class UninstallOrder(BaseModel):
     """
-    What an admin's uninstall asks beyond removing probe-node itself. Sent with `node_state = uninstalling`;
+    What an admin's uninstall asks beyond removing probe-node itself. Sent with `machine_state = uninstalling`;
     the daemon runs its own fixed uninstall code, never a command from the server.
     """
 
@@ -9237,8 +9318,8 @@ class UninstallOut(BaseModel):
     enrollment_tokens_revoked: int = Field(..., title='Enrollment Tokens Revoked')
     left_in_place: list[LeftInPlaceOut] = Field(..., title='Left In Place')
     order_id: UUID = Field(..., title='Order Id')
-    ordered: list[UninstallNodeOut] = Field(..., title='Ordered')
-    retired: list[UninstallNodeOut] = Field(..., title='Retired')
+    ordered: list[UninstallMachineOut] = Field(..., title='Ordered')
+    retired: list[UninstallMachineOut] = Field(..., title='Retired')
     runs_submit_keys_revoked: int | None = Field(0, title='Runs Submit Keys Revoked')
 
 
@@ -10004,9 +10085,9 @@ class ArtifactCreated(BaseModel):
     path: str | None = Field('', title='Path')
     project_id: UUID | None = Field(None, title='Project Id')
     redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
-    redacted_spans: int | None = Field(None, title='Redacted Spans')
     rewound_to_step: int | None = Field(None, title='Rewound To Step')
     run_id: UUID | None = Field(None, title='Run Id')
+    secrets_removed: int | None = Field(None, title='Secrets Removed')
     shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
     size_bytes: int | None = Field(None, title='Size Bytes')
     source_level: str | None = Field(None, title='Source Level')
@@ -10130,26 +10211,14 @@ class BundleSlot(BaseModel):
 
 
 class CanvasBranchEffortOut(BaseModel):
+    activity_range: dict[EffortWindow, ActivityRange | None] = Field(
+        ..., title='Activity Range'
+    )
     agent_h: CanvasWindowHoursOut
     busy_h: CanvasWindowHoursOut
     members: list[UUID] = Field(..., title='Members')
     name: str = Field(..., title='Name')
     root: UUID = Field(..., title='Root')
-    span: dict[EffortWindow, Span | None] = Field(..., title='Span')
-
-
-class CanvasEdge(BaseModel):
-    backfill: str | None = Field(None, title='Backfill')
-    by: str | None = Field(None, title='By')
-    created_at: AwareDatetime = Field(..., title='Created At')
-    evidence: list[dict[str, Any]] | None = Field(None, title='Evidence')
-    id: UUID = Field(..., title='Id')
-    provenance: str | None = Field(None, title='Provenance')
-    reason: str | None = Field(None, title='Reason')
-    relation: str = Field(..., title='Relation')
-    source: CanvasRef
-    target: CanvasRef
-    via: str | None = Field(None, title='Via')
 
 
 class CanvasExperimentEffortOut(BaseModel):
@@ -10177,7 +10246,7 @@ class CanvasPaper(BaseModel):
     updated_at: AwareDatetime = Field(..., title='Updated At')
 
 
-class CanvasPaperEdge(BaseModel):
+class CanvasPaperRelation(BaseModel):
     """
     A paper link whose two ends are both served: paper -> paper for `cites`,
     `discovered_via` and `relates_to`, project or experiment -> paper for
@@ -10186,12 +10255,12 @@ class CanvasPaperEdge(BaseModel):
 
     backfill: str | None = Field(None, title='Backfill')
     created_at: AwareDatetime | None = Field(None, title='Created At')
-    edge_id: UUID | None = Field(None, title='Edge Id')
     provenance: str | None = Field(None, title='Provenance')
     reason: str | None = Field(None, title='Reason')
+    relation_id: UUID | None = Field(None, title='Relation Id')
     source: CanvasRef
     target: CanvasRef
-    type: CanvasPaperEdgeType
+    type: CanvasPaperRelationType
     via: str | None = Field(None, title='Via')
 
 
@@ -10917,7 +10986,7 @@ class EmailSettingsOut(BaseModel):
 
 class EnrollIn(BaseModel):
     """
-    `POST /v1/nodes/enroll`, authorized by an enrollment token (Authorization: Bearer probe_nodeenroll_...).
+    `POST /v1/machines/enroll`, authorized by an enrollment token (Authorization: Bearer probe_machine_enrollment_...).
     """
 
     model_config = ConfigDict(
@@ -10932,10 +11001,10 @@ class EnrollIn(BaseModel):
     install_mode: InstallMode
     instance_id: InstanceId | None = Field(None, title='Instance Id')
     instance_type: InstanceType | None = Field(None, title='Instance Type')
-    inventory: NodeInventory | None = None
+    inventory: MachineInventory | None = None
     labels: dict[str, str] | None = Field(None, max_length=32, title='Labels')
-    node_key: str = Field(..., max_length=256, min_length=1, title='Node Key')
-    node_key_source: NodeKeySource
+    machine_key: str = Field(..., max_length=256, min_length=1, title='Machine Key')
+    machine_key_source: MachineKeySource
     pricing: Pricing | None = None
     provider: Provider | None = Field(None, title='Provider')
     region: Region | None = Field(None, title='Region')
@@ -10956,7 +11025,7 @@ class EnrollmentTokenCreate(BaseModel):
     is_for_jobs: bool | None = Field(False, title='Is For Jobs')
     kind: EnrollmentTokenKind
     labels: dict[str, str] | None = Field(None, max_length=32, title='Labels')
-    max_nodes: MaxNodes | None = Field(None, title='Max Nodes')
+    max_machines: MaxMachines | None = Field(None, title='Max Machines')
     name: str = Field(..., max_length=128, min_length=1, title='Name')
     runs_submit_key_id: UUID | None = Field(None, title='Runs Submit Key Id')
 
@@ -10971,11 +11040,11 @@ class EnrollmentTokenCreated(BaseModel):
     kind: EnrollmentTokenKind
     labels: dict[str, str] = Field(..., title='Labels')
     last_used_at: AwareDatetime | None = Field(..., title='Last Used At')
-    max_nodes: int | None = Field(..., title='Max Nodes')
+    machines_enrolled: int = Field(..., title='Machines Enrolled')
+    max_machines: int | None = Field(..., title='Max Machines')
     name: str = Field(..., title='Name')
-    nodes_enrolled: int = Field(..., title='Nodes Enrolled')
     redeemed_at: AwareDatetime | None = Field(..., title='Redeemed At')
-    redeemed_node_id: UUID | None = Field(..., title='Redeemed Node Id')
+    redeemed_machine_id: UUID | None = Field(..., title='Redeemed Machine Id')
     renewed_from_id: UUID | None = Field(None, title='Renewed From Id')
     revoked_at: AwareDatetime | None = Field(..., title='Revoked At')
     token: str = Field(..., title='Token')
@@ -11357,7 +11426,7 @@ class EvidenceSummary(BaseModel):
 
 class ExpectedMachineOut(BaseModel):
     """
-    A machine Probe expects in a cluster, and whether its node reports (`status`: reporting,
+    A machine Probe expects in a cluster, and whether its machine reports (`status`: reporting,
     never_reported, stopped, gone).
     """
 
@@ -11371,9 +11440,9 @@ class ExpectedMachineOut(BaseModel):
     instance_id: str | None = Field(..., title='Instance Id')
     last_report_at: AwareDatetime | None = Field(..., title='Last Report At')
     last_seen_at: AwareDatetime = Field(..., title='Last Seen At')
+    machine_id: UUID | None = Field(..., title='Machine Id')
+    machine_state: MachineState | None
     name: str = Field(..., title='Name')
-    node_id: UUID | None = Field(..., title='Node Id')
-    node_state: NodeState | None
     source: MachineSource
     status: MachineStatus
 
@@ -12195,13 +12264,13 @@ class MachineCurve(BaseModel):
     gpu_index: int | None = Field(..., title='Gpu Index')
     gpu_uuid: str = Field(..., title='Gpu Uuid')
     key: str = Field(..., title='Key')
+    machine: str = Field(..., title='Machine')
+    machine_id: UUID = Field(..., title='Machine Id')
     max: float = Field(..., title='Max')
     mean: float = Field(..., title='Mean')
     min: float = Field(..., title='Min')
-    node: str = Field(..., title='Node')
-    node_id: UUID = Field(..., title='Node Id')
     note: str = Field(..., title='Note')
-    points: list[NodeSeriesPoint] = Field(..., title='Points')
+    points: list[MachineSeriesPoint] = Field(..., title='Points')
 
 
 class MachineCurvesOut(BaseModel):
@@ -12213,6 +12282,7 @@ class MachineCurvesOut(BaseModel):
     curves: list[MachineCurve] = Field(..., title='Curves')
     from_at: AwareDatetime | None = Field(..., title='From At')
     more_keys: list[str] | None = Field(None, title='More Keys')
+    next_at: AwareDatetime | None = Field(None, title='Next At')
     to_at: AwareDatetime | None = Field(..., title='To At')
 
 
@@ -12221,6 +12291,52 @@ class MachineHardwareOut(BaseModel):
     gpus: GpuPartOut
     memory: MemoryPartOut
     network: NetworkPartOut
+
+
+class MachineJobOut(BaseModel):
+    """
+    One GPU job on a machine, a run or not. A run the reader cannot read is `is_redacted`, its owner still shown.
+    `memory_*` is RAM, `gpu_memory_*` VRAM. A reading the machine does not send is null.
+    """
+
+    closed_by: str | None = Field(..., title='Closed By')
+    container_id: str | None = Field(..., title='Container Id')
+    cpu_cores: float | None = Field(None, title='Cpu Cores')
+    cpu_limit_cores: float | None = Field(..., title='Cpu Limit Cores')
+    cpu_throttled_percent: float | None = Field(None, title='Cpu Throttled Percent')
+    duration_seconds: int = Field(..., title='Duration Seconds')
+    end: JobEndOut | None
+    end_reason: str | None = Field(..., title='End Reason')
+    end_source: JobEndSource | None
+    ended_at: AwareDatetime | None = Field(..., title='Ended At')
+    exit_code: int | None = Field(..., title='Exit Code')
+    exit_signal: str | None = Field(..., title='Exit Signal')
+    first_seen_at: AwareDatetime = Field(..., title='First Seen At')
+    gpu_indexes: list[int] = Field(..., title='Gpu Indexes')
+    gpu_memory_bytes: int | None = Field(None, title='Gpu Memory Bytes')
+    gpu_memory_peak_bytes: int | None = Field(None, title='Gpu Memory Peak Bytes')
+    gpu_pids: list[int] | None = Field(None, title='Gpu Pids')
+    gpu_share_percent: float | None = Field(None, title='Gpu Share Percent')
+    gpu_uuids: list[str] = Field(..., title='Gpu Uuids')
+    id: int | None = Field(..., title='Id')
+    is_gpu_memory_peak_estimated: bool | None = Field(
+        False, title='Is Gpu Memory Peak Estimated'
+    )
+    is_gpu_share_estimated: bool | None = Field(False, title='Is Gpu Share Estimated')
+    is_redacted: bool | None = Field(False, title='Is Redacted')
+    key: str = Field(..., title='Key')
+    memory_bytes: int | None = Field(None, title='Memory Bytes')
+    memory_limit_bytes: int | None = Field(..., title='Memory Limit Bytes')
+    memory_peak_bytes: int | None = Field(..., title='Memory Peak Bytes')
+    name: str = Field(..., title='Name')
+    owner: str | None = Field(None, title='Owner')
+    owner_name: str | None = Field(None, title='Owner Name')
+    pod_uid: str | None = Field(..., title='Pod Uid')
+    program: str = Field(..., title='Program')
+    run: OccupantRun | None = None
+    scope: JobScope
+    slurm_job_id: str | None = Field(..., title='Slurm Job Id')
+    started_at: AwareDatetime | None = Field(..., title='Started At')
 
 
 class MachineKeyIn(BaseModel):
@@ -12253,6 +12369,46 @@ class MachineList(BaseModel):
     page: int = Field(..., ge=0, title='Page')
     page_count: int = Field(..., ge=1, le=100, title='Page Count')
     total: int = Field(..., ge=0, le=10000, title='Total')
+
+
+class MachineReportAck(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    accepted_seq: int = Field(..., title='Accepted Seq')
+    idle_scan: IdleScanRequest | None = None
+    machine_state: MachineState
+    min_daemon_version: str = Field(..., title='Min Daemon Version')
+    report_features: list[str] | None = Field(None, title='Report Features')
+    server_time: AwareDatetime = Field(..., title='Server Time')
+    uninstall: UninstallOrder | None = None
+    update: UpdateOrder | None = None
+
+
+class MachineSeriesOut(BaseModel):
+    from_at: AwareDatetime = Field(..., title='From At')
+    machine_id: UUID = Field(..., title='Machine Id')
+    series: list[SeriesOut] = Field(..., title='Series')
+    to_at: AwareDatetime = Field(..., title='To At')
+
+
+class MachineUninstallOut(BaseModel):
+    """
+    The uninstall order that last covered a machine (app/compute/uninstall).
+    """
+
+    confirmed_at: AwareDatetime | None = Field(..., title='Confirmed At')
+    error: str | None = Field(..., title='Error')
+    include_skypilot: bool = Field(..., title='Include Skypilot')
+    is_cluster_cleanup_unconfirmed: bool = Field(
+        ..., title='Is Cluster Cleanup Unconfirmed'
+    )
+    order_id: UUID | None = Field(..., title='Order Id')
+    requested_at: AwareDatetime | None = Field(..., title='Requested At')
+    requested_by: UUID | None = Field(..., title='Requested By')
+    requested_by_name: str | None = Field(..., title='Requested By Name')
+    status: UninstallStatus
+    whole_cluster: bool = Field(..., title='Whole Cluster')
 
 
 class Message(BaseModel):
@@ -12411,92 +12567,6 @@ class NodeAccess(BaseModel):
         None, max_length=400, title='Whitelist'
     )
     write: ProjectSetting | None = 'inherit'
-
-
-class NodeJobOut(BaseModel):
-    """
-    One GPU job on a machine, a run or not. A run the reader cannot read is `is_redacted`, its owner still shown.
-    `memory_*` is RAM, `gpu_memory_*` VRAM. A reading the machine does not send is null.
-    """
-
-    closed_by: str | None = Field(..., title='Closed By')
-    container_id: str | None = Field(..., title='Container Id')
-    cpu_cores: float | None = Field(None, title='Cpu Cores')
-    cpu_limit_cores: float | None = Field(..., title='Cpu Limit Cores')
-    cpu_throttled_percent: float | None = Field(None, title='Cpu Throttled Percent')
-    duration_seconds: int = Field(..., title='Duration Seconds')
-    end: JobEndOut | None
-    end_reason: str | None = Field(..., title='End Reason')
-    end_source: JobEndSource | None
-    ended_at: AwareDatetime | None = Field(..., title='Ended At')
-    exit_code: int | None = Field(..., title='Exit Code')
-    exit_signal: str | None = Field(..., title='Exit Signal')
-    first_seen_at: AwareDatetime = Field(..., title='First Seen At')
-    gpu_indexes: list[int] = Field(..., title='Gpu Indexes')
-    gpu_memory_bytes: int | None = Field(None, title='Gpu Memory Bytes')
-    gpu_memory_peak_bytes: int | None = Field(None, title='Gpu Memory Peak Bytes')
-    gpu_pids: list[int] | None = Field(None, title='Gpu Pids')
-    gpu_share_percent: float | None = Field(None, title='Gpu Share Percent')
-    gpu_uuids: list[str] = Field(..., title='Gpu Uuids')
-    id: int | None = Field(..., title='Id')
-    is_gpu_memory_peak_estimated: bool | None = Field(
-        False, title='Is Gpu Memory Peak Estimated'
-    )
-    is_gpu_share_estimated: bool | None = Field(False, title='Is Gpu Share Estimated')
-    is_redacted: bool | None = Field(False, title='Is Redacted')
-    key: str = Field(..., title='Key')
-    memory_bytes: int | None = Field(None, title='Memory Bytes')
-    memory_limit_bytes: int | None = Field(..., title='Memory Limit Bytes')
-    memory_peak_bytes: int | None = Field(..., title='Memory Peak Bytes')
-    name: str = Field(..., title='Name')
-    owner: str | None = Field(None, title='Owner')
-    owner_name: str | None = Field(None, title='Owner Name')
-    pod_uid: str | None = Field(..., title='Pod Uid')
-    program: str = Field(..., title='Program')
-    run: OccupantRun | None = None
-    scope: JobScope
-    slurm_job_id: str | None = Field(..., title='Slurm Job Id')
-    started_at: AwareDatetime | None = Field(..., title='Started At')
-
-
-class NodeReportAck(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    accepted_seq: int = Field(..., title='Accepted Seq')
-    idle_scan: IdleScanRequest | None = None
-    min_daemon_version: str = Field(..., title='Min Daemon Version')
-    node_state: NodeState
-    report_features: list[str] | None = Field(None, title='Report Features')
-    server_time: AwareDatetime = Field(..., title='Server Time')
-    uninstall: UninstallOrder | None = None
-    update: UpdateOrder | None = None
-
-
-class NodeSeriesOut(BaseModel):
-    from_at: AwareDatetime = Field(..., title='From At')
-    node_id: UUID = Field(..., title='Node Id')
-    series: list[SeriesOut] = Field(..., title='Series')
-    to_at: AwareDatetime = Field(..., title='To At')
-
-
-class NodeUninstallOut(BaseModel):
-    """
-    The uninstall order that last covered a node (app/compute/uninstall).
-    """
-
-    confirmed_at: AwareDatetime | None = Field(..., title='Confirmed At')
-    error: str | None = Field(..., title='Error')
-    include_skypilot: bool = Field(..., title='Include Skypilot')
-    is_cluster_cleanup_unconfirmed: bool = Field(
-        ..., title='Is Cluster Cleanup Unconfirmed'
-    )
-    order_id: UUID | None = Field(..., title='Order Id')
-    requested_at: AwareDatetime | None = Field(..., title='Requested At')
-    requested_by: UUID | None = Field(..., title='Requested By')
-    requested_by_name: str | None = Field(..., title='Requested By Name')
-    status: UninstallStatus
-    whole_cluster: bool = Field(..., title='Whole Cluster')
 
 
 class NoticeContent(BaseModel):
@@ -12818,7 +12888,7 @@ class PaperLineageIn(BaseModel):
                                   parent: a bare search, or a human handing over
                                   a link. A POSITIVE claim, and the reason
                                   omission and this cannot be the same shape.
-      lineage: {"via": "<id>"} -> an edge, and 'declared'.
+      lineage: {"via": "<id>"} -> a relation, and 'declared'.
 
     WHY CAPTURED HERE AND NOT RECONSTRUCTED LATER. When the agent calls
     `paper add`, "how I got here" is two turns back in its own context and
@@ -12831,7 +12901,7 @@ class PaperLineageIn(BaseModel):
     """
 
     provenance: PaperProvenance | None = None
-    reason: Reason6 | None = Field(None, title='Reason')
+    reason: Reason5 | None = Field(None, title='Reason')
     via: UUID | None = Field(None, title='Via')
 
 
@@ -13339,7 +13409,7 @@ class QueueAccessIn(BaseModel):
 
 class QueueReaderOut(BaseModel):
     """
-    One node reading one scheduler's queue. Only a current, complete reader makes an empty list mean empty.
+    One machine reading one scheduler's queue. Only a current, complete reader makes an empty list mean empty.
     """
 
     first_read_at: AwareDatetime = Field(..., title='First Read At')
@@ -13351,7 +13421,7 @@ class QueueReaderOut(BaseModel):
     last_job_count: int = Field(..., title='Last Job Count')
     last_read_at: AwareDatetime = Field(..., title='Last Read At')
     last_skipped: int = Field(..., title='Last Skipped')
-    node_id: UUID = Field(..., title='Node Id')
+    machine_id: UUID = Field(..., title='Machine Id')
     policy_health: PolicyHealth | None = None
     reader_cluster: ClusterRef | None
     scheduler: SchedulerKind
@@ -13659,8 +13729,8 @@ class RunGpuStintOut(BaseModel):
     gpu_share_estimated: bool = Field(..., title='Gpu Share Estimated')
     job_exit_code: int | None = Field(None, title='Job Exit Code')
     job_exit_signal: str | None = Field(None, title='Job Exit Signal')
+    machine: StintMachine
     matched_by: MatchRule
-    node: StintNode
     peak_gpu_memory_bytes: int | None = Field(..., title='Peak Gpu Memory Bytes')
     pid: int | None = Field(..., title='Pid')
     rate_source: str | None = Field(None, title='Rate Source')
@@ -13722,6 +13792,21 @@ class RunNoticePage(BaseModel):
 
 class RunTokenEndOut(BaseModel):
     result: TokenEndResult
+
+
+class RunWriterGone(BaseModel):
+    """
+    Body of `POST /v1/runs/{id}/writer-gone` (SDK reliability 2.2): something that OUTLIVES the writer (the SDK's
+    output helper, the machine agent) saw it gone. A hint, never a verdict: the route says when it applies.
+    """
+
+    exit: RunWriterExit | None = None
+    host: Host1 | None = Field(None, title='Host')
+    observed_by: WriterObserver
+    pid: Pid | None = Field(None, title='Pid')
+    session_id: UUID = Field(..., title='Session Id')
+    sole_writer: bool = Field(..., title='Sole Writer')
+    write_epoch: int = Field(..., ge=1, title='Write Epoch')
 
 
 class Inputs1(
@@ -14058,7 +14143,7 @@ class SourceIn(BaseModel):
     """
 
     citation: Citation | None = Field(None, title='Citation')
-    description: Description5 | None = Field(None, title='Description')
+    description: Description6 | None = Field(None, title='Description')
     homepage: Homepage | None = Field(None, title='Homepage')
     kind: SourceKind | None = None
     license: License | None = Field(None, title='License')
@@ -14130,7 +14215,7 @@ class TaskDetail(BaseModel):
     """
 
     dataset: DatasetRow | None = None
-    description: Description5 | None = Field(None, title='Description')
+    description: Description6 | None = Field(None, title='Description')
     family: Family | None = Field(None, title='Family')
     files: list[Artifact] | None = Field(None, title='Files')
     label: Any = None
@@ -14346,12 +14431,12 @@ class ThreadSource(BaseModel):
     surface: ThreadSurface
 
 
-class TraceBatch(BaseModel):
+class TimelineImport(BaseModel):
     """
-    Raw events of one or more traces. A trace is one agent call and becomes one trial.
+    Raw events of one or more calls. Each agent call becomes one trial.
     """
 
-    source: TraceSourceName
+    source: TimelineImportSource
     source_version: SourceVersion | None = Field(None, title='Source Version')
     timeline_events: list[dict[str, Any]] = Field(..., title='Timeline Events')
 
@@ -14475,10 +14560,10 @@ class UseIn(BaseModel):
 
 class UseOut(BaseModel):
     created: bool = Field(..., title='Created')
-    edge_id: UUID = Field(..., title='Edge Id')
     pin: str | None = Field(None, title='Pin')
     pinned: dict[str, Any] | None = Field(None, title='Pinned')
     provenance: str | None = Field(None, title='Provenance')
+    relation_id: UUID = Field(..., title='Relation Id')
     roles: list[str] = Field(..., title='Roles')
     share: float | None = Field(None, title='Share')
     target: UseTargetOut
@@ -14550,7 +14635,7 @@ class WriterBeat(BaseModel):
     k8s_node: K8sNode | None = Field(None, title='K8S Node')
     launch_id: UUID | None = Field(None, title='Launch Id')
     local_rank: LocalRank | None = Field(None, title='Local Rank')
-    node_key: NodeKey | None = Field(None, title='Node Key')
+    machine_key: MachineKey | None = Field(None, title='Machine Key')
     pid: Pid | None = Field(None, title='Pid')
     pidns: Pidns | None = Field(None, title='Pidns')
     pod_name: PodName | None = Field(None, title='Pod Name')
@@ -14866,7 +14951,7 @@ class CompareColumn(BaseModel):
 
 
 class ComputeClusterOut(BaseModel):
-    active_node_count: int = Field(..., title='Active Node Count')
+    active_machine_count: int = Field(..., title='Active Machine Count')
     cluster_key: str = Field(..., title='Cluster Key')
     enrollment_token_expires_at: AwareDatetime | None = Field(
         None, title='Enrollment Token Expires At'
@@ -14878,8 +14963,8 @@ class ComputeClusterOut(BaseModel):
     id: UUID = Field(..., title='Id')
     kind: ClusterKind
     last_seen_at: AwareDatetime = Field(..., title='Last Seen At')
+    machine_count: int = Field(..., title='Machine Count')
     name: str | None = Field(..., title='Name')
-    node_count: int = Field(..., title='Node Count')
     provider: str | None = Field(..., title='Provider')
     queue_auth_mode: QueueAuthMode | None = None
     queue_endpoint: str | None = Field(None, title='Queue Endpoint')
@@ -15205,15 +15290,10 @@ class LiveChanges(BaseModel):
     run_data_at: AwareDatetime | None = Field(None, title='Run Data At')
     runs: list[MovedItem] | None = Field(None, title='Runs')
     team: list[PageSection] | None = Field(None, title='Team')
+    timeline_revision: str | None = Field(None, title='Timeline Revision')
 
 
-class MixtureOut(BaseModel):
-    cleared: int = Field(..., title='Cleared')
-    items: list[UseOut] = Field(..., title='Items')
-    role: str = Field(..., title='Role')
-
-
-class NodeDetailOut(BaseModel):
+class MachineDetailOut(BaseModel):
     cannot_show: list[str] | None = Field(None, title='Cannot Show')
     capacity: Capacity | None
     cluster: ClusterRef | None
@@ -15221,15 +15301,25 @@ class NodeDetailOut(BaseModel):
     daemon_version: str | None = Field(..., title='Daemon Version')
     display_name: str | None = Field(None, title='Display Name')
     ended_job_count: int = Field(..., title='Ended Job Count')
-    ended_jobs: list[NodeJobOut] | None = Field(..., title='Ended Jobs')
+    ended_jobs: list[MachineJobOut] | None = Field(..., title='Ended Jobs')
     enrolled_at: AwareDatetime = Field(..., title='Enrolled At')
     ephemeral: bool = Field(..., title='Ephemeral')
     event_count: int = Field(..., title='Event Count')
-    events: list[NodeEventOut] = Field(..., title='Events')
+    events: list[MachineEventOut] = Field(..., title='Events')
+    fullest_disk_mount: str | None = Field(None, title='Fullest Disk Mount')
+    gpu_utilization_5m_percent: float | None = Field(
+        None, title='Gpu Utilization 5M Percent'
+    )
+    gpu_utilization_percent: float | None = Field(None, title='Gpu Utilization Percent')
     gpus: list[GpuOut] = Field(..., title='Gpus')
+    gpus_in_use: int | None = Field(None, title='Gpus In Use')
     hardware: MachineHardwareOut | None
+    has_page: bool = Field(..., title='Has Page')
     health: dict[str, Any] | None = Field(..., title='Health')
     held: MachineHold | None = None
+    highest_vram_device: str | None = Field(None, title='Highest Vram Device')
+    highest_vram_free_bytes: int | None = Field(None, title='Highest Vram Free Bytes')
+    highest_vram_percent: float | None = Field(None, title='Highest Vram Percent')
     hostname: str | None = Field(..., title='Hostname')
     hourly_rate_usd: float | None = Field(..., title='Hourly Rate Usd')
     id: UUID = Field(..., title='Id')
@@ -15238,30 +15328,39 @@ class NodeDetailOut(BaseModel):
     instance_type: str | None = Field(..., title='Instance Type')
     inventory: dict[str, Any] = Field(..., title='Inventory')
     labels: dict[str, str] = Field(..., title='Labels')
+    largest_free_vram_is_slice: bool | None = Field(
+        None, title='Largest Free Vram Is Slice'
+    )
     last_report_at: AwareDatetime | None = Field(..., title='Last Report At')
     last_report_seq: int | None = Field(..., title='Last Report Seq')
     lowest_free_ram_bytes: int | None = Field(None, title='Lowest Free Ram Bytes')
+    machine_key: str = Field(..., title='Machine Key')
+    machine_key_source: MachineKeySource
     missing_rights: list[MissingRightOut] = Field(..., title='Missing Rights')
     name: str | None = Field(None, title='Name')
-    node_key: str = Field(..., title='Node Key')
-    node_key_source: NodeKeySource
+    network_error_count: int | None = Field(None, title='Network Error Count')
     pricing: Pricing | None
     provider: str | None = Field(..., title='Provider')
     rate_source: str | None = Field(..., title='Rate Source')
     region: str | None = Field(..., title='Region')
     report_sent_at: AwareDatetime | None = Field(None, title='Report Sent At')
+    reporting_gpus: int | None = Field(None, title='Reporting Gpus')
+    reporting_gpus_5m: int | None = Field(None, title='Reporting Gpus 5M')
+    reporting_vram_gpus: int | None = Field(None, title='Reporting Vram Gpus')
+    responding_gpu_count: int | None = Field(None, title='Responding Gpu Count')
     retired_at: AwareDatetime | None = Field(..., title='Retired At')
     room: MachineRoomOut | None = None
-    running_jobs: list[NodeJobOut] | None = Field(..., title='Running Jobs')
-    state: NodeState
+    running_jobs: list[MachineJobOut] | None = Field(..., title='Running Jobs')
+    state: MachineState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
     token_creator: TokenCreatorOut | None
-    uninstall: NodeUninstallOut | None
+    uninstall: MachineUninstallOut | None
+    used_ram_bytes: int | None = Field(None, title='Used Ram Bytes')
     zone: str | None = Field(..., title='Zone')
 
 
-class NodeOut(BaseModel):
+class MachineOut(BaseModel):
     cannot_show: list[str] | None = Field(None, title='Cannot Show')
     capacity: Capacity | None
     cluster: ClusterRef | None
@@ -15271,6 +15370,7 @@ class NodeOut(BaseModel):
     enrolled_at: AwareDatetime = Field(..., title='Enrolled At')
     ephemeral: bool = Field(..., title='Ephemeral')
     gpus: list[GpuOut] = Field(..., title='Gpus')
+    has_page: bool = Field(..., title='Has Page')
     held: MachineHold | None = None
     hostname: str | None = Field(..., title='Hostname')
     hourly_rate_usd: float | None = Field(..., title='Hourly Rate Usd')
@@ -15280,21 +15380,27 @@ class NodeOut(BaseModel):
     instance_type: str | None = Field(..., title='Instance Type')
     labels: dict[str, str] = Field(..., title='Labels')
     last_report_at: AwareDatetime | None = Field(..., title='Last Report At')
+    machine_key: str = Field(..., title='Machine Key')
+    machine_key_source: MachineKeySource
     name: str | None = Field(None, title='Name')
-    node_key: str = Field(..., title='Node Key')
-    node_key_source: NodeKeySource
     pricing: Pricing | None
     provider: str | None = Field(..., title='Provider')
     rate_source: str | None = Field(..., title='Rate Source')
     region: str | None = Field(..., title='Region')
     retired_at: AwareDatetime | None = Field(..., title='Retired At')
     room: MachineRoomOut | None = None
-    state: NodeState
+    state: MachineState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
     token_creator: TokenCreatorOut | None
-    uninstall: NodeUninstallOut | None
+    uninstall: MachineUninstallOut | None
     zone: str | None = Field(..., title='Zone')
+
+
+class MixtureOut(BaseModel):
+    cleared: int = Field(..., title='Cleared')
+    items: list[UseOut] = Field(..., title='Items')
+    role: str = Field(..., title='Role')
 
 
 class Pane(BaseModel):
@@ -15308,6 +15414,7 @@ class Pane(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     html: str = Field(..., title='Html')
     id: UUID = Field(..., title='Id')
+    pinned_on_run: bool | None = Field(None, title='Pinned On Run')
     position: int = Field(..., title='Position')
     recipe: PaneRecipe
     shows_on: PaneShowsOn
@@ -15432,6 +15539,7 @@ class PaneSaved(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     html: str = Field(..., title='Html')
     id: UUID = Field(..., title='Id')
+    pinned_on_run: bool | None = Field(None, title='Pinned On Run')
     position: int = Field(..., title='Position')
     previous_updated_at: AwareDatetime | None = Field(None, title='Previous Updated At')
     recipe: PaneRecipe
@@ -15779,7 +15887,7 @@ class QueueJobOut(BaseModel):
     reason: str | None = Field(..., title='Reason')
     reason_text: str | None = Field(None, title='Reason Text')
     recovery_count: int | None = Field(None, title='Recovery Count')
-    reported_by_node_id: UUID | None = Field(..., title='Reported By Node Id')
+    reported_by_machine_id: UUID | None = Field(..., title='Reported By Machine Id')
     run: QueueRunOut | None
     schedule_state: str | None = Field(None, title='Schedule State')
     scheduler: SchedulerKind
@@ -15821,6 +15929,7 @@ class RunChildOut(BaseModel):
     file_storage: FileStorage | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -15910,6 +16019,7 @@ class RunCreatedOut(BaseModel):
     file_storage: FileStorage | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -15964,6 +16074,84 @@ class RunCreatedOut(BaseModel):
     write_epoch: int | None = Field(1, title='Write Epoch')
 
 
+class RunPatchedOut(BaseModel):
+    """
+    A PATCH's answer: the run as read, and what became of `text_if_absent` (null when none was sent).
+    """
+
+    alive: bool | None = Field(False, title='Alive')
+    attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    closing_status: str | None = Field(None, title='Closing Status')
+    code_state: CodeStateOut | None = None
+    config: dict[str, Any] | None = Field(None, title='Config')
+    counts: RunCounts | None = None
+    created_at: AwareDatetime = Field(..., title='Created At')
+    created_by: str | None = Field(None, title='Created By')
+    current_step: int | None = Field(None, title='Current Step')
+    customer_id: str = Field(..., title='Customer Id')
+    description: str | None = Field(None, title='Description')
+    description_customized: bool | None = Field(False, title='Description Customized')
+    email_alerts: bool | None = Field(True, title='Email Alerts')
+    ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    env_ref: str | None = Field(None, title='Env Ref')
+    experiment_id: UUID | None = Field(..., title='Experiment Id')
+    external_id: str | None = Field(None, title='External Id')
+    file_storage: FileStorage | None = None
+    foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
+    group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
+    has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
+    hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
+    id: UUID = Field(..., title='Id')
+    labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
+    labeled_point_count: int | None = Field(0, title='Labeled Point Count')
+    last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
+    liveness_mode: str | None = Field(None, title='Liveness Mode')
+    liveness_protocol: LivenessProtocol | None = None
+    metadata: dict[str, Any] | None = Field(None, title='Metadata')
+    mirror_state: str | None = Field(None, title='Mirror State')
+    name: str = Field(..., title='Name')
+    name_customized: bool | None = Field(False, title='Name Customized')
+    notes: str | None = Field(None, title='Notes')
+    notes_ceiling_tokens: int | None = Field(None, title='Notes Ceiling Tokens')
+    notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
+    notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
+    notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
+    notes_remaining_tokens: int | None = Field(None, title='Notes Remaining Tokens')
+    notes_tokens: int | None = Field(None, title='Notes Tokens')
+    notes_version: int | None = Field(None, title='Notes Version')
+    observer_heartbeat_at: AwareDatetime | None = Field(
+        None, title='Observer Heartbeat At'
+    )
+    parent_relation: ParentRelation | None = None
+    parent_run_id: UUID | None = Field(None, title='Parent Run Id')
+    pod_credential: PodCredential | None = None
+    project_id: UUID = Field(..., title='Project Id')
+    redacted_fields: RunRedactedFields | None = None
+    run_type: RunType | None = 'general'
+    sdk_version: str | None = Field(None, title='Sdk Version')
+    silence_facts: SilenceFacts | None = None
+    silence_reason: SilenceReason | None = None
+    slug: str | None = Field(None, title='Slug')
+    source: str = Field(..., title='Source')
+    started_at: AwareDatetime | None = Field(None, title='Started At')
+    status: RunStatus
+    summary: dict[str, Any] = Field(
+        ...,
+        description='Deprecated alias for `summary_metrics`; drops in the release after next.',
+        title='Summary',
+    )
+    summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
+    tags: list[str] | None = Field(None, title='Tags')
+    text_outcomes: RunTextOutcomes | None = None
+    total_steps: int | None = Field(None, title='Total Steps')
+    unswept_hosts: list[str] | None = Field(None, title='Unswept Hosts')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
+    write_epoch: int | None = Field(1, title='Write Epoch')
+
+
 class RunReopen(BaseModel):
     """
     Body of `POST /v1/runs/{id}/reopen`.
@@ -16011,7 +16199,7 @@ class RunReopenReceipt(BaseModel):
     opens (1 = the original execution) and fences older writers since 0185: carry it on every write.
     `rewound_to` echoes an honored `rewind_to_step` (the SDK requires it: a backend predating rewind ignores the
     field); `deleted_points`/`deleted_timeline_events` say what the rewind hid (0 on an idempotent replay).
-    `continued_after_last` echoes an honored `continue_after_last`: `last_step` then counts samples, step spans and
+    `continued_after_last` echoes an honored `continue_after_last`: `last_step` then counts samples, step events and
     checkpoints too, and a replay repeats the first answer's.
     """
 
@@ -16090,6 +16278,7 @@ class SessionMessageForDaemonOut(BaseModel):
     body: str = Field(..., title='Body')
     created_at: AwareDatetime = Field(..., title='Created At')
     id: UUID = Field(..., title='Id')
+    kept_while_off: bool | None = Field(False, title='Kept While Off')
     sender: SessionMessageSenderOut
 
 
@@ -16177,7 +16366,6 @@ class WandbRunClaimOut(BaseModel):
 
 class WorkspaceCanvasOut(BaseModel):
     best: list[CanvasBestOut] | None = Field([], title='Best', validate_default=True)
-    edges: list[CanvasEdge] = Field(..., title='Edges')
     effort: CanvasEffortOut | None = None
     experiments: list[CanvasExperiment] = Field(..., title='Experiments')
     experiments_truncated: bool = Field(..., title='Experiments Truncated')
@@ -16187,15 +16375,18 @@ class WorkspaceCanvasOut(BaseModel):
     )
     groups: list[CanvasGroup] | None = Field([], title='Groups', validate_default=True)
     live_cursor: int | None = Field(None, title='Live Cursor')
-    paper_edges: list[CanvasPaperEdge] | None = Field(
-        [], title='Paper Edges', validate_default=True
+    paper_relations: list[CanvasPaperRelation] | None = Field(
+        [], title='Paper Relations', validate_default=True
     )
-    paper_edges_truncated: bool | None = Field(False, title='Paper Edges Truncated')
+    paper_relations_truncated: bool | None = Field(
+        False, title='Paper Relations Truncated'
+    )
     papers: list[CanvasPaper] | None = Field([], title='Papers', validate_default=True)
     papers_truncated: bool | None = Field(False, title='Papers Truncated')
     projects: list[CanvasProject] = Field(..., title='Projects')
     projects_truncated: bool = Field(..., title='Projects Truncated')
     references: list[CanvasReference] = Field(..., title='References')
+    relations: list[CanvasRelation] = Field(..., title='Relations')
     run_links: list[CanvasRunLink] | None = Field(
         [], title='Run Links', validate_default=True
     )
@@ -16227,6 +16418,21 @@ class CatalogSummariesOut(BaseModel):
 
     checkpoints: list[CheckpointAnswer] = Field(..., title='Checkpoints')
     datasets: list[DatasetAnswer] = Field(..., title='Datasets')
+
+
+class ChatCheckInOut(BaseModel):
+    """
+    A chat's messages, as its own poll answers them, and its run alerts (null unless asked for). Refused: no messages,
+    its run alerts all the same.
+    """
+
+    agent_message_level: SessionMessageLevelOut | None = None
+    messages: list[SessionMessageForDaemonOut] = Field(..., title='Messages')
+    org_directives: bool | None = Field(None, title='Org Directives')
+    refusal: MessageRefusal | None = None
+    revoked: list[UUID] | None = Field([], title='Revoked')
+    run_alerts: list[RunAlertOut] | None = Field(None, title='Run Alerts')
+    session_id: str = Field(..., title='Session Id')
 
 
 class ComputeQueueOut(BaseModel):
@@ -16397,6 +16603,7 @@ class RunPageFacts(BaseModel):
     missing_data: MissingData | None = None
     opening: RunOpening | None = None
     run_data_at: AwareDatetime | None = Field(None, title='Run Data At')
+    timeline_revision: str | None = Field(None, title='Timeline Revision')
     writable: bool = Field(..., title='Writable')
 
 
@@ -16584,6 +16791,12 @@ class SamplePartIn(BaseModel):
     turns_blob: BlobRef | None = None
     turns_source: TurnsSource | None = None
     worker: Worker | None = Field(None, title='Worker')
+
+
+class SessionCheckInOut(BaseModel):
+    chats: list[ChatCheckInOut] = Field(..., title='Chats')
+    customer_id: str = Field(..., title='Customer Id')
+    user_id: UUID = Field(..., title='User Id')
 
 
 class ThreadActivity(BaseModel):

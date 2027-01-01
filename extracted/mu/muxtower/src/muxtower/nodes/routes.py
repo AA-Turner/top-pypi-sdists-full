@@ -18,7 +18,7 @@ from muxtower.auth.deps import WS_SUBPROTOCOL, CurrentDevice, is_cli
 from muxtower.auth.failed import FailedTokens
 from muxtower.auth.ports import CLI_TOKEN_NAME
 from muxtower.auth.presented import offered_protocols, subprotocol_token
-from muxtower.auth.routes import ASKS, Audit, waits
+from muxtower.auth.routes import ASKS, Audit, Tokens, waits
 from muxtower.errors import Conflict
 from muxtower.mcp.service import McpTools
 from muxtower.nodes import asked, protocol
@@ -151,9 +151,17 @@ def leave_hub(request: Request, device: CurrentDevice, hub: HubDep, audit: Audit
     return None
 
 
-async def _reply(ws: WebSocket, tools: McpTools, name: str, frame: dict[str, Any]) -> None:
+async def _reply(ws: WebSocket, tools: McpTools, name: str, frame: dict[str, Any], version: int) -> None:
     state = ws.app.state
-    triggers = partial(trigger_routes.answer, state.triggers, state.trigger_service, state.audit, teams=state.teams)
+    triggers = partial(
+        trigger_routes.answer,
+        state.triggers,
+        state.trigger_service,
+        state.audit,
+        teams=state.teams,
+        tasks=state.team_tasks,
+        version=version,
+    )
     try:
         answer = asked.answer(
             tools,
@@ -247,7 +255,7 @@ async def node_link(ws: WebSocket) -> None:
             elif "event" in frame:
                 nodes.on_event(name, str(frame["event"]), frame.get("data"))
             elif "method" in frame and "id" in frame:  # the node asks (protocol 2)
-                asyncio.create_task(_reply(ws, ws.app.state.mcp, name, frame))
+                asyncio.create_task(_reply(ws, ws.app.state.mcp, name, frame, hello.protocol))
             elif "id" in frame:
                 link.answered(frame)
     except (WebSocketDisconnect, RuntimeError):  # gone, or hung up from here (removed, replaced)
@@ -275,9 +283,9 @@ def set_direct_url(name: str, body: DirectUrl, request: Request, device: Current
 
 
 @router.post("/nodes/direct")
-def direct_tokens(request: Request, device: CurrentDevice, audit: Audit) -> list[DirectNode]:
+def direct_tokens(request: Request, device: CurrentDevice, tokens: Tokens, audit: Audit) -> list[DirectNode]:
     """For this device: each connected node's address and a device token of its own, to reach it directly
     while the hub is down (made anew each time; revoking this device here revokes them)."""
-    found: list[DirectNode] = request.app.state.direct.tokens(device.name)
+    found: list[DirectNode] = request.app.state.direct.tokens(device.name, partial(tokens.still, device))
     audit.record(device.name, "direct-tokens", detail=", ".join(d.node for d in found) or "none")
     return found

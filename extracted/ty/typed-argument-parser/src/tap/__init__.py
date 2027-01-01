@@ -2,13 +2,13 @@
 Typed Argument Parser
 """
 
-__version__ = "1.12.0"
+__version__ = "1.13.0"
 
 from argparse import ArgumentError, ArgumentTypeError
 
 from tap.tap import Tap
 from tap.tapify import tapify, to_tap_class
-from tap.utils import TapIgnore, Positional
+from tap.utils import Positional, TapIgnore
 
 __all__ = [
     "ArgumentError",

@@ -59,11 +59,7 @@ fn merge_keeps_legacy_pages_and_the_reader_decodes_them() {
     let doc = DjVuDocument::parse(&bundle).unwrap();
     for index in 1..3 {
         let page = doc.page(index).unwrap();
-        let opts = RenderOptions {
-            width: page.width() as u32,
-            height: page.height() as u32,
-            ..RenderOptions::default()
-        };
+        let opts = RenderOptions::new(page.width() as u32, page.height() as u32);
         render_pixmap(page, &opts).unwrap_or_else(|e| panic!("render legacy page {index}: {e}"));
     }
 }
@@ -98,10 +94,7 @@ fn page_mut_reports_a_legacy_page_and_indexes_like_the_reader() {
     ));
 
     // Growing page 0 must move the DIRM offsets of the legacy pages after it.
-    let annotation = Annotation {
-        zoom: Some(150),
-        ..Annotation::default()
-    };
+    let annotation = Annotation::new().with_zoom(Some(150));
     edit.page_mut(0).unwrap().set_annotations(&annotation, &[]);
     let saved = edit.try_into_bytes().unwrap();
     assert!(saved.len() > bundle.len());

@@ -83,6 +83,7 @@ class TestCheckoutSessions:
             customization={
                 "checkout_variant": "standard",
                 "force_language": "force_language",
+                "google_pay_button_style": "standard",
                 "payment_method_layout": "accordion",
                 "show_inline_discount_input": True,
                 "show_non_express_payment_methods": True,
@@ -166,6 +167,7 @@ class TestCheckoutSessions:
             payment_method_id="payment_method_id",
             product_collection_id="product_collection_id",
             return_url="return_url",
+            session_expires_in_minutes=15,
             short_link=True,
             show_saved_payment_methods=True,
             subscription_data={
@@ -255,6 +257,44 @@ class TestCheckoutSessions:
             )
 
     @parametrize
+    def test_method_expire(self, client: DodoPayments) -> None:
+        checkout_session = client.checkout_sessions.expire(
+            "cks_n010SZaY4NXc7F1ck3Tq1",
+        )
+        assert_matches_type(CheckoutSessionStatus, checkout_session, path=["response"])
+
+    @parametrize
+    def test_raw_response_expire(self, client: DodoPayments) -> None:
+        response = client.checkout_sessions.with_raw_response.expire(
+            "cks_n010SZaY4NXc7F1ck3Tq1",
+        )
+
+        assert response.is_closed is True
+        assert response.http_request.headers.get("X-Stainless-Lang") == "python"
+        checkout_session = response.parse()
+        assert_matches_type(CheckoutSessionStatus, checkout_session, path=["response"])
+
+    @parametrize
+    def test_streaming_response_expire(self, client: DodoPayments) -> None:
+        with client.checkout_sessions.with_streaming_response.expire(
+            "cks_n010SZaY4NXc7F1ck3Tq1",
+        ) as response:
+            assert not response.is_closed
+            assert response.http_request.headers.get("X-Stainless-Lang") == "python"
+
+            checkout_session = response.parse()
+            assert_matches_type(CheckoutSessionStatus, checkout_session, path=["response"])
+
+        assert cast(Any, response.is_closed) is True
+
+    @parametrize
+    def test_path_params_expire(self, client: DodoPayments) -> None:
+        with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
+            client.checkout_sessions.with_raw_response.expire(
+                "",
+            )
+
+    @parametrize
     def test_method_preview(self, client: DodoPayments) -> None:
         checkout_session = client.checkout_sessions.preview(
             product_cart=[
@@ -317,6 +357,7 @@ class TestCheckoutSessions:
             customization={
                 "checkout_variant": "standard",
                 "force_language": "force_language",
+                "google_pay_button_style": "standard",
                 "payment_method_layout": "accordion",
                 "show_inline_discount_input": True,
                 "show_non_express_payment_methods": True,
@@ -400,6 +441,7 @@ class TestCheckoutSessions:
             payment_method_id="payment_method_id",
             product_collection_id="product_collection_id",
             return_url="return_url",
+            session_expires_in_minutes=15,
             short_link=True,
             show_saved_payment_methods=True,
             subscription_data={
@@ -518,6 +560,7 @@ class TestAsyncCheckoutSessions:
             customization={
                 "checkout_variant": "standard",
                 "force_language": "force_language",
+                "google_pay_button_style": "standard",
                 "payment_method_layout": "accordion",
                 "show_inline_discount_input": True,
                 "show_non_express_payment_methods": True,
@@ -601,6 +644,7 @@ class TestAsyncCheckoutSessions:
             payment_method_id="payment_method_id",
             product_collection_id="product_collection_id",
             return_url="return_url",
+            session_expires_in_minutes=15,
             short_link=True,
             show_saved_payment_methods=True,
             subscription_data={
@@ -690,6 +734,44 @@ class TestAsyncCheckoutSessions:
             )
 
     @parametrize
+    async def test_method_expire(self, async_client: AsyncDodoPayments) -> None:
+        checkout_session = await async_client.checkout_sessions.expire(
+            "cks_n010SZaY4NXc7F1ck3Tq1",
+        )
+        assert_matches_type(CheckoutSessionStatus, checkout_session, path=["response"])
+
+    @parametrize
+    async def test_raw_response_expire(self, async_client: AsyncDodoPayments) -> None:
+        response = await async_client.checkout_sessions.with_raw_response.expire(
+            "cks_n010SZaY4NXc7F1ck3Tq1",
+        )
+
+        assert response.is_closed is True
+        assert response.http_request.headers.get("X-Stainless-Lang") == "python"
+        checkout_session = await response.parse()
+        assert_matches_type(CheckoutSessionStatus, checkout_session, path=["response"])
+
+    @parametrize
+    async def test_streaming_response_expire(self, async_client: AsyncDodoPayments) -> None:
+        async with async_client.checkout_sessions.with_streaming_response.expire(
+            "cks_n010SZaY4NXc7F1ck3Tq1",
+        ) as response:
+            assert not response.is_closed
+            assert response.http_request.headers.get("X-Stainless-Lang") == "python"
+
+            checkout_session = await response.parse()
+            assert_matches_type(CheckoutSessionStatus, checkout_session, path=["response"])
+
+        assert cast(Any, response.is_closed) is True
+
+    @parametrize
+    async def test_path_params_expire(self, async_client: AsyncDodoPayments) -> None:
+        with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
+            await async_client.checkout_sessions.with_raw_response.expire(
+                "",
+            )
+
+    @parametrize
     async def test_method_preview(self, async_client: AsyncDodoPayments) -> None:
         checkout_session = await async_client.checkout_sessions.preview(
             product_cart=[
@@ -752,6 +834,7 @@ class TestAsyncCheckoutSessions:
             customization={
                 "checkout_variant": "standard",
                 "force_language": "force_language",
+                "google_pay_button_style": "standard",
                 "payment_method_layout": "accordion",
                 "show_inline_discount_input": True,
                 "show_non_express_payment_methods": True,
@@ -835,6 +918,7 @@ class TestAsyncCheckoutSessions:
             payment_method_id="payment_method_id",
             product_collection_id="product_collection_id",
             return_url="return_url",
+            session_expires_in_minutes=15,
             short_link=True,
             show_saved_payment_methods=True,
             subscription_data={

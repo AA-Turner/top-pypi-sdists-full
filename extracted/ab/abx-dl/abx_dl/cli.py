@@ -48,6 +48,7 @@ from .events import (
     ArchiveResultEvent,
     CrawlAbortEvent,
     CrawlPauseEvent,
+    CrawlPromptEvent,
     CrawlResumeAndRetryEvent,
     CrawlResumeAndSkipEvent,
     ProcessCompletedEvent,
@@ -844,16 +845,29 @@ def _build_archive_results_table(
 
 
 class _LiveStatusView:
-    def __init__(self, results: dict[str, VisibleRecord], progress: Progress, timeout_seconds: int) -> None:
+    def __init__(
+        self,
+        results: dict[str, VisibleRecord],
+        processes: Mapping[str, ProcessStartedEvent],
+        progress: Progress,
+        timeout_seconds: int,
+    ) -> None:
+        self.processes = processes
         self.results = results
         self.progress = progress
         self.timeout_seconds = timeout_seconds
 
     def __rich_console__(self, console, options):
-        if self.results:
+        # Resuming a prompt can redraw before the stopped hook finishes
+        # saving its logs. Only show running processes here. Completion will
+        # still print the final record once the write finishes.
+        running = [
+            row for key, row in self.results.items() if key not in self.processes or self.processes[key].subprocess.returncode is None
+        ]
+        if running:
             yield Group(
                 _build_archive_results_table(
-                    list(self.results.values()),
+                    running,
                     timeout_seconds=self.timeout_seconds,
                     now=datetime.now(UTC),
                     stream=True,
@@ -918,7 +932,7 @@ class LiveBusUI:
                 console=self.ui_console,
                 transient=False,
             )
-            self.status_view = _LiveStatusView(self.live_results, self.progress, timeout_seconds)
+            self.status_view = _LiveStatusView(self.live_results, self.process_event_by_row_key, self.progress, timeout_seconds)
             self.task_id = self.progress.add_task(_progress_hook_description(None), total=total_hooks)
             self.live = Live(
                 self.status_view,
@@ -1607,13 +1621,9 @@ def dl(
 
     signal_handler_installed = False
     archive_results: list[ArchiveResultEvent] = []
-    owned_process_service = None
     abort_chosen = False
     try:
-
-        def remember_process_service(service) -> None:
-            nonlocal owned_process_service
-            owned_process_service = service
+        from .services.process_service import ProcessService
 
         def mark_abort_chosen() -> None:
             nonlocal abort_chosen
@@ -1621,17 +1631,16 @@ def dl(
 
         def on_sigint() -> None:
             nonlocal abort_chosen
-            if abort_chosen or (owned_process_service is not None and owned_process_service.abort_requested):
+            if abort_chosen or owned_process_service.abort_requested:
                 # The user already chose whole-crawl abort. A further Ctrl+C
                 # means bypass graceful hook cleanup now, including Chrome's
                 # normal profile-flush grace. Only this download's hook groups
                 # and child installs are killed; the shell and other jobs are
                 # outside the service's ownership boundary.
                 os.write(sys.stderr.fileno(), b"\n[!] Forcing aborted crawl to exit now.\n")
-                if owned_process_service is not None:
-                    owned_process_service.force_kill_owned_processes()
+                owned_process_service.force_kill_owned_processes()
                 os._exit(130)
-            if owned_process_service is not None and owned_process_service.interrupt_in_progress:
+            if owned_process_service.interrupt_in_progress:
                 # A second signal while the prompt is pending selects abort.
                 # Record that decision synchronously so the very next signal
                 # can force exit before async CrawlAbortEvent dispatch runs.
@@ -1645,9 +1654,8 @@ def dl(
 
             loop.create_task(emit_control_event())
 
-        async def prompt_in_terminal(hook_name: str) -> Literal["abort", "retry", "skip"]:
-            from .services.process_service import ProcessService
-
+        async def on_CrawlPromptEvent(event: CrawlPromptEvent) -> Literal["abort", "retry", "skip"]:
+            hook_name = event.hook_name
             rendered = live_ui.show_interrupt_prompt(hook_name)
             choice = (
                 await ProcessService.read_interrupt_choice(
@@ -1663,6 +1671,14 @@ def dl(
                 mark_abort_chosen()
             return choice
 
+        # The terminal owns SIGINT and must be able to kill only its own
+        # process tree, even while the bus is busy handling the first signal.
+        bus.on(CrawlPromptEvent, on_CrawlPromptEvent)
+        owned_process_service = ProcessService(
+            bus,
+            emit_jsonl=not stdout_is_tty,
+            interactive_tty=interactive_tty,
+        )
         loop.add_signal_handler(
             signal.SIGINT,
             on_sigint,
@@ -1679,8 +1695,7 @@ def dl(
                     config=user_config,
                     emit_jsonl=not stdout_is_tty,
                     interactive_tty=interactive_tty,
-                    interrupted_hook_prompt=prompt_in_terminal,
-                    on_process_service_created=remember_process_service,
+                    process_service=owned_process_service,
                     bus=bus,
                 ),
             )
@@ -1695,6 +1710,7 @@ def dl(
                 if debug:
                     bus.log_tree()
                 try:
+                    loop.run_until_complete(owned_process_service.stop())
                     loop.run_until_complete(bus.wait_until_idle())
                     archive_results = loop.run_until_complete(bus.filter(ArchiveResultEvent, past=True, future=False))
                 finally:

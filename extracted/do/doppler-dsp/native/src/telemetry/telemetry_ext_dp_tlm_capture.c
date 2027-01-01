@@ -154,6 +154,8 @@ MemoryCaptureObj_init (MemoryCaptureObject *self, PyObject *args,
   self->handle = dp_tlm_capture_open_memory (tlm, block_samples, clock);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "capture could not be opened: attach every probe "
                        "BEFORE opening (the ring is sized from the probe "
@@ -171,7 +173,7 @@ MemoryCaptureObj_records_max_out (MemoryCaptureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_tlm_capture_read_max_out (self->handle));
@@ -188,6 +190,7 @@ MemoryCaptureObj_records_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (MemoryCaptureObj_records_dtype)
     {
@@ -215,9 +218,23 @@ MemoryCaptureObj_records_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_tlm_rec_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -236,7 +253,7 @@ MemoryCaptureObj_records (MemoryCaptureObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n", "out", NULL };
@@ -304,7 +321,7 @@ MemoryCaptureObj_records (MemoryCaptureObject *self, PyObject *args,
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
           return NULL;
         }
       size_t _omax    = dp_tlm_capture_read_max_out (self->handle);
@@ -321,7 +338,7 @@ MemoryCaptureObj_records (MemoryCaptureObject *self, PyObject *args,
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
           return NULL;
         }
       size_t n_out = dp_tlm_capture_read (
@@ -361,7 +378,7 @@ MemoryCaptureObj_records (MemoryCaptureObject *self, PyObject *args,
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   size_t _need = dp_tlm_capture_read_max_out (self->handle);
@@ -393,7 +410,7 @@ MemoryCaptureObj_records (MemoryCaptureObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   size_t n_out = dp_tlm_capture_read (self->handle, n, _d0, _cap);
@@ -428,12 +445,12 @@ MemoryCaptureObj_block (MemoryCaptureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_capture_block (self->handle);
@@ -452,12 +469,12 @@ MemoryCaptureObj_close (MemoryCaptureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_capture_close (self->handle);
@@ -480,7 +497,7 @@ MemoryCaptureObj_write_csv (MemoryCaptureObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   static char *_kwlist[]   = { "path", "probes", "seconds", "fs", NULL };
@@ -496,7 +513,7 @@ MemoryCaptureObj_write_csv (MemoryCaptureObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_XDECREF (path);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   int _rc = dp_tlm_capture_write_csv (self->handle, PyBytes_AS_STRING (path),
@@ -520,7 +537,7 @@ MemoryCapture_getprop_count (MemoryCaptureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -532,7 +549,7 @@ MemoryCapture_getprop_dropped (MemoryCaptureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "MemoryCapture is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (

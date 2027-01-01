@@ -1,0 +1,59 @@
+# scitex-dev project-type config
+# Drives which rule families the auditor applies.
+# See: scitex-dev ecosystem audit-project --help
+
+project-type:
+  - pip
+
+audit:
+  # Root-whitelist for files that legitimately live at repo root and would
+  # otherwise trip PS-103 §1 top-level-junk-file. codecov.yml MUST be at
+  # repo root for Codecov to discover it (per
+  # general/02_package_11_ci-and-codecov.md).
+  root-whitelist:
+    files:
+      - codecov.yml
+      - NOTICE  # Third-party attribution shipped beside LICENSE.
+
+  exemptions:
+    # PS-224 §1 flags a job whose `runs-on` label is absent from the
+    # destination registry (~/.scitex/dev/hosts.yaml), which currently
+    # registers spartan self-hosted labels ONLY.
+    #
+    # Both jobs below target `ubuntu-latest` deliberately. Constitution §4:
+    # "CI defaults to GitHub-hosted runners. Most of our repositories are
+    # public, so hosted minutes are free ... Prefer the boring, managed
+    # option first." A docs build is exactly that case -- short, no GPU, no
+    # large data -- so re-pointing them at spartan would be the wrong fix.
+    #
+    # So this is a REGISTRY GAP, not a repo defect: `ubuntu-latest` is a
+    # constitution-endorsed destination that no host file lists. The right
+    # fix is to register it once, centrally, not to repeat this exemption in
+    # every repo -- tracked as `scholar-ci-red-ps224-runner-destination`
+    # (raised with scitex-dev). DELETE BOTH ENTRIES once it is registered;
+    # they are scoped to these two jobs so nothing else in PS-224 is
+    # silenced, and the cla.yml finding from the same rule was FIXED rather
+    # than exempted.
+    #
+    # WHICH ARM OF PS-224 THESE ARE, verified 2026-08-18 by reading the rule
+    # SOURCE rather than its message. PS-224 has two arms and they are not
+    # equally safe to exempt:
+    #   arm 1  `runs-on` names a destination absent from the hosts registry
+    #   arm 2  a `uses:` caller that is attacker-triggerable AND passes
+    #          `secrets: inherit`, where the runner choice lives in the callee
+    #          -- a real credential exposure
+    # scitex-app measured that the finding TEXT describes arm 1 while arm 2 is
+    # what fires, so the message prescribes a fix that cannot be written (a
+    # `uses:` job may not declare `runs-on`) and then offers an exemption two
+    # sentences later -- steering a conscientious reader into exempting an
+    # exposure. Both entries below were checked against that:
+    #   newb   : own `steps:`, not a `uses:` caller; schedule + workflow_dispatch
+    #            (not attacker-triggerable); no `secrets:` key at all
+    #   sphinx : own `steps:`, not a `uses:` caller; push + pull_request
+    #            (NOT pull_request_target, so no elevated token on fork PRs);
+    #            no `secrets:` key at all
+    # Both are arm 1. Neither masks an exposure. THE DISCRIMINATOR IS CHEAP --
+    # does the exempted job have its own `steps:`, or is it a `uses:` caller
+    # with `secrets: inherit`? Re-run that check before trusting these entries.
+#   skip:
+#     - PS-108

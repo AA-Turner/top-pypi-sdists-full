@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit tests for the enumeration methods of plugins/generic/users.py.
@@ -24,6 +24,7 @@ from _testutils import bootstrap, set_dbms, reset_dbms
 
 bootstrap()
 
+from lib.core.common import Backend
 from lib.core.data import conf, kb
 from lib.core.enums import EXPECTED, PAYLOAD
 import plugins.generic.users as umod
@@ -89,6 +90,17 @@ class TestUsersEnum(unittest.TestCase):
             kb.data.has_information_schema = self._his
 
     # --- getUsers -----------------------------------------------------------
+
+    def test_users_hsqldb(self):
+        # USER is a function (i.e. current user) in HSQLDB 2.x, where the column was renamed to USER_NAME
+        for version, column in (("1.8.0", "user"), ("2.7.2", "user_name")):
+            set_dbms("HSQLDB")
+            Backend.setVersion("= %s" % version)
+            asked = []
+            umod.inject.getValue = lambda query, *a, **k: asked.append(query) or [["SA"], ["BOB"]]
+            kb.data.cachedUsers = []
+            self.assertEqual(Users().getUsers(), ["SA", "BOB"])
+            self.assertTrue(asked[0].startswith("SELECT %s FROM" % column), asked[0])
 
     def test_get_users_mysql(self):
         umod.inject.getValue = lambda query, *a, **k: [["root"], ["guest"]]
@@ -179,6 +191,17 @@ class TestUsersEnum(unittest.TestCase):
 
     # --- getPasswordHashes --------------------------------------------------
 
+    def test_hsqldb_password_hashes_condition(self):
+        # condition is appended to the query (i.e. there must be no trailing ORDER BY clause)
+        set_dbms("HSQLDB")
+        users = Users()
+        kb.data.cachedUsersPasswords = {}
+        conf.user = "SA"
+        seen = []
+        umod.inject.getValue = lambda query, *args, **kwargs: seen.append(query) or [["SA", "d41d8cd98f00b204e9800998ecf8427e"]]
+        users.getPasswordHashes()
+        self.assertTrue(seen[0].endswith("SYSTEM_USERS WHERE user_name IS NOT NULL AND (user_name = 'SA')"), seen[0])
+
     def test_get_password_hashes_mysql(self):
         # filterPairValues keeps length-2 rows -> {user: [hash]}
         umod.inject.getValue = lambda query, *a, **k: [["root", "*ABC123"], ["guest", "*DEF456"]]
@@ -188,6 +211,18 @@ class TestUsersEnum(unittest.TestCase):
         self.assertIn("root", res)
         self.assertIn("guest", res)
         self.assertEqual(res["root"], ["*ABC123"])
+
+    def test_get_password_hashes_old_mysql(self):
+        # Note: before MySQL 5.7 hashes are inside of the column 'password' (while 'authentication_string' is blank or NULL)
+        old = [["root", "*ABC123"], ["nopass", ""]]
+        umod.inject.getValue = lambda query, *a, **k: old if "authentication_string" not in query else [["root", " "], ["nopass", None]]
+        kb.data.cachedUsersPasswords = {}
+        self.assertEqual(Users().getPasswordHashes()["root"], ["*ABC123"])
+
+        # no user having a password
+        umod.inject.getValue = lambda query, *a, **k: None if "authentication_string" not in query else [["root", ""]]
+        kb.data.cachedUsersPasswords = {}
+        self.assertEqual(Users().getPasswordHashes(), {"root": [umod.NULL]})
 
     def test_get_password_hashes_with_conf_user(self):
         conf.user = "root@localhost"
@@ -234,6 +269,12 @@ class TestUsersEnum(unittest.TestCase):
         self.assertIn("SUPER", privileges["root"])
         self.assertIn("root", areAdmins)
         self.assertNotIn("guest", areAdmins)
+
+    def test_get_privileges_failed_row(self):
+        umod.inject.getValue = lambda query, *a, **k: [None, ["root", "FILE"]]
+        kb.data.cachedUsersPrivileges = {}
+        privileges, _ = Users().getPrivileges()
+        self.assertEqual(privileges, {"root": ["FILE"]})
 
     def test_get_privileges_postgresql(self):
         set_dbms("PostgreSQL")
@@ -297,6 +338,26 @@ class TestUsersEnum(unittest.TestCase):
         privileges, areAdmins = users.getRoles()
         self.assertIn("root", privileges)
         self.assertIn("root", areAdmins)
+
+    def test_get_roles_oracle_upper_case_user(self):
+        set_dbms("Oracle")
+        conf.user = "scott"
+        umod.inject.getValue = lambda query, *a, **k: [["SCOTT", "DBA"]] if "'SCOTT'" in query else None
+        kb.data.cachedUsersRoles = {}
+        self.assertEqual(Users().getRoles(), ({"SCOTT": ["DBA"]}, {"SCOTT"}))
+
+    def test_get_roles_inband_only_block_falls_back(self):
+        # e.g. SAP MaxDB / Sybase declare an inband roles query with an empty <blind/>
+        set_dbms("SAP MaxDB")
+        original = Users.__dict__["getPrivileges"]
+        try:
+            calls = []
+            Users.getPrivileges = lambda self, query2=False: calls.append(query2) or ({}, set())
+            Users().getRoles()
+            self.assertEqual(calls, [False])
+        finally:
+            Users.getPrivileges = original
+            reset_dbms()
 
 
 # --------------------------------------------------------------------------- #
@@ -394,6 +455,21 @@ class TestUsersPrivilegesInband(_UsersBase):
         self.assertEqual(set(privileges["fbuser"]),
                          {FIREBIRD_PRIVS["S"], FIREBIRD_PRIVS["I"]})
 
+    def test_privileges_informix_letter_codes(self):
+        set_dbms("Informix")
+        from lib.core.dicts import INFORMIX_PRIVS
+        umod.inject.getValue = lambda query, *a, **k: [["informix", "D"], ["public", "C"]]
+        kb.data.cachedUsersPrivileges = {}
+        privileges, _ = Users().getPrivileges()
+        self.assertEqual(privileges, {"informix": [INFORMIX_PRIVS["D"]], "public": [INFORMIX_PRIVS["C"]]})
+
+    def test_privileges_hana(self):
+        set_dbms("SAP HANA")
+        umod.inject.getValue = lambda query, *a, **k: [["SYSTEM", "USER ADMIN"], ["SYSTEM", "CATALOG READ"]]
+        kb.data.cachedUsersPrivileges = {}
+        privileges, _ = Users().getPrivileges()
+        self.assertEqual(set(privileges["SYSTEM"]), {"USER ADMIN", "CATALOG READ"})
+
     def test_privileges_db2_grant_codes(self):
         # DB2: privilege string is "<name>,<grant-letters>"; each 'Y'/'G' letter at
         # position i appends the DB2_PRIVS[i] name to the privilege.
@@ -409,6 +485,121 @@ class TestUsersPrivilegesInband(_UsersBase):
         joined = " ".join(privileges["DB2ADMIN"])
         self.assertIn("DBADM", joined)
         self.assertIn(DB2_PRIVS[1], joined)
+
+    def test_privileges_h2_rights_query_and_split(self):
+        # H2 INFORMATION_SCHEMA.RIGHTS stores a comma-separated RIGHTS string per
+        # grantee; each right is exposed individually.
+        set_dbms("H2")
+        seen = {"query": None}
+
+        def gv(query, *a, **k):
+            seen["query"] = query
+            return [["SA", "SELECT, DELETE"], ["APP", "ALTER ANY SCHEMA"]]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersPrivileges = {}
+        privileges, areAdmins = users.getPrivileges()
+        self.assertIn("INFORMATION_SCHEMA.RIGHTS", seen["query"])
+        self.assertEqual(set(privileges["SA"]), set(["SELECT", "DELETE"]))
+        self.assertEqual(privileges["APP"], ["ALTER ANY SCHEMA"])
+        self.assertEqual(areAdmins, set())
+
+    def test_privileges_hsqldb_standard_views(self):
+        # HSQLDB >= 2.0 exposes SQL standard privilege views; generic role/object
+        # privileges are returned as strings.
+        set_dbms("HSQLDB")
+        seen = {"query": None}
+
+        def gv(query, *a, **k):
+            seen["query"] = query
+            return [["PUBLIC", "SELECT"], ["PUBLIC", "USAGE"], ["DBA", "DELETE"]]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersPrivileges = {}
+        privileges, areAdmins = users.getPrivileges()
+        self.assertIn("INFORMATION_SCHEMA.TABLE_PRIVILEGES", seen["query"])
+        self.assertEqual(set(privileges["PUBLIC"]), set(["SELECT", "USAGE"]))
+        self.assertEqual(privileges["DBA"], ["DELETE"])
+
+
+class TestUsersRolesInband(_UsersBase):
+    def test_roles_clickhouse_inband(self):
+        # Generic role enumeration now honors a complete <roles> query block
+        # (inband + blind) instead of always falling back to privileges.
+        set_dbms("ClickHouse")
+        seen = {"query": None}
+
+        def gv(query, *a, **k):
+            seen["query"] = query
+            return [["alice", "r1"], ["alice", "r2"], ["bob", "r3"]]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersRoles = {}
+        roles, areAdmins = users.getRoles()
+        self.assertIn("granted_role_name", seen["query"])
+        self.assertEqual(set(roles["alice"]), set(["r1", "r2"]))
+        self.assertEqual(roles["bob"], ["r3"])
+        self.assertEqual(areAdmins, set())
+
+    def test_roles_clickhouse_inband_filtered_by_user(self):
+        set_dbms("ClickHouse")
+        conf.user = "alice"
+        seen = {"query": None}
+
+        def gv(query, *a, **k):
+            seen["query"] = query
+            return [["alice", "r1"]]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersRoles = {}
+        roles, _ = users.getRoles()
+        self.assertIn("AND (user_name = 'alice')", seen["query"])
+        self.assertEqual(roles, {"alice": ["r1"]})
+
+    def test_roles_inference_clickhouse(self):
+        set_dbms("ClickHouse")
+        self._inference()
+        conf.user = "alice"
+        seen = []
+
+        def gv(query, *a, **k):
+            seen.append(query)
+            if k.get("expected") == EXPECTED.INT:
+                return "2"
+            return ["r2"] if len(seen) % 2 else ["r1"]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersRoles = {}
+        roles, areAdmins = users.getRoles()
+        self.assertTrue(any("granted_role_name" in query for query in seen))
+        self.assertEqual(set(roles["alice"]), set(["r1", "r2"]))
+        self.assertEqual(areAdmins, set())
+
+    def test_roles_inference_firebird_skip_before_user(self):
+        # Firebird blind roles use FIRST 1 SKIP <index> ... RDB$USER='<user>', i.e. the
+        # offset placeholder comes before the user one (same order as getPrivileges).
+        set_dbms("Firebird")
+        self._inference()
+        conf.user = "SYSDBA"
+        seen = []
+
+        def gv(query, *a, **k):
+            seen.append(query)
+            if k.get("expected") == EXPECTED.INT:
+                return "2"
+            return ["SQLMAP_ROLE"] if "SKIP 0" in query else ["RDB$ADMIN"]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersRoles = {}
+        roles, _ = users.getRoles()
+        self.assertTrue(any("SKIP 0" in query and "RDB$USER='SYSDBA'" in query for query in seen))
+        self.assertEqual(set(roles["SYSDBA"]), set(["RDB$ADMIN", "SQLMAP_ROLE"]))
 
 
 class TestUsersPrivilegesInference(_UsersBase):
@@ -440,6 +631,38 @@ class TestUsersPrivilegesInference(_UsersBase):
         self.assertEqual(privileges["SYSTEM"], ["DBA"])
         self.assertIn("SYSTEM", areAdmins)
 
+    def test_privileges_inference_h2(self):
+        set_dbms("H2")
+        self._inference()
+        conf.user = "SA"
+        umod.inject.getValue = _inference_gv(2, ["SELECT, INSERT", "UPDATE"])
+        users = Users()
+        kb.data.cachedUsersPrivileges = {}
+        privileges, areAdmins = users.getPrivileges()
+        self.assertEqual(set(privileges["SA"]), set(["SELECT", "INSERT", "UPDATE"]))
+        self.assertEqual(areAdmins, set())
+
+    def test_privileges_inference_hsqldb(self):
+        set_dbms("HSQLDB")
+        self._inference()
+        conf.user = "SA"
+        seen = []
+
+        def gv(query, *a, **k):
+            seen.append(query)
+            if k.get("expected") == EXPECTED.INT:
+                return "2"
+            return ["USAGE"] if len(seen) % 2 == 0 else ["SELECT"]
+
+        umod.inject.getValue = gv
+        users = Users()
+        kb.data.cachedUsersPrivileges = {}
+        privileges, areAdmins = users.getPrivileges()
+        self.assertTrue(any("INFORMATION_SCHEMA.TABLE_PRIVILEGES" in query for query in seen))
+        self.assertTrue(any(query.startswith("SELECT DISTINCT(PRIVILEGE_TYPE)") for query in seen))
+        self.assertEqual(set(privileges["SA"]), set(["SELECT", "USAGE"]))
+        self.assertEqual(areAdmins, set())
+
 
 class TestUsersPasswordHashesInference(_UsersBase):
     def test_password_hashes_inference_grouping(self):
@@ -466,6 +689,20 @@ class TestUsersPasswordHashesInference(_UsersBase):
         res = users.getPasswordHashes()
         self.assertEqual(res["root"], ["*ROOTHASH"])
         self.assertEqual(res["guest"], ["*GUESTHASH"])
+
+    def test_password_hashes_inference_old_mysql(self):
+        set_dbms("MySQL")
+        self._inference()
+        conf.user = "root"
+
+        def gv(query, *a, **k):
+            if k.get("expected") == EXPECTED.BOOL:
+                return True
+            return "1" if k.get("expected") == EXPECTED.INT else ("" if "authentication_string" in query else "*ABC123")
+
+        umod.inject.getValue = gv
+        kb.data.cachedUsersPasswords = {}
+        self.assertEqual(Users().getPasswordHashes()["root"], ["*ABC123"])
 
     def test_password_hashes_inference_dedup(self):
         # The same hash returned twice for a user must be de-duplicated at the end

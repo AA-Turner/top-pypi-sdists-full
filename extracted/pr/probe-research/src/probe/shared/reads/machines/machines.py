@@ -30,27 +30,27 @@ class FleetView:
     notes: list[str] = field(default_factory=list)
 
 
-def find_nodes(nodes: Iterable[Mapping[str, Any]], ref: str) -> list[Mapping[str, Any]]:
+def find_machines(machines: Iterable[Mapping[str, Any]], ref: str) -> list[Mapping[str, Any]]:
     """The machines `ref` names: an id, a hostname, a key or the name given in the dashboard."""
-    nodes = list(nodes)
-    names = ("id", "display_name", "hostname", "node_key")
-    return [node for node in nodes if ref in [node.get(name) for name in names]]
+    machines = list(machines)
+    names = ("id", "display_name", "hostname", "machine_key")
+    return [machine for machine in machines if ref in [machine.get(name) for name in names]]
 
 
-def build_fleet_view(nodes: Sequence[Mapping[str, Any]]) -> FleetView:
+def build_fleet_view(machines: Sequence[Mapping[str, Any]]) -> FleetView:
     """In the order given. A name two machines share is followed by the id."""
-    shared = {name for name, count in Counter(map(get_machine_name, nodes)).items() if count > 1}
-    names = [f"{name} {node.get('id')}" if (name := get_machine_name(node)) in shared else name for node in nodes]
-    facts = {"GPUs": [get_gpus(node) for node in nodes], "cluster": [get_cluster_name(node) or "-" for node in nodes]}
+    shared = {name for name, count in Counter(map(get_machine_name, machines)).items() if count > 1}
+    names = [f"{name} {machine.get('id')}" if (name := get_machine_name(machine)) in shared else name for machine in machines]
+    facts = {"GPUs": [get_gpus(machine) for machine in machines], "cluster": [get_cluster_name(machine) or "-" for machine in machines]}
     same = {label: values[0] for label, values in facts.items() if len(set(values)) == 1 and values[0] != "-"}
     varied = {label: values for label, values in facts.items() if len(set(values)) > 1}
     rows = [
-        [name, *(values[index] for values in varied.values()), get_state(node), *_build_room_cells(node)]
-        for index, (name, node) in enumerate(zip(names, nodes))
+        [name, *(values[index] for values in varied.values()), get_state(machine), *_build_room_cells(machine)]
+        for index, (name, machine) in enumerate(zip(names, machines))
     ]
     by_note: dict[str, list[str]] = {}
-    for name, node in zip(names, nodes):
-        if note := (node.get("room") or {}).get("free_ram_note"):
+    for name, machine in zip(names, machines):
+        if note := (machine.get("room") or {}).get("free_ram_note"):
             by_note.setdefault(note, []).append(name)
     return FleetView(
         Table([FLEET_COLUMNS[0], *varied, *FLEET_COLUMNS[1:]], rows),
@@ -59,8 +59,8 @@ def build_fleet_view(nodes: Sequence[Mapping[str, Any]]) -> FleetView:
     )
 
 
-def _build_room_cells(node: Mapping[str, Any]) -> list[Any]:
-    room = node.get("room")
+def _build_room_cells(machine: Mapping[str, Any]) -> list[Any]:
+    room = machine.get("room")
     if not isinstance(room, Mapping):
         return [NO_READING] * 4
     return [
@@ -69,14 +69,14 @@ def _build_room_cells(node: Mapping[str, Any]) -> list[Any]:
     ]
 
 
-def get_state(node: Mapping[str, Any]) -> str:
+def get_state(machine: Mapping[str, Any]) -> str:
     """The machine's state; `active, held` when its scheduler puts no new work on it."""
-    state = str(node.get("state") or "-")
-    return f"{state}, held" if node.get("held") else state
+    state = str(machine.get("state") or "-")
+    return f"{state}, held" if machine.get("held") else state
 
 
-def get_cluster_name(node: Mapping[str, Any]) -> str | None:
-    cluster = node.get("cluster")
+def get_cluster_name(machine: Mapping[str, Any]) -> str | None:
+    cluster = machine.get("cluster")
     if isinstance(cluster, Mapping):
         return cluster.get("name") or cluster.get("id")
     return cluster or None
@@ -86,9 +86,9 @@ def get_short_model(model: Any) -> str:
     return str(model or "GPU").removeprefix("NVIDIA ")
 
 
-def get_gpus(node: Mapping[str, Any]) -> str:
+def get_gpus(machine: Mapping[str, Any]) -> str:
     """`8x H100 80GB HBM3`: whole GPUs, not their MIG slices."""
-    gpus = [gpu for gpu in node.get("gpus") or () if isinstance(gpu, Mapping)]
+    gpus = [gpu for gpu in machine.get("gpus") or () if isinstance(gpu, Mapping)]
     uuids = {gpu.get("gpu_uuid") for gpu in gpus}
     models = Counter(get_short_model(gpu.get("model")) for gpu in gpus if gpu.get("mig_parent_uuid") not in uuids - {None})
     return " + ".join(f"{count}x {model}" for model, count in models.items()) or "-"

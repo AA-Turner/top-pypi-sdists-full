@@ -16,7 +16,7 @@ from .vocabulary import MirrorSource
 class Integration(Record):
     """A link to an outside tool. What it brought in is `mirrored_objects`; GitHub, AWS and GCP keep their own tables."""
 
-    table: ClassVar[str] = "mirror_connections"
+    table: ClassVar[str] = "integrations"
 
     id: Annotated[UUID, FieldFacts("ID", ValueType.TEXT)]
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]

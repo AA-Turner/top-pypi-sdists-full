@@ -2,6 +2,7 @@ import sys
 
 from ursina import application
 from ursina.scene import instance as scene
+from ursina.camera import instance as camera
 from ursina.ursinastuff import invoke
 from ursina.sequence import Sequence
 
@@ -19,16 +20,25 @@ def destroy(entity, delay=0, unscaled=True, ignore_paused=False, force_destroy=F
     # return Sequence(Wait(delay), Func(_destroy, entity), auto_destroy=True, started=True)
 
 
-def _destroy(entity, force_destroy=False):
+def _destroy(entity, force_destroy=False, destroy_descendants=True):
     # from ursina import camera
-    # if not entity or entity == camera:
-    #     return
+    if not entity:
+        return
+
+    # if the entity has descendants that should be eternal, don't destroy them, but reparent them to scene or camera.ui instead
+    if not force_destroy:
+        fallback_parent = scene if not entity.has_ancestor(camera.ui) else camera.ui
+        for d in entity.get_descendants():
+            if d.eternal:
+                d.world_parent = fallback_parent
 
     if entity.eternal and not force_destroy:
         return
 
     if hasattr(entity, 'scripts'):
         for s in entity.scripts:
+            if hasattr(s, 'on_destroy'):
+                s.on_destroy()
             del s
 
     if hasattr(entity, 'animations'):
@@ -36,11 +46,8 @@ def _destroy(entity, force_destroy=False):
             if anim:
                 anim.kill()
 
-    # for child in entity.children:
-    #     try:
-    #         _destroy(child)
-    #     except:
-    #         pass
+    for child in entity.children:
+        _destroy(child)
 
     if entity.collider and hasattr(entity.collider, 'remove'):
         entity.collider.remove()
@@ -60,9 +67,7 @@ def _destroy(entity, force_destroy=False):
     if hasattr(entity, '_parent') and entity._parent and hasattr(entity._parent, '_children') and entity in entity._parent._children:
         entity._parent._children.remove(entity)
 
-    for e in entity.loose_children:
-        destroy(e)
-
+    [destroy(e) for e in entity.loose_children]
     if hasattr(entity, '_loose_parent') and entity._loose_parent and hasattr(entity._loose_parent, '_loose_children') and entity in entity._loose_parent._loose_children:
         entity._loose_parent._loose_children.remove(entity)
 
@@ -77,8 +82,8 @@ def _destroy(entity, force_destroy=False):
 
     entity.removeNode()
 
-    if hasattr(entity.__class__, 'instances') and entity in entity.__class__.instances:
-        entity.__class__.instances.remove(entity)
+    # if hasattr(entity.__class__, 'instances') and entity in entity.__class__.instances:
+    #     entity.__class__.instances.remove(entity)
     #unload texture
     # if hasattr(entity, 'texture') and entity.texture != None:
     #     entity.texture.releaseAll()

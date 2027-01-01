@@ -21,9 +21,13 @@ Examples
 
 from __future__ import annotations
 
+import contextlib
+import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 from typing import Any
 
 import pytest
@@ -35,6 +39,7 @@ __all__ = [
     "ctrl_c",
     "own_console",
     "posix_only",
+    "press_ctrl_c",
     "skip_module_posix_only",
     "skip_without_posix_shell",
 ]
@@ -102,6 +107,285 @@ def ctrl_c(pid: int) -> None:
     subprocess.run(
         [sys.executable, "-c", _CTRL_C, str(pid)], check=True, timeout=30
     )
+
+
+#: Seconds that a stop may take before a test fails. A stop takes under one; 10
+#: is only there to tell it from a wait without end, however slow the machine.
+STOP_LIMIT_S = 10.0
+
+
+def stopped_after(seconds: float) -> None:
+    """Report how long a stop took, and fail if that was no stop at all.
+
+    Parameters
+    ----------
+    seconds : float
+        From the stop to the end of what it stopped.
+    """
+    print(f"stopped after {seconds:.2f} s")
+    assert seconds < STOP_LIMIT_S
+
+
+def press_ctrl_c(
+    code: str, *args: str, after: float = 0.5, limit: float = STOP_LIMIT_S + 2
+) -> tuple[str, float]:
+    """Run ``code`` on a terminal of its own and press Ctrl+C there, once.
+
+    Parameters
+    ----------
+    code : str
+        A program for ``python -c``. It prints a line ``WAITING`` just before
+        the call that is to be ended.
+    *args : str
+        Its ``sys.argv[1:]``.
+    after : float, optional
+        Seconds from ``WAITING`` to the press.
+    limit : float, optional
+        Seconds from the press after which the program is killed.
+
+    Returns
+    -------
+    tuple of (str, float)
+        What it printed after ``WAITING``, errors included, and the
+        ``time.time()`` of the press. A program that was killed says
+        ``still waiting``.
+    """
+    said, pressed, _ = press_ctrl_c_at(
+        [sys.executable, "-c", code, *args],
+        "WAITING",
+        after=after,
+        limit=limit,
+    )
+    return said, pressed
+
+
+def press_ctrl_c_at(
+    command: list[str],
+    prompt: str,
+    *,
+    after: float = 0.5,
+    limit: float = STOP_LIMIT_S + 2,
+    cwd: str | os.PathLike[str] | None = None,
+    drop_stdout: bool = False,
+) -> tuple[str, float, int | None]:
+    """Run a command on a terminal of its own and press Ctrl+C there, once.
+
+    The terminal is a pseudo-terminal, or a hidden console on Windows, so the
+    press reaches the program the way a user's does, and nothing else.
+
+    Parameters
+    ----------
+    command : list of str
+        The program and its arguments.
+    prompt : str
+        The line it prints once it can be pressed.
+    after : float, optional
+        Seconds from ``prompt`` to the press.
+    limit : float, optional
+        Seconds from the press after which the program is killed.
+    cwd : path-like, optional
+        The folder it runs in.
+    drop_stdout : bool, optional
+        Its output is not text: only what it writes to stderr is read.
+
+    Returns
+    -------
+    tuple of (str, float, int or None)
+        What it printed after ``prompt``, errors included; the ``time.time()``
+        of the press; and its exit status. A program that was killed says
+        ``still waiting``, and its status is None.
+    """
+    master = slave = -1
+    how: dict[str, Any] = {}
+    if sys.platform == "win32":
+        how = own_console()
+    else:
+        import fcntl
+        import pty
+        import termios
+
+        master, slave = pty.openpty()
+        # No echo: nobody reads the terminal, and on macOS a program cannot
+        # finish exiting while its "^C" is still there to be read.
+        mode = termios.tcgetattr(slave)
+        mode[3] &= ~termios.ECHO
+        termios.tcsetattr(slave, termios.TCSANOW, mode)
+
+        def take_the_terminal() -> None:
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        how = {"stdin": slave, "preexec_fn": take_the_terminal}
+    child = subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdout=subprocess.DEVNULL if drop_stdout else subprocess.PIPE,
+        stderr=subprocess.PIPE if drop_stdout else subprocess.STDOUT,
+        text=True,
+        # Many of these run at once, and none computes anything.
+        env={**os.environ, "OPENBLAS_NUM_THREADS": "1"},
+        **how,
+    )
+    pipe = child.stderr if drop_stdout else child.stdout
+    assert pipe is not None
+    said: list[str] = []
+    ready = threading.Event()
+
+    def read() -> None:  # all the time, or a program that prints would stop
+        for line in pipe:
+            if not ready.is_set() and line == f"{prompt}\n":
+                said.clear()
+                ready.set()
+            else:
+                said.append(line)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        while not ready.wait(0.05):
+            if not reader.is_alive() and not ready.is_set():
+                raise AssertionError("it never waited: " + "".join(said))
+        time.sleep(after)
+        if child.poll() is not None:
+            reader.join(limit)
+            raise AssertionError("it did not wait: " + "".join(said))
+        if sys.platform == "win32":
+            ctrl_c(child.pid)
+        else:
+            os.write(master, b"\x03")
+        pressed = time.time()
+        try:
+            status = child.wait(limit)
+        except subprocess.TimeoutExpired:
+            return "still waiting", pressed, None
+        reader.join(limit)
+        return "".join(said), pressed, status
+    finally:
+        child.kill()
+        child.wait()
+        reader.join(limit)
+        pipe.close()
+        if master >= 0:
+            os.close(master)
+            os.close(slave)
+
+
+def type_at_console(
+    command: list[str], keys: list[tuple[float, bytes]]
+) -> int:
+    """Run ``command`` at a Windows pseudo-console, and type.
+
+    What a terminal window does with a key: Ctrl+C typed here ends a console
+    read, which the event that ``press_ctrl_c`` sends does not.
+
+    Parameters
+    ----------
+    command : list of str
+        The program and its arguments.
+    keys : list of (float, bytes)
+        What to type, each after so many seconds.
+
+    Returns
+    -------
+    int
+        The exit status, or -1 when it had to be ended, 8 s after the last key.
+    """
+    assert sys.platform == "win32"
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    size = ctypes.c_size_t()
+    k.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+    attributes = ctypes.create_string_buffer(size.value)
+    k.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size))
+
+    class Startup(ctypes.Structure):  # STARTUPINFOEXW
+        _fields_ = (
+            ("cb", wintypes.DWORD),
+            ("unused", ctypes.c_byte * 100),
+            ("attributes", ctypes.c_void_p),
+        )
+
+    their_in, type_here = os.pipe()
+    screen, their_out = os.pipe()
+    console = wintypes.HANDLE()
+    started = (wintypes.HANDLE * 3)()  # PROCESS_INFORMATION
+    k.CreatePseudoConsole.argtypes = [
+        wintypes._COORD,
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    assert not k.CreatePseudoConsole(
+        wintypes._COORD(80, 24),
+        msvcrt.get_osfhandle(their_in),
+        msvcrt.get_osfhandle(their_out),
+        0,
+        ctypes.byref(console),
+    )
+    k.UpdateProcThreadAttribute.argtypes = [
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+        wintypes.HANDLE,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    PSEUDOCONSOLE = 0x00020016
+    assert k.UpdateProcThreadAttribute(
+        attributes, 0, PSEUDOCONSOLE, console, 8, None, None
+    )
+    si = Startup(ctypes.sizeof(Startup))
+    # No handle of ours: without this it writes to our standard output.
+    USESTDHANDLES = 0x100
+    ctypes.c_uint32.from_buffer(si, 60).value = USESTDHANDLES
+    si.attributes = ctypes.addressof(attributes)
+    EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    # Whether Ctrl+C is ignored is inherited, and a test runner ignores it.
+    k.SetConsoleCtrlHandler(None, False)
+    assert k.CreateProcessW(
+        None,
+        ctypes.create_unicode_buffer(subprocess.list2cmdline(command)),
+        None,
+        None,
+        False,
+        EXTENDED_STARTUPINFO_PRESENT,
+        None,
+        None,
+        ctypes.byref(si),
+        started,
+    ), ctypes.get_last_error()
+    process = wintypes.HANDLE(started[0])
+    # The console stops when nobody reads its screen.
+    drain = threading.Thread(target=lambda: _read_all(screen), daemon=True)
+    drain.start()
+    for wait, key in keys:
+        time.sleep(wait)
+        os.write(type_here, key)
+    status = wintypes.DWORD()
+    ended = k.WaitForSingleObject(process, 8000) == 0
+    if not ended:
+        k.TerminateProcess(process, 1)
+    k.GetExitCodeProcess(process, ctypes.byref(status))
+    for end in (their_in, their_out, type_here):
+        os.close(end)
+    k.ClosePseudoConsole(console)
+    drain.join(5)
+    os.close(screen)
+    k.CloseHandle(process)
+    k.CloseHandle(wintypes.HANDLE(started[1]))
+    return status.value if ended else -1
+
+
+def _read_all(fd: int) -> None:
+    """Read ``fd`` until its writer is gone."""
+    with contextlib.suppress(OSError):
+        while os.read(fd, 4096):
+            pass
 
 
 #: Closes the console window of the process in argv[1]. It leaves that

@@ -1,0 +1,243 @@
+Metadata-Version: 2.5
+Name: scitex-str
+Version: 0.1.14
+Summary: Text processing utilities for scientific workflows — LaTeX formatting, colored output, string parsing, and plot text helpers
+Project-URL: Homepage, https://github.com/ywatanabe1989/scitex-str
+Project-URL: Documentation, https://scitex-str.readthedocs.io
+Project-URL: Repository, https://github.com/ywatanabe1989/scitex-str.git
+Project-URL: Issues, https://github.com/ywatanabe1989/scitex-str/issues
+Author-email: Yusuke Watanabe <ywatanabe@scitex.ai>
+License-Expression: AGPL-3.0-only
+License-File: LICENSE
+Keywords: color,formatting,latex,parsing,scientific,string,terminal,text
+Classifier: Development Status :: 4 - Beta
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Science/Research
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Scientific/Engineering
+Classifier: Topic :: Text Processing
+Requires-Python: >=3.10
+Requires-Dist: natsort
+Requires-Dist: numpy
+Requires-Dist: scitex-dev>=0.11.7
+Requires-Dist: scitex-dict>=0.1.0
+Requires-Dist: scitex-logging>=0.2.2
+Provides-Extra: all
+Requires-Dist: matplotlib; extra == 'all'
+Requires-Dist: pandas; extra == 'all'
+Requires-Dist: xarray; extra == 'all'
+Provides-Extra: dev
+Requires-Dist: myst-parser>=2.0; extra == 'dev'
+Requires-Dist: pre-commit>=3.5.0; extra == 'dev'
+Requires-Dist: pytest-cov>=4.0.0; extra == 'dev'
+Requires-Dist: pytest-xdist>=3.0.0; extra == 'dev'
+Requires-Dist: pytest>=7.0.0; extra == 'dev'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'dev'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'dev'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'dev'
+Requires-Dist: sphinx>=7.0; extra == 'dev'
+Provides-Extra: docs
+Requires-Dist: myst-parser>=2.0; extra == 'docs'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'docs'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'docs'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'docs'
+Requires-Dist: sphinx>=7.0; extra == 'docs'
+Description-Content-Type: text/markdown
+
+# SciTeX Str (`scitex-str`)
+
+<p align="center">
+  <a href="https://scitex.ai">
+    <img src="docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+  </a>
+</p>
+
+<p align="center"><b>Text processing utilities for scientific workflows.</b></p>
+
+<p align="center">
+  <a href="https://scitex-str.readthedocs.io/">Full Documentation</a> · <code>uv pip install scitex-str[all]</code>
+</p>
+
+<!-- scitex-badges:start -->
+<p align="center">
+  <a href="https://pypi.org/project/scitex-str/"><img src="https://img.shields.io/pypi/v/scitex-str.svg" alt="PyPI"></a>
+  <a href="https://pypi.org/project/scitex-str/"><img src="https://img.shields.io/pypi/pyversions/scitex-str.svg" alt="Python"></a>
+  <a href="https://github.com/ywatanabe1989/scitex-str/actions/workflows/pytest-matrix-on-ubuntu-py3-11-3-12-3-13.yml"><img src="https://github.com/ywatanabe1989/scitex-str/actions/workflows/pytest-matrix-on-ubuntu-py3-11-3-12-3-13.yml/badge.svg" alt="Tests"></a>
+  <a href="https://codecov.io/gh/ywatanabe1989/scitex-str"><img src="https://codecov.io/gh/ywatanabe1989/scitex-str/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://scitex-str.readthedocs.io/en/latest/"><img src="https://readthedocs.org/projects/scitex-str/badge/?version=latest" alt="Docs"></a>
+  <a href="https://www.gnu.org/licenses/agpl-3.0"><img src="https://img.shields.io/badge/license-AGPL_v3-blue.svg" alt="License: AGPL v3"></a>
+</p>
+<!-- scitex-badges:end -->
+
+---
+
+## Problem and Solution
+
+| # | Problem | Solution |
+|---|---------|----------|
+| 1 | **LaTeX labels crash matplotlib when TeX isn't installed** — CI runners, laptops without MacTeX, Colab without `!apt install texlive` all fail | **`safe_latex_render(s)`** — auto-detects LaTeX; falls back to mathtext then unicode silently |
+| 2 | **ANSI color codes + grep/parse sprinkled as ad-hoc `re` patterns** — each script reinvents the wheel | **Grab-bag of helpers** — `printc`, `color_text`, `grep`, `parse`, `replace`, `mask_api`, `readable_bytes` — boring but consistent across 33 packages |
+
+## Installation
+
+Requires Python >= 3.10.
+
+```bash
+pip install scitex-str
+```
+
+## Architecture
+
+```
+scitex_str/
+├── _latex/                                          # LaTeX rendering with fallback
+│   ├── _latex.py / _latex_fallback.py
+│   └── ...
+├── _ansi/                                           # ANSI color helpers
+│   ├── _color_text.py / _remove_ansi.py
+│   └── ...
+├── _search/                                         # text search & template parse
+│   ├── _grep.py / _parse.py / _search.py / _replace.py
+│   └── ...
+├── _plot/                                           # axis-label formatter
+│   ├── _format_plot_text.py / _factor_out_digits.py
+│   └── ...
+├── _print/                                          # colored / debug console output
+│   ├── _printc.py / _print_block.py / _print_debug.py
+│   └── ...
+├── _mask/                                           # sanitization
+│   ├── _mask_api.py / _mask_api_key.py
+│   └── ...
+├── _case/                                           # case transforms
+│   ├── _title_case.py / _decapitalize.py
+│   └── ...
+├── _readable_bytes.py                               # numeric formatting
+├── _clean_path.py                                   # path normalization
+├── _squeeze_space.py                                # whitespace collapse
+└── ...                                              # ~20 boring helpers, one per file
+```
+
+```mermaid
+flowchart LR
+    LX[LaTeX/mathtext<br/>fallback] --> A[to_latex_style<br/>safe_latex_render]
+    ANSI[ANSI tooling] --> B[printc / ct / remove_ansi]
+    Tmpl[Template parsing] --> C[parse / grep / search / replace]
+    Fmt[Numeric formatting] --> D[readable_bytes<br/>factor_out_digits]
+    Plot[Plot text] --> E[format_plot_text]
+    Sanit[Sanitization] --> F[mask_api_key]
+```
+
+<p align="center"><sub><b>Figure 1.</b> Module layout. Each helper is a single-file leaf — boring on purpose, consistent across 33 ecosystem packages.</sub></p>
+
+## 1 Interfaces
+
+<details open>
+<summary><strong>Python API</strong></summary>
+
+<br>
+
+```python
+import scitex_str as ss
+
+# LaTeX-style formatting (with safe fallback)
+ss.to_latex_style("theta")              # r"$\theta$"
+ss.safe_to_latex_style("unknown")       # "unknown" (no error)
+
+# Colored terminal output
+ss.printc("Success!", color="green")
+ss.ct("Warning", color="yellow")        # returns colored string
+
+# Parse structured paths
+ss.parse("./data/Patient_23/Hour_12",
+         "./data/Patient_{id}/Hour_{hour}")  # {'id': 23, 'hour': 12}
+
+# Plot text formatting
+ss.format_plot_text("amplitude_mv")     # "Amplitude [mV]"
+
+# Numeric formatting
+ss.readable_bytes(1_500_000)            # "1.43 MB"
+ss.factor_out_digits([1000, 2000, 3000])
+
+# Misc
+ss.grep(pattern, lines)
+ss.search(...)
+ss.replace(...)
+ss.mask_api_key("sk-...")
+ss.remove_ansi(text)
+ss.squeeze_space("a  b   c")            # "a b c"
+ss.title_case("hello world")
+ss.decapitalize("Hello")
+```
+
+</details>
+
+## Demo
+
+```python
+import scitex_str as ss
+
+# 1) LaTeX-safe label rendering — no crash if TeX missing
+label = ss.safe_to_latex_style("theta")    # "$\\theta$" or unicode fallback
+
+# 2) Colored terminal status
+ss.printc("[ok] tunnel established", color="green")
+ss.printc("[warn] retry in 3s",      color="yellow")
+
+# 3) Parse a structured directory
+ss.parse("./data/Patient_23/Hour_12",
+         "./data/Patient_{id}/Hour_{hour}")  # → {'id': 23, 'hour': 12}
+
+# 4) Human-readable byte size
+ss.readable_bytes(1_500_000)               # → "1.43 MB"
+
+# 5) Mask credentials before logging
+ss.mask_api_key("sk-abcdef1234567890")     # → "sk-***7890"
+```
+
+```mermaid
+flowchart LR
+    A[Raw value] --> B{kind?}
+    B -- bytes --> RB[readable_bytes]
+    B -- path --> P[parse]
+    B -- math --> L[safe_to_latex_style]
+    B -- secret --> M[mask_api_key]
+    B -- log line --> PC[printc]
+    RB --> O[Pretty output]
+    P --> O
+    L --> O
+    M --> O
+    PC --> O
+    style O fill:#27ae60,stroke:#2c3e50,color:#fff
+```
+
+<p align="center"><sub><b>Figure 2.</b> Demo. Pick the helper by what you have, not by where it lives.</sub></p>
+
+## Part of SciTeX
+
+`scitex-str` is part of [**SciTeX**](https://scitex.ai). Install via
+the umbrella with `pip install scitex[str]` to use as
+`scitex.str` (Python) or `scitex str ...` (CLI).
+
+>Four Freedoms for Research
+>
+>0. The freedom to **run** your research anywhere — your machine, your terms.
+>1. The freedom to **study** how every step works — from raw data to final manuscript.
+>2. The freedom to **redistribute** your workflows, not just your papers.
+>3. The freedom to **modify** any module and share improvements with the community.
+>
+>AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
+
+## License
+
+AGPL-3.0-only.
+
+---
+
+<p align="center">
+  <a href="https://scitex.ai" target="_blank"><img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="40"/></a>
+</p>

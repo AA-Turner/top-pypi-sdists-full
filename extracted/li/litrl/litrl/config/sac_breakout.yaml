@@ -1,0 +1,41 @@
+# uv run python -m litrl --config=sac_breakout
+
+load_path: null
+tags: {} # MLflow tags of the run, next to its model and env
+
+env:
+  id: BreakoutNoFrameskip-v4
+  opponent: null
+  val_opponent: null
+
+model:
+  id: sac
+  cfg:
+    seed: 123
+    network: cnn # convolutions on the stacked frames
+    lr: 1.0e-4
+    gamma: 0.99
+    warm_start_steps: 10000
+    hidden_size: 512 # of the dense layers after the convolutions
+    n_hidden_layers: 0
+    env_steps_per_training_step: 4
+    target_update_interval: 2000 # training steps, so 8000 steps of experience
+    tau: 1 # the target is a copy of the critic
+    target_entropy_scale: 0.89 # entropy target as a fraction of the maximum, log(n_actions)
+    target_entropy_scale_end: 0.5 # the target moves there over the anneal steps
+    target_entropy_anneal_steps: 25000 # training steps, so 100000 steps of experience
+    val_episodes: 10 # episodes per validation
+    buffer:
+      batch_size: 64
+      max_size: 1000000 # about one 7 kB frame a transition: 7 GB on disk, and as much again in a checkpoint
+
+trainer:
+  log_every_n_steps: 500
+  num_sanity_val_steps: 2
+  max_epochs: 500
+  limit_train_batches: 5000
+  logger:
+    save_dir: ~/mlflow # MLflow store of the runs, shared by every checkout
+  callbacks:
+  - mode: max # each entry is a HuggingfaceCallback
+    monitor: val_reward

@@ -2,7 +2,8 @@ from unittest import TestCase
 
 from xsdata.codegen.exceptions import CodegenError
 from xsdata.models.enums import Namespace, UseType
-from xsdata.models.xsd import Attribute, Length, Restriction, SimpleType
+from xsdata.models.mixins import TypeRef
+from xsdata.models.xsd import Annotation, Attribute, Length, Restriction, SimpleType
 
 
 class AttributeTests(TestCase):
@@ -15,16 +16,18 @@ class AttributeTests(TestCase):
         self.assertEqual([], list(obj.attr_types))
 
         obj.ref = "foo"
-        self.assertEqual([obj.ref], list(obj.attr_types))
+        self.assertEqual([TypeRef(obj.ref)], list(obj.attr_types))
 
         obj.type = "bar"
-        self.assertEqual([obj.type], list(obj.attr_types))
+        self.assertEqual([TypeRef(obj.type)], list(obj.attr_types))
 
         obj.simple_type = SimpleType()
         self.assertEqual([], list(obj.attr_types))
 
         obj.simple_type.restriction = Restriction(base="thug")
-        self.assertEqual([obj.simple_type.restriction.base], list(obj.attr_types))
+        self.assertEqual(
+            [TypeRef(obj.simple_type.restriction.base)], list(obj.attr_types)
+        )
 
     def test_property_real_name(self) -> None:
         obj = Attribute(ref="bar")
@@ -55,6 +58,9 @@ class AttributeTests(TestCase):
     def test_property_bases(self) -> None:
         obj = Attribute()
         obj.ns_map["xs"] = Namespace.XS.uri
+        self.assertEqual(["xs:string"], list(obj.bases))
+
+        obj.annotations.append(Annotation())
         self.assertEqual(["xs:string"], list(obj.bases))
 
         obj.simple_type = SimpleType()

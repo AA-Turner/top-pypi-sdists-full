@@ -1,4 +1,5 @@
 import math
+from decimal import Decimal
 from typing import Any
 from xml.etree.ElementTree import QName
 
@@ -28,4 +29,14 @@ def literal_value(value: Any) -> str:
     if isinstance(value, QName):
         return f'QName("{text.escape_string(value.text)}")'
 
+    if isinstance(value, Decimal) and value.is_finite():
+        number = int(value)
+        if Decimal(number).as_tuple() == value.as_tuple():
+            return f"Decimal({number})"
+
     return repr(value)
+
+
+def rename_type(code: str, name: str, alias: str) -> str:
+    """Use the import alias of the type in the code of a value."""
+    return code if alias == name else code.replace(f"{name}(", f"{alias}(", 1)

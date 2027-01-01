@@ -1,0 +1,1222 @@
+"""provider allocation: VRAM sizing, cheapest-wins ranking, fallbacks (no pins, no gates)."""
+
+from __future__ import annotations
+
+import pytest
+
+
+def test_allocation_skips_cheaper_unvalidated_class(monkeypatch):
+    """A cheaper fitting class stays excluded until it is validated."""
+    from flash.providers.core import allocator
+    from flash.providers.core.base import GPU_INFO, GpuClass
+
+    synthetic = GpuClass(
+        "synthetic cheap gpu",
+        "NVIDIA_SYNTHETIC_CHEAP",
+        24,
+        "sm80",
+        0.01,
+    )
+    monkeypatch.setitem(GPU_INFO, synthetic.name, synthetic)
+    monkeypatch.setattr(allocator, "available_providers", lambda: ("modal",))
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *args, **kwargs: 24)
+
+    allocation = allocator.allocate("test/catalog-independent-model", "sft")
+
+    assert synthetic.vram_gb >= allocation.min_vram_gb
+    assert synthetic.hourly_usd < allocation.hourly_usd
+    assert synthetic.name not in {candidate.gpu for candidate in allocation.candidates}
+    assert all(GPU_INFO[candidate.gpu].validated for candidate in allocation.candidates)
+
+
+def test_provider_allocation_lands_on_full_validated_cards():
+    """Allocation lands on the card with the cheapest dollars-per-step among validated classes."""
+    from flash.providers.core import allocator
+
+    a9 = allocator.allocate("Qwen/Qwen3.5-9B", "grpo")
+    assert a9.provider == "modal"
+    # cheapest validated Modal dollars per step at measured training throughput: live 9B grpo cost
+    # $0.214 on RTX Pro 6000 vs $0.324 on A100 SXM for the same job (docs/billing-calibration.md).
+    assert a9.gpu == "RTX Pro 6000"
+    a27_sft = allocator.allocate("Qwen/Qwen3.8-27B", "sft")
+    assert a27_sft.provider == "modal"
+    assert a27_sft.gpu == "H100"
+    a27_grpo = allocator.allocate("Qwen/Qwen3.8-27B", "grpo")
+    assert a27_grpo.provider == "modal"
+    assert (
+        a27_grpo.gpu == "B200"
+    )  # colocated GRPO (trainer + vLLM rollout = two ~54GB copies) needs B200
+
+
+def test_total_cost_ranking_beats_hourly_rate():
+    """A card that costs more per hour wins when it finishes enough sooner to pay for itself.
+
+    This is the whole point of ranking on job cost: the cheapest RENTAL and the cheapest RUN are
+    different cards whenever throughput differs enough. Stubbed so the assertion is about the
+    ranking rule and not about whichever real classes happen to be priced today.
+    """
+    from flash.cost.analytical import step_cost_key
+    from flash.cost.types import RunConfig
+
+    key = step_cost_key(RunConfig(model_id="Qwen/Qwen3.5-9B", method="sft", steps=1))
+    assert key is not None
+    # A10: 125 TFLOPS at $1.29. L4: 165 TFLOPS at $0.69. The 4090 is both cheaper and faster.
+    assert key("L4", 0.69) < key("A10", 1.29)
+    # Now price the A10 BELOW the 4090. It is still the more expensive way to run the job, because
+    # the extra wall time costs more than the rate saves -- which $/hr ranking cannot see.
+    assert key("L40S", 0.69) < key("A10", 0.60)
+
+
+def test_step_cost_ranking_declines_unknown_classes():
+    """A class with no throughput data is not ranked on a placeholder speed.
+
+    Returning a constant leaves such classes ordered by the $/hr tie-break instead of inventing a
+    speed difference the hardware may not have.
+    """
+    from flash.cost.analytical import step_cost_key
+    from flash.cost.types import RunConfig
+
+    key = step_cost_key(RunConfig(model_id="Qwen/Qwen3.5-9B", method="sft", steps=1))
+    assert key("definitely not a real gpu", 1.00) == key("also not real", 99.00) == 0.0
+
+
+def test_step_cost_key_none_for_uncatalogued_model():
+    """An unpriceable model degrades to $/hr ranking rather than failing allocation."""
+    from flash.cost.analytical import step_cost_key
+    from flash.cost.types import RunConfig
+
+    assert (
+        step_cost_key(RunConfig(model_id="some/model-not-in-catalog", method="sft", steps=1))
+        is None
+    )
+
+
+def test_default_max_retries():
+    """The GPU retry budget default (5) covers infra-shaped flakes (worker loss / stall / timeout)
+    and matches INFRA_RETRY_FLOOR (runner.lifecycle), which the runner already floored the effective
+    budget to — so the declared default now reflects the real GPU-walk budget. Covers both the
+    GpuSpec default and the JobSpec.from_dict default (the worker payload path)."""
+    from flash.core.spec import GpuSpec, JobSpec
+    from flash.runner.supervise.retry_decision import INFRA_RETRY_FLOOR
+
+    assert GpuSpec().max_retries == 5
+    assert GpuSpec().max_retries == INFRA_RETRY_FLOOR  # default tracks the runner's infra floor
+    assert JobSpec.from_dict({}).gpu.max_retries == 5
+    assert JobSpec.from_dict({"gpu": {}}).gpu.max_retries == 5
+    # An explicit value still wins (the default is only the fallback).
+    assert JobSpec.from_dict({"gpu": {"max_retries": 3}}).gpu.max_retries == 3
+
+
+def test_cheapest_gpu_picks_cheapest_validated_provider_class():
+    """cheapest_gpu (the provider-static, parse-time provisional) picks the cheapest VALIDATED
+    provider-provisionable class that fits, matching what the provider allocator path provisions."""
+    from flash.providers.core.base import cheapest_gpu
+
+    assert cheapest_gpu(24) == "L4"  # cheapest validated provider class that fits 24 GB
+    assert cheapest_gpu(80) == "A100 SXM"  # cheapest validated 80 GB provider class
+
+
+def test_offline_allocates_static_cheapest():
+    # Modal static rates: allocation ranks by dollars per STEP, so it is never costlier per step than
+    # the cheapest-per-hour class cheapest_gpu names (at measured throughput it is RTX Pro 6000).
+    from flash.cost.analytical import step_cost_key
+    from flash.cost.types import RunConfig
+    from flash.providers.core import allocator
+    from flash.providers.core.base import cheapest_gpu
+    from flash.providers.core.registry import get_provider
+
+    a = allocator.allocate("Qwen/Qwen3.5-9B", "grpo")
+    assert a.provider == "modal"
+    key = step_cost_key(RunConfig("Qwen/Qwen3.5-9B", "grpo", 1))
+    rate = get_provider("modal").hourly_rate
+    cheapest_hourly = cheapest_gpu(a.min_vram_gb)
+    assert key(a.gpu, rate(a.gpu)) <= key(cheapest_hourly, rate(cheapest_hourly))
+
+
+def test_nothing_fits_names_constraint(monkeypatch):
+    from flash.providers.core import allocator
+    from flash.providers.core.base import UnsupportedGpuError
+
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 4096)
+    with pytest.raises(UnsupportedGpuError, match="4096 GB"):
+        allocator.allocate("Qwen/Qwen3.5-9B", "grpo")
+
+
+def test_allocate_rejects_provider_pin_with_preferences():
+    from flash.providers.core import allocator
+    from flash.providers.core.base import UnsupportedGpuError
+
+    with pytest.raises(UnsupportedGpuError, match="provider and providers cannot both be set"):
+        allocator.allocate(
+            "Qwen/Qwen3.5-9B",
+            "grpo",
+            provider="modal",
+            providers=("modal",),
+        )
+    with pytest.raises(UnsupportedGpuError, match="must name at least one provider"):
+        allocator.allocate("Qwen/Qwen3.5-9B", "grpo", providers=[])
+
+
+def test_allocate_rejects_unconfigured_provider(monkeypatch):
+    from flash.providers.core import allocator
+    from flash.providers.core.base import UnsupportedGpuError
+
+    monkeypatch.setattr(allocator, "available_providers", lambda: ())
+    with pytest.raises(UnsupportedGpuError, match="not configured"):
+        allocator.allocate("Qwen/Qwen3.5-9B", "grpo", provider="modal")
+
+
+def test_allocate_gpu_type_fallbacks_widen_the_search_without_dictating_the_winner(monkeypatch):
+    """An ordered pin restricts allocation to the named classes and no others, which is what gives a
+    pinned run somewhere to go when its first class is out of capacity. Order is preference, not
+    priority: the survivors still compete on cost, so naming a class first does not make the run pay
+    more for it."""
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+    from flash.providers.core.registry import get_provider
+
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 24)
+    monkeypatch.setattr(allocator, "available_providers", lambda: ("modal",))
+    monkeypatch.setattr(
+        get_provider("modal"),
+        "live_candidates",
+        lambda need, constraints: [
+            Candidate("modal", "L4", 0.50, 24),
+            Candidate("modal", "A100 SXM", 1.19, 80),
+            Candidate("modal", "H100", 3.29, 80),
+        ],
+    )
+
+    allocation = allocator.allocate(
+        "Qwen/Qwen3.5-9B",
+        "grpo",
+        gpu_type="H100",
+        gpu_type_fallbacks=("A100 SXM",),
+    )
+
+    # only the named classes survive; rtx 4090 is offered and fitting but was not asked for.
+    assert {candidate.gpu for candidate in allocation.candidates} == {"H100", "A100 SXM"}
+    # and the cheaper of the two wins despite h100 being named first.
+    assert allocation.gpu == "A100 SXM"
+
+
+def test_allocate_rejects_an_unsatisfiable_fallback(monkeypatch):
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate, UnsupportedGpuError
+    from flash.providers.core.registry import get_provider
+
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 80)
+    monkeypatch.setattr(allocator, "available_providers", lambda: ("modal",))
+    monkeypatch.setattr(
+        get_provider("modal"),
+        "live_candidates",
+        lambda need, constraints: [Candidate("modal", "H100", 3.29, 80)],
+    )
+
+    with pytest.raises(UnsupportedGpuError, match=r"L4.*requires at least 80 GB"):
+        allocator.allocate(
+            "Qwen/Qwen3.5-9B",
+            "grpo",
+            gpu_type="H100",
+            gpu_type_fallbacks=("L4",),
+            max_gpu_count=1,
+        )
+
+
+def _raise_capacity_blip(*a, **k):
+    from flash.providers.core.base import CapacityLookupError
+
+    raise CapacityLookupError("vast live capacity lookup failed") from RuntimeError("market blip")
+
+
+def test_estimator_matches_measured_seq_boundaries():
+    """The raw VRAM physics reproduces the MEASURED provider capacity sweep: each anchor
+    is a real train/OOM boundary observed on a pinned card (the calibration ground truth).
+    estimate_vram_gb is the accurate estimate; model_required adds the safety headroom."""
+    from flash.engine.plan.vram import estimate_vram_gb as e
+
+    # 0.8B (0.9B): GRPO seq up to 32k fits the cheapest 24 GB card. Real SFT materializes
+    # dense logits, so only a shorter context stays in that class.
+    assert e(0.9, "grpo", seq_len=4096) <= 24
+    assert e(0.9, "grpo", seq_len=32768) <= 24
+    assert e(0.9, "sft", seq_len=4096) <= 24
+    # the direct estimator defaults to conservative plain nll when no model identity is available.
+    assert e(4.7, "sft", seq_len=8192, vocab=248_320) > 32
+    # 4B GRPO: default + seq 16k fit a 32 GB card, seq 32k steps OVER it (measured boundary)
+    assert e(4.7, "grpo", seq_len=1024, max_tokens=256) <= 32
+    assert e(4.7, "grpo", seq_len=16384, max_tokens=4096) <= 32
+    assert e(4.7, "grpo", seq_len=32768, max_tokens=8192) > 32
+    # 9B GRPO is weights-driven: exceeds a 48 GB card -> the 80 GB tier (measured: A100)
+    assert e(9.7, "grpo", seq_len=1024) > 48
+    # a 36B model in bf16 never fits 32 GB (~72 GB of weights alone)
+    assert e(36.0, "sft", seq_len=4096) > 32
+
+
+def test_required_vram_sizes_weights_from_curated_params_b_not_display_string():
+    """model_required_vram_gb must size the resident WEIGHT term from the curated
+    ``ModelInfo.params_b`` (the single source of truth resolve_params_b / the cost model read).
+    params_b is now a required numeric field and the ``params`` display string is display-only
+    (params_b_from_str was removed): re-parsing the string was fragile for an MoE whose string lists
+    BOTH counts ("35B total / ~3B active") — the first parsed token could be the ~3B active count,
+    sizing the ~70 GB resident weights ~10x too small and under-provisioning the card."""
+    from flash.core.catalog import MODELS, ModelInfo
+    from flash.engine.plan.vram import model_required_vram_gb
+
+    fake_id = "test/moe-active-first-string"
+    # A pathological display string that lists the ACTIVE count FIRST — the exact footgun the curated
+    # params_b avoids now that the string is never parsed.
+    fake = ModelInfo(
+        id=fake_id,
+        display_name="fake MoE (active-first string)",
+        params="~3B active / 35B total (MoE)",
+        algos=("sft", "grpo"),
+        min_vram_gb=141,
+        params_b=35.0,
+        active_params_b=3.0,
+        vocab_size=248_320,
+    )
+    MODELS[fake_id] = fake
+    try:
+        # Sized from the curated 35.0 -> the ~70 GB bf16 resident weights dominate, so the SFT need is
+        # far above any ~3B estimate (~12 GB). >= 70 proves we used 35B, not the parsed 3B.
+        assert model_required_vram_gb(fake_id, "sft") >= 70
+    finally:
+        del MODELS[fake_id]
+
+
+def test_estimator_logits_term_uses_max_tokens_and_caps_at_budget():
+    """The GRPO estimate must include the fp32-logits term (it scales with max_tokens, NOT
+    seq_len) and cap it at the per-device logits budget so it never over-reserves."""
+    from flash.engine.plan import vram
+    from flash.engine.plan.vram import estimate_vram_gb as e
+
+    # Holding seq fixed, a longer completion (max_tokens) raises the GRPO train-phase estimate.
+    # Use the resident path (sleep_offload=False) so the rollout term does not mask the train peak
+    # (for small vLLM models the 2nd-copy rollout dominates and hides the logits term).
+    lo = e(2.0, "grpo", seq_len=4096, max_tokens=256, group_size=8, sleep_offload=False)
+    hi = e(2.0, "grpo", seq_len=4096, max_tokens=8192, group_size=8, sleep_offload=False)
+    assert hi > lo
+    # ... but never by more than the logits budget (the per_device=1 floor is capped there)
+    assert hi - lo <= vram._LOGITS_BUDGET_GB + 1e-6
+    # SFT path ignores max_tokens entirely (no logits-over-completion term there)
+    assert e(2.0, "sft", seq_len=4096, max_tokens=256) == e(
+        2.0, "sft", seq_len=4096, max_tokens=8192
+    )
+
+
+def test_vram_headroom_consistent_across_sizing_paths():
+    """provisional_gpu (parse-time) and required_vram_gb (submit-time) must size with the SAME
+    headroom (a validated constant), so they never disagree."""
+    from flash.providers.core import allocator
+
+    assert allocator.vram_headroom() == 1.1
+    # both paths feed model_required_vram_gb the same headroom -> identical sizing
+    a_need = allocator.required_vram_gb(
+        "Qwen/Qwen3.5-9B", "grpo", train={"max_context_tokens": 4096}
+    )
+    from flash.engine.plan.vram import model_required_vram_gb
+
+    direct = model_required_vram_gb(
+        "Qwen/Qwen3.5-9B", "grpo", train={"max_context_tokens": 4096}, headroom=1.1
+    )
+    assert a_need == direct
+
+
+def test_allocate_never_selects_below_matrix_need():
+    """The core anti-OOM invariant: the GPU the allocator picks ALWAYS has >= the matrix's
+    required VRAM, across a sweep of model x algo x seq x group x batch. If this ever fails,
+    auto-allocation could provision a too-small card and OOM a paid worker."""
+    from flash.providers.core.allocator import allocate, required_vram_gb
+    from flash.providers.core.base import get_gpu_info
+
+    grid = [
+        ("Qwen/Qwen3.5-9B", "grpo", {"max_context_tokens": 1024, "group_size": 4}),
+        ("Qwen/Qwen3.5-9B", "grpo", {"max_context_tokens": 32768, "group_size": 8}),
+        # chunked-nll qwen sft cases across short and long contexts.
+        ("Qwen/Qwen3.5-9B", "sft", {"max_context_tokens": 1024}),
+        ("Qwen/Qwen3.5-9B", "sft", {"max_context_tokens": 1536}),
+        ("Qwen/Qwen3.5-9B", "sft", {"max_context_tokens": 8192}),
+        ("Qwen/Qwen3.5-9B", "grpo", {"max_context_tokens": 1024, "group_size": 4}),
+        (
+            "Qwen/Qwen3.5-9B",
+            "grpo",
+            {"max_context_tokens": 16384, "max_completion_tokens": 4096, "group_size": 8},
+        ),
+        ("Qwen/Qwen3.5-9B", "sft", {"max_context_tokens": 32768}),
+        ("Qwen/Qwen3.5-9B", "grpo", {"max_context_tokens": 8192, "group_size": 8}),
+    ]
+    for model, algo, tr in grid:
+        need = required_vram_gb(model, algo, train=tr)
+        alloc = allocate(model, algo, train=tr)
+        assert get_gpu_info(alloc.gpu).vram_gb >= need, (model, algo, tr, alloc.gpu, need)
+
+
+def test_catalog_model_algorithm_gpu_matrix_routes_to_fitting_cards(monkeypatch):
+    """Full catalog matrix guard: every supported model x algorithm route must pick a card that
+    meets the shared VRAM requirement across schema preview, submit allocation, and cost estimate."""
+    from flash.core.catalog import ALGORITHMS, MODELS
+    from flash.cost import RunConfig, estimate_cost
+    from flash.providers.core import allocator
+    from flash.providers.core.base import (
+        GPU_INFO,
+        get_gpu_info,
+        provisional_gpu,
+    )
+    from flash.providers.core.sharding import combined_vram_gb
+
+    monkeypatch.setattr(allocator, "available_providers", lambda: ("modal",))
+    expected = {
+        (model_id, algo)
+        for model_id, info in MODELS.items()
+        for algo in ALGORITHMS
+        if algo in info.algos
+    }
+    checked = set()
+
+    for model_id, info in MODELS.items():
+        for algo in ALGORITHMS:
+            if algo not in info.algos:
+                continue
+            train = {}
+            need = allocator.required_vram_gb(model_id, algo, train=train, thinking=False)
+            # most cells fit one card. the 35B MoE trains 256 routed experts per fused tensor, so its
+            # GRPO peaks exceed every single card and the route is only defined across two.
+            cards = 2 if need > max(g.vram_gb for g in GPU_INFO.values() if g.validated) else 1
+
+            preview_gpu = provisional_gpu(
+                model_id, algo, train=train, thinking=False, gpu_count=cards
+            )
+            preview_info = get_gpu_info(preview_gpu)
+            assert preview_info.validated
+            assert preview_info.modal_name
+            # sharding is not free: combined_vram_gb applies the per-card overhead, so two cards hold
+            # less than twice one card. sizing with a naive sum would overstate what the shape holds.
+            assert combined_vram_gb(preview_info.vram_gb, cards) >= need, (
+                model_id,
+                algo,
+                preview_gpu,
+                need,
+            )
+
+            alloc = allocator.allocate(
+                model_id, algo, train=train, thinking=False, max_gpu_count=cards
+            )
+            alloc_info = get_gpu_info(alloc.gpu)
+            assert alloc.provider == "modal"
+            assert alloc.min_vram_gb == need
+            assert alloc_info.validated
+            assert alloc_info.modal_name
+            assert combined_vram_gb(alloc_info.vram_gb, cards) >= need, (
+                model_id,
+                algo,
+                alloc.gpu,
+                need,
+            )
+            assert all(combined_vram_gb(c.vram_gb, cards) >= need for c in alloc.candidates)
+
+            estimate = estimate_cost(
+                RunConfig(model_id, algo, 1, provider="modal", gpu_count=cards)
+            )
+            assert estimate.gpu_vram_gb * estimate.gpu_count >= estimate.required_vram_gb, (
+                model_id,
+                algo,
+                estimate.gpu,
+                estimate.required_vram_gb,
+            )
+            checked.add((model_id, algo))
+
+    assert checked == expected
+    assert {algo for _, algo in checked} == set(ALGORITHMS)
+
+
+def test_sft_big_vocab_logits_term_present_and_bounded():
+    """plain nll reserves dense logits while chunked nll reserves one bounded projection chunk."""
+    from flash.engine.plan import vram
+    from flash.engine.plan.vram import estimate_vram_gb as e
+
+    V = 248_320  # Qwen3.5's padded vocab
+    with_logits = e(0.9, "sft", seq_len=1024, vocab=V, batch_size=4)
+    no_logits = e(0.9, "sft", seq_len=1024, vocab=1, batch_size=4)
+    assert with_logits > no_logits
+    assert with_logits - no_logits <= vram._LOGITS_BUDGET_GB + 1e-6
+
+    chunked_big = e(0.9, "sft", seq_len=2048, vocab=V, sft_fused_ce=True)
+    chunked_small = e(0.9, "sft", seq_len=2048, vocab=1, sft_fused_ce=True)
+    assert chunked_big > chunked_small
+    assert chunked_big - chunked_small <= (
+        vram._SFT_CHUNKED_NLL_TOKENS * V * vram._SFT_LOGITS_BYTES_PER_ELEM / 1e9
+    )
+    assert chunked_big < e(0.9, "sft", seq_len=2048, vocab=V, sft_fused_ce=False)
+
+
+def test_sft_per_device_cap_keeps_unfused_logits_within_budget():
+    """The worker's SFT per-device cap (sft_per_device) keeps the un-fused [pd, seq, vocab] logits
+    within _LOGITS_BUDGET_GB whenever pd CAN be reduced -- the SFT mirror of rl_per_device_comps. At
+    the pd=1 floor the logits are irreducible (a near-2048 big-vocab ctx can exceed the budget); the
+    estimator then reserves that true floor (no clamp), so what's reserved still == what runs."""
+    from flash.engine.plan import vram
+
+    V = 248_320
+    for seq in (256, 512, 1024, 1536, 2000):  # all < 2048 -> un-fused for a small model
+        pd = vram.sft_per_device(4, seq_len=seq, vocab=V, fused=False)
+        logits_gb = pd * seq * V * vram._SFT_LOGITS_BYTES_PER_ELEM / 1e9
+        assert 1 <= pd <= 4
+        # cap holds logits <= budget unless pd is already floored to 1 (irreducible)
+        assert pd == 1 or logits_gb <= vram._LOGITS_BUDGET_GB + 1e-6, (seq, pd, logits_gb)
+        # the cap is TIGHT: one more micro-batch would breach the budget
+        assert (
+            pd + 1
+        ) * seq * V * vram._SFT_LOGITS_BYTES_PER_ELEM / 1e9 > vram._LOGITS_BUDGET_GB or pd == 4
+    # fused -> no cap, the full micro-batch runs (no needless throughput loss)
+    assert vram.sft_per_device(4, seq_len=4096, vocab=V, fused=True) == 4
+
+
+def test_sft_equation_covers_honest_peak_across_seq_boundary():
+    """the allocator must mirror chunked qwen and plain-nll fallback peaks across the catalog."""
+    import math
+
+    from flash.core.catalog import MODELS, vocab_size_for
+    from flash.engine.plan import vram
+    from flash.engine.plan.vram import sft_chunked_nll_enabled, sft_per_device
+    from flash.providers.core.allocator import required_vram_gb
+    from flash.providers.core.base import GPU_INFO
+
+    validated = [g.vram_gb for g in GPU_INFO.values() if getattr(g, "validated", False)]
+
+    def honest_peak(mid, pb, seq, vocab, quant, rank, bs, active_b=None):
+        # moe activations and optimizer scale with the active backbone while weights stay on total params.
+        bpp = vram._BYTES_PER_PARAM.get(quant, 2.0)
+        eff = float(active_b) if active_b else pb
+        width = math.sqrt(max(eff, 0.1))
+        base = pb * bpp + vram._BASE_OVERHEAD_GB + (rank / 16.0) * (0.3 + 0.04 * eff)
+        fused = sft_chunked_nll_enabled(mid)
+        pd = sft_per_device(bs, seq_len=seq, vocab=vocab, fused=fused)
+        act = vram._ACT_COEF * pd * (seq / 1024.0) * width
+        projected = min(pd * seq, vram._SFT_CHUNKED_NLL_TOKENS) if fused else pd * seq
+        logits = projected * vocab * vram._SFT_LOGITS_BYTES_PER_ELEM / 1e9
+        return base + act + logits
+
+    for mid, info in MODELS.items():
+        if "sft" not in info.algos:
+            continue
+        pb = info.params_b  # required curated field
+        active_b = float(getattr(info, "active_params_b", 0.0) or 0.0)
+        vocab, quant = vocab_size_for(mid), getattr(info, "quant", "bf16") or "bf16"
+        for seq in (512, 1024, 1536, 2047, 2048, 4096, 32768):
+            for bs in (1, 4, 8, 32):
+                for rank in (8, 32, 128):
+                    tr = {"max_context_tokens": seq, "batch_size": bs, "lora_rank": rank}
+                    need = required_vram_gb(mid, "sft", train=tr)
+                    peak = math.ceil(
+                        honest_peak(mid, pb, seq, vocab, quant, rank, bs, active_b) * 1.1
+                    )
+                    # The conservative estimate must always cover the honest peak (universal).
+                    assert need >= peak, (mid, seq, bs, rank, need, peak)
+                    # Fitting configs must have a validated target; configs above every managed
+                    # single-GPU class are still safe because schema/allocation rejects them before
+                    # provisioning.
+                    assert need > max(validated) or any(gb >= need for gb in validated), (
+                        mid,
+                        seq,
+                        bs,
+                        rank,
+                        need,
+                    )
+
+
+# ---------------------------------------------------------------------------
+# Fix 3: SFT per-device micro-batch sized by the real vocab (big-vocab OOM guard)
+# ---------------------------------------------------------------------------
+def test_sft_logits_cap_shrinks_per_device_for_big_vocab():
+    """A small, short-context SFT (fused CE OFF) over the ~248k Qwen3.5 vocab must cap the
+    per-device micro-batch so the [per_device, seq, vocab] fp32 logits+grad fit the budget;
+    grad-accum rises so the realized effective batch is never below the request (the OOM the
+    fix addresses: a 0.8B SFT OOM'd a 24 GB card in backward)."""
+    from flash.engine.plan.vram import (
+        _LOGITS_BUDGET_GB,
+        _SFT_LOGITS_BYTES_PER_ELEM,
+        sft_grad_accum,
+        sft_logits_per_device_cap,
+    )
+
+    vocab = 248_320
+    seq = 1024
+    # Fused OFF (small model, short ctx): per_device is vocab-capped below the fixed 4.
+    pd, ga = sft_grad_accum(8, seq_len=seq, vocab=vocab, fused=False)
+    assert pd < 4  # capped below the fixed micro-batch default
+    assert pd * ga >= 8  # realized effective batch never below the request
+    # the capped per-device logits stay within the budget
+    assert pd * seq * vocab * _SFT_LOGITS_BYTES_PER_ELEM / 1e9 <= _LOGITS_BUDGET_GB + 1e-9
+    assert pd == sft_logits_per_device_cap(seq, vocab) or pd == 4
+
+
+def test_sft_logits_cap_no_regression_small_vocab_or_fused():
+    """The cap must NOT shrink the micro-batch for a small-vocab model, nor when the fused CE is
+    on (Liger fuses the logits away) — those keep the fixed per-device 4."""
+    from flash.engine.plan.vram import sft_grad_accum, sft_per_device
+
+    # Small vocab (e.g. ~32k): the [pd, seq, vocab] logits are tiny -> no cap, keep 4.
+    assert sft_per_device(8, seq_len=1024, vocab=32_000, fused=False) == 4
+    # Fused CE on (the worker fuses for >=3B model OR >=2048 ctx): logits never materialize -> 4.
+    assert sft_per_device(8, seq_len=1024, vocab=248_320, fused=True) == 4
+    # Default call (no seq/vocab/fused) is the old fixed behavior, so existing callers are unchanged.
+    assert sft_grad_accum(8) == (4, 2)
+
+
+def test_sft_chunked_nll_model_gate_mirrors_worker():
+    from flash.engine.plan.vram import sft_chunked_nll_enabled
+
+    assert sft_chunked_nll_enabled("Qwen/Qwen3.5-9B") is True
+    assert sft_chunked_nll_enabled("Qwen/Qwen3.8-27B") is True
+    assert sft_chunked_nll_enabled("Qwen/Qwen3.6-35B-A3B") is True
+    assert sft_chunked_nll_enabled("meta-llama/Llama-3.2-1B") is False
+    assert sft_chunked_nll_enabled("org/unknown") is False
+
+
+def test_sft_loss_sizing_matches_each_catalog_worker():
+    """Only native Inkling SFT bypasses verl's fused Qwen loss."""
+    from flash.core.catalog import INKLING_ID, MODELS
+    from flash.engine.plan.vram import sft_chunked_nll_enabled
+
+    non_fused = {
+        mid
+        for mid, info in MODELS.items()
+        if "sft" in info.algos and not sft_chunked_nll_enabled(mid)
+    }
+    assert non_fused == {INKLING_ID}
+
+
+def test_sft_estimate_includes_capped_logits_term():
+    """the direct conservative estimate keeps dense logits; chunked mode uses a smaller fixed term."""
+    from flash.engine.plan.vram import _LOGITS_BUDGET_GB
+    from flash.engine.plan.vram import estimate_vram_gb as e
+
+    big = e(0.8, "sft", seq_len=1024, vocab=248_320, batch_size=8)
+    small = e(0.8, "sft", seq_len=1024, vocab=8_000, batch_size=8)
+    assert big > small  # the big-vocab logits term is real and now counted
+    # bounded: the per-device cap keeps the logits term within the budget (plus the activation diff)
+    assert big - small <= _LOGITS_BUDGET_GB + 2.0
+    # Real SFT still carries the logits term at >=2048 ctx.
+    long_big = e(0.8, "sft", seq_len=2048, vocab=248_320, batch_size=8)
+    long_small = e(0.8, "sft", seq_len=2048, vocab=8_000, batch_size=8)
+    assert long_big > long_small
+    # chunked mode still accounts for one vocab projection chunk, but stays far below plain nll.
+    chunked_big = e(0.8, "sft", seq_len=2048, vocab=248_320, batch_size=8, sft_fused_ce=True)
+    assert chunked_big < long_big
+
+
+def _stub_provider(monkeypatch, allocator, candidates_by_need):
+    """stub a single provider whose live_candidates returns fixed candidates filtered by per-card need.
+
+    Each supplied candidate is offered at every rentable count up to ``constraints.max_gpu_count``,
+    which is what a real provider now does: providers report the shapes they can genuinely rent and
+    the allocator only decides which one fits. A stub that returned single-card shapes only could
+    never produce a multi-card candidate, so every combination assertion below would be unfailable.
+    """
+    from dataclasses import replace
+
+    from flash.providers.core.base import Candidate, rentable_gpu_counts
+
+    class _P:
+        name = "modal"
+
+        def live_candidates(self, need, constraints):
+            return [
+                replace(c, gpu_count=count)
+                for c in candidates_by_need
+                if c.vram_gb >= need
+                for count in rentable_gpu_counts(constraints.max_gpu_count)
+            ]
+
+    monkeypatch.setattr(allocator, "available_providers", lambda: ("modal",))
+    monkeypatch.setattr(allocator, "get_provider", lambda name: _P())
+    return Candidate
+
+
+def test_combo_default_single_gpu_behavior_unchanged(monkeypatch):
+    # max_gpu_count=1 (default): identical to classic cheapest single-class allocation.
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+
+    cands = [
+        Candidate(provider="modal", gpu="A100 SXM", hourly_usd=1.5, vram_gb=80),
+        Candidate(provider="modal", gpu="H200", hourly_usd=4.0, vram_gb=141),
+    ]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 100)
+    a = allocator.allocate("m", "sft")
+    assert (a.gpu, a.gpu_count) == ("H200", 1)  # only class fitting 100 GB alone
+
+
+def test_unset_count_auto_sizes_the_27b_grpo_run_to_two_cards(monkeypatch):
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+
+    cands = [
+        Candidate(provider="modal", gpu="H200", hourly_usd=4.39, vram_gb=141),
+        Candidate(provider="modal", gpu="B200", hourly_usd=5.89, vram_gb=180),
+    ]
+    _stub_provider(monkeypatch, allocator, cands)
+    allocation = allocator.allocate(
+        "Qwen/Qwen3.8-27B",
+        "grpo",
+        train={"max_context_tokens": 8192, "max_completion_tokens": 4096},
+    )
+    assert allocation.gpu_count == 2
+    assert all(candidate.gpu_count <= 2 for candidate in allocation.candidates)
+
+
+def test_a_pinned_gpu_type_without_a_count_stays_one_card_in_allocate(monkeypatch):
+    """`allocate()` is the THIRD boundary that decides this, and it decides independently.
+
+    The parse gate and the offline quote already keep a pinned class at one card when no count was
+    authored. `allocate()` resolved its own ceiling from `max_gpu_count`, so a direct call with a
+    pinned type and no count auto-sized the pinned class: measured, a 24 GB L4 resolved to 8
+    cards for an 80 GB run and would have rented them. Auto-sizing applies only when NEITHER the
+    class nor the count is authored.
+    """
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate, UnsupportedGpuError
+
+    cands = [Candidate(provider="modal", gpu="L4", hourly_usd=0.69, vram_gb=24)]
+    _stub_provider(monkeypatch, allocator, cands)
+    with pytest.raises(UnsupportedGpuError) as exc:
+        allocator.allocate("Qwen/Qwen3.5-9B", "grpo", gpu_type="L4")
+    # the run is REJECTED rather than silently widened, and the wider shape is offered as an
+    # opt-in remedy the author must name -- never taken on their behalf.
+    message = str(exc.value)
+    assert "requires at least 80 GB" in message
+    assert "max_count = 8" in message
+
+
+def test_every_boundary_reads_the_authored_ceiling_from_one_predicate():
+    """The four sizing boundaries must not re-derive "did the author choose a shape?" themselves.
+
+    This rule drifted three times in review because each boundary spelled it differently, and a
+    test at one boundary cannot fail for a bug at another. `authored_gpu_ceiling` is now the single
+    definition; this pins its truth table so a future edit to any one caller cannot quietly
+    reintroduce a fourth dialect.
+    """
+    from flash.providers.core.base import authored_gpu_ceiling
+
+    # nothing authored -> auto-size (the only case that may widen)
+    assert authored_gpu_ceiling("", None) is None
+    # a bare class pin is a ONE-CARD pin, never an invitation to widen
+    assert authored_gpu_ceiling("L4", None) == 1
+    # an authored count is a hard ceiling, with or without a class
+    assert authored_gpu_ceiling("", 4) == 4
+    assert authored_gpu_ceiling("L4", 2) == 2
+
+
+def test_unset_count_quote_prices_the_auto_sized_shape():
+    from flash.cost import RunConfig, estimate_cost
+
+    estimate = estimate_cost(
+        RunConfig(
+            model_id="Qwen/Qwen3.8-27B",
+            method="grpo",
+            steps=1,
+            seq_len=8192,
+            completion_len=4096,
+            gpu_count=None,
+        )
+    )
+    assert estimate.gpu_count == 2
+    assert estimate.required_vram_gb == 235
+
+
+def test_explicit_two_card_pin_never_escalates_to_four(monkeypatch):
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate, UnsupportedGpuError
+
+    cands = [Candidate(provider="modal", gpu="A100 SXM", hourly_usd=1.39, vram_gb=80)]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 200)
+
+    with pytest.raises(UnsupportedGpuError) as exc:
+        allocator.allocate(
+            "Qwen/Qwen3.5-9B",
+            "sft",
+            gpu_type="A100 SXM",
+            max_gpu_count=2,
+        )
+    message = str(exc.value)
+    # the pin is rejected AT the authored width and the remedy names the width that fits. wording
+    # comes from `wider_shape_remedy`, the one searched helper every fit rejection routes through.
+    assert "2-card combination" in message
+    assert "max_count = 4" in message
+
+
+def test_combo_two_cheap_cards_beat_one_expensive(monkeypatch):
+    # 2 x A100 ($3.00 total, 160 GB * 0.85 = 136 GB effective) beats 1 x H200 ($4.00) for a 100 GB need.
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+
+    cands = [
+        Candidate(provider="modal", gpu="A100 SXM", hourly_usd=1.5, vram_gb=80),
+        Candidate(provider="modal", gpu="H200", hourly_usd=4.0, vram_gb=141),
+    ]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 100)
+    a = allocator.allocate("m", "sft", max_gpu_count=4)
+    assert (a.gpu, a.gpu_count) == ("A100 SXM", 2)
+    assert a.hourly_usd == 1.5  # per-card rate preserved
+    assert a.candidates[0].total_hourly_usd == 3.0
+
+
+def test_combo_single_kept_when_cheaper_than_combination(monkeypatch):
+    # 1 x H200 ($2.00) beats 2 x A100 ($3.00): combinations only win on total cost.
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+
+    cands = [
+        Candidate(provider="modal", gpu="A100 SXM", hourly_usd=1.5, vram_gb=80),
+        Candidate(provider="modal", gpu="H200", hourly_usd=2.0, vram_gb=141),
+    ]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 100)
+    a = allocator.allocate("m", "sft", max_gpu_count=4)
+    assert (a.gpu, a.gpu_count) == ("H200", 1)
+
+
+def test_combo_uses_smallest_fitting_count_and_shard_margin(monkeypatch):
+    """The smallest RENTABLE count that fits, with the shard margin actually deciding the boundary.
+
+    Counts are powers of two (the rollout engine shards heads over them: num_attention_heads %
+    tp_size != 0 aborts at init), so on 80 GB cards with the replicated-floor model,
+    usable = n*(80-8)*0.85 + 8:
+    2 cards = 130.4 GB, 4 cards = 252.8 GB.
+
+    Both needs are asserted because they pin different halves of the rule. 200 GB pins
+    smallest-fitting-count (2 is too small, so 4). 140 GB pins the shard MARGIN itself: it sits in
+    the gap between the discounted 2-card capacity (130.4) and the undiscounted one (152), so an
+    allocator that forgot to discount would rent 2 cards and OOM on a run that needs 4.
+    """
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+
+    cands = [Candidate(provider="modal", gpu="A100 SXM", hourly_usd=1.5, vram_gb=80)]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 200)
+    a = allocator.allocate("m", "sft", max_gpu_count=4)
+    assert (a.gpu, a.gpu_count) == ("A100 SXM", 4)
+
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 140)
+    a = allocator.allocate("m", "sft", max_gpu_count=4)
+    assert (a.gpu, a.gpu_count) == ("A100 SXM", 4), "the shard margin was not applied"
+
+
+def test_combo_replicated_floor_excludes_tiny_cards(monkeypatch):
+    # cards at/below the replicated floor can never combine, regardless of count.
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate, UnsupportedGpuError
+
+    cands = [Candidate(provider="modal", gpu="TINY 8GB", hourly_usd=0.1, vram_gb=8)]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 100)
+    with pytest.raises(UnsupportedGpuError):
+        allocator.allocate("m", "sft", max_gpu_count=4)
+
+
+def test_combo_summary_shows_count_and_total(monkeypatch):
+    from flash.providers.core import allocator
+    from flash.providers.core.base import Candidate
+
+    cands = [
+        Candidate(provider="modal", gpu="A100 SXM", hourly_usd=1.5, vram_gb=80),
+        Candidate(provider="modal", gpu="H200", hourly_usd=4.0, vram_gb=141),
+    ]
+    _stub_provider(monkeypatch, allocator, cands)
+    monkeypatch.setattr(allocator, "required_vram_gb", lambda *a, **k: 100)
+    a = allocator.allocate("m", "sft", max_gpu_count=2)
+    s = allocator.allocation_summary(a)
+    assert "2x A100 SXM" in s
+    assert "$3.00/hr" in s
+
+
+def test_fused_ce_chunk_matches_verl_default():
+    """the reserved vocab projection must equal what the verl child actually allocates.
+
+    both sizing paths bound the projection by verl's ``FusedLinearForPPO(chunk_size=...)`` default.
+    reserving fewer rows than the child projects under-reserves, which admits a job that then OOMs
+    on a paid gpu -- the failure this pins. the literal 512 is deliberate: deriving it from
+    ``VERL_FUSED_CE_CHUNK_TOKENS`` would move with the constant and never fail.
+    """
+    from flash.engine.plan import vram
+
+    assert vram.VERL_FUSED_CE_CHUNK_TOKENS == 512
+    assert vram._SFT_CHUNKED_NLL_TOKENS == 512
+
+
+def test_sft_default_context_tracks_thinking_mode():
+    """unauthored sft context must size at the length the worker trains on, per mode.
+
+    ``sft_max_length`` trims rows to ``RECIPE.sft.max_seq_len_thinking`` when thinking is on, so a
+    flat non-thinking default sized activations for half the real sequence.
+    """
+    from flash.engine.plan.recipe import RECIPE
+    from flash.engine.plan.vram import model_required_vram_gb
+
+    assert RECIPE.sft.max_seq_len_thinking > RECIPE.sft.max_seq_len
+    mid = "Qwen/Qwen3.5-9B"
+    plain = model_required_vram_gb(mid, "sft", thinking=False)
+    thinking = model_required_vram_gb(mid, "sft", thinking=True)
+    assert thinking > plain, (plain, thinking)
+
+
+def test_pinned_gpu_fit_failure_names_the_card_count_that_fixes_it():
+    """A pin that fails only at the authored ceiling must name the width that works.
+
+    `[gpu] count` is a user-authored ceiling, so this rejection is one flag from success. Without
+    the remedy the message states the shortfall and stops, and the user cannot tell an
+    unsatisfiable run apart from one that fits on two cards -- the difference between abandoning
+    the run and passing `[gpu] max_count = 2`.
+    """
+    from flash.providers.core.allocator import _resolve_exact_gpu
+    from flash.providers.core.base import GPU_INFO, UnsupportedGpuError
+
+    need = GPU_INFO["H200"].vram_gb + 40  # fits on 2 cards, never on 1
+    with pytest.raises(UnsupportedGpuError, match=r"max_count = 2") as single:
+        _resolve_exact_gpu(
+            "H200",
+            need=need,
+            cap=1,
+            max_gpu_count=1,
+            provider="",
+            available=("modal",),
+            widest_cap=8,
+        )
+    assert "it fits on 2 cards" in str(single.value)
+
+    # the multi-card rejection carries the same remedy, measured from ITS cap rather than 1.
+    with pytest.raises(UnsupportedGpuError, match=r"max_count = 4") as pair:
+        _resolve_exact_gpu(
+            "H200",
+            need=GPU_INFO["H200"].vram_gb * 3,
+            cap=2,
+            max_gpu_count=2,
+            provider="",
+            available=("modal",),
+            widest_cap=8,
+        )
+    assert "even as a 2-card combination" in str(pair.value)
+
+
+def test_pinned_gpu_fit_failure_stays_a_dead_end_when_no_width_fits():
+    """A genuinely unsatisfiable run must NOT be told to raise the ceiling.
+
+    The remedy is only useful if it is true. Suggesting `[gpu] max_count = 8` for a run no shape can hold
+    would trade one dead end for a second, slower one -- so the suggestion is searched, not
+    assumed, and absent when nothing fits.
+    """
+    from flash.providers.core.allocator import _resolve_exact_gpu
+    from flash.providers.core.base import UnsupportedGpuError
+
+    with pytest.raises(UnsupportedGpuError) as exc:
+        _resolve_exact_gpu(
+            "H200",
+            need=100_000,
+            cap=1,
+            max_gpu_count=1,
+            provider="",
+            available=("modal",),
+            widest_cap=8,
+        )
+    assert "max_count" not in str(exc.value)
+
+
+def test_wider_shape_remedy_is_bounded_by_the_geometry_cap():
+    """A suggested width must be one the model's head geometry allows.
+
+    `geometry_safe_gpu_cap` exists because vllm rejects `num_attention_heads % tp_size != 0` at
+    rollout-engine init -- AFTER the box is rented. A remedy that ignored it would bill the user for
+    a box that cannot start. (This gate outlived Ulysses: sequence parallelism is pinned off on all
+    both algorithms now, but grpo still hand the rented width to the rollout engine as
+    `tensor_model_parallel_size`, so head divisibility is still load-bearing.)
+    """
+    from flash.providers.core.base import GPU_INFO, wider_shape_remedy
+
+    vram = GPU_INFO["H200"].vram_gb
+    need = vram + 40
+    assert "max_count = 2" in wider_shape_remedy((vram,), need, ceiling=8, above=1)
+    # capped below the fitting width: report no remedy rather than an unrentable one.
+    assert wider_shape_remedy((vram,), need, ceiling=1, above=1) == ""
+    # `above` excludes widths already tried, so a remedy never restates the failing shape: at
+    # above=2 the fitting width 2 is suppressed and the next one that fits is named instead.
+    assert "max_count = 4" in wider_shape_remedy((vram,), need, ceiling=8, above=2)
+    # ...and once no untried width fits, there is nothing to suggest.
+    assert wider_shape_remedy((vram,), need, ceiling=8, above=8) == ""
+
+
+def test_wider_shape_remedy_names_the_cheapest_fitting_width():
+    """The remedy must name the smallest shape that works, not the widest on offer.
+
+    Suggesting 8 cards for a run that fits on 2 would quadruple the bill to fix a fit error.
+    """
+    from flash.providers.core.base import GPU_INFO, wider_shape_remedy
+
+    vram = GPU_INFO["H200"].vram_gb
+    assert "max_count = 2" in wider_shape_remedy((vram,), vram + 40, ceiling=8, above=1)
+
+
+def test_remedy_never_names_a_width_the_run_will_not_launch_on():
+    """Regression: `[gpu] max_count = N` was searched with the RENTED count, not the ranks that join.
+
+    The fit gate credits only launched ranks, so an unpacked sft run (batch 1, one rank however many
+    cards are rented) is rejected at every width. The remedy searched the same failure with the full
+    count and answered `[gpu] max_count = 2`: the user pays for a second card that contributes no memory and
+    fails identically. Advice has to be proved with the rule that will judge the retry.
+
+    Codex's shape exactly: a batch-1 4B at 32k needs 28 GB and does not fit a 24 GB card.
+    """
+    from flash.providers.core.base import wider_shape_remedy
+
+    need, card = 28.0, 24
+    assert (
+        wider_shape_remedy((card,), need, ceiling=8, above=1, executed_width=lambda _n: 1) == ""
+    ), (
+        "an sft run pinned to one rank gains nothing from more cards, so no width is a remedy -- "
+        "naming one sends the user to pay twice for the same failure"
+    )
+    # the default is unchanged for everything that DOES launch what it rents, so this cannot
+    # silently suppress a real remedy on grpo.
+    assert "max_count = 2" in wider_shape_remedy((card,), need, ceiling=8, above=1)
+    assert "max_count = 2" in wider_shape_remedy(
+        (card,), need, ceiling=8, above=1, executed_width=lambda n: n
+    )
+
+
+def test_pin_rejection_names_the_width_it_actually_credited():
+    """Regression: the message claimed a `cap`-card combination the VRAM math never tried.
+
+    Once the precheck credits `launched(cap)`, saying "cannot fit even as an 8-card combination" for
+    a run that launches one rank points the operator at the card ceiling -- they raise `[gpu] max_count` and
+    hit the identical failure. The real limiter is the batch that bounds the rank count, so the
+    message has to name the width it credited and why it is smaller than the one allowed.
+    """
+    from flash.providers.core.allocator import _resolve_exact_gpu
+    from flash.providers.core.base import UnsupportedGpuError
+
+    def reject(executed_width):
+        with pytest.raises(UnsupportedGpuError) as ei:
+            _resolve_exact_gpu(
+                "H100",
+                need=500.0,
+                cap=8,
+                max_gpu_count=8,
+                provider="",
+                available=("modal",),
+                widest_cap=8,
+                executed_width=executed_width,
+            )
+        return str(ei.value)
+
+    clamped = reject(lambda _n: 1)
+    assert "1-card combination" in clamped, (
+        "the math credited one rank, so claiming a wider combination was tried sends the operator "
+        "to raise a ceiling that is not the limiter"
+    )
+    assert "8-card combination" not in clamped
+    assert "only 1 joins this run" in clamped, "the message must say WHY the width is smaller"
+
+    # a run that launches what it rents keeps the original wording, with no confusing aside.
+    full = reject(lambda n: n)
+    assert "8-card combination" in full
+    # "join this run" also covers the singular "joins this run", which contains it.
+    assert "join this run" not in full
+
+
+def test_width_search_credits_only_the_ranks_that_join():
+    """Regression: the shared width search credited rented cards on every consumer.
+
+    `smallest_fitting_gpu_count` backs the auto-sized ceiling, the authored-ceiling check, and both
+    catalog hints. Crediting cards that never join made all of them name a width that cannot hold
+    the run -- an unpinned sft run with `gpu.count=1` was told to raise the ceiling to two, and the
+    resubmission failed identically because `executed_width(2)` is still one.
+
+    Fixing the shared helper rather than each caller is what makes the ceiling search, the pinned
+    precheck, and the `[gpu] max_count = N` advice answer one question.
+    """
+    from flash.providers.core.base import GPU_INFO, smallest_fitting_gpu_count
+
+    need = GPU_INFO["H100"].vram_gb + 40.0  # fits on 2 rented cards, never on 1
+
+    assert (
+        smallest_fitting_gpu_count(
+            need, max_gpu_count=8, gpu_names=("H100",), executed_width=lambda _n: 1
+        )
+        is None
+    ), "a run clamped to one rank has no fitting width, so no ceiling can be promised"
+
+    # unchanged for runs that launch what they rent, and unchanged when no rule is supplied at all.
+    assert smallest_fitting_gpu_count(need, max_gpu_count=8, gpu_names=("H100",)) == 2
+    assert (
+        smallest_fitting_gpu_count(
+            need, max_gpu_count=8, gpu_names=("H100",), executed_width=lambda n: n
+        )
+        == 2
+    )
+
+
+def test_width_search_finds_a_shape_the_executed_width_reaches_non_monotonically():
+    """Crediting the executed width is not enough on its own: it must be VALUED as a rank count.
+
+    Two things break a first-hit search once the width rule is applied. The executed width is not
+    monotonic in the rented count -- sft over 3 rows with batch 3 launches 1 rank on 2 cards but 3
+    on 4 -- so a search that stops at the first miss abandons a wider shape that does fit. And a
+    rank count is not a rentable count, so valuing it through the rentable snap floors 3 ranks to
+    2, under-crediting a combination by a whole card.
+
+    Together they made a run that fits on 4 cards report that no width could hold it, which the
+    caller turns into a terminal rejection of a job the allocator would have launched.
+    """
+    from flash.engine.plan.steps import sft_data_parallel_cards
+    from flash.providers.core.base import (
+        GPU_INFO,
+        smallest_fitting_gpu_count,
+    )
+    from flash.providers.core.sharding import combined_vram_gb
+
+    width = lambda count: sft_data_parallel_cards(count, 3, 3)  # noqa: E731
+    assert (width(2), width(4)) == (1, 3), "premise: the executed width dips, then climbs"
+
+    vram = GPU_INFO["H100"].vram_gb
+    need = combined_vram_gb(vram, 2) + 1.0  # over 2 ranks, under 3
+    assert combined_vram_gb(vram, 3) >= need > combined_vram_gb(vram, 2)
+
+    assert (
+        smallest_fitting_gpu_count(need, max_gpu_count=8, gpu_names=("H100",), executed_width=width)
+        == 4
+    ), "4 rented cards launch 3 ranks, which hold the run -- the search must not stop at 2"
+
+
+def test_the_fit_message_states_capacity_the_run_will_actually_have():
+    """The shapes a fit rejection PRINTS must be valued at the width the search accepted them on.
+
+    The width search credits launched ranks, but the two shapes quoted in the message were valued
+    on rented cards, so the message argued against itself: a 2-card ceiling that launches one rank
+    was reported as providing 234.1 GB against a 230 GB need -- more than it needs, printed as the
+    reason for rejection -- and then recommended a 4-card shape credited 252.8 GB that really
+    delivers 191.6. Every number a user reads has to be memory the run will actually have.
+    """
+    from flash.engine.plan.steps import sft_data_parallel_cards
+    from flash.providers.core.fit_errors import vram_fit_error_message
+
+    width = lambda count: sft_data_parallel_cards(count, 3, 3)  # noqa: E731
+
+    def message(executed_width):
+        return vram_fit_error_message(
+            "sft",
+            230,
+            requested_gpu_count=2,
+            effective_gpu_count=2,
+            max_gpu_count=8,
+            gpu_names=("H100", "H200"),
+            executed_width=executed_width,
+        )
+
+    clamped = message(width)
+    assert "provides at most 141 GB" in clamped, "2 rented cards launch 1 rank, so 141 GB is all"
+    assert "234.1 GB" not in clamped, "the rented-card capacity must not be quoted anywhere"
+    # the rejection has to READ like a rejection: a stated capacity above the stated need does not.
+    assert "needs >= 230 GB" in clamped
+
+    # unchanged for runs that launch what they rent, whether the rule is identity or absent.
+    for control in (message(None), message(lambda count: count)):
+        assert "provides at most 234.1 GB" in control
+        assert "`[gpu] max_count = 2` (2x H200 = 234.1 GB)" in control
+
+
+def test_a_shape_label_reconciles_with_the_capacity_printed_beside_it():
+    """A rented COUNT next to a launched CAPACITY states a false equation unless the gap is named.
+
+    Valuing capacity at the executed width fixed the arithmetic but left the labels reading as
+    though the hardware were smaller: `2x H200` beside 141 GB says an H200 is a 70 GB card, and an
+    `8-card combination` capped at 446.6 GB understates the class without saying why. A user who
+    cannot reconcile the two numbers reaches for `[gpu] max_count`, which is the one knob that cannot help
+    when the batch is the limiter -- so the label has to name the join count and the reason.
+    """
+    from flash.engine.plan.steps import sft_data_parallel_cards
+    from flash.providers.core.fit_errors import vram_fit_error_message
+
+    width = lambda count: sft_data_parallel_cards(count, 3, 3)  # noqa: E731
+    reason = "sft shards by data, so the batch and retained rows bound the rank count"
+
+    pinned = vram_fit_error_message(
+        "sft",
+        230,
+        requested_gpu_count=2,
+        effective_gpu_count=2,
+        max_gpu_count=8,
+        gpu_names=("H100", "H200"),
+        executed_width=width,
+    )
+    # both shapes carry their join count, and the reason is stated once rather than per shape.
+    assert "(2x H200, 1 of which joins this run)" in pinned
+    assert "(4x H200 = 347.15 GB, 3 of which join this run)" in pinned
+    assert pinned.count(reason) == 1
+
+    terminal = vram_fit_error_message(
+        "sft",
+        9000,
+        requested_gpu_count=8,
+        effective_gpu_count=8,
+        max_gpu_count=8,
+        gpu_names=None,
+        executed_width=width,
+    )
+    # the count attaches to the CARDS, never to the GB figure ("446.6 GB max, 3 of which join").
+    assert "8-card validated GPU combination, 3 of which join this run (446.6 GB max)" in terminal
+    assert terminal.count(reason) == 1
+
+    # a run that launches every card it rents is never told about ranks at all.
+    for control in (
+        vram_fit_error_message(
+            "sft",
+            230,
+            requested_gpu_count=2,
+            effective_gpu_count=2,
+            max_gpu_count=8,
+            gpu_names=("H100", "H200"),
+        ),
+        vram_fit_error_message(
+            "grpo",
+            500,
+            requested_gpu_count=4,
+            effective_gpu_count=4,
+            max_gpu_count=8,
+            gpu_names=("H100",),
+        ),
+    ):
+        assert "of which" not in control
+        assert reason not in control
+
+
+def test_pinned_class_names_the_bounding_knob_of_the_algorithm_it_rejected():
+    """A pinned small-batch grpo run must not be told that sft's rows bound its ranks."""
+    from flash.providers.core.allocator import _executed_width, _resolve_exact_gpu
+    from flash.providers.core.base import UnsupportedGpuError
+
+    def reject(algorithm, train):
+        with pytest.raises(UnsupportedGpuError) as exc:
+            _resolve_exact_gpu(
+                "H100",
+                need=400.0,
+                cap=8,
+                max_gpu_count=8,
+                provider="",
+                available=("modal",),
+                widest_cap=8,
+                executed_width=_executed_width(algorithm, train, None),
+                algorithm=algorithm,
+            )
+        return str(exc.value)
+
+    rl = reject("grpo", {"prompts_per_step": 1, "group_size": 1})
+    assert "only 1 joins this run" in rl
+    assert "prompts_per_step x group_size bounds the rank count" in rl
+    assert "batch and retained rows" not in rl
+
+    sft = reject("sft", {"batch_size": 1})
+    assert "sft shards by data, so the batch and retained rows bound the rank count" in sft
+    assert "prompts_per_step" not in sft

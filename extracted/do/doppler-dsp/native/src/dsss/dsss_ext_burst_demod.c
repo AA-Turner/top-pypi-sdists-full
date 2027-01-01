@@ -153,6 +153,8 @@ BurstDemodObj_init (BurstDemodObject *self, PyObject *args, PyObject *kwds)
   Py_DECREF (data_code_arr);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "BurstDemod: invalid parameter (need a non-empty "
                        "data_code, spc >= 1, chip_rate > 0, max_rate >= 0, "
@@ -171,7 +173,7 @@ BurstDemodObj_reset (BurstDemodObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   dp_burst_demod_reset (self->handle);
@@ -184,7 +186,7 @@ BurstDemodObj_set_preamble (BurstDemodObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   static char       *_kwlist[]    = { "acq_code", "reps", NULL };
@@ -227,7 +229,7 @@ BurstDemodObj_set_preamble (BurstDemodObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (acq_code_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   dp_burst_demod_set_preamble (self->handle, acq_code, acq_code_len, reps);
@@ -240,7 +242,7 @@ BurstDemodObj_llrs_max_out (BurstDemodObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   Py_ssize_t n = 0;
@@ -248,7 +250,7 @@ BurstDemodObj_llrs_max_out (BurstDemodObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -260,7 +262,7 @@ BurstDemodObj_llrs (BurstDemodObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -293,7 +295,7 @@ BurstDemodObj_llrs (BurstDemodObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
           return NULL;
         }
       size_t _omax    = dp_burst_demod_llrs_max_out (self->handle, (size_t)n);
@@ -308,7 +310,7 @@ BurstDemodObj_llrs (BurstDemodObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
           return NULL;
         }
       size_t n_out = dp_burst_demod_llrs (
@@ -341,7 +343,7 @@ BurstDemodObj_llrs (BurstDemodObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -365,7 +367,7 @@ BurstDemodObj_llrs (BurstDemodObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   size_t n_out = dp_burst_demod_llrs (self->handle, (size_t)n, _d0, _cap);
@@ -398,7 +400,7 @@ BurstDemodObj_symbols_max_out (BurstDemodObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   Py_ssize_t n = 0;
@@ -406,7 +408,7 @@ BurstDemodObj_symbols_max_out (BurstDemodObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -418,7 +420,7 @@ BurstDemodObj_symbols (BurstDemodObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -451,7 +453,7 @@ BurstDemodObj_symbols (BurstDemodObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
           return NULL;
         }
       size_t _omax = dp_burst_demod_symbols_max_out (self->handle, (size_t)n);
@@ -466,7 +468,7 @@ BurstDemodObj_symbols (BurstDemodObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
           return NULL;
         }
       size_t n_out = dp_burst_demod_symbols (
@@ -500,7 +502,7 @@ BurstDemodObj_symbols (BurstDemodObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -524,7 +526,7 @@ BurstDemodObj_symbols (BurstDemodObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   size_t n_out = dp_burst_demod_symbols (self->handle, (size_t)n, _d0, _cap);
@@ -559,7 +561,7 @@ BurstDemodObj_set_prior (BurstDemodObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "f0_coarse", "start", NULL };
@@ -591,7 +593,7 @@ BurstDemodObj_set_prior (BurstDemodObject *self, PyObject *args,
   size_t start = (size_t)start_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   dp_burst_demod_set_prior (self->handle, f0_coarse, start);
@@ -604,7 +606,7 @@ BurstDemodObj_demod_max_out (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_burst_demod_demod_max_out (self->handle));
@@ -615,7 +617,7 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -660,7 +662,7 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
           return NULL;
         }
       size_t _omax    = dp_burst_demod_demod_max_out (self->handle);
@@ -679,7 +681,7 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -693,6 +695,12 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_burst_demod_demod (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -723,7 +731,7 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -751,7 +759,7 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -764,6 +772,12 @@ BurstDemodObj_demod (BurstDemodObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_burst_demod_demod (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -795,7 +809,7 @@ BurstDemod_getprop_frame_offset (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -807,7 +821,7 @@ BurstDemod_getprop_n_symbols (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -819,7 +833,7 @@ BurstDemod_getprop_est_freq_hz (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->est_freq_hz);
@@ -830,7 +844,7 @@ BurstDemod_getprop_est_rate_hz (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->est_rate_hz);
@@ -841,7 +855,7 @@ BurstDemod_getprop_est_cn0_dbhz (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->est_cn0_dbhz);
@@ -852,7 +866,7 @@ BurstDemod_getprop_est_timing_chips (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->est_timing_chips);
@@ -863,7 +877,7 @@ BurstDemod_getprop_frame_syms (BurstDemodObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -874,7 +888,7 @@ BurstDemod_getprop_est_n0 (BurstDemodObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BurstDemod is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->est_n0);
@@ -1254,23 +1268,15 @@ static PyMethodDef BurstDemodObj_methods[] = {
     "--------\n"
     ">>> import numpy as np\n"
     ">>> from doppler.dsss import BurstDemod\n"
+    ">>> from doppler.wfm import Frame\n"
     ">>> spc, acq_sf, reps, data_sf = 4, 500, 5, 50\n"
     ">>> sync = np.array([0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0], np.uint8)\n"
     ">>> acode = ((np.arange(acq_sf) * 2654435761 >> 13) & 1).astype(\n"
     "...     np.uint8)\n"
     ">>> dcode = ((np.arange(data_sf) * 40503 >> 7) & 1).astype(np.uint8)\n"
     ">>> payload = ((np.arange(64) * 7 + 3) & 1).astype(np.uint8)\n"
-    ">>> def crc16(bits):\n"
-    "...     c = 0xFFFF\n"
-    "...     for b in bits:\n"
-    "...         c ^= (int(b) & 1) << 15\n"
-    "...         c = (((c << 1) ^ 0x1021) & 0xFFFF\n"
-    "...              if c & 0x8000 else (c << 1) & 0xFFFF)\n"
-    "...     return c\n"
-    ">>> crc = crc16(payload)\n"
-    ">>> crc_bits = np.array(\n"
-    "...     [(crc >> (15 - j)) & 1 for j in range(16)], np.uint8)\n"
-    ">>> frame = np.concatenate([sync, payload, crc_bits])\n"
+    ">>> desc = Frame(sync=sync, payload=payload, crc=\"crc16\")\n"
+    ">>> frame = desc.bits()    # sync | payload | CRC-16\n"
     ">>> csign = lambda b: np.where(np.asarray(b) & 1, -1.0, 1.0)\n"
     ">>> chips = ([np.tile(csign(acode), reps)]\n"
     "...          + [csign(b) * csign(dcode) for b in frame])\n"
@@ -1278,9 +1284,6 @@ static PyMethodDef BurstDemodObj_methods[] = {
     ">>> n = np.arange(len(bb))\n"
     ">>> f0 = 0.012\n"
     ">>> x = (bb * np.exp(2j * np.pi * f0 * n)).astype(np.complex64)\n"
-    ">>> from doppler.wfm import Frame\n"
-    ">>> desc = Frame(sync=sync, payload=np.zeros(64, np.uint8), "
-    "crc=\"crc16\")\n"
     ">>> d = BurstDemod(dcode, desc, spc=spc, chip_rate=1e6)\n"
     ">>> d.set_preamble(acode, reps)\n"
     ">>> d.set_prior(f0, 0)\n"
@@ -1288,8 +1291,11 @@ static PyMethodDef BurstDemodObj_methods[] = {
     ">>> bool(np.array_equal(bits, frame))     # sync | payload | CRC, as "
     "sent\n"
     "True\n"
-    ">>> from doppler.wfm import crc16\n"
-    ">>> int(crc16(bits[13:77])) == crc        # the CHECK is the caller's\n"
+    ">>> desc.check(bits).passed               # the CHECK is the "
+    "description's\n"
+    "1\n"
+    ">>> got = desc.read_field_bits(bits, \"payload\")\n"
+    ">>> bool(np.array_equal(got, payload))\n"
     "True\n" },
   { "demod_max_out", (PyCFunction)BurstDemodObj_demod_max_out, METH_NOARGS,
     "demod_max_out() -> int\n"
@@ -1352,16 +1358,15 @@ static PyTypeObject BurstDemodObjType = {
     "spread; `demod(x)` then estimates the residual Doppler and Doppler rate\n"
     "from the preamble, dechirps the burst, despreads it to soft BPSK "
     "symbols,\n"
-    "frame-syncs against the description's first field and checks the "
-    "frame's\n"
-    "check field (e.g. a CRC-16). It is one-shot per burst, seeded from\n"
-    "acquisition. A description or parameter it cannot use raises "
-    "`ValueError`\n"
-    "naming the rules. C: this is dp_burst_demod_create_desc() without its "
-    "`why`\n"
-    "out-parameter, so a refusal is a NULL return; call the `_desc` form to "
-    "be\n"
-    "told why.\n"
+    "finds the frame by the description's first field and returns its bits.\n"
+    "Whether they are good is the description's to say, with its `check()`. "
+    "It\n"
+    "is one-shot per burst, seeded from acquisition. A description or "
+    "parameter\n"
+    "it cannot use raises `ValueError` naming the rules. C: this is\n"
+    "dp_burst_demod_create_desc() without its `why` out-parameter, so a "
+    "refusal\n"
+    "is a NULL return; call the `_desc` form to be told why.\n"
     "\n"
     "Parameters\n"
     "----------\n"

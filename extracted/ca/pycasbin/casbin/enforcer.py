@@ -1,16 +1,19 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 from functools import partial
 
@@ -37,7 +40,7 @@ class Enforcer(ManagementEnforcer):
         return self.model.model["g"]["g"].rm.get_roles(name)
 
     def get_users_for_role(self, name):
-        """gets the users that has a role."""
+        """gets the users that have a role."""
         return self.model.model["g"]["g"].rm.get_users(name)
 
     def has_role_for_user(self, name, role):
@@ -242,7 +245,7 @@ class Enforcer(ManagementEnforcer):
         return self.model.model["g"]["g"].rm.get_roles(name, domain)
 
     def get_users_for_role_in_domain(self, name, domain):
-        """gets the users that has a role inside a domain."""
+        """gets the users that have a role inside a domain."""
         return self.model.model["g"]["g"].rm.get_users(name, domain)
 
     def add_role_for_user_in_domain(self, user, role, domain):
@@ -312,29 +315,10 @@ class Enforcer(ManagementEnforcer):
     def get_implicit_users_for_resource_by_domain(self, resource, domain):
         """get implicit user based on resource and domain.
         Compared to GetImplicitUsersForResource, domain is supported"""
-        permissions = dict()
         subject_index = self.get_field_index("p", "sub")
         object_index = self.get_field_index("p", "obj")
         dom_index = self.get_field_index("p", "dom")
-        rm = self.get_role_manager()
-        roles = self.get_all_roles_by_domain(domain)
-
-        for rule in self.get_policy():
-            if rule[object_index] == resource:
-                sub = rule[subject_index]
-                if sub not in roles:
-                    permissions[tuple(rule)] = True
-                else:
-                    if domain != rule[dom_index]:
-                        continue
-                    users = rm.get_users(sub, domain)
-                    for user in users:
-                        implicit_rule = rule.copy()
-                        implicit_rule[subject_index] = user
-                        permissions[tuple(implicit_rule)] = True
-
-        permissions = [list(t) for t in (list(key) for key in permissions.keys())]
-        return permissions
+        return self._implicit_users_for_resource_by_domain(resource, domain, subject_index, object_index, dom_index)
 
     def get_allowed_object_conditions(self, user, action, prefix):
         """

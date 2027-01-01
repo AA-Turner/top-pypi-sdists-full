@@ -1,0 +1,1 @@
+function e(e,t){if(typeof e==`function`)return e(t);e&&(e.current=t)}function t(...t){return n=>{let r=t.map(t=>e(t,n));if(r.some(e=>typeof e==`function`))return()=>{t.forEach((t,n)=>{let i=r[n];typeof i==`function`?i():e(t,null)})}}}export{t};

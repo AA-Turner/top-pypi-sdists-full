@@ -1,5 +1,4 @@
-"""
-Compatibility layer between psycopg2 and psycopg3 (psycopg) for COPY operations.
+"""Compatibility layer between psycopg2 and psycopg3 (psycopg) for COPY operations.
 
 This module provides a unified interface for PostgreSQL COPY operations that works with
 both psycopg2 and psycopg3 database drivers. It automatically detects which driver is
@@ -14,32 +13,67 @@ This module abstracts away these differences, allowing code to work with either 
 without modification.
 """
 
+from __future__ import annotations
+
+import typing
+
+if typing.TYPE_CHECKING:
+    import contextlib
+
+
+# Define a protocol for cursor objects that have the methods we need
+class CursorProtocol(typing.Protocol):
+    """Protocol for database cursor objects."""
+
+    # The connection the cursor belongs to. psycopg2 reads its encoding.
+    connection: object
+
+    def copy_expert(self, sql: str, file: typing.TextIO | typing.BinaryIO) -> None:
+        """Run a COPY statement with psycopg2."""
+        ...
+
+    def copy(
+        self, sql: str, params: typing.Sequence[object] | None = None
+    ) -> contextlib.AbstractContextManager[typing.Any]:
+        """Run a COPY statement with psycopg3."""
+        ...
+
+
+# Define a protocol for file-like objects
+class FilelikeProtocol(typing.Protocol):
+    """Protocol for file-like objects."""
+
+    def read(self, size: int = -1) -> str | bytes:
+        """Read up to size characters or bytes."""
+        ...
+
+    def write(self, data: str | bytes) -> int:
+        """Write characters or bytes."""
+        ...
+
+
 try:
     # Try to import psycopg (version 3)
-    import psycopg  # noqa: F401  just detect the presence of psycopg(3)
-    from codecs import getincrementaldecoder
     from io import TextIOBase
+
+    import psycopg
+
+    # Just detect the presence of psycopg(3)
+    _psycopg_version = psycopg.__name__
 
     # Buffer size for reading data in chunks
     BUFFER_SIZE = 128 * 1024
 
-    class NoopDecoder:
-        """
-        A no-op decoder that simply returns the input unchanged.
+    # Type alias for text or binary file-like objects
+    FileObj = typing.TextIO | typing.BinaryIO
 
-        This is used for binary destinations where no decoding is needed.
-        """
-
-        def decode(self, input, final=False):
-            """Return the input unchanged."""
-            return input
-
-    # Get the UTF-8 incremental decoder class for text destinations
-    utf8_decoder_cls = getincrementaldecoder("utf8")
-
-    def copy_to(cursor, sql, params, destination):
-        """
-        Copy data from the database to a file-like object using psycopg3.
+    def copy_to(
+        cursor: CursorProtocol,
+        sql: str,
+        params: typing.Sequence[object],
+        destination: FileObj,
+    ) -> None:
+        """Copy data from the database to a file-like object using psycopg3.
 
         Args:
             cursor: A psycopg3 cursor object
@@ -52,29 +86,53 @@ try:
         - For binary destinations, it passes the data through unchanged
         """
         # psycopg3 returns binary data that needs to be decoded for text destinations
-        if isinstance(destination, TextIOBase):
-            # For text destinations, use UTF-8 decoder
-            decoder = utf8_decoder_cls()
-        else:
-            # For binary destinations, use no-op decoder
-            decoder = NoopDecoder()
+        is_text = isinstance(destination, TextIOBase)
 
         # Use the psycopg3 copy context manager
         with cursor.copy(sql, params) as copy:
             # Read data in chunks until there's no more
-            while data := copy.read():
-                # Decode the data if necessary
-                data = decoder.decode(data)
-                # Write to the destination
-                destination.write(data)
+            while True:
+                data = copy.read()
+                if not data:
+                    break
 
-            # Finalize the decoder to handle any buffered data
-            if data := decoder.decode(b"", final=True):
-                destination.write(data)
+                # Decode the data if necessary and write to the destination
+                if is_text:
+                    # For text destinations, we need to decode to str
+                    text_dest = typing.cast("typing.TextIO", destination)
+                    # Handle both bytes and memoryview objects
+                    if isinstance(data, memoryview):
+                        data = data.tobytes()
+                    text_dest.write(data.decode("utf-8"))
+                else:
+                    # For binary destinations, we keep as bytes
+                    binary_dest = typing.cast("typing.BinaryIO", destination)
+                    # Handle both bytes and memoryview objects
+                    if isinstance(data, memoryview):
+                        data = data.tobytes()
+                    binary_dest.write(data)
 
-    def copy_from(cursor, sql, source):
+    def match_placeholders(options: str, params: typing.Sequence[object]) -> str:
+        """Write COPY options the way psycopg 3 will read them.
+
+        It only treats `%` specially when there are parameters. The query
+        before the options is left exactly as Django compiled it.
+
+        Args:
+            options: SQL with every `%` doubled.
+            params: The parameters of the whole statement.
+
+        Returns:
+            The options, ready to append to the statement.
+
+        Examples:
+            >>> match_placeholders("NULL '%%'", ())
+            "NULL '%'"
         """
-        Copy data from a file-like object to the database using psycopg3.
+        return options if params else options.replace("%%", "%")
+
+    def copy_from(cursor: CursorProtocol, sql: str, source: FileObj) -> None:
+        """Copy data from a file-like object to the database using psycopg3.
 
         Args:
             cursor: A psycopg3 cursor object
@@ -87,16 +145,23 @@ try:
         # Use the psycopg3 copy context manager
         with cursor.copy(sql) as copy:
             # Read data in chunks and write to the database
-            while data := source.read(BUFFER_SIZE):
+            while True:
+                data = source.read(BUFFER_SIZE)
+                if not data:
+                    break
                 copy.write(data)
 
 except ImportError:
     # Fall back to psycopg2 if psycopg3 is not available
     from psycopg2.extensions import adapt
 
-    def copy_to(cursor, sql, params, destination):
-        """
-        Copy data from the database to a file-like object using psycopg2.
+    def copy_to(
+        cursor: CursorProtocol,
+        sql: str,
+        params: typing.Sequence[object],
+        destination: typing.TextIO | typing.BinaryIO,
+    ) -> None:
+        """Copy data from the database to a file-like object using psycopg2.
 
         Args:
             cursor: A psycopg2 cursor object
@@ -109,14 +174,40 @@ except ImportError:
         """
         # psycopg2 requires parameters to be adapted and inlined into the SQL
         adapted_params = tuple(adapt(p) for p in params)
+        # Without the connection, psycopg2 assumes Latin-1 for text, which
+        # silently garbles anything else.
+        for adapted in adapted_params:
+            if hasattr(adapted, "prepare"):
+                adapted.prepare(cursor.connection)
         inlined_sql = sql % adapted_params
 
         # Use psycopg2's copy_expert method
         cursor.copy_expert(inlined_sql, destination)
 
-    def copy_from(cursor, sql, source):
+    def match_placeholders(options: str, params: typing.Sequence[object]) -> str:
+        """Write COPY options the way psycopg 2 will read them.
+
+        `copy_to` always fills in parameters, so `%` stays doubled.
+
+        Args:
+            options: SQL with every `%` doubled.
+            params: The parameters of the whole statement.
+
+        Returns:
+            The options unchanged.
+
+        Examples:
+            >>> match_placeholders("NULL '%%'", ())  # doctest: +SKIP
+            "NULL '%%'"
         """
-        Copy data from a file-like object to the database using psycopg2.
+        return options
+
+    def copy_from(
+        cursor: CursorProtocol,
+        sql: str,
+        source: typing.TextIO | typing.BinaryIO,
+    ) -> None:
+        """Copy data from a file-like object to the database using psycopg2.
 
         Args:
             cursor: A psycopg2 cursor object

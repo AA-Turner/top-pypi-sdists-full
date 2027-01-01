@@ -1,0 +1,78 @@
+"""`IntentEnvelope` -- the structured, portable representation of what a
+human (or a delegating agent) actually asked for: goal, requester,
+constraints, granted/denied authority, and expiry (concept.md §6).
+
+The candidate `sidecar.intent/1` wrapper is available from
+`agentic_sidecar.contracts`. AIOS mappings are non-normative; schema maturity
+and coordinated v1.0 acceptance remain independent of package versions.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, Field, field_validator
+
+from agentic_sidecar.core.context import IntentSnapshot
+
+
+class Requester(BaseModel):
+    """Who asked for this -- concept.md §6's `requested_by: {type, id}`."""
+
+    type: Literal["human", "agent", "system"] = "human"
+    id: str
+
+
+class IntentEnvelope(BaseModel):
+    """See concept.md §6 for the worked YAML example this mirrors.
+
+    Constraints use explicit ConstraintBindings. Optional AuthorityBindings on
+    IntentGuardian enforce boolean task grants with expiry and revocation.
+    The envelope alone does not enforce actions. See the v0.9 guide for the
+    native delegation contract and the distinction from policy rules.
+    """
+
+    id: str = Field(default_factory=lambda: str(uuid4()))
+    goal: str
+    requested_by: Requester
+    constraints: dict[str, Any] = Field(default_factory=dict)
+    authority: dict[str, bool] = Field(default_factory=dict)
+    expires: datetime | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("expires")
+    @classmethod
+    def _require_timezone_aware_expires(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError(
+                "expires must be timezone-aware (e.g. "
+                "datetime(..., tzinfo=timezone.utc)) -- a naive datetime "
+                "can't be compared against datetime.now(timezone.utc) in "
+                "is_expired() without silently guessing which timezone was "
+                "intended, and that comparison would otherwise only fail "
+                "deep inside evaluate(), swallowed by on_sidecar_failure."
+            )
+        return value
+
+    def is_expired(self, *, now: datetime | None = None) -> bool:
+        """True once `now` (default: the current UTC time) is at or past
+        `expires`. Always `False` for an envelope with no `expires` set --
+        an envelope isn't stale by default, only once it's told when it
+        stops being valid.
+        """
+        if self.expires is None:
+            return False
+        current = now if now is not None else datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            raise ValueError("`now` must be timezone-aware if provided.")
+        return current >= self.expires
+
+    def to_snapshot(self) -> IntentSnapshot:
+        """The lightweight view attached to `DecisionContext.intent` at
+        evaluation time (concept.md §7, Intent Injection: only the
+        relevant intent needs to reach a decision boundary, not the whole
+        envelope) -- goal and constraints only.
+        """
+        return IntentSnapshot(goal=self.goal, constraints=dict(self.constraints))

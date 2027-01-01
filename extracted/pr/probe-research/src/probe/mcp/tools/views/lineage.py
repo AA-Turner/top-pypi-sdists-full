@@ -19,7 +19,7 @@ from probe.shared.reads.search_contract import EntityType
 #: Deliberately NOT read from `probe.models.LineageRelation` either: that file is
 #: a build artifact of `make regen`, and this filter must hold on an install whose
 #: regen has not run yet.)
-#: Genealogy is reported under `run_ancestry`; letting it into `edges` too would
+#: Genealogy is reported under `run_ancestry`; letting it into `relations` too would
 #: report every retry twice.
 _GENEALOGY_RELATIONS = frozenset({"forked_from", "resumed_from", "retried_from", "branched_from"})
 
@@ -30,7 +30,7 @@ _NO_READ_LINEAGE = (
 )
 
 #: Links a project or experiment `lineage` view shows per list on its first
-#: page (`built_on`, `used_by`, an experiment's `run_edges`). They are the fixed
+#: page (`built_on`, `used_by`, an experiment's `run_relations`). They are the fixed
 #: part of a view whose rows are its children, so each list is a glance: at most
 #: this many, fewer when they would take more than `_LINEAGE_LINKS_SHARE` of the
 #: budget, its `total` kept and `view_options.links` paging the whole list.
@@ -38,8 +38,8 @@ _LINEAGE_LINKS_GLANCE = 10
 #: The share of `token_budget` the glance may take; the rest pages children.
 _LINEAGE_LINKS_SHARE = 0.5
 #: Links among an experiment's runs and files read for `view_options.links=
-#: run_edges`: the edges route's own ceiling (`limit` 1-1000).
-_LINEAGE_RUN_EDGES_MAX = 1000
+#: run_relations`: the relations route's own ceiling (`limit` 1-1000).
+_LINEAGE_RUN_RELATIONS_MAX = 1000
 #: A link's stored `reason`, as the first page's glance shows it.
 _LINK_REASON_CHARS = 200
 #: The end type a lineage read names a paper with.
@@ -53,13 +53,13 @@ class _LineageLinks(StrEnum):
     BUILT_ON = "built_on"
     USED_BY = "used_by"
     #: An experiment's only: the links among its own runs and files.
-    RUN_EDGES = "run_edges"
+    RUN_RELATIONS = "run_relations"
 
 
 def _end_ref(end_type: Any, end_id: Any, end: dict | None) -> dict:
     """A link's far end as `entity` takes it: `kind:slug` and its name, from
     the lineage read's `ends` (swarm friction P6); `kind:<uuid>` for a slug past
-    what `entity` takes, and the edge's own end type, unnamed, when the read did
+    what `entity` takes, and the relation's own end type, unnamed, when the read did
     not name it (an older server). A paper has no slug, so a paper end is
     always `paper:<uuid>`, with `paper_id` kept for readers that key on it."""
     kind = (end or {}).get("type") or end_type
@@ -76,58 +76,58 @@ def _end_ref(end_type: Any, end_id: Any, end: dict | None) -> dict:
 
 
 def _lineage_link(
-    edge: dict, *, outgoing: bool, ends: dict[str, dict], reason_chars: int | None
+    relation: dict, *, outgoing: bool, ends: dict[str, dict], reason_chars: int | None
 ) -> dict:
     """One of a project's or experiment's OWN links, compact: the far end
-    named, the relation, how it is known, its reason and date. `edge_id` only
+    named, the relation, how it is known, its reason and date. `relation_id` only
     on a stored link (a derived one has no row); a derived one carries how many
     runs and files it was derived from instead. `reason_chars` cuts the reason
     for the first page's glance (`reason_truncated`); paged rows carry it whole
     (the server keeps at most 500 characters)."""
     end_type, end_id = (
-        (edge.get("target_type"), edge.get("target_id"))
+        (relation.get("target_type"), relation.get("target_id"))
         if outgoing
-        else (edge.get("source_type"), edge.get("source_id"))
+        else (relation.get("source_type"), relation.get("source_id"))
     )
     out: dict[str, Any] = {
         **_end_ref(end_type, end_id, ends.get(str(end_id).lower())),
-        "relation": edge.get("relation"),
+        "relation": relation.get("relation"),
     }
-    if edge.get("provenance"):
-        out["provenance"] = edge["provenance"]
-    if edge.get("derived"):
+    if relation.get("provenance"):
+        out["provenance"] = relation["provenance"]
+    if relation.get("derived"):
         out["derived"] = True
-        meta = edge.get("meta") if isinstance(edge.get("meta"), dict) else {}
+        meta = relation.get("meta") if isinstance(relation.get("meta"), dict) else {}
         for key in ("runs", "files"):
             if meta.get(key) is not None:
                 out[key] = meta[key]
     if reason_chars is None:
-        if edge.get("reason"):
-            out["reason"] = edge["reason"]
+        if relation.get("reason"):
+            out["reason"] = relation["reason"]
     else:
-        _card_text(out, edge, "reason", reason_chars)
-    if edge.get("created_at"):
-        out["at"] = _branches.minute(edge["created_at"])
-    if edge.get("id"):
-        out["edge_id"] = edge["id"]
+        _card_text(out, relation, "reason", reason_chars)
+    if relation.get("created_at"):
+        out["at"] = _branches.minute(relation["created_at"])
+    if relation.get("id"):
+        out["relation_id"] = relation["id"]
     return out
 
 
-def _among_link(edge: dict) -> dict:
+def _among_link(relation: dict) -> dict:
     """One link among an experiment's runs and files, compact: both ends as
-    typed ids (the edges route names neither), the relation, how it is known,
-    and a stored link's `edge_id` (what `probe lineage remove` takes)."""
+    typed ids (the relations route names neither), the relation, how it is known,
+    and a stored link's `relation_id` (what `probe lineage remove` takes)."""
     out: dict[str, Any] = {
-        "from": f"{edge.get('source_type')}:{edge.get('source_id')}",
-        "relation": edge.get("relation"),
-        "to": f"{edge.get('target_type')}:{edge.get('target_id')}",
+        "from": f"{relation.get('source_type')}:{relation.get('source_id')}",
+        "relation": relation.get("relation"),
+        "to": f"{relation.get('target_type')}:{relation.get('target_id')}",
     }
-    if edge.get("provenance"):
-        out["provenance"] = edge["provenance"]
-    if edge.get("derived"):
+    if relation.get("provenance"):
+        out["provenance"] = relation["provenance"]
+    if relation.get("derived"):
         out["derived"] = True
-    if edge.get("id"):
-        out["edge_id"] = edge["id"]
+    if relation.get("id"):
+        out["relation_id"] = relation["id"]
     return out
 
 
@@ -138,7 +138,7 @@ class LineageViewsMixin:
         """Both lineage relations, under distinct keys.
 
         `run_ancestry` is the `parent_run_id` walk -- fork/retry parentage,
-        run-to-run. `edges` is the artifact / asset-version provenance graph.
+        run-to-run. `relations` is the artifact / asset-version provenance graph.
         They answer different questions and this view used to return only the
         first, which made `ancestors: [] / descendants: []` the answer for a run
         that consumed a dataset version and produced three artifacts. An agent
@@ -148,31 +148,31 @@ class LineageViewsMixin:
         over different endpoint kinds, and flattening them recreates exactly the
         ambiguity that made the empty response unreadable.
 
-        That separation is why `edges` FILTERS OUT the genealogy relations. Server
-        0166 moved run -> run parentage into `lineage_edges` as
+        That separation is why `relations` FILTERS OUT the genealogy relations. Server
+        0166 moved run -> run parentage into `relations` as
         `retried_from`/`forked_from`/`resumed_from`/`branched_from`, so without this
-        filter every retry would arrive under BOTH keys -- the same edge counted
+        filter every retry would arrive under BOTH keys -- the same relation counted
         twice, which is the exact ambiguity the split above exists to prevent.
         `run_ancestry` remains the single home for the parent CHAIN (every
         genealogy parent, both directions); `origin` (lineage plan 2, L18) is the
         one-line answer to "what did this run come from" -- its first parent,
         else what it built on, else its container.
 
-        The filtered genealogy edges are not dropped: `run_ancestry.links` lists
+        The filtered genealogy relations are not dropped: `run_ancestry.links` lists
         each one touching this run (its parents and its children) with its
-        `edge_id`, the only handle `probe lineage remove` takes, so a wrong parent
+        `relation_id`, the only handle `probe lineage remove` takes, so a wrong parent
         can be removed and the right one added.
         """
         run_id = str(entity["id"])
-        edges: list[dict] = []
-        genealogy_edges: list[dict] = []
-        for edge in self.source.run_edges(run_id):
-            if str(edge.get("relation") or "") in _GENEALOGY_RELATIONS:
-                genealogy_edges.append(edge)
+        relations: list[dict] = []
+        genealogy_relations: list[dict] = []
+        for relation in self.source.run_relations(run_id):
+            if str(relation.get("relation") or "") in _GENEALOGY_RELATIONS:
+                genealogy_relations.append(relation)
             else:
-                edges.append(edge)
+                relations.append(relation)
         ancestry = dict(self.source.lineage(run_id))
-        genealogy = self._among_links(genealogy_edges, request.hidden())
+        genealogy = self._among_links(genealogy_relations, request.hidden())
         payload: dict[str, Any] = {}
         # Lineage plan 2 (L18): where the run came from, derived by the server
         # -- its first parent, else what it built on, else its group, its
@@ -183,11 +183,11 @@ class LineageViewsMixin:
         if genealogy:
             ancestry["links"] = genealogy
         payload["run_ancestry"] = ancestry
-        payload["edges"] = edges
+        payload["relations"] = relations
         # `view_options.depth` (1-5): the upstream walk -- what this run built
         # on, N hops back, across parents, runs it built on and the runs that
         # made what it used (0255). "What produced this number?" is this walk
-        # from the run that logged it. Edges carry `provenance` (observed_call /
+        # from the run that logged it. Relations carry `provenance` (observed_call /
         # inferred / human), so a guess never reads like an observation. A
         # dataset made by a data step on a project rides under `steps` (no run).
         depth = request.filters.get("depth")
@@ -227,8 +227,8 @@ class LineageViewsMixin:
         Each link names its far end (`ref`, `name`, from the read's `ends`) and
         says how it is known (`provenance`; `derived: true` for "built on"
         derived from what its runs used), so a fact never reads like a guess.
-        On an experiment, `run_edges` is the graph AMONG its runs and files
-        (`GET /v1/projects/{P}/experiments/{E}/edges`). The ROWS are its
+        On an experiment, `run_relations` is the graph AMONG its runs and files
+        (`GET /v1/projects/{P}/experiments/{E}/relations`). The ROWS are its
         children (its experiments, groups, runs filed directly under it), each
         with its own origin, which is what connects the graph.
 
@@ -243,32 +243,32 @@ class LineageViewsMixin:
         newest runs -- is flagged (`*_truncated`) with `lineage_beyond_window`.
         """
         ident = str(entity["id"])
-        has_run_edges = entity.get("kind") == EntityType.EXPERIMENT
-        experiment_home = entity.get("project_id") if has_run_edges else None
+        has_run_relations = entity.get("kind") == EntityType.EXPERIMENT
+        experiment_home = entity.get("project_id") if has_run_relations else None
         # Checked before any read: a refused option costs no lineage read.
-        side = self._lineage_side(request.filters.get("links"), has_run_edges=has_run_edges)
-        if side is _LineageLinks.RUN_EDGES:
+        side = self._lineage_side(request.filters.get("links"), has_run_relations=has_run_relations)
+        if side is _LineageLinks.RUN_RELATIONS:
             # Their own route alone: the lineage read (its derived roll-up over
             # 500 runs) would be thrown away. The route takes no offset, so each
             # page reads its ceiling again (as `_bounded`'s routes do).
-            fetched = self.source.experiment_edges(
-                ident, _LINEAGE_RUN_EDGES_MAX, project_id=experiment_home
+            fetched = self.source.experiment_relations(
+                ident, _LINEAGE_RUN_RELATIONS_MAX, project_id=experiment_home
             )
             return self._lineage_rows(
                 side,
                 self._among_links(fetched, request.hidden()),
-                {"run_edges_truncated": len(fetched) >= _LINEAGE_RUN_EDGES_MAX},
+                {"run_relations_truncated": len(fetched) >= _LINEAGE_RUN_RELATIONS_MAX},
             )
-        if has_run_edges:
+        if has_run_relations:
             read = self.source.experiment_lineage(ident, project_id=experiment_home)
         else:
             read = self.source.project_lineage(ident)
         glance = side is None and not request.offset
         among_fetched = (
-            self.source.experiment_edges(
+            self.source.experiment_relations(
                 ident, _LINEAGE_LINKS_GLANCE + 1, project_id=experiment_home
             )
-            if glance and has_run_edges
+            if glance and has_run_relations
             else []
         )
         # After every read: the session's work made meanwhile is in the set.
@@ -283,13 +283,13 @@ class LineageViewsMixin:
             _LineageLinks.BUILT_ON: [],
             _LineageLinks.USED_BY: [],
         }
-        for edge in read.get("edges") or []:
-            if not isinstance(edge, dict) or (hidden and _names_session_work(edge, hidden)):
+        for relation in read.get("relations") or []:
+            if not isinstance(relation, dict) or (hidden and _names_session_work(relation, hidden)):
                 continue
-            outgoing = str(edge.get("source_id") or "").lower() == here
+            outgoing = str(relation.get("source_id") or "").lower() == here
             own[_LineageLinks.BUILT_ON if outgoing else _LineageLinks.USED_BY].append(
                 _lineage_link(
-                    edge,
+                    relation,
                     outgoing=outgoing,
                     ends=ends,
                     reason_chars=_LINK_REASON_CHARS if glance else None,
@@ -298,7 +298,7 @@ class LineageViewsMixin:
         # Windows the SERVER stopped at: no paging here reaches past them.
         # Present only when true: a flag that is always there stops being read.
         windows = {
-            "edges_truncated": bool(read.get("edges_truncated")),
+            "relations_truncated": bool(read.get("relations_truncated")),
             "derived_truncated": bool(read.get("derived_truncated")),
         }
         if side is not None:
@@ -318,8 +318,8 @@ class LineageViewsMixin:
             among = self._among_links(among_fetched, hidden)
             more_among = len(among_fetched) > _LINEAGE_LINKS_GLANCE
             if among or more_among:
-                lists[_LineageLinks.RUN_EDGES] = among[:_LINEAGE_LINKS_GLANCE]
-                totals[_LineageLinks.RUN_EDGES] = None if more_among else len(among)
+                lists[_LineageLinks.RUN_RELATIONS] = among[:_LINEAGE_LINKS_GLANCE]
+                totals[_LineageLinks.RUN_RELATIONS] = None if more_among else len(among)
             shown = {k: min(len(v), _LINEAGE_LINKS_GLANCE) for k, v in lists.items()}
             asked = request.ref or f"{entity.get('kind')}:{ident}"
 
@@ -374,15 +374,15 @@ class LineageViewsMixin:
         )
 
     @staticmethod
-    def _lineage_side(value: Any, *, has_run_edges: bool) -> _LineageLinks | None:
+    def _lineage_side(value: Any, *, has_run_relations: bool) -> _LineageLinks | None:
         """`view_options.links`, checked: a list this view has, or None."""
         if value is None:
             return None
-        valid = [m.value for m in _LineageLinks if has_run_edges or m is not _LineageLinks.RUN_EDGES]
+        valid = [m.value for m in _LineageLinks if has_run_relations or m is not _LineageLinks.RUN_RELATIONS]
         if value not in valid:
             raise errors.ValidationError(
                 f"view_options.links takes one of {valid} on this "
-                f"{'experiment' if has_run_edges else 'project'}, not {value!r}",
+                f"{'experiment' if has_run_relations else 'project'}, not {value!r}",
                 status=422,
             )
         return _LineageLinks(value)
@@ -392,7 +392,7 @@ class LineageViewsMixin:
         """The links among an experiment's runs and files, compact, less those
         naming the session's own work when it is hidden."""
         return [
-            _among_link(edge)
-            for edge in fetched
-            if isinstance(edge, dict) and not (hidden and _names_session_work(edge, hidden))
+            _among_link(relation)
+            for relation in fetched
+            if isinstance(relation, dict) and not (hidden and _names_session_work(relation, hidden))
         ]

@@ -3,7 +3,7 @@ Type annotations for kinesis service literal definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_kinesis/literals/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -32,6 +32,7 @@ __all__ = (
     "EncryptionTypeType",
     "KinesisServiceName",
     "ListChannelsPaginatorName",
+    "ListQueuesPaginatorName",
     "ListShardsPaginatorName",
     "ListStreamConsumersPaginatorName",
     "ListStreamsPaginatorName",
@@ -40,6 +41,8 @@ __all__ = (
     "MinimumThroughputBillingCommitmentOutputStatusType",
     "PaginatorName",
     "PartitionTransformType",
+    "QueueStartingPositionTypeType",
+    "QueueStatusType",
     "RecordDistributionStrategyType",
     "RecordFormatTypeType",
     "RegionName",
@@ -55,6 +58,7 @@ __all__ = (
     "StreamModeType",
     "StreamNotExistsWaiterName",
     "StreamStatusType",
+    "TargetTypeType",
     "WaiterName",
 )
 
@@ -67,6 +71,7 @@ ConsumerStatusType = Literal["ACTIVE", "CREATING", "DELETING"]
 DescribeStreamPaginatorName = Literal["describe_stream"]
 EncryptionTypeType = Literal["KMS", "NONE"]
 ListChannelsPaginatorName = Literal["list_channels"]
+ListQueuesPaginatorName = Literal["list_queues"]
 ListShardsPaginatorName = Literal["list_shards"]
 ListStreamConsumersPaginatorName = Literal["list_stream_consumers"]
 ListStreamsPaginatorName = Literal["list_streams"]
@@ -85,6 +90,8 @@ MinimumThroughputBillingCommitmentOutputStatusType = Literal[
     "DISABLED", "ENABLED", "ENABLED_UNTIL_EARLIEST_ALLOWED_END"
 ]
 PartitionTransformType = Literal["TIME_HOUR"]
+QueueStartingPositionTypeType = Literal["AT_TIMESTAMP", "LATEST", "TRIM_HORIZON"]
+QueueStatusType = Literal["ACTIVE", "CREATING", "DELETING", "UPDATING"]
 RecordDistributionStrategyType = Literal["AUTO", "USER_PARTITION_KEY"]
 RecordFormatTypeType = Literal["BYTE_ARRAY", "GSR_JSON", "JSON", "STRING"]
 S3CompressionTypeType = Literal["GZIP", "NONE", "ZSTD"]
@@ -106,24 +113,31 @@ StreamExistsWaiterName = Literal["stream_exists"]
 StreamModeType = Literal["ON_DEMAND", "PROVISIONED"]
 StreamNotExistsWaiterName = Literal["stream_not_exists"]
 StreamStatusType = Literal["ACTIVE", "CREATING", "DELETING", "UPDATING"]
+TargetTypeType = Literal["BUILT_IN", "NONE"]
 KinesisServiceName = Literal["kinesis"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -133,18 +147,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -177,6 +194,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -215,9 +233,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -255,6 +278,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -398,17 +422,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -464,7 +492,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -504,6 +534,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -546,7 +577,12 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
-    "describe_stream", "list_channels", "list_shards", "list_stream_consumers", "list_streams"
+    "describe_stream",
+    "list_channels",
+    "list_queues",
+    "list_shards",
+    "list_stream_consumers",
+    "list_streams",
 ]
 WaiterName = Literal["channel_active", "stream_exists", "stream_not_exists"]
 RegionName = Literal[
@@ -580,6 +616,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

@@ -1,0 +1,310 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reusable end-to-end mock system test (#298).
+# Downstream Python package callers build their candidate wheel + SHA256SUMS in a job
+# with uv, Python, and git using:
+#   uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@0b04d5f1df5ba15dd58831a35e4004f4e1dfe796 # v1.2.1
+#   with:
+#     version: ${{ needs.release-candidate.outputs.pep440-version }}
+#     smoke-import: <package_module>
+# and upload `dist/` as the artifact passed via `candidate-artifact` (#300).
+name: System test
+on:
+  workflow_call:
+    inputs:
+      image-artifact:
+        description: Workflow artifact holding the runtime image archive (image-amd64.tar and SHA256SUMS-amd64).
+        type: string
+        required: false
+        default: ''
+      image-ref:
+        description: Pinned runtime image reference (ref@digest) when image-artifact is empty.
+        type: string
+        required: false
+        default: ''
+      candidate-artifact:
+        description: Optional workflow artifact holding one candidate wheel and SHA256SUMS.
+        type: string
+        required: false
+        default: ''
+      summary-label:
+        description: Label prefix for the step summary.
+        type: string
+        required: false
+        default: System test
+      artifact-prefix:
+        description: Prefix for uploaded results and report artifacts to avoid name collisions across callers.
+        type: string
+        required: false
+        default: integration
+      robot:
+        description: Robot passed to verify-action.
+        type: string
+        required: false
+        default: mock
+      sim:
+        description: Simulator passed to verify-action. The run must record this simulator in run.json.
+        type: string
+        required: false
+        default: mock
+      inputs-artifact:
+        description: Workflow artifact holding the caller's verification config and evaluator descriptors.
+        type: string
+        required: false
+        default: ''
+      config:
+        description: Path of the verification config inside inputs-artifact. Empty uses the mock fixture config.
+        type: string
+        required: false
+        default: ''
+      evaluators:
+        description: Space-separated evaluator descriptor paths inside inputs-artifact. Empty uses the mock evaluator for each case.
+        type: string
+        required: false
+        default: ''
+      expected-verdict:
+        description: PASS, FAIL or INCONCLUSIVE. Required unless sim is mock; with sim mock and no value the three mock cases run.
+        type: string
+        required: false
+        default: ''
+      expected-verifier-version:
+        description: livingproof-verifier version the image must report. Empty accepts the image's version.
+        type: string
+        required: false
+        default: ''
+    outputs:
+      verdict:
+        description: Recorded verdict from the pass case.
+        value: ${{ jobs.system-test.outputs.verdict }}
+      run-id:
+        description: Recorded run ID from the pass case.
+        value: ${{ jobs.system-test.outputs.run-id }}
+      verifier-version:
+        description: Tested livingproof-verifier version.
+        value: ${{ jobs.system-test.outputs.verifier-version }}
+      report-name:
+        description: Uploaded report artifact name from the pass case.
+        value: ${{ jobs.system-test.outputs.report-name }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Download in-run runtime image artifact
+        if: inputs.image-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.image-artifact }}
+          path: dist
+      - name: Load in-run or pinned runtime image
+        id: base-image
+        uses: $/.github/actions/system-test
+        with:
+          step: load-image
+          image-artifact: ${{ inputs.image-artifact }}
+          image-ref: ${{ inputs.image-ref }}
+      - name: Put the runtime image command first on PATH
+        uses: $/.github/actions/system-test
+        with:
+          step: setup-shim
+          image: ${{ steps.base-image.outputs.image }}
+      - name: Choose the cases to run
+        id: plan
+        uses: $/.github/actions/system-test
+        with:
+          step: plan
+          image: ${{ steps.base-image.outputs.image }}
+          sim: ${{ inputs.sim }}
+          expected: ${{ inputs.expected-verdict }}
+  system-test:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    outputs:
+      verdict: ${{ steps.record.outputs.verdict }}
+      run-id: ${{ steps.record.outputs.run-id }}
+      verifier-version: ${{ steps.record.outputs.verifier-version }}
+      report-name: ${{ steps.record.outputs.report-name }}
+    steps:
+      - name: Download in-run runtime image artifact
+        if: inputs.image-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.image-artifact }}
+          path: dist
+      - name: Load in-run or pinned runtime image
+        id: base-image
+        uses: $/.github/actions/system-test
+        with:
+          step: load-image
+          image-artifact: ${{ inputs.image-artifact }}
+          image-ref: ${{ inputs.image-ref }}
+      - name: Download candidate wheel artifact
+        if: inputs.candidate-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.candidate-artifact }}
+          path: candidate-dist
+      - name: Install uv on runner
+        if: inputs.candidate-artifact != ''
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Sync candidate wheel with uv.lock and check dependencies
+        id: candidate
+        uses: $/.github/actions/system-test
+        with:
+          step: prepare-image
+          candidate-artifact: ${{ inputs.candidate-artifact }}
+          base-image: ${{ steps.base-image.outputs.image }}
+          mock: ${{ matrix.mock }}
+          expected-verifier: ${{ inputs.expected-verifier-version }}
+      - name: Put the tested image command first on PATH
+        uses: $/.github/actions/system-test
+        with:
+          step: setup-shim
+          image: ${{ steps.candidate.outputs.image }}
+      - name: Require the requested simulator and resolve evaluator descriptor
+        id: descriptor
+        uses: $/.github/actions/system-test
+        with:
+          step: check-image
+          image: ${{ steps.candidate.outputs.image }}
+          mock: ${{ matrix.mock }}
+          sim: ${{ inputs.sim }}
+      - name: Download the caller's inputs artifact
+        if: inputs.inputs-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.inputs-artifact }}
+          path: system-test-inputs
+      - name: Stage the caller's config and evaluators
+        id: stage-inputs
+        uses: $/.github/actions/system-test
+        with:
+          step: stage-inputs
+          image: ${{ steps.candidate.outputs.image }}
+          config: ${{ inputs.config }}
+          evaluators: ${{ inputs.evaluators }}
+          inputs-dir: system-test-inputs
+      - name: Stage integration fixture config
+        id: stage-config
+        uses: $/.github/actions/system-test
+        with:
+          step: stage-config
+          mock: ${{ matrix.mock }}
+      - name: Run verify-action on the tested image
+        id: verify
+        uses: Living-Proof-Labs/verify-action@2e389f2416c01ba602dc2adc6989a6c348dcb6a8 # v2.0.27
+        with:
+          config: ${{ steps.stage-inputs.outputs.config || steps.stage-config.outputs.config-path }}
+          output: ${{ runner.temp }}/integration-results-${{ matrix.mock }}
+          evaluators: ${{ steps.stage-inputs.outputs.evaluators || steps.descriptor.outputs.path }}
+          robot: ${{ inputs.robot }}
+          sim: ${{ inputs.sim }}
+      - name: Require the expected verdict
+        uses: $/.github/actions/system-test
+        with:
+          step: verify-verdict
+          verdict: ${{ steps.verify.outputs.verdict }}
+          expected: ${{ matrix.verdict }}
+          run-id: ${{ steps.verify.outputs.run_id }}
+          run-json: ${{ steps.verify.outputs.run_json }}
+          mock: ${{ matrix.mock }}
+          sim: ${{ inputs.sim }}
+      - name: Verify verifier version and MCAP observations
+        uses: $/.github/actions/system-test
+        with:
+          step: verify-run
+          expected: ${{ matrix.verdict }}
+          run-json: ${{ steps.verify.outputs.run_json }}
+          expected-verifier: ${{ steps.candidate.outputs.verifier-version }}
+          image: ${{ steps.candidate.outputs.image }}
+          mock: ${{ matrix.mock }}
+          sim: ${{ inputs.sim }}
+      - name: Stage the verification results
+        if: always() && steps.verify.outputs.run_id != ''
+        env:
+          MOCK: ${{ matrix.mock }}
+        run: |
+          set -euo pipefail
+          livingproof results-github-actions stage \
+            --source "$RUNNER_TEMP/integration-results-${MOCK}" \
+            --output "$RUNNER_TEMP/integration-stage-${MOCK}"
+      - name: Record the image results adapter version
+        if: always() && steps.verify.outputs.run_id != ''
+        run: |
+          set -euo pipefail
+          livingproof results-github-actions --version | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the staged results
+        id: upload-results
+        if: always() && steps.verify.outputs.run_id != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-results-${{ matrix.mock }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-stage-${{ matrix.mock }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Assemble and upload the pass report
+        if: matrix.mock == 'pass' && inputs.candidate-artifact == ''
+        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        with:
+          target: ${{ github.repository }}#${{ steps.upload-results.outputs.artifact-id }}
+          output: ${{ runner.temp }}/integration-report-${{ matrix.mock }}
+      - name: Assemble the report in the image
+        id: assemble
+        if: always() && steps.verify.outputs.run_id != '' && (matrix.mock != 'pass' || inputs.candidate-artifact != '')
+        env:
+          RESULTS: ${{ runner.temp }}/integration-results-${{ matrix.mock }}
+          OUTPUT: ${{ runner.temp }}/integration-report-${{ matrix.mock }}
+        run: livingproof report assemble --results-dir "$RESULTS" --output "$OUTPUT"
+      - name: Upload the case report
+        if: always() && steps.assemble.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-report-${{ matrix.mock }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-report-${{ matrix.mock }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify the assembled report and verdict
+        uses: $/.github/actions/system-test
+        with:
+          step: verify-report
+          run-id: ${{ steps.verify.outputs.run_id }}
+          expected: ${{ matrix.verdict }}
+          expected-verifier: ${{ steps.candidate.outputs.verifier-version }}
+          image: ${{ steps.candidate.outputs.image }}
+          mock: ${{ matrix.mock }}
+          sim: ${{ inputs.sim }}
+      - name: Record the system-test run and summary
+        id: record
+        if: always()
+        uses: $/.github/actions/system-test
+        with:
+          step: record
+          mock: ${{ matrix.mock }}
+          sim: ${{ inputs.sim }}
+          label: ${{ inputs.summary-label }}
+          prefix: ${{ inputs.artifact-prefix }}
+          candidate-artifact: ${{ inputs.candidate-artifact }}
+          run-id: ${{ steps.verify.outputs.run_id }}
+          verdict: ${{ steps.verify.outputs.verdict }}
+          expected-verifier: ${{ steps.candidate.outputs.verifier-version }}
+          wheel-name: ${{ steps.candidate.outputs.wheel-name }}
+          wheel-sha256: ${{ steps.candidate.outputs.wheel-sha256 }}
+          results-artifact: ${{ inputs.artifact-prefix }}-results-${{ matrix.mock }}-${{ github.run_id }}-${{ github.run_attempt }}
+          run-json: ${{ steps.verify.outputs.run_json }}
+          job-status: ${{ job.status }}
+          image: ${{ steps.candidate.outputs.image }}

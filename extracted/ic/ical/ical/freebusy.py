@@ -1,13 +1,23 @@
-"""A set of properties that describes a free/busy times."""
+"""Free/busy time components (`VFREEBUSY`, RFC 5545 §3.6.4).
 
-# pylint: disable=unnecessary-lambda
+A `FreeBusy` component represents a flat, UTC-only snapshot of busy or
+unavailable intervals over a specific time window (`dtstart` to `dtend`). It is
+commonly used to publish a user's busy times or respond to scheduling queries
+without exposing private event details such as summaries or descriptions.
+
+Each interval in `freebusy` is a UTC `Period` tagged with a `FreeBusyType`
+(`BUSY`, `BUSY-UNAVAILABLE`, `BUSY-TENTATIVE`, or `FREE`). Unlike
+`Availability` (`VAVAILABILITY`), `FreeBusy` does not carry recurrence rules or
+timezones—call `Calendar.evaluate_freebusy` to compute a `FreeBusy` snapshot
+from a calendar's availability rules, events, and existing free/busy entries.
+"""
 
 from __future__ import annotations
 
 import datetime
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 
 from .component import (
@@ -18,8 +28,21 @@ from .component import (
 )
 from .location import Location
 from .parse_context import get_parse_context
-from .types import CalAddress, ExtraProperty, Period, RequestStatus, Uri
+from .participant import Participant
+from .resource import Resource
+from .types import (
+    CalAddress,
+    ExtraProperty,
+    Link,
+    Period,
+    RequestStatus,
+    StructuredData,
+    Uri,
+)
 from .types.cal_address import validate_no_group_scheduling_params
+from .types.data_types import PropertySpec
+from .types.styled_description import StyledDescriptionList
+from .types.uri import StrictUri
 from .util import (
     dtstamp_factory,
     elapsed_duration,
@@ -79,11 +102,43 @@ class FreeBusy(ComponentModel):
     url: Uri | None = None
     """The URL associated with this component."""
 
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the free/busy entry (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the free/busy entry (RFC 9253 Section 8.2)."""
+
+    styled_description: StyledDescriptionList = Field(
+        alias="styled-description", default_factory=list
+    )
+    """Rich-text descriptions for the free/busy entry (RFC 9073 Section 6.5)."""
+
+    structured_data: list[StructuredData] = Field(
+        alias="structured-data", default_factory=list
+    )
+    """Machine-readable structured data for the free/busy entry (RFC 9073 Section 6.6)."""
+
     # Unknown or unsupported properties
     extras: list[ExtraProperty] = Field(default_factory=list)
 
     locations: list[Location] = Field(alias="vlocation", default_factory=list)
     """Structured locations associated with the free/busy entry (RFC 9073 §7.2)."""
+
+    structured_resources: list[Resource] = Field(
+        alias="vresource", default_factory=list
+    )
+    """Structured `VRESOURCE` subcomponents associated with the free/busy entry (RFC 9073 §7.3)."""
+
+    participants: list[Participant] = Field(alias="participant", default_factory=list)
+    """Structured `PARTICIPANT` subcomponents associated with the free/busy entry (RFC 9073 §7.1)."""
 
     def __init__(self, **data: Any) -> None:
         """Initialize FreeBusy."""
@@ -154,18 +209,12 @@ class FreeBusy(ComponentModel):
     @field_validator("freebusy")
     @classmethod
     def verify_freebusy_utc(cls, values: list[Period]) -> list[Period]:
-        """Validate that the free/busy periods are UTC and have positive duration."""
+        """Validate that the free/busy periods are in UTC format."""
         for value in values:
             if not _is_utc(value.start) or (
                 value.end is not None and not _is_utc(value.end)
             ):
                 raise ValueError(f"Freebusy time must be in UTC format: {value}")
-            if value.end is not None and value.end <= value.start:
-                raise ValueError(
-                    f"Freebusy period end must be later than start: {value}"
-                )
-            if value.duration is not None and value.duration <= datetime.timedelta(0):
-                raise ValueError(f"Freebusy period duration must be positive: {value}")
 
         return values
 

@@ -1,0 +1,113 @@
+[project]
+name = "anest-asyncio"
+version = "2.0.0"
+description = "Patch asyncio to allow nested event loops"
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+readme = "README.rst"
+requires-python = ">=3.11"
+dependencies = []
+keywords = [
+    "asyncio",
+    "nested",
+    "eventloop",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Framework :: AsyncIO",
+]
+
+[[project.authors]]
+name = "Ewald R. de Wit"
+
+[project.urls]
+Homepage = "https://github.com/ib-api-reloaded/nest_asyncio"
+Repository = "https://github.com/ib-api-reloaded/nest_asyncio"
+"Bug Tracker" = "https://github.com/ib-api-reloaded/nest_asyncio/issues"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.0,<0.18.0",
+    "mypy",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.uv.build-backend]
+module-name = "nest_asyncio"
+module-root = ""
+source-include = ["tests/**/*.py"]
+wheel-exclude = [
+    "**/.DS_Store",
+    "**/.ruff_cache",
+    "**/.mypy_cache",
+]
+source-exclude = [
+    "**/.DS_Store",
+    "**/.ruff_cache",
+    "**/.mypy_cache",
+    "**/__pycache__",
+]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "UP",
+    "I",
+    "SIM",
+    "PTH",
+    "FURB",
+    "PGH",
+]
+ignore = [
+    "SIM102",
+    "SIM110",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["nest_asyncio"]
+strict = false
+
+[tool.releasekit]
+import-name = "nest_asyncio"
+smoke = "import asyncio; nest_asyncio.apply(asyncio.new_event_loop())"
+checks = [
+    "make lint",
+    "make test",
+]
+
+[tool.releasekit.matrix]
+python = [
+    "3.11",
+    "3.12",
+    "3.13",
+    "3.14",
+    "3.15",
+    "pypy3.11",
+]
+command = "make test"
+timeout = 120
+
+[build-system]
+requires = ["uv_build>=0.10.10,<0.14.0"]
+build-backend = "uv_build"

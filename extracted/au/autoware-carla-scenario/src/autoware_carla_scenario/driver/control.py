@@ -49,8 +49,10 @@ from ..carla_release import (
     default_steer_exponent,
     server_is_mini_carla,
 )
+from ..number_settings import is_finite
 from ..utils.polyline import arc_lengths_2d
 from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
+from ..value_text import shown
 from .geometry import POSITION_LIMIT_M, Pose, Trajectory, position_within_limit
 from .observation import wheelbase
 
@@ -129,7 +131,8 @@ _DOUBLE_EPSILON: float = 2.220446049250313e-16
 _NON_FINITE_LOG_EVERY: int = 100
 
 #: The fields only the ``time_indexed`` controller reads, which a ``pid`` config
-#: setting away from their defaults is warned about (:meth:`ControlConfig.from_mapping`).
+#: setting away from their defaults is warned about (:meth:`ControlConfig.from_mapping`):
+#: the fields whose docstrings open with ``time_indexed``, a test checks.
 _TIME_INDEXED_FIELDS: Tuple[str, ...] = (
     "speed_kp",
     "speed_ki",
@@ -138,6 +141,7 @@ _TIME_INDEXED_FIELDS: Tuple[str, ...] = (
     "max_position_correction_mps",
     "speed_preview_s",
     "stop_distance_m",
+    "hold_speed_mps",
 )
 
 
@@ -222,8 +226,8 @@ class ControlConfig:
     which reads the plan spatially -- the speed at the point the vehicle is at -- and
     stops at the plan's first zero-speed point (or its end).  ``"time_indexed"``: the
     plan read on its own clock, a PI on the speed it has the vehicle at *now* plus a
-    pull towards where it has the vehicle now (the ``speed_*``, ``position_*`` and
-    ``stop_distance_m`` fields); what
+    pull towards where it has the vehicle now (the ``speed_*``, ``position_*``,
+    ``stop_distance_m`` and ``hold_speed_mps`` fields); what
     :class:`~..actions.routing.RoutingAction` (``follow`` mode) drives timed
     trajectories with."""
 
@@ -509,6 +513,12 @@ class ControlConfig:
     stop_brake: float = 0.6
     """Brake applied with no plan to track (and, ``time_indexed``, when holding
     still), in [0, 1]."""
+
+    hold_speed_mps: float = 0.1
+    """``time_indexed``: below this speed a vehicle asked to stand still is held on
+    :attr:`stop_brake`; faster, it is braked to stop within its plan's reach.  The
+    stop brake takes what is left of the speed in a step or two: from 0.47 m/s it
+    read as 4 m/s² of braking, at the very end of a 1.5 m/s² stop."""
 
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "ControlConfig":
@@ -1397,13 +1407,17 @@ class TrajectoryFollower:
         """*pursuit_origin_m*: where along the pose's forward axis (m,
         negative behind) pure pursuit steers from -- a vehicle's rear axle
         where the pose given is its centre (CARLA's origin); the speed is
-        still tracked at the pose."""
+        still tracked at the pose.  It must be finite: a NaN, an infinity or
+        an int too big for a float (``10**400``) raises a ``ValueError``
+        naming it."""
         # A ControlConfig is always true, so this is `config or ControlConfig()`.
         if config is None:
             config = ControlConfig()
-        if not math.isfinite(pursuit_origin_m):
+        # is_finite: an int too big for a float (10**400) is refused as an
+        # infinity is, not with math.isfinite's OverflowError (#4576).
+        if not is_finite(pursuit_origin_m):
             raise ValueError(
-                f"pursuit_origin_m must be finite, got {pursuit_origin_m!r}"
+                f"pursuit_origin_m must be finite, got {shown(pursuit_origin_m)}"
             )
         self._pursuit_origin_m = float(pursuit_origin_m)
         if config.longitudinal_controller not in LONGITUDINAL_CONTROLLERS:
@@ -1805,15 +1819,18 @@ class TrajectoryFollower:
         self, reach_m: float, current_speed_mps: float, gear: int
     ) -> VehicleCommand:
         """Hold still (:meth:`_hold_still`), or, for a vehicle still moving
-        (:attr:`ControlConfig.standstill_speed_mps` or faster), stop within the
-        *reach_m* its plan has left: ``v² / (2 · reach)`` of braking, never less
-        than :attr:`ControlConfig.stop_brake`, the steering held where it was.
+        (:attr:`ControlConfig.hold_speed_mps` or faster), stop within the
+        *reach_m* its plan has left: ``v² / (2 · reach)`` of braking, the
+        steering held where it was.
 
         The stop brake alone holds a standing vehicle, not a moving one to its
         plan: a plan stopping 0.33 m ahead of a vehicle at 2.1 m/s asks for 6.8 m/s²,
-        and the stop brake gave a truck 3.7.
+        and the stop brake gave a truck 3.7.  Nor is it a floor for one still
+        moving: the last metre of an ordinary stop reaches less than
+        :attr:`ControlConfig.stop_distance_m` (at 1.2 m/s, braking at 1.5 m/s²,
+        0.48 m), and the stop brake there put a 1.5 m/s² stop down at 4 m/s².
         """
-        if current_speed_mps < self._config.standstill_speed_mps:
+        if current_speed_mps < self._config.hold_speed_mps:
             return self._hold_still()
         steer = self._previous_steer
         asked = -(current_speed_mps**2) / (2.0 * max(reach_m, _EPSILON))
@@ -1823,7 +1840,7 @@ class TrajectoryFollower:
         return VehicleCommand(
             throttle=0.0,
             steer=steer,
-            brake=max(brake, self._config.stop_brake),
+            brake=brake,
             acceleration_mps2=asked,
         )
 

@@ -390,18 +390,25 @@ if not lmdb._reading_docs():
     _ffi = cffi.FFI()
     _ffi.cdef(_CFFI_CDEF)
 
+    # Resolve against the source root since PyPy's verify() chdirs to tmpdir.
+    _source_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    def _resolve_paths(paths):
+        return [os.path.join(_source_root, p) for p in paths]
+
     _engines = []
     _verifier_extensions = []
     for _cfg in _engine_cfgs:  # type: ignore[attr-defined]
         _l = _ffi.verify(_CFFI_VERIFY,
                          modulename='lmdb_cffi_' + _cfg['name'],
                          ext_package='lmdb',
-                         sources=_cfg['sources'],
+                         sources=_resolve_paths(_cfg['sources']),
                          extra_compile_args=_config_vars['extra_compile_args'],
-                         include_dirs=(_cfg['include_dirs'] +
-                                       _config_vars['extra_include_dirs']),
+                         include_dirs=_resolve_paths(
+                             _cfg['include_dirs'] +
+                             _config_vars['extra_include_dirs']),
                          libraries=_config_vars['libraries'],
-                         library_dirs=_config_vars['extra_library_dirs'])
+                         library_dirs=_resolve_paths(
+                             _config_vars['extra_library_dirs']))
         _verifier_extensions.append(
             _ffi.verifier.get_extension())  # type: ignore[attr-defined]
         _engines.append(dict(
@@ -413,7 +420,7 @@ if not lmdb._reading_docs():
             data_version=(
                 3 if _l.MDB_VERSION_MAJOR >= 1 else 1),  # type: ignore[attr-defined]
         ))
-    del _cfg, _l
+    del _cfg, _l, _resolve_paths, _source_root
 
     # Engine used for new environments when lib_version= is unspecified:
     # normally the first (oldest) engine, or the engine named by
@@ -1742,7 +1749,6 @@ class _Database:
     """
     def __init__(self, env, txn, name, reverse_key, dupsort, create,
                  integerkey, integerdup, dupfixed):
-        env._deps.add(self)
         self._deps = set()
         self._name = name
         self._lib = env._lib
@@ -1767,6 +1773,8 @@ class _Database:
             raise _error("mdb_dbi_open", rc)
         self._dbi = dbipp[0]
         self._load_flags(txn)
+        # Register only on success, so failed opens aren't retained.
+        env._deps.add(self)
 
     def _load_flags(self, txn):
         """Load MDB's notion of the database flags."""
@@ -1954,6 +1962,13 @@ class Transaction:
                                 raise _error("mdb_txn_begin", rc)
                             self._txn = txnpp[0]
                 break
+        except BaseException:
+            # Never started; don't leave it registered.  Issue #512.
+            if env._deps is not None:
+                env._deps.discard(self)
+            if parent and parent._deps is not None:
+                parent._deps.discard(self)
+            raise
         finally:
             if claimed:
                 env._release_write_txn()
@@ -1968,7 +1983,8 @@ class Transaction:
         self._env = _invalid
 
     def __del__(self):
-        if _cached_pid != self._pyenv._pid:
+        # _pid is unset if Environment.__init__ failed.  Issue #512.
+        if _cached_pid != getattr(self._pyenv, '_pid', None):
             return
         self.abort()
 
@@ -2383,9 +2399,10 @@ class Cursor:
             ...         'Tree is broken! Path: %s' % (path,)
             ...     path.append(cursor.value())
     """
+    # For __del__ after a failed __init__.
+    _cur = None
+
     def __init__(self, db, txn):
-        db._deps.add(self)
-        txn._deps.add(self)
         self._pydb = db # hold ref
         self._pytxn = txn # hold ref
         self._lib = txn._lib
@@ -2396,7 +2413,8 @@ class Cursor:
         self._valid = False
         self._to_py = txn._to_py
         curpp = _ffi.new('MDB_cursor **')
-        self._cur = None
+        db._deps.add(self)
+        txn._deps.add(self)
         rc = self._lib.mdb_cursor_open(self._txn, self._dbi, curpp)
         if rc:
             db._deps.discard(self)
@@ -2892,12 +2910,24 @@ class Cursor:
                     val = self._to_py(self._val)
 
                     if dupfixed_bytes:
-                        gen = (
-                            (key, val[i:i + dupfixed_bytes])
-                            for i in range(0, len(val), dupfixed_bytes))
+                        size = self._val.mv_size
+                        if size % dupfixed_bytes:
+                            raise ValueError(
+                                "dupfixed_bytes does not match the "
+                                "database's value size")
+                        if self._to_py is _mvbuf:
+                            p = _ffi.cast('char *', self._val.mv_data)
+                            gen = (
+                                (key, _ffi.buffer(p + i, dupfixed_bytes))
+                                for i in range(0, size, dupfixed_bytes))
+                        else:
+                            gen = (
+                                (key, val[i:i + dupfixed_bytes])
+                                for i in range(0, size, dupfixed_bytes))
                         if keyfixed:
                             for k, v in gen:
-                                a.extend(k + v)
+                                a += k
+                                a += v
                         else:
                             for k, v in gen:
                                 lst.append((k, v))

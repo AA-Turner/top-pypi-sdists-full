@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Iterable
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, field_validator
+
+_AUTOCOMPACT_TOKEN_MIN = 1000
+_AUTOCOMPACT_PCT_MIN = 1
+_AUTOCOMPACT_PCT_MAX = 100
+type ExecutionPolicyField = Literal[
+    "effort",
+    "sandbox",
+    "approval",
+    "autocompact",
+    "autocompact_pct",
+    "timeout",
+    "resident_rearm_budget",
+]
+EXECUTION_POLICY_FIELDS: tuple[ExecutionPolicyField, ...] = (
+    "effort",
+    "sandbox",
+    "approval",
+    "autocompact",
+    "autocompact_pct",
+    "timeout",
+    "resident_rearm_budget",
+)
+_EXECUTION_POLICY_FIELD_SET = frozenset(EXECUTION_POLICY_FIELDS)
+
+# Input validation only: Mars resolves the level the model and harness take. ``none`` is
+# reasoning off and ``auto`` sends no effort.
+KNOWN_EFFORT_VALUES = frozenset(
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}
+)
+
+
+def _validate_autocompact_value(v: object) -> object:
+    if isinstance(v, bool):
+        raise ValueError("autocompact must be an integer, not a boolean")
+    if v is None:
+        return None
+    if not isinstance(v, int):
+        raise ValueError(f"expected int, got {type(v).__name__} ({v!r})")
+    if v < _AUTOCOMPACT_TOKEN_MIN:
+        raise ValueError(f"expected int >= {_AUTOCOMPACT_TOKEN_MIN} (token count), got {v!r}.")
+    return v
+
+
+def _validate_autocompact_pct_value(v: object) -> object:
+    if isinstance(v, bool):
+        raise ValueError("autocompact_pct must be an integer, not a boolean")
+    if v is None:
+        return None
+    if not isinstance(v, int):
+        raise ValueError(f"expected int, got {type(v).__name__} ({v!r})")
+    if not (_AUTOCOMPACT_PCT_MIN <= v <= _AUTOCOMPACT_PCT_MAX):
+        raise ValueError(
+            f"expected int between {_AUTOCOMPACT_PCT_MIN} and {_AUTOCOMPACT_PCT_MAX}, got {v!r}."
+        )
+    return v
+
+
+AutocompactValue = Annotated[int | None, BeforeValidator(_validate_autocompact_value)]
+AutocompactPctValue = Annotated[int | None, BeforeValidator(_validate_autocompact_pct_value)]
+KNOWN_APPROVAL_VALUES = frozenset({"default", "confirm", "auto", "never", "yolo"})
+
+
+def _validate_effort_value(v: object) -> object:
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise ValueError(f"effort must be a string, got {type(v).__name__}")
+    normalized = v.strip()
+    if not normalized:
+        return None
+    if normalized not in KNOWN_EFFORT_VALUES:
+        raise ValueError(f"expected one of {sorted(KNOWN_EFFORT_VALUES)}, got {v!r}")
+    return normalized
+
+
+def _validate_approval_value(v: object) -> object:
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise ValueError(f"approval must be a string, got {type(v).__name__}")
+    normalized = v.strip()
+    if not normalized:
+        return None
+    if normalized not in KNOWN_APPROVAL_VALUES:
+        raise ValueError(f"expected one of {sorted(KNOWN_APPROVAL_VALUES)}, got {v!r}")
+    # Normalize deprecated spelling to canonical value.
+    if normalized == "yolo":
+        return "never"
+    return normalized
+
+
+EffortValue = Annotated[str | None, BeforeValidator(_validate_effort_value)]
+ApprovalValue = Annotated[str | None, BeforeValidator(_validate_approval_value)]
+
+
+RUNTIME_OVERRIDE_ENV_BY_FIELD: dict[str, str] = {
+    "model": "MERIDIAN_MODEL",
+    "agent": "MERIDIAN_AGENT",
+    "effort": "MERIDIAN_EFFORT",
+    "sandbox": "MERIDIAN_SANDBOX",
+    "approval": "MERIDIAN_APPROVAL",
+    "autocompact": "MERIDIAN_AUTOCOMPACT",
+    "autocompact_pct": "MERIDIAN_AUTOCOMPACT_PCT",
+    "timeout": "MERIDIAN_TIMEOUT",
+    "resident_rearm_budget": "MERIDIAN_RESIDENT_REARM_BUDGET",
+}
+RUNTIME_OVERRIDE_ENV_VARS = frozenset(RUNTIME_OVERRIDE_ENV_BY_FIELD.values())
+
+
+def _parse_env_int(raw_value: str, *, env_name: str) -> int:
+    try:
+        return int(raw_value.strip())
+    except ValueError as error:
+        raise ValueError(
+            f"Invalid environment override '{env_name}': expected int, got {raw_value!r}."
+        ) from error
+
+
+def _parse_env_float(raw_value: str, *, env_name: str) -> float:
+    try:
+        return float(raw_value.strip())
+    except ValueError as error:
+        raise ValueError(
+            f"Invalid environment override '{env_name}': expected float, got {raw_value!r}."
+        ) from error
+
+
+def _read_env_string(env_name: str) -> str | None:
+    raw_value = os.getenv(env_name)
+    if raw_value is None:
+        return None
+    normalized = raw_value.strip()
+    if not normalized:
+        return None
+    return normalized
+
+
+def normalize_execution_policy_fields(
+    fields: Iterable[str],
+) -> tuple[ExecutionPolicyField, ...]:
+
+    normalized: list[ExecutionPolicyField] = []
+    unknown: list[str] = []
+    seen: set[ExecutionPolicyField] = set()
+
+    for raw_field in fields:
+        field_name = raw_field.strip()
+        if field_name not in _EXECUTION_POLICY_FIELD_SET:
+            unknown.append(str(raw_field))
+            continue
+        typed_field = field_name
+        if typed_field in seen:
+            continue
+        seen.add(typed_field)
+        normalized.append(typed_field)
+
+    if unknown:
+        raise ValueError(
+            "Unknown execution policy field(s): "
+            f"{', '.join(sorted(unknown))}. Expected one of {list(EXECUTION_POLICY_FIELDS)}."
+        )
+
+    return tuple(normalized)
+
+
+class RuntimeOverrides(BaseModel):
+    """Fields that can be set at any config layer."""
+
+    model_config = ConfigDict(frozen=True)
+
+    model: str | None = None
+    harness: str | None = None
+    agent: str | None = None
+    effort: EffortValue = None
+    sandbox: str | None = None
+    approval: ApprovalValue = None
+    autocompact: AutocompactValue = None
+    autocompact_pct: AutocompactPctValue = None
+    timeout: float | None = None
+    resident_rearm_budget: int | None = None
+
+    def execution_policy_scope(
+        self,
+        allowed_fields: frozenset[str] | None = None,
+    ) -> RuntimeOverrides:
+
+        field_names = (
+            _EXECUTION_POLICY_FIELD_SET
+            if allowed_fields is None
+            else frozenset(normalize_execution_policy_fields(allowed_fields))
+        )
+        return type(self).model_validate(
+            {
+                field_name: value
+                for field_name in field_names
+                if (value := getattr(self, field_name)) is not None
+            }
+        )
+
+    def to_env(self) -> dict[str, str]:
+
+        rendered: dict[str, str] = {}
+        for field_name, env_name in RUNTIME_OVERRIDE_ENV_BY_FIELD.items():
+            value = getattr(self, field_name)
+            if value is None:
+                continue
+            rendered[env_name] = str(value)
+        return rendered
+
+    @field_validator("timeout")
+    @classmethod
+    def _validate_positive_float(cls, value: float | None, info: object) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or value <= 0:
+            field_name = getattr(info, "field_name", "value")
+            raise ValueError(
+                f"Invalid runtime override '{field_name}': expected float > 0, got {value!r}."
+            )
+        return value
+
+    @field_validator("resident_rearm_budget")
+    @classmethod
+    def _validate_nonnegative_int(cls, value: int | None, info: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or value < 0:
+            field_name = getattr(info, "field_name", "value")
+            raise ValueError(
+                f"Invalid runtime override '{field_name}': expected int >= 0, got {value!r}."
+            )
+        return value
+
+    @classmethod
+    def from_env(cls) -> RuntimeOverrides:
+        autocompact_raw = _read_env_string("MERIDIAN_AUTOCOMPACT")
+        autocompact_pct_raw = _read_env_string("MERIDIAN_AUTOCOMPACT_PCT")
+        timeout_raw = _read_env_string("MERIDIAN_TIMEOUT")
+        rearm_budget_raw = _read_env_string("MERIDIAN_RESIDENT_REARM_BUDGET")
+        return cls(
+            model=_read_env_string("MERIDIAN_MODEL"),
+            harness=None,
+            agent=_read_env_string("MERIDIAN_AGENT"),
+            effort=_read_env_string("MERIDIAN_EFFORT"),
+            sandbox=_read_env_string("MERIDIAN_SANDBOX"),
+            approval=_read_env_string("MERIDIAN_APPROVAL"),
+            autocompact=(
+                _parse_env_int(autocompact_raw, env_name="MERIDIAN_AUTOCOMPACT")
+                if autocompact_raw is not None
+                else None
+            ),
+            autocompact_pct=(
+                _parse_env_int(autocompact_pct_raw, env_name="MERIDIAN_AUTOCOMPACT_PCT")
+                if autocompact_pct_raw is not None
+                else None
+            ),
+            timeout=(
+                _parse_env_float(timeout_raw, env_name="MERIDIAN_TIMEOUT")
+                if timeout_raw is not None
+                else None
+            ),
+            resident_rearm_budget=(
+                _parse_env_int(
+                    rearm_budget_raw,
+                    env_name="MERIDIAN_RESIDENT_REARM_BUDGET",
+                )
+                if rearm_budget_raw is not None
+                else None
+            ),
+        )
+
+
+def resolve(*layers: RuntimeOverrides) -> RuntimeOverrides:
+
+    resolved: dict[str, object] = {}
+    for field_name in RuntimeOverrides.model_fields:
+        for layer in layers:
+            value = getattr(layer, field_name)
+            if value is not None:
+                resolved[field_name] = value
+                break
+    return RuntimeOverrides.model_validate(resolved)
+
+
+__all__ = [
+    "EXECUTION_POLICY_FIELDS",
+    "KNOWN_APPROVAL_VALUES",
+    "KNOWN_EFFORT_VALUES",
+    "ApprovalValue",
+    "AutocompactPctValue",
+    "AutocompactValue",
+    "EffortValue",
+    "ExecutionPolicyField",
+    "RuntimeOverrides",
+    "normalize_execution_policy_fields",
+    "resolve",
+]

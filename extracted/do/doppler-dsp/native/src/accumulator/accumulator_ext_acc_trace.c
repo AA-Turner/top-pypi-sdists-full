@@ -92,6 +92,8 @@ AccTraceObj_init (AccTraceObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_acc_trace_create (n, mode, alpha);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "AccTrace: invalid parameter (need n >= 1 with n * 8 "
                        "bytes addressable, and in exp mode 0 < alpha <= 1)");
@@ -105,7 +107,7 @@ AccTraceObj_accumulate (AccTraceObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "p", NULL };
@@ -123,7 +125,7 @@ AccTraceObj_accumulate (AccTraceObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (p_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -135,6 +137,11 @@ AccTraceObj_accumulate (AccTraceObject *self, PyObject *args, PyObject *kwds)
     dp_acc_trace_accumulate (_jm_h, p, p_len);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (p_arr);
+      return NULL;
+    }
   Py_DECREF (p_arr);
   Py_RETURN_NONE;
 }
@@ -144,12 +151,12 @@ AccTraceObj_reset (AccTraceObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   dp_acc_trace_reset (self->handle);
@@ -161,7 +168,7 @@ AccTraceObj_value_max_out (AccTraceObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_acc_trace_value_max_out (self->handle));
@@ -172,7 +179,7 @@ AccTraceObj_value (AccTraceObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -205,7 +212,7 @@ AccTraceObj_value (AccTraceObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
           return NULL;
         }
       size_t _omax    = dp_acc_trace_value_max_out (self->handle);
@@ -220,7 +227,7 @@ AccTraceObj_value (AccTraceObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
           return NULL;
         }
       size_t n_out = dp_acc_trace_value (
@@ -258,7 +265,7 @@ AccTraceObj_value (AccTraceObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -283,7 +290,7 @@ AccTraceObj_value (AccTraceObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   size_t n_out = dp_acc_trace_value (self->handle, (size_t)n, _d0, _cap);
@@ -321,7 +328,7 @@ AccTraceObj_state_bytes (AccTraceObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_acc_trace_state_bytes (self->handle));
@@ -332,7 +339,7 @@ AccTraceObj_get_state (AccTraceObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   size_t    _n = dp_acc_trace_state_bytes (self->handle);
@@ -348,7 +355,7 @@ AccTraceObj_set_state (AccTraceObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -356,10 +363,14 @@ AccTraceObj_set_state (AccTraceObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_acc_trace_state_bytes (self->handle))
+  size_t _need = dp_acc_trace_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_acc_trace_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -374,7 +385,7 @@ AccTrace_getprop_n (AccTraceObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->n);
@@ -384,7 +395,7 @@ AccTrace_getprop_alpha (AccTraceObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble ((self->handle->alpha));
@@ -395,7 +406,7 @@ AccTrace_setprop_alpha (AccTraceObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -403,7 +414,7 @@ AccTrace_setprop_alpha (AccTraceObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return -1;
     }
   int _rc = dp_acc_trace_set_alpha (self->handle, v);
@@ -421,7 +432,7 @@ AccTrace_getprop_count (AccTraceObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -432,7 +443,7 @@ AccTrace_getprop_mode (AccTraceObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "AccTrace is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)((int)self->handle->mode));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Password-hashing primitives (lib/utils/hash.py) used by the dictionary-attack
@@ -71,6 +71,12 @@ class TestDbmsSpecificVectors(unittest.TestCase):
     def test_mysql_old(self):
         self.assertEqual(H.mysql_old_passwd("testpass", uppercase=True), "7DCDA0D57290B453")
 
+    def test_mysql_old_bytes_input(self):
+        # cracking workers always pass bytes (iterated as integers in case of Python 3)
+        self.assertEqual(H.mysql_old_passwd(b"testpass", uppercase=True), "7DCDA0D57290B453")
+        self.assertEqual(H.mysql_old_passwd(b"test\t pass", uppercase=True), "7DCDA0D57290B453")
+        self.assertEqual(H.mysql_old_passwd(b"p\xc3\xa4ss1", uppercase=False), "31d71e94777691ef")
+
     def test_postgres(self):
         self.assertEqual(H.postgres_passwd("testpass", "testuser", uppercase=False),
                          "md599e5ea7a6f7c3269995cba3927fd0093")
@@ -128,6 +134,27 @@ class TestMssqlUnicodePassword(unittest.TestCase):
         self.assertEqual(H.mssql_passwd("testpass", salt=salt, uppercase=False), expected)
 
 
+class TestLegacyNonAsciiPassword(unittest.TestCase):
+    # Note: expected values are (independently) calculated by the passlib
+    PASSWORD = u"p\xe4ss1"
+
+    def test_mssql_old(self):
+        self.assertEqual(H.mssql_old_passwd(self.PASSWORD.encode("utf8"), salt="f63e8730", uppercase=True), "0x0100F63E8730B160F3F82D3DB11948263592498F6ED5DDD66E51D702A5F24B10E956084556BED41A6CAEB69086DE")
+
+    def test_oracle_old(self):
+        self.assertEqual(H.oracle_old_passwd(self.PASSWORD.encode("utf8"), "system", uppercase=True), "09C90D374789681C")
+        self.assertEqual(H.oracle_old_passwd(u"\u017e".encode("utf8"), "a", uppercase=True), "E0D291AAB8154791")
+
+    def test_crypt_generic(self):
+        self.assertEqual(H.crypt_generic_passwd(self.PASSWORD.encode("utf8"), salt="wF"), "wFgsMvF8utbVo")
+
+    def test_fcrypt(self):
+        # used in case of missing stdlib crypt (e.g. Windows and Python >= 3.13)
+        from thirdparty.fcrypt.fcrypt import crypt
+        self.assertEqual(crypt(self.PASSWORD, "wF"), "wFgsMvF8utbVo")
+        self.assertEqual(crypt("testpass", "rl"), H.crypt_generic_passwd(b"testpass", salt="rl"))
+
+
 class TestHashRecognition(unittest.TestCase):
     def test_md5_generic(self):
         self.assertEqual(H.hashRecognition("179ad45c6ce2cb97cf1029e212046e81"), HASH.MD5_GENERIC)
@@ -141,6 +168,8 @@ class TestHashRecognition(unittest.TestCase):
     def test_crypt_generic(self):
         # Traditional DES crypt(3) (hashcat -m 1500); mixed-case is required by the heuristic
         self.assertEqual(H.hashRecognition("rl.3StKT.4T8M"), HASH.CRYPT_GENERIC)
+        for value in ("Administrator", "inetOrgPerson"):  # Note: ordinary words having the same length
+            self.assertIsNone(H.hashRecognition(value))
 
     def test_crypt_generic_single_case_is_none(self):
         # All-lower/all-upper 13-char values are too greedy to be trusted as crypt

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -13,6 +13,7 @@ from lib.core.common import Backend
 from lib.core.common import clearConsoleLine
 from lib.core.common import dataToStdout
 from lib.core.common import filterListValue
+from lib.core.common import foldIdentificatorCase
 from lib.core.common import getFileItems
 from lib.core.common import getPageWordSet
 from lib.core.common import hashDBWrite
@@ -40,7 +41,6 @@ from lib.core.exception import SqlmapNoneDataException
 from lib.core.settings import BRUTE_COLUMN_EXISTS_TEMPLATE
 from lib.core.settings import BRUTE_TABLE_EXISTS_TEMPLATE
 from lib.core.settings import METADB_SUFFIX
-from lib.core.settings import UPPER_CASE_DBMSES
 from lib.core.threads import getCurrentThreadData
 from lib.core.threads import runThreads
 from lib.request import inject
@@ -84,9 +84,6 @@ def tableExists(tableFile, regex=None):
 
     pushValue(conf.db)
 
-    if conf.db and Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-        conf.db = conf.db.upper()
-
     message = "which common tables (wordlist) file do you want to use?\n"
     message += "[1] default '%s' (press Enter)\n" % tableFile
     message += "[2] custom"
@@ -96,12 +93,12 @@ def tableExists(tableFile, regex=None):
         message = "what's the custom common tables file location?\n"
         tableFile = readInput(message) or tableFile
 
-    infoMsg = "performing table existence using items from '%s'" % tableFile
+    infoMsg = "checking table existence using items from '%s'" % tableFile
     logger.info(infoMsg)
 
-    tables = getFileItems(tableFile, lowercase=Backend.getIdentifiedDbms() in (DBMS.ACCESS,), unique=True)
+    tables = getFileItems(tableFile, lowercase=Backend.getIdentifiedDbms() in (DBMS.ACCESS, DBMS.PGSQL, DBMS.MONETDB, DBMS.CRATEDB), unique=True)
     tables.extend(_addPageTextWords())
-    tables = filterListValue(tables, regex)
+    tables = [foldIdentificatorCase(_) for _ in filterListValue(tables, regex)]
 
     for conf.db in (conf.db.split(',') if conf.db else [conf.db]):
         if conf.db and METADB_SUFFIX not in conf.db:
@@ -138,22 +135,19 @@ def tableExists(tableFile, regex=None):
                 else:
                     result = inject.checkBooleanExpression("%s" % safeStringFormat(BRUTE_TABLE_EXISTS_TEMPLATE, (randomInt(1), fullTableName)))
 
-                kb.locks.io.acquire()
+                with kb.locks.io:
+                    if result and table.lower() not in threadData.shared.unique:
+                        threadData.shared.files.append(table)
+                        threadData.shared.unique.add(table.lower())
 
-                if result and table.lower() not in threadData.shared.unique:
-                    threadData.shared.files.append(table)
-                    threadData.shared.unique.add(table.lower())
+                        if conf.verbose in (1, 2) and not conf.api:
+                            clearConsoleLine(True)
+                            infoMsg = "[%s] [INFO] retrieved: %s\n" % (time.strftime("%X"), unsafeSQLIdentificatorNaming(table))
+                            dataToStdout(infoMsg, True)
 
-                    if conf.verbose in (1, 2) and not conf.api:
-                        clearConsoleLine(True)
-                        infoMsg = "[%s] [INFO] retrieved: %s\n" % (time.strftime("%X"), unsafeSQLIdentificatorNaming(table))
-                        dataToStdout(infoMsg, True)
-
-                if conf.verbose in (1, 2):
-                    status = '%d/%d items (%d%%)' % (threadData.shared.count, threadData.shared.limit, round(100.0 * threadData.shared.count / threadData.shared.limit))
-                    dataToStdout("\r[%s] [INFO] tried %s" % (time.strftime("%X"), status), True)
-
-                kb.locks.io.release()
+                    if conf.verbose in (1, 2):
+                        status = '%d/%d items (%d%%)' % (threadData.shared.count, threadData.shared.limit, round(100.0 * threadData.shared.count / threadData.shared.limit))
+                        dataToStdout("\r[%s] [INFO] tried %s" % (time.strftime("%X"), status), True)
 
         try:
             runThreads(conf.threads, tableExistsThread, threadChoice=True)
@@ -202,9 +196,6 @@ def columnExists(columnFile, regex=None):
         errMsg = "missing table parameter"
         raise SqlmapMissingMandatoryOptionException(errMsg)
 
-    if conf.db and Backend.getIdentifiedDbms() in UPPER_CASE_DBMSES:
-        conf.db = conf.db.upper()
-
     result = inject.checkBooleanExpression(safeStringFormat(BRUTE_COLUMN_EXISTS_TEMPLATE, (randomStr(), randomStr())))
 
     if result:
@@ -213,24 +204,34 @@ def columnExists(columnFile, regex=None):
         errMsg += "to distinguish erroneous results)"
         raise SqlmapDataException(errMsg)
 
-    message = "which common columns (wordlist) file do you want to use?\n"
-    message += "[1] default '%s' (press Enter)\n" % columnFile
-    message += "[2] custom"
-    choice = readInput(message, default='1')
+    # Note: otherwise, (e.g.) '--dump -C foobar' would end up with the (found) columns from the wordlist
+    if conf.col and regex is None and not conf.commonColumns:
+        infoMsg = "checking existence of column(s) '%s'" % conf.col
+        logger.info(infoMsg)
 
-    if choice == '2':
-        message = "what's the custom common columns file location?\n"
-        columnFile = readInput(message) or columnFile
+        columns = conf.col.split(',')
+    else:
+        message = "which common columns (wordlist) file do you want to use?\n"
+        message += "[1] default '%s' (press Enter)\n" % columnFile
+        message += "[2] custom"
+        choice = readInput(message, default='1')
 
-    infoMsg = "checking column existence using items from '%s'" % columnFile
-    logger.info(infoMsg)
+        if choice == '2':
+            message = "what's the custom common columns file location?\n"
+            columnFile = readInput(message) or columnFile
 
-    columns = getFileItems(columnFile, unique=True)
-    columns.extend(_addPageTextWords())
-    columns = filterListValue(columns, regex)
+        infoMsg = "checking column existence using items from '%s'" % columnFile
+        logger.info(infoMsg)
+
+        columns = getFileItems(columnFile, unique=True)
+        columns.extend(_addPageTextWords())
+        columns = filterListValue(columns, regex)
+
+    columns = [foldIdentificatorCase(_) for _ in columns]
 
     for table in conf.tbl.split(','):
         table = safeSQLIdentificatorNaming(table, True)
+        tableKey = table
 
         if conf.db and METADB_SUFFIX not in conf.db and Backend.getIdentifiedDbms() not in (DBMS.SQLITE, DBMS.ACCESS, DBMS.FIREBIRD):
             table = "%s.%s" % (safeSQLIdentificatorNaming(conf.db), table)
@@ -262,21 +263,18 @@ def columnExists(columnFile, regex=None):
                 else:
                     result = inject.checkBooleanExpression(safeStringFormat(BRUTE_COLUMN_EXISTS_TEMPLATE, (column, table)))
 
-                kb.locks.io.acquire()
+                with kb.locks.io:
+                    if result:
+                        threadData.shared.files.append(column)
 
-                if result:
-                    threadData.shared.files.append(column)
+                        if conf.verbose in (1, 2) and not conf.api:
+                            clearConsoleLine(True)
+                            infoMsg = "[%s] [INFO] retrieved: %s\n" % (time.strftime("%X"), unsafeSQLIdentificatorNaming(column))
+                            dataToStdout(infoMsg, True)
 
-                    if conf.verbose in (1, 2) and not conf.api:
-                        clearConsoleLine(True)
-                        infoMsg = "[%s] [INFO] retrieved: %s\n" % (time.strftime("%X"), unsafeSQLIdentificatorNaming(column))
-                        dataToStdout(infoMsg, True)
-
-                if conf.verbose in (1, 2):
-                    status = "%d/%d items (%d%%)" % (threadData.shared.count, threadData.shared.limit, round(100.0 * threadData.shared.count / threadData.shared.limit))
-                    dataToStdout("\r[%s] [INFO] tried %s" % (time.strftime("%X"), status), True)
-
-                kb.locks.io.release()
+                    if conf.verbose in (1, 2):
+                        status = "%d/%d items (%d%%)" % (threadData.shared.count, threadData.shared.limit, round(100.0 * threadData.shared.count / threadData.shared.limit))
+                        dataToStdout("\r[%s] [INFO] tried %s" % (time.strftime("%X"), status), True)
 
         try:
             runThreads(conf.threads, columnExistsThread, threadChoice=True)
@@ -315,10 +313,10 @@ def columnExists(columnFile, regex=None):
 
             if conf.db not in kb.data.cachedColumns:
                 kb.data.cachedColumns[conf.db] = {}
-            kb.data.cachedColumns[conf.db][table] = columnData
+            kb.data.cachedColumns[conf.db][tableKey] = columnData
 
-            for _ in ((conf.db, table, item[0], item[1]) for item in columnData.items()):
-                if _ not in kb.brute.columns:
+            for _ in ((conf.db, tableKey, item[0], item[1]) for item in columnData.items()):
+                if _ not in kb.brute.columns and (not conf.col or regex is not None or conf.commonColumns):     # Note: otherwise, partial results would be resumed as the complete ones
                     kb.brute.columns.append(_)
 
     hashDBWrite(HASHDB_KEYS.KB_BRUTE_COLUMNS, kb.brute.columns, True)
@@ -338,7 +336,7 @@ def fileExists(pathFile):
         message = "what's the custom common files file location?\n"
         pathFile = readInput(message) or pathFile
 
-    infoMsg = "checking files existence using items from '%s'" % pathFile
+    infoMsg = "checking file existence using items from '%s'" % pathFile
     logger.info(infoMsg)
 
     paths = getFileItems(pathFile, unique=True)
@@ -376,21 +374,18 @@ def fileExists(pathFile):
             except SqlmapNoneDataException:
                 result = None
 
-            kb.locks.io.acquire()
+            with kb.locks.io:
+                if not isNoneValue(result):
+                    threadData.shared.files.append(result)
 
-            if not isNoneValue(result):
-                threadData.shared.files.append(result)
+                    if not conf.api:
+                        clearConsoleLine(True)
+                        infoMsg = "[%s] [INFO] retrieved: '%s'\n" % (time.strftime("%X"), path)
+                        dataToStdout(infoMsg, True)
 
-                if not conf.api:
-                    clearConsoleLine(True)
-                    infoMsg = "[%s] [INFO] retrieved: '%s'\n" % (time.strftime("%X"), path)
-                    dataToStdout(infoMsg, True)
-
-            if conf.verbose in (1, 2):
-                status = '%d/%d items (%d%%)' % (threadData.shared.count, threadData.shared.limit, round(100.0 * threadData.shared.count / threadData.shared.limit))
-                dataToStdout("\r[%s] [INFO] tried %s" % (time.strftime("%X"), status), True)
-
-            kb.locks.io.release()
+                if conf.verbose in (1, 2):
+                    status = '%d/%d items (%d%%)' % (threadData.shared.count, threadData.shared.limit, round(100.0 * threadData.shared.count / threadData.shared.limit))
+                    dataToStdout("\r[%s] [INFO] tried %s" % (time.strftime("%X"), status), True)
 
     try:
         runThreads(conf.threads, fileExistsThread, threadChoice=True)

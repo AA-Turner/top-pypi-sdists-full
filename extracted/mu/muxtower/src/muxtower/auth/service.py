@@ -2,8 +2,10 @@
 
 import hashlib
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
+from muxtower.auth.connections import OpenConnections, key_of
 from muxtower.auth.ports import CLI_TOKEN_NAME, DeviceToken, TokenRepository
 
 TOUCH_EVERY_SECONDS = 60
@@ -24,6 +26,7 @@ class TokenService:
         """`extra`: tokens that are not in the database, by name. `guessable`: those of them a person wrote, not
         muxtower: the only ones worth guessing (`auth/failed.py`)."""
         self.repo = repo
+        self.connections = OpenConnections()  # the streams open now: each ends with its token
         self.guessable = guessable
         # Tokens that live outside the table: the optional shared token.
         self.extra = {name: token for name, token in (extra or {}).items() if token}
@@ -52,8 +55,33 @@ class TokenService:
         """Not in the table, and there all the same: the command, the shared token."""
         return name == CLI_TOKEN_NAME or name in self.extra
 
+    def named(self, name: str) -> DeviceToken | None:
+        """The token that has this name now."""
+        if name in self.extra:
+            return DeviceToken(id=0, name=name, created_at=datetime.now(UTC), last_used_at=None)
+        return next((t for t in self.repo.list() if t.name == name), None)
+
+    def identity(self, token: DeviceToken) -> str:
+        """What tells this very token from any other, also from a later one of its name. Not for anybody to see: a
+        shared token's is its value, as it has no row."""
+        return self.extra.get(token.name) or " ".join(str(part) for part in key_of(token))
+
+    def still(self, token: DeviceToken) -> bool:
+        """Whether this very token is there yet, not another of its name."""
+        now = self.named(token.name)
+        return now is not None and now.id == token.id and (not now.id or now.created_at == token.created_at)
+
     def revoke(self, name: str) -> bool:
-        return self.repo.remove(name)
+        """Not inside a `Database.transaction`, which may still be rolled back: there `repo.remove`, and `ended` with
+        what it removed once that is committed."""
+        gone = self.repo.remove(name)
+        self.ended([gone] if gone else [])
+        return gone is not None
+
+    def ended(self, gone: Iterable[DeviceToken]) -> None:
+        """Every way a token goes comes by here, once it is gone for good: the connections opened with it end."""
+        for token in gone:
+            self.connections.end(token)
 
     def is_guessable(self, device: DeviceToken) -> bool:
         return device.id == 0 and device.name in self.guessable

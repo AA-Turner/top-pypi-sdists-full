@@ -19,7 +19,7 @@ from ...generated.live import LAST_EVENT_ID_HEADER, RETRY_MILLISECONDS, LiveEven
 from ..delivery.transport.streams import cut_stream
 from ..delivery.transport.transport import Transport
 from .query import to_query_parameters
-from .sse import SseFrame, read_frames
+from probe.foundation.sse import SseFrame, read_frames
 
 log = logging.getLogger("probe.events")
 

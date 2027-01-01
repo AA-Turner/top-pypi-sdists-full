@@ -1,5 +1,6 @@
+from collections.abc import Iterator
 from io import BytesIO
-from typing import Self, override
+from typing import NotRequired, Self, TypedDict, override
 
 from boto3.session import Session
 from mypy_boto3_s3.service_resource import Bucket
@@ -13,11 +14,25 @@ from pkgs.filesystem_utils.file_type_utils import (
     IncompatibleFileReferenceError,
 )
 
+from .bounded_file_source import (
+    BoundedFileSource,
+    FileListingEntry,
+    FileReadResult,
+    build_file_read_result,
+)
 from .directory_prefix import add_trailing_slash
 from .filesystem_session import FileSystemSession
 
 
-class S3Session(FileSystemSession):
+class _ListObjectsV2Parameters(TypedDict):
+    Bucket: str
+    Prefix: str
+    Delimiter: str
+    MaxKeys: int
+    ContinuationToken: NotRequired[str]
+
+
+class S3Session(FileSystemSession, BoundedFileSource):
     config: FileSystemS3Config
 
     def __init__(self, s3_config: FileSystemS3Config) -> None:
@@ -87,6 +102,40 @@ class S3Session(FileSystemSession):
         return filesystem_references
 
     @override
+    def list_file_pages(
+        self, directory: FileSystemFileReference, *, page_size: int
+    ) -> Iterator[tuple[FileListingEntry, ...]]:
+        assert self.bucket is not None, (
+            "call to list_file_pages on uninitialized s3 session"
+        )
+
+        prefix = add_trailing_slash(prefix=directory.filepath)
+        continuation_token: str | None = None
+        while True:
+            request_parameters: _ListObjectsV2Parameters = {
+                "Bucket": self.bucket.name,
+                "Prefix": prefix,
+                "Delimiter": "/",
+                "MaxKeys": page_size,
+            }
+            if continuation_token is not None:
+                request_parameters["ContinuationToken"] = continuation_token
+            response = self.bucket.meta.client.list_objects_v2(**request_parameters)
+            entries = tuple(
+                FileListingEntry(
+                    file_reference=FileSystemFileReference(object_dict["Key"]),
+                    modified_at=object_dict["LastModified"],
+                )
+                for object_dict in response.get("Contents", [])
+                if object_dict["Key"] != prefix
+            )
+            if entries:
+                yield entries
+            if not response.get("IsTruncated", False):
+                return
+            continuation_token = response["NextContinuationToken"]
+
+    @override
     def list_directories(self, dir_path: FileSystemObject) -> list[FileSystemObject]:
         if not isinstance(dir_path, FileSystemFileReference):
             raise IncompatibleFileReferenceError()
@@ -135,6 +184,23 @@ class S3Session(FileSystemSession):
             )
 
         return downloaded_files
+
+    @override
+    def read_file_bounded(
+        self, file_reference: FileSystemFileReference, *, max_bytes: int
+    ) -> FileReadResult:
+        assert self.bucket is not None, (
+            "call to read_file_bounded on uninitialized s3 session"
+        )
+
+        s3_object = self.bucket.Object(file_reference.filepath)
+        if s3_object.content_length == 0:
+            return build_file_read_result(file_data=b"", max_bytes=max_bytes)
+
+        response = s3_object.get(Range=f"bytes=0-{max_bytes}")
+        return build_file_read_result(
+            file_data=response["Body"].read(), max_bytes=max_bytes
+        )
 
     def _move_object(self, src_key: str, dest_key: str) -> None:
         assert self.bucket is not None, (

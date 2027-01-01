@@ -1,0 +1,59 @@
+name: Auto-merge Dependabot PR
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The squash subject decides whether a release is cut, and Dependabot
+      # titles a development-only transitive uv bump `fix:`. So it's worked out
+      # from uv.lock (scripts/squash-subject.py, taken from the base commit; the
+      # pull request's code is never checked out or run). Auto-merge keeps the
+      # subject it was armed with, so disarm first: a rebase can change the bump.
+      - name: Work out the squash subject
+        id: subject
+        run: |
+          gh pr merge --disable-auto "$PR_URL" || true
+          fetch() {
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/$1?ref=$2" > "$RUNNER_TEMP/$3"
+          }
+          fetch scripts/squash-subject.py "$BASE_SHA" squash-subject.py
+          fetch uv.lock "$BASE_SHA" base.lock
+          fetch uv.lock "$HEAD_SHA" head.lock
+          subject=$(python3 -I "$RUNNER_TEMP/squash-subject.py" "$TITLE" "$RUNNER_TEMP/base.lock" "$RUNNER_TEMP/head.lock")
+          echo "subject=$subject (#$NUMBER)" >> "$GITHUB_OUTPUT"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: |
+          set -euo pipefail
+          if out=$(gh pr merge --auto --squash --subject "$SUBJECT" "$PR_URL" 2>&1); then
+            echo "$out"; exit 0
+          fi
+          echo "$out" >&2
+          case "$out" in
+            *"is in unstable status"* | *"is in clean status"*)
+              state=$(gh pr view "$PR_URL" --json mergeStateStatus --jq .mergeStateStatus)
+              case "$state" in
+                UNSTABLE | CLEAN) gh pr merge --squash --subject "$SUBJECT" "$PR_URL" ;;
+                *) echo "Not merging directly: merge state is $state" >&2; exit 1 ;;
+              esac ;;
+            *) exit 1 ;;
+          esac
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          SUBJECT: ${{ steps.subject.outputs.subject }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

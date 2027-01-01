@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/bsonic-core", "crates/bsonic-py"]
+
+# The single version of the project: the Python package takes it from the binding crate.
+[workspace.package]
+version = "0.7.6"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/kalaspuff/bsonic"
+authors = ["Carl Oscar Aaro <hello@carloscar.com>"]
+
+[workspace.dependencies]
+bsonic-core = { path = "crates/bsonic-core", version = "0.7.6" }
+async-trait = "0.1"
+# The `bson` crate the driver uses (bson 3, selected by the driver's `bson-3` feature).
+bson = { version = "3.1", default-features = false, features = ["compat-3-0-0", "serde"] }
+# Regular expressions of the in-memory query engine (PCRE syntax: lookaround, backreferences).
+fancy-regex = { version = "0.21", default-features = false, features = ["std", "unicode", "perf"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+# The official MongoDB driver: connection strings, SRV, TLS, authentication, server selection,
+# pooling, sessions, retryable reads and writes. Since 3.11 its rustls's cryptography is
+# aws-lc-rs (it was ring), whose aws-lc-sys compiles AWS-LC's C code with the C compiler, and its
+# assembly on Windows x64 with NASM or, where NASM is missing, from the prebuilt objects it ships
+# (rustls turns on aws-lc-rs's `prebuilt-nasm`). Its default features select bson 2; `bson-3` and
+# `compat-3-3-0` select bson 3 instead.
+mongodb = { version = "3.11", default-features = false, features = [
+    "compat-3-3-0",
+    "bson-3",
+    "rustls-tls",
+    "dns-resolver",
+    "snappy-compression",
+    "zlib-compression",
+] }
+parking_lot = "0.13"
+pyo3 = "0.30"
+pythonize = "0.30"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "time", "sync", "macros"] }
+
+# Local/editable builds: optimized but quick to compile.
+[profile.release]
+lto = false
+codegen-units = 16
+strip = "symbols"
+
+# Published wheels (`maturin build --profile dist`): maximum optimization.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
+# Dependencies stay reasonably fast in debug builds and tests.
+[profile.dev.package."*"]
+opt-level = 1

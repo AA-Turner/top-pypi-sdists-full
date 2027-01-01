@@ -43,6 +43,15 @@ def open_ifc_file(ifc_file_path: str | os.PathLike) -> ifcopenshell.file:
     return ifcopenshell.open(path)
 
 
+def source_ifc_file(model, ifc_file_path: str | os.PathLike) -> ifcopenshell.file:
+    """The IFC file ``model`` was read from, opened: its reader's own, or ``ifc_file_path`` read again when that is
+    gone (a model from the parse cache, or read by the native reader)."""
+    store = getattr(model, "_ifc_store", None)
+    if store is not None and store.f is not None and store.ifc_file_path is not None:
+        return store.f
+    return open_ifc_file(ifc_file_path)
+
+
 @dataclass
 class IfcStore:
     ifc_file_path: pathlib.Path | os.PathLike = None
@@ -54,8 +63,15 @@ class IfcStore:
     writer: IfcWriter = None
     reader: IfcReader = None
     callback: Callable[[int, int], None] | None = None
+    #: One length unit of the file at ``ifc_file_path`` in the unit of ``f``: 1.0 unless ``f`` was
+    #: converted to the assembly's unit on load. What is read from the file on disk is scaled by it.
+    source_unit_scale: float = 1.0
     # The first section read under each name that was not that of its profile
     unnamed_sections: dict = field(default_factory=dict)
+    # Where the origin of a section is in its profile, or why it has none there, by the profile's id: while a file is read
+    profile_places: dict = field(default_factory=dict)
+    # The ids in ``f`` of the products read with a body that has their openings cut out already
+    cut_bodies: set[int] = field(default_factory=set)
 
     def __getstate__(self):
         # ifcopenshell.file, ifcopenshell.geom.settings and entity_instance
@@ -287,6 +303,19 @@ class IfcStore:
             header.organization = tuple(rec["organization"])
         header.originating_system = rec["originating_system"]
 
+    def use_units_of_assembly(self) -> None:
+        """Convert ``f`` to the length unit of the assembly, where it has another one."""
+        # Compare raw length scales rather than mapping to the Units
+        # enum — files in inches/feet (conversion-based units, e.g. the
+        # buildingSMART samples at scale 0.0254) have no enum member but
+        # convert_file_length_units handles them fine via ifcopenshell's
+        # unit entities.
+        unit_scale = calculate_unit_scale(self.f)  # meters per file length unit
+        target_scale = 0.001 if self.assembly.units == Units.MM else 1.0
+        if abs(unit_scale - target_scale) > 1e-9 * target_scale:
+            self.f = convert_file_length_units(self.f, self.assembly.units)
+            self.source_unit_scale = unit_scale / target_scale
+
     def load_ifc_content_from_file(
         self, ifc_file: str | os.PathLike | ifcopenshell.file = None, data_only=False, elements2part=None
     ) -> None:
@@ -305,6 +334,7 @@ class IfcStore:
             raise ValueError("Assembly must be attached before loading IFC content")
 
         self.reader = IfcReader(self)
+        self.cut_bodies.clear()  # ids of the file read before
 
         # Rebind the Assembly's guid to the IfcProject's stable GlobalId
         # so re-exports keep the same lineage anchor across roundtrips.
@@ -324,15 +354,7 @@ class IfcStore:
         if projects and getattr(projects[0], "GlobalId", None):
             self.assembly._guid = projects[0].GlobalId
 
-        # Compare raw length scales rather than mapping to the Units
-        # enum — files in inches/feet (conversion-based units, e.g. the
-        # buildingSMART samples at scale 0.0254) have no enum member but
-        # convert_file_length_units handles them fine via ifcopenshell's
-        # unit entities.
-        unit_scale = calculate_unit_scale(self.f)  # meters per file length unit
-        target_scale = 0.001 if self.assembly.units == Units.MM else 1.0
-        if abs(unit_scale - target_scale) > 1e-9 * target_scale:
-            self.f = convert_file_length_units(self.f, self.assembly.units)
+        self.use_units_of_assembly()
 
         from ada.cadit.ifc.read.geom.placement import shared_parent_placements
 
@@ -343,8 +365,10 @@ class IfcStore:
         self.reader.load_materials()
 
         # Load physical elements
+        self.profile_places = {}  # the ids are those of this file
         with shared_parent_placements():
             self.reader.load_objects(data_only=data_only, elements2part=elements2part)
+        self.profile_places = {}
 
         # Reconstruct pipes from IfcDistributionSystem groupings (segments were skipped above)
         self.reader.load_systems()

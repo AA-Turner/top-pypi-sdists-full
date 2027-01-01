@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Encoding / decoding / serialization round-trips and known vectors.
@@ -16,7 +16,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _testutils import bootstrap
+from _testutils import bootstrap, cpuTime, reset_dbms, set_dbms
 bootstrap()
 
 from lib.core.convert import (decodeHex, encodeHex, decodeBase64, encodeBase64,
@@ -65,6 +65,19 @@ class TestBase64(unittest.TestCase):
 
 
 class TestDecodeDbmsHexValue(unittest.TestCase):
+    def test_maxdb(self):
+        # HEX() of UNICODE columns is in UTF-16 (big-endian), while (e.g.) numbers are in ASCII
+        try:
+            set_dbms("SAP MaxDB")
+            self.assertEqual(decodeDbmsHexValue("010D0107017E002020AC"), u"\u010d\u0107\u017e \u20ac")
+            self.assertEqual(decodeDbmsHexValue("3132"), u"12")
+            self.assertEqual(decodeDbmsHexValue("002E6F225B57"), u"\u6f22\u5b57")
+            self.assertEqual(decodeDbmsHexValue("2E2E636166E9"), u".caf\xe9")
+            self.assertEqual(decodeDbmsHexValue("2E636166C3A9"), u"caf\xe9")
+            self.assertEqual(decodeDbmsHexValue(["20", "2E"]), [u" ", u""])
+        finally:
+            reset_dbms()
+
     # authoritative vectors taken from the function's own doctests
     def test_known_vectors(self):
         self.assertEqual(decodeDbmsHexValue("3132332031"), u"123 1")
@@ -73,6 +86,16 @@ class TestDecodeDbmsHexValue(unittest.TestCase):
         self.assertEqual(decodeDbmsHexValue("0x31003200330020003100"), u"123 1")
         self.assertEqual(decodeDbmsHexValue("313233203"), u"123 ?")             # odd length
         self.assertEqual(decodeDbmsHexValue(["0x31", "0x32"]), [u"1", u"2"])    # list input
+
+    def test_hana_surrogates(self):
+        # Note: characters outside of BMP are being stored as surrogate pairs (i.e. CESU-8)
+        set_dbms("SAP HANA")
+        try:
+            self.assertEqual(decodeDbmsHexValue("C3A161EDA0BDEDB880"), u"\xe1a\U0001f600")
+            self.assertEqual(decodeDbmsHexValue("616263"), u"abc")
+            self.assertEqual(decodeDbmsHexValue("61FF"), u"a\\xff")
+        finally:
+            reset_dbms()
 
     def test_ascii_roundtrip_property(self):
         for _ in range(1000):
@@ -94,6 +117,22 @@ class TestByteTextConversion(unittest.TestCase):
 
     def test_getords(self):
         self.assertEqual(getOrds(b"AB"), [65, 66])
+
+
+class TestTimeLimit(unittest.TestCase):
+    def test_limit(self):
+        import time
+        from lib.core.data import conf, kb
+
+        saved = conf.get("timeLimit"), kb.get("startTime"), kb.get("timeLimitReached")
+        try:
+            kb.startTime = time.time() - 10
+            for conf.timeLimit in (None, 0, -1, 100):   # Note: invalid (negative) one has to reach the validation of options
+                self.assertEqual(getUnicode("foo"), u"foo")
+            conf.timeLimit = 5
+            self.assertRaises(SystemExit, getUnicode, "foo")
+        finally:
+            conf.timeLimit, kb.startTime, kb.timeLimitReached = saved
 
 
 class TestJson(unittest.TestCase):
@@ -134,6 +173,17 @@ class TestSerialize(unittest.TestCase):
     def test_deserialize_accepts_bytes(self):
         # BigArray hands the serialized data back as bytes (off a compressed disk chunk)
         self.assertEqual(deserializeValue(getBytes(serializeValue([1, (2, 3)]))), [1, (2, 3)])
+
+
+class TestGetUnicodePerformance(unittest.TestCase):
+    def test_long_word(self):
+        """Note: used to be quadratic (i.e. minutes of CPU) for (e.g.) hex encoded content in a single line response"""
+
+        from lib.core.convert import getUnicode
+
+        start = cpuTime()
+        self.assertEqual(getUnicode(b"41" * 15000), u"41" * 15000)
+        self.assertLess(cpuTime() - start, 0.5)
 
 
 if __name__ == "__main__":

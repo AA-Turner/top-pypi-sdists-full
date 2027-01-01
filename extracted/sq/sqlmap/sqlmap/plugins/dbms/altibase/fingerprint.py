@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -68,7 +68,7 @@ class Fingerprint(GenericFingerprint):
         infoMsg = "testing %s" % DBMS.ALTIBASE
         logger.info(infoMsg)
 
-        # Reference: http://support.altibase.com/fileDownload.do?gubun=admin&no=228
+        # Reference: https://support.altibase.com/fileDownload.do?gubun=admin&no=228
         result = inject.checkBooleanExpression("CHOSUNG(NULL) IS NULL")
 
         if result:

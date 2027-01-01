@@ -1,0 +1,660 @@
+"""Provider-agnostic request and response models.
+
+Every provider maps its own payload onto these types, so swapping Nimble for Tavily or You.com does not change the
+shape of what callers get back. Anything a provider returns that has no home here is preserved verbatim under
+``SearchResult.extra`` / ``SearchResponse.raw`` for a search, ``ExtractedDocument.extra`` / ``ExtractResponse.raw``
+for an extract, and ``LiveDataResponse.extra`` / ``LiveDataResponse.raw`` for an Extract Template run. A browser
+session is the exception to "a call returns an answer": it returns a :class:`BrowserSession` describing a browser the
+caller then drives itself.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from importlib import import_module
+from typing import Annotated, Any, ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from web_router.types_cache_info import CacheInfoField
+from web_router.types_citation import Citation as Citation
+from web_router.types_cost import CostSourceField, CostUsd, ElapsedSeconds
+from web_router.types_data_api import DATA_API_SITE_DESCRIPTION, DATA_APIS_DESCRIPTION, DataApiMatch
+from web_router.types_decision import DECISION_DESCRIPTION
+from web_router.types_decision import DecisionAttempt as DecisionAttempt
+from web_router.types_decision import DecisionHop as DecisionHop
+from web_router.types_decision import DecisionRecord as DecisionRecord
+from web_router.types_errors import ExtractFailure as ExtractFailure
+from web_router.types_job import JobState as JobState
+from web_router.types_job import ResearchOutcome as ResearchOutcome
+from web_router.types_job import ResearchState as ResearchState
+from web_router.types_options import (
+    EXTRACT_PROFILE_DESCRIPTION,
+    MAX_RESULTS_DESCRIPTION,
+    RECENCY_DESCRIPTION,
+    SEARCH_DEPTH_DESCRIPTION,
+    SEARCH_EFFORT_DESCRIPTION,
+    SEARCH_INDEX_DESCRIPTION,
+    SERVED_ANYWHERE,
+    SERVED_INDEX_DESCRIPTION,
+    NonBlankText,
+    SafeSearchOption,
+    SafeSearchServed,
+)
+from web_router.types_options import ExtractFormat as ExtractFormat
+from web_router.types_options import Recency as Recency
+from web_router.types_options import ResearchEffort as ResearchEffort
+from web_router.types_options import SearchDepth as SearchDepth
+from web_router.types_options import SearchIndex as SearchIndex
+from web_router.types_page import PageFormat as PageFormat
+from web_router.types_page import PageLoadState as PageLoadState
+from web_router.types_page import PageSnapshot as PageSnapshot
+from web_router.types_page import PageState as PageState
+from web_router.types_page import Screenshot as Screenshot
+from web_router.types_page import Viewport as Viewport
+from web_router.types_provider import Provider as Provider
+from web_router.types_provider import provider_name as provider_name
+from web_router.types_vendor import NamesVendor
+
+
+class NormalizedRequest(BaseModel):
+    """What every normalized request has in common.
+
+    Each method has its own request model -- :class:`SearchRequest`, :class:`ExtractRequest` -- and they share only
+    this: a set of optional parameters a provider may or may not map, and an untranslated passthrough.
+    :meth:`SearchProvider.validate <web_router.SearchProvider.validate>` reads :meth:`specified_parameters` to
+    reject a request carrying options the chosen backend does not map.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    always_sent: ClassVar[frozenset[str]]
+    """Fields the provider handles itself, so never an option it declares support for."""
+
+    provider_options: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Passed straight through to the underlying provider call, untranslated.",
+    )
+
+    @classmethod
+    def normalized_parameters(cls) -> frozenset[str]:
+        """Every optional parameter a provider may declare support for.
+
+        Derived from the model rather than listed by hand, so adding a field is
+        enough to make it part of the shared surface.
+        """
+        return frozenset(cls.model_fields) - cls.always_sent
+
+    def specified_parameters(self) -> set[str]:
+        """Names of the optional parameters this request actually sets: to a value some backend may not serve."""
+        names = self.normalized_parameters()
+        return {name for name in names if getattr(self, name) not in (None, SERVED_ANYWHERE.get(name))}
+
+
+class SearchRequest(NormalizedRequest):
+    """A normalized search request.
+
+    Only :attr:`query` is required. A field left as ``None`` is not sent: each backend applies its own default.
+    """
+
+    always_sent: ClassVar[frozenset[str]] = frozenset({"query", "provider_options", "mode"})
+
+    query: Annotated[NonBlankText, Field(description="The search query.")]
+    max_results: Annotated[int | None, Field(default=None, ge=1, description=MAX_RESULTS_DESCRIPTION)] = None
+    search_depth: SearchDepth | None = Field(default=None, description=SEARCH_DEPTH_DESCRIPTION)
+    include_domains: list[str] | None = Field(default=None, description="Restrict results to these domains.")
+    exclude_domains: list[str] | None = Field(default=None, description="Drop results from these domains.")
+    country: str | None = Field(default=None, description="Country code for geo-targeting, e.g. 'US'.")
+    locale: str | None = Field(default=None, description="Language code, e.g. 'en'.")
+    recency: Recency | None = Field(default=None, description=RECENCY_DESCRIPTION)
+    effort: ResearchEffort | None = Field(default=None, description=SEARCH_EFFORT_DESCRIPTION)
+    index: SearchIndex | None = Field(default=None, description=SEARCH_INDEX_DESCRIPTION)
+    safe_search: SafeSearchOption = None
+    mode: str | None = Field(default=None, description="The vendor mode a pinned id set, e.g. 'exa-instant+lite'.")
+
+
+ALWAYS_SENT = SearchRequest.always_sent
+"""Fields every search provider handles itself: the query, the vendor mode a pin set, and the passthrough."""
+
+NORMALIZED_PARAMETERS: frozenset[str] = SearchRequest.normalized_parameters()
+"""Every optional parameter a search provider may declare support for."""
+
+
+class ExtractRequest(NormalizedRequest):
+    """A normalized extract request.
+
+    Only :attr:`urls` is required. :attr:`format` left as ``None`` means ``EXTRACT_DEFAULT_FORMAT`` (markdown)
+    from every backend that can return it, and that backend's own default from one that cannot (Exa's text);
+    :attr:`ExtractedDocument.format` names which came back. :attr:`profile` is the same saved identity a
+    :class:`BrowserRequest` starts from, so a login made in a browser session serves the fetches that follow it.
+    """
+
+    always_sent: ClassVar[frozenset[str]] = frozenset({"urls", "provider_options", "mode"})
+
+    urls: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, description="The URLs to fetch, in the order the documents come back."),
+    ]
+    format: ExtractFormat | None = Field(default=None, description="Which representation of each page to return.")
+    profile: str | None = Field(default=None, description=EXTRACT_PROFILE_DESCRIPTION)
+    mode: str | None = Field(default=None, description="The vendor mode a pinned id set, e.g. 'tavily-advanced'.")
+
+
+EXTRACT_ALWAYS_SENT = ExtractRequest.always_sent
+"""Fields every extract provider handles itself: the URLs, the vendor mode a pin set, and the passthrough."""
+
+EXTRACT_PARAMETERS: frozenset[str] = ExtractRequest.normalized_parameters()
+"""Every optional parameter an extract provider may declare support for."""
+
+EXTRACT_FORMAT_ONLY: frozenset[str] = frozenset({"format"})
+"""The ``supported_parameters`` of an extract provider that maps ``format`` and no other option."""
+
+
+class SearchResult(BaseModel):
+    """A single result, normalized across providers."""
+
+    # Unknown keys are a provider bug: anything unmapped belongs in `extra`.
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    title: str = ""
+    description: str = Field(
+        default="",
+        description=(
+            "A snippet of at most 500 characters: the backend's own when it sends one, otherwise the head of "
+            "the page body. Each backend's mapping cuts it, so it never repeats the full text in `content`."
+        ),
+    )
+    content: str = Field(
+        default="",
+        description=(
+            "The fullest text available for this result: the page body when the provider "
+            "returned one, otherwise the description. Empty only when there is no text at all."
+        ),
+    )
+    score: float | None = Field(default=None, description="Provider relevance score, when one is given.")
+    published_date: str | None = None
+    extra: dict[str, Any] = Field(
+        default_factory=dict, description="Provider-specific fields with no normalized equivalent."
+    )
+
+
+class SearchResponse(NamesVendor, BaseModel):
+    """The result of one search, tagged with the provider that served it."""
+
+    # Unknown keys are a provider bug: the untouched payload belongs in `raw`.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    query: str
+    results: list[SearchResult] = Field(default_factory=list)
+    answer: str | None = Field(default=None, description="Synthesized answer, when the provider returned one.")
+    index: SearchIndex | None = Field(default=None, description=SERVED_INDEX_DESCRIPTION)
+    request_id: str | None = None
+    raw: dict[str, Any] | None = Field(default=None, description="The provider's untouched response payload.")
+    decision: DecisionRecord | None = Field(default=None, description=DECISION_DESCRIPTION)
+    elapsed_s: ElapsedSeconds = None
+    cost_usd: CostUsd = None
+    cost_source: CostSourceField = None
+    safe_search: SafeSearchServed = None
+    data_apis: list[DataApiMatch] = Field(default_factory=list, description=DATA_APIS_DESCRIPTION)
+    cache: CacheInfoField = None
+
+    def __len__(self) -> int:
+        return len(self.results)
+
+    def _served(self, provider: str, request: SearchRequest) -> SearchResponse:
+        """This answer naming the request's index, when ``provider`` itself gave it: a chain's keeps its member's."""
+        return self.model_copy(update={"index": request.index}) if request.index and self.provider == provider else self
+
+    @property
+    def urls(self) -> list[str]:
+        """Every result URL, in rank order."""
+        return [result.url for result in self.results]
+
+
+class ExtractedDocument(BaseModel):
+    """One fetched page, normalized across providers."""
+
+    # Unknown keys are a provider bug: anything unmapped belongs in `extra`.
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    title: str = Field(default="", description="The page title, from the provider or the page's title, og:title or H1.")
+    content: str = Field(default="", description="The page body, in the representation :attr:`format` names.")
+    format: ExtractFormat | None = Field(
+        default=None,
+        description=(
+            "Which representation :attr:`content` holds -- the one asked for, or, when none was, "
+            "markdown wherever the backend can return it and its own default where it cannot. "
+            "Never a guess: a provider that cannot return the requested format raises instead."
+        ),
+    )
+    status_code: int | None = Field(default=None, description="The fetched page's HTTP status, when reported.")
+    published_date: str | None = None
+    warnings: list[str] = Field(
+        default_factory=list, description="What looked off about a page that came back, such as a near-empty body."
+    )
+    extra: dict[str, Any] = Field(
+        default_factory=dict, description="Provider-specific fields with no normalized equivalent."
+    )
+    data_apis: list[DataApiMatch] = Field(default_factory=list, description=DATA_API_SITE_DESCRIPTION)
+    cache: CacheInfoField = None
+
+
+class ExtractResponse(NamesVendor, BaseModel):
+    """The result of one extract call, tagged with the provider that served it.
+
+    Extracting several URLs can partly succeed: what came back is in :attr:`documents`, and every URL that
+    did not is in :attr:`failures` with the reason. A call where *nothing* came back raises instead, so a
+    failure is never something you have to go looking for.
+    """
+
+    # Unknown keys are a provider bug: the untouched payload belongs in `raw`.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    documents: list[ExtractedDocument] = Field(default_factory=list)
+    failures: list[ExtractFailure] = Field(default_factory=list)
+    request_id: str | None = Field(
+        default=None,
+        description=(
+            "The provider's id for the request. Backends that take one URL per call issue one id "
+            "per document; the first is reported here and all of them are in :attr:`raw`."
+        ),
+    )
+    raw: list[dict[str, Any]] | None = Field(
+        default=None,
+        description=(
+            "The provider's untouched response payloads, one per API call -- a single entry for a "
+            "backend that takes every URL at once, one per URL for a backend that does not."
+        ),
+    )
+    decision: DecisionRecord | None = Field(default=None, description=DECISION_DESCRIPTION)
+    elapsed_s: ElapsedSeconds = None
+    cost_usd: CostUsd = None
+    cost_source: CostSourceField = None
+
+    def __len__(self) -> int:
+        return len(self.documents)
+
+    @property
+    def urls(self) -> list[str]:
+        """Every document URL, in the order they were asked for."""
+        return [document.url for document in self.documents]
+
+
+_MOVED = {"BrowseProgress": "browse"} | dict.fromkeys(("BenchmarkRun", "BenchmarkReport"), "benchmark")
+_MOVED |= dict.fromkeys(("ExtractBenchmarkRun", "ExtractBenchmarkReport"), "benchmark")
+
+
+def __getattr__(name: str) -> Any:
+    """A moved model's old path: its ``types_*`` module imports this one, so it cannot be imported at the top."""
+    if name in _MOVED:
+        return getattr(import_module(f"web_router.types_{_MOVED[name]}"), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+class ResearchRequest(NormalizedRequest):
+    """A normalized research request.
+
+    Only :attr:`query` is required. Setting :attr:`output_schema` asks for a structured answer instead of prose, and
+    adding :attr:`records` on top of it turns the run into an enrichment: the same schema, filled in once per record you
+    already hold.
+    """
+
+    always_sent: ClassVar[frozenset[str]] = frozenset({"query", "provider_options"})
+
+    query: Annotated[NonBlankText, Field(description="The question, or the instructions for the run.")]
+    output_schema: dict[str, Any] | None = Field(
+        default=None,
+        description="JSON Schema the answer must conform to. Unset asks for prose instead.",
+    )
+    records: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Partial records to enrich, each shaped like `output_schema`. Unset researches the query alone.",
+    )
+    effort: ResearchEffort | None = Field(default=None, description="How much work the run should do.")
+    include_domains: list[str] | None = Field(default=None, description="Restrict sources to these domains.")
+    exclude_domains: list[str] | None = Field(default=None, description="Keep these domains out of the sources.")
+
+
+RESEARCH_ALWAYS_SENT = ResearchRequest.always_sent
+"""Fields every research provider handles itself: the query, and the untranslated passthrough."""
+
+RESEARCH_PARAMETERS: frozenset[str] = ResearchRequest.normalized_parameters()
+"""Every optional parameter a research provider may declare support for."""
+
+
+class ResearchResponse(NamesVendor, BaseModel):
+    """The result of one research run, tagged with the provider that served it.
+
+    A run answers in prose, in structure, or in both: :attr:`answer` holds the
+    prose and :attr:`structured` the object matching the schema that was asked
+    for. Which of them is set follows from the request, and
+    :attr:`citations` backs whichever came back.
+    """
+
+    # Unknown keys are a provider bug: the untouched payloads belong in `raw`.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    query: str
+    answer: str | None = Field(default=None, description="The prose answer, when the run produced one.")
+    structured: dict[str, Any] | list[Any] | None = Field(
+        default=None,
+        description="The structured answer, conforming to the schema that was asked for.",
+    )
+    citations: list[Citation] = Field(default_factory=list)
+    outcome: ResearchOutcome = Field(
+        default="complete",
+        description="Whether the backend finished the work or said it stopped early.",
+    )
+    request_id: str | None = Field(default=None, description="The backend's own id for the run.")
+    raw: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="The provider's untouched payloads, one per call the run took.",
+    )
+    decision: DecisionRecord | None = Field(default=None, description=DECISION_DESCRIPTION)
+    elapsed_s: ElapsedSeconds = None
+    cost_usd: CostUsd = None
+    cost_source: CostSourceField = None
+
+    @property
+    def urls(self) -> list[str]:
+        """Every cited URL, in the order the backend gave them, without repeats."""
+        return list(dict.fromkeys(citation.url for citation in self.citations))
+
+
+class ResearchProgress(BaseModel):
+    """Where one research run stands, and its answer once it has one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str = Field(description="The backend's id for this run, which is what a later poll is keyed on.")
+    state: ResearchState
+    response: ResearchResponse | None = Field(
+        default=None,
+        description="The answer. Set exactly when `state` is 'completed'.",
+    )
+    detail: str | None = Field(
+        default=None,
+        description="Whatever the backend said about this state -- an error message, a progress note.",
+    )
+
+    @property
+    def is_terminal(self) -> bool:
+        """Whether this run has stopped, one way or another."""
+        return self.state not in ("queued", "running")
+
+
+BrowserState = Literal["starting", "running", "released", "expired", "failed"]
+"""Where a browser session currently is.
+
+``starting`` and ``running`` are the two live states; a session in any of the
+other three is gone and will not come back. ``released`` means somebody ended
+it, ``expired`` that the backend ended it on a timeout.
+"""
+
+
+StealthLevel = Literal["off", "low", "high"]
+"""How hard a browser backend works to hide that the session is automated.
+
+- ``off``: no stealth, asked for explicitly -- for a backend that applies some by default.
+- ``low``: the backend's standard stealth.
+- ``high``: the strongest it has, which is often plan-gated.
+
+Unset sends nothing, and the backend keeps its own default. There are three
+because no backend has more than two stealth tiers; another level is added only
+when a backend can tell it apart from these. A backend that cannot serve the
+level asked for raises :class:`~web_router.exceptions.UnsupportedParameterError`
+rather than serving another one under its name.
+"""
+
+
+class BrowserRequest(NormalizedRequest):
+    """A normalized request for a browser session.
+
+    Every field is optional. Fields left as ``None`` are omitted from the
+    provider call, with one exception: :attr:`timeout`, which the
+    :class:`~web_router.BrowserProvider` fills in from
+    :data:`~web_router.constants.BROWSER_TIMEOUT` when the backend maps it,
+    because a session nobody remembered to end is billed until it times out.
+    """
+
+    always_sent: ClassVar[frozenset[str]] = frozenset({"provider_options"})
+
+    proxy_country: str | None = Field(
+        default=None,
+        description="ISO 3166-1 alpha-2 code of the country the session's traffic exits from, in either case.",
+    )
+    stealth: StealthLevel | None = Field(default=None, description="How hard the backend hides the automation.")
+    solve_captchas: bool | None = Field(default=None, description="Solve CAPTCHAs; `local`: named sites only.")
+    profile: str | None = Field(default=None, description="The backend's id for a saved profile to start from.")
+    persist_profile: bool | None = Field(
+        default=None,
+        description="Save the session's cookies and storage back to `profile` when it ends.",
+    )
+    timeout: Annotated[
+        float | None,
+        Field(default=None, gt=0, description="Seconds the session may live, however busy it is."),
+    ] = None
+    idle_timeout: Annotated[
+        float | None,
+        Field(default=None, gt=0, description="Seconds the session may sit unused before the backend ends it."),
+    ] = None
+    viewport: Viewport | None = Field(default=None, description="The size of the page the session renders.")
+    headless: bool | None = Field(default=None, description="Run without a visible window.")
+
+
+BROWSER_ALWAYS_SENT = BrowserRequest.always_sent
+"""Fields every browser provider handles itself: only the untranslated passthrough."""
+
+BROWSER_PARAMETERS: frozenset[str] = BrowserRequest.normalized_parameters()
+"""Every optional parameter a browser provider may declare support for."""
+
+FieldPath = tuple[str, ...]
+"""Where a field sits in a JSON body: one key for a top-level field, one per level for a nested one."""
+
+
+class _RequestValue(Enum):
+    REQUEST_VALUE = "request-value"
+
+
+REQUEST_VALUE = _RequestValue.REQUEST_VALUE
+"""Stands for the request's own value inside a :class:`BrowserField`, wherever in the field it goes."""
+
+
+@dataclass(frozen=True)
+class BrowserField:
+    """Every field one option sets in a browser API's body, for an option a single path cannot carry.
+
+    A browser provider's field table maps each option it sends to one of three
+    rows, and ``build_browser_payload`` places what each produces:
+
+    - a path, ``("session", "timeout")``: the request's value goes there;
+    - a lookup, ``{"low": {("useStealth",): True}, ...}``: the value picks the
+      fields to set, and a value the lookup does not list is never sent;
+    - a :class:`BrowserField`, which sets every field in :attr:`sets` --
+      ``{("useProxy",): True, ("proxyCountry",): REQUEST_VALUE}`` turns a proxy
+      on and names its country in one row.
+    """
+
+    sets: Mapping[FieldPath, Any]
+    """Path -> what goes there: a literal, or :data:`REQUEST_VALUE`, alone or at any depth in a dict, list or tuple.
+
+    Each value is placed whole, so no two paths may meet: one path inside
+    another, or the same path twice across rows, is a table bug and raises.
+    """
+
+    case: Literal["upper", "lower"] | None = None
+    """The case a text value is sent in -- a country code, say, for an API that takes one case only.
+
+    Only for an option whose value is text; set on any other, it raises rather than being skipped.
+    """
+
+
+BrowserFieldRow = FieldPath | Mapping[Any, Mapping[FieldPath, Any]] | BrowserField
+"""One option's row in a browser provider's field table: a path, a lookup, or a :class:`BrowserField`."""
+
+
+class BrowserSession(NamesVendor, BaseModel):
+    """One open browser session, as the backend described it.
+
+    :attr:`cdp_url` is a credential -- whoever holds it drives the browser, and
+    some backends put the account's API key in it -- so it is a ``SecretStr``
+    that prints as asterisks, and :attr:`raw`, which may repeat it, is kept out
+    of both ``repr`` and ``model_dump()``. Read it with ``cdp_url.get_secret_value()``, or from
+    :attr:`BrowserHandle.cdp_url <web_router.BrowserHandle.cdp_url>`. :attr:`control_url`
+    is a credential for the same reason and kept the same way.
+    """
+
+    # Unknown keys are a provider bug: the untouched payload belongs in `raw`.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    session_id: str = Field(description="The backend's id for this session, which a release is keyed on.")
+    cdp_url: SecretStr = Field(description="The Chrome DevTools Protocol endpoint to connect a driver to.")
+    live_view_url: str | None = Field(
+        default=None,
+        description="A page that shows the session as it runs, when the backend offers one that grants no control.",
+    )
+    control_url: SecretStr | None = Field(
+        default=None,
+        description=(
+            "A page where a person can see and drive the session -- to log in, say -- when the backend returns one "
+            "on open. A credential, like `cdp_url`. Read it through the handle's `control_url()`, which also asks "
+            "a backend that hands it out only on request."
+        ),
+    )
+    expires_at: datetime | None = Field(
+        default=None,
+        description="When the backend will end the session on its own, when it says.",
+    )
+    raw: dict[str, Any] | None = Field(
+        default=None,
+        repr=False,
+        # Out of model_dump() too, not just repr: a session serialized into a
+        # log or an API response would otherwise carry the key-bearing URL.
+        exclude=True,
+        description="The provider's untouched response payload. Read it as an attribute; it is never serialized.",
+    )
+
+
+BrowseOutcome = Literal["complete", "partial"]
+"""Whether a finished browse task did all it was asked, or said it stopped early.
+
+``partial`` only when the backend itself said so, as for research. None of the built-in task backends reports an
+early stop that can be told apart from a finished run -- Skyvern's ``timed_out`` cannot distinguish its step limit
+from its clock, and Browser Use's ``isSuccess`` is its agent's opinion of its own answer -- so each of them answers
+``complete``. Reading either signal as ``partial`` would be the router inventing a verdict the backend did not give.
+"""
+
+
+class BrowseRequest(NormalizedRequest):
+    """A normalized browse task: instructions for an agent driving a hosted browser.
+
+    Only :attr:`task` is required. :attr:`start_url` is optional in the model but not on every backend -- one
+    that cannot find its own way to a first page raises :class:`~web_router.MissingParameterError` before the task
+    starts rather than having the URL folded into the task text. There is no ``model`` field: the LLM behind one
+    vendor's agent is not comparable to another's, so it is a vendor mode (``browser-use:browser-use-o3``).
+    """
+
+    always_sent: ClassVar[frozenset[str]] = frozenset({"task", "provider_options", "mode"})
+
+    task: Annotated[NonBlankText, Field(description="What the agent should do, in plain words.")]
+    start_url: str | None = Field(default=None, description="The page the agent starts on.")
+    output_schema: dict[str, Any] | None = Field(
+        default=None,
+        description="JSON Schema the answer must conform to. Unset asks for prose instead.",
+    )
+    max_steps: Annotated[
+        int | None,
+        Field(default=None, ge=1, description="Upper bound on the actions the agent may take."),
+    ] = None
+    allowed_domains: Annotated[
+        list[Annotated[str, Field(min_length=1)]] | None,
+        # An empty list would read as "no domain allowed" to one backend and
+        # "no restriction" to another, so it is refused rather than guessed at.
+        Field(default=None, min_length=1, description="Keep the agent on these domains."),
+    ] = None
+    mode: str | None = Field(default=None, description="The vendor mode a pinned id set, e.g. 'skyvern-2.0'.")
+
+
+BROWSE_ALWAYS_SENT = BrowseRequest.always_sent
+"""Fields every browse provider handles itself: the task, the vendor mode a pin set, and the passthrough."""
+
+BROWSE_PARAMETERS: frozenset[str] = BrowseRequest.normalized_parameters()
+"""Every optional parameter a browse provider may declare support for."""
+
+
+class BrowseStep(BaseModel):
+    """One action the agent reported taking.
+
+    Only what the backend reported: a task whose backend returns no step list
+    has an empty :attr:`BrowseResponse.steps`, never one reconstructed from the
+    final answer. There is no step number -- the list is in the order the
+    backend gave, and a backend's own numbering, when it has one, is in
+    :attr:`extra`.
+    """
+
+    # Unknown keys are a provider bug: anything unmapped belongs in `extra`.
+    model_config = ConfigDict(extra="forbid")
+
+    action: str | None = Field(default=None, description="What the agent did, in the backend's words.")
+    url: str | None = Field(default=None, description="The page the step happened on, when reported.")
+    detail: str | None = Field(default=None, description="The agent's own note on the step -- its reasoning, a result.")
+    screenshot_url: str | None = Field(default=None, description="A screenshot taken at this step, when reported.")
+    extra: dict[str, Any] = Field(
+        default_factory=dict, description="Provider-specific fields with no normalized equivalent."
+    )
+
+
+class BrowseResponse(NamesVendor, BaseModel):
+    """The result of one browse task, tagged with the provider that served it.
+
+    Like a research run, a task answers in prose, in structure, or both:
+    :attr:`answer` holds the prose and :attr:`structured` the object matching
+    the schema that was asked for. :attr:`raw` is kept out of ``repr`` and
+    ``model_dump()``, as :attr:`BrowserSession.raw` is, because a task payload
+    can carry the URL of the session the agent ran in. A backend's live-view
+    URL stays there too: it grants control of the browser without a key, and is
+    no use once the task has finished.
+    """
+
+    # Unknown keys are a provider bug: the untouched payloads belong in `raw`.
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    task: str
+    answer: str | None = Field(default=None, description="The prose answer, when the task produced one.")
+    structured: dict[str, Any] | list[Any] | None = Field(
+        default=None,
+        description="The structured answer, conforming to the schema that was asked for.",
+    )
+    steps: list[BrowseStep] = Field(default_factory=list, description="The actions the backend reported, in order.")
+    outcome: BrowseOutcome = Field(
+        default="complete",
+        description="Whether the backend finished the task or said it stopped early.",
+    )
+    request_id: str | None = Field(default=None, description="The backend's own id for the task.")
+    recording_url: str | None = Field(
+        default=None,
+        description="A recording of the task, when the backend returned one.",
+    )
+    raw: list[dict[str, Any]] | None = Field(
+        default=None,
+        repr=False,
+        exclude=True,
+        description=(
+            "The provider's untouched payloads, one per call the task took. Read it as an attribute; "
+            "it is never serialized."
+        ),
+    )
+    decision: DecisionRecord | None = Field(default=None, description=DECISION_DESCRIPTION)
+    elapsed_s: ElapsedSeconds = None
+    cost_usd: CostUsd = None
+    cost_source: CostSourceField = None

@@ -20,8 +20,8 @@ from xsdata.models.config import (
     OutputFormat,
 )
 from xsdata.models.enums import Tag
-from xsdata.utils import collections, namespaces, text
-from xsdata.utils.objects import literal_value
+from xsdata.utils import collections, docstrings, namespaces, text
+from xsdata.utils.objects import literal_value, rename_type
 
 
 class Code(str):
@@ -37,7 +37,9 @@ class Filters:
     FACTORY_KEY = "default_factory"
 
     __slots__ = (
+        "aliases",
         "class_case",
+        "class_names",
         "class_safe_prefix",
         "constant_case",
         "constant_safe_prefix",
@@ -48,6 +50,7 @@ class Filters:
         "field_safe_prefix",
         "format",
         "generic_collections",
+        "ignore_restrictions",
         "import_patterns",
         "max_line_length",
         "module_case",
@@ -60,10 +63,12 @@ class Filters:
 
     def __init__(self, config: GeneratorConfig):
         """Initialize the filters."""
-        self.substitutions: dict[ObjectType, dict[str, str]] = defaultdict(dict)
+        self.substitutions: dict[ObjectType, dict[re.Pattern, str]] = defaultdict(dict)
         for sub in config.substitutions.substitution:
-            self.substitutions[sub.type][sub.search] = sub.replace
+            self.substitutions[sub.type][re.compile(sub.search)] = sub.replace
 
+        self.aliases: dict[str, str] = {}
+        self.class_names: dict[str, str] = {}
         self.import_patterns: dict[str, dict[str, set[str]]] = defaultdict(
             lambda: defaultdict(set)
         )
@@ -100,6 +105,7 @@ class Filters:
         self.docstring_style: DocstringStyle = config.output.docstring_style
         self.max_line_length: int = config.output.max_line_length
         self.generic_collections: bool = config.output.generic_collections
+        self.ignore_restrictions: bool = config.output.ignore_restrictions
         self.relative_imports: bool = config.output.relative_imports
         self.format = config.output.format
 
@@ -138,9 +144,11 @@ class Filters:
                 "format_metadata": self.format_metadata,
                 "type_name": self.type_name,
                 "text_wrap": self.text_wrap,
-                "clean_docstring": self.clean_docstring,
+                "clean_docstring": docstrings.clean,
+                "unwrap_docstring": docstrings.unwrap,
                 "import_module": self.import_module,
                 "import_class": self.import_class,
+                "imported": self.imported,
                 "post_meta_hook": self.post_meta_hook,
             }
         )
@@ -164,14 +172,31 @@ class Filters:
 
         args.append("kw_only=True")
 
-        return f"@dataclass({', '.join(args)})" if args else "@dataclass"
+        return f"@dataclass({', '.join(args)})"
+
+    def alias_imports(self, names: set[str]) -> None:
+        """Alias the default imports that share a name with a class or field."""
+        imports = set().union(*self.import_patterns.values())
+        self.aliases = {name: f"{name}_" for name in names & imports}
+
+    def imported(self, name: str) -> str:
+        """Return the name of a default import in the current module."""
+        return self.aliases.get(name, name)
+
+    def literal(self, value: Any) -> str:
+        """Return the value for code generation, with the import aliases."""
+        name = type(value).__name__
+        return rename_type(literal_value(value), name, self.imported(name))
 
     def class_params(self, obj: Class) -> Iterator[tuple[str, str]]:
         """Yield the class variables with their docstring text."""
         is_enum = obj.is_enumeration
         for attr in obj.attrs:
             name = attr.name
-            docstring = self.clean_docstring(attr.help)
+            docstring = docstrings.clean(attr.help)
+            if re.match(docstrings.MARKER, docstring):
+                docstring = f"\n\n{docstring}"
+
             if is_enum:
                 yield self.constant_name(name, obj.name), docstring
             else:
@@ -191,9 +216,14 @@ class Filters:
         Returns:
             The final class name
         """
-        name = self.apply_substitutions(name, ObjectType.CLASS)
-        name = self.safe_name(name, self.class_safe_prefix, self.class_case)
-        return self.apply_substitutions(name, ObjectType.CLASS)
+        result = self.class_names.get(name)
+        if result is None:
+            result = self.apply_substitutions(name, ObjectType.CLASS)
+            result = self.safe_name(result, self.class_safe_prefix, self.class_case)
+            result = self.apply_substitutions(result, ObjectType.CLASS)
+            self.class_names[name] = result
+
+        return result
 
     def class_bases(self, obj: Class, class_name: str) -> list[str]:
         """Return a list of base class names."""
@@ -203,10 +233,8 @@ class Filters:
         for ext in self.extensions[ExtensionType.CLASS]:
             is_valid = not derived or ext.apply_if_derived
             if is_valid and ext.pattern.match(class_name):
-                if ext.prepend:
-                    bases.insert(0, ext.func_name)
-                else:
-                    bases.append(ext.func_name)
+                index = 0 if ext.prepend else len(bases)
+                bases.insert(index, self.imported(ext.func_name))
 
         return collections.unique_sequence(bases)
 
@@ -252,17 +280,15 @@ class Filters:
                 and ext.pattern.match(class_name)
                 and self._parent_match(ext, obj)
             ):
-                if ext.prepend:
-                    annotations.insert(0, f"@{ext.func_name}")
-                else:
-                    annotations.append(f"@{ext.func_name}")
+                index = 0 if ext.prepend else len(annotations)
+                annotations.insert(index, f"@{self.imported(ext.func_name)}")
 
         return collections.unique_sequence(annotations)
 
     def apply_substitutions(self, name: str, obj_type: ObjectType) -> str:
         """Apply name substitutions by obj type."""
         for search, replace in self.substitutions[obj_type].items():
-            name = re.sub(search, replace, name)
+            name = search.sub(replace, name)
 
         return name
 
@@ -285,7 +311,8 @@ class Filters:
                 kwargs[self.DEFAULT_KEY] = None
 
         if default_value is not False and not attr.is_prohibited:
-            key = self.FACTORY_KEY if attr.is_factory else self.DEFAULT_KEY
+            is_factory = attr.is_factory and default_value is not None
+            key = self.FACTORY_KEY if is_factory else self.DEFAULT_KEY
             kwargs[key] = default_value
 
         if metadata:
@@ -328,7 +355,7 @@ class Filters:
         Returns:
             The final constant name
         """
-        prefix = self.field_safe_prefix
+        prefix = self.constant_safe_prefix
         name = self.apply_substitutions(name, ObjectType.FIELD)
         name = self.safe_name(name, prefix, self.constant_case, class_name=class_name)
         return self.apply_substitutions(name, ObjectType.FIELD)
@@ -391,7 +418,7 @@ class Filters:
         """
         datatype = attr_type.datatype
         if datatype:
-            return datatype.type.__name__
+            return self.imported(datatype.type.__name__)
 
         return self.class_name(attr_type.alias or attr_type.name)
 
@@ -467,7 +494,7 @@ class Filters:
         if parent_namespace != attr.namespace or attr.is_attribute:
             namespace = attr.namespace
 
-        restrictions = attr.restrictions.asdict(attr.native_types)
+        restrictions = self.field_restrictions(attr)
 
         metadata = {
             "wrapper": attr.wrapper,
@@ -483,10 +510,28 @@ class Filters:
         if not attr.is_attribute or attr.default is None:
             metadata.pop("required", None)
 
+        if (
+            attr.is_tokens
+            and (attr.is_element or attr.is_attribute)
+            and not attr.is_list
+            and not attr.is_nillable
+            and not attr.is_optional
+        ):
+            metadata["required"] = True
+
         if self.docstring_style == DocstringStyle.ACCESSIBLE and attr.help:
-            metadata["doc"] = self.clean_docstring(attr.help, False)
+            metadata["doc"] = docstrings.unwrap(attr.help)
 
         return self.filter_metadata(metadata)
+
+    def field_restrictions(self, attr: Attr) -> dict:
+        """Return the metadata of the attr restrictions."""
+        result = attr.restrictions.asdict(attr.native_types)
+        if self.ignore_restrictions:
+            result.pop("min_occurs", None)
+            result.pop("max_occurs", None)
+
+        return result
 
     def field_choices(
         self,
@@ -500,8 +545,7 @@ class Filters:
 
         result = []
         for choice in attr.choices:
-            types = choice.native_types
-            restrictions = choice.restrictions.asdict(types)
+            restrictions = self.field_restrictions(choice)
             namespace = (
                 choice.namespace if parent_namespace != choice.namespace else None
             )
@@ -523,7 +567,7 @@ class Filters:
             metadata.update(restrictions)
 
             if self.docstring_style == DocstringStyle.ACCESSIBLE and choice.help:
-                metadata["doc"] = self.clean_docstring(choice.help, False)
+                metadata["doc"] = docstrings.unwrap(choice.help)
 
             result.append(self.filter_metadata(metadata))
 
@@ -563,7 +607,7 @@ class Filters:
         if isinstance(data, str):
             return self.format_string(data, indent, key, 4)
 
-        return literal_value(data)
+        return self.literal(data)
 
     def format_dict(self, data: dict, indent: int) -> str:
         """Return a pretty string representation of a dict."""
@@ -656,49 +700,14 @@ class Filters:
         self, string: str, offset: int = 0, subsequent_indent: str = "    "
     ) -> str:
         """Wrap text in respect to the max line length and the given offset."""
-        return "\n".join(
-            textwrap.wrap(
-                string,
-                width=self.max_line_length - offset,
-                drop_whitespace=True,
-                replace_whitespace=True,
-                break_long_words=False,
-                subsequent_indent=subsequent_indent,
-            )
-        )
-
-    @classmethod
-    def clean_docstring(cls, string: str | None, escape: bool = True) -> str:
-        """Prepare string for docstring generation.
-
-        - Strip whitespace from each line
-        - Replace triple double quotes with single quotes
-        - Escape backslashes
-
-        Args:
-            string: input value
-            escape: skip backslashes escape, if string is going to
-                pass through formatting.
-
-        Returns:
-            The cleaned docstring text.
-        """
-        if not string:
-            return ""
-
-        def _clean(txt: str) -> str:
-            if escape:
-                txt = txt.replace("\\", "\\\\")
-
-            return txt.replace('"""', "'''").strip()
-
-        return "\n".join(_clean(line) for line in string.splitlines() if line.strip())
+        blocks = docstrings.split_blocks(string)
+        width = self.max_line_length - offset
+        result = docstrings.wrap(blocks, width, subsequent_indent)
+        # Long names can't move to the next line, it's not a field without them
+        return re.sub(r"^(:[ci]var)\s+", r"\1 ", result)
 
     def format_docstring(self, doc_string: str, level: int) -> str:
         """Format docstrings with proper wrapping.
-
-        Splits text into summary (first sentence) and description (rest),
-        then wraps each appropriately.
 
         Args:
             doc_string: The raw docstring from the template
@@ -707,91 +716,28 @@ class Filters:
         Returns:
             The formatted docstring with proper line wrapping.
         """
-        sep_pos = doc_string.rfind('"""')
-        if sep_pos == -1:
+        content, quotes, params = doc_string.rpartition('"""')
+        if not quotes:
             return ""
 
-        content = doc_string[:sep_pos]
-        params = doc_string[sep_pos + 3 :].strip()
-
-        # Extract the text (between opening """ and closing """)
-        text = content[3:].strip() if content.startswith('"""') else content.strip()
-
-        # Empty docstring with no params
-        if not text and not params:
-            return ""
-
-        # Calculate available width for text (accounting for indentation and quotes)
-        indent_width = level * 4
-        wrap_width = self.max_line_length - indent_width - 4
-
-        # Process the text: split into summary and description
-        if text:
-            # Normalize whitespace
-            text = " ".join(text.split())
-
-            # Add period if text doesn't end with punctuation
-            if text and text[-1] not in ".!?:":
-                text += "."
-
-            # Split into summary (first sentence) and description (rest)
-            summary, description = self._split_docstring(text)
-
-            # Wrap summary and description separately
-            wrapped_summary = "\n".join(
-                textwrap.wrap(
-                    summary,
-                    width=wrap_width,
-                    break_long_words=False,
-                    break_on_hyphens=False,
-                )
-            )
-
-            if description:
-                wrapped_description = "\n".join(
-                    textwrap.wrap(
-                        description,
-                        width=wrap_width,
-                        break_long_words=False,
-                        break_on_hyphens=False,
-                    )
-                )
-                wrapped_text = f"{wrapped_summary}\n\n{wrapped_description}"
-            else:
-                wrapped_text = wrapped_summary
-        else:
-            wrapped_text = ""
-
-        # Build the final docstring
-        if params:
-            if wrapped_text:
-                return f'"""\n{wrapped_text}\n\n{params}\n"""'
-            return f'"""\n{params}\n"""'
-        return f'"""\n{wrapped_text}\n"""'
-
-    @staticmethod
-    def _split_docstring(text: str) -> tuple[str, str]:
-        """Split docstring text into summary and description.
-
-        The summary is the first sentence (ending with '. ' followed by
-        a capital letter). The description is everything after.
-
-        Args:
-            text: The normalized docstring text
-
-        Returns:
-            A tuple of (summary, description)
-        """
-        # Look for sentence end: period/exclamation/question followed by
-        # space and a capital letter (start of new sentence)
-        match = re.search(r"[.!?] (?=[A-Z])", text)
-        if match:
-            split_pos = match.start() + 1  # Include the punctuation
-            return text[:split_pos], text[split_pos:].strip()
-        return text, ""
+        blocks = docstrings.split_blocks(content.removeprefix('"""'))
+        blocks = docstrings.end_sentence(docstrings.split_summary(blocks))
+        text = docstrings.wrap(blocks, self.max_line_length - level * 4 - 4)
+        result = "\n\n".join(part for part in (text, params.strip()) if part)
+        return f'"""\n{result}\n"""' if result else ""
 
     def field_default_value(self, attr: Attr, ns_map: dict | None = None) -> Any:
         """Generate the field default value/factory for the given attribute."""
+        if (
+            attr.is_tokens
+            and attr.is_nillable
+            and attr.is_optional
+            and not attr.is_list
+            and not attr.default
+        ):
+            # An empty list is written as a nil element, not as an absent one
+            return None
+
         if attr.is_list or (attr.is_tokens and not attr.default):
             return "tuple" if self.format.frozen else "list"
         if attr.is_dict:
@@ -800,37 +746,27 @@ class Filters:
             return None if attr.is_optional else False
         if not isinstance(attr.default, str):
             return literal_value(attr.default)
-        if attr.default.startswith("@enum@"):
-            return self.field_default_enum(attr)
 
         types = converter.sort_types(attr.native_types)
 
         if attr.is_tokens:
             return self.field_default_tokens(attr, types, ns_map)
+        if attr.default.startswith("@enum@"):
+            return self.field_default_enum(attr, attr.default)
 
-        return literal_value(
+        return self.literal(
             converter.deserialize(
                 attr.default, types, ns_map=ns_map, format=attr.restrictions.format
             )
         )
 
-    def field_default_enum(self, attr: Attr) -> str:
-        """Generate the default value for enum fields."""
-        assert attr.default is not None
-
-        qname, reference = attr.default[6:].split("::", 1)
+    def field_default_enum(self, attr: Attr, default: str) -> Code:
+        """Generate the reference of an enum member placeholder."""
+        qname, reference = default[6:].split("::", 1)
         qname = next(x.alias or qname for x in attr.types if x.qname == qname)
         name = namespaces.local_name(qname)
-        class_name = self.class_name(name)
 
-        if attr.is_tokens:
-            members = [
-                Code(f"{class_name}.{self.constant_name(member, name)}")
-                for member in reference.split("@")
-            ]
-            return f"lambda: {self.format_metadata(members, indent=8)}"
-
-        return f"{class_name}.{self.constant_name(reference, name)}"
+        return Code(f"{self.class_name(name)}.{self.constant_name(reference, name)}")
 
     def field_default_tokens(
         self, attr: Attr, types: list[type], ns_map: dict | None
@@ -839,26 +775,31 @@ class Filters:
         assert isinstance(attr.default, str)
 
         fmt = attr.restrictions.format
-        factory = tuple if self.format.frozen else list
-        tokens = factory(
-            converter.deserialize(val, types, ns_map=ns_map, format=fmt)
+        tokens: Any = [
+            self.field_default_enum(attr, val)
+            if val.startswith("@enum@")
+            else converter.deserialize(val, types, ns_map=ns_map, format=fmt)
             for val in attr.default.split()
-        )
+        ]
 
         if attr.is_enumeration:
             return self.format_metadata(tuple(tokens), indent=8)
+
+        # The parsers always create lists for generic collections
+        if self.format.frozen and not self.generic_collections:
+            tokens = tuple(tokens)
 
         return f"lambda: {self.format_metadata(tokens, indent=8)}"
 
     def field_type(self, obj: Class, attr: Attr) -> str:
         """Generate type hints for the given attr."""
         if attr.is_prohibited:
-            return "Any"
+            return self.imported("Any")
 
         if attr.tag == Tag.CHOICE:
             return self.compound_field_types(obj, attr)
 
-        result = self._field_type_names(obj, attr, choice=False)
+        result = self._field_type_names(obj, attr)
 
         iterable_fmt = self._get_iterable_format()
         if attr.is_tokens:
@@ -866,21 +807,25 @@ class Filters:
 
         if attr.is_list:
             if attr.is_nillable:
-                result = f"None | {result}"
+                result = f"{result} | None"
 
             return iterable_fmt.format(result)
 
         if attr.is_tokens:
-            return f"None | {result}" if attr.is_nillable else result
+            return f"{result} | None" if attr.is_nillable else result
 
         if attr.is_dict:
             if self.generic_collections:
-                return "Mapping[str, str]"
+                return f"{self.imported('Mapping')}[str, str]"
 
             return "dict[str, str]"
 
-        if attr.is_nillable or (attr.default is None and attr.is_optional):
-            return f"None | {result}"
+        if (
+            attr.is_nillable
+            or attr.accepts_none
+            or (attr.default is None and attr.is_optional)
+        ):
+            return f"{result} | None"
 
         return result
 
@@ -897,7 +842,7 @@ class Filters:
         results = []
         iterable_fmt = self._get_iterable_format()
         for choice in attr.choices:
-            names = self._field_type_names(obj, choice, choice=False)
+            names = self._field_type_names(obj, choice)
             if choice.is_tokens:
                 names = iterable_fmt.format(names)
             results.append(names)
@@ -907,8 +852,8 @@ class Filters:
         if attr.is_list:
             return iterable_fmt.format(result)
 
-        if attr.is_optional:
-            return f"None | {result}"
+        if attr.is_optional or attr.accepts_none:
+            return f"{result} | None"
 
         return result
 
@@ -929,46 +874,32 @@ class Filters:
         Returns:
             The string representation of the type hint.
         """
-        result = self._field_type_names(obj, choice, choice=True)
+        result = self._field_type_names(obj, choice)
+        if choice.is_forward_ref:
+            result = f'"{result}"'
 
         if choice.is_tokens:
             iterable_fmt = self._get_iterable_format()
             result = iterable_fmt.format(result)
 
         if result.startswith('"'):
-            return Code(f"ForwardRef({result})")
+            return Code(f"{self.imported('ForwardRef')}({result})")
 
         return Code(result)
 
-    def _field_type_names(
-        self,
-        obj: Class,
-        attr: Attr,
-        choice: bool = False,
-    ) -> str:
-        type_names = [self._field_type_name(obj, x, choice=choice) for x in attr.types]
+    def _field_type_names(self, obj: Class, attr: Attr) -> str:
+        type_names = [self._field_type_name(obj, x) for x in attr.types]
         return self._join_type_names(type_names)
 
     def _join_type_names(self, type_names: list[str]) -> str:
-        type_names = collections.unique_sequence(type_names)
-        if len(type_names) == 1:
-            return type_names[0]
+        return " | ".join(collections.unique_sequence(type_names))
 
-        return " | ".join(type_names)
-
-    def _field_type_name(
-        self, obj: Class, attr_type: AttrType, choice: bool = False
-    ) -> str:
+    def _field_type_name(self, obj: Class, attr_type: AttrType) -> str:
         name = self.type_name(attr_type)
         if attr_type.forward:
-            inner = ClassUtils.find_nested(obj, attr_type.qname)
+            inner = ClassUtils.find_nested(obj, attr_type)
             outer_str = ".".join(map(self.class_name, inner.parent_names()))
-            name = f'"{outer_str}.{name}"'
-        elif attr_type.circular:
-            name = f'"{name}"'
-
-        if not choice:
-            name = name.strip('"')
+            name = f"{outer_str}.{name}"
 
         return name
 
@@ -988,11 +919,13 @@ class Filters:
         """Generate the default imports for the given package output."""
         imports = ["from __future__ import annotations"]
         for library, types in self.import_patterns.items():
-            names = [
-                name
-                for name, searches in types.items()
-                if any(search in output for search in searches)
-            ]
+            names = []
+            for name, searches in types.items():
+                alias = self.imported(name)
+                if (name == "__module__" or alias in output) and any(
+                    search.replace(name, alias) in output for search in searches
+                ):
+                    names.append(name if alias == name else f"{name} as {alias}")
 
             if len(names) == 1 and names[0] == "__module__":
                 imports.append(f"import {library}")
@@ -1003,13 +936,17 @@ class Filters:
 
     def _get_iterable_format(self) -> str:
         if self.generic_collections:
-            return "Sequence[{}]"
+            return f"{self.imported('Sequence')}[{{}}]"
 
         return "tuple[{}, ...]" if self.format.frozen else "list[{}]"
 
     @classmethod
     def build_import_patterns(cls) -> dict[str, dict]:
-        """Build import search patterns."""
+        """Build import search patterns.
+
+        Every pattern must contain the name it imports, except for `__module__`,
+        otherwise the import is left out.
+        """
         type_patterns = cls.build_type_patterns
         return {
             "dataclasses": {"dataclass": ["@dataclass"], "field": [" = field("]},

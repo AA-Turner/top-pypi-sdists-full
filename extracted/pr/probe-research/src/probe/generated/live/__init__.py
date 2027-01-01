@@ -21,6 +21,7 @@ from .data import (
     LaggedData,
     ResyncData,
     ResyncReason,
+    SessionInboxData,
 )
 from .delivery import (
     CREDENTIAL_RECHECK_SECONDS,
@@ -146,6 +147,7 @@ __all__ = [
     "RunMetricsData",
     "RunStatusData",
     "SectionChangedData",
+    "SessionInboxData",
     "StepSealedData",
     "TurnData",
     "WeightsData",

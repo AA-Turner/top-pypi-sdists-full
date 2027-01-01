@@ -8,11 +8,11 @@ from xml.etree.ElementTree import QName
 
 import pytest
 
-from tests.fixtures.datatypes import Telephone
+from tests.fixtures.python.datatypes import Telephone
 from xsdata.exceptions import ConverterError
 from xsdata.formats.converter import Converter, ProxyConverter, converter
-from xsdata.models.datatype import XmlDuration, XmlPeriod
-from xsdata.models.enums import UseType
+from xsdata.models.datatype import XmlDate, XmlDuration, XmlPeriod
+from xsdata.models.enums import Namespace, UseType
 
 
 class ConverterFactoryTests(unittest.TestCase):
@@ -29,6 +29,8 @@ class ConverterFactoryTests(unittest.TestCase):
         self.assertEqual(None, converter.serialize(None))
         self.assertEqual("1", converter.serialize(1))
         self.assertEqual("1 2 3", converter.serialize([1, "2", 3]))
+        self.assertEqual("1 2 3", converter.serialize((1, "2", 3)))
+        self.assertEqual("2020-01-02", converter.serialize(XmlDate(2020, 1, 2)))
         self.assertEqual(None, converter.serialize(None))
         self.assertEqual("1", converter.serialize(1))
         self.assertEqual("1.5", converter.serialize(1.5))
@@ -130,19 +132,6 @@ class ConverterFactoryTests(unittest.TestCase):
         converter.unregister_converter(MinusOneInt)
 
 
-class StrConverterTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.converter = converter.type_converter(str)
-
-    def test_deserialize(self) -> None:
-        self.assertEqual("a", self.converter.deserialize("a"))
-        self.assertEqual("1", self.converter.deserialize(1))
-
-    def test_serialize(self) -> None:
-        self.assertEqual("a", self.converter.serialize("a"))
-        self.assertEqual("1", self.converter.serialize(1))
-
-
 class StringConverterTests(unittest.TestCase):
     def setUp(self) -> None:
         self.converter = converter.type_converter(str)
@@ -190,6 +179,16 @@ class IntConverterTests(unittest.TestCase):
         self.assertEqual(2, self.converter.deserialize("2"))
         self.assertEqual(2, self.converter.deserialize("+2"))
         self.assertEqual(-2, self.converter.deserialize("-2"))
+
+    def test_deserialize_with_python_only_forms(self) -> None:
+        for value in ("1_000", "\u0661\u0662", "\uff11"):
+            for data_type in (int, float, Decimal):
+                with self.subTest(value=value, data_type=data_type):
+                    with self.assertRaises(ConverterError):
+                        converter.deserialize(value, [data_type])
+
+                    actual = converter.deserialize(value, [data_type, str])
+                    self.assertEqual(value, actual)
 
     def test_serialize(self) -> None:
         self.assertEqual("2", self.converter.serialize(2))
@@ -374,8 +373,10 @@ class QNameConverterTests(unittest.TestCase):
                 convert(inv)
 
         self.assertEqual(QName("{a}b"), convert("{a}b"))
+        self.assertEqual(QName("{urn:a-b}c"), convert("{urn:a-b}c"))
         self.assertEqual(QName("a"), convert("a", ns_map={}))
         self.assertEqual(QName("aa", "b"), convert("a:b", ns_map={"a": "aa"}))
+        self.assertEqual(QName(Namespace.XML.uri, "lang"), convert("xml:lang"))
 
     def test_serialize(self) -> None:
         ns_map = {"c_prefix": "c"}
@@ -427,6 +428,24 @@ class EnumConverterTests(unittest.TestCase):
 
         with self.assertRaises(ConverterError):
             convert("nope", data_type=EnumA)
+
+    def test_deserialize_preserves_exact_string_values(self) -> None:
+        class Code(Enum):
+            SINGLE = "A B"
+            DOUBLE = "A  B"
+            PADDED = " A B "
+
+        for member in Code:
+            value = self.converter.serialize(member)
+            self.assertIs(member, self.converter.deserialize(value, data_type=Code))
+
+        self.assertIs(Code.SINGLE, self.converter.deserialize("A\tB", data_type=Code))
+
+    def test_deserialize_with_empty_enum_falls_back_to_next_type(self) -> None:
+        class Empty(Enum):
+            pass
+
+        self.assertEqual(42, converter.deserialize("42", [Empty, int]))
 
     def test_serialize(self) -> None:
         ns_map = {}

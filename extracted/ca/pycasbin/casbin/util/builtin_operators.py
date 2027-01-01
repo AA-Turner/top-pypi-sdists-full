@@ -1,19 +1,23 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 import ipaddress
 import re
+from functools import lru_cache
 from datetime import datetime
 import wcmatch.glob as glob
 
@@ -21,6 +25,94 @@ KEY_MATCH2_PATTERN = re.compile(r"(.*?):[^\/]+(.*?)")
 KEY_MATCH3_PATTERN = re.compile(r"(.*?){[^\/]+?}(.*?)")
 KEY_MATCH4_PATTERN = re.compile(r"{([^/]+)}")
 KEY_MATCH5_PATTERN = re.compile(r"{[^/]+}")
+
+
+WILDCARD_PATTERN = re.compile(r"\.\*|\[\^\\?/\]\+|\.|[^\\^$.|?*+()\[\]{}]")
+
+
+def _token_group_name(i):
+    return "casbinToken" + str(i)
+
+
+def _token_group(i, expr):
+    """returns the named capture group that stands in for the i-th pattern variable,
+    so that its value is found by name even when the pattern has capture groups of its own."""
+    return "(?P<" + _token_group_name(i) + ">" + expr + ")"
+
+
+def _replace_tokens(pattern, key2, expr):
+    """replaces every match of pattern in key2 with a numbered token group around expr."""
+    count = [0]
+
+    def repl(matchobj):
+        group = _token_group(count[0], expr)
+        count[0] += 1
+        return matchobj.group(1) + group + matchobj.group(2)
+
+    return pattern.sub(repl, key2)
+
+
+def _any_char(c):
+    return c != "\n"
+
+
+def _segment_char(c):
+    return c != "/"
+
+
+@lru_cache(maxsize=1024)
+def _parse_wildcards(pattern):
+    """splits a path pattern made of literals, ".", "[^/]+" and two or more ".*" into (char test, repeatable) steps,
+    returns None for any other pattern."""
+    if pattern.count(".*") < 2:
+        return None
+
+    steps = []
+    pos = 0
+    while pos < len(pattern):
+        m = WILDCARD_PATTERN.match(pattern, pos)
+        if not m:
+            return None
+        token = m.group()
+        if token == ".*":
+            steps.append((_any_char, True))
+        elif token == ".":
+            steps.append((_any_char, False))
+        elif len(token) > 1:
+            steps.append((_segment_char, False))
+            steps.append((_segment_char, True))
+        else:
+            steps.append((token.__eq__, False))
+        pos = m.end()
+    return tuple(steps)
+
+
+def _path_match(key1, pattern):
+    """determines whether the whole key1 matches the path pattern. A pattern with several ".*" is matched in
+    O(len(key1) * len(pattern)), because re.match() backtracks polynomially on it."""
+    steps = _parse_wildcards(pattern)
+    if steps is None:
+        return regex_match(key1, "^" + pattern + "$")
+
+    end = len(steps)
+
+    def add(states, i):
+        states.add(i)
+        while i < end and steps[i][1]:
+            i += 1
+            states.add(i)
+
+    states = set()
+    add(states, 0)
+    for c in key1:
+        next_states = set()
+        for i in states:
+            if i < end and steps[i][0](c):
+                add(next_states, i if steps[i][1] else i + 1)
+        if not next_states:
+            return False
+        states = next_states
+    return end in states
 
 
 def key_match(key1, key2):
@@ -72,7 +164,7 @@ def key_match2(key1, key2):
     if key2 == "*":
         key2 = "(.*)"
 
-    return regex_match(key1, "^" + key2 + "$")
+    return _path_match(key1, key2)
 
 
 def key_match2_func(*args):
@@ -91,7 +183,7 @@ def key_get2(key1, key2, path_var):
     key2 = key2.replace("/*", "/.*")
 
     keys = re.findall(":[^/]+", key2)
-    key2 = KEY_MATCH2_PATTERN.sub(r"\g<1>([^\/]+)\g<2>", key2, 0)
+    key2 = _replace_tokens(KEY_MATCH2_PATTERN, key2, "[^/]+")
 
     if key2 == "*":
         key2 = "(.*)"
@@ -102,19 +194,19 @@ def key_get2(key1, key2, path_var):
         return ""
     for i, key in enumerate(keys):
         if path_var == key[1:]:
-            return values.groups()[i]
+            return values.group(_token_group_name(i))
     return ""
 
 
 def key_match3(key1, key2):
-    """determines determines whether key1 matches the pattern of key2 (similar to RESTful path), key2 can contain a *.
+    """determines whether key1 matches the pattern of key2 (similar to RESTful path), key2 can contain a *.
     For example, "/foo/bar" matches "/foo/*", "/resource1" matches "/{resource}"
     """
 
     key2 = key2.replace("/*", "/.*")
     key2 = KEY_MATCH3_PATTERN.sub(r"\g<1>[^\/]+\g<2>", key2, 0)
 
-    return regex_match(key1, "^" + key2 + "$")
+    return _path_match(key1, key2)
 
 
 def key_match3_func(*args):
@@ -133,7 +225,7 @@ def key_get3(key1, key2, path_var):
     key2 = key2.replace("/*", "/.*")
 
     keys = re.findall(r"{[^/]+?}", key2)
-    key2 = KEY_MATCH3_PATTERN.sub(r"\g<1>([^/]+?)\g<2>", key2, 0)
+    key2 = _replace_tokens(KEY_MATCH3_PATTERN, key2, "[^/]+?")
 
     if key2 == "*":
         key2 = "(.*)"
@@ -144,7 +236,7 @@ def key_get3(key1, key2, path_var):
         return ""
     for i, key in enumerate(keys):
         if path_var == key[1 : len(key) - 1]:
-            return values.groups()[i]
+            return values.group(_token_group_name(i))
     return ""
 
 
@@ -161,8 +253,9 @@ def key_match4(key1: str, key2: str) -> bool:
     tokens: [str] = []
 
     def repl(matchobj):
+        group = _token_group(len(tokens), "[^/]+")
         tokens.append(matchobj.group(1))
-        return "([^/]+)"
+        return group
 
     key2 = KEY_MATCH4_PATTERN.sub(repl, key2)
 
@@ -171,13 +264,11 @@ def key_match4(key1: str, key2: str) -> bool:
 
     if matches is None:
         return False
-    if len(tokens) != len(matches.groups()):
-        raise Exception("KeyMatch4: number of tokens is not equal to number of values")
 
     tokens_matches = dict()
 
     for i in range(len(tokens)):
-        token, match = tokens[i], matches.groups()[i]
+        token, match = tokens[i], matches.group(_token_group_name(i))
 
         if token not in tokens_matches.keys():
             tokens_matches[token] = match
@@ -213,7 +304,7 @@ def key_match5(key1: str, key2: str) -> bool:
 
     key2 = KEY_MATCH5_PATTERN.sub(r"[^/]+", key2, 0)
 
-    return regex_match(key1, "^" + key2 + "$")
+    return _path_match(key1, key2)
 
 
 def key_match5_func(*args) -> bool:
@@ -226,7 +317,7 @@ def key_match5_func(*args) -> bool:
 def regex_match(key1, key2):
     """determines whether key1 matches the pattern of key2 in regular expression."""
 
-    res = re.match(key2, key1)
+    res = re.search(key2, key1)
     if res:
         return True
     else:

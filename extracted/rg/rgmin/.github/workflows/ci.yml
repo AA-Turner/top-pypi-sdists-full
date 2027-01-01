@@ -1,0 +1,551 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths-ignore:
+      - docs/**
+      - "**/*.md"
+      - newsfragments/**
+      - LICENSE
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - docs/**
+      - "**/*.md"
+      - newsfragments/**
+      - LICENSE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  format:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  test:
+    name: cargo test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            args: ""
+            readcon: "0"
+          - name: capi
+            args: --features capi
+            readcon: "0"
+          - name: highs
+            args: --features highs
+            readcon: "0"
+          # The C session waist with HiGHS: rgmin_solver_set_highs_callback
+          # and the other highs-gated C entries compile only here.
+          - name: capi-highs
+            args: --features capi,highs
+            readcon: "0"
+          # Named features, not `--all-features`. The `readcon` feature
+          # is a separate row so this staticlib does not link it.
+          - name: all-features
+            args: --features capi,par,highs,slepc,primme,chase,libkrylov,descriptor
+            readcon: "0"
+          - name: readcon
+            args: --features readcon
+            readcon: "1"
+          # rug is LGPL-3.0+ and gmp-mpfr-sys builds GMP from source, so
+          # this is also a separate row and `capi` cannot join it.
+          - name: periodic-product
+            args: --features periodic-product
+            readcon: "0"
+            gmp: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Python reference dependencies
+        run: python -m pip install -q numpy scipy
+      - name: autotools for gmp-mpfr-sys
+        if: matrix.gmp == '1'
+        run: sudo apt-get update && sudo apt-get install -y m4
+      # Before any `cargo build`, so the C and C++ tests link only the
+      # library they build themselves.
+      - run: cargo test --locked --no-fail-fast ${{ matrix.args }}
+      - name: Link a C program to the default archive and check the installed library
+        if: matrix.name == 'capi-highs'
+        run: |
+          python -m pip install meson ninja
+          meson setup build --buildtype=debug --prefix="$PWD/dist" --libdir=lib -Dpkgconfig.relocatable=true
+          meson test -C build --print-errorlogs c-archive
+          meson install -C build
+          sh tests/cinstall/check-prefix.sh "$PWD/dist"
+          mv dist moved
+          sh tests/cinstall/check-prefix.sh "$PWD/moved"
+          test "$(PKG_CONFIG_PATH="$PWD/moved/lib/pkgconfig" pkg-config --variable=highs rgmin)" = 1
+      - name: C and C++ consumers under valgrind
+        if: matrix.name == 'capi'
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y valgrind
+          RGMIN_C_TEST_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet" \
+            cargo test --locked --no-fail-fast --features capi --test c_headers --test cxx_headers
+      # Optimization decides which stack slots a step reads, so the
+      # session steps are checked again against a release library.
+      - name: C consumers under valgrind, release library
+        if: matrix.name == 'capi'
+        run: |
+          set -euo pipefail
+          RGMIN_C_TEST_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet" \
+            cargo test --locked --no-fail-fast --release --features capi --test c_headers
+      - name: Build the libraries the readcon and ABI checks read
+        run: cargo build --locked ${{ matrix.args }}
+      # Each row's features change the export list, so every row checks it.
+      - name: Exported C names stay in the rgmin_ namespace
+        run: python3 scripts/check_exports.py
+      - name: Staticlib readcon link
+        run: |
+          lib=target/debug/librgmin.a
+          syms=$(mktemp)
+          trap 'rm -f "$syms"' EXIT
+          nm -a "$lib" > "$syms"
+          # `readcon_core` is the crate. A bare `readcon` match also hits
+          # `ThreadConfig` inside matrixmultiply.
+          if [ "${{ matrix.readcon }}" = "1" ]; then
+            grep -q readcon_core "$syms"
+          elif grep -E 'readcon_core|readcon-core' "$syms"; then
+            echo "this row links readcon"
+            exit 1
+          fi
+          # `gmp_mpfr_sys` is the crate behind rug; only the
+          # periodic-product row may reference it.
+          if [ "${{ matrix.gmp }}" = "1" ]; then
+            grep -q gmp_mpfr_sys "$syms"
+          elif grep -E 'gmp_mpfr_sys|mpfr_init2' "$syms"; then
+            echo "this row links GMP or MPFR"
+            exit 1
+          fi
+      - name: Public docs, C ABI names and header docs
+        if: matrix.name == 'default'
+        run: |
+          python3 scripts/check_public_docs.py
+          python3 scripts/generate_docs_inventory.py --check
+          python3 scripts/check_abi.py
+          python3 scripts/check_header_docs.py
+      - name: Tutorial examples
+        if: matrix.name == 'default'
+        run: |
+          for ex in tutorial_quickstart tutorial_session tutorial_lbfgs tutorial_fire tutorial_cg tutorial_bfgs tutorial_newton tutorial_scg tutorial_rcg tutorial_linesearch tutorial_lbfgs_direction howto_level_set; do
+            cargo run --locked --quiet --example "$ex"
+          done
+
+  rustdoc:
+    name: cargo doc (warnings are errors)
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo doc --locked --no-deps --features capi,par,highs,readcon
+      - run: sudo apt-get update && sudo apt-get install -y m4
+      - run: cargo doc --locked --no-deps --features periodic-product
+
+  # rustc 1.93 and 1.94 ship LLVM 21, whose loop vectorizer segfaulted on
+  # an f64::max reduction in session/drive.rs. The SLP vectorizer of rustc
+  # 1.100.1 segfaulted on vecops::nrm2_diff. Debug builds skip both passes,
+  # so stable is built in release mode here too.
+  # `--all-features` on this line links SLEPc, PRIMME, ChASE and libkrylov,
+  # so the job builds the default feature set, which contains scale_cap.
+  release:
+    name: cargo build and test --release (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [1.93.0, 1.94.1, stable]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ matrix.toolchain }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Python reference dependencies
+        run: python -m pip install -q numpy scipy
+      - run: cargo build --locked --release
+      - run: cargo test --locked --no-fail-fast --release --lib
+
+  changelog:
+    name: towncrier fragments
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q towncrier
+      - run: python3 scripts/check_changelog.py
+      - run: towncrier build --draft --version 0.0.0
+
+  python:
+    name: ASE drop-in
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y python3-dev pkg-config
+      - run: python -m pip install -q maturin numpy "ase>=3.23" pytest pytest-timeout
+      - name: Build and install the wheel
+        working-directory: python
+        run: maturin build --release -o target/wheels
+      - run: python -m pip install --force-reinstall python/target/wheels/*.whl
+      - run: python -m pytest python/tests -q --import-mode=importlib --timeout=180 -o faulthandler_timeout=120
+      - name: Tutorial example
+        run: python examples/tutorial_lowest_eigenpairs.py
+      - name: Manifold tutorial
+        run: python examples/tutorial_manifold_fit.py
+
+  lammps:
+    name: LAMMPS min_style rgmin (${{ matrix.lammps }})
+    runs-on: ubuntu-latest
+    env:
+      # The cell comparison needs three ranks in both the native and
+      # Valgrind runs, even when Open MPI sees only two slots.
+      RGMIN_LAMMPS_MPIRUN: mpirun --oversubscribe
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first stable release that loads min styles from plugins,
+        # and the current one.
+        lammps: [stable_22Jul2025_update2, stable_30Sep2026_update1]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y libopenmpi-dev openmpi-bin
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: lammps-cache
+        with:
+          path: ~/lammps
+          key: lammps-${{ matrix.lammps }}-mpi-manybody-plugin-v1
+      - name: Build LAMMPS (MPI, MANYBODY, PLUGIN)
+        if: steps.lammps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/lammps
+          curl -sSfL "https://github.com/lammps/lammps/archive/refs/tags/${{ matrix.lammps }}.tar.gz" \
+            | tar xz -C ~/lammps --strip-components=1
+          cmake -S ~/lammps/cmake -B ~/lammps/build -D CMAKE_BUILD_TYPE=Release \
+            -D BUILD_MPI=on -D BUILD_OMP=off -D BUILD_SHARED_LIBS=on \
+            -D PKG_PLUGIN=on -D PKG_MANYBODY=on \
+            -D WITH_JPEG=off -D WITH_PNG=off -D WITH_FFMPEG=off -D WITH_GZIP=off
+          cmake --build ~/lammps/build -j "$(nproc)"
+          rm -rf ~/lammps/doc ~/lammps/examples ~/lammps/bench ~/lammps/tools ~/lammps/unittest
+      - run: cargo build --release --locked --lib --features capi
+      - name: Build the plugin against the rgmin staticlib
+        run: |
+          cmake -S lammps -B build-lammps -D CMAKE_BUILD_TYPE=Release \
+            -D LAMMPS_SOURCE_DIR="$HOME/lammps/src" \
+            -D RGMIN_LIBRARY="$PWD/target/release/librgmin.a" \
+            -D RGMIN_LAMMPS_LMP="$HOME/lammps/build/lmp" \
+            -D Python3_EXECUTABLE="$(which python)"
+          cmake --build build-lammps
+      - run: python -m pip install -q pytest
+      - name: Plugin tests (1, 2, 3 and 4 MPI ranks)
+        run: |
+          export LAMMPS_POTENTIALS="$HOME/lammps/potentials"
+          ctest --test-dir build-lammps --output-on-failure
+      # Memcheck exits 99 on an uninitialised read, and the tests require
+      # exit 0. The rank-count sweep runs in the native step.
+      - name: Plugin tests and three-rank cell comparison under Valgrind
+        if: matrix.lammps == 'stable_22Jul2025_update2'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y valgrind
+          export LAMMPS_POTENTIALS="$HOME/lammps/potentials"
+          export RGMIN_LAMMPS_LMP="$HOME/lammps/build/lmp"
+          export RGMIN_LAMMPS_PLUGIN="$PWD/build-lammps/rgminplugin.so"
+          # Save the failing system call and its origin separately for each
+          # process. The plugin assertion prints only the tail of the run log.
+          shopt -s nullglob
+          trap 'for report in "$RUNNER_TEMP"/rgmin-memcheck-*.log; do cat "$report"; done' EXIT
+          export RGMIN_LAMMPS_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet --log-file=$RUNNER_TEMP/rgmin-memcheck-%p.log --suppressions=/usr/share/openmpi/openmpi-valgrind.supp --suppressions=$PWD/ci/pmix_valgrind.supp"
+          python -m pytest -q lammps/tests -k "not rank_counts"
+
+  strong-scale:
+    name: strong_scale smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo run --locked --features par --example strong_scale -- --cells 2 --repeats 1 --max-threads 2
+
+  clippy:
+    name: clippy (${{ matrix.toolchain }}, ${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [1.91.1, stable]
+        name: [default, capi, highs, capi-highs, all-features]
+        include:
+          - name: default
+            args: ""
+          - name: capi
+            args: --features capi
+          - name: highs
+            args: --features highs
+          - name: capi-highs
+            args: --features capi,highs
+          - name: all-features
+            args: --features capi,par,highs,slepc,primme,chase,libkrylov,descriptor
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo clippy --locked --all-targets ${{ matrix.args }} -- -D warnings
+
+  # The all-features rows above find no backend libraries, so each
+  # eigensolver backend there is the EigenUnavailable stub. This row links
+  # SLEPc from conda-forge and PRIMME, ChASE and libkrylov built from
+  # source, and fails when any of them stays a stub. The login shell
+  # activates the environment, so its python3 runs the NumPy and SciPy
+  # reference scripts that the tests spawn.
+  backends:
+    name: real backends (SLEPc, PRIMME, ChASE, libkrylov)
+    runs-on: ubuntu-latest
+    env:
+      FEATURES: capi,par,highs,slepc,primme,chase,libkrylov
+      BACKENDS_PREFIX: ${{ github.workspace }}/.backends
+      OMPI_MCA_rmaps_base_oversubscribe: "1"
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
+        with:
+          environment-name: backends
+          # yaml 0.2.6 ships libyaml-0.so.1, but petsc 3.26.1 links libyaml-0.so.2.
+          create-args: >-
+            petsc=3.26.1=real_*
+            slepc=3.26.1=real_*
+            openmpi=5.0.11
+            scalapack=2.2.0
+            openblas=0.3.34
+            libblas=*=*openblas
+            liblapack=*=*openblas
+            gcc=16.2.0
+            gxx=16.2.0
+            gfortran=16.2.0
+            cmake=4.5.0
+            make=4.4.1
+            pkg-config=0.29.2
+            yaml=0.2.5
+            python=3.12
+            numpy=2.5.4
+            scipy=1.18.1
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          cache-environment: true
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: source-backends
+        with:
+          path: .backends
+          key: backends-${{ runner.os }}-primme3.2.3-chase1.7.4-libkrylov1.1.0-gfortran12.4.0-openmpi5.0.11-${{ hashFiles('scripts/build_ci_backends.sh') }}
+      - name: gfortran 12 for libkrylov
+        if: steps.source-backends.outputs.cache-hit != 'true'
+        run: >-
+          micromamba create -y -q -p "$RUNNER_TEMP/gf12" -c conda-forge --override-channels
+          gfortran=12.4.0 gcc=12.4.0 cmake=4.5.0 make=4.4.1 openblas=0.3.34
+          "libblas=*=*openblas" "liblapack=*=*openblas"
+      - name: Build PRIMME, ChASE and libkrylov
+        if: steps.source-backends.outputs.cache-hit != 'true'
+        run: GF12_PREFIX="$RUNNER_TEMP/gf12" scripts/build_ci_backends.sh "$BACKENDS_PREFIX" "$RUNNER_TEMP/backend-src"
+      - name: Backend search paths
+        run: |
+          {
+            echo "PRIMME_DIR=$BACKENDS_PREFIX"
+            echo "CHASE_DIR=$BACKENDS_PREFIX"
+            echo "LIBKRYLOV_DIR=$BACKENDS_PREFIX"
+            echo "PKG_CONFIG_PATH=$BACKENDS_PREFIX/lib/pkgconfig:$CONDA_PREFIX/lib/pkgconfig"
+            echo "LD_LIBRARY_PATH=$BACKENDS_PREFIX/lib:$CONDA_PREFIX/lib"
+          } >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+          components: clippy
+      - name: Stable clippy
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build and require every backend
+        run: |
+          cargo build --locked --features "$FEATURES" --message-format=json > build.json
+          id=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rgmin") | .id')
+          cfgs=$(jq -r --arg id "$id" 'select(.reason == "build-script-executed" and .package_id == $id) | .cfgs[]' build.json)
+          echo "$cfgs"
+          for backend in slepc primme chase libkrylov; do
+            grep -qx "rgmin_has_$backend" <<< "$cfgs" || { echo "rgmin_has_$backend is not set"; exit 1; }
+          done
+      - run: cargo test --locked --no-fail-fast --features "$FEATURES"
+      - run: cargo clippy --locked --all-targets --features "$FEATURES" -- -D warnings
+      - run: cargo +stable clippy --locked --all-targets --features "$FEATURES" -- -D warnings
+
+  # Forcing tests. A clone this runner cannot execute is "not exercised"
+  # in the test log. The scalar path is always forced.
+  isa:
+    name: isa forcing (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-x86_64-1.91.1
+            os: ubuntu-latest
+            toolchain: 1.91.1
+          - name: ubuntu-arm64-1.91.1
+            os: ubuntu-24.04-arm
+            toolchain: 1.91.1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ matrix.toolchain }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: CPU flags
+        run: |
+          grep -m1 flags /proc/cpuinfo || true
+          lscpu || true
+          sysctl -n machdep.cpu.brand_string || true
+      - name: Force every compiled clone, serial
+        run: cargo test --locked --no-fail-fast --features simd --test vecops_isa -- --nocapture
+      - name: Force every compiled clone, par
+        run: cargo test --locked --no-fail-fast --features simd,par --test vecops_isa -- --nocapture
+
+  # Unstripped simd libraries for the static ISA audit.
+  # LTO is off so each multiversion clone keeps its own symbol.
+  # 1.89 emits the avx512f clone. That is not a target-cpu flag.
+  isa-build:
+    name: unstripped simd libs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+          targets: aarch64-unknown-linux-gnu
+      - name: aarch64 linker
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: CPU flags
+        run: |
+          grep -m1 flags /proc/cpuinfo || true
+          lscpu || true
+      - name: x86_64 release library
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_STRIP: none
+        run: cargo build --release --locked --features simd
+      - name: aarch64 release library
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_STRIP: none
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --locked --features simd --target aarch64-unknown-linux-gnu
+      - name: Stage the rgmin object files
+        run: |
+          mkdir -p isa-staging/x86_64 isa-staging/aarch64
+          rm -rf isa-extract
+          mkdir -p isa-extract/x86 isa-extract/arm
+          (cd isa-extract/x86 && ar x "$GITHUB_WORKSPACE/target/release/librgmin.a")
+          (cd isa-extract/arm && ar x "$GITHUB_WORKSPACE/target/aarch64-unknown-linux-gnu/release/librgmin.a")
+          cp isa-extract/x86/rgmin*.o isa-staging/x86_64/
+          cp isa-extract/arm/rgmin*.o isa-staging/aarch64/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unstripped-libs
+          path: isa-staging/
+
+  isa-audit:
+    name: isa audit
+    needs: isa-build
+    uses: OmniPotentRPC/rgpot/.github/workflows/isa-audit.yml@657f4e09f29d5e5005b2ff00fbabfceb328e50b7
+    with:
+      artifact-name: unstripped-libs
+      allow-file: isa-allow.toml
+
+  cinstall:
+    name: cargo cinstall
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install cargo-c
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+          rustup toolchain install 1.91.1 --profile minimal
+          cargo +1.91.1 install cargo-c --locked --version 0.10.17+cargo-0.92.0
+      - name: Install into a prefix and compile C and C++
+        run: tests/cinstall/smoke.sh
+
+  fortran:
+    name: fortran abi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.91.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install gfortran, g++, meson, ninja and cmake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran g++ cmake pkg-config
+          python3 -m pip install meson ninja
+      - name: Build and run Fortran ABI tests
+        run: ci/fortran_abi.sh
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')) }}

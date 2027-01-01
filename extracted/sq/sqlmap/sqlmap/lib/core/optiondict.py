@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -33,6 +33,7 @@ optDict = {
         "liveCookies": "string",
         "loadCookies": "string",
         "dropSetCookie": "boolean",
+        "browser": "boolean",
         "http10": "boolean",
         "http2": "boolean",
         "agent": "string",
@@ -44,6 +45,7 @@ optDict = {
         "authType": "string",
         "authCred": "string",
         "authFile": "string",
+        "authRefresh": "string",
         "abortCode": "string",
         "ignoreCode": "string",
         "ignoreProxy": "boolean",
@@ -95,6 +97,7 @@ optDict = {
         "paramFilter": "string",
         "dbms": "string",
         "dbmsCred": "string",
+        "esperanto": "boolean",
         "os": "string",
         "invalidBignum": "boolean",
         "invalidLogical": "boolean",
@@ -133,6 +136,7 @@ optDict = {
         "hql": "boolean",
         "sparql": "boolean",
         "odata": "boolean",
+        "orm": "boolean",
         "jwt": "boolean",
         "oobServer": "string",
         "oobToken": "string",
@@ -251,14 +255,13 @@ optDict = {
         "eta": "boolean",
         "flushSession": "boolean",
         "forms": "boolean",
-        "mineParams": "boolean",
         "freshQueries": "boolean",
         "googlePage": "integer",
         "harFile": "string",
         "hexConvert": "boolean",
+        "mineParams": "boolean",
         "outputDir": "string",
         "parseErrors": "boolean",
-        "authRefresh": "string",
         "preprocess": "string",
         "postprocess": "string",
         "repair": "boolean",

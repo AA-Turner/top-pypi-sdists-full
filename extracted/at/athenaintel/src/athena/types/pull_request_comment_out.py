@@ -4,6 +4,7 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .pull_request_reaction_out import PullRequestReactionOut
 
 
 class PullRequestCommentOut(UniversalBaseModel):
@@ -34,6 +35,11 @@ class PullRequestCommentOut(UniversalBaseModel):
     id: str = pydantic.Field()
     """
     GitHub's id of the comment.
+    """
+
+    reactions: typing.Optional[typing.List[PullRequestReactionOut]] = pydantic.Field(default=None)
+    """
+    The reactions left on it, in GitHub's order.
     """
 
     updated_at: typing.Optional[str] = pydantic.Field(default=None)

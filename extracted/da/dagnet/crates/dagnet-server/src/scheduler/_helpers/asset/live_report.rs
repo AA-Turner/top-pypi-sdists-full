@@ -1,0 +1,405 @@
+//! While a run process runs, its report says each preparation step and each node's start and finish, one JSON line each, before the final outcomes. Its contents are untrusted: a line that breaks the rules stops the reading and fails the run.
+use crate::runs::models::RunOutcome;
+use crate::scheduler::_helpers::asset::events::append;
+use crate::scheduler::models::{AssetClaim, AssetRunProcess, LeaseUpdate, ToldSoFar};
+use dagnet_control::inventory::models::NodeAttempt;
+use dagnet_control::scheduler::{main::check_lease::check_lease, models::SchedulerLease};
+use dagnet_store::store::{
+    errors::ControlError,
+    main::{begin::begin, commit::commit, query::query},
+    models::{ControlStore, ControlTransaction, LeaseStep, Parameter, TransactionMode},
+};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
+use uuid::Uuid;
+
+/// The most bytes one poll reads of a report.
+const READ_PER_POLL: u64 = 256 * 1024;
+/// The preparation steps a run process reports before its first node, in the order it takes them.
+pub(super) const STEPS: [&str; 3] = ["fetched", "prepared_environment", "planned"];
+/// The longest a reported step may have taken: a day.
+const LONGEST_STEP_MS: u64 = 86_400_000;
+
+/// A preparation step's start or end, or a node's start or finish with how it ended, as the report told it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    StepStarted(String),
+    Step(String, u64),
+    Requested(String),
+    Release(String, RunOutcome),
+    Started(String),
+    Finished(String, RunOutcome, Option<(i64, i64)>),
+}
+
+impl ToldSoFar {
+    pub(super) fn record(&mut self, told: &Told) {
+        match told {
+            Told::StepStarted(step) => {
+                self.steps_started.insert(step.clone());
+            }
+            Told::Step(step, _) => {
+                self.steps_done.insert(step.clone());
+            }
+            Told::Requested(key) => {
+                self.requested.insert(key.clone());
+            }
+            Told::Release(key, _) => {
+                self.released.insert(key.clone());
+            }
+            Told::Started(key) => {
+                self.started.insert(key.clone());
+            }
+            Told::Finished(key, status, _) => {
+                self.finished.insert(key.clone(), *status);
+            }
+        }
+    }
+}
+
+/// The longest line the report may hold for `selection`: its longest key, escaped, and the rest of a finish line.
+pub(super) fn longest_line(selection: &std::collections::BTreeSet<String>) -> usize {
+    selection.iter().map(String::len).max().unwrap_or(0) * 6 + 128
+}
+
+/// A finished node's status as a line words it: success, warn, failed or skipped.
+fn reported_status(status: &serde_json::Value) -> Result<RunOutcome, &'static str> {
+    match serde_json::from_value::<RunOutcome>(status.clone()) {
+        Ok(
+            status @ (RunOutcome::Success
+            | RunOutcome::Warn
+            | RunOutcome::Failed
+            | RunOutcome::Skipped),
+        ) => Ok(status),
+        Ok(_) | Err(_) => Err("Invalid run process report status"),
+    }
+}
+
+/// What one whole line says, or why it breaks the rules: a known step's start or end, or a selected node's start or finish, each once.
+pub(super) fn told_line(
+    line: &[u8],
+    selection: &std::collections::BTreeSet<String>,
+    seen: &ToldSoFar,
+) -> Result<Told, &'static str> {
+    if line.len() > longest_line(selection) {
+        return Err("Run process report line too long");
+    }
+    let value: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(line).map_err(|_| "Invalid run process report line")?;
+    let key = |field: &str| {
+        value
+            .get(field)
+            .and_then(serde_json::Value::as_str)
+            .filter(|key| selection.contains(*key))
+            .map(str::to_owned)
+            .ok_or("Run process report names a node outside the selection")
+    };
+    let step = |field: &str| {
+        value
+            .get(field)
+            .and_then(serde_json::Value::as_str)
+            .filter(|step| STEPS.contains(step))
+            .map(str::to_owned)
+            .ok_or("Run process report names an unknown preparation step")
+    };
+    let only = |fields: &[&str]| {
+        value.len() == fields.len() && fields.iter().all(|field| value.contains_key(*field))
+    };
+    let told = if only(&["started"]) {
+        Told::Started(key("started")?)
+    } else if only(&["requested"]) {
+        let key = key("requested")?;
+        if !key.starts_with("asset:")
+            || seen.requested.contains(&key)
+            || seen.started.contains(&key)
+            || seen.finished.contains_key(&key)
+        {
+            return Err("Invalid run process placement request");
+        }
+        Told::Requested(key)
+    } else if only(&["release"]) || only(&["release_skip"]) {
+        let (key, outcome) = if only(&["release_skip"]) {
+            (key("release_skip")?, RunOutcome::Skipped)
+        } else {
+            (key("release")?, RunOutcome::Success)
+        };
+        if !seen.requested.contains(&key)
+            || !seen.started.contains(&key)
+            || seen.finished.contains_key(&key)
+            || seen.released.contains(&key)
+        {
+            return Err("Invalid run process lease release");
+        }
+        Told::Release(key, outcome)
+    } else if only(&["step_started"]) {
+        Told::StepStarted(step("step_started")?)
+    } else if only(&["step", "ms"]) {
+        let ms = value
+            .get("ms")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|ms| *ms <= LONGEST_STEP_MS)
+            .ok_or("Invalid run process report step duration")?;
+        Told::Step(step("step")?, ms)
+    } else if only(&["finished", "status"]) {
+        Told::Finished(key("finished")?, reported_status(&value["status"])?, None)
+    } else if only(&["finished", "status", "used_bytes", "leased_bytes"]) {
+        let key = key("finished")?;
+        let used = value["used_bytes"].as_i64().unwrap_or(0);
+        let leased = value["leased_bytes"].as_i64().unwrap_or(0);
+        if !seen.requested.contains(&key)
+            || !seen.started.contains(&key)
+            || reported_status(&value["status"])? != RunOutcome::Failed
+            || leased <= 0
+            || used <= 0
+            || (!cfg!(windows) && used < leased)
+        {
+            return Err("Invalid run process memory report");
+        }
+        Told::Finished(key, RunOutcome::Failed, Some((used, leased)))
+    } else {
+        return Err("Invalid run process report line");
+    };
+    match &told {
+        Told::Started(key) if seen.started.contains(key) || seen.finished.contains_key(key) => {
+            Err("Run process report starts a node twice")
+        }
+        Told::Finished(key, _, _) if seen.finished.contains_key(key) => {
+            Err("Run process report finishes a node twice")
+        }
+        Told::StepStarted(step) if seen.steps_started.contains(step) => {
+            Err("Run process report starts a step twice")
+        }
+        Told::Step(step, _) if seen.steps_done.contains(step) => {
+            Err("Run process report ends a step twice")
+        }
+        _ => Ok(told),
+    }
+}
+
+impl AssetRunProcess {
+    /// The report's whole lines past what was read, and where they end; the outcomes come last with no line end, so they are never told here, and a broken line ends the reading for good.
+    fn unread(&mut self) -> (Vec<Told>, u64) {
+        let (Some(report), None) = (self.report.as_mut(), self.told.broken) else {
+            return (Vec::new(), self.told.read);
+        };
+        let mut bytes: Vec<u8> = Vec::new();
+        if report.seek(SeekFrom::Start(self.told.read)).is_err()
+            || report.take(READ_PER_POLL).read_to_end(&mut bytes).is_err()
+        {
+            return (Vec::new(), self.told.read);
+        }
+        let selection = &self.claim.request.selection;
+        let mut seen = self.told.seen.clone();
+        let (mut told, mut end) = (Vec::new(), self.told.read);
+        let whole = bytes
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |at| at + 1);
+        for line in bytes[..whole].split_inclusive(|b| *b == b'\n') {
+            match told_line(&line[..line.len() - 1], selection, &seen) {
+                Ok(line_told) => {
+                    if let Told::Finished(key, RunOutcome::Success, _) = &line_told
+                        && seen.requested.contains(key)
+                        && !self.told.seen.released.contains(key)
+                    {
+                        self.told.broken =
+                            Some("Run process reported success before lease release");
+                        break;
+                    }
+                    if let Told::Started(key) | Told::Release(key, _) | Told::Finished(key, _, _) =
+                        &line_told
+                        && seen.requested.contains(key)
+                        && !self.held.contains_key(key)
+                        && !self.told.seen.released.contains(key)
+                        && !matches!(&line_told, Told::Finished(_, RunOutcome::Failed, None) if !self.waiting.contains(key) && self.told.seen.requested.contains(key))
+                    {
+                        self.told.broken = Some("Run process reported a node without a lease");
+                        break;
+                    }
+                    if let Told::Finished(key, _, Some((_, bytes))) = &line_told
+                        && self.held.get(key).map(|lease| lease.memory_bytes) != Some(*bytes)
+                    {
+                        self.told.broken =
+                            Some("Run process memory report does not match the lease");
+                        break;
+                    }
+                    seen.record(&line_told);
+                    told.push(line_told);
+                    end += line.len() as u64;
+                }
+                Err(reason) => {
+                    self.told.broken = Some(reason);
+                    break;
+                }
+            }
+        }
+        (told, end)
+    }
+
+    /// Commit each report batch with its lease updates so a rejected lease rolls back a late result.
+    pub(super) async fn project_told(
+        &mut self,
+        session: (&ControlStore, &SchedulerLease),
+    ) -> Result<(), ControlError> {
+        let (told, end) = self.unread();
+        if told.is_empty() {
+            return Ok(());
+        }
+        for line in &told {
+            if let Told::Release(key, _) | Told::Finished(key, _, _) = line {
+                self.clean_device(key).await;
+            }
+        }
+        let mut tx = self.claim.project_told(session, &told).await?;
+        if let Some((session_id, _)) = &self.placement {
+            for line in &told {
+                let (key, update) = match line {
+                    Told::Started(key) => (key, LeaseUpdate::Renew),
+                    Told::Release(key, _) if self.cleanup_failed.contains(key) => {
+                        (key, LeaseUpdate::Finished(RunOutcome::Failed))
+                    }
+                    Told::Release(key, status) | Told::Finished(key, status, _) => {
+                        (key, LeaseUpdate::Finished(*status))
+                    }
+                    _ => continue,
+                };
+                let Some(held) = self.held.get(key) else {
+                    continue;
+                };
+                let node = NodeAttempt {
+                    run_id: self.claim.request.run_id,
+                    claim_id: self.claim.claim_id,
+                    session_id: *session_id,
+                    node_key: key,
+                    attempt: held.attempt,
+                };
+                tx = match update.apply((tx, session.1), &node, held.lease_id).await {
+                    Ok(tx) => tx,
+                    Err(ControlError::Invalid(_)) => {
+                        self.told.broken = Some("Run process reported an inactive node lease");
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+            }
+        }
+        commit(tx).await?;
+        for line in &told {
+            if let Told::Requested(key) = line {
+                self.waiting.insert(key.clone());
+            }
+            if let Told::Release(key, _) = line
+                && let Some(sender) = &self.replies
+            {
+                let reply = if self.cleanup_failed.contains(key) {
+                    json!({"node_key":key,"released":false,"reason":"Device cleanup failed"})
+                } else {
+                    json!({"node_key":key,"released":true})
+                };
+                let _ = sender.send(format!("{reply}\n").into_bytes());
+            }
+            if let Told::Finished(key, _, _) | Told::Release(key, _) = line {
+                self.held.remove(key);
+            }
+            self.told.seen.record(line);
+        }
+        self.told.read = end;
+        Ok(())
+    }
+}
+
+impl AssetClaim {
+    async fn project_told(
+        &self,
+        (store, lease): (&ControlStore, &SchedulerLease),
+        told: &[Told],
+    ) -> Result<ControlTransaction, ControlError> {
+        let run = self.request.run_id;
+        let tx = check_lease(
+            begin(store, TransactionMode::Write).await?,
+            lease,
+            LeaseStep {
+                name: "recording a run process's node progress",
+                run_id: Some(run),
+            },
+        )
+        .await?;
+        let mut tx = self.live_claim(tx).await?;
+        for line in told {
+            match line {
+                Told::Requested(_) | Told::Release(_, _) => continue,
+                Told::StepStarted(step) | Told::Step(step, _) => {
+                    let (kind, change) = match line {
+                        Told::Step(_, ms) => (
+                            "step_finished",
+                            json!({"kind":"step_finished","step":step,"duration_ms":ms}),
+                        ),
+                        _ => ("step_started", json!({"kind":"step_started","step":step})),
+                    };
+                    let id = Uuid::new_v5(&self.claim_id, format!("{kind}:{step}").as_bytes());
+                    let change = json!({"change":{"run_id":run,"event_id":id,"claim_id":self.claim_id,"change":change}});
+                    (tx, _) = append(tx, vec![((run, id), kind, change)]).await?;
+                }
+                Told::Started(key) => {
+                    let check = key.starts_with("check:");
+                    let kind = if check {
+                        "check_started"
+                    } else {
+                        "node_started"
+                    };
+                    let id = Uuid::new_v5(&self.claim_id, format!("started:{key}").as_bytes());
+                    let change = json!({"change":{"run_id":run,"event_id":id,"claim_id":self.claim_id,"change":{"kind":kind,"node_key":key}}});
+                    let ids;
+                    (tx, ids) = append(tx, vec![((run, id), kind, change)]).await?;
+                    if check {
+                        (tx, _) = query(
+                            tx,
+                            "INSERT INTO {prefix}run_nodes (run_id, node_key, status, writes) VALUES ($1, $2, 'pending', FALSE) ON CONFLICT DO NOTHING",
+                            vec![Parameter::Id(run), Parameter::Text(key.clone())],
+                        )
+                        .await?;
+                    }
+                    let now = tx.now;
+                    (tx, _) = query(
+                        tx,
+                        "UPDATE {prefix}run_nodes SET status='running',kind=$3,started_at=$4,changed_storage_id=$5 WHERE run_id=$1 AND node_key=$2 AND status='pending'",
+                        vec![
+                            Parameter::Id(run),
+                            Parameter::Text(key.clone()),
+                            Parameter::Text(if check { "check" } else { "node" }.into()),
+                            Parameter::Time(now),
+                            Parameter::Integer(ids[0]),
+                        ],
+                    )
+                    .await?;
+                }
+                Told::Finished(key, status, memory) => {
+                    tx = self
+                        .project_outcomes(tx, &BTreeMap::from([(key.clone(), *status)]), *memory)
+                        .await?;
+                }
+            }
+        }
+        Ok(tx)
+    }
+}
+
+/// A new report file for a run process's child to write and the server to read while it does; the child's writes land at the end, wherever the server's reads leave the position they share.
+pub(crate) fn report_file() -> std::io::Result<std::fs::File> {
+    Ok(tempfile::Builder::new()
+        .append(true)
+        .tempfile()?
+        .into_file())
+}
+
+impl AssetRunProcess {
+    /// A run process of `claim` with a new report and no child to supervise, and the handle its child would write the report with.
+    pub fn with_report(claim: AssetClaim) -> std::io::Result<(Self, std::fs::File)> {
+        let report = report_file()?;
+        let child = report.try_clone()?;
+        let mut run_process =
+            <Self as crate::sandbox_workers::types::SupervisedRunProcess>::pending(claim);
+        run_process.report = Some(report);
+        Ok((run_process, child))
+    }
+}

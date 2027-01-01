@@ -27,11 +27,11 @@ from ecdsa import (  # type: ignore
     SigningKey,
     VerifyingKey,
     SECP256k1,
+    BadSignatureError,
     numbertheory,
     ellipticcurve,
 )
 from ecdsa.util import sigencode_string, sigdecode_string, sigencode_der  # type: ignore
-from sympy.ntheory import sqrt_mod  # type: ignore
 
 from bitcoinutils.constants import (
     NETWORK_WIF_PREFIXES,
@@ -58,7 +58,7 @@ from bitcoinutils.utils import (
     b_to_h,
     h_to_b,
     b_to_i,
-    i_to_b32,
+    i_to_b,
     tweak_taproot_pubkey,
     tweak_taproot_privkey,
 )
@@ -79,6 +79,16 @@ _PRIVATE_KEY_SECURITY_WARNING = (
 def _warn_about_private_key_use() -> None:
     if should_warn_about_private_key_use():
         warnings.warn(_PRIVATE_KEY_SECURITY_WARNING, RuntimeWarning, stacklevel=3)
+
+
+def _y_coordinates(x: int) -> List[int]:
+    """Returns the two y values of the curve points with the given x (or none)"""
+    p = Secp256k1Params._p
+    try:
+        y = numbertheory.square_root_mod_prime((x**3 + 7) % p, p)
+    except numbertheory.SquareRootError:
+        return []
+    return [y, p - y]
 
 
 class PrivateKey:
@@ -138,15 +148,17 @@ class PrivateKey:
         readability. They are not side-channel hardened.
         """
 
-        if not secret_exponent and not wif and not b:
+        # compare with None so that empty values like "" or b"" are rejected
+        # as invalid keys instead of silently creating a random key
+        if secret_exponent is None and wif is None and b is None:
             _warn_about_private_key_use()
             self.key = SigningKey.generate(curve=SECP256k1)
         else:
-            if wif:
+            if wif is not None:
                 self._from_wif(wif)
-            elif b:
+            elif b is not None:
                 self._from_bytes(b)
-            elif secret_exponent:
+            elif secret_exponent is not None:
                 self.key = SigningKey.from_secret_exponent(
                     secret_exponent, curve=SECP256k1
                 )
@@ -208,12 +220,14 @@ class PrivateKey:
         # remove network prefix
         key_bytes = key_bytes[1:]
 
-        # check length of bytes and if > 32 then compressed
+        # 32 bytes for WIF or 32 bytes plus a 0x01 suffix for WIFC
         # use this to instantite an ecdsa key
-        if len(key_bytes) > 32:
+        if len(key_bytes) == 33 and key_bytes[32] == 0x01:
             self.key = SigningKey.from_string(key_bytes[:-1], curve=SECP256k1)
-        else:
+        elif len(key_bytes) == 32:
             self.key = SigningKey.from_string(key_bytes, curve=SECP256k1)
+        else:
+            raise ValueError("Invalid WIF key length or compression flag.")
 
     def to_wif(self, compressed: bool = True) -> str:
         """Returns key in WIFC or WIF string
@@ -332,12 +346,16 @@ class PrivateKey:
         tapleaf_script: Script = Script([]),
         tapleaf_scripts: Optional[Union[Script, List[Script], List[List[Script]], bytes]] = None,
         sighash: int = TAPROOT_SIGHASH_ALL,
-        tweak: bool = True,
+        tweak: Optional[bool] = None,
+        codesep_pos: int = 0xFFFFFFFF,
     ) -> str:
         _warn_about_private_key_use()
+        # the output key is a tweaked key, but the keys in a tapleaf script are
+        # typically not - so unless specified only tweak for the key path
+        if tweak is None:
+            tweak = not script_path
+
         # get the digest from the transaction object and sign
-        # note that when signing a tapleaf we typically won't use tweaked
-        # keys - so tweak should be set to False
         if script_path:
             tx_digest = tx.get_transaction_taproot_digest(
                 txin_index,
@@ -346,6 +364,7 @@ class PrivateKey:
                 1,
                 script=tapleaf_script,
                 sighash=sighash,
+                codesep_pos=codesep_pos,
             )
         else:
             tx_digest = tx.get_transaction_taproot_digest(
@@ -393,12 +412,16 @@ class PrivateKey:
 
         # if high R re-sign until we get a low R value
         # if high R then its size will be 33 bytes to include the sign
+        #
+        # Like Bitcoin Core (CKey::Sign) the extra entropy is 32 bytes holding
+        # the attempt counter as a 4-byte little-endian number followed by
+        # zeros, so that the resulting signatures are identical to Core's
         attempt = 1
         length_r = signature[3]
         while length_r == 33:
             signature = self.key.sign_digest_deterministic(
                 tx_digest,
-                extra_entropy=i_to_b32(attempt),
+                extra_entropy=attempt.to_bytes(4, byteorder="little") + bytes(28),
                 sigencode=sigencode_der,
                 hashfunc=hashlib.sha256,
             )
@@ -442,12 +465,16 @@ class PrivateKey:
             new_S_as_bigint = Secp256k1Params._order - S_as_bigint
             # convert bigint to bytes
             # new_S = h_to_b(i_to_h64(new_S_as_bigint))
-            new_S = i_to_b32(new_S_as_bigint)
-            # new value should be 32 bytes
-            assert len(new_S) == 0x20
+            # DER integers are minimal (BIP66) so no zero padding to 32 bytes
+            new_S = i_to_b(new_S_as_bigint)
+            # DER integers are also signed. A new S shorter than 32 bytes can
+            # start with a byte of 0x80 or more and then needs a zero byte in
+            # front or it reads as a negative number
+            if new_S[0] & 0x80:
+                new_S = b"\x00" + new_S
             # reduce appropriate lengths
-            length_s -= 1
-            length_total -= 1
+            length_total -= length_s - len(new_S)
+            length_s = len(new_S)
         else:
             new_S = S
 
@@ -587,6 +614,8 @@ class PublicKey:
             invalid.
             If neither hex_str nor (message, signature) are provided
         ValueError
+            If hex_str is not 32 (x-only), 33 (compressed) or 65 (uncompressed)
+            bytes
             If message is empty when attempting recovery
             If signature is not exactly 65 bytes
             If an invalid recovery ID is detected
@@ -601,6 +630,11 @@ class PublicKey:
             # expects key as hex string - SEC format
             first_byte_in_hex = hex_str[:2]  # 2 hex chars = 1 byte
             hex_bytes = h_to_b(hex_str)
+            if len(hex_bytes) not in (32, 33, 65):
+                raise ValueError(
+                    "A public key should be 32, 33 or 65 bytes, not "
+                    f"{len(hex_bytes)}"
+                )
 
             taproot = False
 
@@ -608,6 +642,8 @@ class PublicKey:
             if len(hex_bytes) > 33:
                 # uncompressed - SEC format: 0x04 + x + y coordinates (x,y are 32 byte
                 # numbers)
+                if first_byte_in_hex != "04":
+                    raise TypeError("Invalid SEC uncompressed format")
 
                 # remove first byte and instantiate ecdsa key
                 self.key = VerifyingKey.from_string(hex_bytes[1:], curve=SECP256k1)
@@ -623,11 +659,12 @@ class PublicKey:
                 x_coord = int(hex_str if taproot else hex_str[2:], 16)
 
                 # y = modulo_square_root( (x**3 + 7) mod p ) -- there will be 2 y values
-                y_values = sqrt_mod(
-                    (x_coord**3 + 7) % Secp256k1Params._p, Secp256k1Params._p, True
-                )
+                y_values = _y_coordinates(x_coord)
 
-                assert y_values is not None
+                # no square root means no point on the curve has this x
+                if not y_values:
+                    raise ValueError("Invalid public key, x is not on the curve")
+
                 # check SEC format's first byte to determine which of the 2 values to use
                 if first_byte_in_hex == "02" or taproot:
                     # y is the even value
@@ -711,7 +748,7 @@ class PublicKey:
         return key_hex[:64]
 
     def to_taproot_hex(
-        self, scripts: Optional[Union[Script, List[Script], List[List[Script]]]] = None
+        self, scripts: Optional[Union[Script, List[Script], List[List[Script]], bytes]] = None
     ) -> Tuple[str, bool]:
         """Returns the tweaked x coordinate of the public key as a hex string.
 
@@ -719,6 +756,7 @@ class PublicKey:
         ==========
         scripts : list[ list[Script] ]
             a list of list of Scripts describing the merkle tree of scripts to commit
+            or the merkle root of that tree as bytes
         """
 
         # Tweak public key (BIP340)
@@ -781,7 +819,7 @@ class PublicKey:
 
         # get signature prefix, compressed and recid (which key is odd/even)
         prefix = sig[0]
-        if prefix < 27 or prefix > 35:
+        if prefix < 27 or prefix > 34:
             return False
         if prefix >= 31:
             compressed = True
@@ -800,12 +838,18 @@ class PublicKey:
 
         # get signature's r and s
         r, s = sigdecode_string(sig[1:], Secp256k1Params._order)
+        if not (0 < r < Secp256k1Params._order and 0 < s < Secp256k1Params._order):
+            return False
 
         # ger R's x coordinate
         x = r + (recid // 2) * Secp256k1Params._order
+        if x >= Secp256k1Params._p:
+            return False
 
         # get R's y coordinate (y**2 = x**3 + 7)
-        y_values = sqrt_mod((x**3 + 7) % Secp256k1Params._p, Secp256k1Params._p, True)
+        y_values = _y_coordinates(x)
+        if not y_values:
+            return False
         if (y_values[0] - recid) % 2 == 0:  # type: ignore
             y = y_values[0]  # type: ignore
         else:
@@ -828,7 +872,10 @@ class PublicKey:
         public_key = VerifyingKey.from_public_point(Q, curve=SECP256k1)
         key_hex = b_to_h(public_key.to_string())
         pubkey = PublicKey.from_hex("04" + key_hex)
-        if not pubkey.verify(signature, message):
+        try:
+            if not pubkey.verify(signature, message):
+                return False
+        except BadSignatureError:
             return False
 
         # confirm that the address provided corresponds to that public key
@@ -1056,6 +1103,10 @@ class Address(ABC):
         data = data_checksum[:-4]
         network_prefix = data_checksum[:1]
         checksum = data_checksum[-4:]
+
+        # 1 byte version + 20 byte hash160
+        if len(data) != 21:
+            return False
 
         # check correct network (depending on address type)
         if self.get_type() == P2PKH_ADDRESS:
@@ -1354,6 +1405,9 @@ class P2wpkhAddress(SegwitAddress):
             version=P2WPKH_ADDRESS_V0,
         )  # non-variable version
 
+        if len(h_to_b(self.witness_program)) != 20:
+            raise ValueError("A P2WPKH witness program must be 20 bytes.")
+
     def to_script_pub_key(self) -> Script:
         """Returns the scriptPubKey of a P2WPKH witness script"""
         return Script(["OP_0", self.to_witness_program()])
@@ -1383,11 +1437,17 @@ class P2wshAddress(SegwitAddress):
         script: Optional[Script] = None,
         version: str = P2WSH_ADDRESS_V0,
     ) -> None:
-        """Allow creation only from hash160 of public key"""
+        """Create from an address, a witness program, or a witness script"""
 
         super().__init__(
-            address=None, witness_program=None, script=script, version=P2WSH_ADDRESS_V0
+            address=address,
+            witness_program=witness_program,
+            script=script,
+            version=P2WSH_ADDRESS_V0,
         )  # non-variable version
+
+        if len(h_to_b(self.witness_program)) != 32:
+            raise ValueError("A P2WSH witness program must be 32 bytes.")
 
     def to_script_pub_key(self) -> Script:
         """Returns the scriptPubKey of a P2WPKH witness script"""
@@ -1427,6 +1487,9 @@ class P2trAddress(SegwitAddress):
             witness_program=witness_program,  # script=None, ?
             version=P2TR_ADDRESS_V1,
         )
+
+        if len(h_to_b(self.witness_program)) != 32:
+            raise ValueError("A P2TR witness program must be 32 bytes.")
 
     def to_script_pub_key(self) -> Script:
         """Returns the scriptPubKey of a P2TR witness script"""

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <climits>
+#include <cmath>
 
 #include <Python.h>
 
@@ -17,12 +18,10 @@ class Evaluator {
 public:
     /// Constructor from a Python object
     Evaluator(PyObject* obj, const UserOptions& options, const ParserT& parser) noexcept
-        : m_obj(obj)
+        : m_obj(Py_NewRef(obj))
         , m_parser(parser)
         , m_options(options)
-    {
-        Py_INCREF(m_obj);
-    }
+    { }
 
     // Other constructors, destructors, and assignment
     Evaluator(const Evaluator&) = delete;
@@ -31,12 +30,7 @@ public:
     ~Evaluator() { Py_DECREF(m_obj); }
 
     /// Assign a new object to analyze
-    void set_object(PyObject* obj) noexcept
-    {
-        Py_DECREF(m_obj);
-        m_obj = obj;
-        Py_INCREF(m_obj);
-    }
+    void set_object(PyObject* obj) noexcept { Py_SETREF(m_obj, Py_NewRef(obj)); }
 
     /// Access the user-given options for evaluating
     const UserOptions& options() const noexcept { return m_options; }
@@ -45,7 +39,13 @@ public:
     ParserType parser_type() const noexcept { return m_parser.parser_type(); }
 
     /// Return the type of number contained in the given object
-    NumberFlags number_type() const noexcept { return m_parser.get_number_type(); }
+    NumberFlags number_type() const noexcept
+    {
+        if (parser_type() == ParserType::UNICODE && !options().allow_unicode()) {
+            return NumberType::INVALID | NumberType::FromUni;
+        }
+        return m_parser.get_number_type();
+    }
 
     /**
      * \brief Convert the stored object to the desired number type
@@ -80,7 +80,7 @@ private:
     const ParserT& m_parser;
 
     /// Hold the evaluator options
-    const UserOptions m_options;
+    const UserOptions& m_options;
 
 private:
     /// Logic for evaluating a numeric python object
@@ -228,6 +228,20 @@ private:
         return is_negative ? ActionType::NEG_NAN_ACTION : ActionType::NAN_ACTION;
     }
 
+    /// Return the correct action if a value underflows
+    static ActionType underflow_action(const bool is_negative) noexcept
+    {
+        return is_negative ? ActionType::NEG_UNDERFLOW_ACTION
+                           : ActionType::UNDERFLOW_ACTION;
+    }
+
+    /// Return the correct action if a value overflows
+    static ActionType overflow_action(const bool is_negative) noexcept
+    {
+        return is_negative ? ActionType::NEG_OVERFLOW_ACTION
+                           : ActionType::OVERFLOW_ACTION;
+    }
+
     /// Helper to properly respond to NaN and infinity
     ActionType handle_nan_and_inf() noexcept
     {
@@ -251,15 +265,26 @@ private:
 
                 // For errors, convert from "raw" errors to "action" errors
                 [ntype](const ErrorType err) -> Payload {
-                    // NOTE: We explicitly are not handling ErrorType:OVERFLOW_
+                    // NOTE: We explicitly are not handling ErrorType:INT_OVERFLOW
                     // because it cannot be returned in the PyObject* code path.
-                    if (err == ErrorType::BAD_VALUE) {
+                    switch (err) {
+                    case ErrorType::BAD_VALUE:
                         if (ntype == UserType::FLOAT || ntype == UserType::REAL) {
                             return ActionType::ERROR_INVALID_FLOAT;
                         } else {
                             return ActionType::ERROR_INVALID_INT;
                         }
-                    } else {
+                    case ErrorType::MAX_DIGITS:
+                        return ActionType::ERROR_MAX_DIGITS;
+                    case ErrorType::POS_OVERFLOW:
+                        return ActionType::OVERFLOW_ACTION;
+                    case ErrorType::NEG_OVERFLOW:
+                        return ActionType::NEG_OVERFLOW_ACTION;
+                    case ErrorType::POS_UNDERFLOW:
+                        return ActionType::UNDERFLOW_ACTION;
+                    case ErrorType::NEG_UNDERFLOW:
+                        return ActionType::NEG_UNDERFLOW_ACTION;
+                    default:
                         return typed_error(ntype);
                     }
                 },

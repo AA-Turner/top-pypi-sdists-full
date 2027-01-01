@@ -1,0 +1,200 @@
+"""Serialized graph-manifest checkpoint boundaries."""
+
+import asyncio
+import time
+import weakref
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+
+from kohakuterrarium.errors import (
+    GraphManifestPersistenceError,
+    SessionNotResumableError,
+)
+
+import kohakuterrarium.terrarium.graph.manifest as _manifest
+import kohakuterrarium.terrarium.graph.snapshot as _topo_snap
+from kohakuterrarium.session.store import SessionStore
+from kohakuterrarium.terrarium.graph.attendance import record_attendance
+from kohakuterrarium.terrarium.session.observers import ObservingSessionStores
+from kohakuterrarium.terrarium.session.successor import (
+    publish_successors,
+)
+from kohakuterrarium.utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+    from kohakuterrarium.terrarium.engine.engine import Terrarium
+
+
+logger = get_logger(__name__)
+
+_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_dirty: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_suppression: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _engine_locks(engine: "Terrarium") -> dict[str, asyncio.Lock]:
+    return _locks.setdefault(engine, {})
+
+
+def dirty_graphs(engine: "Terrarium") -> set[str]:
+    """Return the live dirty-graph set for an engine."""
+    return _dirty.setdefault(engine, set())
+
+
+@contextmanager
+def suppress(engine: "Terrarium") -> "Iterator[None]":
+    """Delay intermediate checkpoints until a compound mutation completes."""
+    _suppression[engine] = _suppression.get(engine, 0) + 1
+    try:
+        yield
+    finally:
+        remaining = _suppression.get(engine, 1) - 1
+        if remaining:
+            _suppression[engine] = remaining
+        else:
+            _suppression.pop(engine, None)
+
+
+def note_attendance(engine: "Terrarium", ts: float) -> None:
+    """Record who joined and left the channels; a compound mutation is one change."""
+    if _suppression.get(engine, 0):
+        return
+    names = {cid: creature.name for cid, creature in engine._creatures.items()}
+    for graph in engine._topology.graphs.values():
+        record_attendance(graph, names, ts)
+
+
+async def preflight_add(
+    engine: "Terrarium", graph_id: str, creature, *, will_persist: bool = False
+) -> None:
+    """Reject a duplicate state namespace before adding to a persisted graph."""
+    if graph_id not in engine._session_stores and not will_persist:
+        return
+    existing_names = {
+        existing.name
+        for cid in engine._topology.graphs[graph_id].creature_ids
+        if (existing := engine._creatures.get(cid)) is not None
+        and hasattr(existing, "name")
+    }
+    if creature.name not in existing_names:
+        return
+    agent = getattr(creature, "agent", None)
+    if agent is not None and hasattr(agent, "stop"):
+        try:
+            await agent.stop()
+        except Exception:
+            pass
+    raise SessionNotResumableError(
+        f"Persisted graph {graph_id!r} already contains creature name "
+        f"{creature.name!r}"
+    )
+
+
+async def save_beside(engine: "Terrarium", graph_id: str) -> None:
+    """Commit what the session holds on its own thread, so that a checkpoint writes little.
+
+    For a caller that may wait before :func:`checkpoint`; a failure is left for
+    the checkpoint to meet again and report.
+    """
+    store = engine._session_stores.get(graph_id)
+    if not isinstance(store, SessionStore):
+        return
+    try:
+        await store.run(store.checkpoint)
+    except Exception as exc:
+        logger.warning(
+            "Saving a graph ahead of its checkpoint failed",
+            extra={"graph_id": graph_id, "error": str(exc)},
+            exc_info=True,
+        )
+
+
+async def checkpoint(engine: "Terrarium", graph_id: str) -> bool:
+    """Persist one graph manifest when the graph owns a live session."""
+    if _suppression.get(engine, 0):
+        dirty_graphs(engine).add(graph_id)
+        return False
+    note_attendance(engine, time.time())
+    try:
+        return await _save(engine, graph_id)
+    finally:
+        if isinstance(engine._session_stores, ObservingSessionStores):
+            engine._session_stores.announce_save(graph_id)
+
+
+async def _save(engine: "Terrarium", graph_id: str) -> bool:
+    dirty = dirty_graphs(engine)
+    store = engine._session_stores.get(graph_id)
+    graph = engine._topology.graphs.get(graph_id)
+    if store is None:
+        dirty.discard(graph_id)
+        return False
+    if graph is None or not graph.resident_ids:
+        if hasattr(store, "meta"):
+            _manifest.drop_manifest(store, graph_id)
+            flush = getattr(store, "flush_or_hold", None)
+            if flush is not None:
+                flush()
+        dirty.discard(graph_id)
+        return False
+    if not hasattr(store, "meta"):
+        _topo_snap.snapshot(engine, graph_id)
+        dirty.discard(graph_id)
+        return False
+    lock = _engine_locks(engine).setdefault(graph_id, asyncio.Lock())
+    async with lock:
+        try:
+            _manifest.checkpoint_graph(engine, graph_id)
+            _topo_snap.snapshot(engine, graph_id)
+        except GraphManifestPersistenceError:
+            dirty.add(graph_id)
+            raise
+        except (KeyError, SessionNotResumableError):
+            try:
+                store.meta[_manifest.MANIFEST_KEY] = None
+                flush = getattr(store, "flush_or_hold", None)
+                if flush is not None:
+                    flush()
+            finally:
+                _topo_snap.snapshot(engine, graph_id)
+                dirty.add(graph_id)
+            return False
+        except Exception as exc:
+            dirty.add(graph_id)
+            raise GraphManifestPersistenceError(
+                f"Graph {graph_id!r} mutated but its manifest checkpoint failed: {exc}",
+                applied=True,
+            ) from exc
+        try:
+            publish_successors(engine, graph_id)
+        except Exception as exc:
+            dirty.add(graph_id)
+            raise GraphManifestPersistenceError(
+                f"Graph {graph_id!r} checkpointed but successor publication failed: {exc}",
+                applied=True,
+            ) from exc
+        dirty.discard(graph_id)
+        return True
+
+
+def _has_record(engine: "Terrarium", graph_id: str) -> bool:
+    meta = getattr(engine._session_stores.get(graph_id), "meta", None)
+    return meta is not None and meta.get(_manifest.MANIFEST_KEY) is not None
+
+
+async def checkpoint_many(engine: "Terrarium", graph_ids: "Iterable[str]") -> None:
+    """Checkpoint every existing persisted graph, those that have no record yet first.
+
+    So a creature that left a graph has its own session before that graph is without it.
+    """
+    known = {one: _has_record(engine, one) for one in set(graph_ids)}
+    for graph_id in sorted(known, key=lambda one: (known[one], one)):
+        await checkpoint(engine, graph_id)
+
+
+def discard(engine: "Terrarium", graph_id: str) -> None:
+    """Discard checkpoint bookkeeping for a graph that no longer exists."""
+    dirty_graphs(engine).discard(graph_id)
+    _engine_locks(engine).pop(graph_id, None)

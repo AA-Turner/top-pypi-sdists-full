@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from .._logging import get_logger
 from ..memory.mcp_config import MCPConfig, MCPConfigManager
 from .mcp import MCP
+from .mcp_transport import get_transport_type
 from .trust import is_mcp_url
 
 logger = get_logger(__name__)
@@ -58,7 +59,7 @@ def _normalize_entry(name: str, raw: Any) -> Dict[str, Any]:
     if not url and not entry.get("command"):
         raise ValueError(f"MCP server '{name}' needs a 'command' or a 'url'")
     kind = entry.get("type") or ("stdio" if not url else "ws" if str(url).startswith("ws") else
-                                 "sse" if str(url).endswith("/sse") else "http")
+                                 "sse" if get_transport_type(str(url)) == "sse" else "http")
     entry["type"] = _TYPE_ALIASES.get(kind, kind)
     return entry
 
@@ -119,12 +120,7 @@ def build_mcp(entry: Any, name: str = "server", cls: type = MCP, expand_env: boo
         if sse and entry["type"] == "http":  # explicit Streamable HTTP on a /sse path
             kwargs["transport_type"], sse = "http_stream", False
         headers = entry.get("headers")
-        if headers and sse:
-            # The legacy SSE client cannot send headers; never connect without auth.
-            if any(k.lower() == "authorization" for k in headers):
-                raise ValueError(f"MCP server '{name}': legacy SSE URLs cannot send an Authorization header")
-            logger.warning("MCP server '%s': headers are not supported for legacy SSE URLs and are ignored", name)
-        elif headers:
+        if headers:
             kwargs["headers"] = _expand(headers, name)
         oauth = entry.get("oauth")
         if oauth is not None:
@@ -147,7 +143,7 @@ def build_mcp(entry: Any, name: str = "server", cls: type = MCP, expand_env: boo
         timeout = float(timeout)
         kwargs["timeout"] = timeout / 1000 if timeout >= 1000 else timeout  # 1000+ is ms (code schema)
     for key in ("allowed_tools", "disabled_tools"):
-        if entry.get(key):
+        if entry.get(key) is not None:
             kwargs[key] = entry[key]
     approval = entry.get("approval")
     if approval is not None:
@@ -218,13 +214,13 @@ def load_mcp_tools(
     if configs is not None:
         # Use injected configs from wrapper (TOML loading)
         target_configs = configs
-        if names:
-            # Filter by names if specified
+        if names is not None:
+            # Filter by names if specified (an empty list selects nothing)
             target_configs = [c for c in configs if c.name in names]
     else:
         # Load from MCPConfigManager (JSON files)
         manager = MCPConfigManager()
-        if names:
+        if names is not None:
             target_configs = [manager.get_config(name) for name in names]
             target_configs = [c for c in target_configs if c and c.enabled]
         else:
@@ -260,9 +256,13 @@ def load_mcp_tools(
         # Apply include/exclude tool filtering if configured (B3).
         # Filters may be declared on the config (forward-compatible via
         # getattr so older MCPConfig objects without these fields work).
-        allowed = getattr(config, "allowed_tools", None) or getattr(config, "include_tools", None)
-        disabled = getattr(config, "disabled_tools", None) or getattr(config, "exclude_tools", None)
-        if allowed or disabled:
+        allowed = getattr(config, "allowed_tools", None)
+        if allowed is None:
+            allowed = getattr(config, "include_tools", None)
+        disabled = getattr(config, "disabled_tools", None)
+        if disabled is None:
+            disabled = getattr(config, "exclude_tools", None)
+        if allowed is not None or disabled is not None:
             mcp.apply_tool_filters(allowed_tools=allowed, disabled_tools=disabled)
 
         loaded.append((config, mcp))

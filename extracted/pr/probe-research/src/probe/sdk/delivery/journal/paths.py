@@ -321,13 +321,13 @@ _SPENT_QUEUE_ENTRIES = frozenset({
     ".append.lock", ".drain.lock", ".drain.want", ".promote.lock", ".worker.lock", ".worker-caps.json",
     ".worker-stop", ".seq", ".wake", ".run-locks", ".rescue-at", ".rescue-claim.lock", ".restore-at",
     ".restore-done", ".auto-retry-at", ".registrations.json", ".ignored_points.json.lock",
-    ".kept_coordinates.json.lock", ".hidden_secrets.json.lock",
+    ".kept_coordinates.json.lock", ".hidden_secrets.json.lock", ".patch_outcomes.json.lock",
     ".outbox-id",  # `foundation.outbox_root.OUTBOX_ID_FILE`
     ".home-copy",  # its copy in the home (`outbox.home_copy.RECORD_DIRNAME`)
     "taken.json",  # a taken home copy's list of what it held (`outbox.home_copy.TAKEN_LIST_FILE`): goes with it
     ".tmp",  # a home copy's staged files (`outbox.home_copy.TEMP_DIRNAME`) a take killed before removing them left
     "status.json", "producers", "progress.json", "dead_letters.json", "ignored_points.json", "kept_coordinates.json",
-    "hidden_secrets.json",
+    "hidden_secrets.json", "patch_outcomes.json",
     "team_slowed_at", "sender_id", "drainer.log", "correlations", "correlation-stripes",
     "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill", "wal",
 })

@@ -1,0 +1,120 @@
+import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from meridian.lib.core.domain import PrimarySessionMetadata
+from meridian.lib.core.types import HarnessId
+from meridian.lib.launch.request import SessionRequest, SpawnRequest, is_exact_continue_session
+from meridian.lib.launch.session_scope import SessionAttempt, session_scope, warm_close_imports
+from meridian.lib.state import session_store
+from meridian.lib.state.launch_lock import LaunchSlot
+
+from .execute_init import LaunchUserInputError
+
+
+class _SessionExecutionContext(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    chat_id: str
+    work_id: str | None = None
+    resolved_agent_name: str | None
+    attempt: SessionAttempt
+
+
+def _resolve_session_continuation(
+    *,
+    request: SpawnRequest,
+    harness_id: HarnessId,
+    harness_adapter: object,
+) -> SessionRequest:
+    from typing import Any
+
+    adapter: Any = harness_adapter
+    requested_harness_session_id = (
+        request.session.requested_harness_session_id or ""
+    ).strip() or None
+    requested_continue_fork = request.session.continue_fork
+    requested_harness = (request.session.continue_harness or "").strip()
+    if request.session.continue_source_tracked and requested_harness_session_id is None:
+        raise LaunchUserInputError(
+            "Source reference has no recorded harness session — cannot continue/fork."
+        )
+
+    resolved_continue_harness_session_id: str | None = None
+    resolved_continue_fork = False
+    if requested_harness_session_id:
+        if (
+            requested_harness and requested_harness != str(harness_id)
+        ) or not adapter.capabilities.supports_session_resume:
+            resolved_continue_harness_session_id = None
+        else:
+            resolved_continue_harness_session_id = requested_harness_session_id
+            if requested_continue_fork:
+                if adapter.capabilities.supports_session_fork:
+                    resolved_continue_fork = True
+                else:
+                    resolved_continue_fork = False
+
+    # Fork materialization is deferred to the calling executor, which
+    # calls create_session_before_exec() (launch/pre_exec_session.py), after both
+    # the spawn row and chat row exist.  resolved_continue_fork=True is preserved
+    # here so the executor knows a fork is needed.
+
+    return request.session.model_copy(
+        update={
+            "requested_harness_session_id": resolved_continue_harness_session_id,
+            "continue_fork": resolved_continue_fork,
+        }
+    )
+
+
+@contextmanager
+def _session_execution_context(
+    *,
+    runtime_root: Path,
+    metadata: PrimarySessionMetadata,
+    request: SessionRequest,
+    run_agent_name: str | None,
+    inherited_work_id: str | None = None,
+    control_root: str | None = None,
+    task_cwd: str | None = None,
+    execution_cwd: str | None = None,
+    spawn_id: str | None = None,
+    launch_slot: LaunchSlot,
+) -> Generator[_SessionExecutionContext, None, None]:
+    warm_close_imports()
+    with session_scope(
+        runtime_root=runtime_root,
+        metadata=metadata,
+        request=request,
+        chat_id=request.continue_chat_id if is_exact_continue_session(request) else None,
+        control_root=control_root,
+        task_cwd=task_cwd,
+        execution_cwd=execution_cwd,
+        spawn_id=spawn_id,
+        startup_attempt_id=uuid.uuid4().hex,
+        launch_slot=launch_slot,
+    ) as managed:
+        attached_work_id = managed.record.active_work_id
+        if attached_work_id is None:
+            attached_work_id = (inherited_work_id or "").strip() or None
+            if attached_work_id is not None:
+                session_store.set_work_attachments(
+                    runtime_root, {managed.chat_id: attached_work_id}
+                )
+        yield _SessionExecutionContext(
+            chat_id=managed.chat_id,
+            work_id=attached_work_id,
+            resolved_agent_name=run_agent_name,
+            attempt=managed,
+        )
+
+
+__all__ = [
+    "_SessionExecutionContext",
+    "_resolve_session_continuation",
+    "_session_execution_context",
+]

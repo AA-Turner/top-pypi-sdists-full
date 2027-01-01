@@ -1,1 +1,0 @@
-"""Enformer resident worker package."""

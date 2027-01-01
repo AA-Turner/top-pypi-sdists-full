@@ -9,7 +9,7 @@ from probe.generated.api_paths import RUNS_FAILURES, RUN_SANDBOX_STATE_DIFF
 from ...sdk.reads import nonfinite
 from ...sdk.values.run_command_words import CommandListPart
 from ...sdk.client.resources.runs.metrics import SOURCE_READ_CONTRACT
-from ...sdk.client import RunsPage
+from ...sdk.client import RunsPage, RunTimeline
 from ...sdk.delivery.transport.transport import Page
 from probe.mcp.source.people import PeopleFilters
 
@@ -64,11 +64,11 @@ class RunReadsMixin:
 
     # -- reads the SDK already had, which the MCP simply never surfaced --------
 
-    def run_timeline_events(self, run_id: str, **filters: Any) -> list[dict]:
+    def read_run_timeline(self, run_id: str, **filters: Any) -> RunTimeline:
         """The trajectory itself. The run bundle carries event_type COUNTS only, so
         before this an agent could see that 500 rollouts happened and not one of
         what they did."""
-        return self.client.run_timeline_events(run_id, **filters)
+        return self.client.read_run_timeline(run_id, **filters)
 
     def run_series_page(self, run_id: str, *, limit: int, search: str | None = None, kind: str | None = None) -> Page:
         """The first `limit` rows of a run's catalog (or of its keys containing `search`); `next_cursor` says

@@ -1,5 +1,5 @@
 """HostClaimsMixin, Run's methods: claim this box for the open run: the run lock against
-auto-update and the node-agent registration."""
+auto-update and the machine-agent registration."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ class HostClaimsMixin:
         except Exception:  # noqa: BLE001
             pass
 
-    def _register_with_node_agent(self) -> None:
+    def _register_with_machine_agent(self) -> None:
         """Tell a watcher on this box which process owns this run.
 
         Fail-open and silent, and on by default (`PROBE_WATCHER=0` turns it
@@ -131,9 +131,9 @@ class HostClaimsMixin:
         capture = self._capture
         is_sending = getattr(capture, "is_record_kept", False) and not getattr(capture, "is_left_to_outbox", False)
         if capture is not None and not is_sending:
-            self._deregister_with_node_agent()
+            self._deregister_with_machine_agent()
 
-    def _deregister_with_node_agent(self) -> None:
+    def _deregister_with_machine_agent(self) -> None:
         """The run closed itself, so its absence needs no explaining. Off this thread within its bound: an entry a
         home that stopped answering skipped stays, and the watcher may note this process gone once it exits."""
         try:

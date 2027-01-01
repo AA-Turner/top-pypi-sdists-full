@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import asyncio
+import atexit
+import json
+import subprocess
+import tomllib
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import suppress
+from typing import cast
+
+from meridian.lib.harness.codex_bootstrap import is_bootstrap_turn_prompt
+from meridian.lib.harness.codex_rollout import resolve_codex_home
+from meridian.lib.harness.connections.base import RawHarnessEvent
+from meridian.lib.harness.idle_types import (
+    IdleEvent,
+    IdleSensor,
+    IdleSensorContext,
+    NativeIdleHook,
+    PinnedIdleSession,
+)
+from meridian.lib.platform.mux import MuxTerminal, current_mux_terminal, tmux_argv
+
+IDLE_NOTIFY_COMMAND = ("meridian", "idle", "event", "--harness", "codex")
+
+
+async def _capture(term: MuxTerminal) -> str | None:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *tmux_argv(term, "capture-pane", "-p", "-t", term.id),
+            stdin=subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        stdout, _ = await process.communicate()
+    except (OSError, ValueError):
+        return None
+    if process.returncode != 0:
+        return None
+    return stdout.decode("utf-8", errors="replace")
+
+
+def pane_busy(capture: str) -> bool:
+
+    return "Working (" in capture
+
+
+def _read_user_notify(env: Mapping[str, str]) -> tuple[str, ...] | None:
+    try:
+        with (resolve_codex_home(env) / "config.toml").open("rb") as handle:
+            config = cast("dict[str, object]", tomllib.load(handle))
+            value = config.get("notify")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    if not isinstance(value, list) or not value:
+        return None
+    arguments = cast("list[object]", value)
+    if not all(isinstance(argument, str) and argument for argument in arguments):
+        return None
+    return tuple(cast("list[str]", arguments))
+
+
+def _run_user_notify(command: tuple[str, ...], payload: str) -> None:
+    with suppress(OSError):
+        subprocess.run(
+            (*command, payload),
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def _delegate_user_notify(payload: str, env: Mapping[str, str]) -> None:
+    """Queue the user's Codex notify command to run after Meridian exits."""
+
+    command = _read_user_notify(env)
+    if command is not None and command[: len(IDLE_NOTIFY_COMMAND)] != IDLE_NOTIFY_COMMAND:
+        # The CLI has already applied the event. Process exit keeps the user's
+        # handler after Meridian's JSON response and remaining teardown.
+        atexit.register(_run_user_notify, command, payload)
+
+
+def parse_idle_event(
+    payload: str,
+    session_reader: Callable[[str], PinnedIdleSession | None],
+    env: Mapping[str, str],
+) -> IdleEvent | None:
+
+    try:
+        parsed: object = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    raw = cast("dict[str, object]", parsed)
+    if raw.get("type") != "agent-turn-complete":
+        return None
+    thread_id = raw.get("thread-id")
+    turn_id = raw.get("turn-id")
+    input_messages = raw.get("input-messages")
+    if (
+        not isinstance(thread_id, str)
+        or not thread_id.strip()
+        or not isinstance(turn_id, str)
+        or not turn_id.strip()
+        or not isinstance(input_messages, list)
+    ):
+        return None
+
+    pinned = session_reader(thread_id)
+    if pinned is None:
+        return None
+    inputs = cast("list[object]", input_messages)
+    input_count = len(inputs)
+    previous_count = pinned.last_input_count or 0
+    last_input = inputs[-1] if inputs else None
+    if is_bootstrap_turn_prompt(last_input):
+        return None
+    _ = env
+    last_assistant = raw.get("last-assistant-message")
+    return IdleEvent(
+        kind="turn_end",
+        harness_session_id=thread_id,
+        turn_id=turn_id,
+        implies_return=input_count > previous_count,
+        input_count=input_count,
+        last_user_text=last_input if isinstance(last_input, str) else None,
+        last_assistant_text=(last_assistant if isinstance(last_assistant, str) else None),
+    )
+
+
+CODEX_NATIVE_IDLE_HOOK = NativeIdleHook(
+    observe=parse_idle_event,
+    delegate=_delegate_user_notify,
+)
+
+
+class CodexIdleSensor:
+    """Pane-backed busy state for a managed Codex primary.
+
+    Turn ends arrive through the native ``notify`` hook, not this sensor.
+    """
+
+    external_events = True
+
+    def __init__(self, ctx: IdleSensorContext) -> None:
+        self._ctx = ctx
+        term = current_mux_terminal(ctx.env)
+        self._term = term if term is not None and term.kind == "tmux" else None
+
+    def on_raw_event(self, event: RawHarnessEvent) -> None:
+        _ = event
+
+    async def events(self) -> AsyncIterator[IdleEvent]:
+        # Idle is read from the TUI pane (`busy`), not from the event stream.
+        if False:
+            yield
+
+    async def busy(self) -> bool:
+        term = self._term
+        if term is None or not self._ctx.tui_alive():
+            return False
+        capture = await _capture(term)
+        return pane_busy(capture or "")
+
+
+def primary_idle_sensor(ctx: IdleSensorContext) -> IdleSensor:
+
+    return CodexIdleSensor(ctx)
+
+
+__all__ = [
+    "CODEX_NATIVE_IDLE_HOOK",
+    "IDLE_NOTIFY_COMMAND",
+    "CodexIdleSensor",
+    "pane_busy",
+    "parse_idle_event",
+    "primary_idle_sensor",
+]

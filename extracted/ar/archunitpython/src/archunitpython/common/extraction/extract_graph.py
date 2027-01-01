@@ -7,15 +7,22 @@ import io
 import os
 import re
 import tokenize
+from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
+from archunitpython.common.error.errors import UserError
 from archunitpython.common.extraction.graph import Edge, Graph, ImportKind, ImportLocation
+from archunitpython.common.extraction.source import UnparsableFileError, parse_source
 from archunitpython.common.fluentapi.checkable import CheckOptions
 from archunitpython.common.logging.inspection import debug, debug_enabled
 from archunitpython.common.pattern_matching import matches_all_patterns
-from archunitpython.common.types import Filter
+from archunitpython.common.regex_factory import relative_path_glob_to_regex
+from archunitpython.common.types import Filter, ProjectPath
 
-GraphCacheKey = tuple[str, tuple[str, ...], bool, bool]
+GraphCacheKey = tuple[tuple[str, ...], tuple[tuple[str, ...], ...], bool, bool]
+"""(project roots, exclude patterns of each root, ignore type-only imports, extended)."""
 
 _graph_cache: dict[GraphCacheKey, Graph] = {}
 
@@ -46,6 +53,16 @@ _IGNORE_DIRECTIVE_REGEX = re.compile(
 # by qualified name.
 _IMPORT_MODULE_FUNCTIONS = frozenset({"importlib.import_module", "import_module"})
 _DUNDER_IMPORT_FUNCTIONS = frozenset({"__import__", "builtins.__import__", "importlib.__import__"})
+
+# The node types that `_extract_located_imports` reads: import statements, calls
+# (dynamic imports), `if TYPE_CHECKING:` and `try` blocks. `try`/`except*`
+# parses to `ast.TryStar` (Python 3.11+).
+_IMPORT_ANALYSIS_NODE_TYPES: tuple[type[ast.AST], ...] = tuple(
+    getattr(ast, name)
+    for name in ("Import", "ImportFrom", "Call", "If", "Try", "TryStar")
+    if hasattr(ast, name)
+)
+_IMPORT_LEAF_NODE_TYPES = frozenset((ast.Import, ast.ImportFrom, ast.Name, ast.Constant))
 
 
 @dataclass(frozen=True)
@@ -88,7 +105,8 @@ class _IgnoreDirective:
 
 @dataclass
 class _ExtractionSession:
-    project_path: str
+    roots: tuple[str, ...]
+    """The project roots, absolute, in the order given."""
     py_files: list[str]
     normalized_py_file_set: set[str]
     ignore_type_checking_imports: bool
@@ -97,8 +115,24 @@ class _ExtractionSession:
     selected_files: dict[tuple[Filter, ...], list[str]] = field(default_factory=dict)
     module_index: dict[str, str] | None = None
     """Dotted module name -> project file, built on first use (extended dependencies)."""
+    ambiguous_modules: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Dotted module name -> two files in different roots that both provide it."""
     directory_entries: dict[str, frozenset[str]] = field(default_factory=dict)
-    """Directory -> the names in it, listed on first use (extended dependencies)."""
+    """Directory -> the names in it, listed on first use."""
+    absolute_imports: dict[str, tuple[str, bool]] = field(default_factory=dict)
+    """Absolute module name -> (resolved path or module name, is external)."""
+    normalized_roots: tuple[str, ...] = ()
+    parent_roots: tuple[str, ...] = ()
+    """The roots' parent folders that are not roots themselves, searched after the roots."""
+
+    def __post_init__(self) -> None:
+        self.normalized_roots = tuple(_normalize(root) for root in self.roots)
+        parents: list[str] = []
+        for root in self.roots:
+            parent = os.path.dirname(root)
+            if parent and parent != root and parent not in self.roots and parent not in parents:
+                parents.append(parent)
+        self.parent_roots = tuple(parents)
 
     def entries(self, directory: str) -> frozenset[str]:
         """Return the names in a directory, exactly as the file system stores them."""
@@ -111,8 +145,35 @@ class _ExtractionSession:
             self.directory_entries[directory] = entries
         return entries
 
+    def contains(self, path: str) -> bool:
+        """Return whether a normalized absolute path lies inside one of the roots."""
+        return any(
+            path == root or path.startswith(root.rstrip("/") + "/")
+            for root in self.normalized_roots
+        )
+
 
 _extraction_sessions: dict[GraphCacheKey, _ExtractionSession] = {}
+
+
+@dataclass(frozen=True)
+class _Extraction:
+    """What to extract: the project roots, their excludes and the options."""
+
+    roots: tuple[str, ...]
+    excludes: tuple[tuple[str, ...], ...]
+    """The exclude patterns of each root: the defaults or the given ones, and its .archignore."""
+    ignore_type_checking_imports: bool
+    extended_dependencies: bool
+
+    @property
+    def cache_key(self) -> GraphCacheKey:
+        return (
+            self.roots,
+            tuple(tuple(sorted(excludes)) for excludes in self.excludes),
+            self.ignore_type_checking_imports,
+            self.extended_dependencies,
+        )
 
 
 def clear_graph_cache(options: CheckOptions | None = None) -> None:
@@ -121,8 +182,89 @@ def clear_graph_cache(options: CheckOptions | None = None) -> None:
     _extraction_sessions.clear()
 
 
+def project_roots(project_path: ProjectPath = None) -> tuple[str, ...]:
+    """Return the absolute project roots that a project path names, in order.
+
+    Args:
+        project_path: One project root, several source roots analysed as one
+            project, or ``None`` for the working directory.
+
+    Raises:
+        UserError: If a list of project paths is empty, or the project path is
+            neither a path nor a list of paths.
+    """
+    if project_path is None:
+        paths: list[str | os.PathLike[str]] = [os.getcwd()]
+    elif isinstance(project_path, (str, os.PathLike)):
+        paths = [project_path]
+    elif isinstance(project_path, Sequence) and not isinstance(project_path, (bytes, bytearray)):
+        paths = list(project_path)
+        if not paths:
+            raise UserError(
+                "The list of project paths is empty. Pass the directory that contains "
+                "your top-level packages, or a list of such source roots."
+            )
+        for path in paths:
+            if not isinstance(path, (str, os.PathLike)):
+                raise UserError(
+                    f"The list of project paths contains {path!r}, a "
+                    f"{type(path).__name__}. Each source root must be a path."
+                )
+    else:
+        # A generator would be used up by the first rule that reads it, and a set
+        # has no order, which decides the order of files and violations.
+        raise UserError(
+            f"The project path must be a path or a list of paths, not "
+            f"{type(project_path).__name__}. Pass the source roots as a list."
+        )
+    return tuple(dict.fromkeys(os.path.abspath(os.fspath(path)) for path in paths))
+
+
+def require_single_root(project_path: object, function: str) -> None:
+    """Raise a UserError unless ``project_path`` is one path or None.
+
+    For entry points that analyse one project root (``metrics()``,
+    ``project_graph()``).
+    """
+    if project_path is None or isinstance(project_path, (str, os.PathLike)):
+        return
+    raise UserError(
+        f"{function} takes one project root, not {type(project_path).__name__}. Pass a "
+        "single directory; for several source roots, write one rule per root."
+    )
+
+
+def _extraction(
+    project_path: ProjectPath,
+    exclude_patterns: list[str] | None,
+    options: CheckOptions | None,
+    *,
+    honour_clear_cache: bool = True,
+) -> _Extraction:
+    roots = project_roots(project_path)
+    extraction = _Extraction(
+        roots=roots,
+        excludes=tuple(tuple(_resolve_exclude_patterns(root, exclude_patterns)) for root in roots),
+        ignore_type_checking_imports=bool(options and options.ignore_type_checking_imports),
+        extended_dependencies=bool(options and options.extended_dependencies),
+    )
+    debug(
+        "Extraction roots: %s; excludes: %s; ignore type-only imports: %s; "
+        "extended dependencies: %s",
+        ", ".join(roots),
+        [list(excludes) for excludes in extraction.excludes],
+        extraction.ignore_type_checking_imports,
+        extraction.extended_dependencies,
+    )
+    if honour_clear_cache and options and options.clear_cache:
+        debug("Clearing graph and extraction-session caches for %s", ", ".join(roots))
+        _graph_cache.pop(extraction.cache_key, None)
+        _extraction_sessions.pop(extraction.cache_key, None)
+    return extraction
+
+
 def extract_graph(
-    project_path: str | None = None,
+    project_path: ProjectPath = None,
     *,
     exclude_patterns: list[str] | None = None,
     options: CheckOptions | None = None,
@@ -133,8 +275,9 @@ def extract_graph(
     and resolves them to build a list of Edge objects.
 
     Args:
-        project_path: Root directory of the project to analyze.
-            Defaults to current working directory.
+        project_path: Root directory of the project to analyze, or a list of source
+            roots to analyze as one project (an absolute import resolves to the
+            root that contains the module). Defaults to current working directory.
         exclude_patterns: Directory/file names to exclude.
             Defaults to common non-source directories.
         options: Check options (supports clear_cache, ignore_type_checking_imports
@@ -143,39 +286,15 @@ def extract_graph(
     Returns:
         List of Edge objects representing import relationships.
     """
-    if project_path is None:
-        project_path = os.getcwd()
-
-    project_path = os.path.abspath(project_path)
-    excludes = _resolve_exclude_patterns(project_path, exclude_patterns)
-    ignore_type_checking_imports = bool(options and options.ignore_type_checking_imports)
-    extended_dependencies = bool(options and options.extended_dependencies)
-    cache_key = _build_cache_key(
-        project_path, excludes, ignore_type_checking_imports, extended_dependencies
-    )
-
-    debug(
-        "Extraction root: %s; excludes: %s; ignore type-only imports: %s; "
-        "extended dependencies: %s",
-        project_path,
-        excludes,
-        ignore_type_checking_imports,
-        extended_dependencies,
-    )
-    if options and options.clear_cache:
-        debug("Clearing graph and extraction-session caches for %s", project_path)
-        _graph_cache.pop(cache_key, None)
-        _extraction_sessions.pop(cache_key, None)
-
+    extraction = _extraction(project_path, exclude_patterns, options)
+    cache_key = extraction.cache_key
     if cache_key in _graph_cache:
         debug("Graph cache hit: %d edges", len(_graph_cache[cache_key]))
         _inspect_graph(_graph_cache[cache_key])
         return _graph_cache[cache_key]
     debug("Graph cache miss")
 
-    session = _get_extraction_session(
-        cache_key, project_path, excludes, ignore_type_checking_imports, extended_dependencies
-    )
+    session = _get_extraction_session(extraction)
     result = _extract_graph_from_files(session, session.py_files)
     _inspect_graph(result)
     _graph_cache[cache_key] = result
@@ -183,7 +302,7 @@ def extract_graph(
 
 
 def extract_graph_for_sources(
-    project_path: str | None,
+    project_path: ProjectPath,
     source_filters: list[Filter],
     *,
     options: CheckOptions | None = None,
@@ -196,31 +315,7 @@ def extract_graph_for_sources(
     if not source_filters:
         return extract_graph(project_path, options=options)
 
-    if project_path is None:
-        project_path = os.getcwd()
-    project_path = os.path.abspath(project_path)
-    excludes = _resolve_exclude_patterns(project_path, None)
-    ignore_type_checking_imports = bool(options and options.ignore_type_checking_imports)
-    extended_dependencies = bool(options and options.extended_dependencies)
-    cache_key = _build_cache_key(
-        project_path, excludes, ignore_type_checking_imports, extended_dependencies
-    )
-    debug(
-        "Extraction root: %s; excludes: %s; ignore type-only imports: %s; "
-        "extended dependencies: %s",
-        project_path,
-        excludes,
-        ignore_type_checking_imports,
-        extended_dependencies,
-    )
-    if options and options.clear_cache:
-        debug("Clearing graph and extraction-session caches for %s", project_path)
-        _graph_cache.pop(cache_key, None)
-        _extraction_sessions.pop(cache_key, None)
-
-    session = _get_extraction_session(
-        cache_key, project_path, excludes, ignore_type_checking_imports, extended_dependencies
-    )
+    session = _get_extraction_session(_extraction(project_path, None, options))
     filter_key = tuple(source_filters)
     if filter_key not in session.selected_files:
         session.selected_files[filter_key] = [
@@ -250,25 +345,97 @@ def extract_graph_for_sources(
     return result
 
 
-def _get_extraction_session(
-    cache_key: GraphCacheKey,
-    project_path: str,
-    excludes: list[str],
-    ignore_type_checking_imports: bool,
-    extended_dependencies: bool,
-) -> _ExtractionSession:
-    session = _extraction_sessions.get(cache_key)
+def analysed_files(project_path: ProjectPath, *, options: CheckOptions | None = None) -> list[str]:
+    """Return the files that rules on a project analyse, normalized, without parsing them.
+
+    These are the ``.py`` files under the project roots, without the default excludes
+    and the ``.archignore`` entries of their root.
+    """
+    # Never clears the caches: rules call this after extracting the graph.
+    extraction = _extraction(project_path, None, options, honour_clear_cache=False)
+    session = _get_extraction_session(extraction)
+    return [_normalize(path) for path in session.py_files]
+
+
+def _get_extraction_session(extraction: _Extraction) -> _ExtractionSession:
+    session = _extraction_sessions.get(extraction.cache_key)
     if session is None:
-        py_files = _find_python_files(project_path, excludes)
+        found = [
+            _find_python_files(root, list(excludes))
+            for root, excludes in zip(extraction.roots, extraction.excludes)
+        ]
+        found_sets = [set(files) for files in found]
+        covered = _covered_roots(extraction)
+        py_files: dict[str, None] = {}
+        for files in found:
+            for path in files:
+                # A file under two roots (one root inside another) is analysed once,
+                # and only if no root that contains it excludes it.
+                if all(
+                    path in other or _kept_below_covered_root(path, root, excludes, covered)
+                    for root, excludes, other in zip(
+                        extraction.roots, extraction.excludes, found_sets
+                    )
+                    if _is_inside(path, root)
+                ):
+                    py_files[path] = None
         session = _ExtractionSession(
-            project_path=project_path,
-            py_files=py_files,
+            roots=extraction.roots,
+            py_files=list(py_files),
             normalized_py_file_set={_normalize(path) for path in py_files},
-            ignore_type_checking_imports=ignore_type_checking_imports,
-            extended_dependencies=extended_dependencies,
+            ignore_type_checking_imports=extraction.ignore_type_checking_imports,
+            extended_dependencies=extraction.extended_dependencies,
         )
-        _extraction_sessions[cache_key] = session
+        _extraction_sessions[extraction.cache_key] = session
     return session
+
+
+def _is_inside(path: str, root: str) -> bool:
+    """Return whether an absolute path lies below a root."""
+    return path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _covered_roots(extraction: _Extraction) -> dict[str, list[str]]:
+    """Map each root to the listed roots inside it whose folder, or a folder above
+    it, the root's excludes match.
+
+    Listing a root asks for its files, so an enclosing root's ``.archignore`` entry
+    such as ``libs/``, written for rules on that root alone, does not drop them.
+    """
+    covered: dict[str, list[str]] = {}
+    for outer, excludes in zip(extraction.roots, extraction.excludes):
+        for inner in extraction.roots:
+            folder = inner
+            while _is_inside(folder, outer):
+                if _should_exclude_path(folder, outer, list(excludes), is_dir=True):
+                    covered.setdefault(outer, []).append(inner)
+                    break
+                folder = os.path.dirname(folder)
+    return covered
+
+
+def _kept_below_covered_root(
+    path: str, outer: str, excludes: tuple[str, ...], covered: dict[str, list[str]]
+) -> bool:
+    """Return whether a file under a root that ``outer`` covers passes ``outer``'s
+    excludes below that root, as if ``outer`` had not skipped the folders above it."""
+    patterns = list(excludes)
+    file_patterns = [pattern for pattern in patterns if pattern not in _DEFAULT_EXCLUDE]
+    for inner in covered.get(outer, ()):
+        if not _is_inside(path, inner):
+            continue
+        folder = os.path.dirname(path)
+        excluded = False
+        while folder != inner and _is_inside(folder, inner):
+            if _should_exclude_path(folder, outer, patterns, is_dir=True):
+                excluded = True
+                break
+            folder = os.path.dirname(folder)
+        if not excluded and not (
+            file_patterns and _should_exclude_path(path, outer, file_patterns, is_dir=False)
+        ):
+            return True
+    return False
 
 
 def _inspect_graph(graph: Graph) -> None:
@@ -283,21 +450,6 @@ def _inspect_graph(graph: Graph) -> None:
             edge.external,
             edge.import_kinds,
         )
-
-
-def _build_cache_key(
-    project_path: str,
-    exclude_patterns: list[str],
-    ignore_type_checking_imports: bool,
-    extended_dependencies: bool,
-) -> GraphCacheKey:
-    """Build a stable cache key for graph extraction options."""
-    return (
-        project_path,
-        tuple(sorted(exclude_patterns)),
-        ignore_type_checking_imports,
-        extended_dependencies,
-    )
 
 
 def _resolve_exclude_patterns(
@@ -343,6 +495,28 @@ def _extract_file_edges(session: _ExtractionSession, file_path: str) -> list[Edg
 
     debug("Processing file: %s", file_path)
     source_label = _normalize(file_path)
+    extended = session.extended_dependencies
+    try:
+        located_imports = (
+            _extract_extended_imports(file_path)
+            if extended
+            else _extract_located_imports(file_path)
+        )
+    except UnparsableFileError as unparsable:
+        # Rules that need this file's dependencies report it instead of
+        # silently treating it as a file without any.
+        debug("Unparsable file: %s: %s", file_path, unparsable.error.message)
+        edges = [
+            Edge(
+                source=source_label,
+                target=source_label,
+                external=False,
+                parse_error=unparsable.error,
+            )
+        ]
+        session.edges_by_file[file_path] = edges
+        return edges
+
     edges = [
         Edge(
             source=source_label,
@@ -350,11 +524,6 @@ def _extract_file_edges(session: _ExtractionSession, file_path: str) -> list[Edg
             external=False,
         )
     ]
-
-    extended = session.extended_dependencies
-    located_imports = (
-        _extract_extended_imports(file_path) if extended else _extract_located_imports(file_path)
-    )
     statement_targets: set[str] = set()
     references: list[_LocatedImport] = []
     for located_import in located_imports:
@@ -372,12 +541,7 @@ def _extract_file_edges(session: _ExtractionSession, file_path: str) -> list[Edg
         if located_import.is_reference:
             references.append(located_import)
             continue
-        targets = (
-            _resolve_extended_import_targets(located_import, file_path, session)
-            if extended
-            else _resolve_import_targets(located_import, file_path, session.project_path)
-        )
-        for resolved, is_external in targets:
+        for resolved, is_external in _resolve_import_targets(located_import, file_path, session):
             if resolved and resolved != source_label:
                 if not is_external and resolved not in session.normalized_py_file_set:
                     debug("Skipped excluded dependency: %s -> %s", file_path, resolved)
@@ -435,10 +599,14 @@ def _resolve_reference(
     for end in range(len(parts), 0, -1):
         candidate = ".".join(parts[:end])
         if not dots:
+            if candidate in session.ambiguous_modules:
+                raise _ambiguous_import(
+                    source_file, candidate, session.ambiguous_modules[candidate]
+                )
             if candidate in index:
                 return index[candidate]
             continue
-        resolved, is_external = _resolve_extended_relative_import(
+        resolved, is_external = _resolve_relative_module(
             "." * dots + candidate, source_file, session
         )
         if not is_external and resolved in session.normalized_py_file_set:
@@ -450,18 +618,24 @@ def _module_index(session: _ExtractionSession) -> dict[str, str]:
     """Map dotted module names to project files, with the same roots as absolute imports."""
     if session.module_index is None:
         index: dict[str, str] = {}
-        roots = [session.project_path]
-        parent = os.path.dirname(session.project_path)
-        if parent and parent != session.project_path:
-            roots.append(parent)
-        for root in roots:
-            for path in session.py_files:
-                module_name = _normalize(os.path.relpath(path, root))[: -len(".py")]
-                module_name = module_name.replace("/", ".")
-                if module_name == "__init__" or module_name.endswith(".__init__"):
-                    module_name = module_name[: -len("__init__")].rstrip(".")
-                if module_name:
-                    index.setdefault(module_name, _normalize(path))
+        # The roots first, then their parents, as for absolute imports.
+        for search_roots in (session.roots, session.parent_roots):
+            found: dict[str, tuple[str, str]] = {}
+            for root in search_roots:
+                prefix = _normalize(root).rstrip("/") + "/"
+                for path in session.py_files:
+                    normalized = _normalize(path)
+                    if not normalized.startswith(prefix):
+                        continue
+                    module_name = normalized[len(prefix) : -len(".py")].replace("/", ".")
+                    if module_name == "__init__" or module_name.endswith(".__init__"):
+                        module_name = module_name[: -len("__init__")].rstrip(".")
+                    if not module_name or module_name in index:
+                        continue
+                    first_root, first_path = found.setdefault(module_name, (root, normalized))
+                    if first_root != root and first_path != normalized:
+                        session.ambiguous_modules.setdefault(module_name, (first_path, normalized))
+            index.update((name, path) for name, (_, path) in found.items())
         session.module_index = index
     return session.module_index
 
@@ -472,9 +646,21 @@ def _normalize(path: str) -> str:
 
 
 def _find_python_files(root: str, exclude: list[str]) -> list[str]:
-    """Recursively find all .py files, excluding specified patterns."""
+    """Recursively find all .py files, excluding specified patterns.
+
+    Raises:
+        UserError: If the root is not a directory; a typo in the project path would
+            otherwise make every rule check nothing.
+    """
     py_files: list[str] = []
     root = os.path.abspath(root)
+    if not os.path.isdir(root):
+        problem = "is not a directory" if os.path.exists(root) else "does not exist"
+        raise UserError(
+            f"The project path {root!r} {problem}. Pass the directory that contains your "
+            f"top-level packages, absolute or relative to the working directory "
+            f"{os.getcwd()!r}."
+        )
     # Defaults can only match directory names, never a .py filename. Keep
     # checking user patterns against files, including .archignore entries.
     file_excludes = [pattern for pattern in exclude if pattern not in _DEFAULT_EXCLUDE]
@@ -498,6 +684,11 @@ def _find_python_files(root: str, exclude: list[str]) -> list[str]:
     return py_files
 
 
+# fnmatch, which matches the name patterns of .archignore, ignores case where the
+# file system does (Windows); the path patterns do the same.
+_IGNORE_CASE = os.path.normcase("A") == "a"
+
+
 def _should_exclude_path(
     path: str,
     root: str,
@@ -505,7 +696,14 @@ def _should_exclude_path(
     *,
     is_dir: bool,
 ) -> bool:
-    """Check if a path matches any exclude pattern."""
+    """Check if a path matches any exclude pattern.
+
+    As in ``.gitignore``, a pattern without a slash matches a file or folder name at
+    any depth, and a pattern with one matches the path from the project root. Path
+    patterns use the glob syntax of rules: ``**/fixtures/**`` matches the folder
+    ``fixtures`` at any depth, the top level included, and ``*`` stays within one
+    folder.
+    """
     import fnmatch
 
     rel_path = _normalize(os.path.relpath(path, root))
@@ -531,9 +729,7 @@ def _should_exclude_path(
             continue
 
         if "/" in pattern or anchored:
-            if fnmatch.fnmatch(rel_path, pattern):
-                return True
-            if is_dir and rel_path == pattern:
+            if relative_path_glob_to_regex(pattern, ignore_case=_IGNORE_CASE).match(rel_path):
                 return True
         elif fnmatch.fnmatch(name, pattern):
             return True
@@ -544,27 +740,18 @@ def _should_exclude_path(
 def _extract_imports(file_path: str) -> list[tuple[str, ImportKind]]:
     """Parse a Python file and extract all import statements.
 
-    Returns list of (module_name, import_kind) tuples.
+    Returns list of (module_name, import_kind) tuples; none if the file does not parse.
     """
-    return [
-        (import_.module_name, import_.import_kind)
-        for import_ in _extract_located_imports(file_path)
-    ]
-
-
-def _parse(file_path: str) -> tuple[str, ast.Module] | None:
-    """Read and parse a Python file; None if it cannot be read or does not parse."""
     try:
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            source = f.read()
-    except (OSError, IOError):
-        return None
+        located_imports = _extract_located_imports(file_path)
+    except UnparsableFileError:
+        return []
+    return [(import_.module_name, import_.import_kind) for import_ in located_imports]
 
-    try:
-        tree = ast.parse(source, filename=file_path)
-    except SyntaxError:
-        return None
-    return source, tree
+
+def _parse(file_path: str) -> tuple[str, ast.Module]:
+    """Read and parse a Python file; raise UnparsableFileError if that fails."""
+    return parse_source(file_path)
 
 
 def _extract_located_imports(file_path: str) -> list[_LocatedImport]:
@@ -573,17 +760,14 @@ def _extract_located_imports(file_path: str) -> list[_LocatedImport]:
     Finds import statements and dynamic imports of a literal module name with
     ``importlib.import_module`` or ``__import__``. With
     ``CheckOptions(extended_dependencies=True)``, ``_extract_extended_imports``
-    is used instead.
+    is used instead. Raises ``UnparsableFileError`` if the file does not parse.
     """
-    parsed = _parse(file_path)
-    if parsed is None:
-        return []
-    source, tree = parsed
+    source, tree = _parse(file_path)
 
     imports: list[_LocatedImport] = []
     lines = _SourceLines(source)
     ignore_directives = _find_ignore_directives(source)
-    nodes = list(ast.walk(tree))
+    nodes = _import_analysis_nodes(tree)
     type_checking_ranges = _find_type_checking_ranges(nodes)
     conditional_import_ranges = _find_conditional_import_ranges(nodes)
 
@@ -626,12 +810,10 @@ def _extract_extended_imports(file_path: str) -> list[_LocatedImport]:
     Besides import statements, finds dynamic imports of a literal module name in
     more forms (see ``_dynamic_import``) and attribute chains through imported
     names (``is_reference``), for example ``app.db.query()`` after ``import app``.
-    Used with ``CheckOptions(extended_dependencies=True)``.
+    Used with ``CheckOptions(extended_dependencies=True)``. Raises
+    ``UnparsableFileError`` if the file does not parse.
     """
-    parsed = _parse(file_path)
-    if parsed is None:
-        return []
-    source, tree = parsed
+    source, tree = _parse(file_path)
 
     imports: list[_LocatedImport] = []
     lines = _SourceLines(source)
@@ -954,6 +1136,23 @@ def _attribute_chain(node: ast.Attribute) -> list[str] | None:
     return [current.id, *reversed(attributes)]
 
 
+def _import_analysis_nodes(tree: ast.AST) -> list[ast.AST]:
+    """Collect import/context nodes in ast.walk order without visiting inert leaves.
+
+    Unknown node types still use the standard child iterator, so new syntax is
+    not silently skipped. Only parser-produced terminal types are pruned.
+    """
+    pending = deque([tree])
+    nodes: list[ast.AST] = []
+    while pending:
+        node = pending.popleft()
+        if isinstance(node, _IMPORT_ANALYSIS_NODE_TYPES):
+            nodes.append(node)
+        if node._fields and type(node) not in _IMPORT_LEAF_NODE_TYPES:
+            pending.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
 def _find_ignore_directives(source: str) -> dict[int, _IgnoreDirective]:
     """Find architecture-ignore directives.
 
@@ -992,6 +1191,9 @@ def _extract_dynamic_import_names(node: ast.Call) -> list[str]:
 
     first_arg = node.args[0]
     if not isinstance(first_arg, ast.Constant) or not isinstance(first_arg.value, str):
+        return []
+    if first_arg.value.startswith("."):
+        # Relative to the package argument, which the extended dependencies evaluate.
         return []
 
     if isinstance(node.func, ast.Name) and node.func.id in {
@@ -1196,18 +1398,26 @@ def _find_type_checking_ranges(nodes: list[ast.AST]) -> list[tuple[int, int]]:
     return sorted(ranges, key=lambda ele: ele[0])
 
 
+# ``try``/``except*`` blocks parse to ``ast.TryStar`` (Python 3.11+), which has the
+# same ``body`` and ``handlers`` fields as ``ast.Try``.
+_TRY_NODE_TYPES: tuple[type[ast.AST], ...] = tuple(
+    getattr(ast, name) for name in ("Try", "TryStar") if hasattr(ast, name)
+)
+
+
 def _find_conditional_import_ranges(nodes: list[ast.AST]) -> list[tuple[int, int]]:
     """Find try/except ImportError ranges that contain optional imports."""
     ranges: list[tuple[int, int]] = []
 
     for node in nodes:
-        if not isinstance(node, ast.Try):
+        if not isinstance(node, _TRY_NODE_TYPES):
             continue
-        if not any(_handles_import_error(handler.type) for handler in node.handlers):
+        try_node = cast("ast.Try", node)
+        if not any(_handles_import_error(handler.type) for handler in try_node.handlers):
             continue
 
-        ranges.extend(_statement_ranges(node.body))
-        for handler in node.handlers:
+        ranges.extend(_statement_ranges(try_node.body))
+        for handler in try_node.handlers:
             if _handles_import_error(handler.type):
                 ranges.extend(_statement_ranges(handler.body))
 
@@ -1252,169 +1462,21 @@ def _in_conditional_import(node: ast.AST, ranges: list[tuple[int, int]]) -> bool
     return any(start <= lineno <= end for start, end in ranges)
 
 
-def _resolve_import(
-    import_name: str,
-    source_file: str,
-    project_root: str,
-    kind: ImportKind,
-) -> tuple[str, bool]:
-    """Resolve an import name to an absolute file path.
-
-    Returns (resolved_path, is_external).
-    The path is normalized with forward slashes.
-    """
-    if kind in (
-        ImportKind.RELATIVE_IMPORT,
-        ImportKind.TYPE_IMPORT,
-    ) and import_name.startswith("."):
-        # Relative import
-        return _resolve_relative_import(import_name, source_file, project_root)
-
-    # Absolute import: try to resolve within the project
-    return _resolve_absolute_import(import_name, project_root)
-
-
 def _resolve_import_targets(
-    import_: _LocatedImport,
-    source_file: str,
-    project_root: str,
-) -> list[tuple[str, bool]]:
-    """Resolve an import, including namespace-package submodule aliases."""
-    resolution_kind = import_.resolution_kind or import_.import_kind
-    resolved, is_external = _resolve_import(
-        import_.module_name,
-        source_file,
-        project_root,
-        resolution_kind,
-    )
-    if is_external and import_.fallback_module_name is not None:
-        fallback, fallback_is_external = _resolve_import(
-            import_.fallback_module_name,
-            source_file,
-            project_root,
-            resolution_kind,
-        )
-        if fallback and not fallback_is_external:
-            resolved, is_external = fallback, False
-    if not is_external or not import_.aliases:
-        return [(resolved, is_external)]
-
-    alias_targets: list[tuple[str, bool]] = []
-    found_internal_alias = False
-    for alias in import_.aliases:
-        alias_module = _join_import_alias(import_.module_name, alias)
-        alias_resolved, alias_is_external = _resolve_import(
-            alias_module,
-            source_file,
-            project_root,
-            resolution_kind,
-        )
-        alias_targets.append((alias_resolved, alias_is_external))
-        found_internal_alias = found_internal_alias or not alias_is_external
-
-    if found_internal_alias:
-        return alias_targets
-    return [(resolved, is_external)]
-
-
-def _join_import_alias(module_name: str, alias: str) -> str:
-    """Join a from-import module name with a candidate submodule alias."""
-    if not module_name:
-        return alias
-    if set(module_name) == {"."}:
-        return f"{module_name}{alias}"
-    return f"{module_name}.{alias}"
-
-
-def _resolve_relative_import(
-    import_name: str,
-    source_file: str,
-    project_root: str,
-) -> tuple[str, bool]:
-    """Resolve a relative import (starts with dots)."""
-    # Count dots
-    dots = 0
-    for ch in import_name:
-        if ch == ".":
-            dots += 1
-        else:
-            break
-
-    module_part = import_name[dots:]
-
-    # Navigate up from the source file's directory
-    source_dir = os.path.dirname(os.path.abspath(source_file))
-    for _ in range(dots - 1):  # -1 because first dot = current package
-        source_dir = os.path.dirname(source_dir)
-
-    if module_part:
-        parts = module_part.split(".")
-        candidate_base = os.path.join(source_dir, *parts)
-    else:
-        candidate_base = source_dir
-
-    # Try file.py first, then package/__init__.py
-    for candidate in [
-        candidate_base + ".py",
-        os.path.join(candidate_base, "__init__.py"),
-    ]:
-        if os.path.isfile(candidate):
-            return _normalize(os.path.abspath(candidate)), False
-
-    return _normalize(candidate_base + ".py"), True
-
-
-def _resolve_absolute_import(
-    import_name: str,
-    project_root: str,
-) -> tuple[str, bool]:
-    """Resolve an absolute import within the project."""
-    parts = import_name.split(".")
-
-    # Try resolving from the project root and also from parent directory
-    # (the parent handles the case where project_root is itself a package
-    # and imports use the package name as prefix)
-    search_roots = [project_root]
-    parent = os.path.dirname(project_root)
-    if parent and parent != project_root:
-        search_roots.append(parent)
-
-    for root in search_roots:
-        for i in range(len(parts), 0, -1):
-            path_parts = parts[:i]
-            candidate_base = os.path.join(root, *path_parts)
-
-            # Try as a module file
-            candidate_file = candidate_base + ".py"
-            if os.path.isfile(candidate_file):
-                resolved = _normalize(os.path.abspath(candidate_file))
-                # Only count as internal if it's inside the project root
-                is_internal = resolved.startswith(_normalize(os.path.abspath(project_root)))
-                return resolved, not is_internal
-
-            # Try as a package
-            candidate_init = os.path.join(candidate_base, "__init__.py")
-            if os.path.isfile(candidate_init):
-                resolved = _normalize(os.path.abspath(candidate_init))
-                is_internal = resolved.startswith(_normalize(os.path.abspath(project_root)))
-                return resolved, not is_internal
-
-    # Not found in project → external
-    return import_name, True
-
-
-def _resolve_extended_import_targets(
     import_: _LocatedImport,
     source_file: str,
     session: _ExtractionSession,
 ) -> list[tuple[str, bool]]:
-    """Resolve an import for extended dependencies, per name for `from package import ...`.
+    """Resolve an import to (target, is external) pairs, per name for ``from x import ...``.
 
-    Names must match files and folders exactly, as for Python's import system.
+    ``from package import module`` depends on that module only, as
+    ``import package.module`` does; any other imported name is defined in the
+    package's ``__init__.py``, which then counts once. Names must match files and
+    folders exactly, as for Python's import system.
     """
-    resolved, is_external = _resolve_extended_import(import_.module_name, source_file, session)
+    resolved, is_external = _resolve_module(import_.module_name, source_file, session)
     if is_external and import_.fallback_module_name is not None:
-        fallback, fallback_is_external = _resolve_extended_import(
+        fallback, fallback_is_external = _resolve_module(
             import_.fallback_module_name,
             source_file,
             session,
@@ -1429,9 +1491,7 @@ def _resolve_extended_import_targets(
     found_internal_alias = False
     for alias in import_.aliases:
         alias_module = _join_import_alias(import_.module_name, alias)
-        alias_resolved, alias_is_external = _resolve_extended_import(
-            alias_module, source_file, session
-        )
+        alias_resolved, alias_is_external = _resolve_module(alias_module, source_file, session)
         alias_targets.append((alias_resolved, alias_is_external))
         found_internal_alias = found_internal_alias or not alias_is_external
 
@@ -1445,27 +1505,65 @@ def _resolve_extended_import_targets(
         )
         return [(target, False) for target in targets]
     if found_internal_alias:
+        # A namespace package (no __init__.py): its submodules.
         return alias_targets
     return [(resolved, is_external)]
 
 
-def _resolve_extended_import(
+def _join_import_alias(module_name: str, alias: str) -> str:
+    """Join a from-import module name with a candidate submodule alias."""
+    if not module_name:
+        return alias
+    if set(module_name) == {"."}:
+        return f"{module_name}{alias}"
+    return f"{module_name}.{alias}"
+
+
+def _resolve_module(
     import_name: str,
     source_file: str,
     session: _ExtractionSession,
 ) -> tuple[str, bool]:
-    """Resolve a module name for extended dependencies: relative if it starts with dots."""
+    """Resolve a module name to (project file, False) or (module name, True) if external.
+
+    Names that start with dots are relative to the source file's package.
+    """
     if import_name.startswith("."):
-        return _resolve_extended_relative_import(import_name, source_file, session)
-    return _resolve_extended_absolute_import(import_name, session)
+        return _resolve_relative_module(import_name, source_file, session)
+    resolved = session.absolute_imports.get(import_name)
+    if resolved is None:
+        try:
+            resolved = _resolve_absolute_module(import_name, session)
+        except _AmbiguousModuleError as ambiguous:
+            raise _ambiguous_import(source_file, ambiguous.module, ambiguous.files) from None
+        session.absolute_imports[import_name] = resolved
+    return resolved
 
 
-def _resolve_extended_relative_import(
+class _AmbiguousModuleError(Exception):
+    """A module that two project roots provide."""
+
+    def __init__(self, module: str, files: tuple[str, str]) -> None:
+        super().__init__(module)
+        self.module = module
+        self.files = files
+
+
+def _ambiguous_import(source_file: str, module: str, files: tuple[str, str]) -> UserError:
+    return UserError(
+        f"{_normalize(source_file)!r} imports {module!r}, which two project roots "
+        f"contain: {files[0]!r} and {files[1]!r}. The roots share one import namespace, "
+        "as the entries of sys.path do, so the import cannot tell the two modules "
+        "apart. Check each of these roots in rules of its own."
+    )
+
+
+def _resolve_relative_module(
     import_name: str,
     source_file: str,
     session: _ExtractionSession,
 ) -> tuple[str, bool]:
-    """Resolve a relative import (starts with dots) for extended dependencies."""
+    """Resolve a relative module name (starts with dots)."""
     dots = len(import_name) - len(import_name.lstrip("."))
     module_part = import_name[dots:]
 
@@ -1481,31 +1579,40 @@ def _resolve_extended_relative_import(
     return _normalize(os.path.join(package_dir, *parts) + ".py"), True
 
 
-def _resolve_extended_absolute_import(
+def _resolve_absolute_module(
     import_name: str,
     session: _ExtractionSession,
 ) -> tuple[str, bool]:
-    """Resolve an absolute import within the project for extended dependencies."""
+    """Resolve an absolute module name to a project file, or to itself if external.
+
+    The longest module path that a root contains wins (``shop.api`` when
+    ``shop.api.missing`` does not exist). The roots' parent folders come next, for a
+    root that is itself a package, so that imports start with its name; a module
+    found there outside every root is external.
+
+    Raises:
+        _AmbiguousModuleError: If two roots contain the module as analysed files. The
+            roots share one import namespace, as the entries of ``sys.path`` do, so
+            the import could mean either; a file that a root excludes does not count.
+    """
     parts = import_name.split(".")
-    project_root = session.project_path
-
-    # Try resolving from the project root and also from parent directory
-    # (the parent handles the case where project_root is itself a package
-    # and imports use the package name as prefix)
-    search_roots = [project_root]
-    parent = os.path.dirname(project_root)
-    if parent and parent != project_root:
-        search_roots.append(parent)
-
-    for root in search_roots:
-        for i in range(len(parts), 0, -1):
-            resolved = _module_file(session, root, parts[:i])
-            if resolved is not None:
-                # Only count as internal if it's inside the project root
-                is_internal = resolved.startswith(_normalize(os.path.abspath(project_root)))
-                return resolved, not is_internal
-
-    # Not found in project → external
+    for search_roots in (session.roots, session.parent_roots):
+        for end in range(len(parts), 0, -1):
+            found = [
+                resolved
+                for root in search_roots
+                if (resolved := _module_file(session, root, parts[:end])) is not None
+            ]
+            if not found:
+                continue
+            analysed = list(
+                dict.fromkeys(path for path in found if path in session.normalized_py_file_set)
+            )
+            if len(analysed) > 1:
+                raise _AmbiguousModuleError(".".join(parts[:end]), (analysed[0], analysed[1]))
+            if session.contains(found[0]):
+                return found[0], False
+            return import_name, True
     return import_name, True
 
 
@@ -1554,6 +1661,7 @@ def _merge_edges(edges: list[Edge]) -> list[Edge]:
                 external=group[-1].external,
                 import_kinds=tuple(sorted(kinds, key=lambda k: k.value)),
                 locations=tuple(sorted(locations, key=lambda loc: (loc.line, loc.column))),
+                parse_error=next((e.parse_error for e in group if e.parse_error), None),
             )
         )
     return merged

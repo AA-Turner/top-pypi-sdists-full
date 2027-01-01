@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar
 from uuid import UUID
 
-from pydantic import AliasChoices, Field
+from pydantic import Field
 
 from ...compat import StrEnum
 from ..field_facts import OPEN_FIELD, Column, FieldFacts, Key, Unit, ValueType, Worked
@@ -60,7 +60,7 @@ class File(Record):
     shared_folder_id: Annotated[UUID | None, FieldFacts("Shared folder", ValueType.LINK)] = None
     #: 0184. The paper this file belongs to, when a paper is its anchor.
     paper_id: Annotated[UUID | None, FieldFacts("Paper", ValueType.LINK)] = None
-    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, is_public=True, home=Column("span_id"))] = Field(None, validation_alias=AliasChoices("timeline_event_id", "span_id"))
+    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, is_public=True, home=Column("timeline_event_id"))] = None
     step_index: Annotated[int | None, FieldFacts("Step", ValueType.NUMBER, unit=Unit.STEP, is_public=True)] = None
     # Below-run coordinate key (0059); NULL when registered without coords.
     dims_hash: Annotated[str | None, FieldFacts("Label key", ValueType.TEXT, is_public=True, public_cut="app.runs.telemetry.metric_store.variant_order:KeyedOrder.get_rank")] = None
@@ -81,8 +81,8 @@ class File(Record):
     #: Detector labels the credential gate found, never a matched value.
     #: None = nobody looked (NOT clean); [] = inspected, nothing found.
     credential_findings: Annotated[list[str] | None, FieldFacts("Secrets found", ValueType.TEXT, is_list=True)] = None
-    #: Spans REPLACED before hashing; non-zero means these bytes are not the original.
-    redacted_spans: Annotated[int | None, FieldFacts("Secrets removed", ValueType.COUNT)] = None
+    #: Number of secrets removed before hashing.
+    secrets_removed: Annotated[int | None, FieldFacts("Secrets removed", ValueType.COUNT)] = None
     redacted_at: Annotated[datetime | None, FieldFacts("Secrets removed at", ValueType.TIME)] = None
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME, is_public=True)]
     # Which anchor level a row came from; set only by the run inheritance listing.

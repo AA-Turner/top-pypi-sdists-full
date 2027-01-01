@@ -47,6 +47,8 @@ class NoteRowsMixin:
                 if row.get(key) is not None
             }
         )
+        if row.get("is_excerpt_cut"):  # absent from an older server
+            out["truncated"] = True  # its first lines, or the part a query matched: not what it came to
         # WHERE the note lives, as addresses a reader can open: the ancestry is
         # what tells "the scorer caveat on run X" from the same title elsewhere.
         ancestors = [

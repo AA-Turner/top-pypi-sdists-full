@@ -34,6 +34,14 @@ BIND_TRIES, BIND_WAIT_S = 4, 3.0
 NOT_ALLOWED = "NOT_ALLOWED"
 READING = frozenset({"read_client_data", "read_systems", "search_library"})     # changes nothing, sends nothing out
 _DECLARED: Dict[str, List[str]] = {}            # steps that are plain activities, without @ashtadhyayi_tool
+_LATE: set = set()                              # steps that ask with before_change, once they know there is something to do
+_SANDBOXED: set = set()                         # steps whose commands run in the OpenClaw sandbox and nowhere else
+_JUDGED: set = set()                            # steps that need no ability, or only ones that read, and still do something
+# The steps that carry out the platform's locked gates: is this person registered, and what they answered themselves. No
+# rule switches a locked gate off, so none decides over these. Named here, not by the agent: no agent exempts itself. A
+# model that calls the same tool through OpenClaw is still held to the mission's rules.
+LOCKED_GATE_STEPS = {"data-principal-service": frozenset({"check_data_principal_exists", "create_data_principal_with_consents",
+                                                          "create_dpdp_consents_with_notice"})}
 
 
 class PolicyNotApplied(RuntimeError):
@@ -47,9 +55,23 @@ def check_names(abilities: Iterable[str]) -> List[str]:
     return list(abilities)
 
 
-def declare(steps: Dict[str, Iterable[str]]) -> None:
-    """What an agent's own steps need, for steps that have no @ashtadhyayi_tool: {activity name: abilities}."""
+def declare(steps: Dict[str, Iterable[str]], late: Iterable[str] = (), sandboxed: Iterable[str] = (),
+            judged: Iterable[str] = ()) -> None:
+    """What an agent's own steps need, for steps that have no @ashtadhyayi_tool: {activity name: abilities}.
+
+    late        steps that call `before_change` themselves, right before they change something. A step that finds nothing
+                to change then asks nobody. What is `never` allowed is still refused before the step starts.
+    sandboxed   steps whose commands run only in the OpenClaw sandbox. `ask` for run_commands is about commands on our
+                systems, so it does not hold these; `never` does. The plugin in OpenClaw goes by the same rule.
+    judged      steps that need no ability (or only ones that read) and still do something of our own: start a mission, keep
+                a draft. The risk check of a plan (plan_risk.reads_only) never takes one of these for a step that only reads."""
+    unknown = [name for name in (*late, *sandboxed, *judged) if name not in steps]
+    if unknown:
+        raise ValueError(f"not among the declared steps: {', '.join(unknown)}")
     _DECLARED.update({name: check_names(needs) for name, needs in steps.items()})
+    _LATE.update(late)
+    _SANDBOXED.update(sandboxed)
+    _JUDGED.update(judged)
 
 
 def needs_of(tool: str, meta: Optional[Dict[str, Any]] = None) -> Optional[List[str]]:
@@ -59,6 +81,12 @@ def needs_of(tool: str, meta: Optional[Dict[str, Any]] = None) -> Optional[List[
         meta = TOOL_META.get(tool) or {}
     found = meta.get("abilities")
     return found if found is not None else _DECLARED.get(tool)
+
+
+def only_reads(tool: str) -> bool:
+    """Whether a step says that it only reads. One that says nothing does not."""
+    needs = needs_of(tool)
+    return needs is not None and set(needs) <= READING and tool not in _JUDGED
 
 
 def merge(levels: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -92,16 +120,23 @@ def _agent() -> str:
     return settings.service.name
 
 
-def decide(policy: Dict[str, Any], needs: Optional[Iterable[str]], own: Optional[str] = None) -> Dict[str, Any]:
+def _value(policy: Dict[str, Any], ability: str, sandboxed: bool = False) -> str:
+    value = policy["abilities"].get(ability, "never")
+    return "allow" if sandboxed and ability == "run_commands" and value == "ask" else value
+
+
+def decide(policy: Dict[str, Any], needs: Optional[Iterable[str]], own: Optional[str] = None,
+           sandboxed: bool = False) -> Dict[str, Any]:
     """{decision: allow | ask | never | undeclared, ability, level} for a tool that needs these abilities. `needs` None:
-    the tool does not say what it needs; []: it needs none. `own`: what an administrator set for this very tool."""
+    the tool does not say what it needs; []: it needs none. `own`: what an administrator set for this very tool.
+    `sandboxed`: its commands run in the sandbox (see `declare`)."""
     if own == "never":
         return {"decision": "never", "ability": None, "level": "tool"}
     if needs is None:
         return {"decision": "undeclared", "ability": None, "level": None}
     out = {"decision": "allow", "ability": None, "level": None}
     for name in needs:
-        value = policy["abilities"].get(name, "never")
+        value = _value(policy, name, sandboxed)
         if VALUES.index(value) > VALUES.index(out["decision"]):
             out = {"decision": value, "ability": name, "level": policy["set_by"].get(name, "not set")}
     return {"decision": "ask", "ability": None, "level": "tool"} if own == "ask" and out["decision"] == "allow" else out
@@ -130,12 +165,23 @@ def _record(**fields: Any) -> None:
     logger.info(f"[tool-policy] {json.dumps({k: v for k, v in fields.items() if v is not None})}")
 
 
-async def check_step(tool: str, meta: Dict[str, Any], step_id: str, step: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+async def before_change(step: Dict[str, Any], what: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """For a step declared `late`: call it right before the change, and return its answer when there is one. None: go on.
+    `what`: the change in a sentence, for the person who decides. The step runs again from its start once it is approved."""
+    from guardianhub.agents.step_events import meta_for, tool_of
+    return await check_step(tool_of(step), meta_for(step), str(step["step_id"]), step, now=True, what=what)
+
+
+async def check_step(tool: str, meta: Dict[str, Any], step_id: str, step: Optional[Dict[str, Any]] = None, *,
+                     now: bool = False, what: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Before a step the agent runs itself: None to go on, or the step's result when the mission may not do it. Every
     decision but a plain "allowed" is recorded; in shadow nothing is stopped. `ask` runs only on an approval on record
     (change_gate); without one the result is NEEDS_APPROVAL, and the step dispatcher asks for it. A step its agent put behind
-    a gate of its own (agent_gates, `steps`) needs one always."""
+    a gate of its own (agent_gates, `steps`) needs one always. `now`, `what`: see before_change."""
     from guardianhub.agents import agent_gates
+    if tool in LOCKED_GATE_STEPS.get(_agent(), ()):
+        _record(where="step", tool=tool, step=step_id, decision="locked_gate")
+        return None
     gate = agent_gates.for_step(tool)
     try:
         found = await of_mission(without_rules=bool(gate))
@@ -155,13 +201,14 @@ async def check_step(tool: str, meta: Dict[str, Any], step_id: str, step: Option
     if policy.get("mode") not in MODES:             # tool-registry could not read the rules it holds
         _record(where="step", mission=found["mission"], tool=tool, step=step_id, decision="not_checked", why="rules unreadable")
         return None
-    d = decide(policy, needs_of(tool, meta), tools_of(policy, _agent()).get(tool))
-    if d["decision"] == "allow":
+    sandboxed = tool in _SANDBOXED
+    d = decide(policy, needs_of(tool, meta), tools_of(policy, _agent()).get(tool), sandboxed)
+    if d["decision"] == "allow" or (d["decision"] == "ask" and tool in _LATE and not now):
         return None
     enforce = policy.get("mode") == "enforce"
     if enforce and d["decision"] == "ask" and step:
-        needs = [n for n in needs_of(tool, meta) or [] if d["level"] == "tool" or policy["abilities"].get(n) == "ask"]
-        return await _approved_or_asked(found, tool, meta, step, needs, d["level"])
+        needs = [n for n in needs_of(tool, meta) or [] if d["level"] == "tool" or _value(policy, n, sandboxed) == "ask"]
+        return await _approved_or_asked(found, tool, meta, step, needs, d["level"], what=what)
     _record(where="step", mission=found["mission"], purpose=found["purpose"], tool=tool, step=step_id,
             mode=policy.get("mode"), rule=d["decision"], abilities=[d["ability"]] if d["ability"] else [],
             level=d["level"], decision="refused" if enforce else "would_refuse")
@@ -181,8 +228,10 @@ def _not_allowed(step_id: str, why: str) -> Dict[str, Any]:
 
 
 async def _approved_or_asked(found: Dict[str, Any], tool: str, meta: Dict[str, Any], step: Dict[str, Any], needs: List[str],
-                             level: Optional[str], gate: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """None when a person approved exactly this step and nobody has used it: it is marked used before the step runs."""
+                             level: Optional[str], gate: Optional[Dict[str, Any]] = None,
+                             what: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """None when a person approved exactly this step and nobody has used it: it is marked used before the step runs. An
+    administrator's "Apply fix" counts as well, for the change it named; not at a gate where a step always waits."""
     from datetime import datetime, timezone
 
     from guardianhub.agents import agent_gates, change_gate
@@ -195,7 +244,7 @@ async def _approved_or_asked(found: Dict[str, Any], tool: str, meta: Dict[str, A
         _record(**says, decision="waits" if status != NOT_ALLOWED else "refused")
         return {"attained": False, "step_id": step_id, "status": status, "error": f"Not allowed: {why}" if status == NOT_ALLOWED else why,
                 "data": {"status": status, "reason": why, "ability": needs[0] if needs else None, "level": level, **data}}
-    gate = gate or agent_gates.for_abilities(needs)
+    always, gate = bool(gate), gate or agent_gates.for_abilities(needs)
     if not gate:
         return no(f"{' and '.join(needs) or tool} needs a person's approval, and this agent has no gate for it")
     try:
@@ -209,12 +258,21 @@ async def _approved_or_asked(found: Dict[str, Any], tool: str, meta: Dict[str, A
                                   data={**record, "claimed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             _record(**says, decision="approved")
             return None
+        if stands == "none" and not always:
+            given = ((await ledger.find_step(mission, change_gate.APPROVED_STEP)) or {}).get("data")
+            if change_gate.given_before(given, mission, tool, step, gate.get("together") if isinstance(gate, dict) else None):
+                now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                await ledger.put_step(mission, change_gate.RECORD + step_id, status="COMPLETED", attained=True, agent_name="operator",
+                                      step_name="Decision on a change", summary=f"{tool}: approved by {given['approved_by']} with Apply fix; used",
+                                      data={**change_gate.record_given(given, mission, tool, step), "claimed_at": now})
+                _record(**says, decision="approved")
+                return None
     except Exception as e:
         return no(f"the approval could not be checked ({type(e).__name__})")
     if stands == "rejected":
         return no(f"rejected by {record['rejected_by']}" if record.get("rejected_by") else "nobody approved it in time")
     return no("it waits for a person's approval", change_gate.NEEDS_APPROVAL,
-              request=change_gate.request_of(tool, step, needs, level, meta, used_before=stands == "used", gate=gate))
+              request=change_gate.request_of(tool, step, needs, level, meta, used_before=stands == "used", gate=gate, what=what))
 
 
 async def bind(call: Callable[..., Awaitable[Dict[str, Any]]], session_key: str) -> None:

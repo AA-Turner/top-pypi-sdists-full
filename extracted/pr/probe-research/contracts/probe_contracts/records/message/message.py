@@ -16,22 +16,24 @@ from .vocabulary import MessageState, SenderKind
 class Message(Record):
     """A message, in a thread or to a session: one shape for sending, storing and reading both."""
 
-    table: ClassVar[str] = "session_messages"
+    table: ClassVar[str] = "agent_session_messages"
 
     id: Annotated[UUID, FieldFacts("ID", ValueType.TEXT)]
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
-    thread_id: Annotated[UUID | None, FieldFacts("Thread", ValueType.LINK, home=Column("thread_id", table="research_thread_events"))] = None
+    thread_id: Annotated[UUID | None, FieldFacts("Thread", ValueType.LINK, home=Column("thread_id", table="thread_events"))] = None
     session_id: Annotated[str | None, FieldFacts("To", ValueType.LINK)] = None
     sender_user_id: Annotated[UUID, FieldFacts("From", ValueType.PERSON)]
     sender: Annotated[SenderKind, FieldFacts("Sent by", ValueType.CHOICE, home=Worked("app.capture.sessions.messages:sender_kind"))]
     sender_session_id: Annotated[str | None, FieldFacts("From session", ValueType.LINK)] = None
     body: Annotated[str, FieldFacts("Text", ValueType.TEXT, home=Worked("app.capture.sessions.thread_messages:get_message_body"))]
-    links: Annotated[list[UUID], FieldFacts("Evidence", ValueType.LINK, is_list=True, home=Column("link_ids", table="research_thread_events"))] = Field(default_factory=list)
+    links: Annotated[list[UUID], FieldFacts("Evidence", ValueType.LINK, is_list=True, home=Column("link_ids", table="thread_events"))] = Field(default_factory=list)
     about: Annotated[str | None, FieldFacts("About", ValueType.LINK)] = None
     state: Annotated[MessageState | None, FieldFacts("State", ValueType.STATUS, home=Worked("app.capture.sessions.messages:message_state"))] = None
     created_at: Annotated[datetime, FieldFacts("Sent", ValueType.TIME)]
     acked_at: Annotated[datetime | None, FieldFacts("Received", ValueType.TIME)] = None
     delivered_to_agent_at: Annotated[datetime | None, FieldFacts("Read", ValueType.TIME)] = None
+    # Its chat was off but still open: it waits `check_in.KEPT_MESSAGE_WAIT_SECONDS`.
+    kept_while_off: Annotated[bool, FieldFacts("Kept while off", ValueType.YES_NO)] = False
     answer: Annotated[str | None, FieldFacts("Answer", ValueType.CHOICE)] = None
     answer_reason: Annotated[str | None, FieldFacts("Why", ValueType.TEXT)] = None
     answer_run_ids: Annotated[list[UUID], FieldFacts("Runs in the answer", ValueType.LINK, is_list=True)] = Field(default_factory=list)

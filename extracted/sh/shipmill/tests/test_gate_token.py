@@ -36,8 +36,9 @@ from shipmill.store.credential_pauses import save_pause
 from shipmill.store.launchd_jobs import cli_fix
 from shipmill.store.launches import RECORD, save_launch
 from tests.conftest import Repo
+from tests.status_said import lines
 from tests.test_agent_as_person import add_agents
-from tests.test_status_picture import checked, facts, gate_at, lines
+from tests.test_status_picture import checked, facts, gate_at
 from tests.test_status_picture import gate as status_gate
 
 from .connecting import printed_job
@@ -364,7 +365,8 @@ def test_1725_a_new_token_names_another_fingerprint_and_the_old_ones_pause_reads
     assert f"fingerprint {new}," in replaced and "; no pause record;" in replaced
     assert f"the pause record of {old}, the fingerprint the gate's last launch ran with, is stale" in replaced
     assert leaks(held + replaced) == set() and leaks(replaced, OTHER) == set()
-    assert (pauses / f"{old}.json").read_bytes() == record and sorted(pauses.iterdir()) == [pauses / f"{old}.json"]
+    kept = sorted(p for p in pauses.iterdir() if p.suffix != ".lock")  # but #3871's flock
+    assert (pauses / f"{old}.json").read_bytes() == record and kept == [pauses / f"{old}.json"]
 
 
 # S-035-17

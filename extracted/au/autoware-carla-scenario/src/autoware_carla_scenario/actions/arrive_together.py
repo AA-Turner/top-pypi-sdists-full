@@ -60,6 +60,8 @@ from ._path_crossing import (
 )
 from ._speed_profile import SpeedRamp
 from .base import BaseAction, TickTiming, control_holding
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -180,8 +182,8 @@ def _finite(name: str, value: Optional[float], *, minimum: float, strict: bool) 
     if value is None:
         return
     number: float = value
-    if isinstance(number, bool) or not math.isfinite(number):
-        raise ValueError(f"{name} must be a finite number, not {number!r}")
+    if isinstance(number, bool) or not is_finite(number):
+        raise ValueError(f"{name} must be a finite number, not {shown(number)}")
     if strict and number <= minimum:
         raise ValueError(f"{name} must be above {minimum}, not {number!r}")
     if number < minimum:
@@ -680,6 +682,11 @@ class ArriveTogetherAction(BaseAction):
         self._outcome = outcome
         self._elapsed = 0.0
         self._said = set()
+        # Not consecutive, and needs not be (#4600): the partner is read on
+        # every tick of the run, from its first read until the run is over or
+        # steady -- looked up with find_actor_by_role_name, so one hidden
+        # under the map is still read, and measured afresh by the reader's
+        # check of its height -- and a new run starts over (`_forget`).
         self._velocities = WalkerVelocities()
         self._forget()
 

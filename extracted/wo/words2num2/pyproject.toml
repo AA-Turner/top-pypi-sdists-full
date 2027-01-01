@@ -1,0 +1,111 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "words2num2"
+# Static base version. The release CI overrides it from the pushed git tag
+# (see .github/workflows/release.yml); bump here for local source builds.
+version = "0.11.0"
+license = "LGPL-2.1-only"
+license-files = ["COPYING"]
+description = "Rust-powered inverse of num2words2: parse spoken-form numbers back to numeric values across 100+ languages, optimized for ASR/LLM/speech."
+readme = "README.rst"
+requires-python = ">=3.10"
+# Self-contained: the num2words2 conversion engine is embedded in the compiled
+# core (num2words2-core), so there is no runtime dependency on the num2words2
+# package and no docopt (the CLI uses only the standard library).
+dependencies = []
+authors = [
+    {name = "Jean-Louis Queguiner", email = "jean-louis.queguiner@gmail.com"}
+]
+maintainers = [
+    {name = "Jean-Louis Queguiner", email = "jean-louis.queguiner@gmail.com"}
+]
+keywords = ["number", "word", "numbers", "words", "parse", "parser", "convert",
+            "conversion", "i18n", "localisation", "localization",
+            "internationalisation", "internationalization", "asr", "speech",
+            "llm", "rust"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Internationalization",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Software Development :: Localization",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+[project.urls]
+Homepage = "https://github.com/gladiaio/words2num2"
+Documentation = "https://github.com/gladiaio/words2num2/wiki"
+Repository = "https://github.com/gladiaio/words2num2.git"
+"Bug Tracker" = "https://github.com/gladiaio/words2num2/issues"
+
+[project.scripts]
+words2num2 = "words2num2.__main__:main"
+
+# ---- maturin: mixed Rust/Python project -------------------------------------
+# The compiled engine lives in ./rust (vendored crates `words2num2-py`, lib
+# `_rust`, plus its `num2words2-core` dependency); the thin Python binder is
+# ./words2num2. maturin bundles both into a single per-platform wheel. The
+# wheel embeds num2words2-core natively — no lingua-rs models, so it stays
+# small (~4MB), and there is only one variant.
+[tool.maturin]
+manifest-path = "rust/words2num2-py/Cargo.toml"
+python-source = "."
+module-name = "words2num2._rust"
+features = ["pyo3/extension-module"]
+strip = true
+# Ship the test suite (and the doctested API reference) in the sdist so a
+# from-source build can verify itself: the AUR PKGBUILD's check() runs it.
+include = [
+    { path = "tests/**/*.py", format = "sdist" },
+    { path = "tests/**/*.json", format = "sdist" },
+    { path = "REFERENCE.md", format = "sdist" },
+]
+
+[tool.pytest.ini_options]
+markers = [
+    # The exhaustive per-language sweep in tests/test_multilang.py builds a
+    # reverse lookup table for each of the ~170 languages, which costs about
+    # 0.24s apiece and dominates the suite (~40s of it). The values checked
+    # per language are free by comparison. Deselect with `-m "not slow"` if
+    # that is too much for a given job.
+    "slow: exercises every supported language; dominated by table construction",
+]
+
+[tool.isort]
+profile = "black"
+line_length = 88
+skip = ["words2num2/_version.py"]
+multi_line_output = 3
+include_trailing_comma = true
+force_grid_wrap = 0
+use_parentheses = true
+ensure_newline_before_comments = true
+
+[tool.black]
+line-length = 88
+target-version = ['py310']
+include = '\.pyi?$'
+exclude = '''
+/(
+    \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | _build
+  | buck-out
+  | build
+  | dist
+  | words2num2/_version.py
+)/
+'''

@@ -33,13 +33,10 @@ import cv2
 import numpy as np
 
 from trackers.core.masks.base import MaskOutput, TrackletSnapshot
-from trackers.io._image import _read_image, _write_image
+from trackers.io._image import IMAGE_EXTENSIONS, _read_image, _write_image
 
 if TYPE_CHECKING:
     import torch
-
-# Frame file suffixes recognised when listing an image directory.
-IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".webp"})
 
 # Base output directory, resolved against the current working directory.
 # Every component defaults to ``INSPECT_OUTPUT_ROOT / <component>``. The path is
@@ -69,6 +66,24 @@ def require_torch() -> Any:
     except ImportError as error:  # pragma: no cover - depends on install extras
         raise ImportError(_MASK_EXTRA_HINT) from error
     return torch
+
+
+def describe_import_error(error: ImportError) -> str:
+    """Return the message of an import error with its cause, which tells a missing package from a broken one.
+
+    Args:
+        error: Error raised for a dependency, usually with an install hint.
+
+    Returns:
+        The message, followed by the original error in parentheses when there is one.
+
+    Examples:
+        >>> error = ImportError("Install torch.")
+        >>> error.__cause__ = ImportError("libc10.so not found")
+        >>> describe_import_error(error)
+        'Install torch. (libc10.so not found)'
+    """
+    return f"{error} ({error.__cause__})" if error.__cause__ else str(error)
 
 
 def get_mask_tracklet_ids_in_order(tracklet_mask_dict: dict[int, int]) -> list[int]:
@@ -119,7 +134,8 @@ def validate_and_clip_xyxy_box(
         Clipped box as a float32 NumPy array.
 
     Raises:
-        ValueError: If a coordinate is not finite, or the box has non-positive area before or after clipping.
+        ValueError: If a coordinate is not finite, or the box has non-positive area before clipping, after clipping, or
+            in float32.
 
     Examples:
         >>> validate_and_clip_xyxy_box((1.0, 2.0, 5.0, 6.0), (10, 10))
@@ -142,7 +158,11 @@ def validate_and_clip_xyxy_box(
     if x2 <= x1 or y2 <= y1:
         raise ValueError(f"Box is outside image after clipping: {box}")
 
-    return np.array([x1, y1, x2, y2], dtype=np.float32)
+    clipped = np.array([x1, y1, x2, y2], dtype=np.float32)
+    if (clipped[2] - clipped[0]) * (clipped[3] - clipped[1]) <= 0:
+        raise ValueError(f"Box is too thin, it has no area in float32: {box}")
+
+    return clipped
 
 
 def tracklet_boxes(tracklets: list[TrackletSnapshot]) -> np.ndarray:

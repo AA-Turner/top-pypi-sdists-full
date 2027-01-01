@@ -95,9 +95,7 @@ def ard_exchange(client):
     ciphertext, client_public = sent[:128], sent[128:]
     with ffdh():
         shared = server_private.exchange(
-            dh.DHPublicNumbers(
-                int.from_bytes(client_public, "big"), params
-            ).public_key()
+            dh.DHPublicNumbers(int.from_bytes(client_public, "big"), params).public_key()
         )
     digest = hashes.Hash(hashes.MD5())
     digest.update(shared)
@@ -106,7 +104,6 @@ def ard_exchange(client):
 
 
 class TestHandlerRegistry(TestCase):
-
     def test_registry_keys_match_their_own_class(self):
         for sec_type, cls in security.HANDLERS.items():
             assert cls.SECURITY_TYPE == sec_type
@@ -123,7 +120,6 @@ class TestHandlerRegistry(TestCase):
 
 
 class TestNoneHandler(TestCase):
-
     def setUp(self):
         self.handler = security.HANDLERS[AuthTypes.NONE]()
         self.client = mock.Mock()
@@ -138,15 +134,12 @@ class TestNoneHandler(TestCase):
 
     def test_failure_from_38_does_not_proceed(self):
         self.client._version = (3, 8)
-        outcome = drive(
-            self.handler, self.client, SECURITY_FAILED, pack("!I", 4), b"nope"
-        )
+        outcome = drive(self.handler, self.client, SECURITY_FAILED, pack("!I", 4), b"nope")
         assert outcome is False
         self.client.vncAuthFailed.assert_called_once_with(b"nope")
 
 
 class TestSecurityResult(TestCase):
-
     def setUp(self):
         self.client = mock.Mock()
 
@@ -178,9 +171,7 @@ class TestSecurityResult(TestCase):
     def test_too_many_from_38_reads_the_servers_reason(self):
         self.client._version = (3, 8)
         reason = b"too many security failures"
-        outcome = self.drive_result(
-            SECURITY_TOO_MANY, pack("!I", len(reason)), reason
-        )
+        outcome = self.drive_result(SECURITY_TOO_MANY, pack("!I", len(reason)), reason)
         assert outcome is False
         self.client.vncAuthFailed.assert_called_once_with(reason)
         self.client.transport.loseConnection.assert_called_once()
@@ -209,7 +200,6 @@ class TestSecurityResult(TestCase):
 
 
 class TestVNCAuthenticationHandler(TestCase):
-
     def setUp(self):
         self.handler = security.HANDLERS[AuthTypes.VNC_AUTHENTICATION]()
         self.client = mock.Mock()
@@ -228,7 +218,6 @@ class TestVNCAuthenticationHandler(TestCase):
 
 
 class TestDiffieHellmanHandler(TestCase):
-
     def setUp(self):
         self.handler = security.HANDLERS[AuthTypes.DIFFIE_HELLMAN]()
         self.client = ard_client("alice", "secret")
@@ -236,7 +225,7 @@ class TestDiffieHellmanHandler(TestCase):
     def test_credentials_decrypt_with_the_shared_secret(self):
         exchange = ard_exchange(self.client)
         assert exchange.outcome is True
-        self.client.ardRequestCredentials.assert_called_once_with()
+        self.client.requestCredentials.assert_called_once_with(username=True)
 
         assert len(exchange.sent) == 128 + ARD_KEY_LEN
         assert exchange.plaintext[:64].startswith(b"alice\0")
@@ -249,7 +238,7 @@ class TestDiffieHellmanHandler(TestCase):
         assert first[70:128] != second[70:128]
 
     def test_credentials_are_requested_before_anything_is_sent(self):
-        self.client.ardRequestCredentials.side_effect = AssertionError("asked late")
+        self.client.requestCredentials.side_effect = AssertionError("asked late")
         generator = self.handler.handle(self.client)
         generator.send(None)
         generator.send(pack("!HH", 2, 4))
@@ -283,15 +272,15 @@ class ArdCredentialsFit:
 
     def test_server_reads_both_fields_back(self) -> None:
         exchange = ard_exchange(ard_client(self.username, self.password))
-        self.assertIs(exchange.outcome, True)  # type: ignore[attr-defined]
-        self.assertEqual(len(exchange.plaintext), 128)  # type: ignore[attr-defined]
+        self.assertIs(exchange.outcome, True)
+        self.assertEqual(len(exchange.plaintext), 128)
         for name, value, field in (
             ("username", self.username, exchange.plaintext[:64]),
             ("password", self.password, exchange.plaintext[64:]),
         ):
             encoded = value.encode("utf-8")
-            self.assertEqual(field[: len(encoded)], encoded, name)  # type: ignore[attr-defined]
-            self.assertEqual(field[len(encoded)], 0, f"{name} lost its terminator")  # type: ignore[attr-defined]
+            self.assertEqual(field[: len(encoded)], encoded, name)
+            self.assertEqual(field[len(encoded)], 0, f"{name} lost its terminator")
 
 
 class ArdCredentialsDoNotFit:
@@ -303,13 +292,15 @@ class ArdCredentialsDoNotFit:
 
     def test_nothing_reaches_the_wire(self) -> None:
         client = ard_client(self.username, self.password)
-        with self.assertRaises(security.SecurityError) as raised:  # type: ignore[attr-defined]
+        with self.assertRaises(security.SecurityError) as raised:
             ard_exchange(client)
-        self.assertIn(self.field, str(raised.exception))  # type: ignore[attr-defined]
+        self.assertIn(self.field, str(raised.exception))
         client.transport.write.assert_not_called()
 
 
-def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object) -> unittest.TestSuite:
+def load_tests(
+    loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object
+) -> unittest.TestSuite:
     suite = unittest.TestSuite()
     suite.addTests(tests)
     for name, username, password in CREDENTIALS_THAT_FIT:

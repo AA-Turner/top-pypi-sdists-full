@@ -1,0 +1,9 @@
+# The shared acts: things in the world that serve everyone who asked for
+# them, so every ask joins one open request (design
+# action-items-into-question-registry, section 7). `request` is the words
+# of that one request. `hint` only suggests: a create whose words match it
+# and names no act is told to join, and is never joined for its words.
+# Read by agent/lib/shared_acts.py. An act that is not here is refused.
+dashboard-restart:
+  request: Restart the dashboard
+  hint: 'restart(ing)?( of)? (the )?(reflect )?(dashboard|reflect-dash)|dashboard restart'

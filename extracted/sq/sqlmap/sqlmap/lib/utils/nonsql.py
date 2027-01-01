@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Shared detection primitives for the non-SQL injection techniques (--nosql, --xpath, --ldap, --hql,
@@ -11,16 +11,36 @@ this module is the single home for that shared machinery so the behavior is unif
 in one place rather than drifting across six files.
 """
 
-import difflib
 import re
 
+from lib.core.common import dataToOutFile
+from lib.core.common import escapePostHintValue
+from lib.core.common import extractRegexResult
+from lib.core.common import getSafeExString
+from lib.core.common import intersect
+from lib.core.common import jsonValueParts
+from lib.core.common import isNumber
+from lib.core.common import randomStr
+from lib.core.common import removePostHintPrefix
 from lib.core.common import urldecode
 from lib.core.common import urlencode
+from lib.core.common import xmlValueStart
+from lib.core.convert import getBytes
 from lib.core.convert import getUnicode
+from lib.core.convert import htmlUnescape
 from lib.core.data import conf
+from lib.core.data import kb
+from lib.core.data import logger
+from lib.core.enums import CONTENT_TYPE
+from lib.core.enums import PLACE
+from lib.core.enums import POST_HINT
+from lib.core.settings import NONSQL_TECHNIQUES
 from lib.core.settings import REFLECTED_VALUE_MARKER
 from lib.core.settings import UPPER_RATIO_BOUND
+from lib.core.threads import _SequenceMatcher
 from lib.parse.html import htmlParser
+from lib.utils.xrange import xrange
+from thirdparty.six.moves import urllib as _urllib
 
 # Minimum similarity margin by which a blind-extraction response must lean toward the confirmed TRUE
 # model over the FALSE model before a bit is accepted as true (else ambiguous -> false). Deliberately
@@ -36,10 +56,35 @@ BLOCKED_HTTP_CODES = frozenset((403, 429))
 _SQL_ERROR_REGEX = re.compile(r"(?i)SQL (warning|error|syntax)")
 
 
+def skipParameter(place, parameter):
+    """True when the parameter should not be tested because of the options '-p', '--skip' and '--param-exclude' (mirrors
+    the regular SQL injection scan, where names inside of a structured POST body are used without a prefix - e.g. 'JSON id')"""
+
+    names = (parameter, removePostHintPrefix(parameter))
+    if conf.testParameter:
+        return not any(_ in conf.testParameter for _ in names)
+    if place == PLACE.COOKIE and intersect((PLACE.COOKIE,), conf.skip or (), True):
+        return True
+    if any(_ in (conf.skip or ()) for _ in names):
+        return True
+    return bool(conf.paramExclude) and (any(re.search(conf.paramExclude, _, re.I) for _ in names) or re.search(r"\A(?:%s)\Z" % conf.paramExclude, place, re.I) is not None)
+
+
+def quote(value, safe=""):
+    """
+    URL encodes the whole value (Note: Python 2's own fails with KeyError in case of non-ASCII characters)
+
+    >>> quote(u"J\\xf6rg & co") == "J%C3%B6rg%20%26%20co"
+    True
+    """
+
+    return _urllib.parse.quote(getBytes(value, unsafe=False), safe=safe)
+
+
 def ratio(first, second):
     """Content-similarity ratio shared by every non-SQL detector (difflib quick_ratio over the two
     response bodies) - one implementation instead of six identical copies."""
-    return difflib.SequenceMatcher(None, first or "", second or "").quick_ratio()
+    return _SequenceMatcher(None, first or "", second or "").quick_ratio()
 
 
 def stripReflection(page, payload):
@@ -94,6 +139,42 @@ def sqlErrorPresent(page):
     injectable parameter mis-reported as NoSQL / XPath / LDAP / HQL."""
     page = page or ""
     return bool(htmlParser(page)) or bool(_SQL_ERROR_REGEX.search(page))
+
+
+def twinOperands():
+    """Two different random numbers of equal length as (bigger, smaller) strings. A comparison built from
+    them and the one with swapped operands consist of the very same characters, hence only a back-end that
+    evaluates them can tell one from another. Digits 0-2 are skipped as those are used in detection payloads."""
+
+    values = set()
+    while len(values) != 2:
+        values.add(randomStr(4, alphabet="3456789"))
+    return tuple(sorted(values, reverse=True))
+
+
+def evaluated(truePage, falsePage, twin, isError, rounds=3):
+    """
+    Final proof that a found true/false divergence comes from the EVALUATION of the payloads and not from
+    their text (e.g. partially reflected value, any-word search, WAF rule matching '1=1', hash of the value).
+
+    `twin` is a 0-arg callable returning responses for a further (true, false) pair, having the same meaning,
+    but a different text. False one has to look like the known false page, while the true one has to differ
+    from it in the direction of the known true page.
+    """
+
+    gap = 1 - ratio(truePage, falsePage)
+    for _ in xrange(rounds):
+        twinTrue, twinFalse = twin()
+        if not (twinTrue or twinFalse) or any(_ is None or isError(_) for _ in (twinTrue, twinFalse)):
+            return False
+        if userOracleActive():
+            if not (userDecision(twinTrue) is True and userDecision(twinFalse) is False):
+                return False
+        elif ratio(twinTrue, twinFalse) >= UPPER_RATIO_BOUND:
+            return False
+        elif ratio(twinFalse, falsePage) - ratio(twinFalse, truePage) < gap / 2 or ratio(twinTrue, truePage) <= ratio(twinTrue, falsePage):
+            return False
+    return True
 
 
 # Visible placeholder for a single recovered cell/attribute whose extraction was INCONCLUSIVE (the
@@ -186,3 +267,178 @@ def userDecision(page):
     if getattr(conf, "regexp", None):
         return re.search(conf.regexp, page) is not None
     return None
+
+
+def _customPostParts(place, parameter):
+    """Return (body, markerIndex, rawOriginal, decodedOriginal, bare) for a custom-POST injection point,
+    where `bare` stands for a JSON value outside of a string (e.g. a number).
+
+    conf.paramDict[place][parameter] carries the whole request body with ONLY this parameter's custom
+    injection marker still present (the others are already stripped by target.py), so replacing that
+    marker's value span is enough to rebuild the body without losing sibling fields/markup."""
+
+    body = ((conf.paramDict or {}).get(place) or {}).get(parameter) or ""
+    mark = kb.get("customInjectionMark") or "*"
+    index = body.find(mark)
+    if index < 0:
+        return body, -1, "", "", False
+    prefix = body[:index]
+    hint = kb.get("postHint")
+    bare = False
+    if hint in (POST_HINT.SOAP, POST_HINT.XML):
+        raw = prefix[xmlValueStart(prefix):]
+        decoded = htmlUnescape(raw) if '&' in raw else raw
+    elif hint in (POST_HINT.JSON, POST_HINT.JSON_LIKE, POST_HINT.GRPC_WEB):
+        raw, decoded, bare = jsonValueParts(prefix, hint == POST_HINT.JSON_LIKE)
+    else:
+        _ = extractRegexResult(r"(?s)(?P<result>[^\s<>{}();'\"&]+\Z)", prefix) or ""
+        raw = _.split('=', 1)[1] if '=' in _ else _
+        decoded = raw
+    return body, index, raw, decoded, bare
+
+
+def customPostOriginalValue(place, parameter):
+    """Original (decoded) value prefix of a custom-POST injection point, or None when not locatable."""
+
+    _, index, _, decoded, _ = _customPostParts(place, parameter)
+    return decoded if index >= 0 else None
+
+
+def _escapeCustomPostValue(value):
+    value = getUnicode(value)
+    if kb.get("postHint"):
+        return escapePostHintValue(value)
+    if kb.get("postUrlEncode"):
+        return urlencode(value, safe="")
+    return value
+
+
+def customPostPayload(place, parameter, value):
+    """Rebuild a custom-POST request body with the parameter's marker value replaced by `value`.
+
+    `value` is the complete replacement for the decoded original value (as the non-SQL _send
+    helpers expect), escaped for the detected body syntax. Returns None if the injection point is gone."""
+
+    body, index, raw, _, bare = _customPostParts(place, parameter)
+    if index < 0:
+        return None
+    mark = kb.get("customInjectionMark") or "*"
+    start = index - len(raw or "")
+    if start < 0:
+        start = index
+    value = getUnicode(value)
+    replacement = _escapeCustomPostValue(value)
+    if bare and value != raw and not isNumber(value):
+        replacement = ("'%s'" if kb.get("postHint") == POST_HINT.JSON_LIKE else '"%s"') % replacement
+    return body[:start] + replacement + body[index + len(mark):]
+
+
+def grid(columns, rows):
+    """
+    Renders results as a table
+
+    >>> print(grid(["a", "b"], [["1", None]]))
+    +---+------+
+    | a | b    |
+    +---+------+
+    | 1 | None |
+    +---+------+
+    """
+
+    columns = [getUnicode(_) for _ in columns]
+    rows = [[getUnicode(_) for _ in row] for row in rows]
+    widths = [max([len(columns[index])] + [len(row[index]) for row in rows if index < len(row)]) for index in xrange(len(columns))]
+    separator = "+%s+" % "+".join("-" * (width + 2) for width in widths)
+
+    def line(cells):
+        return "| %s |" % " | ".join((cells[index] if index < len(cells) else "").ljust(widths[index]) for index in xrange(len(columns)))
+
+    return "\n".join([separator, line(columns), separator] + [line(row) for row in rows] + [separator])
+
+
+def _store(content_type, **values):
+    """Passes a structured result to the REST API and '--report-json' (Note: console has already got the readable one)"""
+
+    if conf.get("api") or conf.get("reportCollector") is not None:
+        values["engine"] = next((_ for _ in NONSQL_TECHNIQUES if conf.get(_)), None)
+        conf.dumper._sendData(values, content_type)
+        conf.dumper._reportData(values, content_type)
+
+
+def storeFinding(parameter, place, kind, title, payload, backend=None, severity=None, name=None):
+    """
+    Stores a finding. Here, 'name' is the changed name of the parameter inside of the payload, if any (e.g. 'id[$ne]'), while
+    it is empty when the payload has all of the parameters
+    """
+
+    if conf.get("api") or conf.get("reportCollector") is not None:
+        from lib.controller.controller import _targetInfo
+
+        full = customPostPayload(place, parameter, payload) if place == PLACE.CUSTOM_POST and name is None else payload if name == "" else None
+        _store(CONTENT_TYPE.FINDINGS, target=_targetInfo(), parameter=parameter, place=place, kind=kind, title=title, payload=full or ("%s=%s" % (name or parameter, payload) if place else payload), backend=backend, severity=severity)
+
+
+def reportFinding(parameter, place, kind, title, payload, backend=None, extra=(), name=None):
+    """
+    Reports a confirmed injection point
+    """
+
+    lines = ["---", "Parameter: %s (%s)" % (parameter, place), "    Type: %s" % kind, "    Title: %s" % title]
+    lines += ["    Payload: %s" % (payload if name == "" else "%s=%s" % (name or parameter, payload))] + ["    %s" % _ for _ in extra] + ["---"]
+    conf.dumper.singleString("\n".join(lines))
+    storeFinding(parameter, place, kind, title, payload, backend, name=name)
+
+
+def reportRecords(header, title, columns, rows, note=None):
+    """
+    Reports retrieved records. Here, 'header' is for the console, while 'title' is just the name of what was retrieved
+    """
+
+    if rows:
+        conf.dumper.singleString("%s:\n%s" % (header, grid(columns, rows)))
+        _store(CONTENT_TYPE.RECORDS, kind="table", title=title, columns=[getUnicode(_) for _ in columns], rows=[[None if _ is None else getUnicode(_) for _ in row] for row in rows], note=note)
+
+
+def reportText(header, title, text, kind="text", note=None, shown=None):
+    """
+    Reports retrieved text (e.g. output of an OS command). Here, 'shown' is its form for the console, if different
+    """
+
+    conf.dumper.singleString("%s%s" % (header, text if shown is None else shown))
+    _store(CONTENT_TYPE.RECORDS, kind=kind, title=title, text=getUnicode(text), note=note)
+
+
+def storeAbility(name):
+    """
+    Stores what can be done through the found flaw, apart from reading the data ("os" for running commands, "file" for reading files)
+    """
+
+    _store(CONTENT_TYPE.RECORDS, kind="ability", title=name)
+
+
+def saveFile(remoteFile, content):
+    """
+    Saves the retrieved file to the output directory. Returns its local path (None if not possible)
+    """
+
+    try:
+        retVal = dataToOutFile(remoteFile, getBytes(content))
+    except Exception as ex:
+        logger.debug("could not save the retrieved file to disk ('%s')" % getSafeExString(ex))
+        retVal = None
+
+    _store(CONTENT_TYPE.RECORDS, kind="file", title=remoteFile, text=getUnicode(content), note=None)
+
+    return retVal
+
+
+def reportFile(header, remoteFile, content):
+    """
+    Saves the retrieved file and reports it (parity with '--file-read'), or just shows it if it can't be saved
+    """
+
+    localPath = saveFile(remoteFile, content)
+    if localPath:
+        conf.dumper.rFile([localPath])
+    else:
+        conf.dumper.singleString("%s file read ('%s'):\n%s" % (header, remoteFile, content))

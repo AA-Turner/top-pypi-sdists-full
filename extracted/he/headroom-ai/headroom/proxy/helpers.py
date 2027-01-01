@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import hashlib
 import json
 import logging
@@ -32,6 +33,7 @@ from headroom import fileperms as _fileperms
 from headroom import paths as _paths
 from headroom.cache.compression_cache import _is_tool_result_message
 from headroom.log_safety import LOG_FORMAT, SingleLineFormatter
+from headroom.memory.storage_router import ProjectKeyStrategy
 from headroom.proxy import (
     diagnostic_decode_policy,
     memory_injection_mode_policy,
@@ -127,6 +129,18 @@ logger = logging.getLogger("headroom.proxy")
 
 _CODEX_WIRE_DEBUG_ENV = "HEADROOM_CODEX_WIRE_DEBUG"
 _CODEX_WIRE_DEBUG_DIR_ENV = "HEADROOM_CODEX_WIRE_DEBUG_DIR"
+
+
+GATEWAY_KOMPRESS_ENV = "HEADROOM_GATEWAY_KOMPRESS"
+
+
+def gateway_kompress_setting() -> bool | None:
+    """``HEADROOM_GATEWAY_KOMPRESS`` as on (True), off (False) or unset (None)."""
+
+    raw = os.environ.get(GATEWAY_KOMPRESS_ENV, "").strip().lower()
+    if not raw:
+        return None
+    return raw in ("1", "true", "yes", "on")
 
 
 def codex_wire_debug_enabled() -> bool:
@@ -277,6 +291,43 @@ def get_memory_injection_mode() -> MemoryInjectionMode:
     )
 
 
+def project_key_strategy_from_config(config: Any) -> ProjectKeyStrategy | None:
+    """Read the memory project-key strategy off a ``ProxyConfig``-like.
+
+    GH #4712: ``--memory-project-key=git`` keys a project on its git
+    repository instead of its directory. Returns ``None`` (meaning the
+    resolver default, ``cwd``) when unset or the config object predates
+    the field — handlers pass this to ``RequestContext`` so CCR scoping,
+    Codex resolution, and the memory router agree on one key.
+    """
+    raw = getattr(config, "memory_project_key_strategy", "") or ""
+    raw = str(raw).strip().lower()
+    if not raw or raw == "cwd":
+        return None
+    return ProjectKeyStrategy(mode=raw)
+
+
+def memory_storage_root_from_config(config: Any) -> str:
+    """Directory that holds the per-project memory stores, or "" for the default.
+
+    ``--memory-storage-root`` wins outright. An explicit ``--memory-db-path`` is
+    also the operator's choice of seed, so derive ``<db_dir>/memories`` from it:
+    git keying used to drop the flag and strand memories in
+    ``~/.headroom/memory`` (GH #4712 review). "" leaves the strategy default,
+    which git mode makes host-wide.
+
+    Paths are taken literally: a configured root or DB path with leading or
+    trailing spaces names that directory, so stripping is never applied here.
+    """
+    explicit = str(getattr(config, "memory_storage_root", "") or "")
+    if explicit:
+        return explicit
+    db_path = str(getattr(config, "memory_db_path", "") or "")
+    if db_path:
+        return str(Path(db_path).resolve().parent / "memories")
+    return ""
+
+
 def hash_query_for_log(query: str) -> str:
     """Stable short hash of a memory-context query, safe to log.
 
@@ -312,6 +363,67 @@ def extract_tags(headers: Any) -> dict[str, str]:
         for k, v in headers.items()
         if k.lower().startswith("x-headroom-") and not is_credential_header(k)
     }
+
+
+MODEL_CONTEXT_HEADER = "x-headroom-model-context"
+
+# Bounds for a client-declared input budget. Below the floor a typo would make
+# every request look many times over budget and compress it as hard as
+# possible; above the ceiling the value is not a real model window.
+_MIN_CLIENT_CONTEXT_LIMIT = 1024
+_MAX_CLIENT_CONTEXT_LIMIT = 100_000_000
+
+
+def client_context_limit(headers: Any) -> int | None:
+    """Return the input budget the client declared for this request's model, or None.
+
+    Gateway aliases such as OpenCode's ``*-free`` models are unknown to the
+    built-in tables and to LiteLLM, which can also answer wrongly for them, so
+    the proxy would fall back to a 128K default for a 1M window. The client
+    already knows the window: the OpenCode plugin sends it as
+    ``x-headroom-model-context``. A value that is not a plain decimal integer
+    inside the bounds above is ignored, and the registry lookup is used.
+    """
+    if headers is None:
+        return None
+    raw = headers.get(MODEL_CONTEXT_HEADER)
+    if raw is None:
+        return None
+    value = str(raw).strip()
+    if not value.isascii() or not value.isdigit():
+        return None
+    # Bound the length before int(): Python refuses to convert a decimal
+    # string past its digit limit (4,300 by default) and the ValueError would
+    # fail the request instead of ignoring the header.
+    significant = value.lstrip("0")
+    if len(significant) > len(str(_MAX_CLIENT_CONTEXT_LIMIT)):
+        return None
+    limit = int(significant or "0")
+    if not _MIN_CLIENT_CONTEXT_LIMIT <= limit <= _MAX_CLIENT_CONTEXT_LIMIT:
+        return None
+    return limit
+
+
+def resolve_context_limit(provider: Any, model: str, headers: Any) -> int:
+    """The model's input budget: the client-declared one when valid, else the provider's."""
+    declared = client_context_limit(headers)
+    if declared is not None:
+        return declared
+    return int(provider.get_context_limit(model))
+
+
+def refuse_if_over_budget(cost_tracker: Any) -> None:
+    """Raise 429 when the spend budget is exhausted (as the generation routes do).
+
+    A free function so every handler mixin can reach it without depending on
+    another mixin being composed into the same class.
+    """
+    from fastapi import HTTPException
+
+    if cost_tracker:
+        allowed, _ = cost_tracker.check_budget()
+        if not allowed:
+            raise HTTPException(status_code=429, detail=cost_tracker.budget_denial_detail())
 
 
 def _headroom_bypass_enabled(headers: Any) -> bool:
@@ -1438,6 +1550,17 @@ def get_body_too_large_status() -> int:
     )
 
 
+def upstream_text_for_log(text: str) -> str:
+    """Upstream error text for a log line, or only its size when it may not be logged.
+
+    Below ``HEADROOM_STATE=full`` an upstream error body can echo request
+    content, so logs carry its length instead (see ``paths.logs_content``).
+    """
+    from headroom.paths import logs_content
+
+    return text if logs_content() else f"<{len(text)} chars withheld>"
+
+
 def safe_decode_for_logging(raw: bytes, *, max_bytes: int | None = None) -> str:
     """Decode bytes to a string for **log/diagnostic display only**.
 
@@ -1455,6 +1578,9 @@ def safe_decode_for_logging(raw: bytes, *, max_bytes: int | None = None) -> str:
 
 def parse_sse_events_from_byte_buffer(
     buf: bytearray,
+    scan_state: dict[str, Any] | None = None,
+    *,
+    max_event_size: int | None = None,
 ) -> list[tuple[str | None, str]]:
     """Drain complete ``event:`` + ``data:`` events from a bytes buffer.
 
@@ -1469,7 +1595,9 @@ def parse_sse_events_from_byte_buffer(
     ``decode("utf-8", errors="ignore")`` on a partial buffer; UTF-8
     multi-byte characters split across TCP reads will corrupt content.
     """
-    return sse_byte_buffer_policy.parse_sse_events_from_byte_buffer(buf)
+    return sse_byte_buffer_policy.parse_sse_events_from_byte_buffer(
+        buf, scan_state, max_event_size=max_event_size
+    )
 
 
 # Maximum message array length (prevents DoS from deeply nested payloads)
@@ -2201,8 +2329,8 @@ def _strip_internal_headers(headers: dict[str, str]) -> dict[str, str]:
     """
     mode = get_strip_internal_headers_mode()
     if mode == "disabled":
-        # Always return a copy so callers can mutate without surprise.
-        return dict(headers)
+        # A copy without the Headroom credentials (NEVER_FORWARDED_HEADERS).
+        return strip_internal_headers(headers, mode=mode)
     from headroom.proxy.tenant_key import (
         DEFAULT_TENANT_KEY_HEADER,
         TENANT_KEY_HEADER_ENV_VAR,
@@ -2258,6 +2386,51 @@ def merge_extra_headers(
     merged = {k: v for k, v in headers.items() if k.lower() not in lowered}
     merged.update(extra)
     return merged
+
+
+@functools.cache
+def _warn_openai_api_key_unset_once() -> None:
+    logger.warning(
+        "OpenAI request has no Authorization or api-key header and OPENAI_API_KEY is "
+        "not set; the upstream will likely reject it with 401. Send a key from the "
+        "client or set OPENAI_API_KEY in the proxy environment."
+    )
+
+
+def apply_openai_api_key_fallback(
+    headers: dict[str, str],
+    *,
+    upstream_url: str | None,
+    config: Any = None,
+    request_id: str | None = None,
+) -> dict[str, str]:
+    """Add the process OpenAI key only for a configured HTTPS OpenAI upstream.
+
+    The WebSocket OpenAI handshake has always used ``OPENAI_API_KEY`` as a
+    fallback. Keep the HTTP behavior aligned, but only send the process key to
+    the configured OpenAI target. A request-controlled custom base URL must not
+    redirect that credential to another provider or a plaintext HTTP endpoint.
+    """
+    if any(key.lower() in {"authorization", "api-key"} for key in headers):
+        return headers
+
+    from headroom.proxy.upstream_trust import is_trusted_openai_upstream
+
+    if not is_trusted_openai_upstream(upstream_url, config):
+        return headers
+
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        _warn_openai_api_key_unset_once()
+        return headers
+
+    authenticated = dict(headers)
+    authenticated["Authorization"] = f"Bearer {api_key}"
+    logger.debug(
+        "[%s] applied OPENAI_API_KEY fallback for trusted HTTP upstream",
+        request_id or "",
+    )
+    return authenticated
 
 
 def log_outbound_headers(
@@ -2938,7 +3111,8 @@ def history_references_ccr_tool(messages: Any) -> bool:
     """True when the request history already contains a ``headroom_retrieve`` call.
 
     Anthropic emits it as an assistant ``tool_use`` content block; OpenAI as an
-    assistant ``tool_calls[].function.name``. When such a reference is present in
+    assistant ``tool_calls[].function.name``; Responses as a ``function_call``
+    input item. When such a reference is present in
     history but the tool is not re-declared in ``tools``, the provider rejects
     the whole request (``400 Tool reference 'headroom_retrieve' not found``,
     #2440). Used to force sticky re-injection on the sessionless path.
@@ -2950,6 +3124,8 @@ def history_references_ccr_tool(messages: Any) -> bool:
     for msg in messages:
         if not isinstance(msg, dict):
             continue
+        if msg.get("type") == "function_call" and msg.get("name") == CCR_TOOL_NAME:
+            return True
         content = msg.get("content")
         if isinstance(content, list):
             for block in content:
@@ -2973,7 +3149,7 @@ def history_references_ccr_tool(messages: Any) -> bool:
 
 def apply_session_sticky_ccr_tool(
     *,
-    provider: Literal["anthropic", "openai", "google"],
+    provider: Literal["anthropic", "openai", "openai_responses", "google"],
     session_id: str | None,
     request_id: str | None,
     existing_tools: list[dict[str, Any]] | None,
@@ -3006,8 +3182,11 @@ def apply_session_sticky_ccr_tool(
     """
     from headroom.ccr.tool_calls import client_retrieval_tool_name
 
-    if provider not in ("anthropic", "openai", "google"):
+    if provider not in ("anthropic", "openai", "openai_responses", "google"):
         raise ValueError(f"unsupported provider: {provider!r}")
+
+    if existing_tools and not isinstance(existing_tools, list):
+        return existing_tools, False  # malformed: the provider's to reject
 
     tools_out: list[dict[str, Any]] = list(existing_tools) if existing_tools else []
     # Only default Headroom aliases claim ownership, not arbitrary MCP servers.
@@ -4349,7 +4528,9 @@ def inject_tool_search_deferral(
     deferred = 0
     dropped_cache_control = False
     dropped_marker: dict[str, Any] | None = None
-    last_resident_real: dict[str, Any] | None = None
+    # Index into ``out``, not the tool itself: relocating the breakpoint replaces
+    # that slot with a copy and never writes onto the caller's dict (#4172).
+    last_resident_real_idx: int | None = None
     resident_has_cache_control = False
 
     # Clients disagree on casing and leading namespace markers for the same tool:
@@ -4368,7 +4549,7 @@ def inject_tool_search_deferral(
             # tools stay resident and unchanged.
             out.append(tool)
             if isinstance(tool, dict) and not tool.get("type"):
-                last_resident_real = tool
+                last_resident_real_idx = len(out) - 1
                 resident_has_cache_control = resident_has_cache_control or bool(
                     tool.get("cache_control")
                 )
@@ -4390,11 +4571,69 @@ def inject_tool_search_deferral(
     # Preserve a tools cache breakpoint: if we stripped cache_control off a
     # deferred tool and no resident tool carries one, move it to the last
     # resident real tool (never the search tool, to keep its shape canonical).
-    if dropped_cache_control and not resident_has_cache_control and last_resident_real is not None:
-        last_resident_real["cache_control"] = (
+    # The marker goes on a shallow copy so the caller's ``tools`` stay unchanged.
+    if (
+        dropped_cache_control
+        and not resident_has_cache_control
+        and last_resident_real_idx is not None
+    ):
+        anchored = dict(out[last_resident_real_idx])
+        anchored["cache_control"] = (
             dict(dropped_marker) if dropped_marker else {"type": "ephemeral"}
         )
+        out[last_resident_real_idx] = anchored
     return out
+
+
+def tool_search_deferral_enabled() -> bool:
+    """``HEADROOM_TOOL_SEARCH`` (default on); ``0`` opts out of core deferral."""
+    return os.environ.get("HEADROOM_TOOL_SEARCH", "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+        "auto",
+    )
+
+
+def apply_tool_search_deferral(
+    tools: Any, tags: dict[str, Any], count_text: Callable[[str], int]
+) -> tuple[Any, int, int]:
+    """Core's Anthropic deferral plus its booking, shared by ``/v1/messages``
+    and the gateway contract. The caller has already decided the upstream
+    accepts the first-party shape.
+
+    Returns ``(tools, deferred_tools, deferred_tokens)``; ``tools`` comes back
+    by identity when nothing was deferred. ``tool_search_mode`` names WHO
+    deferred ("client" when the client already sends the search shape,
+    "headroom" when this did, "none" otherwise), so a stand-down is not
+    mistaken for the feature being off.
+
+    The saving is booked estimated, NOT realized: it is our own serialization
+    of what we asked the provider to defer, not a measurement of what it
+    excluded. ``usage`` carries no deferral field and ``count_tokens`` rejects
+    any request containing a tool-search tool, and an intermediary that
+    rebuilds the tools array (Bedrock Converse converters, gateway transforms)
+    drops ``defer_loading`` silently and still returns 200.
+    """
+    client_defers = request_already_defers_tools(tools)
+    deferred_tools = inject_tool_search_deferral(tools)
+    if deferred_tools is tools:
+        tags["tool_search_mode"] = "client" if client_defers else "none"
+        return tools, 0, 0
+    tags["tool_search_mode"] = "headroom"
+    deferred = [t for t in deferred_tools if isinstance(t, dict) and t.get("defer_loading")]
+    try:
+        saved_tokens = int(count_text(json.dumps(deferred, default=str)))
+    except Exception:  # a counter failure must not undo the deferral
+        logger.debug("tool search: deferred-token count failed; booking 0", exc_info=True)
+        saved_tokens = 0
+    tags["tool_search_deferred_tools"] = len(deferred)
+    tags["tool_search_deferred_tokens"] = saved_tokens
+    from headroom.proxy.savings_attribution import record_savings
+
+    record_savings(tags, "tool_search", tokens=saved_tokens, realized=False, estimated=True)
+    return deferred_tools, len(deferred), saved_tokens
 
 
 # ---------------------------------------------------------------------------
@@ -4451,6 +4690,30 @@ def _tool_search_reference_names(content: Any) -> list[str]:
             name = _tool_entry_name(entry)
             if name:
                 names.append(name)
+    return names
+
+
+def referenced_tool_names(messages: Any) -> set[str]:
+    """Return the tool names a ``tool_reference`` anywhere in ``messages`` loads.
+
+    A deferred (``defer_loading``) tool is billed only once a reference to it
+    is in the history. Both carriers count: Anthropic's server-side
+    ``tool_search_tool_result`` block and a client-side search's plain
+    ``tool_result`` (VS Code Copilot Chat). Never raises on odd shapes.
+    """
+    names: set[str] = set()
+    if not isinstance(messages, list):
+        return names
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") in (
+                _TOOL_SEARCH_RESULT_TYPE,
+                "tool_result",
+            ):
+                names.update(_tool_search_reference_names(block.get("content")))
     return names
 
 

@@ -1,0 +1,19 @@
+name: Pipeline Status Sync
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  pull-requests: read
+  issues: write
+  actions: write
+  id-token: write
+
+jobs:
+  sync:
+    uses: MervinPraison/github-automation-template/.github/workflows/pipeline-status-sync-callable.yml@5054d2eac87615ca25966980e7e386e65124f270 # v1.1.27
+    secrets: inherit
+    with:
+      hub_ref: 5054d2eac87615ca25966980e7e386e65124f270 # v1.1.27

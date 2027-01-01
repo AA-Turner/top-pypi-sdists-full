@@ -1,0 +1,702 @@
+Metadata-Version: 2.5
+Name: segmentstream-pipeline
+Version: 0.1.0a177
+Summary: Dagster and Ibis runtime integration for SegmentStream pipelines
+Project-URL: Homepage, https://segmentstream.com
+Author: SegmentStream
+License-Expression: Apache-2.0
+License-File: LICENSE
+License-File: NOTICE
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Typing :: Typed
+Requires-Python: <3.14,>=3.12
+Requires-Dist: anyio<5,>=4
+Requires-Dist: certifi>=2026.10.19
+Requires-Dist: dagster==1.13.16
+Requires-Dist: filelock>=4.2.1
+Requires-Dist: httpx<1,>=0.28
+Requires-Dist: ibis-framework<13,>=12
+Requires-Dist: idna<4,>=3
+Requires-Dist: pydantic<3,>=2.10
+Requires-Dist: segmentstream-connections==0.36.0
+Provides-Extra: bigquery
+Requires-Dist: ibis-framework[bigquery]<13,>=12; extra == 'bigquery'
+Requires-Dist: oauthlib>=4.0.1; extra == 'bigquery'
+Requires-Dist: pyasn1>=0.6.5; extra == 'bigquery'
+Provides-Extra: engine
+Requires-Dist: fastapi<1,>=0.115; extra == 'engine'
+Requires-Dist: psycopg[binary]<4,>=3.2; extra == 'engine'
+Requires-Dist: pyjwt[crypto]<3,>=2.10; extra == 'engine'
+Requires-Dist: semver<4,>=3.1.3; extra == 'engine'
+Requires-Dist: uvicorn<1,>=0.30; extra == 'engine'
+Requires-Dist: vercel-workflow<0.13,>=0.12.1; extra == 'engine'
+Description-Content-Type: text/markdown
+
+# SegmentStream pipeline SDK
+
+Declare source tables with `s.ingestion` and warehouse SQL transformations with
+`s.model`. The SDK resolves inputs, validates explicit partitioning and capabilities,
+and compiles native Dagster definitions using the existing warehouse loader.
+
+```python
+from collections.abc import Iterator
+
+import ibis.expr.types as ir
+import segmentstream as s
+
+
+@s.ingestion(
+    tier=s.Tier.Bronze,
+    partitioning=s.Partitioning.Unpartitioned,
+    schema={"amount": "float64"},
+)
+def orders() -> Iterator[s.IngestionRow]:
+    yield {"amount": 25.0}
+
+
+@s.model(
+    tier=s.Tier.Gold,
+    partitioning=s.Partitioning.Unpartitioned,
+    schema={"total_revenue": "float64"},
+)
+def revenue(orders: ir.Table) -> ir.Table:
+    return orders.aggregate(total_revenue=orders.amount.sum())
+
+
+defs = s.definitions(
+    assets=[orders, revenue],
+    jobs=[s.job("revenue", assets=[revenue], include_upstream=True)],
+)
+```
+
+When passing a schema to `warehouse.backend.sql(..., schema=...)`, list its columns in
+the same order as the SQL projection. Ibis assigns types by position. If the result
+contains the same names in a different order, `warehouse.execute` reports the first
+mismatch before converting the values.
+
+Connections are declared with the [connections SDK](../connections-sdk/README.md),
+`segmentstream-connections`, which this SDK depends on at the same release. Pipeline code reaches
+a declared connection with `s.get_connection(key).get_http_client()`. The declaration classes are
+still re-exported from `segmentstream` and `segmentstream.connections` for `connections.py` files
+that import them from there.
+
+The workspace documentation (`docs/README.md`) is organized by concept:
+connections (`docs/connections.md`), ingestion (`docs/ingestion.md`),
+models (`docs/models.md`), partitioning (`docs/partitioning.md`),
+jobs (`docs/jobs.md`), execution (`docs/execution.md`), checks (`docs/checks.md`),
+runtime values (`docs/runtime.md`), and warehouse storage (`docs/warehouse.md`).
+The CLI bundles these same pages into every starter workspace.
+
+`s.validate(defs)` checks the graph and named job configuration without executing
+assets. `s.describe(defs)` explains resolved inputs, per-asset policies, storage,
+capabilities, same-day input mappings, and job selections without resolving
+credentials. See the
+[modular commerce starter](../../templates/workspace-app/pipeline/README.md)
+for daily row ingestion, batched models, and a partitioned check.
+
+Daily inputs may begin earlier or end later than their consumers when they use
+the same timezone and day boundaries. The upstream must cover every downstream
+date. The SDK supplies strict same-day mappings for inputs and ordering-only
+dependencies; no native Dagster decorator or mapping option is needed. Named
+jobs still select one daily calendar, with other calendars left as inputs.
+
+## Slack connection
+
+`SlackConnection(key="slack")` reaches the Slack Web API as the bot of your own Slack app,
+installed in one Slack workspace. Enter the app's client ID and secret on the connection after
+deployment, add the redirect URI shown there to the app, then authorize to install it. Its
+default bot scopes are those the workspace agent's Slack channel uses; pass `scopes` to request
+fewer. Custom OAuth2 connections gain `access_token_type` for providers that name their bearer
+tokens differently, as Slack's `bot`. Connections inspection publishes connections manifest
+schema 17: upgrade the platform before deploying declarations from the next SDK release. See
+Slack (`docs/connections.md#slack`).
+
+## Destinations and asset kinds (0.1.0a73)
+
+`@s.destination(connection=...)` sends its input tables' rows through one connection and
+returns `s.Delivery(sent, rejected)`; it stores no table and nothing reads from it. The
+manifest (version 13) marks each asset as an ingestion, a model or a destination, and
+carries an ingestion's result, schema origin, keys and replacement mode. Upgrade the
+backend before deploying declarations from this SDK. See
+destinations (`docs/destinations.md`).
+
+## Gmail connection (0.1.0a71)
+
+`GmailConnection(key="gmail")` reaches one Google account's mailbox through the Gmail API
+on `users/me`. Google admits Gmail's restricted scopes only on internal or verified
+applications, so it always authorizes through your own Google OAuth client: enter its
+client ID and secret on the connection after deployment. It requests every Gmail scope
+except full mail access by default; pin `scopes` to those you use. Permanent deletion is
+not admitted. Upgrade the backend before deploying declarations from this SDK. See
+connections (`docs/connections.md#gmail`).
+
+## Runtime capability limit (0.1.0a70)
+
+An asset, and the union of a job's or run's selected assets, may require up to 64
+connections and secrets combined, up from 16. Deployments built with earlier SDK
+versions keep their 16-capability authoring limit. `segmentstream exec` still
+selects at most 16 connections.
+
+## One-time asset runs (0.1.0a67)
+
+After deploying with the updated managed runtime, users with the required asset
+permissions can materialize through Lineage or `segmentstream asset materialize`
+without declaring a job. The platform checks the complete resolved selection; see
+asset-run permissions (`docs/asset-backfills.md#permissions-and-deployment`).
+The published manifest includes each asset's materializability, required co-produced
+assets, and configuration readiness. Daily selections may use different calendar
+starts and ends when the requested dates exist in every selected calendar and their
+timezones agree. Unpartitioned assets refresh once.
+
+These runs use asset and resource definition defaults. A named job's configuration
+does not apply. Inspection flags required configuration and native config mappings
+that cannot be validated without executing user code. Checks run with their selected
+assets; any credential capabilities they declare must be covered by the target
+asset's runtime requirements. Workspace app credentials continue to use opted-in
+named jobs.
+
+## Runs from a workspace app (0.1.0a65)
+
+Opt in individual jobs with `s.job("land_watch", assets=[land_checks], allow_app_runs=True)`.
+After deployment, app SDK 0.15.0 can start and read their runs with the workspace app
+credential. Other jobs stay unavailable to that credential; removing the flag revokes access.
+Apps must still authorize their signed-in users before submitting or reading runs.
+See app data access (`docs/app-data.md#start-a-pipeline-job-from-the-app`).
+
+## Identity-resolution support (0.1.0a39)
+
+Models can declare `s.AllPartitions(asset)` inputs for retained-history rollups.
+`WarehouseResource.materialize_scratch` and `iterate` execute bounded fixed-point
+algorithms in warehouse SQL and retain their results until output publication.
+The SDK owns scratch cleanup; each algorithm owns its convergence and key invariants.
+
+## Compatibility
+
+The SDK contains authoring, graph inspection, Ibis resources, connection HTTP
+clients, and managed secret access. Managed orchestration, workers, PostgreSQL setup, and the metadata
+webserver live in the internal [pipeline runtime](../pipeline-runtime/README.md).
+
+In `0.1.0a28`, use `s.get_connection(key).get_http_client()` for provider requests.
+The client forwards requests through the backend, where provider credentials and
+refresh remain. The access-token and full-credential accessors have been removed.
+See connections (`docs/connections.md`) for declaring API destinations.
+
+Workspace pipelines declare `segmentstream-pipeline[bigquery,engine]`: the `engine` extra
+carries the SegmentStream engine's service. A pipeline that stays on Dagster with
+`engine=s.Engine.Dagster` needs only `segmentstream-pipeline[bigquery]`; our image supplies
+the Dagster runtime. The old SDK `cloud-run` and `webserver` extras and
+`segmentstream.runtime` module are removed in a22.
+
+`segmentstream.dagster` retains its native exports. Native assets and high-level
+declarations can coexist in `s.definitions` on Dagster (`engine=s.Engine.Dagster`). Root `s.resource` and
+`s.IngestionResource` remain available for legacy ingestion. Import their helpers <!-- @legacy pipeline-sdk.legacy-ingestion-resource -->
+from `segmentstream`; the old public `segmentstream.ingestion` module is retired
+so `s.ingestion` can be the decorator. Migration examples (`docs/native-dagster.md`)
+cover the mapping and IO defaults.
+
+## Ontology access
+
+In an active managed run or a production SegmentStream engine step, a pipeline
+worker can read records and call entity actions in its own workspace with
+`s.get_ontology()`. No role declaration, connection, or API-key secret is required.
+
+```python
+import segmentstream as s
+
+with s.get_ontology().get_http_client() as client:
+    response = client.get("/api/ontology/me")
+    response.raise_for_status()
+    principal = response.json()
+
+
+async def read_ontology():
+    async with s.get_ontology().get_async_http_client() as client:
+        response = await client.get("/api/ontology/me")
+        response.raise_for_status()
+        return response.json()
+```
+
+A worker authenticates as a pipeline workload. A direct call to
+`agent_chat.post_message` or to a workflow start endpoint returns HTTP 403.
+To announce a completed import, call the workspace action that records the import.
+For example, if your ontology defines an `import_batch.finish` action:
+
+```python
+with s.get_ontology().get_http_client() as client:
+    response = client.post(
+        "/api/ontology/import_batch/actions/finish",
+        json={"input": {"batch_id": batch_id, "order_count": order_count}},
+    )
+    response.raise_for_status()
+```
+
+In your ontology, configure an `after` trigger on `ImportBatch.actions.finish`.
+When the action commits, the workflow starts. Give its role `agent_chat:send` in
+the intended chat and call `AgentChat.actions.send` from a workflow step, using a
+stable delivery key for the import. For a periodic summary, use a cron workflow.
+
+The handle discovers the deployed ontology URL through SegmentStream: the runtime
+broker of a managed run, or the deployment's identity on the SegmentStream engine.
+Short-lived credentials stay in memory and refresh automatically before expiry
+throughout the active run; on the engine the process shares one token across its runs. Sync and async clients share the refresh cache.
+Requests stay within the discovered origin and path; redirects and environment
+proxy configuration are disabled. HTTP errors remain ordinary HTTPX responses,
+and requests are not automatically replayed after an authentication or transport
+failure. If a refresh discovers a changed deployment URL, create a new client.
+
+Local commands, external jobs, and access to another workspace use an explicit
+API key with the permissions assigned to that key:
+
+```python
+ontology = s.Ontology(
+    ontology_url="https://my-workspace.example.com",
+    api_key=your_existing_api_key,
+)
+with ontology.get_http_client() as client:
+    response = client.get("/api/ontology/me")
+    response.raise_for_status()
+```
+
+For managed own-workspace calls, replace manually configured ontology URLs and
+API-key headers with `s.get_ontology()`. Existing API keys remain supported through
+`s.Ontology(...)`. Automatic access is unavailable in `segmentstream exec`,
+`segmentstream dev` sessions, preview deployments and other local Python processes,
+and never falls back to an environment API key.
+
+## Managed Google clients
+
+The Sandbox runtime integration supplies refreshable credentials to the built-in
+BigQuery warehouse and GCS IO manager. Ibis remains the user-facing warehouse API;
+its internal official Google client renews credentials automatically throughout
+the authorized run. Ten minutes is the lifetime of each access token, not a limit
+on pipeline duration. Managed execution does not provide general ADC support.
+Managed Dagster execution uses the backend compute provider API for every step,
+including SQL assets and checks. Dagster's daemon, in the workspace's orchestration
+service, schedules runs and steps, and Dagster owns step retries; the backend owns execution identity, scoped credentials and cleanup.
+
+## Releases
+
+SDK `0.1.0a39` adds explicit all-partition model inputs and managed warehouse
+iteration with temporary SQL tables, supporting full-history identity resolution.
+
+SDK `0.1.0a38` adds compatible daily calendars with strict same-day dependency
+mappings. Consumers can start later than their upstream assets; each job still
+selects one daily calendar.
+
+The GA4 query client runs in a deployed daily model. A model constructs it with
+`s.ga4_bigquery_client(key, context=context)` and submits SQL through the backend;
+BigQuery writes the result directly to the model's warehouse partition. See
+GA4 BigQuery connections (`docs/bigquery-connections.md`).
+Publish the SDK before releasing a CLI whose starter
+pins it. PyPI versions are immutable; do not republish an existing version.
+
+`pyproject.toml` keeps the placeholder version `0.0.0`. A pull request that changes `src/`
+or the published `pyproject.toml` metadata adds a changeset naming `segmentstream-pipeline`
+([.changeset/README.md](../../.changeset/README.md)); each merge that adds one is the next
+pre-release, derived from main's history by `scripts/sdk-release.mjs`. Repository CI on
+`main` builds a wheel and source distribution at that version after the platform deploys, publishes
+them with PyPI Trusted Publishing from the `pypi` GitHub environment, and tags
+`pipeline-sdk-v<version>`. No long-lived publishing token is stored in GitHub. The pipeline
+images install the SDK from the same commit at the same version. The app, ontology and agent
+SDKs release the same way.
+
+## Unreleased: full-refresh storage layout
+
+Models with `s.Partitioning.Unpartitioned` may set
+`storage=s.TableStorage(partition_by_date="session_date")`. They run as global
+steps and atomically replace the whole table while retaining physical BigQuery
+DATE partitions. Daily models keep selected-date replacement. `s.describe`
+reports the storage layout independently of execution partitioning. See
+the model contract (`docs/models.md#full-refresh-tables-with-physical-date-partitions`).
+Available in SDK `0.1.0a40`; update the workspace dependency and lockfile before using it.
+
+## The SegmentStream engine by default
+
+`s.definitions` without `engine=` means `s.Engine.SegmentStream`. A deployment's engine is what
+its code declares, or the SegmentStream engine when it declares none, and a deployment keeps its
+engine until a later deployment declares or defaults to another. A deployment on the engine needs
+the `engine` extra; without it the deployment is refused with `pipeline_engine_extra_missing`
+before it is activated. `s.Engine.Dagster` is deprecated: it keeps a pipeline on Dagster, with
+native Dagster objects, until 2026-12-29. Both engines support deployed GA4 queries. To move a pipeline from
+Dagster to the engine, follow the workspace's guide (`docs/pipeline-engine-migration.md`). See
+the engine (`docs/jobs.md#engine`).
+
+## Unreleased: destinations without a connection (deprecated)
+
+`@s.destination` takes `connection=None` when it declares at least one workspace secret in
+`secrets=`: it calls its API with `s.get_secret`, on Dagster and on the SegmentStream engine,
+and its lineage group defaults to `destinations`. With neither, the declaration is refused. Its
+manifest entry has kind `destination` and no `destination` field; the manifest version is
+unchanged. It is deprecated with workspace secrets read by name and works until 2027-01-19;
+`connection` is then required again. Declare a connection instead. See
+destinations (`docs/destinations.md`).
+
+## Unreleased: evaluations on the SegmentStream engine
+
+A step on the SegmentStream engine calls `s.evaluation_client(key).evaluate(...)` as a
+managed run's step does, for a key its asset declares, while the workspace's current
+deployment is a ready production deployment on the engine. Errors are a managed run's.
+Each evaluation is one request with a managed run's timeout, never sent again by the SDK.
+A step that returns a table is called again in each later leg while a warehouse job outlasts
+a leg; an evaluation in such a repeated call is refused before it is sent, and the attempt
+fails without a retry. Evaluate in an ingestion that yields or pages its rows and waits on no
+warehouse job of its own, and do the warehouse work in a model downstream. Create the client in
+the function itself: one created in a thread that starts without the step's context is not
+refused, and its evaluations are sent again in every repeated call.
+See evaluation connections (`docs/evaluation-connections.md`).
+
+## Ontology entity sources (0.1.0a56)
+
+Pipeline manifest v10 describes assets, schemas, jobs and checks. Declare business metrics in
+ontology entity sources (`docs/ontology-metrics.md`). The semantic_models argument and
+segmentstream.semantics package were removed. Release platform support before upgrading workspaces.
+
+## Evaluation connection (0.1.0a43)
+
+`EvaluationConnection(key="evaluation")` evaluates state against typed `boolean`,
+`choice` and `score` questions through Vercel AI Gateway's evaluation API; SegmentStream
+chooses the model and holds the credential, so it needs no configuration or
+authorization. Call `s.evaluation_client("evaluation").evaluate(state=..., questions=...)`
+in managed runs. See evaluation connections (`docs/evaluation-connections.md`).
+Connections inspection publishes connections manifest schema 8: upgrade the backend
+before deploying declarations from this SDK.
+
+## Path values and Telegram connection (0.1.0a58)
+
+`ApiKeyConnection` accepts `path={"<prefix>": Secret(...)}` for providers that read the
+value from the URL path: the backend inserts `<prefix><value>` right after the API's base
+path. `TelegramBotConnection(key="telegram")` declares the Telegram Bot API with the token
+from @BotFather, sent as `https://api.telegram.org/bot<token>/`. Connections inspection
+publishes connections manifest schema 14: upgrade the backend before deploying
+declarations from this SDK. See Telegram (`docs/connections.md#telegram`).
+
+## Read-only connections
+
+HTTP connection declarations accept `read_only=True`, for example
+`XeroConnection(key="xero_uk", read_only=True)`. The backend proxy allows GET,
+HEAD and OPTIONS and rejects other supported methods with HTTP 403
+`connection_read_only`, regardless of OAuth scopes. POST-only read APIs, including
+GraphQL queries, are blocked. Existing provider policies remain in force.
+
+Use a supporting SDK release and deploy backend support first. Connection policy
+changes take effect after publishing the declarations and preserve existing
+credentials. See read-only HTTP connections (`docs/connections.md#read-only-http-connections`).
+
+## Managed connection scopes and LinkedIn conversions (0.1.0a57)
+
+Every managed preset accepts `scopes=` and publishes an explicit array in connections
+manifest schema 13. Defaults request all available permissions known to this SDK release;
+pin a non-empty subset to retain it across upgrades. TikTok and X publish empty arrays
+because their permissions are configured on the application. Existing absent/null
+declarations retain their previous defaults; upgrading an unchanged LinkedIn Ads declaration
+adds `rw_conversions` and requires reauthorization. Pin `scopes=("r_ads", "r_ads_reporting")`
+to keep its current authorization. The existing client supports conversion-rule discovery
+and creation, and single or batch conversion events. Upgrade the backend before deploying
+schema 13. See managed access (`docs/connections.md#declare-managed-access`) and
+LinkedIn conversions (`docs/connections.md#linkedin-conversions-api`).
+
+## Own OAuth applications and LinkedIn Community (0.1.0a55)
+
+`LinkedInAdsConnection`, `HubSpotConnection` and `GoogleSheetsConnection` accept
+`application="own"`: users enter their own OAuth client ID and secret on the connection and
+authorize through it, with the managed connector's scopes and read-only operations.
+`LinkedInCommunityConnection(key="linkedin")` reads a LinkedIn member's post and follower
+analytics and the pages they administer through the Community Management API; `scopes`
+narrows the requested permissions to those its application has. Connections inspection
+publishes connections manifest schema 12: upgrade the backend before deploying declarations
+from this SDK. See connections (`docs/connections.md#linkedin-community`).
+
+## Deel connection (0.1.0a64)
+
+`DeelConnection(key="deel")` declares the Deel REST API with an Organization API
+token, sent as `Authorization: Bearer <token>`. A Deel organization admin creates
+the token in Developer Center (More > Developer > Access Tokens). Recommended
+read-only scopes are `accounting:read`, `invoice-adjustments:read` and
+`contracts:read`. See [Deel authentication](https://developer.deel.com/api/stable/authentication.md).
+Use `GET /invoices?limit=1` to check connectivity with `accounting:read`.
+See the Deel guide (`docs/connections.md#deel`) and
+OAuth design note (`docs/deel-oauth.md`).
+
+## Mercury, Starling and Wise connections (0.1.0a61)
+
+`MercuryConnection(key="mercury")`, `StarlingConnection(key="starling")` and
+`WiseConnection(key="wise")` declare their bank APIs with `Authorization: Bearer <token>`.
+Use a read-only Mercury API token, a Starling personal access token with
+`account:read`, `balance:read`, `transaction:read` and `account-list:read`, or a read-only
+Wise personal API token. These `ApiKeyConnection` presets publish the existing
+connections manifest schema 14. See Mercury (`docs/connections.md#mercury`),
+Starling (`docs/connections.md#starling`) and Wise (`docs/connections.md#wise`)
+for token creation and account limitations.
+
+## Apollo connection (0.1.0a54)
+
+`ApolloConnection(key="apollo")` declares the Apollo.io API at
+`https://api.apollo.io/api/v1/` with an API key, which the backend sends on the `x-api-key`
+header. It is an `ApiKeyConnection` preset and publishes the existing connections manifest
+schema 11. See connections (`docs/connections.md#apollo`).
+
+## Supabase connection (0.1.0a53)
+
+`SupabaseConnection(key="supabase", project="<ref>")` declares one Supabase project's REST
+API at `https://<ref>.supabase.co/rest/v1/` with a secret key (`sb_secret_`), which the
+backend sends on the `apikey` header. It is an `ApiKeyConnection` preset and publishes the
+existing connections manifest schema 11. See connections (`docs/connections.md#supabase`).
+
+## Stripe connection (0.1.0a52)
+
+`StripeConnection(key="stripe")` declares the Stripe API with an API key, preferably a
+restricted read-only key; the backend sends it as `Authorization: Bearer <key>`. It is an
+`ApiKeyConnection` preset and publishes the existing connections manifest schema 11. See
+connections (`docs/connections.md#stripe`).
+
+## Client credentials and Xero connection (0.1.0a51)
+
+`ClientCredentialsConnection` declares OAuth 2.0 client-credentials access: users configure a
+client ID and secret, and the backend exchanges them for bearer tokens. `XeroConnection`
+reads one Xero organisation through a Xero custom connection; declare one key per
+organisation. Connections inspection publishes connections manifest schema 11: upgrade the
+backend before deploying declarations from this SDK. See
+connections (`docs/connections.md#xero`).
+
+## Bearer values and Resend connection (0.1.0a50)
+
+`ApiKeyConnection` headers accept `Bearer(Secret(...))`, so users configure only a token
+and the backend sends `Bearer <token>`. `ResendConnection(key="resend")` declares the
+Resend API with an API key. Connections inspection publishes connections manifest
+schema 10: upgrade the backend before deploying declarations from this SDK. See
+connections (`docs/connections.md#resend`).
+
+## Apify connection (0.1.0a49)
+
+`ApifyConnection(key="apify")` declares access to the Apify API with a personal API
+token. Deploy, paste the token into the connection, and use
+`s.get_connection("apify").get_http_client()` with paths relative to
+`https://api.apify.com/v2/`. It is an `ApiKeyConnection` preset, so it publishes the
+existing connections manifest schema 9. See
+connections (`docs/connections.md#apify`).
+
+## Job schedules (0.1.0a48)
+
+`s.schedule(name, job=, cron=, timezone=, partitions=s.LatestPartitions(count))`
+runs a named job on a cron schedule, at most once an hour. Register schedules with
+`s.definitions(schedules=...)`. SegmentStream's scheduler, not Dagster, starts the runs.
+Daily jobs run the newest `count` complete partitions on each tick. Inspection publishes
+manifest version 9. Native Dagster `ScheduleDefinition`s now fail validation; they never
+ran in SegmentStream. Upgrade the backend and the internal runtime before deploying
+definitions from this SDK.
+
+## Google Sheets connection (0.1.0a47)
+
+`GoogleSheetsConnection(key="google_sheets")` declares read-only access to the
+spreadsheets one Google account can open, through SegmentStream's Google app. Deploy,
+authorize, and use `s.get_connection("google_sheets").get_http_client()` to read
+spreadsheet metadata and values by spreadsheet ID. See
+connections (`docs/connections.md#google-sheets`). Upgrade the backend before
+deploying declarations from this SDK.
+
+## Local TLS roots (0.1.0a46)
+
+Connection HTTP clients trust the Python installation's CA roots, as managed runtimes
+require. When that store is empty, as in python.org macOS builds where
+"Install Certificates.command" was not run, they also trust certifi's bundle, so
+`segmentstream exec` works without setting `SSL_CERT_FILE`. A certificate that still
+cannot be verified raises `RuntimeContextError` naming the verification failure, with the
+original error as its cause; earlier SDKs report it as temporary unavailability.
+
+## API-key connections (0.1.0a45)
+
+`ApiKeyConnection(key=..., name=..., provider=..., headers={...}, query={...}, apis={...})`
+declares HTTP access authenticated by static values such as API keys or tokens. Each
+header or query parameter maps to a `Secret(...)` configured after deployment, or to
+`secret_ref(...)`. The backend attaches the values to every proxied request; the
+connection needs no authorization. Use `s.get_connection(key).get_http_client()` as
+with OAuth connections. See connections (`docs/connections.md#declare-api-key-access`).
+Connections inspection publishes connections manifest schema 9: upgrade the backend
+before deploying declarations from this SDK.
+
+## Evaluation refusals (0.1.0a44)
+
+When the evaluation service refuses requests outright, `evaluate` raises
+`RuntimeContextRefusedError`, a Dagster `Failure` that disallows retries: the step fails
+at once with the request reference instead of retrying. Earlier SDKs report it as
+temporary unavailability. See evaluation errors (`docs/evaluation-connections.md#errors`).
+
+## HubSpot connection (0.1.0a42)
+
+`HubSpotConnection(key="hubspot")` declares read-only access to one HubSpot
+account's CRM through SegmentStream's HubSpot app. Deploy, authorize, and use
+`s.get_connection("hubspot").get_http_client()`; the default `objects` API reads
+contacts, companies and deals. See connections (`docs/connections.md#hubspot`).
+Upgrade the backend before deploying declarations from this SDK.
+
+### Event streams
+
+An optional `events/` component declares managed collectors separately from the
+pipeline. Its `pyproject.toml` must depend on `segmentstream-pipeline>=0.1.0a59`.
+Export a tuple named `streams` from `events/events.py`:
+
+```python
+from segmentstream.events import Stream, auth, protocol
+
+streams = (
+    Stream(
+        key="website",
+        protocol=protocol.Json(),
+        auth=auth.WriteKey(),
+        max_body_bytes=65536,
+        retention_days=None,
+    ),
+)
+```
+
+Stream keys use lowercase letters, digits, and underscores and begin with a
+letter. Each request contains one JSON object; the default limit is 64 KiB and
+may be configured up to 1 MiB. Raw partition retention defaults to no expiry.
+The platform inspects these declarations in an isolated build and owns keys,
+collection endpoints, and the append-only `bronze.events_website` table. Use
+`segmentstream events get website` to discover its endpoint, and
+`segmentstream events rotate-key website` to receive a new write key.
+
+Browser admission is explicit and needs no write key:
+
+```python
+streams = (
+    Stream(
+        key="web",
+        auth=auth.Origin(("https://segmentstream.com",)),
+        protocol=protocol.Json(batch=True),
+    ),
+)
+```
+
+Browser declarations require SDK `0.1.0a68` or later.
+
+`auth.WriteKey()` remains the default. To admit both trusted servers and browser
+origins, declare `auth=(auth.WriteKey(), auth.Origin(("https://example.com",)))`.
+The declarations are alternatives: browsers supply Origin without Authorization;
+servers omit Origin and supply their write key. Never put write keys in browser
+code. Kind is derived as server, browser, or hybrid. Exact HTTPS origins and
+complete leftmost subdomain patterns such as `https://*.example.com` are supported;
+a wildcard never matches its apex. HTTP is limited to explicit localhost or
+loopback origins for development. Paths and trailing slashes are not origins.
+
+Batching stays opt-in and accepts a JSON wrapper `{ "batch": [event, ...] }` with
+one to 100 event objects. The entire wrapper shares the request-size limit.
+Single JSON objects remain accepted. With `batch=True`, a page on an allowed
+origin can send a small beacon using the published endpoint:
+
+```javascript
+const endpoint = "https://collect.segmentstream.com/v1/e/<workspace-id>/web";
+const pageView = {
+  event_id: crypto.randomUUID(),
+  event_type: "page_view",
+  event_time: new Date().toISOString(),
+  path: window.location.pathname,
+};
+const queued = navigator.sendBeacon(
+  endpoint,
+  new Blob([JSON.stringify({ batch: [pageView] })], {
+    type: "text/plain;charset=UTF-8",
+  }),
+);
+```
+
+Use a matching declared event schema when schema validation is enabled. Keep
+beacons comfortably below 64 KiB: browser keepalive limits can be smaller than
+collector limits. Queuing is best effort and confirms neither acceptance nor
+warehouse delivery. For acknowledgments use ordinary fetch with credentials
+omitted. Batches are not atomic; each item is published sequentially. Preserve
+stable event IDs when retrying unknown or unattempted items, and deduplicate
+at least once delivery downstream. Origin admission limits other websites but
+is not proof of identity because non-browser callers can forge Origin.
+
+`events get` and the control-plane distinguish desired declarations from
+published settings while deployment propagates. Origin-only streams have no
+key rotation. `segmentstream events verify web --origin https://segmentstream.com`
+selects origin admission explicitly and tests synthetic delivery; it does not
+prove browser CORS behavior. Enable browser declarations only after operators
+have deployed compatible collectors, verified edge controls, and reconciled the
+capture schema as described in the browser collection and operations specs.
+
+Read a stream's raw table as an external pipeline source. The physical sink uses
+a timestamp partition on collector receipt time; an unpartitioned external
+asset lets models choose their own time filters without replacing the raw sink:
+
+```python
+import segmentstream as s
+
+events_website = s.external_table(
+    key="events_website",
+    tier=s.Tier.Bronze,
+    partitioning=s.Partitioning.Unpartitioned,
+)
+```
+
+An explicit empty `streams = ()` removes collection routes while retaining
+history. Deployments preserve operational pauses, and reintroducing a retired
+stream requires an explicit resume. A sender must keep its `event_id` across
+retries: collection and warehouse delivery are at least once, so downstream
+models deduplicate by stream and event ID.
+
+Declare event payload contracts with native Ibis types:
+
+```python
+import ibis.expr.datatypes as dt
+from segmentstream.events import EventSchema, Stream
+
+purchase = EventSchema(
+    event_type="purchase",
+    version=1,
+    schema={
+        "order_id": dt.String(),
+        "amount": dt.Decimal(18, 2),
+        "items": dt.Array(dt.Struct({"sku": dt.String(), "quantity": dt.Int64()})),
+        "purchased_at": dt.Timestamp("UTC", 6),
+    },
+)
+streams = (Stream(key="website", schemas=(purchase,)),)
+```
+
+`schema` accepts the same Ibis schema or name-to-type mapping as models. Every node,
+including array elements, must be nullable; non-nullable declarations are rejected.
+Payload fields are optional. Decimal values use exact decimal strings, and timestamps
+use RFC3339 values with a timezone and at most microsecond precision. Supported types
+are string, boolean, signed integer widths, float64, bounded BigQuery decimals,
+date, UTC microsecond timestamps, structs and arrays. Arrays remain JSON columns in
+generated views, preserving nested arrays and null elements.
+
+Add fields by publishing a higher version; preserve all existing names, case, order
+and types recursively. `require_additive(previous, candidate)` checks this contract
+locally, while publication checks cumulative immutable history. Event schemas are
+snapshotted, hashed deterministically and inspected as declarative validator/view
+metadata. They never contain executable SQL. Retirement retains historical schemas
+and view columns. A stream may have up to 64 active schemas, each with 256 named fields,
+16 type levels and a 256 KiB artifact. Event schema versions are positive integers up
+to 9,007,199,254,740,991; root fields reserve the case-insensitive `_ss_` prefix.
+
+Send the direct JSON request as an explicit envelope:
+
+```json
+{
+  "event_type": "purchase",
+  "schema_version": 1,
+  "payload": { "order_id": "9081", "amount": "49.90" }
+}
+```
+
+Missing or invalid schema selectors, old flat requests, unknown fields and schema
+mismatches are retained and flagged. Unknown payload fields are preserved. An HTTP
+202 confirms publication acceptance; validation status separately reports whether
+supplied fields passed. Schemas require pipeline SDK 0.1.0a60 or later.
+
+## Public HTTP APIs (0.1.0a69)
+
+Declare `ApiKeyConnection(public=True, ..., read_only=True)` with no credential
+mappings. Deployment makes the connection ready without configuration or authorization. Pipelines declare the connection
+key in their runtime requirements and use `s.get_connection(key).get_http_client()`;
+all requests still pass through the backend proxy. See
+public HTTP APIs (`docs/connections.md#public-http-apis-010a69`).

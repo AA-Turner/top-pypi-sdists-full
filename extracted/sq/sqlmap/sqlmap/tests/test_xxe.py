@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the XXE injection engine. Pure helpers are exercised
@@ -187,6 +187,22 @@ class TestGuards(unittest.TestCase):
         self.assertIsNone(xxe._confirmRead("NAME=\"Ubuntu\"", pattern, baseline="NAME=\"Ubuntu\""))
 
 
+class TestLocalDtdPayloads(unittest.TestCase):
+    def test_shapes(self):
+        path = "file:///x/fonts.dtd"
+        for xml in ("<r>1</r>", '<?xml version="1.0"?><r>1</r>', "<!DOCTYPE r><r>1</r>", '<!DOCTYPE r SYSTEM "r.dtd"><r>1</r>'):
+            payloads = list(xxe._localDtdPayloads(xml, "r", path, "constant", "CONTENT"))
+            self.assertEqual(len(payloads), 2)
+            for payload, reference in payloads:
+                self.assertEqual(payload.count("<!DOCTYPE"), 1)
+                self.assertIn("'aaa)>CONTENT<!ELEMENT aa (bb'", payload)
+                self.assertIn(reference, payload)
+            self.assertIn('<!DOCTYPE r SYSTEM "%s" [' % path, payloads[1][0])
+
+        # Note: declarations of the document itself have to stay
+        self.assertEqual(len(list(xxe._localDtdPayloads("<!DOCTYPE r [<!ENTITY a 'b'>]><r>&a;</r>", "r", path, "ISOamso", "CONTENT"))), 1)
+
+
 class TestOobToggle(unittest.TestCase):
     def test_oob_enabled_default(self):
         conf.oobServer = None
@@ -266,6 +282,22 @@ class TestMarkerHonored(unittest.TestCase):
             self.assertIn(xxe._MARKER, cleaned)
         finally:
             kb.processUserMarks = False
+            xxe._MARKER = None
+
+    def test_clean_body_recovers_marker_stripped_by_target_processing(self):
+        from lib.core.enums import PLACE
+        mark = kb.customInjectionMark or "*"
+        saved = (conf.get("data"), conf.get("parameters"), kb.get("processUserMarks"))
+        try:
+            conf.parameters = {PLACE.CUSTOM_POST: "<u><n>1</n><m>2%s</m></u>" % mark}
+            conf.data = "<u><n>1</n><m>2</m></u>"       # target.py stripped the custom mark already
+            kb.processUserMarks = True
+            cleaned = xxe._cleanBody()
+            self.assertIsNotNone(xxe._MARKER)
+            self.assertIn("<m>2%s</m>" % xxe._MARKER, cleaned)
+            self.assertIn("<n>1</n>", cleaned)
+        finally:
+            conf.data, conf.parameters, kb.processUserMarks = saved
             xxe._MARKER = None
 
 
@@ -357,7 +389,7 @@ class TestDetectionMocked(unittest.TestCase):
         xxe._send = self._send
 
     def test_internal_reflected_positive(self):
-        xxe._send = lambda body: "Hello, %s! (parsed)" % xxe.SENTINEL
+        xxe._send = lambda body: "Hello, %s! (parsed)" % (xxe.SENTINEL if re.search(r">\s*&\w+;", body) else "")
         payload, _ = xxe._tryInternal("<u><n>luther</n></u>", "u", baseline="Hello, luther!")
         self.assertIsNotNone(payload)
 
@@ -448,7 +480,7 @@ class TestDetectionMocked(unittest.TestCase):
         self.assertIsNone(xxe._tryInternal(xml, "u", baseline="Hello, luther!", index=0)[0])
 
     def test_error_based_positive(self):
-        xxe._send = lambda body: 'XML error: failed to load external entity "file:///%s/nonexistent"' % xxe.SENTINEL
+        xxe._send = lambda body: ('XML error: failed to load external entity "file:///%s/nonexistent"' % xxe.SENTINEL) if "\n%xxe;" in body else "ok"
         payload, page = xxe._tryError("<u><n>x</n></u>", "u")
         self.assertIsNotNone(payload)
         self.assertIsNotNone(xxe._fingerprint(page))
@@ -458,6 +490,44 @@ class TestDetectionMocked(unittest.TestCase):
         payload, _ = xxe._tryError("<u><n>x</n></u>", "u")
         self.assertIsNone(payload)
 
+    def test_unparsed_request_rejected(self):
+        # pages repeating (parts of) the declaration, without any entity being referenced/expanded
+        xml = "<u><n>luther</n></u>"
+        fileRead = conf.get("fileRead")
+        conf.fileRead = "/etc/hostname"
+
+        def decoded(body):
+            return body.decode("utf-16") if isinstance(body, bytes) and body[:2] in (b"\xff\xfe", b"\xfe\xff") else body
+
+        def refusal(body):
+            match = re.search(r"""<!ENTITY %? ?(\w+) (?:SYSTEM |PUBLIC "[^"]+" )?"([^"]*)""", decoded(body))
+            return "EntitiesForbidden(name='%s', system_id='%s', public_id=None)" % match.groups() if match else "ok"
+
+        def stripped(regex):
+            return lambda body: "You sent: %s" % re.sub(regex, "", decoded(body))
+
+        try:
+            for mock in (refusal, stripped(r"[^\w /:]"), stripped(r"[<>&!%]")):
+                xxe._send = mock
+                self.assertIsNone(xxe._tryInternal(xml, "u", baseline="")[0])
+                self.assertIsNone(xxe._tryError(xml, "u")[0])
+                self.assertIsNone(xxe._tryLocalDtd(xml, "u")[0])
+                self.assertIsNone(xxe._tryEvasions(xml, "u", baseline="")[0])
+                self.assertIsNone(xxe._tryErrorExfil(xml, "u")[0])
+        finally:
+            conf.fileRead = fileRead
+
+    def test_time_based_tarpit_rejected(self):
+        _timed, timeout, retries = xxe._timed, conf.timeout, conf.retries
+        conf.timeout, conf.retries = 30, 0
+        try:
+            xxe._timed = lambda body, timeout: 12 if "http://" in body else 0.1
+            self.assertIsNone(xxe._tryTimeBlind("<u><n>x</n></u>", "u"))
+            xxe._timed = lambda body, timeout: 12 if "http://192.0.2.1/" in body else 0.1
+            self.assertIsNotNone(xxe._tryTimeBlind("<u><n>x</n></u>", "u"))
+        finally:
+            xxe._timed, conf.timeout, conf.retries = _timed, timeout, retries
+
     def test_error_exfil_extraction_base64(self):
         import base64
         from lib.core.convert import getText
@@ -466,7 +536,7 @@ class TestDetectionMocked(unittest.TestCase):
         def mock(body):
             m = re.search(r'file:///(\w+)/&#x25;file;', body) or re.search(r'file:///(\w+)/%file;', body)
             marker = m.group(1) if m else "zzz"
-            return 'failed to load "file:///%s/%s"' % (marker, secret)
+            return 'failed to load "file:///%s/%s"' % (marker, secret) if "\n%local_dtd;" in body else "ok"
 
         xxe._send = mock
         conf.fileRead = "/etc/passwd"
@@ -476,6 +546,27 @@ class TestDetectionMocked(unittest.TestCase):
             conf.fileRead = None
         self.assertEqual(name, "/etc/passwd")
         self.assertIn("root:x:0:0", content or "")
+
+    def test_error_exfil_rejects_echoed_or_unexpanded_payload(self):
+        # An endpoint that echoes the XML body (or reports the unexpanded external entity URL) must not
+        # be reported as a successful file read.
+        xxe._send = lambda body: "You sent: %s" % body
+        conf.fileRead = "/etc/passwd"
+        try:
+            self.assertIsNone(xxe._tryErrorExfil("<u><n>x</n></u>", "u")[0])
+        finally:
+            conf.fileRead = None
+
+        def reflectUrl(body):
+            m = re.search(r'file:///(\w+)/', body)
+            return 'failed to load "file:///%s/&#x25;file;"' % (m.group(1) if m else "zzz")
+
+        xxe._send = reflectUrl
+        conf.fileRead = "/etc/passwd"
+        try:
+            self.assertIsNone(xxe._tryErrorExfil("<u><n>x</n></u>", "u")[0])
+        finally:
+            conf.fileRead = None
 
 
 class TestRealXmlPayloads(unittest.TestCase):

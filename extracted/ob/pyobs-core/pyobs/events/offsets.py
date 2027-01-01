@@ -1,0 +1,59 @@
+from typing import Any, TypedDict
+
+from .event import Event
+
+
+class OffsetsEvent(Event):
+    """Event to be sent when an offset is to be moved."""
+
+    __module__ = "pyobs.events"
+    pass
+
+
+class DataTypeRaDec(TypedDict):
+    ra: float
+    dec: float
+
+
+class OffsetsRaDecEvent(OffsetsEvent):
+    """Event to be sent when an RA/Dec offset is to be moved."""
+
+    __module__ = "pyobs.events"
+
+    def __init__(self, ra: float, dec: float, **kwargs: Any):
+        OffsetsEvent.__init__(self)
+        self.data: DataTypeRaDec = {"ra": ra, "dec": dec}
+
+    @property
+    def ra(self) -> float:
+        return self.data["ra"]
+
+    @property
+    def dec(self) -> float:
+        return self.data["dec"]
+
+
+class DataTypeAltAz(TypedDict):
+    alt: float
+    az: float
+
+
+class OffsetsAltAzEvent(OffsetsEvent):
+    """Event to be sent when an RA/Dec offset is to be moved."""
+
+    __module__ = "pyobs.events"
+
+    def __init__(self, alt: float, az: float, **kwargs: Any):
+        OffsetsEvent.__init__(self)
+        self.data: DataTypeAltAz = {"alt": alt, "az": az}
+
+    @property
+    def alt(self) -> float:
+        return self.data["alt"]
+
+    @property
+    def az(self) -> float:
+        return self.data["az"]
+
+
+__all__ = ["OffsetsEvent", "OffsetsRaDecEvent", "OffsetsAltAzEvent"]

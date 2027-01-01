@@ -31,7 +31,7 @@ class Alert(Record):
     subject_id: Annotated[str, FieldFacts("About", ValueType.LINK)]
     # A machine's alert names no run.
     run_id: Annotated[UUID | None, FieldFacts("Run", ValueType.LINK)] = None
-    node_id: Annotated[UUID | None, FieldFacts("Machine", ValueType.LINK)] = None
+    machine_id: Annotated[UUID | None, FieldFacts("Machine", ValueType.LINK)] = None
     session_id: Annotated[str | None, FieldFacts("Session", ValueType.LINK)] = None
     # Its words, the same in an email, an agent's message and an answer of the API: what happened, what is known of it, what to do.
     name: Annotated[str | None, FieldFacts("Name", ValueType.NAME, home=_WORDS)] = None

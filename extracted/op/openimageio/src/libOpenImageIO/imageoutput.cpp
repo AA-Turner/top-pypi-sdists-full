@@ -194,6 +194,11 @@ ImageOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
                              const void* data, stride_t xstride,
                              stride_t ystride)
 {
+    if (ybegin < m_spec.y || yend > (m_spec.y + m_spec.height)
+        || ybegin >= yend) {
+        errorfmt("write_scanlines: Invalid scanline range {}-{}", ybegin, yend);
+        return false;
+    }
     // Default implementation: write each scanline individually
     stride_t native_pixel_bytes = (stride_t)m_spec.pixel_bytes(true);
     if (format == TypeDesc::UNKNOWN && xstride == AutoStride)
@@ -1106,12 +1111,7 @@ ImageOutput::check_open(OpenMode mode, const ImageSpec& userspec, ROI range,
                  m_spec.nchannels);
         return false;
     }
-    // Writers may use these as pixel indices, so ignore any that don't
-    // refer to an actual channel.
-    if (m_spec.alpha_channel < 0 || m_spec.alpha_channel >= m_spec.nchannels)
-        m_spec.alpha_channel = -1;
-    if (m_spec.z_channel < 0 || m_spec.z_channel >= m_spec.nchannels)
-        m_spec.z_channel = -1;
+    OIIO::pvt::sanitize_channel_designations(m_spec);
     // Nix unsupported per-channel formats
     if (m_spec.channelformats.size()) {
         if (std::all_of(m_spec.channelformats.begin(),

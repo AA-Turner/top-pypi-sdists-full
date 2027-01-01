@@ -32,11 +32,15 @@
  * G(X) = X^16 + X^12 + X^5 + 1, preset to all ones, no final inversion
  * (dp_crc16_ccitt(), DP_CRC_16_IBM_3740), which is 232.0-B-4 §4.1.4.2's.
  *
+ * `version` and `spare` are marked as the same in every frame
+ * (dp_wfm_frame_set_fixed()), so a receiver takes a start with other bits
+ * there for no frame.
+ *
  * **Field 0 is the gap, not the start sequence**, so
  * dp_wfm_frame_desc_rx(), which reads a receiver's sync word from field 0,
  * refuses this description (test_ccsds_415_frame.c pins the refusal). A
- * receiver finds the frame by searching for the start sequence itself:
- * detection's SyncFinder on the `start` field's bits.
+ * receiver takes its marker from dp_wfm_frame_desc_marker(): the `start`
+ * field's 16 bits.
  *
  * The description BORROWS the bit arrays in its dp_ccsds_415_frame_t, so
  * use it in place: a copy of the struct points into the original.
@@ -57,6 +61,7 @@
 #define DP_CCSDS_415_FRAME_H
 
 #include "doppler/ccsds/ccsds_415.h"
+#include "doppler/ccsds_tc/ccsds_tc.h"
 #include "doppler/wfm/wfm_frame.h"
 
 #include <stddef.h>
@@ -71,9 +76,9 @@ extern "C"
  *  minimum, 16 octets). */
 #define DP_CCSDS_415_ACQ_BITS 128u
 /** The start sequence, EB90, sent from its most significant bit. */
-#define DP_CCSDS_415_START_SEQ 0xEB90u
+#define DP_CCSDS_415_START_SEQ DP_CCSDS_TC_START_SEQ
 /** Bits of the start sequence. */
-#define DP_CCSDS_415_START_BITS 16u
+#define DP_CCSDS_415_START_BITS DP_CCSDS_TC_START_BITS
 /** Bits of the transfer frame's primary header (232.0-B-4 §4.1.2). */
 #define DP_CCSDS_415_HEADER_BITS 40u
 /** The fewest data octets a frame carries (232.0-B-4 §4.1.3.1.2). */
@@ -112,7 +117,8 @@ typedef struct
   uint8_t zero;
   /** The start sequence, one bit a byte, MSB-first. */
   uint8_t start[DP_CCSDS_415_START_BITS];
-  /** The primary header, one bit a byte, MSB-first. */
+  /** The primary header, one bit a byte, MSB-first. The ten bits of
+   *  `length` are not used: the description counts them. */
   uint8_t header[DP_CCSDS_415_HEADER_BITS];
 } dp_ccsds_415_frame_t;
 
@@ -122,9 +128,11 @@ typedef struct
  *
  * Fills @p f in place (see the file comment for the fields). The data field
  * is a DP_WFM_SEQ_DATA field: its bits come from the caller at assembly
- * (dp_wfm_frame_assemble_data()). The header's `length` is written here,
- * `5 + data_octets + 2 - 1`, since a description is one frame of one known
- * length.
+ * (dp_wfm_frame_assemble_data()). The header's `length` is a count of the
+ * fields `version` .. `fecf` (dp_wfm_frame_set_count()), so it follows
+ * @p data_octets, and a receiver sets the length it reads with
+ * dp_wfm_frame_desc_resize(). dp_wfm_frame_desc_layout() gives the frame's
+ * length and where each field is.
  *
  * @param f            receives the description and the bits it borrows.
  * @param cfg          the arbitrary values and the gap; NULL takes
@@ -147,6 +155,40 @@ typedef struct
 int dp_ccsds_415_frame_desc (dp_ccsds_415_frame_t           *f,
                              const dp_ccsds_415_frame_cfg_t *cfg,
                              size_t data_octets, const char **why);
+
+/**
+ * @brief The 415.1-B-1 frame as a receiver needs it: one description, shared
+ *        by every caller, of a frame whose length each header gives.
+ *
+ * It is what dp_ccsds_415_frame_desc() builds with
+ * #DP_CCSDS_415_FRAME_CFG_DEFAULTS. It is built on the first call, by
+ * whichever thread that is, and stays for the life of the program: there is
+ * nothing to free, and it cannot fail.
+ *
+ * It is for reading frames. A frame reader or a receiver takes the length of
+ * each frame from its header, so the #DP_CCSDS_415_DATA_MIN octet this one
+ * is built with does not matter. To send a frame, use dp_ccsds_415_period(),
+ * or dp_ccsds_415_frame_desc() with your own length.
+ *
+ * @return The description; never NULL. The bits its fields borrow last as
+ *         long as it does.
+ *
+ * @code
+ * #include <doppler/doppler.h>
+ * #include <stdio.h>
+ *
+ * int
+ * main (void)
+ * {
+ *   dp_frame_reader_state_t *reader = dp_frame_reader_create (
+ *       dp_ccsds_415_frame_default (), -1, 0, 0.0, NULL);
+ *   printf ("%d\n", dp_frame_reader_get_max_errors (reader)); // 1
+ *   dp_frame_reader_destroy (reader);
+ *   return 0;
+ * }
+ * @endcode
+ */
+const dp_wfm_frame_desc_t *dp_ccsds_415_frame_default (void);
 
 /**
  * @brief Assemble one period of the 415.1-B-1 stimulus: the gap, the

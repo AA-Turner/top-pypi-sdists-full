@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import abc
-from collections.abc import Iterator
+import functools
+from collections.abc import Iterable, Iterator
 from dataclasses import MISSING, fields, is_dataclass
 from types import MappingProxyType
 from typing import Any, Protocol
 
 from xsdata.exceptions import XmlContextError
 from xsdata.formats.dataclass.models.generics import AnyElement, DerivedElement
+from xsdata.formats.types import T
 from xsdata.utils.hooks import load_entry_points
 
 
@@ -37,14 +39,16 @@ class ClassType(abc.ABC):
         """Return the DerivedElement used to bind ambiguous element nodes."""
 
     @property
-    def any_keys(self) -> set[str]:
+    @functools.cache  # noqa: B019
+    def any_keys(self) -> frozenset[str]:
         """Return the field names of the AnyElement class."""
-        return {field.name for field in self.get_fields(self.any_element)}
+        return frozenset(field.name for field in self.get_fields(self.any_element))
 
     @property
-    def derived_keys(self) -> set[str]:
+    @functools.cache  # noqa: B019
+    def derived_keys(self) -> frozenset[str]:
         """Return the field names of the DerivedElement class."""
-        return {field.name for field in self.get_fields(self.derived_element)}
+        return frozenset(field.name for field in self.get_fields(self.derived_element))
 
     @abc.abstractmethod
     def is_model(self, obj: Any) -> bool:
@@ -73,36 +77,50 @@ class ClassType(abc.ABC):
     def default_choice_value(self, choice: dict) -> Any:
         """Return the default value or factory of the given model field choice."""
 
-    def score_object(self, obj: Any) -> float:
+    def create(self, clazz: type[T], params: dict[str, Any]) -> T:
+        """Create a model instance from the parsed values.
+
+        Args:
+            clazz: The model class
+            params: The class keyword arguments
+
+        Returns:
+            A new class instance with the given params.
+        """
+        return clazz(**params)
+
+    def score_object(self, obj: Any, names: Iterable[str] | None = None) -> float:
         """Score a binding model instance by its field values types.
 
         Weights:
-            1. None: 0
+            1. None or an empty collection: 0
             2. str: 1
             3. *: 1.5
 
         Args:
             obj: The input object
+            names: The names of the fields to score, or None to score all of them
 
         Returns:
             The float score value.
         """
-        if not obj:
+        if obj is None:
             return -1.0
 
         def score(value: Any) -> float:
             if isinstance(value, str):
                 return 1.0
 
-            if value is not None:
-                return 1.5
+            if value is None or (isinstance(value, (list, tuple, dict)) and not value):
+                return 0.0
 
-            return 0.0
+            return 1.5
 
         if self.is_model(obj):
-            return sum(
-                score(getattr(obj, var.name, None)) for var in self.get_fields(obj)
-            )
+            if names is None:
+                names = {var.name for var in self.get_fields(obj)}
+
+            return sum(score(getattr(obj, name, None)) for name in names)
 
         return score(obj)
 

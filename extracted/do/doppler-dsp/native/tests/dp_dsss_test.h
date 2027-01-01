@@ -61,6 +61,7 @@
 #define DP_DSSS_TEST_H
 
 #include "doppler/awgn/awgn_core.h"
+#include "doppler/ccsds/ccsds_415.h"
 #include "doppler/doppler_channel/doppler_channel_core.h"
 #include "doppler/dp_complex.h"
 #include "doppler/gold/gold_core.h"
@@ -112,7 +113,10 @@ dp_dsss_add_awgn (float _Complex *x, size_t n, double fs, double cn0_dbhz,
 static inline void
 dp_dsss_gold_1023 (uint8_t code[1023])
 {
-  dp_gold_state_t *gd = dp_gold_create (934, 350, 567, 73, 10);
+  dp_gold_state_t *gd = dp_gold_create (
+      DP_CCSDS_415_GOLD_TAPS_A, DP_CCSDS_415_GOLD_SEED_A_TEST,
+      DP_CCSDS_415_GOLD_TAPS_B, DP_CCSDS_415_GOLD_SEED_B,
+      DP_CCSDS_415_GOLD_STAGES);
   dp_gold_generate (gd, 1023, code, 1023);
   dp_gold_destroy (gd);
 }
@@ -361,17 +365,9 @@ dp_dsss_dilated_capture (const uint8_t *code, size_t sf, size_t spc, double fs,
                    seed, &clean, &n, data_out);
   dp_doppler_channel_state_t *ch
       = dp_doppler_channel_create (fs, carrier_hz, ppm, ppm_s);
-  float _Complex *x = malloc ((n + DP_DOPPLER_CHANNEL_MAX_BLOCK) * sizeof *x);
-  size_t          out = 0;
-  for (size_t pos = 0; pos < n; pos += DP_DOPPLER_CHANNEL_MAX_BLOCK)
-    {
-      size_t take = n - pos < DP_DOPPLER_CHANNEL_MAX_BLOCK
-                        ? n - pos
-                        : DP_DOPPLER_CHANNEL_MAX_BLOCK;
-      out += dp_doppler_channel_execute (ch, clean + pos, take, x + out,
-                                         n + DP_DOPPLER_CHANNEL_MAX_BLOCK
-                                             - out);
-    }
+  const size_t    cap = dp_doppler_channel_execute_max_out (ch, n);
+  float _Complex *x   = malloc (cap * sizeof *x);
+  size_t          out = dp_doppler_channel_execute (ch, clean, n, x, cap);
   dp_doppler_channel_destroy (ch);
   free (clean);
 

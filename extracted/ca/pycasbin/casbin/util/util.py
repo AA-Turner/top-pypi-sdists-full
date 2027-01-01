@@ -1,50 +1,73 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 from collections import OrderedDict
 import re
 
 eval_reg = re.compile(r"\beval\((?P<rule>[^)]*)\)")
+escape_assertion_reg = re.compile(r"\b([rp]\d*)\.")
+
+
+def string_literal_end(s, i):
+    """returns the index just past the string literal that opens at s[i],
+    or len(s) when the literal is not closed."""
+    quote = s[i]
+    end = i + 1
+    while end < len(s) and s[end] != quote:
+        if s[end] == "\\":
+            end += 1
+        end += 1
+    return min(end + 1, len(s))
 
 
 def escape_assertion(s):
-    """escapes the dots in the assertion, because the expression evaluation doesn't support such variable names."""
-    eval_p = re.search(r"\bp(\d*)\.", s)
-    if eval_p is not None:
-        p_suffix = eval_p.group(1)
-        p_before = re.compile(f"\\bp{p_suffix}\\.")
-        p_after = f"p{p_suffix}_"
-        s = re.sub(p_before, p_after, s)
-
-    eval_r = re.search(r"\br(\d*)\.", s)
-    if eval_r is not None:
-        r_suffix = eval_r.group(1)
-        r_before = re.compile(f"\\br{r_suffix}\\.")
-        r_after = f"r{r_suffix}_"
-        s = re.sub(r_before, r_after, s)
-
-    return s
+    """escapes the dots in the assertion, because the expression evaluation doesn't support such variable names.
+    Quoted string literals are kept as they are."""
+    res = []
+    start = 0
+    i = 0
+    while i < len(s):
+        quote = s[i]
+        if quote not in "\"'":
+            i += 1
+            continue
+        end = string_literal_end(s, i)
+        res.append(escape_assertion_reg.sub(r"\1_", s[start:i]))
+        res.append(s[i:end])
+        start = end
+        i = end
+    res.append(escape_assertion_reg.sub(r"\1_", s[start:]))
+    return "".join(res)
 
 
 def remove_comments(s):
-    """removes the comments starting with # in the text."""
+    """removes the comments starting with # in the text.
+    A # inside a quoted string literal is part of the literal."""
 
-    pos = s.find("#")
-    if pos == -1:
-        return s
+    i = 0
+    while i < len(s):
+        if s[i] == "#":
+            return s[0:i].strip()
+        if s[i] in "\"'":
+            i = string_literal_end(s, i)
+        else:
+            i += 1
 
-    return s[0:pos].strip()
+    return s
 
 
 def array_remove_duplicates(s):
@@ -84,7 +107,7 @@ def has_eval(s):
 
 
 def replace_eval(expr, rules):
-    """replace all occurences of function eval with rules"""
+    """replace all occurrences of function eval with rules"""
     pos = 0
     match = eval_reg.search(expr, pos)
     while match:

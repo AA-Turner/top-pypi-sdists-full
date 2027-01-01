@@ -317,6 +317,11 @@ class ModelConfig:
 
     @staticmethod
     @lru_cache
+    def ming_image_0_2_design() -> "ModelConfig":
+        return AVAILABLE_MODELS["ming-image-0.2-design"]
+
+    @staticmethod
+    @lru_cache
     def z_image_turbo_controlnet_union_2_1() -> "ModelConfig":
         return AVAILABLE_MODELS["z-image-turbo-controlnet-union-2.1"]
 
@@ -329,6 +334,16 @@ class ModelConfig:
     @lru_cache
     def seedvr2_7b() -> "ModelConfig":
         return AVAILABLE_MODELS["seedvr2-7b"]
+
+    @staticmethod
+    @lru_cache
+    def kandinsky_imagesr_2_0() -> "ModelConfig":
+        return AVAILABLE_MODELS["kandinsky-imagesr-2.0"]
+
+    @staticmethod
+    @lru_cache
+    def kandinsky_imagesr_2_0_flash() -> "ModelConfig":
+        return AVAILABLE_MODELS["kandinsky-imagesr-2.0-flash"]
 
     @staticmethod
     @lru_cache
@@ -959,6 +974,18 @@ AVAILABLE_MODELS = {
         supports_guidance=True,  # CFG off by default (1.0); >1 uses the zeroed-condition negative
         requires_sigma_shift=False,  # static shift 6, see MingImage.sigmas
     ),
+    "ming-image-0.2-design": ModelConfig(
+        priority=47,
+        aliases=["ming-image-0.2-design", "ming-image-0.2", "ming-image-0-2", "ming-0.2"],
+        model_name="inclusionAI/Ming-Image-0.2-Design",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=1024,
+        supports_guidance=True,
+        requires_sigma_shift=False,
+    ),
     "lens-turbo": ModelConfig(
         priority=22,
         aliases=["lens-turbo", "lens"],
@@ -1268,5 +1295,32 @@ AVAILABLE_MODELS = {
         mflux_repo_stem="anima-base",
         # AnimaInitializer rejects -q 3 before the lookup; kept so the org listing test checks the level
         mflux_repo_missing=("q3",),
+    ),
+    "kandinsky-imagesr-2.0": ModelConfig(
+        priority=45,
+        aliases=["kandinsky-imagesr-2.0", "kandinsky-imagesr", "imagesr-2.0", "imagesr"],
+        model_name="kandinskylab/Kandinsky-ImageSR-2.0",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=None,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+        mflux_repo_stem="kandinsky-imagesr-2.0",
+    ),
+    "kandinsky-imagesr-2.0-flash": ModelConfig(
+        priority=46,
+        aliases=["kandinsky-imagesr-2.0-flash", "kandinsky-imagesr-flash", "imagesr-2.0-flash", "imagesr-flash"],
+        model_name="kandinskylab/Kandinsky-ImageSR-2.0-Flash",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=None,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+        transformer_overrides={"num_visual_blocks": 47, "flash": True},
+        mflux_repo_stem="kandinsky-imagesr-2.0-flash",
     ),
 }

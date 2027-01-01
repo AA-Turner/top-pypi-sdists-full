@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -18,6 +18,7 @@ from lib.core.common import checkFile
 from lib.core.common import clearColors
 from lib.core.common import dataToDumpFile
 from lib.core.common import dataToStdout
+from lib.core.common import decodeIdentificator
 from lib.core.common import filterNone
 from lib.core.common import getSafeExString
 from lib.core.common import isListLike
@@ -26,6 +27,7 @@ from lib.core.common import normalizeUnicode
 from lib.core.common import openFile
 from lib.core.common import prioritySortColumns
 from lib.core.common import randomInt
+from lib.core.common import randomStr
 from lib.core.common import safeCSValue
 from lib.core.common import unArrayizeValue
 from lib.core.common import unsafeSQLIdentificatorNaming
@@ -51,6 +53,7 @@ from lib.core.replication import Replication
 from lib.core.settings import DUMP_FILE_BUFFER_SIZE
 from lib.core.settings import HTML_DUMP_CSS_STYLE
 from lib.core.settings import IS_WIN
+from lib.core.settings import MAX_DUMP_FILEPATH_NAME_LENGTH
 from lib.core.settings import METADB_SUFFIX
 from lib.core.settings import MIN_BINARY_DISK_DUMP_SIZE
 from lib.core.settings import SQLITE_INT_MAX
@@ -86,6 +89,13 @@ class Dump(object):
         elif console:
             dataToStdout(text)
 
+        self._writeLog(text)
+
+    def _writeLog(self, text):
+        """
+        Writes the text to the log file only
+        """
+
         if self._outputFP:
             multiThreadMode = kb.multiThreadMode
             if multiThreadMode:
@@ -100,7 +110,16 @@ class Dump(object):
                 if multiThreadMode:
                     self._lock.release()
 
-        kb.dataOutputFlag = True
+            kb.dataOutputFlag = True
+
+    def _sendData(self, data, content_type):
+        """
+        Passes the raw value to the REST API. Note: it must not end up inside the log file, as that one gets the
+        (readable) text
+        """
+
+        if conf.api:
+            dataToStdout(data, contentType=content_type, status=CONTENT_STATUS.COMPLETE)
 
     def _reportData(self, data, content_type):
         """
@@ -108,7 +127,7 @@ class Dump(object):
         value + COMPLETE status), independent of console/file rendering. No-op unless a report
         collector is active - which is only ever the case for a CLI --report-json run, never under
         --api - so this never double-captures alongside StdDbOut. A None content_type is resolved
-        via the kb.partRun fallback (e.g. the fingerprint line), mirroring the API exactly.
+        via the kb.partRun fallback, mirroring the API exactly.
 
         Keyed by kb.reportTaskId rather than the fixed REPORT_TASKID so that a multi-target run
         (e.g. '-m' bulk file) keeps each target's results separate instead of later targets
@@ -131,9 +150,13 @@ class Dump(object):
             self._outputFP = None
             return
 
+        if self._outputFP:  # previous target's log file
+            self._outputFP.close()
+
         self._outputFile = os.path.join(conf.outputPath, "log")
         try:
-            self._outputFP = openFile(self._outputFile, 'a' if not conf.flushSession else 'w')
+            self._outputFP = openFile(self._outputFile, 'w' if conf.flushSession and not conf.api and self._outputFile not in kb.flushed else 'a')  # Note: shared between all targets from the same host
+            kb.flushed.add(self._outputFile)
         except IOError as ex:
             errMsg = "error occurred while opening log file ('%s')" % getSafeExString(ex)
             raise SqlmapGenericException(errMsg)
@@ -143,17 +166,17 @@ class Dump(object):
         self._write(data, content_type=content_type)
 
     def string(self, header, data, content_type=None, sort=True):
+        if isListLike(data) and len(data) != 1:
+            self.lister(header, data, content_type, sort)
+            return
+
         self._reportData(data, content_type)
 
-        if conf.api:
-            self._write(data, content_type=content_type)
+        self._sendData(data, content_type)
 
-        if isListLike(data) and len(data) == 1:
-            data = unArrayizeValue(data)
+        data = unArrayizeValue(data)
 
-        if isListLike(data):
-            self.lister(header, data, content_type, sort)
-        elif data is not None:
+        if data is not None:
             _ = getUnicode(data)
 
             if _.endswith("\r\n"):
@@ -181,8 +204,7 @@ class Dump(object):
 
         self._reportData(elements, content_type)
 
-        if conf.api:
-            self._write(elements, content_type=content_type)
+        self._sendData(elements, content_type)
 
         if elements:
             self._write("%s [%d]:" % (header, len(elements)))
@@ -243,8 +265,7 @@ class Dump(object):
 
         self._reportData(userSettings, content_type)
 
-        if conf.api:
-            self._write(userSettings, content_type=content_type)
+        self._sendData(userSettings, content_type)
 
         if userSettings:
             self._write("%s:" % header)
@@ -278,8 +299,7 @@ class Dump(object):
         if isinstance(dbTables, dict) and len(dbTables) > 0:
             self._reportData(dbTables, CONTENT_TYPE.TABLES)
 
-            if conf.api:
-                self._write(dbTables, content_type=CONTENT_TYPE.TABLES)
+            self._sendData(dbTables, CONTENT_TYPE.TABLES)
 
             maxlength = 0
 
@@ -295,7 +315,7 @@ class Dump(object):
             for db, tables in dbTables.items():
                 tables = sorted(filter(None, tables), key=lambda _: unsafeSQLIdentificatorNaming(getUnicode(_)))     # Note: sorted by (displayed) unescaped names
 
-                self._write("Database: %s" % unsafeSQLIdentificatorNaming(db) if db and METADB_SUFFIX not in db else "<current>")
+                self._write("Database: %s" % (unsafeSQLIdentificatorNaming(db) if db and METADB_SUFFIX not in db else "<current>"))
 
                 if len(tables) == 1:
                     self._write("[1 table]")
@@ -322,8 +342,7 @@ class Dump(object):
         if isinstance(tableColumns, dict) and len(tableColumns) > 0:
             self._reportData(tableColumns, content_type)
 
-            if conf.api:
-                self._write(tableColumns, content_type=content_type)
+            self._sendData(tableColumns, content_type)
 
             for db, tables in tableColumns.items():
                 if not db:
@@ -399,19 +418,19 @@ class Dump(object):
         if isinstance(dbTables, dict) and len(dbTables) > 0:
             self._reportData(dbTables, CONTENT_TYPE.COUNT)
 
-            if conf.api:
-                self._write(dbTables, content_type=CONTENT_TYPE.COUNT)
+            self._sendData(dbTables, CONTENT_TYPE.COUNT)
 
             maxlength1 = len("Table")
             maxlength2 = len("Entries")
 
             for ctables in dbTables.values():
-                for tables in ctables.values():
+                for count, tables in ctables.items():
+                    maxlength2 = max(maxlength2, len(str(count)))
                     for table in tables:
                         maxlength1 = max(maxlength1, getConsoleLength(unsafeSQLIdentificatorNaming(getUnicode(table))))
 
             for db, counts in dbTables.items():
-                self._write("Database: %s" % unsafeSQLIdentificatorNaming(db) if db and METADB_SUFFIX not in db else "<current>")
+                self._write("Database: %s" % (unsafeSQLIdentificatorNaming(db) if db and METADB_SUFFIX not in db else "<current>"))
 
                 lines1 = "-" * (maxlength1 + 2)
                 blank1 = " " * (maxlength1 - len("Table"))
@@ -436,7 +455,7 @@ class Dump(object):
                     for table in tables:
                         blank1 = " " * (maxlength1 - getConsoleLength(table))
                         blank2 = " " * (maxlength2 - len(str(count)))
-                        self._write("| %s%s | %d%s |" % (table, blank1, count, blank2))
+                        self._write("| %s%s | %s%s |" % (table, blank1, count, blank2))
 
                 self._write("+%s+%s+\n" % (lines1, lines2))
         else:
@@ -457,13 +476,26 @@ class Dump(object):
             db = "All"
         table = tableValues["__infos__"]["table"]
 
-        safeDb = re.sub(r"[^\w]", UNSAFE_DUMP_FILEPATH_REPLACEMENT, unsafeSQLIdentificatorNaming(db))
-        safeTable = re.sub(r"[^\w]", UNSAFE_DUMP_FILEPATH_REPLACEMENT, unsafeSQLIdentificatorNaming(table))
+        def _safeName(name):
+            retVal = re.sub(r"[^\w]", UNSAFE_DUMP_FILEPATH_REPLACEMENT, unsafeSQLIdentificatorNaming(name))
+            if len(getBytes(retVal)) > MAX_DUMP_FILEPATH_NAME_LENGTH:
+                retVal = "%s-%s" % (getBytes(retVal)[:MAX_DUMP_FILEPATH_NAME_LENGTH - 9].decode(UNICODE_ENCODING, "ignore"), hashlib.md5(getBytes(name)).hexdigest()[:8])
+            elif IS_WIN and retVal.upper() in WINDOWS_RESERVED_NAMES:   # Note: writing to e.g. nul.csv is not an error, while the data is lost
+                retVal = "%s-%s" % (retVal, hashlib.md5(getBytes(name)).hexdigest()[:8])
+            return retVal
+
+        columns = prioritySortColumns(list(tableValues.keys()))
+
+        if conf.col:
+            cols = conf.col.split(',')
+            columns = sorted(columns, key=lambda _: cols.index(_) if _ in cols else 0)
+
+        safeDb = _safeName(db)
+        safeTable = _safeName(table)
 
         self._reportData(tableValues, CONTENT_TYPE.DUMP_TABLE)
 
-        if conf.api:
-            self._write(tableValues, content_type=CONTENT_TYPE.DUMP_TABLE)
+        self._sendData(tableValues, CONTENT_TYPE.DUMP_TABLE)
 
         try:
             dumpDbPath = os.path.join(conf.dumpPath, safeDb)
@@ -479,7 +511,7 @@ class Dump(object):
                 dumpDbPath = tempDir
 
         if conf.dumpFormat == DUMP_FORMAT.SQLITE:
-            replication = Replication(os.path.join(conf.dumpPath, "%s.sqlite3" % safeDb))
+            replication = Replication(conf.dumpFile or os.path.join(conf.dumpPath, "%s.sqlite3" % safeDb))
         elif conf.dumpFormat in (DUMP_FORMAT.CSV, DUMP_FORMAT.HTML, DUMP_FORMAT.JSONL):
             if not os.path.isdir(dumpDbPath):
                 try:
@@ -509,13 +541,20 @@ class Dump(object):
                     raise
                 except:
                     warnFile = True
-                    if IS_WIN and safeTable.upper() in WINDOWS_RESERVED_NAMES:
-                        dumpFileName = os.path.join(dumpDbPath, "%s-%s.%s" % (safeTable, hashlib.md5(getBytes(table)).hexdigest()[:8], conf.dumpFormat.lower()))
-                    else:
-                        dumpFileName = os.path.join(dumpDbPath, "%s.%s" % (safeTable, conf.dumpFormat.lower()))
+                    dumpFileName = os.path.join(dumpDbPath, "%s.%s" % (safeTable, conf.dumpFormat.lower()))
             else:
                 # Note: appending (e.g. of --start/--stop ranges) only to the same table's file (i.e. not to a --dump-file shared among multiple tables)
-                appendToFile = any((conf.limitStart, conf.limitStop)) and self._dumpFiles.get(dumpFileName, table) == table
+                appendToFile = any((conf.limitStart, conf.limitStop)) and self._dumpFiles.get(dumpFileName, (db, table)) == (db, table)
+
+                # Note: rows of other columns (e.g. different -C) must not end up under the existing header
+                if appendToFile and conf.dumpFormat in (DUMP_FORMAT.CSV, DUMP_FORMAT.HTML):
+                    names = [unsafeSQLIdentificatorNaming(_) for _ in columns if _ != "__infos__"]
+                    with openFile(dumpFileName, "r") as f:
+                        if conf.dumpFormat == DUMP_FORMAT.CSV:
+                            header = "%s\n" % (conf.csvDel or ',').join(safeCSValue(_) for _ in names)
+                            appendToFile = f.read(len(header)) == header
+                        else:
+                            appendToFile = re.findall(r"<th [^>]*>(.*?)</th>", f.read()) == [getUnicode(htmlEscape(_).encode("ascii", "xmlcharrefreplace")) for _ in names]
 
                 if not appendToFile:
                     count = 1
@@ -541,25 +580,19 @@ class Dump(object):
                 else:
                     appendToFile = False
 
-            self._dumpFiles[dumpFileName] = table
+            self._dumpFiles[dumpFileName] = (db, table)
             dumpFP = openFile(dumpFileName, 'w' if not appendToFile else 'a', buffering=DUMP_FILE_BUFFER_SIZE)
 
         count = int(tableValues["__infos__"]["count"])
         if count > TRIM_STDOUT_DUMP_SIZE:
             warnMsg = "console output will be trimmed to "
-            warnMsg += "last %d rows due to " % TRIM_STDOUT_DUMP_SIZE
+            warnMsg += "the last %d rows due to " % TRIM_STDOUT_DUMP_SIZE
             warnMsg += "large table size"
             logger.warning(warnMsg)
 
         separator = str()
         field = 1
         fields = len(tableValues) - 1
-
-        columns = prioritySortColumns(list(tableValues.keys()))
-
-        if conf.col:
-            cols = conf.col.split(',')
-            columns = sorted(columns, key=lambda _: cols.index(_) if _ in cols else 0)
 
         for column in columns:
             if column != "__infos__":
@@ -611,14 +644,44 @@ class Dump(object):
                                 colType = None
                                 break
 
-                    cols.append((unsafeSQLIdentificatorNaming(column), colType if colType else Replication.TEXT))
+                    # Note: identifiers are case-insensitive in SQLite (e.g. 'Name' and 'name' of a PostgreSQL table)
+                    name = unsafeSQLIdentificatorNaming(column)
+                    while name.lower() in (_[0].lower() for _ in cols):
+                        name += UNSAFE_DUMP_FILEPATH_REPLACEMENT
 
-            rtable = replication.createTable(table, cols)
+                    cols.append((name, colType if colType else Replication.TEXT))
+
+            name = unsafeSQLIdentificatorNaming(table)
+            if name.lower().startswith("sqlite_"):  # Note: reserved for internal use (e.g. 'sqlite_sequence')
+                name = "%s%s" % (UNSAFE_DUMP_FILEPATH_REPLACEMENT, name)
+
+            # Note: preventing overwrite of some other table (e.g. from other database in case of --dump-file)
+            while self._dumpFiles.get((replication.dbpath, name.lower()), (db, table)) != (db, table):
+                name += UNSAFE_DUMP_FILEPATH_REPLACEMENT
+
+            self._dumpFiles[(replication.dbpath, name.lower())] = (db, table)
+            previous = None
+
+            # Note: rows of the previously dumped ranges have to be kept (cf. appendToFile), provided that they have the same columns
+            if any((conf.limitStart, conf.limitStop)):
+                rtable = Replication.Table(replication, name, create=False)
+                rtable.execute('PRAGMA table_info("%s")' % rtable.name)
+                info = replication.cursor.fetchall()
+                if info and [_[1] for _ in info] == [_[0] for _ in cols]:
+                    cols = [(_[0], _[1] if str(_[1]) == __[2] else Replication.TEXT) for _, __ in zip(cols, info)]
+                    previous = "%s_%s" % (rtable.name, randomStr(lowercase=True))
+                    rtable.execute('ALTER TABLE "%s" RENAME TO "%s"' % (rtable.name, previous))
+
+            rtable = replication.createTable(name, cols)
+
+            if previous:
+                rtable.execute('INSERT INTO "%s" SELECT * FROM "%s"' % (rtable.name, previous))
+                rtable.execute('DROP TABLE "%s"' % previous)
         elif conf.dumpFormat == DUMP_FORMAT.HTML and not appendToFile:
             dataToDumpFile(dumpFP, "<!DOCTYPE html>\n<html>\n<head>\n")
             dataToDumpFile(dumpFP, "<meta http-equiv=\"Content-type\" content=\"text/html;charset=%s\">\n" % UNICODE_ENCODING)
             dataToDumpFile(dumpFP, "<meta name=\"generator\" content=\"%s\" />\n" % VERSION_STRING)
-            dataToDumpFile(dumpFP, "<title>%s</title>\n" % ("%s%s" % ("%s." % db if METADB_SUFFIX not in db else "", table)).replace("<", ""))
+            dataToDumpFile(dumpFP, "<title>%s</title>\n" % getUnicode(htmlEscape("%s%s" % ("%s." % db if METADB_SUFFIX not in db else "", table)).encode("ascii", "xmlcharrefreplace")))
             dataToDumpFile(dumpFP, HTML_DUMP_CSS_STYLE)
             dataToDumpFile(dumpFP, "\n</head>\n<body>\n<table>\n<thead>\n<tr>\n")
 
@@ -715,7 +778,7 @@ class Dump(object):
 
                             _ = re.sub(r"[^\w]", UNSAFE_DUMP_FILEPATH_REPLACEMENT, normalizeUnicode(safeColumn))
                             filepath = os.path.join(dumpDbPath, "%s-%d.bin" % (_, randomInt(8)))
-                            warnMsg = "writing binary ('%s') content to file '%s' " % (mimetype, filepath)
+                            warnMsg = "writing binary ('%s') content to file '%s'" % (mimetype, filepath)
                             logger.warning(warnMsg)
 
                             with openFile(filepath, "w+b", None) as f:
@@ -758,17 +821,23 @@ class Dump(object):
 
         if conf.dumpFormat == DUMP_FORMAT.SQLITE:
             rtable.endTransaction()
-            logger.info("table '%s.%s' dumped to SQLITE database '%s'" % (db, table, replication.dbpath))
+            logger.info("table '%s' dumped to SQLite database '%s'" % (decodeIdentificator("%s.%s" % (db, table)), replication.dbpath))
 
         elif conf.dumpFormat in (DUMP_FORMAT.CSV, DUMP_FORMAT.HTML, DUMP_FORMAT.JSONL):
             if conf.dumpFormat == DUMP_FORMAT.HTML:
                 dataToDumpFile(dumpFP, "</tbody>\n</table>\n<script>let lc=-1,ld=1;function sortTable(n,h){var t=document.querySelector(\"table\"),r=Array.from(t.tBodies[0].rows);ld=(lc==n?-ld:1);lc=n;r.sort((a,b)=>{var x=a.cells[n].innerText.trim(),y=b.cells[n].innerText.trim(),nx=parseFloat(x),ny=parseFloat(y);return(!isNaN(nx)&&!isNaN(ny)?(nx-ny)*ld:x.localeCompare(y)*ld)});r.forEach(e=>t.tBodies[0].appendChild(e));Array.from(t.tHead.rows[0].cells).forEach(c=>{c.innerText=c.innerText.replace(/[\u2191\u2193]/g,\"\")});h.innerText=h.innerText+ (ld==1?\"\u2191\":\"\u2193\");}</script>\n</body>\n</html>")
             # Note: each CSV row already ends with '\n' (above); no extra close-newline, otherwise
             # the file ends with a blank line and a later --start/--stop append injects an empty record
-            dumpFP.close()
+            failed = getattr(dumpFP, "failed", False)
+            try:
+                dumpFP.close()
+            except (IOError, OSError):
+                failed = True
 
-            msg = "table '%s.%s' dumped to %s file '%s'" % (db, table, conf.dumpFormat, dumpFileName)
-            if not warnFile:
+            msg = "table '%s' dumped to %s file '%s'" % (decodeIdentificator("%s.%s" % (db, table)), conf.dumpFormat, dumpFileName)
+            if failed:
+                logger.error("table '%s' was not (completely) dumped to %s file '%s'" % (decodeIdentificator("%s.%s" % (db, table)), conf.dumpFormat, dumpFileName))
+            elif not warnFile:
                 logger.info(msg)
             else:
                 logger.warning(msg)
@@ -776,8 +845,7 @@ class Dump(object):
     def dbColumns(self, dbColumnsDict, colConsider, dbs):
         self._reportData(dbColumnsDict, CONTENT_TYPE.COLUMNS)
 
-        if conf.api:
-            self._write(dbColumnsDict, content_type=CONTENT_TYPE.COLUMNS)
+        self._sendData(dbColumnsDict, CONTENT_TYPE.COLUMNS)
 
         for column in dbColumnsDict.keys():
             if colConsider == "1":

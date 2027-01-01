@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cosmosforge"
+dynamic = ["version"]
+description = "CLI and evaluation service for Harbor-format terminal tasks."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "typer>=0.12",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+    "anyio>=4",
+    "python-multipart>=0.0.9",
+    "rich>=13.0",
+    "pyyaml>=6.0",
+    "toml>=0.10",
+    "tomli-w>=1.2",
+]
+
+[project.scripts]
+cf = "cosmosforge.client.cli:app"
+cf-server = "cosmosforge.server.cli:app"
+
+[project.optional-dependencies]
+server = ["psycopg[binary,pool]>=3.2,<4", "litellm>=1.0"]
+
+[tool.hatch.version]
+path = "src/cosmosforge/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cosmosforge"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/internal-analysis" = "cosmosforge/data/internal-analysis"
+"codex-config/ds.toml" = "cosmosforge/data/ds.toml"
+"codex-config/kimi.toml" = "cosmosforge/data/kimi.toml"
+"rubrics/terminal-bench-science.toml" = "cosmosforge/data/terminal-bench-science.toml"
+"rubrics/ladder.json" = "cosmosforge/data/ladder.json"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/README.md",
+    "/pyproject.toml",
+    "/src",
+    "/skills/internal-analysis",
+    "/tests",
+    "/deploy/local-postgres-service.sh",
+    "/deploy/nginx-cosmosforge.conf",
+    "/deploy/configure-download-proxy.sh",
+    "/deploy/configure-build-fallback.sh",
+    "/docs",
+    "/deploy/public-cf-server.py",
+    "/deploy/sg-builder-maintenance.py",
+    "/deploy/maintenance/harbor-cache-lock.sh",
+    "/deploy/maintenance/prune-task-images.py",
+    "/deploy/maintenance/retire-services.py",
+    "/deploy/monitor-cloudflare",
+    "/deploy/verifier-vm",
+    "/rubrics/terminal-bench-science.toml",
+    "/rubrics/ladder.json",
+    "/codex-config/ds.toml",
+    "/codex-config/kimi.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

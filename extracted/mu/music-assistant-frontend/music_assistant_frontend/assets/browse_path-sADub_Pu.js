@@ -1,0 +1,1 @@
+function e(e){let t=e.indexOf(`://`),n=t<0?0:t+3,r=e.slice(n);return r?e.slice(0,n)+r.split(`/`).slice(0,-1).join(`/`):`root`}export{e as t};

@@ -5,6 +5,7 @@ the boundary between two FramebufferUpdates is exactly where the client
 finished one and asked for the next, rather than somewhere a second parser
 of the wire believes it to be.
 """
+
 from __future__ import annotations
 
 import gzip
@@ -12,14 +13,13 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
-from unittest import mock
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from PIL import Image
 
 from tests.goldens import scenes
-from vncdotool import client, pixelformat
-from vncdotool.cursor import CursorMode
+from tests.unit.utils import make_client
+from vncdotool import client
 
 
 @dataclass
@@ -61,7 +61,7 @@ class _Recorder(client.VNCDoToolClient):
         screens: List[Optional[Image.Image]] = []
         for offset in range(len(s2c)):
             self.consumed = offset + 1
-            self.dataReceived(s2c[offset:offset + 1])
+            self.dataReceived(s2c[offset : offset + 1])
             if len(self.update_ends) > len(screens):
                 screens.append(self.screen.copy() if self.screen else None)
 
@@ -94,31 +94,17 @@ class _Recorder(client.VNCDoToolClient):
         return s2c[: self.init_end], steps
 
 
-def _make_client(pixel_format: str, jpeg_quality: Optional[int] = None) -> _Recorder:
+def split(
+    s2c: bytes, pixel_format: str, jpeg_quality: Optional[int] = None
+) -> Tuple[bytes, List[Step]]:
     """SetPixelFormat and SetEncodings are client-to-server (RFC 6143 sections
     7.5.1 and 7.5.2), so a replay of s2c alone is told neither the layout the
     server switched to nor the encodings that were asked for. Without the
     format the recorder permutes every channel. Without the quality level it
     refuses the capture's own JPEG rectangles.
     """
-    recorder = _Recorder()
-    recorder.requested_pixel_format = pixelformat.PIXEL_FORMATS[pixel_format]
-    recorder.requested_jpeg_quality = jpeg_quality
-    recorder.transport = mock.Mock()
-    recorder.factory = mock.Mock()
-    recorder.factory.shared = 0
-    recorder.factory.password = None
-    recorder.factory.cursor = CursorMode.OMIT
-    recorder.factory.pseudodesktop = False
-    recorder.factory.last_rect = False
-    recorder.factory.qemu_extended_key = False
-    return recorder
-
-
-def split(
-    s2c: bytes, pixel_format: str, jpeg_quality: Optional[int] = None
-) -> Tuple[bytes, List[Step]]:
-    return _make_client(pixel_format, jpeg_quality).split(s2c)
+    recorder = cast(_Recorder, make_client(_Recorder, pixel_format, jpeg_quality))
+    return recorder.split(s2c)
 
 
 _NUMBER_ARRAY = re.compile(r"\[\s+((?:-?\d+,\s+)*-?\d+)\s+\]")
@@ -132,7 +118,9 @@ def render_conditions(conditions: Dict[str, Any]) -> str:
     return _NUMBER_ARRAY.sub(lambda m: "[" + " ".join(m.group(1).split()) + "]", indented) + "\n"
 
 
-def write_fixture(directory: Path, init: bytes, steps: List[Step], conditions: Dict[str, Any]) -> None:
+def write_fixture(
+    directory: Path, init: bytes, steps: List[Step], conditions: Dict[str, Any]
+) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "init.bin.gz").write_bytes(gzip.compress(init))
     for step in steps:

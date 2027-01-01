@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -15,12 +15,6 @@ class Enumeration(GenericEnumeration):
         logger.warning(warnMsg)
 
         return {}
-
-    def getStatements(self):
-        warnMsg = "on Apache Derby it is not possible to enumerate the SQL statements"
-        logger.warning(warnMsg)
-
-        return []
 
     def getPrivileges(self, *args, **kwargs):
         warnMsg = "on Apache Derby it is not possible to enumerate the user privileges"

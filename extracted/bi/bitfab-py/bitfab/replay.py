@@ -82,7 +82,9 @@ from bitfab.sandbox_modes import (
     refuse_unrecorded_modes,
     replay_sandbox_settings,
     resolve_sandboxes,
+    sandbox_chooser,
     sandbox_recording_of,
+    sandboxes_for_scenario,
     sandboxes_for_trace,
     sandboxes_named_by_replay,
 )
@@ -940,6 +942,24 @@ def _with_postgres_sandbox(
     return db_branch if _db_branch_enabled(db_branch) else True
 
 
+def _items_with_postgres_set_by_caller(
+    server_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            **item,
+            "sandboxModes": {
+                name: mode
+                for name, mode in item["sandboxModes"].items()
+                if name != POSTGRES_SANDBOX_NAME
+            },
+        }
+        if item.get("sandboxModes")
+        else item
+        for item in server_items
+    ]
+
+
 def _postgres_sandbox_option(
     sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None,
     sandbox_modes: Mapping[str, SandboxModeSetting] | None,
@@ -1630,6 +1650,8 @@ def replay(
     listed_sandboxes, service_settings = replay_sandbox_settings(
         getattr(client, "_sandboxes", None), sandboxes, sandbox_modes
     )
+    named_sandboxes = sandboxes_named_by_replay(sandboxes, sandbox_modes)
+    db_branch_set_by_caller = db_branch is not None
     resolved_sandboxes = _sandboxes_for_replay(listed_sandboxes, service_settings)
     db_branch = _with_postgres_sandbox(
         db_branch,
@@ -1765,6 +1787,8 @@ def replay(
             explicit_agent_session_id=agent_session_id,
         )
     server_items = replay_data["items"]
+    if db_branch_set_by_caller or POSTGRES_SANDBOX_NAME in named_sandboxes:
+        server_items = _items_with_postgres_set_by_caller(server_items)
     skipped_scenarios = _skipped_scenarios(replay_data)
     _warn_skipped_scenarios(skipped_scenarios)
     if (
@@ -1883,7 +1907,7 @@ def replay(
                     carried_over_items=carried_over_items,
                     experimental_selective_replay=experimental_selective_replay,
                     sandboxes=resolved_sandboxes,
-                    named_sandboxes=sandboxes_named_by_replay(sandboxes, sandbox_modes),
+                    named_sandboxes=named_sandboxes,
                 )
             )
         reported_items = [*carried_over_items, *result_items]
@@ -3058,6 +3082,24 @@ async def _process_item_async(
             if experimental_selective_replay is not None
             else None
         )
+        from_scenario = sandboxes_for_scenario(
+            sandboxes, server_item.get("sandboxModes"), named_sandboxes, scenario_id
+        )
+        sandboxes = from_scenario.sandboxes
+        if POSTGRES_SANDBOX_NAME in from_scenario.names and not dry_run:
+            include_db_branch_lease = True
+
+        def chosen_by_for(
+            recording: dict[str, Any] | None,
+        ) -> Callable[[Sandbox], str]:
+            return lambda sandbox: sandbox_chooser(
+                sandbox,
+                named_by_replay=named_sandboxes,
+                named_by_scenario=from_scenario.names,
+                sandbox_recording=recording,
+                client_sandboxes=getattr(client, "_sandboxes", None),
+            )
+
         if include_db_branch_lease and not lease and not lease_error:
             if original_trace_id is None:
                 raise DbBranchRunnerError(
@@ -3115,6 +3157,7 @@ async def _process_item_async(
                 dry_run=dry_run,
                 attempt=attempt,
                 sandboxes=sandboxes,
+                chosen_by=chosen_by_for(None),
             )
         span = await asyncio.to_thread(
             client.http_client.get_span_raw,
@@ -3123,7 +3166,9 @@ async def _process_item_async(
         )
         item_data = _with_inline_input(_extract_span_data(span), server_item)
         sandboxes = sandboxes_for_trace(
-            sandboxes, item_data.get("sandboxRecording"), named_sandboxes
+            sandboxes,
+            item_data.get("sandboxRecording"),
+            named_sandboxes | from_scenario.names,
         )
         refuse_unrecorded_modes(item_data.get("sandboxRecording"), sandboxes)
 
@@ -3198,6 +3243,7 @@ async def _process_item_async(
             attempt=attempt,
             selective_replay=selective,
             sandboxes=sandboxes,
+            chosen_by=chosen_by_for(item_data.get("sandboxRecording")),
             trace_started_at=span.get("startedAt"),
             load_recorded_spans=_recorded_span_loader(
                 client, original_span_id, tree_root
@@ -3318,6 +3364,7 @@ async def _execute_traceless_item_async(
     dry_run: bool,
     attempt: int,
     sandboxes: list[Sandbox] | None,
+    chosen_by: Callable[[Sandbox], str] | None = None,
 ) -> tuple[ReplayItem, bool]:
     if mock == "all" or has_overrides:
         raise _traceless_mock_error(scenario_id)
@@ -3344,6 +3391,7 @@ async def _execute_traceless_item_async(
         dry_run=dry_run,
         attempt=attempt,
         sandboxes=sandboxes,
+        chosen_by=chosen_by,
         client=client,
     )
 
@@ -3544,6 +3592,7 @@ def _sandbox_session(
     ],
     store: SandboxStoreBinding | None = None,
     sandbox_recording: dict[str, Any] | None = None,
+    chosen_by: Callable[[Sandbox], str] | None = None,
 ) -> SandboxSession:
     def make_start_ctx(sandbox: Sandbox) -> SandboxStartCtx:
         return SandboxStartCtx(
@@ -3562,6 +3611,7 @@ def _sandbox_session(
         make_start_ctx=make_start_ctx,
         trace_started_at=trace_started_at,
         store=store,
+        chosen_by=chosen_by,
     )
 
 
@@ -3719,6 +3769,7 @@ async def _execute_item_async(
     attempt: int = 0,
     selective_replay: SelectiveReplayRuntime | None = None,
     sandboxes: list[Sandbox] | None = None,
+    chosen_by: Callable[[Sandbox], str] | None = None,
     trace_started_at: str | None = None,
     load_recorded_spans: Callable[
         [str | Callable[[str], bool] | None], list[RecordedSpan]
@@ -3820,6 +3871,7 @@ async def _execute_item_async(
                 client, source_bitfab_trace_id, replay_scenario_id, replayed_trace_id
             ),
             item.get("sandboxRecording"),
+            chosen_by,
         )
     token = _replay_context.set(replay_ctx)
     running = contextlib.ExitStack()

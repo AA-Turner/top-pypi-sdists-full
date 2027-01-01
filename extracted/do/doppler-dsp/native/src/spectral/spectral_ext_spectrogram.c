@@ -127,6 +127,8 @@ SpectrogramObj_init (SpectrogramObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_spectrogram_create (nfft, hop, window, beta, mode);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "Spectrogram: invalid parameter (need hop in 0..nfft, "
                        "0 meaning nfft; nfft within the largest transform, a "
@@ -178,7 +180,7 @@ SpectrogramObj_push_max_out (SpectrogramObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   Py_ssize_t n_in = 0;
@@ -186,7 +188,7 @@ SpectrogramObj_push_max_out (SpectrogramObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -198,7 +200,7 @@ SpectrogramObj_push (SpectrogramObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -262,7 +264,7 @@ SpectrogramObj_push (SpectrogramObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -278,6 +280,12 @@ SpectrogramObj_push (SpectrogramObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_spectrogram_push (_jm_h, _ng0, (size_t)n, _ng1, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (in_arr);
+          return NULL;
+        }
       Py_DECREF (in_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -323,7 +331,7 @@ SpectrogramObj_push (SpectrogramObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -350,7 +358,7 @@ SpectrogramObj_push (SpectrogramObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -364,6 +372,12 @@ SpectrogramObj_push (SpectrogramObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_spectrogram_push (_jm_h, _ng0, (size_t)n, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -407,7 +421,7 @@ SpectrogramObj_flush_max_out (SpectrogramObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_spectrogram_flush_max_out (self->handle));
@@ -418,7 +432,7 @@ SpectrogramObj_flush (SpectrogramObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "out", NULL };
@@ -468,7 +482,7 @@ SpectrogramObj_flush (SpectrogramObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
           return NULL;
         }
       size_t _omax    = dp_spectrogram_flush_max_out (self->handle);
@@ -483,7 +497,7 @@ SpectrogramObj_flush (SpectrogramObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
           return NULL;
         }
       int64_t _rc = dp_spectrogram_flush (
@@ -540,7 +554,7 @@ SpectrogramObj_flush (SpectrogramObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   size_t _need = dp_spectrogram_flush_max_out (self->handle);
@@ -564,7 +578,7 @@ SpectrogramObj_flush (SpectrogramObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   int64_t _rc = dp_spectrogram_flush (self->handle, _d0, _cap);
@@ -619,7 +633,7 @@ SpectrogramObj_rows_for (SpectrogramObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "n_in", NULL };
@@ -649,7 +663,7 @@ SpectrogramObj_rows_for (SpectrogramObject *self, PyObject *args,
   size_t n_in = (size_t)n_in_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   size_t y = dp_spectrogram_rows_for (self->handle, n_in);
@@ -661,12 +675,12 @@ SpectrogramObj_reset (SpectrogramObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   dp_spectrogram_reset (self->handle);
@@ -679,7 +693,7 @@ SpectrogramObj_state_bytes (SpectrogramObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_spectrogram_state_bytes (self->handle));
@@ -691,7 +705,7 @@ SpectrogramObj_get_state (SpectrogramObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   size_t    _n = dp_spectrogram_state_bytes (self->handle);
@@ -707,7 +721,7 @@ SpectrogramObj_set_state (SpectrogramObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -715,10 +729,14 @@ SpectrogramObj_set_state (SpectrogramObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_spectrogram_state_bytes (self->handle))
+  size_t _need = dp_spectrogram_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_spectrogram_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -733,7 +751,7 @@ Spectrogram_getprop_nfft (SpectrogramObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nfft);
@@ -743,7 +761,7 @@ Spectrogram_getprop_hop (SpectrogramObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->hop);
@@ -753,7 +771,7 @@ Spectrogram_getprop_window (SpectrogramObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   long        _v = (long)(self->handle->window);
@@ -773,7 +791,7 @@ Spectrogram_getprop_beta (SpectrogramObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble ((double)self->handle->beta);
@@ -783,7 +801,7 @@ Spectrogram_getprop_mode (SpectrogramObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   long        _v = (long)(self->handle->mode);
@@ -804,7 +822,7 @@ Spectrogram_getprop_consumed (SpectrogramObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -816,7 +834,7 @@ Spectrogram_getprop_pending (SpectrogramObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Spectrogram is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (

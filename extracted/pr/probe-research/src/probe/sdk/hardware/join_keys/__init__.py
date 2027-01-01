@@ -10,7 +10,7 @@ from .join_keys import (
     mark_join_keys_sent,
     read_gpu_uuids,
     read_local_keys,
-    resolve_node_key,
+    resolve_machine_key,
     warm_join_keys,
 )
 
@@ -24,6 +24,6 @@ __all__ = [
     "mark_join_keys_sent",
     "read_gpu_uuids",
     "read_local_keys",
-    "resolve_node_key",
+    "resolve_machine_key",
     "warm_join_keys",
 ]

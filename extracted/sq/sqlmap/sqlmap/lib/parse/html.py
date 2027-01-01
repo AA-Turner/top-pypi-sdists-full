@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -14,8 +14,22 @@ from lib.core.common import urldecode
 from lib.core.common import parseXmlFile
 from lib.core.data import kb
 from lib.core.data import paths
+from lib.core.decorators import cachedmethod
 from lib.core.settings import HEURISTIC_PAGE_SIZE_THRESHOLD
 from lib.core.threads import getCurrentThreadData
+
+def _optimizeRegex(regexp):
+    """
+    Returns equivalent (in terms of a found match) regular expression where only the last of repeated
+    leading words is allowed to look for the rest, as doing it from each one of them takes quadratic time
+
+    >>> _optimizeRegex(r"Warning.*?\\Wpg_") == r"Warning(?:(?!Warning).)*?\\Wpg_"
+    True
+    >>> _optimizeRegex(r"ORA-\\d{5}") == r"ORA-\\d{5}"
+    True
+    """
+
+    return re.sub(r"\A((?:\(\?s\))?)([\w ]+)\.\*\?", r"\1\2(?:(?!\2).)*?", regexp)
 
 class HTMLHandler(ContentHandler):
     """
@@ -37,8 +51,7 @@ class HTMLHandler(ContentHandler):
         self.dbms = None
 
     def _markAsErrorPage(self):
-        threadData = getCurrentThreadData()
-        threadData.lastErrorPage = (threadData.lastRequestUID, self._page)
+        _markErrorPage(self._page)
 
     def startElement(self, name, attrs):
         if self.dbms:
@@ -50,14 +63,40 @@ class HTMLHandler(ContentHandler):
         elif name == "error":
             regexp = attrs.get("regexp")
             if regexp not in kb.cache.regex:
-                keywords = re.findall(r"\w+", re.sub(r"\\.", " ", regexp))
-                keywords = sorted(keywords, key=len)
-                kb.cache.regex[regexp] = keywords[-1].lower()
+                # Note: only the mandatory words (i.e. without escapes, character classes, groups, quantifiers and optional characters)
+                keywords = re.sub(r"\\.|\[[^\]]*\]|\{[^}]*\}|\w\?", " ", regexp)
+                keywords = re.findall(r"\w+", re.sub(r"\([^()]*\)", " ", keywords).lower())
+                kb.cache.regex[regexp] = (keywords, _optimizeRegex(regexp))
 
-            if ('|' in regexp or kb.cache.regex[regexp] in (self._lowerPage or kb.cache.regex[regexp])) and re.search(regexp, self._urldecodedPage, re.I):
+            keywords, optimized = kb.cache.regex[regexp]
+
+            if (self._lowerPage is None or all(_ in self._lowerPage for _ in keywords)) and re.search(optimized, self._urldecodedPage, re.I):
                 self.dbms = self._dbms
                 self._markAsErrorPage()
                 kb.forkNote = kb.forkNote or attrs.get("fork")
+
+class ElementsHandler(ContentHandler):
+    """
+    This class collects all elements (i.e. names and attributes) of a XML file
+    """
+
+    def __init__(self):
+        ContentHandler.__init__(self)
+
+        self.elements = []
+
+    def startElement(self, name, attrs):
+        self.elements.append((name, dict(attrs.items())))
+
+@cachedmethod
+def _getElements(xmlfile):
+    handler = ElementsHandler()
+    parseXmlFile(xmlfile, handler)
+    return handler.elements
+
+def _markErrorPage(page):
+    threadData = getCurrentThreadData()
+    threadData.lastErrorPage = (threadData.lastRequestUID, page)
 
 def htmlParser(page):
     """
@@ -72,23 +111,28 @@ def htmlParser(page):
     """
 
     page = page[:HEURISTIC_PAGE_SIZE_THRESHOLD]
+    key = hash(page)
+
+    # Cache check before constructing the handler / URL-decoding + lowercasing the page: response pages
+    # repeat across requests (boolean oracle, same template), so the common hit must not redo that work.
+    cached = kb.cache.parsedDbms.get(key, kb.cache.parsedDbms)    # Note: get() as LRU entry can get evicted (between 'in' and '[]') by other thread
+    if cached is not kb.cache.parsedDbms:
+        dbms, errorPage = cached
+        if dbms or errorPage:
+            _markErrorPage(page)
+        return dbms
 
     xmlfile = paths.ERRORS_XML
     handler = HTMLHandler(page)
-    key = hash(page)
 
     # generic SQL warning/error messages
-    if re.search(r"SQL (warning|error|syntax)", page, re.I):
+    genericError = re.search(r"SQL (warning|error|syntax)", page, re.I) is not None
+    if genericError:
         handler._markAsErrorPage()
 
-    if key in kb.cache.parsedDbms:
-        retVal = kb.cache.parsedDbms[key]
-        if retVal:
-            handler._markAsErrorPage()
-        return retVal
-
     try:
-        parseXmlFile(xmlfile, handler)
+        for name, attrs in _getElements(xmlfile):   # Note: parsing the XML file itself for each page is (too) slow
+            handler.startElement(name, attrs)
     except Exception:
         # DBMS fingerprinting from the error page is best-effort - a broken or third-party-patched
         # xml.sax (e.g. a modified stdlib on some distros) must not abort the whole scan (see #6086)
@@ -100,6 +144,6 @@ def htmlParser(page):
     else:
         kb.lastParserStatus = None
 
-    kb.cache.parsedDbms[key] = handler.dbms
+    kb.cache.parsedDbms[key] = (handler.dbms, bool(genericError or handler.dbms))
 
     return handler.dbms

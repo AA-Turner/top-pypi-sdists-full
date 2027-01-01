@@ -19,12 +19,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: "Install pypa/build"
+      - name: "Install pypa/build and tox"
         run: >-
-          python3 -m
-          pip install
+          python3
+          -m pip
+          install
           build
+          tox
           --user
+      - name: "Lint README"
+        run: python3 -m tox -e lint-readme
       - name: "Build a binary wheel and a source tarball"
         run: python3 -m build
       - name: "Store the distribution packages"

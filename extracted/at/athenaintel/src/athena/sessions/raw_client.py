@@ -198,7 +198,7 @@ class RawSessionsClient:
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[SessionOut]:
         """
-        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, and cost.
+        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, cost, and what its runs go by: its autonomy level and the environment picked for its computer.
 
         Parameters
         ----------
@@ -674,7 +674,7 @@ class AsyncRawSessionsClient:
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[SessionOut]:
         """
-        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, and cost.
+        Retrieve a single session by its asset ID, including state, originating channel, agent/model, message count, cost, and what its runs go by: its autonomy level and the environment picked for its computer.
 
         Parameters
         ----------

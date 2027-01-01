@@ -1,0 +1,391 @@
+# The map: every file of the Python package and of the three surfaces belongs to exactly one context.
+#
+# - `src` / `exclude`: repository-relative globs of the files the context owns (`**` crosses directories).
+# - `tests`: globs of the tests that belong to it; they may not overlap between contexts.
+# - `package`: the dotted package that is the context's own code; the generated import contracts use it.
+# - `adapters_only`: only files named `_adapter*.py` may touch the world (subprocess, sleeps, clocks, launchctl).
+# - `surface`: a client with its own toolchain that talks HTTP only (the selector's L0 level).
+#
+# `tests/unit/contexts_test.py` fails a file that no context owns or that two contexts own, checks that the import
+# contracts in pyproject.toml are what `scripts/contexts.py` generates from this file, and ratchets the allowlists.
+# Targets and rules: docs/ARCHITECTURE.md; the allowlists below may only shrink.
+
+[context.spec]
+summary = "lets, protocols, errors, settings, Module, the public `heinzel` names"
+src = ["src/_heinzel_launcher.py", "src/heinzel/*.py", "src/heinzel/py.typed", "src/heinzel/kernel/**", "src/heinzel/connectors/**", "src/heinzel/spec/**"]
+exclude = ["src/heinzel/_lifecycle_control.py"]
+tests = ["tests/unit/kernel/**"]
+
+[context.services]
+summary = "kernel service implementations, composed by the kernel"
+src = ["src/heinzel/services/**"]
+
+[context.testing]
+summary = "public test harnesses and pytest integration"
+src = ["src/heinzel/testing/**"]
+
+[context.runtime-update]
+summary = "update plan, apply, schedule and retry; the web head's auto update keeps only its routes"
+src = ["src/heinzel/modules/system/updater/**", "src/heinzel/heads/web/_updates.py"]
+tests = [
+    "tests/unit/runtime/updater/**",
+    "tests/integration/*update*_test.py",
+    "tests/integration/system_announced_trial_test.py",
+    "tests/unit/heads/*update*_test.py",
+    "tests/unit/heads/golden/app_install/update.txt",
+    "tests/e2e/auto_update_test.py",
+    "tests/fixtures/auto_update/**",
+    "tests/fixtures/state_folder_0_9_66/**",
+]
+package = "heinzel.modules.system.updater"
+adapters_only = true
+
+[context.runtime-lifecycle]
+summary = "start, stop and restart of the web job and the daemon; the handover to a new version"
+src = [
+    "src/heinzel/modules/system/lifecycle/**",
+    "src/heinzel/_lifecycle_control.py",
+    "src/heinzel/modules/ui/__init__.py",
+    "src/heinzel/modules/ui/_overview.py",
+]
+tests = [
+    "tests/unit/runtime/lifecycle/**",
+    "tests/integration/lifecycle*_test.py",
+    "tests/integration/web_lifecycle_test.py",
+    "tests/integration/ui_service_test.py",
+    "tests/integration/ui_attach_test.py",
+    "tests/integration/web_state_directory_test.py",
+    "tests/integration/standard_install_policy_test.py",
+    "tests/unit/modules/ui_control_startup_test.py",
+    "tests/unit/modules/ui_one_backend_test.py",
+    "tests/unit/modules/web_overview_test.py",
+    "tests/unit/heads/desktop_switch_and_refresh_test.py",
+    "tests/unit/modules/lifecycle*_test.py",
+    "tests/unit/modules/plugin_lifecycle_guard_test.py",
+    "tests/unit/heads/standard_install_lifecycle_test.py",
+    "tests/unit/heads/launcher_test.py",
+    "tests/unit/heads/web_supervision_test.py",
+]
+package = "heinzel.modules.system.lifecycle"
+adapters_only = true
+
+[context.client]
+summary = "the workspace handshake, device and MCP tokens: what connected clients present"
+src = ["src/heinzel/modules/system/client/**"]
+tests = ["tests/integration/runtime/client/**", "tests/unit/runtime/client/**"]
+package = "heinzel.modules.system.client"
+
+[context.daemon]
+summary = "the daemon, its schedule and the runner"
+src = ["src/heinzel/modules/system/daemon/**", "src/heinzel/modules/system/runner/**", "src/heinzel/heads/daemon/**"]
+tests = [
+    "tests/unit/heads/daemon*_test.py",
+    "tests/unit/modules/daemon*_test.py",
+    "tests/unit/modules/system/daemon/**",
+    "tests/integration/daemon*_test.py",
+    "tests/integration/durable_daemon_test.py",
+    "tests/e2e/daemon*_test.py",
+    "tests/unit/e2e_daemon_publication_test.py",
+    "tests/fixtures/daemon/**",
+    "tests/fixtures/daemon_manager.py",
+]
+package = "heinzel.modules.system.daemon"
+
+[context.plugins]
+summary = "plugins, layers, connectors, capabilities and skills"
+src = [
+    "src/heinzel/modules/system/plugin/**",
+    "src/heinzel/modules/system/layer/**",
+    "src/heinzel/modules/system/connector/**",
+    "src/heinzel/modules/system/capability/**",
+    "src/heinzel/modules/system/skill/**",
+]
+package = "heinzel.modules.system.plugin"
+
+[context.session]
+summary = "the heinzel module: sessions, chat, presence, connected reads"
+src = ["src/heinzel/modules/heinzel/**"]
+package = "heinzel.modules.heinzel"
+
+[context.ai]
+summary = "models, agents and experts"
+src = ["src/heinzel/modules/ai/**", "src/heinzel/modules/system/claude/**", "src/heinzel/modules/system/agent/**", "src/heinzel/modules/system/expert/**"]
+package = "heinzel.modules.ai"
+
+[context.look]
+summary = "ui, theme, sound, notifications"
+src = [
+    "src/heinzel/modules/ui/**",
+    "src/heinzel/modules/system/ui/**",
+    "src/heinzel/modules/system/theme/**",
+    "src/heinzel/modules/system/sound/**",
+    "src/heinzel/modules/system/notify/**",
+]
+exclude = ["src/heinzel/modules/ui/__init__.py", "src/heinzel/modules/ui/_overview.py"]
+package = "heinzel.modules.ui.browser"
+
+[context.leaf]
+summary = "small modules that stand alone: org, team, graph, document, telemetry and system's small parts"
+src = [
+    "src/heinzel/modules/org/**",
+    "src/heinzel/modules/team/**",
+    "src/heinzel/modules/graph/**",
+    "src/heinzel/modules/document/**",
+    "src/heinzel/modules/telemetry/**",
+    "src/heinzel/modules/system/bookmark/**",
+    "src/heinzel/modules/system/changelog/**",
+    "src/heinzel/modules/system/config/**",
+    "src/heinzel/modules/system/credential/**",
+    "src/heinzel/modules/system/directory/**",
+    "src/heinzel/modules/system/doctor/**",
+    "src/heinzel/modules/system/prerequisite/**",
+    "src/heinzel/modules/system/state/**",
+    "src/heinzel/modules/system/write/**",
+]
+
+[context.system-core]
+summary = "the system module's own files: service, models, tools, uninstall"
+src = ["src/heinzel/modules/__init__.py", "src/heinzel/modules/system/*.py"]
+
+[context.head-kit]
+summary = "what every head shares"
+src = ["src/heinzel/heads/*.py", "src/heinzel/heads/_kit/**"]
+exclude = ["src/heinzel/modules/system/client/_mcp_tokens.py"]
+
+[context.head-cli]
+summary = "the Typer head"
+src = ["src/heinzel/heads/cli/**"]
+package = "heinzel.heads.cli"
+head = true
+
+[context.head-api]
+summary = "the FastAPI head"
+src = ["src/heinzel/heads/api/**"]
+package = "heinzel.heads.api"
+head = true
+
+[context.head-mcp]
+summary = "the MCP head"
+src = ["src/heinzel/heads/mcp/**"]
+package = "heinzel.heads.mcp"
+head = true
+
+[context.head-web]
+summary = "the web head: routes and the server of the web app"
+src = ["src/heinzel/heads/web/**"]
+exclude = [
+    "src/heinzel/heads/web/_updates.py",
+]
+package = "heinzel.heads.web"
+head = true
+
+[context.web-runtime]
+summary = "the update and lifecycle panes of the web app"
+src = ["web/src/features/runtime/**"]
+surface = true
+
+[context.web]
+summary = "the web app"
+src = ["web/**"]
+exclude = ["web/src/features/runtime/**"]
+surface = true
+
+[context.desktop]
+summary = "the Electron app"
+src = ["desktop/**"]
+surface = true
+
+[context.apple]
+summary = "the iOS and macOS apps and widgets"
+src = ["apple/**"]
+surface = true
+
+# Level L0 of the test selection: a pull request that changes only what is listed here skips the Python jobs. Prose is
+# `docs` (the site and every Markdown file but the changelog and the root README, which release checks read). The
+# release run, the nightly and every push to main stay FULL; a path no context owns keeps the Python jobs.
+[select]
+skip_python = ["apple"]
+docs = ["docs/**", "*.md", "mkdocs.yml"]
+# The CHANGELOG and README are read by the release and the end-to-end suite, so they are never skipped:
+keep = ["CHANGELOG.md", "README.md", "docs/**/*.sh"]
+
+# The in-place upgrade (CI job `upgrade`, lane B: the published release updates itself to the pull request's wheel) and
+# the macOS unit and integration cells run on a pull request that touches these contexts (their source or their
+# tests) or one of the upgrade paths: what decides how an installed Core replaces itself (#919). The services context is
+# not listed whole: most of it (attention, sessions, looks, AI) cannot change an upgrade, so only its install, desktop
+# update and composition files are upgrade paths below.
+upgrade = ["runtime-update", "runtime-lifecycle", "daemon", "spec"]
+upgrade_paths = [
+    "src/heinzel/services/__init__.py",
+    "src/heinzel/services/*/__init__.py",
+    "src/heinzel/services/_resident.py",
+    "src/heinzel/services/core/_composition.py",
+    "src/heinzel/services/core/_desktop_*.py",
+    "src/heinzel/services/core/_host_runtime_origin.py",
+    "src/heinzel/services/install/**",
+    "src/heinzel/_lifecycle_control.py",
+    "src/heinzel/heads/_desktop_lifecycle.py",
+    "src/heinzel/heads/_desktop_update.py",
+    "src/heinzel/heads/cli/_update.py",
+    "src/heinzel/heads/daemon/**",
+    "src/heinzel/heads/web/_auto_update.py",
+    "src/heinzel/heads/web/_lifecycle.py",
+    "src/heinzel/heads/web/_supervision.py",
+    "src/heinzel/heads/web/_updates.py",
+    "pyproject.toml",
+    "uv.lock",
+    "hatch_build.py",
+    "scripts/build.py",
+    "scripts/contexts.py",
+    "contexts.toml",
+    "scripts/acceptance/scenario.py",
+    "scripts/acceptance/run_acceptance.py",
+    ".github/workflows/ci.yml",
+    "tests/unit/cross_version_imports_test.py",
+    "tests/fixtures/published_resident/**",
+    "tests/e2e/_candidate_wheel.py",
+]
+
+# The macOS-only tests (job "macOS tests") and the Apple build (job "macOS apps and CLI end-to-end") run on an ordinary pull request only when it touches what they
+# exercise: these contexts (their source or their tests), the paths below, or a test file that applies the marker
+# (pytest.mark.macos_specific). Main, the nightly, release candidates and integration PRs always run them. An empty
+# change and a selector that does not answer keep them (fail closed). Hosted macOS runners
+# are the scarce resource (bead: macOS CI jobs time out or are never acquired); every other app PR skips them.
+# The Apple build has its own, narrower list: `apple_paths` below. The services context is not listed whole: only
+# its files with a macOS branch are macOS paths.
+# head-kit and system-core are not listed whole (bead 7aejb): their files select the job by what they name
+# (scripts/contexts.py `platform_neutral`), like every other file.
+macos = ["apple", "daemon", "runtime-update", "runtime-lifecycle", "spec", "testing"]
+macos_marker = "macos_specific"
+macos_paths = [
+    "src/heinzel/services/core/_activity_clock.py",
+    "src/heinzel/services/core/_activity_store.py",
+    "src/heinzel/services/core/_bounded_process.py",
+    "src/heinzel/services/core/_browser_relay.py",
+    "src/heinzel/services/core/_config.py",
+    "src/heinzel/services/core/_credentials.py",
+    "src/heinzel/services/core/_desktop_*.py",
+    "src/heinzel/services/install/**",
+    "src/heinzel/services/session/_session_io.py",
+    "src/heinzel/modules/system/notify/**",
+    "src/heinzel/**/*notif*",
+    "src/heinzel/modules/system/config/**",
+    "src/heinzel/modules/org/_attention_service.py",
+    "src/heinzel/heads/_tool_install.py",
+    "src/heinzel/heads/_desktop_*.py",
+    "src/heinzel/heads/cli/_update.py",
+    "Makefile",
+    "pyproject.toml",
+    "uv.lock",
+    "**/uv.lock",
+    "**/*.py.lock",
+    "**/package-lock.json",
+    "**/Package.resolved",
+    "contexts.toml",
+    "scripts/contexts.py",
+    "scripts/ci_focus.py",
+    "scripts/notifier.py",
+    "scripts/tools.toml",
+    "scripts/bootstrap-pyyaml.sh",
+    "scripts/ci_node.py",
+    "scripts/check_apple_ci.py",
+    ".github/actions/**",
+    "tests/conftest.py",
+    "tests/fixtures/apple_debug_build.py",
+    "tests/fixtures/local_http.py",
+    "tests/fixtures/daemon_manager.py",
+    "tests/fixtures/daemon/**",
+    "tests/**/*macos*",
+    "tests/**/*notif*",
+    "tests/**/apple_*",
+]
+
+# The Mac unit and integration cells on an ordinary pull request (owner decision 2026-12-13, bead 7aejb) run the tests of
+# only the changed paths that can behave differently on a Mac (scripts/ci_focus.py `mac_relevant`): the source and tests
+# of these contexts, the paths below, `macos_paths`, `apple_paths`, and every path that is not clearly platform neutral.
+# Which pull requests start the cells at all stays with `upgrade` above. Main, the nightly, release candidates and
+# integration PRs run the full Mac suite; a selector that does not answer runs it too.
+mac_python = ["apple", "daemon", "runtime-update", "runtime-lifecycle"]
+mac_python_paths = [
+    "src/_heinzel_launcher.py",
+    "src/heinzel/_lifecycle_control.py",
+    "src/heinzel/services/install/**",
+    "src/heinzel/services/core/_desktop_*.py",
+    "src/heinzel/services/core/_bounded_process.py",
+    "src/heinzel/modules/system/updater/**",
+    "src/heinzel/modules/system/lifecycle/**",
+    "src/heinzel/modules/system/daemon/**",
+    "src/heinzel/heads/daemon/**",
+    "src/heinzel/heads/_desktop_*.py",
+    "src/heinzel/heads/install.py",
+    "src/heinzel/heads/cli/_update.py",
+    "src/heinzel/heads/web/_auto_update.py",
+    "src/heinzel/heads/web/_lifecycle.py",
+    "src/heinzel/heads/web/_supervision.py",
+    "src/heinzel/heads/web/_updates.py",
+    "pyproject.toml",
+    "uv.lock",
+    "Makefile",
+    "hatch_build.py",
+    "scripts/build.py",
+    "scripts/tools.toml",
+    ".github/workflows/ci.yml",
+    ".github/actions/**",
+    "tests/conftest.py",
+    "tests/fixtures/**",
+]
+
+# Fail safe (owner decision 2026-12-12, .github/AGENTS.md): a pull request skips the Mac jobs only when every changed path
+# is clearly platform neutral: the paths here, or Python that names nothing platform-bound (scripts/contexts.py
+# `platform_neutral`). Unknown, new, removed, CI, build and dependency files run the Mac. desktop/** is here for the
+# macOS-specific tests only, which exercise nothing of it; the Apple build selects it through `apple_paths`.
+neutral = [
+    "docs/**",
+    "**/*.md",
+    "*.md",
+    "mkdocs.yml",
+    "web/src/**",
+    "web/e2e/**",
+    "web/openapi.json",
+    "desktop/**",
+    "agent-skills/**",
+]
+# Inputs the Apple build does not compile or test, beyond `neutral`. Any other path selects it.
+not_apple = ["src/**", "tests/**", "web/**", "scripts/**", "template/**", "copier.yml", "pyproject.toml", "uv.lock", ".github/workflows/**"]
+
+# The Apple build (the Apple fixtures and the Swift Mac and iOS compiles) runs on an ordinary pull request
+# only for the native apps, the Electron app, the notifier app and their CI files. Main, the nightly, release
+# candidates and integration PRs always run it; an empty change and a selector that does not answer keep it.
+apple_paths = [
+    "apple/**",
+    "desktop/**",
+    "src/heinzel/modules/system/notify/macos/**",
+    "scripts/notifier.py",
+    "scripts/check_apple_ci.py",
+    "tests/integration/apple_*",
+    "tests/fixtures/apple_debug_build.py",
+    "Makefile",
+    "contexts.toml",
+    "scripts/contexts.py",
+    ".github/workflows/ci.yml",
+    ".github/actions/**",
+]
+
+# Today's violations of the generated contracts. Each list may only shrink: a new entry fails review.
+[allow]
+contexts = [
+    "heinzel.modules.system.updater._plugin_releases -> heinzel.modules.system.plugin._models",
+    "heinzel.modules.system.updater._plugin_releases -> heinzel.modules.system.plugin._sources",
+    "heinzel.modules.system.updater._update_install -> heinzel.modules.system.plugin._sources",
+]
+heads = [
+    "heinzel.heads._served_tools -> heinzel.heads.mcp",
+    "heinzel.heads.cli -> heinzel.heads._compose",
+    "heinzel.heads.cli._serve -> heinzel.heads._compose",
+    "heinzel.heads.web -> heinzel.heads.api",
+    "heinzel.heads.web._mcp -> heinzel.heads.mcp",
+]
+
+# Files of an `adapters_only` context that still touch the world directly, with how many places: subprocess, time.sleep,
+# time.monotonic, datetime.now, launchctl. Moving a call behind a port lowers the number; it never rises.
+[allow.adapters]

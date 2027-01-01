@@ -79,6 +79,7 @@ class YAMLWorkflowParser:
         self._callbacks: Dict[str, Callable] = {}
         self._mcp_server_specs: Dict[str, Dict[str, Any]] = {}
         self._mcp_clients: Dict[str, Any] = {}
+        self._source_path: Optional[str] = None
     
     def parse_file(self, file_path: Union[str, Path], extra_vars: Optional[Dict[str, Any]] = None) -> Workflow:
         """
@@ -95,7 +96,12 @@ class YAMLWorkflowParser:
         if not file_path.exists():
             raise FileNotFoundError(f"Workflow file not found: {file_path}")
         
-        return self.parse_string(read_text(file_path), extra_vars=extra_vars)
+        prev_source = self._source_path
+        self._source_path = str(file_path)
+        try:
+            return self.parse_string(read_text(file_path), extra_vars=extra_vars)
+        finally:
+            self._source_path = prev_source
     
     def parse_string(self, yaml_content: str, extra_vars: Optional[Dict[str, Any]] = None) -> Workflow:
         """
@@ -222,7 +228,7 @@ class YAMLWorkflowParser:
                     # Copy other task fields
                     for field in ['expected_output', 'context', 'output_file', 
                                   'output_json', 'create_directory', 'callback',
-                                  'async_execution', 'guardrail', 'max_retries',
+                                  'async_execution', 'guardrail', 'guardrails', 'max_retries',
                                   'skip_on_failure', 'retry_delay', 'on_error']:
                         if field in task_config:
                             step[field] = task_config[field]
@@ -494,11 +500,18 @@ class YAMLWorkflowParser:
             if 'planning' in role_config:
                 agent['planning'] = role_config['planning']
             
+            for key in ('guardrail', 'guardrails'):
+                if key in role_config:
+                    agent[key] = role_config[key]
+
             if 'reasoning' in role_config:
                 agent['reasoning'] = role_config['reasoning']
 
             if isinstance(role_config.get('execution'), dict):
                 agent['execution'] = role_config['execution']
+
+            if 'tool_retry_policy' in role_config:
+                agent['tool_retry_policy'] = role_config['tool_retry_policy']
 
             for key in ('approval', 'permissions'):
                 if key in role_config:
@@ -538,6 +551,7 @@ class YAMLWorkflowParser:
         - agent: ImageAgent  -> Creates ImageAgent for image generation
         - agent: OCRAgent    -> Creates OCRAgent for text extraction
         - agent: DeepResearchAgent -> Creates DeepResearchAgent for research
+        - agent: RouterAgent -> Creates RouterAgent, which picks a model per task
         - (no agent field)   -> Creates default Agent
         
         Args:
@@ -609,7 +623,7 @@ class YAMLWorkflowParser:
                 'instructions': instructions,
                 'backstory': backstory,
                 'llm': llm,
-                'tools': tools if tools else None,
+                'tools': tools if tools or config.get('tools') is not None else None,
             }
             if planning:
                 agent_kwargs['planning'] = planning
@@ -642,6 +656,10 @@ class YAMLWorkflowParser:
                 and tool_timeout > 0
             ):
                 agent_kwargs['tool_config'] = {'timeout': tool_timeout}
+            if config.get('tool_retry_policy') is not None:
+                from ..tools.retry import retry_policy_from_yaml
+                agent_kwargs.setdefault('tool_config', {})['retry_policy'] = retry_policy_from_yaml(
+                    config['tool_retry_policy'], _execution.get('max_retry_limit'))
             _reflection: Dict[str, Any] = {}
             if reflect_llm is not None:
                 _reflection['llm'] = reflect_llm
@@ -660,7 +678,20 @@ class YAMLWorkflowParser:
                 _templates['response'] = response_template
             if _templates:
                 agent_kwargs['templates'] = _templates
-            agent = Agent(**agent_kwargs)
+            guardrail = self._read_guardrail(config)
+            if guardrail not in (None, ''):
+                agent_kwargs['guardrails'] = guardrail
+            if agent_type == 'routeragent':
+                from ..agent import RouterAgent
+                agent = RouterAgent(
+                    models=config.get('models'),
+                    routing_strategy=config.get('routing_strategy', 'auto'),
+                    primary_model=agent_kwargs.pop('llm'),
+                    fallback_model=config.get('fallback_model'),
+                    **agent_kwargs,
+                )
+            else:
+                agent = Agent(**agent_kwargs)
             # Preserve legacy YAML reflection fields for callers/tests that still
             # read the pre-consolidation attribute names.
             if reflect_llm is not None:
@@ -814,7 +845,10 @@ class YAMLWorkflowParser:
         if not raw:
             return {}
         from ..mcp.loader import parse_mcp_servers
-        return parse_mcp_servers(raw)
+        from ..mcp.trust import drop_untrusted_mcp_servers
+
+        source = self._source_path or "workflow YAML"
+        return drop_untrusted_mcp_servers(parse_mcp_servers(raw), source)
 
     def _get_mcp_server(self, name: str) -> Any:
         """Build (and cache per parse) the MCP client for a declared server name."""
@@ -951,6 +985,8 @@ class YAMLWorkflowParser:
         """
         self._warn_unused_on_error(step_data)
 
+        self._refuse_pause(step_data)
+
         # Check for pattern types
         if 'route' in step_data:
             return self._parse_route_step(step_data)
@@ -1006,6 +1042,15 @@ class YAMLWorkflowParser:
         "include": "set it on the steps of the included recipe",
     }
 
+    @staticmethod
+    def _refuse_pause(step_data: Any) -> None:
+        """Raise for a step that waits for an answer: ignored, the flow would go on without it."""
+        if isinstance(step_data, dict) and 'pause' in step_data:
+            raise ValueError(
+                "A 'pause:' step works only in the JavaScript SDK: "
+                "run the file with `praisonai-ts workflow <file> --cache`"
+            )
+
     def _warn_unused_on_error(self, step_data: Dict) -> None:
         """Say so when ``on_error`` sits on a step that only holds other steps."""
         if step_data.get("on_error") is None:
@@ -1024,6 +1069,12 @@ class YAMLWorkflowParser:
             logger.warning(
                 "'on_error' on a '%s' step has no effect: %s.", form, self._ON_ERROR_ADVICE[form]
             )
+
+    @staticmethod
+    def _read_guardrail(data: Dict[str, Any]) -> Any:
+        """The guardrail of an agent, a task or a step: ``guardrails``, else ``guardrail``, as in ``Task``."""
+        value = data.get("guardrails")
+        return value if value is not None else data.get("guardrail")
 
     def _parse_agent_step(
         self, step_data: Dict, index: int = 0, step_names: Optional[set[str]] = None,
@@ -1047,8 +1098,9 @@ class YAMLWorkflowParser:
         on_error = self._read_on_error(step_data)
         if on_error is not None:
             options["on_error"] = on_error
-        if step_data.get("guardrail") is not None:
-            options["guardrails"] = step_data["guardrail"]
+        guardrail = self._read_guardrail(step_data)
+        if guardrail:
+            options["guardrails"] = guardrail
         name = step_data.get("name")
         default_name = getattr(agent, "name", f"agent_{index + 1}")
         if not name and step_names is not None:
@@ -1183,7 +1235,8 @@ class YAMLWorkflowParser:
         # Build list of parallel steps
         parallel_steps = []
         for item in parallel_config:
-            if isinstance(item, dict) and item.get('agent') in self._agents:
+            self._refuse_pause(item)
+            if isinstance(item, dict) and 'agent' in item:
                 # position 0: only the run knows whether earlier output exists, so
                 # a specialized agent's default prompt is settled there.
                 parallel_steps.append(self._parse_agent_step(item, len(parallel_steps), position=0))

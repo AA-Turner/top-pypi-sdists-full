@@ -885,8 +885,8 @@ def seed_scenarios_from_registry(
     Each case's ``input`` and ``kwargs`` are recorded as a call to the
     registered function would record them, under the trace function key
     a run selects by, with the case's ``description`` and optional
-    ``name``, ``sandboxes``, ``trigger``, ``data``, ``categoryIds``, and
-    ``externalId``. A case with an ``externalId`` already seeded for the
+    ``name``, ``sandboxes``, ``sandboxModes``, ``trigger``, ``data``,
+    ``categoryIds``, and ``externalId``. A case with an ``externalId`` already seeded for the
     function updates that scenario instead of adding one. A case with
     neither ``input`` nor ``kwargs`` is saved with no input yet. Earlier
     versions of the SDK read that as a call with no arguments, which is now
@@ -900,6 +900,7 @@ def seed_scenarios_from_registry(
             name=scenario.get("name"),
             description=scenario["description"],
             sandboxes=scenario.get("sandboxes"),
+            sandbox_modes=scenario.get("sandboxModes"),
             trigger=scenario.get("trigger"),
             data=scenario.get("data"),
             category_ids=scenario.get("categoryIds"),
@@ -1036,7 +1037,9 @@ def _seed_parser(registry: ScenarioRegistry) -> argparse.ArgumentParser:
             "the run starts in, never what the agent did or should do), plus "
             "optional "
             '"name", "input" array, "kwargs", "sandboxes" (each sandbox\'s '
-            'starting state, by sandbox name), "trigger", "data", and '
+            'starting state, by sandbox name), "sandboxModes" (the sandboxes '
+            "it runs with, by sandbox name: a mode name, or true for the "
+            'default mode), "trigger", "data", and '
             '"categoryIds", and "externalId" (your own stable name for the '
             "scenario: seeding the same one again updates it instead of adding "
             "another). A case can also be a plain string, which is its "

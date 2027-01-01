@@ -215,10 +215,11 @@ CI_IMAGE_GROUPS       = dev docs clang-rt nats
 # Ubuntu 26.10 is the bench image: its base also installs the bench group
 # (GCC 16, bootstrap.toml [bench.apt]). The other bases keep the default.
 CI_IMAGE_BASE_GROUPS  = ubuntu:26.10=dev,docs,clang-rt,nats,bench \
-                        almalinux:8=pkg-smoke
+                        almalinux:8=pkg-smoke,pkg-smoke-epel
 # AlmaLinux 8 stands in for a user's machine in the package smoke, so it gets
 # the consumer's toolchain and nothing else: a tool the image has and a user
-# lacks would hide a dependency our packages forgot to name.
+# lacks would hide a dependency our packages forgot to name. FTXUI is there
+# for the C++ 415 project's TUI, and none of our packages could need it.
 CI_IMAGE_BASE_SMOKE   = almalinux:8=package-smoke-image
 CI_IMAGE_LANDING      = branch
 CI_IMAGE_SMOKE_TARGET = build
@@ -276,8 +277,9 @@ STOCK_PULL          = STOCK_REGISTRY=$(STOCK_REGISTRY) \
                       STOCK_MIRROR=$(STOCK_MIRROR) bash scripts/stock-pull.sh
 
 # The uv pin, read from pyproject.toml's [tool.uv] required-version by the
-# script that gates it -- one parser for one declaration (doppler#1940).
-UV_VERSION          ?= $(shell $(PY3) scripts/check_uv_pin.py --print-version)
+# script its gate asks too -- one parser for one declaration (doppler#1940).
+# Shell, because install-deps needs the pin where there is no Python yet.
+UV_VERSION          ?= $(shell sh scripts/uv-pin.sh)
 EXAMPLES_DOCKERFILE := deploy/docker/Dockerfile.examples
 NPROC       ?= $(shell nproc 2>/dev/null || \
                        sysctl -n hw.logicalcpu 2>/dev/null || echo 4)
@@ -348,12 +350,16 @@ BENCH_GOALS := $(filter $(BENCH_GATED_GOALS),$(MAKECMDGOALS))
 # brings one; --no-project, so the question creates no .venv, and --no-config,
 # so a uv that is not at the pin answers too: winget installs the newest, and
 # reading pyproject.toml's required-version it would refuse. Only Windows
-# pays for the trial run. Everything below the probe uses PY3.
+# pays for the trial run. A python3 that is missing or cannot read
+# pyproject.toml (older than 3.11, no tomli) hands the question to uv, in
+# scripts/newer-python.sh (#4249). Everything below the probe uses PY3.
 _PY_UV := $(call _sh_path,$(or $(UV),uv))
 _PY_BOOT := python3
+_PY_TOML := UV="$(_PY_UV)" sh scripts/newer-python.sh
 ifeq ($(OS),Windows_NT)
 ifneq ($(shell python3 -c "print(1)" 2>/dev/null),1)
 _PY_BOOT := $(_PY_UV) run --no-config --no-project python
+_PY_TOML := $(_PY_BOOT)
 # Stop here: `command -v python3` below would take the stub for a Python.
 ifeq ($(or $(JUST_BUILDIT_PYTHON),$(PYTHON_EXECUTABLE),\
     $(shell command -v $(_PY_UV) 2>/dev/null)),)
@@ -363,10 +369,10 @@ endif
 endif
 endif
 ifeq ($(origin UV_PYTHON),undefined)
-UV_PYTHON := $(if $(BENCH_GOALS),$(shell $(_PY_BOOT) scripts/python_versions.py \
+UV_PYTHON := $(if $(BENCH_GOALS),$(shell $(_PY_TOML) scripts/python_versions.py \
     --bench --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)" 2>/dev/null))
 ifeq ($(UV_PYTHON),)
-UV_PYTHON := $(shell $(_PY_BOOT) scripts/python_versions.py --dev \
+UV_PYTHON := $(shell $(_PY_TOML) scripts/python_versions.py --dev \
     --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)")
 endif
 endif
@@ -442,7 +448,7 @@ _ANY_UV_GOALS := $(_NO_PY_GOALS) help clean install-deps install-uv-pin \
 ifeq ($(OS)_$(UV_PYTHON_ARCH),Windows_NT_aarch64)
 ifneq ($(or $(filter-out $(_ANY_UV_GOALS),$(MAKECMDGOALS)),\
     $(if $(MAKECMDGOALS),,all)),)
-_ARM_PY_FIRST := $(shell env -u UV_PYTHON $(_PY_BOOT) scripts/python_versions.py \
+_ARM_PY_FIRST := $(shell unset UV_PYTHON; $(_PY_TOML) scripts/python_versions.py \
     --first-on win_arm64 --python "$(UV_PYTHON)")
 ifneq ($(_ARM_PY_FIRST),)
 $(error Python $(UV_PYTHON) cannot be used for an ARM64 Windows build: NumPy \
@@ -463,7 +469,7 @@ _PATH_SEP := $(if $(and $(filter Windows_NT,$(OS)),\
 # nested make skips it instead of waiting out uv again (#3824). By the
 # script's exit code, read through `||` because make 3.81 (macOS) has no
 # .SHELLSTATUS; the marker can be no directory, as no path starts `?`.
-_UV_PIN_DIR := $(shell sh scripts/uv-at-pin.sh '$(_PY_BOOT)' '$(_PATH_SEP)' \
+_UV_PIN_DIR := $(shell sh scripts/uv-at-pin.sh '$(_PATH_SEP)' \
     || echo '?failed')
 ifeq ($(_UV_PIN_DIR),?failed)
 _UV_PIN_DIR :=
@@ -656,7 +662,7 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                pipefail-readers \
                header-example-arity \
                wfm-enum-tables fmod-fold lgamma-reentrant full-scale \
-               bench-timer bare-libm gnu-flags workflow-tag-triggers \
+               bench-timer bare-libm stop-handler gnu-flags workflow-tag-triggers \
                version-literals text-encoding cmake-script-policy \
                test-registration \
                complex-include \
@@ -893,6 +899,12 @@ LINT_tlm-name-join = $(UV) run python scripts/check_tlm_name_join.py
 # doppler's own CMake project by DERIVING the owning project(), because a
 # separate project in the tree never sees DP_MATH_LIBRARY.
 LINT_bare-libm = $(UV) run python scripts/check_bare_libm.py
+
+# One place installs a handler for Ctrl+C and the other stop signals,
+# native/src/dp_interrupt.c: a second one either swallows the signal, and a
+# blocked wait never ends, or is replaced and never runs. Read are the library,
+# the examples and the docs' code. No exceptions file.
+LINT_stop-handler = $(UV) run python scripts/check_stop_handler.py
 
 # A GCC-style flag in target_compile_options() is silently dropped by
 # clang-cl; dp_gnu_compile_options() spells it for either driver (#1360).
@@ -1328,12 +1340,19 @@ NOT_HERE_NOTE = n=$$($(CTEST) --test-dir $(BUILD_DIR) -N -L not_here \
                     echo "  though the percentage above counts them; each"; \
                     echo "  prints why (ctest -L not_here -V)."; \
                 fi
+# Seconds a test may take before ctest ends it and names it. One that hung took
+# CI's macOS job with it for 90 minutes and left no output. The slowest takes
+# 158 s in CI. Not on the sanitizer and coverage runs: there a sound test takes
+# up to 2744 s.
+CTEST_TIMEOUT ?= 600
 TEST_CMD      = $(NATS_LEAK) $(LEAK_CHECK) --ctest -- \
                     $(CTEST) --test-dir $(BUILD_DIR) --output-on-failure \
+                    --timeout $(CTEST_TIMEOUT) \
                     $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT); \
                 rc=$$?; $(NOT_HERE_NOTE); exit $$rc
 TEST_FAST_CMD = $(NATS_LEAK) $(LEAK_CHECK) --ctest -- \
                     $(CTEST) --test-dir $(BUILD_DIR) --output-on-failure \
+                    --timeout $(CTEST_TIMEOUT) \
                     --stop-on-failure $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT); \
                 rc=$$?; $(NOT_HERE_NOTE); exit $$rc
 # The SELECTION must match CI's exactly, or `make test-python` means one thing
@@ -1575,7 +1594,7 @@ GATES_DEPS    = lint lint-dft-isolation changelog-check release-notes-size-check
                 drift-check doxygen-check docs-check \
                 gen-c-api-check \
                 validate-check \
-                test-all test-sweep test-stubs test-snippets \
+                test-all test-sweep pool-wait-check test-stubs test-snippets \
                 test-rust bench-run-check bench-labels-pr-check \
                 abi-check link-check installed-headers-check \
                 cxx-headers-check namespace-check \
@@ -1858,6 +1877,7 @@ DOCS_PREPARE = @rm -f zensical.toml && $(UV) run python scripts/check_docs_pytho
 # standard's — one implementation again, which is what criterion 5 asked for.
 define DOCS_CHECK_PRE_CMDS
 $(UV) run python scripts/bench_report.py --page --out docs/benchmarks.md --check
+$(UV) run python scripts/bench_board.py page --check
 $(UV) run python scripts/check_docstring_coverage.py --check
 $(UV) run python scripts/check_wfmgen_flag_docs.py
 $(UV) run python scripts/gen_example_projects.py --check
@@ -2592,7 +2612,8 @@ endef
 # Named here so they land in `.PHONY` and in generated `help`, and so the same
 # gates cover them: criterion 2 is "help lists EVERY target", not "every
 # standard target" — a local target help omits is exactly as invisible.
-LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
+LOCAL_TARGETS = specan record-demo pool-wait-count \
+                pool-wait-check pool-wait-table pool-record-write acq-surface-record \
                 lint-commit-hostnames lint-commit-hostname-message \
                 lint-tracked-hostnames \
                 corr2d-hypotheses-record \
@@ -2665,7 +2686,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 container-mount-check \
                 cargo-lock-check design-pages-check evidence-check \
                 wfmgen-flag-matrix \
-                gallery-scripts-check user-docs-check surface-check ber-names-check bench-commits-check \
+                gallery-scripts-check user-docs-check user-first-check surface-check ber-names-check bench-commits-check \
                 bench-assemble \
                 spine-check \
                 nats-vendor-fresh-check nats-vendor-flags-check \
@@ -2674,11 +2695,11 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 wheel-check wheel-smoke release-smoke release-smoke-pypi \
                 check-wheel-tags release-wheel-tags \
                 vendor-notices-check vendor-notices-write check-artifact-licenses \
-                release-smoke-packages consumer-walk docs-walk docs-walk-docker \
-                bench-python bench-rx bench-rx-threads bench-fft-split-sweep bench-fft-alone-sweep \
-                bench-fft-gather64-sweep \
+                release-smoke-packages consumer-walk rpm-walk docs-walk docs-walk-docker \
+                bench-python bench-pool bench-chunk-size bench-rx bench-rx-threads bench-fft-split-sweep bench-fft-alone-sweep \
+                bench-fft-gather-sweep bench-fft-gather64-sweep \
                 bench-preflight bench-interleaved bench-interpreter bench-levels bench-levels-table bench-ab bench-ab-replay bench-publish \
-                bench-docs \
+                bench-docs bench-board bench-board-docs \
                 bench-labels-fix \
                 bench-stream bench-report bench-restamp \
                 docker-runtime docker-sdk docker-downstream docker-stream \
@@ -2796,7 +2817,7 @@ lint: tests-ssot characterization-check validation-report-check changelog-check 
       container-mount-check cargo-lock-check lint-dft-isolation \
       instrumented-sweep-check mem-guard-check \
       design-pages-check evidence-check \
-      gallery-scripts-check user-docs-check \
+      gallery-scripts-check user-docs-check user-first-check \
       spine-check \
       surface-check ber-names-check bench-commits-check validate-spellings-check \
       limits-tests-check \
@@ -3001,7 +3022,9 @@ installed-headers-check: build ## Verify installed headers declare only what the
 #      checks no consumer's include reaches;
 #   2. a C++ program that includes the headers bare, hands std::complex
 #      buffers over by pointer and passes one complex BY VALUE both ways,
-#      prints exactly what its C twin prints.
+#      prints exactly what its C twin prints; and own.cpp holds what
+#      doppler/dp_own.hpp promises (doppler#4253), with the warnings for
+#      converting arguments on.
 #
 # The C++ compilers are driven directly, never through CMake: adding CXX to
 # the project would make every configure need one, to test a header.
@@ -3029,10 +3052,17 @@ cxx-headers-check: build ## Verify installed headers parse as C++, and a C++ con
 	     && [ -s "$$t/cxx.out" ] \
 	     && cmp "$$t/c.out" "$$t/cxx.out" \
 	     || { echo "cxx-headers-check: FAIL -- the C++ consumer built" \
-	               "with $$c does not match its C twin"; rc=1; }; \
+	               "with $$c does not match its C twin"; rc=1; break; }; \
+	   $$c -std=$(CXX_HEADER_STD) -Wall -Wextra -Wconversion \
+	       -Wsign-conversion -Werror $$d/own.cpp \
+	       -Inative/inc -I$(BUILD_DIR)/native/inc \
+	       $(BUILD_DIR)/libdoppler.a -lm -lpthread -o "$$t/own" \
+	     && "$$t/own" \
+	     || { echo "cxx-headers-check: FAIL -- own.cpp with $$c"; rc=1; }; \
 	 done; \
 	 [ $$rc -ne 0 ] || echo "cxx-headers-check: OK -- the C++ consumer" \
-	     "matches its C twin under $(CXX_HEADER_COMPILERS)."; \
+	     "matches its C twin, and dp_own.hpp owns, under" \
+	     "$(CXX_HEADER_COMPILERS)."; \
 	 rm -rf "$$t"; exit $$rc
 
 # symbol-prefix-check's other half (#4099): what the headers DECLARE. Every
@@ -3350,6 +3380,34 @@ record-demo: ## Re-record the specan demo frames (docs/specan/frames.json)
 	    --frames 120 --rbw 4000 \
 	    -o docs/specan/frames.json
 
+# How long a pool takes to hold a satellite: drawn moments at both carriers,
+# a line a satellite in build/pool-wait/. To split it over machines, give each
+# its own FIRST and MOMENTS and bring the files together. A file names the last
+# commit that changed the library, which is what was measured. The guide's 300
+# moments a carrier take about 3.7 hours on one 16-thread x86-64 machine.
+FIRST ?= 1
+pool-wait-count: ## Count how long a pool takes to hold a satellite (FIRST=1 MOMENTS=300: that many drawn moments, from that one)
+	@$(MAKE) --no-print-directory build \
+	    BUILD_TARGET=validate_async_dsss_pool_scene
+	@set -e; mkdir -p $(BUILD_DIR)/pool-wait; for fc in 2.2 2.8; do \
+	    f=$(BUILD_DIR)/pool-wait/$$fc-$(FIRST).csv; \
+	    echo "# commit $$(git log -1 --abbrev=9 --format=%h -- \
+	        'native/src/*.c' 'native/inc/*.h')$$(git diff --quiet HEAD || echo -dirty)" > $$f; \
+	    $(BUILD_DIR)/native/validation/validate_async_dsss_pool_scene \
+	        --count $(or $(MOMENTS),300) --first $(FIRST) --carrier $$fc \
+	        >> $$f; done
+
+# It can fail, and by itself: the busiest of the drawn moments against the
+# guide's own share. Not in `--check`, because nearly all its time is making
+# the signals; CI's nightly run has it.
+pool-wait-check: ## Fail if a pool holds the satellites of busy moments later than the guide says
+	@$(MAKE) --no-print-directory build \
+	    BUILD_TARGET=validate_async_dsss_pool_scene
+	$(BUILD_DIR)/native/validation/validate_async_dsss_pool_scene --check-count
+
+pool-wait-table: ## Write the guide's table from the counts in build/pool-wait/
+	$(UV) run python scripts/pool_wait_table.py --write
+
 pool-record-write: ## Re-render the async DSSS pool's record blocks from its data
 	$(UV) run python docs/design/async-dsss-receiver-measurements/record.py \
 	    --write
@@ -3466,7 +3524,6 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/wlan_presets_demo.py \
     src/doppler/examples/dsss_burst_receiver_demo.py \
     src/doppler/examples/dsss_burst_ber_demo.py \
-    src/doppler/examples/async_dsss_receiver_415_demo.py \
     src/doppler/examples/async_dsss_receiver_lifecycle.py \
     src/doppler/examples/async_dsss_pool_scene.py \
     src/doppler/examples/async_dsss_pool_demo.py \
@@ -3534,6 +3591,13 @@ ber-names-check: ## Every error-rate tool in C is bound, and the guide names it
 user-docs-check: ## Verify every class has API, guide and example, and every example a gallery decision
 	@$(UV) run python scripts/check_user_docs.py --base $(USER_DOCS_BASE) \
 	     $(USER_DOCS_FLAGS) $(GALLERY_SCRIPTS)
+
+# What a user meets first (doc-examples.md, #4255): constructors with a short
+# call, names instead of the 415 headers' numbers, example projects CI builds,
+# short examples. Today's exceptions are in scripts/.user-first-exempt, which
+# only shrinks.
+user-first-check: ## Verify that calls, numbers, projects and examples are what a new user can use
+	@$(UV) run python scripts/check_user_first.py --base $(USER_DOCS_BASE)
 
 # The lifecycle card (docs/dev/contributing/adding-algorithms.md) as a
 # table: for each object the branch touches, which of the card's phases are
@@ -4305,7 +4369,8 @@ package-linux: ## Build the .deb and .rpm packages in the pinned packager image,
 # nothing and stops reaching a mirror that 404s mid-sync.
 #
 # The AlmaLinux 8 leg runs on a pinned image too (#2803): stock almalinux:8
-# plus the consumer's toolchain, bootstrap.toml's [pkg-smoke.dnf]. On stock,
+# plus the consumer's toolchain and FTXUI, bootstrap.toml's [pkg-smoke.dnf]
+# and [pkg-smoke-epel.dnf]. On stock,
 # 170 MB of repository metadata and 78 MB of compiler came from a mirror on
 # every run, and a slow one spent the leg's whole deadline.
 #
@@ -4416,6 +4481,26 @@ consumer-walk: ## Do what the docs tell a new .deb user to do, in a clean ubuntu
 	        -v "$(CURDIR)":/w:ro -w /w \
 	        $(CONSUMER_WALK_IMAGE) bash tests/install/consumer-walk.sh /w \
 	    || { echo "consumer-walk: FAILED (the line above says why)"; exit 1; }
+
+# The same for the .rpm packages: the C++ RPM consumer's page and README
+# (example-projects/rpm-consumer/ccsds-415), pasted into a clean Fedora and a
+# clean EL8. RPM_WALK_MODE=candidate installs what `make package-linux` built
+# and takes the project from this tree, before a release has either.
+RPM_WALK_IMAGES ?= $(STOCK_REGISTRY)/fedora:latest $(STOCK_REGISTRY)/almalinux:8
+RPM_WALK_MODE   ?= published
+rpm-walk: ## Do what the C++ RPM consumer's README says, in clean Fedora and EL8 containers (RPM_WALK_MODE=candidate|published)
+	@for d in $(RPM_WALK_IMAGES); do \
+	    echo ">> $$d"; \
+	    ./scripts/with-deadline.sh $(PKG_SMOKE_DEADLINE) 1 \
+	        env $(STOCK_PULL) $$d \
+	        || { echo "rpm-walk: could not pull $$d"; exit 1; }; \
+	    ./scripts/with-deadline.sh $(PKG_SMOKE_DEADLINE) 1 \
+	        docker run --rm --init --pull=never -e APT_STALL_CONFIG \
+	            -v "$(CURDIR)":/w:ro -w /w $$d \
+	        bash tests/install/rpm-walk.sh /w $(RPM_WALK_MODE) \
+	            /w/$(PKG_OUT_DIR) \
+	        || { echo "rpm-walk: FAILED in $$d (the line above says why)"; exit 1; }; \
+	 done
 
 # Walk every install path the docs name, from a blank machine, using the pages'
 # own commands (tests/install/docs-walk.sh extracts each from its page): pip
@@ -5088,6 +5173,7 @@ VALIDATE_C_OUT = $(BUILD_DIR)/validation-full
 test-sweep: ## Run the sweep validators' spot checks + report their times
 	@mkdir -p $(BUILD_DIR)
 	$(CTEST) --test-dir $(BUILD_DIR) --output-on-failure -L sweep \
+	    --timeout $(CTEST_TIMEOUT) \
 	    > $(BUILD_DIR)/sweep-ctest.log 2>&1; \
 	 rc=$$?; cat $(BUILD_DIR)/sweep-ctest.log; \
 	 if [ $$rc -ne 0 ]; then exit $$rc; fi
@@ -6064,14 +6150,17 @@ burst-pipeline-check: build ## Build+run example-projects/burst-pipeline against
 # The same shape, for the C++ receiver at the CCSDS 415.1-B-1 point
 # (example-projects/rpm-consumer/ccsds-415): every `make` command its
 # README shows, as written, against a scratch install
-# (tests/install/readme-commands.sh discovers them). Each run self-checks
-# (lock within the point's allocation, BER against the bound, no symbol
-# dropped, a complete capture, every probe recorded), and `make plot` runs
-# headless, so a change to the capture format that breaks the plotter
-# breaks here. The script's expected failures, the reproducers of known
-# defects the README does not show, must still fail. Then forced
-# whole-symbol slips (tests/install/rpm-consumer-slip.sh): the frames are
-# read across each and the slip reported, never blamed on the reader. It links statically only, as
+# (tests/install/readme-commands.sh discovers them). Each run checks that
+# the receiver locked, that a frame passed its CRC and that the capture is
+# complete, and `make plot` runs headless, so a change to the capture format
+# that breaks the plotter breaks here. The receiver's own claims, its error
+# rate among them, are held by the library's tests, not here. The README's
+# table has to be what the program prints
+# (tests/install/rpm-consumer-readme.sh). Then a receiver
+# that never locks (tests/install/rpm-consumer-unlocked.sh) fails and says
+# so. And the capture of a killed run (tests/install/rpm-consumer-cut.sh) is
+# refused in a sentence, not plotted.
+# It links statically only, as
 # from the -devel RPM; the RPM itself is built against on Fedora and EL8 by
 # package-linux-smoke.
 rpm-consumer-check: build ## Run every README command of example-projects/rpm-consumer/ccsds-415 against an install prefix
@@ -6081,11 +6170,14 @@ rpm-consumer-check: build ## Run every README command of example-projects/rpm-co
 	    PYTHON="$(DEV_RUN) python" MAKEFLAGS= \
 	    bash tests/install/readme-commands.sh \
 	        example-projects/rpm-consumer/ccsds-415 \
-	 && bash tests/install/rpm-consumer-slip.sh "$$t/b/ccsds415" "$$t/out" \
+	 && bash tests/install/rpm-consumer-readme.sh "$$t/b/ccsds415" "$$t/out" \
+	        example-projects/rpm-consumer/ccsds-415/README.md \
+	 && bash tests/install/rpm-consumer-unlocked.sh "$$t/b/ccsds415" "$$t/out" \
 	 && { n=$$(ls "$$t"/out/*.png 2>/dev/null | wc -l); [ "$$n" -eq 2 ] || { \
-	        echo "rpm-consumer-check: want 2 plots, got $$n"; exit 1; }; }; \
+	        echo "rpm-consumer-check: want 2 plots, got $$n"; exit 1; }; } \
+	 && bash tests/install/rpm-consumer-cut.sh "$$t/out" $(DEV_RUN) python; \
 	 rc=$$?; rm -rf "$$t"; \
-	 if [ $$rc -eq 0 ]; then echo "rpm-consumer-check: OK — every README command ran and checked itself, both carriers plotted, forced slips read across and reported"; fi; \
+	 if [ $$rc -eq 0 ]; then echo "rpm-consumer-check: OK — every README command ran and checked itself, both carriers plotted, a receiver that never locks fails and says so"; fi; \
 	 exit $$rc
 
 # The same shape as burst-pipeline-check, for the RTL-SDR front end the UNO Q
@@ -6390,7 +6482,7 @@ ci-run-check: ## ci-run gives a target the pinned uv inside the CI image (#3433)
 
 # Run by ci-run-check, inside the image: never on its own.
 ci-run-uv-probe: ## (inside the image, by ci-run-check) uv there is the pin
-	@pin=$$($(PY3) scripts/check_uv_pin.py --print-version); \
+	@pin=$$(sh scripts/uv-pin.sh); \
 	 v=$$(uv --version 2>/dev/null | awk '{print $$2}'); \
 	 if [ "$$v" != "$$pin" ]; then \
 	   echo "ci-run-check: uv inside the CI image is '$$v', not $$pin"; \
@@ -6731,7 +6823,8 @@ test-examples-python: ## Run the Python example gate (requires pyext)
 	    -m "examples and not examples_serial and not examples_wallclock" \
 	    -q -n auto \
 	    $(PYTEST_ARGS) src/doppler/tests/test_examples.py \
-	    src/doppler/tests/test_c_example_pairs.py
+	    src/doppler/tests/test_c_example_pairs.py \
+	    src/doppler/interrupt/tests/test_ctrl_c.py
 	@# Exit 5 is pytest's "no tests collected", which is what an EMPTY
 	@# .examples-serial produces -- every item deselected. That is the
 	@# registry doing its job (the constraint was fixed and the line
@@ -6750,7 +6843,8 @@ test-examples-python: ## Run the Python example gate (requires pyext)
 	@# a subprocess under a time limit that sharing the machine can break.
 	@# Never empty while the C-twin pairs exist, so exit 5 here is a failure.
 	@$(LEAK_CHECK) -- $(UV) run pytest -m "examples and examples_wallclock" \
-	     -q $(PYTEST_ARGS) src/doppler/tests/test_c_example_pairs.py
+	     -q $(PYTEST_ARGS) src/doppler/tests/test_c_example_pairs.py \
+	     src/doppler/interrupt/tests/test_ctrl_c.py
 	@$(MAKE) --no-print-directory test-example-downstream-python
 
 # The Python half of the downstream example: build its extension against the
@@ -6815,6 +6909,10 @@ bench-fft-alone-sweep: ## Print where FFT execute_many's few adjacent CF32 colum
 	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft_core
 	DP_FFT_ALONE_SWEEP=1 $(BUILD_DIR)/native/src/fft/bench_fft_core
 
+bench-fft-gather-sweep: ## Print FFT execute_many's CF32 column time at every gather width, 1 to 64 (DP_FFT_MANY_GATHER)
+	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft_core
+	DP_FFT_GATHER_SWEEP=1 $(BUILD_DIR)/native/src/fft/bench_fft_core
+
 bench-fft-gather64-sweep: ## Print how FFT2D CF64 time depends on the columns gathered side by side (DP_FFT_MANY_GATHER64_BYTES)
 	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft2d_core
 	DP_FFT_GATHER64_SWEEP=1 $(BUILD_DIR)/native/src/fft2d/bench_fft2d_core
@@ -6825,6 +6923,16 @@ bench-rx-threads: ## Print the AsyncDsssReceiver search's slowest pushes, wall a
 	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_async_dsss_receiver_core
 	DP_RX_THREADS="$(or $(THREADS),1 2 4 all)" DP_RX_THREADS_ROUNDS="$(ROUNDS)" \
 	  $(BUILD_DIR)/native/src/async_dsss_receiver/bench_async_dsss_receiver_core
+
+# Not a published row either: the tables in docs/guide/chunking.md and
+# docs/design/chunked-stream.md.
+bench-chunk-size: ## Print the speed and memory of a read, tune and write loop at each chunk size (SOURCE=composer: of Composer.stream() alone; SAMPLES=N: a shorter signal)
+	$(UV) run python scripts/bench_chunk_size.py $(if $(SOURCE),--source $(SOURCE)) $(if $(SAMPLES),--samples $(SAMPLES))
+
+bench-pool: ## Time the pool on a typical and a practical worst moment (MOMENTS=N: the spread over N drawn moments)
+	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_async_dsss_pool_core
+	$(BUILD_DIR)/native/src/async_dsss_pool/bench_async_dsss_pool_core \
+	  $(if $(MOMENTS),--moments $(MOMENTS),--quick)
 
 bench-rx: ## Time the AsyncDsssReceiver alone: tracking and searching at 415.1-B-1
 	@$(MAKE) -s bench BENCH_ARGS="--c-only async_dsss_receiver"
@@ -6970,6 +7078,20 @@ bench-levels: ## Measure C rows with more than one per-start level (VARIANT=port
 
 bench-docs: ## Render docs/benchmarks.md from the published numbers
 	$(UV) run python scripts/bench_report.py --page --out docs/benchmarks.md
+	@$(MAKE) -s bench-board-docs
+
+# The small Arm board's own set (#4274): the building blocks, in the build a
+# release ships. It runs ON the board and needs no uv.
+bench-board: ## On the UNO Q: measure the building blocks (VERSION=X.Y.Z)
+ifndef VERSION
+	@echo "usage: make bench-board VERSION=X.Y.Z   (on the board)"; exit 1
+endif
+	$(PY3) scripts/bench_board.py measure $(VERSION) \
+	    $(if $(ROUNDS),--rounds $(ROUNDS),)
+
+bench-board-docs: ## Draw the UNO Q page's table from the board's committed measurements
+	$(UV) run python scripts/bench_board.py page
+	$(UV) run python scripts/gen_example_projects.py --write
 
 # The label gate's housekeeping (#2372): delete the legacy-units entries and
 # exempt lines it refuses only because they are no longer needed -- a row

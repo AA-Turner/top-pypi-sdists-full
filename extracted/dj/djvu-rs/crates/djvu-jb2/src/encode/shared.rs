@@ -14,6 +14,9 @@ pub(super) const SHARED_DICT_PIXEL_BUDGET: usize = 4 * 1024 * 1024;
 ///
 /// The Djbz contains no positioning information — symbols are abstract
 /// glyph bitmaps, not blits. The page Sjbz alone places them.
+///
+/// A symbol width or height above 262 142 pixels is clamped in the stream
+/// (see [`encode_jb2`]).
 pub fn encode_jb2_djbz(symbols: &[Bitmap]) -> Vec<u8> {
     let mut zp = ZpEncoder::new();
     let mut record_type_ctx = NumContext::new();
@@ -87,6 +90,7 @@ pub fn cluster_shared_symbols_from_refs(pages: &[&Bitmap], page_threshold: usize
 ///
 /// Provided for corpus benchmarking — most callers want
 /// [`cluster_shared_symbols`].
+#[doc(hidden)]
 pub fn cluster_shared_symbols_tunable(
     pages: &[Bitmap],
     page_threshold: usize,
@@ -253,7 +257,7 @@ pub(super) fn cluster_impl(pages: &[&Bitmap], page_threshold: usize) -> Vec<Bitm
     promoted.into_iter().map(|c| c.rep).collect()
 }
 
-/// JB2_DICT_ORDER probe (diagnostic-only): three orderings of the same
+/// **Experimental:** JB2_DICT_ORDER probe (diagnostic-only): three orderings of the same
 /// byte-exact shared-symbol set [`cluster_shared_symbols`] produces, for
 /// measuring whether dictionary index assignment affects `Sjbz`/`Djbz` size.
 ///
@@ -281,7 +285,7 @@ pub struct DictOrderVariants {
     pub by_bucket: Vec<Bitmap>,
 }
 
-/// Build the three [`DictOrderVariants`] orderings from the same byte-exact
+/// **Experimental:** Build the three [`DictOrderVariants`] orderings from the same byte-exact
 /// clustering pass [`cluster_shared_symbols`] runs. Mirrors that function's
 /// dedup + pixel-budget trim exactly (so the *set* of promoted symbols is
 /// identical to what the shipped encoder would use) and only changes what

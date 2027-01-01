@@ -241,6 +241,7 @@ class AttrTypeFactory(Factory):
         forward: bool = False,
         circular: bool = False,
         reference: int = 0,
+        facets: tuple[tuple[str, Any], ...] = (),
         prefix: str = "attr_",
         **kwargs: Any,
     ) -> AttrType:
@@ -254,6 +255,7 @@ class AttrTypeFactory(Factory):
             circular=circular,
             forward=forward,
             reference=reference,
+            facets=facets,
         )
 
     @classmethod
@@ -400,13 +402,14 @@ class XmlVarFactory(Factory):
         required: bool = False,
         nillable: bool = False,
         sequence: int | None = None,
-        list_element: bool = False,
         default: Any | None = None,
         empty_value: str | None = None,
         xml_type: str = XmlType.ELEMENT,
         namespaces: Sequence[str] | None = None,
         elements: dict[str, XmlVar] | None = None,
         wildcards: Sequence[XmlVar] | None = None,
+        id: bool = False,
+        idref: bool = False,
         prefix: str = "field_",
         **kwargs: Any,
     ) -> XmlVar:
@@ -441,13 +444,14 @@ class XmlVarFactory(Factory):
             nillable=nillable,
             sequence=sequence,
             process_contents="strict",
-            list_element=list_element,
             default=default,
             empty_value=empty_value,
             xml_type=xml_type,
             namespaces=namespaces,
             elements=elements,
             wildcards=wildcards,
+            id=id,
+            idref=idref,
         )
 
 

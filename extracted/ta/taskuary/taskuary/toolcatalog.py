@@ -441,7 +441,7 @@ CHIP_TOOL = {'defer': 'task.defer', 'continue': 'agent.continue', 'test_connecti
 # ...and the buttons that are the page's alone: each answers the screen it is on, never a sentence (a test holds every
 # button in buttons.json to one of the three)
 PAGE_ONLY = {'signin_code': "his code from a CLI's sign-in page - a sign-in is his alone, never an agent's", 'browser_back': "the browser view's own history - the agent drives its tab with the browser tool", 'browser_forward': "the browser view's own history - the agent drives its tab with the browser tool", 'browser_reload': "the browser view's own reload - the agent drives its tab with the browser tool", 'new_task': "the page's own New task - the model makes one with task.create_from_text", 'fix': "wears the failure's own fix", 'try_again': 'repeats the press it stands under', 'trust_start': "a refused start's own way on - the owner's word on a stranger, never the model's", 'walk_here': 'the walk handed to a phone chat, brought back to the desk',
-             'review_changes': "opens the agent's diff", 'back': "the walk's step up the list - the row above the one on the table; button.light back brings it up",
+             'review_changes': "opens the agent's diff", 'back': "the walk's step back - what was on the table just before this; button.light back brings it up",
              'new_task': 'the model makes one with task.create_from_text; naming the button too pushed the index over its cap',
              'report_bug': 'a failure the app cannot fix opens the bug report, which the owner reads before it goes',
              'attach': "opens the file picker on the draft - a file is the owner's to choose",
@@ -565,7 +565,7 @@ READS = {
     'app.find':         ('bring ANYTHING in the app up by words - a setting, a connector card (the catalogue\'s and the owner\'s own, by name), a '
                          'page, a report or workflow, a document: `query`, the words that name it ("sound", "signature", "second outlook"). '
                          'It returns the best candidates with their links: link the one that fits, [its name](its link), and it opens'),
-    'task.read':        'everything on one task - its summary, status, the messages on it, what agents said and did. `ref`: TQ-0401 (or `id`)',
+    'task.read':        'everything on one task - its status, messages, and its agent\'s whole chat. `ref`: TQ-0401 (or `id`)',
     'timeline.search':  ('find messages anywhere in the history, however old - takes the same SELECT fields below, plus `limit`; here '
                          '`contains` matches the subject, the sender AND the body, best match first. Returns m-numbers, refs, senders, '
                          'subjects and dates - the owner\'s own sent mail too, marked "you (sent)": "did I answer it" is a search; '

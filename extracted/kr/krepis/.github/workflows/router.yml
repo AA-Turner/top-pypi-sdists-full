@@ -1,0 +1,34 @@
+name: Router
+
+# The test of the program in router/. It runs on every change, since a required check that doesn't start holds a change up for
+# good, and does its work only when router/ changed. publish.yml builds the program again on the release's tag.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  merge_group:
+
+jobs:
+  test:
+    name: krepis-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changed
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: git diff --quiet "$BASE...HEAD" -- router .github/workflows/router.yml || echo "yes=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.changed.outputs.yes
+        working-directory: router
+        run: |
+          cargo fmt --check
+          cargo clippy --release --locked --all-targets -- --deny warnings
+          cargo test --release --locked
+      - if: steps.changed.outputs.yes && github.event_name == 'pull_request'
+        run: router/build.sh

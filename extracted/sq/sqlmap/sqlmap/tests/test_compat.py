@@ -1,26 +1,28 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Tests for lib/core/compat.py -- cross-version compatibility utilities,
-including WichmannHill RNG, patchHeaders, cmp_to_key, LooseVersion,
+including WichmannHill RNG, patchHeaders, LooseVersion,
 MixedWriteTextIO, and _codecs_open.
 """
 
 import io
 import os
+import socket
 import sys
 import tempfile
 import unittest
+from wsgiref.simple_server import make_server
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _testutils import bootstrap
 bootstrap()
 
 from lib.core.compat import (WichmannHill, patchHeaders, cmp, choose_boundary,
-                              round, cmp_to_key, LooseVersion, _is_write_mode,
+                              round, LooseVersion, _is_write_mode,
                               MixedWriteTextIO, _codecs_open)
 
 
@@ -114,6 +116,22 @@ class TestWichmannHill(unittest.TestCase):
             r.setstate((999, (1, 1, 1), None))
 
 
+class TestServerStart(unittest.TestCase):
+    def test_no_reverse_lookup(self):
+        # (e.g.) REST API needed more than 30 seconds to start on macOS
+        def getfqdn(*args):
+            raise AssertionError("reverse DNS lookup")
+
+        saved, socket.getfqdn = socket.getfqdn, getfqdn
+        try:
+            server = make_server("127.0.0.1", 0, None)
+            server.server_close()
+        finally:
+            socket.getfqdn = saved
+        self.assertEqual(server.server_name, "127.0.0.1")
+        self.assertEqual(server.server_port, server.server_address[1])
+
+
 class TestPatchHeaders(unittest.TestCase):
     def test_patches_dict_to_header_obj(self):
         h = patchHeaders({"Host": "example.com", "Content-Type": "text/html"})
@@ -157,23 +175,6 @@ class TestRound(unittest.TestCase):
 
     def test_with_decimals(self):
         self.assertAlmostEqual(round(2.567, d=2), 2.57)
-
-
-class TestCmpToKey(unittest.TestCase):
-    def test_sort_with_cmp(self):
-        items = [3, 1, 4, 1, 5]
-        key_func = cmp_to_key(lambda a, b: (a > b) - (a < b))
-        self.assertEqual(sorted(items, key=key_func), [1, 1, 3, 4, 5])
-
-    def test_reverse_sort(self):
-        items = [3, 1, 2]
-        key_func = cmp_to_key(lambda a, b: (b > a) - (b < a))
-        self.assertEqual(sorted(items, key=key_func), [3, 2, 1])
-
-    def test_hash_raises(self):
-        k = cmp_to_key(lambda a, b: 0)(5)
-        with self.assertRaises(TypeError):
-            hash(k)
 
 
 class TestLooseVersion(unittest.TestCase):

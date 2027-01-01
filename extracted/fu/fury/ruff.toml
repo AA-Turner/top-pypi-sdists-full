@@ -1,0 +1,53 @@
+target-version = "py312"
+line-length = 88
+force-exclude = true
+extend-exclude = [
+  "__pycache__",
+  "build",
+  "_version.py",
+  "docs/experimental/**",
+]
+
+[lint]
+select = [
+  "F",
+  "E",
+  "C",
+  "W",
+  "B",
+  "I",
+  "D213", # Multi-line docstring summary should start at the second line (GL01)
+  "D209", # Multi-line docstring closing quotes should be on a separate line (GL02)
+  "ISC",
+  "FLY",
+  "PERF",
+  "UP",
+  "FURB",
+]
+ignore = [
+  "C901",
+  "B905",
+  "FURB171",
+]
+
+[lint.extend-per-file-ignores]
+"docs/examples/**" = ["I001"]
+"docs/source/conf.py" = ["E402"]
+# Class re-exports typed as TypeAlias for mypy; PEP 695 ``type`` would break instantiation and isinstance.
+"fury/lib.py" = ["UP040"]
+
+[lint.flake8-quotes]
+inline-quotes = "double"
+
+[lint.isort]
+case-sensitive = true
+combine-as-imports = true
+force-sort-within-sections = true
+known-first-party = ["fury"]
+no-sections = false
+order-by-type = true
+relative-imports-order = "closest-to-furthest"
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+
+[format]
+quote-style = "double"

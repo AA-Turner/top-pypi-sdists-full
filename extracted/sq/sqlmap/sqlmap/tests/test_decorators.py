@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Function decorators in lib/core/decorators.py: cachedmethod (memoization with a
@@ -65,6 +65,24 @@ class TestCachedMethod(unittest.TestCase):
 
         self.assertEqual(h(1, b=2), 3)
         self.assertEqual(h(1, b=5), 6)           # different kwarg -> not a cache hit
+
+    def test_large_arguments_bypass_cache(self):
+        # Large inputs (e.g. whole response pages) must not be retained as LRU keys
+        from lib.core.settings import MAX_CACHE_ITEM_SIZE
+        calls = []
+
+        @cachedmethod
+        def f(blob):
+            calls.append(1)
+            return len(blob)
+
+        large = "x" * (MAX_CACHE_ITEM_SIZE + 1)
+        self.assertEqual(f(large), len(large))
+        self.assertEqual(f(large), len(large))
+        self.assertEqual(len(calls), 2)          # uncached: no stale giant key retained
+        self.assertEqual(f("small"), 5)
+        self.assertEqual(f("small"), 5)
+        self.assertEqual(len(calls), 3)          # small values still cached
 
 
 class TestStackedMethod(unittest.TestCase):

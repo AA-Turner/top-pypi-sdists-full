@@ -1,0 +1,143 @@
+name: Build and Publish to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+  # Build every wheel (without publishing) when this workflow changes.
+  pull_request:
+    paths:
+      - .github/workflows/publish.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Release tag to build and publish (for example v1.2.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          # An explicit list instead of --find-interpreter: the manylinux image
+          # now also ships PyPy 3.12, which pyo3-ffi 0.29 cannot build for.
+          args: >-
+            --release --out dist
+            -i python3.9 python3.10 python3.11 python3.12 python3.13
+            python3.14 python3.14t python3.15 python3.15t pypy3.11
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-${{ matrix.target }}
+          path: dist
+
+  # riscv64 is cross-compiled and only smoke-tested under emulation: the test
+  # suite runs on the other platforms. No 3.9 or PyPy interpreter is built.
+  linux-riscv64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: riscv64
+          args: >-
+            --release --out dist
+            -i python3.10 python3.11 python3.12 python3.13
+            python3.14 python3.14t python3.15 python3.15t
+          manylinux: auto
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: riscv64
+      - name: Install the wheel on riscv64 and calculate a formula
+        run: |
+          docker run --rm --platform linux/riscv64 -v "$PWD/dist:/dist:ro" python:3.12-slim sh -ec '
+            pip install --no-index --find-links /dist elixcee
+            python -c "
+          import elixcee
+          vm = elixcee.Vm()
+          vm.set_cell(1, 1, 20)
+          vm.set_cell_formula(1, 2, \"=A1*2+2\")
+          vm.recalculate()
+          assert vm.get_cell(1, 2) == 42, vm.get_cell(1, 2)
+          "'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-riscv64
+          path: dist
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          args: --release --out dist --find-interpreter
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-windows
+          path: dist
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: PyO3/maturin-action@v1
+        env:
+          # Rust 1.97 debuginfo stripping can emit a misaligned Mach-O string
+          # table that macOS 27 rejects when importing the extension module.
+          CARGO_PROFILE_RELEASE_STRIP: none
+        with:
+          args: --release --out dist --target universal2-apple-darwin --find-interpreter
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos
+          path: dist
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-sdist
+          path: dist
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [linux, linux-riscv64, windows, macos, sdist]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/elixcee
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

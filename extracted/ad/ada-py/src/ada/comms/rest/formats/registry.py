@@ -14,6 +14,9 @@ Two families:
 * source-backed jobs (``needs_source = True``) get ``ctx.src_path`` (+ sidecars),
   ``ctx.on_progress``, the per-job ``ctx.settings`` and the fetch provenance ``ctx.fetch``.
 
+A source-backed handler whose source was replaced while it ran raises ``SourceReplaced``; the
+worker then fetches the source and runs it again.
+
 The registry-backed converter path (``glb`` / ``ifc`` / ``step`` / ... via
 ``ConverterRegistry``) is one handler, registered as the fallback: any ``target_format`` no
 synthetic handler claims reaches it, and an unknown one fails inside ``convert()`` with the
@@ -32,6 +35,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Protocol
 if TYPE_CHECKING:
     import asyncpg
 
+    from ..derived_cache import MadeFrom
     from ..queue import Job, JobQueue
     from ..scope import Scope
     from ..storage import Storage
@@ -67,6 +71,10 @@ class JobContext:
     #: Which delivery of the job's queue message this is (JetStream's ``num_delivered``; 1 the
     #: first time). A plugin job hands it to an entrypoint that asks (``delivery``).
     delivery: int = 1
+    #: The versions of the source (and the files beside it) as they were before the source was
+    #: fetched: what the job's result is recorded as made from (``derived_cache.store_result``).
+    #: None when the result keeps no record (its key holds a hash of its inputs, say).
+    made_from: MadeFrom | None = None
 
 
 class FormatHandler(Protocol):
@@ -78,6 +86,9 @@ class FormatHandler(Protocol):
     # Bypass the "derived blob already exists" short-circuit: for a handler whose real output
     # is a side effect (a DB write), not the derived blob.
     skip_cached_short_circuit: bool
+    # On a server without a queue: run on a thread of the server instead of in a job process
+    # (``local_jobs.start_worker_job``). For a kind that needs what lives in the server's process.
+    runs_in_server_process: bool
 
     def supports(self, job: Job) -> bool: ...
 
@@ -90,6 +101,7 @@ class SyntheticFormatHandler:
     kind: str = ""
     needs_source: bool = False
     skip_cached_short_circuit: bool = False
+    runs_in_server_process: bool = False
 
     def supports(self, job: Job) -> bool:
         return job.target_format == self.kind

@@ -1,16 +1,20 @@
-# Copyright 2023 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
 import copy
 import inspect
 
@@ -45,33 +49,16 @@ class AsyncInternalEnforcer(CoreEnforcer):
 
     async def load_policy(self):
         """async reloads the policy from file/database."""
-        need_to_rebuild = False
         new_model = copy.deepcopy(self.model)
         new_model.clear_policy()
 
-        try:
-            await self.adapter.load_policy(new_model)
+        await self.adapter.load_policy(new_model)
 
-            new_model.sort_policies_by_subject_hierarchy()
+        new_model.sort_policies_by_subject_hierarchy()
 
-            new_model.sort_policies_by_priority()
+        new_model.sort_policies_by_priority()
 
-            new_model.print_policy()
-
-            if self.auto_build_role_links:
-                need_to_rebuild = True
-                for rm in self.rm_map.values():
-                    rm.clear()
-
-                new_model.build_role_links(self.rm_map)
-
-            self.model = new_model
-
-        except Exception as e:
-            if self.auto_build_role_links and need_to_rebuild:
-                self.build_role_links()
-
-            raise e
+        self._apply_loaded_model(new_model)
 
     async def load_filtered_policy(self, filter):
         """async reloads a filtered policy from file/database."""
@@ -128,18 +115,18 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                update_for_add_policy = getattr(self.watcher, "update_for_add_policy", None)
-                if callable(update_for_add_policy):
-                    if inspect.iscoroutinefunction(update_for_add_policy):
-                        await update_for_add_policy(sec, ptype, rule)
-                    else:
-                        update_for_add_policy(sec, ptype, rule)
+        if self.watcher and self.auto_notify_watcher:
+            update_for_add_policy = getattr(self.watcher, "update_for_add_policy", None)
+            if callable(update_for_add_policy):
+                if inspect.iscoroutinefunction(update_for_add_policy):
+                    await update_for_add_policy(sec, ptype, rule)
                 else:
-                    if inspect.iscoroutinefunction(self.watcher.update):
-                        await self.watcher.update()
-                    else:
-                        self.watcher.update()
+                    update_for_add_policy(sec, ptype, rule)
+            else:
+                if inspect.iscoroutinefunction(self.watcher.update):
+                    await self.watcher.update()
+                else:
+                    self.watcher.update()
 
         rule_added = self.model.add_policy(sec, ptype, rule)
 
@@ -159,18 +146,18 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                update_for_add_policies = getattr(self.watcher, "update_for_add_policies", None)
-                if callable(update_for_add_policies):
-                    if inspect.iscoroutinefunction(update_for_add_policies):
-                        await update_for_add_policies(sec, ptype, rules)
-                    else:
-                        update_for_add_policies(sec, ptype, rules)
+        if self.watcher and self.auto_notify_watcher:
+            update_for_add_policies = getattr(self.watcher, "update_for_add_policies", None)
+            if callable(update_for_add_policies):
+                if inspect.iscoroutinefunction(update_for_add_policies):
+                    await update_for_add_policies(sec, ptype, rules)
                 else:
-                    if inspect.iscoroutinefunction(self.watcher.update):
-                        await self.watcher.update()
-                    else:
-                        self.watcher.update()
+                    update_for_add_policies(sec, ptype, rules)
+            else:
+                if inspect.iscoroutinefunction(self.watcher.update):
+                    await self.watcher.update()
+                else:
+                    self.watcher.update()
 
         rules_added = self.model.add_policies(sec, ptype, rules)
 
@@ -188,11 +175,11 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                if inspect.iscoroutinefunction(self.watcher.update):
-                    await self.watcher.update()
-                else:
-                    self.watcher.update()
+        if self.watcher and self.auto_notify_watcher:
+            if inspect.iscoroutinefunction(self.watcher.update):
+                await self.watcher.update()
+            else:
+                self.watcher.update()
 
         return rule_updated
 
@@ -208,11 +195,11 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                if inspect.iscoroutinefunction(self.watcher.update):
-                    await self.watcher.update()
-                else:
-                    self.watcher.update()
+        if self.watcher and self.auto_notify_watcher:
+            if inspect.iscoroutinefunction(self.watcher.update):
+                await self.watcher.update()
+            else:
+                self.watcher.update()
 
         return rules_updated
 
@@ -257,18 +244,18 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                update_for_remove_policy = getattr(self.watcher, "update_for_remove_policy", None)
-                if callable(update_for_remove_policy):
-                    if inspect.iscoroutinefunction(update_for_remove_policy):
-                        await update_for_remove_policy(sec, ptype, rule)
-                    else:
-                        update_for_remove_policy(sec, ptype, rule)
+        if self.watcher and self.auto_notify_watcher:
+            update_for_remove_policy = getattr(self.watcher, "update_for_remove_policy", None)
+            if callable(update_for_remove_policy):
+                if inspect.iscoroutinefunction(update_for_remove_policy):
+                    await update_for_remove_policy(sec, ptype, rule)
                 else:
-                    if inspect.iscoroutinefunction(self.watcher.update):
-                        await self.watcher.update()
-                    else:
-                        self.watcher.update()
+                    update_for_remove_policy(sec, ptype, rule)
+            else:
+                if inspect.iscoroutinefunction(self.watcher.update):
+                    await self.watcher.update()
+                else:
+                    self.watcher.update()
 
         return rule_removed
 
@@ -286,18 +273,18 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                update_for_remove_policies = getattr(self.watcher, "update_for_remove_policies", None)
-                if callable(update_for_remove_policies):
-                    if inspect.iscoroutinefunction(update_for_remove_policies):
-                        await update_for_remove_policies(sec, ptype, rules)
-                    else:
-                        update_for_remove_policies(sec, ptype, rules)
+        if self.watcher and self.auto_notify_watcher:
+            update_for_remove_policies = getattr(self.watcher, "update_for_remove_policies", None)
+            if callable(update_for_remove_policies):
+                if inspect.iscoroutinefunction(update_for_remove_policies):
+                    await update_for_remove_policies(sec, ptype, rules)
                 else:
-                    if inspect.iscoroutinefunction(self.watcher.update):
-                        await self.watcher.update()
-                    else:
-                        self.watcher.update()
+                    update_for_remove_policies(sec, ptype, rules)
+            else:
+                if inspect.iscoroutinefunction(self.watcher.update):
+                    await self.watcher.update()
+                else:
+                    self.watcher.update()
 
         return rules_removed
 
@@ -312,18 +299,18 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                update_for_remove_filtered_policy = getattr(self.watcher, "update_for_remove_filtered_policy", None)
-                if callable(update_for_remove_filtered_policy):
-                    if inspect.iscoroutinefunction(update_for_remove_filtered_policy):
-                        await update_for_remove_filtered_policy(sec, ptype, field_index, *field_values)
-                    else:
-                        update_for_remove_filtered_policy(sec, ptype, field_index, *field_values)
+        if self.watcher and self.auto_notify_watcher:
+            update_for_remove_filtered_policy = getattr(self.watcher, "update_for_remove_filtered_policy", None)
+            if callable(update_for_remove_filtered_policy):
+                if inspect.iscoroutinefunction(update_for_remove_filtered_policy):
+                    await update_for_remove_filtered_policy(sec, ptype, field_index, *field_values)
                 else:
-                    if inspect.iscoroutinefunction(self.watcher.update):
-                        await self.watcher.update()
-                    else:
-                        self.watcher.update()
+                    update_for_remove_filtered_policy(sec, ptype, field_index, *field_values)
+            else:
+                if inspect.iscoroutinefunction(self.watcher.update):
+                    await self.watcher.update()
+                else:
+                    self.watcher.update()
 
         return rule_removed
 
@@ -338,11 +325,11 @@ class AsyncInternalEnforcer(CoreEnforcer):
             if result is False:
                 return False
 
-            if self.watcher and self.auto_notify_watcher:
-                if inspect.iscoroutinefunction(self.watcher.update):
-                    await self.watcher.update()
-                else:
-                    self.watcher.update()
+        if self.watcher and self.auto_notify_watcher:
+            if inspect.iscoroutinefunction(self.watcher.update):
+                await self.watcher.update()
+            else:
+                self.watcher.update()
 
         return rule_removed
 

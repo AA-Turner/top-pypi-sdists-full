@@ -7,10 +7,9 @@ handling
 
 import dataclasses
 import inspect
+from collections.abc import Callable, Sequence
 from types import SimpleNamespace
-
-# TODO: 3.11 use only Annotated to combine pydantic metadata
-from typing import Any, Callable, Optional, Sequence, TypeVar, _AnnotatedAlias, get_type_hints
+from typing import Annotated, Any, TypeVar, get_type_hints
 
 from docstring_parser import Docstring, parse
 
@@ -34,7 +33,7 @@ else:
     # typing.get_args(_PydanticField) is an empty tuple for some reason. Just repeat
     _PYDANTIC_FIELD_TYPES = (PydanticFieldBaseModel, PydanticFieldDataclass)
 
-from tap import Tap
+from tap.tap import Tap
 
 OutputType = TypeVar("OutputType")
 
@@ -58,14 +57,14 @@ class _ArgData:
     default: Any
     "Value of the argument if the argument isn't passed in. This gets ignored if `is_required`"
 
-    description: Optional[str] = ""
+    description: str | None = ""
     "Human-readable description of the argument"
 
     is_positional_only: bool = False
     "Whether or not the argument must be provided positionally"
 
-    pydantic_metadata: Optional[tuple[Any]] = None
-    "Additional metadata from Annotated fields in Pydantic models"""
+    pydantic_metadata: tuple[Any, ...] | None = None
+    "Additional metadata from Annotated fields in Pydantic models"
 
     ignored: bool = False
     "Whether or not this argument is marked as TapIgnore"
@@ -102,8 +101,16 @@ def _is_pydantic_dataclass(obj: type[Any] | Any) -> bool:
         return pydantic.dataclasses.is_pydantic_dataclass(obj)
 
 
+def _resolve_type_hints(target: Any) -> dict[str, Any]:
+    """Resolve type hints on `target`, falling back to `{}` if resolution fails."""
+    try:
+        return get_type_hints(target, include_extras=True)
+    except (AttributeError, NameError, SyntaxError, TypeError):
+        return {}
+
+
 def _tap_data_from_data_model(
-    data_model: Any, func_kwargs: dict[str, Any], param_to_description: dict[str, str] = None
+    data_model: Any, func_kwargs: dict[str, Any], param_to_description: dict[str, str] | None = None
 ) -> _TapData:
     """
     Currently only works when `data_model` is a:
@@ -120,21 +127,21 @@ def _tap_data_from_data_model(
     """
     param_to_description = param_to_description or {}
 
-    def arg_data_from_dataclass(name: str, field: dataclasses.Field) -> _ArgData:
+    def arg_data_from_dataclass(name: str, field: dataclasses.Field, annotation: Any) -> _ArgData:
         def is_required(field: dataclasses.Field) -> bool:
             return field.default is dataclasses.MISSING and field.default_factory is dataclasses.MISSING
 
         description = param_to_description.get(name, field.metadata.get("description"))
         return _ArgData(
             name,
-            field.type,
+            annotation,
             is_required(field),
             field.default,
             description,
-            ignored=_is_marked_tap_ignore(field.type),
+            ignored=_is_marked_tap_ignore(annotation),
         )
 
-    def arg_data_from_pydantic(name: str, field: _PydanticField, annotation: Optional[type] = None) -> _ArgData:
+    def arg_data_from_pydantic(name: str, field: _PydanticField, annotation: type | None = None) -> _ArgData:  # pyright: ignore[reportInvalidTypeForm]
         annotation = field.annotation if annotation is None else annotation
         # Prefer the description from param_to_description (from the data model / class docstring) over the
         # field.description b/c a docstring can be modified on the fly w/o causing real issues
@@ -150,8 +157,11 @@ def _tap_data_from_data_model(
         )
 
     # Determine what type of data model it is and extract fields accordingly
+    resolved_type_hints: dict[str, Any] = {}
     if dataclasses.is_dataclass(data_model):
-        name_to_field = {field.name: field for field in dataclasses.fields(data_model)}
+        data_model_cls = data_model if inspect.isclass(data_model) else type(data_model)
+        resolved_type_hints = _resolve_type_hints(data_model_cls)
+        name_to_field = {field.name: field for field in dataclasses.fields(data_model) if field.init}
         has_kwargs = False
         known_only = False
     elif _is_pydantic_base_model(data_model):
@@ -174,13 +184,14 @@ def _tap_data_from_data_model(
     args_data: list[_ArgData] = []
     for name, field in name_to_field.items():
         if isinstance(field, dataclasses.Field):
+            field_type = resolved_type_hints.get(name, field.type)
             # Idiosyncrasy: if a pydantic Field is used in a pydantic dataclass, then field.default is a FieldInfo
             # object instead of the field's default value. Furthermore, field.annotation is always NoneType. Luckily,
             # the actual type of the field is stored in field.type
             if isinstance(field.default, _PYDANTIC_FIELD_TYPES):
-                arg_data = arg_data_from_pydantic(name, field.default, annotation=field.type)
+                arg_data = arg_data_from_pydantic(name, field.default, annotation=field_type)
             else:
-                arg_data = arg_data_from_dataclass(name, field)
+                arg_data = arg_data_from_dataclass(name, field, annotation=field_type)
         elif isinstance(field, _PYDANTIC_FIELD_TYPES):
             arg_data = arg_data_from_pydantic(name, field)
         else:
@@ -210,6 +221,8 @@ def _tap_data_from_class_or_function(
     known_only = False
 
     sig = inspect.signature(class_or_function)
+    hint_target = class_or_function.__init__ if inspect.isclass(class_or_function) else class_or_function
+    resolved_type_hints = _resolve_type_hints(hint_target)
 
     is_pydantic_v1_dataclass_class = (
         _IS_PYDANTIC_V1 and _is_pydantic_dataclass(class_or_function) and inspect.isclass(class_or_function)
@@ -233,7 +246,7 @@ def _tap_data_from_class_or_function(
             continue
 
         if param.annotation != inspect.Parameter.empty:
-            annotation = param.annotation
+            annotation = resolved_type_hints.get(param_name, param.annotation)
         else:
             annotation = Any
 
@@ -293,9 +306,11 @@ def _tap_data(class_or_function: _ClassOrFunction, param_to_description: dict[st
         # TODO: allow passing func_kwargs to a Pydantic BaseModel
     return _tap_data_from_class_or_function(class_or_function, func_kwargs, param_to_description)
 
+
 def _remove_extras_from_annotation(annotation):
     """Removes extras from annotation types, e.g., Annotated, etc."""
-    return get_type_hints(SimpleNamespace(__annotations__ = {"dummy": annotation}))["dummy"]
+    return get_type_hints(SimpleNamespace(__annotations__={"dummy": annotation}))["dummy"]
+
 
 def _tap_class(args_data: Sequence[_ArgData]) -> type[Tap]:
     """
@@ -311,15 +326,8 @@ def _tap_class(args_data: Sequence[_ArgData]) -> type[Tap]:
                 if variable not in self.class_variables:
                     annotation = str if arg_data.annotation is Any else arg_data.annotation
                     if arg_data.pydantic_metadata:
-
-                        # Pydantic does clean Annotated metadata, so we need to add it here
-                        # Make sure we have an _AnnotatedAlias and add the fields metadata to it
-                        # TODO: 3.11 use star expression:
-                        # annotation = Annotated[annotation, *arg_data.metadata]
-                        if not isinstance(annotation, _AnnotatedAlias):
-                            annotation = _AnnotatedAlias(annotation, arg_data.pydantic_metadata)
-                        else:
-                            annotation.__metadata__ = (*annotation.__metadata__, *arg_data.pydantic_metadata)
+                        # Pydantic strips Annotated metadata, so re-attach the field's metadata here
+                        annotation = Annotated[annotation, *arg_data.pydantic_metadata]
                     self._annotations_with_extras[variable] = annotation
                     self._annotations[variable] = _remove_extras_from_annotation(annotation)
                     if arg_data.ignored or self._is_ignored_argument(variable):
@@ -328,7 +336,7 @@ def _tap_class(args_data: Sequence[_ArgData]) -> type[Tap]:
                     if arg_data.is_required:
                         kwargs = {}
                     else:
-                        kwargs = dict(required=False, default = arg_data.default)
+                        kwargs = dict(required=False, default=arg_data.default)
                     if self._is_argument_annotated_positional(variable):
                         kwargs.pop("required", None)  # required is for optional args only
                         self.add_argument(variable, **kwargs)
@@ -356,10 +364,10 @@ def to_tap_class(class_or_function: _ClassOrFunction) -> type[Tap]:
 def tapify(
     class_or_function: Callable[..., OutputType] | type[OutputType],
     known_only: bool = False,
-    command_line_args: Optional[list[str]] = None,
+    command_line_args: list[str] | None = None,
     explicit_bool: bool = False,
     underscores_to_dashes: bool = False,
-    description: Optional[str] = None,
+    description: str | None = None,
     **func_kwargs,
 ) -> OutputType:
     """Tapify initializes a class or runs a function by parsing arguments from the command line.
@@ -402,7 +410,7 @@ def tapify(
     class_or_function_kwargs: dict[str, Any] = {}
     command_line_args_dict = parsed_command_line_args.as_dict()
     for arg_data in tap_data.args_data:
-        if (arg_data.ignored or tap._is_ignored_argument(arg_data.name)):
+        if arg_data.ignored or tap._is_ignored_argument(arg_data.name):
             if arg_data.name in func_kwargs:
                 # Pass through ignored arguments from func_kwargs
                 class_or_function_kwargs[arg_data.name] = func_kwargs[arg_data.name]

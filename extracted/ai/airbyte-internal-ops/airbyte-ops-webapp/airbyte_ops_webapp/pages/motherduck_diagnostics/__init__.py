@@ -1,1 +1,0 @@
-"""MotherDuck Diagnostics page."""

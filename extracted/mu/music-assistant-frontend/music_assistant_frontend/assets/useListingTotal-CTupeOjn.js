@@ -1,0 +1,1 @@
+import{Ca as e}from"./lucide-AFeJndpB.js";function t(t){let n=e(t),r=0;function i(e){r++,n.value=e}async function a(e){let t=++r;n.value=void 0;let i=await e;t===r&&(n.value=i)}return{total:n,setTotal:i,loadTotal:a}}export{t};

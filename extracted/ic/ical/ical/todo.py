@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import datetime
-from typing import Any, Self
+from typing import Annotated, Any, Self
 import logging
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 from pydantic.fields import FieldInfo
 
 from ical.parse_context import get_parse_context
@@ -38,7 +38,9 @@ from .component import (
 )
 from .location import Location
 from .exceptions import ParameterValueError
+from .participant import Participant
 from .recurrence import as_rrule
+from .resource import Resource
 from .timespan import Timespan
 from .types import (
     Attachment,
@@ -49,19 +51,25 @@ from .types import (
     ExtraProperty,
     Geo,
     Image,
+    Link,
     Priority,
     Recur,
     RecurrenceId,
     RequestStatus,
+    StructuredData,
     Uri,
     RelatedTo,
 )
+from .types.data_types import PropertySpec
 from .types.duration import add_duration
+from .types.styled_description import StyledDescriptionList
+from .types.uri import StrictUri
 from .util import (
     disambiguate_fall_back_end,
     dtstamp_factory,
     elapsed_duration,
     normalize_datetime,
+    resolve_dst_gap,
     to_utc,
     uid_factory,
     local_timezone,
@@ -121,6 +129,16 @@ class Todo(ComponentModel):
     description: str | None = None
     """A more complete description of the item than provided by the summary."""
 
+    styled_description: StyledDescriptionList = Field(
+        alias="styled-description", default_factory=list
+    )
+    """Rich-text descriptions for the to-do (RFC 9073 Section 6.5)."""
+
+    structured_data: list[StructuredData] = Field(
+        alias="structured-data", default_factory=list
+    )
+    """Machine-readable structured data for the to-do (RFC 9073 Section 6.6)."""
+
     # Has alias of 'start'
     dtstart: DateOrDateTime | None = None
     """The start time or start day of the item."""
@@ -145,7 +163,9 @@ class Todo(ComponentModel):
     image: list[Image] = Field(default_factory=list)
     """Specifies one or more images associated with the todo."""
 
-    conference: list[Conference] = Field(default_factory=list)
+    conference: Annotated[list[Conference], PropertySpec(explicit_value_type="URI")] = (
+        Field(default_factory=list)
+    )
     """Specifies one or more conferences associated with the todo."""
 
     location: str | None = None
@@ -154,7 +174,8 @@ class Todo(ComponentModel):
     organizer: CalAddress | None = None
     """The organizer of a group-scheduled calendar entity."""
 
-    percent: int | None = None
+    percent: int | None = Field(alias="percent-complete", default=None, ge=0, le=100)
+    """How much of the todo item is done, in percent (0-100)."""
 
     priority: Priority | None = None
     """Defines the relative priority of the todo item."""
@@ -169,6 +190,20 @@ class Todo(ComponentModel):
 
     related_to: list[RelatedTo] = Field(alias="related-to", default_factory=list)
     """Used to represent a relationship or reference between components."""
+
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the todo (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the todo (RFC 9253 Section 8.2)."""
 
     request_status: list[RequestStatus] = Field(
         alias="request-status",
@@ -250,6 +285,14 @@ class Todo(ComponentModel):
 
     locations: list[Location] = Field(alias="vlocation", default_factory=list)
     """Structured locations associated with the todo (RFC 9073 §7.2)."""
+
+    structured_resources: list[Resource] = Field(
+        alias="vresource", default_factory=list
+    )
+    """Structured `VRESOURCE` subcomponents associated with the todo (RFC 9073 §7.3)."""
+
+    participants: list[Participant] = Field(alias="participant", default_factory=list)
+    """Structured `PARTICIPANT` subcomponents associated with the todo (RFC 9073 §7.1)."""
 
     extras: list[ExtraProperty] = Field(default_factory=list)
 
@@ -478,7 +521,9 @@ class Todo(ComponentModel):
                 due,
                 dtstart,
             )
-            self._set_field_unvalidated("dtstart", due - datetime.timedelta(days=1))
+            self._set_field_unvalidated(
+                "dtstart", resolve_dst_gap(due - datetime.timedelta(days=1))
+            )
         return self
 
     _validate_until_dtstart = model_validator(mode="after")(validate_until_dtstart)

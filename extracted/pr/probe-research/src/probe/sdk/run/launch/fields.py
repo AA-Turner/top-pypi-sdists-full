@@ -7,6 +7,7 @@ import threading
 from typing import Any
 
 from probe.sdk.routes import WriteOp, path_for
+from probe.sdk.run.metadata import make_metadata_patch
 
 #: Guards creating a run's `LaunchFields` the first time two threads ask.
 _CREATE_LOCK = threading.Lock()
@@ -40,13 +41,12 @@ class LaunchFields:
                 self._errors.extend(errors or [])
                 if getattr(run, "_is_row_unread", False):
                     return
-                data = getattr(run, "_data", None) or {}
-                metadata = dict(data.get("metadata") or {})
+                metadata = (getattr(run, "_data", None) or {}).get("metadata") or {}
                 base = self.last_block if self.last_block is not None else (metadata.get("launch") or {})
                 block = self.build_block(dict(base))
                 self.last_block = block
                 row = run._client.write(
-                    "PATCH", path_for(WriteOp.RUN_PATCH, run.id), {"metadata": {**metadata, "launch": block}}
+                    "PATCH", path_for(WriteOp.RUN_PATCH, run.id), make_metadata_patch(metadata, {"launch": block})
                 )
                 if isinstance(row, dict) and row:
                     run._data = row

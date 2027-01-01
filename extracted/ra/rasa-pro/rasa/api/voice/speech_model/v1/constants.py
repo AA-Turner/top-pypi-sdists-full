@@ -1,0 +1,14 @@
+"""Constants for the v1 speech model providers."""
+
+DELEGATE_TOOL_NAME = "delegate_to_background"
+
+OPENAI_LIVE_WEBSOCKET_URL = "wss://api.openai.com/v1/live/sessions"
+OPENAI_LIVE_INPUT_SPEECH_GAP_MS = 300
+OPENAI_LIVE_SESSION_CLOSE_TIMEOUT_SECONDS = 15
+OPENAI_LIVE_TRANSCRIPT_HISTORY_MS = 120_000
+
+POLYAI_DIALOG_DEFAULT_WEBSOCKET_BASE_URL = "wss://api.studio.poly.ai/v1"
+
+RIME_PRISM_WEBSOCKET_URL = "wss://prism.api.rime.ai/v1/realtime"
+RIME_PRISM_PROVIDER_INPUT_SAMPLE_RATE = 16_000
+RIME_PRISM_PROVIDER_OUTPUT_SAMPLE_RATE = 24_000

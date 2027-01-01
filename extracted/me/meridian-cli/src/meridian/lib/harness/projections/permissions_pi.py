@@ -1,0 +1,254 @@
+"""Compile permission policy into Pi tool flags and extension rules."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from meridian.lib.core.permission_policy import (
+    EnforcementReport,
+    PermissionPolicy,
+    PlatformCommand,
+    ReportLine,
+    complete_report,
+    platform_element,
+    rule_element,
+)
+from meridian.lib.core.tools import ToolRule, callable_tools, removed_tools, unscoped_action
+from meridian.lib.harness.projections.compaction import compaction_report
+from meridian.lib.harness.projections.native_config import unsupported_native_config_report
+from meridian.lib.harness.projections.tool_extension_policy import (
+    ExtensionPolicy,
+    ExtensionRule,
+    bash_fails_closed,
+    command_grants,
+    extension_rules,
+    needs_extension,
+)
+from meridian.lib.launch.launch_types import ResolvedLaunchSpec
+from meridian.lib.launch.text_utils import dedupe_nonempty
+
+# Pi's tool-selection flags and their short forms; under a bound policy the compile owns them.
+_TOOL_SELECTION_FLAGS: tuple[tuple[str, ...], ...] = (
+    ("--tools", "-t"),
+    ("--exclude-tools", "-xt"),
+    ("--no-tools", "-nt"),
+    ("--no-builtin-tools", "-nbt"),
+)
+
+
+@dataclass(frozen=True)
+class PiPermissions:
+    """Pi's launch-time permission projection.
+
+    ``tools`` is ``None`` when no ``--tools`` flag is needed. An empty tuple means
+    ``--no-tools``. Entries beginning with ``+`` add tools without replacing Pi's
+    defaults; plain entries form an allowlist.
+    """
+
+    tools: tuple[str, ...] | None = None
+    exclude_tools: tuple[str, ...] = ()
+    extension_policy: ExtensionPolicy | None = None
+
+
+def _compile_flags(
+    policy: PermissionPolicy,
+    meridian_commands: tuple[PlatformCommand, ...],
+) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    # A plain deny covers every scoped rule of its tool, so it removes the tool, except bash
+    # while Meridian's commands need it: the extension then refuses all but those.
+    meridian_tools = frozenset({"bash"} if meridian_commands else ())
+    exclude = tuple(tool for tool in removed_tools(policy.rules) if tool not in meridian_tools)
+    keep = callable_tools(policy.rules)
+    wildcard = unscoped_action(policy.rules, "*")
+    if wildcard == "deny":
+        allowed = tuple(dedupe_nonempty((*keep, *meridian_tools)))
+        return allowed, exclude
+    if wildcard in {"allow", "ask"}:
+        return ("*",), exclude
+    additions = tuple(f"+{tool}" for tool in keep)
+    return (additions or None), exclude
+
+
+def _rule_report_line(
+    rule: ToolRule,
+    *,
+    extension_rules: tuple[ExtensionRule, ...],
+    permissions: PiPermissions,
+) -> ReportLine | None:
+    projected = tuple(
+        candidate
+        for candidate in extension_rules
+        if candidate.capability == (rule.capability or candidate.tool)
+        and candidate.action == rule.action
+        and candidate.pattern == rule.pattern
+    )
+    if rule.is_wildcard:
+        if rule.action == "deny":
+            flag = (
+                "--no-tools"
+                if permissions.tools == ()
+                else f"--tools {','.join(permissions.tools or ())}"
+            )
+            return ReportLine(
+                rule_element(rule), "native", f"{flag}; extension blocks surviving calls"
+            )
+        if rule.action == "ask":
+            return ReportLine(
+                rule_element(rule),
+                "native",
+                "tool_call handler asks in a primary and rejects in a spawn",
+            )
+        return ReportLine(rule_element(rule), "native", "--tools *")
+    if not projected:
+        return None
+    names = rule.tools
+    if rule.pattern is not None or rule.action == "ask":
+        note = "tool_call handler for " + ",".join(rule.native)
+        policy = permissions.extension_policy
+        if (
+            rule.action == "deny"
+            and "bash" in names
+            and policy is not None
+            and not policy.bash_fail_closed
+        ):
+            return ReportLine(
+                rule_element(rule),
+                "partial",
+                f"{note}; best effort, since bash runs unmatched commands: a command the "
+                "handler cannot split into simple commands (expansion, redirection, loops, "
+                "here-docs, a lone &) runs unchecked",
+            )
+        if (
+            rule.pattern is not None
+            and "bash" in names
+            and policy is not None
+            and policy.bash_fail_closed
+        ):
+            note += (
+                "; bash fails closed: any command the handler cannot split into simple "
+                "commands (expansion, redirection, loops, here-docs, a lone &) is refused, "
+                "even one no rule names"
+            )
+        return ReportLine(rule_element(rule), "native", note)
+    if rule.action == "deny" and all(name in permissions.exclude_tools for name in names):
+        return ReportLine(rule_element(rule), "native", "--exclude-tools " + ",".join(names))
+    if rule.action == "allow" and permissions.tools is not None:
+        return ReportLine(rule_element(rule), "native", "--tools " + ",".join(permissions.tools))
+    if rule.action == "deny":
+        return ReportLine(
+            rule_element(rule),
+            "native",
+            "tool_call handler refuses it; bash stays callable only for Meridian's commands",
+        )
+    return ReportLine(rule_element(rule), "native", "no rule removes it")
+
+
+def _report(
+    spec: ResolvedLaunchSpec,
+    permissions: PiPermissions,
+    extension_rules: tuple[ExtensionRule, ...],
+) -> EnforcementReport:
+    policy = spec.permission_policy
+    lines = [
+        line
+        for rule in policy.rules
+        if rule.native_status == "known"
+        if (
+            line := _rule_report_line(
+                rule,
+                extension_rules=extension_rules,
+                permissions=permissions,
+            )
+        )
+        is not None
+    ]
+    for platform in policy.platform_rules:
+        if platform.kind == "meridian-commands":
+            lines.append(
+                ReportLine(
+                    platform_element(platform),
+                    "platform",
+                    "--tools bash plus fixed tool_call grants, decided before any rule"
+                    if permissions.extension_policy is not None
+                    else "no rule restricts bash, so they run",
+                )
+            )
+        elif platform.kind == "builtin-agents":
+            lines.append(
+                ReportLine(
+                    platform_element(platform),
+                    "platform",
+                    "Pi has no built-in agents",
+                )
+            )
+    lines.extend(unsupported_native_config_report(spec.native_config, harness="Pi"))
+    lines.extend(compaction_report(spec, harness="Pi"))
+    return complete_report(policy, lines, harness="Pi")
+
+
+def compile_pi_permissions(
+    spec: ResolvedLaunchSpec,
+) -> tuple[PiPermissions, EnforcementReport]:
+    """Compile Pi flags, extension policy, and an honest enforcement report."""
+
+    policy = spec.permission_policy
+    rules = extension_rules(policy.rules)
+    meridian_commands = command_grants(policy)
+    tools, exclude_tools = _compile_flags(policy, meridian_commands)
+    extension_policy = (
+        ExtensionPolicy(
+            rules=rules,
+            meridian_commands=meridian_commands,
+            bash_fail_closed=bash_fails_closed(rules),
+        )
+        if needs_extension(rules, meridian_commands=meridian_commands)
+        else None
+    )
+    permissions = PiPermissions(
+        tools=tools,
+        exclude_tools=exclude_tools,
+        extension_policy=extension_policy,
+    )
+    return permissions, _report(spec, permissions, rules)
+
+
+def reject_passthrough_tool_flags(passthrough: tuple[str, ...], policy: PermissionPolicy) -> None:
+    """Refuse passthrough tool selection on a launch whose profile has tool rules.
+
+    The compile owns Pi's tool flags there; a second selection from passthrough could
+    widen what the profile allows.
+    """
+
+    if not policy.rules:
+        return
+    for flag, *aliases in _TOOL_SELECTION_FLAGS:
+        if any(
+            token == alias or token.startswith(f"{alias}=")
+            for alias in (flag, *aliases)
+            for token in passthrough
+        ):
+            raise ValueError(
+                "Pi launches with a profile cannot accept tool-selection flags from "
+                f"passthrough extra_args; remove {flag} so the profile remains binding"
+            )
+
+
+def project_pi_permission_args(permissions: PiPermissions) -> tuple[str, ...]:
+    """Render the compiled Pi permission flags for either launch surface."""
+
+    args: list[str] = []
+    if permissions.tools == ():
+        args.append("--no-tools")
+    elif permissions.tools is not None:
+        args.extend(("--tools", ",".join(permissions.tools)))
+    if permissions.exclude_tools:
+        args.extend(("--exclude-tools", ",".join(permissions.exclude_tools)))
+    return tuple(args)
+
+
+__all__ = [
+    "PiPermissions",
+    "compile_pi_permissions",
+    "project_pi_permission_args",
+    "reject_passthrough_tool_flags",
+]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -48,7 +48,7 @@ class Connector(GenericConnector):
     def execute(self, query):
         try:
             self.cursor.execute(query)
-        except (ibm_db_dbi.OperationalError, ibm_db_dbi.ProgrammingError) as ex:
+        except (ibm_db_dbi.OperationalError, ibm_db_dbi.ProgrammingError, ibm_db_dbi.DataError, ibm_db_dbi.IntegrityError) as ex:
             logger.log(logging.WARN if conf.dbmsHandler else logging.DEBUG, "(remote) '%s'" % getSafeExString(ex))
         except ibm_db_dbi.InternalError as ex:
             raise SqlmapConnectionException(getSafeExString(ex))

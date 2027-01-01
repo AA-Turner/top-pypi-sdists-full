@@ -1,0 +1,138 @@
+[project]
+name = "openbrowser-ai"
+dynamic = ["version", "scripts"]
+description = "Agentic browser automation for AI agents using raw CDP"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # Lean browser and MCP runtime. Agent and LLM SDKs live in the agent extra.
+    "pydantic>=2.12.0",
+    "pydantic-settings>=2.0.0",
+    "python-dotenv",
+    "ddgs>=9.16.1,<10.0.0",
+    "httpx>=0.28.1",
+    "websockets>=15.0.1",
+    "aiofiles",
+    "cdp-use",
+    "bubus>=1.5.6",
+    "pillow>=11.0.0",
+    "pyotp",
+    "rich>=13.0.0",
+    "click>=8.1.8",
+    "psutil>=7.2.0",
+    "markdownify>=0.11.6",
+    "selectolax>=1.0",
+    "numpy>=2.4.0",
+    "pandas>=2.2.0",
+    "jsonschema>=4.20.0",
+    "filelock>=3.20.1",
+]
+
+[project.optional-dependencies]
+# Full agent stack: hosted LLM SDKs, Bedrock, and Modal.
+agent = [
+    "google-genai>=0.2.0",
+    "openai>=1.99.5,<2.0.0",
+    "boto3>=1.36.0",
+    "modal>=1.4.2",
+]
+cli = ["textual>=3.2.0"]
+video = ["imageio[ffmpeg]", "numpy"]
+anthropic = ["anthropic>=0.68.0"]
+groq = ["groq>=0.30.0"]
+ollama = ["ollama>=0.5.1"]
+jev = ["typesafe-sdk>=0.7.0,<1.0.0"]
+aws = ["boto3"]
+azure = ["openai"]
+# Official MCP SDK transport. The lean browser/MCP runtime is the base install.
+mcp = ["mcp>=2.3.0,<3.0.0"]
+telemetry = ["posthog>=3.7.0"]
+pdf = ["pypdf", "reportlab"]
+# av<19 keeps faster-whisper 1.2.x decode_audio working until its PyAV 19 fix ships.
+captcha-audio = ["faster-whisper>=1.1.0", "av<19"]
+# Opt-in sherpa-onnx backend. The default audio backend remains faster-whisper.
+captcha-audio-onnx = ["sherpa-onnx>=2.0.4,<3.0.0", "av<19", "numpy"]
+dev = [
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.0.0",
+    "pytest-cov>=6.0.0",
+    "pytest-xdist==3.8.0",
+    "ruff==0.17.6",
+    "pyright==1.1.414",
+    "mcp>=2.3.0,<3.0.0",
+    "playwright",
+    "tiktoken",
+]
+all = [
+    "google-genai>=0.2.0",
+    "openai>=1.99.5,<2.0.0",
+    "boto3>=1.36.0",
+    "modal>=1.4.2",
+    "textual>=3.2.0",
+    "imageio[ffmpeg]",
+    "numpy",
+    "anthropic>=0.68.0",
+    "groq>=0.30.0",
+    "ollama>=0.5.1",
+    "typesafe-sdk>=0.7.0,<1.0.0",
+    "posthog>=3.7.0",
+    "pypdf",
+    "reportlab",
+    "mcp>=2.3.0,<3.0.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.33.0,<2", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_native.py"
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_native.py"
+
+[tool.hatch.build]
+exclude = ["/src/openbrowser/native_client/rust/target/**"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openbrowser"]
+
+# Force include non-Python files (markdown system prompts) in the wheel
+# These are required for the agent to load system prompts at runtime
+[tool.hatch.build.targets.wheel.force-include]
+"src/openbrowser/agent/system_prompt.md" = "openbrowser/agent/system_prompt.md"
+"src/openbrowser/agent/system_prompt_flash.md" = "openbrowser/agent/system_prompt_flash.md"
+"src/openbrowser/agent/system_prompt_no_thinking.md" = "openbrowser/agent/system_prompt_no_thinking.md"
+"src/openbrowser/code_use/system_prompt.md" = "openbrowser/code_use/system_prompt.md"
+"src/openbrowser/mcp/tool_catalog.json" = "openbrowser/mcp/tool_catalog.json"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+markers = [
+    "asyncio: mark tests as async tests",
+    "integration: integration tests requiring a real browser",
+    "wallclock: wall-clock timing assertions; deselected under coverage instrumentation",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+# Native program fixtures are data for the Rust interpreter tests: they use
+# injected globals such as browser/evaluate and are not standalone modules.
+exclude = ["src/openbrowser/native_client/rust/tests/native_programs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.pyright]
+include = ["src/openbrowser"]
+exclude = ["src/openbrowser/native_client/rust/tests/native_programs"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"

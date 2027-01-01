@@ -199,14 +199,18 @@ DsssBurstReceiverObj_init (DsssBurstReceiverObject *self, PyObject *args,
   Py_DECREF (data_code_arr);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "DsssBurstReceiver: invalid parameter (need non-empty "
                        "acq_code/data_code, reps >= 1, spc >= 1, chip_rate > "
-                       "0, cn0_dbhz finite or NaN, 0 < pfa < 1, 0 < pd < 1) "
-                       "or a frame description whose first field is not "
-                       "known bits (empty, derived by a stage, a data field, "
-                       "covered by a stage, or named \"preamble\"), or whose "
-                       "stages emit a new stream (a convolutional code)");
+                       "0, cn0_dbhz finite or NaN, 0 < pfa < 1, 0 < pd < 1, "
+                       "and carrier_hz 0 or above the Doppler range "
+                       "searched) or a frame description whose first field "
+                       "is not known bits (empty, derived by a stage, a data "
+                       "field, covered by a stage, or named \"preamble\"), "
+                       "or whose stages emit a new stream (a convolutional "
+                       "code)");
       return -1;
     }
   return 0;
@@ -218,7 +222,7 @@ DsssBurstReceiverObj_push_max_out (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   Py_ssize_t x_len = 0;
@@ -226,7 +230,7 @@ DsssBurstReceiverObj_push_max_out (DsssBurstReceiverObject *self,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -239,7 +243,7 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -284,7 +288,8 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "DsssBurstReceiver is destroyed");
           return NULL;
         }
       size_t _omax = dp_dsss_burst_receiver_push_max_out (
@@ -302,7 +307,8 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "DsssBurstReceiver is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -316,6 +322,12 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
         n_out = dp_dsss_burst_receiver_push (_jm_h, x, x_len, _ng0, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (x_arr);
+          return NULL;
+        }
       Py_DECREF (x_arr);
       if ((size_t)(n_out) > (size_t)(_cap))
         {
@@ -346,7 +358,7 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -375,7 +387,7 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -388,6 +400,12 @@ DsssBurstReceiverObj_push (DsssBurstReceiverObject *self, PyObject *args,
     n_out = dp_dsss_burst_receiver_push (_jm_h, x, x_len, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   if ((size_t)(n_out) > (size_t)(_cap))
     {
@@ -420,7 +438,7 @@ DsssBurstReceiverObj_llrs_max_out (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   Py_ssize_t n = 0;
@@ -428,7 +446,7 @@ DsssBurstReceiverObj_llrs_max_out (DsssBurstReceiverObject *self,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -441,7 +459,7 @@ DsssBurstReceiverObj_llrs (DsssBurstReceiverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -474,7 +492,8 @@ DsssBurstReceiverObj_llrs (DsssBurstReceiverObject *self, PyObject *args,
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "DsssBurstReceiver is destroyed");
           return NULL;
         }
       size_t _omax
@@ -490,7 +509,8 @@ DsssBurstReceiverObj_llrs (DsssBurstReceiverObject *self, PyObject *args,
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "DsssBurstReceiver is destroyed");
           return NULL;
         }
       size_t n_out = dp_dsss_burst_receiver_llrs (
@@ -523,7 +543,7 @@ DsssBurstReceiverObj_llrs (DsssBurstReceiverObject *self, PyObject *args,
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -548,7 +568,7 @@ DsssBurstReceiverObj_llrs (DsssBurstReceiverObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   size_t n_out
@@ -584,7 +604,7 @@ DsssBurstReceiverObj_events_max_out (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -602,19 +622,21 @@ DsssBurstReceiverObj_events_get_dtype (void)
 {
   PyObject      *names = NULL, *formats = NULL;
   PyObject      *offsets = NULL, *spec = NULL;
+  PyObject      *numpy = NULL, *record = NULL, *pair = NULL;
   PyArray_Descr *out = NULL;
   if (DsssBurstReceiverObj_events_dtype)
     {
       Py_INCREF (DsssBurstReceiverObj_events_dtype);
       return DsssBurstReceiverObj_events_dtype;
     }
-  names = Py_BuildValue ("[sssssssss]", "preamble_start", "doppler_hz_est",
-                         "doppler_res_hz", "cn0_dbhz_est", "est_freq_hz",
-                         "est_rate_hz", "demod_cn0_dbhz", "demod_timing_chips",
-                         "frame_valid");
+  names = Py_BuildValue ("[ssssssssssssss]", "preamble_start",
+                         "doppler_hz_est", "doppler_res_hz", "cn0_dbhz_est",
+                         "est_freq_hz", "est_rate_hz", "demod_cn0_dbhz",
+                         "demod_timing_chips", "frame_valid", "checked",
+                         "units", "ok", "corrected", "symbols");
   if (!names)
     goto done;
-  formats = PyList_New (9);
+  formats = PyList_New (14);
   if (!formats)
     goto done;
   PyList_SET_ITEM (formats, 0, (PyObject *)PyArray_DescrFromType (NPY_UINT64));
@@ -626,8 +648,18 @@ DsssBurstReceiverObj_events_get_dtype (void)
   PyList_SET_ITEM (formats, 6, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   PyList_SET_ITEM (formats, 7, (PyObject *)PyArray_DescrFromType (NPY_DOUBLE));
   PyList_SET_ITEM (formats, 8, (PyObject *)PyArray_DescrFromType (NPY_UINT8));
+  PyList_SET_ITEM (formats, 9, (PyObject *)PyArray_DescrFromType (NPY_UINT32));
+  PyList_SET_ITEM (formats, 10,
+                   (PyObject *)PyArray_DescrFromType (NPY_UINT32));
+  PyList_SET_ITEM (formats, 11,
+                   (PyObject *)PyArray_DescrFromType (NPY_UINT32));
+  PyList_SET_ITEM (formats, 12,
+                   (PyObject *)PyArray_DescrFromType (NPY_UINT32));
+  PyList_SET_ITEM (formats, 13,
+                   (PyObject *)PyArray_DescrFromType (NPY_UINT32));
   offsets = Py_BuildValue (
-      "[nnnnnnnnn]", (Py_ssize_t)offsetof (dp_dsss_br_event_t, preamble_start),
+      "[nnnnnnnnnnnnnn]",
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, preamble_start),
       (Py_ssize_t)offsetof (dp_dsss_br_event_t, doppler_hz_est),
       (Py_ssize_t)offsetof (dp_dsss_br_event_t, doppler_res_hz),
       (Py_ssize_t)offsetof (dp_dsss_br_event_t, cn0_dbhz_est),
@@ -635,7 +667,12 @@ DsssBurstReceiverObj_events_get_dtype (void)
       (Py_ssize_t)offsetof (dp_dsss_br_event_t, est_rate_hz),
       (Py_ssize_t)offsetof (dp_dsss_br_event_t, demod_cn0_dbhz),
       (Py_ssize_t)offsetof (dp_dsss_br_event_t, demod_timing_chips),
-      (Py_ssize_t)offsetof (dp_dsss_br_event_t, frame_valid));
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, frame_valid),
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, checked),
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, units),
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, ok),
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, corrected),
+      (Py_ssize_t)offsetof (dp_dsss_br_event_t, symbols));
   if (!offsets)
     goto done;
   spec = Py_BuildValue ("{s:O,s:O,s:O,s:n}", "names", names, "formats",
@@ -643,9 +680,23 @@ DsssBurstReceiverObj_events_get_dtype (void)
                         (Py_ssize_t)sizeof (dp_dsss_br_event_t));
   if (!spec)
     goto done;
-  if (!PyArray_DescrConverter (spec, &out))
+  /* numpy.record as the row type: rows[0].name reads a field as
+     rows[0]["name"] does. The layout is unchanged. */
+  numpy = PyImport_ImportModule ("numpy");
+  if (!numpy)
+    goto done;
+  record = PyObject_GetAttrString (numpy, "record");
+  if (!record)
+    goto done;
+  pair = PyTuple_Pack (2, record, spec);
+  if (!pair)
+    goto done;
+  if (!PyArray_DescrConverter (pair, &out))
     out = NULL;
 done:
+  Py_XDECREF (pair);
+  Py_XDECREF (record);
+  Py_XDECREF (numpy);
   Py_XDECREF (names);
   Py_XDECREF (formats);
   Py_XDECREF (offsets);
@@ -664,7 +715,7 @@ DsssBurstReceiverObj_events (DsssBurstReceiverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -710,7 +761,8 @@ DsssBurstReceiverObj_events (DsssBurstReceiverObject *self, PyObject *args,
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "DsssBurstReceiver is destroyed");
           return NULL;
         }
       size_t _omax    = dp_dsss_burst_receiver_events_max_out (self->handle);
@@ -725,7 +777,8 @@ DsssBurstReceiverObj_events (DsssBurstReceiverObject *self, PyObject *args,
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError,
+                           "DsssBurstReceiver is destroyed");
           return NULL;
         }
       size_t n_out = dp_dsss_burst_receiver_events (
@@ -766,7 +819,7 @@ DsssBurstReceiverObj_events (DsssBurstReceiverObject *self, PyObject *args,
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -799,7 +852,7 @@ DsssBurstReceiverObj_events (DsssBurstReceiverObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   size_t n_out
@@ -835,7 +888,7 @@ DsssBurstReceiverObj_configure_search_raw (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   static char       *_kwlist[]        = { "doppler_bins", "n_noncoh", NULL };
@@ -889,7 +942,7 @@ DsssBurstReceiverObj_configure_search_raw (DsssBurstReceiverObject *self,
   size_t n_noncoh = (size_t)n_noncoh_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   int _rc = dp_dsss_burst_receiver_configure_search_raw (
@@ -931,12 +984,12 @@ DsssBurstReceiverObj_reset (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   dp_dsss_burst_receiver_reset (self->handle);
@@ -949,7 +1002,7 @@ DsssBurstReceiverObj_state_bytes (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_dsss_burst_receiver_state_bytes (self->handle));
@@ -961,7 +1014,7 @@ DsssBurstReceiverObj_get_state (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   size_t    _n = dp_dsss_burst_receiver_state_bytes (self->handle);
@@ -977,7 +1030,7 @@ DsssBurstReceiverObj_set_state (DsssBurstReceiverObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -985,10 +1038,14 @@ DsssBurstReceiverObj_set_state (DsssBurstReceiverObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_dsss_burst_receiver_state_bytes (self->handle))
+  size_t _need = dp_dsss_burst_receiver_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_dsss_burst_receiver_set_state (self->handle, PyBytes_AS_STRING (arg))
@@ -1005,7 +1062,7 @@ DsssBurstReceiver_getprop_preamble_start (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1018,7 +1075,7 @@ DsssBurstReceiver_getprop_doppler_hz_est (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1030,7 +1087,7 @@ DsssBurstReceiver_getprop_doppler_res_hz (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1042,7 +1099,7 @@ DsssBurstReceiver_getprop_cn0_dbhz_est (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1054,7 +1111,7 @@ DsssBurstReceiver_getprop_est_freq_hz (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1066,7 +1123,7 @@ DsssBurstReceiver_getprop_est_rate_hz (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1078,7 +1135,7 @@ DsssBurstReceiver_getprop_demod_cn0_dbhz (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1090,7 +1147,7 @@ DsssBurstReceiver_getprop_demod_timing_chips (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1102,7 +1159,7 @@ DsssBurstReceiver_getprop_frame_valid (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyBool_FromLong (
@@ -1114,7 +1171,7 @@ DsssBurstReceiver_getprop_min_gap (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1126,7 +1183,7 @@ DsssBurstReceiver_getprop_refine_span (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1139,7 +1196,7 @@ DsssBurstReceiver_getprop_retain_span (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1152,7 +1209,7 @@ DsssBurstReceiver_getprop_pending (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1164,7 +1221,7 @@ DsssBurstReceiver_getprop_dropped (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1176,7 +1233,7 @@ DsssBurstReceiver_getprop_n_bursts (DsssBurstReceiverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "DsssBurstReceiver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1217,13 +1274,13 @@ static PyGetSetDef DsssBurstReceiver_getset[] = {
     "here is structural.\n",
     NULL },
   { "frame_valid", (getter)DsssBurstReceiver_getprop_frame_valid, NULL,
-    "Whether the most recent window's frame passed its error detection -- the "
-    "frame description's CRC stage covered it. The verdict that decides "
-    "whether the window OWNS its span: a failed window is given back to the "
-    "capture (`release`), so a decoy ahead of a real burst cannot swallow it "
-    "(doppler#1181). The verdict is the frame description's own, so a frame "
-    "whose description has no CRC stage is never valid -- its bits are still "
-    "returned, and every window is released (doppler#1769). Per burst, read "
+    "Whether the most recent window's frame passed its check: the verdict of "
+    "the frame's own `check()`, with a randomizer undone and a codeword "
+    "repaired where it can be. The verdict that decides whether the window "
+    "OWNS its span: a failed window is given back to the capture (`release`), "
+    "so a decoy ahead of a real burst cannot swallow it (doppler#1181). A "
+    "frame with nothing to check is never valid: its bits are still returned, "
+    "and every window is released (doppler#1769). Per burst, read "
     "`events()['frame_valid']`.\n",
     NULL },
   { "min_gap", (getter)DsssBurstReceiver_getprop_min_gap, NULL,
@@ -1232,7 +1289,12 @@ static PyGetSetDef DsssBurstReceiver_getset[] = {
     "The number a caller placing bursts actually wants, derived by the "
     "capture\n"
     "rather than left as a rule to apply: `refine_span + reps*code_period -\n"
-    "burst_len`, floored at zero. Bursts spaced by exactly this all decode:\n"
+    "burst_len`, floored at zero. With `carrier_hz` set a burst's length "
+    "moves with\n"
+    "its Doppler, and the gap grows by the few samples between the longest "
+    "and the\n"
+    "shortest burst in the range searched. Bursts spaced by exactly this all "
+    "decode:\n"
     "measured at a 255-chip code, `reps=5`, `spc=2` over 40 lead offsets, "
     "every\n"
     "burst at its exact sample (doppler#1514). It is a guarantee, not the "
@@ -1265,8 +1327,9 @@ static PyGetSetDef DsssBurstReceiver_getset[] = {
   { "retain_span", (getter)DsssBurstReceiver_getprop_retain_span, NULL,
     "History kept per anchor, in samples -- the MINIMUM TRAILING CONTEXT.\n"
     "\n"
-    "`refine_span` plus one whole burst. A burst closer than this to the end "
-    "of\n"
+    "`refine_span` plus one whole burst, the longest the Doppler search can "
+    "find\n"
+    "when `carrier_hz` is set. A burst closer than this to the end of\n"
     "what has been pushed is held rather than emitted, because refine cannot "
     "yet\n"
     "see the samples it needs. Feed at least this many more, or the last "
@@ -1431,9 +1494,9 @@ static PyMethodDef DsssBurstReceiverObj_methods[] = {
     "Max bits push() can write for an input of x_len samples.\n"
     "\n"
     "push() returns EVERY burst it completed, so the bound scales with the\n"
-    "input: distinct bursts cannot overlap, so they are at least `burst_len`\n"
+    "input: distinct bursts cannot overlap, so they are at least one window\n"
     "apart, and a push of x_len samples can complete at most\n"
-    "`x_len/burst_len + 1` of them -- plus every detection already queued\n"
+    "`x_len/window_len + 1` of them -- plus every detection already queued\n"
     "from an earlier call, which is `q_cap`.\n"
     "\n"
     "Parameters\n"
@@ -1444,7 +1507,7 @@ static PyMethodDef DsssBurstReceiverObj_methods[] = {
     "Returns\n"
     "-------\n"
     "int\n"
-    "    `(x_len/burst_len + 1 + q_cap) * frame_syms`.\n" },
+    "    `(x_len/window_len + 1 + q_cap) * frame_syms`.\n" },
   { "llrs", (PyCFunction)(void *)DsssBurstReceiverObj_llrs,
     METH_VARARGS | METH_KEYWORDS,
     "llrs(count=1, out=None) -> ndarray\n"
@@ -1537,6 +1600,11 @@ static PyMethodDef DsssBurstReceiverObj_methods[] = {
     "and still describe the LAST burst, but they cannot speak for the\n"
     "others.\n"
     "\n"
+    "`checked`, `units`, `ok`, `corrected` and `symbols` are what the\n"
+    "frame's own `check()` counts. With an outer code, `symbols` rises\n"
+    "before frames are lost. The bits push() returned are as received, not\n"
+    "repaired: `deframe()` gives the repaired ones.\n"
+    "\n"
     "Valid until the next push(), reset() or set_state(). Deliberately not\n"
     "serialized: it describes one call, and keeping it out of the blob is\n"
     "what holds state_bytes() to a pure function of configuration.\n"
@@ -1574,7 +1642,19 @@ static PyMethodDef DsssBurstReceiverObj_methods[] = {
     "    demod_timing_chips : float\n"
     "        Start error the demod measured, chips.\n"
     "    frame_valid : int\n"
-    "        The frame passed its error detection.\n"
+    "        1 when every check in the frame came out good, a repaired "
+    "codeword included. 0 when one did not, or the frame has none.\n"
+    "    checked : int\n"
+    "        stages undone, as FrameCheck has it\n"
+    "    units : int\n"
+    "        checks made: one a CRC, one a codeword; 0 when nothing in the "
+    "frame can be checked\n"
+    "    ok : int\n"
+    "        checks that came out good\n"
+    "    corrected : int\n"
+    "        codewords that needed and received repair\n"
+    "    symbols : int\n"
+    "        symbol errors repaired: margin being spent\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -1820,13 +1900,22 @@ static PyTypeObject DsssBurstReceiverObjType = {
     "cn0_dbhz : float, default DP_CORRELATOR_CN0_NONE\n"
     "    design C/N0 for the acquisition, dB-Hz (or NaN).\n"
     "doppler_uncertainty : float, default 0.0\n"
-    "    the Doppler span to search, cycles/sample.\n"
+    "    Doppler search half-range, Hz (0 = native, half a cycle a code "
+    "period).\n"
     "pfa : float, default 1e-3\n"
     "    false-alarm probability, in (0, 1).\n"
     "pd : float, default 0.9\n"
     "    detection probability, in (0, 1).\n"
     "carrier_hz : float, default 0.0\n"
-    "    the carrier the baseband is offset by, Hz.\n"
+    "    the RF carrier, Hz: the chip clock then moves with the Doppler "
+    "found,\n"
+    "    and the window captured for a burst holds the longest one in the "
+    "range\n"
+    "    searched. 0 = the clock is taken as nominal. Any other value must "
+    "be\n"
+    "    above the Doppler range searched, which is doppler_uncertainty and "
+    "at\n"
+    "    least half a cycle a code period.\n"
     "max_rate : float, default 0.0\n"
     "    the Doppler rate expected, cycles/sample^2.\n"
     "est_segments : int, default 10\n"
@@ -1839,13 +1928,14 @@ static PyTypeObject DsssBurstReceiverObjType = {
     "``DsssBurstReceiver:\n"
     "    invalid parameter (need non-empty acq_code/data_code, reps >= 1, spc "
     ">=\n"
-    "    1, chip_rate > 0, cn0_dbhz finite or NaN, 0 < pfa < 1, 0 < pd < 1) "
-    "or a\n"
-    "    frame description whose first field is not known bits (empty, "
-    "derived\n"
-    "    by a stage, a data field, covered by a stage, or named "
-    "\"preamble\"), or\n"
-    "    whose stages emit a new stream (a convolutional code)``.\n"
+    "    1, chip_rate > 0, cn0_dbhz finite or NaN, 0 < pfa < 1, 0 < pd < 1, "
+    "and\n"
+    "    carrier_hz 0 or above the Doppler range searched) or a frame\n"
+    "    description whose first field is not known bits (empty, derived by "
+    "a\n"
+    "    stage, a data field, covered by a stage, or named \"preamble\"), or "
+    "whose\n"
+    "    stages emit a new stream (a convolutional code)``.\n"
     "\n"
     "Examples\n"
     "--------\n"

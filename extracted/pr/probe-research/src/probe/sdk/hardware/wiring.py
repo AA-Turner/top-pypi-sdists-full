@@ -12,6 +12,7 @@ import os
 import socket
 import weakref
 
+from probe.generated.metric_vocabulary import MetricKind
 from probe.sdk import errors
 from probe.sdk.hardware.checkpoint_disk import CHECKPOINT_DISK_KEY, CheckpointDisk
 from probe.sdk.hardware.grid import HW_STEP_SECONDS
@@ -161,7 +162,7 @@ def _emit_for(client, run_handle):
             [
                 MetricPointIn(
                     key=p.key,
-                    kind="hardware",
+                    kind=MetricKind.HARDWARE.value,
                     value=p.value,
                     step_index=p.step,
                     wall_clock=_iso(p.step),
@@ -207,7 +208,7 @@ def watch_checkpoint_disk(client, run_handle, should_collect: bool | None) -> No
 
         def emit(free_bytes: float, coords: dict, wall_clock: str) -> None:
             # No step: each save is its own point, where the collector's one-minute grid keeps the first of a minute.
-            send([MetricPointIn(key=CHECKPOINT_DISK_KEY, kind="hardware", value=free_bytes, wall_clock=wall_clock,
+            send([MetricPointIn(key=CHECKPOINT_DISK_KEY, kind=MetricKind.HARDWARE.value, value=free_bytes, wall_clock=wall_clock,
                                 dimensions={"host": host, **coords}, agg="min")])  # fmt: skip
 
         run_handle._checkpoint_disk = CheckpointDisk(emit)

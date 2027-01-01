@@ -1,0 +1,1 @@
+var e=`data-terminal-surface`,t=`[${e}]`,n=`[data-terminal-pane]`,r=`[data-chat-pane-body]`,i=`data-chat-pane-body`,a=`data-app-pane-host`,o=`[${a}]`;export{n as a,i,a as n,t as o,r,e as s,o as t};

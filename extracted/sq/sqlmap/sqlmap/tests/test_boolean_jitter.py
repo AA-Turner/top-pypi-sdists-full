@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Adversarial "shitty response" JITTER harness for BOOLEAN-based blind extraction.
@@ -109,7 +109,7 @@ class _BooleanJitterBase(unittest.TestCase):
         self._saved_conf = {k: conf.get(k) for k in self._CONF}
         self._saved_kb = {k: kb.get(k) for k in self._KB}
         self._saved_inj = kb.injection.data
-        self._saved_qp = Connect.queryPage
+        self._saved_qp = Connect.__dict__["queryPage"]
         self._saved_technique = getCurrentThreadData().technique
 
     def tearDown(self):
@@ -138,6 +138,7 @@ class _BooleanJitterBase(unittest.TestCase):
         # calibrated reference bodies for the same-code anomaly guard (Fix B); no learned dynamic markings
         kb.trueTemplate = _TRUE_BODY; kb.falseTemplate = _FALSE_BODY; kb.dynamicMarkings = []
         kb.injection.data = {PAYLOAD.TECHNIQUE.BOOLEAN: _vector()}
+        kb.knownAnswers = {PAYLOAD.TECHNIQUE.BOOLEAN: False}
         setTechnique(PAYLOAD.TECHNIQUE.BOOLEAN)
         kb.data.processChar = None
         getCurrentThreadData().validationRun = 0

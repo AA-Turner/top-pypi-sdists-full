@@ -36,6 +36,7 @@ from .enums import (
     FieldSource,
     FileStorage,
     GraphState,
+    HardwareGap,
     HardwareRead,
     HierarchyEntityKind,
     ImportedTracker,
@@ -69,13 +70,13 @@ from .enums import (
     Content,
     Job,
     Source1,
+    PagePinKind,
     PaperMode,
     PaperProvenance,
     ParentProvenance,
     ParentRelation,
     PickEvent,
     PinAnchorKind,
-    PinKind,
     PodCredential,
     PointsStore,
     ProjectKind,
@@ -234,9 +235,9 @@ class ArtifactOut(BaseModel):
     path: str | None = Field('', title='Path')
     project_id: UUID | None = Field(None, title='Project Id')
     redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
-    redacted_spans: int | None = Field(None, title='Redacted Spans')
     rewound_to_step: int | None = Field(None, title='Rewound To Step')
     run_id: UUID | None = Field(None, title='Run Id')
+    secrets_removed: int | None = Field(None, title='Secrets Removed')
     shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
     size_bytes: int | None = Field(None, title='Size Bytes')
     source_level: str | None = Field(None, title='Source Level')
@@ -361,9 +362,9 @@ class CodeDiffOut(BaseModel):
     path: str | None = Field('', title='Path')
     project_id: UUID | None = Field(None, title='Project Id')
     redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
-    redacted_spans: int | None = Field(None, title='Redacted Spans')
     rewound_to_step: int | None = Field(None, title='Rewound To Step')
     run_id: UUID | None = Field(None, title='Run Id')
+    secrets_removed: int | None = Field(None, title='Secrets Removed')
     shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
     size_bytes: int | None = Field(None, title='Size Bytes')
     source_level: str | None = Field(None, title='Source Level')
@@ -541,21 +542,22 @@ class DownloadResponse(BaseModel):
     download_url: str = Field(..., title='Download Url')
 
 
-class Reason4(RootModel[str]):
-    root: str = Field(..., max_length=500, title='Reason')
-
-
-class Span1(RootModel[tuple[AwareDatetime, AwareDatetime]]):
+class ActivityRange1(RootModel[tuple[AwareDatetime, AwareDatetime]]):
     root: tuple[AwareDatetime, AwareDatetime] = Field(
         ...,
         description='First -> last activity (created, a run, an agent bucket).',
         max_length=2,
         min_length=2,
-        title='Span',
+        title='Activity Range',
     )
 
 
 class EffortOut(BaseModel):
+    activity_range: ActivityRange1 | None = Field(
+        ...,
+        description='First -> last activity (created, a run, an agent bucket).',
+        title='Activity Range',
+    )
     agent_h: float = Field(
         ...,
         description='Agent-session time attributed here: parallel agents add up.',
@@ -583,11 +585,6 @@ class EffortOut(BaseModel):
     )
     run_h: float = Field(
         ..., description='Run durations summed: parallel runs add up.', title='Run H'
-    )
-    span: Span1 | None = Field(
-        ...,
-        description='First -> last activity (created, a run, an agent bucket).',
-        title='Span',
     )
 
 
@@ -931,13 +928,13 @@ class InheritedFileOut(BaseModel):
     )
     kind: str = Field(..., title='Kind')
     name: str = Field(..., title='Name')
-    redacted_spans: int | None = Field(
-        None,
-        description='Non-zero: these bytes are not the original (spans redacted).',
-        title='Redacted Spans',
-    )
     run_id: UUID = Field(..., title='Run Id')
     run_slug: str | None = Field(None, title='Run Slug')
+    secrets_removed: int | None = Field(
+        None,
+        description='Number of secrets removed before hashing.',
+        title='Secrets Removed',
+    )
     size_bytes: int | None = Field(None, title='Size Bytes')
     source_experiment_id: UUID = Field(..., title='Source Experiment Id')
 
@@ -1125,7 +1122,7 @@ class LineOut(BaseModel):
     name: str = Field(..., title='Name')
 
 
-class LineageEdgeOut(BaseModel):
+class LineageRelationOut(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     customer_id: str = Field(..., title='Customer Id')
     derived: bool | None = Field(False, title='Derived')
@@ -1630,6 +1627,10 @@ class Paper(BaseModel):
     title: str = Field(..., title='Title')
     url: str | None = Field(None, title='Url')
     year: int | None = Field(None, title='Year')
+
+
+class Reason5(RootModel[str]):
+    root: str = Field(..., max_length=500, title='Reason')
 
 
 class PaperListOut(BaseModel):
@@ -2442,6 +2443,17 @@ class RLViews(BaseModel):
     sample_count: int | None = Field(None, title='Sample Count')
 
 
+class RelationCreate(BaseModel):
+    meta: dict[str, Any] | None = Field(None, title='Meta')
+    provenance: PaperProvenance | None = None
+    reason: Reason5 | None = Field(None, title='Reason')
+    relation: LineageRelation
+    source_id: UUID = Field(..., title='Source Id')
+    source_type: LineageEntityType
+    target_id: UUID = Field(..., title='Target Id')
+    target_type: LineageEntityType
+
+
 class ReleaseRow(BaseModel):
     html_url: str = Field(..., title='Html Url')
     name: str | None = Field(None, title='Name')
@@ -2618,7 +2630,7 @@ class RunGroupPatch(BaseModel):
 
 class RunInput(BaseModel):
     """
-    One thing the run used (a stored `consumes` edge), as reproduce reads it:
+    One thing the run used (a stored `consumes` relation), as reproduce reads it:
     its ref, how it is known and how firmly it is pinned.
     """
 
@@ -2805,6 +2817,23 @@ class RunRedactedField(BaseModel):
     line: int | None = Field(None, title='Line')
     path: str = Field(..., title='Path')
     rules: list[str] = Field(..., title='Rules')
+
+
+class Description5(RootModel[str]):
+    root: str = Field(..., min_length=1, title='Description')
+
+
+class Intent(RootModel[str]):
+    root: str = Field(..., min_length=1, title='Intent')
+
+
+class RunTextFill(BaseModel):
+    """
+    What a script says of the run it joins (`probe.init(description=, intent=)`).
+    """
+
+    description: Description5 | None = Field(None, title='Description')
+    intent: Intent | None = Field(None, title='Intent')
 
 
 class Pid(RootModel[int]):
@@ -3462,6 +3491,11 @@ class TimelineEventOut(BaseModel):
     event_type: str = Field(..., title='Event Type')
     external_key: str | None = Field(None, title='External Key')
     id: UUID = Field(..., title='Id')
+    is_built: bool | None = Field(
+        False,
+        description='Probe added it from what it holds: nobody sent it.',
+        title='Is Built',
+    )
     is_failed: bool | None = Field(
         False,
         description='The call finished and did not work, or did not finish.',
@@ -3790,8 +3824,8 @@ class LocalRank(RootModel[int]):
     root: int = Field(..., ge=0, title='Local Rank')
 
 
-class NodeKey(RootModel[str]):
-    root: str = Field(..., max_length=300, title='Node Key')
+class MachineKey(RootModel[str]):
+    root: str = Field(..., max_length=300, title='Machine Key')
 
 
 class Pidns(RootModel[int]):
@@ -3895,9 +3929,9 @@ class ArtifactDetailOut(BaseModel):
     path: str | None = Field('', title='Path')
     project_id: UUID | None = Field(None, title='Project Id')
     redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
-    redacted_spans: int | None = Field(None, title='Redacted Spans')
     rewound_to_step: int | None = Field(None, title='Rewound To Step')
     run_id: UUID | None = Field(None, title='Run Id')
+    secrets_removed: int | None = Field(None, title='Secrets Removed')
     shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
     size_bytes: int | None = Field(None, title='Size Bytes')
     source_level: str | None = Field(None, title='Source Level')
@@ -4204,17 +4238,6 @@ class DocsOut(BaseModel):
     )
 
 
-class EdgeCreate(BaseModel):
-    meta: dict[str, Any] | None = Field(None, title='Meta')
-    provenance: PaperProvenance | None = None
-    reason: Reason4 | None = Field(None, title='Reason')
-    relation: LineageRelation
-    source_id: UUID = Field(..., title='Source Id')
-    source_type: LineageEntityType
-    target_id: UUID = Field(..., title='Target Id')
-    target_type: LineageEntityType
-
-
 class ExactHit(BaseModel):
     entity_type: SearchEntityType
     experiment_id: UUID | None = Field(None, title='Experiment Id')
@@ -4378,19 +4401,6 @@ class ExperimentValueOut(BaseModel):
     )
 
 
-class GraphEdge(BaseModel):
-    backfill: str | None = Field(None, title='Backfill')
-    created_at: AwareDatetime | None = Field(None, title='Created At')
-    edge_id: UUID | None = Field(None, title='Edge Id')
-    evidence: list[Evidence] | None = Field(None, title='Evidence')
-    provenance: str | None = Field(None, title='Provenance')
-    reason: str | None = Field(None, title='Reason')
-    relation: Relation
-    source: str = Field(..., title='Source')
-    target: str = Field(..., title='Target')
-    via: str | None = Field(None, title='Via')
-
-
 class GraphNode(BaseModel):
     authors: list[str] | None = Field(None, title='Authors')
     cited_by_count: int | None = Field(None, title='Cited By Count')
@@ -4407,6 +4417,19 @@ class GraphNode(BaseModel):
     url: str | None = Field(None, title='Url')
     venue: str | None = Field(None, title='Venue')
     year: int | None = Field(None, title='Year')
+
+
+class GraphRelation(BaseModel):
+    backfill: str | None = Field(None, title='Backfill')
+    created_at: AwareDatetime | None = Field(None, title='Created At')
+    evidence: list[Evidence] | None = Field(None, title='Evidence')
+    provenance: str | None = Field(None, title='Provenance')
+    reason: str | None = Field(None, title='Reason')
+    relation: Relation
+    relation_id: UUID | None = Field(None, title='Relation Id')
+    source: str = Field(..., title='Source')
+    target: str = Field(..., title='Target')
+    via: str | None = Field(None, title='Via')
 
 
 class ImportedFile(BaseModel):
@@ -4695,6 +4718,7 @@ class NoteCatalogItem(BaseModel):
     has_children: bool | None = Field(False, title='Has Children')
     has_note: bool | None = Field(True, title='Has Note')
     id: UUID | None = Field(None, title='Id')
+    is_excerpt_cut: bool | None = Field(False, title='Is Excerpt Cut')
     kind: NoteKind
     limit_chars: int = Field(..., title='Limit Chars')
     limit_tokens: int = Field(..., title='Limit Tokens')
@@ -5124,6 +5148,7 @@ class RunPatch(BaseModel):
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
     hidden: bool | None = Field(None, title='Hidden')
+    keep_intent: bool | None = Field(False, title='Keep Intent')
     launch_job: dict[str, Any] | None = Field(None, title='Launch Job')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     metric_expectations: dict[str, MetricExpectation | None] | None = Field(
@@ -5147,6 +5172,7 @@ class RunPatch(BaseModel):
     summary_markdown: str | None = Field(None, title='Summary Markdown')
     summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
     tags: list[str] | None = Field(None, title='Tags')
+    text_if_absent: RunTextFill | None = None
     total_steps: TotalSteps | None = Field(None, title='Total Steps')
     write_epoch: WriteEpoch2 | None = Field(None, title='Write Epoch')
 
@@ -5213,7 +5239,7 @@ class RunReproduceSummary(BaseModel):
 
 class RunUpstreamOut(BaseModel):
     depth: int = Field(..., title='Depth')
-    edges: list[LineageEdgeOut] = Field(..., title='Edges')
+    relations: list[LineageRelationOut] = Field(..., title='Relations')
     run_id: UUID = Field(..., title='Run Id')
     runs: list[UpstreamRunOut] = Field(..., title='Runs')
     steps: list[UpstreamStepOut] | None = Field(None, title='Steps')
@@ -5438,7 +5464,7 @@ class WriterRegistration(BaseModel):
     k8s_node: K8sNode | None = Field(None, title='K8S Node')
     launch_id: UUID | None = Field(None, title='Launch Id')
     local_rank: LocalRank | None = Field(None, title='Local Rank')
-    node_key: NodeKey | None = Field(None, title='Node Key')
+    machine_key: MachineKey | None = Field(None, title='Machine Key')
     pid: Pid | None = Field(None, title='Pid')
     pidns: Pidns | None = Field(None, title='Pidns')
     pod_name: PodName | None = Field(None, title='Pod Name')
@@ -5603,9 +5629,9 @@ class BranchOut(BaseModel):
 
 class CitationGraphOut(BaseModel):
     completeness: Completeness | None = None
-    edges: list[GraphEdge] | None = Field(None, title='Edges')
     nodes: list[GraphNode] | None = Field(None, title='Nodes')
     project_id: UUID = Field(..., title='Project Id')
+    relations: list[GraphRelation] | None = Field(None, title='Relations')
     state: GraphState
 
 
@@ -5790,7 +5816,7 @@ class LineageNodeOut(BaseModel):
 class MetricChartRef(BaseModel):
     """
     One metric's line chart over the anchor's runs. `metric_kind` is any kind a run logs (the
-    write side's free namespace, `PinMetricKind` names Probe's own), lowercased as writes store it.
+    write side's free namespace, `MetricKind` names Probe's own), lowercased as writes store it.
     """
 
     model_config = ConfigDict(
@@ -5832,7 +5858,7 @@ class PinOut(BaseModel):
     anchor: PinAnchor
     created_at: AwareDatetime = Field(..., title='Created At')
     id: UUID = Field(..., title='Id')
-    kind: PinKind
+    kind: PagePinKind
     pane_slug: str | None = Field(..., title='Pane Slug')
     position: int = Field(..., title='Position')
     project_id: UUID = Field(..., title='Project Id')
@@ -6096,13 +6122,13 @@ class ProjectExperimentDetailOut(BaseModel):
 
 class ProjectLineageOut(BaseModel):
     derived_truncated: bool | None = Field(False, title='Derived Truncated')
-    edges: list[LineageEdgeOut] | None = Field(None, title='Edges')
-    edges_truncated: bool | None = Field(False, title='Edges Truncated')
     ends: dict[str, LineageEndOut] | None = Field(None, title='Ends')
     kind: str = Field(..., title='Kind')
     nodes: list[LineageNodeOut] | None = Field(None, title='Nodes')
     origin: NodeOrigin | None = None
     project_id: UUID = Field(..., title='Project Id')
+    relations: list[LineageRelationOut] | None = Field(None, title='Relations')
+    relations_truncated: bool | None = Field(False, title='Relations Truncated')
     truncated: bool | None = Field(False, title='Truncated')
 
 
@@ -6210,6 +6236,7 @@ class RunDetailOut(BaseModel):
     file_storage: FileStorage | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -6313,6 +6340,7 @@ class RunLineageNodeOut(BaseModel):
     file_storage: FileStorage | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -6390,6 +6418,7 @@ class RunListRowOut(BaseModel):
     file_storage: FileStorage | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -6473,6 +6502,7 @@ class RunPageDetailOut(BaseModel):
     flagged: RunFlagsOut | None = None
     foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
     group_id: UUID | None = Field(None, title='Group Id')
+    hardware_gap: HardwareGap | None = None
     has_old_code_copy: bool | None = Field(None, title='Has Old Code Copy')
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -6545,7 +6575,6 @@ class RunReproduce(BaseModel):
     code_snapshot: ArtifactOut | None = None
     completeness: ReproduceCompleteness
     config_file: ArtifactOut | None = None
-    edges: list[LineageEdgeOut] | None = Field(None, title='Edges')
     event_env_refs: list[EventEnvRef] | None = Field(None, title='Event Env Refs')
     execution_record: ExecutionRecordOut | None = None
     inputs: list[RunInput] | None = Field(None, title='Inputs')
@@ -6555,6 +6584,7 @@ class RunReproduce(BaseModel):
     note_artifacts: list[ArtifactOut] | None = Field(None, title='Note Artifacts')
     question: str | None = Field(None, title='Question')
     refusals: list[RunRefusalOut] | None = Field(None, title='Refusals')
+    relations: list[LineageRelationOut] | None = Field(None, title='Relations')
     restore_command: str = Field(..., title='Restore Command')
     run: RunDetailOut
 

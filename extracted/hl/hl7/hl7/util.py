@@ -94,19 +94,26 @@ def escape(container, field, app_map=None):
     To process this correctly, the full set of separators (MSH.1/MSH.2) needs to be known.
 
     Pass through the message. Replace recognised characters with their escaped
-    version. Return an ascii encoded string.
+    version. Return an ascii encoded string, unless the field has characters
+    above U+00FF.
 
     Functionality:
 
     *   Replace separator characters (2.10.4)
     *   replace application defined characters (2.10.7)
-    *   Replace non-ascii values with hex versions using HL7 conventions.
+    *   Replace non-ascii values up to U+00FF with hex versions using HL7
+        conventions (2.10.5). A hex escape holds one byte per pair of digits,
+        so characters above U+00FF are kept as they are.
 
     Incomplete:
 
     *   replace highlight characters (2.10.3)
     *   How to handle the rich text substitutions.
     *   Merge contiguous hex values
+
+    .. versionchanged:: 0.6.2
+       Characters above U+00FF are kept instead of written as their code
+       point in hex, which ``unescape()`` read back as other characters.
     """
     if not field:
         return field
@@ -128,13 +135,23 @@ def escape(container, field, app_map=None):
             rv.append(esc + app_map[c] + esc)
         elif c in DEFAULT_MAP:
             rv.append(esc + DEFAULT_MAP[c] + esc)
-        elif ord(c) >= 0x20 and ord(c) <= 0x7E:
+        elif 0x20 <= ord(c) <= 0x7E or ord(c) > 0xFF:
+            # A hex escape holds one byte per pair of digits (2.10.5), so a
+            # character above U+00FF has none. It is kept as it is.
             rv.append(c)
         else:
             # hex escape, always at least two digits (\X0a\, not \X a\)
             rv.append(f"{esc}X{ord(c):02x}{esc}")
 
     return "".join(rv)
+
+
+# Most characters that the repeat counts of formatting commands (\.in5\, \.sp3\)
+# can add to one value. The counts come from the message, so without a limit a few
+# bytes could ask for gigabytes. A long value can add more, up to a multiple of its
+# length, so that a long report keeps all its line breaks and indents.
+_MAX_REPEATED_CHARS = 64 * 1024
+_MAX_REPEATED_RATIO = 16
 
 
 def unescape(container, field, app_map=None):
@@ -163,11 +180,20 @@ def unescape(container, field, app_map=None):
 
     *   switch code pages / ISO IR character sets
 
+    A formatting command whose repeat count is not a number, or would bring the text
+    added by repeat counts above 64 KiB (or 16 times the length of the value, if that
+    is more), is removed.
+
     An escape character without a closing escape character is kept as text,
     together with the characters after it.
 
     .. versionchanged:: 0.6.1
        An unterminated escape sequence is kept instead of removed.
+
+    .. versionchanged:: 0.6.2
+       Limited the text that repeat counts can add, and a count that is not a
+       number no longer raises ValueError. Sequences that can't be decoded are
+       logged once per value, without the value.
     """
     if not field or field.find(container.esc) == -1:
         return field
@@ -193,6 +219,10 @@ def unescape(container, field, app_map=None):
     rv = []
     collecting = []
     in_seq = False
+    max_repeated = max(_MAX_REPEATED_CHARS, _MAX_REPEATED_RATIO * len(field))
+    repeated = 0
+    over_limit = 0
+    ignored = 0
     for offset, c in enumerate(field):
         if in_seq:
             if c == container.esc:
@@ -200,11 +230,7 @@ def unescape(container, field, app_map=None):
                 value = "".join(collecting)
                 collecting = []
                 if not value:
-                    logger.warning(
-                        "Error unescaping value [%s], empty sequence found at %d",
-                        field,
-                        offset,
-                    )
+                    ignored += 1
                     continue
                 if app_map and value in app_map:
                     rv.append(app_map[value])
@@ -218,46 +244,35 @@ def unescape(container, field, app_map=None):
                         ch = app_map[value[:3]]
                     else:
                         ch = DEFAULT_MAP[value[:3]]
-                    count = int(value[3:])
+                    try:
+                        # negative counts are valid for .in and .ti, and add nothing
+                        count = max(int(value[3:]), 0)
+                    except ValueError:
+                        ignored += 1
+                        continue
+                    # the count is checked by itself for a ch that is empty
+                    if max(count, repeated + len(ch) * count) > max_repeated:
+                        over_limit += 1
+                        continue
+                    repeated += len(ch) * count
                     rv.append(ch * count)
 
-                elif (
-                    value[0] == "C"
-                ):  # Convert to new Single Byte character set : 2.10.2
-                    # Two HEX values, first value chooses the character set (ISO-IR), second gives the value
-                    logger.warning(
-                        "Error inline character sets [%s] not implemented, field [%s], offset [%s]",
-                        value,
-                        field,
-                        offset,
-                    )
-                elif value[0] == "M":  # Switch to new Multi Byte character set : 2.10.2
-                    # Three HEX values, first value chooses the character set (ISO-IR), rest give the value
-                    logger.warning(
-                        "Error inline character sets [%s] not implemented, field [%s], offset [%s]",
-                        value,
-                        field,
-                        offset,
-                    )
+                elif value[0] in ("C", "M"):
+                    # Switch to another single byte (C) or multi byte (M)
+                    # character set (2.10.2), not implemented
+                    ignored += 1
                 elif value[0] == "X":  # Hex encoded Bytes: 2.10.5
                     value = value[1:]
                     try:
-                        for off in range(0, len(value), 2):
-                            rv.append(chr(int(value[off : off + 2], 16)))
-                    except Exception:
-                        logger.exception(
-                            "Error decoding hex value [%s], field [%s], offset [%s]",
-                            value,
-                            field,
-                            offset,
-                        )
+                        # a list, so that nothing is added if any pair is invalid
+                        rv += [
+                            chr(int(value[off : off + 2], 16))
+                            for off in range(0, len(value), 2)
+                        ]
+                    except ValueError:
+                        ignored += 1
                 else:
-                    logger.exception(
-                        "Error decoding value [%s], field [%s], offset [%s]",
-                        value,
-                        field,
-                        offset,
-                    )
+                    ignored += 1
             else:
                 collecting.append(c)
         elif c == container.esc:
@@ -273,5 +288,17 @@ def unescape(container, field, app_map=None):
         )
         rv.append(container.esc)
         rv.extend(collecting)
+
+    # One record for the whole value, without its text: it can hold patient data, and
+    # a message can have any number of these sequences.
+    if over_limit:
+        logger.warning(
+            "Removed %d formatting commands, their repeat counts add more than %d"
+            " characters",
+            over_limit,
+            max_repeated,
+        )
+    if ignored:
+        logger.warning("Ignored %d escape sequences that can't be decoded", ignored)
 
     return "".join(rv)

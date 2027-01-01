@@ -353,9 +353,7 @@ class _GraphBase:
     def in_edges(self, node: str | None = None) -> list[tuple[str, str]]:
         if node is None:
             return self._ordered_edges()
-        if node not in self:
-            _raise_missing(node)
-        return [(pred, node) for pred in self._core.predecessors(node)]
+        return [(pred, node) for pred in self.predecessors(node)]
 
     def remove_edge(self, u: str, v: str) -> None:
         if not self._core.has_edge(u, v):
@@ -416,20 +414,36 @@ class _GraphBase:
                 self._edge_attrs.pop(_edge_key(self, left, right), None)
         self._invalidate_structure_cache()
 
-    def neighbors(self, node: str) -> Iterator[str]:
-        if node not in self:
+    def detach_derivations(
+        self,
+        reads: _GraphBase,
+        derivations: list[tuple[str, list[str], list[str]]],
+        readable: list[str],
+        relations: set[tuple[str, str]],
+    ) -> None:
+        """Drop each `(node, skipped, unrelated)` derivation's edges to the
+        `readable` nodes `reads` gives it, less its `skipped` ones and the
+        `relations`, then restore them where they sit in one component. Edges
+        to `unrelated` nodes are dropped for good."""
+        self._core.detach_derivations(
+            reads._core, derivations, readable, list(relations)
+        )
+        self._invalidate_structure_cache()
+
+    def _known(self, node: str, related: list[str]) -> list[str]:
+        """`related`, which is also empty for a node the graph lacks."""
+        if not related and node not in self:
             _raise_missing(node)
-        return iter(self._core.neighbors(node))
+        return related
+
+    def neighbors(self, node: str) -> Iterator[str]:
+        return iter(self._known(node, self._core.neighbors(node)))
 
     def successors(self, node: str) -> Iterator[str]:
-        if node not in self:
-            _raise_missing(node)
-        return iter(self._core.successors(node))
+        return iter(self._known(node, self._core.successors(node)))
 
     def predecessors(self, node: str) -> Iterator[str]:
-        if node not in self:
-            _raise_missing(node)
-        return iter(self._core.predecessors(node))
+        return iter(self._known(node, self._core.predecessors(node)))
 
     def in_degree(self, node: str) -> int:
         if node not in self:
@@ -521,6 +535,11 @@ def all_neighbors(graph: _GraphBase, node: str) -> Iterator[str]:
     if node not in graph:
         _raise_missing(node)
     return iter(graph._core.all_neighbors(node))
+
+
+def component_ids(graph: _GraphBase) -> dict[str, int]:
+    """Node -> its weakly-connected component, numbered by first node."""
+    return graph._core.component_ids()
 
 
 def connected_components(graph: _GraphBase) -> Iterator[set[str]]:

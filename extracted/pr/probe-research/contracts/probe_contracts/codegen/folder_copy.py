@@ -1,5 +1,5 @@
 """A contract folder (or one stdlib-only file) as a Python copy for the SDK and CLI (agent/src/probe/generated/): the
-same files, with each import that leaves the folder pointed at the SDK's own. The live events, the trace protocol
+same files, with each import that leaves the folder pointed at the SDK's own. The live events, the Timeline protocol
 and the valid-text rule use it."""
 
 from __future__ import annotations
@@ -12,8 +12,10 @@ from ..probe_contracts import Contracts
 CONTRACTS_DIR = Path(__file__).resolve().parents[1]
 #: Every import that leaves the folder, and what the SDK copy imports instead.
 REWRITES = {
+    "from ..records.timeline_event.status import ": "from probe.generated.timeline_event_status import ",
     "from ..compat import StrEnum\n": "from probe.foundation.compat.compat import StrEnum\n",
-    "from ..compute.queue import SchedulerKind\n": "from probe.generated.enums import SchedulerKind\n",
+    "from ..records.cluster.vocabulary import SchedulerKind\n": "from probe.generated.enums import SchedulerKind\n",
+    "from ..records.timeline_event.kinds import ": "from probe.generated.timeline_event_kinds import ",
     "from ..units import ": "from probe.generated.units import ",
 }
 HEADER = (
@@ -23,7 +25,7 @@ HEADER = (
 
 
 class FolderCopy:
-    """One flat contract folder (`live`, `traces`, `threads`) copied file by file into the SDK."""
+    """One flat contract folder (`live`, `timeline_import`, `threads`) copied file by file into the SDK."""
 
     def __init__(self, folder: str) -> None:
         self.folder = folder
@@ -49,9 +51,9 @@ class FolderCopy:
         return render
 
 
-#: The live events contract (rl-next W52) and the trace client protocol (`probe client check`, vespper-fixes PR8).
+#: The live events contract (rl-next W52) and the Timeline client protocol (`probe client check`, vespper-fixes PR8).
 LIVE = FolderCopy("live")
-TRACES = FolderCopy("traces")
+TIMELINE_IMPORT = FolderCopy("timeline_import")
 #: A research thread's words, limits and links, for `client.threads` and the CLI's help.
 THREADS = FolderCopy("threads")
 

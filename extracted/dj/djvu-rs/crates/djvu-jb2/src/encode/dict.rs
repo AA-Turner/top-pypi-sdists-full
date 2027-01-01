@@ -20,6 +20,8 @@ use super::*;
 ///   a future phase.
 /// - Components > 16 MP are encoded as-is; the decoder will reject them via
 ///   `MAX_SYMBOL_PIXELS`. For scanned text pages this is not a practical issue.
+/// - A width or height above 262 142 pixels is clamped in the stream, so it
+///   decodes to a smaller page. See [`encode_jb2`].
 pub fn encode_jb2_dict(bitmap: &Bitmap) -> Vec<u8> {
     encode_jb2_dict_with_shared(bitmap, &[])
 }
@@ -39,6 +41,8 @@ pub fn encode_jb2_dict(bitmap: &Bitmap) -> Vec<u8> {
 ///
 /// Round-trip: pass the resulting Sjbz bytes plus
 /// `decode_dict(djbz_bytes, None)` to [`crate::decode`].
+///
+/// The page-size limit of [`encode_jb2`] applies.
 pub fn encode_jb2_dict_with_shared(bitmap: &Bitmap, shared_symbols: &[Bitmap]) -> Vec<u8> {
     encode_jb2_dict_with_options(bitmap, shared_symbols, &Jb2EncodeOptions::default())
 }
@@ -54,6 +58,8 @@ pub fn encode_jb2_dict_with_shared(bitmap: &Bitmap, shared_symbols: &[Bitmap]) -
 /// is bounded by the threshold (Hamming as a fraction of pixel count).
 /// Lossless output (default) round-trips byte-for-byte through
 /// [`crate::decode`].
+///
+/// The page-size limit of [`encode_jb2`] applies.
 pub fn encode_jb2_dict_with_options(
     bitmap: &Bitmap,
     shared_symbols: &[Bitmap],
@@ -75,6 +81,8 @@ pub fn encode_jb2_dict_with_options(
 /// limits always gets [`encode_jb2`], so the output decodes wherever the
 /// direct encoder's does. The check is conservative: it counts every
 /// component as decoded.
+///
+/// The page-size limit of [`encode_jb2`] applies.
 pub fn encode_jb2_lossless(bitmap: &Bitmap) -> Vec<u8> {
     encode_jb2_lossless_with_shared(bitmap, &[])
 }
@@ -86,6 +94,8 @@ pub fn encode_jb2_lossless(bitmap: &Bitmap) -> Vec<u8> {
 /// When direct coding wins, or the page exceeds the decoder's limits, the
 /// stream does not reference the shared dictionary; it still decodes with or
 /// without it.
+///
+/// The page-size limit of [`encode_jb2`] applies.
 pub fn encode_jb2_lossless_with_shared(bitmap: &Bitmap, shared_symbols: &[Bitmap]) -> Vec<u8> {
     let w = bitmap.width as i32;
     let h = bitmap.height as i32;
@@ -108,11 +118,7 @@ pub fn encode_jb2_lossless_with_shared(bitmap: &Bitmap, shared_symbols: &[Bitmap
         Some(AlignedRefine::LOSSLESS),
     )
     .0;
-    // Direct tiles cost one work unit per page pixel in the decoder's
-    // per-page budget; a page over it does not decode here.
-    let direct_decodes = (bitmap.width as usize).saturating_mul(bitmap.height as usize)
-        <= crate::MAX_PAGE_SYMBOL_WORK;
-    if direct_decodes && direct.len() < dict.len() {
+    if direct.len() < dict.len() {
         direct
     } else {
         dict
@@ -143,6 +149,8 @@ pub(super) fn fits_decoder_budget(ccs: &[Cc], shared: bool) -> bool {
 /// matches) the shape is pixel-identical to what the decoder reconstructs;
 /// only lossy rec-7 substitution (`lossy_threshold > 0`) blits a near-twin
 /// whose pixels can differ from this original component.
+#[non_exhaustive]
+#[doc(hidden)]
 pub struct EncodedBlit {
     /// Top-left x of the blit in the page (0 = left edge).
     pub x: u32,
@@ -213,6 +221,8 @@ pub(super) fn extract_and_order_ccs(
 /// always carries the original connected component's pixels, never a
 /// substituted dict entry, so it matches the real emitted blit only when the
 /// component is emitted byte-exact (see [`symbol_boxes_in_emission_order`]).
+#[non_exhaustive]
+#[doc(hidden)]
 pub struct SymbolBox {
     /// Top-left x of the symbol in the page (0 = left edge).
     pub x: u32,
@@ -234,6 +244,7 @@ pub struct SymbolBox {
 /// `symbols` is already in emission order (that's what
 /// [`symbol_boxes_in_emission_order`] returns), so `order` here is just the
 /// identity permutation.
+#[doc(hidden)]
 pub fn encode_jb2_dict_with_symbols(
     mask_width: u32,
     mask_height: u32,
@@ -254,6 +265,7 @@ pub fn encode_jb2_dict_with_symbols(
 /// [`encode_jb2_dict_with_symbols`] with center-aligned refinement set by
 /// `aligned` (it replaces the experimental `opts.aligned_refine`). The blit
 /// list is unchanged: a refinement reproduces its component exactly.
+#[doc(hidden)]
 pub fn encode_jb2_dict_with_symbols_refined(
     mask_width: u32,
     mask_height: u32,
@@ -305,6 +317,7 @@ pub fn encode_jb2_dict_with_symbols_refined(
 /// each component, for `FGbz`) before the shared dictionary is known —
 /// letting the pixmap that data is sampled from be dropped earlier in a
 /// multi-page pipeline. See `djvu_encode/mod.rs`'s `PreparedPage::cc_colors`.
+#[doc(hidden)]
 pub fn symbol_boxes_in_emission_order(bitmap: &Bitmap, opts: &Jb2EncodeOptions) -> Vec<SymbolBox> {
     if bitmap.width == 0 || bitmap.height == 0 {
         return Vec::new();
@@ -330,6 +343,7 @@ pub fn symbol_boxes_in_emission_order(bitmap: &Bitmap, opts: &Jb2EncodeOptions) 
 /// blit list is metadata the encoder already owns, handed back so callers
 /// (e.g. the FGbz palette builder, #612) don't have to decode the stream
 /// they just produced to recover the per-blit layout.
+#[doc(hidden)]
 pub fn encode_jb2_dict_with_blits(
     bitmap: &Bitmap,
     shared_symbols: &[Bitmap],
@@ -343,6 +357,7 @@ pub fn encode_jb2_dict_with_blits(
 /// `Some(AlignedRefine::LOSSLESS)` a component close to an earlier symbol is
 /// coded as its refinement; the blit list is unchanged, since a refinement
 /// reproduces its component exactly.
+#[doc(hidden)]
 pub fn encode_jb2_dict_with_blits_refined(
     bitmap: &Bitmap,
     shared_symbols: &[Bitmap],

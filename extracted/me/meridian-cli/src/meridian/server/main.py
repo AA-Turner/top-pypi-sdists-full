@@ -1,0 +1,169 @@
+"""FastMCP server entry point and operation registration."""
+
+import time
+from contextlib import asynccontextmanager
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+from meridian.lib.bootstrap.services import (
+    prepare_for_runtime_read,
+    prepare_for_runtime_write,
+)
+from meridian.lib.config.project_root import resolve_project_root_resolution
+from meridian.lib.core.logging import configure_logging
+from meridian.lib.extensions.dispatcher import dispatch
+from meridian.lib.extensions.registry import (
+    compute_manifest_hash,
+    get_command_registry,
+)
+from meridian.lib.extensions.types import (
+    ExtensionErrorResult,
+    ExtensionSurface,
+)
+from meridian.lib.telemetry import emit_telemetry
+from meridian.lib.telemetry.bootstrap import (
+    TelemetryMode,
+    TelemetryPlan,
+)
+from meridian.lib.telemetry.bootstrap import (
+    install as install_telemetry,
+)
+
+
+@asynccontextmanager
+async def lifespan(_: FastMCP[Any]):
+    """Initialize shared resources for MCP server lifetime."""
+
+    configure_logging(json_mode=True)
+    install_telemetry(TelemetryPlan(mode=TelemetryMode.STDERR, logical_owner="mcp-server"))
+    yield {"ready": True}
+
+
+mcp = FastMCP("meridian", lifespan=lifespan)
+
+_IDENTITY_WRITING_TOOLS = frozenset(
+    {
+        "meridian.spawn.create",
+        "meridian.spawn.continue",
+    }
+)
+
+
+@mcp.tool()
+async def extension_list_commands() -> dict[str, Any]:
+    """List all registered extension commands.
+
+    EB3.8: Returns same fqids as CLI discovery.
+    """
+
+    registry = get_command_registry()
+    commands = sorted(
+        registry.list_for_surface(ExtensionSurface.MCP),
+        key=lambda spec: spec.fqid,
+    )
+
+    return {
+        "schema_version": 1,
+        "manifest_hash": compute_manifest_hash(registry)[:16],
+        "commands": [
+            {
+                "fqid": spec.fqid,
+                "extension_id": spec.extension_id,
+                "command_id": spec.command_id,
+                "summary": spec.summary,
+                "surfaces": [surface.value for surface in sorted(spec.surfaces)],
+            }
+            for spec in commands
+        ],
+    }
+
+
+@mcp.tool()
+async def extension_invoke(
+    fqid: str,
+    args: dict[str, Any] | None = None,
+    request_id: str | None = None,
+    work_id: str | None = None,
+    spawn_id: str | None = None,
+) -> dict[str, Any]:
+    """Invoke an extension command.
+
+    EB3.10: Dispatches registered MCP commands in process.
+    EB3.11: Returns structured error payload on failures.
+    """
+
+    start = time.monotonic()
+    resolved_args = args or {}
+
+    def emit_invoked(status: str, *, code: str | None = None) -> None:
+        ids = {
+            key: value
+            for key, value in {
+                "request_id": request_id,
+                "work_id": work_id,
+                "spawn_id": spawn_id,
+            }.items()
+            if value is not None
+        }
+        data: dict[str, Any] = {
+            "fqid": fqid,
+            "status": status,
+            "latency_ms": round((time.monotonic() - start) * 1000, 1),
+        }
+        if code is not None:
+            data["code"] = code
+        emit_telemetry(
+            "server",
+            "mcp.command.invoked",
+            scope="mcp.server",
+            ids=ids or None,
+            data=data,
+            severity="error" if status == "error" else "info",
+        )
+
+    registry = get_command_registry()
+    spec = registry.get(fqid)
+    if spec is None:
+        emit_invoked("error", code="not_found")
+        return {
+            "status": "error",
+            "code": "not_found",
+            "message": f"Command not found: {fqid}",
+        }
+    if ExtensionSurface.MCP not in spec.surfaces:
+        emit_invoked("error", code="surface_not_allowed")
+        return {
+            "status": "error",
+            "code": "surface_not_allowed",
+            "message": f"Command {fqid} is not available via MCP",
+        }
+
+    project_root = resolve_project_root_resolution().project_root
+    prepared = (
+        prepare_for_runtime_write(project_root)
+        if fqid in _IDENTITY_WRITING_TOOLS
+        else prepare_for_runtime_read(project_root)
+    )
+    result = await dispatch(spec, resolved_args)
+    if isinstance(result, ExtensionErrorResult):
+        emit_invoked("error", code=result.code)
+        return {
+            "status": "error",
+            "code": result.code,
+            "message": result.message,
+        }
+    emit_invoked("ok")
+    if fqid in _IDENTITY_WRITING_TOOLS:
+        result.payload["identity_created"] = prepared.authority.identity_created
+    return {"status": "ok", "result": result.payload}
+
+
+def run_server() -> None:
+    """Start the FastMCP stdio server."""
+
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    run_server()

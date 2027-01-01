@@ -1,0 +1,102 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "universalasync"
+dynamic = ["version"]
+description = "A library to help automate the creation of universal python libraries"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "MrNaif2018", email = "chuff184@gmail.com" }]
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Utilities",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+]
+keywords = [
+    "async",
+    "await",
+    "bitcart",
+    "universal",
+    "sync",
+    "asyncio",
+    "asynctosync",
+    "synctoasync",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/bitcart/universalasync"
+Source = "https://github.com/bitcart/universalasync"
+Changelog = "https://github.com/bitcart/universalasync/blob/master/CHANGELOG.md"
+
+[dependency-groups]
+lint = ["deptry", "mypy", "prek", "ruff"]
+test = ["pytest", "pytest-benchmark>=5.3.1", "pytest-cov", "pytest-durations"]
+docs = ["zensical", "mkdocstrings-python"]
+dev = ["rust-just>=1.46.0", { include-group = "lint" }, { include-group = "test" }]
+all = [{ include-group = "dev" }, { include-group = "docs" }]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "universalasync/version.py" }]
+# dependency cooldowns for security
+exclude-newer = "1 week"
+
+# TODO: remove after 2026-11-08, when pytest-benchmark 5.3.1 is past the cooldown
+[tool.uv.exclude-newer-package]
+pytest-benchmark = "0 days"
+
+[tool.hatch.build.targets.sdist]
+include = ["universalasync", "tests", "CHANGELOG.md"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["universalasync"]
+
+[tool.hatch.version]
+path = "universalasync/version.py"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 127
+
+[tool.ruff.lint]
+select = ["F", "E", "I", "UP", "YTT", "B", "T10", "C", "SIM", "RUF100", "RET", "A", "S", "ASYNC"]
+ignore = ["RET502", "RET503", "S104", "S507", "ASYNC110"]
+mccabe = { max-complexity = 12 }
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.mypy]
+warn_redundant_casts = true
+warn_unused_ignores = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+warn_return_any = true
+no_implicit_optional = true
+strict_optional = true
+ignore_missing_imports = true
+exclude = ["tests"]
+
+[tool.pytest.ini_options]
+strict = true
+testpaths = ["tests"]
+junit_duration_report = "call"
+junit_suite_name = "universalasync_test_suite"
+addopts = ["--cov=universalasync", "--cov-report", "term-missing"]
+filterwarnings = ["error::DeprecationWarning", "error::PendingDeprecationWarning"]
+
+[tool.coverage.run]
+omit = ["universalasync/version.py"]

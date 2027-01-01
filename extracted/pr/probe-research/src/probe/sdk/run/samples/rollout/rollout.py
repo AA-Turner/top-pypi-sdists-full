@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .....foundation.safe_warn import safe_warn as _diagnostics
+from .....generated.timeline_event_kinds import TimelineEventType
 from ....artifact.filetype import kind_to_send, name_with_extension
 from ....delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 from ...losses import LossKind
@@ -29,9 +30,6 @@ from .uploads import UPLOAD_TIMEOUT_S, Attachment, get_upload_pool
 if TYPE_CHECKING:
     from ...run import Run
 
-#: The event every attaching rollout hangs its files on. Never `rollout`: that event type becomes a Trial (0135/0136)
-#: and turns on the Trials view (D9).
-ENVIRONMENT_EVENT = "environment"
 #: The fields an export carries into a generator part (`update_part`); `extras` is merged, never replaced.
 PART_FIELDS = ("turns", "turns_blob", "turn_count", "turns_source", "environment", "files_to_link")
 #: Failed files named by a warning per process; later ones are counted (`run.losses`), not shown.
@@ -104,7 +102,7 @@ class RolloutCapture:
         self._is_event_open = False
         self._event_sent = threading.Event()
         self._event_started_at: str | None = None
-        #: The owner closes the event at export (`_close_span`); every write is final (`_send_span`).
+        #: The owner closes the event at export (`_close_event`); every write is final (`_send_event`).
         self._is_event_owner = True
         self._lock = threading.Lock()
         self._attachments: list[Attachment] = []
@@ -148,7 +146,7 @@ class RolloutCapture:
             from ...metrics.timeline import _timeline_event_id_for
 
             raw_key = hashlib.sha256(self.attempt_key.encode("utf-8")).hexdigest()
-            self._event_id = _timeline_event_id_for(str(self._run.id), ENVIRONMENT_EVENT, f"samples/e{self.epoch}/{raw_key}")
+            self._event_id = _timeline_event_id_for(str(self._run.id), TimelineEventType.ENVIRONMENT, f"samples/e{self.epoch}/{raw_key}")
         return self._event_id
 
     def to_handle(self) -> dict:
@@ -508,7 +506,7 @@ class RolloutCapture:
 
     def _write_event(self, status: str, *, started_at: str | None, ended_at: str | None = None) -> None:
         """One upsert of the event by its derived id (the same row from every process). A queued write."""
-        self._run.timeline_event(ENVIRONMENT_EVENT, id=self.timeline_event_id, external_key=self._get_event_key(), name=self.attempt_key,
+        self._run.timeline_event(TimelineEventType.ENVIRONMENT, id=self.timeline_event_id, external_key=self._get_event_key(), name=self.attempt_key,
                        parent_event_id=None, status=status, started_at=started_at, ended_at=ended_at, blocking=False,
                        strict=False)  # fmt: skip
 

@@ -6,9 +6,11 @@ import time
 from pathlib import Path
 
 from ... import errors
+from ...answer_records.patch_features import find_untaken
+from ...answer_records.patch_outcomes import PatchFate, count_untaken, take_outcomes
 from ...settings.hosted import is_same_service
 from ..journal.journal import Journal
-from probe.foundation.agent_command import AGENT_COMMAND
+from probe.foundation.agent_command import SIGN_IN_AGAIN_HINT
 
 if TYPE_CHECKING:
     from ...client.client import Client
@@ -59,8 +61,8 @@ def check_tenant(directory: Path, client: Client) -> dict:
     if recorded and current and recorded != current:
         raise errors.ScopeError(
             f"{directory}: this run was recorded for team {recorded!r}, but you are "
-            f"logged in to {current!r}. Sign in as that team's account to sync it "
-            f"(`{AGENT_COMMAND} sign-in --json`; in the tab, \"Use a different account\")."
+            f"logged in to {current!r}. To sync it, sign in as that team's account: "
+            f"{SIGN_IN_AGAIN_HINT} (in the tab, \"Use a different account\")."
         )
     return me
 
@@ -110,21 +112,9 @@ def sync_dir(
             only_refused=not amend_all,
         )
     journal = Journal(directory)
-    unmergeable = 0
-    if not client.supports_feature("run_config_merge"):
-        # Config merges were queued offline on the promise that the syncing server decides
-        # (`OfflineClient.DEFERRED_FEATURES`). This one cannot store them and would answer
-        # 200 while dropping the field.
-        unmergeable = sum(
-            1 for _, op in journal.pending() if "config_merge" in (op.get("body") or {})
-        )
-        if unmergeable:
-            warnings_.append(
-                f"this server cannot merge a run's config after it started (feature "
-                f"run_config_merge): {unmergeable} config update(s) recorded offline are "
-                "not stored; the run keeps the config it was created with. Upgrade the "
-                "server to keep them."
-            )
+    # Queued offline on the promise that the syncing server decides (`OfflineClient.DEFERRED_FEATURES`). One without the
+    # feature answers 200 and drops the field.
+    untaken = find_untaken(client, [op.get("body") for _, op in journal.pending()])
     # The run's own read/write lists its process never queued (it died before
     # its close): into the queue first, so the checks below and the drain
     # see them.
@@ -153,6 +143,11 @@ def sync_dir(
             f"{feature}): {count} list(s) recorded offline were dropped instead of "
             "delivered; the run's other data is unaffected. Upgrade the server to keep them."
         )
+    outcomes = take_outcomes(client, directory)
+    untaken = count_untaken(outcomes, asked=untaken)
+    warnings_.extend(feature.sync_words.format(count=count) for feature, count in untaken.items())
+    # What the run already says another way: its words stay, and nothing recorded is lost.
+    warnings_.extend(one.describe() for one in outcomes if one.fate is not PatchFate.UNTAKEN)
     state = describe(directory)
     entry = read_mapping(directory).get(str(manifest.get("creation_key"))) or {}
     if entry.get("via") == "online" and report.delivered:
@@ -180,7 +175,7 @@ def sync_dir(
         "errors": list(report.errors),
         "warnings": warnings_,
         "seconds": round(time.monotonic() - started, 3),
-        "clean": report.clean and state["state"] == "synced" and not dropped and not unmergeable,
+        "clean": report.clean and state["state"] == "synced" and not dropped and not untaken,
     }
 
 

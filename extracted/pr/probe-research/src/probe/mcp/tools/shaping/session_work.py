@@ -1,4 +1,4 @@
-"""remove the caller's own session work from rows, edges and provenance graphs."""
+"""remove the caller's own session work from rows, relations and provenance graphs."""
 
 from __future__ import annotations
 from typing import Any
@@ -27,7 +27,7 @@ def _names_session_work(node: dict, hidden: frozenset[str]) -> bool:
 
 
 def _scrub_session_work(value: Any, hidden: frozenset[str]) -> Any:
-    """`value` without the rows, edges and slots that name an entity in `hidden`
+    """`value` without the rows, relations and slots that name an entity in `hidden`
     (ids the caller's session created). Deterministic and structural: it walks
     every list and dict, so a view added later is covered without being named."""
     if isinstance(value, list):
@@ -61,14 +61,14 @@ def _scrub_provenance_graph(payload: Any, hidden: frozenset[str]) -> Any:
     and every edge that names one of them.
 
     Its own pass because its ids are TYPED (`node_id = f"{type}:{id}"`) and
-    its edges name nodes by `from` / `to`, neither of which the structural
+    its relations name nodes by `from` / `to`, neither of which the structural
     scrub reads: without this, the session's runs stayed in a lineage graph
     under `X-Probe-Hide-Session-Work`. A methods-view step whose run is hidden
     goes with the structural scrub (`step.run.id` is a bare id)."""
     if not isinstance(payload, dict):
         return payload
-    nodes, edges = payload.get("nodes"), payload.get("edges")
-    if not isinstance(nodes, list) or not isinstance(edges, list):
+    nodes, relations = payload.get("nodes"), payload.get("relations")
+    if not isinstance(nodes, list) or not isinstance(relations, list):
         return payload
     return {
         **payload,
@@ -77,9 +77,9 @@ def _scrub_provenance_graph(payload: Any, hidden: frozenset[str]) -> Any:
             for node in nodes
             if not (isinstance(node, dict) and _typed_id_names(node.get("id"), hidden))
         ],
-        "edges": [
+        "relations": [
             edge
-            for edge in edges
+            for edge in relations
             if not (
                 isinstance(edge, dict)
                 and (

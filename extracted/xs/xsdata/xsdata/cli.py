@@ -61,6 +61,7 @@ def cli(ctx: click.Context, **kwargs: Any) -> None:
     warnings.formatwarning = format_warning  # type: ignore
 
     ctx.call_on_close(format_warning_restore)
+    ctx.call_on_close(handler.emit_warnings)
 
 
 @cli.command("init-config")
@@ -78,8 +79,6 @@ def init_config(**kwargs: Any) -> None:
     with file_path.open("w") as fp:
         config.write(fp, config)
 
-    handler.emit_warnings()
-
 
 @cli.command("download")
 @click.argument("source", type=URL(), required=True)
@@ -91,18 +90,16 @@ def init_config(**kwargs: Any) -> None:
     help="Output directory, default cwd",
 )
 def download(source: str, output: str) -> None:
-    """Download a schema or a definition locally with all its dependencies."""
+    """Download a schema, a definition or a dtd locally with all its dependencies."""
     downloader = Downloader(output=Path(output).resolve())
     downloader.wget(source)
-
-    handler.emit_warnings()
 
 
 _SUPPORTED_EXTENSIONS = ("wsdl", "xsd", "dtd", "xml", "json")
 
 
 @cli.command("generate")
-@click.argument("source", required=True)
+@click.argument("sources", nargs=-1, required=True)
 @click.option(
     "-r",
     "--recursive",
@@ -110,7 +107,12 @@ _SUPPORTED_EXTENSIONS = ("wsdl", "xsd", "dtd", "xml", "json")
     default=False,
     help="Search files recursively in the source directory",
 )
-@click.option("-c", "--config", default=".xsdata.xml", help="Project configuration")
+@click.option(
+    "-c",
+    "--config",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Project configuration, default .xsdata.xml",
+)
 @click.option("--cache", is_flag=True, default=False, help="Cache sources loading")
 @click.option("--debug", is_flag=True, default=False, help="Show debug messages")
 @click.option(
@@ -122,17 +124,17 @@ _SUPPORTED_EXTENSIONS = ("wsdl", "xsd", "dtd", "xml", "json")
 def generate(**kwargs: Any) -> None:
     """Generate code from xsd, dtd, wsdl, xml and json files.
 
-    The input source can be either a filepath, uri or a directory
+    The input sources can be filepaths, uris or directories
     containing xml, json, xsd and wsdl files.
     """
     debug = kwargs.pop("debug")
     if debug:
         logger.setLevel(logging.DEBUG)
 
-    source = kwargs.pop("source")
+    sources = kwargs.pop("sources")
     cache = kwargs.pop("cache")
     recursive = kwargs.pop("recursive")
-    config_file = Path(kwargs.pop("config")).resolve()
+    config_file = Path(kwargs.pop("config") or ".xsdata.xml").resolve()
 
     # Parse the comma-separated extensions string into a tuple
     extensions_str = kwargs.pop("extensions")
@@ -143,10 +145,12 @@ def generate(**kwargs: Any) -> None:
     config.output.update(**params)
 
     transformer = ResourceTransformer(config=config)
-    uris = sorted(resolve_source(source, recursive=recursive, extensions=extensions))
-    transformer.process(uris, cache=cache)
-
-    handler.emit_warnings()
+    uris = {
+        uri
+        for source in sources
+        for uri in resolve_source(source, recursive=recursive, extensions=extensions)
+    }
+    transformer.process(sorted(uris), cache=cache)
 
 
 def resolve_source(

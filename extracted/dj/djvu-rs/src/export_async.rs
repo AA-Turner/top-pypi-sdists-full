@@ -33,12 +33,13 @@ use tokio::{
 };
 
 use crate::djvm::{DjvmError, DjvmSpool, DjvmStreamWriter};
+use crate::djvu_async::JoinFailure;
 
 #[cfg(feature = "pdf")]
 use crate::djvu_document::DjVuDocument;
 
 #[cfg(feature = "pdf")]
-use crate::pdf::{PdfError, PdfOptions, djvu_to_pdf_to_writer};
+use crate::pdf::{PdfError, PdfOptions, djvu_to_pdf_writer};
 
 /// Number of chunks held between the blocking writer and the async sink.
 const CHANNEL_CAPACITY: usize = 8;
@@ -83,7 +84,7 @@ impl io::Write for ChannelWriter {
 enum DrainError<E> {
     Writer(E),
     Sink(io::Error),
-    Join(String),
+    Join(JoinFailure),
 }
 
 /// Drain output sent from a blocking exporter into `sink` and wait for the
@@ -110,11 +111,11 @@ where
     match task.await {
         Ok(Ok(())) => sink.flush().await.map_err(DrainError::Sink),
         Ok(Err(error)) => Err(DrainError::Writer(error)),
-        Err(error) => Err(DrainError::Join(error.to_string())),
+        Err(error) => Err(DrainError::Join(JoinFailure::new(error))),
     }
 }
 
-/// Errors from [`djvu_to_pdf_to_async_writer`].
+/// Errors from [`djvu_to_pdf_async_writer`].
 #[cfg(feature = "pdf")]
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -128,9 +129,9 @@ pub enum AsyncPdfError {
     #[error("async sink I/O error: {0}")]
     Sink(#[source] io::Error),
 
-    /// The blocking task was cancelled or panicked.
-    #[error("spawn_blocking join error: {0}")]
-    Join(String),
+    /// The blocking task that ran the exporter panicked or was cancelled.
+    #[error(transparent)]
+    Join(JoinFailure),
 }
 
 /// Stream a PDF export to an async sink.
@@ -149,7 +150,7 @@ pub enum AsyncPdfError {
 /// provide atomic replacement (that policy belongs to the CLI/application
 /// layer).
 #[cfg(feature = "pdf")]
-pub async fn djvu_to_pdf_to_async_writer<W: AsyncWrite + Unpin>(
+pub async fn djvu_to_pdf_async_writer<W: AsyncWrite + Unpin>(
     doc: Arc<DjVuDocument>,
     opts: &PdfOptions,
     sink: &mut W,
@@ -157,7 +158,7 @@ pub async fn djvu_to_pdf_to_async_writer<W: AsyncWrite + Unpin>(
     let opts = opts.clone();
     let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
     let task = tokio::task::spawn_blocking(move || {
-        djvu_to_pdf_to_writer(&doc, &opts, ChannelWriter::new(sender))
+        djvu_to_pdf_writer(&doc, &opts, ChannelWriter::new(sender))
     });
 
     drain_channel(receiver, task, sink)
@@ -181,9 +182,9 @@ pub enum AsyncDjvmError {
     #[error("async sink I/O error: {0}")]
     Sink(#[source] io::Error),
 
-    /// The blocking task was cancelled or panicked.
-    #[error("spawn_blocking join error: {0}")]
-    Join(String),
+    /// The blocking task that ran the exporter panicked or was cancelled.
+    #[error(transparent)]
+    Join(JoinFailure),
 }
 
 /// Build a bundled DJVM document and stream it to an async sink.
@@ -323,7 +324,7 @@ mod tests {
 
         let result = tokio::time::timeout(
             Duration::from_secs(10),
-            djvu_to_pdf_to_async_writer(doc, &PdfOptions::default(), &mut sink),
+            djvu_to_pdf_async_writer(doc, &PdfOptions::default(), &mut sink),
         )
         .await
         .expect("async PDF export must shut down its blocking task");

@@ -1,0 +1,215 @@
+# Calls the org reusable `rtd-sphinx-build`, and publishes what it builds.
+#
+# HISTORY, because the shape of this file is the whole point
+# ---------------------------------------------------------------------------
+# PS-231 §1 flagged the previous `rtd-sphinx-build-on-ubuntu-latest.yml` as
+# re-implementing this reusable. The finding was always TRUE; the remedy was
+# unavailable until scitex-ai/.github#41 (merged 2026-09-06, 1071f1b7) added
+# the three inputs the exemption named: `fail_on_warning`, `python_version`
+# and `upload_artifact`.
+#
+# The conversion was done in the order the callee's own header prescribes,
+# because a one-shot swap can strand a required status context on a name no
+# workflow will ever publish again:
+#
+#   1. add this caller ALONGSIDE the legacy workflow            (PR #146)
+#   2. read the check names GitHub actually publishes           (measured on #146:
+#      legacy `sphinx`, caller `sphinx-via-org-reusable / docs-sphinx`,
+#      both green, both publishing simultaneously)
+#   3. move required contexts while BOTH sets publish           (no-op HERE: measured
+#      on both protected branches, scholar's only required contexts are the three
+#      `pytest-matrix` legs, so `sphinx` was never required and cannot strand.
+#      DO NOT COPY THAT CONCLUSION TO ANOTHER REPO — it is a per-repo, per-branch
+#      fact that lives only behind the branch-protection API.)
+#   4. delete the legacy file and its PS-231 exemption TOGETHER  (PR #147)
+#
+# WHY THE PUBLISH HALF IS A SEPARATE JOB HERE RATHER THAN IN THE CALLEE
+# ---------------------------------------------------------------------------
+# `src/scitex_scholar/_sphinx_html/` is NOT a build artifact: hatch packages
+# `src/scitex_scholar` wholesale, so that bundle SHIPS INSIDE THE WHEEL. The
+# reusable is deliberately build-only and hands the HTML back as an artifact,
+# so each caller vendors and commits under its OWN `contents: write` — which
+# keeps git-push blast radius out of a workflow ~30 repositories call, and
+# avoids a second build.
+#
+# THE FAILURE MODE THIS FILE EXISTS TO AVOID, and it is invisible to CI:
+# a conversion that drops the vendor step leaves users' documentation FROZEN
+# at whatever shipped last, with every check green and nothing saying so.
+# Green CI cannot detect it. The verification is CONTENT, and on the SHIPPED
+# artifact rather than the repo: change a docs source line, let the pipeline
+# run, `pip download scitex-scholar==<version>` into a clean directory,
+# unpack, and grep the vendored bundle for the changed string. A repo-side
+# pass proves only that the artifact landed — the release build is a
+# DIFFERENT RUN and may not have picked it up.
+#
+# THAT ONE TEST CARRIES THREE CLAIMS, and it is the only thing that
+# discriminates all three. Written down because a test whose value is
+# invisible is the first thing dropped when someone trims a slow pipeline:
+#   1. the RELEASE build ships the docs        (repo-side checks cannot see this)
+#   2. the refresh WRITES WHERE the commit step READS   (a wrong path is silent)
+#   3. the artifact is the one from THIS RUN   (a stale but WELL-FORMED artifact
+#      passes every assertion below: non-empty source, non-empty destination,
+#      matching counts, byte-identical content, zero commit — nothing
+#      malformed happened, the docs are simply not the new docs)
+# A string that did not exist when a stale artifact was built cannot appear in
+# it, which is why only this test separates (3) from success.
+# (Cases 2 and 3 raised by figrecipe, 2026-09-07.)
+
+name: docs-caller
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+jobs:
+  sphinx-via-org-reusable:
+    # Loop-breaker: skip when HEAD is the bot's own docs auto-commit.
+    # `[skip ci]` is deliberately not used — it would also suppress the
+    # tag-push and release workflows when that auto-commit happens to be the
+    # most recent commit on develop at release time.
+    if: "!contains(github.event.head_commit.message, 'docs(sphinx_html): refresh from CI build')"
+    uses: scitex-ai/.github/.github/workflows/rtd-sphinx-build.yml@main
+    with:
+      # .readthedocs.yaml pins build.tools.python 3.11; the callee defaults to
+      # 3.12, so without this CI and RTD would build the docs on different
+      # interpreters and could disagree about warnings.
+      python_version: "3.11"
+      # `-W` on PULL REQUESTS ONLY. A warning must block a PR; it must NOT
+      # block a push to develop, where failing the build would also stop the
+      # vendored bundle from being refreshed at all.
+      fail_on_warning: ${{ github.event_name == 'pull_request' }}
+      upload_artifact: true
+      artifact_name: sphinx-html
+
+  sphinx-vendor-and-commit:
+    # PS-164: shares the `sphinx-` stem with the build job above so the
+    # two-job build→vendor pipeline reads as one check, not two concerns.
+    # develop pushes only. `main` is PR-only: its bundle arrives through the
+    # develop -> main PR, so direct bot-pushes to main stay inhibited and that
+    # branch's history remains linear-via-PR.
+    needs: sphinx-via-org-reusable
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    # Rolling vendor PR (option b): one run's refresh supersedes the
+    # previous, so cancel the stale run instead of racing force-pushes.
+    concurrency:
+      group: docs-vendor-and-commit
+      cancel-in-progress: true
+    permissions:
+      contents: write # push the bot/<branch> head
+      pull-requests: write # open/update the vendor PR (option b)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sphinx-html
+          path: .sphinx-html-artifact
+
+      - name: Refresh the vendored bundle, and ASSERT WHAT WAS DONE
+        # WHY THE COUNTS AND THE HARD FAILURES BELOW.
+        #
+        # The commit step that follows only commits IF THE BUNDLE CHANGED, so
+        # "no commit" has two causes and only one of them is good:
+        #   GOOD    the rebuilt docs are byte-identical to what is vendored
+        #   BROKEN  this step never wrote where the commit step reads
+        #           (an empty artifact, or a path that stopped matching)
+        # Both are SILENT, and the second freezes users' in-wheel documentation
+        # with every check green — the exact failure this whole conversion was
+        # careful about.
+        #
+        # Counting both sides and failing loudly on zero collapses that
+        # ambiguity: after this step, "no commit" can ONLY mean identical
+        # content, because the other causes are now red builds.
+        #
+        # Gap identified by figrecipe, 2026-09-07: my original reasoning
+        # ("an empty artifact would produce a huge deletion diff, so silence
+        # proves the artifact was right") excluded an empty ARTIFACT but NOT a
+        # wrong PATH — which produces the same silence for the opposite reason.
+        #
+        # WHAT THESE ASSERTIONS DO NOT COVER, stated so nobody mistakes them
+        # for a complete gate: a STALE BUT WELL-FORMED artifact passes all of
+        # them, correctly, because nothing malformed happened. That case is
+        # upstream of this step and no assertion inside it can see it. The
+        # download below passes only `name` and `path` — no `run-id`, no
+        # `github-token` — which on actions/download-artifact@v4 scopes the
+        # lookup to the CURRENT run; that is a reading of the action's
+        # semantics, not something measured here. The docs-line-change test
+        # in the header is what actually discriminates it.
+        run: |
+          set -euo pipefail
+          vendored=src/scitex_scholar/_sphinx_html
+
+          downloaded=$(find .sphinx-html-artifact -type f | wc -l)
+          echo "artifact files downloaded: ${downloaded}"
+          if [ "${downloaded}" -eq 0 ]; then
+            echo "::error::the sphinx-html artifact is empty - nothing to vendor" >&2
+            exit 1
+          fi
+
+          before=$(find "${vendored}" -type f 2>/dev/null | wc -l || true)
+          echo "vendored files before: ${before}"
+
+          rm -rf "${vendored}"
+          mkdir -p "${vendored}"
+          cp -rf .sphinx-html-artifact/. "${vendored}"/
+          rm -rf .sphinx-html-artifact
+
+          # sphinx-build writes its internal cache to <outdir>/.doctrees, so a
+          # whole-directory copy drags it in. It is never served, it is many
+          # megabytes of pickles, and it embeds a verbatim mirror of CPython's
+          # documentation inventory -- which reintroduces retired-engine
+          # vocabulary into the tree on every build. Drop it.
+          rm -rf "${vendored}"/.doctrees
+          touch "${vendored}"/.nojekyll
+
+          after=$(find "${vendored}" -type f | wc -l)
+          echo "vendored files after: ${after}"
+          if [ "${after}" -eq 0 ]; then
+            echo "::error::${vendored} is empty after the refresh - the copy wrote nowhere" >&2
+            exit 1
+          fi
+
+      - name: Open or update the vendor PR if the bundle changed
+        # scholar-docs-vendor-bot-push-rejected, option (b) per operator
+        # ruling (card scholar-docs-caller-pr-flow-fix-20261017): develop
+        # branch protection rejects bot pushes (GH006), so the bundle is
+        # vendored through a rolling PR instead of a direct push. One
+        # fixed bot branch: every run force-pushes it, so at most ONE
+        # vendor PR is ever open and each run refreshes it in place.
+        # Option (c) still holds: NO continue-on-error anywhere here — a
+        # rejected branch push or a failed `gh pr create` goes RED.
+        # NO LOOP: this job runs on push-to-develop only. The bot-branch
+        # push matches no `push.branches` entry, and the PR's open/sync
+        # events are `pull_request`, which skips this job. The PR build
+        # runs `-W` (fail_on_warning on pull_request), so a warning blocks
+        # the vendor PR instead of freezing the bundle with green CI.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain src/scitex_scholar/_sphinx_html)" ]; then
+            echo "vendored bundle unchanged - nothing to commit"
+            exit 0
+          fi
+          branch="bot/sphinx-html-vendor"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/scitex_scholar/_sphinx_html
+          git commit -m "docs(sphinx_html): refresh from CI build"
+          # Rolling bot branch: --force is scoped to this bot-owned ref
+          # and only ever rewrites the unmerged vendor delta.
+          git push --force origin "HEAD:${branch}"
+          open_pr=$(gh pr list --head "${branch}" --base develop --state open --json number --jq '.[0].number')
+          if [ -n "${open_pr}" ] && [ "${open_pr}" != "null" ]; then
+            echo "vendor PR #${open_pr} already open - the push updated it in place"
+          else
+            gh pr create --base develop --head "${branch}" \
+              --title "docs(sphinx_html): refresh from CI build" \
+              --body "Automated refresh of the vendored in-wheel docs bundle (src/scitex_scholar/_sphinx_html) from the docs-caller CI build. Merging keeps the shipped wheel docs current; the vendor job byte-checks the bundle every run. Safe to merge when CI is green."
+          fi
+
+# EOF

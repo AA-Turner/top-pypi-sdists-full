@@ -117,6 +117,22 @@ def billed_to(agent: Mapping[str, Any]) -> str:
     return f"{who} ({kind})" if who and kind else who
 
 
+def phase_said(
+    agent: Mapping[str, Any], deployment: Optional[Mapping[str, Any]] = None
+) -> str:
+    """The agent's phase as a person reads it.
+
+    An always-on agent its keeper holds (its spend limit for today, a
+    back-off) has a runtime with no pod, which the Operator says
+    ``starting``: it is ``waiting``, as its always-on record says.
+    """
+    phase = str(agent.get("phase") or "")
+    record = (deployment or {}).get("always_on_record") or {}
+    if phase == "starting" and str(record.get("state") or "") == "waiting":
+        return "waiting"
+    return phase
+
+
 def row_of(
     agent: Mapping[str, Any],
     deployment: Optional[Mapping[str, Any]] = None,
@@ -132,7 +148,7 @@ def row_of(
     return {
         "uid": str(agent.get("uid") or ""),
         "name": str(agent.get("name") or ""),
-        "phase": str(agent.get("phase") or ""),
+        "phase": phase_said(agent, deployment),
         "engine": str((launch.get("engine") or {}).get("name") or ""),
         "billed_to": billed_to(agent),
         "runs_as": dict(launch.get("billing_entity") or {}),
@@ -145,7 +161,17 @@ def row_of(
         if seen
         else ("everyone" if sharing.get("public") is True else ""),
         "sharing": dict(sharing),
-        "reason": str(agent.get("reason") or ""),
+        # Why it waits, in its keeper's words, when the Operator gives no reason of its own.
+        "reason": str(agent.get("reason") or "")
+        or (
+            " ".join(
+                str(
+                    ((deployment or {}).get("always_on_record") or {}).get("why") or ""
+                ).split()
+            )
+            if phase_said(agent, deployment) == "waiting"
+            else ""
+        ),
     }
 
 
@@ -219,6 +245,7 @@ PHASE_STYLES = {
     "running": "green",
     "starting": "cyan",
     "pending": "cyan",
+    "waiting": "yellow",
     "resuming": "cyan",
     "pausing": "yellow",
     "paused": "yellow",
@@ -412,6 +439,10 @@ def remove_agents_command(
     By uid, or every agent of one phase with --phase (``agent rm --phase
     draft`` removes your drafts). Yours only: an agent shared with you, or a
     demo, is never deleted. Asks once for all of them, unless --yes.
+
+    A uid that names no agent any more while deployments of yours still name
+    it (a delete whose answer was lost) takes those deployments down, which
+    frees the address they hold.
     """
     said = str(phase or "").strip().lower()
     if said and said not in AGENT_PHASES:
@@ -423,12 +454,28 @@ def remove_agents_command(
         return
     try:
         client = _make_client(token=token, iam_url=iam_url, runtimes_url=runtimes_url)
-        chosen, unknown = to_remove(
-            client.list_agents(phase=said or None), named, said or None
-        )
+        listed = client.list_agents(phase=said or None)
+        chosen, unknown = to_remove(listed, named, said or None)
     except AgentRefusedError as refused:
         _refuse(f"Your agents could not be listed: {refused.reason}")
         return
+    # A uid that names no agent any more, and deployments of yours that still
+    # name it: what a deleted agent left behind (its address still held). The
+    # delete is asked again, which takes them down.
+    left = left_behind(client, unknown, listed) if unknown else {}
+    unknown = [uid for uid in unknown if uid not in left]
+    chosen += [
+        {
+            "uid": uid,
+            "name": "a deleted agent's deployment"
+            + ("s" if len(found) > 1 else "")
+            + " "
+            + ", ".join(str(one.get("slug") or one.get("uid")) for one in found),
+            "phase": "deleted",
+            "left_behind": True,
+        }
+        for uid, found in left.items()
+    ]
     if unknown:
         _refuse(
             f"None of your agents has the uid {', '.join(unknown)}: `agent ls` lists them."
@@ -453,16 +500,77 @@ def remove_agents_command(
         try:
             client.delete_agent(uid)
         except AgentRefusedError as refused:
+            if agent.get("left_behind"):
+                failed += 1
+                _say(
+                    f"What agent {uid} left behind could not be taken down: {_reason_of(refused)}"
+                )
+                continue
+            # A delete Runtimes did not confirm may have been done all the
+            # same (the Operator went on after Runtimes stopped waiting):
+            # read once, and say what is true now.
+            if _gone(client, uid):
+                console.print(
+                    f"Deleted {agent.get('name') or uid} ({uid}); Runtimes did "
+                    f"not confirm it ({_reason_of(refused)}).",
+                    markup=False,
+                    highlight=False,
+                )
+                continue
             failed += 1
-            _say(f"{uid} could not be deleted: {refused.reason}")
+            _say(f"{uid} could not be deleted: {_reason_of(refused)}")
             continue
         console.print(
-            f"Deleted {agent.get('name') or uid} ({uid}).",
+            f"Took down {agent['name']} ({uid}): its address is free."
+            if agent.get("left_behind")
+            else f"Deleted {agent.get('name') or uid} ({uid}).",
             markup=False,
             highlight=False,
         )
     if failed:
         raise typer.Exit(1)
+
+
+def left_behind(
+    client: Any, uids: List[str], agents: List[Dict[str, Any]]
+) -> Dict[str, List[Dict[str, Any]]]:
+    """The deployments of yours that name an agent that is no more, by that
+    agent's uid: what a delete whose answer was lost left behind. Only for a
+    uid that names no agent you see (yours or shared with you); one read of
+    your deployments, made only when a uid named none of your agents. Empty
+    when they cannot be read.
+    """
+    seen = {str(agent.get("uid") or "").upper() for agent in agents}
+    wanted = [uid for uid in uids if uid.upper() not in seen]
+    if not wanted:
+        return {}
+    try:
+        records = _hosted_by(client).records()
+    except Exception:  # noqa: BLE001 - unread: the uid is said to name no agent
+        return {}
+    found: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        named = str(record.get("agent_uid") or "").upper()
+        for uid in wanted:
+            if uid.upper() == named:
+                found.setdefault(uid, []).append(dict(record))
+    return found
+
+
+def _reason_of(refused: Any) -> str:
+    """Why a call was refused, in the service's words; said plainly when it gave none."""
+    reason = " ".join(str(getattr(refused, "reason", "") or "").split())
+    if not reason or reason.endswith(":"):
+        return f"{reason} no reason was given".strip()
+    return reason
+
+
+def _gone(client: Any, uid: str) -> bool:
+    """Whether an agent is no longer among the caller's: one read. False when it could not be read."""
+    try:
+        return all(str(agent.get("uid") or "") != uid for agent in client.list_agents())
+    except AgentRefusedError:
+        return False
 
 
 def _where_and_who(
@@ -551,6 +659,32 @@ def always_on_says(always_on: bool, spend_limit: Any, record: Any) -> str:
     return said
 
 
+def spent_says(now_on: Mapping[str, Any]) -> str:
+    """What `agent get` says an always-on agent spent today.
+
+    Parameters
+    ----------
+    now_on : dict
+        What ai-agents answers of an always-on deployment: ``spent_today``
+        (credits) and ``spend_counted_from`` (seconds; the moment its owner
+        lowered its limit today, ``None`` otherwise).
+
+    Returns
+    -------
+    str
+        ``12.34 credits``, or ``2.10 credits since 14:05 UTC`` when its spend
+        counts from a moment of the day.
+    """
+    from datetime import datetime, timezone
+
+    said = f"{float(now_on.get('spent_today') or 0.0):.2f} credits"
+    since = now_on.get("spend_counted_from")
+    if since:
+        at = datetime.fromtimestamp(float(since), tz=timezone.utc)
+        said += f" since {at:%H:%M} UTC"
+    return said
+
+
 def get_agent_command(
     agent: str = typer.Argument(
         ..., help="The agent: its uid, its slug, or its address."
@@ -573,10 +707,16 @@ def get_agent_command(
         hosted = _hosted_by(client)
         view, deployment = _found(hosted, agent)
         people = read_people(hosted.http, client.urls.iam_url)
+        deployed = deployment or {}
+        # What it spent today is read for an always-on agent of the caller's alone: one call.
+        now_on = (
+            hosted.always_on(str(deployed["uid"]))
+            if deployed.get("always_on") and view.get("access") in (None, "", "owner")
+            else {}
+        )
     except (DeployRefused, HostedRefused, httpx.HTTPError, ValueError) as refused:
         _refuse(refused)
         return
-    deployed = deployment or {}
     row = {
         **row_of(view, deployment, people),
         "deployment_uid": str(deployed.get("uid") or ""),
@@ -588,6 +728,8 @@ def get_agent_command(
             (deployed.get("always_on_record") or {}).get("state") or ""
         ),
         "always_on_why": str((deployed.get("always_on_record") or {}).get("why") or ""),
+        "spent_today": now_on.get("spent_today"),
+        "spend_counted_from": now_on.get("spend_counted_from"),
         "addresses": addresses_of(deployed["slug"])
         if deployed.get("addresses")
         else {},
@@ -616,6 +758,7 @@ def get_agent_command(
                     deployed.get("always_on_record"),
                 ),
             ),
+            *([("Spent today", spent_says(now_on))] if now_on else []),
             ("Page", _address(row["slug"], False)),
             *((kind, url) for kind, url in row["addresses"].items()),
         ]

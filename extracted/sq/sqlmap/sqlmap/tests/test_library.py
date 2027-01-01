@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Unit coverage for the library facade (import sqlmap; sqlmap.scan(...)).
@@ -140,6 +140,22 @@ class TestReportErrorCapture(unittest.TestCase):
                 if isinstance(handler, ReportErrorRecorder):
                     logger.removeHandler(handler)
             collector.disconnect()
+
+
+class TestPackageInit(unittest.TestCase):
+    def test_facade_exported(self):
+        # the PyPI package gets its own __init__.py (i.e. 'import sqlmap' is not sqlmap.py)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "extra", "shutils", "pypi.sh")) as f:
+            source = re.search(r"(?s)cat > sqlmap/__init__\.py << EOF\n(.+?)\nEOF\n", f.read()).group(1)
+        namespace = {"__file__": os.path.join(root, "__init__.py")}
+        savedPath, savedFlag = list(sys.path), sys.dont_write_bytecode
+        try:
+            exec(source, namespace)
+        finally:
+            sys.path[:], sys.dont_write_bytecode = savedPath, savedFlag
+        for name in sqlmap.__all__:
+            self.assertTrue(name in namespace, name)
 
 
 if __name__ == "__main__":

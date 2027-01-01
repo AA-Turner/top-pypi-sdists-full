@@ -1,0 +1,65 @@
+name: security
+{% editable workflow_keys %}
+on:
+    push:
+    workflow_dispatch:
+    schedule:
+        - cron: "0 4 * * *"
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+{% endeditable %}
+
+jobs:
+    trivy-scan:
+        name: trivy-scan
+        runs-on: {% editable trivy_scan_runs_on %}ubuntu-26.04{% endeditable %}
+        timeout-minutes: {% editable trivy_scan_timeout %}10{% endeditable %}
+        steps:
+            - name: checkout
+              uses: actions/checkout@{% editable pin_trivy_scan_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              with:
+                  persist-credentials: false
+
+            - uses: aquasecurity/trivy-action@{% editable pin_trivy_scan_aquasecurity_trivy_action %}ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0{% endeditable %}
+              with:
+{% editable trivy_scan_inputs %}
+                  scan-type: fs
+                  format: table
+                  exit-code: "1"
+                  vuln-type: "os,library"
+                  {% hook trivy_scan_with %}
+{% endeditable %}
+              name: run-trivy-scan
+{% editable trivy_scan_steps %}
+{% endeditable %}
+
+    gitleaks:
+        name: gitleaks
+        runs-on: {% editable gitleaks_runs_on %}ubuntu-26.04{% endeditable %}
+        timeout-minutes: {% editable gitleaks_timeout %}10{% endeditable %}
+        steps:
+            - name: checkout
+              uses: actions/checkout@{% editable pin_gitleaks_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: run-gitleaks
+              uses: gitleaks/gitleaks-action@{% editable pin_gitleaks_gitleaks_gitleaks_action %}e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0{% endeditable %}
+              env:
+{% editable gitleaks_env %}
+                  {% hook gitleaks_env %}
+{% endeditable %}
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+{% editable gitleaks_steps %}
+{% endeditable %}
+
+    {% hook jobs %}
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}

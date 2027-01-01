@@ -1,0 +1,53 @@
+# [log]
+verbose = false
+logging_mode = "agent"
+
+# [error]
+raise_condition = "retry"
+
+# [browser]
+headless = false
+browser_type = "chromium"
+browser_backend = "patchright"
+# Maximum UTF-8 text returned by evaluate_js (16 MiB). Checked during conversion.
+evaluate_js_max_result_bytes = 16777216
+# Maximum number of values (every primitive, array and object) in an
+# evaluate_js result. Bounds memory: the transfer costs about 0.5 to 2.5 KB of
+# process memory per value, independent of the formatted size.
+evaluate_js_max_result_values = 50000
+web_security = true
+# viewport_width = 1920
+# viewport_height = 1080
+# cdp_url = null
+# debug_port = 9222
+# user_agent = null
+# custom_devtools_frontend = "localhost:9000"
+# chrome_args = []
+raise_on_session_execution_failure = true
+
+# [proxy]
+# proxy_host = null
+# proxy_username = null
+# proxy_password = null # pragma: allowlist secret
+
+# [dom_parsing]
+# Viewport expansion in pixels.
+#    This amount will increase the number of elements which are included in the state what the LLM will see.
+#    - If set to -1, all elements will be included (this leads to high token usage).
+#    - If set to 0, only the elements which are visible in the viewport will be included.
+highlight_elements = true
+focus_element = -1
+viewport_expansion = 0
+enable_pointer_elements = true
+
+# [playwright wait/timeout]
+timeout_goto_ms        = 10000
+timeout_default_ms     =  8000
+timeout_action_ms      = 15000
+timeout_evaluate_js_ms = 45000
+wait_retry_snapshot_ms =  1000
+wait_short_ms          =   500
+empty_page_max_retry   = 5
+
+# [misc]
+enable_profiling = false

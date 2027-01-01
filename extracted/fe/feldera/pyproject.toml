@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feldera"
+readme = "README.md"
+description = "The feldera python client"
+version = "0.401.0"
+license = "MIT"
+requires-python = ">=3.10,<3.14"
+authors = [
+    { "name" = "Feldera Team", "email" = "dev@feldera.com" },
+]
+keywords = [
+    "feldera",
+    "python",
+]
+classifiers = [
+    "Programming Language :: Python :: 3.10",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "requests",
+    "pandas>=2.1.2",
+    "typing-extensions",
+    "numpy>=2.2.4",
+    "PyJWT>=2.13.0",
+    "tenacity>=9.1.4",
+    "pyarrow>=24.0",
+]
+
+[project.urls]
+Homepage = "https://www.feldera.com"
+Documentation = "https://docs.feldera.com/python"
+Repository = "https://github.com/feldera/feldera"
+Issues = "https://github.com/feldera/feldera/issues"
+
+[dependency-groups]
+dev = [
+    "pytest-rerunfailures>=15",
+    "pytest-timeout>=2.3.1",
+    "pytest-xdist>=3.8.0",
+    "pytest>=8.3.5",
+    "ruff>=0.6.9",
+    "sphinx-rtd-theme==2.0.0",
+    "sphinx==7.3.7",
+    "simplejson==3.20.1",
+    "confluent-kafka>=2.2.0",
+    "deltalake>=1.6.0",
+    "fastavro>=1.9.0",
+    "pyiceberg[sql-sqlite]>=0.9.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = "feldera"
+# Rerun tests that die on infra-shaped errors: the shared CI instances see
+# node replacement and pipeline pod rescheduling that no request-level retry
+# can fully absorb. The allowlist keeps reruns to transport failures and
+# pipeline unavailability; assertion failures never match, so real bugs
+# still fail deterministically.
+addopts = [
+    "--reruns=2",
+    "--only-rerun=FelderaCommunicationError",
+    "--only-rerun=PipelineUnavailable",
+    "--only-rerun=ChunkedEncodingError",
+    "--only-rerun=ProtocolError",
+    "--only-rerun=ArrowInvalid",
+]
+
+[tool.setuptools.packages.find]
+include = ["feldera", "feldera.*"]
+
+[tool.uv]
+exclude-newer = "1 week"

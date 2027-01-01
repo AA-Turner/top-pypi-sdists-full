@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar
 from uuid import UUID
 
-from pydantic import AliasChoices, Field
+from pydantic import Field
 
 from ..field_facts import Column, FieldFacts, Key, Unit, ValueType
 from ..records import Record
@@ -37,7 +37,7 @@ class Metric(Record):
     last_wall_clock: Annotated[datetime | None, FieldFacts("Last logged", ValueType.TIME, is_public=True)] = None
     x_axis: Annotated[str, FieldFacts("Drawn over", ValueType.CHOICE, is_public=True)] = "step"
     has_labeled_points: Annotated[bool, FieldFacts("Has labelled points", ValueType.YES_NO, is_public=True)] = False
-    has_event_anchors: Annotated[bool, FieldFacts("Links to timeline events", ValueType.YES_NO, is_public=True, home=Column("has_span_anchors"))] = Field(False, validation_alias=AliasChoices("has_event_anchors", "has_span_anchors"))
-    has_rollout_links: Annotated[bool, FieldFacts("Links to rollouts", ValueType.YES_NO, is_public=True, home=Column("has_trial_links"))] = Field(False, validation_alias=AliasChoices("has_rollout_links", "has_trial_links"))
+    has_event_anchors: Annotated[bool, FieldFacts("Links to timeline events", ValueType.YES_NO, is_public=True, home=Column("has_event_anchors"))] = False
+    has_rollout_links: Annotated[bool, FieldFacts("Links to rollouts", ValueType.YES_NO, is_public=True, home=Column("has_rollout_links"))] = False
     origin: Annotated[str, FieldFacts("Comes from", ValueType.CHOICE, is_public=True)] = "logged"
     provenance: Annotated[dict | None, FieldFacts("How it was made", ValueType.BLOCK, is_public=True, public_cut="app.accounts.sharing.schemas:cut_provenance")] = None

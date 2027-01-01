@@ -22,12 +22,13 @@
  * telemetry frame rather than a degenerate one, because a frame with an
  * empty payload would measure the call and not the copy.
  *
- * The data-source rows (docs/design/payload-data-source.md §6) time the
- * per-frame path a `data:LEN` frame takes in wfmgen: one chunk pulled from
- * a data source (dp_wfm_data_frame, paced), then the frame assembled
- * around it (dp_wfm_frame_assemble_data) -- what the synth's refill does at
- * every frame boundary (wfm_synth_bridge.c, data_pull_refill). LEN is 1784
- * bits, a CADU's 223-octet payload, in two frames:
+ * The data-source rows
+ * (docs/design/payload-data-source-measurements.md §6) time the per-frame
+ * path a `data:LEN` frame takes in wfmgen: one chunk pulled from a data source
+ * (dp_wfm_data_frame, paced), then the frame assembled around it
+ * (dp_wfm_frame_assemble_data) -- what the synth's refill does at every frame
+ * boundary (wfm_synth_bridge.c, data_pull_refill). LEN is 1784 bits, a CADU's
+ * 223-octet payload, in two frames:
  *
  *   plain   asm | data:1784 | crc16                       1832 bits
  *   cadu    asm | data:1784 | rs_parity, RS(255,223) I=1,
@@ -40,6 +41,14 @@
  *   assemble cadu   the cadu frame around a fixed chunk (RS + conv)
  *   pipe+cadu       the two together: the whole per-frame cost of a coded
  *                   frame fed from stdin
+ *
+ * The literal rows time a frame whose payload is a literal field, which is
+ * how a caller with the bits in hand describes one, so they show the copy of
+ * a literal's bits (dp_wfm_seq_bits) where the rows above do not:
+ *
+ *   assemble literal     asm | 1784 literal bits              1816 bits
+ *   assemble literal+rs  the same, RS(255,223) I=1 and
+ *                        randomised (10.4.1)                  2072 bits
  *
  * Each round is FRAMES frames, so the per-frame number sits far above the
  * clock's resolution. The pipe is refilled between rounds, untimed.
@@ -145,7 +154,7 @@ static void
 report (const char *name, const double *t)
 {
   const double us = min_sec (t, ITERATIONS) / FRAMES * 1e6;
-  printf ("  %-16s %9.3f us/frame  %10.0f frames/s\n", name, us, 1e6 / us);
+  printf ("  %-19s %9.3f us/frame  %10.0f frames/s\n", name, us, 1e6 / us);
 }
 
 /* One data-source row: FRAMES frames a round, each pulled from `src` (when
@@ -181,6 +190,44 @@ time_rows (jm_bench_t *b, const char *name, dp_wfm_data_src_t *src,
   return bad;
 }
 
+/* The literal rows; see the header. Returns 0, or 1 when a frame was not
+   built. */
+static int
+bench_literal (jm_bench_t *b)
+{
+  static const struct
+  {
+    const char             *name;
+    dp_ccsds_tm_frame_cfg_t cfg;
+  } rows[] = {
+    { "assemble literal", { .attach_asm = 1 } },
+    { "assemble literal+rs",
+      { .attach_asm = 1, .rs_depth = 1, .randomise = 1 } },
+  };
+  static uint8_t     bits[LEN], out[4 * LEN];
+  dp_wfm_frame_ops_t ops;
+  int                bad = 0;
+
+  dp_ccsds_tm_frame_ops (&ops, NULL);
+  for (size_t i = 0; i < LEN; i++)
+    bits[i] = (uint8_t)((i / 8u * 151u + 7u) >> (7u - i % 8u) & 1u);
+
+  printf ("\n=== a literal payload of %u bits ===\n\n", LEN);
+  for (size_t k = 0; k < sizeof rows / sizeof rows[0]; k++)
+    {
+      dp_wfm_frame_desc_t d;
+      const size_t n = dp_ccsds_tm_frame_layout (&rows[k].cfg, LEN_OCT, NULL);
+      if (n == 0 || n > sizeof out
+          || dp_ccsds_tm_frame_describe (&rows[k].cfg, LEN_OCT, bits, &d) != 0)
+        return 1;
+      bad |= time_rows (b, rows[k].name, NULL, -1, NULL, &d, &ops, NULL, out,
+                        n);
+    }
+  if (bad)
+    printf ("  a frame was not built: these rows are not measurements\n");
+  return bad;
+}
+
 /* The data-source rows; see the header. Returns 0, or 1 on a setup or
    per-frame failure. */
 static int
@@ -212,7 +259,8 @@ bench_data_source (jm_bench_t *b)
   if (!fr || lp.out_bits > lc.out_bits)
     return free (fr), 1;
 
-  printf ("\n=== data source -> frame (payload-data-source.md §6) ===\n");
+  printf ("\n=== data source -> frame "
+          "(payload-data-source-measurements.md §6) ===\n");
   printf ("LEN = %u bits; plain = %zu bits, cadu = %zu bits on the air; "
           "%d frames x %d rounds\n\n",
           LEN, lp.out_bits, lc.out_bits, FRAMES, ITERATIONS);
@@ -331,7 +379,8 @@ main (void)
           BATCH, min_sec (t_bat, ITERATIONS) / BATCH * 1e6,
           min_sec (t_one, ITERATIONS) * 1e6);
 
-  const int bad = bench_data_source (&_bench);
+  int bad = bench_data_source (&_bench);
+  bad |= bench_literal (&_bench);
 
   (void)sink;
   free (out);

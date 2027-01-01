@@ -75,7 +75,11 @@ FFTObj_init (FFTObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_fft_create (n, sign, nthreads);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_fft_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "FFT: n must be at least 1 and small enough to fit in "
+                       "memory");
       return -1;
     }
   return 0;
@@ -86,7 +90,7 @@ FFTObj_reset (FFTObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   dp_fft_reset (self->handle);
@@ -98,7 +102,7 @@ FFTObj_execute_cf64_max_out (FFTObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_fft_execute_cf64_max_out (self->handle));
@@ -109,7 +113,7 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -153,7 +157,7 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       size_t _omax    = dp_fft_execute_cf64_max_out (self->handle);
@@ -170,7 +174,7 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -186,6 +190,12 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_fft_execute_cf64 (_jm_h, _ng0, (size_t)n, _ng1, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (in_arr);
+          return NULL;
+        }
       Py_DECREF (in_arr);
       if (n_out == (SIZE_MAX))
         {
@@ -224,7 +234,7 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -253,7 +263,7 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -267,6 +277,12 @@ FFTObj_execute_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_fft_execute_cf64 (_jm_h, _ng0, (size_t)n, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   if (n_out == (SIZE_MAX))
     {
@@ -306,7 +322,7 @@ FFTObj_execute_cf32_max_out (FFTObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_fft_execute_cf32_max_out (self->handle));
@@ -317,7 +333,7 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -361,7 +377,7 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       size_t _omax    = dp_fft_execute_cf32_max_out (self->handle);
@@ -378,7 +394,7 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -394,6 +410,12 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
         n_out = dp_fft_execute_cf32 (_jm_h, _ng0, (size_t)n, _ng1, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (in_arr);
+          return NULL;
+        }
       Py_DECREF (in_arr);
       if (n_out == (SIZE_MAX))
         {
@@ -432,7 +454,7 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -460,7 +482,7 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -474,6 +496,12 @@ FFTObj_execute_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_fft_execute_cf32 (_jm_h, _ng0, (size_t)n, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   if (n_out == (SIZE_MAX))
     {
@@ -514,7 +542,7 @@ FFTObj_execute_inplace_cf64_max_out (FFTObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -526,7 +554,7 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -570,7 +598,7 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       size_t _omax    = dp_fft_execute_inplace_cf64_max_out (self->handle);
@@ -587,7 +615,7 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -604,6 +632,12 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
             = dp_fft_execute_inplace_cf64 (_jm_h, _ng0, (size_t)n, _ng1, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (in_arr);
+          return NULL;
+        }
       Py_DECREF (in_arr);
       if (n_out == (SIZE_MAX))
         {
@@ -642,7 +676,7 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -672,7 +706,7 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -686,6 +720,12 @@ FFTObj_execute_inplace_cf64 (FFTObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_fft_execute_inplace_cf64 (_jm_h, _ng0, (size_t)n, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   if (n_out == (SIZE_MAX))
     {
@@ -726,7 +766,7 @@ FFTObj_execute_inplace_cf32_max_out (FFTObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -738,7 +778,7 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -782,7 +822,7 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       size_t _omax    = dp_fft_execute_inplace_cf32_max_out (self->handle);
@@ -799,7 +839,7 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
           return NULL;
         }
       /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -816,6 +856,12 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
             = dp_fft_execute_inplace_cf32 (_jm_h, _ng0, (size_t)n, _ng1, _cap);
       Py_END_ALLOW_THREADS
       jm_inflight_leave (&self->_jm_inflight);
+      if (PyErr_Occurred ())
+        {
+          Py_DECREF (out_arr);
+          Py_DECREF (in_arr);
+          return NULL;
+        }
       Py_DECREF (in_arr);
       if (n_out == (SIZE_MAX))
         {
@@ -854,7 +900,7 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -883,7 +929,7 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -897,6 +943,12 @@ FFTObj_execute_inplace_cf32 (FFTObject *self, PyObject *args, PyObject *kwds)
     n_out = dp_fft_execute_inplace_cf32 (_jm_h, _ng0, (size_t)n, _d0, _cap);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (arr0);
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   if (n_out == (SIZE_MAX))
     {
@@ -935,7 +987,7 @@ FFT_getprop_n (FFTObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->n);
@@ -945,7 +997,7 @@ FFT_getprop_sign (FFTObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->sign);
@@ -955,7 +1007,7 @@ FFT_getprop_threads (FFTObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FFT is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->threads);
@@ -1480,6 +1532,12 @@ static PyTypeObject FFTObjType = {
     "    built is dropped, never a failed create; threads says how many "
     "there\n"
     "    are.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``FFT: n must be at\n"
+    "    least 1 and small enough to fit in memory``.\n"
     "\n"
     "Examples\n"
     "--------\n"

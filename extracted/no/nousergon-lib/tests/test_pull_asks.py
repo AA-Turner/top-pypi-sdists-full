@@ -1,0 +1,404 @@
+"""The owner's list and its verdict, with GitHub REST replies and a bucket in moto."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from email.message import Message
+from typing import Any
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from nousergon_lib import pull_asks
+from nousergon_lib.fleet_check_result import ALLOW_TEST_WRITES_ENV
+from nousergon_lib.github_http import GitHubApiFault
+
+BUCKET = "example-bucket"
+ARGS = ["--owner", "acme", "--label", "ask:merge", "--reviewer", "reviewer", "--bucket", BUCKET,
+        "--cadence-minutes", "60", "--grace-minutes", "30", "--publish"]
+SHA = "a" * 40
+REPO = "/repos/acme/widgets"
+RUNS = f"{REPO}/actions/runs"
+PULL = f"{REPO}/pulls/1"
+URL = "https://github.com/acme/widgets"
+SINCE = "2026-01-02T00:00:00Z"
+SAY = "A wrong price stops the order."
+MERGE = f"Your step: {SAY}"
+DECIDE = "Decide which prices count, so that the report can go out."
+Replies = dict[str, Any]
+
+
+def ran(number: int, conclusion: str | None, name: str = "build") -> Replies:
+    return {"id": number, "workflow_id": len(name), "name": name, "status": "completed" if conclusion else "in_progress",
+            "conclusion": conclusion}
+
+
+def add_pull(replies: Replies, number: int, **changes: object) -> None:
+    replies["/search/issues"].append({"repository_url": f"https://api.github.com{REPO}", "number": number})
+    path = f"{REPO}/pulls/{number}"
+    replies[path] = {"title": "Change", "body": MERGE, "html_url": f"{URL}/pull/{number}", "head": {"sha": SHA},
+                     "draft": False, "mergeable": True, "mergeable_state": "clean", "state": "open", "labels": [{"name": "ask:merge"}], **changes}
+    replies[f"{path}/reviews"] = [{"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": SHA}]
+    replies[f"{REPO}/issues/{number}/events"] = [
+        {"event": "labeled", "label": {"name": "ask:merge"}, "created_at": SINCE}]
+
+
+@pytest.fixture
+def github(monkeypatch: pytest.MonkeyPatch) -> Iterator[Replies]:
+    replies: Replies = {"/users/acme": {"type": "Organization"}, "/search/issues": [], RUNS: []}
+    add_pull(replies, 1)
+
+    def api(method: str, path: str, token: str) -> tuple[object, str]:
+        assert method == "GET" and token == "t"
+        url = urlsplit(path)
+        if url.path not in replies:
+            raise urllib.error.HTTPError(path, 403, "secret text", Message(), None)
+        data = replies[url.path]
+        if not url.query:
+            return data, ""
+        query = parse_qs(url.query)
+        size = int(query["per_page"][0])
+        first = (int(query.get("page", ["1"])[0]) - 1) * size
+        rows = data[first:first + size]
+        link = '<next>; rel="next"' if first + size < len(data) else ""
+        if url.path == "/search/issues":
+            scope = replies.get("scope", "org")
+            assert query["q"] == [f'{scope}:acme is:pr is:open label:"ask:merge"']
+            return {"items": rows, "total_count": len(data), "incomplete_results": replies.get("partial", False)}, link
+        if url.path == RUNS:
+            assert query["head_sha"] == [SHA]
+            return {"workflow_runs": data[:size], "total_count": len(data)}, link
+        return rows, link
+
+    monkeypatch.setattr(pull_asks, "api_json", api)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv(ALLOW_TEST_WRITES_ENV, "1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        boto3.client("s3").create_bucket(Bucket=BUCKET)
+        yield replies
+
+
+def published(name: str) -> Replies:
+    key = f"ops/checks/pull-asks/{name}.json"
+    return json.loads(boto3.client("s3").get_object(Bucket=BUCKET, Key=key)["Body"].read())
+
+
+def test_the_list_fails_while_github_still_works_out_whether_a_pull_can_merge(
+        github: Replies, monkeypatch: pytest.MonkeyPatch) -> None:
+    github[PULL].update(mergeable=None, mergeable_state="unknown")
+    monkeypatch.setattr(pull_asks.time, "sleep",
+                        lambda _seconds: github[PULL].update(mergeable=True, mergeable_state="clean"))
+    assert pull_asks.main(ARGS) == 0
+    assert [row["item"] for row in published("rows")["rows"]] == ["widgets#1"]
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"draft": True, "mergeable_state": "draft"}, "draft"),
+    ({"mergeable": False, "mergeable_state": "dirty"}, "conflict"),
+    ({"mergeable_state": "behind"}, "checks"),
+    ({"mergeable_state": "blocked"}, "checks"),
+    ({}, "missing review"),
+])
+def test_an_ask_that_cannot_be_merged_gets_a_row_or_the_wrong_reason(
+        github: Replies, changes: Replies, reason: str) -> None:
+    github[PULL].update(changes)
+    github[f"{PULL}/reviews"] = []
+    assert pull_asks.main(ARGS) == 0
+    assert published("rows")["rows"] == []
+    assert f"1 {reason}" in published("latest")["summary"]
+
+
+def test_an_approval_of_an_older_version_counts_as_a_review(github: Replies) -> None:
+    github[f"{PULL}/reviews"][0]["commit_id"] = "b" * 40
+    assert pull_asks.main(ARGS) == 0
+    assert published("rows")["rows"] == []
+    assert "1 missing review" in published("latest")["summary"]
+
+
+def test_the_owner_gets_a_button_that_github_refuses(github: Replies) -> None:
+    github[RUNS] = [ran(1, "success"), ran(123, "failure", "principles")]
+    github[PULL]["mergeable_state"] = "blocked"
+    github[PULL]["body"] = "Intro\r\n## Why\r\nThis helps.\r\n\r\nMore.\r\n## How\r\n" + MERGE + "\r\nMerge: Brian red line 3"
+    assert pull_asks.main(ARGS) == 0
+    command = (f"gh pr comment 1 --repo acme/widgets --body 'approve {SHA}' && gh run rerun 123 --repo acme/widgets --failed"
+               " && gh run watch 123 --repo acme/widgets --exit-status"
+               f" && gh pr merge 1 --repo acme/widgets --match-head-commit {SHA}")
+    assert published("rows")["rows"] == [
+        {"kind": "merge", "item": "widgets#1", "url": f"{URL}/pull/1", "title": "Change", "say": SAY, "link": None,
+         "why": "This helps.\n\nMore.", "red_line": 3, "step": "command", "command": command, "since": SINCE}]
+    assert published("latest")["findings"] == []
+
+
+def test_a_hidden_comment_or_a_long_text_fills_the_reason(github: Replies) -> None:
+    github[PULL]["labels"].append({"name": "complexity:low"})
+    del github[f"{PULL}/reviews"]
+    github[PULL]["body"] = "<!-- hidden\ncomment -->\n_Requested by A_\n\n" + "a" * 601 + "\n\nSecond.\n" + MERGE
+    assert pull_asks.main(ARGS) == 0
+    row, = published("rows")["rows"]
+    assert (row["step"], row["why"], row["red_line"]) == ("button", "a" * 600, None)
+    assert row["command"] == f"gh pr merge 1 --repo acme/widgets --match-head-commit {SHA}"
+
+
+def test_the_longest_wait_is_lost_on_page_two_or_a_readded_label_jumps_the_queue(github: Replies) -> None:
+    for number in range(2, 101):
+        add_pull(github, number, draft=True)
+    add_pull(github, 101)
+    github[f"{REPO}/issues/1/events"] *= 100
+    github[f"{REPO}/issues/1/events"].append(
+        {"event": "labeled", "label": {"name": "ask:merge"}, "created_at": "2026-01-03T00:00:00Z"})
+    assert pull_asks.main(ARGS) == 0
+    assert [row["item"] for row in published("rows")["rows"]] == ["widgets#101", "widgets#1"]
+
+
+def test_a_repository_that_cannot_be_read_empties_the_list(github: Replies, capsys: pytest.CaptureFixture[str]) -> None:
+    assert pull_asks.main(ARGS) == 0
+    before = published("rows")
+    github["/search/issues"].append({"repository_url": "https://api.github.com/repos/acme/locked", "number": 2})
+    assert pull_asks.main(ARGS) == 1
+    assert published("rows") == before
+    record = published("latest")
+    assert record["status"] == "error" and record["findings"][0]["key"] == "acme"
+    assert "secret" not in json.dumps(record) + capsys.readouterr().out
+
+
+def test_an_incomplete_search_publishes_an_empty_list(github: Replies) -> None:
+    assert pull_asks.main(ARGS) == 0
+    before = published("rows")
+    github["/search/issues"] = []
+    github["partial"] = True
+    assert pull_asks.main(ARGS) == 1
+    assert published("rows") == before
+
+
+@pytest.mark.parametrize("runs", [
+    [ran(2, "failure", "principles"), ran(3, "failure")],
+    [ran(2, "failure", "principles"), ran(3, None)],
+    [ran(2, "failure", "principles"), ran(3, "cancelled", "principles")],
+    [ran(2, "skipped"), ran(1, "failure")],
+])
+def test_a_principles_failure_or_a_skipped_rerun_excuses_an_unfinished_or_failed_run(
+        github: Replies, runs: list[Replies]) -> None:
+    github[PULL]["mergeable_state"] = "blocked"
+    github[RUNS] = runs
+    assert pull_asks.main(ARGS) == 0
+    assert published("rows")["rows"] == []
+    assert "1 checks" in published("latest")["summary"]
+
+
+@pytest.mark.parametrize(("state", "rows"), [("blocked", 1), ("unstable", 0)])
+def test_a_pull_that_waits_for_the_owners_approval_is_lost_or_a_red_status_is_called_ready(
+        github: Replies, state: str, rows: int) -> None:
+    github[PULL]["mergeable_state"] = state
+    github[RUNS] = [ran(1, "failure"), ran(2, "success")]
+    assert pull_asks.main(ARGS) == 0
+    assert len(published("rows")["rows"]) == rows
+
+
+def test_a_complete_empty_search_keeps_yesterdays_asks(github: Replies) -> None:
+    assert pull_asks.main(ARGS) == 0
+    github["/search/issues"] = []
+    assert pull_asks.main(ARGS) == 0
+    assert published("rows")["rows"] == []
+
+
+@pytest.mark.parametrize("fault", ["removed label", "wrong pull"])
+def test_an_inconsistent_github_reply_replaces_good_rows(github: Replies, fault: str) -> None:
+    assert pull_asks.main(ARGS) == 0
+    before = published("rows")
+    if fault == "removed label":
+        github[f"{REPO}/issues/1/events"].append(
+            {"event": "unlabeled", "label": {"name": "ask:merge"}, "created_at": "2026-01-03T00:00:00Z"})
+    else:
+        github[PULL]["html_url"] = f"{URL}/pull/2"
+    assert pull_asks.main(ARGS) == 1
+    assert published("latest")["status"] == "error"
+    assert published("rows") == before
+
+
+def test_a_rejected_owner_leaks_into_the_record_or_exit_text(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        pull_asks.main([*ARGS, "--owner", "secret/value"])
+    captured = capsys.readouterr()
+    assert "secret" not in captured.err + captured.out
+
+
+def test_personal_repositories_disappear_from_an_organization_search(github: Replies) -> None:
+    github["/users/acme"]["type"] = "User"
+    github["scope"] = "user"
+    assert pull_asks.main(ARGS) == 0
+    assert len(published("rows")["rows"]) == 1
+
+
+@pytest.mark.parametrize("gone", ["/users/acme", RUNS])
+def test_an_unreadable_merge_requirement_clears_the_list(github: Replies, gone: str) -> None:
+    assert pull_asks.main(ARGS) == 0
+    before = published("rows")
+    github[PULL]["mergeable_state"] = "blocked"
+    del github[gone]
+    assert pull_asks.main(ARGS) == 1
+    assert published("rows") == before
+    assert "HTTPError 403 at" in published("latest")["summary"]
+
+
+WITH_ASKS = [*ARGS, "--with-asks", "issues"]
+ASK = {"repo": "acme/widgets", "number": 7, "title": "Decide", "outcome": "UNMET", "due": None}
+
+
+def put_asks(now: datetime, rows: list[Replies], source: str = "issues") -> None:
+    body = json.dumps({"generated_utc": now.isoformat(), "rows": rows})
+    boto3.client("s3").put_object(Bucket=BUCKET, Key=f"ops/checks/{source}/rows.json", Body=body)
+
+
+def add_issue(replies: Replies, number: int, body: str | None = f"Your step: {DECIDE}", *, created: str = SINCE) -> None:
+    replies[f"{REPO}/issues/{number}"] = {
+        "body": body, "created_at": created}
+
+
+def test_an_ask_due_today_disappears_without_a_pull_request(github: Replies) -> None:
+    github["/search/issues"] = []
+    add_issue(github, 7)
+    now = datetime.now(UTC)
+    today = now.astimezone(ZoneInfo("America/Los_Angeles")).date()
+    put_asks(now, [{**ASK, "due": today.isoformat()}, {**ASK, "number": 8, "due": (today + timedelta(days=1)).isoformat()},
+                   {**ASK, "number": 9, "outcome": "MET"}])
+    assert pull_asks.main(WITH_ASKS) == 0
+    assert published("rows")["rows"] == [
+        {"kind": "ask", "item": "widgets#7", "url": f"{URL}/issues/7", "title": "Decide", "say": DECIDE, "link": None,
+         "why": "", "red_line": None, "step": "open", "command": None, "since": "2026-01-02T00:00:00+00:00"}]
+    assert "1 asks, 0 ready" in published("latest")["summary"]
+
+
+def test_a_bad_date_hides_an_ask_or_utc_shows_tomorrows_ask_early(github: Replies) -> None:
+    now = datetime(2026, 1, 2, 7, 59, tzinfo=UTC)
+    add_issue(github, 7)
+    add_issue(github, 10, created="2026-01-02T00:00:01Z")
+    put_asks(now - timedelta(hours=1), [{**ASK, "number": 10, "due": "bad"}, ASK, {**ASK, "number": 8, "due": "2026-01-02"}])
+    with patch.object(pull_asks, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = now
+        result, = pull_asks.measure("acme", "ask:merge", "reviewer", BUCKET, "pull-asks", True, now, "issues")
+    assert result.detail == "2 asks, 1 ready"
+    assert [row["item"] for row in published("rows")["rows"]] == ["widgets#1", "widgets#7", "widgets#10"]
+
+
+@pytest.mark.parametrize(("age", "state"), [
+    (timedelta(minutes=1), "ok"),
+    (timedelta(0), "ok"),
+    (timedelta(seconds=-1), "unknown"),
+    (timedelta(minutes=61), "unknown"),
+])
+def test_time_spent_reading_pulls_distorts_the_age_of_asks(github: Replies, age: timedelta, state: str) -> None:
+    add_issue(github, 7)
+    read_at = datetime.now(UTC)
+    started = read_at - timedelta(minutes=10)
+    put_asks(read_at - age, [ASK])
+    with patch.object(pull_asks, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = read_at
+        result, = pull_asks.measure("acme", "ask:merge", "reviewer", BUCKET, "pull-asks", True, started, "issues")
+    assert result.state == state
+
+
+@pytest.mark.parametrize("fault", ["missing", "old", "future", "malformed"])
+def test_unreadable_asks_replace_the_last_complete_list(github: Replies, fault: str) -> None:
+    assert pull_asks.main(ARGS) == 0
+    before = published("rows")
+    now = datetime.now(UTC)
+    add_issue(github, 7)
+    if fault == "malformed":
+        put_asks(now, [ASK, {**ASK, "number": "secret"}])
+    elif fault != "missing":
+        put_asks(now + timedelta(hours=-2 if fault == "old" else 1), [])
+    assert pull_asks.main(WITH_ASKS) == 1
+    assert published("rows") == before
+    record = published("latest")
+    assert record["status"] == "error" and record["findings"][0]["key"] == "acme"
+    assert "secret" not in json.dumps(record)
+
+
+@pytest.mark.parametrize("source", ["pull-asks", "secret/path"])
+def test_an_invalid_source_passes_as_an_empty_ask_list(github: Replies, source: str) -> None:
+    put_asks(datetime.now(UTC), [], "pull-asks")
+    before = published("rows")
+    if source != "pull-asks":
+        put_asks(datetime.now(UTC), [], source)
+    assert pull_asks.main([*ARGS, "--with-asks", source]) == 1
+    assert "secret" not in json.dumps(published("latest"))
+    assert published("rows") == before
+
+
+def test_an_empty_ask_list_hides_a_ready_merge(github: Replies) -> None:
+    put_asks(datetime.now(UTC), [])
+    assert pull_asks.main(WITH_ASKS) == 0
+    assert "0 asks, 1 ready" in published("latest")["summary"]
+
+
+def test_a_merge_only_run_reads_the_bucket(github: Replies) -> None:
+    reads: list[str] = []
+    boto3.DEFAULT_SESSION.events.register("before-call.s3.GetObject", lambda **kwargs: reads.append("read"))
+    assert pull_asks.main(ARGS) == 0
+    assert reads == []
+
+
+@pytest.mark.parametrize(("own", "closed", "say"), [
+    (f"Text\r\n{MERGE}\r\nCloses #5", "Your step: Something older is gone for good.", MERGE),
+    ("Resolves #404, fixes https://github.com/acme/widgets/issues/5", MERGE, MERGE),
+    ("Closes #5", None, None),
+    (f"<!-- {MERGE} -->", None, None),
+    ("Your step: " + "a" * 301, None, None),
+])
+def test_the_owner_reads_a_raw_title_or_a_hidden_text(
+        github: Replies, own: str, closed: str | None, say: str | None) -> None:
+    add_issue(github, 5, closed)
+    github[PULL]["body"] = own
+    _ = pull_asks.main(ARGS)
+    row, = published("rows")["rows"]
+    assert row["say"] == (say.removeprefix("Your step: ") if say else None)
+    assert ("1 without a sentence for the owner: widgets#1" in published("latest")["summary"]) is (say is None)
+
+
+def test_an_ask_loses_its_command_or_its_file(github: Replies) -> None:
+    add_issue(github, 7, f"Your step: {DECIDE}\r\nYour command: `bash ~/keys.sh`\r\nYour link: https://example.com/keys.sh\r\n")
+    put_asks(datetime.now(UTC), [ASK])
+    assert pull_asks.main(WITH_ASKS) == 0
+    row = published("rows")["rows"][-1]
+    assert (row["say"], row["step"], row["command"], row["link"]) == (
+        DECIDE, "command", "bash ~/keys.sh", "https://example.com/keys.sh")
+
+
+@pytest.mark.parametrize(("hours", "status"), [(5, "ok"), (7, "attention")])
+def test_an_item_without_a_sentence_waits_unseen_for_ever(github: Replies, hours: int, status: str) -> None:
+    label = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+    github[f"{REPO}/issues/1/events"][0]["created_at"] = label
+    github[PULL]["body"] = None
+    _ = pull_asks.main(ARGS)
+    assert published("latest")["status"] == status
+
+
+def test_a_fault_of_github_turns_every_sentence_off(github: Replies, monkeypatch: pytest.MonkeyPatch) -> None:
+    github[PULL]["body"] = "Closes #5"
+    reply = pull_asks.api_json
+
+    def api(method: str, path: str, token: str) -> tuple[object, str]:
+        if path.endswith("/issues/5"):
+            raise GitHubApiFault(path, 404, "gone for now", Message(), None)
+        return reply(method, path, token)
+
+    monkeypatch.setattr(pull_asks, "api_json", api)
+    assert pull_asks.main(ARGS) == 1
+    with pytest.raises(ClientError):
+        published("rows")
+
+
+def test_an_ask_that_the_token_cannot_open_stops_the_whole_list(github: Replies) -> None:
+    put_asks(datetime.now(UTC), [ASK])
+    assert pull_asks.main(WITH_ASKS) == 3
+    assert [(row["item"], row["say"]) for row in published("rows")["rows"]] == [("widgets#1", SAY), ("widgets#7", None)]
+    assert "1 without a sentence for the owner: widgets#7" in str(published("latest")["summary"])

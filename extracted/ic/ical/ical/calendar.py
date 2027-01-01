@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import datetime
 from functools import cache
+import itertools
 import logging
 from typing import Annotated, Any, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
+from .availability import Availability, evaluate_freebusy
 from .component import ComponentModel, validate_component_list
 from .event import Event
 from .exceptions import CalendarParseError
 from .freebusy import FreeBusy
 from .journal import Journal
 from .parse_context import get_parse_context, with_timezones
-from .types import ExtraComponent, ExtraProperty, Uri, Image
+from .types import ExtraComponent, ExtraProperty, Image, Link, LinkValueType, Uri
 from .types.data_types import PropertySpec
+from .types.uri import StrictUri
 from .types.extra import is_valid_rfc_name, is_valid_x_name, parse_extra_component
 from .parsing.component import ParsedComponent
 from .parsing.property import ParsedProperty
@@ -24,7 +27,11 @@ from .timeline import Timeline, calendar_timeline
 from .timezone import Timezone, TimezoneModel, build_tzinfos
 from .todo import Todo
 from .util import local_timezone, prodid_factory
-from .recurrence import normalize_recurrence_ids
+from .recurrence import (
+    filter_unsupported_rscale_overrides,
+    find_unexpandable_rscale_uids,
+    normalize_recurrence_ids,
+)
 from .tzif import timezoneinfo
 
 
@@ -178,6 +185,20 @@ class Calendar(ComponentModel):
     image: list[Image] = Field(default_factory=list)
     """Specifies one or more images (e.g. logo or badge) to represent the calendar. Can be links or inline binary data."""
 
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the calendar (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the calendar (RFC 9253 Section 8.2)."""
+
     #
     # Calendar components
     #
@@ -193,6 +214,11 @@ class Calendar(ComponentModel):
 
     freebusy: list[FreeBusy] = Field(alias="vfreebusy", default_factory=list)
     """Free/busy objects associated with this calendar."""
+
+    availability: list[Availability] = Field(
+        alias="vavailability", default_factory=list
+    )
+    """Availability components associated with this calendar (RFC 7953)."""
 
     timezones: list[Timezone] = Field(alias="vtimezone", default_factory=list)
     """Timezones associated with this calendar."""
@@ -231,6 +257,39 @@ class Calendar(ComponentModel):
         """
         return calendar_timeline(self.events, tzinfo=tzinfo or local_timezone())
 
+    def evaluate_freebusy(
+        self,
+        start: datetime.datetime,
+        end: datetime.datetime,
+        *,
+        tzinfo: datetime.tzinfo | None = None,
+    ) -> FreeBusy:
+        """Evaluate availability, events, and free/busy data over `[start, end)`.
+
+        Floating and all-day (`VALUE=DATE`) events are anchored in `tzinfo`
+        when provided, or `start.tzinfo` otherwise. Returns a privacy-safe
+        `FreeBusy` component in UTC with all user-facing metadata stripped
+        (RFC 7953 §4, §5, and §9).
+        """
+        return evaluate_freebusy(
+            start,
+            end,
+            availability=self.availability,
+            events=self.events,
+            freebusy=self.freebusy,
+            tzinfo=tzinfo,
+        )
+
+    @field_validator("refresh_interval", mode="after")
+    @classmethod
+    def _validate_refresh_interval_positive(
+        cls, value: datetime.timedelta | None
+    ) -> datetime.timedelta | None:
+        """Require REFRESH-INTERVAL to be a positive duration per RFC 7986 §5.7."""
+        if value is not None and value <= datetime.timedelta(0):
+            raise ValueError("REFRESH-INTERVAL must be a positive duration")
+        return value
+
     @model_validator(mode="after")
     def _normalize_recurrence_ids(self) -> Calendar:
         """Repair Exchange exception identifiers only in compatibility mode."""
@@ -257,6 +316,57 @@ class Calendar(ComponentModel):
         )
         if has_attendee:
             raise ValueError("ATTENDEE must not be specified when METHOD is PUBLISH")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_link_uid_targets(self) -> Self:
+        """Require LINK VALUE=UID targets to reference another component in this calendar (RFC 9253 Section 2)."""
+        if get_parse_context().skip_invalid_components:
+            return self
+        uid_targets: list[str] = []
+        collection_uids: set[str] = set()
+        stack: list[ComponentModel] = [self]
+        while stack:
+            comp = stack.pop()
+            if own_uid := getattr(comp, "uid", None):
+                collection_uids.add(own_uid)
+            for lnk in getattr(comp, "link", ()):
+                if lnk.value_type != LinkValueType.UID:
+                    continue
+                if lnk.value == own_uid:
+                    raise ValueError(
+                        f"LINK with VALUE=UID must not reference its own component UID {lnk.value!r}"
+                    )
+                uid_targets.append(lnk.value)
+            for name in type(comp)._component_field_names():
+                if children := getattr(comp, name):
+                    stack.extend(children)
+        for target_uid in uid_targets:
+            if target_uid not in collection_uids:
+                raise ValueError(
+                    f"LINK with VALUE=UID references unknown UID {target_uid!r} not in this calendar"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_unsupported_rscale_overrides(self) -> Self:
+        """Reject or drop RECURRENCE-ID overrides for unexpandable RSCALE masters (RFC 7529 §6)."""
+        unexpandable_uids = find_unexpandable_rscale_uids(
+            itertools.chain(self.events, self.todos, self.journal)
+        )
+        if not unexpandable_uids:
+            return self
+        skip_invalid = get_parse_context().skip_invalid_components
+        # Slice-assign in place so `validate_assignment=True` does not re-enter validation.
+        self.events[:] = filter_unsupported_rscale_overrides(
+            self.events, unexpandable_uids, skip_invalid=skip_invalid
+        )
+        self.todos[:] = filter_unsupported_rscale_overrides(
+            self.todos, unexpandable_uids, skip_invalid=skip_invalid
+        )
+        self.journal[:] = filter_unsupported_rscale_overrides(
+            self.journal, unexpandable_uids, skip_invalid=skip_invalid
+        )
         return self
 
     @classmethod

@@ -1,4 +1,4 @@
-"""compute: the team's GPUs in the Compute page's words (clusters, nodes, GPUs, jobs, queue), each view one or two SDK
+"""compute: the team's GPUs in the Compute page's words (clusters, machines, GPUs, jobs, queue), each view one or two SDK
 reads (`sdk/client/resources/compute`). Read-only; registering GPUs or a job queue is the `compute-setup` skill."""
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from probe.sdk.client import describe_idle_action, group_daemon_updates, read_ru
 from ....shared.reads.machines import (
     build_fleet_view,
     build_machine_view,
-    find_nodes,
+    find_machines,
     get_cluster_name,
     get_gpus,
     get_machine_name,
@@ -36,29 +36,29 @@ from probe.mcp.tools.shaping.shaping import _largest
 HISTORY_POINTS = 60
 IDLE_OFF = "Idle alerts are off for this team."
 RUN_UNREADABLE = "No such run, or you can't read it."
-#: view=history `gpu`: node-level series only, no GPU's.
-NODE_LEVEL = "node"
+#: view=history `gpu`: machine-level series only, no GPU's.
+MACHINE_LEVEL = "machine"
 #: The server's caps (`app/compute/reads/store.py`, `app/compute/reports/idle.py`); it does not say when it hit one,
 #: so a full answer is read as cut and says so in `note`.
 SERVER_HISTORY_POINTS = 20_000
-SERVER_NODES = 1000
+SERVER_MACHINES = 1000
 SERVER_IDLE_ALERTS = 200
-#: The update commands given, and the machines named in each: they ride every page of view=nodes.
+#: The update commands given, and the machines named in each: they ride every page of view=machines.
 MAX_UPDATES = 5
 MAX_UPDATE_MACHINES = 20
 HISTORY_CUT = ("The server stops at 20,000 points, so later series or the end of the last one are missing: narrow "
                "`keys`, `gpu` or `since`/`until`.")
-UPDATES_CUT = "Only the first 1,000 nodes were checked for `daemon_updates`: read view=nodes by `cluster` for the rest."
-NODES_CUT = "The server lists at most 1,000 nodes; more may exist: narrow by `cluster`, `state`, `capacity` or `provider`."
+UPDATES_CUT = "Only the first 1,000 machines were checked for `daemon_updates`: read view=machines by `cluster` for the rest."
+MACHINES_CUT = "The server lists at most 1,000 machines; more may exist: narrow by `cluster`, `state`, `capacity` or `provider`."
 IDLE_CUT = "The server lists the newest 200 alerts; older ones are left out."
 #: The queue's 404 for an unknown `cluster`; any other 404 with `run` set is the run.
 CLUSTER_NOT_FOUND = "cluster not found"
 #: An idle alert's fields the tool leaves out: the raw process scan (up to 256 KiB each) and the agent session id,
-#: which the server does not yet hide for a run the reader cannot read (the node view does).
+#: which the server does not yet hide for a run the reader cannot read (the machine view does).
 _IDLE_HIDDEN = ("scan",)
 _IDLE_DETAIL_HIDDEN = ("last_agent_session_id",)
 #: A row's fields that name it across reads (never its live readings): a cursor resumes after the row it ended on.
-_IDENTITY_FIELDS = ("id", "scheduler", "job_id", "reader_cluster", "key", "node_id", "gpu_uuid", "dims", "at")
+_IDENTITY_FIELDS = ("id", "scheduler", "job_id", "reader_cluster", "key", "machine_id", "gpu_uuid", "dims", "at")
 #: Tokens a native cursor (`<offset>.<row mark>`) adds inside delivery's cursor past its 4-digit stand-in.
 _MARK_TOKENS = 24
 _NOT_THIS_VIEW ="compute: that cursor is not from this view; drop it to read from the start"
@@ -68,8 +68,8 @@ class ComputeView(StrEnum):
     """What to read; see the tool description."""
 
     CLUSTERS = "clusters"
-    NODES = "nodes"
-    NODE = "node"
+    MACHINES = "machines"
+    MACHINE = "machine"
     HISTORY = "history"
     QUEUE = "queue"
     IDLE = "idle"
@@ -78,7 +78,7 @@ class ComputeView(StrEnum):
 
 
 #: Views whose rows name runs (jobs, stints, GPU occupants).
-_RUN_VIEWS = frozenset({ComputeView.RUN, ComputeView.QUEUE, ComputeView.NODE, ComputeView.NODES})
+_RUN_VIEWS = frozenset({ComputeView.RUN, ComputeView.QUEUE, ComputeView.MACHINE, ComputeView.MACHINES})
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ class ComputeQuery:
     """The tool's arguments; each view reads the ones it names. "" is absent."""
 
     cluster: str = ""
-    node: str = ""
+    machine: str = ""
     run: str = ""
     state: str = ""
     capacity: str = ""
@@ -103,50 +103,50 @@ class ComputeQuery:
 
 def _read_clusters(client: Any, query: ComputeQuery) -> dict:
     if not query.cluster:
-        clusters, nodes = client.list_compute_clusters(), client.list_compute_nodes() or []
-        return {"clusters": clusters, **_build_updates(nodes),
-                **({"note": UPDATES_CUT} if len(nodes) >= SERVER_NODES else {})}
+        clusters, machines = client.list_compute_clusters(), client.list_compute_machines() or []
+        return {"clusters": clusters, **_build_updates(machines),
+                **({"note": UPDATES_CUT} if len(machines) >= SERVER_MACHINES else {})}
     return {"cluster": query.cluster, "machines": client.list_cluster_machines(query.cluster)}
 
 
-def _read_nodes(client: Any, query: ComputeQuery) -> dict:
-    """Which machine has room, a row each: 50 fit one answer. Everything else of a machine is view=node."""
-    nodes = client.list_compute_nodes(state=query.state or None, capacity=query.capacity or None,
+def _read_machines(client: Any, query: ComputeQuery) -> dict:
+    """Which machine has room, a row each: 50 fit one answer. Everything else of a machine is view=machine."""
+    machines = client.list_compute_machines(state=query.state or None, capacity=query.capacity or None,
                                       provider=query.provider or None, cluster=query.cluster or None) or []
-    view = build_fleet_view(nodes)
-    return {"columns": view.table.columns, "nodes": view.table.rows,
+    view = build_fleet_view(machines)
+    return {"columns": view.table.columns, "machines": view.table.rows,
             **({"same_for_all": view.same_for_all} if view.same_for_all else {}),
             **({"notes": view.notes} if view.notes else {}),
-            **_build_updates(nodes), **({"note": NODES_CUT} if len(nodes) >= SERVER_NODES else {})}
+            **_build_updates(machines), **({"note": MACHINES_CUT} if len(machines) >= SERVER_MACHINES else {})}
 
 
-def _build_updates(nodes: Iterable[dict]) -> dict:
+def _build_updates(machines: Iterable[dict]) -> dict:
     """`daemon_updates`: the machines whose Probe is out of date, what they cannot show and the command for each; {} when
-    none is. The command once per group, not once per node: 40 machines of one cluster share it."""
+    none is. The command once per group, not once per machine: 40 machines of one cluster share it."""
     groups = [{**{key: value for key, value in group.items() if value != []},
                "machines": [f"{machine['name']} ({machine['daemon_version']})" for machine in group["machines"][:MAX_UPDATE_MACHINES]],
                "machine_count": len(group["machines"])}
-              for group in group_daemon_updates(nodes)]
+              for group in group_daemon_updates(machines)]
     if not groups:
         return {}
     more = sum(group["machine_count"] for group in groups[MAX_UPDATES:])
     return {"daemon_updates": groups[:MAX_UPDATES], **({"more_out_of_date_machines": more} if more else {})}
 
 
-def _find_node_id(client: Any, ref: str) -> str:
+def _find_machine_id(client: Any, ref: str) -> str:
     """An id as given; else the one machine shown under that name."""
     try:
         return str(uuid.UUID(ref))
     except ValueError:
         pass
     # The plain list leaves retired machines out.
-    matches = find_nodes(client.list_compute_nodes() or (), ref) or find_nodes(client.list_compute_nodes(state="retired") or (), ref)
+    matches = find_machines(client.list_compute_machines() or (), ref) or find_machines(client.list_compute_machines(state="retired") or (), ref)
     if len(matches) == 1:
         return str(matches[0]["id"])
     if not matches:
-        raise ToolError(f"no machine is named {ref!r}: see view=nodes")
+        raise ToolError(f"no machine is named {ref!r}: see view=machines")
     raise ToolError(f"{len(matches)} machines are named {ref!r}; give one id: "
-                    + ", ".join(str(node.get("id")) for node in matches[:MAX_UPDATE_MACHINES]))
+                    + ", ".join(str(machine.get("id")) for machine in matches[:MAX_UPDATE_MACHINES]))
 
 
 def _format_minute(stamp: Any) -> str | None:
@@ -158,21 +158,21 @@ def _format_minute(stamp: Any) -> str | None:
     return f"{at.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC" if at.tzinfo else None
 
 
-def _read_node(client: Any, query: ComputeQuery) -> dict:
+def _read_machine(client: Any, query: ComputeQuery) -> dict:
     """One machine in words; the raw numbers of its curves are view=history."""
-    node = client.get_compute_node(_find_node_id(client, query.node))
-    view = build_machine_view(node, _format_minute)
-    held = node.get("held") or {}
+    machine = client.get_compute_machine(_find_machine_id(client, query.machine))
+    view = build_machine_view(machine, _format_minute)
+    held = machine.get("held") or {}
     facts = {
-        "id": node.get("id"), "name": get_machine_name(node), "dashboard_name": node.get("display_name"), "state": get_state(node),
+        "id": machine.get("id"), "name": get_machine_name(machine), "dashboard_name": machine.get("display_name"), "state": get_state(machine),
         "held_because": held.get("reason"),
-        "last_report": _format_minute(node.get("last_report_at")), "GPUs": get_gpus(node), "cluster": get_cluster_name(node),
-        "provider": node.get("provider"), "instance": node.get("instance_type"), "probe-node": node.get("daemon_version"),
+        "last_report": _format_minute(machine.get("last_report_at")), "GPUs": get_gpus(machine), "cluster": get_cluster_name(machine),
+        "provider": machine.get("provider"), "instance": machine.get("instance_type"), "probe-node": machine.get("daemon_version"),
     }
     lists = {"running_jobs": view.running, "ended_jobs": view.ended, "events": view.events}
     parts = {"gpus": view.gpus, "disks": view.disks, "network_cards": view.network_cards}
     return {"machine": {key: value for key, value in facts.items() if value is not None}, "free": dict(view.free),
-            "health": view.health, "notes": view.notes, **_build_updates([node]),
+            "health": view.health, "notes": view.notes, **_build_updates([machine]),
             # An empty list is a fact (nothing runs); a list left out is one this machine cannot give.
             **{name: table.to_dict() if table.rows else [] for name, table in lists.items() if table is not None},
             **{name: table.to_dict() for name, table in parts.items() if table is not None and table.rows}}
@@ -181,8 +181,8 @@ def _read_node(client: Any, query: ComputeQuery) -> dict:
 def _read_history(client: Any, query: ComputeQuery) -> dict:
     """Each series as last/min/mean/max and at most HISTORY_POINTS points, never the raw windows; `agg` says
     whether a point is a window's mean or max."""
-    gpu_uuid = "" if query.gpu == NODE_LEVEL else (query.gpu or None)
-    answer = client.get_node_history(_find_node_id(client, query.node), keys=query.keys or None, gpu_uuid=gpu_uuid,
+    gpu_uuid = "" if query.gpu == MACHINE_LEVEL else (query.gpu or None)
+    answer = client.get_machine_history(_find_machine_id(client, query.machine), keys=query.keys or None, gpu_uuid=gpu_uuid,
                                      from_at=query.from_at or None, to_at=query.to_at or None)
     raw = list(answer.get("series") or ())
     summary = {key: value for key, value in answer.items() if key != "series"}
@@ -224,9 +224,9 @@ def _read_run(client: Any, query: ComputeQuery) -> dict:
 #: Each view: the arguments it needs, its read, and the list it pages by `token_budget` (None: never paged).
 READS: dict[ComputeView, tuple[tuple[str, ...], Callable[[Any, ComputeQuery], dict], str | None]] = {
     ComputeView.CLUSTERS: ((), _read_clusters, None),
-    ComputeView.NODES: ((), _read_nodes, "nodes"),
-    ComputeView.NODE: (("node",), _read_node, None),
-    ComputeView.HISTORY: (("node",), _read_history, "series"),
+    ComputeView.MACHINES: ((), _read_machines, "machines"),
+    ComputeView.MACHINE: (("machine",), _read_machine, None),
+    ComputeView.HISTORY: (("machine",), _read_history, "series"),
     ComputeView.QUEUE: ((), lambda c, q: c.get_compute_queue(cluster=q.cluster or None, run=q.run or None), "jobs"),
     ComputeView.IDLE: ((), _read_idle, None),
     ComputeView.USAGE: ((), lambda c, q: c.get_compute_usage(

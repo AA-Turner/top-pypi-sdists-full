@@ -12,12 +12,12 @@ from typing import Any, Callable
 from probe.foundation.durable.durable import fsync_directory, write_text_atomic
 from probe.foundation.signal_safe import post_to_caller
 from probe.sdk import errors, session_marker
+from probe.sdk.answer_records.patch_outcomes import find_declined_offer, is_script_offer, record_outcomes
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
 from probe.sdk.delivery.ops.ops import UPLOADER_SESSION_KEY
 from probe.sdk.delivery.uploader_slot import is_run_token_ended, mark_ended_token
 from probe.sdk.secret_gate import CredentialBlocked
-
 
 
 #: ...AND at least this many attempts. Time alone would dead-letter a laptop's whole queue on
@@ -307,7 +307,6 @@ class DrainSettleMixin:
         report = self.report
         if len(ops) == 1 and is_unsendable_here(ops[0][1], held, self.journal.dir) and keep_bytes(self.journal, *ops[0]):
             from ..... import analytics as _telemetry
-
             self._set_aside(*ops[0], held, lane, _telemetry.DiscardReason.AFTER_FINISH_NO_KEY)
             return
         if lane is not None:
@@ -325,12 +324,12 @@ class DrainSettleMixin:
             if held.permanent:
                 report.permanently_held += len(ops)
             self.held_paths.update(item[0] for item in ops)
-            if lane is not None:
-                self.credential_lanes[lane] = self.credential_lanes.get(lane, False) or held.permanent
             if note not in report.held_reasons:
                 report.held_reasons.append(note)
             if lane is not None:
-                self.stalled[lane] = LaneStall(note, held=True)
+                self.credential_lanes[lane] = self.credential_lanes.get(lane, False) or held.permanent
+                was_refused = any(op.get("refused_for_scope") for _, op in ops)  # this very write, not only its key
+                self.stalled[lane] = LaneStall(note, held=True, is_key_refused=held.is_key_refused or was_refused)
             elif isinstance(held, CredentialNotRead):
                 # The home did not answer, not a credential this drainer lacks: with no run lane to back off, the
                 # pass stops as a transient one does, so a worker looks again instead of leaving it queued.
@@ -500,11 +499,13 @@ class DrainSettleMixin:
             # delivered, with no stall report (no "writes lost" email) and no loss on an open handle.
             self.report.repeated_closes += 1
             return self._settle_already_there(path, op, exc, lane)
-        is_superseded = errors.names_stale_write_epoch(exc) and not _is_multipart(op)
+        declined = find_declined_offer(op, exc)  # the run has its own words: said, never a loss
+        is_superseded = declined is not None or (errors.names_stale_write_epoch(exc) and not _is_multipart(op))
         if is_superseded or isinstance(exc, StaffReportRefused):
             from ..... import analytics as _telemetry
-
-            if is_superseded:
+            if declined is not None:
+                record_outcomes(self.journal.dir, op, [declined])
+            elif is_superseded:
                 _send_superseded(op)
             return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.SUPERSEDED if is_superseded
                                    else _telemetry.DiscardReason.FEEDBACK_OFF)
@@ -517,7 +518,7 @@ class DrainSettleMixin:
         if op.get(CREATE_DISCARDED_KEY):
             self._set_aside_own_waiters(op)
         verdict = classify(exc)
-        if _edge_already_there(op, exc) or _is_paper_recorded(op, exc) or (
+        if _relation_already_there(op, exc) or _is_paper_recorded(op, exc) or (
             verdict == "idempotent"
             and _attempts(op) > 0
             and not op.get("correlation")
@@ -527,7 +528,6 @@ class DrainSettleMixin:
             return self._settle_already_there(path, op, exc, lane)
         if is_after_finish(op) and is_refused_for_itself(exc, verdict) and keep_bytes(self.journal, path, op):
             from ..... import analytics as _telemetry
-
             return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.AFTER_FINISH)
         op["attempts"] = _attempts(op) + 1
         op["last_error"] = op["last_error"] if is_run_token_ended(exc) else _redact(f"{type(exc).__name__}: {exc}")
@@ -596,7 +596,7 @@ class DrainSettleMixin:
         self.journal.count_settled_undelivered([op])
         self.report.set_aside.setdefault(reason, DiscardCounts()).add(op)
         if not is_after_finish(op):
-            if isinstance(op.get("run_ref"), str):
+            if isinstance(op.get("run_ref"), str) and not is_script_offer(op):
                 self.report.set_aside_refs.add(op["run_ref"])
         elif not isinstance(exc, CredentialNotHere) and not is_auto_retry(op):
             # Reported as any refused write, once, with its own error (`report_new_stalls`).
@@ -648,7 +648,7 @@ class DrainSettleMixin:
         falls to the permanent path. Exceptions: an edge that already exists, and a paper add sent
         with ``if_source_absent`` whose source is recorded (`_is_paper_recorded`), ARE the write done."""
         extra = sorted(k for k in ("reason", "meta", "provenance") if (op.get("body") or {}).get(k))
-        if extra and _edge_already_there(op, exc):
+        if extra and _relation_already_there(op, exc):
             log.info("outbox: edge op %s already existed; its %s was not applied",
                      op.get("op_id"), ", ".join(extra))
         if op.get(CREATES_KEY) and getattr(exc, "existing_id", None):
@@ -895,8 +895,8 @@ class DrainSettleMixin:
     def _is_unreachable(self, exc: Exception) -> bool:
         """Whether ``exc`` says nobody's op can land, so the pass stops (`report.unreachable`)."""
         if getattr(exc, "unreachable", False):
-            # Nobody's op can land: stop the pass, as before lanes.
-            self.report.unreachable = True
+            self.report.unreachable = True  # nobody's op can land: stop the pass, as before lanes
+            self.report.retired_here = self.report.retired_here or getattr(exc, "retired_here", None)
             return True
         if (
             isinstance(exc, errors.TransportError)
@@ -935,7 +935,7 @@ class DrainSettleMixin:
             and not self.journal.receipt_enabled
             and (self._hold_lane if is_lane_followed(op) else self._set_best_effort_aside)(path, op, lane)
         ):
-            # Best-effort (lineage, captured outputs, the exit span): never holds its run's line,
+            # Best-effort (lineage, captured outputs, the exit event): never holds its run's line,
             # its close included. Aside at once (a code diff with its row), tried again in a minute, doubling (R9).
             report.held_again += 1
             return "continue"
@@ -958,7 +958,7 @@ from probe.sdk.delivery.ops.ops import _attempts  # noqa: E402 -- pieces need ea
 from probe.sdk.delivery.ops.ingest_queue import get_data_pending_points  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.coalesce import _count_producers  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _edge_already_there, _is_conflict_letter, _is_paper_recorded  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _relation_already_there, _is_conflict_letter, _is_paper_recorded  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _PERMANENT_STATUSES, _TRANSIENT_STATUSES  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _failing_for_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _is_multipart, is_repeated_close  # noqa: E402 -- pieces need each other; the front door loads this one first

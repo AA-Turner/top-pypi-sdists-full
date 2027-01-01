@@ -1,0 +1,1 @@
+var e={light:`github-light`,dark:`github-dark`};export{e as t};

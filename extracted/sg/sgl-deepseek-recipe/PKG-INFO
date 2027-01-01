@@ -1,0 +1,58 @@
+Metadata-Version: 2.4
+Name: sgl-deepseek-recipe
+Version: 0.3.0
+Requires-Dist: pytest>=8,<10 ; extra == 'test'
+Provides-Extra: test
+License-File: LICENSE
+License-File: THIRD_PARTY_LICENSES
+Summary: SGLang's build of the deepseek-recipe Python bindings
+License-Expression: MIT
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Documentation, https://github.com/sgl-project/deepseek-recipe/tree/dev/docs
+Project-URL: Homepage, https://github.com/sgl-project/deepseek-recipe
+Project-URL: Issues, https://github.com/sgl-project/sglang/issues
+Project-URL: Repository, https://github.com/sgl-project/deepseek-recipe
+
+# deepseek-recipe-python
+
+Python bindings for deepseek-recipe: conversion of Messages, Chat Completions,
+and Responses requests, rendering of DeepSeek V4/V4.1 conversations into
+prompts, encoding of conversations into token IDs with an attached tokenizer,
+image preprocessing, and response streaming. The caller must provide model
+inference, tool execution, and HTTP transport.
+
+## Installation
+
+Python 3.10 or later:
+
+```sh
+python3 -m pip install sgl-deepseek-recipe
+```
+
+Import as `deepseek_recipe`. Source builds require Rust, OpenCV 4.x, and
+Clang/libclang.
+
+`sgl-deepseek-recipe` is SGLang's build of
+[deepseek-recipe](https://github.com/sgl-project/deepseek-recipe). It installs
+the same `deepseek_recipe` package as the upstream `deepseek-recipe`
+distribution, so install only one of the two.
+
+## Example
+
+```python
+from deepseek_recipe import ChatCompletionRequest, ConversionOptions, DeepseekV41Encoding
+
+request = ChatCompletionRequest({
+    "model": "DeepSeek-V4.1-Flash",
+    "messages": [{"role": "user", "content": "Hello"}],
+})
+converted = request.convert(ConversionOptions())
+rendered = DeepseekV41Encoding().render_conversation(converted.conversation)
+print(rendered.prompt)
+```
+
+## License
+
+MIT. The distribution includes the license text.
+

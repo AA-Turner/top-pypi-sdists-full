@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -468,8 +468,8 @@ def hintTimeless():
         # source address under '--tor'/'--proxy' (proxyProfile() refuses outright on SOCKS, so no hint).
         conn = connect(parts.hostname, parts.port or 443, proxyProfile(), conf.timeout or 30)
         conn.close()
-        singleTimeWarnMessage("target speaks HTTP/2 - switch '--timeless' can extract this time-based injection "
-                              "by relative response order (no delay), typically far faster. Consider re-running with '--timeless'")
+        singleTimeWarnMessage("target supports HTTP/2. Switch '--timeless' can retrieve data from this time-based injection "
+                              "by response order instead of delays (much faster)")
     except Exception:
         pass
 
@@ -514,28 +514,28 @@ def _doAutoEngage(conf, kb, logger, Backend):
             from urlparse import urlsplit
         parts = urlsplit(conf.url or "")
         if parts.scheme != "https":
-            logger.warning("'--timeless' requires an https/HTTP-2 target. Falling back to classic time-based")
+            logger.warning("switch '--timeless' requires an HTTPS target with HTTP/2 support. Falling back to classic time-based")
             return False
 
         # '--chunked' rewrites the entity body into HTTP/1.1 chunked wire format, which buildOnly hands back
         # verbatim; sent as an h2 DATA stream the server would read '4\r\ndata\r\n0\r\n\r\n' as the body.
         if conf.chunked:
-            logger.warning("'--timeless' is incompatible with switch '--chunked'. Falling back to classic time-based")
+            logger.warning("switch '--timeless' is incompatible with switch '--chunked'. Falling back to classic time-based")
             return False
 
         try:
             proxy = proxyProfile()
         except ValueError:
-            logger.warning("'--timeless' cannot use a SOCKS proxy (including '--tor'), and will not connect around it. Falling back to classic time-based")
+            logger.warning("switch '--timeless' can't be used with a SOCKS proxy (including switch '--tor'). Falling back to classic time-based")
             return False
 
         host, port = parts.hostname, parts.port or 443
         dbms = Backend.getIdentifiedDbms()
         if lightHeavyVector(dbms, LIGHT_HEAVY_COSTS[0]) is None:
-            logger.warning("'--timeless' has no heavy-query primitive for DBMS '%s' yet. Falling back to classic time-based" % dbms)
+            logger.warning("switch '--timeless' has no heavy-query primitive for DBMS '%s' yet. Falling back to classic time-based" % dbms)
             return False
         if _calibrationConditions(dbms)[0] is None:
-            logger.warning("'--timeless' cannot build a faithful calibration probe for DBMS '%s'. Falling back to classic time-based" % dbms)
+            logger.warning("switch '--timeless' cannot build a faithful calibration probe for DBMS '%s'. Falling back to classic time-based" % dbms)
             return False
 
         # Calibration sends a few hundred coalesced probe-pairs to measure the target's response-order
@@ -554,7 +554,7 @@ def _doAutoEngage(conf, kb, logger, Backend):
             dataToStdout(" (done)\n")
 
         if not vector:
-            logger.warning("HTTP/2 timeless timing is not usable on this target (confidence %.2f, backend likely serializes streams). Falling back to classic time-based" % confidence)
+            logger.warning("HTTP/2 timeless timing is not usable on this target (confidence %.2f). Falling back to classic time-based" % confidence)
             return False
 
         # A sweep that did not miss a single trial licenses the CLEAN decision model (votes are
@@ -572,7 +572,7 @@ def _doAutoEngage(conf, kb, logger, Backend):
         # does that and publishes the oracle as one all-or-nothing step; disengage() undoes it.
         engage(oracle, PAYLOAD.TECHNIQUE.TIME, vector)
 
-        logger.info("turning on HTTP/2 timeless timing (heavy cost %d, calibration %.2f) - reading bits by response order, no delay" % (cost, confidence))
+        logger.info("turning on HTTP/2 timeless timing (cost %d, confidence %.2f)" % (cost, confidence))
         return True
     except Exception as ex:
         from lib.core.common import getSafeExString
@@ -645,11 +645,10 @@ def getHeavyVector(dbms=None):
 
 
 # Light, TUNABLE heavy primitives for timeless rung 2. The shipped heavy-query vectors are tuned for
-# absolute-timing thresholds (seconds) - e.g. SQLite RANDOMBLOB([SLEEPTIME]00000000/2) is ~50MB/request -
-# which is both needlessly slow AND a DoS risk. Timeless only needs a few milliseconds above the target's
+# absolute-timing thresholds (seconds), which is needlessly slow. Timeless only needs a few milliseconds above the target's
 # scheduling noise, so we generate the SAME bounded-work idioms (series / catalog cross-joins) capped by a
 # [COST] the calibrator dials UP from a small default until the response-order signal is reliable. That
-# self-tunes to the lightest payload that works - fast, and never allocates a huge blob.
+# self-tunes to the lightest payload that works.
 # [COST] is replaced with a row count; each primitive is a scalar sub-select doing ~[COST] units of
 # bounded work. Grouped by dialect and keyed on sqlmap's canonical DBMS names (DBMS.* enum) so a fork
 # (MariaDB->MySQL, CockroachDB->PostgreSQL, ...) resolves via its base DBMS, and there is no string drift.
@@ -822,11 +821,12 @@ def _calibrationConditions(dbms):
     fall back to '1=1'/'1=0': those are precisely the constant-foldable probes this function exists to
     avoid, so a missing template or a formatting mismatch would silently disable the main anti-corruption
     safeguard. No faithful probe means no calibration means no timeless on that DBMS."""
+    from lib.core.convert import getUnicode
     from lib.core.data import queries
 
     try:
         entry = queries[dbms]
-        template = entry.inference.query      # e.g. 'ASCII(SUBSTRING((%s)::text FROM %d FOR 1))>%d'
+        template = getUnicode(entry.inference.query)      # e.g. 'ASCII(SUBSTRING((%s)::text FROM %d FOR 1))>%d'
         banner = entry.banner.query           # e.g. 'VERSION()' / 'SELECT @@VERSION'
         # int value works for both '>%d' and quoted-char '>%c' templates (chr(1)/chr(255) stay in-range)
         return (template % (banner, 1, 1), template % (banner, 1, 255))
@@ -921,17 +921,6 @@ def _forgeRequest(inferenceExpr, authority, vector=None):
     return _specToReq(spec, authority)
 
 
-def readBitLive(conn, condition, vector=None, votes=4, timeout=30):
-    """Read one boolean from the LIVE injection point by timeless timing. `condition` is the comparison
-    bisection injects (e.g. 'ORD(...)>64'). The condition request carries it at INFERENCE_MARKER, the
-    negation request carries its NULL-safe negation; with a heavy-query `vector` exactly one runs the heavy
-    work, so response order names the bit - no SLEEP. `vector` defaults to the current technique's vector
-    (rung 1, bare boolean natural delta); pass getHeavyVector() for rung 2. Returns True iff condition holds."""
-    reqCond = _forgeRequest(condition, conn.host, vector)
-    reqNeg = _forgeRequest(negateCondition(condition), conn.host, vector)
-    return readBit(conn, reqCond, reqNeg, votes=votes, timeout=timeout)
-
-
 def restoreClassicValue(value, classicVector):
     """Rebuild the payload `value` - forged from the tuned heavy (sentinel) vector - on top of `classicVector`,
     the time-based vector that was swapped out. Returns None when `value` carries no sentinels.
@@ -950,43 +939,3 @@ def restoreClassicValue(value, classicVector):
         return None
     forged = agent.suffixQuery(agent.prefixQuery(classicVector.replace(INFERENCE_MARKER, match.group(1))))
     return agent.payload(newValue=forged)
-
-
-def calibrateLive(conn, vector=None, trials=40, threshold=0.9, timeout=30, progress=None):
-    """Calibrate the live target using a KNOWN asymmetry: INFERENCE=1=1 runs the heavy branch, INFERENCE=1=0
-    stays cheap. On a concurrent backend the heavy request finishes last. Returns (usable, confidence,
-    status); below threshold the backend serializes or the delta is unreadable -> do NOT use the oracle.
-    Ad-hoc probing only - autoEngage() calibrates with the faithful, non-foldable predicates that
-    _calibrationConditions() builds, never with these constants."""
-    reqSlow = _forgeRequest("1=1", conn.host, vector)
-    reqFast = _forgeRequest("1=0", conn.host, vector)
-    return calibrate(conn, reqSlow, reqFast, trials=trials, threshold=threshold, timeout=timeout, progress=progress)
-
-
-if __name__ == "__main__":
-    # End-to-end self-test against a local h2 target that gates query cost on ?bit=/&cap= (scratchpad
-    # h2sqlserver.py): calibrate, then read a run of known bits and report accuracy.
-    import sys
-
-    host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
-    port = int(sys.argv[2]) if len(sys.argv) > 2 else 8470
-    cap = int(sys.argv[3]) if len(sys.argv) > 3 else 8000
-
-    def req(bit):
-        return {"method": "GET", "path": "/sql?bit=%d&cap=%d" % (bit, cap), "authority": host}
-
-    conn = connect(host, port, None, 30)
-    usable, confidence, status = calibrate(conn, req(1), req(0), trials=40)
-    print("calibrate: usable=%s confidence=%.3f status=%s" % (usable, confidence, status))
-    if usable:
-        import itertools
-        # Read a run of known bits. reqCond carries the actual condition (truth=b -> req(b) runs heavy
-        # iff b=1); reqNeg carries the negation (truth=1-b -> req(1-b) runs heavy iff b=0). Exactly one
-        # runs heavy, so the pair resolves the bit both ways.
-        bits = list(itertools.islice(itertools.cycle([1, 0, 1, 1, 0, 0, 1, 0]), 24))
-        ok = 0
-        for b in bits:
-            got = readBit(conn, req(b), req(1 - b), votes=2, expectStatus=status)
-            ok += int(bool(got) == bool(b))
-        print("read %d/%d bits correctly" % (ok, len(bits)))
-    conn.close()

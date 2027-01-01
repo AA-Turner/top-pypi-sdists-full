@@ -1,0 +1,247 @@
+[build-system]
+requires = ["setuptools>=80", "setuptools-scm==10.3.4"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nousergon-lib"
+dynamic = ["version"]  # from the Git tag, see .github/workflows/publish.yml
+description = "Shared Python utilities for scheduled jobs, AWS and GitHub automation, cost control, retrieval and quantitative finance. The README lists every module."
+readme = "README.md"
+# The fleet runs 3.12. The trading host is the one that still runs 3.11; when it moves, this becomes >=3.12.
+requires-python = ">=3.11"
+authors = [{ name = "Brian McMahon" }]
+license = { text = "AGPL-3.0-only" }
+dependencies = [
+    "cronsim>=2.6",  # workflow_health, success_share; 2.6 is the first version that iterates backwards
+    "boto3>=1.35.69",  # first S3 PutObject with IfMatch (nousergon_lib.spend.store)
+    "cryptography>=42",  # credential_check reads the timezone-aware X.509 not_valid_after_utc
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+    "requests>=2.31",
+    "typing-extensions>=4.4",
+    # The generic, edge-free primitives (logging, secrets, alerts, retry,
+    # locks, cost telemetry, dates, AWS plumbing) were relocated to the MIT
+    # ``krepis`` package in v0.66.0; ``nousergon_lib.<module>`` now
+    # re-exports ``krepis.<module>`` for back-compat (see
+    # tests/test_krepis_reexport.py). New code imports krepis directly.
+    # alpha-engine-config-I10141: krepis PR206 fixes the NYSE trading-day
+    # guard (only guarded its future edge, so pre-2025 weekdays answered True).
+    # The spend monitor uses agent_slot.secret_files.ssm_secret, added in 0.59.167.
+    # env reports a rejected registry through safe_errors, complete in 0.59.172.
+    "krepis>=0.59.240",
+]
+
+[project.scripts]
+# Pre-merge cost gate (alpha-engine-config-I11228). Shipped as a console entry
+# so every fleet repo runs the SAME grader from the library it already pins,
+# rather than a reusable workflow a public repo structurally cannot call.
+nousergon-cost-gate = "nousergon_lib.cost_gate.cli:main"
+# Finding-surface declaration guard (alpha-engine-config-I9707). Every repo
+# that declares WORKFLOW_HEALTH_SEMANTICS in a workflow runs this as a
+# pull-request check, from the library version it already pins.
+workflow-health-semantics = "nousergon_lib.workflow_health_semantics:main"
+# Refuse-new-generic check for private repositories: classifies what a change adds
+# and refuses a new module that holds no private fact. Deployment facts are inputs
+# (--resource-catalog, --environments), so a caller needs no private checkout.
+nousergon-private-repo-check = "nousergon_lib.private_repo_check:main"
+# Red-line classifier (operating core red lines 1-5, read from a diff). One copy for ops CI and Praxis;
+# which paths are guard code or trading config is the caller's --policy file, never code here.
+nousergon-redline = "nousergon_lib.redline.cli:main"
+# Git credential helper over the App (Git's credential-helper protocol): every
+# grant is a mode in the operator's config, none lives here. Needs [github_app].
+git-credential-github-app = "nousergon_lib.github_app:git_credential_main"
+# Opens, merges and reviews agent pull requests as the App; needs [github_app]. `-call` asks the function that does it.
+nousergon-agent-pr = "nousergon_lib.agent_pr:main"
+nousergon-agent-pr-call = "nousergon_lib.agent_pr_lambda:main"
+# Renews a host's Claude plan sign-in in one line: `mac` on the person's computer runs `box` on the host over SSM.
+nousergon-claude-login = "nousergon_lib.spend.claude_login:main"
+# Release channel: binds a product's tested CI wheel to the hash-locked GitHub release
+# that nousergon_lib.host_release installs. The product's facts live in its pyproject.
+nousergon-release-channel = "nousergon_lib.release_channel:main"
+# GitHub API rate-limit check for every token named by --token-env (issue #697).
+check-github-rate-limit = "nousergon_lib.github_rate_limit:main"
+
+[project.optional-dependencies]
+# ArcticDB 6.x round-trips pandas 3's datetime64[us] indexes as datetime64[ns]: the values
+# are unchanged, the dtype is not (alpha-engine-config#11020). Keep pandas on the 2.x line.
+# arcticdb below 7: 7.0.0 (2026-11-23) no longer names StreamDescriptorMismatch
+# in the static-schema DataError that daily_append keys on (alpha-engine-config-I14262).
+arcticdb = ["arcticdb>=6.11,<7", "pandas>=2.0,<3"]
+# Quantitative portfolio analytics (nousergon_lib.quant). Only the
+# factor-risk module needs numpy.
+quant = ["numpy>=1.24"]
+# GitHub App installation-token minting (nousergon_lib.github_app) — RS256
+# App JWTs need PyJWT with its crypto backend (config-I2785).
+github_app = ["PyJWT[crypto]>=2.8"]
+contracts = ["jsonschema>=4.21"]
+# The gate engine (nousergon_lib.gates) validates every ladder document against
+# its shipped JSON Schema before the bytes reach a store. Producer-side
+# validation is not an optional degradation -- a malformed ladder reaches a
+# console that renders it as state -- so the dependency is declared rather than
+# guarded by a try/except that would publish unvalidated.
+gates = ["jsonschema>=4.21"]
+# Postgres driver alone, for writers that need no vector stack (actions_billing, success_share, alerts_catalog, issue_ledger).
+postgres = ["psycopg2-binary>=2.9"]
+# The cost ledger (nousergon_lib.costs.ledger): its Postgres tables and the CUR 2.0 export's parquet files.
+costs-ledger = ["psycopg2-binary>=2.9", "pyarrow>=14.0"]
+repo-lines = ["psycopg2-binary>=2.9", "pygount>=3.2,<4"]
+# The console tables (nousergon_lib.console_metrics).
+console-metrics = ["psycopg2-binary>=2.9"]
+# The rubric check (nousergon_lib.pr_rubric) finds its block with a CommonMark parser.
+pr-body = ["markdown-it-py>=3.0"]
+dev = [
+    "nousergon-lib[pr-body]",
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "pytest-xdist>=3.8",
+    "pytest-impacted>=0.47.3",
+    "moto>=5.0",
+    "hypothesis>=6.0",
+    "pygount>=3.2,<4",
+    "pyarrow>=14.0",
+    # tests/test_provider_linkage_guard.py scans with it, offline; the principles action's pin.
+    "semgrep==1.190.0",
+    "pytest-socket>=0.7",
+    # tests/test_secret_rules.py scans with it, offline.
+    "kingfisher-bin==2.25.0",
+]
+# Stub-only package for pyright's benefit — gives pipeline_status/read.py's
+# `if TYPE_CHECKING: from mypy_boto3_stepfunctions.client import SFNClient`
+# a resolvable type instead of an untyped boto3 BaseClient. Not a runtime
+# dependency of anything; only needed in the pyright CI job's install step.
+type-check = [
+    "mypy-boto3-stepfunctions>=1.43",
+]
+
+[tool.setuptools_scm]
+# An archive from GitHub carries its version in .git_archival.txt. Any other copy without Git history has none.
+fallback_version = "0.0.0"
+
+[tool.setuptools]
+include-package-data = false  # setuptools-scm would ship every tracked file; package-data below is the list
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# The closed list of data files this public package ships: no wildcards, so a new
+# file ships only once it is named here (tests/test_cost_gate_no_leak.py). None
+# holds a deployment's settings: a loader reads those from a path the operator gives.
+"nousergon_lib" = ["commit-msg", "principles/config.yaml", "principles/rules.semgrep.yaml", "publication.toml", "py.typed", "review-rubric.md", "secret-rules.toml"]
+"nousergon_lib.contracts" = [
+    "apply_audit.schema.json",
+    "arena_cycle.schema.json",
+    "attractiveness_eval.schema.json",
+    "data_run_manifest.schema.json",
+    "experiment.schema.json",
+    "experiment_record.schema.json",
+    "outcome_record.schema.json",
+    "predictions.schema.json",
+    "producer_champion_audit.schema.json",
+    "report_card.schema.json",
+    "research_intel.schema.json",
+    "signals.schema.json",
+]
+"nousergon_lib.gates" = ["schemas/phase_ladder.v1.json"]
+# The derived, prefix-only cost SSoT the gate grades against. GENERATED in
+# the private repo and published by PR — see cost_gate/data/README.md.
+"nousergon_lib.cost_gate" = ["data/aws_iam_prefixes.txt", "data/budget_prefixes.yaml", "data/resource_map.yaml"]
+"nousergon_lib.egress" = ["routes.v1.json", "routes.schema.v1.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--disable-socket --allow-hosts=127.0.0.1,::1 --allow-unix-socket"
+markers = ["regression(what): kept for a failure it caught; nousergon_lib.testing.new_tests only counts it"]
+# For `pytest --impacted`, which runs the test files that import what changed, directly or through other modules. A pull
+# request runs those; the merge queue and main run every test. Locally: `pytest -n auto --impacted --impacted-git-mode=unstaged`.
+impacted_module = "src/nousergon_lib"
+impacted_tests_dir = "tests"
+impacted_git_mode = "branch"
+impacted_base_branch = "origin/main"
+# Read by tests, but by path, so no import shows which tests: a change to one runs them all.
+impacted_invalidate_all = [
+    ".github/**", "scripts/**", "tofu/**", "locks/**", "tests/fixtures/**", "redline-policy.yaml", ".*.yaml",
+    "src/**/*.json", "src/**/*.yaml", "src/**/*.sql", "src/**/*.txt", "src/**/*.md",
+]
+# Run as a program by one test file.
+impacted_map = ["tests/release_channel_fake.py=tests/test_release_channel.py"]
+
+[tool.coverage.run]
+source = ["src"]
+# The release channel's tests run it as a subprocess, so a SIGKILL after a write leaves the
+# state a dead run would; measure those processes too (coverage.py >= 7.10).
+patch = ["subprocess"]
+
+[tool.coverage.report]
+# Floor: what .github/actions/test-setup measured, rounded down. Raise it when coverage grows.
+fail_under = 92
+
+[tool.basedpyright]
+# STRICT typing gate, read as the oldest Python that requires-python accepts.
+# To silence one line, write `# pyright: ignore[<rule>]` and say why.
+include = ["src/nousergon_lib"]
+# tests/ excluded: this gate protects the *importable contract* ~10 repos
+# consume (src/), not the test suite. Typing 1200+ test cases is a later
+# ratchet.
+exclude = ["**/__pycache__"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+# Strict mode does not flag an explicit `Any`; this does. A needed `Any` (an
+# untyped SDK object, raw JSON) gets a line-level ignore with a reason.
+reportExplicitAny = "error"
+# A bare `# type: ignore` silences every rule on the line; only rule-scoped
+# `# pyright: ignore[rule]` comments are honoured.
+enableTypeIgnoreComments = false
+reportIgnoreCommentWithoutRule = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+# Optional-extra imports (pandas/numpy/psycopg2/jsonschema/etc) resolve from
+# the active interpreter, into which the CI job installs
+# ".[dev,arcticdb,quant,contracts,github-app,costs-ledger,type-check]".
+
+[tool.ruff]
+line-length = 120
+# Below requires-python on purpose: a higher target turns on syntax rewrites (PEP 604 unions etc.) across the tree.
+# Raise it as its own change.
+target-version = "py39"
+
+[tool.ruff.lint.isort]
+extra-standard-library = ["tomllib"]  # the target version above predates it
+
+[tool.ruff.lint]
+# Baseline mirrors the fleet's established ruff selection (metron:
+# E, W, F, I, UP, B, C4) plus S (flake8-bandit) — config#2532 propagates the
+# S ruleset as a SAST-lite layer for private repos where CodeQL isn't free.
+# ANN: a missing return annotation is no pyright rule.
+select = ["E", "W", "F", "I", "UP", "B", "C4", "S", "ANN"]
+# E501: line length is a formatter concern, not correctness — deferred to ruff-format.
+# S603 (subprocess-untrusted-input) is deliberately NOT ignored file-by-file — it is
+# excluded from selection fleet-wide, following alpha-engine-config's precedent
+# (config#2532, PR#2643). Verified empirically (ruff 0.14.14): S603 fires on ANY
+# non-inline-literal subprocess argv, including a shutil.which()-resolved,
+# None-checked absolute path assigned to a variable one line above the call (ruff has
+# no data-flow analysis for this rule; see astral-sh/ruff#4045, upstream bandit B603
+# docs: "even if you validate user input, this check will still report"). Selecting a
+# rule that a fail-loud/no-noqa policy cannot satisfy by any code change would force a
+# blanket suppression at every call site, which is worse than not selecting it. S607
+# (partial-executable-path) IS selected and enforced for real — that is the rule that
+# maps to an actual root-cause fix (resolve the binary to an absolute path via
+# shutil.which() and fail loudly if missing), and every producer-path finding under it
+# is fixed, not suppressed.
+ignore = ["E501", "S603", "ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test files: assert is the point (S101); dummy credential-shaped literals
+# passed as fixture args (S106) or bound to names like GH_TOKEN/API_KEY
+# (S105) are fixture noise, not real secrets; seeded random.Random(...)
+# calls (S311) exercise deterministic-sampling code under test, never
+# security-sensitive. Fail-loud rule (config#2532) is scoped to
+# producer/writer paths — these are not those. E402 (import not at top):
+# the fleet's established `pytest.importorskip("numpy")` / `pd =
+# pytest.importorskip("pandas")` guard-then-import pattern (test.yml's own
+# per-extra-skip convention — see that workflow's install-step comment) is
+# an intentional module-level ordering, not an accidental one; the skip
+# must run before the guarded import is attempted.
+"tests/**" = ["S101", "S105", "S106", "S311", "E402", "ANN"]
+# The run with nothing to do ends before this module's imports, which cost more than all of its work.
+"src/nousergon_lib/host_deploy.py" = ["E402"]

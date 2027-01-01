@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import httpx
 
+from .._artifact.comics import comic_download_url
 from .._artifact.creation import InteractiveMindMapCreationRequest
 from .._artifact.creation_normalized import (
     NormalizedArtifactCreationRequest,
@@ -47,6 +48,7 @@ from .._types.enums import (
     ArtifactTypeCode,
     ExportType,
 )
+from .._types.immersive import ImmersivePreview, ImmersiveShow
 from .._types.research import MindMapResult
 from ..exceptions import (
     ArtifactDownloadError,
@@ -117,6 +119,7 @@ from .assets import AndroidAssetDownloadService, RepresentationKind
 from .codecs.artifacts import decode_artifact, decode_artifacts, decode_report_suggestions
 from .epoch import bind_workflow_epoch, reset_workflow_epoch
 from .errors import sanitize_escaping_exception
+from .notebooks import GENERATE_PROMPT_SUGGESTIONS_METHOD
 from .session import AndroidSession
 
 logger = logging.getLogger(__name__)
@@ -145,6 +148,7 @@ def android_request_context() -> Any:
 
 
 _SERVICE = "google.internal.labs.tailwind.orchestration.v1.LabsTailwindOrchestrationService"
+GENERATE_IMMERSIVE_PREVIEW_METHOD = f"/{_SERVICE}/GenerateImmersiveAudioPreview"
 DERIVE_ARTIFACT_METHOD = f"/{_SERVICE}/DeriveArtifact"
 UPDATE_ARTIFACT_METHOD = f"/{_SERVICE}/UpdateArtifact"
 GENERATE_REPORT_SUGGESTIONS_METHOD = f"/{_SERVICE}/GenerateReportSuggestions"
@@ -405,13 +409,15 @@ class AndroidArtifactsAPI(AndroidArtifactTransferMixin, AndroidArtifactReadMixin
             # evidence: docs/android/proto-evidence-ledger.md#artifact-audio-overview-request
             generation_options = _PROTO.AudioOverviewGenerationOptions(
                 episode_focus=creation.instructions or "",
-                episode_length=creation.length_code,
+                episode_length=creation.length_code or 0,
                 source_ids=[_READ_PROTO.SourceId(id=source_id) for source_id in source_ids],
                 language_code=creation.language,
             )
             generation_options.MergeFromString(
                 _WIRE_PROTO.WireAudioOverviewGenerationOptionsProjection(
-                    format=creation.format_code
+                    format=creation.format_code,
+                    archetype=creation.archetype or "",
+                    duration_minutes=creation.duration_minutes or 0,
                 ).SerializeToString()
             )
             request = _PROTO.CreateArtifactRequest(
@@ -496,6 +502,84 @@ class AndroidArtifactsAPI(AndroidArtifactTransferMixin, AndroidArtifactReadMixin
             url=artifact.url,
         )
 
+    async def _revise_comic(
+        self, notebook_id: str, artifact_id: str, page_index: int, prompt: str
+    ) -> GenerationStatus:
+        return await self._derive_page(
+            notebook_id, artifact_id, page_index, prompt, ArtifactTypeCode.COMIC
+        )
+
+    async def _suggest_shows(
+        self, notebook_id: str, sources: builtins.list[str], language: str
+    ) -> builtins.list[ImmersiveShow]:
+        # Mode 12 rejects the legacy Android client metadata. Omit optional field 1.
+        async with self._transport.operation_scope("artifacts.suggest_immersive_shows") as lease:
+            response = await self._transport.unary(
+                GENERATE_PROMPT_SUGGESTIONS_METHOD,
+                _WIRE_PROTO.WireShowSuggestionsRequest(
+                    project_id=notebook_id,
+                    source_ids=[_WIRE_PROTO.WireAudioSourceId(id=x) for x in sources],
+                    config_id=12,
+                    language=language,
+                ),
+                replay_safe=True,
+                response_type=_WIRE_PROTO.WireShowSuggestionsResponse,
+                expected_epoch=lease.epoch,
+            )
+        shows = []
+        for row in response.shows:
+            if not row.premise.strip():
+                raise DecodingError(
+                    "Suggested show has no premise", method_id=GENERATE_PROMPT_SUGGESTIONS_METHOD
+                )
+            spec = row.metadata.spec
+            shows.append(
+                ImmersiveShow(
+                    row.title,
+                    row.premise,
+                    row.metadata.archetype or None,
+                    spec.description or None,
+                    spec.speakers or None,
+                    spec.sound or None,
+                )
+            )
+        return shows
+
+    async def _preview_show(
+        self, notebook_id: str, sources: builtins.list[str], language: str, show: ImmersiveShow
+    ) -> ImmersivePreview:
+        request = _WIRE_PROTO.WireAudioPreviewRequest(
+            project_id=notebook_id,
+            source_ids=[_WIRE_PROTO.WireAudioSourceId(id=x) for x in sources],
+            premise=show.premise,
+            archetype=show.archetype or "",
+            language=language,
+        )
+        if show.description or show.speakers or show.sound:
+            request.spec.CopyFrom(
+                _WIRE_PROTO.WirePreviewSpec(
+                    description=show.description or "",
+                    speakers=show.speakers or "",
+                    sound=show.sound or "",
+                )
+            )
+        async with self._transport.operation_scope("artifacts.generate_immersive_preview") as lease:
+            reply = await self._transport.unary(
+                GENERATE_IMMERSIVE_PREVIEW_METHOD,
+                request,
+                replay_safe=False,
+                response_type=_WIRE_PROTO.WireAudioPreviewResponse,
+                expected_epoch=lease.epoch,
+            )
+        if not reply.audio:
+            raise DecodingError("Empty audio preview", method_id=GENERATE_IMMERSIVE_PREVIEW_METHOD)
+        duration = (
+            reply.duration.seconds + reply.duration.nanos / 1e9
+            if reply.HasField("duration")
+            else None
+        )
+        return ImmersivePreview(reply.audio, reply.mime_type or "audio/mpeg", duration)
+
     async def revise_slide(
         self,
         notebook_id: str,
@@ -503,13 +587,27 @@ class AndroidArtifactsAPI(AndroidArtifactTransferMixin, AndroidArtifactReadMixin
         slide_index: int,
         prompt: str,
     ) -> GenerationStatus:
+        return await self._derive_page(
+            notebook_id, artifact_id, slide_index, prompt, ArtifactTypeCode.SLIDE_DECK
+        )
+
+    async def _derive_page(
+        self,
+        notebook_id: str,
+        artifact_id: str,
+        slide_index: int,
+        prompt: str,
+        expected: ArtifactTypeCode,
+    ) -> GenerationStatus:
+        family = "comic" if expected == ArtifactTypeCode.COMIC else "slide"
         if slide_index < 0:
-            raise ValidationError(f"slide_index must be >= 0, got {slide_index}")
+            label = "page_index" if family == "comic" else "slide_index"
+            raise ValidationError(f"{label} must be >= 0, got {slide_index}")
 
         # The official APK's TailwindRpcService.deriveSlidesArtifact constructs
         # this exact request closure and invokes the generated DeriveArtifact
         # client method. A derivation is a mutation and must never be replayed.
-        async with self._transport.operation_scope("artifacts.revise_slide") as lease:
+        async with self._transport.operation_scope(f"artifacts.revise_{family}") as lease:
             await self._require_studio_artifact_owned(
                 notebook_id,
                 artifact_id,
@@ -546,14 +644,14 @@ class AndroidArtifactsAPI(AndroidArtifactTransferMixin, AndroidArtifactReadMixin
                     method_id=DERIVE_ARTIFACT_METHOD,
                 )
             artifact = decode_artifact(response.artifact, method_id=DERIVE_ARTIFACT_METHOD)
-            if artifact._artifact_type != ArtifactTypeCode.SLIDE_DECK.value:
+            if artifact._artifact_type != expected.value:
                 raise DecodingError(
-                    "Android slide revision returned a different artifact family.",
+                    f"Android {family} revision returned a different artifact family.",
                     method_id=DERIVE_ARTIFACT_METHOD,
                 )
             if artifact.id == artifact_id:
                 raise DecodingError(
-                    "Android slide revision reused the original artifact id.",
+                    f"Android {family} revision reused the original artifact id.",
                     method_id=DERIVE_ARTIFACT_METHOD,
                 )
         except DecodingError as error:
@@ -738,6 +836,33 @@ class AndroidArtifactsAPI(AndroidArtifactTransferMixin, AndroidArtifactReadMixin
                 return await self._download_infographic_legacy(
                     request.notebook_id, output_path, artifact_id, artifacts_data=artifacts_data
                 )
+            if request.kind is ArtifactType.COMIC:
+                async with self._transport.operation_scope("artifacts.download_comic") as lease:
+                    comic: Artifact | None
+                    url: str | None
+                    try:
+                        comic = await self._select_completed_studio_at_epoch(
+                            request.notebook_id,
+                            artifact_id,
+                            type_code=ArtifactTypeCode.COMIC,
+                            artifact_type="comic",
+                            expected_epoch=lease.epoch,
+                            prefetched=artifacts_data,
+                        )
+                        url = comic_download_url(
+                            comic.url, comic.comic_pages, request.output_format
+                        )
+                        return await self._transfer_representation(
+                            url=url,
+                            output_path=output_path,
+                            artifact_id=comic.id,
+                            artifact_type="comic",
+                            representation="comic_pdf"
+                            if request.output_format in (None, "pdf")
+                            else "comic_png",
+                        )
+                    finally:
+                        comic = url = None
             if request.kind is ArtifactType.SLIDE_DECK:
                 return await self._download_slide_deck_legacy(
                     request.notebook_id,

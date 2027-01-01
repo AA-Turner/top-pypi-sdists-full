@@ -3,9 +3,9 @@
  *
  * `test_ccsds_tm_asm.c` already holds the search to the CCSDS marker: found
  * where it was put, at the last legal offset, in either polarity, first
- * below threshold rather than best, and never invented in random data. Since
- * `dp_ccsds_tm_asm_find` is now `dp_syncword_search` with `0x1ACFFC1D` in it,
- * repeating those here would be two files agreeing about one kernel.
+ * below threshold rather than best, and never invented in random data. It
+ * runs `dp_syncword_search`, so repeating those here would be two files
+ * agreeing about one kernel.
  *
  * What only THIS component can be wrong about is the two things the CCSDS
  * test cannot see:
@@ -321,6 +321,201 @@ main (void)
     DP_CHECK_MSG (dp_syncword_max_errors_for (f, (size_t)1e12, 1e-9) == -1,
                   "an unachievable rate must be reported, not rounded to 0");
     dp_syncword_destroy (f);
+  }
+
+  /* ── 8a. a limit that is the rate itself, and every other one ───────────
+   *
+   * Asked for a tolerance's own rate, the answer is that tolerance, for
+   * every length: dp_syncword_max_errors() comes to the number by way of a
+   * logarithm, so without DP_SYNCWORD_TIE the last digit decides. And no
+   * other answer moves: over a grid of limits it is the one the plain
+   * comparison gives. Sabotage: DP_SYNCWORD_TIE 0 -> ties refused; 0.01 ->
+   * the grid differs.
+   */
+  {
+    static const size_t len[]
+        = { 8, 11, 12, 16, 24, 32, 48, 64, 128, 255, 1024 };
+    static const size_t window[] = { 1, 16, 1000, 1000000 };
+    size_t              ties = 0, grid = 0;
+    for (size_t i = 0; i < sizeof len / sizeof *len; i++)
+      {
+        const size_t n = len[i];
+        for (unsigned t = 0; t < 30u && 2u * t + 1u < n; t++, ties++)
+          DP_CHECK (
+              dp_syncword_max_errors (n, 1u, dp_syncword_search_pfa (n, t))
+              == (int)t);
+        for (size_t w = 0; w < sizeof window / sizeof *window; w++)
+          for (int e = 0; e < 60; e++, grid++)
+            {
+              /* 1e-12 up to 0.5, then from 0.5 to 1 - 1e-12 */
+              const double lo    = pow (10.0, -12.0 + 0.4 * (e % 30));
+              const double pfa   = e < 30 ? 0.5 * lo : 1.0 - 0.5 * lo;
+              int          plain = -1;
+              for (size_t t = 0; t <= n; t++, plain++)
+                if (-expm1 ((double)window[w]
+                            * log1p (-dp_syncword_search_pfa (n, (unsigned)t)))
+                    > pfa)
+                  break;
+              DP_CHECK (dp_syncword_max_errors (n, window[w], pfa) == plain);
+            }
+      }
+    /* The two sides above are often the same bits. A limit just under the
+       rate asks for the margin on every platform, of both functions. */
+    uint8_t      eb90[16];
+    const double under = dp_syncword_search_pfa (16u, 1u) * (1.0 - 1e-12);
+    for (unsigned b = 0; b < 16u; b++)
+      eb90[b] = (uint8_t)((0xEB90u >> (15u - b)) & 1u);
+    DP_CHECK (dp_syncword_max_errors (16u, 1u, under) == 1);
+    DP_CHECK (dp_syncword_stream_errors (eb90, 16u, under) == 1);
+    printf ("  tolerances: %zu limits that are a rate, %zu others\n", ties,
+            grid);
+  }
+
+  /* ── 8b. the tolerance for a marker looked for at every offset ───────────
+   *
+   * The reference is CCSDS 231.0-B-4's one error in 0xEB90. The answers are
+   * held to a COUNT of every pattern the unknown bits can take, not to the
+   * formula again; and the runs, which pass on length alone, are refused.
+   */
+  {
+    const double pfa = dp_syncword_search_pfa (16u, 1u);
+    DP_CHECK_MSG (fabs (pfa - 34.0 / 65536.0) < 1e-12,
+                  "one error in 16 bits, either polarity: 1 in 1,928");
+
+    static const struct
+    {
+      uint64_t value;
+      size_t   n;
+      int      want;
+    } row[] = {
+      { 0xEB90u, 16, 1 },      { 0xFACu, 12, 0 },
+      { 0xFAF320u, 24, 3 },    { 0x1ACFFC1Du, 32, 5 },
+      { 0x7ACu, 11, -1 }, /* too short even for an exact match */
+      { 0xAAAAAAAAu, 32, -1 }, { 0xFFFFu, 16, -1 },
+      { 0xF0F0u, 16, -1 },     { 0x034776C7272895B0u, 64, 17 },
+    };
+    uint8_t m[64];
+    for (size_t i = 0; i < sizeof row / sizeof *row; i++)
+      {
+        for (size_t b = 0; b < row[i].n; b++)
+          m[b] = (uint8_t)((row[i].value >> (row[i].n - 1u - b)) & 1u);
+        const int got = dp_syncword_stream_errors (m, row[i].n, pfa);
+        DP_CHECK_MSG (got == row[i].want, "the tolerance of a known marker");
+        if (got != row[i].want)
+          printf ("  marker %u: %d, not %d\n", (unsigned)i, got, row[i].want);
+
+        /* what its length alone would have allowed the refused runs */
+        if (row[i].want < 0 && row[i].n >= 16u)
+          DP_CHECK (dp_syncword_max_errors (row[i].n, 1u, pfa) >= 1);
+
+        if (row[i].n != 16u)
+          continue;
+        /* Every offset that overlaps the marker early, every pattern of the
+           bits it does not cover. Late is the same count mirrored. */
+        int counted = -1;
+        for (unsigned t = 0; t <= 1u; t++)
+          {
+            double own = 0.0;
+            for (size_t k = 1; k < 16u; k++)
+              {
+                size_t hits = 0;
+                for (uint32_t fill = 0; fill < (1u << k); fill++)
+                  {
+                    uint8_t           w[16];
+                    dp_syncword_hit_t h;
+                    for (size_t b = 0; b < 16u; b++)
+                      w[b] = b < k ? (uint8_t)((fill >> b) & 1u) : m[b - k];
+                    hits += (size_t)dp_syncword_search (w, 16u, m, 16u, t, &h);
+                  }
+                own += (double)hits / (double)(1u << k);
+              }
+            if (own / 15.0 <= pfa)
+              counted = (int)t;
+          }
+        DP_CHECK_MSG (counted == row[i].want,
+                      "and the count of every pattern gives the same");
+      }
+
+    /* The word sent twice is as long as the CCSDS marker, and half a marker
+       away it meets itself: it gets less than its length allows. */
+    for (size_t b = 0; b < 32u; b++)
+      m[b] = (uint8_t)((0xEB90EB90u >> (31u - b)) & 1u);
+    const int twice = dp_syncword_stream_errors (m, 32u, pfa);
+    DP_CHECK_MSG (twice >= 0 && twice < dp_syncword_max_errors (32u, 1u, pfa),
+                  "a word sent twice gets less than its length allows");
+    DP_CHECK (dp_syncword_stream_errors (m, 0u, pfa) == -1);
+  }
+
+  /* ── 8c. the tolerance when nobody has chosen one ────────────────────────
+   *
+   * The fewest errors that miss a marker no more often than 0xEB90 with one,
+   * and never more than 8b allows. How often is worked out here bit by bit,
+   * so that the closed form is not held to itself.
+   */
+  {
+    static const struct
+    {
+      uint64_t value;
+      size_t   n;
+      int      want[3]; /* with 1 bit in 80, 20 and 10 wrong */
+    } row[] = {
+      { 0xEB90u, 16, { 1, 1, 1 } },
+      { 0x1D721u, 17, { 1, 1, 1 } }, /* two would start too often */
+      { 0xFAF320u, 24, { 2, 2, 2 } },
+      { 0x1ACFFC1Du, 32, { 2, 3, 3 } },
+      { 0x034776C7272895B0u, 64, { 3, 5, 6 } },
+      { 0xFACu, 12, { 0, 0, 0 } },
+      { 0x7ACu, 11, { -1, -1, -1 } },
+      { 0xAAAAAAAAu, 32, { -1, -1, -1 } },
+    };
+    static const double ber[3] = { 1.0 / 80.0, 1.0 / 20.0, 1.0 / 10.0 };
+    const double        pfa    = dp_syncword_search_pfa (16u, 1u);
+    DP_CHECK (DP_SYNCWORD_REF_BER == ber[2]);
+    for (int e = 0; e < 3; e++)
+      {
+        double limit = 0.0;
+        for (size_t i = 0; i < sizeof row / sizeof *row; i++)
+          {
+            const size_t n = row[i].n;
+            uint8_t      m[64];
+            for (size_t b = 0; b < n; b++)
+              m[b] = (uint8_t)((row[i].value >> (n - 1u - b)) & 1u);
+            const int got = dp_syncword_marker_errors (m, n, ber[e]);
+            DP_CHECK_MSG (got == row[i].want[e], "a known marker's tolerance");
+            if (got != row[i].want[e])
+              printf ("  marker %u at %.4f: %d, not %d\n", (unsigned)i, ber[e],
+                      got, row[i].want[e]);
+            if (got < 0)
+              continue;
+
+            /* p[k]: k of the bits so far are wrong */
+            double p[65] = { 1.0 };
+            for (size_t b = 0; b < n; b++)
+              for (size_t k = b + 2u; k-- > 0u;)
+                p[k] = p[k] * (1.0 - ber[e]) + (k ? p[k - 1u] * ber[e] : 0.0);
+            double missed[2] = { 1.0, 1.0 }; /* at `got`, and one fewer */
+            for (int k = 0; k <= got; k++)
+              {
+                missed[0] -= p[k];
+                missed[1] -= k < got ? p[k] : 0.0;
+              }
+            DP_CHECK (
+                fabs (dp_syncword_tail_at (n, got, ber[e]) - (1.0 - missed[0]))
+                < 1e-12);
+            if (i == 0)
+              limit = missed[0];
+            const int most = dp_syncword_stream_errors (m, n, pfa);
+            DP_CHECK (got <= most);
+            DP_CHECK_MSG (got == most || missed[0] <= limit + 1e-12,
+                          "missed no more often than 0xEB90 with one");
+            DP_CHECK_MSG (got == 0 || missed[1] > limit,
+                          "the failing case: one error fewer misses more");
+          }
+      }
+    uint8_t one[16] = { 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0 };
+    DP_CHECK (dp_syncword_marker_errors (one, 16u, 0.0) == 0);
+    DP_CHECK (dp_syncword_tail_at (16u, 3, 1.0) == 0.0
+              && dp_syncword_tail_at (16u, 16, 1.0) == 1.0);
   }
 
   /* ── 9. a marker that repeats ─────────────────────────────────────────────

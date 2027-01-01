@@ -10,14 +10,21 @@ from ..types.pull_request_comment_out import PullRequestCommentOut
 from ..types.pull_request_comments_out import PullRequestCommentsOut
 from ..types.pull_request_commits_out import PullRequestCommitsOut
 from ..types.pull_request_details_out import PullRequestDetailsOut
+from ..types.pull_request_events_out import PullRequestEventsOut
+from ..types.pull_request_file_text_out import PullRequestFileTextOut
 from ..types.pull_request_files_out import PullRequestFilesOut
 from ..types.pull_request_readiness_out import PullRequestReadinessOut
 from ..types.pull_request_repositories_out import PullRequestRepositoriesOut
 from ..types.pull_request_review_out import PullRequestReviewOut
 from ..types.pull_request_review_threads_out import PullRequestReviewThreadsOut
+from ..types.pull_request_search_out import PullRequestSearchOut
+from ..types.pull_request_stack_out import PullRequestStackOut
+from ..types.pull_request_suggestions_out import PullRequestSuggestionsOut
 from ..types.pull_request_thread_state_out import PullRequestThreadStateOut
 from .raw_client import AsyncRawPullRequestsClient, RawPullRequestsClient
 from .types.pull_request_review_in_verdict import PullRequestReviewInVerdict
+from .types.search_pull_requests_request_include_item import SearchPullRequestsRequestIncludeItem
+from .types.suggest_pull_requests_request_kind import SuggestPullRequestsRequestKind
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -37,6 +44,141 @@ class PullRequestsClient:
         RawPullRequestsClient
         """
         return self._raw_client
+
+    def search(
+        self,
+        *,
+        workspace_id: str,
+        q: typing.Optional[str] = None,
+        pull_requests: typing.Optional[typing.Sequence[str]] = None,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        include: typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestSearchOut:
+        """
+        One page of pull requests across the repositories a person connected in a workspace, in the words GitHub's own search takes: is:open review-requested:@me, author:octo-member, label:billing, sort:updated-desc, or words of the title. The words only narrow those repositories: one that isn't connected finds nothing, even by name. Without q, every pull request of theirs. To read pull requests you already know, as a list of ones opened lately, name them in pull_requests instead: they come in that order, on one page. A repository that can't be read is left out and named in left_out; when none can, the request is refused with the first one's reason. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        q : typing.Optional[str]
+            GitHub's search words and qualifiers. Brackets, AND, OR and a leading - work; brackets go four deep at most.
+
+        pull_requests : typing.Optional[typing.Sequence[str]]
+            These pull requests instead of a search, each as owner/name#number; repeat it for several.
+
+        limit : typing.Optional[int]
+            How many pull requests a page of the search holds.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        include : typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]]
+            What each row says beside the rest. merge_state: how near its merge it is, which takes GitHub longer, and a page holds 50 rows at most then.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestSearchOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.search(
+            q="is:open review-requested:@me sort:updated-desc",
+            limit=50,
+            workspace_id="workspace_0b6a2f1e-7c55-4a53-9d0e-3f0a2f3f1c11",
+        )
+        """
+        _response = self._raw_client.search(
+            workspace_id=workspace_id,
+            q=q,
+            pull_requests=pull_requests,
+            limit=limit,
+            page_token=page_token,
+            include=include,
+            catalog_asset_id=catalog_asset_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def suggest(
+        self,
+        *,
+        kind: SuggestPullRequestsRequestKind,
+        workspace_id: str,
+        text: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestSuggestionsOut:
+        """
+        Values for one filter of the pull request search, for what was typed so far: people (for author, assignee and review-requested, those who opened a pull request lately first), labels, milestones, branches (for base and head, the default one first), teams (for team-review-requested) or repositories. Each comes as the search writes it. An answer is kept for a minute, for the person who asked. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        kind : SuggestPullRequestsRequestKind
+            What the filter takes.
+
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        text : typing.Optional[str]
+            What was typed so far. Empty for the likeliest ones.
+
+        limit : typing.Optional[int]
+            How many values.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestSuggestionsOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.suggest(
+            kind="people",
+            text="bill",
+            limit=10,
+            workspace_id="workspace_0b6a2f1e-7c55-4a53-9d0e-3f0a2f3f1c11",
+        )
+        """
+        _response = self._raw_client.suggest(
+            kind=kind,
+            workspace_id=workspace_id,
+            text=text,
+            limit=limit,
+            catalog_asset_id=catalog_asset_id,
+            request_options=request_options,
+        )
+        return _response.data
 
     def list_repositories(
         self,
@@ -333,6 +475,59 @@ class PullRequestsClient:
         )
         return _response.data
 
+    def list_events(
+        self,
+        catalog_asset_id: str,
+        number: int,
+        *,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestEventsOut:
+        """
+        One page of what happened on a pull request beside its comments and reviews, oldest first: labels, review requests, assignments, a new title, draft and ready, force pushes, its branch deleted or restored, auto-merge, closed, reopened and merged, and where else it was mentioned. A mention is listed when it is in this repository or in a public one, and left out otherwise, so a page can hold fewer than limit while next_page_token has more. A merge is one event, with no closed beside it. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        limit : typing.Optional[int]
+            How many events.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestEventsOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.list_events(
+            catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+            number=128,
+            limit=30,
+        )
+        """
+        _response = self._raw_client.list_events(
+            catalog_asset_id, number, limit=limit, page_token=page_token, request_options=request_options
+        )
+        return _response.data
+
     def list_files(
         self,
         catalog_asset_id: str,
@@ -384,6 +579,48 @@ class PullRequestsClient:
         _response = self._raw_client.list_files(
             catalog_asset_id, number, limit=limit, page_token=page_token, request_options=request_options
         )
+        return _response.data
+
+    def get_file_text(
+        self, catalog_asset_id: str, number: int, *, path: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> PullRequestFileTextOut:
+        """
+        The whole text of one file a pull request changes, as it stands at the pull request's newest commit: what the unchanged lines around a change are drawn from. A merged or closed one is read the same way, its branch gone or not. At most 1,000,000 bytes. Any other file of the repository is refused (pull_request_file_not_found). Each call is several requests to GitHub as the person, so ask for a file when it is opened, not for every one. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        path : str
+            The file's path, as the listing of the files gave it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestFileTextOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.get_file_text(
+            catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+            number=128,
+            path="src/invoice.ts",
+        )
+        """
+        _response = self._raw_client.get_file_text(catalog_asset_id, number, path=path, request_options=request_options)
         return _response.data
 
     def mark_ready_for_review(
@@ -689,6 +926,44 @@ class PullRequestsClient:
         )
         return _response.data
 
+    def get_stack(
+        self, catalog_asset_id: str, number: int, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PullRequestStackOut:
+        """
+        The open pull requests this one builds on and the ones that build on it, in the order they are to be merged, at most 20. One builds on another when it is to be merged into that one's branch. A branch several open pull requests are to be merged into ends the stack, and so does one of a fork. Each step of the stack is a request to GitHub as the person. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestStackOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.get_stack(
+            catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+            number=128,
+        )
+        """
+        _response = self._raw_client.get_stack(catalog_asset_id, number, request_options=request_options)
+        return _response.data
+
 
 class AsyncPullRequestsClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
@@ -704,6 +979,157 @@ class AsyncPullRequestsClient:
         AsyncRawPullRequestsClient
         """
         return self._raw_client
+
+    async def search(
+        self,
+        *,
+        workspace_id: str,
+        q: typing.Optional[str] = None,
+        pull_requests: typing.Optional[typing.Sequence[str]] = None,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        include: typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestSearchOut:
+        """
+        One page of pull requests across the repositories a person connected in a workspace, in the words GitHub's own search takes: is:open review-requested:@me, author:octo-member, label:billing, sort:updated-desc, or words of the title. The words only narrow those repositories: one that isn't connected finds nothing, even by name. Without q, every pull request of theirs. To read pull requests you already know, as a list of ones opened lately, name them in pull_requests instead: they come in that order, on one page. A repository that can't be read is left out and named in left_out; when none can, the request is refused with the first one's reason. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        q : typing.Optional[str]
+            GitHub's search words and qualifiers. Brackets, AND, OR and a leading - work; brackets go four deep at most.
+
+        pull_requests : typing.Optional[typing.Sequence[str]]
+            These pull requests instead of a search, each as owner/name#number; repeat it for several.
+
+        limit : typing.Optional[int]
+            How many pull requests a page of the search holds.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        include : typing.Optional[typing.Sequence[SearchPullRequestsRequestIncludeItem]]
+            What each row says beside the rest. merge_state: how near its merge it is, which takes GitHub longer, and a page holds 50 rows at most then.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestSearchOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.search(
+                q="is:open review-requested:@me sort:updated-desc",
+                limit=50,
+                workspace_id="workspace_0b6a2f1e-7c55-4a53-9d0e-3f0a2f3f1c11",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.search(
+            workspace_id=workspace_id,
+            q=q,
+            pull_requests=pull_requests,
+            limit=limit,
+            page_token=page_token,
+            include=include,
+            catalog_asset_id=catalog_asset_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def suggest(
+        self,
+        *,
+        kind: SuggestPullRequestsRequestKind,
+        workspace_id: str,
+        text: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        catalog_asset_id: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestSuggestionsOut:
+        """
+        Values for one filter of the pull request search, for what was typed so far: people (for author, assignee and review-requested, those who opened a pull request lately first), labels, milestones, branches (for base and head, the default one first), teams (for team-review-requested) or repositories. Each comes as the search writes it. An answer is kept for a minute, for the person who asked. Runs with the GitHub account the signed-in person connected in Athena, and only over the repositories they turned on **Pull requests in apps** for; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        kind : SuggestPullRequestsRequestKind
+            What the filter takes.
+
+        workspace_id : str
+            The workspace whose connected repositories are asked about.
+
+        text : typing.Optional[str]
+            What was typed so far. Empty for the likeliest ones.
+
+        limit : typing.Optional[int]
+            How many values.
+
+        catalog_asset_id : typing.Optional[typing.Sequence[str]]
+            Only these repositories, by their GitHub catalog; repeat it for several. Left out, every repository the person turned on Pull requests in apps for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestSuggestionsOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.suggest(
+                kind="people",
+                text="bill",
+                limit=10,
+                workspace_id="workspace_0b6a2f1e-7c55-4a53-9d0e-3f0a2f3f1c11",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.suggest(
+            kind=kind,
+            workspace_id=workspace_id,
+            text=text,
+            limit=limit,
+            catalog_asset_id=catalog_asset_id,
+            request_options=request_options,
+        )
+        return _response.data
 
     async def list_repositories(
         self,
@@ -1048,6 +1474,67 @@ class AsyncPullRequestsClient:
         )
         return _response.data
 
+    async def list_events(
+        self,
+        catalog_asset_id: str,
+        number: int,
+        *,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestEventsOut:
+        """
+        One page of what happened on a pull request beside its comments and reviews, oldest first: labels, review requests, assignments, a new title, draft and ready, force pushes, its branch deleted or restored, auto-merge, closed, reopened and merged, and where else it was mentioned. A mention is listed when it is in this repository or in a public one, and left out otherwise, so a page can hold fewer than limit while next_page_token has more. A merge is one event, with no closed beside it. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        limit : typing.Optional[int]
+            How many events.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestEventsOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.list_events(
+                catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+                number=128,
+                limit=30,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_events(
+            catalog_asset_id, number, limit=limit, page_token=page_token, request_options=request_options
+        )
+        return _response.data
+
     async def list_files(
         self,
         catalog_asset_id: str,
@@ -1106,6 +1593,58 @@ class AsyncPullRequestsClient:
         """
         _response = await self._raw_client.list_files(
             catalog_asset_id, number, limit=limit, page_token=page_token, request_options=request_options
+        )
+        return _response.data
+
+    async def get_file_text(
+        self, catalog_asset_id: str, number: int, *, path: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> PullRequestFileTextOut:
+        """
+        The whole text of one file a pull request changes, as it stands at the pull request's newest commit: what the unchanged lines around a change are drawn from. A merged or closed one is read the same way, its branch gone or not. At most 1,000,000 bytes. Any other file of the repository is refused (pull_request_file_not_found). Each call is several requests to GitHub as the person, so ask for a file when it is opened, not for every one. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        path : str
+            The file's path, as the listing of the files gave it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestFileTextOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.get_file_text(
+                catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+                number=128,
+                path="src/invoice.ts",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_file_text(
+            catalog_asset_id, number, path=path, request_options=request_options
         )
         return _response.data
 
@@ -1460,4 +1999,50 @@ class AsyncPullRequestsClient:
         _response = await self._raw_client.submit_review(
             catalog_asset_id, number, verdict=verdict, body=body, head_sha=head_sha, request_options=request_options
         )
+        return _response.data
+
+    async def get_stack(
+        self, catalog_asset_id: str, number: int, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PullRequestStackOut:
+        """
+        The open pull requests this one builds on and the ones that build on it, in the order they are to be merged, at most 20. One builds on another when it is to be merged into that one's branch. A branch several open pull requests are to be merged into ends the stack, and so does one of a fork. Each step of the stack is a request to GitHub as the person. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestStackOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.get_stack(
+                catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+                number=128,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_stack(catalog_asset_id, number, request_options=request_options)
         return _response.data

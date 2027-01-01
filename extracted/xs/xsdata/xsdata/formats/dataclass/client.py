@@ -1,17 +1,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from typing import Any
+from typing import Any, Generic, Protocol, TypeVar, overload
 
 from xsdata.exceptions import ClientValueError
 from xsdata.formats.dataclass.context import XmlContext
 from xsdata.formats.dataclass.parsers import DictDecoder, XmlParser
 from xsdata.formats.dataclass.serializers import XmlSerializer
 from xsdata.formats.dataclass.transports import DefaultTransport, Transport
+from xsdata.models.enums import Namespace
+
+T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
+
+
+class Service(Protocol[T_co]):
+    """A generated service class with an output message."""
+
+    @property
+    def output(self) -> type[T_co]:
+        """The output class."""
 
 
 @dataclass(frozen=True)
-class Config:
+class Config(Generic[T]):
     """Service configuration class.
 
     Attributes:
@@ -28,11 +40,11 @@ class Config:
     transport: str
     soap_action: str
     input: type
-    output: type
+    output: type[T]
     encoding: str | None = None
 
     @classmethod
-    def from_service(cls, obj: Any, **kwargs: Any) -> Config:
+    def from_service(cls, obj: Any, **kwargs: Any) -> Config[Any]:
         """Instantiate from a generated service class.
 
         Args:
@@ -60,9 +72,10 @@ class TransportTypes:
     """Transport types."""
 
     SOAP = "http://schemas.xmlsoap.org/soap/http"
+    SOAP12 = "http://www.w3.org/2003/05/soap/bindings/HTTP/"
 
 
-class Client:
+class Client(Generic[T]):
     """A wsdl client.
 
     Args:
@@ -76,7 +89,7 @@ class Client:
 
     def __init__(
         self,
-        config: Config,
+        config: Config[T],
         transport: Transport | None = None,
         parser: XmlParser | None = None,
         serializer: XmlSerializer | None = None,
@@ -92,15 +105,22 @@ class Client:
         elif not serializer:
             assert parser is not None
             serializer = XmlSerializer(context=parser.context)
-        else:
-            assert serializer is not None
+        elif not parser:
             parser = XmlParser(context=serializer.context)
 
         self.parser = parser
         self.serializer = serializer
 
+    @overload
     @classmethod
-    def from_service(cls, obj: type, **kwargs: Any) -> Client:
+    def from_service(cls, obj: type[Service[T_co]], **kwargs: Any) -> Client[T_co]: ...
+
+    @overload
+    @classmethod
+    def from_service(cls, obj: type, **kwargs: Any) -> Client[Any]: ...
+
+    @classmethod
+    def from_service(cls, obj: type, **kwargs: Any) -> Client[Any]:
         """Instantiate client from a service class.
 
         Args:
@@ -118,11 +138,11 @@ class Client:
         """
         return cls(config=Config.from_service(obj, **kwargs))
 
-    def send(self, obj: Any, headers: dict | None = None) -> Any:
+    def send(self, obj: Any, headers: dict | None = None) -> T:
         """Build and send a request for the input object.
 
         ```py
-        params = {"body": {"add": {"int_a": 3, "int_b": 4}}}
+        params = {"Body": {"Add": {"intA": 3, "intB": 4}}}
         res = client.send(params)
         ```
         Is equivalent with:
@@ -148,17 +168,22 @@ class Client:
         """Prepare the request headers.
 
         It merges the custom user headers with the necessary headers
-        to accommodate the service class configuration.
+        to accommodate the service class configuration. SOAP 1.2
+        envelopes carry the soap action in the content type.
 
         Raises:
             ClientValueError: If the service transport type is not supported.
         """
         result = headers.copy()
-        if self.config.transport == TransportTypes.SOAP:
-            result["content-type"] = "text/xml"
+        if self.config.transport in (TransportTypes.SOAP, TransportTypes.SOAP12):
+            meta = self.serializer.context.build(self.config.input)
+            soap12 = meta.namespace == Namespace.SOAP12_ENV.uri
+            result["content-type"] = "application/soap+xml" if soap12 else "text/xml"
             if self.config.encoding:
                 result["content-type"] += f"; charset={self.config.encoding}"
-            if self.config.soap_action:
+            if self.config.soap_action and soap12:
+                result["content-type"] += f'; action="{self.config.soap_action}"'
+            elif self.config.soap_action:
                 result["SOAPAction"] = self.config.soap_action
         else:
             raise ClientValueError(

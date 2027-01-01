@@ -43,8 +43,17 @@ object_store = { workspace = true }
 roaring = "0.11.5"
 
 # datafusion
-datafusion = { workspace = true, optional = true }
-datafusion-datasource = { workspace = true, optional = true }
+datafusion = { workspace = true, optional = true, default-features = false, features = [
+    "datetime_expressions",
+    "encoding_expressions",
+    "nested_expressions",
+    "parquet",
+    "regex_expressions",
+    "sql",
+    "string_expressions",
+    "unicode_expressions",
+] }
+datafusion-datasource = { workspace = true, optional = true, default-features = false }
 datafusion-physical-expr-adapter = { workspace = true, optional = true }
 datafusion-proto = { workspace = true, optional = true }
 deltalake-kernel-executor = { version = "2.0", path = "../kernel-executor", optional = true }
@@ -91,7 +100,7 @@ either = "1.8"
 foldhash = "0.2"
 indexmap = "2.2.1"
 itertools = "0.15"
-parking_lot = "0.12"
+parking_lot = "0.13"
 percent-encoding = "2"
 pin-project-lite = "^0.2.7"
 tracing = { workspace = true }
@@ -99,10 +108,11 @@ rand = "0.10"
 sqlparser = "0.64"
 humantime = { version = "2.1.0", optional = true }
 validator = { version = "0.21", features = ["derive"] }
+half = { version = "2.7.1", optional = true }
 
 [dev-dependencies]
 arrow = { workspace = true, features = ["prettyprint"]}
-criterion = "0.5"
+criterion = "0"
 ctor = "1"
 deltalake-test = { path = "../test" }
 dotenvy = "0"
@@ -127,11 +137,17 @@ datafusion = [
     "dep:deltalake-kernel-executor",
 ]
 datafusion-ext = ["datafusion"]
+# DataFusion file codecs (gzip, bzip2, xz, zstd), including liblzma. Parquet codecs do not need this.
+compression = [
+    "datafusion",
+    "datafusion/compression",
+    "datafusion-datasource/compression",
+]
 json = ["parquet/json"]
-python = ["arrow/pyarrow"]
+python = []
 native-tls = ["delta_kernel_default_engine/native-tls"]
 rustls = ["delta_kernel_default_engine/rustls"]
-cloud = ["object_store/cloud", "dep:humantime"]
+cloud = ["object_store/cloud-base", "dep:humantime"]
 
 # enable caching some file I/O operations when scanning delta logs
 delta-cache = ["foyer", "tempfile", "url/serde"]
@@ -140,6 +156,14 @@ delta-cache = ["foyer", "tempfile", "url/serde"]
 nanosecond-timestamps = [
     "delta_kernel/nanosecond-timestamps",
     "deltalake-kernel-executor?/nanosecond-timestamps",
+]
+
+# Experimental support for the float16 primitive type
+float16-in-dev = [
+    "delta_kernel/float16-in-dev",
+    "delta_kernel_default_engine/float16-in-dev",
+    "deltalake-kernel-executor?/float16-in-dev",
+    "dep:half",
 ]
 
 integration_test = []

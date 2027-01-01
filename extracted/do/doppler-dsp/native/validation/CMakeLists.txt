@@ -674,6 +674,30 @@ dp_gnu_compile_options(validate_interleave_burst_gain PRIVATE -O3)
 add_test(NAME validate_interleave_burst_gain
          COMMAND validate_interleave_burst_gain --check)
 
+# A CCSDS 231.0-B-4 BCH codeword through noise, against the rate worked out from
+# the bit error rate.
+add_executable(validate_bch_codec_codeword_rate
+               ${CMAKE_CURRENT_SOURCE_DIR}/bch_codec_codeword_rate.c)
+target_include_directories(validate_bch_codec_codeword_rate
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_bch_codec_codeword_rate PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_bch_codec_codeword_rate PRIVATE -O3)
+add_test(NAME validate_bch_codec_codeword_rate
+         COMMAND validate_bch_codec_codeword_rate --check)
+
+# Frames out of noisy bits: how many are lost, how many are false, and how low
+# the reader's own rate is, against the rates worked out from the bit errors.
+add_executable(validate_frame_reader_rates
+               ${CMAKE_CURRENT_SOURCE_DIR}/frame_reader_rates.c)
+target_include_directories(validate_frame_reader_rates
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_frame_reader_rates PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_frame_reader_rates PRIVATE -O3)
+add_test(NAME validate_frame_reader_rates
+         COMMAND validate_frame_reader_rates --check)
+
 add_executable(validate_wfm_follow_keepup
                ${CMAKE_CURRENT_SOURCE_DIR}/wfm_follow_keepup.c)
 target_include_directories(validate_wfm_follow_keepup
@@ -1196,6 +1220,17 @@ target_link_libraries(validate_async_dsss_receiver_delay
 dp_gnu_compile_options(validate_async_dsss_receiver_delay PRIVATE -O3)
 add_test(NAME validate_async_dsss_receiver_delay
          COMMAND validate_async_dsss_receiver_delay --check)
+
+add_executable(validate_async_dsss_receiver_loss_frames
+               ${CMAKE_CURRENT_SOURCE_DIR}/async_dsss_receiver_loss_frames.c)
+target_include_directories(validate_async_dsss_receiver_loss_frames
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_async_dsss_receiver_loss_frames
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_async_dsss_receiver_loss_frames PRIVATE -O3)
+add_test(NAME validate_async_dsss_receiver_loss_frames
+         COMMAND validate_async_dsss_receiver_loss_frames --check)
 
 # How far below a stronger emitter a weaker one is still taken, the weak
 # one at the specification's floor and the strong one up to 20 dB above it,

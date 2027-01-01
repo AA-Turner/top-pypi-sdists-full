@@ -1,1 +1,0 @@
-"""Models for source-dockerhub."""

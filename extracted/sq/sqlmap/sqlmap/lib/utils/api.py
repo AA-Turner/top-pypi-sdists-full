@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -20,7 +20,10 @@ import tempfile
 import threading
 import time
 
+from wsgiref.simple_server import WSGIRequestHandler
+
 from lib.core.common import dataToStdout
+from lib.core.common import decodeIdentificator
 from lib.core.common import getSafeExString
 from lib.core.common import openFile
 from lib.core.common import safeCompareStrings
@@ -34,6 +37,7 @@ from lib.core.convert import encodeBase64
 from lib.core.convert import encodeHex
 from lib.core.convert import getBytes
 from lib.core.convert import getText
+from lib.core.convert import getUnicode
 from lib.core.convert import jsonize
 from lib.core.data import conf
 from lib.core.data import kb
@@ -50,7 +54,11 @@ from lib.core.enums import PAYLOAD
 from lib.core.exception import SqlmapConnectionException
 from lib.core.log import LOGGER_HANDLER
 from lib.core.optiondict import optDict
+from lib.core.settings import CONSOLE_LOG_ENV
+from lib.core.settings import CONSOLE_LOG_LEVEL
+from lib.core.settings import IDENTIFICATOR_CHAR_MARKER
 from lib.core.settings import IS_WIN
+from lib.core.settings import RESTAPI_CLIENT_TIMEOUT
 from lib.core.settings import RESTAPI_DEFAULT_ADAPTER
 from lib.core.settings import RESTAPI_DEFAULT_ADDRESS
 from lib.core.settings import RESTAPI_DEFAULT_PORT
@@ -59,6 +67,7 @@ from lib.core.settings import RESTAPI_VERSION
 from lib.core.settings import VERSION_STRING
 from lib.core.shell import autoCompletion
 from lib.core.subprocessng import Popen
+from lib.core.threads import setDaemon
 from lib.parse.cmdline import cmdLineParser
 from thirdparty.bottle.bottle import error as return_error
 from thirdparty.bottle.bottle import get
@@ -66,6 +75,7 @@ from thirdparty.bottle.bottle import hook
 from thirdparty.bottle.bottle import post
 from thirdparty.bottle.bottle import request
 from thirdparty.bottle.bottle import response
+from thirdparty.bottle.bottle import route
 from thirdparty.bottle.bottle import run
 from thirdparty.bottle.bottle import server_names
 from thirdparty import six
@@ -89,13 +99,16 @@ CONTENT_TYPE_NAMES = dict((v, k) for k, v in vars(CONTENT_TYPE).items() if not k
 # Task id used for the single-target CLI collector backing --report-json
 REPORT_TASKID = 0
 
+# Results that can be reported multiple times in a single run (e.g. one per dumped table)
+MULTI_RESULT_TYPES = (CONTENT_TYPE.DUMP_TABLE, CONTENT_TYPE.SQL_QUERY, CONTENT_TYPE.FINDINGS, CONTENT_TYPE.RECORDS)
+
 def _storeData(cursor, taskid, value, status=CONTENT_STATUS.IN_PROGRESS, content_type=None):
     """
     Records a single (status, content_type, value) result row into an IPC-style 'data' table.
 
     Shared by the REST API (via StdDbOut) and the CLI --report-json collector so both capture
     results through identical logic (partial outputs are appended; a COMPLETE output replaces
-    its partials). Mirrors the API's per-content_type merge semantics.
+    its partials, along with the previous COMPLETE one if there can be only one of the kind).
     """
 
     if content_type is None:
@@ -105,7 +118,8 @@ def _storeData(cursor, taskid, value, status=CONTENT_STATUS.IN_PROGRESS, content
             # Ignore all non-relevant (untyped) messages
             return
 
-    output = cursor.execute("SELECT id, status, value FROM data WHERE taskid = ? AND content_type = ?", (taskid, content_type))
+    single = status == CONTENT_STATUS.COMPLETE and content_type not in MULTI_RESULT_TYPES
+    output = cursor.execute("SELECT id FROM data WHERE taskid = ? AND content_type = ? AND (status = ? OR ?)", (taskid, content_type, CONTENT_STATUS.IN_PROGRESS, single))
 
     # Delete partial output from the database if we have got a complete output
     if status == CONTENT_STATUS.COMPLETE:
@@ -119,15 +133,15 @@ def _storeData(cursor, taskid, value, status=CONTENT_STATUS.IN_PROGRESS, content
 
     elif status == CONTENT_STATUS.IN_PROGRESS:
         if len(output) == 0:
-            cursor.execute("INSERT INTO data VALUES(NULL, ?, ?, ?, ?)", (taskid, status, content_type, jsonize(value)))
+            cursor.execute("INSERT INTO data VALUES(NULL, ?, ?, ?, ?)", (taskid, status, content_type, jsonize(getUnicode(value))))
         else:
-            new_value = "%s%s" % (dejsonize(output[0][2]), value)
-            cursor.execute("UPDATE data SET value = ? WHERE id = ?", (jsonize(new_value), output[0][0]))
+            # Note: appending to the stored (JSON) string, as parsing and rewriting it for each partial output is slow
+            cursor.execute("UPDATE data SET value = substr(value, 1, length(value) - 1) || ? WHERE id = ?", (jsonize(getUnicode(value))[1:], output[0][0]))
 
 # Internal detection/plumbing fields that are meaningless to API/report consumers and are stripped
 # from the assembled output (the underlying kb/session structures keep them; only the output is cleaned)
 INJECTION_INTERNAL_FIELDS = ("conf", "prefix", "suffix", "ptype", "clause")            # detection/construction internals, irrelevant to a result consumer
-TECHNIQUE_INTERNAL_FIELDS = ("matchRatio", "trueCode", "falseCode", "templatePayload", "where")  # per-technique internals
+TECHNIQUE_INTERNAL_FIELDS = ("matchRatio", "trueCode", "falseCode", "trueLength", "templatePayload", "where")  # per-technique internals
 
 def _cleanIdentifier(name):
     """
@@ -140,6 +154,9 @@ def _cleanIdentifier(name):
     if isinstance(name, six.string_types):
         for ch in ("`", "\"", "[", "]"):
             name = name.replace(ch, "")
+            _ = IDENTIFICATOR_CHAR_MARKER % ord(ch)
+            name = name.replace(_ * 2, _)   # Note: (escaped) quotes are being doubled
+        name = decodeIdentificator(name)
     return name
 
 def _cleanIdentifiersDeep(value):
@@ -300,6 +317,7 @@ class Database(object):
     def connect(self, who="server"):
         self.connection = sqlite3.connect(self.database, timeout=3, isolation_level=None, check_same_thread=False)
         self.cursor = self.connection.cursor()
+        self.cursor.execute("PRAGMA synchronous=OFF")     # Note: otherwise, each (log) message waits for the disk
         self.lock = threading.Lock()
         logger.debug("REST API %s connected to IPC database" % who)
 
@@ -337,10 +355,14 @@ class Database(object):
         self.execute("CREATE TABLE IF NOT EXISTS data(id INTEGER PRIMARY KEY AUTOINCREMENT, taskid INTEGER, status INTEGER, content_type INTEGER, value TEXT)")
         self.execute("CREATE TABLE IF NOT EXISTS errors(id INTEGER PRIMARY KEY AUTOINCREMENT, taskid INTEGER, error TEXT)")
 
+        for table in ("logs", "data", "errors"):
+            self.execute("CREATE INDEX IF NOT EXISTS %s_taskid ON %s(taskid)" % (table, table))
+
 class Task(object):
     def __init__(self, taskid, remote_addr):
         self.remote_addr = remote_addr
         self.process = None
+        self.config_file = None
         self.output_directory = None
         self.options = None
         self._original_options = None
@@ -381,23 +403,40 @@ class Task(object):
         self.options = AttribDict(self._original_options)
 
     def engine_start(self):
+        self.remove_config_file()
         handle, configFile = tempfile.mkstemp(prefix=MKSTEMP_PREFIX.CONFIG, text=True)
-        os.close(handle)
-        saveConfig(self.options, configFile)
+        self.config_file = configFile
 
-        if os.path.exists("sqlmap.py"):
-            self.process = Popen([sys.executable or "python", "sqlmap.py", "--api", "-c", configFile], shell=False, close_fds=not IS_WIN)
-        elif os.path.exists(os.path.join(os.getcwd(), "sqlmap.py")):
-            self.process = Popen([sys.executable or "python", "sqlmap.py", "--api", "-c", configFile], shell=False, cwd=os.getcwd(), close_fds=not IS_WIN)
-        elif os.path.exists(os.path.join(os.path.abspath(os.path.dirname(sys.argv[0])), "sqlmap.py")):
-            self.process = Popen([sys.executable or "python", "sqlmap.py", "--api", "-c", configFile], shell=False, cwd=os.path.join(os.path.abspath(os.path.dirname(sys.argv[0]))), close_fds=not IS_WIN)
-        else:
-            self.process = Popen(["sqlmap", "--api", "-c", configFile], shell=False, close_fds=not IS_WIN)
+        try:
+            os.close(handle)
+            saveConfig(self.options, configFile)
+
+            if os.path.exists("sqlmap.py"):
+                self.process = Popen([sys.executable or "python", "sqlmap.py", "--api", "-c", configFile], shell=False, close_fds=not IS_WIN)
+            elif os.path.exists(os.path.join(os.getcwd(), "sqlmap.py")):
+                self.process = Popen([sys.executable or "python", "sqlmap.py", "--api", "-c", configFile], shell=False, cwd=os.getcwd(), close_fds=not IS_WIN)
+            elif os.path.exists(os.path.join(os.path.abspath(os.path.dirname(sys.argv[0])), "sqlmap.py")):
+                self.process = Popen([sys.executable or "python", "sqlmap.py", "--api", "-c", configFile], shell=False, cwd=os.path.join(os.path.abspath(os.path.dirname(sys.argv[0]))), close_fds=not IS_WIN)
+            else:
+                self.process = Popen(["sqlmap", "--api", "-c", configFile], shell=False, close_fds=not IS_WIN)
+        except:
+            self.remove_config_file()
+            raise
+
+    def remove_config_file(self):
+        if self.config_file:
+            try:
+                os.remove(self.config_file)
+            except OSError:
+                pass
+            self.config_file = None
 
     def engine_stop(self):
         if self.process:
             self.process.terminate()
-            return self.process.wait()
+            retVal = self.process.wait()
+            self.remove_config_file()
+            return retVal
         else:
             return None
 
@@ -408,7 +447,9 @@ class Task(object):
         if self.process:
             try:
                 self.process.kill()
-                return self.process.wait()
+                retVal = self.process.wait()
+                self.remove_config_file()
+                return retVal
             except:
                 pass
         return None
@@ -421,7 +462,8 @@ class Task(object):
 
     def engine_get_returncode(self):
         if self.process:
-            self.process.poll()
+            if self.process.poll() is not None:
+                self.remove_config_file()   # Note: contains credentials, cookies, etc.
             return self.process.returncode
         else:
             return None
@@ -444,11 +486,15 @@ class StdDbOut(object):
 
     def write(self, value, status=CONTENT_STATUS.IN_PROGRESS, content_type=None):
         if self.messagetype == "stdout":
+            # Note: otherwise ignored messages (e.g. findings of non-SQL techniques, answered questions) are of interest to the user interfaces
+            if content_type is None and kb.partRun is None and os.environ.get(CONSOLE_LOG_ENV) and isinstance(value, six.string_types) and '\n' in value and value.strip():
+                conf.databaseCursor.execute("INSERT INTO logs VALUES(NULL, ?, ?, ?, ?)", (self.taskid, time.strftime("%X"), CONSOLE_LOG_LEVEL, getUnicode(value.strip("\r\n"))))
+
             # Note: per-target key in multi-target scans, so a later target's COMPLETE row doesn't delete an earlier one's (#2503)
             taskid = "%s-%s" % (self.taskid, kb.reportTaskId) if kb.get("reportTaskId") else self.taskid
             _storeData(conf.databaseCursor, taskid, value, status, content_type)
         else:
-            conf.databaseCursor.execute("INSERT INTO errors VALUES(NULL, ?, ?)", (self.taskid, str(value) if value else ""))
+            conf.databaseCursor.execute("INSERT INTO errors VALUES(NULL, ?, ?)", (self.taskid, getUnicode(value) if value else ""))
 
     def flush(self):
         pass
@@ -465,7 +511,11 @@ class LogRecorder(logging.StreamHandler):
         Record emitted events to IPC database for asynchronous I/O
         communication with the parent process
         """
-        conf.databaseCursor.execute("INSERT INTO logs VALUES(NULL, ?, ?, ?, ?)", (conf.taskid, time.strftime("%X"), record.levelname, str(record.msg % record.args if record.args else record.msg)))
+        message = getUnicode(record.msg % record.args if record.args else record.msg)
+        conf.databaseCursor.execute("INSERT INTO logs VALUES(NULL, ?, ?, ?, ?)", (conf.taskid, time.strftime("%X"), record.levelname, message))
+
+        if record.levelno >= logging.ERROR:  # Note: same as in case of ReportErrorRecorder
+            conf.databaseCursor.execute("INSERT INTO errors VALUES(NULL, ?, ?)", (conf.taskid, message))
 
 class ReportErrorRecorder(logging.Handler):
     def __init__(self, collector):
@@ -480,7 +530,7 @@ class ReportErrorRecorder(logging.Handler):
     def emit(self, record):
         try:
             taskid = kb.get("reportTaskId", REPORT_TASKID)
-            self.collector.execute("INSERT INTO errors VALUES(NULL, ?, ?)", (taskid, str(record.msg % record.args if record.args else record.msg)))
+            self.collector.execute("INSERT INTO errors VALUES(NULL, ?, ?)", (taskid, getUnicode(record.msg % record.args if record.args else record.msg)))
         except Exception:
             pass
 
@@ -497,6 +547,18 @@ def setRestAPILog():
         LOGGER_RECORDER = LogRecorder()
         logger.addHandler(LOGGER_RECORDER)
 
+        if os.environ.get(CONSOLE_LOG_ENV) and not IS_WIN:
+            parent = os.getppid()
+
+            def _watch():                                                  # Note: otherwise, target would be still tested after the user interface gets killed
+                while os.getppid() == parent:
+                    time.sleep(1)
+                os._exit(1)
+
+            thread = threading.Thread(target=_watch, name="watcher")
+            setDaemon(thread)
+            thread.start()
+
 # Generic functions
 def is_admin(token):
     return safeCompareStrings(DataStore.admin_token, token)
@@ -510,6 +572,9 @@ def validate_task_options(taskid, options, caller):
         if key in RESTAPI_UNSUPPORTED_OPTIONS or key in RESTAPI_READONLY_OPTIONS:
             logger.warning("[%s] Unsupported option '%s' provided to %s()" % (taskid, key, caller))
             return "Unsupported option '%s'" % key
+        elif key == "tamper" and re.search(r"[/\\]", "%s" % (options[key],)):  # Note: only those shipped with sqlmap (others are arbitrary local code)
+            logger.warning("[%s] Custom tamper script provided to %s()" % (taskid, caller))
+            return "Unsupported value for option '%s'" % key
         elif key not in DataStore.tasks[taskid].options:
             logger.warning("[%s] Unknown option '%s' provided to %s()" % (taskid, key, caller))
             return "Unknown option '%s'" % key
@@ -557,6 +622,11 @@ def security_headers(json_header=True):
 # HTTP Status Code functions #
 ##############################
 
+@return_error(400)  # Bad Request (e.g. malformed JSON in the request body)
+def error400(error=None):
+    security_headers()
+    return jsonize({"success": False, "message": "Invalid JSON options"})
+
 @return_error(401)  # Access Denied
 def error401(error=None):
     security_headers(False)
@@ -581,7 +651,7 @@ def error500(error=None):
 # Auxiliary #
 #############
 
-@get('/error/401')
+@route('/error/401', method="ANY")
 def path_401():
     response.status = 401
     return response
@@ -686,6 +756,10 @@ def option_get(taskid):
 
     options = request.json or []
     results = {}
+
+    if not isinstance(options, (list, dict)) or not all(isinstance(_, six.string_types) for _ in options):
+        logger.warning("[%s] Invalid JSON options provided to option_get()" % taskid)
+        return jsonize({"success": False, "message": "Invalid JSON options"})
 
     for option in options:
         if option in DataStore.tasks[taskid].options:
@@ -842,7 +916,7 @@ def scan_log_limited(taskid, start, end):
         logger.warning("[%s] Invalid task ID provided to scan_log_limited()" % taskid)
         return jsonize({"success": False, "message": "Invalid task ID"})
 
-    if not start.isdigit() or not end.isdigit() or int(end) < int(start):
+    if not all(re.search(r"\A[0-9]{1,18}\Z", _) for _ in (start, end)) or int(end) < int(start):  # Note: up to the range of SQLite's INTEGER
         logger.warning("[%s] Invalid start or end value provided to scan_log_limited()" % taskid)
         return jsonize({"success": False, "message": "Invalid start or end value, must be digits"})
 
@@ -898,7 +972,7 @@ def download(taskid, target, filename):
             content = f.read()
         return jsonize({"success": True, "file": encodeBase64(content, binary=False)})
     else:
-        logger.warning("[%s] File does not exist %s" % (taskid, target))
+        logger.warning("[%s] File does not exist (%s)" % (taskid, target))
         return jsonize({"success": False, "message": "File does not exist"})
 
 @get("/version")
@@ -909,6 +983,21 @@ def version(token=None):
 
     logger.debug("Fetched version (%s)" % ("admin" if is_admin(token) else request.remote_addr))
     return jsonize({"success": True, "version": VERSION_STRING.split('/')[-1], "api_version": int(RESTAPI_VERSION.split(".")[0])})
+
+class _RequestHandler(WSGIRequestHandler):
+    timeout = RESTAPI_CLIENT_TIMEOUT  # Note: otherwise a single inactive connection blocks everybody else
+
+    def address_string(self):
+        return self.client_address[0]
+
+    def log_message(self, *args, **kwargs):
+        pass
+
+    def handle(self):
+        try:
+            WSGIRequestHandler.handle(self)
+        except socket.timeout:
+            pass
 
 def server(host=RESTAPI_DEFAULT_ADDRESS, port=RESTAPI_DEFAULT_PORT, adapter=RESTAPI_DEFAULT_ADAPTER, username=None, password=None, database=None):
     """
@@ -953,13 +1042,14 @@ def server(host=RESTAPI_DEFAULT_ADDRESS, port=RESTAPI_DEFAULT_PORT, adapter=REST
         elif adapter == "eventlet":
             import eventlet
             eventlet.monkey_patch()
-        logger.debug("Using adapter '%s' to run bottle" % adapter)
-        run(host=host, port=port, quiet=True, debug=True, server=adapter)
-    except socket.error as ex:
+        logger.debug("Using adapter '%s' to run Bottle" % adapter)
+        run(host=host, port=port, quiet=True, debug=True, server=adapter, **({"handler_class": _RequestHandler} if adapter == "wsgiref" else {}))
+    except (socket.error, OverflowError) as ex:                            # Note: e.g. no permissions, unknown host or an invalid port
         if "already in use" in getSafeExString(ex):
             logger.error("Address already in use ('%s:%s')" % (host, port))
         else:
-            raise
+            logger.critical("unable to run the server at '%s:%s' ('%s')" % (host, port, getSafeExString(ex)))
+        return False
     except ImportError:
         if adapter.lower() not in server_names:
             errMsg = "Adapter '%s' is unknown. " % adapter
@@ -968,14 +1058,24 @@ def server(host=RESTAPI_DEFAULT_ADDRESS, port=RESTAPI_DEFAULT_PORT, adapter=REST
             errMsg = "Server support for adapter '%s' is not installed on this system " % adapter
             errMsg += "(Note: you can try to install it with 'apt install python-%s' or 'pip%s install %s')" % (adapter, '3' if six.PY3 else "", adapter)
         logger.critical(errMsg)
+        return False
+    finally:
+        DataStore.current_db.disconnect()
 
-def _client(url, options=None):
+        # Note: still running scans (if any) are writing to it
+        if not database and not any(_.engine_process() and not _.engine_has_terminated() for _ in DataStore.tasks.values()):
+            try:
+                os.remove(Database.filepath)
+            except OSError:
+                pass
+
+def _client(url, options=None, check=False):
     logger.debug("Calling '%s'" % url)
     try:
         headers = {"Content-Type": "application/json"}
 
         if options is not None:
-            data = getBytes(jsonize(options))
+            data = getBytes(jsonize(options), unsafe=False)
         else:
             data = None
 
@@ -985,10 +1085,10 @@ def _client(url, options=None):
         req = _urllib.request.Request(url, data, headers)
         response = _urllib.request.urlopen(req)
         text = getText(response.read())
-    except:
-        if options:
-            logger.error("Failed to load and parse %s" % url)
-        raise
+    except Exception as ex:
+        if check:
+            raise
+        text = jsonize({"success": False, "message": "Failed to load and parse '%s' (%s)" % (url, getSafeExString(ex))})  # Note: (e.g.) stopped server must not end the whole client session
     return text
 
 def client(host=RESTAPI_DEFAULT_ADDRESS, port=RESTAPI_DEFAULT_PORT, username=None, password=None):
@@ -1011,21 +1111,21 @@ def client(host=RESTAPI_DEFAULT_ADDRESS, port=RESTAPI_DEFAULT_PORT, username=Non
     logger.info("Starting REST API client to '%s'..." % addr)
 
     try:
-        _client(addr)
+        _client(addr, check=True)
     except Exception as ex:
         if not isinstance(ex, _urllib.error.HTTPError) or ex.code == _http_client.UNAUTHORIZED:
             errMsg = "There has been a problem while connecting to the "
             errMsg += "REST API server at '%s' " % addr
             errMsg += "(%s)" % getSafeExString(ex)
             logger.critical(errMsg)
-            return
+            return False
 
     commands = ("help", "new", "use", "data", "log", "status", "option", "stop", "kill", "list", "flush", "version", "exit", "bye", "quit")
     colors = ('red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'lightgrey', 'lightred', 'lightgreen', 'lightyellow', 'lightblue', 'lightmagenta', 'lightcyan')
     autoCompletion(AUTOCOMPLETE_TYPE.API, commands=commands)
 
     taskid = None
-    logger.info("Type 'help' or '?' for list of available commands")
+    logger.info("Type 'help' or '?' for a list of available commands")
 
     while True:
         try:
@@ -1133,7 +1233,7 @@ def client(host=RESTAPI_DEFAULT_ADDRESS, port=RESTAPI_DEFAULT_PORT, username=Non
         elif command in ("help", "?"):
             msg = "help           Show this help message\n"
             msg += "new ARGS       Start a new scan task with provided arguments (e.g. 'new -u \"https://sekumart.sekuripy.hr/product.php?id=1\"')\n"
-            msg += "use TASKID     Switch current context to different task (e.g. 'use c04d8c5c7582efb4')\n"
+            msg += "use TASKID     Switch current context to a different task (e.g. 'use c04d8c5c7582efb4')\n"
             msg += "data           Retrieve and show data for current task\n"
             msg += "log            Retrieve and show log for current task\n"
             msg += "status         Retrieve and show status for current task\n"

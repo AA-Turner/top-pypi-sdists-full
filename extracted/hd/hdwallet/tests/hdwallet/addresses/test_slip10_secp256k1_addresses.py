@@ -611,3 +611,28 @@ def test_p2tr_address_leading_zero_bytes():
     assert hd.address("P2TR") == P2TRAddress.encode(hd.public_key())
     assert hd.address("P2TR").startswith("bc1p")
     assert hd.address("P2WPKH").startswith("bc1q")
+
+
+@pytest.mark.parametrize("suffix", [" ", "\n", "\t"])
+def test_icon_address_rejects_whitespace(data, suffix):
+    address = data["addresses"]["SLIP10-Secp256k1"]["addresses"]["Icon"]["compressed"]["encode"]
+    with pytest.raises(ValueError):
+        IconAddress.decode(address=address + suffix)
+    with pytest.raises(ValueError):
+        IconAddress.decode(address=address[:2] + suffix + address[2:])
+
+
+# Non-hex addresses must fail even when their letters are cased as a valid EIP-55 checksum
+@pytest.mark.parametrize("body", [
+    EthereumAddress.checksum_encode("g" * 40),
+    EthereumAddress.checksum_encode("z" * 40),
+    "!" * 40,
+    EthereumAddress.checksum_encode("d0922970a0d10b34833d306246258260cc51ffb" + "g")
+])
+def test_ethereum_address_rejects_non_hex(body):
+    with pytest.raises(ValueError):
+        EthereumAddress.decode(address="0x" + body)
+    with pytest.raises(ValueError):
+        EthereumAddress.decode(address="0x" + body, skip_checksum_encode=True)
+    with pytest.raises(ValueError):
+        XinFinAddress.decode(address="xdc" + body)

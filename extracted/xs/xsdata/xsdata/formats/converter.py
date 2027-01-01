@@ -2,9 +2,7 @@ import abc
 import base64
 import binascii
 import math
-import re
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from enum import Enum, EnumMeta
@@ -24,6 +22,7 @@ from xsdata.models.datatype import (
     XmlPeriod,
     XmlTime,
 )
+from xsdata.models.enums import Namespace
 from xsdata.utils import collections, namespaces, text
 
 
@@ -94,9 +93,11 @@ class ConverterFactory:
             The converted value
         """
         for data_type in types:
-            with suppress(ConverterError):
+            try:
                 instance = self.type_converter(data_type)
                 return instance.deserialize(value, data_type=data_type, **kwargs)
+            except ConverterError:
+                continue
 
         type_names = " | ".join(tp.__name__ for tp in types)
         raise ConverterError(f"`{value}` is not a valid `{type_names}`")
@@ -104,7 +105,7 @@ class ConverterFactory:
     def serialize(self, value: Any, **kwargs: Any) -> Any:
         """Convert the given value to string.
 
-        If the value is a list assume the value is a list of tokens.
+        If the value is a list or a tuple assume it's a list of tokens.
 
         Args:
             value: The input value
@@ -117,7 +118,7 @@ class ConverterFactory:
         if value is None:
             return None
 
-        if isinstance(value, list):
+        if collections.is_array(value):
             return " ".join(self.serialize(val, **kwargs) for val in value)
 
         instance = self.value_converter(value)
@@ -200,9 +201,10 @@ class ConverterFactory:
         Returns:
             A converter instance
         """
-        with suppress(KeyError):
-            # Quick in and out, without checking the whole mro.
-            return self.registry[data_type]
+        # Quick in and out, without checking the whole mro.
+        converter = self.registry.get(data_type)
+        if converter is not None:
+            return converter
 
         if isinstance(data_type, EnumMeta):
             return self.registry[Enum]
@@ -320,6 +322,22 @@ class BoolConverter(Converter):
         return "true" if value else "false"
 
 
+def validate_number(value: Any) -> None:
+    """Reject the number forms that only python has.
+
+    int(), float() and Decimal() also accept underscores and
+    the digits of other scripts, the xs types don't.
+
+    Args:
+        value: The input value
+
+    Raises:
+        ConverterError: if the value is a string with such a form.
+    """
+    if isinstance(value, str) and ("_" in value or not value.isascii()):
+        raise ConverterError(f"Invalid number literal '{value}'")
+
+
 class IntConverter(Converter):
     """An int converter."""
 
@@ -336,6 +354,8 @@ class IntConverter(Converter):
         Raises:
             ConverterError: on value or type errors.
         """
+        validate_number(value)
+
         try:
             return int(value)
         except (ValueError, TypeError) as e:
@@ -372,6 +392,8 @@ class FloatConverter(Converter):
         Raises:
             ConverterError: on value errors.
         """
+        validate_number(value)
+
         try:
             return float(value)
         except ValueError as e:
@@ -421,7 +443,7 @@ class BytesConverter(Converter):
 
         try:
             fmt = kwargs.get("format")
-            value = re.sub(r"\s+", "", value)
+            value = "".join(value.split())
 
             if fmt == "base16":
                 return binascii.unhexlify(value)
@@ -475,6 +497,8 @@ class DecimalConverter(Converter):
         Raises:
             ConverterError: on InvalidOperation errors.
         """
+        validate_number(value)
+
         try:
             return Decimal(value)
         except InvalidOperation:
@@ -595,7 +619,9 @@ class QNameConverter(Converter):
         else:
             prefix, name = text.split(value, ":")
             uri = ns_map.get(prefix) if ns_map else None
-            if prefix and not uri:
+            if prefix == Namespace.XML.prefix:
+                uri = Namespace.XML.uri
+            elif prefix and not uri:
                 raise ConverterError(f"Unknown namespace prefix: `{prefix}`")
 
         if " " in name or not namespaces.is_ncname(name):
@@ -637,9 +663,12 @@ class EnumConverter(Converter):
 
         if collections.is_array(value):
             values = value
-        elif isinstance(value, str):
-            value = value.strip()
-            values = value.split()
+        elif isinstance(value, str) and data_type.__members__:
+            try:
+                return data_type(value)
+            except ValueError:
+                value = value.strip()
+                values = value.split()
         else:
             values = [value]
 

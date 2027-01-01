@@ -17,6 +17,7 @@
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
 #include "doppler/awgn/awgn_core.h"
 #include "doppler/ccsds/ccsds_415.h"
+#include "doppler/ccsds/ccsds_415_frame.h"
 #include "doppler/costas/costas_core.h"
 #include "doppler/despreader/despreader_core.h"
 #include "doppler/dll/dll_core.h"
@@ -26,6 +27,7 @@
 #include "doppler/symsync/symsync_core.h"
 #include "dp_dsss_test.h"
 #include "dp_rng_test.h"
+#include "dp_s415_test.h"
 #include "dp_test.h"
 #include "jm_bench.h"
 #include <math.h>
@@ -142,7 +144,7 @@ air_make (double fc)
     return 1;
   const double period
       = DP_CCSDS_415_SF * DP_CCSDS_415_FS / dp_ccsds_415_chip_rate (fc);
-  const double per_sym = DP_CCSDS_415_FS / DP_CCSDS_415_SYM;
+  const double per_sym = DP_CCSDS_415_FS / DP_CCSDS_415_SYM_TEST;
   size_t       periods = 0, symbols = 0;
   double       off = 1.0;
   for (size_t k = 60; k <= AIR_PERIODS; k++)
@@ -165,10 +167,10 @@ air_make (double fc)
   for (size_t i = 0; i < symbols; i++)
     bits[i] = dp_bit (&rng);
   dp_awgn_state_t *g = dp_awgn_create (
-      4164u,
-      dp_awgn_amplitude_for_snr (
-          (float)(dp_ccsds_415_cn0 (10.0) - 10.0 * log10 (DP_CCSDS_415_FS)),
-          1.0f));
+      4164u, dp_awgn_amplitude_for_snr (
+                 (float)(dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST)
+                         - 10.0 * log10 (DP_CCSDS_415_FS)),
+                 1.0f));
   if (!g || dp_awgn_generate (g, air_n, air, air_n) != air_n)
     return 0;
   dp_awgn_destroy (g);
@@ -218,10 +220,12 @@ tuned_make (double fc)
   tuned_t *u = calloc (1, sizeof *u);
   if (!u)
     return NULL;
-  u->rx = dp_async_dsss_receiver_create_ccsds415 (
-      gold, DP_CCSDS_415_SF, fc, 0.0, true, DP_CCSDS_415_FS, true, NULL);
+  u->rx = dp_s415_build (gold, fc, 0.0, true, DP_CCSDS_415_FS,
+                         DP_CCSDS_415_SYM_TEST, true,
+                         dp_ccsds_415_frame_default (), NULL);
   if (!u->rx
-      || dp_async_dsss_receiver_seed (u->rx, 0.0, 0.0, dp_ccsds_415_cn0 (10.0))
+      || dp_async_dsss_receiver_seed (
+             u->rx, 0.0, 0.0, dp_ccsds_415_cn0 (10.0, DP_CCSDS_415_SYM_TEST))
              != DP_OK)
     return NULL;
   for (int k = 0; k < 90; k++)

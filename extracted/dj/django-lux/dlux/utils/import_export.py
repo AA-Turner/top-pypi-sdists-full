@@ -1,0 +1,652 @@
+"""dlux.utils.import_export — System-settings export/import payload handling.
+
+Split from the original ``dlux/utils.py`` (kept intact, inert).
+"""
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+from copy import deepcopy
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+import inspect
+from pathlib import Path
+import unicodedata
+from django import forms
+from django.apps import apps
+from django.conf import settings
+from django.contrib.messages import constants as messages
+from django.db import models as dj_models, transaction
+from django.db.models import ManyToManyRel, Q
+from django.db.models.fields.files import FieldFile
+from django.db.models.fields.related import ManyToManyField
+from django.forms import modelform_factory
+from django.http import JsonResponse
+from django.core.mail import EmailMessage, get_connection, send_mail
+from django.core.exceptions import FieldDoesNotExist
+from django.utils.module_loading import import_string
+from ..system.constants import (
+    DEFAULT_HOME_URL,
+    JSON_ONLY_LAYOUT_KEYS,
+    DEFAULT_NAVBAR_MODE,
+    DEFAULT_SIDEBAR_COLLAPSE_MODE,
+    DEFAULT_SIDEBAR_DENSITY,
+    DEFAULT_TABLE_DENSITY,
+    EMAIL_CONFIG_RESULT_FIELDS,
+    REGISTRATION_ACTIVATION_AUTO_LOGIN,
+    REGISTRATION_ACTIVATION_VALUES,
+    REGISTRATION_METHOD_VALUES,
+    NAVBAR_MODE_VALUES,
+    SIDEBAR_COLLAPSE_MODE_VALUES,
+    SIDEBAR_DENSITY_VALUES,
+    TABLE_DENSITY_VALUES,
+    THEME_PICKER_LOCATION_VALUES,
+    TITLEBAR_ALIGN_VALUES,
+    TITLEBAR_HEIGHT_VALUES,
+    TITLEBAR_HOME_SHAPE_VALUES,
+    TITLEBAR_LOGO_TREATMENT_SHAPE_VALUES,
+    TITLEBAR_LOGO_TREATMENT_VALUES,
+    TITLEBAR_SIZE_VALUES,
+    TITLEBAR_SURFACE_VALUES,
+)
+from ..fonts import DEFAULT_FONT_SLUG, get_builtin_fonts
+from ..themes import is_valid_theme, normalize_allowed_themes
+from ..translations import get_current_language_code, get_strings
+from ..system.normalizers import email_config_fingerprint
+from ..system.registry import get_exportable_settings, get_import_aliases
+# try-except for django_filters as it might not be installed (though likely is)
+try:
+    import django_filters
+except ImportError:
+    django_filters = None
+
+# ── intra-package imports (shared + feature deps) ──
+from .common import _coerce_import_bool
+from .config import (
+    expand_system_config_groups,
+    normalize_allowed_fonts,
+    normalize_auth_config,
+    normalize_backup_config,
+    normalize_client_ip_config,
+    normalize_default_fonts,
+    normalize_email_config,
+    normalize_extra_config,
+    normalize_homepage_config,
+    normalize_layout_config,
+    normalize_log_config,
+    normalize_login_config,
+    normalize_profile_config,
+    normalize_notification_config,
+    normalize_search_config,
+    normalize_system_names,
+    normalize_titlebar_config,
+)
+from .localization import _normalize_language_code, normalize_language_catalog
+
+SYSTEM_SETTINGS_EXPORT_FORMAT = 'django-lux.system-settings'
+
+SYSTEM_SETTINGS_EXPORT_VERSION = 1
+
+SYSTEM_SETTINGS_EXPORT_FIELDS = get_exportable_settings()
+
+SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_APPLIED = 'applied'
+SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_CONFIGURED = 'configured'
+SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_MISSING = 'missing'
+SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_SKIPPED = 'skipped'
+
+# System Import Export - Helper extracts portable names from file fields.
+def _field_file_name(value):
+    if isinstance(value, FieldFile):
+        return value.name or ''
+    return str(value or '')
+
+# System Import Export - Function serializes DB-backed settings for transport.
+def export_system_settings_payload(instance=None):
+    """Return a portable JSON payload for DB-backed setup settings."""
+    from ..discovery import sanitize_navbar_config, sanitize_sidebar_config
+
+    if instance is None:
+        SystemSettings = apps.get_model('dlux', 'SystemSettings')
+        instance = SystemSettings.load()
+
+    from dlux import __version__
+
+    data = {}
+    auth_export = normalize_auth_config(getattr(instance, 'auth_config', None) or {})
+    layout_export = normalize_layout_config(getattr(instance, 'layout_config', None) or {})
+    from ..system.constants import TABLE_CONFIG_KEYS
+    asset_fields = {
+        'logo': 'logo_asset',
+        'favicon': 'favicon_asset',
+        'login_logo': 'login_logo_asset',
+        'login_background': 'login_background_asset',
+    }
+    for field_name in SYSTEM_SETTINGS_EXPORT_FIELDS:
+        if field_name in (
+            'email_2fa',
+            'forgot_password_enabled',
+            'prevent_multiple_active_sessions',
+            'login_lockout_enabled',
+            'login_lockout_threshold',
+            'login_lockout_window_minutes',
+            'login_lockout_duration_minutes',
+            'enforce_strong_passwords',
+            'strong_password_min_length',
+            'purge_session_on_exit',
+            'captcha_enabled',
+            'inactivity_timeout_enabled',
+            'inactivity_timeout_minutes',
+            'email_code_lifetime_minutes',
+            'email_code_max_attempts',
+            'email_code_resend_cooldown_seconds',
+        ):
+            # These toggles/knobs are stored in the consolidated auth_config JSON
+            # field; keep exporting them as flat keys for backward-compatible
+            # import files.
+            value = auth_export.get(field_name)
+        elif field_name in TABLE_CONFIG_KEYS:
+            value = getattr(instance, field_name)
+        elif field_name in JSON_ONLY_LAYOUT_KEYS:
+            # No legacy column for these: export them from layout_config.
+            value = layout_export.get(field_name)
+        elif field_name in asset_fields:
+            asset = getattr(instance, asset_fields[field_name], None)
+            value = getattr(asset, 'file', None)
+            if not value and field_name in {'logo', 'favicon'}:
+                value = getattr(instance, field_name, None)
+        else:
+            value = getattr(instance, field_name, None)
+        if field_name in asset_fields:
+            data[field_name] = _field_file_name(value)
+        elif field_name == 'languages':
+            data[field_name] = normalize_language_catalog(value)
+        elif field_name == 'system_names':
+            data[field_name] = normalize_system_names(value)
+        elif field_name == 'sidebar_config':
+            data[field_name] = sanitize_sidebar_config(value, allow_system_items=True)
+        elif field_name == 'navbar_config':
+            data[field_name] = sanitize_navbar_config(value)
+        elif field_name == 'log_config':
+            data[field_name] = normalize_log_config(value)
+        elif field_name == 'profile_config':
+            data[field_name] = normalize_profile_config(value)
+        elif field_name == 'backup_config':
+            data[field_name] = normalize_backup_config(value)
+        elif field_name == 'extra_config':
+            from ..system.weather import portable_extra_config
+            data[field_name] = portable_extra_config(normalize_extra_config(value))
+        elif field_name == 'email_config':
+            data[field_name] = normalize_email_config(value, redact_secret=True)
+        elif field_name == 'client_ip_config':
+            data[field_name] = normalize_client_ip_config(value)
+        elif field_name == 'homepage_config':
+            data[field_name] = normalize_homepage_config(value)
+        elif field_name == 'titlebar_config':
+            data[field_name] = normalize_titlebar_config(value)
+        elif field_name == 'search_config':
+            data[field_name] = normalize_search_config(value)
+        elif field_name == 'notification_config':
+            data[field_name] = normalize_notification_config(value)
+        elif field_name == 'login_config':
+            data[field_name] = normalize_login_config(value)
+        elif field_name == 'allowed_themes':
+            data[field_name] = list(normalize_allowed_themes(value))
+        elif field_name == 'allowed_fonts':
+            data[field_name] = list(normalize_allowed_fonts(value))
+        elif field_name == 'default_fonts':
+            data[field_name] = normalize_default_fonts(value, allowed_fonts=getattr(instance, 'allowed_fonts', None))
+        else:
+            data[field_name] = deepcopy(value)
+
+    return {
+        'format': SYSTEM_SETTINGS_EXPORT_FORMAT,
+        'version': SYSTEM_SETTINGS_EXPORT_VERSION,
+        'dlux_version': __version__,
+        'settings': data,
+    }
+
+# A config export is small. Anything much larger is not one, and parsing it
+# would only waste memory before failing.
+SYSTEM_SETTINGS_IMPORT_MAX_BYTES = 2 * 1024 * 1024
+
+
+class SettingsImportError(ValueError):
+    """An uploaded settings file that cannot be imported. ``code`` names the
+    translated message: ``too_large``, ``invalid_json``, ``broken_text`` or ``invalid_file``."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f'non-finite number {text}')
+    return value
+
+
+def _refuse_constant(name):
+    raise ValueError(f'{name} is not JSON')
+
+
+def _refuse_broken_text(payload):
+    """Half of an emoji and NUL are valid JSON that no page and no PostgreSQL column can hold."""
+    waiting = [payload]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, dict):
+            waiting.extend(item)
+            waiting.extend(item.values())
+        elif isinstance(item, list):
+            waiting.extend(item)
+        elif isinstance(item, str) and ('\0' in item or any('\ud800' <= char <= '\udfff' for char in item)):
+            raise SettingsImportError('broken_text')
+
+
+def read_system_settings_import(raw):
+    """Parse and normalize an uploaded settings file (bytes or text).
+
+    Raises ``SettingsImportError`` for every file it cannot import: too large,
+    not UTF-8 JSON (a UTF-8 byte-order mark is allowed), NaN or infinite numbers,
+    nesting deep enough to exhaust the parser, a character no page can show, or not
+    a settings payload.
+    """
+    if isinstance(raw, str):
+        raw = raw.encode('utf-8')
+    raw = raw or b''
+    if len(raw) > SYSTEM_SETTINGS_IMPORT_MAX_BYTES:
+        raise SettingsImportError('too_large')
+    try:
+        payload = json.loads(
+            raw.decode('utf-8-sig') or '{}',
+            parse_constant=_refuse_constant,
+            parse_float=_finite_float,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise SettingsImportError('invalid_json') from exc
+    _refuse_broken_text(payload)
+    try:
+        return payload, normalize_system_settings_import_payload(payload)
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise SettingsImportError('invalid_file') from exc
+
+
+def settings_import_error_message(error, strings):
+    return {
+        'too_large': strings.get('settings_import_too_large', 'That file is too large to be a settings export.'),
+        'invalid_json': strings.get('settings_import_invalid_json', 'That file is not valid JSON.'),
+        'broken_text': strings.get('settings_import_broken_text', 'That file holds a character that cannot be shown, such as half of an emoji.'),
+    }.get(error.code) or strings.get('settings_import_invalid_file', 'That file is not a settings export.')
+
+
+def _setting_may_be_empty(field_name):
+    try:
+        return apps.get_model('dlux', 'SystemSettings')._meta.get_field(field_name).null
+    except FieldDoesNotExist:
+        return False
+
+
+# System Import Export - Function validates exported or raw settings payloads.
+def normalize_system_settings_import_payload(payload, *, drop_unknown_routes=True):
+    """Validate and normalize an exported setup payload or a direct settings dict.
+
+    ``drop_unknown_routes=False`` is for this project's own settings (a form save, a
+    revert): the menus keep entries they do not draw until somebody removes them.
+    """
+    from ..discovery import sanitize_navbar_config, sanitize_sidebar_config
+
+    if not isinstance(payload, dict):
+        raise ValueError("Setup import must be a JSON object.")
+
+    raw_settings = payload.get('settings') if payload.get('format') == SYSTEM_SETTINGS_EXPORT_FORMAT else payload
+    if not isinstance(raw_settings, dict):
+        raise ValueError("Setup import is missing a valid settings object.")
+    original_keys = set(raw_settings)
+    supplied_settings = deepcopy(raw_settings)
+    explicit_homepage_config = any(
+        key in raw_settings for key in ('homepage_config', 'homepage', 'public_homepage')
+    )
+    explicit_search_config = any(
+        key in raw_settings for key in ('search_config', 'search', 'global_search')
+    )
+    raw_settings = expand_system_config_groups(raw_settings)
+    if not explicit_homepage_config:
+        for key in ('homepage_config', 'homepage', 'public_homepage'):
+            raw_settings.pop(key, None)
+        public_keys = {
+            'public_root', 'public_root_split_enabled', 'public_root_url',
+            'public_root_theme', 'public_root_title', 'public_root_meta_description',
+            'public_root_modal_size', 'show_titlebar_on_public', 'show_sidebar_on_public',
+        }
+        allowed_legacy_keys = set(original_keys)
+        if 'public_root_config' in original_keys:
+            allowed_legacy_keys.update(public_keys)
+        for key in {'home_url', *public_keys} - allowed_legacy_keys:
+            raw_settings.pop(key, None)
+    if not explicit_search_config:
+        for key in ('search_config', 'search', 'global_search'):
+            raw_settings.pop(key, None)
+    if not original_keys.intersection({'profile_config', 'profile', 'profile_page', 'onboarding'}):
+        raw_settings.pop('profile_config', None)
+        raw_settings.pop('profile', None)
+    if (
+        explicit_search_config
+        and not original_keys.intersection({'titlebar_config', 'titlebar', 'topbar'})
+    ):
+        raw_settings.pop('titlebar_config', None)
+        raw_settings.pop('titlebar', None)
+
+    normalized = {}
+    for field_name in SYSTEM_SETTINGS_EXPORT_FIELDS:
+        if field_name in raw_settings:
+            normalized[field_name] = deepcopy(raw_settings[field_name])
+    for source_name, target_name in get_import_aliases().items():
+        if target_name not in normalized and source_name in raw_settings:
+            normalized[target_name] = deepcopy(raw_settings[source_name])
+    # null says nothing about a setting that always has a value.
+    normalized = {
+        name: value for name, value in normalized.items() if value is not None or _setting_may_be_empty(name)
+    }
+
+    if 'system_names' in normalized:
+        normalized['system_names'] = normalize_system_names(normalized['system_names'])
+    if 'languages' in normalized:
+        normalized['languages'] = normalize_language_catalog(normalized['languages'])
+    if 'translations_override' in normalized and not isinstance(normalized['translations_override'], dict):
+        normalized['translations_override'] = {}
+    # Imported navigation routinely names routes this project never had or has
+    # since removed. Pruning them here keeps the builders showing only entries
+    # that can actually render.
+    if 'sidebar_config' in normalized:
+        normalized['sidebar_config'] = sanitize_sidebar_config(
+            normalized['sidebar_config'],
+            allow_system_items=True,
+            drop_unknown_routes=drop_unknown_routes,
+        )
+    if 'navbar_config' in normalized:
+        normalized['navbar_config'] = sanitize_navbar_config(
+            normalized['navbar_config'],
+            drop_unknown_routes=drop_unknown_routes,
+        )
+    if 'log_config' in normalized:
+        normalized['log_config'] = normalize_log_config(normalized['log_config'])
+    if 'profile_config' in normalized:
+        normalized['profile_config'] = normalize_profile_config(normalized['profile_config'])
+    if 'backup_config' in normalized:
+        normalized['backup_config'] = normalize_backup_config(normalized['backup_config'])
+    if 'email_config' in normalized:
+        normalized['email_config'] = normalize_email_config(normalized['email_config'], redact_secret=True)
+    if 'client_ip_config' in normalized:
+        normalized['client_ip_config'] = normalize_client_ip_config(normalized['client_ip_config'])
+    if 'homepage_config' in normalized:
+        normalized['homepage_config'] = normalize_homepage_config(normalized['homepage_config'])
+    if 'titlebar_config' in normalized:
+        normalized['titlebar_config'] = normalize_titlebar_config(normalized['titlebar_config'])
+    if 'search_config' in normalized:
+        normalized['search_config'] = normalize_search_config(normalized['search_config'])
+    if 'notification_config' in normalized:
+        normalized['notification_config'] = normalize_notification_config(normalized['notification_config'])
+    if 'login_config' in normalized:
+        normalized['login_config'] = normalize_login_config(normalized['login_config'])
+    if 'extra_config' in normalized:
+        from ..system.weather import portable_extra_config
+        normalized['extra_config'] = portable_extra_config(normalize_extra_config(normalized['extra_config']))
+    if 'tables_config' in normalized:
+        from ..system.table_columns import normalize_tables_config
+        normalized['tables_config'] = normalize_tables_config(normalized['tables_config'])
+    if 'allowed_themes' in normalized:
+        normalized['allowed_themes'] = list(normalize_allowed_themes(normalized['allowed_themes']))
+    if 'allowed_fonts' in normalized:
+        normalized['allowed_fonts'] = list(normalize_allowed_fonts(normalized['allowed_fonts']))
+    if 'default_fonts' in normalized:
+        normalized['default_fonts'] = normalize_default_fonts(
+            normalized['default_fonts'],
+            allowed_fonts=normalized.get('allowed_fonts'),
+        )
+    if 'default_theme' in normalized and not is_valid_theme(normalized['default_theme']):
+        normalized.pop('default_theme', None)
+    if 'theme_picker_location' in normalized and str(normalized['theme_picker_location']) not in THEME_PICKER_LOCATION_VALUES:
+        normalized.pop('theme_picker_location', None)
+    if 'default_table_density' in normalized and normalized['default_table_density'] not in TABLE_DENSITY_VALUES:
+        normalized.pop('default_table_density', None)
+    if 'default_language' in normalized:
+        normalized['default_language'] = _normalize_language_code(normalized['default_language']) or 'en'
+    if 'home_url' in normalized:
+        normalized['home_url'] = str(normalized['home_url'] or '').strip()
+    if 'public_root_url' in normalized:
+        normalized['public_root_url'] = str(normalized['public_root_url'] or '').strip()
+    if (
+        'registration_activation_mode' in normalized
+        and normalized['registration_activation_mode'] not in REGISTRATION_ACTIVATION_VALUES
+    ):
+        normalized.pop('registration_activation_mode', None)
+    if 'registration_method' in normalized and normalized['registration_method'] not in REGISTRATION_METHOD_VALUES:
+        normalized.pop('registration_method', None)
+    for bool_field in (
+        'allow_user_theme_override',
+        'allow_user_font_override',
+        'allow_user_language_override',
+        'email_2fa',
+        'forgot_password_enabled',
+        'prevent_multiple_active_sessions',
+        'login_lockout_enabled',
+        'enforce_strong_passwords',
+        'public_root',
+        'public_root_split_enabled',
+        'show_titlebar_on_public',
+        'show_sidebar_on_public',
+        'public_registration_enabled',
+        'registration_throttle_enabled',
+        'honeypot_enabled',
+        'registration_require_consent',
+        'sticky_table_headers',
+        'resizable_table_columns',
+        'zebra_striping',
+    ):
+        if bool_field in normalized:
+            normalized[bool_field] = _coerce_import_bool(normalized[bool_field])
+    from ..system.settings_patch import retain_import_presence
+    return retain_import_presence(normalized, supplied_settings)
+
+# System Import Export - Function applies normalized settings payloads to SystemSettings.
+def apply_system_settings_import(
+    instance,
+    payload,
+    *,
+    mark_configured=True,
+    commit=True,
+    preserve_email_secret=False,
+    replace_groups=False,
+    keep_email_verification=False,
+    clear_images=False,
+    drop_unknown_routes=True,
+):
+    """Apply supplied keys as a patch; complete forms/snapshot restores may replace groups.
+
+    ``clear_images`` (a revert) also takes away an image the settings had none of.
+    """
+    raw_settings = payload.get('settings') if isinstance(payload, dict) and payload.get('format') == SYSTEM_SETTINGS_EXPORT_FORMAT else payload
+    raw_email_config = None
+    if isinstance(raw_settings, dict):
+        raw_email_config = next((raw_settings[name] for name in ('email_config', 'email', 'mail', 'smtp') if name in raw_settings), None)
+    normalized = normalize_system_settings_import_payload(payload, drop_unknown_routes=drop_unknown_routes)
+    if not instance:
+        raise ValueError("A SystemSettings instance is required.")
+    from ..system.registry import iter_setting_groups
+    from ..system.settings_patch import merge_settings_patch
+    groups = {group.storage_field: group for group in iter_setting_groups()}
+    from ..system.constants import TABLE_CONFIG_KEYS
+
+    for field_name, value in normalized.items():
+        if field_name in {'logo', 'favicon', 'login_logo', 'login_background'}:
+            if value:
+                from ..assets import adopt_storage_asset
+                asset = adopt_storage_asset(str(value))
+                asset_field = {
+                    'logo': 'logo_asset',
+                    'favicon': 'favicon_asset',
+                    'login_logo': 'login_logo_asset',
+                    'login_background': 'login_background_asset',
+                }[field_name]
+                if asset:
+                    setattr(instance, asset_field, asset)
+                    if field_name in {'logo', 'favicon'}:
+                        setattr(instance, field_name, None)
+                elif field_name in {'logo', 'favicon'}:
+                    setattr(instance, field_name, str(value))
+            elif clear_images:
+                setattr(instance, f'{field_name}_asset', None)
+                if field_name in {'logo', 'favicon'}:
+                    setattr(instance, field_name, None)
+        elif field_name == 'extra_config':
+            from ..system.weather import normalize_weather_config
+            existing = normalize_weather_config((instance.extra_config or {}).get('weather'))
+            if not replace_groups:
+                value = merge_settings_patch(instance.extra_config or {}, value)
+            if 'weather' in value:
+                value['weather'] = {**value['weather'], 'encrypted_api_key': existing['encrypted_api_key']}
+            if 'signin' in value:
+                from ..system.signin import with_secrets_of
+                value['signin'] = with_secrets_of(value['signin'], (instance.extra_config or {}).get('signin'))
+            instance.extra_config = value
+        elif field_name == 'email_config':
+            existing = instance.email_config or {}
+            source = value if replace_groups else merge_settings_patch(existing, value)
+            if preserve_email_secret and isinstance(raw_email_config, dict):
+                # A stored password stays behind the environment route too: an
+                # export never carries it, so nothing could bring it back.
+                source['encrypted_password'] = (
+                    raw_email_config.get('encrypted_password') or existing.get('encrypted_password', '')
+                )
+            elif source.get('secret_storage') != 'encrypted_db':
+                source.pop('encrypted_password', None)
+            else:
+                source.setdefault('encrypted_password', existing.get('encrypted_password', ''))
+            # A test email vouches for one connection on this host. The row knows the
+            # latest result for its own; a form or a snapshot may bring back the one
+            # of another connection, a file never does.
+            stored = normalize_email_config(existing)
+            result = {}
+            if email_config_fingerprint(normalize_email_config(source)) == email_config_fingerprint(stored):
+                result = stored
+            elif keep_email_verification and isinstance(raw_email_config, dict):
+                result = raw_email_config
+            source.update({key: result.get(key, '') for key in EMAIL_CONFIG_RESULT_FIELDS})
+            email_config = normalize_email_config(source)
+            if email_config.get('secret_storage') == 'encrypted_db' and not email_config.get('encrypted_password'):
+                email_config['password_configured'] = False
+            instance.email_config = email_config
+        elif field_name == 'allowed_fonts':
+            instance.allowed_fonts = list(normalize_allowed_fonts(value))
+        elif field_name == 'default_fonts':
+            instance.default_fonts = normalize_default_fonts(
+                value,
+                allowed_fonts=normalized.get('allowed_fonts', getattr(instance, 'allowed_fonts', None)),
+            )
+        elif field_name in (
+            'email_2fa',
+            'forgot_password_enabled',
+            'prevent_multiple_active_sessions',
+            'login_lockout_enabled',
+            'enforce_strong_passwords',
+            'purge_session_on_exit',
+            'captcha_enabled',
+            'inactivity_timeout_enabled',
+        ):
+            # Flat auth toggles route into the consolidated auth_config JSON field.
+            auth = dict(getattr(instance, 'auth_config', None) or {})
+            auth[field_name] = _coerce_import_bool(value)
+            instance.auth_config = normalize_auth_config(auth)
+        elif field_name in (
+            'login_lockout_threshold',
+            'login_lockout_window_minutes',
+            'login_lockout_duration_minutes',
+            'strong_password_min_length',
+            'inactivity_timeout_minutes',
+            'email_code_lifetime_minutes',
+            'email_code_max_attempts',
+            'email_code_resend_cooldown_seconds',
+        ):
+            # Flat auth int knobs also route into auth_config; the normalizer
+            # clamps out-of-range values back to the shipped defaults.
+            auth = dict(getattr(instance, 'auth_config', None) or {})
+            auth[field_name] = value
+            instance.auth_config = normalize_auth_config(auth)
+        elif field_name in TABLE_CONFIG_KEYS:
+            setattr(instance, field_name, value)
+        elif field_name in JSON_ONLY_LAYOUT_KEYS:
+            # No legacy column for these: route into layout_config, where the
+            # normalizer validates the value.
+            layout = dict(getattr(instance, 'layout_config', None) or {})
+            layout[field_name] = value
+            instance.layout_config = normalize_layout_config(layout)
+        elif field_name in groups and isinstance(value, dict):
+            merged = value if replace_groups else merge_settings_patch(getattr(instance, field_name, None) or {}, value)
+            setattr(instance, field_name, groups[field_name].normalizer(merged))
+        elif isinstance(value, dict) and isinstance(getattr(instance, field_name, None), dict):
+            setattr(instance, field_name, value if replace_groups else merge_settings_patch(getattr(instance, field_name), value))
+        elif hasattr(instance, field_name):
+            setattr(instance, field_name, value)
+
+    if mark_configured:
+        instance.is_configured = True
+    if commit:
+        instance.save()
+    return instance
+
+# System Import Export - Function resolves the first-launch config.json path.
+def resolve_system_settings_config_json_path(path=None):
+    if path is None:
+        base_dir = getattr(settings, 'BASE_DIR', None)
+        if not base_dir:
+            return None
+        return Path(base_dir) / 'config.json'
+    return Path(path)
+
+
+# System Import Export - Function loads first-launch config.json settings.
+def load_system_settings_config_json(path=None):
+    """Load and normalize BASE_DIR/config.json for first-launch setup bootstrapping."""
+    config_path = resolve_system_settings_config_json_path(path)
+    if config_path is None:
+        return None
+    if not config_path.exists():
+        return None
+    if not config_path.is_file():
+        raise ValueError("config.json exists but is not a file.")
+    try:
+        payload = json.loads(config_path.read_text(encoding='utf-8') or '{}')
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("config.json is not valid JSON.") from exc
+    return normalize_system_settings_import_payload(payload)
+
+
+def bootstrap_system_settings_config_json(path=None):
+    """Apply first-launch config.json once against the authoritative singleton row."""
+    config_path = resolve_system_settings_config_json_path(path)
+    SystemSettings = apps.get_model('dlux', 'SystemSettings')
+    cached_instance = SystemSettings.load()
+
+    with transaction.atomic():
+        instance = (
+            SystemSettings._default_manager
+            .select_for_update()
+            .get(pk=cached_instance.pk)
+        )
+        if getattr(instance, 'is_configured', False):
+            return SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_CONFIGURED, config_path, instance
+
+        if os.environ.get('DLUX_SKIP_CONFIG_IMPORT', '').strip().lower() in {'1', 'true', 'yes', 'on'}:
+            return SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_SKIPPED, config_path, instance
+
+        imported_settings = load_system_settings_config_json(config_path)
+        if imported_settings is None:
+            return SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_MISSING, config_path, instance
+        if not imported_settings:
+            raise ValueError("config.json contains no supported System Settings keys.")
+
+        apply_system_settings_import(instance, imported_settings, mark_configured=True)
+        return SYSTEM_SETTINGS_CONFIG_BOOTSTRAP_APPLIED, config_path, instance

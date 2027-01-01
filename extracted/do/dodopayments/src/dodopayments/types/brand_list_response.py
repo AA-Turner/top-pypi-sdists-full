@@ -11,7 +11,11 @@ __all__ = ["BrandListResponse", "WebsiteDomain", "WebsiteDomainAppeal"]
 
 
 class WebsiteDomainAppeal(BaseModel):
-    """The last appeal of the domain. Null when the domain has no appeal."""
+    """The last appeal of the domain.
+
+    Null when the domain has no appeal, and after a reviewer
+    reopened the domain.
+    """
 
     note: str
     """What the merchant changed after the failed review."""
@@ -58,10 +62,21 @@ class WebsiteDomain(BaseModel):
     status: Literal["draft", "under_review", "on_hold", "approved", "failed"]
     """The review state of a website domain. The order matches the Postgres enum."""
 
+    submitted_urls: List[str]
+    """
+    The pages that the merchant sent, the oldest first, for example
+    `https://cakecoco.com/pricing`. The review is for the full host. Empty for a
+    domain that Dodo Payments found in earlier payments, and for a domain that is
+    older than this field.
+    """
+
     website_domain_id: str
 
     appeal: Optional[WebsiteDomainAppeal] = None
-    """The last appeal of the domain. Null when the domain has no appeal."""
+    """The last appeal of the domain.
+
+    Null when the domain has no appeal, and after a reviewer reopened the domain.
+    """
 
     failure_reason: Optional[str] = None
     """The reason of a failed review."""

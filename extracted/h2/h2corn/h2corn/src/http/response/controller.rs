@@ -1,0 +1,1357 @@
+use std::mem;
+
+#[cfg(test)]
+use crate::bridge;
+use crate::error::{self, ErrorExt as _};
+use crate::http;
+use crate::http::response::actions;
+
+#[derive(Debug)]
+enum ResponseState {
+    WaitingForStart,
+    Started(StartedResponse),
+    WaitingForTrailers {
+        buffered: http::types::ResponseTrailers,
+    },
+    /// The response is already finished on the wire, but the application
+    /// declared trailers and is entitled to send them. A response with no
+    /// content has no trailer section to put them in, so they are consumed
+    /// and discarded — the alternative, closing the stream first, makes a
+    /// well-behaved application's own `send()` fail.
+    DiscardingTrailers,
+    Complete,
+    Aborted,
+}
+
+impl ResponseState {
+    const fn waiting_for_trailers() -> Self {
+        Self::WaitingForTrailers {
+            buffered: http::types::ResponseTrailers::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct StartedResponse {
+    expects_trailers: bool,
+    phase: StartedPhase,
+}
+
+#[derive(Debug)]
+enum StartedPhase {
+    Unsent {
+        start: actions::ResponseStart,
+        payload: ResponsePayload,
+    },
+    Streaming {
+        length_check: Option<StreamLengthCheck>,
+    },
+    Suppressing {
+        start: actions::ResponseStart,
+        mode: SuppressedLengthMode,
+        len: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StreamLengthCheck {
+    expected: usize,
+    sent: usize,
+}
+
+impl StreamLengthCheck {
+    fn record(&mut self, len: usize, final_chunk: bool) -> Result<(), error::H2CornError> {
+        let Some(sent) = self.sent.checked_add(len) else {
+            return error::HttpResponseError::StreamedBodyExceedsContentLength.err();
+        };
+        if sent > self.expected || (final_chunk && sent != self.expected) {
+            return error::HttpResponseError::StreamedBodyLengthMismatch.err();
+        }
+        self.sent = sent;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SuppressedLengthMode {
+    Described,
+    Absent,
+    Zero,
+}
+
+impl SuppressedLengthMode {
+    /// What `Content-Length` should report for a suppressed body.
+    ///
+    /// A `HEAD` or 304 response names the representation a `GET` or a 200
+    /// would have carried, so an application that declared that length keeps
+    /// it: the transmitted length is necessarily zero and is not the value
+    /// being described. A nonempty body gives us a length to infer, but an
+    /// empty body may just mean the application already suppressed it.
+    fn described_len(self, declared: Option<usize>, len: usize) -> Option<usize> {
+        self.content_length(declared.or_else(|| (len != 0).then_some(len)))
+    }
+
+    const fn content_length(self, representation: Option<usize>) -> Option<usize> {
+        match self {
+            Self::Described => representation,
+            Self::Absent => None,
+            Self::Zero => Some(0),
+        }
+    }
+}
+
+/// Whether a response may carry a body, and how its length is framed.
+///
+/// Decided from the request method and the response status together, because
+/// each forbids content for its own reason: a `HEAD` response describes a body
+/// it does not send, while 204 and 205 have no content to describe at all.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ResponsePayload {
+    /// Written as the application sends it.
+    Send,
+    /// Suppressed, with `Content-Length` either describing the body (`HEAD`,
+    /// 304) or absent/zero (`204`, `205`).
+    Suppressed(SuppressedLengthMode),
+}
+
+impl ResponsePayload {
+    const fn resolve(head_only: bool, status: http::types::HttpStatusCode) -> Self {
+        match status.get() {
+            204 => Self::Suppressed(SuppressedLengthMode::Absent),
+            205 => Self::Suppressed(SuppressedLengthMode::Zero),
+            304 => Self::Suppressed(SuppressedLengthMode::Described),
+            _ if head_only => Self::Suppressed(SuppressedLengthMode::Described),
+            _ => Self::Send,
+        }
+    }
+}
+
+pub(crate) struct ResponseController {
+    head_only: bool,
+    supports_response_trailers: bool,
+    state: ResponseState,
+}
+
+/// One unit of response body, whatever it is made of.
+///
+/// Bytes the application produced and a range of a descriptor it handed over
+/// travel the same state machine; only the action they lower to differs. An
+/// empty one of either lowers to nothing at all: a zero-byte DATA frame needs
+/// no flow-control credit, so emitting one would make a final empty range wait
+/// for a `WINDOW_UPDATE` the peer has no reason to send.
+enum BodyPayload {
+    Bytes(actions::ResponseBody),
+    #[cfg(unix)]
+    File(actions::FileSegment),
+}
+
+impl BodyPayload {
+    fn len(&self) -> usize {
+        match self {
+            Self::Bytes(body) => body.len(),
+            #[cfg(unix)]
+            Self::File(segment) => segment.len,
+        }
+    }
+
+    fn into_final_body(self) -> actions::FinalResponseBody {
+        match self {
+            Self::Bytes(body) if body.is_empty() => actions::FinalResponseBody::Empty,
+            Self::Bytes(body) => actions::FinalResponseBody::Bytes(body),
+            #[cfg(unix)]
+            Self::File(segment) if segment.len == 0 => actions::FinalResponseBody::Empty,
+            #[cfg(unix)]
+            Self::File(segment) => actions::FinalResponseBody::File(segment),
+        }
+    }
+
+    fn into_streaming_action(self) -> Option<actions::ResponseAction> {
+        match self {
+            Self::Bytes(body) if body.is_empty() => None,
+            Self::Bytes(body) => Some(actions::ResponseAction::Body(body)),
+            #[cfg(unix)]
+            Self::File(segment) if segment.len == 0 => None,
+            #[cfg(unix)]
+            Self::File(segment) => Some(actions::ResponseAction::File(segment)),
+        }
+    }
+}
+
+impl ResponseController {
+    pub(crate) const fn new(head_only: bool, supports_response_trailers: bool) -> Self {
+        Self {
+            head_only,
+            supports_response_trailers,
+            state: ResponseState::WaitingForStart,
+        }
+    }
+
+    pub(crate) const fn is_complete(&self) -> bool {
+        matches!(self.state, ResponseState::Complete)
+    }
+
+    pub(crate) fn handle_start(
+        &mut self,
+        status: http::types::FinalResponseStatus,
+        headers: http::types::ResponseHeaders,
+        trailers: bool,
+        control: http::header::ResponseConnectionDirective,
+    ) -> Result<(), error::H2CornError> {
+        if !matches!(self.state, ResponseState::WaitingForStart) {
+            return error::HttpResponseError::StartAlreadyReceived.err();
+        }
+        if trailers && !self.supports_response_trailers {
+            return error::HttpResponseError::TrailersNotAdvertised.err();
+        }
+        let payload = ResponsePayload::resolve(self.head_only, status.get());
+        let start = actions::ResponseStart::from_final(status, headers, control);
+        self.state = ResponseState::Started(StartedResponse {
+            expects_trailers: trailers,
+            phase: StartedPhase::Unsent { start, payload },
+        });
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handle_body(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        body: bridge::PayloadBytes,
+        more_body: bool,
+    ) -> Result<(), error::H2CornError> {
+        self.handle_body_with_credit(actions, actions::ResponseBody::new(body), more_body)
+    }
+
+    pub(crate) fn handle_body_with_credit(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        body: actions::ResponseBody,
+        more_body: bool,
+    ) -> Result<(), error::H2CornError> {
+        self.handle_body_payload(
+            actions,
+            BodyPayload::Bytes(body),
+            more_body,
+            error::HttpResponseError::BodyBeforeStart,
+        )
+    }
+
+    /// Admit one unit of response body, whatever it is made of.
+    ///
+    /// `http.response.body` and `http.response.zerocopysend` differ only in
+    /// where their bytes live: both are ordinary body items that may continue
+    /// or complete the response, and both must agree about suppression,
+    /// declared-length accounting, trailers and finalization. Writing that
+    /// state machine twice is what let the two drift apart, so there is one.
+    fn handle_body_payload(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        payload: BodyPayload,
+        more_body: bool,
+        before_start: error::HttpResponseError,
+    ) -> Result<(), error::H2CornError> {
+        let StartedResponse {
+            expects_trailers,
+            phase,
+        } = self.take_started(before_start)?;
+        let final_chunk = !more_body;
+
+        match phase {
+            StartedPhase::Unsent {
+                start,
+                payload: ResponsePayload::Suppressed(mode),
+            } => self.advance_suppressed(
+                actions,
+                start,
+                mode,
+                0,
+                payload.len(),
+                final_chunk,
+                expects_trailers,
+            ),
+            StartedPhase::Suppressing { start, mode, len } => self.advance_suppressed(
+                actions,
+                start,
+                mode,
+                len,
+                payload.len(),
+                final_chunk,
+                expects_trailers,
+            ),
+            StartedPhase::Unsent {
+                start,
+                payload: ResponsePayload::Send,
+            } => {
+                let single = final_chunk && !expects_trailers;
+                // A complete byte string supplies its own framing. A file range
+                // may have been shortened at EOF since the application selected
+                // it, so check the declared length even for a single segment.
+                let mut length_check = if single && matches!(payload, BodyPayload::Bytes(_)) {
+                    None
+                } else {
+                    start
+                        .declared_content_length()
+                        .map(|expected| StreamLengthCheck { expected, sent: 0 })
+                };
+                if let Some(check) = &mut length_check
+                    && let Err(err) = check.record(payload.len(), final_chunk)
+                {
+                    actions.push(actions::ResponseAction::AbortIncomplete);
+                    self.state = ResponseState::Aborted;
+                    return Err(err);
+                }
+                if single {
+                    actions.push(actions::ResponseAction::Final {
+                        start,
+                        body: payload.into_final_body(),
+                    });
+                    self.state = ResponseState::Complete;
+                    return Ok(());
+                }
+                actions.push(actions::ResponseAction::Start {
+                    start,
+                    expects_trailers,
+                    measured_length: None,
+                });
+                if let Some(action) = payload.into_streaming_action() {
+                    actions.push(action);
+                }
+                self.state = finish_or_continue_streaming(
+                    actions,
+                    expects_trailers,
+                    length_check,
+                    final_chunk,
+                );
+                Ok(())
+            },
+            StartedPhase::Streaming { mut length_check } => {
+                if let Some(check) = &mut length_check
+                    && let Err(err) = check.record(payload.len(), final_chunk)
+                {
+                    actions.push(actions::ResponseAction::AbortIncomplete);
+                    self.state = ResponseState::Aborted;
+                    return Err(err);
+                }
+                // An empty item carries no bytes, so it produces no action -- it would
+                // otherwise wait on HTTP/2 flow-control credit that an empty DATA frame
+                // never needs.
+                if let Some(action) = payload.into_streaming_action() {
+                    actions.push(action);
+                }
+                self.state = finish_or_continue_streaming(
+                    actions,
+                    expects_trailers,
+                    length_check,
+                    final_chunk,
+                );
+                Ok(())
+            },
+        }
+    }
+
+    fn advance_suppressed(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        start: actions::ResponseStart,
+        mode: SuppressedLengthMode,
+        previous_len: usize,
+        chunk_len: usize,
+        final_chunk: bool,
+        expects_trailers: bool,
+    ) -> Result<(), error::H2CornError> {
+        // Checked, like the streamed accounting above: saturating here
+        // would let a suppressed response advertise `usize::MAX` instead of
+        // telling the application its lengths do not add up.
+        let Some(len) = previous_len.checked_add(chunk_len) else {
+            actions.push(actions::ResponseAction::AbortIncomplete);
+            self.state = ResponseState::Aborted;
+            return error::HttpResponseError::SuppressedBodyLengthOverflow.err();
+        };
+        self.state = if final_chunk {
+            let content_length = mode.described_len(start.declared_content_length(), len);
+            finish_suppressed(actions, start, content_length, expects_trailers)
+        } else {
+            ResponseState::Started(StartedResponse {
+                expects_trailers,
+                phase: StartedPhase::Suppressing { start, mode, len },
+            })
+        };
+        Ok(())
+    }
+
+    /// Validate the order before reserving credit or opening the file. The
+    /// borrowed controller cannot accept another event during the open.
+    pub(super) fn pathsend(&mut self) -> Result<PendingPath<'_>, error::H2CornError> {
+        let started = self.take_started(error::HttpResponseError::PathsendBeforeStart)?;
+        let StartedPhase::Unsent { start, payload } = started.phase else {
+            self.state = ResponseState::Started(started);
+            return error::HttpResponseError::PathsendMixedWithBody.err();
+        };
+        // If the open fails without a substitute we still owe an error reply.
+        self.state = ResponseState::WaitingForStart;
+        Ok(PendingPath {
+            controller: self,
+            start,
+            payload,
+            expects_trailers: started.expects_trailers,
+        })
+    }
+
+    /// One `http.response.zerocopysend` segment.
+    ///
+    /// Unlike pathsend, which substitutes for the whole body and is terminal,
+    /// this is an ordinary body chunk that happens to live in a file: the spec
+    /// allows it "at any time after the Response Start message but before the
+    /// final Response Body message", mixed with `http.response.body` and
+    /// repeated. So it is the same transition, with a different payload.
+    #[cfg(unix)]
+    pub(crate) fn handle_zerocopysend(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        segment: actions::FileSegment,
+        more_body: bool,
+    ) -> Result<(), error::H2CornError> {
+        self.handle_body_payload(
+            actions,
+            BodyPayload::File(segment),
+            more_body,
+            error::HttpResponseError::ZeroCopySendBeforeStart,
+        )
+    }
+
+    /// Handle an RFC 8297 `http.response.early_hint` event.
+    ///
+    /// ASGI permits hints before `http.response.start`. Also accept them after
+    /// start while final headers are still buffered. A hint does not advance
+    /// the response state or commit a final status.
+    pub(crate) fn handle_early_hint(
+        &self,
+        actions: &mut actions::ResponseActions,
+        links: http::types::EarlyHintLinks,
+    ) {
+        match &self.state {
+            ResponseState::WaitingForStart
+            | ResponseState::Started(StartedResponse {
+                phase: StartedPhase::Unsent { .. } | StartedPhase::Suppressing { .. },
+                ..
+            }) => {
+                actions.push(actions::ResponseAction::EarlyHint(links));
+            },
+            // Once final HEADERS are committed, RFC 9113 §8.1 forbids further
+            // interim HEADERS blocks. Drop the hint without aborting the response.
+            ResponseState::Started(StartedResponse {
+                phase: StartedPhase::Streaming { .. },
+                ..
+            })
+            | ResponseState::WaitingForTrailers { .. }
+            | ResponseState::DiscardingTrailers
+            | ResponseState::Complete
+            | ResponseState::Aborted => {},
+        }
+    }
+
+    pub(crate) fn handle_trailers(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        headers: http::types::ResponseTrailers,
+        more_trailers: bool,
+    ) -> Result<(), error::H2CornError> {
+        if matches!(self.state, ResponseState::DiscardingTrailers) {
+            // Consumed, never written: the response they belong to carries no
+            // content, so there is no trailer section on the wire for them.
+            drop(headers);
+            if !more_trailers {
+                self.state = ResponseState::Complete;
+            }
+            return Ok(());
+        }
+        let ResponseState::WaitingForTrailers { buffered } = &mut self.state else {
+            return error::HttpResponseError::TrailersBeforeBodyCompleted.err();
+        };
+        buffered.append(headers);
+        if !more_trailers {
+            actions.push(actions::ResponseAction::FinishWithTrailers(mem::take(
+                buffered,
+            )));
+            self.state = ResponseState::Complete;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finalize(
+        &mut self,
+        actions: &mut actions::ResponseActions,
+        app_result: Result<(), error::H2CornError>,
+    ) -> Result<(), error::H2CornError> {
+        let state = mem::replace(&mut self.state, ResponseState::Complete);
+        match (state, app_result) {
+            (ResponseState::WaitingForStart, Ok(())) => {
+                actions.push(actions::ResponseAction::InternalError);
+                error::HttpResponseError::AppReturnedWithoutStartingResponse.err()
+            },
+            // A start event is not a commitment: headers stay here until
+            // the first body action, or the end of a suppressed body.
+            (
+                ResponseState::WaitingForStart
+                | ResponseState::Started(StartedResponse {
+                    phase: StartedPhase::Unsent { .. } | StartedPhase::Suppressing { .. },
+                    ..
+                }),
+                Err(err),
+            ) => {
+                actions.push(actions::ResponseAction::InternalError);
+                Err(err)
+            },
+            (
+                ResponseState::Started(StartedResponse {
+                    expects_trailers: false,
+                    phase: StartedPhase::Unsent { start, payload },
+                }),
+                Ok(()),
+            ) => {
+                // An application that sends only `http.response.start` and
+                // returns still described a representation if its status can
+                // carry one: a HEAD or 304 declaring `Content-Length: 7` keeps
+                // it here, exactly as it would had a body event followed.
+                let body = match payload {
+                    ResponsePayload::Suppressed(mode) => actions::FinalResponseBody::Suppressed {
+                        content_length: mode.described_len(start.declared_content_length(), 0),
+                    },
+                    ResponsePayload::Send => actions::FinalResponseBody::Empty,
+                };
+                actions.push(actions::ResponseAction::Final { start, body });
+                Ok(())
+            },
+            (
+                ResponseState::Started(StartedResponse {
+                    expects_trailers: false,
+                    phase: StartedPhase::Suppressing { start, mode, len },
+                }),
+                Ok(()),
+            ) => {
+                let content_length = mode.described_len(start.declared_content_length(), len);
+                self.state = finish_suppressed(actions, start, content_length, false);
+                Ok(())
+            },
+            (ResponseState::Started(_) | ResponseState::WaitingForTrailers { .. }, Ok(())) => {
+                actions.push(actions::ResponseAction::AbortIncomplete);
+                error::HttpResponseError::AppReturnedWithoutCompletingResponse.err()
+            },
+            (ResponseState::Complete, Err(err)) => Err(err),
+            (_, Err(err)) => {
+                actions.push(actions::ResponseAction::AbortIncomplete);
+                Err(err)
+            },
+            _ => Ok(()),
+        }
+    }
+
+    fn take_started(
+        &mut self,
+        err: error::HttpResponseError,
+    ) -> Result<StartedResponse, error::H2CornError> {
+        match mem::replace(&mut self.state, ResponseState::Aborted) {
+            ResponseState::Started(started) => Ok(started),
+            state @ (ResponseState::WaitingForStart
+            | ResponseState::WaitingForTrailers { .. }
+            | ResponseState::DiscardingTrailers
+            | ResponseState::Complete
+            | ResponseState::Aborted) => {
+                self.state = state;
+                err.err()
+            },
+        }
+    }
+}
+
+pub(super) struct PendingPath<'a> {
+    controller: &'a mut ResponseController,
+    start: actions::ResponseStart,
+    payload: ResponsePayload,
+    expects_trailers: bool,
+}
+
+impl PendingPath<'_> {
+    pub(super) fn substitute(
+        self,
+        actions: &mut actions::ResponseActions,
+        status: http::types::HttpStatusCode,
+    ) {
+        let start = actions::ResponseStart::from_final(
+            http::types::FinalResponseStatus::new(status)
+                .expect("pathsend substitutions are final response statuses"),
+            http::types::ResponseHeaders::new(),
+            http::header::ResponseConnectionDirective::default(),
+        );
+        // A 403 or 404 replaces the application's status and representation,
+        // but the request is still a HEAD and the app may still send trailers.
+        self.controller.state = if self.controller.head_only {
+            finish_suppressed(actions, start, None, self.expects_trailers)
+        } else if self.expects_trailers {
+            actions.push(actions::ResponseAction::Start {
+                start,
+                expects_trailers: true,
+                measured_length: None,
+            });
+            ResponseState::waiting_for_trailers()
+        } else {
+            actions.push(actions::ResponseAction::Final {
+                start,
+                body: actions::FinalResponseBody::Empty,
+            });
+            ResponseState::Complete
+        };
+    }
+
+    pub(super) fn send(
+        self,
+        actions: &mut actions::ResponseActions,
+        source: http::pathsend::PathSource,
+        len: usize,
+        credit: Option<http::response::ResponseBytePermit>,
+    ) {
+        let Self {
+            controller,
+            start,
+            payload,
+            expects_trailers,
+        } = self;
+        // Pathsend is the whole representation, not a stream prefix. Its
+        // measured length (including zero) supersedes a stale declaration.
+        if let ResponsePayload::Suppressed(mode) = payload {
+            let content_length = mode.content_length(Some(len));
+            controller.state = finish_suppressed(actions, start, content_length, expects_trailers);
+            return;
+        }
+
+        if expects_trailers {
+            actions.push(actions::ResponseAction::Start {
+                start,
+                expects_trailers: true,
+                measured_length: Some(len),
+            });
+            match source {
+                http::pathsend::PathSource::Buffered(data) => {
+                    if !data.is_empty() {
+                        actions.push(actions::ResponseAction::Body(
+                            actions::ResponseBody::with_credit(data.into(), credit),
+                        ));
+                    }
+                },
+                http::pathsend::PathSource::File(file) => {
+                    actions.push(actions::ResponseAction::File(actions::FileSegment::new(
+                        file, 0, len, credit,
+                    )));
+                },
+            }
+            controller.state = ResponseState::waiting_for_trailers();
+            return;
+        }
+
+        let body = match source {
+            // Preloaded files travel the ordinary body path (vectored
+            // chunk emission downstream); the file is already closed.
+            http::pathsend::PathSource::Buffered(data) if data.is_empty() => {
+                actions::FinalResponseBody::Empty
+            },
+            http::pathsend::PathSource::Buffered(data) => actions::FinalResponseBody::Bytes(
+                actions::ResponseBody::with_credit(data.into(), credit),
+            ),
+            http::pathsend::PathSource::File(file) => {
+                actions::FinalResponseBody::File(actions::FileSegment::new(file, 0, len, credit))
+            },
+        };
+        actions.push(actions::ResponseAction::Final { start, body });
+        controller.state = ResponseState::Complete;
+    }
+}
+
+/// Complete on the wire even if the application still owes trailers. A
+/// chunk terminator or trailer fields would corrupt the next HTTP/1 response.
+fn finish_suppressed(
+    actions: &mut actions::ResponseActions,
+    start: actions::ResponseStart,
+    content_length: Option<usize>,
+    expects_trailers: bool,
+) -> ResponseState {
+    actions.push(actions::ResponseAction::Final {
+        start,
+        body: actions::FinalResponseBody::Suppressed { content_length },
+    });
+    if expects_trailers {
+        ResponseState::DiscardingTrailers
+    } else {
+        ResponseState::Complete
+    }
+}
+
+fn finish_or_continue_streaming(
+    actions: &mut actions::ResponseActions,
+    expects_trailers: bool,
+    length_check: Option<StreamLengthCheck>,
+    final_chunk: bool,
+) -> ResponseState {
+    if final_chunk {
+        if expects_trailers {
+            ResponseState::waiting_for_trailers()
+        } else {
+            actions.push(actions::ResponseAction::Finish);
+            ResponseState::Complete
+        }
+    } else {
+        ResponseState::Started(StartedResponse {
+            expects_trailers,
+            phase: StartedPhase::Streaming { length_check },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind, Write as _};
+    use std::path::{Path, PathBuf};
+
+    use bytes::Bytes;
+
+    use super::ResponseController;
+    use crate::{bridge, error, http};
+
+    fn final_status(status: http::types::HttpStatusCode) -> http::types::FinalResponseStatus {
+        http::types::FinalResponseStatus::new(status).expect("test status is final")
+    }
+
+    fn event_requests_pathsend(
+        controller: &mut ResponseController,
+        actions: &mut http::response::ResponseActions,
+        event: bridge::HttpOutboundEvent,
+    ) -> Result<bool, error::H2CornError> {
+        http::response::driver::handle_http_event_sync(
+            controller,
+            actions,
+            http::app::AdmittedHttpOutboundEvent::unbounded(event),
+        )
+        .map(|path| path.is_some())
+    }
+
+    #[test]
+    fn unary_start_and_final_body_collapse_into_one_final_action() {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        assert!(
+            !event_requests_pathsend(
+                &mut controller,
+                &mut actions,
+                bridge::HttpOutboundEvent::Start {
+                    status: final_status(http::types::status_code::OK),
+                    headers: vec![(
+                        Bytes::from_static(b"x-demo").into(),
+                        Bytes::from_static(b"1").into(),
+                    )],
+                    trailers: false,
+                    directive: http::header::ResponseConnectionDirective::default(),
+                },
+            )
+            .expect("response start is accepted")
+        );
+        assert!(actions.is_empty());
+
+        assert!(
+            !event_requests_pathsend(
+                &mut controller,
+                &mut actions,
+                bridge::HttpOutboundEvent::Body {
+                    body: bridge::PayloadBytes::from(Bytes::from_static(b"hello")),
+                    more_body: false,
+                },
+            )
+            .expect("final body is accepted")
+        );
+        assert!(controller.is_complete());
+        assert_eq!(actions.len(), 1);
+        match actions.pop().expect("final action is buffered") {
+            http::response::ResponseAction::Final { start, body } => {
+                let (status, headers) = start.into_status_headers();
+                assert_eq!(status, http::types::status_code::OK);
+                assert_eq!(headers.len(), 1);
+                assert_eq!(headers[0].0.as_ref(), b"x-demo");
+                assert_eq!(headers[0].1.as_ref(), b"1");
+                match body {
+                    http::response::FinalResponseBody::Bytes(body) => {
+                        assert_eq!(body.as_ref(), b"hello");
+                    },
+                    http::response::FinalResponseBody::Empty
+                    | http::response::FinalResponseBody::File(_)
+                    | http::response::FinalResponseBody::Suppressed { .. } => {
+                        panic!("expected byte-backed final body")
+                    },
+                }
+            },
+            http::response::ResponseAction::Start { .. }
+            | http::response::ResponseAction::Body(_)
+            | http::response::ResponseAction::File(_)
+            | http::response::ResponseAction::Finish
+            | http::response::ResponseAction::FinishWithTrailers(_)
+            | http::response::ResponseAction::EarlyHint(_)
+            | http::response::ResponseAction::InternalError
+            | http::response::ResponseAction::AbortIncomplete => {
+                panic!("expected final response action")
+            },
+        }
+    }
+
+    #[test]
+    fn head_only_responses_complete_without_a_trailer_section() {
+        // A response with no content has no trailer section to put trailers
+        // in. This used to open a streaming body and finish it with
+        // trailers, which HTTP/1 wrote as a chunked terminator and trailer
+        // lines into a response the client reads as bodyless.
+        let mut controller = ResponseController::new(true, true);
+        let mut actions = http::response::ResponseActions::new();
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Start {
+                status: final_status(http::types::status_code::OK),
+                headers: Vec::new(),
+                trailers: true,
+                directive: http::header::ResponseConnectionDirective::default(),
+            },
+        )
+        .expect("response start is accepted");
+        assert!(actions.is_empty());
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Body {
+                body: bridge::PayloadBytes::from(Bytes::from_static(b"hidden")),
+                more_body: false,
+            },
+        )
+        .expect("suppressed head-only body is accepted");
+        // Complete on the wire, but not yet done: the application declared
+        // trailers and must be able to send them without hitting a closed
+        // stream.
+        assert!(!controller.is_complete());
+        assert_eq!(actions.len(), 1);
+        match actions.pop().expect("final action exists") {
+            http::response::ResponseAction::Final { start, body } => {
+                let (status, _headers) = start.into_status_headers();
+                assert_eq!(status, http::types::status_code::OK);
+                // The head still describes the length a GET would return.
+                assert!(matches!(
+                    body,
+                    http::response::FinalResponseBody::Suppressed {
+                        content_length: Some(6)
+                    }
+                ));
+            },
+            http::response::ResponseAction::Start { .. }
+            | http::response::ResponseAction::Body(_)
+            | http::response::ResponseAction::File(_)
+            | http::response::ResponseAction::Finish
+            | http::response::ResponseAction::FinishWithTrailers(_)
+            | http::response::ResponseAction::EarlyHint(_)
+            | http::response::ResponseAction::InternalError
+            | http::response::ResponseAction::AbortIncomplete => {
+                panic!("expected a final action, not a streaming start")
+            },
+        }
+
+        // Trailers the application declared are accepted and dropped: there
+        // is nowhere on the wire for them to go, and refusing them would
+        // fail an application that did nothing wrong.
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Trailers {
+                headers: http::types::ResponseTrailers::try_from(vec![(
+                    Bytes::from_static(b"x-finished").into(),
+                    Bytes::from_static(b"yes").into(),
+                )])
+                .expect("extension trailers are valid"),
+                more_trailers: false,
+            },
+        )
+        .expect("declared trailers are accepted");
+        assert!(controller.is_complete());
+        assert!(actions.is_empty(), "no trailer bytes may reach the wire");
+    }
+
+    #[test]
+    fn head_pathsend_with_declared_trailers_finishes_without_a_trailer_section() {
+        let mut controller = ResponseController::new(true, true);
+        let mut actions = http::response::ResponseActions::new();
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Start {
+                status: final_status(http::types::status_code::OK),
+                headers: Vec::new(),
+                trailers: true,
+                directive: http::header::ResponseConnectionDirective::default(),
+            },
+        )
+        .expect("response start is accepted");
+
+        controller.pathsend().unwrap().send(
+            &mut actions,
+            http::pathsend::PathSource::Buffered(Bytes::from_static(b"hidden")),
+            6,
+            None,
+        );
+
+        assert!(!controller.is_complete());
+        assert!(matches!(
+            actions.pop().expect("pathsend completes on the wire"),
+            http::response::ResponseAction::Final {
+                body: http::response::FinalResponseBody::Suppressed {
+                    content_length: Some(6)
+                },
+                ..
+            }
+        ));
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Trailers {
+                headers: http::types::ResponseTrailers::try_from(vec![(
+                    Bytes::from_static(b"x-finished").into(),
+                    Bytes::from_static(b"yes").into(),
+                )])
+                .expect("extension trailers are valid"),
+                more_trailers: false,
+            },
+        )
+        .expect("declared trailers are discarded");
+        assert!(controller.is_complete());
+        assert!(
+            actions.is_empty(),
+            "suppressed trailers never reach the wire"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::http_types_status_code_no_content(http::types::status_code::NO_CONTENT, None)]
+    #[case::http_types_status_code_not_modified(http::types::status_code::NOT_MODIFIED, Some(6))]
+    fn bodyless_status_pathsend_with_declared_trailers_finishes_without_a_trailer_section(
+        #[case] status: http::types::HttpStatusCode,
+        #[case] expected_len: Option<usize>,
+    ) {
+        let mut controller = ResponseController::new(false, true);
+        let mut actions = http::response::ResponseActions::new();
+
+        controller
+            .handle_start(
+                final_status(status),
+                Vec::new(),
+                true,
+                http::header::ResponseConnectionDirective::default(),
+            )
+            .expect("response start is accepted");
+        controller.pathsend().unwrap().send(
+            &mut actions,
+            http::pathsend::PathSource::Buffered(Bytes::from_static(b"hidden")),
+            6,
+            None,
+        );
+
+        assert!(matches!(
+            actions.pop().expect("pathsend completes on the wire"),
+            http::response::ResponseAction::Final {
+                body: http::response::FinalResponseBody::Suppressed { content_length },
+                ..
+            } if content_length == expected_len
+        ));
+        controller
+            .handle_trailers(&mut actions, http::types::ResponseTrailers::new(), false)
+            .expect("declared trailers are discarded");
+        assert!(controller.is_complete());
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn streaming_body_transition_requires_live_stream_until_finished() {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Start {
+                status: final_status(http::types::status_code::OK),
+                headers: Vec::new(),
+                trailers: false,
+                directive: http::header::ResponseConnectionDirective::default(),
+            },
+        )
+        .expect("response start is accepted");
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Body {
+                body: bridge::PayloadBytes::from(Bytes::from_static(b"partial")),
+                more_body: true,
+            },
+        )
+        .expect("streaming body is accepted");
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Body {
+                body: bridge::PayloadBytes::from(Bytes::new()),
+                more_body: false,
+            },
+        )
+        .expect("final empty body completes the stream");
+        assert!(controller.is_complete());
+    }
+
+    #[test]
+    fn declared_streaming_content_length_requires_exact_final_byte_count() {
+        fn controller() -> ResponseController {
+            let mut controller = ResponseController::new(false, false);
+            controller
+                .handle_start(
+                    final_status(http::types::status_code::OK),
+                    vec![(
+                        Bytes::from_static(b"content-length").into(),
+                        Bytes::from_static(b"3").into(),
+                    )],
+                    false,
+                    http::header::ResponseConnectionDirective::default(),
+                )
+                .expect("start accepts a syntactically valid length");
+            controller
+        }
+
+        let mut exact = controller();
+        let mut actions = http::response::ResponseActions::new();
+        exact
+            .handle_body(&mut actions, Bytes::from_static(b"a").into(), true)
+            .expect("prefix fits");
+        exact
+            .handle_body(&mut actions, Bytes::from_static(b"bc").into(), false)
+            .expect("final byte count matches");
+        assert!(exact.is_complete());
+
+        let mut short = controller();
+        short
+            .handle_body(&mut actions, Bytes::from_static(b"a").into(), true)
+            .expect("prefix fits");
+        assert!(
+            short
+                .handle_body(&mut actions, Bytes::from_static(b"b").into(), false)
+                .is_err()
+        );
+        assert!(matches!(
+            actions.last(),
+            Some(http::response::ResponseAction::AbortIncomplete)
+        ));
+
+        let mut long = controller();
+        assert!(
+            long.handle_body(&mut actions, Bytes::from_static(b"abcd").into(), true)
+                .is_err()
+        );
+        assert!(matches!(
+            actions.last(),
+            Some(http::response::ResponseAction::AbortIncomplete)
+        ));
+    }
+
+    #[test]
+    fn rejected_start_can_be_retried_and_duplicate_start_error_wins() {
+        let mut controller = ResponseController::new(false, false);
+        let start = |controller: &mut ResponseController, trailers| {
+            controller.handle_start(
+                final_status(http::types::status_code::OK),
+                Vec::new(),
+                trailers,
+                http::header::ResponseConnectionDirective::default(),
+            )
+        };
+
+        let error = start(&mut controller, true).expect_err("unadvertised trailers are rejected");
+        assert!(matches!(
+            error.kind(),
+            error::ErrorKind::HttpResponse(error::HttpResponseError::TrailersNotAdvertised)
+        ));
+
+        start(&mut controller, false).expect("a rejected start leaves the controller waiting");
+        let error = start(&mut controller, true).expect_err("a second start is rejected first");
+        assert!(matches!(
+            error.kind(),
+            error::ErrorKind::HttpResponse(error::HttpResponseError::StartAlreadyReceived)
+        ));
+    }
+
+    #[test]
+    fn finalizing_without_start_queues_internal_error_action() {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        let err = controller
+            .finalize(&mut actions, Ok(()))
+            .expect_err("missing start is an app contract error");
+
+        assert!(matches!(
+            err.kind(),
+            error::ErrorKind::HttpResponse(
+                error::HttpResponseError::AppReturnedWithoutStartingResponse
+            )
+        ));
+        assert!(matches!(actions.as_slice(), [
+            http::response::ResponseAction::InternalError
+        ]));
+    }
+
+    #[test]
+    fn pathsend_followed_by_body_is_rejected() {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Start {
+                status: final_status(http::types::status_code::OK),
+                headers: Vec::new(),
+                trailers: false,
+                directive: http::header::ResponseConnectionDirective::default(),
+            },
+        )
+        .expect("response start is accepted");
+        assert!(matches!(
+            event_requests_pathsend(
+                &mut controller,
+                &mut actions,
+                bridge::HttpOutboundEvent::PathSend {
+                    written: None,
+                    path: PathBuf::from("/tmp/demo"),
+                },
+            ),
+            Ok(true)
+        ));
+        let mut file = tempfile::NamedTempFile::new().expect("temp file is created");
+        file.write_all(b"demo").unwrap();
+        controller.pathsend().unwrap().send(
+            &mut actions,
+            http::pathsend::PathSource::File(file.reopen().expect("temp file opens")),
+            4,
+            None,
+        );
+
+        let Err(err) = event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Body {
+                body: bridge::PayloadBytes::from(Bytes::from_static(b"extra")),
+                more_body: false,
+            },
+        ) else {
+            panic!("body after pathsend is invalid");
+        };
+
+        assert!(matches!(
+            err.kind(),
+            error::ErrorKind::HttpResponse(
+                error::HttpResponseError::BodyBeforeStart
+                    | error::HttpResponseError::PathsendMixedWithBody
+            )
+        ));
+        drop(actions);
+    }
+
+    fn start_unary(
+        controller: &mut ResponseController,
+        actions: &mut http::response::ResponseActions,
+    ) {
+        event_requests_pathsend(controller, actions, bridge::HttpOutboundEvent::Start {
+            status: final_status(http::types::status_code::OK),
+            headers: vec![(
+                Bytes::from_static(b"content-type").into(),
+                Bytes::from_static(b"image/png").into(),
+            )],
+            trailers: false,
+            directive: http::header::ResponseConnectionDirective::default(),
+        })
+        .expect("response start is accepted");
+        assert!(actions.is_empty());
+    }
+
+    fn assert_substitute_final_response(
+        actions: &mut http::response::ResponseActions,
+        expected_status: http::types::HttpStatusCode,
+    ) {
+        assert_eq!(actions.len(), 1);
+        match actions.pop().expect("substitute final action is buffered") {
+            http::response::ResponseAction::Final { start, body } => {
+                let (status, headers) = start.into_status_headers();
+                assert_eq!(status, expected_status);
+                assert!(
+                    headers.is_empty(),
+                    "user-supplied headers must be discarded for the substitute",
+                );
+                assert!(matches!(body, http::response::FinalResponseBody::Empty));
+            },
+            http::response::ResponseAction::Start { .. }
+            | http::response::ResponseAction::Body(_)
+            | http::response::ResponseAction::File(_)
+            | http::response::ResponseAction::Finish
+            | http::response::ResponseAction::FinishWithTrailers(_)
+            | http::response::ResponseAction::EarlyHint(_)
+            | http::response::ResponseAction::InternalError
+            | http::response::ResponseAction::AbortIncomplete => {
+                panic!("expected final substitute response action")
+            },
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::missing_file(http::types::status_code::NOT_FOUND)]
+    #[case::unreadable_file(http::types::status_code::FORBIDDEN)]
+    fn pathsend_substitute_emits_clean_error_after_start(
+        #[case] status: http::types::HttpStatusCode,
+    ) {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        start_unary(&mut controller, &mut actions);
+        controller
+            .pathsend()
+            .unwrap()
+            .substitute(&mut actions, status);
+        assert!(controller.is_complete());
+        assert_substitute_final_response(&mut actions, status);
+    }
+
+    #[test]
+    fn pathsend_rejected_before_start() {
+        let mut controller = ResponseController::new(false, false);
+
+        let err = controller
+            .pathsend()
+            .err()
+            .expect("pathsend before start is invalid");
+        assert!(matches!(
+            err.kind(),
+            error::ErrorKind::HttpResponse(error::HttpResponseError::PathsendBeforeStart)
+        ));
+    }
+
+    #[test]
+    fn pathsend_rejected_after_streaming_body() {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Start {
+                status: final_status(http::types::status_code::OK),
+                headers: Vec::new(),
+                trailers: false,
+                directive: http::header::ResponseConnectionDirective::default(),
+            },
+        )
+        .expect("response start is accepted");
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Body {
+                body: bridge::PayloadBytes::from(Bytes::from_static(b"partial")),
+                more_body: true,
+            },
+        )
+        .expect("streaming body is accepted");
+        actions.clear();
+
+        let err = controller
+            .pathsend()
+            .err()
+            .expect("substituting after body is invalid");
+        assert!(matches!(
+            err.kind(),
+            error::ErrorKind::HttpResponse(error::HttpResponseError::PathsendMixedWithBody)
+        ));
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn pathsend_error_predicates_classify_open_failures() {
+        let path = Path::new("/definitely/does/not/exist/h2corn-test");
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+            ErrorKind::NotADirectory,
+            ErrorKind::Other,
+        ] {
+            let err = error::PathsendError::open_failed(path, Error::from(kind));
+            match err {
+                error::PathsendError::OpenFailed { source, .. } => {
+                    assert_eq!(source.kind(), kind);
+                },
+                error::PathsendError::NotRegularFile { .. } => {
+                    panic!("open_failed must produce OpenFailed")
+                },
+            }
+        }
+        let not_regular = error::PathsendError::NotRegularFile {
+            path: path.to_path_buf(),
+        };
+        assert!(matches!(
+            not_regular,
+            error::PathsendError::NotRegularFile { .. }
+        ));
+    }
+
+    #[test]
+    fn finalize_rejects_incomplete_streaming_responses() {
+        let mut controller = ResponseController::new(false, false);
+        let mut actions = http::response::ResponseActions::new();
+
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Start {
+                status: final_status(http::types::status_code::OK),
+                headers: Vec::new(),
+                trailers: false,
+                directive: http::header::ResponseConnectionDirective::default(),
+            },
+        )
+        .expect("response start is accepted");
+        event_requests_pathsend(
+            &mut controller,
+            &mut actions,
+            bridge::HttpOutboundEvent::Body {
+                body: bridge::PayloadBytes::from(Bytes::from_static(b"partial")),
+                more_body: true,
+            },
+        )
+        .expect("partial body is accepted");
+        actions.clear();
+
+        let err = controller
+            .finalize(&mut actions, Ok(()))
+            .expect_err("incomplete response should be rejected");
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            actions.pop().expect("abort action is present"),
+            http::response::ResponseAction::AbortIncomplete,
+        ));
+        assert!(matches!(
+            err.kind(),
+            error::ErrorKind::HttpResponse(
+                error::HttpResponseError::AppReturnedWithoutCompletingResponse
+            ),
+        ));
+    }
+}

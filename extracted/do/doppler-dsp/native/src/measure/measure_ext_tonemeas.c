@@ -146,7 +146,14 @@ ToneMeasureObj_init (ToneMeasureObject *self, PyObject *args, PyObject *kwds)
                                         dynamic_range_db, dc_guard);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_tonemeas_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "ToneMeasure: n must be at least 2 samples, fs above "
+                       "0 (leave it at 1.0 to read frequencies in cycles a "
+                       "sample), bits at most 64, and full_scale above 0 "
+                       "unless bits sets it; fs and full_scale finite, and "
+                       "the sizes small enough to fit in memory");
       return -1;
     }
   return 0;
@@ -157,7 +164,7 @@ ToneMeasureObj_reset (ToneMeasureObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   dp_tonemeas_reset (self->handle);
@@ -202,7 +209,7 @@ ToneMeasureObj_analyze (ToneMeasureObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   PyObject *in_obj = NULL;
@@ -228,7 +235,7 @@ ToneMeasureObj_analyze (ToneMeasureObject *self, PyObject *args)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -242,6 +249,11 @@ ToneMeasureObj_analyze (ToneMeasureObject *self, PyObject *args)
     _r = dp_tonemeas_analyze (_jm_h, _ng0, n_in);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   PyObject *_o = PyStructSequence_New (ToneMeasureObj_analyze_type);
   if (!_o)
@@ -314,7 +326,7 @@ ToneMeasureObj_analyze_complex (ToneMeasureObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   PyObject *in_obj = NULL;
@@ -340,7 +352,7 @@ ToneMeasureObj_analyze_complex (ToneMeasureObject *self, PyObject *args)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -354,6 +366,11 @@ ToneMeasureObj_analyze_complex (ToneMeasureObject *self, PyObject *args)
     _r = dp_tonemeas_analyze_complex (_jm_h, _ng0, n_in);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (in_arr);
+      return NULL;
+    }
   Py_DECREF (in_arr);
   PyObject *_o = PyStructSequence_New (ToneMeasureObj_analyze_complex_type);
   if (!_o)
@@ -408,7 +425,7 @@ ToneMeasureObj_time_stats (ToneMeasureObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   PyObject *in_obj = NULL;
@@ -434,7 +451,7 @@ ToneMeasureObj_time_stats (ToneMeasureObject *self, PyObject *args)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   dp_time_stats_t _r = dp_tonemeas_time_stats (
@@ -458,7 +475,7 @@ ToneMeasureObj_spectrum_dbfs_max_out (ToneMeasureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_tonemeas_spectrum_dbfs_max_out (self->handle));
@@ -470,7 +487,7 @@ ToneMeasureObj_spectrum_dbfs (ToneMeasureObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -515,7 +532,7 @@ ToneMeasureObj_spectrum_dbfs (ToneMeasureObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
           return NULL;
         }
       size_t _omax    = dp_tonemeas_spectrum_dbfs_max_out (self->handle);
@@ -534,7 +551,7 @@ ToneMeasureObj_spectrum_dbfs (ToneMeasureObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
           return NULL;
         }
       size_t n_out = dp_tonemeas_spectrum_dbfs (
@@ -569,7 +586,7 @@ ToneMeasureObj_spectrum_dbfs (ToneMeasureObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -598,7 +615,7 @@ ToneMeasureObj_spectrum_dbfs (ToneMeasureObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   size_t n_out = dp_tonemeas_spectrum_dbfs (self->handle, x, x_len, _d0, _cap);
@@ -632,7 +649,7 @@ ToneMeasure_getprop_n (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->n);
@@ -642,7 +659,7 @@ ToneMeasure_getprop_nfft (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nfft);
@@ -652,7 +669,7 @@ ToneMeasure_getprop_fs (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->fs);
@@ -662,7 +679,7 @@ ToneMeasure_getprop_enbw (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->enbw);
@@ -673,7 +690,7 @@ ToneMeasure_getprop_lobe_bins (ToneMeasureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -685,7 +702,7 @@ ToneMeasure_getprop_spur_guard_bins (ToneMeasureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -696,7 +713,7 @@ ToneMeasure_getprop_beta (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->beta);
@@ -706,7 +723,7 @@ ToneMeasure_getprop_rbw (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -717,7 +734,7 @@ ToneMeasure_getprop_bin_hz (ToneMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble ((self->handle->fs / (double)self->handle->nfft));
@@ -728,7 +745,7 @@ ToneMeasure_getprop_proc_gain_db (ToneMeasureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ToneMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -1048,6 +1065,18 @@ static PyTypeObject ToneMeasureObjType = {
     "    derived from bits (or a deep default when both are 0).\n"
     "dc_guard : int, default 0\n"
     "    Extra bins excluded beyond L around DC.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``ToneMeasure: n "
+    "must\n"
+    "    be at least 2 samples, fs above 0 (leave it at 1.0 to read "
+    "frequencies\n"
+    "    in cycles a sample), bits at most 64, and full_scale above 0 unless\n"
+    "    bits sets it; fs and full_scale finite, and the sizes small enough "
+    "to\n"
+    "    fit in memory``.\n"
     "\n"
     "Notes\n"
     "-----\n"

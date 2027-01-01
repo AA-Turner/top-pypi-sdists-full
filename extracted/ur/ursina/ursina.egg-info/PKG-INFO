@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ursina
-Version: 8.3.0
+Version: 9.0.0
 Summary: An easy to use game engine/framework for python.
 Author-email: Petter Amland <pokepetter@gmail.com>
 License: MIT
@@ -11,14 +11,12 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: panda3d>=1.10.15
 Requires-Dist: panda3d-gltf>=1.3.0
-Requires-Dist: pillow>=10.0.0
-Requires-Dist: pyperclip>=1.9.0
+Requires-Dist: pillow>=12.0.0
+Requires-Dist: pyperclip>=1.11.0
 Requires-Dist: screeninfo>=0.8.1
-Requires-Dist: sswg==4.3.0
 Provides-Extra: extra
-Requires-Dist: imageio>=2.37.0; extra == "extra"
-Requires-Dist: numpy>=2.3.1; extra == "extra"
-Requires-Dist: psutil>=7.0.0; extra == "extra"
+Requires-Dist: numpy>=2.3.5; extra == "extra"
+Requires-Dist: psutil>=7.1.3; extra == "extra"
 Requires-Dist: thumbhash-python>=1.0.1; extra == "extra"
 Requires-Dist: tripy>=1.0.0; extra == "extra"
 Dynamic: license-file
@@ -34,7 +32,7 @@ An easy to use game engine/framework for python.
 [![Trailer](/docs/ursina_trailer_preview.webp)](https://youtu.be/j71j88oCTNo)
 
 ## Getting Started
-1) Install [Python 3.10 or newer.](https://www.python.org/downloads/release/python-3100)
+1) Install [Python 3.12 or newer.](https://www.python.org/downloads/)
 
 2) Open cmd/terminal and type:
 
@@ -60,11 +58,10 @@ pip install --editable .
 ```
 
 
-Also install any of the optional dependencies you want from the list below,
-or install them all with:
+To install the optional Python dependencies from `pyproject.toml`, use:
 
 ```
-pip install ursina[extras]
+pip install "ursina[extra]"
 ```
 
 
@@ -77,7 +74,7 @@ Where 3.xx is the version you want to target.
 
 
 ## Dependencies
-  * python 3.10+
+  * python 3.12+
   * panda3d
   * pillow, for texture manipulation
   * psd-tools, for converting .psd files

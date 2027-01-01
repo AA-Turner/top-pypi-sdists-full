@@ -2,23 +2,26 @@
 """A generic tabular data output formatter interface."""
 
 from __future__ import unicode_literals
+
 from collections import namedtuple
 from collections.abc import Sequence
 
 from cli_helpers.compat import (
-    text_type,
     binary_type,
-    int_types,
+    coercible_to_binary_types,
     float_types,
+    int_types,
+    text_type,
     zip_longest,
 )
 from cli_helpers.utils import materialize_rows, unique_items
+
 from . import (
     delimited_output_adapter,
-    vertical_table_adapter,
+    json_output_adapter,
     tabulate_adapter,
     tsv_output_adapter,
-    json_output_adapter,
+    vertical_table_adapter,
 )
 
 MISSING_VALUE = "<null>"
@@ -41,11 +44,11 @@ OutputFormatHandler = namedtuple(
 class TabularOutputFormatter(object):
     """An interface to various tabular data formatting libraries.
 
-    The formatting libraries supported include:
-      - `tabulate <https://bitbucket.org/astanin/python-tabulate>`_
-      - `terminaltables <https://robpol86.github.io/terminaltables/>`_
-      - a CLI Helper vertical table layout
+    The formatting libraries and formats supported include:
+      - `tabulate <https://github.com/astanin/python-tabulate>`_
+      - a CLI Helpers vertical table layout
       - delimited formats (CSV and TSV)
+      - JSON Lines (``jsonl`` and ``jsonl_escaped``)
 
     :param str format_name: An optional, default format name.
 
@@ -176,14 +179,21 @@ class TabularOutputFormatter(object):
 
     def _get_column_types(self, data):
         """Get a list of the data types for each column in *data*."""
-        columns = list(zip_longest(*data))
-        return [self._get_column_type(column) for column in columns]
+        return [self._get_column_type(column) for column in zip_longest(*data)]
 
     def _get_column_type(self, column):
         """Get the most generic data type for iterable *column*."""
-        type_values = [TYPES[self._get_type(v)] for v in column]
-        inverse_types = {v: k for k, v in TYPES.items()}
-        return inverse_types[max(type_values)]
+        result = type(None)
+        for value in column:
+            value_type = self._get_type(value)
+            if value_type is result:
+                continue
+            if value_type is text_type:
+                # Text already has the highest precedence.
+                return text_type
+            if TYPES[value_type] > TYPES[result]:
+                result = value_type
+        return result
 
     def _get_type(self, value):
         """Get the data type for *value*."""
@@ -193,7 +203,7 @@ class TabularOutputFormatter(object):
             return int
         elif type(value) in float_types:
             return float
-        elif isinstance(value, binary_type):
+        elif isinstance(value, coercible_to_binary_types):
             return binary_type
         else:
             return text_type

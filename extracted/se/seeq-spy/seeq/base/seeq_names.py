@@ -686,6 +686,10 @@ class SeeqNames:
         wonderware = 'Wonderware'
         x_h_q = 'XHQ'
     
+    class VantageSuppressionDatasource:
+        datasource_class = 'Vantage'
+        datasource_id = 'VantageSuppression'
+    
     class SeeqSaasAdminDatasource:
         datasource_class = 'OAuth 2.0'
         datasource_id = 'Seeq Saas Admin'
@@ -867,6 +871,7 @@ class SeeqNames:
         agents = '/agents'
         custom_agents = '/custom-agents'
         skills = '/skills'
+        user_skills = '/skills/user'
         applications = '/applications'
         environments = '/environments'
         sandboxes = '/sandboxes'
@@ -1121,6 +1126,7 @@ class SeeqNames:
         has_content = 'has content'
         has_date_range = 'has date range'
         has_date_ranges = 'has date ranges'
+        board_has_date_range = 'board has date range'
         has_row_selection = 'has row selection'
         has_row_selections = 'has row selections'
         has_designated_scim_user = 'has designated scim user'

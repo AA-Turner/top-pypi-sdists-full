@@ -1,0 +1,187 @@
+# Project Metadata
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "litrl"
+version = "0.0.233"
+authors = [
+  { name="Clement Gohlke"},
+]
+description = "Reinforcement learning algorithms in PyTorch Lightning, with a unit commitment environment and MILP baseline"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+keywords = [
+  "pytorch",
+  "reinforcement-learning",
+  "machine-learning",
+  "mypy",
+  "pytorch-lightning",
+  "huggingface",
+  "torchrl",
+  "unit-commitment",
+  "mathematical-optimization",
+  "milp",
+  "energy",
+  "power-systems",
+]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Software Development",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+dependencies = [
+  "Pillow==13.0.0",
+  "lightning==2.6.6",
+  "gymnasium[box2d]==1.4.0",
+  "loguru==0.8.0",
+  "pettingzoo==1.28.0",
+  "pygame-ce==2.5.8",
+  "huggingface-hub==2.8.0",
+  "mlflow==3.19.0",
+  "pydantic==2.14.4",
+  "imageio==2.37.2",
+  "imageio-ffmpeg==0.6.0",
+  "torchmetrics==1.9.0",
+  "tensordict==0.15.7",
+  "torchrl==0.15.0",
+  "numpy==2.5.5",
+  "torch==2.16.0",
+  "PyYAML==6.0.3",
+  "typing-extensions==4.16.0",
+  "cvxpy==1.10.0",
+  "plotly==7.3.0",
+  "kaleido==1.5.2",
+]
+
+[project.optional-dependencies]
+dev = [
+  "litrl[test,lint]",
+]
+lint = [
+  "mypy==2.5.0",
+  "ruff==0.1.7",
+  "black==26.10.1",
+  "pylint==4.0.9",
+  "types-PyYAML==6.0.12.12",
+  "bandit==1.7.7",
+]
+test = [
+  "pytest==9.2.0",
+  "pytest-cov==7.1.0",
+  "nbmake==1.5.5",
+  "httpx==0.29.0",
+  "litrl[demo,atari]",
+]
+demo = [
+  "fastapi==0.168.4",
+  "uvicorn==0.58.0",
+]
+atari = [
+  "ale-py==0.12.1",
+  "opencv-python-headless==5.1.0.95",
+  "stable-baselines3==2.9.2",
+]
+
+[project.urls]
+Author = "https://c-gohlke.github.io/"
+Homepage = "https://github.com/c-gohlke-rl/LitRL"
+Repository = "https://github.com/c-gohlke-rl/LitRL"
+Demo = "https://huggingface.co/spaces/c-gohlke/LitRL-Demo-Frontend"
+
+[tool.setuptools.packages.find]
+include = ["litrl*"]
+
+[tool.setuptools.package-data]
+litrl = ["config/**/*.yaml"]
+
+# Code Quality
+## PYTEST
+[tool.pytest.ini_options]
+pythonpath = [
+  ".","demo/backend"
+]
+filterwarnings = [
+  "ignore:::.*mlflow",
+  "ignore::DeprecationWarning",
+  "ignore::lightning.fabric.utilities.warnings.PossibleUserWarning"
+]
+
+[tool.coverage.html]
+directory = "reports/junit/report.html"
+
+## MYPY
+[tool.mypy]
+strict = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = ["demo/backend"]  # the backend imports its own modules as `src.*`
+exclude = ["build", ".venv", "node_modules"]
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# cvxpy's annotations reject its own API: `cp.sum` is not exported and comparisons do not return constraints.
+module = "cvxpy.*"
+follow_imports = "skip"
+
+
+## RUFF
+[tool.ruff]
+select = ["ALL"]
+unfixable = ["B", "ERA001", "UP006", "UP007"]
+exclude=[".venv"]
+ignore = ["D10", "TD", "ANN101", "ANN401", "G003", "G004", "S", "FA102", "N812", "FIX002", "D203", "D213"]
+dummy-variable-rgx = "^(args|kwargs|_)$"
+pydocstyle.convention = "numpy"
+line-length = 120
+
+[tool.ruff.flake8-type-checking]
+# pydantic reads the annotations of its models at runtime, so their imports cannot move under TYPE_CHECKING.
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic_settings.BaseSettings"]
+runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
+
+[tool.ruff.per-file-ignores]
+"tests/*" = [
+    "INP001", # no __init__ in tests folders
+    "PLR2004", # assert allowed in tests
+    "SLF001", # check private attributes allowed in tests
+    "PLR0913", # amount of function arguments
+    "ISC001",
+    "COM812"
+]
+"*.ipynb" = [
+    "E402", # ignore import misconfigurations
+    "I001", # imports not at top of file
+]
+"scripts/*" = [
+    "INP001", # imports not at top of file
+]
+
+## PYLINT  only used for duplicate code detection, rest is handled by ruff
+[tool.pylint.'MESSAGES CONTROL']
+max-line-length = 120
+disable = "C,W,E,F,R0901,R0902,R0903,R0913,R0914"
+
+## BLACK
+[tool.black]
+line_length = 120
+
+## UV
+[tool.uv]
+# Linux is the supported platform. macOS stays so that the lockfile also resolves for local development.
+environments = [
+    "sys_platform == 'linux'",
+    "sys_platform == 'darwin'",
+]

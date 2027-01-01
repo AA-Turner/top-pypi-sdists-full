@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -26,12 +26,18 @@ from lib.core.settings import OOB_NONCE_LENGTH
 # optional dependency (sqlmap already uses it opportunistically in lib/utils/hash.py);
 # without it the OOB tier is simply skipped rather than erroring.
 try:
-    from Crypto.Cipher import AES
-    from Crypto.Cipher import PKCS1_OAEP
-    from Crypto.Hash import SHA256
-    from Crypto.PublicKey import RSA
+    try:
+        from Cryptodome.Cipher import AES  # Note: name used by Debian/Kali packages (and 'pycryptodomex')
+        from Cryptodome.Cipher import PKCS1_OAEP
+        from Cryptodome.Hash import SHA256
+        from Cryptodome.PublicKey import RSA
+    except ImportError:
+        from Crypto.Cipher import AES
+        from Crypto.Cipher import PKCS1_OAEP
+        from Crypto.Hash import SHA256
+        from Crypto.PublicKey import RSA
     _HAS_CRYPTO = True
-except ImportError:
+except Exception:  # Note: not only ImportError (e.g. cffi.FFIError in case of 'Crypto' symlinked to 'Cryptodome') (#6218)
     _HAS_CRYPTO = False
 
 
@@ -50,7 +56,7 @@ class Interactsh(object):
         self.server = None
         self.token = token or conf.get("oobToken")
         self._scheme = "https"
-        self._ownServer = bool(server)
+        self._ownServer = False
 
         # Note: explicitly provided server can come with a scheme (e.g. 'http://oob.example.com/') - the rest is used as the (callback) host
         if server:
@@ -60,8 +66,11 @@ class Interactsh(object):
                     self._scheme, server = scheme, server[len(scheme) + len("://"):]
             server = server.rstrip('/')
 
-        # Note: (private) token belongs only to an explicitly provided server (i.e. never to be sent to a public one)
-        if self.token and not server:
+        # Note: a public pool server (e.g. '--dns-domain=oast.fun') is not an own server, even if explicitly provided
+        self._ownServer = bool(server) and server.lower() not in OOB_INTERACTSH_SERVERS
+
+        # Note: (private) token belongs only to an explicitly provided (own) server (i.e. never to be sent to a public one)
+        if self.token and not self._ownServer:
             logger.warning("OOB token is used only with an explicitly provided OOB server (option '--oob-server')")
             self.token = None
         self.correlationId = randomStr(OOB_CORRELATION_ID_LENGTH, lowercase=True)
@@ -94,7 +103,7 @@ class Interactsh(object):
                 logger.debug("registered with OOB interaction server '%s'" % candidate)
                 break
 
-        if self._ownServer and not self.registered:
+        if server and not self.registered:
             logger.warning("unable to register with the provided OOB server '%s://%s'" % (self._scheme, server))
 
     def _request(self, url, post=None):

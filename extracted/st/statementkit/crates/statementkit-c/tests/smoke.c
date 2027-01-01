@@ -1,0 +1,92 @@
+/* End-to-end C consumer of the statementkit static library. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "statementkit.h"
+
+static int failures = 0;
+
+static const char CSV[] =
+    "Statement,Header,Field,Value\n"
+    "Statement,Data,Base Currency,USD\n"
+    "Change in Combined NAV,Header,Field,Value\n"
+    "Change in Combined NAV,Data,Ending Value,100000\n"
+    "Trades,Header,Symbol,Description,Side,Quantity,Trade Price,Comm/Fee\n"
+    "Trades,Data,ABC,Alfa,BUY,10,100,-5\n"
+    "Trades,Data,MNEH6,Micro-B,SELL,2,90,-1\n";
+
+static void session_checks(void) {
+    const char *names[] = {"trades"};
+    SkSession *s = NULL;
+    char err[512];
+
+    SkStatus st = sk_session_open(&s, names, 1, err, sizeof err);
+    if (st != SK_OK || s == NULL) {
+        printf("FAIL session open: status=%d err=%s\n", st, err);
+        failures++;
+        return;
+    }
+    const unsigned char *bytes = (const unsigned char *)CSV;
+    size_t half = sizeof(CSV) / 2;
+    if (sk_session_feed(s, bytes, half) != SK_OK ||
+        sk_session_feed(s, bytes + half, sizeof(CSV) - half) != SK_OK ||
+        sk_session_end_file(s) != SK_OK) {
+        puts("FAIL session feed/end_file");
+        failures++;
+    }
+    size_t len = 0;
+    if (sk_session_report_len(s, &len) != SK_OK || len == 0) {
+        puts("FAIL session report_len");
+        failures++;
+    }
+    char *buf = malloc(len + 1);
+    if (buf == NULL) {
+        puts("FAIL session malloc");
+        failures++;
+        goto done;
+    }
+    if (sk_session_report(s, buf, len) != SK_INVALID) {
+        puts("FAIL session report small cap not rejected");
+        failures++;
+    }
+    if (sk_session_report(s, buf, len + 1) != SK_OK || strstr(buf, "\"trades\"") == NULL ||
+        strstr(buf, "\"files\"") == NULL) {
+        printf("FAIL session report: %s\n", buf);
+        failures++;
+    }
+    free(buf);
+done:
+    if (sk_session_close(s) != SK_OK || sk_session_close(NULL) != SK_OK) {
+        puts("FAIL session close");
+        failures++;
+    }
+
+    /* unknown target: NULL session, status + message */
+    const char *bad[] = {"nope"};
+    err[0] = '\0';
+    st = sk_session_open(&s, bad, 1, err, sizeof err);
+    if (st != SK_INVALID || s != NULL || strstr(err, "unknown targets: nope") == NULL) {
+        printf("FAIL unknown target: status=%d err=%s\n", st, err);
+        failures++;
+    }
+
+    /* null discipline at the boundary */
+    if (sk_session_feed(NULL, bytes, 4) != SK_NULL_INPUT ||
+        sk_session_end_file(NULL) != SK_NULL_INPUT ||
+        sk_session_report_len(NULL, NULL) != SK_NULL_INPUT) {
+        puts("FAIL session null-input discipline");
+        failures++;
+    }
+}
+
+int main(void) {
+    session_checks();
+
+    if (strlen(sk_version()) == 0) {
+        printf("c-smoke: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("c-smoke: all assertions passed\n");
+    return 0;
+}

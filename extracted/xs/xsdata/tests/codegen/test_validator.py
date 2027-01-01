@@ -4,7 +4,7 @@ from xsdata.codegen.container import ClassContainer
 from xsdata.codegen.utils import ClassUtils
 from xsdata.codegen.validator import ClassValidator
 from xsdata.models.config import GeneratorConfig
-from xsdata.models.enums import DataType, Tag
+from xsdata.models.enums import DataType, Namespace, Tag
 from xsdata.utils.testing import (
     AttrFactory,
     AttrTypeFactory,
@@ -65,7 +65,7 @@ class ClassValidatorTests(FactoryTestCase):
     def test_handle_duplicate_types(self, mock_warning) -> None:
         one = ClassFactory.create(tag=Tag.ELEMENT)
         two = one.clone()
-        three = one.clone()
+        three = one.clone(location="other.xsd")
         four = ClassFactory.create(tag=Tag.ATTRIBUTE)
         classes = [one, two, three, four]
 
@@ -75,6 +75,17 @@ class ClassValidatorTests(FactoryTestCase):
             "Duplicate type %s, will keep the last defined",
             "{xsdata}class_B",
         )
+
+    def test_is_conflict(self) -> None:
+        one = ClassFactory.create(location="a.xsd")
+        two = one.clone()
+        self.assertFalse(self.validator.is_conflict([one, two]))
+
+        two.location = "b.xsd"
+        self.assertTrue(self.validator.is_conflict([one, two]))
+
+        two.location = Namespace.XML.location
+        self.assertFalse(self.validator.is_conflict([one, two]))
 
     @mock.patch.object(ClassValidator, "merge_redefined_type")
     def test_handle_duplicate_types_with_redefined_type(
@@ -92,6 +103,34 @@ class ClassValidatorTests(FactoryTestCase):
         mock_merge_redefined_type.assert_has_calls(
             [mock.call(two, one), mock.call(three, one)]
         )
+
+    def test_handle_duplicate_types_with_nested_override(self) -> None:
+        original = ClassFactory.create(tag=Tag.ELEMENT)
+        inner = original.clone(container=Tag.OVERRIDE, help="inner")
+        outer = original.clone(container=Tag.OVERRIDE, help="outer")
+        classes = [original, inner, outer]
+
+        self.validator.handle_duplicate_types(classes)
+        self.assertEqual(["outer"], [x.help for x in classes])
+
+    def test_handle_duplicate_types_with_nested_redefine(self) -> None:
+        original = ClassFactory.create(attrs=[AttrFactory.element(name="one")])
+        inner = original.clone(
+            container=Tag.REDEFINE,
+            attrs=[AttrFactory.element(name="two")],
+            extensions=[ExtensionFactory.reference(original.qname)],
+        )
+        outer = original.clone(
+            container=Tag.REDEFINE,
+            attrs=[AttrFactory.element(name="three")],
+            extensions=[ExtensionFactory.reference(original.qname)],
+        )
+        classes = [original, inner, outer]
+
+        self.validator.handle_duplicate_types(classes)
+        self.assertEqual([outer], classes)
+        self.assertEqual(["one", "two", "three"], [x.name for x in outer.attrs])
+        self.assertEqual([], outer.extensions)
 
     def test_merge_global_types(self) -> None:
         one = ClassFactory.create(

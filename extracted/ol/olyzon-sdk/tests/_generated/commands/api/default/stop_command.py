@@ -1,0 +1,173 @@
+from http import HTTPStatus
+from typing import Any, cast
+from urllib.parse import quote
+
+import httpx2
+
+from ... import errors
+from ...client import AuthenticatedClient, Client
+from ...models.not_found import NotFound
+from ...types import UNSET, Response
+
+
+def _get_kwargs(
+    session_id: str,
+    command_id: str,
+) -> dict[str, Any]:
+
+    _kwargs: dict[str, Any] = {
+        "method": "post",
+        "url": "/v1/sessions/{session_id}/commands/{command_id}/stop".format(
+            session_id=quote(str(session_id), safe=""),
+            command_id=quote(str(command_id), safe=""),
+        ),
+    }
+
+    return _kwargs
+
+
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Any | NotFound | None:
+    if response.status_code == 204:
+        response_204 = cast(Any, None)
+        return response_204
+
+    if response.status_code == 404:
+        response_404 = NotFound.from_dict(response.json())
+
+        return response_404
+
+    if client.raise_on_unexpected_status:
+        raise errors.UnexpectedStatus(response.status_code, response.content)
+    else:
+        return None
+
+
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Response[Any | NotFound]:
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed=_parse_response(client=client, response=response),
+    )
+
+
+def sync_detailed(
+    session_id: str,
+    command_id: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Response[Any | NotFound]:
+    """Stops a command.
+
+    Args:
+        session_id (str):
+        command_id (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx2.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Any | NotFound]
+    """
+
+    kwargs = _get_kwargs(
+        session_id=session_id,
+        command_id=command_id,
+    )
+
+    response = client.get_httpx_client().request(
+        **kwargs,
+    )
+
+    return _build_response(client=client, response=response)
+
+
+def sync(
+    session_id: str,
+    command_id: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Any | NotFound | None:
+    """Stops a command.
+
+    Args:
+        session_id (str):
+        command_id (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx2.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Any | NotFound
+    """
+
+    return sync_detailed(
+        session_id=session_id,
+        command_id=command_id,
+        client=client,
+    ).parsed
+
+
+async def asyncio_detailed(
+    session_id: str,
+    command_id: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Response[Any | NotFound]:
+    """Stops a command.
+
+    Args:
+        session_id (str):
+        command_id (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx2.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Any | NotFound]
+    """
+
+    kwargs = _get_kwargs(
+        session_id=session_id,
+        command_id=command_id,
+    )
+
+    response = await client.get_async_httpx_client().request(**kwargs)
+
+    return _build_response(client=client, response=response)
+
+
+async def asyncio(
+    session_id: str,
+    command_id: str,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Any | NotFound | None:
+    """Stops a command.
+
+    Args:
+        session_id (str):
+        command_id (str):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx2.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Any | NotFound
+    """
+
+    return (
+        await asyncio_detailed(
+            session_id=session_id,
+            command_id=command_id,
+            client=client,
+        )
+    ).parsed

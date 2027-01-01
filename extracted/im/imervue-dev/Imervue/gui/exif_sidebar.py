@@ -1,0 +1,441 @@
+"""
+EXIF 資訊面板
+Panel showing EXIF metadata, rating and notes for the current image. The main
+window docks it (``gui/main_window_docks.py``) and tells it when it is shown.
+"""
+from __future__ import annotations
+
+import html
+import logging
+import sqlite3
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea,
+    QPushButton, QPlainTextEdit,
+)
+
+from Imervue.image.exif_merge import get_exif_data
+from Imervue.image.exif_text import field_text
+from Imervue.image.file_times import file_times_from_stat
+from Imervue.image.video_frames import is_video_path, probe_video_meta
+from Imervue.multi_language.language_wrapper import language_wrapper
+from Imervue.system.ui_scale import scaled_px
+
+if TYPE_CHECKING:
+    from Imervue.Imervue_main_window import ImervueMainWindow
+
+logger = logging.getLogger("Imervue.gui.exif_sidebar")
+
+# Custom link scheme for the clickable Location line (opens the map view).
+_MAP_LINK = "imervue:open-map"
+
+
+class ExifSidebar(QWidget):
+    """EXIF 資訊面板 — idle until :meth:`set_active` says it is on screen."""
+
+    def __init__(self, main_window: ImervueMainWindow):
+        super().__init__(main_window)
+        self._main_window = main_window
+        # Reading EXIF is a file read per image: skipped while the panel is hidden.
+        self._active = False
+
+        # Paging through images asks for a refresh per image; only the one the
+        # user stops on is read.
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(_REFRESH_DELAY_MS)
+        self._refresh_timer.timeout.connect(self.update_info)
+
+        self.setMinimumWidth(scaled_px(_MIN_WIDTH_PX))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self._content = self._build_scroll_area()
+        self._info_label = self._build_info_label()
+        lang = language_wrapper.language_word_dict
+        # 編輯按鈕
+        self._edit_btn = self._action_button(
+            lang.get("exif_edit_button", "Edit EXIF"), self._open_editor)
+        self._keywords_btn = self._action_button(
+            lang.get("keyword_editor_title", "Edit Keywords"), self._open_keyword_editor)
+        # 星等評分 — 5 顆可點擊的星，點同一顆會清除
+        self._rating_widget = _RatingStars(self._on_rating_clicked)
+        self._build_notes(lang)
+        self._content.setWidget(self._build_content_column())
+        layout.addWidget(self._content)
+
+    @staticmethod
+    def _build_scroll_area() -> QScrollArea:
+        """內容面板 — vertical-only scroll area."""
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        return area
+
+    def _build_info_label(self) -> QLabel:
+        """Selectable EXIF text whose map link opens the map view."""
+        label = QLabel()
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        label.setStyleSheet(f"QLabel {{ padding: {scaled_px(8)}px; }}")
+        label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByMouse,
+        )
+        label.setOpenExternalLinks(False)
+        label.linkActivated.connect(self._on_link_activated)
+        return label
+
+    @staticmethod
+    def _action_button(text: str, slot) -> QPushButton:
+        """Full-width panel button with a small margin, wired to ``slot``."""
+        button = QPushButton(text)
+        button.setStyleSheet(f"QPushButton {{ margin: {scaled_px(4)}px; }}")
+        button.clicked.connect(slot)
+        return button
+
+    def _build_notes(self, lang) -> None:
+        """備註區 — heading, editor and the debounce timer that saves to the library index."""
+        self._notes_label = QLabel(lang.get("notes_title", "Notes"))
+        pad = scaled_px(8)
+        self._notes_label.setStyleSheet(
+            f"QLabel {{ padding: {pad}px {pad}px {scaled_px(2)}px {pad}px; font-weight: bold; }}"
+        )
+        self._notes_edit = QPlainTextEdit()
+        self._notes_edit.setPlaceholderText(
+            lang.get("notes_placeholder", "Write notes for this image…")
+        )
+        self._notes_edit.setMinimumHeight(scaled_px(_NOTES_MIN_HEIGHT_PX))
+        self._notes_current_path: str | None = None
+        self._notes_save_timer = QTimer(self)
+        self._notes_save_timer.setSingleShot(True)
+        self._notes_save_timer.setInterval(500)
+        self._notes_save_timer.timeout.connect(self._flush_note)
+        self._notes_edit.textChanged.connect(self._notes_save_timer.start)
+
+    def _build_content_column(self) -> QWidget:
+        """Info, the two buttons, rating, then the notes, which take the spare height."""
+        content_widget = QWidget()
+        content_layout = QVBoxLayout(content_widget)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        for widget in (self._info_label, self._edit_btn, self._keywords_btn,
+                       self._rating_widget, self._notes_label):
+            content_layout.addWidget(widget)
+        content_layout.addWidget(self._notes_edit, 1)
+        return content_widget
+
+    def set_active(self, active: bool) -> None:
+        """Start (and refresh) or stop following the current image; the dock's visibility."""
+        active = bool(active)
+        if active == self._active:
+            return
+        self._active = active
+        if active:
+            self.update_info()
+        else:
+            self._refresh_timer.stop()
+
+    def schedule_update(self) -> None:
+        """Refresh for the current image shortly; quick image switches become one read."""
+        if self._active:
+            self._refresh_timer.start()
+
+    def _open_editor(self):
+        from Imervue.gui.exif_editor import open_exif_editor
+        open_exif_editor(self._main_window.viewer)
+
+    def _open_keyword_editor(self):
+        from Imervue.gui.keyword_editor_dialog import open_keyword_editor
+        open_keyword_editor(self._main_window.viewer)
+
+    def update_info(self, path: str | None = None):
+        """更新 EXIF 面板內容"""
+        if not self._active:
+            return
+
+        if path is None:
+            path = self._current_viewer_path()
+
+        self._show_editing(bool(path))
+        if not path:
+            self._info_label.setText(language_wrapper.language_word_dict.get(
+                "exif_nothing_open", "Open an image to see its details here."))
+            self._load_note_for(None)
+            self._rating_widget.bind_path(None)
+            return
+
+        self._load_note_for(path)
+        self._rating_widget.bind_path(path)
+        lang = language_wrapper.language_word_dict
+        p = Path(path)
+        detail_lines = (
+            self._video_lines(p, lang) if is_video_path(path)
+            else self._exif_lines(p, lang)
+        )
+        lines: list[str] = [
+            f"<b>{lang.get('exif_filename', 'File')}:</b> {html.escape(p.name)}",
+            *self._file_stat_lines(p, lang),
+            "<hr>",
+            *detail_lines,
+            *self._location_lines(p, lang),
+        ]
+        self._info_label.setText("<br>".join(lines))
+
+    def _show_editing(self, shown: bool) -> None:
+        """Offer the editors, stars and notes only while there is an image they act on."""
+        for widget in (self._edit_btn, self._keywords_btn, self._rating_widget,
+                       self._notes_label, self._notes_edit):
+            widget.setVisible(shown)
+
+    def _current_viewer_path(self) -> str | None:
+        viewer = self._main_window.viewer
+        images = viewer.model.images
+        if images and 0 <= viewer.current_index < len(images):
+            return images[viewer.current_index]
+        return None
+
+    @staticmethod
+    def _file_stat_lines(p: Path, lang) -> list[str]:
+        lines: list[str] = []
+        try:
+            stat = p.stat()
+        except OSError:
+            return lines
+        size_mb = round(stat.st_size / (1024 * 1024), 2)
+        lines.append(f"<b>{lang.get('exif_filesize', 'Size')}:</b> {size_mb} MB")
+        ctime, mtime = (moment and moment.replace(microsecond=0)
+                        for moment in file_times_from_stat(stat))
+        if ctime:
+            lines.append(f"<b>{lang.get('exif_created', 'Created')}:</b> {ctime}")
+        if mtime:
+            lines.append(f"<b>{lang.get('exif_modified', 'Modified')}:</b> {mtime}")
+        return lines
+
+    @staticmethod
+    def _exif_lines(p: Path, lang) -> list[str]:
+        exif = get_exif_data(p)
+        if not exif:
+            return [f"<i>{lang.get('exif_no_data', 'No EXIF data')}</i>"]
+        fields = [
+            ("DateTimeOriginal", lang.get("exif_taken", "Taken")),
+            ("Make", lang.get("exif_make", "Make")),
+            ("Model", lang.get("exif_model", "Model")),
+            ("LensModel", lang.get("exif_lens", "Lens")),
+            ("FocalLength", lang.get("exif_focal", "Focal Length")),
+            ("FNumber", lang.get("exif_aperture", "Aperture")),
+            ("ExposureTime", lang.get("exif_shutter", "Shutter")),
+            ("ISOSpeedRatings", lang.get("exif_iso", "ISO")),
+            ("ExposureBiasValue", lang.get("exif_ev", "EV")),
+            ("WhiteBalance", lang.get("exif_wb", "White Balance")),
+            ("Flash", lang.get("exif_flash", "Flash")),
+        ]
+        lines = [
+            f"<b>{label}:</b> {html.escape(field_text(key, exif[key], lang))}"
+            for key, label in fields
+            if exif.get(key) not in (None, "N/A")
+        ]
+        w = exif.get("ExifImageWidth") or exif.get("ImageWidth")
+        h = exif.get("ExifImageHeight") or exif.get("ImageLength")
+        if w and h:
+            lines.append(f"<b>{lang.get('exif_resolution', 'Resolution')}:</b> "
+                         f"{html.escape(str(w))} x {html.escape(str(h))}")
+        return lines
+
+    @staticmethod
+    def _location_lines(p: Path, lang) -> list[str]:
+        from Imervue.image.gps import extract_gps
+        return ExifSidebar._format_location(extract_gps(str(p)), lang)
+
+    @staticmethod
+    def _format_location(coords: tuple[float, float] | None, lang) -> list[str]:
+        if coords is None:
+            return []
+        from Imervue.image.reverse_geocode import reverse_geocode
+        lat, lon = coords
+        lines = [
+            f"<b>{lang.get('exif_coordinates', 'GPS')}:</b> {lat:.5f}, {lon:.5f}",
+        ]
+        place = reverse_geocode(lat, lon)
+        if place:
+            label = lang.get("exif_location", "Location")
+            lines.append(f'<b>{label}:</b> <a href="{_MAP_LINK}">{html.escape(place)}</a>')
+        return lines
+
+    def _on_link_activated(self, href: str) -> None:  # pragma: no cover - Qt UI
+        if href != _MAP_LINK:
+            return
+        from Imervue.gui.map_view_dialog import open_map_view
+        open_map_view(self._main_window)
+
+    @staticmethod
+    def _video_lines(p: Path, lang) -> list[str]:
+        from Imervue.image.video_frames import VideoBackendError
+        header = f"<i>{lang.get('exif_video_label', 'Video')}</i>"
+        try:
+            meta = probe_video_meta(str(p))
+        except (VideoBackendError, OSError, ValueError):
+            return [header]
+        return [header, *ExifSidebar._format_video_meta(meta, lang)]
+
+    @staticmethod
+    def _format_video_meta(meta: dict, lang) -> list[str]:
+        lines: list[str] = []
+        width, height = meta.get("width", 0), meta.get("height", 0)
+        if width and height:
+            lines.append(
+                f"<b>{lang.get('exif_resolution', 'Resolution')}:</b> {width} x {height}",
+            )
+        duration = meta.get("duration_s", 0.0)
+        if duration > 0:
+            lines.append(f"<b>{lang.get('exif_duration', 'Duration')}:</b> {duration:.2f}s")
+        fps = meta.get("fps", 0.0)
+        if fps > 0:
+            lines.append(f"<b>{lang.get('exif_fps', 'Frame rate')}:</b> {fps:.2f} fps")
+        codec = meta.get("codec")
+        if codec:
+            lines.append(f"<b>{lang.get('exif_codec', 'Codec')}:</b> {html.escape(str(codec))}")
+        return lines
+
+    def _load_note_for(self, path: str | None) -> None:
+        """Swap the notes text area to the given path, flushing any pending save first."""
+        if self._notes_save_timer.isActive():
+            self._notes_save_timer.stop()
+            self._flush_note()
+        self._notes_current_path = path
+        if not path:
+            self._notes_edit.blockSignals(True)
+            self._notes_edit.setPlainText("")
+            self._notes_edit.blockSignals(False)
+            return
+        try:
+            from Imervue.library import image_index
+            existing = image_index.get_note(path)
+        except (sqlite3.Error, OSError):
+            logger.warning("Could not read the note for %s", path, exc_info=True)
+            existing = ""
+        self._notes_edit.blockSignals(True)
+        self._notes_edit.setPlainText(existing)
+        self._notes_edit.blockSignals(False)
+
+    def _flush_note(self) -> None:
+        """Debounced write-back of the notes field to the library index."""
+        path = self._notes_current_path
+        if not path:
+            return
+        try:
+            from Imervue.library import image_index
+            image_index.set_note(path, self._notes_edit.toPlainText())
+        except (sqlite3.Error, OSError):
+            logger.warning("Could not save the note for %s", path, exc_info=True)
+
+    def _on_rating_clicked(self, path: str, rating: int) -> None:
+        """Persist a rating from the star strip and refresh viewer badges."""
+        from Imervue.user_settings.user_setting_dict import (
+            user_setting_dict, schedule_save,
+        )
+        ratings = user_setting_dict.get("image_ratings") or {}
+        current = int(ratings.get(path, 0) or 0)
+        if current == rating:
+            ratings.pop(path, None)
+        else:
+            ratings[path] = rating
+        user_setting_dict["image_ratings"] = ratings
+        schedule_save()
+        self._rating_widget.set_value(int(ratings.get(path, 0) or 0))
+        viewer = getattr(self._main_window, "viewer", None)
+        if viewer is not None:
+            viewer.update()
+
+
+# Sizes designed at 100 % UI scale; ``scaled_px`` applies the saved scale.
+_MIN_WIDTH_PX = 200
+# Pause after the last image switch before the panel reads the new image.
+_REFRESH_DELAY_MS = 120
+_NOTES_MIN_HEIGHT_PX = 120
+_STAR_FONT_PX = 18
+_STAR_WIDTH_PX = 20
+_STAR_FILLED_COLOUR = "#ffd450"
+
+_STAR_FILLED = "\u2605"
+_STAR_EMPTY = "\u2606"
+_RATING_MAX = 5
+
+
+class _RatingStars(QWidget):
+    """Row of five clickable star glyphs bound to the current image path."""
+
+    def __init__(self, on_rate):
+        super().__init__()
+        self._on_rate = on_rate
+        self._path: str | None = None
+        self._value = 0
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 2, 8, 2)
+        row.setSpacing(2)
+        self._labels: list[QLabel] = []
+        for i in range(_RATING_MAX):
+            lbl = _StarLabel(i + 1, self._clicked)
+            self._labels.append(lbl)
+            row.addWidget(lbl)
+        row.addStretch()
+        self._render()
+
+    def bind_path(self, path: str | None) -> None:
+        self._path = path
+        if path is None:
+            self._value = 0
+        else:
+            from Imervue.user_settings.user_setting_dict import user_setting_dict
+            ratings = user_setting_dict.get("image_ratings") or {}
+            try:
+                self._value = int(ratings.get(path, 0) or 0)
+            except (TypeError, ValueError):
+                self._value = 0
+        self._render()
+
+    def set_value(self, value: int) -> None:
+        self._value = max(0, min(int(value), _RATING_MAX))
+        self._render()
+
+    def _clicked(self, rating: int) -> None:
+        if not self._path:
+            return
+        self._on_rate(self._path, rating)
+
+    def _render(self) -> None:
+        for idx, lbl in enumerate(self._labels):
+            filled = (idx + 1) <= self._value
+            lbl.setText(_STAR_FILLED if filled else _STAR_EMPTY)
+            colour = _STAR_FILLED_COLOUR if filled else "palette(mid)"
+            lbl.setStyleSheet(
+                f"QLabel {{ color: {colour}; font-size: {scaled_px(_STAR_FONT_PX)}px;"
+                " padding: 0 1px; }"
+            )
+            lbl.setEnabled(self._path is not None)
+
+
+class _StarLabel(QLabel):
+    """Clickable star glyph that emits its 1-based rating on left click."""
+
+    def __init__(self, rating: int, on_click):
+        super().__init__()
+        self._rating = rating
+        self._on_click = on_click
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumWidth(scaled_px(_STAR_WIDTH_PX))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt override)
+        if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
+            self._on_click(self._rating)
+            event.accept()
+            return
+        super().mousePressEvent(event)

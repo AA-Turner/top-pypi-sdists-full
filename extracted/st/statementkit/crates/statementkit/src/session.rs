@@ -1,0 +1,831 @@
+//! Streaming session: byte chunks of vertical-layout CSVs in, per-file
+//! structural summaries and target reports out. Memory is bounded by
+//! the largest single record plus the section list and the selected
+//! targets' accumulators; file size is not held.
+//!
+//! Layout: every row is `[SectionName, RowType, cells..]`. A `Header`
+//! row names a section's fields; `Data`/`Row` rows join the active
+//! section. `Statement` rows carry key/value metadata. The one known
+//! tag alias (`Change in NAV` rows under the `Change in Combined NAV`
+//! header) is retagged. Rows join the active section by position, as
+//! the reference reader does.
+
+use crate::csv::Csv;
+use crate::dates;
+use crate::json::Value;
+use crate::target::{self, RowRef, Target};
+use crate::targets::metrics::bare_id;
+use crate::xml::{Out, Xml};
+use std::collections::BTreeSet;
+use std::fmt;
+
+/// Active feeder for the current file unit. Format is decided once per
+/// unit from the first content byte (plan D1): leading BOM/whitespace
+/// is skipped, `<` selects the XML decoder, anything else CSV; the
+/// choice is sticky until the unit closes.
+enum Feeder {
+    /// Bytes seen so far are all ignorable leading whitespace/BOM.
+    Undecided(Vec<u8>),
+    Csv(Csv),
+    Xml(Xml),
+}
+
+impl Default for Feeder {
+    fn default() -> Self {
+        Feeder::Undecided(Vec::new())
+    }
+}
+
+/// More than this of pure whitespace before the first content byte is
+/// treated as a CSV file (whitespace is never XML-ish).
+const DETECT_CAP: usize = 4096;
+
+/// Bytes allowed before the format decision: whitespace, and the
+/// UTF-8 BOM when it is still at the head of the unit.
+fn ignorable(acc: &[u8], b: u8) -> bool {
+    const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+    if b.is_ascii_whitespace() {
+        return true;
+    }
+    acc.len() < 3 && acc == &BOM[..acc.len()] && BOM.get(acc.len()) == Some(&b)
+}
+
+/// Route bytes to the decided feeder; XML statement-block closes
+/// commit the current file unit right there.
+fn feed_into(feeder: &mut Feeder, data: &[u8], s: &mut Session) {
+    match feeder {
+        Feeder::Undecided(_) => {}
+        Feeder::Csv(csv) => csv.feed(data, &mut |rec| s.row(rec)),
+        Feeder::Xml(xml) => xml.feed(data, &mut |o| match o {
+            Out::Row(rec) => s.row(rec),
+            Out::Commit(bad) => {
+                s.file.bad_rows = bad;
+                s.commit_unit();
+            }
+        }),
+    }
+}
+
+/// Structure of one file fed to a [`Session`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileSummary {
+    /// `Statement` key/value pairs, in first-seen order, last value kept.
+    pub meta: Vec<(String, String)>,
+    /// Sections in order of appearance; a repeated title appears twice.
+    pub sections: Vec<SectionSummary>,
+    /// Data rows counted into a section.
+    pub data_rows: usize,
+    /// Rows with fewer than two fields.
+    pub short_rows: usize,
+    /// Data rows with no section opened yet.
+    pub orphan_rows: usize,
+    /// Rows whose row type is neither `Header`, `Data`, `Row` nor
+    /// `MetaInfo`.
+    pub other_rows: usize,
+    /// Section-scoped `MetaInfo` key/value rows (portfolio-analysis
+    /// exports).
+    pub meta_rows: usize,
+    /// CSV records dropped as malformed.
+    pub bad_rows: usize,
+}
+
+/// One section: its title, header fields and data row count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionSummary {
+    pub title: String,
+    pub fields: Vec<String>,
+    pub rows: usize,
+}
+
+/// Pull metadata collected per file unit while rows flow: the
+/// accounts the unit names and the period it covers. Reported under
+/// the report's `meta` block; never enters target math.
+#[derive(Default)]
+struct UnitMeta {
+    accounts: BTreeSet<String>,
+    primary: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    period_text: Option<String>,
+    kind: Option<String>,
+    when_generated: Option<String>,
+    format: Option<&'static str>,
+    /// Base currency (ISO 4217) stated by portfolio-analysis exports;
+    /// keyed only when known, so other families' meta is untouched.
+    currency: Option<String>,
+    /// Cadence evidence: series Date cells carrying a day vs cells
+    /// naming a bare month (portfolio exports only).
+    n_day: usize,
+    n_month: usize,
+    /// Consolidated entity report vs member account report, judged
+    /// from the `Introduction` Account cell; None without one.
+    consolidated: Option<bool>,
+}
+
+/// IB member account ids are `U` followed by digits; a consolidated
+/// report prints the entity name where a member report prints its own
+/// id (the same scope vocabulary as `Introduction.Account` records).
+fn member_id(text: &str) -> bool {
+    let t = text.trim();
+    t.len() > 1 && t.starts_with('U') && t[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Sections printing the account's own time series; their Date
+/// column carries the file's cadence (portfolio exports).
+const CADENCE_SECTIONS: [&str; 8] = [
+    "Allocation by Asset Class",
+    "Allocation by Financial Instrument",
+    "Performance by Asset Class",
+    "Performance by Financial Instrument",
+    "Time Period Performance Statistics",
+    "Time Period Benchmark Comparison",
+    "Cumulative Performance Statistics",
+    "Cumulative Benchmark Comparison",
+];
+
+/// What the session saw in one fed file (one `end_file`), in feed
+/// order. File names are never known to the session — these are the
+/// content-free facts a caller uses to identify the file it fed.
+#[derive(Default)]
+struct SourceMeta {
+    format: &'static str,
+    bytes: u64,
+    units: usize,
+    sections: usize,
+    rows: usize,
+    bad_rows: usize,
+}
+
+impl UnitMeta {
+    /// Normalize and record one account id; blanks are not accounts.
+    fn account(&mut self, raw: &str) {
+        let id = bare_id(raw);
+        if !id.is_empty() {
+            self.accounts.insert(id);
+        }
+    }
+
+    /// Record the unit's own (statement) account; first non-blank wins.
+    fn set_primary(&mut self, raw: &str) {
+        if self.primary.is_some() {
+            return;
+        }
+        let id = bare_id(raw);
+        if !id.is_empty() {
+            self.primary = Some(id);
+        }
+    }
+
+    /// A portfolio report's entity: the stated scope is the report, so
+    /// the spelling is kept whole (entity names hold spaces) and the
+    /// unit's account list is exactly this one entry.
+    fn set_entity(&mut self, raw: &str) {
+        let name = raw.trim();
+        if name.is_empty() {
+            return;
+        }
+        if self.primary.is_none() {
+            self.primary = Some(name.to_string());
+        }
+        self.accounts.insert(name.to_string());
+    }
+
+    fn fragment(&self, index: usize, all: &mut BTreeSet<String>) -> Value {
+        all.extend(self.accounts.iter().cloned());
+        let text = self.period_text.as_deref().and_then(dates::stated_period);
+        let opt = |v: Option<String>| match v {
+            Some(v) => Value::Str(v),
+            None => Value::Null,
+        };
+        let from = self
+            .from
+            .clone()
+            .or_else(|| text.as_ref().and_then(|t| t.0.clone()));
+        let to = self
+            .to
+            .clone()
+            .or_else(|| text.as_ref().and_then(|t| t.1.clone()));
+        let mut members = vec![
+            ("index".to_string(), Value::Num(index.to_string())),
+            (
+                "format".to_string(),
+                match self.format {
+                    Some(f) => Value::Str(f.to_string()),
+                    None => Value::Null,
+                },
+            ),
+            (
+                "accounts".to_string(),
+                Value::Arr(self.accounts.iter().cloned().map(Value::Str).collect()),
+            ),
+            ("from".to_string(), opt(from)),
+            ("to".to_string(), opt(to)),
+            ("period".to_string(), opt(self.kind.clone())),
+            (
+                "when_generated".to_string(),
+                opt(self.when_generated.clone()),
+            ),
+        ];
+        if let Some(c) = &self.currency {
+            members.push(("currency".to_string(), Value::Str(c.clone())));
+        }
+        if self.format == Some("ibkr-portfolio-csv") {
+            let freq = if self.n_day > 0 {
+                Some("daily")
+            } else if self.n_month > 0 {
+                Some("monthly")
+            } else {
+                None
+            };
+            if let Some(f) = freq {
+                members.push(("frequency".to_string(), Value::Str(f.to_string())));
+            }
+            if let Some(c) = self.consolidated {
+                members.push(("consolidated".to_string(), Value::Bool(c)));
+            }
+        }
+        Value::Obj(members)
+    }
+}
+
+/// Portfolio-analysis projection: at section open on a portfolio
+/// export, the three sections whose content matches an activity
+/// statement target are renamed to the title that target reads.
+/// Input-only renames; output names belong to the targets. Every
+/// other title is presented raw.
+fn pamap(title: &str, fields: &[String]) -> (String, Vec<String>) {
+    let (t, cols): (&str, &[(&str, &str)]) = match title {
+        "Deposits And Withdrawals" => ("Deposits & Withdrawals", &[("Date", "Settle Date")]),
+        "Interest Details" => ("Interest", &[]),
+        "Dividends" => (
+            "Dividends",
+            &[("PayDate", "Pay Date"), ("Ex-Date", "Ex Date")],
+        ),
+        _ => return (title.to_string(), fields.to_vec()),
+    };
+    let mut f = fields.to_vec();
+    for slot in &mut f {
+        for (from, to) in cols {
+            if slot == from {
+                *slot = (*to).to_string();
+            }
+        }
+    }
+    (t.to_string(), f)
+}
+
+/// Header spellings a section accepts from the CSV templates; each maps to
+/// the canonical field name targets read. `Key` is scoped to NAV EAV rows.
+fn canonical_fields(title: &str, fields: &mut [String]) {
+    for f in fields.iter_mut() {
+        match f.as_str() {
+            "Field Name" => *f = "Field".to_string(),
+            "Field Value" => *f = "Value".to_string(),
+            "Key" if matches!(title, "Change in NAV" | "Change in Combined NAV") => {
+                *f = "Field".to_string()
+            }
+            "Rate" if title == "Base Currency Exchange Rate" => *f = "Exchange Rate".to_string(),
+            "Alias" if title == "Introduction" => *f = "Account Alias".to_string(),
+            "BaseCurrency" if title == "Introduction" => *f = "Base Currency".to_string(),
+            "AccountType" if title == "Introduction" => *f = "Account Type".to_string(),
+            _ => {}
+        }
+    }
+}
+
+/// Session construction errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionError {
+    /// Requested target names that do not exist; carries the unknown
+    /// names in request order.
+    UnknownTargets(Vec<String>),
+    /// A spec failed to parse, named a knob its target does not
+    /// accept, or duplicated another spec's base name.
+    BadSpec(String),
+}
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SessionError::UnknownTargets(names) => write!(
+                f,
+                "unknown targets: {}; known targets: {}",
+                names.join(", "),
+                target::target_names().join(", ")
+            ),
+            SessionError::BadSpec(reason) => {
+                write!(f, "bad target spec: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+/// Default session: feed chunks of one file, call [`Session::end_file`],
+/// repeat for the next file. Each fed unit is CSV or Flex-style XML,
+/// decided at its first content byte.
+#[derive(Default)]
+pub struct Session {
+    feeder: Feeder,
+    file: FileSummary,
+    unit: UnitMeta,
+    units: Vec<UnitMeta>,
+    /// Format decided at the current file's first content byte.
+    format: Option<&'static str>,
+    /// Raw bytes fed since the last `end_file`.
+    bytes: u64,
+    /// `units.len()` snapshot at the current file's first byte.
+    units0: usize,
+    sources: Vec<SourceMeta>,
+    /// Index of the active section in `file.sections`.
+    cur: Option<usize>,
+    files: Vec<FileSummary>,
+    targets: Vec<Box<dyn Target>>,
+}
+
+impl Session {
+    /// Structural summaries only, no targets.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Session with the named targets; fails listing the unknown names.
+    /// Specs may carry knob queries (`"risk-ratios?rf=0.03"`); a bad
+    /// spec or a duplicated base name is [`SessionError::BadSpec`].
+    pub fn open(names: &[&str]) -> Result<Self, SessionError> {
+        let mut targets = Vec::new();
+        let mut unknown = Vec::new();
+        for name in names {
+            match target::build(name) {
+                Ok(t) => targets.push(t),
+                Err(target::BuildError::Unknown) => unknown.push((*name).to_string()),
+                Err(target::BuildError::Bad(reason)) => {
+                    return Err(SessionError::BadSpec(format!("'{name}': {reason}")));
+                }
+            }
+        }
+        if !unknown.is_empty() {
+            return Err(SessionError::UnknownTargets(unknown));
+        }
+        for (i, a) in names.iter().enumerate() {
+            if let Some(b) = names[i + 1..]
+                .iter()
+                .find(|b| target::base_of(b) == target::base_of(a))
+            {
+                return Err(SessionError::BadSpec(format!(
+                    "duplicate target '{}': '{a}' and '{b}'",
+                    target::base_of(a)
+                )));
+            }
+        }
+        let mut s = Session {
+            targets,
+            ..Default::default()
+        };
+        for t in s.targets.iter_mut() {
+            t.on_file_begin();
+        }
+        Ok(s)
+    }
+
+    /// Feed bytes of the current file. The first content byte decides
+    /// the format (CSV or XML); the choice sticks until [`Session::end_file`].
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.bytes += bytes.len() as u64;
+        let mut feeder = std::mem::take(&mut self.feeder);
+        if let Feeder::Undecided(acc) = &mut feeder {
+            let mut i = 0;
+            while i < bytes.len() && acc.len() < DETECT_CAP && ignorable(acc, bytes[i]) {
+                acc.push(bytes[i]);
+                i += 1;
+            }
+            if i == bytes.len() && acc.len() < DETECT_CAP {
+                self.feeder = feeder;
+                return;
+            }
+            let acc = std::mem::take(acc);
+            self.format = Some(if bytes.get(i) == Some(&b'<') {
+                "ibkr-flex-xml"
+            } else {
+                "ibkr-stmt-csv"
+            });
+            self.units0 = self.units.len();
+            feeder = if bytes.get(i) == Some(&b'<') {
+                Feeder::Xml(Xml::default())
+            } else {
+                Feeder::Csv(Csv::default())
+            };
+            feed_into(&mut feeder, &acc, self);
+            feed_into(&mut feeder, &bytes[i..], self);
+        } else {
+            feed_into(&mut feeder, bytes, self);
+        }
+        self.feeder = feeder;
+    }
+
+    /// Close the current file and record its summary. For XML, file
+    /// units were already committed at each statement-block close; an
+    /// open unit is committed only if it saw meta or rows, and nothing
+    /// extra is pushed when the last unit auto-committed. CSV always
+    /// pushes exactly one summary.
+    pub fn end_file(&mut self) {
+        let u0 = if self.format.is_none() {
+            self.units.len()
+        } else {
+            self.units0
+        };
+        if self.format.is_none() {
+            self.format = Some("ibkr-stmt-csv");
+        }
+        match std::mem::take(&mut self.feeder) {
+            Feeder::Undecided(acc) => {
+                let mut csv = Csv::default();
+                csv.feed(&acc, &mut |rec| self.row(rec));
+                self.file.bad_rows = csv.bad;
+                self.commit_unit();
+            }
+            Feeder::Csv(mut csv) => {
+                csv.finish(&mut |rec| self.row(rec));
+                self.file.bad_rows = csv.bad;
+                self.commit_unit();
+            }
+            Feeder::Xml(mut xml) => {
+                xml.finish(&mut |o| {
+                    if let Out::Row(rec) = o {
+                        self.row(rec);
+                    }
+                });
+                let bad = xml.take_bad();
+                if xml.has_unit_content() || xml.committed == 0 {
+                    self.file.bad_rows = bad;
+                    self.commit_unit();
+                }
+            }
+        }
+        self.sources.push(SourceMeta {
+            format: self.format.take().unwrap_or("ibkr-stmt-csv"),
+            bytes: std::mem::take(&mut self.bytes),
+            units: self.units.len() - u0,
+            sections: self.files[u0..].iter().map(|f| f.sections.len()).sum(),
+            rows: self.files[u0..].iter().map(|f| f.data_rows).sum(),
+            bad_rows: self.files[u0..].iter().map(|f| f.bad_rows).sum(),
+        });
+        self.feeder = Feeder::default();
+    }
+
+    /// Close the current file summary: targets see file end/begin, and
+    /// the summary joins `files()`.
+    fn commit_unit(&mut self) {
+        self.cur = None;
+        self.unit.format = self.format;
+        let accounts: Vec<String> = self.unit.accounts.iter().cloned().collect();
+        let primary = self.unit.primary.clone();
+        for t in self.targets.iter_mut() {
+            t.on_file_accounts(&accounts, primary.as_deref());
+            t.on_file_end();
+        }
+        self.files.push(std::mem::take(&mut self.file));
+        self.units.push(std::mem::take(&mut self.unit));
+        for t in self.targets.iter_mut() {
+            t.on_file_begin();
+        }
+    }
+
+    /// Summaries of all closed files, in feed order.
+    pub fn files(&self) -> &[FileSummary] {
+        &self.files
+    }
+
+    /// Session report: closed file count, each target's fragment in
+    /// open order, and the pull `meta` block.
+    pub fn report(&self) -> Value {
+        let frags = self
+            .targets
+            .iter()
+            .map(|t| (t.name().to_string(), t.report()))
+            .collect();
+        let mut out: Vec<(String, Value)> = vec![(
+            "files".to_string(),
+            Value::Num(self.files.len().to_string()),
+        )];
+        out.push(("targets".to_string(), Value::Obj(frags)));
+        out.push(("meta".to_string(), self.meta_fragment()));
+        Value::Obj(out)
+    }
+
+    /// Per unit, in feed order: accounts, ISO period bounds, period
+    /// kind, generation time; plus the union of all unit accounts.
+    fn meta_fragment(&self) -> Value {
+        let mut all = BTreeSet::new();
+        let files: Vec<Value> = self
+            .units
+            .iter()
+            .enumerate()
+            .map(|(i, u)| u.fragment(i, &mut all))
+            .collect();
+        Value::Obj(vec![
+            ("files".to_string(), Value::Arr(files)),
+            (
+                "accounts".to_string(),
+                Value::Arr(all.into_iter().map(Value::Str).collect()),
+            ),
+            (
+                "sources".to_string(),
+                Value::Arr(
+                    self.sources
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            Value::Obj(vec![
+                                ("index".to_string(), Value::Num(i.to_string())),
+                                ("format".to_string(), Value::Str(s.format.to_string())),
+                                ("bytes".to_string(), Value::Num(s.bytes.to_string())),
+                                ("units".to_string(), Value::Num(s.units.to_string())),
+                                ("sections".to_string(), Value::Num(s.sections.to_string())),
+                                ("rows".to_string(), Value::Num(s.rows.to_string())),
+                                ("bad_rows".to_string(), Value::Num(s.bad_rows.to_string())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+
+    /// Report as compact JSON text.
+    pub fn report_text(&self) -> String {
+        self.report().text()
+    }
+
+    fn row(&mut self, rec: Vec<String>) {
+        if rec.len() < 2 {
+            self.file.short_rows += 1;
+            return;
+        }
+        let rtype: &str = &rec[1];
+        if rtype == "Fields" {
+            // XML additive growth: append names the active section has
+            // not seen; rows already dispatched keep their own cells.
+            if let Some(i) = self.cur {
+                let fields = &mut self.file.sections[i].fields;
+                for f in &rec[2..] {
+                    if !fields.iter().any(|x| x == f) {
+                        fields.push(f.clone());
+                    }
+                }
+            }
+            return;
+        }
+        if rtype == "MetaInfo" {
+            // Family refine (content-based, never file-name-based).
+            if self.format == Some("ibkr-stmt-csv") {
+                self.format = Some("ibkr-portfolio-csv");
+            }
+            if rec.len() < 4 {
+                self.file.other_rows += 1;
+                return;
+            }
+            self.file.meta_rows += 1;
+            match rec[2].as_str() {
+                "Analysis Period" => self.unit.period_text = Some(rec[3].clone()),
+                "As Of" if self.unit.to.is_none() => {
+                    self.unit.to = dates::stated_to_iso(&rec[3]);
+                }
+                _ => {}
+            }
+            for t in self.targets.iter_mut() {
+                t.on_section_meta(&rec[0], &rec[2], &rec[3]);
+            }
+            return;
+        }
+        if rtype == "Header" {
+            if self.format == Some("ibkr-stmt-csv") && rec[0] == "Introduction" {
+                self.format = Some("ibkr-portfolio-csv");
+            }
+            let (title, mut fields) = if self.format == Some("ibkr-portfolio-csv") {
+                pamap(&rec[0], &rec[2..])
+            } else {
+                (rec[0].clone(), rec[2..].to_vec())
+            };
+            canonical_fields(&title, &mut fields);
+            self.file.sections.push(SectionSummary {
+                title: title.clone(),
+                fields: fields.clone(),
+                rows: 0,
+            });
+            self.cur = Some(self.file.sections.len() - 1);
+            for t in self.targets.iter_mut() {
+                t.on_section(&title, &fields);
+            }
+            return;
+        }
+        if rec[0] == "Statement" && rec.len() >= 4 {
+            match rec[2].as_str() {
+                "Account" | "Account ID" => {
+                    self.unit.account(&rec[3]);
+                    self.unit.set_primary(&rec[3]);
+                }
+                "Period From" => self.unit.from = Some(rec[3].trim().to_string()),
+                "Period To" => self.unit.to = Some(rec[3].trim().to_string()),
+                "Period Kind" => self.unit.kind = Some(rec[3].clone()),
+                "When Generated" | "WhenGenerated" => {
+                    self.unit.when_generated = Some(rec[3].clone())
+                }
+                "Period" => self.unit.period_text = Some(rec[3].clone()),
+                _ => {}
+            }
+            match self.file.meta.iter_mut().find(|e| e.0 == rec[2]) {
+                Some(e) => e.1 = rec[3].clone(),
+                None => self.file.meta.push((rec[2].clone(), rec[3].clone())),
+            }
+            for t in self.targets.iter_mut() {
+                t.on_meta(&rec[2], &rec[3]);
+            }
+            return;
+        }
+        if rtype != "Data" && rtype != "Row" {
+            self.file.other_rows += 1;
+            return;
+        }
+        if rec[0] == "Change in NAV" {
+            let want = "Change in Combined NAV";
+            match self.file.sections.iter().rposition(|s| s.title == want) {
+                Some(i) => self.cur = Some(i),
+                None => match self
+                    .file
+                    .sections
+                    .iter()
+                    .rposition(|s| s.title == "Change in NAV")
+                {
+                    // XML path: the header arrived under the raw tag.
+                    Some(i) => {
+                        self.file.sections[i].title = want.to_string();
+                        self.cur = Some(i);
+                    }
+                    None => {
+                        // Rows arrive before any header: the first row names fields.
+                        let mut fields = rec[2..rec.len().min(4)].to_vec();
+                        canonical_fields(want, &mut fields);
+                        self.file.sections.push(SectionSummary {
+                            title: want.to_string(),
+                            fields,
+                            rows: 0,
+                        });
+                        self.cur = Some(self.file.sections.len() - 1);
+                        return;
+                    }
+                },
+            }
+        }
+        let Some(i) = self.cur else {
+            self.file.orphan_rows += 1;
+            return;
+        };
+        self.file.sections[i].rows += 1;
+        self.file.data_rows += 1;
+        // A refined portfolio unit's scope is its Introduction entity;
+        // Account columns inside its sections are member/benchmark rows.
+        let portfolio = matches!(self.format, Some("ibkr-portfolio-csv"));
+        let Session {
+            file,
+            targets,
+            unit,
+            ..
+        } = self;
+        // Dispatch on the OPENED section title: portfolio-analysis
+        // projection renames at the Header; rows still print the raw
+        // section name on every line.
+        let title: &str = &file.sections[i].title;
+        let row = RowRef {
+            title,
+            label: &rec[0],
+            fields: &file.sections[i].fields,
+            cells: &rec[2..],
+        };
+        // Cadence evidence: the series sections print one row per
+        // period; a day-carrying Date cell means a daily file.
+        if portfolio && CADENCE_SECTIONS.contains(&title) {
+            if let Some(d) = row.cell("Date") {
+                match dates::grain(d) {
+                    Some("daily") => unit.n_day += 1,
+                    Some("monthly") => unit.n_month += 1,
+                    _ => {}
+                }
+            }
+        }
+        // Unit account harvest: member lists and account columns name
+        // accounts the Statement meta may not carry.
+        if title == "Account Information" {
+            match row.cell("Field") {
+                Some("Account") => {
+                    let v = row.cell("Value").unwrap_or_default();
+                    unit.account(v);
+                    unit.set_primary(v);
+                }
+                Some("Accounts Included") => {
+                    for part in row.cell("Value").unwrap_or_default().split(',') {
+                        unit.account(part);
+                    }
+                }
+                _ => {}
+            }
+        } else if title == "Introduction" && rec[0] == "Introduction" {
+            // The report entity IS this family's scope, recorded whole.
+            // Only rows LABELED Introduction count: stray MetaInfo-style
+            // rows (e.g. Profile) ride the open section without a Header.
+            if let Some(a) = row.cell("Account") {
+                unit.set_entity(a);
+                let t = a.trim();
+                if unit.consolidated.is_none() && !t.is_empty() {
+                    unit.consolidated = Some(!member_id(t));
+                }
+            }
+            if unit.currency.is_none() {
+                if let Some(c) = row.cell("Base Currency") {
+                    let c = c.trim().to_string();
+                    if !c.is_empty() {
+                        unit.currency = Some(c);
+                    }
+                }
+            }
+        } else if let Some(a) = row.cell("Account").filter(|_| !portfolio) {
+            // subtotal labels are not account ids, in any family
+            let a = a.trim();
+            if !a.is_empty()
+                && !a.eq_ignore_ascii_case("total")
+                && !a.eq_ignore_ascii_case("totals")
+                && !a.eq_ignore_ascii_case("account")
+            {
+                unit.account(a);
+            }
+        }
+        for t in targets.iter_mut() {
+            t.on_row(&row);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UnitMeta;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn canonical_fields_maps_template_header_variants() {
+        let mut fields: Vec<String> = ["Section", "Key", "Value"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        super::canonical_fields("Change in Combined NAV", &mut fields);
+        assert_eq!(fields, ["Section", "Field", "Value"]);
+
+        let mut fields: Vec<String> = ["Currency", "Field Name", "Field Value"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        super::canonical_fields("Interest Accruals", &mut fields);
+        assert_eq!(fields, ["Currency", "Field", "Value"]);
+
+        let mut fields: Vec<String> = ["Key", "Value"].iter().map(|s| s.to_string()).collect();
+        super::canonical_fields("Other", &mut fields);
+        assert_eq!(fields, ["Key", "Value"]);
+
+        let mut fields: Vec<String> = ["Currency", "Rate"].iter().map(|s| s.to_string()).collect();
+        super::canonical_fields("Base Currency Exchange Rate", &mut fields);
+        assert_eq!(fields, ["Currency", "Exchange Rate"]);
+
+        let mut fields: Vec<String> = ["Name", "Account", "Alias", "BaseCurrency", "AccountType"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        super::canonical_fields("Introduction", &mut fields);
+        assert_eq!(
+            fields,
+            [
+                "Name",
+                "Account",
+                "Account Alias",
+                "Base Currency",
+                "Account Type"
+            ]
+        );
+    }
+
+    #[test]
+    fn meta_currency_only_when_known() {
+        let mut all = BTreeSet::new();
+        let mut m = UnitMeta::default();
+        let text = m.fragment(0, &mut all).text();
+        assert!(
+            !text.contains("currency"),
+            "unknown currency must not be keyed: {text}"
+        );
+        m.currency = Some("USD".to_string());
+        let text = m.fragment(0, &mut all).text();
+        assert!(
+            text.ends_with("\"currency\":\"USD\"}"),
+            "known currency must be keyed last: {text}"
+        );
+    }
+}

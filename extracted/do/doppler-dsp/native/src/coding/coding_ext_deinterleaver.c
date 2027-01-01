@@ -116,6 +116,8 @@ DeinterleaverObj_init (DeinterleaverObject *self, PyObject *args,
   self->handle     = dp_interleaver_create_rx (rows, cols, unit_bits);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "Interleaver: rows, cols and unit_bits must all be "
                        "non-zero, and their product must fit a size_t");
@@ -130,7 +132,7 @@ DeinterleaverObj_reset (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   dp_interleaver_reset (self->handle);
@@ -143,7 +145,7 @@ DeinterleaverObj_deinterleave_max_out (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   Py_ssize_t n_in = 0;
@@ -151,7 +153,7 @@ DeinterleaverObj_deinterleave_max_out (DeinterleaverObject *self,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -164,7 +166,7 @@ DeinterleaverObj_deinterleave (DeinterleaverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -208,7 +210,7 @@ DeinterleaverObj_deinterleave (DeinterleaverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
           return NULL;
         }
       size_t _omax
@@ -226,7 +228,7 @@ DeinterleaverObj_deinterleave (DeinterleaverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
           return NULL;
         }
       size_t n_out = dp_interleaver_deinterleave (
@@ -272,7 +274,7 @@ DeinterleaverObj_deinterleave (DeinterleaverObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -300,7 +302,7 @@ DeinterleaverObj_deinterleave (DeinterleaverObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   size_t n_out = dp_interleaver_deinterleave (
@@ -347,7 +349,7 @@ DeinterleaverObj_deinterleave_soft_max_out (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   Py_ssize_t n_in = 0;
@@ -355,7 +357,7 @@ DeinterleaverObj_deinterleave_soft_max_out (DeinterleaverObject *self,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (
@@ -368,7 +370,7 @@ DeinterleaverObj_deinterleave_soft (DeinterleaverObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -412,7 +414,7 @@ DeinterleaverObj_deinterleave_soft (DeinterleaverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
           return NULL;
         }
       size_t _omax
@@ -430,7 +432,7 @@ DeinterleaverObj_deinterleave_soft (DeinterleaverObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
           return NULL;
         }
       size_t n_out = dp_interleaver_deinterleave_soft (
@@ -476,7 +478,7 @@ DeinterleaverObj_deinterleave_soft (DeinterleaverObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -505,7 +507,7 @@ DeinterleaverObj_deinterleave_soft (DeinterleaverObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   size_t n_out = dp_interleaver_deinterleave_soft (
@@ -551,7 +553,7 @@ Deinterleaver_getprop_rows (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->rows);
@@ -562,7 +564,7 @@ Deinterleaver_getprop_cols (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->cols);
@@ -573,7 +575,7 @@ Deinterleaver_getprop_unit_bits (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -585,7 +587,7 @@ Deinterleaver_getprop_block_bits (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -597,7 +599,7 @@ Deinterleaver_getprop_burst_len (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -609,7 +611,7 @@ Deinterleaver_getprop_separation (DeinterleaverObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "Deinterleaver is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (

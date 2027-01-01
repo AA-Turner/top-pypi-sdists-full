@@ -23,13 +23,7 @@ xml_duration_re = re.compile(
     r"(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+(\.[0-9]+)?)S)?)?$"
 )
 
-DS_YEAR = 31556926.0
-DS_MONTH = 2629743
-DS_DAY = 86400
-DS_HOUR = 3600
-DS_MINUTE = 60
-DS_FRACTIONAL_SECOND = 0.000000001
-DS_OFFSET = -60
+NS_SECOND = 1_000_000_000
 
 
 class DateFormat:
@@ -43,6 +37,34 @@ class DateFormat:
     G_MONTH_DAY = "--%m-%d%z"
     G_YEAR = "%Y%z"
     G_YEAR_MONTH = "%Y-%m%z"
+
+
+def _compare(op: Callable) -> Callable[[Any, Any], bool]:
+    def compare(a: Any, b: Any) -> bool:
+        if not isinstance(b, a.__class__):
+            return NotImplemented
+
+        mixed = (a.offset is None) != (b.offset is None)
+        if mixed and op in (operator.eq, operator.ne):
+            # Values with and without an offset are ordered, but never equal
+            return op is operator.ne
+
+        return op(_timeline(a), _timeline(b))
+
+    return compare
+
+
+# Assign them all at once, mypy takes single assignments in a NamedTuple as fields
+# https://github.com/python/mypy/issues/8543
+_timeline_methods = (
+    lambda self: hash(_timeline(self)),
+    _compare(operator.eq),
+    _compare(operator.ne),
+    _compare(operator.lt),
+    _compare(operator.le),
+    _compare(operator.gt),
+    _compare(operator.ge),
+)
 
 
 class XmlDate(NamedTuple):
@@ -86,9 +108,6 @@ class XmlDate(NamedTuple):
     def from_string(cls, string: str) -> "XmlDate":
         """Initialize from string with format `%Y-%m-%dT%z`."""
         year, month, day, offset = parse_date_args(string, DateFormat.DATE)
-        assert year is not None
-        assert month is not None
-        assert day is not None
         validate_date(year, month, day)
         validate_offset(offset)
         return cls(year, month, day, offset)
@@ -138,6 +157,8 @@ class XmlDate(NamedTuple):
 
         return f"{self.__class__.__qualname__}({', '.join(map(str, args))})"
 
+    __hash__, __eq__, __ne__, __lt__, __le__, __gt__, __ge__ = _timeline_methods  # type: ignore
+
 
 class XmlDateTime(NamedTuple):
     """Concrete xs:dateTime builtin type.
@@ -172,25 +193,8 @@ class XmlDateTime(NamedTuple):
 
     @property
     def duration(self) -> float:
-        """Calculate the instance signed duration in seconds."""
-        if self.year < 0:
-            negative = True
-            year = -self.year
-        else:
-            negative = False
-            year = self.year
-
-        total = (
-            year * DS_YEAR
-            + self.month * DS_MONTH
-            + self.day * DS_DAY
-            + self.hour * DS_HOUR
-            + self.minute * DS_MINUTE
-            + self.second
-            + self.fractional_second * DS_FRACTIONAL_SECOND
-            + (self.offset or 0) * DS_OFFSET
-        )
-        return -total if negative else total
+        """Calculate the signed seconds since `0001-01-01T00:00:00Z`."""
+        return _timeline(self) / NS_SECOND
 
     @classmethod
     def from_string(cls, string: str) -> "XmlDateTime":
@@ -205,14 +209,6 @@ class XmlDateTime(NamedTuple):
             fractional_second,
             offset,
         ) = parse_date_args(string, DateFormat.DATE_TIME)
-
-        assert year is not None
-        assert month is not None
-        assert day is not None
-        assert hour is not None
-        assert minute is not None
-        assert second is not None
-        assert fractional_second is not None
 
         validate_date(year, month, day)
         validate_time(hour, minute, second, fractional_second)
@@ -245,7 +241,18 @@ class XmlDateTime(NamedTuple):
         return cls.from_datetime(datetime.datetime.now(datetime.UTC))
 
     def to_datetime(self) -> datetime.datetime:
-        """Return a `datetime.datetime` instance."""
+        """Return a `datetime.datetime` instance.
+
+        The end of day `24:00:00` becomes `00:00:00` of the following day,
+        the value XML Schema 1.1 gives it.
+        """
+        tz_info = calculate_timezone(self.offset)
+        if self.hour == 24:
+            midnight = datetime.datetime(
+                self.year, self.month, self.day, tzinfo=tz_info
+            )
+            return midnight + datetime.timedelta(days=1)
+
         return datetime.datetime(
             self.year,
             self.month,
@@ -254,7 +261,7 @@ class XmlDateTime(NamedTuple):
             self.minute,
             self.second,
             self.microsecond,
-            tzinfo=calculate_timezone(self.offset),
+            tzinfo=tz_info,
         )
 
     def replace(
@@ -316,29 +323,7 @@ class XmlDateTime(NamedTuple):
 
         return f"{self.__class__.__qualname__}({', '.join(map(str, args))})"
 
-    def __eq__(self, other: Any) -> bool:
-        """Return self == other."""
-        return _cmp(self, other, operator.eq)
-
-    def __ne__(self, other: Any) -> bool:
-        """Return self != other."""
-        return _cmp(self, other, operator.ne)
-
-    def __lt__(self, other: Any) -> bool:
-        """Return self < other."""
-        return _cmp(self, other, operator.lt)
-
-    def __le__(self, other: Any) -> bool:
-        """Return self <= other."""
-        return _cmp(self, other, operator.le)
-
-    def __gt__(self, other: Any) -> bool:
-        """Return self > other."""
-        return _cmp(self, other, operator.gt)
-
-    def __ge__(self, other: Any) -> bool:
-        """Return self >= other."""
-        return _cmp(self, other, operator.ge)
+    __hash__, __eq__, __ne__, __lt__, __le__, __gt__, __ge__ = _timeline_methods  # type: ignore
 
 
 class XmlTime(NamedTuple):
@@ -369,13 +354,7 @@ class XmlTime(NamedTuple):
     @property
     def duration(self) -> float:
         """Calculate the total duration in seconds."""
-        return (
-            self.hour * DS_HOUR
-            + self.minute * DS_MINUTE
-            + self.second
-            + self.fractional_second * DS_FRACTIONAL_SECOND
-            + (self.offset or 0) * DS_OFFSET
-        )
+        return _timeline(self) / NS_SECOND
 
     def replace(
         self,
@@ -406,11 +385,6 @@ class XmlTime(NamedTuple):
             string, DateFormat.TIME
         )
 
-        assert hour is not None
-        assert minute is not None
-        assert second is not None
-        assert fractional_second is not None
-
         validate_time(hour, minute, second, fractional_second)
         validate_offset(offset)
         return cls(hour, minute, second, fractional_second, offset)
@@ -429,17 +403,28 @@ class XmlTime(NamedTuple):
     @classmethod
     def now(cls, tz: datetime.timezone | None = None) -> "XmlTime":
         """Initialize with the current time and the given timezone."""
-        return cls.from_time(datetime.datetime.now(tz=tz).time())
+        now = datetime.datetime.now(tz=tz)
+        return cls(
+            now.hour,
+            now.minute,
+            now.second,
+            now.microsecond * 1000,
+            calculate_offset(now),
+        )
 
     @classmethod
     def utcnow(cls) -> "XmlTime":
         """Initialize with the current time and utc timezone."""
-        return cls.from_time(datetime.datetime.now(datetime.UTC).time())
+        return cls.now(datetime.UTC)
 
     def to_time(self) -> datetime.time:
-        """Convert to a `datetime.time` instance."""
+        """Convert to a `datetime.time` instance.
+
+        The end of day `24:00:00` becomes `00:00:00`, the value XML Schema 1.1
+        gives it.
+        """
         return datetime.time(
-            self.hour,
+            0 if self.hour == 24 else self.hour,
             self.minute,
             self.second,
             self.microsecond,
@@ -467,39 +452,37 @@ class XmlTime(NamedTuple):
 
         return f"{self.__class__.__qualname__}({', '.join(map(str, args))})"
 
-    def __eq__(self, other: Any) -> bool:
-        """Return self == other."""
-        return _cmp(self, other, operator.eq)
-
-    def __ne__(self, other: Any) -> bool:
-        """Return self != other."""
-        return _cmp(self, other, operator.ne)
-
-    def __lt__(self, other: Any) -> bool:
-        """Return self < other."""
-        return _cmp(self, other, operator.lt)
-
-    def __le__(self, other: Any) -> bool:
-        """Return self <= other."""
-        return _cmp(self, other, operator.le)
-
-    def __gt__(self, other: Any) -> bool:
-        """Return self > other."""
-        return _cmp(self, other, operator.gt)
-
-    def __ge__(self, other: Any) -> bool:
-        """Return self >= other."""
-        return _cmp(self, other, operator.ge)
+    __hash__, __eq__, __ne__, __lt__, __le__, __gt__, __ge__ = _timeline_methods  # type: ignore
 
 
-DurationType = XmlTime | XmlDateTime
+DurationType = XmlDate | XmlTime | XmlDateTime
 
 
-def _cmp(a: DurationType, b: DurationType, op: Callable) -> bool:
-    if isinstance(b, a.__class__):
-        return op(a.duration, b.duration)
+def _timeline(value: DurationType) -> int:
+    """Return the position on the XML Schema timeline in nanoseconds.
 
-    return NotImplemented
+    A missing offset counts as UTC.
+
+    https://www.w3.org/TR/xmlschema11-2/#vp-dt-timeOnTimeline
+    """
+    if isinstance(value, XmlDate):
+        # A date starts at midnight
+        year, month, day, offset = value
+        value = XmlDateTime(year, month, day, 0, 0, 0, offset=offset)
+
+    days = 0
+    hour = value.hour
+    if isinstance(value, XmlDateTime):
+        # The calendar repeats every 400 years, date only supports years 1..9999
+        cycles, year = divmod(value.year - 1, 400)
+        first = datetime.date(year + 1, value.month, 1)
+        days = cycles * 146097 + first.toordinal() + value.day - 2
+    elif hour == 24:
+        # Without a date, 24:00:00 is the same value as 00:00:00
+        hour = 0
+
+    minutes = (days * 24 + hour) * 60 + value.minute - (value.offset or 0)
+    return (minutes * 60 + value.second) * NS_SECOND + value.fractional_second
 
 
 class TimeInterval(NamedTuple):
@@ -638,7 +621,7 @@ class XmlPeriod(UserString):
 
     def __init__(self, value: str) -> None:
         """Initialize a xs:period."""
-        value = value.strip()
+        value = value.strip(" \t\n\r")
         super().__init__(value)
         self._period = self._parse_period(value)
 
@@ -686,7 +669,9 @@ class XmlPeriod(UserString):
             else:
                 year, offset = parse_date_args(value, DateFormat.G_YEAR)
 
-        validate_date(0, month or 1, day or 1)
+        validate_date(
+            0, month if month is not None else 1, day if day is not None else 1
+        )
         validate_offset(offset)
 
         return TimePeriod(year=year, month=month, day=day, offset=offset)
@@ -706,6 +691,10 @@ class XmlPeriod(UserString):
 
         return NotImplemented
 
+    def __hash__(self) -> int:
+        """Return the same hash for equal instances."""
+        return hash(self._period)
+
 
 class XmlHexBinary(bytes):
     """Subclass bytes to infer base16 format.
@@ -714,6 +703,10 @@ class XmlHexBinary(bytes):
     format property to specify the target output format.
     """
 
+    def __repr__(self) -> str:
+        """Return the instance string representation."""
+        return f"{type(self).__name__}({super().__repr__()})"
+
 
 class XmlBase64Binary(bytes):
     """Subclass bytes to infer base64 format.
@@ -721,3 +714,7 @@ class XmlBase64Binary(bytes):
     This type can be used with xs:anyType fields that don't have a
     format property to specify the target output format.
     """
+
+    def __repr__(self) -> str:
+        """Return the instance string representation."""
+        return f"{type(self).__name__}({super().__repr__()})"

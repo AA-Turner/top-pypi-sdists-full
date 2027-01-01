@@ -389,10 +389,11 @@ def render(
         "lstrip_blocks": lstrip_blocks,
     }
 
-    # Only use FileSystemLoader when we have a template path (not streaming)
+    paths = search_paths or []
     if template_path is not None:
         template_dir = os.path.dirname(template_path) or "."
-        paths = [template_dir] + (search_paths or [])
+        paths = [template_dir] + paths
+    if paths:
         env_kwargs["loader"] = FileSystemLoader(paths)
 
     if autoescape:
@@ -590,7 +591,8 @@ def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
                 if format not in formats:
                     raise InvalidDataFormat(format)
 
-            with open(path, encoding="utf-8") as fp:
+            # utf-8-sig skips the byte order mark that some Windows programs add
+            with open(path, encoding="utf-8-sig") as fp:
                 data_content = fp.read()
 
         if data_content:

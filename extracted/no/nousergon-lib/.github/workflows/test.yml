@@ -1,0 +1,167 @@
+name: Tests
+
+# The tests run on the one Python that the fleet runs, 3.12. basedpyright reads the source as 3.11, the oldest
+# version pyproject.toml accepts, on 3.11 itself, so syntax or a library call that 3.11 lacks fails there.
+
+permissions: {}
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+
+jobs:
+  test:
+    name: pytest (py3.12)
+    runs-on: ubuntu-latest
+    # The badge-publish step below writes `coverage.json` on the orphan
+    # `badges` branch through the contents API. Nothing else in this job
+    # writes, and the token is scoped no wider than that.
+    permissions:
+      contents: write
+    env:
+      # Python's own line events measure the same coverage in a third of the time.
+      COVERAGE_CORE: sysmon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 2  # HEAD^1 of a pull request's test merge is the base that --impacted compares with
+
+      - uses: ./.github/actions/test-setup
+
+      # A pull request runs the tests that its change can reach. The merge queue runs them all, with the coverage floor,
+      # before anything reaches main.
+      - name: Run pytest
+        run: python -m pytest -q -n auto ${{ github.event_name == 'pull_request' && '--impacted --impacted-base-branch=HEAD^1' || '--cov --cov-report=term-missing' }}
+
+      # The scanner's own Semgrep, in a venv away from the package's dependencies. The second run is the same
+      # code behind a byte-order mark and with a match statement, which Semgrep reads with another parser.
+      - name: Test the principles rules against reviewed code
+        run: |
+          python -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --only-binary :all: --require-hashes --requirement scripts/semgrep.lock.txt
+          export PATH="$RUNNER_TEMP/semgrep/bin:$PATH"
+          code=tests/fixtures/principles/rules.semgrep.py
+          other="$RUNNER_TEMP/rules.semgrep.py"
+          { printf '\xef\xbb\xbf'; cat "$code"; printf 'match logger:\n    case _:\n        pass\n'; } > "$other"
+          for file in "$code" "$other"; do
+            semgrep scan --test --metrics=off --disable-version-check \
+              --config src/nousergon_lib/principles/rules.semgrep.yaml "$file"
+          done
+
+      # The figure that the coverage gate read. A pull request measures a tree that the README's reader does not see.
+      - name: Read the coverage percentage
+        id: coverage
+        if: github.event_name == 'push'
+        run: echo "percent=$(python -m coverage report --format=total --precision=2)" >> "$GITHUB_OUTPUT"
+      - name: Publish coverage badge
+        if: github.event_name == 'push'
+        uses: ./.github/actions/coverage-badge
+        with:
+          percent: ${{ steps.coverage.outputs.percent }}
+
+  # STRICT basedpyright. nousergon-lib is the contract that every other repo imports, so a new type error blocks.
+  types:
+    name: types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.11"  # the floor, so the packages it reads are the ones that 3.11 gets
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package + extras + basedpyright + ruff
+        # Same extras as the pytest job (see its install-step comment for
+        # the per-extra rationale) plus [type-check] — the mypy-boto3-stepfunctions
+        # stub-only package pipeline_status/read.py's TYPE_CHECKING import
+        # needs to resolve SFNClient. ruff's version is also in
+        # .pre-commit-config.yaml. uv is pinned because a lock written by one uv
+        # can need rewriting by another.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,arcticdb,quant,contracts,github-app,costs-ledger,type-check]"
+          pip install basedpyright==1.40.2 "$(grep ^ruff== .github/actions/principles/requirements.txt)" uv==0.12.24
+
+      # basedpyright silently tolerates every error a committed baseline lists, so none may come back.
+      - name: Type check (basedpyright strict, no baseline)
+        run: test ! -e .basedpyright/baseline.json && basedpyright
+
+      # The steps below are here, not in jobs of their own, because this job is
+      # required to merge: a job that isn't can be red and the PR still merges.
+      # Each runs even when an earlier one failed, so one run shows every fault.
+      - name: Lint (ruff, rules in pyproject.toml)
+        if: ${{ !cancelled() }}
+        run: ruff check .
+
+      # The merge-time version bump pushes straight to main, so a lock it leaves
+      # behind would otherwise show nowhere (alpha-engine-config-I12753).
+      - name: Lockfile is current
+        if: ${{ !cancelled() }}
+        run: uv lock --check
+
+      # pip before 23.3 installs nothing for `pkg[flow_doctor]` when the package
+      # declares `flow-doctor`, and still exits 0; Amazon Linux 2023 ships 23.2.1
+      # (alpha-engine-config-I6963). Static, because CI's own pip is newer.
+      - name: Lint dependency extras (no underscores)
+        if: ${{ !cancelled() }}
+        run: python scripts/lint_extras.py .
+
+      # Shrink-only guard against hard-coded account/bucket literals
+      # (alpha-engine-config-I12492). It only reports; I12504 adds `--mode enforce`.
+      - name: Hard-coded environment references (observe)
+        if: ${{ !cancelled() }}
+        run: python scripts/hardcoded_env_refs.py --repo .
+
+  # What the unit tests only fake: success_share reads what a real systemd wrote to its journal, and host_release
+  # deploys a fixture product under it. Amazon Linux 2023 is the only system our hosts run. Both files fail instead
+  # of skipping where they cannot run, so this job cannot pass without them.
+  systemd-live:
+    name: success_share and host_release on a real systemd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 2
+      - name: Does the change reach these tests
+        id: reach
+        if: github.event_name == 'pull_request'
+        run: |
+          pipx run --spec pytest-impacted==0.47.3 impacted-tests --base-branch=HEAD^1 > "$RUNNER_TEMP/impacted"
+          grep '^/.*/live_' "$RUNNER_TEMP/impacted" || echo "skip=true" >> "$GITHUB_OUTPUT"
+      - name: Boot Amazon Linux 2023
+        if: steps.reach.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          docker run --detach --name host --privileged --env container=docker --tmpfs /run \
+            --volume "$PWD:/src" --workdir /src public.ecr.aws/amazonlinux/amazonlinux:2023 \
+            sh -c 'dnf --quiet --assumeyes install systemd git util-linux python3.12 python3.12-pip && exec /usr/lib/systemd/systemd'
+          timeout 120 sh -c 'until docker exec host systemctl list-units >/dev/null 2>&1; do sleep 1; done' \
+            || { docker logs host; exit 1; }
+          docker exec host systemctl --version
+          docker exec host python3.12 -m pip install --quiet --editable ".[dev]"
+      - name: Read a real journal
+        if: steps.reach.outputs.skip != 'true'
+        run: docker exec host env SUCCESS_SHARE_LIVE=1 python3.12 -m pytest -q --durations=3 tests/live_success_share.py
+      - name: Deploy a fixture product
+        if: ${{ !cancelled() && steps.reach.outputs.skip != 'true' }}
+        run: docker exec host env HOST_RELEASE_LIVE=1 python3.12 -m pytest -q --durations=5 tests/live_host_release.py
+
+  # Alert (Telegram) ONLY on genuine post-merge breakage of the default
+  # branch. PR-branch reds (mid-fix commits, cross-repo lib-tag merge-order
+  # races) stay silent. Reusable workflow + transport in nousergon-lib.
+  # See alpha-engine-config#1128.
+  notify-main-failure:
+    needs: [test, systemd-live, types]
+    if: ${{ failure() && github.ref == 'refs/heads/main' }}
+    uses: nousergon/nousergon-lib/.github/workflows/notify-ci-failure.yml@184e4bbd5c11c5fcbf62ef656a5da5049310fba7 # main
+    secrets: inherit

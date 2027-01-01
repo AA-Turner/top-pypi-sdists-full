@@ -66,6 +66,7 @@ class AgentState:
     previous_tool_results: List[Any] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
     cancel_event: Optional[Any] = None
+    artifact_store: Optional[Any] = None  # the calling agent's store, for the artifact tools
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for Injected[dict] usage."""
@@ -83,6 +84,20 @@ class AgentState:
 
 # Thread-local context for current state
 _current_state: ContextVar[Optional[AgentState]] = ContextVar('current_state', default=None)
+
+# What a host shares with the tools of one run (AG-UI ``state`` and ``forwardedProps``).
+# Each entry is offered in ``AgentState.metadata``; a tool may change the values.
+_host_metadata: ContextVar[Dict[str, Any]] = ContextVar('host_metadata', default={})
+
+
+def set_host_metadata(metadata: Dict[str, Any]) -> None:
+    """Share ``metadata`` with the tools of the current context."""
+    _host_metadata.set(metadata)
+
+
+def get_host_metadata() -> Dict[str, Any]:
+    """What the host shares with the tools of this run."""
+    return _host_metadata.get()
 
 
 def get_current_state() -> Optional[AgentState]:

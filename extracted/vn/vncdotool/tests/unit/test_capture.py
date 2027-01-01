@@ -184,6 +184,37 @@ class TestHandshakeScrubber(TestCase):
         rest = b"some-server-name-bytes"
         self.assertEqual(s.s2c.feed(rest), rest)
 
+    def test_replies_sent_before_they_are_asked_for_are_still_followed(self) -> None:
+        s = HandshakeScrubber()
+        s.s2c.feed(VERSION_38)
+        early = VERSION_38 + NONE_CHOICE + b"\x01"
+        c2s = s.c2s.feed(early)
+        rest = NONE_OFFER + SECURITY_RESULT_OK + SERVER_INIT_640x480
+        self.assertEqual(s.s2c.feed(rest), rest)
+
+        self.assertEqual(c2s + s.c2s.flush(), early)
+        self.assertEqual((s.width, s.height), (640, 480))
+        self.assertIsNone(s.waiting())
+
+    def test_credentials_are_stripped_when_the_server_does_not_wait_for_the_client(self) -> None:
+        cw = CaptureWriter(server="host::5900")
+        cw.feed_s2c(VERSION_33 + pack("!I", AuthTypes.VNC_AUTHENTICATION) + CHALLENGE)
+        cw.feed_c2s(VERSION_33)
+        cw.feed_c2s(RESPONSE)
+        cw.feed_s2c(SECURITY_RESULT_OK)
+        cw.feed_c2s(b"\x01")
+        cw.feed_s2c(SERVER_INIT_640x480)
+        cw.flush()
+
+        self.assertEqual(bytes(cw.s2c), VERSION_33 + NONE_AUTH_33 + SERVER_INIT_640x480)
+        self.assertEqual(bytes(cw.c2s), VERSION_33 + b"\x01")
+
+    def test_a_refusal_sent_before_the_client_speaks_is_kept(self) -> None:
+        s = HandshakeScrubber()
+        refusal = VERSION_38 + b"\x00" + pack("!I", 4) + b"nope"
+
+        self.assertEqual(s.s2c.feed(refusal) + s.s2c.flush(), refusal)
+
     def test_named_server_init_name_is_consumed_by_the_grammar(self) -> None:
         """ServerInit's name field is variable length, so the grammar must
         consume exactly the announced byte count before passthrough resumes."""
@@ -330,7 +361,9 @@ class TestHandshakeScrubber(TestCase):
         s.s2c.feed(b"\x00\x00\x00" + bytes([AuthTypes.VNC_AUTHENTICATION]))
         s.s2c.feed(CHALLENGE[:6])  # connection drops mid-challenge
 
-        self.assertEqual(s.s2c.flush(), b"", "a half-collected secret must never be flushed in the clear")
+        self.assertEqual(
+            s.s2c.flush(), b"", "a half-collected secret must never be flushed in the clear"
+        )
         self.assertEqual(s.c2s.flush(), b"")
 
     def test_flush_drops_pending_bytes_mid_rewrite_even_when_not_secret(self) -> None:
@@ -552,7 +585,6 @@ class TestCaptureWriter(TestCase):
 
 
 class TestRFBServer(TestCase):
-
     def test_connectionMade_sets_tcp_nodelay(self) -> None:
         server = RFBServer()
         server.transport = mock.Mock()
@@ -562,17 +594,13 @@ class TestRFBServer(TestCase):
         server.transport.setTcpNoDelay.assert_called_once_with(True)
 
     def test_client_fence_is_parsed_without_desyncing_the_next_message(self) -> None:
-        """A ptype absent from TYPE_LEN reads a zero-length header and never
-        advances the buffer, desyncing every message after it (see
-        CLIENT_CUT_TEXT). CLIENT_FENCE carries a variable payload the same
-        way, so it must consume exactly what it declares.
-        """
         server = RFBServer()
         server.transport = mock.Mock()
-        server.buffer = bytearray()
-        server._handler = (server._handle_protocol, 1)
-        server.handle_clientFence = mock.Mock()  # type: ignore[method-assign]
-        server.handle_keyEvent = mock.Mock()  # type: ignore[method-assign]
+        server.connectionMade()
+        server.handle_clientFence = mock.Mock()
+        server.handle_keyEvent = mock.Mock()
+        server.serverDataReceived(VERSION_33 + NONE_AUTH_33)
+        server.dataReceived(VERSION_33 + b"\x01")
 
         fence = pack("!BxxxIB", MsgC2S.CLIENT_FENCE, int(FenceFlags.REQUEST), 3) + b"abc"
         key_event = pack("!BBxxI", MsgC2S.KEY_EVENT, 1, ord("a"))
@@ -595,8 +623,7 @@ class TestProxyCaptureWiring(TestCase):
     def setUp(self) -> None:
         self.server_proxy = VNCLoggingServerProxy()
         self.server_proxy.transport = mock.Mock()
-        self.server_proxy.buffer = bytearray()
-        self.server_proxy._handler = (self.server_proxy._handle_version, 12)
+        RFBServer.connectionMade(self.server_proxy)
         self.server_proxy.recorder = mock.Mock()
 
         self.client_proxy = VNCLoggingClientProxy()
@@ -604,14 +631,12 @@ class TestProxyCaptureWiring(TestCase):
         # startLogging drags in the whole VNCDoToolClient/recorder machinery,
         # which is exercised elsewhere (test_client.py); stub it out here so
         # this test stays focused on the capture tap.
-        self.client_proxy.startLogging = mock.Mock()  # type: ignore[method-assign]
+        self.client_proxy.startLogging = mock.Mock()
 
         self.server_proxy.peer = self.client_proxy
         self.client_proxy.peer = self.server_proxy
 
-        factory = mock.Mock()
-        factory.password_required = True  # matches the RFB 3.3 script below
-        self.server_proxy.factory = factory
+        self.server_proxy.factory = mock.Mock()
 
         self.server_proxy.capture = CaptureWriter(server="testhost::5900")
 
@@ -622,7 +647,7 @@ class TestProxyCaptureWiring(TestCase):
         sp.dataReceived(VERSION_33)  # real client's version reply
         cp.dataReceived(b"\x00\x00\x00" + bytes([AuthTypes.VNC_AUTHENTICATION]))
         cp.dataReceived(CHALLENGE)
-        sp.dataReceived(RESPONSE)  # RFBServer's password_required/3.3 path expects exactly this
+        sp.dataReceived(RESPONSE)
         cp.dataReceived(b"\x00\x00\x00\x00")  # auth OK
         sp.dataReceived(b"\x01")  # clientInit shared=1
 
@@ -649,7 +674,6 @@ class TestProxyCaptureWiring(TestCase):
         everything after it.
         """
         sp, cp = self.server_proxy, self.client_proxy
-        sp.factory.password_required = False  # force the 3.7+ security-byte path
 
         cp.dataReceived(VERSION_38)
         sp.dataReceived(VERSION_38)
@@ -710,20 +734,6 @@ class TestProxyCaptureWiring(TestCase):
             {int(Encoding.ZRLE): 2, int(Encoding.HEXTILE): 1},
         )
 
-    def test_shadow_client_vncConnectionMade_survives_a_real_factory(self) -> None:
-        """VNCDoToolClient.vncConnectionMade reads factory.fence; the shadow
-        client's factory is VNCLoggingServerFactory, which must carry every
-        flag VNCDoToolFactory does or this raises AttributeError -- silently,
-        since startLogging's caller only logs it as a parse failure.
-        """
-        from vncdotool.loggingproxy import VNCLoggingClient
-
-        vnclog = VNCLoggingClient()
-        vnclog.transport = mock.Mock()
-        vnclog.factory = VNCLoggingServerFactory("localhost", 5900)
-
-        vnclog.vncConnectionMade()
-
     def test_forwarding_failures_are_not_swallowed(self) -> None:
         """Only the observers are wrapped.
 
@@ -731,8 +741,9 @@ class TestProxyCaptureWiring(TestCase):
         bytes that never arrive, so the session has to fail as it always did.
         """
         sp = self.server_proxy
-        sp.factory.password_required = False
-        with mock.patch.object(portforward.ProxyServer, "dataReceived", side_effect=RuntimeError("boom")):
+        with mock.patch.object(
+            portforward.ProxyServer, "dataReceived", side_effect=RuntimeError("boom")
+        ):
             with self.assertRaises(RuntimeError):
                 sp.dataReceived(VERSION_38)
 
@@ -742,16 +753,17 @@ class TestProxyCaptureWiring(TestCase):
         have to survive it.
         """
         sp, cp = self.server_proxy, self.client_proxy
-        sp.factory.password_required = False
 
         cp.dataReceived(VERSION_38)
         sp.dataReceived(VERSION_38)
         cp.dataReceived(bytes([1, AuthTypes.NONE]))
         sp.dataReceived(bytes([AuthTypes.NONE]))
+        cp.dataReceived(SECURITY_RESULT_OK)
         sp.dataReceived(b"\x01")  # ClientInit: shared=1
 
         garbage = bytes([250])  # not a recognised MsgC2S value
-        sp.dataReceived(garbage)  # RFBServer._handle_protocol raises ProtocolError(250) here
+        with self.assertLogs("vncdotool.loggingproxy", "WARNING"):
+            sp.dataReceived(garbage)
 
         expected_c2s = VERSION_38 + bytes([AuthTypes.NONE]) + b"\x01" + garbage
         self.assertEqual(bytes(sp.capture.c2s), expected_c2s)
@@ -810,7 +822,8 @@ class TestProxyCaptureWiring(TestCase):
 
         self.assertTrue(factory.session_taken, "the live session's claim must survive")
         self.assertEqual(
-            factory.getRecordedSession(), b"pause 0.1\n",
+            factory.getRecordedSession(),
+            b"pause 0.1\n",
             "the live session's recorder must survive a refused connection",
         )
 

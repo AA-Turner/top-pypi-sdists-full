@@ -61,7 +61,7 @@ def _list_used(run: ComparedRun, whole: set[str]) -> dict[str, list[dict[str, An
     """The run's inputs by name, the version taken off; the texts in `whole` by what they read like."""
     found: dict[str, list[dict[str, Any]]] = {}
     saves = {f"{_CHECKPOINT}{edge.get('target_id')}": (edge.get("meta") or {}).get("pinned")
-             for edge in _list_dicts(run.record, "edges") if edge.get("relation") == "consumes"}
+             for edge in _list_dicts(run.record, "relations") if edge.get("relation") == "consumes"}
     for item in _list_dicts(run.record, "inputs"):
         target = str(item.get("target") or "")
         split = (_get_sent_split(item) if target not in whole else None) or next(
@@ -111,7 +111,7 @@ def _is_same_save(one: dict[str, Any], two: dict[str, Any]) -> bool | None:
 
 
 def _describe_save(save: dict[str, Any]) -> str:
-    """`step 200, content hash 9f86...`, whole: cut short, two fingerprints (size, time, edges) could read the same."""
+    """`step 200, content hash 9f86...`, whole: cut short, two fingerprints (size, time, file ends) could read the same."""
     return ", ".join(f"{kind.replace('_', ' ')} {save[kind]}" for kind in ("step", *_SAVE_HASHES) if save.get(kind) is not None)
 
 

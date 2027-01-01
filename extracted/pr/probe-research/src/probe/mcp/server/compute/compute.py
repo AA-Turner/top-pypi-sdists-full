@@ -1,4 +1,4 @@
-"""Register the read-only `compute` tool: the team's clusters, nodes, GPUs, jobs and queue (`tools/reads/compute.py`)."""
+"""Register the read-only `compute` tool: the team's clusters, machines, GPUs, jobs and queue (`tools/reads/compute.py`)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from probe.mcp.server.tool_text import (
     _CP_GPU_DOC,
     _CP_INCLUDE_CLEARED_DOC,
     _CP_KEYS_DOC,
-    _CP_NODE_DOC,
+    _CP_MACHINE_DOC,
     _CP_PROVIDER_DOC,
     _CP_RUN_DOC,
     _CP_SINCE_DOC,
@@ -38,7 +38,7 @@ def register_compute(mcp, svc) -> None:
     def compute(
         view: Annotated[ComputeView, Field(description=_CP_VIEW_DOC)],
         cluster: Annotated[_SampleText, Field(description=_CP_CLUSTER_DOC)] = "",
-        node: Annotated[_SampleText, Field(description=_CP_NODE_DOC)] = "",
+        machine: Annotated[_SampleText, Field(description=_CP_MACHINE_DOC)] = "",
         run: Annotated[_SampleText, Field(description=_CP_RUN_DOC)] = "",
         state: Annotated[_SampleText, Field(description=_CP_STATE_DOC)] = "",
         capacity: Annotated[_SampleText, Field(description=_CP_CAPACITY_DOC)] = "",
@@ -53,7 +53,7 @@ def register_compute(mcp, svc) -> None:
         cursor: Annotated[str | None, Field(description=_RESP_CURSOR_DOC)] = None,
     ) -> dict:
         query = ComputeQuery(
-            cluster=cluster, node=node, run=run, state=state, capacity=capacity, provider=provider,
+            cluster=cluster, machine=machine, run=run, state=state, capacity=capacity, provider=provider,
             keys=list(keys or ()), gpu=gpu, from_at=since, to_at=until, bucket=bucket,
             should_include_cleared=include_cleared, cursor=cursor, token_budget=token_budget,
         )  # fmt: skip

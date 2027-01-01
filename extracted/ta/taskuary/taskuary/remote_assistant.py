@@ -1590,9 +1590,10 @@ def speaks_here(store, channel: str, chat: str, connector_id):
     store.set_setting(HANDOFF_KEY, json.dumps({'channel': channel, 'chat': chat, 'connector_id': connector_id, 'at': _now()}), 'owner'); store.set_setting(HANDED_KEY, '', 'owner')
 def is_here(store, channel: str, chat: str) -> bool: return bool((h := handoff(store)) and h['channel'] == channel and h.get('chat') == chat)
 def elsewhere(store) -> dict | None:
-    "The chat he talks to the coordinator in now, where that is not the MetaChat tab."
+    """The chat he talks to the coordinator in now, where that is not the MetaChat tab. NOW is the phone's own word for it (in_session): a hand-over
+    pressed two months before still shut the tab with "You are talking on WhatsApp" (the owner, 2026-12-31: "i never typed in whatsapp?")."""
     h = handoff(store)
-    return {'channel': h['channel'], 'label': LABELS[h['channel']]} if h else None
+    return {'channel': h['channel'], 'label': LABELS[h['channel']]} if h and in_session(store, h['channel'], h['chat']) else None
 def _on_from_here(store, back: bool = False) -> list:
     "...`back`: something else stood before him, so what comes next is that - moving on from here is no word on it."
     from . import concierge
@@ -1619,7 +1620,8 @@ def _brought(store, r: dict) -> str:
         do = [('Do that', {'t': 'meta_settle', 'id': r['id'], 'word': {str(x['tid']): {'is': x.get('is') or 'wanted', 'until': x.get('until') or ''} for x in many}})] if r.get('sweep') else []
         return turn_text({'say': '\n'.join(x for x in (why, '', *lines) if x is not None).strip(), 'item': None}, store=store, extra=do + _on_from_here(store))
     if (o := r.get('old')) and not r.get('came'):
-        return turn_text({'say': why, 'item': None}, store=store, extra=[(f"Clear {o['n']}", {'t': 'meta_clear', 'id': r['id']})] + _on_from_here(store))
+        why = '\n'.join([why, *(f'· {t}' for t in o.get('named') or ())])
+        return turn_text({'say': why, 'item': None}, store=store, extra=[(f"{buttons.label('close') + ' (' + str(o['n']) + ')' if o.get('named') else 'Clear ' + str(o['n'])}", {'t': 'meta_clear', 'id': r['id']})] + _on_from_here(store))
     if r.get('week'): why = _week_said(r)
     # ...the decision it spoke of, never another that waits on the same task
     key = (f"review:{r['d']['rids'][0]}" if r['d'].get('rids') else f"task:{r['d']['tid']}") if r.get('d') else (r.get('item') or (many[0] if many else {})).get('key')

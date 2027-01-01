@@ -101,7 +101,7 @@ _VIEWS: dict[tuple[str, str], str] = {
     (EntityType.EXPERIMENT, View.OVERVIEW): "_view_experiment_overview",
     (EntityType.EXPERIMENT, View.ARTIFACTS): "_view_experiment_artifacts",
     # Lineage plan 2 (L12/L18): an experiment's OWN links and children with origins (the same read
-    # as a project's) plus, as `run_edges`, the graph AMONG its runs and files this view always returned.
+    # as a project's) plus, as `run_relations`, the graph AMONG its runs and files this view always returned.
     (EntityType.EXPERIMENT, View.LINEAGE): "_view_project_lineage",
     (EntityType.EXPERIMENT, View.GROUPS): "_view_groups",
     (EntityType.EXPERIMENT, View.VERSIONS): "_view_versions",

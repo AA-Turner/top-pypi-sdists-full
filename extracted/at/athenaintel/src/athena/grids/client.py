@@ -9,6 +9,7 @@ from ..types.grid_changed_out import GridChangedOut
 from ..types.grid_changes_out import GridChangesOut
 from ..types.grid_column_in import GridColumnIn
 from ..types.grid_criterion_in import GridCriterionIn
+from ..types.grid_from_grid_in import GridFromGridIn
 from ..types.grid_monitor_schedule_in import GridMonitorScheduleIn
 from ..types.grid_monitor_set_out import GridMonitorSetOut
 from ..types.grid_monitors_out import GridMonitorsOut
@@ -94,6 +95,8 @@ class GridsClient:
         columns: typing.Optional[int] = OMIT,
         criteria: typing.Optional[int] = OMIT,
         depth: typing.Optional[QuoteNewGridInDepth] = OMIT,
+        each: typing.Optional[int] = OMIT,
+        from_row_count: typing.Optional[int] = OMIT,
         target: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridQuoteOut:
@@ -113,6 +116,12 @@ class GridsClient:
 
         depth : typing.Optional[QuoteNewGridInDepth]
             How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        each : typing.Optional[int]
+            In a Grid that starts from another's rows: how many rows to look for for each of them, at most 10. Left out, `target` is shared out among them.
+
+        from_row_count : typing.Optional[int]
+            How many rows of another Grid it would start from, if from any.
 
         target : typing.Optional[int]
             How many rows that meet every criterion to look for.
@@ -142,6 +151,8 @@ class GridsClient:
             columns=columns,
             criteria=criteria,
             depth=depth,
+            each=each,
+            from_row_count=from_row_count,
             target=target,
             request_options=request_options,
         )
@@ -186,6 +197,7 @@ class GridsClient:
         columns: typing.Optional[typing.Sequence[GridColumnIn]] = OMIT,
         criteria: typing.Optional[typing.Sequence[GridCriterionIn]] = OMIT,
         exclude_grids: typing.Optional[typing.Sequence[str]] = OMIT,
+        from_grid: typing.Optional[GridFromGridIn] = OMIT,
         question: typing.Optional[str] = OMIT,
         remove: typing.Optional[typing.Sequence[str]] = OMIT,
         row_kind: typing.Optional[UpdateGridInRowKind] = OMIT,
@@ -193,7 +205,7 @@ class GridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridOut:
         """
-        Change what a Grid looks for, its criteria, its columns and the Grids whose rows it leaves out. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
+        Change what a Grid looks for, its criteria, its columns, the Grids whose rows it leaves out and the one whose rows it starts from. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
 
         Parameters
         ----------
@@ -208,6 +220,9 @@ class GridsClient:
 
         exclude_grids : typing.Optional[typing.Sequence[str]]
             Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each. All of them: an empty list leaves out none.
+
+        from_grid : typing.Optional[GridFromGridIn]
+            The Grid whose rows this one starts from: a run that looks for rows then finds so many for each of them, such as the people who work at each company. Null when it looks on its own. Whoever starts a run has to be able to open the other Grid.
 
         question : typing.Optional[str]
             What to look for, in your own words.
@@ -246,6 +261,7 @@ class GridsClient:
             columns=columns,
             criteria=criteria,
             exclude_grids=exclude_grids,
+            from_grid=from_grid,
             question=question,
             remove=remove,
             row_kind=row_kind,
@@ -818,6 +834,7 @@ class GridsClient:
         most_usd: float,
         request_id: str,
         depth: typing.Optional[StartGridRunInDepth] = OMIT,
+        each: typing.Optional[int] = OMIT,
         only_missing: typing.Optional[bool] = OMIT,
         question_ids: typing.Optional[typing.Sequence[str]] = OMIT,
         row_ids: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -843,6 +860,9 @@ class GridsClient:
 
         depth : typing.Optional[StartGridRunInDepth]
             How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        each : typing.Optional[int]
+            With `find`. In a Grid that starts from another's rows: how many rows to look for for each of them, at most 10. Left out, `target` is shared out among them.
 
         only_missing : typing.Optional[bool]
             With `fill`: leave alone what has an answer to the question as it is worded now. A person's own answer is never asked again.
@@ -885,6 +905,7 @@ class GridsClient:
             most_usd=most_usd,
             request_id=request_id,
             depth=depth,
+            each=each,
             only_missing=only_missing,
             question_ids=question_ids,
             row_ids=row_ids,
@@ -899,6 +920,7 @@ class GridsClient:
         *,
         kind: GridRunInKind,
         depth: typing.Optional[GridRunInDepth] = OMIT,
+        each: typing.Optional[int] = OMIT,
         only_missing: typing.Optional[bool] = OMIT,
         question_ids: typing.Optional[typing.Sequence[str]] = OMIT,
         row_ids: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -918,6 +940,9 @@ class GridsClient:
 
         depth : typing.Optional[GridRunInDepth]
             How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        each : typing.Optional[int]
+            With `find`. In a Grid that starts from another's rows: how many rows to look for for each of them, at most 10. Left out, `target` is shared out among them.
 
         only_missing : typing.Optional[bool]
             With `fill`: leave alone what has an answer to the question as it is worded now. A person's own answer is never asked again.
@@ -956,6 +981,7 @@ class GridsClient:
             asset_id,
             kind=kind,
             depth=depth,
+            each=each,
             only_missing=only_missing,
             question_ids=question_ids,
             row_ids=row_ids,
@@ -1143,6 +1169,8 @@ class AsyncGridsClient:
         columns: typing.Optional[int] = OMIT,
         criteria: typing.Optional[int] = OMIT,
         depth: typing.Optional[QuoteNewGridInDepth] = OMIT,
+        each: typing.Optional[int] = OMIT,
+        from_row_count: typing.Optional[int] = OMIT,
         target: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridQuoteOut:
@@ -1162,6 +1190,12 @@ class AsyncGridsClient:
 
         depth : typing.Optional[QuoteNewGridInDepth]
             How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        each : typing.Optional[int]
+            In a Grid that starts from another's rows: how many rows to look for for each of them, at most 10. Left out, `target` is shared out among them.
+
+        from_row_count : typing.Optional[int]
+            How many rows of another Grid it would start from, if from any.
 
         target : typing.Optional[int]
             How many rows that meet every criterion to look for.
@@ -1199,6 +1233,8 @@ class AsyncGridsClient:
             columns=columns,
             criteria=criteria,
             depth=depth,
+            each=each,
+            from_row_count=from_row_count,
             target=target,
             request_options=request_options,
         )
@@ -1251,6 +1287,7 @@ class AsyncGridsClient:
         columns: typing.Optional[typing.Sequence[GridColumnIn]] = OMIT,
         criteria: typing.Optional[typing.Sequence[GridCriterionIn]] = OMIT,
         exclude_grids: typing.Optional[typing.Sequence[str]] = OMIT,
+        from_grid: typing.Optional[GridFromGridIn] = OMIT,
         question: typing.Optional[str] = OMIT,
         remove: typing.Optional[typing.Sequence[str]] = OMIT,
         row_kind: typing.Optional[UpdateGridInRowKind] = OMIT,
@@ -1258,7 +1295,7 @@ class AsyncGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridOut:
         """
-        Change what a Grid looks for, its criteria, its columns and the Grids whose rows it leaves out. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
+        Change what a Grid looks for, its criteria, its columns, the Grids whose rows it leaves out and the one whose rows it starts from. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
 
         Parameters
         ----------
@@ -1273,6 +1310,9 @@ class AsyncGridsClient:
 
         exclude_grids : typing.Optional[typing.Sequence[str]]
             Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each. All of them: an empty list leaves out none.
+
+        from_grid : typing.Optional[GridFromGridIn]
+            The Grid whose rows this one starts from: a run that looks for rows then finds so many for each of them, such as the people who work at each company. Null when it looks on its own. Whoever starts a run has to be able to open the other Grid.
 
         question : typing.Optional[str]
             What to look for, in your own words.
@@ -1319,6 +1359,7 @@ class AsyncGridsClient:
             columns=columns,
             criteria=criteria,
             exclude_grids=exclude_grids,
+            from_grid=from_grid,
             question=question,
             remove=remove,
             row_kind=row_kind,
@@ -1989,6 +2030,7 @@ class AsyncGridsClient:
         most_usd: float,
         request_id: str,
         depth: typing.Optional[StartGridRunInDepth] = OMIT,
+        each: typing.Optional[int] = OMIT,
         only_missing: typing.Optional[bool] = OMIT,
         question_ids: typing.Optional[typing.Sequence[str]] = OMIT,
         row_ids: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -2014,6 +2056,9 @@ class AsyncGridsClient:
 
         depth : typing.Optional[StartGridRunInDepth]
             How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        each : typing.Optional[int]
+            With `find`. In a Grid that starts from another's rows: how many rows to look for for each of them, at most 10. Left out, `target` is shared out among them.
 
         only_missing : typing.Optional[bool]
             With `fill`: leave alone what has an answer to the question as it is worded now. A person's own answer is never asked again.
@@ -2064,6 +2109,7 @@ class AsyncGridsClient:
             most_usd=most_usd,
             request_id=request_id,
             depth=depth,
+            each=each,
             only_missing=only_missing,
             question_ids=question_ids,
             row_ids=row_ids,
@@ -2078,6 +2124,7 @@ class AsyncGridsClient:
         *,
         kind: GridRunInKind,
         depth: typing.Optional[GridRunInDepth] = OMIT,
+        each: typing.Optional[int] = OMIT,
         only_missing: typing.Optional[bool] = OMIT,
         question_ids: typing.Optional[typing.Sequence[str]] = OMIT,
         row_ids: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -2097,6 +2144,9 @@ class AsyncGridsClient:
 
         depth : typing.Optional[GridRunInDepth]
             How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        each : typing.Optional[int]
+            With `find`. In a Grid that starts from another's rows: how many rows to look for for each of them, at most 10. Left out, `target` is shared out among them.
 
         only_missing : typing.Optional[bool]
             With `fill`: leave alone what has an answer to the question as it is worded now. A person's own answer is never asked again.
@@ -2143,6 +2193,7 @@ class AsyncGridsClient:
             asset_id,
             kind=kind,
             depth=depth,
+            each=each,
             only_missing=only_missing,
             question_ids=question_ids,
             row_ids=row_ids,

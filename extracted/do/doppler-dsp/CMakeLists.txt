@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(doppler VERSION 0.95.0 LANGUAGES C)
+project(doppler VERSION 0.96.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -106,10 +106,10 @@ option(DOPPLER_NATIVE
        "Tune for the build host CPU (-march=native). Local dev/bench ONLY — never for distributed wheels." OFF)
 # The GCC-style SIMD flags below are for gcc and clang. Windows builds with
 # clang (GNU driver), which takes them as-is, or clang-cl, which sets MSVC and
-# gets its numeric policy from the clang-cl block further down instead. MSVC's
+# gets the same flags from the clang-cl block further down instead. MSVC's
 # own cl.exe cannot build doppler at all (no C99 `_Complex`; dp_complex.h
-# `#error`s), so there is deliberately no `/arch:` branch: AVX2-by-default
-# would SIGILL on pre-2013 CPUs, the same trap the -march policy avoids.
+# `#error`s), so there is no `/arch:` branch. No build turns AVX2 on by
+# default: it would SIGILL on pre-2013 CPUs.
 # Supported toolchains per platform: docs/install/source.md.
 if(ENABLE_SIMD AND NOT MSVC)
     if(DOPPLER_NATIVE)
@@ -170,8 +170,49 @@ endif()
 if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     if(ENABLE_SIMD)
         add_compile_options(/clang:-ffast-math /clang:-fno-finite-math-only)
+        # The x64 baseline of every other build (above). Without it the
+        # compiler has only SSE2, the resampler's SSSE3 kernel is compiled
+        # out, and the async DSSS pool runs at half its speed on Linux
+        # (doppler#4211). The compiler's own target decides, not
+        # CMAKE_SYSTEM_PROCESSOR, which names the host in a cross build.
+        if(CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+            add_compile_options(/clang:-march=x86-64-v2)
+        endif()
     else()
         add_compile_options(/clang:-fcx-limited-range)
+    endif()
+endif()
+
+# The baseline is asked of the compiler, with the options set above, because
+# a build without it is correct and only slow: Windows x64 shipped so until
+# doppler#4211. Every configure asks, so a wheel and a C package are held to
+# it as the tests are. Exempt: DOPPLER_NATIVE, whose level is the host's, and
+# a compiler too old to know the level's name (above).
+if(ENABLE_SIMD AND NOT DOPPLER_NATIVE
+   AND NOT (DEFINED _doppler_have_v2 AND NOT _doppler_have_v2))
+    include(CheckCSourceCompiles)
+    get_directory_property(CMAKE_REQUIRED_FLAGS COMPILE_OPTIONS)
+    string(REPLACE ";" " " CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+    # Asked again when the options change, not read from the cache.
+    if(NOT "${CMAKE_REQUIRED_FLAGS}" STREQUAL "${DOPPLER_X64_BASELINE_FLAGS}")
+        unset(DOPPLER_X64_BASELINE CACHE)
+        set(DOPPLER_X64_BASELINE_FLAGS "${CMAKE_REQUIRED_FLAGS}"
+            CACHE INTERNAL "The options DOPPLER_X64_BASELINE was asked with")
+    endif()
+    check_c_source_compiles("
+#if defined(__x86_64__) || defined(_M_X64)
+#if !defined(__SSSE3__) || !defined(__SSE4_2__)
+#error x86-64 without the x86-64-v2 baseline
+#endif
+#endif
+int main (void) { return 0; }" DOPPLER_X64_BASELINE)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if(NOT DOPPLER_X64_BASELINE)
+        message(FATAL_ERROR
+            "doppler: this compiler builds x86-64 without SSE4.2, the "
+            "x86-64-v2 baseline every released binary has (doppler#4211). "
+            "Pass -march=x86-64-v2, or -DENABLE_SIMD=OFF for a build "
+            "without it.")
     endif()
 endif()
 
@@ -483,6 +524,12 @@ find_package(Threads REQUIRED)
 add_library(dp_once_core STATIC $<TARGET_OBJECTS:dp_once_obj>)
 target_link_libraries(dp_once_core PUBLIC Threads::Threads)
 set_target_properties(dp_once_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# dp_interrupt likewise, for a component whose wait asks it: the composer's
+# data sources wait for a pipe. A target that also names dp_interrupt_obj
+# takes nothing from the archive.
+add_library(dp_interrupt_core STATIC $<TARGET_OBJECTS:dp_interrupt_obj>)
+target_link_libraries(dp_interrupt_core PUBLIC Threads::Threads)
+set_target_properties(dp_interrupt_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The NATS stream layer (libdoppler_stream, doppler.stream, StreamSink) builds
 # wherever the vendored nats.c does. On Windows that is an MSVC-style
@@ -551,9 +598,10 @@ add_subdirectory(native/src/ccsds_tm)
 add_subdirectory(native/src/ccsds_415)
 add_subdirectory(native/src/conv)
 add_subdirectory(native/src/rs)
+add_subdirectory(native/src/bch)
+add_subdirectory(native/src/ccsds_tc)
+add_subdirectory(native/src/frame_reader)
 add_subdirectory(native/src/frame)
-target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ccsds_tm_core>)
-target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ccsds_tm_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:frame_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:frame_core>)
 add_subdirectory(native/src/gold)
@@ -653,6 +701,10 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:async_dsss_pool_core>
 add_subdirectory(native/src/async_dsss_receiver)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:carrier_nda_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:carrier_nda_core>)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:frame_reader_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:frame_reader_core>)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ccsds_tm_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ccsds_tm_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:state_filter_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:state_filter_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:doppler_channel_core>)
@@ -748,6 +800,11 @@ add_subdirectory(native/src/correlator)
 add_subdirectory(native/src/interleaver)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:interleaver_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:interleaver_core>)
+add_subdirectory(native/src/bch_codec)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:bch_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:bch_core>)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:bch_codec_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:bch_codec_core>)
 add_subdirectory(native/src/rs_codec)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:rs_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:rs_core>)
@@ -985,6 +1042,11 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:conv_core>)
 # dp_ccsds_tm_rs_* resolve inside the archive and the field operations do not.
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:rs_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:rs_core>)
+
+# ccsds_tc, the 231.0-B-4 tables and kernels, on the same argument: every frame
+# assembler in the archive runs its kernels.
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ccsds_tc_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ccsds_tc_core>)
 
 # The capture's block bound is claimed from a code audit of every emit site.
 # This drives a REAL object -- carrier_nda, the only unconditional per-input
@@ -1316,6 +1378,14 @@ target_include_directories(test_dp_air
 target_compile_options(test_dp_air PRIVATE -O2)
 add_test(NAME test_dp_air COMMAND test_dp_air)
 
+# A composed 415 scene's Es/N0 after the converter to the capture rate.
+add_executable(test_scene_esn0 native/tests/test_scene_esn0.c)
+target_link_libraries(test_scene_esn0 PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+target_include_directories(test_scene_esn0
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_scene_esn0 COMMAND test_scene_esn0)
+
 # native/tests/dp_edge_test.h: the DSSS symbol clock's edges in integers,
 # against Python's IEEE division.
 add_executable(test_dp_edge native/tests/test_dp_edge.c)
@@ -1610,8 +1680,8 @@ add_test(NAME test_dp_isotime COMMAND test_dp_isotime)
 
 # native/inc/doppler/dp_hash64.h is FNV-1a 64, the one content hash: a data
 # source hashes a file as it reads it, so a record can identify the file and
-# a replay can refuse a different one (docs/design/payload-data-source.md
-# §4.8). Header-only and owned by no object, so it is registered here, and
+# a replay can refuse a different one (docs/design/frames.md,
+# "Sending"). Header-only and owned by no object, so it is registered here, and
 # it links nothing. The test pins the published FNV vectors and the
 # incremental contract.
 add_executable(test_dp_hash64 native/tests/test_dp_hash64.c)
@@ -1901,7 +1971,7 @@ endif()
 # include/.
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/native/inc/doppler/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/doppler
-    FILES_MATCHING PATTERN "*.h"
+    FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
     # An object's internals, for the library's own sources and tests: no
     # installed header includes one (`make installed-headers-check`).
     PATTERN "*_private.h" EXCLUDE
@@ -1945,12 +2015,39 @@ configure_package_config_file(
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/doppler-config-version.cmake"
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion)
+    # A 0.x minor release may change a function's arguments, and the shared
+    # library's SONAME carries the minor version for the same reason.
+    COMPATIBILITY SameMinorVersion)
 
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/doppler-config.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/doppler-config-version.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/doppler)
+
+# What find_package(doppler X.Y) takes, against this build installed.
+add_test(NAME find_package_version COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${CMAKE_BINARY_DIR}
+    -DWORK=${CMAKE_BINARY_DIR}/find_package_version
+    -DVERSION=${PROJECT_VERSION}
+    -DGENERATOR=${CMAKE_GENERATOR}
+    -DC_COMPILER=${CMAKE_C_COMPILER}
+    -DCONFIG=$<CONFIG>
+    -P ${CMAKE_SOURCE_DIR}/native/tests/find_package_version_test.cmake)
+
+# windows.h's min and max macros stay out of a C++ caller's file.
+if(WIN32)
+    add_test(NAME windows_h_cxx COMMAND ${CMAKE_COMMAND}
+        -DINC=${CMAKE_SOURCE_DIR}/native/inc
+        -DCOMPILER=${CMAKE_C_COMPILER}
+        -DCOMPILER_ID=${CMAKE_C_COMPILER_ID}
+        -DFRONTEND=${CMAKE_C_COMPILER_FRONTEND_VARIANT}
+        -DDEFINE=${DOPPLER_FEATURE_DEF}
+        -DWORK=${CMAKE_BINARY_DIR}/windows_h_cxx
+        -P ${CMAKE_SOURCE_DIR}/native/tests/windows_h_cxx_test.cmake)
+else()
+    dp_test_not_here(windows_h_cxx
+        "only Windows has windows.h, whose macros this test is about")
+endif()
 
 # From <libdir>/pkgconfig back up to the prefix, however deep the libdir is:
 # `../..` for lib/ and lib64/, `../../..` for Debian's lib/<multiarch>/.

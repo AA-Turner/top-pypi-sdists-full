@@ -1,0 +1,124 @@
+[project]
+name = "that-depends"
+description = "Simple, typed dependency-injection framework for Python"
+readme = "README.md"
+requires-python = ">=3.11,<4"
+license = "MIT"
+keywords = [
+    "dependency-injection",
+    "di",
+    "ioc-container",
+    "scopes",
+    "mocks",
+    "python",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Typing :: Typed",
+    "Topic :: Software Development :: Libraries",
+]
+version = "4.4.0"
+dependencies = ["typing-extensions>=4.14.1"]
+
+[[project.authors]]
+name = "Artur Shiriev"
+email = "me@shiriev.ru"
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.115.3"]
+faststream = [
+    "faststream>=0.6.0",
+    "pydantic>=2; python_version >= '3.15'",
+]
+
+[project.urls]
+Homepage = "https://that-depends.modern-python.org"
+Documentation = "https://that-depends.modern-python.org"
+Repository = "https://github.com/modern-python/that-depends"
+Issues = "https://github.com/modern-python/that-depends/issues"
+Changelog = "https://github.com/modern-python/that-depends/releases"
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "pytest",
+    "pytest-cov",
+    "pytest-asyncio",
+    "pytest-repeat",
+    "ruff",
+    "mypy",
+    "pre-commit",
+    "litestar",
+    "faststream[nats]",
+    "pytest-randomly",
+    "pyrefly>=0.61.1",
+]
+
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "that_depends"
+module-root = ""
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.ruff]
+fix = true
+unsafe-fixes = true
+line-length = 120
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "B008",
+    "D100",
+    "D105",
+    "S101",
+    "TCH",
+    "FBT",
+    "D203",
+    "D213",
+    "S311",
+    "COM812",
+    "ISC001",
+    "PT028",
+    "CPY001",
+]
+
+[tool.ruff.lint.isort]
+lines-after-imports = 2
+no-lines-before = [
+    "standard-library",
+    "local-folder",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "D1",
+    "SLF001",
+]
+
+[tool.pytest.ini_options]
+addopts = ""
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::UserWarning"]
+
+[tool.coverage.report]
+fail_under = 100
+exclude_also = ["if typing.TYPE_CHECKING:"]
+
+[tool.pyrefly]
+python-version = "3.11"
+preset = "legacy"

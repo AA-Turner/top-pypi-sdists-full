@@ -1,0 +1,60 @@
+# PUBLIC — edited here, by pull request. Not generated; there is no derive command.
+#
+# Keyed by `AWS::Service::Type`, this file says which billing prefix a new
+# always-on CloudFormation resource bills to, and the two schedule bounds the
+# gate grades against. Edit it in a reviewed pull request against this
+# repository; there is no second registry and no upstream to re-derive from.
+#
+# It is public, so it must hold no amounts, no ceilings, no account ids and no
+# private names — only the vendor's own type names, billing prefixes, and two
+# grading bounds. `tests/test_cost_gate_no_leak.py` asserts
+# that over the serialised bytes (comments included) and over a closed key set,
+# so a leak fails the build rather than the review.
+#
+# The two `schedule_rules` numbers are grading bounds, not spend: a retry
+# ceiling and a cron-interval floor, shipped so a bound changed here reaches
+# every caller instead of silently diverging from the library defaults.
+#
+# The maps ship inside this package rather than behind a fetch: the gate runs
+# in every repo where spend is created, a private reusable workflow cannot be
+# called by a public repo, and a cross-repo fetch would need a credential in
+# every caller. See `README.md` beside this file.
+#
+resource_types:
+  AWS::CloudFront::CachePolicy: cloudfront
+  AWS::CloudFront::Distribution: cloudfront
+  AWS::CloudFront::OriginAccessControl: cloudfront
+  AWS::CloudFront::ResponseHeadersPolicy: cloudfront
+  AWS::CloudTrail::Trail: cloudtrail
+  AWS::CloudWatch::Alarm: cloudwatch
+  AWS::DynamoDB::Table: dynamodb
+  AWS::EC2::LaunchTemplate: ec2
+  AWS::Events::Archive: events
+  AWS::Events::Rule: events
+  AWS::FIS::ExperimentTemplate: fis
+  AWS::IAM::InstanceProfile: iam
+  AWS::IAM::Role: iam
+  AWS::IAM::RolePolicy: iam
+  AWS::KinesisFirehose::DeliveryStream: firehose
+  AWS::Lambda::Function: lambda
+  AWS::Lambda::Permission: lambda
+  AWS::Logs::Delivery: logs
+  AWS::Logs::DeliveryDestination: logs
+  AWS::Logs::DeliverySource: logs
+  AWS::Logs::LogGroup: logs
+  AWS::Logs::MetricFilter: logs
+  AWS::S3::Bucket: s3
+  AWS::S3::BucketPolicy: s3
+  AWS::S3::Object: s3
+  AWS::SNS::Subscription: sns
+  AWS::SNS::Topic: sns
+  AWS::SSM::Parameter: ssm
+  AWS::Scheduler::Schedule: scheduler
+  AWS::Scheduler::ScheduleGroup: scheduler
+  AWS::StepFunctions::StateMachine: states
+schedule_rules:
+  max_retry_attempts: 3
+  min_gha_cron_interval_minutes: 15
+schema_version: 1
+updated: 2026-09-20
+updated_by: I11219

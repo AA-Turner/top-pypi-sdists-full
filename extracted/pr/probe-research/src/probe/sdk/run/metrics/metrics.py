@@ -9,6 +9,7 @@ from typing import Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.signal_safe import HighMark
+from ....generated.metric_vocabulary import MetricKind, is_hardware_kind
 from ..launch import preempt as _preempt
 from ..context import context as unit_context
 # What a metric point's step and key must fit (review of #2053): see
@@ -78,7 +79,7 @@ class MetricsMixin:
     def _get_step_floor(self, kind: str) -> int:
         # Hardware never consults the resume floor. Only a bare log(kind="hardware") counts here: the collector
         # derives epoch steps and log_hw sends none (hardware/DESIGN.md).
-        return 0 if kind == "hardware" else self._auto_step_floor
+        return 0 if is_hardware_kind(kind) else self._auto_step_floor
 
     def _note_step(self, kind: str, step: int) -> None:
         """Move the auto counter past an explicitly-given step.
@@ -202,7 +203,7 @@ class MetricsMixin:
             if step is _UNSET and (pending := self._get_pending_row(kind)) is not None:
                 guard_step = pending.step
             guarded = (
-                kind != "hardware"
+                not is_hardware_kind(kind)
                 and self._resume_from_step is not None
                 and guard_step is not _UNSET
                 and guard_step is not None
@@ -254,7 +255,7 @@ class MetricsMixin:
             elif step is not None:
                 step = int(step)
                 self._note_step(kind, step)
-            if self._resume_drops and kind != "hardware" and step is not None:
+            if self._resume_drops and not is_hardware_kind(kind) and step is not None:
                 self._note_resumed(step)
 
             dims, labs = unit_context.merged(dimensions, labels)
@@ -289,7 +290,7 @@ class MetricsMixin:
 
     def _run_commands_unless_buffered(self, kind: str, written: int) -> None:
         is_buffered = self._rows_written == written and kind in self._pending_rows
-        if self._commands.due and kind != "hardware" and not is_buffered:
+        if self._commands.due and not is_hardware_kind(kind) and not is_buffered:
             self._run_due_commands()
 
     def _write_row(
@@ -310,7 +311,7 @@ class MetricsMixin:
         where a warning raised by ``-W error`` would read as a lost row."""
         if os.getpid() != self._opened_pid:
             self._note_forked_writer()
-        if kind != "hardware":
+        if not is_hardware_kind(kind):
             self._progress.bump()  # 2.8: one user row is one unit of progress
             self._rows_written += 1  # `log()` takes the asks after a call that wrote a row
         result = None
@@ -462,7 +463,7 @@ class MetricsMixin:
         return self.log(
             metrics,
             step=step,
-            kind="hardware",
+            kind=MetricKind.HARDWARE.value,
             wall_clock=wall_clock,
             dimensions=dims or None,
             strict=strict,

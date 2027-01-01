@@ -1,0 +1,54 @@
+services:
+  # Pre-baked multi-arch livingproof-gazebo image built from the matching Ubuntu snapshot
+  # (tools/install-gazebo-apt.sh skips downloads when the marker and bindings match and falls
+  # back on mismatch; no --allow-downgrades). Renovate keeps this digest current.
+  tooling:
+    image: ghcr.io/living-proof-labs/livingproof-gazebo:17.9.39@sha256:43f4731d718eb32cd688dda524d5b05dec5c8bc803468beb852e2e5bffab5010
+    user: "0:0"
+    command:
+      - bash
+      - -c
+      - mkdir -p /opt/gazebo-venv /opt/gazebo-cache && chmod 1777 /opt/gazebo-venv /opt/gazebo-cache && exec sleep infinity
+    init: true
+    working_dir: /workspace/gazebo
+    environment:
+      LIVINGPROOF_TOOLING: "1"
+      UV_PROJECT_ENVIRONMENT: /opt/gazebo-venv
+      UV_CACHE_DIR: /opt/gazebo-cache
+      UV_PYTHON_DOWNLOADS: never
+      UV_SYSTEM_CERTS: "true"
+      PATH: "/opt/gazebo-venv/bin:/opt/livingproof/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      HTTP_PROXY: "${HTTP_PROXY:-}"
+      HTTPS_PROXY: "${HTTPS_PROXY:-}"
+      NO_PROXY: "${NO_PROXY:-}"
+      http_proxy: "${http_proxy:-}"
+      https_proxy: "${https_proxy:-}"
+      no_proxy: "${no_proxy:-}"
+    volumes:
+      - .:/workspace/gazebo
+      - gazebo-venv:/opt/gazebo-venv
+      - gazebo-cache:/opt/gazebo-cache
+  # The released shared Living Proof development image builds the distributions and installs the
+  # original archives (tools/package.sh, tools/check-archives.sh). Rotate this pin together
+  # with the snapshot pin, both Ubuntu snapshot locks, and the Renovate packaging exception.
+  packaging:
+    image: ghcr.io/living-proof-labs/livingproof:17.1.1-development@sha256:37048004b51a4688020e0e9865d1be513102e97043ef87580bdc80c45529018e
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    working_dir: /workspace/gazebo
+    environment:
+      HOME: /tmp/home
+      UV_CACHE_DIR: /tmp/gazebo-packaging-uv-cache
+      UV_PYTHON_DOWNLOADS: never
+      UV_PROJECT_ENVIRONMENT: /tmp/gazebo-packaging-venv
+      HTTP_PROXY: "${HTTP_PROXY:-}"
+      HTTPS_PROXY: "${HTTPS_PROXY:-}"
+      NO_PROXY: "${NO_PROXY:-}"
+      http_proxy: "${http_proxy:-}"
+      https_proxy: "${https_proxy:-}"
+      no_proxy: "${no_proxy:-}"
+    volumes:
+      - .:/workspace/gazebo
+    init: true
+volumes:
+  gazebo-venv:
+  gazebo-cache:

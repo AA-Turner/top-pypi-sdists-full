@@ -1,0 +1,56 @@
+[build-system]
+requires = ["maturin>=1.13.3,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "elixcee"
+version = "1.10.0"
+description = "Run Excel VBA macros, recalculate formulas and edit xlsx/xlsm without Microsoft Excel (headless, Linux/macOS/Windows)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = [
+    "excel",
+    "vba",
+    "excel-vba",
+    "macro",
+    "xlsx",
+    "spreadsheet",
+    "static-analysis",
+    "testing",
+    "headless",
+    "without-excel",
+    "formula",
+    "recalculation",
+    "openpyxl",
+    "xlsm",
+    "mcp",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+]
+
+[project.optional-dependencies]
+parquet = ["pyarrow>=14"]
+
+[project.urls]
+Homepage = "https://kent-tokyo.github.io/elixcee/"
+Documentation = "https://github.com/kent-tokyo/elixcee/tree/v1.10.0/docs"
+Repository = "https://github.com/kent-tokyo/elixcee"
+Issues = "https://github.com/kent-tokyo/elixcee/issues"
+Changelog = "https://github.com/kent-tokyo/elixcee/blob/v1.10.0/CHANGELOG.md"
+
+[tool.maturin]
+features = ["python", "legacy-formats"]
+# Include the type stub so IDEs see it when the package is installed.
+include = [
+    { path = "elixcee.pyi", format = ["sdist", "wheel"] },
+    { path = "THIRD_PARTY_NOTICES.md", format = ["sdist", "wheel"] },
+    { path = "src/python/*.pyi", format = "sdist" },
+    { path = "*.pyi", from = "out-dir", to = "elixcee/" },
+]

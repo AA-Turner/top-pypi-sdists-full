@@ -1,0 +1,127 @@
+name: ci
+
+# ============================================================================
+# CANONICAL scitex CI — thin org-reusable caller (the ONE per-repo shape).
+# Rendered for figrecipe by `scitex-dev ecosystem ci-template apply`.
+#
+# Job bodies live ONCE, org-side, in scitex-ai/.github@main — a shared
+# workflow cannot drift per-repo (operator decision, 2026-07-21, superseding
+# the retired consolidated pr-ci.yml/release-ci.yml pair). This file carries
+# only triggers, concurrency, and thin `uses:` calls.
+#
+# Runner policy: SELF-HOSTED ONLY — GitHub-hosted runners are forbidden
+# (PS-169). Runner selection is the Actions Variable CI_RUNS_ON (repo ->
+# org precedence),
+# resolved from THIS repo's context by the called workflows via
+#   runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted","Linux","X64","scitex-ci"]') }}
+# (`vars` in a reusable workflow resolve against the CALLER repo/org, so a
+# per-repo CI_RUNS_ON override still works through the shared bodies).
+#
+# Required-status-check contexts (branch protection must reference these;
+# under workflow_call GitHub renders "<caller-job-id> / <reusable job name>"):
+#   pytest-matrix / pytest-matrix-on-ubuntu-py<X.YY>
+#   import-smoke / import-smoke-on-ubuntu-py3-12
+#   quality-audit / audit
+#   rtd-sphinx-build / docs-sphinx
+# ============================================================================
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  schedule:
+    - cron: "0 17 * * *" # nightly 17:00 UTC (~02:00 JST), off-peak
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded PR runs; NEVER cancel post-merge/protected-branch runs
+  # (preserves the retired release-ci.yml coalescing semantic).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest-matrix:
+    uses: scitex-ai/.github/.github/workflows/pytest-matrix.yml@main
+    with:
+      timeout_minutes: 75  # the suite takes 29 to 45 minutes on two cores
+      pre_test_command: |
+        owned=$(mktemp -d "${RUNNER_TEMP:?}/figrecipe-matrix-context.XXXXXXXX")
+        mkdir -p "$owned/tmp" "$owned/cache" "$owned/config" "$owned/scitex" "$owned/mpl"
+        for pair in "SCITEX_DIR=$owned/scitex" "TMPDIR=$owned/tmp" "XDG_CACHE_HOME=$owned/cache" "XDG_CONFIG_HOME=$owned/config" "MPLCONFIGDIR=$owned/mpl" "MPLBACKEND=Agg" "PIP_CACHE_DIR=$owned/cache/pip" "UV_CACHE_DIR=$owned/cache/uv" "PYTHONPYCACHEPREFIX=$owned/cache/pycache" "RUN_E2E=1"; do
+          printf '%s\n' "$pair" >> "${GITHUB_ENV:?}"
+        done
+    secrets: inherit
+
+  import-smoke:
+    uses: scitex-ai/.github/.github/workflows/import-smoke.yml@main
+    with:
+      console_script: figrecipe
+    secrets: inherit
+
+  quality-audit:
+    uses: scitex-ai/.github/.github/workflows/quality-audit.yml@main
+    secrets: inherit
+
+  rtd-sphinx-build:
+    uses: scitex-ai/.github/.github/workflows/rtd-sphinx-build.yml@main
+    secrets: inherit
+
+  # The editor in a real browser. pytest-matrix runs in an image without one and
+  # skips these tests; 23 of them were outdated on main before anybody saw it.
+  runner-admission:
+    uses: scitex-ai/.github/.github/workflows/runner-admission.yml@d7d96c34d68cdfbb5503a933591f7748b5aa30ee
+    permissions: {}
+    with:
+      # The checks of public repositories run on GitHub's own machines when the
+      # organization variable says so (the operator, 25 December 2026).
+      runs_on: ${{ vars.CI_CHECKS_RUNS_ON || '["self-hosted","Linux","X64","scitex-org-cpu"]' }}
+
+  editor-browser:
+    name: editor-browser
+    needs: runner-admission
+    runs-on: >-
+      ${{ needs.runner-admission.outputs.native_authorized == 'true'
+          && fromJSON('{"group":"Organization","labels":["self-hosted","Linux","X64","scitex-org-cpu"]}')
+          || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse to run fork-authored code on self-hosted infrastructure
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::Fork-authored code is not run on self-hosted infrastructure."
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # uv with a Python of its own: not every runner has python3-venv.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Job-owned Python and Chromium
+        run: |
+          set -euo pipefail
+          owned=$(mktemp -d "${RUNNER_TEMP:?}/figrecipe-browser.XXXXXXXX")
+          mkdir -p "$owned/cache" "$owned/scitex" "$owned/mpl"
+          # The runner's own temporary folder: Chromium keeps a socket below TMPDIR, and
+          # the path of a socket may have about 100 characters.
+          for pair in "OWNED=$owned" "TMPDIR=$RUNNER_TEMP" "XDG_CACHE_HOME=$owned/cache" "UV_CACHE_DIR=$owned/cache/uv" "UV_PYTHON_INSTALL_DIR=$owned/python" "SCITEX_DIR=$owned/scitex" "MPLCONFIGDIR=$owned/mpl" "MPLBACKEND=Agg" "PLAYWRIGHT_BROWSERS_PATH=$owned/browsers" "FIGRECIPE_BROWSER_REQUIRED=1"; do
+            printf '%s\n' "$pair" >> "${GITHUB_ENV:?}"
+          done
+          export UV_CACHE_DIR="$owned/cache/uv" UV_PYTHON_INSTALL_DIR="$owned/python"
+          uv venv --managed-python --python 3.12 "$owned/venv"
+          uv pip install --python "$owned/venv/bin/python" -e . pytest playwright
+          PLAYWRIGHT_BROWSERS_PATH="$owned/browsers" "$owned/venv/bin/python" -m playwright install chromium
+      - name: The editor and the interactive page in Chromium
+        run: |
+          "$OWNED/venv/bin/python" -m pytest -q -p no:cacheprovider \
+            tests/figrecipe/_django/test_views_chooser_keyboard.py \
+            tests/figrecipe/_django/test_views_mobile_workflow.py \
+            tests/figrecipe/_interactive/test__export.py
+      - name: Remove what this job made
+        if: always()
+        run: rm -rf "${OWNED:-${RUNNER_TEMP:?}/figrecipe-browser.none}"

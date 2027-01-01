@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""When and how the tabular benchmarks run 8-bit attention."""
+
+import sdm
+from sdm.nn import SDPA
+from sdm.nn.attention_backend import AttentionBackend
+
+MIN_CONTEXT_ROWS = 4096
+
+
+def use_8bit_attention(context_rows: int) -> bool:
+    return context_rows >= MIN_CONTEXT_ROWS
+
+
+# TODO: Support changing attention backend in-place.
+def set_attention_backend(model: sdm.models.ICLModel, backend: str) -> None:
+    """Runs the in-context attention of a model with ``backend``."""
+    attention_backend = AttentionBackend.from_registry(backend)
+    for name, module in model.named_modules():
+        if isinstance(module, SDPA) and ".icl_block." in name:
+            module.backend = attention_backend

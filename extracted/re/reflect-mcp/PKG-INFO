@@ -1,0 +1,461 @@
+Metadata-Version: 2.5
+Name: reflect-mcp
+Version: 0.10.1468
+Summary: Reflection's autonomous runtime — wake, read prior state, do useful work, write back, sleep.
+License-Expression: PolyForm-Noncommercial-1.0.0
+License-File: LICENSE
+License-File: LICENSE-GRANT.md
+Requires-Python: >=3.11
+Requires-Dist: aiohttp>=3.9
+Requires-Dist: anthropic>=0.100.0
+Requires-Dist: claude-agent-sdk>=0.1.75
+Requires-Dist: croniter>=2.0
+Requires-Dist: fastapi>=0.115
+Requires-Dist: fastembed<0.11,>=0.10
+Requires-Dist: httpx[http2]>=0.27
+Requires-Dist: jinja2>=3.1
+Requires-Dist: mcp<3,>=2.2
+Requires-Dist: numpy>=2.4.4
+Requires-Dist: pandas>=3.0.2
+Requires-Dist: pillow-heif>=0.16
+Requires-Dist: pillow>=10.0
+Requires-Dist: playwright<1.65,>=1.59.0
+Requires-Dist: plotly>=5.0
+Requires-Dist: pyjwt[crypto]>=2.8
+Requires-Dist: pyyaml>=6.0.3
+Requires-Dist: requests>=2.31
+Requires-Dist: rich>=13.0
+Requires-Dist: shellingham>=1.5
+Requires-Dist: textual<1.0,>=0.63
+Requires-Dist: typer>=0.12
+Requires-Dist: uvicorn[standard]>=0.32
+Description-Content-Type: text/markdown
+
+# reflect
+
+Autonomous agent runtime. Wake, read prior state, do useful work, write back, sleep.
+
+Reflect runs on the Claude Agent SDK and is designed to operate continuously in the background — scheduling itself, reading inbox messages, executing work across independent tracks, and persisting state between sessions.
+
+**Ships four binaries:** `reflect` (operator CLI), `reflect-wake` (wake loop runner), `reflect-dispatch` (cron dispatcher), `reflect-manage` (MCP server).
+
+## Install
+
+```bash
+uv tool install reflect-mcp
+# or
+pip install reflect-mcp
+```
+
+## Quick start
+
+```bash
+reflect init my-project
+cd my-project
+```
+
+Edit `concept.md` — it's the first thing the agent reads.
+
+Then install the wake schedule (see [Auth paths](#auth-paths) and [Crontab setup](#crontab-setup) below, or read `REFLECT_SETUP.md` inside the new project for the full walkthrough).
+
+Start a single wake manually for testing:
+
+```bash
+reflect wake start main
+```
+
+## Auth paths
+
+Wakes run as Claude Agent SDK completions. Four credential schemes are
+supported, chosen by `REFLECT_CREDENTIAL_SCHEME` in
+`agent/runtime/reflect.env`.
+
+### CLI path (simplest — Claude Code already installed)
+
+If Claude Code is installed and logged in on the machine that runs wakes,
+set `REFLECT_CREDENTIAL_SCHEME=cli` and do nothing else. reflect clears the
+proxy and API-key variables so the bundled CLI authenticates with its own
+login.
+
+```ini
+# agent/runtime/reflect.env
+REFLECT_CREDENTIAL_SCHEME=cli
+```
+
+Check login status: `claude auth status`
+
+**When to use:** Claude Code is installed on the box running wakes.
+**Billing:** uses whichever account the CLI is logged into. On a company
+seat that is the company's usage, governed by the company's AI policy.
+
+**Managed settings:** if `claude auth status` shows
+`allowedProviders: ["anthropic"]` without `customEndpoint`, the proxy path
+will be refused by your organization. `cli` is the correct option in that
+case — it never sets a custom endpoint.
+
+**Token refresh:** the CLI manages its own token refresh; no manual action
+is needed. Confirm by leaving a track on a schedule past the token's
+`expiresAt` before relying on this for critical workloads.
+
+### Subscription path (default — personal / dev use)
+
+Routes through a local OAuth proxy that reads
+`~/.claude/.credentials.json` (created by `claude login`). Bills against
+your Claude Max subscription.
+
+⚠ **ToS note:** subscription auth is appropriate for personal, hobbyist,
+or exploratory use. For production, commercial, or customer-facing
+deployments use the API path.
+
+Start the proxy daemon:
+
+```bash
+reflect proxy
+# persistent: nohup reflect proxy &
+```
+
+Health check: `curl http://localhost:9000/health`
+
+### API path (production / commercial use)
+
+Bills against the Anthropic API directly. No proxy needed.
+
+1. Get an API key from <https://console.anthropic.com>.
+2. Save to `agent/secrets/anthropic.api_key` (mode 600, no trailing
+   newline).
+
+### AWS Bedrock path (experimental — v0.4.1)
+
+Routes through AWS Bedrock. Set `REFLECT_CREDENTIAL_SCHEME=aws_bedrock`
+in `agent/runtime/reflect.env`. Optional: `REFLECT_AWS_PROFILE`,
+`REFLECT_AWS_REGION`, `REFLECT_MODEL`.
+
+### `reflect.env`
+
+All credential config can live in `agent/runtime/reflect.env` (gitignored
+by default). Variables there are loaded as defaults — env vars in the
+crontab line win. Example:
+
+```ini
+# CLI path (simplest when Claude Code is installed):
+REFLECT_CREDENTIAL_SCHEME=cli
+
+# or API path:
+REFLECT_USE_API=1
+ANTHROPIC_API_KEY=sk-ant-...
+
+# or Bedrock:
+REFLECT_CREDENTIAL_SCHEME=aws_bedrock
+REFLECT_AWS_PROFILE=my-profile
+```
+
+#### Runtime tuning variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `REFLECT_WAKE_MAX_TURNS` | 500 | Per-wake turn cap |
+| `REFLECT_WAKE_MAX_USD_BUDGET` | 10.0 | Per-wake USD cap |
+| `REFLECT_EFFORT` | `high` | Wake thinking effort (`low`/`medium`/`high`/`xhigh`) |
+| `REFLECT_AUTHOR_MODE` | `originator-coauthor` | Commit authorship mode |
+| `REFLECT_DISABLE_PLANNER` | _(unset)_ | Set to `1` to skip the pre-wake planning pass |
+| `REFLECT_PLANNER_TIMEOUT` | 20 | Seconds one planner call may take; it is one attempt, with no retries. A value above 20 is read as 20 |
+| `REFLECT_PLANNING_BUDGET` | 25 | Seconds a dispatch tick waits on planning before it starts the wake without a plan |
+| `REFLECT_REALLOC_MODE` | `log` | `log`: the routing pass decides which mail stuck behind a long-running wake would move to a free instance and writes each decision to `<track>/.instances/.reallocation-log.jsonl`; it moves nothing. `off`: the step does not run |
+| `REFLECT_REALLOC_UNREAD_S` | 1800 | Seconds a message has been unread in a busy instance's inbox before it counts as stuck |
+| `REFLECT_REALLOC_WAKE_S` | 2700 | Seconds the instance's wake has run before its unread mail can count as stuck |
+
+`REFLECT_DISABLE_PLANNER=1` skips the planning pass dispatcher step entirely —
+wakes start faster and cost fewer tokens, but deliverables opened while the
+planner is off have no pre-committed estimate. Set per-project in a
+`reflect.env` at the product repo root to override the global value.
+
+#### Choosing reflect's model
+
+The model reflect chat (the control session) and voice asks run on is a
+box-wide choice, set with two variables in `agent/runtime/reflect.env`:
+
+| Variable | Role | Effect |
+|---|---|---|
+| `REFLECT_CONTROL_MODEL` | reflect chat | Overrides the `control` role's model in `providers.yaml` |
+| `REFLECT_ASK_MODEL` | voice asks | Overrides the `ask` role's model in `providers.yaml` |
+
+When a variable is set it overrides that role's model; the provider is the
+role's `providers.yaml` entry, or the table's sole provider when the role has
+no entry. When it is unset, `providers.yaml` decides, and a role with no entry
+runs on the process's own Claude environment. The key always comes from the
+secrets store (`openrouter.api_key`, never the environment) and the provider's
+spend cap still applies. A model that fails or whose key is missing raises a
+clear error naming the role and model; it never falls back to Claude silently.
+
+Manage them with the CLI rather than editing the file by hand:
+
+```sh
+reflect model show                 # each role's model, its source, readiness
+reflect model set control qwen/qwen4-max
+reflect model set ask anthropic/claude-sonnet-5.6
+reflect model unset control        # providers.yaml or Claude decides again
+```
+
+`set` writes the line into `agent/runtime/reflect.env`, keeping every other
+line. A change applies from the next voice ask without a restart; reflect chat
+uses it when its session next starts or restarts (`set` prints the safe
+restart command). Do not use `ANTHROPIC_MODEL` / `ANTHROPIC_BASE_URL` /
+`ANTHROPIC_AUTH_TOKEN` for this: they skip the spend cap and put the key in
+plain text.
+
+## Crontab setup
+
+`reflect-dispatch` fires once per cron tick and schedules per-track wakes. Install via
+`crontab -e`.
+
+**Subscription path:**
+
+```
+* * * * * cd /path/to/project && reflect-dispatch >> /tmp/reflect-dispatch.log 2>&1
+```
+
+**API path:**
+
+```
+* * * * * cd /path/to/project && export ANTHROPIC_API_KEY="$(cat agent/secrets/anthropic.api_key)" REFLECT_USE_API=1 && reflect-dispatch >> /tmp/reflect-dispatch.log 2>&1
+```
+
+**Bedrock path:** set credentials in `agent/runtime/reflect.env` and use the
+subscription-path crontab line (`reflect.env` is loaded at dispatch startup).
+
+Verify the schedule is running: `reflect doctor`.
+
+## Wiring into Claude Code
+
+Add to `~/.claude.json`:
+
+```json
+{
+  "mcpServers": {
+    "reflect": {
+      "command": "reflect-manage"
+    }
+  }
+}
+```
+
+Restart Claude Code. Eight MCP tools become available:
+
+| Tool | Primary actions |
+|---|---|
+| `track` | list, status, send, logs, interrupt |
+| `track_admin` | create, enable, disable |
+| `project` | list, link, unlink |
+| `wake` | status, history, start, stop |
+| `inbox` | list, peek, timeline |
+| `cost` | usage by track + time range |
+| `doctor` | basic health check |
+| `reflect_doctor` | structured JSON health payload |
+
+**Project routing:** `reflect-manage` walks up from Claude Code's cwd looking for a
+directory containing `agent/runtime/tracks/`. To force a specific project regardless of
+cwd:
+
+```json
+"reflect": {
+  "command": "reflect-manage",
+  "env": { "REFLECT_PROJECT": "/absolute/path/to/your/project" }
+}
+```
+
+## CLI reference
+
+```
+# Init + dispatch
+reflect init <name> [--path <dir>]
+reflect dispatch [--dry-run]
+reflect proxy [--host] [--port] [--credentials]
+
+# Track management
+reflect track list
+reflect track status <name>
+reflect track tail <name> [--no-follow]
+reflect track logs <name>
+reflect track enable <name>
+reflect track disable <name>
+reflect track create <name> [--template blank|<auditor>] [--cadence-seconds N]
+reflect track send <name> <message>
+reflect track interrupt <name> <message> [--instance N] [--in-reply-to ID]
+reflect track session <name> [--replay N]
+
+# Project management
+reflect project link <path>
+reflect project list
+reflect project unlink <name>
+
+# Wake control
+reflect wake list
+reflect wake start <track> [--force]
+reflect wake stop <track>
+reflect wake history [<track>] [--limit N]
+
+# Events + webhooks
+reflect events list [--limit N] [--track] [--type] [--since]
+reflect events since <timestamp>
+reflect events tail [--track] [--type] [--lines N]
+reflect webhooks list
+reflect webhooks add <url> [--event-type] [--track]
+reflect webhooks remove <id>
+reflect webhooks test <id>
+
+# Observability
+reflect inbox [<track>] [-i/--interleave] [--pending-only] [--limit N]
+reflect doctor
+reflect cost [--by-track] [--since]
+reflect dashboard
+reflect completion [--install] [--shell bash|zsh|fish|powershell]
+
+# Global flags
+-o, --output human|json
+--no-color / --color
+```
+
+## Multi-project model
+
+One `reflect-manage` instance can serve multiple projects. Each project is a standalone
+repo; link it from a central orchestrator with:
+
+```bash
+reflect project link /path/to/project
+```
+
+This creates an `agent/projects/<name>` symlink in the orchestrator and writes a
+reverse-pointer marker at `<project>/agent/runtime/orchestrators/<hash>.path`.
+
+**Nested projects (v0.4.2):** if the project already lives inside `agent/projects/<name>`
+as a real directory (not a symlink), `reflect project link` writes only the marker — no
+symlink created. `reflect project list` shows `kind: nested` for these rows.
+
+```bash
+reflect project list          # audits all links; all entries should show status: ok
+reflect project unlink <name> # removes symlink + marker
+reflect doctor                # validates orchestrator markers
+```
+
+## What `reflect init` creates
+
+```
+<name>/
+  concept.md           # what the agent is for — edit this first
+  wake.md              # agent constitution (3 bootstrap entries)
+  AGENT.md             # project structure + running instructions
+  REFLECT_SETUP.md     # one-time operational setup (crontab + auth paths)
+  .gitignore
+  agent/
+    design/            # design docs
+    reports/           # wake reports
+    inbox/
+      .consumed/
+    runtime/
+      wakes.tsv
+      tracks/
+        main/          # primary agent track
+          wake.md
+          inbox/
+          followup/
+        originator/    # human track — no wake supervisor
+          human.flag
+          inbox/
+```
+
+`REFLECT_SETUP.md` inside the new project has the full one-time setup walkthrough
+with exact crontab lines and auth path details.
+
+## Dashboard (web console)
+
+`reflect console` starts the web dashboard — a browser UI showing
+track state, inbox, wake reports, and relay sessions.
+
+**Local use** (no login, no outbound calls, no tunnel required):
+
+```bash
+reflect console start          # binds 127.0.0.1:8790, --no-login implied
+reflect console url            # prints http://127.0.0.1:8790
+reflect console stop
+```
+
+The local server never contacts Anthropic, ElevenLabs, or any relay
+relay service. Relay pages show a "unavailable in local mode" notice
+instead. No `users.yaml` needed.
+
+**Security in local mode.** The server rejects any request whose
+`Host` header is not `127.0.0.1:8790` or `localhost:8790`, and
+rejects cross-site POST/PUT/DELETE (Origin not matching). Do not
+bind to `0.0.0.0` with `--no-login`.
+
+**Remote access** (devbox / server):
+
+```bash
+reflect console start --tunnel  # requires reflect-dash-tunnel systemd unit
+reflect console url             # prints https://your-host.reflecttech.ai
+```
+
+Remote mode requires a Cloudflare tunnel secret at
+`agent/secrets/cloudflare.tunnel.url`, a `users.yaml` with at least
+one `login` role user, and the systemd units `reflect-dash` and
+`reflect-dash-tunnel`. Run `reflect console start --tunnel` on the
+server and open the URL on any device.
+
+**Checking a page as an agent** (a dashboard that needs a login):
+
+```bash
+reflect console check-session   # prints rds=<value>, good for one hour
+curl -b "$(reflect console check-session)" http://127.0.0.1:8790/api/v1/session
+reflect console check-reset     # removes what the check user stored
+```
+
+The cookie is a session for the check user, `check@reflect.invalid`.
+Add that address to `users.yaml` with the `login` role to allow it.
+The dashboard honours the session on requests to `127.0.0.1` or
+`localhost` only, not through the tunnel, and the command issues a
+session for no other user.
+
+> **Note:** `reflect dashboard` (no subcommand) is the terminal TUI
+> (live track/inbox view in the shell). `reflect console` is the
+> web-based dashboard. The two are independent.
+
+## Design mocks
+
+Interactive mock galleries live in `agent/design/mocks/<name>/index.html`
+and are linked by their scry ID on the dashboard.
+
+- @mention in the Overseer chat box, five variations:
+  [Overseer @mention variations](https://prmichaelsen.reflecttech.ai/scry/design.overseer-mention-variations~47c26c98)
+  (`agent/design/mocks/overseer-mention/`)
+- Details tab for a track page, five variations (spec sheet, tile board,
+  profile page, timeline first, live and settings split):
+  [Track Details tab variations](https://prmichaelsen.reflecttech.ai/scry/design.track-details-tab-mocks~b126e240)
+  (`agent/design/mocks/track-details-tab/`)
+- One Tracks view for any selection of tracks, five variations (same
+  tabs with sections, Details for one, track rail, group card, lanes),
+  built from the real dashboard code over fixtures:
+  [Tracks view variations](https://prmichaelsen.reflecttech.ai/scry/design.tracks-view-variations-mocks~663b08bd)
+  (`agent/design/mocks/tracks-view-variations/`)
+
+## Status
+
+v0.4.2. Core runtime (track/wake/inbox/dispatch/MCP) is production-stable.
+
+Experimental features:
+
+- **AWS Bedrock auth** (v0.4.1, Phase 1) — credential scheme wired; not battle-tested at scale
+- **Nested projects** (v0.4.2) — symlink-free linking for nested repo layouts; just shipped
+- **Events + webhooks** — functional; stability not validated
+
+## License
+
+reflect-mcp is licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and
+share it for noncommercial purposes. A free
+[grant](LICENSE-GRANT.md) also lets any individual run it on a machine
+they control for their own development work, including work for a
+company, with no hosting for others, resale or redistribution. Any other
+commercial use needs a paid license from the copyright holder, Patrick
+Michaelsen.
+
+Releases that were published under the MIT license stay under it.

@@ -1,0 +1,288 @@
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "permit"
+version = "4.0.1"
+description = "Permit.io python sdk"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    "aiohttp>=3.14.5,<4",
+    "multidict>=7.2.1,<8",
+    "loguru>=0.8.0,<1",
+    'pydantic[email]>=2.10.0,<3; python_version < "3.14"',
+    'pydantic[email]>=2.12.0,<3; python_version >= "3.14"',
+    "dnspython>=2.9.2,<3",
+    "idna>=3.21,<4",
+    "typing-extensions>=4.16.0,<5",
+    "yarl>=1.25.1,<2",
+]
+
+[[project.authors]]
+name = "Permit.io"
+email = "support@permit.io"
+
+[project.urls]
+Homepage = "https://permit.io"
+Documentation = "https://docs.permit.io/sdk/python/quickstart-python"
+Repository = "https://github.com/permitio/permit-python"
+
+[dependency-groups]
+dev = [
+    "coverage==7.18.0",
+    "mypy==2.4.1",
+    "packaging==26.4",
+    "griffelib==2.4.1",
+    "prek==0.6.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-httpserver==1.2.1",
+    "ruff==0.17.6",
+    "trustme==1.2.1",
+    "ty==0.0.115",
+    "typos==1.53.0",
+    "uv==0.13.12",
+    "werkzeug==3.1.9",
+]
+docs = [
+    "griffelib==2.4.1",
+    "mkdocstrings==1.0.8",
+    "mkdocstrings-python==2.0.11",
+    "pymdown-extensions==12.1",
+    "zensical==0.1.5",
+]
+coverage = ["coverage==7.18.0"]
+
+[tool.uv]
+required-version = ">=0.13.4"
+exclude-newer = "7 days"
+
+[tool.uv.build-backend]
+module-root = ""
+source-include = ["*.md"]
+
+[tool.pytest]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "fixture-scope"
+testpaths = ["tests"]
+markers = ['e2e: needs PDP_API_KEY (or another credential), the Permit API and a running PDP. Deselect with -m "not e2e".']
+strict = true
+filterwarnings = ["error"]
+faulthandler_timeout = 120
+
+[tool.coverage.run]
+source = ["permit"]
+omit = ["permit/api/models.py"]
+relative_files = true
+parallel = true
+data_file = "coverage_data"
+
+[tool.coverage.report]
+precision = 1
+show_missing = true
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [
+    "permit/api/models.py",
+    "skills/tests/fixtures",
+]
+force-exclude = true
+
+[tool.ruff.per-file-target-version]
+"skills/permit-python-{3,4}-migration/scripts/*.py" = "py38"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812",
+    "CPY001",
+    "TRY003",
+    "D100",
+    "D104",
+    "D105",
+    "D107",
+    "PLR0913",
+    "PLC0414",
+]
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pep8-naming]
+classmethod-decorators = [
+    "pydantic.root_validator",
+    "pydantic.v1.root_validator",
+    "pydantic.v1.validator",
+    "pydantic.validator",
+]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api."loguru.logger"]
+msg = "Log through permit.utils.sdk_logger, which redacts the API key."
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api.logging]
+msg = "Log through permit.utils.sdk_logger, which redacts the API key."
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api."pydantic.validate_call"]
+msg = "Use permit.api.model_base.validated_call, whose errors leave out the input."
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api."pydantic.validate_call_decorator.validate_call"]
+msg = "Use permit.api.model_base.validated_call, whose errors leave out the input."
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api."pydantic.TypeAdapter"]
+msg = "Use permit.api.model_base.parse_as, whose errors leave out the input."
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api."pydantic.type_adapter.TypeAdapter"]
+msg = "Use permit.api.model_base.parse_as, whose errors leave out the input."
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "permit.api.model_base.PermitBaseModel",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"permit/api/encoders.py" = [
+    "C901",
+    "PLR0911",
+    "PLR0912",
+    "ANN401",
+]
+"permit/_sync_types.pyi" = ["PYI021"]
+"{tests,skills/tests}/**/*.py" = [
+    "S101",
+    "S105",
+    "S106",
+    "PLR2004",
+    "SLF001",
+    "D1",
+    "C901",
+    "PLR0912",
+    "PLR0915",
+    "T201",
+    "BLE001",
+    "S603",
+    "TID251",
+]
+"permit/{logger,utils/sdk_logger}.py" = ["TID251"]
+"permit/api/model_base.py" = ["TID251"]
+"permit/__init__.py" = ["F405"]
+"{.github/scripts,scripts,skills/permit-python-{3,4}-migration/scripts}/*.py" = [
+    "T201",
+    "INP001",
+]
+".github/scripts/test_*.py" = [
+    "S101",
+    "PLR2004",
+    "D1",
+]
+"scripts/docs_griffe_extension.py" = ["ARG002"]
+"skills/tests/*.py" = ["INP001"]
+"skills/permit-python-{3,4}-migration/scripts/scan.py" = [
+    "FA100",
+    "C901",
+    "PLR0911",
+    "PLR0912",
+    "PLR2004",
+]
+"tests/type_check/*.py" = ["INP001"]
+
+[tool.typos.files]
+extend-exclude = ["permit/api/models.py"]
+
+[tool.typos.default.extend-words]
+certifi = "certifi"
+
+[tool.mypy]
+python_version = "3.11"
+files = [
+    "permit",
+    "tests",
+    ".github/scripts",
+    "scripts",
+    "skills",
+]
+exclude = [
+    "^skills/tests/fixtures/",
+    '^skills/permit-python-4-migration/scripts/scan\.py$',
+]
+strict = true
+warn_unreachable = true
+enable_error_code = [
+    "deprecated",
+    "exhaustive-match",
+    "ignore-without-code",
+    "mutable-override",
+    "possibly-undefined",
+    "redundant-expr",
+    "redundant-self",
+    "truthy-bool",
+    "truthy-iterable",
+    "unimported-reveal",
+    "unused-awaitable",
+]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["permit.api.models"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["tests.type_check.consumer"]
+warn_unused_ignores = false
+
+[[tool.mypy.overrides]]
+module = ["tests.test_fix_sync"]
+disable_error_code = ["comparison-overlap"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = false
+init_typed = false
+warn_required_dynamic_aliases = true
+warn_untyped_fields = true
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = [
+    "permit",
+    "tests",
+    ".github/scripts",
+    "scripts",
+    "skills",
+]
+exclude = [
+    "permit/api/models.py",
+    "skills/tests/fixtures",
+    "tests/type_check",
+]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.analysis]
+respect-type-ignore-comments = false

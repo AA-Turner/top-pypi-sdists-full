@@ -21,7 +21,6 @@
 //! Usage:
 //!   cargo run --release --example mask_aa_quality -- <file.djvu> [page] [divisors...]
 //!   (divisors default to 2 4 — i.e. 2× and 4× zoom reconstruction)
-#![allow(deprecated)]
 
 use djvu_rs::Bitmap;
 use djvu_rs::djvu_document::DjVuDocument;
@@ -30,17 +29,13 @@ use djvu_rs::djvu_render::{self, RenderOptions, Resampling, UserRotation};
 use djvu_rs::quality;
 
 fn opts(w: u32, h: u32, mask_aa: bool) -> RenderOptions {
-    RenderOptions {
-        width: w,
-        height: h,
-        scale: 1.0,
-        bold: 0,
-        aa: false,
-        rotation: UserRotation::None,
-        permissive: false,
-        resampling: Resampling::Bilinear,
-        mask_aa,
-    }
+    RenderOptions::new(w, h)
+        .with_bold(0)
+        .with_aa(false)
+        .with_rotation(UserRotation::None)
+        .with_permissive(false)
+        .with_resampling(Resampling::Bilinear)
+        .with_mask_aa(mask_aa)
 }
 
 /// Threshold an RGBA pixmap's luminance to a bilevel `Bitmap` (dark = foreground).

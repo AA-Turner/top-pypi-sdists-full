@@ -60,6 +60,8 @@ SyncFinderObj_init (SyncFinderObject *self, PyObject *args, PyObject *kwds)
   Py_DECREF (marker_arr);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "SyncFinder: the marker must be a non-empty array of "
                        "0/1 bits, one per element");
@@ -93,7 +95,7 @@ SyncFinderObj_find (SyncFinderObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   static char       *_kwlist[]      = { "bits", "max_errors", "span", NULL };
@@ -154,7 +156,7 @@ SyncFinderObj_find (SyncFinderObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (bits_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -167,6 +169,11 @@ SyncFinderObj_find (SyncFinderObject *self, PyObject *args, PyObject *kwds)
     _r = dp_syncword_find_span (_jm_h, bits, bits_len, max_errors, span);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (bits_arr);
+      return NULL;
+    }
   Py_DECREF (bits_arr);
   PyObject *_o = PyStructSequence_New (SyncFinderObj_find_type);
   if (!_o)
@@ -185,7 +192,7 @@ SyncFinderObj_pfa (SyncFinderObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   static char *_kwlist[]      = { "max_errors", NULL };
@@ -203,7 +210,7 @@ SyncFinderObj_pfa (SyncFinderObject *self, PyObject *args, PyObject *kwds)
   uint32_t max_errors = (uint32_t)max_errors_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   double y = dp_syncword_pfa (self->handle, max_errors);
@@ -216,7 +223,7 @@ SyncFinderObj_max_errors_for (SyncFinderObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   static char       *_kwlist[]       = { "window_bits", "pfa", NULL };
@@ -248,7 +255,7 @@ SyncFinderObj_max_errors_for (SyncFinderObject *self, PyObject *args,
   size_t window_bits = (size_t)window_bits_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   int y = dp_syncword_max_errors_for (self->handle, window_bits, pfa);
@@ -259,7 +266,7 @@ SyncFinder_getprop_nbits (SyncFinderObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "SyncFinder is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nbits);

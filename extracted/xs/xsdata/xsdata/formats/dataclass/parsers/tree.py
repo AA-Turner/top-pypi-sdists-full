@@ -51,7 +51,6 @@ class TreeParser(NodeParser):
                 factory=None,
                 tokens_factory=None,
                 format=None,
-                derived=False,
                 any_type=False,
                 process_contents="strict",
                 required=False,
@@ -62,6 +61,8 @@ class TreeParser(NodeParser):
                 namespaces=(namespace,),
                 elements={},
                 wildcards=(),
+                id=False,
+                idref=False,
             )
 
             child = WildcardNode(

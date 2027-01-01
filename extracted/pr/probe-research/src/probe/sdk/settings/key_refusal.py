@@ -35,6 +35,20 @@ def record_ended_login(token: str | None, base_url: str, message: object) -> Non
         pass
 
 
+def get_sign_in_again_line(token: str | None, base_url: str) -> str | None:
+    """What signs this computer in again after Probe refused ``token``; None when that is not its own login (a sign-in
+    renews no job's key). Never raises."""
+    from ...foundation.agent_command import SIGN_IN_HINT
+    from ...foundation.retired_mark import get_off_here_notice
+
+    try:
+        if not token or not is_login(token, base_url):
+            return None
+    except Exception:  # noqa: BLE001 -- a hint; the refusal itself is already said
+        return None
+    return get_off_here_notice() or f"To sign in again, {SIGN_IN_HINT}."
+
+
 def record_accepted_login(token: str | None, base_url: str) -> None:
     """The server took `token` (an authenticated answer): a retired mark naming it ends, as its refusal did
     (an expired SDK key extended, a member added back). Never raises."""

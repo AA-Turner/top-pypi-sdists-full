@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Response charset / meta detection and parameter parsing.
@@ -24,6 +24,7 @@ bootstrap()
 from lib.request.basic import checkCharEncoding
 from lib.request.inject import _pageCharsetCorrupted, _looksLikeMisdecodedUtf8
 from lib.core.common import extractRegexResult, paramToDict
+from lib.core.convert import htmlUnescape
 from lib.core.enums import PLACE
 from lib.core.settings import META_CHARSET_REGEX, HTML_TITLE_REGEX, META_REFRESH_REGEX
 
@@ -39,6 +40,10 @@ class TestCheckCharEncoding(unittest.TestCase):
 
     def test_unknown_is_none(self):
         self.assertIsNone(checkCharEncoding("boguscharset123", False))
+
+    def test_non_text_codecs_are_none(self):
+        for name in ("undefined", "zlib", "bz2", "hex", "base64", "uu"):
+            self.assertIsNone(checkCharEncoding(name, False), msg=name)
 
     def test_none_is_none(self):
         self.assertIsNone(checkCharEncoding(None, False))
@@ -57,6 +62,11 @@ class TestBodyHints(unittest.TestCase):
 
     def test_no_match_is_none(self):
         self.assertIsNone(extractRegexResult(HTML_TITLE_REGEX, "<body>no title here</body>"))
+
+    def test_too_large_numeric_reference(self):
+        for value in (u"&#99999999999;", u"&#xffffffffff;"):
+            self.assertTrue(htmlUnescape(u"&lt;b&#0000000065;%s&gt;" % value).startswith(u"<bA"))
+            self.assertTrue(htmlUnescape(u"&lt;b&#0000000065;%s&gt;" % value).endswith(u">"))
 
 
 class TestCharsetMismatchDetection(unittest.TestCase):

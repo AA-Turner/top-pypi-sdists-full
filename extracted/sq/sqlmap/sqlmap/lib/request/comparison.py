@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -54,9 +54,18 @@ def _isJsonResponse(headers):
 
     return retVal
 
+def _jsonProjection(page):
+    """
+    Returns minimized form of a JSON document without (previously marked) dynamic values (None if not parseable)
+    """
+
+    retVal = jsonMinimize(page)
+
+    return removeDynamicContent("\n%s\n" % retVal) if retVal and kb.dynamicMarkings else retVal
+
 def comparison(page, headers, code=None, getRatioValue=False, pageLength=None):
     if not isinstance(page, (six.text_type, six.binary_type, type(None))):
-        logger.critical("got page of type %s; repr(page)[:200]=%s" % (type(page), repr(page)[:200]))
+        logger.critical("got page of unexpected type %s (%s)" % (type(page), repr(page)[:200]))
 
         try:
             page = b"".join(page)
@@ -127,23 +136,23 @@ def _comparison(page, headers, code, getRatioValue, pageLength):
     # parsing the raw form avoids removeDynamicContent splicing JSON mid-token
     rawPage = page
 
-    if page:
-        # In case of an DBMS error page return None
-        if kb.errorIsNone and (wasLastResponseDBMSError() or wasLastResponseHTTPError()) and not kb.negativeLogic:
-            if not (wasLastResponseHTTPError() and getLastRequestHTTPError() in (conf.ignoreCode or [])):
-                return None
+    # In case of an DBMS error page (Note: page can be empty) return None
+    if page is not None and kb.errorIsNone and (wasLastResponseDBMSError() or wasLastResponseHTTPError()) and not kb.negativeLogic:
+        if not (wasLastResponseHTTPError() and getLastRequestHTTPError() in (conf.ignoreCode or [])):
+            return None
 
+    if page:
         # Dynamic content lines to be excluded before comparison
         if not kb.nullConnection:
             page = removeDynamicContent(page)
-            if threadData.lastPageTemplate != kb.pageTemplate:
+            if threadData.lastPageTemplate != (kb.pageTemplate, kb.dynamicMarkings):
                 threadData.lastPageTemplateCleaned = removeDynamicContent(kb.pageTemplate)
                 # Same template-identity memoization for the structure-aware projections (see below): the
                 # template is constant across an extraction, so it must not be re-parsed/re-tokenized on
                 # every inference request - only seq2 (from the live page) is recomputed per response
-                threadData.lastPageTemplateJsonMinimized = jsonMinimize(kb.pageTemplate)
+                threadData.lastPageTemplateJsonMinimized = _jsonProjection(kb.pageTemplate)
                 threadData.lastPageTemplateStructural = "\n".join(sorted(extractStructuralTokens(kb.pageTemplate)))
-                threadData.lastPageTemplate = kb.pageTemplate
+                threadData.lastPageTemplate = (kb.pageTemplate, list(kb.dynamicMarkings))   # Note: markings could be found after the first usage of template
 
             seqMatcher.set_seq1(threadData.lastPageTemplateCleaned)
 
@@ -190,7 +199,7 @@ def _comparison(page, headers, code, getRatioValue, pageLength):
             # --text-only/--titles) falls back to the exact text path below.
             if _isJsonResponse(headers) and not (conf.titles or conf.textOnly or kb.nullConnection):
                 seq1 = threadData.lastPageTemplateJsonMinimized  # memoized per template (see above)
-                seq2 = jsonMinimize(rawPage)
+                seq2 = _jsonProjection(rawPage)
 
             # Structure-aware comparison for a structurally-stable (but byte-unstable) HTML page:
             # compare the value-free tag/class/id skeleton so dynamic text does not perturb the ratio
@@ -256,6 +265,11 @@ def _comparison(page, headers, code, getRatioValue, pageLength):
 
             if key:
                 kb.cache.comparison[key] = ratio
+
+    # Structure removed together with the dynamic content has to be the same too
+    if kb.dynamicStructure and rawPage and ratio > UPPER_RATIO_BOUND and not (kb.nullConnection or conf.titles or conf.textOnly):
+        first, second = set(threadData.lastPageTemplateStructural.split("\n")), extractStructuralTokens(rawPage)
+        ratio = min(ratio, round(2. * len(first & second) / (len(first) + len(second)), 3))
 
     # If the url is stable and we did not set yet the match ratio and the
     # current injected value changes the url page content

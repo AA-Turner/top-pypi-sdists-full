@@ -421,7 +421,7 @@ class EpisodeRollout(BaseModel):
     timing: Timing | None = None
     metrics: dict[str, float] = Field(default_factory=dict)
     extras: dict[str, Any] = Field(default_factory=dict)
-    #: The span holding its trajectory (the Timeline's spans: `GET /v1/runs/{id}/timeline/events`).
+    #: The Timeline event holding its trajectory (`GET /v1/runs/{id}/timeline/events`).
     timeline_event_id: UUID | None = None
     result: RolloutResult
     branches: list[EpisodeBranch] = Field(default_factory=list)

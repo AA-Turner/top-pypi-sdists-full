@@ -6,16 +6,20 @@ that into a real X event". Both are polled through `docker compose logs`,
 the only handle either sink offers.
 """
 
+import asyncio
+import json
 import re
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import List
-from unittest import TestCase
+from typing import Any, List
 
-from .utils import HOST, VNCEV, X11VNC, port_open, run_vncdo
+from mcp import Client, StdioServerParameters
+
+from .test_mcp import VNCDO_MCP
+from .utils import SUBPROCESS_TIMEOUT_HEADROOM, VNCEV, X11VNC, FleetTestCase, run_vncdo, vncdo_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = ROOT / "tests" / "servers" / "docker-compose.yml"
@@ -60,17 +64,15 @@ def wait_for_log_line(
     return logs
 
 
-class TestVNCEVSink(TestCase):
+class TestVNCEVSink(FleetTestCase):
     """Client conformance: what vncev saw the client actually send."""
+
+    server = VNCEV
 
     def setUp(self) -> None:
         if not _docker_compose_available():
             self.fail("docker not available")
-        if not port_open(HOST, VNCEV.port):
-            self.fail(
-                f"vncev not reachable on {HOST}:{VNCEV.port} -- "
-                "start the servers first with `make servers-up`"
-            )
+        super().setUp()
 
     def test_keypress_seen_by_vncev(self) -> None:
         offset = len(_compose_logs("vncev"))
@@ -84,7 +86,9 @@ class TestVNCEVSink(TestCase):
         up = re.search(r"up:.*\(0x78\)", logs)
         self.assertIsNotNone(down, f"no keydown seen in vncev logs:\n{logs}")
         self.assertIsNotNone(up, f"no keyup seen in vncev logs:\n{logs}")
-        self.assertLess(down.start(), up.start(), f"keyup seen before keydown in vncev logs:\n{logs}")
+        self.assertLess(
+            down.start(), up.start(), f"keyup seen before keydown in vncev logs:\n{logs}"
+        )
 
     def test_special_keys_seen_by_vncev(self) -> None:
         """A named key, a function key, and a modifier combo reach the wire
@@ -132,16 +136,85 @@ class TestVNCEVSink(TestCase):
         self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
 
         logs = wait_for_log_line("vncev", [r"Ptr: mouse button mask 0x2 at 10,20"], offset=offset)
-        self.assertRegex(logs, r"Ptr: mouse button mask 0x2 at 10,20", f"no button-2 press in vncev logs:\n{logs}")
+        self.assertRegex(
+            logs,
+            r"Ptr: mouse button mask 0x2 at 10,20",
+            f"no button-2 press in vncev logs:\n{logs}",
+        )
+
+    def test_click_at_a_position_lands_there(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        result = run_vncdo(VNCEV, "click", "1", "31", "42")
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+
+        logs = wait_for_log_line("vncev", [r"Ptr: mouse button mask 0x1 at 31,42"], offset=offset)
+        self.assertRegex(
+            logs,
+            r"Ptr: mouse button mask 0x1 at 31,42",
+            f"no click at 31,42 in vncev logs:\n{logs}",
+        )
+
+    def test_scroll_sends_wheel_buttons(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        result = run_vncdo(VNCEV, "scroll", "down", "2", "33", "44", "scroll", "up", "33", "44")
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+
+        points = [rf"Ptr: mouse button mask {mask} at 33,44\b" for mask in ("0x10", "0x10", "0x8")]
+        logs = wait_for_log_line("vncev", points, offset=offset)
+        self.assertInOrder(logs, points)
+
+    def test_downscale_maps_a_click_to_the_centre_of_what_it_covers(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        result = run_vncdo(
+            VNCEV, "click", "1", "10", "20", "pointer", options=("--downscale", "40x40")
+        )
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+        self.assertEqual(result.stdout.strip(), "10 20")
+
+        logs = wait_for_log_line("vncev", [r"Ptr: mouse button mask 0x1 at 26,51"], offset=offset)
+        self.assertRegex(
+            logs,
+            r"Ptr: mouse button mask 0x1 at 26,51",
+            f"no click at 26,51 in vncev logs:\n{logs}",
+        )
+
+    def test_pointer_prints_where_the_pointer_was_put(self) -> None:
+        result = run_vncdo(VNCEV, "move", "51", "62", "pointer")
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+        self.assertEqual(result.stdout.strip(), "51 62")
 
     def test_drag_sends_every_intermediate_point(self) -> None:
         offset = len(_compose_logs("vncev"))
-        result = run_vncdo(VNCEV, "move", "10", "20", "mousedown", "1", "drag", "15", "20", "mouseup", "1")
+        result = run_vncdo(
+            VNCEV, "move", "10", "20", "mousedown", "1", "drag", "15", "20", "mouseup", "1"
+        )
         self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
 
         points = [rf"Ptr: mouse button mask 0x1 at {x},20\b" for x in range(10, 16)]
         logs = wait_for_log_line("vncev", points, offset=offset)
         self.assertInOrder(logs, points)
+
+    def test_a_long_drag_arrives_in_ten_steps(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        result = run_vncdo(VNCEV, "mousedown", "1", "10", "20", "drag", "410", "20", "mouseup", "1")
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+
+        points = [rf"Ptr: mouse button mask 0x1 at {x},20\b" for x in range(10, 411, 40)]
+        logs = wait_for_log_line("vncev", points, offset=offset)
+        self.assertInOrder(logs, points)
+
+    def test_a_key_count_presses_the_key_that_many_times(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        result = run_vncdo(VNCEV, "key", "a", "3", "key", "b")
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+
+        events = [
+            rf"{edge}:.*\({k}\)"
+            for k in ("0x61", "0x61", "0x61", "0x62")
+            for edge in ("down", "up")
+        ]
+        logs = wait_for_log_line("vncev", events, offset=offset)
+        self.assertInOrder(logs, events)
 
     def test_type_seen_by_vncev(self) -> None:
         offset = len(_compose_logs("vncev"))
@@ -149,6 +222,43 @@ class TestVNCEVSink(TestCase):
         self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
 
         events = [rf"{edge}:.*\({k}\)" for k in ("0x61", "0x62", "0x63") for edge in ("down", "up")]
+        logs = wait_for_log_line("vncev", events, offset=offset)
+        self.assertInOrder(logs, events)
+
+    def test_typesecret_seen_by_vncev_and_not_logged(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        result = run_vncdo(
+            VNCEV,
+            "typesecret",
+            "CI_LOGIN",
+            options=("-vv",),
+            env={"VNCDOTOOL_SECRET_CI_LOGIN": "aZ-"},
+        )
+        self.assertEqual(result.returncode, 0, f"vncdo failed: {result.stderr}")
+
+        events = [rf"{edge}:.*\({k}\)" for k in ("0x61", "0x5a", "0x2d") for edge in ("down", "up")]
+        logs = wait_for_log_line("vncev", events, offset=offset)
+        self.assertInOrder(logs, events)
+        self.assertNotIn("keyPress", result.stderr)
+
+    def test_type_secret_through_mcp_seen_by_vncev(self) -> None:
+        offset = len(_compose_logs("vncev"))
+        argv = [VNCDO_MCP, *vncdo_argv(VNCEV)[1:]]
+        params = StdioServerParameters(
+            command=argv[0], args=argv[1:], env={"VNCDOTOOL_SECRET_LOGIN": "bq"}
+        )
+
+        async def type_secret() -> Any:
+            async with Client(params) as client:
+                return await client.call_tool("type_secret", {"name": "LOGIN"})
+
+        typed = asyncio.run(
+            asyncio.wait_for(type_secret(), VNCEV.timeout + SUBPROCESS_TIMEOUT_HEADROOM)
+        )
+        self.assertFalse(typed.is_error, typed.content)
+        self.assertEqual(json.loads(typed.content[0].text), {"vdo": "typesecret LOGIN"})
+
+        events = [rf"{edge}:.*\({k}\)" for k in ("0x62", "0x71") for edge in ("down", "up")]
         logs = wait_for_log_line("vncev", events, offset=offset)
         self.assertInOrder(logs, events)
 
@@ -177,25 +287,25 @@ class TestVNCEVSink(TestCase):
         position = 0
         for pattern in patterns:
             match = re.compile(pattern, re.MULTILINE).search(logs, position)
-            self.assertIsNotNone(match, f"{pattern!r} not seen after offset {position} in vncev logs:\n{logs}")
+            self.assertIsNotNone(
+                match, f"{pattern!r} not seen after offset {position} in vncev logs:\n{logs}"
+            )
             position = match.end()
 
 
-class TestX11SideSink(TestCase):
+class TestX11SideSink(FleetTestCase):
     """Server processing: did x11vnc's X display see a real X event.
 
     Relies on the window-manager-less Xvfb display leaving focus on the
     root window xev listens on, which no window manager is there to steal.
     """
 
+    server = X11VNC
+
     def setUp(self) -> None:
         if not _docker_compose_available():
             self.fail("docker not available")
-        if not port_open(HOST, X11VNC.port):
-            self.fail(
-                f"x11vnc not reachable on {HOST}:{X11VNC.port} -- start the servers first "
-                "with `make servers-up`"
-            )
+        super().setUp()
 
     def test_keypress_seen_by_xev(self) -> None:
         offset = len(_compose_logs("x11vnc"))

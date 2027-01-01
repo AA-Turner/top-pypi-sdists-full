@@ -52,7 +52,11 @@ ADCObj_init (ADCObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_adc_create (bits, dbfs, dithering);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_adc_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "ADC: bits must be 1 to 64 (16 is the default), and "
+                       "dithering False or True");
       return -1;
     }
   return 0;
@@ -63,7 +67,7 @@ ADCObj_reset (ADCObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   dp_adc_reset (self->handle);
@@ -75,7 +79,7 @@ ADC_step (ADCObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   float x;
@@ -83,7 +87,7 @@ ADC_step (ADCObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   int64_t y = dp_adc_step (self->handle, x);
@@ -95,7 +99,7 @@ ADC_steps (ADCObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   static char *kwlist[] = { "x", "out", NULL };
@@ -147,7 +151,7 @@ ADC_steps (ADCObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (in_arr);
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
           return NULL;
         }
       dp_adc_steps (self->handle, (const float *)PyArray_DATA (in_arr),
@@ -168,7 +172,7 @@ ADC_steps (ADCObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (in_arr);
       Py_DECREF (out_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   dp_adc_steps (self->handle, (const float *)PyArray_DATA (in_arr),
@@ -183,7 +187,7 @@ ADCObj_state_bytes (ADCObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_adc_state_bytes (self->handle));
@@ -194,7 +198,7 @@ ADCObj_get_state (ADCObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   size_t    _n = dp_adc_state_bytes (self->handle);
@@ -210,7 +214,7 @@ ADCObj_set_state (ADCObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -218,9 +222,14 @@ ADCObj_set_state (ADCObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_adc_state_bytes (self->handle))
+  size_t _need = dp_adc_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_adc_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -235,7 +244,7 @@ ADC_getprop_clipped (ADCObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(self->handle->clipped));
@@ -245,7 +254,7 @@ ADC_getprop_scale (ADCObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->scale);
@@ -255,7 +264,7 @@ ADC_getprop_bits (ADCObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "ADC is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)self->handle->bits);
@@ -510,6 +519,13 @@ static PyTypeObject ADCObjType = {
     "dithering : int, default 0\n"
     "    0 = no dither (default); positive = TPDF dither before rounding. A\n"
     "    negative value is rejected (NULL).\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``ADC: bits must be "
+    "1\n"
+    "    to 64 (16 is the default), and dithering False or True``.\n"
     "\n"
     "Examples\n"
     "--------\n"

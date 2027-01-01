@@ -5,8 +5,11 @@ the adacpp profiler summaries parsed out of the captured child log.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import pathlib
 import time
+from contextvars import ContextVar
+from typing import Iterator
 
 import asyncpg
 
@@ -37,6 +40,20 @@ _REPORT_ATTEMPTS = 3
 _REPORT_BACKOFF_S = (1.0, 3.0)
 
 
+_REPORTS_OVER_API: ContextVar[bool] = ContextVar("ada_job_reports_over_api", default=True)
+
+
+@contextlib.contextmanager
+def no_reports_over_api() -> Iterator[None]:
+    """Jobs run inside the block report to nobody over HTTP. For a server that runs a job itself and
+    holds its status: with a worker's API settings in its environment, it would tell another server."""
+    token = _REPORTS_OVER_API.set(False)
+    try:
+        yield
+    finally:
+        _REPORTS_OVER_API.reset(token)
+
+
 async def _report_job_status_over_api(job_id: str, payload: dict) -> bool:
     """Tell the API what a job is doing, for a worker with no database pool.
 
@@ -58,7 +75,7 @@ async def _report_job_status_over_api(job_id: str, payload: dict) -> bool:
     closes. Blocking HTTP on the event loop's executor, because this is called from
     async code and the recorder idiom here is urllib.
     """
-    cfg = _rest_source_nodes_config()
+    cfg = _rest_source_nodes_config() if _REPORTS_OVER_API.get() else None
     if cfg is None:
         return False
     base, token = cfg
@@ -303,6 +320,8 @@ def _attach_engine_record(convert_meta: dict, log_bytes: bytes) -> None:
         if predicted is not None and predicted != engine:
             convert_meta["tessellator_requested"] = predicted
             convert_meta["tessellator"] = engine
+    if record.get("warnings"):
+        convert_meta["warnings"] = record["warnings"]
     if record.get("skipped"):
         convert_meta["solids_skipped"] = {k: record[k] for k in ("skipped", "total", "reasons") if k in record}
 

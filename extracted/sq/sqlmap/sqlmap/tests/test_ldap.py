@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the LDAP injection engine. Mock oracles stand in for the
@@ -15,6 +15,7 @@ from _testutils import bootstrap
 bootstrap()
 
 import lib.techniques.ldap.inject as ldap
+from lib.utils.nonsql import grid
 
 # several setUps here write these conf keys without restoring them; snapshot/restore at the module
 # boundary so they can't leak into later test modules (order-dependent flakiness)
@@ -38,27 +39,19 @@ SENTINEL = ldap.SENTINEL
 
 def _mockOracle(value):
     """Build a mock extract oracle that knows the full target value. Probes
-    use _ProbeBuilder.prefix() which encodes via _ldapLiteral and
-    _transportEncode; reverse both so the plain prefix can be compared."""
+    use _ProbeBuilder.prefix() which encodes via _ldapLiteral; reverse it
+    so the plain prefix can be compared."""
     class Oracle(object):
         def extract(self, probe):
-            # Decode %xx transport escapes (done by _transportEncode).
-            # Order matters: %25 (literal '%') must be decoded before other
-            # %xx sequences whose '%' came from the *encoding* pass.
-            def _transportDecode(s):
-                s = s.replace("%25", "\x00")   # placeholder for literal %
-                s = s.replace("%23", "#")
-                s = s.replace("%26", "&")
-                s = s.replace("%2B", "+")
-                s = s.replace("%3D", "=")
-                s = s.replace("%20", " ")
-                s = s.replace("\x00", "%")     # restore literal %
-                return s
-
             # Decode LDAP \xx hex escapes (done by _ldapLiteral).
             def _ldapDecode(s):
                 return re.sub(r"\\([0-9a-fA-F]{2})",
                               lambda m: chr(int(m.group(1), 16)), s)
+
+            # Exact match: SENTINEL)(&(attr=_ldapLiteral(value)))(eater
+            match = re.search(r"\(&\(\w+=([^()*]*)\)\)", probe)
+            if match:
+                return value == _ldapDecode(match.group(1))
 
             # Probe format: SENTINEL)(attr=_ldapLiteral(prefix_char)*
             idx = probe.rfind(")(")
@@ -69,7 +62,7 @@ def _mockOracle(value):
                 return False
             inner = rest[:-1]  # strip trailing *
             attr, val = inner.split("=", 1)
-            prefix = _transportDecode(_ldapDecode(val))
+            prefix = _ldapDecode(val)
             return value.startswith(prefix)
     return Oracle()
 
@@ -173,7 +166,7 @@ class TestGrid(unittest.TestCase):
     def test_grid_simple(self):
         cols = ["attr", "value"]
         rows = [("uid", "admin"), ("cn", "Admin User")]
-        output = ldap._grid(cols, rows)
+        output = grid(cols, rows)
         self.assertIn("attr", output)
         self.assertIn("uid", output)
         self.assertIn("admin", output)
@@ -181,13 +174,13 @@ class TestGrid(unittest.TestCase):
         self.assertIn("Admin User", output)
 
     def test_grid_empty(self):
-        output = ldap._grid(["a"], [])
+        output = grid(["a"], [])
         self.assertIn("a", output)
 
     def test_grid_single_row(self):
         cols = ["col"]
         rows = [("val",)]
-        output = ldap._grid(cols, rows)
+        output = grid(cols, rows)
         self.assertIn("col", output)
         self.assertIn("val", output)
 
@@ -270,7 +263,7 @@ class TestBooleanDetection(unittest.TestCase):
         '(objectClass=*)' tautology should succeed."""
         def fakeSend(place, param, value):
             # First breakout '*)' with (objectClass=*) succeeds
-            if value.startswith("x*)(objectClass=*"):
+            if value.startswith("x*)(") and value.endswith("(objectClass=*"):
                 return '{"count":15}'
             return '{"count":0}'
 
@@ -281,6 +274,20 @@ class TestBooleanDetection(unittest.TestCase):
         self.assertEqual(breakout, "*)")
         self.assertIn("*)(objectClass=*", bypass)
 
+    def test_empty_false_page(self):
+        self.assertEqual(ldap._boolean(lambda: "<li>John Smith</li>", lambda: ""), "<li>John Smith</li>")
+        self.assertIsNone(ldap._boolean(lambda: "<li>John Smith</li>", lambda: None))
+
+    def test_empty_true_page(self):
+        self.assertEqual(ldap._boolean(lambda: "", lambda: "<li>No such user</li>"), "")
+        calls = []
+
+        def once():
+            calls.append(1)
+            return "" if len(calls) == 1 else None
+
+        self.assertIsNone(ldap._boolean(once, lambda: "<li>No such user</li>"))
+
     def test_ldap_breakout_uses_matched_false_filter(self):
         # the false control must share the true control's breakout+attribute+open-fragment shape,
         # differing ONLY in the assertion value: (attr=*) vs (attr=<sentinel>). It must NEVER be a
@@ -289,7 +296,7 @@ class TestBooleanDetection(unittest.TestCase):
 
         def spy(place, param, value):
             sent.append(value)
-            return '{"count":15}' if value.startswith("x*)(objectClass=*") else '{"count":0}'
+            return '{"count":15}' if value.startswith("x*)(") and value.endswith("(objectClass=*") else '{"count":0}'
 
         ldap._send = spy
         from lib.core.enums import PLACE
@@ -303,7 +310,7 @@ class TestBooleanDetection(unittest.TestCase):
         # a 403 (WAF / rate-limit) must NOT enter the oracle as a page - _send returns None
         from lib.request.connect import Connect
         from lib.core.enums import PLACE
-        orig = Connect.getPage
+        orig = Connect.__dict__["getPage"]
         Connect.getPage = staticmethod(lambda **kw: ("blocked by WAF", {}, 403))
         try:
             self.assertIsNone(ldap._send(PLACE.GET, 'q', 'x'))
@@ -320,11 +327,11 @@ class TestExtraction(unittest.TestCase):
         self.assertEqual(value, "admin")
 
     def test_inferAttribute_empty(self):
-        """No probes match."""
+        """No charset chars match -> a confirmed empty value, not an inconclusive abort."""
         oracle = _mockOracle("")
         builder = ldap._ProbeBuilder(")")
         value = ldap._inferAttribute(oracle, builder, "uid")
-        self.assertIsNone(value)
+        self.assertEqual(value, "")
 
     def test_inferAttribute_partial(self):
         """Probe matches a single char only."""
@@ -353,15 +360,37 @@ class TestExtraction(unittest.TestCase):
         self.assertIsNone(ldap._inferAttribute(InconclusiveOracle(), builder, "uid"))
 
 
+class TestDumpEntriesEmptyValue(unittest.TestCase):
+    def test_confirmed_empty_attribute_is_not_marked_inconclusive(self):
+        saved = (ldap._enumerateEntryKeys, ldap._exists, ldap.reportRecords)
+        captured = {}
+
+        class EmptyOracle(object):
+            def extract(self, payload):
+                return False
+
+        try:
+            ldap._enumerateEntryKeys = lambda oracle, builder: ("uid", ["u1"], False)
+            ldap._exists = lambda oracle, builder, attr, constraint=None, exclusions=None: attr == "cn"
+            ldap.reportRecords = lambda header, title, columns, rows, note=None: captured.update(columns=columns, rows=rows)
+            dumped = ldap._dumpEntries(EmptyOracle(), ldap._ProbeBuilder(")"), "GET", "q")
+        finally:
+            ldap._enumerateEntryKeys, ldap._exists, ldap.reportRecords = saved
+
+        self.assertTrue(dumped)
+        self.assertIn("cn", captured["columns"])
+        self.assertEqual(captured["rows"][0][captured["columns"].index("cn")], "")
+
+
 class TestMultiValueDump(unittest.TestCase):
     """Multi-valued LDAP attributes must NOT be 'enumerated' via entry-scoped negation (which excludes
     the whole entry and mixes entries) - recover ONE matching value and label it honestly."""
 
     def setUp(self):
-        self._exists, self._infer, self._dumpTable = ldap._exists, ldap._inferAttribute, ldap._dumpTable
+        self._exists, self._infer, self._reportRecords = ldap._exists, ldap._inferAttribute, ldap.reportRecords
 
     def tearDown(self):
-        ldap._exists, ldap._inferAttribute, ldap._dumpTable = self._exists, self._infer, self._dumpTable
+        ldap._exists, ldap._inferAttribute, ldap.reportRecords = self._exists, self._infer, self._reportRecords
 
     def test_reports_one_value_and_never_excludes(self):
         captured = {}
@@ -372,7 +401,7 @@ class TestMultiValueDump(unittest.TestCase):
             exclusionsSeen.append(exclusions)
             return "cn=alice,dc=x" if attr == "member" else None
         ldap._inferAttribute = fakeInfer
-        ldap._dumpTable = lambda title, cols, rows: captured.update(title=title, cols=cols, rows=rows)
+        ldap.reportRecords = lambda header, title, cols, rows, note=None: captured.update(title=header, cols=cols, rows=rows)
 
         dumped = ldap._dumpMultiValues(object(), ldap._ProbeBuilder(")"), "GET", "q")
         self.assertTrue(dumped)
@@ -407,6 +436,12 @@ class TestSlot(unittest.TestCase):
 
 
 class TestBoundaries(unittest.TestCase):
+    def setUp(self):
+        self._originalSend = ldap._send
+
+    def tearDown(self):
+        ldap._send = self._originalSend
+
     def test_breakout_prefixes_defined(self):
         """Verify the breakout prefix list is non-empty and ordered."""
         self.assertGreaterEqual(len(ldap.LDAP_BREAKOUT_PREFIXES), 4)
@@ -416,7 +451,7 @@ class TestBoundaries(unittest.TestCase):
     def test_detectBoolean_returns_prefix(self):
         """_detectBoolean must return the winning breakout prefix."""
         def fakeSend(place, param, value):
-            if value.startswith("x*)(objectClass=*"):
+            if value.startswith("x*)(") and value.endswith("(objectClass=*"):
                 return '{"count":15}'
             return '{"count":0}'
         ldap._send = fakeSend
@@ -431,10 +466,10 @@ class TestBoundaries(unittest.TestCase):
         def fakeSend(place, param, value):
             calls.append(value)
             # First breakout '*)' -- error
-            if value.startswith("x*)(objectClass=*"):
+            if value.startswith("x*)(") and value.endswith("(objectClass=*"):
                 return '{"error":"Bad search filter"}'
             # Second breakout ')' succeeds
-            if value.startswith("x)(objectClass=*"):
+            if value.startswith("x)(") and value.endswith("(objectClass=*"):
                 return '{"count":15}'
             return '{"count":0}'
         ldap._send = fakeSend
@@ -458,6 +493,21 @@ class TestAuthBypassRestriction(unittest.TestCase):
         self.assertTrue(ldap._isPasswordParam("token"))
         self.assertTrue(ldap._isPasswordParam("auth_token"))
 
+    def test_auth_bypass_needs_wildcard(self):
+        """Difference has to be caused by the wildcard itself."""
+        self.addCleanup(setattr, ldap, "_send", ldap._send)
+        style = "/* comment */ " * 20
+        volatile = iter(range(100))
+        for respond, expected in (
+            (lambda value: "Welcome to the mailbox, it has 12 new messages" if value == "*" else "Wrong password", "*"),
+            (lambda value: "Wrong password", None),
+            (lambda value: ldap.stripReflection(style + "Wrong password", value), None),
+            (lambda value: "Password is too short" if len(value) < 3 else "Wrong", None),
+            (lambda value: "Wrong password " + chr(97 + next(volatile)) * 30, None),
+        ):
+            ldap._send = lambda place, parameter, value: respond(value)
+            self.assertEqual(ldap._detectAuthBypass("POST", "password"), expected)
+
     def test_auth_bypass_search_like(self):
         """Search parameter 'q' is NOT reported as auth bypass."""
         self.assertFalse(ldap._isPasswordParam("q"))
@@ -465,6 +515,13 @@ class TestAuthBypassRestriction(unittest.TestCase):
         self.assertFalse(ldap._isPasswordParam("query"))
         self.assertFalse(ldap._isPasswordParam("username"))
         self.assertFalse(ldap._isPasswordParam("id"))
+
+    def test_auth_bypass_empty_failure_page(self):
+        self.addCleanup(setattr, ldap, "_send", ldap._send)
+        ldap._send = lambda place, parameter, value: "Welcome" if value == "*" else ""
+        self.assertEqual(ldap._detectAuthBypass("POST", "password"), "*")
+        ldap._send = lambda place, parameter, value: "Welcome" if value == "*" else None
+        self.assertIsNone(ldap._detectAuthBypass("POST", "password"))
 
 
 class TestCookiePlace(unittest.TestCase):
@@ -510,6 +567,120 @@ class TestNestedFilterParsing(unittest.TestCase):
         self.assertIn("mail", clause)
         # the two equality values are parameterized in order
         self.assertEqual(params, ["a", "b"])
+
+
+class TestGetTransport(unittest.TestCase):
+    def test_get_is_encoded(self):
+        # GET parameters are kept decoded, so a sibling (or original) value with a space used to end up raw inside
+        # the request line - every probe failed on the client side and the parameter was reported as not injectable
+        from lib.core.data import conf
+        from lib.core.enums import PLACE
+        import lib.techniques.ldap.inject as engine
+
+        sent = []
+        saved = (conf.parameters, conf.paramDict, conf.verbose, engine.Request.__dict__["getPage"])
+        try:
+            conf.parameters = {PLACE.GET: "q=x&name=John Smith"}
+            conf.paramDict = {PLACE.GET: {"q": "x", "name": "John Smith"}}
+            conf.verbose = 1
+            engine.Request.getPage = staticmethod(lambda **kwargs: sent.append(kwargs["get"]) or ("ok", None, 200))
+            engine._send(PLACE.GET, "q", "x*)(cn=a&b")
+        finally:
+            conf.parameters, conf.paramDict, conf.verbose, engine.Request.getPage = saved
+
+        self.assertEqual(sent, ["q=x%2A%29%28cn%3Da%26b&name=John%20Smith"])
+
+
+class TestTransport(unittest.TestCase):
+    def test_builder_is_not_transport_encoded(self):
+        # Note: JSON and XML bodies are not URL decoded by the application
+        builder = ldap._ProbeBuilder(")")
+        self.assertIn(")(&(uid=a b)(cn=R&D+=%*))", builder.prefix("cn", "R&D+=%", constraint=("uid", "a b")))
+
+
+class TestFilterContexts(unittest.TestCase):
+    """Whole path (i.e. detection, oracle and extraction) over a small LDAP filter evaluator"""
+
+    ENTRIES = (
+        {"uid": "eve", "cn": u"Eve", "objectclass": "person"},
+        {"uid": "mm", "cn": u"M\xfcller", "objectclass": "person"},
+        {"uid": "jsmith", "cn": u"John Smith", "objectclass": "person"},
+    )
+
+    def setUp(self):
+        from lib.core.data import conf
+        from lib.core.enums import PLACE
+        self.conf, self.place = conf, PLACE.GET
+        self._saved = (ldap._send, conf.parameters, conf.paramDict, conf.testParameter, conf.get("dumper"))
+
+    def tearDown(self):
+        ldap._send, self.conf.parameters, self.conf.paramDict, self.conf.testParameter, self.conf.dumper = self._saved
+
+    def _parse(self, value, i=0):
+        if value[i:i + 1] != "(":
+            raise ValueError(value)
+        if value[i + 1] in "&|!":
+            operator, i, parts = value[i + 1], i + 2, []
+            while value[i:i + 1] == "(":
+                part, i = self._parse(value, i)
+                parts.append(part)
+            if value[i:i + 1] != ")":
+                raise ValueError(value)
+            return {"&": lambda _: all(part(_) for part in parts), "|": lambda _: any(part(_) for part in parts), "!": lambda _: not parts[0](_)}[operator], i + 1
+        match = re.compile(r"\((\w+)=([^()]*)\)").match(value, i)
+        if not match:
+            raise ValueError(value)
+        name = match.group(1).lower()
+        regex = ".*".join(re.escape(re.sub(r"\\([0-9a-f]{2})", lambda _: chr(int(_.group(1), 16)), part)) for part in match.group(2).split("*"))
+        return lambda _: name in _ and re.match(r"(?i)(?:%s)\Z" % regex, _[name]) is not None, match.end()
+
+    def _run(self, template, original):
+        self.conf.parameters, self.conf.paramDict, self.conf.testParameter = {self.place: "q=%s" % original}, {self.place: {"q": original}}, None
+
+        def send(place, parameter, value):
+            value = template.replace("INPUT", value)
+            try:
+                match, end = self._parse(value)
+                if end != len(value):
+                    return None
+            except (ValueError, IndexError):
+                return None
+            return "<p>Welcome back, dear customer</p>" if any(match(_) for _ in self.ENTRIES) else "<div>nothing here</div>"
+
+        output = []
+
+        class Dumper(object):
+            def singleString(self, value, *args, **kwargs):
+                output.append(value)
+
+        self.conf.dumper = Dumper()
+        ldap._send = send
+        ldap.ldapScan()
+        return "\n".join(output)
+
+    def test_or_filter(self):
+        for original in ("Eve", "xx"):      # matching and non-matching original value
+            output = self._run("(|(cn=INPUT)(uid=INPUT))", original)
+            for value in ("eve", "mm", "jsmith", "john smith"):
+                self.assertIn("| %s " % value, output)
+
+    def test_and_filter(self):
+        output = self._run("(&(cn=INPUT)(objectClass=person))", "Eve")
+        self.assertIn("| eve ", output)
+        self.assertNotIn("jsmith", output)
+
+    def test_truncated_value_is_marked(self):
+        self.assertIn("| m? ", self._run("(|(cn=INPUT)(uid=INPUT))", "xx"))
+
+    def test_inconclusive_probe_is_not_fatal(self):
+        class Oracle(object):
+            def extract(self, payload):
+                raise ldap.InconclusiveError()
+
+        builder = ldap._ProbeBuilder(")")
+        self.assertIsNone(ldap._fingerprintByAttribute(Oracle(), builder))
+        self.assertIsNone(ldap._probeRootDSE(Oracle(), builder))
+        self.assertFalse(ldap._dumpMultiValues(Oracle(), builder, "GET", "q"))
 
 
 if __name__ == "__main__":

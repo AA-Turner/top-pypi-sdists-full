@@ -229,7 +229,7 @@ def emit_cancelled_and_exit(
     surfaces a friendly resume hint instead of a Python traceback. The hint
     follows the canonical phrasing from the audit:
 
-        Cancelled. Resume with: notebooklm artifact poll <task_id>
+        Cancelled. Resume with: notebooklm artifact poll <task_id> -n <notebook_id>
 
     For ``source wait`` the parallel hint is ``notebooklm source wait <id>``
     (no separate poll command exists for sources).
@@ -364,7 +364,7 @@ def handle_errors(verbose: bool = False, json_output: bool = False) -> Generator
         if isinstance(source_id, str) and isinstance(stage, str):
             if json_out:
                 extra = {**(extra or {}), "source_id": source_id, "stage": stage}
-            else:
+            elif not getattr(exc, "unconfirmed", False):
                 message = f"{message}\n{_retained_source_note(source_id, stage)}"
         _output_error(message, code, json_out, exit_code, extra=extra, hint=hint)
 

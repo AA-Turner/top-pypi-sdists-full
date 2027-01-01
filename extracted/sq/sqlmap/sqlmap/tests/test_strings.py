@@ -1,19 +1,21 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 String / path / escape helpers.
 """
 
+import binascii
 import os
 import random
+import re
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _testutils import bootstrap
+from _testutils import bootstrap, set_dbms, reset_dbms
 bootstrap()
 
 from lib.core.common import (normalizePath, posixToNtSlashes, ntToPosixSlashes,
@@ -88,6 +90,41 @@ class TestMiscStrings(unittest.TestCase):
     def test_longestCommonPrefix(self):
         self.assertEqual(longestCommonPrefix("abcx", "abcy"), "abc")
         self.assertEqual(longestCommonPrefix("abc", "xyz"), "")
+
+    def test_decodeIntToUnicode_packed_bytes(self):
+        # ORD() on MySQL and ASCII() on Oracle (AL32UTF8) return bytes of a multi-byte character, not its code point
+        try:
+            for dbms in ("MySQL", "Oracle"):
+                set_dbms(dbms)
+                self.assertEqual(decodeIntToUnicode(0xC3A9), u"\xe9")
+                self.assertEqual(decodeIntToUnicode(0xE282AC), u"\u20ac")
+        finally:
+            reset_dbms()
+
+    def test_decodeIntToUnicode_code_points(self):
+        try:
+            for dbms in ("PostgreSQL", "CrateDB", "ClickHouse", "MimerSQL", "SAP HANA", "Raima Database Manager", "Firebird", "SAP MaxDB"):
+                set_dbms(dbms)
+                self.assertEqual(decodeIntToUnicode(0x20AC), u"\u20ac")
+        finally:
+            reset_dbms()
+
+    def test_firebird_multibyte_inference(self):
+        # ASCII_VAL() raises an error in case of a multibyte character, hence code point is being calculated from its (octet) bytes
+        from lib.core.data import queries
+        query = queries["Firebird"].inference.query
+        for char in (u"\u0161", u"\u65e5", u"\U0001f600"):
+            octets = bytearray(char.encode("utf-8"))
+            formula = re.search(r" WHEN %d THEN (.+?) (?:WHEN|ELSE) " % len(octets), query).group(1)
+            value = eval(re.sub(r"ASCII_VAL\(SUBSTRING\(o FROM (\d) FOR 1\)\)", lambda match: str(octets[int(match.group(1)) - 1]), formula))
+            self.assertEqual(value, int(binascii.hexlify(char.encode("utf-32-be")), 16))
+
+    def test_clickhouse_character_functions(self):
+        # Note: ClickHouse's substring() and length() work with bytes, while characters are being inferred
+        from lib.core.data import queries
+        for name in ("inference", "substring", "bitchar", "bitmap"):
+            self.assertIn("substringUTF8(", getattr(queries["ClickHouse"], name).query)
+        self.assertEqual(queries["ClickHouse"].length.query, "lengthUTF8(%s)")
 
     def test_decodeIntToUnicode(self):
         from lib.core.common import Backend

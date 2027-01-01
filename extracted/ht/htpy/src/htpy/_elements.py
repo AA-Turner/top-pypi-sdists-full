@@ -11,9 +11,10 @@ from collections.abc import (
     Iterable,
     Iterator,
     Mapping,
+    Sequence,
 )
 
-from htpy._attributes import attrs_string, id_class_names_from_css_str
+from htpy._attributes import attribute_validators, attrs_string, id_class_names_from_css_str
 from htpy._contexts import ContextConsumer, ContextProvider
 from htpy._fragments import Fragment
 from htpy._render_async import aiter_chunks_node
@@ -68,7 +69,7 @@ class BaseElement:
     ) -> BaseElementSelf: ...
     def __call__(self: BaseElementSelf, /, *args: t.Any, **kwargs: t.Any) -> BaseElementSelf:
         id_class: str = ""
-        attr_dicts: t.Sequence[Mapping[str, Attribute]]
+        attr_dicts: Sequence[Mapping[str, Attribute]]
         attrs: dict[str, Attribute] = {}
 
         if args and not isinstance(args[0], Mapping):
@@ -76,8 +77,14 @@ class BaseElement:
         else:
             attr_dicts = args
 
+        kwargs_dict = {_python_to_html_name(k): v for k, v in kwargs.items()}
+
+        for validator in attribute_validators:
+            validator(*attr_dicts, kwargs_dict)
+
         for attr_dict in attr_dicts:
             attrs.update(attr_dict)
+        attrs.update(kwargs_dict)
 
         return self.__class__(
             self._name,
@@ -85,7 +92,6 @@ class BaseElement:
                 {
                     **(id_class_names_from_css_str(id_class) if id_class else {}),
                     **attrs,
-                    **{_python_to_html_name(k): v for k, v in kwargs.items()},
                 }
             ),
             self._children,
@@ -94,7 +100,7 @@ class BaseElement:
     @deprecated(  # type: ignore[misc,unused-ignore]
         "iterating over an element is deprecated and will be removed in a future release. "
         "Please use the element.iter_chunks() method instead."
-    )  # pyright: ignore [reportUntypedFunctionDecorator]
+    )
     def __iter__(self) -> Iterator[str]:
         return self.iter_chunks()
 
@@ -132,7 +138,7 @@ def _validate_children(children: t.Any) -> None:
     # know they can be consumed multiple times, we validate them recursively now
     # rather than at render time to provide better error messages.
     if isinstance(children, list | tuple):
-        for child in children:  # pyright: ignore[reportUnknownVariableType]
+        for child in children:
             _validate_children(child)
         return
 
@@ -153,7 +159,7 @@ def _validate_children(children: t.Any) -> None:
 class Element(BaseElement):
     def __getitem__(self: ElementSelf, children: Node) -> ElementSelf:
         _validate_children(children)
-        return self.__class__(self._name, self._attrs, children)  # pyright: ignore [reportUnknownArgumentType]
+        return self.__class__(self._name, self._attrs, children)
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} '<{self._name}{self._attrs}>...</{self._name}>'>"
@@ -210,15 +216,15 @@ def get_element(name: str) -> Element:
 
 _KnownValidChildren = (
     None
-    | AsyncIterable  # type: ignore[type-arg]  # pyright: ignore [reportMissingTypeArgument]
-    | Awaitable  # type: ignore[type-arg]  # pyright: ignore [reportMissingTypeArgument]
+    | AsyncIterable  # type: ignore[type-arg]
+    | Awaitable  # type: ignore[type-arg]
     | BaseElement
-    | ContextProvider  # type: ignore[type-arg] # pyright: ignore[reportMissingTypeArgument]
-    | ContextConsumer  # type: ignore[type-arg] # pyright: ignore[reportMissingTypeArgument]
+    | ContextProvider  # type: ignore[type-arg]
+    | ContextConsumer  # type: ignore[type-arg]
     | str
     | int
     | Fragment
     | HasHtml
-    | Callable  # type: ignore[type-arg] # pyright: ignore[reportMissingTypeArgument]
-    | Iterable  # type: ignore[type-arg] # pyright: ignore[reportMissingTypeArgument]
+    | Callable  # type: ignore[type-arg]
+    | Iterable  # type: ignore[type-arg]
 )

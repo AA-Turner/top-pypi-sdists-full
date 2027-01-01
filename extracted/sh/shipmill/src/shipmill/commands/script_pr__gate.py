@@ -58,6 +58,7 @@ from shipmill.forge.gate_pulls import (
     docs_only,
     fetch,
     labels_of,
+    listed_messages,
     pull_commits,
     reviews_of,
 )
@@ -130,6 +131,11 @@ MAINTAINER_ACCEPTED_GONE = (
     "the newest trusted reply to the newest needs-decision question taking its (recommended) option at the head "
     "its needs-decision marker names; ask that question and run the gate again"
 )
+PASS_LOGIN = "pass --bot-login '<slug>[bot]', the App's login, so its relayed answers count (D-62)"
+NO_APP_LOGIN = (
+    "{where} sets [agents] app_id {app_id}, but the App's login can't be read here (its key isn't on this host, "
+    "or the App didn't answer), and without it the App's relayed answers would be left out: " + PASS_LOGIN
+)
 
 
 class Exit(IntEnum):
@@ -192,19 +198,35 @@ class Asked:
     park: bool = False
     cache: bool = True
     """Whether the pull requests' facts go to the item cache: the tick writes no row (S-158-8)"""
+    app: bool = False
+    """Whether, with no bot_login, the App's login is taken from the config's [agents] app_id, as the command
+    takes it (#3960); an in-process caller passes the login it reads itself"""
+
+
+type AppLogin = Callable[[Path, int, str | None], str | None]
+"""The checkout, the config's [agents] app_id and -R's repo, to the App's bot login, None where it can't be read"""
+
+
+def read_app_login(top: Path, app_id: int, repo: str | None) -> str | None:
+    """The App's bot login by its id, read as `items show` reads it (#3960)"""
+    from shipmill.commands.item_read import checkout_app_login  # here: only a run without --bot-login loads it
+
+    return checkout_app_login(top, app_id, repo)
 
 
 @dataclass(frozen=True, slots=True)
 class Place:
     """Where a run reads and keeps, a test's its own: execute runs its gh and `uvx shipmill` calls, cwd is the
     checkout read without --checkout, notes takes what isn't the answer, store keeps the verdicts (default:
-    the checkout's item cache), and pause waits before a transient gh read's rerun (#3141)"""
+    the checkout's item cache), pause waits before a transient gh read's rerun (#3141), and app_login reads
+    the App's login when the command runs without --bot-login in a repo with [agents] app_id (#3960)"""
 
     execute: Execute | None = None
     cwd: str = "."
     notes: TextIO | None = None
     store: VerdictStore | None = None
     pause: Callable[[float], None] = time.sleep
+    app_login: AppLogin = read_app_login
 
 
 @dataclass(frozen=True, slots=True)
@@ -715,10 +737,13 @@ class Pull:
         return replace(gate, base_red=found.red, base_repairs=found.repairs, base_pending=found.pending)
 
     def review(self) -> str:
-        """Why an agent's code has no review record covering its head (spec 055), "" when none is owed: the
-        step `shipmill state watch` asks too (gate_review.owed, #2857)"""
+        """Why an agent's code, or code a session pushed a commit to whoever opened it (D-132, #3956), has no
+        review record covering its head (spec 055), "" when none is owed: the step `shipmill state watch` asks
+        too (gate_review.owed, #2857). Only the review widens: the plan and files checks stay an agent's"""
         docs = functools.partial(docs_only, self.data, self.number, self.repo)
-        return gate_review.owed(self.agent, docs, self.at_head(), functools.partial(reviews_of, self.number, self.repo))
+        reviews = functools.partial(reviews_of, self.number, self.repo)
+        pushed = functools.partial(gate_review.pushed_by_session, listed_messages(self.data), self.commits)
+        return gate_review.owed(self.agent, docs, self.at_head(), reviews, pushed)
 
     def unreviewed(self, approvals: bool = True) -> str:
         """Why no review on record covers the head"""
@@ -734,10 +759,11 @@ class Pull:
                 return False
             return same_change(self.checkout, self.base_ref(), commit, self.head, self.specs_added())
 
-        def commits() -> tuple[PullCommit, ...]:
-            return once(self.run.commits, (self.number, self.head), lambda: pull_commits(self.number, self.repo))
+        return gate_review.HeadReview(self.number, self.head, self.bot, covers, self.commits)
 
-        return gate_review.HeadReview(self.number, self.head, self.bot, covers, commits)
+    def commits(self) -> tuple[PullCommit, ...]:
+        """Its commits list, read once for its head in the run (S-118-15)"""
+        return once(self.run.commits, (self.number, self.head), lambda: pull_commits(self.number, self.repo))
 
 
 def asks(gate: Gate) -> bool:
@@ -818,10 +844,32 @@ def read(asked: Asked, place: Place | None = None) -> PrGate:
         EXECUTE.reset(execute)
 
 
+def configured_login(bases: Bases, repo: str | None, read_login: AppLogin) -> str | None:
+    """#3960, D-62: the App's bot login where the config at the default branch (origin/HEAD, as the gate reads
+    its other settings) sets [agents] app_id, read by read_login; None without app_id, outside a checkout of
+    the repo, and without origin/HEAD. An app_id whose login can't be read stops the run, naming --bot-login,
+    so no reading leaves the App's relayed answers out unseen"""
+    if not bases.inside or bases.default is None:
+        return None
+    settings = bases.base(bases.default.removeprefix("origin/")).settings
+    try:
+        app_id = settings.app_id()  # S-171-12: policy reads the config, the gate none of it
+    except ShipmillError as exc:
+        raise GateError(f"{exc}: {PASS_LOGIN}") from None
+    if app_id is None:
+        return None
+    login = read_login(Path(bases.checkout), app_id, repo)
+    if not login:
+        raise GateError(NO_APP_LOGIN.format(where=settings.where, app_id=app_id))
+    return login
+
+
 def _read(asked: Asked, place: Place) -> PrGate:
     deadline = time.monotonic() + asked.timeout
     notes = place.notes or sys.stderr
     bases = Bases(asked.checkout, asked.repo, place.cwd, notes)
+    if asked.app and asked.bot_login is None:
+        asked = replace(asked, bot_login=configured_login(bases, asked.repo, place.app_login))
     shipmill = GateShipmill(functools.partial(shipmill_cli, asked.tool), bases.checkout, asked.tool)
     run = Run(asked, bases, shipmill, running_cli(), notes)
     by = Rules(verdict_rules(key_tool(asked.tool)), verdict_args(asked.bot_login, asked.agent, asked.tool))
@@ -870,7 +918,11 @@ def run(argv: Sequence[str], place: Place | None = None) -> PrGate:
         help="the repo's checkout, read at origin/HEAD, else at the pull request's base branch on origin (default: ., "
         "and outside a checkout nothing is read)",
     )
-    parser.add_argument("--bot-login", help="the login agents write as, such as <slug>[bot]; its PRs are agents'")
+    parser.add_argument(
+        "--bot-login",
+        help="the login agents write as, such as <slug>[bot]; its PRs are agents' (default: the App's, read by the "
+        "config's [agents] app_id at the default branch, exit 2 when it can't be read; none without app_id)",
+    )
     parser.add_argument("--agent", action="store_true", help="every pull request named is an agent's (a handover)")
     parser.add_argument("--maintainer-accepted", action="store_true", help=argparse.SUPPRESS)  # gone: refused by name
     parser.add_argument(
@@ -910,6 +962,7 @@ def run(argv: Sequence[str], place: Place | None = None) -> PrGate:
         timeout=args.timeout,
         park=args.park,
         cache=not args.no_cache,
+        app=True,
     )
     at = place or Place()
     return read(asked, replace(at, notes=io.StringIO()) if args.json else at)  # S-154-7: nothing on stderr

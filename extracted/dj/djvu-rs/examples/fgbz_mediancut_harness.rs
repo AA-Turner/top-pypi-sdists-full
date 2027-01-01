@@ -16,8 +16,6 @@
 //! With `--crop`, also writes before/after PNG crops of the highest-chroma
 //! region (the "coloured text") to `_pr_assets/`.
 
-#![allow(deprecated)]
-
 use djvu_rs::Pixmap;
 use djvu_rs::djvu_document::DjVuDocument;
 use djvu_rs::djvu_encode::{EncodeQuality, FgbzPaletteOptions, PageEncoder};
@@ -210,17 +208,13 @@ fn main() {
         let page = doc.page(page_idx).expect("page");
         let pm = djvu_rs::djvu_render::render_pixmap(
             page,
-            &djvu_rs::djvu_render::RenderOptions {
-                width: page.width() as u32,
-                height: page.height() as u32,
-                scale: 1.0,
-                bold: 0,
-                aa: false,
-                rotation: djvu_rs::djvu_render::UserRotation::None,
-                permissive: false,
-                resampling: djvu_rs::djvu_render::Resampling::default(),
-                mask_aa: false,
-            },
+            &djvu_rs::djvu_render::RenderOptions::new(page.width() as u32, page.height() as u32)
+                .with_bold(0)
+                .with_aa(false)
+                .with_rotation(djvu_rs::djvu_render::UserRotation::None)
+                .with_permissive(false)
+                .with_resampling(djvu_rs::djvu_render::Resampling::default())
+                .with_mask_aa(false),
         )
         .expect("render source");
         (pm, page.dpi(), None)
@@ -246,22 +240,19 @@ fn main() {
         let fgbz_len = cand_page.raw_chunk(b"FGbz").map_or(0, |d| d.len());
         let palette_len = cand_page
             .raw_chunk(b"FGbz")
-            .and_then(|d| djvu_rs::fgbz_encode::decode_fgbz(d).ok())
-            .map_or(0, |(p, _)| p.len());
+            // FGbz bytes 1..3: big-endian u16 palette size.
+            .and_then(|d| d.get(1..3))
+            .map_or(0, |n| u16::from_be_bytes([n[0], n[1]]) as usize);
 
         let rendered = djvu_rs::djvu_render::render_pixmap(
             cand_page,
-            &djvu_rs::djvu_render::RenderOptions {
-                width: source_pm.width,
-                height: source_pm.height,
-                scale: 1.0,
-                bold: 0,
-                aa: false,
-                rotation: djvu_rs::djvu_render::UserRotation::None,
-                permissive: false,
-                resampling: djvu_rs::djvu_render::Resampling::default(),
-                mask_aa: false,
-            },
+            &djvu_rs::djvu_render::RenderOptions::new(source_pm.width, source_pm.height)
+                .with_bold(0)
+                .with_aa(false)
+                .with_rotation(djvu_rs::djvu_render::UserRotation::None)
+                .with_permissive(false)
+                .with_resampling(djvu_rs::djvu_render::Resampling::default())
+                .with_mask_aa(false),
         )
         .expect("render candidate");
 

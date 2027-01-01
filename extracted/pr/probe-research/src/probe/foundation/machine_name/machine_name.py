@@ -15,4 +15,4 @@ def get_machine_name(node: Mapping[str, Any]) -> str:
     address or missing. Not the name given in the dashboard: `compute disable` takes a hostname or a key."""
     hostname = str(node.get("hostname") or "")
     named = "" if _ADDRESS_HOSTNAME.match(hostname) else hostname
-    return named or str(node.get("node_key") or hostname or node.get("id") or "-")
+    return named or str(node.get("machine_key") or hostname or node.get("id") or "-")

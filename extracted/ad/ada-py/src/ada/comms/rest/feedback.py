@@ -9,18 +9,36 @@ server -- the browser never holds the forge token.
 What reaches the forge:
 
 * the title the user typed, prefixed by the category, and the report id;
-* fixed facts: the category, versions, and how much was captured (counts only);
+* fixed facts: the category, versions, the graphics card, and how much was captured (counts only, how
+  many models the report refers to among them);
 * the user's own notes (and for a bug what they expected and their steps) -- ONLY when the target
   repository is private (``GET /repos/{repo}`` says so). The panel warns the user before sending.
   On a public repository, or when the forge cannot say, the notes stay on the instance;
+* that a model is shared with the developers, in these words and no others, while a copy is shared at the
+  moment the issue is posted (the issue is not changed when the sharing ends);
 * a deep link to the report in this instance's admin panel (studio sign-in required);
 * labels: ``user-report``, ``source:feedback`` and ``feedback:<category>``.
 
 Never: the reporter's identity (the row records their user id, server-side), an image, a trace, a
-recording, a console line, a model or file name, a storage key or a presigned URL.
+recording, a console line, how the view looked, or -- of a model the report refers to or shares -- its
+path, file name, scope, size, version, checksum, id, anything from inside it or a link to it.
+
+The reporter may type a name themselves: in the title and in their own words each referred path, its
+file name (also without the extension) and its scope is replaced by ``[model]`` on the way to the
+tracker (:func:`ada.comms.rest.report_model.hide_models`), and so is the beginning of one at the
+end of a text that its length limit cut. A name of a file the report does not refer to is not recognised. The same
+words are taken out of what is kept and logged when posting fails.
 
 What is kept, behind studio auth (the reporter and the admins):
 
+* the reporter's words as they wrote them (admins only, like the two that follow);
+* which models were open -- references, not their bytes -- each stamped with the version the server
+  found in storage, apart from what the browser claimed (:mod:`ada.comms.rest.report_model`);
+* copies of the models the reporter chose to share in this one report, and only while an admin has
+  switched sharing on: no setting, default or earlier choice shares a file. The reporter and the admins read
+  them, every opening is recorded, and either ends it at any time; they are deleted then, 30 days after
+  the issue was closed, or 180 days after the report (:mod:`ada.comms.rest.report_share`);
+* how the view looked: the camera, the section planes and the display settings;
 * images (PNG, JPEG or WebP, sniffed by their magic bytes -- never SVG), e.g. a marked-up capture of
   the 3D view;
 * a diagnostic trace (``ada.viewer/feedback-trace@1``, JSON): what the user did while "Record" was
@@ -42,6 +60,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import issue_report as ir
+from . import report_model as rm
 
 #: The admin's switch (Admin > Issues): ``"true"`` shows the Feedback button. Off by default.
 ENABLED_SETTING = "feedback.enabled"
@@ -56,6 +75,8 @@ CATEGORIES: dict[str, str] = {
 }
 
 FEEDBACK_SOURCE_LABEL = "source:feedback"
+#: All the tracker is told of a shared model.
+SHARED_WORDS = "A model is shared with the developers"
 CATEGORY_LABEL_PREFIX = "feedback:"
 
 NOTES_MIN = 10
@@ -131,6 +152,9 @@ class ValidFeedback:
     trace: bytes | None = None
     trace_meta: dict = field(default_factory=dict)
     video: tuple[str, bytes, str] | None = None
+    #: The models it refers to, as the browser gave them (``report_model.validate_models``).
+    models: list[dict] = field(default_factory=list)
+    view: dict | None = None
 
     def attachment_bytes(self) -> int:
         n = sum(len(d) for _, d, _ in self.images) + len(self.trace or b"")
@@ -233,7 +257,12 @@ def validate_feedback(body: dict) -> ValidFeedback:
         )
         report.steps = (body.get("steps") or "").strip()[: ir.TEXT_MAX] if isinstance(body.get("steps"), str) else ""
 
-    out = ValidFeedback(category=category, report=report)
+    out = ValidFeedback(
+        category=category,
+        report=report,
+        models=rm.validate_models(body.get("models")),
+        view=rm.validate_view(body.get("view")),
+    )
     images = body.get("images") or []
     if not isinstance(images, list):
         raise ir.ReportRejected("images must be a list", fields=["images"])
@@ -265,8 +294,9 @@ def issue_labels(category: str) -> list[str]:
     return [ir.REPORT_LABEL, FEEDBACK_SOURCE_LABEL, f"{CATEGORY_LABEL_PREFIX}{category}"]
 
 
-def issue_title(category: str, report_id: str, summary: str) -> str:
-    short = ir.redact(summary).replace("\n", " ").strip()
+def issue_title(category: str, report_id: str, summary: str, model: dict | None = None) -> str:
+    """The tracker's title; ``model`` is the stored report's, whose names are taken out of ``summary``."""
+    short = ir.redact(rm.hide_models(summary, rm.private_words(model), limit=ir.SUMMARY_MAX)).replace("\n", " ").strip()
     if len(short) > 80:
         short = short[:77].rstrip() + "..."
     return f"{CATEGORIES.get(category, 'Feedback')}: {short} [{report_id[:8]}]"
@@ -288,10 +318,16 @@ def issue_body(
     link: str | None,
     attachments: dict,
     text: dict | None,
+    model: dict | None = None,
+    shared: bool = False,
 ) -> str:
     """The forge issue's body. ``text`` (``{notes, expected, steps}``) is the reporter's own words,
-    given only when they may go to this tracker (a private repository); None keeps them home."""
+    given only when they may go to this tracker (a private repository); None keeps them home.
+    ``model`` is the stored report's: only how many it refers to is said, and its names are taken out
+    of ``text``. ``shared``: a copy of one is shared at this moment."""
     counts = [
+        f"- Models referred to: {rm.model_count(model)}",
+        *([f"- {SHARED_WORDS}"] if shared else []),
         f"- Images: {int(attachments.get('images', 0))}",
         (
             f"- Recorded trace: {int(attachments.get('trace_events', 0))} event(s)"
@@ -311,8 +347,9 @@ def issue_body(
     body = head + "\n".join(extra) + "\n" + sep + rest.replace("\n\n---", "\n" + "\n".join(counts) + "\n\n---", 1)
     if text:
         written = []
+        private = rm.private_words(model)
         for key, heading in (("notes", "Notes"), ("expected", "Expected"), ("steps", "Steps")):
-            value = (text.get(key) or "").strip()
+            value = rm.hide_models(text.get(key), private, limit=ir.TEXT_MAX).strip()
             if value:
                 written += ["", f"### {heading} (written by the reporter)", *_quoted(value)]
         if written:

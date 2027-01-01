@@ -1,0 +1,20 @@
+Metadata-Version: 2.5
+Name: basstler-hub
+Version: 7.33.3
+Summary: The plan site: the hub, each repository's index and each plan's page.
+Project-URL: Source, https://github.com/KAOS-public/basstler
+Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues
+Author-email: Abdelrhman Bassiouny <bido.bassuny@gmail.com>
+License-Expression: Apache-2.0
+Requires-Python: >=3.12
+Requires-Dist: basstler-core==7.33.3
+Requires-Dist: basstler-git==7.33.3
+Requires-Dist: basstler-github==7.33.3
+Requires-Dist: basstler-notes==7.33.3
+Requires-Dist: basstler-plan==7.33.3
+Requires-Dist: basstler-recommender==7.33.3
+Requires-Dist: basstler-review-triage==7.33.3
+Requires-Dist: basstler-reviews==7.33.3
+Requires-Dist: basstler-stack==7.33.3
+Requires-Dist: cyclopts>=5.3
+Requires-Dist: pyyaml>=6.0.1

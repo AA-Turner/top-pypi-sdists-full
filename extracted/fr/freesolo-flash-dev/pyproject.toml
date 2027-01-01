@@ -1,0 +1,359 @@
+[project]
+name = "freesolo-flash-dev"
+version = "1.5.105"
+description ="Flash — managed LoRA post-training (SFT/GRPO) for Freesolo environments, driven by the `flash` CLI"
+# The training and serving stack is validated on Python 3.11 and 3.12.
+requires-python = ">=3.11,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Freesolo" }]
+keywords = ["llm", "rl", "grpo", "sft", "lora", "fine-tuning", "freesolo"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+# The client CLI is pure standard library (urllib + tomllib + argparse): `pip install freesolo-flash`
+# pulls NOTHING. Every runtime dep below is server/worker-side and lives in an extra (`server`
+# for the control plane, `gpu` for the local worker). Verified: all client commands run with
+# httpx/huggingface-hub/datasets/freesolo uninstalled.
+dependencies = []
+
+[project.optional-dependencies]
+# local custom-loss autograd; provider and artifact dependencies stay on the server.
+custom = ["torch==2.10.0"]
+# `flash env test`/`env eval` load the user's environment.py, which imports the `freesolo` SDK, in
+# the CLI's own interpreter: `pipx/uv tool install 'freesolo-flash[env]'` gets a working env test.
+# Not a base dependency although there is no cycle (`freesolo` needs only httpx, openai and
+# typing-extensions): the base install stays zero-dependency, and `serve-runtime` relies on that.
+env = ["freesolo>=0.4.2"]
+# heavy deps for running the fine-tuning worker locally (the deployed gpu worker installs its exact
+# stack in Dockerfile.worker, with the fallback verl venv mirrored in capabilities.py).
+gpu = [
+    "azure-storage-blob>=12.24,<13",
+    "azure-identity>=1.19,<2",
+    "torch==2.10.0",
+    "transformers>=5.8,<5.13",
+    "tokenizers>=0.22",
+    "httpx>=0.27",
+    # Shared Hub error classification also recognizes requests transport errors.
+    "requests>=2.32,<3",
+    "peft>=0.19",
+    "vllm==0.19.1",
+    "accelerate>=1.4",
+    # resolve_verl_python uses uv when FLASH_VERL_PYTHON is not supplied.
+    "uv>=0.5",
+    # Worker runtime: Freesolo environments and upstream model/tokenizer downloads.
+    "datasets>=2.19",
+    "freesolo>=0.4.2",
+    "huggingface-hub>=1.2.0",
+]
+# Operator dependencies stay out of the base CLI install. Modal runs the GPU workloads;
+# Azure stores managed artifacts; huggingface-hub downloads upstream models/tokenizers and
+# supports explicit user exports. httpx connects serving clients. huggingface-hub>=1.2.0
+# provides RateLimit-header-aware retries for downloads and paginated model Hub API calls.
+# sft cost, dry-run, and submit statically read packaged rows plus the defined training contract.
+# environment.py is not imported; other environment prompt transformations remain estimate gaps.
+server = [
+    "cryptography>=46",
+    "azure-identity>=1.19,<2",
+    "azure-storage-blob>=12.24,<13",
+    "pydantic-settings>=2.7",
+    "orjson>=3.10",
+    # 0.136 floor keeps modal's serving+serve-runtime pair solvable under vllm's resolver-only <0.137
+    # ceiling (omitted from its registry metadata); server alone still resolves fastapi 0.141.1.
+    "fastapi>=0.136,<1",
+    # fastapi 0.165 calls opentelemetry._logs.get_logger with the pre-1.46 signature from its
+    # built-in telemetry, so opentelemetry-api 1.46.0 makes every request (health included) 500.
+    "opentelemetry-api>=1.44,<1.47",
+    "uvicorn>=0.52,<1",
+    # customer-owned modal lifecycle mutations execute in the control plane.
+    "modal==1.7.0",
+    "httpx>=0.27",
+    # Shared Hub error classification also recognizes requests transport errors.
+    "requests>=2.32,<3",
+    "jsonschema>=4.23",
+    "referencing>=0.28.4",
+    "regex>=2024.11.6",
+    "huggingface-hub>=1.2.0",
+    "datasets>=2.19",
+    "freesolo>=0.4.2",
+    "transformers>=5.8,<5.13",
+    # Tokenizer chat templates are rendered during control-plane workload profiling.
+    "jinja2>=3.1.0",
+    # Shared multimodal workload profiling decodes and validates images.
+    "pillow>=11.0.0",
+]
+# The serving app (flash/serving/) that runs inside the GPU container. Kept out of `server` because
+# the control plane never imports it: only the container image and the offline serving tests need
+# these. vLLM is deliberately absent -- it is a multi-GB CUDA wheel that the container image pins
+# (vllm==0.23.0, held exactly by a 25h 35B outage on 0.21.0), and the offline tests substitute a
+# stub whenever the real package is unimportable, so CI exercises the app without it.
+serving = [
+    "azure-storage-blob>=12.24,<13",
+    "azure-identity>=1.19,<2",
+    # response lifetime ownership uses cancellation shielding and ASGI response types.
+    "anyio>=4.0,<5",
+    "starlette>=0.46,<2",
+    "pydantic-settings>=2.7",
+    "orjson>=3.10",
+    # the hosted app talks to supabase (durable adapter registry) and the platform backend (usage
+    # billing) over httpx, at module scope in src/persistence.py and src/supabase_rest.py. it is
+    # NOT transitively guaranteed by the other bounds, so the image must state it.
+    "httpx>=0.27.0",
+    # the app IS a fastapi app: `src/router.py` and nine sibling modules import it at module scope.
+    # nothing else here guarantees it -- modal does not depend on fastapi -- so installing this
+    # extra alone could not import the app it exists to run. CI only passed because it also
+    # installs `server`, which happens to carry fastapi.
+    # modal installs this beside serve-runtime, whose vllm resolver-only ceiling is fastapi<0.137;
+    # the shared 0.136 floor is required even though serving alone would resolve fastapi 0.141.1.
+    "fastapi>=0.136,<1",
+    # fastapi 0.165 calls opentelemetry._logs.get_logger with the pre-1.46 signature from its
+    # built-in telemetry, so opentelemetry-api 1.46.0 makes every request (health included) 500.
+    "opentelemetry-api>=1.44,<1.47",
+    # the same exact pin as `server`, deliberately. both extras drive the same modal lifecycle, and
+    # this one is what the serving image installs ALONE -- so a range here lets the container
+    # resolve a different modal than the control plane was validated against, on a rebuild that
+    # changed nothing else. one policy per package.
+    "modal==1.7.0",
+    "orjson>=3.10.0",
+    # `src/multimodal.py` decodes and normalizes inbound images at module scope. the `gpu` extra
+    # gets Pillow transitively via vllm, but this extra deliberately excludes vllm, so it has to
+    # state Pillow itself.
+    "pillow>=11.0.0",
+    # imported directly by `src/io/schemas.py`, `src/io/requests.py` and
+    # `src/store/settings.py`. it does arrive under `pydantic-settings`, but a direct module-scope
+    # import should not rely on
+    # another package's dependency to keep supplying it.
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.6.0",
+    "python-dotenv>=1.0.0",
+]
+# reusable gpu execution runtime for customer-owned deployments. these are the model-path
+# dependencies validated by the current production serving image. vllm stays exact until a real-gpu
+# base plus lora canary validates a replacement.
+serve-runtime = [
+    "azure-storage-blob>=12.24,<13",
+    "azure-identity>=1.19,<2",
+    # vllm==0.23.0 has a resolver-only fastapi<0.137 ceiling omitted from its registry metadata;
+    # modal installs this with serving, so both share the 0.136 floor while this extra keeps the ceiling.
+    "fastapi>=0.136,<0.137",
+    "uvicorn>=0.52,<1",
+    "huggingface-hub>=1.2.0",
+    "safetensors>=0.8,<1",
+    "pillow>=11.0.0",
+    # same range as every other extra: the serving image resolves from these bounds rather than the
+    # lockfile, so an unbounded declaration silently rides a transformers line nothing validated.
+    "tokenizers>=0.22",
+    "transformers>=5.8,<5.13",
+    "vllm==0.23.0",
+]
+# CI compatibility: some workflows use `uv sync --extra dev` rather than `--group dev`.
+dev = [
+    "cryptography>=46",
+    "modal==1.7.0",
+    "orjson>=3.10",
+    "pydantic-settings>=2.7",
+    "cloudpickle>=3.0",
+    "mypy>=1.13.0",
+    "pytest>=9.0.3",
+    # dependency contract tests parse exact pins without relying on a transitive install.
+    "packaging>=24,<27",
+    # Upper bound tracks uv.lock (ruff 0.17.x), which is what CI lints with. Without it, an
+    # install that ignores the lockfile (`uv pip install -e '.[dev]'`, plain pip) resolves whatever
+    # ruff is newest, whose added rules fail on a tree CI calls clean. Raise both sites together
+    # with the lockfile, never ahead of it.
+    "ruff>=0.6,<0.18",
+    # mirror server's 0.136 floor so dev remains compatible with the deployed serving extra pair.
+    "fastapi>=0.136,<1",
+    # fastapi 0.165 calls opentelemetry._logs.get_logger with the pre-1.46 signature from its
+    # built-in telemetry, so opentelemetry-api 1.46.0 makes every request (health included) 500.
+    "opentelemetry-api>=1.44,<1.47",
+    "uvicorn>=0.52,<1",
+    "httpx>=0.27",
+    # Shared Hub error classification also recognizes requests transport errors.
+    "requests>=2.32,<3",
+    "jsonschema>=4.23",
+    "referencing>=0.28.4",
+    "regex>=2024.11.6",
+    "huggingface-hub>=1.2.0",
+    "datasets>=2.19",
+    "freesolo>=0.4.2",
+    "transformers>=5.8,<5.13",
+    "tokenizers>=0.22",
+    "httpx>=0.27",
+    # flash/content/multimodal.py imports PIL directly to validate and decode every image source, so the
+    # image tests are not optional coverage: without Pillow they importorskip and CI reports green
+    # on a multimodal path it never executed. the control plane decodes images too, so `server`
+    # declares Pillow as well; this entry keeps the tests runnable without that extra.
+    "pillow>=11.0.0",
+]
+# NB: there is deliberately no `all` aggregate. `gpu` (the GPU worker) and `server` (the control
+# plane) run on separate machines.
+
+[project.urls]
+Homepage = "https://github.com/freesolo-co/flash"
+Repository = "https://github.com/freesolo-co/flash"
+
+[project.scripts]
+flash-dev = "flash.cli.parsing.main:main"
+# Established explicit alias for the Flash command.
+flash-dev-cli = "flash.cli.parsing.main:main"
+# Operator-only: the control plane is a separate service, run once on the host, not a `flash`
+# subcommand. Requires the `server` extra (`pip install 'freesolo-flash[server]'`).
+flash-dev-server = "flash.server.asgi.cli:main"
+
+[build-system]
+# bound the build backend to the validated major line for reproducible package builds.
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["flash"]
+# Ship the PEP 561 marker so downstream type checkers pick up Flash's type hints.
+artifacts = ["flash/py.typed"]
+
+[tool.flash-dev]
+# Version of the dev-channel package `freesolo-flash-dev` (the `flash-dev` CLI, which defaults to
+# the staging plane flash-dev.freesolo.co). It MUST equal [project].version above (the prod
+# `freesolo-flash`) — the two channels ship in lockstep; .github/workflows/version-parity.yml fails
+# CI if they diverge. The dev channel is built from this same source by scripts/build_dev_dist.py and
+# auto-published by .github/workflows/publish-dev.yml: a push to `dev` whose version isn't yet on
+# PyPI publishes it; pushes that don't change it find it already published and no-op. So cutting a
+# dev-channel release = bump this (and [project].version) and merge to `dev`.
+version = "1.5.105"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "live: hits real provider APIs; opt in with FLASH_LIVE=1 (plus provider creds)",
+  # These assert on REAL elapsed time -- they sleep instead of faking the clock, to prove the
+  # shutdown path actually reserves its cleanup budget before the watchdog deadline. Their margins
+  # are tens of milliseconds, which is smaller than one scheduler preemption, so they fail if
+  # another test process is competing for the core. CI therefore runs the suite with `-n 2` while
+  # DESELECTING this marker, then runs the marked tests alone in a second, serial pass (~5s).
+  # Prefer a fake clock in new tests; add this marker only when real elapsed time IS the assertion.
+  "wallclock: asserts on real elapsed time; must run serially, never alongside another worker",
+  "live_market: uses market.history itself (stubbed _fetch) instead of the empty-history default",
+]
+
+[tool.uv]
+# Heavy GPU extras are worker-side; keep the default sync light.
+package = true
+# training and serving intentionally validate different exact vllm builds and cannot be installed
+# into one environment. uv records both resolutions while rejecting only the incompatible combination.
+conflicts = [
+    [
+        { extra = "custom" },
+        { extra = "serve-runtime" },
+    ],
+    [
+        { extra = "gpu" },
+        { extra = "serve-runtime" },
+    ],
+]
+
+[dependency-groups]
+dev = [
+    "cryptography>=46",
+    "cloudpickle>=3.0",
+    "mypy>=1.13.0",
+    "pytest>=9.0.3",
+    # dependency contract tests parse exact pins without relying on a transitive install.
+    "packaging>=24,<27",
+    # Keep in lockstep with the `dev` extra above and with uv.lock.
+    "ruff>=0.6,<0.18",
+    # Offline worker/env tests import these without the heavy `gpu` stack; the CI test env
+    # (`--extra server --dev`) gets httpx + huggingface-hub from the `server` extra.
+    "datasets>=2.19",
+    "freesolo>=0.4.2",
+    "tokenizers>=0.22",
+    "httpx>=0.27",
+    # Shared Hub error classification also recognizes requests transport errors.
+    "requests>=2.32,<3",
+    # flash/content/multimodal.py imports PIL directly to validate and decode every image source, so the
+    # image tests are not optional coverage: without Pillow they importorskip and CI reports green
+    # on a multimodal path it never executed. the control plane decodes images too, so `server`
+    # declares Pillow as well; this entry keeps the tests runnable without that extra.
+    "pillow>=11.0.0",
+    "pytest-xdist>=3.6",
+    # tests/test_workflow_contracts.py parses .github/workflows/*.yml. PyYAML is already present
+    # transitively (datasets/transformers/huggingface-hub), but a test that imports it directly
+    # must declare it: otherwise dropping one of those unrelated deps turns the workflow contract
+    # tests into a collection error, and the invariants they pin stop being checked.
+    "pyyaml>=6",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+warn_unused_configs = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".venv", "uv-cache"]
+
+[tool.ruff.lint]
+# Shared strict ruleset. The select/ignore lists below are byte-identical in flash and in freesolo
+# (backend, agent, serving) so a fix that satisfies one repo satisfies the other; change them in
+# every copy or in none. Only per-file-ignores differ, since those name paths in one repo.
+#
+# Beyond the original set (pycodestyle, pyflakes, import sort, pyupgrade, bugbear, comprehensions,
+# simplify, returns, ruff-specific, perf, pytest-style, fastapi, async, datetime-zone) this adds:
+#   N     pep8-naming            ICN   import conventions      A     builtin shadowing
+#   ISC   implicit str concat    G     logging format          EXE   shebang/exec bits
+#   PIE   misc lints             Q     quote consistency       INT   gettext
+#   PYI   stub/typing shape      RSE   raise cleanliness       YTT   sys.version checks
+#   SLOT  __slots__ on subclass  FLY   static join -> f-string ERA   commented-out code
+#   LOG   logging misuse         TID   tidy imports            PGH   blanket noqa/type-ignore
+#   TC    typing-only imports
+select = [
+  "E", "W", "F", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "PERF", "PT", "FAST", "ASYNC", "DTZ",
+  "N", "ISC", "ICN", "G", "PIE", "PYI", "Q", "RSE", "SLOT", "FLY", "LOG", "A", "EXE", "INT", "YTT",
+  "ERA", "PGH", "TC", "TID",
+]
+ignore = [
+  # E501 (line length) is reported by the formatter's own wrapping; keep long descriptive comments
+  # and strings without churn.
+  "E501",
+  # FastAPI/Typer signatures are built on `= Depends(...)` / `= Argument(...)` defaults by design.
+  "B008",
+  # Naming: these fire on deliberate house conventions, not defects.
+  #   `torch.nn.functional as F` and similar canonical aliases, ALL_CAPS locals for
+  #   module-level-ish pins, and internal exceptions named for the condition (`_RunCancelled`)
+  #   rather than `...Error`.
+  "N802", "N803", "N806", "N811", "N812", "N815", "N818",
+  # TC would push runtime-needed imports into `if TYPE_CHECKING`, which breaks the places that
+  # resolve annotations at runtime (pydantic models, FastAPI signatures, get_type_hints).
+  "TC001", "TC002", "TC003",
+  # Mirroring a stdlib/third-party signature (`dir=` on mkdtemp, `requests`' own ConnectionError)
+  # requires shadowing the builtin name; renaming would break the call it is standing in for.
+  "A002",
+  # Sibling modules inside a package are imported relatively on purpose.
+  "TID252",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests do sys.path hacks, importlib.reload, and intentional broad excepts.
+"tests/*" = [
+  "E402", "B011", "F841",
+  # Explanatory prose in test bodies reads as commented-out code to ERA.
+  "ERA001",
+  # Fakes stand in for real context managers/namedtuples; they are not typing stubs.
+  "PYI024", "PYI034",
+  # A test may shadow a builtin to mirror the signature it patches.
+  "A001", "A004",
+  # Config fixtures are built as one line-per-key join so the TOML stays readable; an f-string
+  # would collapse them into one long literal.
+  "FLY002",
+]
+# Routes live inside the create_app() closure; with PEP 563 lazy annotations,
+# Annotated[..., Depends(closure_local)] cannot be resolved by get_type_hints,
+# so the definition-time `= Depends(...)` form is required here.
+"flash/server/asgi/app.py" = ["FAST002"]

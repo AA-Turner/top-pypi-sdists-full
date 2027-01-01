@@ -1,0 +1,1142 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+import threading
+import time
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+
+from pydantic import BaseModel, ConfigDict, JsonValue
+
+from meridian.lib.bootstrap.services import build_spawn_application_service_from_roots
+from meridian.lib.core.types import HarnessId, SpawnId
+from meridian.lib.harness.adapter import (
+    HarnessContract,
+    HarnessPrelaunchState,
+    NativePrimaryRuntimeMetadata,
+    SubprocessHarness,
+)
+from meridian.lib.harness.attempt_facts import AttemptFacts
+from meridian.lib.harness.bundle import get_launch_ports, get_process_ports
+from meridian.lib.harness.connections import get_connection_class
+from meridian.lib.harness.connections.base import (
+    HarnessConnection,
+    PrimaryRuntimeEventSurface,
+    PrimaryRuntimeRequestPolicy,
+    RawHarnessEvent,
+)
+from meridian.lib.harness.passthrough.registry import get_passthrough
+from meridian.lib.harness.registry import HarnessRegistry
+from meridian.lib.idle.service import close_on_launch
+from meridian.lib.launch.artifact_io import (
+    write_projection_artifacts,
+)
+from meridian.lib.launch.continue_launch import ContinueHold
+from meridian.lib.launch.launch_types import ResolvedLaunchSpec
+from meridian.lib.launch.native_run import NativeRun
+from meridian.lib.machines.caller import command_for_reader
+from meridian.lib.ops.work_attachment import activate_work
+from meridian.lib.platform.launch_gate import ProcessIdentity
+from meridian.lib.platform.process_scope.base import scope_from_identity
+from meridian.lib.platform.signals import (
+    STOP_SIGNALS,
+    SignalCallbackReceiver,
+    signal_coordinator,
+    signal_to_exit_code,
+)
+from meridian.lib.state import spawn_store
+from meridian.lib.state.native_identity import (
+    NativeIdentityError,
+    NativeSessionUnavailable,
+    PrecreatedSession,
+)
+from meridian.lib.state.paths import LaunchPaths
+from meridian.lib.state.primary_meta import (
+    ActivityState,
+    PrimaryMetadata,
+    write_native_primary_metadata,
+)
+from meridian.lib.state.process_scope_projection import record_scope
+from meridian.lib.state.session_store import (
+    get_session_active_work_id,
+    update_session_claude_config_dir,
+)
+from meridian.lib.state.spawn.model import FOREGROUND_LAUNCH_MODE
+
+from ..context import (
+    LaunchContext,
+    PreparedLaunchSurface,
+    RuntimeBindings,
+    bind_launch_context,
+    materialize_launch_context,
+)
+from ..fork import fork_usage_seed
+from ..plugin_primary import run_plugin_primary
+from ..pre_exec_session import LaunchCancelledError, create_session_before_exec
+from ..primary_hold import PrimaryRow, primary_hold
+from ..request import LaunchCompositionSurface
+from ..session_scope import warm_close_imports
+from ..types import SessionMode
+from .native_launcher import native_sigint_shield
+from .ports import (
+    PRIMARY_STDERR_LOG_PATH_ENV,
+    LaunchedProcess,
+    ProcessLauncher,
+)
+from .primary_attach import PrimaryAttachError, PrimaryAttachLauncher, PrimaryAttachOutcome
+from .primary_control_socket import primary_control_socket
+from .selector import select_process_launcher
+from .session import (
+    build_session_metadata,
+    resolve_attached_work_id,
+    resolve_primary_session_mode,
+)
+from .terminal_ownership import tui_terminal_window
+
+logger = logging.getLogger(__name__)
+
+
+class ProcessOutcome(BaseModel):
+    """Result of running the harness subprocess."""
+
+    model_config = ConfigDict(frozen=True)
+
+    command: tuple[str, ...]
+    exit_code: int
+    chat_id: str | None
+    primary_spawn_id: str | None
+    primary_started: float
+    primary_started_epoch: float
+    primary_started_local_iso: str | None
+    resolved_harness_session_id: str
+    turn_observed: bool | None = None
+    launcher_diagnostics_path: Path | None = None
+    warning: str | None = None
+
+
+def _write_native_primary_metadata(
+    *,
+    launch: LaunchPaths,
+    command: tuple[str, ...],
+    launch_cwd: Path,
+    launcher_pid: int,
+    tui_pid: int | None,
+    activity: ActivityState | None,
+    started_at_epoch: float | None,
+    ended_at_epoch: float | None,
+    exit_code: int | None,
+    harness_session_id: str | None,
+    runtime_metadata: NativePrimaryRuntimeMetadata | None = None,
+) -> None:
+
+    try:
+        write_native_primary_metadata(
+            launch,
+            PrimaryMetadata(
+                managed_backend=False,
+                launcher_pid=launcher_pid,
+                backend_pid=None,
+                tui_pid=tui_pid,
+                backend_port=None,
+                activity=activity,
+                harness_session_id=(harness_session_id or "").strip() or None,
+                command=command,
+                launch_cwd=str(launch_cwd),
+                started_at_epoch=started_at_epoch,
+                ended_at_epoch=ended_at_epoch,
+                exit_code=exit_code,
+                runtime_kind=runtime_metadata.runtime_kind if runtime_metadata else None,
+                runtime_path=runtime_metadata.runtime_path if runtime_metadata else None,
+                runtime_version=runtime_metadata.runtime_version if runtime_metadata else None,
+                auth_policy=runtime_metadata.auth_policy if runtime_metadata else None,
+            ),
+        )
+    except Exception:
+        logger.debug("Failed to write native primary metadata", exc_info=True)
+
+
+@dataclass(frozen=True)
+class PrimaryProcessResult:
+    """Result of one black-box primary process and terminal relay."""
+
+    exit_code: int
+    pid: int | None
+    launcher_diagnostics_path: Path | None
+    cancelled: bool = False
+
+
+@dataclass(frozen=True)
+class PrimaryExecutionResult:
+    """Normalized result shared by managed-attach and black-box execution."""
+
+    exit_code: int
+    managed_session_id: str | None
+    cancelled: bool
+    facts: AttemptFacts
+    launcher_diagnostics_path: Path | None
+
+
+RunPrimaryProcessWithCapture = Callable[
+    [
+        tuple[str, ...],
+        Path,
+        dict[str, str],
+        Path | None,
+        ProcessLauncher,
+        Callable[[ProcessIdentity], None],
+        Path,
+    ],
+    PrimaryProcessResult,
+]
+# ``harness_cumulative`` of the launch before this one; ``None`` for a first launch.
+UsageSeed = Mapping[str, JsonValue] | None
+RunPrimaryAttach = Callable[
+    [
+        HarnessId,
+        LaunchPaths,
+        Path,
+        Path | None,
+        dict[str, str],
+        ResolvedLaunchSpec,
+        ProcessLauncher,
+        Callable[[ProcessIdentity], None] | None,
+        Callable[[HarnessConnection[Any]], None],
+        UsageSeed,
+    ],
+    PrimaryAttachOutcome,
+]
+
+
+def run_primary_process_with_capture(
+    command: tuple[str, ...],
+    cwd: Path,
+    env: dict[str, str],
+    output_log_path: Path | None,
+    process_launcher: ProcessLauncher,
+    on_child_started: Callable[[ProcessIdentity], None],
+    launcher_diagnostics_path: Path,
+) -> PrimaryProcessResult:
+    received_signal: signal.Signals | None = None
+    wait_completed = False
+
+    def request_cancel(signum: signal.Signals) -> None:
+        nonlocal received_signal
+        if not wait_completed and received_signal is None:
+            received_signal = signum
+
+    cancel_receiver = SignalCallbackReceiver(
+        target_signals=STOP_SIGNALS,
+        callback=request_cancel,
+        escalate_on_repeat=True,
+    )
+    coordinator = signal_coordinator()
+    coordinator.register_receiver(cancel_receiver)
+    try:
+        with (
+            native_sigint_shield(process_launcher),
+            tui_terminal_window(launcher_diagnostics_path) as window,
+        ):
+            running = process_launcher.start(
+                command=command,
+                cwd=cwd,
+                env=env,
+                output_log_path=output_log_path,
+                terminal_fds=window.terminal_fds,
+            )
+            try:
+                on_child_started(running.identity)
+            except BaseException:
+                running.terminate()
+                running.wait()
+                raise
+
+            wait_finished = threading.Event()
+            launched: LaunchedProcess | None = None
+            wait_error: BaseException | None = None
+
+            def wait_for_child() -> None:
+                nonlocal launched, wait_completed, wait_error
+                try:
+                    launched = running.wait()
+                except BaseException as exc:
+                    wait_error = exc
+                finally:
+                    wait_completed = True
+                    wait_finished.set()
+
+            wait_thread = threading.Thread(
+                target=wait_for_child,
+                name=f"meridian-primary-wait-{running.identity.pid}",
+                daemon=True,
+            )
+            terminate_requested = False
+            cancel_wait_requested = False
+            try:
+                wait_thread.start()
+                while not wait_finished.wait(0.1):
+                    if received_signal is not None and not terminate_requested:
+                        terminate_requested = True
+                        running.terminate()
+                    if received_signal is not None and not cancel_wait_requested:
+                        cancel_wait_requested = True
+                        running.cancel_wait()
+            except BaseException:
+                if not terminate_requested:
+                    terminate_requested = True
+                    with suppress(BaseException):
+                        running.terminate()
+                if not cancel_wait_requested:
+                    cancel_wait_requested = True
+                    with suppress(BaseException):
+                        running.cancel_wait()
+                with suppress(BaseException):
+                    wait_thread.join(timeout=3.0)
+                raise
+            wait_thread.join()
+            if wait_error is not None:
+                raise wait_error
+            if launched is None:
+                raise RuntimeError("Primary process wait completed without a result")
+    finally:
+        coordinator.unregister_receiver(cancel_receiver)
+
+    signal_exit_code = signal_to_exit_code(received_signal)
+    return PrimaryProcessResult(
+        exit_code=launched.exit_code if signal_exit_code is None else signal_exit_code,
+        pid=launched.pid,
+        launcher_diagnostics_path=window.captured_path,
+        cancelled=signal_exit_code is not None,
+    )
+
+
+def _attach_failure_text(
+    error: PrimaryAttachError,
+    *,
+    harness_id: HarnessId,
+    launch: LaunchPaths,
+    continue_chat_id: str | None,
+) -> str:
+    """What failed and what to try next. *continue_chat_id* is set once the session started:
+    its prompt may already be running, so a new launch could send it twice."""
+
+    lines = [
+        f"The {harness_id.value} launch stopped: {error}",
+        "",
+        f"Run `{harness_id.value}` on its own to see whether it starts without Meridian.",
+    ]
+    if continue_chat_id is not None:
+        lines.append(
+            "This session had already started, so continue it instead of launching again: "
+            + command_for_reader(f"meridian --continue {continue_chat_id}")
+        )
+    lines.append(f"Server log: {launch.stderr_log}")
+    return "\n".join(lines)
+
+
+def _execute_via_managed_attach(
+    *,
+    harness_id: HarnessId,
+    launch: LaunchPaths,
+    control_root: Path,
+    task_cwd: Path | None,
+    child_env: dict[str, str],
+    launch_spec: ResolvedLaunchSpec,
+    process_launcher: ProcessLauncher,
+    native_run: NativeRun,
+    run_primary_attach_fn: RunPrimaryAttach,
+    on_running: Callable[[ProcessIdentity], None],
+    usage_seed: UsageSeed,
+) -> PrimaryExecutionResult:
+
+    try:
+        managed_outcome = run_primary_attach_fn(
+            harness_id,
+            launch,
+            control_root,
+            task_cwd,
+            child_env,
+            launch_spec,
+            process_launcher,
+            on_running,
+            native_run.connected,
+            usage_seed,
+        )
+    except PrimaryAttachError as exc:
+        raise PrimaryAttachError(
+            _attach_failure_text(
+                exc,
+                harness_id=harness_id,
+                launch=launch,
+                continue_chat_id=native_run.attempt.chat_id if native_run.has_connected else None,
+            )
+        ) from exc
+    return PrimaryExecutionResult(
+        exit_code=managed_outcome.exit_code,
+        managed_session_id=native_run.entry.session_id,
+        cancelled=managed_outcome.cancelled,
+        facts=managed_outcome.facts,
+        launcher_diagnostics_path=managed_outcome.launcher_diagnostics_path,
+    )
+
+
+def _execute_via_blackbox(
+    *,
+    command: tuple[str, ...],
+    launch_cwd: Path,
+    child_env: dict[str, str],
+    output_log_path: Path | None,
+    launcher_diagnostics_path: Path,
+    process_launcher: ProcessLauncher,
+    run_primary_process_with_capture_fn: RunPrimaryProcessWithCapture,
+    on_running: Callable[[ProcessIdentity], None],
+) -> PrimaryProcessResult:
+
+    return run_primary_process_with_capture_fn(
+        command,
+        launch_cwd,
+        child_env,
+        output_log_path,
+        process_launcher,
+        on_running,
+        launcher_diagnostics_path,
+    )
+
+
+def _execute_primary_process(
+    *,
+    harness_id: HarnessId,
+    launch: LaunchPaths,
+    control_root: Path,
+    launch_cwd: Path,
+    task_cwd: Path | None,
+    child_env: dict[str, str],
+    launch_spec: ResolvedLaunchSpec,
+    command: tuple[str, ...],
+    harness_contract: HarnessContract,
+    native_run: NativeRun,
+    run_primary_process_with_capture_fn: RunPrimaryProcessWithCapture,
+    run_primary_attach_fn: RunPrimaryAttach,
+    on_running: Callable[[ProcessIdentity], None],
+    usage_seed: UsageSeed,
+    route_payload: object | None,
+) -> PrimaryExecutionResult:
+
+    terminal_surface_mode = harness_contract.capabilities.terminal_surface_mode
+    use_managed_backend = harness_contract.bootstrap_mode.value == "managed_primary_attach"
+    launcher_diagnostics_path = launch.launcher_log
+    if use_managed_backend:
+        return _execute_via_managed_attach(
+            harness_id=harness_id,
+            launch=launch,
+            control_root=control_root,
+            task_cwd=task_cwd,
+            child_env=child_env,
+            launch_spec=launch_spec,
+            process_launcher=select_process_launcher(
+                None, terminal_surface_mode=terminal_surface_mode
+            ),
+            native_run=native_run,
+            run_primary_attach_fn=run_primary_attach_fn,
+            on_running=on_running,
+            usage_seed=usage_seed,
+        )
+
+    output_log_path = (
+        launch.output
+        if (harness_contract.capabilities.captures_blackbox_output and "--print" in command)
+        else None
+    )
+    blackbox_env = dict(child_env)
+    if harness_contract.primary_stderr_log:
+        blackbox_env[PRIMARY_STDERR_LOG_PATH_ENV] = str(launch.stderr_log)
+
+    with primary_control_socket(
+        launch, get_process_ports(harness_id).primary_message_route, route_payload
+    ) as serve_control_socket:
+
+        def record_blackbox_started(identity: ProcessIdentity) -> None:
+            captured = output_log_path is not None
+            record_scope(
+                launch,
+                scope_from_identity(
+                    identity,
+                    scope_id="stdio" if captured else "tui",
+                    role="harness_stdio" if captured else "harness_tui",
+                    owner_policy="spawn_owned",
+                    owner_id=str(launch.spawn_id),
+                ),
+            )
+            on_running(identity)
+            serve_control_socket(identity.pid)
+
+        blackbox_result = _execute_via_blackbox(
+            command=command,
+            launch_cwd=launch_cwd,
+            child_env=blackbox_env,
+            output_log_path=output_log_path,
+            process_launcher=select_process_launcher(
+                output_log_path, terminal_surface_mode=terminal_surface_mode
+            ),
+            launcher_diagnostics_path=launcher_diagnostics_path,
+            run_primary_process_with_capture_fn=run_primary_process_with_capture_fn,
+            on_running=record_blackbox_started,
+        )
+    fold = get_process_ports(harness_id).extractor.create_fold(usage_seed)
+    if output_log_path is not None and output_log_path.is_file():
+        fold.fold_stdout(output_log_path, harness_id)
+    return PrimaryExecutionResult(
+        exit_code=blackbox_result.exit_code,
+        managed_session_id=None,
+        cancelled=blackbox_result.cancelled,
+        facts=fold.facts,
+        launcher_diagnostics_path=blackbox_result.launcher_diagnostics_path,
+    )
+
+
+def _create_managed_primary_connection(
+    *,
+    connection_factory: Callable[..., HarnessConnection[Any]],
+    harness_contract: HarnessContract,
+    harness_adapter: SubprocessHarness,
+    launch: LaunchPaths,
+) -> HarnessConnection[Any]:
+
+    connection_ref: dict[str, HarnessConnection[Any]] = {}
+
+    policy = harness_contract.primary_session_runtime_request_policy
+    event_surface = harness_contract.primary_session_runtime_event_surface
+
+    connection = connection_factory()
+    connection_ref["connection"] = connection
+    if policy is PrimaryRuntimeRequestPolicy.SURFACE_EVENTS:
+        if event_surface is not PrimaryRuntimeEventSurface.CONNECTION_EVENT_STREAM:
+            raise PrimaryAttachError(
+                "Managed primary runtime request surfacing requires connection event stream"
+            )
+
+        async def _event_sink(event: RawHarnessEvent) -> None:
+            await connection_ref["connection"].inject_runtime_event(event)
+
+        connection.configure_primary_runtime_requests(
+            policy=policy,
+            event_sink=_event_sink,
+            request_handler=harness_adapter.build_primary_runtime_request_handler(
+                launch=launch,
+                event_sink=_event_sink,
+            ),
+        )
+        return connection
+
+    connection.configure_primary_runtime_requests(policy=policy)
+    return connection
+
+
+async def _run_primary_attach(
+    *,
+    harness_id: HarnessId,
+    launch: LaunchPaths,
+    control_root: Path,
+    task_cwd: Path | None,
+    env: dict[str, str],
+    spec: ResolvedLaunchSpec,
+    process_launcher: ProcessLauncher,
+    on_running: Callable[[ProcessIdentity], None] | None = None,
+    on_connected: Callable[[HarnessConnection[Any]], None] | None = None,
+    usage_seed: UsageSeed = None,
+) -> PrimaryAttachOutcome:
+
+    try:
+        passthrough = get_passthrough(harness_id)
+        process_ports = get_process_ports(harness_id)
+        harness_adapter = cast("SubprocessHarness", get_launch_ports(harness_id).adapter)
+        connection_factory = cast(
+            "Callable[..., HarnessConnection[Any]]",
+            get_connection_class(harness_id),
+        )
+        connection = _create_managed_primary_connection(
+            connection_factory=connection_factory,
+            harness_contract=harness_adapter.contract,
+            harness_adapter=harness_adapter,
+            launch=launch,
+        )
+        config = passthrough.build_config(
+            launch=launch,
+            spec=spec,
+            control_root=control_root,
+            task_cwd=task_cwd,
+            env=env,
+        )
+        fold = process_ports.extractor.create_fold(usage_seed)
+
+        launcher = PrimaryAttachLauncher(
+            launch=launch,
+            connection=connection,
+            tui_command_builder=passthrough.build_tui_command(connection, spec),
+            process_launcher=process_launcher,
+            on_running=on_running,
+            on_connected=on_connected,
+            fold=fold,
+        )
+        return await launcher.run(
+            config=config,
+            spec=spec,
+            cwd=control_root,
+            env=env,
+        )
+    except (PrimaryAttachError, NativeIdentityError):
+        raise
+    except Exception as exc:
+        raise PrimaryAttachError(str(exc) or type(exc).__name__) from exc
+
+
+def run_primary_attach(
+    harness_id: HarnessId,
+    launch: LaunchPaths,
+    control_root: Path,
+    task_cwd: Path | None,
+    env: dict[str, str],
+    spec: ResolvedLaunchSpec,
+    process_launcher: ProcessLauncher,
+    on_running: Callable[[ProcessIdentity], None] | None = None,
+    on_connected: Callable[[HarnessConnection[Any]], None] | None = None,
+    usage_seed: UsageSeed = None,
+) -> PrimaryAttachOutcome:
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(
+            _run_primary_attach(
+                harness_id=harness_id,
+                launch=launch,
+                control_root=control_root,
+                task_cwd=task_cwd,
+                env=env,
+                spec=spec,
+                process_launcher=process_launcher,
+                on_running=on_running,
+                on_connected=on_connected,
+                usage_seed=usage_seed,
+            )
+        )
+    raise PrimaryAttachError("Managed primary attach cannot run inside an active event loop")
+
+
+def run_harness_process(
+    launch_context: LaunchContext,
+    harness_registry: HarnessRegistry,
+    *,
+    prepared: PreparedLaunchSurface,
+    run_primary_process_with_capture_fn: RunPrimaryProcessWithCapture = (
+        run_primary_process_with_capture
+    ),
+    run_primary_attach_fn: RunPrimaryAttach = run_primary_attach,
+    activate_work_fn: Callable[[Path, str, str], object] = activate_work,
+    get_session_active_work_id_fn: Callable[[Path, str], str | None] = get_session_active_work_id,
+    hold: ContinueHold | None = None,
+) -> ProcessOutcome:
+
+    config_root = launch_context.project_root
+    control_root = launch_context.control_root
+    task_cwd = launch_context.task_cwd
+    execution_cwd = launch_context.execution_cwd
+    runtime_root = launch_context.runtime_root
+    preview_context = launch_context
+    runtime_context = launch_context
+    command = preview_context.binding.argv
+    preview_request = preview_context.resolved_request
+    session_mode = resolve_primary_session_mode(preview_context)
+    session_metadata = build_session_metadata(preview_request)
+    expected_harness_session_id = (
+        (preview_context.binding.effective_harness_session_id or "")
+        if session_mode != SessionMode.FORK
+        else ""
+    )
+    resolved_harness_session_id = (
+        expected_harness_session_id if session_mode == SessionMode.RESUME else ""
+    )
+    harness_adapter = preview_context.harness
+    harness_id = HarnessId(session_metadata.harness)
+    plugin_ports = get_launch_ports(harness_id).plugin_primary
+    plugin_chats: tuple[str, ...] | None = None
+    plugin_warning: str | None = None
+    chat_id: str | None = None
+    primary_spawn_id: SpawnId | None = None
+    launch: LaunchPaths | None = None
+    primary_started = 0.0
+    primary_started_epoch = 0.0
+    primary_started_local_iso: str | None = None
+    launch_child_cwd = control_root
+    prelaunch_state = HarnessPrelaunchState()
+    native_run: NativeRun | None = None
+    turn_observed: bool | None = None
+    spawn_service = build_spawn_application_service_from_roots(config_root, runtime_root)
+    lifecycle_service = spawn_service.lifecycle
+
+    resume_chat_id = (
+        preview_request.session.continue_chat_id if session_mode == SessionMode.RESUME else None
+    )
+    exit_code = 2
+    cancelled = False
+    facts = AttemptFacts()
+    native_primary_tui_pid: int | None = None
+    launcher_diagnostics_path: Path | None = None
+    write_native_primary_metadata = False
+    native_primary_metadata_command: tuple[str, ...] = command
+    native_primary_runtime_metadata = NativePrimaryRuntimeMetadata()
+    child_env: dict[str, str] = {}
+
+    # A fork resumes its source's native session, whose running total already holds the
+    # source's usage: count this launch from there.
+    usage_seed = fork_usage_seed(runtime_root, preview_request.session)
+
+    # The session's first event names the spawn that runs it. A crash between this
+    # reservation and the row write leaves a link to no row, which readers skip.
+    # A continue keeps its spawn's ID and commits its next launch before the session starts.
+    reserved_spawn_id = (
+        SpawnId(hold.spawn.id)
+        if hold is not None
+        else spawn_store.reserve_launch(runtime_root).spawn_id
+    )
+    row = PrimaryRow(
+        spawn_id=reserved_spawn_id,
+        session_metadata=session_metadata,
+        session_request=preview_request.session,
+        prompt=preview_request.prompt,
+        control_root=control_root,
+        execution_cwd=execution_cwd,
+        task_cwd=task_cwd,
+        resume_chat_id=resume_chat_id,
+        work_id=preview_context.work_id,
+        harness_session_id=resolved_harness_session_id,
+        goal=preview_request.goal,
+        usage_seed=usage_seed,
+        runner_pid=None if plugin_ports is not None else os.getpid(),
+    )
+    try:
+        warm_close_imports()
+        with primary_hold(row, spawn_service=spawn_service, continue_hold=hold) as primary:
+            chat_id = primary.chat_id
+            attached_work_id = resolve_attached_work_id(
+                project_root=config_root,
+                runtime_root=runtime_root,
+                chat_id=chat_id,
+                explicit_work_id=preview_context.work_id,
+                resume_chat_id=resume_chat_id,
+                get_session_active_work_id_fn=get_session_active_work_id_fn,
+                activate_work_fn=activate_work_fn,
+            )
+            identity_error: NativeIdentityError | None = None
+            identity_error_phase = "pre_exec"
+            launch_failure: str | None = None
+            try:
+                write_native_primary_metadata = False
+                launch = primary.start(work_id=attached_work_id)
+                primary_spawn_id = launch.spawn_id
+                precreated: PrecreatedSession | None = None
+                if session_mode != SessionMode.RESUME:
+                    fork = session_mode == SessionMode.FORK
+                    precreated = create_session_before_exec(
+                        adapter=harness_adapter,
+                        operation="fork" if fork else "create",
+                        source_session_id=(
+                            (preview_request.session.requested_harness_session_id or "").strip()
+                            or None
+                            if fork
+                            else None
+                        ),
+                        native_store=preview_request.session.source_native_store,
+                        surface=prepared,
+                        cwd=execution_cwd,
+                        runtime_root=runtime_root,
+                        launch=launch,
+                    )
+                if precreated is not None:
+                    resolved_harness_session_id = precreated.session_id
+                    expected_harness_session_id = precreated.session_id
+                primary_started = time.monotonic()
+                primary_started_epoch = time.time()
+                primary_started_local_iso = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+                runtime = preview_context.runtime.model_copy(
+                    update={
+                        "composition_surface": LaunchCompositionSurface.PRIMARY,
+                        "runtime_root": runtime_root.as_posix(),
+                        "config_root": config_root.as_posix(),
+                        "control_root": control_root.as_posix(),
+                        "requested_task_cwd": (
+                            task_cwd.as_posix() if task_cwd is not None else None
+                        ),
+                        # Legacy aliases.
+                        "project_paths_project_root": config_root.as_posix(),
+                        "project_paths_execution_cwd": execution_cwd.as_posix(),
+                    }
+                )
+                plan_overrides: dict[str, str] = {}
+                config_env = runtime.config_snapshot.get("env")
+                if isinstance(config_env, dict):
+                    for k, v in cast("dict[str, str]", config_env).items():
+                        if k.strip():
+                            plan_overrides[k] = v
+                runtime_context = bind_launch_context(
+                    prepared=prepared,
+                    bindings=RuntimeBindings(
+                        launch=launch,
+                        runtime_work_id=attached_work_id,
+                        precreated=precreated,
+                        chat_id=chat_id,
+                        plan_overrides=plan_overrides,
+                    ),
+                    runtime=runtime,
+                    project_root=config_root,
+                    harness_registry=harness_registry,
+                )
+                materialize_launch_context(runtime_context)
+                write_projection_artifacts(
+                    launch=launch,
+                    launch_context=runtime_context,
+                    surface="primary",
+                )
+                command = runtime_context.binding.argv
+                resolved_harness_session_id = (
+                    (runtime_context.binding.effective_harness_session_id or "")
+                    if session_mode == SessionMode.RESUME or precreated is not None
+                    else ""
+                )
+                persisted_launch_policy_snapshot = (
+                    runtime_context.resolved_request.launch_policy_snapshot
+                )
+                if persisted_launch_policy_snapshot is not None:
+                    # Persist resolved launch contract for idempotent primary --continue.
+                    spawn_store.update_spawn(
+                        runtime_root,
+                        primary_spawn_id,
+                        launch_policy_snapshot=persisted_launch_policy_snapshot,
+                    )
+                launch_child_cwd = runtime_context.binding.child_cwd
+                child_env = dict(runtime_context.binding.environment.final_env)
+                child_env["MERIDIAN_CHAT_ID"] = chat_id
+                selected_task_cwd = runtime_context.task_cwd
+                spawn_store.update_spawn(
+                    runtime_root,
+                    primary_spawn_id,
+                    control_root=control_root.as_posix(),
+                    task_cwd=(
+                        selected_task_cwd.as_posix()
+                        if (
+                            selected_task_cwd is not None
+                            and selected_task_cwd.resolve() != control_root.resolve()
+                        )
+                        else None
+                    ),
+                    execution_cwd=runtime_context.binding.child_cwd.as_posix(),
+                )
+                lifecycle_service.bootstrap_from_disk(str(primary_spawn_id))
+                if plugin_ports is not None:
+                    if persisted_launch_policy_snapshot is not None:
+                        primary.attempt.own_policy(persisted_launch_policy_snapshot)
+                    primary.attempt.record_started(
+                        runtime_context,
+                        harness_session_id=resolved_harness_session_id or None,
+                    )
+                    overlay = {
+                        key: runtime_context.binding.environment.final_env[key]
+                        for key in ("MERIDIAN_SESSION_ROLE", "_MERIDIAN_HARNESS")
+                    }
+                    overlay.update(
+                        harness_adapter.project_launch_env(
+                            spec=runtime_context.binding.spec,
+                            system_prompt_path=launch.system_prompt,
+                            env=runtime_context.binding.environment.final_env,
+                            primary_mode=prepared.spawn_access.primary,
+                        )
+                    )
+                    overlay.update(plugin_ports.adopt_row_env(str(primary_spawn_id)))
+                    exit_code, plugin_chats = run_plugin_primary(
+                        harness_id,
+                        command,
+                        cwd=launch_child_cwd,
+                        overlay=overlay,
+                        resume_chats=plugin_ports.resume_chats,
+                    )
+                    if len(plugin_chats) > 1:
+                        plugin_warning = (
+                            "The plugin recorded several conversations; there is no single "
+                            "Meridian resume target."
+                        )
+                else:
+                    launch_spec = runtime_context.binding.spec
+                    native_run = primary.bind_identity(
+                        launch_spec,
+                        harness=str(harness_adapter.id),
+                        policy=persisted_launch_policy_snapshot,
+                    )
+                    resolved_harness_session_id = native_run.entry.session_id or ""
+                    lifecycle_service.bootstrap_from_disk(str(primary_spawn_id))
+
+                    def _record_effective_config_dir(config_dir: str) -> None:
+                        spawn_store.update_spawn(
+                            runtime_root,
+                            primary_spawn_id,
+                            claude_config_dir=config_dir,
+                        )
+                        update_session_claude_config_dir(
+                            runtime_root,
+                            chat_id,
+                            claude_config_dir=config_dir,
+                        )
+
+                    try:
+                        prelaunch_state = harness_adapter.prepare_prelaunch(
+                            launch=launch,
+                            identity=native_run.identity,
+                            child_cwd=launch_child_cwd,
+                            child_env=child_env,
+                            resolved_harness_session_id=resolved_harness_session_id,
+                            record_effective_config_dir=_record_effective_config_dir,
+                        )
+                    except NativeSessionUnavailable as exc:
+                        # The adapter knows the native session id; the user knows the chat.
+                        raise exc.for_ref(chat_id) from exc
+                    if prelaunch_state.env_overrides:
+                        child_env.update(prelaunch_state.env_overrides)
+                    command = harness_adapter.resolve_primary_command(
+                        command,
+                        state=prelaunch_state,
+                    )
+                    if resolved_harness_session_id:
+                        close_on_launch(
+                            harness=str(harness_adapter.id),
+                            session=resolved_harness_session_id,
+                            env=child_env,
+                        )
+                    write_native_primary_metadata = harness_adapter.uses_native_primary_metadata()
+                    native_primary_runtime_metadata = (
+                        harness_adapter.native_primary_runtime_metadata(prelaunch_state)
+                    )
+                    native_primary_metadata_command = (
+                        harness_adapter.redact_primary_command(command)
+                        if write_native_primary_metadata
+                        else command
+                    )
+                    if write_native_primary_metadata:
+                        _write_native_primary_metadata(
+                            launch=launch,
+                            command=native_primary_metadata_command,
+                            launch_cwd=launch_child_cwd,
+                            launcher_pid=os.getpid(),
+                            tui_pid=None,
+                            activity="starting",
+                            started_at_epoch=primary_started_epoch,
+                            ended_at_epoch=None,
+                            exit_code=None,
+                            harness_session_id=resolved_harness_session_id,
+                            runtime_metadata=native_primary_runtime_metadata,
+                        )
+
+                    with native_run.observing(
+                        harness_adapter,
+                        child_env=child_env,
+                    ) as observe_child:
+
+                        def _record_primary_started(identity: ProcessIdentity) -> None:
+                            nonlocal native_primary_tui_pid
+                            child_pid = identity.pid
+                            native_primary_tui_pid = child_pid
+                            observe_child(child_pid)
+                            lifecycle_service.record_launch_facts(
+                                primary_spawn_id,
+                                launch_mode=FOREGROUND_LAUNCH_MODE,
+                                worker_pid=child_pid,
+                            )
+                            if write_native_primary_metadata:
+                                _write_native_primary_metadata(
+                                    launch=launch,
+                                    command=native_primary_metadata_command,
+                                    launch_cwd=launch_child_cwd,
+                                    launcher_pid=os.getpid(),
+                                    tui_pid=child_pid,
+                                    # The runtime reports the TUI's turns.
+                                    activity=None,
+                                    started_at_epoch=primary_started_epoch,
+                                    ended_at_epoch=None,
+                                    exit_code=None,
+                                    harness_session_id=resolved_harness_session_id,
+                                    runtime_metadata=native_primary_runtime_metadata,
+                                )
+
+                        identity_error_phase = "running"
+                        execution_result = _execute_primary_process(
+                            harness_id=harness_id,
+                            launch=launch,
+                            control_root=control_root,
+                            launch_cwd=launch_child_cwd,
+                            task_cwd=task_cwd,
+                            child_env=child_env,
+                            launch_spec=launch_spec,
+                            command=command,
+                            harness_contract=harness_adapter.contract,
+                            native_run=native_run,
+                            run_primary_process_with_capture_fn=run_primary_process_with_capture_fn,
+                            run_primary_attach_fn=run_primary_attach_fn,
+                            on_running=_record_primary_started,
+                            route_payload=prelaunch_state.route_payload,
+                            usage_seed=(
+                                primary.reopened.prior_usage.harness_cumulative
+                                if primary.reopened
+                                else usage_seed
+                            ),
+                        )
+                        exit_code = execution_result.exit_code
+                        cancelled = execution_result.cancelled
+                        facts = execution_result.facts
+                        launcher_diagnostics_path = execution_result.launcher_diagnostics_path
+                    if execution_result.managed_session_id is not None:
+                        resolved_harness_session_id = execution_result.managed_session_id
+                    with suppress(Exception):
+                        lifecycle_service.record_exited(
+                            primary_spawn_id,
+                            exit_code=exit_code,
+                        )
+            except KeyboardInterrupt:
+                # SIGINT that reaches Meridian is a cancel: record what the shell will see.
+                exit_code = signal_to_exit_code(signal.SIGINT)
+                cancelled = True
+                raise
+            except NativeIdentityError as exc:
+                identity_error = exc
+                exit_code = 1
+            except LaunchCancelledError as exc:
+                exit_code = exc.exit_code
+                cancelled = True
+            except Exception as exc:
+                launch_failure = str(exc) or type(exc).__name__
+                raise
+            finally:
+                # Hold the mask from here through the terminal write: the exit path and the
+                # recorded outcome are decided in this block, and a signal between them would
+                # leave the spawn reading as crashed. A signal it defers is a cancel.
+                with signal_coordinator().mask_termination():
+                    try:
+                        outcome = primary.conclude_identity(
+                            harness_adapter,
+                            context=runtime_context,
+                            child_env=child_env,
+                            child_cwd=launch_child_cwd,
+                            pid=native_primary_tui_pid,
+                            started=(
+                                native_primary_tui_pid is not None
+                                or (native_run is not None and native_run.has_connected)
+                            ),
+                            started_at_epoch=primary_started_epoch or None,
+                            prior_error=identity_error,
+                            prior_error_phase=identity_error_phase,
+                            facts=facts,
+                            probe_turn=True,
+                        )
+                        if outcome is not None:
+                            identity_error = outcome.error
+                            resolved_harness_session_id = outcome.harness_session_id or ""
+                            turn_observed = outcome.turn_observed
+                        deferred_signal = signal_coordinator().deferred_signal()
+                        if deferred_signal is not None and not cancelled:
+                            exit_code = signal_to_exit_code(deferred_signal)
+                            cancelled = True
+                        if identity_error is not None:
+                            exit_code = 1
+                        # A plugin-held row nothing adopted never held a conversation:
+                        # remove it instead of finishing it.
+                        discarded = plugin_ports is not None and primary.discard_unadopted()
+                        if not discarded:
+                            exit_code = primary.complete(
+                                exit_code=exit_code,
+                                extraction=(
+                                    primary.extract(
+                                        harness_adapter.id,
+                                        facts=facts,
+                                        policy=runtime_context.resolved_request.launch_policy_snapshot,
+                                    )
+                                    if primary.launch is not None and plugin_ports is None
+                                    else None
+                                ),
+                                started_monotonic=primary_started,
+                                cancellation_observed=cancelled,
+                                identity_error=identity_error,
+                                launch_failure=launch_failure,
+                            )
+                        if write_native_primary_metadata and launch is not None:
+                            _write_native_primary_metadata(
+                                launch=launch,
+                                command=native_primary_metadata_command,
+                                launch_cwd=launch_child_cwd,
+                                launcher_pid=os.getpid(),
+                                tui_pid=native_primary_tui_pid,
+                                activity="finalizing",
+                                started_at_epoch=(
+                                    primary_started_epoch if primary_started_epoch > 0 else None
+                                ),
+                                ended_at_epoch=time.time(),
+                                exit_code=exit_code,
+                                harness_session_id=resolved_harness_session_id,
+                                runtime_metadata=native_primary_runtime_metadata,
+                            )
+                    finally:
+                        if primary_spawn_id is not None:
+                            try:
+                                harness_adapter.cleanup_prelaunch(
+                                    runtime_root=runtime_root,
+                                    spawn_id=primary_spawn_id,
+                                    chat_id=chat_id,
+                                    state=prelaunch_state,
+                                )
+                            except Exception:
+                                logger.warning(
+                                    "Failed to clean up adapter prelaunch state for primary spawn",
+                                    exc_info=True,
+                                )
+    except FileNotFoundError:
+        logger.debug("Harness command not found", exc_info=True)
+        exit_code = 2
+
+    outcome_chat_id = chat_id
+    outcome_spawn_id = primary_spawn_id
+    if plugin_ports is not None:
+        if plugin_chats is not None and len(plugin_chats) == 1:
+            outcome_chat_id = plugin_chats[0]
+            # The plugin held another chat's row (a reopened conversation): this row is not
+            # the one to resume.
+            if outcome_chat_id != chat_id:
+                outcome_spawn_id = None
+        else:
+            outcome_chat_id = None
+            outcome_spawn_id = None
+
+    return ProcessOutcome(
+        command=command,
+        exit_code=exit_code,
+        chat_id=outcome_chat_id,
+        primary_spawn_id=outcome_spawn_id,
+        primary_started=primary_started,
+        primary_started_epoch=primary_started_epoch,
+        primary_started_local_iso=primary_started_local_iso,
+        resolved_harness_session_id=resolved_harness_session_id,
+        turn_observed=turn_observed,
+        launcher_diagnostics_path=launcher_diagnostics_path,
+        warning=plugin_warning or "\n".join(facts.warnings) or None,
+    )
+
+
+__all__ = [
+    "PrimaryExecutionResult",
+    "PrimaryProcessResult",
+    "ProcessOutcome",
+    "run_harness_process",
+    "run_primary_attach",
+    "run_primary_process_with_capture",
+]

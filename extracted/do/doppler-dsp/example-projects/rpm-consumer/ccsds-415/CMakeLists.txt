@@ -13,17 +13,34 @@ project(doppler_ccsds_415 CXX)
 #
 # Static only: doppler::doppler-static carries what the archive needs (libm,
 # Threads), so the link line names nothing else.
+#
+# Not REQUIRED: the message below says what to do, where find_package's own
+# lists the names and paths it tried. install-deps.sh reads the version here.
 # <!-- doc-version:start -->
-find_package(doppler 0.95.0 REQUIRED)
+set(DOPPLER_NEEDED 0.96.0)
+find_package(doppler ${DOPPLER_NEEDED} QUIET)
 # <!-- doc-version:end -->
+if(NOT doppler_FOUND)
+    set(seen "${doppler_CONSIDERED_VERSIONS}")
+    list(REMOVE_DUPLICATES seen)
+    list(JOIN seen ", " seen)
+    if(NOT seen)
+        message(FATAL_ERROR "doppler's RPM, libdoppler-dsp-devel, is not "
+                            "installed. Run `./install-deps.sh`.")
+    endif()
+    message(FATAL_ERROR "The installed doppler is ${seen}, and this project "
+                        "needs ${DOPPLER_NEEDED}. Run `./install-deps.sh`, "
+                        "or get the project of your version.")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # The run both front ends drive: the scene, the receiver, the capture, the
-# checks.
-add_library(ccsds415_run STATIC run.cpp)
+# checks. scene.cpp makes the signal, cli.cpp is their options,
+# report.cpp what they print.
+add_library(ccsds415_run STATIC run.cpp scene.cpp cli.cpp report.cpp)
 target_link_libraries(ccsds415_run PUBLIC doppler::doppler-static)
 
 add_executable(ccsds415 main.cpp)
@@ -43,6 +60,10 @@ if(ftxui_FOUND AND ftxui_VERSION VERSION_LESS 5)
     set(ftxui_FOUND FALSE)
 endif()
 if(NOT ftxui_FOUND AND CCSDS415_FETCH_FTXUI)
+    # Newer CMakes warn unless told which time an unpacked file gets.
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
     include(FetchContent)
     FetchContent_Declare(ftxui
         URL https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v7.0.3.tar.gz
@@ -59,5 +80,5 @@ if(ftxui_FOUND)
         ftxui::component ftxui::dom ftxui::screen)
 else()
     message(STATUS "ccsds415-tui not built: no FTXUI 5 or later found "
-                   "(install ftxui-devel, or -DCCSDS415_FETCH_FTXUI=ON)")
+                   "(run `./install-deps.sh --tui`)")
 endif()

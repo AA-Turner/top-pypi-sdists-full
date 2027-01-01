@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Output formatting of the result dumper (lib/core/dump.py) and the SQLite
@@ -20,6 +20,7 @@ without an end-to-end scan.
 import io
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -35,6 +36,7 @@ from lib.core.data import conf, kb
 from lib.core.dump import Dump
 from lib.core.enums import DUMP_FORMAT
 from lib.core.replication import Replication
+from lib.core.settings import METADB_SUFFIX
 
 
 # --- console-rendering tests (no files): capture every Dump._write line --------------------------
@@ -209,6 +211,31 @@ class TestDbTablesCount(_CaptureCase):
         self.assertIn("100", out)
 
 
+class TestTablesLayout(_CaptureCase):
+    def test_current_database_label(self):
+        db = "Firebird%s" % METADB_SUFFIX
+        self.d.dbTables({db: ["users"]})
+        self.d.dbTablesCount({db: {5: ["users"]}})
+        self.assertEqual(self.text().count("Database: <current>\n"), 2)
+
+    def test_quoted_database_name(self):
+        saved = kb.forcedDbms
+        try:
+            Backend.forceDbms("MySQL")
+            self.d.dbTables({"`test-db`": ["users"]})
+            self.d.dbTablesCount({"`test-db`": {5: ["users"]}})
+            self.assertEqual(self.text().count("Database: test-db\n"), 2)
+        finally:
+            kb.forcedDbms = saved
+
+    def test_wide_and_unknown_counts(self):
+        self.d.dbTablesCount({"testdb": {1234567890: ["big"], 5: ["small"]}})
+        self.assertEqual(len(set(len(_) for _ in self.lines[1:-1])), 1, self.text())
+
+        self.d.dbTablesCount({"testdb": {None: ["foobar"]}})
+        self.assertIn("| foobar | Unknown |", self.text())
+
+
 class TestUserSettings(_CaptureCase):
     def test_privileges_listed_with_admin_flag(self):
         # userSettings accepts (settingsDict, adminsSet); admins get an "(administrator)" tag
@@ -264,6 +291,36 @@ class _FileDumpCase(unittest.TestCase):
             return f.read()
 
 
+class TestLogFile(unittest.TestCase):
+    def test_multiple_targets(self):
+        saved = [(_, conf.get(_)) for _ in ("outputPath", "noLogging", "flushSession", "api", "threads")], kb.dataOutputFlag
+        directory = tempfile.mkdtemp(prefix="sqlmap-dumpfmt-test")
+        d = Dump()
+        try:
+            conf.noLogging = conf.flushSession = conf.api = False
+            handles = []
+            for name in ("first", "second"):
+                conf.outputPath = os.path.join(directory, name)
+                os.mkdir(conf.outputPath)
+                d.setOutputFile()
+                handles.append(d._outputFP)
+                kb.dataOutputFlag = False
+                d._write(name, console=False)
+                self.assertTrue(kb.dataOutputFlag)
+            self.assertTrue(handles[0].closed)
+            d.flush()
+            for name in ("first", "second"):
+                with open(os.path.join(directory, name, "log")) as f:
+                    self.assertEqual(f.read(), "%s\n" % name)
+        finally:
+            if d._outputFP:
+                d._outputFP.close()
+            for key, value in saved[0]:
+                conf[key] = value
+            kb.dataOutputFlag = saved[1]
+            shutil.rmtree(directory)
+
+
 class TestCsvDump(_FileDumpCase):
     def _sample(self):
         return _PlainOrderedDict([
@@ -301,10 +358,107 @@ class TestCsvDump(_FileDumpCase):
         row = [l for l in content.splitlines() if l.strip()][1]
         self.assertEqual(row.split(","), ["NULL", "<blank>", "x"])
 
+    def test_long_names(self):
+        # name longer than what a file system allows must not abort the whole dump
+        conf.dumpFormat = DUMP_FORMAT.CSV
+        for suffix in ("a", "b"):
+            self.d.dbTableValues(_PlainOrderedDict([
+                ("__infos__", {"count": 1, "db": u"\u4e2d" * 128, "table": u"\u6587" * 127 + suffix}),
+                ("id", {"length": 2, "values": ["1"]}),
+            ]))
+        directory = os.path.join(self.tmp, os.listdir(self.tmp)[0])
+        self.assertEqual(len(os.listdir(directory)), 2)
+
     def test_custom_delimiter(self):
         conf.csvDel = ";"
         content = self._dump(self._sample(), DUMP_FORMAT.CSV, "csv")
         self.assertEqual(content.splitlines()[0].split(";"), ["id", "name"])
+
+    def test_requested_order_of_columns(self):
+        # e.g. -C name,id
+        for col, expected in (("name,id", "name,id"), ("id,name", "id,name"), (None, "id,name")):
+            conf.col = col
+            self.assertEqual(self._dump(self._sample(), DUMP_FORMAT.CSV, "csv").splitlines()[0], expected)
+
+    def test_quoted_names(self):
+        # Note: quotes are used only inside of the queries
+        def _run(fmt, column="`first name`"):
+            conf.dumpFormat = fmt
+            self.d.dbTableValues(_PlainOrderedDict([("__infos__", {"count": 1, "db": "`test-db`", "table": "`user-data`"}), (column, {"length": 10, "values": ["foo"]})]))
+
+        conf.limitStart, conf.limitStop, conf.csvDel = 1, 1, ";"
+        for _ in range(2):
+            for fmt in (DUMP_FORMAT.CSV, DUMP_FORMAT.SQLITE):
+                _run(fmt)
+
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["test_db", "test_db.sqlite3"])
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "test_db")), ["user_data.csv"])     # Note: second one is being appended
+        with io.open(os.path.join(self.tmp, "test_db", "user_data.csv"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "first name\nfoo\nfoo\n")
+
+        connection = sqlite3.connect(os.path.join(self.tmp, "test_db.sqlite3"))
+        try:
+            self.assertEqual(connection.execute('SELECT "first name" FROM "user-data"').fetchall(), [("foo",), ("foo",)])
+        finally:
+            connection.close()
+
+        for column in ('`a;"b"`', "`a<b`"):     # Note: header has to be recognized in its written (i.e. escaped) form
+            for fmt, ext in ((DUMP_FORMAT.CSV, "csv"), (DUMP_FORMAT.HTML, "html")):
+                for _ in range(2):
+                    _run(fmt, column)
+                with io.open(os.path.join(self.tmp, "test_db", "user_data.%s" % ext), encoding="utf-8") as f:
+                    self.assertEqual(f.read().count("foo"), 2)
+
+    def test_append_only_under_same_header(self):
+        # rows of some other column(s) (e.g. later --start/--stop run with different -C) must not land under the existing header
+        conf.limitStart, conf.limitStop = 1, 2
+        for fmt, ext in ((DUMP_FORMAT.CSV, "csv"), (DUMP_FORMAT.HTML, "html")):
+            self._dump(self._sample(), fmt, ext)
+            content = self._dump(self._sample(), fmt, ext)
+            self.assertEqual(content.count("luther"), 2)
+
+            other = self._sample()
+            other["secret"] = other.pop("name")
+            content = self._dump(other, fmt, ext)
+            self.assertIn("secret", content)
+            self.assertEqual(content.count("luther"), 1)
+            with io.open("%s.1" % self._path(other, ext), encoding="utf-8") as f:   # previous content is kept
+                self.assertEqual(f.read().count("luther"), 2)
+
+    def test_append_only_to_the_same_table(self):
+        # e.g. database 'a b' and 'a-b' are sharing the directory
+        conf.limitStart = conf.limitStop = 1
+        for db, column, value in (("a b", "x", "1"), ("a-b", "y", "2"), ("a-b", "y", "3")):
+            conf.dumpFormat = DUMP_FORMAT.CSV
+            self.d.dbTableValues(_PlainOrderedDict([("__infos__", {"count": 1, "db": db, "table": "t"}), (column, {"length": 1, "values": [value]})]))
+        contents = []
+        for name in ("t.csv", "t.csv.1"):
+            with io.open(os.path.join(self.tmp, "a_b", name), encoding="utf-8") as f:
+                contents.append(f.read())
+        self.assertEqual(contents, ["y\n2\n3\n", "x\n1\n"])
+
+
+class TestFullDisk(_FileDumpCase):
+    def test_failure_is_reported_once(self):
+        if not os.path.exists("/dev/full"):
+            self.skipTest("/dev/full needed")
+
+        from lib.core import dump
+
+        messages = {"info": [], "error": []}
+        saved = dump.openFile, dump.logger.info, dump.logger.error
+        try:
+            dump.openFile = lambda *args, **kwargs: saved[0]("/dev/full", "w", buffering=1024)
+            dump.logger.info, dump.logger.error = messages["info"].append, messages["error"].append
+            for fmt in (DUMP_FORMAT.CSV, DUMP_FORMAT.HTML, DUMP_FORMAT.JSONL):
+                del messages["error"][:]
+                conf.dumpFormat = fmt
+                self.d.dbTableValues({"__infos__": {"count": 500, "db": "testdb", "table": "t"}, "id": {"length": 2, "values": ["x" * 20] * 500}})
+                self.assertEqual(len(messages["error"]), 2, messages["error"][:5])
+                self.assertIn("not (completely) dumped", messages["error"][-1])
+            self.assertFalse(any("dumped to" in _ for _ in messages["info"]))
+        finally:
+            dump.openFile, dump.logger.info, dump.logger.error = saved
 
 
 class TestHtmlDump(_FileDumpCase):
@@ -368,6 +522,52 @@ class TestSqliteDump(_FileDumpCase):
             self.assertEqual(types["name"], "TEXT")
         finally:
             conn.close()
+
+    def test_conflicting_identifiers(self):
+        # SQLite's identifiers are case-insensitive, while those starting with 'sqlite_' are reserved
+        def _dump(db, table, value):
+            self.d.dbTableValues(_PlainOrderedDict([
+                ("__infos__", {"count": 1, "db": db, "table": table}),
+                ("Name", {"length": 4, "values": [value]}),
+                ("name", {"length": 4, "values": [value.upper()]}),
+            ]))
+
+        conf.dumpFormat = DUMP_FORMAT.SQLITE
+        conf.dumpFile = os.path.join(self.tmp, "all.sqlite3")
+        _dump("db1", "users", "foo")
+        _dump("db1", "Users", "bar")
+        _dump("db2", "users", "baz")
+        _dump("db1", "sqlite_sequence", "seq")
+        _dump("db1", "users", "foo")
+
+        import sqlite3
+        conn = sqlite3.connect(conf.dumpFile)
+        try:
+            names = [_[0] for _ in conn.execute("SELECT name FROM sqlite_master ORDER BY name")]
+            self.assertEqual(len(names), 4)
+            self.assertEqual(sorted(conn.execute('SELECT * FROM "%s"' % _).fetchall() for _ in names), [[("bar", "BAR")], [("baz", "BAZ")], [("foo", "FOO")], [("seq", "SEQ")]])
+        finally:
+            conn.close()
+
+    def test_ranges_are_kept(self):
+        # e.g. --start=1 --stop=2 followed by --start=3 --stop=4
+        def _dump(values, column="id", start=1):
+            conf.dumpFormat = DUMP_FORMAT.SQLITE
+            conf.limitStart = start
+            Dump().dbTableValues({"__infos__": {"count": len(values), "db": "testdb", "table": "users"}, column: {"length": 9, "values": values}})
+            connection = sqlite3.connect(os.path.join(conf.dumpPath, "testdb.sqlite3"))
+            try:
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0], 1)
+                return [_[0] for _ in connection.execute("SELECT * FROM users")]
+            finally:
+                connection.close()
+
+        self.assertEqual(_dump(["1", "2"]), [1, 2])
+        self.assertEqual(_dump(["3"]), [1, 2, 3])
+        self.assertEqual(_dump(["007", "a\\\\b"]), ["1", "2", "3", "007", "a\\b"])
+        self.assertEqual(_dump([" "]), ["1", "2", "3", "007", "a\\b", None])
+        self.assertEqual(_dump(["x"], column="name"), ["x"])
+        self.assertEqual(_dump(["y"], column="name", start=None), ["y"])
 
     def test_non_roundtrip_numbers_stay_text(self):
         # Values that look numeric but would be silently rewritten by SQLite's INTEGER/REAL
@@ -470,6 +670,25 @@ class TestReplication(unittest.TestCase):
         self.assertEqual(str(Replication.TEXT), "TEXT")
         self.assertEqual(str(Replication.INTEGER), "INTEGER")
         self.assertIn("DataType", repr(Replication.REAL))
+
+
+class TestWindowsReservedNames(_FileDumpCase):
+    def test_device_names_not_used(self):
+        import lib.core.dump as dump
+
+        saved, dump.IS_WIN = dump.IS_WIN, True
+
+        try:
+            for fmt in (DUMP_FORMAT.CSV, DUMP_FORMAT.SQLITE):
+                conf.dumpFormat = fmt
+                self.d.dbTableValues({"__infos__": {"count": 1, "db": "aux", "table": "nul"}, "id": {"length": 2, "values": ["1"]}})
+        finally:
+            dump.IS_WIN = saved
+
+        names = sorted(name for _, dirs, files in os.walk(self.tmp) for name in dirs + files)
+        self.assertEqual(len(names), 3)
+        for name in names:
+            self.assertNotIn(name.split('.')[0], ("aux", "nul"))
 
 
 if __name__ == "__main__":

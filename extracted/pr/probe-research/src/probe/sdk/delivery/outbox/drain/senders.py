@@ -248,7 +248,8 @@ class DrainSendersMixin:
             if isinstance(self.clients.get(key), CredentialNotHere):
                 # A fresh instance: re-raising one object grows its traceback per op.
                 held = self.clients[key]
-                raise type(held)(str(held), permanent=held.permanent)
+                raise type(held)(str(held), permanent=held.permanent, is_scope_refused=held.is_scope_refused,
+                                 is_key_refused=held.is_key_refused)
             if key not in self.clients:
                 self._build_client(context, key, asked, stamp, stamped_fp, ingest)
         return self.clients[key]
@@ -286,7 +287,7 @@ class DrainSendersMixin:
                 is_kept = self.options.should_use_kept_keys and is_own_key(self.journal.outbox_root, stamped_fp)
                 next_step = OWN_KEY_REFUSED if is_kept else make_own_key_hint(variables, server=get_other_server(asked))
             else:
-                next_step = f"it waits for a new sign-in ({SIGN_IN_HINT}), or for the process that holds that credential"
+                next_step = f"it waits for a new sign-in, or for the process that holds that credential. To sign in, {SIGN_IN_HINT}"
             is_scope_only = bool(
                 stamped_fp
                 and stamped_fp not in self.credential_refused_now
@@ -295,6 +296,7 @@ class DrainSendersMixin:
             raise CredentialUnconfirmed(
                 f"its credential was refused by the API at {refused_at}; {next_step}",
                 is_scope_refused=is_scope_only,
+                is_key_refused=not is_scope_only,  # a key that only lacks a permission still sends other runs' writes
             )
 
     def _refuse_adopted_route(self, op: dict | None, stamped_fp, ingest: bool, asked) -> None:
@@ -335,7 +337,8 @@ class DrainSendersMixin:
                 if login_refused:
                     raise CredentialUnconfirmed(
                         f"adopted by the login stored here, which the API refused at "
-                        f"{login_refused}; it waits for a new sign-in ({SIGN_IN_HINT})"
+                        f"{login_refused}; it waits for a new sign-in: {SIGN_IN_HINT}",
+                        is_key_refused=True,
                     )
             account = self.accounts.get((stamp or {}).get("fingerprint") or "")
             adopted = None if ingest or not stamped_fp else self._get_adoption(stamped_fp)

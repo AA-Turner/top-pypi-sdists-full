@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 The DNS server used for DNS-exfiltration (lib/request/dns.py): raw packet parsing
@@ -204,6 +204,12 @@ class TestDNSServerRoundTrip(unittest.TestCase):
         self.assertIsNone(self.srv.pop("zzz", "yyy"))                 # wrong boundaries
         self.assertIsNotNone(self.srv.pop("aaa", "bbb"))             # correct boundaries
         self.assertIsNone(self.srv.pop("aaa", "bbb"))               # consumed only once
+
+    def test_pop_of_non_ascii_name(self):
+        with self.srv._lock:
+            self.srv._requests.append(b"aaa.caf\xc3z\xe9.bbb.exfil.test.")
+        popped = self.srv.pop("aaa", "bbb")                          # used to raise UnicodeDecodeError
+        self.assertTrue(popped.startswith("aaa.caf") and popped.endswith(".bbb.exfil.test."))
 
     def test_non_a_query_type_still_recorded(self):
         # a DBMS resolver may emit AAAA (28) / TXT (16) lookups - the exfiltrated name is in the
@@ -834,6 +840,75 @@ class TestInteractshHTTPRequests(unittest.TestCase):
         out = client.httpRequests()
         names = [name for r in out for name in r["query-param-names"]]
         self.assertEqual(set(names), {"deadbeef", "cafebabe"})
+
+
+class TestInteractshOwnServer(unittest.TestCase):
+    """Private OOB token (and relaxed TLS) belongs only to an own (non-public) server"""
+
+    def _client(self, server, token="s3cr3t"):
+        import lib.request.interactsh as interactsh
+        orig = interactsh._HAS_CRYPTO
+        interactsh._HAS_CRYPTO = False     # stop right after the token/server logic (no network)
+        try:
+            return interactsh.Interactsh(server=server, token=token)
+        finally:
+            interactsh._HAS_CRYPTO = orig
+
+    def test_own_server_keeps_token(self):
+        client = self._client("https://oob.example.com/")
+        self.assertTrue(client._ownServer)
+        self.assertEqual(client.token, "s3cr3t")
+
+    def test_public_pool_server_drops_token(self):
+        for server in ("oast.fun", "https://OAST.PRO"):
+            client = self._client(server)
+            self.assertFalse(client._ownServer, server)
+            self.assertIsNone(client.token, server)
+
+    def test_no_server_drops_token(self):
+        client = self._client(None)
+        self.assertFalse(client._ownServer)
+        self.assertIsNone(client.token)
+
+
+class TestInteractshCryptoImport(unittest.TestCase):
+    """Debian/Kali ship pycryptodome only as 'Cryptodome', while a broken installation must not crash the run (#6218)"""
+
+    def _hasCrypto(self, available, error):
+        import types
+        from lib.request import interactsh
+        from thirdparty.six.moves import builtins
+
+        original = builtins.__import__
+
+        def _import(name, *args, **kwargs):
+            root = name.split('.')[0]
+            if root in ("Crypto", "Cryptodome"):
+                if root != available:
+                    raise error
+                module = types.ModuleType("fake")
+                module.AES = module.PKCS1_OAEP = module.SHA256 = module.RSA = root
+                return module
+            return original(name, *args, **kwargs)
+
+        with open(interactsh.__file__.replace(".pyc", ".py"), "rb") as f:
+            code = compile(f.read(), "interactsh.py", "exec")
+
+        namespace = {"__name__": "interactsh_test"}
+        builtins.__import__ = _import
+        try:
+            exec(code, namespace)
+        finally:
+            builtins.__import__ = original
+        return namespace["hasCrypto"]()
+
+    def test_either_package_name(self):
+        self.assertTrue(self._hasCrypto("Cryptodome", ImportError()))
+        self.assertTrue(self._hasCrypto("Crypto", ImportError()))
+
+    def test_unusable_package(self):
+        self.assertFalse(self._hasCrypto(None, ImportError()))
+        self.assertFalse(self._hasCrypto(None, ValueError("multiple declarations of function SHA256_init")))
 
 
 if __name__ == "__main__":

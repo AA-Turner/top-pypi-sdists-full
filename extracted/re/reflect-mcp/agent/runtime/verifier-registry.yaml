@@ -1,0 +1,21 @@
+# CWT Verifier Registry
+# Spec: spec.verifier-dispatch~157d0793 (S2cwt)
+# Format: families list; each entry: family_slug, working_tracks, verifier_track
+#
+# INV-VERIFIER-NO-SELF-CERT: no verifier_track may appear in any
+#   family's working_tracks (global bipartite partition)
+# INV-REGISTRY-UNIQUENESS: family_slug unique; each working_track
+#   in at most one family
+
+families:
+  - family_slug: cleanbook
+    working_tracks:
+      - cleanbook-saas
+    verifier_track: cleanbook-verifier
+    notes: >
+      Playwright behavioral verifier for cleanbook deployments.
+      Probes staging (e1.cleanbook.app) and production (cleanbook.app)
+      for auth, session, routing, and upload correctness.
+      Both tracks run on the same Claude model family (Anthropic) —
+      independence is structural (separate wake, no shared context),
+      not model-family. See spec FR1 soft diversity note.

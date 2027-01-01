@@ -415,7 +415,7 @@ def _find_settings_for_op(
         # Logged out since: park until a sign-in, as an unstamped op would, but never hand
         # this op to an environment token instead.
         raise errors.AuthError(
-            f"no stored credential for context {name or '<default>'} ({SIGN_IN_HINT})"
+            f"no stored credential for context {name or '<default>'}: {SIGN_IN_HINT}"
         )
     # The stored login outranks the environment field by field in `_settings_for`; a field the
     # login does not store must not be filled from someone else's environment either.

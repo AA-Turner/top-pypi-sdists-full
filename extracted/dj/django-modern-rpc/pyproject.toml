@@ -1,0 +1,221 @@
+[project]
+name = "django-modern-rpc"
+version = "2.2.0"
+description = "Simple and powerful RPC server for your Django project"
+license = "MIT"
+license-files = ["LICENSE.txt"]
+readme = "README.md"
+classifiers = [
+    "Programming Language :: Python",
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Web Environment",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Framework :: Django",
+    "Framework :: Django :: 4.2",
+    "Framework :: Django :: 5.0",
+    "Framework :: Django :: 5.1",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "django >= 4.2",
+    "defusedxml >= 0.7.1",
+    "typing-extensions >= 4.14.0",
+]
+
+[[project.authors]]
+name = "Antoine Lorence"
+email = "antoine.lorence@gmail.com"
+
+[project.urls]
+Repository = "https://github.com/alorence/django-modern-rpc"
+Documentation = "https://django-modern-rpc.readthedocs.io"
+Changelog = "https://github.com/alorence/django-modern-rpc/blob/main/CHANGELOG.md"
+Issues = "https://github.com/alorence/django-modern-rpc/issues"
+Demo = "https://modernrpc.fly.dev"
+
+[project.optional-dependencies]
+docutils = ["docutils"]
+markdown = ["markdown"]
+orjson = ["orjson"]
+msgspec = ["msgspec"]
+ujson = ["ujson"]
+simplejson = ["simplejson"]
+rapidjson = ["python-rapidjson"]
+xmltodict = ["xmltodict"]
+lxml = ["lxml"]
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+default-groups = [
+    "dev",
+    "tests",
+]
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = "modernrpc"
+
+[[tool.uv.index]]
+name = "testpypi"
+url = "https://test.pypi.org/simple/"
+publish-url = "https://test.pypi.org/legacy/"
+explicit = true
+
+[tool.pytest]
+testpaths = ["tests"]
+python_files = [
+    "test_*.py",
+    "bench_*.py",
+]
+addopts = [
+    "--benchmark-autosave",
+    "--benchmark-disable",
+]
+DJANGO_SETTINGS_MODULE = "tests.project.settings"
+FAIL_INVALID_TEMPLATE_VARS = true
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+
+[tool.coverage.run]
+branch = true
+parallel = true
+source = ["modernrpc/"]
+omit = ["modernrpc/apps.py"]
+
+[tool.coverage.report]
+exclude_also = [
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+]
+
+[tool.pyrefly]
+search-path = ["tests/"]
+python-version = "3.10"
+preset = "strict"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.format]
+line-ending = "lf"
+quote-style = "double"
+
+[tool.ruff.lint]
+extend-select = [
+    "F",
+    "E",
+    "W",
+    "C90",
+    "I",
+    "UP",
+    "YTT",
+    "ASYNC",
+    "S",
+    "B",
+    "A",
+    "C4",
+    "T10",
+    "DJ",
+    "EXE",
+    "FA",
+    "ICN",
+    "PIE",
+    "T20",
+    "PYI",
+    "PT",
+    "Q",
+    "RSE",
+    "RET",
+    "SLF",
+    "SLOT",
+    "SIM",
+    "TID",
+    "TCH",
+    "INT",
+    "PTH",
+    "ERA",
+    "PGH",
+    "PLC",
+    "PLE",
+    "PLW",
+    "FLY",
+    "AIR",
+    "PERF",
+    "LOG",
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "S",
+    "DTZ",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+
+[dependency-groups]
+dev = [
+    "ruff ~= 0.16",
+    "jsonrpcclient ~= 4.0.3",
+    "requests",
+    "docutils >= 0.19",
+    "markdown >= 3.5",
+    "orjson >= 3.10",
+    "msgspec >= 0.19",
+    "ujson >= 5.0",
+    "simplejson >= 3.19",
+    "python-rapidjson >= 1.20",
+    "xmltodict >= 1.0",
+    "lxml >= 5.3",
+]
+tests = [
+    "pytest",
+    "pytest-django",
+    "pytest-sugar",
+    "pytest-cov",
+    "pytest-xdist",
+    "pytest-benchmark >= 4.0.0",
+    "pytest-asyncio",
+]
+type-checking = [
+    "pyrefly>=1.4.1",
+    "django-stubs",
+    "lxml-stubs",
+    "types-defusedxml",
+    "types-docutils",
+    "types-markdown",
+    "types-requests",
+    "types-simplejson",
+    "types-xmltodict",
+    "types-ujson",
+]
+docs = [
+    "sphinx >= 6.2; python_version < '3.11'",
+    "sphinx >= 8.2; python_version >= '3.11'",
+    "sphinx-book-theme >= 1.1.0",
+    "sphinx-autobuild",
+    "sphinx-design >= 0.5.0",
+    "sphinx-inline-tabs >= 2025.12.21.14",
+    "myst-parser",
+]

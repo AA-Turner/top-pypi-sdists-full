@@ -204,6 +204,21 @@ typedef struct
   jm_inflight_t _jm_inflight;            /* gh-2272: GIL-free calls running */
 } SampleClockObject;
 
+/* An instance whose __init__ has not succeeded is closed: every method and
+   getter already refuses a closed handle, where a zeroed one passed a NULL
+   to C. `tp_init` opens it. */
+static PyObject *
+SampleClock_new (PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+  (void)args;
+  (void)kwds;
+  SampleClockObject *self = (SampleClockObject *)type->tp_alloc (type, 0);
+  if (!self)
+    return NULL;
+  self->closed = 1;
+  return (PyObject *)self;
+}
+
 static int
 SampleClock_init (SampleClockObject *self, PyObject *args, PyObject *kwds)
 {
@@ -287,6 +302,10 @@ SampleClock_pace (SampleClockObject *self, PyObject *args, PyObject *kwds)
     r = dp_sample_clock_pace (self->h, count);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      return NULL;
+    }
   return PyFloat_FromDouble (r);
 }
 
@@ -553,6 +572,19 @@ SampleClock_close (SampleClockObject *self, PyObject *Py_UNUSED (ignored))
   Py_RETURN_NONE;
 }
 
+static PyObject *
+SampleClock_enter (SampleClockObject *self, PyObject *Py_UNUSED (ignored))
+{
+  Py_INCREF (self);
+  return (PyObject *)self;
+}
+
+static PyObject *
+SampleClock_exit (SampleClockObject *self, PyObject *args)
+{
+  (void)args;
+  return SampleClock_close (self, NULL);
+}
 static void
 SampleClock_dealloc (SampleClockObject *self)
 {
@@ -670,6 +702,31 @@ static PyMethodDef SampleClock_methods[] = {
     "taken, close() only marks it closed: the teardown waits until the last "
     "borrower lets go (gh-2346), so a file or socket it holds is not released "
     "here, and a status the close function would report is not raised." },
+  { "__enter__", (PyCFunction)SampleClock_enter, METH_NOARGS,
+    "Enter a context manager, returning this object.\n"
+    "\n"
+    "Lets a SampleClock be used in a `with` statement so its C resources are\n"
+    "released deterministically on exit rather than at collection time.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "SampleClock\n"
+    "    This same object, not a copy.\n" },
+  { "__exit__", (PyCFunction)SampleClock_exit, METH_VARARGS,
+    "Exit a context manager, releasing the SampleClock.\n"
+    "\n"
+    "Equivalent to calling `close()`. Returns ``None``, so an exception\n"
+    "raised inside the `with` body propagates normally; this never\n"
+    "suppresses one.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "exc_type : object | None\n"
+    "    Exception class, or None. Ignored.\n"
+    "exc : object | None\n"
+    "    Exception instance, or None. Ignored.\n"
+    "tb : object | None\n"
+    "    Traceback object, or None. Ignored.\n" },
   { NULL, NULL, 0, NULL }
 };
 
@@ -677,7 +734,7 @@ static PyTypeObject SampleClockType = {
   PyVarObject_HEAD_INIT (NULL, 0).tp_name = "doppler.wfm.SampleClock",
   .tp_basicsize                           = sizeof (SampleClockObject),
   .tp_flags                               = Py_TPFLAGS_DEFAULT,
-  .tp_new                                 = PyType_GenericNew,
+  .tp_new                                 = SampleClock_new,
   .tp_init                                = (initproc)SampleClock_init,
   .tp_dealloc                             = (destructor)SampleClock_dealloc,
   .tp_getset                              = SampleClock_getset,

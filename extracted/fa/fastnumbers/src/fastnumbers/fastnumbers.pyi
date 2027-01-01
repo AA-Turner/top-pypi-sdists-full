@@ -1,17 +1,15 @@
-from builtins import float as pyfloat
-from builtins import int as pyint
-from collections.abc import Iterable, Iterator, Sequence
+from builtins import float as pyfloat, int as pyint
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import (
     Any,
-    Callable,
     Literal,
+    NewType,
+    TypeAlias,
     TypeVar,
     overload,
 )
 
-from typing_extensions import Protocol, TypeAlias
-
-from . import ALLOWED_T, DISALLOWED_T, INPUT_T, NUMBER_ONLY_T, RAISE_T, STRING_ONLY_T
+from typing_extensions import Protocol
 
 __version__: str
 
@@ -24,27 +22,42 @@ class HasInt(Protocol):
 class ItWillFloat(Protocol):
     def __float__(self) -> pyfloat: ...
 
-InputType: TypeAlias = (
-    pyint
-    | pyfloat
-    | ItWillFloat
-    | HasIndex
-    | HasInt
-    | str
-    | bytes
-    | bytearray
-    | memoryview[pyint]
-)
-AnyInputType = TypeVar("AnyInputType")
-QueryInputType = TypeVar("QueryInputType")
+ALLOWED_T = NewType("ALLOWED_T", object)
+DISALLOWED_T = NewType("DISALLOWED_T", object)
+INPUT_T = NewType("INPUT_T", object)
+RAISE_T = NewType("RAISE_T", object)
+STRING_ONLY_T = NewType("STRING_ONLY_T", object)
+NUMBER_ONLY_T = NewType("NUMBER_ONLY_T", object)
 
-NumInputType = TypeVar("NumInputType", pyint, pyfloat, ItWillFloat, HasIndex, HasInt)
-StrInputType = TypeVar("StrInputType", str, bytes, bytearray | memoryview[pyint])
-IntBaseType = TypeVar("IntBaseType", pyint, HasIndex)
+ALLOWED: ALLOWED_T
+DISALLOWED: DISALLOWED_T
+INPUT: INPUT_T
+RAISE: RAISE_T
+STRING_ONLY: STRING_ONLY_T
+NUMBER_ONLY: NUMBER_ONLY_T
+
+InputType: TypeAlias = pyint | pyfloat | str | bytes | bytearray | memoryview[pyint]
+IntInputType: TypeAlias = InputType | HasIndex | HasInt
+FloatInputType: TypeAlias = InputType | HasIndex | ItWillFloat
+IntBaseType: TypeAlias = pyint | HasIndex | HasInt
+NumInputType: TypeAlias = pyint | pyfloat
+StrInputType: TypeAlias = str | bytes | bytearray | memoryview[pyint]
+StrFloatInputType: TypeAlias = StrInputType | pyfloat
+
+AnyInputT = TypeVar("AnyInputT")
+OutputT = TypeVar("OutputT")
+QueryInputT = TypeVar("QueryInputT")
+IntInputT = TypeVar("IntInputT", bound=pyint)
+FloatInputT = TypeVar("FloatInputT", bound=pyfloat)
+NumInputT = TypeVar("NumInputT", bound=NumInputType)
+StrInputT = TypeVar("StrInputT", bound=StrInputType)
+StrFloatInputT = TypeVar("StrFloatInputT", bound=StrFloatInputType)
 
 ConsiderType: TypeAlias = STRING_ONLY_T | NUMBER_ONLY_T | None
 InfNanCheckType: TypeAlias = STRING_ONLY_T | NUMBER_ONLY_T | ALLOWED_T | DISALLOWED_T
 TrySelectorsType: TypeAlias = ALLOWED_T | INPUT_T | RAISE_T
+FailSelectorsType: TypeAlias = INPUT_T | RAISE_T
+NoInputSelectorsType: TypeAlias = ALLOWED_T | RAISE_T
 FloatInt: TypeAlias = pyfloat | pyint
 
 # Try real
@@ -54,728 +67,1648 @@ def try_real(
     *,
     inf: Any = ...,
     nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
     on_fail: Any = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> pyint: ...
 @overload
 def try_real(
-    x: pyfloat,
-    *,
-    inf: TrySelectorsType | pyfloat | Callable[[pyfloat], pyfloat] = ...,
-    nan: TrySelectorsType | pyfloat | Callable[[pyfloat], pyfloat] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: Literal[False],
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> pyfloat: ...
-@overload
-def try_real(
     x: NumInputType,
     *,
-    inf: TrySelectorsType | FloatInt | Callable[[NumInputType], FloatInt] = ...,
-    nan: TrySelectorsType | FloatInt | Callable[[NumInputType], FloatInt] = ...,
+    inf: TrySelectorsType = ...,
+    nan: TrySelectorsType = ...,
+    overflow: TrySelectorsType = ...,
+    underflow: TrySelectorsType = ...,
     on_fail: Any = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> FloatInt: ...
 @overload
 def try_real(
-    x: StrInputType,
+    x: NumInputT,
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> FloatInt | OutputT: ...
+@overload
+def try_real(
+    x: NumInputT,
     *,
     inf: TrySelectorsType
-    | FloatInt
-    | StrInputType
-    | Callable[[StrInputType], FloatInt | StrInputType] = ...,
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> FloatInt | OutputT: ...
+@overload
+def try_real(
+    x: NumInputT,
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
     nan: TrySelectorsType
-    | FloatInt
-    | StrInputType
-    | Callable[[StrInputType], FloatInt | StrInputType] = ...,
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> FloatInt | OutputT: ...
+@overload
+def try_real(
+    x: NumInputT,
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> FloatInt | OutputT: ...
+@overload
+def try_real(
+    x: StrInputT,
+    *,
+    inf: TrySelectorsType = ...,
+    nan: TrySelectorsType = ...,
+    overflow: TrySelectorsType = ...,
+    underflow: TrySelectorsType = ...,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> FloatInt | StrInputType: ...
+) -> FloatInt | StrInputT: ...
 @overload
 def try_real(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    inf: ALLOWED_T | RAISE_T | FloatInt | Callable[[StrInputType], FloatInt] = ...,
-    nan: ALLOWED_T | RAISE_T | FloatInt | Callable[[StrInputType], FloatInt] = ...,
-    on_fail: RAISE_T | FloatInt | Callable[[StrInputType], FloatInt],
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> FloatInt: ...
+) -> FloatInt | StrInputT | OutputT: ...
 @overload
 def try_real(
-    x: NumInputType,
+    x: StrInputT,
     *,
-    inf: Any | Callable[[NumInputType], Any] = ...,
-    nan: Any | Callable[[NumInputType], Any] = ...,
-    on_fail: Any = ...,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> Any: ...
+) -> FloatInt | StrInputT | OutputT: ...
 @overload
 def try_real(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    inf: Any = ...,
-    nan: Any = ...,
-    on_fail: Any,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> Any: ...
+) -> FloatInt | StrInputT | OutputT: ...
 @overload
 def try_real(
-    x: AnyInputType,
+    x: StrInputT,
     *,
-    inf: ALLOWED_T | RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt] = ...,
-    nan: ALLOWED_T | RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt] = ...,
-    on_fail: RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt],
-    on_type_error: FloatInt | Callable[[AnyInputType], FloatInt],
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> FloatInt: ...
+) -> FloatInt | StrInputT | OutputT: ...
+@overload
+def try_real(
+    x: StrInputT,
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[StrInputT], OutputT] | OutputT,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> FloatInt | OutputT: ...
 @overload
 def try_real(
     x: Any,
     *,
     inf: Any = ...,
     nan: Any = ...,
-    on_fail: Any = ...,
-    on_type_error: Any,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> Any: ...
 @overload
 def try_real(
-    x: Iterable[pyint],
+    x: Any,
     *,
     inf: Any = ...,
     nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: INPUT_T,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> Any: ...
+@overload
+def try_real(
+    x: AnyInputT,
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> FloatInt | OutputT: ...
+@overload
+def try_real(
+    x: Any,
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
     on_fail: Any = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyint]: ...
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> Any: ...
 @overload
 def try_real(
-    x: Iterable[pyfloat],
+    x: Iterable[StrInputT | NumInputType],
     *,
-    inf: TrySelectorsType | pyfloat | Callable[[pyfloat], pyfloat] = ...,
-    nan: TrySelectorsType | pyfloat | Callable[[pyfloat], pyfloat] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: Literal[False],
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyfloat]: ...
-@overload
-def try_real(
-    x: Iterable[NumInputType],
-    *,
-    inf: TrySelectorsType | FloatInt | Callable[[NumInputType], FloatInt] = ...,
-    nan: TrySelectorsType | FloatInt | Callable[[NumInputType], FloatInt] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: type[list],
-) -> list[FloatInt]: ...
-@overload
-def try_real(
-    x: Iterable[StrInputType],
-    *,
-    inf: TrySelectorsType
-    | FloatInt
-    | StrInputType
-    | Callable[[StrInputType], FloatInt | StrInputType] = ...,
-    nan: TrySelectorsType
-    | FloatInt
-    | StrInputType
-    | Callable[[StrInputType], FloatInt | StrInputType] = ...,
+    inf: TrySelectorsType = ...,
+    nan: TrySelectorsType = ...,
+    overflow: TrySelectorsType = ...,
+    underflow: TrySelectorsType = ...,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[FloatInt | StrInputType]: ...
+) -> list[FloatInt | StrInputT]: ...
 @overload
 def try_real(
-    x: Iterable[StrInputType],
+    x: Iterable[StrInputT | NumInputType],
     *,
-    inf: ALLOWED_T | RAISE_T | FloatInt | Callable[[StrInputType], FloatInt] = ...,
-    nan: ALLOWED_T | RAISE_T | FloatInt | Callable[[StrInputType], FloatInt] = ...,
-    on_fail: RAISE_T | FloatInt | Callable[[StrInputType], FloatInt],
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[FloatInt]: ...
+) -> list[FloatInt | StrInputT | OutputT]: ...
 @overload
 def try_real(
-    x: Iterable[NumInputType],
+    x: Iterable[StrInputT | NumInputType],
     *,
-    inf: Any | Callable[[NumInputType], Any] = ...,
-    nan: Any | Callable[[NumInputType], Any] = ...,
-    on_fail: Any = ...,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[Any]: ...
+) -> list[FloatInt | StrInputT | OutputT]: ...
 @overload
 def try_real(
-    x: Iterable[StrInputType],
+    x: Iterable[StrInputT | NumInputType],
     *,
-    inf: Any = ...,
-    nan: Any = ...,
-    on_fail: Any,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[Any]: ...
+) -> list[FloatInt | StrInputT | OutputT]: ...
 @overload
 def try_real(
-    x: Iterable[AnyInputType],
+    x: Iterable[StrInputT | NumInputType],
     *,
-    inf: ALLOWED_T | RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt] = ...,
-    nan: ALLOWED_T | RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt] = ...,
-    on_fail: RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt],
-    on_type_error: FloatInt | Callable[[AnyInputType], FloatInt],
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[FloatInt]: ...
+) -> list[FloatInt | StrInputT | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[StrInputT], OutputT] | OutputT,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[FloatInt | OutputT]: ...
 @overload
 def try_real(
     x: Iterable[Any],
     *,
     inf: Any = ...,
     nan: Any = ...,
-    on_fail: Any = ...,
-    on_type_error: Any,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[Any]: ...
-@overload
-def try_real(
-    x: Iterable[pyint],
-    *,
-    inf: Any = ...,
-    nan: Any = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyint]: ...
-@overload
-def try_real(
-    x: Iterable[pyfloat],
-    *,
-    inf: TrySelectorsType | pyfloat | Callable[[pyfloat], pyfloat] = ...,
-    nan: TrySelectorsType | pyfloat | Callable[[pyfloat], pyfloat] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: Literal[False],
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyfloat]: ...
-@overload
-def try_real(
-    x: Iterable[NumInputType],
-    *,
-    inf: TrySelectorsType | FloatInt | Callable[[NumInputType], FloatInt] = ...,
-    nan: TrySelectorsType | FloatInt | Callable[[NumInputType], FloatInt] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[FloatInt]: ...
-@overload
-def try_real(
-    x: Iterable[StrInputType],
-    *,
-    inf: TrySelectorsType
-    | FloatInt
-    | StrInputType
-    | Callable[[StrInputType], FloatInt | StrInputType] = ...,
-    nan: TrySelectorsType
-    | FloatInt
-    | StrInputType
-    | Callable[[StrInputType], FloatInt | StrInputType] = ...,
-    on_fail: INPUT_T = ...,
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[FloatInt | StrInputType]: ...
-@overload
-def try_real(
-    x: Iterable[StrInputType],
-    *,
-    inf: ALLOWED_T | RAISE_T | FloatInt | Callable[[StrInputType], FloatInt] = ...,
-    nan: ALLOWED_T | RAISE_T | FloatInt | Callable[[StrInputType], FloatInt] = ...,
-    on_fail: RAISE_T | FloatInt | Callable[[StrInputType], FloatInt],
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[FloatInt]: ...
-@overload
-def try_real(
-    x: Iterable[NumInputType],
-    *,
-    inf: Any | Callable[[NumInputType], Any] = ...,
-    nan: Any | Callable[[NumInputType], Any] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[Any]: ...
-@overload
-def try_real(
-    x: Iterable[StrInputType],
-    *,
-    inf: Any = ...,
-    nan: Any = ...,
-    on_fail: Any,
-    on_type_error: Any = ...,
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[Any]: ...
-@overload
-def try_real(
-    x: Iterable[AnyInputType],
-    *,
-    inf: ALLOWED_T | RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt] = ...,
-    nan: ALLOWED_T | RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt] = ...,
-    on_fail: RAISE_T | FloatInt | Callable[[AnyInputType], FloatInt],
-    on_type_error: FloatInt | Callable[[AnyInputType], FloatInt],
-    coerce: bool = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[FloatInt]: ...
 @overload
 def try_real(
     x: Iterable[Any],
     *,
     inf: Any = ...,
     nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: INPUT_T,
     coerce: bool = ...,
     denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[Any]: ...
+@overload
+def try_real(
+    x: Iterable[AnyInputT],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[FloatInt | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[Any]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType = ...,
+    nan: TrySelectorsType = ...,
+    overflow: TrySelectorsType = ...,
+    underflow: TrySelectorsType = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | StrInputT]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | StrInputT | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | StrInputT | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | StrInputT | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | StrInputT | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[StrInputT], OutputT] | OutputT,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[Any]: ...
+@overload
+def try_real(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: INPUT_T,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[Any]: ...
+@overload
+def try_real(
+    x: Iterable[AnyInputT],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[FloatInt | OutputT]: ...
+@overload
+def try_real(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    coerce: bool = ...,
+    denoise: bool = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[Any]: ...
 
 # Try float
 @overload
 def try_float(
-    x: NumInputType,
-    *,
-    inf: TrySelectorsType | pyfloat | Callable[[NumInputType], pyfloat] = ...,
-    nan: TrySelectorsType | pyfloat | Callable[[NumInputType], pyfloat] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> pyfloat: ...
-@overload
-def try_float(
-    x: StrInputType,
-    *,
-    inf: TrySelectorsType
-    | pyfloat
-    | StrInputType
-    | Callable[[StrInputType], pyfloat | StrInputType] = ...,
-    nan: TrySelectorsType
-    | pyfloat
-    | StrInputType
-    | Callable[[StrInputType], pyfloat | StrInputType] = ...,
-    on_fail: INPUT_T = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> pyfloat | StrInputType: ...
-@overload
-def try_float(
-    x: StrInputType,
-    *,
-    inf: ALLOWED_T | RAISE_T | pyfloat | Callable[[StrInputType], pyfloat] = ...,
-    nan: ALLOWED_T | RAISE_T | pyfloat | Callable[[StrInputType], pyfloat] = ...,
-    on_fail: RAISE_T | pyfloat | Callable[[StrInputType], pyfloat],
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> pyfloat: ...
-@overload
-def try_float(
-    x: NumInputType,
-    *,
-    inf: Any | Callable[[NumInputType], Any] = ...,
-    nan: Any | Callable[[NumInputType], Any] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> Any: ...
-@overload
-def try_float(
-    x: StrInputType,
+    x: pyint,
     *,
     inf: Any = ...,
     nan: Any = ...,
-    on_fail: Any,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
     on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> Any: ...
+) -> pyfloat | OutputT: ...
 @overload
 def try_float(
-    x: AnyInputType,
+    x: NumInputT,
     *,
-    inf: ALLOWED_T | RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat] = ...,
-    nan: ALLOWED_T | RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat] = ...,
-    on_fail: RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat],
-    on_type_error: pyfloat | Callable[[AnyInputType], pyfloat],
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[NumInputT], OutputT]
+    | OutputT = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> pyfloat: ...
+) -> pyfloat | OutputT: ...
+@overload
+def try_float(
+    x: StrInputT,
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyfloat | StrInputT | OutputT: ...
+@overload
+def try_float(
+    x: StrInputT,
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[StrInputT], OutputT] | OutputT,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyfloat | OutputT: ...
 @overload
 def try_float(
     x: Any,
     *,
     inf: Any = ...,
     nan: Any = ...,
-    on_fail: Any = ...,
-    on_type_error: Any,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> Any: ...
 @overload
 def try_float(
-    x: Iterable[NumInputType],
-    *,
-    inf: TrySelectorsType | pyfloat | Callable[[NumInputType], pyfloat] = ...,
-    nan: TrySelectorsType | pyfloat | Callable[[NumInputType], pyfloat] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyfloat]: ...
-@overload
-def try_float(
-    x: Iterable[StrInputType],
-    *,
-    inf: TrySelectorsType
-    | pyfloat
-    | StrInputType
-    | Callable[[StrInputType], pyfloat | StrInputType] = ...,
-    nan: TrySelectorsType
-    | pyfloat
-    | StrInputType
-    | Callable[[StrInputType], pyfloat | StrInputType] = ...,
-    on_fail: INPUT_T = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyfloat | StrInputType]: ...
-@overload
-def try_float(
-    x: Iterable[StrInputType],
-    *,
-    inf: ALLOWED_T | RAISE_T | pyfloat | Callable[[StrInputType], pyfloat] = ...,
-    nan: ALLOWED_T | RAISE_T | pyfloat | Callable[[StrInputType], pyfloat] = ...,
-    on_fail: RAISE_T | pyfloat | Callable[[StrInputType], pyfloat],
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyfloat]: ...
-@overload
-def try_float(
-    x: Iterable[NumInputType],
-    *,
-    inf: Any | Callable[[NumInputType], Any] = ...,
-    nan: Any | Callable[[NumInputType], Any] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: type[list],
-) -> list[Any]: ...
-@overload
-def try_float(
-    x: Iterable[StrInputType],
+    x: Any,
     *,
     inf: Any = ...,
     nan: Any = ...,
-    on_fail: Any,
-    on_type_error: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: INPUT_T,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
-    map: type[list],
-) -> list[Any]: ...
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> Any: ...
 @overload
 def try_float(
-    x: Iterable[AnyInputType],
+    x: AnyInputT,
     *,
-    inf: ALLOWED_T | RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat] = ...,
-    nan: ALLOWED_T | RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat] = ...,
-    on_fail: RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat],
-    on_type_error: pyfloat | Callable[[AnyInputType], pyfloat],
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyfloat | OutputT: ...
+@overload
+def try_float(
+    x: Any,
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> Any: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType = ...,
+    nan: TrySelectorsType = ...,
+    overflow: TrySelectorsType = ...,
+    underflow: TrySelectorsType = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[pyfloat]: ...
+) -> list[pyfloat | StrInputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[StrInputT], OutputT] | OutputT,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[pyfloat | OutputT]: ...
 @overload
 def try_float(
     x: Iterable[Any],
     *,
     inf: Any = ...,
     nan: Any = ...,
-    on_fail: Any = ...,
-    on_type_error: Any,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[Any]: ...
-@overload
-def try_float(
-    x: Iterable[NumInputType],
-    *,
-    inf: TrySelectorsType | pyfloat | Callable[[NumInputType], pyfloat] = ...,
-    nan: TrySelectorsType | pyfloat | Callable[[NumInputType], pyfloat] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyfloat]: ...
-@overload
-def try_float(
-    x: Iterable[StrInputType],
-    *,
-    inf: TrySelectorsType
-    | pyfloat
-    | StrInputType
-    | Callable[[StrInputType], pyfloat | StrInputType] = ...,
-    nan: TrySelectorsType
-    | pyfloat
-    | StrInputType
-    | Callable[[StrInputType], pyfloat | StrInputType] = ...,
-    on_fail: INPUT_T = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyfloat | StrInputType]: ...
-@overload
-def try_float(
-    x: Iterable[StrInputType],
-    *,
-    inf: ALLOWED_T | RAISE_T | pyfloat | Callable[[StrInputType], pyfloat] = ...,
-    nan: ALLOWED_T | RAISE_T | pyfloat | Callable[[StrInputType], pyfloat] = ...,
-    on_fail: RAISE_T | pyfloat | Callable[[StrInputType], pyfloat],
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyfloat]: ...
-@overload
-def try_float(
-    x: Iterable[NumInputType],
-    *,
-    inf: Any | Callable[[NumInputType], Any] = ...,
-    nan: Any | Callable[[NumInputType], Any] = ...,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[Any]: ...
-@overload
-def try_float(
-    x: Iterable[StrInputType],
-    *,
-    inf: Any = ...,
-    nan: Any = ...,
-    on_fail: Any,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[Any]: ...
-@overload
-def try_float(
-    x: Iterable[AnyInputType],
-    *,
-    inf: ALLOWED_T | RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat] = ...,
-    nan: ALLOWED_T | RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat] = ...,
-    on_fail: RAISE_T | pyfloat | Callable[[AnyInputType], pyfloat],
-    on_type_error: pyfloat | Callable[[AnyInputType], pyfloat],
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyfloat]: ...
 @overload
 def try_float(
     x: Iterable[Any],
     *,
     inf: Any = ...,
     nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: INPUT_T,
+    apply_sign_on_replace: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[Any]: ...
+@overload
+def try_float(
+    x: Iterable[AnyInputT],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[pyfloat | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: type[list],
+) -> list[Any]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType = ...,
+    nan: TrySelectorsType = ...,
+    overflow: TrySelectorsType = ...,
+    underflow: TrySelectorsType = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | StrInputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    underflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: TrySelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT,
+    on_fail: INPUT_T = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | StrInputT | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[StrInputT | NumInputType],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[StrInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[StrInputT], OutputT] | OutputT,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[Any]: ...
+@overload
+def try_float(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: INPUT_T,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[Any]: ...
+@overload
+def try_float(
+    x: Iterable[AnyInputT],
+    *,
+    inf: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    nan: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    overflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    underflow: NoInputSelectorsType
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[True],
+) -> Iterator[pyfloat | OutputT]: ...
+@overload
+def try_float(
+    x: Iterable[Any],
+    *,
+    inf: Any = ...,
+    nan: Any = ...,
+    overflow: Any = ...,
+    underflow: Any = ...,
+    on_fail: Any = ...,
+    on_type_error: Any = ...,
+    apply_sign_on_replace: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[Any]: ...
 
 # Try int
 @overload
 def try_int(
-    x: NumInputType,
+    x: pyint,
     *,
     on_fail: Any = ...,
     on_type_error: Any = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> pyint: ...
 @overload
 def try_int(
-    x: StrInputType,
+    x: StrFloatInputT,
     *,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> pyint | StrInputType: ...
+) -> pyint | StrFloatInputT: ...
 @overload
 def try_int(
-    x: StrInputType,
+    x: StrFloatInputType,
     *,
-    on_fail: RAISE_T | pyint | Callable[[StrInputType], pyint],
+    on_fail: RAISE_T,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> pyint: ...
 @overload
 def try_int(
-    x: StrInputType,
+    x: StrFloatInputT,
     *,
-    on_fail: Any,
+    on_fail: type[OutputT] | Callable[[StrFloatInputT], OutputT] | OutputT,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyint | OutputT: ...
+@overload
+def try_int(
+    x: Any,
+    *,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
+    base: IntBaseType = ...,
+    denoise: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> Any: ...
-@overload
-def try_int(
-    x: AnyInputType,
-    *,
-    on_fail: RAISE_T | pyint | Callable[[AnyInputType], pyint],
-    on_type_error: pyint | Callable[[AnyInputType], pyint],
-    base: IntBaseType = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> pyint: ...
 @overload
 def try_int(
     x: Any,
     *,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: INPUT_T,
     base: IntBaseType = ...,
+    denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> Any: ...
 @overload
 def try_int(
-    x: Iterable[NumInputType],
+    x: AnyInputT,
+    *,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    base: IntBaseType = ...,
+    denoise: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyint | OutputT: ...
+@overload
+def try_int(
+    x: Any,
     *,
     on_fail: Any = ...,
     on_type_error: Any = ...,
+    base: IntBaseType = ...,
     allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyint]: ...
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> Any: ...
 @overload
 def try_int(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[pyint | StrInputType]: ...
+) -> list[pyint | StrFloatInputT]: ...
 @overload
 def try_int(
-    x: Iterable[StrInputType],
+    x: Iterable[NumInputType | StrInputType],
     *,
-    on_fail: RAISE_T | pyint | Callable[[StrInputType], pyint],
+    on_fail: RAISE_T,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[pyint]: ...
 @overload
 def try_int(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
-    on_fail: Any,
+    on_fail: type[OutputT] | Callable[[StrFloatInputT], OutputT] | OutputT,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[Any]: ...
+) -> list[pyint | OutputT]: ...
 @overload
 def try_int(
-    x: Iterable[AnyInputType],
+    x: Iterable[Any],
     *,
-    on_fail: RAISE_T | pyint | Callable[[AnyInputType], pyint],
-    on_type_error: pyint | Callable[[AnyInputType], pyint],
+    on_fail: RAISE_T | pyint | Callable[[Any], pyint],
+    on_type_error: RAISE_T | pyint | Callable[[Any], pyint] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[pyint]: ...
 @overload
@@ -783,58 +1716,54 @@ def try_int(
     x: Iterable[Any],
     *,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[Any]: ...
 @overload
 def try_int(
-    x: Iterable[NumInputType],
-    *,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyint]: ...
-@overload
-def try_int(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
-) -> Iterator[pyint | StrInputType]: ...
+) -> Iterator[pyint | StrFloatInputT]: ...
 @overload
 def try_int(
-    x: Iterable[StrInputType],
+    x: Iterable[NumInputType | StrInputType],
     *,
-    on_fail: RAISE_T | pyint | Callable[[StrInputType], pyint],
+    on_fail: RAISE_T,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[pyint]: ...
 @overload
 def try_int(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
-    on_fail: Any,
+    on_fail: type[OutputT] | Callable[[StrFloatInputT], OutputT] | OutputT,
     on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
-) -> Iterator[Any]: ...
+) -> Iterator[pyint | OutputT]: ...
 @overload
 def try_int(
-    x: Iterable[AnyInputType],
+    x: Iterable[Any],
     *,
-    on_fail: RAISE_T | pyint | Callable[[AnyInputType], pyint],
-    on_type_error: pyint | Callable[[AnyInputType], pyint],
+    on_fail: RAISE_T | Callable[[Any], pyint] | pyint,
+    on_type_error: RAISE_T | Callable[[Any], pyint] | pyint = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[pyint]: ...
 @overload
@@ -842,121 +1771,147 @@ def try_int(
     x: Iterable[Any],
     *,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: Any = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[Any]: ...
 
 # Try forceint
 @overload
 def try_forceint(
-    x: NumInputType,
+    x: pyint,
     *,
     on_fail: Any = ...,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> pyint: ...
 @overload
 def try_forceint(
-    x: StrInputType,
+    x: StrFloatInputT,
     *,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
-) -> pyint | StrInputType: ...
+) -> pyint | StrFloatInputT: ...
 @overload
 def try_forceint(
-    x: StrInputType,
+    x: StrFloatInputType,
     *,
-    on_fail: RAISE_T | pyint | Callable[[StrInputType], pyint],
+    on_fail: RAISE_T,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> pyint: ...
 @overload
 def try_forceint(
-    x: StrInputType,
+    x: StrFloatInputT,
     *,
-    on_fail: Any,
+    on_fail: type[OutputT] | Callable[[StrFloatInputT], OutputT] | OutputT,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyint | OutputT: ...
+@overload
+def try_forceint(
+    x: Any,
+    *,
+    on_fail: INPUT_T,
+    on_type_error: Any = ...,
+    denoise: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> Any: ...
-@overload
-def try_forceint(
-    x: AnyInputType,
-    *,
-    on_fail: RAISE_T | pyint | Callable[[AnyInputType], pyint],
-    on_type_error: pyint | Callable[[AnyInputType], pyint],
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[False] = ...,
-) -> pyint: ...
 @overload
 def try_forceint(
     x: Any,
     *,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: INPUT_T,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[False] = ...,
 ) -> Any: ...
 @overload
 def try_forceint(
-    x: Iterable[NumInputType],
+    x: AnyInputT,
+    *,
+    on_fail: RAISE_T | type[OutputT] | Callable[[AnyInputT], OutputT] | OutputT,
+    on_type_error: RAISE_T
+    | type[OutputT]
+    | Callable[[AnyInputT], OutputT]
+    | OutputT = ...,
+    denoise: bool = ...,
+    allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> pyint | OutputT: ...
+@overload
+def try_forceint(
+    x: Any,
     *,
     on_fail: Any = ...,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
-    map: type[list],
-) -> list[pyint]: ...
+    allow_unicode_chars: bool = ...,
+    map: Literal[False] = ...,
+) -> Any: ...
 @overload
 def try_forceint(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[pyint | StrInputType]: ...
+) -> list[pyint | StrFloatInputT]: ...
 @overload
 def try_forceint(
-    x: Iterable[StrInputType],
+    x: Iterable[NumInputType | StrInputType],
     *,
-    on_fail: RAISE_T | pyint | Callable[[StrInputType], pyint],
+    on_fail: RAISE_T,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[pyint]: ...
 @overload
 def try_forceint(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
-    on_fail: Any,
+    on_fail: type[OutputT] | Callable[[StrFloatInputT], OutputT] | OutputT,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
-) -> list[Any]: ...
+) -> list[pyint | OutputT]: ...
 @overload
 def try_forceint(
-    x: Iterable[AnyInputType],
+    x: Iterable[Any],
     *,
-    on_fail: RAISE_T | pyint | Callable[[AnyInputType], pyint],
-    on_type_error: pyint | Callable[[AnyInputType], pyint],
+    on_fail: RAISE_T | Callable[[Any], pyint] | pyint,
+    on_type_error: RAISE_T | Callable[[Any], pyint] | pyint = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[pyint]: ...
 @overload
@@ -964,59 +1919,54 @@ def try_forceint(
     x: Iterable[Any],
     *,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: type[list],
 ) -> list[Any]: ...
 @overload
 def try_forceint(
-    x: Iterable[NumInputType],
-    *,
-    on_fail: Any = ...,
-    on_type_error: Any = ...,
-    denoise: bool = ...,
-    allow_underscores: bool = ...,
-    map: Literal[True],
-) -> Iterator[pyint]: ...
-@overload
-def try_forceint(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
     on_fail: INPUT_T = ...,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
-) -> Iterator[pyint | StrInputType]: ...
+) -> Iterator[pyint | StrFloatInputT]: ...
 @overload
 def try_forceint(
-    x: Iterable[StrInputType],
+    x: Iterable[NumInputType | StrInputType],
     *,
-    on_fail: RAISE_T | pyint | Callable[[StrInputType], pyint],
+    on_fail: RAISE_T,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[pyint]: ...
 @overload
 def try_forceint(
-    x: Iterable[StrInputType],
+    x: Iterable[pyint | StrFloatInputT],
     *,
-    on_fail: Any,
+    on_fail: type[OutputT] | Callable[[StrFloatInputT], OutputT] | OutputT,
     on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
-) -> Iterator[Any]: ...
+) -> Iterator[pyint | OutputT]: ...
 @overload
 def try_forceint(
-    x: Iterable[AnyInputType],
+    x: Iterable[Any],
     *,
-    on_fail: RAISE_T | pyint | Callable[[AnyInputType], pyint],
-    on_type_error: pyint | Callable[[AnyInputType], pyint],
+    on_fail: RAISE_T | Callable[[Any], pyint] | pyint,
+    on_type_error: RAISE_T | Callable[[Any], pyint] | pyint = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[pyint]: ...
 @overload
@@ -1024,9 +1974,10 @@ def try_forceint(
     x: Iterable[Any],
     *,
     on_fail: Any = ...,
-    on_type_error: Any,
+    on_type_error: Any = ...,
     denoise: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
     map: Literal[True],
 ) -> Iterator[Any]: ...
 
@@ -1126,9 +2077,9 @@ def fast_real(
 ) -> FloatInt: ...
 @overload
 def fast_real(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    on_fail: Callable[[StrInputType], FloatInt],
+    on_fail: Callable[[StrInputT], FloatInt],
     raise_on_invalid: Literal[False] = ...,
     coerce: bool = ...,
     inf: FloatInt = ...,
@@ -1137,9 +2088,9 @@ def fast_real(
 ) -> FloatInt: ...
 @overload
 def fast_real(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    key: Callable[[StrInputType], FloatInt],
+    key: Callable[[StrInputT], FloatInt],
     raise_on_invalid: Literal[False] = ...,
     coerce: bool = ...,
     inf: FloatInt = ...,
@@ -1148,34 +2099,34 @@ def fast_real(
 ) -> FloatInt: ...
 @overload
 def fast_real(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    on_fail: Callable[[StrInputType], StrInputType] = ...,
+    on_fail: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
     coerce: bool = ...,
-    inf: FloatInt | StrInputType = ...,
-    nan: FloatInt | StrInputType = ...,
+    inf: FloatInt | StrInputT = ...,
+    nan: FloatInt | StrInputT = ...,
     allow_underscores: bool = ...,
-) -> FloatInt | StrInputType: ...
+) -> FloatInt | StrInputT: ...
 @overload
 def fast_real(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    key: Callable[[StrInputType], StrInputType] = ...,
+    key: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
     coerce: bool = ...,
-    inf: FloatInt | StrInputType = ...,
-    nan: FloatInt | StrInputType = ...,
+    inf: FloatInt | StrInputT = ...,
+    nan: FloatInt | StrInputT = ...,
     allow_underscores: bool = ...,
-) -> FloatInt | StrInputType: ...
+) -> FloatInt | StrInputT: ...
 @overload
 def fast_real(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    on_fail: Callable[[StrInputType], Any] = ...,
+    on_fail: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     coerce: bool = ...,
     inf: Any = ...,
@@ -1184,10 +2135,10 @@ def fast_real(
 ) -> FloatInt | Any: ...
 @overload
 def fast_real(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    key: Callable[[StrInputType], Any] = ...,
+    key: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     coerce: bool = ...,
     inf: Any = ...,
@@ -1239,9 +2190,9 @@ def fast_float(
 ) -> pyfloat: ...
 @overload
 def fast_float(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    on_fail: Callable[[StrInputType], pyfloat],
+    on_fail: Callable[[StrInputT], pyfloat],
     raise_on_invalid: Literal[False] = ...,
     inf: pyfloat = ...,
     nan: pyfloat = ...,
@@ -1249,9 +2200,9 @@ def fast_float(
 ) -> pyfloat: ...
 @overload
 def fast_float(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    key: Callable[[StrInputType], pyfloat],
+    key: Callable[[StrInputT], pyfloat],
     raise_on_invalid: Literal[False] = ...,
     inf: pyfloat = ...,
     nan: pyfloat = ...,
@@ -1259,32 +2210,32 @@ def fast_float(
 ) -> pyfloat: ...
 @overload
 def fast_float(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    on_fail: Callable[[StrInputType], StrInputType] = ...,
+    on_fail: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
-    inf: pyfloat | StrInputType = ...,
-    nan: pyfloat | StrInputType = ...,
+    inf: pyfloat | StrInputT = ...,
+    nan: pyfloat | StrInputT = ...,
     allow_underscores: bool = ...,
-) -> pyfloat | StrInputType: ...
+) -> pyfloat | StrInputT: ...
 @overload
 def fast_float(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    key: Callable[[StrInputType], StrInputType] = ...,
+    key: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
-    inf: pyfloat | StrInputType = ...,
-    nan: pyfloat | StrInputType = ...,
+    inf: pyfloat | StrInputT = ...,
+    nan: pyfloat | StrInputT = ...,
     allow_underscores: bool = ...,
-) -> pyfloat | StrInputType: ...
+) -> pyfloat | StrInputT: ...
 @overload
 def fast_float(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    on_fail: Callable[[StrInputType], Any] = ...,
+    on_fail: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     inf: Any = ...,
     nan: Any = ...,
@@ -1292,10 +2243,10 @@ def fast_float(
 ) -> pyfloat | Any: ...
 @overload
 def fast_float(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    key: Callable[[StrInputType], Any] = ...,
+    key: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     inf: Any = ...,
     nan: Any = ...,
@@ -1340,58 +2291,58 @@ def fast_int(
 ) -> pyint: ...
 @overload
 def fast_int(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    on_fail: Callable[[StrInputType], pyint],
+    on_fail: Callable[[StrInputT], pyint],
     raise_on_invalid: Literal[False] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
 ) -> pyint: ...
 @overload
 def fast_int(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    key: Callable[[StrInputType], pyint],
+    key: Callable[[StrInputT], pyint],
     raise_on_invalid: Literal[False] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
 ) -> pyint: ...
 @overload
 def fast_int(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    on_fail: Callable[[StrInputType], StrInputType] = ...,
+    on_fail: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
-) -> pyint | StrInputType: ...
+) -> pyint | StrInputT: ...
 @overload
 def fast_int(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    key: Callable[[StrInputType], StrInputType] = ...,
+    key: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
-) -> pyint | StrInputType: ...
+) -> pyint | StrInputT: ...
 @overload
 def fast_int(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    on_fail: Callable[[StrInputType], Any] = ...,
+    on_fail: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
 ) -> pyint | Any: ...
 @overload
 def fast_int(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    key: Callable[[StrInputType], Any] = ...,
+    key: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
@@ -1433,53 +2384,53 @@ def fast_forceint(
 ) -> pyint: ...
 @overload
 def fast_forceint(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    on_fail: Callable[[StrInputType], pyint],
+    on_fail: Callable[[StrInputT], pyint],
     raise_on_invalid: Literal[False] = ...,
     allow_underscores: bool = ...,
 ) -> pyint: ...
 @overload
 def fast_forceint(
-    x: StrInputType,
+    x: StrInputT,
     *,
-    key: Callable[[StrInputType], pyint],
+    key: Callable[[StrInputT], pyint],
     raise_on_invalid: Literal[False] = ...,
     allow_underscores: bool = ...,
 ) -> pyint: ...
 @overload
 def fast_forceint(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    on_fail: Callable[[StrInputType], StrInputType] = ...,
+    on_fail: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
     allow_underscores: bool = ...,
-) -> pyint | StrInputType: ...
+) -> pyint | StrInputT: ...
 @overload
 def fast_forceint(
-    x: StrInputType,
-    default: StrInputType = ...,
+    x: StrInputT,
+    default: StrInputT = ...,
     *,
-    key: Callable[[StrInputType], StrInputType] = ...,
+    key: Callable[[StrInputT], StrInputT] = ...,
     raise_on_invalid: Literal[False] = ...,
     allow_underscores: bool = ...,
-) -> pyint | StrInputType: ...
+) -> pyint | StrInputT: ...
 @overload
 def fast_forceint(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    on_fail: Callable[[StrInputType], Any] = ...,
+    on_fail: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     allow_underscores: bool = ...,
 ) -> pyint | Any: ...
 @overload
 def fast_forceint(
-    x: StrInputType,
+    x: StrInputT,
     default: Any = ...,
     *,
-    key: Callable[[StrInputType], Any] = ...,
+    key: Callable[[StrInputT], Any] = ...,
     raise_on_invalid: Literal[False] = ...,
     allow_underscores: bool = ...,
 ) -> pyint | Any: ...
@@ -1493,6 +2444,7 @@ def check_real(
     inf: InfNanCheckType = ...,
     nan: InfNanCheckType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
 ) -> bool: ...
 def check_float(
     x: Any,
@@ -1502,6 +2454,7 @@ def check_float(
     nan: InfNanCheckType = ...,
     strict: bool = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
 ) -> bool: ...
 def check_int(
     x: Any,
@@ -1509,12 +2462,14 @@ def check_int(
     consider: ConsiderType = ...,
     base: IntBaseType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
 ) -> bool: ...
 def check_intlike(
     x: Any,
     *,
     consider: ConsiderType = ...,
     allow_underscores: bool = ...,
+    allow_unicode_chars: bool = ...,
 ) -> bool: ...
 
 # Deprecated checking
@@ -1556,33 +2511,37 @@ def isintlike(
 # Query type
 @overload
 def query_type(
-    x: QueryInputType,
+    x: QueryInputT,
     *,
     allow_inf: bool = ...,
     allow_nan: bool = ...,
     coerce: bool = ...,
     allow_underscores: bool = ...,
-) -> type[QueryInputType | pyint | pyfloat]: ...
+    allow_unicode_chars: bool = ...,
+) -> type[QueryInputT | pyint | pyfloat]: ...
 @overload
 def query_type(
-    x: QueryInputType,
+    x: QueryInputT,
     *,
     allow_inf: bool = ...,
     allow_nan: bool = ...,
     coerce: bool = ...,
     allowed_types: Sequence[type[Any]],
     allow_underscores: bool = ...,
-) -> type[QueryInputType | pyint | pyfloat] | None: ...
+    allow_unicode_chars: bool = ...,
+) -> type[QueryInputT | pyint | pyfloat] | None: ...
 
 # Buitin replacements
 @overload
-def int(x: InputType = ...) -> pyint: ...
+def int(x: IntInputType = ...) -> pyint: ...
 @overload
-def int(x: InputType, base: IntBaseType) -> pyint: ...
-def float(x: InputType = ...) -> pyfloat: ...
+def int(x: IntInputType, base: IntBaseType) -> pyint: ...
+def float(x: FloatInputType = ...) -> pyfloat: ...
 @overload
 def real(x: pyint = ..., *, coerce: bool = ...) -> pyint: ...
 @overload
 def real(x: pyfloat = ..., *, coerce: Literal[False]) -> pyfloat: ...
 @overload
-def real(x: InputType = ..., *, coerce: bool = ...) -> pyint | pyfloat: ...
+def real(
+    x: IntInputType | FloatInputType = ..., *, coerce: bool = ...
+) -> pyint | pyfloat: ...

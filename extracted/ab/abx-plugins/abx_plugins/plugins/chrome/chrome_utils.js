@@ -31,12 +31,14 @@ const {
   parseArgs,
   writeFileAtomic,
   loadConfig,
+} = require("../base/utils.js");
+const {
   isAutomaticUserAgent,
   chromeRuntimeRoot,
   getChromeUserAgentCachePath,
   parseChromiumUserAgentVersion,
   replaceChromeUserAgentVersion,
-} = require("../base/utils.js");
+} = require("./user_agent.js");
 
 ensureNodeModuleResolution(module);
 
@@ -594,6 +596,9 @@ function getOption(options, key, fallback) {
 }
 
 function resolveChromeLaunchOptions(options = {}) {
+  // Launchers pass a fresh identity. An eagerly evaluated fallback would
+  // still start the previous session's identity reader during startup.
+  const userAgent = getOption(options, "CHROME_USER_AGENT");
   const activePersona = getOption(options, "ACTIVE_PERSONA", getEnv("ACTIVE_PERSONA", "Default")) || "Default";
   const personaDir = path.join(getOption(options, "PERSONAS_DIR", getPersonasDir()), activePersona);
   return {
@@ -606,11 +611,9 @@ function resolveChromeLaunchOptions(options = {}) {
       "CHROME_RESOLUTION",
       getEnv("CHROME_RESOLUTION") || getEnv("RESOLUTION", "1440,2000")
     ),
-    CHROME_USER_AGENT: getOption(
-      options,
-      "CHROME_USER_AGENT",
-      getEnv("CHROME_USER_AGENT") || getEnv("USER_AGENT", "")
-    ),
+    CHROME_USER_AGENT: userAgent === undefined
+      ? getEnv("CHROME_USER_AGENT") || getEnv("USER_AGENT", "")
+      : userAgent,
     CHROME_HEADLESS: getOption(
       options,
       "CHROME_HEADLESS",

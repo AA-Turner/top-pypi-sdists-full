@@ -1,6 +1,6 @@
 """ArchUnitPython - Architecture testing library for Python projects."""
 
-__version__ = "1.9.1"
+__version__ = "2.1.0"
 
 # Files API
 # Common
@@ -9,6 +9,7 @@ from archunitpython.common import (
     EmptyTestViolation,
     LoggingOptions,
     TechnicalError,
+    UnparsableFileViolation,
     UserError,
     Violation,
 )
@@ -50,6 +51,7 @@ __all__ = [
     # Common
     "Violation",
     "EmptyTestViolation",
+    "UnparsableFileViolation",
     "CheckOptions",
     "LoggingOptions",
     "TechnicalError",

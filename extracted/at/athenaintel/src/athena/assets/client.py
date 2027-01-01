@@ -1363,7 +1363,7 @@ class AssetsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.Iterator[bytes]:
         """
-        Download an asset's file exactly as Athena stores or serves it — no type coercion, no pagination. Native collaborative assets are converted from live content to their canonical Office format: Athena documents download as .docx, spreadsheets as .xlsx (round-trip faithful — string identifiers, leading zeros, and number formats are preserved), PPTX Studio presentations and Word documents export their live studio content as .pptx/.docx. Uploaded files stream their original bytes. The response sets Content-Disposition with a filename derived from the asset title and media type. With `live_sync=true`, a spreadsheet's .xlsx, a PPTX Studio presentation's .pptx or a Word document's .docx also carries the Athena for Office add-in's link record, so opening it in Excel, PowerPoint or Word with the add-in installed starts syncing it with the asset; other asset types ignore the flag. A Word document's live-sync copy requires EDIT. With `read_only=true`, a Word document downloads as a plain .docx that Word offers to open read-only (Read-only recommended) and that carries no live-sync link; it requires VIEW, like every download, and cannot be combined with `live_sync`. With `output_type=pdf`, a Notepad downloads as a PDF instead, on the `paper_size` and at the `scale` asked for; every other asset type refuses it.
+        Download an asset's file exactly as Athena stores or serves it — no type coercion, no pagination. Native collaborative assets are converted from live content to their canonical Office format: Athena documents download as .docx, spreadsheets as .xlsx (round-trip faithful — string identifiers, leading zeros, and number formats are preserved), PPTX Studio presentations and Word documents export their live studio content as .pptx/.docx. A Grid downloads as an .xlsx workbook: its rows, then each answer with its reason and the pages it is from. Uploaded files stream their original bytes. The response sets Content-Disposition with a filename derived from the asset title and media type. With `live_sync=true`, a spreadsheet's .xlsx, a PPTX Studio presentation's .pptx or a Document's .docx also carries the Athena for Office add-in's link record, so opening it in Excel, PowerPoint or Word with the add-in installed starts syncing it with the asset; other asset types ignore the flag. A Word document's live-sync copy requires EDIT. With `read_only=true`, a Word document downloads as a plain .docx that Word offers to open read-only (Read-only recommended) and that carries no live-sync link; it requires VIEW, like every download, and cannot be combined with `live_sync`. With `output_type=pdf`, a Notepad downloads as a PDF instead, on the `paper_size` and at the `scale` asked for; every other asset type refuses it.
 
         Parameters
         ----------
@@ -1788,21 +1788,23 @@ class AssetsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.Iterator[bytes]:
         """
-        Read a presentation as it is shown now, for an app that draws it: one binary update, in the form a Keryx room sends, holding its slides and what is on them. Everyone gets the same copy, the presentation's editors too: no comments, no speaker notes, a hidden slide that keeps its place and holds nothing, and nothing of what was deleted. It changes nothing.
+        Read a presentation or a Document as it is shown now, for an app that draws it. Everyone gets the same copy, the asset's editors too: no comments and nothing of what was deleted. It changes nothing.
 
-        To follow the presentation, read again: send the name of the copy held (`X-Athena-Copy-Version`) and, as the body, the state of the document it was applied to. The answer is what changed since, or 204 when nothing did. Read about every 3 seconds while it changes, slower while it does not, and not at all while nobody is looking. When a slide or a shape is shown again (no longer hidden, its delete undone) the difference leaves it out: read the copy whole, without a version or a body.
+        A presentation comes as one binary update, in the form a Keryx room sends, holding its slides and what is on them: no speaker notes, and a hidden slide that keeps its place and holds nothing. A Document comes as a Word file that holds what its pages show: no hidden text, and tracked changes nobody has decided read as accepted, which `X-Athena-Copy-Unaccepted-Changes` says.
 
-        Only a signed-in person's own session is accepted, sent as a bearer token, with the access they have in Athena. API keys are refused with 403. The `@athenaintel/react` presentation does all of this.
+        To follow the asset, read again and send the name of the copy held (`X-Athena-Copy-Version`); of a presentation also, as the body, the state of the document it was applied to. The answer is what changed since (of a Document, the copy as it is now), or 204 when nothing did. Read about every 3 seconds while it changes, slower while it does not, and not at all while nobody is looking. When a slide or a shape is shown again (no longer hidden, its delete undone) the difference leaves it out: read the copy whole, without a version or a body.
+
+        Only a signed-in person's own session is accepted, sent as a bearer token, with the access they have in Athena. API keys are refused with 403. A person who may read a Document but not download it is refused too. The `@athenaintel/react` presentation does all of this.
 
         Parameters
         ----------
         asset_id : str
-            The presentation to read
+            The presentation or the Document to read
 
         request : typing.Union[bytes, typing.Iterator[bytes], typing.AsyncIterator[bytes]]
 
         reads : typing.Optional[int]
-            The newest presentation format the app reads, a whole number of 1 or more. The @athenaintel/react presentation sends its own. It grants nothing: below the format in use here, and left out, the answer is 426.
+            The newest presentation format the app reads, a whole number of 1 or more. The @athenaintel/react presentation sends its own. It grants nothing: below the format in use here, and left out, a presentation answers 426. Leave it out for a Document, which answers 422 with it.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
@@ -1810,7 +1812,7 @@ class AssetsClient:
         Returns
         -------
         typing.Iterator[bytes]
-            What the caller lacks of the copy, as one binary update. `X-Athena-Copy-Version` names the copy it leads to. `X-Athena-Copy-Start-Over: 1` says to apply it to an empty document in place of the one held.
+            Of a presentation, what the caller lacks of the copy, as one binary update; `X-Athena-Copy-Start-Over: 1` says to apply it to an empty document in place of the one held. Of a Document, the whole copy, as a Word file; `X-Athena-Copy-Unaccepted-Changes: 1` says the Document holds tracked changes nobody has accepted or rejected, which the copy shows as accepted. `X-Athena-Copy-Version` names the copy.
         """
         with self._raw_client.read_viewer_copy(
             asset_id, request=request, reads=reads, request_options=request_options
@@ -3621,7 +3623,7 @@ class AsyncAssetsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.AsyncIterator[bytes]:
         """
-        Download an asset's file exactly as Athena stores or serves it — no type coercion, no pagination. Native collaborative assets are converted from live content to their canonical Office format: Athena documents download as .docx, spreadsheets as .xlsx (round-trip faithful — string identifiers, leading zeros, and number formats are preserved), PPTX Studio presentations and Word documents export their live studio content as .pptx/.docx. Uploaded files stream their original bytes. The response sets Content-Disposition with a filename derived from the asset title and media type. With `live_sync=true`, a spreadsheet's .xlsx, a PPTX Studio presentation's .pptx or a Word document's .docx also carries the Athena for Office add-in's link record, so opening it in Excel, PowerPoint or Word with the add-in installed starts syncing it with the asset; other asset types ignore the flag. A Word document's live-sync copy requires EDIT. With `read_only=true`, a Word document downloads as a plain .docx that Word offers to open read-only (Read-only recommended) and that carries no live-sync link; it requires VIEW, like every download, and cannot be combined with `live_sync`. With `output_type=pdf`, a Notepad downloads as a PDF instead, on the `paper_size` and at the `scale` asked for; every other asset type refuses it.
+        Download an asset's file exactly as Athena stores or serves it — no type coercion, no pagination. Native collaborative assets are converted from live content to their canonical Office format: Athena documents download as .docx, spreadsheets as .xlsx (round-trip faithful — string identifiers, leading zeros, and number formats are preserved), PPTX Studio presentations and Word documents export their live studio content as .pptx/.docx. A Grid downloads as an .xlsx workbook: its rows, then each answer with its reason and the pages it is from. Uploaded files stream their original bytes. The response sets Content-Disposition with a filename derived from the asset title and media type. With `live_sync=true`, a spreadsheet's .xlsx, a PPTX Studio presentation's .pptx or a Document's .docx also carries the Athena for Office add-in's link record, so opening it in Excel, PowerPoint or Word with the add-in installed starts syncing it with the asset; other asset types ignore the flag. A Word document's live-sync copy requires EDIT. With `read_only=true`, a Word document downloads as a plain .docx that Word offers to open read-only (Read-only recommended) and that carries no live-sync link; it requires VIEW, like every download, and cannot be combined with `live_sync`. With `output_type=pdf`, a Notepad downloads as a PDF instead, on the `paper_size` and at the `scale` asked for; every other asset type refuses it.
 
         Parameters
         ----------
@@ -4105,21 +4107,23 @@ class AsyncAssetsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.AsyncIterator[bytes]:
         """
-        Read a presentation as it is shown now, for an app that draws it: one binary update, in the form a Keryx room sends, holding its slides and what is on them. Everyone gets the same copy, the presentation's editors too: no comments, no speaker notes, a hidden slide that keeps its place and holds nothing, and nothing of what was deleted. It changes nothing.
+        Read a presentation or a Document as it is shown now, for an app that draws it. Everyone gets the same copy, the asset's editors too: no comments and nothing of what was deleted. It changes nothing.
 
-        To follow the presentation, read again: send the name of the copy held (`X-Athena-Copy-Version`) and, as the body, the state of the document it was applied to. The answer is what changed since, or 204 when nothing did. Read about every 3 seconds while it changes, slower while it does not, and not at all while nobody is looking. When a slide or a shape is shown again (no longer hidden, its delete undone) the difference leaves it out: read the copy whole, without a version or a body.
+        A presentation comes as one binary update, in the form a Keryx room sends, holding its slides and what is on them: no speaker notes, and a hidden slide that keeps its place and holds nothing. A Document comes as a Word file that holds what its pages show: no hidden text, and tracked changes nobody has decided read as accepted, which `X-Athena-Copy-Unaccepted-Changes` says.
 
-        Only a signed-in person's own session is accepted, sent as a bearer token, with the access they have in Athena. API keys are refused with 403. The `@athenaintel/react` presentation does all of this.
+        To follow the asset, read again and send the name of the copy held (`X-Athena-Copy-Version`); of a presentation also, as the body, the state of the document it was applied to. The answer is what changed since (of a Document, the copy as it is now), or 204 when nothing did. Read about every 3 seconds while it changes, slower while it does not, and not at all while nobody is looking. When a slide or a shape is shown again (no longer hidden, its delete undone) the difference leaves it out: read the copy whole, without a version or a body.
+
+        Only a signed-in person's own session is accepted, sent as a bearer token, with the access they have in Athena. API keys are refused with 403. A person who may read a Document but not download it is refused too. The `@athenaintel/react` presentation does all of this.
 
         Parameters
         ----------
         asset_id : str
-            The presentation to read
+            The presentation or the Document to read
 
         request : typing.Union[bytes, typing.Iterator[bytes], typing.AsyncIterator[bytes]]
 
         reads : typing.Optional[int]
-            The newest presentation format the app reads, a whole number of 1 or more. The @athenaintel/react presentation sends its own. It grants nothing: below the format in use here, and left out, the answer is 426.
+            The newest presentation format the app reads, a whole number of 1 or more. The @athenaintel/react presentation sends its own. It grants nothing: below the format in use here, and left out, a presentation answers 426. Leave it out for a Document, which answers 422 with it.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
@@ -4127,7 +4131,7 @@ class AsyncAssetsClient:
         Returns
         -------
         typing.AsyncIterator[bytes]
-            What the caller lacks of the copy, as one binary update. `X-Athena-Copy-Version` names the copy it leads to. `X-Athena-Copy-Start-Over: 1` says to apply it to an empty document in place of the one held.
+            Of a presentation, what the caller lacks of the copy, as one binary update; `X-Athena-Copy-Start-Over: 1` says to apply it to an empty document in place of the one held. Of a Document, the whole copy, as a Word file; `X-Athena-Copy-Unaccepted-Changes: 1` says the Document holds tracked changes nobody has accepted or rejected, which the copy shows as accepted. `X-Athena-Copy-Version` names the copy.
         """
         async with self._raw_client.read_viewer_copy(
             asset_id, request=request, reads=reads, request_options=request_options

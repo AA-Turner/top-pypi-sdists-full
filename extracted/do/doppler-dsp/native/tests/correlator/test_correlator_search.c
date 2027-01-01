@@ -21,9 +21,9 @@
 #include "doppler/correlator/correlator_private.h"
 #include "doppler/dp_complex.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
-#include "doppler/gold/gold_core.h"
 #include "doppler/wfm/wfm_dsp.h"
 #include "dp_chunk_inv.h"
+#include "dp_dsss_test.h"
 #include "dp_preamble_test.h"
 #include "dp_rng_test.h"
 #include "dp_state_test.h"
@@ -3847,6 +3847,240 @@ _acq_chunk_invariance_check (void)
   return 0;
 }
 
+/* dp_correlator_sidelobe_ratio() at one cell of the zero tile, from plain
+ * sums over the replica: the largest cell the emitter puts there, over the
+ * points its row and column span, against its own peak in the tile it is in,
+ * which is never more than half a tile away. A row's point past the end of the
+ * axis is an emitter just inside the other end. */
+static double
+_sidelobe_ratio_plain (dp_correlator_state_t *w, size_t from_row,
+                       size_t from_col, size_t to_col)
+{
+  const dp_correlator_search_t *const a = w->search;
+  const size_t                        N = a->code_bins, L = a->lag_bins;
+  const double                        fe = a->fs / (double)N;
+  const double     f  = dp_correlator_bin_doppler_hz (w, from_row) / fe;
+  double _Complex *tw = dp_xmallocn (N, sizeof *tw);
+  double _Complex *C  = dp_xmallocn (N, sizeof *C);
+  double _Complex *at = dp_xmallocn (N, sizeof *at);
+  for (size_t i = 0; i < N; i++)
+    tw[i] = cexp (2.0 * I * M_PI * (double)i / (double)N);
+  double r0 = 0.0;
+  for (size_t b = 0; b < N; b++)
+    {
+      C[b] = 0.0;
+      for (size_t n = 0; n < N; n++)
+        C[b] += (double _Complex)a->ref[n] * conj (tw[b * n % N]);
+      r0 += (double)crealf (a->ref[b]) * crealf (a->ref[b]);
+    }
+  /* the replica `lag` samples late, band-limited; q < 0: at the cell's */
+  double worst = 0.0;
+  for (int q = -1; q < DP_CORRELATOR_SIDELOBE_LAG_PTS; q++)
+    {
+      const double lag
+          = (q < 0 ? (double)to_col
+                   : (double)from_col
+                         + (double)q
+                               / (double)(DP_CORRELATOR_SIDELOBE_LAG_PTS - 1)
+                         - 0.5)
+            * (double)N / (double)L;
+      double _Complex *late = dp_xcalloc (N, sizeof *late);
+      for (size_t b = 0; b < N; b++)
+        {
+          const double _Complex z
+              = C[b] / (double)N
+                * cexp (-2.0 * I * M_PI * lag * (double)dp_fftfreq_index (b, N)
+                        / (double)N);
+          for (size_t n = 0; n < N; n++)
+            late[n] += z * tw[b * n % N];
+        }
+      if (q < 0)
+        memcpy (at, late, N * sizeof *at);
+      else
+        for (int p = 0; p < DP_CORRELATOR_SIDELOBE_DOPPLER_PTS; p++)
+          {
+            double x
+                = f
+                  + a->doppler_res_hz / fe
+                        * ((double)p
+                               / (double)(DP_CORRELATOR_SIDELOBE_DOPPLER_PTS
+                                          - 1)
+                           - 0.5);
+            if (fabs (x) > 0.5 * (double)a->window_bins + 1e-9)
+              x -= copysign ((double)a->window_bins, x);
+            const double u       = fabs (x - rint (x));
+            double _Complex cell = 0.0;
+            for (size_t n = 0; n < N; n++)
+              cell += late[n] * conj (at[n])
+                      * cexp (2.0 * I * M_PI * x * (double)n / (double)N);
+            const double own
+                = u > 1e-9 ? sin (M_PI * u) / sin (M_PI * u / (double)N)
+                           : (double)N;
+            worst = fmax (worst, cabs (cell) / (own * r0 / (double)N));
+          }
+      free (late);
+    }
+  free (tw);
+  free (C);
+  free (at);
+  return fmin (1.0, worst);
+}
+
+/* The row at the wrap of a deep Doppler axis holds emitters from both ends of
+ * it. Its ratios are the plain sums', as its neighbors' are, on a search of
+ * several tiles and of one, and an emitter reads 1 at its own cell.
+ * Sabotage: take the row's points along the axis and not around it -> the wrap
+ * row reads 0.27 over the sums with three tiles, 0.006 with one. Fold
+ * only the distance to the emitter's own tile -> this row again, and
+ * the 1.45-tile emitter below reads over its bound. */
+static int
+_sidelobe_wrap_row_check (const uint8_t *gold)
+{
+  static const double span[] = { 3600.0, 1500.0 }; /* three tiles, and one */
+  for (int g = 0; g < 2; g++)
+    {
+      dp_correlator_state_t *w = dp_xnn (dp_correlator_create_continuous (
+          gold, 1023, 6.138e6, 3.069e6, 3000.0, 50.0, span[g], 1e-3, 0.9, 0,
+          32, 0.0));
+      const dp_correlator_search_t *const a = w->search;
+      DP_REQUIRE (a->window_bins == (g ? 1 : 3) && a->coherent_bins > 2
+                  && a->coherent_bins % 2 == 0);
+      const size_t wrap = a->window_bins * a->coherent_bins / 2;
+      DP_REQUIRE (
+          fabs (dp_correlator_bin_doppler_hz (w, wrap)
+                + 0.5 * (double)a->window_bins * a->fs / (double)a->code_bins)
+          < 1e-6);
+      for (size_t row = wrap - 1; row <= wrap + 1; row++)
+        {
+          const dp_correlator_hit_t from = { .row = row, .col = 700 };
+          double                    off = 0.0, most = 0.0;
+          for (size_t c = 0; c < 4; c++)
+            {
+              const dp_correlator_hit_t to
+                  = { .col = (700 + 211 * (c + 1)) % a->lag_bins };
+              const double want = _sidelobe_ratio_plain (w, row, 700, to.col);
+              const double got  = dp_correlator_sidelobe_ratio (w, &from, &to);
+              off               = fmax (off, fabs (got - want));
+              most              = fmax (most, want);
+            }
+          printf ("  row %zu of a %zu-row axis: ratios within %.1e of the "
+                  "sums, up to %.3f\n",
+                  row, 2 * wrap, off, most);
+          DP_CHECK_MSG (off < 1e-5, "a ratio is the plain sums'");
+          DP_CHECK_MSG (most > 0.0 && most < 0.5, "and it is a sidelobe's");
+          DP_CHECK_MSG (
+              fabs (dp_correlator_sidelobe_ratio (w, &from, &from) - 1.0)
+                  < 1e-5,
+              "an emitter reads 1 at its own cell");
+          /* The ceiling holds both ends too: over every column, in every
+             tile. Sabotage: one end only -> under the ratio. */
+          double least = INFINITY;
+          for (size_t r = 0; r < 2 * wrap; r += a->coherent_bins)
+            for (size_t c = 0; c < a->lag_bins; c++)
+              {
+                const dp_correlator_hit_t to = { .row = r, .col = c };
+                least                        = fmin (
+                    least, dp__search_sidelobe_ceiling (w, &from, &to)
+                               - dp_correlator_sidelobe_ratio (w, &from, &to));
+              }
+          DP_CHECK_MSG (least >= 0.0, "the ceiling is over every ratio");
+        }
+      dp_correlator_destroy (w);
+    }
+  return 0;
+}
+
+/* dp__search_sidelobe_ceiling() is at least what it is derived to bound: the
+ * sum over ALL of a period's rates of |E_k| |chi_k|, relative to the emitter's
+ * own peak, formed here from plain sums over the replica. The rates its table
+ * holds are in both, so any part it left out would show at once, where its
+ * distance from dp_correlator_sidelobe_ratio() would hide it.
+ * Sabotage: keep the tile's own rate alone, or leave out the bound on the
+ * rates past the table -> red. (The mirrored lag reads the same: a real code's
+ * ambiguity is even.) */
+static int
+_sidelobe_ceiling_check (const uint8_t *gold)
+{
+  const double fs = 6.138e6, cr = 3.069e6, fe = fs / 2046.0;
+  for (int tiles = 1; tiles <= 3; tiles += 2)
+    {
+      dp_correlator_state_t *w = dp_xnn (dp_correlator_create_continuous (
+          gold, 1023, fs, cr, 3000.0, 50.0, tiles > 1 ? 1.2 * fe : 0.49 * fe,
+          1e-3, 0.9, 0, 32, 0.0));
+      const dp_correlator_search_t *const a = w->search;
+      DP_REQUIRE (a->window_bins == (size_t)tiles && a->coherent_bins > 8);
+      const size_t N = a->code_bins, L = a->lag_bins,
+                   rows = a->window_bins * a->coherent_bins;
+      DP_REQUIRE (N == 2046);
+      /* e^{j 2 pi i / N}, and the replica's spectrum */
+      double _Complex *tw = dp_xmallocn (N, sizeof *tw);
+      double _Complex *C  = dp_xmallocn (N, sizeof *C);
+      for (size_t i = 0; i < N; i++)
+        tw[i] = cexp (2.0 * I * M_PI * (double)i / (double)N);
+      double r0 = 0.0;
+      for (size_t b = 0; b < N; b++)
+        {
+          C[b] = 0.0;
+          for (size_t n = 0; n < N; n++)
+            C[b] += (double _Complex)a->ref[n] * conj (tw[b * n % N]);
+          r0 += (double)crealf (a->ref[b]) * crealf (a->ref[b])
+                + (double)cimagf (a->ref[b]) * cimagf (a->ref[b]);
+        }
+      uint32_t rng   = 0x1023u;
+      double   least = INFINITY, largest = 0.0;
+      for (int t = 0; t < 12; t++)
+        {
+          dp_correlator_hit_t from = { 0 }, to = { 0 };
+          from.row = dp_xs32 (&rng) % rows;
+          to.row   = dp_xs32 (&rng) % rows;
+          from.col = dp_xs32 (&rng) % L;
+          to.col   = dp_xs32 (&rng) % L;
+          const double lag
+              = ((double)to.col - (double)from.col) / (double)L; /* periods */
+          const double x_from
+              = dp_correlator_bin_doppler_hz (w, from.row) / fe;
+          const double x
+              = x_from - rint (dp_correlator_bin_doppler_hz (w, to.row) / fe);
+          const double r = fabs (x - rint (x));
+          const double own
+              = r > 1e-9
+                    ? sin (M_PI * r) / ((double)N * sin (M_PI * r / (double)N))
+                    : 1.0;
+          double _Complex *ph = dp_xmallocn (N, sizeof *ph);
+          for (size_t b = 0; b < N; b++)
+            ph[b] = conj (C[b])
+                    * cexp (2.0 * I * M_PI * lag
+                            * (double)dp_fftfreq_index (b, N));
+          double sum = 0.0;
+          for (size_t k = 0; k < N; k++)
+            {
+              double _Complex chi = 0.0;
+              for (size_t b = 0; b < N; b++)
+                chi += C[(b + N - k) % N] * ph[b];
+              const double u = x - (double)dp_fftfreq_index (k, N);
+              const double e
+                  = fabs (u) > 1e-9
+                        ? fabs (sin (M_PI * u)
+                                / ((double)N * sin (M_PI * u / (double)N)))
+                        : 1.0;
+              sum += e * cabs (chi) / ((double)N * r0);
+            }
+          free (ph);
+          const double u = dp__search_sidelobe_ceiling (w, &from, &to);
+          least          = fmin (least, u - fmin (1.0, sum / own));
+          largest        = fmax (largest, u);
+        }
+      printf ("  %d tiles: the ceiling at least %.4f over the whole sum\n",
+              tiles, least);
+      DP_CHECK_MSG (least >= 0.0, "the ceiling covers every rate");
+      DP_CHECK_MSG (largest < 1.0, "and it is one");
+      free (C);
+      free (tw);
+      dp_correlator_destroy (w);
+    }
+  return 0;
+}
+
 /* ── stop and resume (doppler#1895)
  * ─────────────────────────────────────── */
 
@@ -4217,6 +4451,63 @@ _acq_resume_check (void)
       free (want);
       free (got);
     }
+  return 0;
+}
+
+/* dp__search_dwell_ends_in() says before a push what the push then does:
+ * whole dwells are walked on every engine above -- one look and several, a
+ * frame a block and a tiled block of four -- in pushes from a few samples to
+ * several frames. The control is the wrong answer, "a frame is completed":
+ * on an engine whose dwell is more than a frame it must differ.
+ * Sabotage: leave the looks, the block's epochs or the framer's carry out of
+ * the count -> an answer differs. */
+static int
+_dwell_ends_in_check (void)
+{
+  uint32_t st = 0x3359u;
+  float _Complex tmpl[64];
+  ci_acq_template (&st, tmpl);
+  int several_looks = 0, blocks = 0;
+  for (int kind = 0; kind < 5; kind++)
+    {
+      const ci_acq_cfg_t     cfg = { kind, tmpl };
+      dp_correlator_state_t *d   = ci_acq_create ((void *)&cfg);
+      DP_REQUIRE (d != NULL);
+      const dp_correlator_search_t *const s       = d->search;
+      const size_t                        frame_n = s->frame_n;
+      const size_t per = (s->window_bins > 1 ? s->coherent_bins : 1)
+                         * (s->n_noncoh > 1 ? s->n_noncoh : 1);
+      several_looks |= s->n_noncoh > 1;
+      blocks |= s->window_bins > 1 && s->coherent_bins > 1;
+      size_t               len;
+      float _Complex      *x = ci_acq_stream (kind, tmpl, frame_n, &st, &len);
+      dp_correlator_hit_t *hits = malloc ((len + 4) * sizeof *hits);
+      DP_REQUIRE (x != NULL && hits != NULL);
+      size_t wrong = 0, ends = 0, control = 0, into = 0;
+      for (size_t pos = 0; pos < len;)
+        {
+          size_t n = 1 + dp_xs32 (&st) % (pos % 3 ? frame_n : 3 * frame_n);
+          n        = n < len - pos ? n : len - pos;
+          const int    said   = dp__search_dwell_ends_in (d, n);
+          const size_t before = s->dwells;
+          (void)dp_correlator_push (d, x + pos, n, hits, len + 4);
+          DP_REQUIRE (dp_correlator_consumed (d) == n);
+          const int did = s->dwells != before;
+          wrong += said != did;
+          ends += did;
+          control += (into + n >= frame_n) != did;
+          into = (into + n) % frame_n;
+          pos += n;
+        }
+      DP_CHECK_MSG (wrong == 0, "the answer is what the push then does");
+      DP_CHECK_MSG (ends > 0, "the walk ends a dwell");
+      DP_CHECK_MSG (per == 1 || control > 0,
+                    "a completed frame alone is not a dwell's end");
+      free (hits);
+      free (x);
+      dp_correlator_destroy (d);
+    }
+  DP_CHECK (several_looks && blocks);
   return 0;
 }
 
@@ -4985,6 +5276,7 @@ main (void)
   (void)_acq_wideband_coverage_check ();
   (void)_acq_chunk_invariance_check ();
   (void)_acq_resume_check ();
+  (void)_dwell_ends_in_check ();
   (void)_acq_continuous_check ();
 
   /* ── samples_consumed: a per-hit anchor, not a per-call one
@@ -6304,10 +6596,8 @@ main (void)
               < ACQ_SL_TOL_DB);
     dp_correlator_destroy (a);
 
-    uint8_t          gold[1023];
-    dp_gold_state_t *g = dp_gold_create (934, 350, 567, 73, 10);
-    dp_gold_generate (g, 1023, gold, 1023);
-    dp_gold_destroy (g);
+    uint8_t gold[1023];
+    dp_dsss_gold_1023 (gold);
     a = dp_xnn (dp_correlator_create_continuous (gold, 1023, 2.0 * 3.069e6,
                                                  3.069e6, 2700.0, 47.0, 5000.0,
                                                  1e-3, 0.9, 0, 1, 0.0));
@@ -6356,10 +6646,8 @@ main (void)
     DP_CHECK (dp_correlator_search_period (1023, INFINITY, 5.0e6) == 0);
     DP_CHECK (dp_correlator_search_period (1023, 11.0e6, INFINITY) == 0);
 
-    uint8_t          gold[1023];
-    dp_gold_state_t *g = dp_gold_create (934, 350, 567, 73, 10);
-    dp_gold_generate (g, 1023, gold, 1023);
-    dp_gold_destroy (g);
+    uint8_t gold[1023];
+    dp_dsss_gold_1023 (gold);
     const double cr = 5.0e6, n = 2048.0, fs = cr * n / 1023.0;
     DP_CHECK (dp_correlator_create_continuous (gold, 1023, 11.0e6, cr, 3000.0,
                                                60.0, 0.0, 1e-3, 0.9, 0, 1, 0.0)
@@ -6455,6 +6743,9 @@ main (void)
         code7, 7, 4.0e6, 1.0e6, 1000.0, 60.0, 0.0, 1e-3, 0.9, 0, 1, 0.0));
     DP_CHECK (c7->search->code_bins == 28 && c7->search->lag_bins == 28);
     dp_correlator_destroy (c7);
+    DP_CHECK (_sidelobe_wrap_row_check (gold) == 0);
+
+    (void)_sidelobe_ceiling_check (gold);
     /* dp_correlator_sidelobe_ratio bounds every sidelobe one emitter puts on
        the surface. One noise-free emitter, delayed off the lag grid (2,046
        samples on 2,048 columns), on a three-tile search, twice: one epoch

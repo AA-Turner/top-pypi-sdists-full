@@ -1,0 +1,30 @@
+[package]
+name = "tract-pulse"
+version = "0.23.12"
+license = "MIT OR Apache-2.0"
+authors = ["Mathieu Poumeyrol <kali@zoy.org>"]
+description = "Tiny, no-nonsense, self contained, TensorFlow and ONNX inference"
+repository = "https://github.com/sonos/tract"
+keywords = [ "TensorFlow", "NeuralNetworks" ]
+categories = [ "science" ]
+autobenches = false
+edition = "2024"
+include = [ "/Cargo.toml", "/LICENSE*", "/src/**/*.rs" ]
+
+[badges]
+maintenance = { status = "actively-developed" }
+
+[dependencies]
+downcast-rs.workspace = true
+erased-serde.workspace = true
+lazy_static.workspace = true
+log.workspace = true
+num-complex.workspace = true
+rustfft.workspace = true
+serde.workspace = true
+tract-pulse-opl.workspace = true
+tract-transformers.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+

@@ -231,6 +231,8 @@ class RunCheckMixin:
             "missing_outputs": missing_outputs,
             # The SDK the run's own process recorded with; None when the server does not know (or is older).
             "sdk_version": run.get("sdk_version"),
+            # Why it stores no hardware readings, when the server knows it (`old_sdk`); None: nothing to say.
+            "hardware_gap": run.get("hardware_gap"),
         }
 
     def _list_kind(self, run_id: str, kind: str | None) -> list[dict] | None:
@@ -269,7 +271,7 @@ def _get_input_advisories(client, run_id: str, launch: dict) -> list[str]:
     if not launch.get("config_inputs"):
         return found
     try:
-        edges = client.run_edges(run_id)
+        edges = client.run_relations(run_id)
     except Exception:  # noqa: BLE001 -- unread is not unpinned
         return found
     pins = {

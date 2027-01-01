@@ -1,0 +1,572 @@
+"""One owner-only file for the settings every Argus service on a host shares.
+
+Each service keeps its own configuration. What repeats across them (the GPU broker's URL and token, where the
+detector servers are, store credentials) goes in one **suite file** instead of a copy per repo::
+
+    # ~/.config/argus/suite.env  (mode 600)
+    ARGUS_GPU_BROKER_URL=http://vramstoker.lan:8120
+    ARGUS_GPU_BROKER_TOKEN=...
+    ARGUS_NUDENET_URL=http://retina.lan:8130
+
+``get(name)`` reads the process environment first and the suite file second, so anything set for one service still
+wins. Everything cortex itself reads (``gpu``, ``store``, ``auth``, ``server.env_flag``, ``peers``) goes through it,
+so a service picks the file up with no code change. ``apply()`` copies the file's values into ``os.environ`` for
+code that reads the environment directly (a service's own settings, ``HF_TOKEN``). A service declares what it reads
+as :class:`Setting` values (:mod:`argus_cortex.settings.declared`), which also render its ``.env.example``.
+
+* **Where.** ``ARGUS_ENV_FILE`` names the file (``off`` or ``none`` disables it). Unset, the first of
+  ``$XDG_CONFIG_HOME/argus/suite.env`` (``~/.config/argus/suite.env``) and ``/etc/argus/suite.env`` that exists.
+* **In a container** the file is ``/etc/argus/suite.env``, owned by root with group ``argus`` (gid ``SUITE_GID``)
+  and mode 640. Mount the *directory* ``/etc/argus`` read-only and give the service ``group_add: ["8120"]``. That
+  one file works for an image that runs as root, for one that does not, and for a host user in the group, and no
+  other local user can read it. A bind mount of your own mode-600 file works for neither kind of image. Every
+  container that mounts ``/etc/argus`` sees every file in it, so keep only ``suite.env`` there, and put in it only
+  values every argus container may hold (ADR-0013). The first time a process reads ``/etc/argus/suite.env`` it
+  lists that directory once and logs a warning naming anything else there, by name only.
+  ``python -m argus_cortex.settings --container`` prints the steps; ``--as UID:GID`` checks a file against a
+  container's user before you start it, and names any other file beside it.
+* **Blank is unset.** ``NAME=`` in the environment (what compose's ``${NAME:-}`` produces) falls through to the file.
+* **Owner-only, or it is not read.** On POSIX the file must belong to this user or root, must not be writable by
+  group or others, and must never be readable by others, root-owned or not. Only a root-owned file may be readable
+  by its group, and only when that group is ``argus`` (the ``root:argus`` 640 layout above, ADR-0011). A refused, unreadable or missing file is the same as no file: a warning, then every
+  feature it would have configured is off, and a token it would have supplied leaves its route closed.
+* **Values are never logged.** Warnings and ``python -m argus_cortex.settings`` name variables and the file, and
+  nothing else.
+* **Re-read when it changes** (one ``stat`` per lookup), so rotating a token needs no restart.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import math
+import os
+import re
+import stat
+import threading
+import types
+from collections.abc import Collection, Iterator, Mapping
+from pathlib import Path
+from typing import overload
+
+__all__ = [
+    "ENV_FILE_VAR",
+    "EnvExampleSync",
+    "FALSY",
+    "MAX_FILE_BYTES",
+    "SUITE_GID",
+    "SUITE_GROUP",
+    "Setting",
+    "SettingsRefused",
+    "TRUTHY",
+    "apply",
+    "env_flag",
+    "environ",
+    "get",
+    "get_float",
+    "get_int",
+    "parse_env",
+    "read_suite_file",
+    "render_env_example",
+    "service_env",
+    "source",
+    "suite_file",
+    "suite_file_candidates",
+    "suite_settings",
+    "sync_env_example",
+]
+
+_log = logging.getLogger(__name__)
+
+ENV_FILE_VAR = "ARGUS_ENV_FILE"
+SUITE_DIR = "argus"
+SUITE_FILE = "suite.env"
+SYSTEM_SUITE_FILE = "/etc/argus/suite.env"
+SUITE_GROUP = "argus"
+SUITE_GID = 8120
+"""The group that may read a host's ``/etc/argus/suite.env`` (root-owned, mode 640). The number is fixed so a compose
+file can name it in ``group_add`` whatever user its image runs as."""
+_CONTAINER_HINT = "for a container, see: python -m argus_cortex.settings --container"
+DISABLED = frozenset({"off", "none"})
+MAX_FILE_BYTES = 64 * 1024
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Variables apply() never sets: they change which code a process or its children load (the shell, the dynamic
+# loader, an interpreter's startup options, git's helper commands), or which proxy and CA bundle its HTTP clients
+# trust. Matched whole, in any case: http_proxy is usually lower-case.
+_NOT_APPLIED = re.compile(
+    r"(PATH|IFS|ENV|BASH_ENV|BASH_FUNC_.*|LD_.*|DYLD_.*|PYTHON.*"
+    r"|NODE_OPTIONS|NODE_PATH|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS"
+    r"|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|GIT_.*"
+    r"|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|(HTTPS?|FTP|ALL|NO)_PROXY"
+    r"|" + ENV_FILE_VAR + ")",
+    re.IGNORECASE,
+)
+
+
+_TRAILING_COMMENT = re.compile(r"\s+#.*")
+# Only \r\n, \r and \n end a line: str.splitlines also breaks on \f, \v, \x1c-\x1e, \x85, U+2028 and U+2029, which
+# would cut a literal value short and shift every line number reported after it.
+_LINE_END = re.compile(r"\r\n|\r|\n")
+_EXPORT = re.compile(r"\Aexport\s+")  # the keyword, then any whitespace (a tab included)
+
+
+class SettingsRefused(ValueError):
+    """The suite file exists but will not be read. The message names the file and the reason, never a value."""
+
+
+def parse_env(text: str) -> tuple[dict[str, str], list[int]]:
+    """Parse ``NAME=value`` lines into a dict, with the 1-based numbers of the lines that were not understood.
+
+    Blank lines and ``#`` comments are skipped, and a leading ``export`` is allowed. A value that opens with a quote
+    is the text up to the matching closing quote, which may be followed only by a `` #`` comment; anything else
+    after it, or no closing quote, makes the line bad. There is no interpolation, escaping or line continuation: a
+    value is literal. An unquoted value ends at `` #``. A later line wins.
+
+    A bad line whose name is valid still sets that name, to the line's whole value text, quotes included. A typo then
+    reaches the caller as a value it does not recognise, which it refuses or warns about, rather than as unset, which
+    for a protection flag or a token can mean switched off. A line whose value holds a NUL is the exception: it is
+    bad and sets nothing, so an earlier line for that name stays in force (the environment cannot hold a NUL, and a
+    corrupted line must not replace a value that was valid).
+    """
+    values: dict[str, str] = {}
+    bad: list[int] = []
+    for number, raw in enumerate(_LINE_END.split(text), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = _EXPORT.sub("", line, count=1)
+        name, sep, value = line.partition("=")
+        name = name.strip()
+        if not sep or not _NAME.fullmatch(name):
+            bad.append(number)
+            continue
+        if "\x00" in value:
+            bad.append(number)
+            continue
+        unstripped, value = value, value.strip()
+        if value[:1] in ("'", '"'):
+            close = value.find(value[0], 1)
+            rest = value[close + 1 :] if close > 0 else ""
+            if close < 0 or (rest and not _TRAILING_COMMENT.fullmatch(rest)):
+                if not bad or bad[-1] != number:
+                    bad.append(number)
+            else:
+                value = value[1:close]
+        else:
+            # Split before stripping, so the space in "FOO= # note" still marks a comment and FOO is blank.
+            value = re.split(r"\s+#", unstripped, maxsplit=1)[0].strip()
+        values[name] = value
+    return values, bad
+
+
+def suite_file_candidates() -> tuple[Path, ...]:
+    """Where the suite file is looked for, in order. Empty when ``ARGUS_ENV_FILE`` is ``off`` or ``none``."""
+    named = os.environ.get(ENV_FILE_VAR, "").strip()
+    if named.lower() in DISABLED:
+        return ()
+    if named:
+        return (Path(named).expanduser(),)
+    out: list[Path] = []
+    config_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    # A relative XDG_CONFIG_HOME is ignored, as the XDG spec says: it would name a file under whatever directory
+    # the process was started in.
+    if config_home and Path(config_home).is_absolute():
+        out.append(Path(config_home) / SUITE_DIR / SUITE_FILE)
+    else:
+        with contextlib.suppress(RuntimeError):  # no home directory (a bare container user)
+            out.append(Path.home() / ".config" / SUITE_DIR / SUITE_FILE)
+    out.append(Path(SYSTEM_SUITE_FILE))
+    return tuple(out)
+
+
+def suite_file() -> Path | None:
+    """The suite file that would be read: the first candidate that exists, or ``None``.
+
+    One that cannot be checked (a directory this user may not enter) is returned too, as :func:`suite_settings` stops
+    there rather than read a later candidate. Reading it then raises the ``OSError``."""
+    for path in suite_file_candidates():
+        try:
+            os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass
+        return path
+    return None
+
+
+def _check_owner_only(path: Path, st: os.stat_result, euid: int | None = None) -> None:
+    """Refuse a file that is not owner-only, for the process's user or, given *euid*, for that one."""
+    if not stat.S_ISREG(st.st_mode):
+        raise SettingsRefused(f"{path} is not a regular file")
+    if st.st_size > MAX_FILE_BYTES:
+        raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes")
+    if os.name != "posix":
+        return
+    mode = stat.S_IMODE(st.st_mode)
+    if st.st_uid not in (0, os.geteuid() if euid is None else euid):
+        raise SettingsRefused(
+            f"{path} belongs to another user (uid {st.st_uid}); it must be yours or root's ({_CONTAINER_HINT})"
+        )
+    if mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise SettingsRefused(f"{path} is writable by group or others (mode {mode:o}); run: chmod 600 {path}")
+    if mode & stat.S_IROTH:
+        fix = f"chmod 640 {path} (root:{SUITE_GROUP})" if st.st_uid == 0 else f"chmod 600 {path}"
+        raise SettingsRefused(f"{path} is readable by others (mode {mode:o}); run: {fix}")
+    if st.st_uid != 0 and mode & stat.S_IRGRP:
+        raise SettingsRefused(f"{path} is readable by group (mode {mode:o}); run: chmod 600 {path}")
+    if mode & stat.S_IRGRP and st.st_gid not in _suite_gids():
+        # Root-owned and group-readable: only the suite group may read it (ADR-0011), not users, staff or adm.
+        raise SettingsRefused(
+            f"{path} is readable by group {st.st_gid}, not {SUITE_GROUP} ({SUITE_GID}); "
+            f"run: chown root:{SUITE_GROUP} {path} (or chmod 600 {path})"
+        )
+
+
+def _suite_gids() -> frozenset[int]:
+    """The gids that may read a root-owned suite file: :data:`SUITE_GID`, and the host's ``argus`` group if its gid
+    differs. A container usually has no ``argus`` group name, only the gid from ``group_add``."""
+    gids = {SUITE_GID}
+    with contextlib.suppress(ImportError, KeyError):
+        import grp  # POSIX only, and only reached on POSIX
+
+        gids.add(grp.getgrnam(SUITE_GROUP).gr_gid)
+    return frozenset(gids)
+
+
+def _stat_key(path: Path, st: os.stat_result) -> tuple[object, ...]:
+    # ctime moves on every write, even when mtime is set back, so an in-place same-size rewrite is seen too.
+    return (str(path), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode, st.st_uid)
+
+
+def _read_suite_file_with_stat(path: Path) -> tuple[dict[str, str], os.stat_result]:
+    with open(path, "rb") as handle:
+        # Checked and keyed on the open descriptor, so the file that was checked is the file that is read and cached.
+        st = os.fstat(handle.fileno())
+        _check_owner_only(path, st)
+        data = handle.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise SettingsRefused(f"{path} is larger than {MAX_FILE_BYTES} bytes")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise SettingsRefused(f"{path} is not UTF-8 text") from exc
+    values, bad = parse_env(text)
+    if bad:
+        _warn_once(path, f"lines that are not NAME=value: {', '.join(map(str, bad))}")
+    return values, st
+
+
+def read_suite_file(path: str | os.PathLike[str]) -> dict[str, str]:
+    """Read one suite file, strictly: raises :class:`SettingsRefused` if it is not owner-only, and ``OSError`` if it
+    cannot be opened. Lines that do not parse are reported with a warning that gives their numbers; see
+    :func:`parse_env` for what a bad line still sets."""
+    values, _ = _read_suite_file_with_stat(Path(path))
+    return values
+
+
+_READ_SUITE_FILE = read_suite_file
+
+
+_lock = threading.Lock()
+_cache: tuple[tuple[object, ...], Mapping[str, str]] | None = None
+_NO_SETTINGS: Mapping[str, str] = types.MappingProxyType({})
+_warned: set[tuple[str, str]] = set()
+_scanned: set[str] = set()
+_MAX_NAMED = 20
+
+
+def _warn_once(path: Path, message: str) -> None:
+    key = (str(path), message)
+    with _lock:
+        if key in _warned:
+            return
+        _warned.add(key)
+    _log.warning("suite settings file %s: %s", path, message)
+
+
+def _other_entries(path: Path) -> list[str]:
+    """The names of the entries beside *path* in its directory, sorted; raises ``OSError`` if it cannot be listed.
+
+    Everything counts, hidden files and directories included: an editor's swap file, a backup or an interrupted
+    atomic write's temporary file holds a full copy of the secrets, and a container that mounts the directory can
+    read it as easily as the suite file. A name that is not printable is shown escaped, so it cannot forge a log line.
+    """
+    with os.scandir(path.parent) as entries:
+        names = [entry.name for entry in entries if entry.name != path.name]
+    return sorted(name if name.isprintable() else ascii(name) for name in names)
+
+
+def _warn_about_neighbours(path: Path) -> None:
+    """Once per process and path: warn if the mounted directory holds anything besides the suite file (ADR-0013).
+
+    Only for the file in the system directory, the one containers mount; a host user's own directory is mounted
+    nowhere. Names only, never content. Never raises: a directory that cannot be listed is a debug line.
+    """
+    if path.parent != Path(SYSTEM_SUITE_FILE).parent:
+        return
+    with _lock:
+        if str(path) in _scanned:
+            return
+        _scanned.add(str(path))
+    try:
+        others = _other_entries(path)
+    except OSError as exc:
+        _log.debug("suite settings directory %s: not listed (%s)", path.parent, type(exc).__name__)
+        return
+    if not others:
+        return
+    shown = ", ".join(others[:_MAX_NAMED])
+    if len(others) > _MAX_NAMED:
+        shown += f" and {len(others) - _MAX_NAMED} more"
+    _log.warning(
+        "suite settings directory %s also holds %s: every container that mounts it can read them; keep only %s there "
+        "(ADR-0013)",
+        path.parent,
+        shown,
+        path.name,
+    )
+
+
+def suite_settings() -> Mapping[str, str]:
+    """The suite file's values, read-only, or an empty mapping when there is no usable file. Never raises.
+
+    The file is the first candidate that exists (:func:`suite_file`). If it is refused or cannot be read, that is
+    reported once in the log and there are no settings: a later candidate is not read in its place, so a user file
+    with the wrong mode is fixed, not silently replaced by the system file's values.
+    """
+    global _cache
+    explicit = bool(os.environ.get(ENV_FILE_VAR, "").strip())
+    for path in suite_file_candidates():
+        try:
+            st = os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):  # the latter: a service account's HOME=/dev/null
+            if explicit:
+                _warn_once(path, f"named by {ENV_FILE_VAR} but does not exist")
+            continue
+        except OSError as exc:
+            # Not "absent": a later candidate must not stand in for a file that exists but cannot be stat'ed.
+            _warn_once(path, f"not read ({type(exc).__name__})")
+            return _NO_SETTINGS
+        key = _stat_key(path, st)
+        with _lock:
+            if _cache is not None and _cache[0] == key:
+                return _cache[1]
+        values: Mapping[str, str] = _NO_SETTINGS
+        cache_key: tuple[object, ...] | None = key
+        try:
+            # A read-only view: every caller shares the cached mapping, so none may change it for the others.
+            if read_suite_file is _READ_SUITE_FILE:
+                parsed, read_st = _read_suite_file_with_stat(path)
+                cache_key = _stat_key(path, read_st)
+            else:
+                parsed = read_suite_file(path)
+                try:
+                    post_st = os.stat(path)
+                except OSError:
+                    cache_key = None
+                else:
+                    if _stat_key(path, post_st) != key:
+                        cache_key = None
+            values = types.MappingProxyType(parsed)
+        except SettingsRefused as exc:
+            _warn_once(path, f"not read: {exc}")
+        except PermissionError:
+            _warn_once(path, f"not read: this process cannot open it ({_CONTAINER_HINT})")
+        except Exception as exc:
+            # Never raises: a malformed or unexpected failure must not crash every settings caller.
+            _warn_once(path, f"not read ({type(exc).__name__})")
+        else:
+            _warn_about_neighbours(path)
+        if values is _NO_SETTINGS:
+            try:
+                post_st = os.stat(path)
+            except OSError:
+                cache_key = None
+            else:
+                if _stat_key(path, post_st) != key:
+                    cache_key = None
+        if cache_key is not None:
+            with _lock:
+                _cache = (cache_key, values)
+        return values
+    return _NO_SETTINGS
+
+
+@overload
+def get(name: str) -> str | None: ...
+@overload
+def get(name: str, default: str) -> str: ...
+@overload
+def get(name: str, default: str | None) -> str | None: ...
+def get(name: str, default: str | None = None) -> str | None:
+    """The setting *name*, stripped: from the process environment, else the suite file, else *default*.
+
+    A blank value counts as unset at both levels.
+    """
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    value = suite_settings().get(name, "").strip()
+    return value or default
+
+
+def get_int(name: str | Setting, default: int) -> int:
+    """The setting *name* as an ``int``, read as :func:`get` reads it; *default* when it is unset or blank.
+
+    A value that is not a base-10 integer logs a warning naming the variable (never the value) and gives *default*,
+    so a typo is visible in the logs instead of crashing the import that reads it. Bound the result yourself
+    (``max(1, get_int(...))``) where zero or a negative number makes no sense.
+
+    *name* may be a declared :class:`Setting`, so a renamed variable's old names are still read. Its own ``default``
+    wins over *default*, which then covers a setting that declares none, or a value that is not an integer.
+    """
+    if isinstance(name, Setting):
+        raw, name = name.get(), name.name
+    else:
+        raw = get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw, 10)
+    except ValueError:
+        if name not in _not_int:  # once per name: a caller may read it on every request
+            _not_int.add(name)
+            _log.warning("setting %s is not an integer; using the default %d", name, default)
+        return default
+
+
+_not_int: set[str] = set()
+_not_float: set[str] = set()
+
+
+def get_float(name: str | Setting, default: float) -> float:
+    """The setting *name* as a finite ``float``, read as :func:`get_int` reads an int; *default* when unset or blank.
+
+    A value that is not a finite number (unparseable, ``nan``, ``inf``, ``-inf``) logs a warning naming the variable
+    (never the value) once per name and returns *default*, instead of crashing the import that reads it.
+
+    *name* may be a declared :class:`Setting`, so a renamed variable's old names are still read.
+    """
+    if isinstance(name, Setting):
+        raw, name = name.get(), name.name
+    else:
+        raw = get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        if name not in _not_float:  # once per name: a caller may read it on every request
+            _not_float.add(name)
+            _log.warning("setting %s is not a finite number; using the default %r", name, default)
+        return default
+    return value
+
+
+def source(name: str) -> str | None:
+    """Where :func:`get` finds *name*: ``"env"``, ``"file"`` or ``None``."""
+    if os.environ.get(name, "").strip():
+        return "env"
+    if suite_settings().get(name, "").strip():
+        return "file"
+    return None
+
+
+class _Environ(Mapping[str, str]):
+    """The process environment with the suite file behind it, as a read-only mapping. Blank values are absent."""
+
+    def __getitem__(self, name: str) -> str:
+        value = get(name)
+        if value is None:
+            raise KeyError(name)
+        return value
+
+    def __iter__(self) -> Iterator[str]:
+        seen = {k for k, v in os.environ.items() if v.strip()}
+        seen |= {k for k, v in suite_settings().items() if v.strip()}
+        return iter(sorted(seen))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
+environ: Mapping[str, str] = _Environ()
+"""``os.environ`` with the suite file behind it, for code that takes an ``env`` mapping."""
+
+
+def apply(names: Collection[str] | None = None) -> list[str]:
+    """Copy suite-file values into ``os.environ`` where the variable is unset or blank; returns the names set.
+
+    For code that reads the environment directly: call it once at startup, before that code runs. *names* limits it
+    to those variables. Variables that change what a process or its children load (``PATH``, ``LD_*``, ``DYLD_*``,
+    ``PYTHON*``, ``NODE_OPTIONS``, ``JAVA_TOOL_OPTIONS``, ``PERL5OPT``, ``RUBYOPT``, ``GIT_*``, ``BASH_FUNC_*``) or
+    which proxy and CA bundle its HTTP clients trust (``HTTP_PROXY`` and its kin, ``SSL_CERT_FILE``, ``REQUESTS_CA_BUNDLE``) are
+    never set from the file, in any letter case: set those in the service's own environment. A single name may be
+    passed as a plain string.
+    """
+    wanted = None if names is None else frozenset((names,) if isinstance(names, str) else names)  # not a substring
+    applied: list[str] = []
+    for name, value in suite_settings().items():
+        if wanted is not None and name not in wanted:
+            continue
+        if not value.strip() or os.environ.get(name, "").strip():
+            continue
+        if _NOT_APPLIED.fullmatch(name):
+            _log.warning("suite settings: %s is not applied to the environment from a file", name)
+            continue
+        os.environ[name] = value.strip()
+        _applied[name] = value.strip()
+        applied.append(name)
+    return sorted(applied)
+
+
+_applied: dict[str, str] = {}  # what apply() put into os.environ, so a declared Setting still reads it as the file's
+
+
+def _applied_from_file(name: str) -> bool:
+    """Whether *name*'s environment value is the one :func:`apply` copied there from the suite file, unchanged."""
+    value = _applied.get(name)
+    return value is not None and os.environ.get(name, "").strip() == value
+
+
+# At the end: declared.py reads get() and source() from this module.
+from argus_cortex.settings.declared import (  # noqa: E402
+    EnvExampleSync,
+    Setting,
+    render_env_example,
+    service_env,
+    sync_env_example,
+)
+
+# Recognised env-flag spellings. A *set* value in neither set is a
+# misconfiguration (a typo like ``...=enabled``), surfaced by :func:`env_flag`.
+TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+FALSY: frozenset[str] = frozenset({"0", "false", "no", "off", ""})
+
+
+def env_flag(name: str | Setting) -> bool:
+    """Whether env var *name* is set to a truthy string (``1``/``true``/``yes``/``on``).
+
+    Unset or a recognised falsy value is off. A set-but-unrecognised value (a typo
+    like ``ARGUS_PROOF_READ_ONLY=enabled``) raises ``ValueError``. Treating it as
+    off would leave a protection flag disabled.
+
+    *name* may be a declared :class:`~argus_cortex.settings.Setting`, so a renamed flag set under an old name stays
+    on. The error then names the variable that holds the value.
+    """
+    if isinstance(name, Setting):
+        raw = (name.get() or "").lower()
+        name = (name.source() or "").partition(":")[2] or name.name
+    else:
+        raw = get(name, "").lower()
+    if raw in TRUTHY:
+        return True
+    if raw in FALSY:
+        return False
+    raise ValueError(f"env flag {name} is set to an unrecognised value {raw!r}; refusing rather than turning it off")

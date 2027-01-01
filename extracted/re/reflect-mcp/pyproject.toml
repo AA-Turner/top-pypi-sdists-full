@@ -1,0 +1,358 @@
+[project]
+name = "reflect-mcp"
+
+
+
+version = "0.10.1468"
+description = "Reflection's autonomous runtime — wake, read prior state, do useful work, write back, sleep."
+readme = "README.md"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE", "LICENSE-GRANT.md"]
+requires-python = ">=3.11"
+dependencies = [
+    "claude-agent-sdk>=0.1.75",
+    "mcp>=2.2,<3",
+    "croniter>=2.0",
+    "fastapi>=0.115",
+    "httpx[http2]>=0.27",
+    # APNs provider token (ES256) for iPhone push, agent/lib/apns.py
+    "PyJWT[crypto]>=2.8",
+    "jinja2>=3.1",
+    "numpy>=2.4.4",
+    # local ONNX embeddings for the scry-vec sidecar (agent/lib/scry_vec.py)
+    "fastembed>=0.10,<0.11",
+    "pandas>=3.0.2",
+    "plotly>=5.0",
+    # <1.65: the node bundled with playwright 1.65.0+ needs libatomic.so.1,
+    # which the dev box lacks; browser_fetch then fails on every call.
+    "playwright>=1.59.0,<1.65",
+    "pyyaml>=6.0.3",
+    "rich>=13.0",
+    "shellingham>=1.5",
+    "textual>=0.63,<1.0",
+    "typer>=0.12",
+    "uvicorn[standard]>=0.32",
+    "anthropic>=0.100.0",
+    "aiohttp>=3.9",
+    "requests>=2.31",
+    "Pillow>=10.0",
+    "pillow-heif>=0.16",
+]
+
+[project.scripts]
+reflect = "agent.cli.main:main"
+reflect-wake = "agent.runtime.wake:main"
+reflect-dispatch = "agent.runtime.dispatch:main"
+reflect-manage = "agent.mcp.server:main"
+reflect-agent = "agent.runtime.agent_http:main"
+reflect-dash = "agent.dashboard.app:main"
+reflect-kicker = "agent.runtime.kicker:main"
+
+[build-system]
+# 1.27 is the first hatchling that writes license-files metadata.
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+# The React dashboard bundle is gitignored, and hatch leaves gitignored
+# files out unless they are listed as artifacts. Built by
+# bin/reflect-ui-build before uv build; tests/test_wheel_contents.py and
+# `bin/reflect-ui-build --check-dist` verify it shipped whole.
+# The dashboard's icon files are PNGs, which the exclude list below
+# leaves out; listing the folder as artifacts ships them all the same
+# (tests/test_dashboard_icons.py, tests/test_wheel_contents.py).
+artifacts = ["agent/dashboard/ui_dist/**", "agent/dashboard/static/icons/**"]
+# Match the wheel's selective inclusion. Without this, the sdist defaults to
+# "everything not gitignored" — which ships project-specific content
+# (creative/, inbox/, reports/, etc.) that doesn't belong in a portable
+# source distribution.
+# Under agent/runtime the list names what ships (code directories,
+# top-level Python files, and each other file by name); see the note
+# at the wheel's only-include below.  A pattern with no slash matches
+# at any depth, as a .gitignore line does, so the three root files
+# carry a leading slash: without it every README.md and pyproject.toml
+# in the repository was in the source archive.
+include = [
+  "agent/__init__.py",
+  "/agent/runtime/*.py",
+  "/agent/runtime/benchmark/**",
+  "/agent/runtime/cost_aggregator/**",
+  "/agent/runtime/cost_estimator/**",
+  "/agent/runtime/deliverable/**",
+  "/agent/runtime/hooks/**",
+  "/agent/runtime/lib/**",
+  "/agent/runtime/scripts/**",
+  "/agent/runtime/tests/**",
+  "/agent/runtime/event_pusher_demo.sh",
+  "/agent/runtime/read-mirror.service",
+  "/agent/runtime/reflect.env.example",
+  "/agent/runtime/spend-caps.yaml",
+  "/agent/runtime/model-ladder.yaml",
+  "/agent/runtime/shared-acts.yaml",
+  "/agent/runtime/symptom-catalog.yaml",
+  "/agent/runtime/systemd/reflect-agent.service",
+  "/agent/runtime/systemd/reflect-proxy.user.service",
+  "/agent/runtime/verifier-registry.yaml",
+  "agent/lib/**",
+  "agent/frames/core/**",
+  "agent/cli/**",
+  "agent/mcp/**",
+  "agent/dashboard/**",
+  "docs/**",
+  "/pyproject.toml",
+  "/README.md",
+  "/LICENSE",
+  "/LICENSE-GRANT.md",
+]
+# Exclude operational state — same rationale as wheel exclude below.
+# IMPORTANT: use "dir/**" not bare "dir" for directory excludes.
+# Hatchling loads .gitignore patterns before pyproject exclude patterns.
+# .gitignore has negation rules (!agent/runtime/tracks/*/wake.md) that
+# re-include files after a bare directory exclude. "dir/**" wins.
+exclude = [
+  # Microsoft's Windows XP account pictures (agent/profile-pictures/):
+  # shown inside the signed-in dashboard only, never in a published
+  # package (agent/profile-pictures/README.md).
+  # Working docs of how reflect was built (design.reflect-code-instance-
+  # split~f307097c section 3.4.5).  The package is on PyPI as source, so
+  # one that slipped in would be public.  No include list names these
+  # folders today; these lines keep a later or broader include pattern
+  # from pulling them in.  tests/test_wheel_contents.py checks it.  The
+  # user docs that do ship are the top-level docs/.
+  "agent/design/**",
+  "agent/specs/**",
+  "agent/lessons/**",
+  "agent/patterns/**",
+  "agent/docs/**",
+  "agent/research/**",
+  "agent/content/**",
+  "agent/profile-pictures/**",
+  "agent/runtime/tracks/**",
+  # Scratch files of a trial on one box, hidden by .git/info/exclude,
+  # which hatch does not read: a build in that checkout shipped them.
+  "agent/runtime/tests/channels-trial/**",
+  "agent/runtime/benchmark-runs/**",
+  # Results of `reflect bench` (context-size runs): records of this box.
+  "agent/runtime/benchmarks/**",
+  # Opinion reports of tracks (architect, 2026-12-18): records of this
+  # box, not package documentation.
+  "docs/opinions/**",
+  # Records of this box that carry scry markers, so a fresh install
+  # would index them as if they described reflect
+  # (design.bundled-scryable-knowledge~aeeb65f2, finding F1).
+  "docs/estimates/**",
+  "docs/nato_implementation_decision.md",
+  "docs/input-keyboard-positioning.md",
+  "agent/runtime/state/**",
+  "agent/runtime/reports/**",
+  "agent/runtime/locks/**",
+  "agent/runtime/orchestrators/**",
+  "agent/runtime/report-watch/**",
+  "agent/runtime/wakes.tsv",
+  "agent/runtime/events.jsonl",
+  "agent/runtime/state.db",
+  "agent/runtime/state.db-shm",
+  "agent/runtime/state.db-wal",
+  "agent/runtime/proc-sampler.lock",
+  "agent/runtime/reflect-dashboard.log",
+  "agent/runtime/reflect.env",
+  "**/*.jsonl",
+  "**/*.log",
+  "**/*.mp4",
+  "**/*.png",
+  "**/*.jpg",
+  "**/*.jpeg",
+  "**/node_modules",
+  "**/*.orig",
+  "**/*.rej",
+  "**/*.bak",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent"]
+# The React dashboard bundle is gitignored, and hatch leaves gitignored
+# files out unless they are listed as artifacts. Built by
+# bin/reflect-ui-build before uv build; tests/test_wheel_contents.py and
+# `bin/reflect-ui-build --check-dist` verify it shipped whole.
+# The dashboard's icon files are PNGs, which the exclude list below
+# leaves out; listing the folder as artifacts ships them all the same
+# (tests/test_dashboard_icons.py, tests/test_wheel_contents.py).
+artifacts = ["agent/dashboard/ui_dist/**", "agent/dashboard/static/icons/**"]
+# Under agent/runtime the list names what ships: each code directory,
+# each top-level Python file and each other file the code or an
+# install reads.  agent/runtime also holds this box's state (tracks/,
+# state/, benchmark-runs/ and more), so nothing under it ships unless
+# it is named here.  hatch reads these entries as paths, not
+# patterns, and ignores `include` patterns for a target that has
+# `packages` or `only-include`, so each top-level Python file has its
+# own line; the source archive's `include` above says the same with
+# "/agent/runtime/*.py".  A new file or directory under agent/runtime
+# needs a line here, in the source archive's list and in
+# tests/test_wheel_contents.py, which fails until it has one
+# (design.reflect-mcp-package-contents~dff87ecf).
+only-include = [
+  "agent/__init__.py",
+  "agent/runtime/benchmark",
+  "agent/runtime/cost_aggregator",
+  "agent/runtime/cost_estimator",
+  "agent/runtime/deliverable",
+  "agent/runtime/hooks",
+  "agent/runtime/lib",
+  "agent/runtime/scripts",
+  "agent/runtime/tests",
+  "agent/runtime/__init__.py",
+  "agent/runtime/agent_http.py",
+  "agent/runtime/alignment_arena.py",
+  "agent/runtime/authority_domains.py",
+  "agent/runtime/behavioral_contract.py",
+  "agent/runtime/branch_evolution.py",
+  "agent/runtime/briefing.py",
+  "agent/runtime/briefing_notes.py",
+  "agent/runtime/chaos_monkey.py",
+  "agent/runtime/cluster_harness.py",
+  "agent/runtime/cluster_node_bootstrap.py",
+  "agent/runtime/compromise_remediation.py",
+  "agent/runtime/customer_chat_adapter.py",
+  "agent/runtime/dash_restart.py",
+  "agent/runtime/disk_alert.py",
+  "agent/runtime/dispatch.py",
+  "agent/runtime/events.py",
+  "agent/runtime/git_gc.py",
+  "agent/runtime/git_safety.py",
+  "agent/runtime/heartbeat_health.py",
+  "agent/runtime/holders.py",
+  "agent/runtime/hooks.py",
+  "agent/runtime/addendum_watch.py",
+  "agent/runtime/inbox_answers.py",
+    "agent/runtime/inbox_answers_record.py",
+    "agent/runtime/inbox_answers_prose.py",
+  "agent/runtime/inbox_ready.py",
+  "agent/runtime/inbox_received.py",
+  "agent/runtime/inter_node_transport.py",
+  "agent/runtime/kicker.py",
+  "agent/runtime/lesson_retrieval.py",
+  "agent/runtime/lesson_retrieval_measure.py",
+  "agent/runtime/live_cost.py",
+  "agent/runtime/node_runtime.py",
+  "agent/runtime/open_work.py",
+  "agent/runtime/principles.py",
+  "agent/runtime/probe.py",
+  "agent/runtime/progress_summarizer.py",
+  "agent/runtime/prompt.py",
+  "agent/runtime/provenance.py",
+  "agent/runtime/quorum.py",
+  "agent/runtime/read_mirror_daemon.py",
+  "agent/runtime/record_commit.py",
+  "agent/runtime/questions_snapshot.py",
+  "agent/runtime/snapshot_commit.py",
+  "agent/runtime/ask_ledger_snapshot.py",
+  "agent/runtime/red_team.py",
+  "agent/runtime/sandbox.py",
+  "agent/runtime/schedule_alert.py",
+  "agent/runtime/tour_exporter.py",
+  "agent/runtime/selection_criterion.py",
+  "agent/runtime/sent_log.py",
+  "agent/runtime/tools.py",
+  "agent/runtime/track_flags.py",
+  "agent/runtime/track_status.py",
+  "agent/runtime/trust_score.py",
+  "agent/runtime/trust_tier.py",
+    "agent/runtime/unpriced_model.py",
+  "agent/runtime/wake.py",
+  "agent/runtime/wake_budget.py",
+  "agent/runtime/wake_plugins.py",
+  "agent/runtime/webhooks.py",
+  "agent/runtime/scry_vec_step.py",
+  "agent/runtime/scry_index_lag.py",
+  "agent/runtime/worktree_sweep.py",
+  "agent/runtime/event_pusher_demo.sh",
+  "agent/runtime/read-mirror.service",
+  "agent/runtime/reflect.env.example",
+  "agent/runtime/spend-caps.yaml",
+  "agent/runtime/model-ladder.yaml",
+  "agent/runtime/shared-acts.yaml",
+  "agent/runtime/symptom-catalog.yaml",
+  "agent/runtime/systemd/reflect-agent.service",
+  "agent/runtime/systemd/reflect-proxy.user.service",
+  "agent/runtime/verifier-registry.yaml",
+  "agent/lib",
+  "agent/frames/core",
+  "agent/cli",
+  "agent/mcp",
+  "agent/dashboard",
+  "docs",
+]
+# Exclude operational state that accumulates at runtime — gate logs,
+# track inboxes, node_modules from smoke testers, media files, etc.
+# These are git-tracked but belong to the running system, not the
+# distributable package.
+# IMPORTANT: use "dir/**" not bare "dir" for directory excludes.
+# Hatchling loads .gitignore patterns before pyproject exclude patterns.
+# .gitignore has negation rules (!agent/runtime/tracks/*/wake.md) that
+# re-include files after a bare directory exclude. "dir/**" wins.
+exclude = [
+  # Microsoft's Windows XP account pictures (agent/profile-pictures/):
+  # shown inside the signed-in dashboard only, never in a published
+  # package (agent/profile-pictures/README.md).
+  # Working docs of how reflect was built: never packaged, for the
+  # reason at the source archive's lines above.  A single file named in
+  # only-include is not stopped by this list when the wheel is built
+  # straight from the tree (uv build makes it from the source archive,
+  # which lacks the file); the test refuses such an entry.
+  "agent/design/**",
+  "agent/specs/**",
+  "agent/lessons/**",
+  "agent/patterns/**",
+  "agent/docs/**",
+  "agent/research/**",
+  "agent/content/**",
+  "agent/profile-pictures/**",
+  "agent/runtime/tracks/**",
+  # Scratch files of a trial on one box, hidden by .git/info/exclude,
+  # which hatch does not read: a build in that checkout shipped them.
+  "agent/runtime/tests/channels-trial/**",
+  "agent/runtime/benchmark-runs/**",
+  # Results of `reflect bench` (context-size runs): records of this box.
+  "agent/runtime/benchmarks/**",
+  # Opinion reports of tracks (architect, 2026-12-18): records of this
+  # box, not package documentation.
+  "docs/opinions/**",
+  # Records of this box that carry scry markers, so a fresh install
+  # would index them as if they described reflect
+  # (design.bundled-scryable-knowledge~aeeb65f2, finding F1).
+  "docs/estimates/**",
+  "docs/nato_implementation_decision.md",
+  "docs/input-keyboard-positioning.md",
+  "agent/runtime/state/**",
+  "agent/runtime/reports/**",
+  "agent/runtime/locks/**",
+  "agent/runtime/orchestrators/**",
+  "agent/runtime/report-watch/**",
+  "agent/runtime/wakes.tsv",
+  "agent/runtime/events.jsonl",
+  "agent/runtime/state.db",
+  "agent/runtime/state.db-shm",
+  "agent/runtime/state.db-wal",
+  "agent/runtime/proc-sampler.lock",
+  "agent/runtime/reflect-dashboard.log",
+  "agent/runtime/reflect.env",
+  "**/*.jsonl",
+  "**/*.log",
+  "**/*.mp4",
+  "**/*.png",
+  "**/*.jpg",
+  "**/*.jpeg",
+  "**/node_modules",
+  "**/*.orig",
+  "**/*.rej",
+  "**/*.bak",
+]
+
+[dependency-groups]
+dev = [
+    # <1.65: the node bundled with playwright 1.65.0+ needs libatomic.so.1,
+    # which the dev box lacks; browser_fetch then fails on every call.
+    "playwright>=1.59.0,<1.65",
+    "pytest>=9.0.3",
+    "pytest-asyncio>=0.23",
+]

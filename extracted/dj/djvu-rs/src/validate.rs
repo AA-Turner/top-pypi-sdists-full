@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    ComponentGraph, ComponentNodeKind, DjVuDocument, GraphError,
+    ComponentGraph, ComponentNodeKind, DjVuDocument, GraphError, GraphIssue,
     dirm::DirmPayload,
     iff::{self, ChunkRecord},
     info::PageInfo,
@@ -31,6 +31,7 @@ const DECODED_BYTES_PER_PIXEL: u64 = 4;
 
 /// The outcome category of a validation finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Severity {
     /// A definite validity failure.
     Error,
@@ -56,6 +57,7 @@ impl Severity {
 
 /// The validator layer which produced a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Layer {
     /// IFF framing, FORM layout, and directory shape.
     Structural,
@@ -84,6 +86,7 @@ impl Layer {
 
 /// One stable, machine-readable validation observation.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Finding {
     /// Finding category.
     pub severity: Severity,
@@ -103,6 +106,7 @@ pub struct Finding {
 
 /// Counts grouped by [`Severity`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ValidationSummary {
     /// Number of error findings.
     pub errors: usize,
@@ -114,10 +118,7 @@ pub struct ValidationSummary {
     pub recovery: usize,
 }
 
-pub use crate::resource_limits::{
-    DEFAULT_MAX_RENDER_PIXELS, ParseOptions, ResourceLimitAxis, ResourceLimitExceeded,
-    ResourceLimits,
-};
+use crate::resource_limits::{ResourceLimitAxis, ResourceLimitExceeded, ResourceLimits};
 
 /// Cheap, pre-decode resource estimates derived from container headers only.
 ///
@@ -125,6 +126,7 @@ pub use crate::resource_limits::{
 /// chunk headers — no page is decoded or rendered — so the estimate is always
 /// available, even for documents whose pages cannot be decoded.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ResourceEstimate {
     /// Total input size in bytes.
     pub file_bytes: u64,
@@ -143,6 +145,7 @@ pub struct ResourceEstimate {
 
 /// Complete result of one [`validate`] call.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ValidationReport {
     /// Findings in deterministic structural/dependency/codec/resource order.
     pub findings: Vec<Finding>,
@@ -178,13 +181,9 @@ impl ValidationReport {
 }
 
 /// Controls the cost of [`validate`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ValidateOptions {
-    /// Retained for callers and consumed by the CLI exit policy.
-    ///
-    /// The library always records warnings as warnings; `djvu validate
-    /// --strict` decides whether they make the process fail.
-    pub strict: bool,
     /// Decode page codec streams without rendering or RGB conversion.
     ///
     /// The default `false` checks only cheap IW44 headers and BZZ streams.
@@ -196,6 +195,22 @@ pub struct ValidateOptions {
     /// decode-cost limit violation also suppresses the [`Self::decode_pages`]
     /// work so the validator never performs the decode a limit forbids.
     pub limits: Option<ResourceLimits>,
+}
+
+impl ValidateOptions {
+    /// Sets [`decode_pages`](Self::decode_pages).
+    #[must_use]
+    pub fn with_decode_pages(mut self, decode_pages: bool) -> Self {
+        self.decode_pages = decode_pages;
+        self
+    }
+
+    /// Sets [`limits`](Self::limits).
+    #[must_use]
+    pub fn with_limits(mut self, limits: Option<ResourceLimits>) -> Self {
+        self.limits = limits;
+        self
+    }
 }
 
 /// Validate a writer's planned output before it is committed (#696).
@@ -539,8 +554,8 @@ fn validate_dependencies(
                     component_offsets.insert(record.offset, node.id.clone());
                 }
             }
-            for error in graph.validate() {
-                findings.push(graph_error_finding(error));
+            for issue in graph.validate() {
+                findings.push(graph_issue_finding(issue));
             }
             for index in graph.unreachable_components() {
                 let Some(node) = graph.nodes().get(index) else {
@@ -573,9 +588,9 @@ fn validate_dependencies(
     component_offsets
 }
 
-fn graph_error_finding(error: GraphError) -> Finding {
-    match error {
-        GraphError::MissingTarget { source, target } => finding(
+fn graph_issue_finding(issue: GraphIssue) -> Finding {
+    match issue {
+        GraphIssue::MissingTarget { source, target } => finding(
             Severity::Error,
             Layer::Dependency,
             "dep.missing-target",
@@ -584,7 +599,7 @@ fn graph_error_finding(error: GraphError) -> Finding {
             None,
             format!("component '{source}' includes missing target '{target}'"),
         ),
-        GraphError::DuplicateIdentity { id } => finding(
+        GraphIssue::DuplicateIdentity { id } => finding(
             Severity::Error,
             Layer::Dependency,
             "dep.duplicate-identity",
@@ -593,7 +608,7 @@ fn graph_error_finding(error: GraphError) -> Finding {
             None,
             format!("DIRM declares component identity '{id}' more than once"),
         ),
-        GraphError::InvalidComponentType { id, form } => finding(
+        GraphIssue::InvalidComponentType { id, form } => finding(
             Severity::Error,
             Layer::Dependency,
             "dep.invalid-component-type",
@@ -605,7 +620,7 @@ fn graph_error_finding(error: GraphError) -> Finding {
                 chunk_id_text(form)
             ),
         ),
-        GraphError::Cycle { path } => finding(
+        GraphIssue::Cycle { path } => finding(
             Severity::Error,
             Layer::Dependency,
             "dep.cycle",
@@ -614,16 +629,28 @@ fn graph_error_finding(error: GraphError) -> Finding {
             None,
             format!("component include cycle: {}", path.join(" -> ")),
         ),
-        GraphError::Malformed(message) => finding(
+        GraphIssue::LimitExceeded => finding(
             Severity::Error,
             Layer::Dependency,
             "dep.malformed-graph",
             None,
             None,
             None,
-            format!("component graph parse failed: {message}"),
+            "component graph validation limit exceeded".to_string(),
         ),
     }
+}
+
+fn graph_error_finding(error: GraphError) -> Finding {
+    finding(
+        Severity::Error,
+        Layer::Dependency,
+        "dep.malformed-graph",
+        None,
+        None,
+        None,
+        format!("component graph parse failed: {error}"),
+    )
 }
 
 /// Derive cheap, header-only resource estimates by walking the chunk tree and
@@ -669,7 +696,7 @@ fn estimate_resources(data: &[u8], records: &[ChunkRecord]) -> ResourceEstimate 
 /// Returns the first exceeded limit as a typed error naming
 /// `operation` (for example `"document.parse"`). When the IFF walk fails,
 /// returns `Ok(None)` so the caller can surface the structural parse error.
-pub fn check_document_limits(
+pub(crate) fn check_document_limits(
     data: &[u8],
     limits: &ResourceLimits,
     operation: &'static str,
@@ -1268,7 +1295,6 @@ fn iff_error_code(error: &iff::IffError) -> &'static str {
         iff::IffError::ChunkTooLong { .. } => "iff.truncated-chunk",
         iff::IffError::Truncated | iff::IffError::TooShort => "iff.truncated",
         iff::IffError::BadMagic { .. } => "iff.bad-magic",
-        iff::IffError::UnknownFormType { .. } => "iff.unknown-form",
         iff::IffError::DepthLimitExceeded { .. } => "iff.depth-limit",
         iff::IffError::UnsupportedVersion { .. } => "iff.unsupported-version",
         // `IffError` is `#[non_exhaustive]` (see `docs/api-compatibility.md`
@@ -1303,6 +1329,7 @@ fn find_chunk_header(data: &[u8], id: [u8; 4]) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::iff::{Chunk, EmitPart};
+    use crate::resource_limits::DEFAULT_MAX_RENDER_PIXELS;
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(format!("tests/fixtures/{name}")).expect("fixture exists")
@@ -1354,6 +1381,7 @@ mod tests {
             kind: crate::dirm::DirmComponentKind::Page,
             id: "page.djvu".to_string(),
             size: u32::try_from(8 + page_body.len()).expect("small page"),
+            title: None,
         }]);
         let emit = |dirm: &DirmPayload| {
             let dirm = Chunk::Leaf {
@@ -1424,21 +1452,21 @@ mod tests {
     #[test]
     fn every_component_graph_error_kind_has_a_stable_dependency_code() {
         let codes = [
-            graph_error_finding(GraphError::MissingTarget {
+            graph_issue_finding(GraphIssue::MissingTarget {
                 source: "page.djvu".to_string(),
                 target: "missing.djvi".to_string(),
             })
             .code,
-            graph_error_finding(GraphError::DuplicateIdentity {
+            graph_issue_finding(GraphIssue::DuplicateIdentity {
                 id: "dup.djvi".to_string(),
             })
             .code,
-            graph_error_finding(GraphError::InvalidComponentType {
+            graph_issue_finding(GraphIssue::InvalidComponentType {
                 id: "page.djvu".to_string(),
                 form: *b"DJVI",
             })
             .code,
-            graph_error_finding(GraphError::Cycle {
+            graph_issue_finding(GraphIssue::Cycle {
                 path: vec!["a.djvi".to_string(), "a.djvi".to_string()],
             })
             .code,
@@ -1467,7 +1495,6 @@ mod tests {
         let full = validate(
             &corrupt,
             &ValidateOptions {
-                strict: false,
                 decode_pages: true,
                 limits: None,
             },
@@ -1662,7 +1689,6 @@ mod tests {
         let report = validate(
             &corrupt,
             &ValidateOptions {
-                strict: false,
                 decode_pages: true,
                 limits: Some(ResourceLimits {
                     max_page_pixels: Some(1),
@@ -1703,8 +1729,8 @@ mod tests {
         assert_eq!(err.axis, ResourceLimitAxis::PagePixels);
     }
 
-    /// [`check_document_limits`] is the typed-error API surfaced to library
-    /// callers (`ParseOptions::limits`), distinct from the `Finding`-based
+    /// [`check_document_limits`] is the crate-internal typed-error check
+    /// behind `ParseOptions::limits`. It is distinct from the `Finding`-based
     /// `validate_resources` path exercised above. Each axis must be checked
     /// independently and report itself, not fall through to a later one.
     #[test]

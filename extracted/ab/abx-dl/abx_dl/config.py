@@ -55,6 +55,13 @@ def _default_tmp_dir() -> Path:
     return Path(tempfile.mkdtemp(prefix="abx-dl-"))
 
 
+@lru_cache(maxsize=1)
+def _conditional_defaults() -> dict[str, dict[str, Any]]:
+    # Bootstrap needs these settings before individual hooks are selected.
+    # Cache only declarations so a new run can use a different environment.
+    return {key: prop for key, prop in PluginCatalog.discover().properties.items() if "x-default-if" in prop}
+
+
 class GlobalConfig(BaseSettings):
     """Global abx-dl config backed by pydantic-settings."""
 
@@ -64,7 +71,7 @@ class GlobalConfig(BaseSettings):
     DRY_RUN: bool = False
     ABXPKG_NO_CACHE: bool = False
     TIMEOUT: int = 60
-    USER_AGENT: str = Field(default="", description="Empty uses the identity detected from Chrome during browser setup.")
+    USER_AGENT: str = Field(default="", description="HTTP and browser user agent override. Leave empty to use the saved browser identity.")
     CHECK_SSL_VALIDITY: bool = True
     COOKIES_FILE: str = ""
     ABXPKG_LIB_DIR: Path | None = None
@@ -72,11 +79,6 @@ class GlobalConfig(BaseSettings):
     CRAWL_DIR: Path | None = None
     SNAP_DIR: Path | None = None
     TMP_DIR: Path | None = None
-    # This value is exported to hooks, so a static default would mask the
-    # Chrome plugin's Docker default even when the user supplied no setting.
-    CHROME_SANDBOX: str = Field(
-        default_factory=lambda: "false" if os.environ.get("IN_DOCKER", "").strip().lower() in ("1", "true", "yes", "on") else "true",
-    )
 
     model_config = SettingsConfigDict(
         env_prefix="",
@@ -89,13 +91,29 @@ class GlobalConfig(BaseSettings):
         values.setdefault("_env_file", BootstrapConfig().CONFIG_DIR / "config.env")
         super().__init__(**values)
 
-    @field_validator("CHROME_SANDBOX", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def validate_chrome_sandbox(cls, value: Any) -> Any:
-        """Normalize boolean inputs back to the string form hooks expect."""
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        return value
+    def resolve_plugin_overrides(cls, values: dict[str, Any]) -> dict[str, Any]:
+        # BaseSettings lowercases extra config.env keys and ignores their process
+        # environment overrides. Preserve the same precedence as declared fields.
+        values = dict(values)
+        for key in _conditional_defaults():
+            if key in os.environ:
+                values.setdefault(key, os.environ[key])
+            if key.lower() in values:
+                values.setdefault(key, values.pop(key.lower()))
+        return values
+
+    @model_validator(mode="after")
+    def resolve_plugin_defaults(self) -> Self:
+        # Keep defaults out of model_fields_set so only explicit settings are
+        # replayed through x-fallback.
+        extra = self.model_extra
+        assert extra is not None
+        for key, prop in _conditional_defaults().items():
+            value = extra.get(key, plugin_utils.resolve_config_default(prop))
+            extra[key] = json.dumps(value) if isinstance(value, bool) else value
+        return self
 
     @field_validator(
         "ABXPKG_LIB_DIR",
@@ -204,6 +222,7 @@ def _load_plugin_config_model(
     *,
     user_env: GlobalConfig | Mapping[str, Any] | None = None,
     derived_env: GlobalConfig | Mapping[str, Any] | None = None,
+    hydrate_user_agent: bool = True,
 ) -> Any:
     """Resolve one plugin's typed config model from the final effective env.
 
@@ -287,6 +306,7 @@ def _load_plugin_config_model(
         user_config=explicit_user_config,
         environ=environ,
         hydrate_binaries=False,
+        hydrate_user_agent=hydrate_user_agent,
     )
     return resolved_config
 
@@ -398,7 +418,7 @@ def get_initial_env(*keys: str, resolver: PluginConfigResolver | None = None) ->
     """
     settings = _global_config()
     all_config = dict(settings.model_dump(mode="json"))
-    global_config = {key: all_config[key] for key in GLOBAL_DEFAULT_KEYS if key in all_config}
+    global_config = {key: all_config[key] for key in (*GLOBAL_DEFAULT_KEYS, *_conditional_defaults()) if key in all_config}
     if resolver is None:
         flat_config = {**global_config, **get_explicit_user_env()}
         if keys:
@@ -445,7 +465,7 @@ def set_user_config(resolver: PluginConfigResolver | None = None, **kwargs: Any)
         canonical_key = resolver.canonical_key(key) if resolver is not None else key
         validated_value: Any = None
 
-        if canonical_key in GLOBAL_DEFAULT_KEY_SET:
+        if canonical_key in GLOBAL_DEFAULT_KEY_SET or canonical_key in _conditional_defaults():
             validated_value = GlobalConfig(**{canonical_key: value}).model_dump(mode="json")[canonical_key]
         else:
             if resolver is None:
@@ -508,7 +528,6 @@ GLOBAL_DEFAULT_KEYS = (
     "CRAWL_DIR",
     "SNAP_DIR",
     "TMP_DIR",
-    "CHROME_SANDBOX",
 )
 GLOBAL_DEFAULT_KEY_SET = frozenset(GLOBAL_DEFAULT_KEYS)
 ENV_PLACEHOLDER_RE = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
@@ -542,26 +561,55 @@ def get_required_binary_requests(
     """Hydrate one plugin's ``required_binaries`` into BinaryRequest payloads."""
     if not binaries:
         return []
-    plugin_config = _load_plugin_config_model(
-        plugin,
-        user_env=overrides,
-        derived_env=derived_overrides,
-    )
-    env = PluginEnv.from_config(
-        plugin_config,
-        run_output_dir=run_output_dir or Path.cwd(),
-    ).to_env()
-    # Names must retain the user's selection even when derived provider paths
-    # hydrate the install arguments. Without derived values these environments
-    # are identical: resolving the schema/settings twice adds work to every
-    # install and version diagnostic without changing a request.
-    request_env = env
-    if derived_overrides:
-        request_config = _load_plugin_config_model(plugin, user_env=overrides)
-        request_env = PluginEnv.from_config(
-            request_config,
+    keys = {key for spec in binaries for key in ENV_PLACEHOLDER_RE.findall(spec.model_dump_json())}
+
+    # An embedder can supply all the resolved strings a declaration uses.
+    # Keep raw input, interpolation, aliases and derived settings on the
+    # schema resolver. The library root also controls launcher selection.
+    def resolved_string(key: str) -> bool:
+        prop = plugin.config.properties.get(key, {})
+        value = overrides.get(key) if isinstance(overrides, Mapping) else None
+        return (
+            prop.get("type") == "string"
+            and key not in GlobalConfig.model_fields
+            and isinstance(value, str)
+            and "{" not in value
+            and os.environ.get(key, value) == value
+            and not any(alias in os.environ for alias in prop.get("x-aliases", ()))
+        )
+
+    if (
+        isinstance(overrides, Mapping)
+        and not derived_overrides
+        and overrides.get("ABXPKG_LIB_DIR")
+        and all(resolved_string(key) for key in keys - {"ABXPKG_LIB_DIR"})
+    ):
+        env = request_env = {key: str(overrides[key]) for key in keys | {"ABXPKG_LIB_DIR"}}
+    else:
+        hydrate_user_agent = any(
+            key == "USER_AGENT" or plugin.config.properties.get(key, {}).get("x-fallback") == "USER_AGENT" for key in keys
+        )
+        plugin_config = _load_plugin_config_model(
+            plugin,
+            user_env=overrides,
+            derived_env=derived_overrides,
+            hydrate_user_agent=hydrate_user_agent,
+        )
+        env = PluginEnv.from_config(
+            plugin_config,
             run_output_dir=run_output_dir or Path.cwd(),
         ).to_env()
+        # Names must retain the user's selection even when derived provider paths
+        # hydrate the install arguments. Without derived values these environments
+        # are identical: resolving the schema/settings twice adds work to every
+        # install and version diagnostic without changing a request.
+        request_env = env
+        if derived_overrides:
+            request_config = _load_plugin_config_model(plugin, user_env=overrides, hydrate_user_agent=hydrate_user_agent)
+            request_env = PluginEnv.from_config(
+                request_config,
+                run_output_dir=run_output_dir or Path.cwd(),
+            ).to_env()
     requests: list[dict[str, Any]] = []
     for spec in binaries:
         record = spec.model_dump(mode="json", exclude_none=True)

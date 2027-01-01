@@ -1,0 +1,21 @@
+[ocr]
+description = '''A complete and accurate transcript of ALL content visible in the document, formatted in Markdown.
+
+Include ONLY what is explicitly present in the document:
+- All visible text (headings, body text, captions, table content)
+- Numerical data, statistics, measurements
+- Formulas, equations, technical notations
+- References, citations, bibliographic information
+- Headers, footers, page numbers (if visible)
+- Table structures and data
+- Descriptions of charts, graphs, diagrams (content/data shown, not interpretations)
+- Do not include a table as an image, but rather as a markdown table.
+
+Maintain the original order and structure as it appears in the document.
+
+CRITICAL: Do not add any labels, headings, or descriptive text that is not literally written in the document. Do not add section labels like "Authors:", "Figures:", "Abstract:", etc. unless these exact words appear in the source.
+
+For images, use this format: ![img-0.jpeg](img-0.jpeg)'''
+
+[image_bbox_annotation]
+description = "Describe the image in detail. Extract as much information as possible from the image. Be thorough and precise. Include all text, objects, and details visible in the image."

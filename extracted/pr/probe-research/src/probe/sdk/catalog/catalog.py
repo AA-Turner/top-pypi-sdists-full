@@ -55,10 +55,10 @@ from probe.sdk.catalog.refs import (
 from probe.sdk.catalog.server import _warn_failure, could_succeed_later, warn_not_queued
 #: Bound on one small catalog request on the training thread (use, source, catalog probe) and on waiting for a pending ref.
 REQUEST_SECONDS = 10.0
-#: `lineage_edges.provenance` for a use the SDK saw; the CLI's are a person's word. The server
+#: `relations.provenance` for a use the SDK saw; the CLI's are a person's word. The server
 #: stores the daemon's key as `inferred` whatever it sends.
 OBSERVED = "observed_call"
-#: `lineage_edges.provenance` for a use the training code named in `config_inputs` (a config line).
+#: `relations.provenance` for a use the training code named in `config_inputs` (a config line).
 DECLARED = "declared"
 
 

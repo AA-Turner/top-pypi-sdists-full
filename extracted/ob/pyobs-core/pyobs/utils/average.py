@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import numpy as np
+
+
+class RollingTimeAverage:
+    def __init__(self, interval: float):
+        self._interval = interval
+        self._values: list[tuple[datetime, float]] = []
+        self._start_time = datetime.now(UTC)
+
+    def clear(self) -> None:
+        self._values = []
+        self._start_time = datetime.now(UTC)
+
+    def add(self, value: float) -> None:
+        # add value
+        now = datetime.now(UTC)
+        self._values.append((now, value))
+
+        # clean up
+        self._values = [(time, value) for time, value in self._values if (now - time).total_seconds() < self._interval]
+
+    def average(self, min_interval: float | None = None) -> float | None:
+        # got values?
+        if len(self._values) == 0:
+            return None
+
+        # get time
+        now = datetime.now(UTC)
+
+        # go no values older than now-interval?
+        if min_interval:
+            values = [value for time, value in self._values if (now - time).total_seconds() > min_interval]
+            if len(values) == 0:
+                return None
+
+        # get values and average
+        values = [value for time, value in self._values if (now - time).total_seconds() < self._interval]
+        return float(np.mean(values))
+
+
+__all__ = ["RollingTimeAverage"]

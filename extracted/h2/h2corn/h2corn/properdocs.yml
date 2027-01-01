@@ -1,0 +1,197 @@
+site_name: h2corn
+site_description: High-performance ASGI for Python, built in Rust for HTTP/2, HTTP/1.1, WebSockets, and gRPC.
+site_url: https://h2corn.monicz.dev/
+site_author: Kamil Monicz
+repo_url: https://github.com/Zaczero/pkgs/tree/main/h2corn
+repo_name: Zaczero/pkgs
+
+docs_dir: docs
+site_dir: site
+hooks:
+  - ../tools/docs/changelog.py
+  - ../tools/docs/check_frontmatter.py
+  - ../tools/docs/export_markdown.py
+  - ../tools/docs/build_browser.py
+  - ../tools/docs/embedded_sql.py
+  - ../tools/docs/inline_code.py
+  - ../tools/docs/typography.py
+  - ../tools/docs/tables.py
+
+theme:
+  name: material
+  custom_dir: ../tools/docs/overrides
+  language: en
+  font: false
+  icon:
+    repo: fontawesome/brands/github
+  logo: assets/mark-light.svg
+  favicon: assets/favicon.ico
+  palette:
+    - media: '(prefers-color-scheme)'
+      scheme: default
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: '(prefers-color-scheme: light)'
+      scheme: default
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: '(prefers-color-scheme: dark)'
+      scheme: slate
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - content.code.copy
+    - content.tabs.link
+    - navigation.footer
+    - navigation.indexes
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+    - search.suggest
+    - toc.follow
+
+extra_css:
+  - assets/shared/common.css
+  - assets/shared/fonts.css
+  - stylesheets/extra.css
+
+extra_javascript:
+  - assets/shared/common.js
+
+extra:
+  brand:
+    logo: assets/mark.svg
+    tagline: The fastest ASGI server for Python
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/Zaczero/pkgs/tree/main/h2corn
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/h2corn/
+  generator: false
+
+plugins:
+  - search
+  - gen-files:
+      scripts:
+        - scripts/gen_config_reference.py
+        - scripts/gen_benchmarks.py
+  - minify:
+      minify_html: true
+      minify_css: false
+      minify_js: false
+      htmlmin_opts:
+        remove_comments: true
+      cache_safe: true
+  - mkdocstrings:
+      custom_templates: ../tools/docs/mkdocstrings
+      default_handler: python
+      handlers:
+        python:
+          paths: [python]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            show_bases: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            show_signature_annotations: true
+            separate_signature: true
+            overloads_only: true
+            signature_crossrefs: true
+            line_length: 72
+            merge_init_into_class: true
+            members_order: source
+            show_if_no_docstring: true
+            heading_level: 2
+            filters:
+              - '!^_'
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      title: On this page
+  - pymdownx.betterem
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.snippets:
+      base_path:
+        - .
+        - examples
+      check_paths: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+nav:
+  - Home: index.md
+  - Get started:
+    - Installation: installation.md
+    - Quickstart: quickstart.md
+    - Migrating: migrating.md
+  - Guide:
+    - guide/index.md
+    - Behind a reverse proxy: guide/proxy.md
+    - Direct TLS: guide/tls.md
+    - Operations: guide/operations.md
+    - Embedding: guide/embedding.md
+    - WebSockets: guide/websockets.md
+    - gRPC and Connect: guide/grpc.md
+    - Troubleshooting: guide/troubleshooting.md
+  - Reference:
+    - Configuration: configuration.md
+    - ASGI surface: asgi.md
+    - API:
+      - api/index.md
+      - Server entrypoints: api/server.md
+      - Config: api/config.md
+      - Types:
+        - ASGI applications and aliases: api/applications.md
+        - Scopes and extensions: api/scopes.md
+        - HTTP scope and messages: api/http.md
+        - WebSocket scope and messages: api/websockets.md
+        - Lifespan scope and messages: api/lifespan.md
+  - Benchmarks: benchmarks.md
+  - About:
+    - Changelog: about/changelog.md
+    - Compatibility: about/compatibility.md
+    - Support: about/support.md
+    - License & notices: about/license.md
+
+watch:
+  - python/h2corn
+  - examples

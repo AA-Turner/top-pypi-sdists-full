@@ -2,6 +2,7 @@ import json
 import sys
 import time
 from argparse import ArgumentParser, ArgumentTypeError
+from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
@@ -9,53 +10,48 @@ from pprint import pformat
 from shlex import quote, split
 from types import MethodType, UnionType
 from typing import (
-    Annotated,
     Any,
-    Callable,
-    Iterable,
     List,
+    LiteralString,
     Optional,
-    Sequence,
+    Self,
     Set,
     Tuple,
-    TypeVar,
     Union,
-    get_type_hints,
     get_args,
+    get_type_hints,
 )
 
 from tap.utils import (
+    GitInfo,
+    PathLike,
+    TupleTypeEnforcer,
     _is_marked_positional,
     _is_marked_tap_ignore,
-    get_class_variables,
-    is_literal_type,
+    as_python_object,
+    boolean_type,
+    define_python_object_encoder,
+    enforce_reproducibility,
     get_argument_name,
+    get_class_variables,
     get_dest,
+    get_literals,
     get_origin,
-    GitInfo,
+    is_literal_type,
+    is_none_or_sentinel,
     is_option_arg,
     is_positional_arg,
     type_to_str,
-    get_literals,
-    boolean_type,
-    TupleTypeEnforcer,
-    define_python_object_encoder,
-    as_python_object,
-    enforce_reproducibility,
-    PathLike,
+    unwrap_type,
 )
 
-
 # Constants
-EMPTY_TYPE = get_args(List)[0] if len(get_args(List)) > 0 else tuple()
 BOXED_COLLECTION_TYPES = {List, list, Set, set, Tuple, tuple}
 UNION_TYPES = {Union, UnionType}
 OPTIONAL_TYPES = {Optional} | UNION_TYPES
 BOXED_TYPES = BOXED_COLLECTION_TYPES | OPTIONAL_TYPES
 
 _NO_DEFAULT = object()
-
-TapType = TypeVar("TapType", bound="Tap")
 
 
 class Tap(ArgumentParser):
@@ -66,7 +62,7 @@ class Tap(ArgumentParser):
         *args,
         underscores_to_dashes: bool = False,
         explicit_bool: bool = False,
-        config_files: Optional[Iterable[PathLike]] = None,
+        config_files: Iterable[PathLike] | None = None,
         **kwargs,
     ) -> None:
         """Initializes the Tap instance.
@@ -114,7 +110,7 @@ class Tap(ArgumentParser):
         kwargs.setdefault("description", self.__doc__)
 
         # Initialize the super class, i.e. ArgumentParser
-        super(Tap, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         # Stores the subparsers
         self._subparsers = None
@@ -146,11 +142,8 @@ class Tap(ArgumentParser):
         # Set explicit bool
         explicit_bool = self._explicit_bool
 
-        # Get variable name
-        variable = get_argument_name(*name_or_flags)
-
-        if self._underscores_to_dashes:
-            variable = variable.replace("-", "_")
+        # Match the class variable the same way as add_argument does when buffering flags.
+        variable = get_argument_name(*name_or_flags).replace("-", "_")
 
         # Get default if not specified
         default_value = kwargs.get("default", getattr(self, variable, _NO_DEFAULT))
@@ -178,7 +171,7 @@ class Tap(ArgumentParser):
             if kwargs.get("required", False) or default_value is _NO_DEFAULT:
                 kwargs["help"] += "required"
             else:
-                kwargs["help"] += f'default={kwargs.get("default", None)}'
+                kwargs["help"] += f"default={kwargs.get('default', None)}"
 
             kwargs["help"] += ")"
 
@@ -186,10 +179,13 @@ class Tap(ArgumentParser):
             if variable in self.class_variables and (comment := self.class_variables[variable]["comment"]):
                 kwargs["help"] += " " + comment
 
+            # argparse treats generated types, defaults and comments as a %-format string.
+            kwargs["help"] = kwargs["help"].replace("%", "%%")
+
         # Set other kwargs where not provided
         if variable in self._annotations:
             # Get type annotation
-            var_type = self._annotations[variable]
+            var_type = unwrap_type(self._annotations[variable])
 
             # If type is not explicitly provided, set it if it's one of our supported default types
             if "type" not in kwargs:
@@ -201,9 +197,11 @@ class Tap(ArgumentParser):
                     if len(var_args) == 0:
                         var_args = (str, type(None))
 
-                    # Raise error if type function is not explicitly provided for Union types (not including Optionals)
+                    non_sentinel_args = [arg for arg in var_args if not is_none_or_sentinel(arg)]
 
-                    if get_origin(var_type) in UNION_TYPES and not (len(var_args) == 2 and var_args[1] == type(None)):
+                    # Raise error if type function is not explicitly provided for Union types
+                    # (not including Optionals or single-type sentinel unions)
+                    if get_origin(var_type) in UNION_TYPES and len(non_sentinel_args) != 1:
                         raise ArgumentTypeError(
                             "For Union types, you must include an explicit type function in the configure method. "
                             "For example,\n\n"
@@ -216,26 +214,22 @@ class Tap(ArgumentParser):
                             "        self.add_argument('--arg', type=to_number)"
                         )
 
-                    if len(var_args) > 0:
-                        var_type = var_args[0]
-
-                        # If var_type is tuple as in Python 3.6, change to a typing type
-                        # (e.g., (typing.List, <class 'bool'>) ==> typing.List[bool])
-                        if isinstance(var_type, tuple):
-                            var_type = var_type[0][var_type[1:]]
-
+                    if len(non_sentinel_args) == 1:
+                        var_type = unwrap_type(non_sentinel_args[0])
                         explicit_bool = True
 
                 # First check whether it is a literal type or a boxed literal type
                 if is_literal_type(var_type):
-                    var_type, kwargs["choices"] = get_literals(var_type, variable)
+                    var_type, choices = get_literals(var_type, variable)
+                    kwargs.setdefault("choices", choices)
 
                 elif (
                     get_origin(var_type) in (List, list, Set, set)
                     and len(get_args(var_type)) > 0
-                    and is_literal_type(get_args(var_type)[0])
+                    and is_literal_type(unwrap_type(get_args(var_type)[0]))
                 ):
-                    var_type, kwargs["choices"] = get_literals(get_args(var_type)[0], variable)
+                    var_type, choices = get_literals(unwrap_type(get_args(var_type)[0]), variable)
+                    kwargs.setdefault("choices", choices)
                     if kwargs.get("action") not in {"append", "append_const"}:
                         kwargs["nargs"] = kwargs.get("nargs", "*")
 
@@ -249,18 +243,20 @@ class Tap(ArgumentParser):
                         types = types[0:1]
                         loop = True
                         kwargs["nargs"] = "*"
-                    # Handle Tuple[()]
-                    elif len(types) == 1 and types[0] == tuple():
-                        types = [str]
-                        loop = True
-                        kwargs["nargs"] = "*"
                     else:
                         kwargs["nargs"] = len(types)
 
-                    # Handle Literal types
-                    types = [get_literals(tp, variable)[0] if is_literal_type(tp) else tp for tp in types]
+                    # Unwrap aliases/Annotated, normalize LiteralString, and handle Literal types
+                    resolved_types = []
+                    for tp in types:
+                        tp = unwrap_type(tp)
+                        if tp is LiteralString:
+                            tp = str
+                        elif is_literal_type(tp):
+                            tp = get_literals(tp, variable)[0]
+                        resolved_types.append(tp)
 
-                    var_type = TupleTypeEnforcer(types=types, loop=loop)
+                    var_type = TupleTypeEnforcer(types=resolved_types, loop=loop)
 
                 if get_origin(var_type) in BOXED_TYPES:
                     # If List or Set or Tuple type, set nargs
@@ -273,15 +269,21 @@ class Tap(ArgumentParser):
                     # Extract boxed type for Optional, List, Set
                     arg_types = get_args(var_type)
 
-                    # Set defaults type to str for Type and Type[()]
-                    if len(arg_types) == 0 or arg_types[0] == EMPTY_TYPE:
+                    # Set defaults type to str for unparameterized collections and Tuple[()]
+                    if len(arg_types) == 0:
                         var_type = str
                     else:
-                        var_type = arg_types[0]
+                        var_type = unwrap_type(arg_types[0])
+
+                    if var_type is LiteralString:
+                        var_type = str
 
                     # Handle the cases of List[bool], Set[bool], Tuple[bool]
                     if var_type == bool:
                         var_type = boolean_type
+
+                if var_type is LiteralString:
+                    var_type = str
 
                 # If bool then set action, otherwise set type
                 if var_type == bool:
@@ -305,7 +307,7 @@ class Tap(ArgumentParser):
         if "default" in kwargs:
             kwargs["default"] = deepcopy(kwargs["default"])
 
-        super(Tap, self).add_argument(*name_or_flags, **kwargs)
+        super().add_argument(*name_or_flags, **kwargs)
 
     def add_argument(self, *name_or_flags, **kwargs) -> None:
         """Adds an argument to the argument buffer, which will later be passed to _add_argument."""
@@ -338,13 +340,13 @@ class Tap(ArgumentParser):
 
         self.argument_buffer[variable] = (name_or_flags, kwargs)
 
-    def _is_ignored_argument(self, variable: str, annotations: Optional[dict[str, Any]] = None) -> bool:
+    def _is_ignored_argument(self, variable: str, annotations: dict[str, Any] | None = None) -> bool:
         annotations = self._annotations_with_extras if annotations is None else annotations
         if variable in annotations:
             return _is_marked_tap_ignore(annotations[variable])
         return False
 
-    def _is_argument_annotated_positional(self, variable: str, annotations: Optional[dict[str, Any]] = None) -> bool:
+    def _is_argument_annotated_positional(self, variable: str, annotations: dict[str, Any] | None = None) -> bool:
         annotations = self._annotations_with_extras if annotations is None else annotations
         if variable in annotations:
             return _is_marked_positional(annotations[variable])
@@ -378,8 +380,9 @@ class Tap(ArgumentParser):
 
     def add_subparser(self, flag: str, subparser_type: type, **kwargs) -> None:
         """Add a subparser to the collection of subparsers"""
-        help_desc = kwargs.get("help", subparser_type.__doc__)
-        kwargs["help"] = help_desc
+        if "help" not in kwargs:
+            # Escape "%" so a literal percent in a subparser docstring doesn't crash argparse's "%"-formatting.
+            kwargs["help"] = subparser_type.__doc__.replace("%", "%%") if subparser_type.__doc__ is not None else None
 
         self._subparser_buffer.append((flag, subparser_type, kwargs))
 
@@ -387,7 +390,7 @@ class Tap(ArgumentParser):
         """Add each of the subparsers to the Tap object."""
         # Initialize the _subparsers object if not already created
         if self._subparsers is None and len(self._subparser_buffer) > 0:
-            self._subparsers = super(Tap, self).add_subparsers()
+            self._subparsers = super().add_subparsers()
 
         # Load each subparser
         for flag, subparser_type, kwargs in self._subparser_buffer:
@@ -423,7 +426,7 @@ class Tap(ArgumentParser):
         pass
 
     @staticmethod
-    def get_reproducibility_info(repo_path: Optional[PathLike] = None) -> dict[str, str]:
+    def get_reproducibility_info(repo_path: PathLike | None = None) -> dict[str, str]:
         """Gets a dictionary of reproducibility information.
 
         Reproducibility information always includes:
@@ -446,7 +449,7 @@ class Tap(ArgumentParser):
             repo_path = (Path.cwd() / Path(sys.argv[0]).parent).resolve()
 
         reproducibility = {
-            "command_line": f'python {" ".join(quote(arg) for arg in sys.argv)}',
+            "command_line": f"python {' '.join(quote(arg) for arg in sys.argv)}",
             "time": time.strftime("%c"),
         }
 
@@ -459,7 +462,7 @@ class Tap(ArgumentParser):
 
         return reproducibility
 
-    def _log_all(self, repo_path: Optional[PathLike] = None) -> dict[str, Any]:
+    def _log_all(self, repo_path: PathLike | None = None) -> dict[str, Any]:
         """Gets all arguments along with reproducibility information.
 
         :param repo_path: Path to the git repo to examine for reproducibility info.
@@ -472,11 +475,11 @@ class Tap(ArgumentParser):
         return arg_log
 
     def parse_args(
-        self: TapType,
-        args: Optional[Sequence[str]] = None,
+        self,
+        args: Sequence[str] | None = None,
         known_only: bool = False,
         legacy_config_parsing: bool = False,
-    ) -> TapType:
+    ) -> Self:
         """Parses arguments, sets attributes of self equal to the parsed arguments, and processes arguments.
 
         :param args: List of strings to parse. The default is taken from `sys.argv`.
@@ -503,25 +506,24 @@ class Tap(ArgumentParser):
 
         # Parse args using super class ArgumentParser's parse_args or parse_known_args function
         if known_only:
-            default_namespace, self.extra_args = super(Tap, self).parse_known_args(args)
+            default_namespace, self.extra_args = super().parse_known_args(args)
         else:
-            default_namespace = super(Tap, self).parse_args(args)
+            default_namespace = super().parse_args(args)
 
         # Copy parsed arguments to self
         for variable, value in vars(default_namespace).items():
             # Conversion from list to set or tuple
             if variable in self._annotations:
                 if type(value) == list:
-                    var_type = get_origin(self._annotations[variable])
+                    unwrapped = unwrap_type(self._annotations[variable])
+                    var_type = get_origin(unwrapped)
 
-                    # Unpack nested boxed types such as Optional[List[int]]
-                    if var_type is Union:
-                        var_type = get_origin(get_args(self._annotations[variable])[0])
-
-                        # If var_type is tuple as in Python 3.6, change to a typing type
-                        # (e.g., (typing.Tuple, <class 'bool'>) ==> typing.Tuple)
-                        if isinstance(var_type, tuple):
-                            var_type = var_type[0]
+                    # Unpack nested boxed types such as Optional[set[int]] or tuple[int, str] | UNSET
+                    # (where UNSET is a PEP 661 sentinel)
+                    if var_type in UNION_TYPES:
+                        non_sentinel_args = [arg for arg in get_args(unwrapped) if not is_none_or_sentinel(arg)]
+                        if len(non_sentinel_args) == 1:
+                            var_type = get_origin(unwrap_type(non_sentinel_args[0]))
 
                     if var_type in (Set, set):
                         value = set(value)
@@ -567,8 +569,6 @@ class Tap(ArgumentParser):
                 for variable, value in super_dictionary.items():
                     if variable not in dictionary:
                         dictionary[variable] = value
-                for variable in super_dictionary.keys() - dictionary.keys():
-                    dictionary[variable] = super_dictionary[variable]
 
                 super_classes += list(super_class.__bases__)
                 visited.add(super_class)
@@ -605,9 +605,7 @@ class Tap(ArgumentParser):
             class_variables = self._get_from_self_and_super(extract_func=get_class_variables)
 
             # Handle edge-case of source code modification while code is running
-            variables_to_add = (
-                variable for variable in class_variable_names if variable not in class_variables
-            )
+            variables_to_add = (variable for variable in class_variable_names if variable not in class_variables)
             variables_to_remove = (
                 variable for variable in class_variables.keys() if variable not in class_variable_names
             )
@@ -668,7 +666,7 @@ class Tap(ArgumentParser):
 
         return stored_dict
 
-    def from_dict(self, args_dict: dict[str, Any], skip_unsettable: bool = False) -> TapType:
+    def from_dict(self, args_dict: dict[str, Any], skip_unsettable: bool = False) -> Self:
         """Loads arguments from a dictionary, ensuring all required arguments are set.
 
         :param args_dict: A dictionary from argument names to the values of the arguments.
@@ -708,7 +706,7 @@ class Tap(ArgumentParser):
         path: PathLike,
         with_reproducibility: bool = True,
         skip_unpicklable: bool = False,
-        repo_path: Optional[PathLike] = None,
+        repo_path: PathLike | None = None,
     ) -> None:
         """Saves the arguments and reproducibility information in JSON format, pickling what can't be encoded.
 
@@ -728,8 +726,8 @@ class Tap(ArgumentParser):
         path: PathLike,
         check_reproducibility: bool = False,
         skip_unsettable: bool = False,
-        repo_path: Optional[PathLike] = None,
-    ) -> TapType:
+        repo_path: PathLike | None = None,
+    ) -> Self:
         """Loads the arguments in JSON format. Note: Due to JSON, tuples are loaded as lists.
 
         :param path: Path to the JSON file where the arguments will be loaded from.
@@ -754,7 +752,7 @@ class Tap(ArgumentParser):
 
         return self
 
-    def _load_from_config_files(self, config_files: Optional[Iterable[PathLike]]) -> list[str]:
+    def _load_from_config_files(self, config_files: Iterable[PathLike] | None) -> list[str]:
         """Loads arguments from an iterable of configuration files containing command line arguments.
 
         :param config_files: An iterable of paths to configuration files containing the command line arguments
@@ -780,7 +778,7 @@ class Tap(ArgumentParser):
         """
         return pformat(self.as_dict())
 
-    def __deepcopy__(self, memo: dict[int, Any] = None) -> TapType:
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
         """Deepcopy the Tap object."""
         copied = type(self).__new__(type(self))
 

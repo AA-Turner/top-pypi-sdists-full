@@ -114,3 +114,46 @@ def test_agent_get_says_only_the_limit_of_an_always_on_agent_that_runs() -> None
     )
     assert always_on_says(True, 10.0, None) == "yes, at most 10.0 credits a day"
     assert always_on_says(False, None, {"state": "waiting", "why": "x"}) == "no"
+
+
+def test_an_always_on_agent_its_keeper_holds_is_waiting() -> None:
+    """Held by its keeper it has a runtime with no pod, which the Operator says starting."""
+    from agent_runtimes.commands import runtimes
+    from agent_runtimes.commands.agent_list import row_of
+
+    agent = {"uid": "01A", "name": "Drill", "phase": "starting"}
+    held = {
+        "always_on_record": {"state": "waiting", "why": "It spent its limit for today."}
+    }
+    row = row_of(agent, held)
+    assert (row["phase"], row["reason"]) == ("waiting", "It spent its limit for today.")
+    assert (
+        row_of(agent, {"always_on_record": {"state": "starting"}})["phase"]
+        == "starting"
+    )
+    assert row_of({**agent, "phase": "running"}, held)["phase"] == "running"
+
+    kept = {
+        "uid": "r1",
+        "phase": "pending",
+        "always_on": True,
+        "waiting": "It spent its limit for today.",
+    }
+    assert runtimes.phase_said(runtimes.row_of(kept)) == "waiting"
+    # A pod with no node yet is pending, in the scheduler's words.
+    assert (
+        runtimes.phase_said(runtimes.row_of({**kept, "always_on": False})) == "pending"
+    )
+    assert runtimes.phase_said(runtimes.row_of({**kept, "waiting": ""})) == "pending"
+
+
+def test_agent_get_says_since_when_the_spend_of_the_day_counts() -> None:
+    from agent_runtimes.commands.agent_list import spent_says
+
+    assert spent_says({"spent_today": 12.3456, "spend_counted_from": None}) == (
+        "12.35 credits"
+    )
+    # 14:05 UTC on 31 December 2026: the moment its limit was lowered.
+    assert spent_says({"spent_today": 2.1, "spend_counted_from": 1798725900.0}) == (
+        "2.10 credits since 14:05 UTC"
+    )

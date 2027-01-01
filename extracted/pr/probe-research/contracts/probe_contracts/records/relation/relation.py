@@ -16,7 +16,7 @@ from .vocabulary import LineageProvenance, LineageRelation, RelationEnd, UseRole
 class Relation(Record):
     """A link between two records, read from its source to its target."""
 
-    table: ClassVar[str] = "lineage_edges"
+    table: ClassVar[str] = "relations"
 
     # None on a link worked out on read (`derived`): it has no row.
     id: Annotated[UUID | None, FieldFacts("ID", ValueType.TEXT)] = None
@@ -28,7 +28,7 @@ class Relation(Record):
     target_id: Annotated[UUID, FieldFacts("To", ValueType.LINK)]
     reason: Annotated[str | None, FieldFacts("Why", ValueType.TEXT)] = None
     provenance: Annotated[LineageProvenance | None, FieldFacts("How we know", ValueType.CHOICE)] = None
-    derived: Annotated[bool, FieldFacts("Worked out", ValueType.YES_NO, home=Worked("app.projects.lineage.rows:edge_rows_sql"))] = False
+    derived: Annotated[bool, FieldFacts("Worked out", ValueType.YES_NO, home=Worked("app.projects.lineage.rows:relation_rows_sql"))] = False
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME)]
     meta: Annotated[dict, OPEN_FIELD] = Field(default_factory=dict)
     # Keys of `meta` our code reads.

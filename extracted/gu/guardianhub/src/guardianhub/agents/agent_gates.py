@@ -16,6 +16,8 @@ abilities   what opens it, first way: the mission's policy decides whether a ste
 steps       what opens it, second way: tools that always wait here, whatever the policy allows and also while the policy is
             only watched (shadow), such as filing a return. The policy can still forbid them.
 approver    who decides, in the words of gate_roles. consent-management checks the signed-in user against it.
+together    {action: [tools]}: when an administrator approved an action with "Apply fix", these steps of the same run on the same
+            target finish it and do not ask again (a code fix, and the pull request it ends in).
 node        the SDUI layout the person sees.
 
 A declaration grants nothing: without one there is no way to ask. It travels with the step's request, so a mission that is
@@ -53,11 +55,12 @@ def problem(gate: Any) -> Optional[str]:
 
 
 def declare(gate: str, *, abilities: Iterable[str] = (), steps: Iterable[str] = (), approver: str = gate_roles.ADMIN, title: Optional[str] = None,
-            node: Optional[str] = None) -> Dict[str, Any]:
+            node: Optional[str] = None, together: Optional[Dict[str, Iterable[str]]] = None) -> Dict[str, Any]:
     from guardianhub.agents.abilities import check_names
     found = {"gate": str(gate or "").strip().upper(), "abilities": check_names(abilities),
              "steps": [str(s) for s in steps], "approver": approver,
-             "title": title or f"{str(gate).replace('_', ' ').capitalize()} waits for approval", "node": node or NODE}
+             "title": title or f"{str(gate).replace('_', ' ').capitalize()} waits for approval", "node": node or NODE,
+             "together": {str(action): [str(t) for t in tools] for action, tools in (together or {}).items()}}
     wrong = problem(found) or (None if found["abilities"] or found["steps"] else f"{found['gate']} opens for nothing")
     taken = [g["gate"] for g in _DECLARED.values() if g["gate"] != found["gate"]
              and (set(g["abilities"]) & set(found["abilities"]) or set(g["steps"]) & set(found["steps"]))]

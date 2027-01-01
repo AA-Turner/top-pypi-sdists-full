@@ -1,0 +1,180 @@
+[project]
+name = "action-platform"
+version = "0.125.1"
+authors = [
+  { name="Fernando Celmer", email="email@fernandocelmer.com" },
+]
+license = {file = "LICENSE"}
+description = "Your platform team, as a CLI."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "rich",
+  "pydantic",
+  "typing-extensions",
+  "click>=8.1",
+  "typer>=0.16",
+  "jinja2",
+  "python-ulid (>=3.0)",
+  "cookiecutter",
+  "keyring",
+  "mcp>=2.0",
+]
+keywords = [
+  "scaffolding",
+  "cookiecutter",
+  "devops",
+  "platform-engineering",
+  "internal-developer-platform",
+  "ci",
+  "cd",
+  "release",
+  "deploy",
+  "github",
+  "gitlab",
+  "jenkins",
+  "aws",
+  "lambda",
+  "amplify",
+  "docker",
+  "git-flow",
+  "conventional-commits",
+  "mcp",
+  "model-context-protocol",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Operating System :: OS Independent",
+  "Intended Audience :: Developers",
+  "Natural Language :: English",
+  "License :: OSI Approved :: Apache Software License",
+  "Environment :: Console",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Software Development :: Version Control :: Git",
+  "Topic :: System :: Software Distribution",
+  "Topic :: System :: Systems Administration",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+
+[project.urls]
+Homepage = "https://github.com/actionplatform/action-platform"
+Repository = "https://github.com/actionplatform/action-platform"
+Issues = "https://github.com/actionplatform/action-platform/issues"
+Changelog = "https://github.com/actionplatform/action-platform/blob/master/CHANGELOG.md"
+Templates = "https://github.com/actionplatform/templates"
+Organization = "https://github.com/actionplatform"
+
+[project.optional-dependencies]
+github = ["PyGithub"]
+gitlab = ["python-gitlab"]
+mcp = []
+sentry = ["sentry-sdk>=2.0"]
+ai = ["xai-sdk>=1.21.0"]
+
+[tool.poetry]
+name = "action-platform"
+version = "0.125.1"
+description = "Your platform team, as a CLI."
+authors = ["Fernando Celmer <email@fernandocelmer.com>"]
+readme = "README.md"
+license = "Apache-2.0"
+package-mode = true
+homepage = "https://github.com/actionplatform/action-platform"
+repository = "https://github.com/actionplatform/action-platform"
+
+packages = [{ include = "action_platform" }]
+include = [{ path = "docs/concept_*.md", format = ["sdist", "wheel"] }]
+
+[tool.poetry.scripts]
+action-platform = "action_platform.main:main"
+action-platform-mcp = "action_platform.mcp.server:main"
+
+[tool.poetry.extras]
+mcp = []
+sentry = ["sentry-sdk"]
+ai = ["xai-sdk"]
+
+
+[tool.poetry.dependencies]
+python = ">=3.10.0"
+rich = "^14.1.0"
+pydantic = "^2.11.7"
+typing-extensions = "^4.14.1"
+typer = ">=0.16"
+jinja2 = "^3.1.4"
+python-ulid = "^3.0.0"
+cookiecutter = "^2.6.0"
+keyring = ">=25.0"
+mcp = ">=2.0"
+sentry-sdk = { version = ">=2.0", optional = true }
+xai-sdk = { version = ">=1.21.0", optional = true }
+
+[tool.poetry.group.dev.dependencies]
+build = "^1.2.2.post1"
+pytest = "^9.0.3"
+pytest-cov = "^6.0.0"
+pytest-mock = "^3.14.0"
+flake8 = "^7.1.1"
+
+[tool.poetry.group.code-quality.dependencies]
+ruff = "^0.9.0"
+mypy = "^1.13.0"
+import-linter = "^2.0"
+
+[tool.ruff]
+extend-exclude = ["apps/web"]
+src = [".", "apps/api"]
+
+[tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+extend-select = ["I", "B", "UP", "SIM", "PLW1514"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+  "fastapi.Body",
+  "fastapi.Depends",
+  "fastapi.File",
+  "fastapi.Form",
+  "fastapi.Header",
+  "fastapi.Path",
+  "fastapi.Query",
+  "fastapi.Security",
+  "typer.Argument",
+  "typer.Option",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"apps/api/app/shared/db/database.py" = ["E402"]
+"apps/api/app/shared/db/models/__init__.py" = ["F822"]
+"apps/api/app/modules/governance/__init__.py" = ["F822"]
+"apps/api/app/modules/deployments/__init__.py" = ["F822"]
+"apps/api/app/modules/projects/__init__.py" = ["F822"]
+"apps/api/app/modules/integrations/__init__.py" = ["F822"]
+"apps/api/app/modules/ai/__init__.py" = ["F822"]
+"apps/api/app/modules/identity/__init__.py" = ["F822"]
+"apps/api/app/modules/releases/__init__.py" = ["F822"]
+"action_platform/abc/plugin.py" = ["B027"]
+"action_platform/abc/observe_driver.py" = ["B024"]
+"action_platform/abc/target_operations.py" = ["B024"]
+"action_platform/core/service_access/provider.py" = ["B027"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["action_platform/abc", "action_platform/core"]
+follow_imports = "silent"
+ignore_missing_imports = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

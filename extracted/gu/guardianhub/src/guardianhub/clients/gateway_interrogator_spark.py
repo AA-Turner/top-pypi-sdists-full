@@ -15,16 +15,14 @@ Logging Levels:
 """
 
 import asyncio
-import hashlib
 import json
-import os
 import re
 import socket
 
 
 import time
 import uuid
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Sequence
 
 import httpx
 import websockets
@@ -32,7 +30,7 @@ from websockets.exceptions import ConnectionClosed
 
 from guardianhub import get_logger
 from guardianhub.agents.services.prompt_manager import SovereignPromptRegistry
-from guardianhub.config.settings import settings
+from guardianhub.clients.openclaw_gateways import Gateway, GatewayUnknown, gateway_for, gateway_ws_candidates, shared_gateway
 from guardianhub.privacy import PrivacyUnavailable, mask_messages
 
 # ============================================================================
@@ -42,90 +40,10 @@ from guardianhub.privacy import PrivacyUnavailable, mask_messages
 logger = get_logger(__name__)
 
 
-# Same source as every other OpenClaw client in the SDK (openclaw_http_client, sovereign_base_client):
-# the gateway's own token (OpenClaw reads OPENCLAW_GATEWAY_TOKEN from its gateway-token Secret).
-GATEWAY_TOKEN = (
-    settings.credentials.get("OPENCLAW_GATEWAY_TOKEN")
-    or os.getenv("OPENCLAW_GATEWAY_TOKEN", "")
-)
-
-
-def _token_fingerprint(token: Optional[str]) -> str:
-    """'set (sha256:ab12cd34, 43 chars)' / 'NOT SET': enough to compare which token two services use, nothing to
-    authenticate with."""
-    if not token:
-        return "NOT SET"
-    return f"set (sha256:{hashlib.sha256(token.encode()).hexdigest()[:8]}, {len(token)} chars)"
-
-
-# GATEWAY_WS_URL = "ws://guardianhub:18789/ws"
-# GATEWAY_HTTP_URL = "https://guardianhub:18789"
-def _credential(name: str) -> str:
-    return settings.credentials.get(name) or os.getenv(name, "") or ""
-
-
-# This client's paired-device identity on the gateway (OpenClaw device pairing). From Vault through settings
-# (integrations/openclaw: OPENCLAW_DEVICE_ID, OPENCLAW_DEVICE_PUBLIC_KEY, OPENCLAW_DEVICE_PRIVATE_KEY) or env. It was
-# hardcoded here, private key included, and shipped in every published release.
-device_id = _credential("OPENCLAW_DEVICE_ID")
-public_key = _credential("OPENCLAW_DEVICE_PUBLIC_KEY")
-private_key_pem = _credential("OPENCLAW_DEVICE_PRIVATE_KEY")
-if not (device_id and public_key and private_key_pem):
-    logger.warning("⚠️ [OPENCLAW] device identity not configured (OPENCLAW_DEVICE_ID / _PUBLIC_KEY / _PRIVATE_KEY): "
-                   "gateway device registration will fail")
-
-
 def _pem(text: str) -> bytes:
     """PEM from Vault or env: indentation and literal "\\n" sequences removed."""
     lines = [line.strip() for line in text.replace("\\n", "\n").strip().splitlines()]
     return ("\n".join(line for line in lines if line) + "\n").encode()
-
-
-# GATEWAY_WS_URL = "ws://openclaw-gateway.yantram-gate.svc.cluster.local:18789/ws"
-# GATEWAY_HTTP_URL = "http://openclaw-gateway.yantram-gate.svc.cluster.local:18789"
-
-# Shared enclave storage coordinates mapped to the hostPath volume mount
-# The in-cluster Service. "guardianhub:18789" (the old default) only answered through a port-forward on the host.
-CLUSTER_GATEWAY_HTTP_URL = "http://openclaw-gateway.yantram-gate.svc.cluster.local:18789"
-
-
-def _setting(name: str) -> Optional[str]:
-    try:
-        return settings.endpoints.get(name)
-    except Exception:
-        return getattr(settings.endpoints, name, None)
-
-
-def _ws_from_http(url: str) -> str:
-    url = url.rstrip("/")
-    if url.startswith("https://"):
-        url = "wss://" + url[len("https://"):]
-    elif url.startswith("http://"):
-        url = "ws://" + url[len("http://"):]
-    return url if url.endswith("/ws") else url + "/ws"
-
-
-def gateway_ws_candidates() -> List[str]:
-    """
-    WebSocket URLs to try, in order: an explicit GATEWAY_WS_URL (env, then settings); one derived from
-    OPENCLAW_GATEWAY_URL (the setting survives GH_ENDPOINTS__* env overrides, which drop the config file's other
-    endpoint keys, so GATEWAY_WS_URL was always missing in-cluster); then the cluster Service.
-    """
-    raw = [os.getenv("GATEWAY_WS_URL"), _setting("GATEWAY_WS_URL")]
-    for http in (_setting("GATEWAY_HTTP_URL"), _setting("OPENCLAW_GATEWAY_URL"), CLUSTER_GATEWAY_HTTP_URL):
-        if http:
-            raw.append(_ws_from_http(http))
-    seen, out = set(), []
-    for u in raw:
-        if u and u not in seen:
-            seen.add(u)
-            out.append(u)
-    return out
-
-
-GATEWAY_HTTP_URL = (os.getenv("GATEWAY_HTTP_URL") or _setting("GATEWAY_HTTP_URL") or _setting("OPENCLAW_GATEWAY_URL")
-                    or CLUSTER_GATEWAY_HTTP_URL).rstrip("/")
-GATEWAY_WS_URL = gateway_ws_candidates()[0]
 
 
 DEFAULT_TIMEOUT = 30.0
@@ -137,18 +55,19 @@ CONNECT_ATTEMPTS = 3
 _working_ws_url: Optional[str] = None  # the last URL that connected in this process
 
 
-async def connect_gateway_ws(headers: Dict[str, str], attempts: int = None, open_timeout: float = 15):
+async def connect_gateway_ws(headers: Dict[str, str], attempts: int = None, open_timeout: float = 15,
+                             urls: Optional[Sequence[str]] = None):
     """
     Open the gateway WebSocket. The one place every service connects through (GatewayInterrogatorSpark, the
     tool registry's GatewayInterrogator, sutram, tenant), so URL resolution and retries live in one spot.
 
-    Tries gateway_ws_candidates() in order, the URL that worked last first; each gets a few attempts with backoff
+    Tries `urls` (default: the shared gateway's) in order, the URL that worked last first; each gets a few attempts with backoff
     (the gateway takes minutes to start). An HTTP rejection (403 trusted-proxy policy, 401 token) moves straight to
     the next URL: retrying cannot change it.
     """
     global _working_ws_url
     attempts = attempts or CONNECT_ATTEMPTS
-    candidates = gateway_ws_candidates()
+    candidates = list(urls or gateway_ws_candidates())
     if _working_ws_url in candidates:
         candidates.remove(_working_ws_url)
         candidates.insert(0, _working_ws_url)
@@ -202,37 +121,44 @@ def with_tool_ids(message: Any) -> Any:
 
 
 class GatewayInterrogatorSpark:
-    def __init__(self):
+    """
+    The only client for OpenClaw. Which OpenClaw it talks to is decided when it connects (openclaw_gateways): the one
+    of the running mission's tenant, else of `tenant_id`, else of the running code's tenant. A client stays with the
+    gateway it connected to; a task for a tenant with another gateway is run through a client of its own.
+    """
+    tenant_id: Optional[str] = None
+    gateway: Optional[Gateway] = None
 
-        # Never log the token itself (it was logged in full, into every service's logs and Loki): only whether
-        # one is set and a short fingerprint to tell which one is in use.
-        logger.info(f"Initializing GatewayInterrogatorSpark | gateway token: {_token_fingerprint(GATEWAY_TOKEN)}")
+    def __init__(self, tenant_id: Optional[str] = None):
+        self.tenant_id = tenant_id
         self.ws = None
-        self._headers = {
-            "Authorization": f"Bearer {GATEWAY_TOKEN}",
-            "Origin": "http://localhost:18789",
-            "Host": "localhost:18789"
-        }
 
     # ============================================================================
     # CONNECTION MANAGEMENT
     # ============================================================================
 
     async def connect(self) -> websockets.WebSocketClientProtocol:
-        """Establish WebSocket connection to Gateway."""
+        """Establish WebSocket connection to Gateway. Raises GatewayUnknown when the tenant has none we may use."""
         if self.ws is not None:
             logger.debug("[CONN] WebSocket already connected, reusing existing connection")
             return self.ws
 
-        self.ws = await connect_gateway_ws(self._headers)
+        gateway = await gateway_for(self.tenant_id)
+        self.ws = await connect_gateway_ws(gateway.headers(), urls=gateway.ws_urls)
+        self.gateway = gateway
         return self.ws
+
+    async def _elsewhere(self) -> bool:
+        """This client is connected to another OpenClaw than the one the running mission's tenant has."""
+        gateway = await gateway_for(self.tenant_id)
+        return self.ws is not None and self.gateway is not None and not self.gateway.same_as(gateway)
 
     async def disconnect(self) -> None:
         """Gracefully close WebSocket connection."""
         if self.ws:
             logger.info("[CONN] Closing WebSocket connection...")
             await self.ws.close()
-            self.ws = None
+            self.ws = self.gateway = None
             logger.info("[CONN] ✅ Connection closed")
         else:
             logger.debug("[CONN] No active connection to close")
@@ -695,6 +621,10 @@ class GatewayInterrogatorSpark:
         """Handshake aligned with the confirmed 'Paired' state."""
         logger.info("[REGISTER] 🚀 Attesting session for Paired Device...")
         ws = await self.connect()
+        gateway = self.gateway or shared_gateway()
+        if not (gateway.device_id and gateway.public_key and gateway.private_key):
+            logger.warning(f"⚠️ [OPENCLAW] device identity not configured for {gateway.name} (OPENCLAW_DEVICE_ID / "
+                           f"_PUBLIC_KEY / _PRIVATE_KEY): the handshake will fail")
 
         # 1. Capture the Challenge (Must use the server's TS)
         init_msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
@@ -719,30 +649,22 @@ class GatewayInterrogatorSpark:
         # Pattern: v3|deviceId|clientId|clientMode|role|scopes|signedAtMs|token|nonce|platform|deviceFamily
         canonical_payload = (
             f"v3|"
-            f"{device_id}|"
+            f"{gateway.device_id}|"
             f"cli|"
             f"cli|"
             f"operator|"
             f"{signature_scopes}|"
             f"{str(server_ts).strip()}|"
-            f"{GATEWAY_TOKEN}|"
+            f"{gateway.token}|"
             f"{str(connect_nonce).strip()}|"
             f"darwin|"
             f""  # Empty deviceFamily
         )
-        # Try removing the trailing pipe if there is no deviceFamily
-        # canonical_payload = (
-        #     f"v3|{device_id}|cli|cli|operator|{signature_scopes}|"
-        #     f"{server_ts}|{token}|{connect_nonce}|macos"
-        # )
-        # Note: No trailing | if deviceFamily is null/empty
-        logger.debug(f"[REGISTER] ✍️ Canonical: {canonical_payload}")
-
         # 5. Ed25519 Signing
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
         import base64
 
-        private_key_obj = load_pem_private_key(_pem(private_key_pem), password=None)
+        private_key_obj = load_pem_private_key(_pem(gateway.private_key), password=None)
         signature_bytes = private_key_obj.sign(canonical_payload.encode("utf-8"))
 
         # 🎯 THE FIX: URL-safe Base64, NO PADDING
@@ -758,10 +680,10 @@ class GatewayInterrogatorSpark:
             "params": {
                 "minProtocol": 1, "maxProtocol": 10,
                 "client": {"id": "cli", "version": "1.0.0", "mode": "cli", "platform": "darwin"},
-                "auth": {"token": GATEWAY_TOKEN},
+                "auth": {"token": gateway.token},
                 "device": {
-                    "id": device_id,
-                    "publicKey": public_key,  # From JSON
+                    "id": gateway.device_id,
+                    "publicKey": gateway.public_key,
                     "signedAt": int(server_ts),
                     "nonce": connect_nonce,
                     "signature": signature_b64
@@ -882,10 +804,11 @@ class GatewayInterrogatorSpark:
         Direct tool execution via HTTP with admin scope.
         """
         target_session = session_id or f"agent:{agent_id}:{agent_id}"
-        url = f"{GATEWAY_HTTP_URL}/tools/invoke"
+        gateway = await gateway_for(self.tenant_id)
+        url = f"{gateway.http_url}/tools/invoke"
 
         headers = {
-            "Authorization": f"Bearer {GATEWAY_TOKEN}",
+            "Authorization": f"Bearer {gateway.token}",
             "Content-Type": "application/json",
             "x-openclaw-scopes": "operator.admin,fs,runtime"
         }
@@ -1051,11 +974,24 @@ class GatewayInterrogatorSpark:
 
         Returns {"ok", "session_key", "final_text", "tool_calls", "error"} (+ "budget_exhausted" when it was hit).
         """
+        given = {name: value for name, value in locals().items() if name != "self"}
         from guardianhub.agents import mission_stop, openclaw_sessions
         work = mission_stop.WORK.get()
         label = session_label or f"task_{uuid.uuid4().hex[:8]}"
         key = f"agent:{agent_id}:{label}"
         result: Dict[str, Any] = {"ok": False, "session_key": key, "final_text": "", "tool_calls": 0, "error": None}
+        try:
+            elsewhere = await self._elsewhere()
+        except GatewayUnknown as e:
+            result["error"] = f"the task was not sent: {e}"
+            logger.error(f"🔒 [OPENCLAW_HELD] {key}: {result['error']}")
+            return result
+        if elsewhere:
+            other = GatewayInterrogatorSpark(self.tenant_id)
+            try:
+                return await other.run_agent_task(**{**given, "session_label": label})
+            finally:
+                await other.disconnect()
         if not masked:
             try:
                 message, wrap_up_message = await self._masked(message, wrap_up_message)
@@ -1088,10 +1024,11 @@ class GatewayInterrogatorSpark:
     async def _send_and_await(self, agent_id: str, key: str, message: str, result: Dict[str, Any], work: Any,
                               timeout: float, poll_interval: float, on_progress: Any, result_marker: Optional[str],
                               on_messages: Any, **limits: Any) -> Dict[str, Any]:
-        from guardianhub.agents import abilities
+        from guardianhub.agents import abilities, openclaw_prompts
         try:
+            await openclaw_prompts.ensure(self._call, self.gateway, agent_id)
             await abilities.bind(self._call, key)
-        except abilities.PolicyNotApplied as e:
+        except (abilities.PolicyNotApplied, openclaw_prompts.PromptsNotSet) as e:
             result["error"] = f"the task was not sent: {e}"
             logger.error(f"🔒 [OPENCLAW_HELD] {key}: {result['error']}")
             return result
@@ -1237,8 +1174,11 @@ class GatewayInterrogatorSpark:
         """
         Execute tool through agent session via WebSocket.
         Creates session, sends tool request, and listens for completion. The request is masked as the mission's
-        purpose says; raises PrivacyUnavailable, and sends nothing, when it cannot be.
+        purpose says; raises PrivacyUnavailable, and sends nothing, when it cannot be. GatewayUnknown likewise, when
+        this client is connected to another OpenClaw than the mission's tenant has.
         """
+        if await self._elsewhere():
+            raise GatewayUnknown("this client is connected to another tenant's OpenClaw: the call was not sent")
         if isinstance(tool_call_msg, str):
             tool_call_msg, = await self._masked(tool_call_msg)
         active_session = session_id if session_id else f"run_{uuid.uuid4().hex[:6].upper()}"
@@ -1256,8 +1196,9 @@ class GatewayInterrogatorSpark:
 
         logger.info(f"[TOOL] 🎯 Session-based execution via Gateway (agent: {agent_id})")
 
-        # The mission's rules first (raises when they must be enforced and OpenClaw did not take them)
-        from guardianhub.agents import abilities
+        # The agent's prompts and the mission's rules first (raises when the agent would work without them)
+        from guardianhub.agents import abilities, openclaw_prompts
+        await openclaw_prompts.ensure(self._call, self.gateway, agent_id)
         await abilities.bind(self._call, target_key)
 
         # Step 1: Create session

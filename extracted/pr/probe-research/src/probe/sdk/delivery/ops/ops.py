@@ -131,9 +131,6 @@ CHILD_CREATE_KIND = "create_child_run"
 WAITING_CREATE_KIND = "create_waiting_run"
 #: On a `create_waiting_run`'s `create`: the chat (session id) whose project it waits for (`op_handlers/create_run.bind_session_home`).
 HOME_OF_SESSION_KEY = "home_of_session"
-#: On a `create_waiting_run`: the chat's project record (`waiting_creates.get_session_home_mark`) a drain last found set for
-#: another Probe server or team; the rescue sweep starts no drain for it again until the chat's project changes.
-HOME_TRIED_KEY = "home_tried"
 #: Every kind that creates a `local:` run (`offline.CREATE_KINDS` reads it). A tuple: a malformed (list) kind tests
 #: false against it, where a set would raise out of the drain (review of #2052).
 RUN_CREATE_KINDS = ("create_run", CHILD_CREATE_KIND, WAITING_CREATE_KIND)

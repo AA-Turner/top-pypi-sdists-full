@@ -1,0 +1,615 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "KohakuTerrarium"
+version = "3.0.7"
+description = "A universal agent framework for building self-driven AI agents and multi-agent teams"
+authors = [
+    { name = "Shih-Ying Yeh (KohakuBlueLeaf)", email = "apolloyeh0123@gmail.com" },
+]
+# Custom license; SPDX LicenseRef- form is required by Briefcase 0.3.21+.
+license = "LicenseRef-KohakuTerrarium-1.0"
+license-files = [
+    "LICENSE",
+    "LICENSE-figures.md",
+]
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["ai", "agent", "llm", "multi-agent", "terrarium", "framework"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
+# An upper limit says up to where KT is tested: `kt doctor` only remarks on a newer version
+# that loads. `~=` in the line says that a newer one breaks KT: then it is a fault.
+dependencies = [
+    # Core
+    # 0.28 knows socks5h.
+    "httpx[socks]>=0.28.0",
+    # A SOCKS proxy for websockets, and for the launcher, dulwich and pip.
+    "python-socks>=2.5",
+    "PySocks>=1.7.1",
+    # 2.32.0 is the first SDK whose responses.connect() takes max_retries.
+    "openai>=2.32.0",
+    "anthropic>=1.0.0,<2",
+    # The Android build takes 2.12.0, whose core we have a wheel of
+    # (packaging/android/postcreate.py).
+    "pydantic>=2.12.0,<3",
+    # Direct dep (transitive of pydantic, which says the version) so the Android build
+    # emits a wheel URL ref for it. Same reason for jiter / rpds-py / safetensors /
+    # tokenizers / primp below (all Rust/PyO3, no Chaquopy wheel).
+    "pydantic-core>=2.41.0",
+    "rich>=14.0.0",
+    "prompt_toolkit>=3.0.0",
+    # Finds the pictures a Markdown text shows (rich and textual have it too).
+    "markdown-it-py>=3.0.0",
+    "pyyaml>=6.0.0",
+    # Reads the python_dependencies of packages.
+    "packaging>=24.0",
+    # Python 3.10 has no reader of TOML.
+    "tomli>=2; python_version < '3.11'",
+    "ruamel.yaml>=0.18.0",
+    "jinja2>=3.1.0",
+    # Wide pin: PyPI 1.x on desktop, Chaquopy's 0.3.23 on Android; the cst.*
+    # API our codegen uses is stable across both.
+    "libcst>=0.3.23,<2",
+    "aiofiles>=25.1.0",
+    "pathspec>=1.1.1,<2",
+    "python-dotenv>=1.0.0",
+    # >=1.4.1: all tables of a session are written with one commit (Vault.batch), and
+    # a row of a conversation holds bytes.
+    # The floor here drives the Android wheel URL ref. ~=: another format of the files.
+    "kohakuvault>=1.4.1,~=1.4",
+    # The messages of a creature. In Rust: the Android build needs a wheel of it.
+    "karyo>=0.2.0,<0.3",
+    "textual>=8.0.0",
+    "html2text>=2025.0.0",
+    "gitpython>=3.1.0",
+    # Pure-Python git fallback for `kt install <url>` where no `git` binary
+    # exists (e.g. Android).
+    "dulwich>=0.22",
+    # What dulwich connects through; KT gives it the proxy and the certificates.
+    "urllib3>=2.2.2",
+    # API server
+    "fastapi>=0.115.0",
+    # What FastAPI, httpx and MCP are made of, and KT imports itself: the versions
+    # follow theirs.
+    "starlette",
+    "anyio>=4.5",
+    "certifi",
+    # FastAPI 0.165.1 calls get_logger with positional arguments removed in 1.46.
+    "opentelemetry-api<1.46",
+    # [standard] (uvloop/httptools/watchfiles) is stripped on Android by
+    # packaging/android/postcreate.py; pip installs get the full set.
+    "uvicorn[standard]>=0.34.0",
+    # 15 is the first that takes a proxy.
+    "websockets>=15.0",
+    # API auth (L4 multi-user accounts); used only under api/auth/.
+    "bcrypt>=4.0.0",
+    # Seals notifications for closed pages (Web Push); used only under api/push/. The
+    # floor is what Chaquopy has.
+    "cryptography>=42.0.0",
+    # QR codes for `kt admin show-host-qr` (tiny, no PIL transitive).
+    "segno>=1.6.0",
+    # Web tools
+    "trafilatura>=2.0.0",
+    # Its version follows trafilatura; Chaquopy has 5.3.0.
+    "lxml",
+    "ddgs>=9.0.0",
+    # PDF reading; stripped on Android by postcreate.py (no Chaquopy wheel,
+    # consumers lazy-import so absence degrades gracefully).
+    # 2.x adds onnxruntime, networkx and a layout model that KT does not use.
+    "pymupdf>=1.24.3,<2",
+    # >=11 floor for Chaquopy (Android) compat; the Image API we use is stable.
+    "Pillow>=11.0.0",
+    # What 1.x and 2.x spell differently is in mcp/sdk.py. !=: before 2.3 answers over
+    # 1 MB are lost, and 3.x breaks KT. The packaged apps hold 1.x
+    # (scripts/build_release_tree.py, packaging/android/postcreate.py).
+    "mcp>=1.30.0,!=2.0.*,!=2.1.*,!=2.2.*,!=3.*,<3",
+    "truststore>=0.10; sys_platform == 'darwin' or sys_platform == 'win32'",
+    # Direct dep for the Android wheel URL ref (transitive via mcp).
+    "rpds-py>=0.30.0",
+    # Direct dep for the Android wheel URL ref (transitive via openai/anthropic).
+    "jiter>=0.10.0,<1",
+    # Direct dep for the Android wheel URL ref (transitive via ddgs).
+    "primp>=1.3.0",
+    # Lightweight embeddings (no pytorch)
+    "model2vec>=0.8.0",
+    # The vectors of the search and the samples of a sound. Chaquopy has 1.26.2.
+    "numpy>=1.26",
+    # Direct deps for the Android wheel URL refs (transitive via model2vec).
+    # tokenizers capped <0.24 so the [full] extra's sentence-transformers
+    # stays solvable. 1.0 has no get_vocab, which model2vec calls.
+    "safetensors>=0.7.0",
+    "tokenizers~=0.20,<0.24",
+    # Windows PTY for the terminal panel.
+    "pywinpty>=2.0.0; sys_platform == 'win32'",
+    # Time zones by name, which Windows does not have.
+    "tzdata>=2024.1; sys_platform == 'win32'",
+]
+
+[project.urls]
+Homepage = "https://github.com/Kohaku-Lab/KohakuTerrarium"
+Repository = "https://github.com/Kohaku-Lab/KohakuTerrarium"
+Documentation = "https://github.com/Kohaku-Lab/KohakuTerrarium/tree/main/docs"
+Issues = "https://github.com/Kohaku-Lab/KohakuTerrarium/issues"
+
+[project.scripts]
+kt = "kohakuterrarium.__main__:main"
+# `kt ui`, `kt cli` and `kt tui` in one word.
+kt-ui = "kohakuterrarium.doors:ui"
+kt-cli = "kohakuterrarium.doors:cli"
+kt-tui = "kohakuterrarium.doors:tui"
+# What an agent outside KT (Claude Code, Codex, ...) uses inside a session.
+kt-link = "kohakuterrarium.link.client:main"
+# The previous front ends (== `kt run <creature> --mode cli|tui`), kept for one release.
+legacy-cli = "kohakuterrarium.doors:legacy_cli"
+legacy-tui = "kohakuterrarium.doors:legacy_tui"
+# Spawns a lab-host + embedded lab-client in one process (Docker entrypoint /
+# systemd unit).
+kt-aio = "kohakuterrarium.doors:aio"
+
+[project.optional-dependencies]
+# No extra deps; named so `pip install kohakuterrarium[host]` / `[client]`
+# resolve against the same wheel.
+host = []
+client = []
+
+# pywebview shell for desktop bundles. Kept out of core deps so the Android
+# build (native WebView) doesn't try to install it.
+desktop = [
+    "pywebview==6.2.1",
+]
+
+discord = [
+    "discord.py>=2.0.0",
+]
+demo = [
+    "KohakuTerrarium[discord]",
+]
+
+# 100+ LLM providers via a unified SDK.
+litellm = [
+    "litellm>=1.60.0,<2.0.0",
+]
+
+# The browser plugin's interactive Chromium (then: playwright install chromium).
+browser-use = [
+    "playwright>=1.64",
+]
+
+# Opens every kind of sound and video. It holds FFmpeg with GPL parts, so nothing that is
+# packaged includes it: KT downloads it when the user asks for it.
+media = [
+    "av>=14.2.0,!=19.2.0",
+]
+
+# The program beside a creature's Linux screen. The Docker desktop brings its own.
+computer-use = [
+    "python-xlib>=0.33",
+]
+
+# Everything, including pytorch-based embeddings.
+embeddings-heavy = [
+    "sentence-transformers>=5.0.0",
+]
+
+# Provider API keys in the operating-system keychain (opt in, in Settings).
+keychain = [
+    "keyring>=25.0.0",
+]
+
+# ktui, the terminal front end that `kt` opens. Release trees and the one-line installers
+# include it.
+ktui = [
+    "kohakutui>=0.4.2,<0.5",
+]
+
+full = [
+    "KohakuTerrarium[demo,browser-use,embeddings-heavy,desktop,litellm,ktui]",
+]
+
+# Testing and linting.
+dev = [
+    "pytest>=9.0.0",
+    "pytest-asyncio>=1.3.0",
+    "pytest-timeout>=2.3.0",
+    "pytest-xdist>=3.8.0",
+    "psutil>=5.9",
+    "keyring>=25.0.0",
+    "python-xlib>=0.33",
+    "av>=14.2.0,!=19.2.0",
+    # Starlette 1.2+ uses HTTPX2 for TestClient and deprecates the HTTPX fallback.
+    "httpx2>=2.0.0",
+    "black>=26.3.0",
+    "isort>=8.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["kohakuterrarium*"]
+exclude = ["kohakuterrarium-frontend*"]
+
+[tool.setuptools.package-data]
+"kohakuterrarium.builtin_skills" = ["**/*.md"]
+"kohakuterrarium.hosting" = ["on_phone/skills/**/*.md", "triage/PLAYBOOK.md"]
+"kohakuterrarium.builtins.module_words" = ["*.json"]
+"kohakuterrarium.builtins.subagents" = ["*.md"]
+"kohakuterrarium.builtins.tool_words" = ["*.json"]
+"kohakuterrarium.studio.gems" = ["creature/*", "worker/*", "skills/**/*.md"]
+"kohakuterrarium.studio.raising.keeper" = ["creature/*"]
+"kohakuterrarium.studio.lessons" = ["lessons.json", "texts/*.json"]
+"kohakuterrarium.studio.manage.point" = ["controls.json"]
+"kohakuterrarium.computer.linux.system" = ["Dockerfile", "*.sh", "tint2rc"]
+"kohakuterrarium.computer.windows.seat" = ["*.ps1"]
+"kohakuterrarium.computer.windows.seat.holder" = ["*.ps1"]
+"kohakuterrarium.api.remote_access.agents.signin" = ["page.html"]
+"kohakuterrarium.api.remote_access.pairing" = ["page.html"]
+"kohakuterrarium.launcher" = ["*.ps1"]
+"kohakuterrarium.utils.former" = ["places.json"]
+"kohakuterrarium.looks" = ["looks.json", "small/*.webp"]
+"kohakuterrarium.llm.profiles" = ["company_names.json"]
+"kohakuterrarium.llm.sign_in" = ["page.html"]
+"kohakuterrarium.llm.voice.written" = ["*.txt"]
+"kohakuterrarium.studio.editors" = ["templates_data/*.j2"]
+"kohakuterrarium.cli" = ["scaffold/*/*.tmpl"]
+"kohakuterrarium.studio.editors.starters" = ["data/*/*.yaml"]
+"kohakuterrarium.studio.setup.tutorial" = ["creatures/*/*"]
+"kohakuterrarium.api.auth.migrations" = ["*.sql"]
+"kohakuterrarium.packaging.systemd" = ["*.template"]
+"kohakuterrarium" = ["web_dist/**/*", "app_icons/*", "bundled_packages/**/*", "bundled_docs/**/*", "shell_version.txt"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests/unit", "tests/integration", "tests/e2e"]
+# 60s per-test cap: a safety net for deadlocks. e2e/multi-node journeys need
+# the headroom on loaded CI workers; override per-test via @pytest.mark.timeout.
+timeout = 60
+timeout_method = "thread"
+# Worker count: tests/conftest.py (KT_TEST_WORKERS, else min(16, cpus), cap 64).
+# ``-n 0`` runs in-process; ``loadgroup`` keeps each ``xdist_group`` on one worker.
+addopts = "-n auto --maxprocesses 16 --dist loadgroup"
+# The folder of a test that passed is deleted at once.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
+
+[tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+select = ["F401", "F821", "F823", "F841", "PLW1514"]
+
+[tool.briefcase]
+project_name = "KohakuTerrarium"
+bundle = "com.kohaku.terrarium"
+version = "3.0.7"
+url = "https://github.com/Kohaku-Lab/KohakuTerrarium"
+author = "Shih-Ying Yeh (KohakuBlueLeaf)"
+author_email = "apolloyeh0123@gmail.com"
+
+[tool.briefcase.app.kohakuterrarium]
+formal_name = "KohakuTerrarium"
+description = "Universal Agent Framework - Desktop App"
+icon = "src/kohakuterrarium/app_icons/app"
+# Parent sources are the wrapper package only. `bundled-release/` (the 06b
+# release-tarball mechanism) is desktop-only, so it's added per-platform below;
+# Briefcase merges platform sources into the parent set.
+sources = ["src/kohakuterrarium"]
+startup_module = "kohakuterrarium.__briefcase__"
+# Launcher-only deps: no pip/venv/ensurepip (those are unavailable on the
+# Windows briefcase shell). pywebview = splash UI; zstandard = tarball decomp.
+requires = [
+    "packaging>=26.0",
+    "pywebview==6.2.1",
+    "zstandard>=0.22",
+]
+# proxy_tools (a pywebview dep) is sdist-only on PyPI — pre-built into wheels/ by CI.
+requirement_installer_args = ["--find-links", "wheels"]
+
+[tool.briefcase.app.kohakuterrarium.macOS]
+universal_build = false
+# 06b release-tarball dir the launcher reads on first boot (per-platform so
+# Android doesn't inherit it).
+sources = ["bundled-release"]
+requires = [
+    "std-nslog~=1.0.0",
+    # pywebview shell via [desktop]; Android uses a native WebView instead.
+    "KohakuTerrarium[desktop]",
+]
+
+[tool.briefcase.app.kohakuterrarium.windows]
+sources = ["bundled-release"]
+requires = [
+    "KohakuTerrarium[desktop]",
+]
+
+[tool.briefcase.app.kohakuterrarium.linux]
+sources = ["bundled-release"]
+requires = [
+    "KohakuTerrarium[desktop]",
+]
+
+# ── Android (Briefcase APK / AAB) ─────────────────────────────────────
+# Ships the framework wheel + deps (from [project] above, wheeled by
+# Chaquopy), the Vue web_dist, and bash and git with a loader for programs
+# (packaging/android/programs). They and our Java are copied in by
+# packaging/android/postcreate.py after `briefcase create android`.
+[tool.briefcase.app.kohakuterrarium.android]
+# What the app cannot install later, because it has no pip: the client library of the
+# package kt-claude-code (its Python code, not the program), and zstd, in which the
+# program arrives.
+requires = [
+    "claude-agent-sdk>=0.2.168,<0.3",
+    "zstandard>=0.22",
+]
+
+# Pinned to Briefcase's own defaults (it warns when unset). See
+# https://briefcase.readthedocs.io/en/stable/reference/platforms/android/gradle.html
+# material: the Briefcase 0.4.8 template's styles.xml sets colorOnPrimary,
+# an attribute that library defines; the AppCompat base theme is unchanged.
+build_gradle_dependencies = [
+    "com.google.android.material:material:1.12.0",
+    "androidx.appcompat:appcompat:1.6.1",
+    "androidx.constraintlayout:constraintlayout:2.1.4",
+    "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",
+    # Runs a script before those of a page: PageBridge.java.
+    "androidx.webkit:webkit:1.12.1",
+    # Messages while the app does not run, over Google's service or an app such as ntfy:
+    # PushDoor.java.
+    "org.unifiedpush.android:connector:3.3.6",
+    "org.unifiedpush.android:embedded-fcm-distributor:3.1.0",
+    # Google's screen for a QR code, which needs no camera permission: AtHand.java.
+    "com.google.android.gms:play-services-code-scanner:16.1.0",
+    # Notices that the phone arrives at a place or leaves it: Whereabouts.java.
+    "com.google.android.gms:play-services-location:21.3.0",
+]
+# minSdk 26 (Android 8.0): MainActivity uses APIs (Files.readAllBytes,
+# String.join, startForegroundService) that need 26 without desugaring.
+min_os_version = "26"
+# targetSdk 35 (Android 15): the Briefcase template references an API-35 attribute,
+# and 35 is the Play Store baseline for new uploads.
+target_os_version = "35"
+# Version code encodes <major><minor:02><patch:02><build:03>:
+# 2.1.0 build 0 -> 2_01_00_000.
+version_code = "30007000"
+# Programs in jniLibs (packaging/android/programs) are started, not only loaded, so they
+# have to lie on the disk as files; stripping again would only touch them.
+# compileSdk 36 knows the attribute pageSizeCompat of the manifest.
+build_gradle_extra_content = """
+android {
+    compileSdk 36
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ["**/libktmusl.so", "**/libbash.so", "**/libgit.so", "**/libgitremote.so"]
+        }
+    }
+}
+"""
+# arm64-v8a only — covers ~99% of physical devices; x86_64 also tripped a
+# Chaquopy cross-ABI URL-ref resolution quirk.
+android_abis = ["arm64-v8a"]
+# Foreground-service + camera + notification permissions (incl. the Android 14+
+# foreground-service-type sub-permission).
+android_manifest_extra_content = """
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
+<uses-permission android:name="android.permission.NFC" />
+<uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+<uses-feature android:name="android.hardware.nfc" android:required="false" />
+<uses-feature android:name="android.hardware.camera" android:required="false" />
+<uses-feature android:name="android.hardware.microphone" android:required="false" />
+<uses-feature android:name="android.hardware.location" android:required="false" />
+<uses-feature android:name="android.hardware.location.gps" android:required="false" />
+<uses-feature android:name="android.hardware.location.network" android:required="false" />
+<queries>
+    <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
+    <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+</queries>
+"""
+# Fully-qualified class name required: Briefcase's generated applicationId
+# differs from our org.kohaku.terrarium namespace, so a relative `.` name
+# wouldn't resolve.
+# Each CodeService$X is a process of its own for one call of the tool `python`
+# (utils/process/in_app), A to D for the KT of the phone, E to H for the one that
+# works for a computer (CodeHost.java).
+android_manifest_application_extra_content = """
+<service
+    android:name="org.kohaku.terrarium.KohakuHostService"
+    android:exported="false"
+    android:foregroundServiceType="specialUse">
+    <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="KohakuTerrarium itself runs in this service: the agents of the user work on the phone, on tasks that take hours, until the user swipes the app away." />
+</service>
+<service
+    android:name="org.kohaku.terrarium.MemberService"
+    android:exported="false"
+    android:foregroundServiceType="specialUse"
+    android:process=":member">
+    <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="The user has switched on that this phone works for their own computer: the computer gives it work at any time, for as long as the switch is on." />
+</service>
+<provider
+    android:name="org.kohaku.terrarium.Folders"
+    android:authorities="${applicationId}.folders"
+    android:exported="true"
+    android:grantUriPermissions="true"
+    android:permission="android.permission.MANAGE_DOCUMENTS">
+    <intent-filter>
+        <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+    </intent-filter>
+</provider>
+<service
+    android:name="org.kohaku.terrarium.ChargeJob"
+    android:exported="false"
+    android:permission="android.permission.BIND_JOB_SERVICE" />
+<receiver
+    android:name="org.kohaku.terrarium.Happenings"
+    android:exported="false" />
+<receiver
+    android:name="org.kohaku.terrarium.Whereabouts"
+    android:exported="false" />
+<receiver
+    android:name="org.kohaku.terrarium.BeginAgain"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+    </intent-filter>
+</receiver>
+<activity
+    android:name="org.kohaku.terrarium.PermitActivity"
+    android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+    android:excludeFromRecents="true"
+    android:exported="false"
+    android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+<activity
+    android:name="org.kohaku.terrarium.TagActivity"
+    android:exported="true"
+    android:excludeFromRecents="true"
+    android:taskAffinity=""
+    android:theme="@android:style/Theme.NoDisplay">
+    <intent-filter>
+        <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="kohakuterrarium" android:host="tag" />
+    </intent-filter>
+</activity>
+<service
+    android:name="org.kohaku.terrarium.PushDoor"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+    </intent-filter>
+</service>
+<service
+    android:name="org.kohaku.terrarium.Errands"
+    android:exported="false"
+    android:permission="android.permission.BIND_JOB_SERVICE" />
+<receiver
+    android:name="org.kohaku.terrarium.AnswerReceiver"
+    android:exported="false" />
+<activity
+    android:name="org.kohaku.terrarium.ShareActivity"
+    android:exported="true"
+    android:excludeFromRecents="true"
+    android:label="@string/give_to_kt"
+    android:taskAffinity=""
+    android:theme="@android:style/Theme.NoDisplay">
+    <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+    </intent-filter>
+    <intent-filter>
+        <action android:name="android.intent.action.PROCESS_TEXT" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+    </intent-filter>
+</activity>
+<receiver
+    android:name="org.kohaku.terrarium.Widget"
+    android:exported="true"
+    android:label="KohakuTerrarium">
+    <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+    </intent-filter>
+    <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/kt_widget" />
+</receiver>
+<service
+    android:name="org.kohaku.terrarium.Tile"
+    android:exported="true"
+    android:icon="@drawable/kt_notice"
+    android:label="@string/tile"
+    android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+    <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+    </intent-filter>
+</service>
+<service
+    android:name="org.kohaku.terrarium.CodeService$A"
+    android:exported="false"
+    android:process=":code_a" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$B"
+    android:exported="false"
+    android:process=":code_b" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$C"
+    android:exported="false"
+    android:process=":code_c" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$D"
+    android:exported="false"
+    android:process=":code_d" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$E"
+    android:exported="false"
+    android:process=":code_e" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$F"
+    android:exported="false"
+    android:process=":code_f" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$G"
+    android:exported="false"
+    android:process=":code_g" />
+<service
+    android:name="org.kohaku.terrarium.CodeService$H"
+    android:exported="false"
+    android:process=":code_h" />
+"""
+# ktconnect:// deep-link intent filter on the main activity.
+android_manifest_activity_extra_content = """
+<intent-filter android:autoVerify="false">
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="ktconnect" />
+</intent-filter>
+<meta-data
+    android:name="android.app.shortcuts"
+    android:resource="@xml/shortcuts" />
+"""
+# singleTop so a ktconnect:// link re-enters the running activity via
+# onNewIntent instead of starting a second Python boot.
+android_manifest_activity_attrs_extra_content = """
+android:launchMode="singleTop"
+"""
+# Cleartext for 127.0.0.1 and for a KT in the home network, which have no TLS;
+# network_security_config.xml in packaging/android/template outweighs it and says the same.
+# allowBackup is flipped to false by postcreate.py instead (the template already emits it).
+# pageSizeCompat: on Android 16 and later, phones with memory pages of 16 KB run libraries
+# laid out for 4 KB too; some of ours are.
+android_manifest_application_attrs_extra_content = """
+android:usesCleartextTraffic="true"
+android:pageSizeCompat="enabled"
+"""

@@ -1,0 +1,200 @@
+"""The MCP server's instructions, and the constants of its routing tools: ``web_run`` and the budget.
+
+Kept apart from :mod:`web_router.constants`, so that file stops growing; it
+imports the tool tables from here. Experimental, as routing is.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from web_router.constants_mcp_args import MCP_MSG_UNKNOWN_ARGUMENTS as MCP_MSG_UNKNOWN_ARGUMENTS
+from web_router.constants_mcp_args import MCP_NO_ARGUMENTS as MCP_NO_ARGUMENTS
+from web_router.constants_mcp_args import MCP_OPTIMIZE_FOR_PROPERTY
+
+ENV_MCP_MAX_COST_USD = "WEB_ROUTER_MCP_MAX_COST_USD"
+"""The operator's ceiling on what one connection may spend, in US dollars at estimated list prices."""
+
+ENV_MCP_TIME_LIMIT_S = "WEB_ROUTER_MCP_TIME_LIMIT_S"
+"""The operator's ceiling on how long one connection may run billed calls, in seconds from its start."""
+
+ENV_MCP_ROUTER = "WEB_ROUTER_MCP_ROUTER"
+"""``<module>:<attribute>``, the router ``web_run`` plans with; ``remote`` for a router service at
+``WEB_ROUTER_REMOTE_ROUTER_URL``; another built-in router by name, configured by
+``WEB_ROUTER_MCP_ROUTER_CONFIG``; ``off`` for none, as when unset.
+
+The three are read once, when the server starts, from the process environment
+only: no ``.env`` file and no ``load_env`` call can set or change them.
+"""
+
+MCP_ROUTER_OFF = "off"
+"""The value of :data:`ENV_MCP_ROUTER` that attaches no router, and how the capabilities resource names it."""
+
+MCP_URL_POLICY: Literal["public_only"] = "public_only"
+"""The ``url_policy`` ``web_run``'s plans hold to, and the check every URL an agent passes ``extract``,
+``browse`` (``start_url``) and ``live_data`` (a URL-valued input) meets before anything is sent.
+
+A prompt or a page cannot steer the user's keyed account at loopback, private
+or metadata hosts, or hand a vendor a ``file:`` URL. The browser tools keep
+their own guard (:mod:`web_router.mcp.navigation`), which checks DNS answers and
+redirects but refuses only cloud metadata hosts and the browser's own debugging
+port: other loopback and private hosts are admitted.
+"""
+
+MCP_URL_POLICY_NOTE = (
+    "Holds for web_run's plans and for the URLs passed to extract, browse and live_data, which are refused "
+    "before anything is sent. The browser tools have their own guard, which refuses cloud metadata hosts and "
+    "the browser's debugging port but admits other loopback and private hosts."
+)
+"""What the capabilities resource says of ``url_policy``: where it holds, and where it does not."""
+
+MCP_MSG_URL_REFUSED = (
+    "{tool} refused, and nothing was sent: {refused}. Only public http(s) URLs go to a backend; the browser "
+    "tools can open a local page."
+)
+"""A URL an agent passed that fails :data:`MCP_URL_POLICY`, each named by its scheme and host only."""
+
+MCP_ROUTER_IN_PROCESS = "in_process"
+"""Where ``web_run``'s router runs with the shipped ``data-driven`` router or none: in this process."""
+
+MCP_ROUTER_OPERATOR = "operator"
+MCP_ROUTER_OPERATOR_NOTE = (
+    "The operator's router runs in this process, but it is the operator's code: it may send the prompt "
+    "elsewhere, such as to a model's server."
+)
+"""Where an operator's router runs, and what that means for the prompt."""
+
+MCP_ROUTER_REMOTE = "remote"
+MCP_ROUTER_REMOTE_NOTE = (
+    "web_run sends each prompt, the URLs in it whole, the budget and the candidate ids (tool:vendor, which name the "
+    "backends configured here) to the router service at {host}; never a key value."
+)
+"""Where the ``remote`` router runs, and what it is sent: the capabilities resource names the service's host."""
+
+MCP_PROMPT_NOTE = "web_run sends the prompt to the backend that serves it, as its query or task, as search does."
+"""What the capabilities resource says of the prompt whatever the router: a backend always receives it."""
+
+MCP_REMOTE_PROMPT_NOTE = (
+    " With the remote router, web_run also sends each prompt to the router service, the URLs in it whole,"
+    " query strings included, before the plan is made."
+)
+"""What the ``prompt_note`` adds with the ``remote`` router: the prompt and its URLs leave the machine whole."""
+
+MCP_TOOL_WEB_RUN = "web_run"
+MCP_TOOL_BUDGET_START = "budget_start"
+MCP_TOOL_BUDGET_STATUS = "budget_status"
+
+_MCP_COST_PROPERTY: dict[str, Any] = {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "description": "The most to spend, in US dollars, at estimated list prices.",
+}
+_MCP_TIME_PROPERTY: dict[str, Any] = {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "description": "The most seconds to wait.",
+}
+
+MCP_WEB_RUN_PROPERTIES: dict[str, dict[str, Any]] = {
+    "prompt": {
+        "type": "string",
+        "description": "What to look up.",
+    },
+    "max_cost_usd": {
+        **_MCP_COST_PROPERTY,
+        "description": "Admits this call by estimated cost in US dollars, within the session's budget; "
+        "the final bill can exceed it.",
+    },
+    "time_limit_s": {**_MCP_TIME_PROPERTY, "description": "Caps this call's wait, within the session's budget."},
+    "optimize_for": MCP_OPTIMIZE_FOR_PROPERTY,
+    "dry_run": {
+        "type": "boolean",
+        "default": False,
+        "description": "Return the plan -- method, options, backend order, decision record -- without running it.",
+    },
+}
+MCP_BUDGET_START_PROPERTIES: dict[str, dict[str, Any]] = {
+    "max_cost_usd": _MCP_COST_PROPERTY,
+    "time_limit_s": {**_MCP_TIME_PROPERTY, "description": "The most seconds the task may run billed calls, from now."},
+}
+
+_MCP_WEB_RUN_COST = (
+    "`max_cost_usd` admits it by estimated cost; the bill can exceed it. `dry_run=true` previews the plan."
+)
+MCP_DESC_WEB_RUN = "Runs a request in plain words: by default a search. " + _MCP_WEB_RUN_COST
+MCP_DESC_WEB_RUN_ROUTED = (
+    "Ask for one thing per call: {asks}. The router chooses from the methods available here ({methods}). "
+    + _MCP_WEB_RUN_COST
+)
+MCP_DESC_WEB_RUN_SEARCH_ONLY = "A search: the router orders its backends. " + _MCP_WEB_RUN_COST
+MCP_WEB_RUN_ASK_FACT = "a fact"
+MCP_WEB_RUN_ASK_PAGE = "a page"
+MCP_WEB_RUN_ASK_LIST = "a list or table compiled across sources"
+MCP_WEB_RUN_BROWSE_BILL = " Browse is billed per step, so a long run can bill more than `max_cost_usd`."
+MCP_DESC_WEB_RUN_UNAVAILABLE = "No method this router can run is served here."
+MCP_WEB_RUN_PROMPT_ROUTED = "One request in plain words, with any URL to start from."
+MCP_WEB_RUN_VERIFY = " Check a draft research report's key facts and entity against the pages it cites."
+MCP_WEB_RUN_EXTRACT = " Read cited pages with `extract`."
+MCP_WEB_RUN_NO_EXTRACT = " Use another page reader to verify citations."
+MCP_WEB_RUN_JOB = " {method} is billed and takes minutes. Poll `{status}` if it is still running."
+
+MCP_DESC_RESEARCH_STATUS_ROUTED = (
+    "Waits up to {wait:g}s on a research handle from `research` or `web_run`: its state or the answer. Free."
+)
+MCP_DESC_BROWSE_STATUS_ROUTED = (
+    "Waits up to {wait:g}s on a browse handle from `browse` or `web_run`: its state or the answer and steps. Free."
+)
+MCP_DESC_STATUS_ONLY = "Waits up to {wait:g}s on an existing {method} handle. Free."
+
+
+MCP_DESC_BUDGET_START = (
+    "Start a task budget, `max_cost_usd` at list prices and `time_limit_s` from now, that every billed "
+    "tool but `call_data_api` spends from; a call that won't fit is refused unbilled. It replaces the "
+    "last; the operator's ceiling still caps it."
+)
+
+MCP_DESC_BUDGET_STATUS = (
+    "Where the current budget stands: dollars spent, reserved for calls still running and left, and "
+    "seconds elapsed and left; and the operator's ceiling, if one is set. Free: it calls nothing."
+)
+
+MCP_MSG_NOTHING_CONFIGURED = (
+    "{tool} has nothing to run on here: no backend for it has a key. A key in one of {env_vars} turns it on: "
+    "the user puts it in their .env, and you call `load_env` with the path they give."
+)
+"""A tool whose required ``vendor`` has no value to offer, rather than asking for an argument its schema lacks."""
+
+MCP_PROVIDER_CONFIG_CLAUSE = (
+    r",? or pass (?:one through )?provider_config(?:=\{.*?\}\})?(?: when constructing the router| to the router)?"
+)
+"""The library's way to hand a router a key in code, which a conversation cannot do: cut from an MCP error."""
+
+MCP_PROVIDER_CONFIG_ASIDE = r" -- or provider_config=\{.*?\}\} --"
+"""The same, as an aside beside a setting that is not a key, such as ``CHROME_PATH``: cut with no ``.env`` hint,
+since ``load_env`` reads credentials only."""
+
+MCP_MSG_KEY_HINT = (
+    " Through this server: the user puts the key in their .env, and you call `load_env` with the path they give; "
+    "or it is set where the server starts, and the server is restarted."
+)
+"""Said instead, once, after a library error that named ``provider_config``."""
+
+MCP_RESOURCE_NOT_FOUND = -32002
+"""The JSON-RPC error code MCP gives a read of a resource the server does not have."""
+
+MCP_MSG_ROUTER_SPEC = (
+    "{env_var}={value!r} names no router: expected <module>:<attribute>, a built-in router's name, or 'off'. "
+    "Known: {known}."
+)
+MCP_MSG_ROUTER_IMPORT = "{env_var}={value!r}: {error}"
+MCP_MSG_REMOTE_URL = "{env_var}=remote needs {url_var}, the router service's https URL, set in the same environment."
+MCP_MSG_CEILING_VALUE = "{env_var}={value!r} is not a positive number."
+MCP_MSG_BUDGET_LIMIT = "{tool}: `{name}` must be a positive number, got {value!r}."
+
+MCP_PRICE_LIVE_DATA = "live_data"
+MCP_PRICE_OPEN_BROWSER = "open_browser"
+"""The price list's methods for the two billed tools no ``auto`` hooks, which the server charges itself."""
+
+MCP_MSG_ENV_MISSING = "There is no file at {path}, so nothing was loaded. Ask the user where their .env file is."
+
+MCP_MSG_ENV_UNREADABLE = "{path} could not be read as a .env file ({reason}), so nothing was loaded."

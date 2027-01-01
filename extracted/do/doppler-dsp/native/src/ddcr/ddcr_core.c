@@ -15,6 +15,7 @@
 
 #include "doppler/clib_common.h"
 #include "doppler/dp_complex.h"
+#include "doppler/dp_one_body_private.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -235,19 +236,18 @@ dp_ddcr_execute_max_out (dp_ddcr_state_t *s)
 }
 
 size_t
-dp_ddcr_execute_ctrl_max_out (dp_ddcr_state_t *s)
+dp_ddcr_execute_ctrl_max_out (dp_ddcr_state_t *s, size_t x_len,
+                              double rate_ctrl)
 {
-  (void)s;
-  return 0; /* as dp_ddcr_execute_max_out: halfband + decim never expands */
+  /* The halfband gives one for two, and may hold one of a pair. */
+  return dp_RateConverter_execute_ctrl_max_out (s->rc, x_len / 2 + x_len % 2,
+                                                rate_ctrl);
 }
 
 size_t
-dp_ddcr_execute_ctrl_push_max_out (dp_ddcr_state_t *s)
+dp_ddcr_execute_ctrl_push_max_out (dp_ddcr_state_t *s, double rate_ctrl)
 {
-  /* A single input completes at most ceil(rate) + 1 output periods, and the
-     binding has no input block to size its buffer from here. */
-  double rate = dp_ddcr_get_rate (s);
-  return (size_t)(rate > 1.0 ? rate : 1.0) + 2;
+  return dp_ddcr_execute_ctrl_max_out (s, 1u, rate_ctrl);
 }
 
 /* The scratch, grown to at least @p need samples and kept (doppler#2650):
@@ -283,8 +283,11 @@ dp_ddcr_execute (dp_ddcr_state_t *s, const float *in, size_t n_in,
   if (n_hb == 0)
     return 0;
 
-  /* Step 2: LO mix at intermediate rate. */
+  /* Step 2: LO mix at intermediate rate. Every sample is multiplied by the
+     same scalar code, here, on the control port and in the push form, so the
+     three agree to the last bit (ddcr_extra.cmake turns contraction off). */
   dp_lo_steps (s->lo, n_hb, mix, n_hb);
+  DP_SCALAR_LOOP
   for (size_t i = 0; i < n_hb; i++)
     mix[i] = hb_buf[i] * mix[i];
 
@@ -309,6 +312,7 @@ dp_ddcr_execute_ctrl (dp_ddcr_state_t *s, const float *x, size_t n_in,
 
   /* The LO runs at the intermediate rate, so the frequency control is applied
      once per halfband output — not once per ADC sample. */
+  DP_SCALAR_LOOP
   for (size_t i = 0; i < n_hb; i++)
     hb_buf[i] = hb_buf[i] * dp_lo_step_ctrl (s->lo, freq_ctrl);
 

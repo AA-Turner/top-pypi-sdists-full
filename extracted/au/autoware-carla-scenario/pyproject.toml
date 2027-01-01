@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "37.17.1"
+version = "37.40.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -40,7 +40,7 @@ dependencies = [
     "packaging>=23.0",
     "tomli>=1.1.0; python_version < '3.11'",
     "pydantic>=2.0.0",
-    "carla-driver-interface>=2.12.0,<3",
+    "carla-driver-interface>=2.14.0,<3",
     "grpcio>=1.60; sys_platform != 'emscripten'",
     "t4scene>=1.1.0,<2",
     "protobuf>=4.25.0,<8",
@@ -49,7 +49,7 @@ dependencies = [
     "scipy>=1.10",
     "sentry-sdk>=2.20,<4",
     "detect-secrets>=1.5; sys_platform != 'emscripten'",
-    "hilspy>=0.22,<0.23; sys_platform != 'emscripten'",
+    "hilspy>=0.24,<0.25; sys_platform != 'emscripten'",
 ]
 
 [[project.authors]]
@@ -75,11 +75,11 @@ sumo = [
 map = ["roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 ros2 = ["cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'"]
 rerun = [
-    "autoware-carla-scenario-rerun>=0.5,<0.6",
+    "autoware-carla-scenario-rerun>=0.6.1,<0.7",
     "rerun-sdk>=0.38.1,<0.39",
 ]
 rerun-lidar = [
-    "autoware-carla-scenario-rerun>=0.5,<0.6",
+    "autoware-carla-scenario-rerun>=0.6.1,<0.7",
     "rerun-sdk>=0.38.1,<0.39",
 ]
 t4 = [
@@ -87,23 +87,23 @@ t4 = [
     "mcap>=1.2,<2",
     "mcap-ros2-support>=0.5,<0.8",
 ]
-hils = ["hilspy>=0.22,<0.23; sys_platform != 'emscripten'"]
+hils = ["hilspy>=0.24,<0.25; sys_platform != 'emscripten'"]
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.22,<0.23",
+    "hilspy>=0.24,<0.25",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
 virtual-ecu = [
     "autoware-carla-scenario[hils]",
-    "hilspy[ecu]>=0.22,<0.23",
+    "hilspy[ecu]>=0.24,<0.25",
 ]
 pack = ["carla-pack-registry>=0.6,<0.7"]
 agent = [
     "agent-skill-installer>=0.5.0,<0.6",
     "websockets>=14",
 ]
-viewer = ["autoware-carla-scenario-rerun[viewer]>=0.5,<0.6"]
+viewer = ["autoware-carla-scenario-rerun[viewer]>=0.6.1,<0.7"]
 mini-carla = ["mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
 [project.scripts]

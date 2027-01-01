@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -25,7 +25,7 @@ def randomIP():
 
 def tamper(payload, **kwargs):
     """
-    Append a fake HTTP header 'X-Forwarded-For' (and alike)
+    Appends a fake HTTP header 'X-Forwarded-For' (and the like)
     """
 
     headers = kwargs.get("headers", {})
@@ -35,7 +35,7 @@ def tamper(payload, **kwargs):
     headers["CF-Connecting-IP"] = randomIP()
     headers["True-Client-IP"] = randomIP()
 
-    # Reference: https://developer.chrome.com/multidevice/data-compression-for-isps#proxy-connection
+    # Reference: https://web.archive.org/web/20200427230216/https://developer.chrome.com/multidevice/data-compression-for-isps#proxy-connection
     headers["Via"] = "1.1 Chrome-Compression-Proxy"
 
     # Reference: https://wordpress.org/support/topic/blocked-country-gaining-access-via-cloudflare/#post-9812007

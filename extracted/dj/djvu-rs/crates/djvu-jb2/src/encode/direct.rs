@@ -13,12 +13,19 @@ use super::*;
 /// record (type 3). Larger images are split into ≤ 1024×1024 tiles, each
 /// emitted as its own record-3. Every tile stays within the decoder's
 /// 16 MP per-symbol guard, and the tiles together cost one unit per page
-/// pixel in its 64 M per-page work budget, so the output round-trips through
-/// [`crate::decode`] for any size up to the 64 MP page limit.
+/// pixel, which its per-page work budget always allows, so the output
+/// round-trips through [`crate::decode`] for any size up to the 256 MP page
+/// limit.
 ///
 /// No connected-component analysis or symbol dictionary is used.
 /// For substantially better compression on text-heavy bitmaps see
 /// [`encode_jb2_dict`].
+///
+/// ## Size limit
+///
+/// JB2 stores the page size in an 18-bit range. A width or height above
+/// 262 142 pixels is clamped to 262 142 in the stream, so the stream decodes
+/// to a smaller page. The function does not panic and does not report this.
 pub fn encode_jb2(bitmap: &Bitmap) -> Vec<u8> {
     let w = bitmap.width as i32;
     let h = bitmap.height as i32;

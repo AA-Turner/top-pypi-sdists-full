@@ -27,6 +27,7 @@ from tracebloc.utils.constants import (
 )
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.model_params import pickled_model
+from tracebloc.utils.pickled_weights import load_fitted_weights
 from tracebloc.validation.own_code import own_code_in
 from tracebloc.validation.sklearn_checks import final_estimator
 
@@ -142,11 +143,13 @@ class StatisticalModelerBase(Model):
         self.average_weights_file_path = os.path.join(
             self.tmp_dir_path, f"{AVERAGED_WEIGHTS_PATH}.pkl"
         )
-        with open(weights_file_path_1, "rb") as pkl_file, open(
-            weights_file_path_2, "rb"
-        ) as pkl_file2:
+        if getattr(self, "weights", False):  # the user's own file, staged
+            weights.append(load_fitted_weights(weights_file_path_1))
+        else:
+            with open(weights_file_path_1, "rb") as pkl_file:
+                weights.append(pickle.load(pkl_file))
+        with open(weights_file_path_2, "rb") as pkl_file:
             weights.append(pickle.load(pkl_file))
-            weights.append(pickle.load(pkl_file2))
         return weights
 
     def _save_averaged_model(self, averaged_model: Any) -> None:

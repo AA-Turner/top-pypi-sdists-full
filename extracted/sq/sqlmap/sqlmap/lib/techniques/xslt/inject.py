@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -36,14 +36,10 @@ driven - a write is destructive and belongs to '--file-write'.
 """
 
 import re
-import time
-from collections import namedtuple
 
 from lib.core.common import beep
-from lib.core.common import dataToOutFile
 from lib.core.common import randomStr
 from lib.core.common import urldecode
-from lib.core.convert import getBytes
 from lib.core.convert import getText
 from lib.core.convert import getUnicode
 from lib.core.data import conf
@@ -62,9 +58,16 @@ from lib.core.settings import XSLT_BRIDGE_JAVA
 from lib.core.settings import XSLT_ADVISORY_PROBES
 from lib.core.settings import XSLT_VENDOR_PROPERTIES
 from lib.request.connect import Connect as Request
+from lib.utils.nonsql import customPostOriginalValue
+from lib.utils.nonsql import customPostPayload
+from lib.utils.nonsql import reportFile
+from lib.utils.nonsql import reportFinding
+from lib.utils.nonsql import reportText
+from lib.utils.nonsql import skipParameter
+from lib.utils.nonsql import storeAbility
 # NOT lib.core.common.urlencode: that one keeps '&', '=' and '%' safe by design, which is exactly what
 # has to be escaped here. Imported under a distinct name because _quote() below is the XPath literal.
-from thirdparty.six.moves.urllib.parse import quote as _urlquote
+from lib.utils.nonsql import quote as _urlquote
 
 SENTINEL = randomStr(length=10, lowercase=True)
 
@@ -84,14 +87,15 @@ XSLT_PLACES = (PLACE.GET, PLACE.POST, PLACE.CUSTOM_POST)
 CONTEXT_ELEMENT = "element"     # between elements: whole XSLT instructions can be introduced
 CONTEXT_VALUE = "value"         # inside an attribute value: an XPath expression only
 
-Slot = namedtuple("Slot", ("place", "parameter", "context", "vendor", "payload"))
 
 
 def _delim(place):
-    return conf.paramDel or (';' if place == PLACE.COOKIE else '&')
+    return (conf.cookieDel or ';') if place == PLACE.COOKIE else (conf.paramDel or '&')
 
 
 def _originalValue(place, parameter):
+    if place == PLACE.CUSTOM_POST:
+        return customPostOriginalValue(place, parameter)
     # decoded on the way in, re-encoded by _send() on the way out, so the module works in plain text
     # and the untouched baseline probe reproduces exactly what the application originally received
     for pair in (conf.parameters.get(place) or "").split(_delim(place)):
@@ -122,21 +126,26 @@ def _send(place, parameter, value):
     raw '&' in a GET value is the parameter delimiter, which would split the request and deliver a
     truncated stylesheet."""
 
-    if conf.delay:
-        time.sleep(conf.delay)
-
     saved = conf.parameters.get(place, "")
-    conf.parameters[place] = _replaceSegment(place, parameter, _urlquote(value, safe=""))
+    kwargs = {}
+    if place == PLACE.CUSTOM_POST:
+        payload = customPostPayload(place, parameter, value)
+        if payload is None:
+            return None
+        kwargs["post"] = payload
+    else:
+        conf.parameters[place] = _replaceSegment(place, parameter, _urlquote(value, safe=""))
     try:
         if conf.verbose >= 3:
             logger.log(CUSTOM_LOGGING.PAYLOAD, "%s=%s" % (parameter, value))
-        page, _, _ = Request.getPage(raise404=False, silent=True)
+        page, _, _ = Request.getPage(raise404=False, silent=True, **kwargs)
         return page
     except Exception as ex:
         logger.debug("XSLT probe request failed: %s" % getUnicode(ex))
         return None
     finally:
-        conf.parameters[place] = saved
+        if place != PLACE.CUSTOM_POST:
+            conf.parameters[place] = saved
 
 
 def _isError(page):
@@ -311,10 +320,10 @@ def _probeCompile(place, parameter, baseline):
     # an instruction that EMITS a sentinel for the element slot made that condition unsatisfiable on every
     # engine (a real one prints the sentinel, an echo reflects the instruction), so the whole element
     # branch was unreachable and element slots with swallowed errors were silently missed.
-    for context, valid, broken, xpathy in (
-        (CONTEXT_VALUE, original, "%s'" % original, "concat(%s,'')" % original),
+    for context, valid, broken, xpathy, unbroken in (
+        (CONTEXT_VALUE, original, "%s'" % original, "substring-before(concat(%s,'|',generate-id()),'|')" % original, "%sx''" % original),
         (CONTEXT_ELEMENT, original, '<%s:value-of select="\'"/>' % _XSL_PREFIX,
-         _elementPayload("substring('',1,0)")),
+         _elementPayload("substring(generate-id(),1,0)"), _elementPayload("x''")),
     ):
         brokenPage = _stable(place, parameter, broken)
         if brokenPage is None:
@@ -325,13 +334,16 @@ def _probeCompile(place, parameter, baseline):
 
         # No error surface, so the DIFFERENCE is the only signal - and a difference alone proves nothing
         # about XSLT. Any parser breaks on a stray apostrophe: a SQL string, an XQuery predicate, a shell
-        # word. Three conditions have to hold together before this counts:
+        # word. Four conditions have to hold together before this counts:
         #   1. the broken form changes the page,
         #   2. the untouched form reproduces the baseline (so the parameter is not simply volatile),
         #   3. an XPath FUNCTION CALL is accepted and behaves like the baseline - which a SQL or XQuery
         #      string context cannot do, because there the same text is just a literal that matches
-        #      nothing and changes the page.
-        # Without (3) this tier would report XSLT injection on every quote-sensitive parameter.
+        #      nothing and changes the page (Note: 'generate-id()' exists
+        #      in XSLT only, hence an XPath injection does not qualify either),
+        #   4. a PAIR of quotes, being an error in XPath, breaks it too - while it is harmless inside of a
+        #      SQL string and for an application that just does not like unpaired quotes.
+        # Without (3) and (4) this tier would report XSLT injection on every quote-sensitive parameter.
         if getUnicode(brokenPage) == getUnicode(baseline):
             continue
         validPage = _stable(place, parameter, valid)
@@ -341,6 +353,9 @@ def _probeCompile(place, parameter, baseline):
             xpathyPage = _stable(place, parameter, xpathy)
             if xpathyPage is None or getUnicode(xpathyPage) != getUnicode(baseline):
                 continue
+        unbrokenPage = _stable(place, parameter, unbroken)
+        if unbrokenPage is not None and getUnicode(unbrokenPage) == getUnicode(baseline):
+            continue
         return context, "Generic XSLT", broken
 
     return None, None, None
@@ -521,30 +536,6 @@ def _osShell(execFn):
         execFn(command.strip())
 
 
-def _dumpFileRead(remoteFile, content):
-    try:
-        localPath = dataToOutFile(remoteFile, getBytes(content))
-    except Exception as ex:
-        logger.debug("could not save the XSLT-read file to disk: %s" % getUnicode(ex))
-        localPath = None
-    if localPath:
-        conf.dumper.rFile([localPath])
-    else:
-        conf.dumper.singleString("XSLT file read ('%s'):\n%s" % (remoteFile, content))
-
-
-def _report(slot, title, extra=None):
-    lines = ["---", "Parameter: %s (%s)" % (slot.parameter, slot.place),
-             "    Type: XSLT injection", "    Title: %s" % title,
-             "    Payload: %s=%s" % (slot.parameter, slot.payload)]
-    if slot.vendor:
-        lines.append("    Engine: %s" % slot.vendor)
-    for line in (extra or []):
-        lines.append("    %s" % line)
-    lines.append("---")
-    conf.dumper.singleString("\n".join(lines))
-
-
 def xsltScan():
     global SENTINEL
     SENTINEL = randomStr(length=10, lowercase=True)
@@ -555,14 +546,14 @@ def xsltScan():
     logger.debug(debugMsg)
 
     if not conf.paramDict:
-        logger.error("no request parameters to test (use --data, GET params, or similar)")
+        logger.error("no parameter(s) found for testing (e.g. provide GET parameters or option '--data')")
         return
 
     tested = found = 0
 
     for place in (_ for _ in XSLT_PLACES if _ in conf.paramDict):
         for parameter in list(conf.paramDict[place].keys()):
-            if conf.testParameter and parameter not in conf.testParameter:
+            if skipParameter(place, parameter):
                 continue
 
             tested += 1
@@ -572,6 +563,9 @@ def xsltScan():
             baseline = _send(place, parameter, "x" if _orig is None else _orig)
 
             context, vendor, payload = _probeVendor(place, parameter, baseline)
+            # Note: 'vendor' could be just a remains of the payload (e.g. page that shows only its letters and digits)
+            if context is not None and _probeEval(place, parameter, baseline)[0] is None:
+                context = None
             title = "XSLT in-band (engine fingerprint)"
             detail = None
 
@@ -593,7 +587,6 @@ def xsltScan():
                 beep()
 
             vendor = vendor or _vendorFromError(baseline) or "Generic XSLT"
-            slot = Slot(place=place, parameter=parameter, context=context, vendor=vendor, payload=payload)
             logger.info("%s parameter '%s' is vulnerable to XSLT injection (engine: '%s', %s context)"
                         % (place, parameter, vendor, context))
 
@@ -613,7 +606,10 @@ def xsltScan():
             if advisories:
                 extra.append("Extensions available (NOT exercised): %s" % ", ".join(advisories))
 
-            _report(slot, title, extra)
+            reportFinding(parameter, place, "XSLT injection", title, payload, vendor, ["Engine: %s" % vendor] + extra)
+            storeAbility("file")
+            if execBridge:
+                storeAbility("os")
 
             wantsExec = any(conf.get(_) for _ in ("osCmd", "osShell"))
 
@@ -625,20 +621,19 @@ def xsltScan():
                     # this engine drives it read-only on purpose (no stdout comes back), so a target
                     # with ONLY the java bridge confirmed was told to look for something it already had
                     readOnly = ", ".join(_[0] for _ in bridges if not _[5])
-                    errMsg = "OS command execution needs a confirmed exec bridge (php:function); "
-                    errMsg += ("the '%s' bridge is read-only here" % readOnly) if readOnly else "none is available on this target"
+                    errMsg = "OS command execution requires a confirmed command execution extension (php:function), but "
+                    errMsg += ("the '%s' extension is read-only here" % readOnly) if readOnly else "none is available on this target"
                     logger.error(errMsg)
                 else:
                     if conf.get("osCmd"):
                         output = _bridgeExec(place, parameter, execBridge, conf.osCmd)
-                        conf.dumper.singleString("XSLT os-cmd ('%s') via %s:\n%s"
-                                                 % (conf.osCmd, execBridge[0], output if output is not None else "(no output captured)"))
+                        reportText("XSLT os-cmd ('%s') via %s:\n" % (conf.osCmd, execBridge[0]), conf.osCmd, output if output is not None else "(no output captured)", "command")
                     if conf.get("osShell"):
                         _osShell(lambda command: conf.dumper.singleString(
                             "%s\n%s" % (command, _bridgeExec(place, parameter, execBridge, command) or "(no output captured)")))
             elif execBridge is not None:
-                logger.info("the '%s' bridge allows OS command execution; you are advised to try "
-                            "'--os-shell' (interactive) or '--os-cmd=<command>' (single command)" % execBridge[0])
+                logger.info("the '%s' extension allows OS command execution. You are advised to try "
+                            "switch '--os-shell' (interactive) or option '--os-cmd' (single command)" % execBridge[0])
 
             # A confirmed finding is exploited automatically, like every other non-SQL switch: whoever
             # reaches for '--xslt' should not need to know that '--file-read' exists to see impact. An
@@ -649,29 +644,29 @@ def xsltScan():
                 if content:
                     logger.info("XSLT file read succeeded via %s (%d characters)" % (how, len(content)))
                     if how.startswith("string(document("):
-                        logger.warning("document() parses its target as XML, so this is the file's TEXT "
-                                       "CONTENT rather than its raw bytes")
-                    _dumpFileRead(conf.fileRead, content)
+                        logger.warning("file was read through document() (XML parsing), so its "
+                                       "content might differ from the raw file")
+                    reportFile("XSLT", conf.fileRead, content)
                 else:
-                    logger.warning("XSLT file read of '%s' failed. Without an extension bridge, document() "
+                    logger.warning("XSLT file read of '%s' failed. Without an extension function, document() "
                                    "only reads well-formed XML and unparsed-text() needs an XSLT 2.0+ engine "
                                    "(this one reports '%s')" % (conf.fileRead, vendor))
             else:
                 source = _dumpSourceDocument(place, parameter, context)
                 if source:
                     logger.info("dumping the XML document the stylesheet transforms (%d characters)" % len(source))
-                    conf.dumper.singleString("XSLT: %s parameter '%s' source document\n%s" % (place, parameter, source))
+                    reportText("XSLT: %s parameter '%s' source document\n" % (place, parameter), "Source document", source)
 
                 logger.info("harvesting reachable files through the XSLT engine")
                 harvested = _harvestFiles(place, parameter, context, bridges=bridges)
                 for path, content, how in harvested:
                     logger.info("read '%s' via %s (%d characters)" % (path, how, len(content)))
-                    _dumpFileRead(path, content)
+                    reportFile("XSLT", path, content)
                 if not harvested:
-                    logger.info("no file could be read automatically (a bridge reads any file, else "
+                    logger.info("no file could be read automatically (without an extension function, "
                                 "document() needs well-formed XML and unparsed-text() needs XSLT 2.0+)")
                 if source or harvested:
-                    logger.info("use '--file-read' to target one specific file instead of this harvest")
+                    logger.info("use option '--file-read' to read a specific file")
 
     if not found:
         if tested:

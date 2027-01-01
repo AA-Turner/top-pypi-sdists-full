@@ -32,8 +32,9 @@ import collections
 import contextlib
 import difflib
 import io
+import os
 import tokenize
-from typing import TextIO, Union
+from typing import Any, TextIO, Union
 
 # docformatter Package Imports
 import docformatter.classify as _classify
@@ -90,7 +91,7 @@ def _do_remove_preceding_blank_lines(
                     break
                 elif (
                     tokens[j].type in (tokenize.NEWLINE, tokenize.NL)
-                    and tokens[j].line == "\n"
+                    and tokens[j].line in ("\n", "\r\n")
                     and not tokens[j - 1].line.startswith("#")
                 ):
                     _indices_to_remove.append(j)
@@ -98,8 +99,9 @@ def _do_remove_preceding_blank_lines(
     # We need to go in reverse order to prevent the token list indices from
     # getting out of whack.  For example, if _indices_to_remove = [5, 21] and we
     # removed index 5 first, then old index 22 would become the new index 21 and
-    # the next iteration of the loop would remove the wrong token.
-    _indices_to_remove.sort(reverse=True)
+    # the next iteration of the loop would remove the wrong token.  Two docstrings
+    # can look back over the same blank line, so remove each index only once.
+    _indices_to_remove = sorted(set(_indices_to_remove), reverse=True)
 
     # Loop through the token indices in reverse order and remove them from the token
     # line.
@@ -135,6 +137,36 @@ def _do_skip_newlines(
         j += 1
 
     return j
+
+
+def _do_count_following_blank_lines(
+    tokens: list[tokenize.TokenInfo],
+    docstring_idx: int,
+    last_idx: int,
+) -> int:
+    """Count the blank lines that follow a docstring in the source.
+
+    Parameters
+    ----------
+    tokens : list
+        The tokenized Python source code.
+    docstring_idx : int
+        The index of the docstring token.
+    last_idx : int
+        The index of the first token after the newline tokens that follow the
+        docstring.
+
+    Returns
+    -------
+    int
+        The number of blank lines between the docstring and the next token.
+    """
+    if tokens[docstring_idx + 1].type != tokenize.NEWLINE:
+        return 0
+
+    return sum(
+        1 for _tok in tokens[docstring_idx + 2 : last_idx] if _tok.type == tokenize.NL
+    )
 
 
 def _is_multiline_parameter(tokens: list[tokenize.TokenInfo], index: int) -> bool:
@@ -184,6 +216,7 @@ def _do_update_token_indices(
     _end_row = tokens[0].end[0]
     _end_col = tokens[0].end[1]
     _num_tokens = len(tokens)
+    _prev_end_row = tokens[0].end[0]
 
     for i in range(1, _num_tokens):
         _num_rows, _num_cols = _get_num_rows_columns(tokens[i])
@@ -192,11 +225,24 @@ def _do_update_token_indices(
         # the starting row for the current token should be the same as the ending
         # line for the previous token unless both lines are NEWLINES.
         # Also check if tokens are at the same position (handles multiline strings).
+        # Compare against the previous token's row before it was shifted, since the
+        # current token has not been shifted yet.
         is_multiline = _is_multiline_parameter(tokens, i - 1)
         is_same_line = tokens[i].line == tokens[i - 1].line
-        is_same_position = tokens[i].start[0] == tokens[i - 1].end[0]
+        is_same_position = tokens[i].start[0] == _prev_end_row
+        # The rows from the previous token to this one, before either was shifted.
+        _row_gap = tokens[i].start[0] - _prev_end_row
+        _prev_end_row = tokens[i].end[0]
+        # A backslash continuation between tokens joins two physical lines without
+        # an NL token.  A multiline string can start on the previous token's row
+        # and contain that backslash itself, so compare the original row positions
+        # before treating it as a continuation between tokens.
+        prev_line = tokens[i - 1].line.rstrip("\r\n")
+        is_backslash_continuation = (
+            not is_same_position and not is_same_line and prev_line.endswith("\\")
+        )
 
-        if (
+        if not is_backslash_continuation and (
             is_multiline
             or (is_same_line or is_same_position)
             and tokens[i - 1].type
@@ -227,6 +273,11 @@ def _do_update_token_indices(
                 tokens[i - 1],
                 _num_rows,
             )
+            # A continuation can go on over lines that hold only a backslash, so
+            # keep every row of it instead of joining the two tokens' lines.
+            if is_backslash_continuation and _row_gap > 1:
+                _start_idx = (_start_idx[0] + _row_gap - 1, _start_idx[1])
+                _end_idx = (_end_idx[0] + _row_gap - 1, _end_idx[1])
 
             tokens[i] = tokens[i]._replace(start=_start_idx)
             tokens[i] = tokens[i]._replace(end=_end_idx)
@@ -256,19 +307,19 @@ def _get_attribute_docstring_newlines(
     newlines : int
         The number of newlines to insert after the docstring.
     """
-    _num_tokens = len(tokens)
-    _offset = 2
+    for i in range(index + 1, len(tokens)):
+        token = tokens[i]
+        if token.type in (tokenize.NL, tokenize.NEWLINE, tokenize.DEDENT):
+            continue
 
-    for i in range(index + 2, _num_tokens - index - 1):
-        if tokens[i].line == "\n":
-            _offset += 1
-        else:
+        # A decorator on a method still belongs to the enclosing class.
+        if token.start[1] != 0:
             break
-
-    if tokens[index + _offset].line.startswith("class") or tokens[
-        index + _offset
-    ].line.startswith("def"):
-        return 2
+        if token.type == tokenize.OP and token.string == "@":
+            return 2
+        if token.type == tokenize.NAME and token.string in ("class", "def", "async"):
+            return 2
+        break
 
     return 1
 
@@ -307,7 +358,9 @@ def _get_class_docstring_newlines(
             continue
 
         if tokens[j].start[1] < indention_level:
-            return 2
+            # Only top-level definitions get two blank lines.  A nested class
+            # followed by a statement in the enclosing scope gets one.
+            return 2 if tokens[j].start[1] == 0 else 1
 
         break
 
@@ -321,8 +374,7 @@ def _get_function_docstring_newlines(  # noqa: PLR0911
     """Return number of newlines after a function or method docstring.
 
     PEP_257_9.5: No blank lines after a function or method docstring.
-    docformatter_9.6: One blank line after a function or method docstring if there is
-    an inner function definition when in black mode.
+    docformatter_9.6: One blank line before a nested function or class definition.
     docformatter_9.7: Two blank lines after a function docstring if the stub function
     has no code.
     docformatter_9.8: One blank line after a method docstring if the stub method has
@@ -364,10 +416,14 @@ def _get_function_docstring_newlines(  # noqa: PLR0911
             if tokens[j].start[1] == 0:
                 return 1
 
+            # The code belongs to the enclosing scope of a nested definition, so
+            # the blank line is not inside this function's body.
+            if tokens[j].start[1] < tokens[index].start[1]:
+                return 1
+
             return 0
 
-        # There is a method definition or nested function or class definition following
-        # the docstring and docformatter is running in black mode.
+        # The docstring is followed by a nested function or class definition.
         if _classify.is_nested_definition_line(tokens[j]):
             return 1
 
@@ -380,16 +436,50 @@ def _get_function_docstring_newlines(  # noqa: PLR0911
     return 0
 
 
-def _get_module_docstring_newlines() -> int:
+def _get_module_docstring_newlines(
+    tokens: list[tokenize.TokenInfo],
+    index: int,
+) -> int:
     """Return number of newlines after a module docstring.
 
     docformatter_8.2: One blank line after a module docstring.
+    docformatter_8.4: Two blank lines after a module docstring if a top-level
+    function or class definition follows it (PEP 8: top-level definitions are
+    surrounded by two blank lines).
+
+    Parameters
+    ----------
+    tokens : list
+        A list of tokens from the source code.
+    index : int
+        The index of the docstring token in the list of tokens.
 
     Returns
     -------
     newlines : int
         The number of newlines to insert after the docstring.
     """
+    j = index + 1
+
+    while j < len(tokens):
+        if tokens[j].type in (
+            tokenize.NL,
+            tokenize.NEWLINE,
+            tokenize.INDENT,
+            tokenize.DEDENT,
+        ):
+            j += 1
+            continue
+
+        # A decorated definition is still a definition; skip the decorator line.
+        if tokens[j].type == tokenize.OP and tokens[j].string == "@":
+            return 2
+
+        if _classify.is_definition_line(tokens[j]):
+            return 2
+
+        break
+
     return 1
 
 
@@ -418,7 +508,7 @@ def _get_newlines_by_type(
         return 0
     elif _classify.is_module_docstring(tokens, index):
         # print("Module")
-        return _get_module_docstring_newlines()
+        return _get_module_docstring_newlines(tokens, index)
     elif _classify.is_class_docstring(tokens, index):
         # print("Class")
         return _get_class_docstring_newlines(tokens, index)
@@ -540,6 +630,60 @@ def _get_unmatched_start_end_indices(
     return (_start_row, _start_col), (_end_row, _end_col)
 
 
+class _Untokenizer(tokenize.Untokenizer):
+    __line = ""
+
+    @property
+    def prev_type(self):
+        """Hide the type of the previous token.
+
+        Python 3.12.3 to 3.12.9, 3.13.0 and 3.13.1 use it to add another space between
+        two strings.
+        """
+        return None
+
+    @prev_type.setter
+    def prev_type(self, value):
+        pass
+
+    def untokenize(self, iterable):
+        def _remember_line(tokens):
+            for tok in tokens:
+                self.__prev_line, self.__line = self.__line, tok[4]
+                yield tok
+
+        return super().untokenize(_remember_line(iterable))
+
+    def add_backslash_continuation(self, start):
+        """Add backslash continuations when rows increase without a newline token.
+
+        This also inserts the correct amount of whitespace before the backslash.
+        """
+        row_offset = start[0] - self.prev_row
+        if row_offset == 0:
+            return
+
+        newline = "\r\n" if self.__prev_line.endswith("\r\n") else "\n"
+        line = self.__prev_line.rstrip("\\\r\n")
+        ws = line[len(line.rstrip()) :]
+        self.tokens.append(ws + f"\\{newline}" * row_offset)
+        self.prev_col = 0
+
+    def add_whitespace(self, start, line=""):
+        row, col = start
+        if row < self.prev_row or row == self.prev_row and col < self.prev_col:
+            raise ValueError(
+                "start ({},{}) precedes previous end ({},{})".format(
+                    row, col, self.prev_row, self.prev_col
+                )
+            )
+        self.add_backslash_continuation(start)
+        col_offset = col - self.prev_col
+        if col_offset:
+            line = line or self.__line
+            self.tokens.append(line[self.prev_col : col])
+
+
 class FormatResult:
     """Possible exit codes."""
 
@@ -592,13 +736,20 @@ class Formatter:
 
         self.new_tokens: list[tokenize.TokenInfo] = []
 
-    def do_format_standard_in(self, parser: argparse.ArgumentParser) -> None:
-        """Print formatted text from standard in to standard out.
+    def do_format_standard_in(
+        self, parser: argparse.ArgumentParser
+    ) -> Union[int, None]:
+        """Check or format text from standard input.
 
         Parameters
         ----------
         parser : argparse.ArgumentParser
             The argument parser containing the formatting options.
+
+        Returns
+        -------
+        int or None
+            A FormatResult code when checking, or None after writing output.
         """
         if len(self.args.files) > 1:
             parser.error("cannot mix standard in and regular files")
@@ -610,17 +761,42 @@ class Formatter:
             parser.error("--recursive cannot be used with standard input")
 
         encoding = None
-        source = self.stdin.read()
+        stdout: Any = self.stdout  # its binary buffer takes bytes
+        if isinstance(self.stdin, io.TextIOWrapper) and isinstance(
+            stdout, io.TextIOWrapper
+        ):
+            # Like a file, the source may declare its own encoding.
+            raw_source = self.stdin.buffer.read()
+            try:
+                encoding, _ = tokenize.detect_encoding(io.BytesIO(raw_source).readline)
+            except SyntaxError:
+                encoding = self.stdin.encoding
+            # Keep a byte order mark in the text; it is handled below.
+            encoding = "utf-8" if encoding == "utf-8-sig" else encoding
+            source = raw_source.decode(encoding)
+            stdout = stdout.buffer
+        else:
+            source = self.stdin.read()
         if not isinstance(source, unicode):
             encoding = self.stdin.encoding or self.encodor.system_encoding
             source = source.decode(encoding)
 
-        formatted_source = self._do_format_code(source)
+        # A byte order mark is not a token, so set it aside while formatting.
+        bom = "\ufeff" if source.startswith("\ufeff") else ""
+        formatted_source = bom + self._do_format_code(source[len(bom) :])
 
-        if encoding:
-            formatted_source = formatted_source.encode(encoding)
+        if self.args.check:
+            if source == formatted_source:
+                return FormatResult.ok
+            print("-", file=self.stderror)
+            if self.args.diff:
+                self._print_diff("-", source, formatted_source)
+            return FormatResult.format_required
 
-        self.stdout.write(formatted_source)
+        stdout.write(
+            formatted_source.encode(encoding) if encoding else formatted_source
+        )
+        return None
 
     def do_format_files(self) -> Union[int, None]:
         """Format multiple files.
@@ -638,13 +814,18 @@ class Formatter:
             FormatResult.ok,
         ]
 
-        _files_to_format = _util.find_py_files(
-            list(self.args.files), self.args.recursive, self.args.exclude
-        )
+        # Check explicit paths before discovery filters out non-Python inputs.
+        sources = []
+        for path in self.args.files:
+            if os.path.exists(path):
+                sources.append(path)
+            elif path != "-":
+                outcomes[FormatResult.error] += 1
+                print(f"file not found: {path}", file=self.stderror)
 
-        is_empty = True
-        for filename in _files_to_format:
-            is_empty = False
+        for filename in _util.find_py_files(
+            sources, self.args.recursive, self.args.exclude
+        ):
             try:
                 result = self._do_format_file(filename)
                 outcomes[result] += 1
@@ -652,10 +833,6 @@ class Formatter:
                 outcomes[FormatResult.error] += 1
                 # noinspection PyTypeChecker
                 print(unicode(exception), file=self.stderror)
-
-        # There were no files to process.
-        if is_empty:
-            outcomes[FormatResult.error] += 1
 
         for code in return_codes:
             if outcomes[code]:
@@ -714,7 +891,7 @@ class Formatter:
         blank_line_count : int
             The number of blank lines to add after the docstring.
         """
-        _indent = " " * token.start[1] if docstring_type != "module" else ""
+        _indent = token.line[: token.start[1]] if docstring_type != "module" else ""
         _formatted = self._do_format_docstring(_indent, token.string)
         _line = _indent + _formatted
 
@@ -740,17 +917,21 @@ class Formatter:
             ):
                 self.new_tokens[-2] = self.new_tokens[-2]._replace(line=_line)
 
-        # If a comment follows the docstring, skip adding a newline token for
-        # the line.
-        if not next_token.string.startswith("#"):
-            _new_tok = tokenize.TokenInfo(
-                type=tokenize.NEWLINE,
-                string="\n",
-                start=token.end,
-                end=(token.end[0], token.end[1] + 1),
-                line=_line,
-            )
-            self.new_tokens.append(_new_tok)
+        # If a comment follows the docstring, the comment and its own NEWLINE
+        # token still have to be emitted, so skip adding a newline token and
+        # any blank lines here; doing so would place them before the comment
+        # and produce tokens whose positions move backwards.
+        if next_token.string.startswith("#"):
+            return
+
+        _new_tok = tokenize.TokenInfo(
+            type=tokenize.NEWLINE,
+            string="\n",
+            start=token.end,
+            end=(token.end[0], token.end[1] + 1),
+            line=_line,
+        )
+        self.new_tokens.append(_new_tok)
 
         # Add the appropriate number of NEWLINE tokens based on the type of
         # docstring.
@@ -764,6 +945,7 @@ class Formatter:
         self,
         token: tokenize.TokenInfo,
         docstring_type: str,
+        blank_line_count: int = 0,
     ) -> None:
         """Add an unformatted docstring to the new tokens list.
 
@@ -773,8 +955,11 @@ class Formatter:
             The token representing the docstring.
         docstring_type : str
             The type of the docstring (e.g., module, class, function, attribute).
+        blank_line_count : int
+            The number of blank lines that followed the docstring in the source,
+            which are kept as-is because the docstring itself is left untouched.
         """
-        _indent = " " * token.start[1] if docstring_type != "module" else ""
+        _indent = token.line[: token.start[1]] if docstring_type != "module" else ""
         _line = _indent + token.string
         _new_token = tokenize.TokenInfo(
             type=tokenize.STRING,
@@ -794,6 +979,12 @@ class Formatter:
             line=_line,
         )
         self.new_tokens.append(_new_token)
+
+        self._do_add_blank_lines(
+            blank_line_count,
+            _new_token.end[0] + 1,
+            _new_token.end[0] + 1,
+        )
 
     def _do_format_file(self, filename: str) -> int:
         """Format docstrings in a file.
@@ -832,16 +1023,27 @@ class Formatter:
                 show_diff = True
 
             if show_diff:
-                diff = difflib.unified_diff(
-                    source.splitlines(),
-                    formatted_source.splitlines(),
-                    f"before/{filename}",
-                    f"after/{filename}",
-                    lineterm="",
-                )
-                self.stdout.write("\n".join(list(diff) + [""]))
+                self._print_diff(filename, source, formatted_source)
 
         return ret
+
+    def _print_diff(self, filename: str, source: str, formatted_source: str) -> None:
+        """Write a unified diff to standard output."""
+        diff = difflib.unified_diff(
+            source.splitlines(),
+            formatted_source.splitlines(),
+            f"before/{filename}",
+            f"after/{filename}",
+            lineterm="",
+        )
+        diff_text = "\n".join(list(diff) + [""])
+        # Escape characters that the output encoding cannot represent.
+        encoding = getattr(self.stdout, "encoding", None)
+        if encoding:
+            diff_text = diff_text.encode(encoding, errors="backslashreplace").decode(
+                encoding
+            )
+        self.stdout.write(diff_text)
 
     def _do_format_code(self, source: str) -> str:
         """Return source code with docstrings formatted.
@@ -872,8 +1074,12 @@ class Formatter:
             )
 
             # Perform docstring rewriting
-            self._do_rewrite_docstring_blocks(tokens)
-            _code = tokenize.untokenize(self.new_tokens)
+            with _strings.use_textwrap_options(
+                break_on_hyphens=getattr(self.args, "break_on_hyphens", True),
+                break_long_words=getattr(self.args, "break_long_words", True),
+            ):
+                self._do_rewrite_docstring_blocks(tokens)
+            _code = _Untokenizer().untokenize(self.new_tokens)
 
             return _strings.do_normalize_line_endings(
                 _code.splitlines(True), _original_newline
@@ -918,11 +1124,53 @@ class Formatter:
         if contents.lstrip().startswith(">>>"):
             return docstring
 
+        # A leading Click no-wrap paragraph is literal content, not a
+        # summary. Preserve it while still formatting subsequent prose.
+        if not self.args.force_wrap and contents.split("\n", 1)[0].strip() in (
+            r"\b",
+            "\b",
+        ):
+            # Restore the first line indentation removed with the quotes.
+            wrapped = _wrappers.do_wrap_description(
+                indentation + contents,
+                indentation=indentation,
+                wrap_length=(
+                    self.args.wrap_descriptions
+                    - indentation.count("\t") * (self.args.tab_width - 1)
+                ),
+                force_wrap=False,
+                strict=self.args.non_strict,
+                rest_sections=self.args.rest_section_adorns,
+                style=self.args.style,
+                preserve_line_breaks=getattr(
+                    self.args, "preserve_description_line_breaks", False
+                ),
+            ).lstrip()
+            pre_summary = "\n" + indentation if self.args.pre_summary_newline else ""
+            if self.args.pre_summary_newline:
+                open_quote = open_quote.rstrip()
+            post_description = "\n" if self.args.post_description_blank else ""
+            return (
+                f"{open_quote}{pre_summary}{wrapped}{post_description}\n"
+                f'{indentation}"""'
+            )
+
         # Do not modify docstring if the only thing it contains is a link.
         _links = _patterns.do_find_links(contents)
         with contextlib.suppress(IndexError):
             if _links[0][0] == 0 and _links[0][1] == len(contents):
                 return docstring
+
+        # Leave docstrings that start with a section header alone.  They have no
+        # summary, and the section would lose its line breaks or its indentation.
+        _lines = contents.splitlines()
+        _header = "\n".join(_lines[:3])
+        if not self.args.force_wrap and (
+            _patterns.is_rest_section_header(_header, self.args.rest_section_adorns)
+            or _patterns.is_numpy_section_header(_header)
+            or _patterns.do_find_google_section_headers("".join(_lines[:1]))
+        ):
+            return docstring
 
         summary, description = _strings.do_split_summary_and_description(contents)
 
@@ -936,26 +1184,36 @@ class Formatter:
         if not self.args.force_wrap and (
             _patterns.is_type_of_list(
                 summary,
-                self.args.non_strict,
-                self.args.style,
+                # A wrapped summary can look like a list after the following
+                # prose is removed. Keep the heuristic for single-line summaries.
+                strict=self.args.non_strict
+                or (
+                    "\n" in summary and not _patterns.is_heuristic_list(contents, False)
+                ),
+                style=self.args.style,
+                rest_sections=self.args.rest_section_adorns,
             )
             or _patterns.do_find_links(summary)
         ):
             # Something probably isn't right with the splitting.
             return docstring
 
-        # Compensate for textwrap counting each tab in indentation as 1
-        # character.
-        tab_compensation = indentation.count("\t") * (self.args.tab_width - 1)
-        self.args.wrap_summaries -= tab_compensation
-        self.args.wrap_descriptions -= tab_compensation
-
         if description:
+            # Sentences moved here from the summary are joined into one line.
+            _first_line = description.strip().split("\n", 1)[0]
+            _is_moved = all(
+                _line.strip() != _first_line for _line in contents.splitlines()
+            )
+            if _is_moved:
+                description = _strings.do_indent_moved_sentence(
+                    description, contents, indentation
+                )
             return self._do_format_multiline_docstring(
                 indentation,
                 summary,
                 description,
                 open_quote,
+                wrap_first_line=_is_moved,
             )
 
         return self._do_format_oneline_docstring(
@@ -987,12 +1245,16 @@ class Formatter:
         str
             The formatted docstring.
         """
+        # Keep tab compensation local to this docstring.
+        wrap_length = self.args.wrap_summaries - indentation.count("\t") * (
+            self.args.tab_width - 1
+        )
         if self.args.make_summary_multi_line:
-            beginning = f"{open_quote}\n{indentation}"
+            beginning = f"{open_quote.rstrip()}\n{indentation}"
             ending = f'\n{indentation}"""'
             summary_wrapped = _wrappers.do_wrap_summary(
                 _strings.do_normalize_summary(contents, self.args.non_cap),
-                wrap_length=self.args.wrap_summaries,
+                wrap_length=wrap_length,
                 initial_indent=indentation,
                 subsequent_indent=indentation,
             ).strip()
@@ -1002,7 +1264,7 @@ class Formatter:
                 open_quote
                 + _strings.do_normalize_summary(contents, self.args.non_cap)
                 + '"""',
-                wrap_length=self.args.wrap_summaries,
+                wrap_length=wrap_length,
                 initial_indent=indentation,
                 subsequent_indent=indentation,
             ).strip()
@@ -1018,6 +1280,8 @@ class Formatter:
         summary: str,
         description: str,
         open_quote: str,
+        *,
+        wrap_first_line: bool = False,
     ) -> str:
         """Format multiline docstrings.
 
@@ -1032,32 +1296,43 @@ class Formatter:
         open_quote : str
             The type of quote used by the original docstring.  Selected from
             QUOTE_TYPES.
+        wrap_first_line : bool
+            Whether to wrap the first line of the description even if the rest of
+            it isn't wrapped.
 
         Returns
         -------
         str
             The formatted docstring.
         """
+        tab_compensation = indentation.count("\t") * (self.args.tab_width - 1)
         # Compensate for triple quotes by temporarily prepending 3 spaces.
         # This temporary prepending is undone below.
         initial_indent = (
             indentation if self.args.pre_summary_newline else 3 * " " + indentation
         )
         pre_summary = "\n" + indentation if self.args.pre_summary_newline else ""
+        if self.args.pre_summary_newline:
+            # Avoid trailing whitespace when a newline immediately follows open_quote.
+            open_quote = open_quote.rstrip()
         summary = _wrappers.do_wrap_summary(
             _strings.do_normalize_summary(summary, self.args.non_cap),
-            wrap_length=self.args.wrap_summaries,
+            wrap_length=self.args.wrap_summaries - tab_compensation,
             initial_indent=initial_indent,
             subsequent_indent=indentation,
         ).lstrip()
         description = _wrappers.do_wrap_description(
             description,
             indentation=indentation,
-            wrap_length=self.args.wrap_descriptions,
+            wrap_length=self.args.wrap_descriptions - tab_compensation,
             force_wrap=self.args.force_wrap,
             strict=self.args.non_strict,
             rest_sections=self.args.rest_section_adorns,
             style=self.args.style,
+            preserve_line_breaks=getattr(
+                self.args, "preserve_description_line_breaks", False
+            ),
+            wrap_first_line=wrap_first_line,
         )
         post_description = "\n" if self.args.post_description_blank else ""
         return f'''\
@@ -1080,6 +1355,9 @@ class Formatter:
         """
         # print(tokens)
         _blocks = _classify.do_find_docstring_blocks(tokens)
+        if getattr(self.args, "preserve_module_docstrings", False):
+            _blocks = [block for block in _blocks if block[2] != "module"]
+        _new_blocks: list[tuple[int, int, str]] = []
         _skip_indices: set[int] = set()
         self.new_tokens = []
 
@@ -1112,6 +1390,9 @@ class Formatter:
                     )
                     and not _patterns.is_string_constant(tokens[_docstr_idx - 1])
                 ):
+                    # Remove preceding blank lines only for selected docstrings.
+                    # Earlier edits may have shifted their output token indices.
+                    _new_blocks.append((_anchor_idx, len(self.new_tokens), _type))
                     self._do_add_formatted_docstring(
                         _docstring_token,
                         tokens[_idx + 1],
@@ -1119,11 +1400,16 @@ class Formatter:
                         _blank_line_count,
                     )
                 else:
-                    self._do_add_unformatted_docstring(_docstring_token, _type)
+                    self._do_add_unformatted_docstring(
+                        _docstring_token,
+                        _type,
+                        _do_count_following_blank_lines(tokens, _docstr_idx, _last_idx),
+                    )
 
                 if (
                     (
-                        self.new_tokens[-2].string == tokens[_idx + 1].string
+                        len(self.new_tokens) > 1
+                        and self.new_tokens[-2].string == tokens[_idx + 1].string
                         and _docstring_token.line == tokens[_idx + 1].line
                     )
                     or tokens[_idx + 1].string == "\n"
@@ -1149,5 +1435,5 @@ class Formatter:
 
                 self.new_tokens.append(_new_tok)
 
-        self.new_tokens = _do_remove_preceding_blank_lines(self.new_tokens, _blocks)
+        self.new_tokens = _do_remove_preceding_blank_lines(self.new_tokens, _new_blocks)
         self.new_tokens = _do_update_token_indices(self.new_tokens)

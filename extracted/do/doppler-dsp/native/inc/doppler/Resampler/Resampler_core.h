@@ -14,8 +14,8 @@
  * @endcode
  *
  * Output buffer sizing:
- *   execute: allocate dp_Resampler_execute_max_out() samples.
- *   execute_ctrl: same.
+ *   execute: allocate dp_Resampler_execute_max_out(r, x_len) samples.
+ *   execute_ctrl: dp_Resampler_execute_ctrl_max_out(r, x_len, ctrl, x_len).
  */
 #ifndef DP_RESAMPLER_CORE_H
 #define DP_RESAMPLER_CORE_H
@@ -31,10 +31,6 @@ extern "C"
   /** Resampler state: an alias of the resamp leaf's dp_resamp_state_t, so
    *  every dp_Resampler_* call forwards to the matching dp_resamp_* one. */
   typedef dp_resamp_state_t dp_Resampler_state_t;
-
-/** Output capacity, in samples, the binding pre-allocates for one call
- *  (returned by both *_max_out() hints). */
-#define DP_RESAMPLER_MAX_OUT 65536
 
   /* ------------------------------------------------------------------ */
   /* Lifecycle                                                           */
@@ -192,12 +188,25 @@ extern "C"
   /* ------------------------------------------------------------------ */
 
   /**
-   * @brief Output-capacity hint for dp_Resampler_execute().
+   * @brief Samples to allocate for one execute() of x_len inputs.
    *
-   * @param state  Unused.
-   * @return Always DP_RESAMPLER_MAX_OUT.
+   * With this much room a call takes the whole block. A buffer sized once
+   * serves every block up to that length, whatever came before it, until the
+   * rate changes.
+   *
+   * @param state  Pointer to a valid dp_Resampler_state_t.
+   * @param x_len  Input samples of the longest block.
+   * @return Output capacity in samples, at most one more than a block can
+   *         write; 0 for an empty block.
+   *
+   * @code
+   * >>> from doppler.resample import Resampler
+   * >>> Resampler(rate=2.0).execute_max_out(1000)
+   * 2000
+   * @endcode
    */
-  size_t dp_Resampler_execute_max_out (dp_Resampler_state_t *state);
+  size_t dp_Resampler_execute_max_out (dp_Resampler_state_t *state,
+                                    size_t x_len);
 
   /**
    * @brief Resample a block of CF32 samples at the fixed base rate.
@@ -209,8 +218,8 @@ extern "C"
    * @param state  Pointer to a valid dp_Resampler_state_t.
    * @param x      CF32 input samples.
    * @param x_len  Number of input samples.
-   * @param out    Output buffer; must hold at least DP_RESAMPLER_MAX_OUT
-   *   samples.
+   * @param out    Output buffer; dp_Resampler_execute_max_out() samples
+   *               hold the whole block's output.
    * @param max_out Capacity of @p out in elements. Emission stops there, so
    *                the return value is the number actually written.
    * @return       CF32 output array; length is approximately x_len * rate,
@@ -233,12 +242,23 @@ extern "C"
                             size_t max_out);
 
   /**
-   * @brief Output-capacity hint for dp_Resampler_execute_ctrl().
+   * @brief Output samples dp_Resampler_execute_ctrl() needs room for to take
+   *        this block.
    *
-   * @param state  Unused.
-   * @return Always DP_RESAMPLER_MAX_OUT.
+   * Enough, not the count: it is the room for @p x_len samples that all have
+   * the block's largest control. One high control in a block asks for room at
+   * that rate for the whole of it, and an output buffer has to be that long.
+   * Ask again for each block.
+   *
+   * @param state     Must be non-NULL.
+   * @param x_len     Input samples of the block.
+   * @param ctrl      The block's rate deviations, one a sample.
+   * @param ctrl_len  Their number; 0 is returned when it is below @p x_len.
+   * @return Output capacity in samples; 0 for an empty block.
    */
-  size_t dp_Resampler_execute_ctrl_max_out (dp_Resampler_state_t *state);
+  size_t dp_Resampler_execute_ctrl_max_out (dp_Resampler_state_t *state,
+                                            size_t x_len, const double *ctrl,
+                                            size_t ctrl_len);
 
   /**
    * @brief Resample with per-sample additive rate deviations.
@@ -256,7 +276,8 @@ extern "C"
    *                  float64 is accepted (float32, a plain list); a
    *                  complex array is refused rather than truncated.
    * @param ctrl_len  Number of control samples; at least x_len.
-   * @param out       Output buffer; must hold at least DP_RESAMPLER_MAX_OUT samples.
+   * @param out       Output buffer of @p max_out samples;
+   *                  dp_Resampler_execute_ctrl_max_out() holds the block.
    * @param max_out Capacity of @p out in elements. Emission stops there, so
    *                the return value is the number actually written.
    * @return          CF32 output array; length depends on accumulated
@@ -286,12 +307,23 @@ extern "C"
                                  float _Complex *out, size_t max_out);
 
   /**
-   * @brief Output-capacity hint for dp_Resampler_execute_ctrl_pair().
+   * @brief Output samples dp_Resampler_execute_ctrl_pair() needs room for to take
+   *        this block.
    *
-   * @param state  Unused.
-   * @return Always DP_RESAMPLER_MAX_OUT.
+   * Enough, not the count: it is the room for @p x_len samples that all have
+   * the block's largest control. One high control in a block asks for room at
+   * that rate for the whole of it, and an output buffer has to be that long.
+   * Ask again for each block.
+   *
+   * @param state     Must be non-NULL.
+   * @param x_len     Input samples of the block.
+   * @param ctrl      The block's rate deviations, one a sample.
+   * @param ctrl_len  Their number; 0 is returned when it is below @p x_len.
+   * @return Output capacity in samples; 0 for an empty block.
    */
-  size_t dp_Resampler_execute_ctrl_pair_max_out (dp_Resampler_state_t *state);
+  size_t dp_Resampler_execute_ctrl_pair_max_out (dp_Resampler_state_t *state,
+                                            size_t x_len, const double *ctrl,
+                                            size_t ctrl_len);
 
   /**
    * @brief dp_Resampler_execute_ctrl(), also returning each output's
@@ -433,10 +465,8 @@ extern "C"
    * @brief Input samples the last execute() or execute_ctrl() took.
    *
    * Both calls stop when @p out is full and leave the rest of the input
-   * unread rather than dropping it. Python's default buffer is
-   * DP_RESAMPLER_MAX_OUT, or len(x) if larger, so at a rate above 1 a long
-   * block -- or any block a steered rate stretches -- fills it before the
-   * input runs out. Equal to the input length when everything fit;
+   * unread rather than dropping it. Python's calls make room for the whole
+   * block. Equal to the input length when everything fit;
    * otherwise offer `x[consumed:]` (and `ctrl[consumed:]`) to the next
    * call and the output resumes bit-exact (doppler#2643). 0 after create
    * and reset; a call refused for a short @c ctrl leaves it unchanged.
@@ -447,11 +477,7 @@ extern "C"
    * >>> r = Resampler(rate=2.0)
    * >>> x = np.ones(50000, dtype=np.complex64)
    * >>> y = r.execute_ctrl(x, np.zeros(50000))
-   * >>> r.consumed < len(x)
-   * True
-   * >>> rest = r.consumed
-   * >>> y2 = r.execute_ctrl(x[rest:], np.zeros(len(x) - rest))
-   * >>> r.consumed == len(x) - rest
+   * >>> r.consumed == len(x)
    * True
    * @endcode
    *

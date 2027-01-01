@@ -12,6 +12,7 @@ import socket
 import time
 from datetime import datetime, timezone
 
+from probe.generated.metric_vocabulary import HARDWARE_KEY_PREFIX
 from ..resources.gpu import open_gpu_resource
 from ..trace import GpuTrace
 
@@ -161,9 +162,9 @@ class GpuRequests:
                 self._resource = self._create_resource()
             if self._resource is not None and not self._has_failed:
                 for sample in self._resource.sample(now):
-                    if sample.key.startswith("hw/gpu/") and math.isfinite(sample.value):
+                    if sample.key.startswith(f"{HARDWARE_KEY_PREFIX}gpu/") and math.isfinite(sample.value):
                         device = self._resource.get_device_uuid(sample.coords["gpu"])
-                        devices.setdefault(device, {})[sample.key.removeprefix("hw/")] = sample.value
+                        devices.setdefault(device, {})[sample.key.removeprefix(HARDWARE_KEY_PREFIX)] = sample.value
         except Exception as exc:
             self._has_failed = True
             logger.warning("Probe could not read serving GPU observations; generation continues: %s", exc)

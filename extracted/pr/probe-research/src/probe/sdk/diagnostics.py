@@ -1,4 +1,4 @@
-"""Bounded, scrubbed crash reports for the SDK, carried as diagnostic timeline_events.
+"""Bounded, scrubbed crash reports for the SDK, carried as diagnostic timeline events.
 
 Nothing in the client recorded a traceback before this module. ``fluent._excepthook``
 received ``(exc_type, exc, tb)`` and kept exactly one bit of it -- ``"canceled"`` vs
@@ -6,7 +6,7 @@ received ``(exc_type, exc, tb)`` and kept exactly one bit of it -- ``"canceled"`
 workers died inside Probe's write path, the only evidence that survived was the run's
 status, which says *that* it broke and never *why*.
 
-WHY A SPAN, NOT A VENDOR ERROR TRACKER
+WHY DIAGNOSTICS USE TIMELINE EVENTS
 ``POST /v1/runs/{run_ref}/timeline/events`` is already client-writable, run-scoped and
 tenant-isolated; ``event_type`` is free-form and ``attributes``/``coords`` are open
 dicts. That buys four things no third-party tracker can:
@@ -42,6 +42,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from probe.generated.timeline_event_kinds import TimelineEventType
 from probe.generated.units import SECONDS_PER_DAY
 
 # scanning disabled: from .redaction import default_scrub, scrub_text
@@ -71,8 +72,6 @@ _IS_WINDOWS = os.name == "nt"
 MAX_REPORT_BYTES = 16_384
 #: What the server's crash-evidence query filters on: `_fit` keeps them through every tier.
 _SERVER_READ_KEYS = ("extra", "write_epoch")
-
-EVENT_TYPE = "diagnostic"
 
 #: The package root. Frames under it are ours and are reported in full (this is
 #: Apache-2.0 code); everything else is the caller's and is reduced to a
@@ -473,8 +472,8 @@ def emit(run: Any, report: dict, *, name: str | None = None) -> None:
         return
     try:
         run.timeline_event(
-            EVENT_TYPE,
-            name=_clip(name or "diagnostic", MAX_EVENT_NAME_CHARS),
+            TimelineEventType.DIAGNOSTIC,
+            name=_clip(name or TimelineEventType.DIAGNOSTIC, MAX_EVENT_NAME_CHARS),
             status="failed",
             attributes=report,
             strict=False,
@@ -623,7 +622,7 @@ def _swallow_budget(site: str) -> bool:
 
 def is_staff_report_refused(asked_at: float | None = None) -> bool:
     """Did the person say no to sharing product feedback (or can their answer not be read)? Then no crash of ours goes
-    to the Probe team. Asked only once something failed; a diagnostic span on their own run still goes. `asked_at`: when
+    to the Probe team. Asked only once something failed; a diagnostic event on their own run still goes. `asked_at`: when
     it failed; a No since stands even after a later Yes."""
     try:
         from probe.sdk.session_marker import get_feedback_refusal
@@ -1051,7 +1050,7 @@ def _post_orphan(client: Any, run_id: str, report: dict) -> bool:
                 "timeline_events": [
                     {
                         "id": str(uuid.uuid4()),
-                        "event_type": EVENT_TYPE,
+                        "event_type": TimelineEventType.DIAGNOSTIC,
                         "name": "hard_exit",
                         "status": "failed",
                         "attributes": _fit(report),

@@ -6,6 +6,7 @@ and the call counts, which are comparable against every line. That file is
 tracked, so recording has a target of its own: ``make bench`` measures and
 leaves the tree alone, ``make bench-record`` appends.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,14 +23,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
-from unittest import mock
 
 import PIL
 
 import vncdotool
-from vncdotool import pixelformat
+from tests.unit.utils import make_client
 from vncdotool.client import VNCDoToolClient
-from vncdotool.cursor import CursorMode
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 FIXTURE_ROOT = REPO_ROOT / "tests" / "unit" / "fixtures" / "goldens"
@@ -41,31 +40,16 @@ class Fixture(NamedTuple):
     init: bytes
     steps: List[bytes]
     pixel_format: str
+    jpeg_quality: Optional[int]
 
 
 class _Replay(VNCDoToolClient):
-    """The inherited path reports protocol errors through the Mock factory, which drops them."""
-
     def vncProtocolError(self, reason: str) -> None:
         raise AssertionError(f"replay stopped decoding: {reason}")
 
 
-def _make_client(pixel_format: str) -> _Replay:
-    client = _Replay()
-    # SetPixelFormat is client-to-server (RFC 6143 7.5.1), so the recorded
-    # stream never says which layout the client asked for.
-    client.requested_pixel_format = pixelformat.PIXEL_FORMATS[pixel_format]
-    client.transport = mock.Mock()
-    client.factory = mock.Mock()
-    for name in ("shared", "pseudodesktop", "last_rect", "qemu_extended_key"):
-        setattr(client.factory, name, False)
-    client.factory.cursor = CursorMode.OMIT
-    client.factory.password = None
-    return client
-
-
 def _replay(fixture: Fixture) -> None:
-    client = _make_client(fixture.pixel_format)
+    client = make_client(_Replay, fixture.pixel_format, fixture.jpeg_quality)
     client.dataReceived(fixture.init)
     for step in fixture.steps:
         client.dataReceived(step)
@@ -76,7 +60,7 @@ def load_fixture(name: str) -> Fixture:
     conditions = json.loads((directory / "conditions.json").read_text())
     init = gzip.decompress((directory / "init.bin.gz").read_bytes())
     steps = [gzip.decompress(p.read_bytes()) for p in sorted(directory.glob("step-*.bin.gz"))]
-    return Fixture(init, steps, conditions["pixel_format"])
+    return Fixture(init, steps, conditions["pixel_format"], conditions.get("jpeg_quality"))
 
 
 def call_counts(fixture: Fixture) -> Dict[str, int]:
@@ -91,7 +75,8 @@ def call_counts(fixture: Fixture) -> Dict[str, int]:
     profiler.disable()
 
     counts: Dict[str, int] = {}
-    for (filename, _lineno, funcname), (_cc, nc, _tt, _ct, _cal) in pstats.Stats(profiler).stats.items():
+    stats = pstats.Stats(profiler).stats  # type: ignore[attr-defined]
+    for (filename, _lineno, funcname), (_cc, nc, _tt, _ct, _cal) in stats.items():
         try:
             relative = Path(filename).resolve().relative_to(PACKAGE_ROOT)
         except ValueError:
@@ -192,11 +177,16 @@ def main() -> int:
     parser.add_argument("--repeat", type=int, default=300)
     parser.add_argument("--profile", type=int, metavar="RUNS", default=0)
     parser.add_argument(
-        "--record", nargs="?", const=str(RECORD_PATH), default=None, metavar="PATH",
+        "--record",
+        nargs="?",
+        const=str(RECORD_PATH),
+        default=None,
+        metavar="PATH",
         help=f"append one JSON line per run to PATH (default {RECORD_PATH.name})",
     )
     parser.add_argument(
-        "--counts", action="store_true",
+        "--counts",
+        action="store_true",
         help="print the call counts as JSON and exit, without timing anything",
     )
     args = parser.parse_args()
@@ -243,8 +233,10 @@ def main() -> int:
     if args.record:
         path = Path(args.record)
         if _dirty(path):
-            print(f"  not recorded: {path.name} takes measurements of a commit,"
-                  " and this tree has changes that are not in one")
+            print(
+                f"  not recorded: {path.name} takes measurements of a commit,"
+                " and this tree has changes that are not in one"
+            )
             return 0
         counts = call_counts(fixture)
         entry = {

@@ -1,0 +1,32 @@
+name: Fuzz
+
+# Fuzz the workflow contract parser with atheris (fuzz/), weekly and when the parser or a target changes.
+# Contract files are untrusted data (ADR 0021); every test run checks the same properties briefly with hypothesis.
+
+on:
+  pull_request:
+    paths: ["src/heinzel/modules/heinzel/**", "fuzz/**", ".github/workflows/fuzz.yml"]
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  fuzz:
+    name: Fuzz the contract parser
+    if: ${{ vars.FUZZ_ENABLED == 'true' }} # paused (the variable is unset): atheris has no Python 3.15 wheel and Heinzel needs 3.15; re-enable when it does (bead heinzel-management-1c4g)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      UV_FROZEN: "1"
+      UV_PYTHON: "3.15"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: make pyyaml # the reviewed PyYAML build before anything syncs (no 3.15 wheel)
+      - run: make fuzz FUZZ_SECONDS=300

@@ -1,16 +1,22 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
+import errno
 import socket
 import threading
 import time
 
+from lib.core.common import setSocketOption
+from lib.core.data import conf
+from lib.core.data import logger
 from lib.core.settings import KEEPALIVE_IDLE_TIMEOUT
 from lib.core.settings import KEEPALIVE_MAX_REQUESTS
+from lib.core.settings import KEEPALIVE_MAX_STALLS
+from lib.core.settings import KEEPALIVE_STALL_TIME
 from thirdparty.six.moves import http_client as _http_client
 from thirdparty.six.moves import urllib as _urllib
 
@@ -36,6 +42,7 @@ class _ConnectionPool(threading.local):
 class _KeepAliveHandler(object):
     def __init__(self):
         self._pool = _ConnectionPool()
+        self._stalls = 0
 
     def _take(self, key):
         """
@@ -106,11 +113,14 @@ class _KeepAliveHandler(object):
                     response = conn.getresponse()
                     if response is None or getattr(response, "version", 0) == 9:
                         raise _http_client.HTTPException("stale connection")
-                except (socket.error, _http_client.HTTPException):
+                except (socket.error, _http_client.HTTPException) as ex:
                     try:
                         conn.close()
                     except Exception:
                         pass
+                    # Note: (local) timeout means a slow response (e.g. time-based payload), not a stale connection. Sending it again would execute it twice
+                    if "timed out" in str(ex) and getattr(ex, "errno", None) != errno.ETIMEDOUT:
+                        raise ex
                     conn = None
                     reused = False
 
@@ -119,6 +129,9 @@ class _KeepAliveHandler(object):
                 if tunnelHost:
                     conn.set_tunnel(tunnelHost, headers=tunnelHeaders or {})
                 count = 0
+                start = time.time()
+                conn.connect()
+                conn._connectTime = time.time() - start
                 self._send_request(conn, req)
                 response = conn.getresponse()
         except (socket.error, _http_client.HTTPException) as ex:
@@ -177,6 +190,17 @@ class _KeepAliveHandler(object):
         # Note: must come last as on Python 3 'msg' initially aliases the headers
         response.msg = response.reason
 
+    def _checkStall(self, delay, conn):
+        """
+        Turns off Keep-Alive if bodies are constantly late (see _sendRequest()) for more than it takes to make a new connection
+        """
+
+        self._stalls = self._stalls + 1 if delay > max(KEEPALIVE_STALL_TIME, getattr(conn, "_connectTime", 0)) else 0
+
+        if self._stalls >= KEEPALIVE_MAX_STALLS and conf.keepAlive:
+            conf.keepAlive = False
+            logger.debug("turning off Keep-Alive because of late response bodies")
+
     def _instrument(self, response, key, conn, count, keep):
         """
         Returns the connection to the pool once (and only once) its body has been
@@ -190,6 +214,7 @@ class _KeepAliveHandler(object):
         # pool solely on that signal, so a half-read response can never be reused (which
         # would splice its leftover bytes onto the next request - response desynchronization)
         state = {"handled": False, "reading": False, "eof": False}
+        start = time.time()
         _read = response.read
         _close = response.close
 
@@ -207,6 +232,8 @@ class _KeepAliveHandler(object):
             if state["handled"] or not state["eof"]:
                 return
             state["handled"] = True
+            if not hasattr(socket, "TCP_QUICKACK") and count > 1:
+                self._checkStall(time.time() - start, conn)
             if keep:
                 self._give_back(key, conn, count)
             else:
@@ -309,7 +336,11 @@ def _sendRequest(conn, req):
     conn.endheaders()
 
     if data is not None:
+        setSocketOption(conn.sock, "TCP_NODELAY")       # Note: otherwise, body waits for the (delayed) ACK of the headers
         conn.send(data)
+
+    # Note: servers sending headers and body separately (e.g. Python's http.server) wait with the latter for the (delayed) ACK (40-200 ms). It has to be set for each response
+    setSocketOption(conn.sock, "TCP_QUICKACK")
 
 def _makeReadline(response):
     """

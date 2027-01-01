@@ -80,7 +80,13 @@ def _task(r: sqlite3.Row) -> Task:
         r["failed"],
         r["typed_id"],
         datetime.fromisoformat(r["failed_before"]) if r["failed_before"] else None,
+        r["run_id"],
     )
+
+
+# A timer's run that did not go in by this task (changed, paused, its session gone): its own history says what became
+# of it, and "not delivered" would be said of a timer the owner merely changed. Not one that stands typed in the box.
+_TOLD = "NOT (run_id IS NOT NULL AND status = 'undeliverable' AND typed_id IS NULL)"
 
 
 class SqliteTaskRepository:
@@ -91,11 +97,11 @@ class SqliteTaskRepository:
         text = task.text if task.status == "held" else task.text[:TEXT_KEPT]
         with self.db.connect() as conn:
             cur = conn.execute(
-                """INSERT INTO team_tasks (at, from_id, from_label, to_id, text, status, delivered_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO team_tasks (at, from_id, from_label, to_id, text, status, delivered_at, run_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     task.at.isoformat(), task.from_id, task.from_label, task.to_id, text, task.status,
-                    task.delivered_at.isoformat() if task.delivered_at else None,
+                    task.delivered_at.isoformat() if task.delivered_at else None, task.run_id,
                 ),
             )  # fmt: skip
             task_id = int(cur.lastrowid or 0)
@@ -103,13 +109,22 @@ class SqliteTaskRepository:
         task.id = task_id
         return task
 
+    def end_held(self, task: Task) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE team_tasks SET status = 'undeliverable', held_reason = NULL, text = substr(text, 1, ?)"
+                " WHERE id = ? AND to_id = ? AND status = 'held'",
+                (TEXT_KEPT, task.id, task.to_id),
+            )
+
     def update(self, task: Task) -> None:
+        """One that is held stays so only where it still is: a copy read before never brings an ended one back."""
         text = task.text if task.status == "held" else task.text[:TEXT_KEPT]
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE team_tasks SET text = ?, status = ?, delivered_at = ?, held_reason = ?, prompt = ?, failed = ?,"
                 " typed_id = ?, failed_before = ?"
-                " WHERE id = ?",
+                " WHERE id = ? AND (? != 'held' OR status = 'held')",
                 (
                     text,
                     task.status,
@@ -120,6 +135,7 @@ class SqliteTaskRepository:
                     task.typed_id,
                     task.failed_before.isoformat() if task.failed_before else None,
                     task.id,
+                    task.status,
                 ),
             )
 
@@ -180,7 +196,7 @@ class SqliteTaskRepository:
     def involving(self, session_id: str, limit: int) -> list[Task]:
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM team_tasks WHERE to_id = ? OR from_id = ? ORDER BY id DESC LIMIT ?",
+                f"SELECT * FROM team_tasks WHERE (to_id = ? OR from_id = ?) AND {_TOLD} ORDER BY id DESC LIMIT ?",  # noqa: S608
                 (session_id, session_id, limit),
             ).fetchall()
         return [_task(r) for r in rows]
@@ -189,7 +205,8 @@ class SqliteTaskRepository:
         """Every task sent since `at`, oldest first, at most the `limit` newest."""
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM team_tasks WHERE at >= ? ORDER BY id DESC LIMIT ?", (at.isoformat(), limit)
+                f"SELECT * FROM team_tasks WHERE at >= ? AND {_TOLD} ORDER BY id DESC LIMIT ?",  # noqa: S608
+                (at.isoformat(), limit),
             ).fetchall()
         return [_task(r) for r in reversed(rows)]
 
@@ -198,7 +215,8 @@ class SqliteTaskRepository:
         with self.db.connect() as conn:
             for session_id in session_ids:
                 rows = conn.execute(
-                    "SELECT * FROM team_tasks WHERE to_id = ? ORDER BY id DESC LIMIT ?", (session_id, each)
+                    f"SELECT * FROM team_tasks WHERE to_id = ? AND {_TOLD} ORDER BY id DESC LIMIT ?",  # noqa: S608
+                    (session_id, each),
                 ).fetchall()
                 if rows:
                     found[session_id] = [_task(r) for r in rows]

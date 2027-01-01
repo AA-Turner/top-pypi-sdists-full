@@ -3,7 +3,7 @@ Type annotations for glue service Client.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -51,6 +51,7 @@ from .paginator import (
     ListAssetTypesPaginator,
     ListBlueprintsPaginator,
     ListConnectionTypesPaginator,
+    ListDataQualityEvaluationConfigsPaginator,
     ListDataQualityResultsV2Paginator,
     ListEntitiesPaginator,
     ListFormTypesPaginator,
@@ -131,6 +132,8 @@ from .type_defs import (
     CreateCustomEntityTypeRequestTypeDef,
     CreateCustomEntityTypeResponseTypeDef,
     CreateDatabaseRequestTypeDef,
+    CreateDataQualityEvaluationConfigRequestTypeDef,
+    CreateDataQualityEvaluationConfigResponseTypeDef,
     CreateDataQualityRulesetRequestTypeDef,
     CreateDataQualityRulesetResponseTypeDef,
     CreateDevEndpointRequestTypeDef,
@@ -172,7 +175,6 @@ from .type_defs import (
     CreateWorkflowRequestTypeDef,
     CreateWorkflowResponseTypeDef,
     DeleteAssetRequestTypeDef,
-    DeleteAssetTypeRequestTypeDef,
     DeleteAttachmentRequestTypeDef,
     DeleteAttachmentResponseTypeDef,
     DeleteBlueprintRequestTypeDef,
@@ -188,6 +190,7 @@ from .type_defs import (
     DeleteCustomEntityTypeRequestTypeDef,
     DeleteCustomEntityTypeResponseTypeDef,
     DeleteDatabaseRequestTypeDef,
+    DeleteDataQualityEvaluationConfigRequestTypeDef,
     DeleteDataQualityRulesetRequestTypeDef,
     DeleteDevEndpointRequestTypeDef,
     DeleteFormTypeRequestTypeDef,
@@ -242,6 +245,7 @@ from .type_defs import (
     GetBlueprintRunResponseTypeDef,
     GetBlueprintRunsRequestTypeDef,
     GetBlueprintRunsResponseTypeDef,
+    GetCatalogDiscoveryOutputTypeDef,
     GetCatalogImportStatusRequestTypeDef,
     GetCatalogImportStatusResponseTypeDef,
     GetCatalogRequestTypeDef,
@@ -285,6 +289,8 @@ from .type_defs import (
     GetDataCatalogExportConfigurationOutputTypeDef,
     GetDataflowGraphRequestTypeDef,
     GetDataflowGraphResponseTypeDef,
+    GetDataQualityEvaluationConfigRequestTypeDef,
+    GetDataQualityEvaluationConfigResponseTypeDef,
     GetDataQualityModelRequestTypeDef,
     GetDataQualityModelResponseTypeDef,
     GetDataQualityModelResultRequestTypeDef,
@@ -326,6 +332,10 @@ from .type_defs import (
     GetJobRunsResponseTypeDef,
     GetJobsRequestTypeDef,
     GetJobsResponseTypeDef,
+    GetJobUpgradeAnalysisRequestTypeDef,
+    GetJobUpgradeAnalysisResponseTypeDef,
+    GetLineageNodeRequestTypeDef,
+    GetLineageNodeResponseTypeDef,
     GetMappingRequestTypeDef,
     GetMappingResponseTypeDef,
     GetMaterializedViewRefreshTaskRunRequestTypeDef,
@@ -374,6 +384,8 @@ from .type_defs import (
     GetSystemLogsForJobRunResponseTypeDef,
     GetSystemLogsForSessionRequestTypeDef,
     GetSystemLogsForSessionResponseTypeDef,
+    GetSystemTableRequestTypeDef,
+    GetSystemTableResponseTypeDef,
     GetTableOptimizerRequestTypeDef,
     GetTableOptimizerResponseTypeDef,
     GetTableRequestTypeDef,
@@ -425,6 +437,8 @@ from .type_defs import (
     ListCrawlsResponseTypeDef,
     ListCustomEntityTypesRequestTypeDef,
     ListCustomEntityTypesResponseTypeDef,
+    ListDataQualityEvaluationConfigsRequestTypeDef,
+    ListDataQualityEvaluationConfigsResponseTypeDef,
     ListDataQualityResultsRequestTypeDef,
     ListDataQualityResultsResponseTypeDef,
     ListDataQualityResultsV2RequestTypeDef,
@@ -481,14 +495,15 @@ from .type_defs import (
     ListWorkflowsResponseTypeDef,
     ModifyIntegrationRequestTypeDef,
     ModifyIntegrationResponseTypeDef,
+    PostLineageEventRequestTypeDef,
     PublishDataQualityResultV2RequestTypeDef,
     PublishDataQualityResultV2ResponseTypeDef,
     PutAssetRequestTypeDef,
     PutAssetResponseTypeDef,
-    PutAssetTypeRequestTypeDef,
-    PutAssetTypeResponseTypeDef,
     PutAttachmentRequestTypeDef,
     PutAttachmentResponseTypeDef,
+    PutCatalogDiscoveryInputTypeDef,
+    PutCatalogDiscoveryOutputTypeDef,
     PutDataCatalogEncryptionSettingsRequestTypeDef,
     PutDataCatalogExportConfigurationInputTypeDef,
     PutDataCatalogExportConfigurationOutputTypeDef,
@@ -535,6 +550,8 @@ from .type_defs import (
     StartImportLabelsTaskRunResponseTypeDef,
     StartJobRunRequestTypeDef,
     StartJobRunResponseTypeDef,
+    StartJobUpgradeAnalysisRequestTypeDef,
+    StartJobUpgradeAnalysisResponseTypeDef,
     StartMaterializedViewRefreshTaskRunRequestTypeDef,
     StartMaterializedViewRefreshTaskRunResponseTypeDef,
     StartMLEvaluationTaskRunRequestTypeDef,
@@ -549,6 +566,7 @@ from .type_defs import (
     StopColumnStatisticsTaskRunScheduleRequestTypeDef,
     StopCrawlerRequestTypeDef,
     StopCrawlerScheduleRequestTypeDef,
+    StopJobUpgradeAnalysisRequestTypeDef,
     StopMaterializedViewRefreshTaskRunRequestTypeDef,
     StopSessionRequestTypeDef,
     StopSessionResponseTypeDef,
@@ -573,6 +591,8 @@ from .type_defs import (
     UpdateCrawlerRequestTypeDef,
     UpdateCrawlerScheduleRequestTypeDef,
     UpdateDatabaseRequestTypeDef,
+    UpdateDataQualityEvaluationConfigRequestTypeDef,
+    UpdateDataQualityEvaluationConfigResponseTypeDef,
     UpdateDataQualityRulesetRequestTypeDef,
     UpdateDataQualityRulesetResponseTypeDef,
     UpdateDevEndpointRequestTypeDef,
@@ -597,6 +617,7 @@ from .type_defs import (
     UpdateSchemaResponseTypeDef,
     UpdateSourceControlFromJobRequestTypeDef,
     UpdateSourceControlFromJobResponseTypeDef,
+    UpdateSystemTableRequestTypeDef,
     UpdateTableOptimizerRequestTypeDef,
     UpdateTableRequestTypeDef,
     UpdateTriggerRequestTypeDef,
@@ -1045,6 +1066,18 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#create_custom_entity_type)
         """
 
+    async def create_data_quality_evaluation_config(
+        self, **kwargs: Unpack[CreateDataQualityEvaluationConfigRequestTypeDef]
+    ) -> CreateDataQualityEvaluationConfigResponseTypeDef:
+        """
+        Creates a data quality evaluation configuration, which evaluates the data
+        quality of a collection of tables in the Glue Data Catalog once, on a schedule,
+        or when table metadata changes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/create_data_quality_evaluation_config.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#create_data_quality_evaluation_config)
+        """
+
     async def create_data_quality_ruleset(
         self, **kwargs: Unpack[CreateDataQualityRulesetRequestTypeDef]
     ) -> CreateDataQualityRulesetResponseTypeDef:
@@ -1298,16 +1331,6 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#delete_asset)
         """
 
-    async def delete_asset_type(
-        self, **kwargs: Unpack[DeleteAssetTypeRequestTypeDef]
-    ) -> dict[str, Any]:
-        """
-        Deletes an asset type from Glue Data Catalog.
-
-        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/delete_asset_type.html)
-        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#delete_asset_type)
-        """
-
     async def delete_attachment(
         self, **kwargs: Unpack[DeleteAttachmentRequestTypeDef]
     ) -> DeleteAttachmentResponseTypeDef:
@@ -1413,6 +1436,16 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/delete_custom_entity_type.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#delete_custom_entity_type)
+        """
+
+    async def delete_data_quality_evaluation_config(
+        self, **kwargs: Unpack[DeleteDataQualityEvaluationConfigRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a data quality evaluation configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/delete_data_quality_evaluation_config.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#delete_data_quality_evaluation_config)
         """
 
     async def delete_data_quality_ruleset(
@@ -1796,6 +1829,15 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_catalog)
         """
 
+    async def get_catalog_discovery(self) -> GetCatalogDiscoveryOutputTypeDef:
+        """
+        Retrieves the catalog discovery mode for the Glue Data Catalog in your account,
+        and any problems with the last change to it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_catalog_discovery.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_catalog_discovery)
+        """
+
     async def get_catalog_import_status(
         self, **kwargs: Unpack[GetCatalogImportStatusRequestTypeDef]
     ) -> GetCatalogImportStatusResponseTypeDef:
@@ -1974,6 +2016,16 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_data_catalog_export_configuration.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_data_catalog_export_configuration)
+        """
+
+    async def get_data_quality_evaluation_config(
+        self, **kwargs: Unpack[GetDataQualityEvaluationConfigRequestTypeDef]
+    ) -> GetDataQualityEvaluationConfigResponseTypeDef:
+        """
+        Retrieves a data quality evaluation configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_data_quality_evaluation_config.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_data_quality_evaluation_config)
         """
 
     async def get_data_quality_model(
@@ -2210,12 +2262,33 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_job_runs)
         """
 
+    async def get_job_upgrade_analysis(
+        self, **kwargs: Unpack[GetJobUpgradeAnalysisRequestTypeDef]
+    ) -> GetJobUpgradeAnalysisResponseTypeDef:
+        """
+        Retrieves the current status and results of an upgrade analysis.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_job_upgrade_analysis.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_job_upgrade_analysis)
+        """
+
     async def get_jobs(self, **kwargs: Unpack[GetJobsRequestTypeDef]) -> GetJobsResponseTypeDef:
         """
         Retrieves all current job definitions.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_jobs.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_jobs)
+        """
+
+    async def get_lineage_node(
+        self, **kwargs: Unpack[GetLineageNodeRequestTypeDef]
+    ) -> GetLineageNodeResponseTypeDef:
+        """
+        Retrieves a lineage node from the Glue Data Catalog, with the nodes immediately
+        upstream and downstream of it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_lineage_node.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_lineage_node)
         """
 
     async def get_ml_task_run(
@@ -2457,6 +2530,17 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_system_logs_for_session.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_system_logs_for_session)
+        """
+
+    async def get_system_table(
+        self, **kwargs: Unpack[GetSystemTableRequestTypeDef]
+    ) -> GetSystemTableResponseTypeDef:
+        """
+        Retrieves the status and configuration of a single Glue system table for the
+        account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_system_table.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_system_table)
         """
 
     async def get_table(self, **kwargs: Unpack[GetTableRequestTypeDef]) -> GetTableResponseTypeDef:
@@ -2721,6 +2805,17 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/list_custom_entity_types.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#list_custom_entity_types)
+        """
+
+    async def list_data_quality_evaluation_configs(
+        self, **kwargs: Unpack[ListDataQualityEvaluationConfigsRequestTypeDef]
+    ) -> ListDataQualityEvaluationConfigsResponseTypeDef:
+        """
+        Lists the data quality evaluation configurations in your account, optionally
+        filtered by level.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/list_data_quality_evaluation_configs.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#list_data_quality_evaluation_configs)
         """
 
     async def list_data_quality_results(
@@ -3010,6 +3105,16 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#modify_integration)
         """
 
+    async def post_lineage_event(
+        self, **kwargs: Unpack[PostLineageEventRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Publishes a lineage event to the Glue Data Catalog.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/post_lineage_event.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#post_lineage_event)
+        """
+
     async def publish_data_quality_result_v2(
         self, **kwargs: Unpack[PublishDataQualityResultV2RequestTypeDef]
     ) -> PublishDataQualityResultV2ResponseTypeDef:
@@ -3028,16 +3133,6 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#put_asset)
         """
 
-    async def put_asset_type(
-        self, **kwargs: Unpack[PutAssetTypeRequestTypeDef]
-    ) -> PutAssetTypeResponseTypeDef:
-        """
-        Creates or updates an asset type in Glue Data Catalog.
-
-        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/put_asset_type.html)
-        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#put_asset_type)
-        """
-
     async def put_attachment(
         self, **kwargs: Unpack[PutAttachmentRequestTypeDef]
     ) -> PutAttachmentResponseTypeDef:
@@ -3046,6 +3141,17 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/put_attachment.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#put_attachment)
+        """
+
+    async def put_catalog_discovery(
+        self, **kwargs: Unpack[PutCatalogDiscoveryInputTypeDef]
+    ) -> PutCatalogDiscoveryOutputTypeDef:
+        """
+        Turns business context and search on or off for the Glue Data Catalog in your
+        account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/put_catalog_discovery.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#put_catalog_discovery)
         """
 
     async def put_data_catalog_encryption_settings(
@@ -3194,8 +3300,8 @@ class GlueClient(AioBaseClient):
         self, **kwargs: Unpack[SearchAssetsInputTypeDef]
     ) -> SearchAssetsOutputTypeDef:
         """
-        Searches for assets in Glue Data Catalog using full-text search, filters,
-        sorting, and aggregations.
+        Searches for assets in Glue Data Catalog using full-text search, filters, and
+        sorting.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/search_assets.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#search_assets)
@@ -3316,6 +3422,16 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#start_job_run)
         """
 
+    async def start_job_upgrade_analysis(
+        self, **kwargs: Unpack[StartJobUpgradeAnalysisRequestTypeDef]
+    ) -> StartJobUpgradeAnalysisResponseTypeDef:
+        """
+        Resumes an analysis that is waiting for upgrade consent.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/start_job_upgrade_analysis.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#start_job_upgrade_analysis)
+        """
+
     async def start_ml_evaluation_task_run(
         self, **kwargs: Unpack[StartMLEvaluationTaskRunRequestTypeDef]
     ) -> StartMLEvaluationTaskRunResponseTypeDef:
@@ -3404,6 +3520,16 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/stop_crawler_schedule.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#stop_crawler_schedule)
+        """
+
+    async def stop_job_upgrade_analysis(
+        self, **kwargs: Unpack[StopJobUpgradeAnalysisRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Stops an in-progress upgrade analysis.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/stop_job_upgrade_analysis.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#stop_job_upgrade_analysis)
         """
 
     async def stop_materialized_view_refresh_task_run(
@@ -3571,6 +3697,16 @@ class GlueClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#update_crawler_schedule)
         """
 
+    async def update_data_quality_evaluation_config(
+        self, **kwargs: Unpack[UpdateDataQualityEvaluationConfigRequestTypeDef]
+    ) -> UpdateDataQualityEvaluationConfigResponseTypeDef:
+        """
+        Updates a data quality evaluation configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/update_data_quality_evaluation_config.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#update_data_quality_evaluation_config)
+        """
+
     async def update_data_quality_ruleset(
         self, **kwargs: Unpack[UpdateDataQualityRulesetRequestTypeDef]
     ) -> UpdateDataQualityRulesetResponseTypeDef:
@@ -3723,6 +3859,17 @@ class GlueClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/update_source_control_from_job.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#update_source_control_from_job)
+        """
+
+    async def update_system_table(
+        self, **kwargs: Unpack[UpdateSystemTableRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the status of a single Glue system table for the account in the current
+        Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/update_system_table.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#update_system_table)
         """
 
     async def update_table(self, **kwargs: Unpack[UpdateTableRequestTypeDef]) -> dict[str, Any]:
@@ -4007,6 +4154,17 @@ class GlueClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_connection_types"]
     ) -> ListConnectionTypesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/glue/client/get_paginator.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_data_quality_evaluation_configs"]
+    ) -> ListDataQualityEvaluationConfigsPaginator:
         """
         Create a paginator for an operation.
 

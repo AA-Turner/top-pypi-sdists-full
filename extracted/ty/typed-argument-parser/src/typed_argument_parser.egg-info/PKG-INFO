@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: typed-argument-parser
-Version: 1.12.0
+Version: 1.13.0
 Summary: Typed Argument Parser
 Author-email: Jesse Michel <jessem.michel@gmail.com>, Kyle Swanson <swansonk.14@gmail.com>
 Maintainer-email: Jesse Michel <jessem.michel@gmail.com>, Kyle Swanson <swansonk.14@gmail.com>
@@ -9,25 +9,17 @@ Project-URL: Homepage, https://github.com/swansonk14/typed-argument-parser
 Project-URL: Issues, https://github.com/swansonk14/typed-argument-parser/issues
 Keywords: typing,argument parser,python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Operating System :: OS Independent
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 Requires-Dist: docstring-parser>=0.15
-Provides-Extra: dev-no-pydantic
-Requires-Dist: black; extra == "dev-no-pydantic"
-Requires-Dist: pytest; extra == "dev-no-pydantic"
-Requires-Dist: pytest-cov; extra == "dev-no-pydantic"
-Requires-Dist: flake8; extra == "dev-no-pydantic"
-Provides-Extra: dev
-Requires-Dist: typed-argument-parser[dev-no-pydantic]; extra == "dev"
-Requires-Dist: pydantic>=2.5.0; extra == "dev"
 Dynamic: license-file
 
 <p align="center">
@@ -71,7 +63,7 @@ Running `python square.py --num 2` will print `The square of your number is 4.0.
 
 ## Installation
 
-Tap requires Python 3.10+
+Tap requires Python 3.11+
 
 To install Tap from PyPI run:
 
@@ -85,7 +77,7 @@ pip install typed-argument-parser
 ```shell
 git clone https://github.com/swansonk14/typed-argument-parser.git
 cd typed-argument-parser
-pip install -e .
+uv sync --no-dev
 ```
 
 </details>
@@ -94,15 +86,20 @@ pip install -e .
 <summary>To develop this package, install development requirements (in a virtual environment):</summary>
 
 ```shell
-python -m pip install -e ".[dev]"
+uv sync
 ```
 
-Use [`flake8`](https://github.com/PyCQA/flake8) linting.
+To lint and format, run:
+
+```shell
+uv run ruff check
+uv run ruff format
+```
 
 To run tests, run:
 
 ```shell
-pytest
+uv run pytest
 ```
 
 </details>
@@ -359,7 +356,7 @@ Note that if the `Tap` instance is created with `explicit_bool=True`, then boole
 
 #### `Optional`
 
-These arguments are parsed in exactly the same way as `str`, `int`, `float`, and `bool`. Note bools can be specified using the same rules as above and that `Optional` is equivalent to `Optional[str]`.
+These arguments are parsed in exactly the same way as `str`, `int`, `float`, and `bool`. Note bools can be specified using the same rules as above and that `Optional` is equivalent to `Optional[str]`. In Python 3.15+, PEP 661 `sentinel` objects can also be used in single-type unions the same way as `None` (e.g., `UNSET = sentinel("UNSET")` with `int | UNSET = UNSET` or `list[int] | UNSET = UNSET`).
 
 #### `List`
 
@@ -392,7 +389,7 @@ class MyTap(Tap):
         self.add_argument('--number', type=to_number)
 ```
 
-In Python 3.10+, `Union[Type1, Type2, etc.]` can be replaced with `Type1 | Type2 | etc.`, but the `type` keyword argument must still be provided in `add_argument`.
+`Union[Type1, Type2, etc.]` can be replaced with `Type1 | Type2 | etc.`, but the `type` keyword argument must still be provided in `add_argument`.
 
 #### Complex Types
 

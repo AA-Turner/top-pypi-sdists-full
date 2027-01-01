@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Repository manual PR previews
+
+on:
+  workflow_run:
+    workflows:
+      - "Verify, package and release"
+      - Repository manual
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+jobs:
+  publish-previews:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: repository-manual-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Resolve latest released manual
+        id: release
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/resolve-latest-release@804a7e16ac458d5003abd7231dd1b29f16463624 # v2.14.0
+
+      - name: Assemble open PR previews over latest release
+        id: assemble
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@804a7e16ac458d5003abd7231dd1b29f16463624 # v2.14.0
+        with:
+          preview-workflow: verify.yml
+          release-workflow: verify.yml
+          release-tag: ${{ steps.release.outputs.tag }}
+          release-commit: ${{ steps.release.outputs.commit }}
+          allow-missing-release-bundle: 'true'
+          output-dir: ${{ runner.temp }}/combined-site
+          artifact-name: github-pages-${{ github.run_attempt }}
+
+      - name: Deploy Pages
+        if: steps.assemble.outputs.published == 'true'
+        id: deployment
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@804a7e16ac458d5003abd7231dd1b29f16463624 # v2.14.0
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

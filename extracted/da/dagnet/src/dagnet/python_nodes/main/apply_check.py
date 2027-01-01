@@ -1,0 +1,56 @@
+"""Apply Dagnet check metadata to a Python function."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any, cast
+
+from dagnet.python_nodes._helpers.attachment import attach_definition
+from dagnet.python_nodes._helpers.dependency_normalization import (
+    normalize_python_node_dependencies,
+)
+from dagnet.python_nodes._helpers.description_resolution import resolve_description
+from dagnet.python_nodes.models import CheckDefinition, NodeSetRef, ResourceRef
+from dagnet.python_nodes.types import PythonCheckSeverity
+
+
+def apply_check(
+    *,
+    depends_on: Callable[..., object]
+    | ResourceRef
+    | NodeSetRef
+    | tuple[Callable[..., object] | ResourceRef | NodeSetRef, ...]
+    | list[Callable[..., object] | ResourceRef | NodeSetRef],
+    name: str | None = None,
+    severity: str | PythonCheckSeverity = PythonCheckSeverity.ERROR,
+    tags: Sequence[str] = (),
+    group: str | None = None,
+    description: str | None = None,
+    meta: dict[str, object] | None = None,
+    targets: Sequence[str] = (),
+) -> Callable[[Callable[..., object]], Callable[..., object]]:
+    """Apply Dagnet check metadata to a Python function."""
+
+    normalized_deps: tuple[Callable[..., object] | ResourceRef | NodeSetRef, ...] = (
+        normalize_python_node_dependencies(depends_on)
+    )
+
+    def decorate(inner: Callable[..., object]) -> Callable[..., object]:
+        inner_function: Any = cast(Any, inner)
+        definition: CheckDefinition = CheckDefinition(
+            name=name or inner_function.__name__,
+            depends_on=normalized_deps,
+            severity=PythonCheckSeverity(severity),
+            tags=tuple(tags),
+            group=group,
+            description=resolve_description(function=inner, description=description),
+            meta=meta,
+            targets=tuple(targets),
+        )
+        return attach_definition(
+            function=inner,
+            attribute_name="__sqlbuild_check__",
+            definition=definition,
+        )
+
+    return decorate

@@ -1,1 +1,0 @@
-"""BoltzGen resident worker package."""

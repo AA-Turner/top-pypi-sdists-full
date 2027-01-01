@@ -1,0 +1,198 @@
+name: Release package
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - pyproject.toml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      should_release: ${{ steps.version.outputs.should_release }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Require main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "The release workflow only runs from main." >&2
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Read version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(uv version --short)"
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            should_release=false
+          elif [ "$status" -eq 2 ]; then
+            should_release=true
+          else
+            exit "$status"
+          fi
+          prerelease="$(
+            VERSION="$version" uv run --no-project --with packaging python -c \
+              'import os; from packaging.version import Version; print("true" if Version(os.environ["VERSION"]).is_prerelease else "false")'
+          )"
+          {
+            echo "version=${version}"
+            echo "should_release=${should_release}"
+            echo "prerelease=${prerelease}"
+          } >> "$GITHUB_OUTPUT"
+          echo "version=${version} should_release=${should_release} prerelease=${prerelease}"
+
+  publish-pypi:
+    needs: prepare
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Build
+        run: uv build --out-dir dist
+
+      - name: Publish
+        run: uv publish --check-url https://pypi.org/simple/ dist/*
+
+  docker:
+    needs: prepare
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: all
+            extras: all
+          - variant: core
+            extras: ""
+          - variant: snowflake
+            extras: snowflake
+          - variant: databricks
+            extras: databricks
+          - variant: postgres
+            extras: postgres
+          - variant: redshift
+            extras: redshift
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags
+        id: tags
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          if [ "$VARIANT" = "all" ]; then
+            versioned="${image}:${VERSION}"
+            floating="${image}:latest"
+          else
+            versioned="${image}:${VARIANT}-${VERSION}"
+            floating="${image}:${VARIANT}"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "$versioned"
+            if [ "$PRERELEASE" != "true" ]; then
+              echo "$floating"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            EXTRAS=${{ matrix.extras }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
+
+  github-release:
+    needs: [prepare, publish-pypi, docker]
+    if: >-
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.should_release == 'true' &&
+      needs.publish-pypi.result == 'success' &&
+      needs.docker.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(--target "$GITHUB_SHA" --generate-notes --title "v${VERSION}")
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "v${VERSION}" "${args[@]}"

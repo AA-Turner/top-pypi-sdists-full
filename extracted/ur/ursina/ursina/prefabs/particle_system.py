@@ -14,7 +14,7 @@ cache = dict()
 
 def play_particle_system(name, use_cache=True, auto_play=True, auto_destroy=True, unscaled=False, ignore_paused=False, **kwargs):
     # print('try loading particle system:', name)
-    if name in cache:
+    if use_cache and name in cache:
         animation_texture = cache[name]
     else:
         animation_texture = load_texture(f'{name}_seed*_baked_fps*_bounds*.png')
@@ -257,6 +257,7 @@ def vertex_animation(animation_texture, auto_play=True, auto_destroy=True, unsca
     instance.set_shader_input('num_verts', animation_texture.width)
     instance.set_shader_input('frame_texture', animation_texture)
     instance.set_shader_input('total_frames', animation_texture.size[1])
+    instance.set_shader_input('frame_index', 0)
     animation_duration = 1/fps * animation_texture.size[1]
     loop = False
 
@@ -308,7 +309,6 @@ class ParticleSystem(Entity):
         bounce=0,
         bounce_curve=curve.out_bounce,
 
-        max_particles=20,
         lifetime=1,
         mesh='quad',
         double_sided=True,
@@ -356,7 +356,6 @@ class ParticleSystem(Entity):
             self.speed = (self.speed, self.speed)
 
         self.spawn_points = LoopingList(self.spawn_points)
-        self.particles = []
         self.t = 0
         self.total_duration = self.lifetime + (self.num_particles * self.spawn_interval)
         self.is_playing = False
@@ -421,9 +420,6 @@ class ParticleSystem(Entity):
         else:
             random.seed(self.seed+i)    # use seed + particle index so the particle system will be somewhat random, but prevent each particle from facing the same direction.
 
-        if len(self.particles) >= self.max_particles:
-            return
-
         model = self.mesh
         if not isinstance(model, str):
             model = deepcopy(model)
@@ -477,18 +473,20 @@ class ParticleSystem(Entity):
         self.anims.append(
             Sequence(
                 Wait(self.lifetime+delay),
+                Wait(1/60), # wait one frame so the scale animation can finish (try_disabling sets scale to ~0)
                 Func(self.try_disabling, e),
                 started=False,
                 auto_destroy=should_destroy_particles,
                 name='end_sequence',
             )
         )
-        if self.loop_every > 0:
-            self.anims.append(Sequence(
-                Wait(delay + self.total_duration + .1),
-                Func(destroy, e),
-                auto_destroy=True, name='destroy_particle_sequence')
-                )
+        # if self.loop_every > 0:
+        self.anims.append(Sequence(
+            Wait(delay + self.total_duration + .1),
+            Func(destroy, e),
+            Func(destroy, graphics),
+            auto_destroy=True, name='destroy_particle_sequence')
+            )
 
         random.setstate(original_state)
 
@@ -523,7 +521,9 @@ class ParticleSystem(Entity):
     def try_disabling(self, particle):
         try:
             # particle.enabled = False
-            particle.model_parent.world_scale = Vec3(.001)  # keep enabled and scale to 0 to keep vertices after combine() and make baking easier.
+            # particle.model_parent.animate_scale(.001, duration=0)
+            # print('dispable particle', particle, particle.graphics)
+            particle.world_scale = Vec3(.001)  # keep enabled and scale to 0 to keep vertices after combine() and make baking easier.
         except:
             pass
             # print('can not disable particle, already destroyed')
@@ -634,8 +634,8 @@ class ParticleSystemUI(Entity):
             def _try_bake(target_fps=target_fps):
                 animation_texture = load_texture(f'{self.asset_file.stem}_seed*_baked_fps*_bounds*.png')
                 if not animation_texture:
-                    # self.particle_system_container.bake(self.asset_file.stem, self.seed_slider.value, target_fps)
-                    bake_to_vertex_animation_texture(self.particle_system_container, self.asset_file.stem, self.seed_slider.value, target_fps)
+                    self.particle_system_container.bake(self.asset_file.stem, self.seed_slider.value, target_fps)
+                    # bake_to_vertex_animation_texture(self.particle_system_container, self.asset_file.stem, self.seed_slider.value, target_fps)
                     return
                 if animation_texture.path.exists():
                     print('replace?', animation_texture.path)
@@ -750,28 +750,48 @@ if __name__ == '__main__':
     spawn_points = [Vec3(*[random.uniform(-S,S) for _ in range(3)]) for i in range(1)]
     print(spawn_points)
     particle_system_container = ParticleSystemContainer((
+        # ParticleSystem(
+        #     # scale=.75 * .5,
+        #     start_size=.5,
+        #     end_size = Vec3(0),
+        #     size_curve=curve.linear,
+        #     speed=1,
+        #     # speed_curve=curve.out_circ,
+        #     lifetime=6,
+        #     direction_randomness=Vec3(0,360,0),
+        #     # spin=Vec3(0,15,0) * 10,
+        #     # spin_curve=curve.linear,
+        #     mesh='icosphere',
+        #     start_color = (color.white, color.white),
+        #     # end_color = (color.light_gray, color.light_gray),
+        #     # color_curve=curve.out_expo,
+        #     num_particles=10,
+        #     spawn_type = 'random',
+        #     name='snow',
+        #     spawn_interval=.2,
+        #     # seed=0,
+        #     loop_every=1,
+        #     spawn_points=spawn_points,
+        # ),
         ParticleSystem(
-            # scale=.75 * .5,
-            start_size=.5,
-            end_size = Vec3(0),
-            size_curve=curve.linear,
-            speed=1,
-            # speed_curve=curve.out_circ,
-            lifetime=6,
-            direction_randomness=Vec3(0,360,0),
-            # spin=Vec3(0,15,0) * 10,
-            # spin_curve=curve.linear,
-            mesh='icosphere',
-            start_color = (color.white, color.white),
-            # end_color = (color.light_gray, color.light_gray),
-            # color_curve=curve.out_expo,
-            num_particles=10,
-            spawn_type = 'random',
-            name='snow',
-            spawn_interval=.2,
-            # seed=0,
-            loop_every=1,
-            spawn_points=spawn_points,
+            start_size=(.25,.25,.75),
+            end_size=Vec3(8,5,1)*.5,
+            size_curve=curve.combine(curve.linear, curve.reverse(curve.in_expo), .33),
+            # speed=.5,
+            lifetime=.4,
+            auto_play=False,
+            direction_randomness=Vec3(0,0,360),
+            move_directions='up',
+            mesh='cube',
+            start_color = [hsv(200+(i*10),1-((i*.1)),1) for i in range(12*2)],
+            end_color = [hsv(200+20+(i*10),.5,1-(i*.15)) for i in range(12*2)],
+            color_curve=curve.linear,
+            color_sample_function='sequential',
+            num_particles=0,
+            spawn_points = [Vec3(0,0,z*.5) for z in range(12*2)],
+            spawn_type = 'sequential',
+            spawn_interval=.0125/1,
+            name='blink_particles', seed=2,
         ),
     ))
 
@@ -789,7 +809,7 @@ if __name__ == '__main__':
     #         e |= {'auto_play':False, }
     #         ParticleSystem(**e)
 
-    particle_system_ui = ParticleSystemUI(Path(__file__), ParticleSystemContainer((run_particles, ), parent=player))
+    particle_system_ui = ParticleSystemUI(Path(__file__), particle_system_container)
     # particle_system_ui.render_particle_system_list()
 
 
@@ -856,5 +876,12 @@ if __name__ == '__main__':
     # ParticleSystemUI()
     ground = Entity(model='plane', scale=8, texture='grass', texture_scale=Vec2(1), color=color.dark_gray)
     # FrameAnimation3d('test_particles_', fps=30, loop=True, position=(4,1,0), color=color.azure)
+    def input(key):
+        if key == 'l':
+            for e in scene.entities:
+                if e.name:
+                    print('e:', e.name)
+                if e in scene._entities_marked_for_removal:
+                    print('marked for removal:', e.name)
 
     app.run()

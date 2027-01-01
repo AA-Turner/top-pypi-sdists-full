@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 import base64
 import json
 import os
+import re
 import struct
 import sys
 
@@ -144,6 +145,10 @@ def loadTamper(name):
     """
 
     dirname = paths.SQLMAP_TAMPER_PATH
+
+    if not re.search(r"\A\w+\Z", name) or not os.path.isfile(os.path.join(dirname, "%s.py" % name)):   # Note: name can come from a session file
+        return None
+
     if dirname not in sys.path:
         sys.path.insert(0, dirname)
 

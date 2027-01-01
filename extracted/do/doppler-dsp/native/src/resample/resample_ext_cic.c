@@ -57,7 +57,11 @@ CICObj_init (CICObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_cic_create (R);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_cic_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "CIC: R must be a power of two from 2 to 2048; for "
+                       "any other ratio use RateConverter");
       return -1;
     }
   return 0;
@@ -68,7 +72,7 @@ CICObj_reset (CICObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   dp_cic_reset (self->handle);
@@ -80,7 +84,7 @@ CICObj_reconfigure (CICObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "R", NULL };
@@ -97,7 +101,7 @@ CICObj_reconfigure (CICObject *self, PyObject *args, PyObject *kwds)
   uint32_t R = (uint32_t)R_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   dp_cic_reconfigure (self->handle, R);
@@ -109,7 +113,7 @@ CICObj_decimate_max_out (CICObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_cic_decimate_max_out (self->handle));
@@ -120,7 +124,7 @@ CICObj_decimate (CICObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -164,7 +168,7 @@ CICObj_decimate (CICObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
           return NULL;
         }
       size_t _omax    = dp_cic_decimate_max_out (self->handle);
@@ -181,7 +185,7 @@ CICObj_decimate (CICObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (in_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
           return NULL;
         }
       size_t n_out = dp_cic_decimate (
@@ -217,7 +221,7 @@ CICObj_decimate (CICObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -245,7 +249,7 @@ CICObj_decimate (CICObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (in_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   size_t n_out = dp_cic_decimate (
@@ -281,7 +285,7 @@ CICObj_state_bytes (CICObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_cic_state_bytes (self->handle));
@@ -292,7 +296,7 @@ CICObj_get_state (CICObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   size_t    _n = dp_cic_state_bytes (self->handle);
@@ -308,7 +312,7 @@ CICObj_set_state (CICObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -316,9 +320,14 @@ CICObj_set_state (CICObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_cic_state_bytes (self->handle))
+  size_t _need = dp_cic_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_cic_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -333,7 +342,7 @@ CIC_getprop_R (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong ((unsigned long)self->handle->R);
@@ -343,7 +352,7 @@ CIC_getprop_shift (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong ((unsigned long)self->handle->shift);
@@ -353,7 +362,7 @@ CIC_getprop_precision (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong (
@@ -365,7 +374,7 @@ CIC_setprop_precision (CICObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return -1;
     }
   long long v_raw = 0LL;
@@ -382,7 +391,7 @@ CIC_setprop_precision (CICObject *self, PyObject *value,
   uint32_t v = (uint32_t)v_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return -1;
     }
   int _rc = dp_cic_set_precision (self->handle, v);
@@ -399,7 +408,7 @@ CIC_getprop_headroom_bits (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong (
@@ -411,7 +420,7 @@ CIC_setprop_headroom_bits (CICObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return -1;
     }
   long long v_raw = 0LL;
@@ -428,7 +437,7 @@ CIC_setprop_headroom_bits (CICObject *self, PyObject *value,
   uint32_t v = (uint32_t)v_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return -1;
     }
   int _rc = dp_cic_set_headroom_bits (self->handle, v);
@@ -448,7 +457,7 @@ CIC_getprop_bits (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong (
@@ -459,7 +468,7 @@ CIC_getprop_full_scale (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_cic_get_full_scale (self->handle));
@@ -469,7 +478,7 @@ CIC_getprop_step (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_cic_get_step (self->handle));
@@ -479,7 +488,7 @@ CIC_getprop_clipped (CICObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "CIC is destroyed");
       return NULL;
     }
   return PyBool_FromLong ((long)(self->handle->clipped));
@@ -796,6 +805,13 @@ static PyTypeObject CICObjType = {
     "R : int, default 16\n"
     "    Decimation ratio. Must be a power of two from 2 to DP_CIC_R_MAX.\n"
     "    Returns NULL for R=0, non-power-of-two, or a ratio above that cap.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``CIC: R must be a\n"
+    "    power of two from 2 to 2048; for any other ratio use "
+    "RateConverter``.\n"
     "\n"
     "Examples\n"
     "--------\n"

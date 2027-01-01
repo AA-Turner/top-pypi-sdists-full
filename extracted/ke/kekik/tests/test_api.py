@@ -1,0 +1,95 @@
+# Bu araç @keyiflerolsun tarafından | @KekikAkademi için yazılmıştır.
+
+"""Kekik.api testleri: sunucu argümanları, statik dosya süzgeci, hata gövdeleri ve zamanlanmış görev kilidi."""
+
+from fastapi            import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from pydantic           import BaseModel
+from pathlib            import Path
+from tempfile           import TemporaryDirectory
+from Kekik.api          import detect_bot, BuiltOnlyStaticFiles, add_error_handlers, str2datetime, to_usa_time
+import unittest
+
+
+class Api(unittest.TestCase):
+    def test_statik_ve_hatalar(self):
+        with TemporaryDirectory() as folder:
+            for name in ("a.js", "a.min.js", "a.js.map", "logo.png", "yazi-AB12CD34.woff2"):
+                Path(folder, name).write_text("x")
+
+            app = FastAPI()
+            add_error_handlers(app)
+            app.mount("/static", BuiltOnlyStaticFiles(directory=folder, immutable=r"-[A-Z0-9]{8}\.woff2$"))
+
+            class Model(BaseModel):
+                adet: int
+
+            @app.get("/yok")
+            async def yok():
+                raise HTTPException(404, "Bulunamadı.")
+
+            @app.get("/model")
+            async def model():
+                return Model(adet="çok")
+
+            with TestClient(app, raise_server_exceptions=False) as client:
+                codes = {name : client.get(f"/static/{name}").status_code for name in ("a.js", "a.min.js", "a.js.map", "logo.png")}
+                self.assertEqual(codes, {"a.js" : 404, "a.min.js" : 200, "a.js.map" : 404, "logo.png" : 200})
+                self.assertEqual(client.get("/yok").json(), {"detail" : "Bulunamadı."})
+                self.assertIn("immutable", client.get("/static/yazi-AB12CD34.woff2").headers["cache-control"])
+                self.assertNotIn("cache-control", client.get("/static/logo.png").headers)
+                response = client.get("/model")
+                self.assertEqual((response.status_code, response.json()["success"]), (422, False))
+
+    def test_abd_saati_yaz_saatini_izler(self):
+        for gun, saat in (("2026-01-15T12:00:00Z", 7), ("2026-07-15T12:00:00Z", 8)):
+            self.assertEqual(to_usa_time(str2datetime(gun)).hour, saat)
+
+    def test_bot_tespiti(self):
+        # Gerçek User-Agent tablosu: (UA, bot mu, ad). Uygulama kütüphaneleri ve tarayıcılar okurdur.
+        tablo = [
+            ("WatchBuddy/412 CFNetwork/1568.200.51 Darwin/24.1.0", False, None),
+            ("okhttp/4.12.0", False, None),
+            ("Dalvik/2.1.0 (Linux; U; Android 14; SM-S918B Build/UP1A.231005.007)", False, None),
+            ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", False, None),
+            ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15", False, None),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                False,
+                None
+            ),
+            ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", False, None),
+            ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0", False, None),
+            ("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", True, "Googlebot"),
+            ("Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)", True, "bingbot"),
+            ("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)", True, "GPTBot"),
+            ("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)", True, "ClaudeBot"),
+            ("curl/8.4.0", True, "curl"),
+            ("python-requests/2.32.3", True, "python-requests"),
+            ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36", True, "HeadlessChrome"),
+            ("Java/17.0.2", True, "Java"),
+            ("Mozilla/5.0 JavaScriptEngine/1.0", False, None),
+            ("", False, None),
+        ]
+        for ua, bot, ad in tablo:
+            with self.subTest(ua=ua):
+                self.assertEqual(detect_bot(None, ua), (bot, ad))
+
+        class Ayristirilmis:
+            is_bot  = True
+            browser = type("Tarayici", (), {"family" : "Yeni Tarayıcı Botu"})()
+
+        # user_agents'ın bot dediği UA listede yoksa ad onun ailesidir; listede varsa eşleşen sözcük.
+        self.assertEqual(detect_bot(Ayristirilmis(), "Mozilla/5.0"), (True, "Yeni Tarayıcı Botu"))
+        self.assertEqual(detect_bot(Ayristirilmis(), "curl/8.4.0"), (True, "curl"))
+
+        # Aynı botun farklı yazımları tek ad döner: istatistikte tek seri.
+        for ua in ("CURL/8.4.0", "curl/7.68.0", "Mozilla/5.0 (compatible; GOOGLEBOT/2.1)", "googlebot-image/1.0"):
+            with self.subTest(ua=ua):
+                self.assertIn(detect_bot(None, ua)[1], ("curl", "Googlebot"))
+
+        self.assertEqual(detect_bot(None, "CURL/8")[1], detect_bot(None, "curl/8")[1])
+        self.assertEqual(detect_bot(None, "Googlebot/2.1")[1], detect_bot(None, "GOOGLEBOT/2.1")[1])
+
+if __name__ == "__main__":
+    unittest.main()

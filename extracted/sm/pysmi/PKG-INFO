@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pysmi
-Version: 2.0.1
+Version: 2.0.2
 Summary: A pure-Python implementation of SNMP/SMI MIB parsing and conversion library.
 Author-email: Ilya Etingof <etingof@gmail.com>, "LeXtudio Inc." <support@lextudio.com>
 Requires-Python: >=3.10

@@ -16,7 +16,7 @@ from ..records import Record
 class Summary(Record):
     """A written page. Some of it is copied to the project's and experiment's `metadata.overview`; this is the source."""
 
-    table: ClassVar[str] = "entity_overviews"
+    table: ClassVar[str] = "overviews"
 
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
     anchor_type: Annotated[str, FieldFacts("About a", ValueType.CHOICE, is_public=True)]

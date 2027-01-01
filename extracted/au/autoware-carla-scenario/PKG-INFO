@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 37.17.1
+Version: 37.40.0
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -37,7 +37,7 @@ Requires-Dist: z3-solver>=4.13 ; sys_platform == 'emscripten'
 Requires-Dist: packaging>=23.0
 Requires-Dist: tomli>=1.1.0 ; python_full_version < '3.11'
 Requires-Dist: pydantic>=2.0.0
-Requires-Dist: carla-driver-interface>=2.12.0,<3
+Requires-Dist: carla-driver-interface>=2.14.0,<3
 Requires-Dist: grpcio>=1.60 ; sys_platform != 'emscripten'
 Requires-Dist: t4scene>=1.1.0,<2
 Requires-Dist: protobuf>=4.25.0,<8
@@ -46,20 +46,20 @@ Requires-Dist: orjson>=3.11 ; sys_platform == 'emscripten'
 Requires-Dist: scipy>=1.10
 Requires-Dist: sentry-sdk>=2.20,<4
 Requires-Dist: detect-secrets>=1.5 ; sys_platform != 'emscripten'
-Requires-Dist: hilspy>=0.22,<0.23 ; sys_platform != 'emscripten'
+Requires-Dist: hilspy>=0.24,<0.25 ; sys_platform != 'emscripten'
 Requires-Dist: agent-skill-installer>=0.5.0,<0.6 ; extra == 'agent'
 Requires-Dist: websockets>=14 ; extra == 'agent'
-Requires-Dist: hilspy>=0.22,<0.23 ; sys_platform != 'emscripten' and extra == 'hils'
+Requires-Dist: hilspy>=0.24,<0.25 ; sys_platform != 'emscripten' and extra == 'hils'
 Requires-Dist: autoware-carla-scenario[hils] ; extra == 'hils-setup'
-Requires-Dist: hilspy>=0.22,<0.23 ; extra == 'hils-setup'
+Requires-Dist: hilspy>=0.24,<0.25 ; extra == 'hils-setup'
 Requires-Dist: ansible-runner>=2.4 ; extra == 'hils-setup'
 Requires-Dist: ansible-core>=2.15 ; extra == 'hils-setup'
 Requires-Dist: roadgen>=0.69.2 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'map'
 Requires-Dist: mini-carla==1.8.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'
 Requires-Dist: carla-pack-registry>=0.6,<0.7 ; extra == 'pack'
-Requires-Dist: autoware-carla-scenario-rerun>=0.5,<0.6 ; extra == 'rerun'
+Requires-Dist: autoware-carla-scenario-rerun>=0.6.1,<0.7 ; extra == 'rerun'
 Requires-Dist: rerun-sdk>=0.38.1,<0.39 ; extra == 'rerun'
-Requires-Dist: autoware-carla-scenario-rerun>=0.5,<0.6 ; extra == 'rerun-lidar'
+Requires-Dist: autoware-carla-scenario-rerun>=0.6.1,<0.7 ; extra == 'rerun-lidar'
 Requires-Dist: rerun-sdk>=0.38.1,<0.39 ; extra == 'rerun-lidar'
 Requires-Dist: cyclonedds>=11.0.1 ; python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'
 Requires-Dist: eclipse-sumo>=1.23 ; extra == 'sumo'
@@ -71,9 +71,9 @@ Requires-Dist: rtree>=1.0 ; extra == 'sumo'
 Requires-Dist: autoware-carla-scenario-t4>=0.1,<0.2 ; extra == 't4'
 Requires-Dist: mcap>=1.2,<2 ; extra == 't4'
 Requires-Dist: mcap-ros2-support>=0.5,<0.8 ; extra == 't4'
-Requires-Dist: autoware-carla-scenario-rerun[viewer]>=0.5,<0.6 ; extra == 'viewer'
+Requires-Dist: autoware-carla-scenario-rerun[viewer]>=0.6.1,<0.7 ; extra == 'viewer'
 Requires-Dist: autoware-carla-scenario[hils] ; extra == 'virtual-ecu'
-Requires-Dist: hilspy[ecu]>=0.22,<0.23 ; extra == 'virtual-ecu'
+Requires-Dist: hilspy[ecu]>=0.24,<0.25 ; extra == 'virtual-ecu'
 Requires-Python: >=3.10, <3.15
 Project-URL: Homepage, https://github.com/autowarefoundation/autoware_carla_scenario
 Project-URL: Documentation, https://autowarefoundation.github.io/autoware_carla_scenario/

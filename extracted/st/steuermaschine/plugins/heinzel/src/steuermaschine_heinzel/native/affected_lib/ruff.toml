@@ -1,0 +1,5 @@
+# The module listed here moved unchanged from the old tools. It is not reformatted or relinted.
+line-length = 200
+
+[lint.per-file-ignores]
+"select.py" = ["ALL"]

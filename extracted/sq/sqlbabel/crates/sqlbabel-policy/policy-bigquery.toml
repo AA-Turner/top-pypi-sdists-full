@@ -1,0 +1,275 @@
+# SQLBabel evidence policy for cases recorded on BigQuery: how they replay on DuckDB and compare,
+# and the session they were recorded in. It follows `policy.toml`'s schema and rules; the
+# `snowflake` keys name the recording engine's side, whichever engine that is.
+#
+# Read by the evidence commands with `--evidence crates/sqlbabel-policy/policy-bigquery.toml`.
+#
+# A recorded column keeps the type BigQuery's result schema names, with the element and field types
+# of an ARRAY or STRUCT: INT64, FLOAT64, NUMERIC, BOOL, STRING and BYTES equal the DuckDB types
+# below. BIGNUMERIC equals no DuckDB type, whose DECIMAL holds 38 digits where BIGNUMERIC holds 76.
+
+schema_version = 2
+source_dialect = "bigquery"
+
+[comparator]
+# BigQuery names a result column by its alias as written, which the conversion writes quoted.
+column_names = "exact"
+# BigQuery sorts NULL before every value ascending and after every value descending.
+null_order = "nulls_first_on_asc_last_on_desc"
+timestamp_tz = "instant"
+
+[comparator.float_ulps]
+float32 = 0
+float64 = 0
+
+[[comparator.type_equality]]
+snowflake = "INT64"
+duckdb = "BIGINT"
+reason = "Both are signed 64-bit integers."
+
+[[comparator.type_equality]]
+snowflake = "FLOAT64"
+duckdb = "DOUBLE"
+reason = "Both are IEEE 754 doubles; BigQuery's result text reads back to the same double."
+
+[[comparator.type_equality]]
+snowflake = "NUMERIC"
+duckdb = "DECIMAL(38,9)"
+reason = "BigQuery's NUMERIC is a decimal of 38 digits, 9 after the point."
+
+[[comparator.type_equality]]
+snowflake = "BOOL"
+duckdb = "BOOLEAN"
+reason = "Both are TRUE, FALSE or NULL."
+
+[[comparator.type_equality]]
+snowflake = "STRING"
+duckdb = "VARCHAR"
+reason = "UTF-8 text, compared bytewise, as BigQuery compares strings by code point."
+
+[[comparator.type_equality]]
+snowflake = "BYTES"
+duckdb = "BLOB"
+reason = "Both are byte strings, compared bytewise."
+
+[[comparator.type_equality]]
+snowflake = "DATE"
+duckdb = "DATE"
+reason = "Both are days of the proleptic Gregorian calendar; BigQuery's run from year 1 to 9999."
+
+[[comparator.type_equality]]
+snowflake = "DATETIME"
+duckdb = "TIMESTAMP"
+reason = "Both are a date and a time of day to the microsecond, without a zone."
+
+[[comparator.type_equality]]
+snowflake = "TIME"
+duckdb = "TIME"
+reason = "Both are times of day to the microsecond."
+
+[[comparator.type_equality]]
+snowflake = "TIMESTAMP"
+duckdb = "TIMESTAMPTZ"
+reason = "Both are instants to the microsecond; BigQuery's result is microseconds since the epoch in UTC, compared as the instant."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL"
+duckdb = "INTERVAL"
+reason = "Both hold months, days and microseconds apart, compared field by field; a BigQuery interval with a part below a microsecond is not read."
+
+[[comparator.type_equality]]
+snowflake = "JSON"
+duckdb = "VARCHAR"
+reason = "Compared by BigQuery's canonical text of JSON: no spaces, object keys sorted, numbers as BigQuery writes them and JSON null apart from SQL NULL, which the conversion writes."
+
+[session_profiles.bigquery-default-v1]
+description = "BigQuery GoogleSQL in the US multi-region through the jobs.query REST API, each statement run alone with no dataset and no bytes billed."
+duckdb_time_zone = "UTC"
+
+# A case sets no parameter, so its hash names only its SQL.
+[session_profiles.bigquery-default-v1.snowflake]
+
+# The settings a result depends on, proven by the defaults recorded in session_defaults.json.
+[session_profiles.bigquery-default-v1.pinned]
+TIMEZONE = "UTC"
+
+[edge_cases.translation]
+description = "Per-form translation obligations: each documented form's cases, measured against BigQuery's recorded results."
+required = ["type-combination"]
+
+[edge_cases.effect]
+description = "Per-form effect obligations: each DDL, DML and transaction form's cases, their statements' outcomes and the state their probes read before and after, measured against BigQuery's recorded receipts."
+required = ["effect"]
+
+[uncounted_statements]
+CREATE_TABLE = "BigQuery reports no affected rows for CREATE TABLE ... CLONE or COPY; DuckDB reports the rows it copied. The table probes compare the rows stored."
+CREATE_TABLE_AS_SELECT = "BigQuery reports no affected rows for CREATE TABLE ... AS a query; DuckDB reports the rows it stored. The table probes compare the rows stored."
+
+[divergences.current_time]
+constructs = ["fn:CURRENT_DATE", "fn:CURRENT_DATETIME", "fn:CURRENT_TIME", "fn:CURRENT_TIMESTAMP"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "BigQuery reads the instant at the start of the statement, or the start of an explicit transaction. DuckDB reads its transaction start. The engines can run at different times, so clock values and comparisons that depend on them can differ. The converted SQL uses UTC unless a time zone is given."
+
+# A region name's value comes from a tz database release: BigQuery's from its own, DuckDB's from its
+# ICU's. Releases change a region's rules when its government changes them, so the two can give
+# instants an hour or more apart with no error. Refusing zone_rules, or --strict, refuses a statement
+# that reads a region name or a zone from the data; UTC and fixed offsets still convert.
+
+[divergences.zone_rules]
+constructs = ["fn:TIMESTAMP", "fn:DATETIME", "fn:DATE", "fn:TIME", "fn:STRING", "fn:FORMAT_TIMESTAMP", "fn:PARSE_TIMESTAMP", "fn:TIMESTAMP_TRUNC", "fn:DATE_TRUNC", "fn:CURRENT_DATE", "fn:CURRENT_DATETIME", "fn:CURRENT_TIME", "node:extract", "node:cast", "node:literal"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "A time zone name such as America/Havana is read by the rules of the tz database release DuckDB's ICU carries, where BigQuery reads it by the release it carries, which no recording names. Where a region's rules changed between the two releases, the converted SQL returns a value from DuckDB's rules, with no error: DuckDB 2.0.0's ICU and tz database release 2026f, for example, place America/Havana an hour apart from 2026-11-01. UTC, the names always at offset zero and fixed offsets read no region's rules."
+
+[divergences.special_casing]
+constructs = ["fn:UPPER", "fn:LOWER", "fn:INITCAP"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "BigQuery cases STRING by Unicode's full mappings in a newer version than DuckDB's simple tables: UPPER('ß') is 'SS', LOWER('İ') is 'i' and a combining dot, and a final Σ lowers to ς. The converted SQL raises for text holding such a character, the sets generated from Unicode's SpecialCasing and changed mappings; every other character cases the same. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: special_casing: *"]
+
+[divergences.bytes_case_folding]
+constructs = ["fn:REGEXP_CONTAINS", "fn:REGEXP_REPLACE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "BigQuery matches a BYTES regular expression byte by byte in RE2's Latin-1 mode, which folds case for ASCII letters only; the converted SQL reads each byte as the character of its value in DuckDB's UTF-8 RE2, which folds case for every Latin-1 letter. It raises for a pattern setting the i flag where the value or the pattern holds a byte above 0x7F; every other match is the same. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: bytes_case_folding: *"]
+
+[divergences.json_text_form]
+constructs = ["fn:JSON_QUERY", "fn:JSON_VALUE", "fn:JSON_EXTRACT", "fn:JSON_EXTRACT_SCALAR", "fn:JSON_FLATTEN", "fn:JSON_QUERY_ARRAY", "fn:JSON_EXTRACT_ARRAY", "fn:JSON_VALUE_ARRAY", "fn:JSON_EXTRACT_STRING_ARRAY", "fn:LAX_INT64", "fn:LAX_FLOAT64", "fn:PARSE_JSON", "fn:TO_JSON", "fn:TO_JSON_STRING", "fn:JSON_OBJECT", "fn:JSON_ARRAY", "fn:JSON_SET", "fn:JSON_REMOVE", "fn:JSON_STRIP_NULLS", "fn:JSON_ARRAY_APPEND", "fn:JSON_ARRAY_INSERT", "node:subscript"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "BigQuery writes JSON as canonical text: keys sorted bytewise with the first of duplicates kept, numbers in their shortest digits with an exponent below 1e-4 and from 1e15, control characters escaped in lower case. It reads the STRING of JSON_QUERY, JSON_VALUE and their legacy forms leniently and keeps its text as written. DuckDB's JSON functions write numbers in those ranges without an exponent, escape six control characters in upper case, keep the last of duplicate keys when they sort, and read text strictly. The converted SQL raises where the JSON DuckDB wrote, or the STRING it read, holds such a part, where PARSE_JSON's text holds duplicate keys or a wide number that may lose digits, and where LAX_INT64 or LAX_FLOAT64 reads number text with an exponent or in hexadecimal; every other JSON is written and read alike. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: json_text_form: *"]
+
+[divergences.cast_format_lenient]
+constructs = ["syntax:cast_format"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "BigQuery's CAST of STRING AS DATE or DATETIME with a FORMAT clause reads text leniently: a month or day of one digit, leading spaces, and a year of fewer digits than YYYY, as '16-07-30' for the year 16. The converted SQL reads only the strict shape of each element, every part in its full digits, and raises for other text holding a digit, which BigQuery may read or reject. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: cast_format_lenient: *"]
+
+[divergences.unicode_normalization]
+constructs = ["fn:NORMALIZE", "fn:NORMALIZE_AND_CASEFOLD", "fn:CONTAINS_SUBSTR"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "BigQuery normalizes STRING to NFC, NFKC, NFD or NFKD by Unicode 18.0 and folds case by its full folding; DuckDB normalizes only to NFC, by Unicode 15.1, and folds no case beyond its lower. The converted SQL normalizes to NFC with DuckDB's nfc_normalize and raises for a character added since 15.1 that NFC may reorder, compose or decompose; every other form, and case folding, it converts for ASCII text, which they leave as it is or lower, and raises for any other character. CONTAINS_SUBSTR compares NFKC case folded text; for ASCII search text the converted SQL compares DuckDB's lower and raises where the value holds a character that folds into ASCII text or nothing, or composes with the one before it. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: unicode_normalization: *"]
+
+[divergences.edit_distance_alphabet]
+constructs = ["fn:EDIT_DISTANCE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "BigQuery's EDIT_DISTANCE counts characters of a STRING and bytes of BYTES; DuckDB's levenshtein counts bytes. The converted SQL maps each distinct character or byte of the two values to a one-byte character, which keeps every distance, and raises where the two values hold more than 127 distinct ones. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: edit_distance_alphabet: *"]
+
+# A divergence that sets `float64_ulps` lets a FLOAT64 result column relying on it differ by that many
+# units in the last place; NUMERIC, INT64 and text columns still compare exactly, and a value beyond
+# the limit fails as a wrong translation.
+
+[divergences.sum_range]
+constructs = ["fn:SUM"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "BigQuery adds INT64 SUM inputs in the order rows arrive, which it does not define, and raises once a running total leaves INT64: [MAX, 1, -1] raises where [1, -1, MAX] returns MAX. The converted SQL raises wherever the positive or the negative inputs alone leave INT64, the inputs for which some order raises. DuckDB sums NUMERIC in a 38-digit accumulator and raises once its running total passes about 1.7e29, where BigQuery, recorded on [9e28, 9e28, -9e28], returns the total. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: Overflow: int64 overflow*", "Out of Range Error: Overflow in HUGEINT addition*"]
+
+[divergences.float_sum_order]
+constructs = ["fn:SUM", "fn:AVG"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "BigQuery can add FLOAT64 values in a different order and round a running average even when the sum is exact. DuckDB returns a finite order-independent sum or a proven average and raises otherwise. Set float_sum_any_order = true under [allow] to accept DuckDB's result instead."
+native_errors = ["Invalid Input Error: float_sum_order: *"]
+
+[divergences.array_agg_order]
+constructs = ["fn:ARRAY_AGG", "fn:ARRAY_CONCAT_AGG"]
+replay = "warn"
+default = "allow"
+kept_under_strict = true
+failure = "loud"
+reason = "DuckDB raises when rows tied on every ORDER BY key contribute different array elements or arrays. Without ORDER BY all rows tie. Add a unique key or allow array_agg_any_order."
+native_errors = ["Invalid Input Error: array_agg_order: *"]
+
+[divergences.listagg_order]
+constructs = ["fn:STRING_AGG"]
+replay = "warn"
+default = "allow"
+kept_under_strict = true
+failure = "loud"
+reason = "DuckDB raises when rows tied on every ORDER BY key contribute different non-NULL strings. Without ORDER BY all rows tie. Add a unique key or allow listagg_any_order."
+native_errors = ["Invalid Input Error: listagg_order: *"]
+
+[divergences.array_agg_any_order]
+constructs = ["fn:ARRAY_AGG", "fn:ARRAY_CONCAT_AGG"]
+replay = "warn"
+default = "refuse"
+failure = "value"
+reason = "Without ORDER BY, DuckDB can collect rows in a different order. An array lookup can return a different element, a comparison can flip and LIMIT can select different values."
+
+[divergences.listagg_any_order]
+constructs = ["fn:STRING_AGG"]
+replay = "warn"
+default = "refuse"
+failure = "value"
+reason = "Without ORDER BY, DuckDB can concatenate strings in a different order. A comparison can flip, a join can match different rows and LIMIT can select different values."
+
+[divergences.estimate]
+constructs = ["fn:APPROX_COUNT_DISTINCT", "fn:APPROX_QUANTILES", "fn:APPROX_TOP_COUNT", "fn:APPROX_TOP_SUM", "fn:ML.QUANTILE_BUCKETIZE", "fn:ML.ROBUST_SCALER"]
+replay = "warn"
+default = "refuse"
+failure = "value"
+reason = "DuckDB computes distinct counts, discrete quantiles and top groups from all rows instead of BigQuery's sketches. A threshold comparison can flip and different groups can make the top list. For windows that may exceed 64 rows, different quantiles can switch a row between two bins or change its scaled value. No numeric error bound is guaranteed. Exact aggregation can use more memory."
+
+[divergences.float_format]
+constructs = ["fn:FORMAT"]
+replay = "warn"
+default = "refuse"
+failure = "value"
+reason = "DuckDB's printf can round FLOAT64 values differently or spell special values differently for %f, %e, %g and their uppercase forms. For example, %.2f writes 0.125 as 0.12 instead of 0.13. Comparisons and grouping on the resulting text can change."
+
+[divergences.geography_as_text]
+constructs = ["cast:GEOGRAPHY", "fn:ST_GEOGPOINT", "fn:ST_GEOGFROM", "fn:ST_GEOGFROMTEXT"]
+replay = "warn"
+default = "refuse"
+failure = "value"
+reason = "DuckDB returns well-known text (WKT) as VARCHAR instead of BigQuery GEOGRAPHY. Text comparisons and sorting do not have spatial meaning. Use ST_ASTEXT explicitly if you need text in both engines."
+
+[divergences.float_sum_any_order]
+constructs = ["fn:SUM", "fn:AVG", "fn:VARIANCE", "fn:VAR_POP", "fn:VAR_SAMP", "fn:STDDEV", "fn:STDDEV_POP", "fn:STDDEV_SAMP", "fn:COVAR_POP", "fn:COVAR_SAMP", "fn:CORR"]
+replay = "warn"
+default = "refuse"
+failure = "value"
+reason = "DuckDB uses its own order for floating sums and averages, variance, standard deviation, covariance and correlation without the usual 16-ULP bound on statistics. Cancellation can flip a comparison or HAVING filter. Joining or grouping on the result can change row counts. Integer window averages retain their existing sum and count rule. --strict keeps the guard."
+
+[divergences.float_aggregate_order]
+constructs = ["fn:VARIANCE", "fn:VAR_POP", "fn:VAR_SAMP", "fn:STDDEV", "fn:STDDEV_POP", "fn:STDDEV_SAMP", "fn:COVAR_POP", "fn:COVAR_SAMP", "fn:CORR"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 16
+reason = "BigQuery computes the statistical aggregates of INT64 or FLOAT64 from running sums whose algorithm and order of rows it does not publish; DuckDB sums in its own order, so the FLOAT64 results can differ in their last bits. The converted SQL computes each with DuckDB's aggregate of the same name, NaN where a FLOAT64 input is infinite or NaN as BigQuery documents; a result differs by at most 16 units in the last place in every recorded case, and is never counted as an exact match. This allowance does not apply to AVG. Integer window averages round the exact sum before division."
+
+[expected_divergences]
+"translation/functions/aggregate.array-agg.hand.toml#h001" = "array_agg_order"
+"translation/functions/aggregate.string-agg.hand.toml#h001" = "listagg_order"
+"translation/functions/aggregate.string-agg.hand.toml#h002" = "listagg_order"
+"translation/functions/aggregate.avg.hand.toml#h001" = "float_sum_order"
+"translation/functions/aggregate.avg.hand.toml#h002" = "float_sum_order"
+"translation/functions/aggregate.avg.hand.toml#h003" = "float_sum_order"
+"translation/functions/aggregate.avg.hand.toml#h005" = "float_sum_order"
+"translation/functions/aggregate.avg.toml#t001_type" = "float_sum_order"
+"translation/functions/aggregate.avg.toml#t002_type" = "float_sum_order"
+"translation/functions/aggregate.avg.toml#t007_type" = "float_sum_order"

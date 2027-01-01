@@ -13,7 +13,7 @@ from .machine import (
 from .machines import (
     FleetView,
     build_fleet_view,
-    find_nodes,
+    find_machines,
     get_cluster_name,
     get_gpus,
     get_machine_name,
@@ -34,7 +34,7 @@ __all__ = [
     "build_fleet_view",
     "build_machine_view",
     "describe_missing",
-    "find_nodes",
+    "find_machines",
     "format_measurement",
     "get_cluster_name",
     "get_column",

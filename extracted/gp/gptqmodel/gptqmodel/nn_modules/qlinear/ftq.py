@@ -1,0 +1,640 @@
+# SPDX-FileCopyrightText: 2026 ModelCloud.ai
+# SPDX-License-Identifier: Apache-2.0
+"""Packed PyTorch inference and Safetensors interchange for FTQ v1 linear weights."""
+
+import functools
+import json
+import math
+import struct
+from collections.abc import Sequence
+from pathlib import Path
+
+import torch
+from datashoal import SafeTensors
+from torch import nn
+from torch.nn import functional as F
+
+from gptqmodel_torch.conv1d import Conv1D
+
+from ...models._const import DEVICE, PLATFORM
+from ...quantization.config import FORMAT, METHOD, METHOD_SUPPORTED_BITS, normalize_ftq_bits
+from ...quantization.fitq_codec import hadamard_blocks
+from ...quantization.ftq import _DEFAULT_FINE_DELTA, _builtin_lut, _decode_tiles, _encode_tiles, _rate_layout
+from ...utils.backend import BACKEND
+from ...weight_loader import safe_open
+from ..forward_dtype_lock import ForwardDtypeLockMixin
+from . import WeightOnlyQuantLinear
+from ._checkpoint_layout import TensorRule
+from ._compile_support import COMPILE_LEVEL
+from ._numerics import fp32_epilogue_context
+
+
+_ROT_IN, _ROT_OUT, _VAR_RATE, _CUSTOM_LUT = 1, 2, 4, 8
+_BANDS_PER_CHUNK = 8
+_ENCODE_BATCH = 32
+_FLOAT_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
+
+
+def _align(value: int, block: int) -> int:
+    return (value + block - 1) // block * block
+
+
+def _check_tensor(tensor, shape, dtype, name):
+    if tensor is None or tensor.shape != shape or tensor.dtype != dtype:
+        raise ValueError(f"FTQ {name} must have shape {shape} and dtype {dtype}")
+
+
+def _signs(packed: torch.Tensor) -> torch.Tensor:
+    shifts = torch.arange(8, device=packed.device)
+    return (1 - 2 * ((packed[:, None].long() >> shifts) & 1)).flatten().float()
+
+
+def _native_backend(device: torch.device, backend: str):
+    if backend != "torch" and device.type == "cuda" and torch.version.hip is None:
+        try:
+            from ...quantization import ftq_gb10
+        except ImportError:
+            pass
+        else:
+            if ftq_gb10.supported(device):
+                return ftq_gb10
+    if backend == "gb10":
+        raise ValueError("The FTQ gb10 backend requires NVIDIA GB10 and Triton")
+    return None
+
+
+def _validate_backend(backend: str) -> None:
+    if backend not in ("auto", "torch", "gb10"):
+        raise ValueError("FTQ backend must be auto, torch or gb10")
+
+
+def _encode_weight(weight: torch.Tensor, rate: int, backend: str):
+    _, fine_bits = _rate_layout(rate)
+    kind = 2 if fine_bits else 0
+    delta = 1 / (1 << fine_bits) if fine_bits else 0.0
+    native = _native_backend(weight.device, backend)
+    weight = weight.detach().float()
+    if not torch.isfinite(weight).all():
+        raise ValueError("FTQ encoding requires finite weights representable in FP32")
+    rows, cols = weight.shape
+    if not rows or not cols:
+        raise ValueError("FTQ linear requires positive in_features and out_features")
+    lut = _builtin_lut(kind, weight.device)
+    lut_values = lut.double() / 64 if lut.dtype == torch.int8 else lut.double()
+    scales = (weight.double().square().mean(dim=1).sqrt() / lut_values.square().mean().sqrt()).float()
+    if not torch.isfinite(scales).all():
+        raise ValueError("FTQ encoding requires FP32-representable row scales")
+    normalizer = torch.where(scales == 0, 1, scales)
+    dense = F.pad(weight / normalizer[:, None], (0, -cols % 16, 0, -rows % 16))
+    tiles = dense.reshape(dense.shape[0] // 16, 16, dense.shape[1] // 16, 16).transpose(1, 2).reshape(-1, 16, 16)
+    batch_size = 4096 if native is not None else _ENCODE_BATCH
+    payload = torch.cat(
+        [_encode_tiles(batch, rate, delta, lut, gb10=native is not None) for batch in tiles.split(batch_size)]
+    ).flatten()
+    return payload, F.pad(scales, (0, -rows % 16)), kind, delta
+
+
+class _FTQExecution:
+    @property
+    def scales(self) -> torch.Tensor:
+        # Preserve wire precision when a parent module is cast before inference.
+        return self._scales_wire.view((torch.float16, torch.float32)[self._scale_kind])
+
+    @property
+    def lut(self) -> torch.Tensor:
+        return self._lut_wire.view(torch.float16) if self._lut_kind >= 2 else self._lut_wire
+
+    def _stored_rows(self):
+        tile_cols = self._padded_cols // 16
+        records = self._bands
+        if records is None:
+            tiles_per_chunk = _BANDS_PER_CHUNK * tile_cols
+            packed_tiles = self.payload.reshape(-1, 4 * self._rate)
+            chunks = ((part, self._rate, self._fine_delta) for part in packed_tiles.split(tiles_per_chunk))
+        else:
+            chunks = ((self.payload[start:end].view(-1, 4 * rate), rate, delta) for start, end, rate, delta in records)
+        row = 0
+        for tiles, rate, delta in chunks:
+            weights = _decode_tiles(tiles, rate, delta or _DEFAULT_FINE_DELTA[_rate_layout(rate)[1]], self.lut)
+            weights = weights.reshape(-1, tile_cols, 16, 16).transpose(1, 2).reshape(-1, self._padded_cols)
+            end = row + weights.shape[0]
+            yield weights * self.scales[row:end, None].float()
+            row = end
+
+    @torch.no_grad()
+    def dequantize_weight(self) -> torch.Tensor:
+        """Return the logical FP32 weight matrix for inspection or export."""
+        weight = torch.cat(tuple(self._stored_rows()))
+        if self.signs_in is not None:
+            weight = hadamard_blocks(weight, 128) * _signs(self.signs_in)
+        if self.signs_out is not None:
+            weight = (hadamard_blocks(weight.T, 128) * _signs(self.signs_out)).T
+        return weight[: self.out_features, : self.in_features].contiguous()
+
+    @torch.no_grad()
+    def _forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.dtype not in _FLOAT_DTYPES or x.shape[-1:] != (self.in_features,) or x.device != self.payload.device:
+            raise ValueError("FTQ input must match in_features and device and use FP16, BF16 or FP32")
+        if not x.numel():
+            return x.new_empty((*x.shape[:-1], self.out_features))
+        native = _native_backend(x.device, self._ftq_backend)
+        with fp32_epilogue_context(x.device.type):
+            activation = x
+            if self.signs_in is not None:
+                activation = F.pad(x.float(), (0, self._padded_cols - self.in_features))
+                activation = hadamard_blocks(activation * _signs(self.signs_in), 128)
+            if native is not None and self._bands is None:
+                rotated = self.signs_out is not None
+                output = native.project(
+                    activation.reshape(-1, activation.shape[-1]),
+                    self.payload,
+                    self.scales,
+                    self.lut,
+                    None if rotated else self.bias,
+                    out_features=self._padded_rows if rotated else self.out_features,
+                    rate=self._rate,
+                    delta=self._fine_delta or _DEFAULT_FINE_DELTA[_rate_layout(self._rate)[1]],
+                    output_dtype=torch.float32 if rotated else x.dtype,
+                ).reshape(*x.shape[:-1], -1)
+                if not rotated:
+                    return output
+            else:
+                activation = F.pad(activation.float(), (0, self._padded_cols - activation.shape[-1]))
+                output = torch.cat([F.linear(activation, rows) for rows in self._stored_rows()], dim=-1)
+            if self.signs_out is not None:
+                output = hadamard_blocks(output, 128) * _signs(self.signs_out)
+            output = output[..., : self.out_features]
+            if self.bias is not None:
+                output = output + self.bias.float()
+        return output.to(x.dtype)
+
+
+class FTQLinear(_FTQExecution, ForwardDtypeLockMixin, nn.Module):
+    """Inference-only linear with packed FTQ weights and bounded decode scratch."""
+
+    def __init__(
+        self,
+        *,
+        shape: tuple[int, int],
+        rate_q3: int,
+        payload: torch.Tensor,
+        scales: torch.Tensor,
+        lut_kind: int,
+        fine_delta: float,
+        flags: int = 0,
+        lut: torch.Tensor | None = None,
+        signs_in: torch.Tensor | None = None,
+        signs_out: torch.Tensor | None = None,
+        row_meta: torch.Tensor | None = None,
+        bias: torch.Tensor | None = None,
+        backend: str = "auto",
+    ):
+        super().__init__()
+        _validate_backend(backend)
+        self._ftq_backend = backend
+        if len(shape) != 2 or any(type(dim) is not int or dim <= 0 for dim in shape):
+            raise ValueError("FTQ linear requires a positive two-dimensional logical shape")
+        if type(flags) is not int or not 0 <= flags < 16:
+            raise ValueError("FTQ linear supports v1 16×16 tiles (flags 0–15)")
+        if type(lut_kind) is not int or not 0 <= lut_kind <= 3:
+            raise ValueError("Unknown FTQ codebook kind")
+        _rate_layout(rate_q3)
+        if not math.isfinite(fine_delta) or fine_delta < 0:
+            raise ValueError("FTQ fine_delta must be finite and nonnegative")
+
+        self.out_features, self.in_features = shape
+        self._padded_rows = _align(self.out_features, 128 if flags & _ROT_OUT else 16)
+        self._padded_cols = _align(self.in_features, 128 if flags & _ROT_IN else 16)
+        self._flags = flags
+        self._rate = rate_q3
+        self._fine_delta = fine_delta
+        self._lut_kind = lut_kind
+        self._scale_kind = int(scales.dtype == torch.float32)
+        if payload.ndim != 1 or payload.dtype != torch.uint8:
+            raise ValueError("FTQ payload must be a one-dimensional U8 tensor")
+        _check_tensor(scales, (self._padded_rows,), (torch.float16, torch.float32)[self._scale_kind], "scales")
+        if not torch.isfinite(scales).all() or (scales < 0).any():
+            raise ValueError("FTQ scales must be finite and nonnegative")
+
+        tile_rows = self._padded_rows // 16
+        self._bands = None
+        if flags & _VAR_RATE:
+            _check_tensor(row_meta, (tile_rows, 16), torch.uint8, "row_meta")
+            bands = []
+            offset = 0
+            for start, delta, rate, reserved in struct.iter_unpack("<QfH2s", bytes(row_meta.cpu().flatten().tolist())):
+                _rate_layout(rate)
+                if start != offset or reserved != b"\x00\x00" or not math.isfinite(delta) or delta < 0:
+                    raise ValueError("Invalid FTQ row_meta record")
+                offset += self._padded_cols // 16 * 4 * rate
+                bands.append((start, offset, rate, delta))
+            self._bands = tuple(bands)
+            expected_bytes = offset
+        else:
+            if row_meta is not None:
+                raise ValueError("FTQ row_meta requires the variable-rate flag")
+            expected_bytes = tile_rows * (self._padded_cols // 16) * 4 * rate_q3
+        if payload.numel() != expected_bytes:
+            raise ValueError(f"FTQ payload has {payload.numel()} bytes, expected {expected_bytes}")
+
+        if flags & _CUSTOM_LUT:
+            dtype = torch.int8 if lut_kind < 2 else torch.float16
+            _check_tensor(lut, (512 if lut_kind & 1 else 1024, 2), dtype, "lut")
+            if not torch.isfinite(lut).all() or (lut < 0).any():
+                raise ValueError("FTQ codebook magnitudes must be finite and nonnegative")
+        else:
+            if lut is not None:
+                raise ValueError("FTQ embedded codebooks require the custom codebook flag")
+            lut = _builtin_lut(lut_kind, payload.device)
+
+        for tensor, flag, size, name in (
+            (signs_in, _ROT_IN, self._padded_cols, "signs_in"),
+            (signs_out, _ROT_OUT, self._padded_rows, "signs_out"),
+        ):
+            if flags & flag:
+                _check_tensor(tensor, (size // 8,), torch.uint8, name)
+            elif tensor is not None:
+                raise ValueError(f"FTQ {name} requires the corresponding rotation flag")
+
+        if bias is not None and (bias.shape != (self.out_features,) or bias.dtype not in _FLOAT_DTYPES):
+            raise ValueError("FTQ bias must be a floating-point vector of length out_features")
+        for name, tensor in (
+            ("payload", payload),
+            ("row_meta", row_meta),
+            ("_scales_wire", scales.contiguous().view((torch.int16, torch.int32)[self._scale_kind])),
+            ("_lut_wire", lut.contiguous().view(torch.int16) if lut_kind >= 2 else lut),
+            ("signs_in", signs_in),
+            ("signs_out", signs_out),
+            ("bias", bias),
+        ):
+            if tensor is not None and tensor.device != payload.device:
+                raise ValueError(f"FTQ {name} must be on the same device as the payload")
+            self.register_buffer(name, None if tensor is None else tensor.detach().contiguous(), persistent=True)
+
+    @classmethod
+    @torch.no_grad()
+    def from_linear(cls, linear: nn.Linear, *, bits: float = 4.0, backend: str = "auto"):
+        """Encode an ordinary PyTorch linear at a fixed FTQ bitrate."""
+        _validate_backend(backend)
+        if not math.isfinite(bits) or not 1 <= bits <= 8 or bits * 8 != int(bits * 8):
+            raise ValueError("FTQ bits must be in [1, 8] in increments of 0.125")
+        rate = int(bits * 8)
+        payload, scales, kind, delta = _encode_weight(linear.weight, rate, backend)
+        return cls(
+            shape=tuple(linear.weight.shape),
+            rate_q3=rate,
+            payload=payload,
+            scales=scales,
+            lut_kind=kind,
+            fine_delta=delta,
+            bias=None if linear.bias is None else linear.bias.detach().clone(),
+            backend=backend,
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self._forward(x)
+
+    @classmethod
+    def from_safetensors(
+        cls, path: str | Path, weight_name: str, *, device: str | torch.device = "cpu", backend: str = "auto"
+    ):
+        """Load a named linear weight and its optional sibling bias from an FTQ v1 file."""
+        with safe_open(path, device=str(device)) as reader:
+            metadata = reader.metadata() or {}
+            if metadata.get("ftq.schema") != "1":
+                raise ValueError("Expected FTQ Safetensors schema v1")
+            manifest = json.loads(metadata["ftq.manifest"])[weight_name]
+            flags = manifest["flags"]
+            custom = flags & _CUSTOM_LUT
+            provenance = manifest["lut_id"], manifest["lut_version"]
+            if manifest["format_version"] != 1 or provenance != ((0, 0) if custom else (1, 1)):
+                raise ValueError("Unsupported FTQ format or codebook revision")
+            if manifest.get("shard") is not None:
+                raise ValueError("FTQ tensor-parallel shard metadata requires an assembled logical weight")
+            components = dict(manifest["components"])
+            keys = set(reader.keys())
+            for role in ("signs_in", "signs_out"):
+                if role not in components:
+                    key = manifest.get(f"{role}_key", f"{weight_name}.ftq.{role}")
+                    components[role] = key if key in keys else f"{weight_name}.{role}"
+            sections = {
+                "payload": 1,
+                "scales": 1,
+                "lut": custom,
+                "signs_in": flags & _ROT_IN,
+                "signs_out": flags & _ROT_OUT,
+                "row_meta": flags & _VAR_RATE,
+            }
+            buffers = {role: reader.get_tensor(components[role]) for role, present in sections.items() if present}
+            scale_kind = manifest["scale_kind"]
+            if scale_kind not in (0, 1) or buffers["scales"].dtype != (torch.float16, torch.float32)[scale_kind]:
+                raise ValueError("FTQ scale_kind does not match stored scales")
+            stem, _, _ = weight_name.rpartition(".")
+            bias_key = f"{stem}.bias" if stem else "bias"
+            bias = reader.get_tensor(bias_key) if bias_key in keys else None
+        return cls(
+            shape=tuple(manifest["logical_shape"]),
+            rate_q3=manifest["rate_q3"],
+            flags=flags,
+            lut_kind=manifest["lut_kind"],
+            fine_delta=struct.unpack("<f", struct.pack("<I", manifest["fine_delta_bits"]))[0],
+            bias=bias,
+            backend=backend,
+            **buffers,
+        )
+
+    def save_safetensors(self, path: str | Path, weight_name: str = "weight"):
+        """Save this packed linear as a single entry in FTQ Safetensors v1."""
+        tensors = {}
+        components = {}
+        for role in ("payload", "scales", "lut", "signs_in", "signs_out", "row_meta"):
+            tensor = getattr(self, role)
+            if tensor is not None and (role != "lut" or self._flags & _CUSTOM_LUT):
+                key = f"{weight_name}.ftq.{role}"
+                tensors[key] = tensor.cpu().contiguous()
+                components[role] = key
+        if self.bias is not None:
+            stem, _, _ = weight_name.rpartition(".")
+            tensors[f"{stem}.bias" if stem else "bias"] = self.bias.cpu().contiguous()
+        custom = bool(self._flags & _CUSTOM_LUT)
+        manifest = {
+            weight_name: {
+                "format_version": 1,
+                "logical_shape": [self.out_features, self.in_features],
+                "flags": self._flags,
+                "rate_q3": self._rate,
+                "scale_kind": self._scale_kind,
+                "lut_kind": self._lut_kind,
+                "lut_id": int(not custom),
+                "lut_version": int(not custom),
+                "components": components,
+                "fine_delta_bits": struct.unpack("<I", struct.pack("<f", self._fine_delta))[0],
+            }
+        }
+        SafeTensors.save(
+            path, tensors, metadata={"ftq.schema": "1", "ftq.manifest": json.dumps(manifest)}, durable=True
+        )
+
+
+class FTQModelLinear(_FTQExecution, WeightOnlyQuantLinear):
+    """Fixed-rate FTQ projection registered with the GPT-QModel checkpoint loader."""
+
+    SUPPORTS_BACKENDS = [BACKEND.FTQ, BACKEND.FTQ_TORCH]
+    SUPPORTS_METHODS = [METHOD.FTQ]
+    SUPPORTS_FORMATS = {FORMAT.FTQ: 100}
+    SUPPORTS_BITS = METHOD_SUPPORTED_BITS[METHOD.FTQ]
+    SUPPORTS_SHARDS = True
+    SUPPORTS_TRAINING = False
+    SUPPORTS_COMPILE_LEVEL = COMPILE_LEVEL.EAGER
+    SUPPORTS_GRAPH_CAPTURE = False
+    SUPPORTS_COMPILE_EAGER_REASON = "FTQ dispatches packed projection kernels outside the compiled graph."
+    SUPPORTS_AUTO_PADDING = False
+    SUPPORTS_IN_FEATURES_DIVISIBLE_BY = [1]
+    SUPPORTS_OUT_FEATURES_DIVISIBLE_BY = [1]
+    SUPPORTS_DEVICES = [DEVICE.CPU, DEVICE.CUDA, DEVICE.ROCM, DEVICE.XPU]
+    SUPPORTS_PLATFORM = [PLATFORM.ALL]
+    SUPPORTS_PACK_DTYPES = [torch.int32]
+    SUPPORTS_ADAPTERS = []
+    SUPPORTS_DTYPES = list(_FLOAT_DTYPES)
+
+    QUANT_TYPE = "ftq"
+    CHECKPOINT_REQUIRED_BUFFERS = ("ftq_payload", "ftq_scales", "ftq_signs_in", "bias")
+    CHECKPOINT_EXACT_DTYPE_BUFFERS = ("bias",)
+    _bands = None
+    signs_out = None
+    _scale_kind = 1
+    _flags = _ROT_IN
+
+    def __init__(
+        self,
+        bits,
+        in_features,
+        out_features,
+        bias=False,
+        *,
+        adapter=None,
+        register_buffers=True,
+        dtype=None,
+        pack_dtype=torch.int32,
+        backend=BACKEND.FTQ,
+        name=None,
+        **kwargs,
+    ):
+        super().__init__(
+            bits=bits,
+            in_features=in_features,
+            out_features=out_features,
+            bias=bias,
+            backend=backend,
+            adapter=adapter,
+            name=name,
+            register_buffers=False,
+            dtype=dtype,
+            pack_dtype=pack_dtype,
+            **kwargs,
+        )
+        self._rate = int(normalize_ftq_bits(bits) * 8)
+        self._padded_rows = _align(out_features, 16)
+        self._padded_cols = _align(in_features, 128)
+        _, fine_bits = _rate_layout(self._rate)
+        self._lut_kind = 2 if fine_bits else 0
+        self._fine_delta = 1 / (1 << fine_bits) if fine_bits else 0.0
+        self._ftq_backend = "torch" if self.backend == BACKEND.FTQ_TORCH else "auto"
+        if register_buffers:
+            byte_count = self._padded_rows * self._padded_cols // 256 * (4 * self._rate)
+            self.register_buffer("ftq_payload", torch.zeros(byte_count, dtype=torch.uint8))
+            self.register_buffer("ftq_scales", torch.zeros(self._padded_rows, dtype=torch.int32))
+            self.register_buffer("ftq_signs_in", torch.zeros(self._padded_cols // 8, dtype=torch.uint8))
+            self.register_buffer("bias", torch.zeros(out_features, dtype=torch.float32) if bias else None)
+
+    @classmethod
+    def checkpoint_tensor_rules(cls, module_config):
+        out_features = int(module_config["out_features"])
+        rows = _align(out_features, 16)
+        cols = _align(int(module_config["in_features"]), 128)
+        rate = int(normalize_ftq_bits(module_config["bits"]) * 8)
+        rules = {
+            "ftq_payload": TensorRule.fixed((rows * cols // 256 * 4 * rate,), (torch.uint8,)),
+            "ftq_scales": TensorRule.fixed((rows,), (torch.int32,)),
+            "ftq_signs_in": TensorRule.fixed((cols // 8,), (torch.uint8,)),
+        }
+        if module_config.get("bias"):
+            rules["bias"] = TensorRule.fixed((out_features,), (torch.float32,))
+        return rules
+
+    @property
+    def payload(self):
+        return self.ftq_payload
+
+    @property
+    def signs_in(self):
+        return self.ftq_signs_in
+
+    @property
+    def _scales_wire(self):
+        return self.ftq_scales
+
+    @property
+    def lut(self):
+        return _model_lut(self._lut_kind, self.payload.device)
+
+    def _weight_to_matrix(self, linear):
+        return linear.weight.T if isinstance(linear, Conv1D) else linear.weight
+
+    @torch.no_grad()
+    def pack_original(self, linear, scales=None, zeros=None, g_idx=None, *, device=None, **kwargs):
+        weight = self._weight_to_matrix(linear)
+        if device is not None:
+            weight = weight.to(device=device)
+        generator = torch.Generator(device="cpu").manual_seed(0x465451)
+        signs = torch.randint(256, (self._padded_cols // 8,), generator=generator, dtype=torch.uint8, device="cpu")
+        rotated = F.pad(weight.float(), (0, self._padded_cols - self.in_features))
+        rotated = hadamard_blocks(rotated * _signs(signs.to(weight.device)), 128)
+        payload, scales, _, _ = _encode_weight(rotated, self._rate, self._ftq_backend)
+        self.register_buffer("ftq_signs_in", signs)
+        self.register_buffer("ftq_payload", payload.cpu())
+        self.register_buffer("ftq_scales", scales.cpu().view(torch.int32))
+        bias = (
+            linear.bias.detach().to(device="cpu", dtype=torch.float32, copy=True) if linear.bias is not None else None
+        )
+        self.register_buffer("bias", bias)
+
+    pack = pack_original
+
+    def effective_weight(self):
+        return self.dequantize_weight()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self._forward(x)
+
+
+@functools.lru_cache(maxsize=None)
+def _model_lut(kind, device):
+    return _builtin_lut(kind, device)
+
+
+class FTQGroupedLinear(ForwardDtypeLockMixin, nn.Module):
+    """Run contiguous routed tokens through a bank of homogeneous FTQ experts.
+
+    Supplying both gate and up banks selects a fused FP32 SiLU-and-multiply
+    epilogue. A separate bank can apply the down projections to that output.
+    """
+
+    def __init__(
+        self,
+        experts: Sequence[FTQLinear | FTQModelLinear],
+        *,
+        up: Sequence[FTQLinear | FTQModelLinear] | None = None,
+        backend: str = "auto",
+    ):
+        super().__init__()
+        _validate_backend(backend)
+        if not experts or (up is not None and len(up) != len(experts)):
+            raise ValueError("FTQ grouped banks must have the same nonzero expert count")
+        all_experts = tuple(experts) + (() if up is None else tuple(up))
+        first = all_experts[0]
+        fields = ("in_features", "out_features", "_rate", "_fine_delta", "_lut_kind", "_scale_kind")
+        reference = tuple(getattr(first, field) for field in fields)
+        for linear in all_experts:
+            if (
+                linear._flags & ~(_CUSTOM_LUT | _ROT_IN)
+                or tuple(getattr(linear, field) for field in fields) != reference
+            ):
+                raise ValueError(
+                    "FTQ grouped banks require fixed-rate experts with matching shape and codebook layout"
+                )
+            if linear.payload.device != first.payload.device:
+                raise ValueError("All FTQ experts must reside on the same device")
+            if (linear.signs_in is None) != (first.signs_in is None) or (
+                first.signs_in is not None and not torch.equal(linear.signs_in, first.signs_in)
+            ):
+                raise ValueError("FTQ grouped experts must share their input rotation")
+        for field, value in zip(fields, reference):
+            setattr(self, field, value)
+        self._gated = up is not None
+        self._experts = len(experts)
+        self._ftq_backend = backend
+        self.register_buffer("payload", torch.stack([m.payload for m in all_experts]))
+        self.register_buffer("signs_in", None if first.signs_in is None else first.signs_in.clone())
+        self.register_buffer("_scales_wire", torch.stack([m._scales_wire for m in all_experts]))
+        self.register_buffer(
+            "_lut_wire", torch.stack([m.lut.view(torch.int16) if self._lut_kind >= 2 else m.lut for m in all_experts])
+        )
+        bias = None
+        if any(m.bias is not None for m in all_experts):
+            bias = torch.stack(
+                [
+                    m.bias
+                    if m.bias is not None
+                    else torch.zeros(self.out_features, device=first.payload.device, dtype=torch.float32)
+                    for m in all_experts
+                ]
+            )
+        self.register_buffer("bias", bias)
+
+    @torch.no_grad()
+    def forward(self, x: torch.Tensor, tokens_per_expert: Sequence[int]) -> torch.Tensor:
+        counts = tuple(tokens_per_expert)
+        if (
+            x.ndim != 2
+            or x.shape[-1] != self.in_features
+            or x.device != self.payload.device
+            or x.dtype not in _FLOAT_DTYPES
+        ):
+            raise ValueError("FTQ grouped input must be a matching two-dimensional FP16, BF16 or FP32 tensor")
+        if (
+            len(counts) != self._experts
+            or any(type(n) is not int or n < 0 for n in counts)
+            or sum(counts) != x.shape[0]
+        ):
+            raise ValueError("FTQ grouped token counts must be nonnegative and sum to the routed token count")
+        if not x.numel():
+            return x.new_empty((0, self.out_features))
+
+        scales = self._scales_wire.view((torch.float16, torch.float32)[self._scale_kind])
+        lut = self._lut_wire.view(torch.float16) if self._lut_kind >= 2 else self._lut_wire
+        native = _native_backend(x.device, self._ftq_backend)
+        if self.signs_in is not None:
+            padded = F.pad(x.float(), (0, self.signs_in.numel() * 8 - self.in_features))
+            activation = hadamard_blocks(padded * _signs(self.signs_in), 128)
+        else:
+            activation = x
+        if native is not None:
+            return native.project(
+                activation,
+                self.payload,
+                scales,
+                lut,
+                self.bias,
+                out_features=self.out_features,
+                rate=self._rate,
+                delta=self._fine_delta or _DEFAULT_FINE_DELTA[_rate_layout(self._rate)[1]],
+                output_dtype=x.dtype,
+                groups=counts,
+                gated=self._gated,
+            )
+
+        def project(bank, tokens):
+            linear = FTQLinear(
+                shape=(self.out_features, activation.shape[-1]),
+                rate_q3=self._rate,
+                payload=self.payload[bank],
+                scales=scales[bank],
+                lut_kind=self._lut_kind,
+                fine_delta=self._fine_delta,
+                lut=lut[bank],
+                flags=_CUSTOM_LUT,
+                bias=None if self.bias is None else self.bias[bank],
+                backend="torch",
+            )
+            return linear(tokens)
+
+        result = []
+        for expert, tokens in enumerate(activation.split(counts)):
+            if tokens.shape[0]:
+                wide = tokens.float()
+                gate = project(expert, wide)
+                if self._gated:
+                    gate = F.silu(gate) * project(expert + self._experts, wide)
+                result.append(gate)
+        return torch.cat(result).to(x.dtype)

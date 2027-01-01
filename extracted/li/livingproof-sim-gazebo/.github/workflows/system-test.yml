@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs closed-loop Gazebo robot trials (Go1, G1, Booster T1) on the selected
+# livingproof-gazebo image and publishes static verification report artifacts
+# (#187, #188, #192). Gazebo is not part of release qualification yet.
+name: Gazebo system test report
+on:
+  workflow_dispatch:
+    inputs:
+      image-ref:
+        description: >-
+          Optional digest-pinned livingproof-gazebo image reference
+          (ghcr.io/<repo>:<x.y.z>@sha256:<64-hex>). Defaults to DEFAULT_IMAGE_REF.
+        required: false
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - '.github/workflows/system-test.yml'
+      - 'system-test/**'
+      - 'tools/verify_system_test_report.py'
+      - 'src/livingproof_sim_gazebo/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'hatch_build.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/system-test.yml'
+      - 'system-test/**'
+      - 'tools/verify_system_test_report.py'
+      - 'src/livingproof_sim_gazebo/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'hatch_build.py'
+concurrency:
+  group: gazebo-system-test-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+env:
+  # Multi-arch (linux/amd64 and linux/arm64) livingproof-gazebo image.
+  DEFAULT_IMAGE_REF: ghcr.io/living-proof-labs/livingproof-gazebo:17.8.3@sha256:758d7fc471f40f08b2da47e7e8857deaefbc59f10f5caeccf5cee1a561f70a6a
+jobs:
+  system-test:
+    name: Gazebo system test (${{ matrix.robot }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        robot: [go1, g1, t1]
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+
+      - name: Build and checksum the Gazebo simulator wheel
+        run: |
+          set -euo pipefail
+          uv build --wheel --out-dir "$RUNNER_TEMP/gazebo-wheel"
+          (cd "$RUNNER_TEMP/gazebo-wheel" && sha256sum *.whl > SHA256SUMS)
+          sha256sum "$RUNNER_TEMP/gazebo-wheel"/*.whl
+
+      - name: Select the requested Gazebo image
+        id: choose-image
+        env:
+          REQUESTED_IMAGE: ${{ github.event.inputs.image-ref }}
+        run: |
+          set -euo pipefail
+          requested="${REQUESTED_IMAGE:-}"
+          requested="${requested#"${requested%%[![:space:]]*}"}"
+          requested="${requested%"${requested##*[![:space:]]}"}"
+          ref="${requested:-$DEFAULT_IMAGE_REF}"
+          if [[ ! "$ref" =~ ^ghcr\.io/[a-z0-9._/-]+:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::image-ref must be a digest-pinned ghcr.io/<repo>:<x.y.z>@sha256:<64-hex> reference." >&2
+            exit 1
+          fi
+          echo "image-ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Pull the selected livingproof-gazebo image
+        id: base-image
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@9d497fffe6d0947873bfd20b4cfe8200e7b862d4 # v17.9.39
+        with:
+          step: load-image
+          image-ref: ${{ steps.choose-image.outputs.image-ref }}
+
+      # Enable include-system-site-packages instead of setting PYTHONPATH so /opt/livingproof
+      # keeps precedence over Ubuntu's python3-protobuf=3.21.12 while exposing gz.math7 and gz.sim8.
+      - name: Overlay the Gazebo simulator wheel onto the image
+        id: image
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@9d497fffe6d0947873bfd20b4cfe8200e7b862d4 # v17.9.39
+        with:
+          step: prepare-image
+          base-image: ${{ steps.base-image.outputs.image }}
+          wheel-dir: ${{ runner.temp }}/gazebo-wheel
+          post-install: |
+            sed -i 's/^include-system-site-packages = .*/include-system-site-packages = true/' /opt/livingproof/pyvenv.cfg
+            grep -q '^include-system-site-packages = true$' /opt/livingproof/pyvenv.cfg
+            /opt/livingproof/bin/python -c "import google.protobuf, gz.math7, gz.sim8; from livingproof_sim import ControlledSimulator, load_sim; sim = load_sim('gazebo'); print('protobuf', google.protobuf.__version__); assert not google.protobuf.__version__.startswith('3.'), google.protobuf.__version__; assert type(sim).__name__ == 'GazeboSimulator'; assert isinstance(sim, ControlledSimulator)"
+
+      - name: Put the image command first on PATH
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@9d497fffe6d0947873bfd20b4cfe8200e7b862d4 # v17.9.39
+        with:
+          step: setup-shim
+          image: ${{ steps.image.outputs.image }}
+
+      - name: Require gazebo simulator in the prepared image
+        id: descriptor
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@9d497fffe6d0947873bfd20b4cfe8200e7b862d4 # v17.9.39
+        with:
+          step: check-image
+          image: ${{ steps.image.outputs.image }}
+          mock: pass
+          sim: gazebo
+
+      - name: Run verify-action with the gazebo simulator and robot
+        id: verify
+        uses: Living-Proof-Labs/verify-action@b4c650de20f615e566fa9422fb3e15a0e525d59a # v2.0.29
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          config: system-test/config.json
+          output: ${{ runner.temp }}/livingproof-results
+          evaluators: system-test/evaluator.json
+          robot: ${{ matrix.robot }}
+          sim: gazebo
+          media: 'true'
+
+      - name: Save the verification results
+        id: results
+        if: ${{ !cancelled() && steps.verify.outputs.run_id != '' }}
+        uses: Living-Proof-Labs/livingproof-results-github-actions@a9ce24f5ecc2ee7902aaf9cc8b2f444235ecd23b # v4.8.18
+        with:
+          source: ${{ runner.temp }}/livingproof-results
+          run-id: ${{ steps.verify.outputs.run_id }}
+          retention-days: 14
+
+      - name: Assemble and upload the single Gazebo system-test report
+        id: report
+        if: ${{ !cancelled() && steps.results.outputs.artifact-id != '' }}
+        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        with:
+          target: ${{ github.repository }}#${{ steps.results.outputs.artifact-id }}
+          output: ${{ runner.temp }}/livingproof-report
+          artifact-name: gazebo-system-test-report-${{ matrix.robot }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+
+      - name: Verify report output and record summary
+        if: ${{ !cancelled() }}
+        env:
+          EXPECTED_ROBOT: ${{ matrix.robot }}
+          IMAGE_REF: ${{ steps.choose-image.outputs.image-ref }}
+          WHEEL_NAME: ${{ steps.image.outputs.wheel-name }}
+          WHEEL_SHA256: ${{ steps.image.outputs.wheel-sha256 }}
+          VERIFIER_VERSION: ${{ steps.descriptor.outputs.verifier-version }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          RUN_ID: ${{ steps.verify.outputs.run_id }}
+          RUN_JSON: ${{ steps.verify.outputs.run_json }}
+          VERDICT: ${{ steps.verify.outputs.verdict }}
+          REPORT_DIR: ${{ runner.temp }}/livingproof-report
+          REPORT_ARTIFACT: gazebo-system-test-report-${{ matrix.robot }}-${{ github.run_id }}-${{ github.run_attempt }}
+          RESULTS_ARTIFACT_ID: ${{ steps.results.outputs.artifact-id }}
+        run: python3 tools/verify_system_test_report.py

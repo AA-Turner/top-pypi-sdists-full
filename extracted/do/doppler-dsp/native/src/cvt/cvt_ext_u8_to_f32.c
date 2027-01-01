@@ -61,6 +61,8 @@ U8ToF32Obj_init (U8ToF32Object *self, PyObject *args, PyObject *kwds)
   self->handle = dp_u8_to_f32_create (mode);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_MemoryError, "dp_u8_to_f32_create returned NULL");
       return -1;
     }
@@ -72,7 +74,7 @@ U8ToF32Obj_reset (U8ToF32Object *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "U8ToF32 is destroyed");
       return NULL;
     }
   dp_u8_to_f32_reset (self->handle);
@@ -84,7 +86,7 @@ U8ToF32_step (U8ToF32Object *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "U8ToF32 is destroyed");
       return NULL;
     }
   int x_raw = 0;
@@ -100,7 +102,7 @@ U8ToF32_step (U8ToF32Object *self, PyObject *args)
   uint8_t x = (uint8_t)x_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "U8ToF32 is destroyed");
       return NULL;
     }
   float y = dp_u8_to_f32_step (self->handle, x);
@@ -112,7 +114,7 @@ U8ToF32_steps (U8ToF32Object *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "U8ToF32 is destroyed");
       return NULL;
     }
   static char *kwlist[] = { "x", "out", NULL };
@@ -164,7 +166,7 @@ U8ToF32_steps (U8ToF32Object *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (in_arr);
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "U8ToF32 is destroyed");
           return NULL;
         }
       dp_u8_to_f32_steps (self->handle, (const uint8_t *)PyArray_DATA (in_arr),
@@ -185,7 +187,7 @@ U8ToF32_steps (U8ToF32Object *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (in_arr);
       Py_DECREF (out_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "U8ToF32 is destroyed");
       return NULL;
     }
   dp_u8_to_f32_steps (self->handle, (const uint8_t *)PyArray_DATA (in_arr),

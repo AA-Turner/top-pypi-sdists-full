@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from coord.models import Board, IntegrationSurface, TrancheRow
 
 from coord import sql
-from coord.audit import record_audit
+from coord.audit import query_audit_log, record_audit
 # #2704: recognized (not required) — only `coord.github_ops.get_branch_sha`'s
 # opt-in `raise_on_transient=True` path raises this. A `gh_ops` stand-in that
 # doesn't support the kwarg (e.g. `coord.gate_snapshot.GateSnapshot`, whose
@@ -39,7 +39,19 @@ from coord.audit import record_audit
 # #4330: `GhBranchNotFoundError`/`is_confirmed_branch_gone_error` are the
 # CONFIRMED-permanent counterpart — recognized the same opt-in way, via
 # `get_branch_sha`'s independent `raise_on_confirmed_absent` kwarg.
-from coord.github_ops import GhBranchNotFoundError, GhTransientError, is_confirmed_branch_gone_error
+#
+# #4511: `GhBranchUpdateRaceError`/`GhBranchUpdateConflictError` are
+# `attempt_mechanical_checks_stale_rebase`'s own opt-in recognition of
+# `update_pr_branch`'s two typed failures — same reasoning, a `gh_ops`
+# stand-in that doesn't raise either (a stub predating #4511) just produces
+# the generic error outcome below.
+from coord.github_ops import (
+    GhBranchNotFoundError,
+    GhBranchUpdateConflictError,
+    GhBranchUpdateRaceError,
+    GhTransientError,
+    is_confirmed_branch_gone_error,
+)
 from coord.ci_store import (
     CheckRun,
     CiCheckSummary,
@@ -80,6 +92,7 @@ from coord.state import (
     comment_on_issue,
     dismiss_drive_escalation,
     get_merge_reservation,
+    is_baseline_red_confirmed_skip,
     load_ride_along_for_anchor,
     record_uat_verdict,
     release_merge_reservation,
@@ -2901,6 +2914,27 @@ SMOKE_UNKNOWN = "unknown"
 SMOKE_BASELINE_RED_BLOCKED = "baseline_red_blocked"
 SMOKE_FAILED = "failed"
 
+# #4532: a new kind alongside SMOKE_OK/SMOKE_MISSING/SMOKE_STALE/
+# SMOKE_UNKNOWN/SMOKE_BASELINE_RED_BLOCKED/SMOKE_FAILED above —
+# SMOKE_BASELINE_RED_INCONCLUSIVE. A fresh `baseline_red`-confirmed skip
+# (#2170) BELOW the #3386 streak limit used to fall straight through to
+# SMOKE_OK: "the branch is not at fault" got read as "the branch passed",
+# which is not the same claim. A baseline-red classification proves the
+# TEST MACHINE's own merge-base is red — it proves nothing about the
+# branch, favorable or not, and a branch that genuinely broke something can
+# sit behind it unnoticed (claude-coordinator#4511/#4523: two real
+# branch-owned failures were followed by a baseline-red leg whose "skipped"
+# verdict read as an unqualified pass, and Review dispatched on a branch
+# that was still broken). This kind keeps the gate CLOSED (``ok=False``)
+# without claiming a failure either — the merge/review gates hold for a
+# genuine verdict, and `coord.smoke.dispatch_pending_smoke` treats it as
+# re-dispatchable (mirroring :data:`SMOKE_STALE`), preferring a machine
+# other than the one that just returned red. Only once the streak exceeds
+# `coord.state.BASELINE_RED_STREAK_LIMIT` does this escalate to the harder
+# :data:`SMOKE_BASELINE_RED_BLOCKED` refusal, which surfaces the repo-wide
+# problem to a human instead of retrying forever.
+SMOKE_BASELINE_RED_INCONCLUSIVE = "baseline_red_inconclusive"
+
 
 def _short_sha(sha: str | None) -> str:
     """7-char display form of *sha*, or ``"unknown"`` when it isn't known."""
@@ -2945,6 +2979,7 @@ class SmokeVerdictStatus:
 
     ok: bool
     kind: str  # SMOKE_OK | SMOKE_MISSING | SMOKE_STALE | SMOKE_UNKNOWN | SMOKE_FAILED
+    # | SMOKE_BASELINE_RED_BLOCKED | SMOKE_BASELINE_RED_INCONCLUSIVE
     assignment_id: str | None = None
     anchor: str | None = None  # "base" | "branch" | "run" (SMOKE_STALE/SMOKE_UNKNOWN only)
     recorded_sha: str | None = None
@@ -2982,6 +3017,8 @@ class SmokeVerdictStatus:
                 f"{self.baseline_red_streak} consecutive baseline-red "
                 "classifications — merge base needs fixing (#3386)"
             )
+        if self.kind == SMOKE_BASELINE_RED_INCONCLUSIVE:
+            return "test verdict inconclusive (baseline-red — #4532)"
         if self.kind == SMOKE_STALE:
             if self.anchor == "run":
                 return (
@@ -3027,6 +3064,21 @@ class SmokeVerdictStatus:
                 "baseline-red (#2170) classifications on this repo with no "
                 "genuine passed verdict in between — the merge base itself "
                 "needs fixing, not another branch (#3386)"
+            )
+        if self.kind == SMOKE_BASELINE_RED_INCONCLUSIVE:
+            # #4532: distinct from SMOKE_BASELINE_RED_BLOCKED's message
+            # above — this is NOT yet a repo-wide refusal, just a verdict
+            # that proved nothing about the branch. Never rendered as
+            # "passed": `coord gates`/`coord merge --plan` only print that
+            # word on `ok=True`, which this deliberately is not.
+            aid = self.assignment_id or "<assignment>"
+            return (
+                "smoke test is INCONCLUSIVE: the only verdict recorded is a "
+                "baseline-red (#2170) classification — this Test machine's "
+                "own merge-base is red, which proves nothing about the "
+                "branch (#4532). Re-dispatch Test on a machine with a "
+                "healthy baseline, or once a real result lands, `coord "
+                f"test {aid} --passed`"
             )
         if self.kind == SMOKE_STALE:
             aid = self.assignment_id or "<assignment>"
@@ -5524,17 +5576,20 @@ def evaluate_smoke_verdict(
         # this classification already asserts — item 3's streak bound is
         # what covers a chronically-moving red base instead.
         test_confirmation = getattr(a, "test_confirmation", None)
-        # "baseline_red" / "ci_and_worker" mirror `coord.confirm_test.
-        # TEST_CONFIRMATION_BASELINE_RED` / `TEST_CONFIRMATION_CI_AND_WORKER`
-        # — kept as literals (not an import) to avoid a module-level import
-        # of `coord.confirm_test`, which imports `coord.revalidate`, which
-        # imports THIS module. Pinned against drift by
-        # `tests/test_merge_queue.py::TestStaleSmokeVerdictReporting::
-        # test_literal_matches_the_canonical_confirm_test_constant` (and its
-        # `ci_and_worker` sibling).
-        is_baseline_red_skip = (
-            test_state == "skipped" and test_confirmation == "baseline_red"
-        )
+        # #4532: routed through `coord.state.is_baseline_red_confirmed_skip`
+        # — the same predicate `coord.review.bulk_review_eligibility_
+        # blockers` and `coord.gates` use — rather than a second inline
+        # copy of the same two-field check, so they can never drift apart
+        # on what counts as this #2170 bypass shape. `coord.state` is
+        # already imported above; no cycle to avoid here (unlike the
+        # "ci_and_worker" sibling just below, which mirrors `coord.
+        # confirm_test.TEST_CONFIRMATION_CI_AND_WORKER` as a literal
+        # specifically to avoid importing `coord.confirm_test`, which
+        # imports `coord.revalidate`, which imports THIS module). Pinned
+        # against drift by `tests/test_merge_queue.py::
+        # TestStaleSmokeVerdictReporting::
+        # test_literal_matches_the_canonical_confirm_test_constant`.
+        is_baseline_red_skip = is_baseline_red_confirmed_skip(test_state, test_confirmation)
         # #3673 review round 1: a `skipped` verdict recorded by
         # `coord.smoke._gate_covered_by_ci_and_worker_run` is NOT the #1732
         # structural claim either — it is pinned to the exact `test_head_sha`
@@ -5572,6 +5627,25 @@ def evaluate_smoke_verdict(
                     assignment_id=getattr(a, "assignment_id", None),
                     baseline_red_streak=baseline_red_streak(repo_for_streak),
                 )
+            # #4532: NOT past the streak limit, but still not a pass —
+            # falling through to the branch-content check below (and, on a
+            # byte-identical branch, straight to SMOKE_OK) is the actual
+            # defect: a baseline-red classification proves only that THIS
+            # machine's own merge-base is red, nothing about the branch.
+            # claude-coordinator#4511/#4523: two genuine branch-owned Test
+            # failures were followed by a baseline-red leg on the SAME SHA,
+            # whose "skipped" verdict then read as an unqualified pass and
+            # Review dispatched on a branch that was still broken. Returning
+            # here — before the content check — keeps the gate CLOSED
+            # without claiming the branch failed either;
+            # `coord.smoke.dispatch_pending_smoke`/`_test_verdict_is_stale`
+            # treat this kind as re-dispatchable, preferring a different
+            # machine (#4532 item 3) over the one that just returned red.
+            return SmokeVerdictStatus(
+                ok=False,
+                kind=SMOKE_BASELINE_RED_INCONCLUSIVE,
+                assignment_id=getattr(a, "assignment_id", None),
+            )
 
         base_move_spare_reason: str | None = None
         test_base_sha = getattr(a, "test_base_sha", None)
@@ -5666,6 +5740,19 @@ def evaluate_smoke_verdict(
                         "branch head unchanged since test — no rebase, "
                         "base move alone does not stale (#3443)",
                     )
+                elif _mechanical_update_carries_verdict(
+                    entry, getattr(a, "test_patch_id", None),
+                    current_branch_sha, gh_ops,
+                ):
+                    # #4511: the head moved only through coord's own
+                    # mechanical branch update, and the patch-id still
+                    # matches what was tested. Not stale — but deliberately
+                    # WITHOUT a `spared_reason`: that field also spares CI
+                    # staleness (`_ci_checks_are_stale`), and green CI on
+                    # this new head is the evidence that stands in for
+                    # re-testing against the new base, so it must stay a
+                    # live, timestamp-checked gate.
+                    spared = True
                 else:
                     # #1738/#1778/#1847: the base moved AND the branch head
                     # also moved (or couldn't be confirmed unchanged), but a
@@ -6021,6 +6108,330 @@ def ci_revalidation_candidates(
         if status == PLAN_BLOCKED and (reason or "").startswith(CI_STALE_PREFIX):
             out.append(entry)
     return out
+
+
+# ── #4511: mechanical (no-worker) branch update for a checks_stale row ──────
+#
+# `coord.github_ops.update_pr_branch` is the API behind the "Update branch"
+# button / `gh pr update-branch --rebase` — the exact manual remedy an
+# operator ran by hand for quadraui#4046/#3958/#3959/#4002 before this
+# existed. Both existing stale-rebase dispatch sites
+# (`coord.commands.drive_queue._run_auto_revalidate_checks_stale`,
+# `coord.notify`'s `merge_gate_checks_stale` arm) call
+# :func:`attempt_mechanical_checks_stale_rebase` FIRST, and only fall back to
+# the `claude -p` worker (`coord.conflict_fix.dispatch_conflict_fix(...,
+# stale_rebase=True)`) on a confirmed conflict — that worker's own briefing
+# only ever pushes a byte-identical, patch-id-verified rebase anyway, so
+# there is nothing left for it to do that this couldn't already do for free
+# except resolve an actual conflict.
+#
+# The review verdict carries forward through #1475's patch-id compare alone
+# (`has_approved_review`): a content-preserving update leaves the patch-id
+# unchanged. The Test verdict needs one more step, because #1479 also stales
+# it when the merge base moves and the branch head moved with it — which a
+# mechanical update always does. `evaluate_smoke_verdict` therefore looks the
+# new head up in this module's own attempt ledger
+# (`mechanical_update_record_for_head`): when coord's own update produced it
+# and the patch-id still matches what was tested, the base move does not
+# stale the verdict, and the merge queue's CI gate — green, fresh CI on the
+# new head — is what re-checks the new base. A content-DIFFERENT update gets
+# no such carry: the patch-id compare fails and the existing staleness rules
+# re-block exactly as for any other content change. `branch_head_sha`/
+# `branch_patch_id` are transient fields, recomputed from GitHub on every
+# real evaluation, never persisted (see `QueuedMerge.branch_head_sha`'s own
+# field comment).
+
+MECHANICAL_REBASE_UPDATED = "updated"
+MECHANICAL_REBASE_DIVERGED = "diverged"
+MECHANICAL_REBASE_CONFLICT = "conflict"
+MECHANICAL_REBASE_RACE = "race"
+MECHANICAL_REBASE_ERROR = "error"
+MECHANICAL_REBASE_UNAVAILABLE = "unavailable"
+
+# #4511: the durable record `mechanical_rebase_attempts` reads back. Written
+# by `attempt_mechanical_checks_stale_rebase` for every outcome EXCEPT
+# `MECHANICAL_REBASE_UNAVAILABLE` (never attempted — no GitHub call was
+# made, so it must not count against the cap). `tier="business"`
+# deliberately, not `"operational"`: unlike this module's other daemon-tick
+# housekeeping audit rows, a cap-enforcement ledger must never silently
+# vanish when an operator has set `audit.level: business` (`record_audit`
+# drops `operational`-tier rows in that mode) or run `coord housekeeping`'s
+# operational-retention sweep — either would quietly reopen the very
+# unlimited-restart loop this ledger exists to bound.
+MECHANICAL_REBASE_EVENT_TYPE = "merge_checks_stale_mechanical_update"
+
+# Seconds to wait before each post-update read-back of the branch head in
+# `attempt_mechanical_checks_stale_rebase` (the first read is immediate).
+MECHANICAL_REBASE_READBACK_DELAYS: tuple[float, ...] = (0.0, 2.0, 4.0)
+
+
+@dataclass
+class MechanicalRebaseResult:
+    """The outcome of one :func:`attempt_mechanical_checks_stale_rebase`
+    call (#4511) — one of the ``MECHANICAL_REBASE_*`` constants above, plus
+    whatever SHAs/patch-ids were confirmed, for the caller's own logging and
+    audit detail. ``detail`` carries the raw `gh` failure text for a
+    non-success outcome; ``""`` on success.
+    """
+
+    outcome: str
+    old_branch_head_sha: str | None = None
+    new_branch_head_sha: str | None = None
+    old_patch_id: str | None = None
+    new_patch_id: str | None = None
+    detail: str = ""
+
+
+def mechanical_rebase_attempts(assignment_id: str | None) -> int:
+    """Count of #4511 mechanical update attempts
+    :func:`attempt_mechanical_checks_stale_rebase` has made for
+    *assignment_id*, regardless of outcome — the mechanical-path analogue of
+    :func:`coord.conflict_fix.count_stale_rebase_attempts`.
+
+    A mechanical attempt creates no board assignment, so it cannot be
+    counted the way that function counts conflict-fix dispatches; this reads
+    the durable :data:`MECHANICAL_REBASE_EVENT_TYPE` audit trail
+    :func:`attempt_mechanical_checks_stale_rebase` itself writes instead.
+    Both dispatch sites add this to ``count_stale_rebase_attempts``'s own
+    count under the SAME ``MAX_STALE_REBASE_RACE_ATTEMPTS`` ceiling (#4511's
+    own acceptance: "mechanical updates count toward the stale-rebase
+    attempt cap") — a busy base that keeps outrunning one entry's CI must
+    not be able to restart it, mechanically, without limit, any more than it
+    could via the worker.
+    """
+    return len(_mechanical_rebase_records(assignment_id))
+
+
+def _mechanical_rebase_records(assignment_id: str | None) -> list[dict]:
+    """Every :data:`MECHANICAL_REBASE_EVENT_TYPE` audit row for
+    *assignment_id*, newest first; ``[]`` when there is none or the audit
+    log cannot be read."""
+    if not assignment_id:
+        return []
+    try:
+        return list(query_audit_log(
+            event_type=MECHANICAL_REBASE_EVENT_TYPE, assignment_id=assignment_id,
+        )["entries"])
+    except Exception:  # noqa: BLE001 — an unreadable ledger is "no record"
+        return []
+
+
+def last_mechanical_rebase_attempt_at(assignment_id: str | None) -> float | None:
+    """Timestamp of the most recent recorded mechanical update attempt for
+    *assignment_id*, or ``None`` — the mechanical-path input to the
+    stale-rebase settle-window debounce (``coord.notify.
+    stale_rebase_debounced``)."""
+    stamps = [
+        float(r["ts"]) for r in _mechanical_rebase_records(assignment_id)
+        if r.get("ts") is not None
+    ]
+    return max(stamps) if stamps else None
+
+
+def mechanical_update_record_for_head(
+    assignment_id: str | None, head_sha: str | None,
+) -> dict | None:
+    """The ``details`` of the recorded :data:`MECHANICAL_REBASE_UPDATED`
+    attempt that produced *head_sha* for *assignment_id*, or ``None`` when
+    no such update by coord itself is on record."""
+    if not head_sha:
+        return None
+    for row in _mechanical_rebase_records(assignment_id):
+        details = row.get("details") or {}
+        if (
+            details.get("outcome") == MECHANICAL_REBASE_UPDATED
+            and details.get("new_branch_head_sha") == head_sha
+        ):
+            return details
+    return None
+
+
+def _mechanical_update_carries_verdict(
+    entry: "QueuedMerge",
+    recorded_patch_id: str | None,
+    current_branch_sha: str | None,
+    gh_ops: "GhOps | None",
+) -> bool:
+    """True when *entry*'s branch head is *current_branch_sha* only because
+    coord's own content-identical mechanical update put it there, and the
+    branch's live patch-id still equals *recorded_patch_id* — the patch-id a
+    Test verdict was recorded against.
+
+    That combination means the tested diff is unchanged and only the base
+    under it moved; the merge queue's CI gate then requires green, fresh CI
+    on the new head before merging, which is what re-checks the new base.
+    A ``checks_stale`` row (the only thing the mechanical update runs for)
+    always has CI configured, so that gate is never absent here.
+    """
+    if recorded_patch_id is None or current_branch_sha is None:
+        return False
+    if mechanical_update_record_for_head(
+        getattr(entry, "assignment_id", None), current_branch_sha,
+    ) is None:
+        return False
+    current_patch_id = getattr(entry, "branch_patch_id", None)
+    if current_patch_id is None:
+        current_patch_id = _backfill_branch_patch_id(entry, gh_ops)
+    return current_patch_id is not None and current_patch_id == recorded_patch_id
+
+
+def _record_mechanical_rebase_attempt(
+    entry: "QueuedMerge", result: MechanicalRebaseResult, *, actor: str,
+) -> None:
+    record_audit(
+        tier="business", category="merge",
+        event_type=MECHANICAL_REBASE_EVENT_TYPE,
+        actor=actor,
+        summary=(
+            f"mechanical branch update ({result.outcome}): "
+            f"{entry.repo_name} #{entry.issue_number} ({entry.branch})"
+        ),
+        repo=entry.repo_name, issue=entry.issue_number,
+        assignment_id=entry.assignment_id,
+        details={
+            "pr_number": entry.pr_number,
+            "outcome": result.outcome,
+            "old_branch_head_sha": result.old_branch_head_sha,
+            "new_branch_head_sha": result.new_branch_head_sha,
+            "old_patch_id": result.old_patch_id,
+            "new_patch_id": result.new_patch_id,
+        },
+    )
+
+
+def attempt_mechanical_checks_stale_rebase(
+    entry: "QueuedMerge", gh_ops: "GhOps | None", *, actor: str = "drive-queue-tick",
+) -> MechanicalRebaseResult:
+    """Try GitHub's own mechanical branch update for *entry* (#4511) before
+    a caller falls back to the stale-rebase conflict-fix worker.
+
+    Reads *entry*'s branch head LIVE (:func:`live_anchor_entry`) immediately
+    before issuing the update, so the SHA passed as *expected_head_sha* is
+    as fresh as this call can make it — closing the race window as tightly
+    as possible, though not eliminating it: GitHub's own check (not a
+    second read here) is what actually makes a push landing in that window
+    fail the call (:data:`MECHANICAL_REBASE_RACE`) instead of silently
+    racing it.
+
+    On a clean update, re-anchors *entry* LIVE again — never trusting the
+    mutation's own response for the new head (see :func:`coord.github_ops.
+    update_pr_branch`'s docstring: confirmed live to still report the
+    PRE-update SHA) — and compares the patch-id before and after to decide
+    :data:`MECHANICAL_REBASE_UPDATED` (content-identical: the existing
+    review/Test verdicts already cover it) from
+    :data:`MECHANICAL_REBASE_DIVERGED` (content changed, or the patch-id
+    couldn't be confirmed either way: the existing staleness rules decide,
+    unaided). A re-anchor that reports the SAME head as before the update —
+    despite no exception — is treated as :data:`MECHANICAL_REBASE_ERROR`:
+    a clean response only proves GitHub accepted the request, never that
+    anything actually moved (epic #2096).
+
+    Every outcome GitHub actually evaluated is recorded via
+    :func:`_record_mechanical_rebase_attempt` before returning, so
+    :func:`mechanical_rebase_attempts` sees it regardless of which of this
+    function's callers made the attempt. Two outcomes are not recorded:
+    :data:`MECHANICAL_REBASE_UNAVAILABLE` (no GitHub call was made) and an
+    :data:`MECHANICAL_REBASE_ERROR` caused by a confirmed-transient `gh`
+    failure (:class:`~coord.github_ops.GhTransientError`) — the row is left
+    for the next tick without spending the attempt cap.
+    """
+    if (
+        gh_ops is None
+        or not entry.repo_github
+        or not entry.pr_number
+        or not entry.branch
+        or not entry.target_branch
+    ):
+        return MechanicalRebaseResult(
+            outcome=MECHANICAL_REBASE_UNAVAILABLE,
+            detail="entry is missing repo/PR/branch/target_branch",
+        )
+    update_fn = getattr(gh_ops, "update_pr_branch", None)
+    if update_fn is None:
+        return MechanicalRebaseResult(
+            outcome=MECHANICAL_REBASE_UNAVAILABLE,
+            detail="gh_ops has no update_pr_branch support",
+        )
+
+    live_anchor_entry(entry, gh_ops)
+    old_sha = entry.branch_head_sha
+    old_patch_id = entry.branch_patch_id
+    if not old_sha:
+        return MechanicalRebaseResult(
+            outcome=MECHANICAL_REBASE_UNAVAILABLE,
+            old_patch_id=old_patch_id,
+            detail=str(entry.branch_head_probe_error or "branch head unknown"),
+        )
+
+    merge_method = "rebase"
+    allows_rebase_fn = getattr(gh_ops, "repo_allows_rebase_merge", None)
+    if allows_rebase_fn is not None:
+        try:
+            if allows_rebase_fn(entry.repo_github) is False:
+                merge_method = "merge"
+        except Exception:  # noqa: BLE001 — fail toward the common case (rebase)
+            pass
+
+    try:
+        update_fn(
+            entry.repo_github, entry.pr_number,
+            expected_head_sha=old_sha, merge_method=merge_method,
+        )
+    except Exception as exc:  # noqa: BLE001 — classified below, always recorded
+        if isinstance(exc, GhBranchUpdateRaceError):
+            outcome = MECHANICAL_REBASE_RACE
+        elif isinstance(exc, GhBranchUpdateConflictError):
+            outcome = MECHANICAL_REBASE_CONFLICT
+        else:
+            outcome = MECHANICAL_REBASE_ERROR
+        result = MechanicalRebaseResult(
+            outcome=outcome, old_branch_head_sha=old_sha, old_patch_id=old_patch_id,
+            detail=str(exc),
+        )
+        # A confirmed-transient failure (rate limit, network, auth blip) is
+        # not an attempt GitHub ever evaluated — leave it off the ledger so
+        # it neither spends the attempt cap nor starts the settle window.
+        if not isinstance(exc, GhTransientError):
+            _record_mechanical_rebase_attempt(entry, result, actor=actor)
+        return result
+
+    # GitHub may apply the accepted update asynchronously, so a read-back
+    # taken immediately can still see the old head: re-read a few times
+    # before concluding nothing moved.
+    for delay in MECHANICAL_REBASE_READBACK_DELAYS:
+        if delay:
+            time.sleep(delay)
+        live_anchor_entry(entry, gh_ops)
+        if entry.branch_head_sha and entry.branch_head_sha != old_sha:
+            break
+    new_sha = entry.branch_head_sha
+    new_patch_id = entry.branch_patch_id
+    if not new_sha or new_sha == old_sha:
+        result = MechanicalRebaseResult(
+            outcome=MECHANICAL_REBASE_ERROR,
+            old_branch_head_sha=old_sha, new_branch_head_sha=new_sha,
+            old_patch_id=old_patch_id, new_patch_id=new_patch_id,
+            detail="update reported success but the branch head did not change",
+        )
+        _record_mechanical_rebase_attempt(entry, result, actor=actor)
+        return result
+
+    outcome = (
+        MECHANICAL_REBASE_UPDATED
+        if (
+            old_patch_id is not None
+            and new_patch_id is not None
+            and old_patch_id == new_patch_id
+        )
+        else MECHANICAL_REBASE_DIVERGED
+    )
+    result = MechanicalRebaseResult(
+        outcome=outcome,
+        old_branch_head_sha=old_sha, new_branch_head_sha=new_sha,
+        old_patch_id=old_patch_id, new_patch_id=new_patch_id,
+    )
+    _record_mechanical_rebase_attempt(entry, result, actor=actor)
+    return result
 
 
 # Stored error strings that only reflect the gate state *at the moment a
@@ -6763,6 +7174,37 @@ class GhOps(Protocol):
         #2164, same clearing sweep — enumerates ``tests/acceptance/ms-*/``
         to find the manifest that maps a given issue. Optional on stub
         ``GhOps`` implementations.
+        """
+        ...
+
+    def update_pr_branch(
+        self, repo: str, pr_number: int, *, expected_head_sha: str, merge_method: str = "rebase",
+    ) -> None:
+        """Ask GitHub to rebase/merge PR *pr_number*'s branch onto its
+        current base, guarded by *expected_head_sha* (#4511).
+
+        Used by :func:`attempt_mechanical_checks_stale_rebase` as the
+        no-worker remedy for a ``checks_stale`` entry, tried before falling
+        back to the stale-rebase conflict-fix worker. Optional on stub
+        ``GhOps`` implementations, same contract as
+        :meth:`branch_has_merge_commit`: callers detect support via
+        ``getattr(gh_ops, "update_pr_branch", None)`` and treat a missing
+        method as :data:`MECHANICAL_REBASE_UNAVAILABLE` — a test stub
+        predating #4511 falls straight back to the worker, unchanged from
+        before this existed.
+        """
+        ...
+
+    def repo_allows_rebase_merge(self, repo: str) -> bool | None:
+        """True when *repo* permits a rebase-merge, ``False`` when its
+        branch protection requires a merge commit instead, ``None`` when
+        unknown (#4511).
+
+        Used by :func:`attempt_mechanical_checks_stale_rebase` to pick
+        :meth:`update_pr_branch`'s *merge_method*. Optional on stub ``GhOps``
+        implementations, same contract as :meth:`update_pr_branch`: a
+        missing method is treated as ``None`` (attempt ``"rebase"``, the
+        default every repo without an opinion already gets).
         """
         ...
 

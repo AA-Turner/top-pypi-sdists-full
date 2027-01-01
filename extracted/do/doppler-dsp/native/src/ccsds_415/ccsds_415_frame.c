@@ -5,7 +5,9 @@
  * description, which knows nothing about CCSDS.
  */
 #include "doppler/ccsds/ccsds_415_frame.h"
+#include "doppler/dp_once.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* `v`'s low `n` bits into `out`, one a byte, most significant first: the
@@ -81,8 +83,7 @@ dp_ccsds_415_frame_desc (dp_ccsds_415_frame_t           *f,
   put_bits (h + 4, 0u, 2);       /* spare 00     */
   put_bits (h + 6, c->scid, 10); /* scid         */
   put_bits (h + 16, c->vcid, 6); /* vcid         */
-  put_bits (h + 22, (unsigned)(5u + data_octets + 2u - 1u), 10); /* len */
-  put_bits (h + 32, c->seq, 8); /* seq          */
+  put_bits (h + 32, c->seq, 8);  /* seq          */
 
   dp_wfm_frame_desc_t *d = &f->desc;
   dp_wfm_seq_t         acq, data;
@@ -102,13 +103,18 @@ dp_ccsds_415_frame_desc (dp_ccsds_415_frame_t           *f,
         && add_literal (d, "spare", h + 4, 2, 1) >= 0
         && add_literal (d, "scid", h + 6, 10, 1) >= 0
         && add_literal (d, "vcid", h + 16, 6, 1) >= 0
-        && add_literal (d, "length", h + 22, 10, 1) >= 0
+        && dp_wfm_frame_add_derived (d, "length", 10) >= 0
         && add_literal (d, "seq", h + 32, 8, 1) >= 0
         && dp_wfm_frame_add_field (d, "data", &data, 1) >= 0
         && dp_wfm_frame_add_derived (d, "fecf", 16) >= 0
         /* the FECF covers the header and the data field (§4.1.4.1.2) */
         && dp_wfm_frame_add_stage (d, DP_WFM_STAGE_CRC16, "version", "fecf")
-               >= 0;
+               >= 0
+        /* the transfer frame's octets, minus one (§4.1.2.7.2) */
+        && dp_wfm_frame_set_count (d, "length", "version", "fecf", 8, -1) == 0
+        /* 00 in every frame (§4.1.2.2.2, §4.1.2.4.2) */
+        && dp_wfm_frame_set_fixed (d, "version") == 0
+        && dp_wfm_frame_set_fixed (d, "spare") == 0;
   if (!ok)
     {
       /* every field fits DP_WFM_FRAME_MAX_FIELDS and every name is new, so
@@ -119,6 +125,28 @@ dp_ccsds_415_frame_desc (dp_ccsds_415_frame_t           *f,
       return -1;
     }
   return 0;
+}
+
+/* The shared description, and the bits it borrows, in one struct that never
+   moves. */
+static dp_ccsds_415_frame_t default_frame;
+static dp_once_t            default_once = DP_ONCE_INIT;
+
+static void
+default_build (void)
+{
+  /* The defaults and the shortest frame are inside every bound. */
+  if (dp_ccsds_415_frame_desc (&default_frame, NULL, DP_CCSDS_415_DATA_MIN,
+                               NULL)
+      != 0)
+    abort ();
+}
+
+const dp_wfm_frame_desc_t *
+dp_ccsds_415_frame_default (void)
+{
+  dp_once (&default_once, default_build);
+  return &default_frame.desc;
 }
 
 size_t

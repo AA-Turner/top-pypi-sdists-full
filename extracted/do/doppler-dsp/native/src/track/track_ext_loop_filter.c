@@ -52,6 +52,8 @@ LoopFilterObj_init (LoopFilterObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_loop_filter_create (bn, zeta, t);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "bn must be >= 0, zeta > 0 and t > 0, and all three "
                        "finite, whose loop gains come out finite");
@@ -65,7 +67,7 @@ LoopFilter_step (LoopFilterObject *self, PyObject *args)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   double x;
@@ -73,7 +75,7 @@ LoopFilter_step (LoopFilterObject *self, PyObject *args)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   double y = dp_loop_filter_step (self->handle, x);
@@ -85,7 +87,7 @@ LoopFilter_steps (LoopFilterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   static char *kwlist[] = { "x", "out", NULL };
@@ -137,7 +139,7 @@ LoopFilter_steps (LoopFilterObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (in_arr);
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
           return NULL;
         }
       dp_loop_filter_steps (self->handle,
@@ -159,7 +161,7 @@ LoopFilter_steps (LoopFilterObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (in_arr);
       Py_DECREF (out_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   dp_loop_filter_steps (self->handle, (const double *)PyArray_DATA (in_arr),
@@ -176,7 +178,7 @@ LoopFilterObj_configure (LoopFilterObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "bn", "zeta", "t", NULL };
@@ -188,7 +190,7 @@ LoopFilterObj_configure (LoopFilterObject *self, PyObject *args,
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   int _rc = dp_loop_filter_configure (self->handle, bn, zeta, t);
@@ -206,12 +208,12 @@ LoopFilterObj_reset (LoopFilterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   dp_loop_filter_reset (self->handle);
@@ -224,7 +226,7 @@ LoopFilterObj_state_bytes (LoopFilterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_loop_filter_state_bytes (self->handle));
@@ -235,7 +237,7 @@ LoopFilterObj_get_state (LoopFilterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   size_t    _n = dp_loop_filter_state_bytes (self->handle);
@@ -251,7 +253,7 @@ LoopFilterObj_set_state (LoopFilterObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -259,10 +261,14 @@ LoopFilterObj_set_state (LoopFilterObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_loop_filter_state_bytes (self->handle))
+  size_t _need = dp_loop_filter_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_loop_filter_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -277,7 +283,7 @@ LoopFilter_getprop_kp (LoopFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->kp);
@@ -287,7 +293,7 @@ LoopFilter_getprop_ki (LoopFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->ki);
@@ -297,7 +303,7 @@ LoopFilter_getprop_integ (LoopFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->integ);
@@ -308,7 +314,7 @@ LoopFilter_setprop_integ (LoopFilterObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -316,7 +322,7 @@ LoopFilter_setprop_integ (LoopFilterObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return -1;
     }
   self->handle->integ = v;
@@ -327,7 +333,7 @@ LoopFilter_getprop_bn (LoopFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->bn);
@@ -337,7 +343,7 @@ LoopFilter_getprop_zeta (LoopFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->zeta);
@@ -347,7 +353,7 @@ LoopFilter_getprop_t (LoopFilterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LoopFilter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->t);

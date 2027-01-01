@@ -266,6 +266,15 @@ class DeletableMemoryProtocol(MemoryProtocol, Protocol):
 
 
 @runtime_checkable
+class SessionDeletableMemoryProtocol(Protocol):
+    """Optional: a store that sessions share and that can delete those of one session."""
+
+    def delete_session_memories(self, session_id: str, tier: str) -> int:
+        """Delete the ``tier`` ("short" or "long") records whose metadata names ``session_id``; return how many."""
+        ...
+
+
+@runtime_checkable
 class AsyncDeletableMemoryProtocol(Protocol):
     """
     Async Protocol for memory deletion operations.
@@ -401,12 +410,13 @@ class AgentMemoryLifecycleProtocol(Protocol):
         """Called before context compaction discards messages.
 
         Implementations should extract and persist any facts worth preserving
-        from ``messages``. The return value is a short text summary that the
-        compactor MAY include in the structured summary it generates.
-        Called synchronously on the agent thread — keep it fast.
-        
+        from ``messages``. Keep it fast: the turn waits for it. An async turn
+        without ``aon_pre_compress`` calls it in a worker thread. An error only
+        logs a warning, and the same messages are then offered again.
+
         Args:
-            messages: List of message dictionaries about to be discarded
+            messages: Messages that compaction may discard and that this provider
+                has not been given before
             
         Returns:
             Short text summary of extracted facts (optional)
@@ -484,11 +494,11 @@ class AgentMemoryLifecycleProtocol(Protocol):
         
         Called before context compaction discards messages in async flows.
         Implementations should extract and persist any facts worth preserving
-        from ``messages``. The return value is a short text summary that the
-        compactor MAY include in the structured summary it generates.
+        from ``messages``.
         
         Args:
-            messages: List of message dictionaries about to be discarded
+            messages: Messages that compaction may discard and that this provider
+                has not been given before
             
         Returns:
             Short text summary of extracted facts (optional)
@@ -654,6 +664,7 @@ __all__ = [
     'MemoryProtocol',
     'ResettableMemoryProtocol',
     'DeletableMemoryProtocol',
+    'SessionDeletableMemoryProtocol',
     'AsyncDeletableMemoryProtocol',
     'AsyncMemoryProtocol',
     'EntityMemoryProtocol',

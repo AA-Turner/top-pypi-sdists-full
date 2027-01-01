@@ -35,7 +35,7 @@
  * and the one no ideal-channel run can produce.
  * - **The 180-degree ambiguity is REAL here.** A BPSK carrier loop locks to
  *   one of two phases and nothing in the waveform says which, so the decoded
- *   stream arrives complemented about half the time. `dp_ccsds_tm_asm_find`
+ *   stream arrives complemented about half the time. `dp_syncword_search`
  *   correlates the marker AND its complement for exactly this reason; the
  *   demo prints the polarity it found and has only ever found one, because an
  *   ideal channel has no ambiguity to resolve. Here both occur.
@@ -78,6 +78,7 @@
 #include "doppler/ber/ber_core.h"
 #include "doppler/ccsds_tm/ccsds_tm_frame.h"
 #include "doppler/conv/conv_core.h"
+#include "doppler/dp_syncword.h"
 #include "doppler/mpsk/mpsk_core.h"
 #include "doppler/pn/pn_core.h"
 #include "doppler/viterbi/viterbi_core.h"
@@ -159,7 +160,7 @@
 static const dp_ccsds_tm_frame_cfg_t CODED
     = { RS_DEPTH, 1 /* randomise */, 1 /* ASM */, 1 /* convolutional */ };
 
-/* The same coding minus the inner code, which makes the encoder's output the
+/* The same coding minus the inner code, which makes the assembled frame the
    CADU itself — the bits the Viterbi is scored against. The CADU does not
    depend on the inner code, so this is the transmitted truth rather than a
    second encoding of it. */
@@ -211,38 +212,44 @@ typedef struct
 /* ── The transmit side ─────────────────────────────────────────────────────
  */
 
-/* Transfer Frame payloads from the library's own MLS, packed MSB-first —
+/* Unpacked bits to octets, MSB-first. */
+static void
+pack (const uint8_t *bits, size_t octets, uint8_t *out)
+{
+  for (size_t i = 0; i < octets; i++)
+    {
+      uint8_t v = 0;
+      for (unsigned b = 0; b < 8u; b++)
+        v = (uint8_t)((v << 1) | (bits[i * 8u + b] & 1u));
+      out[i] = v;
+    }
+}
+
+/* Transfer Frame payloads from the library's own MLS, as bits to be coded
+   and packed MSB-first to be scored against —
    structured data, because R-S of an all-zero block has all-zero parity and
    every interleaved column is then identical, which has hidden two separate
    defects in this slice already. */
 static int
-build_frames (uint8_t *frames)
+build_frames (uint8_t *bits, uint8_t *frames)
 {
-  const size_t   nchip = (size_t)NCADU * FRAME_OCTETS * 8u;
-  uint8_t       *chips = (uint8_t *)malloc (nchip);
-  dp_pn_state_t *p     = dp_pn_create (dp_wfm_synth_mls_poly (15), 1u, 15, 0);
+  const size_t   nbit = (size_t)NCADU * FRAME_OCTETS * 8u;
+  dp_pn_state_t *p    = dp_pn_create (dp_wfm_synth_mls_poly (15), 1u, 15, 0);
 
-  if (!chips || !p)
-    {
-      free (chips);
-      dp_pn_destroy (p);
-      return -1;
-    }
-  dp_pn_generate (p, nchip, chips, nchip);
-  for (size_t i = 0; i < (size_t)NCADU * FRAME_OCTETS; i++)
-    {
-      uint8_t v = 0;
-      for (unsigned b = 0; b < 8u; b++)
-        v = (uint8_t)((v << 1) | (chips[i * 8u + b] & 1u));
-      frames[i] = v;
-    }
+  if (!p)
+    return -1;
+  dp_pn_generate (p, nbit, bits, nbit);
+  pack (bits, (size_t)NCADU * FRAME_OCTETS, frames);
   dp_pn_destroy (p);
-  free (chips);
   return 0;
 }
 
 /* ── Scoring one point ─────────────────────────────────────────────────────
  */
+
+/* The coded CADU as a description, and the kernels that undo it. */
+static dp_wfm_frame_desc_t g_desc;
+static dp_wfm_frame_ops_t  g_ops;
 
 /* Which transmitted frame is this, by minimum distance over the known set.
    Identification by CONTENT rather than by counting CADUs from the start,
@@ -355,14 +362,18 @@ run_point (double esn0_db, const uint8_t *frames, const uint8_t *tx_cadu,
   float              *llr    = malloc (TOTAL_SYM * sizeof *llr);
   uint8_t            *bits   = malloc (TOTAL_SYM);
   uint8_t            *cadu   = malloc (CADU_BITS);
+  uint8_t            *undone = malloc (CADU_BITS);
+  uint8_t            *info   = malloc (FRAME_OCTETS * 8u);
   uint8_t            *frame  = malloc (FRAME_OCTETS);
+  uint8_t             marker[DP_CCSDS_TM_ASM_BITS];
   dp_viterbi_state_t *v
       = dp_viterbi_create_code (&dp_CCSDS_TM_CONV, TRACEBACK);
   int    clipped = 0;
   size_t nout    = 0;
+  dp_ccsds_tm_asm_bits (marker);
 
-  if (!out || !lock_c || !track || !err || !llr || !bits || !cadu || !frame
-      || !v)
+  if (!out || !lock_c || !track || !err || !llr || !bits || !cadu || !undone
+      || !info || !frame || !v)
     {
       res.refused = "allocation";
       goto done;
@@ -435,10 +446,11 @@ run_point (double esn0_db, const uint8_t *frames, const uint8_t *tx_cadu,
       if (nbits == 0)
         break;
 
-      dp_ccsds_tm_asm_hit_t hit;
-      size_t                win
+      dp_syncword_hit_t hit;
+      size_t            win
           = nbits < (size_t)2 * CADU_BITS ? nbits : (size_t)2 * CADU_BITS;
-      if (!dp_ccsds_tm_asm_find (bits, win, ASM_TOL, &hit))
+      if (!dp_syncword_search (bits, win, marker, sizeof marker, ASM_TOL,
+                               &hit))
         break;
       if (seg == 0)
         {
@@ -467,19 +479,27 @@ run_point (double esn0_db, const uint8_t *frames, const uint8_t *tx_cadu,
           for (size_t i = 0; i < CADU_BITS; i++)
             cadu[i] = (uint8_t)((bits[pos + i] ^ (unsigned)inv) & 1u);
 
-          dp_ccsds_tm_frame_rx_t rx;
-          if (dp_ccsds_tm_frame_decode (&CODED, cadu, CADU_BITS, frame,
-                                        FRAME_OCTETS, &rx)
+          /* Undone in a copy: `cadu` stays as the Viterbi left it, which is
+             what its own errors are counted from below. */
+          dp_wfm_frame_rx_t stages;
+          memcpy (undone, cadu, CADU_BITS);
+          dp_wfm_frame_check (&g_desc, &g_ops, undone, &stages);
+          if (dp_wfm_frame_desc_field_bits (&g_desc, undone, CADU_BITS,
+                                            "frame", info, FRAME_OCTETS * 8u,
+                                            NULL)
               != 0)
             {
+              const dp_wfm_frame_stage_rx_t rx
+                  = dp_wfm_frame_rx_total (&stages);
+              pack (info, FRAME_OCTETS, frame);
               size_t dist = 0;
               int    f    = identify (frame, frames, &dist);
 
               res.cadus++;
-              res.rs_words += rx.rs_codewords;
-              res.rs_ok += rx.rs_ok;
-              res.rs_bad += rx.rs_codewords - rx.rs_ok;
-              res.rs_repaired += rx.rs_symbols;
+              res.rs_words += rx.units;
+              res.rs_ok += rx.ok;
+              res.rs_bad += rx.units - rx.ok;
+              res.rs_repaired += rx.symbols;
 
               if (f < 0)
                 {
@@ -490,7 +510,7 @@ run_point (double esn0_db, const uint8_t *frames, const uint8_t *tx_cadu,
                      header warns is possible past E and which nothing else
                      in the tree can observe. The two are distinguished by
                      what R-S said about itself. */
-                  res.cadus_bogus += (rx.rs_ok == rx.rs_codewords);
+                  res.cadus_bogus += (rx.ok == rx.units);
                 }
               else
                 {
@@ -538,8 +558,9 @@ run_point (double esn0_db, const uint8_t *frames, const uint8_t *tx_cadu,
           if (wid > (size_t)2 * SYNC_SPAN + DP_CCSDS_TM_ASM_BITS)
             wid = (size_t)2 * SYNC_SPAN + DP_CCSDS_TM_ASM_BITS;
 
-          dp_ccsds_tm_asm_hit_t nxt;
-          if (dp_ccsds_tm_asm_find (bits + lo, wid, ASM_TOL, &nxt)
+          dp_syncword_hit_t nxt;
+          if (dp_syncword_search (bits + lo, wid, marker, sizeof marker,
+                                  ASM_TOL, &nxt)
               && nxt.inverted == inv)
             {
               const size_t got = lo + nxt.offset;
@@ -573,7 +594,7 @@ run_point (double esn0_db, const uint8_t *frames, const uint8_t *tx_cadu,
      test would read them. */
   if (res.payload_bits > 0)
     {
-      dp_ber_interval_t ci
+      dp_rate_interval_t ci
           = dp_ber_confidence (res.payload_errs, res.payload_bits, CONF);
       double p    = ci.hi > 0.0 ? ci.hi : 1.0;
       res.gain_db = dp_ber_esn0_db_for_ser (2, p) - res.ebn0_db;
@@ -588,6 +609,8 @@ done:
   free (llr);
   free (bits);
   free (cadu);
+  free (undone);
+  free (info);
   free (frame);
   return res;
 }
@@ -642,6 +665,7 @@ main (int argc, char **argv)
   static const double ESN0[] = { -3.0, -2.0, -1.0, 0.0, 1.0, 2.0 };
   const size_t        NPTS   = sizeof ESN0 / sizeof ESN0[0];
 
+  uint8_t      *tx_bits = malloc ((size_t)NCADU * FRAME_OCTETS * 8u);
   uint8_t      *frames  = malloc ((size_t)NCADU * FRAME_OCTETS);
   uint8_t      *tx_cadu = malloc ((size_t)NCADU * CADU_BITS);
   uint8_t      *tx_sym  = malloc (TOTAL_SYM);
@@ -649,25 +673,42 @@ main (int argc, char **argv)
   dp_conv_enc_t conv;
   int           fail = 0;
 
-  if (!frames || !tx_cadu || !tx_sym || !res || build_frames (frames) != 0)
+  if (!tx_bits || !frames || !tx_cadu || !tx_sym || !res
+      || build_frames (tx_bits, frames) != 0
+      || dp_ccsds_tm_frame_describe (&CODED, FRAME_OCTETS, NULL, &g_desc) != 0)
     {
       fprintf (stderr, "rx_coding_gain: allocation failed\n");
       return 1;
     }
 
+  dp_ccsds_tm_frame_ops (&g_ops, NULL);
+
   /* ONE encoder across every frame: 3.3.2 fixes the inner code's output as
      a single uninterrupted sequence, and restarting it per frame would put a
      K-1 bit discontinuity on every ASM — invisible to a matched decoder and
      exactly the kind of self-consistent error this slice keeps finding. */
+  dp_wfm_frame_desc_t cadu, coded;
+  dp_wfm_frame_ops_t  tx_ops;
   dp_conv_enc_init (&conv);
+  dp_ccsds_tm_frame_ops (&tx_ops, &conv);
   for (int f = 0; f < NCADU; f++)
     {
-      dp_ccsds_tm_frame_encode (
-          &CADU_ONLY, NULL, frames + (size_t)f * FRAME_OCTETS, FRAME_OCTETS,
-          tx_cadu + (size_t)f * CADU_BITS, CADU_BITS);
-      dp_ccsds_tm_frame_encode (
-          &CODED, &conv, frames + (size_t)f * FRAME_OCTETS, FRAME_OCTETS,
-          tx_sym + (size_t)f * SYM_PER_CADU, SYM_PER_CADU);
+      const uint8_t *bits = tx_bits + (size_t)f * FRAME_OCTETS * 8u;
+      if (dp_ccsds_tm_frame_describe (&CADU_ONLY, FRAME_OCTETS, bits, &cadu)
+              != 0
+          || dp_ccsds_tm_frame_describe (&CODED, FRAME_OCTETS, bits, &coded)
+                 != 0
+          || dp_wfm_frame_assemble (&cadu, &tx_ops,
+                                    tx_cadu + (size_t)f * CADU_BITS, CADU_BITS)
+                 != CADU_BITS
+          || dp_wfm_frame_assemble (&coded, &tx_ops,
+                                    tx_sym + (size_t)f * SYM_PER_CADU,
+                                    SYM_PER_CADU)
+                 != SYM_PER_CADU)
+        {
+          fprintf (stderr, "rx_coding_gain: frame %d was not coded\n", f);
+          return 1;
+        }
     }
 
   if (!check)
@@ -832,6 +873,7 @@ main (int argc, char **argv)
   if (check)
     printf ("rx_coding_gain: %s\n", fail ? "FAILED" : "OK");
 
+  free (tx_bits);
   free (frames);
   free (tx_cadu);
   free (tx_sym);

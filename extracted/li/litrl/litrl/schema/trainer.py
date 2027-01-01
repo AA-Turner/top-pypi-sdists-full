@@ -1,0 +1,17 @@
+from __future__ import annotations
+
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass as pydantic_dataclass
+
+from litrl.schema.callback import CallbackSchema
+from litrl.schema.logger import LoggerSchema
+
+
+@pydantic_dataclass(frozen=True, config=ConfigDict(extra="forbid"))
+class TrainerSchema:
+    log_every_n_steps: int
+    limit_train_batches: int
+    max_epochs: int
+    num_sanity_val_steps: int
+    logger: LoggerSchema
+    callbacks: list[CallbackSchema]

@@ -1,0 +1,118 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scitex-logging"
+version = "0.3.1"
+description = "Logging utilities for the SciTeX ecosystem"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.9"
+authors = [
+    { name = "Yusuke Watanabe", email = "noreply@scitex.ai" },
+]
+keywords = [
+    "logging",
+    "scitex",
+    "scientific",
+    "research",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Logging",
+]
+dependencies = ['tomli>=2.0; python_version < "3.11"']
+
+[project.optional-dependencies]
+dev = [
+    "hatchling>=1.0",
+    "pytest",
+    "pytest-cov>=7.0.0",
+    "coverage[toml]>=7.13.0",
+    "pytest-timeout>=2.1.0",
+    # Published engine with mandatory filepath-aware provider contracts.
+    "scitex-dev>=0.62.16",
+    # Registers scitex-dev's IO/PA rule categories. Without it the linter
+    # loads, reports success, and SILENTLY SKIPS STX-IO001-014 and
+    # STX-PA001-005 — every `open()`, `pickle.dump/load`, `np.load/save`,
+    # `pd.read_*` and `df.to_*` check. The CI audit said so on every run:
+    # "no IO/PA category rules registered ... are SILENTLY skipped".
+    # A green audit that never ran ~19 of its rules is a gate that cannot
+    # fail, so install the plugin rather than suppress or ignore the notice.
+    "scitex-io",
+]
+docs = [
+    "sphinx>=7.0",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=2.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-autodoc-typehints>=1.25",
+]
+all = [
+    "scitex-logging[dev,docs]",
+]
+
+[project.urls]
+Homepage = "https://github.com/scitex-ai/scitex-logging"
+Repository = "https://github.com/scitex-ai/scitex-logging"
+Issues = "https://github.com/scitex-ai/scitex-logging/issues"
+Documentation = "https://scitex-logging.readthedocs.io"
+
+[project.entry-points."scitex_dev.docs"]
+scitex-logging = "scitex_logging"
+
+[project.entry-points."scitex_dev.skills"]
+scitex-logging = "scitex_logging"
+
+# Policy ownership stays here; developer tooling discovers and executes it.
+[project.entry-points."scitex_dev.audit.project"]
+scitex-logging = "scitex_logging._audit_plugin:get_plugin"
+
+[project.entry-points."scitex_dev.hooks"]
+scitex-logging = "scitex_logging._hook_rules:provide"
+
+[project.entry-points."scitex_dev.linter.plugins"]
+scitex-logging = "scitex_logging._linter_plugin:get_plugin"
+
+[tool.hatch.build]
+artifacts = [
+    "src/scitex_logging/_sphinx_html/**",
+    "!**/.doctrees/**",
+    "!**/.buildinfo",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scitex_logging"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-v --tb=short"
+markers = ["slow: longer Logger subprocess and formatting controls"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py39"
+
+[tool.coverage.run]
+parallel = true
+patch = ["subprocess"]
+source = ["scitex_logging"]
+concurrency = ["multiprocessing", "thread"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
+[tool.scitex-linter]
+library_dirs = ["src", "tests", "examples"]

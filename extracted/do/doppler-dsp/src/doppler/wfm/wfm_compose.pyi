@@ -170,9 +170,9 @@ class Synth:
         For type=dsss: > 0 selects CONTINUOUS asynchronous mode. The spreading
         code repeats endlessly and data rides on it at this symbol rate (Hz),
         independent of the code-epoch rate (chips/symbol = fs/sps/symbol_rate,
-        non-integer). No preamble/sync/CRC frame; data comes from the payload
-        when supplied, else a seeded PN a receiver regenerates. Absent/0 =
-        burst.
+        non-integer). No preamble/sync/CRC frame of its own: a carried `frame`
+        is sent over and over. Data comes from the payload when supplied, else
+        a seeded PN a receiver regenerates. Absent/0 = burst.
     dsss_code_only : int, default 0
         Continuous dsss data source: 1 = code-only (the pure spreading code, no
         data modulation); 0 = data-modulated (the payload when supplied, else
@@ -209,22 +209,24 @@ class Synth:
         and in a scene, a bit array in Python. The source is split into
         data_len-bit frames, one chunk per frame, and its last chunk is padded
         from fill. For type=bits, bpsk/qpsk/pn framed, a dsss burst (one burst
-        per frame), and continuous dsss (one bit per data symbol, no frame);
-        not with data_from_file. A type=ofdm source given neither takes
-        pn:768:15, 96 octets of the PN15 m-sequence from its default seed,
-        which with the default mac's FCS is a 100-octet PSDU.
+        per frame), and continuous dsss (one bit per data symbol, or, with a
+        carried frame, one frame after another); not with data_from_file. A
+        type=ofdm source given neither takes pn:768:15, 96 octets of the PN15
+        m-sequence from its default seed, which with the default mac's FCS is a
+        100-octet PSDU.
     data_len : int, default 0
         Bits of the data source per frame: the data:LEN field of the common
         frame (preamble x reps, sync, data:LEN, crc). 0 takes a finite source
         whole, as one frame. A carried frame names its own data field, and this
-        is then 0 or that field's LEN. Continuous dsss has no frame, and
-        refuses it.
+        is then 0 or that field's LEN. Continuous dsss has no common frame, and
+        refuses it unless a frame is carried.
     fill : bytes | None, default None
         The bits that pad a data source's last frame when it does not divide
         into data_len-bit frames, tiled from their first bit; stdin on a framed
         source always needs them. Without them such a source is refused before
         the first sample. A Field on the command line and in a scene, a bit
-        array in Python. Continuous dsss has no frame to pad, and refuses it.
+        array in Python. Continuous dsss with no carried frame has none to pad,
+        and refuses it.
     code_only_symbols : int, default 0
         Continuous dsss: pure-code symbols opening each frame of frame_symbols
         symbols. The data pauses through them and runs on across frames, so a
@@ -728,9 +730,9 @@ class Segment:
         For type=dsss: > 0 selects CONTINUOUS asynchronous mode. The spreading
         code repeats endlessly and data rides on it at this symbol rate (Hz),
         independent of the code-epoch rate (chips/symbol = fs/sps/symbol_rate,
-        non-integer). No preamble/sync/CRC frame; data comes from the payload
-        when supplied, else a seeded PN a receiver regenerates. Absent/0 =
-        burst.
+        non-integer). No preamble/sync/CRC frame of its own: a carried `frame`
+        is sent over and over. Data comes from the payload when supplied, else
+        a seeded PN a receiver regenerates. Absent/0 = burst.
     dsss_code_only : int, default 0
         Continuous dsss data source: 1 = code-only (the pure spreading code, no
         data modulation); 0 = data-modulated (the payload when supplied, else
@@ -767,22 +769,24 @@ class Segment:
         and in a scene, a bit array in Python. The source is split into
         data_len-bit frames, one chunk per frame, and its last chunk is padded
         from fill. For type=bits, bpsk/qpsk/pn framed, a dsss burst (one burst
-        per frame), and continuous dsss (one bit per data symbol, no frame);
-        not with data_from_file. A type=ofdm source given neither takes
-        pn:768:15, 96 octets of the PN15 m-sequence from its default seed,
-        which with the default mac's FCS is a 100-octet PSDU.
+        per frame), and continuous dsss (one bit per data symbol, or, with a
+        carried frame, one frame after another); not with data_from_file. A
+        type=ofdm source given neither takes pn:768:15, 96 octets of the PN15
+        m-sequence from its default seed, which with the default mac's FCS is a
+        100-octet PSDU.
     data_len : int, default 0
         Bits of the data source per frame: the data:LEN field of the common
         frame (preamble x reps, sync, data:LEN, crc). 0 takes a finite source
         whole, as one frame. A carried frame names its own data field, and this
-        is then 0 or that field's LEN. Continuous dsss has no frame, and
-        refuses it.
+        is then 0 or that field's LEN. Continuous dsss has no common frame, and
+        refuses it unless a frame is carried.
     fill : bytes | None, default None
         The bits that pad a data source's last frame when it does not divide
         into data_len-bit frames, tiled from their first bit; stdin on a framed
         source always needs them. Without them such a source is refused before
         the first sample. A Field on the command line and in a scene, a bit
-        array in Python. Continuous dsss has no frame to pad, and refuses it.
+        array in Python. Continuous dsss with no carried frame has none to pad,
+        and refuses it.
     code_only_symbols : int, default 0
         Continuous dsss: pure-code symbols opening each frame of frame_symbols
         symbols. The data pauses through them and runs on across frames, so a
@@ -1134,25 +1138,46 @@ class Composer:
         """
     def stream(
         self,
-        block: int = ...,
+        block: int = 65536,
         realtime: float = ...,
     ) -> Iterator[NDArray[np.complex64]]:
-        """Iterate the sequence in blocks.
+        """Hand out the scene in chunks, one after another, for a scene of any
+        length.
 
-        Reads the Composer's one cursor, shared with ``execute()`` and
-        ``compose()``: it continues where the last read stopped, and a drained
-        Composer yields nothing. Build a new Composer to start over. Two live
-        iterators interleave over one sequence.
+        It goes on where the last read stopped, and shares that position with
+        `execute()` and `compose()`; once the scene is over it gives nothing, and a
+        new Composer starts it again. Every chunk has `block` samples, except the
+        last, which holds what is left. Leaving the loop early needs nothing, and
+        the next `stream()` goes on from there.
+
+        With `realtime`, a stop ends the wait before the next chunk, and that chunk
+        is lost. Ctrl-C raises KeyboardInterrupt. After a stop from code,
+        `Interrupt.interrupt()`, the loop ends as at the end of the scene, and
+        `Interrupt.interrupted()` tells which it was. Call `Interrupt.resume()`
+        before the next stream with `realtime`, or it ends at its first chunk.
 
         Parameters
         ----------
         block : int
-            Samples per yielded array.
+            Samples in a chunk, 65,536 by default. Below 1 is refused. If you set
+            `realtime` and leave this out, a chunk lasts 0.1 s, and has 65,536
+            samples at most.
         realtime : float
-            Sample rate in **Hz** to pace against — pass
-            your ``fs`` (e.g. ``realtime=10e6``), not a
-            speed multiplier. ``0`` (the default) streams
-            as fast as possible.
+            The sample rate, in Hz, at which to hand the chunks out: your `fs`,
+            not a factor. 0, the default, hands them out as fast as it can.
+
+        Yields
+        ------
+        NDArray[np.complex64]
+            The next chunk, yours to keep.
+
+        Examples
+        --------
+        >>> from doppler.wfm import Composer
+        >>> with Composer(type="tone", fs=1e6, num_samples=100_000) as scene:
+        ...     [len(x) for x in scene.stream()]
+        [65536, 34464]
+
         """
     def to_dict(self) -> dict:
         """Serialise the resolved composition (repeat, continuous, segments) to
@@ -1198,8 +1223,39 @@ class Composer:
         composer is closed."""
     def close(self) -> None:
         """Release native resources."""
-    def __enter__(self) -> Composer: ...
-    def __exit__(self, *exc) -> None: ...
+    def __enter__(self) -> Composer:
+        """Enter a context manager, returning this object.
+
+        Lets a Composer be used in a `with` statement so its C resources are
+        released deterministically on exit rather than at collection time.
+
+        Returns
+        -------
+        Composer
+            This same object, not a copy.
+        """
+    def __exit__(
+        self,
+        exc_type: object | None = ...,
+        exc: object | None = ...,
+        tb: object | None = ...,
+        /,
+    ) -> None:
+        """Exit a context manager, releasing the Composer.
+
+        Equivalent to calling `close()`. Returns ``None``, so an exception
+        raised inside the `with` body propagates normally; this never
+        suppresses one.
+
+        Parameters
+        ----------
+        exc_type : object | None
+            Exception class, or None. Ignored.
+        exc : object | None
+            Exception instance, or None. Ignored.
+        tb : object | None
+            Traceback object, or None. Ignored.
+        """
     @classmethod
     def from_json(cls, json: str, /) -> Composer:
         """Build a Composer from a JSON spec."""

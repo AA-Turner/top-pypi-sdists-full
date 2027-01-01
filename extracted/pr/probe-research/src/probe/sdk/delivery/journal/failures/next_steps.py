@@ -33,14 +33,12 @@ class Repairs:
 
     def describe_who_acts(self) -> str:
         """Who runs the lines handed out so far."""
-        agents, researchers = [], []
-        for verb in dict.fromkeys(self._verbs):
-            (agents if verb in AGENT_REPAIRS else researchers).append(f"`{verb}`")
-        who = [f"the main agent or the researcher for {' and '.join(agents)}"] if agents else []
-        if researchers:
-            who.append(f"only the researcher for {' and '.join(researchers)}, in their own terminal "
-                       "(the main agent gives them the line)")
-        return "; ".join(who)
+        verbs = list(dict.fromkeys(self._verbs))
+        if not verbs:
+            return ""
+        asked = [f"`{verb}`" for verb in verbs if verb not in AGENT_REPAIRS]
+        return "the main agent" + (f" (asks the researcher first, then adds `--manual`, for {' and '.join(asked)})"
+                                   if asked else "")
 
 
 def get_other_outbox(path: Path | None, outboxes: Sequence[Path]) -> Path | None:

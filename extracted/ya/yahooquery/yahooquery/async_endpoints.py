@@ -33,6 +33,7 @@ from .discovery import (
     screen_quotes,
     visualization_params,
 )
+from .fields import TEMPLATES, TemplateInfo
 from .history import EVENT_CODES, Chart, ChartWindow, chart_rows, merge_bars
 from .quotes import Batch, quotes_by_symbol, validation_by_symbol
 from .transport import BASE, ResponseError, YahooError, mapping, records, single
@@ -76,6 +77,17 @@ async def summary(
         if module in data:
             check_symbol(symbol, single(data[module]))
     return data if formatted else summary_data(data)
+
+
+async def financial_template(http: AsyncTransport, symbol: str) -> TemplateInfo:
+    data = await summary(http, symbol, ["financialsTemplate"], False)
+    layout = mapping(data["financialsTemplate"], "financialsTemplate")
+    code = layout.get("codeV2")
+    if code is None or code == "":
+        code = layout.get("code")
+    if not isinstance(code, str) or code not in TEMPLATES:
+        raise ResponseError(f"Missing or unknown financial template for {symbol}")
+    return {"template": code, "description": TEMPLATES[code]}
 
 
 async def history(
@@ -172,8 +184,14 @@ async def futures(http: AsyncTransport, symbol: str) -> list[dict]:
 
 
 async def custom_screen(
-    http: AsyncTransport, config: dict, limit: int, offset: int
-) -> list[dict]:
+    http: AsyncTransport,
+    config: dict,
+    limit: int,
+    offset: int,
+    *,
+    record_mode: bool = False,
+) -> tuple[list[dict], int | None]:
+    total = None
     rows: list[dict] = []
     seen: set = set()
     while len(rows) < limit:
@@ -185,13 +203,26 @@ async def custom_screen(
                 host=PUBLIC,
                 auth=True,
                 formatted=False,
+                useRecordsResponse=True if record_mode else None,
                 payload=dict(config, offset=pos, size=size),
             )
         )
-        items = page_rows(page.get("quotes"), page.get("start"), pos, size)
+        items = page_rows(
+            page.get("records" if record_mode else "quotes"),
+            page.get("start"),
+            pos,
+            size,
+        )
         if page.get("count") != len(items):
             raise ResponseError("Incorrect number of screen matches")
+        if "total" in page:
+            total = page_total(page, 0)
         for rank, item in enumerate(items, pos + 1):
+            if record_mode:
+                if not isinstance(item.get("ticker"), str) or not item["ticker"]:
+                    raise ResponseError("Missing screen ticker")
+                rows.append(item)
+                continue
             if (
                 not isinstance(item.get("symbol"), str)
                 or not item["symbol"]
@@ -199,11 +230,11 @@ async def custom_screen(
             ):
                 raise ResponseError("Unexpected screen match")
             rows.append(dict(item, rank=rank))
-        signature = tuple(item["symbol"] for item in items)
+        signature = tuple(item["ticker" if record_mode else "symbol"] for item in items)
         check_progress(seen, signature)
         if not items or offset + len(rows) >= page_total(page, offset + limit):
             break
-    return rows
+    return rows, total
 
 
 async def screen(

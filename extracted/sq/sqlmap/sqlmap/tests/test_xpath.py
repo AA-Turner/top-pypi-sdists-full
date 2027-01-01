@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Offline, deterministic tests for the XPath injection engine. Mock oracles stand in for the
@@ -16,9 +16,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _testutils import bootstrap
+from _testutils import compared
 bootstrap()
 
 import lib.techniques.xpath.inject as xpath
+from lib.utils.nonsql import grid
 
 
 SENTINEL = xpath.SENTINEL
@@ -187,9 +189,9 @@ class TestBooleanDetection(unittest.TestCase):
             m = re.search(r"string-length\('ab'\)=(\d+)", value)
             if m:
                 return '{"count":7,"entries":[{...}]}' if int(m.group(1)) == 2 else '{"count":0,"entries":[],"error":null}'
-            if "true()" in value:
+            if "true()" in value or compared(value):
                 return '{"count":7,"entries":[{...}]}'
-            elif "false()" in value:
+            elif "false()" in value or compared(value) is False:
                 return '{"count":0,"entries":[],"error":null}'
             return "default"
 
@@ -204,13 +206,13 @@ class TestGridAndTable(unittest.TestCase):
     def test_grid(self):
         columns = ["Path", "Element", "Value"]
         rows = [["/*", "root", ""], ["/*[1]", "child", "text"]]
-        grid = xpath._grid(columns, rows)
-        self.assertIn("Path", grid)
-        self.assertIn("root", grid)
+        result = grid(columns, rows)
+        self.assertIn("Path", result)
+        self.assertIn("root", result)
 
     def test_grid_empty(self):
-        grid = xpath._grid([], [])
-        self.assertIn("+", grid)
+        result = grid([], [])
+        self.assertIn("+", result)
 
     def test_tree_to_table(self):
         node = {
@@ -342,6 +344,16 @@ class TestExtraction(unittest.TestCase):
         self.assertEqual(xpath._inferString(oracle, builder, "name(/*)", maxLen=32), "directory")
         self.assertEqual(xpath._inferString(oracle, builder, "string(//user[1]/name)", maxLen=32), "luther")
         self.assertEqual(xpath._inferString(oracle, builder, "string(//user[1]/@id)", maxLen=32), "1")
+
+    def test_infer_string_confirmed_empty_is_empty_not_none(self):
+        boundary = xpath._BREAKOUT_BOUNDARY["') or true() or ('"]
+        builder = xpath._XPathPayloadBuilder("x", boundary)
+
+        class EmptyOracle(object):
+            def extract(self, payload):
+                return False
+
+        self.assertEqual(xpath._inferString(EmptyOracle(), builder, "string(/*)", maxLen=8), "")
 
     def test_infer_string_matches_linear(self):
         # The fast extractor must agree with the legacy linear extractor.
@@ -557,6 +569,99 @@ class TestRealXPathSyntax(unittest.TestCase):
                 self.fail("Boundary '%s' in '%s' with orig='%s' invalid: %s\n  payload: %s" % (bk, tkey, original, e, payload))
             self.assertIsInstance(count, int,
                 "Boundary '%s' in '%s' produced no count" % (bk, tkey))
+
+
+class TestDetectionOnRealXPath(unittest.TestCase):
+    """Whole detection against a real XPath engine, for the usual login/search templates"""
+
+    XML = "<users><user><name>luther</name><pass>blisset</pass></user><user><name>fluffy</name><pass>bunny</pass></user></users>"
+
+    def _detect(self, template, original):
+        try:
+            from lxml import etree
+        except ImportError:
+            self.skipTest("lxml not available")
+
+        document = etree.fromstring(self.XML).getroottree()
+
+        def fakeSend(place, parameter, value):
+            try:
+                return "<b>Welcome back, dear customer</b>" if document.xpath(template % value) else "<i>nothing found</i>"
+            except etree.XPathError:
+                return None
+
+        saved = (xpath._send, xpath._originalValue)
+        try:
+            xpath._send, xpath._originalValue = fakeSend, lambda place, parameter: original
+            _, _, boundary = xpath._detectBoolean("GET", "q")
+            return boundary and xpath._makeOracle("GET", "q", boundary, xpath._extractionBase(original, boundary))
+        finally:
+            xpath._send, xpath._originalValue = saved
+
+    def test_matching_original(self):
+        for template, original in (("//user[contains(name,'%s')]", "lu"), ("//user[name='%s']", "luther"), ('//user[name="%s"]', "luther")):
+            self.assertTrue(self._detect(template, original), template)
+
+    def test_followed_by_and(self):
+        for template in ("//user[name='%s' and pass='x']", '//user[name="%s" and pass="x"]'):
+            for original in ("luther", "unknown"):
+                self.assertTrue(self._detect(template, original), (template, original))
+
+    def test_numeric_with_all_rows_page(self):
+        # ' or 1=1' lists everything, while ' and 1=1' lists only one record, that looks more like an empty page than like the whole list
+        try:
+            from lxml import etree
+        except ImportError:
+            self.skipTest("lxml not available")
+
+        document = etree.fromstring("<users>%s</users>" % "".join("<user id='%d'>user number %d</user>" % (_, _ * 7919) for _ in range(30))).getroottree()
+
+        def fakeSend(place, parameter, value):
+            try:
+                return "<h1>Welcome to our shop</h1>%s<p>All rights reserved</p>" % ("".join("<li>%s</li>" % _.text for _ in document.xpath("//user[@id=%s]" % value)) or "nothing found")
+            except etree.XPathError:
+                return None
+
+        saved = (xpath._send, xpath._originalValue)
+        try:
+            xpath._send, xpath._originalValue = fakeSend, lambda place, parameter: "1"
+            template, payload, boundary = xpath._detectBoolean("GET", "id")
+            self.assertEqual(payload, "1 or 1=1")
+            self.assertTrue(xpath._makeOracle("GET", "id", boundary, "1"))
+        finally:
+            xpath._send, xpath._originalValue = saved
+
+
+class TestMetaCharacters(unittest.TestCase):
+    def test_infer_string_metacharacters(self):
+        # URLs, markup and quotes must be recovered as they are (non-ASCII being the only placeholder)
+        try:
+            from lxml import etree
+        except ImportError:
+            self.skipTest("lxml not available")
+        document = etree.fromstring("<r><a>http://x/?a[1]=&lt;b&gt;&amp;c</a><a>it's \"5/6\"</a></r>")
+        builder = xpath._XPathPayloadBuilder("x", xpath.Boundary("' or ", " or 'a'='b", True))
+
+        class _Oracle(object):
+            def extract(self, payload):
+                return bool(document.xpath("boolean(/r[a='%s'])" % payload))
+
+        self.assertEqual(xpath._inferString(_Oracle(), builder, "string(/r/a[1])"), "http://x/?a[1]=<b>&c")
+        self.assertEqual(xpath._inferString(_Oracle(), builder, "string(/r/a[2])"), "it's \"5/6\"")
+
+    def test_get_value_is_encoded(self):
+        from lib.core.data import conf
+        from lib.core.enums import PLACE
+        from lib.request.connect import Connect as Request
+        seen = []
+        oldParameters, oldGetPage = conf.parameters, Request.__dict__["getPage"]
+        conf.parameters = {PLACE.GET: "q=x&z=1"}
+        Request.getPage = staticmethod(lambda **kwargs: (seen.append(conf.parameters[PLACE.GET]) or ("", {}, 200)))
+        try:
+            xpath._send(PLACE.GET, "q", "a&b+c%41")
+        finally:
+            conf.parameters, Request.getPage = oldParameters, oldGetPage
+        self.assertEqual(seen, ["q=a%26b%2Bc%2541&z=1"])
 
 
 if __name__ == "__main__":

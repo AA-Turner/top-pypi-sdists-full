@@ -1,0 +1,1 @@
+import{df as e,h as t,pn as n}from"./index-1lMH_-H-.js";var r=e();function i(){let{n:e}=t.useParams();return(0,r.jsx)(n,{n:e})}export{i as component};

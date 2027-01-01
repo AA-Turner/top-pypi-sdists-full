@@ -1,0 +1,992 @@
+# Metadata for each line-expression (RNA-seq / transcript-TPM) source used
+# by hitlist.line_expression.
+#
+# Purpose: callers joining per-peptide observations with per-sample expression
+# need to know which backend contributes each line's TPM, how the numbers
+# were normalized, at what granularity (gene vs transcript), and which
+# biological species. This metadata is denormalized onto every row of
+# ``line_expression.parquet`` so downstream tooling can reason about
+# cross-source comparability (e.g. "DepMap log2(TPM+1) is not the same scale
+# as ENCODE raw TPM").
+#
+# Field reference
+# ---------------
+#   source_id        stable key joined against line_expression_anchors.yaml
+#                    `source_ids` lists and against the parquet's `source_id`
+#                    column.
+#   pmid             primary citation (null for consortium resources).
+#   reference        free-text citation string, typically "PMID:<n>" or
+#                    "ENCODE:<accession>".
+#   study_label      display label.
+#   backend          matches `expression_backend` in the anchors YAML:
+#                    depmap_rna | packaged_rnaseq | encode_rnaseq
+#   granularity      gene | transcript | gene_and_transcript
+#   normalization    log2_tpm_plus_1 | tpm | fpkm
+#   quantifier       quantification method, e.g. rsem | kallisto | weighted_read_counts
+#   species          canonical species ("Homo sapiens").
+#   build_status     packaged | downloadable | placeholder
+#                    - packaged: shipped inside the repo (CSV under
+#                      hitlist/data/line_expression/)
+#                    - downloadable: registered in downloads.py, user fetches
+#                    - placeholder: cited but no data ships yet; the builder
+#                      treats it as empty (lines listing this source_id fall
+#                      through to tier 2/3/etc. at resolve time)
+#   file             packaged CSV filename, when build_status == packaged
+#   download_key     downloads.py key, when build_status == downloadable
+#   cell_lines_covered
+#                    list of line_key values this source contributes rows for.
+#   license          usage license (so the parquet can be filtered before
+#                    re-distribution).
+#   notes            free text.
+
+
+sources:
+- source_id: DepMap_24Q4_gene
+  pmid: null
+  reference: doi:10.25452/figshare.plus.27993248.v1 (Broad Institute)
+  study_label: DepMap 24Q4 gene TPM
+  backend: depmap_rna
+  granularity: gene
+  normalization: log2_tpm_plus_1
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: depmap_rna
+  cell_lines_covered:
+  - HeLa
+  - A375
+  - SAOS2
+  - THP1
+  - K562
+  - MDAMB231
+  - HCT116
+  - A549
+  - RAJI
+  - JURKAT
+  - MAVER1
+  - PC9
+  - BV173
+  - U87MG
+  - PANC1
+  - LN229
+  - T98G
+  - HCC1143
+  - HL60
+  - CALU3
+  - RPMI8226
+  - NCIH1975
+  - MDAMB468
+  - SUDHL4
+  - SUPB15
+  - SW620
+  - IPC298
+  - SKMEL5
+  - RKO
+  - SKMEL28
+  - CA46
+  - HCT15
+  - DB
+  - SKMEL2
+  - DOHH2
+  - SUDHL6
+  - SKNAS
+  - SUPT1
+  - HCC1954
+  - HCC1806
+  - HCC1395
+  - MDAMB415
+  - HCC1187
+  - PANC1005
+  - SUM159PT
+  - HCC70
+  - MDAMB361
+  - HCC1569
+  - CAMA1
+  - UACC812
+  - SUM185PE
+  - MV411
+  - T47D
+  - U266B1
+  - OCIAML3
+  - HCC1500
+  - MM1S
+  - HCC1428
+  - BT549
+  - HCC1419
+  - MEWO
+  - RAMOS
+  - DAUDI
+  - U937
+  - COV318
+  - NCIH2228
+  - CAL120
+  - NCIH1703
+  - MALME3M
+  - NCIH2023
+  - DMS273
+  - HS578T
+  - NAMALWA
+  - NCIH1755
+  - OCILY7
+  - OVCAR5
+  - SCABER
+  - SET2
+  - U2OS
+  - UACC62
+  - A2058
+  - A431
+  - AU565
+  - BL41
+  - BT474
+  - BT483
+  - CASKI
+  - DMS454
+  - DMS53
+  - EFM192A
+  - EM2
+  - HCC1599
+  - KATOIII
+  - KO52
+  - MKN1
+  - NALM6
+  - NCIH1092
+  - NCIH146
+  - NCIH446
+  - NCIH660
+  - OCIAML2
+  - PEO1
+  - SW13
+  - UACC893
+  - UMUC3
+  - ZR7530
+  - GRANTA519
+  - HEPG2
+  - KASUMI1
+  - KG1
+  - MCF7
+  - MOLM13
+  - SKOV3
+  - SW480
+  - UWB1289
+  - NCIH1650
+  license: CC BY 4.0 (Broad DepMap)
+  notes: 'OmicsExpressionProteinCodingGenesTPMLogp1.csv from DepMap 24Q4. `hitlist data fetch depmap`
+    downloads the matrices and mapping companions and builds the line index. Values are log2(TPM+1), not
+    raw TPM; RSEM unstranded processing. The actual matrix includes HAP1 even though its library is marked
+    stranded; that complete gene row ships separately as DepMap_24Q4_HAP1_gene. Model.csv has no HEK293
+    entry in this release.
+
+    '
+- source_id: DepMap_24Q4_transcript
+  pmid: null
+  reference: doi:10.25452/figshare.plus.27993248.v1 (Broad Institute)
+  study_label: DepMap 24Q4 transcript TPM
+  backend: depmap_rna
+  granularity: transcript
+  normalization: log2_tpm_plus_1
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: depmap_rna_transcript
+  cell_lines_covered:
+  - HeLa
+  - A375
+  - SAOS2
+  - THP1
+  - K562
+  - HAP1
+  - MDAMB231
+  - HCT116
+  - A549
+  - RAJI
+  - JURKAT
+  - MAVER1
+  - PC9
+  - BV173
+  - U87MG
+  - PANC1
+  - LN229
+  - T98G
+  - HCC1143
+  - HL60
+  - CALU3
+  - RPMI8226
+  - NCIH1975
+  - MDAMB468
+  - SUDHL4
+  - SUPB15
+  - SW620
+  - IPC298
+  - SKMEL5
+  - RKO
+  - SKMEL28
+  - CA46
+  - HCT15
+  - DB
+  - SKMEL2
+  - DOHH2
+  - SUDHL6
+  - SKNAS
+  - SUPT1
+  - HCC1954
+  - HCC1806
+  - HCC1395
+  - MDAMB415
+  - HCC1187
+  - PANC1005
+  - SUM159PT
+  - HCC70
+  - MDAMB361
+  - HCC1569
+  - CAMA1
+  - UACC812
+  - SUM185PE
+  - MV411
+  - T47D
+  - U266B1
+  - OCIAML3
+  - HCC1500
+  - MM1S
+  - HCC1428
+  - BT549
+  - HCC1419
+  - MEWO
+  - RAMOS
+  - DAUDI
+  - U937
+  - COV318
+  - NCIH2228
+  - CAL120
+  - NCIH1703
+  - MALME3M
+  - NCIH2023
+  - DMS273
+  - HS578T
+  - NAMALWA
+  - NCIH1755
+  - OCILY7
+  - OVCAR5
+  - SCABER
+  - SET2
+  - U2OS
+  - UACC62
+  - A2058
+  - A431
+  - AU565
+  - BL41
+  - BT474
+  - BT483
+  - CASKI
+  - DMS454
+  - DMS53
+  - EFM192A
+  - EM2
+  - HCC1599
+  - KATOIII
+  - KO52
+  - MKN1
+  - NALM6
+  - NCIH1092
+  - NCIH146
+  - NCIH446
+  - NCIH660
+  - OCIAML2
+  - PEO1
+  - SW13
+  - UACC893
+  - UMUC3
+  - ZR7530
+  - GRANTA519
+  - HEPG2
+  - KASUMI1
+  - KG1
+  - MCF7
+  - MOLM13
+  - SKOV3
+  - SW480
+  - UWB1289
+  - NCIH1650
+  license: CC BY 4.0 (Broad DepMap)
+  notes: 'OmicsExpressionTranscriptsTPMLogp1Profile.csv from DepMap 24Q4. RSEM unstranded processing.
+    ProfileID rows join through OmicsProfiles.csv and OmicsDefaultModelProfiles.csv; use one default RNA
+    profile per model, preserving its ProfileID. Model.csv supplies line names. Optional; enables transcript-isoform-aware
+    peptide-origin summation.
+
+    '
+- source_id: ENCODE_GM12878_polyA_rnaseq
+  pmid: 22955616
+  reference: PMID:22955616 / ENCODE:ENCSR000AEF
+  study_label: ENCODE GM12878 poly(A)+ RNA-seq
+  backend: encode_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: packaged
+  file: gm12878_encode_rnaseq_tpm.csv.gz
+  cell_lines_covered:
+  - GM12878
+  license: ENCODE Data Use Policy (permissive; ~ CC0)
+  notes: 'Gene-level TPM for the ENCODE Tier-1 B-LCL GM12878. Used as the tier-3 EBV-LCL class anchor
+    for any donor B-LCL (JY, HHC, GR, CD165, RA957, ...) that lacks packaged exact-line RNA-seq. Derived
+    from the ENCODE processed RSEM output (gene-quantification TSV) filtered to protein-coding genes.
+
+    '
+- source_id: Pearson_BLCL_panel
+  pmid: 27841757
+  reference: PMID:27841757 / doi:10.1172/JCI88590
+  study_label: Pearson 2016 JY validation transcriptome
+  backend: packaged_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: kallisto
+  species: Homo sapiens
+  build_status: placeholder
+  cell_lines_covered:
+  - JY
+  license: Unverified for redistribution; no data packaged
+  notes: 'Methods, Validation in independent data sets: external JY RNA from Concha et al. 2012 was reprocessed
+    with kallisto 0.42.5. Pearson''s own cohort comprised 18 donor B-LCLs; it does not establish HHC RNA
+    coverage. No JY quantification file is packaged or registered here, so JY retains the GM12878 family
+    surrogate until validated data land.
+
+    '
+- source_id: Essletzbichler_2014_HAP1
+  pmid: 25373145
+  reference: PMID:25373145 / doi:10.1101/gr.177220.114 / SRA:SRP044391
+  study_label: Essletzbichler 2014 HAP1 parental
+  backend: packaged_rnaseq
+  granularity: gene
+  normalization: fpkm
+  quantifier: weighted_read_counts
+  species: Homo sapiens
+  build_status: placeholder
+  cell_lines_covered:
+  - HAP1
+  license: Unverified for redistribution; no data packaged
+  notes: 'RNA sequencing and analysis: TopHat alignment against GENCODE v19, gene read counts weighted
+    by mapping multiplicity, reported as FPKM. SRP044391 contains RNA sequencing; SRP044390 is HAP1 genome
+    sequencing. The paper compares parental HAP1 and engineered eHAP; these are distinct samples. No processed
+    expression values are packaged here. FPKM must not be relabeled as TPM or attributed to kallisto.
+
+    '
+- source_id: DepMap_24Q4_HAP1_gene
+  pmid: null
+  reference: doi:10.25452/figshare.plus.27993248.v1 / ACH-002475 / PR-QtHaIL
+  study_label: DepMap 24Q4 HAP1 gene TPM
+  backend: depmap_rna
+  granularity: gene
+  normalization: log2_tpm_plus_1
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: packaged
+  file: hap1_depmap24q4_gene_tpm.csv.gz
+  cell_lines_covered:
+  - HAP1
+  license: CC BY 4.0 (Broad DepMap)
+  notes: 'Complete 19,193-gene row from the checksum-verified 24Q4 gene matrix, with raw TPM reconstructed
+    as 2**log2_tpm - 1 and zero values retained. Default RNA profile PR-QtHaIL; RSEM unstranded quantification
+    mode. This independent parental reference is not RNA measured in the Shapiro KO arms. The downloadable
+    gene copy is excluded to avoid duplication; optional transcript rows retain the original DepMap transcript
+    source.
+
+    '
+- source_id: SRP142649_C1R_parental_gene
+  pmid: 30479382
+  reference: PMID:30479382 / SRA:SRP142649 / SRR7065975 / BioSample:SAMN08984896
+  study_label: SRP142649 parental C1R poly(A)+ RNA-seq (kallisto Ensembl 110)
+  backend: packaged_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: kallisto
+  species: Homo sapiens
+  build_status: packaged
+  file: c1r_srp142649_gene_tpm.csv.gz
+  cell_lines_covered:
+  - C1R
+  license: Public SRA/ENA sequence data (re-quantified from SRR7065975 via kallisto 0.51.1)
+  notes: 'Parental Hmy2.CIR (C1R) bulk RNA-seq run SRR7065975 (138,345,534 read pairs; 83.4% pseudoaligned)
+    quantified with kallisto 0.51.1 --rf-stranded against Ensembl release 110 GRCh38 cDNA+ncRNA, summed
+    to 23,217 protein-coding Ensembl gene IDs preserving the full transcriptome TPM denominator and zero
+    values. Parental C1R resolves at tier 1; C1R-HLA transfectants and engineered derivatives resolve
+    at tier 2.
+
+    '
+- source_id: GSE228188_721_221_Cas9_sgNT_gene
+  pmid: null
+  reference: GEO:GSE228188 / GSM7116268-GSM7116270 / SRR23958328-SRR23958330
+  study_label: GSE228188 721.221 Cas9/sgNT control RNA-seq (kallisto Ensembl 110, n=3)
+  backend: packaged_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: kallisto
+  species: Homo sapiens
+  build_status: packaged
+  file: b721_221_gse228188_sgnt_gene_tpm.csv.gz
+  cell_lines_covered:
+  - 721.221-Cas9-sgNT
+  license: Public GEO/SRA sequence data (re-quantified from SRR23958328-SRR23958330 via kallisto 0.51.1)
+  notes: 'Mean gene-level TPM across three biological replicates of 721.221 Cas9/non-targeting sgRNA control
+    cells (GSM7116268/SRR23958330 92.0%, GSM7116269/SRR23958329 93.6%, GSM7116270/SRR23958328 93.4% pseudoaligned;
+    pairwise log2(TPM+1) Pearson r = 0.982-0.989), quantified with kallisto 0.51.1 --rf-stranded against
+    Ensembl release 110 GRCh38 cDNA+ncRNA. Because these controls carry Cas9/sgNT rather than unmodified
+    parental 721.221, parental 721.221 and 721.221-HLA transfectants resolve to this reference at tier
+    2 (engineered-control surrogate), never tier 1.
+
+    '
+- source_id: GTEx_v8_tissue_median_gene
+  pmid: 32913098
+  reference: PMID:32913098 / GTEx Analysis V8 (dbGaP Accession phs000424.v8.p2)
+  study_label: GTEx v8 median gene TPM across 54 normal human tissues
+  backend: gtex_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: rnaseqc_v1.1.9
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: gtex_v8_tissue_median_tpm
+  cell_lines_covered:
+  - GTEx:Adipose - Subcutaneous
+  - GTEx:Adipose - Visceral (Omentum)
+  - GTEx:Adrenal Gland
+  - GTEx:Artery - Aorta
+  - GTEx:Artery - Coronary
+  - GTEx:Artery - Tibial
+  - GTEx:Bladder
+  - GTEx:Brain - Amygdala
+  - GTEx:Brain - Anterior cingulate cortex (BA24)
+  - GTEx:Brain - Caudate (basal ganglia)
+  - GTEx:Brain - Cerebellar Hemisphere
+  - GTEx:Brain - Cerebellum
+  - GTEx:Brain - Cortex
+  - GTEx:Brain - Frontal Cortex (BA9)
+  - GTEx:Brain - Hippocampus
+  - GTEx:Brain - Hypothalamus
+  - GTEx:Brain - Nucleus accumbens (basal ganglia)
+  - GTEx:Brain - Putamen (basal ganglia)
+  - GTEx:Brain - Spinal cord (cervical c-1)
+  - GTEx:Brain - Substantia nigra
+  - GTEx:Breast - Mammary Tissue
+  - GTEx:Cells - Cultured fibroblasts
+  - GTEx:Cells - EBV-transformed lymphocytes
+  - GTEx:Cervix - Ectocervix
+  - GTEx:Cervix - Endocervix
+  - GTEx:Colon - Sigmoid
+  - GTEx:Colon - Transverse
+  - GTEx:Esophagus - Gastroesophageal Junction
+  - GTEx:Esophagus - Mucosa
+  - GTEx:Esophagus - Muscularis
+  - GTEx:Fallopian Tube
+  - GTEx:Heart - Atrial Appendage
+  - GTEx:Heart - Left Ventricle
+  - GTEx:Kidney - Cortex
+  - GTEx:Kidney - Medulla
+  - GTEx:Liver
+  - GTEx:Lung
+  - GTEx:Minor Salivary Gland
+  - GTEx:Muscle - Skeletal
+  - GTEx:Nerve - Tibial
+  - GTEx:Ovary
+  - GTEx:Pancreas
+  - GTEx:Pituitary
+  - GTEx:Prostate
+  - GTEx:Skin - Not Sun Exposed (Suprapubic)
+  - GTEx:Skin - Sun Exposed (Lower leg)
+  - GTEx:Small Intestine - Terminal Ileum
+  - GTEx:Spleen
+  - GTEx:Stomach
+  - GTEx:Testis
+  - GTEx:Thyroid
+  - GTEx:Uterus
+  - GTEx:Vagina
+  - GTEx:Whole Blood
+  license: GTEx Open Access (NHGRI/Broad)
+  notes: GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_median_tpm.gct.gz (56,200 GENCODE v26 genes across
+    54 non-diseased human tissues). Values are median raw TPM across donors; log2_tpm is computed as log2(TPM
+    + 1). Used for normal-tissue expression context and Tier-5 tissue surrogate resolution (#56).
+- source_id: HPA_v24_HEK293_gene
+  pmid: 25613900
+  reference: PMID:25613900 / Human Protein Atlas rna_celline.tsv.zip (HEK293)
+  study_label: Human Protein Atlas HEK293 gene TPM (20,162 Ensembl genes)
+  backend: packaged_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: kallisto
+  species: Homo sapiens
+  build_status: packaged
+  file: hek293_hpa_gene_tpm.csv.gz
+  cell_lines_covered:
+  - HEK293
+  license: CC BY-SA 3.0 (Human Protein Atlas)
+  notes: 'Complete 20,162-gene HEK293 expression profile extracted from SHA-256-verified Human Protein
+    Atlas rna_celline.tsv.zip (e5b11779308c2720...). Because HEK293 is an immortalized non-tumor line
+    absent from DepMap 24Q4, this packaged profile supplies Tier-1 RNA for HEK293 (e.g. Wolf-Levy 2018
+    MAPP) and Tier-2 parental RNA for HEK293T / Expi293F derivatives (e.g. Strazar 2023 HLA-II) (#56).'
+- source_id: HPA_v24_tissue_gene
+  pmid: 25613900
+  reference: PMID:25613900 / Human Protein Atlas rna_tissue_hpa.tsv.zip
+  study_label: Human Protein Atlas gene TPM across 40 normal human tissues
+  backend: hpa_tissue
+  granularity: gene
+  normalization: tpm
+  quantifier: kallisto
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: hpa_v24_tissue_rna
+  cell_lines_covered:
+  - HPA:adipose tissue
+  - HPA:adrenal gland
+  - HPA:appendix
+  - HPA:bone marrow
+  - HPA:breast
+  - HPA:cerebral cortex
+  - HPA:cervix
+  - HPA:choroid plexus
+  - HPA:colon
+  - HPA:duodenum
+  - HPA:endometrium
+  - HPA:epididymis
+  - HPA:esophagus
+  - HPA:fallopian tube
+  - HPA:gallbladder
+  - HPA:heart muscle
+  - HPA:kidney
+  - HPA:liver
+  - HPA:lung
+  - HPA:lymph node
+  - HPA:ovary
+  - HPA:pancreas
+  - HPA:parathyroid gland
+  - HPA:placenta
+  - HPA:prostate
+  - HPA:rectum
+  - HPA:salivary gland
+  - HPA:seminal vesicle
+  - HPA:skeletal muscle
+  - HPA:skin
+  - HPA:small intestine
+  - HPA:smooth muscle
+  - HPA:spleen
+  - HPA:stomach
+  - HPA:testis
+  - HPA:thymus
+  - HPA:thyroid gland
+  - HPA:tongue
+  - HPA:tonsil
+  - HPA:urinary bladder
+  license: CC BY-SA 3.0 (Human Protein Atlas)
+  notes: rna_tissue_hpa.tsv.zip (20,162 Ensembl genes x 40 normal human tissues, SHA-256 275225cf5f2425ce...).
+    Supplies Tier-5 normal-tissue TPM for key immunological/epithelial organs absent from GTEx v8
+    (lymph node, thymus, bone marrow, tongue, gallbladder, tonsil, appendix, placenta) (#56).
+- source_id: EBI_Mouse_EGEOD74747_gene
+  pmid: null
+  reference: ArrayExpress:E-GEOD-74747 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-GEOD-74747 adult C57BL/6 mouse 9-organ gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Mus musculus
+  build_status: downloadable
+  download_key: ebi_mouse_egeod74747_gene
+  column_map:
+    g1: Mus musculus:brain
+    g2: Mus musculus:heart
+    g3: Mus musculus:kidney
+    g4: Mus musculus:liver
+    g5: Mus musculus:lung
+    g6: Mus musculus:skin
+    g7: Mus musculus:spleen
+    g8: Mus musculus:testis
+    g9: Mus musculus:thymus
+  cell_lines_covered:
+  - Mus musculus:brain
+  - Mus musculus:heart
+  - Mus musculus:kidney
+  - Mus musculus:liver
+  - Mus musculus:lung
+  - Mus musculus:skin
+  - Mus musculus:spleen
+  - Mus musculus:testis
+  - Mus musculus:thymus
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult C57BL/6 mouse baseline gene TPMs (ENSMUSG, Ensembl 97 iRAP/FeatureCounts, median
+    of 5-number summary per group, sum=1e6) across 9 core organs (#1778).
+- source_id: EBI_Mouse_EGEOD74747_transcript
+  pmid: null
+  reference: ArrayExpress:E-GEOD-74747 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-GEOD-74747 adult C57BL/6 mouse 9-organ transcript TPM
+  backend: reference_rnaseq
+  granularity: transcript
+  normalization: tpm
+  quantifier: kallisto
+  species: Mus musculus
+  build_status: downloadable
+  download_key: ebi_mouse_egeod74747_transcript
+  column_map:
+    SRR2927735: Mus musculus:brain
+    SRR2927736: Mus musculus:heart
+    SRR2927737: Mus musculus:kidney
+    SRR2927738: Mus musculus:liver
+    SRR2927739: Mus musculus:lung
+    SRR2927740: Mus musculus:skin
+    SRR2927741: Mus musculus:spleen
+    SRR2927742: Mus musculus:testis
+    SRR2927743: Mus musculus:thymus
+  cell_lines_covered:
+  - Mus musculus:brain
+  - Mus musculus:heart
+  - Mus musculus:kidney
+  - Mus musculus:liver
+  - Mus musculus:lung
+  - Mus musculus:skin
+  - Mus musculus:spleen
+  - Mus musculus:testis
+  - Mus musculus:thymus
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult C57BL/6 mouse baseline transcript TPMs (ENSMUST, kallisto 0.42.4, sum=1e6) across 9 core organs (#1778).
+- source_id: EBI_Mouse_EMTAB2801_gene
+  pmid: null
+  reference: ArrayExpress:E-MTAB-2801 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-2801 adult C57BL/6 mouse colon & skeletal muscle gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Mus musculus
+  build_status: downloadable
+  download_key: ebi_mouse_emtab2801_gene
+  column_map:
+    g19: Mus musculus:colon
+    g9: Mus musculus:skeletal_muscle
+  cell_lines_covered:
+  - Mus musculus:colon
+  - Mus musculus:skeletal_muscle
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult C57BL/6 mouse colon (g19) and skeletal muscle (g9) gene TPMs (ENSMUSG, sum=1e6) supplementing
+    E-GEOD-74747 without duplicating overlapping organs (#1778).
+- source_id: EBI_Mouse_EMTAB2801_transcript
+  pmid: null
+  reference: ArrayExpress:E-MTAB-2801 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-2801 adult C57BL/6 mouse colon & skeletal muscle transcript TPM
+  backend: reference_rnaseq
+  granularity: transcript
+  normalization: tpm
+  quantifier: kallisto
+  species: Mus musculus
+  build_status: downloadable
+  download_key: ebi_mouse_emtab2801_transcript
+  column_map:
+    SRR594403: Mus musculus:colon
+    SRR594407: Mus musculus:skeletal_muscle
+  cell_lines_covered:
+  - Mus musculus:colon
+  - Mus musculus:skeletal_muscle
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult C57BL/6 mouse colon (SRR594403) and skeletal muscle (SRR594407) transcript TPMs (ENSMUST, kallisto) (#1778).
+- source_id: EBI_Mouse_EMTAB6798_gene
+  pmid: 31243369
+  reference: ArrayExpress:E-MTAB-6798 / PMID:31243369 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-6798 adult P63 mouse ovary bulk RNA-seq gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Mus musculus
+  build_status: downloadable
+  download_key: ebi_mouse_emtab6798_gene
+  column_map:
+    g93: Mus musculus:ovary
+  cell_lines_covered:
+  - Mus musculus:ovary
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult postnatal day 63 mouse ovary iRAP 1.0.1 bulk RNA-seq gene TPMs (ENSMUSG, sum=1e6)
+    supplementing E-GEOD-74747 and E-MTAB-2801 (#1778).
+- source_id: EBI_Cattle_EMTAB2798_gene
+  pmid: 23258890
+  reference: ArrayExpress:E-MTAB-2798 / PMID:23258890 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-2798 Bos taurus 9-organ bulk RNA-seq gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Bos taurus
+  build_status: downloadable
+  download_key: ebi_cattle_emtab2798_gene
+  column_map:
+    g1: Bos taurus:skeletal_muscle
+    g2: Bos taurus:heart
+    g3: Bos taurus:brain
+    g4: Bos taurus:lung
+    g5: Bos taurus:kidney
+    g6: Bos taurus:colon
+    g7: Bos taurus:liver
+    g8: Bos taurus:testis
+    g9: Bos taurus:spleen
+  cell_lines_covered:
+  - Bos taurus:brain
+  - Bos taurus:colon
+  - Bos taurus:heart
+  - Bos taurus:kidney
+  - Bos taurus:liver
+  - Bos taurus:lung
+  - Bos taurus:skeletal_muscle
+  - Bos taurus:spleen
+  - Bos taurus:testis
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult Bos taurus (cattle) iRAP 1.0.1 bulk RNA-seq gene TPMs (ENSBTAG, sum=893k-984k) across 9 organs (#1778).
+- source_id: EBI_Cattle_EMTAB2798_transcript
+  pmid: 23258890
+  reference: ArrayExpress:E-MTAB-2798 / PMID:23258890 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-2798 Bos taurus 9-organ kallisto transcript TPM
+  backend: reference_rnaseq
+  granularity: transcript
+  normalization: tpm
+  quantifier: kallisto
+  species: Bos taurus
+  build_status: downloadable
+  download_key: ebi_cattle_emtab2798_transcript
+  column_map:
+    SRR594479: Bos taurus:skeletal_muscle
+    SRR594475: Bos taurus:heart
+    SRR594482: Bos taurus:brain
+    SRR594496: Bos taurus:lung
+    SRR594476: Bos taurus:kidney
+    SRR594492: Bos taurus:colon
+    SRR594486: Bos taurus:liver
+    SRR594490: Bos taurus:testis
+    SRR594489: Bos taurus:spleen
+  cell_lines_covered:
+  - Bos taurus:brain
+  - Bos taurus:colon
+  - Bos taurus:heart
+  - Bos taurus:kidney
+  - Bos taurus:liver
+  - Bos taurus:lung
+  - Bos taurus:skeletal_muscle
+  - Bos taurus:spleen
+  - Bos taurus:testis
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult Bos taurus kallisto 0.42.4 transcript TPMs (ENSBTAT, sum=999.6k-999.9k) across 9 organs (#1778).
+- source_id: EBI_Chicken_EMTAB2797_gene
+  pmid: 23258890
+  reference: ArrayExpress:E-MTAB-2797 / PMID:23258890 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-2797 Gallus gallus 9-organ bulk RNA-seq gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Gallus gallus
+  build_status: downloadable
+  download_key: ebi_chicken_emtab2797_gene
+  column_map:
+    g1: Gallus gallus:skeletal_muscle
+    g2: Gallus gallus:heart
+    g3: Gallus gallus:brain
+    g4: Gallus gallus:lung
+    g5: Gallus gallus:kidney
+    g6: Gallus gallus:colon
+    g7: Gallus gallus:testis
+    g8: Gallus gallus:liver
+    g9: Gallus gallus:spleen
+  cell_lines_covered:
+  - Gallus gallus:brain
+  - Gallus gallus:colon
+  - Gallus gallus:heart
+  - Gallus gallus:kidney
+  - Gallus gallus:liver
+  - Gallus gallus:lung
+  - Gallus gallus:skeletal_muscle
+  - Gallus gallus:spleen
+  - Gallus gallus:testis
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult Gallus gallus (chicken) iRAP 0.8.5p3 bulk RNA-seq gene TPMs (ENSGALG, sum=905k-1.00M) across 9 organs (#1778).
+- source_id: EBI_Rat_EGEOD53960_gene
+  pmid: 25150648
+  reference: ArrayExpress:E-GEOD-53960 / PMID:25150648 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-GEOD-53960 Rattus norvegicus Rat BodyMap adult 11-organ gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Rattus norvegicus
+  build_status: downloadable
+  download_key: ebi_rat_egeod53960_gene
+  column_map:
+    g7: Rattus norvegicus:uterus
+    g14: Rattus norvegicus:adrenal_gland
+    g36: Rattus norvegicus:adrenal_gland
+    g20: Rattus norvegicus:liver
+    g46: Rattus norvegicus:liver
+    g23: Rattus norvegicus:thymus
+    g59: Rattus norvegicus:thymus
+    g24: Rattus norvegicus:testis
+    g26: Rattus norvegicus:lung
+    g51: Rattus norvegicus:lung
+    g32: Rattus norvegicus:brain
+    g76: Rattus norvegicus:brain
+    g34: Rattus norvegicus:spleen
+    g44: Rattus norvegicus:spleen
+    g57: Rattus norvegicus:kidney
+    g65: Rattus norvegicus:kidney
+    g60: Rattus norvegicus:heart
+    g80: Rattus norvegicus:heart
+    g68: Rattus norvegicus:skeletal_muscle
+    g70: Rattus norvegicus:skeletal_muscle
+  cell_lines_covered:
+  - Rattus norvegicus:adrenal_gland
+  - Rattus norvegicus:brain
+  - Rattus norvegicus:heart
+  - Rattus norvegicus:kidney
+  - Rattus norvegicus:liver
+  - Rattus norvegicus:lung
+  - Rattus norvegicus:skeletal_muscle
+  - Rattus norvegicus:spleen
+  - Rattus norvegicus:testis
+  - Rattus norvegicus:thymus
+  - Rattus norvegicus:uterus
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult Rattus norvegicus (Rat BodyMap, 21-week male+female mean in linear TPM) iRAP 1.0.1
+    bulk RNA-seq gene TPMs (ENSRNOG, sum=960k-1.00M) across 11 adult organs (#1778).
+- source_id: EBI_Pig_EMTAB5895_gene
+  pmid: 30089496
+  reference: ArrayExpress:E-MTAB-5895 / PMID:30089496 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-5895 Sus scrofa adult 12-organ bulk RNA-seq gene TPM
+  backend: reference_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: featurecounts_irap
+  species: Sus scrofa
+  build_status: downloadable
+  download_key: ebi_pig_emtab5895_gene
+  column_map:
+    g1: Sus scrofa:lung
+    g2: Sus scrofa:lung
+    g11: Sus scrofa:colon
+    g12: Sus scrofa:colon
+    g15: Sus scrofa:kidney
+    g16: Sus scrofa:kidney
+    g22: Sus scrofa:brain
+    g23: Sus scrofa:brain
+    g24: Sus scrofa:heart
+    g25: Sus scrofa:heart
+    g28: Sus scrofa:small_intestine
+    g29: Sus scrofa:small_intestine
+    g32: Sus scrofa:lymph_node
+    g39: Sus scrofa:pituitary
+    g43: Sus scrofa:skeletal_muscle
+    g45: Sus scrofa:spleen
+    g47: Sus scrofa:stomach
+    g50: Sus scrofa:uterus
+  cell_lines_covered:
+  - Sus scrofa:brain
+  - Sus scrofa:colon
+  - Sus scrofa:heart
+  - Sus scrofa:kidney
+  - Sus scrofa:lung
+  - Sus scrofa:lymph_node
+  - Sus scrofa:pituitary
+  - Sus scrofa:skeletal_muscle
+  - Sus scrofa:small_intestine
+  - Sus scrofa:spleen
+  - Sus scrofa:stomach
+  - Sus scrofa:uterus
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult Sus scrofa (pig) iRAP 1.0.1 bulk RNA-seq gene TPMs (ENSSSCG, sum=963k-999k) across 12 adult organs (#1778).
+- source_id: EBI_Pig_EMTAB5895_transcript
+  pmid: 30089496
+  reference: ArrayExpress:E-MTAB-5895 / PMID:30089496 / EMBL-EBI Expression Atlas
+  study_label: EMBL-EBI Expression Atlas E-MTAB-5895 Sus scrofa adult 11-organ kallisto transcript TPM
+  backend: reference_rnaseq
+  granularity: transcript
+  normalization: tpm
+  quantifier: kallisto
+  species: Sus scrofa
+  build_status: downloadable
+  download_key: ebi_pig_emtab5895_transcript
+  column_map:
+    ERR1824292: Sus scrofa:kidney
+    ERR1824343: Sus scrofa:spleen
+    ERR1824277: Sus scrofa:lymph_node
+    ERR1824490: Sus scrofa:colon
+    ERR1824413: Sus scrofa:small_intestine
+    ERR1824415: Sus scrofa:stomach
+    ERR1824334: Sus scrofa:heart
+    ERR1824512: Sus scrofa:brain
+    ERR1824340: Sus scrofa:skeletal_muscle
+    ERR1824392: Sus scrofa:uterus
+    ERR1824290: Sus scrofa:pituitary
+  cell_lines_covered:
+  - Sus scrofa:brain
+  - Sus scrofa:colon
+  - Sus scrofa:heart
+  - Sus scrofa:kidney
+  - Sus scrofa:lymph_node
+  - Sus scrofa:pituitary
+  - Sus scrofa:skeletal_muscle
+  - Sus scrofa:small_intestine
+  - Sus scrofa:spleen
+  - Sus scrofa:stomach
+  - Sus scrofa:uterus
+  license: EMBL-EBI Open Access (Terms of Use)
+  notes: Adult Sus scrofa kallisto 0.42.4 transcript TPMs (ENSSSCT, sum=990k-1.00M) across 11 organs (#1778).
+- source_id: GEO_GSE144373_Stopfer2020_gene
+  pmid: 32488085
+  reference: PMID:32488085 / GEO:GSE144373
+  study_label: Stopfer 2020 SK-MEL-5 DMSO & 100 nM Palbociclib matched RNA-seq gene TPM
+  backend: study_rnaseq
+  granularity: gene
+  normalization: log2_tpm_plus_1
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: geo_gse144373_stopfer_l2tpm
+  cell_lines_covered:
+  - study:32488085:SKMEL5_DMSO
+  - study:32488085:SKMEL5_Palbociclib_100nM
+  license: NCBI GEO Public Data (PMID:32488085)
+  notes: Same-study SK-MEL-5 matched polyA bulk RNA-seq (n=3 DMSO vehicle replicates, n=3 100 nM
+    palbociclib 72h replicates; hg38/Ensembl 95 STAR+RSEM log2(TPM+1) summing to 1e6 TPM per replicate).
+    Supplies Tier-0 matched expression for SK-MEL-5 DMSO controls (and 100 nM palbociclib if present)
+    and Tier-2 same-study/same-drug expression for 1 uM / 10 uM palbociclib MS arms (#1778).
+- source_id: GEO_GSE131267_Sarkizova2020_gene
+  pmid: 31844290
+  reference: PMID:31844290 / GEO:GSE131267
+  study_label: Sarkizova 2020 721.221 monoallelic HLA-C*04:01/C*07:01 matched RNA-seq gene TPM
+  backend: study_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: geo_gse131267_sarkizova_raw
+  cell_lines_covered:
+  - study:31844290:721_221_C0401
+  - study:31844290:721_221_C0701
+  - study:31844290:721_221
+  license: NCBI GEO Public Data (PMID:31844290)
+  notes: Same-study polyA RSEM bulk RNA-seq of 721.221 monoallelic HLA-C*04:01 (n=4) and HLA-C*07:01 (n=4)
+    transfectants (mapped via UCSC hg19 kgXrefOld6 + NCBI gene_info aliases, >98.3% TPM mass coverage).
+    Supplies Tier-0 matched RNA for C*04:01/C*07:01 arms and same-study Tier-2 RNA for sibling 721.221 arms (#1778).
+- source_id: GEO_GSE93315_Abelin2017_gene
+  pmid: 28228285
+  reference: PMID:28228285 / GEO:GSE93315
+  study_label: Abelin 2017 721.221 monoallelic HLA-I matched ribo-depleted total RNA-seq gene TPM
+  backend: study_rnaseq
+  granularity: gene
+  normalization: tpm
+  quantifier: rsem
+  species: Homo sapiens
+  build_status: downloadable
+  download_key: geo_gse93315_abelin_raw
+  cell_lines_covered:
+  - study:28228285:721_221_A2902
+  - study:28228285:721_221_B5101
+  - study:28228285:721_221_B5401
+  - study:28228285:721_221_B5701
+  license: NCBI GEO Public Data (PMID:28228285)
+  notes: Same-study RSEM ribo-depleted total RNA-seq of 721.221 monoallelic HLA-A*29:02, B*51:01,
+    B*54:01, B*57:01 transfectants (mapped via UCSC hg19 kgXrefOld6 + NCBI gene_info aliases).
+    Note that ~51% of TPM denominator sits in Metazoa_SRP (7SL RNA) / Y_RNA / snoRNAs due to
+    ribo-depletion, so only exact allele-matched Tier-0 arms use this source while unsequenced
+    sibling 721.221 alleles retain polyA GSE228188_721_221_Cas9_sgNT_gene (#1778).

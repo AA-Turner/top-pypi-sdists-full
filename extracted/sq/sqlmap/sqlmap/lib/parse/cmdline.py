@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
 from __future__ import print_function
 
+import difflib
 import os
 import re
 import shlex
@@ -87,12 +88,14 @@ from lib.core.settings import IGNORED_OPTIONS
 from lib.core.settings import INFERENCE_UNKNOWN_CHAR
 from lib.core.settings import IS_WIN
 from lib.core.settings import MAX_HELP_OPTION_LENGTH
+from lib.core.settings import TYPE
 from lib.core.settings import VERSION_STRING
 from lib.core.shell import autoCompletion
 from lib.core.shell import clearHistory
 from lib.core.shell import loadHistory
 from lib.core.shell import saveHistory
 from thirdparty.six.moves import input as _input
+from thirdparty.six.moves import shlex_quote
 
 def cmdLineParser(argv=None):
     """
@@ -107,8 +110,17 @@ def cmdLineParser(argv=None):
     # Reference: https://stackoverflow.com/a/4012683 (Note: previously used "...sys.getfilesystemencoding() or UNICODE_ENCODING")
     _ = getUnicode(os.path.basename(argv[0]), encoding=sys.stdin.encoding)
 
-    usage = "%s%s [options]" % ("%s " % os.path.basename(sys.executable) if not IS_WIN else "", "\"%s\"" % _ if " " in _ else _)
+    usage = "%s%s [options]" % ("%s " % os.path.basename(sys.executable) if not IS_WIN and TYPE != "pip" else "", "\"%s\"" % _ if " " in _ else _)
     parser = ArgumentParser(usage=usage)
+    parserError = parser.error
+
+    def _error(msg):
+        msg = "%s" % msg
+        match = re.search(r"(?:no such option|unrecognized arguments): (--[\w-]+)", msg)
+        closest = difflib.get_close_matches(match.group(1), get_all_options(parser), 1) if match else None
+        parserError("%s (did you mean '%s'?)" % (msg, closest[0]) if closest else msg)
+
+    parser.error = _error
 
     try:
         parser.add_argument("--hh", dest="advancedHelp", action="store_true",
@@ -186,6 +198,9 @@ def cmdLineParser(argv=None):
         request.add_argument("--drop-set-cookie", dest="dropSetCookie", action="store_true",
             help="Ignore Set-Cookie header from response")
 
+        request.add_argument("--browser", dest="browser", action="store_true",
+            help="Use headless browser for anti-bot challenges")
+
         request.add_argument("--http1.0", dest="http10", action="store_true",
             help="Use HTTP version 1.0 (old)")
 
@@ -215,6 +230,9 @@ def cmdLineParser(argv=None):
 
         request.add_argument("--auth-file", dest="authFile",
             help="HTTP authentication PEM cert/private key file")
+
+        request.add_argument("--auth-refresh", dest="authRefresh",
+            help="Run script to refresh authentication on HTTP 401")
 
         request.add_argument("--abort-code", dest="abortCode",
             help="Abort on (problematic) HTTP error code(s) (e.g. 401)")
@@ -262,7 +280,7 @@ def cmdLineParser(argv=None):
             help="Seconds to wait before timeout connection (default %d)" % defaults.timeout)
 
         request.add_argument("--retries", dest="retries", type=int,
-            help="Retries when the connection timeouts (default %d)" % defaults.retries)
+            help="Retries when the connection times out (default %d)" % defaults.retries)
 
         request.add_argument("--retry-on", dest="retryOn",
             help="Retry request on regexp matching content (e.g. \"drop\")")
@@ -313,7 +331,7 @@ def cmdLineParser(argv=None):
             help="Use HTTP parameter pollution method")
 
         request.add_argument("--eval", dest="evalCode",
-            help="Evaluate provided Python code before the request (e.g. \"import hashlib;id2=hashlib.md5(id).hexdigest()\")")
+            help="Evaluate provided Python code before the request (e.g. \"import hashlib;id2=hashlib.md5(id.encode()).hexdigest()\"). Requires environment variable SQLMAP_UNSAFE_EVAL=1")
 
         # Optimization options
         optimization = parser.add_argument_group("Optimization", "These options can be used to optimize the performance of sqlmap")
@@ -341,7 +359,7 @@ def cmdLineParser(argv=None):
             help="Skip testing for given parameter(s)")
 
         injection.add_argument("--skip-static", dest="skipStatic", action="store_true",
-            help="Skip testing parameters that do not appear to be dynamic")
+            help="Skip testing parameters that do not seem dynamic")
 
         injection.add_argument("--param-exclude", dest="paramExclude",
             help="Regexp to exclude parameters from testing (e.g. \"ses\")")
@@ -356,7 +374,7 @@ def cmdLineParser(argv=None):
             help="DBMS authentication credentials (user:password)")
 
         injection.add_argument("--esperanto", dest="esperanto", action="store_true",
-            help="Use the DBMS-agnostic enumeration engine")
+            help="Use DBMS-agnostic enumeration engine")
 
         injection.add_argument("--os", dest="os",
             help="Force back-end DBMS operating system to provided value")
@@ -452,7 +470,7 @@ def cmdLineParser(argv=None):
             help="Column values to use for UNION query SQL injection")
 
         techniques.add_argument("--dns-domain", dest="dnsDomain",
-            help="Domain name used for DNS exfiltration attack (or 'interactsh' for zero-setup OOB)")
+            help="Domain name for DNS exfiltration (or \"interactsh\")")
 
         techniques.add_argument("--second-url", dest="secondUrl",
             help="Resulting page URL searched for second-order response")
@@ -730,9 +748,6 @@ def cmdLineParser(argv=None):
         general.add_argument("--forms", dest="forms", action="store_true",
             help="Parse and test forms on target URL")
 
-        general.add_argument("--mine-params", dest="mineParams", action="store_true",
-            help="Mine for hidden (unlinked) GET parameters to test")
-
         general.add_argument("--fresh-queries", dest="freshQueries", action="store_true",
             help="Ignore query results stored in session file")
 
@@ -745,14 +760,14 @@ def cmdLineParser(argv=None):
         general.add_argument("--hex", dest="hexConvert", action="store_true",
             help="Use hex conversion during data retrieval")
 
+        general.add_argument("--mine-params", dest="mineParams", action="store_true",
+            help="Mine for hidden (unlinked) GET parameters to test")
+
         general.add_argument("--output-dir", dest="outputDir", action="store",
             help="Custom output directory path")
 
         general.add_argument("--parse-errors", dest="parseErrors", action="store_true",
             help="Parse and display DBMS error messages from responses")
-
-        general.add_argument("--auth-refresh", dest="authRefresh",
-            help="Run script to refresh auth on HTTP 401")
 
         general.add_argument("--preprocess", dest="preprocess",
             help="Use given script(s) for preprocessing (request)")
@@ -779,7 +794,7 @@ def cmdLineParser(argv=None):
             help="Skip heuristic detection of WAF/IPS protection")
 
         general.add_argument("--table-prefix", dest="tablePrefix",
-            help="Prefix used for temporary tables (default: \"%s\")" % defaults.tablePrefix)
+            help="Prefix used for temporary tables (default \"%s\")" % defaults.tablePrefix)
 
         general.add_argument("--test-filter", dest="testFilter",
             help="Select tests by payloads and/or titles (e.g. ROW)")
@@ -802,35 +817,38 @@ def cmdLineParser(argv=None):
         nonsql.add_argument("--graphql", dest="graphql", action="store_true",
             help="Test for GraphQL injection")
 
+        nonsql.add_argument("--hql", dest="hql", action="store_true",
+            help="Test for HQL/JPQL (Hibernate ORM) injection")
+
+        nonsql.add_argument("--jwt", dest="jwt", action="store_true",
+            help="Audit JSON Web Tokens (JWT) for weaknesses")
+
         nonsql.add_argument("--ldap", dest="ldap", action="store_true",
             help="Test for LDAP injection")
 
         nonsql.add_argument("--nosql", dest="nosql", action="store_true",
             help="Test for NoSQL injection")
 
-        nonsql.add_argument("--xpath", dest="xpath", action="store_true",
-            help="Test for XPath injection")
+        nonsql.add_argument("--odata", dest="odata", action="store_true",
+            help="Test for OData $filter injection")
+
+        nonsql.add_argument("--orm", dest="orm", action="store_true",
+            help="Test for ORM filter leak (e.g. Django, Prisma)")
+
+        nonsql.add_argument("--sparql", dest="sparql", action="store_true",
+            help="Test for SPARQL injection")
 
         nonsql.add_argument("--ssti", dest="ssti", action="store_true",
             help="Test for server-side template injection")
+
+        nonsql.add_argument("--xpath", dest="xpath", action="store_true",
+            help="Test for XPath injection")
 
         nonsql.add_argument("--xslt", dest="xslt", action="store_true",
             help="Test for XSLT injection")
 
         nonsql.add_argument("--xxe", dest="xxe", action="store_true",
             help="Test for XML External Entity (XXE) injection")
-
-        nonsql.add_argument("--hql", dest="hql", action="store_true",
-            help="Test for HQL/JPQL (Hibernate ORM) injection")
-
-        nonsql.add_argument("--sparql", dest="sparql", action="store_true",
-            help="Test for SPARQL injection")
-
-        nonsql.add_argument("--odata", dest="odata", action="store_true",
-            help="Test for OData $filter injection")
-
-        nonsql.add_argument("--jwt", dest="jwt", action="store_true",
-            help="Audit JSON Web Tokens (JWT) for weaknesses")
 
         nonsql.add_argument("--oob-server", dest="oobServer",
             help="Out-of-band server for blind '--xxe'")
@@ -845,7 +863,7 @@ def cmdLineParser(argv=None):
             help="Use short mnemonics (e.g. \"flu,bat,ban,tec=EU\")")
 
         miscellaneous.add_argument("--alert", dest="alert",
-            help="Run host OS command(s) when SQL injection is found")
+            help="Run host OS command(s) when SQL injection is found. Requires environment variable SQLMAP_UNSAFE_ALERT=1")
 
         miscellaneous.add_argument("--beep", dest="beep", action="store_true",
             help="Beep on question and/or when vulnerability is found")
@@ -860,7 +878,7 @@ def cmdLineParser(argv=None):
             help="Disable hash analysis on table dumps")
 
         miscellaneous.add_argument("--gui", dest="gui", action="store_true",
-            help="Graphical user interface (Tkinter)")
+            help="Graphical user interface (web browser)")
 
         miscellaneous.add_argument("--list-tampers", dest="listTampers", action="store_true",
             help="Display list of available tamper scripts")
@@ -1041,21 +1059,11 @@ def cmdLineParser(argv=None):
         argv = _
         checkOldOptions(argv)
 
-        if "--gui" in argv:
-            from lib.utils.gui import runGui
+        # Note: these are being started before the actual parsing (i.e. which recognizes forms like '--gu' and '-gui')
+        for regex, switch in ((r"\A(--gu|-gui)\Z", "--gui"), (r"\A(--tu|-tui)\Z", "--tui"), (r"\A(--shel?|-shell)\Z", "--shell"), (r"\A(--vers(io?)?|-version)\Z", "--version")):
+            argv = [re.sub(regex, switch, _) for _ in argv]
 
-            runGui(parser)
-
-            raise SqlmapSilentQuitException
-
-        elif "--tui" in argv:
-            from lib.utils.tui import runTui
-
-            runTui(parser)
-
-            raise SqlmapSilentQuitException
-
-        elif "--shell" in argv:
+        if "--shell" in argv and not any(_ in argv for _ in ("-h", "-hh", "--help", "--version", "--gui", "--tui")):
             _createHomeDirectories()
 
             parser.usage = ""
@@ -1077,7 +1085,8 @@ def cmdLineParser(argv=None):
                     print()
                     raise SqlmapShellQuitException
 
-                command = re.sub(r"(?i)\Anew\s+", "", command or "")
+                command = re.sub(r"(?i)\A(new|(\S*python[\d.]*(\.exe)?\s+)?\S*sqlmap(\.py)?)\s+(?=-|https?://)", "", command or "")
+                command = re.sub(r"(?i)\A(?=https?://)", "-u ", command)
 
                 if not command:
                     continue
@@ -1090,7 +1099,7 @@ def cmdLineParser(argv=None):
                 elif command[0] != '-':
                     if not re.search(r"(?i)\A(\?|help)\Z", command):
                         dataToStdout("[!] invalid option(s) provided\n")
-                    dataToStdout("[i] valid example: '-u http://www.site.com/vuln.php?id=1 --banner'\n")
+                    dataToStdout("[i] valid example: '-u http://www.site.com/vuln.php?id=1 --banner' (use '-hh' for list of all options, 'clear' to clear the history and 'exit' to quit)\n")
                 else:
                     saveHistory(AUTOCOMPLETE_TYPE.SQLMAP)
                     loadHistory(AUTOCOMPLETE_TYPE.SQLMAP)
@@ -1102,8 +1111,28 @@ def cmdLineParser(argv=None):
             except ValueError as ex:
                 raise SqlmapSyntaxException("something went wrong during command line parsing ('%s')" % getSafeExString(ex))
 
+        # Note: everything else (e.g. target) is being handed over as the pasted command
+        if ("--gui" in argv or "--tui" in argv) and not any(_ in argv for _ in ("-h", "-hh", "--help", "--version")):
+            rest = [shlex_quote(_) for _ in argv[1:] if _ not in ("--gui", "--tui", "--shell")]
+            command = "sqlmap %s" % " ".join(rest) if rest else ""
+
+            if "--gui" in argv:
+                from lib.utils.gui import runGui
+
+                runGui(parser, command)
+            else:
+                from lib.utils.tui import runTui
+
+                runTui(parser, command)
+
+            raise SqlmapSilentQuitException
+
         longOptions = set(re.findall(r"\-\-([^= ]+?)=", parser.format_help()))
         longSwitches = set(re.findall(r"\-\-([^= ]+?)\s", parser.format_help()))
+
+        # Returns the attached value (e.g. -H'X-Foo: bar'), if it's not a value of the previous option (e.g. --data -Hello=1)
+        def attachedValue(i, option):
+            return argv[i][2:] if argv[i].startswith(option) and not (i > 0 and argv[i - 1].startswith("--") and argv[i - 1][2:] in longOptions) else ""
 
         for i in xrange(len(argv)):
             # Reference: https://en.wiktionary.org/wiki/-
@@ -1114,14 +1143,18 @@ def cmdLineParser(argv=None):
 
             if argv[i] == "-hh":
                 argv[i] = "-h"
-            elif i == 1 and re.search(r"\A(http|www\.|\w[\w.-]+\.\w{2,})", argv[i]) is not None:
+            elif i == 1 and re.search(r"(?i)\A(http|www\.|localhost\b|\d+(\.\d+){3}\b|\w[\w.-]+\.\w{2,})", argv[i]) is not None:
                 argv[i] = "--url=%s" % argv[i]
             elif len(argv[i]) > 1 and all(ord(_) in xrange(0x2018, 0x2020) for _ in ((argv[i].split('=', 1)[-1].strip() or ' ')[0], argv[i][-1])):
-                dataToStdout("[!] copy-pasting illegal (non-console) quote characters from Internet is illegal (%s)\n" % argv[i])
+                dataToStdout("[!] copy-pasting non-console quote characters from the Internet is not supported (%s)\n" % argv[i])
                 raise SystemExit
             elif len(argv[i]) > 1 and u"\uff0c" in argv[i].split('=', 1)[-1]:
-                dataToStdout("[!] copy-pasting illegal (non-console) comma characters from Internet is illegal (%s)\n" % argv[i])
+                dataToStdout("[!] copy-pasting non-console comma characters from the Internet is not supported (%s)\n" % argv[i])
                 raise SystemExit
+            elif attachedValue(i, "-H") and not argv[i].startswith("-H="):
+                # Note: attached form (e.g. -H'X-Foo: bar', as with curl) - dest 'header' is not read downstream,
+                # so it has to be collected here, same as the separated form below
+                extraHeaders.append(attachedValue(i, "-H"))
             elif re.search(r"\A-\w=.+", argv[i]):
                 dataToStdout("[!] potentially miswritten (illegal '=') short option detected ('%s')\n" % argv[i])
                 raise SystemExit
@@ -1142,8 +1175,6 @@ def cmdLineParser(argv=None):
                 argv[i] = argv[i].replace("--auth-creds", "--auth-cred", 1)
             elif argv[i].startswith("--drop-cookie"):
                 argv[i] = argv[i].replace("--drop-cookie", "--drop-set-cookie", 1)
-            elif re.search(r"\A--tamper[^=\s]", argv[i]):
-                argv[i] = ""
             elif re.search(r"\A(--(tamper|ignore-code|skip))(?!-)", argv[i]):
                 key = re.search(r"\-?\-(\w+)\b", argv[i]).group(1)
                 index = auxIndexes.get(key, None)
@@ -1152,7 +1183,11 @@ def cmdLineParser(argv=None):
                     auxIndexes[key] = index
                 else:
                     delimiter = ','
-                    argv[index] = "%s%s%s" % (argv[index], delimiter, argv[i].split('=')[1] if '=' in argv[i] else (argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith('-') else ""))
+                    if '=' not in argv[i] and i + 1 < len(argv) and not argv[i + 1].startswith('-'):
+                        argv[index] = "%s%s%s" % (argv[index], delimiter, argv[i + 1])
+                        argv[i + 1] = ""
+                    else:
+                        argv[index] = "%s%s%s" % (argv[index], delimiter, argv[i].split('=')[1] if '=' in argv[i] else "")
                     argv[i] = ""
             elif argv[i] in ("-H", "--header") or any(argv[i].startswith("%s=" % _) for _ in ("-H", "--header")):
                 if '=' in argv[i]:
@@ -1217,9 +1252,20 @@ def cmdLineParser(argv=None):
             args.headers += delimiter + delimiter.join(extraHeaders)
 
         # Expand given mnemonic options (e.g. -z "ign,flu,bat")
-        for i in xrange(len(argv) - 1):
-            if argv[i] == "-z":
+        for i in xrange(len(argv)):
+            if argv[i] == "-z" and i + 1 < len(argv):
                 expandMnemonics(argv[i + 1], parser, args)
+            elif attachedValue(i, "-z"):  # Note: attached form (e.g. -zbat)
+                expandMnemonics(attachedValue(i, "-z"), parser, args)
+
+        # Note: otherwise, something else is silently being done (e.g. '--dump users' dumps everything)
+        for value in _[1:]:
+            if value.strip() and not value.startswith('-'):
+                dataToStdout("[!] ignoring argument '%s' as it doesn't belong to any option\n" % value)
+
+        for option, value in (("-D", args.db), ("-T", args.tbl), ("-C", args.col), ("--tamper", args.tamper)):
+            if (value or "").startswith("--") and value in get_all_options(parser):
+                dataToStdout("[!] option '%s' took '%s' as its value (missing value?)\n" % (option, value))
 
         if args.dummy:
             args.url = args.url or DUMMY_URL
@@ -1227,13 +1273,13 @@ def cmdLineParser(argv=None):
         # Note: an explicit target source rules out reading targets from the standard input. Without
         # this, any non-interactive run (CI, cron, subprocess) would turn '-d/-u/-m/-l/-r/-g' into a
         # 'multiple targets' run reading from a pipe, which also resets per-target options in between
-        if hasattr(sys.stdin, "fileno") and not any((os.isatty(sys.stdin.fileno()), args.api, args.ignoreStdin, "GITHUB_ACTIONS" in os.environ, args.direct, args.url, args.logFile, args.bulkFile, args.requestFile, args.googleDork, args.configFile, args.openApiFile)):
+        if hasattr(sys.stdin, "fileno") and not any((os.isatty(sys.stdin.fileno()), args.api, args.ignoreStdin, "GITHUB_ACTIONS" in os.environ, args.direct, args.url, args.logFile, args.bulkFile, args.requestFile, args.googleDork, args.configFile, args.openApiFile, args.updateAll, args.smokeTest, args.vulnTest, args.fpTest, args.payloadLint, args.apiTest, args.wizard, args.dependencies, args.purge, args.listTampers, args.hashFile, args.shell)):
             args.stdinPipe = iter(sys.stdin.readline, None)
         else:
-            args.stdinPipe = None
+            args.stdinPipe = None  # standalone modes must not consume STDIN as targets (otherwise they hang waiting for EOF on a non-TTY pipe)
 
         if not any((args.direct, args.url, args.logFile, args.bulkFile, args.googleDork, args.configFile, args.requestFile, args.openApiFile, args.updateAll, args.smokeTest, args.vulnTest, args.fpTest, args.payloadLint, args.apiTest, args.wizard, args.dependencies, args.purge, args.listTampers, args.hashFile, args.stdinPipe)):
-            errMsg = "missing a mandatory option (-d, -u, -l, -m, -r, -g, -c, --wizard, --shell, --update, --purge, --list-tampers or --dependencies). "
+            errMsg = "missing a mandatory option (-d, -u, -l, -m, -r, -g, -c, --openapi, --gui, --tui, --wizard, --shell, --update, --purge, --list-tampers or --dependencies). "
             errMsg += "Use -h for basic and -hh for advanced help\n"
             parser.error(errMsg)
 

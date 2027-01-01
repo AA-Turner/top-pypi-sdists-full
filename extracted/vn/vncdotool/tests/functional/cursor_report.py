@@ -15,9 +15,9 @@ from PIL import Image, ImageChops
 
 _HERE = Path(__file__).resolve().parent
 # Allow running straight from a checkout, without vncdotool installed.
-sys.path[:0] = [str(_HERE), str(_HERE.parents[1])]
+sys.path[:0] = [str(_HERE.parents[1])]
 
-from utils import (  # noqa: E402
+from tests.functional.utils import (  # noqa: E402
     CURSOR_FAR,
     CURSOR_NEAR,
     VNCServer,
@@ -70,9 +70,7 @@ def measure(server: VNCServer) -> Row:
     shapes = []
     for log in sorted(shots.glob(f"{server.name}-cursor-*.wire.log")):
         shapes += [
-            f"{r.width}x{r.height}"
-            for r in parse_wire_log(log)
-            if r.encoding == "PSEUDO_CURSOR"
+            f"{r.width}x{r.height}" for r in parse_wire_log(log) if r.encoding == "PSEUDO_CURSOR"
         ]
     return Row(server.name, paints, sorted(set(shapes)))
 

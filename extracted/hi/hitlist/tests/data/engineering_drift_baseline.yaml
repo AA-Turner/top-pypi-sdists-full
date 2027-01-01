@@ -1,0 +1,11 @@
+# Known `engineering_drift_audit` findings in the packaged curation.
+#
+# Each entry is `<condition_id>|<engineering column>|<severity>`: an arm silent
+# on a column that a same-material sibling asserts.  `error` means nothing else
+# engineers that arm, so an expression-anchor tier really differs; `warn` means
+# another column still marks it engineered and only the record is thin.
+#
+# All pre-existing curation debt tracked in pirl-unc/hitlist#593 has been
+# resolved (71 -> 0 findings).  tests/test_qc.py asserts the audit's findings
+# EQUAL this file, so any new drift introduced in pmid_overrides.yaml fails CI.
+{}

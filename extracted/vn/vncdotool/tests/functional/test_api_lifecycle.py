@@ -29,7 +29,14 @@ from twisted.python import threadable
 
 from vncdotool import api
 
-from .utils import HOST, LIBVNCSERVER_EXAMPLE as LIBVNC, SUBPROCESS_TIMEOUT_HEADROOM, connect, port_open
+from .utils import (
+    HOST,
+    LIBVNCSERVER_EXAMPLE as LIBVNC,
+    SUBPROCESS_TIMEOUT_HEADROOM,
+    connect,
+    port_open,
+    unreachable_message,
+)
 
 # Same headroom the subprocess grid adds: the bare 5s server budget was
 # observed to flake under load.
@@ -49,10 +56,7 @@ REACTOR_CALL_TIMEOUT = 2.0
 
 def setUpModule() -> None:
     if not port_open(HOST, LIBVNC.port):
-        raise RuntimeError(
-            f"libvncserver-example not reachable on {HOST}:{LIBVNC.port} -- "
-            "start the servers first with `make servers-up`"
-        )
+        raise RuntimeError(unreachable_message(LIBVNC))
     with connect(LIBVNC, timeout=HAPPY_TIMEOUT) as client:
         client.refreshScreen()
 
@@ -70,6 +74,8 @@ class TestApiLifecycle(unittest.TestCase):
     timeout and helper thread, not by being run last.
     """
 
+    server = LIBVNC
+
     def test_context_manager_connect(self) -> None:
         """The documented ``with api.connect(...) as client:`` pattern works."""
         with connect(LIBVNC, timeout=HAPPY_TIMEOUT) as client:
@@ -82,6 +88,13 @@ class TestApiLifecycle(unittest.TestCase):
         for _ in range(2):
             with connect(LIBVNC, timeout=HAPPY_TIMEOUT) as client:
                 client.refreshScreen()
+
+    def test_a_click_with_no_position_lands_where_another_connection_left_the_pointer(self) -> None:
+        with connect(LIBVNC, timeout=HAPPY_TIMEOUT) as client:
+            client.mouseMove(35, 46)
+        with connect(LIBVNC, timeout=HAPPY_TIMEOUT) as client:
+            client.mousePress(1)
+            self.assertEqual(client.pointer, (35, 46))
 
     def test_timeout_raises_timeout_error(self) -> None:
         """``api.connect()`` is fire-and-forget and never raises here; the
@@ -181,13 +194,20 @@ class TestApiLifecycle(unittest.TestCase):
         self.assertIsInstance(outcome["exception"], ConnectError)
 
     def test_process_exits_without_shutdown(self) -> None:
-        script = f"from vncdotool import api\nwith api.connect('{HOST}::{_closed_port()}'):\n    pass\n"
+        script = (
+            f"from vncdotool import api\nwith api.connect('{HOST}::{_closed_port()}'):\n    pass\n"
+        )
         try:
             result = subprocess.run(
-                [sys.executable, "-c", script], capture_output=True, text=True, timeout=HANG_GUARD_TIMEOUT
+                [sys.executable, "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=HANG_GUARD_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            self.fail(f"a process that skipped api.shutdown() did not exit within {HANG_GUARD_TIMEOUT}s")
+            self.fail(
+                f"a process that skipped api.shutdown() did not exit within {HANG_GUARD_TIMEOUT}s"
+            )
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -206,15 +226,15 @@ class _SilentListener:
         ready: "queue.Queue[None]" = queue.Queue()
 
         def _listen() -> None:
-            self._port = reactor.listenTCP(0, Factory.forProtocol(_SilentProtocol), interface=HOST)
+            self._port = reactor.listenTCP(0, Factory.forProtocol(_SilentProtocol), interface=HOST)  # type: ignore[arg-type]
             ready.put(None)
 
-        reactor.callFromThread(_listen)
+        reactor.callFromThread(_listen)  # type: ignore[attr-defined]
         ready.get(timeout=REACTOR_CALL_TIMEOUT)
-        self.port = self._port.getHost().port
+        self.port = self._port.getHost().port  # type: ignore[attr-defined]
 
     def stop(self) -> None:
-        reactor.callFromThread(self._port.stopListening)
+        reactor.callFromThread(self._port.stopListening)  # type: ignore[attr-defined]
 
 
 def _closed_port() -> int:

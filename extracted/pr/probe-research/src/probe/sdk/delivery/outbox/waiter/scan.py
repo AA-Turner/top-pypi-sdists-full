@@ -10,7 +10,7 @@ from typing import Any
 
 from probe.foundation.signal_safe import keep_handlers_out
 from probe.sdk.delivery.ops.ops import is_past_attempt
-from probe.sdk.delivery.outbox.progress import QueueTally, load_progress
+from probe.sdk.delivery.outbox.progress import DeliveryErrorKind, QueueTally, load_progress
 from probe.sdk.delivery.status_fields import StatusField
 
 
@@ -44,8 +44,13 @@ class RunView:
     delivered_total: int = 0
     last_progress_at: float | None = None
     unreachable_since: float | None = None
+    #: `ProgressRecord.retired_here`, of a queue that still holds this run.
+    retired_here: str | None = None
     retry_after_until: float | None = None
     error_kinds: set = field(default_factory=set)
+    #: Of the queues whose record still has writes of the run in line: those it says wait for a sign-in, and the others.
+    login_refused_queues: set[str] = field(default_factory=set)
+    moving_queues: set[str] = field(default_factory=set)
     last_error: str | None = None
     #: Other writes the workers send before this run's, run-less ones included ("N other writes ahead of yours").
     ahead: int = 0
@@ -99,10 +104,15 @@ def read_records(queues: list, run_ref: str) -> RunView:
         view.last_progress_at = _latest(view.last_progress_at, run.last_progress_at)
         if run.pending and run.unreachable_since is not None:
             view.unreachable_since = _earliest(view.unreachable_since, run.unreachable_since)
+        if run.pending:
+            view.retired_here = view.retired_here or record.retired_here
         view.retry_after_until = _latest(view.retry_after_until, run.retry_after_until)
         if run.last_error_kind:
             view.error_kinds.add(run.last_error_kind)
             view.last_error = run.last_error or view.last_error
+        if run.pending or run.best_effort:
+            is_refused = run.last_error_kind == DeliveryErrorKind.LOGIN_REFUSED
+            (view.login_refused_queues if is_refused else view.moving_queues).add(str(queue.dir))
         view.ahead += _writes_ahead(record, run_ref, run.pending + run.best_effort)
         if run.server_storing_at is not None and (view.server_storing_at or 0.0) < run.server_storing_at:
             view.server_storing_at, view.server_pending_points = run.server_storing_at, run.server_pending_points

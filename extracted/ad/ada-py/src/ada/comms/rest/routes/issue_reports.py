@@ -9,6 +9,8 @@
   ``require_admin``): a member gets a 403.
 * ``GET /api/admin/issue-reports/{id}/assets/{name}`` -- an attachment (screenshot, recorded
   sequence) or the whole record as JSON.
+* ``GET /api/admin/issue-reports/{id}/models`` -- per model the report refers to, whether this admin
+  can open it now, and if not why (:func:`ada.comms.rest.report_model.model_states`).
 * ``POST /api/admin/issue-reports/{id}/post`` -- post it to the tracker again (after configuring
   one, or after a failure).
 """
@@ -27,6 +29,7 @@ from ada.config import logger
 from .. import auth as auth_module
 from .. import db as db_module
 from .. import issue_report as ir
+from .. import report_model as rm
 from ..auth import User
 from ..scope import Scope
 from .deps import RestContext, require_pool, rest_context
@@ -237,6 +240,18 @@ async def admin_get_issue_report(report_id: str, request: Request) -> JSONRespon
     return JSONResponse(await _row_or_404(pool, report_id))
 
 
+@admin_router.get("/issue-reports/{report_id}/models")
+async def admin_issue_report_models(
+    report_id: str,
+    request: Request,
+    user: User = Depends(auth_module.current_user),
+    ctx: RestContext = Depends(rest_context),
+) -> JSONResponse:
+    pool = require_pool(request)
+    row = await _row_or_404(pool, report_id)
+    return JSONResponse({"models": await rm.model_states(row.get("model"), user, ctx.storage, pool)})
+
+
 @admin_router.get("/issue-reports/{report_id}/assets/{name}")
 async def admin_issue_report_asset(
     report_id: str,
@@ -278,5 +293,15 @@ async def admin_repost_issue_report(report_id: str, request: Request) -> JSONRes
     from .feedback import is_feedback_row, post_feedback_issue
 
     if is_feedback_row(row):
-        return JSONResponse(await post_feedback_issue(pool, row))
+        waits, attempts = await db_module.report_post_state(pool, report_id)
+        if waits:
+            raise HTTPException(
+                status_code=409, detail="the server is about to post this report; try again in a few minutes"
+            )
+        # An attempt that broke off, or got no answer, may have made the issue. None was made only where there
+        # was no tracker.
+        look_first = attempts > 0 or row.get("post_status") != "skipped"
+        outcome = await post_feedback_issue(pool, row, look_first=look_first)
+        await db_module.finish_report_post(pool, report_id)
+        return JSONResponse(outcome)
     return JSONResponse(await post_report_issue(pool, row))

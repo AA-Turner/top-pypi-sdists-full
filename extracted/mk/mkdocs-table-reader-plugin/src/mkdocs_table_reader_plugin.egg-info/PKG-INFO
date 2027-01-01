@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mkdocs_table_reader_plugin
-Version: 4.0.2
+Version: 4.0.3
 Summary: MkDocs plugin to directly insert tables from files into markdown.
 Author-email: Tim Vink <vinktim@gmail.com>
 License: MIT

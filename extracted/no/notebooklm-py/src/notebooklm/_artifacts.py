@@ -18,6 +18,7 @@ from ._artifact.creation import (
     ArtifactCreationRequest,
     AudioCreationRequest,
     CinematicVideoCreationRequest,
+    ComicCreationRequest,
     DataTableCreationRequest,
     FlashcardsCreationRequest,
     InfographicCreationRequest,
@@ -43,6 +44,8 @@ from ._runtime.call_supervisor import OperationLease
 from ._types.enums import (
     AudioFormat,
     AudioLength,
+    ComicLength,
+    ComicStyle,
     ExportType,
     InfographicDetail,
     InfographicOrientation,
@@ -56,6 +59,7 @@ from ._types.enums import (
     VideoFormat,
     VideoStyle,
 )
+from ._types.immersive import ImmersivePreview, ImmersiveShow
 from ._types.research import MindMapResult
 from .exceptions import ArtifactNotFoundError, RPCError, ValidationError
 from .types import (
@@ -177,7 +181,16 @@ class ArtifactsAPI(ABC):
         """
         return (
             ArtifactCreationCapability(
-                "audio", ("language", "instructions", "audio_format", "audio_length", "later")
+                "audio",
+                (
+                    "language",
+                    "instructions",
+                    "audio_format",
+                    "audio_length",
+                    "duration_minutes",
+                    "archetype",
+                    "later",
+                ),
             ),
             ArtifactCreationCapability(
                 "video",
@@ -191,6 +204,9 @@ class ArtifactsAPI(ABC):
                 ),
             ),
             ArtifactCreationCapability("cinematic_video", ("language", "instructions")),
+            ArtifactCreationCapability(
+                "comic", ("language", "instructions", "style", "length", "portrait")
+            ),
             ArtifactCreationCapability(
                 "report",
                 ("report_format", "language", "custom_prompt", "extra_instructions", "later"),
@@ -366,6 +382,10 @@ class ArtifactsAPI(ABC):
         """List infographic artifacts."""
         return await self.list(notebook_id, ArtifactType.INFOGRAPHIC)
 
+    async def list_comics(self, notebook_id: str) -> builtins.list[Artifact]:
+        """List comic artifacts in the notebook."""
+        return await self.list(notebook_id, ArtifactType.COMIC)
+
     async def list_slide_decks(self, notebook_id: str) -> builtins.list[Artifact]:
         """List slide deck artifacts."""
         return await self.list(notebook_id, ArtifactType.SLIDE_DECK)
@@ -410,9 +430,16 @@ class ArtifactsAPI(ABC):
         audio_format: AudioFormat | None = None,
         audio_length: AudioLength | None = None,
         *,
+        duration_minutes: int | None = None,
+        archetype: str | None = None,
         later: bool = False,
     ) -> GenerationStatus:
         """Generate an Audio Overview (podcast).
+
+        With AudioFormat.IMMERSIVE, omit audio_length and choose a target of
+        5 (default), 10, 20, 30 or 40 minutes. Optionally pass a suggested
+        show's archetype and its premise as instructions.
+
 
         Set ``later=True`` to queue generation for later, as in the web app's
         Generate later action. The server chooses the execution time, usually
@@ -433,8 +460,144 @@ class ArtifactsAPI(ABC):
                     audio_format,
                     audio_length,
                     later,
+                    duration_minutes,
+                    archetype,
                 )
             )
+
+    async def generate_comic(
+        self,
+        notebook_id: str,
+        source_ids: builtins.list[str] | None = None,
+        language: str | None = "en",
+        instructions: str | None = None,
+        *,
+        style: ComicStyle | None = None,
+        length: ComicLength | None = None,
+        portrait: bool = False,
+    ) -> GenerationStatus:
+        """Create a comic from the selected sources, defaulting to medium landscape."""
+        async with self._operation_scope("artifacts.generate_comic"):
+            sources = await self._resolve_source_ids(notebook_id, source_ids)
+            return await self._create_artifact(
+                ComicCreationRequest(
+                    notebook_id,
+                    tuple(sources),
+                    self._resolve_language(language),
+                    instructions,
+                    style,
+                    length,
+                    portrait,
+                )
+            )
+
+    async def revise_comic(
+        self, notebook_id: str, artifact_id: str, page_index: int, prompt: str
+    ) -> GenerationStatus:
+        """Create a new comic with one zero-based page revised."""
+        if (
+            not isinstance(artifact_id, str)
+            or not artifact_id.strip()
+            or type(page_index) is not int
+            or page_index < 0
+            or not isinstance(prompt, str)
+            or not prompt.strip()
+        ):
+            raise ValidationError(
+                "An artifact ID, nonnegative page_index and nonempty prompt are required"
+            )
+        async with self._operation_scope("artifacts.revise_comic"):
+            original = next(
+                (item for item in await self.list_comics(notebook_id) if item.id == artifact_id),
+                None,
+            )
+            if original is None:
+                raise ArtifactNotFoundError(artifact_id)
+            try:
+                if original.kind != ArtifactType.COMIC or not original.is_completed:
+                    raise ValidationError("Revision requires a completed comic")
+                if page_index >= len(original.comic_pages):
+                    raise ValidationError("page_index is outside this comic")
+            finally:
+                del original
+            return await self._revise_comic(notebook_id, artifact_id, page_index, prompt)
+
+    @abstractmethod
+    async def _revise_comic(
+        self, notebook_id: str, artifact_id: str, page_index: int, prompt: str
+    ) -> GenerationStatus:
+        raise NotImplementedError
+
+    async def download_comic(
+        self,
+        notebook_id: str,
+        output_path: str,
+        artifact_id: str | None = None,
+        *,
+        page_index: int | None = None,
+    ) -> str:
+        """Download the PDF, or one PNG when a zero-based page_index is specified."""
+        try:
+            if page_index is not None and (type(page_index) is not int or page_index < 0):
+                raise ValidationError("page_index must be a nonnegative integer")
+            return await self._download_per_kind(
+                ArtifactDownloadRequest(
+                    notebook_id,
+                    ArtifactType.COMIC,
+                    "pdf" if page_index is None else f"png:{page_index}",
+                ),
+                output_path,
+                artifact_id,
+            )
+        finally:
+            del self
+
+    async def suggest_immersive_shows(
+        self,
+        notebook_id: str,
+        source_ids: builtins.list[str] | None = None,
+        language: str | None = "en",
+    ) -> builtins.list[ImmersiveShow]:
+        """Suggest source-grounded shows without generating audio."""
+        async with self._operation_scope("artifacts.suggest_immersive_shows"):
+            sources = await self._resolve_source_ids(notebook_id, source_ids)
+            if not sources:
+                raise ValidationError("Show suggestions require at least one source")
+            return await self._suggest_shows(notebook_id, sources, self._resolve_language(language))
+
+    async def _suggest_shows(
+        self, notebook_id: str, sources: builtins.list[str], language: str
+    ) -> builtins.list[ImmersiveShow]:
+        raise NotImplementedError
+
+    async def generate_immersive_preview(
+        self,
+        notebook_id: str,
+        show: ImmersiveShow,
+        source_ids: builtins.list[str] | None = None,
+        language: str | None = "en",
+    ) -> ImmersivePreview:
+        """Generate a short clip for a suggested show or a custom premise."""
+        if show.archetype is not None and not isinstance(show.archetype, str):
+            raise ValidationError("archetype must be a string or None")
+        if (
+            not isinstance(show.premise, str)
+            or not show.premise.strip()
+            or len(show.premise) > 5000
+        ):
+            raise ValidationError("Preview premise must contain 1 to 5000 characters")
+        async with self._operation_scope("artifacts.generate_immersive_preview"):
+            sources = await self._resolve_source_ids(notebook_id, source_ids)
+            if not sources:
+                raise ValidationError("Audio previews require at least one source")
+            return await self._preview_show(
+                notebook_id, sources, self._resolve_language(language), show
+            )
+
+    async def _preview_show(
+        self, notebook_id: str, sources: builtins.list[str], language: str, show: ImmersiveShow
+    ) -> ImmersivePreview:
+        raise NotImplementedError
 
     async def generate_video(
         self,

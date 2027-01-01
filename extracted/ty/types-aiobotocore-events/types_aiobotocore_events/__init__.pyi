@@ -3,7 +3,7 @@ Main interface for events service.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_events/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 

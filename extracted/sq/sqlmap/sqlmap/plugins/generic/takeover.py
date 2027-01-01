@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -132,7 +132,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
             tunnel = 1
 
             debugMsg = "the tunnel can be established only via TCP when "
-            debugMsg += "the back-end DBMS is not Windows"
+            debugMsg += "the back-end DBMS operating system is not Windows"
             logger.debug(debugMsg)
 
         if tunnel == 2:
@@ -150,7 +150,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
             except ImportError:
                 errMsg = "sqlmap requires 'python-impacket' third-party library "
                 errMsg += "in order to run icmpsh master. You can get it at "
-                errMsg += "https://github.com/SecureAuthCorp/impacket"
+                errMsg += "https://github.com/fortra/impacket"
                 raise SqlmapMissingDependence(errMsg)
 
             filename = "/proc/sys/net/ipv4/icmp_echo_ignore_all"
@@ -164,12 +164,12 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
                     errMsg += "for filename '%s' ('%s')" % (filename, getSafeExString(ex))
                     raise SqlmapSystemException(errMsg)
             else:
-                errMsg = "you need to disable ICMP replies by your machine "
-                errMsg += "system-wide. For example run on Linux/Unix:\n"
+                errMsg = "you need to disable ICMP replies on your machine "
+                errMsg += "system-wide. For example, run on Linux/Unix:\n"
                 errMsg += "# sysctl -w net.ipv4.icmp_echo_ignore_all=1\n"
-                errMsg += "If you miss doing that, you will receive "
-                errMsg += "information from the database server and it "
-                errMsg += "is unlikely to receive commands sent from you"
+                errMsg += "If you skip that, your system's own ICMP replies "
+                errMsg += "will interfere and the commands you send are "
+                errMsg += "unlikely to reach the database server"
                 logger.error(errMsg)
 
             if Backend.getIdentifiedDbms() in (DBMS.MYSQL, DBMS.PGSQL):
@@ -223,7 +223,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
 
                 if Backend.isOs(OS.WINDOWS) and Backend.isDbms(DBMS.MYSQL) and conf.privEsc:
                     debugMsg = "by default MySQL on Windows runs as SYSTEM "
-                    debugMsg += "user, no need to privilege escalate"
+                    debugMsg += "user, no need for privilege escalation"
                     logger.debug(debugMsg)
 
             elif tunnel == 2:
@@ -314,7 +314,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
             warnMsg += "because by default MySQL on Windows runs as "
             warnMsg += "Local System which is not a real user, it does "
             warnMsg += "not send the NTLM session hash when connecting to "
-            warnMsg += "a SMB service"
+            warnMsg += "an SMB service"
 
         elif Backend.isDbms(DBMS.PGSQL):
             warnMsg += "because by default PostgreSQL on Windows runs "
@@ -325,7 +325,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
             warnMsg += "because often Microsoft SQL Server %s " % Backend.getVersion()
             warnMsg += "runs as Network Service which is not a real user, "
             warnMsg += "it does not send the NTLM session hash when "
-            warnMsg += "connecting to a SMB service"
+            warnMsg += "connecting to an SMB service"
 
         else:
             printWarn = False
@@ -352,7 +352,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
         logger.info(infoMsg)
 
         msg = "this technique is likely to DoS the DBMS process, are you "
-        msg += "sure that you want to carry with the exploit? [y/N] "
+        msg += "sure that you want to carry on with the exploit? [y/N] "
 
         if readInput(msg, default='N', boolean=True):
             self.initEnv(mandatory=False, detailed=True)
@@ -362,12 +362,14 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
 
     def uncPathRequest(self):
         errMsg = "'uncPathRequest' method must be defined "
-        errMsg += "into the specific DBMS plugin"
+        errMsg += "inside the specific DBMS plugin"
         raise SqlmapUndefinedMethod(errMsg)
 
     def _regInit(self):
         if not isStackingAvailable() and not conf.direct:
-            return
+            errMsg = "it is only possible to access the Windows registry "
+            errMsg += "if stacked queries are supported"
+            raise SqlmapUnsupportedDBMSException(errMsg)
 
         self.checkDbmsOs()
 
@@ -473,7 +475,7 @@ class Takeover(Abstraction, Metasploit, ICMPsh, Registry):
             regVal = conf.regVal
 
         message = "are you sure that you want to delete the Windows "
-        message += "registry path '%s\\%s? [y/N] " % (regKey, regVal)
+        message += "registry path '%s\\%s'? [y/N] " % (regKey, regVal)
 
         if not readInput(message, default='N', boolean=True):
             return

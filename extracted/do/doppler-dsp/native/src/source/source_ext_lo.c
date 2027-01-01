@@ -49,6 +49,8 @@ LOObj_init (LOObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_lo_create (norm_freq);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_MemoryError, "dp_lo_create returned NULL");
       return -1;
     }
@@ -60,7 +62,7 @@ LOObj_reset (LOObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   dp_lo_reset (self->handle);
@@ -72,7 +74,7 @@ LOObj_steps_max_out (LOObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_lo_steps_max_out (self->handle));
@@ -83,7 +85,7 @@ LOObj_steps (LOObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "count", "out", NULL };
@@ -116,7 +118,7 @@ LOObj_steps (LOObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
           return NULL;
         }
       size_t _omax    = dp_lo_steps_max_out (self->handle);
@@ -131,7 +133,7 @@ LOObj_steps (LOObject *self, PyObject *args, PyObject *kwds)
       if (!self->handle)
         {
           Py_DECREF (out_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
           return NULL;
         }
       size_t n_out
@@ -164,7 +166,7 @@ LOObj_steps (LOObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t _need = (size_t)n;
@@ -189,7 +191,7 @@ LOObj_steps (LOObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (arr0);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t n_out = dp_lo_steps (self->handle, (size_t)n, _d0, _cap);
@@ -222,7 +224,7 @@ LOObj_steps_ctrl_max_out (LOObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_lo_steps_ctrl_max_out (self->handle));
@@ -233,7 +235,7 @@ LOObj_steps_ctrl (LOObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "ctrl", "out", NULL };
@@ -278,7 +280,7 @@ LOObj_steps_ctrl (LOObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (ctrl_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
           return NULL;
         }
       size_t _omax    = dp_lo_steps_ctrl_max_out (self->handle);
@@ -297,7 +299,7 @@ LOObj_steps_ctrl (LOObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (ctrl_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
           return NULL;
         }
       size_t n_out
@@ -333,7 +335,7 @@ LOObj_steps_ctrl (LOObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (ctrl_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (ctrl_arr);
@@ -361,7 +363,7 @@ LOObj_steps_ctrl (LOObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (ctrl_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t n_out = dp_lo_steps_ctrl (self->handle, ctrl, ctrl_len, _d0, _cap);
@@ -395,7 +397,7 @@ LOObj_mix_down_max_out (LOObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_lo_mix_down_max_out (self->handle));
@@ -406,7 +408,7 @@ LOObj_mix_down (LOObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "ctrl", "out", NULL };
@@ -452,7 +454,7 @@ LOObj_mix_down (LOObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
           return NULL;
         }
       size_t _omax    = dp_lo_mix_down_max_out (self->handle);
@@ -471,7 +473,7 @@ LOObj_mix_down (LOObject *self, PyObject *args, PyObject *kwds)
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
           return NULL;
         }
       size_t n_out
@@ -506,7 +508,7 @@ LOObj_mix_down (LOObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -534,7 +536,7 @@ LOObj_mix_down (LOObject *self, PyObject *args, PyObject *kwds)
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t n_out = dp_lo_mix_down (self->handle, x, x_len, ctrl, _d0, _cap);
@@ -568,7 +570,7 @@ LOObj_state_bytes (LOObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_lo_state_bytes (self->handle));
@@ -579,7 +581,7 @@ LOObj_get_state (LOObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   size_t    _n = dp_lo_state_bytes (self->handle);
@@ -595,7 +597,7 @@ LOObj_set_state (LOObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -603,9 +605,14 @@ LOObj_set_state (LOObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg) != dp_lo_state_bytes (self->handle))
+  size_t _need = dp_lo_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_lo_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -620,7 +627,7 @@ LO_getprop_norm_freq (LOObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_lo_get_norm_freq (self->handle));
@@ -631,7 +638,7 @@ LO_setprop_norm_freq (LOObject *self, PyObject *value,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return -1;
     }
   double v = 0.0;
@@ -639,7 +646,7 @@ LO_setprop_norm_freq (LOObject *self, PyObject *value,
     return -1;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return -1;
     }
   dp_lo_set_norm_freq (self->handle, v);
@@ -650,7 +657,7 @@ LO_getprop_phase (LOObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong (
@@ -661,7 +668,7 @@ LO_setprop_phase (LOObject *self, PyObject *value, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return -1;
     }
   long long v_raw = 0LL;
@@ -677,7 +684,7 @@ LO_setprop_phase (LOObject *self, PyObject *value, void *Py_UNUSED (closure))
   uint32_t v = (uint32_t)v_raw;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return -1;
     }
   dp_lo_set_phase (self->handle, v);
@@ -688,7 +695,7 @@ LO_getprop_phase_inc (LOObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "LO is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLong (

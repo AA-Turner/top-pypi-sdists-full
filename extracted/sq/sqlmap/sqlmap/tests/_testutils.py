@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Shared bootstrap for the sqlmap unit/regression test suite.
@@ -13,8 +13,13 @@ exercised in isolation - WITHOUT a live target, network, or DBMS.
 stdlib unittest only (no pytest / no pip); works on Python 2.7 and 3.x.
 """
 
+import atexit
 import os
+import re
+import shutil
 import sys
+import tempfile
+import time
 import warnings
 
 # Quieten import-time noise before any sqlmap/3rd-party module is imported by bootstrap():
@@ -23,6 +28,15 @@ warnings.filterwarnings("ignore", message=".*Python 2 is no longer supported.*")
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 # sqlmap reconfigures stdout at startup; py3 emits a benign RuntimeWarning about line buffering
 warnings.filterwarnings("ignore", message=".*line buffering.*binary mode.*")
+
+# CPU time of a process (Note: unlike the elapsed time, not affected by other processes on a busy machine)
+cpuTime = getattr(time, "process_time", None) or time.clock
+
+# Note: whatever is left behind by the tests (and processes started by them) goes away along with this directory
+SCRATCH = tempfile.mkdtemp(prefix="sqlmap-tests-")
+atexit.register(shutil.rmtree, SCRATCH, True)
+tempfile.tempdir = SCRATCH
+os.environ.update((_, SCRATCH) for _ in ("TMPDIR", "TEMP", "TMP"))
 
 _BOOTSTRAPPED = False
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -181,6 +195,12 @@ class Rng(object):
 
     def blob(self, n):
         return bytes(bytearray(self.randint(0, 255) for _ in range(n)))
+
+
+def compared(value):
+    """Truth of a comparison of literals inside of a payload (e.g. "x' OR '43'>'34"), or None if there is not any"""
+    match = re.search(r"'?(\d+)'? ?(?:>|gt) ?'?(\d+)", value)
+    return int(match.group(1)) > int(match.group(2)) if match else None
 
 
 def _label_offset(label):

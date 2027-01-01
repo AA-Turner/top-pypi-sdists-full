@@ -150,6 +150,13 @@ class TestRates:
         assert c.convert(10, "EUR") == 10.0
         assert c.convert(10, "EUR", "EUR") == 10.0
 
+    @pytest.mark.parametrize("c", converters)
+    @pytest.mark.parametrize("other", ["EUR", "USD", "HRK"])
+    def test_convert_discontinued_currency_without_date(self, c, other):
+        last_date = min(c.bounds["LTL"].last_date, c.bounds[other].last_date)
+        for pair in (("LTL", other), (other, "LTL")):
+            assert c.convert(10, *pair) == c.convert(10, *pair, date=last_date)
+
     def test_decimal_converter(self, decimal_converter):
         dc = decimal_converter
         assert dc.convert(10, "EUR", "USD", date(2013, 3, 21)) == Decimal("12.910")
@@ -293,6 +300,20 @@ class TestCustomSource:
             "/currencyconverter/master/currency_converter/eurofxref.csv"
         )
         assert c.currencies == SINGLE_DAY_CURRENCIES
+
+
+def test_main_uses_last_common_date(capsys, monkeypatch):
+    from currency_converter.__main__ import main
+
+    c = CurrencyConverter()
+    last_date = min(c.bounds["USD"].last_date, c.bounds["LTL"].last_date)
+    expected = c.convert(100, "USD", "LTL", date=last_date)
+
+    monkeypatch.setattr("sys.argv", ["currency_converter", "100", "USD", "--to", "LTL"])
+    main()
+
+    out = capsys.readouterr().out
+    assert out == f"100.000 USD = {expected:,.3f} LTL on {last_date}\n"
 
 
 class TestS3:

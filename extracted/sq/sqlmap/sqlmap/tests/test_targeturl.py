@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 
 Target URL parsing (lib/core/common.py parseTargetUrl).
@@ -27,8 +27,10 @@ bootstrap()
 
 from lib.core.common import parseTargetUrl
 from lib.core.data import conf
+from lib.core.enums import PLACE
+from lib.core.exception import SqlmapSyntaxException
 
-_TARGETURL_KEYS = ("url", "hostname", "port", "scheme", "path")
+_TARGETURL_KEYS = ("url", "hostname", "port", "scheme", "path", "ipv6")
 _saved = {}
 
 
@@ -47,6 +49,15 @@ def _parse(url):
     conf.url = url
     parseTargetUrl()
     return conf.hostname, conf.port, conf.scheme, conf.path
+
+
+class TestQuery(unittest.TestCase):
+    def test_plus_along_encoded_delimiter(self):
+        # raw '+' used to be sent as '%2B' in case of an encoded delimiter ('%26')
+        _saved.setdefault("parameters", conf.parameters)
+        conf.parameters = {}
+        _parse("http://host/p?name=john+smith&x=a%26b")
+        self.assertEqual(conf.parameters[PLACE.GET], "name=john%20smith&x=a%26b")
 
 
 class TestScheme(unittest.TestCase):
@@ -99,6 +110,43 @@ class TestInlineCredentials(unittest.TestCase):
     def test_credentials_with_ipv6(self):
         host, port, _, _ = _parse("http://user:pass@[::1]:8443/?id=1")
         self.assertEqual((host, port), ("::1", 8443))
+
+
+class TestIPv6Ports(unittest.TestCase):
+    def test_invalid_port_suffixes(self):
+        for port in ("abc", "-1", "8080junk", "80:90", ""):
+            for scheme in ("http", "https", "ws", "wss"):
+                url = "%s://[::1]:%s/path?id=1" % (scheme, port)
+                with self.assertRaises(SqlmapSyntaxException):
+                    _parse(url)
+
+    def test_out_of_range_ports(self):
+        for port in (0, 65536):
+            with self.assertRaises(SqlmapSyntaxException):
+                _parse("http://[::1]:%s/" % port)
+
+    def test_valid_explicit_ports(self):
+        for host in ("::1", "2001:db8::1", "::ffff:192.0.2.1"):
+            for port in (1, 80, 443, 8080, 65535):
+                parsed = _parse("http://[%s]:%d/path?id=1" % (host, port))
+                self.assertEqual(parsed, (host, port, "http", "/path"))
+                self.assertTrue(conf.ipv6)
+
+    def test_default_ports(self):
+        for scheme, port in (("http", 80), ("https", 443), ("ws", 80), ("wss", 443)):
+            self.assertEqual(_parse("%s://[::1]/path" % scheme), ("::1", port, scheme, "/path"))
+            self.assertEqual(conf.url, "%s://[::1]/path" % scheme)
+
+    def test_mistyped_scheme(self):
+        # used to be reported as an "invalid target URL port"
+        for url in ("htp://www.site.com/?id=1", "http:/www.site.com/", "ftp://www.site.com/"):
+            with self.assertRaises(SqlmapSyntaxException) as context:
+                _parse(url)
+            self.assertIn("invalid target URL ('%s')" % url, str(context.exception))
+
+    def test_userinfo_with_invalid_port(self):
+        with self.assertRaises(SqlmapSyntaxException):
+            _parse("http://user:pass@[::1]:8080junk/path")
 
 
 if __name__ == "__main__":

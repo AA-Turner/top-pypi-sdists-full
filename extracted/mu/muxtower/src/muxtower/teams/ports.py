@@ -66,6 +66,7 @@ class Task:
     failed: str | None = None  # its turn failed, and its sender was told: the kind (`ErrorKind`)
     typed_id: str | None = None  # undeliverable as its Enter was not taken: the message it was typed as
     failed_before: datetime | None = None  # delivered after a failed turn: that failure (`TurnError.since`)
+    run_id: int | None = None  # the timer's run it carries (`triggers/run_store.py`)
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,34 @@ class Release:
     signed_in_at: datetime | None = None  # the change of its sign-in that was for (`TurnError.signed_in_at`)
 
 
+class RunMarks(Protocol):
+    """What the delivery of a task that carries a timer's run marks on it, so that its text is never typed twice
+    (`triggers/last_metre.py`). The delivery's copy of a task can be old: these go by its row as it is now."""
+
+    def typing(self, task: "Task") -> bool:
+        """Just before its first key. False: it must not be typed."""
+        ...
+
+    def not_typed(self, run_id: int) -> None: ...
+    def going(self, run_id: int) -> None: ...
+    def back(self, task: "Task") -> bool:
+        """Its session is archived or gone: it waits beside the queue again, this task of it ended."""
+        ...
+
+    def refused(self, task: "Task", why: str) -> bool:
+        """It can never go into this session. False: the task is not the run's any more."""
+        ...
+
+    def landed(self, run_id: int) -> None:
+        """The delivery is done with it, whatever came of it."""
+        ...
+
+
 class TaskRepository(Protocol):
+    def end_held(self, task: Task) -> None:
+        """Undeliverable, if it is still held for the same receiver."""
+        ...
+
     def releases(self) -> dict[str, Release]:
         """By session id."""
         ...

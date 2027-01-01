@@ -14,9 +14,9 @@ mod decode;
 #[cfg(feature = "std")]
 mod encode;
 
+pub use decode::bzz_decode;
 #[cfg(feature = "parallel")]
 pub use decode::bzz_decode_parallel;
-pub use decode::{bzz_decode, decode};
 #[cfg(feature = "std")]
 pub use encode::bzz_encode;
 
@@ -31,14 +31,6 @@ pub enum BzzError {
     /// The block size field in the BZZ stream is invalid or out of range.
     #[error("BZZ stream contains an invalid block size")]
     InvalidBlockSize,
-
-    /// The BWT sort index embedded in the stream is out of range.
-    #[error("BZZ stream contains an invalid BWT index")]
-    InvalidBwtIndex,
-
-    /// The ZP arithmetic coder encountered an error.
-    #[error("ZP coder error in BZZ stream")]
-    ZpError,
 
     /// The BWT block did not contain an end-of-block marker.
     #[error("BZZ block is missing the end-of-block marker")]

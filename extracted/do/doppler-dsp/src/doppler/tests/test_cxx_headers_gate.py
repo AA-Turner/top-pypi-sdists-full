@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from doppler.tests._platform import posix_only
 from doppler.tests._repo import repo_root
 
 if TYPE_CHECKING:
@@ -50,6 +51,13 @@ needs_cxx = pytest.mark.skipif(
     not (shutil.which("g++") and shutil.which("clang++")),
     reason="the gate's default compilers, g++ and clang++, are not both here",
 )
+
+#: For a case whose header includes the C++ library, or that puts a shell
+#: script in a compiler's place. The gate runs on Linux only. A Windows
+#: runner's clang++ can be older than its Visual Studio's headers accept,
+#: which says nothing about the gate; the Windows example project compiles
+#: dp_own.hpp there.
+linux_gate = posix_only("the C++ library, or a script as the compiler")
 
 
 def _run(
@@ -102,6 +110,93 @@ def test_names_a_header_that_stops_parsing(tmp_path: Path) -> None:
     assert "doppler/bad.h does not parse as C++" in r.stdout
     assert "crealf" in r.stdout
     assert "good.h" not in r.stdout
+
+
+@needs_cxx
+@linux_gate
+def test_a_cxx_header_is_read_too(tmp_path: Path) -> None:
+    """A `.hpp` is installed like the rest, and must parse at the same std."""
+    # <memory> declares operator new, which is nobody's missing C function.
+    own = "#include <memory>\nusing dp_i = std::unique_ptr<int>;\n"
+    good = {"doppler/good.h": _GOOD, "doppler/own.hpp": own}
+    r = _run(tmp_path, good)
+    assert r.returncode == 0, r.stdout
+    assert "2 of 2 installed headers parse" in r.stdout
+    r = _run(tmp_path, {**good, "doppler/own.hpp": "using dp_i = ;\n"})
+    assert r.returncode == 1, r.stdout
+    assert "doppler/own.hpp does not parse as C++" in r.stdout
+    r = _run(tmp_path, {**good, "doppler/own.hpp": own + "int dp_f (int);\n"})
+    assert r.returncode == 1, r.stdout
+    assert "`dp_f` is declared outside" in r.stdout
+
+
+@needs_cxx
+@linux_gate
+@pytest.mark.parametrize(
+    ("edit", "says"),
+    [
+        # clang 23 ends the line of a function with its linkage.
+        ("/FunctionDecl/s/$/ external-linkage/", "`dp_f` is declared outside"),
+        # A dump nobody has seen yet must not read as "nothing found".
+        ("s/FunctionDecl/FuncDecl/", "cannot read"),
+    ],
+)
+def test_the_linkage_read_reads_this_clang_or_fails(
+    tmp_path: Path, edit: str, says: str
+) -> None:
+    """clang++'s dump is not a stable format (doppler#4261)."""
+    clang = tmp_path / "bin" / "clang++"
+    clang.parent.mkdir()
+    clang.write_text(
+        "#!/bin/bash\nset -o pipefail\n"
+        f"{shutil.which('clang++')} \"$@\" | sed '{edit}'\n",
+        encoding="utf-8",
+    )
+    clang.chmod(0o755)
+    both = ("--cxx", "g++", "--cxx", str(clang))
+    bad = {"doppler/good.h": _GOOD, "doppler/f.h": "int dp_f (int);\n"}
+    r = _run(tmp_path, bad, "", *both)
+    assert r.returncode == 1, r.stdout
+    assert says in r.stdout
+
+
+@needs_cxx
+@linux_gate
+def test_every_object_with_a_destroy_can_be_owned(tmp_path: Path) -> None:
+    """An object `dp_own.hpp` does not fit is named, with its function."""
+    own = (REPO / "native/inc/doppler/dp_own.hpp").read_text(encoding="utf-8")
+    obj = """\
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct dp_x dp_x;
+dp_x *dp_x_create (int n);
+/* dp_gone_destroy () is only talked about. */
+#ifndef __cplusplus
+int dp_hidden_destroy (double x);
+#endif
+%s dp_x_destroy (dp_x *x);
+#ifdef __cplusplus
+}
+#endif
+"""
+    for result in ("void", "int"):
+        tree = {"doppler/dp_own.hpp": own, "doppler/x.h": obj % result}
+        r = _run(tmp_path, tree)
+        assert r.returncode == 0, r.stdout
+        assert "owns all 1 objects" in r.stdout
+    # The first version of the header: it took void alone.
+    old = own.replace(
+        "template <class Object, class Result, Result (*destroy) (Object *)>",
+        "template <class Object, void (*destroy) (Object *)>",
+    ).replace(
+        "struct Destroy<Result (Object *)", "struct Destroy<void (Object *)"
+    )
+    assert old != own
+    r = _run(tmp_path, {"doppler/dp_own.hpp": old, "doppler/x.h": obj % "int"})
+    assert r.returncode == 1, r.stdout
+    assert "g++: doppler/dp_own.hpp does not fit DP_OWNED (x)" in r.stdout
+    assert "clang++: doppler/dp_own.hpp does not fit DP_OWNED (x)" in r.stdout
 
 
 @needs_cxx

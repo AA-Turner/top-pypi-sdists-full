@@ -1,0 +1,175 @@
+# @scry.entry
+# id: internal.spend-caps~052d07e7
+# kind: internal
+# status: active
+# weight: 0.8
+# tags: ["topic:spend-guard", "spend-guard", "topic:paid-api", "paid-api",
+#        "topic:credits", "credits", "scope:all-tracks", "all-tracks",
+#        "topic:config", "config"]
+# summary: >
+#   The caps the spend guard (agent/lib/spend_guard.py) enforces: for
+#   each paid provider, its unit and the most one wake may spend with it.
+#   ElevenLabs 10,000 credits per wake (the originator's figure,
+#   2026-12-17); Replicate and OpenRouter 5 US dollars per wake
+#   (reflect-worker's starting figures). background_roles caps each
+#   background model role (planner, progress, summary, query, llm) in US
+#   dollars per UTC day. anthropic-capture (the capture pass,
+#   agent/lib/capture) and anthropic-inbox-answers have no cap. A provider
+#   not listed here is
+#   refused. A directive names a different cap for its own work with a
+#   body line "Spend cap: <provider> <amount>". Also: spend-caps.yaml,
+#   per_wake_cap, per-wake cap per provider, paid API caps, credit cap
+#   config, change the ElevenLabs cap.
+# rationale: >
+#   One file holds every cap so that changing a cap is one edit and the
+#   guard has one place to read.
+# applies: >
+#   changing a spend cap, adding a paid provider, asking what the
+#   ElevenLabs cap per wake is
+# seeded_questions:
+#   - "What is the ElevenLabs credit cap per wake?"
+#   - "Where are the paid API spend caps set?"
+#   - "spend-caps.yaml per_wake_cap"
+#   - "How do I add a paid provider to the spend guard?"
+# @scry.entry.end
+#
+# Caps for paid API calls. Read by agent/lib/spend_guard.py.
+#
+# per_wake_cap is the most one wake may spend with the provider, in the
+# provider's unit, or the word none: log the calls, refuse none on a cap.
+# The guard refuses a provider that is not listed.
+#
+# A directive that needs a different cap says so in its body:
+#     Spend cap: elevenlabs 30000
+# That cap replaces per_wake_cap for the directive's work and is
+# counted across every wake that works on the directive. In the
+# directive the line starts at the left margin (a quote or list marker
+# may come first). A line in a code block, fenced or indented four
+# spaces, is read as an example and sets no cap.
+#
+# To add a provider: add it here. If it has an API that reports the
+# balance at no cost, add a reader to BALANCE_READERS in
+# agent/lib/spend_guard.py as well.
+
+providers:
+  # The reader of typed inbox replies. Question 1199: "use models, no cap.
+  # this is a core feature". per_wake_cap: none logs every call and never
+  # refuses one on a cap.
+  anthropic-inbox-answers:
+    unit: usd
+    per_wake_cap: none
+
+  # The capture pass over calls and typed chat (agent/lib/capture). No cap,
+  # as for inbox replies (design.capture-pass-facts-loose-ends, section 5).
+  # A directive's "Spend cap: anthropic-capture N" line still caps a run.
+  anthropic-capture:
+    unit: usd
+    per_wake_cap: none
+
+  # The originator's starting figure, 2026-12-17.
+  elevenlabs:
+    unit: credits
+    per_wake_cap: 10000
+
+  # No balance API (GET /v1/account reports none), so only the cap
+  # applies. Starting figure set by reflect-worker, 2026-12-17.
+  replicate:
+    unit: usd
+    per_wake_cap: 5
+
+  # Starting figure set by reflect-worker, 2026-12-17. A wake whose own
+  # model runs through OpenRouter is limited by the wake's budget, not
+  # by this cap.
+  openrouter:
+    unit: usd
+    per_wake_cap: 5
+
+  # Benchmark run (anthropic benchmark key plus DigitalOcean droplet),
+  # the originator's $5 total for the one-task run, 2026-12-17.
+  benchmark:
+    unit: usd
+    per_wake_cap: 5
+
+  # Google AI Studio (Gemini API key scenecraft.gemini_key). No balance
+  # API; only the cap applies. The originator's $5 total for the
+  # scenecraft-worker generation-model tests, 2026-12-19.
+  google:
+    unit: usd
+    per_wake_cap: 5
+
+  # Realtime Scribe for phone live words on /voice (weblab voice-multi-pane,
+  # unit LW1). The dashboard counts it as one "wake" per UTC day, so the
+  # cap is per day: the originator's $5 a day, 2026-12-23. Unit: US dollars
+  # (about $0.39 an audio hour; the dashboard charges $0.50 an hour).
+  elevenlabs-scribe:
+    unit: usd
+    per_wake_cap: 5
+
+  # Typed Overseer lines with no call (agent/dashboard/voice_text.py,
+  # POST /voice/text), answered by Claude Haiku 4.5. The dashboard counts
+  # them as one "wake" per UTC day, so the cap is per day. Unit: US
+  # dollars at Haiku list price (USD 1 per million input tokens, 5 per
+  # million output; measured 2026-12-24: USD 0.016 a plain line, USD 0.03
+  # to 0.07 a line that calls tools). Through the box's
+  # proxy login the marginal charge is nil; the cap still counts the
+  # list price. reflect-worker's figure, 2026-12-24, the same $5 a day as
+  # Scribe: about 300 plain lines a day.
+  anthropic-overseer-typed:
+    unit: usd
+    per_wake_cap: 5
+
+  # The Overseer's look_at_page (agent/dashboard/voice_look.py, weblab
+  # voice-look-at-page): one Claude Haiku 4.5 vision call a use, about
+  # USD 0.005 at list price. Counted as one "wake" per UTC day, so the cap
+  # is per day: the 1 US dollar a day of the directive for question 758.
+  anthropic-overseer-look:
+    unit: usd
+    per_wake_cap: 1
+
+  # Real Opus calls made by tests and checks of reflect hypermock
+  # (agent/lib/hypermock_check.py). Counted as one "wake" per UTC day, so
+  # the cap is per day. The originator, 2026-12-24 (question 944): "no
+  # daily cap for the tool itself. Yes, daily cap for executing tests."
+  # reflect-worker's figure: 1 US dollar a day, about 15 to 25 Opus 5.6
+  # mocks (measured 2026-12-26: USD 0.034 a widget, 0.062 a page). The
+  # hypermock tool itself has no cap.
+  anthropic-hypermock-test:
+    unit: usd
+    per_wake_cap: 1
+
+  # Live checks of askiris.chat that spend on iris's own Anthropic key (a
+  # test account talking to Iris). No balance API for that key, so only the
+  # cap applies. iris-worker's figure, 2026-12-30: a run is a few cents.
+  anthropic-iris-check:
+    unit: usd
+    per_wake_cap: 1
+
+  # Live checks that score audio on iris's own Azure Speech key. No balance
+  # API, so only the cap applies. iris-worker's figure, 2026-12-30: one
+  # short attempt is under a cent.
+  azure-iris-check:
+    unit: usd
+    per_wake_cap: 1
+
+  # The tour's render server, a DigitalOcean droplet billed by the month
+  # (agent/lib/tour_render). Question 1463, 2026-12-30: about 24 to 84 US
+  # dollars a month. One create is counted at the month's price.
+  digitalocean-tour-render:
+    unit: usd
+    per_wake_cap: 84
+
+# Background model roles (agent/lib/llm.py spending_as). Unit: US dollars
+# per UTC day per role, inside a wake or not. Each role's calls count in
+# their own bucket, so reflect chat, voice asks and wakes cannot use up a
+# role's cap, and only the role's logged calls are summed (not the drop in
+# the shared account's balance). "llm" is any other provider call made
+# outside a wake with no role. reflect-worker's figures, 2026-12-28
+# (question 1189): the day's qwen4-35b calls are estimated at USD 0.0005
+# each. A role not listed here is refused.
+background_roles:
+  planner: 2
+  progress: 1
+  summary: 2
+  query: 1
+  llm: 1
+

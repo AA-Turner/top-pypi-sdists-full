@@ -1,6 +1,7 @@
-from pathlib import Path
 from textwrap import dedent
+from typing import TYPE_CHECKING as tc
 from typing import Literal
+from pathlib import Path
 
 from panda3d.core import CullFaceAttrib, MovieTexture, NodePath, Quat, TextureStage, TransparencyAttrib
 from panda3d.core import Shader as Panda3dShader
@@ -17,19 +18,19 @@ from ursina.scene import instance as scene
 from ursina.scripts.every_decorator import every, get_class_name
 from ursina.sequence import Func, Sequence, Wait
 from ursina.shader import Shader
-from ursina.shaders.unlit_shader import unlit_shader
+from ursina.shaders.unlit_shader import color_shader, unlit_shader
 from ursina.shaders.unlit_with_fog_shader import unlit_with_fog_shader
 from ursina.string_utilities import print_warning
 from ursina.texture import Texture
 from ursina.texture_importer import load_texture
 from ursina.ursinamath import Bounds, lerp
-from ursina.ursinastuff import Default, PostInitCaller, after
+from ursina.ursinastuff import Default, PostInitCaller, after, find_entity_creation
 from ursina.vec2 import Vec2
 from ursina.vec3 import Vec3
 from ursina.vec4 import Vec4
 
 _Ursina_instance = None
-_warn_if_ursina_not_instantiated = False # gets set to True after Ursina.__init__() to ensure the correct order.
+_warn_if_ursina_not_instantiated = True # gets set to True after Ursina.__init__() to ensure the correct order.
 
 
 from ursina.scripts.property_generator import generate_properties_for_class
@@ -40,6 +41,7 @@ class Entity(NodePath, metaclass=PostInitCaller):
     rotation_directions = (-1,-1,1)
     default_shader = unlit_with_fog_shader
     ignore_paused = False
+    strict = False
     default_values = {
         'parent':scene,
         'name':'entity', 'enabled':True, 'eternal':False, 'position':Vec3(0,0,0), 'rotation':Vec3(0,0,0), 'scale':Vec3(1,1,1), 'model':None, 'origin':Vec3(0,0,0),
@@ -52,7 +54,7 @@ class Entity(NodePath, metaclass=PostInitCaller):
         position=Vec3(0,0,0),
         rotation=Vec3(0,0,0),
         scale=Vec3(1,1,1),
-        model='',
+        model:str|Path|Mesh='',
         origin=Vec3(0,0,0),
         shader=Default,
         color=color.white,
@@ -105,10 +107,13 @@ class Entity(NodePath, metaclass=PostInitCaller):
         self.texture_scale = texture_scale
         self.texture_offset = texture_offset
         self.enabled = enabled
+        self._has_enabled_ancestor = parent is scene or getattr(parent, 'enabled', True)
         self.eternal = eternal
         self.collider = collider
 
         for key, value in kwargs.items():
+            if Entity.strict and key not in self.attributes + ('input', 'update', 'x', 'y', 'z', 'rotation_x', 'rotation_y', 'rotation_z', 'scale_x', 'scale_y', 'scale_z', 'ignore', 'unlit', 'visible_self', 'alpha', 'wireframe', 'world_parent', 'loose_parent', 'highlight_color', 'shader_input', 'tileset_size', 'tile_coordinate', 'on_click'):
+                raise Exception(f'Invalid input to Entity: {key}')
             setattr(self, key, value)
 
 
@@ -119,30 +124,28 @@ class Entity(NodePath, metaclass=PostInitCaller):
                 print('append to animations:', self)
 
 
-        self.line_definition = None # returns a Traceback(filename, lineno, function, code_context, index).
+        self.line_definition = None
+        self.clickable_link = None
+
         if application.trace_entity_definition and add_to_scene_entities or (not _Ursina_instance and _warn_if_ursina_not_instantiated and add_to_scene_entities):
-            from inspect import getframeinfo, stack
-            _stack = stack()
-            caller = getframeinfo(_stack[1][0])
-            if len(_stack) > 2 and _stack[1].code_context and 'super().__init__()' in _stack[1].code_context[0]:
-                caller = getframeinfo(_stack[3][0])
 
-            self.line_definition = caller
-            if caller.code_context:
-                self.code_context = caller.code_context[0]
-
-                if (self.code_context.count('(') == self.code_context.count(')') and
-                ' = ' in self.code_context and 'name=' not in self.code_context
-                and 'Ursina()' not in self.code_context):
-
-                    self.name = self.code_context.split(' = ')[0].strip().replace('self.', '')
-                    # print('set name to:', self.code_context.split(' = ')[0].strip().replace('self.', ''))
+            caller = find_entity_creation(self)
+            if caller:
+                self.line_definition = caller
+                self.clickable_link = (f"\033[90m{caller['filename']}:{caller['lineno']}:\033[0m")
+                self.code_context = caller['code']
 
                 if application.print_entity_definition:
-                    print(f'{Path(caller.filename).name} ->  {caller.lineno} -> {caller.code_context}')
+                    print(f'  File "{caller.filename}", line {caller.lineno}')
+                    if self.code_context:
+                        print(f'    {self.code_context}')
+
 
         if not _Ursina_instance and _warn_if_ursina_not_instantiated and add_to_scene_entities:
-            print_warning('Tried to instantiate Entity before Ursina. Please create an instance of Ursina first (app = Ursina())', self.line_definition)
+            print_warning(
+                'Tried to instantiate Entity before Ursina. Please create an instance of Ursina first (app = Ursina())',
+                self.line_definition
+            )
 
 
 
@@ -189,6 +192,10 @@ class Entity(NodePath, metaclass=PostInitCaller):
         return getattr(self, '_enabled', True)
 
     def enabled_setter(self, value):    # disabled entities will not be visible nor run code.
+        # should be faster than calling has_disabled_ancestor() on each entity every frame.
+        for descendant in self.get_descendants():
+            descendant._has_enabled_ancestor = value
+
         original_value = self.enabled
         self._enabled = value
 
@@ -199,15 +206,14 @@ class Entity(NodePath, metaclass=PostInitCaller):
             self.on_disable()
 
         if value:
-            if hasattr(self, 'is_singleton') and not self.is_singleton():
+            if hasattr(self, 'is_singleton') and not self.is_singleton() and not self.is_empty():
                 self.unstash()
         else:
-            if hasattr(self, 'is_singleton') and not self.is_singleton():
+            if hasattr(self, 'is_singleton') and not self.is_singleton() and not self.is_empty():
                 self.stash()
 
         for loose_child in self.loose_children:
             loose_child.enabled = value
-
 
 
     def model_setter(self, value):  # set model with model='model_name' (without file type extension)
@@ -249,9 +255,11 @@ class Entity(NodePath, metaclass=PostInitCaller):
             self._model = m
 
         elif value is Quad:
-            self._model = Quad(aspect=self.scale.x/self.scale.y, radius=getattr(self, 'radius', .1))
+            self._model = Quad(aspect=self.scale.x/self.scale.y, radius=getattr(self, 'radius', .1), for_button=True)
 
         elif value is NineSlice:
+            if self.model:
+                self.model.removeNode()
             self._model = NineSlice(entity_scale=self.scale.xy, radius=getattr(self, 'radius', .1))
 
         if self._model:
@@ -295,7 +303,11 @@ class Entity(NodePath, metaclass=PostInitCaller):
         if not application.development_mode:
             return
         if self.is_empty():
-            raise Exception(f'entity has been destroyed by: {getattr(self, 'destroy_source', 'unknown')}')
+            destroy_source = getattr(self, 'destroy_source', 'unknown')
+            if isinstance(destroy_source, Sequence) and destroy_source.entity:
+                destroy_source = f'Sequence belonging to: {destroy_source.entity}'
+
+            raise Exception(f'entity has been destroyed by: {destroy_source}')
 
 
     def double_sided_setter(self, value):
@@ -795,19 +807,10 @@ class Entity(NodePath, metaclass=PostInitCaller):
         from ursina import camera
         if hasattr(camera, 'ui') and self.has_ancestor(camera.ui) and self.shader == unlit_with_fog_shader:
             value = unlit_shader
-        # if not self.model:
-        #     return
-
-        # if value is None:
-        #     self.setShaderAuto()
-        #     return
-        # # test
-        # if value == Entity.default_shader:
-        #     self.setShaderAuto()
-        #     return
 
         if value is None:
             self._shader = value
+            self.setShaderAuto()
             return
 
         if isinstance(value, Panda3dShader): # panda3d shader
@@ -827,6 +830,8 @@ class Entity(NodePath, metaclass=PostInitCaller):
             if not value.compiled:
                 value.compile()
 
+            if self.is_empty():
+                return
             self.setShader(value._shader)
             value.entity = self
 
@@ -853,7 +858,7 @@ class Entity(NodePath, metaclass=PostInitCaller):
 
         try:
             super().set_shader_input(name, value)
-        except:
+        except Exception:
             raise Exception(f'Incorrect input to shader: {name} {value}')
 
     def shader_input_getter(self):
@@ -967,10 +972,15 @@ class Entity(NodePath, metaclass=PostInitCaller):
     def unlit_setter(self, value):  # set to True to ignore light and not cast shadows
         self._unlit = value
         self.setLightOff(value)
+        self.cast_shadows = not value
+
+
+    def cast_shadows_setter(self, value):
+        self._cast_shadows = value
         if value:
-            self.hide(0b0001)
-        else:
             self.show(0b0001)
+        else:
+            self.hide(0b0001)
 
 
     def billboard_setter(self, value):  # set to True to make this Entity always face the camera.
@@ -1215,37 +1225,26 @@ class Entity(NodePath, metaclass=PostInitCaller):
         # Step 1: Calculate the target forward direction based on previous rotation
         current_forward = rotate_vector_by_quaternion(forward_axis, previous_rotation)
 
-        dot_prod = dot_product(current_forward, direction)
+        # Both vectors are normalized world-space vectors.
+        dot_prod = max(min(dot_product(current_forward, direction), 1.0), -1.0)
 
-        # Handle the edge case of 180-degree rotation
-        if dot_prod < -0.9999:  # Vectors are nearly opposite
-            # Choose an arbitrary axis to rotate around (perpendicular to forward_axis)
-            # In this case, we need to rotate by 180 degrees
-            arbitrary_axis = (1, 0, 0) if abs(dot_product(forward_axis, (1, 0, 0))) < 0.9999 else (0, 1, 0)
-            sin_half_angle = math.sin(math.pi / 2)
-            rotation_quat = (
-                0,  # cos(180° / 2) = 0
-                arbitrary_axis[0] * sin_half_angle,
-                arbitrary_axis[1] * sin_half_angle,
-                arbitrary_axis[2] * sin_half_angle
-            )
+        if dot_prod < -0.9999:
+            reference = ((1, 0, 0) if abs(current_forward[0]) < 0.9 else (0, 1, 0))             # Pick a reference axis that isn't parallel to current_forward.
+            rotation_axis = normalize_vector(cross_product(current_forward, reference))     # Find a perpendicular axis in WORLD SPACE.
+            rotation_quat = Quat(0, rotation_axis[0], rotation_axis[1], rotation_axis[2])
+
+        elif dot_prod > 0.999999:               # Already aligned.
+            rotation_quat = Quat(1, 0, 0, 0)
+
         else:
-            # Step 2: Find the rotation needed to align current_forward to the target direction
             rotation_axis = normalize_vector(cross_product(current_forward, direction))
-            rotation_angle = math.acos(max(min(dot_product(current_forward, direction), 1.0), -1.0))
+            rotation_angle = math.acos(dot_prod)
+            half_angle = rotation_angle / 2
+            s = math.sin(half_angle)
+            rotation_quat = Quat(math.cos(half_angle), rotation_axis[0] * s, rotation_axis[1] * s, rotation_axis[2] * s)
 
-            # Step 3: Create a quaternion for this rotation
-            sin_half_angle = math.sin(rotation_angle / 2)
-            rotation_quat = Quat(
-                math.cos(rotation_angle / 2),
-                rotation_axis[0] * sin_half_angle,
-                rotation_axis[1] * sin_half_angle,
-                rotation_axis[2] * sin_half_angle
-                )
-
-        # Step 4: Combine the new rotation with the previous rotation
-        new_rotation = quaternion_multiply(rotation_quat, previous_rotation)
-        self.world_quaternion = new_rotation.normalized()
+        # Apply the world-space swing to the previous orientation.
+        self.world_quaternion = quaternion_multiply(rotation_quat, previous_rotation).normalized()
 
 
     def look_at_2d(self, target, axis='z', position_attr='world_position'):
@@ -1296,19 +1295,7 @@ class Entity(NodePath, metaclass=PostInitCaller):
 
 
     def has_disabled_ancestor(self):
-        p = self
-        for _i in range(100):
-            if not p.parent:
-                return False
-            if not hasattr(p, 'parent') or not hasattr(p.parent, 'enabled'):
-                return False
-
-            p = p.parent
-
-            if p.enabled is False:
-                return True
-
-        return False
+        return not self.get_stashed_ancestor().is_empty()
 
     def children_getter(self):
         return [e for e in getattr(self, '_children', []) if e]     # make sure list doesn't contain destroyed entities
@@ -1328,10 +1315,7 @@ class Entity(NodePath, metaclass=PostInitCaller):
             'render_queue', 'always_on_top', 'collider', 'collision', 'scripts')
 
     def __str__(self):
-        try:
-            return self.name
-        except:
-            return '*destroyed entity*'
+        return getattr(self, 'name', '*destroyed entity*')
 
     def get_changes(self, target_class=None): # returns a dict of all the changes
         if not target_class:
@@ -1500,7 +1484,7 @@ class Entity(NodePath, metaclass=PostInitCaller):
         return self.shake_sequence
 
     def animate_color(self, value, duration=.1, interrupt='finish', unscaled=False, **kwargs):
-        return self.animate('color', value, duration, **kwargs)
+        return self.animate('color', value, duration, unscaled=unscaled, **kwargs)
 
     def fade_out(self, value=0, duration=.5, unscaled=False, **kwargs):
         return self.animate('color', Vec4(self.color[0], self.color[1], self.color[2], value), duration=duration, **kwargs)
@@ -1508,25 +1492,27 @@ class Entity(NodePath, metaclass=PostInitCaller):
     def fade_in(self, value=1, duration=.5, **kwargs):
         return self.animate('color', Vec4(self.color[0], self.color[1], self.color[2], value), duration=duration, **kwargs)
 
-    def blink(self, color=ursina.color.white, shader='unlit_shader', duration=.1, ignore_paused=False):
+    def blink(self, color=ursina.color.white, shader=color_shader, texture=None, duration=.1, ignore_paused=False):
         if not getattr(self, 'org_shader', False):
             self.org_shader = self.shader
             self.org_texture = self.texture
             self.org_color = self.color
-
+            self.org_shader_input = {key: value for key, value in self.shader_input.items()}
+        # print('set shader to:', shader.name)
+        # print('set texture to:', texture)
         self.shader = shader
-        self.texture = None
+        self.texture = texture
         self.color = color
-
         @after(duration, entity=self, ignore_paused=ignore_paused)
-        def _reset(self=self):
-            self.shader = self.org_shader
-            self.texture = self.org_texture
-            self.color = self.org_color
+        def _reset():
+            self.reset_blink()
 
-
-        # return self.animate_color(value, duration=duration, delay=delay, curve=curve, interrupt=interrupt, **kwargs)
-
+    def reset_blink(self):
+        self.shader = self.org_shader
+        self.texture = self.org_texture
+        self.color = self.org_color
+        if hasattr(self, 'org_shader_input'):
+            self.shader_input = self.org_shader_input
 
 
     def intersects(self, traverse_target=scene, ignore:list=None, debug=False):
@@ -1601,6 +1587,9 @@ if __name__ == '__main__':
     from ursina import *
     app = Ursina()
 
+    application.trace_entity_definition = True
+    test_entityyyyy = Entity()
+    [print('-------------', e.clickable_link) for e in scene.entities]
     # e = Entity(model='quad', color=color.orange, position=(0,0,1), scale=1.5, rotation=(0,0,45), texture='brick')
 
     # '''example of inheriting Entity'''
@@ -1628,7 +1617,7 @@ if __name__ == '__main__':
 
 
     # # test
-    # e = Entity(model='cube', collider='box', texture='shore', texture_scale=Vec2(2), color=hsv(.3,1,.5))
+    e = Entity(model='cube', collider='box', texture='shore', texture_scale=Vec2(2), color=hsv(200,1,.5), y=1)
     # print(repr(e))
     # # a = Entity()
     # # b = Entity(parent=a)
@@ -1642,15 +1631,19 @@ if __name__ == '__main__':
     # # e.shake()
     # # e.fade_out(delay=.5)
     # # e.fade_in(delay=2.5)
-    # # e.blink(color.red, duration=1, curve=curve.linear_boomerang, loop=True)
+
+    def input(key):
+        if key == 'b':
+            e.blink(color.red, duration=.5)
 
 
     # shader test
     from ursina.shaders import lit_with_shadows_shader, matcap_shader
     ground = Entity(model='plane', texture='grass', scale=10, shader=lit_with_shadows_shader)
-    e = Entity(model='cube', y=1, texture='grass',
-        # shader=unlit_shader
-        )
+    # e = Entity(model='cube', y=1, texture='grass',
+    #     # shader=unlit_shader
+    #     )
+
     # e1 = Entity(parent=e, model='cube', y=1, x=.5, shader=matcap_shader, texture='shore')
     # e2 = Entity(parent=e1, model='cube', x=2, shader=lit_with_shadows_shader, texture='white_cube')
     DirectionalLight().look_at(Vec3(1,-1,.5))
@@ -1658,9 +1651,12 @@ if __name__ == '__main__':
 
     scene.fog_color = color.blue
     scene.fog_density = (0,100)
+
     # # test deepcopy
     # print_warning(repr(e1))
     # e1_copy = deepcopy(e1)
 
+    # Text('Press i to generate .pyi file, so geterated properties')
+    # def input
 
     app.run()

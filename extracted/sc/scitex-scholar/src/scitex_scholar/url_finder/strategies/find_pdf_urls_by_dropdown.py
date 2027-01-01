@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# File: src/scitex_scholar/url_finder/strategies/find_pdf_urls_by_dropdown.py
+# ----------------------------------------
+"""Find PDF URLs from dropdown/button elements."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, List
+
+import scitex_logging as logging
+
+if TYPE_CHECKING:
+    from playwright.async_api import Page
+
+from scitex_scholar.config import ScholarConfig
+
+logger = logging.getLogger(__name__)
+
+
+async def find_pdf_urls_by_dropdown(
+    page: Page,
+    url: str = None,
+    config: ScholarConfig = None,
+    func_name: str = "find_pdf_urls_by_dropdown",
+) -> List[str]:
+    """
+    Find PDF URLs from dropdown buttons and download elements.
+
+    Args:
+        page: Playwright page object
+        url: Current page URL (unused, for signature consistency)
+        config: ScholarConfig instance
+        func_name: Function name for logging
+
+    Returns:
+        List of PDF URLs found
+    """
+    try:
+        config = config or ScholarConfig()
+
+        dropdown_selectors = config.resolve(
+            "dropdown_selectors",
+            default=[
+                'button:has-text("Download PDF")',
+                'button:has-text("PDF")',
+                'a:has-text("Download PDF")',
+                ".pdf-download-button",
+            ],
+        )
+        if not isinstance(dropdown_selectors, (list, tuple)):
+            dropdown_selectors = []
+
+        pdf_urls = []
+        for selector in dropdown_selectors:
+            try:
+                element = await page.query_selector(selector)
+                if element:
+                    href = await element.get_attribute("href")
+                    if href and "pdf" in href.lower():
+                        pdf_urls.append(href)
+            except Exception:
+                continue
+
+        if pdf_urls:
+            logger.debug(f"{func_name}: Found {len(pdf_urls)} URLs from dropdowns")
+
+        return pdf_urls
+    except Exception as e:
+        logger.debug(f"{func_name}: {str(e)}")
+        return []
+
+
+# EOF

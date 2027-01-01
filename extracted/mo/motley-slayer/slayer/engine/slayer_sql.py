@@ -1,0 +1,640 @@
+"""SLayer SQL through the engine: the catalog read from storage, and a statement run as the native query it lowers to."""
+
+from __future__ import annotations
+
+import contextlib
+import warnings as _python_warnings
+from collections.abc import Generator
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence
+
+from pydantic import BaseModel, ValidationError
+
+from slayer.core.composite import Resolution, is_composite, member_fields, resolve, table_of, table_paths
+from slayer.core.enums import BUILTIN_AGGREGATIONS, CAST_TYPES, RESERVED_NAMES, Conformance, DataType, normalize_aggregation_name
+from slayer.core.errors import (
+    AmbiguousDatasetError, QueryTypeError, SlayerError, SlayerSqlSyntaxError, SlayerSqlValueError,
+    StatementMismatchError, SubqueryCardinalityError, UnstorableStatementError,
+)
+from slayer.core.field_expression import portable_text
+from slayer.core.models import DatasetField, SlayerDataset
+from slayer.core.ossie_conformance import parse_sql_conformance
+from slayer.core.deprecation import outside_stacklevel
+from slayer.core.warnings import AbsentValueWarning, ResponseTruncationWarning, SlayerAbsentValueWarning
+from slayer.core.query import DatasetExtension, SlayerQuery, query_list_entry
+from slayer.core.vocabulary import one_document
+from slayer.core.syntax import (
+    DottedRef, SqlDescribe, SqlQuery, bind_positionals, canonical_metric_text, parse_statement,
+    positional_uses, unbound_positionals,
+)
+from slayer.engine.binding import callable_names, unknown_function_error
+from slayer.engine.extensions import naming_datasets
+from slayer.engine.legacy_references import qualified_input
+from slayer.engine.population.stage_reading import final_stage_names, stage_names
+from slayer.ir.source_bundle import apply_extension_overlay
+from slayer.sql.dialects.base import LIBRARY_FUNCTIONS
+from slayer.storage.document_loading import DocumentLoadFailures
+from slayer.lang import (
+    CatalogDataset, CatalogField, CatalogMeasure, CatalogModel, CatalogRelationship, CatalogResolver, Conversion,
+    ADDED_NAMES_KEY, STATEMENT_VALUES_KEY, OutputColumn, convert_statement, in_sql, respelled,
+    suggested_syntax_error, to_slayer_sql, warning_in_sql, with_defaults,
+)
+
+if TYPE_CHECKING:
+    from slayer.engine.query_engine import SlayerQueryEngine, SlayerResponse
+    from slayer.storage.base import StorageBackend
+
+
+class StorageCatalog:
+    """The catalog a statement names: every semantic model in ``storage`` and its datasets; ``engine`` types a
+    query-backed dataset's columns from its final stage."""
+
+    def __init__(self, storage: "StorageBackend", *, engine: Optional["SlayerQueryEngine"] = None) -> None:
+        self.storage = storage
+        self.engine = engine
+        #: Each datasource read so far: its datasets by name, a query-backed dataset's columns read over its own.
+        self.by_source: Dict[str, Dict[str, SlayerDataset]] = {}
+        #: Every datasource's datasets read so far (the first's on a clash): a subquery's columns are read over them.
+        self.datasets: Dict[str, SlayerDataset] = {}
+
+    async def models(self) -> List[CatalogModel]:
+        """Each document with its datasets, plus per datasource an implicit model named like it holding the datasets no
+        document declares (the document of that name holds them too when there is one), and an alias named like it
+        holding all its datasets (a registered datasource's even with none: it names the time spine)."""
+        documents = await self.storage.list_semantic_models()
+        registered = set(await self.storage.list_datasources())
+        out = []
+        for data_source in sorted({*registered, *(ds for ds, _ in documents)}):
+            names = [name for ds, name in documents if ds == data_source]
+            held = await self._datasource_catalog(data_source, documents=names, registered=data_source in registered)
+            out += held
+            every = [d for m in held for d in m.datasets]
+            if every or data_source in registered:
+                out.append(CatalogModel(name=data_source, data_source=data_source, datasets=every, alias=True))
+        return out
+
+    async def _datasource_catalog(self, data_source: str, *, documents: List[str],
+                                 registered: bool) -> List[CatalogModel]:
+        try:
+            datasets = await self.storage.list_datasets(data_source)
+        except ValueError:
+            if registered:
+                raise
+            datasets = []  # unregistered, and none of its documents loads
+        members: Dict[str, List[str]] = {name: [] for name in documents}
+        standalone = []
+        for dataset in datasets:
+            owner = await self.storage.semantic_model_owner(dataset, data_source) if members else None
+            if owner is None:
+                standalone.append(dataset)
+            elif owner in members:
+                members[owner].append(dataset)
+        if standalone:
+            members.setdefault(data_source, []).extend(standalone)
+        return [CatalogModel(name=name, data_source=data_source, datasets=held) for name, held in members.items()]
+
+    async def dataset(self, *, model: CatalogModel, name: str) -> CatalogDataset:
+        if model.alias:  # the same relation as through the model holding it
+            owner = await self.storage.semantic_model_owner(name, model.data_source) or model.data_source
+            model = CatalogModel(name=owner, data_source=model.data_source, datasets=[name])
+        dataset = await self.storage.get_dataset(name, data_source=model.data_source)
+        assert dataset is not None, f"{model.name}.{name} lists a dataset storage does not hold"
+        peers = await self._source_datasets(model.data_source)
+        resolution = await self._composite_resolution(dataset) if is_composite(dataset) else None
+        if resolution is not None:
+            dataset = table_of(resolution)
+        declared = await self.storage.semantic_model_owner(name, model.data_source) is not None
+        model_metrics = [m.name for m in await self.storage.list_model_scoped_metrics(model.data_source)
+                         if declared and m.semantic_model == model.name]
+        targets = {r.to: await self.storage.semantic_model_owner(r.to, model.data_source) or model.data_source
+                   for r in dataset.relationships or []}
+        found = catalog_dataset(dataset, model=model.name, data_source=model.data_source, model_metrics=model_metrics,
+                                targets=targets, datasets=peers)
+        if resolution is not None:
+            heads = table_paths(resolution)
+            return found.model_copy(update={"paths": [*found.paths, *heads], "members": heads,
+                                            "member_fields": member_fields(resolution)})
+        if not dataset.source_queries:
+            return found
+        return found.model_copy(update=await self._final_stage(dataset, names=found.fields, stored=found.listed))
+
+    async def _composite_resolution(self, dataset: SlayerDataset) -> Resolution:
+        loaded = DocumentLoadFailures().skip(await self.storage.load_datasets(data_source=dataset.data_source))
+        return resolve(dataset, peers={d.name: d for d in loaded})
+
+    async def _source_datasets(self, data_source: str) -> Dict[str, SlayerDataset]:
+        """``data_source``'s datasets by name, read once."""
+        if data_source not in self.by_source:
+            self.by_source[data_source] = await naming_datasets(self.storage, data_sources=[data_source])
+            for name, peer in self.by_source[data_source].items():
+                self.datasets.setdefault(name, peer)
+        return self.by_source[data_source]
+
+    async def _final_stage(self, dataset: SlayerDataset, *, names: List[str],
+                           stored: List[CatalogField]) -> Dict[str, Any]:
+        """A query-backed dataset's columns typed as its final stage's are (untyped when the stage does not plan),
+        each keeping what its ``stored`` field says of it."""
+        types: Dict[str, DataType] = {}
+        if self.engine is not None:
+            try:
+                types = await self.engine.query_backed_column_types(dataset)
+            except ValueError:  # SlayerError included: the dataset is listed, its columns untyped
+                types = {}
+        held = {f.name: f for f in stored}
+        fields = [held.get(n, CatalogField(name=n)) for n in names]
+        return {"listed": [f.model_copy(update={"datatype": types[f.name].value if f.name in types else None})
+                           for f in fields],
+                "types": {n: CAST_TYPES[t] for n, t in types.items() if n in names and t in CAST_TYPES}}
+
+    async def extended(self, *, dataset: CatalogDataset, extension: Dict[str, Any]) -> CatalogDataset:
+        stored = await self.storage.get_dataset(dataset.name, data_source=dataset.data_source)
+        assert stored is not None, f"{dataset.model}.{dataset.name} names a dataset storage does not hold"
+        native = DatasetExtension.model_validate(extension)
+        overlaid = catalog_dataset(apply_extension_overlay(stored, native), model=dataset.model,
+                                   data_source=dataset.data_source, model_metrics=dataset.model_metrics,
+                                   datasets=await self._source_datasets(dataset.data_source))
+        heads = [r.name or r.to for r in native.relationships or []]
+        return overlaid.model_copy(update={"paths": [*overlaid.paths, *heads]})
+
+    def stage_columns(self, query: Dict[str, Any], *, stages: List[Dict[str, Any]]) -> List[str]:
+        return list(stage_names(SlayerQuery.model_validate(query), among=[query_list_entry(s) for s in stages],
+                                datasets=self.datasets, data_source=None).outputs)
+
+    async def bare_data_source(self, name: str) -> Optional[str]:
+        try:
+            identity = await self.storage.resolve_dataset_identity(name)
+        except AmbiguousDatasetError:  # no priority chooses: the statement refuses it
+            return None
+        return identity[0] if identity is not None else None
+
+    async def listed(self, dataset: CatalogDataset) -> CatalogDataset:
+        types = await self.measure_types(dataset)
+        measures = [m if m.datatype is not None else m.model_copy(update={"datatype": types.get(m.name)})
+                    for m in dataset.measures]
+        relationships = []
+        for edge in dataset.relationships:
+            target = await self.storage.get_dataset(edge.to, data_source=dataset.data_source)
+            if target is not None and not target.hidden:
+                relationships.append(edge)
+        return dataset.model_copy(update={"measures": measures, "relationships": relationships})
+
+    async def unlisted(self, model: CatalogModel) -> List[str]:
+        loaded = await self._source_datasets(model.data_source)
+        return [d for d in model.datasets if d not in loaded or loaded[d].hidden]
+
+    async def check_call(self, name: str, *, data_source: Optional[str]) -> None:
+        sources = [data_source] if data_source is not None else await self.storage.list_datasources()
+        aggregations, granularities = set(BUILTIN_AGGREGATIONS), set()
+        for source in sources:
+            aggregations |= {a.name for d in (await self._source_datasets(source)).values() for a in d.aggregations or []}
+            config = await self.storage.get_datasource(source)
+            granularities |= set(config.granularity_definitions) if config is not None else set()
+        known = {n.casefold() for n in (*callable_names(aggregations=aggregations, granularities=granularities),
+                                         *RESERVED_NAMES, *LIBRARY_FUNCTIONS)}
+        if {name.casefold(), normalize_aggregation_name(name).casefold()} & known:
+            return
+        raise unknown_function_error(name, aggregations=aggregations, granularities=granularities)
+
+    async def measure_types(self, dataset: CatalogDataset) -> Dict[str, str]:
+        """Each measure of ``dataset`` stored without a datatype, typed as the query evaluating it is planned."""
+        untyped = [m.name for m in dataset.measures if m.datatype is None]
+        if self.engine is None or not untyped:
+            return {}
+        try:
+            return await self._planned_types(dataset, untyped)
+        except ValueError:  # SlayerError included: one measure does not plan, so each is typed alone
+            found: Dict[str, str] = {}
+            for name in untyped:
+                try:
+                    found.update(await self._planned_types(dataset, [name]))
+                except ValueError:
+                    continue
+            return found
+
+    async def _planned_types(self, dataset: CatalogDataset, measures: List[str]) -> Dict[str, str]:
+        assert self.engine is not None
+        metrics = [{"metric": canonical_metric_text(DottedRef(parts=(dataset.name, m), evaluated=True)),
+                    "alias": f"m{i}"} for i, m in enumerate(measures)]
+        types = await self.engine.planned_column_types({"population": dataset.name, "metrics": metrics},
+                                                       data_source=dataset.data_source)
+        return {m: t.value for m, t in zip(measures, types) if t is not None}
+
+
+def _fields(dataset: SlayerDataset, *, datasets: Mapping[str, SlayerDataset]) -> List[str]:
+    """The dataset's field names; a query-backed dataset's are its final stage's columns (read over ``datasets``), a
+    set query's its first input's."""
+    if not dataset.source_queries:
+        return [f.name for f in dataset.fields]
+    return list(final_stage_names(dataset.source_queries, datasets=datasets, data_source=dataset.data_source).outputs)
+
+
+def _listed(field: DatasetField, *, dataset: SlayerDataset) -> CatalogField:
+    return CatalogField(name=field.name, datatype=field.datatype.value if field.datatype else None, label=field.label,
+                        description=field.description, hidden=field.hidden,
+                        primary_key=field.name in dataset.primary_key)
+
+
+def catalog_dataset(dataset: SlayerDataset, *, model: str, data_source: str, model_metrics: Sequence[str] = (),
+                    targets: Optional[Mapping[str, str]] = None,
+                    datasets: Optional[Mapping[str, SlayerDataset]] = None) -> CatalogDataset:
+    """``dataset`` of semantic model ``model`` as a relation; ``targets`` names the model of each dataset one of its
+    relationships reaches (``model`` itself where it names none)."""
+    relationships = dataset.relationships or []
+    return CatalogDataset(
+        model=model, name=dataset.name, data_source=data_source, fields=_fields(dataset, datasets=datasets or {}),
+        listed=[_listed(f, dataset=dataset) for f in dataset.fields], description=dataset.description,
+        hidden=dataset.hidden, view=dataset.source_query() is not None,
+        relationships=[CatalogRelationship(
+            name=r.name or r.to, to=r.to, model=(targets or {}).get(r.to, model), from_columns=list(r.from_columns),
+            to_columns=list(r.to_columns), cardinality=r.cardinality.value if r.cardinality else None,
+            description=r.description) for r in relationships],
+        types={f.name: CAST_TYPES[f.datatype] for f in dataset.fields if f.datatype is not None
+               and f.datatype in CAST_TYPES},
+        measures=[CatalogMeasure(name=m.name, expression=portable_text(m.expression), label=m.label,
+                                 description=m.description, datatype=m.datatype.value if m.datatype else None,
+                                 hidden=m.hidden)
+                  for m in dataset.metrics or []],
+        paths=[*(r.to for r in relationships), *(r.name for r in relationships if r.name)],
+        model_metrics=list(model_metrics),
+    )
+
+
+#: Receives the native query objects a statement converts to, before they run.
+Observer = Callable[[List[Dict[str, Any]]], None]
+_observer: ContextVar[Optional[Observer]] = ContextVar("slayer_sql_observer", default=None)
+_placing: ContextVar[bool] = ContextVar("slayer_sql_placing", default=False)
+
+
+def places_absent_values() -> bool:
+    """Whether a statement being run raises its absent-value warnings itself, once placed in its text."""
+    return _placing.get()
+
+
+@contextlib.contextmanager
+def _placing_absent_values() -> Generator[None]:
+    token = _placing.set(True)
+    try:
+        yield
+    finally:
+        _placing.reset(token)
+
+
+@contextlib.contextmanager
+def observing(observe: Observer) -> Generator[None]:
+    """Within the block, every statement run hands ``observe`` its native queries (a surface's usage reporting)."""
+    token = _observer.set(observe)
+    try:
+        yield
+    finally:
+        _observer.reset(token)
+
+
+async def _read(text: str, defaults: Mapping[str, str], *, resolver: CatalogResolver,
+                data_source: Optional[str]) -> SqlQuery | SqlDescribe:
+    """Statement ``text``, its outermost query read as though its settings carried each of ``defaults`` it does not
+    carry itself; a keyword where a relation name stands refused with its suggestion over ``resolver``."""
+    try:
+        statement = parse_statement(text)
+    except SlayerSqlSyntaxError as error:
+        raise await suggested_syntax_error(error, resolver=resolver, data_source=data_source) from None
+    return with_defaults(statement, defaults) if isinstance(statement, SqlQuery) and defaults else statement
+
+
+async def convert(engine: "SlayerQueryEngine", text: str, *, conformance: Any, data_source: Optional[str],
+                  parameters: Optional[Sequence[Any]] = None, unbound: bool = False,
+                  catalog: Optional[CatalogResolver] = None, defaults: Optional[Mapping[str, str]] = None,
+                  variables: Optional[Mapping[str, Any]] = None) -> Conversion:
+    """``text`` read, its positional placeholders bound to ``parameters`` (read as NULL when ``unbound``) and
+    lowered under ``conformance`` and the session ``defaults``, its names resolved in ``catalog`` (the engine's
+    storage when none is given); refused with a ``SlayerSqlError`` before any database is read. A deprecated
+    conformance spelling adds its warning to the conversion's."""
+    chosen = parse_sql_conformance(conformance)
+    deprecated = chosen.warnings()  # emitted before the statement is read, so a refused statement reports it too
+    resolver = catalog if catalog is not None else StorageCatalog(engine.storage, engine=engine)
+    statement = await _read(text, defaults or {}, resolver=resolver, data_source=data_source)
+    statement = unbound_positionals(statement) if unbound else bind_positionals(statement, parameters)
+    with _typed_values():
+        conversion = await convert_statement(statement, resolver=resolver, conformance=chosen.conformance,
+                                             data_source=data_source, variables=list(variables or {}))
+    if not deprecated:
+        return conversion
+    return conversion.model_copy(update={"warnings": [*conversion.warnings, *deprecated]})
+
+
+class StoredStatement(BaseModel):
+    """A statement as a save stores it: its text as given, and the JSON queries it converts to, stages first."""
+
+    text: str
+    queries: List[Dict[str, Any]]
+
+
+#: A statement read as it is stored.
+StatementQueries = Callable[[str], Awaitable[StoredStatement]]
+
+
+async def stored_queries(engine: "SlayerQueryEngine", text: str) -> StoredStatement:
+    """Statement ``text`` as it is stored; a positional parameter is refused, as a stored query has no value for it."""
+    conversion = await convert(engine, text, conformance=Conformance.SLAYER, data_source=None, unbound=True)
+    numbers = sorted({u.number for u in positional_uses(parse_statement(text))})
+    if numbers:
+        raise UnstorableStatementError(reason=(
+            f"the positional parameter ${numbers[0]} has no value where the statement is stored; write the value "
+            "into the statement, or use a {name} variable. The statement can still be run with `parameters`"))
+    return StoredStatement(text=text, queries=[dict(q) for q in conversion.queries])
+
+
+async def dataset_input(engine: "SlayerQueryEngine", data: Mapping[str, Any]) -> Dict[str, Any]:
+    """A dataset's input ``data``, a statement given as ``source_queries`` (or as ``source_statement`` alone) read as
+    the stages it stores as, its text as ``source_statement``."""
+    given, text = data.get("source_queries"), data.get("source_statement")
+    if isinstance(given, str):
+        if text is not None and text != given:
+            raise StatementMismatchError(dataset=str(data.get("name")), reason=(
+                "source_statement differs from the statement given as source_queries; give the statement once"))
+        text = given
+    elif given is not None or not isinstance(text, str):
+        return dict(data)
+    stored = await stored_queries(engine, text)
+    return {**data, "source_queries": stored.queries, "source_statement": stored.text}
+
+
+def statement_queries(engine: "SlayerQueryEngine") -> StatementQueries:
+    """``stored_queries`` over ``engine``, for the services that take a statement where they take a query."""
+    async def read(text: str) -> StoredStatement:
+        return await stored_queries(engine, text)
+
+    return read
+
+
+async def memory_query(storage: "StorageBackend", query: SlayerQuery, *,
+                       deprecations_out: Optional[List[Any]] = None) -> SlayerQuery:
+    """A memory's ``query`` as a save stores it."""
+    [stored] = await qualified_input([query], storage=storage, data_source=None,
+                                     deprecations_out=[] if deprecations_out is None else deprecations_out)
+    return stored
+
+
+async def as_stored(engine: "SlayerQueryEngine", queries: Sequence[Any], *, dataset: Optional[str],
+                    data_source: Optional[str]) -> List[Any]:
+    """``queries`` as a save stores them: dataset ``dataset``'s stages, read in ``data_source``, else a memory's query."""
+    entries = [query_list_entry(q) for q in queries]
+    if dataset is None:
+        return [await memory_query(engine.storage, q) if isinstance(q, SlayerQuery) else q for q in entries]
+    return await engine.stored_stages(entries, name=dataset, data_source=data_source)
+
+
+def _dumped(queries: Sequence[Any]) -> List[Dict[str, Any]]:
+    return [q.model_dump(mode="json") for q in queries]
+
+
+async def statement_mismatch(engine: "SlayerQueryEngine", text: str, stored: Sequence[Any], *,
+                             dataset: Optional[str], data_source: Optional[str]) -> Optional[str]:
+    """Why stored ``text`` does not stand for its ``stored`` queries (``as_stored``'s arguments): it no longer
+    converts, with its error, or it converts to a different query; ``None`` when it stands for them."""
+    try:
+        fresh = await as_stored(engine, (await stored_queries(engine, text)).queries, dataset=dataset,
+                                data_source=data_source)
+    except (ValueError, LookupError) as error:  # a SlayerError included
+        return f"no longer converts: {error}"
+    try:
+        held = await as_stored(engine, stored, dataset=dataset, data_source=data_source)
+    except (ValueError, LookupError):
+        held = [query_list_entry(q) for q in stored]
+    return None if _dumped(fresh) == _dumped(held) else "converts to a different query"
+
+
+def statement_warning(*, entity: str, reason: str) -> str:
+    """The one-line warning for a stored statement of ``entity`` that does not stand for its stored query."""
+    reason = "; ".join(line.strip() for line in reason.splitlines() if line.strip())
+    return (f"{entity}: its stored statement {reason}. The stored query is what runs; save the statement again to "
+            "store the query it converts to.")
+
+
+async def checked_statement(engine: "SlayerQueryEngine", dataset: SlayerDataset) -> None:
+    """Refuse a save of ``dataset`` whose ``source_statement`` does not convert to its (stored) ``source_queries``."""
+    if dataset.source_statement is None or not dataset.source_queries:
+        return
+    reason = await statement_mismatch(engine, dataset.source_statement, dataset.source_queries, dataset=dataset.name,
+                                      data_source=dataset.data_source)
+    if reason is not None:
+        raise StatementMismatchError(dataset=dataset.name, reason=(
+            f"source_statement {reason} and does not stand for source_queries; remove source_statement to keep the "
+            "JSON query, or give the statement alone to store the query it converts to"))
+
+
+def printed_statement(query_or_stages: Any) -> Optional[str]:
+    """A stored query or stage list as the one SLayer SQL statement it prints as; ``None`` when it does not print."""
+    try:
+        return to_slayer_sql(query_or_stages)
+    except ValueError:  # a SlayerSqlError included
+        return None
+
+
+@contextlib.contextmanager
+def _typed_values() -> Generator[None]:
+    """A value the native query refuses (pydantic's ``ValidationError``) raised as ``SlayerSqlValueError``."""
+    try:
+        yield
+    except ValidationError as error:
+        raise SlayerSqlValueError.of(error) from None
+
+
+@contextlib.contextmanager
+def _refused_in_sql(conversion: Conversion) -> Generator[None]:
+    """A refusal of ``conversion``'s native queries raised placed and fixed in the statement's terms."""
+    try:
+        yield
+    except QueryTypeError as error:
+        raise in_sql(error, conversion).with_traceback(error.__traceback__) from None
+    except SlayerError as error:
+        raise respelled(error, conversion).with_traceback(error.__traceback__) from None
+
+
+async def _typed(engine: "SlayerQueryEngine", conversion: Conversion, *, data_source: Optional[str]) -> List[OutputColumn]:
+    """``conversion``'s result columns, each with the datatype the final query's output has as a stage."""
+    if conversion.rows is not None:
+        return conversion.columns
+    with _typed_values(), _refused_in_sql(conversion):
+        types = await engine.planned_column_types(_engine_queries(conversion, conversion.queries),
+                                                  data_source=conversion.data_source or data_source)
+    return [c.model_copy(update={"datatype": types[c.position]}) for c in conversion.columns]
+
+
+async def describe_slayer_sql(engine: "SlayerQueryEngine", text: str, *, data_source: Optional[str],
+                              conformance: Any, catalog: Optional[CatalogResolver] = None,
+                              parameter_types: Sequence[Optional[DataType]] = (),
+                              defaults: Optional[Mapping[str, str]] = None) -> List[OutputColumn]:
+    """Statement ``text``'s result columns, typed; no database is read and no part of the statement runs. An unbound
+    positional placeholder is read as a NULL of its type: the one in ``parameter_types``, else the one the
+    statement gives it, else text."""
+    chosen = parse_sql_conformance(conformance).conformance
+    resolver = catalog if catalog is not None else StorageCatalog(engine.storage, engine=engine)
+    statement = await _read(text, defaults or {}, resolver=resolver, data_source=data_source)
+    inferred = await _parameter_types(engine, statement, resolver=resolver, conformance=chosen, data_source=data_source)
+    types = [given or found or DataType.STRING for given, found in zip(
+        [*parameter_types, *[None] * len(inferred)], inferred)]
+    with _typed_values():
+        conversion = await convert_statement(
+            unbound_positionals(statement, [CAST_TYPES.get(t) for t in types]), resolver=resolver, conformance=chosen,
+            data_source=data_source)
+    return await _typed(engine, conversion, data_source=data_source)
+
+
+async def describe_slayer_sql_parameters(engine: "SlayerQueryEngine", text: str, *, data_source: Optional[str],
+                                         conformance: Any, catalog: Optional[CatalogResolver] = None,
+                                         defaults: Optional[Mapping[str, str]] = None) -> List[Optional[DataType]]:
+    """The datatype of each positional placeholder of ``text``, in order: an integer for a row count, else the type
+    of the value it is compared or combined with; ``None`` where the statement gives it none."""
+    chosen = parse_sql_conformance(conformance).conformance
+    resolver = catalog if catalog is not None else StorageCatalog(engine.storage, engine=engine)
+    statement = await _read(text, defaults or {}, resolver=resolver, data_source=data_source)
+    return await _parameter_types(engine, statement, resolver=resolver, conformance=chosen, data_source=data_source)
+
+
+async def _parameter_types(engine: "SlayerQueryEngine", statement: Any, *, resolver: CatalogResolver, conformance: Any,
+                           data_source: Optional[str]) -> List[Optional[DataType]]:
+    chosen = conformance
+    uses = positional_uses(statement)
+    types: List[Optional[DataType]] = [None] * max((u.number for u in uses), default=0)
+    for use in uses:
+        if types[use.number - 1] is not None:
+            continue
+        if use.count:
+            types[use.number - 1] = DataType.INTEGER
+            continue
+        probe = use.probe()
+        if probe is None:
+            continue
+        try:
+            conversion = await convert_statement(unbound_positionals(probe), resolver=resolver, conformance=chosen,
+                                                 data_source=data_source)
+            types[use.number - 1] = (await _typed(engine, conversion, data_source=data_source))[0].datatype
+        except ValueError:  # SlayerError included: the operand does not stand alone, the placeholder stays untyped
+            continue
+    return types
+
+
+async def _check_guards(engine: "SlayerQueryEngine", conversion: Conversion, *, variables: Optional[Dict[str, Any]],
+                        data_source: Optional[str]) -> None:
+    """Fail when a scalar subquery returns more than one row for a row its statement keeps, before any row returns."""
+    for guard in conversion.guards:
+        with _typed_values(), _refused_in_sql(conversion):
+            checked = await engine.execute(_engine_queries(conversion, guard.queries), variables=variables,
+                                           data_source=data_source)
+        largest = checked.data[0].get("n") if checked.data else None
+        if largest is not None and largest > 1:
+            raise SubqueryCardinalityError(construct=guard.subquery)
+
+
+def _capped(conversion: Conversion, row_cap: Optional[int]) -> Optional[int]:
+    """The cap ``conversion``'s rows take: ``row_cap`` unless its final query sets its own row limit."""
+    if row_cap is None or conversion.rows is not None:
+        return row_cap
+    return None if conversion.queries[-1].get("limit") is not None else row_cap
+
+
+def _limited(conversion: Conversion, cap: Optional[int]) -> List[Dict[str, Any]]:
+    """``conversion``'s queries, the final one limited to ``cap + 1`` rows so a cut is seen without reading more."""
+    queries = list(conversion.queries)
+    if cap is not None:
+        queries[-1] = {**queries[-1], "limit": cap + 1}
+    return queries
+
+
+def _cut(response: "SlayerResponse", cap: Optional[int], *, dry_run: bool) -> "SlayerResponse":
+    """``response`` cut to ``cap`` rows, a cut carrying the truncation warning; a dry run is never cut."""
+    if cap is None or dry_run or len(response.data) <= cap:
+        return response
+    warning = ResponseTruncationWarning(returned_rows=cap, hint="add a LIMIT to the statement for more rows")
+    return response.model_copy(update={"data": response.data[:cap], "rows": response.rows[:cap],
+                                       "warnings": [*response.warnings, warning]})
+
+
+async def execute_slayer_sql(engine: "SlayerQueryEngine", text: str, *, variables: Optional[Dict[str, Any]],
+                             parameters: Optional[Sequence[Any]], dry_run: bool, explain: bool,
+                             data_source: Optional[str], conformance: Any,
+                             catalog: Optional[CatalogResolver] = None,
+                             observe: Optional[Observer] = None, defaults: Optional[Mapping[str, str]] = None,
+                             row_cap: Optional[int] = None) -> "SlayerResponse":
+    """Run statement ``text`` as its native query; the response carries the statement's result columns. Its names
+    resolve in ``catalog`` (the engine's storage when none is given), ``observe`` (else the ``observing`` one) is
+    handed the native queries before they run, and ``row_cap`` bounds the rows of a statement whose final query sets no row limit."""
+    conversion = await convert(engine, text, conformance=conformance, data_source=data_source, parameters=parameters,
+                               catalog=catalog, defaults=defaults, variables=variables)
+    cap = _capped(conversion, row_cap)
+    if conversion.rows is not None:
+        answered = engine.rows_response(conversion.rows, columns={
+            c.name: c.datatype or DataType.STRING for c in conversion.columns})
+        if conversion.warnings:
+            answered = answered.model_copy(update={"warnings": [*answered.warnings, *conversion.warnings]})
+        return _cut(answered, cap, dry_run=dry_run)
+    limited = _limited(conversion, cap)
+    observer = observe or _observer.get()
+    if observer is not None:
+        observer(list(limited))
+    source = conversion.data_source or data_source
+    with _placing_absent_values():
+        if not (dry_run or explain):
+            await _check_guards(engine, conversion, variables=variables, data_source=source)
+        with _typed_values(), _refused_in_sql(conversion):
+            queries = _engine_queries(conversion, limited)
+            response = await engine.execute(queries, variables=variables, dry_run=dry_run, explain=explain,
+                                            data_source=source)
+    placed = _placed([warning_in_sql(w, conversion) for w in response.warnings], conversion=conversion)
+    for w in placed:
+        if isinstance(w, AbsentValueWarning):
+            _python_warnings.warn(SlayerAbsentValueWarning(w), stacklevel=outside_stacklevel())
+    response = response.model_copy(update={"warnings": [*placed, *conversion.warnings]})
+    if explain:
+        return _cut(response, cap, dry_run=dry_run)
+    return _cut(await _renamed(engine, conversion, response, data_source=data_source), cap, dry_run=dry_run)
+
+
+def _placed(warnings: Sequence[Any], *, conversion: Conversion) -> List[Any]:
+    """``warnings`` of ``conversion``'s native queries, each absent-value one placed at the statement part behind it."""
+    out: List[Any] = []
+    for w in warnings:
+        written = conversion.written(w.part) if isinstance(w, AbsentValueWarning) and w.part is not None else None
+        out.append(w.at(written) if written is not None else w)
+    return out
+
+
+def _engine_queries(conversion: Conversion, entries: Sequence[Dict[str, Any]]) -> List[SlayerQuery | dict]:
+    """``entries``, native queries of ``conversion``, as the engine runs them: each query object lowered without
+    ``native_names`` marked as reading its placeholders as statement values; every other entry as it is."""
+    out: List[SlayerQuery | dict] = []
+    with one_document():
+        for entry in entries:
+            values, added = conversion.statement_values(entry), conversion.added_names(entry)
+            if "operation" in entry or not (values or added):
+                out.append(entry)
+                continue
+            query = SlayerQuery.model_validate(entry)
+            setattr(query, STATEMENT_VALUES_KEY, values)
+            setattr(query, ADDED_NAMES_KEY, added)
+            out.append(query)
+    return out
+
+
+async def _renamed(engine: "SlayerQueryEngine", conversion: Conversion, response: "SlayerResponse", *,
+                   data_source: Optional[str]) -> "SlayerResponse":
+    """``response`` of the native queries, its columns, rows, attributes and types named as the statement's."""
+    columns = [c.name for c in conversion.columns]
+    native = list(response.columns or [])
+    keys = {c.name: native[c.position] for c in conversion.columns}
+    data = [{c.name: row.get(keys[c.name]) for c in conversion.columns} for row in response.data]
+    meta = response.attributes
+    by_key = {**meta.dimensions, **meta.metrics}
+
+    def renamed(*, metric: bool) -> Dict[str, Any]:
+        return {c.name: by_key[keys[c.name]] for c in conversion.columns if c.metric is metric and keys[c.name] in by_key}
+
+    attributes = meta.model_copy(update={"dimensions": renamed(metric=False), "metrics": renamed(metric=True)})
+    if all(keys[c.name] in response.column_types for c in conversion.columns):
+        types = {c.name: response.column_types[keys[c.name]] for c in conversion.columns}
+    else:  # an engine whose ``execute`` reports no types: the statement's columns are typed as described
+        types = {c.name: c.datatype for c in await _typed(engine, conversion, data_source=data_source)
+                 if c.datatype is not None}
+    return response.model_copy(update={"data": data, "columns": columns, "attributes": attributes,
+                                       "column_types": types,
+                                       "measure_columns": [c.name for c in conversion.columns if c.measure]})

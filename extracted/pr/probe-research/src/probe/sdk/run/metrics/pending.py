@@ -9,6 +9,7 @@ from typing import Any
 import weakref
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ....generated.metric_vocabulary import is_hardware_kind
 from ..context import context as unit_context
 from .encode import PointGroup, validate_points
 
@@ -248,7 +249,7 @@ class PendingRowsMixin:
             row.step = self._get_step_mark(kind).take_next(lambda next_step: max(next_step, expected) + 1) - 1
         else:
             self._note_step(kind, row.step)
-        if self._resume_drops and kind != "hardware":
+        if self._resume_drops and not is_hardware_kind(kind):
             self._note_resumed(row.step)
 
     def _write_held(self, kind: str, row: "_PendingRow", is_strict: bool | None, *, stacklevel: int):

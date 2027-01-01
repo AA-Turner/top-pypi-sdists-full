@@ -59,8 +59,10 @@ jobs:
       contents: read
       pull-requests: read  # dorny/paths-filter lists the PR's files via the API
     steps:
-      - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -89,13 +91,17 @@ jobs:
       pull-requests: write  # needed to post the comparison comment
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bench-ubuntu
 
@@ -118,7 +124,7 @@ jobs:
       # ── Download baseline from last successful main-branch run (PR only) ────
       - name: Download baseline
         if: github.event_name == 'pull_request'
-        uses: dawidd6/action-download-artifact@v28
+        uses: dawidd6/action-download-artifact@a92c7ae74cf1df8810783758581e485ac3aaa309 # v28
         with:
           name: bench-baseline
           branch: main
@@ -207,9 +213,22 @@ jobs:
         id: samerunner
         run: |
           set +e
+          # The merge base is built in a directory whose path is as long as
+          # this one: the same path with another last character. The benches
+          # embed their directory path (`env!("CARGO_MANIFEST_DIR")`). With
+          # `../base-src` the path was one byte longer, the code that copies
+          # it grew, and almost every function moved by 32 bytes. The two
+          # builds then differed in code layout even for the same source, and
+          # the gate reported that as regressions (BENCH_BASE_PATH_LENGTH in
+          # PERF_EXPERIMENTS.md).
+          base_src="${GITHUB_WORKSPACE%?}_"
+          if [ "$base_src" = "$GITHUB_WORKSPACE" ]; then base_src="${GITHUB_WORKSPACE%?}-"; fi
           git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          git worktree add ../base-src "${{ github.event.pull_request.base.sha }}"
-          pushd ../base-src
+          git worktree add "$base_src" "${{ github.event.pull_request.base.sha }}"
+          # Cargo.lock is not in git. Give the merge base the versions that
+          # this build resolved, so both sides use the same dependencies.
+          cp Cargo.lock "$base_src/Cargo.lock" 2>/dev/null || true
+          pushd "$base_src"
           cargo bench --bench codecs -- --output-format bencher > /dev/null || true
           cargo bench --bench render --features pdf -- --output-format bencher > /dev/null || true
           popd
@@ -217,12 +236,12 @@ jobs:
           # exits 0. Here that would mean the merge base failed to build or
           # bench, and passing on it would fail open — report bad input.
           rm -f suspects.txt
-          if [ -z "$(find ../base-src/target/criterion -name estimates.json -path '*/new/*' -print -quit 2>/dev/null)" ]; then
+          if [ -z "$(find "$base_src/target/criterion" -name estimates.json -path '*/new/*' -print -quit 2>/dev/null)" ]; then
             echo "Merge base produced no Criterion results on this runner." | tee samerunner_comment.md
             samerunner_exit=2
           else
             python3 scripts/bench_compare.py \
-              ../base-src/target/criterion \
+              "$base_src/target/criterion" \
               target/criterion \
               --suspects-out suspects.txt \
               --title "Same-runner comparison (merge base rebuilt and fully re-run on this runner)" \
@@ -260,9 +279,14 @@ jobs:
           filter=$(paste -sd'|' suspects.txt | sed 's/[^a-zA-Z0-9_|\/]/./g')
           echo "suspect filter: $filter"
           # The same-runner full baseline step may already have built it.
-          if [ ! -d ../base-src ]; then
+          # Same path length as this directory: see the comment in the
+          # same-runner full baseline step.
+          base_src="${GITHUB_WORKSPACE%?}_"
+          if [ "$base_src" = "$GITHUB_WORKSPACE" ]; then base_src="${GITHUB_WORKSPACE%?}-"; fi
+          if [ ! -d "$base_src" ]; then
             git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-            git worktree add ../base-src "${{ github.event.pull_request.base.sha }}"
+            git worktree add "$base_src" "${{ github.event.pull_request.base.sha }}"
+            cp Cargo.lock "$base_src/Cargo.lock" 2>/dev/null || true
           fi
           # Each bench binary spends about a minute on setup even when the
           # filter selects one bench, so run only the binaries that own a
@@ -307,10 +331,10 @@ jobs:
           rounds="$(cd .. && pwd)/recheck-rounds"
           rm -rf "$rounds"
           for round in 1 2 3; do
-            pushd ../base-src
+            pushd "$base_src"
             run_suspects
             popd
-            snapshot ../base-src/target/criterion "$rounds/base-$round"
+            snapshot "$base_src/target/criterion" "$rounds/base-$round"
             run_suspects
             snapshot target/criterion "$rounds/head-$round"
           done
@@ -352,7 +376,7 @@ jobs:
 
       - name: Post benchmark comment
         if: github.event_name == 'pull_request'
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           header: bench
           path: bench_comment.md
@@ -379,11 +403,14 @@ jobs:
           needs.detect.outputs.code == 'true' &&
           (steps.compare.outputs.compare_exit != '0' ||
            steps.compare.outputs.drift_suspect == 'true')
+        # Step outputs reach the script through env, never interpolated into it.
+        env:
+          compare_exit: ${{ steps.compare.outputs.compare_exit }}
+          samerunner_exit: ${{ steps.samerunner.outputs.samerunner_exit }}
+          recheck_exit: ${{ steps.recheck.outputs.recheck_exit }}
+          drift_suspect: ${{ steps.compare.outputs.drift_suspect }}
         run: |
-          compare_exit="${{ steps.compare.outputs.compare_exit }}"
-          samerunner_exit="${{ steps.samerunner.outputs.samerunner_exit }}"
-          recheck_exit="${{ steps.recheck.outputs.recheck_exit }}"
-          if [ "${{ steps.compare.outputs.drift_suspect }}" = "true" ]; then
+          if [ "$drift_suspect" = "true" ]; then
             case "$samerunner_exit" in
               0)
                 echo "Artifact baseline drifted; the same-runner full comparison against the merge base found no regressions."
@@ -415,7 +442,7 @@ jobs:
         if: >
           github.event_name == 'push' &&
           (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-baseline
           # Overwrite the previous baseline so PRs always compare against HEAD of main.
@@ -426,7 +453,7 @@ jobs:
       # ── Always archive full results ──────────────────────────────────────────
       - name: Upload full results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-results-${{ github.sha }}
           path: |
@@ -476,13 +503,17 @@ jobs:
       pull-requests: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bench-ubuntu-x86-64-v3
 
@@ -616,7 +647,7 @@ jobs:
 
       - name: Post AVX2 validation comment
         if: github.event_name == 'pull_request'
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           header: bench-x86-64-v3
           path: bench_v3_comment.md
@@ -624,7 +655,7 @@ jobs:
 
       - name: Upload AVX2 validation artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-x86-64-v3-${{ github.sha }}
           path: |
@@ -644,13 +675,17 @@ jobs:
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bench-macos
 
@@ -686,7 +721,7 @@ jobs:
 
       - name: Upload full results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-results-macos-${{ github.sha }}
           path: |
@@ -705,18 +740,22 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: callgrind-x86-bisect
       - name: Install Valgrind
-        run: sudo apt-get update && sudo apt-get install --yes valgrind
+        run: scripts/ci_apt_update.sh && sudo apt-get install --yes valgrind
       - name: Bisect target features
         run: bash scripts/x86_feature_callgrind.sh
       - name: Upload bisect results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: x86-feature-bisect-${{ github.sha }}
           path: target/x86-feature-bisect/
@@ -729,13 +768,17 @@ jobs:
     # Diagnostic while #557 calibrates same-code variance and baseline policy.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-16
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: callgrind-ubuntu
       - name: Install Valgrind
-        run: sudo apt-get update && sudo apt-get install --yes valgrind
+        run: scripts/ci_apt_update.sh && sudo apt-get install --yes valgrind
       - name: Count instructions
         run: |
           cargo build --release --example callgrind_workload
@@ -745,7 +788,7 @@ jobs:
           done
       - name: Upload Callgrind results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: callgrind-${{ github.sha }}
           path: target/callgrind.*

@@ -77,6 +77,14 @@ nav:
   - Start:
       - Overview: index.md
       - Quickstart: quickstart.md
+  - MCP and agents:
+      - MCP quickstart and tools: guide/mcp.md
+      - Connect Codex, Claude Code or your own agent: guide/mcp-agents.md
+      - Configure tools, limits and files: guide/mcp-settings.md
+      - Integrate with coding agents: guide/agents.md
+      - Improve your MCP server:
+          - Improve your MCP server: guide/mcp-observability/index.md
+          - Evaluate MCP with Braintrust: guide/mcp-braintrust.md
   - Guides:
       - Explore market data:
           - Find instruments and fields: guide/discovery.md
@@ -90,6 +98,7 @@ nav:
       - Analyze investments:
           - Work with a portfolio: guide/index.md
           - Compare financial statements: guide/financials.md
+          - Match financial metrics to filings: guide/filings.md
           - Convert to pandas or Polars: guide/frames.md
           - Dates and trading sessions: dates.md
       - Build applications:
@@ -97,11 +106,6 @@ nav:
           - Fetch data with asyncio: guide/async.md
           - Stream price updates: guide/streaming.md
           - Observe HTTP requests: guide/observability.md
-  - Agents and MCP:
-      - Integrate with coding agents: guide/agents.md
-      - Connect an MCP host: guide/mcp.md
-      - Connect Codex, Claude Code or your own agent: guide/mcp-agents.md
-      - Improve your MCP server: guide/mcp-observability.md
   - API reference: api.md
   - Troubleshooting:
       - Errors and retries: errors.md

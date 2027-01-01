@@ -1,0 +1,835 @@
+# SQLBabel evidence policy for cases recorded on Databricks SQL: how they replay on DuckDB and
+# compare, and the session they were recorded in. It follows `policy.toml`'s schema and rules; the
+# `snowflake` keys name the recording warehouse's side, whichever warehouse that is.
+#
+# Read by the evidence commands with `--evidence crates/sqlbabel-policy/policy-databricks.toml`.
+
+schema_version = 2
+source_dialect = "databricks"
+
+[comparator]
+# Databricks keeps a result column's name as written, as DuckDB does.
+column_names = "exact"
+# Databricks sorts NULLs first ascending and last descending.
+null_order = "nulls_first_on_asc_last_on_desc"
+timestamp_tz = "instant"
+
+[comparator.float_ulps]
+float32 = 0
+float64 = 0
+
+[[comparator.type_equality]]
+snowflake = "TINYINT"
+duckdb = "TINYINT"
+reason = "Both are 8-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "SMALLINT"
+duckdb = "SMALLINT"
+reason = "Both are 16-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "INT"
+duckdb = "INTEGER"
+reason = "Both are 32-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "BIGINT"
+duckdb = "BIGINT"
+reason = "Both are 64-bit signed integers."
+
+[[comparator.type_equality]]
+snowflake = "DECIMAL(p,s)"
+duckdb = "DECIMAL(p,s)"
+reason = "Fixed-point numbers with the same precision and scale hold the same values."
+
+[[comparator.type_equality]]
+snowflake = "FLOAT"
+duckdb = "FLOAT"
+reason = "Both are 32-bit IEEE 754 floats."
+
+[[comparator.type_equality]]
+snowflake = "DOUBLE"
+duckdb = "DOUBLE"
+reason = "Both are 64-bit IEEE 754 doubles."
+
+[[comparator.type_equality]]
+snowflake = "STRING"
+duckdb = "VARCHAR"
+reason = "Text values compare bytewise."
+
+[[comparator.type_equality]]
+snowflake = "STRING COLLATE UTF8_BINARY"
+duckdb = "VARCHAR"
+reason = "UTF8_BINARY is the default collation, so the string compares bytewise as a plain STRING does."
+
+[[comparator.type_equality]]
+snowflake = "BOOLEAN"
+duckdb = "BOOLEAN"
+reason = "Same type."
+
+[[comparator.type_equality]]
+snowflake = "DATE"
+duckdb = "DATE"
+reason = "Same type."
+
+[[comparator.type_equality]]
+snowflake = "BINARY"
+duckdb = "BLOB"
+reason = "Both are byte strings."
+
+[[comparator.type_equality]]
+snowflake = "GEOMETRY(0)"
+duckdb = "VARCHAR"
+reason = "Compared only where NULL: no recording shows how Databricks returns a GEOMETRY value, so the converted SQL raises for any other."
+
+[[comparator.type_equality]]
+snowflake = "GEOMETRY(4326)"
+duckdb = "VARCHAR"
+reason = "Compared only where NULL: no recording shows how Databricks returns a GEOMETRY value, so the converted SQL raises for any other."
+
+[[comparator.type_equality]]
+snowflake = "GEOMETRY(ANY)"
+duckdb = "VARCHAR"
+reason = "Compared only where NULL: no recording shows how Databricks returns a GEOMETRY value, so the converted SQL raises for any other."
+
+[[comparator.type_equality]]
+snowflake = "GEOGRAPHY(4326)"
+duckdb = "VARCHAR"
+reason = "Compared only where NULL: no recording shows how Databricks returns a GEOGRAPHY value, so the converted SQL raises for any other."
+
+[[comparator.type_equality]]
+snowflake = "GEOGRAPHY(ANY)"
+duckdb = "VARCHAR"
+reason = "Compared only where NULL: no recording shows how Databricks returns a GEOGRAPHY value, so the converted SQL raises for any other."
+
+[[comparator.type_equality]]
+snowflake = "TIMESTAMP"
+duckdb = "TIMESTAMPTZ"
+reason = "A Databricks TIMESTAMP is an instant shown in the session zone, as DuckDB's TIMESTAMPTZ."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<BOOLEAN>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list with each element written as a string."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<TINYINT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list with each element written as a string."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<SMALLINT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list with each element written as a string."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<INT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list with each element written as a string."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<BIGINT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list with each element written as a string."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<FLOAT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list with each element written as Java's Float.toString writes it."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<STRING>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of the strings, with quotes and backslashes escaped."
+
+[[comparator.type_equality]]
+snowflake = "MAP<STRING, INT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each key's and value's text in insertion order, a NULL value as null."
+
+[[comparator.type_equality]]
+snowflake = "MAP<STRING, BIGINT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each key's and value's text in insertion order, a NULL value as null."
+
+[[comparator.type_equality]]
+snowflake = "MAP<STRING, STRING>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each key's and value's text in insertion order, a NULL value as null."
+
+[[comparator.type_equality]]
+snowflake = "MAP<INT, INT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each key's and value's text in insertion order, a NULL value as null."
+
+[[comparator.type_equality]]
+snowflake = "MAP<INT, STRING>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each key's and value's text in insertion order, a NULL value as null."
+
+[[comparator.type_equality]]
+snowflake = "MAP<VOID, VOID>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each key's and value's text in insertion order, a NULL value as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<a: INT, b: STRING>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<a: INT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<a: STRING>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<a: INT, b: STRING, c: DOUBLE>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null, a DOUBLE as Java's Double.toString writes it."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<x: DOUBLE, y: BOOLEAN, z: DATE, t: TIMESTAMP>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null, a DOUBLE as Java's Double.toString writes it, a TIMESTAMP to the millisecond with a Z."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<a: INT, b: ARRAY<INT>, c: MAP<STRING, INT>, d: STRUCT<e: STRING>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null, an array and a map of integers as JSON of their elements' text, and a nested struct as a JSON object of its own."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<start: TIMESTAMP, end: TIMESTAMP>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of the window's start and end, each TIMESTAMP to the millisecond with a Z."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<start: TIMESTAMP_NTZ, end: TIMESTAMP_NTZ>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of the window's start and end, each TIMESTAMP_NTZ to the millisecond without a zone."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<d: DATE, t: TIMESTAMP, b: BOOLEAN>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null, a TIMESTAMP to the millisecond with a Z."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<a: BIGINT, b: STRING>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<x1: INT>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<ARRAY<INT>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each array as a JSON list with each element written as a string, a NULL array or element as null."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<ARRAY<STRING>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each array as a JSON list of its strings, with quotes and backslashes escaped."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<STRUCT<key: STRING NOT NULL, value: INT>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each struct as a JSON object of its fields' text in declared order, a NULL field or element as null."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<STRUCT<x1: INT>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each struct as a JSON object of its fields' text in declared order, a NULL field or element as null."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<STRUCT<x1: STRING>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each struct as a JSON object of its fields' text in declared order, a NULL field or element as null."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<STRUCT<x1: INT, x2: STRING>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each struct as a JSON object of its fields' text in declared order, a NULL field or element as null."
+
+[[comparator.type_equality]]
+snowflake = "ARRAY<STRUCT<p: ARRAY<INT>, q: STRING>>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON list of each struct as a JSON object of its fields' text in declared order, an array field as a JSON list of its elements' text quoted, a NULL field or element as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<x1: INT NOT NULL>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<x1: STRING NOT NULL>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<x1: INT, x2: STRING NOT NULL>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "STRUCT<col1: INT NOT NULL, label: STRING NOT NULL>"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: a JSON object of each field's text in declared order, a NULL field as null."
+
+[[comparator.type_equality]]
+snowflake = "VARIANT"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text: JSON with keys in byte order and no whitespace outside strings."
+
+[[comparator.type_equality]]
+snowflake = "VOID"
+duckdb = "VARCHAR"
+reason = "A VOID column holds only NULLs, which DuckDB writes as a VARCHAR column of NULLs."
+
+[[comparator.type_equality]]
+snowflake = "TIMESTAMP_NTZ"
+duckdb = "TIMESTAMP"
+reason = "Both are wall-clock timestamps with microsecond precision and no zone."
+
+[[comparator.type_equality]]
+snowflake = "TIME(6)"
+duckdb = "TIME"
+reason = "Both are a time of day to the microsecond."
+
+[[comparator.type_equality]]
+snowflake = "TIME(p)"
+duckdb = "TIME"
+reason = "A TIME with fewer fraction digits is a time of day whose microseconds past p are zero; the values are still compared."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL DAY TO SECOND"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text, such as INTERVAL '1 02:30:01.5' DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL YEAR TO MONTH"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text, such as INTERVAL '-1-2' YEAR TO MONTH."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL DAY"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL HOUR"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL MINUTE"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL SECOND"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL DAY TO HOUR"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL DAY TO MINUTE"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL HOUR TO MINUTE"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL HOUR TO SECOND"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL MINUTE TO SECOND"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's fields, as for DAY TO SECOND."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL YEAR"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's field, as for YEAR TO MONTH."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL MONTH"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text of the qualifier's field, as for YEAR TO MONTH."
+
+[[comparator.type_equality]]
+snowflake = "INTERVAL"
+duckdb = "VARCHAR"
+reason = "Compared by Databricks's text, such as 1 years 2 months 1 days."
+
+[uncounted_statements]
+"TRUNCATE TABLE" = "Databricks reports no affected rows for TRUNCATE TABLE; DuckDB reports the rows it removed. The table probes compare the rows left."
+"CREATE TABLE" = "Databricks reports no affected rows for CREATE TABLE ... AS a query; DuckDB reports the rows it stored. The table probes compare the rows stored."
+"REFRESH" = "Databricks reports no affected rows for REFRESH MATERIALIZED VIEW; DuckDB reports the rows of the table it stores the view's rows in again. A later read of the view compares the rows stored."
+"CREATE MATERIALIZED" = "Databricks reports no affected rows for CREATE MATERIALIZED VIEW; DuckDB reports the rows of the table it stores the view's rows in. A later read of the view compares the rows stored."
+"CREATE STREAMING" = "Databricks reports no affected rows for CREATE STREAMING TABLE; DuckDB reports the rows of the table it stores the first build's rows in. A later read of the streaming table compares the rows stored."
+
+[session_profiles.dbx-default-v1]
+description = "Databricks SQL warehouse defaults: the session in UTC, which it reports as Etc/UTC, with ANSI mode on."
+duckdb_time_zone = "Etc/UTC"
+
+# A case sets no parameter, so its hash names only its SQL.
+[session_profiles.dbx-default-v1.snowflake]
+
+# The warehouse defaults a result depends on. A result without effective values for them proves
+# them only through the account defaults recorded in session_defaults.json.
+[session_profiles.dbx-default-v1.pinned]
+TIMEZONE = "UTC"
+ANSI_MODE = true
+# The time parser policy a case reads after RESET LEGACY_TIME_PARSER_POLICY; SET -v does not list it.
+LEGACY_TIME_PARSER_POLICY = "CORRECTED"
+
+[edge_cases.translation]
+description = "Per-form translation obligations: each documented form's cases, measured against Databricks SQL's recorded results."
+required = ["type-combination"]
+
+[edge_cases.effect]
+description = "Per-form effect obligations: each DDL, DML and session form's cases, their statements' outcomes and the state their probes read before and after, measured against Databricks SQL's recorded receipts."
+required = ["effect"]
+
+# Known divergences, as in `policy.toml`. A divergence that sets `float64_ulps` lets a DOUBLE result
+# of a case relying on it differ by that many units in the last place, and at most 16. Two doubles
+# each within 1 ulp of the exact value, with errors summing below 2, are at most 1 unit in the last
+# place apart, which the `*_last_place` divergences below rest on; `math_last_digits` allows 16 for
+# the functions DuckDB computes by a formula or a libm whose error is not bounded below 1 ulp.
+# Databricks's side: Spark computes each `*_last_place` function with one java.lang.Math or
+# java.lang.StrictMath call, whose Java contract is within 1 ulp; each reason cites the line of
+# Spark's mathExpressions.scala at commit e55fe54b5aa6a44b56af1a24124d5b458245324c
+# (https://github.com/apache/spark/blob/e55fe54b5aa6a44b56af1a24124d5b458245324c/sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/expressions/mathExpressions.scala).
+# Which libm Photon uses when it runs the function is undocumented, so only the recorded rows, each
+# within 1 unit, speak to the warehouse's engine. DuckDB's side: the platform's libm, whose largest
+# known double-precision errors in Table 3 of Gladman, Innocente, Mather, Ozaki and Zimmermann,
+# "Accuracy of Mathematical Functions in Single, Double, Double Extended, and Quadruple Precision"
+# (August 2026, https://members.loria.fr/PZimmermann/papers/accuracy.pdf), are under 1 ulp for GNU
+# libc 2.44, Apple and MSVC.
+
+[divergences.sin_last_place]
+constructs = ["fn:SIN"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 1
+reason = "SIN computes as java.lang.Math.sin (line 922, case class Sin), within 1 ulp; DuckDB's sin has largest known errors of 0.516 ulp in GNU libc 2.44, 0.944 in Apple and 0.799 in MSVC (Table 3, sin). The two results can differ in their last bit; which libm Photon uses is undocumented."
+
+[divergences.cos_last_place]
+constructs = ["fn:COS"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 1
+reason = "COS computes as java.lang.Math.cos (line 401, case class Cos), within 1 ulp; DuckDB's cos has largest known errors of 0.516 ulp in GNU libc 2.44, 0.948 in Apple and 0.897 in MSVC (Table 3, cos). The two results can differ in their last bit; which libm Photon uses is undocumented."
+
+[divergences.asin_last_place]
+constructs = ["fn:ASIN"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 1
+reason = "ASIN computes as java.lang.Math.asin (line 232, case class Asin), within 1 ulp; DuckDB's asin has largest known errors of 0.516 ulp in GNU libc 2.44, 0.711 in Apple and 0.960 in MSVC (Table 3, asin). The two results can differ in their last bit; which libm Photon uses is undocumented."
+
+[divergences.atan_last_place]
+constructs = ["fn:ATAN"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 1
+reason = "ATAN computes as java.lang.Math.atan (line 253, case class Atan), within 1 ulp; DuckDB's atan has largest known errors of 0.523 ulp in GNU libc 2.44, 0.876 in Apple and 0.863 in MSVC (Table 3, atan). The two results can differ in their last bit; which libm Photon uses is undocumented."
+
+[divergences.pow_last_place]
+constructs = ["fn:POW", "fn:POWER"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 1
+reason = "POW and POWER compute as java.lang.StrictMath.pow (line 1443, case class Pow), within 1 ulp; DuckDB's pow has largest known errors of 0.523 ulp in GNU libc 2.44, 0.757 in Apple and 0.505 in MSVC (Table 3, pow). The two results can differ in their last bit; which libm Photon uses is undocumented."
+
+[divergences.ln_last_place]
+constructs = ["fn:LN", "fn:LOG"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 1
+reason = "LN (line 783, case class Log) and one-argument LOG (line 1666, case class Logarithm) compute as java.lang.StrictMath.log, within 1 ulp; DuckDB's ln has largest known errors of 0.520 ulp in GNU libc 2.44, 0.508 in Apple and 0.577 in MSVC (Table 3, log). The two results can differ in their last bit; which libm Photon uses is undocumented."
+
+# The other floating-point functions. ACOS (line 209), CBRT (line 271), COSH (line 446), SINH (line
+# 966), TAN (line 1030), TANH (line 1075), ATAN2 (line 1408, each argument plus 0.0) and HYPOT
+# (line 1611) call java.lang.Math once; EXP (line 573), EXPM1 (line 594), LOG10 (line 832) and LOG1P
+# (line 850) java.lang.StrictMath once; ACOSH (line 468) and ASINH (line 986) fdlibm's algorithms;
+# ATANH (line 1097) 0.5 * (log1p(x) - log1p(-x)); LOG2 (line 802) log(x) / log(2); COT (line 1050),
+# SEC (line 421) and CSC (line 942) 1 / tan, cos or sin. DuckDB computes most with its libm, whose
+# error Table 3 bounds above 1 ulp for some of them, and EXPM1, LOG1P, SINH and HYPOT by formulas over
+# exp, ln and sqrt that keep their accuracy near zero and at the overflow points. Every recorded row
+# is within 2 ulps, and the committed random-input check within 16 at every magnitude, exact on
+# zeros, infinities and NaN.
+[divergences.math_last_digits]
+constructs = ["fn:ACOS", "fn:ACOSH", "fn:ASINH", "fn:ATANH", "fn:ATAN2", "fn:CBRT", "fn:COSH", "fn:COT", "fn:CSC", "fn:EXP", "fn:EXPM1", "fn:HYPOT", "fn:LOG10", "fn:LOG1P", "fn:LOG2", "fn:SEC", "fn:SINH", "fn:TAN", "fn:TANH"]
+replay = "warn"
+default = "allow"
+failure = "value"
+float64_ulps = 16
+reason = "These functions compute with Java's Math or StrictMath, fdlibm's algorithms or a formula over them, and DuckDB with its libm or, for EXPM1, LOG1P, SINH and HYPOT, a formula over exp, ln and sqrt. Each result is within 16 units in the last place of Databricks's, and the same on zeros, infinities and NaN; which libm Photon uses is undocumented."
+
+# VAR_POP runs as Spark's HashAggregate of CentralMomentAgg (updateExpressions, momentOrder 2): the
+# SKEWNESS and KURTOSIS update the same state to momentOrder 3 and 4; COVAR_POP, COVAR_SAMP and
+# REGR_SXY update Covariance's count, means and co-moment, CORR and REGR_R2 PearsonCorrelation's,
+# REGR_SXX and REGR_SYY CentralMomentAgg's of one argument over the pairs with both present, and
+# REGR_SLOPE and REGR_INTERCEPT both Covariance's and CentralMomentAgg's (linearRegression.scala and
+# Covariance.scala, Corr.scala and CentralMomentAgg.scala at the commit above). For VAR_POP: the
+# count, mean and second central moment are updated row by row in DOUBLE, in the order rows arrive,
+# and partial states merge with its mergeExpressions. The converted SQL repeats the update exactly in
+# the order DuckDB collects the rows. Recordings on release 2026.47 forced row orders by VALUES order,
+# REPARTITION hints and Delta tables written one file per row. Each result returned with collect_list
+# equals the update over the order collect_list showed, and over every order of each set of rows
+# Databricks returned every value the converted SQL can return, spread as far: one unit in the last
+# place for (5, 3, -42), 2,290,649,769 units for three values near 1e9 less than 1 apart, and
+# 313,174,710 for four. Merged partial states gave Databricks further values within that spread. The
+# divergence is bounded by that recorded spread, not by a number of units, so there is no ulp
+# tolerance: every recorded case fixes its row order and must match exactly. VAR_SAMP, STDDEV_SAMP,
+# STDDEV_POP and their aliases rely on moment_spread instead: alone in an aggregation Databricks
+# computes them otherwise, so the recordings of the same rows differ from the update.
+
+[divergences.central_moment_order]
+constructs = ["fn:VAR_POP", "fn:SKEWNESS", "fn:KURTOSIS", "fn:COVAR_POP", "fn:COVAR_SAMP", "fn:CORR", "fn:REGR_SXX", "fn:REGR_SYY", "fn:REGR_SXY", "fn:REGR_R2", "fn:REGR_SLOPE", "fn:REGR_INTERCEPT"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "VAR_POP, SKEWNESS, KURTOSIS, COVAR_POP, COVAR_SAMP, CORR and the REGR_ statistics other than REGR_COUNT, REGR_AVGX and REGR_AVGY update a running count, means and central moments or co-moments row by row in DOUBLE, as Spark's CentralMomentAgg, Covariance and PearsonCorrelation do. The converted SQL repeats that arithmetic exactly in the order DuckDB collects the rows, so its result is one Databricks itself returns for some order of the same rows. Databricks's own result varies with that order and also with how the rows are split into partitions, whose partial counts, means and moments Spark merges in no fixed order. The variation reaches the last digits, and goes further where the values share a large mean and vary little."
+
+# VAR_SAMP, STDDEV_SAMP, STDDEV_POP and their aliases VARIANCE, STDDEV and STD: the converted SQL
+# computes them in two passes over the rows DuckDB collects, the mean, then the sum of squared
+# deviations from it. Databricks's own result moves with row order, partitioning and file layout,
+# and with what else shares the aggregation. A case relying on the divergence compares within the
+# limit of its family, the kind of data its rows hold, and a case of no family compares exactly.
+# Each limit is the largest spread between Databricks's own recorded results for the same rows of
+# that family in the evidence corpus, recorded on release 2026.47 under forced orders (VALUES order,
+# REPARTITION and COALESCE hints, permuted generated rows). One family takes one unit more: for three
+# small integers Databricks fuses the multiply and add of each squared deviation and DuckDB rounds
+# each product, so the converted result can sit one unit below a value Databricks returns under
+# every order; its cases show that unit and no more. Earlier exploratory recordings, not evidence,
+# showed wider spreads where the corpus has no case: 1,288,490,364 units for five values near 1e9,
+# and 429,599,270,738 units for generated rows over several range partitions.
+
+[divergences.moment_spread]
+constructs = ["fn:VAR_SAMP", "fn:VARIANCE", "fn:STDDEV_SAMP", "fn:STDDEV", "fn:STD", "fn:STDDEV_POP"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "VAR_SAMP, STDDEV_SAMP, STDDEV_POP and their aliases are computed in two passes, the mean and then the squared deviations from it. Databricks's own result for the same rows varies with row order, partitioning and file layout; the converted result is bounded, per kind of data, by the largest spread Databricks's recorded results showed for that kind, plus one unit for three small integers, where Databricks fuses the multiply and add of each squared deviation."
+
+# Each family's limit, its corpus spread: the largest distance between two of Databricks's results
+# for the same rows, over every recorded case of that family.
+[divergences.moment_spread.float64_family_ulps]
+# Three INT values within +-100: spread 0 over every order and repartitioning, plus 1 for the fused
+# multiply-add of squared deviations.
+small-integers = 1
+# Eight DOUBLE values mixing 2^53 or 1e16 with small ones.
+mixed-magnitudes = 4
+# Three or four DOUBLE values near 1e9, at most 1 apart (2.3e-13 relative).
+large-mean-few-rows = 1536
+# Six DOUBLE values near 1e9, less than 2 apart (5.2e-8 relative).
+large-mean-six-rows = 376525814
+# 24 generated DOUBLE values near 1e9 over several partitions (3.0e-7 relative).
+partitioned-rows = 1409026987
+# Groups of 428 or 429 generated DOUBLE values near 1e9 (9.6e-8 relative).
+grouped-rows = 484425842
+# 4,097 to 100,000 generated DOUBLE values near 1e9 (2.5e-5 relative).
+many-rows = 124099191718
+
+# Order-dependent sums share Snowflake's mechanism: the converted SQL sums only where every order of
+# addition gives the exact total and raises otherwise. Spark's Sum starts each partial from 0.0 and
+# adds doubles with no overflow check (Sum.scala, updateExpressions), so the exact, two-value and
+# dominant-value paths give its total, NaN propagates and a zero total is positive.
+
+[divergences.float_sum_order]
+constructs = ["fn:SUM", "fn:TRY_SUM", "fn:AVG", "fn:MEAN", "fn:TRY_AVG", "fn:REGR_AVGX", "fn:REGR_AVGY", "fn:VECTOR_SUM"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks adds DOUBLE values in an order DuckDB does not share, partial sums of partitions merged in no fixed order; AVG of integers sums them as DOUBLE too. The converted SQL sums only where every order of addition is exact, values being whole multiples of one power of two with a small enough total, or integers whose absolute values total less than 2^53, and raises otherwise. VECTOR_SUM adds FLOAT vectors element by element in FLOAT: VECTOR_SUM of [0.1, 1e8], [0.2, 1] and [0.3, -1e8] was recorded as [0.6, 0.0], the 1 lost beside 1e8. The converted SQL sums at most two vectors, or values that are whole multiples of one power of two totalling at most 2^24 of them, and raises otherwise. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: the total is too large for an exact DOUBLE sum*"]
+
+# COLLECT_LIST and ARRAY_AGG follow Snowflake's array_agg_order: Spark documents collect_list as
+# non-deterministic, its order depending on the order rows arrive after a shuffle.
+# COLLECT_SET returns its distinct values in the order of its hash set.
+
+[divergences.collect_list_order]
+constructs = ["fn:COLLECT_LIST", "fn:COLLECT_SET", "fn:ARRAY_AGG"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "COLLECT_LIST and ARRAY_AGG return their non-NULL values in the order rows arrive, and COLLECT_SET its distinct non-NULL values in the order of its hash set, which neither engine defines. Passed straight into SIZE, CARDINALITY, ARRAY_SIZE, ARRAY_MAX, ARRAY_MIN, SORT_ARRAY or ARRAY_SORT without a comparator, whose results no order changes, the converted SQL returns the array unchecked; anywhere else it returns the array where it holds at most one distinct value, and raises otherwise. The failure is loud, never a wrong value."
+
+# FIRST, FIRST_VALUE, LAST and LAST_VALUE as aggregates return the value of the first or last row
+# to arrive, which neither engine defines.
+
+[divergences.first_last_order]
+constructs = ["fn:FIRST", "fn:FIRST_VALUE", "fn:LAST", "fn:LAST_VALUE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "FIRST, FIRST_VALUE, LAST and LAST_VALUE as aggregates return the value of the first or last row to arrive, which neither engine defines. The converted SQL returns the value where every row of the group gives the same one, NULLs counted unless the second argument is TRUE, and raises otherwise, naming MIN_BY, MAX_BY or ARRAY_SORT as deterministic choices. The failure is loud, never a wrong value."
+
+# ANY_VALUE is documented to return any value of its group, so another value of the same group is
+# the function's own result, not a wrong one.
+
+[divergences.any_value_choice]
+constructs = ["fn:ANY_VALUE"]
+replay = "warn"
+default = "allow"
+failure = "member"
+reason = "ANY_VALUE returns any one of its group's values, NULL among them unless the second argument is TRUE, and Databricks and DuckDB may choose different ones. The converted SQL returns one of the group's values, never a value outside the group."
+
+# APPROX_COUNT_DISTINCT returns an estimate, which the conversion replaces with the exact count. A
+# case relying on it is judged against the bound the function's page documents and never reads as
+# matching.
+
+[divergences.estimate]
+constructs = [
+  "fn:APPROX_COUNT_DISTINCT",
+  "fn:APPROX_PERCENTILE",
+  "fn:PERCENTILE_APPROX",
+  "fn:APPROX_TOP_K",
+]
+replay = "warn"
+default = "allow"
+failure = "value"
+estimate = true
+reason = "APPROX_COUNT_DISTINCT, APPROX_PERCENTILE (and its synonym PERCENTILE_APPROX) and APPROX_TOP_K return estimates, which the converted SQL computes exactly. Databricks's pages bound them: a distinct count usually within relativeSD of the exact count (0.05 when the call gives none) and sometimes further; a percentile whose rank lies within 1/accuracy of the fraction (accuracy 10000 by default); each top item's count within 2 * rows / maxItemsTracked (10000 by default). APPROX_TOP_K can also return fewer than k items, or none, when the rows hold more distinct items than its sketch tracks."
+
+[divergences.top_k_cutoff]
+constructs = ["fn:APPROX_TOP_K"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "APPROX_TOP_K returns only the items its frequent-items sketch tells apart from its error, so fewer than k, or none, once the rows hold more distinct items than the sketch keeps exactly: tracking 100 items over 1,000 values whose counts run from 1 to 1,999 was recorded returning no item. The converted SQL raises there unless the k-th most frequent item's count exceeds twice the sketch's largest error, 3.5 * rows / its map size, the power of two from 4/3 of maxItemsTracked. The failure is loud, never a wrong value."
+
+# MAX_BY and MIN_BY return the value of one of the rows tying on the ordering that decides the
+# result, which neither engine defines.
+
+[divergences.max_by_ties]
+constructs = ["fn:MAX_BY", "fn:MIN_BY"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "MAX_BY and MIN_BY return the value of one of the rows tying on the ordering that decides the result, which neither engine defines. The converted SQL returns the value where no rows of several values tie on that ordering, and raises otherwise. The failure is loud, never a wrong value."
+
+# MODE without its deterministic flag returns one of the values tying as the most frequent,
+# which neither engine defines.
+
+[divergences.mode_ties]
+constructs = ["fn:MODE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "MODE without its deterministic flag returns one of the values tying as the most frequent, which neither engine defines. The converted SQL returns the value where one value is the most frequent, and raises otherwise. The failure is loud, never a wrong value."
+
+# TO_BINARY of an odd count of hex digits was recorded as 'abc' giving X'BC00', where UNHEX and
+# Spark's Hex.unhex pad a leading zero (X'0ABC'). One recording does not show the rule.
+
+[divergences.to_binary_odd_hex]
+constructs = ["fn:TO_BINARY", "fn:TRY_TO_BINARY"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks reads an odd count of hex digits in TO_BINARY in a way neither UNHEX's leading zero nor Spark's Hex.unhex explains: 'abc' was recorded as X'BC00'. The converted SQL decodes an even count of hex digits as UNHEX does and raises for an odd count. The failure is loud, never a wrong value."
+
+# URL_DECODE of an escape decoding to bytes that are not UTF-8 was recorded as '%FF' giving U+FFFD,
+# where DuckDB's url_decode raises.
+
+[divergences.url_decode_invalid_utf8]
+constructs = ["fn:URL_DECODE", "fn:TRY_URL_DECODE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks decodes an escape whose bytes are not UTF-8 to the replacement character: '%FF' was recorded as U+FFFD. DuckDB's url_decode raises for such bytes, so the converted SQL raises where Databricks returns text. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: Failed to decode string * using URL decoding - decoded value is invalid UTF8*"]
+
+# An epoch count beyond DuckDB's timestamps was recorded as TIMESTAMP_SECONDS(1e13) giving
+# +294247-01-10T04:00:54.775Z, the last microsecond Databricks holds, where DuckDB has no timestamp.
+# DATE_FROM_UNIX_DATE(2147483647) was recorded as +5881580-07-11, a day DuckDB keeps for its infinite date.
+
+[divergences.epoch_count_range]
+constructs = ["fn:TIMESTAMP_SECONDS", "fn:TIMESTAMP_MILLIS", "fn:TIMESTAMP_MICROS", "fn:PARSE_TIMESTAMP", "fn:TRY_PARSE_TIMESTAMP", "fn:DATE_FROM_UNIX_DATE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks reads an epoch count to the end of its own timestamps and saturates DOUBLE seconds beyond them: TIMESTAMP_SECONDS(1e13) was recorded as its last microsecond, +294247-01-10T04:00:54.775807Z. DuckDB's timestamps end sooner, at 290309-12-22 BC and 294247-01-10, so the converted SQL raises for a count beyond about 292,000 years from 1970. DATE_FROM_UNIX_DATE reads an INT day count to its ends, and DuckDB keeps days 2^31-1 and -(2^31-1) for its infinite dates and holds no day -2^31, so the converted SQL raises for those three counts. The failure is loud, never a wrong value."
+
+# LPAD near the JVM's array limit was recorded failing with no message for some texts and pads and returning the
+# string for others: lpad('Spark SQL', n) returned 2^31-8 bytes, lpad('x', n, 'é') returned 2^31-17 bytes and
+# failed at 2^31-15, and lpad('abcdefgh', 2147483640, 'xy') failed.
+
+[divergences.lpad_jvm_window]
+constructs = ["fn:LPAD"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks fails unpredictably between 2^31-17 bytes and the JVM limit when LPAD pads a string: recorded failures carry no message, and some texts and pads still return the string. The converted SQL raises for any LPAD result longer than 2^31-17 bytes. The failure is loud, never a wrong value."
+
+# CONV and FORMAT_NUMBER read a DOUBLE through Java's Double.toString digits. CONV(1e23, 10, 36) was recorded as '9'
+# and FORMAT_NUMBER(1e23, 0) as 99,999,999,999,999,990,000,000, from Java's 9.999999999999999E22, while the shortest
+# digits of that DOUBLE are 1e23.
+
+[divergences.java_double_digits]
+constructs = ["fn:CONV", "fn:FORMAT_NUMBER"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks reads a DOUBLE for CONV and FORMAT_NUMBER through Java's Double.toString digits, which for some values are neither the shortest digits nor the exact value: CONV(1e23, 10, 36) was recorded as '9' and FORMAT_NUMBER(1e23, 0) as 99,999,999,999,999,990,000,000, from 9.999999999999999E22. The converted SQL raises where those digits decide the result: for CONV, a DOUBLE outside 10^-3 to 10^7 just below the one-digit value it rounds to; for FORMAT_NUMBER, a DOUBLE shown to more than 15 significant digits whose value is no short decimal. The failure is loud, never a wrong value."
+
+# A pattern that is no constant is only known per row. Java's and RE2's syntax differ in places
+# (a dot and line terminators, a dollar before a final newline, character class escapes, inline
+# flags), so the converted SQL reads such a pattern as text and raises for any metacharacter.
+# REGEXP_EXTRACT and REGEXP_EXTRACT_ALL instead run a pattern written only in syntax both read
+# alike, unquantified groups and no dot, dollar or \s, and raise for any other.
+
+[divergences.regex_column_pattern]
+constructs = ["fn:RLIKE", "fn:REGEXP", "fn:REGEXP_LIKE", "fn:REGEXP_REPLACE", "fn:REGEXP_EXTRACT", "fn:REGEXP_EXTRACT_ALL", "fn:REGEXP_SUBSTR", "fn:REGEXP_INSTR", "fn:REGEXP_COUNT", "fn:SPLIT"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "Databricks reads a regular expression with Java's syntax and DuckDB with RE2's, which differ for some metacharacters. A constant pattern is translated or refused when converted; a pattern that is no constant is matched as text where it holds no metacharacter, or by REGEXP_EXTRACT and REGEXP_EXTRACT_ALL as a regular expression where it is written only in syntax both engines read alike, and the converted SQL raises for any other pattern. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: the pattern holds a regular-expression metacharacter no rule converts*"]
+
+# The runtime guards below raise for a value no rule reads as Databricks does, where Databricks returns
+# a value. Each was a raise before it was declared; the declaration names it, so a recorded case
+# showing it counts as a miss and is judged as this divergence, never as a match.
+
+[divergences.zone_names]
+constructs = ["fn:FROM_UTC_TIMESTAMP", "fn:TO_UTC_TIMESTAMP", "fn:CONVERT_TIMEZONE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "Databricks reads a zone name through Java's zone rules, which accept abbreviations and offsets that DuckDB reads otherwise or not at all. The zone functions convert a zone always at offset zero and, where zone_rules is allowed, a region name such as Asia/Tokyo that DuckDB's ICU also holds, from 1970 on; the converted SQL raises for any other text shaped like a zone name and for a region name before 1970. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: no rule reads this zone name as Databricks reads a zone*", "Invalid Input Error: no rule reads this region name before 1970 as Databricks reads it*"]
+
+# A region name's value comes from a tz database release: Databricks's from its JVM's, DuckDB's from
+# its ICU's. Releases change a region's rules when its government changes them, so the two can give
+# instants an hour or more apart with no error. Refusing zone_rules, or --strict, keeps the zone
+# functions to zones always at offset zero and raises for a region name.
+
+[divergences.zone_rules]
+constructs = ["fn:FROM_UTC_TIMESTAMP", "fn:TO_UTC_TIMESTAMP", "fn:CONVERT_TIMEZONE"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "The zone functions read a region name such as Asia/Tokyo by the rules of the tz database release DuckDB's ICU carries, where Databricks reads it by the release its JVM carries, which no receipt records. Where a region's rules changed between the two releases the converted SQL returns a value from DuckDB's rules, with no error: DuckDB 2.0.0's ICU and tz database release 2026f, for example, place America/Havana an hour apart from 2026-11-01."
+
+[divergences.timestamp_text]
+constructs = ["fn:TO_TIMESTAMP", "fn:TIMESTAMP", "fn:MINUTE", "fn:HOUR", "fn:SECOND", "node:cast"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "Databricks reads text as a timestamp with its own lenient parser, which takes shapes DuckDB's cast reads otherwise or rejects. Text of the form YYYY-MM-DD[ HH:MM:SS[.ffffff]] converts and digitless text raises as Databricks does; the converted SQL raises for any other text. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: no rule reads this text as Databricks reads a timestamp*"]
+
+[divergences.charset_coding]
+constructs = ["fn:ENCODE", "fn:DECODE"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "Databricks codes text in each charset it names through Java's charsets, and DuckDB codes only UTF-8. ENCODE and DECODE convert for UTF-8, for US-ASCII of ASCII text or bytes, and ENCODE for UTF-16BE, and raise as Databricks does for a name it does not know; the converted SQL raises for any other charset Databricks codes and for US-ASCII of anything else. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: no rule codes text in this charset as Databricks does*"]
+
+[divergences.ip_text]
+constructs = ["fn:IP_AS_BINARY", "fn:IP_AS_STRING", "fn:IP_CIDR", "fn:IP_CIDR_CONTAINS", "fn:IP_NETWORK", "fn:IP_NETWORK_FIRST", "fn:IP_NETWORK_LAST", "fn:IP_PREFIX_LENGTH"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "Databricks reads IP addresses and CIDR blocks in more spellings than any rule reads, such as octets with leading zeros, embedded IPv4 addresses and zones. The IP functions convert the plain spellings; the converted SQL raises for any other text, as an unread shape or as a rejected argument. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: no recording shows how Databricks reads this IP address or CIDR block*", "Invalid Input Error: argument rejected: the value is no IP address or CIDR block*"]
+
+[divergences.shape_text]
+constructs = ["fn:ST_ASTEXT", "fn:ST_GEOMFROMTEXT", "fn:ST_GEOMFROMWKT", "fn:ST_GEOMFROMGEOJSON", "fn:ST_GEOGFROMTEXT", "fn:ST_GEOGFROMWKT", "fn:ST_GEOGFROMWKB", "fn:ST_GEOGFROMGEOJSON", "fn:TO_GEOGRAPHY"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+kept_under_strict = true
+reason = "Databricks reads and writes GEOMETRY and GEOGRAPHY values with its own spatial library, and the recordings show its readings and its text for some shapes only. The converted SQL raises for a shape no recording shows it reading, for a coordinate whose text no recording shows it writing, and for a GEOMETRY or GEOGRAPHY value returned as a result column. The failure is loud, never a wrong value."
+native_errors = ["Invalid Input Error: no recording shows how Databricks reads this shape*", "Invalid Input Error: no recording shows how Databricks writes this coordinate*", "Invalid Input Error: no recording shows how Databricks returns a GEOMETRY or GEOGRAPHY value*"]
+
+# Databricks reads and writes TIMESTAMP values, and the text and counts of seconds made from them, in the
+# session's time zone, which the converted SQL cannot see: it uses DuckDB's session time zone instead,
+# which is right only when the caller runs DuckDB in the same zone. The constructs are examples: any
+# function or node whose value is or holds a TIMESTAMP records it, as CONVERT_TIMEZONE without a source does.
+
+[divergences.databricks_session_zone]
+constructs = ["fn:CURRENT_TIMEZONE", "node:literal", "node:cast", "node:column", "fn:TIMESTAMP", "fn:CURRENT_TIMESTAMP", "fn:CURDATE", "fn:CURRENT_DATE", "fn:CURRENT_TIME", "fn:LOCALTIME", "fn:LOCALTIMESTAMP", "fn:FROM_UNIXTIME", "fn:UNIX_TIMESTAMP", "fn:TO_UNIX_TIMESTAMP", "fn:MAKE_TIMESTAMP", "fn:TO_TIMESTAMP", "fn:FROM_UTC_TIMESTAMP", "fn:TO_UTC_TIMESTAMP", "fn:CONVERT_TIMEZONE", "fn:TO_JSON", "fn:FROM_JSON", "fn:TO_CSV", "fn:FROM_CSV", "fn:TO_XML"]
+assumption = true
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "Every value of type TIMESTAMP, or holding one, converts as DuckDB reads and writes it in its session time zone, as do FROM_UNIXTIME, UNIX_TIMESTAMP, CURRENT_DATE and CURRENT_TIMEZONE. Databricks uses its own session's zone, so the result matches only when the caller sets DuckDB's TimeZone to that zone, spelled as Databricks reports it: 'Etc/UTC' for a default warehouse session. In any other DuckDB session these values differ silently. Strict mode refuses them unless the caller confirms the zone with --session TIMEZONE=Etc/UTC."
+
+# DuckDB's JSON keeps decimal numbers as doubles, reads lenient spellings Databricks does not and keeps
+# repeated keys, while Databricks keeps exact decimals, reads a valid prefix of longer text and keeps the
+# last of repeated keys. The converted SQL reads only JSON both are shown to read alike and raises otherwise.
+
+[divergences.json_fidelity]
+constructs = ["fn:PARSE_JSON", "fn:TRY_PARSE_JSON", "node:j_s_o_n_extract", "fn:FROM_JSON", "fn:TO_JSON", "fn:SCHEMA_OF_JSON", "fn:VARIANT_GET", "fn:TRY_VARIANT_GET", "fn:TO_VARIANT_OBJECT", "fn:SCHEMA_OF_VARIANT", "fn:SCHEMA_OF_VARIANT_AGG", "fn:SCHEMA_OF_JSON_AGG"]
+replay = "warn"
+default = "allow"
+failure = "loud"
+reason = "DuckDB's JSON keeps decimal numbers as doubles, reads a different set of lenient spellings and keeps repeated keys, where Databricks keeps exact decimals, reads a valid prefix of longer text and keeps the last of repeated keys. The converted SQL raises for any document DuckDB might read differently, for text DuckDB does not read as JSON whose first character could open a value, and for a string it would write with an escape no recording shows. The failure is loud, never a wrong value."
+
+# DuckDB stores no comment on a schema or catalog, and would enforce a primary or foreign key Databricks
+# keeps as information only. The converted script keeps these and the comments a column is defined with
+# for its own DESCRIBE statements and never tells DuckDB, so anything reading DuckDB's catalog later finds none.
+
+[divergences.script_only_metadata]
+constructs = ["syntax:stmt_create_schema", "syntax:stmt_create_database", "syntax:stmt_create_catalog", "syntax:stmt_create_volume", "syntax:stmt_create_table", "syntax:stmt_alter_table_add_column", "syntax:stmt_alter_table_add_columns", "node:create_view", "syntax:stmt_column_constraint", "syntax:stmt_table_constraint", "syntax:stmt_table_constraint_novalidate", "syntax:stmt_alter_table_add_constraint", "syntax:stmt_alter_table_add_constraint_novalidate"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "Databricks stores a volume, a schema's or catalog's COMMENT, the COMMENT a table's or view's column is defined with, and a table's informational PRIMARY KEY and FOREIGN KEY in its catalog. DuckDB stores no comment on a schema or catalog and would enforce a key, and the converted SQL does not pass a column's defined comment on, so it keeps them only for the same script's DESCRIBE statements. DuckDB holds no volume, so the script keeps the volumes it creates only for its own SHOW VOLUMES. A query that later reads DuckDB's catalog finds no comment, key or volume, silently. Strict mode refuses them."
+
+# A random draw cannot give Databricks's values: Databricks draws from its own generator, seeded per
+# partition, and DuckDB from another. A draw converts only without a seed; a seeded draw, which
+# Databricks repeats on each row, is refused.
+
+[divergences.random_draws]
+constructs = ["fn:RAND", "fn:RANDOM", "fn:RANDN", "fn:RANDSTR", "fn:UNIFORM"]
+replay = "warn"
+default = "allow"
+failure = "value"
+reason = "RAND, RANDOM, RANDN, RANDSTR and UNIFORM without a seed draw from DuckDB's generator over the range Databricks draws from: RAND and RANDOM a DOUBLE in [0, 1), RANDN a standard normal DOUBLE, RANDSTR letters and digits, and UNIFORM of DOUBLE bounds a DOUBLE between them. The values differ from Databricks's, as Databricks's differ from run to run, with no error. A seeded draw, a bound or length that is no constant, integer UNIFORM bounds, whose drawn range no recording yet shows, and DECIMAL or FLOAT bounds are refused."
+
+# Recorded cases whose rows reach a loud known difference: the converted SQL raises where Databricks returned a value.
+# The evidence is append-only, so the expected divergence is named here; coverage leaves these cases uncredited.
+[expected_divergences]
+"translation/functions/approx-top-k.big.hand.toml#p001" = "top_k_cutoff"
+"translation/functions/collect-set.np.hand.toml#p001" = "collect_list_order"
+"translation/functions/collect-set.np.hand.toml#p002" = "collect_list_order"
+"translation/functions/collect-set.toml#t002_types_2" = "collect_list_order"
+"translation/functions/collect-set.toml#t003_types_3" = "collect_list_order"
+"translation/functions/conv.double.pa.hand.toml#p001" = "java_double_digits"
+"translation/functions/date-from-unix-date.toml#t005_boundary_1" = "epoch_count_range"
+"translation/functions/date-from-unix-date.toml#t006_boundary_2" = "epoch_count_range"
+"translation/functions/format-number.double-digits.pa.hand.toml#p001" = "java_double_digits"
+"translation/functions/from-json.more.np.hand.toml#p006" = "json_fidelity"
+"translation/functions/vector-sum.precision.pa.hand.toml#p001" = "float_sum_order"

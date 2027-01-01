@@ -1,0 +1,1215 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the gates only need to read the code.
+permissions:
+  contents: read
+
+# A new push to a PR makes the in-flight run irrelevant.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Mirrors the Programming Language :: Python :: X.Y classifiers in pyproject.toml.
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Exact version, not a floating major: astral-sh/setup-uv publishes no `v8`, `v9` or
+      # `v10` alias tag, so `@v10` fails to resolve at job start.
+      #
+      # This step is also what replaces `install-uv`. bootstrap.mk curls the uv installer
+      # into ./bin because make cannot assume uv exists; a workflow can just say so.
+      #
+      # `version` pins the uv binary itself, not just the action, to the same uv that
+      # rhiza_release.yml builds and publishes with. A gate that passes here on one uv and
+      # a release built on another is a resolver difference nothing would catch -- which is
+      # also why dependabot is not asked to move it. It is reviewed by hand; see the note
+      # at the foot of .github/dependabot.yml.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      # Windows is in the matrix deliberately. The make layer needed a 40-line probe to
+      # detect make falling back to cmd.exe, because its recipes were POSIX shell; every
+      # command here is an argument vector, so this job is what asserts that the shell
+      # dependency is really gone. It asserts it of the vectors; the step below asserts it
+      # of an actual process.
+      - name: Run tests
+        run: uv run --group test --python ${{ matrix.python-version }} pytest -ra
+
+      # Because no test in the suite runs a tool -- conftest.py patches uv.py's entry points
+      # and asserts on the vectors instead -- the Windows and macOS legs never resolved a
+      # binary, spawned a process, or compared a real path. The only end-to-end invocation
+      # anywhere was `rhiza-task all` in the `gates` job below, on ubuntu. So the platform
+      # this package's premise is aimed at was the one platform the CLI was never started
+      # on.
+      #
+      # This is deliberately a smoke step and not the gate suite: most gates provision a
+      # toolchain and would triple the matrix for little signal, because the failure mode
+      # being guarded against is "the CLI does not start, or cannot find its own tools, on
+      # this OS". `list` executes config resolution, layer detection and the registry walk;
+      # `doctor` then resolves binaries for real -- `shutil.which` (uv.exe on Windows), a
+      # real subprocess, `cfg.root` path handling -- which is the layer the suite stubs.
+      # Neither provisions anything. `doctor`'s TOOLS names only uv and git -- both present
+      # on all three runners, uv from the setup step above and git from the image -- so this
+      # step asserts the probe machinery works rather than tolerating a miss. It used to also
+      # name make, optionally, which meant the step passed whether or not that half worked.
+      #
+      # `!cancelled()` for the reason the ruff job's two halves have it: a broken CLI and a
+      # failing test are independent findings, and reporting one at a time costs a round
+      # trip per fix.
+      #
+      # `todos` is the third command for a reason `list` and `doctor` cannot cover between
+      # them: both stop short of a task *body*. `list` walks the registry and `doctor`
+      # resolves binaries, but neither enters a `run` -- so the layer where `cfg.root` path
+      # handling, `Path.relative_to(...).as_posix()` and the guard evaluation compose into a
+      # real invocation was still ubuntu-only, because `rhiza-task all` in the `gates` job
+      # runs there and nowhere else.
+      #
+      # `todos` specifically because it provisions nothing: it reads the tree and prints.
+      # That keeps this a smoke step rather than the gate suite, which is the same reason
+      # the note above gives for not running the gates here -- most provision a toolchain
+      # and would triple the matrix for little signal. `as_posix` in the task is what makes
+      # its output identical on Windows, so a regression there shows up as a diff a reader
+      # can see rather than a crash.
+      - name: CLI smoke (the layer the suite stubs)
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --python ${{ matrix.python-version }} rhiza-task list
+          uv run --python ${{ matrix.python-version }} rhiza-task doctor
+          uv run --python ${{ matrix.python-version }} rhiza-task todos
+
+      # The bug this step exists for is #148: four red Windows cells at 1.4.0 with every
+      # other job in the run green. `setup` exec'd the repository's own `local-setup.sh`,
+      # Windows answered `%1 is not a valid Win32 application`, and because `install` names
+      # `setup` and every gate names `install`, a consumer whose matrix included
+      # `windows-latest` could not adopt the hook at all. Nothing here caught it: the suite
+      # asserts the argument vector, and this vector was well-formed and unrunnable -- the
+      # exact hazard the language-layer jobs below exist for, arriving at the one task those
+      # jobs cannot host. `setup` needs a hook at a repository root, and this repository
+      # cannot commit one of its own: a real `local-setup.sh` here would run on every gate,
+      # forever. So the root is built in $RUNNER_TEMP, which also keeps the step from
+      # provisioning anything -- the rule the CLI smoke above states.
+      #
+      # Left on the runner's default shell rather than `shell: bash`, and that is the whole
+      # assertion on Windows: `setup` finds its `sh` with `shutil.which`, git-bash puts its
+      # own `usr/bin` on PATH for anything it launches, so a bash step would resolve one even
+      # from an image that did not offer it to a normal job. The default shell is the PATH a
+      # consumer's job actually has.
+      #
+      # The hook writes a marker and the third line demands it, rather than reading `ok
+      # setup` and stopping. An *absent* hook reports ok too, deliberately -- see
+      # tasks/setup.py -- so a step that only checked the exit status would stay green if the
+      # file never arrived, which is the silent green this whole task exists to remove.
+      - name: Setup-hook smoke (the one gate that starts a POSIX script)
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --python ${{ matrix.python-version }} python -c "import os, pathlib; d = pathlib.Path(os.environ['RUNNER_TEMP']) / 'hook-repo'; d.mkdir(exist_ok=True); h = d / 'local-setup.sh'; h.write_text('#!/bin/sh\nprintf ran > ran.txt\n'); h.chmod(0o755)"
+          uv run --python ${{ matrix.python-version }} rhiza-task setup --root ${{ runner.temp }}/hook-repo
+          uv run --python ${{ matrix.python-version }} python -c "import os, pathlib, sys; sys.exit(None if (pathlib.Path(os.environ['RUNNER_TEMP']) / 'hook-repo' / 'ran.txt').is_file() else 'the hook reported ok without running')"
+
+  # ruff.toml is 9 KB of deliberate rule selection, and this job is not the only thing
+  # enforcing it: `.pre-commit-config.yaml` carries the same ruff hooks, so `rhiza-task
+  # fmt` -- and the dogfood `all` in the `gates` job below -- runs them too. It was the
+  # only thing before that config existed, which is why the job was split out.
+  #
+  # Kept anyway, now for one reason rather than two: a red check named `ruff` says what
+  # broke without opening a log, and this needs no venv, no sync and no matrix. The
+  # duplicated work is the price of that, and it is cheap.
+  #
+  # `ruff@0.16.3` is pinned for the reason the uv pin above is -- a floating ruff means a
+  # new release's new rules can turn a green PR red without a commit touching this repo.
+  # Bumping it is then a deliberate commit that carries whatever fixes the new rules want,
+  # in both places at once: .pre-commit-config.yaml pins the same version, and dependabot
+  # moves neither, deliberately. See the note at the foot of .github/dependabot.yml.
+  lint:
+    name: ruff (lint + format)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # Both halves run even when the first fails: a formatting diff and a lint error are
+      # independent findings, and reporting one at a time costs a round trip per fix.
+      - name: ruff check
+        run: uvx ruff@0.16.3 check --output-format=github .
+
+      - name: ruff format --check
+        if: ${{ !cancelled() }}
+        run: uvx ruff@0.16.3 format --check --diff .
+
+  # The gateable half of link checking. weekly.yml runs lychee over the network; this runs
+  # it with `--offline`, which resolves only *local* targets -- relative links between the
+  # eleven docs/ pages, and README's links into them.
+  #
+  # The split is about determinism, not thoroughness. An external 404 is somebody else's
+  # deploy, so gating a pull request on it fails builds the author cannot fix, and a gate
+  # that fails for unfixable reasons is one people learn to ignore. Offline checking cannot
+  # do that: a relative link either resolves in the tree or does not, and if it does not,
+  # the person who broke it is the person reading the failure.
+  #
+  # It is also the only thing checking docs/ cross-links at all. `rhiza-task docs-examples`
+  # asks whether the *fences* parse and markdownlint asks whether the markdown is
+  # well-formed; neither follows a link. Eleven files of prose linking to each other had
+  # nothing asking whether the targets exist.
+  #
+  # It runs `rhiza-task links` rather than the lychee action, so a contributor's pre-push
+  # run and this job are one command with one argument list, the same move as `lowest-deps`
+  # becoming `test-lowest` (#169). The arguments live in tasks/quality.py's `links`; this
+  # job only provides the binary (#246).
+  #
+  # `--strict` is what makes it a gate here. The task skips when no lychee is on PATH --
+  # right on a contributor's machine, and a green job measuring nothing in CI. Under
+  # `--strict` a skip fails, so a broken install step cannot pass as a clean tree.
+  links:
+    name: local links in README and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # A pinned release tarball checked against its digest before it is unpacked, for the
+      # reasons .github/actions/setup-tectonic records: lychee is a Rust binary with no
+      # package on ubuntu-latest, and the upstream installer pipes a fetched script into a
+      # shell. One workflow uses it, so it is inline rather than a composite action.
+      # musl because that build is statically linked. To bump: change VERSION, put the
+      # matching -x86_64-unknown-linux-musl.tar.gz digest in SHA256. dependabot.yml lists
+      # this among the manual pins.
+      - name: Install lychee
+        env:
+          VERSION: "0.24.2"
+          SHA256: "73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lychee.tar.gz"
+          url="https://github.com/lycheeverse/lychee/releases/download/lychee-v${VERSION}/lychee-x86_64-unknown-linux-musl.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-connrefused -o "$archive" "$url"
+          echo "${SHA256}  ${archive}" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/lychee-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/lychee-bin" --strip-components=1 lychee-x86_64-unknown-linux-musl/lychee
+          "$RUNNER_TEMP/lychee-bin/lychee" --version
+          echo "$RUNNER_TEMP/lychee-bin" >> "$GITHUB_PATH"
+
+      - name: rhiza-task links
+        run: uv run rhiza-task links --strict
+
+  gates:
+    name: the gates this package applies to others
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Since 0.9.0 pytest-rhiza checks that bumpversion neither commits nor tags only where the
+    # rhiza release flow is declared. This repository releases with it but has no
+    # `.rhiza/template.yml` to say so, and without this line the check skips.
+    env:
+      RHIZA_RELEASE_FLOW: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # Dogfooding, and not for its own sake: `all` is the aggregate consumers run, so a
+      # break in prerequisite resolution or outcome reporting fails here first.
+      #
+      # What that covers is `fmt deps test docs-coverage security license typecheck
+      # rhiza-test` -- the prerequisite list in tasks/python.py's `all`. Two things in the
+      # registry are outside it, both on purpose, so that a reader can tell "skipped on
+      # purpose" from "forgotten":
+      #
+      #   * `semgrep` is not an `all` prerequisite anywhere -- upstream rhiza runs it on
+      #     the weekly cadence, not per PR, and this repository's weekly.yml records why
+      #     that job is not lifted either: `rhiza-task semgrep` skips without
+      #     .rhiza/semgrep.yml, and this repository ships none, exactly as pytest-rhiza
+      #     does not. So there is nothing for CI to invoke until a rule file exists.
+      #   * `fmt` is a prerequisite and *runs*, over the `.pre-commit-config.yaml` this
+      #     repository now ships. It used to skip for want of that file, and this note used
+      #     to say so; the file arrived in 00aaa44, so the dogfood run covers one more gate
+      #     than it did. Its ruff hooks pin the same 0.16.3 the `lint` job above does,
+      #     deliberately, so the two cannot report different findings.
+      #
+      # `--strict` turns a skip into a failure, so a gate that loses its subject cannot stay
+      # green here. It was left off until #445 because of `semgrep`, which is not in `all`.
+      - name: rhiza-task all
+        run: uv run rhiza-task all --strict
+
+      # `coverage` is outside `all` for the same reason `complexity` is, below: `all` is what
+      # every consumer's CI invokes, so adding a prerequisite would fail builds in
+      # repositories that changed nothing. This repository opts in by naming it here -- the
+      # mechanism a consumer would use too.
+      #
+      # It is named here rather than left to a human because the report is *published*, and
+      # nothing published should depend on somebody remembering a command. The fleet board
+      # reads coverage from an artifact by the name below, and until this step existed this
+      # was one of two repositories that produced none -- so the board reported "no report"
+      # about the package whose own floor is `coverage_fail_under = 100`.
+      #
+      # The file check is the point of the step as much as the task is: `coverage` exiting 0
+      # having written nothing is exactly the failure the upload would otherwise turn into a
+      # silently empty column.
+      - name: rhiza-task coverage
+        if: ${{ !cancelled() }}
+        run: |
+          uv run rhiza-task coverage
+          test -s _tests/coverage.xml
+
+      # The artifact name is load-bearing: the collector reading this looks for
+      # `coverage-report` and nothing else. `if-no-files-found: error` so a future change
+      # that stops writing the file fails this job rather than quietly emptying the board.
+      # Published even when another gate failed: the board should show the coverage a
+      # commit actually has, not go blank because an unrelated check was red.
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: _tests/coverage.xml
+          if-no-files-found: error
+
+      # `complexity` is deliberately outside `all` -- tasks/python.py says why, in one line:
+      # `all` is what every consumer's CI invokes, so adding a prerequisite to it would fail
+      # builds in repositories that changed nothing. So this repository opts in by naming it
+      # here, which is the mechanism a consumer would use too.
+      #
+      # It is what turns the ceiling in config.py's `__post_init__` note from discipline into
+      # a gate. That note commits to a number -- C (15) -- and until this step nothing read
+      # it back; `uvx radon cc src -a -s` was a command a human had to remember to run.
+      #
+      # The figure the gate compares against that ceiling is the worst *block* radon reports,
+      # and radon's blocks include classes, so the class figure and the worst-function figure
+      # can differ and either one can fail the build. `uvx radon cc src -a -s` prints the live
+      # figures, and so how much headroom is left; they are not repeated here because nothing
+      # would read them back.
+      #
+      # `!cancelled()` for the reason the ruff job's two halves have it: a complexity finding
+      # and a gate failure are independent, and reporting one at a time costs a round trip.
+      - name: rhiza-task complexity
+        if: ${{ !cancelled() }}
+        run: uv run rhiza-task complexity
+
+      # `docs-examples` is outside `all` for the same semver reason `complexity` is, and named
+      # here for the same reason: this is the mechanism a consumer would use to opt in.
+      #
+      # What it adds that no other gate here reaches: `docs-coverage` asks whether a docstring
+      # exists and markdownlint asks whether the markdown is well-formed, so the question
+      # "is what the documentation *claims* still true?" had one answer for `README.md` --
+      # pytest-rhiza's `test_readme_validation`, via `rhiza-test` -- and none at all for
+      # `docs/`, which holds the larger share of the fences and `getting_started.md` among
+      # them. That is the newcomer's first contact, and a stale command there renders
+      # perfectly right up to the moment it is run.
+      #
+      # `!cancelled()` for the reason the ruff job's two halves have it: a broken example and
+      # a failing gate are independent findings, and reporting one at a time costs a round
+      # trip per fix.
+      - name: rhiza-task docs-examples
+        if: ${{ !cancelled() }}
+        run: uv run rhiza-task docs-examples
+
+      # The third gate outside `all`, and outside it for a different reason than the two
+      # above: `rhiza-test` already runs pytest-rhiza's pyproject checks, so this is the same
+      # assertions at higher verbosity for whoever is reading a failure. Looking redundant is
+      # how it came to run nowhere at all (#152) -- but the *vector* is its own, a different
+      # `--pyargs` selection and a `-v`, and `rhiza-test` would not notice either breaking.
+      - name: rhiza-task test-pyproject
+        if: ${{ !cancelled() }}
+        run: uv run rhiza-task test-pyproject
+
+      # Outside `all` because it shipped that way (#266), and here because nothing else in
+      # this workflow imports src/ without the `test` group installed: a module-level
+      # `import pytest` would pass every other job and break `uvx rhiza-task` for consumers
+      # (#268). The integration cases prove the vector on a fixture; this proves the package.
+      # `--strict` so that losing tests/test_rhiza_imports.py fails here instead of skipping.
+      - name: rhiza-task test-minimal
+        if: ${{ !cancelled() }}
+        run: uv run rhiza-task test-minimal --strict
+
+      # The accumulation ceiling, and it is here rather than in `rhiza-task complexity`
+      # on purpose. That task is shipped: tightening it would fail every consumer's build on
+      # upgrade to answer a question about this repository. A step in this repo's own CI
+      # costs them nothing.
+      #
+      # What it measures, and why not the obvious thing. `complexity` gates the worst
+      # *block* at 15; nothing gated *accumulation* -- a module whose blocks are each
+      # defensible and collectively a lot. #153 filled that hole with `radon mi -n C`, and
+      # #156 is what that cost: MI counts length, comments count as length, and dense
+      # comments are this repo's stated house style -- so writing the note that explained
+      # the ceiling ate a quarter of its headroom, 1.78 points for 19 lines of prose. A gate
+      # the convention erodes is one people raise rather than heed.
+      #
+      # The measurement that settled it: MI ranked `config.py` B and `fences.py` A, while
+      # fences.py has *more* blocks at rank B or worse and the same total complexity. So MI's
+      # verdict was not a complexity verdict, and replacing it loses nothing -- this counts
+      # blocks at CC >= 6 per module, which no amount of prose can move.
+      #
+      # The ceiling is the configured 6 in the script, a module that reaches it fails, and the current worst is deliberately
+      # not quoted here: a measured figure in a comment is read back by nothing, and this one
+      # went stale the commit after it was written (#196). A module reaching the ceiling is
+      # the point to decompose rather than to raise the number, which is the rule CLAUDE.md
+      # already states for a block's own ceiling.
+      - name: no module at the complexity-accumulation ceiling
+        if: ${{ !cancelled() }}
+        run: |
+          uvx radon@6.0.1 cc src .github/scripts --json --output-file "$RUNNER_TEMP/cc.json"
+          uv run python "$GITHUB_WORKSPACE/.github/scripts/accumulation_ceiling.py" "$RUNNER_TEMP/cc.json"
+
+      # No step for the script above any more: `.github/scripts` is in `[tool.rhiza-task]`'s
+      # `extra-source-folders` (#275), so `rhiza-task all` -- typecheck, bandit, deptry,
+      # interrogate and the coverage floor -- measures it alongside `src`. It used to have a
+      # `uvx mypy` step of its own here (#161), which checked only the first of those.
+      #
+      # The suite again, with the package reached through a symlink. A path taken from the
+      # package and one taken from a test then differ until both are resolved, which is what a
+      # temporary folder on macOS does to a checkout, and nothing here noticed (#482).
+      - name: the unit suite through a symlinked path
+        if: ${{ !cancelled() }}
+        run: |
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/linked"
+          PYTHONPATH="$RUNNER_TEMP/linked/src" uv run --group test pytest -q
+
+      # The integration harness (#253) is the Python outside `src` that cannot take that
+      # route, and so keeps a step. The unit suite never runs it, so under the setting it would
+      # sit at zero beneath the coverage floor; and the setting has no exclusion, so the
+      # fixtures -- projects the cases run tasks *against*, not code this repository ships --
+      # would be typechecked and dependency-checked too. Here they can be excluded.
+      # `--with pytest` because the harness imports it.
+      - name: static checks for the integration harness
+        if: ${{ !cancelled() }}
+        run: uvx --with pytest mypy@2.5.0 --strict --exclude 'integration/fixtures/' integration
+
+  # The coverage floor says that a test runs each line, not that one would fail if the line
+  # were wrong. This changes the operators on the lines a pull request touches, one at a time,
+  # and fails when the unit suite stays green (#445). All of `src` is tried in weekly.yml.
+  #
+  # A pull request that leaves `src` alone has nothing to try and finishes at once.
+  mutation:
+    name: the tests notice a changed operator
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # GitHub checks out the merge of the pull request, whose first parent is the branch it
+      # goes into: hence a depth of two, and `HEAD^1`.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      - name: try the changed lines
+        run: uv run --group test python .github/scripts/mutation_check.py --base HEAD^1
+
+  # The Rust and Go layers are at 100% coverage, and every one of their statements is
+  # covered by an *argument-vector assertion*: conftest.py patches uv.py's entry points and
+  # the tests assert on what would have run. That is the point of the package and not a
+  # shortcut -- but it means a vector that is well-formed and *wrong*, a
+  # flag cargo rejects or a subcommand renamed upstream, passes every gate in this
+  # repository and breaks in the first consumer that has the toolchain installed.
+  #
+  # `rhiza-task all` in the `gates` job covers the Python eight end-to-end. These two jobs
+  # are the missing half, and they matter because "one set of task names across Python, Rust
+  # and Go" is the package's headline claim -- the half with no end-to-end assertion was the
+  # half being advertised.
+  #
+  # No toolchain action, deliberately: ubuntu-latest ships rustup, cargo, clippy and go
+  # already, and what is under test is whether the vector is a command the real binary
+  # accepts -- not whether it accepts it on one pinned version. A pin belongs here the day a
+  # vector turns out to be version-sensitive, and not before; adding one now would be a
+  # third place to bump for no signal.
+  #
+  # What each job runs is no longer written here: since #253 it is the case table in
+  # integration/cases.toml, run by `pytest integration -m <layer>`, and the same command runs
+  # it locally. tests/repo/test_integration_cases.py fails for a registered task that no case runs
+  # and no entry there explains, so a new task cannot ship with no real run by accident.
+  # The Python counterpart of the two layer jobs below, and it exists for exactly the
+  # argument their comment makes: this layer's coverage is argument-vector assertions, so a
+  # vector that is well-formed and *wrong* passes every other gate here and breaks in the
+  # first consumer that runs it. That argument was never Go- or Rust-specific -- the Python
+  # layer simply had the *appearance* of coverage, because `gates` runs `rhiza-task all`
+  # against this repository, which is one very unusual project: it is the package's own
+  # source tree, with a manifest tuned to it.
+  #
+  # So: a throwaway project. It is committed under integration/fixtures/python and copied to
+  # a temporary directory per case, because a second pyproject.toml *at* the root it runs
+  # against would change what `detect_layers` and every path setting resolve.
+  #
+  # `test` is the task chosen because it is the one with the most vector to get wrong: it
+  # pulls in `install` (so `uv lock --check` and `uv sync` both run for real) and then
+  # invokes pytest with the coverage flags assembled from config. The scratch project sets no
+  # folder settings, so what runs here is the *shipped defaults* -- which is precisely what a
+  # consumer gets, and what this repository's own manifest overrides.
+  python-layer:
+    name: python tasks against a real toolchain (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    # Windows is here and not on the other layer jobs, and #158 is where that was reasoned
+    # out rather than left implicit. The precedent is #148: a vector that was well-formed,
+    # unit-asserted and unrunnable on Windows shipped in a release, and what caught it was a
+    # consumer's red matrix. Layer jobs exist to find exactly that, and until now they all
+    # looked at one platform -- so the class of bug they guard against was guarded on Linux
+    # only.
+    #
+    # This job is the cheapest place to fix that and the most exposed: it needs no docker, no
+    # `gh`, no git-lfs, no cargo, no go -- just uv and a scratch project -- and `test` and
+    # `coverage` are the vectors that touch paths hardest. The other layer jobs stay
+    # Linux-only *deliberately*, each for a reason of its own: docker and git-lfs behave
+    # differently enough on a Windows runner to be testing the runner, and cargo and go would
+    # each need their own toolchain install per cell. That is a decision, and it is written
+    # here rather than inferred from the absence of a matrix.
+    #
+    # macOS joined in #254, by the same argument and at the same cost: uv and a scratch project,
+    # nothing else. It differs from Linux exactly where `test` and `coverage` touch paths --
+    # a case-insensitive filesystem by default, `$TMPDIR` and `/tmp` behind the `/private`
+    # symlink, and BSD rather than GNU userland -- and before this no task body had run there
+    # against a real project; the `test` matrix starts no process by design. The reason the
+    # other layer jobs stay Linux-only is unchanged by it.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # The fixtures and the cases are files now (#253): integration/fixtures/python and the
+      # `python` rows of integration/cases.toml, which say what each case is for. They run on
+      # a copy in a temporary directory, through the real CLI, and the same command runs them
+      # locally. `--require-tools` turns a case that would skip for want of uv into a failure,
+      # so this job cannot go green having run nothing.
+      #
+      # Moving the fixture out of bash also retired the `${RUNNER_TEMP//\\//}` rewrite this job
+      # needed on Windows, where bash and Python's `Path` read a backslash path differently:
+      # the harness builds the fixture with `pathlib` and hands `--root` a path one Python
+      # process made for another.
+      - name: integration cases (python)
+        run: uv run --group test pytest integration -m python --require-tools
+
+  # The same cases on the oldest uv `doctor` accepts, since every other job runs a current one
+  # (#487). setup-uv still installs the version all jobs share, which runs the suite; the
+  # tasks under test get the old one through the override `rhiza_task.uv` reads. Linux only:
+  # the question is which flags that uv has, and those do not differ by platform.
+  minimum-uv:
+    name: python tasks on the oldest supported uv
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      - name: install the oldest supported uv
+        run: |
+          uv venv "$RUNNER_TEMP/minimum-uv"
+          uv pip install --python "$RUNNER_TEMP/minimum-uv" uv==0.9.0
+          echo "RHIZA_UV_BIN=$RUNNER_TEMP/minimum-uv/bin/uv" >> "$GITHUB_ENV"
+          echo "RHIZA_UVX_BIN=$RUNNER_TEMP/minimum-uv/bin/uvx" >> "$GITHUB_ENV"
+
+      - name: doctor accepts it
+        run: uv run rhiza-task doctor
+
+      - name: integration cases (python)
+        run: uv run --group test pytest integration -m python --require-tools
+
+  # Linux-only, deliberately: a Windows cell would need its own Go toolchain install and
+  # would be asking a question about the runner rather than about the vector. `python-layer`
+  # above carries the cross-platform half of this argument, and #158 records why the split
+  # falls there.
+  go-layer:
+    name: go tasks against a real toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # The whole layer under `--strict` (#252), the release pair, and the complexity ceiling
+      # both holding and failing a function above it (#245) -- the `go` rows of
+      # integration/cases.toml, against integration/fixtures/go (#253). The fixture is copied
+      # to a temporary directory before anything runs, which is what lets a go.mod live in
+      # this repository without `detect_layers` reporting it as a Go project.
+      - name: integration cases (go)
+        run: uv run --group test pytest integration -m go --require-tools
+
+  # Linux-only, for the same reason go-layer is: see the note there and #158.
+  rust-layer:
+    name: cargo tasks against a real toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # As go-layer, for the `rust` rows of integration/cases.toml (#253). The fixture used to
+      # come from `cargo new` at run time; it is checked in now, so it can be read and run
+      # locally, and it still has no Cargo.lock on purpose -- see the `rust-all` case.
+      - name: integration cases (rust)
+        run: uv run --group test pytest integration -m rust --require-tools
+
+  # The three jobs above exist because a vector that is well-formed and *wrong* passes every
+  # other gate here and breaks in the first consumer that runs it. That argument was never
+  # specific to the language layers, and cross-referencing every `rhiza-task <task>` in
+  # .github/ against the registry showed where else it applied: docker, presentation, marimo,
+  # lfs and the GitHub helpers -- around eighteen shipped vectors -- had no real execution
+  # anywhere, in the families a consumer reaches for after the core gates. This job is that
+  # gap closed. `bundle` is the suite's own word for them, from tests/tasks/test_bundles.py.
+  #
+  # One job rather than five, unlike the language layers: those are separate because each
+  # needs a different toolchain installed, whereas docker, node, git-lfs and gh are all
+  # preinstalled on ubuntu-latest, so five jobs would be five checkouts to say the same thing.
+  #
+  # Four vectors are deliberately *not* here, and the reason is structural rather than
+  # effort -- each one blocks forever by design, so a job running it would hang until the
+  # timeout rather than report anything:
+  #
+  #   docker-run           `docker run --rm -it`, an interactive terminal
+  #   presentation-serve   Marp's watching preview server
+  #   marimo               the Marimo editor, a headless server with no exit
+  #   book/serve           `python -m http.server`, already covered by rhiza_book.yml
+  #
+  # `presentation-pdf` is left out for a different and weaker reason: Marp renders PDF
+  # through headless Chrome, so the step would download a browser on every run. Its vector
+  # differs from `presentation`'s only by `--allow-local-files`, which is asserted in the
+  # suite. If it ever earns a real run, that is the trade to revisit.
+  #
+  # `lfs-pull` is left out because it needs a remote holding LFS objects; the fixture has no
+  # remote at all, and inventing one would test the fixture.
+  # Linux-only, deliberately: docker, git-lfs and `gh` all behave differently enough on a
+  # Windows runner that a second cell would be reporting on the runner rather than on the
+  # vector. See #158, and `python-layer` for where the cross-platform line is drawn.
+  bundle-layer:
+    name: bundle tasks against a real toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The GitHub helpers are read-only queries, and each needs the scope for what it reads:
+      # `view-prs` pull-requests, `view-issues` issues, and `failed-workflows` and
+      # `workflow-status` the Actions API. GITHUB_TOKEN grants none of these from the
+      # workflow-level `contents: read`, so a missing line here is a 403 rather than a skip.
+      pull-requests: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # One fixture for the four families that need a project, built to the shapes the tasks'
+      # guards actually look for: docker/Dockerfile, PRESENTATION.md, docs/notebooks/*.py, and
+      # a git repository for git-lfs to configure. `coverage_fail_under = 0` for the reason
+      # integration/fixtures/python/clean gives -- the subject is the vector, not the
+      # fixture's coverage.
+      - name: Build a throwaway project
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bundle/docker" "$RUNNER_TEMP/bundle/docs/notebooks" \
+                   "$RUNNER_TEMP/bundle/src/demo"
+          cd "$RUNNER_TEMP/bundle"
+          # src/demo exists because `marimo-validate` names `install` as a prerequisite, and
+          # `uv sync` builds the project: a manifest declaring hatchling with nothing for it to
+          # package fails the build, which blocks the task before its vector is ever reached.
+          # The other four families have no prerequisite and would not have noticed. Found by
+          # running this job's steps for real, which is the same way rust-layer learned that
+          # `cargo new crate` is rejected.
+          printf '"""A package for hatchling to build."""\n' > src/demo/__init__.py
+          cat > pyproject.toml <<'EOF'
+          [project]
+          name = "demo"
+          version = "0.1.0"
+          requires-python = ">=3.11"
+
+          [build-system]
+          requires = ["hatchling"]
+          build-backend = "hatchling.build"
+
+          [tool.rhiza-task]
+          coverage_fail_under = 0
+          EOF
+          # `ARG PYTHON_VERSION` on purpose: docker-build passes --build-arg whatever the
+          # layer, and a Dockerfile declaring no such ARG gets a warning. Declaring it is what
+          # asserts the flag is actually consumed rather than merely tolerated. The secret
+          # mount is the same argument for the `--secret` half of the vector (#184): the step
+          # below sets GH_PAT, so docker-build must pass `--secret id=gh_pat,env=GH_PAT`, and
+          # the RUN fails unless the mount is present and non-empty -- a vector that spelled
+          # the id or the env wrong would be a warning about an unused secret, not a green.
+          # UV_EXTRA_INDEX_URL is deliberately left unset, so the same build also asserts
+          # that an unset variable produces no flag, which buildx would otherwise reject.
+          cat > docker/Dockerfile <<'EOF'
+          ARG PYTHON_VERSION=3.11
+          FROM alpine:3.22
+          RUN echo "built for python ${PYTHON_VERSION}"
+          RUN --mount=type=secret,id=gh_pat [ -s /run/secrets/gh_pat ] && echo "gh_pat mounted"
+          EOF
+          # Marp needs front matter to treat the file as a deck rather than plain markdown.
+          cat > PRESENTATION.md <<'EOF'
+          ---
+          marp: true
+          ---
+
+          # Slide one
+
+          ---
+
+          # Slide two
+          EOF
+          # marimo-validate runs each notebook as a plain script and reads
+          # NOTEBOOK_OUTPUT_FOLDER, so a script that writes there is the smallest fixture that
+          # exercises the env-var half of the vector rather than just the exit status.
+          # Its header names a package the project does not declare, so it only runs if the
+          # header decides the environment (#310).
+          cat > docs/notebooks/with_header.py <<'EOF'
+          # /// script
+          # requires-python = ">=3.11"
+          # dependencies = ["iniconfig"]
+          # ///
+          import os
+          import pathlib
+
+          import iniconfig
+
+          out = pathlib.Path(os.environ["NOTEBOOK_OUTPUT_FOLDER"])
+          out.mkdir(parents=True, exist_ok=True)
+          (out / "ran.txt").write_text("ok\n")
+          print("notebook ran", iniconfig.__name__)
+          EOF
+          # And one with no header, which uv runs in the project environment: `demo` is the
+          # project's own package, so this fails if that fallback ever goes away.
+          cat > docs/notebooks/no_header.py <<'EOF'
+          import demo
+
+          print("notebook ran", demo.__name__)
+          EOF
+          git init --quiet .
+          git config user.email ci@example.com
+          git config user.name CI
+
+      # buildx with --load, against a real daemon. The vector's failure mode is a flag docker
+      # stopped accepting, which no stub can reject. GH_PAT is a placeholder, not a
+      # credential: the Dockerfile above only asks whether the mount arrived non-empty.
+      - name: rhiza-task docker-build
+        run: uv run rhiza-task docker-build --root "$RUNNER_TEMP/bundle"
+        env:
+          GH_PAT: not-a-real-token
+
+      # Immediately after, so the image it removes is one this run built. Twice, because the
+      # second run finds no image, which the task tolerates, and then once without a daemon,
+      # which it must not: that used to report `ok` (#425).
+      - name: rhiza-task docker-clean
+        run: |
+          set -euo pipefail
+          uv run rhiza-task docker-clean --root "$RUNNER_TEMP/bundle"
+          test -z "$(docker images --quiet bundle:latest)"
+          uv run rhiza-task docker-clean --strict --root "$RUNNER_TEMP/bundle"
+          if DOCKER_HOST=tcp://127.0.0.1:1 uv run rhiza-task docker-clean --root "$RUNNER_TEMP/bundle"; then
+            echo "::error::docker-clean passed without a docker daemon"
+            exit 1
+          fi
+
+      # The default image name comes from the folder, and docker refuses capitals and spaces
+      # that a folder may have (#341). `inspect` asserts the name docker was given, and the
+      # clean after it that the other tasks derive the same one.
+      - name: rhiza-task docker-build (a folder name docker refuses)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/Tiny Repo/docker"
+          cp "$RUNNER_TEMP/bundle/docker/Dockerfile" "$RUNNER_TEMP/Tiny Repo/docker/"
+          uv run rhiza-task docker-build --root "$RUNNER_TEMP/Tiny Repo"
+          docker image inspect tiny-repo:latest > /dev/null
+          uv run rhiza-task docker-clean --root "$RUNNER_TEMP/Tiny Repo"
+          test -z "$(docker images --quiet tiny-repo:latest)"
+        env:
+          GH_PAT: not-a-real-token
+
+      # `joss` (#147) against the real inara image, at the tag JOSS_IMAGE pins -- so a bump of
+      # that pin is exercised on its own pull request rather than in a consumer's. The
+      # manuscript carries the front matter a JOSS submission has (authors, affiliations,
+      # bibliography), because inara's template reads those fields and a bare heading would
+      # test less than a real paper. Two file checks, for the halves an exit status cannot
+      # see: the PDF landed beside the manuscript (the /data mount), and it is owned by the
+      # runner rather than by root (the `--user` flag, without which the next build or
+      # `paper-clean` could not overwrite it).
+      - name: rhiza-task joss
+        run: |
+          set -euo pipefail
+          paper="$RUNNER_TEMP/bundle/docs/paper"
+          mkdir -p "$paper"
+          cat > "$paper/paper.md" <<'EOF'
+          ---
+          title: 'Demo: a throwaway JOSS paper'
+          tags:
+            - Python
+          authors:
+            - name: A. Author
+              affiliation: 1
+          affiliations:
+            - name: Nowhere in particular
+              index: 1
+          date: 8 November 2026
+          bibliography: paper.bib
+          ---
+
+          # Summary
+
+          A paper that exists to be typeset [@demo].
+
+          # References
+          EOF
+          cat > "$paper/paper.bib" <<'EOF'
+          @misc{demo,
+            title  = {A cited work},
+            author = {Author, A.},
+            year   = {2026}
+          }
+          EOF
+          uv run rhiza-task joss --root "$RUNNER_TEMP/bundle"
+          test -s "$paper/paper.pdf"
+          test -O "$paper/paper.pdf"
+
+      # Resolves through the npx branch of marp_argv, which is the one a consumer without a
+      # global marp hits. The first real exercise of cfg.marp_package.
+      - name: rhiza-task presentation
+        run: uv run rhiza-task presentation --root "$RUNNER_TEMP/bundle"
+
+      # Marp was handed the bare filename, so a deck below the root was not found (#343).
+      - name: rhiza-task presentation (a deck in a subfolder)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bundle/slides"
+          cp "$RUNNER_TEMP/bundle/PRESENTATION.md" "$RUNNER_TEMP/bundle/slides/talk.md"
+          uv run rhiza-task presentation --root "$RUNNER_TEMP/bundle"
+          test -s "$RUNNER_TEMP/bundle/slides/talk.html"
+        env:
+          PRESENTATION_FILE: slides/talk.md
+
+      # Marp waits for stdin to close when it is a pipe, so a caller holding one open got a
+      # task that never ended (#351). `sleep` is that caller, and outlives the timeout.
+      - name: rhiza-task presentation (stdin held open)
+        run: timeout 60 uv run rhiza-task presentation --root "$RUNNER_TEMP/bundle" < <(sleep 90)
+
+      - name: rhiza-task marimo-validate
+        run: uv run rhiza-task marimo-validate --root "$RUNNER_TEMP/bundle"
+
+      # rhiza_book.yml builds a real book, but one whose `site_dir` and `book_output` agree. When
+      # they do not, `book` used to report an empty folder as the built site (#360). A project
+      # with nothing but a page, so every prerequisite skips and this costs one small build.
+      - name: rhiza-task book (fails when the site goes to another folder)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bookdemo/docs"
+          printf '# Demo\n' > "$RUNNER_TEMP/bookdemo/docs/index.md"
+          printf 'site_name: demo\nsite_dir: _book\n' > "$RUNNER_TEMP/bookdemo/mkdocs.yml"
+          uv run rhiza-task book --root "$RUNNER_TEMP/bookdemo"
+          test -s "$RUNNER_TEMP/bookdemo/_book/index.html"
+          if BOOK_OUTPUT=public uv run rhiza-task book --root "$RUNNER_TEMP/bookdemo" > "$RUNNER_TEMP/book.log" 2>&1; then
+            cat "$RUNNER_TEMP/book.log"
+            echo "book passed although the site went to _book"
+            exit 1
+          fi
+          grep -F "wrote nothing to 'public'" "$RUNNER_TEMP/book.log"
+
+      # `semgrep` ran nowhere for real, and that is how it shipped unable to fail: semgrep
+      # exits 0 on findings unless passed `--error`, and the unit test's `rules: []` could not
+      # tell (#231). Its own scratch project rather than the bundle fixture, because the
+      # planted finding must not reach the steps after this one. The clean run proves the
+      # vector is accepted; the planted one proves a finding fails it -- a zero exit alone
+      # would pass the very bug this step exists for.
+      - name: rhiza-task semgrep (passes clean, fails on a planted finding)
+        run: |
+          set -euo pipefail
+          proj="$RUNNER_TEMP/semgrep"
+          mkdir -p "$proj/.rhiza" "$proj/src/demo"
+          cd "$proj"
+          printf '[project]\nname = "demo"\nversion = "0.1.0"\n' > pyproject.toml
+          printf '"""Clean."""\n' > src/demo/__init__.py
+          cat > .rhiza/semgrep.yml <<'EOF'
+          rules:
+            - id: no-eval
+              pattern: eval(...)
+              message: eval is forbidden
+              languages: [python]
+              severity: ERROR
+          EOF
+          cd "$GITHUB_WORKSPACE"
+          uv run rhiza-task semgrep --root "$proj"
+          printf 'eval("1")\n' > "$proj/src/demo/bad.py"
+          if uv run rhiza-task semgrep --root "$proj"; then
+            echo "::error::semgrep passed a tree holding a finding"
+            exit 1
+          fi
+
+      # git-lfs is preinstalled on ubuntu-latest. `lfs-install` is the one task in that module
+      # that raises Failed rather than Skip on a missing binary, so an image that dropped
+      # git-lfs would fail here loudly instead of skipping quietly -- which is the correct
+      # outcome and worth having somewhere.
+      - name: rhiza-task lfs-install, lfs-track, lfs-status
+        run: |
+          uv run rhiza-task lfs-install --root "$RUNNER_TEMP/bundle"
+          uv run rhiza-task lfs-track --root "$RUNNER_TEMP/bundle"
+          uv run rhiza-task lfs-status --root "$RUNNER_TEMP/bundle"
+
+      # Against the checkout, not the fixture: every one of these resolves the repository from
+      # the git remote, so a throwaway directory with no remote would test nothing. All are
+      # read-only queries.
+      #
+      # `whoami` runs `gh auth status --json hosts --template ...`, and `--json` on that
+      # subcommand is recent enough that this job is the only thing asserting the installed gh
+      # still has it.
+      - name: rhiza-task github helpers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run rhiza-task whoami
+          uv run rhiza-task view-prs
+          uv run rhiza-task view-issues
+          uv run rhiza-task failed-workflows
+          uv run rhiza-task workflow-status
+          uv run rhiza-task latest-release
+
+      # `clean` is the Dev task that ran nowhere (#152), and one worth the fixture,
+      # because it *deletes* files and branches: `git clean -d -X -f`, an rmtree over
+      # CLEAN_ARTIFACTS, and `git branch -D` for every branch whose upstream is gone. Its unit
+      # tests patch `subprocess.run` and assert the vectors, which is right and cannot answer
+      # whether real git agrees that a branch is gone.
+      #
+      # So the fixture is a real repository with a real remote, and the branch is made gone
+      # the way it goes gone in life: pushed, then deleted upstream. `--prune` inside the task
+      # is what turns that into the `[gone]` upstream state it looks for.
+      #
+      # `local-only` is the opposite case (#325): never pushed, with a commit subject quoting
+      # git's own marker for a gone upstream. Matching text used to delete it.
+      #
+      # Four assertions, because `clean` exiting 0 says nothing about which half ran: the
+      # ignored file is gone (the `git clean` path), `.env` survived it (the `-e !.env`
+      # exclusion, which is the part a reader would not guess), the gone branch was deleted
+      # and the never-pushed one was not (the `for-each-ref` walk). `scratch.log` rather than
+      # `dist/` deliberately -- `dist` is in CLEAN_ARTIFACTS and would be removed by the rmtree
+      # even if git clean never ran, so it cannot tell the two paths apart.
+      - name: Build a throwaway git repository with a gone branch
+        run: |
+          git init -q --bare "$RUNNER_TEMP/cleanremote.git"
+          mkdir -p "$RUNNER_TEMP/cleanrepo"
+          cd "$RUNNER_TEMP/cleanrepo"
+          git init -q -b main
+          git config user.email ci@example.com
+          git config user.name CI
+          printf '*.log\n.env\n' > .gitignore
+          git add .gitignore
+          git commit -q -m "init"
+          git remote add origin "$RUNNER_TEMP/cleanremote.git"
+          git push -q -u origin main
+          git checkout -q -b doomed
+          git push -q -u origin doomed
+          git checkout -q main
+          git push -q origin --delete doomed
+          git checkout -q -b local-only
+          git commit -q --allow-empty -m "fix: handle [origin/x: gone] in branch output"
+          git checkout -q main
+          printf 'ignored\n' > scratch.log
+          printf 'SECRET=keep-me\n' > .env
+          mkdir site
+          printf 'built\n' > site/index.html
+
+      - name: rhiza-task clean
+        run: |
+          uv run rhiza-task clean --root "$RUNNER_TEMP/cleanrepo"
+          test ! -e "$RUNNER_TEMP/cleanrepo/site"
+          # The same folder with a tracked file in it is somebody's commit, and stays (#352).
+          mkdir "$RUNNER_TEMP/cleanrepo/site"
+          printf 'committed\n' > "$RUNNER_TEMP/cleanrepo/site/index.html"
+          # So does `build/`, which clean names itself (#358); an untracked `dist/` still goes.
+          mkdir "$RUNNER_TEMP/cleanrepo/build" "$RUNNER_TEMP/cleanrepo/dist"
+          printf 'FROM scratch\n' > "$RUNNER_TEMP/cleanrepo/build/Dockerfile"
+          printf 'built\n' > "$RUNNER_TEMP/cleanrepo/dist/demo.whl"
+          git -C "$RUNNER_TEMP/cleanrepo" add site build
+          uv run rhiza-task clean --root "$RUNNER_TEMP/cleanrepo"
+          test -s "$RUNNER_TEMP/cleanrepo/site/index.html"
+          test -s "$RUNNER_TEMP/cleanrepo/build/Dockerfile"
+          test ! -e "$RUNNER_TEMP/cleanrepo/dist"
+          test ! -e "$RUNNER_TEMP/cleanrepo/scratch.log"
+          test -s "$RUNNER_TEMP/cleanrepo/.env"
+          git -C "$RUNNER_TEMP/cleanrepo" rev-parse --verify local-only
+          # Last on purpose: `bash -e` ignores the status of a negated command, so this one
+          # fails the step only by being the step's own exit status.
+          ! git -C "$RUNNER_TEMP/cleanrepo" rev-parse --verify doomed 2>/dev/null
+        env:
+          BOOK_OUTPUT: site
+
+  # bundle-layer's argument, carried to the one family it stopped short of. Cross-referencing
+  # `rhiza-task list` against every `rhiza-task <task>` in .github/ showed the Testing extras
+  # bundle -- benchmark, stress and hypothesis-test -- was the remaining set with no real
+  # execution: all three ran nowhere at all.
+  #
+  # They are the sharpest case for this kind of job rather than the mildest, because
+  # `benchmark` pins two tools that no other vector provisions -- see its
+  # `withs=` tuple in src/rhiza_task/tasks/extras.py, which is deliberately not transcribed
+  # here: this comment sits beside the step and not beside the pin, so a copy would go stale
+  # on the next bump with nothing reading it back.
+  #
+  # Those pins exist in exactly one place -- the vector -- and are exact on purpose, since
+  # benchmark numbers only compare within a tool version. Nothing else installs them, so a
+  # yank or a release that stops importing on a newer Python is well-formed and *wrong*: it
+  # passes fmt, typecheck, test, complexity and the 100 floor, and breaks in the first
+  # consumer with a benchmarks folder. `--benchmark-histogram` is the flag that needs pygal,
+  # and this job is what asserts pygal alone is enough for it -- pytest-benchmark documents
+  # an extra that also pulls pygaljs, and the vector deliberately does not.
+  #
+  # A separate job rather than three more cases on python-layer's fixture, which is minimal
+  # on purpose -- anything more would be testing the fixture. These three need a benchmarks
+  # folder, a stress folder, marker registrations and a property test, which is four
+  # additions to a fixture whose point is that it has none.
+  # Linux-only, for the same reason the layer jobs above are: see #158.
+  extras-layer:
+    name: testing-extras tasks against a real toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # Built to the shapes the three guards look for: benchmarks/*.py, stress/*.py and
+      # test_*.py under the tests folder. `coverage_fail_under = 0` for the reason
+      # integration/fixtures/python/clean gives -- the subject is the vector, not the
+      # fixture's coverage.
+      - name: Build a throwaway project
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/extras/src/demo" "$RUNNER_TEMP/extras/tests/benchmarks" \
+                   "$RUNNER_TEMP/extras/tests/stress"
+          cd "$RUNNER_TEMP/extras"
+          printf '"""A package for hatchling to build."""\n\n\ndef add(a, b):\n    """Add."""\n    return a + b\n' \
+            > src/demo/__init__.py
+          # hypothesis is declared as a project dependency and *not* left to the task's own
+          # `--with`, which is the one thing running these steps for real taught. `stress`
+          # provisions only pytest and pytest-html, and pytest imports every test module
+          # during collection -- before `-m stress` deselects any of them -- so a property
+          # test importing hypothesis breaks collection for a gate that never wanted to run
+          # it. A real project with property tests declares hypothesis; the fixture has to
+          # as well, or it tests the fixture's omission instead of the vector.
+          #
+          # The markers are registered for the same reason: unregistered `stress` and
+          # `property` are warnings today, and PytestUnknownMarkWarning is the kind of thing
+          # a future pytest promotes to an error.
+          cat > pyproject.toml <<'EOF'
+          [project]
+          name = "demo"
+          version = "0.1.0"
+          requires-python = ">=3.11"
+
+          [build-system]
+          requires = ["hatchling"]
+          build-backend = "hatchling.build"
+
+          [dependency-groups]
+          test = ["pytest", "hypothesis"]
+
+          [tool.rhiza-task]
+          coverage_fail_under = 0
+
+          [tool.pytest.ini_options]
+          markers = ["stress: load and soak tests", "property: property-based tests"]
+          EOF
+          # One real benchmark, using pytest-benchmark's own fixture: `--benchmark-only`
+          # deselects everything else, so a fixture without this collects nothing and pytest
+          # exits 5, which the task reports as a failure rather than the skip it looks like.
+          printf 'from demo import add\n\n\ndef test_add_benchmark(benchmark):\n    assert benchmark(add, 1, 2) == 3\n' \
+            > tests/benchmarks/test_bench.py
+          printf 'import pytest\n\nfrom demo import add\n\n\n@pytest.mark.stress\ndef test_add_under_load():\n    assert all(add(i, 0) == i for i in range(10000))\n' \
+            > tests/stress/test_load.py
+          # `@given` is what hypothesis's own plugin marks, which is what the task's
+          # `-m "hypothesis or property"` selects -- so this asserts the marker expression,
+          # not just that pytest starts.
+          printf 'from hypothesis import given\nfrom hypothesis import strategies as st\n\nfrom demo import add\n\n\n@given(st.integers(), st.integers())\ndef test_add_commutes(a, b):\n    assert add(a, b) == add(b, a)\n' \
+            > tests/test_props.py
+
+      # Each asserts a different half of its vector: benchmark the two pins and the histogram
+      # flag, stress the marker selection and the pytest-html provision, hypothesis-test the
+      # `--ignore` of the benchmarks folder and the statistics and seed flags. All three run
+      # `install` first, so `uv lock --check` and `uv sync` are exercised against the fixture.
+      - name: rhiza-task benchmark
+        run: uv run rhiza-task benchmark --root "$RUNNER_TEMP/extras"
+
+      - name: rhiza-task stress
+        run: uv run rhiza-task stress --root "$RUNNER_TEMP/extras"
+
+      - name: rhiza-task hypothesis-test
+        run: uv run rhiza-task hypothesis-test --root "$RUNNER_TEMP/extras"
+
+      # With the one property test gone, pytest collects nothing. That was reported as `ok`,
+      # which `--strict` could not reject (#344), so this asserts the skip and its promotion.
+      # Last in the job, because it takes the property test out of the fixture.
+      - name: rhiza-task hypothesis-test (skips with no property test)
+        run: |
+          set -euo pipefail
+          printf 'def test_plain():\n    assert True\n' > "$RUNNER_TEMP/extras/tests/test_props.py"
+          uv run rhiza-task hypothesis-test --root "$RUNNER_TEMP/extras" | tee "$RUNNER_TEMP/hypothesis.log"
+          grep -E 'skipped +hypothesis-test' "$RUNNER_TEMP/hypothesis.log"
+          if uv run rhiza-task hypothesis-test --strict --root "$RUNNER_TEMP/extras"; then
+            echo "::error::--strict passed a run that collected no property test"
+            exit 1
+          fi
+
+  # The dependency floors in pyproject.toml are a claim, and `--frozen` everywhere else means
+  # nothing tests it: the lockfile resolves versions well above what the manifest says is
+  # enough. This job is the only place those numbers are asserted.
+  #
+  # It used to be the one job here that called plain uv, with `--all-extras --all-groups
+  # --resolution lowest-direct` spelled out twice and a comment arguing that `rhiza-task
+  # test` could not be used because its `--with` flags resolved newest and would undo the
+  # floors. #169 answered that in both directions. The injected packages now carry floors of
+  # their own, so they bound the runner instead of replacing it -- and a job that calls uv
+  # directly is a job that never reaches `setup`, which for a consumer whose
+  # `local-setup.sh` provisions a native binary meant a red floors job diagnosing a missing
+  # binary as a resolution problem. So the vector lives in the package and this job runs it.
+  lowest-deps:
+    name: lowest-direct dependency floors
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # The `uv pip list` diagnostic this job used to carry is gone on purpose. `test-lowest`
+      # resolves into an ephemeral environment so that it cannot leave `.venv` and `uv.lock`
+      # downgraded, so listing the *project* environment afterwards would print the highest
+      # resolution while appearing to report the floors -- and uv names the versions it chose
+      # in the failure itself, which is the moment anyone wants them.
+      #
+      # Against a real manifest with real floors, which is what this job adds over
+      # `python-layer`'s scratch project: `requires-python` is resolved here too, so
+      # the suite runs on the oldest interpreter the package claims to support.
+      - name: Run the tests against the declared floors
+        run: uv run rhiza-task test-lowest
+
+  # The one task with no fixture-free way to be exercised, and the one whose unit tests are
+  # least able to speak for it: `update` drives *another repository's* scripts, so what the
+  # suite asserts is the vector this package sends and nothing at all about whether `sync.py`
+  # still accepts it. That is exactly the gap #148 shipped a release through -- a vector
+  # well-formed, unit-asserted and wrong -- so it gets a job rather than a promise.
+  #
+  # Read a failure here as "the front door and the scripts disagree", which is actionable in
+  # this repository even when the change was upstream. That is the line `links` draws for the
+  # network half of its checks, and it falls on the other side of it.
+  template-layer:
+    name: update against the real sync scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # Plain "$RUNNER_TEMP", which is safe only because this job is Linux-only. On Windows the
+      # value is a backslash path, which bash and Python's `Path` read differently inside one
+      # step; python-layer used to rewrite it to forward slashes and stopped needing to when
+      # its fixtures moved into Python (#253). Adding Windows here would mean the same move.
+      #
+      # A real git repository with a real pointer file, because `sync.py` refuses a dirty tree
+      # and writes a lock relative to the repository root -- neither of which a bare directory
+      # can exercise. The ref is deliberately an *old* one: syncing to a release that is behind
+      # the latest is the case a consumer is in, and it keeps the job off whatever landed
+      # upstream this morning.
+      - name: Build a throwaway managed repository
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/managed/.rhiza"
+          cd "$RUNNER_TEMP/managed"
+          git init -q -b main
+          git config user.email ci@example.com
+          git config user.name CI
+          # Every field here was corrected by running this for real, which is the argument for
+          # the job in miniature. `repo:` is not the key -- `_validate_fields.py` requires
+          # `template-repository` or `repository` -- and there is no `python` bundle; the two
+          # a Python repo actually names are `core` and `python-core`. Both mistakes came
+          # straight from the guide in rhiza#1654, and both exit non-zero here.
+          cat > .rhiza/template.yml <<'EOF'
+          template-repository: "jebel-quant/rhiza"
+          ref: "v1.7.0"
+          templates:
+            - core
+            - python-core
+          EOF
+          git add -A
+          git commit -qm "chore: a repository with a template pointer"
+
+      # TEMPLATE_REF exercises the bump as well as the sync: the `ref:` rewrite is the only
+      # file this task writes itself, so a job that left it unset would test three quarters of
+      # the command. Asserted below rather than trusted, since a no-op rewrite still exits 0.
+      - name: Sync it, as a consumer would
+        env:
+          TEMPLATE_REF: v1.7.1
+        run: uv run rhiza-task update --root "$RUNNER_TEMP/managed"
+
+      # Three assertions, because a zero exit separates none of them. The pointer moved; the
+      # sync wrote its lock; and the staged set is non-empty -- that last one is what fails if
+      # `stage_synced.py` grew an argument this package does not pass, which is the drift this
+      # whole job exists to notice.
+      - name: Check the sync actually landed
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/managed"
+          grep -q 'ref: "v1.7.1"' .rhiza/template.yml
+          test -f .rhiza/template.lock
+          git diff --cached --quiet && { echo "nothing was staged"; exit 1; }
+          echo "staged $(git diff --cached --name-only | wc -l) file(s)"
+
+      # The same command again, once the sync is committed. The pointer already names this ref,
+      # so there is no bump to commit, and git's exit 1 for that used to stop the task before
+      # the sync (#336). The unit tests stub git's answer; this asks git.
+      - name: Run it again at the same ref
+        env:
+          TEMPLATE_REF: v1.7.1
+        run: |
+          git -C "$RUNNER_TEMP/managed" commit -qm "chore: apply rhiza sync"
+          uv run rhiza-task update --root "$RUNNER_TEMP/managed"

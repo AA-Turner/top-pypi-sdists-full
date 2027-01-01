@@ -25,6 +25,7 @@
 #include "doppler/lo/lo_core.h"
 
 #include "doppler/dp_complex.h"
+#include "doppler/dp_one_body_private.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -156,27 +157,15 @@ dp_ddc_stages_value (const dp_ddc_state_t *s, size_t i)
 size_t
 dp_ddc_execute_max_out (dp_ddc_state_t *s, size_t x_len)
 {
-  /* gh-607: the binding sizes the output buffer to this per-call bound and
-     resizes down to the actual count. A DDC decimates (or passes at unity),
-     so the output never exceeds the input length — x_len is a safe upper
-     bound, matching the old n_in fallback exactly. */
-  (void)s;
-  return x_len;
+  /* The mix is one for one; the cascade decides. */
+  return dp_RateConverter_execute_max_out (s->rc, x_len);
 }
 
 /* The carrier mix multiplies every sample by the same scalar code in every
    path (block, control port, one-sample push), so the paths agree to the
    last bit on every compiler: ddc_extra.cmake turns contraction off for this
-   file, and clang, which fuses a vectorised complex multiply into FCMLA on
-   ARMv8.3+ whatever the contraction setting, is kept from vectorising these
-   loops. */
-#if defined(__clang__)
-#define DDC_SCALAR_MIX                                                        \
-  _Pragma ("clang loop vectorize(disable) interleave(disable)")
-#else
-#define DDC_SCALAR_MIX
-#endif
-
+   file, and DP_SCALAR_LOOP keeps clang from vectorizing the loops, which it
+   would fuse into FCMLA on ARMv8.3+ whatever the contraction setting. */
 size_t
 dp_ddc_execute (dp_ddc_state_t *s, const float _Complex *in, size_t n_in,
                 float _Complex *out, size_t max_out)
@@ -190,7 +179,7 @@ dp_ddc_execute (dp_ddc_state_t *s, const float _Complex *in, size_t n_in,
 
   /* Generate LO phasors and multiply with input in one pass. */
   dp_lo_steps (s->lo, n_in, mix, n_in);
-  DDC_SCALAR_MIX
+  DP_SCALAR_LOOP
   for (size_t i = 0; i < n_in; i++)
     mix[i] = in[i] * mix[i];
 
@@ -200,21 +189,15 @@ dp_ddc_execute (dp_ddc_state_t *s, const float _Complex *in, size_t n_in,
 }
 
 size_t
-dp_ddc_execute_ctrl_max_out (dp_ddc_state_t *s, size_t x_len)
+dp_ddc_execute_ctrl_max_out (dp_ddc_state_t *s, size_t x_len, double rate_ctrl)
 {
-  /* Output never exceeds the input length (see dp_ddc_execute_max_out). */
-  (void)s;
-  return x_len;
+  return dp_RateConverter_execute_ctrl_max_out (s->rc, x_len, rate_ctrl);
 }
 
 size_t
-dp_ddc_execute_ctrl_push_max_out (dp_ddc_state_t *s)
+dp_ddc_execute_ctrl_push_max_out (dp_ddc_state_t *s, double rate_ctrl)
 {
-  /* A single input completes at most ceil(rate) + 1 output periods, and the
-     binding has no input block to size its buffer from here — unlike the
-     block forms, whose 0 means "size it from the input". */
-  double rate = dp_ddc_get_rate (s);
-  return (size_t)(rate > 1.0 ? rate : 1.0) + 2;
+  return dp_RateConverter_execute_ctrl_push_max_out (s->rc, rate_ctrl);
 }
 
 size_t
@@ -233,7 +216,7 @@ dp_ddc_execute_ctrl (dp_ddc_state_t *s, const float _Complex *in, size_t n_in,
      with ctrl == 0 is bit-identical to the vectorised dp_lo_steps() path (both
      index the same LUT off the same integer accumulator), so no fast path is
      worth the branch here. */
-  DDC_SCALAR_MIX
+  DP_SCALAR_LOOP
   for (size_t i = 0; i < n_in; i++)
     mix[i] = in[i] * dp_lo_step_ctrl (s->lo, freq_ctrl);
 

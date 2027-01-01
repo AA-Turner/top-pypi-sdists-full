@@ -28,7 +28,6 @@ import math
 
 import numpy as np
 
-from doppler.cvt import bytes_to_bin
 from doppler.dsss import DsssBurstReceiver
 from doppler.wfm import (
     STAGE_CRC16,
@@ -43,8 +42,7 @@ acq_code, data_code = field_bits("pn:255:8:1"), field_bits("pn:31:5:3")
 
 message = b"a message, one chunk per DSSS burst"
 octets = np.frombuffer(message, np.uint8)
-bits = np.zeros(8 * octets.size, np.uint8)
-bytes_to_bin(octets, bits, 0)  # MSB first, as a file is read
+bits = np.unpackbits(octets)  # MSB first, as a file is read
 fill = np.array([0, 1], np.uint8)  # pads the short last frame
 frames = math.ceil(bits.size / CHUNK)  # one burst per chunk
 
@@ -116,13 +114,12 @@ check(
 )
 
 # --8<-- [start:deframe]
-off = d.field_off(d.field_index("payload"))
+# The receiver hands back whole frames, one a burst, so there is nothing to
+# find. In a stream of bits, FrameReader finds each frame and checks it.
 chunks = []
-for k in range(frames):
-    frame = out[k * NB : (k + 1) * NB]
-    verdict = d.check(frame)
-    assert verdict.passed == verdict.checked == 1, f"frame {k}: CRC failed"
-    chunks.append(d.deframe(frame)[off : off + CHUNK])
+for k, frame in enumerate(out.reshape(-1, NB)):
+    assert d.check(frame).passed, f"frame {k}: CRC failed"
+    chunks.append(d.read_field_bits(frame, "payload"))
 got = np.concatenate(chunks)
 # --8<-- [end:deframe]
 
@@ -138,6 +135,6 @@ check(
     f"3. the last frame's {pad} spare bits are the fill",
 )
 bad = out[:NB].copy()
-bad[off] ^= 1
+bad[d.field_off(d.field_index("payload"))] ^= 1
 check(d.check(bad).passed == 0, "4. a flipped payload bit fails the check")
 print("all checks passed")

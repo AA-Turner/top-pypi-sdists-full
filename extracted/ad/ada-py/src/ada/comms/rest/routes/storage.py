@@ -24,6 +24,8 @@ from ada.config import logger
 from .. import auth as auth_module
 from .. import pending_uploads
 from ..auth import User
+from ..converters.keys import is_file_sidecar_key
+from ..derived_cache import file_meta_usable
 from ..overview_requests import ask_for_overviews_of_keys
 from ..presign import PresignOverridesUnavailable
 from ..scope import Scope
@@ -47,6 +49,7 @@ from .deps import (
     rest_context,
     scope_from_path,
 )
+from .report_scope import scope_with_reports, watched
 
 router = APIRouter()
 
@@ -65,7 +68,7 @@ async def api_scope_files(
         is_image_asset_key,
         supported_targets_for,
     )
-    from ..converters.keys import is_derived_data_key, is_file_sidecar_key
+    from ..converters.keys import is_derived_data_key, is_record_key
 
     storage = ctx.storage
 
@@ -125,6 +128,8 @@ async def api_scope_files(
     sources: dict[str, dict] = {}
     derived_index: dict[str, list[dict]] = {}
     for f in files:
+        if is_record_key(f.key):
+            continue  # what a result was made from: bookkeeping, not a result
         if is_derived_key(f.key):
             parsed = derived_source_of(f.key)
             if parsed is None:
@@ -212,7 +217,7 @@ async def _read_scope(ctx: RestContext, request: Request, scope_obj: Scope, key:
     from .provider_store import resolve_blob
 
     pool = getattr(request.app.state, "db_pool", None)
-    if pool is None:
+    if pool is None or scope_obj.kind == "report":
         return scope_obj
     try:
         return await resolve_blob(ctx, pool, scope_obj, key.lstrip("/"))
@@ -320,7 +325,7 @@ async def _require_run_access(
 async def api_scope_blob_get(
     key: str,
     request: Request,
-    scope_obj: Scope = Depends(scope_from_path),
+    scope_obj: Scope = Depends(scope_with_reports("path", "key")),
     user: User = Depends(auth_module.current_user),
     ctx: RestContext = Depends(rest_context),
 ) -> Response:
@@ -345,6 +350,11 @@ async def api_scope_blob_get(
     # (``provider_store.resolve_blob``: the grant AND the store's copy, else the scope's own). The
     # audit row stays the reader's scope: it records who read, not where the bytes lay.
     read_scope = await _read_scope(ctx, request, scope_obj, key)
+    # ``?of=<file>``: a sidecar picture is wanted only while it shows that file as it is now. The
+    # files of one stem share it, so its own key does not say which one is meant.
+    of = (request.query_params.get("of") or "").strip().lstrip("/")
+    if of and is_file_sidecar_key(key) and not await file_meta_usable(storage, read_scope, of):
+        raise HTTPException(status_code=404, detail=f"no picture of {of} as it is now")
 
     # Range support — lets the FEA viewer pull a single step out of a
     # multi-step field blob instead of downloading the whole stack of
@@ -369,7 +379,7 @@ async def api_scope_blob_get(
         if served is not None:
             if not is_derived_key(key):
                 await ctx.audit(request, user, scope_obj, "download", key=key, status="ok")
-            return served
+            return watched(served, request, scope_obj)
         # else: fall through to whole-object stream (gzipped/un-rangeable)
 
     try:
@@ -398,7 +408,8 @@ async def api_scope_blob_get(
         headers["Accept-Ranges"] = "none"
     else:
         headers["Accept-Ranges"] = "bytes"
-    return StreamingResponse(result.stream, media_type="application/octet-stream", headers=headers)
+    response = StreamingResponse(result.stream, media_type="application/octet-stream", headers=headers)
+    return watched(response, request, scope_obj)
 
 
 @router.put("/scopes/{scope}/blobs/{key:path}")
@@ -780,9 +791,22 @@ async def api_scope_derived_put(
     (default ``glb``), optional ``source_etag``: the source revision the
     conversion read (``GET /derived`` hands it out). When the source has
     changed since, the copy is of an old source and is refused with 409.
+    Without it the version is not known: the copy is stored, and never
+    used in place of a conversion. Optional ``warning``, repeated: what the result lacks of its
+    source, kept for whoever opens the stored copy.
+
+    A STEP file that names a writer known to leave files without readable solids is refused with 415
+    (``step_result_check``): a page loaded before its writer was taken out of use can still send one.
     """
     from ..converter import derived_key_for
-    from ..derived_cache import source_changed_since
+    from ..derived_cache import (
+        SourceReplaced,
+        drop_takeoff_sidecar,
+        store_result,
+        uploaded_from,
+        warnings_entry,
+    )
+    from ..step_result_check import HEAD_BYTES, step_result_fault
 
     storage = ctx.storage
 
@@ -810,8 +834,15 @@ async def api_scope_derived_put(
             detail=f"source not found in scope: {source}",
         )
     source_etag = (request.query_params.get("source_etag") or "").strip() or None
-    if await source_changed_since(storage, scope_obj, source, source_etag):
-        raise HTTPException(status_code=409, detail=f"source changed since it was converted: {source}")
+    changed = HTTPException(status_code=409, detail=f"source changed since it was converted: {source}")
+    try:
+        derived_key = derived_key_for(source, target)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        made_from = await uploaded_from(storage, scope_obj, source, derived_key, source_etag)
+    except SourceReplaced as exc:
+        raise changed from exc
 
     # Same direct-upload guardrail as the source PUT path.
     cl = request.headers.get("content-length")
@@ -829,14 +860,20 @@ async def api_scope_derived_put(
     data = await request.body()
     if not data:
         raise HTTPException(status_code=400, detail="empty body")
+    if fault := step_result_fault(derived_key, data[:HEAD_BYTES]):
+        # 415: a status the page does not try again.
+        raise HTTPException(status_code=415, detail=f"not stored: {fault}")
 
-    try:
-        derived_key = derived_key_for(source, target)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    async def _put():
+        # A browser's conversion makes no take-off, and an earlier one's is another model's.
+        await drop_takeoff_sidecar(storage, scope_obj, derived_key)
+        return await storage.put_bytes(scope_obj, derived_key, data)
 
+    told = warnings_entry(request.query_params.getlist("warning"))
     try:
-        await storage.put_bytes(scope_obj, derived_key, data)
+        await store_result(storage, scope_obj, source, derived_key, made_from, _put, extra=told)
+    except SourceReplaced as exc:
+        raise changed from exc
     except Exception as exc:
         logger.exception("derived upload failed for %s", derived_key)
         if not managed_audit:
@@ -867,13 +904,14 @@ async def api_scope_derived_put(
 @router.get("/scopes/{scope}/derived")
 async def api_scope_derived_status(
     request: Request,
-    scope_obj: Scope = Depends(scope_from_path),
+    scope_obj: Scope = Depends(scope_with_reports("query", "source")),
     ctx: RestContext = Depends(rest_context),
 ) -> JSONResponse:
     """Is there a stored derived product of ``source`` the viewer can load instead of converting?
 
     The lookup a browser conversion makes first (and before its background upload, to skip a
-    copy someone else stored meanwhile). Query: ``source``, ``target`` (default ``glb``).
+    copy someone else stored meanwhile). Query: ``source``, ``target`` (default ``glb``;
+    ``fea_artefacts``: its streaming-viewer bake, ``valid`` when finished and current).
     Answers ``{key, exists, valid, reason, size, last_modified, source_etag, ...}`` (see
     :func:`~ada.comms.rest.derived_cache.derived_cache_state`); a copy older than its source is
     ``exists`` but not ``valid``. Read access to the scope is all it needs, as reading the blob is.
@@ -885,6 +923,12 @@ async def api_scope_derived_status(
     target = (request.query_params.get("target") or "glb").strip().lstrip(".").lower()
     if not source:
         raise HTTPException(status_code=400, detail="source query param required")
+    if scope_obj.kind == "report" and target != "glb":
+        raise HTTPException(status_code=415, detail="a shared file is converted to glb only")
+    if target == "fea_artefacts":
+        from .fea import bake_cache_state
+
+        return JSONResponse(await bake_cache_state(ctx, scope_obj, source))
     try:
         derived_key = derived_key_for(source, target)
     except UnsupportedFormat as exc:
@@ -1113,7 +1157,7 @@ def download_url_ttl(requested) -> int:
 @router.post("/scopes/{scope}/download-url")
 async def api_scope_download_url(
     request: Request,
-    scope_obj: Scope = Depends(scope_from_path),
+    scope_obj: Scope = Depends(scope_with_reports("body", "key")),
     user: User = Depends(auth_module.current_user),
     ctx: RestContext = Depends(rest_context),
 ) -> JSONResponse:
@@ -1133,7 +1177,9 @@ async def api_scope_download_url(
 
     storage = ctx.storage
 
-    if not storage.supports_presigned_uploads:
+    # A report's shared copy is never handed out as a URL, which nobody could take back: the same answer
+    # as a store without them, so a client streams through GET /blobs.
+    if scope_obj.kind == "report" or not storage.supports_presigned_uploads:
         raise HTTPException(
             status_code=503,
             detail="presigned downloads require an S3-compatible backend",

@@ -25,8 +25,12 @@ restated here: the record layout is the sidecar's ``dtype`` (the 16-byte
 its ``probes`` table, and a record's time is ``n / fs`` with ``fs`` the
 sidecar's sample clock.
 
-With ``--save`` it writes ``<capture>.png`` beside each capture and shows
-nothing, so it runs headless.
+The sidecar is written when a carrier's run ends, with the number of records.
+A run that was killed leaves none, or an earlier run's beside its own records,
+or the start of one: none of them is plotted.
+
+With ``--save``, or where there is no display, it writes ``<capture>.png``
+beside each capture and shows nothing.
 """
 
 from __future__ import annotations
@@ -40,6 +44,22 @@ import numpy as np
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
+
+FLAG_STEP = 1.1  # a flag is 0 or 1: each is drawn clear of the one below
+THIN = 0.6  # line width of a trace with many points
+
+
+def complete(path: Path) -> bool:
+    """Whether a capture has a sidecar, and as many records as it says."""
+    sidecar = Path(f"{path}-meta")
+    if not sidecar.exists():
+        return False
+    try:
+        meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    except ValueError:  # cut short: not JSON, or half a UTF-8 character
+        return False
+    size = np.dtype([(name, fmt) for name, fmt in meta["dtype"]]).itemsize
+    return path.stat().st_size == meta["records"] * size
 
 
 def load(path: Path) -> tuple[dict[str, np.ndarray], dict]:
@@ -77,7 +97,7 @@ def figure(path: Path) -> Figure:
     ):
         a.step(
             t(name),
-            v(name) + 1.1 * (k + 1),
+            v(name) + FLAG_STEP * (k + 1),
             where="post",
             label=name.removeprefix("rx."),
         )
@@ -90,19 +110,19 @@ def figure(path: Path) -> Figure:
     a.set_title("Doppler the chain was built from (Hz)")
     a.set_xlabel("time (s)")
     b = a.twinx()
-    b.plot(t("rx.car.freq"), v("rx.car.freq"), "C1", lw=0.8)
+    b.plot(t("rx.car.freq"), v("rx.car.freq"), "C1", lw=THIN)
     b.set_ylabel("rx.car.freq (as reported)", color="C1")
 
     a = ax[1, 0]
     for name in ("rx.car.e", "rx.code.e"):
-        a.plot(t(name), v(name), lw=0.6, label=name)
+        a.plot(t(name), v(name), lw=THIN, label=name)
     a.set_title("chip-domain loop discriminators")
     a.set_xlabel("time (s)")
     a.legend(fontsize="small")
 
     a = ax[1, 1]
     for name in ("rx.demod.car.e", "rx.demod.sync.e"):
-        a.plot(t(name), v(name), lw=0.6, label=name)
+        a.plot(t(name), v(name), lw=THIN, label=name)
     a.set_title("symbol-domain loop discriminators")
     a.set_xlabel("time (s)")
     a.legend(fontsize="small")
@@ -118,7 +138,7 @@ def figure(path: Path) -> Figure:
     a.plot(
         t("app.proc_ns"),
         v("app.proc_ns"),
-        lw=0.6,
+        lw=THIN,
         label="processing time per sample",
     )
     a.axhline(1e9 / fs, color="C3", ls="--", label="sample period")
@@ -143,17 +163,29 @@ def main(argv: list[str]) -> int:
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    # With no display there is no window to show: write the files instead.
+    shown = not save and plt.get_backend().lower() != "agg"
     captures = sorted(Path(args[0]).glob("*.tlm"))
     if not captures:
         print(f"no captures in {args[0]}: run `make run` first")
         return 1
     for path in captures:
+        if not complete(path):
+            print(
+                f"{path} is incomplete, the run was stopped before its end: "
+                "run `make run` again"
+            )
+            return 1
+    for path in captures:
         fig = figure(path)
-        if save:
+        if not shown:
             fig.savefig(path.with_suffix(".png"), dpi=100)
-            print(f"wrote {path.with_suffix('.png')}")
-    if not save:
+    names = ", ".join(p.with_suffix(".png").name for p in captures)
+    if shown:
+        print(f"Showing {len(captures)} plots, one a carrier")
         plt.show()
+    else:
+        print(f"Plots in {args[0]}: {names}")
     return 0
 
 

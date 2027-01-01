@@ -45,13 +45,18 @@ ACCENTS = ("blue", "violet", "teal", "green", "orange", "pink")
 # any other accent colour as #rrggbb
 COLOUR_RE = re.compile(r"#[0-9a-f]{6}")
 DENSITIES = ("comfortable", "compact")
+# what a browser shows until somebody switches it: "user" only what is used every
+# day, "pro" everything
+MODES = ("pro", "user")
 DEFAULTS = {
     "enabled": True,
     "theme": "auto",
     "accent": "blue",
     "density": "comfortable",
+    "mode": "pro",
 }
 MAX_FAVORITES = 60
+NAME_NEEDED = "Please give the name of a device"
 INVALID_DATA = "invalid data"
 # lists of devices in the settings: favourites, module pages at the top,
 # devices whose problem is not reported until it was over once, sensors whose
@@ -69,7 +74,23 @@ SENSOR_RE = re.compile(r"[A-Za-z0-9._]{1,64}:[A-Za-z0-9_./-]{1,64}")
 # groups of the start page in the two columns of a wide screen, a phone shows
 # them below each other
 START_GROUPS = (("often", "needs", "rooms"), ("favorites", "recent"))
-DEVICE_LISTS = ("favorites", "pages", *IGNORE_LISTS.values())
+# devices the user mode shows or hides against its own rules
+USER_LISTS = {"show": "user_show", "hide": "user_hide"}
+# order of the groups in the rooms, a reading of its own: too long for the url of
+# the script. Number of columns -> number of lists, several columns have one more
+# above and one below them for groups over the whole width
+ROOM_GROUPS = "room_groups"
+ROOM_LANES = {"1": 1, "2": 4, "3": 5}
+# readings the pages of the devices show as tiles, chosen by the user:
+# {device: [[reading, own name or ""], ...]}, without an entry Fresh UI chooses
+PAGE_VALUES = "page_values"
+MAX_PAGE_VALUES = 12
+MAX_PAGE_DEVICES = 1000
+READING_RE = re.compile(r"[A-Za-z0-9._/-]{1,64}")
+MAX_ROOMS = 200
+MAX_ROOM_GROUPS = 100
+MAX_NAME = 200
+DEVICE_LISTS = ("favorites", "pages", *IGNORE_LISTS.values(), *USER_LISTS.values())
 # readings which tell whether a device is reachable
 REACH_READINGS = ("state", "Activity", "availability", "reachable")
 BATTERY_TEXTS = ("battery", "batteryState")
@@ -139,6 +160,7 @@ def clean_instance(values, old=None):
         ("theme", THEMES),
         ("accent", ACCENTS),
         ("density", DENSITIES),
+        ("mode", MODES),
     ):
         if values.get(key) in allowed:
             result[key] = values[key]
@@ -193,6 +215,54 @@ def clean_start(data):
         if cleaned != [name for column in columns for name in column]:
             result["narrow"] = cleaned
     return result
+
+
+def clean_room(layouts):
+    """order of the groups of one room for each number of columns, each group
+    once"""
+    result = {}
+    for count, lanes in layouts.items() if isinstance(layouts, dict) else ():
+        if not isinstance(lanes, list) or ROOM_LANES.get(count) != len(lanes):
+            continue
+        if not all(isinstance(lane, list) for lane in lanes):
+            continue
+        seen, cleaned = set(), []
+        for lane in lanes:
+            names = [n for n in dict.fromkeys(map(str, lane)) if n not in seen]
+            names = [n for n in names if n and len(n) <= MAX_NAME]
+            seen.update(names)
+            cleaned.append(names[:MAX_ROOM_GROUPS])
+        if seen:
+            result[count] = cleaned
+    return result
+
+
+def clean_values(values):
+    """readings of one page with their own names, each reading once"""
+    result = {}
+    for value in values if isinstance(values, list) else ():
+        if not isinstance(value, list) or len(value) != 2:
+            continue
+        reading, name = str(value[0]), str(value[1] or "").strip()
+        if READING_RE.fullmatch(reading):
+            result.setdefault(reading, name[:MAX_NAME])
+    return [list(value) for value in result.items()][:MAX_PAGE_VALUES]
+
+
+def clean_page_values(data):
+    return {
+        device: clean_values(values)
+        for device, values in (data.items() if isinstance(data, dict) else ())
+        if NAME_RE.match(device) and isinstance(values, list)
+    }
+
+
+def clean_rooms(data):
+    rooms = {
+        str(room): clean_room(layouts)
+        for room, layouts in (data.items() if isinstance(data, dict) else ())
+    }
+    return {room: layouts for room, layouts in rooms.items() if layouts}
 
 
 def clean_settings(data):
@@ -366,6 +436,8 @@ class fresh_ui(generic.FhemModule):
     def __init__(self, logger):
         super().__init__(logger)
         self._settings = clean_settings({})
+        self._values = {}
+        self._rooms = {}
         self._catalog = None
         self._catalog_time = 0
         self._states = StateCache()
@@ -408,10 +480,30 @@ class fresh_ui(generic.FhemModule):
                     "between the two columns of a wide screen, without it for "
                     "the phone. default: as it was.",
                 },
+                "roomgroups": {
+                    "args": ["data"],
+                    "help": "Order of the groups of a room as base64url JSON (used "
+                    "by the room page), default: all rooms as they were.",
+                },
+                "pagevalues": {
+                    "args": ["data"],
+                    "help": "Readings on the page of a device as base64url JSON "
+                    "(used by this page), default: chosen by itself on all pages.",
+                },
                 "page": {
                     "args": ["device"],
                     "help": "Moves the page of a module (timeline, automations, "
                     "heating control) to the top or back to System.",
+                },
+                "usermode": {
+                    "args": ["device", "what"],
+                    "params": {
+                        "what": {"default": "auto", "optional": True},
+                    },
+                    "help": "Shows or hides a device in the user mode: show, hide "
+                    "or auto (default: DOIF, notify, logs and gateways are "
+                    "hidden, except favourites and automations with something to "
+                    "press, e.g. webCmd).",
                 },
                 "ignore": {
                     "args": ["device", "what"],
@@ -489,6 +581,8 @@ class fresh_ui(generic.FhemModule):
         )
         await self.set_icon("rc_SETUP")
         self._settings = await self.load_settings()
+        self._rooms = await self.load_rooms()
+        self._values = clean_page_values(await self._load_json(PAGE_VALUES))
         fhem.register_event_listener("global", self.handle_global)
         await self.watch_ignored()
         # over while fhempy was not running
@@ -521,6 +615,16 @@ class fresh_ui(generic.FhemModule):
             return clean_settings(json.loads(raw)) if raw else clean_settings({})
         except (TypeError, ValueError):
             return clean_settings({})
+
+    async def load_rooms(self):
+        return clean_rooms(await self._load_json(ROOM_GROUPS))
+
+    async def _load_json(self, reading):
+        raw = await fhem.ReadingsVal(self.hash["NAME"], reading, "")
+        try:
+            return json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            return {}
 
     async def save_settings(self):
         await fhem.readingsSingleUpdate(
@@ -608,14 +712,96 @@ class fresh_ui(generic.FhemModule):
         await self.save_settings()
         return ""
 
+    async def set_roomgroups(self, hash, params):
+        """order of the groups of a room, without groups as it was"""
+        text = str(params.get("data", ""))
+        if text == "default":
+            self._rooms = {}
+        else:
+            try:
+                data = decode(text)
+            except ValueError as exc:
+                return str(exc)
+            room = data.get("room") if isinstance(data, dict) else None
+            if not isinstance(room, str) or not 0 < len(room) <= MAX_NAME:
+                return INVALID_DATA
+            layouts = clean_room(data.get("groups"))
+            if not layouts:
+                self._rooms.pop(room, None)
+            elif room in self._rooms or len(self._rooms) < MAX_ROOMS:
+                self._rooms[room] = layouts
+            else:
+                return f"Not more than {MAX_ROOMS} rooms can be arranged"
+        # only ASCII, other pages get it with the event
+        value = json.dumps(self._rooms, separators=(",", ":"))
+        await fhem.readingsSingleUpdate(self.hash, ROOM_GROUPS, value, 1)
+        return ""
+
+    async def set_pagevalues(self, hash, params):
+        """readings on the page of a device, without values chosen by itself"""
+        text = str(params.get("data", ""))
+        if text == "default":
+            self._values = {}
+            return await self._save_values()
+        try:
+            data = decode(text)
+        except ValueError as exc:
+            return str(exc)
+        name = data.get("device") if isinstance(data, dict) else None
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            return NAME_NEEDED
+        values = data.get("values")
+        if values is None:
+            self._values.pop(name, None)
+        elif not isinstance(values, list):
+            return INVALID_DATA
+        elif name in self._values or len(self._values) < MAX_PAGE_DEVICES:
+            self._values[name] = clean_values(values)
+        else:
+            return f"Not more than {MAX_PAGE_DEVICES} devices"
+        return await self._save_values()
+
+    async def _move_values(self, name, new_name=None):
+        """the device was renamed, without a new name deleted"""
+        values = self._values.pop(name, None)
+        if values is None:
+            return
+        if new_name:
+            self._values[new_name] = values
+        await self._save_values()
+
+    async def _save_values(self):
+        # only ASCII, other pages get it with the event
+        value = json.dumps(self._values, separators=(",", ":"))
+        await fhem.readingsSingleUpdate(self.hash, PAGE_VALUES, value, 1)
+        return ""
+
     async def set_page(self, hash, params):
         return await self.toggle("pages", params)
+
+    async def set_usermode(self, hash, params):
+        """an exception from the rules of the user mode"""
+        name = str(params.get("device", ""))
+        what = str(params.get("what") or "auto")
+        if not NAME_RE.match(name):
+            return NAME_NEEDED
+        if what != "auto" and what not in USER_LISTS:
+            return f"Please choose one of {', '.join(USER_LISTS)}, auto"
+        if what != "auto":
+            names = self._settings[USER_LISTS[what]]
+            if name not in names and len(names) >= MAX_FAVORITES:
+                return f"Not more than {MAX_FAVORITES} devices"
+        for key, listed in USER_LISTS.items():
+            names = [n for n in self._settings[listed] if n != name]
+            self._settings[listed] = names + ([name] if key == what else [])
+        await self.save_settings()
+        return ""
 
     async def toggle(self, key, params):
         """puts a device on a list of the settings or takes it off"""
         name = str(params.get("device", ""))
         if not NAME_RE.match(name):
-            return "Please give the name of a device"
+            return NAME_NEEDED
         names = self._settings[key]
         if name in names:
             names.remove(name)
@@ -652,7 +838,7 @@ class fresh_ui(generic.FhemModule):
         name = str(params.get("device", ""))
         what = str(params.get("what") or "unreachable")
         if not NAME_RE.match(name):
-            return "Please give the name of a device"
+            return NAME_NEEDED
         if what not in IGNORE_LISTS:
             return f"Please choose one of {', '.join(IGNORE_LISTS)}"
         names = self._settings[IGNORE_LISTS[what]]
@@ -763,12 +949,14 @@ class fresh_ui(generic.FhemModule):
             self.schedule_rebuild()
             if action == "RENAMED" and first and second:
                 await self.renamed(first, second)
+                await self._move_values(first, second)
                 if self._changes is not None:
                     await utils.run_blocking(
                         functools.partial(self._changes.rename, first, second)
                     )
             elif action == "DELETED" and first:
                 await self.deleted(first)
+                await self._move_values(first)
             self.config_changed({second if action == "RENAMED" else first})
         elif action == "REREADCFG":
             self.config_changed({""})

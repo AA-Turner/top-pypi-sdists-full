@@ -1,0 +1,20 @@
+name: cd
+
+{% editable workflow_keys %}
+on:
+    push:
+        branches:
+            - {{ bakefile.release_branch }}
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: cd-caller-${{ github.ref }}
+    cancel-in-progress: false
+    queue: max # every merge's run waits its turn, so none drops its checks
+{% endeditable %}
+
+jobs:
+    {% hook zerv_flow_sections %}

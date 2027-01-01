@@ -1,0 +1,53 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=77.0"]
+
+[project]
+name = "tesla_fleet_api"
+version = "2.3.0"
+license = "Apache-2.0"
+description = "Tesla Fleet API library for Python"
+readme = "README.md"
+authors = [{ name = "Brett Adams", email = "hello@teslemetry.com" }]
+requires-python = ">=3.13"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "aiohttp>=3",
+    "aiofiles>=24",
+    "aiolimiter>=1",
+    "cryptography>=43",
+    "protobuf>=6.33.5",
+    "tesla-protocol>=6.3.2,<7",
+    "bleak>=0.22",
+    "bleak-retry-connector>=3.9",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/Teslemetry/python-tesla-fleet-api"
+
+[dependency-groups]
+dev = ["pyright>=1.1.399", "pytest>=8.0", "ruff>=0.14"]
+
+[tool.uv]
+# Not in build-system.requires: an exact pin there would bind anyone building the sdist.
+build-constraint-dependencies = ["setuptools==84.2.1"]
+
+[tool.setuptools.packages.find]
+include = ["tesla_fleet_api*"]
+
+[tool.setuptools.package-data]
+tesla_fleet_api = ["py.typed"]
+
+[tool.ruff]
+
+[tool.pyright]
+include = ["tesla_fleet_api"]
+typeCheckingMode = "strict"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

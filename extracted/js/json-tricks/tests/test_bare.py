@@ -90,6 +90,17 @@ def test_mix_handle_bin_path():
 			dump(data, open(path, "wb"))
 
 
+def test_path_is_utf8():
+	# On Windows, files are not opened as UTF-8 by default before Python 3.15.
+	data = [u'Zürich', u'你好']
+	path = join(mkdtemp(), 'test_path_is_utf8.json')
+	dump(data, path, ensure_ascii=False)
+	with open(path, 'rb') as fh:
+		assert fh.read().decode('utf-8') == u'["Zürich", "你好"]'
+	assert load(path) == data
+	assert load(path, decompression=False) == data
+
+
 def test_mix_path_handle():
 	# Based on issue 68
 	data = {"fun": 1.1234567891234567e-13}
@@ -279,6 +290,19 @@ def test_hooks_called_once_if_no_comments():
 	result = loads('{"abc": 123}', ignore_comments=None, extra_obj_pairs_hooks=(counting_hook,))
 	assert result == {"abc": 123}
 	assert call_count[0] == 1
+
+
+def test_hook_value_error_is_not_retried():
+	calls = []
+	def hook(obj):
+		calls.append(obj)
+		if len(calls) == 1:
+			raise ValueError('hook failed')
+		return obj
+
+	with raises(ValueError, match='hook failed'):
+		loads('{"abc": 123}', extra_obj_pairs_hooks=(hook,))
+	assert len(calls) == 1
 
 
 def test_hooks_called_once_if_comment_before():

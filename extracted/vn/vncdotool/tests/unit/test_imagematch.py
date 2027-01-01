@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import unittest
 
 from PIL import Image, ImageDraw
@@ -20,8 +21,41 @@ def patched(base: Image.Image, colour: tuple[int, int, int], size: int = 2) -> I
 def quantized(image: Image.Image, tolerance: tuple[int, int, int]) -> Image.Image:
     """`image` with each channel rounded down onto the grid a format with this
     tolerance can express."""
-    bands = [band.point(lambda value, step=step: value & ~step) for band, step in zip(image.split(), tolerance)]
+    bands = [
+        band.point(lambda value, step=step: value & ~step)
+        for band, step in zip(image.split(), tolerance)
+    ]
     return Image.merge("RGB", bands)
+
+
+class TestChangedBox(unittest.TestCase):
+    def test_identical_screens_have_none(self) -> None:
+        screen = solid((123, 45, 67))
+        self.assertIsNone(imagematch.changed_box(screen, screen.copy(), 0))
+
+    def test_covers_the_pixels_that_differ(self) -> None:
+        screen = solid((0, 0, 0))
+        self.assertEqual(
+            imagematch.changed_box(patched(screen, (9, 9, 9)), screen, 0), (8, 8, 10, 10)
+        )
+
+    def test_leaves_out_pixels_within_the_fuzz(self) -> None:
+        screen = solid((0, 0, 0))
+        noisy = solid((2, 2, 2))
+        self.assertIsNone(imagematch.changed_box(noisy, screen, 5))
+        self.assertEqual(
+            imagematch.changed_box(patched(noisy, (200, 200, 200)), screen, 5), (8, 8, 10, 10)
+        )
+
+    def test_grows_by_the_blur(self) -> None:
+        screen = solid((0, 0, 0))
+        self.assertEqual(
+            imagematch.changed_box(patched(screen, (255, 255, 255)), screen, 0, 1), (7, 7, 11, 11)
+        )
+
+    def test_is_the_whole_screen_when_the_size_changed(self) -> None:
+        wider = solid((0, 0, 0), (40, 30))
+        self.assertEqual(imagematch.changed_box(wider, solid((0, 0, 0)), 0), (0, 0, 40, 30))
 
 
 class TestWorstDelta(unittest.TestCase):
@@ -78,7 +112,12 @@ class TestMatches(unittest.TestCase):
         """`matches` may answer from an RGB bound without scoring; where it
         does, it has to give the same answer scoring would."""
         base = solid((30, 30, 30))
-        for other in (base.copy(), solid((31, 30, 30)), solid((30, 30, 45)), patched(base, (255, 0, 0))):
+        for other in (
+            base.copy(),
+            solid((31, 30, 30)),
+            solid((30, 30, 45)),
+            patched(base, (255, 0, 0)),
+        ):
             for fuzz in (0, 1, 4, 16, 64, 255):
                 with self.subTest(fuzz=fuzz, colour=other.getpixel((0, 0))):
                     self.assertEqual(
@@ -89,7 +128,7 @@ class TestMatches(unittest.TestCase):
     def test_a_blur_lets_a_small_change_pass_a_fuzz_it_would_otherwise_fail(self) -> None:
         base = solid((30, 30, 30))
         changed = patched(base, (255, 0, 0))
-        fuzz = imagematch.worst_delta(base, changed, blur=2)
+        fuzz = math.ceil(imagematch.worst_delta(base, changed, blur=2))
         self.assertTrue(imagematch.matches(base, changed, fuzz, blur=2))
         self.assertFalse(imagematch.matches(base, changed, fuzz))
 
@@ -119,9 +158,11 @@ class FormatFuzz:
     def test_a_screen_the_format_quantized_matches_within_its_fuzz(self) -> None:
         tolerance = pixelformat.channel_tolerance(self.pixel_format)
         target = Image.new("RGB", (32, 24))
-        target.putdata([(x * 8 % 256, y * 10 % 256, (x + y) * 6 % 256) for y in range(24) for x in range(32)])
+        target.putdata(
+            [(x * 8 % 256, y * 10 % 256, (x + y) * 6 % 256) for y in range(24) for x in range(32)]
+        )
         fuzz = imagematch.fuzz_for_format(self.pixel_format)
-        self.assertTrue(  # type: ignore[attr-defined]
+        self.assertTrue(
             imagematch.matches(quantized(target, tolerance), target, fuzz),
             f"{self.name} cannot express its own screen within {fuzz}",
         )
@@ -130,15 +171,17 @@ class FormatFuzz:
         target = solid((200, 100, 50))
         swapped = solid((50, 100, 200))
         fuzz = imagematch.fuzz_for_format(self.pixel_format)
-        self.assertFalse(  # type: ignore[attr-defined]
+        self.assertFalse(
             imagematch.matches(swapped, target, fuzz),
             f"{self.name} accepted a swapped channel within {fuzz}",
         )
 
 
-def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object) -> unittest.TestSuite:
+def load_tests(
+    loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: object
+) -> unittest.TestSuite:
     suite = unittest.TestSuite()
-    for case in (TestWorstDelta, TestMatches, TestBoundForChannels):
+    for case in (TestChangedBox, TestWorstDelta, TestMatches, TestBoundForChannels):
         suite.addTests(loader.loadTestsFromTestCase(case))
     for name in sorted(pixelformat.PIXEL_FORMATS):
         built = type(f"TestFuzzFor_{name}", (FormatFuzz, unittest.TestCase), {"name": name})

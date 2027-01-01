@@ -338,7 +338,7 @@ def _is_type_annotation(text: str, start: int, line_end: int) -> bool:
 
 def _is_code_example(text: str, finding: Any) -> bool:
     """In source files, a shape a docstring shows rather than holds (#2000): an Authorization
-    header cut short (`Bearer probe_node_...`) or running onto the next line; a URI whose password
+    header cut short (`Bearer probe_machine_credential_...`) or running onto the next line; a URI whose password
     is its user on a local host (`postgres:postgres@localhost`, `app:app@db`); an env default that
     is an f-string template (`os.environ.get(K) or f"a-{uuid4().hex}"`). The caller still reads a
     dropped span for vendor shapes."""

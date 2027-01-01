@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -62,8 +62,8 @@ class Fingerprint(GenericFingerprint):
         """
         References for fingerprint:
 
-        * http://www.sqlite.org/lang_corefunc.html
-        * http://www.sqlite.org/cvstrac/wiki?p=LoadableExtensions
+        * https://www.sqlite.org/lang_corefunc.html
+        * https://www.sqlite.org/loadext.html
         """
 
         if not conf.extensiveFp and Backend.isDbmsWithin(SQLITE_ALIASES):

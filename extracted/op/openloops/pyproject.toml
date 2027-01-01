@@ -1,0 +1,149 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openloops"
+version = "0.1.342"
+description = "Track the open loops between you and your coding agents: what they left open, what they need from you, and what is no longer blocked"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+keywords = [
+    "claude-code",
+    "agents",
+    "sessions",
+    "transcripts",
+    "digest",
+    "handoff",
+    "retention",
+]
+authors = [{ name = "Thor Whalen" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Documentation",
+    "Topic :: Utilities",
+]
+# `dol` supplies the key-value store facade that makes the digest destination a
+# one-argument swap -- a local directory today, a git-synced one or blob storage
+# later, all the same interface -- and `cw` builds the CLI from the same functions
+# the library exposes (MIT, and its own runtime dependency count is zero). Two of dol's file-store defaults are wrong for this use and are
+# configured away rather than inherited; see openloops/store.py. 0.3.118 has the atomic
+# write and the file lock this package uses. Nothing here reaches
+# the network, at import time or at run time.
+dependencies = ["dol>=0.3.118", "cw>=0.1.1,<0.2", "skill>=0.1.33"]
+
+[project.scripts]
+ol = "openloops.__main__:main"
+
+[project.urls]
+Documentation = "https://addaix.github.io/openloops/"
+Homepage = "https://github.com/addaix/openloops"
+Repository = "https://github.com/addaix/openloops"
+Issues = "https://github.com/addaix/openloops/issues"
+Changelog = "https://github.com/addaix/openloops/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+# `ol board-*` never needs these; `openloops.board_server` (a self-hosted board's web
+# app) does, and nothing else imports it.
+server = ["fastapi"]
+# `ol remind` delivers through correspond's ntfy channel (ADR-013); the core never
+# imports it. correspond needs Python 3.11+.
+remind = ["correspond>=0.0.54; python_version >= '3.11'", "tzdata; sys_platform == 'win32'"]
+# `ol remind` through the notices facade (`remind.deliver = "notices"`, #135): one
+# reminder reaches ntfy, Apple Reminders/Calendar, macOS or Slack as notices is set up.
+notices = ["notices>=0.0.12"]
+dev = ["pytest>=7.0", "pytest-cov>=4.0", "ruff>=0.1.0", "fastapi", "httpx", "notices>=0.0.12"]
+
+# The agent-facing surface ships *inside* the package: `openloops/data/skills/` and
+# `openloops/data/agents/` are markdown, not code, and a wheel is the only channel that
+# reliably carries non-code data. Hatchling includes everything under `openloops/`
+# implicitly today, so this section changes nothing about the current build — it states
+# the fact, so that a later build target added here cannot silently drop the skills. A
+# skill that is not in the wheel is not shipped, and nothing at runtime would say so;
+# `tests/test_skills.py` builds a wheel and looks, which is the check that actually holds.
+[tool.hatch.build.targets.wheel]
+packages = ["openloops"]
+
+# `only-include` is load-bearing, and the reason is not obvious enough to leave implicit.
+#
+# `.claude/skills/<name>` are DIRECTORY symlinks into `openloops/data/skills/` -- the
+# bridge that makes the skills load for anyone working in this repo. Hatchling's
+# `safe_walk` dedupes directories by (st_dev, st_ino) while following links, and
+# `.claude` sorts before `openloops`: it reaches the real skill directories through the
+# bridge first, records their inodes, and then PRUNES them when the walk arrives at them
+# for real. The result is an sdist with no skills in it -- and since `uv build` (what CI
+# runs) builds the wheel FROM the sdist, the published wheel has none either.
+#
+# `exclude` does not fix it: the sdist builder still descends `.claude` to filter it at
+# yield time, so the inodes are still recorded. `only-include` routes through
+# `recurse_explicit_files`, which never enters `.claude` at all.
+#
+# Measured 2026-08-27: without this, `unzip -l` on the release wheel shows the agent
+# (a FILE symlink -- safe_walk only dedupes directories) and neither skill.
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "openloops",
+    "tests",
+    ".github",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+exclude = [
+    "**/*.ipynb",
+    ".git",
+    ".venv",
+    "build",
+    "dist",
+    "tests",
+    "examples",
+    "scrap",
+]
+
+[tool.ruff.lint]
+select = ["D100"]
+ignore = ["D203", "E501", "B905"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/*" = ["D"]
+"**/examples/*" = ["D"]
+"**/scrap/*" = ["D"]
+
+[tool.pyright]
+# Not part of CI: run `uvx --with . pyright` (add `--with fastapi --with correspond` for the
+# optional extras) to see what a type checker makes of the package. The completeness score
+# of the public API is `pyright --verifytypes openloops` on a copy that has a py.typed.
+include = ["openloops"]
+exclude = ["**/tests", "**/scrap", "**/examples"]
+typeCheckingMode = "basic"
+pythonVersion = "3.10"
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+testpaths = ["tests", "openloops"]
+doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]
+
+[tool.wads.ci]
+project_name = "openloops"
+
+[tool.wads.ci.testing]
+python_versions = ["3.10", "3.12"]
+
+# The notices contract test (tests/test_remind_notices.py, #135) runs only with notices.
+[tool.wads.ci.install]
+extras = ["notices"]

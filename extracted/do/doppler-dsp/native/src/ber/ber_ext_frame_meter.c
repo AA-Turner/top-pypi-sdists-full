@@ -73,6 +73,8 @@ FrameMeterObj_init (FrameMeterObject *self, PyObject *args, PyObject *kwds)
   self->handle         = dp_frame_meter_create (target_errors, conf);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError, "conf must lie in (0, 1)");
       return -1;
     }
@@ -84,7 +86,7 @@ FrameMeterObj_reset (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   dp_frame_meter_reset (self->handle);
@@ -96,7 +98,7 @@ FrameMeterObj_add (FrameMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "sync_ok", "crc", NULL };
@@ -106,7 +108,7 @@ FrameMeterObj_add (FrameMeterObject *self, PyObject *args, PyObject *kwds)
     return NULL;
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   dp_frame_meter_add (self->handle, sync_ok, crc);
@@ -125,7 +127,7 @@ static PyStructSequence_Field FrameMeterObj_fer_fields[] = {
   { NULL, NULL },
 };
 static PyStructSequence_Desc FrameMeterObj_fer_desc
-    = { "doppler.ber.BerInterval",
+    = { "doppler.ber.RateInterval",
         "Error-rate point estimate with a Gamma/chi-square confidence "
         "interval. Assert on `lo`, never `p_hat`.",
         FrameMeterObj_fer_fields, 7 };
@@ -136,7 +138,7 @@ FrameMeterObj_fer (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   if (!FrameMeterObj_fer_type)
@@ -148,11 +150,11 @@ FrameMeterObj_fer (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
-  dp_ber_interval_t _r = dp_frame_meter_fer (self->handle);
-  PyObject         *_o = PyStructSequence_New (FrameMeterObj_fer_type);
+  dp_rate_interval_t _r = dp_frame_meter_fer (self->handle);
+  PyObject          *_o = PyStructSequence_New (FrameMeterObj_fer_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -179,7 +181,7 @@ static PyStructSequence_Field FrameMeterObj_sync_miss_fields[] = {
   { NULL, NULL },
 };
 static PyStructSequence_Desc FrameMeterObj_sync_miss_desc
-    = { "doppler.ber.BerInterval",
+    = { "doppler.ber.RateInterval",
         "Error-rate point estimate with a Gamma/chi-square confidence "
         "interval. Assert on `lo`, never `p_hat`.",
         FrameMeterObj_sync_miss_fields, 7 };
@@ -190,7 +192,7 @@ FrameMeterObj_sync_miss (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   if (!FrameMeterObj_sync_miss_type)
@@ -202,11 +204,11 @@ FrameMeterObj_sync_miss (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
-  dp_ber_interval_t _r = dp_frame_meter_sync_miss (self->handle);
-  PyObject         *_o = PyStructSequence_New (FrameMeterObj_sync_miss_type);
+  dp_rate_interval_t _r = dp_frame_meter_sync_miss (self->handle);
+  PyObject          *_o = PyStructSequence_New (FrameMeterObj_sync_miss_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -227,7 +229,7 @@ FrameMeterObj_state_bytes (FrameMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_frame_meter_state_bytes (self->handle));
@@ -238,7 +240,7 @@ FrameMeterObj_get_state (FrameMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   size_t    _n = dp_frame_meter_state_bytes (self->handle);
@@ -254,7 +256,7 @@ FrameMeterObj_set_state (FrameMeterObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -262,10 +264,14 @@ FrameMeterObj_set_state (FrameMeterObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_frame_meter_state_bytes (self->handle))
+  size_t _need = dp_frame_meter_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_frame_meter_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -280,7 +286,7 @@ FrameMeter_getprop_frames (FrameMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -292,7 +298,7 @@ FrameMeter_getprop_sync_detected (FrameMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -304,7 +310,7 @@ FrameMeter_getprop_crc_passed (FrameMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -315,7 +321,7 @@ FrameMeter_getprop_errors (FrameMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -326,7 +332,7 @@ FrameMeter_getprop_enough (FrameMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "FrameMeter is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_frame_meter_get_enough (self->handle));
@@ -421,10 +427,11 @@ static PyMethodDef FrameMeterObj_methods[] = {
     "    statistic.\n"
     "crc : int\n"
     "    `dp_wfm_frame_desc_crc_ok()`'s return, passed straight through: 1\n"
-    "    pass, 0 fail, -1 the frame carries no CRC. A frame counts as an\n"
-    "    error when its sync was not detected, or when it was and the CRC\n"
-    "    failed. With `crc = -1` a detected frame counts as delivered,\n"
-    "    because nothing about it can be checked.\n"
+    "    pass, 0 fail, -1 the frame carries no CRC. From a\n"
+    "    dp_wfm_frame_check_t: `passed` when `units` is not 0, else -1. A\n"
+    "    frame counts as an error when its sync was not detected, or when it\n"
+    "    was and the CRC failed. With `crc = -1` a detected frame counts as\n"
+    "    delivered, because nothing about it can be checked.\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -437,9 +444,10 @@ static PyMethodDef FrameMeterObj_methods[] = {
     ">>> met.frames, met.sync_detected, met.crc_passed, met.errors\n"
     "(4, 3, 1, 2)\n" },
   { "fer", (PyCFunction)FrameMeterObj_fer, METH_NOARGS,
-    "fer() -> BerInterval record (p_hat, lo, hi, rel, conf, errors, symbols)\n"
+    "fer() -> RateInterval record (p_hat, lo, hi, rel, conf, errors, "
+    "symbols)\n"
     "\n"
-    "Frame error rate with its exact interval, as a BerInterval. Assert on "
+    "Frame error rate with its exact interval, as a RateInterval. Assert on "
     "`lo`, never on `p_hat`: comparing the lower limit against a spec is the "
     "form that cannot flake on counting noise. A frame that was never "
     "detected counts as an error -- a frame you did not detect is a frame you "
@@ -451,7 +459,7 @@ static PyMethodDef FrameMeterObj_methods[] = {
     "\n"
     "Returns\n"
     "-------\n"
-    "BerInterval\n"
+    "RateInterval\n"
     "    the rate with its exact interval.\n"
     "\n"
     "Examples\n"
@@ -466,10 +474,10 @@ static PyMethodDef FrameMeterObj_methods[] = {
     ">>> round(fer.p_hat, 3), fer.lo < fer.p_hat < fer.hi\n"
     "(0.158, True)\n" },
   { "sync_miss", (PyCFunction)FrameMeterObj_sync_miss, METH_NOARGS,
-    "sync_miss() -> BerInterval record (p_hat, lo, hi, rel, conf, errors, "
+    "sync_miss() -> RateInterval record (p_hat, lo, hi, rel, conf, errors, "
     "symbols)\n"
     "\n"
-    "Sync MISS rate with its exact interval, as a BerInterval. Reported as a "
+    "Sync MISS rate with its exact interval, as a RateInterval. Reported as a "
     "miss rather than a detection rate so it is an ERROR rate like every "
     "other number in this module and the same interval applies unchanged. "
     "This is what turns 'is this sync word long enough at this Es/N0' into a "
@@ -484,7 +492,7 @@ static PyMethodDef FrameMeterObj_methods[] = {
     "\n"
     "Returns\n"
     "-------\n"
-    "BerInterval\n"
+    "RateInterval\n"
     "    the miss rate with its exact interval.\n"
     "\n"
     "Examples\n"

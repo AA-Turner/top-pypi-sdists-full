@@ -1,0 +1,54 @@
+spec:
+  inputs:
+    template_name:
+      type: string
+      description: "The name of the job template."
+      default: ".pixi"
+    image:
+      type: string
+      description: "The Docker image to use for the job."
+      default: "ghcr.io/prefix-dev/pixi:latest"
+    cache_dir:
+      type: string
+      description: "The directory to use for caching."
+      default: ".cache/pixi"
+    pixi_color:
+      default: "always"
+      description: "Whether to use colour in pixi output."
+      options:
+        - "auto"
+        - "always"
+        - "never"
+      type: string
+
+---
+
+# The pixi workspace (environments and tasks) is defined in pyproject.toml,
+# so jobs just need to `pixi run --environment <name> <task>`.
+
+# Linux jobs: use the pixi image
+$[[ inputs.template_name ]]:
+  image: $[[ inputs.image ]]
+  variables:
+    DO_NOT_TRACK: 1
+    PIXI_CACHE_DIR: "${CI_PROJECT_DIR}/$[[ inputs.cache_dir ]]"
+    PIXI_COLOR: "$[[ inputs.pixi_color ]]"
+    PIXI_NO_TELEMETRY: 1
+
+# macOS jobs: install pixi first
+$[[ inputs.template_name ]]_install:
+  extends: $[[ inputs.template_name ]]
+  variables:
+    PIXI_HOME: "${CI_PROJECT_DIR}/.pixi"
+  before_script:
+    - curl -fsSL https://pixi.sh/install.sh | sh
+    - export PATH="${PIXI_HOME}/bin:${PATH}"
+
+# Windows jobs: install pixi first
+$[[ inputs.template_name ]]_install_win:
+  extends: $[[ inputs.template_name ]]
+  variables:
+    PIXI_HOME: "${CI_PROJECT_DIR}/.pixi"
+  before_script:
+    - powershell -ExecutionPolicy ByPass -c "irm -useb https://pixi.sh/install.ps1 | iex"
+    - $env:PATH += ";${env:PIXI_HOME}\bin"

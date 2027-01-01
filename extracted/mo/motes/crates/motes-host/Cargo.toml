@@ -1,0 +1,28 @@
+[package]
+name = "motes-host"
+description = "The glue the language bindings of the motes crate share: the mote a host-language behaviour is visiting, and the registered models, search and analysis as plain data. Not published."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["motes", "bindings"]
+categories = ["simulation"]
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+motes.workspace = true
+scoped-tls-hkt = "0.1.5"
+serde = { version = "1", features = ["derive"] }
+# `float_roundtrip` reads every double back to the bits it was written from, so a run's values and metrics cross a binding unchanged.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_path_to_error = "0.1.20"
+
+[dev-dependencies]
+motes-fixtures = { path = "../motes-fixtures" }

@@ -22,7 +22,12 @@ from .events import (
     render_server_events,
     render_server_surfaces,
 )
-from .folder_copy import LIVE, THREADS, TRACES, make_file_render
+from .first_visit import (
+    render_first_visit_typescript,
+    render_signup_sources_python,
+    render_signup_sources_typescript,
+)
+from .folder_copy import LIVE, THREADS, TIMELINE_IMPORT, make_file_render
 from .hardware_readings import render_hardware_readings_python, render_hardware_readings_typescript
 from .neutral import (
     find_unfinished_homes,
@@ -73,7 +78,7 @@ class Target:
 SOURCE_FOLDERS: dict[str, Callable[[], tuple]] = {
     "records/samples": list_sample_files,
     "records/*/ (word lists)": list_words_files,
-    **{copy.folder: copy.list_files for copy in (LIVE, TRACES, THREADS)},
+    **{copy.folder: copy.list_files for copy in (LIVE, TIMELINE_IMPORT, THREADS)},
 }
 
 TARGETS = (
@@ -97,6 +102,11 @@ TARGETS = (
     Target("agent/src/probe/analytics/generated/surfaces.py", render_agent_surfaces),
     Target("packages/analytics/src/generated/surfaces.ts", render_dashboard_surfaces),
     Target("dashboard/src/shared/generated/email-link.generated.ts", render_email_link_typescript),
+    # Where a browser first came from (analytics/first_visit.json): the dashboard's head script, the CLI's `--found-via`
+    # and the install pages that have an agent pass it.
+    Target("dashboard/src/shared/generated/first-visit.generated.ts", render_first_visit_typescript),
+    Target("agent/src/probe/generated/signup_sources.py", render_signup_sources_python),
+    Target("dashboard/src/shared/generated/signup-sources.generated.ts", render_signup_sources_typescript),
     Target("agent/src/probe/generated/client_messages.py", render_client_messages_stdlib),
     # The tap's own copy, beside its copy of `probe.foundation.server_messages` (it cannot import
     # probe). The hooks (Python 3.9) cannot load it: they mirror the two words they need.
@@ -126,8 +136,8 @@ TARGETS = (
     Target("agent/src/probe/generated/field_facts.py", render_field_facts_copy),
     # The live events contract for the SDK and CLI (rl-next W52): the same files, no TypeScript until the dashboard.
     *(Target(f"{LIVE.destination}/{name}", LIVE.make_render(name)) for name in LIVE.list_files()),
-    # The trace client protocol for `probe client check` (vespper-fixes PR8): the models the traces route validates with.
-    *(Target(f"{TRACES.destination}/{name}", TRACES.make_render(name)) for name in TRACES.list_files()),
+    # The Timeline import protocol for `probe client check` (vespper-fixes PR8): the models the Timeline import route validates with.
+    *(Target(f"{TIMELINE_IMPORT.destination}/{name}", TIMELINE_IMPORT.make_render(name)) for name in TIMELINE_IMPORT.list_files()),
     # Research threads for `client.threads` and the CLI: the same files.
     *(Target(f"{THREADS.destination}/{name}", THREADS.make_render(name)) for name in THREADS.list_files()),
     # One rule for valid text (D19): the SDK makes every sample string valid UTF-8 with the server's own helper.
@@ -138,6 +148,8 @@ TARGETS = (
     Target("agent/src/probe/generated/hold_reasons.py", make_file_render("hold_reasons.py")),
     # Whether a run's code can be rebuilt from git, in words (agent feedback D77): the run reads, the alert and the CLI.
     Target("agent/src/probe/generated/code_state.py", make_file_render("code_state.py")),
+    # How the Probe service asks for its chats' messages, and how long a silent chat counts as listening.
+    Target("agent/src/probe/generated/check_in.py", make_file_render("check_in.py")),
     # Which held output files are still held: `probe run check` and the server count them by one rule.
     Target("agent/src/probe/generated/held_outputs.py", make_file_render("held_outputs.py")),
 )

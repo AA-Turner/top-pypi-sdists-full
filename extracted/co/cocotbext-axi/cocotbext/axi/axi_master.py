@@ -95,6 +95,7 @@ class AxiReadRespCmd(NamedTuple):
     prot: AxiProt
     burst_list: List[int]
     event: Event
+    burst: AxiBurstType = AxiBurstType.INCR
 
 
 class AxiReadResp(NamedTuple):
@@ -299,7 +300,7 @@ class AxiMasterWrite(Region, Reset):
 
         if awid is None or awid < 0:
             awid = None
-        elif awid > self.id_count:
+        elif awid >= self.id_count:
             raise ValueError("Requested ID exceeds maximum ID allowed for ID signal width")
 
         burst = AxiBurstType(burst)
@@ -368,7 +369,7 @@ class AxiMasterWrite(Region, Reset):
 
         if awid is None or awid < 0:
             awid = None
-        elif awid > self.id_count:
+        elif awid >= self.id_count:
             raise ValueError("Requested ID exceeds maximum ID allowed for ID signal width")
 
         burst = AxiBurstType(burst)
@@ -420,12 +421,21 @@ class AxiMasterWrite(Region, Reset):
         await self.write_command_queue.put(cmd)
 
         await event.wait()
+
+        if event.data is None:
+            raise RuntimeError("Write operation aborted by reset")
+
         return event.data
 
     async def _write_wrapper(self, address, data, awid, burst, size,
             lock, cache, prot, qos, region, user, wuser, event):
-        event.set(await self.write(address, data, awid, burst, size,
-                lock, cache, prot, qos, region, user, wuser))
+        try:
+            event.set(await self.write(address, data, awid, burst, size,
+                    lock, cache, prot, qos, region, user, wuser))
+        except RuntimeError:
+            # aborted by reset; deliver None so waiters on the returned event
+            # are not left hanging
+            event.set(None)
 
     def _handle_reset(self, state):
         if state:
@@ -485,6 +495,13 @@ class AxiMasterWrite(Region, Reset):
 
             cycles = (len(cmd.data) + (cmd.address % num_bytes) + num_bytes-1) // num_bytes
 
+            if cmd.burst == AxiBurstType.WRAP:
+                # WRAP burst beat addresses wrap within an aligned region sized
+                # by the total transfer, per the AXI specification
+                wrap_total = num_bytes*cycles
+                wrap_lower = (cmd.address // wrap_total) * wrap_total
+                wrap_upper = wrap_lower + wrap_total
+
             cur_addr = cmd.address
             offset = 0
             cycle_offset = aligned_addr-word_addr
@@ -513,7 +530,14 @@ class AxiMasterWrite(Region, Reset):
                 if k == 0:
                     start = start_offset
                 if k == cycles-1:
-                    stop = end_offset
+                    if cmd.burst in (AxiBurstType.WRAP, AxiBurstType.FIXED):
+                        # the final beat carries only the remaining data bytes;
+                        # its lane position follows the beat address, which for
+                        # these burst types does not advance linearly with the
+                        # data offset, so the linear end offset does not apply
+                        stop = min(stop, cycle_offset + (len(cmd.data) - offset))
+                    else:
+                        stop = end_offset
 
                 strb = (self.strb_mask << start) & self.strb_mask & (self.strb_mask >> (self.byte_lanes - stop))
 
@@ -574,11 +598,22 @@ class AxiMasterWrite(Region, Reset):
 
                 if cmd.burst == AxiBurstType.FIXED:
                     cur_addr = cmd.address
+                elif cmd.burst == AxiBurstType.WRAP:
+                    if k == 0:
+                        cur_addr = aligned_addr + num_bytes
+                    else:
+                        cur_addr += num_bytes
+
+                    if cur_addr == wrap_upper:
+                        cur_addr = wrap_lower
                 elif k == 0:
                     cur_addr = aligned_addr + num_bytes
                 else:
                     cur_addr += num_bytes
-                cycle_offset = (cycle_offset + num_bytes) % self.byte_lanes
+
+                # lane position follows the actual beat address; for WRAP bursts
+                # this differs from a simple linear increment after the wrap point
+                cycle_offset = (cur_addr - word_addr) % self.byte_lanes
 
             resp_cmd = AxiWriteRespCmd(cmd.address, len(cmd.data), cmd.size, cycles, cmd.prot, burst_list, cmd.event)
             self.tag_context_manager.start_cmd(awid, resp_cmd)
@@ -607,8 +642,9 @@ class AxiMasterWrite(Region, Reset):
             burst_resp = AxiResp(int(getattr(b, 'bresp', AxiResp.OKAY)))
             burst_user = int(getattr(b, 'buser', 0))
 
-            if burst_resp != AxiResp.OKAY:
-                resp = burst_resp
+            # retain the most severe response across the command's bursts so a
+            # later successful or lesser one cannot mask an earlier error
+            resp = AxiResp(max(int(resp), int(burst_resp)))
 
             if burst_user is not None:
                 user.append(burst_user)
@@ -734,7 +770,7 @@ class AxiMasterRead(Region, Reset):
 
         if arid is None or arid < 0:
             arid = None
-        elif arid > self.id_count:
+        elif arid >= self.id_count:
             raise ValueError("Requested ID exceeds maximum ID allowed for ID signal width")
 
         burst = AxiBurstType(burst)
@@ -791,7 +827,7 @@ class AxiMasterRead(Region, Reset):
 
         if arid is None or arid < 0:
             arid = None
-        elif arid > self.id_count:
+        elif arid >= self.id_count:
             raise ValueError("Requested ID exceeds maximum ID allowed for ID signal width")
 
         burst = AxiBurstType(burst)
@@ -831,12 +867,21 @@ class AxiMasterRead(Region, Reset):
         await self.read_command_queue.put(cmd)
 
         await event.wait()
+
+        if event.data is None:
+            raise RuntimeError("Read operation aborted by reset")
+
         return event.data
 
     async def _read_wrapper(self, address, length, arid, burst, size,
             lock, cache, prot, qos, region, user, event):
-        event.set(await self.read(address, length, arid, burst, size,
-                lock, cache, prot, qos, region, user))
+        try:
+            event.set(await self.read(address, length, arid, burst, size,
+                    lock, cache, prot, qos, region, user))
+        except RuntimeError:
+            # aborted by reset; deliver None so waiters on the returned event
+            # are not left hanging
+            event.set(None)
 
     def _handle_reset(self, state):
         if state:
@@ -945,7 +990,7 @@ class AxiMasterRead(Region, Reset):
                 else:
                     cur_addr += num_bytes
 
-            resp_cmd = AxiReadRespCmd(cmd.address, cmd.length, cmd.size, cycles, cmd.prot, burst_list, cmd.event)
+            resp_cmd = AxiReadRespCmd(cmd.address, cmd.length, cmd.size, cycles, cmd.prot, burst_list, cmd.event, cmd.burst)
             self.tag_context_manager.start_cmd(arid, resp_cmd)
 
             self.current_read_command = None
@@ -971,6 +1016,17 @@ class AxiMasterRead(Region, Reset):
         start_offset = cmd.address % self.byte_lanes
 
         cycle_offset = aligned_addr - word_addr
+
+        # track beat addresses so lane positions can be derived from them;
+        # WRAP burst addresses wrap within an aligned region sized by the
+        # total transfer, per the AXI specification
+        cur_addr = cmd.address
+
+        if cmd.burst == AxiBurstType.WRAP:
+            wrap_total = num_bytes*sum(cmd.burst_list)
+            wrap_lower = (cmd.address // wrap_total) * wrap_total
+            wrap_upper = wrap_lower + wrap_total
+
         data = bytearray()
 
         resp = AxiResp.OKAY
@@ -993,8 +1049,9 @@ class AxiMasterRead(Region, Reset):
                 cycle_resp = AxiResp(int(getattr(r, "rresp", AxiResp.OKAY)))
                 cycle_user = int(getattr(r, "ruser", 0))
 
-                if cycle_resp != AxiResp.OKAY:
-                    resp = cycle_resp
+                # retain the most severe response across the command's beats so
+                # a later successful or lesser one cannot mask an earlier error
+                resp = AxiResp(max(int(resp), int(cycle_resp)))
 
                 if cycle_user is not None:
                     user.append(cycle_user)
@@ -1008,7 +1065,24 @@ class AxiMasterRead(Region, Reset):
                 for j in range(start, stop):
                     data.append((cycle_data >> j*8) & 0xff)
 
-                cycle_offset = (cycle_offset + num_bytes) % self.byte_lanes
+                if cmd.burst == AxiBurstType.FIXED:
+                    cur_addr = cmd.address
+                elif cmd.burst == AxiBurstType.WRAP:
+                    if first:
+                        cur_addr = aligned_addr + num_bytes
+                    else:
+                        cur_addr += num_bytes
+
+                    if cur_addr == wrap_upper:
+                        cur_addr = wrap_lower
+                elif first:
+                    cur_addr = aligned_addr + num_bytes
+                else:
+                    cur_addr += num_bytes
+
+                # lane position follows the actual beat address; for WRAP bursts
+                # this differs from a simple linear increment after the wrap point
+                cycle_offset = (cur_addr - word_addr) % self.byte_lanes
 
                 first = False
 

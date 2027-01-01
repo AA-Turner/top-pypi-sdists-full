@@ -1,0 +1,215 @@
+from datetime import date, datetime
+from decimal import Decimal
+from fintekkers.wrappers.models.util.fintekkers_uuid import FintekkersUuid
+from google.protobuf.any_pb2 import Any
+
+from fintekkers.models.position.field_pb2 import FieldProto
+from fintekkers.models.position.position_filter_pb2 import PositionFilterProto
+from fintekkers.models.position.position_util_pb2 import FieldMapEntry
+from fintekkers.models.security.coupon_frequency_pb2 import NO_COUPON, SEMIANNUALLY
+from fintekkers.models.security.coupon_type_pb2 import FIXED, FLOAT, ZERO
+from fintekkers.models.security.identifier.identifier_pb2 import IdentifierProto
+from fintekkers.models.security.identifier.identifier_type_pb2 import CUSIP
+from fintekkers.models.security.security_pb2 import (
+    SecurityProto,
+    BondDetailsProto,
+    TipsExtensionProto,
+    FrnExtensionProto,
+)
+from fintekkers.models.security.security_quantity_type_pb2 import ORIGINAL_FACE_VALUE
+from fintekkers.models.security.product_type_pb2 import (
+    TREASURY_NOTE,
+    TREASURY_FRN,
+    TIPS,
+    ProductTypeProto,
+)
+from fintekkers.models.util.local_timestamp_pb2 import LocalTimestampProto
+from fintekkers.models.util.uuid_pb2 import UUIDProto
+from fintekkers.models.util.object_type_pb2 import ObjectTypeProto
+from fintekkers.wrappers.util.object_types import stamp
+
+from fintekkers.models.security.bond.issuance_pb2 import IssuanceProto
+
+from fintekkers.requests.security.create_security_request_pb2 import (
+    CreateSecurityRequestProto,
+)
+from fintekkers.requests.security.query_security_request_pb2 import (
+    QuerySecurityRequestProto,
+)
+
+from fintekkers.wrappers.models.security.security import Security
+from fintekkers.wrappers.models.util.date_utils import _new_york_midnight, get_date_proto
+from fintekkers.wrappers.models.util.local_timestamp import from_instant
+from fintekkers.wrappers.models.util.serialization import ProtoSerializationUtil
+
+
+class CreateSecurityRequest:
+    @staticmethod
+    def create_ust_security_request(
+        cusip: str,
+        cash_security: SecurityProto,
+        product_type: ProductTypeProto = ProductTypeProto.TREASURY_NOTE,
+        coupon_rate: "Decimal | int" = Decimal(0),
+        spread: "Decimal | int" = Decimal(0),
+        face_value: "Decimal | int" = Decimal(0),
+        issue_date: date = date.today(),
+        dated_date: date = date.today(),
+        maturity_date: date = date.today(),
+        post_auction_outstanding_quantity: "Decimal | int" = Decimal(0),
+        auction_total_accepted: "Decimal | int" = Decimal(0),
+        auction_announcement_date: date = None,
+    ):
+        """
+        Creates a request to create a security representing a US treasury (bills, notes and bonds)
+
+            Parameters:
+                    Parameters are already in protos, see type hints. Post auction quantity refers to the
+                    amount of the security that existed after the auction of this security (for re-issues).
+                    Total accepted refers to the amount of bond that was sold at the auction.
+
+            Returns:
+                    request (CreateSecurityRequest): A request wrapper, with the fields attached
+        """
+        id = stamp(IdentifierProto(identifier_type=CUSIP, identifier_value=cusip), ObjectTypeProto.OBJECT_TYPE_IDENTIFIER)
+
+        # Initialize default coupon settings
+        coupon_frequency = SEMIANNUALLY
+        coupon_type = FIXED
+
+        # Calculate time to maturity for zero-coupon detection
+        time_to_maturity = maturity_date - issue_date
+        days_to_maturity = time_to_maturity.days
+
+        # Configure coupon settings based on security type parameter
+        # Note: The security_type parameter is used here (not overwritten)
+        if product_type == TIPS:
+            # TIPS are inflation-indexed bonds, typically with fixed coupon
+            coupon_type = FIXED
+        elif product_type == TREASURY_FRN:
+            # Floating Rate Notes use floating coupon with spread
+            coupon_type = FLOAT
+            coupon_rate = spread
+        elif product_type == TREASURY_NOTE:
+            # Check for zero-coupon conditions
+            if days_to_maturity <= 365:
+                # Treasury Bills: maturity <= 1 year are always zero-coupon
+                coupon_type = ZERO
+                coupon_frequency = NO_COUPON
+                # coupon_rate = 0.0  # Ensure rate is zero
+                # TODO: Decide how to model zero coupon bonds
+
+        issue_date_proto = get_date_proto(issue_date)
+        dated_date_proto = get_date_proto(dated_date) if dated_date != None else None
+        maturity_date_proto = get_date_proto(maturity_date)
+
+        # The issue date's midnight in New York, whatever the host zone (LM-712).
+        issue_stamp = from_instant(_new_york_midnight(issue_date))
+
+        issuance_list = []
+
+        if auction_announcement_date is not None:
+            issuance = stamp(IssuanceProto(
+                as_of=issue_stamp,
+                auction_announcement_date=ProtoSerializationUtil.serialize(
+                    auction_announcement_date
+                ),
+                total_accepted=ProtoSerializationUtil.serialize(auction_total_accepted),
+                post_auction_outstanding_quantity=ProtoSerializationUtil.serialize(
+                    post_auction_outstanding_quantity
+                ),
+            ), ObjectTypeProto.OBJECT_TYPE_ISSUANCE)
+            issuance_list.append(issuance)
+
+        coupon_rate_proto = ProtoSerializationUtil.serialize(coupon_rate)
+        face_value_proto = ProtoSerializationUtil.serialize(face_value)
+
+        # Bond fields live in bond_details; subtype extras in
+        # tips_extension / frn_extension.
+        security_proto: SecurityProto = stamp(SecurityProto(
+            as_of=issue_stamp,
+            uuid=UUIDProto(raw_uuid=FintekkersUuid.new_uuid().as_bytes()),
+            issuer_name="US Government",
+            identifiers=[id],
+            product_type=product_type,
+            quantity_type=ORIGINAL_FACE_VALUE,
+            settlement_currency=cash_security,
+            asset_class="Fixed Income",
+        ), ObjectTypeProto.OBJECT_TYPE_SECURITY)
+
+        bond_base_kwargs = dict(
+            coupon_rate=coupon_rate_proto,
+            coupon_type=coupon_type,
+            coupon_frequency=coupon_frequency,
+            face_value=face_value_proto,
+            issue_date=issue_date_proto,
+            dated_date=dated_date_proto,
+            maturity_date=maturity_date_proto,
+            issuance_info=issuance_list,
+        )
+
+        if product_type in (TREASURY_NOTE, TIPS, TREASURY_FRN):
+            security_proto.bond_details.CopyFrom(BondDetailsProto(**bond_base_kwargs))
+
+        if product_type == TREASURY_FRN:
+            security_proto.frn_extension.CopyFrom(FrnExtensionProto(
+                spread=ProtoSerializationUtil.serialize(spread),
+            ))
+
+        security = Security(security_proto)
+
+        return CreateSecurityRequest.create_or_update_request(security)
+
+    @staticmethod
+    def create_or_update_request(security: Security):
+        proto: CreateSecurityRequestProto = stamp(CreateSecurityRequestProto(
+            security_input=security.proto
+        ), ObjectTypeProto.OBJECT_TYPE_CREATE_SECURITY_REQUEST)
+
+        return CreateSecurityRequest(proto=proto)
+
+    def __init__(self, proto: CreateSecurityRequestProto):
+        self.proto = proto
+
+
+class QuerySecurityRequest:
+    @staticmethod
+    def create_query_request(fields: dict):
+        """
+        Returns a query request from a dict of field/values
+
+                Parameters:
+                        fields (dict): A dictionary of fields with values
+
+                Returns:
+                        request (QuerySecurityRequest): A request wrapper, with the fields attached. It assumes that all filters are an equals operation
+        """
+
+        filters = []
+
+        for field in fields:
+            field: FieldProto
+
+            field_value = fields[field]
+
+            if isinstance(field_value, str):
+                entry = FieldMapEntry(field=field, string_value=field_value)
+            else:
+                packed_value: Any = Any()
+                packed_value.Pack(msg=field_value)
+                entry = FieldMapEntry(field=field, field_value_packed=packed_value)
+
+            filters.append(entry)
+
+        as_of_proto: LocalTimestampProto = ProtoSerializationUtil.serialize(
+            datetime.now()
+        )
+
+        request: QuerySecurityRequestProto = stamp(QuerySecurityRequestProto(
+            search_security_input=stamp(PositionFilterProto(filters=filters), ObjectTypeProto.OBJECT_TYPE_POSITION_FILTER),
+            as_of=as_of_proto,
+        ), ObjectTypeProto.OBJECT_TYPE_QUERY_SECURITY_REQUEST)
+
+        return QuerySecurityRequest(proto=request)
+
+    def __init__(self, proto: CreateSecurityRequestProto):
+        self.proto = proto

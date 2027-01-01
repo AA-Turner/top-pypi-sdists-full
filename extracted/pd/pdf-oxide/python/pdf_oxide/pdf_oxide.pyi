@@ -778,6 +778,7 @@ class PdfDocument:
         exclude_layers: list[str] | None = None,
         exclude_inks: list[str] | None = None,
         reading_order: str | None = None,
+        use_to_unicode: bool = True,
     ) -> list:
         """
         Extract low-level characters.
@@ -790,6 +791,11 @@ class PdfDocument:
         reading_order (str, optional): ``"top_to_bottom"`` (default) or
         ``"content_stream"``, the order the page draws the characters in
         (each character's ``sequence``)
+        use_to_unicode (bool, optional): Default ``True``. With ``False`` every
+        font is read as one that has no ``/ToUnicode``: by its encoding and
+        by the tables of its own program. It is for a file whose
+        ``/ToUnicode`` is known to be wrong; where the map is right, the
+        text read without it is poorer.
         """
 
     def extract_words(
@@ -1299,8 +1305,8 @@ class PdfDocument:
         Destructively apply all queued redactions (true content removal,
         ISO 32000-1:2008 §12.5.6.23) and return a report dict.
 
-        Raises ``RuntimeError`` if content uses a composite/Type0 font
-        (refused rather than risk a silent under-redaction).
+        Raises ``RuntimeError`` where the font of some text does not tell where
+        it stands (refused rather than risk a silent under-redaction).
         """
 
     def sanitize_document(
@@ -1527,9 +1533,10 @@ class PdfDocument:
 
     def has_text_layer(self, page: int) -> bool:
         """
-        Python wrapper: returns True if the page has a
-        text layer; False for image-only / genuinely-empty pages.
-        Callers route image-only pages to OCR.
+        Python wrapper: returns True if the content of the page has text that
+        extraction gives, the invisible text over a scan included; False for a
+        page that is an image, is empty, or whose text objects show nothing.
+        Callers route such pages to OCR.
         """
 
     def permissions(self) -> t.Any:

@@ -1,0 +1,45 @@
+Metadata-Version: 2.5
+Name: olyzon-sdk
+Version: 0.66.0
+Summary: The olyzon.ai platform SDK: every Olyzon API, each call signed with a DPoP-bound session.
+Project-URL: Homepage, https://docs.prod.olyzon.ai
+License-Expression: MIT
+License-File: LICENSE
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Typing :: Typed
+Requires-Python: >=3.11
+Requires-Dist: anyio>=4.10
+Requires-Dist: attrs>=22.2.0
+Requires-Dist: cryptography>=44
+Requires-Dist: httpx2<3,>=2.16
+Requires-Dist: python-dateutil>=2.8.0
+Description-Content-Type: text/markdown
+
+# olyzon-sdk
+
+The olyzon.ai platform SDK for Python: every Olyzon API, generated from the OpenAPI documents the services serve, each call signed with a DPoP-bound Olyzon session.
+
+```sh
+pip install olyzon-sdk
+```
+
+```python
+import olyzon
+
+client = olyzon.Client(
+    region="us"
+)  # OLYZON_API_KEY + OLYZON_ORG_ID, or a profile in ~/.config/olyzon
+me = client.sts.get_caller_identity()
+
+async with olyzon.AsyncClient(region="us") as client:
+    me = await client.sts.get_caller_identity()
+```
+
+Python 3.11 or later. Documentation: https://docs.prod.olyzon.ai
+
+Staging builds (`X.Y.Z.devN`, generated from staging's APIs and calling staging by default) are prereleases: `pip install --pre olyzon-sdk`. Their documentation: https://docs.stg.olyzon.ai

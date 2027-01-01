@@ -19,6 +19,7 @@ from tracebloc.utils.constants import (
     SCIKIT_SURVIVAL_FRAMEWORK,
     SKLEARN_FRAMEWORK,
 )
+from tracebloc.utils.pickled_weights import load_fitted_weights
 from tracebloc.utils.torch_safe_globals import allowed_names, safe_globals
 
 # Pickle-based frameworks whose weights stay pickle (Phase 2) but may arrive as
@@ -212,10 +213,9 @@ def stage_pretrained_weights(weights_path: str, destination_path: str, framework
     elif not is_safetensors and framework in _PICKLE_FRAMEWORKS and (
         weights_ext == ".joblib"
     ):
-        import joblib  # pyright: ignore[reportMissingTypeStubs] - may compress; re-dump as plain pickle
-
+        fitted = load_fitted_weights(weights_path)  # may be compressed; re-dump as plain pickle
         with open(destination_path, "wb") as f:
-            pickle.dump(joblib.load(weights_path), f)  # pyright: ignore[reportUnknownMemberType]
+            pickle.dump(fitted, f)
     elif not is_safetensors:
         shutil.copy2(weights_path, destination_path)  # canonical legacy artifact
     elif framework == PYTORCH_FRAMEWORK:
@@ -313,12 +313,17 @@ def read_seed_excluded_prefixes(model_path: WeightsPath | None) -> tuple[str, ..
             )
         return ()
     for node in tree.body:
-        if not isinstance(node, ast.Assign):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            # A bare annotation (no value) binds nothing, so it declares nothing.
             continue
-        for target in node.targets:
+        for target in targets:
             if isinstance(target, ast.Name) and target.id == SEED_EXCLUDED_CONSTANT:
                 try:
-                    declared = ast.literal_eval(node.value)
+                    declared = ast.literal_eval(value)
                 except (ValueError, TypeError, MemoryError, RecursionError):
                     # The engine's four (``core/cycle/seed_contract.py``): a
                     # well-formed literal that cannot be built, such as

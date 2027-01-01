@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -23,12 +23,14 @@ except ImportError:
     from httplib import responses as _HTTP_RESPONSES
 
 try:
-    from urllib.parse import quote, urljoin, urlsplit
+    from urllib.parse import quote, unquote, urljoin, urlsplit
 except ImportError:
-    from urllib import quote
+    from urllib import quote, unquote
     from urlparse import urljoin, urlsplit
 
 from email.message import Message as _Message
+
+from lib.request.ntlm import _mergeCookies
 
 REDIRECT_CODES = (301, 302, 303, 307, 308)
 
@@ -707,7 +709,7 @@ def _normalize_request_headers(headers, body):
     connection_tokens = set()
     for key, value in _iter_header_items(headers):
         name = _as_bytes(key).lower()
-        val = _as_bytes(value)
+        val = _as_bytes(value).strip(b" \t")  # Note: surrounding whitespace is not part of the value (while being a protocol error in HTTP/2)
         if name.startswith(b":"):
             raise H2ProtocolError("callers may not inject HTTP/2 pseudo-fields")
         _validate_regular_name(name)
@@ -753,7 +755,7 @@ def _request_header_list(method, path, authority, headers, body):
     _validate_method(method)
     if not authority:
         raise H2ProtocolError("authority is required")
-    _validate_pseudo_value(":authority", authority)
+    _validate_field_value(authority)  # Note: may carry a (Host header) payload
     if method == b"CONNECT":
         request = [(b":method", method), (b":authority", authority)]
     else:
@@ -940,7 +942,7 @@ class _H2Connection(object):
         try:
             selected = getattr(self.sock, "selected_alpn_protocol", lambda: None)()
             if selected != "h2":
-                raise H2Error("server did not negotiate h2 (ALPN=%r)" % selected)
+                raise H2Error("server did not negotiate HTTP/2 (ALPN '%s')" % selected)
             tls_version = getattr(self.sock, "version", lambda: None)()
             if tls_version not in ("TLSv1.2", "TLSv1.3"):
                 raise H2Error("HTTP/2 requires TLS 1.2 or newer (negotiated %r)" % tls_version)
@@ -1470,15 +1472,6 @@ def _pooledExchange(host, port, proxy, method, path, authority, headers, body, t
     return result
 
 
-def h2_request(host, port=443, method="GET", path="/", authority=None, headers=None, body=None,
-               timeout=30, proxy=None, verify=False, ssl_context=None):
-    conn = _H2Connection(host, port, proxy, timeout, verify=verify, ssl_context=ssl_context)
-    try:
-        return conn.exchange(method, path, authority or _authority_for_host(host, port), headers, body, timeout)
-    finally:
-        conn.close()
-
-
 class H2Response(object):
     """A small urllib-response-compatible wrapper for a buffered HTTP/2 response."""
 
@@ -1487,6 +1480,7 @@ class H2Response(object):
         self.code = self.status = status
         self.msg = _HTTP_RESPONSES.get(status, "")
         self.http_version = "HTTP/2.0"
+        self.history = []
         self._body = body
         self._offset = 0
         self._info = _Message()
@@ -1567,12 +1561,16 @@ def proxy_tuple(proxy, cred=None):
     ('127.0.0.1', 8080, None)
     >>> proxy_tuple("127.0.0.1")
     ('127.0.0.1', 8080, None)
+    >>> proxy_tuple("http://foo:b%40r@127.0.0.1:8080")
+    ('127.0.0.1', 8080, 'foo:b@r')
     """
     if not proxy:
         return None
     parts = urlsplit(proxy if "://" in proxy else "http://%s" % proxy)
     if (parts.scheme or "").lower().startswith("socks"):
         raise ValueError("native HTTP/2 client does not support SOCKS proxies")
+    if not cred and parts.username is not None:
+        cred = "%s:%s" % (unquote(parts.username), unquote(parts.password or ""))
     return (parts.hostname, parts.port or 8080, cred or None)
 
 
@@ -1581,6 +1579,7 @@ def open_url(url, method="GET", headers=None, body=None, timeout=30, follow_redi
     req_headers = headers or {}
     current_method = method
     current_body = body
+    history = []
 
     for redirect_count in range(max_redirects + 1):
         parts = urlsplit(url)
@@ -1593,13 +1592,17 @@ def open_url(url, method="GET", headers=None, body=None, timeout=30, follow_redi
         path = _quote_target_component(parts.path or "/", "/%:@!$&'()*+,;=-._~")
         if parts.query:
             path += "?" + _quote_target_component(parts.query, "/?%:@!$&'()*+,;=-._~")
-        authority = _authority_for_host(host, port)
+        # Note: explicit Host header value (e.g. option '--host' or its payload) is valid only for the initial location
+        authority = next((value for key, value in _iter_header_items(req_headers) if _as_bytes(key).lower() == b"host" and value and not redirect_count), None)
+        authority = _as_bytes(authority).strip() if authority else _authority_for_host(host, port)
         status, response_headers, response_body = _pooledExchange(
             host, port, proxy, current_method, path, authority,
             req_headers, current_body, timeout, verify=verify, ssl_context=ssl_context
         )
+        response = H2Response(url, status, response_headers, response_body)
+        response.history = history
         if not (follow_redirects and status in REDIRECT_CODES):
-            return H2Response(url, status, response_headers, response_body)
+            return response
 
         location = None
         for name, value in response_headers or []:
@@ -1607,7 +1610,7 @@ def open_url(url, method="GET", headers=None, body=None, timeout=30, follow_redi
                 location = value.decode("latin-1") if isinstance(value, bytes) else value
                 break
         if not location:
-            return H2Response(url, status, response_headers, response_body)
+            return response
         if redirect_count == max_redirects:
             break
 
@@ -1617,6 +1620,11 @@ def open_url(url, method="GET", headers=None, body=None, timeout=30, follow_redi
         if _origin_tuple(old_parts) != _origin_tuple(new_parts):
             req_headers = _headers_without(req_headers, _SENSITIVE_REDIRECT_FIELDS.union(_as_bytes(_).lower() for _ in sensitive_headers))
 
+        elif response.info().get_all("Set-Cookie"):  # Note: cookies are going along with the redirect (e.g. session one after a login)
+            cookie = b"; ".join(_as_bytes(value) for key, value in _iter_header_items(req_headers) if _as_bytes(key).lower() == b"cookie")
+            req_headers = _headers_without(req_headers, (b"cookie",)) + [("Cookie", _mergeCookies(cookie, response.info().get_all("Set-Cookie")))]
+
+        history = history + [response]
         method_bytes = _as_bytes(current_method)
         change_to_get = status == 303 and method_bytes != b"HEAD"
         change_to_get = change_to_get or (status in (301, 302) and method_bytes == b"POST")

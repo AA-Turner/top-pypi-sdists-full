@@ -35,21 +35,30 @@ ones -- not another doppler path that could share the same mistake.
 
 from __future__ import annotations
 
+import binascii
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from doppler.ccsds import asm_bits
+from doppler.examples.ccsds_uplink_demo import describe_uplink
 from doppler.tests._repo import repo_root
 from doppler.tests._validation_common import Report, cli
 from doppler.wfm import (
+    STAGE_CONV,
     STAGE_CRC16,
+    STAGE_INTERLEAVE,
     STAGE_RANDOMISE,
     STAGE_RS,
     STAGE_USER,
+    Ccsds415Frame,
+    Composer,
     FrameDesc,
+    Gold,
+    Segment,
     field_bits,
 )
 
@@ -103,9 +112,14 @@ class Data:
     cadu_asm_bits: int = 0
     cadu_stage_starts: list[int] = field(default_factory=list)
     cadu_skips_marker: bool = False
+    uplink_spans: list[tuple[int, int]] = field(default_factory=list)
+    uplink_ends_clear: bool = False
+    uplink_singles: int = 0
+    uplink_doubles_taken: int = -1
     flip_rows: list[list[str]] = field(default_factory=list)
     flips_all_caught: bool = False
     no_crc_is_minus_one: bool = False
+    noise_never_passes: bool = False
     seq_rows: list[list[str]] = field(default_factory=list)
     dotted_starts_high: bool = False
     pn_is_maximal: bool = False
@@ -115,7 +129,19 @@ class Data:
     user_above_builtins: bool = False
     tiles_exactly: bool = False
     all_bits_binary: bool = False
+    code_last_right: bool = False
+    after_code_refused: bool = False
+    rate_needs_code: bool = False
+    rate_by_name: bool = False
+    counts_right: bool = False
+    count_under_crc: bool = False
+    count_refused: bool = False
     unreachable: list[str] = field(default_factory=list)
+    period_matches: bool = False
+    period_checks: bool = False
+    stream_matches: bool = False
+    read_unbuilt: bool = False
+    bits_refused: bool = False
 
 
 # ── 1. the object ────────────────────────────────────────────────────
@@ -126,8 +152,8 @@ def section_object() -> None:
         "`FrameDesc` is a frame as a DESCRIPTION -- an ordered list of "
         "fields, and a list of transforms each of which declares the span "
         "of fields it covers. The design is "
-        "[docs/design/frame-description.md]"
-        "(../../../../../../docs/design/frame-description.md); "
+        "[docs/design/frames.md]"
+        "(../../../../../../docs/design/frames.md); "
         "the API is `native/inc/doppler/wfm/wfm_frame.h`, certified in C by "
         "`native/tests/test_wfm_frame.c`. Neither is restated here."
     )
@@ -258,6 +284,60 @@ def measure_cadu(d: Data) -> None:
     R.md()
 
 
+def measure_uplink(d: Data) -> None:
+    R.md(
+        "**The coded uplink frame** of CCSDS 231.0-B-4 is another: a start "
+        "sequence, a frame with its CRC, the fill, the BCH code's bits and a "
+        "tail. This is the description of "
+        "`src/doppler/examples/ccsds_uplink_demo.py`, for 21 octets."
+    )
+    R.md()
+    frame = octets(21)
+    f = describe_uplink(frame)
+    names = ["CRC-16", "randomiser, `depth=3`", "BCH"]
+    spans = [(int(f.stage_first(s)), int(f.stage_bits(s))) for s in range(3)]
+    R.table(
+        ["stage", "first bit", "bits covered"],
+        [[names[i], str(a), str(b)] for i, (a, b) in enumerate(spans)],
+    )
+    sent = f.bits(1).copy()
+    start, words = spans[2][0], spans[2][1] // 64
+    d.uplink_spans = spans
+    d.uplink_ends_clear = (
+        np.packbits(sent[:start]).tobytes().hex() == "eb90"
+        and np.packbits(sent[start + 64 * words :]).tobytes().hex()
+        == "c5c5c5c5c5c5c579"
+    )
+    right = 0
+    for i in range(63):  # each position, in every codeword at once
+        got = sent.copy()
+        got[start + 64 * np.arange(words) + i] ^= 1
+        r = f.check(got)
+        back = f.deframe(got)[start : start + frame.size]
+        right += (
+            bool(r.passed)
+            and r.symbols == words
+            and bool((back == frame).all())
+        )
+    d.uplink_singles = right
+    taken = 0
+    for w in range(words):
+        for i in range(62):
+            got = sent.copy()
+            got[[start + 64 * w + i, start + 64 * w + 62]] ^= 1
+            taken += f.check(got).passed == 1
+    d.uplink_doubles_taken = taken
+    R.md(
+        f"The start sequence and the tail are in no cover. With one error in "
+        f"each of the {words} codewords the frame comes back at {right} of 63 "
+        f"positions, and with two in one codeword {taken} of {62 * words} "
+        "frames pass. The code by itself has "
+        "[its own report](../../../../coding/tests/validation/bch_codec/"
+        "results.md)."
+    )
+    R.md()
+
+
 def measure_check(d: Data) -> None:
     R.md("### 2.3 The check needs no payload truth")
     R.md()
@@ -296,7 +376,38 @@ def measure_check(d: Data) -> None:
     R.md()
     plain = plain_frame([1, 0, 1, 0], 4, crc=False)
     d.no_crc_is_minus_one = plain.crc_ok(np.asarray(plain.bits(1))) == -1
+    R.md(
+        "A stage that only masks or rearranges bits verifies nothing: "
+        "`check` undoes it and counts no units. Random bits, checked "
+        "against three descriptions of one frame:"
+    )
     R.md()
+    trials = 200
+    rng = np.random.default_rng(4223)
+    rows, clean_run = [], True
+    for name, kind, depth in (
+        ("randomizer only", STAGE_RANDOMISE, 1),
+        ("interleaver only", STAGE_INTERLEAVE, 4),
+        ("CRC", STAGE_CRC16, 1),
+    ):
+        g = FrameDesc()
+        g.add_field("sync", np.ones(16, np.uint8))
+        g.add_field("data", np.zeros(256, np.uint8))
+        if kind == STAGE_CRC16:
+            g.add_derived("crc", CRC_BITS)
+            g.add_stage_over(kind, "data", "crc")
+        else:
+            g.add_stage(kind, first_field=1, n_fields=1, depth=depth)
+        g.build()
+        noise = rng.integers(0, 2, (trials, int(g.nbits)), dtype=np.uint8)
+        seen = [g.check(row) for row in noise]
+        passed = sum(v.passed for v in seen)
+        units = seen[0].units
+        clean_run = clean_run and passed == 0
+        clean_run = clean_run and units == (1 if kind == STAGE_CRC16 else 0)
+        rows.append([name, str(units), f"{passed} of {trials}"])
+    d.noise_never_passes = clean_run
+    R.table(["stages", "units", "random frames passed"], rows)
 
 
 def measure_sequences(d: Data) -> None:
@@ -412,7 +523,7 @@ def measure_extension(d: Data) -> None:
         "never a silent skip -- and it is the same answer a "
         "declared-but-unsupplied built-in gets. What is missing is the "
         "other half: nothing on the Python face can supply one. So the "
-        "five built-in kinds are the whole reachable menu from Python, "
+        "six built-in kinds are the whole reachable menu from Python, "
         'which is the "fixed menu" the header argues against. Filed as '
         "gh-1125; the representation itself is unaffected (§2.1, §2.2)."
     )
@@ -437,10 +548,277 @@ def measure_reach(d: Data) -> None:
             "`wfm_synth` when it builds a DSSS burst rather than by a "
             "caller."
         ),
+        "`dp_wfm_frame_desc_resize` -- the length a receiver read.",
+        "`dp_wfm_frame_desc_max_bits` -- the longest frame it can meet.",
+        "`dp_wfm_frame_desc_marker` -- the bits it finds a frame by.",
+        "`dp_wfm_frame_desc_gap` -- the zeros a frame opens with.",
+        "`dp_wfm_frame_desc_data_field` -- where a data source's bits go.",
     ]
     for u in d.unreachable:
         R.md(f"- {u}")
     R.md()
+
+
+MARK = "10110010"
+PAY = "1101001110100101"
+#: The expected streams, bit by bit: the CCSDS rate-1/2 code over the frame,
+#: alone and over the frame whose payload 131.0-B's sequence randomized.
+CODED = "101101110000101011000011111111111000100100110000"
+RAND_CODED = "101101110000101011000000100101110001010010111001"
+
+
+def _stream(*stages: tuple[int, dict[str, Any]]) -> str:
+    """The frame's bits as text, or "refused"."""
+    f = FrameDesc()
+    f.add_field("marker", field_bits(MARK))
+    f.add_field("payload", field_bits(PAY))
+    for kind, args in stages:
+        if "first" in args:
+            f.add_stage_over(kind, **args)
+        else:
+            f.add_stage(kind, **args)
+    try:
+        f.build()
+    except ValueError:
+        return "refused"
+    return "".join(str(int(b)) for b in f.bits(1))
+
+
+CONV = (
+    STAGE_CONV,
+    {"first_field": 0, "n_fields": 2, "emit_num": 2, "emit_den": 1},
+)
+RAND = (STAGE_RANDOMISE, {"first_field": 1, "n_fields": 1, "depth": 1})
+
+
+def measure_emitting(d: Data) -> None:
+    R.md("### 2.7 The stage that emits a new stream")
+    R.md()
+    R.md(
+        "The convolutional code writes its stream over the buffer the "
+        "frame was built in, so nothing can work on the frame after it. An "
+        "8-bit marker and a 16-bit payload, with the code over both and "
+        "the randomizer over the payload:"
+    )
+    R.md()
+    alone = _stream(CONV)
+    last = _stream(RAND, CONV)
+    after = _stream(CONV, RAND)
+    d.code_last_right = alone == CODED and last == RAND_CODED
+    d.after_code_refused = after == "refused"
+    rate = {"emit_num": 2, "emit_den": 1}
+    rated = _stream(
+        (STAGE_RANDOMISE, {"first_field": 0, "n_fields": 2, **rate})
+    )
+    bare = _stream((STAGE_CONV, {"first_field": 0, "n_fields": 2}))
+    d.rate_needs_code = rated == bare == "refused"
+    over = {"first": "marker", "last": "payload"}
+    named = _stream((STAGE_CONV, {**over, **rate}))
+    named_bare = _stream((STAGE_CONV, over))
+    d.rate_by_name = named == CODED and named_bare == "refused"
+    R.table(
+        ["stages", "result"],
+        [
+            ["code", f"`{alone}`"],
+            ["randomizer, code", f"`{last}`"],
+            ["code, randomizer", after],
+            ["randomizer with the code's rate", rated],
+            ["code without a rate", bare],
+            ["code, by field name", f"`{named}`"],
+            ["code, by field name, without a rate", named_bare],
+        ],
+    )
+    R.md(
+        "A rate on the randomizer, or none on the code, is refused: the rate "
+        "says how long the output is and the stage's kind says what writes "
+        "it, so the two have to agree, however the fields are named."
+    )
+    R.md()
+
+
+def counted_frame(data_octets: int, build: bool = True) -> FrameDesc:
+    """The CCSDS 232.0-B-4 transfer frame, whose header says its length."""
+    f = FrameDesc()
+    f.add_field("head", field_bits("0010000000101010000001"))
+    f.add_derived("length", 10)
+    f.add_field("seq", np.zeros(8, np.uint8))
+    f.add_field("data", octets(data_octets))
+    f.add_derived("fecf", CRC_BITS)
+    f.add_stage_over(STAGE_CRC16, "head", "fecf")
+    f.set_count("length", "head", "fecf", unit_bits=8, offset=-1)
+    if build:
+        f.build()
+    return f
+
+
+def measure_count(d: Data) -> None:
+    R.md("### 2.8 A length in the frame itself")
+    R.md()
+    R.md(
+        "`set_count` makes a field the count of others. The frame is "
+        "232.0-B-4's: a 5-octet header with a 10-bit length, the data and a "
+        "CRC. The length is the frame's octets minus one."
+    )
+    R.md()
+    right, under_crc, longest = 0, 0, 1017
+    rows = []
+    for n in range(1, longest + 1):
+        f = counted_frame(n)
+        bits = np.asarray(f.bits(1))
+        got = f.read_field(bits, "length")
+        want = 5 + n + 2 - 1
+        right += got == want
+        bad = bits.copy()
+        bad[31] ^= 1  # the length's last bit
+        under_crc += f.crc_ok(bits) == 1 and f.crc_ok(bad) == 0
+        if n in (1, 17, 249, longest):
+            rows.append([str(n), str(want), str(got)])
+    d.counts_right = right == longest
+    d.count_under_crc = under_crc == longest
+    try:
+        counted_frame(longest + 1)
+        over = "**built**"
+    except ValueError:
+        d.count_refused = True
+        over = "refused"
+    rows.append([str(longest + 1), str(5 + longest + 1 + 2 - 1), over])
+    R.table(["data octets", "octets minus one", "length read back"], rows)
+    R.md(
+        f"{right} of {longest} lengths read back right, and in "
+        f"{under_crc} the CRC passes and fails with one bit of the length "
+        "flipped: the length is filled before the CRC covers it. One octet "
+        "more does not fit ten bits."
+    )
+    R.md()
+
+
+def period_by_hand(data: np.ndarray) -> np.ndarray:
+    """One 415.1-B-1 period from the standards' numbers alone.
+
+    Built without doppler's frame layer: the fields from 231.0-B-4 and
+    232.0-B-4 as text, the FECF from Python's own CRC-CCITT.
+    """
+    octets_ = data.size // 8
+    # version 00, bypass 1, ctrl_cmd 0, spare 00, scid 42, vcid 1,
+    # length (the frame's octets minus one), seq 0
+    text = f"001000{42:010b}{1:06b}{5 + octets_ + 2 - 1:010b}{0:08b}"
+    head = np.array([int(c) for c in text], np.uint8)
+    covered = np.concatenate([head, data])
+    fecf = binascii.crc_hqx(np.packbits(covered).tobytes(), 0xFFFF)
+    return np.concatenate(
+        [
+            np.zeros(275, np.uint8),
+            np.tile(np.array([1, 0], np.uint8), 64),
+            np.unpackbits(np.array([0xEB, 0x90], np.uint8)),
+            covered,
+            np.unpackbits(np.array([fecf >> 8, fecf & 0xFF], np.uint8)),
+        ]
+    )
+
+
+def measure_period(d: Data) -> None:
+    R.md("### 2.9 One CCSDS 415.1-B-1 period, and a stream of them")
+    R.md()
+    R.md(
+        "`Ccsds415Frame` is one period of the forward link's stimulus "
+        "(docs/design/async-dsss-receiver.md), described. The truth is "
+        "built here from the standards' numbers with no doppler frame "
+        "code: the FECF is Python's `binascii.crc_hqx` preset to all ones. "
+        "Every bit from the header to the FECF is then flipped in turn, "
+        "and the check asked."
+    )
+    R.md()
+    rows = []
+    matches = checks = True
+    for n in (1, 17, 1017):
+        f = Ccsds415Frame(n)
+        data = octets(n)
+        sent = np.array(f.bits(data))
+        same = bool(np.array_equal(sent, period_by_hand(data)))
+        start = f.field_off(f.field_index("version"))
+        caught = 0
+        for i in range(start, f.nbits):
+            sent[i] ^= 1
+            caught += f.crc_ok(sent) == 0
+            sent[i] ^= 1
+        whole = caught == f.nbits - start and f.crc_ok(sent) == 1
+        matches = matches and same
+        checks = checks and whole
+        rows.append(
+            [
+                str(n),
+                str(f.nbits),
+                "yes" if same else "NO",
+                f"{caught} of {f.nbits - start}",
+            ]
+        )
+    d.period_matches = matches
+    d.period_checks = checks
+    R.table(
+        ["data octets", "bits", "equals the period by hand", "flips caught"],
+        rows,
+    )
+    # Two samples a chip, 12.7 chips a symbol: not a whole number, as a
+    # real stream's is not. Three periods, each with its own data.
+    n = 17
+    f = Ccsds415Frame(n)
+    data = octets(3 * n)
+    src = {
+        "type": "dsss",
+        "fs": 1e6,
+        "sps": 2,
+        "snr": 100.0,
+        "symbol_rate": 1e6 / 2 / 12.7,
+        "data_code": np.array(Gold().generate(31), np.uint8),
+    }
+    framed = Composer([Segment(frame=f, data=data, **src)]).compose()
+    bits = np.concatenate([period_by_hand(c) for c in data.reshape(3, -1)])
+    plain = Composer([Segment(data=bits, **src)]).compose()
+    d.stream_matches = bool(framed.size and np.array_equal(framed, plain))
+    R.md(
+        "A continuous DSSS source carrying the description sends the "
+        "periods one after another, each over the next chunk of its data "
+        "source. Against the same stream sent the hand-built periods as "
+        f"plain data bits, {framed.size} samples over three periods are "
+        f"{'equal' if d.stream_matches else 'NOT equal'}, sample for sample."
+    )
+    R.md()
+
+
+def measure_unbuilt(d: Data) -> None:
+    R.md("### 2.10 Before `build()`, and with an open data field")
+    R.md()
+    f, built = counted_frame(17, build=False), counted_frame(17)
+    rx = built.bits()
+    names = ("head", "length", "seq", "data", "fecf")
+    d.read_unbuilt = all(
+        np.array_equal(f.read_field_bits(rx, n), built.read_field_bits(rx, n))
+        for n in names
+    )
+    R.md(
+        "A receiver may read a field from a description it has not built. "
+        f"Against the same description built, the {len(names)} fields of "
+        f"§2.8's frame are {'equal' if d.read_unbuilt else 'NOT equal'}."
+    )
+    R.md()
+    R.md("Its own bits it does not have yet, and `bits()` says why:")
+    R.md()
+    open_data = FrameDesc()
+    open_data.add_field("marker", field_bits(MARK))
+    open_data.add_data("data", 8)
+    open_data.build()
+    rows = []
+    for name, g, want in (
+        ("not built", f, "call build()"),
+        ("an open data field", open_data, "data to the source"),
+    ):
+        try:
+            said = f"{g.bits().size} bits"
+        except ValueError as exc:
+            said = str(exc)
+        rows.append([name, said])
+        d.bits_refused = want in said and (d.bits_refused or len(rows) == 1)
+    R.table(["description", "`bits()`"], rows)
 
 
 def characterise() -> Data:
@@ -454,10 +832,15 @@ def characterise() -> Data:
     d = Data()
     measure_generic(d)
     measure_cadu(d)
+    measure_uplink(d)
     measure_check(d)
     measure_sequences(d)
     measure_extension(d)
     measure_reach(d)
+    measure_emitting(d)
+    measure_count(d)
+    measure_period(d)
+    measure_unbuilt(d)
     return d
 
 
@@ -495,7 +878,7 @@ def review(d: Data) -> None:
         "it, because the kernel must arrive through a `dp_wfm_frame_ops_t` "
         "table that has no Python parameter (§2.5). The refusal is "
         "correct; the missing half is any way to supply the kernel, which "
-        "leaves the five built-in kinds as the whole reachable menu from "
+        "leaves the six built-in kinds as the whole reachable menu from "
         "Python -- the fixed menu the header argues against.",
     )
     R.find(
@@ -561,6 +944,26 @@ def limits(d: Data) -> None:
         "stage that inherited 'everything before me' could not express",
     )
     R.limit(
+        d.uplink_spans == [(16, 184), (16, 184), (16, 256)],
+        "the coded uplink frame is one more: its CRC and randomiser cover "
+        "the frame, its BCH stage whole codewords, and all start behind the "
+        "start sequence",
+    )
+    R.limit(
+        d.uplink_ends_clear,
+        "and the start sequence and the tail go out as the standard prints "
+        "them, outside every cover",
+    )
+    R.limit(
+        d.uplink_singles == 63,
+        "one error in every codeword is corrected, at each of the 63 "
+        "positions, and the frame is right",
+    )
+    R.limit(
+        d.uplink_doubles_taken == 0,
+        "two errors in one codeword fail the frame",
+    )
+    R.limit(
         d.flips_all_caught,
         "a single flipped bit fails the check at every position tried, "
         "with no payload truth supplied",
@@ -569,6 +972,12 @@ def limits(d: Data) -> None:
         d.no_crc_is_minus_one,
         "a frame carrying no check answers -1, distinct from the 0 that "
         "means the check failed",
+    )
+    R.limit(
+        d.noise_never_passes,
+        "a frame whose only stage is a randomizer or an interleaver never "
+        "passes `FrameDesc.check`: it counts 0 units, and 200 frames of "
+        "random bits pass 0 times",
     )
     R.limit(
         d.pn_is_maximal,
@@ -611,10 +1020,69 @@ def limits(d: Data) -> None:
         "and every emitted bit is 0 or 1, one per byte",
     )
     R.limit(
-        len(d.unreachable) == 3,
-        "three header entry points are not on the Python face and are "
+        d.code_last_right,
+        "a convolutional code declared last gives the expected 48 bits, "
+        "alone and after the randomizer",
+    )
+    R.limit(
+        d.after_code_refused,
+        "and a stage that runs after it is refused",
+    )
+    R.limit(
+        d.rate_needs_code,
+        "a rate on a stage that works in place is refused, and so is a "
+        "convolutional code without one",
+    )
+    R.limit(
+        d.rate_by_name,
+        "`FrameDesc.add_stage_over` with a rate of 2 to 1 gives a "
+        "convolutional code the stream `add_stage` gives it, and without a "
+        "rate is refused",
+    )
+    R.limit(
+        d.counts_right,
+        "a length set with `FrameDesc.set_count` reads back as the frame's "
+        "octets minus one, from 1 to 1,017 data octets",
+    )
+    R.limit(
+        d.count_under_crc,
+        "and the CRC covers it: one flipped bit of the length fails the check",
+    )
+    R.limit(
+        d.count_refused,
+        "a length that does not fit its field is refused",
+    )
+    R.limit(
+        len(d.unreachable) == 8,
+        "eight header entry points are not on the Python face and are "
         "certified in C instead -- counted, so one appearing or vanishing "
         "is a change",
+    )
+    R.limit(
+        d.period_matches,
+        "Ccsds415Frame is the 415.1-B-1 period bit for bit, against one "
+        "built from the standards' numbers, at 1, 17 and 1,017 data octets",
+    )
+    R.limit(
+        d.period_checks,
+        "and its check passes it and fails it with any one bit flipped, "
+        "from the header's first to the FECF's last",
+    )
+    R.limit(
+        d.stream_matches,
+        "a continuous DSSS source sends its frame's description one after "
+        "another, each over the next chunk of its data, sample for sample "
+        "the stream those bits make",
+    )
+    R.limit(
+        d.read_unbuilt,
+        "`FrameDesc.read_field_bits` reads every field of a frame the same "
+        "before `build()` as after it",
+    )
+    R.limit(
+        d.bits_refused,
+        "`FrameDesc.bits` is refused with the reason, never 0 bits, before "
+        "`build()` and for a frame with an open data field",
     )
 
 

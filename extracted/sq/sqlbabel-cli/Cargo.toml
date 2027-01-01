@@ -1,0 +1,117 @@
+[workspace]
+members = ["crates/sqlbabel-syntax", "crates/sqlbabel-tokenize", "crates/sqlbabel-syntax-snowflake", "crates/sqlbabel-derive", "crates/sqlbabel-diagnostics", "crates/sqlbabel-parse", "crates/sqlbabel-semantics", "crates/sqlbabel-convert", "crates/sqlbabel-blocks", "crates/sqlbabel-policy", "crates/sqlbabel-compare", "crates/sqlbabel-evidence", "crates/sqlbabel", "crates/sqlbabel-syntax-postgres", "crates/sqlbabel-syntax-bigquery", "crates/sqlbabel-syntax-sqlite", "crates/sqlbabel-format", "crates/sqlbabel-syntax-duckdb", "crates/sqlbabel-syntax-databricks", "crates/sqlbabel-syntax-clickhouse", "crates/sqlbabel-syntax-sqlserver"]
+exclude = ["fuzz"]
+resolver = "2"
+
+[workspace.package]
+version = "0.177.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/sqlstack-io/sqlbabel"
+homepage = "https://github.com/sqlstack-io/sqlbabel"
+readme = "README.md"
+publish = true
+rust-version = "1.95"
+
+[workspace.dependencies]
+anstream = "1.0"
+arrow = { version = "60", default-features = false, features = ["ipc"] }
+base64 = "0.23"
+clap = { version = "4.5", features = ["derive"] }
+duckdb = "=1.20001.0"
+fastrand = "2"
+libm = "0.2.16"
+num-bigint = "0.5.1"
+percent-encoding = "2"
+proc-macro2 = "1"
+quote = "1"
+rayon = "1"
+regex = "1"
+regex-syntax = "0.8"
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The Python module; abi3, so one build loads into every CPython from 3.12.
+saphyr-parser = "0.1"
+pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
+sha2 = "0.10"
+stats_alloc = "0.1.10"
+# Published crates pin their siblings exactly; Release Please bumps these with the release.
+# x-release-please-start-version
+sqlbabel = { version = "=0.177.0", path = "crates/sqlbabel" }
+sqlbabel-compare = { version = "=0.177.0", path = "crates/sqlbabel-compare" }
+sqlbabel-convert = { version = "=0.177.0", path = "crates/sqlbabel-convert" }
+sqlbabel-diagnostics = { version = "=0.177.0", path = "crates/sqlbabel-diagnostics" }
+sqlbabel-blocks = { version = "=0.177.0", path = "crates/sqlbabel-blocks", default-features = false }
+sqlbabel-evidence = { version = "=0.177.0", path = "crates/sqlbabel-evidence" }
+sqlbabel-fingerprint = { version = "=0.177.0", path = "crates/sqlbabel-fingerprint" }
+sqlbabel-format = { version = "=0.177.0", path = "crates/sqlbabel-format" }
+sqlbabel-parse = { version = "=0.177.0", path = "crates/sqlbabel-parse" }
+sqlbabel-policy = { version = "=0.177.0", path = "crates/sqlbabel-policy" }
+sqlbabel-semantics = { version = "=0.177.0", path = "crates/sqlbabel-semantics" }
+sqlbabel-syntax = { version = "=0.177.0", path = "crates/sqlbabel-syntax" }
+sqlbabel-tokenize = { version = "=0.177.0", path = "crates/sqlbabel-tokenize" }
+sqlbabel-syntax-snowflake = { version = "=0.177.0", path = "crates/sqlbabel-syntax-snowflake" }
+sqlbabel-derive = { version = "=0.177.0", path = "crates/sqlbabel-derive" }
+sqlbabel-syntax-postgres = { version = "=0.177.0", path = "crates/sqlbabel-syntax-postgres" }
+sqlbabel-syntax-bigquery = { version = "=0.177.0", path = "crates/sqlbabel-syntax-bigquery" }
+sqlbabel-syntax-sqlite = { version = "=0.177.0", path = "crates/sqlbabel-syntax-sqlite" }
+sqlbabel-syntax-duckdb = { version = "=0.177.0", path = "crates/sqlbabel-syntax-duckdb" }
+sqlbabel-syntax-databricks = { version = "=0.177.0", path = "crates/sqlbabel-syntax-databricks" }
+sqlbabel-syntax-clickhouse = { version = "=0.177.0", path = "crates/sqlbabel-syntax-clickhouse" }
+sqlbabel-syntax-sqlserver = { version = "=0.177.0", path = "crates/sqlbabel-syntax-sqlserver" }
+sqlbabel-tree = { version = "=0.177.0", path = "crates/sqlbabel-tree" }
+sqlbabel-read-snowflake = { version = "=0.177.0", path = "crates/sqlbabel-read-snowflake" }
+sqlbabel-read-databricks = { version = "=0.177.0", path = "crates/sqlbabel-read-databricks" }
+sqlbabel-read-bigquery = { version = "=0.177.0", path = "crates/sqlbabel-read-bigquery" }
+sqlbabel-read-postgres = { version = "=0.177.0", path = "crates/sqlbabel-read-postgres" }
+sqlbabel-read-clickhouse = { version = "=0.177.0", path = "crates/sqlbabel-read-clickhouse" }
+sqlbabel-read-duckdb = { version = "=0.177.0", path = "crates/sqlbabel-read-duckdb" }
+sqlbabel-write = { version = "=0.177.0", path = "crates/sqlbabel-write" }
+sqlbabel-write-snowflake = { version = "=0.177.0", path = "crates/sqlbabel-write-snowflake" }
+sqlbabel-write-databricks = { version = "=0.177.0", path = "crates/sqlbabel-write-databricks" }
+sqlbabel-write-bigquery = { version = "=0.177.0", path = "crates/sqlbabel-write-bigquery" }
+sqlbabel-write-postgres = { version = "=0.177.0", path = "crates/sqlbabel-write-postgres" }
+sqlbabel-write-clickhouse = { version = "=0.177.0", path = "crates/sqlbabel-write-clickhouse" }
+sqlbabel-write-duckdb = { version = "=0.177.0", path = "crates/sqlbabel-write-duckdb" }
+# x-release-please-end
+stacker = "0.1"
+strsim = "0.11"
+syn = { version = "2", features = ["full"] }
+tempfile = "3"
+thiserror = "1.0"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+# DuckDB 2.0 has Unicode 15.1 tables. 15.1 added no case mappings, and the Databricks conversion
+# leaves alone the characters Unicode added since (NORMALIZATION_ADDED), so newer tables agree.
+unicode-case-mapping = "0.5.0"
+unicode-normalization = "0.1.23"
+unicode-segmentation = "1.10"
+walkdir = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+strip = "symbols"
+
+# The merge gate's one build: check-ci's Python module and command line and the Rust tests all use
+# it, so a gate compiles the workspace once. Debug assertions and overflow checks stay on; opt-level 1
+# runs the tests as fast as opt-level 3 and compiles in about half the time.
+[profile.gate]
+inherits = "release"
+opt-level = 1
+debug-assertions = true
+overflow-checks = true
+strip = "none"

@@ -3,7 +3,7 @@ Type annotations for glue service type definitions.
 
 [Documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_glue/type_defs/)
 
-Copyright 2026 Vlad Emelianov
+Copyright 2027 Vlad Emelianov
 
 Usage::
 
@@ -28,9 +28,11 @@ from .literals import (
     AggFunctionType,
     AllowFullTableExternalDataAccessEnumType,
     AuthenticationTypeType,
+    AutoUpgradeStatusType,
     BackfillErrorCodeType,
     BlueprintRunStateType,
     BlueprintStatusType,
+    CatalogDiscoveryModeType,
     CatalogEncryptionModeType,
     CloudWatchEncryptionModeType,
     ColumnStatisticsStateType,
@@ -49,6 +51,7 @@ from .literals import (
     ContentTypeType,
     CrawlerHistoryStateType,
     CrawlerLineageSettingsType,
+    CrawlerProvisioningStatusType,
     CrawlerStateType,
     CrawlStateType,
     CsvHeaderOptionType,
@@ -58,6 +61,10 @@ from .literals import (
     DataOperationType,
     DataQualityEncryptionModeType,
     DataQualityEngineType,
+    DataQualityEvaluationConfigLevelType,
+    DataQualityEvaluationConfigManagedRulesetType,
+    DataQualityEvaluationConfigTriggerType,
+    DataQualityEvaluationRunModeType,
     DataQualityModelStatusType,
     DataQualityRuleResultStatusType,
     DdbExportTypeType,
@@ -83,6 +90,7 @@ from .literals import (
     FunctionTypeType,
     GlueRecordTypeType,
     GlueResourceTypeType,
+    GovernanceModeType,
     HTTPMethodType,
     HudiTargetCompressionTypeType,
     IcebergNullOrderType,
@@ -133,7 +141,7 @@ from .literals import (
     ScheduleTypeType,
     SchemaStatusType,
     SchemaVersionStatusType,
-    SearchFilterOperatorType,
+    SearchFilterComparatorType,
     SearchSortOrderType,
     SeparatorType,
     SessionStatusType,
@@ -146,7 +154,9 @@ from .literals import (
     StartingPositionType,
     StatementStateType,
     StatisticEvaluationLevelType,
+    StatusType,
     SubObjectSourceTypeType,
+    SyncStatusType,
     TableAttributesType,
     TableOptimizerEventTypeType,
     TableOptimizerTypeType,
@@ -163,6 +173,7 @@ from .literals import (
     UnnestSpecType,
     UpdateBehaviorType,
     UpdateCatalogBehaviorType,
+    UpgradeConsentType,
     ViewDialectType,
     ViewUpdateActionType,
     WorkerTypeType,
@@ -201,8 +212,12 @@ __all__ = (
     "ApplyMappingTypeDef",
     "ApplyMappingUnionTypeDef",
     "AssetFormEntryTypeDef",
-    "AssetTypeFormReferenceTypeDef",
+    "AssetFormInputTypeDef",
+    "AssetTypeFormOutputTypeDef",
     "AssetTypeItemTypeDef",
+    "AssetsExportResultTypeDef",
+    "AssetsExportTypeDef",
+    "AssetsSyncConfigurationTypeDef",
     "AssociateGlossaryTermsRequestTypeDef",
     "AssociateGlossaryTermsResponseTypeDef",
     "AthenaConnectorSourceOutputTypeDef",
@@ -214,6 +229,7 @@ __all__ = (
     "AuthenticationConfigurationTypeDef",
     "AuthorizationCodePropertiesTypeDef",
     "AutoDataQualityTypeDef",
+    "AutoUpgradeMetadataTypeDef",
     "BackfillErrorTypeDef",
     "BasicAuthenticationCredentialsTypeDef",
     "BasicAuthenticationPropertiesTypeDef",
@@ -285,6 +301,7 @@ __all__ = (
     "CatalogDeltaSourceOutputTypeDef",
     "CatalogDeltaSourceTypeDef",
     "CatalogDeltaSourceUnionTypeDef",
+    "CatalogDiscoveryErrorTypeDef",
     "CatalogEntryTypeDef",
     "CatalogHudiSourceOutputTypeDef",
     "CatalogHudiSourceTypeDef",
@@ -388,6 +405,8 @@ __all__ = (
     "CreateCsvClassifierRequestTypeDef",
     "CreateCustomEntityTypeRequestTypeDef",
     "CreateCustomEntityTypeResponseTypeDef",
+    "CreateDataQualityEvaluationConfigRequestTypeDef",
+    "CreateDataQualityEvaluationConfigResponseTypeDef",
     "CreateDataQualityRulesetRequestTypeDef",
     "CreateDataQualityRulesetResponseTypeDef",
     "CreateDatabaseRequestTypeDef",
@@ -433,6 +452,9 @@ __all__ = (
     "CreateWorkflowRequestTypeDef",
     "CreateWorkflowResponseTypeDef",
     "CreateXMLClassifierRequestTypeDef",
+    "CredentialBrokerPropertiesOutputTypeDef",
+    "CredentialBrokerPropertiesTypeDef",
+    "CredentialBrokerPropertiesUnionTypeDef",
     "CsvClassifierTypeDef",
     "CursorConfigurationTypeDef",
     "CustomAuthenticationPropertiesTypeDef",
@@ -454,7 +476,18 @@ __all__ = (
     "DataQualityAnalyzerResultUnionTypeDef",
     "DataQualityConfigurationV2TypeDef",
     "DataQualityEncryptionTypeDef",
+    "DataQualityEvaluationConfigAdditionalRunOptionsTypeDef",
+    "DataQualityEvaluationConfigDataSourceOutputTypeDef",
+    "DataQualityEvaluationConfigDataSourceTypeDef",
+    "DataQualityEvaluationConfigDataSourceUnionTypeDef",
+    "DataQualityEvaluationConfigGlueTablesOutputTypeDef",
+    "DataQualityEvaluationConfigGlueTablesTypeDef",
+    "DataQualityEvaluationConfigListDataSourceTypeDef",
+    "DataQualityEvaluationConfigListDetailsTypeDef",
+    "DataQualityEvaluationConfigListGlueTablesTypeDef",
     "DataQualityEvaluationRunAdditionalRunOptionsTypeDef",
+    "DataQualityExportResultTypeDef",
+    "DataQualityExportTypeDef",
     "DataQualityGlueTableOutputTypeDef",
     "DataQualityGlueTableTypeDef",
     "DataQualityGlueTableUnionTypeDef",
@@ -500,7 +533,6 @@ __all__ = (
     "DecimalNumberTypeDef",
     "DecimalNumberUnionTypeDef",
     "DeleteAssetRequestTypeDef",
-    "DeleteAssetTypeRequestTypeDef",
     "DeleteAttachmentRequestTypeDef",
     "DeleteAttachmentResponseTypeDef",
     "DeleteBlueprintRequestTypeDef",
@@ -515,6 +547,7 @@ __all__ = (
     "DeleteCrawlerRequestTypeDef",
     "DeleteCustomEntityTypeRequestTypeDef",
     "DeleteCustomEntityTypeResponseTypeDef",
+    "DeleteDataQualityEvaluationConfigRequestTypeDef",
     "DeleteDataQualityRulesetRequestTypeDef",
     "DeleteDatabaseRequestTypeDef",
     "DeleteDevEndpointRequestTypeDef",
@@ -657,6 +690,7 @@ __all__ = (
     "GetBlueprintRunResponseTypeDef",
     "GetBlueprintRunsRequestTypeDef",
     "GetBlueprintRunsResponseTypeDef",
+    "GetCatalogDiscoveryOutputTypeDef",
     "GetCatalogImportStatusRequestTypeDef",
     "GetCatalogImportStatusResponseTypeDef",
     "GetCatalogRequestTypeDef",
@@ -699,6 +733,8 @@ __all__ = (
     "GetDataCatalogEncryptionSettingsRequestTypeDef",
     "GetDataCatalogEncryptionSettingsResponseTypeDef",
     "GetDataCatalogExportConfigurationOutputTypeDef",
+    "GetDataQualityEvaluationConfigRequestTypeDef",
+    "GetDataQualityEvaluationConfigResponseTypeDef",
     "GetDataQualityModelRequestTypeDef",
     "GetDataQualityModelResponseTypeDef",
     "GetDataQualityModelResultRequestTypeDef",
@@ -747,10 +783,14 @@ __all__ = (
     "GetJobRunsRequestPaginateTypeDef",
     "GetJobRunsRequestTypeDef",
     "GetJobRunsResponseTypeDef",
+    "GetJobUpgradeAnalysisRequestTypeDef",
+    "GetJobUpgradeAnalysisResponseTypeDef",
     "GetJobsRequestPaginateTypeDef",
     "GetJobsRequestTypeDef",
     "GetJobsResponsePaginatorTypeDef",
     "GetJobsResponseTypeDef",
+    "GetLineageNodeRequestTypeDef",
+    "GetLineageNodeResponseTypeDef",
     "GetMLTaskRunRequestTypeDef",
     "GetMLTaskRunResponseTypeDef",
     "GetMLTaskRunsRequestTypeDef",
@@ -803,6 +843,8 @@ __all__ = (
     "GetSystemLogsForJobRunResponseTypeDef",
     "GetSystemLogsForSessionRequestTypeDef",
     "GetSystemLogsForSessionResponseTypeDef",
+    "GetSystemTableRequestTypeDef",
+    "GetSystemTableResponseTypeDef",
     "GetTableOptimizerRequestTypeDef",
     "GetTableOptimizerResponseTypeDef",
     "GetTableRequestTypeDef",
@@ -951,6 +993,12 @@ __all__ = (
     "LastActiveDefinitionTypeDef",
     "LastCrawlInfoTypeDef",
     "LineageConfigurationTypeDef",
+    "LineageExportResultTypeDef",
+    "LineageExportTypeDef",
+    "LineageFormTypeDef",
+    "LineageNodeReferenceTypeDef",
+    "LineageSyncConfigurationTypeDef",
+    "LineageTargetTypeDef",
     "ListAssetTypesRequestPaginateTypeDef",
     "ListAssetTypesRequestTypeDef",
     "ListAssetTypesResponseTypeDef",
@@ -968,6 +1016,9 @@ __all__ = (
     "ListCrawlsResponseTypeDef",
     "ListCustomEntityTypesRequestTypeDef",
     "ListCustomEntityTypesResponseTypeDef",
+    "ListDataQualityEvaluationConfigsRequestPaginateTypeDef",
+    "ListDataQualityEvaluationConfigsRequestTypeDef",
+    "ListDataQualityEvaluationConfigsResponseTypeDef",
     "ListDataQualityResultsRequestTypeDef",
     "ListDataQualityResultsResponseTypeDef",
     "ListDataQualityResultsV2RequestPaginateTypeDef",
@@ -1041,6 +1092,7 @@ __all__ = (
     "LongColumnStatisticsDataTypeDef",
     "MLTransformTypeDef",
     "MLUserDataEncryptionTypeDef",
+    "ManagedCrawlerDetailsTypeDef",
     "MappingEntryTypeDef",
     "MappingOutputTypeDef",
     "MappingPaginatorTypeDef",
@@ -1102,6 +1154,7 @@ __all__ = (
     "PhysicalConnectionRequirementsOutputTypeDef",
     "PhysicalConnectionRequirementsTypeDef",
     "PhysicalConnectionRequirementsUnionTypeDef",
+    "PostLineageEventRequestTypeDef",
     "PostgreSQLCatalogSourceTypeDef",
     "PostgreSQLCatalogTargetOutputTypeDef",
     "PostgreSQLCatalogTargetTypeDef",
@@ -1123,10 +1176,10 @@ __all__ = (
     "PublishDataQualityResultV2ResponseTypeDef",
     "PutAssetRequestTypeDef",
     "PutAssetResponseTypeDef",
-    "PutAssetTypeRequestTypeDef",
-    "PutAssetTypeResponseTypeDef",
     "PutAttachmentRequestTypeDef",
     "PutAttachmentResponseTypeDef",
+    "PutCatalogDiscoveryInputTypeDef",
+    "PutCatalogDiscoveryOutputTypeDef",
     "PutDataCatalogEncryptionSettingsRequestTypeDef",
     "PutDataCatalogExportConfigurationInputTypeDef",
     "PutDataCatalogExportConfigurationOutputTypeDef",
@@ -1171,7 +1224,9 @@ __all__ = (
     "RenameFieldUnionTypeDef",
     "ResetJobBookmarkRequestTypeDef",
     "ResetJobBookmarkResponseTypeDef",
+    "ResourceUriOutputTypeDef",
     "ResourceUriTypeDef",
+    "ResourceUriUnionTypeDef",
     "ResponseConfigurationTypeDef",
     "ResponseExtractionMappingTypeDef",
     "ResponseMetadataTypeDef",
@@ -1251,6 +1306,9 @@ __all__ = (
     "S3ParquetSourceTypeDef",
     "S3ParquetSourceUnionTypeDef",
     "S3SourceAdditionalOptionsTypeDef",
+    "S3TablesConfigurationResultTypeDef",
+    "S3TablesConfigurationTypeDef",
+    "S3TablesExportStateTypeDef",
     "S3TargetOutputTypeDef",
     "S3TargetTypeDef",
     "ScheduleTypeDef",
@@ -1342,6 +1400,8 @@ __all__ = (
     "StartImportLabelsTaskRunResponseTypeDef",
     "StartJobRunRequestTypeDef",
     "StartJobRunResponseTypeDef",
+    "StartJobUpgradeAnalysisRequestTypeDef",
+    "StartJobUpgradeAnalysisResponseTypeDef",
     "StartMLEvaluationTaskRunRequestTypeDef",
     "StartMLEvaluationTaskRunResponseTypeDef",
     "StartMLLabelingSetGenerationTaskRunRequestTypeDef",
@@ -1367,6 +1427,7 @@ __all__ = (
     "StopColumnStatisticsTaskRunScheduleRequestTypeDef",
     "StopCrawlerRequestTypeDef",
     "StopCrawlerScheduleRequestTypeDef",
+    "StopJobUpgradeAnalysisRequestTypeDef",
     "StopMaterializedViewRefreshTaskRunRequestTypeDef",
     "StopSessionRequestTypeDef",
     "StopSessionResponseTypeDef",
@@ -1380,6 +1441,8 @@ __all__ = (
     "StringColumnStatisticsDataTypeDef",
     "SubObjectStatisticsTypeDef",
     "SupportedDialectTypeDef",
+    "SyncConfigurationTypeDef",
+    "SystemTableEncryptionConfigurationTypeDef",
     "TableErrorTypeDef",
     "TableIdentifierTypeDef",
     "TableInputTypeDef",
@@ -1442,6 +1505,8 @@ __all__ = (
     "UpdateCrawlerRequestTypeDef",
     "UpdateCrawlerScheduleRequestTypeDef",
     "UpdateCsvClassifierRequestTypeDef",
+    "UpdateDataQualityEvaluationConfigRequestTypeDef",
+    "UpdateDataQualityEvaluationConfigResponseTypeDef",
     "UpdateDataQualityRulesetRequestTypeDef",
     "UpdateDataQualityRulesetResponseTypeDef",
     "UpdateDatabaseRequestTypeDef",
@@ -1472,6 +1537,7 @@ __all__ = (
     "UpdateSchemaResponseTypeDef",
     "UpdateSourceControlFromJobRequestTypeDef",
     "UpdateSourceControlFromJobResponseTypeDef",
+    "UpdateSystemTableRequestTypeDef",
     "UpdateTableOptimizerRequestTypeDef",
     "UpdateTableRequestTypeDef",
     "UpdateTriggerRequestTypeDef",
@@ -1549,12 +1615,22 @@ class AssetFormEntryTypeDef(TypedDict):
     FormTypeId: NotRequired[str]
     Content: NotRequired[str]
 
-class AssetTypeFormReferenceTypeDef(TypedDict):
-    FormTypeIdentifier: str
+class AssetFormInputTypeDef(TypedDict):
+    FormTypeIdentifier: NotRequired[str]
+    Content: NotRequired[str]
+
+class AssetTypeFormOutputTypeDef(TypedDict):
+    FormTypeId: NotRequired[str]
 
 class AssetTypeItemTypeDef(TypedDict):
     Id: NotRequired[str]
     Name: NotRequired[str]
+
+class S3TablesExportStateTypeDef(TypedDict):
+    Status: NotRequired[ExportStatusType]
+
+class AssetsExportTypeDef(TypedDict):
+    S3TablesExport: NotRequired[ExportSettingType]
 
 class AssociateGlossaryTermsRequestTypeDef(TypedDict):
     AssetIdentifier: str
@@ -1579,6 +1655,11 @@ class BasicAuthenticationCredentialsTypeDef(TypedDict):
     Username: NotRequired[str]
     Password: NotRequired[str]
 
+class CredentialBrokerPropertiesOutputTypeDef(TypedDict):
+    CredentialProviderArn: NotRequired[str]
+    OAuth2GrantType: NotRequired[OAuth2GrantTypeType]
+    Scopes: NotRequired[list[str]]
+
 class AuthorizationCodePropertiesTypeDef(TypedDict):
     AuthorizationCode: NotRequired[str]
     RedirectUri: NotRequired[str]
@@ -1586,6 +1667,12 @@ class AuthorizationCodePropertiesTypeDef(TypedDict):
 class AutoDataQualityTypeDef(TypedDict):
     IsEnabled: NotRequired[bool]
     EvaluationContext: NotRequired[str]
+
+class AutoUpgradeMetadataTypeDef(TypedDict):
+    TargetVersion: NotRequired[str]
+    SourceVersion: NotRequired[str]
+    Status: NotRequired[AutoUpgradeStatusType]
+    AnalysisId: NotRequired[str]
 
 class PartitionValueListOutputTypeDef(TypedDict):
     Values: list[str]
@@ -1782,6 +1869,10 @@ class CapabilitiesTypeDef(TypedDict):
     SupportedDataOperations: list[DataOperationType]
     SupportedComputeEnvironments: list[ComputeEnvironmentType]
 
+class CatalogDiscoveryErrorTypeDef(TypedDict):
+    ErrorCode: NotRequired[str]
+    ErrorMessage: NotRequired[str]
+
 class CatalogEntryTypeDef(TypedDict):
     DatabaseName: str
     TableName: str
@@ -1790,11 +1881,6 @@ class CatalogImportStatusTypeDef(TypedDict):
     ImportCompleted: NotRequired[bool]
     ImportTime: NotRequired[datetime]
     ImportedBy: NotRequired[str]
-
-class FederatedCatalogTypeDef(TypedDict):
-    Identifier: NotRequired[str]
-    ConnectionName: NotRequired[str]
-    ConnectionType: NotRequired[str]
 
 class TargetRedshiftCatalogTypeDef(TypedDict):
     CatalogArn: str
@@ -2302,6 +2388,9 @@ class CrawlerMetricsTypeDef(TypedDict):
     TablesCreated: NotRequired[int]
     TablesUpdated: NotRequired[int]
     TablesDeleted: NotRequired[int]
+    AssetsCreated: NotRequired[int]
+    AssetsUpdated: NotRequired[int]
+    AssetsDeleted: NotRequired[int]
 
 class DeltaTargetOutputTypeDef(TypedDict):
     DeltaTables: NotRequired[list[str]]
@@ -2331,6 +2420,9 @@ class JdbcTargetOutputTypeDef(TypedDict):
     Path: NotRequired[str]
     Exclusions: NotRequired[list[str]]
     EnableAdditionalMetadata: NotRequired[list[JdbcMetadataEntryType]]
+
+class LineageTargetTypeDef(TypedDict):
+    ConnectionName: str
 
 class MongoDBTargetTypeDef(TypedDict):
     ConnectionName: NotRequired[str]
@@ -2563,6 +2655,11 @@ class CreateWorkflowRequestTypeDef(TypedDict):
     Tags: NotRequired[Mapping[str, str]]
     MaxConcurrentRuns: NotRequired[int]
 
+class CredentialBrokerPropertiesTypeDef(TypedDict):
+    CredentialProviderArn: NotRequired[str]
+    OAuth2GrantType: NotRequired[OAuth2GrantTypeType]
+    Scopes: NotRequired[Sequence[str]]
+
 class DDBELTCatalogAdditionalOptionsTypeDef(TypedDict):
     DynamodbExport: NotRequired[str]
     DynamodbUnnestDDBJson: NotRequired[bool]
@@ -2613,6 +2710,30 @@ class DataQualityConfigurationV2TypeDef(TypedDict):
 class DataQualityEncryptionTypeDef(TypedDict):
     DataQualityEncryptionMode: NotRequired[DataQualityEncryptionModeType]
     KmsKeyArn: NotRequired[str]
+
+class DataQualityEvaluationConfigGlueTablesOutputTypeDef(TypedDict):
+    CatalogId: str
+    DatabaseName: NotRequired[str]
+    TableNamePattern: NotRequired[str]
+    PreProcessingQuery: NotRequired[str]
+    ConnectionName: NotRequired[str]
+    AdditionalOptions: NotRequired[dict[str, str]]
+
+class DataQualityEvaluationConfigGlueTablesTypeDef(TypedDict):
+    CatalogId: str
+    DatabaseName: NotRequired[str]
+    TableNamePattern: NotRequired[str]
+    PreProcessingQuery: NotRequired[str]
+    ConnectionName: NotRequired[str]
+    AdditionalOptions: NotRequired[Mapping[str, str]]
+
+class DataQualityEvaluationConfigListGlueTablesTypeDef(TypedDict):
+    CatalogId: str
+    DatabaseName: NotRequired[str]
+    TableNamePattern: NotRequired[str]
+
+class DataQualityExportTypeDef(TypedDict):
+    S3TablesExport: NotRequired[ExportSettingType]
 
 class DataQualityGlueTableOutputTypeDef(TypedDict):
     DatabaseName: str
@@ -2695,9 +2816,6 @@ class DecimalNumberOutputTypeDef(TypedDict):
 class DeleteAssetRequestTypeDef(TypedDict):
     Identifier: str
 
-class DeleteAssetTypeRequestTypeDef(TypedDict):
-    Identifier: str
-
 class DeleteAttachmentRequestTypeDef(TypedDict):
     AssetIdentifier: str
     AttachmentName: str
@@ -2742,6 +2860,9 @@ class DeleteCrawlerRequestTypeDef(TypedDict):
     Name: str
 
 class DeleteCustomEntityTypeRequestTypeDef(TypedDict):
+    Name: str
+
+class DeleteDataQualityEvaluationConfigRequestTypeDef(TypedDict):
     Name: str
 
 class DeleteDataQualityRulesetRequestTypeDef(TypedDict):
@@ -3019,6 +3140,7 @@ class FindMatchesTaskRunPropertiesTypeDef(TypedDict):
 class FormTypeItemTypeDef(TypedDict):
     Id: NotRequired[str]
     Name: NotRequired[str]
+    UpdatedAt: NotRequired[datetime]
 
 class GetAssetInputTypeDef(TypedDict):
     Identifier: str
@@ -3125,6 +3247,9 @@ class GetDashboardUrlRequestTypeDef(TypedDict):
 
 class GetDataCatalogEncryptionSettingsRequestTypeDef(TypedDict):
     CatalogId: NotRequired[str]
+
+class GetDataQualityEvaluationConfigRequestTypeDef(TypedDict):
+    Name: str
 
 class GetDataQualityModelRequestTypeDef(TypedDict):
     ProfileId: str
@@ -3238,9 +3363,23 @@ class GetJobRunsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
 
+class GetJobUpgradeAnalysisRequestTypeDef(TypedDict):
+    analysisId: str
+    jobName: str
+
 class GetJobsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
+
+class GetLineageNodeRequestTypeDef(TypedDict):
+    Identifier: str
+
+class LineageFormTypeDef(TypedDict):
+    TypeName: NotRequired[str]
+    Content: NotRequired[str]
+
+class LineageNodeReferenceTypeDef(TypedDict):
+    Id: NotRequired[str]
 
 class GetMLTaskRunRequestTypeDef(TypedDict):
     TransformId: str
@@ -3348,6 +3487,13 @@ class GetSystemLogsForJobRunRequestTypeDef(TypedDict):
 class GetSystemLogsForSessionRequestTypeDef(TypedDict):
     Id: str
 
+class GetSystemTableRequestTypeDef(TypedDict):
+    SystemTableType: str
+
+class SystemTableEncryptionConfigurationTypeDef(TypedDict):
+    EncryptionType: str
+    KmsKeyArn: NotRequired[str]
+
 GetTableOptimizerRequestTypeDef = TypedDict(
     "GetTableOptimizerRequestTypeDef",
     {
@@ -3412,11 +3558,15 @@ class GlossaryItemTypeDef(TypedDict):
     Id: NotRequired[str]
     Name: NotRequired[str]
     Description: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
 
 class GlossaryTermItemTypeDef(TypedDict):
     Id: NotRequired[str]
     Name: NotRequired[str]
     ShortDescription: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
 
 GlueStudioSchemaColumnTypeDef = TypedDict(
     "GlueStudioSchemaColumnTypeDef",
@@ -3582,6 +3732,9 @@ KeySchemaElementTypeDef = TypedDict(
 class LabelingSetGenerationTaskRunPropertiesTypeDef(TypedDict):
     OutputS3Path: NotRequired[str]
 
+class LineageExportTypeDef(TypedDict):
+    S3TablesExport: NotRequired[ExportSettingType]
+
 class ListAssetTypesRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
@@ -3608,6 +3761,11 @@ class ListCustomEntityTypesRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
     Tags: NotRequired[Mapping[str, str]]
+
+class ListDataQualityEvaluationConfigsRequestTypeDef(TypedDict):
+    Level: NotRequired[DataQualityEvaluationConfigLevelType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 class ListDevEndpointsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
@@ -3806,6 +3964,9 @@ class PhysicalConnectionRequirementsTypeDef(TypedDict):
     SecurityGroupIdList: NotRequired[Sequence[str]]
     AvailabilityZone: NotRequired[str]
 
+class PostLineageEventRequestTypeDef(TypedDict):
+    Event: str
+
 class PostgreSQLCatalogTargetTypeDef(TypedDict):
     Name: str
     Inputs: Sequence[str]
@@ -3821,10 +3982,13 @@ class PutAttachmentRequestTypeDef(TypedDict):
     AssetIdentifier: str
     AttachmentName: str
     Content: str
-    FormTypeId: str
     IterableFormName: NotRequired[str]
     ItemIdentifier: NotRequired[str]
+    FormTypeIdentifier: NotRequired[str]
     ClientToken: NotRequired[str]
+
+class PutCatalogDiscoveryInputTypeDef(TypedDict):
+    Mode: NotRequired[CatalogDiscoveryModeType]
 
 class PutDataQualityProfileAnnotationRequestTypeDef(TypedDict):
     ProfileId: str
@@ -3877,9 +4041,10 @@ class ResetJobBookmarkRequestTypeDef(TypedDict):
     JobName: str
     RunId: NotRequired[str]
 
-class ResourceUriTypeDef(TypedDict):
+class ResourceUriOutputTypeDef(TypedDict):
     ResourceType: NotRequired[ResourceTypeType]
     Uri: NotRequired[str]
+    LastModified: NotRequired[datetime]
 
 class ResponseConfigurationTypeDef(TypedDict):
     ResultPath: str
@@ -3917,8 +4082,9 @@ class SearchSortTypeDef(TypedDict):
 
 class SearchResultItemTypeDef(TypedDict):
     Id: NotRequired[str]
-    AssetName: NotRequired[str]
-    AssetDescription: NotRequired[str]
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
     AssetTypeId: NotRequired[str]
 
@@ -4019,6 +4185,11 @@ class StartImportLabelsTaskRunRequestTypeDef(TypedDict):
     InputS3Path: str
     ReplaceAllLabels: NotRequired[bool]
 
+class StartJobUpgradeAnalysisRequestTypeDef(TypedDict):
+    jobName: str
+    analysisId: NotRequired[str]
+    upgradeConsent: NotRequired[UpgradeConsentType]
+
 class StartMLEvaluationTaskRunRequestTypeDef(TypedDict):
     TransformId: str
 
@@ -4065,6 +4236,10 @@ class StopCrawlerRequestTypeDef(TypedDict):
 
 class StopCrawlerScheduleRequestTypeDef(TypedDict):
     CrawlerName: str
+
+class StopJobUpgradeAnalysisRequestTypeDef(TypedDict):
+    jobName: str
+    analysisId: str
 
 class StopMaterializedViewRefreshTaskRunRequestTypeDef(TypedDict):
     CatalogId: str
@@ -4436,22 +4611,29 @@ class IterableFormItemTypeDef(TypedDict):
     Attachments: NotRequired[dict[str, AssetFormEntryTypeDef]]
 
 class PutAssetRequestTypeDef(TypedDict):
-    AssetTypeId: str
     Identifier: str
     Name: str
-    Forms: Mapping[str, AssetFormEntryTypeDef]
+    Forms: Mapping[str, AssetFormInputTypeDef]
+    AssetTypeIdentifier: NotRequired[str]
     Description: NotRequired[str]
     ClientToken: NotRequired[str]
 
-class PutAssetTypeRequestTypeDef(TypedDict):
-    Name: str
-    Forms: Mapping[str, AssetTypeFormReferenceTypeDef]
-    ClientToken: NotRequired[str]
+class AssetsExportResultTypeDef(TypedDict):
+    S3TablesExport: NotRequired[ExportSettingType]
+    S3TablesExportState: NotRequired[S3TablesExportStateTypeDef]
+
+class DataQualityExportResultTypeDef(TypedDict):
+    S3TablesExport: NotRequired[ExportSettingType]
+    S3TablesExportState: NotRequired[S3TablesExportStateTypeDef]
+
+class LineageExportResultTypeDef(TypedDict):
+    S3TablesExport: NotRequired[ExportSettingType]
+    S3TablesExportState: NotRequired[S3TablesExportStateTypeDef]
 
 class AssociateGlossaryTermsResponseTypeDef(TypedDict):
-    AssetIdentifier: str
+    AssetId: str
     IterableFormName: str
-    ItemIdentifier: str
+    ItemId: str
     GlossaryTerms: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -4480,6 +4662,11 @@ class CreateConnectionResponseTypeDef(TypedDict):
 
 class CreateCustomEntityTypeResponseTypeDef(TypedDict):
     Name: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateDataQualityEvaluationConfigResponseTypeDef(TypedDict):
+    Name: str
+    EvaluationRunMode: DataQualityEvaluationRunModeType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateDataQualityRulesetResponseTypeDef(TypedDict):
@@ -4581,9 +4768,10 @@ class CreateWorkflowResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeleteAttachmentResponseTypeDef(TypedDict):
-    AssetIdentifier: str
+    AssetId: str
     IterableFormName: str
-    ItemIdentifier: str
+    ItemId: str
+    AttachmentName: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeleteBlueprintResponseTypeDef(TypedDict):
@@ -4627,16 +4815,16 @@ class DeleteWorkflowResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DisassociateGlossaryTermsResponseTypeDef(TypedDict):
-    AssetIdentifier: str
+    AssetId: str
     IterableFormName: str
-    ItemIdentifier: str
+    ItemId: str
     GlossaryTerms: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetAssetTypeResponseTypeDef(TypedDict):
     Id: str
     Name: str
-    Forms: dict[str, AssetTypeFormReferenceTypeDef]
+    Forms: dict[str, AssetTypeFormOutputTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetCustomEntityTypeResponseTypeDef(TypedDict):
@@ -4665,12 +4853,15 @@ class GetFormTypeResponseTypeDef(TypedDict):
     Id: str
     Name: str
     Schema: str
+    UpdatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetGlossaryResponseTypeDef(TypedDict):
     Id: str
     Name: str
     Description: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetGlossaryTermResponseTypeDef(TypedDict):
@@ -4679,6 +4870,8 @@ class GetGlossaryTermResponseTypeDef(TypedDict):
     Name: str
     ShortDescription: str
     LongDescription: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetGlueIdentityCenterConfigurationResponseTypeDef(TypedDict):
@@ -4686,6 +4879,18 @@ class GetGlueIdentityCenterConfigurationResponseTypeDef(TypedDict):
     InstanceArn: str
     Scopes: list[str]
     UserBackgroundSessionsEnabled: bool
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetJobUpgradeAnalysisResponseTypeDef(TypedDict):
+    jobName: str
+    analysisId: str
+    status: StatusType
+    sourceVersion: str
+    targetVersion: str
+    analysisType: Literal["AUTO_UPGRADE"]
+    autoUpgradeEvaluationSummary: str
+    errorMessage: str
+    autoUpgradeEligibilitySummary: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetPlanResponseTypeDef(TypedDict):
@@ -4816,21 +5021,17 @@ class PutAssetResponseTypeDef(TypedDict):
     Id: str
     Name: str
     Description: str
+    AssetTypeId: str
     CreatedAt: datetime
     Forms: dict[str, AssetFormEntryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
-class PutAssetTypeResponseTypeDef(TypedDict):
-    Id: str
-    Name: str
-    Forms: dict[str, AssetTypeFormReferenceTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
 class PutAttachmentResponseTypeDef(TypedDict):
-    AssetIdentifier: str
+    AssetId: str
     IterableFormName: str
-    ItemIdentifier: str
+    ItemId: str
     AttachmentName: str
+    Content: str
     FormTypeId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -4911,6 +5112,11 @@ class StartImportLabelsTaskRunResponseTypeDef(TypedDict):
 
 class StartJobRunResponseTypeDef(TypedDict):
     JobRunId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StartJobUpgradeAnalysisResponseTypeDef(TypedDict):
+    analysisId: str
+    jobName: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class StartMLEvaluationTaskRunResponseTypeDef(TypedDict):
@@ -5064,6 +5270,11 @@ class ColumnErrorTypeDef(TypedDict):
     ColumnName: NotRequired[str]
     Error: NotRequired[ErrorDetailTypeDef]
 
+class ManagedCrawlerDetailsTypeDef(TypedDict):
+    Status: CrawlerProvisioningStatusType
+    CrawlerArn: NotRequired[str]
+    Error: NotRequired[ErrorDetailTypeDef]
+
 class PartitionErrorTypeDef(TypedDict):
     PartitionValues: NotRequired[list[str]]
     ErrorDetail: NotRequired[ErrorDetailTypeDef]
@@ -5152,6 +5363,16 @@ class BlueprintTypeDef(TypedDict):
     Status: NotRequired[BlueprintStatusType]
     ErrorMessage: NotRequired[str]
     LastActiveDefinition: NotRequired[LastActiveDefinitionTypeDef]
+
+class GetCatalogDiscoveryOutputTypeDef(TypedDict):
+    Mode: CatalogDiscoveryModeType
+    Errors: list[CatalogDiscoveryErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutCatalogDiscoveryOutputTypeDef(TypedDict):
+    Mode: CatalogDiscoveryModeType
+    Errors: list[CatalogDiscoveryErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class GetCatalogImportStatusResponseTypeDef(TypedDict):
     ImportStatus: CatalogImportStatusTypeDef
@@ -5396,6 +5617,11 @@ class QuerySessionContextTypeDef(TypedDict):
     QueryAuthorizationId: NotRequired[str]
     AdditionalContext: NotRequired[Mapping[str, str]]
 
+class ResourceUriTypeDef(TypedDict):
+    ResourceType: NotRequired[ResourceTypeType]
+    Uri: NotRequired[str]
+    LastModified: NotRequired[TimestampTypeDef]
+
 class TaskRunFilterCriteriaTypeDef(TypedDict):
     TaskRunType: NotRequired[TaskTypeType]
     Status: NotRequired[TaskStatusTypeType]
@@ -5480,6 +5706,7 @@ class CrawlerTargetsOutputTypeDef(TypedDict):
     DeltaTargets: NotRequired[list[DeltaTargetOutputTypeDef]]
     IcebergTargets: NotRequired[list[IcebergTargetOutputTypeDef]]
     HudiTargets: NotRequired[list[HudiTargetOutputTypeDef]]
+    LineageTargets: NotRequired[list[LineageTargetTypeDef]]
 
 class CrawlerTargetsTypeDef(TypedDict):
     S3Targets: NotRequired[Sequence[S3TargetTypeDef]]
@@ -5490,6 +5717,7 @@ class CrawlerTargetsTypeDef(TypedDict):
     DeltaTargets: NotRequired[Sequence[DeltaTargetTypeDef]]
     IcebergTargets: NotRequired[Sequence[IcebergTargetTypeDef]]
     HudiTargets: NotRequired[Sequence[HudiTargetTypeDef]]
+    LineageTargets: NotRequired[Sequence[LineageTargetTypeDef]]
 
 class ListCrawlsRequestTypeDef(TypedDict):
     CrawlerName: str
@@ -5703,6 +5931,10 @@ class SessionTypeDef(TypedDict):
     ProfileName: NotRequired[str]
     SessionType: NotRequired[SessionTypeType]
 
+CredentialBrokerPropertiesUnionTypeDef = Union[
+    CredentialBrokerPropertiesTypeDef, CredentialBrokerPropertiesOutputTypeDef
+]
+
 class DynamoDBCatalogSourceTypeDef(TypedDict):
     Name: str
     Database: str
@@ -5762,6 +5994,15 @@ class DataQualityAnalyzerResultOutputTypeDef(TypedDict):
     EvaluationMessage: NotRequired[str]
     EvaluatedMetrics: NotRequired[dict[str, float]]
     EvaluatedDistributions: NotRequired[dict[str, DistributionDataOutputTypeDef]]
+
+class DataQualityEvaluationConfigDataSourceOutputTypeDef(TypedDict):
+    GlueTables: NotRequired[DataQualityEvaluationConfigGlueTablesOutputTypeDef]
+
+class DataQualityEvaluationConfigDataSourceTypeDef(TypedDict):
+    GlueTables: NotRequired[DataQualityEvaluationConfigGlueTablesTypeDef]
+
+class DataQualityEvaluationConfigListDataSourceTypeDef(TypedDict):
+    GlueTables: NotRequired[DataQualityEvaluationConfigListGlueTablesTypeDef]
 
 DataQualityGlueTableUnionTypeDef = Union[
     DataQualityGlueTableTypeDef, DataQualityGlueTableOutputTypeDef
@@ -5913,6 +6154,10 @@ class ListBlueprintsRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListConnectionTypesRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListDataQualityEvaluationConfigsRequestPaginateTypeDef(TypedDict):
+    Level: NotRequired[DataQualityEvaluationConfigLevelType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListEntitiesRequestPaginateTypeDef(TypedDict):
@@ -6094,24 +6339,12 @@ class SchemaVersionErrorItemTypeDef(TypedDict):
     VersionNumber: NotRequired[int]
     ErrorDetails: NotRequired[ErrorDetailsTypeDef]
 
-class GetDataCatalogExportConfigurationOutputTypeDef(TypedDict):
-    ExportSetting: ExportSettingType
-    Status: ExportStatusType
-    EncryptionConfiguration: ExportEncryptionConfigurationTypeDef
-    S3TableBucketArn: str
-    CreatedAt: datetime
-    UpdatedAt: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class PutDataCatalogExportConfigurationInputTypeDef(TypedDict):
-    ExportSetting: ExportSettingType
+class S3TablesConfigurationResultTypeDef(TypedDict):
+    TableBucketArn: NotRequired[str]
     EncryptionConfiguration: NotRequired[ExportEncryptionConfigurationTypeDef]
-    ClientToken: NotRequired[str]
 
-class PutDataCatalogExportConfigurationOutputTypeDef(TypedDict):
-    ExportSetting: ExportSettingType
-    EncryptionConfiguration: ExportEncryptionConfigurationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+class S3TablesConfigurationTypeDef(TypedDict):
+    EncryptionConfiguration: NotRequired[ExportEncryptionConfigurationTypeDef]
 
 class ExtractedParameterTypeDef(TypedDict):
     Key: NotRequired[str]
@@ -6192,6 +6425,18 @@ class ResetJobBookmarkResponseTypeDef(TypedDict):
     JobBookmarkEntry: JobBookmarkEntryTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class GetLineageNodeResponseTypeDef(TypedDict):
+    Id: str
+    TypeName: str
+    SourceIdentifier: str
+    EventTimestamp: datetime
+    Name: str
+    Description: str
+    UpstreamNodes: list[LineageNodeReferenceTypeDef]
+    DownstreamNodes: list[LineageNodeReferenceTypeDef]
+    FormsOutput: list[LineageFormTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class TransformFilterCriteriaTypeDef(TypedDict):
     Name: NotRequired[str]
     TransformType: NotRequired[Literal["FIND_MATCHES"]]
@@ -6270,6 +6515,21 @@ class UpdateSchemaInputTypeDef(TypedDict):
 class GetSessionEndpointResponseTypeDef(TypedDict):
     SparkConnect: SessionEndpointTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class GetSystemTableResponseTypeDef(TypedDict):
+    SystemTableType: str
+    Status: str
+    TableArn: str
+    StatusDetails: str
+    EncryptionConfiguration: SystemTableEncryptionConfigurationTypeDef
+    AdditionalConfiguration: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateSystemTableRequestTypeDef(TypedDict):
+    SystemTableType: str
+    Action: str
+    EncryptionConfiguration: NotRequired[SystemTableEncryptionConfigurationTypeDef]
+    AdditionalConfiguration: NotRequired[Mapping[str, str]]
 
 class ListGlossariesResponseTypeDef(TypedDict):
     Items: list[GlossaryItemTypeDef]
@@ -6524,14 +6784,6 @@ class RedshiftTargetOutputTypeDef(TypedDict):
 
 RenameFieldUnionTypeDef = Union[RenameFieldTypeDef, RenameFieldOutputTypeDef]
 
-class UserDefinedFunctionInputTypeDef(TypedDict):
-    FunctionName: NotRequired[str]
-    ClassName: NotRequired[str]
-    OwnerName: NotRequired[str]
-    FunctionType: NotRequired[FunctionTypeType]
-    OwnerType: NotRequired[PrincipalTypeType]
-    ResourceUris: NotRequired[Sequence[ResourceUriTypeDef]]
-
 class UserDefinedFunctionTypeDef(TypedDict):
     FunctionName: NotRequired[str]
     DatabaseName: NotRequired[str]
@@ -6540,7 +6792,9 @@ class UserDefinedFunctionTypeDef(TypedDict):
     FunctionType: NotRequired[FunctionTypeType]
     OwnerType: NotRequired[PrincipalTypeType]
     CreateTime: NotRequired[datetime]
-    ResourceUris: NotRequired[list[ResourceUriTypeDef]]
+    ResourceUris: NotRequired[list[ResourceUriOutputTypeDef]]
+    ArtifactLocation: NotRequired[str]
+    GovernanceMode: NotRequired[GovernanceModeType]
     CatalogId: NotRequired[str]
 
 class SearchAssetsOutputTypeDef(TypedDict):
@@ -6550,7 +6804,7 @@ class SearchAssetsOutputTypeDef(TypedDict):
 
 class SearchAttributeFilterTypeDef(TypedDict):
     Attribute: str
-    Operator: SearchFilterOperatorType
+    Comparator: NotRequired[SearchFilterComparatorType]
     Value: NotRequired[SearchFilterValueTypeDef]
 
 class SearchMapFilterTypeDef(TypedDict):
@@ -6715,6 +6969,16 @@ class BatchUpdatePartitionResponseTypeDef(TypedDict):
     Errors: list[BatchUpdatePartitionFailureEntryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class AssetsSyncConfigurationTypeDef(TypedDict):
+    Status: SyncStatusType
+    RefreshIntervalMinutes: NotRequired[int]
+    ManagedCrawlerDetails: NotRequired[ManagedCrawlerDetailsTypeDef]
+
+class LineageSyncConfigurationTypeDef(TypedDict):
+    Status: SyncStatusType
+    RefreshIntervalMinutes: NotRequired[int]
+    ManagedCrawlerDetails: NotRequired[ManagedCrawlerDetailsTypeDef]
+
 class BatchCreatePartitionResponseTypeDef(TypedDict):
     Errors: list[PartitionErrorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -6865,6 +7129,8 @@ class GetUnfilteredTableMetadataRequestTypeDef(TypedDict):
     SupportedDialect: NotRequired[SupportedDialectTypeDef]
     Permissions: NotRequired[Sequence[PermissionType]]
     QuerySessionContext: NotRequired[QuerySessionContextTypeDef]
+
+ResourceUriUnionTypeDef = Union[ResourceUriTypeDef, ResourceUriOutputTypeDef]
 
 class GetMLTaskRunsRequestTypeDef(TypedDict):
     TransformId: str
@@ -7066,21 +7332,6 @@ class PutDataCatalogEncryptionSettingsRequestTypeDef(TypedDict):
     DataCatalogEncryptionSettings: DataCatalogEncryptionSettingsTypeDef
     CatalogId: NotRequired[str]
 
-class CatalogTypeDef(TypedDict):
-    Name: str
-    CatalogId: NotRequired[str]
-    ResourceArn: NotRequired[str]
-    Description: NotRequired[str]
-    Parameters: NotRequired[dict[str, str]]
-    CreateTime: NotRequired[datetime]
-    UpdateTime: NotRequired[datetime]
-    TargetRedshiftCatalog: NotRequired[TargetRedshiftCatalogTypeDef]
-    FederatedCatalog: NotRequired[FederatedCatalogTypeDef]
-    CatalogProperties: NotRequired[CatalogPropertiesOutputTypeDef]
-    CreateTableDefaultPermissions: NotRequired[list[PrincipalPermissionsOutputTypeDef]]
-    CreateDatabaseDefaultPermissions: NotRequired[list[PrincipalPermissionsOutputTypeDef]]
-    AllowFullTableExternalDataAccess: NotRequired[AllowFullTableExternalDataAccessEnumType]
-
 class DatabaseTypeDef(TypedDict):
     Name: str
     Description: NotRequired[str]
@@ -7095,6 +7346,20 @@ class DatabaseTypeDef(TypedDict):
 PrincipalPermissionsUnionTypeDef = Union[
     PrincipalPermissionsTypeDef, PrincipalPermissionsOutputTypeDef
 ]
+DataQualityEvaluationConfigDataSourceUnionTypeDef = Union[
+    DataQualityEvaluationConfigDataSourceTypeDef, DataQualityEvaluationConfigDataSourceOutputTypeDef
+]
+
+class DataQualityEvaluationConfigListDetailsTypeDef(TypedDict):
+    Name: NotRequired[str]
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    CreatedOn: NotRequired[datetime]
+    LastModifiedOn: NotRequired[datetime]
+    Level: NotRequired[DataQualityEvaluationConfigLevelType]
+    DataSource: NotRequired[DataQualityEvaluationConfigListDataSourceTypeDef]
+    RulesetName: NotRequired[str]
+    ManagedRulesetName: NotRequired[DataQualityEvaluationConfigManagedRulesetType]
+    PauseRuns: NotRequired[bool]
 
 class DataQualityObservationOutputTypeDef(TypedDict):
     Description: NotRequired[str]
@@ -7106,6 +7371,8 @@ MetricBasedObservationUnionTypeDef = Union[
 
 class DataQualityResultDescriptionTypeDef(TypedDict):
     ResultId: NotRequired[str]
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    DataQualityEvaluationConfig: NotRequired[str]
     DataSource: NotRequired[DataSourceOutputTypeDef]
     JobName: NotRequired[str]
     JobRunId: NotRequired[str]
@@ -7113,6 +7380,8 @@ class DataQualityResultDescriptionTypeDef(TypedDict):
 
 class DataQualityResultsV2DescriptionTypeDef(TypedDict):
     ResultId: NotRequired[str]
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    DataQualityEvaluationConfig: NotRequired[str]
     DataSource: NotRequired[DataSourceOutputTypeDef]
     ResultPublishedOn: NotRequired[datetime]
     Dimensions: NotRequired[dict[str, str]]
@@ -7220,6 +7489,29 @@ EncryptionConfigurationUnionTypeDef = Union[
 
 class DeleteSchemaVersionsResponseTypeDef(TypedDict):
     SchemaVersionErrors: list[SchemaVersionErrorItemTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetDataCatalogExportConfigurationOutputTypeDef(TypedDict):
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    S3TablesConfiguration: S3TablesConfigurationResultTypeDef
+    Assets: AssetsExportResultTypeDef
+    Lineage: LineageExportResultTypeDef
+    DataQuality: DataQualityExportResultTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutDataCatalogExportConfigurationInputTypeDef(TypedDict):
+    ClientToken: NotRequired[str]
+    S3TablesConfiguration: NotRequired[S3TablesConfigurationTypeDef]
+    Assets: NotRequired[AssetsExportTypeDef]
+    Lineage: NotRequired[LineageExportTypeDef]
+    DataQuality: NotRequired[DataQualityExportTypeDef]
+
+class PutDataCatalogExportConfigurationOutputTypeDef(TypedDict):
+    S3TablesConfiguration: S3TablesConfigurationTypeDef
+    Assets: AssetsExportTypeDef
+    Lineage: LineageExportTypeDef
+    DataQuality: DataQualityExportTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 class CursorConfigurationTypeDef(TypedDict):
@@ -7965,6 +8257,7 @@ class AuthenticationConfigurationTypeDef(TypedDict):
     AuthenticationType: NotRequired[AuthenticationTypeType]
     SecretArn: NotRequired[str]
     KmsKeyArn: NotRequired[str]
+    CredentialBrokerProperties: NotRequired[CredentialBrokerPropertiesOutputTypeDef]
     OAuth2Properties: NotRequired[OAuth2PropertiesTypeDef]
 
 class AuthenticationConfigurationInputTypeDef(TypedDict):
@@ -7972,6 +8265,7 @@ class AuthenticationConfigurationInputTypeDef(TypedDict):
     OAuth2Properties: NotRequired[OAuth2PropertiesInputTypeDef]
     SecretArn: NotRequired[str]
     KmsKeyArn: NotRequired[str]
+    CredentialBrokerProperties: NotRequired[CredentialBrokerPropertiesUnionTypeDef]
     BasicAuthenticationCredentials: NotRequired[BasicAuthenticationCredentialsTypeDef]
     CustomAuthenticationCredentials: NotRequired[Mapping[str, str]]
 
@@ -7998,17 +8292,6 @@ class RecipeOutputTypeDef(TypedDict):
 class RecipeStepTypeDef(TypedDict):
     Action: RecipeActionUnionTypeDef
     ConditionExpressions: NotRequired[Sequence[ConditionExpressionTypeDef]]
-
-class CreateUserDefinedFunctionRequestTypeDef(TypedDict):
-    DatabaseName: str
-    FunctionInput: UserDefinedFunctionInputTypeDef
-    CatalogId: NotRequired[str]
-
-class UpdateUserDefinedFunctionRequestTypeDef(TypedDict):
-    DatabaseName: str
-    FunctionName: str
-    FunctionInput: UserDefinedFunctionInputTypeDef
-    CatalogId: NotRequired[str]
 
 class GetUserDefinedFunctionResponseTypeDef(TypedDict):
     UserDefinedFunction: UserDefinedFunctionTypeDef
@@ -8111,6 +8394,11 @@ class GetPartitionIndexesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+class SyncConfigurationTypeDef(TypedDict):
+    RoleArn: str
+    AssetsSyncConfiguration: NotRequired[AssetsSyncConfigurationTypeDef]
+    LineageSyncConfiguration: NotRequired[LineageSyncConfigurationTypeDef]
+
 class TableStatusPaginatorTypeDef(TypedDict):
     RequestedBy: NotRequired[str]
     UpdatedBy: NotRequired[str]
@@ -8136,6 +8424,18 @@ class DecimalColumnStatisticsDataTypeDef(TypedDict):
     NumberOfDistinctValues: int
     MinimumValue: NotRequired[DecimalNumberUnionTypeDef]
     MaximumValue: NotRequired[DecimalNumberUnionTypeDef]
+
+class DataQualityEvaluationConfigAdditionalRunOptionsTypeDef(TypedDict):
+    CloudWatchMetricsEnabled: NotRequired[bool]
+    ResultsS3Prefix: NotRequired[str]
+    CompositeRuleEvaluationMethod: NotRequired[DQCompositeRuleEvaluationMethodType]
+    RowLevelResults: NotRequired[RowLevelResultsOptionsTypeDef]
+    ProfilingResults: NotRequired[ProfilingResultsOptionsTypeDef]
+    ObservationScope: NotRequired[ObservationConfigurationType]
+    ObservationMode: NotRequired[ObservationModeType]
+    DataQualityRuleResults: NotRequired[DataQualityRuleResultsOptionsTypeDef]
+    ObservationResults: NotRequired[ObservationResultsOptionsTypeDef]
+    CustomLogGroupPrefix: NotRequired[str]
 
 class DataQualityEvaluationRunAdditionalRunOptionsTypeDef(TypedDict):
     CloudWatchMetricsEnabled: NotRequired[bool]
@@ -8185,6 +8485,16 @@ class DirectKinesisSourceTypeDef(TypedDict):
     DetectSchema: NotRequired[bool]
     StreamingOptions: NotRequired[KinesisStreamingSourceOptionsUnionTypeDef]
     DataPreviewOptions: NotRequired[StreamingDataPreviewOptionsTypeDef]
+
+class UserDefinedFunctionInputTypeDef(TypedDict):
+    FunctionName: NotRequired[str]
+    ClassName: NotRequired[str]
+    OwnerName: NotRequired[str]
+    FunctionType: NotRequired[FunctionTypeType]
+    OwnerType: NotRequired[PrincipalTypeType]
+    ResourceUris: NotRequired[Sequence[ResourceUriUnionTypeDef]]
+    ArtifactLocation: NotRequired[str]
+    GovernanceMode: NotRequired[GovernanceModeType]
 
 class StatisticSummaryTypeDef(TypedDict):
     StatisticId: NotRequired[str]
@@ -8354,15 +8664,6 @@ class UpdateCrawlerRequestTypeDef(TypedDict):
     CrawlerSecurityConfiguration: NotRequired[str]
     CatalogId: NotRequired[str]
 
-class GetCatalogResponseTypeDef(TypedDict):
-    Catalog: CatalogTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class GetCatalogsResponseTypeDef(TypedDict):
-    CatalogList: list[CatalogTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
 class GetDatabaseResponseTypeDef(TypedDict):
     Database: DatabaseTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -8371,19 +8672,6 @@ class GetDatabasesResponseTypeDef(TypedDict):
     DatabaseList: list[DatabaseTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
-
-class CatalogInputTypeDef(TypedDict):
-    Description: NotRequired[str]
-    FederatedCatalog: NotRequired[FederatedCatalogTypeDef]
-    Parameters: NotRequired[Mapping[str, str]]
-    TargetRedshiftCatalog: NotRequired[TargetRedshiftCatalogTypeDef]
-    CatalogProperties: NotRequired[CatalogPropertiesTypeDef]
-    CreateTableDefaultPermissions: NotRequired[Sequence[PrincipalPermissionsUnionTypeDef]]
-    CreateDatabaseDefaultPermissions: NotRequired[Sequence[PrincipalPermissionsUnionTypeDef]]
-    AllowFullTableExternalDataAccess: NotRequired[AllowFullTableExternalDataAccessEnumType]
-    OverwriteChildResourcePermissionsWithDefault: NotRequired[
-        OverwriteChildResourcePermissionsWithDefaultEnumType
-    ]
 
 class DatabaseInputTypeDef(TypedDict):
     Name: str
@@ -8394,8 +8682,15 @@ class DatabaseInputTypeDef(TypedDict):
     TargetDatabase: NotRequired[DatabaseIdentifierTypeDef]
     FederatedDatabase: NotRequired[FederatedDatabaseTypeDef]
 
+class ListDataQualityEvaluationConfigsResponseTypeDef(TypedDict):
+    DataQualityEvaluationConfigs: list[DataQualityEvaluationConfigListDetailsTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class DataQualityResultTypeDef(TypedDict):
     ResultId: NotRequired[str]
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    DataQualityEvaluationConfig: NotRequired[str]
     ProfileId: NotRequired[str]
     Score: NotRequired[float]
     DataSource: NotRequired[DataSourceOutputTypeDef]
@@ -8413,6 +8708,8 @@ class DataQualityResultTypeDef(TypedDict):
 
 class DataQualityResultV2ItemTypeDef(TypedDict):
     ResultId: str
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    DataQualityEvaluationConfig: NotRequired[str]
     DataSource: NotRequired[DataSourceOutputTypeDef]
     Dimensions: NotRequired[dict[str, str]]
     Tags: NotRequired[dict[str, str]]
@@ -8430,6 +8727,8 @@ class DataQualityResultV2ItemTypeDef(TypedDict):
 
 class GetDataQualityResultResponseTypeDef(TypedDict):
     ResultId: str
+    EvaluationRunMode: DataQualityEvaluationRunModeType
+    DataQualityEvaluationConfig: str
     ProfileId: str
     Score: float
     DataSource: DataSourceOutputTypeDef
@@ -8448,6 +8747,8 @@ class GetDataQualityResultResponseTypeDef(TypedDict):
 
 class GetDataQualityResultV2ResponseTypeDef(TypedDict):
     ResultId: str
+    EvaluationRunMode: DataQualityEvaluationRunModeType
+    DataQualityEvaluationConfig: str
     DataSource: DataSourceOutputTypeDef
     ProfileId: str
     Dimensions: dict[str, str]
@@ -8747,6 +9048,12 @@ AmazonRedshiftTargetUnionTypeDef = Union[
 SnowflakeSourceUnionTypeDef = Union[SnowflakeSourceTypeDef, SnowflakeSourceOutputTypeDef]
 SnowflakeTargetUnionTypeDef = Union[SnowflakeTargetTypeDef, SnowflakeTargetOutputTypeDef]
 
+class FederatedCatalogTypeDef(TypedDict):
+    Identifier: NotRequired[str]
+    ConnectionName: NotRequired[str]
+    ConnectionType: NotRequired[str]
+    SyncConfiguration: NotRequired[SyncConfigurationTypeDef]
+
 class TablePaginatorTypeDef(TypedDict):
     Name: str
     DatabaseName: NotRequired[str]
@@ -8809,6 +9116,48 @@ DecimalColumnStatisticsDataUnionTypeDef = Union[
     DecimalColumnStatisticsDataTypeDef, DecimalColumnStatisticsDataOutputTypeDef
 ]
 
+class GetDataQualityEvaluationConfigResponseTypeDef(TypedDict):
+    Name: str
+    EvaluationRunMode: DataQualityEvaluationRunModeType
+    CreatedOn: datetime
+    LastModifiedOn: datetime
+    Level: DataQualityEvaluationConfigLevelType
+    DataSource: DataQualityEvaluationConfigDataSourceOutputTypeDef
+    RulesetName: str
+    ManagedRulesetName: DataQualityEvaluationConfigManagedRulesetType
+    Triggers: list[DataQualityEvaluationConfigTriggerType]
+    ScheduleExpression: str
+    StartAt: datetime
+    EndAt: datetime
+    PauseRuns: bool
+    Role: str
+    NumberOfWorkers: int
+    Timeout: int
+    AdditionalRunOptions: DataQualityEvaluationConfigAdditionalRunOptionsTypeDef
+    AdditionalDataSources: dict[str, DataSourceOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateDataQualityEvaluationConfigResponseTypeDef(TypedDict):
+    Name: str
+    EvaluationRunMode: DataQualityEvaluationRunModeType
+    CreatedOn: datetime
+    LastModifiedOn: datetime
+    Level: DataQualityEvaluationConfigLevelType
+    DataSource: DataQualityEvaluationConfigDataSourceOutputTypeDef
+    RulesetName: str
+    ManagedRulesetName: DataQualityEvaluationConfigManagedRulesetType
+    Triggers: list[DataQualityEvaluationConfigTriggerType]
+    ScheduleExpression: str
+    StartAt: datetime
+    EndAt: datetime
+    PauseRuns: bool
+    Role: str
+    NumberOfWorkers: int
+    Timeout: int
+    AdditionalRunOptions: DataQualityEvaluationConfigAdditionalRunOptionsTypeDef
+    AdditionalDataSources: dict[str, DataSourceOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DataQualityRulesetEvaluationRunTypeDef(TypedDict):
     RunId: NotRequired[str]
     DataSource: NotRequired[DataSourceOutputTypeDef]
@@ -8852,6 +9201,18 @@ CatalogKinesisSourceUnionTypeDef = Union[
 DirectKinesisSourceUnionTypeDef = Union[
     DirectKinesisSourceTypeDef, DirectKinesisSourceOutputTypeDef
 ]
+
+class CreateUserDefinedFunctionRequestTypeDef(TypedDict):
+    DatabaseName: str
+    FunctionInput: UserDefinedFunctionInputTypeDef
+    CatalogId: NotRequired[str]
+
+class UpdateUserDefinedFunctionRequestTypeDef(TypedDict):
+    DatabaseName: str
+    FunctionName: str
+    FunctionInput: UserDefinedFunctionInputTypeDef
+    CatalogId: NotRequired[str]
+
 StatisticSummaryUnionTypeDef = Union[StatisticSummaryTypeDef, StatisticSummaryOutputTypeDef]
 NodeTypeDef = TypedDict(
     "NodeTypeDef",
@@ -8879,15 +9240,6 @@ class ConnectorAuthenticationConfigurationTypeDef(TypedDict):
     OAuth2Properties: NotRequired[ConnectorOAuth2PropertiesTypeDef]
     BasicAuthenticationProperties: NotRequired[BasicAuthenticationPropertiesTypeDef]
     CustomAuthenticationProperties: NotRequired[CustomAuthenticationPropertiesTypeDef]
-
-class CreateCatalogRequestTypeDef(TypedDict):
-    Name: str
-    CatalogInput: CatalogInputTypeDef
-    Tags: NotRequired[Mapping[str, str]]
-
-class UpdateCatalogRequestTypeDef(TypedDict):
-    CatalogId: str
-    CatalogInput: CatalogInputTypeDef
 
 class CreateDatabaseRequestTypeDef(TypedDict):
     DatabaseInput: DatabaseInputTypeDef
@@ -9159,12 +9511,32 @@ S3HyperDirectTargetUnionTypeDef = Union[
     S3HyperDirectTargetTypeDef, S3HyperDirectTargetOutputTypeDef
 ]
 
+class CreateDataQualityEvaluationConfigRequestTypeDef(TypedDict):
+    Name: str
+    Level: DataQualityEvaluationConfigLevelType
+    DataSource: DataQualityEvaluationConfigDataSourceUnionTypeDef
+    Role: str
+    RulesetName: NotRequired[str]
+    ManagedRulesetName: NotRequired[DataQualityEvaluationConfigManagedRulesetType]
+    Triggers: NotRequired[Sequence[DataQualityEvaluationConfigTriggerType]]
+    ScheduleExpression: NotRequired[str]
+    StartAt: NotRequired[TimestampTypeDef]
+    EndAt: NotRequired[TimestampTypeDef]
+    NumberOfWorkers: NotRequired[int]
+    Timeout: NotRequired[int]
+    AdditionalRunOptions: NotRequired[DataQualityEvaluationConfigAdditionalRunOptionsTypeDef]
+    AdditionalDataSources: NotRequired[Mapping[str, DataSourceUnionTypeDef]]
+    Tags: NotRequired[Mapping[str, str]]
+    ClientToken: NotRequired[str]
+
 class DataQualityResultFilterCriteriaTypeDef(TypedDict):
     DataSource: NotRequired[DataSourceUnionTypeDef]
     JobName: NotRequired[str]
     JobRunId: NotRequired[str]
     StartedAfter: NotRequired[TimestampTypeDef]
     StartedBefore: NotRequired[TimestampTypeDef]
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    DataQualityEvaluationConfig: NotRequired[str]
 
 class DataQualityResultsV2FilterCriteriaTypeDef(TypedDict):
     DataSource: NotRequired[DataSourceUnionTypeDef]
@@ -9172,6 +9544,8 @@ class DataQualityResultsV2FilterCriteriaTypeDef(TypedDict):
     PublishedBefore: NotRequired[TimestampTypeDef]
     Dimensions: NotRequired[Mapping[str, str]]
     EvaluationContext: NotRequired[str]
+    EvaluationRunMode: NotRequired[DataQualityEvaluationRunModeType]
+    DataQualityEvaluationConfig: NotRequired[str]
 
 class DataQualityRuleRecommendationRunFilterTypeDef(TypedDict):
     DataSource: DataSourceUnionTypeDef
@@ -9203,6 +9577,22 @@ class StartDataQualityRulesetEvaluationRunRequestTypeDef(TypedDict):
     Timeout: NotRequired[int]
     ClientToken: NotRequired[str]
     AdditionalRunOptions: NotRequired[DataQualityEvaluationRunAdditionalRunOptionsTypeDef]
+    AdditionalDataSources: NotRequired[Mapping[str, DataSourceUnionTypeDef]]
+
+class UpdateDataQualityEvaluationConfigRequestTypeDef(TypedDict):
+    Name: str
+    DataSource: NotRequired[DataQualityEvaluationConfigDataSourceUnionTypeDef]
+    RulesetName: NotRequired[str]
+    ManagedRulesetName: NotRequired[DataQualityEvaluationConfigManagedRulesetType]
+    Triggers: NotRequired[Sequence[DataQualityEvaluationConfigTriggerType]]
+    ScheduleExpression: NotRequired[str]
+    StartAt: NotRequired[TimestampTypeDef]
+    EndAt: NotRequired[TimestampTypeDef]
+    PauseRuns: NotRequired[bool]
+    Role: NotRequired[str]
+    NumberOfWorkers: NotRequired[int]
+    Timeout: NotRequired[int]
+    AdditionalRunOptions: NotRequired[DataQualityEvaluationConfigAdditionalRunOptionsTypeDef]
     AdditionalDataSources: NotRequired[Mapping[str, DataSourceUnionTypeDef]]
 
 class BatchTableOptimizerTypeDef(TypedDict):
@@ -9288,6 +9678,34 @@ class TableInputTypeDef(TypedDict):
     TargetTable: NotRequired[TableIdentifierTypeDef]
     FederatedTable: NotRequired[FederatedTableTypeDef]
     ViewDefinition: NotRequired[ViewDefinitionInputTypeDef]
+
+class CatalogInputTypeDef(TypedDict):
+    Description: NotRequired[str]
+    FederatedCatalog: NotRequired[FederatedCatalogTypeDef]
+    Parameters: NotRequired[Mapping[str, str]]
+    TargetRedshiftCatalog: NotRequired[TargetRedshiftCatalogTypeDef]
+    CatalogProperties: NotRequired[CatalogPropertiesTypeDef]
+    CreateTableDefaultPermissions: NotRequired[Sequence[PrincipalPermissionsUnionTypeDef]]
+    CreateDatabaseDefaultPermissions: NotRequired[Sequence[PrincipalPermissionsUnionTypeDef]]
+    AllowFullTableExternalDataAccess: NotRequired[AllowFullTableExternalDataAccessEnumType]
+    OverwriteChildResourcePermissionsWithDefault: NotRequired[
+        OverwriteChildResourcePermissionsWithDefaultEnumType
+    ]
+
+class CatalogTypeDef(TypedDict):
+    Name: str
+    CatalogId: NotRequired[str]
+    ResourceArn: NotRequired[str]
+    Description: NotRequired[str]
+    Parameters: NotRequired[dict[str, str]]
+    CreateTime: NotRequired[datetime]
+    UpdateTime: NotRequired[datetime]
+    TargetRedshiftCatalog: NotRequired[TargetRedshiftCatalogTypeDef]
+    FederatedCatalog: NotRequired[FederatedCatalogTypeDef]
+    CatalogProperties: NotRequired[CatalogPropertiesOutputTypeDef]
+    CreateTableDefaultPermissions: NotRequired[list[PrincipalPermissionsOutputTypeDef]]
+    CreateDatabaseDefaultPermissions: NotRequired[list[PrincipalPermissionsOutputTypeDef]]
+    AllowFullTableExternalDataAccess: NotRequired[AllowFullTableExternalDataAccessEnumType]
 
 class GetTablesResponsePaginatorTypeDef(TypedDict):
     TableList: list[TablePaginatorTypeDef]
@@ -9421,6 +9839,7 @@ class JobTypeDef(TypedDict):
     SourceControlDetails: NotRequired[SourceControlDetailsTypeDef]
     MaintenanceWindow: NotRequired[str]
     ProfileName: NotRequired[str]
+    AutoUpgradeMetadata: NotRequired[AutoUpgradeMetadataTypeDef]
 
 class JobPaginatorTypeDef(TypedDict):
     Name: NotRequired[str]
@@ -9450,6 +9869,7 @@ class JobPaginatorTypeDef(TypedDict):
     SourceControlDetails: NotRequired[SourceControlDetailsTypeDef]
     MaintenanceWindow: NotRequired[str]
     ProfileName: NotRequired[str]
+    AutoUpgradeMetadata: NotRequired[AutoUpgradeMetadataTypeDef]
 
 FilterUnionTypeDef = Union[FilterTypeDef, FilterOutputTypeDef]
 GroupFiltersUnionTypeDef = Union[GroupFiltersTypeDef, GroupFiltersOutputTypeDef]
@@ -9516,6 +9936,24 @@ class UpdatePartitionRequestTypeDef(TypedDict):
     PartitionValueList: Sequence[str]
     PartitionInput: PartitionInputTypeDef
     CatalogId: NotRequired[str]
+
+class CreateCatalogRequestTypeDef(TypedDict):
+    Name: str
+    CatalogInput: CatalogInputTypeDef
+    Tags: NotRequired[Mapping[str, str]]
+
+class UpdateCatalogRequestTypeDef(TypedDict):
+    CatalogId: str
+    CatalogInput: CatalogInputTypeDef
+
+class GetCatalogResponseTypeDef(TypedDict):
+    Catalog: CatalogTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetCatalogsResponseTypeDef(TypedDict):
+    CatalogList: list[CatalogTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class GetTableVersionsResponsePaginatorTypeDef(TypedDict):
     TableVersions: list[TableVersionPaginatorTypeDef]

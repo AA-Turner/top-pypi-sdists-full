@@ -383,5 +383,5 @@ def _describe_restored(checkpoint: dict, root: Path, files: list[dict], plan: li
         "dest": str(root),
         "files": files,
         "excluded": excluded if isinstance(excluded, int) and not isinstance(excluded, bool) else 0,
-        "redacted": [rel for rel, row in plan if row.get("redacted_spans")],
+        "redacted": [rel for rel, row in plan if row.get("secrets_removed")],
     }

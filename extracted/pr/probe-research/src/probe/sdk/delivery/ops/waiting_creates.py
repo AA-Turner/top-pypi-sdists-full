@@ -61,7 +61,7 @@ def get_waited_chat(ref: str, find_create: "Callable[[str], dict | None]") -> "s
     `create_waiting_run` with no project fixed yet waits for its chat; a deferred child's (`create_child_run`) waits
     for its `local:` parent's, followed up the chain (each run once, at most MAX_PARENT_HOPS): a grandchild of a
     waiting run waits for that run's chat as its child does. The drain (`settle._get_waited_chat`) and a run's close
-    (`deferred.get_waited_chat_of`) read it alike."""
+    (`deferred.find_waited_run`) read it alike."""
     from .ops import CHILD_CREATE_KIND, HOME_OF_SESSION_KEY, WAITING_CREATE_KIND
 
     seen: set = set()
@@ -96,18 +96,23 @@ def get_chat_waiting_refs(queued: "list[dict]") -> frozenset:
     return frozenset(ref for ref, chat in chats.items() if chat in unset)
 
 
+def get_stranded_refs(queued: "list[dict]") -> frozenset:
+    """Each run among the ``queued`` ops that waits for its chat's project though that is set, on another Probe server
+    or team as a drain found (`session_marker.is_op_unfiled`): only a login of its own account files it."""
+    from ... import session_marker
+    from .ops import HOME_OF_SESSION_KEY, WAITING_CREATE_KIND
+
+    return frozenset(
+        op["run_ref"] for op in queued if op.get("kind") == WAITING_CREATE_KIND and isinstance(op.get("run_ref"), str)
+        and (record := session_marker.read_run_home(str((op.get("create") or {}).get(HOME_OF_SESSION_KEY)))) is not None
+        and session_marker.is_op_unfiled(op, record))
+
+
 def count_chat_waiting_writes(queued: "list", waiting_refs: frozenset) -> "Counter":
     """{(queue dir, producer id): its queued writes of a run among ``waiting_refs`` (`get_chat_waiting_refs`)}, from
     ``queued`` `(namespace, (path, op))` pairs: `probe outbox status` counts such a producer waiting, not undelivered."""
     return Counter((namespace.dir, op.get("producer_id")) for namespace, (_, op) in queued
                    if op.get("run_ref") in waiting_refs and op.get("producer_id"))
-
-
-def get_session_home_mark(record: "dict | None") -> "str | None":
-    """A chat's project record (`session_marker.read_run_home`) as one comparable string, or None while unset: a drain
-    that held a run for it, and the rescue sweep, look again only once it changed (a project set for another server
-    or team stays as unusable as it was)."""
-    return None if record is None else json.dumps(record, sort_keys=True, default=str)
 
 
 def fix_session_home(op: dict, record: dict, op_path: Path) -> None:

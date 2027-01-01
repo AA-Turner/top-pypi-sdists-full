@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, AsyncIterator, ClassVar, Optional
 
 from TikTokApi.exceptions import InvalidResponseException
-from TikTokApi.helpers import _get_data
+from TikTokApi.helpers import _count_empty_page, _get_data
 
 if TYPE_CHECKING:
     from ..tiktok import TikTokApi
@@ -13,6 +13,12 @@ if TYPE_CHECKING:
 class Comment:
     """
     A TikTok Comment.
+
+    A comment that is a sticker arrives with ``text`` set to ``"[Sticker]"``,
+    sometimes followed by other text the commenter added. TikTok's web
+    comment endpoint does not include the sticker image or a URL for it, so
+    there is no sticker asset to retrieve from the comment data. Use
+    :attr:`is_sticker` to recognise these comments.
 
     Example:
         .. code-block:: python
@@ -43,6 +49,16 @@ class Comment:
             self.as_dict = data
             self.__extract_from_data()
 
+    @property
+    def is_sticker(self) -> bool:
+        """Whether this comment is a sticker.
+
+        TikTok reports a sticker comment with ``text`` starting with the
+        ``"[Sticker]"`` placeholder, and does not include the sticker image
+        or a URL for it in the comment data.
+        """
+        return (getattr(self, "text", "") or "").lstrip().startswith("[Sticker]")
+
     def __extract_from_data(self):
         self.id = self.as_dict["cid"]
         self.text = self.as_dict["text"]
@@ -51,7 +67,7 @@ class Comment:
         self.author = self.parent.user(
             user_id=usr["uid"],
             username=usr.get("unique_id"),
-            sec_uid=usr["sec_uid"],
+            sec_uid=usr.get("sec_uid"),
         )
         self.likes_count = self.as_dict["digg_count"]
 
@@ -69,7 +85,8 @@ class Comment:
 
         Raises:
             TypeError: If the comment was created without a video_id.
-            EmptyResponseException: If TikTok refuses the request.
+            EmptyResponseException: If TikTok refuses the request, or sends 5 empty pages in a row.
+                Everything found before that was already returned.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
         Example:
@@ -85,6 +102,7 @@ class Comment:
             )
 
         found = 0
+        empty_pages = 0
 
         while found < count:
             params = {
@@ -106,7 +124,8 @@ class Comment:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for comment in _get_data(resp, "comments", found) or []:
+            items = _get_data(resp, "comments", found) or []
+            for comment in items:
                 yield self.parent.comment(data=comment, video_id=self.video_id)
                 found += 1
                 if found >= count:
@@ -114,6 +133,8 @@ class Comment:
 
             if not found or not resp.get("has_more", False):
                 return
+
+            empty_pages = 0 if items else _count_empty_page(resp, empty_pages, found)
 
             cursor = resp.get("cursor")
 

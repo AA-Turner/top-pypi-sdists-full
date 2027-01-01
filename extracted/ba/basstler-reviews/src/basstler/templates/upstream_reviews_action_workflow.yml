@@ -1,0 +1,16 @@
+# Written by basstler's /setup-personal-notes (python -m basstler.setup.steps
+# install-upstream-reviews-action); re-run that to update it rather than editing it here.
+name: Upstream reviews
+
+on:
+  push:
+    branches: ["{{ requests }}/**"]
+
+permissions:
+  contents: write
+
+jobs:
+  read:
+    uses: {{ repository }}/{{ reusable_workflow }}@{{ branch_or_tag }}
+    with:
+      basstler_branch_or_tag: {{ branch_or_tag }}

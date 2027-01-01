@@ -1,0 +1,56 @@
+# Timed pytest sessions on the Mac runners (measured on hosted macos-latest runners (Apple silicon, 3 vCPU), measured from the job logs of every
+# completed run of 2026-12-06 to 2026-12-08 (PRs, main's macOS lane, candidates, the nightly): the step wrapper's
+# wall time per session, a session that hit its budget counted at that budget. `before` is the p95 time from the job's
+# start to the first timed session (checkout, dependencies, notifier and Debug app builds, browser installs).
+#
+# The rules (tests/unit/ci_macos_budget_test.py):
+# - budget = 1.25 x p95, rounded up to 30 s: a normal slow runner passes, so a red job means a real failure.
+# - budget <= 2 x p95: a hung session still ends, with pytest's own report, well before the job cap.
+# - job cap >= before + the largest budget + the p95 of every other session in the job + 60 s: the session budget,
+#   not the runner's cancellation, ends a slow job.
+# Re-measure when a budget is hit more often than about one run in twenty.
+
+margin = 1.25
+hang = 2.0
+slack = 60
+
+[job."macOS tests"]
+workflow_job = "macos-tests"
+before = 222
+# unit and integration p95 from the four former cells, macOS-only from 150 runs (13 hit the old 420 s budget).
+sessions = [
+    { name = "unit", target = "test-parallel", levels = "unit", p95 = 511 },
+    { name = "integration-1", target = "test-parallel", levels = "integration", p95 = 324 },
+    { name = "integration-2", target = "test-parallel", levels = "integration", p95 = 302 },
+    { name = "integration-3", target = "test-parallel", levels = "integration", p95 = 320 },
+    { name = "integration-4", target = "test-parallel", levels = "integration", p95 = 237 },
+    { name = "macos", target = "test-macos-specific", p95 = 436 },
+]
+
+# The e2e sessions keep the p95 of their former one-suite jobs; `before` is the slowest of them.
+[job."macOS web end-to-end"]
+workflow_job = "macos-web"
+before = 163
+sessions = [
+    { name = "web-1", target = "test-e2e", p95 = 572 },
+    { name = "web-3", target = "test-e2e", p95 = 597 },
+]
+
+# Split from the two jobs around it so the three end-to-end jobs end together; `before` is the web job's.
+[job."macOS supervised and web end-to-end"]
+workflow_job = "macos-supervised"
+before = 163
+sessions = [
+    { name = "supervised", target = "test-e2e", p95 = 424 },
+    { name = "web-2", target = "test-e2e", p95 = 576 },
+    { name = "web-4", target = "test-e2e", p95 = 576 },
+]
+
+[job."macOS apps and CLI end-to-end"]
+workflow_job = "macos-apps"
+before = 140
+# The README check is a single test under the cli lane's shared budget; the hang rule applies to the lane session.
+sessions = [
+    { name = "cli-readme", target = "test-e2e", p95 = 94, shared = true },
+    { name = "cli", target = "test-e2e", p95 = 476 },
+]

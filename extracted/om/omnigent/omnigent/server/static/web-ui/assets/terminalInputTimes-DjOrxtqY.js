@@ -1,0 +1,1 @@
+var e=new Map,t=(e,t)=>JSON.stringify([e,t]);function n(n,r){e.set(t(n,r),performance.now())}function r(n,r){return e.get(t(n,r))??-1/0}export{n,r as t};

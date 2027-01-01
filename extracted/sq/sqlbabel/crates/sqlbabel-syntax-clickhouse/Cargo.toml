@@ -1,0 +1,22 @@
+[package]
+name = "sqlbabel-syntax-clickhouse"
+version.workspace = true
+description = "SQLBabel's ClickHouse SQL lexer and parser into the shared sqlbabel-syntax tree."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+sqlbabel-syntax.workspace = true
+sqlbabel-tokenize.workspace = true
+stacker.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -41,6 +41,7 @@ from __future__ import annotations
 # measurement that decides where the ~2.1 GB parent peak actually lives before
 # we optimise (see internal notes: cut peak parent RSS of STEP->GLB).
 # ---------------------------------------------------------------------------
+import bisect
 import math
 import os as _os
 import re
@@ -48,8 +49,9 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, NamedTuple
 
+from ada.cad.step_members import step_text
 from ada.config import logger
 
 # Positional read, portable to Windows. POSIX os.pread is thread-safe and doesn't disturb a shared
@@ -457,6 +459,73 @@ def _placement_matrix(pool_get, rid: int):
     return _axis2_to_matrix(*parts)
 
 
+def _vector(pool_get, ref, default=None):
+    """The three numbers of a CARTESIAN_POINT or DIRECTION a record refers to, or ``default``."""
+    import numpy as np
+
+    rec = pool_get(ref.id) if isinstance(ref, _Ref) else None
+    c = rec.args[1] if rec is not None and isinstance(rec.args, list) and len(rec.args) > 1 else None
+    return np.asarray([float(x) for x in c], dtype=float) if isinstance(c, (list, tuple)) and len(c) == 3 else default
+
+
+class _Places:
+    """The 4x4 matrices of placements, to ask whether one is among them, up to rounding. Each is known by one number,
+    a weighted sum of its entries, and those numbers are sorted: a matrix is compared only with the few of about the
+    same number, however many there are."""
+
+    #: Weights without a pattern, so that places in a grid or a circle have numbers of their own.
+    _WEIGHTS = tuple(math.sqrt(p) % 1.0 + 0.1 for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37))
+
+    def __init__(self, matrices=()):
+        self._numbers: list[float] = []
+        self._matrices: list = []
+        for m in matrices:
+            self.add(m)
+
+    def _number(self, m) -> float:
+        return sum(w * v for w, v in zip(self._WEIGHTS, m[:3].ravel().tolist()))
+
+    def add(self, m) -> None:
+        number = self._number(m)
+        at = bisect.bisect_right(self._numbers, number)
+        self._numbers.insert(at, number)
+        self._matrices.insert(at, m)
+
+    @staticmethod
+    def _same(m, other, near: float) -> bool:
+        return bool(abs(m - other).max() <= near)
+
+    def __contains__(self, m) -> bool:
+        near = 1e-7 * (1.0 + float(abs(m).max()))
+        number, reach = self._number(m), 1.001 * near * sum(self._WEIGHTS)
+        first = bisect.bisect_left(self._numbers, number - reach)
+        last = bisect.bisect_right(self._numbers, number + reach)
+        return any(self._same(m, self._matrices[k], near) for k in range(first, last))
+
+
+def _operator_matrix(pool_get, rec):
+    """4x4 matrix of a CARTESIAN_TRANSFORMATION_OPERATOR_3D record (turned, moved, scaled alike in all directions, and
+    mirrored where its third axis says so), or None for a record of another type."""
+
+    if rec.type == _COMPLEX:
+        parts = [rec.args.get(f"CARTESIAN_TRANSFORMATION_OPERATOR{end}") for end in ("", "_3D")]
+        args = parts[0] + parts[1] if all(parts) else ()
+    else:
+        args = rec.args if rec.type == "CARTESIAN_TRANSFORMATION_OPERATOR_3D" else ()
+    if len(args) < 5:
+        return None
+    axis1, axis2, origin, scale, axis3 = args[-5:]
+    origin = _vector(pool_get, origin)
+    if origin is None:
+        return None
+    z = _vector(pool_get, axis3)
+    m = _axis2_to_matrix(origin, z, _vector(pool_get, axis1))
+    if (y := _vector(pool_get, axis2)) is not None and float(y @ m[:3, 1]) < 0.0:
+        m[:3, 1] = -m[:3, 1]
+    m[:3, :3] *= float(scale) if isinstance(scale, (int, float)) else 1.0
+    return m
+
+
 def _cdsr_rep_rel(pool_get, cdsr_rec):
     """For a CONTEXT_DEPENDENT_SHAPE_REPRESENTATION, return its complex rep_rel record
     (the one carrying REPRESENTATION_RELATIONSHIP + ..._WITH_TRANSFORMATION), or None."""
@@ -517,7 +586,61 @@ def _build_product_name_map(pool_get, sdr_ids):
     return name_of_rep
 
 
-def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_ids=(), global_scale=1.0):
+def _report_unplaced(n: int) -> None:
+    """Say that ``n`` MAPPED_ITEMs could not be followed to what they place, or to where."""
+    from ada.fem.formats import conversion_report
+
+    why = "what it places, or where, could not be read"
+    logger.warning("pure-Python STEP reader left out %d MAPPED_ITEM: %s", n, why)
+    if conversion_report.is_collecting():
+        conversion_report.current().omitted("python step reader", "MAPPED_ITEM", "", why, count=n)
+
+
+def _is_shape_rep(kind: str) -> bool:
+    """Whether an entity type is a shape representation, which has solids, surfaces or placements for items."""
+    return kind.endswith("SHAPE_REPRESENTATION") and kind != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+
+
+def _items_of(rec) -> list[int]:
+    """The ids of the items of a representation record."""
+    items = rec.args[1] if rec is not None and isinstance(rec.args, list) and len(rec.args) > 1 else None
+    return [it.id for it in items if isinstance(it, _Ref)] if isinstance(items, (list, tuple)) else []
+
+
+def _products_in_use(pool_get, nauo_ids) -> set[int]:
+    """The product definitions that are a part of an assembly."""
+    used = set()
+    for nid in nauo_ids:
+        rec = pool_get(nid)  # NEXT_ASSEMBLY_USAGE_OCCURRENCE(id, name, desc, #assembly, #part, ...)
+        refs = [v.id for v in rec.args if isinstance(v, _Ref)] if rec is not None else []
+        used.update(refs[1:2])
+    return used
+
+
+def _reps_of_products(pool_get, sdr_ids) -> dict[int, int]:
+    """rep id -> the definition of the product whose shape it is."""
+    of = {}
+    for sid in sdr_ids:
+        rec = pool_get(sid)
+        refs = [v.id for v in rec.args if isinstance(v, _Ref)] if rec is not None else []
+        shape = pool_get(refs[0]) if len(refs) > 1 else None
+        if shape is not None and shape.type == "PRODUCT_DEFINITION_SHAPE" and isinstance(shape.args[-1], _Ref):
+            of.setdefault(refs[1], shape.args[-1].id)
+    return of
+
+
+def _build_transform_map(
+    pool_get,
+    root_ids,
+    cdsr_ids,
+    srr_ids,
+    rep_ids,
+    sdr_ids=(),
+    global_scale=1.0,
+    mapped_ids=(),
+    nauo_ids=(),
+    angles=None,
+):
     """Map each root solid id -> (matrices, paths): one world 4x4 matrix per placed
     instance, plus the matching assembly path — a root-first tuple of
     ``(rep_id, product_name)`` levels — so the scene graph can group instances the way
@@ -532,6 +655,12 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
     is scaled by the factor of the rep it was authored in. Without this, parts
     authored in a non-global unit are mis-sized (e.g. metre-context fasteners in an
     mm file shrink 1000x and tessellate to near-zero-area slivers).
+
+    ``mapped_ids`` are the MAPPED_ITEMs of the file: each places the solids of another representation in the one it is
+    an item of, so that its origin comes to lie on its target. The solids are then only there, unless the
+    representation is also the shape of a product that ``nauo_ids`` use in no assembly.
+
+    ``angles``, a dict, gets the radians per plane-angle unit of each solid whose representation declares one.
 
     Resilient: any unresolved entity simply leaves a solid with the identity ([None]
     handled by the caller); never raises.
@@ -550,23 +679,33 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
             _factor_cache[rep_id] = f
         return f
 
-    # geom_rep id -> solid id (from each ABSR's item list)
+    # solid id -> geom_rep id (from each representation's item list). A B-rep representation goes before one of
+    # another type that lists the solid too.
     geomrep_of_solid: dict[int, int] = {}
-    root_set = set(root_ids)
-    for aid in absr_ids:
+    more_reps: dict[int, list[int]] = {}  # solid id -> the other B-rep representations that list it
+    root_set, mapped_set = set(root_ids), set(mapped_ids)
+    uses: dict[int, list[int]] = {}  # rep id -> the MAPPED_ITEMs in it
+    angle_of_context: dict[int | None, float | None] = {None: None}
+    for aid in rep_ids:
         rec = pool_get(aid)
-        if rec is None or len(rec.args) < 2:
-            continue
-        items = rec.args[1]
-        if not isinstance(items, (list, tuple)):
-            continue
-        for it in items:
-            if isinstance(it, _Ref) and it.id in root_set:
-                geomrep_of_solid[it.id] = aid
+        ctx = _representation_context_id(rec) if angles is not None else None
+        if ctx not in angle_of_context:
+            angle_of_context[ctx] = _context_plane_angle_scale(pool_get, pool_get(ctx))
+        for item in _items_of(rec):
+            if item in root_set:
+                before = geomrep_of_solid.get(item)
+                if before is not None and mapped_set:
+                    more_reps.setdefault(item, []).append(aid if rec.type != _BREP_REP else before)
+                if before is None or rec.type == _BREP_REP:
+                    geomrep_of_solid[item] = aid
+                    if angle_of_context[ctx] is not None:
+                        angles[item] = angle_of_context[ctx]
+            elif item in mapped_set:
+                uses.setdefault(aid, []).append(item)
 
-    # geom_rep id -> placement rep id (the non-ABSR side of a standalone SRR).
-    place_rep_of_geom: dict[int, int] = {}
-    absr_set = set(absr_ids)
+    # geom_rep id -> the reps on the other side of a standalone SRR.
+    linked_reps: dict[int, list[int]] = {}
+    geom_reps = {*geomrep_of_solid.values(), *uses, *(rep for reps in more_reps.values() for rep in reps)}
     for sid in srr_ids:
         rec = pool_get(sid)
         if rec is None or len(rec.args) < 4:
@@ -574,11 +713,9 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
         ra, rb = rec.args[2], rec.args[3]
         if not (isinstance(ra, _Ref) and isinstance(rb, _Ref)):
             continue
-        # The geom rep is whichever side is the ABSR; the other side is the placement rep.
-        if ra.id in absr_set:
-            place_rep_of_geom.setdefault(ra.id, rb.id)
-        elif rb.id in absr_set:
-            place_rep_of_geom.setdefault(rb.id, ra.id)
+        for rep, other in ((ra.id, rb.id), (rb.id, ra.id)):
+            if rep in geom_reps:
+                linked_reps.setdefault(rep, []).append(other)
 
     # rep_1 id -> list of (rep_2 id, item_1 id, item_2 id) edges (from CDSR/rep_rel/IDT).
     edges: dict[int, list] = {}
@@ -603,6 +740,48 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
 
     name_of_rep = _build_product_name_map(pool_get, sdr_ids)
 
+    def _place_rep(geom_rep: int) -> int:
+        """The rep that stands for ``geom_rep`` in assemblies: a linked one, unless only ``geom_rep`` itself is placed
+        or named, as where the solids and the surfaces of one part are in a rep each."""
+        linked = linked_reps.get(geom_rep)
+        if not linked:
+            return geom_rep
+        return next((rep for rep in (*linked, geom_rep) if rep in edges or rep in name_of_rep), linked[0])
+
+    # rep id (as placed) -> list of (rep id it is mapped into, matrix), from the MAPPED_ITEMs
+    mapped: dict[int, list] = {}
+    unplaced = 0
+    for user, items in uses.items():
+        for item in items:
+            rec = pool_get(item)  # MAPPED_ITEM(name, #representation_map, #target)
+            source = pool_get(rec.args[1].id) if len(rec.args) > 2 and isinstance(rec.args[1], _Ref) else None
+            target = rec.args[2] if source is not None else None
+            onto = pool_get(target.id) if isinstance(target, _Ref) else None
+            if source is None or source.type != "REPRESENTATION_MAP" or onto is None:
+                unplaced += 1
+                continue
+            origin, rep = source.args[0], source.args[1]
+            t = _placement_matrix(pool_get, target.id) if onto.type == "AXIS2_PLACEMENT_3D" else None
+            t = _operator_matrix(pool_get, onto) if t is None else t
+            if t is None or not isinstance(rep, _Ref):
+                unplaced += 1
+                continue
+            t[:3, 3] *= _rep_factor(user)
+            if isinstance(origin, _Ref):
+                m_origin = _placement_matrix(pool_get, origin.id)
+                m_origin[:3, 3] *= _rep_factor(rep.id)
+                t = t @ np.linalg.inv(m_origin)
+            mapped.setdefault(_place_rep(rep.id), []).append((_place_rep(user), t))
+    if unplaced:
+        _report_unplaced(unplaced)
+
+    stands_alone: set[int] = set()  # of the mapped reps, those that are the shape of a product in no assembly
+    if mapped:
+        in_use = _products_in_use(pool_get, nauo_ids)
+        for rep, definition in _reps_of_products(pool_get, sdr_ids).items():
+            if definition not in in_use:
+                stands_alone.add(_place_rep(rep))
+
     def _path_level(rep_id: int) -> tuple:
         return (rep_id, name_of_rep.get(rep_id) or f"asm_{rep_id}")
 
@@ -610,8 +789,9 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
         """All ``(matrix, path)`` pairs reaching ``rep_id`` (a rep that is rep_1 of
         edges); path is root-first. Each edge T_edge maps this rep's coords -> its
         parent rep; recurse to root."""
-        out_edges = edges.get(rep_id)
-        if not out_edges:
+        out_edges = edges.get(rep_id, ())
+        maps = mapped.get(rep_id, ())
+        if not out_edges and not maps:
             return [(np.eye(4), (_path_level(rep_id),))]  # root rep: its coords ARE world
         if rep_id in _seen:
             return [(np.eye(4), (_path_level(rep_id),))]  # cycle guard
@@ -631,22 +811,41 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
                 t_edge = np.eye(4)
             for t_parent, parent_path in _world_matrices(rep_2, seen2):
                 mats.append((t_parent @ t_edge, parent_path + (_path_level(rep_id),)))
+        if maps and not out_edges and rep_id in stands_alone:
+            mats.append((np.eye(4), (_path_level(rep_id),)))
+        linked = _Places(m for m, _ in mats) if maps and out_edges else ()
+        for user, t_map in maps:
+            for t_parent, parent_path in _world_matrices(user, seen2):
+                t = t_parent @ t_map
+                # A file may state one use of a part both ways, as a link in the assembly and as a mapped item.
+                if t not in linked:
+                    mats.append((t, parent_path + (_path_level(rep_id),)))
         return mats
 
     tmap: dict[int, tuple] = {}
     for sid in root_ids:
         geom_rep = geomrep_of_solid.get(sid)
-        # Flat/baked file: no ABSR item linkage at all -> identity, yield once.
+        # Flat/baked file: the item of no representation -> identity, yield once.
         if geom_rep is None:
             continue
-        # The placement rep is the SRR's non-ABSR side; when there's no standalone SRR
-        # (box_comp-style: the ABSR itself is rep_1 of the CDSR edge) fall back to the
+        # The placement rep is the SRR's other side; when there's no standalone SRR
+        # (box_comp-style: the geom rep itself is rep_1 of the CDSR edge) fall back to the
         # geom rep so its outgoing edges are found directly.
-        place_rep = place_rep_of_geom.get(geom_rep, geom_rep)
+        place_rep = _place_rep(geom_rep)
         try:
             pairs = _world_matrices(place_rep, frozenset())
         except Exception:  # noqa: BLE001 - never crash a read over a placement chain
             pairs = [(np.eye(4), None)]
+        # The solid may be in a representation that stands on its own and in one that is placed by mapped items.
+        found = None
+        for rep in more_reps.get(sid, ()):
+            other = _place_rep(rep)
+            if other != place_rep and (other in mapped or place_rep in mapped):
+                found = found or _Places(m for m, _ in pairs)
+                more = [(m, p) for m, p in _world_matrices(other, frozenset()) if m not in found]
+                pairs += more
+                for m, _ in more:
+                    found.add(m)
         mats = [m for m, _p in pairs]
         # Bake the solid's own length-unit factor into each instance's rotation block
         # (uniform scale commutes with rotation), scaling its local geometry into the
@@ -663,16 +862,16 @@ def _build_transform_map(pool_get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_id
             continue
         tmap[sid] = (mats, [p for _m, p in pairs])
     # solid id -> owning product name. The PRODUCT may be linked (via its SDR) to
-    # either the solid's geom rep (ABSR; flat files) or, when the solid is placed
+    # either the solid's geom rep (flat files) or, when the solid is placed
     # through a SHAPE_REPRESENTATION_RELATIONSHIP, to the placement rep — so try the
-    # placement rep first, then the ABSR. Independent of any transform chain, so
+    # placement rep first, then the geom rep. Independent of any transform chain, so
     # both flat and deeply-placed solids get the real part name.
     name_of_solid = {}
     for sid in root_ids:
         gr = geomrep_of_solid.get(sid)
         if gr is None:
             continue
-        place = place_rep_of_geom.get(gr, gr)
+        place = _place_rep(gr)
         nm = name_of_rep.get(place) or name_of_rep.get(gr)
         if nm:
             name_of_solid[sid] = nm
@@ -712,6 +911,9 @@ _CONV_UNIT_SCALE = {
     "MILE": 1609.344,
 }
 
+#: The representation of B-reps. The surfaces, meshes and primitives of a file are in others.
+_BREP_REP = "ADVANCED_BREP_SHAPE_REPRESENTATION"
+
 # Chunk size of the ``os.pread`` scan for the unit records. Module-level so tests can shrink it
 # to exercise records straddling a chunk boundary.
 _UNIT_SCAN_CHUNK = 1 << 20  # 1 MiB
@@ -722,14 +924,15 @@ def detect_step_length_unit_scale(filepath) -> float:
     millimetre file, 0.0254 for inch). 1.0 when the file is in metres or declares no unit.
 
     The global unit is the one the geometry is expressed in: the length unit in the
-    ``GLOBAL_UNIT_ASSIGNED_CONTEXT`` of the lowest-id ``ADVANCED_BREP_SHAPE_REPRESENTATION``
+    ``GLOBAL_UNIT_ASSIGNED_CONTEXT`` of the lowest-id representation (``_UNIT_REP_TYPES``)
     whose context declares one -- not merely the first unit record in the file (an inch file
     also carries the SI millimetre its conversion factor is based on, often at a lower id).
     Without a representation context, the lowest-id length unit that is not just the base of a
     conversion-based unit wins. A ``CONVERSION_BASED_UNIT`` resolves to its
     ``LENGTH_MEASURE_WITH_UNIT`` value times the scale of the referenced unit (recursively, so
     foot -> inch -> millimetre works), its name only as a fallback. Mirrors adacpp's
-    ``StepReader::detect_unit_scale``.
+    ``StepReader::detect_unit_scale``: the placements and scales its reader gives are in this unit, so
+    another choice here would make a file with several units a wrong size as a whole.
 
     glTF mandates metres, so the streaming GLB path multiplies positions by this; the OCC
     reader does the same conversion internally via ``xstep.cascade.unit``.
@@ -748,8 +951,16 @@ def step_length_unit_is_conversion_based(filepath) -> bool:
     return _global_length_unit(filepath)[1]
 
 
-_UNIT_SIMPLE_TYPES = (
+#: The representations whose context may give the unit of a file, as adacpp's reader has them.
+_UNIT_REP_TYPES = (
     "ADVANCED_BREP_SHAPE_REPRESENTATION",
+    "SHAPE_REPRESENTATION",
+    "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+    "FACETED_BREP_SHAPE_REPRESENTATION",
+    "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION",
+)
+_UNIT_SIMPLE_TYPES = (
+    *_UNIT_REP_TYPES,
     "GLOBAL_UNIT_ASSIGNED_CONTEXT",
     "CONVERSION_BASED_UNIT",
     "LENGTH_MEASURE_WITH_UNIT",
@@ -799,11 +1010,11 @@ def _scan_global_length_unit(filepath) -> tuple[float, bool]:
     try:
         size = os.fstat(fd).st_size
         recs: dict[int, _Rec] = {}
-        reps: list[tuple[int, int]] = []  # (id, offset) of each ADVANCED_BREP_SHAPE_REPRESENTATION
+        reps: list[tuple[int, int]] = []  # (id, offset) of each of _UNIT_REP_TYPES
         for m, off in _iter_chunk_matches(fd, size, _UNIT_HEAD_RE, chunk=_UNIT_SCAN_CHUNK):
             rid = int(m.group(1))
             simple = m.group(2)
-            if simple == b"ADVANCED_BREP_SHAPE_REPRESENTATION":
+            if simple is not None and simple.endswith(b"SHAPE_REPRESENTATION"):
                 reps.append((rid, off))
                 continue
             # complex records: every sub-record of a unit / measure-with-unit is a *_UNIT type,
@@ -894,16 +1105,16 @@ def _is_conversion_based_unit(rec) -> bool:
     return _cbu_args(rec) is not None
 
 
-def _measure_with_unit(rec):
-    """``(value, unit id | None)`` of a length ``[LENGTH_]MEASURE_WITH_UNIT`` (simple, or the
+def _measure_with_unit(rec, kind: str = "LENGTH_MEASURE_WITH_UNIT"):
+    """``(value, unit id | None)`` of a ``MEASURE_WITH_UNIT`` or its subtype ``kind``, a length (simple, or the
     complex ``( LENGTH_MEASURE_WITH_UNIT() MEASURE_WITH_UNIT(v, #u) )``), or None."""
     if rec is None:
         return None
     if rec.type == _COMPLEX and isinstance(rec.args, dict):
-        if "LENGTH_MEASURE_WITH_UNIT" not in rec.args:
+        if kind not in rec.args:
             return None
         args = rec.args.get("MEASURE_WITH_UNIT")
-    elif rec.type in ("LENGTH_MEASURE_WITH_UNIT", "MEASURE_WITH_UNIT"):
+    elif rec.type in (kind, "MEASURE_WITH_UNIT"):
         args = rec.args
     else:
         return None
@@ -1038,12 +1249,9 @@ def _unit_plane_angle_scale(pool_get, unit_id: int) -> float | None:
         if cbu:
             for v in cbu:  # exact factor from the referenced PLANE_ANGLE_MEASURE_WITH_UNIT
                 if isinstance(v, _Ref):
-                    mrec = pool_get(v.id)
-                    if mrec is not None and mrec.type == "PLANE_ANGLE_MEASURE_WITH_UNIT" and mrec.args:
-                        try:
-                            return float(mrec.args[0])
-                        except (TypeError, ValueError):
-                            pass
+                    measure = _measure_with_unit(pool_get(v.id), "PLANE_ANGLE_MEASURE_WITH_UNIT")
+                    if measure is not None and measure[0] > 0:
+                        return measure[0]
             if isinstance(cbu[0], str):  # fall back to the unit name
                 return _PLANE_ANGLE_NAME_SCALE.get(cbu[0].strip().upper())
         return None
@@ -1163,18 +1371,14 @@ def _parse_value(s: str, i: int) -> tuple[object, int]:
     if c == "(":
         return _parse_seq(s, i + 1, ")")
     if c == "'":
-        j = i + 1
-        out = []
-        while j < len(s):
-            if s[j] == "'":
-                if j + 1 < len(s) and s[j + 1] == "'":  # escaped quote
-                    out.append("'")
-                    j += 2
-                    continue
-                break
-            out.append(s[j])
-            j += 1
-        return "".join(out), j + 1
+        j = s.find("'", i + 1)
+        while j >= 0 and s.startswith("'", j + 1):  # escaped quote
+            j = s.find("'", j + 2)
+        j = len(s) if j < 0 else j
+        text = s[i + 1 : j]
+        if text and ("\\" in text or "'" in text or "\n" in text or "\r" in text):
+            text = step_text(text)
+        return text, j + 1
     if c == "#":
         j = i + 1
         while j < len(s) and s[j].isdigit():
@@ -1262,7 +1466,7 @@ class _Resolver:
     def _build(self, rec: _Rec):
         if rec.type == _COMPLEX:
             return _build_complex(self, rec.args)  # rec.args is a {SUBTYPE: subargs} dict
-        builder = _BUILDERS.get(rec.type)
+        builder = _BUILDERS.get(rec.type) or _ROOT_BUILDERS.get(rec.type)  # the latter: a B-rep as an operand
         if builder is None:
             raise StepStreamUnsupported(f"entity type {rec.type} not supported by the streaming reader")
         return builder(self, rec.args)
@@ -1630,14 +1834,24 @@ def _b_extruded_area_solid(r: _Resolver, a: list) -> ExtrudedAreaSolid:
 
 def _b_revolved_area_solid(r: _Resolver, a: list) -> RevolvedAreaSolid:
     # REVOLVED_AREA_SOLID('', #swept_area, #axis(AXIS1_PLACEMENT), angle)
-    return RevolvedAreaSolid(swept_area=r.deref(a[1]), position=None, axis=r.deref(a[2]), angle=float(a[3]))
+    return RevolvedAreaSolid(
+        swept_area=r.deref(a[1]), position=None, axis=r.deref(a[2]), angle=float(a[3]) * getattr(r, "angle_scale", 1.0)
+    )
 
 
 def _b_boolean_result(r: _Resolver, a: list) -> BooleanResult:
-    # BOOLEAN_RESULT(operator, #first_operand, #second_operand)
+    # BOOLEAN_RESULT('', operator, #first_operand, #second_operand); without the name inside a complex record
+    operator, first, second = a[-3:]
     return BooleanResult(
-        operator=BoolOpEnum.from_str(_enum_name(a[0])), first_operand=r.deref(a[1]), second_operand=r.deref(a[2])
+        operator=BoolOpEnum.from_str(_enum_name(operator)), first_operand=r.deref(first), second_operand=r.deref(second)
     )
+
+
+def _operand_ids(etype: str, args) -> list[int]:
+    """The solids a boolean, or the CSG_SOLID around a tree, is made of: parts of that root, not roots themselves."""
+    if etype not in ("BOOLEAN_RESULT", "CSG_SOLID") or not isinstance(args, list):
+        return []
+    return [a.id for a in args if isinstance(a, _Ref)]
 
 
 def _b_csg_solid(r: _Resolver, a: list):
@@ -1841,83 +2055,111 @@ def _b_bspline_surface_with_knots(r: _Resolver, a: list):
 
 def _implicit_bspline_knots(knot_type: str, degree: int, n_cps: int):
     """Knots + multiplicities for a B-spline subtype that omits explicit knots
-    (BEZIER / UNIFORM / QUASI_UNIFORM), derived from degree + control-point count per
-    ISO 10303-42. Lets these map onto the existing (Rational)BSplineCurve/Surface geom."""
+    (BEZIER / UNIFORM / QUASI_UNIFORM), derived from degree + control-point count as
+    ``default_b_spline_knots`` and ``default_b_spline_knot_mult`` of ISO 10303-42 do. Lets
+    these map onto the existing (Rational)BSplineCurve/Surface geom. ``ValueError`` when no
+    such knots exist for the degree and the count."""
     d = int(degree)
     n = int(n_cps)
+    if d < 1 or n < d + 1:
+        raise ValueError(f"degree {d} with {n} control points")
     if knot_type == "PIECEWISE_BEZIER_KNOTS":
-        segs = max(1, (n - 1) // d) if d else 1  # piecewise-Bezier segment count
+        segs, rest = divmod(n - 1, d)  # neighbouring segments share a control point
+        if rest:
+            raise ValueError(f"degree {d} with {n} control points, which is no whole number of Bezier segments")
         knots = [float(i) for i in range(segs + 1)]
         mults = [d + 1] + [d] * (segs - 1) + [d + 1]
     elif knot_type == "QUASI_UNIFORM_KNOTS":
-        n_interior = max(0, n - d - 1)  # clamped ends, uniform mult-1 interior
+        n_interior = n - d - 1  # clamped ends, uniform mult-1 interior
         knots = [float(i) for i in range(n_interior + 2)]
         mults = [d + 1] + [1] * n_interior + [d + 1]
-    else:  # UNIFORM_KNOTS — open uniform, every knot mult 1
+    else:  # UNIFORM_KNOTS — every knot mult 1, from -degree, so that the curve itself starts at 0
         n_knots = n + d + 1
-        knots = [float(i) for i in range(n_knots)]
+        knots = [float(i - d) for i in range(n_knots)]
         mults = [1] * n_knots
     return knots, mults
 
 
+# The subtypes with implied knots, by their name without _CURVE / _SURFACE.
+_IMPLIED_KNOT_TYPES = {
+    "BEZIER": "PIECEWISE_BEZIER_KNOTS",
+    "UNIFORM": "UNIFORM_KNOTS",
+    "QUASI_UNIFORM": "QUASI_UNIFORM_KNOTS",
+}
+
+
+def _implied_knots(entity: str, *directions):
+    """``(knot type, [(knots, mults), ...])`` of an entity such as ``UNIFORM_SURFACE``, for each
+    ``(degree, control-point count)`` in ``directions``."""
+    knot_type = _IMPLIED_KNOT_TYPES[entity.rpartition("_")[0]]
+    try:
+        return knot_type, [_implicit_bspline_knots(knot_type, d, n) for d, n in directions]
+    except ValueError as ex:
+        raise StepStreamUnsupported(f"{entity} not supported by the streaming reader: {ex}") from ex
+
+
+def _implied_knots_curve(r: _Resolver, entity: str, c: list, weights=None):
+    # c: B_SPLINE_CURVE's own args, [degree, cps, form, closed, si]
+    spec, [(k, m)] = _implied_knots(entity, (c[0], len(c[1])))
+    return _make_bspline_curve(r, *c[:5], m, k, spec, weights)
+
+
+def _implied_knots_surface(r: _Resolver, entity: str, s: list, weights=None):
+    # s: B_SPLINE_SURFACE's own args, [u_deg, v_deg, cp_grid, form, u_closed, v_closed, si]
+    n_v = len(s[2][0]) if s[2] else 0
+    spec, [(uk, um), (vk, vm)] = _implied_knots(entity, (s[0], len(s[2])), (s[1], n_v))
+    return _make_bspline_surface(r, *s[:7], um, vm, uk, vk, spec, weights)
+
+
+# As simple instances they inherit the supertype's args, behind the leading name.
 def _b_bezier_curve(r: _Resolver, a: list):
-    # BEZIER_CURVE / UNIFORM_CURVE / QUASI_UNIFORM_CURVE inherit B_SPLINE_CURVE's args
-    # ('', degree, (cps), form, closed, si) and imply their knots from degree+#cps.
-    k, m = _implicit_bspline_knots("PIECEWISE_BEZIER_KNOTS", a[1], len(a[2]))
-    return _make_bspline_curve(r, a[1], a[2], a[3], a[4], a[5], m, k, "PIECEWISE_BEZIER_KNOTS")
+    return _implied_knots_curve(r, "BEZIER_CURVE", a[1:])
 
 
 def _b_uniform_curve(r: _Resolver, a: list):
-    k, m = _implicit_bspline_knots("UNIFORM_KNOTS", a[1], len(a[2]))
-    return _make_bspline_curve(r, a[1], a[2], a[3], a[4], a[5], m, k, "UNIFORM_KNOTS")
+    return _implied_knots_curve(r, "UNIFORM_CURVE", a[1:])
 
 
 def _b_quasi_uniform_curve(r: _Resolver, a: list):
-    k, m = _implicit_bspline_knots("QUASI_UNIFORM_KNOTS", a[1], len(a[2]))
-    return _make_bspline_curve(r, a[1], a[2], a[3], a[4], a[5], m, k, "QUASI_UNIFORM_KNOTS")
+    return _implied_knots_curve(r, "QUASI_UNIFORM_CURVE", a[1:])
 
 
 def _b_bezier_surface(r: _Resolver, a: list):
-    # BEZIER/UNIFORM/QUASI_UNIFORM_SURFACE inherit B_SPLINE_SURFACE's args
-    # ('', u_deg, v_deg, (cp grid), form, u_closed, v_closed, si); knots implied per dir.
-    n_u = len(a[3])
-    n_v = len(a[3][0]) if a[3] else 0
-    uk, um = _implicit_bspline_knots("PIECEWISE_BEZIER_KNOTS", a[1], n_u)
-    vk, vm = _implicit_bspline_knots("PIECEWISE_BEZIER_KNOTS", a[2], n_v)
-    return _make_bspline_surface(r, a[1], a[2], a[3], a[4], a[5], a[6], a[7], um, vm, uk, vk, "PIECEWISE_BEZIER_KNOTS")
+    return _implied_knots_surface(r, "BEZIER_SURFACE", a[1:])
 
 
 def _b_uniform_surface(r: _Resolver, a: list):
-    n_u = len(a[3])
-    n_v = len(a[3][0]) if a[3] else 0
-    uk, um = _implicit_bspline_knots("UNIFORM_KNOTS", a[1], n_u)
-    vk, vm = _implicit_bspline_knots("UNIFORM_KNOTS", a[2], n_v)
-    return _make_bspline_surface(r, a[1], a[2], a[3], a[4], a[5], a[6], a[7], um, vm, uk, vk, "UNIFORM_KNOTS")
+    return _implied_knots_surface(r, "UNIFORM_SURFACE", a[1:])
 
 
 def _b_quasi_uniform_surface(r: _Resolver, a: list):
-    n_u = len(a[3])
-    n_v = len(a[3][0]) if a[3] else 0
-    uk, um = _implicit_bspline_knots("QUASI_UNIFORM_KNOTS", a[1], n_u)
-    vk, vm = _implicit_bspline_knots("QUASI_UNIFORM_KNOTS", a[2], n_v)
-    return _make_bspline_surface(r, a[1], a[2], a[3], a[4], a[5], a[6], a[7], um, vm, uk, vk, "QUASI_UNIFORM_KNOTS")
+    return _implied_knots_surface(r, "QUASI_UNIFORM_SURFACE", a[1:])
 
 
 def _build_complex(r: _Resolver, subs: dict):
-    """Build a rational/non-rational B-spline from a complex record's sub-entities.
+    """Build a rational/non-rational B-spline from a complex record's sub-entities, its knots
+    explicit (``.._WITH_KNOTS``) or implied by the subtype (BEZIER / UNIFORM / QUASI_UNIFORM).
     Note: complex sub-entity args have NO leading '' name, so they are 0-indexed."""
-    if "B_SPLINE_SURFACE" in subs and "B_SPLINE_SURFACE_WITH_KNOTS" in subs:
+    if "B_SPLINE_SURFACE" in subs:
         s = subs["B_SPLINE_SURFACE"]  # [u_deg, v_deg, cp_grid, form, u_closed, v_closed, si]
-        k = subs["B_SPLINE_SURFACE_WITH_KNOTS"]  # [u_mults, v_mults, u_knots, v_knots, spec]
         rat = subs.get("RATIONAL_B_SPLINE_SURFACE")  # [weight_grid] or None
         weights = rat[0] if rat else None
-        return _make_bspline_surface(r, s[0], s[1], s[2], s[3], s[4], s[5], s[6], k[0], k[1], k[2], k[3], k[4], weights)
-    if "B_SPLINE_CURVE" in subs and "B_SPLINE_CURVE_WITH_KNOTS" in subs:
+        if "B_SPLINE_SURFACE_WITH_KNOTS" in subs:
+            k = subs["B_SPLINE_SURFACE_WITH_KNOTS"]  # [u_mults, v_mults, u_knots, v_knots, spec]
+            return _make_bspline_surface(r, *s[:7], *k[:5], weights)
+        for kind in _IMPLIED_KNOT_TYPES:
+            if f"{kind}_SURFACE" in subs:
+                return _implied_knots_surface(r, f"{kind}_SURFACE", s, weights)
+    if "B_SPLINE_CURVE" in subs:
         c = subs["B_SPLINE_CURVE"]  # [degree, cps, form, closed, si]
-        k = subs["B_SPLINE_CURVE_WITH_KNOTS"]  # [mults, knots, spec]
         rat = subs.get("RATIONAL_B_SPLINE_CURVE")  # [weights] or None
         weights = rat[0] if rat else None
-        return _make_bspline_curve(r, c[0], c[1], c[2], c[3], c[4], k[0], k[1], k[2], weights)
+        if "B_SPLINE_CURVE_WITH_KNOTS" in subs:
+            k = subs["B_SPLINE_CURVE_WITH_KNOTS"]  # [mults, knots, spec]
+            return _make_bspline_curve(r, *c[:5], *k[:3], weights)
+        for kind in _IMPLIED_KNOT_TYPES:
+            if f"{kind}_CURVE" in subs:
+                return _implied_knots_curve(r, f"{kind}_CURVE", c, weights)
     raise StepStreamUnsupported(f"complex entity {sorted(subs)} not supported by the streaming reader")
 
 
@@ -2058,6 +2300,8 @@ _ROOT_BUILDERS = {
     "TORUS": _b_torus,
     "EXTRUDED_AREA_SOLID": _b_extruded_area_solid,
     "REVOLVED_AREA_SOLID": _b_revolved_area_solid,
+    # The solids these two refer to are not roots of their own (_operand_ids).
+    "BOOLEAN_RESULT": _b_boolean_result,
     "CSG_SOLID": _b_csg_solid,
     "TRIANGULATED_FACE_SET": _b_triangulated_face_set,
     "TRIANGULATED_SURFACE_SET": _b_triangulated_face_set,
@@ -2077,7 +2321,12 @@ _ROOT_BUILDERS = {
 # Public entry point
 # --------------------------------------------------------------------------- #
 def stream_read_step(
-    filepath: str | Path, *, local_pool: bool = True, tolerant: bool = False, on_total=None
+    filepath: str | Path,
+    *,
+    local_pool: bool = True,
+    tolerant: bool = False,
+    on_total=None,
+    skipped: Counter | None = None,
 ) -> Iterator[Geometry]:
     """Lazily stream a STEP file, yielding one :class:`Geometry` per solid.
 
@@ -2110,9 +2359,13 @@ def stream_read_step(
         Optional callback ``on_total(n_roots)`` fired once (two-pass paths only) after
         the index scan, before any solid is yielded — lets a caller show conversion
         progress against the total solid count.
+    skipped:
+        Optional counter that receives the solids ``tolerant`` skips, by reason; complete
+        when the stream is exhausted.
     """
     filepath = Path(filepath)
-    skipped: Counter = Counter()
+    if skipped is None:
+        skipped = Counter()
 
     if not local_pool:
         yield from _read_two_pass(filepath, tolerant=tolerant, skipped=skipped, on_total=on_total)
@@ -2122,7 +2375,9 @@ def stream_read_step(
     # The assembly records (NAUO / CDSR / ITEM_DEFINED_TRANSFORMATION) usually FOLLOW the
     # solids they place, so the per-instance world transforms + product names come from a
     # cheap structure-only pre-scan (see _scan_assembly_structure) rather than the pool.
-    tmap, prod_names = _scan_assembly_structure(filepath)
+    angles: dict[int, float] = {}
+    tmap, prod_names = _scan_assembly_structure(filepath, angles)
+    operands = _scan_operand_ids(filepath)
 
     pool: dict[int, _Rec] = {}
     resolver = _Resolver(pool)
@@ -2138,8 +2393,9 @@ def stream_read_step(
             inst_id, etype, args = parsed
 
             root = _ROOT_BUILDERS.get(etype)
-            if root is not None:
+            if root is not None and inst_id not in operands:
                 name = _solid_name(args, n_solids, prod_names.get(inst_id))
+                resolver.angle_scale = angles.get(inst_id, 1.0)
                 geom = _try_resolve_root(resolver, name, root, args, tolerant=tolerant, skipped=skipped)
                 if geom is not None:
                     n_solids += 1
@@ -2286,11 +2542,14 @@ def _read_two_pass(
 def _read_two_pass_dict(filepath: Path, *, tolerant: bool, skipped, on_total=None):
     pool: dict[int, _Rec] = {}
     root_ids: list[int] = []
+    operands: set[int] = set()
     styled_ids: list[int] = []
     cdsr_ids: list[int] = []
     srr_ids: list[int] = []
-    absr_ids: list[int] = []
+    rep_ids: list[int] = []
     sdr_ids: list[int] = []
+    mapped_ids: list[int] = []
+    nauo_ids: list[int] = []
     with filepath.open("r", encoding="utf-8", errors="replace") as fh:
         for stmt in _iter_statements(fh):
             parsed = _parse_statement(stmt)
@@ -2300,30 +2559,47 @@ def _read_two_pass_dict(filepath: Path, *, tolerant: bool, skipped, on_total=Non
             pool[inst_id] = _Rec(etype, args)
             if etype in _ROOT_BUILDERS:
                 root_ids.append(inst_id)
+                operands.update(_operand_ids(etype, args))
             elif etype == "STYLED_ITEM":
                 styled_ids.append(inst_id)
             elif etype == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION":
                 cdsr_ids.append(inst_id)
             elif etype == "SHAPE_REPRESENTATION_RELATIONSHIP":
                 srr_ids.append(inst_id)
-            elif etype == "ADVANCED_BREP_SHAPE_REPRESENTATION":
-                absr_ids.append(inst_id)
+            elif _is_shape_rep(etype):
+                rep_ids.append(inst_id)
             elif etype == "SHAPE_DEFINITION_REPRESENTATION":
                 sdr_ids.append(inst_id)
+            elif etype == "MAPPED_ITEM":
+                mapped_ids.append(inst_id)
+            elif etype == "NEXT_ASSEMBLY_USAGE_OCCURRENCE":
+                nauo_ids.append(inst_id)
 
+    root_ids = [rid for rid in root_ids if rid not in operands]
     colour_map = _build_colour_map(pool.get, styled_ids)
+    angles: dict[int, float] = {}
     tmap, prod_names = _build_transform_map(
-        pool.get, root_ids, cdsr_ids, srr_ids, absr_ids, sdr_ids, global_scale=detect_step_length_unit_scale(filepath)
+        pool.get,
+        root_ids,
+        cdsr_ids,
+        srr_ids,
+        rep_ids,
+        sdr_ids,
+        global_scale=detect_step_length_unit_scale(filepath),
+        mapped_ids=mapped_ids,
+        nauo_ids=nauo_ids,
+        angles=angles,
     )
     if on_total is not None:
         on_total(len(root_ids))
-    angle_scale = _detect_plane_angle_scale(pool.get, absr_ids, all_recs=pool.values())
+    angle_scale = _detect_plane_angle_scale(pool.get, rep_ids, all_recs=pool.values())
     resolver = _Resolver(pool, angle_scale=angle_scale)
     n_solids = 0
     for rid in root_ids:
         rec = pool[rid]
         name = _solid_name(rec.args, n_solids, prod_names.get(rid))
         resolver.reset_cache()
+        resolver.angle_scale = angles.get(rid, angle_scale)
         geom = _try_resolve_root(resolver, name, _ROOT_BUILDERS[rec.type], rec.args, tolerant=tolerant, skipped=skipped)
         if geom is None:
             continue
@@ -2404,7 +2680,7 @@ _SCAN_FREE_STEP = 32 << 20
 _SCAN_FREE_MARGIN = 1 << 20
 
 
-def _scan_offset_index(mm):
+def _scan_offset_index(mm, kinds=None):
     """One linear pass: record (id -> byte offset) for every ``#id=…`` entity plus the
     ids of the geometry roots. Uses array.array (raw int64 — no per-int Python object
     blow-up), so the index of an 11 M-entity file is ~170 MB, not gigabytes.
@@ -2413,12 +2689,13 @@ def _scan_offset_index(mm):
     in any direction; that is handled later by random-access ``os.pread`` over the full
     index). Because the byte walk itself is strictly left-to-right, pages already scanned
     are dropped from RSS via ``MADV_DONTNEED`` as we go, so the whole file never stays
-    resident."""
+    resident. ``kinds``: the entity types to take as roots, all the reader builds by default."""
     import array
     import mmap as _mmap
 
     page = _mmap.PAGESIZE
     freed = 0
+    kinds = _ROOT_BUILDERS if kinds is None else kinds
 
     def _free_behind(upto: int) -> None:
         nonlocal freed
@@ -2433,11 +2710,14 @@ def _scan_offset_index(mm):
     ids = array.array("q")
     offs = array.array("q")
     roots: list[int] = []
+    operands: set[int] = set()
     styled: list[int] = []  # STYLED_ITEM ids — resolved to per-solid colours later
     cdsr: list[int] = []  # CONTEXT_DEPENDENT_SHAPE_REPRESENTATION ids — assembly transforms
     srr: list[int] = []  # standalone SHAPE_REPRESENTATION_RELATIONSHIP ids
-    absr: list[int] = []  # ADVANCED_BREP_SHAPE_REPRESENTATION ids (solid -> geom rep)
+    reps: list[int] = []  # ids of the shape representations (solid -> geom rep)
     sdr: list[int] = []  # SHAPE_DEFINITION_REPRESENTATION ids (rep -> product, for tree names)
+    mapped: list[int] = []  # MAPPED_ITEM ids — places of whole representations
+    nauo: list[int] = []  # NEXT_ASSEMBLY_USAGE_OCCURRENCE ids — which products are parts of others
     n = len(mm)
     pos = 0
     while pos < n:
@@ -2470,21 +2750,30 @@ def _scan_offset_index(mm):
                     if p > m:
                         kw = mm[m:p].decode("ascii", "replace")
                         if kw in _ROOT_BUILDERS:
-                            roots.append(rid)
+                            if kw in kinds:
+                                roots.append(rid)
+                            if kw in ("BOOLEAN_RESULT", "CSG_SOLID"):
+                                parsed = _parse_statement(mm[s:end].decode("utf-8", "replace"))
+                                operands.update(_operand_ids(kw, parsed[2]) if parsed else ())
                         elif kw == "STYLED_ITEM":
                             styled.append(rid)
                         elif kw == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION":
                             cdsr.append(rid)
                         elif kw == "SHAPE_REPRESENTATION_RELATIONSHIP":
                             srr.append(rid)
-                        elif kw == "ADVANCED_BREP_SHAPE_REPRESENTATION":
-                            absr.append(rid)
+                        elif _is_shape_rep(kw):
+                            reps.append(rid)
                         elif kw == "SHAPE_DEFINITION_REPRESENTATION":
                             sdr.append(rid)
+                        elif kw == "MAPPED_ITEM":
+                            mapped.append(rid)
+                        elif kw == "NEXT_ASSEMBLY_USAGE_OCCURRENCE":
+                            nauo.append(rid)
         pos = end + 1
         if pos - freed >= _SCAN_FREE_STEP:
             _free_behind(pos)
-    return ids, offs, roots, styled, cdsr, srr, absr, sdr
+    roots = [rid for rid in roots if rid not in operands]
+    return ids, offs, roots, styled, cdsr, srr, reps, sdr, mapped, nauo
 
 
 class _OffsetPool:
@@ -2561,6 +2850,7 @@ class StreamIndex:
         "prod_names",
         "tolerant",
         "angle_scale",
+        "angles",
         "_owns",
     )
 
@@ -2576,6 +2866,7 @@ class StreamIndex:
         prod_names,
         tolerant,
         angle_scale=1.0,
+        angles=None,
     ):
         self.step_path = str(step_path)
         self.idx_ids_path = idx_ids_path
@@ -2587,6 +2878,7 @@ class StreamIndex:
         self.prod_names = prod_names
         self.tolerant = tolerant
         self.angle_scale = angle_scale
+        self.angles = angles or {}  # of the solids whose own unit for plane angles is another
         self._owns = True  # the creating process unlinks the tempfiles; pickled copies don't
 
     def __getstate__(self):
@@ -2629,12 +2921,13 @@ class StreamIndex:
         self.idx_ids_path = self.idx_offs_path = None
 
 
-def prepare_stream_index(filepath, *, tolerant: bool, on_total=None) -> StreamIndex:
+def prepare_stream_index(filepath, *, tolerant: bool, on_total=None, kinds=None) -> StreamIndex:
     """Do the one-time, serial setup for a large STEP file and return a picklable
     :class:`StreamIndex`: scan the offset index, spill it to disk, and build the
     colour / world-transform / product-name maps. This is the only work the conversion
     PARENT must do serially; the per-solid parse+build is then parallelised by handing the
     StreamIndex to workers (each calls :meth:`StreamIndex.open_pool` + ``build_one_solid``).
+    ``kinds`` restricts it to roots of these entity types.
 
     The scan keeps the file off VmRSS (munmap right after the linear pass + free-behind);
     entity reads go through ``os.pread``. The index tempfiles are NOT unlinked here —
@@ -2658,7 +2951,7 @@ def prepare_stream_index(filepath, *, tolerant: bool, on_total=None) -> StreamIn
         pass
     p_i = p_o = None
     try:
-        ids_arr, offs_arr, roots, styled, cdsr, srr, absr, sdr = _scan_offset_index(mm)
+        ids_arr, offs_arr, roots, styled, cdsr, srr, reps, sdr, mapped, nauo = _scan_offset_index(mm, kinds)
         _mem_probe("after scan (mmap live)", step_path=filepath)
         # The scan is the only mmap consumer; drop the file mapping immediately (~700 MB+
         # on a large assembly) so argsort/spill + every later read run off VmRSS via pread.
@@ -2690,8 +2983,18 @@ def prepare_stream_index(filepath, *, tolerant: bool, on_total=None) -> StreamIn
         _mem_probe("after index spill+pread pool", step_path=filepath, idx_paths=idx_paths)
         colour_map = _build_colour_map(pool.get, styled)
         _mem_probe("after colour_map", step_path=filepath, idx_paths=idx_paths, sized={"colour_map": colour_map})
+        angles: dict[int, float] = {}
         tmap, prod_names = _build_transform_map(
-            pool.get, roots, cdsr, srr, absr, sdr, global_scale=detect_step_length_unit_scale(filepath)
+            pool.get,
+            roots,
+            cdsr,
+            srr,
+            reps,
+            sdr,
+            global_scale=detect_step_length_unit_scale(filepath),
+            mapped_ids=mapped,
+            nauo_ids=nauo,
+            angles=angles,
         )
         _mem_probe(
             "after transform_map",
@@ -2699,7 +3002,8 @@ def prepare_stream_index(filepath, *, tolerant: bool, on_total=None) -> StreamIn
             idx_paths=idx_paths,
             sized={"tmap": tmap, "colour_map": colour_map},
         )
-        angle_scale = _detect_plane_angle_scale(pool.get, absr)
+        angle_scale = _detect_plane_angle_scale(pool.get, reps)
+        angles = {rid: scale for rid, scale in angles.items() if scale != angle_scale}
         if on_total is not None:
             on_total(len(roots))
         # Drop the prepare-local memmaps + pool; consumers rebind fresh ones via open_pool().
@@ -2709,7 +3013,17 @@ def prepare_stream_index(filepath, *, tolerant: bool, on_total=None) -> StreamIn
             mm.close()
         fh.close()  # the prepare fd; consumers reopen the file in open_pool()
     return StreamIndex(
-        filepath, p_i, p_o, file_size, roots, colour_map, tmap, prod_names, tolerant, angle_scale=angle_scale
+        filepath,
+        p_i,
+        p_o,
+        file_size,
+        roots,
+        colour_map,
+        tmap,
+        prod_names,
+        tolerant,
+        angle_scale=angle_scale,
+        angles=angles,
     )
 
 
@@ -2726,6 +3040,7 @@ def build_one_solid(idx: StreamIndex, pool, resolver, rid: int, seq: int, *, ski
         return None
     name = _solid_name(rec.args, seq, idx.prod_names.get(rid))
     resolver.reset_cache()
+    resolver.angle_scale = idx.angles.get(rid, idx.angle_scale)
     geom = _try_resolve_root(resolver, name, _ROOT_BUILDERS[rec.type], rec.args, tolerant=idx.tolerant, skipped=skipped)
     if geom is None:
         return None
@@ -2768,11 +3083,11 @@ def root_face_count(pool, rid: int) -> int:
     return max(total, 1)
 
 
-def _read_two_pass_lazy(filepath: Path, *, tolerant: bool, skipped, on_total=None):
+def _read_two_pass_lazy(filepath: Path, *, tolerant: bool, skipped, on_total=None, kinds=None):
     """Serial streaming read (import-to-Assembly path + the reference oracle): index once,
     then build + yield one Geometry per root. The parallel GLB path reuses the SAME
     ``prepare_stream_index`` / ``build_one_solid`` pieces across worker processes."""
-    idx = prepare_stream_index(filepath, tolerant=tolerant, on_total=on_total)
+    idx = prepare_stream_index(filepath, tolerant=tolerant, on_total=on_total, kinds=kinds)
     pool, resolver = idx.open_pool()
     idx_paths = [p for p in (idx.idx_ids_path, idx.idx_offs_path) if p]
     try:
@@ -2787,6 +3102,12 @@ def _read_two_pass_lazy(filepath: Path, *, tolerant: bool, skipped, on_total=Non
         idx.close()
 
 
+def read_roots_of_kinds(filepath, kinds) -> Iterator[Geometry]:
+    """The roots of a file that are of the entity types ``kinds``, read strictly, with what they refer to. The rest of
+    the file is indexed and not parsed, so memory does not grow with the solids in it."""
+    yield from _read_two_pass_lazy(Path(filepath), tolerant=False, skipped=Counter(), kinds=frozenset(kinds))
+
+
 # --------------------------------------------------------------------------- #
 # Assembly-structure pre-scan for the bounded-memory ``local_pool`` reader.
 #
@@ -2798,7 +3119,7 @@ def _read_two_pass_lazy(filepath: Path, *, tolerant: bool, skipped, on_total=Non
 # geometry -- and the very same ``_build_transform_map`` the two-pass readers use turns
 # them into per-solid world matrices + product names.
 #
-# Scan 1 finds the seed records by type (ABSR / SRR / CDSR / SDR) and the root solid ids.
+# Scan 1 finds the seed records by type (shape representations / SRR / CDSR / SDR) and the root solid ids.
 # Then closure scans pull in exactly what the seeds reference (rep_rel complexes, IDTs,
 # AXIS2_PLACEMENT_3D + their points, contexts + units, the product chain), following refs
 # selectively so the walk never descends into a solid's geometry. A record usually
@@ -2807,10 +3128,11 @@ def _read_two_pass_lazy(filepath: Path, *, tolerant: bool, skipped, on_total=Non
 # pread with C-level regex matching: no per-character Python loop, no mmap residency.
 # --------------------------------------------------------------------------- #
 _ASM_SEED_TYPES = (
-    "ADVANCED_BREP_SHAPE_REPRESENTATION",
     "SHAPE_REPRESENTATION_RELATIONSHIP",
     "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION",
     "SHAPE_DEFINITION_REPRESENTATION",
+    "MAPPED_ITEM",
+    "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
 )
 _ASM_SCAN_CHUNK = 8 << 20
 _ASM_SCAN_OVERLAP = 4096  # > the longest statement head the regexes match
@@ -2822,7 +3144,7 @@ _ASM_NO_FOLLOW = frozenset(_ROOT_BUILDERS) | (frozenset(_BUILDERS) - {"AXIS2_PLA
 
 def _asm_seed_re():
     kws = sorted(set(_ASM_SEED_TYPES) | set(_ROOT_BUILDERS), key=len, reverse=True)
-    alt = b"|".join(k.encode("ascii") for k in kws)
+    alt = b"|".join([*(k.encode("ascii") for k in kws), rb"[A-Z_]*SHAPE_REPRESENTATION"])
     return re.compile(rb"#(\d+)[ \t\r\n]*=[ \t\r\n]*(" + alt + rb")[ \t\r\n]*\(")
 
 
@@ -2864,19 +3186,156 @@ def _asm_follow_refs(rec: _Rec):
     return tuple(_iter_refs(args))
 
 
-def _scan_assembly_structure(filepath: Path):
+_OPERANDS_RE = re.compile(rb"#(\d+)[ \t\r\n]*=[ \t\r\n]*(BOOLEAN_RESULT|CSG_SOLID)[ \t\r\n]*\(")
+
+
+def _scan_operand_ids(filepath: Path) -> set[int]:
+    """The solids of the file that are part of a boolean. They are written before it, so the single-pass reader
+    has to know them beforehand."""
+    import os
+
+    operands: set[int] = set()
+    fd = os.open(str(filepath), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        file_size = os.fstat(fd).st_size
+        for _, off in _iter_chunk_matches(fd, file_size, _OPERANDS_RE):
+            parsed = _parse_statement(_read_statement_pread(fd, off, file_size))
+            if parsed is not None:
+                operands.update(_operand_ids(parsed[1], parsed[2]))
+    finally:
+        os.close(fd)
+    return operands
+
+
+#: What has a plane angle among its own numbers.
+_WITH_ANGLES = frozenset({"CONICAL_SURFACE", "TRIMMED_CURVE", "REVOLVED_AREA_SOLID", "RIGHT_CIRCULAR_CONE"})
+_ANGLE_UNIT_TYPES = ("PLANE_ANGLE_MEASURE_WITH_UNIT", "MEASURE_WITH_UNIT", "GLOBAL_UNIT_ASSIGNED_CONTEXT", "SI_UNIT")
+_STRUCTURE_RE = re.compile(
+    rb"#(\d+)[ \t\r\n]*=[ \t\r\n]*(?:(MAPPED_ITEM|REPRESENTATION_MAP|SHAPE_REPRESENTATION_RELATIONSHIP"
+    rb"|[A-Z_]*SHAPE_REPRESENTATION|"
+    + b"|".join(
+        sorted((k.encode() for k in {*_ROOT_BUILDERS, *_WITH_ANGLES, *_ANGLE_UNIT_TYPES}), key=len, reverse=True)
+    )
+    + rb")[ \t\r\n]*\(|\([ \t\r\n]*[A-Z_0-9]+_(?:UNIT|CONTEXT)[ \t\r\n]*\()"
+)
+
+
+_USE_RE = re.compile(rb"#(\d+)[ \t\r\n]*=[ \t\r\n]*NEXT_ASSEMBLY_USAGE_OCCURRENCE[ \t\r\n]*\(")
+
+
+def uses_a_part_twice(filepath) -> bool:
+    """Whether an assembly of the file, or several, use one part more than once. True when it cannot be read."""
+    import os
+
+    seen: set[int] = set()
+    try:
+        fd = os.open(str(filepath), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return True
+    try:
+        size = os.fstat(fd).st_size
+        for _, off in _iter_chunk_matches(fd, size, _USE_RE):
+            _, _, args = _parse_statement(_read_statement_pread(fd, off, size))
+            part = [v.id for v in args if isinstance(v, _Ref)][1:2]
+            if not part or part[0] in seen:
+                return True
+            seen.add(part[0])
+    finally:
+        os.close(fd)
+    return False
+
+
+class RepresentationSurvey(NamedTuple):
+    """What the shape representations of a STEP file have, by :func:`survey_representations`."""
+
+    #: The MAPPED_ITEMs that place a body, itself or by way of a representation with mapped items of its own. The
+    #: others place annotations, curves or nothing.
+    mapped_bodies: int
+    #: The units for plane angles, in radians, of those with a body; empty when the file has nothing with an angle.
+    angle_units: frozenset[float]
+
+
+def survey_representations(
+    filepath, no_bodies: frozenset[str] = frozenset({"GEOMETRIC_CURVE_SET"})
+) -> RepresentationSurvey:
+    """One pass over a file for what is said of it in :class:`RepresentationSurvey`. A body is a root the reader takes,
+    but for those in ``no_bodies``."""
+    import os
+
+    roots: set[int] = set()
+    items: dict[int, list[int]] = {}  # representation -> its items
+    linked: dict[int, set[int]] = {}
+    source: dict[int, int] = {}  # REPRESENTATION_MAP -> representation
+    mapped: dict[int, int] = {}  # MAPPED_ITEM -> REPRESENTATION_MAP
+    units: dict[int, _Rec] = {}
+    context: dict[int, int | None] = {}  # representation -> its context
+    angular = False
+    fd = os.open(str(filepath), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        file_size = os.fstat(fd).st_size
+        for m, off in _iter_chunk_matches(fd, file_size, _STRUCTURE_RE):
+            rid, kind = int(m.group(1)), (m.group(2) or b"").decode("ascii")
+            angular = angular or kind in _WITH_ANGLES
+            if kind in _ROOT_BUILDERS:
+                if kind not in no_bodies:
+                    roots.add(rid)
+                continue
+            if kind in _WITH_ANGLES:
+                continue
+            parsed = _parse_statement(_read_statement_pread(fd, off, file_size))
+            if parsed is None:
+                continue
+            if not kind or kind in _ANGLE_UNIT_TYPES:
+                units[rid] = _Rec(parsed[1], parsed[2])
+                continue
+            if _is_shape_rep(kind):
+                rec = _Rec(kind, parsed[2])
+                items[rid], context[rid] = _items_of(rec), _representation_context_id(rec)
+                continue
+            refs = [v.id for v in parsed[2] if isinstance(v, _Ref)]
+            if kind == "MAPPED_ITEM" and refs:
+                mapped[rid] = refs[0]
+            elif kind == "REPRESENTATION_MAP" and refs:
+                source[rid] = refs[-1]
+            elif len(refs) > 1:
+                linked.setdefault(refs[0], set()).add(refs[1])
+                linked.setdefault(refs[1], set()).add(refs[0])
+    finally:
+        os.close(fd)
+
+    placed: dict[int, bool] = {}  # representation -> whether it has a body
+
+    def has_body(rep: int) -> bool:
+        if rep not in placed:
+            placed[rep] = False  # also for one that holds itself
+            placed[rep] = any(
+                item in roots or (item in mapped and has_body(source.get(mapped[item], -1)))
+                for r in (rep, *linked.get(rep, ()))
+                for item in items.get(r, ())
+            )
+        return placed[rep]
+
+    in_shapes = {item for of_rep in items.values() for item in of_rep}
+    n = sum(item in in_shapes and has_body(source.get(of, -1)) for item, of in mapped.items())
+    contexts = {context[rep] for rep, of_rep in items.items() if angular and any(item in roots for item in of_rep)}
+    angles = {_context_plane_angle_scale(units.get, units.get(ctx)) for ctx in contexts}
+    return RepresentationSurvey(n, frozenset(round(a, 12) for a in angles if a is not None))
+
+
+def _scan_assembly_structure(filepath: Path, angles: dict[int, float] | None = None):
     """``(tmap, prod_names)`` for the bounded-memory reader -- identical to what the
     two-pass readers compute with the full entity table (see ``_build_transform_map``),
     but holding only the assembly-structure records. Never raises: an unreadable file or
-    structure just yields no transforms (every solid at its representation position)."""
+    structure just yields no transforms (every solid at its representation position). ``angles``, if given, gets the
+    radians per plane-angle unit of each solid."""
     try:
-        return _scan_assembly_structure_impl(filepath)
+        return _scan_assembly_structure_impl(filepath, {} if angles is None else angles)
     except Exception as ex:  # noqa: BLE001 - placement metadata must never break a read
         logger.warning(f"stream_read_step: assembly-structure scan of {filepath.name} failed ({ex}); no transforms")
         return {}, {}
 
 
-def _scan_assembly_structure_impl(filepath: Path):
+def _scan_assembly_structure_impl(filepath: Path, angles: dict[int, float]):
     import os
 
     fd = os.open(str(filepath), os.O_RDONLY | getattr(os, "O_BINARY", 0))
@@ -2885,6 +3344,7 @@ def _scan_assembly_structure_impl(filepath: Path):
         recs: dict[int, _Rec] = {}
         root_ids: list[int] = []
         by_type: dict[str, list[int]] = {t: [] for t in _ASM_SEED_TYPES}
+        rep_ids: list[int] = []
 
         def _take(rid: int, off: int) -> _Rec | None:
             parsed = _parse_statement(_read_statement_pread(fd, off, file_size))
@@ -2899,9 +3359,9 @@ def _scan_assembly_structure_impl(filepath: Path):
             if kw in _ROOT_BUILDERS:
                 root_ids.append(rid)
             elif _take(rid, off) is not None:
-                by_type[kw].append(rid)
+                (rep_ids if kw not in by_type else by_type[kw]).append(rid)
 
-        if not by_type["ADVANCED_BREP_SHAPE_REPRESENTATION"] or not root_ids:
+        if not rep_ids or not root_ids:
             return {}, {}  # no solid -> representation linkage: nothing to place or name
 
         root_set = set(root_ids)
@@ -2929,12 +3389,19 @@ def _scan_assembly_structure_impl(filepath: Path):
     finally:
         os.close(fd)
 
-    return _build_transform_map(
+    placed = _build_transform_map(
         recs.get,
         root_ids,
         by_type["CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"],
         by_type["SHAPE_REPRESENTATION_RELATIONSHIP"],
-        by_type["ADVANCED_BREP_SHAPE_REPRESENTATION"],
+        rep_ids,
         by_type["SHAPE_DEFINITION_REPRESENTATION"],
         global_scale=detect_step_length_unit_scale(filepath),
+        mapped_ids=by_type["MAPPED_ITEM"],
+        nauo_ids=by_type["NEXT_ASSEMBLY_USAGE_OCCURRENCE"],
+        angles=angles,
     )
+    of_the_file = _detect_plane_angle_scale(recs.get, rep_ids)
+    for rid in root_ids:
+        angles.setdefault(rid, of_the_file)
+    return placed

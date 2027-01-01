@@ -1,3 +1,5 @@
+import io
+import os
 import pickle
 import tempfile
 from pathlib import Path
@@ -5,6 +7,7 @@ from unittest import mock
 
 from toposort import CircularDependencyError
 
+from tests import fixtures_dir
 from xsdata import __version__
 from xsdata.codegen.container import ClassContainer
 from xsdata.codegen.exceptions import CodegenError
@@ -22,8 +25,17 @@ from xsdata.codegen.writer import CodeWriter
 from xsdata.formats.dataclass.models.generics import AnyElement
 from xsdata.formats.dataclass.parsers import TreeParser
 from xsdata.models.config import GeneratorConfig
+from xsdata.models.enums import FormType
 from xsdata.models.wsdl import Binding, Definitions, Types
-from xsdata.models.xsd import Import, Include, Override, Schema
+from xsdata.models.xsd import (
+    All,
+    Element,
+    Group,
+    Import,
+    Include,
+    Override,
+    Schema,
+)
 from xsdata.utils.testing import ClassFactory, DtdFactory, FactoryTestCase
 
 
@@ -34,41 +46,6 @@ class ResourceTransformerTests(FactoryTestCase):
         super().setUp()
 
     @mock.patch.object(ResourceTransformer, "process_classes")
-    @mock.patch.object(ResourceTransformer, "process_dtds")
-    @mock.patch.object(ResourceTransformer, "process_json_documents")
-    @mock.patch.object(ResourceTransformer, "process_xml_documents")
-    @mock.patch.object(ResourceTransformer, "process_schemas")
-    @mock.patch.object(ResourceTransformer, "process_definitions")
-    def test_process(
-        self,
-        mock_process_definitions,
-        mock_process_schemas,
-        mock_process_xml_documents,
-        mock_process_json_documents,
-        mock_process_dtds,
-        mock_process_classes,
-    ) -> None:
-        uris = [
-            "a.wsdl",
-            "b.wsdl",
-            "c.xsd",
-            "d.xsd",
-            "e.xml",
-            "f.xml",
-            "g.json",
-            "h.json",
-            "i.dtd",
-        ]
-
-        self.transformer.process(uris)
-        mock_process_definitions.assert_called_once_with(uris[:2])
-        mock_process_schemas.assert_called_once_with(uris[2:4])
-        mock_process_xml_documents.assert_called_once_with(uris[4:6])
-        mock_process_json_documents.assert_called_once_with(uris[6:8])
-        mock_process_dtds.assert_called_once_with(uris[8:])
-        mock_process_classes.assert_called_once_with()
-
-    @mock.patch.object(ResourceTransformer, "process_classes")
     @mock.patch.object(ResourceTransformer, "process_sources")
     @mock.patch.object(ResourceTransformer, "get_cache_file")
     def test_process_from_cache(
@@ -77,7 +54,8 @@ class ResourceTransformerTests(FactoryTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache = Path(tmpdir).joinpath("foo.cache")
             classes = ClassFactory.list(2)
-            cache.write_bytes(pickle.dumps(classes))
+            processed = {"https://xsdata/a.xsd": "changed"}
+            cache.write_bytes(pickle.dumps((classes, processed)))
 
             mock_get_cache_file.return_value = cache
             uris = ["a.xml", "b.xml"]
@@ -104,8 +82,52 @@ class ResourceTransformerTests(FactoryTestCase):
             self.transformer.process(uris, cache=True)
             self.assertEqual(1, mock_process_sources.call_count)
 
-            self.assertEqual(classes, pickle.loads(cache.read_bytes()))
+            self.assertEqual((classes, {}), pickle.loads(cache.read_bytes()))
             mock_process_classes.assert_called_once_with()
+
+    @mock.patch.object(CodeWriter, "write")
+    @mock.patch.object(ResourceTransformer, "get_cache_file")
+    def test_process_with_cache_keeps_references(
+        self, mock_get_cache_file, mock_write
+    ) -> None:
+        uris = [fixtures_dir.joinpath("wsdl/hello/schema.wsdl").as_uri()]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mock_get_cache_file.return_value = Path(tmpdir).joinpath("foo.cache")
+            for _ in range(2):
+                transformer = ResourceTransformer(config=GeneratorConfig())
+                transformer.process(uris, cache=True)
+
+        first, second = mock_write.call_args_list
+        self.assertEqual(first, second)
+
+    @mock.patch.object(ResourceTransformer, "process_classes")
+    @mock.patch.object(ResourceTransformer, "get_cache_file")
+    def test_process_with_cache_and_changed_sources(
+        self, mock_get_cache_file, _
+    ) -> None:
+        xsd = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">{}</xs:schema>'
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        main = root.joinpath("main.xsd")
+        main.write_text(xsd.format('<xs:include schemaLocation="part.xsd"/>'))
+        mock_get_cache_file.return_value = root.joinpath("foo.cache")
+
+        def process() -> list[str]:
+            transformer = ResourceTransformer(config=GeneratorConfig())
+            transformer.process([main.as_uri()], cache=True)
+            return [obj.name for obj in transformer.classes]
+
+        self.assertEqual([], process())
+        for name in ("a", "b"):
+            element = f'<xs:element name="{name}" type="xs:string"/>'
+            root.joinpath("part.xsd").write_text(xsd.format(element))
+            self.assertEqual([name], process())
+
+        with mock.patch.object(ResourceTransformer, "process_sources") as mock_sources:
+            self.assertEqual(["b"], process())
+            mock_sources.assert_not_called()
+
+        root.joinpath("part.xsd").unlink()
+        self.assertEqual([], process())
 
     @mock.patch.object(ResourceTransformer, "process_classes")
     def test_process_with_circular_dependencies_error(
@@ -151,13 +173,95 @@ class ResourceTransformerTests(FactoryTestCase):
         )
         mock_convert_definitions.assert_called_once_with(fist_def)
 
-    @mock.patch.object(ResourceTransformer, "process_schema")
-    def test_process_schemas(self, mock_process_schema) -> None:
-        uris = ["http://xsdata/foo.xsd", "http://xsdata/bar.xsd"]
+    def test_process_schemas_compiles_chameleons_per_namespace(self) -> None:
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        xs = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"'
+        tmpdir.joinpath("common.xsd").write_text(
+            f'<xs:schema {xs}><xs:simpleType name="CS">'
+            '<xs:restriction base="xs:token"/></xs:simpleType></xs:schema>'
+        )
+        for name in ("a", "b"):
+            tmpdir.joinpath(f"{name}.xsd").write_text(
+                f'<xs:schema {xs} targetNamespace="urn:{name}">'
+                '<xs:include schemaLocation="common.xsd"/></xs:schema>'
+            )
+        uris = [tmpdir.joinpath(x).as_uri() for x in ("a.xsd", "b.xsd", "common.xsd")]
 
-        self.transformer.process_schemas(uris)
+        self.transformer.process_schemas(sorted(uris))
 
-        mock_process_schema.assert_has_calls([mock.call(uri) for uri in uris])
+        self.assertEqual(
+            ["{urn:a}CS", "{urn:b}CS"],
+            sorted(x.qname for x in self.transformer.classes),
+        )
+
+    @mock.patch("xsdata.codegen.transformer.opener.open")
+    def test_process_schemas_loads_http_and_https_once(self, mock_open) -> None:
+        xs = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"'
+        files = {
+            "https://a.com/common.xsd": (
+                f'<xs:schema {xs}><xs:include schemaLocation="https://a.com/main.xsd"/>'
+                '<xs:element name="a"/></xs:schema>'
+            ),
+            "http://a.com/main.xsd": (
+                f'<xs:schema {xs} targetNamespace="urn:a">'
+                '<xs:include schemaLocation="http://a.com/common.xsd"/>'
+                '<xs:include schemaLocation="http://a.com/https_only.xsd"/>'
+                '<xs:include schemaLocation="https://a.com/https_only.xsd"/>'
+                '<xs:element name="b"/></xs:schema>'
+            ),
+            "https://a.com/https_only.xsd": (
+                f'<xs:schema {xs}><xs:element name="c"/></xs:schema>'
+            ),
+        }
+
+        def open_uri(uri: str) -> io.BytesIO:
+            if uri not in files:
+                raise OSError
+            return io.BytesIO(files[uri].encode())
+
+        mock_open.side_effect = open_uri
+
+        self.transformer.process_schemas(list(files)[:2])
+
+        self.assertEqual(
+            [*list(files)[:2], "http://a.com/https_only.xsd", list(files)[2]],
+            [args.args[0] for args in mock_open.call_args_list],
+        )
+        self.assertEqual(
+            ["{urn:a}a", "{urn:a}c", "{urn:a}b"],
+            [obj.qname for obj in self.transformer.classes],
+        )
+
+    def test_process_schemas_import_without_namespace(self) -> None:
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        xs = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"'
+        shared = tmpdir / "shared.xsd"
+        shared.write_text(
+            f'<xs:schema {xs}><xs:complexType name="Record"/>'
+            '<xs:element name="item" type="Record"/></xs:schema>'
+        )
+        main = tmpdir / "main.xsd"
+        main.write_text(
+            f'<xs:schema {xs} targetNamespace="urn:main" xmlns="urn:main">'
+            '<xs:import schemaLocation="shared.xsd"/>'
+            '<xs:complexType name="Record"/>'
+            '<xs:element name="item" type="Record"/>'
+            '<xs:element name="root"><xs:complexType><xs:sequence>'
+            '<xs:element xmlns="" ref="item"/><xs:element ref="item"/>'
+            "</xs:sequence></xs:complexType></xs:element></xs:schema>"
+        )
+
+        self.transformer.process_schemas([shared.as_uri(), main.as_uri()])
+
+        classes = {obj.qname: obj for obj in self.transformer.classes}
+        self.assertEqual(5, len(self.transformer.classes))
+        self.assertEqual("", classes["Record"].namespace)
+        self.assertEqual("", classes["item"].namespace)
+        self.assertEqual("Record", classes["item"].extensions[0].type.qname)
+        self.assertEqual(
+            [("item", ""), ("{urn:main}item", "urn:main")],
+            [(a.types[0].qname, a.namespace) for a in classes["{urn:main}root"].attrs],
+        )
 
     @mock.patch.object(ClassUtils, "reduce_classes")
     @mock.patch.object(ElementMapper, "map")
@@ -280,22 +384,6 @@ class ResourceTransformerTests(FactoryTestCase):
 
     @mock.patch.object(ResourceTransformer, "convert_schema")
     @mock.patch.object(ResourceTransformer, "parse_schema")
-    def test_process_schema(
-        self,
-        mock_parse_schema,
-        mock_convert_schema,
-    ) -> None:
-        schema = Schema()
-        mock_parse_schema.return_value = schema
-        uri = "http://xsdata/services.xsd"
-        namespace = "fooNS"
-
-        self.transformer.process_schema(uri, namespace)
-
-        mock_convert_schema.assert_called_once_with(schema)
-
-    @mock.patch.object(ResourceTransformer, "convert_schema")
-    @mock.patch.object(ResourceTransformer, "parse_schema")
     def test_process_schema_ignores_empty_schema(
         self,
         mock_parse_schema,
@@ -314,7 +402,7 @@ class ResourceTransformerTests(FactoryTestCase):
         schema = Schema(target_namespace="thug", location="main")
         schema.includes.append(Include(location="foo"))
         schema.overrides.append(Override())
-        schema.imports.append(Import(location="bar"))
+        schema.imports.append(Import(location="bar", namespace="urn:other"))
         schema.imports.append(Import(location="fails"))
 
         mock_generate_classes.return_value = ClassFactory.list(2)
@@ -324,10 +412,41 @@ class ResourceTransformerTests(FactoryTestCase):
         self.assertEqual(2, len(self.transformer.classes))
         mock_process_schema.assert_has_calls(
             [
-                mock.call("bar", "thug"),
-                mock.call("fails", "thug"),
+                mock.call("bar", "urn:other"),
+                mock.call("fails", ""),
                 mock.call("foo", "thug"),
             ]
+        )
+
+    def test_apply_overridden_defaults(self) -> None:
+        root = '<schema xmlns="http://www.w3.org/2001/XMLSchema" elementFormDefault='
+        self.transformer.sources = {
+            "http://a": f"""{root}"qualified">
+                <redefine schemaLocation="http://b"><group name="first"/></redefine>
+            </schema>""".encode(),
+            "http://b": f"""{root}"unqualified">
+                <override schemaLocation="http://c"/>
+                <group name="first"/>
+            </schema>""".encode(),
+            "http://c": f"""{root}"unqualified">
+                <include schemaLocation="https://a"/>
+                <include schemaLocation="http://missing"/>
+                <group name="last"/>
+                <complexType name="new"/>
+            </schema>""".encode(),
+        }
+        groups = [
+            Group(name=name, all=All(elements=[Element()]))
+            for name in ("first", "last", "new")
+        ]
+        override = Override(location="https://a", groups=groups)
+        schema = Schema(element_form_default=FormType.QUALIFIED)
+
+        self.transformer.apply_overridden_defaults(override, schema)
+
+        self.assertEqual(
+            [FormType.QUALIFIED, FormType.UNQUALIFIED, FormType.QUALIFIED],
+            [group.all.elements[0].form for group in groups],
         )
 
     @mock.patch.object(DefinitionsMapper, "map")
@@ -361,11 +480,14 @@ class ResourceTransformerTests(FactoryTestCase):
         )
 
     def test_parse_schema(self) -> None:
-        uri = Path(__file__).parent.joinpath("../fixtures/books/schema.xsd").as_uri()
+        uri = (
+            Path(__file__).parent.joinpath("../fixtures/xsd/books/schema.xsd").as_uri()
+        )
         schema = self.transformer.parse_schema(uri, "foo.bar")
         self.assertIsInstance(schema, Schema)
         self.assertEqual(2, len(schema.complex_types))
-        self.assertIsNone(self.transformer.parse_schema(uri, None))  # Once
+        self.assertIsNone(self.transformer.parse_schema(uri, "foo.bar"))  # Once
+        self.assertIsNone(self.transformer.parse_schema(uri, None))  # Same namespace
 
     @mock.patch.object(ResourceTransformer, "process_schema")
     @mock.patch.object(Definitions, "merge")
@@ -396,6 +518,22 @@ class ResourceTransformerTests(FactoryTestCase):
         mock_definitions_merge.assert_called_once_with(def_two)
         mock_process_schema.assert_called_once_with("file://types.xsd")
 
+    @mock.patch("xsdata.codegen.opener.open")
+    def test_parse_definitions_with_circular_imports(self, mock_open) -> None:
+        template = (
+            '<definitions xmlns="http://schemas.xmlsoap.org/wsdl/">'
+            '<import location="{}"/><message name="{}"/></definitions>'
+        )
+        files = {
+            "http://a.com/?wsdl=one": template.format("?wsdl=two", "one"),
+            "http://a.com/?wsdl=two": template.format("?wsdl=one", "two"),
+        }
+        mock_open.side_effect = lambda uri: io.BytesIO(files[uri].encode())
+
+        actual = self.transformer.parse_definitions("http://a.com/?wsdl=one", None)
+
+        self.assertEqual(["one", "two"], [msg.name for msg in actual.messages])
+
     @mock.patch("xsdata.codegen.transformer.logger.debug")
     def test_load_resource(self, mock_debug) -> None:
         path = Path(__file__).as_uri()
@@ -418,31 +556,35 @@ class ResourceTransformerTests(FactoryTestCase):
         self.assertEqual(4, self.transformer.classify_resource("a.xml"))
         self.assertEqual(5, self.transformer.classify_resource("a.json"))
 
-        file_path = Path(tempfile.mktemp())
-        file_path.write_bytes(b"</xs:schema>  \n")
-        self.assertEqual(1, self.transformer.classify_resource(file_path.as_uri()))
+    def test_classify_resource_from_content(self) -> None:
+        xsd = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>'
+        wsdl = '<definitions xmlns="http://schemas.xmlsoap.org/wsdl/"/>'
+        bpmn = "http://www.omg.org/spec/BPMN/20100524/MODEL"
+        dtd = "<!ELEMENT a (#PCDATA)>"
+        cases = {
+            f"{xsd}<!-- </a> -->": 1,
+            f'<?xml version="1.0" encoding="gb2312"?>{xsd}': 1,
+            wsdl: 2,
+            dtd: 3,
+            f'<definitions xmlns="{bpmn}"></definitions>': 4,
+            '<schema xmlns="http://purl.oclc.org/dsdl/schematron"></schema>': 4,
+            f"<!DOCTYPE a [{dtd}]><a/>": 4,
+            "</foobar>  \n": 4,
+            '\n{"a": 1}  \n': 5,
+            '[{"a": 1}]': 5,
+            "aaa\n": 0,
+        }
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()), "file")
+        contents = [(text.encode(), expected) for text, expected in cases.items()]
+        contents.append(("<a>é</a>".encode("latin-1"), 4))
+        contents.append((xsd.encode("utf-16"), 1))
 
-        file_path.write_bytes(b"</xs:definitions>  \n")
-        self.transformer.preloaded.clear()
-        self.assertEqual(2, self.transformer.classify_resource(file_path.as_uri()))
-
-        file_path.write_bytes(b"<!ELEMENT Tags ")
-        self.transformer.preloaded.clear()
-        self.assertEqual(3, self.transformer.classify_resource(file_path.as_uri()))
-
-        file_path.write_bytes(b"</foobar>  \n")
-        self.transformer.preloaded.clear()
-        self.assertEqual(4, self.transformer.classify_resource(file_path.as_uri()))
-
-        file_path.write_bytes(b"\n}  \n")
-        self.transformer.preloaded.clear()
-        self.assertEqual(5, self.transformer.classify_resource(file_path.as_uri()))
-
-        file_path.write_bytes(b"aaa\n")
-        self.transformer.preloaded.clear()
-        self.assertEqual(0, self.transformer.classify_resource(file_path.as_uri()))
-
-        file_path.unlink()
+        for content, expected in contents:
+            with self.subTest(content=content):
+                path.write_bytes(content)
+                self.transformer.preloaded.clear()
+                actual = self.transformer.classify_resource(path.as_uri())
+                self.assertEqual(expected, actual)
 
     @mock.patch("xsdata.codegen.transformer.logger.warning")
     def test_load_resource_missing(self, mock_warning) -> None:
@@ -468,11 +610,17 @@ class ResourceTransformerTests(FactoryTestCase):
         mock_process.assert_called_once()
 
     def test_get_cache_file(self) -> None:
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(Path, "home", return_value=home))
+
         uris = ["a.xml", "b.json"]
+        self.transformer.config.output.package = "foo"
         actual = self.transformer.get_cache_file(uris)
-        tempdir = Path(tempfile.gettempdir())
-        expected = tempdir.joinpath(
-            f"xsdata.{__version__}.ae1bed744d3d3611e698a2d2ef5335d2.cache"
+        cache_dir = home.joinpath(".cache", "xsdata")
+        expected = cache_dir.joinpath(
+            f"{__version__}.17ff687884d0bdf094e524e44f352ad0.cache"
         )
 
         self.assertEqual(expected, actual)
+        if os.name == "posix":
+            self.assertEqual(0o700, cache_dir.stat().st_mode & 0o777)

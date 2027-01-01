@@ -59,6 +59,7 @@ class SORTTracker(BaseTracker):
         state_estimator_class: State estimator class to use for Kalman filter.
             `XCYCSRStateEstimator` for center-based representation or
             `XYXYStateEstimator` for corner-based representation.
+            A non-class factory is first called when a track is created.
         iou: IoU similarity metric instance to use for data association.
             Defaults to standard `IoU`. Can be replaced with any `BaseIoU`
             subclass (e.g. GIoU, DIoU, CIoU) to change how bounding-box
@@ -66,6 +67,15 @@ class SORTTracker(BaseTracker):
             Passing ``None`` (the default) is equivalent to ``IoU()`` and is
             provided for backward compatibility with existing code that did not
             supply an ``iou`` argument.
+
+    Raises:
+        TypeError: If ``state_estimator_class`` cannot be called with a box or
+            an estimator class returns an invalid sample estimator, or if ``iou`` is not an IoU metric instance.
+
+    Warns:
+        FutureWarning: If an estimator class accepts a box but raises when given the constructor sample.
+        UserWarning: If a confidence threshold is outside 0 to 1, an IoU threshold is
+            above 1, or ``minimum_consecutive_frames`` is below 1. The value is still used.
     """
 
     tracker_id = "sort"
@@ -97,6 +107,7 @@ class SORTTracker(BaseTracker):
         self.track_activation_threshold = track_activation_threshold
         self.state_estimator_class = state_estimator_class
         self.iou = iou if iou is not None else IoU()
+        self._validate_settings()
 
         self._init_timestamp_state(frame_rate)
 
@@ -221,9 +232,10 @@ class SORTTracker(BaseTracker):
         iou_matrix = self.iou.compute(predicted_boxes, detection_boxes)
 
         # Associate detections to tracklets based on IOU
-        matched_indices, _unmatched_tracklets, unmatched_detections = self._get_associated_indices(
+        matched_indices, unmatched_tracklets, unmatched_detections = self._get_associated_indices(
             iou_matrix, detection_boxes
         )
+        missed_tracklets = {self.tracks[i] for i in unmatched_tracklets}
 
         # Update matched tracklets and record the det_idx -> tracklet mapping
         SORTTracklet.update_batch(
@@ -239,10 +251,11 @@ class SORTTracker(BaseTracker):
 
         # Full lifecycle prune: also removes immature+unmatched tracks
         self.tracks = _get_alive_tracklets(
-            self.tracks,
-            self.minimum_consecutive_frames,
-            self.maximum_frames_without_update,
-            _budget,
+            tracklets=self.tracks,
+            missed_tracklets=missed_tracklets,
+            minimum_consecutive_frames=self.minimum_consecutive_frames,
+            maximum_frames_without_update=self.maximum_frames_without_update,
+            maximum_time_without_update=_budget,
         )
 
         # Build tracker_ids from the recorded mapping (no deepcopy, no re-IoU)

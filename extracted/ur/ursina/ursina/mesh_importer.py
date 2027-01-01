@@ -18,20 +18,24 @@ imported_meshes = dict()
 blender_scenes = dict()
 # folders = (application.asset_folder, )
 
-def load_model(name, folder=None, file_types=('.bam', '.ursinamesh', '.obj', '.glb', '.gltf', '.blend'), use_deepcopy=False, gltf_no_srgb=Func(getattr, application, 'gltf_no_srgb')):
+def load_model(name, folder=None, file_types=Default, use_deepcopy=False, gltf_no_srgb=Func(getattr, application, 'gltf_no_srgb'), use_cache=True):
+    if file_types is Default:
+        file_types = ('.ursinamesh', '.obj', '.glb', '.gltf', '.blend')
+        if use_cache:
+            file_types = ('.bam', ) + file_types
+
     if callable(gltf_no_srgb):
         gltf_no_srgb = gltf_no_srgb()
 
-    if not isinstance(name, str):
-        raise TypeError(f"Argument name must be of type str, not {type(str)}")
+    if not isinstance(name, str |  Path):
+        raise TypeError(f"Argument name must be of type str or Path, not {type(str)}")
 
-
-    if '.' in name:
+    if isinstance(name, str) and '.' in name:
         full_name = name
         name = full_name.split('.')[0]
         file_types = ('.' + full_name.split('.',1)[1],)
 
-    if name in imported_meshes:
+    if use_cache and name in imported_meshes:
         # print('load cached model', name)
         try:
             if not use_deepcopy:
@@ -45,6 +49,12 @@ def load_model(name, folder=None, file_types=('.bam', '.ursinamesh', '.obj', '.g
         except:
             pass
 
+    if isinstance(name, Path):
+        m = builtins.loader.loadModel(name)
+        imported_meshes[name] = m
+        return m  # type: ignore
+
+
     if folder is not None:
         if not isinstance(folder, Path):
             raise TypeError(f'folder must be a Path, not a {type(folder)}')
@@ -52,7 +62,6 @@ def load_model(name, folder=None, file_types=('.bam', '.ursinamesh', '.obj', '.g
 
     else:
         _folders = (application.models_compressed_folder, application.asset_folder, application.internal_models_compressed_folder)
-
 
     for filetype in file_types:
         if use_deepcopy and filetype == '.bam':
@@ -62,7 +71,9 @@ def load_model(name, folder=None, file_types=('.bam', '.ursinamesh', '.obj', '.g
             for file_path in folder.glob(f'**/{name}{filetype}'):
                 if filetype == '.bam':
                     # print_info('loading bam')
-                    return builtins.loader.loadModel(file_path)  # type: ignore
+                    m = builtins.loader.loadModel(file_path)
+                    imported_meshes[name] = m
+                    return m  # type: ignore
 
                 if filetype == '.gltf' or filetype == '.glb':
                     gltf_settings = gltf.GltfSettings()
@@ -145,7 +156,7 @@ if application.development_mode:
         except:
             pass
 
-    elif platform.system() == 'Linux':
+    elif platform.system() == 'Linux' or platform.system() == 'Darwin':
         # Use "which" command to find blender
         which_process = subprocess.run(('which', 'blender'), stdout=subprocess.PIPE)
         if which_process.returncode == 0:
@@ -153,11 +164,12 @@ if application.development_mode:
             application.blender_paths['default'] = blender_exec
 
 
-def load_blender_scene(name, folder:Path=Func(getattr, application, 'asset_folder'), reload=False, skip_hidden=True, models_only=False, uvs=True, vertex_colors=True, normals=True, triangulate=True, decimals=4):
+def load_blender_scene(name, folder:Path=Func(getattr, application, 'asset_folder'), reload=False, skip_hidden=True, models_only=False, uvs=True, vertex_colors=True, normals=True, triangulate=True, decimals=4, scenes_folder='scenes'):
     if callable(folder):
         folder = folder()
 
-    scenes_folder = Path(application.asset_folder / 'scenes')
+
+    scenes_folder = Path(application.asset_folder / 'scenes') if scenes_folder == 'scenes' else scenes_folder
     if not scenes_folder.exists():
         scenes_folder.mkdir()
 
@@ -207,7 +219,7 @@ def load_blender_scene(name, folder:Path=Func(getattr, application, 'asset_folde
 
 def get_blender(blend_file):    # try to get a matching blender version in case we have multiple blender version installed
     if not application.blender_paths:
-        print_warning(f"Error: Trying to load .blend file, but no blender installation was found. blender_paths: {application.blender_paths}. If Blender is not installed, install it. If Blender is installed, but not found, make sure to install it to the default install location. If it's still not found, you can provide a custom path like this: application.blender_paths['default'] = Path('C:\Program Files\...')")
+        print_warning(f"Error: Trying to load .blend file, but no blender installation was found. blender_paths: {application.blender_paths}. If Blender is not installed, install it. If Blender is installed, but not found, make sure to install it to the default install location. If it's still not found, you can provide a custom path like this: application.blender_paths['default'] = Path('C:\\Program Files\\...')")
         return None
 
     if len(application.blender_paths) == 1:
@@ -271,7 +283,7 @@ def obj_to_ursinamesh(folder=Func(getattr, application, 'models_compressed_folde
         print('read obj at:', file_path)
 
 
-        with file_path.open('r') as file:
+        with file_path.open('r', encoding='utf-8') as file:
             lines = file.readlines()
 
         verts = []
@@ -532,7 +544,7 @@ def ursina_mesh_to_obj(mesh, name='', out_path=Func(getattr, application, 'model
 
     obj += '\n'
     # print(obj)
-    with open(out_path / (name + '.obj'), 'w') as f:
+    with open(out_path / (name + '.obj'), 'w', encoding='utf-8') as f:
         f.write(obj)
         print_info('saved obj:', out_path / (name + '.obj'))
 

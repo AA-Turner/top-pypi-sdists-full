@@ -1,0 +1,308 @@
+Metadata-Version: 2.5
+Name: scitex-scholar
+Version: 1.38.1
+Summary: Scientific paper search, enrichment, download, and management for the SciTeX ecosystem
+Project-URL: Homepage, https://github.com/scitex-ai/scitex-scholar
+Project-URL: Documentation, https://scitex-scholar.readthedocs.io
+Project-URL: Repository, https://github.com/scitex-ai/scitex-scholar.git
+Project-URL: Issues, https://github.com/scitex-ai/scitex-scholar/issues
+Author-email: Yusuke Watanabe <ywatanabe@scitex.ai>
+License-Expression: AGPL-3.0-only AND GPL-3.0-only AND Apache-2.0
+License-File: LICENSE
+License-File: NOTICE
+License-File: docs/licenses/Apache-2.0.txt
+License-File: docs/licenses/GPL-2.0.txt
+License-File: docs/licenses/GPL-3.0.txt
+Keywords: bibtex,literature,mcp,mcp-server,metadata,pdf-download,research,scholar,scientific
+Classifier: Development Status :: 4 - Beta
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Science/Research
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Scientific/Engineering
+Requires-Python: >=3.10
+Requires-Dist: aiohttp>=3.8.0
+Requires-Dist: beautifulsoup4>=4.12.0
+Requires-Dist: bibtexparser>=1.4.0
+Requires-Dist: click>=8.0
+Requires-Dist: feedparser>=6.0.0
+Requires-Dist: httpx>=0.24.0
+Requires-Dist: matplotlib>=3.5.0
+Requires-Dist: mcp
+Requires-Dist: nest-asyncio>=1.5.0
+Requires-Dist: pandas>=1.5.0
+Requires-Dist: playwright>=1.40.0
+Requires-Dist: pydantic>=2.0.0
+Requires-Dist: pyyaml>=6.0.0
+Requires-Dist: requests>=2.28.0
+Requires-Dist: scitex-browser>=0.1.15
+Requires-Dist: scitex-dev>=0.62.6
+Requires-Dist: scitex-io>=0.7.2
+Requires-Dist: scitex-logging>=0.2.1
+Requires-Dist: scitex-session>=0.1.5
+Requires-Dist: scitex-web>=0.3.1
+Requires-Dist: tenacity>=8.0.0
+Requires-Dist: tqdm>=4.64.0
+Provides-Extra: all
+Requires-Dist: aiohttp>=3.8.0; extra == 'all'
+Requires-Dist: build>=1.2.0; extra == 'all'
+Requires-Dist: coverage[toml]>=7.13.0; extra == 'all'
+Requires-Dist: django>=4.2; extra == 'all'
+Requires-Dist: fastmcp>=2.0.0; extra == 'all'
+Requires-Dist: hatchling; extra == 'all'
+Requires-Dist: myst-parser>=2.0; extra == 'all'
+Requires-Dist: numpy>=1.21.0; extra == 'all'
+Requires-Dist: openapi-spec-validator>=0.7; extra == 'all'
+Requires-Dist: openpyxl>=3.1.0; extra == 'all'
+Requires-Dist: packaging>=23.0; extra == 'all'
+Requires-Dist: pdfplumber>=0.9.0; extra == 'all'
+Requires-Dist: playwright>=1.40.0; extra == 'all'
+Requires-Dist: pymupdf>=1.24.0; extra == 'all'
+Requires-Dist: pypdf>=3.0.0; extra == 'all'
+Requires-Dist: pytest-cov>=7.0.0; extra == 'all'
+Requires-Dist: pytest-xdist>=3.0.0; extra == 'all'
+Requires-Dist: pytest>=7.0.0; extra == 'all'
+Requires-Dist: scitex-clew>=0.1.0; extra == 'all'
+Requires-Dist: scitex-dev>=0.62.6; extra == 'all'
+Requires-Dist: scitex-notification>=0.9.0; extra == 'all'
+Requires-Dist: scitex-sdk>=0.5.34; extra == 'all'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'all'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'all'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'all'
+Requires-Dist: sphinx>=7.0; extra == 'all'
+Requires-Dist: watchdog>=3.0.0; extra == 'all'
+Provides-Extra: dev
+Requires-Dist: aiohttp>=3.8.0; extra == 'dev'
+Requires-Dist: build>=1.2.0; extra == 'dev'
+Requires-Dist: coverage[toml]>=7.13.0; extra == 'dev'
+Requires-Dist: django>=4.2; extra == 'dev'
+Requires-Dist: fastmcp>=2.0.0; extra == 'dev'
+Requires-Dist: hatchling; extra == 'dev'
+Requires-Dist: numpy>=1.21.0; extra == 'dev'
+Requires-Dist: openapi-spec-validator>=0.7; extra == 'dev'
+Requires-Dist: openpyxl>=3.1.0; extra == 'dev'
+Requires-Dist: packaging>=23.0; extra == 'dev'
+Requires-Dist: pdfplumber>=0.9.0; extra == 'dev'
+Requires-Dist: playwright>=1.40.0; extra == 'dev'
+Requires-Dist: pymupdf>=1.24.0; extra == 'dev'
+Requires-Dist: pypdf>=3.0.0; extra == 'dev'
+Requires-Dist: pytest-cov>=7.0.0; extra == 'dev'
+Requires-Dist: pytest-xdist>=3.0.0; extra == 'dev'
+Requires-Dist: pytest>=7.0.0; extra == 'dev'
+Requires-Dist: scitex-clew>=0.1.0; extra == 'dev'
+Requires-Dist: scitex-dev>=0.62.6; extra == 'dev'
+Requires-Dist: scitex-notification>=0.9.0; extra == 'dev'
+Requires-Dist: scitex-sdk>=0.5.34; extra == 'dev'
+Requires-Dist: watchdog>=3.0.0; extra == 'dev'
+Provides-Extra: docs
+Requires-Dist: myst-parser>=2.0; extra == 'docs'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'docs'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'docs'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'docs'
+Requires-Dist: sphinx>=7.0; extra == 'docs'
+Description-Content-Type: text/markdown
+
+# SciTeX Scholar (<code>scitex-scholar</code>)
+
+<p align="center">
+  <a href="https://scitex.ai">
+    <img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="80">
+  </a>
+</p>
+
+<p align="center"><b>Scientific paper search, enrichment, PDF download, and library management for reproducible research.</b></p>
+
+<p align="center">
+  <a href="https://scitex-scholar.readthedocs.io/">Full Documentation</a> · <code>uv pip install "scitex-scholar[all]"</code>
+</p>
+
+<!-- scitex-badges:start -->
+<p align="center">
+  <a href="https://pypi.org/project/scitex-scholar/"><img src="https://img.shields.io/pypi/v/scitex-scholar?label=pypi" alt="pypi"></a>
+  <a href="https://pypi.org/project/scitex-scholar/"><img src="https://img.shields.io/pypi/pyversions/scitex-scholar?label=python" alt="python"></a>
+  <a href="https://scitex-scholar.readthedocs.io/"><img src="https://img.shields.io/readthedocs/scitex-scholar?label=docs" alt="docs"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/scitex-ai/scitex-scholar/actions/workflows/pytest-matrix-on-ubuntu-py3-11-3-12-3-13.yml"><img src="https://img.shields.io/github/actions/workflow/status/scitex-ai/scitex-scholar/pytest-matrix-on-ubuntu-py3-11-3-12-3-13.yml?branch=develop&label=tests" alt="tests"></a>
+  <a href="https://github.com/scitex-ai/scitex-scholar/actions/workflows/import-smoke-on-ubuntu-py3-12.yml"><img src="https://img.shields.io/github/actions/workflow/status/scitex-ai/scitex-scholar/import-smoke-on-ubuntu-py3-12.yml?branch=develop&label=install-check" alt="install-check"></a>
+  <a href="https://github.com/scitex-ai/scitex-scholar/actions/workflows/quality-audit-on-ubuntu-latest.yml"><img src="https://img.shields.io/github/actions/workflow/status/scitex-ai/scitex-scholar/quality-audit-on-ubuntu-latest.yml?branch=develop&label=quality" alt="quality"></a>
+  <a href="https://codecov.io/gh/scitex-ai/scitex-scholar"><img src="https://img.shields.io/codecov/c/github/scitex-ai/scitex-scholar/develop?label=cov" alt="cov"></a>
+</p>
+<!-- scitex-badges:end -->
+
+---
+
+## Problem and Solution
+
+| # | Problem | Solution |
+|---|---------|----------|
+| 1 | **Literature search is balkanized** — CrossRef, OpenAlex, Semantic Scholar, arXiv and PubMed each have their own API, rate limits and auth. | **One search** — `scitex-scholar search "topic"` queries the sources in parallel and returns one deduplicated result list. |
+| 2 | **BibTeX gaps** — real-world BibTeX lacks DOIs, abstracts and impact factors, and manuscript prep wastes hours filling them in. | **Enrichment** — `scitex-scholar bibtex import` resolves DOIs, fetches abstracts and citation counts, adds impact factors and normalizes the file. |
+| 3 | **Paywalled PDFs** — every journal needs an institutional login; manual login, download and rename is the bottleneck. | **Authenticated download** — a persistent browser profile with OpenAthens / EZProxy / Shibboleth SSO; `scitex-scholar paper fetch --doi ...` gets the PDF end to end. |
+
+## Quick Start
+
+```bash
+scitex-scholar search "phase-amplitude coupling hippocampus" --max-results 20
+scitex-scholar bibtex import --bibtex refs.bib --project demo --output refs.enriched.bib
+scitex-scholar paper fetch --doi 10.1038/nature12373 --project demo
+scitex-scholar library list demo
+```
+
+```python
+from scitex_scholar import Scholar
+
+scholar = Scholar(project="demo")
+papers = scholar.load_bibtex("refs.bib")      # Papers collection
+papers = scholar.enrich_papers(papers)        # DOIs, abstracts, citation counts, impact factors
+papers.save("refs.enriched.bib")
+```
+
+Each fetched paper lands once under `~/.scitex/scholar/library/MASTER/<ID>/`
+(metadata, PDF, attachments) and is linked into every project that uses it.
+For an additive starting library for the worked MNIST project, see the
+[MNIST showcase guide](docs/mnist-showcase.md).
+
+## Installation
+
+```bash
+uv pip install "scitex-scholar[all]"
+```
+
+`pip install scitex-scholar` gives the core (search, enrichment, download,
+library; Playwright browser automation included). `[all]` adds the GUI server,
+MCP server, PDF text extraction, XLSX export, the library watcher and
+scitex-clew PDF hashing. Requires Python >= 3.10.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    CLI["scitex-scholar CLI"] --> CORE["core/<br/>Scholar · Paper · Papers"]
+    MCP["MCP tools<br/>scholar_*"] --> CORE
+    GUI["Django GUI<br/>_django/"] --> CORE
+    CORE --> SEARCH["search_engines<br/>CrossRef · OpenAlex · arXiv ·<br/>PubMed · Semantic Scholar · ..."]
+    CORE --> META["metadata_engines<br/>DOI · abstracts · citations · IF"]
+    META --> URL["url_finder + auth<br/>OpenURL · OpenAthens / SSO"]
+    URL --> PDF["pdf_download<br/>Playwright strategies"]
+    PDF --> STORE["storage/<br/>MASTER/&lt;ID&gt; + project links"]
+    STORE --> HL["pdf_highlight<br/>claim / method / limitation"]
+```
+
+<p align="center"><sub><b>Figure 1.</b> Module architecture. The CLI, MCP and GUI surfaces drive <code>core/</code>; search and enrichment feed URL discovery and authenticated download into the library.</sub></p>
+
+- **One library, many projects.** Papers are stored once under `MASTER/<ID>/`; each project directory holds links to them. `library refresh` reconciles links and readable names and can rsync the library to other hosts.
+- **Semantic PDF highlighting.** `scitex-scholar pdf highlight paper.pdf` marks each sentence as claim, method, limitation, supportive or contradicting citation, as standard PDF annotations on a copy. [Semantic highlighting](https://scitex-scholar.readthedocs.io/en/latest/semantic_highlight.html)
+- **Citation verification.** `scitex_scholar.verify_cites` resolves every `\cite` in a manuscript against the bibliographic sources and writes a citation-status sidecar.
+- **State location.** Library, cache and auth state live under `~/.scitex/scholar/`; override the root with `SCITEX_DIR`. [Environment variables](src/scitex_scholar/_skills/scitex-scholar/20_env-vars.md)
+
+## Five Interfaces
+
+<details open>
+<summary><strong>Python API</strong> — <code>import scitex_scholar</code></summary>
+
+<br>
+
+`Scholar` (enrich, download, save, library), `Paper` / `Papers` (records and
+export), `ScholarSearchEngine` (federated search), `to_bibtex` / `to_ris` /
+`to_endnote` (formats), `CitationGraphBuilder` (citation graph).
+`scitex-scholar list-python-apis -v` prints the full surface.
+
+**[Full API reference](https://scitex-scholar.readthedocs.io/en/latest/api/index.html)**
+
+</details>
+
+<details>
+<summary><strong>CLI</strong> — <code>scitex-scholar</code></summary>
+
+<br>
+
+```bash
+scitex-scholar --help-recursive                 # every command
+scitex-scholar paper fetch-batch --dois 10.1038/xxx --dois 10.1126/yyy --project demo
+scitex-scholar library refresh demo --sync myhost
+scitex-scholar library export demo --format bibtex
+scitex-scholar auth status
+```
+
+Mutating verbs accept `--dry-run` and `-y/--yes`; read verbs support `--json`.
+
+**[Full CLI reference](https://scitex-scholar.readthedocs.io/en/latest/cli.html)**
+
+</details>
+
+<details>
+<summary><strong>MCP Server</strong> — <code>scitex-scholar mcp start</code></summary>
+
+<br>
+
+24 `scholar_*` tools for agents: search, DOI resolution, BibTeX enrichment,
+PDF download and validation, highlighting, projects and async jobs.
+`scitex-scholar mcp list-tools` lists them.
+
+**[MCP reference](https://scitex-scholar.readthedocs.io/en/latest/mcp.html)**
+
+</details>
+
+<details>
+<summary><strong>Web GUI</strong> — <code>scitex-scholar gui open</code></summary>
+
+<br>
+
+Browser GUI for the paper library and citation graph. See
+[search pages](docs/gui/search-pages.md),
+[details pane](docs/gui/details-pane.md) and
+[graph library](docs/gui/graph-library.md).
+
+</details>
+
+<details>
+<summary><strong>Skills</strong> — <code>scitex-scholar dev skills list</code></summary>
+
+<br>
+
+Workflow pages for agents: search, DOI resolution, enrichment, PDF download,
+library management, authentication and semantic highlighting.
+[Skill pages](src/scitex_scholar/_skills/scitex-scholar/SKILL.md)
+
+</details>
+
+## SciTeX Ecosystem
+
+```mermaid
+flowchart LR
+    browser["scitex-browser"] -->|Playwright browser sessions| scholar["<b>scitex-scholar</b>"]
+    writer["scitex-writer"] -->|"cite keys + .bib<br/>(check-citation-trust)"| scholar
+    scholar -->|citations/v1 artifact<br/>via scitex_io.save| io["scitex-io"]
+    io -->|save hook, no import| clew["scitex-clew"]
+```
+
+<p align="center"><sub><b>Figure 2.</b> scitex-scholar and the packages it is most often used with.</sub></p>
+
+- **scitex-browser** owns browser automation; scholar drives it to authenticate and download PDFs.
+- **scitex-writer** owns the manuscript; its `check-citation-trust` calls scholar's `verify_cites` to resolve each `\cite` against the real bibliographic record.
+- **scitex-io** owns file saving; scholar writes the resolved-citation artifact (`scitex-clew/citations/v1`) through it.
+- **scitex-clew** keeps the citation ledger. Its io-save observer ingests the artifact; scholar's citation code never imports clew. With `[all]`, scholar also uses clew to hash stored PDFs.
+
+## Part of SciTeX
+
+`scitex-scholar` is part of [**SciTeX**](https://scitex.ai).
+
+>Four Freedoms for Scientific Research
+>
+>0. The freedom to **run** your research anywhere — your machine, your terms.
+>1. The freedom to **study** how every step works — from raw data to final manuscript.
+>2. The freedom to **redistribute** your workflows, not just your papers.
+>3. The freedom to **modify** any module and share improvements with the community.
+>
+>AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
+
+---
+
+<p align="center">
+  <a href="https://scitex.ai" target="_blank"><img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="40"/></a>
+</p>

@@ -1,0 +1,24 @@
+[workspace]
+members = ["bioleptic-py"]
+exclude = ["fuzz"]
+
+[package]
+name = "bioleptic"
+version = "0.4.2"
+edition = "2024"
+description = "Biosignals compression"
+readme = "README.md"
+keywords = ["compression", "ppg", "ecg", "dsp"]
+license = "BSD-3-Clause OR Apache-2.0"
+authors = ["Radzivon Bartoshyk"]
+documentation = "https://github.com/awxkee/bioleptic"
+categories = ["compression"]
+repository = "https://github.com/awxkee/bioleptic"
+exclude = ["*.jpg", "/assets", "*.png", "*.sh", "/assets/*"]
+include = ["/src/", "/README.md", "/LICENSE.md", "/LICENSE-APACHE.md"]
+rust-version = "1.89.0"
+
+[dependencies]
+osclet = "0.4.5"
+flate2 = { version = "1.1.11" }
+num-traits = "0.2.19"

@@ -27,6 +27,7 @@
 #include "doppler/frame/frame_core.h"
 #include "doppler/wfm/wfm_data.h"
 #include "doppler/wfm/wfm_frame.h"
+#include "dp_cadu_test.h"
 #include "dp_test.h"
 
 #include "doppler/ccsds_tm/ccsds_tm_frame.h"
@@ -347,10 +348,10 @@ main (void)
    * outer code, the randomiser and the inner code -- and it reaches them by
    * DESCRIBING a frame, not by a CCSDS entry point being added here.
    *
-   * Checked against dp_ccsds_tm_frame_encode byte for byte rather than against
-   * itself, which is this slice's rule: the shipped encoder is already
-   * falsified against the values 131.0-B-3 prints, so equalling it inherits
-   * all of that, and agreeing only with itself would prove nothing.
+   * Checked byte for byte against the frame coded in the standard's order
+   * (dp_cadu_test.h) rather than against itself: its steps are held to the
+   * values 131.0-B prints, so equalling it inherits all of that, and agreeing
+   * only with itself would prove nothing.
    */
   {
     enum
@@ -363,15 +364,13 @@ main (void)
     static uint8_t want[(32 + DP_CCSDS_TM_RS_N * DEPTH * 8) * 2];
     for (size_t i = 0; i < octets; i++)
       frame[i] = (uint8_t)(i * 29u + 5u);
-    for (size_t i = 0; i < octets; i++)
-      for (unsigned k = 0; k < 8u; k++)
-        fbits[i * 8u + k] = (uint8_t)((frame[i] >> (7u - k)) & 1u);
+    dp_test_unpack (frame, octets, fbits);
 
     const dp_ccsds_tm_frame_cfg_t cfg = {
       .rs_depth = DEPTH, .randomise = 1, .attach_asm = 1, .convolutional = 1
     };
-    const size_t n = dp_ccsds_tm_frame_encode (&cfg, NULL, frame, octets, want,
-                                               sizeof want);
+    const size_t n
+        = dp_test_cadu (&cfg, NULL, frame, octets, want, sizeof want);
     DP_REQUIRE (n != 0);
 
     uint8_t asm_bits[DP_CCSDS_TM_ASM_BITS];
@@ -397,12 +396,12 @@ main (void)
     DP_REQUIRE_MSG (dp_frame_build (b) == 0,
                     "a CADU builds from a description");
 
-    DP_CHECK_MSG (b->nbits == n, "the CADU is the length the encoder says");
+    DP_CHECK_MSG (b->nbits == n, "the CADU is as long as the reference");
     uint8_t *got = malloc (b->nbits);
     DP_REQUIRE (got && dp_frame_bits (b, 1, got, b->nbits) == b->nbits);
     DP_CHECK_MSG (memcmp (got, want, n) == 0,
-                  "...and the SAME bits as dp_ccsds_tm_frame_encode, byte for "
-                  "byte");
+                  "...and the SAME bits as the standard's order gives, byte "
+                  "for byte");
     free (got);
     dp_frame_destroy (b);
   }
@@ -548,9 +547,9 @@ main (void)
     DP_CHECK (dp_frame_add_field (d, "", pay, 8u) == 1); /* anonymous */
     DP_CHECK (dp_frame_name_field (d, 1u, "payload") == 0);
     DP_CHECK (dp_frame_add_derived (d, "crc", 16u) == 2);
-    DP_CHECK (
-        dp_frame_add_stage_over (d, 0 /* crc16 */, "payload", "crc", 0, 0)
-        == 0);
+    DP_CHECK (dp_frame_add_stage_over (d, 0 /* crc16 */, "payload", "crc", 0,
+                                       0, 0, 0)
+              == 0);
     DP_CHECK (dp_frame_build (d) == 0);
     DP_CHECK_MSG (d->nbits == 12u + 8u + 16u,
                   "12 + 8 + 16 -- the CRC trailer is a FIELD");
@@ -578,6 +577,124 @@ main (void)
     dp_frame_destroy (d);
   }
 
+  /* A count through the object: filled in the built frame, and refused once
+     built or on a name that is not there. */
+  {
+    dp_frame_state_t *d = empty_desc ();
+    DP_REQUIRE (d != NULL);
+    const uint8_t pay[24] = { 1 };
+    DP_CHECK (dp_frame_add_derived (d, "length", 8u) == 0);
+    DP_CHECK (dp_frame_add_field (d, "payload", pay, 24u) == 1);
+    DP_CHECK (dp_frame_set_count (d, "nope", "length", "payload", 8, -1)
+              == -1);
+    DP_CHECK (dp_frame_set_count (d, "length", "length", "payload", 8, -1)
+              == 0);
+    DP_CHECK (dp_frame_build (d) == 0);
+    uint8_t     rx[32];
+    const char *why = NULL;
+    DP_CHECK (dp_frame_bits (d, 1u, rx, sizeof rx) == 32u);
+    DP_CHECK_MSG (dp_frame_read_field (d, rx, 32u, "length", &why) == 3,
+                  "four octets, minus one");
+    DP_CHECK_MSG (dp_frame_set_count (d, "length", "length", "payload", 8, 0)
+                      == -1,
+                  "a built frame is frozen");
+    dp_frame_destroy (d);
+  }
+
+  /* A field reads the same before build() as after it: the read lays the
+     description out itself, and the size it asks for has to allow that. A
+     size of 0 before build() refused every read (#4235). */
+  {
+    static const uint8_t rx[7] = { 1, 0, 1, 0, 1, 1, 0 };
+    dp_frame_state_t    *d     = empty_desc ();
+    DP_REQUIRE (d != NULL);
+    DP_CHECK (dp_frame_add_field (d, "sync", rx, 3u) == 0);
+    DP_CHECK (dp_frame_add_field (d, "id", rx, 3u) == 1);
+    for (int built = 0; built < 2; built++)
+      {
+        uint8_t     got[7];
+        const char *why = NULL;
+        if (built)
+          DP_REQUIRE (dp_frame_build (d) == 0);
+        const size_t n = dp_frame_desc_bits (d, 1u, got, sizeof got, &why);
+        DP_CHECK_MSG (built ? n == 6u && memcmp (got, rx, 3u) == 0
+                            : n == SIZE_MAX && strstr (why, "build()") != NULL,
+                      "its own bits want build(), and say so");
+        const size_t cap = dp_frame_read_field_bits_max_out (d, 7u);
+        DP_CHECK_MSG (cap == (built ? 6u : 7u), "the size holds any field");
+        DP_CHECK_MSG (
+            dp_frame_read_field_bits (d, rx, 7u, "id", got, cap, &why) == 3u
+                && memcmp (got, rx + 3, 3u) == 0,
+            "a field reads the same before build() and after");
+        DP_CHECK_MSG (
+            dp_frame_read_field_bits (d, rx, 5u, "id", got, cap, &why) == 0u
+                && strstr (why, "fewer received bits"),
+            "and too few bits are refused either way");
+      }
+    dp_frame_destroy (d);
+  }
+
+  /* The receiver's two marks: they reach the description, change no bit, and
+     are refused where the bits are not given and once built. */
+  {
+    dp_frame_state_t *d = empty_desc (), *e = empty_desc ();
+    DP_REQUIRE (d != NULL && e != NULL);
+    for (int k = 0; k < 2; k++)
+      {
+        DP_CHECK (dp_frame_add_field (k ? e : d, "sync", SYNC, 13u) == 0);
+        DP_CHECK (dp_frame_add_field (k ? e : d, "version", SYNC, 2u) == 1);
+        DP_CHECK (dp_frame_add_derived (k ? e : d, "crc", 16u) == 2);
+        DP_CHECK (dp_frame_add_stage_over (k ? e : d, 0 /* crc16 */, "version",
+                                           "crc", 0, 0, 0, 0)
+                  == 0);
+      }
+    DP_CHECK (dp_frame_set_marker (d, "nope") == -1);
+    DP_CHECK (dp_frame_set_fixed (d, "nope") == -1);
+    DP_CHECK (dp_frame_set_marker (d, "crc") == -1);
+    DP_CHECK (dp_frame_set_fixed (d, "crc") == -1);
+    DP_CHECK (dp_frame_set_marker (d, "sync") == 0);
+    DP_CHECK (dp_frame_set_fixed (d, "version") == 0);
+    DP_CHECK (d->d.field[0].marker && !d->d.field[1].marker);
+    DP_CHECK (d->d.field[1].fixed && !d->d.field[0].fixed);
+    DP_CHECK (dp_frame_build (d) == 0 && dp_frame_build (e) == 0);
+    uint8_t x[31], y[31];
+    DP_CHECK (dp_frame_bits (d, 1u, x, sizeof x) == 31u
+              && dp_frame_bits (e, 1u, y, sizeof y) == 31u
+              && memcmp (x, y, sizeof x) == 0);
+    DP_CHECK_MSG (dp_frame_set_marker (d, "sync") == -1
+                      && dp_frame_set_fixed (d, "version") == -1,
+                  "a built frame is frozen");
+    DP_CHECK (dp_frame_set_marker (NULL, "sync") == -1
+              && dp_frame_set_fixed (NULL, "sync") == -1);
+    dp_frame_destroy (d);
+    dp_frame_destroy (e);
+  }
+
+  /* A stage by name takes everything the numbered form does. The rate of a
+     convolutional code is what sets the length of the whole frame. */
+  {
+    dp_frame_state_t *n = empty_desc (), *i = empty_desc ();
+    DP_REQUIRE (n != NULL && i != NULL);
+    for (int k = 0; k < 2; k++)
+      {
+        dp_frame_state_t *d = k ? i : n;
+        DP_CHECK (dp_frame_add_field (d, "sync", SYNC, 13u) == 0);
+        DP_CHECK (dp_frame_add_field (d, "payload", PAY, 16u) == 1);
+      }
+    DP_CHECK (dp_frame_add_stage_over (n, DP_WFM_STAGE_CONV, "sync", "payload",
+                                       5, 6, 2, 1)
+              == 0);
+    DP_CHECK (dp_frame_add_stage (i, DP_WFM_STAGE_CONV, 0, 2, 5, 2, 1, 6)
+              == 0);
+    DP_CHECK_MSG (memcmp (&n->d.stage[0], &i->d.stage[0], sizeof n->d.stage[0])
+                      == 0,
+                  "the two forms describe the same stage");
+    DP_CHECK (dp_frame_build (n) == 0);
+    DP_CHECK_MSG (n->nbits == 2u * (13u + 16u), "rate 1/2 doubles the frame");
+    dp_frame_destroy (n);
+    dp_frame_destroy (i);
+  }
+
   /* ── a data field: the object spelling of `data:LEN` (doppler#1786) ───
    *
    * `dp_frame_add_data` must build the field the Field parser builds from
@@ -592,9 +709,9 @@ main (void)
     DP_CHECK (dp_frame_add_field (a, "sync", SYNC, 13u) == 0);
     DP_CHECK (dp_frame_add_data (a, "payload", 24u) == 1);
     DP_CHECK (dp_frame_add_derived (a, "crc", 16u) == 2);
-    DP_CHECK (
-        dp_frame_add_stage_over (a, 0 /* crc16 */, "payload", "crc", 0, 0)
-        == 0);
+    DP_CHECK (dp_frame_add_stage_over (a, 0 /* crc16 */, "payload", "crc", 0,
+                                       0, 0, 0)
+              == 0);
 
     /* The text door, field by field as wfm_json.c's frame reader writes
        it: the Field parsed, then its name copied in. */
@@ -697,13 +814,20 @@ main (void)
     DP_CHECK (dp_frame_add_field (d, "sync", sync, 7) == 0);
     DP_CHECK (dp_frame_add_data (d, "payload", 8u) == 1);
     DP_CHECK (dp_frame_add_derived (d, "crc", 16) == 2);
-    DP_CHECK (
-        dp_frame_add_stage_over (d, DP_WFM_STAGE_CRC16, "payload", "crc", 0, 0)
-        == 0);
+    DP_CHECK (dp_frame_add_stage_over (d, DP_WFM_STAGE_CRC16, "payload", "crc",
+                                       0, 0, 0, 0)
+              == 0);
     DP_CHECK_MSG (dp_frame_build (d) == 0, "a data description builds");
     DP_CHECK_MSG (d->nbits == 31, "...to the length its lengths say");
     DP_CHECK_MSG (dp_frame_bits (d, 1, one, sizeof one) == 0,
                   "...but has no single frame, so bits() writes none");
+    const char *why = NULL;
+    DP_CHECK_MSG (dp_frame_desc_bits (d, 1, one, sizeof one, &why) == SIZE_MAX
+                      && strstr (why, "has a data field"),
+                  "...and the description's bits() says so");
+    DP_CHECK_MSG (dp_frame_desc_bits (d, 1, one, sizeof one, NULL) == SIZE_MAX
+                      && dp_frame_desc_bits (d, 0, one, sizeof one, NULL) == 0,
+                  "...with nowhere to say it too; no frames asked is none");
     DP_CHECK_MSG (dp_frame_build (d) == -1, "and is built once");
     DP_CHECK_MSG (dp_frame_deframe (d, rx, sizeof rx, out, sizeof out) == 31,
                   "deframe() reads it");
@@ -722,11 +846,115 @@ main (void)
     DP_REQUIRE (bad != NULL);
     DP_CHECK (dp_frame_add_data (bad, "payload", 8u) == 0);
     DP_CHECK (dp_frame_add_derived (bad, "crc", 16) == 1);
-    DP_CHECK (dp_frame_add_stage_over (bad, 9999, "payload", "crc", 0, 0)
+    DP_CHECK (dp_frame_add_stage_over (bad, 9999, "payload", "crc", 0, 0, 0, 0)
               >= -1);
     DP_CHECK_MSG (dp_frame_build (bad) == -1,
                   "a data description naming a missing kernel is refused");
     dp_frame_destroy (bad);
+  }
+
+  /* ── one 415.1-B-1 period (#3312) ─────────────────────────────────────
+   *
+   * The view's constructor holds dp_ccsds_415_frame_desc()'s description, so
+   * what it assembles is dp_ccsds_415_period()'s, bit for bit, at the
+   * shortest data field, §1.4's and the longest. */
+  {
+    static const size_t octets[3] = { 1, 17, 1017 };
+    static uint8_t      data[2 * 8 * 1017], want[2 * 8611], got[2 * 8611];
+    for (size_t i = 0; i < sizeof data; i++)
+      data[i] = (uint8_t)((i * i / 7u) & 1u);
+    const char *why = NULL;
+    for (int k = 0; k < 3; k++)
+      {
+        const size_t      n = 8 * octets[k];
+        dp_frame_state_t *f = dp_frame_create_ccsds415 (
+            octets[k], 42, 1, 0, DP_CCSDS_415_CODE_ONLY_SYM, &why);
+        DP_REQUIRE_MSG (f != NULL, "the period is a frame");
+        size_t at = dp_ccsds_415_period (NULL, data, octets[k], want,
+                                         sizeof want, NULL, NULL);
+        at += dp_ccsds_415_period (NULL, data + n, octets[k], want + at,
+                                   sizeof want - at, NULL, NULL);
+        DP_CHECK_MSG (dp_frame_bits_data_max_out (f, 2 * n) == at
+                          && at == 2 * f->nbits,
+                      "two data fields are two periods");
+        DP_CHECK_MSG (
+            dp_frame_bits_data (f, data, 2 * n, got, sizeof got, &why) == at
+                && memcmp (got, want, at) == 0,
+            "bits(data) is the C function's period, each over its own data");
+        /* Every field keeps its width, the ones with no bits of their own
+           included: the FECF has a width and an empty sequence. */
+        dp_ccsds_415_frame_t       own;
+        dp_wfm_frame_desc_layout_t lay;
+        DP_REQUIRE (dp_ccsds_415_frame_desc (&own, NULL, octets[k], NULL) == 0
+                    && dp_wfm_frame_desc_layout (&own.desc, &lay) == 0);
+        const int fecf = dp_frame_field_index (f, "fecf");
+        DP_CHECK_MSG (fecf >= 0 && own.desc.field[fecf].seq.len == 0
+                          && dp_frame_field_bits (f, (size_t)fecf) == 16,
+                      "a field with a width and no sequence is kept");
+        for (size_t i = 0; i < lay.n_fields; i++)
+          DP_CHECK_MSG (dp_frame_field_off (f, i) == lay.field_off[i]
+                            && dp_frame_field_bits (f, i) == lay.field_bits[i],
+                        "each field is where the C description puts it");
+        DP_CHECK_MSG (dp_frame_crc_ok (f, got, f->nbits) == 1,
+                      "its FECF passes");
+        got[dp_frame_field_off (f, (size_t)dp_frame_field_index (f, "scid"))]
+            ^= 1u;
+        DP_CHECK_MSG (dp_frame_crc_ok (f, got, f->nbits) == 0,
+                      "and fails with a header bit flipped");
+        DP_CHECK_MSG (dp_frame_bits (f, 1, got, sizeof got) == 0,
+                      "with no data there is no single frame to repeat");
+        DP_CHECK_MSG (
+            dp_frame_bits_data (f, data, n + 1, got, sizeof got, &why) == 0
+                && strstr (why, "whole number"),
+            "part of a data field is refused");
+        data[3] = 2;
+        DP_CHECK_MSG (dp_frame_bits_data (f, data, n, got, sizeof got, &why)
+                              == 0
+                          && strstr (why, "not a bit"),
+                      "an element that is not a bit is refused");
+        data[3] = (uint8_t)((9 / 7u) & 1u);
+        DP_CHECK_MSG (dp_frame_bits_data (f, data, n, got, f->nbits - 1, &why)
+                              == 0
+                          && strstr (why, "fewer bits"),
+                      "an output too short is refused");
+        dp_frame_destroy (f);
+      }
+    /* Its refusals are the description's own sentences. */
+    static const struct
+    {
+      size_t octets;
+      int    scid, vcid, seq;
+      size_t gap;
+    } bad[] = {
+      { 0, 42, 1, 0, 275 },  { 1018, 42, 1, 0, 275 },  { 17, 1024, 1, 0, 275 },
+      { 17, -1, 1, 0, 275 }, { 17, 42, 64, 0, 275 },   { 17, 42, 1, 256, 275 },
+      { 17, 42, 1, 0, 0 },   { 17, 42, 1, 0, 261121 },
+    };
+    for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++)
+      {
+        const dp_ccsds_415_frame_cfg_t c
+            = { (unsigned)bad[k].scid, (unsigned)bad[k].vcid,
+                (unsigned)bad[k].seq, bad[k].gap };
+        dp_ccsds_415_frame_t d;
+        const char          *own = NULL;
+        why                      = NULL;
+        DP_REQUIRE (dp_ccsds_415_frame_desc (&d, &c, bad[k].octets, &own)
+                    != 0);
+        DP_CHECK_MSG (dp_frame_create_ccsds415 (bad[k].octets, bad[k].scid,
+                                                bad[k].vcid, bad[k].seq,
+                                                bad[k].gap, &why)
+                              == NULL
+                          && why == own,
+                      "a refusal is the C function's sentence");
+      }
+    /* A frame with no data field has nothing to draw. */
+    static const uint8_t pay[4] = { 1, 0, 1, 1 };
+    dp_frame_state_t    *p = dp_frame_create (NULL, 0, NULL, 0, pay, 4, 0);
+    DP_REQUIRE (p != NULL);
+    DP_CHECK_MSG (dp_frame_bits_data (p, pay, 4, got, sizeof got, &why) == 0
+                      && strstr (why, "no data field"),
+                  "a frame of fixed bits takes no data");
+    dp_frame_destroy (p);
   }
 
   DP_TEST_END ("frame_core");

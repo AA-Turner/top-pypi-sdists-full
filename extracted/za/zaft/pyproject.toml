@@ -1,0 +1,44 @@
+[build-system]
+requires = ["maturin>=1.5"]
+build-backend = "maturin"
+
+[project]
+name = "zaft"
+version = "0.3.23"
+description = "High-performance FFT library"
+readme = "README.md"
+license = { text = "BSD-3-Clause" }
+authors = [{ name = "Radzivon Bartoshyk" }]
+requires-python = ">=3.9"
+keywords = ["fft", "dft", "signal-processing", "numpy", "scipy", "simd"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Operating System :: OS Independent",
+]
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+dev = [
+    "scipy>=1.10",
+    "pytest>=7",
+    "numpy>=1.23",
+]
+
+[project.urls]
+homepage = "https://github.com/awxkee/zaft"
+
+[tool.maturin]
+module-name = "zaft._zaft"
+features = ["pyo3/extension-module"]
+manifest-path = "zaft-py/Cargo.toml"
+python-source = "python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

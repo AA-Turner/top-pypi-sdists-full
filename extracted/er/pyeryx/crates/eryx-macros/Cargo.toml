@@ -1,0 +1,35 @@
+[package]
+name = "eryx-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Procedural macros for the eryx Python sandbox"
+keywords = ["python", "sandbox", "wasm", "webassembly", "macros"]
+categories = ["development-tools::procedural-macro-helpers"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", features = ["full", "parsing", "extra-traits"] }
+
+[dev-dependencies]
+# Must stay a path dependency with NO version requirement, and must not be
+# unified into [workspace.dependencies]: this is a cycle (eryx depends on
+# eryx-macros for its `macros` feature), and cargo only tolerates a cyclic
+# dev-dependency if it can drop it when packaging, which it does exactly when no
+# version is specified. With a version, publishing eryx-macros has to resolve
+# `eryx` from the registry at a version that does not exist yet, because eryx is
+# published after it. That is what broke the v0.6.0 release.
+eryx = { path = "../eryx", features = ["macros", "native-extensions", "unstable-vfs"] }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

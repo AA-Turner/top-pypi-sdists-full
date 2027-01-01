@@ -53,6 +53,8 @@ CaptureObj_init(CaptureObject *self, PyObject *args, PyObject *kwds)
     self->handle = capture_create(PyBytes_AS_STRING(path));
     Py_XDECREF(path);
     if (!self->handle) {
+        if (PyErr_Occurred() || PyErr_CheckSignals())
+            return -1;
         PyErr_SetString(PyExc_ValueError,
                         "cannot open capture: no such file, or an "
                         "unrecognised file type");
@@ -65,7 +67,7 @@ static PyObject *
 CaptureObj_reset(CaptureObject *self, PyObject *Py_UNUSED(ignored))
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     capture_reset(self->handle);
@@ -89,14 +91,14 @@ static PyObject *
 CaptureObj_read_max_out(CaptureObject *self, PyObject *args)
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     Py_ssize_t n = 0;
     if (!PyArg_ParseTuple(args, "n", &n))
         return NULL;
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     return PyLong_FromSize_t(
@@ -107,7 +109,7 @@ static PyObject *
 CaptureObj_read(CaptureObject *self, PyObject *args, PyObject *kwds)
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     static char *_kwlist[] = {"count", "out", NULL};
@@ -134,7 +136,7 @@ CaptureObj_read(CaptureObject *self, PyObject *args, PyObject *kwds)
         size_t _cap = (size_t)PyArray_SIZE(out_arr);
         if (!self->handle) {
             Py_DECREF(out_arr);
-            PyErr_SetString(PyExc_RuntimeError, "destroyed");
+            PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
             return NULL;
         }
         size_t _omax = capture_read_max_out(self->handle, (size_t)n);
@@ -147,7 +149,7 @@ CaptureObj_read(CaptureObject *self, PyObject *args, PyObject *kwds)
         }
         if (!self->handle) {
             Py_DECREF(out_arr);
-            PyErr_SetString(PyExc_RuntimeError, "destroyed");
+            PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
             return NULL;
         }
         size_t n_out = capture_read(self->handle, (size_t)n, (float _Complex *)PyArray_DATA(out_arr), _cap);
@@ -172,7 +174,7 @@ CaptureObj_read(CaptureObject *self, PyObject *args, PyObject *kwds)
         return _oview;
     }
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     size_t _need = (size_t)n;
@@ -190,7 +192,7 @@ CaptureObj_read(CaptureObject *self, PyObject *args, PyObject *kwds)
     float _Complex *_d0 = (float _Complex *)PyArray_DATA((PyArrayObject *)arr0);
     if (!self->handle) {
         Py_DECREF(arr0);
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     size_t n_out = capture_read(self->handle, (size_t)n, _d0, _cap);
@@ -228,7 +230,7 @@ static PyObject *
 CaptureObj_summary(CaptureObject *self, PyObject *Py_UNUSED(ignored))
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     if (!CaptureObj_summary_type) {
@@ -236,7 +238,7 @@ CaptureObj_summary(CaptureObject *self, PyObject *Py_UNUSED(ignored))
         if (!CaptureObj_summary_type) return NULL;
     }
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     capture_summary_t _r = capture_summary(self->handle);
@@ -251,7 +253,7 @@ static PyObject *
 Capture_getprop_fs(CaptureObject *self, void *Py_UNUSED(closure))
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     return PyFloat_FromDouble(capture_get_fs(self->handle));
@@ -260,7 +262,7 @@ static PyObject *
 Capture_getprop_fc(CaptureObject *self, void *Py_UNUSED(closure))
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     return PyFloat_FromDouble(capture_get_fc(self->handle));
@@ -269,7 +271,7 @@ static PyObject *
 Capture_getprop_num_samples(CaptureObject *self, void *Py_UNUSED(closure))
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     return PyLong_FromUnsignedLongLong((unsigned long long)capture_get_num_samples(self->handle));
@@ -278,7 +280,7 @@ static PyObject *
 Capture_getprop_metadata_source(CaptureObject *self, void *Py_UNUSED(closure))
 {
     if (!self->handle) {
-        PyErr_SetString(PyExc_RuntimeError, "destroyed");
+        PyErr_SetString(PyExc_RuntimeError, "Capture is destroyed");
         return NULL;
     }
     long _v = (long)(capture_get_metadata_source(self->handle));

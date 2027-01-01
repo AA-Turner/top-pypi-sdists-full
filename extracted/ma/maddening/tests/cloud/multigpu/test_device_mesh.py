@@ -1,0 +1,32 @@
+"""Tests for device mesh creation."""
+
+import jax
+import pytest
+
+# The device count is the conftest's business (tests/cloud/multigpu/conftest.py);
+# tests that need more devices than are visible skip.
+from maddening.cloud.multigpu.device_mesh import create_device_mesh
+
+_HAS_2_DEVICES = len(jax.devices()) >= 2
+_SKIP_MSG = "Requires >=2 JAX devices (set XLA_FLAGS before JAX import)"
+
+
+class TestCreateDeviceMesh:
+    def test_default_uses_all_devices(self):
+        mesh = create_device_mesh()
+        assert mesh.shape["devices"] == len(jax.devices())
+        assert mesh.axis_names == ("devices",)
+
+    @pytest.mark.skipif(not _HAS_2_DEVICES, reason=_SKIP_MSG)
+    def test_explicit_n_devices(self):
+        mesh = create_device_mesh(n_devices=2)
+        assert mesh.shape["devices"] == 2
+
+    def test_single_device(self):
+        mesh = create_device_mesh(n_devices=1)
+        assert mesh.shape["devices"] == 1
+
+    def test_too_many_devices_raises(self):
+        n = len(jax.devices()) + 100
+        with pytest.raises(ValueError, match="only .* available"):
+            create_device_mesh(n_devices=n)

@@ -1,0 +1,260 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # Session logs and design notes are not on the site and hold no code:
+    # a change to them alone runs nothing.
+    paths-ignore:
+      - 'docs/sessions/**'
+      - 'docs/designs/**'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/sessions/**'
+      - 'docs/designs/**'
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # Pinned deliberately. Unpinned, a ruff release retroactively fails every
+      # open PR for reasons unrelated to the change under review — 0.16 began
+      # formatting Python blocks inside Markdown, which turned two untouched
+      # design docs red. Bump this on purpose, in its own commit.
+      - run: pip install ruff==0.16.1
+      - run: ruff check .
+      - run: ruff format --check .
+
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux
+          - os: ubuntu-22.04
+            python: "3.10"
+            compiler: gcc
+          - os: ubuntu-22.04
+            python: "3.11"
+            compiler: gcc
+          - os: ubuntu-22.04
+            python: "3.12"
+            compiler: gcc
+          - os: ubuntu-22.04
+            python: "3.12"
+            compiler: clang
+          # macOS
+          # macOS 14 images are retired on 2026-11-02 (actions/runner-images#13518).
+          - os: macos-15
+            python: "3.10"
+          - os: macos-26
+            python: "3.12"
+          # Windows
+          - os: windows-2022
+            python: "3.10"
+          - os: windows-2022
+            python: "3.12"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      # GCC 12, the documented minimum (README, getting-started), not the
+      # runner's default GCC 11.4: Universal 5.13 and later use constexpr
+      # std::vector, which GCC 11's libstdc++ lacks.
+      - name: Use GCC 12 (Linux)
+        if: matrix.compiler == 'gcc'
+        run: |
+          command -v g++-12 || { sudo apt-get update && sudo apt-get install -y g++-12; }
+          echo "CC=gcc-12" >> $GITHUB_ENV
+          echo "CXX=g++-12" >> $GITHUB_ENV
+
+      - name: Set up Clang (Linux)
+        if: matrix.compiler == 'clang'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-15
+          echo "CC=clang-15" >> $GITHUB_ENV
+          echo "CXX=clang++-15" >> $GITHUB_ENV
+
+      - name: Install package
+        # matplotlib comes from the notebooks extra; tests/test_notebooks.py
+        # executes every notebook so the docs cannot rot, and skips without it.
+        # The bench extra (duckdb, pandas) is what tests/test_bench_ingest.py
+        # needs; it skips without it. The universal extra (universal_dtypes
+        # >= 3.0) runs tests/test_universal_dtypes.py, the bit-exact round
+        # trips, on every platform against a known release (#234);
+        # ecosystem-test below still floats it.
+        run: pip install ".[dev,notebooks,bench,universal]" -v
+
+      - name: Run tests
+        # The universal extra is installed above, so the bit-exact tests must
+        # run: a broken universal_dtypes install fails them rather than
+        # skipping the module (#291).
+        env:
+          MTL5_REQUIRE_UNIVERSAL: "1"
+        run: pytest -v
+
+  # The ecosystem dependencies below are deliberately UNPINNED, and that is a
+  # decision rather than an oversight -- see #90, and the dependency float audit
+  # that pinned ruff, nanobind, GitPython, cibuildwheel, build and
+  # scikit-build-core. The argument for pinning those is that they build or
+  # publish an artifact, so an upstream release retroactively changes what ships.
+  # This job is the opposite: its whole value is telling us early when a torch,
+  # jax, pandas or scikit-learn release breaks interop, which a pinned job by
+  # construction cannot do.
+  #
+  # The usual objection -- "an upstream release will block every PR" -- does not
+  # apply here, and that was checked rather than assumed:
+  #
+  #   * the `protect-main` ruleset carries only `deletion` and
+  #     `non_fast_forward`. There are NO required status checks, so a red job
+  #     cannot block a merge.
+  #   * nothing depends on this job. The release chain in wheels.yml gates on
+  #     `validate-wheels` (a different workflow), never on this one, so a failure
+  #     here cannot stop a release either.
+  #
+  # So a failure is loud (a red check on the PR, a failed run) and cheap (blocks
+  # nothing) -- which is exactly what an early-warning lane should be.
+  #
+  # REVISIT IF THAT CHANGES: adding required status checks to the ruleset would
+  # turn this into a queue-blocker, and the tradeoff flips. At that point either
+  # pin these and bump deliberately, or move the floating sweep to a scheduled
+  # run that opens an issue instead of gating a PR.
+  ecosystem-test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # GCC 12, the documented minimum (README, getting-started), not the
+      # runner's default GCC 11.4: Universal 5.13 and later use constexpr
+      # std::vector, which GCC 11's libstdc++ lacks.
+      - name: Use GCC 12
+        run: |
+          command -v g++-12 || { sudo apt-get update && sudo apt-get install -y g++-12; }
+          echo "CC=gcc-12" >> $GITHUB_ENV
+          echo "CXX=g++-12" >> $GITHUB_ENV
+      - name: Install with all optional dependencies
+        run: |
+          pip install ".[dev,notebooks,bench]" -v
+          pip install pandas scikit-learn universal_dtypes
+          # torch and jax are large; install CPU-only variants
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "jax[cpu]"
+      # tests/test_examples_index.py compares docs/examples/index.md with the
+      # example programs MTL5 has, when MTL5_SOURCE_DIR names a checkout, and
+      # skips otherwise (#258). Check out only examples/, at the tag
+      # CMakeLists.txt fetches, read by the test module's own mtl5_tag(), so the
+      # two cannot drift.
+      - name: Check out MTL5's examples at the fetched tag
+        run: |
+          tag=$(python -c "import sys; sys.path.insert(0, 'tests'); from test_examples_index import mtl5_tag; print(mtl5_tag())")
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" --filter=blob:none --sparse \
+            https://github.com/stillwater-sc/mtl5.git "$RUNNER_TEMP/mtl5"
+          git -C "$RUNNER_TEMP/mtl5" sparse-checkout set examples
+          test -d "$RUNNER_TEMP/mtl5/examples"
+          echo "MTL5_SOURCE_DIR=$RUNNER_TEMP/mtl5" >> "$GITHUB_ENV"
+      # This includes tests/test_applications.py, which runs every script under
+      # applications/ and checks the lines that carry its result (#259). This
+      # is the lane with every optional dependency they need (pandas,
+      # scikit-learn), so here none of those tests skips. It replaces a step
+      # that ran the scripts and checked only their exit status, which let
+      # them print wrong conclusions with status 0. pandas_sensor_analysis.py
+      # broke silently on pandas 3 until #17, before either existed.
+      - name: Run all tests
+        run: pytest -v
+
+  # The .gz Matrix Market path is compiled in only with MTL5_WITH_ZLIB, which is
+  # off by default for portability. Without this lane that code would ship with
+  # no coverage — tests/test_io.py::TestGzip skips itself when the flag is off.
+  zlib-test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # GCC 12, the documented minimum (README, getting-started), not the
+      # runner's default GCC 11.4: Universal 5.13 and later use constexpr
+      # std::vector, which GCC 11's libstdc++ lacks.
+      - name: Use GCC 12
+        run: |
+          command -v g++-12 || { sudo apt-get update && sudo apt-get install -y g++-12; }
+          echo "CC=gcc-12" >> $GITHUB_ENV
+          echo "CXX=g++-12" >> $GITHUB_ENV
+      - name: Install zlib headers
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Install package with zlib enabled
+        run: pip install ".[dev,notebooks]" -v -C cmake.define.MTL5_WITH_ZLIB=ON
+      - name: Confirm zlib was actually compiled in
+        # From a neutral directory: at the repo root, `python -c` puts cwd on
+        # sys.path and imports the source `mtl5/` package, which has no compiled
+        # _core. pytest is unaffected because it inserts tests/, not the root.
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import mtl5, sys; ok = mtl5.build_info()['zlib']; print('zlib:', ok); sys.exit(0 if ok else 1)"
+      - name: Run the I/O tests
+        run: pytest tests/test_io.py -v
+
+  # The C++ applications under applications/ are gated behind
+  # MTL5_BUILD_APPLICATIONS (OFF by default, so `pip install` never pays for
+  # them). Without this lane they would have no coverage at all and would rot
+  # silently the next time the MTL5 or Universal pin moves — they are compiled
+  # against those headers directly, not through the Python extension.
+  #
+  # Both compilers, because that is what issue #18 asks for and because clang
+  # and gcc disagree about things this code depends on (clang does not zero
+  # stack, so an uninitialized blockbinary temporary shows up there first).
+  # Built and *run*: a numerical experiment that compiles but produces nan is
+  # not passing.
+  applications:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # GCC 12, the documented minimum: see "Use GCC 12" above.
+          - compiler: g++-12
+            name: gcc
+          - compiler: clang++
+            name: clang
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Make sure g++-12 is installed
+        if: matrix.name == 'gcc'
+        run: command -v g++-12 || { sudo apt-get update && sudo apt-get install -y g++-12; }
+      - name: Configure (${{ matrix.name }})
+        run: >
+          cmake -S . -B build_apps
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          -DMTL5_ENABLE_PYTHON=OFF
+          -DMTL5_BUILD_APPLICATIONS=ON
+      - name: Build ukf_mixed_precision (${{ matrix.name }})
+        run: cmake --build build_apps --target ukf_mixed_precision -j4
+      - name: Run it, and fail on nan
+        run: |
+          # pipefail, or the pipeline reports tee's status and a crash or a
+          # nonzero exit that happens not to print "nan" passes the lane.
+          set -o pipefail
+          ./build_apps/applications/ukf_mixed_precision | tee ukf.out
+          if grep -qi "nan" ukf.out; then
+            echo "::error::ukf_mixed_precision produced nan"
+            exit 1
+          fi

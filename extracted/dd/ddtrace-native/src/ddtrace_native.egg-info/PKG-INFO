@@ -1,0 +1,317 @@
+Metadata-Version: 2.4
+Name: ddtrace-native
+Version: 0.5.0
+Summary: Internal Datadog Python package: the native extensions shared by dd-trace-py.
+Author-email: "Datadog, Inc." <package@datadoghq.com>
+License-Expression: BSD-3-Clause OR Apache-2.0
+Project-URL: Repository, https://github.com/DataDog/datadog-apm-python
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+
+# ddtrace-native
+
+The native extensions shared by `dd-trace-py`: a pyo3 crate (`native/`) that builds
+`_ddtrace_native._native`, plus two C++/Cython extensions (`ext/`): `_ddtrace_native._threads`
+(the native `PeriodicThread`) and `_ddtrace_native._msgpack` (the generic msgpack packer, `packb`).
+`_native` holds the tracing core types (`SpanData`, `Context`, `SpanLink`, `SpanEvent`), the context
+provider, ID generation, the libdatadog-backed clients (data pipeline, remote config, telemetry,
+tracer flare, ...), crashtracker and feature-flag evaluation. Supported Linux and macOS wheels
+also build the native profiler (see "Native profiling (spike)").
+
+The Python shared runtime may use the native API, but neither this package nor its extensions
+import `ddtrace-internal` or `ddtrace`. Applications choose one native wheel: `ddtrace-native`
+or `ddtrace-native-serverless`. Both provide the `_ddtrace_native` import package and must not
+be installed in the same environment.
+
+## Shared runtime API
+
+The package exports the shared runtime contract listed in `_ddtrace_native.__all__`:
+configuration reads (`config`, `PyConfigurator`), logging (`logger`, `LogLevel`), package discovery
+(`list_distributions`, `read_distribution`, `scan_distributions`), `HTTPClient`, `SharedRuntime`,
+and telemetry (`ConfigurationOrigin`, `MetricContext`, `MetricNamespace`, `MetricType`,
+`TelemetryWorker`). Import `PeriodicThread`, `PERIODIC_STOP`, and `periodic_threads` from
+`_ddtrace_native.threads`. Those are aliases of the existing objects, including the live registry;
+importing the native package alone does not load the periodic thread extension. Other legacy
+re-exports remain available by name but are not part of this cross-package contract.
+
+## Provenance
+
+Ported from `DataDog/dd-trace-py` `src/native`:
+
+| | SHA |
+|---|---|
+| dd-trace-py `main` | `5432ec87b0f64865aa61754a686726133a5460d2` |
+
+The crate, `ext/` and native profiler sources are synced to dd-trace-py `main` at `5432ec87b0`,
+including the profiler lock update (#22510), ddup string conversion (#22668), gevent parent links
+(#22439) and the serverless Remote Config feature gate (#22381). The native command runner and
+shared Python boundary helpers come from dd-trace-py #22633 at `c5783892a2924953d2bb5ff9656ccda6d307ca0e`.
+The Git wrapper and its product callers remain in dd-trace-py. The main-thread shutdown GIL fix
+comes from dd-trace-py #22568 (`366b7fe54529176d88f6e7119fbeb2e837a89c7a`), reusing the existing
+finalization check in `native/boundary.rs`. The tracer-level regression tests remain in dd-trace-py.
+The echion stack sources also
+include the eager-task sampling fix from dd-trace-py #22048 (`7e02beae8a`) and the eager-task
+step-end fix from dd-trace-py #22778 (`04e615437d`); their Python profiler regression tests remain
+in dd-trace-py. The GC monitor (reference chains, `gc_monitor/`) comes
+from dd-trace-py #19357 (`5d204d4226a6a9fe6f946ac3ed6d21bbca630b16`), where it lived in `dd_wrapper`
+behind `ddup.start_gc_monitor`/`ddup.stop_gc_monitor`; its settings, remote config, Profiler wiring
+and Python tests remain in dd-trace-py. The libdatadog pin remains v52.0.0.
+The first commit of
+the port is the verbatim `src/native` tree, so the divergences below are a plain `git diff` against
+it, and later "re-sync" commits apply the upstream changes on top.
+
+### `ext/`: `_threads` and `_msgpack`
+
+Ported from `DataDog/dd-trace-py` `ddtrace/internal/native/`, at the same revision as the
+crate (`main` at `5432ec87b0`). The sources derive their module and type names from the name they
+are imported under (`_ddtrace_native._threads` here, `ddtrace.internal.native._threads` in
+dd-trace-py), so they need no edits and no build flag.
+
+| File here | dd-trace-py path | SHA-256 |
+|---|---|---|
+| `ext/_threads.cpp` | `ddtrace/internal/native/_threads.cpp` | `9df0e176d381f61dbde2e9ac156002674df976f42ded98941f964a222cf197f7` |
+| `ext/_msgpack.pyx` | `ddtrace/internal/native/_msgpack.pyx` | `05b9f6834f2afb6ea2eee9d718081758cf8e1f2ef7c0dfbb9560da317cc081ab` |
+| `src/_ddtrace_native/_threads.pyi` | `ddtrace/internal/native/_threads.pyi` | `f71f6d6f0114f9850ca865b00c66f114f06d02c66e77fb730de196c7716f884d` |
+| `src/_ddtrace_native/_msgpack.pyi` | `ddtrace/internal/native/_msgpack.pyi` | `0f4de5075b802b7ff0f99ccf3de10394f7f3ee70bc9bc50e03808786eb29e1c5` |
+| `ext/pack.h` | `ddtrace/internal/native/pack.h` | `56716bd9727c5c91da621eb67494acacd8668193c90603b14a4a08b8d81fa108` |
+| `ext/pack_template.h` | `ddtrace/internal/native/pack_template.h` | `748717f8e5a014bc0905e551c4a99287086ce27bc67d852ba837b0240172be3c` |
+| `ext/sysdep.h` | `ddtrace/internal/native/sysdep.h` | `776656c0c38fca1ad972d4952f9d82b6fae0e2368e1a23e364a3827bc3492e05` |
+
+`ext/_threads.cpp` has since been removed from dd-trace-py and is maintained here, so its hash is that of
+the file it was ported from. It differs in the handling of threads stopped around a fork: a stop requested
+just before the fork is kept, so the thread runs only its `on_shutdown`, in the parent and in the child.
+
+The other files are byte-identical to the source (provenance lives here rather than in the files, as for
+the crate), so `sha256sum` checks them. The headers are copies: dd-trace-py keeps its own, because
+its trace encoders (`_encoding.pyx`, which stays with the tracer) compile against them too.
+
+**No Python reach-in.** The crate no longer imports a `ddtrace` module. `native/span/wire.rs`
+packs `meta_struct` values with `packb` from the sibling `<package>._msgpack`, where `<package>` is
+derived from the extension's own module name at init (`_ddtrace_native._msgpack` here). If the
+import fails, the entry is dropped and one warning is logged. `TraceBuffer` imports the packer when
+it is built, not from the first `write`.
+
+## Deliberate divergences from `src/native`
+
+1. **Extension name.** The extension installs as `_ddtrace_native._native`
+   (`RustExtension("_ddtrace_native._native", ...)` in `setup.py`). The crate's `[lib] name`
+   (`_native`) and `#[pymodule] fn _native` are unchanged, since only the leaf name matters to
+   the module initializer (`PyInit__native`); the package prefix comes from where the build
+   installs the binary.
+2. **`cbindgen` is off** in `native/Cargo.toml`. `build.rs` only uses
+   `build_common::find_rust_lld_dir`, and the profiler uses bundled headers from the pinned
+   libdatadog revision rather than regenerating them in each wheel build.
+3. **Build wiring** (`setup.py`) is a focused port of dd-trace-py's `RustExtension` wiring, not of
+   its whole `setup.py`; see "Build" below.
+
+4. **`ext/` build.** No source change: `setup.py` builds `_ddtrace_native._threads` and
+   Cython builds `_ddtrace_native._msgpack` (named after its `Extension`), with the compiler flags
+   dd-trace-py uses for the same files.
+
+Nothing else in the crate or `ext/` differs.
+
+## Open decisions and known follow-ups
+
+- **Pickling names.** Several pyclasses claim `ddtrace.*` as their `module`, which determines how
+  instances pickle: `Context` -> `ddtrace._trace.context`; `SpanData`, `SpanLink`, `SpanEvent`,
+  `DDSketch`, `HTTPClient`, the context providers, the event hub classes, `PyConfigurator`,
+  `PyTracerMetadata`, ... -> `ddtrace.internal.native._native`. They are **kept unchanged**:
+  changing them would break unpickling of objects produced by current ddtrace. The consequence is
+  that, in this repo (no `ddtrace` installed), `pickle.dumps` of those objects fails to resolve
+  the class by name. The tests therefore check `__module__` and the `__reduce__` /
+  `__getstate__` / `__setstate__` round trip directly (see `tests/span_event/test.py`,
+  `tests/context/test.py`) and do not go through `pickle`'s global lookup. When dd-trace-py consumes
+  this package it needs to decide between keeping these names (and re-exporting the classes at
+  those paths) or renaming them with a compatibility shim.
+- **LICENSE-3rdparty.** The crate's Rust dependencies (libdatadog and its tree) are not yet
+  covered by the repo's `LICENSE-3rdparty.csv`.
+- **Fork safety is the consumer's job.** The ID generator does not reseed itself after `fork()`:
+  a child of a process whose generator is already seeded repeats the parent's sequence until
+  `_native.seed` runs. `_ddtrace_native/__init__.py` imports nothing (no `forksafe`, no env, no
+  registration), so **each consumer of `ddtrace-native` must register `_native.seed` with its own
+  fork hooks**. In dd-trace-py, `ddtrace/__init__.py` registers it; the `rand` tests here use
+  `os.register_at_fork`.
+- **`ddtrace.internal.threads` and `periodic` stay in dd-trace-py.** Only the native
+  `PeriodicThread` moved. The fork-safe subclass (deferred starts during a fork,
+  `__autorestart__ = True`), `PeriodicService`, `Timer` and their tests need `forksafe`, `service` and
+  the logger, so they are dd-trace-py's. A consumer of the bare class gets no restart after `fork()`
+  unless it sets `__autorestart__` or calls `_after_fork(force=True)` itself.
+- **Left in dd-trace-py.** `ddtrace/internal/native/__init__.py` (re-exports plus
+  `forksafe.register(seed)` and `get_configuration_from_disk`, which need `ddtrace.internal.forksafe`
+  and `ddtrace.internal.settings`), `ddtrace/internal/native/exceptions.py`, the
+  `Context._register_tracestate_helpers(...)` call in `ddtrace/_trace/context.py`, the
+  `native_heap_gotter` crate and every test that needs `ddtrace`.
+
+## Native profiling (spike)
+
+Import `start`, `stop`, `is_started`, and `heap` from `_ddtrace_native.profiling.memalloc`.
+Importing this module raises `ImportError` on wheels without native profiling.
+
+The native parts of dd-trace-py's profiler are built under `src/_ddtrace_native/profiling/`.
+They are synced to dd-trace-py `main` at `5432ec87b0`:
+
+| Path | Built as |
+|---|---|
+| `dd_wrapper/` | `_ddtrace_native/profiling/libdd_wrapper<suffix>` (CMake), linking `_native` |
+| `ddup/` | `_ddtrace_native.profiling.ddup._ddup` (Cython via CMake) |
+| `stack/` (+ `echion/`) | `_ddtrace_native.profiling.stack._stack` (C++) |
+| `collector/_memalloc*` | `_ddtrace_native.profiling.collector._memalloc` (C++, needs abseil, fetched by CMake) |
+| `gc_pause/` | `_ddtrace_native.profiling.gc_pause._gc_pause` (C++, GC pause tracker; links neither `libdd_wrapper` nor `_native`; started by dd-trace-py GC Time collector) |
+| `gc_monitor/` | `_ddtrace_native.profiling.gc_monitor._gc_monitor` (C++, GC snapshots for reference chains; links `libdd_wrapper`, for its stats and to attach `gc-stats.json` to the uploads) |
+| `profiling_helpers/`, `cmake/` | headers and CMake modules shared by the above |
+
+The `profiling` feature enables `libdd-profiling-ffi`, so `_native` exports the `ddog_prof_*` C API.
+`libdd_wrapper` uses the matching `common.h` and `profiling.h` under
+`src/_ddtrace_native/profiling/libdatadog/v52.0.0/include/datadog/` and links `_native` through the
+relative rpath `@loader_path/..` / `$ORIGIN/..`: one libdatadog copy per wheel. Bundling the headers
+keeps wheel builds from running `cbindgen`'s separate Cargo resolution of libdatadog's whole
+workspace, which uses a different lockfile from the one in `native/`.
+
+Changes against dd-trace-py:
+
+- `_ddup.pyx` no longer imports `ddtrace`. `config()` takes `profiler_version`, and `upload()`
+  takes `runtime_id`, `endpoint`, `process_role`, `endpoint_counts`, `endpoint_to_span_ids` and
+  `code_provenance_file`. The dd-trace-py side supplies them (tracer endpoint, `get_runtime_id()`,
+  and so on). `upload()` returns `(stats_json, failure_reason)`; the caller reports any failure to
+  telemetry. `reset()` no longer takes a tracer.
+- The GC monitor is its own extension (`gc_monitor/`), not part of `dd_wrapper` and `ddup`. It hands
+  its snapshot to `dd_wrapper` through the generic `ProfilerState::set_upload_attachment`, and the
+  uploader sends every attachment with the profile.
+- The Python profiler (`ddtrace/profiling/*.py`) and the Cython collectors that import `ddtrace`
+  (`_lock`, `_task`, ...) stay in dd-trace-py.
+- Only built on Linux/macOS, 64-bit, Python < 3.16.
+
+Both builds and the bundled headers must use the **same libdatadog revision** (`v52.0.0`,
+`1cff75afb82232eb1e7746c3c2531632628ffece`). When bumping the revision in `native/Cargo.toml` and
+`setup.py`, run `cbindgen` for `libdd-types-ffi` and `libdd-profiling-ffi` from the new libdatadog
+checkout using their upstream `cbindgen.toml` configs. Then run libdatadog's
+`dedup_headers common.h profiling.h` and replace the bundled headers in the new version's directory.
+These headers were generated with cbindgen 0.29.4.
+
+## Wheels built in CI
+
+Same matrix as dd-trace-py's native extension (its `.gitlab/package.yml`), one wheel per
+interpreter since the extension is not abi3:
+
+| Platform | Architectures | Pythons | Where |
+|---|---|---|---|
+| Linux manylinux2014, musllinux_1_2 | x86_64, aarch64 | 3.9-3.15 | GitLab, `build linux` |
+| Linux, serverless flavor (same four platforms) | x86_64, aarch64 | 3.9-3.15 | GitLab, `build linux serverless` |
+| macOS (deployment target 14.7) | x86_64, arm64 | 3.9-3.15 | GitLab, `build macos amd64` / `arm64` |
+| Windows | amd64, x86 | 3.9-3.14 | GitLab, `build windows` (Docker image) |
+| Windows | arm64 | 3.11-3.14 | GitHub Actions cibuildwheel (`.github/workflows/build-ddtrace-native-wheels.yml`), downloaded by `download win_arm64 wheels` |
+
+plus an sdist. The pipeline's `tests` job runs the suite against the manylinux2014 x86_64 wheels only.
+
+Differences from dd-trace-py's pipeline: no ext-cache (`scripts/ext_cache.py`) or debug-symbol
+extraction, no sccache on macOS and Windows (it needs buckets/credentials specific to dd-trace-py's
+runners), and no Python 3.15 wheels on Windows (dd-trace-py has none either).
+
+### Serverless flavor
+
+`DD_SERVERLESS_BUILD=1` builds without the `crashtracker`, `ffe`, and `rc-agentless` features and
+renames the distribution to `ddtrace-native-serverless` (`setup.py` rewrites `[project] name` in
+`pyproject.toml`, the way dd-trace-py's setup.py does for `ddtrace-serverless`). It installs the
+same `_ddtrace_native` package, so the two distributions conflict and are installed one or the
+other. The serverless wheels are built for Linux only.
+
+## Release
+
+Both distributions release together from a `ddtrace-native/vX.Y.Z` tag (PEP 440 pre-release
+suffixes such as `a1`, `b1` or `rc1` are allowed), whose version must match `[project] version`
+in `pyproject.toml`. The tag pipeline:
+
+1. builds the whole matrix above (the win_arm64 wheels come from the GitHub Actions run for the
+   tagged commit; on a tag, the download job waits for a run triggered by the published GitHub
+   release, as in dd-trace-py);
+2. `validate package` / `validate package serverless` check the exact wheel set of
+   `ddtrace-native` (plus its sdist) and of `ddtrace-native-serverless` with
+   `scripts/validate_release_artifacts.py --kind binary`;
+3. `release_pypi_prod` runs `twine check --strict` and uploads both to pypi.org.
+
+A `ddtrace-native-serverless/vX.Y.Z` tag releases only the serverless distribution, at the same
+shared version, from its Linux wheel matrix only: see
+[the serverless release guide](../../docs/ddtrace-native-serverless.md).
+
+To try a release first, every non-tag pipeline also validates the same wheel set from
+`pyproject.toml`'s version (`testpypi validate package*`), and offers the manual
+`release_pypi_test` job, which uploads it to TestPyPI.
+
+## Build
+
+Requires cmake (a build dependency, pulled in by pip) for the profiler, and a Rust toolchain (cargo/rustc >= 1.91.1, the minimum for libdatadog) on `PATH`,
+network access to the libdatadog git dependencies, and a C/C++20 compiler. `setuptools-rust` builds
+the crate; setuptools and Cython (a build dependency) build `ext/`.
+
+```bash
+python -m pip install -e .          # editable install (compiles the crate)
+uv build --wheel                    # release-profile wheel for the current interpreter
+```
+
+The extension is not abi3, so there is one wheel per interpreter (cp39-cp315).
+
+| Variable | Effect |
+|---|---|
+| `DD_COMPILE_MODE=Debug` | Build the cargo debug profile (release, with line tables, is the default) |
+| `DD_FAST_BUILD=1` | Disable LTO and raise codegen parallelism for faster dev builds |
+| `DD_SERVERLESS_BUILD=1` | Build the `ddtrace-native-serverless` flavor (no crashtracker, ffe, or agentless Remote Config) |
+| `DD_USE_SCCACHE=1` | Wrap rustc in sccache (`RUSTC_WRAPPER`), for CI caching |
+| `DD_CARGO_ARGS` | Extra arguments for cargo |
+| `_DD_NATIVE_CARGO_TARGET_DIR` | Override the per-interpreter cargo target dir (`native/target<major>.<minor>`) |
+
+Linux wheel jobs move ELF debug sections out of the runtime wheel after `auditwheel repair`.
+The matching debug files are retained in `debugwheelhouse/*-debug-symbols.zip`, named for the
+repaired wheel's platform tag. Keep these artifacts for native crash symbolication; they are
+not included in the published wheel.
+
+## Running tests
+
+```bash
+scripts/run_tests.py --package ddtrace-native                 # all supported Python versions
+scripts/run_tests.py --package ddtrace-native --python 3.12   # a single version
+scripts/run_tests.py --package ddtrace-native --list          # show the matrix without running it
+```
+
+Each (variant, Python) pair in `suitespec.yml` runs as a cached `uv run --no-project` environment
+with the package installed editable (compiling the crate) or, in CI with `--wheel-path`, the exact
+built wheel. Tests use only `pytest`, plus `msgpack` as the reference decoder for the packer
+tests. `tests/packer/` is dd-trace-py's `tests/vendor/msgpack/` (from msgpack-python) with only the
+import changed, and `tests/threads/` the cases of dd-trace-py's `tests/internal/test_periodic.py`
+that need only the native class (the `PeriodicService`, `Timer`, fork-restart and subprocess-plugin cases stay in dd-trace-py); both are exempt from ruff and pyright like the other verbatim
+ports. The tracestate tests register small test-only helper
+implementations (`tests/conftest.py`) through `Context._register_tracestate_helpers`, the way
+`ddtrace/_trace/context.py` registers the real ones.
+
+### Native profiler checks
+
+The `profiling native tests` job rebuilds `dd_wrapper` and `stack` in test mode. It runs their
+GoogleTest suites on Linux x86_64 with CPython 3.9–3.15, both uninstrumented and under the
+address/undefined-behavior and thread sanitizers. The Valgrind jobs use Python 3.12 and 3.15.
+The `clang-tidy profiling` job analyzes profiler C++ sources, including the echion fuzz harnesses.
+Continuous fuzzing is still owned by the dd-trace-py pipeline until the fuzz service is wired here.
+
+From the package directory, with the build dependencies installed and `cmake` on `PATH`:
+
+```bash
+bash scripts/check-native-profiling.sh plain
+```
+
+The script builds `_native` for the active interpreter and uses the bundled libdatadog headers.
+Pass `safety`, `thread`, `valgrind`, or `clang-tidy` to select the corresponding check; these
+modes require the appropriate Clang, Valgrind, or clang-tidy tools.
+
+Rust unit tests (32, not run in CI yet):
+`cd native && cargo test --features stats,crashtracker,ffe`; also `cargo fmt --check` and
+`cargo clippy --features stats,crashtracker,ffe` (and `--features stats` for serverless).
+
+## Layout
+
+- `native/` -- the Rust crate (`ddtrace-native`, cdylib `_native`)
+- `ext/` -- the C++ (`_threads.cpp`) and Cython (`_msgpack.pyx`, with the msgpack headers) sources
+- `src/_ddtrace_native/` -- the Python package the extension installs into, with the typing stubs
+  `_native.pyi` (from dd-trace-py's `ddtrace/internal/native/_native.pyi`; the `ddtrace` type
+  imports are inlined), `_threads.pyi` and `_msgpack.pyi`
+- `tests/<module>/test.py` -- tests
+- `suitespec.yml` -- test matrix
+- `src/_ddtrace_native/profiling/` -- the native profiler (CMake projects, C/C++, `_ddup.pyx`)
+- `setup.py` -- `RustExtension` wiring, the `ext/` builds and the CMake profiler builds

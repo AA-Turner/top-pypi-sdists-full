@@ -179,7 +179,7 @@ class IntegrationsMixin:
         (`patch_project_wandb_source(..., sync_enabled=False)`)."""
         self.transport.delete(INTEGRATIONS_WANDB_ACCOUNT.format(connection_id=connection_id))
 
-    def list_mirror_connections(self) -> list[dict]:
+    def list_integrations(self) -> list[dict]:
         """Connected accounts; credentials are managed in Integrations."""
         return self.transport.get(INTEGRATIONS_MIRROR_CONNECTIONS)
 
@@ -442,9 +442,9 @@ class IntegrationsResource(Resource):
         """`Client.list_project_code_sources` as `CodeSourceOut`s."""
         return self._to_models(CodeSourceOut, self._client.list_project_code_sources(project_id))
 
-    def list_mirror_connections(self) -> list[MirrorConnectionOut]:
-        """`Client.list_mirror_connections` as `MirrorConnectionOut`s."""
-        return self._to_models(MirrorConnectionOut, self._client.list_mirror_connections())
+    def list_integrations(self) -> list[MirrorConnectionOut]:
+        """`Client.list_integrations` as `MirrorConnectionOut`s."""
+        return self._to_models(MirrorConnectionOut, self._client.list_integrations())
 
     def list_mirror_scope_options(self, connection_id: str) -> list[ScopeOptionOut]:
         """`Client.list_mirror_scope_options` as `ScopeOptionOut`s."""

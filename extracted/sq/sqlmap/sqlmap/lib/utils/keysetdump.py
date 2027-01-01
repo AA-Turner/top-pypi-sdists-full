@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -10,6 +10,7 @@ import re
 from lib.core.agent import agent
 from lib.core.bigarray import BigArray
 from lib.core.common import Backend
+from lib.core.common import clearConsoleLine
 from lib.core.common import isNoneValue
 from lib.core.common import singleTimeWarnMessage
 from lib.core.common import unArrayizeValue
@@ -18,6 +19,7 @@ from lib.core.compat import xrange
 from lib.core.convert import getConsoleLength
 from lib.core.convert import getUnicode
 from lib.core.data import conf
+from lib.core.data import kb
 from lib.core.data import logger
 from lib.core.data import queries
 from lib.core.dicts import DUMP_REPLACEMENTS
@@ -37,7 +39,7 @@ KEYSET_SCHEMA_QUALIFIED = (DBMS.MYSQL, DBMS.PGSQL, DBMS.CRATEDB, DBMS.MSSQL, DBM
 def _tableRef(tbl):
     dbms = Backend.getIdentifiedDbms()
     if dbms in (DBMS.ORACLE,) and conf.db:
-        return "%s.%s" % (conf.db.upper(), tbl.upper())
+        return "%s.%s" % (conf.db, tbl)
     if dbms in KEYSET_SCHEMA_QUALIFIED and conf.db:
         return "%s.%s" % (conf.db, tbl)
     return tbl
@@ -176,6 +178,13 @@ def _target(count):
 
     return count
 
+def _expected(count):
+    """Rows actually available in the requested --start/--stop window of a table with `count` rows."""
+
+    start = conf.limitStart or 1
+    stop = conf.limitStop if conf.limitStop is not None else count
+    return max(0, min(count, stop) - start + 1)
+
 def _dumpSingle(tbl, colList, count, cursor, tableRef, entries, lengths):
     """False when the walk gave up mid-table (the caller then discards the partial result)."""
 
@@ -213,7 +222,7 @@ def _dumpSingle(tbl, colList, count, cursor, tableRef, entries, lengths):
 
         # safety latch against a non-advancing cursor (e.g. encoding edge cases)
         if value == pivotValue:
-            singleTimeWarnMessage("keyset cursor stopped advancing prematurely")
+            singleTimeWarnMessage("keyset pagination stopped advancing prematurely")
             return False
 
         pivotValue = value
@@ -226,11 +235,20 @@ def _dumpSingle(tbl, colList, count, cursor, tableRef, entries, lengths):
                 query = agent.whereQuery(query)
                 colValue = unArrayizeValue(inject.getValue(query, dump=True))
 
-            colValue = "" if isNoneValue(colValue) else colValue
+            colValue = "" if colValue is None else colValue    # Note: 'None' is a perfectly valid value
             lengths[column] = max(lengths[column], getConsoleLength(DUMP_REPLACEMENTS.get(getUnicode(colValue), getUnicode(colValue))))
             entries[column].append(colValue)
 
         produced += 1
+
+    # A missing cursor value (an error-channel miss, a blocked payload, a failed row-id probe) looks
+    # exactly like end-of-table here. Only an end that returned every row the count/range allows is
+    # complete; a short walk must hand back None so the caller redumps with OFFSET instead of
+    # publishing a silently truncated table.
+    expected = _expected(count)
+    if produced < expected:
+        singleTimeWarnMessage("keyset pagination stopped after %d of %d row(s)" % (produced, expected))
+        return False
 
     return True
 
@@ -275,11 +293,11 @@ def _dumpComposite(tbl, colList, count, cursorCols, tableRef, entries, lengths):
         # seeked on, and its equality would pin the rest of the row to a NULL - so the walk stops
         # here rather than emitting a row of empty cells and carrying the hole into the next seek
         if any(isNoneValue(_) for _ in tup):
-            singleTimeWarnMessage("keyset cursor could not be retrieved for one of the key column(s)")
+            singleTimeWarnMessage("unable to retrieve the value of one of the key column(s)")
             return False
 
         if prev is not None and tup == prev:
-            singleTimeWarnMessage("keyset cursor stopped advancing prematurely")
+            singleTimeWarnMessage("keyset pagination stopped advancing prematurely")
             return False
 
         prev = tup
@@ -297,11 +315,16 @@ def _dumpComposite(tbl, colList, count, cursorCols, tableRef, entries, lengths):
                 query = agent.whereQuery(blind.keyset_where % (agent.preprocessField(tbl, column), tableRef, equals))
                 colValue = unArrayizeValue(inject.getValue(query, dump=True))
 
-            colValue = "" if isNoneValue(colValue) else colValue
+            colValue = "" if colValue is None else colValue    # Note: 'None' is a perfectly valid value
             lengths[column] = max(lengths[column], getConsoleLength(DUMP_REPLACEMENTS.get(getUnicode(colValue), getUnicode(colValue))))
             entries[column].append(colValue)
 
         produced += 1
+
+    expected = _expected(count)
+    if produced < expected:
+        singleTimeWarnMessage("keyset pagination stopped after %d of %d row(s)" % (produced, expected))
+        return False
 
     return True
 
@@ -319,6 +342,13 @@ def keysetDumpTable(tbl, colList, count, cursor):
     with the standard OFFSET dump instead of showing whatever was reached.
     """
 
+    if conf.limitStart and conf.limitStop and conf.limitStart > conf.limitStop:
+        # reverse ranges (--start > --stop) are supported by the standard getLimitRange() path but
+        # not by a forward seek walk; handing back None makes the caller fall back to OFFSET instead
+        # of treating a zero-row target as a complete (empty) dump
+        logger.debug("keyset pagination does not support reverse ranges, falling back to the standard dump")
+        return None
+
     tableRef = _tableRef(tbl)
     lengths = {}
     entries = {}
@@ -327,10 +357,23 @@ def keysetDumpTable(tbl, colList, count, cursor):
         lengths[column] = 0
         entries[column] = BigArray()
 
-    if len(cursor) == 1:
-        complete = _dumpSingle(tbl, colList, count, cursor[0], tableRef, entries, lengths)
-    else:
-        complete = _dumpComposite(tbl, colList, count, cursor, tableRef, entries, lengths)
+    try:
+        if len(cursor) == 1:
+            complete = _dumpSingle(tbl, colList, count, cursor[0], tableRef, entries, lengths)
+        else:
+            complete = _dumpComposite(tbl, colList, count, cursor, tableRef, entries, lengths)
+    except KeyboardInterrupt:
+        kb.dumpKeyboardInterrupt = True
+        clearConsoleLine()
+        warnMsg = "Ctrl+C detected in dumping phase"
+        logger.warning(warnMsg)
+
+        rows = min(len(_) for _ in entries.values())    # Note: only the complete rows
+        for columnEntries in entries.values():
+            while len(columnEntries) > rows:
+                columnEntries.pop()
+
+        return (entries, lengths) if rows else ({}, {})
 
     if not complete:
         warnMsg = "keyset pagination did not complete for table '%s', " % unsafeSQLIdentificatorNaming(tbl)

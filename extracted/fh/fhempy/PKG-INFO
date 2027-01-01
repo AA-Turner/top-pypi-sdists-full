@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fhempy
-Version: 2.39.3
+Version: 3.0.3
 Summary: Python binding for FHEM to support Python modules
 License-File: LICENSE
 Author: Dominik Karall
@@ -15,14 +15,14 @@ Requires-Dist: aiofiles (==25.1.0)
 Requires-Dist: aiohttp[speedups] (==3.14.5)
 Requires-Dist: async-upnp-client (==0.49.2)
 Requires-Dist: ifaddr (==0.2.0)
-Requires-Dist: markdown2 (==2.5.5)
+Requires-Dist: markdown2 (==2.5.6)
 Requires-Dist: orjson (==3.13.0)
 Requires-Dist: packaging (==26.4)
 Requires-Dist: pexpect (==4.9.0)
 Requires-Dist: pycryptodomex (==3.24.2)
 Requires-Dist: requests (==2.34.2)
 Requires-Dist: websockets (==17.4)
-Requires-Dist: zeroconf (==0.153.0)
+Requires-Dist: zeroconf (==0.154.1)
 Project-URL: Bug Tracker, https://github.com/fhempy/fhempy/issues
 Project-URL: Homepage, https://github.com/fhempy/fhempy
 Project-URL: Sponsorship, https://github.com/sponsors/fhempy
@@ -40,7 +40,7 @@ Description-Content-Type: text/markdown
 </p>
 
 <p align="center">
-  <b>A modern look, 100 ready-to-use integrations and smart helpers for <a href="https://fhem.de">FHEM</a>.<br>Installed with one line, no Python knowledge needed.</b>
+  <b>A modern look, 104 ready-to-use integrations, more than 680 from Home Assistant and smart helpers for <a href="https://fhem.de">FHEM</a>.<br>Installed with one line, no Python knowledge needed.</b>
 </p>
 
 <p align="center">
@@ -68,11 +68,23 @@ Description-Content-Type: text/markdown
 
 - **A modern look**: Fresh UI turns FHEMWEB into a clear, extremely fast app with a start page, rooms, light and dark mode and a phone layout. Your devices and settings stay as they are.
 - **Many more devices**: Matter, Tuya, Xiaomi, Google Cast, Spotify, Zigbee2MQTT, ESPHome, solar inverters, cars, Bluetooth sensors and many more, each with one `define`.
+- **More than 680 integrations of Home Assistant**, without a Home Assistant installation: Reolink and other cameras, Roborock, Ecovacs, LG ThinQ, Tado and many more run [directly in FHEM](FHEM/bindings/python/fhempy/lib/ha_integration/README.md).
 - **Smart helpers**: build automations without code, see what happened at home, get told what is wrong and use FHEM from anywhere.
 
 fhempy devices work like any other FHEM device (`define`, `set`, `get`, `attr`, readings). fhempy sets up its own Python and installs what a module needs by itself.
 
 ## 🚀 Get started in 3 steps
+
+### New to FHEM? One line installs everything
+On a Raspberry Pi or any computer with Raspberry Pi OS, Debian or Ubuntu, paste this line into the terminal:
+```
+curl -fsSL https://raw.githubusercontent.com/fhempy/fhempy/master/install.sh | bash
+```
+It installs FHEM from its official source, fhempy and Fresh UI, sets a password and shows the address to open in your browser. Then go on with step 3. An existing FHEM stays as it is, only fhempy is added. [What it does in detail](docs/installation.md#fhem-and-fhempy-with-one-line)
+
+<p align="center"><img src="docs/images/install-terminal.png" alt="Installer in the terminal: finished steps, progress bar and what is installed right now" width="720"></p>
+
+### You already have FHEM
 
 **1. Install fhempy.** Copy this line into the FHEM command field and press enter:
 ```
@@ -149,6 +161,7 @@ Drag *WHEN*, *AND ONLY IF* and *THEN* blocks together or start from a recipe (li
 | **Timeline**: what happened at home, e.g. during the holidays, as a readable story per day | `define timeline fhempy timeline` · [README](FHEM/bindings/python/fhempy/lib/timeline/README.md) |
 | **Health check**: empty batteries, quiet devices, rule errors and log errors in plain language, with a fix button | `define doctor fhempy doctor` · [README](FHEM/bindings/python/fhempy/lib/doctor/README.md) |
 | **Notification center**: updates and problems of all modules behind one bell | `define notifications fhempy notifications` · [README](FHEM/bindings/python/fhempy/lib/notifications/README.md) |
+| **Energy manager**: runs wallbox, hot water and pool pump when the sun shines or power is cheap, tells why and what it saved | `define energie fhempy energy_manager` · [README](FHEM/bindings/python/fhempy/lib/energy_manager/README.md) |
 | **Appliances**: washing machine, dryer and dishwasher on a metering plug, learns the programs and tells time left and when they are done | `define washer fhempy appliance_monitor <plug> washer` · [README](FHEM/bindings/python/fhempy/lib/appliance_monitor/README.md) |
 | **Habits**: learns what you switch by hand and suggests it as automation after 3 times in a row | `define habits fhempy habits` · [README](FHEM/bindings/python/fhempy/lib/habits/README.md) |
 | **Rooms**: sets up the rooms of the home and keeps technical groups (Zigbee, Logs) apart | `define rooms fhempy home_organizer` · [README](FHEM/bindings/python/fhempy/lib/home_organizer/README.md) |
@@ -158,6 +171,7 @@ Drag *WHEN*, *AND ONLY IF* and *THEN* blocks together or start from a recipe (li
 | What it does | How to start |
 |---|---|
 | **Remote access**: FHEM from anywhere at a fixed https address with password, no VPN app and no port forwarding | `define remote fhempy remote_access` · [README](FHEM/bindings/python/fhempy/lib/remote_access/README.md) |
+| **Device pages**: opens the web pages of WLED, printer, router, NAS... inside FHEM, at home and away. Finds them by itself, one access is enough for all | `define geraeteseiten fhempy device_pages` · [README](FHEM/bindings/python/fhempy/lib/device_pages/README.md) |
 | **Push notifications** to phones and tablets, no app and no account | `define push fhempy push` · [README](FHEM/bindings/python/fhempy/lib/push/README.md) |
 | **Tablet dashboard** for the wall, the couch and the front door, with doorbell camera | `define tablets fhempy dashboard` · [README](FHEM/bindings/python/fhempy/lib/dashboard/README.md) |
 | **Voice assistant**: ask or switch by voice or text with Gemini, Claude or Ollama, new automations are drafts until you say yes | `define assistant fhempy voice_assistant` · [README](FHEM/bindings/python/fhempy/lib/voice_assistant/README.md) |
@@ -167,12 +181,13 @@ Drag *WHEN*, *AND ONLY IF* and *THEN* blocks together or start from a recipe (li
 Click a category to see its modules. Each module's README explains its options, its Python libraries are installed automatically on first use.
 
 <details>
-<summary><b>☀️ Energy & solar</b> (10)</summary>
+<summary><b>☀️ Energy & solar</b> (11)</summary>
 
 |Module | Description|
 |-------|------------|
 |[alphaesscloud](FHEM/bindings/python/fhempy/lib/alphaesscloud/)|Alpha ESS inverter cloud integration|
 |[energie_gv_at](FHEM/bindings/python/fhempy/lib/energie_gv_at/)|Retrieve current Austrian energy status|
+|[energy_manager](FHEM/bindings/python/fhempy/lib/energy_manager/README.md)|Runs wallbox, hot water, pool pump and other devices with solar surplus or cheap power: finds inverter and meter, plans with forecast and prices, tells why and what it saved|
 |[fusionsolar](FHEM/bindings/python/fhempy/lib/fusionsolar/README.md)|Retrieve data from FusionSolar|
 |[goodwe](FHEM/bindings/python/fhempy/lib/goodwe/)|Get data from GoodWe inverters|
 |[huawei_modbus](FHEM/bindings/python/fhempy/lib/huawei_modbus/)|Retrieve data from Huawei inverters|
@@ -209,6 +224,7 @@ Click a category to see its modules. Each module's README explains its options, 
 |[esphome](FHEM/bindings/python/fhempy/lib/esphome/README.md)|Installs and starts the ESPHome dashboard for easy ESPHome device management|
 |[esphome_device](FHEM/bindings/python/fhempy/lib/esphome_device/README.md)|ESPHome devices directly in FHEM without MQTT: found automatically, live values, relays, lights, blinds, thermostats, actions and events|
 |[gree_climate](FHEM/bindings/python/fhempy/lib/gree_climate/README.md)|Control Gree HVAC devices|
+|[ha_integration](FHEM/bindings/python/fhempy/lib/ha_integration/README.md)|More than 680 integrations of Home Assistant directly in FHEM, without a Home Assistant installation, e.g. Reolink and other cameras, Roborock, Ecovacs, LG ThinQ, Tado, Homematic IP, WLED, FRITZ!Box and Bluetooth sensors. Integrations for HACS with their GitHub link|
 |[heating_control](FHEM/bindings/python/fhempy/lib/heating_control/README.md)|Heating control for mixer, circulation pump and room thermostats: very simple schedules, vacation in one tap, learns the right flow temperature with the weather forecast|
 |[homekit](FHEM/bindings/python/fhempy/lib/homekit/README.md)|Control HomeKit devices|
 |[infrared](FHEM/bindings/python/fhempy/lib/infrared/README.md)|Control TVs, air conditioners and fans by infrared (and 433 MHz) via ESPHome IR/RF proxies, learn the buttons of the original remote|
@@ -225,6 +241,7 @@ Click a category to see its modules. Each module's README explains its options, 
 |[tuya_smartlife](FHEM/bindings/python/fhempy/lib/tuya_smartlife/README.md)|Recommended: control Tuya devices via cloud incl. real-time updates (WiFi & ZigBee)|
 |[ventilation](FHEM/bindings/python/fhempy/lib/ventilation/README.md)|Ventilation hints: when airing a room helps (humidity inside against outside, CO2, cooling) and when not, warns about windows open too long|
 |[warema](FHEM/bindings/python/fhempy/lib/warema/)|Control Warema devices|
+|[xiaomi_camera](FHEM/bindings/python/fhempy/lib/xiaomi_camera/README.md)|Cameras of the Xiaomi Home app (Mi Home): live video, sound, talking and still pictures, log in with a QR code|
 |[xiaomi_gateway3](FHEM/bindings/python/fhempy/lib/xiaomi_gateway3/README.md)|Xiaomi Gateway V3 (only V3!)|
 |[xiaomi_tokens](FHEM/bindings/python/fhempy/lib/xiaomi_tokens/README.md)|Retrieve all Xiaomi tokens from the cloud|
 |[zigbee2mqtt](FHEM/bindings/python/fhempy/lib/zigbee2mqtt/README.md)|Install, update and run a Zigbee2MQTT server|
@@ -286,12 +303,13 @@ Click a category to see its modules. Each module's README explains its options, 
 </details>
 
 <details>
-<summary><b>🧰 Information & tools</b> (36)</summary>
+<summary><b>🧰 Information & tools</b> (37)</summary>
 
 |Module | Description|
 |-------|------------|
 |[dashboard](FHEM/bindings/python/fhempy/lib/dashboard/README.md)|Modern dashboard for wall, couch and door tablets: set up on the tablet in a minute, doorbell with live video, talking and door opener|
 |[doif_editor](FHEM/bindings/python/fhempy/lib/doif_editor/README.md)|Automations: visual full page editor for DOIF with drag and drop, recipes and the overview of all automations|
+|[device_pages](FHEM/bindings/python/fhempy/lib/device_pages/README.md)|Web pages of your devices (WLED, printer, router, NAS, ESPHome, Zigbee2MQTT...) inside FHEM, at home and away: found automatically, isolated, login stored encrypted, no access per page needed|
 |[device_replace](FHEM/bindings/python/fhempy/lib/device_replace/README.md)|Replace a device: a new device (also from another manufacturer) takes over name, room, automations, plots and history of a broken one, values with other names are matched, undo with one click|
 |[doctor](FHEM/bindings/python/fhempy/lib/doctor/README.md)|Health check: empty batteries, quiet or unreachable devices, rule errors and FHEM log errors, grouped and explained in plain language with a fix button|
 |[ddnssde](FHEM/bindings/python/fhempy/lib/ddnssde/)|Dynamic DNS updater for the free ddnss.de service|
@@ -316,7 +334,7 @@ Click a category to see its modules. Each module's README explains its options, 
 |[push](FHEM/bindings/python/fhempy/lib/push/README.md)|Push notifications to phones and tablets (Android, iPhone), no app and no account, replaces Pushbullet|
 |[remote_access](FHEM/bindings/python/fhempy/lib/remote_access/README.md)|FHEM on your phone from anywhere: https address with password via Tailscale Funnel, no VPN app or port forwarding|
 |[search](FHEM/bindings/python/fhempy/lib/search/README.md)|One search box for everything in FHEM (Ctrl+K on every page): devices, rooms, readings, commands with suggestions, "kitchen light off" switches right away|
-|[system_monitor](FHEM/bindings/python/fhempy/lib/system_monitor/README.md)|CPU load, temperature, real clock history, memory, SD card and the processes which use the CPU, warnings for heat, under-voltage and a full disk; replaces SYSMON without forking FHEM, also on fhempy peers|
+|[system_monitor](FHEM/bindings/python/fhempy/lib/system_monitor/README.md)|CPU load, temperature, real clock history, memory, SD card and the processes which use the CPU, warnings for heat, under-voltage and a full disk; replaces SYSMON without forking FHEM, shows which module needs the memory of fhempy, also on fhempy peers|
 |[system_update](FHEM/bindings/python/fhempy/lib/system_update/README.md)|Keeps the Raspberry Pi up to date: security updates every night, backup before and health check after each update, critical packages only on your click|
 |[timeline](FHEM/bindings/python/fhempy/lib/timeline/README.md)|What happened at home, e.g. during the holidays: all events as readable story per day, without technical noise|
 |[update_guard](FHEM/bindings/python/fhempy/lib/update_guard/README.md)|Checks after each fhempy update whether all devices still work, tells which ones don't and why, with buttons to connect them again or go back to the previous version|

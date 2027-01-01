@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -74,7 +74,7 @@ class MultipartPostHandler(_urllib.request.BaseHandler):
             try:
                 contentType = mimetypes.guess_type(filename)[0] or b"application/octet-stream"
             except Exception:
-                # Reference: http://bugs.python.org/issue9291
+                # Reference: https://bugs.python.org/issue9291
                 contentType = b"application/octet-stream"
             buffer_ += b"--%s\r\n" % getBytes(boundary)
             buffer_ += b"Content-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\n" % (getBytes(key), getBytes(filename))

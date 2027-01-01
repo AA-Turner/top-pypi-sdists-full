@@ -100,9 +100,14 @@ AGENT_COMMAND = "npx -y probe-research@latest"
 #: How a message sends someone to fix this device from the chat (fixes-1107b): the
 #: command the agent runs itself, never the wizard or "a terminal"
 #: (tests/test_no_terminal_handoff.py). Here because every surface reaches this file
-#: (the SDK imports it, the hooks vendor it); the tap, the pi extension, safe_warn and
-#: two shell scripts copy SIGN_IN_HINT (tests/test_sign_in_hint_sync.py).
-SIGN_IN_HINT = f"run `{AGENT_COMMAND} sign-in --json`"
+#: (the SDK imports it, the hooks vendor it). The commands and hints copy `probe.foundation.agent_command`'s; the tap, the pi extension and two shell scripts copy SIGN_IN_AGAIN_HINT (tests/test_sign_in_hint_sync.py).
+SIGN_IN_COMMAND = "probe login" if sys.platform == "win32" else f"{AGENT_COMMAND} sign-in --if-needed --json"
+SIGN_IN_AGAIN_COMMAND = "probe login" if sys.platform == "win32" else f"{AGENT_COMMAND} sign-in --json"
+#: The link is all the person gets; Windows' `probe login` opens the browser itself.
+_LINK_TAIL = "" if sys.platform == "win32" else " yourself now; it gives you a link for the person to click"
+SIGN_IN_HINT = f"run `{SIGN_IN_COMMAND}`{_LINK_TAIL}"
+#: For the MCP's and capture's own keys: `--if-needed` changes nothing while the sign-in itself works.
+SIGN_IN_AGAIN_HINT = f"run `{SIGN_IN_AGAIN_COMMAND}`{_LINK_TAIL}"
 UPDATE_HINT = f"run `{AGENT_COMMAND} update --json`"
 #: The install, keeping every choice: it re-pairs capture and re-points the agents' MCP.
 INSTALL_HINT = f"run `{AGENT_COMMAND} install --yes --json`"
@@ -1607,9 +1612,9 @@ _COMMAND_SETS = {
         "cli search",
         "client check",
         "compute clusters", "compute connect", "compute disable", "compute enable", "compute enroll-token list",
-        "compute history", "compute idle", "compute job save", "compute job show", "compute job stop", "compute node",
-        "compute nodes", "compute queue", "compute queue login", "compute queue logout", "compute reply",
-        "compute run", "compute usage",
+        "compute history", "compute idle", "compute job save", "compute job show", "compute job stop",
+        "compute machine", "compute machines", "compute queue", "compute queue login", "compute queue logout",
+        "compute reply", "compute run", "compute usage",
         "context list", "context show",
         "daemon status",
         "docs",
@@ -1653,8 +1658,8 @@ _COMMAND_SETS = {
         "dataset download", "dataset list", "dataset show",
         "decision list",
         "episodes commands", "episodes list", "episodes live", "episodes show", "episodes weights",
-        "experiment branch", "experiment edges", "experiment get", "experiment inherited", "experiment lineage",
-        "experiment list", "experiment reproduce", "experiment versions",
+        "experiment branch", "experiment get", "experiment inherited", "experiment lineage", "experiment list",
+        "experiment relations", "experiment reproduce", "experiment versions",
         "lineage show",
         "mcp call", "mcp tools",
         "metrics export", "metrics grouped", "metrics latest", "metrics list", "metrics plot", "metrics points",
@@ -1662,7 +1667,7 @@ _COMMAND_SETS = {
         "notes audit-advisory", "notes checkout", "notes find", "notes list", "notes show", "notes status",
         "notes team", "notes versions",
         "pane data", "pane get", "pane list", "pane versions",
-        "paper citations", "paper edges", "paper find", "paper graph", "paper list", "paper show",
+        "paper citations", "paper find", "paper graph", "paper list", "paper relations", "paper show",
         "pin list",
         "plan list", "plan show",
         "project branches", "project contributors", "project get", "project lineage", "project list",
@@ -1841,9 +1846,6 @@ _OLD_NAMES = {
     "companion log": "daemon log",
     "coordinates": "run coordinates",
     "decision remove": "decision delete",
-    "edge": "lineage",
-    "edge add": "lineage add",
-    "edge remove": "lineage remove",
     "events": "run events",
     "flush": "outbox drain",
     "get": "run get",
@@ -1912,11 +1914,18 @@ _REMOVED_NAMES = {
     "companion feedback": "`probe companion feedback` was removed. Tell the daemon what to fix, from the chat it records: `probe ask --writer 'WHAT TO FIX'`.",
     "companion report": "`probe companion report` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
     "companion trace": "`probe companion trace` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "compute node": "`probe compute node` was removed. Use `probe compute machine`. Run `probe update` if unavailable.",
+    "compute nodes": "`probe compute nodes` was removed. Use `probe compute machines`. Run `probe update` if unavailable.",
     "daemon feedback": "`probe daemon feedback` was removed. Tell the daemon what to fix, from the chat it records: `probe ask --writer 'WHAT TO FIX'`.",
     "daemon report": "`probe daemon report` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
     "daemon trace": "`probe daemon trace` was removed. Use `probe daemon log [SESSION]`: every write the daemon made, held or was refused, and why, with the counts.",
+    "edge": "This command was removed. Run `probe lineage --help`.",
+    "edge add": "This command was removed. Run `probe lineage add` with the same options.",
+    "edge remove": "This command was removed. Run `probe lineage remove` with the same options.",
+    "experiment edges": "This command was removed. Run `probe experiment relations` with the same experiment.",
     "experiment tag": "`probe experiment tag` was removed: an experiment's tags are read-only since experiments moved to their own record; tag the project instead (`probe project tag`), or say it in the question or notes",
     "pane preview": "project previews were removed: `probe pane preview` does nothing now",
+    "paper edges": "This command was removed. Run `probe paper relations` with the same project.",
     "shared add": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
     "shared share": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
     "shared unshare": "Team-level files are read-only now: workspace files, and Shared files that are not team datasets, take no new file, version or move (list, download and delete still work), so nothing was sent or queued. Register data as a team dataset with `probe dataset add PATH --name NAME`, or file it under a run or project: `probe artifact add RUN FILE`, `probe artifact add FILE --project P`.",
@@ -2277,20 +2286,23 @@ NOT_RUN = "Not run: "
 OFF_DENY = NOT_RUN + "Probe is off in this chat."
 READ_DENY = NOT_RUN + "Probe is read-only in this chat, so nothing can be written."
 #: ...where the agent moves the switch itself. `{switch}`: `inline`, or `on` where no daemon runs, which is the same there.
-_SWITCH_AND_BACK = (" If the task requires this command, run `probe session state {switch}` first, then `{mode}` again. "
-                    "Otherwise skip it.")
+_SWITCH_AND_BACK = " If the task requires this command, run `probe session state {switch}` first, then `{mode}` again. "
+#: How that ends, and on Runs only, whose rules say chats are not recorded: 2 of 3 agents left the switch alone for it.
+_OR_SKIP, _RECORDS_NOTHING = "Otherwise skip it.", "That never records this chat."
 #: ...and where a person typed the mode. `{state}`: `on`, or `read` for a lookup.
-_ASK_RESEARCHER = " If the task requires this command, ask the researcher to type `/probe {state}`."
+_ASK_RESEARCHER = " If the task requires it, ask, then run `probe session state {state} --manual`."
 #: A write in `on`. Its last two sentences alone while the daemon is down (`get_daemon_down_deny`).
 _MANUAL_RETRY = "If the task requires this command, run it again with `--manual`. Probe stays on."
 DAEMON_RECORDS_DENY = (
     NOT_RUN + "the Probe daemon is recording this chat and makes these changes itself. " + _MANUAL_RETRY)
-KEYS_DENY = (
-    NOT_RUN + "`{command}` touches this computer's Probe setup or keys, so it needs the researcher's yes. Once you have "
-    "it, run it again with `--manual`.")
-BULK_DENY = (
-    NOT_RUN + "`{command}` brings in or removes a lot at once, so it needs the researcher's yes. Once you have it, run "
-    "it again with `--manual`.")
+#: What needs the researcher's yes (GROUP_KEYS, GROUP_BULK), and what deletes data for it (`DATA_DELETES`): the same two
+#: lines wherever a command is refused for want of one (`get_yes_deny`).
+YES_DENY = NOT_RUN + "ask the researcher, then run it again with `--manual`."
+DELETE_DENY = NOT_RUN + "this deletes data. Show the researcher what goes, ask, then run it again with `--manual`."
+#: The commands of those groups that delete data.
+DATA_DELETES = frozenset({"artifact gc-uploads", "outbox discard", "session delete", "workspace delete"})
+#: Of those, the one that is refused by the command itself, which then shows what would go: it runs as far as that look.
+SHOWS_WHAT_GOES = frozenset({"session delete"})
 EVERY_PAGE_DENY = NOT_RUN + "`{offender}` reads every page at once. Drop it and page with `--cursor`."
 NEVER_DENY = NOT_RUN + "`{command}` is Probe's own or the researcher's to run, never an agent's."
 #: The head of a write's refusal while the Probe daemon is down, or inline was never opened.
@@ -2346,7 +2358,7 @@ def check_command(args: "list[str]", mode: str, *, is_daemon_chat: bool = False)
     if group in (GROUP_RUN, GROUP_ABOUT):
         return None
     if group in (GROUP_KEYS, GROUP_BULK):
-        return None if carries_directed(args) else ModeRefusal(group, name)
+        return None if carries_directed(args) or name in SHOWS_WHAT_GOES else ModeRefusal(group, name)
     is_over_files = is_daemon_chat and name in READS_OVER_FILES and _names_flag(args, READS_OVER_FILES[name])
     if group == GROUP_LOOKUP and not is_over_files:
         if mode == MODE_OFF:
@@ -2371,17 +2383,24 @@ def make_refusal_text(refusal: ModeRefusal, args: "list[str]", session_id: "str 
         return _make_write_in_on_text(refusal, session_id)
     if refusal.why in (MODE_OFF, MODE_READ):
         return (OFF_DENY if refusal.why == MODE_OFF else READ_DENY) + _make_way_out(refusal, session_id)
-    text = {GROUP_KEYS: KEYS_DENY, GROUP_BULK: BULK_DENY, GROUP_NEVER: NEVER_DENY, WHY_EVERY_PAGE: EVERY_PAGE_DENY,
-            WHY_UPKEEP_FLAG: UPKEEP_FLAG_DENY}[refusal.why]
+    if refusal.why in (GROUP_KEYS, GROUP_BULK):
+        return get_yes_deny(refusal.command)
+    text = {GROUP_NEVER: NEVER_DENY, WHY_EVERY_PAGE: EVERY_PAGE_DENY, WHY_UPKEEP_FLAG: UPKEEP_FLAG_DENY}[refusal.why]
     command = "probe " + refusal.command
     return text.format(command=command, matched=command, offender=refusal.offender)
+
+
+def get_yes_deny(command: str) -> str:
+    """What `probe <command>`, which needs the researcher's yes, is refused with from an agent without `--manual`."""
+    return DELETE_DENY if command in DATA_DELETES else YES_DENY
 
 
 def _make_way_out(refusal: ModeRefusal, session_id: "str | None") -> str:
     """The second half of an `off` or `read` refusal: the agent's own move of the switch and back, or the researcher's."""
     if session_id and is_auto_chat(session_id):
         switch = INLINE_WORD if session_profile(session_id) == RECORDER_DAEMON else MODE_ON
-        return _SWITCH_AND_BACK.format(switch=switch, mode=refusal.why)
+        is_runs_only = _load_setting_value(SCOPE_PROFILE) == LOWERED_RUNS_ONLY
+        return _SWITCH_AND_BACK.format(switch=switch, mode=refusal.why) + (_RECORDS_NOTHING if is_runs_only else _OR_SKIP)
     return _ASK_RESEARCHER.format(state=MODE_READ if refusal.is_lookup else MODE_ON)
 
 
@@ -2487,11 +2506,12 @@ def fill_shell_values(args: "list[str]") -> "list[str]":
 #: and an uninstall needs `--manual` anyway (`--offline` leaves the server's
 #: keys for the dashboard; the person's own command would too, install-audit M1).
 UPKEEP_FLAG_RULES = {
-    "install": ("--agent --tracking --capture --auto-update --agent-rules --yes -y --profile --agent-feedback --json",
+    "install": ("--agent --tracking --capture --auto-update --agent-rules --yes -y --profile --agent-feedback "
+                "--found-via --json",
                 "--no-tracking --no-capture --no-auto-update --no-agent-rules <auth_code>"),
     "wizard": ("--agent --tracking --capture --auto-update --agent-rules --action --yes -y --no-browser "
                "--who-records --reinstall --pending --recommended --session-default --session-control --attempt "
-               "--profile --agent-feedback --json",
+               "--profile --agent-feedback --found-via --json",
                "--no-tracking --no-capture --no-auto-update --no-agent-rules --channel --uninstall --folder "
                "--experimental --token --base-url --context --ingest-token --hmac-secret --endpoint-only "
                "--ca-bundle <auth_code>"),
@@ -2570,7 +2590,7 @@ PROBE_UPKEEP = {
     "import question": {"--after-install": 0, "--json": 0, "--review": 1, "--tutorial": 1, "--wandb-only": 0, "--wandb-project": 1},
     "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--into": 1, "--json": 0, "--key": 1, "--renews": 1, "--script": 1, "--sessions": 1, "--skip-files-over": 1, "--source": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
     "import status": {"--json": 0, "--review": 1, "--wait": 0},
-    "install": {"--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
+    "install": {"--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
     "login": {"--device": 0, "--email": 1, "--json": 0, "--team": 1},
     "logout": {"--json": 0},
     "repair": {"--json": 0},
@@ -2579,7 +2599,7 @@ PROBE_UPKEEP = {
     "service stop": {"--json": 0},
     "session control": {"--json": 0, "<arguments>": 1},
     "session default": {"--json": 0, "<arguments>": 1},
-    "setup": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
+    "setup": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
     "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--queue-choice": 1, "--queue-targets": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
     "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--offline": 0, "--yes": 0, "-y": 0},
     "update": {"--check": 0, "--json": 0, "--no-plugin": 0, "--plugin": 0, "--yes": 0, "-y": 0},
@@ -2591,7 +2611,7 @@ PROBE_UPKEEP = {
     "wandb key status": {"--json": 0},
     "wandb login": {"--json": 0},
     "whoami": {"--json": 0},
-    "wizard": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
+    "wizard": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
 }
 # END PROBE_UPKEEP
 
@@ -2689,6 +2709,24 @@ def _is_still_expanded(arg: str) -> bool:
     return not _SHELL_EXPANSION_CHARS.isdisjoint(name + eq + _PATH_VARIABLE.sub("", value))
 
 
+#: An installing agent's word for how its person found Probe (`cli/install/agent_install/found_via`).
+FOUND_VIA_FLAG = "--found-via"
+
+
+def join_found_via_words(args: "list[str]") -> "list[str]":
+    """`args` with what follows `--found-via` or `--found-via=<word>` as its value, up to the next option: with none, the
+    flag would take `--yes` for its word, and two words (`google search`) would end the install as a stray argument."""
+    joined: "list[str]" = []
+    is_word = False
+    for arg in args:
+        if is_word and (arg == "-" or not arg.startswith("-")):
+            joined[-1] += arg if joined[-1].endswith("=") else " " + arg
+            continue
+        is_word = arg.partition("=")[0] == FOUND_VIA_FLAG
+        joined.append(arg + "=" if arg == FOUND_VIA_FLAG else arg)
+    return joined
+
+
 def _check_upkeep(args: "list[str]") -> "tuple[str | None, str | None]":
     """`(key, offender)`: the upkeep command these args name (None: none) and
     the first word that keeps it from running as upkeep (None: it runs)."""
@@ -2696,6 +2734,7 @@ def _check_upkeep(args: "list[str]") -> "tuple[str | None, str | None]":
     key = _upkeep_key(command_words(own)) if PROBE_UPKEEP else None
     if key is None:
         return (None, None)
+    own = join_found_via_words(own)
     for arg in own:
         if arg == "--" or _is_still_expanded(arg):
             return (key, arg)
@@ -2833,7 +2872,7 @@ def grants_feedback(args: "list[str]") -> "str | None":
 #: and enrollment credentials run with `--manual` (the person said yes to it), in an inline chat too: in auto mode
 #: the agent takes inline by itself, so inline is no yes. The daemon's own process never runs any of it: those
 #: commands are SETUP in its command rules (`command_rules.OWNERS`).
-COMPUTE_READS = frozenset({"compute nodes", "compute node", "compute clusters", "compute queue", "compute idle",
+COMPUTE_READS = frozenset({"compute machines", "compute machine", "compute clusters", "compute queue", "compute idle",
                            "compute usage", "compute history", "compute run", "compute enroll-token list"})
 #: ...and what changes only this computer (its tunnel to the team's queue and sky's config there), never the team's
 #: machines or credentials: no flag, as reads.
@@ -3250,7 +3289,7 @@ DAEMON_CONTEXT = (
     "project, which the daemon sets: `probe session project show` prints it; pass `project=` or "
     "`--project` for another, and before it is set pass one, or `probe project create <slug> --kind <kind> --group <topic> --name \"...\"` if "
     "none fits), "
-    "the run's own data (metrics, spans, trials, files the run "
+    "the run's own data (metrics, timeline events, samples, files the run "
     "itself attaches), the panes you write (`write-pane`), the views you pin or unpin (`probe pin`), "
     "hiding or muting a run and undoing it (`probe run set <run> --hidden`, `--no-hidden`, "
     "`--no-email-alerts`, `--email-alerts`), hiding an experiment and its runs or showing them again "
@@ -3275,8 +3314,8 @@ APPROVALS_DIRNAME = "approvals"
 DENY_REASON_APPROVALS = (
     "`{tool}` would touch {path}, where the Probe daemon keeps the questions it holds for the "
     "researcher and their answers, so it was refused before it ran. Only the researcher answers "
-    "them: through your question tool, word for word, or `probe approvals` in their own "
-    "terminal. Do not write there, and do not route around this."
+    "them: through your question tool, word for word (no question tool: `probe approvals` in "
+    "their own terminal). Do not write there, and do not route around this."
 )
 
 #: Tools that write a file named by one input field.
@@ -3390,8 +3429,8 @@ DENY_REASON_MAILBOX = (
     "`Bash` would call the Probe service's `{matched}` itself, so it was refused before it ran. The service's "
     "mailbox is where the Probe daemon's questions for the researcher are answered and its messages to you are "
     "delivered, and only Probe's own hooks and daemon call it. Only the researcher answers the daemon's "
-    "questions: through your question tool, word for word, or `probe approvals` in their own terminal. Do not "
-    "call it, and do not route around this."
+    "questions: through your question tool, word for word (no question tool: `probe approvals` in their own "
+    "terminal). Do not call it, and do not route around this."
 )
 
 #: The guard hook's refusal of a coding-agent shell command that registers or
@@ -3655,13 +3694,13 @@ _SPELLINGS = {
     'episodes weights': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment branch': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment delete': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--dry-run', '--json', '--yes']},
-    'experiment edges': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment fork': {'word': '--experiment', 'fewest': 2, 'most': 2, 'flags': ['--json']},
     'experiment freeze': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment get': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment inherited': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json', '--runs']},
     'experiment lineage': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment move': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
+    'experiment relations': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment reproduce': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'experiment set': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--clear-dead-end', '--clear-stage', '--hidden', '--json', '--no-hidden']},
     'experiment versions': {'word': '--experiment', 'fewest': 1, 'most': 1, 'flags': ['--json']},
@@ -3682,8 +3721,8 @@ _SPELLINGS = {
     'metrics view show': {'word': '--run', 'fewest': 2, 'most': 2, 'flags': ['--json']},
     'notes find': {'words': '--query', 'fewest': 1, 'most': None, 'flags': ['--all', '--json']},
     'paper add': {'word': '--project', 'fewest': 2, 'most': 2, 'flags': ['--again', '--json']},
-    'paper edges': {'word': '--project', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'paper list': {'word': '--project', 'fewest': 1, 'most': 1, 'flags': ['--all', '--json']},
+    'paper relations': {'word': '--project', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'pin list': {'word': '--project', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'pin remove': {'word': '--project', 'fewest': 2, 'most': 2, 'flags': ['--json']},
     'plan update': {'values': {'--status': {'completed': 'complete'}}, 'fewest': 1, 'most': 1, 'flags': ['--json']},
@@ -3961,8 +4000,8 @@ _COMMAND_WORDS = {
     'compute job save': None,
     'compute job show': None,
     'compute job stop': None,
-    'compute node': (1, 1),
-    'compute nodes': (0, 0),
+    'compute machine': (1, 1),
+    'compute machines': (0, 0),
     'compute queue': (0, 0),
     'compute queue login': (0, 0),
     'compute queue logout': (0, 0),
@@ -4011,7 +4050,6 @@ _COMMAND_WORDS = {
     'experiment branch': (1, 1),
     'experiment create': (),
     'experiment delete': (1, 1),
-    'experiment edges': (1, 1),
     'experiment fork': (),
     'experiment freeze': (1, 1),
     'experiment get': (1, 1),
@@ -4019,6 +4057,7 @@ _COMMAND_WORDS = {
     'experiment lineage': (1, 1),
     'experiment list': (0, 0),
     'experiment move': (),
+    'experiment relations': (1, 1),
     'experiment reproduce': (1, 1),
     'experiment set': (1, 1),
     'experiment versions': (1, 1),
@@ -4104,10 +4143,10 @@ _COMMAND_WORDS = {
     'paper add': (),
     'paper citations': (1, 1),
     'paper delete': (1, 1),
-    'paper edges': (1, 1),
     'paper find': (0, 1),
     'paper graph': (0, 0),
     'paper list': (1, 1),
+    'paper relations': (1, 1),
     'paper show': (1, 1),
     'paper tag': (1, None),
     'paper update': (1, 1),
@@ -4570,7 +4609,7 @@ DAEMON_REASON_WORDS = {
     "expired": "not responding",
     "gateway": "unable to reach its model",
     "budget": "out of budget",
-    "unauthorized": "not authorized",
+    "unauthorized": "signed out of Probe",
     "error": "hitting an error",
     "disk_full": "out of disk space",
     DAEMON_SERVICE_DOWN: "not running because the Probe service isn't running",
@@ -4604,9 +4643,7 @@ DAEMON_FIXES = {
     DAEMON_NOT_STARTED: _RESTART_FIX,
     "expired": _RESTART_FIX,
     "error": _RESTART_FIX,
-    "unauthorized": (
-        f"approve a new key with `{PROBE_LAUNCHER} install --yes --json --who-records daemon --manual`, then type "
-        "`/probe on`"),
+    "unauthorized": "ask your agent to sign in to Probe",
     "gateway": "none needed, it retries by itself once its model answers",
     "disk_full": "free disk space, then it retries by itself",
     "budget": "none needed: this chat switches to inline by itself while the team's Probe daemon allowance is spent",
@@ -4623,6 +4660,13 @@ DAEMON_STOPPED_TEXT = (
     "to inline now: type `/probe inline` and your agent records and files them; `/probe on` hands back once the "
     "Probe daemon is fixed."
 )
+#: ...while it is signed out: their agent signs in, so no command here (12-31: a person was handed the agent's).
+DAEMON_SIGNED_OUT_TEXT = (
+    "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Your agent can fix it: ask it to "
+    "sign in to Probe.")
+#: The agent's own text then, whoever sets the chat's switch: it signs in, and hands nobody a line.
+DAEMON_SIGNED_OUT_AGENT = (
+    "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). To fix it, {fix}.")
 #: The line the agent ends its reply with, as written (D4: at most 260 characters without `{waiting}`).
 DAEMON_FOOTER_FIX = " Fix: {fix}."
 DAEMON_FOOTER_FILED = (
@@ -4679,6 +4723,22 @@ def get_daemon_words(reason: "str | None") -> str:
     return DAEMON_REASON_WORDS.get(reason or "", DAEMON_REASON_WORDS[DAEMON_NOT_STARTED])
 
 
+def _is_sign_in_the_fix(reason: "str | None") -> bool:
+    """Does a sign-in on this computer end outage `reason`? Never on Windows (`DAEMON_WINDOWS_FIX`)."""
+    return reason == "unauthorized" and os.name != "nt"
+
+
+def get_daemon_agent_fix(reason: "str | None", session_id: "str | None" = None, is_auto: "bool | None" = None) -> str:
+    """`get_daemon_down_fix` for an agent to run: signed out, its own sign-in, then the chat's switch (`--manual` in
+    a chat whose switch is the researcher's, D7)."""
+    if not _is_sign_in_the_fix(reason):
+        return get_daemon_down_fix(reason, session_id)
+    if is_auto is None:
+        is_auto = session_id is None or is_auto_chat(session_id)
+    return rewrite_manual_flag(
+        f"{SIGN_IN_AGAIN_HINT}; then run `probe session state on{'' if is_auto else ' --manual'}`")
+
+
 def get_daemon_down_fix(reason: "str | None", session_id: "str | None" = None) -> str:
     """The fix for `reason` (`DAEMON_FIXES`); an unknown reason gets the restart's. `/probe on` for chat `session_id`
     when that brings it back (`can_probe_on_restart`); `DAEMON_WINDOWS_FIX` on Windows. (`get_daemon_fix` is the status
@@ -4694,11 +4754,18 @@ def describe_waiting_runs(names: "list[str]") -> str:
     """`2 waiting: "a", "b"`, or `NONE_WAITING`."""
     if not names:
         return NONE_WAITING
-    return "%d waiting: %s" % (len(names), ", ".join('"%s"' % name for name in names))
+    return "%d waiting: %s" % (len(names), quote_run_names(names))
+
+
+def quote_run_names(names: "list[str]") -> str:
+    """`"a", "b"`."""
+    return ", ".join('"%s"' % name for name in names)
 
 
 def make_daemon_down_line(reason: "str | None", names: "list[str]", session_id: "str | None" = None) -> str:
-    """The researcher's line while the Probe daemon is down (`DAEMON_STOPPED_TEXT`)."""
+    """The researcher's line while the Probe daemon is down (`DAEMON_STOPPED_TEXT`, `DAEMON_SIGNED_OUT_TEXT`)."""
+    if _is_sign_in_the_fix(reason):
+        return DAEMON_SIGNED_OUT_TEXT.format(reason=get_daemon_words(reason), waiting=describe_waiting_runs(names))
     return _drop_handback(DAEMON_STOPPED_TEXT).format(reason=get_daemon_words(reason),
                                                       waiting=describe_waiting_runs(names),
                                                       fix=get_daemon_down_fix(reason, session_id))
@@ -4733,7 +4800,11 @@ def make_daemon_down_footer(reason: "str | None", names: "list[str]", is_switche
 def make_daemon_down_agent_text(reason: "str | None", names: "list[str]", is_auto: bool,
                                 should_switch: "bool | None" = None, session_id: "str | None" = None) -> str:
     """The agent's text while the Probe daemon is down: switch itself in an auto chat that needs it (`should_switch`,
-    by default `is_auto`; D7: `is_auto and needs_person(...)`), wait in any other auto chat, tell in a manual one."""
+    by default `is_auto`; D7: `is_auto and needs_person(...)`), wait in any other auto chat, tell in a manual one. Signed out,
+    it signs in, in either."""
+    if _is_sign_in_the_fix(reason):
+        return DAEMON_SIGNED_OUT_AGENT.format(reason=get_daemon_words(reason), waiting=describe_waiting_runs(names),
+                                              fix=get_daemon_agent_fix(reason, session_id, is_auto))
     is_switched = is_auto if should_switch is None else is_auto and should_switch
     if is_switched:
         text = DAEMON_DOWN_AGENT_AUTO if names else DAEMON_DOWN_AGENT_AUTO_NONE_WAITING
@@ -4755,9 +4826,9 @@ def get_outage_agent_text(session_id: str, reason: "str | None" = None) -> "str 
 
 
 def make_daemon_down_banner(reason: "str | None", name: str, session_id: "str | None" = None) -> str:
-    """The boxed stderr banner for run `name`, waiting while the Probe daemon is down."""
+    """The boxed stderr banner for run `name`, waiting while the Probe daemon is down. Its chat's agent reads it."""
     body = _drop_handback(DAEMON_DOWN_BANNER_BODY).format(reason=get_daemon_words(reason), name=name,
-                                                          fix=get_daemon_down_fix(reason, session_id))
+                                                          fix=get_daemon_agent_fix(reason, session_id))
     return make_banner(DAEMON_DOWN_BANNER_TITLE, body)
 
 
@@ -5172,6 +5243,13 @@ def get_daemon_outage(session_id: str, state: "str | None" = None, now: "float |
     if reason == DAEMON_NOT_STARTED and not companion_key_held():
         return "unauthorized"
     return reason
+
+
+def is_signed_out_here(session_id: str) -> bool:
+    """Is this `on` chat with no worker on a computer with no key? None ever comes, whatever its start's grace: what
+    session start tells the person, told to the agent with the sign-in to run."""
+    status = daemon_status(session_id)
+    return status is not None and status[1] == DAEMON_NOT_STARTED and not companion_key_held()
 
 
 def needs_person(session_id: str, reason: "str | None") -> bool:
@@ -5710,6 +5788,127 @@ def get_waiting_names(session_id: str) -> "list[str]":
     return [str(entry.get("name") or entry["ref"]) for entry in read_waiting_runs(session_id)]
 
 
+#: Nobody files a chat's waiting runs once its switch is off or read. Its own agent can, in an auto chat (it moves the
+#: switch); else the person, from a terminal.
+LEFT_WAITING = ("{count} of this chat still {wait} on this computer for its project: {names}. Nobody files {them} while "
+                "Probe is {word}. ")
+LEFT_WAITING_AUTO = (
+    LEFT_WAITING + "Don't ask: file {them} yourself before you go on. Run `probe session state inline`, pick the project "
+    "that fits best from `probe project list` (create one only if none fits), run `probe session project set <project>`, "
+    "then `probe session state {back}`.")
+LEFT_WAITING_MANUAL = LEFT_WAITING + "To send {them}, run in a terminal: `{command}`."
+LEFT_WAITING_AGENT_MANUAL = (
+    "Runs of this chat are left waiting. Don't ask and don't switch: the switch is the researcher's. End your reply to "
+    "the researcher with this line, as written: \"{line}\""
+)
+
+
+def make_filing_command(session_id: str) -> str:
+    """What sends this chat's waiting runs, from any terminal, open or closed."""
+    return "probe session project set <project> --session " + session_id
+
+
+def should_agent_file(session_id: str) -> bool:
+    """Are the runs this chat's switch leaves waiting its agent's to file? In an auto chat, unless the person asked for
+    the move (`--manual`): then the switch is theirs, and so is the line. Nor once the chat has a project: what still
+    waits then is another account's (`is_op_unfiled`), which no command of this agent's files."""
+    move = load_agent_move(session_id)
+    return is_auto_chat(session_id) and not (move is not None and move["directed"]) and read_run_home(session_id) is None
+
+
+#: On a run's queued create: the chat's project (`get_session_home_mark`) found set for another Probe server or team.
+HOME_TRIED_KEY = "home_tried"
+
+
+def get_session_home_mark(record: "dict | None") -> "str | None":
+    """A chat's project record (`read_run_home`) as one comparable string, or None while unset: a drain that held a run
+    for it, and the rescue sweep, look again only once it changed (a project set for another server or team stays as
+    unusable as it was)."""
+    return None if record is None else json.dumps(record, sort_keys=True, default=str)
+
+
+def is_op_unfiled(op: dict, record: "dict | None") -> bool:
+    """Does a waiting run's queued create (`op`) have no project, and none coming: its chat has none (`record`), or one
+    found set for another Probe server or team? Any other run is on its way."""
+    if (op.get("create") or {}).get("project"):
+        return False
+    return record is None or op.get(HOME_TRIED_KEY) == get_session_home_mark(record)
+
+
+def find_unfiled_runs(session_id: str) -> "list[dict]":
+    """This chat's waiting runs that nothing sends until someone files them (`is_op_unfiled`)."""
+    record, unfiled = read_run_home(session_id), []
+    for entry in read_waiting_runs(session_id):
+        try:
+            is_unfiled = is_op_unfiled(json.loads(Path(entry["queue"], "ops", entry["op"]).read_text("utf-8")), record)
+        except (OSError, ValueError, AttributeError):  # unreadable: it waits as its chat does
+            is_unfiled = record is None
+        if is_unfiled:
+            unfiled.append(entry)
+    return unfiled
+
+
+def make_left_waiting_line(session_id: str, state: "str | None") -> "str | None":
+    """THE line for a chat whose switch is now `state` (off or read) while runs of it still wait for its project: its
+    agent's where the agent files them (`should_agent_file`), else the person's. None when none wait, all are on their
+    way (`find_unfiled_runs`) or the list can't be read. Never raises: the switch has moved."""
+    try:
+        if state not in (STATE_OFF, STATE_READ_ONLY):
+            return None
+        names = [str(entry.get("name") or entry["ref"]) for entry in find_unfiled_runs(session_id)]
+        if not names:
+            return None
+        is_one = len(names) == 1
+        text = LEFT_WAITING_AUTO if should_agent_file(session_id) else LEFT_WAITING_MANUAL
+        return text.format(count="1 run" if is_one else "%d runs" % len(names), wait="waits" if is_one else "wait",
+                           them="it" if is_one else "them", names=quote_run_names(names),
+                           word="off" if state == STATE_OFF else "read-only", back=state_label(state),
+                           command=make_filing_command(session_id))
+    except Exception:  # noqa: BLE001 -- a line never costs the move
+        return None
+
+
+def make_left_waiting_agent_text(session_id: str, line: str) -> str:
+    """`line` (`make_left_waiting_line`) as the chat's agent hears it: its own, or the person's to pass on."""
+    return line if should_agent_file(session_id) else LEFT_WAITING_AGENT_MANUAL.format(line=line)
+
+
+def _get_changed_at(session_id: str) -> "float | None":
+    """When the switch came to the state it holds: the same state written again (one typed `/probe off` seen in two
+    shapes) is no change."""
+    changed = None
+    for at, state in reversed(load_state_moves(session_id)):
+        if changed is not None and state != changed[1]:
+            break
+        changed = (at, state)
+    return changed[0] if changed else None
+
+
+def claim_left_waiting(session_id: str) -> "bool | None":
+    """Mark the line said for this change of the switch, and of whose it is; True for the first to say it, None when it
+    can't be marked."""
+    key = "left|%s|%s" % (_get_changed_at(session_id), "agent" if should_agent_file(session_id) else "person")
+    last = swap_waiting_told(session_id, key)
+    return None if last is None else last != key
+
+
+def take_left_waiting_text(session_id: str) -> "str | None":
+    """For a hook, when the switch may have moved with nobody told (the agent's own command, whose answer it reads as
+    data; its inline that ended; Probe staff lowered it): the agent's text once per switch change, "" when it was said, None
+    when no run is left waiting."""
+    line = make_left_waiting_line(session_id, session_state(session_id))
+    if line is None:
+        return None
+    return make_left_waiting_agent_text(session_id, line) if claim_left_waiting(session_id) else ""
+
+
+def is_chat_recording(session_id: str) -> bool:
+    """Does Probe still record this chat, as far as this computer can tell, so its waiting runs get a project by
+    themselves? On with its Probe daemon up, or inline and recorded now. False for off, read, closed or unknown."""
+    state = session_state(session_id)
+    if state == STATE_DAEMON:
+        return not is_read_only_seat() and get_daemon_outage(session_id, state) is None
+    return state == STATE_FULL and is_inline(session_id, state) and _is_recorded_now(session_id)
 def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "str | None" = None) -> bool:
     """May the AGENT make ambient writes in this session right now?
 
@@ -5746,7 +5945,7 @@ def is_agent_recording(session_id: str, state: "str | None" = None, profile: "st
 #: `probe session status`'s `next_step` for a daemon-profile `full` with no open inline stretch (anthrogen
 #: T15 D7b): no daemon records it and the agent may not, until inline opens. `_AUTO`: the chat is in auto.
 INLINE_NOT_OPEN = ("No daemon records this chat and inline was never opened, so your Probe writes are refused. "
-                   "Ask the researcher to type `/probe inline`.")
+                   "Ask, then run `probe session state inline --manual`.")
 INLINE_NOT_OPEN_AUTO = ("No daemon records this chat and inline was never opened, so your Probe writes are "
                         "refused. Run `probe session state inline`.")
 
@@ -6399,19 +6598,21 @@ def get_moved_by_path(session_id: str) -> Path:
     return sessions_dir() / (session_id + MOVED_BY_SUFFIX)
 
 
-def save_agent_move(session_id: str, state: str, now: "float | None" = None, *, is_auto: bool = False) -> bool:
+def save_agent_move(session_id: str, state: str, now: "float | None" = None, *, is_auto: bool = False,
+                    is_directed: bool = False) -> bool:
     """Record that the agent moved this chat to `state` (a stored state, or MOVED_TO_INLINE) just now.
     `is_auto`: the chat was in auto (`is_auto_chat`), so it stays there, and the Stop hook says nothing
-    (the agent's own line says it)."""
+    (the agent's own line says it). `is_directed`: the person asked for exactly this (`--manual`)."""
     if not valid_session_id(session_id) or state not in STATES + (MOVED_TO_INLINE,):
         return False
     stamp = {"by": MOVED_BY_AGENT, "at": time.time() if now is None else now, "state": state, "told": is_auto,
-             "auto": is_auto}
+             "auto": is_auto, "directed": is_directed}
     return _publish_atomically(get_moved_by_path(session_id), json.dumps(stamp) + "\n")
 
 
 def load_agent_move(session_id: str) -> "dict | None":
-    """`{"state", "at", "told"}` while the agent's move still stands, else None."""
+    """`{"state", "at", "told", "auto", "directed"}` while the agent's move still stands, else None. An older client's
+    stamp says no `directed`: False."""
     if not valid_session_id(session_id):
         return None
     try:
@@ -6427,7 +6628,8 @@ def load_agent_move(session_id: str) -> "dict | None":
     stands = is_inline(session_id, current) if target == MOVED_TO_INLINE else current == target
     if not stands:
         return None
-    return {"state": target, "at": at, "told": stamp.get("told") is True, "auto": stamp.get("auto") is True}
+    return {"state": target, "at": at, "told": stamp.get("told") is True, "auto": stamp.get("auto") is True,
+            "directed": stamp.get("directed") is True}
 
 
 def is_auto_chat(session_id: str, config: "dict | None" = None) -> bool:
@@ -6639,7 +6841,8 @@ def set_state_by_agent(session_id: str, state: str, *, is_directed: bool) -> "tu
     """The agent's own move of this chat's switch to `state` (a stored state), decided and written under
     the chat's lock, so a `/probe` the researcher types at the same moment is never overwritten: it runs
     when the person asked (`is_directed`) or the chat is in auto (`is_auto_chat`, read inside the lock).
-    `(moved, is_auto)`; the stamp (`save_agent_move`) is written with the state STORED, so a move a spent
+    `(moved, is_auto)`. The state the person asked for stays theirs when the agent sets it again with no flag. The stamp
+    (`save_agent_move`) is written with the state STORED, so a move a spent
     allowance put inline still stands as the agent's (`load_agent_move`) and its next move runs too."""
     if not valid_session_id(session_id) or state not in STATES:
         return (False, False)
@@ -6647,10 +6850,13 @@ def set_state_by_agent(session_id: str, state: str, *, is_directed: bool) -> "tu
         is_auto = is_auto_chat(session_id)
         if not (is_auto or is_directed):
             return (False, False)
+        before = load_agent_move(session_id)
         stored = _set_session_state_locked(session_id, state, None, explicit=True)
         if stored is None:
             return (False, is_auto)
-        save_agent_move(session_id, _get_move_stamp(session_id, stored), is_auto=is_auto)
+        moved = _get_move_stamp(session_id, stored)
+        is_still_theirs = before is not None and before["directed"] and before["state"] == moved
+        save_agent_move(session_id, moved, is_auto=is_auto, is_directed=is_directed or is_still_theirs)
     return (True, is_auto)
 
 
@@ -7387,7 +7593,7 @@ def switch_to_inline(session_id: str, now: "float | None" = None, *, is_agent: b
         if moved and not is_own and not _keep_inline(session_id):
             return False
         if moved and is_agent:
-            save_agent_move(session_id, MOVED_TO_INLINE, is_auto=is_auto)
+            save_agent_move(session_id, MOVED_TO_INLINE, is_auto=is_auto, is_directed=is_directed)
         elif moved:
             _hand_switch_to_researcher(session_id)
     return moved
@@ -7606,7 +7812,8 @@ def inline_on_budget(session_id: str, expected_state: str, now: "float | None" =
             return False
         if not was_default and move is not None and move["auto"]:
             # The agent's `read` stays its `read`; its daemon `on` is now its chat, inline.
-            save_agent_move(session_id, move["state"] if target == expected_state else MOVED_TO_INLINE, is_auto=True)
+            save_agent_move(session_id, move["state"] if target == expected_state else MOVED_TO_INLINE, is_auto=True,
+                            is_directed=move["directed"])
         return True
 
 
@@ -8507,7 +8714,7 @@ DAEMON_REASON_FIXES = {
     "expired": "see probe doctor",
     "gateway": "check the network, then see probe doctor",
     "budget": "see probe doctor",
-    "unauthorized": DAEMON_HINT,
+    "unauthorized": "ask your agent to sign in to Probe",
     "error": "see probe doctor",
     "disk_full": "free some disk space",
     DAEMON_SERVICE_DOWN: "run probe service start",

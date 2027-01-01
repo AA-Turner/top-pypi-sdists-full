@@ -469,37 +469,20 @@ def rescue(directory: str) -> int:
 
 def _find_landable_waiting_queues() -> set:
     """The queues of runs waiting for their chat's project (`<sid>.waiting`, daemon-files-runs B4) whose chat has one
-    now that no drain has tried for them: a drain lands them. One a drain found set for another Probe server or team
-    (`HOME_TRIED_KEY` on the run's create) asks for none until the chat's project changes; an offline run's
-    (`offline: true`) waits for `probe sync` (P25). A listing of the sessions folder, one read per chat with a waiting
-    run, and one per waiting create once its chat has a project."""
+    now that no drain has tried for them, or whose project is in their create: a drain lands them. One a drain found
+    set for another Probe server or team asks for none until the chat's project changes
+    (`session_marker.find_unfiled_runs`); an offline run's (`offline: true`) waits for `probe sync` (P25). A listing of
+    the sessions folder, and one read per chat with a waiting run and per waiting create."""
     from ... import session_marker
-    from ..ops.waiting_creates import get_session_home_mark
 
     queues: set = set()
     for session_id in session_marker.list_waiting_sessions():
         if not session_marker.prune_waiting_runs(session_id):  # every run of it landed or went: the list goes
             continue
-        runs = [entry for entry in session_marker.read_waiting_runs(session_id) if not entry.get("offline")]
-        mark = get_session_home_mark(session_marker.read_run_home(session_id)) if runs else None
-        if mark is not None:
-            queues |= {str(entry["queue"]) for entry in runs if entry.get("queue") and _get_home_tried(entry) != mark}
+        unfiled = session_marker.find_unfiled_runs(session_id)
+        queues |= {str(entry["queue"]) for entry in session_marker.read_waiting_runs(session_id)
+                   if not entry.get("offline") and entry not in unfiled}
     return queues
-
-
-def _get_home_tried(entry: dict) -> "str | None":
-    """The chat's project a drain last found set for another server or team for this waiting run (`HOME_TRIED_KEY` on
-    its queued create), or None."""
-    import json
-
-    from ..ops.ops import HOME_TRIED_KEY
-
-    try:
-        op = json.loads((Path(str(entry["queue"])) / "ops" / str(entry["op"])).read_text())
-    except (OSError, ValueError, KeyError):
-        return None
-    tried = op.get(HOME_TRIED_KEY) if isinstance(op, dict) else None
-    return tried if isinstance(tried, str) else None
 
 
 def _rescue_waiting_runs() -> bool:

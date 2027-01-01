@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -9,6 +9,7 @@ import re
 
 from lib.core.agent import agent
 from lib.core.common import arrayizeValue
+from lib.core.common import Backend
 from lib.core.common import getLimitRange
 from lib.core.common import isInferenceAvailable
 from lib.core.common import isNoneValue
@@ -30,7 +31,9 @@ from lib.core.enums import EXPECTED
 from lib.core.enums import PAYLOAD
 from lib.core.exception import SqlmapNoneDataException
 from lib.core.settings import CURRENT_DB
+from lib.core.settings import CURRENT_USER
 from lib.request import inject
+from lib.utils.safe2bin import safechardecode
 from plugins.generic.enumeration import Enumeration as GenericEnumeration
 from thirdparty import six
 
@@ -44,8 +47,11 @@ class Enumeration(GenericEnumeration):
         users = []
         areAdmins = set()
 
+        if conf.user == CURRENT_USER:
+            conf.user = safechardecode(self.getCurrentUser())
+
         if conf.user:
-            users = [conf.user]
+            users = conf.user.split(',')
         elif not len(kb.data.cachedUsers):
             users = self.getUsers()
         else:
@@ -57,7 +63,7 @@ class Enumeration(GenericEnumeration):
             if user is None:
                 continue
 
-            isDba = self.isDba(user)
+            isDba = self.isDba(user if conf.user else safechardecode(user))  # Note: e.g. fetched 'NT AUTHORITY\\SYSTEM'
 
             if isDba is True:
                 areAdmins.add(user)
@@ -86,7 +92,7 @@ class Enumeration(GenericEnumeration):
         dbs = [_ for _ in dbs if _]
 
         infoMsg = "fetching tables for database"
-        infoMsg += "%s: %s" % ("s" if len(dbs) > 1 else "", ", ".join(db if isinstance(db, six.string_types) else db[0] for db in sorted(dbs)))
+        infoMsg += "%s: '%s'" % ("s" if len(dbs) > 1 else "", ", ".join(db if isinstance(db, six.string_types) else db[0] for db in sorted(dbs)))
         logger.info(infoMsg)
 
         rootQuery = queries[DBMS.MSSQL].tables
@@ -98,12 +104,12 @@ class Enumeration(GenericEnumeration):
                     singleTimeLogMessage(infoMsg)
                     continue
 
-                if conf.exclude and re.search(conf.exclude, db, re.I) is not None:
+                if conf.exclude and re.search(conf.exclude, unsafeSQLIdentificatorNaming(db), re.I) is not None:
                     infoMsg = "skipping database '%s'" % db
                     singleTimeLogMessage(infoMsg)
                     continue
 
-                for query in (rootQuery.inband.query, rootQuery.inband.query2, rootQuery.inband.query3):
+                for query in (rootQuery.inband.query, rootQuery.inband.query2, rootQuery.inband.query3, rootQuery.inband.query4):
                     query = query.replace("%s", db)
                     value = inject.getValue(query, blind=False, time=False)
                     if not isNoneValue(value):
@@ -114,6 +120,10 @@ class Enumeration(GenericEnumeration):
                     value = [safeSQLIdentificatorNaming(unArrayizeValue(_), True) for _ in value]
                     kb.data.cachedTables[db] = value
 
+                    if conf.getComments:
+                        for table in value:
+                            self._showTableComment(db, table, blind=False, time=False)
+
         if not kb.data.cachedTables and isInferenceAvailable() and not conf.direct:
             for db in dbs:
                 if conf.excludeSysDbs and unsafeSQLIdentificatorNaming(db) in self.excludeDbsList:
@@ -121,7 +131,7 @@ class Enumeration(GenericEnumeration):
                     singleTimeLogMessage(infoMsg)
                     continue
 
-                if conf.exclude and re.search(conf.exclude, db, re.I) is not None:
+                if conf.exclude and re.search(conf.exclude, unsafeSQLIdentificatorNaming(db), re.I) is not None:
                     infoMsg = "skipping database '%s'" % db
                     singleTimeLogMessage(infoMsg)
                     continue
@@ -130,7 +140,7 @@ class Enumeration(GenericEnumeration):
                 infoMsg += "database '%s'" % db
                 logger.info(infoMsg)
 
-                for query in (rootQuery.blind.count, rootQuery.blind.count2, rootQuery.blind.count3):
+                for query in (rootQuery.blind.count, rootQuery.blind.count2, rootQuery.blind.count3, rootQuery.blind.count4):
                     _ = query.replace("%s", db)
                     count = inject.getValue(_, union=False, error=False, expected=EXPECTED.INT, charsetType=CHARSET_TYPE.DIGITS)
                     if not isNoneValue(count):
@@ -146,7 +156,7 @@ class Enumeration(GenericEnumeration):
                 tables = []
 
                 for index in xrange(int(count)):
-                    _ = safeStringFormat((rootQuery.blind.query if query == rootQuery.blind.count else rootQuery.blind.query2 if query == rootQuery.blind.count2 else rootQuery.blind.query3).replace("%s", db), index)
+                    _ = safeStringFormat((rootQuery.blind.query if query == rootQuery.blind.count else rootQuery.blind.query2 if query == rootQuery.blind.count2 else rootQuery.blind.query3 if query == rootQuery.blind.count3 else rootQuery.blind.query4).replace("%s", db), index)
 
                     table = inject.getValue(_, union=False, error=False)
                     if not isNoneValue(table):
@@ -156,6 +166,10 @@ class Enumeration(GenericEnumeration):
 
                 if tables:
                     kb.data.cachedTables[db] = tables
+
+                    if conf.getComments:
+                        for table in tables:
+                            self._showTableComment(db, table, union=False, error=False)
                 else:
                     warnMsg = "unable to retrieve the tables "
                     warnMsg += "for database '%s'" % db
@@ -166,7 +180,7 @@ class Enumeration(GenericEnumeration):
             raise SqlmapNoneDataException(errMsg)
         else:
             for db, tables in kb.data.cachedTables.items():
-                kb.data.cachedTables[db] = sorted(tables) if tables else tables
+                kb.data.cachedTables[db] = sorted(_ for _ in tables if not conf.exclude or re.search(conf.exclude, unsafeSQLIdentificatorNaming(_), re.I) is None) if tables else tables
 
         return kb.data.cachedTables
 
@@ -174,6 +188,7 @@ class Enumeration(GenericEnumeration):
         foundTbls = {}
         tblList = conf.tbl.split(',')
         rootQuery = queries[DBMS.MSSQL].search_table
+        legacy = Backend.isVersionWithin(("2000",))  # Note: no schemas (i.e. sys.schemas) there
         tblCond = rootQuery.inband.condition
         tblConsider, tblCondParam = self.likeOrExact("table")
 
@@ -201,7 +216,7 @@ class Enumeration(GenericEnumeration):
             logger.info(infoMsg)
 
             tblQuery = "%s%s" % (tblCond, tblCondParam)
-            tblQuery = tblQuery % unsafeSQLIdentificatorNaming(tbl)
+            tblQuery = tblQuery % unsafeSQLIdentificatorNaming(tbl).replace("'", "''")
 
             for db in foundTbls.keys():
                 db = safeSQLIdentificatorNaming(db)
@@ -211,14 +226,14 @@ class Enumeration(GenericEnumeration):
                     singleTimeLogMessage(infoMsg)
                     continue
 
-                if conf.exclude and re.search(conf.exclude, db, re.I) is not None:
+                if conf.exclude and re.search(conf.exclude, unsafeSQLIdentificatorNaming(db), re.I) is not None:
                     infoMsg = "skipping database '%s'" % db
                     singleTimeLogMessage(infoMsg)
                     continue
 
                 if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
-                    query = rootQuery.inband.query.replace("%s", db)
-                    query += tblQuery
+                    query = (rootQuery.inband.query2 if legacy else rootQuery.inband.query).replace("%s", db)
+                    query += tblQuery.replace("[DB]", db)
                     values = inject.getValue(query, blind=False, time=False)
 
                     if not isNoneValue(values):
@@ -229,7 +244,7 @@ class Enumeration(GenericEnumeration):
                             if foundTbl is None:
                                 continue
 
-                            foundTbls[db].append(foundTbl)
+                            foundTbls[db].append(safeSQLIdentificatorNaming(unArrayizeValue(foundTbl), True))
                 else:
                     infoMsg = "fetching number of table"
                     if tblConsider == "1":
@@ -239,7 +254,7 @@ class Enumeration(GenericEnumeration):
 
                     query = rootQuery.blind.count
                     query = query.replace("%s", db)
-                    query += " AND %s" % tblQuery
+                    query += " AND %s" % tblQuery.replace("[DB]", db)
                     count = inject.getValue(query, union=False, error=False, expected=EXPECTED.INT, charsetType=CHARSET_TYPE.DIGITS)
 
                     if not isNumPosStrValue(count):
@@ -255,13 +270,18 @@ class Enumeration(GenericEnumeration):
                     indexRange = getLimitRange(count)
 
                     for index in indexRange:
-                        query = rootQuery.blind.query
+                        query = rootQuery.blind.query2 if legacy else rootQuery.blind.query
                         query = query.replace("%s", db)
-                        query += " AND %s" % tblQuery
-                        query = agent.limitQuery(index, query, tblCond)
-                        tbl = inject.getValue(query, union=False, error=False)
-                        kb.hintValue = tbl
-                        foundTbls[db].append(tbl)
+                        query += " AND %s" % tblQuery.replace("[DB]", db)
+                        field = query[len("SELECT "):query.index(" FROM ")]
+                        query = agent.limitQuery(index, query, field, field)
+                        foundTbl = inject.getValue(query, union=False, error=False)
+                        kb.hintValue = foundTbl
+
+                        if isNoneValue(foundTbl):
+                            continue
+
+                        foundTbls[db].append(safeSQLIdentificatorNaming(foundTbl, True))
 
         for db, tbls in list(foundTbls.items()):
             if len(tbls) == 0:
@@ -277,6 +297,7 @@ class Enumeration(GenericEnumeration):
 
     def searchColumn(self):
         rootQuery = queries[DBMS.MSSQL].search_column
+        legacy = Backend.isVersionWithin(("2000",))  # Note: no schemas (i.e. sys.schemas) there
         foundCols = {}
         dbs = {}
         whereTblsQuery = ""
@@ -321,7 +342,7 @@ class Enumeration(GenericEnumeration):
 
             if conf.tbl:
                 _ = conf.tbl.split(',')
-                whereTblsQuery = " AND (" + " OR ".join("%s = '%s'" % (tblCond, unsafeSQLIdentificatorNaming(tbl)) for tbl in _) + ")"
+                whereTblsQuery = " AND (" + " OR ".join("%s = '%s'" % (tblCond, unsafeSQLIdentificatorNaming(tbl).replace("'", "''")) for tbl in _) + ")"
                 infoMsgTbl = " for table%s '%s'" % ("s" if len(_) > 1 else "", ", ".join(tbl for tbl in _))
 
             if conf.db == CURRENT_DB:
@@ -338,7 +359,7 @@ class Enumeration(GenericEnumeration):
             logger.info("%s%s%s" % (infoMsg, infoMsgTbl, infoMsgDb))
 
             colQuery = "%s%s" % (colCond, colCondParam)
-            colQuery = colQuery % unsafeSQLIdentificatorNaming(column)
+            colQuery = colQuery % unsafeSQLIdentificatorNaming(column).replace("'", "''")
 
             for db in (_ for _ in dbs if _):
                 db = safeSQLIdentificatorNaming(db)
@@ -346,11 +367,11 @@ class Enumeration(GenericEnumeration):
                 if conf.excludeSysDbs and unsafeSQLIdentificatorNaming(db) in self.excludeDbsList:
                     continue
 
-                if conf.exclude and re.search(conf.exclude, db, re.I) is not None:
+                if conf.exclude and re.search(conf.exclude, unsafeSQLIdentificatorNaming(db), re.I) is not None:
                     continue
 
                 if any(isTechniqueAvailable(_) for _ in (PAYLOAD.TECHNIQUE.UNION, PAYLOAD.TECHNIQUE.ERROR, PAYLOAD.TECHNIQUE.QUERY)) or conf.direct:
-                    query = rootQuery.inband.query % (db, db, db, db, db, db)
+                    query = (rootQuery.inband.query2 if legacy else rootQuery.inband.query).replace("%s", db)
                     query += " AND %s" % colQuery.replace("[DB]", db)
                     query += whereTblsQuery.replace("[DB]", db)
                     values = inject.getValue(query, blind=False, time=False)
@@ -414,13 +435,16 @@ class Enumeration(GenericEnumeration):
                     indexRange = getLimitRange(count)
 
                     for index in indexRange:
-                        query = rootQuery.blind.query
-                        query = query % (db, db, db, db, db, db)
+                        query = (rootQuery.blind.query2 if legacy else rootQuery.blind.query).replace("%s", db)
                         query += " AND %s" % colQuery.replace("[DB]", db)
                         query += whereTblsQuery.replace("[DB]", db)
-                        query = agent.limitQuery(index, query, colCond.replace("[DB]", db))
+                        field = query[len("SELECT "):query.index(" FROM ")]
+                        query = agent.limitQuery(index, query, field, field)
                         tbl = inject.getValue(query, union=False, error=False)
                         kb.hintValue = tbl
+
+                        if isNoneValue(tbl):
+                            continue
 
                         tbl = safeSQLIdentificatorNaming(tbl, True)
 
@@ -442,5 +466,10 @@ class Enumeration(GenericEnumeration):
 
                         foundCols[column][db].append(tbl)
 
-        conf.dumper.dbColumns(foundCols, colConsider, dbs)
-        self.dumpFoundColumn(dbs, foundCols, colConsider)
+        if any(dbs.values()):
+            conf.dumper.dbColumns(foundCols, colConsider, dbs)
+            self.dumpFoundColumn(dbs, foundCols, colConsider)
+        else:
+            warnMsg = "no databases have tables containing any of the "
+            warnMsg += "provided columns"
+            logger.warning(warnMsg)

@@ -9,20 +9,6 @@ pub(super) fn px_to_pt(px: f32, dpi: f32) -> f32 {
     px * 72.0 / dpi
 }
 
-/// Raster size for a page given the `output_dpi` option.
-///
-/// When `output_dpi == 0` the native page resolution is kept. The raster is
-/// embedded in the page's native orientation (render it with
-/// [`RenderSize::native_options`]); the page's `/Rotate` entry turns it.
-pub(super) fn render_size(page: &DjVuPage, output_dpi: u32) -> RenderSize {
-    let native_dpi = page.dpi().max(1) as f32;
-    // PDF never upscales: a zero or above-native target DPI keeps native pixels.
-    if output_dpi == 0 || output_dpi as f32 >= native_dpi {
-        return RenderSize::at_scale(page, 1.0);
-    }
-    RenderSize::at_dpi(page, output_dpi as f32)
-}
-
 /// The PDF `/Rotate` angle (clockwise degrees) for a page's INFO rotation.
 pub(super) fn pdf_rotate(rotation: Rotation) -> u16 {
     match rotation {
@@ -77,8 +63,13 @@ pub(super) struct RenderedPage {
 ///
 /// This is the expensive step (pixel render, JPEG encode, JB2 decode, deflate)
 /// and can safely run in parallel across pages.
+///
+/// `size` is the raster size of the page for the export's output DPI. The
+/// raster is embedded in the page's native orientation (it is rendered with
+/// [`RenderSize::native_options`]); the page's `/Rotate` entry turns it.
 pub(super) fn render_page_data(
     page: &DjVuPage,
+    size: RenderSize,
     opts: &PdfOptions,
 ) -> Result<RenderedPage, PdfError> {
     let pw = page.width() as u32;
@@ -111,7 +102,6 @@ pub(super) fn render_page_data(
         }
         (Some(encode_img0_body(&rgb, rw, rh, opts)), layers)
     } else {
-        let size = render_size(page, opts.output_dpi);
         let (rw, rh) = size.native;
         // The render pipeline derives the IW44 decode scale from `width` (see
         // `RenderOptions::decode_scale`) (#377). The raster stays in native
@@ -192,13 +182,13 @@ pub(super) fn collect_link_annot_bodies(page: &DjVuPage, dpi: f32, pt_h: f32) ->
         .iter()
         .filter_map(|link| {
             let rect = shape_to_pdf_rect(&link.shape, dpi, pt_h)?;
-            let url_escaped = pdf_escape_string(&link.url);
+            let uri = pdf_uri_string(&link.url);
             Some(
                 format!(
                     "<< /Type /Annot /Subtype /Link\n\
                        /Rect [{:.4} {:.4} {:.4} {:.4}]\n\
                        /Border [0 0 0]\n\
-                       /A << /S /URI /URI ({url_escaped}) >> >>",
+                       /A << /S /URI /URI {uri} >> >>",
                     rect.0, rect.1, rect.2, rect.3
                 )
                 .into_bytes(),
@@ -326,9 +316,11 @@ pub(super) fn shape_to_pdf_rect(
     _pt_h: f32,
 ) -> Option<(f32, f32, f32, f32)> {
     let r = crate::export_common::shape_bbox(shape)?;
+    // The origin is signed and the size unsigned: add them in `i64`. A link
+    // that starts at a negative coordinate keeps it; PDF allows that.
     let x1 = px_to_pt(r.x as f32, dpi);
     let y1 = px_to_pt(r.y as f32, dpi);
-    let x2 = px_to_pt((r.x + r.width) as f32, dpi);
-    let y2 = px_to_pt((r.y + r.height) as f32, dpi);
+    let x2 = px_to_pt((i64::from(r.x) + i64::from(r.width)) as f32, dpi);
+    let y2 = px_to_pt((i64::from(r.y) + i64::from(r.height)) as f32, dpi);
     Some((x1, y1, x2, y2))
 }

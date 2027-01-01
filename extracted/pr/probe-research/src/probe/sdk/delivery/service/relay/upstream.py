@@ -119,8 +119,8 @@ def get_failure_kind(exc: Exception) -> str:
 
 def _get_proxy_mounts(env: dict) -> dict:
     """httpx's mounts for `env`'s proxy variables, as httpx reads its own environment
-    (`httpx._utils.get_environment_proxies`, by `relay.get_env_proxies`), NO_PROXY hosts going direct."""
-    from probe.sdk.delivery.transport.relay import get_env_proxies
+    (`httpx._utils.get_environment_proxies`, by `tls.route.get_env_proxies`), NO_PROXY hosts going direct."""
+    from probe.foundation.tls.route import get_env_proxies
 
     proxies = get_env_proxies(env)
     mounts: dict[str, str | None] = {}

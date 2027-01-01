@@ -5,7 +5,7 @@ The Python twin of ``native/examples/wfmgen_data_source_demo.c``. A message
 is split into ``data_len``-bit frames, ONE chunk per frame, each with a
 CRC-16 over its own chunk -- not one frame cycled. The last chunk is short,
 so it is padded from ``fill``, and the run's length is the frames', derived
-rather than given (docs/design/payload-data-source.md).
+rather than given (docs/design/frames.md).
 
 ``wfmgen --data FIELD`` (or ``--data-from-file PATH``, ``-`` for stdin) and a
 scene's ``"data"`` reach the same C member; Python's ``data=`` takes the
@@ -29,6 +29,7 @@ Run: python src/doppler/examples/wfmgen_data_source_demo.py
 import numpy as np
 
 from doppler.cvt import bytes_to_bin
+from doppler.mpsk import mpsk_demap
 from doppler.wfm import STAGE_CRC16, Composer, FrameDesc, Segment
 
 message = b"a payload drawn from a data source, frame by frame"
@@ -66,7 +67,6 @@ def check(ok: bool, what: str) -> None:
 
 
 FRAME = d.nbits  # the layout's length: data, then a CRC-16 over it
-OFF = d.field_off(d.field_index("payload"))  # where the chunk starts
 frames = math.ceil(bits.size / PAYLOAD)
 check(
     x.size == frames * FRAME * SPS,
@@ -74,25 +74,22 @@ check(
 )
 
 # BPSK at the symbol centre: bit 1 is -1.
-rx = (x[SPS // 2 :: SPS].real < 0).astype(np.uint8)
+rx = mpsk_demap(x[SPS // 2 :: SPS], m=2)
 pad = frames * PAYLOAD - bits.size  # the spare bits of the last frame
 fill = np.tile(np.array([0, 1], np.uint8), pad)[:pad]
 sent = np.concatenate([bits, fill])
-for f in range(frames):
-    frame = rx[f * FRAME : (f + 1) * FRAME]
+# These frames have no sync word, and the first begins with the first bit, so
+# each is the next FRAME bits. FrameReader needs a sync word to find frames.
+for f, frame in enumerate(rx.reshape(-1, FRAME)):
     chunk = sent[f * PAYLOAD : (f + 1) * PAYLOAD]
-    # The description that built the frame also reads it back: `deframe`
-    # hands the corrected frame, `check` the CRC verdict -- no field offsets
-    # written twice.
-    back = d.deframe(frame)
+    # The description that built the frame also reads it back.
     check(
-        np.array_equal(back[OFF : OFF + PAYLOAD], chunk),
+        np.array_equal(d.read_field_bits(frame, "payload"), chunk),
         f"1. frame {f} carries chunk {f}",
     )
     check(d.check(frame).passed == 1, f"2. frame {f}'s CRC covers its chunk")
-last = (frames - 1) * FRAME + OFF + PAYLOAD
 check(
-    np.array_equal(rx[last - pad : last], fill),
+    np.array_equal(d.read_field_bits(frame, "payload")[-pad:], fill),
     f"1. the last frame's {pad} spare bits are the fill",
 )
 print("all checks passed")

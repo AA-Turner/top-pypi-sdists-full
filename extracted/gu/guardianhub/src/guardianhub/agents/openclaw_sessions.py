@@ -128,7 +128,7 @@ async def stop_sessions(tenant: str, session: str, why: str, client: Any = None)
         return [{"key": s["key"], "state": s["state"]} for sessions in found.values() for s in sessions]
     if client is None:
         from guardianhub.clients.gateway_interrogator_spark import GatewayInterrogatorSpark
-        client = GatewayInterrogatorSpark()
+        client = GatewayInterrogatorSpark(tenant)
     try:
         registered = await client.register_self_with_gateway()
         if not (registered or {}).get("ok"):

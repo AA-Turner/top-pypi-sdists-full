@@ -1,0 +1,44 @@
+[project]
+name = "omega-cognitive-kernel"
+dynamic = ["version"]
+description = "Python bindings for omega-cognitive-kernel: Online strategy-patch runtime with audit and rollback"
+readme = "PYTHON_README.md"
+license = {text = "MIT OR Apache-2.0"}
+authors = [{name = "Omega Core Contributors"}]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.10"
+keywords = ["cognitive", "agent", "runtime", "patch", "adaptive", "ai"]
+
+[project.urls]
+Homepage = "https://github.com/4jb5nkddkb-dot/omega-cognitive-kernel"
+Repository = "https://github.com/4jb5nkddkb-dot/omega-cognitive-kernel"
+Changelog = "https://github.com/4jb5nkddkb-dot/omega-cognitive-kernel/blob/main/CHANGELOG.md"
+Issues = "https://github.com/4jb5nkddkb-dot/omega-cognitive-kernel/issues"
+[tool.maturin]
+features = ["pyo3/extension-module"]
+compatibility = "manylinux2014"
+skip-audit = true
+include = [
+    { path = "omega_cognitive_kernel_python.pyi", format = "sdist" },
+    { path = "py.typed", format = "sdist" },
+]
+manifest-path = "bindings/python/Cargo.toml"
+
+[build-system]
+requires = ["maturin>=1.4,<2.0"]
+build-backend = "maturin"

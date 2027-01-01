@@ -103,7 +103,7 @@ class PapersMixin:
         ``ValueError`` before any request. ``reason`` (1-2 sentences, in the
         writer's own words) says why the two are linked; a re-add with a reason
         replaces the stored one, a re-add without one keeps it. The same link
-        is a lineage edge: ``add_edge`` with ``project`` ends and relation
+        is a lineage relation: ``add_relation`` with ``project`` ends and relation
         ``references`` writes it too. ``can_queue``: a send Probe did not answer is queued (`Client.write`,
         outbox T9.13).
         """

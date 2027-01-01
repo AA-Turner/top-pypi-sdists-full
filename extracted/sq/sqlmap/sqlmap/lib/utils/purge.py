@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -35,7 +35,7 @@ def purge(directory):
 
     for rootpath, directories, filenames in os.walk(directory):
         dirpaths.extend(os.path.abspath(os.path.join(rootpath, _)) for _ in directories)
-        filepaths.extend(os.path.abspath(os.path.join(rootpath, _)) for _ in filenames)
+        filepaths.extend(os.path.abspath(os.path.join(rootpath, _)) for _ in filenames if not os.path.islink(os.path.join(rootpath, _)))  # Note: links are only removed (their targets are not ours)
 
     logger.debug("changing file attributes")
     for filepath in filepaths:

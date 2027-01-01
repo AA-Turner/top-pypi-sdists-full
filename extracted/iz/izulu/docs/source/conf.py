@@ -10,7 +10,7 @@ from importlib import metadata
 project = "izulu"
 author = "Dima Burmistrov"
 copyright = "2023-%Y, " + author
-# -- setuptools_scm ----------------------------------------------------------
+# -- Version -----------------------------------------------------------------
 version = metadata.version(project)
 release = ".".join(version.split(".")[:3])
 

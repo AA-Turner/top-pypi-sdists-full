@@ -6,9 +6,9 @@ from datetime import datetime
 from typing import Annotated, ClassVar
 from uuid import UUID
 
-from ...compute import ClusterKind, QueueAuthMode, SchedulerKind
 from ..field_facts import FieldFacts, ValueType, Worked
 from ..records import Record
+from .vocabulary import ClusterKind, QueueAuthMode, SchedulerKind
 
 
 class Cluster(Record):
@@ -25,7 +25,14 @@ class Cluster(Record):
     provider: Annotated[str | None, FieldFacts("Provider", ValueType.CHOICE)] = None
     queue_scheduler: Annotated[SchedulerKind | None, FieldFacts("Queue", ValueType.CHOICE)] = None
     queue_endpoint: Annotated[str | None, FieldFacts("Queue address", ValueType.LINK)] = None
-    queue_auth_mode: Annotated[QueueAuthMode | None, FieldFacts("Queue sign-in", ValueType.CHOICE)] = None
-    node_count: Annotated[int | None, FieldFacts("Machines", ValueType.COUNT, home=Worked("app.compute.reads.reads:list_clusters"))] = None
+    queue_auth_mode: Annotated[
+        QueueAuthMode | None, FieldFacts("Queue sign-in", ValueType.CHOICE)
+    ] = None
+    machine_count: Annotated[
+        int | None,
+        FieldFacts(
+            "Machines", ValueType.COUNT, home=Worked("app.compute.reads.reads:list_clusters")
+        ),
+    ] = None
     first_seen_at: Annotated[datetime, FieldFacts("First seen", ValueType.TIME)]
     last_seen_at: Annotated[datetime, FieldFacts("Last heard", ValueType.TIME)]

@@ -5,10 +5,12 @@ import unittest
 
 import numpy as np
 import pymatgen.analysis.structure_matcher as sm
+import pytest
 from pymatgen.core.structure import Molecule
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from pyxtal import pyxtal
+from pyxtal.database.collection import Collection
 from pyxtal.lattice import Lattice
 from pyxtal.molecule import Orientation, pyxtal_molecule
 from pyxtal.symmetry import Group, Wyckoff_position
@@ -152,6 +154,25 @@ class TestMolecule(unittest.TestCase):
         assert len(m.get_orientations_in_wp(g[0])) == 1
         assert len(m.get_orientations_in_wp(g[1])) == 1
         assert len(m.get_orientations_in_wp(g[2])) == 1
+
+    def test_collection_unknown_lookup_after_hit(self):
+        h2o = pyxtal_molecule("H2O")
+        assert h2o.mol.formula == "H2 O1"
+        with pytest.raises(NameError):
+            pyxtal_molecule("Fe")
+
+        mol_coll = Collection("molecules")
+        assert mol_coll["H2O"].formula == "H2 O1"
+        with pytest.raises(NameError):
+            _ = mol_coll["Fe"]
+        assert mol_coll["CH4"].formula == "H4 C1"
+
+        cluster_coll = Collection("clusters")
+        assert cluster_coll["3"]["name"] == 3
+        with pytest.raises(NameError):
+            _ = cluster_coll["999999"]
+        with pytest.raises(NameError):
+            _ = cluster_coll["invalid"]
 
 
 class TestMolecular(unittest.TestCase):
@@ -306,6 +327,26 @@ class TestMolecular(unittest.TestCase):
         struc = pyxtal(molecular=True)
         struc.from_random(3, 61, ["Benzene"], [4])
         assert struc.valid
+
+    def test_special_sites_in_hexagonal_setting(self):
+        """Benzene (D6h) on the special positions of R-3 (148, hexagonal axes)."""
+        cases = [
+            (9, [["9d"]]),  # Z' = 1/2: inversion centre (-1)
+            (9, None),
+            (6, [["6c"]]),  # Z' = 1/3: three-fold axis (3)
+            (6, None),
+            (3, [["3a"]]),  # Z' = 1/6: rotoinversion axis (-3)
+            (3, None),
+        ]
+        for num_mols, site in cases:
+            with self.subTest(site=site):
+                struc = pyxtal(molecular=True)
+                struc.from_random(3, 148, ["Benzene"], [num_mols], sites=site)
+                assert struc.valid
+                if site is not None:
+                    assert [[s.wp.get_label() for s in struc.mol_sites]] == site
+                sga = SpacegroupAnalyzer(struc.to_pymatgen(), symprec=1e-2)
+                assert sga.get_space_group_number() == 148
 
 if __name__ == "__main__":
     unittest.main()

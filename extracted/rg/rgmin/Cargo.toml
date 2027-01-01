@@ -1,0 +1,142 @@
+[package]
+name = "rgmin"
+version = "2.5.0"
+edition = "2024"
+rust-version = "1.91.1"
+license = "MIT"
+description = "Local first-order minimization and Riemannian steppers."
+repository = "https://github.com/OmniPotentRPC/rgmin"
+documentation = "https://rgmin.rgoswami.me/"
+readme = "README.md"
+exclude = [
+    "bench/",
+    "docs/orgmode/reference/public-api.org",
+    "docs/source/reference/public-api.rst",
+    "llms-full.txt",
+]
+keywords = ["optimization", "conjugate-gradient", "linesearch"]
+categories = ["science", "mathematics"]
+authors = ["Rohit Goswami <rgoswami@ieee.org>"]
+
+[lib]
+name = "rgmin"
+path = "src/lib.rs"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+default = ["simd"]
+capi = []
+conf = ["dep:rgconf", "dep:capnp"]
+par = ["dep:rayon"]
+simd = ["dep:multiversion"]
+highs = ["dep:highs", "dep:highs-sys"]
+slepc = ["dep:cc", "dep:pkg-config"]
+primme = ["dep:cc", "dep:pkg-config"]
+chase = ["dep:cc", "dep:pkg-config"]
+libkrylov = ["dep:cc", "dep:pkg-config"]
+# Off the default link line. The CI row named all-features lists every
+# other feature by name, so `--all-features` is not that row: this
+# dependency would otherwise be linked into the staticlib.
+readcon = ["dep:readcon-core"]
+descriptor = ["dep:rgdesc-core"]
+# rug is LGPL-3.0+ and its gmp-mpfr-sys builds GMP, MPFR and MPC from source
+# with autotools (m4, make, diffutils and a C compiler). The crate always
+# builds a staticlib and a cdylib. When `capi` is also enabled, including
+# under `--all-features`, the module is omitted so the static library does
+# not link GMP. `--all-features` is not a CI row.
+periodic-product = ["dep:rug"]
+
+[dependencies]
+# The 0.8 C ABI: family `eindir.objective`, minor 2, objective layout 3,
+# dlpk 0.1.5. Cargo keeps one copy per semver line, so the caret already
+# gives a graph one eindir-core and leaves out 0.9.0 and later. An exact
+# requirement would only stop a graph from resolving once another crate
+# asks for a later 0.8 release.
+eindir-core = { version = "0.8.1", features = ["capi"] }
+gauss-jacobi-quad = { version = "0.6.5", default-features = false, features = ["spectral"] }
+dlpk = { version = "0.1.5", features = ["ndarray"] }
+ndarray = "0.17"
+libm = "0.2.16"
+rgsafemath-core = "0.20.6"
+thiserror = "2"
+rand = "0.9"
+rayon = { version = "1.10", optional = true }
+multiversion = { version = "=0.9.0", optional = true }
+highs = { version = "2.1", optional = true }
+highs-sys = { version = "1.12", optional = true }
+readcon-core = { version = "0.27.4", optional = true }
+rgdesc-core = { version = "0.5.1", optional = true }
+rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
+capnp = { version = "0.20", optional = true }
+# The three schemas that `conf` reads have the same fields from 0.6 to 0.8, so
+# a host keeps the version its other crates ask for.
+rgconf = { version = "0.10.0", optional = true, features = ["capnp-wire"] }
+
+[dev-dependencies]
+approx = "0.5"
+minimage = "=0.3.5"
+rayon = "1.10"
+sha2 = "0.10"
+
+[build-dependencies]
+cc = { version = "1.2", optional = true }
+pkg-config = { version = "0.3", optional = true }
+
+[package.metadata.capi]
+min_version = "0.10.17"
+
+[package.metadata.capi.header]
+subdirectory = ""
+# The installed header is the hand-written include/rgmin.h, which the include
+# section below copies. cbindgen output is not installed: it exports the
+# internal HiGHS imports (undefined HighsInt) and wraps callbacks as Option_
+# structs.
+generation = false
+enabled = true
+emit_version_constants = false
+
+[package.metadata.capi.install.include]
+asset = [
+    { from = "include/**/*.h", to = "" },
+    { from = "include/**/*.hpp", to = "" },
+]
+
+[package.metadata.capi.pkg_config]
+name = "rgmin"
+filename = "rgmin"
+description = "Local first-order minimization C ABI"
+
+[package.metadata.capi.library]
+name = "rgmin"
+
+[[test]]
+name = "con_checkpoint"
+required-features = ["readcon"]
+
+[[example]]
+name = "compare_highs"
+required-features = ["highs"]
+
+[[example]]
+name = "ffi_throughput"
+required-features = ["capi"]
+
+[[example]]
+name = "strong_scale"
+required-features = ["par"]
+
+[[bench]]
+name = "stop_norm"
+harness = false
+
+[[bench]]
+name = "holonomic"
+harness = false
+
+[[bench]]
+name = "precon"
+harness = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

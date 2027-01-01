@@ -1,0 +1,253 @@
+[build-system]
+requires = ["setuptools>=77.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oncoref"
+dynamic = ["version"]
+description = "Curated cancer reference data: ontology, TMB, incidence/mortality, and expression"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    {name = "Alex Rubinsteyn", email = "alex.rubinsteyn@unc.edu"}
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=3,<4",
+    "numpy>=2,<3",
+    "pyarrow",
+    "openpyxl>=3.1",
+    "PyYAML",
+    "matplotlib",
+    "adjustText",
+    "matplotlib_venn>=1.0",
+    "filelock>=3.12",
+    "datacache>=1.42.3,<3",
+    "requests>=2.25"
+]
+
+[project.optional-dependencies]
+olfactory = ["h5py>=3"]
+quantitative = ["orfdata>=0.49.0,<1"]
+reports = ["reportlab>=4", "pypdf>=5", "Pillow", "xlrd>=2", "Markdown>=3.5"]
+genome = [
+    "pyensembl>=2.29.0",
+]
+dev = [
+    "h5py>=3",
+    "orfdata>=0.49.0,<1",
+    "reportlab>=4",
+    "pypdf>=5",
+    "Pillow",
+    "pytest",
+    "pytest-cov",
+    "pytest-xdist",
+    "ruff",
+    "ty>=1.1,<2",
+    "pandas-stubs>=3,<4",
+    "pyensembl>=2.29.0",
+]
+
+[project.scripts]
+oncoref = "oncoref.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/pirl-unc/oncoref"
+Documentation = "https://pirl-unc.github.io/oncoref/"
+Repository = "https://github.com/pirl-unc/oncoref"
+
+[tool.setuptools.dynamic]
+version = {attr = "oncoref.version.__version__"}
+
+[tool.setuptools]
+# Make the package-data list authoritative (see pirlygenes #5.3.0 wheel-bloat
+# regression): without this, VCS auto-discovery ships every git-tracked file
+# and ignores the exclude rules below.
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["oncoref*"]
+
+[tool.setuptools.package-data]
+# Small curated tables ship in the wheel. The heavy per-cohort expression
+# bundle (added in a later milestone) downloads on first access — never bundled.
+oncoref = [
+    "data/*.csv",
+    "data/*.csv.gz",
+    "data/*.yaml",
+    "data/*.json",
+    "data/species/*/*.csv",
+    "data/species/*/*.csv.gz",
+    "data/species/*/*.yaml",
+    "data/species/*/*.json",
+    "data/species/*/*.json.gz",
+    "data/hpa-cancer-sources.json",
+    "data/normal-cell-sources.json",
+    "data/reference-releases.json",
+    "data/curation-build.json",
+    "data/curation-build-receipt.json",
+    "data/cta-policy.json",
+    "data/cta-selection.json",
+    "data/target-selection.json",
+    "data/host-exposure.json",
+    "data/cta-rare-cell-screen.json",
+    "data/tcr-trial-evidence.json",
+    "data/gene-knowledge.json",
+    "data/gene-knowledge-updates.json",
+    "data/cancer-only-audit.json.gz",
+    "data/translation-qualification.json",
+    "data/transcript-selection.json",
+    "data/transcript-evidence.json",
+    "data/sequence-bundle.json",
+    "data/cta-finding-migrations.json",
+    "data/cta-selection-audit.json",
+    "data/cta-selection-audit-*.json.gz",
+    "data/protein-annotation-sources.json",
+    "data/cta-intake-identity-snapshot.json",
+    "data/cta-membership-paper-receipts.json",
+    "data/cta-literature-followup.json",
+    "data/normal-expression-literature.json",
+    "data/rare-cell-attribution-reviews.json",
+    "data/data-file-renames.json",
+    "data/nose-skin-reference.json",
+    "data/rna-ihc-calibration.json",
+    "data/human-737-tumor-observations.json",
+    "data/human-integrated-policy-preview.json",
+]
+
+[tool.setuptools.exclude-package-data]
+oncoref = [
+    "data/cancer-reference-expression/*",
+    "data/cancer-reference-expression-percentiles/*",
+    "data/cancer-reference-expression-percentiles-proteoform/*",
+    "data/cancer-reference-expression-representatives/*",
+    "data/cancer-reference-expression-within-sample-top5/*",
+    "data/cancer-reference-expression-within-sample-top5-proteoform/*",
+    "data/pan-cancer-expression.csv",
+    "data/hpa-cell-type-expression.csv",
+    "data/tcga-deconvolved-expression.csv.gz",
+    "data/subtype-deconvolved-expression.csv.gz",
+    "data/tumor-reference-expression-provenance.csv",
+    "data/translation-qualification.csv.gz",
+    "data/rna-protein-calibrations.csv.gz",
+    "data/cta-selection-audit-human.json.gz",
+    "data/target-gene-sets.csv.gz",
+    "data/cta-membership-gene-sets.csv.gz",
+    "data/cta-quantitative-gene-sets.csv.gz",
+    "data/cta-selection-profiles-human.csv.gz",
+    "data/cta-rare-cell-screen.csv.gz",
+    "data/cta-screen-results.csv",
+    "data/unmeasured-home-gene-expression.csv.gz",
+    "data/mouse-target-selection.csv.gz",
+    "data/mouse-host-exposure.csv.gz",
+    "data/mouse-proteome-sequences.csv.gz",
+    "data/dog-target-selection.csv.gz",
+    "data/dog-host-exposure.csv.gz",
+    "data/dog-proteome-sequences.csv.gz",
+    "data/target-selection.csv.gz",
+    "data/species/human/cta-reference-mappings.json.gz",
+    "data/transcript-selection.csv.gz",
+    "data/species/mouse/sequence-synonyms.json.gz",
+    "data/cta-selection-human.csv.gz",
+    "data/species/dog/sequence-synonyms.json.gz",
+    "data/ncbi-entrez-gene-mappings.csv.gz",
+    "data/human-adult-oocyte-follicle-rna.csv.gz",
+    "data/rna-protein-hpa-priors.csv.gz",
+    "data/cta-literature.json.gz",
+    "data/baseline-2026-11-20-deltas.json.gz",
+    "data/cta-research-gene-sets.csv.gz",
+    "data/host-exposure.csv.gz",
+    "data/external-ihc-evidence.csv.gz",
+]
+
+[tool.ruff]
+# Keep py310 until [tool.ty.environment] python-version bumps to 3.11 (avoids datetime.UTC mismatch).
+target-version = "py310"
+line-length = 100
+src = ["oncoref", "tests"]
+exclude = [
+    ".git",
+    "tests/fixtures/release-1.37-inputs",
+    "tests/fixtures/release-1.38-inputs",
+    "tests/fixtures/release-1.39-inputs",
+    "tests/fixtures/release-1.48-inputs",
+    "tests/fixtures/release-1.49-inputs",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "*.egg-info",
+    ".eggs",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # Pyflakes
+    "I",      # isort
+    "B",      # flake8-bugbear
+    "C4",     # flake8-comprehensions
+    "UP",     # pyupgrade
+    "SIM",    # flake8-simplify
+    "RUF",    # Ruff-specific rules
+]
+ignore = [
+    "E501",   # line too long (handled by formatter)
+    "B008",   # do not perform function calls in argument defaults
+    "B905",   # zip() without explicit strict
+    "SIM108", # use ternary operator instead of if-else
+    "UP007",  # retain existing union annotations
+    "RUF001", # ambiguous unicode in code (× / ⁺ / ⁻ are intentional sci notation)
+    "RUF002", # ambiguous unicode in docstrings (same)
+    "RUF003", # ambiguous unicode in comments (same)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "RUF012"]
+"__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["oncoref"]
+
+[tool.ty.environment]
+# Keep 3.10 until a dedicated follow-up resolves the ~225 pandas-stubs 3.x diagnostics exposed under 3.11.
+python-version = "3.10"
+
+[tool.ty.src]
+include = ["oncoref"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+python_files = "test_*.py"
+python_functions = "test_*"
+addopts = "-v --tb=short"
+filterwarnings = [
+    # Frozen compatibility accessors intentionally warn in user code. Their dedicated
+    # contract test forces and verifies every warning; ordinary feature tests need not
+    # repeat the same process-global warn-once messages in the suite summary.
+    "ignore:'.*' is a frozen compatibility snapshot .*:DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["oncoref"]
+omit = ["oncoref/version.py"]

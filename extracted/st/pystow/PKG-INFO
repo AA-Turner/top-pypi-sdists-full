@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pystow
-Version: 0.10.6
+Version: 0.10.7
 Summary: Easily pick a place to store data for your Python code
 Keywords: snekpack,cookiecutter,caching,file management
 Author: Charles Tapley Hoyt
@@ -30,6 +30,7 @@ Requires-Dist: boto3 ; extra == 'aws'
 Requires-Dist: bs4 ; extra == 'bs4'
 Requires-Dist: requests ; extra == 'bs4'
 Requires-Dist: click ; extra == 'cli'
+Requires-Dist: numpy ; extra == 'graph'
 Requires-Dist: pandas ; extra == 'pandas'
 Requires-Dist: pydantic ; extra == 'pydantic'
 Requires-Dist: ratelimit ; extra == 'ratelimit'
@@ -50,6 +51,7 @@ Project-URL: Funding, https://github.com/sponsors/cthoyt
 Provides-Extra: aws
 Provides-Extra: bs4
 Provides-Extra: cli
+Provides-Extra: graph
 Provides-Extra: pandas
 Provides-Extra: pydantic
 Provides-Extra: ratelimit

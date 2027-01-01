@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -98,7 +98,7 @@ class SmartRedirectHandler(_urllib.request.HTTPRedirectHandler):
         fp.fp = io.BytesIO(content)
         fp.read = fp.fp.read
 
-        content = decodePage(content, headers.get(HTTP_HEADER.CONTENT_ENCODING), headers.get(HTTP_HEADER.CONTENT_TYPE))
+        content = getUnicode(decodePage(content, headers.get(HTTP_HEADER.CONTENT_ENCODING), headers.get(HTTP_HEADER.CONTENT_TYPE)) or "")  # Note: non-textual body is being left as bytes
 
         threadData = getCurrentThreadData()
         threadData.lastRedirectMsg = (threadData.lastRequestUID, content)
@@ -120,8 +120,7 @@ class SmartRedirectHandler(_urllib.request.HTTPRedirectHandler):
 
         if redurl:
             try:
-                if not _urllib.parse.urlsplit(redurl).netloc:
-                    redurl = _urllib.parse.urljoin(req.get_full_url(), redurl)
+                redurl = _urllib.parse.urljoin(req.get_full_url(), redurl)     # Note: also resolves scheme-relative ('//host/path') locations
 
                 self._infinite_loop_check(req)
                 crawlRedirectFilter = getattr(threadData, "crawlRedirectFilter", None)
@@ -182,10 +181,10 @@ class SmartRedirectHandler(_urllib.request.HTTPRedirectHandler):
                     req.headers = authrefresh.stripHeaders(req.headers)
                     req.unredirected_hdrs = authrefresh.stripHeaders(req.unredirected_hdrs)
 
-                # Note: credentials are not to be forwarded to a different host (like browsers, curl and requests do) (#6185)
-                if not checkSameHost(req.get_full_url(), redurl):
+                # Note: credentials are not to be forwarded to a different host or over a downgraded connection (like browsers, curl and requests do) (#6185, #6210)
+                if not checkSameHost(req.get_full_url(), redurl) or req.get_full_url().lower().startswith("https://") and redurl.lower().startswith("http://"):
                     req.headers = dict((key, value) for key, value in req.headers.items() if key.upper() not in (HTTP_HEADER.COOKIE.upper(), HTTP_HEADER.AUTHORIZATION.upper()))
-                result = _urllib.request.HTTPRedirectHandler.http_error_302(self, req, fp, code, msg, headers)
+                result = _urllib.request.HTTPRedirectHandler.http_error_302(self, req, fp, 307 if code == 308 else code, msg, headers)  # Note: Python < 3.11 refuses to follow 308
             except _urllib.error.HTTPError as ex:
                 result = error = ex
 
@@ -197,7 +196,7 @@ class SmartRedirectHandler(_urllib.request.HTTPRedirectHandler):
                         pass
                     result = _()
 
-                # Dirty hack for http://bugs.python.org/issue15701
+                # Dirty hack for https://bugs.python.org/issue15701
                 try:
                     result.info()
                 except AttributeError:

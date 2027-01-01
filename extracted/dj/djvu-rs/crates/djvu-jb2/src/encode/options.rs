@@ -6,7 +6,8 @@ use super::*;
 ///
 /// Default values reproduce the lossless behavior of [`encode_jb2_dict`]
 /// and [`encode_jb2_dict_with_shared`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Jb2EncodeOptions {
     /// Hamming-distance threshold (as fraction of pixel count) for **lossy
     /// rec-7 substitution** (#224 Phase 4). When `> 0`, CCs that are not
@@ -73,13 +74,13 @@ pub struct Jb2EncodeOptions {
     /// `None` (default) = lossless: no component is ever dropped,
     /// byte-identical to the shipped encoder.
     pub despeckle: Option<u32>,
-    /// Experiment-only cross-size record-6 refinement (#322). `None` (default)
+    /// **Experimental:** cross-size record-6 refinement (#322). `None` (default)
     /// keeps the shipped behavior — only record-1 (new) and record-7 (copy)
     /// are emitted. `Some(_)` enables the lossless cross-size refinement path
     /// described on [`CrossSizeRec6Probe`].
     #[cfg(feature = "experimental")]
     pub cross_size_rec6_probe: Option<CrossSizeRec6Probe>,
-    /// Experiment-only **same-size** record-6 refinement (Phase A1 of
+    /// **Experimental:** **same-size** record-6 refinement (Phase A1 of
     /// `docs/jb2-size-gap-plan.md`). `None` (default) keeps the shipped
     /// behavior. `Some(frac)` diverts a fresh CC that has a **same-bounding-box**
     /// dictionary twin within `pixel_count × frac` flipped pixels to a lossless
@@ -88,9 +89,38 @@ pub struct Jb2EncodeOptions {
     /// the refinement context stays pixel-aligned. Lossless (round-trip exact).
     #[cfg(feature = "experimental")]
     pub same_size_rec6: Option<f32>,
-    /// Experiment-only center-aligned refinement; see [`AlignedRefine`].
+    /// **Experimental:** center-aligned refinement; see [`AlignedRefine`].
     #[cfg(feature = "experimental")]
     pub aligned_refine: Option<AlignedRefine>,
+}
+
+impl Jb2EncodeOptions {
+    /// **Experimental:** Sets [`cross_size_rec6_probe`](Self::cross_size_rec6_probe).
+    #[cfg(feature = "experimental")]
+    #[must_use]
+    pub fn with_cross_size_rec6_probe(
+        mut self,
+        cross_size_rec6_probe: Option<CrossSizeRec6Probe>,
+    ) -> Self {
+        self.cross_size_rec6_probe = cross_size_rec6_probe;
+        self
+    }
+
+    /// **Experimental:** Sets [`same_size_rec6`](Self::same_size_rec6).
+    #[cfg(feature = "experimental")]
+    #[must_use]
+    pub fn with_same_size_rec6(mut self, same_size_rec6: Option<f32>) -> Self {
+        self.same_size_rec6 = same_size_rec6;
+        self
+    }
+
+    /// **Experimental:** Sets [`aligned_refine`](Self::aligned_refine).
+    #[cfg(feature = "experimental")]
+    #[must_use]
+    pub fn with_aligned_refine(mut self, aligned_refine: Option<AlignedRefine>) -> Self {
+        self.aligned_refine = aligned_refine;
+        self
+    }
 }
 
 impl Default for Jb2EncodeOptions {
@@ -123,28 +153,24 @@ impl Jb2EncodeOptions {
     /// saves little — see [`lossy_scan`](Self::lossy_scan), whose calibrated
     /// threshold is looser.
     pub fn lossy_text() -> Self {
-        Self::with_lossy_threshold(0.02)
+        Self::default().with_lossy_threshold(0.02)
     }
 
-    /// Set the [`lossy_threshold`](Self::lossy_threshold) (builder style),
-    /// leaving every other knob at its default. `0.0` keeps lossless behavior.
-    #[allow(clippy::needless_update)] // spread sets the experimental fields when compiled in
-    pub fn with_lossy_threshold(threshold: f32) -> Self {
-        Self {
-            lossy_threshold: threshold,
-            ..Self::default()
-        }
+    /// Sets [`lossy_threshold`](Self::lossy_threshold). `0.0` keeps lossless
+    /// behavior.
+    #[must_use]
+    pub fn with_lossy_threshold(mut self, lossy_threshold: f32) -> Self {
+        self.lossy_threshold = lossy_threshold;
+        self
     }
 
-    /// Set [`despeckle`](Self::despeckle) (builder style), leaving every
-    /// other knob at its default. `max_px` is the largest foreground-pixel
-    /// count a component may have and still be dropped as a speck.
-    #[allow(clippy::needless_update)]
-    pub fn with_despeckle(max_px: u32) -> Self {
-        Self {
-            despeckle: Some(max_px),
-            ..Self::default()
-        }
+    /// Sets [`despeckle`](Self::despeckle): the largest foreground-pixel
+    /// count a component may have and still be dropped as a speck, or `None`
+    /// to keep every component.
+    #[must_use]
+    pub fn with_despeckle(mut self, despeckle: Option<u32>) -> Self {
+        self.despeckle = despeckle;
+        self
     }
 
     /// Recommended **lossy** preset for noisy high-dpi scans (JB2_DESPECKLE):
@@ -182,7 +208,7 @@ impl Jb2EncodeOptions {
         }
     }
 
-    /// Auto-policy preset for [`same_size_rec6`](Self::same_size_rec6)
+    /// **Experimental:** Auto-policy preset for [`same_size_rec6`](Self::same_size_rec6)
     /// (JB2_AUTO_REC6, the Phase A3 follow-up of
     /// `docs/jb2-size-gap-plan.md`): runs the cheap, bounded
     /// [`probe_same_size_rec6_density`] against `bitmap` and enables

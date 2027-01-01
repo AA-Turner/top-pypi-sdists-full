@@ -5,8 +5,6 @@ from dataclasses import dataclass, field
 from typing import Any as Anything
 from typing import Optional
 
-from xsdata.formats.dataclass.serializers import XmlSerializer
-from xsdata.formats.dataclass.serializers.config import SerializerConfig
 from xsdata.models.enums import (
     DataType,
     FormType,
@@ -16,20 +14,18 @@ from xsdata.models.enums import (
     UseType,
 )
 from xsdata.models.mixins import (
+    FACETS,
     ElementBase,
+    TypeRef,
     array_any_element,
     array_element,
     attribute,
     element,
 )
-from xsdata.utils import text
+from xsdata.utils import docstrings, text
 from xsdata.utils.collections import unique_sequence
 from xsdata.utils.constants import DEFAULT_ATTR_NAME
 from xsdata.utils.namespaces import clean_uri
-
-docstring_serializer = XmlSerializer(
-    config=SerializerConfig(indent="  ", xml_declaration=False)
-)
 
 
 def validate_max_occurs(min_occurs: int, max_occurs: str | int) -> int:
@@ -42,22 +38,6 @@ def validate_max_occurs(min_occurs: int, max_occurs: str | int) -> int:
     return max(max_occurs, min_occurs)
 
 
-@dataclass(frozen=True)
-class Docstring:
-    """Docstring model representation.
-
-    Args:
-        content: A list of mixed content elements
-    """
-
-    class Meta:
-        """Metadata options."""
-
-        namespace = "http://www.w3.org/1999/xhtml"
-
-    content: list[object] = array_any_element()
-
-
 @dataclass
 class Documentation(ElementBase):
     """XSD MinLength model representation."""
@@ -67,14 +47,9 @@ class Documentation(ElementBase):
     attributes: Optional["AnyAttribute"] = element()
     content: list[object] = array_any_element(mixed=True)
 
-    def tostring(self) -> str | None:
+    def tostring(self) -> str:
         """Convert the content to a help string."""
-        obj = Docstring(self.content)
-        ns_map = {None: "http://www.w3.org/1999/xhtml"}
-        xml = docstring_serializer.render(obj, ns_map=ns_map)
-        start = xml.find(">") + 1
-        end = xml.rfind("<")
-        return textwrap.dedent(xml[start:end]).strip()
+        return textwrap.dedent(docstrings.plain_text(self.content)).strip()
 
 
 @dataclass
@@ -111,13 +86,12 @@ class AnnotationBase(ElementBase):
     @property
     def display_help(self) -> str | None:
         """Return all annotation documentations concatenated."""
-        help_str = "\n".join(
-            documentation.tostring() or ""
+        texts = [
+            documentation.tostring()
             for annotation in self.annotations
             for documentation in annotation.documentations
-        ).strip()
-
-        return help_str or None
+        ]
+        return "\n\n".join(filter(None, texts)) or None
 
 
 @dataclass
@@ -150,9 +124,9 @@ class AnyAttribute(AnnotationBase):
         return f"@{clean_ns}_attributes"
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Yields the attr types for this element."""
-        yield DataType.ANY_TYPE.prefixed(self.xs_prefix)
+        yield TypeRef(DataType.ANY_TYPE.prefixed(self.xs_prefix))
 
 
 @dataclass
@@ -189,14 +163,14 @@ class SimpleType(AnnotationBase):
         return DEFAULT_ATTR_NAME
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if not self.is_enumeration and self.restriction:
             yield from self.restriction.attr_types
         elif self.list:
             yield from self.list.attr_types
         elif self.union:
-            yield from self.union.bases
+            yield from self.union.attr_types
 
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
@@ -204,6 +178,8 @@ class SimpleType(AnnotationBase):
             return self.restriction.get_restrictions()
         if self.list:
             return self.list.get_restrictions()
+        if self.union:
+            return self.union.get_restrictions()
         return {}
 
 
@@ -225,10 +201,12 @@ class List(AnnotationBase):
         return DEFAULT_ATTR_NAME
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if self.item_type:
-            yield self.item_type
+            yield TypeRef(self.item_type)
+        elif self.simple_type:
+            yield from (TypeRef(tp.name) for tp in self.simple_type.attr_types)
 
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
@@ -259,20 +237,24 @@ class Union(AnnotationBase):
         return DEFAULT_ATTR_NAME
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         for simple_type in self.simple_types:
-            yield from simple_type.attr_types
+            facets = simple_type.get_restrictions()
+            facets.pop("tokens", None)
+            for tp in simple_type.attr_types:
+                yield TypeRef(tp.name, {**tp.facets, **facets})
 
-        if self.member_types:
-            yield from self.member_types.split()
+        yield from map(TypeRef, self.bases)
 
     def get_restrictions(self) -> dict[str, Anything]:
-        """Return the restrictions dictionary of this element."""
-        restrictions = {}
-        for simple_type in self.simple_types:
-            restrictions.update(simple_type.get_restrictions())
-        return restrictions
+        """Return the restrictions dictionary of this element.
+
+        The facets belong to the members, not to the union.
+        """
+        if any("tokens" in x.get_restrictions() for x in self.simple_types):
+            return {"tokens": True}
+        return {}
 
 
 @dataclass
@@ -294,7 +276,7 @@ class Attribute(AnnotationBase):
         """Return an iterator of all the base types."""
         if self.type:
             yield self.type
-        elif not self.has_children:
+        elif not self.simple_type:
             yield DataType.STRING.prefixed(self.xs_prefix)
 
     @property
@@ -303,14 +285,14 @@ class Attribute(AnnotationBase):
         return True
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if self.simple_type:
             yield from self.simple_type.attr_types
         elif self.type:
-            yield self.type
+            yield TypeRef(self.type)
         elif self.ref:
-            yield self.ref
+            yield TypeRef(self.ref)
 
     @property
     def default_type(self) -> str:
@@ -348,10 +330,10 @@ class AttributeGroup(AnnotationBase):
         return True
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if self.ref:
-            yield self.ref
+            yield TypeRef(self.ref)
 
 
 @dataclass
@@ -364,6 +346,7 @@ class Any(AnnotationBase):
     process_contents: ProcessType = attribute(
         default=ProcessType.STRICT, name="processContents"
     )
+    needs_content: bool = field(default=False, init=False, metadata={"type": "Ignore"})
 
     def __post_init__(self):
         """Post initialization validations."""
@@ -387,17 +370,15 @@ class Any(AnnotationBase):
         return self.namespace
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
-        yield DataType.ANY_TYPE.prefixed(self.xs_prefix)
+        yield TypeRef(DataType.ANY_TYPE.prefixed(self.xs_prefix))
 
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
-        max_occurs = sys.maxsize if self.max_occurs == "unbounded" else self.max_occurs
-
         return {
             "min_occurs": 0,
-            "max_occurs": max_occurs,
+            "max_occurs": self.max_occurs,
             "process_contents": self.process_contents.value,
         }
 
@@ -419,7 +400,7 @@ class All(AnnotationBase):
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
         return {
-            "path": [("a", id(self), self.min_occurs, self.max_occurs)],
+            "path": [("a", self.uid, self.min_occurs, self.max_occurs)],
         }
 
 
@@ -442,7 +423,7 @@ class Sequence(AnnotationBase):
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
         return {
-            "path": [("s", id(self), self.min_occurs, self.max_occurs)],
+            "path": [("s", self.uid, self.min_occurs, self.max_occurs)],
         }
 
 
@@ -463,9 +444,17 @@ class Choice(AnnotationBase):
         self.max_occurs = validate_max_occurs(self.min_occurs, self.max_occurs)
 
     def get_restrictions(self) -> dict[str, Anything]:
-        """Return the restrictions dictionary of this element."""
+        """Return the restrictions dictionary of this element.
+
+        An option without any content can always be selected.
+        """
+        is_empty = any(
+            not any(True for _ in x.children())
+            for x in (*self.choices, *self.sequences)
+        )
+        min_occurs = 0 if is_empty else self.min_occurs
         return {
-            "path": [("c", id(self), self.min_occurs, self.max_occurs)],
+            "path": [("c", self.uid, min_occurs, self.max_occurs)],
         }
 
 
@@ -491,15 +480,15 @@ class Group(AnnotationBase):
         return True
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if self.ref:
-            yield self.ref
+            yield TypeRef(self.ref)
 
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
         return {
-            "path": [("g", id(self), self.min_occurs, self.max_occurs)],
+            "path": [("g", self.uid, self.min_occurs, self.max_occurs)],
         }
 
 
@@ -510,6 +499,11 @@ class OpenContent(AnnotationBase):
     applies_to_empty: bool = attribute(default=False, name="appliesToEmpty")
     mode: Mode = attribute(default=Mode.INTERLEAVE)
     any: Any = element()
+
+    def get_restrictions(self) -> dict[str, Anything]:
+        """Return the restrictions dictionary of this element."""
+        name = "o" if self.mode == Mode.INTERLEAVE else "g"
+        return {"path": [(name, self.uid, 0, sys.maxsize)]}
 
 
 @dataclass
@@ -682,12 +676,12 @@ class Restriction(AnnotationBase):
     simple_type: SimpleType | None = element(name="simpleType")
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if self.simple_type:
             yield from self.simple_type.attr_types
         elif self.base and not self.enumerations:
-            yield self.base
+            yield TypeRef(self.base)
 
     @property
     def real_name(self) -> str:
@@ -706,23 +700,10 @@ class Restriction(AnnotationBase):
         if self.simple_type:
             restrictions.update(self.simple_type.get_restrictions())
 
-        keys = (
-            "min_exclusive",
-            "min_inclusive",
-            "min_length",
-            "max_exclusive",
-            "max_inclusive",
-            "max_length",
-            "total_digits",
-            "fraction_digits",
-            "length",
-            "white_space",
-            "explicit_timezone",
-        )
         restrictions.update(
             {
                 key: getattr(self, key).value
-                for key in keys
+                for key in FACETS
                 if getattr(self, key) is not None
             }
         )
@@ -855,9 +836,7 @@ class Alternative(AnnotationBase):
 
     def get_restrictions(self) -> dict[str, Anything]:
         """Return the restrictions dictionary of this element."""
-        return {
-            "path": [("alt", id(self), 0, 1)],
-        }
+        return {"path": [("t", self.uid, 0, 1)]}
 
 
 @dataclass
@@ -894,7 +873,11 @@ class Element(AnnotationBase):
         """Return an iterator of all the base types."""
         if self.type:
             yield self.type
-        elif not self.has_children:
+        elif self.simple_type or self.complex_type or self.alternatives:
+            return
+        elif self.substitutions:
+            yield self.substitutions[0]
+        else:
             yield DataType.ANY_TYPE.prefixed(self.xs_prefix)
 
     @property
@@ -914,16 +897,16 @@ class Element(AnnotationBase):
         return datatype.prefixed(self.xs_prefix)
 
     @property
-    def attr_types(self) -> Iterator[str]:
+    def attr_types(self) -> Iterator[TypeRef]:
         """Return the attr types for this element."""
         if self.type:
-            yield self.type
+            yield TypeRef(self.type)
         elif self.ref:
-            yield self.ref
+            yield TypeRef(self.ref)
         elif self.simple_type:
             yield from self.simple_type.attr_types
 
-        yield from (alt.type for alt in self.alternatives if alt.type)
+        yield from (TypeRef(alt.type) for alt in self.alternatives if alt.type)
 
     @property
     def substitutions(self) -> list[str]:

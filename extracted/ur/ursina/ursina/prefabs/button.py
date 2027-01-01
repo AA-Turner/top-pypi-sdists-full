@@ -1,4 +1,4 @@
-from ursina import Entity, Text, camera, color, mouse, BoxCollider, Sequence, Func, Vec2, Vec3, scene, Default, Audio
+from ursina import Entity, Text, camera, color, mouse, BoxCollider, Sequence, Func, Vec2, Vec3, scene, Default, Audio, input_handler
 from ursina import color as color_module
 from ursina.models.procedural.quad import Quad
 from ursina.shaders.unlit_shader import unlit_shader
@@ -17,19 +17,17 @@ class Button(Entity):
     def __init__(self,
         text='', parent=camera.ui, model=Default, radius=Default, origin=(0,0), texture=Default, color=Default, collider='box',
             text_color=Default, text_origin=(0,0), text_size=1, highlight_text_size=None, highlight_text_color=None,
-            highlight_scale=1, pressed_scale=1,
-            disabled=False, shader=unlit_shader, **kwargs):
+            highlight_scale=1, pressed_scale=1, highlight_sound=None, pressed_sound=None,
+            disabled=False, shader=unlit_shader, shortcut='', **kwargs):
         super().__init__(parent=parent)
 
-        for key in ('scale', 'scale_x', 'scale_y', 'scale_z', 'world_scale', 'world_scale_x', 'world_scale_y', 'world_scale_z'):
+        for key in ('scale', 'scale_x', 'scale_y', 'scale_z', 'world_scale', 'world_scale_x', 'world_scale_y', 'world_scale_z', 'transform', 'world_transform'):
             if key in kwargs:   # set the scale before model for correct corners
                 setattr(self, key, kwargs[key])
 
         self.radius = Button.default_radius if radius is Default else radius
         self.model = Button.default_model if model is Default else model
-
         self.origin = origin
-
         self.texture = Button.default_texture if texture is Default else texture
         self.color = color = Button.default_color if color is Default else color
 
@@ -37,11 +35,12 @@ class Button(Entity):
         self.pressed_color = self.color.tint(-.2)
         self.highlight_scale = highlight_scale    # multiplier
         self.pressed_scale = pressed_scale     # multiplier
-        self.highlight_sound = None
-        self.pressed_sound = None
-        self.highlight_text_size = highlight_text_size if highlight_text_size is not None else text_size
+        self.highlight_sound = highlight_sound
+        self.pressed_sound = pressed_sound
+        self.highlight_text_size = highlight_text_size
         self.collider = collider
         self.disabled = disabled    # Used for temporary deactivating buttons without making them invisible, and still have collision.
+        self.shortcut = shortcut
 
         self.text_entity = None
         self.text_origin = text_origin
@@ -107,16 +106,17 @@ class Button(Entity):
         if value and not hasattr(self, 'icon_entity'):
             self.icon_entity = Entity(parent=self.model, name=f'button_icon_entity_{value}', model='quad', z=-.1, add_to_scene_entities=False)
         self.icon_entity.texture = value
-        longest_side = max(self.icon_entity.texture.width, self.icon_entity.texture.height)
-        aspect_ratio = self.icon_entity.texture.width / self.icon_entity.texture.height
-        if aspect_ratio == 1:
-            return
+        if self.icon_entity.texture:
+            aspect_ratio = self.icon_entity.texture.width / self.icon_entity.texture.height
+            if aspect_ratio == 1:
+                return
 
-        if self.icon_entity.texture.width < self.icon_entity.texture.height:
-            self.icon_entity.scale_x = self.icon_entity.scale_y * aspect_ratio
+            if self.icon_entity.texture.width < self.icon_entity.texture.height:
+                self.icon_entity.scale_x = self.icon_entity.scale_y * aspect_ratio
+            else:
+                self.icon_entity.scale_y = self.icon_entity.scale_x / aspect_ratio
         else:
-            self.icon_entity.scale_y = self.icon_entity.scale_x / aspect_ratio
-
+            self.icon_entity.texture = 'missing_texture'
 
     def icon_world_scale_getter(self):
         if not self.icon:
@@ -175,6 +175,11 @@ class Button(Entity):
                 self.model.setColorScale(self.color)
                 self.model.setScale(Vec3(1,1,1))
 
+        if self.shortcut and self.on_click:
+            combined_key = input_handler.get_combined_key(key)
+            if combined_key == self.shortcut:
+                self.on_click()
+
 
     def on_mouse_enter(self):   # Handles color tinting, scale change, audio and Tooltip when hovering the Button
         if not self.disabled:
@@ -184,7 +189,8 @@ class Button(Entity):
                     self.model.setScale(Vec3(self.highlight_scale, self.highlight_scale, 1))
 
             if self.text:
-                self.text_size_setter(self.highlight_text_size, temp=True)
+                if self.highlight_text_size is not None:
+                    self.text_size_setter(self.highlight_text_size, temp=True)
                 self.text_color_setter(self.highlight_text_color, temp=True)
 
             if self.highlight_sound:
@@ -205,7 +211,8 @@ class Button(Entity):
                     self.model.setScale(Vec3(1,1,1))
 
             if self.text:
-                self.text_size_setter(self.text_size, temp=True)
+                if self.highlight_text_size is not None:
+                    self.text_size_setter(self.text_size, temp=True)
                 self.text_color_setter(self.text_color, temp=True)
 
         if hasattr(self, 'tooltip') and self.tooltip:
@@ -227,7 +234,7 @@ class Button(Entity):
         self.model = self.model.__class__
         self.parent = self.original_parent
         self.text_entity.world_parent = self
-
+        return self
 
 
 if __name__ == '__main__':

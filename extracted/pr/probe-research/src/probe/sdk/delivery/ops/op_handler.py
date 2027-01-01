@@ -23,6 +23,7 @@ from ...values import unstorable
 from ...own_credentials import to_redacted_json
 from ....foundation.idempotency import idempotency as idempotency_routes
 from ...answer_records import to_answer
+from ...answer_records.patch_outcomes import record_answer
 from ...artifact.kept_coordinates import note_kept_coordinates
 from .ignored_points import record_ignored
 from .ops import AFTER_KEY, CREATES_KEY, RUN_CREATE_KINDS
@@ -153,6 +154,10 @@ def _execute(
         # Its op id or blob would be joined to `blobs/` or `catalog/` and read, moved or deleted outside the queue (a
         # corrupted journal, a pod's spill, review of #6879 N1): set aside, never sent.
         raise errors.ValidationError(f"op {str(op.get('op_id'))[:80]!r} names a file outside its queue", status=422)
+    # Upgrade saved addresses before resolving offline references. Conflict handling
+    # below the sender must see the same address that was sent.
+    if is_http_op(op):
+        _upgrade_saved_relation_path(op)
     _refuse_unsafe_body(op)
     _refuse_expired_key(op)
     run_ids = {} if run_ids is None else run_ids
@@ -186,12 +191,13 @@ def _execute(
             response = _send_http(client, op, run_ids)
         if op.get(PAGE_CHECKOUT_KEY):
             op_handler("page_landed")(client, op, response)  # its checkout's base moves to the text sent
-        # What a metrics answer ignored, or a file write's kept, for the training process to warn about
-        # (`ignored_points.py`, `kept_coordinates.py`). The answer is parsed once, for both.
+        # What a metrics answer ignored, a file write's kept, or a run did not take of a PATCH, for the training process to
+        # warn about (`ignored_points.py`, `kept_coordinates.py`, `patch_outcomes.py`). The answer is parsed once.
         answer = to_answer(response)
         record_ignored(journal.dir, op["method"], op["path"], answer)
         if routes.is_artifact_write(op["method"], op["path"]):
             note_kept_coordinates(journal.dir, op.get("body"), answer, path=op["path"])
+        record_answer(client, journal.dir, op, answer)
         if op.get(CREATES_KEY):
             op_handler("awaited_landed")(journal, client, op, response)  # before the op leaves ops/
         return response
@@ -296,6 +302,18 @@ def _refuse_unsafe_body(op: dict) -> None:
     # scanning disabled: op.update(scrub_op(op))
     if op.get("kind") == "rejected_http":
         raise errors.ValidationError("Queued HTTP payload failed local NUL validation", status=422)
+
+
+def _upgrade_saved_relation_path(op: dict) -> None:
+    from probe.generated.api_paths import RELATION, RELATIONS
+
+    path = op.get("path")
+    if path == "/v1/edges" and op.get("method") == "POST":
+        op["path"] = RELATIONS
+    elif isinstance(path, str) and op.get("method") == "DELETE" and path.startswith("/v1/edges/"):
+        relation_id = path.removeprefix("/v1/edges/")
+        if relation_id and "/" not in relation_id:
+            op["path"] = RELATION.format(relation_id=relation_id)
 
 
 def _upgrade_queued_event_links(op: dict) -> dict:
@@ -432,7 +450,7 @@ def _send_http_request(client, op: dict, body: Any, ack: dict, run_ids: dict[str
 
 
 def _send_resolving_refs(client, op: dict, body: Any, ack: dict, run_ids: dict[str, str]) -> dict | None:
-    """The request; on a 422, sent once more with its run ref, edge ends or scope slugs named by id."""
+    """The request; on a 422, sent once more with its run ref, relation ends or scope slugs named by id."""
     try:
         return client.transport.request(op["method"], op["path"], json_body=body, **ack)
     except errors.ValidationError as exc:
@@ -447,12 +465,12 @@ def _send_resolving_refs(client, op: dict, body: Any, ack: dict, run_ids: dict[s
             raise  # the key's answer, never a petname to resolve
         try:
             resolved = _resolve_queued_run_ref(client, routes.run_ref_of(op["path"]), run_ids)
-            ends = None if resolved is not None else _resolve_queued_edge_ends(
+            ends = None if resolved is not None else _resolve_queued_relation_ends(
                 client, op["method"], op["path"], body, run_ids)
             scoped = None if resolved is not None or ends is not None else _resolve_queued_scope_refs(
                 client, op["path"], body, run_ids)
         except RefNotFound:
-            # Its run, edge end or slug has no row yet: the 422 may pass once it lands, never a shape refusal (D8).
+            # Its run, relation end or slug has no row yet: the 422 may pass once it lands, never a shape refusal (D8).
             exc.awaits_ref = True
             raise exc from None
         if ends is not None:
@@ -684,7 +702,7 @@ def _hash_deferred_upload(
             fsync_directory(journal.blobs_dir)
         source = hashed
     return digest, size, source
-from probe.sdk.delivery.ops.classify import RefNotFound, _resolve_queued_edge_ends, _resolve_queued_run_ref, _resolve_queued_scope_refs, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import RefNotFound, _resolve_queued_relation_ends, _resolve_queued_run_ref, _resolve_queued_scope_refs, get_access_refusal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handlers.http import _placed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.contract import has_plain_names  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first

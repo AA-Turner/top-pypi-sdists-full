@@ -1,0 +1,39 @@
+---
+name: Auto-deployment of biolink_model Documentation
+
+on:
+  release:
+    types: [created]
+  workflow_dispatch:
+
+jobs:
+  build-docs:
+    runs-on: ubuntu-latest
+    # mkdocs gh-deploy pushes the built site to the gh-pages branch.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # otherwise, you will fail to push refs to dest repo
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Install dependencies
+        # `make gendoc` runs gen-doc + generate_viz_json, which need the `scripts` extra.
+        run: uv sync --extra docs --extra scripts
+
+      - name: Build documentation.
+        run: |
+          mkdir -p docs
+          touch docs/.nojekyll
+          make gendoc
+          ([ ! -f docs/about.md ] && cp src/docs/about.md docs/) || true
+          make mkd-gh-deploy-docs

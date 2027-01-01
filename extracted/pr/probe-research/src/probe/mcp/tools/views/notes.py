@@ -5,7 +5,7 @@ from ....sdk import errors
 from ....sdk.reads.notes_cap import read_advisory
 from ....shared.reads.search_contract import EntityType
 from ...delivery.context import current_delivery, pin_document
-from probe.mcp.tools.shaping.cards import _notes_excerpt
+from ...delivery.notes_excerpt import join_both_ends, make_notes_excerpt
 from probe.mcp.tools.view import _Req, _ViewData
 
 #: Card cap: the card is the cheap glance, and `token_budget` bounds ROWS,
@@ -33,12 +33,11 @@ class NotesViewsMixin:
         research-os 0094 the notes are a COLUMN on the project row, so this costs no
         request at all. That is what makes putting them on the card affordable --
         orientation is `browse_research` then a card, and a briefing an agent has to
-        KNOW to ask for is one it does not read. Bounded to an excerpt so a long
-        document cannot blow the token budget of what is supposed to be the cheap
-        glance; `view="notes"` has the rest.
+        KNOW to ask for is one it does not read. Whole when the answer has room
+        (`delivery.fit_notes`), else both its ends; `view="notes"` has the rest.
         """
         payload: dict = {}
-        excerpt = _notes_excerpt(entity.get("notes"))
+        excerpt = make_notes_excerpt(entity.get("notes"))
         if excerpt is not None:
             payload["notes"] = excerpt
         # 0134: the connection fact, off the already-fetched detail row (the
@@ -130,7 +129,7 @@ class NotesViewsMixin:
 
         Excerpts, not full bodies, and the bound is deliberate: fifty full
         documents inside one tool result is a context bomb, and the view's job
-        is surfacing that a caveat EXISTS and what it starts with. `read_all`
+        is surfacing that a caveat EXISTS, how it starts and how it ends. `read_all`
         names the doors that hold the whole document. Cards stay untouched —
         a titles line there would be an N+1 on the cheapest read.
 
@@ -192,8 +191,11 @@ class NotesViewsMixin:
                     item["unavailable"] = True
                     body = ""
                 if body:
-                    item["excerpt"] = body[:_SUB_NOTE_VIEW_EXCERPT]
+                    item["excerpt"] = body
                     if len(body) > _SUB_NOTE_VIEW_EXCERPT:
+                        item["excerpt"] = join_both_ends(
+                            body, _SUB_NOTE_VIEW_EXCERPT, left_out=len(body) - _SUB_NOTE_VIEW_EXCERPT
+                        )
                         item["truncated"] = True
                         item["read_all"] = (
                             "entity(refs=[uuid])"
@@ -206,7 +208,7 @@ class NotesViewsMixin:
         return _ViewData(payload=payload)
 
     def _view_card_with_notes(self, entity: dict, request: _Req) -> _ViewData:
-        """The generic card, plus a bounded notes excerpt (0124).
+        """The generic card, plus the notes, whole when the answer has room (0124).
 
         Runs and experiments carry notes now, and the argument that put
         them on the PROJECT card applies unchanged: orientation is
@@ -214,7 +216,7 @@ class NotesViewsMixin:
         for is one it does not read. A run whose note says "the scorer was stale,
         distrust these numbers" must reach a reader who only glanced at it.
         """
-        excerpt = _notes_excerpt(entity.get("notes"))
+        excerpt = make_notes_excerpt(entity.get("notes"))
         return _ViewData() if excerpt is None else _ViewData(payload={"notes": excerpt})
 
     def _view_sub_note_card(self, entity: dict, request: _Req) -> _ViewData:

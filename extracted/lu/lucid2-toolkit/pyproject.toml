@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lucid2-toolkit"
+version = "0.21.13"
+description = "Shared Subspace Steering for language models"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "ACKNOWLEDGEMENTS.md"]
+requires-python = ">=3.10"
+authors = [
+    {name = "electroglyph"},
+]
+keywords = ["llm", "alignment", "realignment", "abliteration", "mechanistic-interpretability", "gguf", "fp8", "nvfp4", "lora"]
+dependencies = [
+    "numpy>=1.24",
+    "torch>=2.11",
+    "torchvision>=0.26",
+    "bonsai-ptq-trainer>=0.7.1",
+    "accelerate>=0.34",
+    "safetensors>=0.4",
+    "datasets>=3",
+    "huggingface-hub>=0.34",
+    "optuna~=5.0",
+    "filelock>=3.12",
+    "scipy>=1.11",
+    "mistral-common>=1.13.1; python_version >= '3.11' and python_version < '3.16'",
+    "transformers>=5.20.2; python_version < '3.11'",
+    "transformers>=5.27.1; python_version >= '3.11'",
+    "tomli>=2; python_version < '3.11'",
+    "jinja2>=3.1.6",
+]
+
+[project.urls]
+Documentation = "https://electroglyph.github.io/lucid2/docs/"
+Repository = "https://github.com/electroglyph/lucid2"
+Issues = "https://github.com/electroglyph/lucid2/issues"
+
+[project.optional-dependencies]
+# Preserve existing installation commands. These dependencies are now standard.
+search = []
+hf = []
+torch = []
+gguf = ["gguf>=0.14"]
+fla = ["fla-core>=0.6.2"]
+all = ["gguf>=0.14"]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+lucid2 = "lucid2.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+lucid2 = ["gui/index.html", "search/controls.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -22,7 +22,7 @@ they were indistinguishable.
 
 WHY THE EVIDENCE IS WRITTEN AS A EVENT. Events are already client-writable,
 already tenant-isolated, already attached to the run a reader opens. Findings
-are not: `run_findings` is written server-side, and giving a node process its
+are not: `run_findings` is written server-side, and giving a machine process its
 own write door to that table is a larger claim than this phase needs. So the
 agent records what it saw, and the server decides what it means -- which is
 also the honest division, because this process knows a pid disappeared and
@@ -43,6 +43,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from probe.generated.run_status import WriterObserver
+from probe.generated.timeline_event_kinds import TimelineEventType
 from probe.sdk.run.watcher import registry
 
 logger = logging.getLogger(__name__)
@@ -84,11 +86,6 @@ def _tunable(name: str, fallback: float, env=None) -> float:
         return fallback
 
 
-#: The event this writes. Deliberately NOT `diagnostic`: that type carries a
-#: scrubbed exception chain and `app/notifications/evidence.py` parses it as
-#: one. A node observation is not a traceback and must not be read as one.
-EVENT_TYPE = "node_event"
-
 #: Event ids are minted by the CLIENT -- `TimelineEventCreate.id` is required and has no
 #: default, so a payload without one is refused with a 422. That refusal is
 #: silent by design here (reporting is best-effort and swallows), which is the
@@ -100,7 +97,7 @@ EVENT_TYPE = "node_event"
 #: idempotent. One process death is one event, and a watcher that somehow
 #: reports it twice -- a retry, an overlapping sweep -- must upsert the same
 #: row rather than leave two identical observations on the run.
-_EVENT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "probe.box.node-agent")
+_EVENT_NAMESPACE = uuid.UUID("36908ee7-8925-5de9-b94c-3720061a1545")  # Preserve the IDs of observations already sent.
 
 
 def _event_id(run_id: str, pid: object, event: str) -> str:
@@ -243,7 +240,7 @@ def _make_note(death: Death) -> dict[str, Any]:
         "timeline_events": [
             {
                 "id": _event_id(entry["run_id"], entry.get("pid"), "process_vanished"),
-                "event_type": EVENT_TYPE,
+                "event_type": TimelineEventType.MACHINE_EVENT,
                 "name": "process_vanished",
                 # CLOSED, and instantaneous. An observation has no
                 # duration -- the process was there and then was not --
@@ -254,7 +251,7 @@ def _make_note(death: Death) -> dict[str, Any]:
                 # the UI, and `app/notifications/evidence.py` reads
                 # OPEN timeline events to decide which phase a run died in. Only
                 # the status saved it from rendering as "died inside
-                # node_event/process_vanished", which is one predicate
+                # machine_event/process_vanished", which is one predicate
                 # away from being a lie in a crash email.
                 "started_at": _iso(noticed),
                 "ended_at": _iso(noticed),
@@ -262,7 +259,7 @@ def _make_note(death: Death) -> dict[str, Any]:
                 # succeeded; what it observed is in the attributes.
                 "status": "completed",
                 "attributes": {
-                    "observer": "node-agent",
+                    "observer": WriterObserver.MACHINE_AGENT,
                     "event": "process_vanished",
                     # What was watched, so a reader can tell this from a
                     # guess. The host matters: on a multi-node job the
@@ -305,7 +302,7 @@ def _report_writer_gone(client, entry: dict[str, Any]) -> bool:
             {
                 "session_id": str(writer["session_id"]),
                 "write_epoch": int(writer["write_epoch"]),
-                "observed_by": "node_agent",
+                "observed_by": WriterObserver.MACHINE_AGENT,
                 "host": entry.get("host"),
                 "pid": entry.get("pid"),
                 "sole_writer": bool(writer.get("sole_writer")),

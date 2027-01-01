@@ -1,0 +1,1 @@
+var e=`[inert], [data-inert-offscreen]`;export{e as t};

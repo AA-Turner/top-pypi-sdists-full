@@ -126,7 +126,7 @@ _VIEW_DOC = f"""Which read to take -- pick by the question. `card` (the default)
 
 _VIEW_OPTIONS_DOC = """View-specific keys.
   grep           transcript: searches every line, commands too; literal, case-insensitive; `a|b` = either.
-  context_lines  transcript: lines around each grep hit (max 20).
+  context_lines  transcript: lines around each grep hit (max 20); a table comes whole, or `table_lines` says where it runs.
   start_line     transcript: read plainly from line N; continue with `cursor`.
   last_lines     transcript: only the last N lines; not with start_line.
   include_commands  transcript: true shows the commands. By default each stretch of them is one line, `[14 commands, lines 340-391]`; line numbers are the whole chat's either way.
@@ -135,7 +135,7 @@ _VIEW_OPTIONS_DOC = """View-specific keys.
   depth          lineage on a run: walk upstream N hops (1-5); on a dataset, source or checkpoint: 1-8 (default 4).
   direction      lineage on a dataset, source or checkpoint: upstream (default, to its sources) or downstream (what used it).
   steps          same: true = the methods view, the upstream chain as ordered steps, source first; no direction/depth.
-  links          lineage on a project or experiment: built_on | used_by (| run_edges on an experiment) = that whole list as rows, paged by `cursor`.
+  links          lineage on a project or experiment: built_on | used_by (| run_relations on an experiment) = that whole list as rows, paged by `cursor`.
   trial          diff on a run: which trial's filesystem changes (required).
   path_prefix    diff on a run: narrow to one subtree.
   runs           inherited on an experiment: true lists the source runs, not their files.
@@ -426,35 +426,35 @@ _EP_AFTER_DOC = """live_turns: the last seq you read (`next_after`)."""
 
 _EP_LIMIT_DOC = """Rows per answer for list and step_tasks (at most 500: a larger one reads 500, noted in `limit_note`), live and live_turns."""
 
-COMPUTE_DESCRIPTION = """The team's GPUs: clusters, nodes (machines), GPUs, jobs and the job queue. Read-only: to register GPUs or set up a job queue, follow the `compute-setup` skill (`probe compute connect`).
+COMPUTE_DESCRIPTION = """Team clusters, machines, GPUs, jobs and queue. Read-only: to register GPUs or set up a job queue, follow the `compute-setup` skill (`probe compute connect`).
 
 ### VIEWS (`view`):
-- `clusters`: start here for how the GPUs are doing: each cluster, how many of its expected machines report (machines in no cluster: only in `nodes`), and `daemon_updates`: machines whose Probe is out of date, and how to update them (tell the person; run a command only if they agree, a `probe` one with `--directed`). With `cluster`: its expected machines, each reporting or not.
-- `nodes` (`state`, `capacity`, `provider`, `cluster`): which machine has room, a row each: free GPUs, free VRAM (all, most on one GPU), free RAM. Retired ones only with `state`=`retired`, so empty does not mean none registered.
-- `node` (`node`): one machine: what is free, its jobs now (runs or not), how its last ones ended, events, GPUs, disks, network. "no reading" is not 0; an event is a fact, not why a run ended.
-- `history` (`node`; `keys`, `gpu`, `since`, `until`): each metric's last/min/mean/max, up to 60 points (default last hour, at most 7 days).
+- `clusters`: start here for how the GPUs are doing: each cluster, how many of its expected machines report (machines in no cluster: only in `machines`), and `daemon_updates`: machines whose Probe is out of date, and how to update them (tell the person; run a command only if they agree, a `probe` one with `--manual`). With `cluster`: its expected machines, each reporting or not.
+- `machines` (`state`, `capacity`, `provider`, `cluster`): which machine has room, a row each: free GPUs, free VRAM (all, most on one GPU), free RAM. Retired ones only with `state`=`retired`, so empty does not mean none registered.
+- `machine` (`machine`): one machine: what is free, its jobs now (runs or not), how its last ones ended, events, GPUs, disks, network. "no reading" is not 0; an event is a fact, not why a run ended.
+- `history` (`machine`; `keys`, `gpu`, `since`, `until`): each metric's last/min/mean/max, up to 60 points (default last hour, at most 7 days).
 - `queue` (`cluster`, `run`): jobs of runs still waiting (with `run`, all that run's jobs), and each queue reader's freshness. An empty list means empty only when a reader `is_current` and `is_complete`.
 - `idle` (`include_cleared`): open idle alerts and what Probe does when a machine goes idle.
 - `usage` (`since`, `until`, `bucket`, `cluster`): GPU-hours, utilization and estimated cost (default last 7 days): `totals` for everything read, then each cluster's (`cluster` null: in no cluster), whole on every page; only the per-bucket `series` pages by `cursor` (for one fixed window, give `since` and `until` from the first call).
-- `run` (`run`): the nodes and GPUs a run used; `curves`: GPU, RAM and power its machines measured, for metrics the run did not send (`note`: what else is in it)."""
+- `run` (`run`): the machines and GPUs a run used; `curves`: GPU, RAM and power its machines measured, for metrics the run did not send (`note`: what else is in it)."""
 
 _CP_VIEW_DOC = """What to read (see the tool description)."""
 
-_CP_CLUSTER_DOC = """A cluster key or id: clusters (its machines), nodes, queue, usage."""
+_CP_CLUSTER_DOC = """A cluster key or id: clusters (its machines), machines, queue, usage."""
 
-_CP_NODE_DOC = """node / history: a machine's name or id (from view=nodes)."""
+_CP_MACHINE_DOC = """machine / history: a machine's name or id (from view=machines)."""
 
 _CP_RUN_DOC = """run / queue: a run id or slug."""
 
-_CP_STATE_DOC = """nodes: active, silent, released, uninstalling, retired (default every state but retired)."""
+_CP_STATE_DOC = """machines: active, silent, released, uninstalling, retired (default every state but retired)."""
 
-_CP_CAPACITY_DOC = """nodes: `owned` or `burst`."""
+_CP_CAPACITY_DOC = """machines: `owned` or `burst`."""
 
-_CP_PROVIDER_DOC = """nodes: a provider, e.g. `aws`."""
+_CP_PROVIDER_DOC = """machines: a provider, e.g. `aws`."""
 
 _CP_KEYS_DOC = """history: metric keys (default all)."""
 
-_CP_GPU_DOC = """history: one GPU's uuid, or `node` for node-level series only (default all)."""
+_CP_GPU_DOC = """history: one GPU's uuid, or `machine` for machine-level series only (default all)."""
 
 _CP_SINCE_DOC = """history / usage: start, ISO 8601."""
 

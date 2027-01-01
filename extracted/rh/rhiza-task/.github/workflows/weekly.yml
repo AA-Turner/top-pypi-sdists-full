@@ -1,0 +1,190 @@
+# Adapted from jebel-quant/rhiza's rhiza_weekly.yml (v1.4.2) rather than delegated to it
+# as a stub. The reusable workflow runs its gates as `uvx "$RHIZA_TASK" <gate>` with
+# RHIZA_TASK pinned to rhiza-task@0.3.1 -- correct for a consumer, circular here: this
+# repository's own gates would run through a published, pre-1.0 copy of itself instead of
+# the working tree. So the jobs worth having are lifted and the indirection dropped.
+#
+# Its semgrep job is not lifted: `rhiza-task semgrep` skips without .rhiza/semgrep.yml and
+# this repository ships none, exactly as pytest-rhiza does not.
+#
+# Three more jobs here are local rather than lifted, so the count does not reconcile with
+# upstream's: `advisories`, `mutation` and `link-check`. They exist because nothing else asks their
+# question -- see each one's own comment.
+
+name: Weekly
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "0 8 * * 1"  # Every Monday at 08:00 UTC
+  workflow_dispatch:
+
+jobs:
+  # The complement of ci.yml's `lowest-deps`: that job pins the floors the manifest
+  # declares, this one resolves the ceiling nobody has seen yet. Between them, both ends
+  # of each requirement's range are actually tested -- and a break here is upstream's
+  # release, not a commit, which is why it runs on a schedule rather than on push.
+  #
+  # Except pytest and pytest-cov: `rhiza-task test` runs the versions this package pins,
+  # whatever is resolved here, so their newest releases are tried by Dependabot's pull
+  # requests against tasks/testtools/requirements.txt instead.
+  dep-compat:
+    name: latest compatible dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # --upgrade ignores the committed lockfile and resolves the newest versions that
+      # still satisfy pyproject.toml. Deliberately not --frozen, for the same reason
+      # `lowest-deps` is not.
+      - name: Resolve the newest compatible dependencies
+        run: uv sync --all-extras --all-groups --upgrade
+
+      - name: Show what that resolved to
+        run: uv pip list
+
+      # `uv run`, not `uvx rhiza-task@<pin>`: the point is to test HEAD against tomorrow's
+      # dependencies, so the CLI under test has to be the one in the tree.
+      - name: Run the gates
+        run: uv run rhiza-task test
+
+  # `rhiza-task security` is bandit, which is SAST: it lints the source this repository owns
+  # and never looks at what is installed. So nothing asked the *dependency* question, and
+  # tasks/python.py's `security` docstring explains at length why the answer is not to add
+  # pip-audit to that task -- doing so would put a gate in consumers' CI that the template
+  # they also follow says is not there. That argument is about the *shipped task*. It says
+  # nothing about this repository scanning its own lockfile in its own workflow, which is
+  # what this job does: no consumer inherits it, and no published gate changes.
+  #
+  # Weekly for the same reason link-check below is weekly: an advisory published on Tuesday
+  # is not the Tuesday author's fault, so gating a pull request on it would fail builds for
+  # something the author cannot fix. A scheduled run is a notification instead.
+  #
+  # Deliberately *not* continue-on-error, which nothing in this workflow uses: a published
+  # advisory against a pinned dependency is a fact that wants someone to look, and a green
+  # tick over it would throw away the whole signal. Red is that signal, and it blocks
+  # nothing. If an advisory ever lands with no fixed version available, the escape hatch is
+  # `--ignore-vuln <ID>` carrying its reason on the line above -- not continue-on-error,
+  # which would silence every future one too.
+  advisories:
+    name: dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      # The committed lockfile is the subject, so `--frozen`: resolving afresh would scan
+      # versions this repository has not pinned and miss the ones it has. `--all-extras
+      # --all-groups` because a vulnerable test-only dependency still executes in CI, and
+      # `--no-emit-workspace` drops rhiza-task itself, which is the thing being audited rather
+      # than an input to the audit. `--no-hashes` as in the task: with hashes, one git
+      # dependency would fail the whole audit (#431).
+      - name: Export the locked dependency set
+        run: >
+          uv export --frozen --all-extras --all-groups --no-emit-workspace --no-hashes
+          --format requirements-txt -o requirements.txt
+
+      # This is the same scan as `rhiza-task audit` (#247), the same export and the same
+      # `uvx pip-audit`, and it stays spelled out here on purpose (#267): the task passes no
+      # arguments through, so the `--ignore-vuln <ID>` escape hatch described above, which
+      # pip-audit takes only as a flag, exists on this line and nowhere else. If the task
+      # gains an ignore-list setting, this step should become a call to it. `uvx` rather
+      # than a dependency, as in the task: it keeps pip-audit out of the manifest that
+      # `lowest-deps` has to resolve.
+      #
+      # `--python` because pip-audit reads the environment markers for its own interpreter: on
+      # a newer one, what only this repository's Python needs would go unaudited (#430).
+      - name: Audit them against the advisory database
+        run: uvx --python "$(cat .python-version)" pip-audit -r requirements.txt
+
+  # The whole of `src`, where ci.yml's job of the same name tries only what a pull request
+  # changed. A test can be weakened without touching the code it covered, and only this run
+  # notices. It is also the one that reports an accepted change a test has started to catch.
+  mutation:
+    name: the tests notice a changed operator (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+
+      - name: try a quarter of the package
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: uv run --group test python .github/scripts/mutation_check.py --shard "$SHARD"
+
+  # Which checks a pull request has to pass is a repository setting, so no pull request shows it
+  # changing, and a new CI job is not required until somebody adds it (#445, #455).
+  # tests/repo/test_workflows.py holds the list to ci.yml's jobs; this holds GitHub to the list.
+  required-checks:
+    name: the required checks are the listed ones
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: compare the setting with the list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LC_ALL: C
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq '.[]
+            | select(.type == "required_status_checks")
+            | .parameters.required_status_checks[].context' | sort > "$RUNNER_TEMP/live.txt"
+          grep -v '^#' .github/required-checks.txt | sort | diff - "$RUNNER_TEMP/live.txt"
+
+  # The README's badges and links go to PyPI, to sibling repos and to the uv and Ruff
+  # endpoints, and docs/ links outward too.
+  # Nothing else notices when one of them rots.
+  #
+  # This is the *network* half, and it stays weekly on purpose: an external link that 404s
+  # is somebody else's deploy, and gating a pull request on it would fail builds for a
+  # reason the author cannot fix. ci.yml's `links` job is the half that can be gated --
+  # `--offline`, so it is deterministic -- and between them every link is covered by one or
+  # the other. See that job's comment for the division.
+  #
+  # Note what this job could *not* have caught pre-merge: the README's link to
+  # jebel-quant.github.io resolves against the *published* site, which lags a pull request
+  # by definition, so a page added in a PR is legitimately 404 until deploy. That class is
+  # `rhiza-task book-nav`'s, in rhiza_book.yml, not a link checker's.
+  link-check:
+    name: README and docs links
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check links in README.md and docs/
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: >-
+            --verbose
+            --no-progress
+            --accept 200,206,429
+            --max-retries 3
+            README.md
+            CONTRIBUTING.md
+            'docs/**/*.md'
+          fail: true

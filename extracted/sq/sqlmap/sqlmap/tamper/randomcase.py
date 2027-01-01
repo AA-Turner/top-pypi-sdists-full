@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -31,7 +31,7 @@ def tamper(payload, **kwargs):
 
     Notes:
         * Useful to bypass very weak and bespoke web application firewalls
-          that has poorly written permissive regular expressions
+          that have poorly written permissive regular expressions
         * Keyword case is insignificant on every engine listed above
 
     >>> import random
@@ -62,6 +62,6 @@ def tamper(payload, **kwargs):
                     if len(_) > 1 and _ not in (_.lower(), _.upper()):
                         break
 
-                retVal = re.sub(r"\b%s\b" % word, _, retVal)
+                retVal = re.sub(r"(?<!mysql\.)\b%s\b(?!(?:[\w $@.-]*\w)?%%?[`\"'\]])" % word, _, retVal)
 
     return retVal

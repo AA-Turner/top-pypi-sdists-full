@@ -18,6 +18,7 @@ from collections.abc import Iterator
 
 import httpx
 
+from probe.foundation.tls.route import get_env_proxies as get_env_proxies  # served here as before
 from probe.foundation.tls.server_ca import CA_BUNDLE_ENV, CA_HOSTS_ENV, get_ca_env
 from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB, MS_PER_SECOND
 
@@ -123,11 +124,20 @@ class RelayTransport(httpx.BaseTransport):
         return response
 
 
+class RetiredHereError(httpx.ConnectError):
+    """Never sent: this computer is retired (`retired_mark.get_retired_refusal`). Its message is the line to show."""
+
+
 def _make_service_error(exc: Exception, request: httpx.Request, *, action: str = "send it") -> httpx.TransportError:
     """A service's `ServiceUnavailable` or `ServiceError` as httpx's: one sent with an unanswered hello (`is_sent`)
     may still run, so a `ReadError`, replayed only where safe (H6); any other was never sent: a `ConnectError`."""
+    from probe.foundation.retired_mark import get_retired_refusal
+
     if getattr(exc, "is_sent", False):
         return httpx.ReadError(f"the Probe service took it but did not answer: {exc}", request=request)
+    refusal = get_retired_refusal(exc)
+    if refusal is not None:
+        return RetiredHereError(refusal, request=request)
     return httpx.ConnectError(f"the Probe service did not {action}: {exc}", request=request)
 
 
@@ -511,21 +521,6 @@ def get_network_env() -> dict:
         elif value:
             out.setdefault(upper, value)
     return out
-
-
-def get_env_proxies(env: dict) -> dict[str, str]:
-    """`env`'s proxies by scheme (`no` too), as urllib and httpx read their own environment
-    (`urllib.request.getproxies_environment`): every `*_proxy` variable, the lower case winning and an empty
-    lower-case one turning its other case's off. The relay's service, the daemon's jail and httpx agree on it."""
-    named = [(name, value, name[:-6].lower()) for name, value in env.items() if name.lower().endswith("_proxy")]
-    found = {scheme: value for _, value, scheme in named if value}
-    for name, value, scheme in named:
-        if name.endswith("_proxy"):
-            if value:
-                found[scheme] = value
-            else:
-                found.pop(scheme, None)
-    return found
 
 
 def pick_http_transport(surface: str) -> httpx.BaseTransport | None:

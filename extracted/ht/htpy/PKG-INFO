@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: htpy
-Version: 26.12.1
+Version: 26.12.2
 Summary: htpy - HTML in Python
 Author-email: Andreas Pelme <andreas@pelme.se>
 License-Expression: MIT
@@ -76,7 +76,7 @@ from a Python backend.
 
 ## Key Features
 
-- **Leverage static types:** Use [mypy](https://mypy.readthedocs.io/en/stable/) or [pyright](https://github.com/microsoft/pyright) to type check your code.
+- **Leverage static types:** Use a type checker to check your code.
 
 - **Great debugging:** Avoid cryptic stack traces from templates. Use your favorite Python debugger.
 

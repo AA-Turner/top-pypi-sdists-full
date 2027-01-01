@@ -99,7 +99,14 @@ NPRMeasureObj_init (NPRMeasureObject *self, PyObject *args, PyObject *kwds)
   self->handle = dp_nprmeas_create (n, fs, full_scale, bits, dynamic_range_db);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_MemoryError, "dp_nprmeas_create returned NULL");
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
+      PyErr_SetString (PyExc_ValueError,
+                       "NPRMeasure: n must be at least 2 samples, fs above 0 "
+                       "(leave it at 1.0 to read frequencies in cycles a "
+                       "sample), bits at most 64, and full_scale above 0 "
+                       "unless bits sets it; fs and full_scale finite, and "
+                       "the sizes small enough to fit in memory");
       return -1;
     }
   return 0;
@@ -110,7 +117,7 @@ NPRMeasureObj_reset (NPRMeasureObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   dp_nprmeas_reset (self->handle);
@@ -137,7 +144,7 @@ NPRMeasureObj_analyze (NPRMeasureObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x",        "active_lo", "active_hi", "notch_lo",
@@ -173,7 +180,7 @@ NPRMeasureObj_analyze (NPRMeasureObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -187,6 +194,11 @@ NPRMeasureObj_analyze (NPRMeasureObject *self, PyObject *args, PyObject *kwds)
                              notch_hi, guard_hz);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (x_arr);
+      return NULL;
+    }
   Py_DECREF (x_arr);
   PyObject *_o = PyStructSequence_New (NPRMeasureObj_analyze_type);
   if (!_o)
@@ -210,7 +222,7 @@ NPRMeasureObj_spectrum_dbfs_max_out (NPRMeasureObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_nprmeas_spectrum_dbfs_max_out (self->handle));
@@ -222,7 +234,7 @@ NPRMeasureObj_spectrum_dbfs (NPRMeasureObject *self, PyObject *args,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "x", "out", NULL };
@@ -267,7 +279,7 @@ NPRMeasureObj_spectrum_dbfs (NPRMeasureObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
           return NULL;
         }
       size_t _omax    = dp_nprmeas_spectrum_dbfs_max_out (self->handle);
@@ -286,7 +298,7 @@ NPRMeasureObj_spectrum_dbfs (NPRMeasureObject *self, PyObject *args,
         {
           Py_DECREF (out_arr);
           Py_DECREF (x_arr);
-          PyErr_SetString (PyExc_RuntimeError, "destroyed");
+          PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
           return NULL;
         }
       size_t n_out = dp_nprmeas_spectrum_dbfs (
@@ -321,7 +333,7 @@ NPRMeasureObj_spectrum_dbfs (NPRMeasureObject *self, PyObject *args,
   if (!self->handle)
     {
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
@@ -350,7 +362,7 @@ NPRMeasureObj_spectrum_dbfs (NPRMeasureObject *self, PyObject *args,
     {
       Py_DECREF (arr0);
       Py_DECREF (x_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   size_t n_out = dp_nprmeas_spectrum_dbfs (self->handle, x, x_len, _d0, _cap);
@@ -384,7 +396,7 @@ NPRMeasure_getprop_n (NPRMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->n);
@@ -394,7 +406,7 @@ NPRMeasure_getprop_nfft (NPRMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong ((unsigned long long)self->handle->nfft);
@@ -404,7 +416,7 @@ NPRMeasure_getprop_fs (NPRMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (self->handle->fs);
@@ -414,7 +426,7 @@ NPRMeasure_getprop_rbw (NPRMeasureObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "NPRMeasure is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (
@@ -657,6 +669,19 @@ static PyTypeObject NPRMeasureObjType = {
     "dynamic_range_db : float, default 0.0\n"
     "    Explicit sidelobe/dynamic-range target (dB); used when > 0, else\n"
     "    derived from bits.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If construction fails. The exception message is ``NPRMeasure: n must "
+    "be\n"
+    "    at least 2 samples, fs above 0 (leave it at 1.0 to read frequencies "
+    "in\n"
+    "    cycles a sample), bits at most 64, and full_scale above 0 unless "
+    "bits\n"
+    "    sets it; fs and full_scale finite, and the sizes small enough to fit "
+    "in\n"
+    "    memory``.\n"
     "\n"
     "Examples\n"
     "--------\n"

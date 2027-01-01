@@ -10,12 +10,15 @@ from typing import Any
 
 from xsdata import __version__
 from xsdata.codegen.exceptions import CodegenError, CodegenWarning
+from xsdata.exceptions import ParserError
 from xsdata.formats.dataclass.context import XmlContext
 from xsdata.formats.dataclass.parsers import XmlParser
 from xsdata.formats.dataclass.parsers.config import ParserConfig
+from xsdata.formats.dataclass.parsers.handlers import XmlEventHandler
 from xsdata.formats.dataclass.serializers import XmlSerializer
 from xsdata.formats.dataclass.serializers.config import SerializerConfig
 from xsdata.formats.dataclass.serializers.writers import XmlEventWriter
+from xsdata.logger import logger
 from xsdata.models.enums import Namespace
 from xsdata.utils import objects, text
 
@@ -219,7 +222,7 @@ class GeneratorOutput:
         max_line_length: Adjust the maximum line length
         generic_collections: Use generic collections (Iterable, Mapping)
         unnest_classes: Move inner classes to upper level
-        ignore_patterns: Ignore pattern restrictions
+        ignore_restrictions: Ignore the restrictions that data binding never reads
         include_header: Include a header with codegen information in the output
     """
 
@@ -242,7 +245,7 @@ class GeneratorOutput:
     max_line_length: int = field(default=79, metadata={"type": "Attribute"})
     generic_collections: bool = field(default=False, metadata={"type": "Attribute"})
     unnest_classes: bool = field(default=False, metadata={"type": "Element"})
-    ignore_patterns: bool = field(default=False, metadata={"type": "Element"})
+    ignore_restrictions: bool = field(default=False, metadata={"type": "Element"})
     include_header: bool = field(default=False, metadata={"type": "Element"})
 
     def __post_init__(self):
@@ -312,57 +315,6 @@ class GeneratorConventions:
 
 
 @dataclass
-class GeneratorAlias:
-    """Generator alias model representation.
-
-    Define an alias for a module, package, class and field Alias definition
-    model.
-
-    Each alias has a source attribute that refers to the original name
-    in the schema definition and the target attribute for output name.
-    For package and module aliases the source refers to the schema
-    filename or target namespace depending on the selected output
-    structure.
-
-    Args:
-        source: The source name from schema definition
-        target: The target name of the object.
-    """
-
-    source: str = field(metadata={"type": "Attribute", "required": True})
-    target: str = field(metadata={"type": "Attribute", "required": True})
-
-
-@dataclass
-class GeneratorAliases:
-    """Generator aliases model representation.
-
-    Generator aliases for classes, fields, packages and modules
-    that bypass the global naming conventions. The aliases
-    are not validated as valid python identifiers.
-
-    Args:
-        class_name: A list of class name aliases
-        field_name: A list of field name aliases
-        package_name: A list of package name aliases
-        module_name: A list of module name aliases
-    """
-
-    class_name: list[GeneratorAlias] = field(
-        default_factory=list, metadata={"type": "Element"}
-    )
-    field_name: list[GeneratorAlias] = field(
-        default_factory=list, metadata={"type": "Element"}
-    )
-    package_name: list[GeneratorAlias] = field(
-        default_factory=list, metadata={"type": "Element"}
-    )
-    module_name: list[GeneratorAlias] = field(
-        default_factory=list, metadata={"type": "Element"}
-    )
-
-
-@dataclass
 class GeneratorSubstitution:
     """Generator substitution model representation.
 
@@ -377,6 +329,22 @@ class GeneratorSubstitution:
     type: ObjectType = field(metadata={"type": "Attribute", "required": True})
     search: str = field(metadata={"type": "Attribute", "required": True})
     replace: str = field(metadata={"type": "Attribute", "required": True})
+
+    def __post_init__(self):
+        """Post initialization method.
+
+        Raises:
+            CodegenError: If the search or replace pattern is invalid.
+        """
+        try:
+            re.sub(self.search, self.replace, "")
+        except (re.error, IndexError) as e:
+            raise CodegenError(
+                f"Invalid substitution: {e}",
+                type=self.type.value,
+                search=self.search,
+                replace=self.replace,
+            )
 
 
 @dataclass
@@ -559,7 +527,17 @@ class GeneratorConfig:
 
     @classmethod
     def read(cls, path: Path) -> "GeneratorConfig":
-        """Load configuration from a file path."""
+        """Load configuration from a file path.
+
+        Args:
+            path: The path of the configuration file
+
+        Returns:
+            The configuration, or the default one if the file doesn't exist.
+
+        Raises:
+            CodegenError: If the file is not a valid configuration.
+        """
         if not path.exists():
             return cls()
 
@@ -567,14 +545,25 @@ class GeneratorConfig:
             element_name_generator=text.pascal_case,
             attribute_name_generator=text.camel_case,
         )
+        # The lxml handler reads what it can from broken files
         parser = XmlParser(
             context=ctx,
+            handler=XmlEventHandler,
             config=ParserConfig(
                 fail_on_unknown_properties=False,
                 fail_on_converter_warnings=True,
+                fail_on_unexpected_root=True,
+                on_skip=lambda _, path: logger.warning(
+                    "Unknown config option: %s",
+                    path.replace(f"{{{cls.Meta.namespace}}}", ""),
+                ),
             ),
         )
-        cfg = parser.from_path(path, cls)
+        try:
+            cfg = parser.from_path(path, cls)
+        except ParserError as e:
+            raise CodegenError(f"Invalid config file: {e}", file=path) from e
+
         cfg.version = __version__
         return cfg
 

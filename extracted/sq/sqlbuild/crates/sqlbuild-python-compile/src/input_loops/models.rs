@@ -34,7 +34,6 @@ use crate::input_loops::_helpers::model::model_loop_hooks::HookModel;
 use crate::input_loops::_helpers::model::model_loop_hooks::expanded_hooks;
 use crate::input_loops::_helpers::model::model_loop_host::FinishedModel;
 use crate::input_loops::_helpers::model::model_loop_host::ModelLoopRow;
-use crate::input_loops::_helpers::model::model_loop_host::RecordInputs;
 use crate::input_loops::_helpers::model::model_loop_host::finished_record;
 use crate::input_loops::_helpers::model::model_loop_inputs::analysis_override;
 use crate::input_loops::_helpers::model::model_loop_inputs::hook_presence;
@@ -93,6 +92,7 @@ use sqlbuild_attachments::cursor_intrinsics::main::validated_model_intrinsics::v
 use sqlbuild_attachments::cursor_intrinsics::models::IntrinsicModel;
 use sqlbuild_attachments::functions::models::KnownResources;
 use sqlbuild_attachments::test_targets::models::TargetCatalog;
+use sqlbuild_config::project_files::models::CombinedProject;
 use sqlbuild_discovery::model_files::models::HeaderFacts;
 use sqlbuild_project::models::ReferenceRow;
 use sqlbuild_python_base::boundary::main::compiler_error::compiler_error;
@@ -204,6 +204,8 @@ pub struct NativeModelLoop {
     pub(crate) loop_classes: Py<PyDict>,
     /// Models whose render waits for a relation's inferred columns.
     pub(crate) held: std::sync::Mutex<HeldModels>,
+    /// The project joined with its configuration folder, read once when an opt-out is first located.
+    pub(crate) written_config: std::sync::OnceLock<Option<CombinedProject>>,
 }
 
 impl std::fmt::Debug for NativeModelLoop {
@@ -251,6 +253,7 @@ impl NativeModelLoop {
             contract_classes,
             loop_classes,
             held: std::sync::Mutex::new(HeldModels::default()),
+            written_config: std::sync::OnceLock::new(),
         })
     }
 }
@@ -314,9 +317,32 @@ impl NativeModelLoop {
             }
             _ => None,
         };
+        let frozen = sqlbuild_python_front::render::models::FrozenMacros::read(
+            classes.macros.loaded_macros.bind(py),
+            host.get(),
+            &self.syntax,
+        );
+        /// Bound speculative SQL and its expansions even when the first model is slow.
+        const LOOKAHEAD: usize = 128;
+        let mut rows = models.into_iter().map(|row| {
+            let pending = match (&frozen, &row.scan) {
+                (Ok(Some(snapshot)), Some((refs, None))) => {
+                    snapshot.submit(refs, &row.paths.name, &row.interpolation.sql)
+                }
+                _ => None,
+            };
+            (row, pending)
+        });
+        let mut window: std::collections::VecDeque<_> = std::collections::VecDeque::new();
+        if matches!(frozen, Ok(Some(_))) {
+            window.extend(rows.by_ref().take(LOOKAHEAD));
+        }
         let mut gaps: GapQueue = GapQueue::new(parsed);
         let attached: PyResult<()> = (|| -> PyResult<()> {
-            for row in models {
+            while let Some((row, pending)) = window.pop_front().or_else(|| rows.next()) {
+                if !window.is_empty() {
+                    window.extend(rows.next());
+                }
                 let ModelFileTexts {
                     name,
                     relative_path,
@@ -340,6 +366,7 @@ impl NativeModelLoop {
                     row.header.as_ref(),
                 )?;
                 let model: LoopModel<'_, 'py> = LoopModel {
+                    prepared: pending.and_then(|job| job.recv().unwrap_or_default()),
                     row: &row,
                     config,
                     visible: &visible,
@@ -357,11 +384,7 @@ impl NativeModelLoop {
                     continue;
                 }
                 let finished: FinishedModel<'py> = finished?;
-                let record_inputs: RecordInputs<'_, 'py> = RecordInputs {
-                    classes: &classes.record,
-                    visible: &visible.declarations,
-                };
-                let (record, facts) = finished_record(&record_inputs, row, finished)?;
+                let (record, facts) = finished_record(&visible.declarations, row, finished)?;
                 let mut owner = project.borrow_mut();
                 owner.retain(facts);
                 let index: usize = owner.retain_input(record);
@@ -545,6 +568,7 @@ impl NativeModelLoop {
         gaps: &mut GapQueue,
     ) -> PyResult<FinishedModel<'py>> {
         let LoopModel {
+            prepared,
             row,
             config,
             visible,
@@ -603,6 +627,7 @@ impl NativeModelLoop {
                 rendering: context.host.get(),
                 compile_error: &context.classes.compile_error,
                 sql_macros: Some(SqlMacroSource {
+                    prepared: prepared.as_ref(),
                     loaded_macros: Some(context.classes.macros.loaded_macros.bind(py).as_any()),
                     origin: Some(SqlCallOrigin {
                         relative_path,

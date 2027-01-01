@@ -1,0 +1,367 @@
+[build-system]
+requires = ["hatchling", "hatch-fancy-pypi-readme>=24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "solidworks-mcp-python"
+version = "2.3.0"
+description = "Python MCP server for SolidWorks: lets Claude and other AI agents build parts, assemblies and drawings through the SolidWorks COM API."
+# The README with relative links made absolute for PyPI: see the fancy-pypi-readme hook.
+dynamic = ["readme"]
+requires-python = ">=3.13"
+license = "MIT"
+authors = [
+    { name = "Andrew Bartels" },
+]
+maintainers = [
+    { name = "Andrew Bartels" },
+]
+keywords = ["solidworks", "mcp", "model-context-protocol", "mcp-server", "cad", "cad-automation", "solidworks-api", "pywin32", "claude", "ai-agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Software Distribution",
+]
+
+dependencies = [
+    "fastmcp>=4.2.8,<5",
+    "mcp>=2.3.0,<3",
+    "pydantic>=2.5.0",
+    "sqlmodel>=0.0.22",
+    "chardet<6",
+    "pywin32>=306; platform_system=='Windows'",
+    "pywin32-ctypes>=0.2.0; platform_system=='Windows'",
+    "loguru>=0.7.0",
+    "typing-extensions>=4.8.0",
+    "httpx>=0.24.0",
+    "uvicorn>=0.24.0",
+    "python-dotenv>=1.0.0",
+    "jinja2>=3.1.0",
+    "sqlalchemy>=2.0.0",
+    "aiosqlite>=0.19.0",
+    "urllib3>=2.7.0",
+    "charset-normalizer>=3.4.0",
+    "typer>=0.12.0",
+    "rich>=13.0.0",
+    "pyasn1>=0.6.4",
+    "defusedxml>=0.7.1",  # parses .sldmat material libraries safely
+]
+
+[project.optional-dependencies]
+dev = [
+    # Testing framework
+    "pytest>=7.4.0",
+    "hatch-fancy-pypi-readme>=24",  # renders the PyPI description in tests
+    "pytest-asyncio>=0.21.0", 
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.11.0",
+    "pytest-timeout>=2.1.0",
+    "pytest-xdist>=3.3.0",
+    "pytest-benchmark>=4.0.0",
+    "numpy>=1.26.0",
+    "pypdfium2>=4.30.0",  # live demos render each exported PDF into a frame
+    
+    # Code quality and linting
+    "coverage[toml]>=7.3.0",
+    "mypy>=1.6.0",
+    "types-PyYAML>=6.0",  # stubs mypy needs (make typecheck)
+    "types-defusedxml>=0.7",
+    "ruff>=0.1.0",
+    "black>=23.9.0",
+    
+    # Documentation validation
+    "pydocstyle>=6.3.0",  # Google style docstring validation
+    "sphinx>=7.0.0",  # API documentation generation
+    "sphinx-autodoc-typehints>=1.24.0",
+    
+    # Development workflow
+    "pre-commit>=3.4.0",
+    "tox>=4.11.0",
+    "factory-boy>=3.3.0",
+    "build>=1.0.0",  # `python -m build`, used by `make build`
+    "pyyaml>=6.0",  # solidworks_mcp.doc_links reads mkdocs.yml
+]
+test = [
+    "pytest>=7.4.0",
+    "hatch-fancy-pypi-readme>=24",  # renders the PyPI description in tests
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.11.0",
+    "pytest-timeout>=2.1.0",
+    "pytest-xdist>=3.3.0",
+    "coverage[toml]>=7.3.0",
+    "numpy>=1.26.0",
+    "pypdfium2>=4.30.0",  # live demos render each exported PDF into a frame
+    "pyyaml>=6.0",  # solidworks_mcp.doc_links reads mkdocs.yml
+]
+docs = [
+    # <2: MkDocs 2 is announced to drop support for existing themes, plugins
+    # and configs (#46); stay on 1.x until the ecosystem moves.
+    "mkdocs>=1.5.0,<2",
+    "mkdocs-material>=9.4.0",
+    "mkdocs-awesome-pages-plugin>=2.9.0",
+    "mkdocs-mermaid2-plugin>=1.1.0",
+    "mkdocs-include-markdown-plugin>=6.0.0",
+    "mkdocstrings[python]>=0.24.0",
+    "mkdocs-gen-files>=0.5.0",
+    "mkdocs-literate-nav>=0.6.0",
+    "mkdocs-section-index>=0.3.0",
+    "mkdocs-autorefs>=0.5.0",
+    "mkdocs-minify-plugin>=0.7.0",
+    "mike>=2.0.0",  # For versioning
+    "pygments>=2.16.0",  # For syntax highlighting
+]
+vision = [
+    "pillow>=10.0.0",
+    "scikit-image>=0.23.0",
+    "numpy>=1.26.0",
+]
+rag = [
+    "faiss-cpu>=1.7.0",
+    "sentence-transformers>=2.7.0",
+    "numpy>=1.26.0",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/andrewbartels1/SolidworksMCP-python"
+"Documentation" = "https://andrewbartels1.com/SolidworksMCP-python/"
+"Bug Reports" = "https://github.com/andrewbartels1/SolidworksMCP-python/issues"
+"Source" = "https://github.com/andrewbartels1/SolidworksMCP-python"
+"Changelog" = "https://github.com/andrewbartels1/SolidworksMCP-python/blob/main/CHANGELOG.md"
+
+[project.scripts]
+solidworks-mcp = "solidworks_mcp.server:cli_main"
+# Same entry point under the package name, so `uvx solidworks-mcp-python` works.
+solidworks-mcp-python = "solidworks_mcp.server:cli_main"
+
+[tool.uv]
+# Force resolution past known CVEs flagged by Trivy against uv.lock. Most of
+# these are transitive (not declared directly by this project):
+# - CVE-2026-84381 (httpcore2 < 2.10.0), CVE-2026-84382 (httpx2 < 2.12.0)
+# - CVE-2026-63374 (anyio < 4.14.2)
+# - CVE-2026-104851 (fsspec < 2026.6.0)
+# - CVE-2026-102266..102273 (pyjwt < 2.14.0)
+# - CVE-2026-97687, CVE-2026-97689 (urllib3 < 2.8.0)
+# - CVE-2026-102925, -102930, -102937, -113722, -113725 (virtualenv < 21.14.9).
+#   Needs packaging>=26.3.
+# - CVE-2026-128089 (dnspython < 2.9.2), via email-validator
+# - opentelemetry-api <= 1.45.1: quadratic-time traceparent parsing (DoS),
+#   via fastmcp
+# - CVE-2026-144963 (docutils < 0.23.1): TeX macro injection in the LaTeX writer
+# - CVE-2026-145808 (transformers < 5.25.0): serve model-pin bypass, via
+#   sentence-transformers (rag extra)
+constraint-dependencies = [
+    "httpx2>=2.12.0",
+    "httpcore2>=2.12.0",
+    "anyio>=4.14.2",
+    "dnspython>=2.9.2",
+    "docutils>=0.23.1",
+    "fsspec>=2026.6.0",
+    "opentelemetry-api>=1.45.2",
+    "pyjwt>=2.14.0",
+    "transformers>=5.25.0",
+    "urllib3>=2.8.0",
+    "virtualenv>=21.14.9",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/solidworks_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/docs",
+    "/examples",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
+# The demo GIFs are 28 MB; the PyPI page loads them from GitHub instead.
+exclude = ["/docs/assets"]
+
+# PyPI shows the README without the repo around it, so relative paths would
+# be broken images and dead links there. The README itself stays relative.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# Images: <img src="docs/..."> and ![alt](docs/...) load the raw file.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="(?!https?://|#)([^"]+)"'
+replacement = 'src="https://raw.githubusercontent.com/andrewbartels1/SolidworksMCP-python/main/\g<1>"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(!\[[^\]]*\])\((?!https?://|#)([^)\s]+)\)'
+replacement = '\g<1>(https://raw.githubusercontent.com/andrewbartels1/SolidworksMCP-python/main/\g<2>)'
+
+# Every other relative link opens the file on GitHub. Runs after the image
+# rules, so images are already absolute and are skipped.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)\s]+)\)'
+replacement = '](https://github.com/andrewbartels1/SolidworksMCP-python/blob/main/\g<1>)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'href="(?!https?://|#|mailto:)([^"]+)"'
+replacement = 'href="https://github.com/andrewbartels1/SolidworksMCP-python/blob/main/\g<1>"'
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+testpaths = ["tests"]
+norecursedirs = ["tests/solidworks_mcp/coverage", ".venv", ".git", "build", "dist"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "--verbose",
+    "--tb=short",
+    "--strict-markers",
+    "--strict-config",
+    "--color=yes",
+    "--durations=10",
+    "--cov=src/solidworks_mcp",
+    "--cov-report=html:htmlcov",
+    "--cov-report=term-missing",
+    "--cov-report=xml",
+    "--cov-fail-under=90",
+    "--asyncio-mode=auto",
+]
+markers = [
+    "unit: Unit tests",
+    "integration: Integration tests",
+    "adapter: Adapter-specific tests",
+    "tools: Tool functionality tests",
+    "server: Server lifecycle tests",
+    "performance: Performance tests",
+    "security: Security-related tests",
+    "slow: Tests that take longer to run",
+    "windows_only: Tests that require Windows OS",
+    "solidworks_only: Tests that require SolidWorks installation",
+]
+filterwarnings = [
+    "error",
+    "ignore::UserWarning",
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
+    "ignore::sqlalchemy.exc.SAWarning",
+]
+asyncio_mode = "auto"
+log_cli = true
+log_cli_level = "INFO"
+log_cli_format = "%(asctime)s [%(levelname)8s] %(name)s: %(message)s"
+log_cli_date_format = "%Y-%m-%d %H:%M:%S"
+timeout = 300
+
+[tool.coverage.run]
+source = ["src/solidworks_mcp"]
+# Measure child Python processes too: the "dependency not installed" import
+# fallbacks are tested by importing a module in a subprocess with the
+# dependency blocked (see the import_without fixture in tests/conftest.py).
+patch = ["subprocess"]
+omit = [
+    "*/tests/*",
+    "*/test_*",
+    "*/__pycache__/*",
+    "*/migrations/*",
+]
+
+# Only genuinely non-executable lines are excluded. There is no
+# "pragma: no cover": unreachable code is deleted, not hidden (see
+# openspec/changes/archive/2026-10-30-full-coverage-and-error-boundary/dead-code.md).
+[tool.coverage.report]
+exclude_lines = [
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]
+
+[tool.mypy]
+python_version = "3.13"
+platform = "win32"
+exclude = [
+    "src/utils/",
+]
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+# Ignore missing imports for Windows-specific modules on other platforms
+[[tool.mypy.overrides]]
+module = [
+    "win32com.*",
+    "pythoncom",
+    "pywintypes",
+    "win32api",
+    "win32con",
+    "win32gui",
+    "win32process",
+    # Optional extras, not installed by every environment that type-checks.
+    "PIL",
+    "PIL.*",
+    "faiss",
+    "sentence_transformers",
+]
+ignore_missing_imports = true
+
+
+
+[tool.black]
+target-version = ["py313"]
+line-length = 88
+skip-string-normalization = false
+extend-exclude = '''
+/(
+    \.git
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+  | migrations
+)/
+'''
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "I",  # isort
+    "B",  # flake8-bugbear
+    "C4", # flake8-comprehensions
+    "UP", # pyupgrade
+]
+ignore = [
+    "E501",  # line too long, handled by black
+    "B008",  # do not perform function calls in argument defaults
+    "C901",  # too complex
+]
+unfixable = ["B"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["E402"]
+"**/{tests,docs,tools}/*" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["solidworks_mcp"]

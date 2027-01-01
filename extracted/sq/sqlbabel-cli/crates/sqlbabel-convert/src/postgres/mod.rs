@@ -1,0 +1,5 @@
+//! PostgreSQL to DuckDB: the rules, the converter and the pipeline that runs them.
+
+pub mod analysis;
+pub mod conversion;
+pub(crate) mod text_formats;

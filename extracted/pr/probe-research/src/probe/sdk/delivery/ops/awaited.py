@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, NoReturn
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.idempotency import read_path
-from probe.generated.api_paths import EDGES, PROJECTS
+from probe.generated.api_paths import RELATIONS, PROJECTS
 from probe.generated.units import SECONDS_PER_WEEK
 
 from ... import errors
@@ -42,7 +42,7 @@ _SCOPE_CREATES = (
     (re.compile(r"^/v1/projects/[^/]+/experiments$"), "experiment"),
     (re.compile(r"^/v1/projects/[^/]+/experiments/[^/]+/fork$"), "experiment"),
 )
-#: Which creates a position may have been made by (review E): a project's, an experiment's, or either (an edge end
+#: Which creates a position may have been made by (review E): a project's, an experiment's, or either (a relation end
 #: of type `project` names both, one slug namespace).
 PROJECT = ("project",)
 EXPERIMENT = ("experiment",)
@@ -53,9 +53,9 @@ SCOPE_BODY_FIELDS = (
     (re.compile(r"^/v1/(?:projects|workspaces)/[^/]+/best$"), ("experiment_id",)),
 )
 _FIELD_KINDS = {"to_project_id": PROJECT, "experiment_id": EXPERIMENT}
-#: `lineage add`'s route: an end of type `project` may be a slug as typed (`_resolve_queued_edge_ends`).
-EDGES_PATH = EDGES
-_EDGE_ENDS = ("source", "target")
+#: `lineage add`'s route: an end of type `project` may be a slug as typed (`_resolve_queued_relation_ends`).
+RELATIONS_PATH = RELATIONS
+_RELATION_ENDS = ("source", "target")
 #: `decision add`'s route: a target of type `experiment` is an id or a slug the route resolves.
 _DECISIONS = re.compile(r"^/v1/projects/[^/]+/decisions$")
 #: The paths whose path or body may name a project or experiment slug: every other route is never read for one.
@@ -132,12 +132,12 @@ def can_name_scope(path: str) -> bool:
     """Whether a write to ``path`` may name a project or experiment by slug (`get_named_scopes`): a cheap test, so
     no file is read for any other write."""
     bare = read_path(str(path or ""))
-    return bare.startswith(_NAMING_PREFIXES) or bare == EDGES_PATH
+    return bare.startswith(_NAMING_PREFIXES) or bare == RELATIONS_PATH
 
 
 def get_named_scopes(path: str, body: Any) -> list[tuple[str, tuple[str, ...]]]:
     """``(slug, the create kinds it may name)`` for each project or experiment slug a write names (never an id, nor
-    the unplaced `~`): its project and experiment segments, the body fields its route takes one in, an edge's
+    the unplaced `~`): its project and experiment segments, the body fields its route takes one in, a relation's
     `project` ends and a decision's `experiment` targets."""
     bare = str(path or "").partition("?")[0]
     segments = bare.split("/")
@@ -146,8 +146,8 @@ def get_named_scopes(path: str, body: Any) -> list[tuple[str, tuple[str, ...]]]:
     fields = next((names for pattern, names in SCOPE_BODY_FIELDS if pattern.match(bare)), ())
     if isinstance(body, dict):
         named += [(body[field], _FIELD_KINDS[field]) for field in fields if isinstance(body.get(field), str)]
-        if bare == EDGES_PATH:
-            named += [(body[f"{side}_id"], SCOPE) for side in _EDGE_ENDS
+        if bare == RELATIONS_PATH:
+            named += [(body[f"{side}_id"], SCOPE) for side in _RELATION_ENDS
                       if body.get(f"{side}_type") == "project" and isinstance(body.get(f"{side}_id"), str)]
         if _DECISIONS.match(bare) and isinstance(body.get("targets"), list):
             named += [(target["ref"], EXPERIMENT) for target in body["targets"] if _is_experiment_target(target)]
@@ -805,7 +805,7 @@ def _raise_unless_made(journal: Journal, ref: str, entry: dict, slug: Any) -> No
 
 
 def _bind_slug(op: dict, slug: str, created_id: str, kind: str) -> None:
-    """``slug`` -> ``created_id`` where the op names a project or experiment: its path segments, body fields, edge
+    """``slug`` -> ``created_id`` where the op names a project or experiment: its path segments, body fields, relation
     ends and decision targets; a deferred run's create, its project (as `id:<uuid>`, which `_home_path` reads and
     never creates). An experiment it names stays its slug: one namespace, held by the create that landed."""
     create = op.get("create")
@@ -832,8 +832,8 @@ def _bind_slug(op: dict, slug: str, created_id: str, kind: str) -> None:
         return
     fields = next((names for pattern, names in SCOPE_BODY_FIELDS if pattern.match(bare)), ())
     bound = {field: created_id for field in fields if body.get(field) == slug}
-    if bare == EDGES_PATH:
-        bound.update({f"{side}_id": created_id for side in _EDGE_ENDS
+    if bare == RELATIONS_PATH:
+        bound.update({f"{side}_id": created_id for side in _RELATION_ENDS
                       if body.get(f"{side}_type") == "project" and body.get(f"{side}_id") == slug})
     if _DECISIONS.match(bare) and isinstance(body.get("targets"), list):
         bound["targets"] = [{**target, "ref": created_id} if _is_experiment_target(target) and target["ref"] == slug

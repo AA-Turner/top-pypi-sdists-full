@@ -1,4 +1,4 @@
-import datetime
+import datetime as dtm
 import types
 from unittest import mock
 
@@ -8,7 +8,7 @@ from izulu import _utils
 from izulu import root
 from tests import errors
 
-TS = datetime.datetime.now(datetime.timezone.utc)
+TS = dtm.datetime.now(dtm.UTC)
 
 
 @mock.patch("izulu.root.Error._override_message")

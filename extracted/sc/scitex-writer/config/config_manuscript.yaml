@@ -1,0 +1,204 @@
+# Timestamp: "2025-11-11 07:37:36 (ywatanabe)"
+# File: ./config/config_manuscript.yaml
+
+verbosity:
+  pdflatex: true
+  bibtex: true
+
+citation:
+  # Citation style configuration
+  # For natbib-based styles (simple, works out of the box):
+  #   - unsrtnat         : Numbered [1], order of appearance (Vancouver-like)
+  #   - plainnat         : Numbered [1], alphabetical by author
+  #   - abbrvnat         : Numbered, abbreviated names
+  #   - apalike          : Author-year, APA-like style
+  #   - IEEEtran         : IEEE Transactions style
+  #   - naturemag        : Nature magazine style
+  #   - elsarticle-num   : Elsevier numbered, alphabetical
+  #   - elsarticle-harv  : Elsevier Harvard (author-year)
+  #
+  # For biblatex-based styles (requires switching from natbib to biblatex):
+  #   See 00_shared/latex_styles/bibliography.tex for instructions on:
+  #   - apa, chicago-authordate, mla, mhra, ieee, nature, etc.
+  style: "unsrtnat"  # Default: numbered citations, order of appearance
+
+compilation:
+  # Compilation engine selection
+  # Options: auto, tectonic, latexmk, 3pass
+  #   - auto      : Auto-detect best available engine (recommended)
+  #   - tectonic  : Fast mode (1-3s incremental, 10× faster)
+  #   - latexmk   : Standard mode (3-6s incremental, industry standard)
+  #   - 3pass     : Guaranteed mode (12-18s, maximum compatibility)
+  engine: "auto"
+
+  # Auto-detection fallback order (used when engine: auto)
+  auto_order: "tectonic latexmk 3pass"
+
+  # Draft mode (single pass, skip bibliography)
+  draft_mode: false
+
+  # Per-engine settings
+  engines:
+    tectonic:
+      # Use incremental compilation cache
+      incremental: true
+      # Cache directory (relative to project root)
+      cache_dir: "./.tectonic-cache"
+      # Bundle directory for offline packages
+      bundle_dir: "./.tectonic-bundle"
+      # Verbosity
+      verbose: false
+
+    latexmk:
+      # Set to "xelatex" for OpenType fonts or fontspec. Select latexmk above
+      # to require the chosen compiler for this manuscript.
+      program: "pdflatex"
+      # Use latexmk's smart recompilation
+      incremental: true
+      # Maximum passes before giving up
+      max_passes: 10
+      # Fix bibliography path resolution (recommended: true)
+      set_bibinputs: true
+      # Verbosity
+      verbose: false
+
+    3pass:
+      # Always do full 3 passes (no incremental)
+      incremental: false
+      # Verbose output for each pass
+      verbose_passes: false
+
+paths:
+  doc_root_dir: "./01_manuscript"
+  doc_log_dir: "./01_manuscript/logs"
+  global_log_file: "./01_manuscript/logs/global.log"
+  base_tex: "./01_manuscript/base.tex"
+  compiled_tex: "./01_manuscript/manuscript.tex"
+  compiled_pdf: "./01_manuscript/manuscript.pdf"
+  diff_tex: "./01_manuscript/manuscript_diff.tex"
+  diff_pdf: "./01_manuscript/manuscript_diff.pdf"
+  archive_dir: "./01_manuscript/archive"
+  # Canonical convention (operator design 8566 + sac PR #293): every
+  # scitex-* package owns SIFs under ~/.scitex/<pkg>/containers/<tool>.sif.
+  # Shell modules retain a legacy lookup at ./.cache/containers/<tool>_container.sif
+  # for caches built before the migration; deprecation log fires on legacy hit.
+  texlive_apptainer_sif: "~/.scitex/writer/containers/texlive.sif"
+  tectonic_apptainer_sif: "~/.scitex/writer/containers/tectonic.sif"
+  mermaid_apptainer_sif: "~/.scitex/writer/containers/mermaid.sif"
+  imagemagick_apptainer_sif: "~/.scitex/writer/containers/imagemagick.sif"
+  
+figures:
+  # Cap figure image height at this fraction of \textheight so the caption
+  # stays on the same page (tall figures otherwise push the caption off-page
+  # or clip it). Applied as \includegraphics[..., totalheight=<frac>\textheight,
+  # keepaspectratio]. Empty/removed -> 0.78.
+  max_height_frac: 0.78
+  dir: "./01_manuscript/contents/figures"
+  caption_media_dir: "./01_manuscript/contents/figures/caption_and_media"
+  jpg_dir: "./01_manuscript/contents/figures/caption_and_media/jpg_for_compilation"
+  compiled_dir: "./01_manuscript/contents/figures/compiled"
+  compiled_file: "./01_manuscript/contents/figures/compiled/FINAL.tex"
+  templates_dir: "./00_shared/templates/figures"
+  template_pptx: "./00_shared/templates/figures/.00_TEMPLATE.pptx"  
+  template_tif: "./00_shared/templates/figures/.00_TEMPLATE.tif"  
+  template_jpg: "./00_shared/templates/figures/.00_TEMPLATE.jpg"
+  template_jnb: "./00_shared/templates/figures/.00_TEMPLATE.JNB"  
+  
+tables:
+  dir: "./01_manuscript/contents/tables"
+  caption_media_dir: "./01_manuscript/contents/tables/caption_and_media"
+  compiled_dir: "./01_manuscript/contents/tables/compiled"
+  compiled_file: "./01_manuscript/contents/tables/compiled/FINAL.tex"
+
+misc:
+  wordcount_dir: "./01_manuscript/contents/wordcounts"
+  tree_txt: "./01_manuscript/docs/tree.txt"
+
+hot-recompile:
+  enabled: true
+  mode: "restart"  # "restart" or "wait" - how to handle ongoing compilations
+  stable_link: "./01_manuscript/manuscript-latest.pdf"  # Symlink (use rsync -L to follow)
+  watching_files:
+    # Content files
+    - "./01_manuscript/contents/*.tex"
+    - "./01_manuscript/contents/**/*.tex"
+    - "./01_manuscript/base.tex"
+    # Tables
+    - "./01_manuscript/contents/tables/caption_and_media/*.csv"
+    - "./01_manuscript/contents/tables/caption_and_media/*.tex"
+    # Figures
+    - "./01_manuscript/contents/figures/caption_and_media/*.tex"
+    - "./01_manuscript/contents/figures/caption_and_media/*.jpg"
+    - "./01_manuscript/contents/figures/caption_and_media/*.png"
+    - "./01_manuscript/contents/figures/caption_and_media/*.tif"
+    - "./01_manuscript/contents/figures/caption_and_media/*.pptx"
+    - "./01_manuscript/contents/figures/caption_and_media/*.mmd"
+    # Bibliography
+    - "./01_manuscript/contents/**/*.bib"
+    # Config
+    - "./config/*.yaml"
+    # Scripts (optional)
+    - "./scripts/shell/modules/*.sh"
+    - "./scripts/python/*.py"
+
+theme: light                  # light | dark — `dark` renders the PDF using the
+                              # dark_mode palette below (same effect as
+                              # --dark_mode / SCITEX_WRITER_DARK_MODE=true).
+                              # Precedence: CLI flag > env > this > light.
+                              # An invalid value fails the compile loudly.
+
+dark_mode:
+  background: "1E1E1E"        # Monaco/VS Code bg
+  foreground: "D4D4D4"        # VS Code default fg
+  link_internal: "90C695"     # Figure/Table refs (DarkGreen)
+  link_citation: "87CEEB"     # Citations (DarkCyan)
+  link_url: "DEB887"          # External URLs (DarkOrange)
+
+overflow:
+  # Off-page content -- wide tables/figures and over-tall pages -- detected from
+  # the LaTeX .log AFTER each compile (a table not shown entirely appears here as
+  # a large hbox). Boxes overflowing by <= max_pt are treated as cosmetic and
+  # ignored; larger ones emit a WARNING with a fix hint and do NOT block the
+  # build. Set strict: true (or pass --strict / SCITEX_WRITER_LINT_STRICT=1) to
+  # promote them to errors (non-zero exit).
+  strict: false
+  max_pt: 5.0              # ignore overflow <= this many points (typeset cosmetic)
+  min_font_pt: 6.0         # name a table from a CSV whose letters end smaller than this
+
+limits:
+  # Per-section length + reference caps for the MANUSCRIPT. Counted anew
+  # from contents/*.tex before each `scitex-writer compile`, and by
+  # `scitex-writer check-limits`. The two numbers below are the defaults for a new
+  # paper; replace them by the venue's when it is stricter. Over-limit emits a WARNING with
+  # a hint and does NOT block compilation; set strict: true (or pass --strict /
+  # SCITEX_WRITER_LINT_STRICT=1) to promote breaches to errors (non-zero exit).
+  # Use ~ (null) for "no limit".
+  strict: false
+
+  # What the length is counted in. auto: a Japanese text in characters (every
+  # printed character with punctuation, Latin letters and digits; no spaces),
+  # any other text in words (texcount). Or say it: characters | words
+  unit: auto
+
+  references: ~            # max UNIQUE cited refs (\cite/\citep/...), e.g. 50 or 30
+
+  # Used when the text is counted in words. contents/<name>.tex can be added as
+  # <name>: 200
+  words:
+    abstract:     300      # default
+    introduction: ~
+    methods:      ~
+    results:      ~
+    discussion:   ~
+    main_text:    3500     # default; total of introduction+methods+results+discussion (IMRD)
+
+  # Used when the text is counted in characters (文字数).
+  characters:
+    abstract:     ~        # e.g. 400
+    introduction: ~
+    methods:      ~
+    results:      ~
+    discussion:   ~
+    main_text:    ~        # total of introduction+methods+results+discussion
+
+# EOF

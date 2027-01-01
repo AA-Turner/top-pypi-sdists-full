@@ -136,6 +136,7 @@ from coord.models import (
     is_needs_decomposition_reason,
     is_policy_refusal_reason,
     is_premise_refusal_reason,
+    is_transient_dispatch_retry_exhausted_reason,
     is_upstream_gap_park_reason,
     parse_issue_resolution,
 )
@@ -8190,7 +8191,30 @@ def _retry_backoff_reason(
     for why that shape keeps the widened floor on purpose. ``None`` (the
     default) degrades to the pre-#2424-follow-up behaviour exactly, for
     callers that have not been updated to pass it.
+
+    #4533: bypasses the window ENTIRELY (returns ``''`` with no spacing at
+    all, not merely the un-widened floor the merge-gate/work-done exclusions
+    above fall back to) when *own_reason* carries `coord.models.
+    TRANSIENT_DISPATCH_RETRY_EXHAUSTED_MARKER` — `coord/drive.py`'s
+    `Driver._run_fix_dispatch` already spent a bounded in-process retry
+    budget (3 attempts over ~5 minutes) against the transient failure, and
+    confirmed after every attempt — including the last — via a live board
+    read AND a live target-agent `/status` read, that the dispatch never
+    actually landed, before giving up. More wall-clock spacing on top of
+    that would buy nothing; instead the repo's freed slot should go back to
+    THIS row on the very next tick, ahead of any other row merely waiting
+    its turn — exactly the "keep the slot" acceptance criterion the marker
+    exists for.
+
+    This bypass has no widening of its own across repeated relaunches: it
+    is bounded only by the row's overall attempt ceiling (`max_attempts`,
+    the same one `plan_tick`'s retry/exhausted reconcile already enforces)
+    — a daemon that stays down for longer than that still gets evicted
+    rather than relaunched forever, just without the extra backoff spacing
+    a transient-looking failure would otherwise accrue.
     """
+    if is_transient_dispatch_retry_exhausted_reason(own_reason):
+        return ""
     if now is None or attempts <= 0 or retry_backoff_at is None:
         return ""
     age = now - retry_backoff_at

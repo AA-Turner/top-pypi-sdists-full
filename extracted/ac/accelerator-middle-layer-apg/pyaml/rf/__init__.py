@@ -1,3 +1,0 @@
-"""
-PyAML RF module
-"""

@@ -1,0 +1,216 @@
+Metadata-Version: 2.5
+Name: scitex-repro
+Version: 0.2.0
+Summary: Reproducibility utilities (random state, timestamps, hashing)
+Project-URL: Homepage, https://github.com/ywatanabe1989/scitex-repro
+Project-URL: Repository, https://github.com/ywatanabe1989/scitex-repro.git
+Project-URL: Issues, https://github.com/ywatanabe1989/scitex-repro/issues
+Project-URL: Documentation, https://scitex-repro.readthedocs.io
+Author-email: Yusuke Watanabe <ywatanabe@scitex.ai>
+License-Expression: AGPL-3.0-only
+License-File: LICENSE
+Keywords: hashing,random-state,reproducibility,scientific,timestamps
+Classifier: Development Status :: 3 - Alpha
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Science/Research
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Scientific/Engineering
+Requires-Python: >=3.10
+Requires-Dist: numpy
+Requires-Dist: scitex-logging>=0.2.2
+Provides-Extra: all
+Requires-Dist: jax; extra == 'all'
+Requires-Dist: jaxlib; extra == 'all'
+Requires-Dist: myst-parser>=2.0; extra == 'all'
+Requires-Dist: pytest; extra == 'all'
+Requires-Dist: pytest-cov; extra == 'all'
+Requires-Dist: ruff; extra == 'all'
+Requires-Dist: scitex-dev>=0.62.2; extra == 'all'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'all'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'all'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'all'
+Requires-Dist: sphinx>=7.0; extra == 'all'
+Requires-Dist: tensorflow; extra == 'all'
+Requires-Dist: tomli>=2.0; (python_version < '3.11') and extra == 'all'
+Requires-Dist: torch; extra == 'all'
+Provides-Extra: dev
+Requires-Dist: jax; extra == 'dev'
+Requires-Dist: jaxlib; extra == 'dev'
+Requires-Dist: pytest; extra == 'dev'
+Requires-Dist: pytest-cov; extra == 'dev'
+Requires-Dist: ruff; extra == 'dev'
+Requires-Dist: scitex-dev>=0.62.2; extra == 'dev'
+Requires-Dist: tensorflow; extra == 'dev'
+Requires-Dist: torch; extra == 'dev'
+Provides-Extra: docs
+Requires-Dist: myst-parser>=2.0; extra == 'docs'
+Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'docs'
+Requires-Dist: sphinx-copybutton>=0.5; extra == 'docs'
+Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'docs'
+Requires-Dist: sphinx>=7.0; extra == 'docs'
+Requires-Dist: tomli>=2.0; (python_version < '3.11') and extra == 'docs'
+Provides-Extra: jax
+Requires-Dist: jax; extra == 'jax'
+Requires-Dist: jaxlib; extra == 'jax'
+Provides-Extra: tensorflow
+Requires-Dist: tensorflow; extra == 'tensorflow'
+Provides-Extra: torch
+Requires-Dist: torch; extra == 'torch'
+Description-Content-Type: text/markdown
+
+# scitex-repro
+
+<p align="center">
+  <a href="https://scitex.ai">
+    <img src="docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+  </a>
+</p>
+
+<p align="center"><b>Reproducibility utilities — RNG seeding, ID generation, timestamps, array hashing.</b></p>
+
+<p align="center">
+  <a href="https://scitex-repro.readthedocs.io/">Full Documentation</a> · <code>uv pip install scitex-repro[all]</code>
+</p>
+
+<!-- scitex-badges:start -->
+<p align="center">
+  <a href="https://pypi.org/project/scitex-repro/"><img src="https://img.shields.io/pypi/v/scitex-repro?label=pypi" alt="pypi"></a>
+  <a href="https://pypi.org/project/scitex-repro/"><img src="https://img.shields.io/pypi/pyversions/scitex-repro?label=python" alt="python"></a>
+  <a href="https://github.com/ywatanabe1989/scitex-repro/actions/workflows/rtd-sphinx-build-on-ubuntu-latest.yml"><img src="https://img.shields.io/github/actions/workflow/status/ywatanabe1989/scitex-repro/rtd-sphinx-build-on-ubuntu-latest.yml?branch=develop&label=docs" alt="docs"></a>
+  <a href="https://scitex-repro.readthedocs.io/en/latest/"><img src="https://img.shields.io/readthedocs/scitex-repro?label=docs" alt="docs"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/ywatanabe1989/scitex-repro/actions/workflows/pytest-matrix-on-ubuntu-py3-11-3-12-3-13.yml"><img src="https://img.shields.io/github/actions/workflow/status/ywatanabe1989/scitex-repro/pytest-matrix-on-ubuntu-py3-11-3-12-3-13.yml?branch=develop&label=tests" alt="tests"></a>
+  <a href="https://github.com/ywatanabe1989/scitex-repro/actions/workflows/import-smoke-on-ubuntu-py3-12.yml"><img src="https://img.shields.io/github/actions/workflow/status/ywatanabe1989/scitex-repro/import-smoke-on-ubuntu-py3-12.yml?branch=develop&label=install-check" alt="install-check"></a>
+  <a href="https://codecov.io/gh/ywatanabe1989/scitex-repro"><img src="https://img.shields.io/codecov/c/github/ywatanabe1989/scitex-repro/develop?label=cov" alt="cov"></a>
+</p>
+<!-- scitex-badges:end -->
+
+---
+
+## Problem and Solution
+
+| # | Problem | Solution |
+|---|---------|----------|
+| 1 | **"Seed everything" takes 5+ lines** — `random` + `numpy` + `torch` (cpu+cuda) + `tensorflow` + `PYTHONHASHSEED` | **`RandomStateManager(seed=42)`** — one call seeds every framework detected in the env; recreate the manager with the same seed to restart named streams |
+| 2 | **Run directories collide** — two parallel runs overwrite each other | `gen_ID()` + `hash_array()` — unique names like `20260423_2155_abc12345`; deterministic fingerprints for integrity checks |
+
+## Quick Start
+
+```python
+from scitex_repro import RandomStateManager, gen_ID, hash_array
+
+rng = RandomStateManager(seed=42)
+data = rng("data").random(100)
+print(gen_ID(), hash_array(data, version=2))
+```
+
+## Demo
+
+```mermaid
+flowchart LR
+    seed["seed=42"] --> rsm["RandomStateManager"]
+    rsm --> py["random"]
+    rsm --> np["numpy"]
+    rsm --> torch["torch (cpu+cuda)"]
+    rsm --> tf["tensorflow"]
+    rsm --> hashenv["PYTHONHASHSEED"]
+    rsm --> data["rng('data').random(100)"]
+    data --> fp["hash_array(data)"]
+    rsm --> id["gen_ID()"]
+    id --> dir[("20260423_2155_abc12345/")]
+    fp --> integrity[("array fingerprint")]
+```
+
+<p align="center"><sub><b>Figure 1.</b> Demo. One seed fans out to every framework; IDs and fingerprints track each run.</sub></p>
+
+## Installation
+
+```bash
+uv pip install "scitex-repro[all]"
+```
+
+<details>
+<summary><strong>Extras</strong></summary>
+
+| Extra | Enables |
+|-------|---------|
+| `all` | Every framework seed (`jax` + `tensorflow` + `torch`) |
+| `jax` | JAX seeding (`jax`, `jaxlib`) |
+| `tensorflow` | TensorFlow seeding (`tensorflow`) |
+| `torch` | PyTorch seeding (`torch`) |
+| `dev` | Test/lint tools (`pytest`, `ruff`, `scitex-dev`) |
+| `docs` | Sphinx build (`sphinx`, theme/parser extensions) |
+
+</details>
+
+## Architecture
+
+```mermaid
+flowchart LR
+    SEED[seed=42] --> RSM[RandomStateManager]
+    RSM --> GENS[named generators]
+    GENS --> DATA[experiment data]
+    DATA --> VERIFY[verify: hash match?]
+    VERIFY -- yes --> OK[reproducible]
+    VERIFY -- no --> FAIL[ValueError]
+    RSM --> IDS[gen_ID / timestamps]
+```
+
+<p align="center"><sub><b>Figure 2.</b> Architecture. Seeded generators produce data; verify() compares hashes against the cache.</sub></p>
+
+## 1 Interfaces
+
+<details open>
+<summary><strong>Python API</strong></summary>
+
+<br>
+
+```python
+from scitex_repro import RandomStateManager, gen_ID, hash_array
+
+# Cross-framework RNG seeding
+rng = RandomStateManager(seed=42)
+data = rng("data").random(100)
+rng.verify(data, "my_data")
+rng = RandomStateManager(seed=42)  # restart named streams with the same seed
+
+# Timestamped IDs and deterministic array fingerprints
+exp_id = gen_ID()                         # timestamp + random suffix
+fingerprint = hash_array(data, version=2)  # dtype, shape and content
+```
+
+</details>
+
+## Part of SciTeX
+
+`scitex-repro` is part of [**SciTeX**](https://scitex.ai). Install via
+the umbrella with `pip install scitex[repro]` to use as
+`scitex.repro` (Python) or `scitex repro ...` (CLI).
+The umbrella supplies that CLI adapter; `pip install scitex-repro` alone provides
+the Python library, not the `scitex` command. Use `scitex repro --help` to inspect
+the umbrella's commands.
+
+>Four Freedoms for Scientific Research
+>
+>0. The freedom to **run** your research anywhere — your machine, your terms.
+>1. The freedom to **study** how every step works — from raw data to final manuscript.
+>2. The freedom to **redistribute** your workflows, not just your papers.
+>3. The freedom to **modify** any module and share improvements with the community.
+>
+>AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
+
+## License
+
+AGPL-3.0-only (see [LICENSE](./LICENSE)).
+
+---
+
+<p align="center">
+  <a href="https://scitex.ai" target="_blank"><img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="40"/></a>
+</p>

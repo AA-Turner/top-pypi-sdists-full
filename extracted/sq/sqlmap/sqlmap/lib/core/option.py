@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -9,6 +9,7 @@ from __future__ import division
 
 import codecs
 import collections
+import errno
 import functools
 import glob
 import importlib
@@ -19,6 +20,7 @@ import os
 import random
 import re
 import socket
+import stat
 import sys
 import tempfile
 import threading
@@ -50,6 +52,7 @@ from lib.core.common import paths
 from lib.core.common import randomStr
 from lib.core.common import readCachedFileContent
 from lib.core.common import readInput
+from lib.core.common import removeTemporaryDirectory
 from lib.core.common import resetCookieJar
 from lib.core.common import runningAsAdmin
 from lib.core.common import safeExpandUser
@@ -59,10 +62,13 @@ from lib.core.common import setColor
 from lib.core.common import setOptimize
 from lib.core.common import setPaths
 from lib.core.common import singleTimeWarnMessage
+from lib.core.common import splitFields
 from lib.core.common import urldecode
 from lib.core.compat import cmp
 from lib.core.compat import round
 from lib.core.compat import xrange
+from lib.core.convert import getBytes
+from lib.core.convert import getText
 from lib.core.convert import getUnicode
 from lib.core.data import conf
 from lib.core.data import kb
@@ -110,6 +116,7 @@ from lib.core.optiondict import optDict
 from lib.core.settings import CODECS_LIST_PAGE
 from lib.core.settings import CUSTOM_INJECTION_MARK_CHAR
 from lib.core.settings import DBMS_ALIASES
+from lib.core.settings import DEFAULT_COOKIE_DELIMITER
 from lib.core.settings import DEFAULT_GET_POST_DELIMITER
 from lib.core.settings import DEFAULT_PAGE_ENCODING
 from lib.core.settings import DEFAULT_TOR_HTTP_PORTS
@@ -121,17 +128,20 @@ from lib.core.settings import IS_WIN
 from lib.core.settings import KB_CHARS_BOUNDARY_CHAR
 from lib.core.settings import KB_CHARS_LOW_FREQUENCY_ALPHABET
 from lib.core.settings import LOCALHOST
+from lib.core.settings import MAX_CACHE_ITEMS
 from lib.core.settings import MAX_CONNECT_RETRIES
 from lib.core.settings import MAX_NUMBER_OF_THREADS
 from lib.core.settings import NULL
 from lib.core.settings import PARAMETER_SPLITTING_REGEX
 from lib.core.settings import PRECONNECT_CANDIDATE_TIMEOUT
 from lib.core.settings import PROXY_ENVIRONMENT_VARIABLES
+from lib.core.settings import RESTORE_MERGED_OPTIONS
 from lib.core.settings import SOCKET_PRE_CONNECT_QUEUE_SIZE
 from lib.core.settings import NONSQL_TECHNIQUES
 from lib.core.settings import SQLMAP_ENVIRONMENT_PREFIX
 from lib.core.settings import SUPPORTED_DBMS
 from lib.core.settings import SUPPORTED_OS
+from lib.core.settings import TEMP_DIR_STALE_DAYS
 from lib.core.settings import TIME_DELAY_CANDIDATES
 from lib.core.settings import UNKNOWN_DBMS_VERSION
 from lib.core.settings import URI_INJECTABLE_REGEX
@@ -143,6 +153,7 @@ from lib.parse.payloads import loadBoundaries
 from lib.parse.payloads import loadPayloads
 from lib.request.basic import checkCharEncoding
 from lib.request import authrefresh
+from lib.request.antibot import findBrowser
 from lib.request.basicauthhandler import SmartHTTPBasicAuthHandler
 from lib.request.chunkedhandler import ChunkedHandler
 from lib.request.connect import Connect as Request
@@ -246,7 +257,7 @@ def _setMultipleTargets():
             url, _, data, _, _ = target
             key = re.sub(r"(\w+=)[^%s ]*" % (conf.paramDel or DEFAULT_GET_POST_DELIMITER), r"\g<1>", "%s %s" % (url, data))
             if key not in seen:
-                kb.targets.add(target)
+                kb.targets.add(target[:3] + (conf.cookie or target[3],) + target[4:])  # Note: explicit command line value overrides the one from the log
                 seen.add(key)
 
     elif os.path.isdir(conf.logFile):
@@ -261,11 +272,11 @@ def _setMultipleTargets():
                 url, _, data, _, _ = target
                 key = re.sub(r"(\w+=)[^%s ]*" % (conf.paramDel or DEFAULT_GET_POST_DELIMITER), r"\g<1>", "%s %s" % (url, data))
                 if key not in seen:
-                    kb.targets.add(target)
+                    kb.targets.add(target[:3] + (conf.cookie or target[3],) + target[4:])
                     seen.add(key)
 
     else:
-        errMsg = "the specified list of targets is not a file "
+        errMsg = "the specified list of targets is neither a file "
         errMsg += "nor a directory"
         raise SqlmapFilePathException(errMsg)
 
@@ -276,10 +287,13 @@ def _setMultipleTargets():
         infoMsg += "(parameter unique) requests from the "
         infoMsg += "targets list ready to be tested"
         logger.info(infoMsg)
+    else:
+        warnMsg = "no usable requests found in the targets list"
+        logger.warning(warnMsg)
 
 def _adjustLoggingFormatter():
     """
-    Solves problem of line deletition caused by overlapping logging messages
+    Solves problem of line deletion caused by overlapping logging messages
     and retrieved data info in inference mode
     """
 
@@ -304,8 +318,8 @@ def _setRequestFromFile():
     """
 
     if conf.requestFile:
-        for requestFile in re.split(PARAMETER_SPLITTING_REGEX, conf.requestFile):
-            requestFile = safeExpandUser(requestFile)
+        for requestFile in [conf.requestFile] if os.path.isfile(conf.requestFile) else re.split(PARAMETER_SPLITTING_REGEX, conf.requestFile):
+            requestFile = safeExpandUser(requestFile.strip(" '\""))
             url = None
             seen = set()
 
@@ -319,6 +333,10 @@ def _setRequestFromFile():
 
             for target in parseRequestFile(requestFile):
                 url = target[0]
+
+                if conf.data is not None or conf.cookie:  # Note: explicit command line values override the ones from file
+                    target = (url, target[1] if conf.data is None or conf.method or target[1] != HTTPMETHOD.GET else HTTPMETHOD.POST, target[2] if conf.data is None else conf.data, conf.cookie or target[3], target[4])
+
                 if url not in seen:
                     kb.targets.add(target)
                     if len(kb.targets) > 1:
@@ -416,7 +434,7 @@ def _doSearch():
             message = "found %d results " % len(links)
             message += "for your search dork expression, but none of them "
             message += "have GET parameters to test for SQL injection. "
-            message += "Do you want to skip to the next result page? [Y/n]"
+            message += "Do you want to skip to the next result page? [Y/n] "
 
             if not readInput(message, default='Y', boolean=True):
                 raise SqlmapSilentQuitException
@@ -437,6 +455,7 @@ def _setStdinPipeTargets():
         class _(object):
             def __init__(self):
                 self.__rest = OrderedSet()
+                self.__found = False
 
             def __iter__(self):
                 return self
@@ -454,8 +473,9 @@ def _setStdinPipeTargets():
                         line = None
 
                     if line:
-                        match = re.search(r"\b(https?://[^\s'\"]+|[\w.]+\.\w{2,3}[/\w+]*\?[^\s'\"]+)", line, re.I)
+                        match = re.search(r"\bhttps?://[^\s'\"]+|(?<![\w./:-])(?:localhost|[\w-]+(?:\.[\w-]+)+)(?::\d+)?(?:/[^\s'\"?]*)?\?[^\s'\"]+", line, re.I)
                         if match:
+                            self.__found = True
                             return (match.group(0), conf.method, conf.data, conf.cookie, None)
                         # Note: a non-empty line that is not a target (blank line, comment,
                         # non-parameterized URL) must be skipped, not treated as end-of-input
@@ -464,6 +484,10 @@ def _setStdinPipeTargets():
                     # end-of-input (or read error): drain any queued targets, then stop
                     if self.__rest:
                         return self.__rest.pop()
+
+                    if not self.__found:
+                        errMsg = "no usable targets found in 'STDIN'. Use -h for basic and -hh for advanced help"
+                        raise SqlmapSyntaxException(errMsg)
 
                     raise StopIteration()
 
@@ -541,8 +565,8 @@ def _setOpenApiTargets():
 
     if re.search(r"(?i)securitySchemes|securityDefinitions", content) and not any((conf.authType, conf.authCred, conf.authFile)) and not any((_[0] or "").lower() == HTTP_HEADER.AUTHORIZATION.lower() for _ in (conf.httpHeaders or [])):
         warnMsg = "the OpenAPI/Swagger specification declares authentication (security schemes) but no credentials were provided. "
-        warnMsg += "If the API requires authentication, requests are likely to be rejected. Provide credentials with "
-        warnMsg += "'--auth-type'/'--auth-cred' or a header (e.g. --headers=\"Authorization: Bearer ...\")"
+        warnMsg += "If the API requires authentication, requests are likely to be rejected. Provide credentials with options "
+        warnMsg += "'--auth-type'/'--auth-cred' or option '--headers' (e.g. '--headers=\"Authorization: Bearer ...\"')"
         logger.warning(warnMsg)
 
     before = len(kb.targets)                               # openapi carries per-target bodies -> no conf.data fallback
@@ -552,7 +576,18 @@ def _setOpenApiTargets():
             continue
         if method not in ("GET", "HEAD", "OPTIONS"):
             mutating += 1
-        kb.targets.add((url, method, data, conf.cookie, tuple(headers) if headers else None))
+        targetCookie = conf.cookie
+        targetHeaders = list(headers) if headers else None
+        if conf.cookie and targetHeaders:
+            # A user-supplied --cookie must be merged with the spec's cookie parameter instead of the
+            # target's Cookie header replacing it (or conf.cookie overriding it back on later requests).
+            for index, (name, value) in enumerate(targetHeaders):
+                if name.upper() == HTTP_HEADER.COOKIE.upper():
+                    delimiter = conf.cookieDel or DEFAULT_COOKIE_DELIMITER
+                    targetCookie = "%s%s %s" % (conf.cookie.rstrip(), delimiter, value.lstrip())
+                    targetHeaders[index] = (name, targetCookie)
+                    break
+        kb.targets.add((url, method, data, targetCookie, tuple(targetHeaders) if targetHeaders else None))
 
     added = len(kb.targets) - before
     if added:
@@ -566,7 +601,7 @@ def _setOpenApiTargets():
     else:
         warnMsg = "no usable targets derived from the OpenAPI/Swagger specification"
         if not conf.openApiBase:
-            warnMsg += " (if it uses relative 'servers', provide a base with '--openapi-base' or fetch it by URL)"
+            warnMsg += " (if it uses relative 'servers', provide a base URL with option '--openapi-base' or load the specification by URL)"
         logger.warning(warnMsg)
 
 def _findPageForms():
@@ -633,7 +668,7 @@ def _setDBMSAuthentication():
 
     if not match:
         errMsg = "DBMS authentication credentials value must be in format "
-        errMsg += "username:password"
+        errMsg += "'username:password'"
         raise SqlmapSyntaxException(errMsg)
 
     conf.dbmsUsername = match.group(1)
@@ -669,7 +704,7 @@ def _setMetasploit():
 
         if not isAdmin:
             errMsg = "you need to run sqlmap as an administrator "
-            errMsg += "if you want to perform a SMB relay attack because "
+            errMsg += "if you want to perform an SMB relay attack because "
             errMsg += "it will need to listen on a user-specified SMB "
             errMsg += "TCP port for incoming connection attempts"
             raise SqlmapMissingPrivileges(errMsg)
@@ -697,7 +732,7 @@ def _setMetasploit():
             warnMsg += "'%s' is not valid. The cause could " % conf.msfPath
             warnMsg += "be that the path does not exist or that one "
             warnMsg += "or more of the needed Metasploit executables "
-            warnMsg += "within msfcli, msfconsole, msfencode and "
+            warnMsg += "within msfcli, msfconsole, msfvenom, msfencode and "
             warnMsg += "msfpayload do not exist"
             logger.warning(warnMsg)
     else:
@@ -788,8 +823,8 @@ def _setTechnique():
 
         for letter in conf.technique.upper():
             if letter not in validLetters:
-                errMsg = "value for --technique must be a string composed "
-                errMsg += "by the letters %s. Refer to the " % ", ".join(validLetters)
+                errMsg = "value for option '--technique' must be a string composed "
+                errMsg += "of the letters %s. Refer to the " % ", ".join(validLetters)
                 errMsg += "user's manual for details"
                 raise SqlmapSyntaxException(errMsg)
 
@@ -822,7 +857,7 @@ def _setDBMS():
         errMsg = "you provided an unsupported back-end database management "
         errMsg += "system. Supported DBMSes are as follows: %s. " % ', '.join(sorted((_ for _ in (list(DBMS_DICT) + getPublicTypeMembers(FORK, True))), key=str.lower))
         errMsg += "If you do not know the back-end DBMS, do not provide "
-        errMsg += "it and sqlmap will fingerprint it for you."
+        errMsg += "it and sqlmap will fingerprint it for you"
         raise SqlmapUnsupportedDBMSException(errMsg)
 
     for dbms, aliases in DBMS_ALIASES:
@@ -979,9 +1014,8 @@ def _setTamperingFunctions():
         # '--tamper'. One tuple drives both the test and the name lookup - keeping two lists in step is
         # exactly how this raised StopIteration, and leaving an engine OUT (as '--hql' was) is how the
         # warning silently stops covering one.
-        _nonSqlEngines = ("graphql", "nosql", "ldap", "xpath", "ssti", "xslt", "xxe", "hql", "sparql", "odata")
-        if kb.tamperFunctions and any(conf.get(_) for _ in _nonSqlEngines):
-            engine = next(_ for _ in _nonSqlEngines if conf.get(_))
+        if kb.tamperFunctions and any(conf.get(_) for _ in NONSQL_TECHNIQUES):
+            engine = next(_ for _ in NONSQL_TECHNIQUES if conf.get(_))
             warnMsg = "tamper scripts are applied to SQL injection payloads only and "
             warnMsg += "will be ignored by the '--%s' engine" % engine
             logger.warning(warnMsg)
@@ -1068,7 +1102,7 @@ def _setPreprocessFunctions():
                     handle, filename = tempfile.mkstemp(prefix=MKSTEMP_PREFIX.PREPROCESS, suffix=".py")
                     os.close(handle)
 
-                    openFile(filename, "w+").write("#!/usr/bin/env\n\ndef preprocess(req):\n    pass\n")
+                    openFile(filename, "w+").write("#!/usr/bin/env python\n\ndef preprocess(req):\n    pass\n")
                     openFile(os.path.join(os.path.dirname(filename), "__init__.py"), "w+").write("pass")
 
                     errMsg = "function 'preprocess(req)' "
@@ -1144,13 +1178,13 @@ def _setPostprocessFunctions():
                     handle, filename = tempfile.mkstemp(prefix=MKSTEMP_PREFIX.PREPROCESS, suffix=".py")
                     os.close(handle)
 
-                    openFile(filename, "w+").write("#!/usr/bin/env\n\ndef postprocess(page, headers=None, code=None):\n    return page, headers, code\n")
+                    openFile(filename, "w+").write("#!/usr/bin/env python\n\ndef postprocess(page, headers=None, code=None):\n    return page, headers, code\n")
                     openFile(os.path.join(os.path.dirname(filename), "__init__.py"), "w+").write("pass")
 
                     errMsg = "function 'postprocess(page, headers=None, code=None)' "
                     errMsg += "in postprocess script '%s' " % script
-                    errMsg += "should return a tuple '(page, headers, code)' "
-                    errMsg += "(Note: find template script at '%s')" % filename
+                    errMsg += "should return a tuple '(page, headers, code)'. "
+                    errMsg += "You can find a template script at '%s'" % filename
                     raise SqlmapGenericException(errMsg)
 
 def _setAuthRefreshFunction():
@@ -1256,19 +1290,24 @@ def _setSocketPreConnect():
             finally:
                 time.sleep(0.01 if not done else 0.001)
 
+    def _closed(candidate):
+        # Note: idle connection could be already closed by the server (i.e. short timeout for the first request)
+        try:
+            candidate.setblocking(False)
+            return not candidate.recv(1, socket.MSG_PEEK)
+        except socket.error as ex:
+            return ex.args[0] not in (errno.EAGAIN, errno.EWOULDBLOCK)
+
     def create_connection(*args, **kwargs):
         retVal = None
         stale = []
 
         key = (tuple(args), frozenset(kwargs.items()))
         with kb.locks.socket:
-            if key not in socket._ready:
-                socket._ready[key] = collections.deque()
-
-            q = socket._ready[key]
+            q = socket._ready.get(key, ())
             while len(q) > 0:
                 candidate, created = q.popleft()
-                if (time.time() - created) < PRECONNECT_CANDIDATE_TIMEOUT:
+                if (time.time() - created) < PRECONNECT_CANDIDATE_TIMEOUT and not _closed(candidate):
                     retVal = candidate
                     break
                 else:
@@ -1283,6 +1322,8 @@ def _setSocketPreConnect():
 
         if not retVal:
             retVal = socket._create_connection(*args, **kwargs)
+            with kb.locks.socket:
+                socket._ready.setdefault(key, collections.deque())         # Note: not before, as (e.g.) single-threaded server would wait for the idle connection made in the meantime
         else:
             try:
                 retVal.settimeout(kwargs.get("timeout", socket.getdefaulttimeout()))
@@ -1340,13 +1381,10 @@ def _setHTTPHandlers():
             hostname = hostnamePort[0]
             port = None
 
-            if len(hostnamePort) == 2:
-                try:
-                    port = int(hostnamePort[1])
-                except:
-                    pass  # drops into the next check block
+            if len(hostnamePort) == 2 and re.search(r"\A[0-9]+\Z", hostnamePort[1]) and ':' not in re.sub(r"\[.+\]", "", hostname):
+                port = int(hostnamePort[1])
 
-            if not all((scheme, hasattr(PROXY_TYPE, scheme), hostname, port)):
+            if not all((scheme, hasattr(PROXY_TYPE, scheme), hostname, port)) or not 0 < port < 65536:
                 errMsg = "proxy value must be in format '(%s)://address:port'" % "|".join(_[0].lower() for _ in getPublicTypeMembers(PROXY_TYPE))
                 raise SqlmapSyntaxException(errMsg)
 
@@ -1354,7 +1392,7 @@ def _setHTTPHandlers():
                 _ = re.search(r"\A(.*?):(.*?)\Z", conf.proxyCred)
                 if not _:
                     errMsg = "proxy authentication credentials "
-                    errMsg += "value must be in format username:password"
+                    errMsg += "value must be in format 'username:password'"
                     raise SqlmapSyntaxException(errMsg)
                 else:
                     username = _.group(1)
@@ -1367,15 +1405,16 @@ def _setHTTPHandlers():
                     warnMsg = "SOCKS4 does not support resolving (DNS) names (i.e. causing DNS leakage)"
                     singleTimeWarnMessage(warnMsg)
 
-                socks.setdefaultproxy(socks.PROXY_TYPE_SOCKS5 if scheme == PROXY_TYPE.SOCKS5 else socks.PROXY_TYPE_SOCKS4, hostname, port, username=username, password=password)
+                # Note: IPv6 address has to be passed without brackets (e.g. '[::1]' -> '::1')
+                socks.setdefaultproxy(socks.PROXY_TYPE_SOCKS5 if scheme == PROXY_TYPE.SOCKS5 else socks.PROXY_TYPE_SOCKS4, hostname.strip("[]"), port, username=username, password=password)
                 socks.wrapmodule(_http_client)
             else:
                 socks.unwrapmodule(_http_client)
 
                 if conf.proxyCred:
-                    # Reference: http://stackoverflow.com/questions/34079/how-to-specify-an-authenticated-proxy-for-a-python-http-connection
+                    # Reference: https://stackoverflow.com/questions/34079/how-to-specify-an-authenticated-proxy-for-a-python-http-connection
                     # Note: (raw) credentials have to be URL-encoded, as urllib decodes them (e.g. '%41' would become 'A')
-                    proxyString = "%s@" % ':'.join(_urllib.parse.quote(_, safe="") for _ in conf.proxyCred.split(':', 1))
+                    proxyString = "%s@" % ':'.join(_urllib.parse.quote(getBytes(_), safe="") for _ in conf.proxyCred.split(':', 1))
                 elif match:
                     # Note: credentials from the proxy URL itself (kept URL-encoded, as urllib decodes them on its own)
                     proxyString = "%s:%s@" % (match.group(1), match.group(2))
@@ -1383,6 +1422,7 @@ def _setHTTPHandlers():
                     proxyString = ""
 
                 proxyString += "%s:%d" % (hostname, port)
+                proxyString = getText(proxyString)  # Note: urllib on Python 2 fails with (non-ASCII) credentials inside of an Unicode string
                 proxyHandler.proxies = kb.proxies = {"http": proxyString, "https": proxyString}
 
             proxyHandler.__init__(proxyHandler.proxies)
@@ -1395,8 +1435,8 @@ def _setHTTPHandlers():
         debugMsg = "creating HTTP requests opener object"
         logger.debug(debugMsg)
 
-        # Note: (emptied) proxyHandler is kept in case of --ignore-proxy, as otherwise urllib adds its default one (i.e. using environment proxies)
-        handlers = filterNone([multipartPostHandler, proxyHandler if proxyHandler.proxies or conf.ignoreProxy else None, authHandler, redirectHandler, rangeHandler, chunkedHandler if conf.chunked else None, httpsHandler])
+        # Note: (emptied) proxyHandler is always kept (e.g. --ignore-proxy, localhost target, SOCKS), as otherwise urllib adds its default one (i.e. using environment proxies)
+        handlers = filterNone([multipartPostHandler, proxyHandler, authHandler, redirectHandler, rangeHandler, chunkedHandler if conf.chunked else None, httpsHandler])
 
         if not conf.dropSetCookie:
             if not conf.loadCookies:
@@ -1407,7 +1447,7 @@ def _setHTTPHandlers():
 
             handlers.append(_urllib.request.HTTPCookieProcessor(conf.cj))
 
-        # Reference: http://www.w3.org/Protocols/rfc2616/rfc2616-sec8.html
+        # Reference: https://www.w3.org/Protocols/rfc2616/rfc2616-sec8.html
         # Note: persistent (Keep-Alive) connections are used by default (including through an HTTP(s)
         # proxy - the keep-alive handler pools the proxy socket for plain HTTP and the CONNECT-tunnelled
         # socket per origin for HTTPS); '--no-keep-alive' opts out, and they are automatically disabled
@@ -1490,7 +1530,7 @@ def _setSafeVisit():
                 conf.safeUrl = "http://%s" % conf.safeUrl
 
     if (conf.safeFreq or 0) <= 0:
-        errMsg = "please provide a valid value (>0) for safe frequency ('--safe-freq') while using safe visit features"
+        errMsg = "please provide a valid value (>0) for option '--safe-freq' while using safe visit features"
         raise SqlmapSyntaxException(errMsg)
 
 def _setPrefixSuffix():
@@ -1528,7 +1568,7 @@ def _setAuthCred():
     """
 
     if kb.passwordMgr and all(_ is not None for _ in (conf.scheme, conf.hostname, conf.port, conf.authUsername, conf.authPassword)):
-        kb.passwordMgr.add_password(None, "%s://%s:%d" % (conf.scheme, conf.hostname, conf.port), conf.authUsername, conf.authPassword)
+        kb.passwordMgr.add_password(None, "%s://%s:%d" % (conf.scheme, ("[%s]" % conf.hostname) if conf.ipv6 else conf.hostname, conf.port), conf.authUsername, conf.authPassword)
 
 def _setHTTPAuthentication():
     """
@@ -1571,7 +1611,7 @@ def _setHTTPAuthentication():
             errMsg = "HTTP %s authentication credentials " % authType
             errMsg += "value must be in format 'username:password'"
         elif authType == AUTH_TYPE.BEARER:
-            conf.httpHeaders.append((HTTP_HEADER.AUTHORIZATION, "Bearer %s" % conf.authCred.strip()))
+            conf.httpHeaders.append((HTTP_HEADER.AUTHORIZATION, "Bearer %s" % re.sub(r"(?i)\ABearer\s+", "", conf.authCred.strip())))
             return
         elif authType in (AUTH_TYPE.NTLM, AUTH_TYPE.NEGOTIATE):
             # Note: the DOMAIN\username part is colon-free, so the password group takes the full
@@ -1581,8 +1621,8 @@ def _setHTTPAuthentication():
             errMsg = "HTTP %s authentication credentials value must " % authType
             errMsg += "be in format 'DOMAIN\\username:password'"
         elif authType == AUTH_TYPE.PKI:
-            errMsg = "HTTP PKI authentication require "
-            errMsg += "usage of option `--auth-file`"
+            errMsg = "HTTP PKI authentication requires "
+            errMsg += "usage of option '--auth-file'"
             raise SqlmapSyntaxException(errMsg)
 
         aCredRegExp = re.search(regExp, conf.authCred)
@@ -1613,7 +1653,7 @@ def _setHTTPAuthentication():
             realm, _, user = conf.authUsername.partition('\\')
             authHandler = HTTPNegotiateAuthHandler(realm, user, conf.authPassword)
     else:
-        debugMsg = "setting the HTTP(s) authentication PEM private key"
+        debugMsg = "setting the HTTP(S) authentication PEM private key"
         logger.debug(debugMsg)
 
         _ = safeExpandUser(conf.authFile)
@@ -1640,7 +1680,10 @@ def _setHTTPExtraHeaders():
             elif headerValue.count(':') >= 1:
                 header, value = (_.lstrip() for _ in headerValue.split(":", 1))
 
-                if header and value:
+                if header.strip().upper() in (HTTP_HEADER.CONTENT_LENGTH.upper(), HTTP_HEADER.TRANSFER_ENCODING.upper()):
+                    warnMsg = "ignoring provided HTTP header '%s' as it is set automatically" % header.strip()
+                    logger.warning(warnMsg)
+                elif header and value:
                     # Note: Cookie header provided this way is treated as --cookie (i.e. its parameters become testable)
                     if header.upper() == HTTP_HEADER.COOKIE.upper() and not conf.cookie:
                         conf.cookie = value
@@ -1655,7 +1698,7 @@ def _setHTTPExtraHeaders():
             conf.httpHeaders.append((HTTP_HEADER.ACCEPT_CHARSET, "%s;q=0.7,*;q=0.1" % conf.encoding))
 
         # Invalidating any caching mechanism in between
-        # Reference: http://stackoverflow.com/a/1383359
+        # Reference: https://stackoverflow.com/a/1383359
         conf.httpHeaders.append((HTTP_HEADER.CACHE_CONTROL, "no-cache"))
 
 def _setHTTPUserAgent():
@@ -1666,7 +1709,7 @@ def _setHTTPUserAgent():
         * The default sqlmap string
         * A default value read as user option
         * A random value read from a list of User-Agent headers from a
-          file choosed as user option
+          file chosen as user option
     """
 
     debugMsg = "setting the HTTP User-Agent header"
@@ -1760,7 +1803,7 @@ def _setHostname():
             conf.hostname = _urllib.parse.urlsplit(conf.url).netloc.split(':')[0]
         except ValueError as ex:
             errMsg = "problem occurred while "
-            errMsg += "parsing an URL '%s' ('%s')" % (conf.url, getSafeExString(ex))
+            errMsg += "parsing URL '%s' ('%s')" % (conf.url, getSafeExString(ex))
             raise SqlmapDataException(errMsg)
 
 def _setHTTPTimeout():
@@ -1775,8 +1818,8 @@ def _setHTTPTimeout():
         conf.timeout = float(conf.timeout)
 
         if conf.timeout < 3.0:
-            warnMsg = "the minimum HTTP timeout is 3 seconds, sqlmap "
-            warnMsg += "will going to reset it"
+            warnMsg = "the minimum HTTP timeout is 3 seconds. sqlmap "
+            warnMsg += "will reset it"
             logger.warning(warnMsg)
 
             conf.timeout = 3.0
@@ -1785,7 +1828,7 @@ def _setHTTPTimeout():
 
     try:
         socket.setdefaulttimeout(conf.timeout)
-    except OverflowError as ex:
+    except (OverflowError, ValueError) as ex:
         raise SqlmapValueException("invalid value used for option '--timeout' ('%s')" % getSafeExString(ex))
 
 def _checkDependencies():
@@ -1807,6 +1850,9 @@ def _createHomeDirectories():
     for context in ("output", "history"):
         directory = paths["SQLMAP_%s_PATH" % getUnicode(context).upper()]   # NOTE: https://github.com/sqlmapproject/sqlmap/issues/4363
         try:
+            if directory.startswith("~/"):  # Note: neither HOME nor user account is known (e.g. 'docker run --user 1234')
+                raise OSError("unknown home directory")
+
             if not os.path.isdir(directory):
                 os.makedirs(directory)
 
@@ -1826,8 +1872,35 @@ def _createHomeDirectories():
 
             paths["SQLMAP_%s_PATH" % context.upper()] = tempDir
 
+            if context == "history":
+                for _ in paths:
+                    if _.endswith("_HISTORY"):
+                        paths[_] = os.path.join(tempDir, os.path.basename(paths[_]))
+
 def _pympTempLeakPatch(tempDir):  # Cross-referenced function
     raise NotImplementedError
+
+def _removeStaleTemporaryDirectories():
+    """
+    Removes temporary directories of sqlmap processes that had no chance to do it themselves (e.g. killed ones)
+    """
+
+    if IS_WIN:      # Note: os.kill() terminates the process there (whatever the signal)
+        return
+
+    for directory in glob.glob(os.path.join(tempfile.gettempdir(), "sqlmap*")):
+        match = re.search(r"\Asqlmap(ui-)?\w+-(\d+)\Z", os.path.basename(directory))
+        if match:
+            try:
+                info = os.lstat(directory)
+                # Note: age is important in case of a shared directory, where process can be a live one, just not visible from here (e.g. containers)
+                if stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and time.time() - info.st_mtime > TEMP_DIR_STALE_DAYS * 24 * 60 * 60:
+                    os.kill(int(match.group(2)), 0)
+            except OverflowError:
+                pass
+            except OSError as ex:
+                if ex.errno == errno.ESRCH:
+                    removeTemporaryDirectory(directory, force=bool(match.group(1)))     # Note: user interface always removes everything
 
 def _createTemporaryDirectory():
     """
@@ -1864,11 +1937,14 @@ def _createTemporaryDirectory():
             warnMsg += "writable by the current user"
             logger.warning(warnMsg)
 
-    if "sqlmap" not in (tempfile.tempdir or "") or conf.tmpDir and tempfile.tempdir == conf.tmpDir:
+    # Note: only a directory made by this very process can be reused, as it is being removed at the end (i.e. not the user's one just having 'sqlmap' in its path)
+    if not re.search(r"\Asqlmap\w+-%d\Z" % os.getpid(), os.path.basename(tempfile.tempdir or "")) or conf.tmpDir and tempfile.tempdir == conf.tmpDir:
+        _removeStaleTemporaryDirectories()
+
         try:
-            tempfile.tempdir = tempfile.mkdtemp(prefix="sqlmap", suffix=str(os.getpid()))
+            tempfile.tempdir = tempfile.mkdtemp(prefix="sqlmap", suffix="-%d" % os.getpid())
         except:
-            tempfile.tempdir = os.path.join(paths.SQLMAP_HOME_PATH, "tmp", "sqlmap%s%d" % (randomStr(6), os.getpid()))
+            tempfile.tempdir = os.path.join(paths.SQLMAP_HOME_PATH, "tmp", "sqlmap%s-%d" % (randomStr(6), os.getpid()))
 
     kb.tempDir = tempfile.tempdir
 
@@ -1892,9 +1968,11 @@ def _cleanupOptions():
 
     if conf.encoding:
         try:
-            codecs.lookup(conf.encoding)
-        except LookupError:
+            if not getattr(codecs.lookup(conf.encoding), "_is_text_encoding", True):  # e.g. 'hex'
+                raise LookupError
+        except (LookupError, ValueError):   # Note: ValueError in case of non-ASCII name on Python 2
             errMsg = "unknown encoding '%s'" % conf.encoding
+            conf.encoding = None
             raise SqlmapValueException(errMsg)
 
     debugMsg = "cleaning up configuration parameters"
@@ -1909,7 +1987,7 @@ def _cleanupOptions():
 
     for key, value in conf.items():
         if value and any(key.endswith(_) for _ in ("Path", "File", "Dir")):
-            if isinstance(value, str):
+            if isinstance(value, six.string_types):
                 conf[key] = safeExpandUser(value)
 
     if conf.testParameter:
@@ -1917,6 +1995,9 @@ def _cleanupOptions():
         conf.testParameter = [_.strip() for _ in re.split(PARAMETER_SPLITTING_REGEX, conf.testParameter)]
     else:
         conf.testParameter = []
+
+    if conf.dumpWhere:
+        conf.dumpWhere = re.sub(r"(?i)\A\s*WHERE\s+", "", conf.dumpWhere)
 
     if conf.ignoreCode:
         if conf.ignoreCode == IGNORE_CODE_WILDCARD:
@@ -1955,15 +2036,16 @@ def _cleanupOptions():
         conf.agent = re.sub(r"[\r\n]", "", conf.agent)
 
     if conf.user:
-        conf.user = conf.user.replace(" ", "")
+        conf.user = re.sub(r"\s*,\s*", ",", conf.user.strip())  # Note: name itself can contain a space (e.g. 'NT AUTHORITY\SYSTEM')
 
     if conf.rParam:
         if all(_ in conf.rParam for _ in ('=', ',')):
             original = conf.rParam
             conf.rParam = []
             for part in original.split(';'):
+                part = part.strip()
                 if '=' in part:
-                    left, right = part.split('=', 1)
+                    left, right = (_.strip() for _ in part.split('=', 1))
                     conf.rParam.append(left)
                     kb.randomPool[left] = filterNone(_.strip() for _ in right.split(','))
                 else:
@@ -1983,6 +2065,10 @@ def _cleanupOptions():
     else:
         conf.skip = []
 
+    for key, header in (("cookie", HTTP_HEADER.COOKIE), ("agent", HTTP_HEADER.USER_AGENT), ("referer", HTTP_HEADER.REFERER), ("host", HTTP_HEADER.HOST)):
+        if conf.get(key):
+            conf[key] = re.sub(r"(?i)\A\s*%s:\s*" % header, "", conf[key])  # Note: e.g. --cookie="Cookie: foo=bar"
+
     if conf.cookie:
         conf.cookie = re.sub(r"[\r\n]", "", conf.cookie)
 
@@ -1990,7 +2076,10 @@ def _cleanupOptions():
         conf.delay = float(conf.delay)
 
     if conf.url:
-        conf.url = conf.url.strip().lstrip('/')
+        conf.url = re.sub(r"\A(['\"])(.*?)\1?\Z", r"\2", conf.url.strip()).lstrip('/')  # Note: e.g. single quotes are not stripped by the Windows command prompt
+        if re.search(r"(?i)\A(?!(http|ws)s?://)(https?:/|\w+://)", conf.url):
+            errMsg = "invalid target URL ('%s'). It should start with 'http(s)://' or 'ws(s)://'" % conf.url
+            raise SqlmapSyntaxException(errMsg)
         if not re.search(r"\A\w+://", conf.url):
             conf.url = "http://%s" % conf.url
 
@@ -2031,7 +2120,7 @@ def _cleanupOptions():
                     break
 
     if conf.uValues:
-        conf.uCols = "%d-%d" % (1 + conf.uValues.count(','), 1 + conf.uValues.count(','))
+        conf.uCols = "%d-%d" % (len(splitFields(conf.uValues)), len(splitFields(conf.uValues)))
 
     if conf.testFilter:
         conf.testFilter = conf.testFilter.strip('*+')
@@ -2048,7 +2137,7 @@ def _cleanupOptions():
             re.compile(conf.csrfToken)
 
             if re.escape(conf.csrfToken) != conf.csrfToken:
-                message = "provided value for option '--csrf-token' is a regular expression? [y/N] "
+                message = "is the provided value for option '--csrf-token' a regular expression? [y/N] "
                 if not readInput(message, default='N', boolean=True):
                     conf.csrfToken = re.escape(conf.csrfToken)
         except re.error:
@@ -2084,13 +2173,15 @@ def _cleanupOptions():
         conf.retries = min(conf.retries, MAX_CONNECT_RETRIES)
 
     if conf.url:
-        match = re.search(r"\A(\w+://)?([^/@?]+)@", conf.url)
+        match = re.search(r"\A(\w+://)?([^/?#]+)@", conf.url)
         if match:
             credentials = match.group(2)
             conf.url = conf.url.replace("%s@" % credentials, "", 1)
 
-            conf.authType = AUTH_TYPE.BASIC
-            conf.authCred = credentials if ':' in credentials else "%s:" % credentials
+            if not conf.authCred and not conf.authFile:  # Note: explicit options override the ones from URL
+                credentials = urldecode(credentials, convall=True, spaceplus=False)
+                conf.authType = conf.authType or AUTH_TYPE.BASIC
+                conf.authCred = credentials if ':' in credentials else "%s:" % credentials
 
     if conf.code:
         conf.code = int(conf.code)
@@ -2118,8 +2209,10 @@ def _cleanupOptions():
         for _ in WIZARD.ALL:
             conf.__setitem__(_, True)
 
+        conf.dumpTable = False  # Note: everything is already being dumped
+
     if conf.noCast:
-        DUMP_REPLACEMENTS.clear()
+        DUMP_REPLACEMENTS.pop("", None)     # Note: an empty value could be a NULL too, while ' ' is a regular NULL marker
 
     if conf.dumpFormat:
         conf.dumpFormat = conf.dumpFormat.upper()
@@ -2129,7 +2222,7 @@ def _cleanupOptions():
 
     for _ in ("db", "tbl", "col"):
         if conf.get(_):
-            conf[_] = re.sub(r"\s*,\s*", ',', conf[_])
+            conf[_] = re.sub(r"\s*,[\s,]*", ',', conf[_]).strip(", ")  # Note: e.g. -C "id,,name" or -T " users"
 
     if conf.exclude:
         regex = False
@@ -2145,7 +2238,7 @@ def _cleanupOptions():
 
         if not regex:
             conf.exclude = re.sub(r"\s*,\s*", ',', conf.exclude)
-            conf.exclude = r"\A%s\Z" % '|'.join(re.escape(_) for _ in conf.exclude.split(','))
+            conf.exclude = r"\A(?:%s)\Z" % '|'.join(re.escape(_) for _ in conf.exclude.split(','))
         else:
             conf.exclude = re.sub(r"(\w+)\$", r"\g<1>\$", conf.exclude)
 
@@ -2174,6 +2267,9 @@ def _cleanupOptions():
 
     threadData = getCurrentThreadData()
     threadData.reset()
+
+    # Note: those are restored prior to each (next) target, hence, cleaned up values have to be used
+    mergedOptions.update((_, conf.get(_)) for _ in RESTORE_MERGED_OPTIONS)
 
 def _cleanupEnvironment():
     """
@@ -2212,7 +2308,6 @@ def _setConfAttributes():
     conf.dnsServer = None
     conf.dumpPath = None
     conf.fileWriteType = None
-    conf.HARCollectorFactory = None
     conf.hashDB = None
     conf.hashDBFile = None
     conf.httpCollector = None
@@ -2265,14 +2360,13 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.cache.charsetAsciiTbl = None
     kb.cache.hashRegex = None
     kb.cache.intBoundaries = None
-    kb.cache.parsedDbms = {}
+    kb.cache.parsedDbms = LRUDict(capacity=MAX_CACHE_ITEMS)
     kb.cache.regex = {}
-    kb.cache.stdev = {}
 
     kb.captchaDetected = None
 
     kb.chars = AttribDict()
-    kb.chars.delimiter = randomStr(length=6, lowercase=True)
+    kb.chars.delimiter = randomStr(length=6, alphabet="ghijklmnopqrstuvwxyz")  # Note: without hex digits, as (e.g.) '50%' followed by 'be...' would be URL-decoded inside the page
     # NOTE: markers have to be mutually distinct (e.g. equal start/stop makes the delimited output ambiguous, while equal replacement markers make _errorReplaceChars() restore the wrong character). Also, none of the inner letters may be the boundary character itself, as that makes a marker contain a shorter one (e.g. 'qzqxq' carrying 'qzq')
     _ = set()
     while len(_) < 2:
@@ -2280,12 +2374,13 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.chars.start, kb.chars.stop = ("%s%s%s" % (KB_CHARS_BOUNDARY_CHAR, __, KB_CHARS_BOUNDARY_CHAR) for __ in _)
 
     _ = set()
-    while len(_) < 4:
+    while len(_) < 5:
         _.add(randomStr(length=1, lowercase=True))
         _.discard(KB_CHARS_BOUNDARY_CHAR)
-    kb.chars.at, kb.chars.space, kb.chars.dollar, kb.chars.hash_ = ("%s%s%s" % (KB_CHARS_BOUNDARY_CHAR, __, KB_CHARS_BOUNDARY_CHAR) for __ in _)
+    kb.chars.at, kb.chars.space, kb.chars.dollar, kb.chars.hash_, kb.chars.backslash = ("%s%s%s" % (KB_CHARS_BOUNDARY_CHAR, __, KB_CHARS_BOUNDARY_CHAR) for __ in _)
 
     kb.checkWafMode = False
+    kb.checkedCookies = set()
     kb.choices = AttribDict(keycheck=False)
     kb.codePage = None
     kb.commonOutputs = None
@@ -2302,17 +2397,15 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.dbmsVersion = [UNKNOWN_DBMS_VERSION]
 
     kb.delayCandidates = TIME_DELAY_CANDIDATES * [0]
-    kb.dep = None
     kb.disableHtmlDecoding = False
     kb.disableShiftTable = False
     kb.dnsMode = False
     kb.dnsTest = None
-    kb.docRoot = None
     kb.droppingRequests = False
-    kb.dumpColumns = None
     kb.dumpTable = None
     kb.dumpKeyboardInterrupt = False
     kb.dynamicMarkings = []
+    kb.dynamicStructure = False
     kb.dynamicParameter = False
     kb.endDetection = False
     kb.explicitSettings = set()
@@ -2330,6 +2423,7 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.forkNote = None
     kb.futileUnion = None
     kb.fuzzUnionTest = None
+    kb.derivedTables = {}
     kb.gadget = None
     kb.heavilyDynamic = False
     kb.headersFile = None
@@ -2358,6 +2452,10 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.litmusCounter = 0
     kb.reliabilityAlarm = False
     kb.httpErrorCodes = {}
+    kb.reproducedFailures = {}
+    kb.temporaryFailures = set()
+    kb.knownAnswers = {}
+    kb.targetLost = False
     kb.inferenceMode = False
     kb.ignoreCasted = None
     kb.ignoreNotFound = False
@@ -2370,17 +2468,22 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.lastParserStatus = None
 
     kb.locks = AttribDict()
-    for _ in ("authRefresh", "cache", "connError", "count", "handlers", "hint", "identYwaf", "index", "io", "limit", "liveCookies", "log", "multibit", "prediction", "socket", "redirect", "request", "value"):
+    for _ in ("authRefresh", "cache", "challenge", "connError", "count", "handlers", "hint", "identYwaf", "index", "io", "limit", "liveCookies", "log", "multibit", "prediction", "socket", "redirect", "request", "value"):
         kb.locks[_] = threading.Lock()
 
     kb.authRefreshHeaders = {}
+    kb.browserFailed = False
+    kb.browserSolved = None
     kb.authRefreshVersion = 0
     kb.authRefreshFailed = False
 
     kb.matchRatio = None
     kb.maxConnectionsFlag = False
+    kb.trueAnswers = 0
     kb.trueLength = None
     kb.mergeCookies = None
+    kb.milestone = None
+    kb.expandedColumns = None
     kb.mysqlUtf8mb4 = None
     kb.multiThreadMode = False
     kb.multibit = {}                    # per injection point: absent=untried, False=unusable, else the row channel profile
@@ -2417,6 +2520,7 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.pageStable = None
     kb.pageStructurallyStable = None
     kb.partRun = None
+    kb.plExecFunc = None
     kb.permissionFlag = False
     kb.place = None
     kb.postHint = None
@@ -2468,6 +2572,7 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.uChar = NULL
     kb.udfFail = False
     kb.unionDuplicates = False
+    kb.unionTableTried = None
     kb.unionTemplate = None
     kb.wafBypass = None
     kb.webSocketRecvCount = None
@@ -2475,8 +2580,10 @@ def _setKnowledgeBaseAttributes(flushAll=True):
     kb.xpCmdshellAvailable = False
 
     if flushAll:
+        kb.browserPath = None
         kb.checkSitemap = None
         kb.crawledHosts = set()                            # hosts whose robots.txt / well-known paths were already probed
+        kb.flushed = set()                                 # already flushed (session and log) files
         kb.headerPaths = {}
         kb.keywords = set(getFileItems(paths.SQL_KEYWORDS))
         kb.lastCtrlCTime = None
@@ -2493,7 +2600,6 @@ def _setKnowledgeBaseAttributes(flushAll=True):
         kb.userAgents = None
         kb.vainRun = True
         kb.vulnHosts = set()
-        kb.wafFunctions = []
         kb.wordlists = None
 
 def _useWizardInterface():
@@ -2629,10 +2735,10 @@ def _normalizeOptions(inputOptions):
                 type_ = type_[0]
 
             if type_ == OPTION_TYPE.BOOLEAN:
-                try:
+                if isinstance(value, six.string_types):  # e.g. SQLMAP_PURGE=0 (Note: same true values as in configuration file)
+                    value = value.strip().lower() in ("1", "yes", "true", "on")
+                else:
                     value = bool(value)
-                except (TypeError, ValueError):
-                    value = False
             elif type_ == OPTION_TYPE.INTEGER:
                 try:
                     value = int(value)
@@ -2792,14 +2898,14 @@ def _setTorHttpProxySettings():
         conf.proxy = "http://%s:%d" % (LOCALHOST, port)
     else:
         errMsg = "can't establish connection with the Tor HTTP proxy. "
-        errMsg += "Please make sure that you have Tor (bundle) installed and setup "
-        errMsg += "so you could be able to successfully use switch '--tor' "
+        errMsg += "Please make sure that you have Tor (bundle) installed and set up "
+        errMsg += "so you can successfully use switch '--tor' "
         raise SqlmapConnectionException(errMsg)
 
     if not conf.checkTor:
         warnMsg = "use switch '--check-tor' at "
         warnMsg += "your own convenience when accessing "
-        warnMsg += "Tor anonymizing network because of "
+        warnMsg += "the Tor anonymizing network because of "
         warnMsg += "known issues with default settings of various 'bundles' "
         warnMsg += "(e.g. Vidalia)"
         logger.warning(warnMsg)
@@ -2812,21 +2918,21 @@ def _setTorSocksProxySettings():
 
     if not port:
         errMsg = "can't establish connection with the Tor SOCKS proxy. "
-        errMsg += "Please make sure that you have Tor service installed and setup "
-        errMsg += "so you could be able to successfully use switch '--tor' "
+        errMsg += "Please make sure that you have Tor service installed and set up "
+        errMsg += "so you can successfully use switch '--tor' "
         raise SqlmapConnectionException(errMsg)
 
-    # SOCKS5 to prevent DNS leaks (http://en.wikipedia.org/wiki/Tor_%28anonymity_network%29)
+    # SOCKS5 to prevent DNS leaks (https://en.wikipedia.org/wiki/Tor_%28anonymity_network%29)
     socks.setdefaultproxy(socks.PROXY_TYPE_SOCKS5 if conf.torType == PROXY_TYPE.SOCKS5 else socks.PROXY_TYPE_SOCKS4, LOCALHOST, port)
     socks.wrapmodule(_http_client)
 
 def _setHttpOptions():
-    if conf.chunked and conf.data:
+    if conf.chunked:
         if hasattr(_http_client.HTTPConnection, "_set_content_length"):
             _http_client.HTTPConnection._set_content_length = lambda self, *args, **kwargs: None
         else:
             def putheader(self, header, *values):
-                if header != HTTP_HEADER.CONTENT_LENGTH:
+                if header != HTTP_HEADER.CONTENT_LENGTH or not conf.chunked:  # Note: conf.chunked can be turned off in run-time
                     self._putheader(header, *values)
 
             if not hasattr(_http_client.HTTPConnection, "_putheader"):
@@ -2852,7 +2958,7 @@ def _checkTor():
         tor_status = None
 
     if not tor_status or not tor_status.get("IsTor"):
-        errMsg = "it appears that Tor is not properly set. Please try using options '--tor-type' and/or '--tor-port'"
+        errMsg = "it appears that Tor is not properly set up. Please try using options '--tor-type' and/or '--tor-port'"
         raise SqlmapConnectionException(errMsg)
     else:
         infoMsg = "Tor is properly being used"
@@ -2861,8 +2967,7 @@ def _checkTor():
 def _basicOptionValidation():
     _nonSqlTechniques = ["--%s" % _ for _ in NONSQL_TECHNIQUES if conf.get(_)]
     if len(_nonSqlTechniques) > 1:
-        errMsg = "only one non-SQL technique switch may be used at a time (found: %s). " % ", ".join(_nonSqlTechniques)
-        errMsg += "each is a self-contained scan for a different back-end class - pick one"
+        errMsg = "only one non-SQL technique switch may be used at a time (found: %s)" % ", ".join(_nonSqlTechniques)
         raise SqlmapSyntaxException(errMsg)
 
     if conf.limitStart is not None and not (isinstance(conf.limitStart, int) and conf.limitStart > 0):
@@ -2872,6 +2977,24 @@ def _basicOptionValidation():
     if conf.limitStop is not None and not (isinstance(conf.limitStop, int) and conf.limitStop > 0):
         errMsg = "value for option '--stop' (limitStop) must be an integer value greater than zero (>0)"
         raise SqlmapSyntaxException(errMsg)
+
+    if conf.firstChar is not None and not (isinstance(conf.firstChar, int) and conf.firstChar > 0):
+        errMsg = "value for option '--first' (firstChar) must be an integer value greater than zero (>0)"
+        raise SqlmapSyntaxException(errMsg)
+
+    if conf.lastChar is not None and not (isinstance(conf.lastChar, int) and conf.lastChar > 0):
+        errMsg = "value for option '--last' (lastChar) must be an integer value greater than zero (>0)"
+        raise SqlmapSyntaxException(errMsg)
+
+    for option, value in (("--delay", conf.delay), ("--time-limit", conf.timeLimit), ("--timeout", conf.timeout)):
+        if value is not None and not (0 <= value < 10 ** 9):  # Note: also catches NaN, while time.sleep() fails for too big values
+            errMsg = "value for option '%s' must be a finite non-negative number" % option
+            raise SqlmapSyntaxException(errMsg)
+
+    for option, value in (("--csrf-retries", conf.csrfRetries), ("--crawl", conf.crawlDepth), ("--retries", conf.retries)):
+        if value is not None and value < 0:
+            errMsg = "value for option '%s' must be a non-negative integer" % option
+            raise SqlmapSyntaxException(errMsg)
 
     if conf.level is not None and not (isinstance(conf.level, int) and conf.level >= 1 and conf.level <= 5):
         errMsg = "value for option '--level' must be an integer value from range [1, 5]"
@@ -2883,12 +3006,12 @@ def _basicOptionValidation():
 
     if isinstance(conf.limitStart, int) and conf.limitStart > 0 and \
        isinstance(conf.limitStop, int) and conf.limitStop < conf.limitStart:
-        warnMsg = "usage of option '--start' (limitStart) which is bigger than value for --stop (limitStop) option is considered unstable"
+        warnMsg = "usage of option '--start' (limitStart) which is bigger than value for option '--stop' (limitStop) is considered unstable"
         logger.warning(warnMsg)
 
     if isinstance(conf.firstChar, int) and conf.firstChar > 0 and \
        isinstance(conf.lastChar, int) and conf.lastChar < conf.firstChar:
-        errMsg = "value for option '--first' (firstChar) must be smaller than or equal to value for --last (lastChar) option"
+        errMsg = "value for option '--first' (firstChar) must be smaller than or equal to value for option '--last' (lastChar)"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.proxyFile and not any((conf.randomAgent, conf.mobile, conf.agent, conf.requestFile)):
@@ -2900,8 +3023,22 @@ def _basicOptionValidation():
         errMsg = "switch '--text-only' is incompatible with switch '--null-connection'"
         raise SqlmapSyntaxException(errMsg)
 
+    if conf.browser:
+        kb.browserPath = findBrowser()
+        if not kb.browserPath:
+            errMsg = "switch '--browser' requires a locally installed Chrome/Chromium (based) browser (e.g. 'google-chrome' or 'chromium' in PATH)"
+            raise SqlmapMissingDependence(errMsg)
+
+        if conf.proxyCred:
+            warnMsg = "browser used by switch '--browser' does not support proxy credentials (option '--proxy-cred')"
+            logger.warning(warnMsg)
+
     if conf.http2 and any((conf.tor, conf.proxy and conf.proxy.lower().startswith("socks"))):
         errMsg = "HTTP/2 support is currently incompatible with SOCKS/Tor proxies"
+        raise SqlmapSyntaxException(errMsg)
+
+    if conf.http2 and conf.chunked:
+        errMsg = "switch '--http2' is incompatible with switch '--chunked'"  # Note: HTTP/2 has no chunked transfer encoding (i.e. chunks would become part of the body)
         raise SqlmapSyntaxException(errMsg)
 
     # Note: native HTTP/2 client bypasses urllib's (challenge-response) authentication handlers (only Basic is sent preemptively)
@@ -2913,6 +3050,10 @@ def _basicOptionValidation():
         errMsg = "option '--union-values' is incompatible with option '--union-char'"
         raise SqlmapSyntaxException(errMsg)
 
+    if conf.smart and conf.skipHeuristics:
+        errMsg = "switch '--smart' is incompatible with switch '--skip-heuristics'"
+        raise SqlmapSyntaxException(errMsg)
+
     if conf.base64Parameter and conf.tamper:
         errMsg = "option '--base64' is incompatible with option '--tamper'"
         raise SqlmapSyntaxException(errMsg)
@@ -2922,7 +3063,7 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.secondUrl and conf.secondReq:
-        errMsg = "option '--second-url' is incompatible with option '--second-req')"
+        errMsg = "option '--second-url' is incompatible with option '--second-req'"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.direct and conf.url:
@@ -2941,17 +3082,21 @@ def _basicOptionValidation():
         errMsg = "switch '--dump' is incompatible with switch '--search'"
         raise SqlmapSyntaxException(errMsg)
 
+    if conf.search and not any((conf.db, conf.tbl, conf.col)):
+        errMsg = "switch '--search' requires usage of option '-D', '-T' or '-C'"
+        raise SqlmapSyntaxException(errMsg)
+
     if conf.alert and os.environ.get("SQLMAP_UNSAFE_ALERT") != '1':
         errMsg = "for security reasons, to prevent execution of potentially malicious "
         errMsg += "OS commands via configuration files or copy-paste attacks, "
-        errMsg += "the '--alert' option requires the environment variable "
+        errMsg += "option '--alert' requires the environment variable "
         errMsg += "'SQLMAP_UNSAFE_ALERT=1' to be explicitly set"
         raise SqlmapSystemException(errMsg)
 
     if conf.evalCode and os.environ.get("SQLMAP_UNSAFE_EVAL") != '1':
         errMsg = "for security reasons, to prevent execution of potentially malicious "
         errMsg += "Python code via configuration files or copy-paste attacks, "
-        errMsg += "the '--eval' option requires the environment variable "
+        errMsg += "option '--eval' requires the environment variable "
         errMsg += "'SQLMAP_UNSAFE_EVAL=1' to be explicitly set"
         raise SqlmapSystemException(errMsg)
 
@@ -2976,7 +3121,7 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.tor and conf.osPwn:
-        errMsg = "option '--tor' is incompatible with switch '--os-pwn'"
+        errMsg = "switch '--tor' is incompatible with switch '--os-pwn'"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.noCast and conf.hexConvert:
@@ -2995,7 +3140,7 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.string and conf.notString:
-        errMsg = "option '--string' is incompatible with switch '--not-string'"
+        errMsg = "option '--string' is incompatible with option '--not-string'"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.regexp and conf.nullConnection:
@@ -3038,6 +3183,10 @@ def _basicOptionValidation():
         errMsg = "option '--cookie-del' should contain a single character (e.g. ';')"
         raise SqlmapSyntaxException(errMsg)
 
+    if conf.csvDel == "":
+        errMsg = "option '--csv-del' should not be empty (e.g. ';')"
+        raise SqlmapSyntaxException(errMsg)
+
     if conf.crawlExclude:
         try:
             re.compile(conf.crawlExclude)
@@ -3057,7 +3206,7 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.threads > MAX_NUMBER_OF_THREADS and not conf.get("skipThreadCheck"):
-        errMsg = "maximum number of used threads is %d avoiding potential connection issues" % MAX_NUMBER_OF_THREADS
+        errMsg = "maximum number of threads is %d (to avoid potential connection issues)" % MAX_NUMBER_OF_THREADS
         raise SqlmapSyntaxException(errMsg)
 
     if conf.forms and not any((conf.url, conf.googleDork, conf.bulkFile)):
@@ -3065,7 +3214,7 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.crawlExclude and not conf.crawlDepth:
-        errMsg = "option '--crawl-exclude' requires usage of switch '--crawl'"
+        errMsg = "option '--crawl-exclude' requires usage of option '--crawl'"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.privEsc and not any((conf.osPwn, conf.osSmb, conf.osBof)):
@@ -3125,7 +3274,7 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.proxy and conf.proxyFile:
-        errMsg = "switch '--proxy' is incompatible with option '--proxy-file'"
+        errMsg = "option '--proxy' is incompatible with option '--proxy-file'"
         raise SqlmapSyntaxException(errMsg)
 
     if conf.proxyFreq and not conf.proxyFile:
@@ -3140,12 +3289,13 @@ def _basicOptionValidation():
         errMsg = "value for option '--tor-port' must be in range [0, 65535]"
         raise SqlmapSyntaxException(errMsg)
 
-    if conf.torType not in getPublicTypeMembers(PROXY_TYPE, True):
-        errMsg = "option '--tor-type' accepts one of following values: %s" % ", ".join(getPublicTypeMembers(PROXY_TYPE, True))
+    torTypes = [_ for _ in getPublicTypeMembers(PROXY_TYPE, True) if _ != PROXY_TYPE.HTTPS]
+    if conf.torType not in torTypes:
+        errMsg = "option '--tor-type' accepts one of the following values: %s" % ", ".join(torTypes)
         raise SqlmapSyntaxException(errMsg)
 
     if conf.dumpFormat not in getPublicTypeMembers(DUMP_FORMAT, True):
-        errMsg = "option '--dump-format' accepts one of following values: %s" % ", ".join(getPublicTypeMembers(DUMP_FORMAT, True))
+        errMsg = "option '--dump-format' accepts one of the following values: %s" % ", ".join(getPublicTypeMembers(DUMP_FORMAT, True))
         raise SqlmapSyntaxException(errMsg)
 
     if conf.uValues and (not re.search(r"\A['\w\s.,()%s-]+\Z" % CUSTOM_INJECTION_MARK_CHAR, conf.uValues) or conf.uValues.count(CUSTOM_INJECTION_MARK_CHAR) != 1):
@@ -3160,7 +3310,7 @@ def _basicOptionValidation():
 
     if conf.rParam and conf.testParameter:
         if intersect(conf.rParam, conf.testParameter):
-            errMsg = "option '--randomize' is incompatible with option '-p'"
+            errMsg = "option '--randomize' can't be used on parameter(s) given with option '-p'"
             raise SqlmapSyntaxException(errMsg)
 
     if conf.mobile and conf.agent:
@@ -3180,12 +3330,12 @@ def _basicOptionValidation():
         raise SqlmapSyntaxException(errMsg)
 
     if conf.hashFile and any((conf.direct, conf.url, conf.logFile, conf.bulkFile, conf.googleDork, conf.configFile, conf.requestFile, conf.updateAll, conf.smokeTest, conf.wizard, conf.dependencies, conf.purge, conf.listTampers)):
-        errMsg = "option '--crack' should be used as a standalone"
+        errMsg = "option '--crack' must be used on its own"
         raise SqlmapSyntaxException(errMsg)
 
     if isinstance(conf.uCols, six.string_types):
-        if not conf.uCols.isdigit() and ("-" not in conf.uCols or len(conf.uCols.split("-")) != 2):
-            errMsg = "value for option '--union-cols' must be a range with hyphon "
+        if not re.search(r"\A\d+(-\d+)?\Z", conf.uCols.replace(' ', "")):
+            errMsg = "value for option '--union-cols' must be a range with hyphen "
             errMsg += "(e.g. 1-10) or integer value (e.g. 5)"
             raise SqlmapSyntaxException(errMsg)
 

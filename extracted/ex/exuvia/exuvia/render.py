@@ -34,6 +34,7 @@ not draw itself (no vl-convert-python) shows its words (mail.py).
 from __future__ import annotations
 
 import base64
+import contextlib
 import itertools
 import json
 import os
@@ -157,6 +158,31 @@ class CDPError(RuntimeError):
     pass
 
 
+def _opening(sock: Any, *args: Any, **kwargs: Any) -> Any:
+    """The connection on ``sock``, that ends when the browser does not answer.
+    websockets closes the socket then, and waits for its reading thread. Over
+    TLS that one can be inside a read of its own, which nothing would end, or
+    which would go on with whatever connection gets the socket's number next.
+    So the read is ended first: at once by the shutdown, or on Windows, where
+    that does not wake it, by the socket's timeout."""
+    import socket
+
+    from websockets.sync.client import ClientConnection
+
+    class Opening(ClientConnection):
+        def handshake(self, *args: Any, **kwargs: Any) -> None:
+            try:
+                super().handshake(*args, **kwargs)
+            except BaseException:
+                with contextlib.suppress(OSError):  # gone already
+                    self.socket.shutdown(socket.SHUT_RDWR)
+                self.recv_events_thread.join(2)
+                raise
+
+    sock.settimeout(CONNECT_TIMEOUT + 1)  # after websockets' own, so that its TimeoutError is what is raised
+    return Opening(sock, *args, **kwargs)
+
+
 class _Browser:
     """One CDP connection, with flat sessions (``sessionId`` on each message)."""
 
@@ -168,7 +194,8 @@ class _Browser:
         endpoint, addr = _endpoint(url)
         sock = socket.create_connection(addr, timeout=CONNECT_TIMEOUT) if addr else None
         self._conn = connect(endpoint, sock=sock, max_size=None, open_timeout=CONNECT_TIMEOUT,
-                             **({} if sock else {"proxy": None}))
+                             create_connection=_opening, **({} if sock else {"proxy": None}))
+        self._conn.socket.settimeout(None)
         self.ws = self._conn.__enter__()
         self.ids = itertools.count(1)
         self.events: list[dict[str, Any]] = []

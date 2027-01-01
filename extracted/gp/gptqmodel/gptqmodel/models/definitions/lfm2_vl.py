@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 ModelCloud.ai
+# SPDX-FileCopyrightText: 2026 qubitium@modelcloud.ai
+# SPDX-License-Identifier: Apache-2.0
+# Contact: qubitium@modelcloud.ai, x.com/qubitium
+
+from types import SimpleNamespace
+
+import torch
+
+from gptqmodel.models.ports.runtime import create_causal_mask
+from gptqmodel_torch.lfm2 import export_lfm_mlp_key, import_lfm_mlp_key
+
+from ...utils.model import MODALITY, nested_move_to
+from ..base import BaseQModel
+from ..fusable import FusableConfig, LlamaFusableConfig
+from ..local import LocalModelLoader
+
+
+class LFM2VLQModel(BaseQModel):
+    awq_groups_from_tree_order = True
+
+    fusable = FusableConfig("lfm2_vl").merge(LlamaFusableConfig())
+
+    loader = LocalModelLoader(
+        config_class="gptqmodel.models.ports.native.auto.NativeConfig",
+        model_class="gptqmodel.models.ports.native.auto.NativeForImageTextToText",
+        processor_class="gptqmodel.models.ports.native.auto.NativeProcessor",
+        checkpoint_key_for_load=import_lfm_mlp_key,
+    )
+    checkpoint_key_for_load = staticmethod(import_lfm_mlp_key)
+    checkpoint_key_for_save = staticmethod(export_lfm_mlp_key)
+    HF_CONVERSION_MAP_REVERSED = (
+        # LFM2-VL mounts `Siglip2VisionModel` directly at `model.vision_tower`.
+        # Runtime shell paths therefore expose `model.vision_tower.*`, while
+        # original checkpoint tensors keep SigLIP2's base prefix under
+        # `model.vision_tower.vision_model.*`.
+        SimpleNamespace(
+            source_patterns=[r"^model\.vision_tower\.(?!vision_model\.)(.+)$"],
+            target_patterns=[r"^model.vision_tower.vision_model.\1"],
+            operations=[],
+        ),
+    )
+
+    pre_lm_head_norm_module = "model.language_model.embedding_norm"
+    rotary_embedding = "model.language_model.rotary_emb"
+
+    module_tree = [
+        "model",
+        "language_model",
+        "layers",
+        "#",
+        {
+            "operator_norm": ("operator_norm:!",),
+            "conv": ("in_proj:0", "out_proj:1"),
+            "self_attn": (
+                "q:0",
+                "q_norm:0:!",
+                "k:0",
+                "k_norm:0:!",
+                "v:0",
+                "out:1",
+            ),
+            "ffn_norm": ("ffn_norm:!",),
+            "mlp": ("gate:0", "up:0", "down:1"),
+        },
+    ]
+
+    modality = [MODALITY.TEXT, MODALITY.IMAGE_TO_TEXT]
+    require_load_processor = True
+    conversation_calibration = True
+    chat_template_kwargs = {"padding": True}
+    require_trust_remote_code = False
+    layer_modules_strict = False
+
+    calibration_device_modules = (
+        "model.language_model.token_embedding",
+        "model.language_model.rotary_emb",
+        "model.language_model.embedding_norm",
+        "model.vision_tower",
+        "model.multi_modal_projector",
+    )
+
+    def move_input_capture_example(self, example, data_device):
+        for key, value in example.items():
+            example[key] = nested_move_to(value, device=data_device)
+
+        return self.finalize_input_capture_example(example)
+
+    def prepare_layer_replay_kwargs(self, layer, layer_input, additional_inputs, target_device):
+        additional_inputs = super().prepare_layer_replay_kwargs(
+            layer,
+            layer_input,
+            additional_inputs,
+            target_device,
+        )
+        attention_mask = additional_inputs.get("attention_mask")
+        if attention_mask is None:
+            return additional_inputs
+
+        if not getattr(layer, "is_attention_layer", False):
+            if torch.is_tensor(attention_mask) and attention_mask.dtype != torch.bool:
+                additional_inputs["attention_mask"] = attention_mask.bool()
+            return additional_inputs
+
+        if not layer_input or not torch.is_tensor(layer_input[0]):
+            return additional_inputs
+
+        layer_config = getattr(layer, "config", None)
+        if layer_config is None:
+            layer_config = getattr(getattr(layer, "self_attn", None), "config", None)
+        if layer_config is None:
+            return additional_inputs
+
+        additional_inputs["attention_mask"] = create_causal_mask(
+            config=layer_config,
+            inputs_embeds=layer_input[0],
+            attention_mask=attention_mask,
+            past_key_values=additional_inputs.get("past_key_values"),
+            position_ids=additional_inputs.get("position_ids"),
+        )
+        return additional_inputs
+
+
+__all__ = ["LFM2VLQModel"]

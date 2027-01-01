@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Flask-AutoIndex"
+version = "0.7.1"
+description = "The mod_autoindex for Flask"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE.md"]
+authors = [{ name = "RIGAUDIE David" }]
+requires-python = ">=3.11"
+dependencies = ["Flask>=2.0", "Flask-Silk>=0.2"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Web Environment",
+    "Framework :: Flask",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Documentation = "https://flask-autoindex.readthedocs.io"
+Source = "https://github.com/general03/flask-autoindex"
+Issues = "https://github.com/general03/flask-autoindex/issues"
+Changelog = "https://github.com/general03/flask-autoindex/blob/master/CHANGELOG.md"
+
+[project.scripts]
+fai = "flask_autoindex.run:app.run"
+
+[tool.setuptools.packages.find]
+include = ["flask_autoindex*"]
+
+[tool.semantic_release]
+version_toml = ["pyproject.toml:project.version"]
+commit_message = "build: tag {version}"
+allow_zero_version = true
+build_command = "uv build"
+
+[tool.semantic_release.branches.master]
+match = "master"
+
+[tool.semantic_release.changelog]
+mode = "update"
+insertion_flag = "<!-- version list -->"
+
+[tool.semantic_release.changelog.default_templates]
+changelog_file = "CHANGELOG.md"
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["tests/static"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["flask_autoindex"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

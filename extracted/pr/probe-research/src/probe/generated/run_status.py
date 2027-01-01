@@ -12,6 +12,13 @@ from probe.foundation.compat.compat import StrEnum
 from .run_silence import SilenceReason
 
 
+class WriterObserver(StrEnum):
+    """The process still present to report a writer leaving."""
+
+    MACHINE_AGENT = "machine_agent"
+    OUTPUT_HELPER = "output_helper"
+
+
 class RunStatus(StrEnum):
     CREATED = "created"
     #: D23: its job waits in a cluster queue (Slurm, Kubernetes, SkyPilot) that a node daemon reads; set only by

@@ -9,11 +9,10 @@
 use djvu_rs::Bitmap;
 use djvu_rs::Pixmap;
 use djvu_rs::annotation::{
-    Annotation, Border, Color, Highlight, MapArea, Rect, Shape, encode_annotations,
+    Annotation, AreaRect, Border, Color, Highlight, MapArea, Shape, encode_annotations,
     encode_annotations_bzz, parse_annotations,
 };
 use djvu_rs::bzz::bzz_decode;
-use djvu_rs::fgbz_encode::{FgbzColor, decode_fgbz, encode_fgbz};
 use djvu_rs::iff::{Chunk, DjvuFile, emit, parse};
 use djvu_rs::iw44::Iw44Image;
 use djvu_rs::iw44_encode::{Iw44EncodeOptions, encode_iw44_color};
@@ -84,7 +83,7 @@ proptest! {
     #[test]
     fn bzz_roundtrip(data in prop::collection::vec(any::<u8>(), 0..4096)) {
         let encoded = bzz_encode::bzz_encode(&data);
-        let decoded = bzz::decode(&encoded).expect("BZZ decode failed");
+        let decoded = bzz::bzz_decode(&encoded).expect("BZZ decode failed");
         prop_assert_eq!(data, decoded);
     }
 
@@ -94,25 +93,6 @@ proptest! {
         let bytes = encode_smmr(&bm);
         let decoded = decode_smmr(&bytes).expect("Smmr decode failed");
         bitmaps_eq(&bm, &decoded)?;
-    }
-
-    /// FGbz: bit-exact round-trip for palette + index table (#217).
-    /// Index strategy includes negative i16 values (-1 is sometimes used as
-    /// a "no-color" sentinel) and bursts of repeats (BZZ-friendly).
-    #[test]
-    fn fgbz_roundtrip(
-        palette in prop::collection::vec(
-            (any::<u8>(), any::<u8>(), any::<u8>())
-                .prop_map(|(r, g, b)| FgbzColor { r, g, b }),
-            0..256usize,
-        ),
-        indices in prop::option::of(prop::collection::vec(any::<i16>(), 0..1024usize)),
-    ) {
-        let bytes = encode_fgbz(&palette, indices.as_deref()).expect("FGbz encode failed");
-        let (decoded_palette, decoded_indices) =
-            decode_fgbz(&bytes).expect("FGbz decode failed");
-        prop_assert_eq!(decoded_palette, palette);
-        prop_assert_eq!(decoded_indices, indices.unwrap_or_default());
     }
 }
 
@@ -232,12 +212,14 @@ fn arb_color() -> impl Strategy<Value = Color> {
     (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(r, g, b)| Color { r, g, b })
 }
 
-fn arb_rect() -> impl Strategy<Value = Rect> {
-    (0u32..10000, 0u32..10000, 1u32..5000, 1u32..5000).prop_map(|(x, y, width, height)| Rect {
-        x,
-        y,
-        width,
-        height,
+fn arb_rect() -> impl Strategy<Value = AreaRect> {
+    (-5000i32..10000, -5000i32..10000, 1u32..5000, 1u32..5000).prop_map(|(x, y, width, height)| {
+        AreaRect {
+            x,
+            y,
+            width,
+            height,
+        }
     })
 }
 
@@ -246,9 +228,14 @@ fn arb_shape() -> impl Strategy<Value = Shape> {
         arb_rect().prop_map(Shape::Rect),
         arb_rect().prop_map(Shape::Oval),
         arb_rect().prop_map(Shape::Text),
-        (0u32..10000, 0u32..10000, 0u32..10000, 0u32..10000)
+        (
+            -5000i32..10000,
+            -5000i32..10000,
+            -5000i32..10000,
+            -5000i32..10000
+        )
             .prop_map(|(a, b, c, d)| Shape::Line(a, b, c, d)),
-        prop::collection::vec((0u32..10000, 0u32..10000), 3..=8).prop_map(Shape::Poly),
+        prop::collection::vec((-5000i32..10000, -5000i32..10000), 3..=8).prop_map(Shape::Poly),
     ]
 }
 
@@ -297,14 +284,14 @@ fn arb_maparea() -> impl Strategy<Value = MapArea> {
         ),
     )
         .prop_map(
-            |(url, description, shape, border, highlight, target, extra)| MapArea {
-                url,
-                description,
-                shape,
-                border,
-                highlight,
-                target,
-                extra,
+            |(url, description, shape, border, highlight, target, extra)| {
+                MapArea::new(shape)
+                    .with_url(url)
+                    .with_description(description)
+                    .with_border(border)
+                    .with_highlight(highlight)
+                    .with_target(target)
+                    .with_extra(extra)
             },
         )
 }
@@ -329,11 +316,12 @@ fn arb_annotation() -> impl Strategy<Value = Annotation> {
             0..3,
         ),
     )
-        .prop_map(|(background, zoom, mode, extra)| Annotation {
-            background,
-            zoom,
-            mode,
-            extra,
+        .prop_map(|(background, zoom, mode, extra)| {
+            Annotation::new()
+                .with_background(background)
+                .with_zoom(zoom)
+                .with_mode(mode)
+                .with_extra(extra)
         })
 }
 
@@ -531,11 +519,7 @@ proptest! {
         threshold in any::<u8>(),
         sub in 1u32..=16,
     ) {
-        let opts = SegmentOptions {
-            threshold,
-            bg_subsample: sub,
-            ..SegmentOptions::default()
-        };
+        let opts = SegmentOptions::default().with_threshold(threshold).with_bg_subsample(sub);
         let seg = segment_page(&pm, &opts);
         prop_assert_eq!(seg.mask.width, pm.width);
         prop_assert_eq!(seg.mask.height, pm.height);
@@ -565,11 +549,7 @@ proptest! {
         pm in arb_pixmap(32, 32),
         sub in 0u32..=16,
     ) {
-        let opts = SegmentOptions {
-            threshold: 128,
-            bg_subsample: sub,
-            ..SegmentOptions::default()
-        };
+        let opts = SegmentOptions::default().with_threshold(128).with_bg_subsample(sub);
         let seg = segment_page(&pm, &opts);
         let effective = sub.max(1);
         prop_assert_eq!(seg.bg.width, pm.width.div_ceil(effective));
@@ -583,11 +563,7 @@ proptest! {
         threshold in any::<u8>(),
         sub in 1u32..=16,
     ) {
-        let opts = SegmentOptions {
-            threshold,
-            bg_subsample: sub,
-            ..SegmentOptions::default()
-        };
+        let opts = SegmentOptions::default().with_threshold(threshold).with_bg_subsample(sub);
         let a = segment_page(&pm, &opts);
         let b = segment_page(&pm, &opts);
         prop_assert_eq!(a.mask.data, b.mask.data);
@@ -597,11 +573,7 @@ proptest! {
     /// Threshold = 0 produces an empty mask (no pixel has lum < 0).
     #[test]
     fn segment_threshold_zero_yields_empty_mask(pm in arb_pixmap(32, 32)) {
-        let opts = SegmentOptions {
-            threshold: 0,
-            bg_subsample: 4,
-            ..SegmentOptions::default()
-        };
+        let opts = SegmentOptions::default().with_threshold(0).with_bg_subsample(4);
         let seg = segment_page(&pm, &opts);
         for y in 0..pm.height {
             for x in 0..pm.width {

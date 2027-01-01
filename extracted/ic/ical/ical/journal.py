@@ -1,15 +1,13 @@
 """A grouping of component properties that describe a journal entry."""
 
-# pylint: disable=unnecessary-lambda
-
 from __future__ import annotations
 
 import datetime
 import logging
 from collections.abc import Iterable
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 
 from .component import (
@@ -25,6 +23,8 @@ from .component import (
 )
 from .location import Location
 from .parsing.component import ParsedComponent
+from .participant import Participant
+from .resource import Resource
 from .types import (
     Attachment,
     CalAddress,
@@ -32,13 +32,18 @@ from .types import (
     Classification,
     ExtraProperty,
     Image,
+    Link,
     Recur,
     RecurrenceId,
     RequestStatus,
+    StructuredData,
     Uri,
     RelatedTo,
 )
+from .types.data_types import PropertySpec
 from .types.duration import add_duration
+from .types.styled_description import StyledDescriptionList
+from .types.uri import StrictUri
 from .util import (
     dtstamp_factory,
     normalize_datetime,
@@ -86,6 +91,15 @@ class Journal(ComponentModel):
     contacts: list[str] = Field(alias="contact", default_factory=list)
     created: datetime.datetime | None = None
     description: list[str] = Field(default_factory=list)
+    styled_description: StyledDescriptionList = Field(
+        alias="styled-description", default_factory=list
+    )
+    """Rich-text descriptions replacing or supplementing `description` (RFC 9073 Section 6.5)."""
+
+    structured_data: list[StructuredData] = Field(
+        alias="structured-data", default_factory=list
+    )
+    """Machine-readable structured data for the journal entry (RFC 9073 Section 6.6)."""
     # Has an alias of 'start'
     dtstart: DateOrDateTime | None = Field(default=None)
     exdate: ExDateList = Field(default_factory=list)
@@ -105,6 +119,20 @@ class Journal(ComponentModel):
 
     related_to: list[RelatedTo] = Field(alias="related-to", default_factory=list)
     """Used to represent a relationship or reference between events."""
+
+    concept: Annotated[list[StrictUri], PropertySpec(allowed_value_type="URI")] = Field(
+        default_factory=list
+    )
+    """Formal URI categories for the journal entry (RFC 9253 Section 8.1)."""
+
+    refid: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1)]],
+        PropertySpec(allowed_value_type="TEXT"),
+    ] = Field(default_factory=list)
+    """Grouping keys associating related calendar entities (RFC 9253 Section 8.3)."""
+
+    link: list[Link] = Field(default_factory=list)
+    """Typed relationship links associated with the journal entry (RFC 9253 Section 8.2)."""
 
     related: list[str] = Field(default_factory=list)
     rrule: Recur | None = None
@@ -126,6 +154,14 @@ class Journal(ComponentModel):
 
     locations: list[Location] = Field(alias="vlocation", default_factory=list)
     """Structured locations associated with the journal entry (RFC 9073 §7.2)."""
+
+    structured_resources: list[Resource] = Field(
+        alias="vresource", default_factory=list
+    )
+    """Structured `VRESOURCE` subcomponents associated with the journal entry (RFC 9073 §7.3)."""
+
+    participants: list[Participant] = Field(alias="participant", default_factory=list)
+    """Structured `PARTICIPANT` subcomponents associated with the journal entry (RFC 9073 §7.1)."""
 
     def __init__(self, **data: Any) -> None:
         """Initialize Journal."""

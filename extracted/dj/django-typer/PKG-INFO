@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: django-typer
-Version: 4.3.0
+Version: 4.4.0
 Summary: Use Typer to define the CLI for your Django management commands.
 Project-URL: Homepage, https://django-typer.readthedocs.io
 Project-URL: Documentation, https://django-typer.readthedocs.io
@@ -35,7 +35,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
 Requires-Python: <4.0,>=3.11
 Requires-Dist: django<6.2,>=5.2
-Requires-Dist: typer<0.30.0,>=0.29.0
+Requires-Dist: typer<0.36.0,>=0.29.0
 Description-Content-Type: text/markdown
 
 # django-typer
@@ -48,7 +48,7 @@ Description-Content-Type: text/markdown
 [![PyPI djversions](https://img.shields.io/pypi/djversions/django-typer.svg)](https://pypi.org/project/django-typer/)
 [![PyPI status](https://img.shields.io/pypi/status/django-typer.svg)](https://pypi.python.org/pypi/django-typer)
 [![PyPI - Types](https://img.shields.io/pypi/types/django-typer.svg)](https://pypi.python.org/pypi/django-typer)
-[![Documentation Status](https://readthedocs.org/projects/django-typer/badge/?version=latest)](http://django-typer.readthedocs.io/?badge=latest/)
+[![Documentation Status](https://readthedocs.org/projects/django-typer/badge/?version=latest)](http://django-typer.readthedocs.io/en/latest/)
 [![Code Cov](https://codecov.io/gh/django-commons/django-typer/branch/main/graph/badge.svg?token=0IZOKN2DYL)](https://codecov.io/gh/django-commons/django-typer)
 [![Test Status](https://github.com/django-commons/django-typer/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/django-commons/django-typer/actions/workflows/test.yml?query=branch:main)
 [![Lint Status](https://github.com/django-commons/django-typer/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/django-commons/django-typer/actions/workflows/lint.yml?query=branch:main)

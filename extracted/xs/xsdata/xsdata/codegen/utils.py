@@ -44,7 +44,7 @@ class ClassUtils:
     def remove_attribute(cls, target: Class, attr: Attr):
         """Safely remove the given attr from the target class.
 
-        Make sure you match the attr by the reference id,
+        Make sure you match the same attr instance,
         simple comparison might remove a duplicate attr
         with the same tag/namespace/name.
 
@@ -53,7 +53,7 @@ class ClassUtils:
             attr: The attr instance to remove
 
         """
-        target.attrs = [at for at in target.attrs if id(at) != id(attr)]
+        target.attrs = [at for at in target.attrs if at is not attr]
 
     @classmethod
     def clean_inner_classes(cls, target: Class):
@@ -77,12 +77,21 @@ class ClassUtils:
         Returns:
             The bool result.
         """
-        for attr in target.attrs:
-            for attr_type in attr.types:
-                if attr_type.forward and attr_type.qname == inner.qname:
-                    return False
+        return not any(cls.find_forward_types(target, inner.qname))
 
-        return True
+    @classmethod
+    def find_forward_types(cls, target: Class, qname: str) -> Iterator[AttrType]:
+        """Find the attr and choice types that refer to an inner class.
+
+        Args:
+            target: The target class instance
+            qname: The qualified name of the inner class
+        """
+        for attr in target.attrs:
+            for source in (attr, *attr.choices):
+                for tp in source.types:
+                    if tp.forward and tp.qname == qname:
+                        yield tp
 
     @classmethod
     def copy_attributes(cls, source: Class, target: Class, extension: Extension):
@@ -104,6 +113,7 @@ class ClassUtils:
         for attr in source.attrs:
             if attr.name not in target_attr_names:
                 clone = cls.clone_attribute(attr, extension.restrictions)
+                cls.pin_namespace(source, target, clone)
                 cls.copy_inner_classes(source, target, clone)
 
                 if attr.index == sys.maxsize:
@@ -115,9 +125,7 @@ class ClassUtils:
             index += 1
 
     @classmethod
-    def copy_group_attributes(
-        cls, source: Class, target: Class, attr: Attr, skip_inner_classes: bool = False
-    ):
+    def copy_group_attributes(cls, source: Class, target: Class, attr: Attr):
         """Copy the attrs of the source class to the target class.
 
         The attr represents a reference to the source class which is
@@ -127,19 +135,34 @@ class ClassUtils:
             source: The source class instance
             target: The target class instance
             attr: The group attr instance
-            skip_inner_classes: Whether the attr is circular reference, which
-                means we can skip copying the inner classes.
         """
         index = target.attrs.index(attr)
         target.attrs.pop(index)
 
         for source_attr in source.attrs:
+            # Only a restriction can prohibit attributes, not the group it uses
+            if source_attr.is_attribute and source_attr.is_prohibited:
+                continue
+
             clone = cls.clone_attribute(source_attr, attr.restrictions)
+            cls.pin_namespace(source, target, clone)
             target.attrs.insert(index, clone)
+            cls.copy_inner_classes(source, target, clone)
             index += 1
 
-            if not skip_inner_classes:
-                cls.copy_inner_classes(source, target, clone)
+    @classmethod
+    def pin_namespace(cls, source: Class, target: Class, attr: Attr):
+        """Keep the meaning of a wildcard copied to a class of another namespace.
+
+        Args:
+            source: The class instance the wildcard is declared in
+            target: The class instance the wildcard is copied to
+            attr: The copied attr instance
+        """
+        if attr.namespace and source.target_namespace != target.target_namespace:
+            uri = source.target_namespace or "##local"
+            namespace = attr.namespace.replace("##other", f"!{uri}")
+            attr.namespace = namespace.replace("##targetNamespace", uri)
 
     @classmethod
     def copy_extensions(cls, source: Class, target: Class, extension: Extension):
@@ -201,7 +224,7 @@ class ClassUtils:
         if not attr_type.forward:
             return
 
-        inner = ClassUtils.find_nested(source, attr_type.qname)
+        inner = ClassUtils.find_nested(source, attr_type)
         if inner is target:
             attr_type.circular = True
             attr_type.reference = target.ref
@@ -262,6 +285,9 @@ class ClassUtils:
     def reduce_classes(cls, classes: list[Class]) -> list[Class]:
         """Find duplicate classes and attrs and reduce them.
 
+        A field that needs a string loses its other simple types. The parser
+        tries the numbers first, and 02368 would turn into 2368.
+
         Args:
             classes: A list of classes
 
@@ -273,8 +299,16 @@ class ClassUtils:
             target = group[0].clone()
             target.attrs = cls.reduce_attributes(group)
             target.mixed = any(x.mixed for x in group)
+            target.nillable = any(x.nillable for x in group)
 
             cls.cleanup_class(target)
+            for attr in target.attrs:
+                if any(tp.datatype == DataType.STRING for tp in attr.types):
+                    attr.types = collections.remove(
+                        attr.types,
+                        lambda x: x.native and x.datatype != DataType.STRING,
+                    )
+
             result.append(target)
 
         return result
@@ -483,8 +517,8 @@ class ClassUtils:
         return types
 
     @classmethod
-    def find_nested(cls, target: Class, qname: str) -> Class:
-        """Find a nested class by qname.
+    def find_nested(cls, target: Class, attr_type: AttrType) -> Class:
+        """Find the nested class of a forward type.
 
         Breath-first search implementation, that goes
         from the current level to bottom before looking
@@ -492,7 +526,7 @@ class ClassUtils:
 
         Args:
             target: The class instance to begin the search
-            qname: The qualified name of the nested class to find
+            attr_type: The attr type that refers to the nested class
 
         Raises:
             CodegenException: If the nested class cannot be found.
@@ -502,6 +536,7 @@ class ClassUtils:
         """
         queue: deque[Class] = deque()
         visited: set[int] = set()
+        qname = attr_type.qname
 
         if target.inner:
             queue.extend(target.inner)

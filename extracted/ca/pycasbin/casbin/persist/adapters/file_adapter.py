@@ -1,20 +1,23 @@
-# Copyright 2021 The casbin Authors. All Rights Reserved.
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   https://www.apache.org/licenses/LICENSE-2.0
 #
-#      http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
 
 import os
 
-from ..adapter import Adapter, load_policy_line
+from ..adapter import Adapter, load_policy_line, policy_line_to_csv
 
 
 class FileAdapter(Adapter):
@@ -43,28 +46,18 @@ class FileAdapter(Adapter):
         with open(self._file_path, "rb") as file:
             line = file.readline()
             while line:
-                load_policy_line(line.decode().strip(), model)
+                load_policy_line(line.decode("utf-8-sig").strip(), model)
                 line = file.readline()
 
     def _save_policy_file(self, model):
-        with open(self._file_path, "w") as file:
-            lines = []
+        lines = []
+        for sec in ("p", "g"):
+            for key, ast in model.model.get(sec, {}).items():
+                for pvals in ast.policy:
+                    lines.append(policy_line_to_csv(key, pvals))
 
-            if "p" in model.model.keys():
-                for key, ast in model.model["p"].items():
-                    for pvals in ast.policy:
-                        lines.append(key + ", " + ", ".join(pvals))
-
-            if "g" in model.model.keys():
-                for key, ast in model.model["g"].items():
-                    for pvals in ast.policy:
-                        lines.append(key + ", " + ", ".join(pvals))
-
-            for i, line in enumerate(lines):
-                if i != len(lines) - 1:
-                    lines[i] += "\n"
-
-            file.writelines(lines)
+        with open(self._file_path, "w", encoding="utf-8", newline="") as file:
+            file.write("\n".join(lines))
 
     def add_policy(self, sec, ptype, rule):
         pass

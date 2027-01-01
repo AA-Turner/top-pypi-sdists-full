@@ -1,0 +1,325 @@
+# pyproject.toml for osxphotos
+# Replaces: setup.py, requirements.txt, dev_requirements.txt,
+#           pytest.ini, .isort.cfg, .bumpversion.cfg, MANIFEST.in
+#           (black and isort are replaced by ruff format and ruff's isort rules)
+#
+# After committing this file you can delete:
+#   setup.py, requirements.txt, dev_requirements.txt,
+#   pytest.ini, .isort.cfg, .bumpversion.cfg, MANIFEST.in
+#
+# Bump versions with:  bump-my-version bump [major|minor|patch]
+# Build with:          python -m build
+# Publish with:        twine upload dist/*
+
+# ---------------------------------------------------------------------------
+# Build system
+# ---------------------------------------------------------------------------
+[build-system]
+# setuptools>=77 is required for PEP 639 support: the SPDX `license`
+# expression and `license-files` in [project] below.
+requires = ["setuptools>=77.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# ---------------------------------------------------------------------------
+# Project metadata  (replaces setup.py)
+# ---------------------------------------------------------------------------
+[project]
+name = "osxphotos"
+dynamic = ["version"]   # read from osxphotos/_version.py via [tool.setuptools.dynamic]
+description = "Export photos from Apple's macOS Photos app and query the Photos library database to access metadata about images."
+readme = {file = "README.rst", content-type = "text/x-rst"}
+# PEP 639: SPDX expression + explicit license files. This emits
+# License-Expression/License-File metadata instead of the legacy License
+# field, so the "License :: OSI Approved :: MIT License" classifier is
+# deliberately omitted below (setuptools>=77 rejects using both).
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    {name = "Rhet Turnbull", email = "rturnbull+git@gmail.com"},
+]
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: MacOS X",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+# ---------------------------------------------------------------------------
+# Runtime dependencies  (replaces requirements.txt)
+# ---------------------------------------------------------------------------
+# NOTE: pyobjc versioning uses requirements.txt split (more accurate than
+#       the original setup.py): <22.0 + python<3.12 → 9.x; otherwise → 10+
+# NOTE: "pip" is an intentional runtime dependency — osxphotos has
+#       `osxphotos install` / `osxphotos uninstall` commands that call pip
+#       programmatically at runtime.
+dependencies = [
+    "beautifulsoup4",
+    "bitmath>=1.3.3.1,<3.0.0",
+    "bpylist2>=4.1.1,<5.0.0",
+    "cgmetadata>=0.2.0; sys_platform == 'darwin'",
+    # click 9.0 deprecates isolated_filesystem which will break over 300 tests
+    "Click>=8.1.3,<9.0",
+    "mac-alias>=2.2.2,<3.0.0; sys_platform == 'darwin'",
+    "makelive>=0.6.2; sys_platform == 'darwin'",
+    "Mako>=1.2.2,<2.0.0",
+    "markdown2",
+    "more-itertools>=8.8.0",
+    "objexplore>=1.6.3,<2.0.0",
+    "osxmetadata>=1.4.0,<2.0.0; sys_platform == 'darwin'",
+    "packaging>=21.3",
+    "pathvalidate>=2.4.1,<4.0.0",
+    "photoscript>=0.6.0; sys_platform == 'darwin'",
+    "pip",
+    "psutil",
+    "ptpython>=3.0.20,<4.0.0",
+    # macOS < Monterey (platform_release < 22.0) with python < 3.12 → pyobjc 9.x
+    # All other combinations (Monterey+, or python 3.12+ on older macOS) → pyobjc 10+
+    # See: https://github.com/RhetTbull/osxphotos/issues/1324
+    "pyobjc-core>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-core>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    # PyObjC 13.0/13.1 wheels for Python <= 3.13 link the x86_64 slice of
+    # CoreMedia/_CoreMedia.so to @rpath/libswiftCoreMedia.dylib with no LC_RPATH,
+    # so `import AVFoundation` fails on Intel Macs (and under Rosetta). The arm64
+    # slice and the Python 3.14+ wheels are fine. Every pyobjc-framework 13.x
+    # requires pyobjc-core>=13, so capping pyobjc-core keeps all of PyObjC on 12.x.
+    # Lift this once PyObjC ships fixed wheels.
+    # See: https://github.com/RhetTbull/osxphotos/issues/2305 and #2328
+    "pyobjc-core<13.0; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
+    "pyobjc-framework-AppleScriptKit>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-AppleScriptKit>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-AppleScriptObjC>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-AppleScriptObjC>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-AVFoundation>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-Cocoa>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-CoreServices>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-CoreServices>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-Metal>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-Metal>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-Photos>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-Photos>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-Quartz>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pyobjc-framework-Vision>=9.0,<10.0; sys_platform == 'darwin' and platform_release < '22.0' and python_version < '3.12'",
+    "pyobjc-framework-Vision>=10.0; sys_platform == 'darwin' and (platform_release >= '22.0' or python_version >= '3.12')",
+    "pytimeparse2>=1.4.0,<2.0.0",
+    "PyYAML>=6.0.0,<7.0.0",
+    "requests>=2.27.1,<3.0.0",
+    "rich>=13.5.2,<16.0.0",
+    "rich_theme_manager>=0.11.0",
+    "shortuuid>=1.0.9,<2.0.0",
+    "strpdatetime>=0.4.0",
+    "tenacity>=8.0.1,<10.0.0",
+    "textx>=4.0.1,<5.0.0",
+    "toml>=0.10.2,<0.12.0",
+    "tomli>=2.0.1,<3; python_version < '3.11'",
+    "tzdata",
+    "utitools>=0.3.0",
+    "whenever>=0.10.0,<0.11.0",
+    "wrapt>=2.0.0,<3.0.0",
+    "wurlitzer>=3.0.2,<4.0.0",
+    "xdg-base-dirs>=6.0.0; python_version >= '3.10'",
+]
+
+# ---------------------------------------------------------------------------
+# Optional / dev dependencies  (replaces dev_requirements.txt)
+# Install with:  pip install -e ".[dev]"
+# ---------------------------------------------------------------------------
+[project.optional-dependencies]
+dev = [
+    "build",
+    "bump-my-version",          # successor to bump2version; reads [tool.bumpversion]
+    "cogapp>=3.3.0,<4.0.0",
+    "furo",
+    "m2r2==0.3.4",
+    "pdbpp",
+    "pyinstaller>=6.11.1",
+    "pytest>=7.4.0,<10.0.0",
+    "pytest-cov==7.1.0",
+    "pytest-mock",
+    "rstcheck>=6.2.4",
+    "ruff==0.17.8",
+    "setuptools>=77.0.0",       # >=65.5.1 pinned by Snyk; >=77 for PEP 639
+    "Sphinx",
+    "sphinx_click",
+    "sphinx_click_custom>=0.3.0",
+    "sphinx-copybutton",
+    "sphinx_rtd_theme",
+    "sphinxcontrib-programoutput",
+    "twine",
+    "wheel",
+]
+
+# ---------------------------------------------------------------------------
+# Entry points  (replaces setup.py entry_points)
+# ---------------------------------------------------------------------------
+[project.scripts]
+osxphotos = "osxphotos.__main__:cli_main"
+
+# ---------------------------------------------------------------------------
+# Project URLs
+# ---------------------------------------------------------------------------
+[project.urls]
+Homepage   = "https://github.com/RhetTbull/osxphotos"
+Repository = "https://github.com/RhetTbull/osxphotos"
+Download   = "https://github.com/RhetTbull/osxphotos"
+
+# ---------------------------------------------------------------------------
+# Setuptools configuration
+# ---------------------------------------------------------------------------
+[tool.setuptools]
+# include_package_data is True by default in modern setuptools when using
+# pyproject.toml; we declare data files explicitly below instead of relying
+# on MANIFEST.in so the wheel and sdist both get the same files.
+include-package-data = true
+
+[tool.setuptools.dynamic]
+# Read __version__ from osxphotos/_version.py
+version = {attr = "osxphotos._version.__version__"}
+
+[tool.setuptools.packages.find]
+# Automatically discover all Python packages (directories with __init__.py).
+# This is equivalent to find_packages(exclude=[...]) in setup.py.
+#
+# namespaces = false is REQUIRED: setuptools defaults it to true here, which
+# turns discovery into find_namespace_packages() and sweeps up every directory
+# in the repo (docsrc, scripts, Formula, dist, ...) as a top-level package.
+namespaces = false
+exclude = ["tests*", "examples*", "utils*"]
+
+# ---------------------------------------------------------------------------
+# Package data  (replaces MANIFEST.in)
+#
+# IMPORTANT: osxphotos/docs, osxphotos/templates, osxphotos/queries,
+# osxphotos/lib, and osxphotos/share are DATA directories — they have no
+# __init__.py and are therefore NOT Python packages.  The original setup.py
+# worked around this by manually appending them to the packages list (a
+# common but hacky trick).  The correct modern approach is to declare their
+# files here as package-data of the parent `osxphotos` package.
+# ---------------------------------------------------------------------------
+[tool.setuptools.package-data]
+osxphotos = [
+    # Root-level data files
+    "*.json",
+    "*.md",
+    "phototemplate.tx",
+    # Data subdirectories (no __init__.py — data only, not Python packages)
+    "docs/*",
+    "docs/**/*",
+    "lib/*.dylib",
+    "lib/*.md",
+    "queries/*",
+    "share/*",
+    "templates/*",
+]
+
+# ---------------------------------------------------------------------------
+# bump-my-version  (replaces .bumpversion.cfg)
+# Usage: bump-my-version bump [major|minor|patch]
+# ---------------------------------------------------------------------------
+[tool.bumpversion]
+current_version = "0.78.4"
+parse  = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)"
+serialize = ["{major}.{minor}.{patch}"]
+# Match the previous .bumpversion.cfg behavior: bump the files only and leave
+# committing/tagging to the release steps in README_DEV.md.
+commit = false
+tag    = false
+tag_name = "v{new_version}"
+
+# Update version string in _version.py
+[[tool.bumpversion.files]]
+filename = "osxphotos/_version.py"
+search   = "__version__ = \"{current_version}\""
+replace  = "__version__ = \"{new_version}\""
+
+# Update version in applecrate.toml (used for macOS installer builds).
+# No search/replace: applecrate.toml holds the version twice — once as
+# `version = "..."` and once inside the `build/osxphotos-...-{{ machine }}`
+# install path — and both must be updated, so fall back to the default
+# behavior of replacing every occurrence of the bare version string.
+[[tool.bumpversion.files]]
+filename = "applecrate.toml"
+
+# ---------------------------------------------------------------------------
+# pytest  (replaces pytest.ini)
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+addopts = "-p tests.plugins.env_vars"
+# The bare `pytest` console script does not put the rootdir on sys.path (unlike
+# `python -m pytest`), so the -p plugin above fails to import. Add it explicitly.
+pythonpath = ["."]
+
+# ---------------------------------------------------------------------------
+# ruff  (linter, formatter, and import sorter; replaces black and isort)
+#   Lint:            ruff check
+#   Format:          ruff format
+#   Fix + format:    ruff check --fix && ruff format
+# ---------------------------------------------------------------------------
+[tool.ruff]
+# Docs: https://docs.astral.sh/ruff/
+# Rules: https://docs.astral.sh/ruff/rules/
+target-version = "py310"
+# 88 is the width the codebase was formatted to with black. The formatter
+# never wraps comments, docstrings, or strings, and line length is not linted
+# (E501 is not selected), so long help strings and comments are left as-is.
+line-length    = 88
+
+# TODO: Most of these ignores can be removed after code cleanup.
+# Added to make ruff pass with code in its current state.
+lint.ignore = [
+    "E402",   # module-level import not at top of file
+    "E721",   # type comparison (use isinstance())
+    "E722",   # bare except
+    "E741",   # ambiguous variable name
+    "F401",   # unused import
+    "F403",   # from module import *
+    "F405",   # may be undefined or from star imports
+    "F541",   # f-string without placeholders
+    "F822",   # undefined name in __all__
+    "F841",   # local variable assigned but never used
+    # The rules below are in ruff's default rule set but conflict with patterns
+    # used intentionally in osxphotos.
+    "BLE001", # blind except: CLI and export code catch broad exceptions to report and continue
+    "S110",   # try-except-pass: best-effort operations, same rationale as BLE001
+    "S112",   # try-except-continue: best-effort operations, same rationale as BLE001
+    "DTZ",    # naive datetimes: Photos stores naive local times and osxphotos works with them by design
+    "PLC0206",# dict-index-missing-items: style only
+    "RUF015", # next(iter(x)) vs list(x)[0]: the fix changes IndexError to StopIteration
+    "RUF059", # unused unpacked variable: same as F841
+    "SIM102", # collapsible-if: nested ifs are often clearer
+    "SIM117", # combine nested with statements: nested is often clearer (e.g. pytest.raises)
+    "PYI034", # return typing.Self from __iadd__ etc.: Self requires Python 3.11+
+    "TRY002", # raise vanilla Exception: changing the type could break callers' except clauses
+    "TRY004", # TypeError for type checks: changing ValueError would break callers' except clauses
+]
+
+exclude = [
+    ".git",
+    ".mypy_cache",
+    ".pre-commit-cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "venv",
+    "docs",
+    "__pycache__",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "B017",   # pytest.raises(Exception) is used deliberately in tests
+]
+# report writers keep their output file open for the writer's lifetime
+"osxphotos/cli/report_writer.py" = ["SIM115"]
+# closures defined in a loop are only called within that loop iteration
+"tests/test_fileutil.py" = ["B023"]
+"tests/test_gitignorefile_cache.py" = ["B023"]

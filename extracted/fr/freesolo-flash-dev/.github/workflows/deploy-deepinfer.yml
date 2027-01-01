@@ -1,0 +1,53 @@
+name: Deploy DeepInfer pools
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - flash/serving/app/inference_provider.py
+      - flash/serving/deepinfer/**
+      - flash/serving/src/**
+      - flash/serve/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/deploy-deepinfer.yml
+  workflow_dispatch:
+    inputs:
+      warm_replacement:
+        description: Start a GPU replacement and verify a warm main-pool handoff
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-deepinfer-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      MODAL_ENVIRONMENT: ${{ github.ref_name == 'main' && 'main' || 'dev' }}
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      DEEPINFER_ROLLOUT_ID: ${{ github.ref_name == 'main' && inputs.warm_replacement == true && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.5"
+          python-version: "3.12"
+      - name: Install deployment dependencies
+        run: uv sync --extra serving --locked --no-dev
+      - name: Mark this rolling deployment before enabling overlap
+        if: env.DEEPINFER_ROLLOUT_ID != ''
+        run: uv run --no-sync python -m flash.serving.deepinfer.app.rollout --begin
+      - name: Deploy private DeepInfer pool
+        run: uv run --no-sync modal deploy --strategy rolling --env "$MODAL_ENVIRONMENT" -m flash.serving.deepinfer.app.modal_app
+      - name: Verify warm replacement and restore steady capacity
+        if: env.DEEPINFER_ROLLOUT_ID != ''
+        run: uv run --no-sync python -m flash.serving.deepinfer.app.rollout

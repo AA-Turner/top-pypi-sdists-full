@@ -163,6 +163,25 @@ def _parent_reads(
     )
 
 
+def _spans_beside_domain(
+    ownership: ExtentOwnership,
+    gid: str,
+    attrs: dict[str, GroupAttrs],
+    group_graph: nx.DiGraph,
+) -> frozenset[str]:
+    """The spans a scan united with this domain below FINAL holds
+    (`region_rows`): its rows meet the domain's there, not beside them."""
+    return frozenset().union(
+        *(
+            ownership.holders.get(sibling, frozenset())
+            for reader in group_graph.successors(gid)
+            if attrs[reader].joined_rows
+            for sibling in group_graph.predecessors(reader)
+            if not attrs[sibling].extent_spans
+        )
+    )
+
+
 def _group_span_scope(
     scope: SpanScope,
     ownership: ExtentOwnership,
@@ -180,7 +199,8 @@ def _group_span_scope(
     of the completions FINAL joins it onto (`_lookup_spans`)."""
     group = attrs[gid]
     if group.extent_spans:
-        return scope
+        beside = _spans_beside_domain(ownership, gid, attrs, group_graph)
+        return dc_replace(scope, held=scope.held | beside)
     own = ownership.holders.get(gid, frozenset())
     valued = _valued_spans(scope, group, environment)
     # a total's one row joins none on a span: no other group makes its rows
@@ -194,6 +214,52 @@ def _group_span_scope(
         | absent_spans(group, scope.keyspace)
         | _lookup_spans(group_graph, group, gid, scope.keyspace),
         totalled=scope.totalled | valued,
+    )
+
+
+def _planned_reads(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    ownership: ExtentOwnership,
+    gid: str,
+) -> frozenset[str]:
+    """`region_reads` of the node `gid` will build: the spans it is stamped
+    with (`_stamp_region_rows`) and its parents' reads. A ROOT re-sources its
+    rows, and a rowset boundary's reads are its own."""
+    group = attrs[gid]
+    held = group.extent_spans or ownership.holders.get(gid, frozenset())
+    if group.derivation in (Derivation.ROOT, Derivation.ROWSET):
+        return held
+    return held.union(
+        *(
+            _planned_reads(group_graph, attrs, ownership, parent)
+            for parent in group_graph.predecessors(gid)
+        )
+    )
+
+
+def planned_span_scope(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    environment: BuildEnvironment,
+) -> SpanScope:
+    """The scope `gid` will build under, read before its parents are built."""
+    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
+    parent_reads = frozenset[str]().union(
+        *(
+            _planned_reads(group_graph, attrs, ownership, parent)
+            for parent in group_graph.predecessors(gid)
+        )
+    )
+    return _group_span_scope(
+        environment.span_scope,
+        ownership,
+        gid,
+        attrs,
+        parent_reads,
+        group_graph,
+        environment,
     )
 
 
@@ -276,8 +342,8 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent. Its slice of a padding ROOT leaves out only the `~` the
-    regions' witnesses bind (`_absent_witness_spans`)."""
+    the extent, and its slice of a padding ROOT leaves the `~` that pads them
+    out (`_absent_padding_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
     return frozenset().union(*(r.spans for r in _absent_regions(group, keyspace)))

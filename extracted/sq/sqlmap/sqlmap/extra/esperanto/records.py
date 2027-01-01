@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-Copyright (c) 2006-2026 sqlmap developers (https://sqlmap.org)
+Copyright (c) 2006-2027 sqlmap developers (https://sqlmap.org)
 See the file 'LICENSE' for copying permission
 """
 
@@ -171,9 +171,9 @@ class Dialect(object):
     def __repr__(self):
         pick = lambda x: x[0] if x else None
         return ("Dialect(concat=%r substring=%r length=%r compare=%r dual=%r "
-                "catalog=%r product=%r)" % (
+                "catalog=%r charset=%r product=%r)" % (
                     pick(self.concat), pick(self.substring), pick(self.length),
-                    self.compare, pick(self.dual), self.catalog,
+                    self.compare, pick(self.dual), self.catalog, self.charset,
                     self.product or self.family))
 
 
@@ -230,9 +230,6 @@ class InferenceStrategy(object):
         # only (no '>'/'<'), and reads False for a past-end substring whether the engine
         # returns '' or NULL there - so length can be derived when there is no length fn.
         return "NOT ((%s)='')" % self.substr(expr, pos)
-
-    def renderHex(self, expr):
-        return self.hexfn.format(expr=expr) if self.hexfn else None
 
     def renderCode(self, expr, pos):
         # scalar code point of the char at pos (None unless a code fn was found)

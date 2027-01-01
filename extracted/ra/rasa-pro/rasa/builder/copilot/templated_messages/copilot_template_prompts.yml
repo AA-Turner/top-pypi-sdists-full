@@ -1,0 +1,3 @@
+template_prompts:
+  mantle: |
+    Build me a Mantle agent that can show recent transactions on a customer's accounts.

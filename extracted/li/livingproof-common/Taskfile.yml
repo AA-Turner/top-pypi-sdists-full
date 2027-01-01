@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Adapted from collaboration-guidelines v5.0.0 templates/container/Taskfile.yml.
+version: '3'
+tasks:
+  setup:
+    desc: Install locked dependencies inside the shared development container
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml setup
+  check:
+    desc: Check library code inside the development container
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml check
+  test:
+    desc: Test the library inside the development container
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml test
+  verify:
+    desc: Check, test and generate API documentation inside the container
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml verify
+  package:
+    desc: Build Python distributions and the optional Debian candidate
+    cmds:
+      - task: package:python
+      - task: package:debian
+  package:python:
+    desc: Build the required wheel, source archive and Python checksums
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml package:python
+  package:debian:
+    desc: Build the optional Debian package from the wheel
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml package:debian
+  smoke:
+    desc: Install built libraries in clean Python and Debian containers
+    platforms: [linux]
+    cmds:
+      - task: smoke:python
+      - task: smoke:debian
+  smoke:python:
+    desc: Smoke-test the candidate wheel in an optional clean Python container
+    platforms: [linux]
+    cmds:
+      - sh tools/smoke.sh python
+  smoke:debian:
+    desc: Smoke-test the optional Debian package and then add it to the checksums
+    platforms: [linux]
+    cmds:
+      - sh tools/smoke.sh debian
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml package:include-debian
+  docs:
+    desc: Build the verified Markdown manual inside the development container
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml docs
+  docs:test:
+    desc: Exercise the manual inside the documentation browser container
+    cmds:
+      - docker compose run --rm documentation task -t Taskfile.runtime.yml docs:setup
+      - docker compose run --rm documentation task -t Taskfile.runtime.yml docs:test
+  reports:
+    desc: Validate and summarize scenario outcomes in the development container
+    cmds:
+      - docker compose run --rm tooling task -t Taskfile.runtime.yml reports
+  manual:setup:
+    desc: Install hash-locked manual tools in an isolated environment
+    cmds:
+      - uv venv --python 3.12 .venv-docs
+      - uv pip sync --python .venv-docs/bin/python --require-hashes tools/manual/requirements.lock
+  manual:build:
+    desc: Build the repository manual
+    cmds:
+      - .venv-docs/bin/python tools/manual/build.py
+  manual:verify:
+    desc: Verify the built repository manual
+    cmds:
+      - .venv-docs/bin/python -m pytest tools/manual/tests -q --junitxml=artifacts/manual/tests.xml

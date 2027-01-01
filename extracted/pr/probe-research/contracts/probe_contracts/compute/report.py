@@ -1,4 +1,4 @@
-"""Node report: the full state of one machine every 15 s (GPUs, who is on them, metric windows)."""
+"""Machine report: the full state of one machine every 15 s (GPUs, who is on them, metric windows)."""
 
 from __future__ import annotations
 
@@ -7,18 +7,17 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..compat import StrEnum
+from ..records.machine.vocabulary import MachineState, StopKind
 from ..units import BYTES_PER_KIB
 from .compute import (
     ENV_ALLOWLIST,
-    MAX_GPUS_PER_NODE,
+    MAX_GPUS_PER_MACHINE,
     MAX_OCCUPANTS_PER_GPU,
     MAX_POINTS_PER_REPORT,
     SERVER_AGGS,
-    NodeState,
 )
-from .enrollment import GpuInventory, NodeInventory
-from .events import MAX_EVENTS_PER_REPORT, MAX_STOP_MESSAGE_CHARS, NodeEventIn, StopKind
+from .enrollment import GpuInventory, MachineInventory
+from .events import MAX_EVENTS_PER_REPORT, MAX_STOP_MESSAGE_CHARS, MachineEventIn
 from .jobs import MAX_JOBS_PER_REPORT, JobReading
 from .self_update import SelfUpdate
 from .text import NoNul
@@ -64,16 +63,18 @@ class GpuReport(BaseModel):
     memory_used_bytes: int | None = Field(default=None, ge=0)
     power_watts: float | None = Field(default=None, ge=0)
     temperature_c: float | None = None
-    occupants: list[OccupantEvidence] = Field(default_factory=list, max_length=MAX_OCCUPANTS_PER_GPU)
+    occupants: list[OccupantEvidence] = Field(
+        default_factory=list, max_length=MAX_OCCUPANTS_PER_GPU
+    )
 
 
-class NodeMetricPoint(BaseModel):
+class MachineMetricPoint(BaseModel):
     """One 60 s window of one series. Same keys, grid and aggregations as the SDK hardware rail."""
 
     model_config = ConfigDict(extra="forbid")
 
     key: str = Field(min_length=1, max_length=256)
-    #: Empty for node-level series (CPU, memory, disk, network).
+    #: Empty for machine-level series (CPU, memory, disk, network).
     gpu_uuid: str = Field(default="", max_length=128)
     dims: dict[str, str] = Field(default_factory=dict, max_length=8)
     step_index: int = Field(ge=0)
@@ -98,17 +99,17 @@ class DaemonHealth(BaseModel):
     #: GPUs (and their MIG slices) the daemon saw that NVML no longer answers for: fallen off the bus, Xid 79.
     #: Their stints end `gpu_lost` instead of `exited` (conformance F-18).
     lost_gpus: list[Annotated[str, Field(min_length=4, max_length=128)]] = Field(
-        default_factory=list, max_length=MAX_GPUS_PER_NODE
+        default_factory=list, max_length=MAX_GPUS_PER_MACHINE
     )
 
 
-#: NodeActivity.signals caps (experiment: agent-monitoring-spec 2a).
+#: MachineActivity.signals caps (experiment: agent-monitoring-spec 2a).
 MAX_ACTIVITY_SIGNALS = 16
 MAX_ACTIVITY_SIGNAL_CHARS = 160
 
 
-class NodeActivity(BaseModel):
-    """Machine-level use beyond GPU processes (experiment, agent-monitoring-spec 2a): a node whose GPUs are
+class MachineActivity(BaseModel):
+    """Machine-level use beyond GPU processes (experiment, agent-monitoring-spec 2a): a machine whose GPUs are
     empty is idle capacity only when all of this is quiet. Rates are over the last report interval;
     `cpu_busy_percent` is None on a daemon's first report."""
 
@@ -135,8 +136,8 @@ class NodeActivity(BaseModel):
         return value
 
 
-class NodeReportIn(BaseModel):
-    """`POST /v1/nodes/{node_id}/report`, authorized by the node credential."""
+class MachineReportIn(BaseModel):
+    """`POST /v1/machines/{machine_id}/report`, authorized by the machine credential."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -154,41 +155,27 @@ class NodeReportIn(BaseModel):
     #: Host and cluster mode are not the job's parent and never send these (unknown, not success).
     job_exit_code: int | None = Field(default=None, ge=0, le=255)
     job_exit_signal: str | None = Field(default=None, min_length=1, max_length=16)
-    gpus: list[GpuReport] = Field(default_factory=list, max_length=MAX_GPUS_PER_NODE)
-    points: list[NodeMetricPoint] = Field(default_factory=list, max_length=MAX_POINTS_PER_REPORT)
+    gpus: list[GpuReport] = Field(default_factory=list, max_length=MAX_GPUS_PER_MACHINE)
+    points: list[MachineMetricPoint] = Field(default_factory=list, max_length=MAX_POINTS_PER_REPORT)
     #: Present only when the GPU list or machine facts changed since the last report.
     gpu_inventory: list[GpuInventory] | None = None
-    inventory: NodeInventory | None = None
+    inventory: MachineInventory | None = None
     health: DaemonHealth = Field(default_factory=DaemonHealth)
     #: Experiment (agent-monitoring-spec 2a): absent from daemons that do not read it.
-    activity: NodeActivity | None = None
+    activity: MachineActivity | None = None
     #: Plain servers only: whether this install can update itself, and an update that failed.
     self_update: SelfUpdate | None = None
     #: Sent only to a server whose last ack listed `events`, `jobs` (ReportFeature).
-    events: list[NodeEventIn] = Field(default_factory=list, max_length=MAX_EVENTS_PER_REPORT)
+    events: list[MachineEventIn] = Field(default_factory=list, max_length=MAX_EVENTS_PER_REPORT)
     jobs: list[JobReading] = Field(default_factory=list, max_length=MAX_JOBS_PER_REPORT)
 
 
-class ReportFeature(StrEnum):
-    """The optional parts of a report. A machine sends one only while the last ack lists it (D36): this body forbids
-    unknown fields, so an older or rolled-back server would refuse the whole report."""
-
-    EVENTS = "events"
-    JOBS = "jobs"
-    #: The newer inventory fields (GpuInventory, NodeInventory). Never on an enrollment: no ack came before it.
-    FACTS = "facts"
-    #: `NodeReportIn.self_update`.
-    SELF_UPDATE = "self_update"
-    #: `NodeReportIn.stop_kind` and `stop_message`.
-    STOP = "stop"
-
-
-#: The largest spin-down scan a node may attach to an idle alert (`POST /v1/nodes/{id}/idle-scan`).
+#: The largest spin-down scan a machine may attach to an idle alert (`POST /v1/machines/{id}/idle-scan`).
 MAX_IDLE_SCAN_BYTES = 256 * BYTES_PER_KIB
 
 
 class IdleScanRequest(BaseModel):
-    """The ack asks the node to run `probe-node spindown-scan` once (read-only) and attach the result to this
+    """The ack asks the machine to run `probe-node spindown-scan` once (read-only) and attach the result to this
     idle alert. Sent once, on the ack of the report that fired the alert; an older daemon ignores it."""
 
     model_config = ConfigDict(extra="forbid")
@@ -197,7 +184,7 @@ class IdleScanRequest(BaseModel):
 
 
 class IdleScanIn(BaseModel):
-    """A node's answer to `IdleScanRequest`: the JSON of `probe-node spindown-scan --json`."""
+    """A machine's answer to `IdleScanRequest`: the JSON of `probe-node spindown-scan --json`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -213,7 +200,7 @@ class IdleScanAck(BaseModel):
 
 
 class UninstallOrder(BaseModel):
-    """What an admin's uninstall asks beyond removing probe-node itself. Sent with `node_state = uninstalling`;
+    """What an admin's uninstall asks beyond removing probe-node itself. Sent with `machine_state = uninstalling`;
     the daemon runs its own fixed uninstall code, never a command from the server."""
 
     model_config = ConfigDict(extra="forbid")
@@ -235,16 +222,16 @@ class UpdateOrder(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class NodeReportAck(BaseModel):
+class MachineReportAck(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     accepted_seq: int
     server_time: datetime
     min_daemon_version: str
-    node_state: NodeState
+    machine_state: MachineState
     #: Present only when this report fired an idle alert whose team's action wants the machine's scan.
     idle_scan: IdleScanRequest | None = None
-    #: Present only while `node_state` is `uninstalling`: the report was not stored.
+    #: Present only while `machine_state` is `uninstalling`: the report was not stored.
     uninstall: UninstallOrder | None = None
     #: The optional report parts this server takes (`ReportFeature` values). Absent on an older server.
     report_features: list[str] = Field(default_factory=list)
@@ -252,12 +239,12 @@ class NodeReportAck(BaseModel):
     update: UpdateOrder | None = None
 
 
-#: The longest error a node may attach to its "uninstalled" answer.
+#: The longest error a machine may attach to its "uninstalled" answer.
 MAX_UNINSTALL_ERROR_CHARS = 1024
 
 
-class NodeUninstalledIn(BaseModel):
-    """`POST /v1/nodes/{node_id}/uninstalled`: the node removed Probe and is about to stop. `error` names what
+class MachineUninstalledIn(BaseModel):
+    """`POST /v1/machines/{machine_id}/uninstalled`: the machine removed Probe and is about to stop. `error` names what
     it could not remove (the rest is gone); its credential is revoked either way."""
 
     model_config = ConfigDict(extra="forbid")
@@ -265,7 +252,7 @@ class NodeUninstalledIn(BaseModel):
     error: str | None = Field(default=None, max_length=MAX_UNINSTALL_ERROR_CHARS)
 
 
-class NodeUninstalledAck(BaseModel):
+class MachineUninstalledAck(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    node_state: NodeState
+    machine_state: MachineState

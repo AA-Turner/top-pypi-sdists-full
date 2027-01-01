@@ -239,6 +239,16 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
      */
     bool use_dual_feasible_functions = false;
 
+    /**
+     * Compute the bounds (trivial bound, onedimensional bound, dual feasible
+     * functions bound) before running the selected algorithms.
+     *
+     * Disabled, e.g., when 'optimize' is called to run a single algorithm,
+     * whose results are then the same as when this algorithm is called
+     * directly.
+     */
+    bool use_preliminary_bounds = true;
+
     /** Use tree search algorithm. */
     bool use_tree_search = false;
 
@@ -584,6 +594,12 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
      * 'ColumnGenerationStripsParameters::automatic_stop_minimum_number_of_nodes').
      */
     Counter not_anytime_column_generation_strips_automatic_stop_minimum_number_of_nodes = 128;
+
+    /**
+     * Separate subset-row cuts in the 'column_generation_strips' algorithm
+     * (see 'ColumnGenerationStripsParameters::use_cutting_planes').
+     */
+    bool column_generation_strips_use_cutting_planes = false;
 
     /**
      * Maximum number of iterations of the sequential value correction

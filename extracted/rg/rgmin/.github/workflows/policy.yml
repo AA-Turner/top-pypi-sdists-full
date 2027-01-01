@@ -1,0 +1,14 @@
+name: policy
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    uses: stackhands/.github/.github/workflows/policy.yml@8b00a7eb57ee689ab28dea10f0eb714cf361745c # shared Cargo helper

@@ -76,6 +76,8 @@ BerMeterObj_init (BerMeterObject *self, PyObject *args, PyObject *kwds)
   self->handle         = dp_ber_meter_create (m, target_errors, conf);
   if (!self->handle)
     {
+      if (PyErr_Occurred () || PyErr_CheckSignals ())
+        return -1;
       PyErr_SetString (PyExc_ValueError,
                        "m must be 2, 4 or 8 and conf must lie in (0, 1)");
       return -1;
@@ -88,7 +90,7 @@ BerMeterObj_reset (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   dp_ber_meter_reset (self->handle);
@@ -140,7 +142,7 @@ BerMeterObj_set_truth (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "truth", NULL };
@@ -158,7 +160,7 @@ BerMeterObj_set_truth (BerMeterObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (truth_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   int _rc = dp_ber_meter_set_truth (self->handle, truth, truth_len);
@@ -177,7 +179,7 @@ BerMeterObj_align (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -266,7 +268,7 @@ BerMeterObj_align (BerMeterObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -280,6 +282,11 @@ BerMeterObj_align (BerMeterObject *self, PyObject *args, PyObject *kwds)
                             pfa);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (rx_arr);
+      return NULL;
+    }
   Py_DECREF (rx_arr);
   return PyLong_FromLong ((long)y);
 }
@@ -289,7 +296,7 @@ BerMeterObj_score (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char       *_kwlist[] = { "rx", "lo", "hi", NULL };
@@ -352,7 +359,7 @@ BerMeterObj_score (BerMeterObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -365,6 +372,11 @@ BerMeterObj_score (BerMeterObject *self, PyObject *args, PyObject *kwds)
     y = dp_ber_meter_score (_jm_h, rx, rx_len, lo, hi);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (rx_arr);
+      return NULL;
+    }
   Py_DECREF (rx_arr);
   return PyLong_FromUnsignedLongLong ((unsigned long long)y);
 }
@@ -381,7 +393,7 @@ static PyStructSequence_Field BerMeterObj_ser_fields[] = {
   { NULL, NULL },
 };
 static PyStructSequence_Desc BerMeterObj_ser_desc
-    = { "doppler.ber.BerInterval",
+    = { "doppler.ber.RateInterval",
         "Error-rate point estimate with a Gamma/chi-square confidence "
         "interval. Assert on `lo`, never `p_hat`.",
         BerMeterObj_ser_fields, 7 };
@@ -392,7 +404,7 @@ BerMeterObj_ser (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   if (!BerMeterObj_ser_type)
@@ -403,11 +415,11 @@ BerMeterObj_ser (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
-  dp_ber_interval_t _r = dp_ber_meter_ser (self->handle);
-  PyObject         *_o = PyStructSequence_New (BerMeterObj_ser_type);
+  dp_rate_interval_t _r = dp_ber_meter_ser (self->handle);
+  PyObject          *_o = PyStructSequence_New (BerMeterObj_ser_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -434,7 +446,7 @@ static PyStructSequence_Field BerMeterObj_ber_fields[] = {
   { NULL, NULL },
 };
 static PyStructSequence_Desc BerMeterObj_ber_desc
-    = { "doppler.ber.BerInterval",
+    = { "doppler.ber.RateInterval",
         "Error-rate point estimate with a Gamma/chi-square confidence "
         "interval. Assert on `lo`, never `p_hat`.",
         BerMeterObj_ber_fields, 7 };
@@ -445,7 +457,7 @@ BerMeterObj_ber (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   if (!BerMeterObj_ber_type)
@@ -456,11 +468,11 @@ BerMeterObj_ber (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
-  dp_ber_interval_t _r = dp_ber_meter_ber (self->handle);
-  PyObject         *_o = PyStructSequence_New (BerMeterObj_ber_type);
+  dp_rate_interval_t _r = dp_ber_meter_ber (self->handle);
+  PyObject          *_o = PyStructSequence_New (BerMeterObj_ber_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -516,7 +528,7 @@ BerMeterObj_measure (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[]
@@ -594,7 +606,7 @@ BerMeterObj_measure (BerMeterObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -608,6 +620,11 @@ BerMeterObj_measure (BerMeterObject *self, PyObject *args, PyObject *kwds)
                                lag_span, pfa);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (rx_arr);
+      return NULL;
+    }
   Py_DECREF (rx_arr);
   PyObject *_o = PyStructSequence_New (BerMeterObj_measure_type);
   if (!_o)
@@ -691,7 +708,7 @@ BerMeterObj_report (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "esn0_db", NULL };
@@ -709,7 +726,7 @@ BerMeterObj_report (BerMeterObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   dp_ber_meter_report_t _r = dp_ber_meter_report (self->handle, esn0_db);
@@ -759,7 +776,7 @@ BerMeterObj_marker_place (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "rx", "t0", "n_marker", "lag_span", "pfa", NULL };
@@ -824,7 +841,7 @@ BerMeterObj_marker_place (BerMeterObject *self, PyObject *args, PyObject *kwds)
   if (!self->handle)
     {
       Py_DECREF (rx_arr);
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   /* nogil: GIL released across the pure-C kernel. Two calls on
@@ -838,6 +855,11 @@ BerMeterObj_marker_place (BerMeterObject *self, PyObject *args, PyObject *kwds)
                                    pfa);
   Py_END_ALLOW_THREADS
   jm_inflight_leave (&self->_jm_inflight);
+  if (PyErr_Occurred ())
+    {
+      Py_DECREF (rx_arr);
+      return NULL;
+    }
   Py_DECREF (rx_arr);
   return PyLong_FromLongLong ((long long)y);
 }
@@ -854,7 +876,7 @@ static PyStructSequence_Field BerMeterObj_interval_fields[] = {
   { NULL, NULL },
 };
 static PyStructSequence_Desc BerMeterObj_interval_desc
-    = { "doppler.ber.BerInterval",
+    = { "doppler.ber.RateInterval",
         "Error-rate point estimate with a Gamma/chi-square confidence "
         "interval. Assert on `lo`, never `p_hat`.",
         BerMeterObj_interval_fields, 7 };
@@ -865,7 +887,7 @@ BerMeterObj_interval (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char       *_kwlist[]   = { "errors", "symbols", NULL };
@@ -927,11 +949,12 @@ BerMeterObj_interval (BerMeterObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
-  dp_ber_interval_t _r = dp_ber_meter_interval (self->handle, errors, symbols);
-  PyObject         *_o = PyStructSequence_New (BerMeterObj_interval_type);
+  dp_rate_interval_t _r
+      = dp_ber_meter_interval (self->handle, errors, symbols);
+  PyObject *_o = PyStructSequence_New (BerMeterObj_interval_type);
   if (!_o)
     return NULL;
   PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.p_hat));
@@ -964,7 +987,7 @@ BerMeterObj_loss (BerMeterObject *self, PyObject *args, PyObject *kwds)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   static char *_kwlist[] = { "esn0_db", NULL };
@@ -982,7 +1005,7 @@ BerMeterObj_loss (BerMeterObject *self, PyObject *args, PyObject *kwds)
     }
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   dp_ber_loss_t _r = dp_ber_meter_loss (self->handle, esn0_db);
@@ -1000,7 +1023,7 @@ BerMeterObj_state_bytes (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromSize_t (dp_ber_meter_state_bytes (self->handle));
@@ -1011,7 +1034,7 @@ BerMeterObj_get_state (BerMeterObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   size_t    _n = dp_ber_meter_state_bytes (self->handle);
@@ -1027,7 +1050,7 @@ BerMeterObj_set_state (BerMeterObject *self, PyObject *arg)
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   if (!PyBytes_Check (arg))
@@ -1035,10 +1058,14 @@ BerMeterObj_set_state (BerMeterObject *self, PyObject *arg)
       PyErr_SetString (PyExc_TypeError, "set_state expects bytes");
       return NULL;
     }
-  if ((size_t)PyBytes_GET_SIZE (arg)
-      != dp_ber_meter_state_bytes (self->handle))
+  size_t _need = dp_ber_meter_state_bytes (self->handle);
+  if ((size_t)PyBytes_GET_SIZE (arg) != _need)
     {
-      PyErr_SetString (PyExc_ValueError, "state blob size mismatch");
+      PyErr_Format (PyExc_ValueError,
+                    "state blob size mismatch: got %zd bytes, this object"
+                    " needs %zu; it was saved by another version or with"
+                    " another configuration, or it is damaged",
+                    PyBytes_GET_SIZE (arg), _need);
       return NULL;
     }
   if (dp_ber_meter_set_state (self->handle, PyBytes_AS_STRING (arg)) != 0)
@@ -1053,7 +1080,7 @@ BerMeter_getprop_errors (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1064,7 +1091,7 @@ BerMeter_getprop_symbols (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1075,7 +1102,7 @@ BerMeter_getprop_bit_errors (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1086,7 +1113,7 @@ BerMeter_getprop_bits (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1097,7 +1124,7 @@ BerMeter_getprop_skipped (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1108,7 +1135,7 @@ BerMeter_getprop_m (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_ber_meter_get_m (self->handle));
@@ -1119,7 +1146,7 @@ BerMeter_getprop_target_errors (BerMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1130,7 +1157,7 @@ BerMeter_getprop_conf (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ber_meter_get_conf (self->handle));
@@ -1140,7 +1167,7 @@ BerMeter_getprop_enough (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_ber_meter_get_enough (self->handle));
@@ -1150,7 +1177,7 @@ BerMeter_getprop_lag (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_ber_meter_get_lag (self->handle));
@@ -1160,7 +1187,7 @@ BerMeter_getprop_phase (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ber_meter_get_phase (self->handle));
@@ -1170,7 +1197,7 @@ BerMeter_getprop_align_stat (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ber_meter_get_align_stat (self->handle));
@@ -1181,7 +1208,7 @@ BerMeter_getprop_align_margin_db (BerMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ber_meter_get_align_margin_db (self->handle));
@@ -1192,7 +1219,7 @@ BerMeter_getprop_align_runner_db (BerMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyFloat_FromDouble (dp_ber_meter_get_align_runner_db (self->handle));
@@ -1203,7 +1230,7 @@ BerMeter_getprop_align_occurrences (BerMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1214,7 +1241,7 @@ BerMeter_getprop_align_slips (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromUnsignedLongLong (
@@ -1226,7 +1253,7 @@ BerMeter_getprop_align_saturated (BerMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromLong (
@@ -1237,7 +1264,7 @@ BerMeter_getprop_align_ok (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   return PyLong_FromLong ((long)dp_ber_meter_get_align_ok (self->handle));
@@ -1247,7 +1274,7 @@ BerMeter_getprop_verdict (BerMeterObject *self, void *Py_UNUSED (closure))
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   long        _v = (long)(self->handle->verdict);
@@ -1268,7 +1295,7 @@ BerMeter_getprop_align_refusal (BerMeterObject *self,
 {
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      PyErr_SetString (PyExc_RuntimeError, "BerMeter is destroyed");
       return NULL;
     }
   long        _v = (long)(dp_ber_meter_get_align_refusal (self->handle));
@@ -1603,9 +1630,10 @@ static PyMethodDef BerMeterObj_methods[] = {
     ">>> met.errors, met.skipped\n"
     "(0, 64)\n" },
   { "ser", (PyCFunction)BerMeterObj_ser, METH_NOARGS,
-    "ser() -> BerInterval record (p_hat, lo, hi, rel, conf, errors, symbols)\n"
+    "ser() -> RateInterval record (p_hat, lo, hi, rel, conf, errors, "
+    "symbols)\n"
     "\n"
-    "Symbol error rate with its EXACT confidence interval, as a BerInterval. "
+    "Symbol error rate with its EXACT confidence interval, as a RateInterval. "
     "Assert on `lo`, never on `p_hat`: comparing the lower limit against a "
     "spec is the form that cannot flake on counting noise. The interval is "
     "the Gamma/chi-square one for inverse binomial sampling -- no normal "
@@ -1622,8 +1650,8 @@ static PyMethodDef BerMeterObj_methods[] = {
     "\n"
     "Returns\n"
     "-------\n"
-    "BerInterval\n"
-    "    A BerInterval record — `(p_hat, lo, hi, rel, conf, errors,\n"
+    "RateInterval\n"
+    "    A RateInterval record — `(p_hat, lo, hi, rel, conf, errors,\n"
     "    symbols)` — the symbol error rate with its exact two-sided limits.\n"
     "\n"
     "Examples\n"
@@ -1646,10 +1674,11 @@ static PyMethodDef BerMeterObj_methods[] = {
     ">>> round(r.lo, 4)                 # assert on lo, never on p_hat\n"
     "0.0067\n" },
   { "ber", (PyCFunction)BerMeterObj_ber, METH_NOARGS,
-    "ber() -> BerInterval record (p_hat, lo, hi, rel, conf, errors, symbols)\n"
+    "ber() -> RateInterval record (p_hat, lo, hi, rel, conf, errors, "
+    "symbols)\n"
     "\n"
     "Gray-coded bit error rate with its EXACT confidence interval, as a "
-    "BerInterval. Same statistics as ser(), counted over bits.\n"
+    "RateInterval. Same statistics as ser(), counted over bits.\n"
     "\n"
     "The same exact statistics as ser(), counted over Gray-coded bits rather\n"
     "than symbols, so a QPSK/8PSK symbol error contributes as many bit\n"
@@ -1657,8 +1686,8 @@ static PyMethodDef BerMeterObj_methods[] = {
     "\n"
     "Returns\n"
     "-------\n"
-    "BerInterval\n"
-    "    A BerInterval record — `(p_hat, lo, hi, rel, conf, errors,\n"
+    "RateInterval\n"
+    "    A RateInterval record — `(p_hat, lo, hi, rel, conf, errors,\n"
     "    symbols)` — the bit error rate with its exact two-sided limits\n"
     "    (`errors` and `symbols` are bit counts here).\n"
     "\n"
@@ -1865,7 +1894,7 @@ static PyMethodDef BerMeterObj_methods[] = {
     "(1, 'none')\n" },
   { "interval", (PyCFunction)(void *)BerMeterObj_interval,
     METH_VARARGS | METH_KEYWORDS,
-    "interval(errors, symbols) -> BerInterval record (p_hat, lo, hi, rel, "
+    "interval(errors, symbols) -> RateInterval record (p_hat, lo, hi, rel, "
     "conf, errors, symbols)\n"
     "\n"
     "The exact confidence interval for error/trial counts gathered elsewhere, "
@@ -1891,8 +1920,8 @@ static PyMethodDef BerMeterObj_methods[] = {
     "\n"
     "Returns\n"
     "-------\n"
-    "BerInterval\n"
-    "    A BerInterval record — `(p_hat, lo, hi, rel, conf, errors,\n"
+    "RateInterval\n"
+    "    A RateInterval record — `(p_hat, lo, hi, rel, conf, errors,\n"
     "    symbols)` — the unbiased rate with its exact two-sided limits.\n"
     "\n"
     "Examples\n"
